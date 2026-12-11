@@ -1,0 +1,82 @@
+name: Native notifications coverage diagnostic
+run-name: Native coverage shard 3/7 32b9dc2bcbf81d48068fb629015e393338b035e8
+on:
+  push:
+    branches: [ci/alerts-2592-native-coverage-shard]
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  coverage:
+    name: Coverage shard 3/7
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [3]
+    runs-on: warp-ubuntu-2404-x64-16x
+    env:
+      JEST_COVERAGE_SHARD: '1'
+    steps:
+      - name: Check Out Code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: 32b9dc2bcbf81d48068fb629015e393338b035e8
+          persist-credentials: false
+
+      - name: Confirm tested revision
+        run: test "$(git rev-parse HEAD)" = "32b9dc2bcbf81d48068fb629015e393338b035e8"
+
+      - name: Use Node 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+
+      - name: Test coverage resource sampler
+        run: node --test scripts/ci/coverage-resource-sampler.test.mjs
+
+      - name: Inject linked web-sdk PR
+        uses: ./.github/actions/inject-linked-web-sdk-pr
+      - name: Inject linked guardian PR
+        uses: ./.github/actions/inject-linked-guardian-pr
+
+      - name: Run Install
+        uses: ./.github/actions/yarn-install
+
+      # `--json --outputFile` adds the shard's test count (numTotalTests) for the tests badge; Jest keeps its
+      # normal console output on stderr. Only the count is uploaded: the full results carry absolute paths and
+      # failure text nothing downstream needs.
+      - name: Run Coverage shard
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: '7'
+          NODE_OPTIONS: --max-old-space-size=8192
+        run: |
+          set -euo pipefail
+          node scripts/ci/coverage-resource-sampler.mjs "$SHARD" &
+          SAMPLER_PID=$!
+          stop_sampler() {
+            kill "$SAMPLER_PID" 2>/dev/null || true
+            wait "$SAMPLER_PID" 2>/dev/null || true
+            return 0
+          }
+          trap stop_sampler EXIT
+          trap 'exit 130' INT
+          trap 'exit 143' TERM
+          jest_execution=--maxWorkers=6
+          if [[ "$SHARD" == "$SHARDS" ]]; then jest_execution=--runInBand; fi
+          bash scripts/ci/run-jest-shard.sh "$SHARD" "$SHARDS" "$jest_execution" --coverage --coverageReporters=json --coverageReporters=text-summary --json --outputFile=coverage/jest-results.json
+          node scripts/ci/assert-jest-complete.mjs coverage/jest-results.json
+
+      # Badge bookkeeping never fails the gate, and this job runs the PR head's scripts, which may predate this one.
+      # A missing count only makes the gate's record step skip the badge artifact.
+      - name: Count shard tests
+        continue-on-error: true
+        run: node scripts/badge-data.mjs count coverage/jest-results.json coverage/test-count.json
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: coverage-shard-${{ matrix.shard }}
+          path: |
+            coverage/coverage-final.json
+            coverage/test-count.json
+          if-no-files-found: error
