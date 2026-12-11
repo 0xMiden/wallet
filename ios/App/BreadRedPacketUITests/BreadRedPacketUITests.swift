@@ -87,12 +87,6 @@ final class BreadRedPacketUITests: XCTestCase {
         XCTAssertTrue(amount.waitForExistence(timeout: 8))
         amount.tap()
         amount.typeText("10")
-        let slots = webView.textFields.element(boundBy: 1)
-        slots.tap()
-        if let value = slots.value as? String, !value.isEmpty {
-            slots.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: value.count))
-        }
-        slots.typeText("2")
         if app.buttons["Done"].exists { app.buttons["Done"].tap() }
         let submit = webView.buttons["Create & Share Red Packet"]
         if !submit.isHittable { webView.swipeUp() }

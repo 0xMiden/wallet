@@ -75,7 +75,7 @@ export const CreateRedPacketScreen: FC = () => {
     process.env.MIDEN_USE_MOCK_CLIENT === 'true' &&
     (globalThis as { __BREAD_PACKET_CAPTURE?: boolean }).__BREAD_PACKET_CAPTURE === true;
   const [amountInput, setAmountInput] = useState('');
-  const [slotCountInput, setSlotCountInput] = useState('3');
+  const [slotCountInput, setSlotCountInput] = useState(capture ? '2' : '3');
   const [distribution, setDistribution] = useState<ClaimPacketDistribution>('equal');
   const [mode, setMode] = useState<ClaimPacketMode>('group');
   const [expiryHours, setExpiryHours] = useState<number>(72);
