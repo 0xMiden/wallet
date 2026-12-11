@@ -93,7 +93,8 @@ test.describe('Fullpage UI', () => {
       page.on('response', response => {
         const status = response.status();
         if (status < 400) return;
-        const host = new URL(response.url()).hostname;
+        const requestUrl = new URL(response.url());
+        const host = requestUrl.hostname;
         const serviceLabels: ReadonlyArray<readonly [string, string]> = [
           ['walletconnect.org', 'WalletConnect'],
           ['walletconnect.com', 'WalletConnect'],
@@ -112,7 +113,24 @@ test.describe('Fullpage UI', () => {
           ['googleapis.com', 'Google APIs']
         ];
         const service = serviceLabels.find(([suffix]) => host === suffix || host.endsWith('.' + suffix))?.[1];
-        const location = service ?? safeRequestLocation(response.url());
+        const epochRoute = ['/pools', '/positions', '/vaults', '/metadata', '/chains', '/tokens', '/config'].includes(
+          requestUrl.pathname
+        )
+          ? requestUrl.pathname
+          : '/[other-route]';
+        const epochHost =
+          host === 'positions-testnet-dev.epochprotocol.xyz'
+            ? 'testnet positions'
+            : host === 'testnet-dev.epochprotocol.xyz'
+              ? 'testnet allocator'
+              : 'other public Epoch service';
+        const expectedMockMarket =
+          requestUrl.searchParams.get('chainId') === '11155111' &&
+          requestUrl.searchParams.get('underlyings')?.toLowerCase() === '0x2bb4ffd7e2c6d432b697554efd77fa13bdbefd69';
+        const location =
+          service === 'Epoch'
+            ? `Epoch ${epochHost}${epochRoute} mockMarket=${expectedMockMarket}`
+            : (service ?? safeRequestLocation(response.url()));
         if (status === 404 && missing.length < 8) missing.push(location);
         if (failedResponses.length < 8) {
           const request = response.request();
