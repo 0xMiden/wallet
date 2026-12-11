@@ -60,6 +60,7 @@ import {
   dispatchAlertEvent,
   persistRemoteInboxPage,
   setAlertsRuntimeContext,
+  settlePendingOsSnoozes,
   stageRemoteInboxItem,
   type StagedRemoteInboxItem
 } from './dispatcher';
@@ -1252,6 +1253,8 @@ export function useAlertsCoordinator(): void {
             }
           }
           if (isExtension() || !stillFetchingForRegistration()) return;
+          await settlePendingOsSnoozes();
+          if (!stillFetchingForRegistration()) return;
           const binding = JSON.stringify([
             registration.registeredEndpoint,
             registration.deviceId,
