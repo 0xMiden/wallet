@@ -159,6 +159,39 @@ describe('ClaimRedPacketScreen', () => {
     expect(mockNavigate).toHaveBeenCalledWith('/red-packets');
   });
 
+  it('opens the decorative envelope only after the current claim has queued locally', async () => {
+    acceptClaimLink(LINK);
+    let completeClaim!: (result: { txId: string; packId: string }) => void;
+    mockQueueClaim.mockReturnValueOnce(
+      new Promise(resolve => {
+        completeClaim = resolve;
+      })
+    );
+
+    render(<ClaimRedPacketScreen />);
+    const envelope = screen.getByTestId('red-packet-opening');
+    const submit = screen.getByTestId('claim-red-packet-submit');
+
+    expect(envelope).toHaveAttribute('aria-hidden', 'true');
+    expect(envelope).toHaveAttribute('data-open', 'false');
+    fireEvent.click(screen.getByTestId('claim-envelope-unwrap'));
+    expect(mockQueueClaim).not.toHaveBeenCalled();
+    expect(envelope).toHaveAttribute('data-open', 'false');
+
+    fireEvent.click(submit);
+    fireEvent.click(submit);
+    expect(mockQueueClaim).toHaveBeenCalledTimes(1);
+    expect(envelope).toHaveAttribute('data-open', 'false');
+    expect(screen.queryByTestId('claim-red-packet-success')).not.toBeInTheDocument();
+
+    await act(async () => {
+      completeClaim({ txId: 'claim-tx-1', packId: 'pack-1' });
+    });
+
+    expect(envelope).toHaveAttribute('data-open', 'true');
+    expect(screen.getByTestId('claim-red-packet-success')).toHaveTextContent('redPacketsClaimQueuedTitle');
+  });
+
   it('redacts claim URLs on generic errors and enforces valid link before submission', async () => {
     acceptClaimLink(LINK);
     mockQueueClaim.mockRejectedValueOnce(new Error(`boom ${LINK}`));
