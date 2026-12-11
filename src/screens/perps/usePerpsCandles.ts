@@ -75,20 +75,18 @@ export function usePerpsCandles(
     const controller = new AbortController();
     const { intervalMs, periods } = CANDLE_WINDOWS[interval];
     function receive(payload: unknown, live: boolean) {
-      if (controller.signal.aborted) return;
       const candles = (Array.isArray(payload) ? payload : [payload])
         .map(data => normalizeCandle(data, coin, interval))
         .filter(candle => candle !== undefined);
       if (!candles.length) return;
 
       setSeries(previous => {
-        if (controller.signal.aborted) return previous;
         const bars = previous?.source === source ? previous.candles : EMPTY_CANDLES;
         const byTime = new Map(bars.map(bar => [bar.t, bar]));
         let changed = false;
         for (const candle of candles) {
           const existing = byTime.get(candle.t);
-          if (existing && (!live || sameBar(existing, candle))) continue;
+          if (existing && live && sameBar(existing, candle)) continue;
           byTime.set(candle.t, candle);
           changed = true;
         }

@@ -252,7 +252,7 @@ function usePerpsRuntimeInternal({
       const feed = committedFeedRef.current;
       if (!feed || feed.wsUrl !== wsUrl || feed.lease !== runtimeLease || !feedIsCurrent(feed)) return () => undefined;
       return feed.manager.subscribe({ type: 'candle', coin, interval }, payload => {
-        if (feedIsCurrent(feed)) receive(payload);
+        receive(payload);
       });
     },
     [feedIsCurrent, runtimeLease, wsUrl]
