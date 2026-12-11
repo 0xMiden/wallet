@@ -16,7 +16,7 @@ import { PredictionsOrderEntry } from '../PredictionsOrderEntry';
 import { seedPredictionsBalancePrivacy } from './predictionsScreenStorage';
 
 jest.mock('webextension-polyfill', () =>
-  jest.requireActual<typeof import('./predictionsScreenStorage')>('./predictionsScreenStorage').makePredictionsScreenBrowserMock()
+  jest.requireActual('./predictionsScreenStorage').makePredictionsScreenBrowserMock()
 );
 
 let mockOrderSearch = '?side=0&action=buy';

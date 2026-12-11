@@ -12,7 +12,7 @@ import { PredictionsRoot } from '../PredictionsRoot';
 import { seedPredictionsBalancePrivacy } from './predictionsScreenStorage';
 
 jest.mock('webextension-polyfill', () =>
-  jest.requireActual<typeof import('./predictionsScreenStorage')>('./predictionsScreenStorage').makePredictionsScreenBrowserMock()
+  jest.requireActual('./predictionsScreenStorage').makePredictionsScreenBrowserMock()
 );
 
 jest.mock('react-i18next', () => ({
