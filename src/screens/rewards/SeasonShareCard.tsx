@@ -11,7 +11,7 @@ import { isMobile } from 'lib/platform';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { selectRewardsConfig } from 'lib/remote-config/values';
 import { formatCountdownParts, resolveActiveSeason } from 'lib/rewards/seasons';
-import { REWARDS_TIER_BY_ID, formatRewardsTierLabel } from 'lib/rewards/tiers';
+import { formatRewardsTierLabel } from 'lib/rewards/tiers';
 import type { RewardsPersistedState, RewardsTierId } from 'lib/rewards/types';
 import { Drawer, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle } from 'lib/ui/drawer';
 
@@ -139,16 +139,15 @@ export const SeasonShareDrawer: React.FC<SeasonShareDrawerProps> = ({ open, onOp
   const [status, setStatus] = useState<{ tone: 'positive' | 'negative'; text: string } | null>(null);
 
   const tierId: RewardsTierId = state?.tierId ?? 'starter';
-  const tierDef = REWARDS_TIER_BY_ID[tierId];
   const streak = state?.streak;
-  const nowMs = state?.highWaterNowMs && state.highWaterNowMs > 0 ? state.highWaterNowMs : Date.now();
+  const nowMs = Math.max(Date.now(), state?.highWaterNowMs ?? 0);
   const bridgeSnapshot = useBridgeConfigSnapshot({ load: false });
   const remoteSeason = selectRewardsConfig(bridgeSnapshot)?.season;
   const season = resolveActiveSeason(nowMs, remoteSeason);
   const countdown = formatCountdownParts(Math.max(0, season.endsAt - nowMs));
   const totalPoints = state?.totalPoints ?? 0;
   const streakWeeks = streak?.currentWeeks ?? 0;
-  const streakMultiplierBps = streak?.multiplierBps ?? 10_000;
+  const multiplierBps = streak?.multiplierBps;
 
   const renderData = useMemo<SeasonShareCardRenderData>(
     () => ({
@@ -161,20 +160,10 @@ export const SeasonShareDrawer: React.FC<SeasonShareDrawerProps> = ({ open, onOp
       streakLabel: t('rewardsStreakLabel'),
       streakValue: privacyHidden ? PRIVACY_MASK : t('rewardsWeeksShort', { count: streakWeeks }),
       multiplierLabel: t('rewardsMultiplierLabel'),
-      multiplierValue: privacyHidden ? PRIVACY_MASK : formatPointsMultiplier(tierDef.tierBonusBps, streakMultiplierBps),
+      multiplierValue: privacyHidden ? PRIVACY_MASK : formatPointsMultiplier(multiplierBps),
       footerLabel: t('rewardsShareFooter')
     }),
-    [
-      t,
-      season.number,
-      countdown.days,
-      tierId,
-      totalPoints,
-      privacyHidden,
-      streakWeeks,
-      tierDef.tierBonusBps,
-      streakMultiplierBps
-    ]
+    [t, season.number, countdown.days, tierId, totalPoints, privacyHidden, streakWeeks, multiplierBps]
   );
 
   useEffect(() => {

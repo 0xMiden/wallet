@@ -133,10 +133,8 @@ export function formatRewardsPoints(points: number, masked = false): string {
   return safe.toLocaleString();
 }
 
-export function formatPointsMultiplier(tierBonusBps: number, streakMultiplierBps = 10_000): string {
-  const tierAddon = Number.isFinite(tierBonusBps) ? Math.max(0, tierBonusBps) : 0;
-  const streakAddon = Number.isFinite(streakMultiplierBps) ? Math.max(0, streakMultiplierBps - 10_000) : 0;
-  const multiplier = 1 + (tierAddon + streakAddon) / 10_000;
+export function formatPointsMultiplier(multiplierBps = 10_000): string {
+  const multiplier = Number.isFinite(multiplierBps) ? Math.max(1, multiplierBps / 10_000) : 1;
   return `${multiplier.toFixed(2)}x`;
 }
 

@@ -238,7 +238,7 @@ function makeState(overrides: Partial<RewardsPersistedState> = {}): RewardsPersi
       shieldsHeld: 2,
       shieldsGrantedTiers: ['bronze', 'silver'],
       activeDaysThisWeek: ['2026-10-12', '2026-10-14'],
-      multiplierBps: 11_000,
+      multiplierBps: 13_000,
       atRisk: false,
       weekEndsInMs: 2 * 86_400_000
     },
@@ -456,7 +456,7 @@ describe('RewardsRoot & satellite components', () => {
 
     expect(screen.queryByTestId('rewards-fees-saved-card')).toBeNull();
     expect(screen.getByTestId('rewards-total-points')).toHaveTextContent('2,750');
-    expect(screen.getByTestId('rewards-multiplier-stat')).toHaveTextContent('1.20x');
+    expect(screen.getByTestId('rewards-multiplier-stat')).toHaveTextContent('1.30x');
 
     // Switch to Tiers tab
     fireEvent.click(screen.getByTestId('rewards-tab-tiers'));

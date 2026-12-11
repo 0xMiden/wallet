@@ -122,9 +122,9 @@ export const RewardsOverviewTab: React.FC<RewardsOverviewTabProps> = ({
   const streak = state?.streak;
   const streakWeeks = streak?.currentWeeks ?? 0;
   const shieldsHeld = streak?.shieldsHeld ?? 0;
-  const multiplierText = formatPointsMultiplier(tierDef.tierBonusBps, streak?.multiplierBps ?? 10_000);
+  const multiplierText = formatPointsMultiplier(streak?.multiplierBps);
 
-  const nowMs = state?.highWaterNowMs && state.highWaterNowMs > 0 ? state.highWaterNowMs : Date.now();
+  const nowMs = Math.max(Date.now(), state?.highWaterNowMs ?? 0);
   const bridgeSnapshot = useBridgeConfigSnapshot({ load: false });
   const remoteSeason = selectRewardsConfig(bridgeSnapshot)?.season;
   const season = useMemo(() => resolveActiveSeason(nowMs, remoteSeason), [nowMs, remoteSeason]);

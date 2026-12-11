@@ -36,8 +36,8 @@ describe('screens/rewards/tier-styles', () => {
     expect(formatRewardsPoints(Number.NaN, false)).toBe('0');
     expect(formatRewardsPoints(999, true)).toBe(PRIVACY_MASK);
 
-    expect(formatPointsMultiplier(2000, 11500)).toBe('1.35x');
-    expect(formatPointsMultiplier(Number.NaN, Number.NaN)).toBe('1.00x');
+    expect(formatPointsMultiplier(13_500)).toBe('1.35x');
+    expect(formatPointsMultiplier(Number.NaN)).toBe('1.00x');
     expect(formatTierBonusAddon(2500)).toBe('+0.25x');
     expect(formatTierBonusAddon(Number.NaN)).toBe('+0.00x');
     expect(TIER_VISUAL_STYLES.obsidian.accentVar).toBe('var(--tier-obsidian-accent)');
