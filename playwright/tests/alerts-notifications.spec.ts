@@ -291,7 +291,7 @@ test('actionable alerts full E2E: zero-egress default, chart target line, E2EE r
 
   // 5. Trigger server-side rule evaluation with a crossing BTC-PERP mark price ($112,345 > $108,765)
   const evalRes = await fakeAlerts.evaluateNow({
-    perpsMidsByNetwork: { testnet: { BTC: 112345 } }
+    perpsPricesByNetwork: { testnet: { BTC: { mid: 108000, mark: 112345 } } }
   });
   expect(evalRes.triggered).toBe(1);
 
@@ -467,7 +467,7 @@ test('actionable alerts full E2E: zero-egress default, chart target line, E2EE r
   fakeAlerts.clearCapturedPushes();
 
   const evalRoutine = await fakeAlerts.evaluateNow({
-    perpsMidsByNetwork: { testnet: { ETH: 4200 } }
+    perpsPricesByNetwork: { testnet: { ETH: { mid: 3900, mark: 4200 } } }
   });
   expect(evalRoutine.triggered).toBe(1);
   expect(fakeAlerts.getCapturedApns().length).toBe(0);
