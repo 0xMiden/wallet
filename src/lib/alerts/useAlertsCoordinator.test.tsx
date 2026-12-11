@@ -447,8 +447,9 @@ describe('useAlertsCoordinator', () => {
       wsStatus: 'disconnected'
     });
     usePredictionsStore.setState({
-      markets: [{ outcomeId: 5, title: 'Cut', yesPx: '0.7' } as any],
+      markets: [{ outcomeId: 5, title: 'Cut', yesPx: '0.7', observedYesProbability: 0.7 } as any],
       lastMidUpdateAt: now,
+      lastMarketSnapshotAt: now,
       feedStale: false,
       hasAnyExposure: true,
       burners: [{ index: 0, address: '0x0' } as any],
@@ -472,6 +473,88 @@ describe('useAlertsCoordinator', () => {
     render(<CoordinatorHarness />);
     await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/perps/market/BTC'));
     expect(useAlertsStore.getState().pendingMismatchAccount).toBe('pk_other');
+  });
+
+  it('requires a fresh observed odds quote even with fresh order book data', () => {
+    const now = Date.now();
+    const scope = buildAlertScopeKey('pk_coord', 'mainnet');
+    const previous = usePredictionsStore.getState();
+    const store = useAlertsStore.getState();
+    store.setPreferences({ enabled: true, remotePushOptIn: false });
+    store.addRule({
+      id: 'real_prediction_observation',
+      kind: 'prediction_odds_target',
+      category: 'predictions',
+      network: 'mainnet',
+      accountPublicKey: 'pk_coord',
+      params: { venue: 'hyperliquid-hip4', outcomeId: 5, side: 0, direction: 'above', targetProbability: '0.4' }
+    });
+    const market = { outcomeId: 5, title: 'Cut', yesPx: '0.5' };
+    const readInbox = () => useAlertsStore.getState().inboxByScope[scope] ?? [];
+    try {
+      const fresh = { lastMarketSnapshotAt: now };
+      const stale = { lastMarketSnapshotAt: now - 60 * 60 * 1000 };
+      usePredictionsStore.setState({ markets: [market] as any, lastMidUpdateAt: now, feedStale: false, ...fresh });
+      evaluateActivePredictionMarketRules(scope, now);
+      expect(readInbox()).toEqual([]);
+
+      const observed = { ...market, observedYesProbability: 0.5 };
+      usePredictionsStore.setState({ markets: [observed] as any, ...stale });
+      evaluateActivePredictionMarketRules(scope, now);
+      expect(readInbox()).toEqual([]);
+
+      usePredictionsStore.setState({ markets: [observed] as any, ...fresh });
+      evaluateActivePredictionMarketRules(scope, now);
+      expect(readInbox()).toEqual([
+        expect.objectContaining({ ruleId: 'real_prediction_observation', kind: 'prediction_odds' })
+      ]);
+    } finally {
+      usePredictionsStore.setState(previous);
+    }
+  });
+
+  it('fires a cold off-tab prediction rule from the actual market observation', async () => {
+    jest.useFakeTimers();
+    const previous = usePredictionsStore.getState();
+    try {
+      mockPredOpen = true;
+      useAlertsStore.setState({ hydrated: true });
+      useAlertsStore.getState().setPreferences({ enabled: true, remotePushOptIn: false });
+      useAlertsStore.getState().addRule({
+        id: 'cold_prediction_odds',
+        kind: 'prediction_odds_target',
+        category: 'predictions',
+        network: 'mainnet',
+        accountPublicKey: 'pk_coord',
+        params: { venue: 'hyperliquid-hip4', outcomeId: 5, side: 0, direction: 'below', targetProbability: '0.4' }
+      });
+      usePredictionsStore.setState({
+        markets: [],
+        lastMidUpdateAt: null,
+        feedStale: true,
+        wsStatus: 'disconnected',
+        hasAnyExposure: false,
+        burners: [],
+        burnerSnapshots: {}
+      });
+      const outcome = { outcomeId: 5, title: 'Cut', yesPx: '0.5', observedYesProbability: 0 };
+      mockPredFetchMarkets.mockResolvedValueOnce({ outcomes: [outcome], groups: [] });
+
+      render(<CoordinatorHarness />);
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(30_100);
+      });
+
+      expect(mockPredFetchMarkets).toHaveBeenCalledTimes(1);
+      expect(usePredictionsStore.getState().feedStale).toBe(true);
+      const scope = buildAlertScopeKey('pk_coord', 'mainnet');
+      expect(useAlertsStore.getState().inboxByScope[scope]).toEqual(
+        expect.arrayContaining([expect.objectContaining({ ruleId: 'cold_prediction_odds', kind: 'prediction_odds' })])
+      );
+    } finally {
+      usePredictionsStore.setState(previous);
+      jest.useRealTimers();
+    }
   });
 
   it('fires an active Perps 24h alert before the Perps tab has loaded market metadata', async () => {

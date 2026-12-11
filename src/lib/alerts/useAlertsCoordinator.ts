@@ -63,7 +63,8 @@ import {
   evaluatePerpsPriceRule,
   evaluatePredictionOddsRule,
   evaluateSpotPctRule,
-  evaluateSpotPriceRule
+  evaluateSpotPriceRule,
+  isQuoteStale
 } from './engine';
 import { consumePendingAlertDeepLink } from './pending-deep-link';
 import {
@@ -367,15 +368,21 @@ export function evaluateActivePredictionMarketRules(scope: string, nowMs = Date.
   const rules = store.rulesByScope[scope];
   if (!rules || rules.length === 0 || !store.preferences.enabled || !store.preferences.categories.predictions) return;
 
-  const { markets, lastMidUpdateAt, feedStale } = usePredictionsStore.getState();
-  if (feedStale || lastMidUpdateAt === null) return;
+  const { markets, lastMarketSnapshotAt } = usePredictionsStore.getState();
+  if (lastMarketSnapshotAt === null || isQuoteStale(lastMarketSnapshotAt, nowMs)) return;
 
   for (const rule of rules) {
     if (rule.kind !== 'prediction_odds_target') continue;
     const market = markets.find(item => item.outcomeId === rule.params.outcomeId);
-    const yesPx = market ? Number(market.yesPx) : NaN;
-    const yesProbPct = Number.isFinite(yesPx) && yesPx >= 0 && yesPx <= 1 ? yesPx * 100 : undefined;
-    const outcome = evaluatePredictionOddsRule(rule, yesProbPct, lastMidUpdateAt, store.isRuleArmed(rule.id), nowMs);
+    const observed = market?.observedYesProbability;
+    const yesProbPct = typeof observed === 'number' && observed >= 0 && observed <= 1 ? observed * 100 : undefined;
+    const outcome = evaluatePredictionOddsRule(
+      rule,
+      yesProbPct,
+      lastMarketSnapshotAt,
+      store.isRuleArmed(rule.id),
+      nowMs
+    );
     applyRuleEvaluationOutcome(scope, rule, outcome, nowMs);
   }
 }
@@ -446,7 +453,7 @@ export function useAlertsCoordinator(): void {
   );
 
   const predictionsMarkets = usePredictionsStore(s => s.markets);
-  const predictionsLastMidUpdateAt = usePredictionsStore(s => s.lastMidUpdateAt);
+  const predictionsLastMarketSnapshotAt = usePredictionsStore(s => s.lastMarketSnapshotAt);
   const predictionsHasExposure = usePredictionsStore(s => s.hasAnyExposure);
   const predictionsWsStatus = usePredictionsStore(s => s.wsStatus);
   const predictionsBurners = usePredictionsStore(s => s.burners);
@@ -573,9 +580,9 @@ export function useAlertsCoordinator(): void {
   }, [hydrated, isLocked, perpsMids, perpsMarkets, perpsLastMidUpdateAt, perpsWsStatus, scope]);
 
   useEffect(() => {
-    if (!hydrated || isLocked || predictionsLastMidUpdateAt === null) return;
+    if (!hydrated || isLocked || predictionsLastMarketSnapshotAt === null) return;
     evaluateActivePredictionMarketRules(scope);
-  }, [hydrated, isLocked, predictionsMarkets, predictionsLastMidUpdateAt, scope]);
+  }, [hydrated, isLocked, predictionsMarkets, predictionsLastMarketSnapshotAt, scope]);
 
   // Gated off-tab Perps poll: ZERO network traffic unless feature/geo eligible AND user has exposure or active rules
   useEffect(() => {

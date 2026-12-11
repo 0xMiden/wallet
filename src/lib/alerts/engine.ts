@@ -23,6 +23,8 @@ export interface ThresholdCrossingInput {
   currentPrice: number;
   armed: boolean;
   repeat: boolean;
+  /** Prediction odds pass this so a real 0% can cross and rearm. Spot and perps stay strictly positive. */
+  allowZero?: boolean;
 }
 
 export interface ThresholdCrossingResult {
@@ -73,9 +75,11 @@ export function evaluateThresholdCrossing({
   target,
   currentPrice,
   armed,
-  repeat
+  repeat,
+  allowZero = false
 }: ThresholdCrossingInput): ThresholdCrossingResult {
-  if (!Number.isFinite(target) || target <= 0 || !Number.isFinite(currentPrice) || currentPrice <= 0) {
+  const currentValid = Number.isFinite(currentPrice) && (allowZero ? currentPrice >= 0 : currentPrice > 0);
+  if (!Number.isFinite(target) || target <= 0 || !currentValid) {
     return { triggered: false, nextArmed: armed };
   }
 
@@ -406,7 +410,14 @@ export function evaluatePredictionOddsRule(
 ): RuleEvaluationOutput {
   const lifecycle = isRuleInactiveOrSnoozed(rule, nowMs);
   if (lifecycle === 'expired') return { dispatch: null, nextArmed: armed, nextStatus: 'expired' };
-  if (lifecycle === 'skip' || yesProbPct === undefined || isQuoteStale(quoteUpdatedAtMs, nowMs)) {
+  if (
+    lifecycle === 'skip' ||
+    yesProbPct === undefined ||
+    !Number.isFinite(yesProbPct) ||
+    yesProbPct < 0 ||
+    yesProbPct > 100 ||
+    isQuoteStale(quoteUpdatedAtMs, nowMs)
+  ) {
     return { dispatch: null, nextArmed: armed };
   }
 
@@ -424,7 +435,8 @@ export function evaluatePredictionOddsRule(
     target,
     currentPrice: sideOddsPct,
     armed,
-    repeat
+    repeat,
+    allowZero: true
   });
 
   if (!crossing.triggered) {
