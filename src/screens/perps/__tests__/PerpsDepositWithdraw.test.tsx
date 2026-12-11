@@ -444,10 +444,13 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
     fireEvent.change(amount, { target: { value: '25' } });
     await waitFor(() => expect(submit).toBeEnabled());
     fireEvent.click(submit);
-    fireEvent.change(await screen.findByTestId('perps-withdraw-password'), {
+    const password = await screen.findByTestId('perps-withdraw-password');
+    const confirm = screen.getByTestId('perps-withdraw-auth-confirm');
+    const drawer = screen.getByRole('dialog');
+    fireEvent.change(password, {
       target: { value: 'test withdrawal password' }
     });
-    expect(screen.getByTestId('perps-withdraw-auth-confirm')).toBeEnabled();
+    expect(confirm).toBeEnabled();
 
     let rejectReplacement!: (error: Error) => void;
     mockAdapter.quoteWithdraw.mockImplementationOnce(
@@ -460,17 +463,20 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
     rerender(<PerpsWithdraw />);
 
     expect(submit).toBeDisabled();
-    expect(screen.queryByTestId('perps-withdraw-auth-confirm')).not.toBeInTheDocument();
+    expect(drawer).toHaveAttribute('data-state', 'closed');
+    expect(confirm).toBeDisabled();
+    expect(password).toHaveValue('');
     await act(async () => {
       rejectReplacement(new Error('Replacement quote unavailable'));
     });
 
     expect(amount).toHaveValue('25');
-    expect(screen.getByRole('alert')).toHaveTextContent('perpsFundingQuoteFailed');
-    fireEvent.click(screen.getByRole('button', { name: 'retry' }));
+    const page = within(screen.getByTestId('perps-withdraw'));
+    expect(page.getByText('perpsFundingQuoteFailed')).toBeInTheDocument();
+    fireEvent.click(page.getByText('retry'));
     await waitFor(() => expect(submit).toBeEnabled());
     expect(mockAdapter.quoteWithdraw).toHaveBeenLastCalledWith(expect.objectContaining({ amountUsd: '25' }));
-    expect(screen.queryByTestId('perps-withdraw-password')).not.toBeInTheDocument();
+    expect(drawer).toHaveAttribute('data-state', 'closed');
     expect(mockAdapter.executeWithdraw).not.toHaveBeenCalled();
 
     fireEvent.click(submit);
