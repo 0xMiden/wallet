@@ -926,7 +926,7 @@ describe('markets privacy & public quote hooks', () => {
     // Null config with null marketsApiUrl must return empty arrays stably without null === null leaks or loops.
     selectPerpsConfig.mockReturnValue(null);
     selectPredictionsConfig.mockReturnValue(null);
-    usePerpsStore.getState().applyMarkets([{ coin: 'NULL-NET', markPx: '10' }] as never, null);
+    usePerpsStore.setState({ markets: [{ coin: 'NULL-NET', markPx: '10' }] as never, marketsApiUrl: null });
     usePredictionsStore.setState({ markets: [{ outcomeId: 888, title: 'Null Net' }] as never, marketsApiUrl: null });
 
     const nullPub = renderHook(() => usePublicMarketsCatalog());
