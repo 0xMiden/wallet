@@ -1,0 +1,45 @@
+name: Markets storage privacy strict checks
+run-name: Markets storage privacy strict checks 88e5ef39aae0faccd657bb7c4db32c7af6228e12
+on:
+  push:
+    branches: [ci/markets-w6-miden-f11-static-20261211]
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  storage-privacy:
+    name: storage-privacy
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out frozen Markets source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 88e5ef39aae0faccd657bb7c4db32c7af6228e12
+          persist-credentials: false
+      - name: Verify frozen Markets source
+        run: test "$(git rev-parse HEAD)" = "88e5ef39aae0faccd657bb7c4db32c7af6228e12"
+      - name: Use Node 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Inject linked web-sdk PR
+        uses: ./.github/actions/inject-linked-web-sdk-pr
+      - name: Inject linked guardian PR
+        uses: ./.github/actions/inject-linked-guardian-pr
+      - name: Run Install
+        uses: ./.github/actions/yarn-install
+      - name: Lint the exact storage paths
+        run: yarn eslint src/lib/miden/front/storage.ts src/lib/miden/front/storage.test.ts
+      - name: Type-check the exact storage entry points
+        run: |
+          cat > tsconfig.storage-privacy-proof.json <<'TS_CONFIG'
+          {
+            "extends": "./tsconfig.json",
+            "include": [
+              "src/lib/miden/front/storage.ts",
+              "src/lib/miden/front/storage.test.ts"
+            ]
+          }
+          TS_CONFIG
+          yarn tsc --noEmit --project tsconfig.storage-privacy-proof.json
