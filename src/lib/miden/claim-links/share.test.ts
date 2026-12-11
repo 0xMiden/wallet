@@ -425,6 +425,23 @@ describe('claim-links Level-1 messenger share engine', () => {
     expect(navigator.clipboard.writeText).not.toHaveBeenCalled();
   });
 
+  it('does not fall back when the iMessage composer is cancelled', async () => {
+    mockIsMobile.mockReturnValue(true);
+    mockIsIOS.mockReturnValue(true);
+    mockShareToMessenger.mockResolvedValue({ opened: false, cancelled: true });
+    const webShare = jest.fn(async () => undefined);
+    Object.defineProperty(navigator, 'share', { configurable: true, value: webShare });
+
+    await expect(shareRedPacket('imessage', { url: LINK })).resolves.toEqual({
+      shared: false,
+      method: 'imessage',
+      cancelled: true
+    });
+    expect(mockSharePlugin).not.toHaveBeenCalled();
+    expect(webShare).not.toHaveBeenCalled();
+    expect(mockWriteSecretToClipboard).not.toHaveBeenCalled();
+  });
+
   it('covers message fallbacks, clipboard errors, and missing window.open', async () => {
     expect(buildRedPacketShareMessage({ url: LINK })).toContain('USDCx');
     expect(buildRedPacketShareMessage({ url: 'not-a-claim-url' })).toContain('Sent you a Bread Red Packet');

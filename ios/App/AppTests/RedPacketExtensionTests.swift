@@ -533,6 +533,24 @@ final class RedPacketExtensionTests: XCTestCase {
     }
 
     @MainActor
+    func testMessengerShareReportsComposerCancellation() async throws {
+        let plugin = MessengerShareProbe()
+        var reply: [String: Bool]?
+        try beginMessengerShare(plugin, channel: "imessage", url: "https://example.test/share", text: "Gift") {
+            reply = $0
+        }
+        await drainMainQueue()
+
+        let composer = try XCTUnwrap(plugin.presenter.composers.first)
+        plugin.finishMessageComposer(composer, result: .cancelled)
+        XCTAssertNil(reply)
+        composer.completeDismissal()
+
+        XCTAssertEqual(reply, ["opened": false, "cancelled": true])
+        XCTAssertNil(plugin.openedUrl)
+    }
+
+    @MainActor
     func testMessengerShareIgnoresCallbacksFromForeignAndFinishedComposers() async throws {
         let plugin = MessengerShareProbe()
         let link = "https://example.test/share"

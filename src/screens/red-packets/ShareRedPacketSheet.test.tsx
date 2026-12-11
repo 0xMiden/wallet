@@ -105,6 +105,30 @@ describe('ShareRedPacketSheet', () => {
     await waitFor(() => expect(screen.getByTestId('share-feedback')).toHaveTextContent('redPacketsShareFailed'));
   });
 
+  it('leaves the share sheet idle when the iMessage composer is cancelled', async () => {
+    let finishShare!: (result: { shared: boolean; method: string; cancelled: boolean }) => void;
+    mockShareRedPacket.mockReturnValueOnce(
+      new Promise(resolve => {
+        finishShare = resolve;
+      })
+    );
+    render(
+      <ShareRedPacketSheet
+        open
+        onOpenChange={jest.fn()}
+        shareUrls={['https://example.test/claim#synthetic']}
+        mode="group"
+      />
+    );
+
+    const imessage = screen.getByTestId('share-channel-imessage');
+    fireEvent.click(imessage);
+    expect(imessage).toBeDisabled();
+    finishShare({ shared: false, method: 'imessage', cancelled: true });
+    await waitFor(() => expect(imessage).toBeEnabled());
+    expect(screen.queryByTestId('share-feedback')).not.toBeInTheDocument();
+  });
+
   it('covers group fallback headline, empty shareUrls disable, and open=false', () => {
     const { rerender } = render(
       <ShareRedPacketSheet open={false} onOpenChange={jest.fn()} shareUrls={[]} mode="group" />
