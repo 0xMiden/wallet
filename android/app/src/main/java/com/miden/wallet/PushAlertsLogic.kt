@@ -236,6 +236,13 @@ object PushAlertsPendingStore {
     private const val MAX_ITEMS = 16
     private val lock = Any()
 
+    fun clearForWalletReset(context: Context): Boolean = synchronized(lock) {
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .remove(KEY_QUEUE)
+            .commit()
+    }
+
     private fun readPersisted(context: Context): ArrayList<PushAlertsActionEvent> {
         val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString(KEY_QUEUE, null)
             ?: return ArrayList()

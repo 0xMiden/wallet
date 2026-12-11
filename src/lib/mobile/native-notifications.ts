@@ -1,7 +1,7 @@
 import { Capacitor, type PluginListenerHandle, registerPlugin } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
-
 import { InAppBrowser } from '@miden/dapp-browser';
+
 import { ACTIVITY_PENDING_PATH } from 'app/pages/activity-paths';
 import { ALERT_DEFAULT_SNOOZE_MS } from 'lib/alerts/constants';
 import { sanitizeAlertRoute } from 'lib/alerts/deep-link';
@@ -18,6 +18,7 @@ import { getMessage } from 'lib/i18n/core';
 import { hapticSuccess } from 'lib/mobile/haptics';
 import { isAndroid, isMobile } from 'lib/platform';
 import { useWalletStore } from 'lib/store';
+import { isRecord } from 'lib/update/guards';
 import { navigate } from 'lib/woozie';
 
 // Notification ID for note received - using a fixed ID so new notes replace old notification
@@ -30,6 +31,7 @@ export const PERPS_CHANNEL_ID = 'miden_perps_alerts';
 export const PERPS_URGENT_CHANNEL_ID = 'miden_perps_urgent';
 export const PREDICTIONS_NOTIFICATION_ID_BASE = 3001;
 export const PREDICTIONS_CHANNEL_ID = 'miden_predictions_alerts';
+const CAPACITOR_ALERT_TYPES = new Set(['prices_alert', 'perps_alert', 'predictions_alert', 'wallet_alert']);
 
 // Android importance levels (from NotificationManager): 4 = IMPORTANCE_HIGH
 const IMPORTANCE_HIGH = 4;
@@ -71,6 +73,7 @@ export interface PushAlertsPluginContract {
   }): Promise<{ shown: boolean; identifier?: string; failure?: 'post_failed' }>;
   setBadgeCount(options: { count: number }): Promise<{ count: number }>;
   consumePendingAction(): Promise<{ actions: PushAlertsNativeAction[] }>;
+  clearDeliveredAlerts(options: { forWalletReset: boolean }): Promise<void>;
   addListener(
     eventName: 'alertAction',
     listener: (event: PushAlertsNativeAction) => void
@@ -335,6 +338,24 @@ export async function setMobileAlertsBadge(count: number): Promise<void> {
   } catch {
     // Non-fatal badge failure
   }
+}
+
+async function clearScheduledAndroidFallbackAlerts(): Promise<void> {
+  const { notifications } = await LocalNotifications.getPending();
+  const alerts = notifications.filter(
+    ({ extra }) => isRecord(extra) && typeof extra.type === 'string' && CAPACITOR_ALERT_TYPES.has(extra.type)
+  );
+  if (alerts.length) await LocalNotifications.cancel({ notifications: alerts.map(({ id }) => ({ id })) });
+}
+
+export async function clearMobileAlertsForWalletReset(): Promise<boolean> {
+  if (!isMobile()) return true;
+  const pushAlerts = getAvailablePushAlerts();
+  const results = await Promise.allSettled([
+    Promise.resolve().then(() => pushAlerts?.clearDeliveredAlerts({ forWalletReset: true })),
+    isAndroid() ? clearScheduledAndroidFallbackAlerts() : undefined
+  ]);
+  return pushAlerts !== null && results.every(result => result.status === 'fulfilled');
 }
 
 export async function showMobileAlertNotification(

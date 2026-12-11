@@ -10,6 +10,29 @@ final class PushAlertsLogicTests: XCTestCase {
         PushAlertsPendingStore.shared.clear()
     }
 
+    func testWalletResetClearsBufferedAlertsButPreservesLegacyNote() async throws {
+        let plugin = PushAlertsPlugin()
+        let store = PushAlertsPendingStore.shared
+        store.enqueue(PushAlertsActionEvent(
+            type: "snooze", route: "/alerts", alertId: "old_alert", ruleId: nil, category: "perps", notificationId: nil
+        ))
+        store.enqueue(PushAlertsActionEvent(
+            type: "navigate", route: "/history?filter=pending", alertId: nil, ruleId: nil,
+            category: "note_received", notificationId: "1001"
+        ))
+        let replied = expectation(description: "native reset cleanup returned")
+        let call = try XCTUnwrap(CAPPluginCall(
+            callbackId: UUID().uuidString, methodName: "clearDeliveredAlerts",
+            options: ["forWalletReset": true], success: { _, _ in replied.fulfill() },
+            error: { _ in XCTFail("Reset cleanup must succeed") }
+        ))
+
+        plugin.clearDeliveredAlerts(call)
+        await fulfillment(of: [replied], timeout: 5)
+
+        XCTAssertEqual(store.drainAll().compactMap(\.category), ["note_received"])
+    }
+
     func testSanitizeAlertRoutePermitsExpectedAppRoutes() {
         XCTAssertEqual(PushAlertsLogic.sanitizeAlertRoute("/alerts"), "/alerts")
         XCTAssertEqual(PushAlertsLogic.sanitizeAlertRoute("/markets"), "/markets")
