@@ -164,6 +164,49 @@ function setWideViewport(wide: boolean) {
   });
 }
 
+function setOpenPosition(szi: string) {
+  const marginSummary = { accountValue: '1000', totalNtlPos: '1540', totalRawUsd: '1000', totalMarginUsed: '100' };
+  usePerpsStore.setState({
+    burnerSnapshots: {
+      0: {
+        burnerIndex: 0,
+        address: '0x1111111111111111111111111111111111111111',
+        userRole: 'user',
+        activated: true,
+        accountValueUsd: '1000',
+        withdrawableUsd: '700',
+        spotUsdcUsd: '0',
+        openOrders: [],
+        updatedAt: 0,
+        clearinghouse: {
+          marginSummary,
+          crossMarginSummary: marginSummary,
+          crossMaintenanceMarginUsed: '10',
+          withdrawable: '700',
+          time: 0,
+          assetPositions: [
+            {
+              type: 'oneWay',
+              position: {
+                coin: 'BTC',
+                szi,
+                leverage: { type: 'cross', value: 10 },
+                entryPx: '95000',
+                positionValue: '1540.25',
+                unrealizedPnl: '1030.5',
+                returnOnEquity: '0.25',
+                liquidationPx: null,
+                marginUsed: '100',
+                maxLeverage: 40
+              }
+            }
+          ]
+        }
+      }
+    }
+  });
+}
+
 describe('PerpsMarketDetail', () => {
   beforeAll(() => {
     Element.prototype.scrollIntoView = jest.fn();
@@ -233,46 +276,7 @@ describe('PerpsMarketDetail', () => {
   });
 
   it('groups position PnL and masks the position amounts when balances are hidden', async () => {
-    const marginSummary = { accountValue: '1000', totalNtlPos: '1540', totalRawUsd: '1000', totalMarginUsed: '100' };
-    usePerpsStore.setState({
-      burnerSnapshots: {
-        0: {
-          burnerIndex: 0,
-          address: '0x1111111111111111111111111111111111111111',
-          userRole: 'user',
-          activated: true,
-          accountValueUsd: '1000',
-          withdrawableUsd: '700',
-          spotUsdcUsd: '0',
-          openOrders: [],
-          updatedAt: 0,
-          clearinghouse: {
-            marginSummary,
-            crossMarginSummary: marginSummary,
-            crossMaintenanceMarginUsed: '10',
-            withdrawable: '700',
-            time: 0,
-            assetPositions: [
-              {
-                type: 'oneWay',
-                position: {
-                  coin: 'BTC',
-                  szi: '0.016',
-                  leverage: { type: 'cross', value: 10 },
-                  entryPx: '95000',
-                  positionValue: '1540.25',
-                  unrealizedPnl: '1030.5',
-                  returnOnEquity: '0.25',
-                  liquidationPx: null,
-                  marginUsed: '100',
-                  maxLeverage: 40
-                }
-              }
-            ]
-          }
-        }
-      }
-    });
+    setOpenPosition('0.016');
     render(<PerpsMarketDetail coin="BTC" />);
     const position = within(screen.getByTestId('perps-market-open-position-card'));
     expect(position.getByText('$1,540.25')).toBeVisible();
@@ -286,6 +290,14 @@ describe('PerpsMarketDetail', () => {
     } finally {
       await act(() => mutate(HIDE_BALANCES_STORAGE_KEY, false, false));
     }
+  });
+
+  it.each(['NaN', 'Infinity', '0'])('omits the market position banner for invalid size %s', async szi => {
+    setOpenPosition(szi);
+    render(<PerpsMarketDetail coin="BTC" />);
+
+    await screen.findByTestId('recharts-area-chart');
+    expect(screen.queryByTestId('perps-market-open-position-card')).not.toBeInTheDocument();
   });
 
   it('renders Simple Mode AreaChart and reloads candles when interval changes', async () => {

@@ -98,10 +98,11 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
   const market = useMemo(() => markets.find(m => m.coin === coin), [coin, markets]);
   const livePrice = mids[coin] ?? market?.markPx ?? '0';
   const snapshot = burnerSnapshots[activeBurnerIndex];
-  const position = useMemo(
-    () => snapshot?.clearinghouse?.assetPositions.find(p => p.position.coin === coin)?.position,
-    [coin, snapshot]
-  );
+  const position = useMemo(() => {
+    const item = snapshot?.clearinghouse?.assetPositions.find(p => p.position.coin === coin)?.position;
+    const size = Number(item?.szi);
+    return Number.isFinite(size) && size !== 0 ? item : undefined;
+  }, [coin, snapshot]);
 
   const entryPx = position ? Number(position.entryPx) : null;
   const liqPx = position?.liquidationPx ? Number(position.liquidationPx) : null;
