@@ -8,12 +8,12 @@ export const IMPORTED_WALLET_PASSWORD = 'Password123!';
 const SEED = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'.split(' ');
 
 /** Drive onboarding from a fullpage onto the create-password screen of a seed-phrase import. */
-export async function openCreatePasswordForImport(page: Page): Promise<void> {
+export async function openCreatePasswordForImport(page: Page, seed = SEED): Promise<void> {
   await openImportTypeScreen(page, 30_000, 15_000);
   await page.getByTestId('import-type-seed-phrase').click();
   await page.getByTestId('import-seed-phrase').waitFor({ timeout: 15_000 });
-  for (let i = 0; i < SEED.length; i++) {
-    await page.locator(`#seed-phrase-input-${i}`).fill(SEED[i]!);
+  for (let i = 0; i < seed.length; i++) {
+    await page.locator(`#seed-phrase-input-${i}`).fill(seed[i]!);
   }
   await page.getByRole('button', { name: /continue/i }).click();
   await expect(page).toHaveURL(/create-password/);
@@ -24,10 +24,10 @@ export async function openCreatePasswordForImport(page: Page): Promise<void> {
  * Budget: welcome 30s + notice 30s + select-type 15s + seed-phrase 15s + create-password 10s +
  * recovery-method 15s + confirmation 30s + telemetry-consent 40s + open-wallet 30s = 215s.
  */
-export async function importWallet(extensionContext: BrowserContext, extensionId: string): Promise<void> {
+export async function importWallet(extensionContext: BrowserContext, extensionId: string, seed = SEED): Promise<void> {
   const page = await extensionContext.newPage();
   await page.goto(`chrome-extension://${extensionId}/fullpage.html`, { waitUntil: 'domcontentloaded' });
-  await openCreatePasswordForImport(page);
+  await openCreatePasswordForImport(page, seed);
   await page.locator('input[placeholder="Enter password"]').first().fill(IMPORTED_WALLET_PASSWORD);
   await page.locator('input[placeholder="Enter password again"]').first().fill(IMPORTED_WALLET_PASSWORD);
   await page.getByRole('button', { name: /continue/i }).click();
