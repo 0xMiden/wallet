@@ -8,20 +8,17 @@ final class BreadRedPacketUITests: XCTestCase {
 
     private func buildSampleClaimUrl() -> URL {
         var bytes = Data()
-        // Version 1, flags = testnet(0x20) | previewMeta(0x10) | equalSplit(0x08) | memo(0x04) | feeDust(0x02) = 0x3E
+        // Testnet group gift with preview metadata, equal split and memo.
         bytes.append(0x01)
-        bytes.append(0x3E)
+        bytes.append(0x3C)
         bytes.append(0x02) // slotCount = 2
         bytes.append(0x00) // slotIndex = 0
         var createdAt = UInt32(120).bigEndian
         bytes.append(contentsOf: withUnsafeBytes(of: &createdAt) { Array($0) })
-        var reclaimAt = UInt32(240).bigEndian
+        var reclaimAt = UInt32(50_000).bigEndian
         bytes.append(contentsOf: withUnsafeBytes(of: &reclaimAt) { Array($0) })
-        bytes.append(Data(repeating: 0x11, count: 15)) // senderAccountId
-        bytes.append(Data(repeating: 0x22, count: 15)) // faucetId
-        bytes.append(Data(repeating: 0x33, count: 15)) // feeDustFaucetId
-        var dust = UInt64(500).bigEndian
-        bytes.append(contentsOf: withUnsafeBytes(of: &dust) { Array($0) })
+        bytes.append(contentsOf: [0x8d, 0xa9, 0x11, 0x72, 0x7d, 0x5b, 0x53, 0x91, 0x6f, 0x2c, 0x22, 0x1c, 0x00, 0xc0, 0x91])
+        bytes.append(contentsOf: [0x4c, 0xbd, 0xca, 0xff, 0xe7, 0x5f, 0x0a, 0x31, 0x74, 0x82, 0x22, 0x4d, 0xae, 0x64, 0x36])
         var perSlot = UInt64(5_000_000).bigEndian
         bytes.append(contentsOf: withUnsafeBytes(of: &perSlot) { Array($0) })
         bytes.append(Data(1...16)) // keyBytes
@@ -29,7 +26,7 @@ final class BreadRedPacketUITests: XCTestCase {
         let symbol = Array("USDCx".utf8)
         bytes.append(UInt8(symbol.count))
         bytes.append(contentsOf: symbol)
-        let memo = Array("iOS Bread Link".utf8)
+        let memo = Array("A little thank-you".utf8)
         bytes.append(UInt8(memo.count))
         bytes.append(contentsOf: memo)
 
@@ -70,8 +67,15 @@ final class BreadRedPacketUITests: XCTestCase {
         XCTAssertTrue(openWallet.waitForExistence(timeout: 35), "The simulator wallet fixture should reach confirmation")
         openWallet.tap()
         XCTAssertTrue(webView.buttons["Open wallet"].waitForNonExistence(timeout: 90), "The wallet should finish setup")
-        let optOut = webView.buttons["Share no data"]
-        if optOut.waitForExistence(timeout: 4) && optOut.isHittable { optOut.tap() }
+        let dontAllow = NSPredicate(format: "label BEGINSWITH[c] 'Don' AND label CONTAINS[c] 'Allow'")
+        let notificationAlert = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+            .buttons.matching(dontAllow).firstMatch
+        if notificationAlert.waitForExistence(timeout: 8) { notificationAlert.tap() }
+        let optOut = webView.buttons["Not now"]
+        XCTAssertTrue(optOut.waitForExistence(timeout: 15), "The simulator should show the usage-data consent screen")
+        if !optOut.isHittable { webView.swipeUp() }
+        XCTAssertTrue(optOut.isHittable, "The usage-data opt-out must be reachable")
+        optOut.tap()
 
         // Launch Apple Messages (com.apple.MobileSMS) and open app drawer / BreadMessagesExtension surface
         let messages = XCUIApplication(bundleIdentifier: "com.apple.MobileSMS")
