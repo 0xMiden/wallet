@@ -718,6 +718,63 @@ describe('native-notifications', () => {
       expect(latestRule()?.snoozedUntilMs).toBe(deadline);
     });
 
+    it.each([
+      { source: 'inbox', alertId: 'evt_delayed_native_snooze', replayDelayMs: 60_000 },
+      { source: 'rule fallback', alertId: undefined, replayDelayMs: 60_000 },
+      { source: 'expired inbox', alertId: 'evt_delayed_native_snooze', replayDelayMs: ALERT_DEFAULT_SNOOZE_MS },
+      { source: 'expired rule fallback', alertId: undefined, replayDelayMs: ALERT_DEFAULT_SNOOZE_MS }
+    ])('uses the original Snooze tap time for a cold $source action', async ({ alertId, replayDelayMs }) => {
+      const tappedAtMs = Date.UTC(2026, 5, 10, 12);
+      const clock = jest.spyOn(Date, 'now').mockReturnValue(tappedAtMs + replayDelayMs);
+      const owner = { accountPublicKey: 'pk_delayed_snooze', network: 'mainnet' };
+      const scope = buildAlertScopeKey(owner.accountPublicKey, owner.network);
+
+      try {
+        const rule = useAlertsStore.getState().addRule(
+          {
+            ...owner,
+            kind: 'spot_price_target',
+            category: 'prices',
+            params: { symbol: 'BTC', direction: 'above', targetPrice: '100000', repeat: true }
+          },
+          tappedAtMs - 1_000
+        );
+        if (alertId) {
+          ingestRemoteInboxItem(
+            {
+              id: alertId,
+              ruleId: rule.id,
+              ruleArmRev: rule.armRevision,
+              kind: 'price_target',
+              category: 'prices',
+              severity: 'normal',
+              redactedTitle: 'Bread',
+              redactedBody: 'Open Bread to review the alert.',
+              createdAt: tappedAtMs - 500
+            },
+            null,
+            owner
+          );
+          await settlePendingOsSnoozes();
+        }
+        mockPushAlertsAvailable = true;
+        mockPushConsumePendingAction.mockResolvedValueOnce({
+          actions: [{ type: 'snooze', route: '/alerts', alertId, ruleId: rule.id, tappedAtMs }]
+        });
+
+        await initNativeNotifications();
+
+        expect(mockPushConsumePendingAction).toHaveBeenCalledTimes(1);
+        const updated = useAlertsStore.getState().rulesByScope[scope]?.find(item => item.id === rule.id);
+        expect(updated).toBeDefined();
+        expect(updated?.snoozedUntilMs).toBe(
+          replayDelayMs < ALERT_DEFAULT_SNOOZE_MS ? tappedAtMs + ALERT_DEFAULT_SNOOZE_MS : undefined
+        );
+      } finally {
+        clock.mockRestore();
+      }
+    });
+
     it('keeps the original Snooze deadline when the same exact armed notification is tapped again', async () => {
       const firstTapAt = Date.UTC(2026, 5, 10, 12);
       const clock = jest.spyOn(Date, 'now').mockReturnValue(firstTapAt);

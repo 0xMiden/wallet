@@ -166,24 +166,25 @@ final class PushAlertsLogicTests: XCTestCase {
         XCTAssertEqual(remoteEventFallback?.category, "predictions")
     }
 
-    func testPendingStoreBuffersPersistsAndDrainsCleanly() {
+    func testPendingStoreBuffersPersistsAndDrainsCleanly() throws {
         let suiteName = "PushAlertsLogicTests.\(UUID().uuidString)"
         let isolatedDefaults = UserDefaults(suiteName: suiteName)!
         defer { isolatedDefaults.removePersistentDomain(forName: suiteName) }
 
         let writerStore = PushAlertsPendingStore(defaults: isolatedDefaults, storageKey: "pending_test")
         let readerStore = PushAlertsPendingStore(defaults: isolatedDefaults, storageKey: "pending_test")
-        let event = PushAlertsActionEvent(
-            type: "snooze",
-            route: "/alerts",
-            alertId: "a_1",
-            ruleId: "rule_7",
-            category: "perps",
-            notificationId: "n_1"
-        )
+        let beforeTap = Int64(Date().timeIntervalSince1970 * 1000)
+        let event = try XCTUnwrap(PushAlertsLogic.extractActionPayload(
+            actionIdentifier: PushAlertsActionIdentifier.snooze24h,
+            userInfo: ["alertId": "a_1", "ruleId": "rule_7", "category": "perps"],
+            notificationIdentifier: "n_1"
+        ))
+        let afterTap = Int64(Date().timeIntervalSince1970 * 1000)
         writerStore.enqueue(event)
-        // Fresh store instance reads persisted UserDefaults across process termination
-        XCTAssertEqual(readerStore.drainAll(), [event])
+        let drained = readerStore.drainAll()
+        XCTAssertEqual(drained, [event])
+        let tappedAtMs = try XCTUnwrap(drained.first?.toJSObject()["tappedAtMs"] as? Int64)
+        XCTAssertTrue((beforeTap...afterTap).contains(tappedAtMs))
         XCTAssertTrue(readerStore.drainAll().isEmpty)
     }
 

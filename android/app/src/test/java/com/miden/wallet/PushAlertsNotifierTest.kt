@@ -103,12 +103,15 @@ class PushAlertsNotifierTest {
             putExtra(PushAlertsLogic.EXTRA_CATEGORY, "perps")
         }
 
+        val beforeTap = System.currentTimeMillis()
         receiver.onReceive(app, intent)
+        val afterTap = System.currentTimeMillis()
         val drained = PushAlertsPendingStore.drainAll(app)
         assertEquals(1, drained.size)
         assertEquals("snooze", drained[0].type)
         assertEquals("rule_9", drained[0].ruleId)
         assertEquals("a_9", drained[0].alertId)
+        assertTrue(drained[0].toJSObject().optLong("tappedAtMs") in beforeTap..afterTap)
         assertTrue(PushAlertsPendingStore.drainAll(app).isEmpty())
     }
 

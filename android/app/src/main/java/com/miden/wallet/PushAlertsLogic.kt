@@ -22,7 +22,8 @@ data class PushAlertsActionEvent(
     val alertId: String? = null,
     val ruleId: String? = null,
     val category: String? = null,
-    val notificationId: String? = null
+    val notificationId: String? = null,
+    val tappedAtMs: Long? = null
 ) {
     fun toJSObject(): JSObject {
         val obj = JSObject()
@@ -32,6 +33,7 @@ data class PushAlertsActionEvent(
         if (!ruleId.isNullOrEmpty()) obj.put("ruleId", ruleId)
         if (!category.isNullOrEmpty()) obj.put("category", category)
         if (!notificationId.isNullOrEmpty()) obj.put("notificationId", notificationId)
+        tappedAtMs?.let { obj.put("tappedAtMs", it) }
         return obj
     }
 }
@@ -252,7 +254,8 @@ object PushAlertsPendingStore {
                         alertId = obj.optString("alertId", "").ifEmpty { null },
                         ruleId = obj.optString("ruleId", "").ifEmpty { null },
                         category = obj.optString("category", "").ifEmpty { null },
-                        notificationId = obj.optString("notificationId", "").ifEmpty { null }
+                        notificationId = obj.optString("notificationId", "").ifEmpty { null },
+                        tappedAtMs = obj.optLong("tappedAtMs", 0L).takeIf { it > 0 }
                     )
                 )
             }
@@ -277,6 +280,7 @@ object PushAlertsPendingStore {
             item.ruleId?.let { obj.put("ruleId", it) }
             item.category?.let { obj.put("category", it) }
             item.notificationId?.let { obj.put("notificationId", it) }
+            item.tappedAtMs?.let { obj.put("tappedAtMs", it) }
             arr.put(obj)
         }
         editor.putString(KEY_QUEUE, arr.toString()).apply()

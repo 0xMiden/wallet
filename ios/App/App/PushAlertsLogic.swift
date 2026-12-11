@@ -23,6 +23,7 @@ struct PushAlertsActionEvent: Equatable, Codable {
     let ruleId: String?
     let category: String?
     let notificationId: String?
+    var tappedAtMs: Int64?
 
     func toJSObject() -> [String: Any] {
         var obj: [String: Any] = [
@@ -40,6 +41,9 @@ struct PushAlertsActionEvent: Equatable, Codable {
         }
         if let notificationId, !notificationId.isEmpty {
             obj["notificationId"] = notificationId
+        }
+        if let tappedAtMs {
+            obj["tappedAtMs"] = tappedAtMs
         }
         return obj
     }
@@ -248,7 +252,8 @@ enum PushAlertsLogic {
                 alertId: alertId,
                 ruleId: ruleId,
                 category: category,
-                notificationId: notificationIdentifier
+                notificationId: notificationIdentifier,
+                tappedAtMs: Int64(Date().timeIntervalSince1970 * 1000)
             )
         }
 
