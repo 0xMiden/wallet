@@ -221,6 +221,39 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
   });
 
   it.each([
+    ['deposit', PredictionsDeposit, mockQuoteDeposit, mockExecuteDeposit],
+    ['withdraw', PredictionsWithdraw, mockQuoteWithdraw, mockExecuteWithdraw]
+  ] as const)('opens %s without initiating a quote for a prefilled amount', async (direction, Screen, quote, execute) => {
+    render(<Screen />);
+    await act(async () => {});
+
+    expect(screen.getByTestId(`predictions-${direction}-amount`)).toHaveValue('');
+    expect(screen.getByTestId(`predictions-${direction}-submit`)).toBeDisabled();
+    expect(quote).not.toHaveBeenCalled();
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['deposit', PredictionsDeposit, mockQuoteDeposit, mockExecuteDeposit, '$49.75'],
+    ['withdraw', PredictionsWithdraw, mockQuoteWithdraw, mockExecuteWithdraw, '$24.90']
+  ] as const)('retries a failed %s quote with the entered amount', async (direction, Screen, quote, execute, net) => {
+    render(<Screen />);
+    await act(async () => {});
+    quote.mockClear();
+    quote.mockRejectedValueOnce(new Error('quote unavailable'));
+    const amount = screen.getByTestId(`predictions-${direction}-amount`);
+    fireEvent.change(amount, { target: { value: '17' } });
+    await waitFor(() => expect(quote).toHaveBeenLastCalledWith(expect.objectContaining({ amountUsd: '17' })));
+    await screen.findByText('predictionsFundingQuoteFailed');
+    fireEvent.click(screen.getByRole('button', { name: 'retry' }));
+    expect(amount).toHaveValue('17');
+    await screen.findByText(net);
+    expect(quote).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText('predictionsFundingQuoteFailed')).not.toBeInTheDocument();
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it.each([
     ['deposit', PredictionsDeposit, mockQuoteDeposit, mockExecuteDeposit, 'predictionsFundingQuoteFailed'],
     ['withdraw', PredictionsWithdraw, mockQuoteWithdraw, mockExecuteWithdraw, 'predictionsWithdrawFailed']
   ] as const)(
