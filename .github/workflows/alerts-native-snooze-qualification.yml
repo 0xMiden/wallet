@@ -1,0 +1,39 @@
+name: Focused native Snooze qualification
+
+on:
+  push:
+    branches: [ci/alerts-cold-snooze-ios-green-20261211]
+
+permissions:
+  contents: read
+
+jobs:
+  ios:
+    runs-on: xcode-27-xlarge
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 6a707f0b0d578979f9ecbb63fe8d254a69c6134a
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = 6a707f0b0d578979f9ecbb63fe8d254a69c6134a
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - uses: ./.github/actions/yarn-install
+      - run: yarn mobile:sync
+      - name: Run the persisted Snooze action test
+        run: |
+          set -eo pipefail
+          udid=$(xcrun simctl list devices available -j | python3 -c "import json,sys; devices=json.load(sys.stdin)['devices']; print(next(d['udid'] for runtime, items in devices.items() if 'iOS' in runtime for d in items if d['name'].startswith('iPhone')))")
+          xcrun simctl bootstatus "$udid" -b
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -destination "id=$udid" \
+            -parallel-testing-enabled NO -skipPackagePluginValidation \
+            -only-testing:AppTests/PushAlertsLogicTests/testPendingStoreBuffersPersistsAndDrainsCleanly \
+            -resultBundlePath "$RUNNER_TEMP/snooze-ios.xcresult" test
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: snooze-ios-tests
+          path: ${{ runner.temp }}/snooze-ios.xcresult
+          if-no-files-found: ignore
