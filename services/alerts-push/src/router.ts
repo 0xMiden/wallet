@@ -835,10 +835,28 @@ export async function routeRequest(
       if (!deviceId) {
         throw new HttpError(400, 'invalid_device_id', 'deviceId is required');
       }
+      const rawBeforeCreatedAt = url.searchParams.get('beforeCreatedAt');
+      const beforeEventId = url.searchParams.get('beforeEventId');
+      const beforeCreatedAt = Number(rawBeforeCreatedAt);
+      const hasCursor = rawBeforeCreatedAt !== null || beforeEventId !== null;
+      if (
+        hasCursor &&
+        (!/^\d{1,16}$/.test(rawBeforeCreatedAt ?? '') ||
+          !Number.isSafeInteger(beforeCreatedAt) ||
+          beforeCreatedAt <= 0 ||
+          !/^[a-z0-9_-]{1,128}$/i.test(beforeEventId ?? ''))
+      ) {
+        throw new HttpError(400, 'invalid_inbox_cursor', 'Provide a valid beforeCreatedAt and beforeEventId pair');
+      }
       const rows = await env.DB.prepare(
-        'SELECT * FROM inbox_events AS e WHERE e.profile_id = ? AND e.created_at > ? AND e.acked_at IS NULL AND NOT EXISTS (SELECT 1 FROM inbox_event_acks AS a WHERE a.profile_id = e.profile_id AND a.event_id = e.event_id AND a.device_id = ?) ORDER BY e.created_at DESC LIMIT 100'
+        `SELECT e.* FROM inbox_events AS e
+         WHERE e.profile_id = ? AND e.created_at > ? AND e.acked_at IS NULL
+           AND NOT EXISTS (SELECT 1 FROM inbox_event_acks AS a
+                           WHERE a.profile_id = e.profile_id AND a.event_id = e.event_id AND a.device_id = ?)
+           ${hasCursor ? 'AND (e.created_at, e.event_id) < (?, ?)' : ''}
+         ORDER BY e.created_at DESC, e.event_id DESC LIMIT 100`
       )
-        .bind(auth.profileId, since, deviceId)
+        .bind(auth.profileId, since, deviceId, ...(hasCursor ? [beforeCreatedAt, beforeEventId] : []))
         .all<InboxEventRecord>();
 
       return reply({

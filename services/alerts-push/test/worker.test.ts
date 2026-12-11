@@ -229,6 +229,24 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     expect((await fetchInbox(boundary)).json.items).toEqual([]);
   });
 
+  it('R5 worker rejects incomplete or out-of-range inbox cursors', async () => {
+    const { accessToken } = await loginAs(makeIdentity(71));
+    const deviceId = 'fixture_r5_cursor';
+    await registerWorkerFixtureDevice(accessToken, deviceId);
+    for (const cursor of [
+      'beforeCreatedAt=1',
+      'beforeEventId=evt_fixture',
+      'beforeCreatedAt=1.5&beforeEventId=evt_fixture',
+      'beforeCreatedAt=9007199254740992&beforeEventId=evt_fixture',
+      'beforeCreatedAt=1&beforeEventId=',
+      `beforeCreatedAt=1&beforeEventId=${'a'.repeat(129)}`
+    ]) {
+      const result = await req('GET', `/v1/inbox?deviceId=${deviceId}&${cursor}`, undefined, accessToken);
+      expect(result.status).toBe(400);
+      expect(result.json.error).toBe('invalid_inbox_cursor');
+    }
+  });
+
   it('keeps the exact alert origin when the originating rules are edited or deleted', async () => {
     const alertIdentity = makeIdentity(45);
     const { accessToken, profileId } = await loginAs(alertIdentity);
@@ -4450,7 +4468,7 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
       insertRule('ak_po_rearm', 'prediction_odds_target', 'predictions', { outcomeId: 41, side: 0, direction: 'above', targetProbability: '95', repeat: true }, { armed: 0 });
       insertRule('ak_perp_fill', 'perps_fill', 'perps', { burnerAddress: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' });
       insertRule('ak_pf', 'prediction_fill', 'predictions', { burnerAddress: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' });
-      insertRule('ak_ps', 'prediction_settlement', 'predictions', { outcomeIds: [41] });
+      insertRule('ak_ps', 'prediction_settlement', 'predictions', { outcomeIds: [42] });
     };
     const recoveredMarginKey = `${authAll1.profileId}:mainnet:margin:0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb:SOL`;
     const seedRuleState = (t: number) => {
@@ -4488,8 +4506,11 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
         if (body.type === 'outcomeMeta') {
           return new Response(
             JSON.stringify({
-              outcomes: [{ outcome: 41, name: 'Test', description: 'Outcome', sideSpecs: [{ name: 'Yes' }, { name: 'No' }] }],
-              questions: [{ settledNamedOutcomes: [41] }]
+              outcomes: [
+                { outcome: 41, name: 'Test', description: 'Outcome', sideSpecs: [{ name: 'Yes' }, { name: 'No' }] },
+                { outcome: 42 }
+              ],
+              questions: [{ settledNamedOutcomes: [42] }]
             }),
             { status: 200 }
           );
@@ -5622,7 +5643,7 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
         ruleId: 'r_c09_po',
         kind: 'prediction_odds_target',
         category: 'predictions',
-        params: { outcomeId: 77, side: 0, direction: 'above', targetProbability: '50' }
+        params: { outcomeId: 78, side: 0, direction: 'above', targetProbability: '50' }
       },
       {
         ruleId: 'r_c09_pf',
@@ -5734,7 +5755,7 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
                 if (reqBody.type === 'outcomeMeta') {
                   return new Response(
                     JSON.stringify({
-                      outcomes: [{ outcome: 77, yesPx: '0.75', settled: true }],
+                      outcomes: [{ outcome: 77, settled: true }, { outcome: 78, yesPx: '0.75' }],
                       questions: [{ settledNamedOutcomes: [77] }]
                     }),
                     { status: 200 }
@@ -5793,7 +5814,7 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
           if (reqBody.type === 'outcomeMeta') {
             return new Response(
               JSON.stringify({
-                outcomes: [{ outcome: 77, yesPx: '0.75', settled: true }],
+                outcomes: [{ outcome: 77, settled: true }, { outcome: 78, yesPx: '0.75' }],
                 questions: [{ settledNamedOutcomes: [77] }]
               }),
               { status: 200 }
