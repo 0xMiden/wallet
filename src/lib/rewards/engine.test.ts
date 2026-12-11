@@ -1126,7 +1126,7 @@ describe('rewards/engine', () => {
         initiatedAt: SEASON_1_START_MS + 3000,
         completedAt: SEASON_1_START_MS + 4000
       };
-      await revisions.put({ source: Repo.Table.Transactions, revision: 'changed' });
+      await revisions.add({});
       jest.mocked(midenClientProxy.getTransactionCommitState).mockRejectedValueOnce(new Error('wasm dead'));
       await pureEngine.refresh();
       expect(syncFuseMod.noteProbeFailure).toHaveBeenCalledWith('rewards-verdict', expect.any(Error));

@@ -54,8 +54,7 @@ export enum Table {
 
 type RewardsEvidenceSource = Table.Transactions | Table.PerpsTransfers | Table.PredictionsTransfers;
 interface RewardsEvidenceRevision {
-  source: RewardsEvidenceSource;
-  revision: string;
+  revision: number;
 }
 
 const rewardsEvidenceStores = {
@@ -545,9 +544,9 @@ function defineSchema(target: Dexie): void {
   });
 
   target.version(4.1).stores({
-    [Table.RewardsTransactionRevision]: 'source',
-    [Table.RewardsPerpsTransferRevision]: 'source',
-    [Table.RewardsPredictionTransferRevision]: 'source'
+    [Table.RewardsTransactionRevision]: '++revision',
+    [Table.RewardsPerpsTransferRevision]: '++revision',
+    [Table.RewardsPredictionTransferRevision]: '++revision'
   });
 
   // Every new transaction row is inserted with add or bulkAdd, so the placeable-`initiatedAt` check
@@ -607,6 +606,8 @@ function installRewardsEvidenceRevisions(target: Dexie): void {
   target.use({
     stack: 'dbcore',
     name: 'RewardsEvidenceRevisions',
+    // Run below Dexie's level 2 hooks so a rejected hook never schedules a revision write.
+    level: 1,
     create: down => ({
       ...down,
       transaction(stores, mode, options) {
@@ -629,10 +630,18 @@ function installRewardsEvidenceRevisions(target: Dexie): void {
             if (!revisions || recipientProjectionWrites.has(req.trans)) return table.mutate(req);
             let revision = revisions.get(name);
             if (!revision) {
-              const value: RewardsEvidenceRevision = { source: name, revision: crypto.randomUUID() };
-              revision = down
-                .table(rewardsEvidenceStores[name])
-                .mutate({ type: 'put', trans: req.trans, values: [value] })
+              const sidecar = down.table(rewardsEvidenceStores[name]);
+              // Clearing the row leaves IndexedDB's key generator intact across views.
+              revision = sidecar
+                .mutate({
+                  type: 'deleteRange',
+                  trans: req.trans,
+                  range: { type: RANGE_ANY, lower: undefined, upper: undefined }
+                })
+                .then(result => {
+                  if (result.numFailures > 0) throw result.failures[0];
+                  return sidecar.mutate({ type: 'add', trans: req.trans, values: [{}] });
+                })
                 .then(result => {
                   if (result.numFailures > 0) throw result.failures[0];
                 });
@@ -755,7 +764,7 @@ export const db = buildTridentDb('TridentMain');
 export const transactions = db.table<ITransaction, string>(Table.Transactions);
 
 export interface RewardsEvidenceSnapshot<T> {
-  revision?: string;
+  revision?: number;
   value: T;
 }
 
@@ -764,9 +773,9 @@ export function readRewardsEvidence<T>(
   previous: RewardsEvidenceSnapshot<T> | undefined,
   read: () => Promise<T>
 ): Promise<RewardsEvidenceSnapshot<T>> {
-  const revisions = db.table<RewardsEvidenceRevision, RewardsEvidenceSource>(rewardsEvidenceStores[source]);
+  const revisions = db.table<RewardsEvidenceRevision, number>(rewardsEvidenceStores[source]);
   return db.transaction('r', [db.table(source), revisions], async () => {
-    const revision = (await revisions.get(source))?.revision;
+    const revision = (await revisions.toCollection().last())?.revision;
     if (previous && previous.revision === revision) return previous;
     return { revision, value: await read() };
   });
