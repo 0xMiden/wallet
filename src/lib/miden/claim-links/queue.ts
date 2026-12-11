@@ -8,6 +8,7 @@ import { admitOutgoingTransaction, hasSpendingLimits, resolveOutgoingSpendUsd } 
 import type { SpendingLimitAuthorization } from 'lib/miden/spending-limits/types';
 import { NoteTypeEnum } from 'lib/miden/types';
 import { isExtension } from 'lib/platform';
+import { withRequestTimeout } from 'lib/remote-json';
 import { b64ToU8, u8ToB64 } from 'lib/shared/helpers';
 import { WalletMessageType, WalletStatus } from 'lib/shared/types';
 import { getIntercom } from 'lib/store';
@@ -479,14 +480,17 @@ export async function queueClaimRedPacketTransaction(params: {
           slots: [claimedSlotRecord]
         };
 
-  await getIntercom().request({
-    type: WalletMessageType.StageEphemeralClaimSecretRequest,
-    txId,
-    secretBase64,
-    ...(fallbackCandidates.length > 0 ? { fallbackCandidates } : {})
-  });
-
+  const intercom = getIntercom();
   try {
+    await intercom.request(
+      {
+        type: WalletMessageType.StageEphemeralClaimSecretRequest,
+        txId,
+        secretBase64,
+        ...(fallbackCandidates.length > 0 ? { fallbackCandidates } : {})
+      },
+      { rejectOnDisconnect: true }
+    );
     await Repo.db.transaction('rw', [Repo.claimPackets, Repo.transactions], async () => {
       const currentPack = await Repo.claimPackets.get(packId);
       if (await hasActiveOrCompletedLocalClaim(currentPack, packId, noteIds))
@@ -495,12 +499,27 @@ export async function queueClaimRedPacketTransaction(params: {
       await Repo.transactions.add(tx);
     });
   } catch (error) {
-    await getIntercom()
-      .request({
-        type: WalletMessageType.DeleteEphemeralClaimSecretRequest,
-        txId
-      })
-      .catch(() => {});
+    await withRequestTimeout(2_000, async signal => {
+      const deleteSecret = () =>
+        intercom.request(
+          { type: WalletMessageType.DeleteEphemeralClaimSecretRequest, txId },
+          { rejectOnDisconnect: true, signal }
+        );
+      try {
+        await deleteSecret();
+      } catch {
+        if (!isExtension() || signal.aborted) return;
+        // The background port normally reconnects after one second.
+        await new Promise<void>(resolve => {
+          const timer = setTimeout(resolve, 1_200);
+          signal.addEventListener('abort', () => {
+            clearTimeout(timer);
+            resolve();
+          }, { once: true });
+        });
+        if (!signal.aborted) await deleteSecret();
+      }
+    }).catch(() => {});
     throw error;
   }
 

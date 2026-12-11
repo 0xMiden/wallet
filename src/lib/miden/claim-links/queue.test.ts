@@ -372,19 +372,21 @@ describe('claim-links queue orchestration', () => {
     expect(rows.map(row => row.id)).toEqual([winner.txId]);
     expect(loser).toBeInstanceOf(ClaimPacketAlreadyClaimedError);
     expect((await Repo.claimPackets.get(winner.packId))?.slots[0]?.txId).toBe(winner.txId);
-    expect(mockIntercomRequest).toHaveBeenCalledWith({
-      type: WalletMessageType.DeleteEphemeralClaimSecretRequest,
-      txId: firstStagedTxId
-    });
-    expect(mockIntercomRequest).not.toHaveBeenCalledWith({
-      type: WalletMessageType.DeleteEphemeralClaimSecretRequest,
-      txId: winner.txId
-    });
+    const cleanupOptions = { rejectOnDisconnect: true, signal: expect.any(AbortSignal) };
+    expect(mockIntercomRequest).toHaveBeenCalledWith(
+      { type: WalletMessageType.DeleteEphemeralClaimSecretRequest, txId: firstStagedTxId },
+      cleanupOptions
+    );
+    expect(mockIntercomRequest).not.toHaveBeenCalledWith(
+      { type: WalletMessageType.DeleteEphemeralClaimSecretRequest, txId: winner.txId },
+      cleanupOptions
+    );
   });
 
-  it('clears the staged claim secret when the extension disconnects before replying', async () => {
+  it.each([false, true])('clears the staged claim secret after disconnect (needs retry: %s)', async needsRetry => {
     const disconnect = new Error('Extension connection closed');
     let stagedTxId = '';
+    let deletes = 0;
     mockIntercomRequest.mockImplementation(async (request: { type?: string; txId?: string; secretBase64?: string }) => {
       const { type, txId, secretBase64 } = request;
       if (type === WalletMessageType.StageEphemeralClaimSecretRequest && txId && secretBase64) {
@@ -393,6 +395,7 @@ describe('claim-links queue orchestration', () => {
         throw disconnect;
       }
       if (type === WalletMessageType.DeleteEphemeralClaimSecretRequest && txId) {
+        if (++deletes === 1 && needsRetry) throw disconnect;
         deleteEphemeralClaimSecret(txId);
         return { type: WalletMessageType.DeleteEphemeralClaimSecretResponse };
       }
@@ -405,6 +408,7 @@ describe('claim-links queue orchestration', () => {
       );
       expect(stagedTxId).not.toBe('');
       expect(peekEphemeralClaimSecret(stagedTxId)).toBeUndefined();
+      expect(deletes).toBe(needsRetry ? 2 : 1);
       expect(await Repo.transactions.count()).toBe(0);
       expect(await Repo.claimPackets.count()).toBe(0);
       expect(mockRequestSWTransactionProcessing).not.toHaveBeenCalled();
@@ -647,7 +651,8 @@ describe('claim-links queue orchestration', () => {
             secretBase64: expect.any(String)
           })
         ])
-      })
+      }),
+      { rejectOnDisconnect: true }
     );
 
     // Pending in-flight claim must also block a duplicate Group claim before settlement
@@ -715,7 +720,8 @@ describe('claim-links queue orchestration', () => {
     );
     expect(await Repo.transactions.count()).toBe(0);
     expect(mockIntercomRequest).not.toHaveBeenCalledWith(
-      expect.objectContaining({ type: WalletMessageType.StageEphemeralClaimSecretRequest })
+      expect.objectContaining({ type: WalletMessageType.StageEphemeralClaimSecretRequest }),
+      { rejectOnDisconnect: true }
     );
 
     jest.mocked(checkPacketSlotStatuses).mockResolvedValueOnce(
@@ -1064,7 +1070,8 @@ describe('claim-links queue orchestration', () => {
     ).rejects.toThrow('dexie down');
     txPutSpy.mockRestore();
     expect(mockIntercomRequest).toHaveBeenCalledWith(
-      expect.objectContaining({ type: WalletMessageType.DeleteEphemeralClaimSecretRequest })
+      expect.objectContaining({ type: WalletMessageType.DeleteEphemeralClaimSecretRequest }),
+      { rejectOnDisconnect: true, signal: expect.any(AbortSignal) }
     );
 
     // Live RPC check skips already-spent slot in queueReclaimRedPacketTransaction

@@ -237,6 +237,20 @@ describe('ClaimRedPacketScreen', () => {
     expect(getPendingClaimLink()).toBeNull();
   });
 
+  it('enables another claim attempt after an extension disconnect without displaying the link', async () => {
+    acceptClaimLink(LINK);
+    mockQueueClaim.mockRejectedValueOnce(new Error(`Extension connection closed ${LINK}`));
+    render(<ClaimRedPacketScreen />);
+
+    fireEvent.click(screen.getByTestId('claim-red-packet-submit'));
+
+    const notice = await screen.findByTestId('claim-red-packet-error');
+    expect(notice).toHaveTextContent('Extension connection closed');
+    expect(notice).not.toHaveTextContent('#v=1&p=');
+    expect(screen.getByTestId('claim-red-packet-submit')).toBeEnabled();
+    expect(getPendingClaimLink()?.url).toBe(LINK);
+  });
+
   it('shows retryable availability when the live slot check is inconclusive', async () => {
     acceptClaimLink(LINK);
     mockInspectAvailability.mockResolvedValueOnce({ state: 'unavailable', remainingSlots: 0, totalSlots: 3 });
