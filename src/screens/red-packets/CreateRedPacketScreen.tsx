@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 
 import useNativeFeeFaucetId from 'app/hooks/useNativeFeeFaucetId';
 import useVerificationBaseFee from 'app/hooks/useVerificationBaseFee';
+import { usePageActive } from 'app/layouts/page-active';
 import { AmountInput } from 'components/AmountInput';
 import { SpendingLimitChallenge } from 'components/SpendingLimitChallenge';
 import { Button, ButtonVariant } from 'components/ui/Button';
@@ -76,6 +77,7 @@ export const CreateRedPacketScreen: FC = () => {
 
 const CreateRedPacketForm: FC<{ accountId: string; networkId: string }> = ({ accountId, networkId }) => {
   const { t } = useTranslation();
+  const pageActive = usePageActive();
   const allTokensMetadata = useAllTokensBaseMetadata();
   const { data: balances = [] } = useAllBalances(accountId, allTokensMetadata);
   const nativeFeeFaucetId = useNativeFeeFaucetId();
@@ -119,7 +121,7 @@ const CreateRedPacketForm: FC<{ accountId: string; networkId: string }> = ({ acc
       ? row
       : undefined;
   const fundingCompleted = fundingRow?.status === ITransactionStatus.Completed;
-  const readyToShare = fundingCompleted && shareAvailable === true;
+  const readyToShare = pageActive && fundingCompleted && shareAvailable === true;
   const fundingFailed =
     fundingRow?.status === ITransactionStatus.Failed &&
     (fundingRow.neverCommittedAt !== undefined ||
@@ -147,7 +149,8 @@ const CreateRedPacketForm: FC<{ accountId: string; networkId: string }> = ({ acc
   }, [fundingFailed, t]);
 
   useEffect(() => {
-    if (!result || !fundingCompleted) return;
+    setShareAvailable(undefined);
+    if (!result || !fundingCompleted || !pageActive) return;
     let current = true;
     let retry: number | undefined;
     const deadline = performance.now() + SHARE_READY_WINDOW_MS;
@@ -175,7 +178,7 @@ const CreateRedPacketForm: FC<{ accountId: string; networkId: string }> = ({ acc
       current = false;
       window.clearTimeout(retry);
     };
-  }, [result, fundingCompleted, shareCheck]);
+  }, [result, fundingCompleted, pageActive, shareCheck]);
 
   const activeToken = selectedFaucetId ? balances.find(balance => balance.tokenId === selectedFaucetId) : balances[0];
   const activeFaucetId = activeToken?.tokenId ?? '';

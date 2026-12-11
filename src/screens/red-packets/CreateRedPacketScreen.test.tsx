@@ -3,6 +3,7 @@ import React from 'react';
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
+import { PageActiveContext } from 'app/layouts/page-active';
 import type { SpendingLimitChallengeProps } from 'components/SpendingLimitChallenge';
 import { ITransactionStatus } from 'lib/miden/db/types';
 import { createSpendingLimitAuthorization } from 'lib/miden/spending-limits/authorization';
@@ -298,6 +299,34 @@ describe('CreateRedPacketScreen', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it('waits until Create is visible again before opening sharing', async () => {
+    let resolveCoveredRead: (indices: number[]) => void = () => {};
+    mockListClaimablePacketSlotIndices.mockReturnValueOnce(
+      new Promise<number[]>(resolve => {
+        resolveCoveredRead = resolve;
+      })
+    );
+    const page = (active: boolean) => (
+      <PageActiveContext.Provider value={active}>
+        <CreateRedPacketScreen />
+      </PageActiveContext.Provider>
+    );
+    const { rerender } = render(page(true));
+    fireEvent.change(screen.getByTestId('red-packet-amount-input'), { target: { value: '3' } });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('create-red-packet-submit'));
+    });
+    expect(mockListClaimablePacketSlotIndices).toHaveBeenCalledTimes(1);
+
+    rerender(page(false));
+    await act(async () => resolveCoveredRead([0]));
+    expect(screen.queryByTestId('create-share-sheet')).not.toBeInTheDocument();
+
+    rerender(page(true));
+    expect(await screen.findByTestId('create-share-sheet')).toBeVisible();
+    expect(mockListClaimablePacketSlotIndices).toHaveBeenCalledTimes(2);
   });
 
   it('keeps the draft editable when funding fails without exposing share links', async () => {
