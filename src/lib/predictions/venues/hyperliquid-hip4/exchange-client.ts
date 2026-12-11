@@ -116,7 +116,7 @@ export function buildPredictionsOrderAction(input: PlacePredictionOrderInput): H
   });
 }
 
-type PendingPredictionOrder = PendingCloidEntry & { venueKey?: string };
+type PendingPredictionOrder = PendingCloidEntry & { network?: HyperliquidNetwork };
 
 export interface Hip4ExchangeClient {
   ensureAgentApproved: (
@@ -170,6 +170,7 @@ export interface Hip4ExchangeClient {
 
 export function buildHip4ExchangeClient(opts: {
   apiUrl: string;
+  network?: HyperliquidNetwork;
   signer: PredictionsSignerPort;
   infoClient: Hip4InfoClient;
   fetchImpl?: typeof fetch;
@@ -199,20 +200,34 @@ export function buildHip4ExchangeClient(opts: {
     return env;
   };
 
-  const matchesVenue = (entry: PendingPredictionOrder) =>
-    entry.venueKey === undefined || entry.venueKey === exchangeUrl;
+  const matchesNetwork = (entry: PendingPredictionOrder) =>
+    entry.network === undefined || opts.network === undefined || entry.network === opts.network;
 
   async function readPendingJournal(): Promise<PendingPredictionOrder[]> {
     const existingMap = await storage.get([PREDICTIONS_PENDING_CLOIDS_STORAGE_KEY]);
     const raw = existingMap?.[PREDICTIONS_PENDING_CLOIDS_STORAGE_KEY];
-    return Array.isArray(raw) ? (raw as PendingPredictionOrder[]) : [];
+    if (raw === undefined) return [];
+    if (
+      !Array.isArray(raw) ||
+      !raw.every(
+        entry =>
+          entry &&
+          typeof entry.cloid === 'string' &&
+          typeof entry.user === 'string' &&
+          Number.isFinite(entry.submittedAt) &&
+          (entry.network === undefined || entry.network === 'mainnet' || entry.network === 'testnet')
+      )
+    ) {
+      throw new Error('Stored Predictions order journal is invalid');
+    }
+    return raw;
   }
 
   async function reservePendingOrder(entry: PendingPredictionOrder): Promise<void> {
     await withPerpsMutex('predictions-cloid-journal', async () => {
       const now = getNow();
       const pending = (await readPendingJournal()).filter(e => now - e.submittedAt < PREDICTIONS_PENDING_CLOID_TTL_MS);
-      if (pending.some(e => matchesVenue(e) && e.user.toLowerCase() === entry.user.toLowerCase())) {
+      if (pending.some(e => matchesNetwork(e) && e.user.toLowerCase() === entry.user.toLowerCase())) {
         throw new PredictionsError(
           'UNKNOWN',
           'predictionsOrderSubmitFailed',
@@ -226,7 +241,7 @@ export function buildHip4ExchangeClient(opts: {
   async function clearPendingCloidsInner(cloids: Hex[]): Promise<number> {
     const removeSet = new Set(cloids.map(c => c.toLowerCase()));
     const existing = await readPendingJournal();
-    const kept = existing.filter(e => !matchesVenue(e) || !removeSet.has(e.cloid.toLowerCase()));
+    const kept = existing.filter(e => !matchesNetwork(e) || !removeSet.has(e.cloid.toLowerCase()));
     await storage.set({ [PREDICTIONS_PENDING_CLOIDS_STORAGE_KEY]: kept });
     return kept.length;
   }
@@ -443,7 +458,7 @@ export function buildHip4ExchangeClient(opts: {
         coin,
         asset,
         user: input.burnerAddress,
-        venueKey: exchangeUrl,
+        network: opts.network,
         submittedAt: getNow()
       };
       await reservePendingOrder(journal);
@@ -597,7 +612,7 @@ export function buildHip4ExchangeClient(opts: {
       const promise = (async () => {
         const snapshot = await withPerpsMutex('predictions-cloid-journal', async () => {
           const all = await readPendingJournal();
-          const mine = all.filter(e => matchesVenue(e) && e.user.toLowerCase() === targetUser);
+          const mine = all.filter(e => matchesNetwork(e) && e.user.toLowerCase() === targetUser);
           return { mine, totalCount: all.length };
         });
         if (snapshot.mine.length === 0) {

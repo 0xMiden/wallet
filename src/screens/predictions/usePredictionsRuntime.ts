@@ -319,6 +319,7 @@ export function usePredictionsRuntime(): PredictionsRuntimeState {
   const apiUrl = predictionsConfig?.apiUrl ?? PREDICTIONS_DEFAULT_MAINNET_API_URL;
   const wsUrl = predictionsConfig?.wsBaseUrl ?? PREDICTIONS_DEFAULT_MAINNET_WS_URL;
   const hasPredictionsConfig = Boolean(predictionsConfig);
+  const venueNetwork = predictionsConfig?.isTestnet ? 'testnet' : 'mainnet';
 
   const pageActive = usePageActive();
   const burners = usePredictionsStore(s => s.burners);
@@ -347,7 +348,7 @@ export function usePredictionsRuntime(): PredictionsRuntimeState {
     };
   }, []);
 
-  const venueKey = hasPredictionsConfig ? `${venueId}|${apiUrl}|${wsUrl}` : null;
+  const venueKey = hasPredictionsConfig ? `${venueId}|${venueNetwork}|${apiUrl}|${wsUrl}` : null;
   activePredictionsVenueKey = venueKey;
   const venueEntry = useMemo(() => {
     if (!venueKey) return null;
@@ -357,6 +358,7 @@ export function usePredictionsRuntime(): PredictionsRuntimeState {
       key: venueKey,
       client: createPredictionVenueClient(venueId, {
         apiUrl,
+        network: venueNetwork,
         wsUrl,
         signer: buildWalletPredictionsSigner(),
         onWsStatusChange: status => usePredictionsStore.getState().setWsStatus(status),
@@ -380,7 +382,7 @@ export function usePredictionsRuntime(): PredictionsRuntimeState {
     sharedVenueClients.set(venueKey, created);
     return created;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- entryRevision forces re-acquisition after disposal/reset
-  }, [apiUrl, entryRevision, venueId, venueKey, wsUrl]);
+  }, [apiUrl, entryRevision, venueId, venueKey, venueNetwork, wsUrl]);
   const venueClient = venueEntry?.client ?? null;
 
   useEffect(() => {

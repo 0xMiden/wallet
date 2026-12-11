@@ -254,6 +254,7 @@ describe('HIP-4 exchange client and order action construction', () => {
 
     const exchange = buildHip4ExchangeClient({
       apiUrl: 'https://api.example',
+      network: 'mainnet',
       signer,
       infoClient,
       fetchImpl,
@@ -298,6 +299,7 @@ describe('HIP-4 exchange client and order action construction', () => {
 
     const reopened = buildHip4ExchangeClient({
       apiUrl: 'https://new-endpoint.example',
+      network: 'mainnet',
       signer,
       infoClient,
       fetchImpl,
