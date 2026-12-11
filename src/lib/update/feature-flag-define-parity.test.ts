@@ -104,11 +104,12 @@ describe('remote config defines', () => {
   });
 
   it.each(CONFIGS.flatMap(config => REMOTE_CONFIG_KEYS.map(key => [config, key])))(
-    '%s forwards %s with an empty default',
+    '%s forwards %s with its expected default',
     (config, key) => {
       const defines = defineSource(readSource(config));
       expect(occurrences(defines, `'process.env.${key}':`)).toBe(1);
-      expect(defines).toMatch(defineEntry(key, `process.env.${key} ?? ''`));
+      const defaultValue = key === 'MODE_ENV' ? 'development' : '';
+      expect(defines).toMatch(defineEntry(key, `process.env.${key} ?? '${defaultValue}'`));
     }
   );
 
