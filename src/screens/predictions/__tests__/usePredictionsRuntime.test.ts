@@ -176,18 +176,6 @@ describe('usePredictionsRuntime', () => {
     });
   });
 
-  it('hydrates burners, fetches markets & snapshot, and resets WS on unmount', async () => {
-    const { result, unmount } = renderHook(() => usePredictionsRuntime());
-
-    await waitFor(() => expect(mockFetchMarkets).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(usePredictionsStore.getState().markets).toHaveLength(1));
-    await waitFor(() => expect(usePredictionsStore.getState().burnerSnapshots[0]?.spotUsdcUsd).toBe('20'));
-
-    expect(result.current.canOpenPredictions).toBe(true);
-    unmount();
-    expect(mockResetWs).toHaveBeenCalled();
-  });
-
   it('refreshes consent after the mounted runtime recovers its storage listener', async () => {
     const extension = jest.spyOn(platform, 'isExtension').mockReturnValue(true);
     const attach = jest.mocked(browser.storage.onChanged.addListener);
@@ -221,6 +209,18 @@ describe('usePredictionsRuntime', () => {
       jest.useRealTimers();
       extension.mockRestore();
     }
+  });
+
+  it('hydrates burners, fetches markets & snapshot, and resets WS on unmount', async () => {
+    const { result, unmount } = renderHook(() => usePredictionsRuntime());
+
+    await waitFor(() => expect(mockFetchMarkets).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(usePredictionsStore.getState().markets).toHaveLength(1));
+    await waitFor(() => expect(usePredictionsStore.getState().burnerSnapshots[0]?.spotUsdcUsd).toBe('20'));
+
+    expect(result.current.canOpenPredictions).toBe(true);
+    unmount();
+    expect(mockResetWs).toHaveBeenCalled();
   });
 
   it('can suppress private alert reads without suppressing snapshot refreshes', async () => {
