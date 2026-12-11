@@ -222,7 +222,8 @@ describe('usePerpsRuntime', () => {
         return unsubscribe;
       })
     );
-    const wrapper = ({ children }: React.PropsWithChildren) => React.createElement(PerpsRuntimeProvider, null, children);
+    const wrapper = ({ children }: React.PropsWithChildren) =>
+      React.createElement(PerpsRuntimeProvider, null, children);
     const { result, rerender, unmount } = renderHook(() => usePerpsRuntime(), { wrapper });
     try {
       await waitFor(() => expect(mockBuildPerpsWsManager).toHaveBeenCalledTimes(1));

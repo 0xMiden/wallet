@@ -375,7 +375,10 @@ describe('PerpsMarketDetail', () => {
     act(() => {
       oldInterval(candle);
       oldFeed({ ...candle, i: '15m' });
-      currentFeed([{ ...candle, i: '15m', s: 'ETH' }, { ...candle, i: '15m', c: 'NaN' }]);
+      currentFeed([
+        { ...candle, i: '15m', s: 'ETH' },
+        { ...candle, i: '15m', c: 'NaN' }
+      ]);
     });
     expect(screen.queryByTestId('recharts-area-chart')).not.toBeInTheDocument();
 

@@ -25,11 +25,13 @@ import type { PerpsBurnerAccountSnapshot } from 'lib/perps/types';
 import { usePerpsAvailability } from 'lib/perps/use-perps-availability';
 import { fetchBurnerAccountSnapshot, isMissingEvmKeyError } from 'lib/perps/use-perps-exposure-bootstrap';
 import { runSharedPerpsTransferReconcile } from 'lib/perps/use-perps-transfer-reconciler';
-import { buildPerpsWsManager } from 'lib/perps/ws-manager';
+import { buildPerpsWsManager, type PerpsWsManager } from 'lib/perps/ws-manager';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import type { PerpsConfig } from 'lib/remote-config/schema';
 import { selectPerpsConfig } from 'lib/remote-config/values';
 import { useWalletStore } from 'lib/store';
+
+import type { SubscribePerpsCandles } from './usePerpsCandles';
 
 const PERPS_RECONCILE_INTERVAL_MS = 15_000;
 
@@ -89,6 +91,7 @@ export interface PerpsRuntimeState {
   perpsConfig: PerpsConfig | null;
   accountPublicKey: string;
   infoClient: PerpsInfoClient | null;
+  subscribeCandles: SubscribePerpsCandles;
   exchangeClient: PerpsExchangeClient | null;
   marketsError: boolean;
   refreshSnapshot: (burnerIndex?: number) => Promise<void>;
@@ -117,6 +120,7 @@ interface PerpsRuntimeLease {
 interface PerpsFeedIdentity {
   wsUrl: string;
   lease: PerpsRuntimeLease;
+  manager: PerpsWsManager;
 }
 
 function readWalletAccountPublicKey(): string {
@@ -203,6 +207,11 @@ function usePerpsRuntimeInternal({
   const committedFeedRef = useRef<PerpsFeedIdentity | null>(null);
   const snapshotSeqByBurnerRef = useRef<Map<number, number>>(new Map());
   const marketsSeqRef = useRef(0);
+  const feedIsCurrent = useCallback(
+    (feed: PerpsFeedIdentity) =>
+      committedFeedRef.current === feed && getPerpsExposureResetEpoch() === feed.lease.exposureResetEpoch,
+    []
+  );
   useLayoutEffect(() => {
     const burnerSequences = snapshotSeqByBurnerRef.current;
     committedLeaseRef.current = runtimeLease;
@@ -219,12 +228,35 @@ function usePerpsRuntimeInternal({
       committedFeedRef.current = null;
       return;
     }
-    const identity: PerpsFeedIdentity = { wsUrl, lease };
+    const identity: PerpsFeedIdentity = {
+      wsUrl,
+      lease,
+      manager: buildPerpsWsManager({
+        wsUrl,
+        onStatusChange: status => {
+          if (feedIsCurrent(identity)) usePerpsStore.getState().setWsStatus(status);
+        },
+        onStaleChange: stale => {
+          if (feedIsCurrent(identity)) usePerpsStore.getState().setFeedStale(stale);
+        }
+      })
+    };
     committedFeedRef.current = identity;
     return () => {
       if (committedFeedRef.current === identity) committedFeedRef.current = null;
     };
-  }, [runtimeLease, wsUrl]);
+  }, [feedIsCurrent, runtimeLease, wsUrl]);
+
+  const subscribeCandles = useCallback<SubscribePerpsCandles>(
+    (coin, interval, receive) => {
+      const feed = committedFeedRef.current;
+      if (!feed || feed.wsUrl !== wsUrl || feed.lease !== runtimeLease || !feedIsCurrent(feed)) return () => undefined;
+      return feed.manager.subscribe({ type: 'candle', coin, interval }, payload => {
+        if (feedIsCurrent(feed)) receive(payload);
+      });
+    },
+    [feedIsCurrent, runtimeLease, wsUrl]
+  );
 
   const refreshSnapshot = useCallback(
     async (burnerIndex?: number) => {
@@ -323,25 +355,11 @@ function usePerpsRuntimeInternal({
       setMarketsError(false);
       return undefined;
     }
-    let cancelled = false;
-    const feedIsCurrent = () =>
-      !cancelled && committedFeedRef.current === feed && getPerpsExposureResetEpoch() === feed.lease.exposureResetEpoch;
     void refreshMarkets();
 
-    const ws = buildPerpsWsManager({
-      wsUrl,
-      onStatusChange: status => {
-        if (!feedIsCurrent()) return;
-        usePerpsStore.getState().setWsStatus(status);
-      },
-      onStaleChange: stale => {
-        if (!feedIsCurrent()) return;
-        usePerpsStore.getState().setFeedStale(stale);
-      }
-    });
-
+    const ws = feed.manager;
     const unsubWs = ws.subscribe({ type: 'allMids' }, payload => {
-      if (!feedIsCurrent() || !payload || typeof payload !== 'object') return;
+      if (!feedIsCurrent(feed) || !payload || typeof payload !== 'object') return;
       const mids = (payload as { mids?: Record<string, string> }).mids;
       if (mids && typeof mids === 'object') {
         usePerpsStore.getState().applyMids(mids);
@@ -351,12 +369,20 @@ function usePerpsRuntimeInternal({
     const unregisterReset = registerPerpsWsResetHook(() => ws.reset());
 
     return () => {
-      cancelled = true;
       unsubWs();
       unregisterReset();
       ws.reset();
     };
-  }, [accountPublicKey, exposureResetEpoch, infoClient, publicOnly, refreshMarkets, runtimeLease, wsUrl]);
+  }, [
+    accountPublicKey,
+    exposureResetEpoch,
+    feedIsCurrent,
+    infoClient,
+    publicOnly,
+    refreshMarkets,
+    runtimeLease,
+    wsUrl
+  ]);
 
   // Hydrate snapshots for all listed burners once Vault returns the burner list or a new burner is added.
   useEffect(() => {
@@ -521,6 +547,7 @@ function usePerpsRuntimeInternal({
       perpsConfig,
       accountPublicKey,
       infoClient,
+      subscribeCandles,
       exchangeClient,
       marketsError,
       refreshSnapshot,
@@ -535,7 +562,8 @@ function usePerpsRuntimeInternal({
       perpsConfig,
       refreshMarkets,
       refreshSnapshot,
-      snapshot
+      snapshot,
+      subscribeCandles
     ]
   );
 }
