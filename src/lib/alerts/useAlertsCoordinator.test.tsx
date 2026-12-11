@@ -1406,6 +1406,40 @@ describe('useAlertsCoordinator', () => {
     }
   });
 
+  it('does not delete an unbound legacy registration at the current endpoint on opt-out', async () => {
+    jest.useFakeTimers();
+    const previousSnapshot = mockSnapshot;
+    mockSnapshot = {
+      ...previousSnapshot,
+      config: {
+        ...previousSnapshot.config,
+        alerts: { ...previousSnapshot.config.alerts, serviceUrl: 'https://alerts-current.example' }
+      }
+    };
+    useAlertsStore.setState({ hydrated: true });
+    useAlertsStore.getState().setPreferences({ enabled: true, remotePushOptIn: false });
+    useAlertsStore.getState().setRemoteSyncState({
+      deviceId: 'legacy_device',
+      registrationId: 'legacy_registration',
+      profileRegistered: true,
+      registeredAccountPublicKey: 'pk_coord'
+    });
+    mockUnregisterDevice.mockResolvedValue(false);
+
+    const coordinator = render(<CoordinatorHarness />);
+    try {
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(3_200);
+      });
+      expect(mockUnregisterDevice).not.toHaveBeenCalled();
+      expect(mockFetchInbox).not.toHaveBeenCalled();
+    } finally {
+      coordinator.unmount();
+      mockSnapshot = previousSnapshot;
+      jest.useRealTimers();
+    }
+  });
+
   it('guards cold-start unregister, preserves state on failed unregister, serializes pollers with fresh markets, and notifies on desktop', async () => {
     const prevSnapshot = mockSnapshot;
     const sink = jest.fn();
