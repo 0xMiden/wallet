@@ -423,6 +423,29 @@ describe('claim-links queue orchestration', () => {
     }
   });
 
+  it('releases a packet history refresh when the height reply never arrives', async () => {
+    jest.useFakeTimers();
+    mockIntercomRequest.mockImplementationOnce((_request, options?: IntercomRequestOptions) => {
+      return new Promise<never>((_resolve, reject) => {
+        options?.signal?.addEventListener('abort', () => reject(new Error('Aborted')), { once: true });
+      });
+    });
+    try {
+      const completed = jest.fn();
+      void getClaimPacketSyncHeight().then(completed);
+      await jest.advanceTimersByTimeAsync(4_999);
+      expect(completed).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(1);
+      expect(completed).toHaveBeenCalledWith(0);
+      expect(mockIntercomRequest).toHaveBeenCalledWith(
+        { type: WalletMessageType.GetClaimPacketSyncHeightRequest },
+        { rejectOnDisconnect: true, signal: expect.any(AbortSignal) }
+      );
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('returns the original disconnect when claim cleanup gets no reply', async () => {
     const disconnect = new Error('Extension connection closed');
     let stageCalled = () => {};
