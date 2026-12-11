@@ -1,5 +1,5 @@
 name: Native notifications coverage diagnostic
-run-name: Native coverage shard 3/7 b9281df22e91d32128b989edbc0d7b5cfd23d37e
+run-name: Native coverage shard 3/7 4bf5a8ba171e3909eff378d4879d3494818cf8a3
 on:
   push:
     branches: [ci/alerts-2592-native-snooze-shard-trace]
@@ -20,11 +20,11 @@ jobs:
       - name: Check Out Code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: b9281df22e91d32128b989edbc0d7b5cfd23d37e
+          ref: 4bf5a8ba171e3909eff378d4879d3494818cf8a3
           persist-credentials: false
 
       - name: Confirm tested revision
-        run: test "$(git rev-parse HEAD)" = "b9281df22e91d32128b989edbc0d7b5cfd23d37e"
+        run: test "$(git rev-parse HEAD)" = "4bf5a8ba171e3909eff378d4879d3494818cf8a3"
 
       - name: Use Node 22
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
