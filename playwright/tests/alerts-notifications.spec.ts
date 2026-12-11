@@ -514,7 +514,7 @@ test('actionable alerts full E2E: zero-egress default, chart target line, E2EE r
   await expect.poll(() => page.url(), { timeout: 10_000 }).not.toContain('action=');
   await snap(page, '09-urgent-liquidation-drawer.png');
 
-  // 10. Locked-wallet deep-link replay: lock wallet, persist pending route, unlock -> lands directly on /perps/position/BTC with drawer auto-open
+  // 10. The locked wallet consumes a pending inbox action after unlock.
   await page.keyboard.press('Escape');
   await page.evaluate(async alertId => {
     const intercom = (globalThis as unknown as { __TEST_INTERCOM__?: { request: (req: unknown) => Promise<unknown> } })
