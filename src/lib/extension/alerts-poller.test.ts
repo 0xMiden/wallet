@@ -1,5 +1,14 @@
+import { sha256 } from '@noble/hashes/sha2';
+import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils';
+import { waitFor } from '@testing-library/react';
+
 import { sharedAlertsApiClient } from 'lib/alerts/api-client';
-import { ALERTS_EXTENSION_POLLER_STATE_KEY, ALERTS_STORE_STORAGE_KEY } from 'lib/alerts/constants';
+import {
+  ALERT_DEFAULT_SNOOZE_MS,
+  ALERTS_DEVICE_ID_KEY,
+  ALERTS_EXTENSION_POLLER_STATE_KEY,
+  ALERTS_STORE_STORAGE_KEY
+} from 'lib/alerts/constants';
 import { buildAlertScopeKey, useAlertsStore } from 'lib/alerts/store';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
@@ -273,6 +282,142 @@ describe('extension MV3 alerts poller & notification action router', () => {
       jest.mocked(getBridgeConfigSnapshot).mockReturnValue(initial);
       fetchInbox.mockRestore();
       acknowledge.mockRestore();
+    }
+  });
+
+  it('recovers a server-only Watch snooze without renewing the tap deadline or claiming twice', async () => {
+    sharedAlertsApiClient.clearSession();
+    enableRemoteInbox(true);
+    const endpoint = 'https://alerts.example';
+    const accountPublicKey = 'pk_poll_race';
+    const deviceId = 'dev_poll_race';
+    const profileId = 'profile_watch_snooze';
+    const network = getEffectiveNetworkName();
+    const scope = buildAlertScopeKey(accountPublicKey, network);
+    const registeredOrigin = { deviceId, registeredEndpoint: endpoint };
+    useAlertsStore.getState().setRemoteSyncState(registeredOrigin);
+    mockStorage.set(ALERTS_DEVICE_ID_KEY, deviceId);
+
+    const tappedAt = Date.UTC(2026, 5, 10, 12);
+    const hourMs = 60 * 60 * 1000;
+    let clockMs = tappedAt;
+    const clock = jest.spyOn(Date, 'now').mockImplementation(() => clockMs);
+    const ruleId = 'watch_pf_server_only_snooze_d1';
+    const eventId = 'evt_watch_snooze';
+    const expectedArmRevision = 9;
+    const item = {
+      id: eventId,
+      ruleId,
+      ruleArmRev: expectedArmRevision,
+      originNetwork: network,
+      accountRef: bytesToHex(sha256(utf8ToBytes(accountPublicKey))),
+      kind: 'perps_fill',
+      category: 'perps',
+      severity: 'normal',
+      redactedTitle: 'Bread',
+      redactedBody: 'Open Bread to view updated activity.',
+      createdAt: tappedAt - 1_000
+    };
+    const target = {
+      route: '/alerts',
+      alertId: eventId,
+      ruleId,
+      ruleArmRev: 4,
+      accountPublicKey,
+      network,
+      createdAt: tappedAt - 2_000
+    };
+    const originalNotification = 'miden-alert-watch-snooze-original';
+    const duplicateNotification = 'miden-alert-watch-snooze-duplicate';
+    const sessionToken = 'fixture_watch_snooze_bearer';
+    const response = (body: unknown, status = 200): Response =>
+      ({ ok: status >= 200 && status < 300, status, text: async () => JSON.stringify(body) }) as Response;
+    let inboxReads = 0;
+    let activePosts = 0;
+    let maxActivePosts = 0;
+    const posts: Array<{ url: string; authorization: string | undefined; body: unknown }> = [];
+    let finishFirstPost!: (reply: Response) => void;
+    const firstResponse = new Promise<Response>(resolve => { finishFirstPost = resolve; });
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+      const url = new URL(String(input));
+      if (url.origin !== endpoint) throw new Error('Unexpected alerts endpoint');
+      if (url.pathname === '/v1/auth/nonce') return response({ nonce: 'watch_snooze_nonce' });
+      if (url.pathname === '/v1/auth/login') {
+        return response({ accessToken: sessionToken, expiresIn: 24 * 60 * 60, profileId });
+      }
+      if (url.pathname === '/v1/inbox' && init?.method === 'GET') {
+        inboxReads += 1;
+        return response({ profileId, items: inboxReads === 1 ? [item] : [] });
+      }
+      if (url.pathname === '/v1/inbox/ack') return response({ ok: true });
+      if (url.pathname === `/v1/rules/${ruleId}/snooze` && init?.method === 'POST') {
+        const headers = init.headers as Record<string, string> | undefined;
+        const body = JSON.parse(String(init.body)) as { expectedArmRevision?: number };
+        posts.push({ url: url.href, authorization: headers?.authorization, body });
+        activePosts += 1;
+        maxActivePosts = Math.max(maxActivePosts, activePosts);
+        try {
+          return posts.length === 1
+            ? await firstResponse
+            : response({ ok: true, applied: body.expectedArmRevision === expectedArmRevision });
+        } finally {
+          activePosts -= 1;
+        }
+      }
+      throw new Error('Unexpected alerts request');
+    };
+    mockGetAlertsPublicKey.mockResolvedValue('02fixture_watch_snooze_identity');
+    mockSignAlertsLogin.mockResolvedValue('fixture_watch_snooze_signature');
+    const expectedPost = (elapsedMs: number) => ({
+      url: `${endpoint}/v1/rules/${ruleId}/snooze`,
+      authorization: `Bearer ${sessionToken}`,
+      body: { durationMs: ALERT_DEFAULT_SNOOZE_MS - elapsedMs, expectedArmRevision }
+    });
+    const inFlight: Promise<unknown>[] = [];
+    try {
+      await saveNotificationTarget({ ...target, notificationId: originalNotification });
+      await handleExtensionNotificationButtonClick(originalNotification, 1);
+      expect(useAlertsStore.getState().rulesByScope[scope] ?? []).toHaveLength(0);
+      expect(useAlertsStore.getState().inboxByScope[scope] ?? []).toHaveLength(0);
+      expect(posts).toEqual([]);
+
+      clockMs = tappedAt + 2 * hourMs;
+      inFlight.push(handleExtensionAlertsAlarm());
+      await waitFor(() => {
+        expect(inboxReads).toBe(1);
+        expect(useAlertsStore.getState().inboxByScope[scope]).toEqual([
+          expect.objectContaining({ id: eventId, ruleId, ruleArmRev: expectedArmRevision, createdAt: item.createdAt })
+        ]);
+      });
+      expect(mockSignAlertsLogin).toHaveBeenCalledTimes(1);
+      await waitFor(() => expect(posts).toEqual([expectedPost(2 * hourMs)]));
+
+      await saveNotificationTarget({ ...target, notificationId: duplicateNotification });
+      inFlight.push(handleExtensionNotificationButtonClick(duplicateNotification, 1));
+      await waitFor(() => expect(mockNotifClear).toHaveBeenCalledWith(duplicateNotification));
+      await new Promise<void>(resolve => setTimeout(resolve, 0));
+      expect(activePosts).toBe(1);
+      expect(posts).toEqual([expectedPost(2 * hourMs)]);
+
+      clockMs = tappedAt + 5 * hourMs;
+      finishFirstPost(response({ error: 'service_unavailable' }, 503));
+      await Promise.all(inFlight);
+      await handleExtensionAlertsAlarm();
+      await waitFor(() => expect(posts).toEqual([expectedPost(2 * hourMs), expectedPost(5 * hourMs)]));
+      expect(maxActivePosts).toBe(1);
+      expect(inboxReads).toBeGreaterThanOrEqual(2);
+
+      await handleExtensionAlertsAlarm();
+      expect(posts).toHaveLength(2);
+    } finally {
+      finishFirstPost(response({ error: 'service_unavailable' }, 503));
+      await Promise.allSettled(inFlight);
+      mockGetAlertsPublicKey.mockResolvedValue(null);
+      mockSignAlertsLogin.mockResolvedValue(null);
+      globalThis.fetch = originalFetch;
+      sharedAlertsApiClient.clearSession();
+      clock.mockRestore();
     }
   });
 
