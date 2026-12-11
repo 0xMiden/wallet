@@ -16,9 +16,13 @@ import { sanitizeAlertRoute } from 'lib/alerts/deep-link';
 import {
   cacheAccountScopeRefs,
   notifyIngestedAlertEvent,
+  performOsSnoozeAction,
   registerPlatformNotificationSink,
   registerUnreadBadgeUpdater,
+  resetOsSnoozeClaimsForTests,
+  settlePendingOsSnoozes,
   stageRemoteInboxItem,
+  waitForOsSnoozeClaims,
   type PlatformNotificationPayload
 } from 'lib/alerts/dispatcher';
 import { setPendingAlertDeepLink } from 'lib/alerts/pending-deep-link';
@@ -379,16 +383,22 @@ export async function handleExtensionNotificationButtonClick(
   const scope = buildAlertScopeKey(target.accountPublicKey, target.network);
 
   if (buttonIndex === 1) {
-    const item = useAlertsStore.getState().inboxByScope[scope]?.find(entry => entry.id === target.alertId);
-    useAlertsStore.getState().snoozeInboxRule(
-      scope,
-      {
-        ruleId: item?.ruleId ?? target.ruleId,
-        ruleArmRev: item?.ruleArmRev ?? target.ruleArmRev,
-        createdAt: item?.createdAt ?? target.createdAt
-      },
-      ALERT_DEFAULT_SNOOZE_MS
-    );
+    if (target.alertId) {
+      const item = target.accountPublicKey
+        ? useAlertsStore.getState().inboxByScope[scope]?.find(entry => entry.id === target.alertId)
+        : undefined;
+      const knownCreatedAt = !item && target.createdAt > 0 ? target.createdAt : undefined;
+      const ruleId = target.ruleId ?? item?.ruleId;
+      performOsSnoozeAction({
+        eventId: target.alertId,
+        ...(target.accountPublicKey ? { scope } : {}),
+        ...(ruleId ? { ruleId } : {}),
+        ...(knownCreatedAt ? { knownCreatedAt } : {}),
+        ...(knownCreatedAt && target.ruleArmRev !== undefined ? { knownRuleArmRev: target.ruleArmRev } : {})
+      });
+    } else if (target.ruleId) {
+      useAlertsStore.getState().snoozeRule(scope, target.ruleId, ALERT_DEFAULT_SNOOZE_MS);
+    }
     if (target.alertId) {
       useAlertsStore.getState().markInboxRead(scope, target.alertId);
     }
@@ -492,49 +502,54 @@ async function pollExtensionAlertsInbox(
     };
     if (!allowsInbox()) return { fetched: 0 };
     const res = await sharedAlertsApiClient.fetchInbox(context);
-    if (!allowsInbox() || res.items.length === 0) return { fetched: 0 };
-    const { profileId } = res;
-    const inboxState = useAlertsStore.getState();
-    const active = { accountPublicKey, network };
-    const scopeRefs = cacheAccountScopeRefs(
-      inboxState.rulesByScope,
-      inboxState.inboxByScope,
-      active,
-      accountRefForPublicKey
-    );
-    const accepted: InboxAckExpectation[] = [];
+    let fetched = 0;
+    if (allowsInbox() && res.items.length > 0) {
+      const { profileId } = res;
+      const inboxState = useAlertsStore.getState();
+      const active = { accountPublicKey, network };
+      const scopeRefs = cacheAccountScopeRefs(
+        inboxState.rulesByScope,
+        inboxState.inboxByScope,
+        active,
+        accountRefForPublicKey
+      );
+      const accepted: InboxAckExpectation[] = [];
 
-    for (const rawItem of res.items) {
-      let decrypted: Record<string, unknown> | null = null;
-      if (rawItem.e2eeEnvelope && profileId && deviceId) {
-        decrypted = await decryptRemoteAlertPayload(rawItem.e2eeEnvelope, {
-          profileId,
-          deviceId,
-          eventId: rawItem.id
-        });
+      for (const rawItem of res.items) {
+        let decrypted: Record<string, unknown> | null = null;
+        if (rawItem.e2eeEnvelope && profileId && deviceId) {
+          decrypted = await decryptRemoteAlertPayload(rawItem.e2eeEnvelope, {
+            profileId,
+            deviceId,
+            eventId: rawItem.id
+          });
+        }
+        if (!allowsInbox()) break;
+        const staged = stageRemoteInboxItem(rawItem, decrypted, scopeRefs);
+        if (!staged) continue;
+        if (staged.notify) {
+          await notifyIngestedAlertEvent(staged.item, {
+            bypassQuietHours: true,
+            isPublicMarketAlert: rawItem.category === 'prices' || rawItem.kind === 'prediction_odds',
+            canDeliver: allowsInbox
+          });
+        }
+        accepted.push({ scope: staged.scope, expected: staged.item });
       }
-      if (!allowsInbox()) return { fetched: 0 };
-      const staged = stageRemoteInboxItem(rawItem, decrypted, scopeRefs);
-      if (!staged) continue;
-      if (staged.notify) {
-        await notifyIngestedAlertEvent(staged.item, {
-          bypassQuietHours: true,
-          isPublicMarketAlert: rawItem.category === 'prices' || rawItem.kind === 'prediction_odds',
-          canDeliver: allowsInbox
-        });
-      }
-      accepted.push({ scope: staged.scope, expected: staged.item });
-    }
 
-    if (accepted.length > 0 && allowsInbox()) {
-      const persistedIds = await persistAlertsInboxForAcknowledgement(accepted);
-      if (persistedIds.length && allowsInbox()) {
-        await sharedAlertsApiClient.ackInbox(context, persistedIds);
+      if (accepted.length > 0 && allowsInbox()) {
+        const persistedIds = await persistAlertsInboxForAcknowledgement(accepted);
+        if (persistedIds.length && allowsInbox()) {
+          await sharedAlertsApiClient.ackInbox(context, persistedIds);
+        }
+        fetched = persistedIds.length;
       }
-      return { fetched: persistedIds.length };
     }
-    return { fetched: 0 };
+    if (allowsInbox()) settlePendingOsSnoozes();
+    await waitForOsSnoozeClaims();
+    return { fetched };
   } catch {
+    await waitForOsSnoozeClaims();
     return { fetched: 0 };
   }
 }
@@ -544,4 +559,5 @@ export function resetExtensionAlertsForTests(): void {
   activeInboxPolls.clear();
   bridgeRegistered = false;
   setAlertsVaultSigner(null);
+  resetOsSnoozeClaimsForTests();
 }

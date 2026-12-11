@@ -3,6 +3,7 @@ import { LocalNotifications } from '@capacitor/local-notifications';
 import { InAppBrowser } from '@miden/dapp-browser';
 import {
   dispatchAlertEvent,
+  ingestRemoteInboxItem,
   registerPlatformNotificationSink,
   registerUnreadBadgeUpdater
 } from 'lib/alerts/dispatcher';
@@ -596,6 +597,44 @@ describe('native-notifications', () => {
       (navigate as jest.Mock).mockClear();
       await capturedCallback!({ notification: { extra: { navigateTo: 'https://evil.example/steal' } } });
       expect(navigate).toHaveBeenCalledWith('/');
+    });
+
+    it('applies a cold native snooze only after its exact inbox event arrives', async () => {
+      const ctx = { accountPublicKey: 'pk_cold_snooze', network: 'mainnet' };
+      const scope = buildAlertScopeKey(ctx.accountPublicKey, ctx.network);
+      const store = useAlertsStore.getState();
+      const rule = store.addRule({
+        ...ctx,
+        kind: 'spot_price_target',
+        category: 'prices',
+        params: { symbol: 'BTC', direction: 'above', targetPrice: '100000', repeat: true }
+      });
+      const raw = {
+        id: 'evt_cold_snooze_other',
+        ruleId: rule.id,
+        ruleArmRev: rule.armRevision,
+        kind: 'price_target' as const,
+        category: 'prices' as const,
+        severity: 'normal' as const,
+        createdAt: Date.now()
+      };
+      const latestRule = () => useAlertsStore.getState().rulesByScope[scope]?.find(item => item.id === rule.id);
+      mockPushAlertsAvailable = true;
+      mockPushConsumePendingAction.mockResolvedValueOnce({
+        actions: [{ type: 'snooze', route: '/alerts', alertId: 'evt_cold_snooze', ruleId: rule.id }]
+      });
+
+      await initNativeNotifications();
+      expect(mockPushConsumePendingAction).toHaveBeenCalledTimes(1);
+      expect(latestRule()?.snoozedUntilMs).toBeUndefined();
+      ingestRemoteInboxItem(raw, null, ctx);
+      expect(latestRule()?.snoozedUntilMs).toBeUndefined();
+
+      ingestRemoteInboxItem({ ...raw, id: 'evt_cold_snooze' }, null, ctx);
+      expect(latestRule()?.snoozedUntilMs).toBeGreaterThan(raw.createdAt);
+      const deadline = latestRule()?.snoozedUntilMs;
+      ingestRemoteInboxItem({ ...raw, id: 'evt_cold_snooze' }, null, ctx);
+      expect(latestRule()?.snoozedUntilMs).toBe(deadline);
     });
 
     it('wires first-party PushAlerts plugin for dispatch, push token, badge count, and snooze action', async () => {
