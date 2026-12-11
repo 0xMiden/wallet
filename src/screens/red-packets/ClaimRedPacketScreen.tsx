@@ -35,20 +35,20 @@ import { navigate } from 'lib/woozie';
 import { isPacketNetworkMismatch, resolvePayloadAmountDisplay } from './format';
 
 type ClaimSubmission =
-  | { url: string; state: 'queued' | 'unavailable' }
-  | { url: string; state: 'failed'; error: { id: UserErrorId; message: string } };
+  | { key: string; state: 'queued' | 'unavailable' }
+  | { key: string; state: 'failed'; error: { id: UserErrorId; message: string } };
 
 export const ClaimRedPacketScreen: FC = () => {
   const { t } = useTranslation();
-  const account = useAccount();
-  const network = useNetwork();
+  const accountId = useAccount().publicKey;
+  const networkId = useNetwork().id;
   const allTokensMetadata = useAllTokensBaseMetadata();
   const nativeFeeFaucetId = useNativeFeeFaucetId() ?? null;
   const pending = useSyncExternalStore(subscribePendingClaimLink, getPendingClaimLink, getPendingClaimLink);
 
   const [rawInput, setRawInput] = useState(() => pending?.url ?? '');
   const [unwrapped, setUnwrapped] = useState(false);
-  const [inspection, setInspection] = useState<{ url: string; availability: ClaimPacketAvailability }>();
+  const [inspection, setInspection] = useState<{ key: string; availability: ClaimPacketAvailability }>();
   const [submitting, setSubmitting] = useState(false);
   const [lastSubmission, setLastSubmission] = useState<ClaimSubmission>();
 
@@ -69,9 +69,10 @@ export const ClaimRedPacketScreen: FC = () => {
     return parseIncomingClaimUrl(trimmed);
   }, [rawInput]);
   const parsedPayload = parsedClaim?.payload ?? null;
-  const networkMismatch = parsedPayload ? isPacketNetworkMismatch(parsedPayload.network, network.id) : false;
-  const availability = !networkMismatch && inspection?.url === parsedClaim?.url ? inspection?.availability : undefined;
-  const submission = lastSubmission?.url === parsedClaim?.url ? lastSubmission : undefined;
+  const claimKey = `${accountId}/${networkId}/${parsedClaim?.url ?? ''}`;
+  const networkMismatch = parsedPayload ? isPacketNetworkMismatch(parsedPayload.network, networkId) : false;
+  const availability = inspection?.key === claimKey ? inspection.availability : undefined;
+  const submission = lastSubmission?.key === claimKey ? lastSubmission : undefined;
   const claimed = submission?.state === 'queued';
   const errorState = submission?.state === 'failed' ? submission.error : undefined;
 
@@ -80,12 +81,14 @@ export const ClaimRedPacketScreen: FC = () => {
   }, [rawInput]);
 
   useEffect(() => {
-    if (!parsedClaim || claimed || networkMismatch) return;
-    const { url, payload } = parsedClaim;
+    if (!parsedClaim || claimed || networkMismatch) {
+      setInspection(undefined);
+      return;
+    }
     let cancelled = false;
-    inspectClaimPacketAvailability(payload)
+    inspectClaimPacketAvailability(parsedClaim.payload)
       .then(result => {
-        if (!cancelled) setInspection({ url, availability: result });
+        if (!cancelled) setInspection({ key: claimKey, availability: result });
       })
       .catch(() => {
         if (!cancelled) setInspection(undefined);
@@ -93,7 +96,7 @@ export const ClaimRedPacketScreen: FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [parsedClaim, claimed, networkMismatch]);
+  }, [parsedClaim, claimKey, claimed, networkMismatch]);
 
   const blockedStatusErrorId: UserErrorId | null =
     availability?.state === 'already-claimed'
@@ -110,10 +113,13 @@ export const ClaimRedPacketScreen: FC = () => {
     : null;
   const safeMemo = parsedPayload ? sanitizeClaimMemo(parsedPayload.memo) : undefined;
 
+  const clearDisplayedPending = () => {
+    if (pending && pending.url === parsedClaim?.url && getPendingClaimLink() === pending) clearPendingClaimLink();
+  };
+
   const handleClaim = async () => {
     if (!parsedClaim || networkMismatch) return;
-    const { url, payload } = parsedClaim;
-    const submittedPending = pending?.url === url ? pending : null;
+    const { payload } = parsedClaim;
     const verifiedDisplay = previewAmount?.unverified ? null : previewAmount;
     hapticMedium();
     setUnwrapped(true);
@@ -121,18 +127,16 @@ export const ClaimRedPacketScreen: FC = () => {
     setSubmitting(true);
     try {
       await queueClaimRedPacketTransaction({
-        accountId: account.publicKey,
+        accountId,
         payload,
         displaySymbol: verifiedDisplay?.symbol,
         displayDecimals: verifiedDisplay?.decimals
       });
-      if (submittedPending && getPendingClaimLink() === submittedPending) {
-        clearPendingClaimLink();
-      }
-      setLastSubmission({ url, state: 'queued' });
+      clearDisplayedPending();
+      setLastSubmission({ key: claimKey, state: 'queued' });
     } catch (error) {
       const fail = (id: UserErrorId, message = t(id)) =>
-        setLastSubmission({ url, state: 'failed', error: { id, message } });
+        setLastSubmission({ key: claimKey, state: 'failed', error: { id, message } });
       if (error instanceof ClaimPacketAlreadyClaimedError) {
         fail('redPacketsErrorAlreadyClaimed');
       } else if (error instanceof ClaimPacketSpentError) {
@@ -140,7 +144,7 @@ export const ClaimRedPacketScreen: FC = () => {
       } else if (error instanceof ClaimPacketExpiredError) {
         fail('redPacketsErrorExpired');
       } else if (error instanceof ClaimPacketStatusUnavailableError) {
-        setLastSubmission({ url, state: 'unavailable' });
+        setLastSubmission({ key: claimKey, state: 'unavailable' });
       } else {
         fail(
           'redPacketsClaimFailed',
@@ -157,7 +161,7 @@ export const ClaimRedPacketScreen: FC = () => {
       title={t('redPacketsClaimTitle')}
       commandTitle={t('redPacketsClaimTitle')}
       onBack={() => {
-        clearPendingClaimLink();
+        clearDisplayedPending();
         navigate('/red-packets');
       }}
       data-testid="claim-red-packet-screen"
