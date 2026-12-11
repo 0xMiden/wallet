@@ -851,12 +851,13 @@ export async function routeRequest(
       const rows = await env.DB.prepare(
         `SELECT e.* FROM inbox_events AS e
          WHERE e.profile_id = ? AND e.created_at > ? AND e.acked_at IS NULL
+           AND EXISTS (SELECT 1 FROM profiles WHERE profile_id = e.profile_id AND generation = ?)
            AND NOT EXISTS (SELECT 1 FROM inbox_event_acks AS a
                            WHERE a.profile_id = e.profile_id AND a.event_id = e.event_id AND a.device_id = ?)
            ${hasCursor ? 'AND (e.created_at, e.event_id) < (?, ?)' : ''}
          ORDER BY e.created_at DESC, e.event_id DESC LIMIT 100`
       )
-        .bind(auth.profileId, since, deviceId, ...(hasCursor ? [beforeCreatedAt, beforeEventId] : []))
+        .bind(auth.profileId, since, auth.generation, deviceId, ...(hasCursor ? [beforeCreatedAt, beforeEventId] : []))
         .all<InboxEventRecord>();
 
       return reply({

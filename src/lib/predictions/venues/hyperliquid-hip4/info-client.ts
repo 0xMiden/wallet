@@ -24,7 +24,12 @@ import type {
 } from 'lib/predictions/types';
 import type { PredictionMarketSnapshot } from 'lib/predictions/venue';
 
-import { encodeOutcome, outcomeAssetId, outcomeBalanceCoin, outcomeCoin, parseOutcomeCoin } from './encoding';
+import { encodeOutcome, outcomeAssetId, outcomeBalanceCoin, outcomeCoin } from './encoding';
+import {
+  buildUsdcSpotCtxMap,
+  readObservedYesProbability,
+  type RawSpotMetaAndAssetCtxsResponse
+} from './spot-context';
 import {
   extractScalarBounds,
   parsePipeVariables,
@@ -52,33 +57,12 @@ export interface RawOutcomeMetaResponse {
   questions?: RawHip4QuestionMeta[];
 }
 
-export interface RawSpotMetaToken {
-  name: string;
-  index: number;
-  tokenId?: string;
-}
-
-export interface RawSpotMetaUniverseEntry {
-  name: string;
-  tokens: [number, number];
-  index: number;
-}
-
-export interface RawSpotAssetCtx {
-  coin?: string;
-  midPx?: string | null;
-  markPx?: string | null;
-  prevDayPx?: string | null;
-  dayNtlVlm?: string | null;
-}
-
-export interface RawSpotMetaAndAssetCtxsResponse extends Array<unknown> {
-  0: {
-    tokens?: RawSpotMetaToken[];
-    universe?: RawSpotMetaUniverseEntry[];
-  };
-  1: RawSpotAssetCtx[];
-}
+export type {
+  RawSpotAssetCtx,
+  RawSpotMetaAndAssetCtxsResponse,
+  RawSpotMetaToken,
+  RawSpotMetaUniverseEntry
+} from './spot-context';
 
 export interface RawSettledOutcomeResponse {
   settledPx?: [string, string];
@@ -135,87 +119,11 @@ export interface Hip4InfoClient {
   ) => Promise<Record<number, PredictionSettledOutcome>>;
 }
 
-function buildUsdcSpotCtxMap(spotTuple: RawSpotMetaAndAssetCtxsResponse): Map<string, RawSpotAssetCtx> {
-  const map = new Map<string, RawSpotAssetCtx>();
-  const meta = spotTuple[0];
-  const ctxs = Array.isArray(spotTuple[1]) ? spotTuple[1] : [];
-  const tokens = Array.isArray(meta?.tokens) ? meta.tokens : [];
-  const universe = Array.isArray(meta?.universe) ? meta.universe : [];
-
-  const tokenByIndex = new Map<number, RawSpotMetaToken>();
-  for (const token of tokens) {
-    tokenByIndex.set(token.index, token);
-  }
-
-  // Track which coins/universe names are genuinely USDC-quoted vs explicitly listed with another quote asset.
-  const usdcPairCoins = new Set<string>();
-  const allUniverseBaseCoins = new Set<string>();
-  const universeNameByIndex = new Map<number, string>();
-  const coinFromUniverseName = new Map<string, string>();
-  for (const pair of universe) {
-    const pairBase = pair.name.split('/')[0] ?? pair.name;
-    allUniverseBaseCoins.add(pair.name);
-    allUniverseBaseCoins.add(pairBase);
-    const baseToken = tokenByIndex.get(pair.tokens[0]);
-    const quoteToken = tokenByIndex.get(pair.tokens[1]);
-    if (!quoteToken || quoteToken.name.toUpperCase() !== 'USDC') continue;
-    usdcPairCoins.add(pair.name);
-    usdcPairCoins.add(pairBase);
-    universeNameByIndex.set(pair.index, pair.name);
-    if (baseToken?.name && /^[+#]\d+$/.test(baseToken.name)) {
-      coinFromUniverseName.set(
-        pair.name,
-        baseToken.name.startsWith('+') ? `#${baseToken.name.slice(1)}` : baseToken.name
-      );
-    }
-  }
-
-  for (let i = 0; i < ctxs.length; i += 1) {
-    const ctx = ctxs[i];
-    if (!ctx) continue;
-    const rawCoin = ctx.coin ?? universeNameByIndex.get(i);
-    if (!rawCoin) continue;
-
-    // Accept when quote is USDC (or when universe lookup identifies it as a USDC-quoted outcome coin,
-    // or when Hyperliquid appends live bare `#<enc>` outcome ctx entries beyond spotMeta.universe).
-    const pairKey = rawCoin.split('/')[0] ?? rawCoin;
-    const resolvedBase = coinFromUniverseName.get(rawCoin) ?? (parseOutcomeCoin(pairKey) ? pairKey : undefined);
-    const listedInUniverse = allUniverseBaseCoins.has(rawCoin) || allUniverseBaseCoins.has(pairKey);
-    const explicitNonUsdcPair = rawCoin.includes('/') && !rawCoin.toUpperCase().endsWith('/USDC');
-    const isUsdcPair = explicitNonUsdcPair
-      ? usdcPairCoins.has(rawCoin)
-      : universe.length === 0 || !listedInUniverse
-        ? Boolean(resolvedBase)
-        : usdcPairCoins.has(rawCoin) || usdcPairCoins.has(pairKey);
-    if (!isUsdcPair || !resolvedBase) continue;
-    map.set(resolvedBase, ctx);
-  }
-
-  return map;
-}
-
 function safeProbabilityString(raw: string | number | null | undefined, fallback = '0.5'): string {
   if (raw === null || raw === undefined || raw === '') return fallback;
   const n = typeof raw === 'number' ? raw : Number(raw);
   if (!Number.isFinite(n) || n <= 0 || n >= 1) return fallback;
   return typeof raw === 'string' && isValidOutcomePriceString(raw) ? raw : quantizeOutcomePrice(n, 'nearest');
-}
-
-/** Accepts a real 0 or 1 before Number() can turn a blank, boolean, or other junk value into 0. */
-function readBoundedUnitInterval(raw: unknown): number | null {
-  if (typeof raw === 'number') {
-    return Number.isFinite(raw) && raw >= 0 && raw <= 1 ? raw : null;
-  }
-  if (typeof raw !== 'string' || raw.trim() === '') return null;
-  if (!/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(raw.trim())) return null;
-  const value = Number(raw.trim());
-  return Number.isFinite(value) && value >= 0 && value <= 1 ? value : null;
-}
-
-function readObservedYesProbability(ctx: { midPx?: unknown; markPx?: unknown } | undefined): number | null {
-  if (!ctx) return null;
-  if (ctx.midPx !== undefined && ctx.midPx !== null) return readBoundedUnitInterval(ctx.midPx);
-  return readBoundedUnitInterval(ctx.markPx);
 }
 
 function invertClampedPrice(px: string): string {

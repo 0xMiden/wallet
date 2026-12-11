@@ -332,6 +332,9 @@ export function validateRuleInput(raw: unknown, nowMs = Date.now()): ValidatedRu
       if (p.direction !== 'above' && p.direction !== 'below') {
         throw new HttpError(400, 'invalid_params', 'Invalid price direction');
       }
+      if (p.priceBasis !== undefined && p.priceBasis !== 'mid' && p.priceBasis !== 'mark' && p.priceBasis !== 'oracle') {
+        throw new HttpError(400, 'invalid_params', 'Invalid perp price basis');
+      }
       assertPositiveFiniteString(p.targetPrice, 'targetPrice');
       break;
     }
