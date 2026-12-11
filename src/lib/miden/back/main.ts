@@ -21,7 +21,7 @@ import {
 } from 'lib/miden/activity/connectivity-state';
 import * as Actions from 'lib/miden/back/actions';
 import { APPROVAL_CONFIRMATION_TYPES } from 'lib/miden/back/approval-confirmation';
-import { intercom } from 'lib/miden/back/defaults';
+import { intercom, PublicError } from 'lib/miden/back/defaults';
 import {
   handleOffscreenSignRequest,
   handleOffscreenStageEvent,
@@ -1200,7 +1200,10 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
     case WalletMessageType.QueueClaimPacketCreateRequest:
       return {
         type: WalletMessageType.QueueClaimPacketCreateResponse,
-        result: await Actions.buildClaimPacketCreate(req.input, req.options)
+        result: await Actions.buildClaimPacketCreate(req.input, req.options, () => {
+          if (!intercom.isConnected(_port))
+            throw new PublicError('Wallet connection closed before the packet was queued');
+        })
       };
     case WalletMessageType.GetClaimPacketSyncHeightRequest:
       return {

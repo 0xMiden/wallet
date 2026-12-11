@@ -3600,9 +3600,7 @@ describe('Red Packets claim-link backend actions', () => {
     mockVault.discardUnqueuedClaimPacketSecret.mockReset().mockResolvedValue(undefined);
     mockWithWasmClientLock.mockReset().mockImplementation(async operation => operation(mockHold));
     const storeMock = jest.requireMock('lib/miden/back/store') as { withUnlocked: jest.Mock };
-    storeMock.withUnlocked.mockImplementation(async (fn: (arg: { vault: unknown }) => Promise<unknown>) =>
-      fn({ vault: mockVault })
-    );
+    storeMock.withUnlocked.mockImplementation((fn: (arg: { vault: unknown }) => unknown) => fn({ vault: mockVault }));
   });
 
   afterEach(async () => {
@@ -3690,6 +3688,25 @@ describe('Red Packets claim-link backend actions', () => {
     expect(await claimPackets.get(admitted.packetRecord.packId)).toEqual(result.packetRecord);
     expect(await transactions.get(txId)).toMatchObject({ spendingLimitAuthorizationId: authorization.id });
     expect(await transactions.where('accountId').equals(createInput.accountId).count()).toBe(1);
+  });
+
+  it('discards the newly saved bundle if its requester disconnects before commit', async () => {
+    const built = buildFixture('abandoned-create');
+    jest.spyOn(midenClientProxy, 'buildClaimPacketCreateRequest').mockResolvedValueOnce(built);
+    const assertConnected = jest
+      .fn()
+      .mockImplementationOnce(() => {})
+      .mockImplementationOnce(() => {
+        throw new Error('Connection closed before commit');
+      });
+
+    await expect(buildClaimPacketCreate(createInput, {}, assertConnected)).rejects.toThrow(
+      'Connection closed before commit'
+    );
+    expect(mockVault.saveClaimPacketSecret).toHaveBeenCalledWith(built.secretBundle);
+    expect(mockVault.discardUnqueuedClaimPacketSecret).toHaveBeenCalledWith(built.packetRecord.packId);
+    expect(await claimPackets.get(built.packetRecord.packId)).toBeUndefined();
+    expect(await transactions.where('accountId').equals(createInput.accountId).count()).toBe(0);
   });
 
   it('returns the same admitted Red Packet when its request is repeated', async () => {

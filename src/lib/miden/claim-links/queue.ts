@@ -6,12 +6,17 @@ import { ConsumeTransaction, type ITransaction, ITransactionStatus, SendTransact
 import * as Repo from 'lib/miden/repo';
 import { sameSpendingLimitIdentity } from 'lib/miden/spending-limits/identity';
 import { admitOutgoingTransaction, hasSpendingLimits, resolveOutgoingSpendUsd } from 'lib/miden/spending-limits/queue';
-import type { SpendingLimitAuthorization } from 'lib/miden/spending-limits/types';
+import { spendingLimitAssessmentFromError, type SpendingLimitAuthorization } from 'lib/miden/spending-limits/types';
 import { NoteTypeEnum } from 'lib/miden/types';
 import { isExtension } from 'lib/platform';
 import { withRequestTimeout } from 'lib/remote-json';
 import { u8ToB64 } from 'lib/shared/helpers';
-import { WalletMessageType, type WalletResponse, WalletStatus } from 'lib/shared/types';
+import {
+  type QueueClaimPacketCreateRequest,
+  WalletMessageType,
+  type WalletResponse,
+  WalletStatus
+} from 'lib/shared/types';
 import { getIntercom } from 'lib/store';
 
 import { computePackId, limbsToBytes32 } from './crypto';
@@ -244,9 +249,10 @@ export async function queueCreateRedPacketTransaction(
   params: QueueCreateRedPacketParams
 ): Promise<QueuedClaimPacketCreateResult> {
   const authorization = params.spendingLimitAuthorization;
-  const response = await getIntercom().request({
+  const request: QueueClaimPacketCreateRequest = {
     type: WalletMessageType.QueueClaimPacketCreateRequest,
     options: {
+      txId: uuid(),
       delegateTransaction: params.delegateTransaction,
       spendingLimitAuthorization:
         authorization?.kind === 'usd'
@@ -268,7 +274,26 @@ export async function queueCreateRedPacketTransaction(
       ...(params.displaySymbol !== undefined ? { displaySymbol: params.displaySymbol } : {}),
       ...(params.displayDecimals !== undefined ? { displayDecimals: params.displayDecimals } : {})
     }
-  });
+  };
+  const intercom = getIntercom();
+  let response: WalletResponse | undefined;
+  try {
+    response = await intercom.request(request, { rejectOnDisconnect: true });
+  } catch (error) {
+    if (!(error instanceof Error) || error.message !== 'Extension connection closed') throw error;
+    // The extension intercom reconnects after losing the port.
+    await new Promise(resolve => setTimeout(resolve, 1_200));
+    try {
+      response = await withRequestTimeout(30_000, signal =>
+        intercom.request(request, { rejectOnDisconnect: true, signal })
+      );
+    } catch (retryError) {
+      if (spendingLimitAssessmentFromError(retryError)) throw retryError;
+      throw new ClaimPacketPayloadError(
+        'Check Red Packets history before sending again. This packet may have been queued.'
+      );
+    }
+  }
   if (response?.type !== WalletMessageType.QueueClaimPacketCreateResponse) {
     throw new ClaimPacketPayloadError('Failed to queue Red Packet transaction');
   }
@@ -279,7 +304,7 @@ export async function queueCreateRedPacketTransaction(
 export async function queueBuiltRedPacket(
   params: BuildClaimPacketCreateInput,
   built: Omit<BuiltCreateRedPacketResult, 'secretBundle'>,
-  options: Pick<QueueCreateRedPacketParams, 'delegateTransaction' | 'spendingLimitAuthorization'>,
+  options: Pick<QueueCreateRedPacketParams, 'delegateTransaction' | 'spendingLimitAuthorization'> & { txId?: string },
   saveSecret: () => Promise<void>
 ): Promise<QueuedClaimPacketCreateResult> {
   const { totalAmount, faucetId, feeDustFaucetId, feeDustPerSlot, slotCount } = built.packetRecord;
@@ -305,6 +330,7 @@ export async function queueBuiltRedPacket(
     params.blocksUntilExpiry > 0 ? params.blocksUntilExpiry : undefined,
     options.delegateTransaction ?? true
   );
+  if (options.txId) tx.id = options.txId;
   tx.displayMessage = 'Sending Red Packet';
   tx.requestBytes = built.requestBytes;
   tx.approvedOutputNoteIds = built.approvedOutputNoteIds;

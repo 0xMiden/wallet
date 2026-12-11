@@ -1584,7 +1584,11 @@ describe('processRequest', () => {
       type: WalletMessageType.QueueClaimPacketCreateResponse,
       result: mockCreated
     });
-    expect(Actions.buildClaimPacketCreate).toHaveBeenCalledWith(expect.anything(), { delegateTransaction: false });
+    expect(Actions.buildClaimPacketCreate).toHaveBeenCalledWith(
+      expect.anything(),
+      { delegateTransaction: false },
+      expect.any(Function)
+    );
 
     Actions.getClaimPacketSyncHeight.mockResolvedValueOnce(777);
     const heightRes = await dispatch({

@@ -169,6 +169,7 @@ type SerializedCreateAuthorization =
   | (Omit<Extract<SpendingLimitAuthorization, { kind: 'usd' }>, 'usdAmount'> & { usdAmount: string });
 
 export interface ClaimPacketCreateOptions {
+  txId?: string;
   delegateTransaction?: boolean;
   spendingLimitAuthorization?: SerializedCreateAuthorization;
 }

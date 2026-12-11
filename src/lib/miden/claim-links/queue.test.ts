@@ -84,6 +84,7 @@ const defaultIntercomRequest = async (req: { type?: string }) => {
       input,
       mockBuildCreate(),
       {
+        txId: options?.txId,
         delegateTransaction: options?.delegateTransaction
       },
       async () => {}
@@ -200,6 +201,33 @@ describe('claim-links queue orchestration', () => {
     clearEphemeralClaimSecrets();
     mockIsExtension.mockReturnValue(true);
     jest.clearAllMocks();
+  });
+
+  it('reuses the same Red Packet request after the extension reconnects', async () => {
+    jest.useFakeTimers();
+    const result = { txId: 'queued-after-reconnect', packetRecord: CREATED_WIRE_RESULT.packetRecord, shareUrls: [] };
+    mockIntercomRequest
+      .mockRejectedValueOnce(new Error('Extension connection closed'))
+      .mockResolvedValueOnce({ type: WalletMessageType.QueueClaimPacketCreateResponse, result });
+    try {
+      const request = queueCreateRedPacketTransaction({
+        accountId: SENDER,
+        faucetId: FAUCET,
+        totalAmount: 200n,
+        slotCount: 1,
+        distribution: 'equal',
+        mode: 'group',
+        network: 'testnet',
+        blocksUntilExpiry: 0
+      });
+      await jest.advanceTimersByTimeAsync(1_200);
+      await expect(request).resolves.toEqual(result);
+      expect(mockIntercomRequest).toHaveBeenCalledTimes(2);
+      expect(mockIntercomRequest.mock.calls[0]?.[0]).toBe(mockIntercomRequest.mock.calls[1]?.[0]);
+      expect(mockRequestSWTransactionProcessing).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('admits same-faucet gift and fee dust as one spend', async () => {
@@ -500,7 +528,8 @@ describe('claim-links queue orchestration', () => {
 
     expect(mockIntercomRequest).toHaveBeenCalledTimes(1);
     expect(mockIntercomRequest).toHaveBeenCalledWith(
-      expect.objectContaining({ type: WalletMessageType.QueueClaimPacketCreateRequest })
+      expect.objectContaining({ type: WalletMessageType.QueueClaimPacketCreateRequest }),
+      { rejectOnDisconnect: true }
     );
     expect(mockRequestSWTransactionProcessing).toHaveBeenCalledTimes(1);
     expect(res.shareUrls).toEqual(['https://bread.miden.xyz/claim#v=1&p=test']);
