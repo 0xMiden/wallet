@@ -70,6 +70,46 @@ describe('QuickAlertDrawer', () => {
     });
   });
 
+  it('keeps a fractional prediction threshold when only Repeat changes', async () => {
+    (getAlertNotificationPermission as jest.Mock).mockResolvedValueOnce('granted');
+    const rule = useAlertsStore.getState().addRule({
+      kind: 'prediction_odds_target',
+      category: 'predictions',
+      network: 'mainnet',
+      accountPublicKey: ACCOUNT_PUBKEY,
+      params: {
+        venue: 'hyperliquid-hip4',
+        outcomeId: 55,
+        title: 'T',
+        side: 0,
+        direction: 'above',
+        targetProbability: '0.6543'
+      }
+    });
+    render(
+      <QuickAlertDrawer
+        open
+        onOpenChange={jest.fn()}
+        target={{ kind: 'prediction', outcomeId: 55, title: 'T', side: 0, sideLabel: 'Yes', currentProbability: 0.5 }}
+        editingRule={rule}
+      />
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const displayed = screen.getByTestId('quick-alert-target-input').getAttribute('value');
+    fireEvent.click(screen.getByTestId('quick-alert-repeat-toggle'));
+    fireEvent.click(screen.getByTestId('quick-alert-save-btn'));
+
+    const rules = useAlertsStore.getState().rulesByScope[SCOPE];
+    expect(rules).toHaveLength(1);
+    expect({ displayed, params: rules[0]?.params }).toEqual({
+      displayed: '65.43',
+      params: expect.objectContaining({ targetProbability: '0.6543', repeat: true })
+    });
+  });
+
   it('never eagerly prompts OS permission on open; saves spot rule with preset + shows permission primer on click', async () => {
     const onOpenChange = jest.fn();
     render(
