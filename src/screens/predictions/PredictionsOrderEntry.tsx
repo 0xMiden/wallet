@@ -110,7 +110,7 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
     }
     return '50';
   });
-  const [sharesInput, setSharesInput] = useState('10');
+  const [sharesInput, setSharesInput] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [errorId, setErrorId] = useState<UserErrorId | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
