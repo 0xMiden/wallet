@@ -22,6 +22,7 @@ import {
   parseFiniteNumber
 } from 'lib/markets/sparkline';
 import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
+import { hapticSelection } from 'lib/mobile/haptics';
 import { classifyPositionHealth, computeDistanceToLiqPct } from 'lib/perps/margin';
 import { usePerpsStore } from 'lib/perps/store';
 import type { PerpsBurnerAccountSnapshot, PerpsMarket } from 'lib/perps/types';
@@ -614,6 +615,7 @@ export const PerpsRoot: FC = () => {
                     aria-selected={active}
                     data-testid={`perps-filter-${chip.id}`}
                     onClick={() => {
+                      if (!active) void hapticSelection();
                       setFilter(chip.id);
                       setSortColumn('default');
                     }}
