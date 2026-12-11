@@ -35,9 +35,9 @@ export const AlertBellButton: FC<AlertBellButtonProps> = ({
       aria-label={label}
       onClick={onClick}
       className={classNames(
-        'relative inline-flex shrink-0 items-center justify-center rounded-full transition-colors',
+        'relative inline-flex h-11 min-w-11 shrink-0 items-center justify-center rounded-full transition-colors',
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary/40',
-        size === 'sm' ? 'h-9 min-w-9 px-2' : 'h-10 min-w-10 px-2.5',
+        size === 'sm' ? 'px-2' : 'px-2.5',
         hasActive
           ? 'bg-accent-primary/12 text-accent-tint-ink ring-1 ring-inset ring-accent-primary/25 hover:bg-accent-primary/18'
           : 'bg-fill text-ink hover:bg-fill-pressed',
