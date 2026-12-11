@@ -6,6 +6,10 @@ for (const width of [320, 360, 402, 440, 768]) {
       test(`centers capped CTA at ${width}px, ${dark ? 'dark' : 'light'}, ${long ? 'long' : 'short'} content`, async ({
         page
       }) => {
+        page.on('pageerror', error => console.error('Arcade fixture page error:', error.message));
+        page.on('console', message => {
+          if (message.type() === 'error') console.error('Arcade fixture browser error:', message.text());
+        });
         await page.setViewportSize({ width, height: 900 });
         await page.goto(`/?${dark ? 'dark&' : ''}${long ? 'long' : ''}`);
         await page.getByRole('button', { name: 'Details', exact: true }).click();
