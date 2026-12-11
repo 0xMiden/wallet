@@ -98,7 +98,7 @@ test('walks through Markets on a nightly wallet using actual mainnet market data
     const serviceWorker =
       context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker', { timeout: 30_000 }));
     const extensionId = new URL(serviceWorker.url()).host;
-    const walletHome = `chrome-extension://${extensionId}/fullpage.html`;
+    const walletHome = `chrome-extension://${extensionId}/sidepanel.html`;
 
     await serviceWorker.evaluate(async () => {
       await chrome.storage.local.set({ auto_consume_setting: false, command_hide_balances: true });
@@ -120,14 +120,17 @@ test('walks through Markets on a nightly wallet using actual mainnet market data
       localStorage.setItem('auto_consume_setting', JSON.stringify(false));
     });
     await stage('mainnet Markets entry');
-    await page.goto(walletHome, { waitUntil: 'domcontentloaded' });
+    await page.goto(`chrome-extension://${extensionId}/fullpage.html`, { waitUntil: 'domcontentloaded' });
     const portfolio = page.getByTestId('command-portfolio-surface');
     await expect(portfolio).toBeVisible({ timeout: 30_000 });
     const hideBalances = page.getByRole('button', { name: 'Hide balances', exact: true });
     if (await hideBalances.isVisible()) await hideBalances.click();
     await expect(portfolio).toContainText('Hidden');
+    await page.setViewportSize({ width: 400, height: 900 });
     await page.goto(`${walletHome}#/markets`, { waitUntil: 'domcontentloaded' });
     await expect(page.locator('html')).toHaveAttribute('data-network', 'mainnet');
+    await expect(page).toHaveURL(/\/sidepanel\.html#\/markets/);
+    await expect(page.getByTestId('command-workbench')).toHaveCount(0);
     await expect(page.getByTestId('markets-root')).toBeVisible({ timeout: 30_000 });
     await expect(page.getByTestId('markets-pulse-view')).toBeVisible();
     await setup.close();
@@ -145,7 +148,7 @@ test('walks through Markets on a nightly wallet using actual mainnet market data
     await capture.send('Page.startScreencast', {
       format: 'jpeg',
       quality: 85,
-      maxWidth: 1440,
+      maxWidth: 400,
       maxHeight: 900
     });
     const timer = setInterval(() => {
