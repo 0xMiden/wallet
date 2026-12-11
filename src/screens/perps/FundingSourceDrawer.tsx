@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import type { Address } from 'viem';
 
 import { Icon, IconName } from 'app/icons/v2';
-import { Button, ButtonVariant, ErrorLine, Notice, Pill } from 'components/ui';
+import { Button, ButtonVariant, ErrorLine, Notice, Pill, WaveDots } from 'components/ui';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { PERPS_HYPERCORE_ACTIVATION_FEE_USD } from 'lib/perps/config';
 import type { PerpsExchangeClient } from 'lib/perps/exchange-client';
@@ -81,7 +81,9 @@ export const FundingSourceDrawer: FC<FundingSourceDrawerProps> = ({
   const {
     requestKey,
     quote,
-    error: quoteError
+    error: quoteError,
+    quotePending,
+    retryQuote
   } = usePerpsFundingQuote<'perpsFundingQuoteFailed'>({
     enabled: open,
     adapter,
@@ -183,6 +185,7 @@ export const FundingSourceDrawer: FC<FundingSourceDrawerProps> = ({
             />
           </label>
 
+          {quotePending && <WaveDots label={t('calculatingQuote')} className="px-1 text-muted" />}
           {quote && (
             <div className="flex flex-col gap-1.5 rounded-2xl border border-hairline bg-fill p-3 text-body-sm tabular-nums">
               <div className="flex items-center justify-between">
@@ -207,11 +210,21 @@ export const FundingSourceDrawer: FC<FundingSourceDrawerProps> = ({
           )}
 
           <ErrorLine errorId={errorId}>{errorMsg}</ErrorLine>
+          {quoteError && !activeSubmitError && (
+            <Button
+              size="sm"
+              variant={ButtonVariant.Secondary}
+              title={t('retry')}
+              className="self-start"
+              onClick={retryQuote}
+            />
+          )}
 
           <Button
             accent="perps"
             title={t('perpsFundingConfirmCta', { amount: amountUsd || '0' })}
             isLoading={submitting}
+            aria-busy={submitting || quotePending || undefined}
             disabled={!adapter || !quote || submitting}
             data-testid="perps-quick-fund-submit"
             onClick={() => void handleDeposit()}
