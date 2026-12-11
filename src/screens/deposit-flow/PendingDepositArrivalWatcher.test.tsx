@@ -93,7 +93,8 @@ const relayAccount = (balance: bigint, executor = EXECUTOR): RelayAccount => ({
   sequence: 0n,
   feeTokens: [],
   allowedTargets: null,
-  balances: [{ token: USDC, balance }]
+  balances: [{ token: USDC, balance }],
+  relayerFunded: true
 });
 
 let visibility: DocumentVisibilityState = 'visible';

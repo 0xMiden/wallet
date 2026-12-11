@@ -70,8 +70,11 @@ export type RelayRequestFn = <T = unknown>(args: RelayRequestArguments) => Promi
  * caller implements it with a quote (`quoteRelayFee`) and its own review limit, and throws to stop the send; nothing
  * is signed then. A flow that sends several transactions for one user action (`approve`, then `deposit`) makes one
  * relay for each, and each relay pays its own quoted fee.
+ *
+ * `replaces` is set when the submitter renews the fee of the same send before a retry (`RelaySubmitOptions.renewFee`):
+ * it is the fee of a batch that the relay refused, so that fee is not paid and the new fee takes its place.
  */
-export type RelaySendFee = (calls: BatchCall[]) => Promise<RelayReviewedFee>;
+export type RelaySendFee = (calls: BatchCall[], replaces?: RelayReviewedFee) => Promise<RelayReviewedFee>;
 
 /** Checks the calls of a send before a fee quote or signature is requested. */
 export type RelaySendCheck = (calls: BatchCall[]) => void | Promise<void>;
@@ -251,10 +254,18 @@ export function createRelayProvider(options: RelayProviderOptions): RelayProvide
     }
   }
 
-  /** The submit options of one send: with `feeFor`, the reviewed fee of these calls. */
+  /**
+   * The submit options of one send: with `feeFor`, the reviewed fee of these calls, and the renewal of that fee for a
+   * retry of the submitter. A renewal replaces the last fee of this send.
+   */
   async function sendOptions(calls: BatchCall[]): Promise<RelaySubmitOptions> {
     if (feeFor === undefined) return submitOptions;
-    return { ...submitOptions, fee: await feeFor([...calls]) };
+    let fee = await feeFor([...calls]);
+    const renewFee = async (): Promise<RelayReviewedFee> => {
+      fee = await feeFor([...calls], fee);
+      return fee;
+    };
+    return { ...submitOptions, fee, renewFee };
   }
 
   /**

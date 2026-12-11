@@ -65,7 +65,7 @@ const STEP_TABLES: readonly { path: string; accessor: string; consumer?: string 
   { path: WIRING_INSIDE_TELEMETRY, accessor: 'stepOfStage' },
   { path: 'app/pages/Welcome.tsx', accessor: 'ONBOARDING_TELEMETRY_STEPS' },
   {
-    path: 'app/templates/EvmConnectModal/EvmBridgeDepositScreen.tsx',
+    path: 'app/templates/EvmConnectModal/deposit-screen-helpers.ts',
     accessor: 'RECEIVE_STEP_TELEMETRY',
     consumer: 'stepForReceiveRoute'
   },
