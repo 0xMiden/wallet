@@ -60,7 +60,7 @@ export const PerpsDeposit: FC = () => {
   );
 
   const [selectedIndex, setSelectedIndex] = useState(activeBurnerIndex);
-  const [amountUsd, setAmountUsd] = useState('');
+  const [amountUsd, setAmountUsd] = useState(alertId === null ? '' : '50');
   const [submitError, setSubmitError] = useState<{
     key: string | null;
     errorId: 'perpsFundingSubmitFailed';
