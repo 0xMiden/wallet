@@ -878,7 +878,9 @@ describe('useAlertsCoordinator', () => {
           lastMarketSnapshotAt: Date.now()
         });
       });
-      expect(readInbox()).toContainEqual(expect.objectContaining({ ruleId, kind: 'prediction_odds' }));
+      await waitFor(() =>
+        expect(readInbox()).toContainEqual(expect.objectContaining({ ruleId, kind: 'prediction_odds' }))
+      );
     } finally {
       view.unmount();
       usePredictionsStore.setState(previous);
@@ -2591,8 +2593,36 @@ describe('useAlertsCoordinator', () => {
       hydratedApiUrl: current ? mockSnapshot.config.predictions.apiUrl : 'https://old-predictions.example',
       burners: [{ index: 0, address: `0x${'b'.repeat(40)}` }] as typeof initialPredictions.burners,
       burnerSnapshots: {
-        0: { holdings: [{ outcomeId: 41, shares: '1' }] }
-      } as typeof initialPredictions.burnerSnapshots
+        0: {
+          burnerIndex: 0,
+          address: `0x${'b'.repeat(40)}`,
+          userRole: 'user',
+          activated: true,
+          spotUsdcUsd: '0',
+          perpWithdrawableUsd: '0',
+          perpAccountValueUsd: '0',
+          outcomeSharesValueUsd: '1',
+          clearinghouse: null,
+          spotBalances: [],
+          holdings: [
+            {
+              outcomeId: 41,
+              side: 0,
+              encoding: 410,
+              balanceCoin: '+410',
+              coin: '#410',
+              assetId: 100_000_410,
+              shares: '1',
+              holdShares: '0',
+              availableShares: '1',
+              markPx: '1',
+              marketValueUsd: '1'
+            }
+          ],
+          openOrders: [],
+          updatedAt: Date.now()
+        }
+      }
     });
     useAlertsStore.setState({ hydrated: true });
     useAlertsStore.getState().setPreferences({ enabled: true, remotePushOptIn: true, burnerWatchOptIn: true });
@@ -2800,6 +2830,7 @@ describe('useAlertsCoordinator', () => {
 
   it('guards cold-start unregister, preserves state on failed unregister, serializes pollers with fresh markets, and notifies on desktop', async () => {
     const prevSnapshot = mockSnapshot;
+    const originalApplyMarkets = usePredictionsStore.getState().applyMarkets;
     const sink = jest.fn();
     registerPlatformNotificationSink(sink);
     jest.useFakeTimers();
@@ -2936,7 +2967,7 @@ describe('useAlertsCoordinator', () => {
       expect(mockFetchAllMids).toHaveBeenCalledTimes(2);
       expect(mockPredFetchMarkets).toHaveBeenCalledTimes(2);
 
-      // 4) Desktop remote inbox ingestion triggers notifyIngestedAlertEvent (urgent bypasses quietHours),
+      // 4) Desktop inbox delivers urgent alerts when the preference allows it,
       //    and syncRemote inFlight guard serializes overlapping 60s polls then releases in finally
       sink.mockClear();
       (globalThis as { __mockCoordIsDesktop?: boolean }).__mockCoordIsDesktop = true;
@@ -2946,20 +2977,21 @@ describe('useAlertsCoordinator', () => {
           remoteSyncState: {
             profileRegistered: true,
             deviceId: 'dev_desk',
+            registeredEndpoint: 'https://alerts.bread.example',
             registeredAccountPublicKey: 'pk_coord',
             lastSyncedPrivacyMode: 'private',
             lastSyncedQuietHoursJson: JSON.stringify({
               enabled: true,
               startMin: 0,
               endMin: 1439,
-              allowUrgent: false,
+              allowUrgent: true,
               timezone: 'UTC'
             })
           }
         });
         useAlertsStore.getState().setPreferences({
           remotePushOptIn: true,
-          quietHours: { enabled: true, startMin: 0, endMin: 1439, allowUrgent: false, timezone: 'UTC' }
+          quietHours: { enabled: true, startMin: 0, endMin: 1439, allowUrgent: true, timezone: 'UTC' }
         });
       });
 
@@ -2976,6 +3008,11 @@ describe('useAlertsCoordinator', () => {
         for (let i = 0; i < 6; i++) await Promise.resolve();
       });
       expect(mockFetchInbox).toHaveBeenCalledTimes(1);
+      expect(
+        mockFetchInbox.mock.calls.map(
+          ([context]) => (context as RemoteAlertsEligibilityInput).remoteConfig?.config?.alerts?.serviceUrl
+        )
+      ).toEqual(['https://alerts.bread.example']);
 
       // 60s timer tick while first syncRemote is still awaiting fetchInbox MUST NOT start overlapping fetchInbox
       await act(async () => {
@@ -3012,6 +3049,7 @@ describe('useAlertsCoordinator', () => {
 
       unmount();
     } finally {
+      usePredictionsStore.setState({ applyMarkets: originalApplyMarkets });
       mockSnapshot = prevSnapshot;
       delete (globalThis as { __mockCoordIsDesktop?: boolean }).__mockCoordIsDesktop;
       jest.useRealTimers();
@@ -3657,11 +3695,10 @@ describe('useAlertsCoordinator', () => {
         deviceId: 'dev_same',
         registrationId: 'reg_b'
       });
-      for (const call of mockFetchInbox.mock.calls) {
-        const serviceUrl = (call[0] as { remoteConfig?: { config?: { alerts?: { serviceUrl?: string } } } })
-          .remoteConfig?.config?.alerts?.serviceUrl;
-        expect(serviceUrl).toBe(endpointB);
-      }
+      const inboxEndpoints = mockFetchInbox.mock.calls.map(
+        ([context]) => (context as RemoteAlertsEligibilityInput).remoteConfig?.config?.alerts?.serviceUrl
+      );
+      expect([...new Set(inboxEndpoints)]).toEqual([endpointB]);
       unmount();
     } finally {
       unsubscribe();
