@@ -109,7 +109,7 @@ jobs:
           UDID="${{ steps.sim.outputs.udid }}"
           xcrun simctl bootstatus "$UDID" -b
           xcrun simctl ui "$UDID" appearance light
-          xcrun simctl status_bar "$UDID" override --time "9:41" --dataNetwork wifi --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState unplugged --batteryLevel 100
+          xcrun simctl status_bar "$UDID" override --time "9:41" || true
           REC_PID=""
           stop_recording() {
             if [[ -n "$REC_PID" ]]; then
