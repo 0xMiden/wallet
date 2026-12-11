@@ -653,6 +653,115 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
     expect(screen.getByText('$74.40')).toBeInTheDocument();
   });
 
+  it.each([
+    ['deposit', PredictionsDeposit, mockQuoteDeposit, mockExecuteDeposit],
+    ['withdraw', PredictionsWithdraw, mockQuoteWithdraw, mockExecuteWithdraw]
+  ] as const)(
+    'invalidates the %s quote on a same-network config replacement',
+    async (direction, Screen, quote, execute) => {
+      mockHasHardwareProtector = false;
+      const config = (version: number) => ({
+        version,
+        predictions: { funding: { nearIntents: { serviceUrl: `https://funding-${version}.example` } } }
+      });
+      mockRemoteConfig = config(1);
+      const { rerender } = render(<Screen />);
+      const amount = screen.getByTestId(`predictions-${direction}-amount`);
+      const submit = screen.getByTestId(`predictions-${direction}-submit`);
+      const estimate = () => screen.queryByTestId(`predictions-${direction}-quote`);
+      const password = () => screen.queryByTestId('predictions-withdraw-password');
+
+      fireEvent.change(amount, { target: { value: '25' } });
+      await waitFor(() => expect(submit).toBeEnabled());
+      expect(estimate()).toBeInTheDocument();
+      if (direction === 'withdraw') {
+        fireEvent.click(submit, { detail: 0 });
+        fireEvent.change(screen.getByTestId('predictions-withdraw-password'), { target: { value: 'old-password' } });
+        expect(screen.getByTestId('predictions-withdraw-auth-confirm')).toBeEnabled();
+      }
+
+      let resolveQuote!: (value: { rail: string; feeUsd: string; estimatedNetUsd: string }) => void;
+      quote.mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            resolveQuote = resolve;
+          })
+      );
+      mockRemoteConfig = config(2);
+      rerender(<Screen />);
+
+      expect(password()).not.toBeInTheDocument();
+      expect(estimate()).not.toBeInTheDocument();
+      expect(amount).toHaveValue('25');
+      expect(submit).toBeDisabled();
+      fireEvent.click(submit, { detail: 0 });
+      expect(execute).not.toHaveBeenCalled();
+      expect(quote).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          amountUsd: '25',
+          snapshot: expect.objectContaining({ config: mockRemoteConfig, network: 'testnet' })
+        })
+      );
+
+      await act(async () => resolveQuote({ rail: 'near-intents', feeUsd: '1', estimatedNetUsd: '24' }));
+      expect(estimate()).toHaveTextContent('$24.00');
+      expect(submit).toBeEnabled();
+      expect(password()).not.toBeInTheDocument();
+      if (direction === 'withdraw') {
+        await waitFor(() => expect(screen.queryByTestId('flow-spinner')).not.toBeInTheDocument());
+        fireEvent.click(submit, { detail: 0 });
+        expect(password()).toHaveValue('');
+      }
+      expect(execute).not.toHaveBeenCalled();
+    }
+  );
+
+  it('invalidates the deposit quote at render when the same burner activates', async () => {
+    const burner = usePredictionsStore.getState().burnerSnapshots[0];
+    act(() => usePredictionsStore.setState({ burnerSnapshots: { 0: { ...burner, activated: false } } }));
+    const estimate = () => screen.queryByTestId('predictions-deposit-quote');
+    const visibleDuringRefresh: boolean[] = [];
+    let captureRefresh = false;
+    render(
+      <React.Profiler
+        id="deposit"
+        onRender={() => {
+          if (captureRefresh) visibleDuringRefresh.push(Boolean(estimate()));
+        }}
+      >
+        <PredictionsDeposit />
+      </React.Profiler>
+    );
+    const amount = screen.getByTestId('predictions-deposit-amount');
+    const submit = screen.getByTestId('predictions-deposit-submit');
+    fireEvent.change(amount, { target: { value: '50' } });
+    await waitFor(() => expect(submit).toBeEnabled());
+    expect(estimate()).toBeInTheDocument();
+    expect(mockQuoteDeposit).toHaveBeenLastCalledWith(expect.objectContaining({ burnerActivated: false }));
+
+    let resolveQuote!: (value: { rail: string; feeUsd: string; estimatedNetUsd: string }) => void;
+    mockQuoteDeposit.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolveQuote = resolve;
+        })
+    );
+    captureRefresh = true;
+    act(() => usePredictionsStore.setState({ burnerSnapshots: { 0: { ...burner, activated: true } } }));
+
+    expect(visibleDuringRefresh[0]).toBe(false);
+    expect(estimate()).not.toBeInTheDocument();
+    expect(submit).toBeDisabled();
+    expect(amount).toHaveValue('50');
+    expect(mockQuoteDeposit).toHaveBeenLastCalledWith(
+      expect.objectContaining({ burnerActivated: true, burnerIndex: 0 })
+    );
+    await act(async () => resolveQuote({ rail: 'near-intents', feeUsd: '1', estimatedNetUsd: '49' }));
+    expect(estimate()).toHaveTextContent('$49.00');
+    expect(submit).toBeEnabled();
+    expect(mockExecuteDeposit).not.toHaveBeenCalled();
+  });
+
   it('dismisses withdrawal authorization when a replacement quote fails and clears the credential', async () => {
     mockHasHardwareProtector = false;
     render(<PredictionsWithdraw />);
