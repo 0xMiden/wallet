@@ -19,6 +19,7 @@ import {
 } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { parseAlertDeepLink } from 'lib/alerts/deep-link';
+import { predictionOddsTargetPercent } from 'lib/alerts/engine';
 import { buildAlertScopeKey, useAlertsStore } from 'lib/alerts/store';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
@@ -245,10 +246,10 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
     () =>
       activeOutcomeRules.flatMap(r => {
         if (r.kind !== 'prediction_odds_target') return [];
-        const price = Number(r.params.targetProbability);
-        if (!Number.isFinite(price) || price <= 0 || price >= 1) return [];
+        const target = predictionOddsTargetPercent(r.params.targetProbability);
+        if (target === undefined) return [];
         const arrow = r.params.direction === 'above' ? '↑' : '↓';
-        return [{ id: r.id, price, label: `${arrow} ${Math.round(price * 100)}%` }];
+        return [{ id: r.id, price: target / 100, label: `${arrow} ${Math.round(target)}%` }];
       }),
     [activeOutcomeRules]
   );
