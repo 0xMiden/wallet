@@ -94,20 +94,24 @@ describe('HIP-4 info client', () => {
     { label: 'last', usdc: { coin: '#50', midPx: '0.25' }, yesPx: '0.25', observedYesProbability: 0.25 },
     { label: 'the only quote', usdc: {}, yesPx: '0.5', observedYesProbability: null }
   ])('C-14 ignores a bare same-base non-USDC quote when it is $label', ({ usdc, yesPx, observedYesProbability }) => {
-    const { outcomes } = normalizeHip4Markets({ outcomes: [{ outcome: 5, name: 'Open market' }] }, [], [
-      {
-        tokens: [
-          { index: 0, name: 'USDC' },
-          { index: 1, name: 'USDH' },
-          { index: 2, name: '#50' }
-        ],
-        universe: [
-          { index: 0, name: '#50/USDC', tokens: [2, 0] },
-          { index: 1, name: '#50/USDH', tokens: [2, 1] }
-        ]
-      },
-      [usdc, { coin: '#50', midPx: '0.75' }]
-    ]);
+    const { outcomes } = normalizeHip4Markets(
+      { outcomes: [{ outcome: 5, name: 'Open market' }] },
+      [],
+      [
+        {
+          tokens: [
+            { index: 0, name: 'USDC' },
+            { index: 1, name: 'USDH' },
+            { index: 2, name: '#50' }
+          ],
+          universe: [
+            { index: 0, name: '#50/USDC', tokens: [2, 0] },
+            { index: 1, name: '#50/USDH', tokens: [2, 1] }
+          ]
+        },
+        [usdc, { coin: '#50', midPx: '0.75' }]
+      ]
+    );
     expect(outcomes).toEqual([expect.objectContaining({ outcomeId: 5, yesPx, observedYesProbability })]);
   });
 
