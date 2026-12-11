@@ -258,6 +258,47 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
   });
 
   it.each([
+    ['deposit', PredictionsDeposit, mockQuoteDeposit],
+    ['withdraw', PredictionsWithdraw, mockQuoteWithdraw]
+  ] as const)(
+    'shows pending %s quote progress until error, retry, or clearing the amount',
+    async (direction, Screen, quote) => {
+      let rejectQuote!: (error: Error) => void;
+      let resolveRetry!: (value: { rail: string; feeUsd: string; estimatedNetUsd: string }) => void;
+      quote.mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            rejectQuote = reject;
+          })
+      );
+      quote.mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            resolveRetry = resolve;
+          })
+      );
+      render(<Screen />);
+      const amount = screen.getByTestId(`predictions-${direction}-amount`);
+      const progress = () => screen.queryByRole('status', { name: 'calculatingQuote' });
+      expect(progress()).not.toBeInTheDocument();
+
+      fireEvent.change(amount, { target: { value: '20' } });
+      expect(progress()).toBeInTheDocument();
+      await act(async () => rejectQuote(new Error('quote unavailable')));
+      expect(progress()).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: 'retry' }));
+      expect(amount).toHaveValue('20');
+      expect(progress()).toBeInTheDocument();
+
+      fireEvent.change(amount, { target: { value: '' } });
+      expect(progress()).not.toBeInTheDocument();
+      await act(async () => resolveRetry({ rail: 'near-intents', feeUsd: '0.1', estimatedNetUsd: '19.90' }));
+      expect(screen.queryByTestId(`predictions-${direction}-quote`)).not.toBeInTheDocument();
+    }
+  );
+
+  it.each([
     ['deposit', PredictionsDeposit, mockQuoteDeposit, mockExecuteDeposit, 'predictionsFundingQuoteFailed'],
     ['withdraw', PredictionsWithdraw, mockQuoteWithdraw, mockExecuteWithdraw, 'predictionsFundingQuoteFailed']
   ] as const)(
