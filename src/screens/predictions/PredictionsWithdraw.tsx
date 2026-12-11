@@ -87,6 +87,7 @@ export const PredictionsWithdraw: FC = () => {
   const [password, setPassword] = useState('');
   const [activeWithdraws, setActiveWithdraws] = useState<IPredictionsTransfer[]>([]);
   const [transfersLoaded, setTransfersLoaded] = useState(false);
+  const activeAuthRequestRef = useRef<string | null>(null);
   const submittingRef = useRef(false);
   const sweepingPerpRef = useRef(false);
   const mountedRef = useRef(true);
@@ -306,7 +307,7 @@ export const PredictionsWithdraw: FC = () => {
         }
       }
       if (!mountedRef.current || accountPublicKeyRef.current !== capturedAccountKey) return;
-      if (credential !== undefined) {
+      if (credential !== undefined && activeAuthRequestRef.current === requestKey) {
         setAuthErrorMsg(t(classified.userErrorId));
       } else {
         setErrorMsg(t(classified.userErrorId));
@@ -400,6 +401,7 @@ export const PredictionsWithdraw: FC = () => {
     !submitting &&
     hasHardwareProtector !== null;
   const authOpen = authRequestKey === requestKey && quote !== null && (canSubmit || submitting);
+  activeAuthRequestRef.current = authOpen ? authRequestKey : null;
   if (authRequestKey !== null && !authOpen) {
     setAuthRequestKey(null);
     setPassword('');
