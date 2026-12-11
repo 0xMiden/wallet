@@ -4,7 +4,7 @@ import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { selectSwapPairs } from 'lib/remote-config/values';
 import { peekTokenPriceAssets } from 'lib/token-list/runtime';
 
-import type { SpotPriceTargetParams } from './types';
+import type { AlertRuleBase, SpotPriceTargetParams } from './types';
 
 type SpotQuoteIdentity = Pick<SpotPriceTargetParams, 'symbol' | 'tokenId'>;
 
@@ -19,7 +19,7 @@ export function spotRuleQuote(prices: TokenPrices, identity: SpotQuoteIdentity) 
   return identity.tokenId ? prices[identity.tokenId] : undefined;
 }
 
-export function spotQuoteProjection(
+function spotQuoteProjection(
   identity: SpotQuoteIdentity,
   ruleNetwork: string,
   network: string
@@ -39,4 +39,14 @@ export function spotQuoteProjection(
     (!snapshot.config.swap?.etaUrl || selectSwapPairs(snapshot) !== null) &&
     peekTokenPriceAssets(network) instanceof Map;
   return { symbol, quoteState: registryKnown ? 'unlisted' : 'unknown' };
+}
+
+export function withSpotQuoteProjection<K extends 'spot_price_target' | 'spot_pct_move_24h'>(
+  rule: AlertRuleBase<K>,
+  network: string
+): AlertRuleBase<K> {
+  const quote = spotQuoteProjection(rule.params, rule.network, network);
+  return quote.symbol === rule.params.symbol && quote.quoteState === undefined
+    ? rule
+    : { ...rule, params: { ...rule.params, ...quote } };
 }
