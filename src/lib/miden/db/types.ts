@@ -990,6 +990,8 @@ export interface IConsumeGcPurchaseExtraInputs {
 
 export interface IConsumeClaimPacketExtraInputs {
   claimPacketClaim?: IConsumeClaimPacketLink;
+  /** Recipient claim identity retained in encrypted history. */
+  claimPacketClaimedPackId?: string;
   /** Batch sender reclaim of multiple unclaimed expired Red Packet slots. */
   claimPacketReclaimSlots?: IConsumeClaimPacketLink[];
   /** Reclaim inputs confirmed by the executed transaction, carried in encrypted history. */

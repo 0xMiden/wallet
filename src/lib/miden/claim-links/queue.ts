@@ -134,7 +134,9 @@ async function hasActiveOrCompletedLocalClaim(
         return false;
       }
       const claim = row.extraInputs?.claimPacketClaim;
-      if (claim ? claim.packId !== packId : row.displayMessage !== 'Red Packet claimed') return false;
+      if (claim?.isReclaim) return false;
+      const claimedPackId = claim?.packId ?? row.extraInputs?.claimPacketClaimedPackId;
+      if (claimedPackId ? claimedPackId !== packId : row.displayMessage !== 'Red Packet claimed') return false;
       return (row.inputNoteIds ?? row.noteIds)?.some(noteId => packetNoteIds.has(noteId.toLowerCase())) ?? false;
     })
     .first();

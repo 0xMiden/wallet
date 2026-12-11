@@ -1072,7 +1072,7 @@ describe('history sync', () => {
     expect(completedCursorsAfterWrite).toBeGreaterThanOrEqual(2);
   });
 
-  it('preserves only the packet identity for a recovered recipient claim', () => {
+  it('preserves only the packet identity for a recovered recipient claim', async () => {
     const packId = 'ab'.repeat(16);
     const noteId = `0x${'cd'.repeat(32)}`;
     const recoveredClaim = row('recovered-packet-claim', {
@@ -1102,6 +1102,16 @@ describe('history sync', () => {
     const projected = parseHistoryRow(JSON.parse(JSON.stringify(projectTransaction(recoveredClaim))));
     expect(projected?.r).toEqual({ claimPacketClaimedPackId: packId });
     expect(restoreTransaction(projected!).extraInputs).toEqual({ claimPacketClaimedPackId: packId });
+
+    await Repo.transactions.add({
+      ...recoveredClaim,
+      id: 'guardian-recovered-packet',
+      extraInputs: undefined,
+      recovered: true,
+      restoredFromBackup: true
+    });
+    expect(await applyHistoryRows([projected!])).toBe(1);
+    expect((await Repo.transactions.get(recoveredClaim.id))?.extraInputs).toEqual({ claimPacketClaimedPackId: packId });
   });
 
   it('round-trips non-secret claimPacketReclaimMeta and claimPacketReclaimSlots and strips invalid entries', () => {

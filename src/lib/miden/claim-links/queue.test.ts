@@ -603,6 +603,8 @@ describe('claim-links queue orchestration', () => {
       { displayMessage: 'Received token' },
       { displayMessage: 'Red Packet claimed', restoredOutcomeUnconfirmed: true },
       { extraInputs: { claimPacketClaim: { ...claimPacketClaim, packId: 'distinct-packet' } } },
+      { extraInputs: { claimPacketClaim: { ...claimPacketClaim, isReclaim: true } } },
+      { extraInputs: { claimPacketClaimedPackId: 'distinct-packet' } },
       { extraInputs: { claimPacketClaim }, inputNoteIds: ['0xother-note'] }
     ]) {
       await Repo.transactions.put({ ...receipt, ...variant });
@@ -610,6 +612,13 @@ describe('claim-links queue orchestration', () => {
     }
 
     await Repo.transactions.put({ ...receipt, extraInputs: { claimPacketClaim } });
+    expect((await inspectClaimPacketAvailability(payload)).state).toBe('already-claimed');
+
+    await Repo.transactions.put({
+      ...receipt,
+      restoredFromBackup: true,
+      extraInputs: { claimPacketClaimedPackId: packId }
+    });
     expect((await inspectClaimPacketAvailability(payload)).state).toBe('already-claimed');
   });
 
