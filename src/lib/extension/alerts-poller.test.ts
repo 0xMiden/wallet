@@ -287,17 +287,25 @@ describe('extension MV3 alerts poller & notification action router', () => {
         await waitFor(() => expect(posts).toEqual([expectedPost(2 * hourMs)]));
 
         await saveNotificationTarget({ ...target, notificationId: duplicateNotification });
-        inFlight.push(handleExtensionNotificationButtonClick(duplicateNotification, 1));
-        await waitFor(() => expect(mockNotifClear).toHaveBeenCalledWith(duplicateNotification));
-        await new Promise<void>(resolve => setTimeout(resolve, 0));
+        await handleExtensionNotificationButtonClick(duplicateNotification, 1);
+        expect(mockNotifClear).toHaveBeenCalledWith(duplicateNotification);
         expect(activePosts).toBe(1);
         expect(posts).toEqual([expectedPost(2 * hourMs)]);
 
-        clockMs = tappedAt + 5 * hourMs;
+        // Resolve the request while its claim is still live.
+        clockMs += 1_000;
         finishFirstPost(
-          outcome === 'terminal' ? response({ applied: false }) : response({ error: 'service_unavailable' }, 503)
+          outcome === 'terminal'
+            ? response({ ok: true, snoozedUntilMs: tappedAt + ALERT_DEFAULT_SNOOZE_MS, applied: false })
+            : response({ error: 'service_unavailable' }, 503)
         );
         await Promise.all(inFlight);
+        const intent = useAlertsStore.getState().osSnoozeIntents[eventId];
+        expect(intent).toMatchObject({ eventId, tappedAt });
+        expect(intent?.claimToken).toBeUndefined();
+        expect(intent?.settled).toBe(outcome === 'terminal' ? true : undefined);
+
+        clockMs = tappedAt + 5 * hourMs;
         await handleExtensionAlertsAlarm();
         const expected = [expectedPost(2 * hourMs)];
         if (outcome === 'retryable') expected.push(expectedPost(5 * hourMs));
