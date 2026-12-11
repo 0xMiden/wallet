@@ -14,14 +14,20 @@ function getStorage(): StorageProvider {
 }
 
 export async function isStored(storageKey: string) {
-  storageKey = await wrapStorageKey(storageKey);
+  storageKey = await sha256Hex(storageKey);
   const value = await getPlain(storageKey);
   return value !== undefined;
 }
 
+/** An in-memory identity for the installed vault, without returning the encrypted check record. */
+export async function readVaultMarkerFingerprint(): Promise<string | null> {
+  const marker = await getPlain<string>(await sha256Hex('vault_check'));
+  return typeof marker === 'string' && marker.length > 0 ? sha256Hex(marker) : null;
+}
+
 /** Fetch and decrypt one item stored as iv (32 hex) + AES-GCM ciphertext under the vault key. */
 export async function fetchAndDecryptOne<T>(storageKey: string, key: CryptoKey) {
-  storageKey = await wrapStorageKey(storageKey);
+  storageKey = await sha256Hex(storageKey);
   const payload = await fetchEncryptedOne<string>(storageKey);
   const iv = payload.slice(0, 32);
   const dt = payload.slice(32);
@@ -32,7 +38,7 @@ export async function fetchAndDecryptOne<T>(storageKey: string, key: CryptoKey) 
 export async function encryptAndSaveMany(items: [string, any][], key: CryptoKey) {
   const encItems = await Promise.all(
     items.map(async ([storageKey, stuff]) => {
-      storageKey = await wrapStorageKey(storageKey);
+      storageKey = await sha256Hex(storageKey);
       const { dt, iv } = await Passworder.encrypt(stuff, key);
       return [storageKey, iv + dt] as [string, string];
     })
@@ -42,7 +48,7 @@ export async function encryptAndSaveMany(items: [string, any][], key: CryptoKey)
 }
 
 export async function removeMany(keys: string[]) {
-  await getStorage().remove(await Promise.all(keys.map(wrapStorageKey)));
+  await getStorage().remove(await Promise.all(keys.map(sha256Hex)));
 }
 
 export async function getPlain<T>(key: string): Promise<T | undefined> {
@@ -84,7 +90,7 @@ function iterToObj(iter: [string, any][]) {
   return obj;
 }
 
-async function wrapStorageKey(key: string) {
+async function sha256Hex(key: string) {
   const bytes = await crypto.subtle.digest('SHA-256', Buffer.from(key, 'utf-8'));
   return Buffer.from(bytes).toString('hex');
 }

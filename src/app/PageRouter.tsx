@@ -23,11 +23,19 @@ import { ARCADE_COINS_PATH } from 'lib/arcade';
 import { ONBOARDING_HANDOFF_ROUTES, OUTSIDE_WALLET_SHELL_ROUTES } from 'lib/extension/side-panel-handoff';
 import { isSwapEnabled } from 'lib/feature-flags';
 import { backgroundLockPending } from 'lib/lock-up/background-lock';
+import type { MarketLensId } from 'lib/markets/types';
+import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
 import { useMidenContext } from 'lib/miden/front';
 import { isMidenNameSupported } from 'lib/miden/name/config';
 import { getMidenNameScope, subscribeMidenNameScope } from 'lib/miden/name/scope';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
+import { type PerpsAvailabilityState, usePerpsAvailability } from 'lib/perps/use-perps-availability';
+import { usePerpsExposureBootstrap } from 'lib/perps/use-perps-exposure-bootstrap';
+import { usePerpsTransferReconciler } from 'lib/perps/use-perps-transfer-reconciler';
 import { isExtension } from 'lib/platform';
+import { type PredictionsAvailability, usePredictionsAvailability } from 'lib/predictions/use-predictions-availability';
+import { usePredictionsExposureBootstrap } from 'lib/predictions/use-predictions-exposure-bootstrap';
+import { usePredictionsTransferReconciler } from 'lib/predictions/use-predictions-transfer-reconciler';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { hasTelemetryChoice } from 'lib/settings/helpers';
 import { useWalletStore } from 'lib/store';
@@ -49,9 +57,25 @@ import EarnWithdrawAmount from 'screens/earn-flow/EarnWithdrawAmount';
 import EarnWithdrawReview from 'screens/earn-flow/EarnWithdrawReview';
 import EarnWithdrawStatus from 'screens/earn-flow/EarnWithdrawStatus';
 import { GeneratingTransactionPage } from 'screens/generating-transaction/GeneratingTransaction';
+import { MarketsRoot } from 'screens/markets/MarketsRoot';
 import MidenNameClaim from 'screens/miden-name/MidenNameClaim';
 import MidenNameStatus from 'screens/miden-name/MidenNameStatus';
 import { NearIntentsDepositPage } from 'screens/near-intents-flow/NearIntentsDepositPage';
+import { PerpsDeposit } from 'screens/perps/PerpsDeposit';
+import { PerpsHistory } from 'screens/perps/PerpsHistory';
+import { PerpsMarketDetail } from 'screens/perps/PerpsMarketDetail';
+import { PerpsOrderEntry } from 'screens/perps/PerpsOrderEntry';
+import { PerpsPositionDetail } from 'screens/perps/PerpsPositionDetail';
+import { PerpsRecovery } from 'screens/perps/PerpsRecovery';
+import { PerpsWithdraw } from 'screens/perps/PerpsWithdraw';
+import { PerpsRuntimeProvider } from 'screens/perps/usePerpsRuntime';
+import { PredictionsDeposit } from 'screens/predictions/PredictionsDeposit';
+import { PredictionsEventDetail } from 'screens/predictions/PredictionsEventDetail';
+import { PredictionsHistory } from 'screens/predictions/PredictionsHistory';
+import { PredictionsOrderEntry } from 'screens/predictions/PredictionsOrderEntry';
+import { PredictionsPositionDetail } from 'screens/predictions/PredictionsPositionDetail';
+import { PredictionsRecovery } from 'screens/predictions/PredictionsRecovery';
+import { PredictionsWithdraw } from 'screens/predictions/PredictionsWithdraw';
 import { ReviewTransaction } from 'screens/send-flow/ReviewTransaction';
 import { SendFlow } from 'screens/send-flow/SendManager';
 import { SwapFlow } from 'screens/swap-flow/SwapManager';
@@ -83,6 +107,9 @@ interface RouteContext {
   hydrated: boolean;
   finishingOnboarding: boolean;
   command: boolean;
+  search: string;
+  perps: PerpsAvailabilityState;
+  predictions: PredictionsAvailability;
 }
 
 type RouteFactory = Woozie.Router.ResolveResult<RouteContext>;
@@ -96,6 +123,13 @@ function decodeParam(value: string | null | undefined): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+function decodeNonNegativeInt(value: string | null | undefined): number | undefined {
+  const decoded = decodeParam(value);
+  if (!decoded || !/^\d+$/.test(decoded)) return undefined;
+  const parsed = Number(decoded);
+  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : undefined;
 }
 
 const MidenNameRoute: FC<{ txId?: string }> = ({ txId }) => {
@@ -116,6 +150,15 @@ const MidenNameRoute: FC<{ txId?: string }> = ({ txId }) => {
   if (snapshot.status === 'loading' && !snapshot.config) return <RootSuspenseFallback />;
   return <Woozie.Redirect to="/" />;
 };
+
+const MARKETS_DEFAULT_LENS = {
+  '/markets': 'pulse',
+  '/markets/spot': 'spot',
+  '/markets/perps': 'perps',
+  '/markets/predictions': 'predictions',
+  '/perps': 'perps',
+  '/predictions': 'predictions'
+} as const satisfies Record<string, MarketLensId>;
 
 const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
   // Onboarding → side panel handoff (Chrome). Placed before the `*`
@@ -231,11 +274,15 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
   ],
   [
     '/history/:programId?',
-    onlyReady(({ programId }) => (
-      <TabLayout>
+    onlyReady(({ programId }, ctx) =>
+      ctx.command ? (
         <AllHistory programId={programId} />
-      </TabLayout>
-    ))
+      ) : (
+        <FullScreenPage entrance="slide">
+          <AllHistory programId={programId} />
+        </FullScreenPage>
+      )
+    )
   ],
   // Arcade destinations are native Explore subpages, with the same wallet-ready guard.
   [
@@ -409,11 +456,15 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
   ],
   [
     '/token-detail/:tokenId',
-    onlyReady(({ tokenId }) => (
-      <FullScreenPage key={`token-detail-${tokenId}`}>
-        <TokenDetail tokenId={tokenId!} />
-      </FullScreenPage>
-    ))
+    onlyReady(({ tokenId }, ctx) =>
+      ctx.command ? (
+        <TokenDetail key={`token-detail-${tokenId}`} tokenId={tokenId!} />
+      ) : (
+        <FullScreenPage key={`token-detail-${tokenId}`}>
+          <TokenDetail tokenId={tokenId!} />
+        </FullScreenPage>
+      )
+    )
   ],
   [
     // Full-screen review page — registered before /send (earn convention).
@@ -595,6 +646,231 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
   ],
   // The retired Pending notes page: an old link or a restored URL still lands where it went.
   ['/pending-notes', () => <Woozie.Redirect to={ACTIVITY_PENDING_PATH} />],
+  [
+    '/markets/spot',
+    onlyReady((_params, ctx) =>
+      ctx.command ? (
+        <MarketsRoot initialLens={MARKETS_DEFAULT_LENS['/markets/spot']} routePath="/markets/spot" />
+      ) : (
+        <TabLayout>
+          <MarketsRoot initialLens={MARKETS_DEFAULT_LENS['/markets/spot']} routePath="/markets/spot" />
+        </TabLayout>
+      )
+    )
+  ],
+  [
+    '/markets/perps',
+    onlyReady((_params, ctx) => {
+      if (!ctx.perps.configResolved) return <RootSuspenseFallback />;
+      if (!ctx.perps.canOpenPerps) return <Woozie.Redirect to="/markets" />;
+      return ctx.command ? (
+        <MarketsRoot initialLens={MARKETS_DEFAULT_LENS['/markets/perps']} routePath="/markets/perps" />
+      ) : (
+        <TabLayout>
+          <MarketsRoot initialLens={MARKETS_DEFAULT_LENS['/markets/perps']} routePath="/markets/perps" />
+        </TabLayout>
+      );
+    })
+  ],
+  [
+    '/markets/predictions',
+    onlyReady((_params, ctx) => {
+      if (!ctx.predictions.configResolved) return <RootSuspenseFallback />;
+      if (!ctx.predictions.canOpenPredictions) return <Woozie.Redirect to="/markets" />;
+      return ctx.command ? (
+        <MarketsRoot initialLens={MARKETS_DEFAULT_LENS['/markets/predictions']} routePath="/markets/predictions" />
+      ) : (
+        <TabLayout>
+          <MarketsRoot initialLens={MARKETS_DEFAULT_LENS['/markets/predictions']} routePath="/markets/predictions" />
+        </TabLayout>
+      );
+    })
+  ],
+  // Leaving initialLens unset preserves the stored lens. The map supplies the runtime default.
+  [
+    '/markets',
+    onlyReady((_params, ctx) =>
+      ctx.command ? (
+        <MarketsRoot routePath="/markets" />
+      ) : (
+        <TabLayout>
+          <MarketsRoot routePath="/markets" />
+        </TabLayout>
+      )
+    )
+  ],
+  [
+    '/perps/recovery',
+    onlyReady((_params, ctx) => {
+      if (!ctx.perps.configResolved) return <RootSuspenseFallback />;
+      if (!ctx.perps.recoveryAvailable) return <Woozie.Redirect to="/" />;
+      return ctx.command ? (
+        <PerpsRecovery />
+      ) : (
+        <FullScreenPage entrance="slide">
+          <PerpsRecovery />
+        </FullScreenPage>
+      );
+    })
+  ],
+  [
+    '/perps/deposit',
+    onlyReady((_params, ctx) => {
+      if (!ctx.perps.configResolved) return <RootSuspenseFallback />;
+      if (!ctx.perps.canOpenPerps) return <Woozie.Redirect to="/" />;
+      if (ctx.perps.closeOnly) return <Woozie.Redirect to="/perps" />;
+      return ctx.command ? (
+        <PerpsDeposit />
+      ) : (
+        <FullScreenPage entrance="slide">
+          <PerpsDeposit />
+        </FullScreenPage>
+      );
+    })
+  ],
+  [
+    '/perps/withdraw',
+    onlyReady((_params, ctx) => {
+      if (!ctx.perps.configResolved) return <RootSuspenseFallback />;
+      if (!ctx.perps.canOpenPerps) return <Woozie.Redirect to="/" />;
+      return ctx.command ? (
+        <PerpsWithdraw />
+      ) : (
+        <FullScreenPage entrance="slide">
+          <PerpsWithdraw />
+        </FullScreenPage>
+      );
+    })
+  ],
+  [
+    '/perps/history',
+    onlyReady((_params, ctx) => {
+      if (!ctx.perps.configResolved) return <RootSuspenseFallback />;
+      if (!ctx.perps.canOpenPerps) return <Woozie.Redirect to="/" />;
+      return ctx.command ? (
+        <PerpsHistory />
+      ) : (
+        <FullScreenPage entrance="slide">
+          <PerpsHistory />
+        </FullScreenPage>
+      );
+    })
+  ],
+  [
+    '/perps/market/:coin',
+    onlyReady(({ coin }, ctx) => {
+      if (!ctx.perps.configResolved) return <RootSuspenseFallback />;
+      if (!ctx.perps.canOpenPerps) return <Woozie.Redirect to="/" />;
+      const decoded = decodeParam(coin);
+      if (!decoded) return <Woozie.Redirect to="/perps" />;
+      return ctx.command ? (
+        <PerpsMarketDetail key={`perps-market-${decoded}`} coin={decoded} />
+      ) : (
+        <FullScreenPage key={`perps-market-${decoded}`} entrance="slide">
+          <PerpsMarketDetail coin={decoded} />
+        </FullScreenPage>
+      );
+    })
+  ],
+  [
+    '/perps/trade/:coin',
+    onlyReady(({ coin }, ctx) => {
+      if (!ctx.perps.configResolved) return <RootSuspenseFallback />;
+      if (!ctx.perps.canOpenPerps) return <Woozie.Redirect to="/" />;
+      if (ctx.perps.closeOnly) return <Woozie.Redirect to="/perps" />;
+      const decoded = decodeParam(coin);
+      if (!decoded) return <Woozie.Redirect to="/perps" />;
+      return ctx.command ? (
+        <PerpsOrderEntry key={`perps-trade-${decoded}`} coin={decoded} />
+      ) : (
+        <FullScreenPage key={`perps-trade-${decoded}`} entrance="slide">
+          <PerpsOrderEntry coin={decoded} />
+        </FullScreenPage>
+      );
+    })
+  ],
+  [
+    '/perps/position/:coin',
+    onlyReady(({ coin }, ctx) => {
+      if (!ctx.perps.configResolved) return <RootSuspenseFallback />;
+      if (!ctx.perps.canOpenPerps) return <Woozie.Redirect to="/" />;
+      const decoded = decodeParam(coin);
+      if (!decoded) return <Woozie.Redirect to="/perps" />;
+      return ctx.command ? (
+        <PerpsPositionDetail key={`perps-position-${decoded}`} coin={decoded} />
+      ) : (
+        <FullScreenPage key={`perps-position-${decoded}`} entrance="slide">
+          <PerpsPositionDetail coin={decoded} />
+        </FullScreenPage>
+      );
+    })
+  ],
+  [
+    '/perps',
+    onlyReady((_params, ctx) => {
+      if (!ctx.perps.configResolved) return <RootSuspenseFallback />;
+      if (!ctx.perps.canOpenPerps) return <Woozie.Redirect to="/" />;
+      return ctx.command ? (
+        <MarketsRoot initialLens={MARKETS_DEFAULT_LENS['/perps']} routePath="/perps" />
+      ) : (
+        <TabLayout>
+          <MarketsRoot initialLens={MARKETS_DEFAULT_LENS['/perps']} routePath="/perps" />
+        </TabLayout>
+      );
+    })
+  ],
+  [
+    '/predictions/recovery',
+    onlyPredictions((_params, ctx) => commandOrSlide(ctx, <PredictionsRecovery />), { recovery: true })
+  ],
+  [
+    '/predictions/deposit',
+    onlyPredictions((_params, ctx) => {
+      if (ctx.predictions.closeOnly) return <Woozie.Redirect to="/predictions" />;
+      return commandOrSlide(ctx, <PredictionsDeposit />);
+    })
+  ],
+  ['/predictions/withdraw', onlyPredictions((_params, ctx) => commandOrSlide(ctx, <PredictionsWithdraw />))],
+  ['/predictions/history', onlyPredictions((_params, ctx) => commandOrSlide(ctx, <PredictionsHistory />))],
+  [
+    '/predictions/event/:eventId',
+    onlyPredictions(({ eventId }, ctx) => {
+      const id = decodeNonNegativeInt(eventId);
+      if (id === undefined) return <Woozie.Redirect to="/predictions" />;
+      return commandOrSlide(ctx, <PredictionsEventDetail eventId={id} />, `predictions-event-${id}`);
+    })
+  ],
+  [
+    '/predictions/trade/:outcomeId',
+    onlyPredictions(({ outcomeId }, ctx) => {
+      if (ctx.predictions.closeOnly && new URLSearchParams(ctx.search).get('action') !== 'sell') {
+        return <Woozie.Redirect to="/predictions" />;
+      }
+      const id = decodeNonNegativeInt(outcomeId);
+      if (id === undefined) return <Woozie.Redirect to="/predictions" />;
+      return commandOrSlide(ctx, <PredictionsOrderEntry outcomeId={id} />, `predictions-trade-${id}`);
+    })
+  ],
+  [
+    '/predictions/position/:encoding',
+    onlyPredictions(({ encoding }, ctx) => {
+      const enc = decodeNonNegativeInt(encoding);
+      if (enc === undefined) return <Woozie.Redirect to="/predictions" />;
+      return commandOrSlide(ctx, <PredictionsPositionDetail encoding={enc} />, `predictions-position-${enc}`);
+    })
+  ],
+  [
+    '/predictions',
+    onlyPredictions((_params, ctx) =>
+      ctx.command ? (
+        <MarketsRoot initialLens={MARKETS_DEFAULT_LENS['/predictions']} routePath="/predictions" />
+      ) : (
+        <TabLayout>
+          <MarketsRoot initialLens={MARKETS_DEFAULT_LENS['/predictions']} routePath="/predictions" />
+        </TabLayout>
+      )
+    )
+  ],
   // Miden Name: the status page first, so that `/miden-name` does not take its path.
   // The claim form navigates here with Replace, so Back from the status page skips the form.
   ['/miden-name/status/:txId', onlyReady(({ txId }) => <MidenNameRoute txId={txId ?? undefined} />)],
@@ -620,7 +896,23 @@ const PageRouter: FC = () => {
   const appEnv = useAppEnv();
   const miden = useMidenContext();
   const finishingOnboarding = useOnboardingFinishing();
+  const perps = usePerpsAvailability();
+  const predictions = usePredictionsAvailability();
   const accountId = useWalletStore(state => state.currentAccount?.publicKey);
+  usePerpsExposureBootstrap(miden.ready, accountId, perps.snapshot);
+  usePerpsTransferReconciler(
+    miden.ready && !miden.locked && perps.configResolved,
+    accountId,
+    perps.snapshot,
+    perps.closeOnly || !perps.tradeAvailable
+  );
+  usePredictionsExposureBootstrap(miden.ready, accountId, predictions.snapshot);
+  usePredictionsTransferReconciler(
+    miden.ready && !miden.locked && predictions.configResolved,
+    accountId,
+    predictions.snapshot,
+    predictions.closeOnly || !predictions.tradeAvailable
+  );
   const lockPending = backgroundLockPending.useValue();
   useLayoutEffect(() => {
     if (miden.locked || lockPending || !ONBOARDING_HANDOFF_ROUTES.has(pathname)) clearOnboardingPasskeyPassword();
@@ -644,6 +936,9 @@ const PageRouter: FC = () => {
       ? { accountId, network: getEffectiveNetworkName(), rpcUrl: getEffectiveRpcUrl() }
       : null;
 
+  const tradeSearch =
+    pathname.startsWith('/predictions/trade/') && predictions.closeOnly ? (location.search ?? '') : '';
+
   const ctx = useMemo<RouteContext>(
     () => ({
       popup: appEnv.popup,
@@ -653,9 +948,22 @@ const PageRouter: FC = () => {
       locked: miden.locked,
       hydrated: miden.hydrated,
       finishingOnboarding,
-      command: commandEnabled
+      command: commandEnabled,
+      search: tradeSearch,
+      perps,
+      predictions
     }),
-    [appEnv.popup, appEnv.sidePanel, appEnv.fullPage, miden, finishingOnboarding, commandEnabled]
+    [
+      appEnv.popup,
+      appEnv.sidePanel,
+      appEnv.fullPage,
+      miden,
+      finishingOnboarding,
+      commandEnabled,
+      tradeSearch,
+      perps,
+      predictions
+    ]
   );
   // Once the hold is on screen its safety clock must run, however long the holder's registration still takes.
   useEffect(() => {
@@ -686,6 +994,13 @@ const PageRouter: FC = () => {
     page.type === FullScreenPage &&
     (page.props.entrance ?? defaultPageEntrance()) === 'slide';
   const walletOpen = ctx.ready && !ctx.locked && ctx.hydrated;
+  const routeLensOverride = useMarketsWatchlistStore(s => s.routeLensOverride);
+  const perpsRuntimeActive =
+    walletOpen &&
+    Boolean(accountId) &&
+    !lockPending &&
+    perps.configResolved &&
+    isEnabledPerpsRoute(pathname, perps, routeLensOverride);
   // The banner follows the router's own root view (not locked, hydrated, ready, and not holding for
   // onboarding to finish) and stays off the onboarding and recovery routes.
   const appView = resolveRootView(ctx) === 'app';
@@ -723,13 +1038,62 @@ const PageRouter: FC = () => {
       data-sidebar-home-view={ctx.sidePanel && pathname === '/' && appView ? '' : undefined}
     >
       {showCountdown && <MainnetCountdownBanner />}
-      <div className="relative min-h-0 flex-1">{layered}</div>
+      <div className="relative min-h-0 flex-1">
+        <PerpsRuntimeProvider active={perpsRuntimeActive} skipTransferReconcile>
+          {layered}
+        </PerpsRuntimeProvider>
+      </div>
     </div>
   );
 };
 
 export default PageRouter;
 
+function isMarketsDefaultLensPath(pathname: string): pathname is keyof typeof MARKETS_DEFAULT_LENS {
+  return pathname in MARKETS_DEFAULT_LENS;
+}
+
+function isEnabledPerpsRoute(
+  pathname: string,
+  perps: PerpsAvailabilityState,
+  routeLensOverride: { pathname: string; lens: MarketLensId } | null
+): boolean {
+  if (pathname === '/perps/recovery') {
+    return perps.recoveryAvailable;
+  }
+  if (pathname.startsWith('/perps/')) {
+    return perps.canOpenPerps;
+  }
+  if (isMarketsDefaultLensPath(pathname)) {
+    const effectiveLens =
+      routeLensOverride?.pathname === pathname ? routeLensOverride.lens : MARKETS_DEFAULT_LENS[pathname];
+    return effectiveLens === 'perps' ? perps.canOpenPerps : false;
+  }
+  return false;
+}
+
 function onlyReady(factory: RouteFactory): RouteFactory {
   return (params, ctx) => (ctx.ready ? factory(params, ctx) : Woozie.Router.SKIP);
+}
+
+function onlyPredictions(factory: RouteFactory, { recovery = false }: { recovery?: boolean } = {}): RouteFactory {
+  return onlyReady((params, ctx) => {
+    if (!ctx.predictions.configResolved) return <RootSuspenseFallback />;
+    const allowed = recovery ? ctx.predictions.recoveryAvailable : ctx.predictions.canOpenPredictions;
+    if (!allowed) return <Woozie.Redirect to="/" />;
+    return factory(params, ctx);
+  });
+}
+
+function commandOrSlide(ctx: RouteContext, content: React.ReactElement, key?: string): React.ReactElement {
+  if (ctx.command) {
+    return key ? React.cloneElement(content, { key }) : content;
+  }
+  return key ? (
+    <FullScreenPage key={key} entrance="slide">
+      {content}
+    </FullScreenPage>
+  ) : (
+    <FullScreenPage entrance="slide">{content}</FullScreenPage>
+  );
 }

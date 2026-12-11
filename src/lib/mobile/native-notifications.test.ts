@@ -9,6 +9,8 @@ import { navigate } from 'lib/woozie';
 import {
   requestNotificationPermission,
   showNoteReceivedNotification,
+  showPerpsAlertNotification,
+  showPredictionsAlertNotification,
   clearNoteReceivedNotification,
   setupNotificationTapListener,
   initNativeNotifications,
@@ -54,6 +56,11 @@ jest.mock('lib/woozie', () => ({
   navigate: jest.fn()
 }));
 
+const mockGetMessage = jest.fn((key: string) => key);
+jest.mock('lib/i18n/core', () => ({
+  getMessage: (key: string) => mockGetMessage(key)
+}));
+
 const mockIsMobile = isMobile as jest.MockedFunction<typeof isMobile>;
 const mockIsAndroid = isAndroid as jest.MockedFunction<typeof isAndroid>;
 
@@ -62,6 +69,7 @@ describe('native-notifications', () => {
     jest.clearAllMocks();
     mockIsMobile.mockReturnValue(true);
     mockIsAndroid.mockReturnValue(true);
+    mockGetMessage.mockImplementation((key: string) => key);
   });
 
   describe('clearNoteReceivedNotification', () => {
@@ -359,8 +367,71 @@ describe('native-notifications', () => {
       await initNativeNotifications();
 
       expect(LocalNotifications.checkPermissions).toHaveBeenCalled();
-      expect(LocalNotifications.createChannel).toHaveBeenCalled();
+      expect(LocalNotifications.createChannel).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'miden_perps_alerts', visibility: 0 })
+      );
+      expect(LocalNotifications.createChannel).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'miden_predictions_alerts', visibility: 0 })
+      );
       expect(LocalNotifications.addListener).toHaveBeenCalled();
+    });
+
+    it('schedules privacy-redacted Perps alerts on miden_perps_alerts channel with id >= 2001 and /perps route guard', async () => {
+      await showPerpsAlertNotification(
+        3,
+        'Position alert',
+        'Open Miden Wallet to check your position.',
+        '/perps/position/BTC'
+      );
+      expect(LocalNotifications.schedule).toHaveBeenCalledWith({
+        notifications: [
+          expect.objectContaining({
+            id: 2004,
+            channelId: 'miden_perps_alerts',
+            title: 'Position alert',
+            body: 'Open Miden Wallet to check your position.',
+            extra: { type: 'perps_alert', navigateTo: '/perps/position/BTC' }
+          })
+        ]
+      });
+
+      await showPerpsAlertNotification(0, 'Alert', 'Check details', '/evil-route');
+      expect(LocalNotifications.schedule).toHaveBeenLastCalledWith({
+        notifications: [
+          expect.objectContaining({
+            extra: { type: 'perps_alert', navigateTo: '/perps' }
+          })
+        ]
+      });
+    });
+
+    it('schedules privacy-redacted Predictions alerts on miden_predictions_alerts channel with id >= 3001 and /predictions route guard', async () => {
+      await showPredictionsAlertNotification(
+        4,
+        'Prediction market settled',
+        'Open Miden Wallet to check your settled outcome.',
+        '/predictions/event/12'
+      );
+      expect(LocalNotifications.schedule).toHaveBeenCalledWith({
+        notifications: [
+          expect.objectContaining({
+            id: 3005,
+            channelId: 'miden_predictions_alerts',
+            title: 'Prediction market settled',
+            body: 'Open Miden Wallet to check your settled outcome.',
+            extra: { type: 'predictions_alert', navigateTo: '/predictions/event/12' }
+          })
+        ]
+      });
+
+      await showPredictionsAlertNotification(0, 'Alert', 'Check details', '/evil-route');
+      expect(LocalNotifications.schedule).toHaveBeenLastCalledWith({
+        notifications: [
+          expect.objectContaining({
+            extra: { type: 'predictions_alert', navigateTo: '/predictions' }
+          })
+        ]
+      });
     });
 
     it('does not create channel on iOS', async () => {
@@ -370,6 +441,42 @@ describe('native-notifications', () => {
       await initNativeNotifications();
 
       expect(LocalNotifications.createChannel).not.toHaveBeenCalled();
+    });
+
+    it('resolves Perps alert channel name and description through getMessage with safe fallback', async () => {
+      (LocalNotifications.checkPermissions as jest.Mock).mockResolvedValue({ display: 'granted' });
+      mockGetMessage.mockImplementation((key: string) => {
+        if (key === 'perpsNotificationChannelName') return 'Alertas Perps';
+        if (key === 'perpsNotificationChannelDescription') return 'Alertas privadas de margen y órdenes';
+        return key;
+      });
+
+      await initNativeNotifications();
+
+      expect(LocalNotifications.createChannel).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 'miden_perps_alerts',
+          name: 'Alertas Perps',
+          description: 'Alertas privadas de margen y órdenes'
+        })
+      );
+
+      mockGetMessage.mockImplementation((key: string) => key);
+      await initNativeNotifications();
+      expect(LocalNotifications.createChannel).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 'miden_perps_alerts',
+          name: 'Perps Alerts',
+          description: 'Privacy-preserving margin and order execution alerts'
+        })
+      );
+      expect(LocalNotifications.createChannel).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          id: 'miden_predictions_alerts',
+          name: 'Prediction Alerts',
+          description: 'Privacy-preserving outcome settlement and order alerts'
+        })
+      );
     });
   });
 });

@@ -1216,7 +1216,8 @@ export const assertOneClickMidenSend = (
 export const initiateNearIntentsSendTransaction = async (
   send: OneClickMidenSend,
   oneClick: IOneClickTrackingData,
-  spendingLimitAuthorization?: SpendingLimitAuthorization
+  spendingLimitAuthorization?: SpendingLimitAuthorization,
+  delegateTransaction?: boolean
 ): Promise<string> => {
   const tracking = assertOneClickMidenSend(oneClick, send);
   const chainId = tracking.destinationAsset.blockchain;
@@ -1229,6 +1230,9 @@ export const initiateNearIntentsSendTransaction = async (
     'near-intents',
     send.faucetId
   );
+  if (delegateTransaction !== undefined) {
+    dbTransaction.delegateTransaction = delegateTransaction;
+  }
   dbTransaction.secondaryAccountId = send.depositAddress;
   dbTransaction.noteType = NoteTypeEnum.Public;
   dbTransaction.displayMessage = 'Sending through NEAR Intents';

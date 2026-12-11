@@ -105,6 +105,7 @@ jest.mock('lib/store', () => ({
 
 jest.mock('lib/woozie', () => ({
   navigate: jest.fn(),
+  useLocation: () => ({ pathname: '/generating-transaction/original' }),
   listen: () => () => {},
   createLocationState: () => ({ historyPosition: 1, href: '/generating-transaction/original' }),
   HistoryAction: { Replace: 'REPLACE' },

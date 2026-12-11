@@ -552,7 +552,7 @@ export function CommandAiBar({
             aria-label={t(expanded ? 'commandAiCollapse' : 'commandAiExpand')}
             title={t(expanded ? 'commandAiCollapse' : 'commandAiExpand')}
             onClick={() => setExpanded(prev => !prev)}
-            className="grid size-10 shrink-0 place-items-center rounded-xl text-muted hover:bg-fill-pressed hover:text-ink focus-visible:outline-2 focus-visible:outline-accent-tint-ink dark:focus-visible:outline-accent-primary"
+            className="grid size-11 shrink-0 place-items-center rounded-xl text-muted hover:bg-fill-pressed hover:text-ink focus-visible:outline-2 focus-visible:outline-accent-tint-ink dark:focus-visible:outline-accent-primary"
           >
             <Icon
               name={expanded ? IconName.ChevronUp : IconName.ChevronDown}
@@ -580,7 +580,7 @@ export function CommandAiBar({
             disabled={busy}
             aria-expanded={helpAnswer !== null}
             aria-controls="command-ai-help"
-            className="py-1.5 font-medium text-accent-tint-ink hover:underline focus-visible:outline-2 focus-visible:outline-accent-tint-ink dark:focus-visible:outline-accent-primary"
+            className="-my-1.5 inline-flex min-h-11 items-center py-2 font-medium text-accent-tint-ink hover:underline focus-visible:outline-2 focus-visible:outline-accent-tint-ink dark:focus-visible:outline-accent-primary"
           >
             {t('commandAiHelpBrowse')}
           </button>

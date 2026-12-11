@@ -2544,6 +2544,75 @@ export class UpdateProcedureThresholdTransaction implements ITransaction {
   }
 }
 
+export type PerpsTransferDirection = 'deposit' | 'withdraw';
+export type PerpsTransferRail = 'near-intents' | 'usdcx-cctp';
+export type PerpsTransferStatus =
+  | 'pending'
+  | 'submitted'
+  | 'settling'
+  | 'completed'
+  | 'failed'
+  | 'refunded'
+  | 'restored';
+
+export interface IPerpsTransfer {
+  id: string;
+  accountId: string;
+  burnerIndex: number;
+  burnerAddress: string;
+  direction: PerpsTransferDirection;
+  rail: PerpsTransferRail;
+  status: PerpsTransferStatus;
+  amountUsd: string;
+  feeUsd?: string;
+  expectedNetUsd?: string;
+  midenTxId?: string;
+  externalId?: string;
+  depositAddress?: string;
+  txHash?: string;
+  errorMessage?: string;
+  quoteDeadline?: number;
+  createdAt: number;
+  updatedAt: number;
+  restoredFromBackup?: boolean;
+}
+
+export type PredictionsTransferDirection = 'deposit' | 'withdraw';
+export type PredictionsTransferRail = 'near-intents' | 'usdcx-cctp';
+export type PredictionsTransferStatus =
+  | 'pending'
+  | 'submitted'
+  | 'settling'
+  | 'completed'
+  | 'failed'
+  | 'refunded'
+  | 'restored';
+export type PredictionsTransferSubstage = 'awaiting-hypercore-sweep';
+
+export interface IPredictionsTransfer {
+  id: string;
+  accountId: string;
+  burnerIndex: number;
+  burnerAddress: string;
+  direction: PredictionsTransferDirection;
+  rail: PredictionsTransferRail;
+  status: PredictionsTransferStatus;
+  substage?: PredictionsTransferSubstage;
+  sweepPendingSince?: number;
+  amountUsd: string;
+  feeUsd?: string;
+  expectedNetUsd?: string;
+  midenTxId?: string;
+  externalId?: string;
+  depositAddress?: string;
+  txHash?: string;
+  errorMessage?: string;
+  quoteDeadline?: number;
+  createdAt: number;
+  updatedAt: number;
+  restoredFromBackup?: boolean;
+}
+
 export function formatTransactionStatus(status: ITransactionStatus): string {
   const words = ITransactionStatus[status].split(/(?=[A-Z])/);
   return words.join(' ');

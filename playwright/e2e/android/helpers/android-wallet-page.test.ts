@@ -147,7 +147,7 @@ describe('AndroidWalletPage.claimAllNotes', () => {
     };
     const document = {
       querySelector: (selector: string) =>
-        selector === '[data-tab-pane="activity"]:not([inert])' ? activityPane : null
+        selector === '[data-page-layer="/history"]:not([inert])' ? activityPane : null
     };
     let metadataAtFirstAttempt: MetadataByFaucet | undefined;
     const clickScript = buildClickAcceptAllScript();

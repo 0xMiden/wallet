@@ -712,4 +712,40 @@ describe('transport', () => {
     const error = await failure(fetchRelayJob({ id: JOB_ID }, { fetch: fetchReturning(response) }));
     expect(error).toMatchObject({ name: 'RelayUnavailableError', reason: 'bad_response' });
   });
+
+  it('honors caller AbortSignal before and during relay requests', async () => {
+    const preAborted = new AbortController();
+    preAborted.abort();
+    const fetchSpy = jest.fn(fetchReturning(stubResponse(200, jobBody())));
+    const preErr = await failure(fetchRelayJob({ id: JOB_ID }, { fetch: fetchSpy, signal: preAborted.signal }));
+    expect(preErr).toMatchObject({ name: 'RelayUnavailableError' });
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    const midController = new AbortController();
+    let capturedInitSignal: AbortSignal | undefined;
+    const hangingFetch: RelayFetch = (_url, init) => {
+      capturedInitSignal = init.signal;
+      return new Promise((_resolve, reject) => {
+        init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true });
+      });
+    };
+    const outcome = failure(
+      submitRelay(
+        {
+          chainId: CHAIN.chainId,
+          evmAddress: RELAY_ADDRESS,
+          calls: CALLS,
+          batchNonce: 0n,
+          salt: SALT,
+          deadline: 1_900_000_000n,
+          signature: SIGNATURE
+        },
+        { fetch: hangingFetch, signal: midController.signal }
+      )
+    );
+    await Promise.resolve();
+    midController.abort(new Error('mutex timed out'));
+    expect(await outcome).toMatchObject({ name: 'RelayUnavailableError' });
+    expect(capturedInitSignal?.aborted).toBe(true);
+  });
 });

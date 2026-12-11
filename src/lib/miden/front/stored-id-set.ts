@@ -100,9 +100,10 @@ export function createStoredIdSet(logLabel: string): StoredIdSet {
   }
 
   /**
-   * Reads one key, once unless the read fails. On the extension the read is issued only once the key's change listener
-   * is attached, so a commit landing while it is in flight is heard. A read lands only on an entry that is not `ready`:
-   * a ready one came from a save or an event, both newer. A failed read is not cached, so the next mount reads again.
+   * Reads one key, once unless the read fails. The reader waits for the attachment attempt when `attached` is present.
+   * Only `true` guarantees subsequent change events, and `false` still continues into the initial `fetchFromStorage`
+   * read. A read lands only on an entry that is not `ready`: a ready one came from a save or an event, both newer. A
+   * failed read is not cached, so the next mount reads again.
    */
   function load(key: string): Promise<void> {
     const inFlight = loads.get(key);

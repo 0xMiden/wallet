@@ -76,7 +76,7 @@ const commandFlip = (): Middleware => ({
 
 /**
  * The wallet's anchored popover: a panel hanging off the control that opened it, for a short menu
- * of choices that would be too much chrome as a sheet — the Activity tab's view switcher is the
+ * of choices that would be too much chrome as a sheet — the Activity screen's view switcher is the
  * first one.
  *
  * It is a dialog, not a tooltip: focus moves into the panel on open, Tab cycles inside it, and

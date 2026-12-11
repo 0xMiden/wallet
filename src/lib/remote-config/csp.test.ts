@@ -15,6 +15,11 @@ it('lets the desktop app load the published vault logos, and no other repository
   ]);
 });
 
+it('lets the desktop app open wss WebSocket feeds for Perps market and user streams', () => {
+  const connectSrc = /connect-src ([^;"]*)/.exec(read('src-tauri/tauri.conf.json'))?.[1]?.split(' ') ?? [];
+  expect(connectSrc).toContain('wss:');
+});
+
 // The extension pages run cross-origin isolated, so a cross-origin image loads only as a CORS request
 // (`ProviderLogo` sets `crossOrigin="anonymous"`, which the repo's `Access-Control-Allow-Origin: *` answers). Their
 // CSP names no `img-src` or `default-src`, so it does not restrict images.

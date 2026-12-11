@@ -13,12 +13,13 @@ import { ACTIVITY_PENDING_PATH } from '../../../src/app/pages/activity-paths';
 
 /** Runs an emitted body the way `cdp.eval` does, against the jsdom document and location. */
 function run<T>(script: string): T {
+  // eslint-disable-next-line no-new-func
   return new Function(script)() as T;
 }
 
 function show(hash: string, html: string, otherPanes = ''): void {
   window.location.hash = hash;
-  document.body.innerHTML = `<div data-tab-pane="activity">${html}</div>${otherPanes}`;
+  document.body.innerHTML = `<div data-page-layer="/history">${html}</div>${otherPanes}`;
 }
 
 const PENDING = '#/history?filter=pending&view=list';
@@ -69,7 +70,7 @@ describe('buildPendingSampleScript', () => {
 
   it('waits for an active Activity pane even after the Pending URL changes', () => {
     window.location.hash = PENDING;
-    document.body.innerHTML = '<div data-tab-pane="activity" inert></div>';
+    document.body.innerHTML = '<div data-page-layer="/history" inert></div>';
     expect(isDrained(run<PendingSample>(buildPendingSampleScript()))).toBe(false);
   });
 
@@ -111,7 +112,7 @@ describe('buildClickAcceptAllScript', () => {
   it('leaves Accept All alone in an inactive Activity pane', () => {
     window.location.hash = PENDING;
     document.body.innerHTML =
-      '<div data-tab-pane="activity" inert><button data-testid="pending-row-accept-all">Accept all</button></div>';
+      '<div data-page-layer="/history" inert><button data-testid="pending-row-accept-all">Accept all</button></div>';
     const onClick = jest.fn();
     document.querySelector('button')?.addEventListener('click', onClick);
     expect(run<boolean>(buildClickAcceptAllScript())).toBe(false);

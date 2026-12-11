@@ -20,6 +20,7 @@ import { Avatar } from './Avatar';
 import { BalanceCard } from './BalanceCard';
 import { BottomNav } from './BottomNav';
 import { Button, ButtonVariant } from './Button';
+import { CandlestickChart } from './CandlestickChart';
 import { Card, CardButton } from './Card';
 import { CheckboxIndicator, CheckboxRow } from './Checkbox';
 import ChoiceCard, { ChoiceCardGroup } from './ChoiceCard';
@@ -41,9 +42,13 @@ import * as UI from './index';
 import { InfoHint } from './InfoHint';
 import { ListGroup } from './ListGroup';
 import { ListRow } from './ListRow';
+import { MarketsLensRail } from './MarketsLensRail';
+import { MetricCard } from './MetricCard';
 import { Notice } from './Notice';
+import { OrderBook } from './OrderBook';
 import { Pill } from './Pill';
 import { Popover } from './Popover';
+import { PositionHealthBar } from './PositionHealthBar';
 import { ProgressMeter } from './ProgressMeter';
 import { PromptCard } from './PromptCard';
 import { PromptCarousel } from './PromptCarousel';
@@ -54,6 +59,7 @@ import { SegmentedActionBar } from './SegmentedActionBar';
 import { SegmentedControl } from './SegmentedControl';
 import { SelectionCheck } from './SelectionCheck';
 import { Skeleton } from './Skeleton';
+import { Slider } from './Slider';
 import { SlideToConfirm } from './SlideToConfirm';
 import { Sparkline } from './Sparkline';
 import { Spinner } from './Spinner';
@@ -64,6 +70,7 @@ import { TabHeader, TabHeaderAction } from './TabHeader';
 import { TabRootHeader } from './TabRootHeader';
 import { TextAction } from './TextAction';
 import { TextField } from './TextField';
+import { Toggle } from './Toggle';
 import { TokenAmount, UsdAmount } from './TokenAmount';
 import { UnreadDot } from './UnreadDot';
 import { WaveDots } from './WaveDots';
@@ -108,6 +115,7 @@ describe('components/ui barrel', () => {
     AssetListItemSkeleton,
     SegmentedActionBar,
     SegmentedControl,
+    MarketsLensRail,
     SelectionCheck,
     BottomNav,
     HeaderRule,
@@ -151,7 +159,13 @@ describe('components/ui barrel', () => {
     ErrorDetails,
     CodeInput,
     SeedPhraseGrid,
-    DappOrigin
+    DappOrigin,
+    MetricCard,
+    Slider,
+    Toggle,
+    PositionHealthBar,
+    CandlestickChart,
+    OrderBook
   } as const;
 
   // Runtime values the barrel forwards that are NOT components. `ButtonVariant` is a real `enum`,

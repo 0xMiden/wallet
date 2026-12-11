@@ -16,7 +16,7 @@ jest.mock('lib/miden-chain/effective-endpoints', () => ({ getEffectiveNetworkNam
 const mockChangeHandlers = new Map<string, Set<() => void>>();
 const mockRereads: Array<() => Promise<void>> = [];
 // What the next subscription reports as its listener being attached; undefined as off the extension.
-let mockAttached: Promise<void> | undefined;
+let mockAttached: Promise<boolean> | undefined;
 jest.mock('lib/miden/front/storage', () => ({
   registerStorageReread: (reread: () => Promise<void>) => mockRereads.push(reread),
   onStorageChanged: (key: string, handler: () => void) => {
@@ -230,8 +230,8 @@ describe('initExploreConfig', () => {
   });
 
   it('reads storage only once the change listener is attached', async () => {
-    let attach!: () => void;
-    mockAttached = new Promise<void>(resolve => {
+    let attach!: (attached: boolean) => void;
+    mockAttached = new Promise<boolean>(resolve => {
       attach = resolve;
     });
     store('testnet', 2, NOW - 60_000);
@@ -239,7 +239,7 @@ describe('initExploreConfig', () => {
     await flush();
     expect(mockReadStored).not.toHaveBeenCalled();
     expect(getExploreCatalogSnapshot()).toBeUndefined();
-    attach();
+    attach(true);
     await flush();
     expect(mockReadStored).toHaveBeenCalledTimes(1);
     expect(shownVersion()).toBe(2);

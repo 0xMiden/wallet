@@ -9,6 +9,9 @@ import type { IConsumedAssetTotal } from 'lib/miden/db/types';
 import { TokenBalanceData } from 'lib/miden/front/balance';
 import { AssetMetadata } from 'lib/miden/metadata';
 import type { TokenMetadataOverride, TokenMetadataOverrides } from 'lib/miden/metadata/overrides';
+import type { PerpsBurnerMetadata } from 'lib/miden/perps-key/derive';
+import type { HyperliquidUserActionPayload } from 'lib/miden/perps-key/hyperliquid-digest';
+import type { PredictionsBurnerMetadata } from 'lib/miden/predictions-key/derive';
 import type {
   SpendingLimitAssessment,
   SpendingLimitConfiguration,
@@ -24,6 +27,14 @@ import {
   GuardianSyncStatus,
   ImportedAccountBackup,
   GuardianRecoveryAction,
+  PerpsDiscoveredBurnerInput,
+  PerpsEnsureAgentResult,
+  PerpsSignL1ActionResult,
+  PerpsSignUserActionResult,
+  PredictionsDiscoveredBurnerInput,
+  PredictionsEnsureAgentResult,
+  PredictionsSignL1ActionResult,
+  PredictionsSignUserActionResult,
   RecoveryPreparation,
   SerializedConsumableNote,
   SignEvmOperation,
@@ -221,6 +232,84 @@ export interface WalletActions {
   signEvm: (accountPublicKey: string, operation: SignEvmOperation) => Promise<`0x${string}`>;
   /** Signs with the account's relay key; the backend builds what it signs (`lib/miden/relay-key/sign-rules.ts`). */
   signRelay: (accountPublicKey: string, request: RelaySignRequest) => Promise<RelaySignResult>;
+  perpsListBurners: (accountPublicKey: string) => Promise<PerpsBurnerMetadata[]>;
+  perpsCreateBurner: (accountPublicKey: string, alias?: string) => Promise<PerpsBurnerMetadata>;
+  perpsRenameBurner: (accountPublicKey: string, burnerIndex: number, alias: string) => Promise<PerpsBurnerMetadata[]>;
+  perpsRestoreBurners: (
+    accountPublicKey: string,
+    discovered: PerpsDiscoveredBurnerInput[]
+  ) => Promise<PerpsBurnerMetadata[]>;
+  perpsPreviewBurnerAddresses: (
+    accountPublicKey: string,
+    startIndex: number,
+    count: number
+  ) => Promise<Array<{ index: number; address: `0x${string}` }>>;
+  perpsEnsureAgent: (
+    accountPublicKey: string,
+    burnerIndex: number,
+    opts?: { forceRotate?: boolean }
+  ) => Promise<PerpsEnsureAgentResult>;
+  perpsMarkAgentApproved: (accountPublicKey: string, burnerIndex: number, agentAddress: `0x${string}`) => Promise<void>;
+  perpsSignL1Action: (
+    accountPublicKey: string,
+    burnerIndex: number,
+    action: Record<string, unknown>,
+    opts?: { vaultAddress?: `0x${string}`; expiresAfter?: number }
+  ) => Promise<PerpsSignL1ActionResult>;
+  perpsSignUserAction: (
+    accountPublicKey: string,
+    burnerIndex: number,
+    action: HyperliquidUserActionPayload,
+    opts?: { credential?: string; authPurpose?: AuthPurpose }
+  ) => Promise<PerpsSignUserActionResult>;
+  perpsSignBurnerEvmOp: (
+    accountPublicKey: string,
+    burnerIndex: number,
+    request: RelaySignRequest
+  ) => Promise<RelaySignResult>;
+  predictionsListBurners: (accountPublicKey: string) => Promise<PredictionsBurnerMetadata[]>;
+  predictionsCreateBurner: (accountPublicKey: string, alias?: string) => Promise<PredictionsBurnerMetadata>;
+  predictionsRenameBurner: (
+    accountPublicKey: string,
+    burnerIndex: number,
+    alias: string
+  ) => Promise<PredictionsBurnerMetadata[]>;
+  predictionsRestoreBurners: (
+    accountPublicKey: string,
+    discovered: PredictionsDiscoveredBurnerInput[]
+  ) => Promise<PredictionsBurnerMetadata[]>;
+  predictionsPreviewBurnerAddresses: (
+    accountPublicKey: string,
+    startIndex: number,
+    count: number
+  ) => Promise<Array<{ index: number; address: `0x${string}` }>>;
+  predictionsEnsureAgent: (
+    accountPublicKey: string,
+    burnerIndex: number,
+    opts?: { forceRotate?: boolean }
+  ) => Promise<PredictionsEnsureAgentResult>;
+  predictionsMarkAgentApproved: (
+    accountPublicKey: string,
+    burnerIndex: number,
+    agentAddress: `0x${string}`
+  ) => Promise<void>;
+  predictionsSignL1Action: (
+    accountPublicKey: string,
+    burnerIndex: number,
+    action: Record<string, unknown>,
+    opts?: { vaultAddress?: `0x${string}`; expiresAfter?: number }
+  ) => Promise<PredictionsSignL1ActionResult>;
+  predictionsSignUserAction: (
+    accountPublicKey: string,
+    burnerIndex: number,
+    action: HyperliquidUserActionPayload,
+    opts?: { credential?: string }
+  ) => Promise<PredictionsSignUserActionResult>;
+  predictionsSignBurnerEvmOp: (
+    accountPublicKey: string,
+    burnerIndex: number,
+    request: RelaySignRequest
+  ) => Promise<RelaySignResult>;
   persistNewHotKey: (newHotPubKey: string, newHotCiphertext: string) => Promise<void>;
   swapHotKey: (accountPublicKey: string, newHotPubKey: string, expectedHotPubKey?: string | null) => Promise<void>;
   /** Installs the everyday key from a saved key pair on a recovered account that has none. */

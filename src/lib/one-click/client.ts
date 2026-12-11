@@ -589,12 +589,13 @@ export async function fetchOneClickStatus(
   depositAddress: string,
   depositMemo?: string,
   expectedQuote?: OneClickQuoteResponse,
-  fetcher: typeof fetch = fetch
+  fetcher: typeof fetch = fetch,
+  signal?: AbortSignal
 ): Promise<OneClickStatusResponse> {
   if (!depositAddress || depositAddress.length > 256 || (depositMemo && depositMemo.length > 256))
     throw new Error('Invalid deposit reference');
   const query = new URLSearchParams({ depositAddress, ...(depositMemo ? { depositMemo } : {}) });
-  const raw = await requestOneClickJson(config, `/v0/status?${query.toString()}`, undefined, fetcher);
+  const raw = await requestOneClickJson(config, `/v0/status?${query.toString()}`, undefined, fetcher, signal);
   const status = parseStatus(raw);
   if (
     status.quoteResponse.quote.depositAddress !== depositAddress ||

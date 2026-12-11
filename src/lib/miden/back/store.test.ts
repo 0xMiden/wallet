@@ -3,7 +3,7 @@
  * Tests effector store event handlers and helper functions.
  */
 import { isLockedError } from 'lib/miden/transaction/helper';
-import { WalletStatus } from 'lib/shared/types';
+import { WalletAccount, WalletStatus } from 'lib/shared/types';
 import { WalletType } from 'screens/onboarding/types';
 
 import {
@@ -13,6 +13,9 @@ import {
   locked,
   unlocked,
   accountsUpdated,
+  currentAccountUpdated,
+  seedPhraseStatusUpdated,
+  settingsUpdated,
   assertInited,
   assertUnlocked,
   isUnlocked,
@@ -20,6 +23,7 @@ import {
   withUnlocked,
   StoreState
 } from './store';
+import type { Vault } from './vault';
 
 jest.mock('lib/miden/back/vault', () => ({
   Vault: {}
@@ -137,6 +141,153 @@ describe('back/store', () => {
       const state = store.getState();
       // Should keep pk1 since no currentAccount was provided
       expect(state.currentAccount?.publicKey).toBe('pk1');
+    });
+
+    it('ignores accountsUpdated when the wallet is locked or vault is null', () => {
+      const staleAcc = {
+        publicKey: 'pk-stale',
+        name: 'Stale',
+        isPublic: true,
+        type: WalletType.Guardian,
+        hdIndex: 0,
+        authScheme: 'ecdsa' as const
+      };
+      locked();
+
+      accountsUpdated({ accounts: [staleAcc], currentAccount: staleAcc });
+
+      const state = store.getState();
+      expect(state.status).toBe(WalletStatus.Locked);
+      expect(state.vault).toBeNull();
+      expect(state.accounts).toEqual([]);
+      expect(state.currentAccount).toBeNull();
+      expect(toFront(state).accounts).toEqual([]);
+      expect(toFront(state).currentAccount).toBeNull();
+    });
+
+    it('ignores accountsUpdated when status is not Ready even if vault is non-null', () => {
+      const mockVault = {} as any;
+      const originalAcc = {
+        publicKey: 'pk-orig',
+        name: 'Orig',
+        isPublic: true,
+        type: WalletType.Guardian,
+        hdIndex: 0,
+        authScheme: 'ecdsa' as const
+      };
+      const lateAcc = {
+        publicKey: 'pk-late',
+        name: 'Late',
+        isPublic: false,
+        type: WalletType.Guardian,
+        hdIndex: 1,
+        authScheme: 'ecdsa' as const
+      };
+      unlocked({
+        vault: mockVault,
+        accounts: [originalAcc],
+        settings: { contacts: [] },
+        currentAccount: originalAcc,
+        ownMnemonic: true
+      });
+      inited(true);
+
+      accountsUpdated({ accounts: [lateAcc], currentAccount: lateAcc });
+
+      const state = store.getState();
+      expect(state.status).toBe(WalletStatus.Locked);
+      expect(state.accounts).toEqual([originalAcc]);
+      expect(state.currentAccount).toEqual(originalAcc);
+    });
+  });
+
+  describe('post-unlock reducer guards (currentAccountUpdated, seedPhraseStatusUpdated, settingsUpdated)', () => {
+    const makeTestAccount = (suffix: string): WalletAccount => ({
+      publicKey: `pk-${suffix}`,
+      name: `Acc-${suffix}`,
+      isPublic: true,
+      type: WalletType.Guardian,
+      hdIndex: 0,
+      authScheme: 'ecdsa'
+    });
+
+    it('ignores currentAccountUpdated, seedPhraseStatusUpdated, and settingsUpdated when locked or vault is null', () => {
+      const staleAcc = makeTestAccount('stale');
+      locked();
+
+      currentAccountUpdated(staleAcc);
+      seedPhraseStatusUpdated('stored');
+      settingsUpdated({ contacts: [{ address: '0x1111111111111111111111111111111111111111', name: 'Stale' }] });
+
+      const state = store.getState();
+      expect(state.status).toBe(WalletStatus.Locked);
+      expect(state.vault).toBeNull();
+      expect(state.currentAccount).toBeNull();
+      expect(state.seedPhraseStatus).toBeUndefined();
+      expect(state.settings).toBeNull();
+      const front = toFront(state);
+      expect(front.currentAccount).toBeNull();
+      expect(front.seedPhraseStatus).toBeUndefined();
+      expect(front.settings).toBeNull();
+    });
+
+    it('ignores currentAccountUpdated, seedPhraseStatusUpdated, and settingsUpdated when status is not Ready even if vault is non-null', () => {
+      const mockVault = unlocked({
+        vault: {} as unknown as Vault,
+        accounts: [],
+        settings: { contacts: [] },
+        currentAccount: makeTestAccount('init'),
+        ownMnemonic: true
+      }).vault!;
+      locked();
+
+      const originalAcc = makeTestAccount('orig');
+      const lateAcc = makeTestAccount('late');
+      unlocked({
+        vault: mockVault,
+        accounts: [originalAcc],
+        settings: { contacts: [] },
+        currentAccount: originalAcc,
+        ownMnemonic: true,
+        seedPhraseStatus: 'stored'
+      });
+      inited(true);
+
+      currentAccountUpdated(lateAcc);
+      seedPhraseStatusUpdated('removed');
+      settingsUpdated({ contacts: [{ address: '0x2222222222222222222222222222222222222222', name: 'Late' }] });
+
+      const state = store.getState();
+      expect(state.status).toBe(WalletStatus.Locked);
+      expect(state.currentAccount).toEqual(originalAcc);
+      expect(state.seedPhraseStatus).toBe('stored');
+      expect(state.settings).toEqual({ contacts: [] });
+    });
+
+    it('applies currentAccountUpdated, seedPhraseStatusUpdated, and settingsUpdated when isUnlocked(state) is true', () => {
+      const originalAcc = makeTestAccount('orig');
+      const nextAcc = makeTestAccount('next');
+      const nextSettings = {
+        contacts: [{ address: '0x3333333333333333333333333333333333333333', name: 'Saved' }]
+      };
+      unlocked({
+        vault: {} as unknown as Vault,
+        accounts: [originalAcc, nextAcc],
+        settings: { contacts: [] },
+        currentAccount: originalAcc,
+        ownMnemonic: true,
+        seedPhraseStatus: 'stored'
+      });
+
+      currentAccountUpdated(nextAcc);
+      seedPhraseStatusUpdated('removing');
+      settingsUpdated(nextSettings);
+
+      const state = store.getState();
+      expect(isUnlocked(state)).toBe(true);
+      expect(state.currentAccount).toEqual(nextAcc);
+      expect(state.seedPhraseStatus).toBe('removing');
+      expect(state.settings).toEqual(nextSettings);
     });
   });
 

@@ -653,3 +653,51 @@ describe('BottomNav — selection behaviour', () => {
     expect(hapticSelection).not.toHaveBeenCalled();
   });
 });
+
+describe('BottomNav — 5-tab layout & ResizeObserver alignment', () => {
+  const fiveItems: BottomNavItem[] = [
+    { id: 'home', label: 'Home', icon: <svg /> },
+    { id: 'perps', label: 'Perps', icon: <svg data-testid="perps-icon" /> },
+    { id: 'explore', label: 'Explore', icon: <svg /> },
+    { id: 'activity', label: 'Activity', icon: <svg /> },
+    { id: 'settings', label: 'Settings', icon: <svg /> }
+  ];
+
+  it('shrinks tab width responsively to fit 5 tabs comfortably on 360px and narrower frames', () => {
+    render(<BottomNav items={fiveItems} activeId="perps" onChange={jest.fn()} />);
+
+    const perps = getTab('Perps');
+    expect(perps).toHaveClass('h-12', 'w-15', 'max-[359px]:w-14');
+    expect(perps).not.toHaveClass('w-16');
+  });
+
+  it('observes container resizes and disconnects ResizeObserver on unmount', () => {
+    const observe = jest.fn();
+    const disconnect = jest.fn();
+    let triggerResize: (() => void) | undefined;
+    const prevResizeObserver = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = jest.fn(cb => {
+      triggerResize = () => cb([], {} as ResizeObserver);
+      return { observe, disconnect };
+    }) as unknown as typeof ResizeObserver;
+
+    try {
+      const { container, unmount } = render(<BottomNav items={fiveItems} activeId="home" onChange={jest.fn()} />);
+      expect(observe).toHaveBeenCalled();
+      const slot = bubbleOf(container)!.parentElement!;
+      expect(slot.style.left).toBe('0px');
+
+      const homeTab = getTab('Home');
+      Object.defineProperty(homeTab, 'offsetLeft', { configurable: true, value: 12 });
+      Object.defineProperty(homeTab, 'offsetWidth', { configurable: true, value: 60 });
+      triggerResize?.();
+      expect(slot.style.left).toBe('12px');
+      expect(slot.style.width).toBe('60px');
+
+      unmount();
+      expect(disconnect).toHaveBeenCalled();
+    } finally {
+      globalThis.ResizeObserver = prevResizeObserver;
+    }
+  });
+});

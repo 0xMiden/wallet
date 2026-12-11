@@ -58,6 +58,12 @@ jest.mock('lib/mobile/haptics', () => ({ hapticLight: jest.fn(), hapticSelection
 let mockSwapEnabled = true;
 jest.mock('lib/feature-flags', () => ({ isSwapEnabled: () => mockSwapEnabled }));
 
+const mockNavigate = jest.fn();
+jest.mock('lib/woozie', () => ({
+  ...jest.requireActual('lib/woozie'),
+  navigate: (...args: unknown[]) => mockNavigate(...args)
+}));
+
 let mockRecents: RecentDapp[] = [];
 jest.mock('lib/dapp-browser', () => ({
   ...jest.requireActual('lib/dapp-browser/explore-catalog'),
@@ -765,4 +771,28 @@ it('refreshes recents when the retained launcher becomes active again', async ()
   await waitFor(() =>
     expect(within(screen.getByTestId('explore-recents')).getByRole('button', { name: 'New recent' })).toBeVisible()
   );
+});
+
+describe('DappLauncher — keeps Predictions out of Explore catalog', () => {
+  beforeEach(() => {
+    mockNavigate.mockClear();
+  });
+
+  it('does not render PredictionsExploreCard or redirect explore search to /predictions', async () => {
+    mockCatalog = {
+      ...catalog,
+      items: [],
+      sections: []
+    };
+
+    render(<DappLauncher onOpen={jest.fn()} />);
+    await waitFor(() => expect(screen.getByTestId('explore-empty')).toBeInTheDocument());
+    expect(screen.queryByTestId('predictions-explore-card')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('explore-search-toggle'));
+    const input = screen.getByTestId('dapp-hero-search');
+    fireEvent.change(input, { target: { value: 'predictions' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(mockNavigate).not.toHaveBeenCalledWith('/predictions');
+  });
 });
