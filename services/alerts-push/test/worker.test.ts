@@ -190,6 +190,187 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     };
   }
 
+  it.each(['spot_price_target', 'spot_pct_move_24h'] as const)(
+    'keeps ticker-only %s alerts in the Inbox and routes an explicit faucet to Trade',
+    async kind => {
+      const { accessToken, profileId } = await loginAs(makeIdentity(97));
+      const deviceId = 'fixture_spot_route_device';
+      const dev = makeDeviceE2eeKeyPair();
+      await registerWorkerFixtureDevice(accessToken, deviceId, { e2eePublicKey: dev.publicKeyB64Url });
+      const faucetId = 'mtst1azhcg3xy5lqfzy2xv6km5fw96qqklx5k';
+      const params =
+        kind === 'spot_price_target'
+          ? { symbol: 'BTC', direction: 'above', targetPrice: '100' }
+          : { symbol: 'BTC', direction: 'up', thresholdPct: 5 };
+      const rule = { kind, category: 'prices', network: 'mainnet', updatedAt: nowMs };
+      const sync = await req(
+        'PUT',
+        '/v1/rules/sync',
+        {
+          rules: [
+            { ...rule, id: 'spot_ticker_only', params },
+            { ...rule, id: 'spot_with_faucet', params: { ...params, tokenId: faucetId } }
+          ]
+        },
+        accessToken
+      );
+      expect(sync.status).toBe(200);
+      const result = await evaluateActiveRules(
+        d1,
+        env,
+        { spotPrices: { BTC: { price: 150, pct24h: 10 } } },
+        nowMs,
+        transports
+      );
+      expect(result.triggered).toBe(2);
+
+      const inbox = await req('GET', '/v1/inbox?deviceId=' + deviceId, undefined, accessToken);
+      expect(inbox.status).toBe(200);
+      expect(inbox.json.items).toHaveLength(2);
+      const details = Object.fromEntries(
+        inbox.json.items.map((item: { id: string; ruleId: string; e2eeEnvelope: string }) => [
+          item.ruleId,
+          decryptAlertPayloadEnvelope(item.e2eeEnvelope, dev.privateKeyBytes, { profileId, deviceId, eventId: item.id })
+        ])
+      );
+      const route = `/token-detail/${faucetId}?action=trade&alertId=spot_with_faucet`;
+      expect(details.spot_with_faucet).toMatchObject({ route, primaryAction: { id: 'trade', route } });
+      expect(details.spot_ticker_only).toMatchObject({ route: '/alerts?tab=inbox' });
+      expect(details.spot_ticker_only).not.toHaveProperty('primaryAction');
+    }
+  );
+
+  it('refreshes only the current owned Spot quote at the same rule revision', async () => {
+    const { accessToken } = await loginAs(makeIdentity(98));
+    const deviceId = 'fixture_spot_sync_device';
+    const registrationId = await registerWorkerFixtureDevice(accessToken, deviceId);
+    const id = 'fixture_spot_canonical_quote';
+    const params = {
+      symbol: 'BTC',
+      tokenId: 'mtst1azhcg3xy5lqfzy2xv6km5fw96qqklx5k',
+      direction: 'above',
+      targetPrice: '100'
+    };
+    const rule = {
+      ...pauseFixtureRule(id, params.symbol, params.targetPrice, nowMs),
+      params,
+      snoozedUntilMs: nowMs + 600_000
+    };
+    const sync = (snapshotRevision: number, ruleParams: typeof params) =>
+      req(
+        'PUT',
+        '/v1/rules/sync',
+        { deviceId, registrationId, snapshotRevision, rules: [{ ...rule, params: ruleParams }] },
+        accessToken
+      );
+    expect((await sync(10, params)).status).toBe(200);
+    d1.db.prepare('UPDATE rules SET armed = 0, last_fired_at = ? WHERE rule_id = ?').run(nowMs - 1, id);
+    const read = () =>
+      d1.db.prepare(
+        'SELECT params_json, armed, last_fired_at, snoozed_until, client_rev, arm_rev, status FROM rules WHERE rule_id = ?'
+      ).get(id);
+    const original = read();
+    expect(original).toMatchObject({
+      params_json: JSON.stringify(params),
+      armed: 0,
+      last_fired_at: nowMs - 1,
+      snoozed_until: rule.snoozedUntilMs,
+      client_rev: rule.clientRevision,
+      arm_rev: rule.armRevision,
+      status: 'active'
+    });
+
+    expect((await sync(10, { ...params, symbol: 'ETH' })).json.count).toBe(0);
+    expect(read()).toEqual(original);
+    expect((await sync(11, { ...params, symbol: 'ETH', targetPrice: '99' })).status).toBe(200);
+    expect(read()).toEqual(original);
+    expect(
+      (await sync(12, { ...params, symbol: 'ETH', tokenId: 'mtst1ar3nfx83zanxz5ftttzdakrwcuw5fcz0' })).status
+    ).toBe(200);
+    expect(read()).toEqual(original);
+
+    expect((await sync(13, { ...params, symbol: 'ETH' })).status).toBe(200);
+    expect(read()).toEqual({ ...original, params_json: JSON.stringify({ ...params, symbol: 'ETH' }) });
+    expect((await sync(12, { ...params, symbol: 'BTC' })).json.count).toBe(0);
+    expect(read()).toMatchObject({ params_json: JSON.stringify({ ...params, symbol: 'ETH' }) });
+
+    nowMs = rule.snoozedUntilMs + 1;
+    d1.db.prepare('UPDATE rules SET armed = 1 WHERE rule_id = ?').run(id);
+    const fire = (btc: number, eth: number) =>
+      evaluateActiveRules(d1, env, { spotPrices: { BTC: { price: btc }, ETH: { price: eth } } }, nowMs, transports);
+    expect((await fire(200, 50)).triggered).toBe(0);
+    expect((await fire(50, 200)).triggered).toBe(1);
+  });
+
+  it.each(['spot_price_target', 'spot_pct_move_24h'] as const)(
+    'keeps %s quiet after a confirmed mapping removal while preserving the same rule',
+    async kind => {
+      const { accessToken } = await loginAs(makeIdentity(99));
+      const deviceId = 'fixture_unlisted_spot_quote';
+      const registrationId = await registerWorkerFixtureDevice(accessToken, deviceId);
+      const id = 'fixture_unlisted_quote';
+      const target =
+        kind === 'spot_price_target'
+          ? { direction: 'above', targetPrice: '100' }
+          : { direction: 'up', thresholdPct: 5 };
+      const params = { tokenId: 'mtst1azhcg3xy5lqfzy2xv6km5fw96qqklx5k', symbol: 'BTC', ...target };
+      const rule = { ...pauseFixtureRule(id, 'BTC', '100', nowMs), kind };
+      const sync = (
+        snapshotRevision: number,
+        quote: { symbol: string; quoteState?: string },
+        clientRevision = rule.clientRevision
+      ) =>
+        req(
+          'PUT',
+          '/v1/rules/sync',
+          {
+            deviceId,
+            registrationId,
+            snapshotRevision,
+            rules: [{ ...rule, clientRevision, params: { ...params, ...quote } }]
+          },
+          accessToken
+        );
+      const read = () =>
+        d1.db
+          .prepare('SELECT params_json, status, armed, client_rev, arm_rev, last_fired_at, snoozed_until FROM rules WHERE rule_id = ?')
+          .get(id);
+      const fire = (btc: number, eth: number) =>
+        evaluateActiveRules(
+          d1,
+          env,
+          { spotPrices: { BTC: { price: btc, pct24h: btc >= 100 ? 15 : 0 }, ETH: { price: eth, pct24h: eth >= 100 ? 15 : 0 } } },
+          nowMs,
+          transports
+        );
+
+      expect((await sync(20, { symbol: 'BTC' })).status).toBe(200);
+      const initial = read();
+      expect(initial).toMatchObject({
+        params_json: JSON.stringify(params),
+        status: 'active',
+        armed: 1,
+        client_rev: 5,
+        arm_rev: 3
+      });
+      expect((await sync(21, { symbol: 'ETH', quoteState: 'unknown' })).status).toBe(200);
+      expect(read()).toEqual(initial);
+
+      expect((await sync(22, { symbol: 'BTC', quoteState: 'unlisted' })).status).toBe(200);
+      expect((await fire(150, 50)).triggered).toBe(0);
+      expect(read()).toEqual({ ...initial, params_json: JSON.stringify({ ...params, quoteState: 'unlisted' }) });
+      expect((await sync(23, { symbol: 'BTC', quoteState: 'unknown' })).status).toBe(200);
+      expect(read()).toMatchObject({ params_json: JSON.stringify({ ...params, quoteState: 'unlisted' }) });
+      expect((await sync(24, { symbol: 'ETH' })).status).toBe(200);
+      const remapped = { ...initial, params_json: JSON.stringify({ ...params, symbol: 'ETH' }) };
+      expect(read()).toEqual(remapped);
+      expect((await sync(25, { symbol: 'BTC', quoteState: 'unknown' }, 6)).status).toBe(200);
+      expect(read()).toEqual({ ...remapped, client_rev: 6 });
+      expect((await fire(150, 50)).triggered).toBe(0);
+      expect((await fire(50, 150)).triggered).toBe(1);
+    }
+  );
+
   it('pauses only the owned rule at the profile cap without replacing its snapshot', async () => {
     const { accessToken, profileId } = await loginAs(makeIdentity(95));
     const ownerId = 'fixture_pause_owner';
@@ -2149,6 +2330,93 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     expect(testPush.json).toEqual({ sent: true, eventId: expect.any(String), delivered: 1 });
   });
 
+  it('C-19 keeps a scoped test push available only for its exact registered Inbox', async () => {
+    const { accessToken, profileId } = await loginAs(makeIdentity(81));
+    const owner = makeDeviceE2eeKeyPair();
+    const accountRef = 'a'.repeat(64);
+    const network = 'testnet';
+    const ownerId = 'fixture_scoped_test';
+    const siblingId = 'fixture_scoped_sibling';
+    const register = async (deviceId: string, e2eePublicKey: string) => {
+      const result = await req(
+        'PUT', '/v1/devices', { deviceId, platform: 'desktop', e2eePublicKey, accountRef, network }, accessToken
+      );
+      expect(result.status).toBe(200);
+      expect(result.json).toEqual({ ok: true, deviceId, registrationId: expect.any(String), accountRef, network });
+      return String(result.json.registrationId);
+    };
+    const registrationId = await register(ownerId, owner.publicKeyB64Url);
+    const siblingRegistrationId = await register(siblingId, makeDeviceE2eeKeyPair().publicKeyB64Url);
+    const scoped = { deviceId: ownerId, registrationId, accountRef, network };
+    const push = (scope: typeof scoped) => req('POST', '/v1/profile/test-push', scope, accessToken);
+    const inbox = (deviceId: string, registrationId?: string, before = false) => {
+      const params = new URLSearchParams({ deviceId });
+      if (registrationId) params.set('registrationId', registrationId);
+      if (before) {
+        params.set('beforeCreatedAt', String(nowMs + 1));
+        params.set('beforeEventId', 'fixture_scoped_cursor');
+      }
+      return req('GET', `/v1/inbox?${params}`, undefined, accessToken);
+    };
+
+    const sent = await push(scoped);
+    expect(sent.status).toBe(200);
+    expect(sent.json).toMatchObject({ sent: true, delivered: 0, eventId: expect.any(String) });
+    const eventId = sent.json.eventId;
+    const ownerPage = await inbox(ownerId, registrationId);
+    expect(ownerPage.status).toBe(200);
+    expect(ownerPage.json.items).toEqual([
+      expect.objectContaining({ id: eventId, kind: 'test_push', accountRef, originNetwork: network, e2eeEnvelope: expect.any(String) })
+    ]);
+    expect(decryptAlertPayloadEnvelope(ownerPage.json.items[0].e2eeEnvelope, owner.privateKeyBytes, {
+      profileId, deviceId: ownerId, eventId
+    })).toMatchObject({ detailedTitle: 'Test alert', accountRef, originNetwork: network });
+    expect((await inbox(ownerId, registrationId, true)).json.items).toEqual(ownerPage.json.items);
+    expect((await inbox(ownerId)).json.items).toEqual([]);
+    expect((await inbox(siblingId, siblingRegistrationId)).json.items).toEqual([]);
+    expect((await inbox(siblingId, siblingRegistrationId, true)).json.items).toEqual([]);
+
+    expect((await req('POST', '/v1/inbox/ack', { deviceId: ownerId, ids: [eventId] }, accessToken)).status).toBe(200);
+    expect((await inbox(ownerId, registrationId)).json.items).toEqual(ownerPage.json.items);
+    for (let retry = 0; retry < 2; retry += 1) {
+      const ack = await req('POST', '/v1/inbox/ack', { deviceId: ownerId, registrationId, ids: [eventId] }, accessToken);
+      expect(ack.json).toEqual({ ok: true });
+    }
+    expect((await inbox(ownerId, registrationId)).json.items).toEqual([]);
+    expect(d1.db.prepare('SELECT event_id, device_id FROM inbox_event_acks').all()).toEqual([
+      { event_id: eventId, device_id: ownerId }
+    ]);
+
+    expect((await push({ ...scoped, accountRef: 'b'.repeat(64) })).status).toBe(409);
+    expect((await push({ ...scoped, network: 'mainnet' })).status).toBe(409);
+    expect((await push({ ...scoped, registrationId: siblingRegistrationId })).status).toBe(409);
+    const next = await push(scoped);
+    expect(next.status).toBe(200);
+    expect((await inbox(ownerId, registrationId)).json.items).toEqual([expect.objectContaining({ id: next.json.eventId })]);
+    const legacyRefresh = await req(
+      'PUT', '/v1/devices', { deviceId: ownerId, platform: 'desktop', e2eePublicKey: owner.publicKeyB64Url }, accessToken
+    );
+    expect(legacyRefresh.json).toEqual({ ok: true, deviceId: ownerId, registrationId });
+    expect((await inbox(ownerId, registrationId)).json.items).toEqual([]);
+    expect(await register(ownerId, owner.publicKeyB64Url)).toBe(registrationId);
+    expect((await inbox(ownerId, registrationId)).json.items).toEqual([expect.objectContaining({ id: next.json.eventId })]);
+    expect((await req('DELETE', `/v1/devices/${ownerId}`, undefined, accessToken)).status).toBe(200);
+    const replacement = await register(ownerId, makeDeviceE2eeKeyPair().publicKeyB64Url);
+    expect(replacement).not.toBe(registrationId);
+    expect((await inbox(ownerId, replacement)).json.items).toEqual([]);
+
+    d1.db.prepare(
+      `INSERT INTO inbox_events (event_id, profile_id, kind, category, severity, redacted_title, redacted_body, route, created_at)
+       VALUES ('fixture_unscoped_alert', ?, 'price_target', 'prices', 'normal', 'Price alert', 'Open Wallet', '/alerts', ?)`
+    ).run(profileId, nowMs);
+    for (const [device, registration] of [[ownerId, replacement], [siblingId, siblingRegistrationId]] as const) {
+      const { json } = await inbox(device, registration);
+      expect(json.items).toEqual([expect.objectContaining({ id: 'fixture_unscoped_alert' })]);
+      expect(json.items[0]).not.toHaveProperty('accountRef');
+      expect(json.items[0]).not.toHaveProperty('originNetwork');
+    }
+  });
+
   it('keeps test push inbox copy neutral when no provider accepts the alert', async () => {
     const auth = await loginAs(makeIdentity(79));
     const dev = makeDeviceE2eeKeyPair();
@@ -2174,6 +2442,8 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
       redactedTitle: 'Bread',
       redactedBody: 'Open Bread to view your test alert.'
     });
+    expect(item).not.toHaveProperty('accountRef');
+    expect(item).not.toHaveProperty('originNetwork');
     expect(
       decryptAlertPayloadEnvelope(item.e2eeEnvelope, dev.privateKeyBytes, {
         profileId: auth.profileId,
@@ -5511,8 +5781,9 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     expect(row.last_fired_at).toBeNull();
   });
 
-  it('snoozes a server-only Watch rule for the remaining duration and rejects another arm', async () => {
-    const auth = await loginAs(makeIdentity(219));
+  it.each(['relative', 'absolute'] as const)('C-02 snoozes the current Watch arm using the %s deadline', async mode => {
+    const identity = makeIdentity(219);
+    const auth = await loginAs(identity);
     const deviceId = 'dev_c02_watch';
     await registerWorkerFixtureDevice(auth.accessToken, deviceId);
     const ruleId = 'watch_pf_server_only_snooze_d1';
@@ -5543,12 +5814,16 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
         .prepare('SELECT snoozed_until, arm_rev FROM rules WHERE profile_id = ? AND rule_id = ?')
         .get(auth.profileId, ruleId) as { snoozed_until: number | null; arm_rev: number };
     const durationMs = 22 * 60 * 60 * 1000;
+    const deadline = nowMs + durationMs;
+    const deadlineInput = mode === 'absolute' ? { durationMs, snoozedUntil: deadline } : { durationMs };
+    if (mode === 'absolute') nowMs += 30 * 60 * 1000;
+    const accessToken = mode === 'absolute' ? (await loginAs(identity)).accessToken : auth.accessToken;
 
     const wrong = await req(
       'POST',
       `/v1/rules/${ruleId}/snooze`,
-      { durationMs, expectedArmRevision: 8 },
-      auth.accessToken
+      { ...deadlineInput, expectedArmRevision: 8 },
+      accessToken
     );
     expect(wrong.status).toBe(200);
     expect(wrong.json.applied).toBe(false);
@@ -5557,22 +5832,44 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     const applied = await req(
       'POST',
       `/v1/rules/${ruleId}/snooze`,
-      { durationMs, expectedArmRevision: 9 },
-      auth.accessToken
+      { ...deadlineInput, expectedArmRevision: 9 },
+      accessToken
     );
     expect(applied.status).toBe(200);
-    expect(applied.json).toMatchObject({ applied: true, snoozedUntilMs: nowMs + durationMs });
-    expect(stored()).toMatchObject({ snoozed_until: nowMs + durationMs, arm_rev: 9 });
+    expect(applied.json).toMatchObject({ applied: true, snoozedUntilMs: deadline });
+    expect(stored()).toMatchObject({ snoozed_until: deadline, arm_rev: 9 });
 
     const later = await req(
       'POST',
       `/v1/rules/${ruleId}/snooze`,
-      { durationMs, expectedArmRevision: 8 },
-      auth.accessToken
+      { ...deadlineInput, expectedArmRevision: 8 },
+      accessToken
     );
     expect(later.status).toBe(200);
     expect(later.json.applied).toBe(false);
-    expect(stored()).toMatchObject({ snoozed_until: nowMs + durationMs, arm_rev: 9 });
+    expect(stored()).toMatchObject({ snoozed_until: deadline, arm_rev: 9 });
+
+    if (mode === 'absolute') {
+      for (const invalid of [null, nowMs - 1, nowMs, nowMs + 7 * 86_400_000 + 1, nowMs + 0.5, String(deadline)]) {
+        const result = await req(
+          'POST',
+          `/v1/rules/${ruleId}/snooze`,
+          { durationMs, snoozedUntil: invalid, expectedArmRevision: 9 },
+          accessToken
+        );
+        expect(result.status).toBe(400);
+        expect(result.json.error).toBe('invalid_snooze_deadline');
+      }
+      expect(stored()).toMatchObject({ snoozed_until: deadline, arm_rev: 9 });
+      const near = await req(
+        'POST',
+        `/v1/rules/${ruleId}/snooze`,
+        { durationMs, snoozedUntil: nowMs + 1, expectedArmRevision: 9 },
+        accessToken
+      );
+      expect(near.json).toMatchObject({ applied: true, snoozedUntilMs: nowMs + 1 });
+      expect(stored()).toMatchObject({ snoozed_until: nowMs + 1, arm_rev: 9 });
+    }
   });
 
   describe('C-11: versioned alert rule mutations', () => {

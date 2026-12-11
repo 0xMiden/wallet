@@ -12,6 +12,7 @@ import {
   MAX_DEVICES_PER_PROFILE,
   MAX_RULES_PER_PROFILE,
   parseRuleRevision,
+  readAlertsAccountScope,
   validateDeviceId,
   validateDevicePayload,
   validateRuleId,
@@ -19,11 +20,19 @@ import {
 } from './validation';
 
 const MAX_REQUEST_BODY_BYTES = 64 * 1024;
+const MAX_SNOOZE_MS = 7 * 86_400_000;
 const REGISTRATION_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const INBOX_DEVICE_IS_REGISTERED = `EXISTS (
   SELECT 1 FROM profiles AS p
   JOIN devices AS d ON d.profile_id = p.profile_id AND d.profile_generation = p.generation
   WHERE p.profile_id = e.profile_id AND p.generation = ? AND d.device_id = ?
+    AND (
+      (e.target_device_id IS NULL AND e.target_registration_id IS NULL)
+      OR (
+        e.target_device_id = d.device_id AND e.target_registration_id = d.registration_id AND d.registration_id = ?
+        AND d.account_ref = e.account_ref AND d.origin_network = e.origin_network
+      )
+    )
 )`;
 const encoder = new TextEncoder();
 
@@ -212,8 +221,8 @@ export async function routeRequest(
       const categoryPrefsJson = dev.categories ? JSON.stringify(dev.categories) : null;
       statements.push(
         env.DB.prepare(
-          `INSERT INTO devices (profile_id, device_id, profile_generation, platform, locale, privacy_mode, e2ee_public_key, push_token, push_token_hash, quiet_hours_json, category_prefs_json, registration_id, created_at, updated_at)
-           SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+          `INSERT INTO devices (profile_id, device_id, profile_generation, platform, locale, privacy_mode, e2ee_public_key, push_token, push_token_hash, quiet_hours_json, category_prefs_json, registration_id, account_ref, origin_network, created_at, updated_at)
+           SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
            WHERE EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?)
            ON CONFLICT(profile_id, device_id) DO UPDATE SET
              profile_generation = excluded.profile_generation,
@@ -228,8 +237,10 @@ export async function routeRequest(
                THEN devices.category_prefs_json ELSE excluded.category_prefs_json END,
              registration_id = CASE WHEN devices.profile_generation = excluded.profile_generation
                THEN COALESCE(devices.registration_id, excluded.registration_id) ELSE excluded.registration_id END,
+             account_ref = excluded.account_ref,
+             origin_network = excluded.origin_network,
              updated_at = excluded.updated_at
-           RETURNING registration_id`
+           RETURNING registration_id, account_ref, origin_network`
         ).bind(
           auth.profileId,
           dev.deviceId,
@@ -243,6 +254,8 @@ export async function routeRequest(
           dev.quietHours ? JSON.stringify(dev.quietHours) : null,
           categoryPrefsJson,
           crypto.randomUUID(),
+          dev.scope?.accountRef ?? null,
+          dev.scope?.network ?? null,
           nowMs,
           nowMs,
           auth.profileId,
@@ -251,12 +264,23 @@ export async function routeRequest(
       );
 
       try {
-        const result = await env.DB.batch<{ registration_id: string }>(statements);
-        const registrationId = result[result.length - 1]?.results?.[0]?.registration_id;
-        if (!registrationId) {
+        const result = await env.DB.batch<{
+          registration_id: string;
+          account_ref: string | null;
+          origin_network: string | null;
+        }>(statements);
+        const registration = result[result.length - 1]?.results?.[0];
+        if (!registration?.registration_id) {
           throw new HttpError(401, 'stale_generation', 'Session invalidated by profile deletion');
         }
-        return reply({ ok: true, deviceId: dev.deviceId, registrationId });
+        return reply({
+          ok: true,
+          deviceId: dev.deviceId,
+          registrationId: registration.registration_id,
+          ...(registration.account_ref && registration.origin_network
+            ? { accountRef: registration.account_ref, network: registration.origin_network }
+            : {})
+        });
       } catch (err) {
         if (err instanceof Error && err.message.includes('device_limit_reached')) {
           throw new HttpError(400, 'device_limit_reached', 'Maximum devices per profile exceeded');
@@ -463,10 +487,35 @@ export async function routeRequest(
         const nextParamsJson = JSON.stringify(r.params);
         const versionedWatch = snapshotRevision !== null && r.id.startsWith('watch_');
         const clientRevision = versionedWatch ? snapshotRevision : (r.clientRevision ?? null);
+        const ownsSpotSnapshot =
+          deviceId &&
+          registrationId &&
+          snapshotRevision !== null &&
+          !versionedWatch &&
+          (r.kind === 'spot_price_target' || r.kind === 'spot_pct_move_24h') &&
+          typeof r.params.tokenId === 'string' &&
+          r.params.tokenId !== 'MIDEN';
+        const keepSpotQuote = ownsSpotSnapshot && r.params.quoteState === 'unknown';
+        // An owned faucet keeps its last accepted quote during a registry outage.
+        const paramsSql = keepSpotQuote
+          ? `COALESCE((
+               SELECT json_patch(?, json_object(
+                 'symbol', json_extract(current.params_json, '$.symbol'),
+                 'quoteState', json_extract(current.params_json, '$.quoteState')
+               ))
+               FROM rules AS current
+               WHERE current.profile_id = ? AND current.rule_id = ? AND current.owner_device_id = ?
+                 AND current.kind = ? AND current.category = ? AND current.network = ?
+                 AND json_extract(current.params_json, '$.tokenId') = ?
+             ), ?)`
+          : '?';
+        const paramsBindings = keepSpotQuote
+          ? [nextParamsJson, auth.profileId, r.id, deviceId, r.kind, r.category, r.network, r.params.tokenId, nextParamsJson]
+          : [nextParamsJson];
         statements.push(
           env.DB.prepare(
             `INSERT INTO rules (profile_id, rule_id, kind, category, network, owner_device_id, status, params_json, cooldown_sec, expires_at, snoozed_until, armed, created_at, updated_at, client_updated_at, client_rev, synced_client_rev, arm_rev, account_ref)
-             SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?
+             SELECT ?, ?, ?, ?, ?, ?, ?, ${paramsSql}, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?
              WHERE ${profileGuardSql}${deviceId ? ` AND ${deviceGuardSql}` : ''}
                AND NOT EXISTS (
                  SELECT 1 FROM rule_delete_revisions WHERE profile_id = ? AND profile_generation = ? AND rule_id = ?
@@ -525,7 +574,7 @@ export async function routeRequest(
             r.network,
             deviceId,
             r.status,
-            nextParamsJson,
+            ...paramsBindings,
             r.cooldownSec,
             r.expiresAt ?? null,
             r.snoozedUntilMs ?? null,
@@ -548,13 +597,58 @@ export async function routeRequest(
             versionedWatch ? 1 : 0
           )
         );
+        if (ownsSpotSnapshot && !keepSpotQuote) {
+          // A quote refresh keeps the saved rule and its runtime state.
+          statements.push(
+            env.DB.prepare(
+              `UPDATE rules SET params_json = ?, updated_at = MAX(updated_at, ?)
+               WHERE profile_id = ? AND rule_id = ? AND owner_device_id = ?
+                 AND kind = ? AND category = ? AND network = ?
+                 AND client_rev IS ? AND synced_client_rev IS ? AND arm_rev IS ?
+                 AND json_extract(params_json, '$.tokenId') = ?
+                 AND (json_extract(params_json, '$.symbol') IS NOT ?
+                   OR json_extract(params_json, '$.quoteState') IS NOT ?)
+                 AND NOT EXISTS (
+                   SELECT key, type, value FROM json_each(params_json) WHERE key NOT IN ('symbol', 'quoteState')
+                   EXCEPT SELECT key, type, value FROM json_each(?) WHERE key NOT IN ('symbol', 'quoteState')
+                 )
+                 AND NOT EXISTS (
+                   SELECT key, type, value FROM json_each(?) WHERE key NOT IN ('symbol', 'quoteState')
+                   EXCEPT SELECT key, type, value FROM json_each(params_json) WHERE key NOT IN ('symbol', 'quoteState')
+                 )
+                 AND ${profileGuardSql} AND ${deviceGuardSql}`
+            ).bind(
+              nextParamsJson,
+              nowMs,
+              auth.profileId,
+              r.id,
+              deviceId,
+              r.kind,
+              r.category,
+              r.network,
+              clientRevision,
+              clientRevision,
+              r.armRevision ?? null,
+              r.params.tokenId,
+              r.params.symbol,
+              r.params.quoteState ?? null,
+              nextParamsJson,
+              nextParamsJson,
+              auth.profileId,
+              auth.generation,
+              auth.profileId,
+              deviceId,
+              auth.generation
+            )
+          );
+        }
         if (r.accountRef && !versionedWatch) {
           // Bind a legacy definition without replaying its armed state or cooldown.
           statements.push(
             env.DB.prepare(
               `UPDATE rules SET account_ref = ?
                WHERE profile_id = ? AND rule_id = ? AND owner_device_id IS ? AND account_ref IS NULL
-                 AND kind = ? AND category = ? AND network = ? AND params_json = ?
+                 AND kind = ? AND category = ? AND network = ? AND params_json = ${paramsSql}
                  AND client_rev IS ? AND arm_rev IS ? AND COALESCE(client_updated_at, updated_at) = ?
                  AND ${profileGuardSql}${deviceId ? ` AND ${deviceGuardSql}` : ''}`
             ).bind(
@@ -565,7 +659,7 @@ export async function routeRequest(
               r.kind,
               r.category,
               r.network,
-              nextParamsJson,
+              ...paramsBindings,
               clientRevision,
               r.armRevision ?? null,
               r.updatedAt,
@@ -586,7 +680,7 @@ export async function routeRequest(
               `UPDATE rules SET status = ?, armed = 0
                WHERE profile_id = ? AND rule_id = ? AND owner_device_id IS ? AND status = 'active'
                  AND client_rev = ? AND synced_client_rev = ? AND arm_rev = ?
-                 AND params_json = ? AND kind = ? AND network = ?
+                 AND params_json = ${paramsSql} AND kind = ? AND network = ?
                  AND ${profileGuardSql}${deviceId ? ` AND ${deviceGuardSql}` : ''}`
             ).bind(
               r.status,
@@ -596,7 +690,7 @@ export async function routeRequest(
               r.clientRevision,
               r.clientRevision,
               r.armRevision,
-              nextParamsJson,
+              ...paramsBindings,
               r.kind,
               r.network,
               auth.profileId,
@@ -774,6 +868,7 @@ export async function routeRequest(
       const ruleId = safeDecodeParam(path.slice('/v1/rules/'.length, -'/snooze'.length));
       const body = (await readJsonBody(req)) as {
         durationMs?: unknown;
+        snoozedUntil?: unknown;
         clientRevision?: unknown;
         expectedArmRevision?: unknown;
         expectedClientRevision?: unknown;
@@ -781,11 +876,18 @@ export async function routeRequest(
       const clientRevision = parseRuleRevision(body?.clientRevision);
       const expectedArmRevision = parseRuleRevision(body?.expectedArmRevision);
       const expectedClientRevision = parseRuleRevision(body?.expectedClientRevision);
+      const deadline = body?.snoozedUntil;
+      if (
+        deadline !== undefined &&
+        (typeof deadline !== 'number' || !Number.isSafeInteger(deadline) || deadline <= nowMs || deadline > nowMs + MAX_SNOOZE_MS)
+      ) {
+        throw new HttpError(400, 'invalid_snooze_deadline', 'Snooze deadline must be a future timestamp within seven days');
+      }
       const requestedDuration =
         typeof body?.durationMs === 'number' && Number.isFinite(body.durationMs) ? body.durationMs : null;
       const durationMs =
-        requestedDuration === null ? 24 * 60 * 60 * 1000 : Math.max(0, Math.min(7 * 86_400_000, requestedDuration));
-      const snoozedUntil = durationMs === 0 ? null : nowMs + Math.max(60_000, durationMs);
+        requestedDuration === null ? 24 * 60 * 60 * 1000 : Math.max(0, Math.min(MAX_SNOOZE_MS, requestedDuration));
+      const snoozedUntil = deadline ?? (durationMs === 0 ? null : nowMs + Math.max(60_000, durationMs));
       const update = await env.DB.prepare(
         `UPDATE rules SET snoozed_until = ?, updated_at = ?, client_rev = COALESCE(?, client_rev)
          WHERE profile_id = ? AND rule_id = ?
@@ -869,6 +971,7 @@ export async function routeRequest(
       const sinceRaw = Number(url.searchParams.get('since') ?? '0');
       const since = Number.isFinite(sinceRaw) && sinceRaw > 0 ? sinceRaw : 0;
       const deviceId = url.searchParams.get('deviceId')?.trim() || null;
+      const registrationId = url.searchParams.get('registrationId');
       if (!deviceId) {
         throw new HttpError(400, 'invalid_device_id', 'deviceId is required');
       }
@@ -899,6 +1002,7 @@ export async function routeRequest(
           since,
           auth.generation,
           deviceId,
+          registrationId,
           deviceId,
           ...(hasCursor ? [beforeCreatedAt, beforeEventId] : [])
         )
@@ -930,8 +1034,9 @@ export async function routeRequest(
     }
 
     if (method === 'POST' && path === '/v1/inbox/ack') {
-      const body = (await readJsonBody(req)) as { ids?: unknown; deviceId?: unknown };
+      const body = (await readJsonBody(req)) as { ids?: unknown; deviceId?: unknown; registrationId?: unknown };
       const deviceId = typeof body?.deviceId === 'string' ? body.deviceId.trim() : '';
+      const registrationId = typeof body?.registrationId === 'string' ? body.registrationId : null;
       if (!deviceId) {
         throw new HttpError(400, 'invalid_device_id', 'deviceId is required');
       }
@@ -945,7 +1050,7 @@ export async function routeRequest(
                SELECT e.profile_id, e.event_id, ?, ? FROM inbox_events AS e
                WHERE e.profile_id = ? AND e.event_id = ? AND ${INBOX_DEVICE_IS_REGISTERED}
                ON CONFLICT (profile_id, event_id, device_id) DO NOTHING`
-            ).bind(deviceId, nowMs, auth.profileId, id, auth.generation, deviceId)
+            ).bind(deviceId, nowMs, auth.profileId, id, auth.generation, deviceId, registrationId)
           );
         await env.DB.batch(stmts);
       }
@@ -954,9 +1059,26 @@ export async function routeRequest(
 
     if (method === 'POST' && path === '/v1/profile/test-push') {
       await enforceRateLimit(env.DB, `testpush:${auth.profileId}`, 5, 60, nowMs);
-      const body = (await readJsonBody(req)) as { deviceId?: unknown };
+      const body = (await readJsonBody(req)) as {
+        deviceId?: unknown;
+        registrationId?: unknown;
+        accountRef?: unknown;
+        network?: unknown;
+      };
       const targetDeviceId =
         typeof body?.deviceId === 'string' && body.deviceId.trim() ? body.deviceId.trim() : undefined;
+      const scope = readAlertsAccountScope(body?.accountRef, body?.network);
+      const registrationId = body?.registrationId;
+      if (
+        (scope || registrationId !== undefined) &&
+        (!scope || typeof registrationId !== 'string' || !REGISTRATION_ID_RE.test(registrationId))
+      ) {
+        throw new HttpError(400, 'invalid_test_push_scope', 'A scoped test push requires an account and registration');
+      }
+      const testPushScope =
+        scope && typeof registrationId === 'string'
+          ? { ...scope, deviceId: validateDeviceId(targetDeviceId), registrationId }
+          : undefined;
       const out = await dispatchEventToProfileDevices(
         env.DB,
         env,
@@ -969,13 +1091,17 @@ export async function routeRequest(
           redactedBody: 'Open Bread to view your test alert.',
           detailedTitle: 'Test alert',
           detailedBody: 'This is a test alert.',
-          route: '/settings/notifications'
+          route: '/settings/notifications',
+          ...(testPushScope ? { testPushScope } : {})
         },
         nowMs,
         deps?.transports,
         targetDeviceId,
         auth.generation
       );
+      if (testPushScope && !out.eventId) {
+        throw new HttpError(409, 'stale_registration', 'Test push scope no longer matches the device registration');
+      }
       return reply({ sent: true, eventId: out.eventId, delivered: out.deliveredDevices });
     }
 

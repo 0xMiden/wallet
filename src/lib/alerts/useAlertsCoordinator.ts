@@ -74,6 +74,7 @@ import {
   isQuoteStale
 } from './engine';
 import { consumePendingAlertDeepLink } from './pending-deep-link';
+import { spotQuoteProjection, spotRuleQuote } from './spot-quotes';
 import { buildAlertScopeKey, captureDurableAlertsSnapshot, ensureAlertsStorageListener, useAlertsStore } from './store';
 import type { AlertPreferences, AlertRule, PendingAlertDeepLink } from './types';
 
@@ -110,7 +111,15 @@ export function buildEffectiveSyncRules(params: {
     predictionsBurnerSnapshots,
     watchUpdatedAt = Math.max(1, Date.now())
   } = params;
-  const out = allRules.filter(rule => isRuleAllowedByPreferences(rule, preferences));
+  const out = allRules
+    .filter(rule => isRuleAllowedByPreferences(rule, preferences))
+    .map(rule => {
+      if (rule.kind !== 'spot_price_target' && rule.kind !== 'spot_pct_move_24h') return rule;
+      const quote = spotQuoteProjection(rule.params, rule.network, network);
+      return quote.symbol === rule.params.symbol && quote.quoteState === undefined
+        ? rule
+        : { ...rule, params: { ...rule.params, ...quote } };
+    });
   if (!accountPublicKey || out.length >= MAX_REMOTE_RULES_PER_PROFILE) return out;
   const seenKeys = new Set<string>();
   const seenBurners = new Set<string>();
@@ -249,6 +258,7 @@ export function buildEffectiveSyncRules(params: {
 const OFF_TAB_POLL_INTERVAL_MS = 30_000;
 const REMOTE_INBOX_POLL_INTERVAL_MS = 60_000;
 const REMOTE_INBOX_RESUME_MIN_GAP_MS = 5_000;
+const SCOPED_REGISTRATION_RETRY_MS = 5 * 60_000;
 const MAX_OFF_TAB_BURNERS = 5;
 
 function applyRuleEvaluationOutcome(
@@ -285,10 +295,7 @@ export function evaluateActiveSpotRules(scope: string, spotUpdatedAtMs: number, 
 
   for (const rule of rules) {
     if (rule.kind === 'spot_price_target') {
-      const quote =
-        tokenPrices[rule.params.symbol] ??
-        tokenPrices[rule.params.symbol.toUpperCase()] ??
-        (rule.params.tokenId ? tokenPrices[rule.params.tokenId] : undefined);
+      const quote = spotRuleQuote(tokenPrices, rule.params);
       const outcome = evaluateSpotPriceRule(
         rule,
         quote ? { price: quote.price, updatedAtMs: spotUpdatedAtMs } : undefined,
@@ -297,10 +304,7 @@ export function evaluateActiveSpotRules(scope: string, spotUpdatedAtMs: number, 
       );
       applyRuleEvaluationOutcome(scope, rule, outcome, nowMs);
     } else if (rule.kind === 'spot_pct_move_24h') {
-      const quote =
-        tokenPrices[rule.params.symbol] ??
-        tokenPrices[rule.params.symbol.toUpperCase()] ??
-        (rule.params.tokenId ? tokenPrices[rule.params.tokenId] : undefined);
+      const quote = spotRuleQuote(tokenPrices, rule.params);
       const outcome = evaluateSpotPctRule(
         rule,
         quote
@@ -550,6 +554,7 @@ export function useAlertsCoordinator(): void {
         predictionsBurners: predictionsBurnersKnown ? predictionsBurners : [],
         predictionsBurnerSnapshots
       }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- quote mappings come from the live registry and price feed
     [
       accountPublicKey,
       allRules,
@@ -559,7 +564,9 @@ export function useAlertsCoordinator(): void {
       predictionsBurnerSnapshots,
       predictionsBurners,
       predictionsBurnersKnown,
-      preferences
+      preferences,
+      snapshot,
+      tokenPrices
     ]
   );
   const currentRules = useMemo(() => rulesByScope[scope] ?? [], [rulesByScope, scope]);
@@ -593,6 +600,7 @@ export function useAlertsCoordinator(): void {
   const prevRuleSigRef = useRef<string>('');
   const pausedRulesRef = useRef<{ binding: string; revisions: Map<string, number> }>();
   const remoteLifecycleChainRef = useRef<Promise<void>>(Promise.resolve());
+  const scopeRegistrationAttemptAtRef = useRef<number>();
   const inboxContinuationRef = useRef<{ binding: string; continuation: RemoteInboxContinuation } | undefined>(
     undefined
   );
@@ -722,7 +730,7 @@ export function useAlertsCoordinator(): void {
   useEffect(() => {
     if (!hydrated || isLocked || tokenPricesStatus !== 'ready') return;
     evaluateActiveSpotRules(scope, spotPricesObservedAtRef.current);
-  }, [hydrated, isLocked, tokenPricesStatus, tokenPrices, scope]);
+  }, [hydrated, isLocked, tokenPricesStatus, tokenPrices, scope, snapshot]);
 
   useEffect(() => {
     if (!hydrated || isLocked || perpsLastMidUpdateAt === null) return;
@@ -1199,23 +1207,33 @@ export function useAlertsCoordinator(): void {
           }
           const tokenHash = effectiveToken ? hashPushTokenForState(platform, effectiveToken) : undefined;
           const previous = useAlertsStore.getState().remoteSyncState;
+          const lastScopeAttempt = scopeRegistrationAttemptAtRef.current ?? previous.lastSyncAt;
+          const recheckScope =
+            network !== 'devnet' &&
+            !previous.registeredScopeConfirmed &&
+            lastScopeAttempt !== undefined &&
+            Date.now() - lastScopeAttempt >= SCOPED_REGISTRATION_RETRY_MS;
           const needsRegister =
             !previous.profileRegistered ||
             !previous.deviceId ||
             previous.registrationId === undefined ||
             !sameAlertsEndpoint(previous.registeredEndpoint, liveEndpoint) ||
             previous.registeredAccountPublicKey !== accountPublicKey ||
+            previous.registeredNetwork !== network ||
             previous.lastSyncedPrivacyMode !== currentPreferences.privacyMode ||
             previous.lastSyncedQuietHoursJson !== quietJson ||
             previous.lastSyncedCategoriesJson !== categoryJson ||
-            Boolean(tokenHash && previous.pushTokenHash !== tokenHash);
+            Boolean(tokenHash && previous.pushTokenHash !== tokenHash) ||
+            recheckScope;
           if (needsRegister) {
+            scopeRegistrationAttemptAtRef.current = Date.now();
             const registration = await sharedAlertsApiClient.registerDevice(liveContext, {
               platform,
               privacyMode: currentPreferences.privacyMode,
               quietHours: currentPreferences.quietHours,
               categories: currentPreferences.categories,
               accountPublicKey,
+              network,
               canStart: allowsRequest,
               ...(effectiveToken ? { pushToken: effectiveToken } : {})
             });

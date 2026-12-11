@@ -118,6 +118,15 @@ function thresholdDedupKey(entityKey: string, armRevision: number | undefined): 
   return armRevision === undefined ? entityKey : `${entityKey}:arm:${armRevision}`;
 }
 
+function spotAlertDestination(ruleId: string, tokenId?: string): Pick<AlertDispatchInput, 'route' | 'primaryAction'> {
+  if (!tokenId) return { route: '/alerts?tab=inbox' };
+  const route = sanitizeAlertRoute(`/token-detail/${tokenId}?action=trade&alertId=${ruleId}`);
+  return {
+    route,
+    primaryAction: { id: 'trade', labelKey: 'alertsActionTrade', fallbackLabel: 'Trade', route }
+  };
+}
+
 export function evaluateSpotPriceRule(
   rule: AlertRuleBase<'spot_price_target'>,
   quote: { price: number; updatedAtMs?: number } | undefined,
@@ -146,9 +155,7 @@ export function evaluateSpotPriceRule(
   }
 
   const symbol = params.symbol.toUpperCase();
-  const route = params.tokenId
-    ? sanitizeAlertRoute(`/token-detail/${params.tokenId}?action=trade&alertId=${rule.id}`)
-    : sanitizeAlertRoute(`/swap?alertId=${rule.id}`);
+  const destination = spotAlertDestination(rule.id, params.tokenId);
   const formattedTarget = formatAlertPrice(target);
   const formattedCurrent = formatAlertPrice(quote.price);
   const verb = params.direction === 'above' ? 'crossed above' : 'dropped below';
@@ -176,13 +183,7 @@ export function evaluateSpotPriceRule(
         `${symbol} is now ${formattedCurrent} (target ${formattedTarget} USD).`,
         { symbol, current: formattedCurrent, target: formattedTarget }
       ),
-      route,
-      primaryAction: {
-        id: 'trade',
-        labelKey: 'alertsActionTrade',
-        fallbackLabel: 'Trade',
-        route
-      },
+      ...destination,
       cooldownMs: rule.cooldownSec * 1000,
       isPublicMarketAlert: true
     },
@@ -222,9 +223,7 @@ export function evaluateSpotPctRule(
   if (!matches) return { dispatch: null, nextArmed: true, observedPrice: quote.price };
 
   const symbol = params.symbol.toUpperCase();
-  const route = params.tokenId
-    ? sanitizeAlertRoute(`/token-detail/${params.tokenId}?action=trade&alertId=${rule.id}`)
-    : sanitizeAlertRoute(`/swap?alertId=${rule.id}`);
+  const destination = spotAlertDestination(rule.id, params.tokenId);
   const signedPct = `${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%`;
   const formattedCurrent = formatAlertPrice(quote.price);
   const entityKey = `spot_pct:${rule.id}`;
@@ -250,13 +249,7 @@ export function evaluateSpotPctRule(
         current: formattedCurrent,
         pct: signedPct
       }),
-      route,
-      primaryAction: {
-        id: 'trade',
-        labelKey: 'alertsActionTrade',
-        fallbackLabel: 'Trade',
-        route
-      },
+      ...destination,
       cooldownMs: Math.max(rule.cooldownSec * 1000, 60 * 60 * 1000),
       isPublicMarketAlert: true
     },

@@ -6,6 +6,7 @@ import { Icon, IconName } from 'app/icons/v2';
 import { Button, ButtonVariant, Card, EmptyState, Pill, type PillTone, TextAction, Toggle } from 'components/ui';
 import { isRemoteAlertsEligible, sharedAlertsApiClient } from 'lib/alerts/api-client';
 import { PERPS_CAUTION_DISTANCE_PCT, PERPS_URGENT_DISTANCE_PCT } from 'lib/alerts/constants';
+import { spotRuleQuote } from 'lib/alerts/spot-quotes';
 import { buildAlertScopeKey, useAlertsStore } from 'lib/alerts/store';
 import type { AlertRule, AlertRuleStatus } from 'lib/alerts/types';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
@@ -37,7 +38,7 @@ function buildEditTargetForRule(
   switch (rule.kind) {
     case 'spot_price_target':
     case 'spot_pct_move_24h': {
-      const price = useWalletStore.getState().tokenPrices[rule.params.symbol]?.price;
+      const price = spotRuleQuote(useWalletStore.getState().tokenPrices, rule.params)?.price;
       return {
         kind: 'spot',
         symbol: rule.params.symbol,

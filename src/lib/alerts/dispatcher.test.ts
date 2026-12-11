@@ -45,7 +45,9 @@ describe('alerts unified dispatcher & lockscreen privacy gate', () => {
     const accountRef = 'a'.repeat(64);
     const originNetwork = 'mainnet';
     const scope = buildAlertScopeKey('pk_1', originNetwork);
-    const scopeRefs = new Map([[`${accountRef}:${originNetwork}`, { accountPublicKey: 'pk_1', network: originNetwork }]]);
+    const scopeRefs = new Map([
+      [`${accountRef}:${originNetwork}`, { accountPublicKey: 'pk_1', network: originNetwork }]
+    ]);
     const event = {
       id: 'remote-test-notification',
       kind: 'test_push',

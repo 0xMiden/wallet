@@ -73,7 +73,8 @@ export function buildUsdcSpotCtxMap(spotTuple: RawSpotMetaAndAssetCtxsResponse):
       else if (listed?.length === 1) pair = listed[0];
       else if (!listed && rawCoin.startsWith('#')) explicitUsdcOutcome = bareOutcome;
     } else {
-      pair = pairByName.get(rawCoin) ?? (/^@\d+$/.test(rawCoin) ? pairByIndex.get(Number(rawCoin.slice(1))) : undefined);
+      pair =
+        pairByName.get(rawCoin) ?? (/^@\d+$/.test(rawCoin) ? pairByIndex.get(Number(rawCoin.slice(1))) : undefined);
       if (!pair && rawCoin.toUpperCase().endsWith('/USDC')) {
         const outcomeCoin = normalizeOutcomeCoin(rawCoin.split('/')[0]);
         const listed = outcomeCoin ? pairsByOutcome.get(outcomeCoin) : undefined;

@@ -138,6 +138,7 @@ export interface RegisterDeviceParams {
   quietHours?: AlertQuietHours;
   categories?: AlertPreferences['categories'];
   accountPublicKey?: string;
+  network?: string;
   canStart?: () => boolean;
 }
 
@@ -776,7 +777,7 @@ export class AlertsApiClient {
     checkRequest?: () => void
   ): Promise<T> {
     const canRetry = isIdempotentRequest(method, path);
-    const cleanup = method === 'DELETE' && (path === '/v1/profile' || path.startsWith('/v1/devices/'));
+    const cleanupRequest = method === 'DELETE' && (path === '/v1/profile' || path.startsWith('/v1/devices/'));
     const maxAttempts = canRetry ? RETRY_DELAYS_MS.length + 1 : 1;
     let lastError: unknown;
 
@@ -789,7 +790,7 @@ export class AlertsApiClient {
           method,
           cache: 'no-store',
           credentials: 'omit',
-          ...(cleanup ? { redirect: 'error' as const } : {}),
+          ...(cleanupRequest ? { redirect: 'error' as const } : {}),
           signal,
           headers: {
             'content-type': 'application/json',
@@ -893,6 +894,11 @@ export class AlertsApiClient {
     let privacyMode = params.privacyMode;
     let quietHours = params.quietHours;
     let categories = params.categories;
+    const network = params.network;
+    const accountRef =
+      params.accountPublicKey && (network === 'mainnet' || network === 'testnet' || network === 'localnet')
+        ? accountRefForPublicKey(params.accountPublicKey)
+        : undefined;
 
     const switchedEndpoint = () => {
       if (context.isCurrentWalletScope?.() === false) return false;
@@ -929,7 +935,7 @@ export class AlertsApiClient {
       if (!vaultPublicKey) return { registered: false, skipped: 'locked' };
       checkSession();
 
-      const result = await this.requestAuthed<{ registrationId?: string }>(
+      const result = await this.requestAuthed<{ registrationId?: string; accountRef?: string; network?: string }>(
         endpoint,
         'PUT',
         '/v1/devices',
@@ -947,6 +953,7 @@ export class AlertsApiClient {
             locale: params.locale ?? 'en',
             privacyMode,
             e2eePublicKey,
+            ...(accountRef ? { accountRef, network } : {}),
             ...(effectiveToken ? { pushToken: effectiveToken } : {}),
             ...(quietHours ? { quietHours } : {}),
             ...(categories ? { categories } : {})
@@ -1025,6 +1032,10 @@ export class AlertsApiClient {
         return {
           profileRegistered: true,
           registeredAccountPublicKey: params.accountPublicKey,
+          registeredNetwork: network,
+          registeredScopeConfirmed: Boolean(
+            accountRef && result?.accountRef === accountRef && result?.network === network
+          ),
           registeredVaultPublicKey: vaultPublicKey,
           registeredEndpoint: endpoint,
           deviceId,
@@ -1537,7 +1548,15 @@ export class AlertsApiClient {
       context,
       async (baseUrl, checkRequest) => {
         const deviceId = await registeredAlertsDeviceId();
+        const registration = useAlertsStore.getState().remoteSyncState;
         const qsParams = new URLSearchParams({ deviceId });
+        if (
+          registration.deviceId === deviceId &&
+          registration.registeredEndpoint === baseUrl &&
+          registration.registrationId
+        ) {
+          qsParams.set('registrationId', registration.registrationId);
+        }
         if (typeof since === 'number') qsParams.set('since', String(Math.floor(since)));
         if (before) {
           qsParams.set('beforeCreatedAt', String(before.beforeCreatedAt));
@@ -1571,25 +1590,75 @@ export class AlertsApiClient {
       context,
       async (baseUrl, checkRequest) => {
         const deviceId = await registeredAlertsDeviceId();
-        return this.requestAuthed(baseUrl, 'POST', '/v1/inbox/ack', { ids, deviceId }, undefined, checkRequest);
+        const registration = useAlertsStore.getState().remoteSyncState;
+        const registrationId =
+          registration.deviceId === deviceId && registration.registeredEndpoint === baseUrl
+            ? registration.registrationId
+            : undefined;
+        return this.requestAuthed(
+          baseUrl,
+          'POST',
+          '/v1/inbox/ack',
+          { ids, deviceId, ...(registrationId ? { registrationId } : {}) },
+          undefined,
+          checkRequest
+        );
       },
       true
     );
     return result !== undefined;
   }
 
-  async sendTestPush(context: RemoteAlertsEligibilityInput, deviceId?: string): Promise<RemoteTestPushResult> {
+  async sendTestPush(
+    context: RemoteAlertsEligibilityInput,
+    target?: string | { accountPublicKey: string; network: string }
+  ): Promise<RemoteTestPushResult> {
     const result = await this.requestWithConsent(
       context,
       async (baseUrl, checkRequest) => {
-        const effectiveDeviceId = deviceId ?? (await registeredAlertsDeviceId());
+        if (typeof target !== 'object') {
+          return this.requestAuthed<RemoteTestPushResult>(
+            baseUrl,
+            'POST',
+            '/v1/profile/test-push',
+            { deviceId: target ?? (await registeredAlertsDeviceId()) },
+            undefined,
+            checkRequest
+          );
+        }
+        const { deviceId, registrationId, registeredVaultPublicKey } = useAlertsStore.getState().remoteSyncState;
+        if (!deviceId || !registrationId || !registeredVaultPublicKey) throw new AlertsRequestCancelled();
+        const checkBinding = () => {
+          checkRequest();
+          const current = useAlertsStore.getState().remoteSyncState;
+          if (
+            !current.profileRegistered ||
+            !current.registeredScopeConfirmed ||
+            current.registeredEndpoint !== baseUrl ||
+            current.registeredAccountPublicKey !== target.accountPublicKey ||
+            current.registeredNetwork !== target.network ||
+            current.deviceId !== deviceId ||
+            current.registrationId !== registrationId ||
+            current.registeredVaultPublicKey !== registeredVaultPublicKey
+          ) {
+            throw new AlertsRequestCancelled();
+          }
+        };
+        checkBinding();
         return this.requestAuthed<RemoteTestPushResult>(
           baseUrl,
           'POST',
           '/v1/profile/test-push',
-          { deviceId: effectiveDeviceId },
+          {
+            deviceId,
+            registrationId,
+            accountRef: accountRefForPublicKey(target.accountPublicKey),
+            network: target.network
+          },
           undefined,
-          checkRequest
+          checkBinding,
+          true,
+          registeredVaultPublicKey
         );
       },
       true
@@ -1686,6 +1755,8 @@ export class AlertsApiClient {
           profileRegistered: false,
           registeredEndpoint: undefined,
           registeredAccountPublicKey: undefined,
+          registeredNetwork: undefined,
+          registeredScopeConfirmed: undefined,
           registeredVaultPublicKey: undefined,
           retiredDevices: state.retiredDevices?.filter(
             record => record.endpoint !== endpoint || record.vaultPublicKey !== vaultPublicKey

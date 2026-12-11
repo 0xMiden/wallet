@@ -647,7 +647,9 @@ describe('usePredictionsRuntime', () => {
 
       expect(mockShowNotification).toHaveBeenCalledTimes(2);
       const scope = buildAlertScopeKey(mockAccountPublicKey, getEffectiveNetworkName());
-      const fills = (useAlertsStore.getState().inboxByScope[scope] ?? []).filter(item => item.kind === 'prediction_fill');
+      const fills = (useAlertsStore.getState().inboxByScope[scope] ?? []).filter(
+        item => item.kind === 'prediction_fill'
+      );
       expect(fills).toHaveLength(1);
     } finally {
       jest.useRealTimers();

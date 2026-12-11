@@ -382,9 +382,11 @@ describe('extension MV3 alerts poller & notification action router', () => {
     const boundary = blocked[99]!;
     const older = { ...item, id: 'evt_older', createdAt: boundary.createdAt };
     const newest = { ...item, id: 'evt_newest', createdAt: now };
-    const freshQuery = { deviceId };
+    const registrationId = 'reg_poll_race';
+    const freshQuery = { deviceId, registrationId };
     const olderQuery = {
       deviceId,
+      registrationId,
       beforeCreatedAt: String(boundary.createdAt),
       beforeEventId: boundary.id
     };
@@ -426,7 +428,7 @@ describe('extension MV3 alerts poller & notification action router', () => {
       await poll();
       expect(inboxRequests).toEqual([freshQuery]);
       expect(inboxIds()).toEqual([ordinary.id]);
-      expect(acknowledgements).toEqual([{ deviceId, ids: [ordinary.id] }]);
+      expect(acknowledgements).toEqual([{ deviceId, registrationId, ids: [ordinary.id] }]);
 
       freshItems = blocked;
       await poll();

@@ -3,6 +3,8 @@ import React from 'react';
 import { act, render, waitFor } from '@testing-library/react';
 
 import { inStorageTurn } from 'lib/miden/front/storage';
+import { TEST_TOKEN_IBTC, testSwapPairsToken } from 'lib/miden/swap/testing/registry';
+import { _setSwapTokensForTest } from 'lib/miden/swap/tokens';
 import type { PerpsInfoClient } from 'lib/perps/info-client';
 import { usePerpsStore } from 'lib/perps/store';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
@@ -31,6 +33,7 @@ import { deterministicNotificationId, evaluateSpotPriceRule } from './engine';
 import { clearPendingAlertDeepLink, consumePendingAlertDeepLink, setPendingAlertDeepLink } from './pending-deep-link';
 import { buildAlertScopeKey, flushAlertsPersistence, useAlertsStore } from './store';
 import {
+  buildEffectiveSyncRules,
   evaluateActivePerpsMarketRules,
   evaluateActivePredictionMarketRules,
   evaluateActiveSpotRules,
@@ -142,6 +145,7 @@ let mockSnapshot: any = {
   status: 'ready',
   network: 'mainnet',
   config: {
+    supportedEvmChains: {},
     features: { alertsPush: true, perps: true, predictions: true },
     perps: { apiUrl: perpsSource.apiUrl, wsBaseUrl: perpsSource.wsUrl },
     predictions: { venue: 'hyperliquid-hip4', apiUrl: predictionsApiUrl },
@@ -154,8 +158,17 @@ let mockSnapshot: any = {
 
 let mockIsMobile = false;
 let mockCachedPushToken: string | null = null;
+let mockSpotPriceAssets: Map<string, string> | undefined;
 const mockRegisterMobileToken = jest.fn(async () => ({ token: 'apns_tok_init', supported: true }));
 let pushRefreshSubscriber: ((tok: string) => void) | null = null;
+
+jest.mock('lib/token-list/runtime', () => {
+  const actual = jest.requireActual<typeof import('lib/token-list/runtime')>('lib/token-list/runtime');
+  return {
+    ...actual,
+    peekTokenPriceAssets: (network: string) => mockSpotPriceAssets ?? actual.peekTokenPriceAssets(network)
+  };
+});
 
 jest.mock('lib/platform', () => ({
   isMobile: () => mockIsMobile,
@@ -176,7 +189,9 @@ jest.mock('lib/miden/front', () => ({
   useMidenContext: () => ({ ready: mockReady })
 }));
 jest.mock('lib/miden-chain/effective-endpoints', () => ({
-  getEffectiveNetworkName: () => mockNetwork
+  ...jest.requireActual<typeof import('lib/miden-chain/effective-endpoints')>('lib/miden-chain/effective-endpoints'),
+  getEffectiveNetworkName: () => mockNetwork,
+  getEffectiveRpcUrl: () => `https://rpc.${mockNetwork}.example`
 }));
 jest.mock('lib/woozie', () => ({
   navigate: (...args: unknown[]) => mockNavigate(...args)
@@ -258,6 +273,7 @@ describe('useAlertsCoordinator', () => {
         deviceId: 'dev_1',
         registrationId: null,
         registeredAccountPublicKey: params.accountPublicKey,
+        registeredNetwork: params.network,
         lastSyncedPrivacyMode: preferences.privacyMode,
         lastSyncedQuietHoursJson: JSON.stringify(preferences.quietHours),
         lastSyncedCategoriesJson: params.categories ? JSON.stringify(params.categories) : undefined
@@ -285,6 +301,137 @@ describe('useAlertsCoordinator', () => {
       },
       tokenPricesStatus: 'ready'
     });
+  });
+
+  function seedSpotQuoteRules() {
+    const faucetId = TEST_TOKEN_IBTC.faucetId;
+    const store = useAlertsStore.getState();
+    const scope = buildAlertScopeKey('pk_coord', 'mainnet');
+    const identity = { accountPublicKey: 'pk_coord', network: 'mainnet', category: 'prices' } as const;
+    const price = store.addRule({
+      ...identity,
+      kind: 'spot_price_target',
+      params: { tokenId: faucetId, symbol: 'BTC', direction: 'above', targetPrice: '150' }
+    });
+    const move = store.addRule({
+      ...identity,
+      kind: 'spot_pct_move_24h',
+      params: { tokenId: faucetId, symbol: 'BTC', direction: 'up', thresholdPct: 10 }
+    });
+    const ticker = store.addRule({
+      ...identity,
+      kind: 'spot_price_target',
+      params: { symbol: 'BTC', direction: 'above', targetPrice: '150' }
+    });
+    const legacy = store.addRule({
+      ...identity,
+      kind: 'spot_price_target',
+      params: { tokenId: 'MIDEN', symbol: 'MIDEN', direction: 'above', targetPrice: '1' }
+    });
+    const now = Date.now();
+    useWalletStore.setState({
+      tokenPricesStatus: 'ready',
+      tokenPrices: {
+        BTC: { price: 100, change24h: 1, percentageChange24h: 1, kind: 'market' },
+        ETH: { price: 200, change24h: 40, percentageChange24h: 20, kind: 'market' },
+        MIDEN: { price: 2, change24h: 0, percentageChange24h: 0, kind: 'market' }
+      }
+    });
+    return { faucetId, store, scope, identity, price, move, ticker, legacy, now };
+  }
+
+  it('uses the current faucet quote for remote sync', () => {
+    _setSwapTokensForTest([{ ...TEST_TOKEN_IBTC, priceSymbol: 'ETH' }]);
+    try {
+      const { faucetId, store, scope, identity, price, move, ticker, legacy } = seedSpotQuoteRules();
+      const savedRules = useAlertsStore.getState().rulesByScope[scope] ?? [];
+      const remote = buildEffectiveSyncRules({
+        allRules: savedRules,
+        preferences: store.preferences,
+        accountPublicKey: identity.accountPublicKey,
+        network: identity.network,
+        perpsBurners: [],
+        predictionsBurners: [],
+        predictionsBurnerSnapshots: {}
+      });
+      expect(Object.fromEntries(remote.map(rule => [rule.id, rule.params]))).toMatchObject({
+        [price.id]: { tokenId: faucetId, symbol: 'ETH' },
+        [move.id]: { tokenId: faucetId, symbol: 'ETH' },
+        [ticker.id]: { symbol: 'BTC' },
+        [legacy.id]: { tokenId: 'MIDEN', symbol: 'MIDEN' }
+      });
+      expect(savedRules.find(rule => rule.id === price.id)?.params).toMatchObject({
+        tokenId: faucetId,
+        symbol: 'BTC'
+      });
+      expect(remote.find(rule => rule.id === ticker.id)?.params).not.toHaveProperty('tokenId');
+    } finally {
+      _setSwapTokensForTest(undefined);
+    }
+  });
+
+  it('uses the current faucet quote for local firing', async () => {
+    _setSwapTokensForTest([{ ...TEST_TOKEN_IBTC, priceSymbol: 'ETH' }]);
+    try {
+      const { scope, price, move, legacy, now } = seedSpotQuoteRules();
+      evaluateActiveSpotRules(scope, now);
+      await waitFor(() => {
+        const items = useAlertsStore.getState().inboxByScope[scope];
+        expect(items?.map(item => item.ruleId).sort()).toEqual([price.id, move.id, legacy.id].sort());
+      });
+    } finally {
+      _setSwapTokensForTest(undefined);
+    }
+  });
+
+  it.each([
+    { pairing: 'unlisted', network: 'mainnet', quoteState: 'unlisted' },
+    { pairing: 'provider outage', network: 'mainnet', quoteState: 'unknown' },
+    { pairing: 'other network', network: 'testnet', quoteState: 'unknown' }
+  ])('classifies a missing faucet mapping in the $pairing case', ({ pairing, network, quoteState }) => {
+    const previous = mockSnapshot;
+    mockSpotPriceAssets = new Map();
+    try {
+      const unlisted = testSwapPairsToken({ ...TEST_TOKEN_IBTC, priceSymbol: undefined });
+      mockSnapshot = {
+        ...previous,
+        config: { ...previous.config, swap: { etaUrl: 'https://swap.example' } },
+        derived: {
+          swap: {
+            pairs:
+              pairing === 'provider outage'
+                ? { state: 'error', message: 'Mock solver unavailable' }
+                : { state: 'ok', value: { tokens: [unlisted], pairs: [] } }
+          }
+        }
+      };
+      const store = useAlertsStore.getState();
+      const rule = store.addRule({
+        accountPublicKey: 'pk_coord',
+        network,
+        category: 'prices',
+        kind: 'spot_price_target',
+        params: { tokenId: TEST_TOKEN_IBTC.faucetId, symbol: 'BTC', direction: 'above', targetPrice: '150' }
+      });
+      const [projected] = buildEffectiveSyncRules({
+        allRules: [rule],
+        preferences: store.preferences,
+        accountPublicKey: 'pk_coord',
+        network: 'mainnet',
+        perpsBurners: [],
+        predictionsBurners: [],
+        predictionsBurnerSnapshots: {}
+      });
+      expect(projected).toMatchObject({
+        id: rule.id,
+        armRevision: rule.armRevision,
+        params: { ...rule.params, quoteState }
+      });
+      expect(rule.params).not.toHaveProperty('quoteState');
+    } finally {
+      mockSpotPriceAssets = undefined;
+      mockSnapshot = previous;
+    }
   });
 
   function addSavedPriceRules(accountPublicKey: string, count: number) {
@@ -664,17 +811,12 @@ describe('useAlertsCoordinator', () => {
       });
       expect(mockSyncRules).not.toHaveBeenCalled();
       expect(mockFetchInbox).not.toHaveBeenCalled();
-      if (transition === 'unmount') {
-        expect(requests).not.toContain(`DELETE /v1/devices/${deviceId}`);
-        expect(useAlertsStore.getState().remoteSyncState).toMatchObject({
-          profileRegistered: true,
-          deviceId,
-          registrationId: 'reg_pending'
-        });
-      } else {
-        expect(requests).toContain(`DELETE /v1/devices/${deviceId}`);
-        expect(useAlertsStore.getState().remoteSyncState.profileRegistered).toBe(false);
-      }
+      const optedOut = transition === 'opt out';
+      expect(requests.includes(`DELETE /v1/devices/${deviceId}`)).toBe(optedOut);
+      expect(useAlertsStore.getState().remoteSyncState).toMatchObject({
+        profileRegistered: !optedOut,
+        ...(!optedOut ? { deviceId, registrationId: 'reg_pending' } : {})
+      });
     } finally {
       finishPut();
       view.unmount();
@@ -2506,7 +2648,11 @@ describe('useAlertsCoordinator', () => {
         feedStale: false,
         burners: [{ index: 0, address: '0x0' } as any]
       });
-      mockSnapshot = { status: 'ready', network: 'mainnet', config: { features: { alertsPush: false } } };
+      mockSnapshot = {
+        status: 'ready',
+        network: 'mainnet',
+        config: { ...origSnapshot.config, features: { alertsPush: false } }
+      };
       const h4 = render(<CoordinatorHarness />);
       h4.unmount();
       mockSnapshot = origSnapshot;
@@ -2637,6 +2783,7 @@ describe('useAlertsCoordinator', () => {
           registeredEndpoint: endpoint,
           registrationId: null,
           registeredAccountPublicKey: 'pk_coord',
+          registeredNetwork: 'mainnet',
           deviceId: 'dev_1',
           lastSyncedPrivacyMode: 'private',
           lastSyncedQuietHoursJson: JSON.stringify(preferences.quietHours),
@@ -3452,6 +3599,7 @@ describe('useAlertsCoordinator', () => {
           deviceId: 'dev_storm',
           registrationId: null,
           registeredAccountPublicKey: 'pk_storm',
+          registeredNetwork: 'mainnet',
           lastSyncedPrivacyMode: prefs.privacyMode,
           lastSyncedQuietHoursJson: JSON.stringify(prefs.quietHours),
           lastSyncedCategoriesJson: JSON.stringify(prefs.categories)
@@ -3934,6 +4082,7 @@ describe('useAlertsCoordinator', () => {
           deviceId: 'dev_reopt_1',
           registrationId: null,
           registeredAccountPublicKey: 'pk_reopt_1',
+          registeredNetwork: 'mainnet',
           lastSyncedPrivacyMode: prefs.privacyMode,
           lastSyncedQuietHoursJson: JSON.stringify(prefs.quietHours),
           lastSyncedCategoriesJson: JSON.stringify(prefs.categories)
@@ -4423,6 +4572,50 @@ describe('useAlertsCoordinator', () => {
       unsubscribe();
       mockSnapshot = previous;
       mockRegisterDevice.mockReset().mockResolvedValue({ registered: true, deviceId: 'dev_1' });
+      jest.useRealTimers();
+    }
+  });
+
+  it('rechecks scope after a relay upgrade without interrupting ordinary Inbox polling', async () => {
+    jest.useFakeTimers();
+    useAlertsStore.setState({ hydrated: true });
+    useAlertsStore.getState().setPreferences({ enabled: true, remotePushOptIn: true });
+    const register = mockRegisterDevice.getMockImplementation()!;
+    let acceptsScope = false;
+    mockRegisterDevice.mockImplementation(async (...args) => {
+      const result = await register(...args);
+      useAlertsStore.getState().setRemoteSyncState({
+        registrationId: 'fixture-uuid',
+        registeredScopeConfirmed: acceptsScope,
+        lastSyncAt: Date.now()
+      });
+      return result;
+    });
+    const view = render(<CoordinatorHarness />);
+    try {
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(1_000);
+      });
+      expect(mockRegisterDevice).toHaveBeenCalledTimes(1);
+      expect(mockFetchInbox).toHaveBeenCalledTimes(1);
+      expect(useAlertsStore.getState().remoteSyncState.registeredScopeConfirmed).toBeFalsy();
+      acceptsScope = true;
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(4 * 60_000);
+      });
+      expect(mockRegisterDevice).toHaveBeenCalledTimes(1);
+      expect(mockFetchInbox).toHaveBeenCalledTimes(5);
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(2 * 60_000);
+      });
+      expect(mockRegisterDevice).toHaveBeenCalledTimes(2);
+      expect(useAlertsStore.getState().remoteSyncState.registeredScopeConfirmed).toBe(true);
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(6 * 60_000);
+      });
+      expect(mockRegisterDevice).toHaveBeenCalledTimes(2);
+    } finally {
+      view.unmount();
       jest.useRealTimers();
     }
   });
