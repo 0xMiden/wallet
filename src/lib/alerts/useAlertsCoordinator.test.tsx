@@ -6,6 +6,7 @@ import type { PerpsInfoClient } from 'lib/perps/info-client';
 import { usePerpsStore } from 'lib/perps/store';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
 import { usePredictionsStore } from 'lib/predictions/store';
+import type { PredictionOutcomeMarket } from 'lib/predictions/types';
 import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
 
@@ -551,6 +552,84 @@ describe('useAlertsCoordinator', () => {
       ]);
     } finally {
       usePredictionsStore.setState(previous);
+    }
+  });
+
+  it('keeps a one-shot Predictions odds alert armed when a previous endpoint publishes fresh quotes', () => {
+    const previousSnapshot = mockSnapshot;
+    const previousPredictions = usePredictionsStore.getState();
+    const previousNetwork = mockNetwork;
+    const apiA = 'https://predictions-a.example';
+    const apiB = 'https://predictions-b.example';
+    const setSource = (apiUrl: string) => {
+      mockSnapshot = {
+        ...previousSnapshot,
+        config: {
+          ...previousSnapshot.config,
+          predictions: { ...previousSnapshot.config.predictions, apiUrl }
+        }
+      };
+    };
+    const market: PredictionOutcomeMarket = {
+      venue: 'hyperliquid-hip4',
+      outcomeId: 5,
+      title: 'Cut',
+      shortLabel: 'Cut',
+      description: '',
+      category: 'other',
+      sideSpecs: [
+        { side: 0, label: 'Yes', shortLabel: 'Yes', encoding: 50, coin: '#50', balanceCoin: '+50', assetId: 50 },
+        { side: 1, label: 'No', shortLabel: 'No', encoding: 51, coin: '#51', balanceCoin: '+51', assetId: 51 }
+      ],
+      yesPx: '0.75',
+      noPx: '0.25',
+      prevYesPx: '0.5',
+      observedYesProbability: 0.75,
+      change24hPct: 50,
+      dayNtlVlm: '100',
+      midPx: '0.75',
+      markPx: '0.75',
+      settled: false
+    };
+    const scope = buildAlertScopeKey('pk_coord', 'mainnet');
+    const ruleId = 'prediction_odds_feed_owner';
+    const ruleStatus = () => useAlertsStore.getState().rulesByScope[scope]?.find(rule => rule.id === ruleId)?.status;
+    const matchingInbox = () => (useAlertsStore.getState().inboxByScope[scope] ?? []).filter(i => i.ruleId === ruleId);
+    try {
+      mockNetwork = 'mainnet';
+      setSource(apiA);
+      useAlertsStore.setState({ hydrated: true });
+      useAlertsStore.getState().setPreferences({ enabled: true, remotePushOptIn: false });
+      useAlertsStore.getState().addRule({
+        id: ruleId,
+        kind: 'prediction_odds_target',
+        category: 'predictions',
+        network: 'mainnet',
+        accountPublicKey: 'pk_coord',
+        params: { venue: 'hyperliquid-hip4', outcomeId: 5, side: 0, direction: 'above', targetProbability: '0.6' }
+      });
+      usePredictionsStore.getState().setWsStatus('connected');
+      usePredictionsStore.getState().applyMarkets([{ ...market, observedYesProbability: 0.5 }], [], apiA);
+      const view = render(<CoordinatorHarness />);
+      expect(ruleStatus()).toBe('active');
+
+      setSource(apiB);
+      view.rerender(<CoordinatorHarness />);
+      const lateQuoteAt = Date.now();
+      act(() => usePredictionsStore.getState().applyMarkets([market], [], apiA));
+      expect(usePredictionsStore.getState().marketsApiUrl).toBe(apiA);
+      expect(usePredictionsStore.getState().lastMarketSnapshotAt).toBeGreaterThanOrEqual(lateQuoteAt);
+      expect(ruleStatus()).toBe('active');
+      expect(matchingInbox()).toEqual([]);
+
+      act(() => usePredictionsStore.getState().applyMarkets([market], [], apiB));
+      expect(usePredictionsStore.getState().marketsApiUrl).toBe(apiB);
+      expect(ruleStatus()).toBe('triggered');
+      expect(matchingInbox()).toEqual([expect.objectContaining({ ruleId, kind: 'prediction_odds' })]);
+    } finally {
+      mockSnapshot = previousSnapshot;
+      mockNetwork = previousNetwork;
+      act(() => usePredictionsStore.setState(previousPredictions));
     }
   });
 
