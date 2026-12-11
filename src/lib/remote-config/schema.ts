@@ -1227,9 +1227,10 @@ function readUpdates(value: unknown): UpdatesConfig | undefined {
 /** Fail-safe parser for optional Seasonal Rewards config; never throws or invalidates BridgeConfig. */
 export function readRewards(value: unknown): RewardsRemoteConfig | undefined {
   if (!isRecord(value) || typeof value.enabled !== 'boolean') return undefined;
+  const disabledConfig = value.enabled ? undefined : { enabled: false };
   let season: RewardsRemoteSeasonOverride | undefined;
   if (value.season !== undefined) {
-    if (!isRecord(value.season)) return undefined;
+    if (!isRecord(value.season)) return disabledConfig;
     const { id, number: num, startsAt, endsAt } = value.season;
     if (
       typeof id !== 'string' ||
@@ -1243,7 +1244,7 @@ export function readRewards(value: unknown): RewardsRemoteConfig | undefined {
       !Number.isSafeInteger(endsAt) ||
       endsAt <= startsAt
     ) {
-      return undefined;
+      return disabledConfig;
     }
     season = { id: id.trim(), number: num, startsAt, endsAt };
   }
@@ -1253,7 +1254,7 @@ export function readRewards(value: unknown): RewardsRemoteConfig | undefined {
       : typeof value.obsidianOmitsBuilder === 'boolean'
         ? value.obsidianOmitsBuilder
         : undefined;
-  if (value.obsidianOmitsBuilder !== undefined && obsidianOmitsBuilder === undefined) return undefined;
+  if (value.obsidianOmitsBuilder !== undefined && obsidianOmitsBuilder === undefined) return disabledConfig;
   return {
     enabled: value.enabled,
     ...(season === undefined ? {} : { season }),
