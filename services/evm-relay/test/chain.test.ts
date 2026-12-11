@@ -201,7 +201,8 @@ describe('createRpcReader', () => {
       authorizationNonce: 5,
       salt: SALT,
       balances: [2_500_000n, 100n],
-      sequence: 9n
+      sequence: 9n,
+      relayer: null
     });
     expect(node.urls).toEqual([TEST_RPC_URL, TEST_RPC_URL]);
     const [first, second] = node.batches;
@@ -221,6 +222,36 @@ describe('createRpcReader', () => {
         typeof getSeq.data === 'string' &&
         getSeq.data.endsWith(RELAY_NONCE_KEY.toString(16).padStart(64, '0'))
     ).toBe(true);
+  });
+
+  it('reads the funds of the relayer at the end of the first batch, cold and warm', async () => {
+    const { node, reader } = setup();
+    const funds = { balance: 100n, baseFee: 2_000_000_000n, priorityFee: 100_000_000n };
+    const cold = await reader.readAccount(chainOf(), ADDRESS, [USDC], RELAYER);
+    expect(cold.relayer).toEqual(funds);
+    expect(cold.balances).toEqual([2_500_000n]);
+    expect(node.batches[0]?.map(call => call.method)).toEqual([
+      'eth_getCode',
+      'eth_getTransactionCount',
+      'eth_call',
+      'eth_getCode',
+      'eth_getBalance',
+      'eth_feeHistory',
+      'eth_maxPriorityFeePerGas'
+    ]);
+    expect(node.batches[0]?.[4]?.params).toEqual([RELAYER, 'latest']);
+    // The Calibur code is in memory now, so the funds calls move one place up.
+    const warm = await reader.readAccount(chainOf(), ADDRESS, [USDC], RELAYER);
+    expect(warm.relayer).toEqual(funds);
+    expect(node.batches[2]?.map(call => call.method)).toEqual([
+      'eth_getCode',
+      'eth_getTransactionCount',
+      'eth_call',
+      'eth_getBalance',
+      'eth_feeHistory',
+      'eth_maxPriorityFeePerGas'
+    ]);
+    expect(node.urls).toHaveLength(4);
   });
 
   it('reads the balances in the order of the tokens', async () => {
@@ -477,6 +508,7 @@ describe('createRpcReader quote read', () => {
       batchEstimate: 200_000n,
       sequence: 9n,
       calibration: { self: 200_000n, signed: 200_000n, signedWithAuthorization: 200_000n },
+      relayerBalance: 100n,
       feeTokenDecimals: 6
     });
     expect(node.batches).toHaveLength(1);
@@ -537,6 +569,7 @@ describe('createRpcReader quote read', () => {
           override(ADDRESS)
         ]
       },
+      { method: 'eth_getBalance', params: [RELAYER, 'latest'] },
       { method: 'eth_call', params: [{ to: USDC, data: DECIMALS_DATA }, 'latest'] }
     ]);
   });
@@ -547,7 +580,7 @@ describe('createRpcReader quote read', () => {
     const state = await setup(node).reader.readQuote(chainOf(), { ...quoteCall, feeToken: NATIVE });
     expect(state.delegated).toBe(false);
     expect(state.feeTokenDecimals).toBe(18);
-    expect(node.batches[0]).toHaveLength(8);
+    expect(node.batches[0]).toHaveLength(9);
   });
 
   it('caches the fee token decimals after the first quote', async () => {
@@ -555,7 +588,7 @@ describe('createRpcReader quote read', () => {
     await reader.readQuote(chainOf(), quoteCall);
     expect(decimals.get(`8453:${USDC}`)).toBe(6);
     expect((await reader.readQuote(chainOf(), quoteCall)).feeTokenDecimals).toBe(6);
-    expect(node.batches[1]).toHaveLength(8);
+    expect(node.batches[1]).toHaveLength(9);
   });
 
   it.each([37, { code: -32000, message: 'execution reverted' }])(
@@ -600,7 +633,7 @@ describe('createRpcReader quote read', () => {
     expect(state.batchEstimate).toBe(200_000n);
     expect(state.delegated).toBe(true);
     const [batch] = node.batches;
-    expect(batch).toHaveLength(9);
+    expect(batch).toHaveLength(10);
     expect(batch?.[0]).toEqual({ method: 'eth_getCode', params: [ADDRESS, 'latest'] });
     expect(batch?.[3]).toEqual({
       method: 'eth_estimateGas',
@@ -650,7 +683,7 @@ describe('createRpcReader quote read', () => {
         node.selfEstimateError = { code: 3, message: 'execution reverted' };
         node.decimals = null;
       },
-      'quote batch result 8 (decimals): invalid result'
+      'quote batch result 9 (decimals): invalid result'
     ],
     [
       'a rate limit of the calibration self estimate',

@@ -48,6 +48,7 @@ function relayAccount(overrides: Partial<RelayAccount> = {}): RelayAccount {
     feeTokens: [],
     allowedTargets: null,
     balances: [],
+    relayerFunded: null,
     ...overrides
   };
 }
@@ -643,9 +644,11 @@ describe('EIP-5792', () => {
       expect(h.signRequests).toHaveLength(signed);
     });
 
+    // A refusal that cannot pass with time: the submitter does not try it again itself, so the second batch is the
+    // user's own new try.
     it('is relayed again after a batch that the relay refused with no job', async () => {
       const h = harness();
-      h.posts = [new RelayApiError('relayer_unfunded', 503, 'The relayer cannot pay the gas now.'), 'succeeded'];
+      h.posts = [new RelayApiError('target_not_allowed', 403, 'The target is not allowed.'), 'succeeded'];
       await failure(sendBatch(h.provider, [APPROVE_CALL, CALL]));
 
       expect(await sendBatch(h.provider, [APPROVE_CALL, CALL])).toEqual({ id: hashOf('a1') });
@@ -812,6 +815,27 @@ describe('the submit options', () => {
     expect(h.submissions.map(submission => submission.calls)).toEqual([
       [APPROVE_CALL, buildFeeCall({ token: USDC, recipient: FEE_RECIPIENT, amount: 700n })],
       [CALL, buildFeeCall({ token: USDC, recipient: FEE_RECIPIENT, amount: 900n })]
+    ]);
+  });
+
+  it('renews the fee of a send through feeFor, with the refused fee, before a retry with a new signature', async () => {
+    const ending = { ...QUOTE_PROOF, validUntil: START_MS / 1000 + 32 };
+    const first = { token: USDC, amount: 700n, tokenValue: USDC_VALUE, quote: ending };
+    const renewed = { token: USDC, amount: 900n, tokenValue: USDC_VALUE, quote: QUOTE_PROOF };
+    const asked: unknown[][] = [];
+    const h = harness({
+      feeFor: async (...args) => {
+        asked.push(args);
+        return asked.length === 1 ? first : renewed;
+      }
+    });
+    h.accounts = [DEDUCT];
+    h.posts = [new RelayApiError('relayer_unfunded', 503, 'The relayer cannot pay the gas now.'), 'succeeded'];
+    await h.provider.sendCalls([CALL]);
+    expect(asked).toEqual([[[CALL]], [[CALL], first]]);
+    expect(h.submissions.map(submission => submission.calls[1])).toEqual([
+      buildFeeCall({ token: USDC, recipient: FEE_RECIPIENT, amount: 700n }),
+      buildFeeCall({ token: USDC, recipient: FEE_RECIPIENT, amount: 900n })
     ]);
   });
 

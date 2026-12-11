@@ -51,6 +51,7 @@ jest.mock('recharts', () => ({
     </svg>
   ),
   Area: () => null,
+  ReferenceLine: () => null,
   Tooltip: () => null,
   XAxis: () => null,
   YAxis: () => null
@@ -61,10 +62,12 @@ jest.mock('react-i18next', () => ({
     t: (key: string, vars?: Record<string, unknown>) => (vars ? `${key}:${JSON.stringify(vars)}` : key)
   })
 }));
+let mockAlertRoute = { pathname: '', search: '' };
 jest.mock('lib/woozie', () => ({
   ...jest.requireActual<typeof import('lib/woozie')>('lib/woozie'),
   createLocationState: () => ({ href: '/', historyPosition: 0 }),
   navigate: jest.fn(),
+  useLocation: () => ({ historyPosition: 0, ...mockAlertRoute }),
   goBack: jest.fn()
 }));
 jest.mock('lib/mobile/haptics', () => ({
@@ -221,6 +224,7 @@ describe('PerpsMarketDetail', () => {
     jest.clearAllMocks();
     await putToStorage(HIDE_BALANCES_STORAGE_KEY, false);
     await preloadStorage([HIDE_BALANCES_STORAGE_KEY]);
+    mockAlertRoute = { pathname: '', search: '' };
     setWideViewport(false);
     mockRuntime.closeOnly = false;
     mockRuntime.subscribeCandles = mockSubscribeCandles;
@@ -305,6 +309,13 @@ describe('PerpsMarketDetail', () => {
 
     await screen.findByTestId('recharts-area-chart');
     expect(screen.queryByTestId('perps-market-open-position-card')).not.toBeInTheDocument();
+  });
+
+  it('replaces the Perps alert entry before opening the trade', () => {
+    mockAlertRoute = { pathname: '/perps/market/BTC', search: '?action=trade&side=short' };
+    render(<PerpsMarketDetail coin="BTC" />);
+    expect(navigate).toHaveBeenNthCalledWith(1, '/perps/market/BTC', HistoryAction.Replace);
+    expect(navigate).toHaveBeenNthCalledWith(2, '/perps/trade/BTC?side=short');
   });
 
   it('renders Simple Mode AreaChart and reloads candles when interval changes', async () => {
@@ -473,6 +484,18 @@ describe('PerpsMarketDetail', () => {
     expect(await screen.findByTestId('perps-close-only-banner')).toBeInTheDocument();
     expect(screen.getByTestId('perps-open-long-cta')).toBeDisabled();
     expect(screen.getByTestId('perps-open-short-cta')).toBeDisabled();
+  });
+
+  it('resolves mixed-case kPEPE mids via shared lookupPerpsMid in market detail view', async () => {
+    usePerpsStore.setState({
+      markets: [{ ...BTC_MARKET, coin: 'kPEPE', markPx: '100' }],
+      mids: { kPEPE: '123.45' }
+    });
+    render(<PerpsMarketDetail coin="KPEPE" />);
+    await waitFor(() => {
+      expect(mockFetchCandleSnapshot).toHaveBeenCalled();
+    });
+    expect(screen.getByText(/\$123\.45/)).toBeInTheDocument();
   });
 
   it('resumes the pending detail trade only after hydrated onboarding consent', () => {

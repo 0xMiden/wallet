@@ -334,7 +334,8 @@ jest.mock('lib/miden/front', () => ({
   useAccount: () => mockAccount,
   useAllBalances: () => ({ data: mockAllBalances, mutate: mockMutateBalances, isLoading: mockBalancesLoading }),
   useAllTokensBaseMetadata: () => ({}),
-  useMidenContext: () => ({ signTransaction: mockSignTransaction })
+  useMidenContext: () => ({ signTransaction: mockSignTransaction }),
+  useNetwork: () => ({ id: jest.requireActual('lib/miden-chain/effective-endpoints').getEffectiveNetworkName() })
 }));
 
 jest.mock('lib/miden/front/claimable-notes', () => ({
@@ -364,12 +365,12 @@ let mockStoredHiddenTokens: string[] | null = null;
 let mockHideBalances = false;
 const mockHideBalancesStorageKey = HIDE_BALANCES_STORAGE_KEY;
 jest.mock('lib/miden/front/storage', () => ({
+  ...jest.requireActual('lib/miden/front/storage'),
   fetchFromStorage: jest.fn(),
   putToStorage: jest.fn(),
   useNonSuspendingStorage: jest.fn((key: string, fallback: unknown) =>
     key === mockHideBalancesStorageKey ? mockHideBalances : fallback
   ),
-  inStorageTurn: jest.requireActual('lib/miden/front/storage').inStorageTurn,
   onStorageChanged: jest.fn(() => () => {}),
   registerStorageReread: jest.fn()
 }));

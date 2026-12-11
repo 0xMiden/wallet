@@ -11,6 +11,7 @@ describe('SettingsSelectors', () => {
   // Verbatim expected mapping, one entry per source member.
   const EXPECTED: Record<string, string> = {
     GeneralButton: 'Settings/GeneralButton',
+    NotificationsButton: 'Settings/NotificationsButton',
     LanguageButton: 'Settings/LanguageButton',
     SynchronizationButton: 'Settings/SynchronizationButton',
     AddressBookButton: 'Settings/AddressBookButton',
@@ -40,6 +41,7 @@ describe('SettingsSelectors', () => {
 
   it('maps every member to its exact stable selector string', () => {
     expect(SettingsSelectors.GeneralButton).toBe('Settings/GeneralButton');
+    expect(SettingsSelectors.NotificationsButton).toBe('Settings/NotificationsButton');
     expect(SettingsSelectors.LanguageButton).toBe('Settings/LanguageButton');
     expect(SettingsSelectors.SynchronizationButton).toBe('Settings/SynchronizationButton');
     expect(SettingsSelectors.AddressBookButton).toBe('Settings/AddressBookButton');

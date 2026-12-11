@@ -281,7 +281,7 @@ describe('usePerpsStore', () => {
     const store = usePerpsStore.getState();
     const provider = getStorageProvider();
     const backing = new Map<string, unknown>();
-    const getSpy = jest.spyOn(provider, 'get').mockImplementation(async keys => {
+    const getPerpsPrefs = jest.fn(async (keys: string[]) => {
       const list = Array.isArray(keys) ? keys : [keys];
       const out: Record<string, unknown> = {};
       for (const k of list) {
@@ -289,6 +289,9 @@ describe('usePerpsStore', () => {
       }
       return out;
     });
+    const getSpy = jest
+      .spyOn(provider, 'get')
+      .mockImplementation(async keys => (keys.includes(PERPS_PREFS_STORAGE_KEY) ? getPerpsPrefs(keys) : {}));
     const setSpy = jest.spyOn(provider, 'set').mockImplementation(async items => {
       for (const [k, v] of Object.entries(items)) backing.set(k, v);
     });
@@ -370,6 +373,7 @@ describe('usePerpsStore', () => {
         proMode: true,
         slippageBps: 120,
         builderFeeConsentedBps: 4,
+        builderFeeConsentedByAddress: {},
         acceptedTermsVersion: 'v9',
         hasRestoredBurners: true
       });
@@ -377,7 +381,7 @@ describe('usePerpsStore', () => {
       // 5. Synchronous setters during in-flight hydratePrefs() win over stale storage snapshot, while unmodified fields hydrate.
       storageCleared();
       let releaseRead!: (value: Record<string, unknown>) => void;
-      getSpy.mockImplementationOnce(
+      getPerpsPrefs.mockImplementationOnce(
         () =>
           new Promise(resolve => {
             releaseRead = resolve;
@@ -406,7 +410,7 @@ describe('usePerpsStore', () => {
       });
 
       // 6. storageCleared() mid-flight cancels pending stale hydratePrefs() and pre-wipe writes.
-      getSpy.mockImplementationOnce(
+      getPerpsPrefs.mockImplementationOnce(
         () =>
           new Promise(resolve => {
             releaseRead = resolve;
@@ -473,9 +477,10 @@ describe('usePerpsStore', () => {
       | ((changes: Record<string, { oldValue?: unknown; newValue?: unknown }>, areaName: string) => void)
       | null = null;
     const storedPrefs: Record<string, unknown> = {};
+    const getPerpsPrefs = jest.fn(async () => storedPrefs);
     const mockStorage = {
       local: {
-        get: jest.fn(async () => storedPrefs),
+        get: async (keys: string[]) => (keys.includes(PERPS_PREFS_STORAGE_KEY) ? getPerpsPrefs() : {}),
         set: jest.fn(async (items: Record<string, unknown>) => {
           Object.assign(storedPrefs, items);
         }),
@@ -540,7 +545,13 @@ describe('usePerpsStore', () => {
           {
             [PERPS_PREFS_STORAGE_KEY]: {
               oldValue: {},
-              newValue: { proMode: true, slippageBps: 55, acceptedTermsVersion: 'v9' }
+              newValue: {
+                proMode: true,
+                slippageBps: 55,
+                builderFeeConsentedBps: 7,
+                builderFeeConsentedByAddress: { [B0]: 5, [B1]: 7 },
+                acceptedTermsVersion: 'v9'
+              }
             }
           },
           'local'
@@ -549,10 +560,12 @@ describe('usePerpsStore', () => {
           prefsHydrated: true,
           proMode: true,
           slippageBps: 222,
+          builderFeeConsentedBps: 7,
+          builderFeeConsentedByAddress: { [B0.toLowerCase()]: 5, [B1.toLowerCase()]: 7 },
           acceptedTermsVersion: 'v9'
         });
 
-        // Local removal (newValue === undefined) resets all 5 persisted prefs and preserves prefsHydrated: true.
+        // Local removal resets persisted prefs and preserves prefsHydrated.
         listener!({ [PERPS_PREFS_STORAGE_KEY]: { oldValue: { proMode: true }, newValue: undefined } }, 'local');
         expect(isolatedStore.getState()).toMatchObject({
           prefsHydrated: true,
@@ -563,6 +576,8 @@ describe('usePerpsStore', () => {
           hasRestoredBurners: false
         });
 
+        expect(isolatedStore.getState().builderFeeConsentedByAddress).toEqual({});
+
         // Transient write failure does not permanently block subsequent onChanged updates.
         mockStorage.local.set.mockRejectedValueOnce(new Error('quota transient'));
         isolatedStore.getState().setSlippageBps(321);
@@ -572,7 +587,7 @@ describe('usePerpsStore', () => {
 
         // 1. Pre-hydration mutation whose write runs AFTER hydratePrefs settles uses live hydrated state instead of callSnapshot.
         isolatedStore.getState().resetPrefs();
-        mockStorage.local.get.mockResolvedValueOnce({
+        getPerpsPrefs.mockResolvedValueOnce({
           [PERPS_PREFS_STORAGE_KEY]: {
             proMode: true,
             slippageBps: 200,
@@ -586,7 +601,7 @@ describe('usePerpsStore', () => {
 
         isolatedStore.getState().resetPrefs();
         let resolveHydrate!: (val: Record<string, unknown>) => void;
-        mockStorage.local.get.mockImplementationOnce(
+        getPerpsPrefs.mockImplementationOnce(
           () =>
             new Promise<Record<string, unknown>>(resolve => {
               resolveHydrate = resolve;
@@ -601,7 +616,7 @@ describe('usePerpsStore', () => {
               releaseQueuedWrite = resolve;
             })
         );
-        mockStorage.local.get.mockResolvedValueOnce({
+        getPerpsPrefs.mockResolvedValueOnce({
           [PERPS_PREFS_STORAGE_KEY]: {
             proMode: false,
             slippageBps: 100,
@@ -654,7 +669,7 @@ describe('usePerpsStore', () => {
         // 2. Cross-tab onChanged arriving while hydratePrefs() is awaiting stale disk read is preserved.
         isolatedStore.getState().resetPrefs();
         let releaseStaleHydrate!: (val: Record<string, unknown>) => void;
-        mockStorage.local.get.mockImplementationOnce(
+        getPerpsPrefs.mockImplementationOnce(
           () =>
             new Promise<Record<string, unknown>>(resolve => {
               releaseStaleHydrate = resolve;
@@ -681,7 +696,7 @@ describe('usePerpsStore', () => {
         // 3. Pre-hydration storage.get rejection inside mutateAndPersistPref aborts instead of overwriting disk with DEFAULT_PERPS_PREFS.
         isolatedStore.getState().resetPrefs();
         const setCountBeforeGetErr = mockStorage.local.set.mock.calls.length;
-        mockStorage.local.get.mockRejectedValueOnce(new Error('disk offline'));
+        getPerpsPrefs.mockRejectedValueOnce(new Error('disk offline'));
         isolatedStore.getState().setSlippageBps(222);
         await new Promise(resolve => setTimeout(resolve, 0));
         expect(mockStorage.local.set.mock.calls.length).toBe(setCountBeforeGetErr);
@@ -700,19 +715,19 @@ describe('usePerpsStore', () => {
           hasRestoredBurners: true
         };
         isolatedStore.getState().resetPrefs();
-        mockStorage.local.get.mockRejectedValueOnce(new Error('initial read failed'));
+        getPerpsPrefs.mockRejectedValueOnce(new Error('initial read failed'));
         await isolatedStore.getState().hydratePrefs();
         expect(isolatedStore.getState().prefsHydrated).toBe(true);
 
         // Subsequent setter while storage still fails aborts instead of clobbering seededDisk.
-        mockStorage.local.get.mockRejectedValueOnce(new Error('follow-up read failed'));
+        getPerpsPrefs.mockRejectedValueOnce(new Error('follow-up read failed'));
         const setCountBeforeFollowupFail = mockStorage.local.set.mock.calls.length;
         isolatedStore.getState().setProMode(true);
         await new Promise(resolve => setTimeout(resolve, 0));
         expect(mockStorage.local.set.mock.calls.length).toBe(setCountBeforeFollowupFail);
 
         // Subsequent setter after storage recovers merges seededDisk fields instead of wiping them with defaults.
-        mockStorage.local.get.mockResolvedValueOnce({ [PERPS_PREFS_STORAGE_KEY]: seededDisk });
+        getPerpsPrefs.mockResolvedValueOnce({ [PERPS_PREFS_STORAGE_KEY]: seededDisk });
         isolatedStore.getState().setProMode(true);
         await new Promise(resolve => setTimeout(resolve, 0));
         expect(mockStorage.local.set.mock.calls.at(-1)?.[0]?.[PERPS_PREFS_STORAGE_KEY]).toMatchObject({
@@ -725,9 +740,9 @@ describe('usePerpsStore', () => {
 
         // Retry hydratePrefs() after initial read failure loads stored prefs.
         isolatedStore.getState().resetPrefs();
-        mockStorage.local.get.mockRejectedValueOnce(new Error('transient read error'));
+        getPerpsPrefs.mockRejectedValueOnce(new Error('transient read error'));
         await isolatedStore.getState().hydratePrefs();
-        mockStorage.local.get.mockResolvedValueOnce({ [PERPS_PREFS_STORAGE_KEY]: seededDisk });
+        getPerpsPrefs.mockResolvedValueOnce({ [PERPS_PREFS_STORAGE_KEY]: seededDisk });
         await isolatedStore.getState().hydratePrefs();
         expect(isolatedStore.getState()).toMatchObject({
           prefsHydrated: true,
@@ -739,14 +754,14 @@ describe('usePerpsStore', () => {
         // 5. Disallowed/locked wallet blocks hydratePrefs, mutations, and onChanged listener updates; locking resets prefs & storage clear stays un-trusted while locked.
         isolatedStore.getState().resetPrefs();
         isolatedWalletStore.setState({ status: WalletStatus.Locked, currentAccount: null });
-        const getCountWhileLocked = mockStorage.local.get.mock.calls.length;
+        const getCountWhileLocked = getPerpsPrefs.mock.calls.length;
         const setCountWhileLocked = mockStorage.local.set.mock.calls.length;
-        mockStorage.local.get.mockResolvedValueOnce({ [PERPS_PREFS_STORAGE_KEY]: seededDisk });
+        getPerpsPrefs.mockResolvedValueOnce({ [PERPS_PREFS_STORAGE_KEY]: seededDisk });
         await isolatedStore.getState().hydratePrefs();
         isolatedStore.getState().setProMode(true);
         await new Promise(resolve => setTimeout(resolve, 0));
         listener!({ [PERPS_PREFS_STORAGE_KEY]: { newValue: seededDisk } }, 'local');
-        expect(mockStorage.local.get.mock.calls.length).toBe(getCountWhileLocked);
+        expect(getPerpsPrefs.mock.calls.length).toBe(getCountWhileLocked);
         expect(mockStorage.local.set.mock.calls.length).toBe(setCountWhileLocked);
         expect(isolatedStore.getState().acceptedTermsVersion).toBeUndefined();
         expect(isolatedStore.getState().prefsHydrated).toBe(false);
@@ -771,19 +786,19 @@ describe('usePerpsStore', () => {
         expect(isolatedStore.getState().prefsHydrated).toBe(false);
 
         // Unlocking without hydratePrefs must still read disk instead of trusting defaults after a locked clear.
-        mockStorage.local.get.mockReset();
-        mockStorage.local.get.mockImplementation(async () => ({}));
+        getPerpsPrefs.mockReset();
+        getPerpsPrefs.mockImplementation(async () => ({}));
         isolatedWalletStore.setState({
           status: WalletStatus.Ready,
           currentAccount: { publicKey: 'acct-after-locked-clear' } as never
         });
-        const getCountBeforeUnlockWrite = mockStorage.local.get.mock.calls.length;
-        mockStorage.local.get.mockResolvedValueOnce({
+        const getCountBeforeUnlockWrite = getPerpsPrefs.mock.calls.length;
+        getPerpsPrefs.mockResolvedValueOnce({
           [PERPS_PREFS_STORAGE_KEY]: { acceptedTermsVersion: 'v-survived-clear' }
         });
         isolatedStore.getState().setProMode(true);
         await new Promise(resolve => setTimeout(resolve, 0));
-        expect(mockStorage.local.get.mock.calls.length).toBeGreaterThan(getCountBeforeUnlockWrite);
+        expect(getPerpsPrefs.mock.calls.length).toBeGreaterThan(getCountBeforeUnlockWrite);
         expect(mockStorage.local.set.mock.calls.at(-1)?.[0]?.[PERPS_PREFS_STORAGE_KEY]).toMatchObject({
           proMode: true,
           acceptedTermsVersion: 'v-survived-clear'
@@ -793,6 +808,10 @@ describe('usePerpsStore', () => {
         isolatedStore.setState({ prefsHydrated: false });
         storageCleared();
         expect(isolatedStore.getState().prefsHydrated).toBe(true);
+
+        isolatedStore.getState().setBuilderFeeConsent(5, B0);
+        expect(isolatedStore.getState().builderFeeConsentedByAddress).toEqual({ [B0.toLowerCase()]: 5 });
+        await new Promise(resolve => setTimeout(resolve, 0));
       } finally {
         jest.dontMock('lib/platform');
         jest.dontMock('lib/platform/storage-adapter');

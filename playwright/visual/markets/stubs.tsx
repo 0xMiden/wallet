@@ -899,6 +899,7 @@ export const putToStorage = async <T,>(key: string, value: T): Promise<void> => 
   memStorage.set(key, value);
 };
 export const inStorageTurn = async <T,>(_key: string, fn: () => Promise<T>): Promise<T> => fn();
+export const storageSequenceCurrent = (_key: string, sequence: number): boolean => sequence === 0;
 export const onStorageChanged = () => () => undefined;
 export const registerStorageReread = () => undefined;
 export const useNonSuspendingStorage = <T,>(key: string, fallback: T): T => {

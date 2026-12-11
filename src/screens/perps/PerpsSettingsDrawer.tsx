@@ -63,7 +63,9 @@ export const PerpsSettingsDrawer: FC<PerpsSettingsDrawerProps> = ({ open, onOpen
           </div>
 
           <ListGroup surface="fill">
-            <ListRow title={t('perpsBuilderFeeLabel')} value={t('perpsBuilderFeeValue', { bps: maxBuilderFeeBps })} />
+            {maxBuilderFeeBps > 0 && (
+              <ListRow title={t('perpsBuilderFeeLabel')} value={t('perpsBuilderFeeValue', { bps: maxBuilderFeeBps })} />
+            )}
             <ListRow
               title={t('perpsRecoveryLinkTitle')}
               subtitle={t('perpsRecoveryLinkSubtitle')}

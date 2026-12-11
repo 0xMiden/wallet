@@ -827,6 +827,7 @@ export interface PredictionsStoreState {
   hasRestoredBurners: boolean;
   wsStatus: 'disconnected' | 'connecting' | 'connected';
   lastMidUpdateAt: number | null;
+  lastMarketSnapshotAt: number | null;
   feedStale: boolean;
   closeOnly: boolean;
   exposureChecking: boolean;
@@ -891,6 +892,7 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
     hasRestoredBurners: false,
     wsStatus: 'disconnected',
     lastMidUpdateAt: null,
+    lastMarketSnapshotAt: null,
     feedStale: false,
     closeOnly: false,
     exposureChecking: true,
@@ -1128,6 +1130,7 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
 
     applyMarkets(markets, questionGroups, apiUrl) {
       set(state => {
+        const lastMarketSnapshotAt = Date.now();
         const nextQuestionGroups =
           questionGroups ??
           (state.marketsApiUrl === null || state.marketsApiUrl === apiUrl ? state.questionGroups : []);
@@ -1139,7 +1142,8 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
           return {
             markets,
             marketsApiUrl: apiUrl,
-            questionGroups: nextQuestionGroups
+            questionGroups: nextQuestionGroups,
+            lastMarketSnapshotAt
           };
         }
 
@@ -1150,7 +1154,8 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
           questionGroups: nextQuestionGroups,
           burnerSnapshots: nextSnapshots,
           hasAnyExposure: rollup.hasAnyExposure || state.hasActiveTransfers,
-          totalExposureUsd: rollup.totalExposureUsd
+          totalExposureUsd: rollup.totalExposureUsd,
+          lastMarketSnapshotAt
         };
       });
     },
@@ -1299,6 +1304,7 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
         prefsHydratedScopeKey: null,
         wsStatus: 'disconnected',
         lastMidUpdateAt: null,
+        lastMarketSnapshotAt: null,
         feedStale: false,
         exposureChecking: true
       }));
