@@ -27,7 +27,7 @@ import {
 
 jest.mock('lib/platform', () => {
   const actual = jest.requireActual('lib/platform');
-  return { ...actual, isExtension: jest.fn(actual.isExtension) };
+  return { ...actual, isExtension: jest.fn(() => false) };
 });
 
 jest.mock('lib/predictions/signing', () => ({
@@ -113,6 +113,51 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
     resetUserRoleRateLimiterForTests();
     (Repo as unknown as { __predRows: unknown[] }).__predRows.length = 0;
     usePredictionsStore.getState().resetOnLock();
+  });
+
+  it('recovers the mounted preference listener after a successful first read without it', async () => {
+    const mode = jest.spyOn(platform, 'isExtension').mockReturnValue(true);
+    const attach = jest.mocked(browser.storage.onChanged.addListener);
+    attach.mockImplementationOnce(() => {
+      throw new Error('Extension storage listener is temporarily unavailable');
+    });
+    const account = 'acc-listener-recovery';
+    const key = buildPredictionsPrefsStorageKey(account, 'mainnet');
+    await getStorageProvider().set({
+      [VAULT_KEY_PASSWORD_STORAGE_KEY]: 'vault-a',
+      [key]: { acceptedTermsVersion: '2026-12-01' }
+    });
+    const snapshot = {
+      status: 'ready',
+      network: 'mainnet',
+      config: { predictions: { venue: 'hyperliquid-hip4', apiUrl: 'https://api.example', termsVersion: '2026-12-01' } },
+      geo: { state: 'ready', allowed: { predictions: true } }
+    } as unknown as BridgeConfigSnapshot;
+    const predictionsListBurners = jest.fn().mockResolvedValue([]);
+    jest.mocked(buildWalletPredictionsSigner).mockReturnValue({ predictionsListBurners } as never);
+    jest.mocked(createPredictionVenueClient).mockReturnValue({ dispose: jest.fn() } as never);
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: account } as never });
+
+    jest.useFakeTimers();
+    try {
+      const { unmount } = renderHook(() => usePredictionsExposureBootstrap(true, account, snapshot));
+      await act(async () => jest.advanceTimersByTimeAsync(10));
+      expect(usePredictionsStore.getState().acceptedTermsVersion).toBe('2026-12-01');
+      expect(attach.mock.results.map(result => result.type)).toEqual(['throw']);
+      expect(usePredictionsStore.getState().prefsHydratedScopeKey).toBe(key);
+      expect(predictionsListBurners).toHaveBeenCalledTimes(1);
+
+      await getStorageProvider().set({ [key]: {} });
+      await act(async () => jest.advanceTimersByTimeAsync(45_000));
+      expect(usePredictionsStore.getState().acceptedTermsVersion).toBeUndefined();
+      expect(attach).toHaveBeenCalledTimes(2);
+      expect(usePredictionsStore.getState().prefsHydratedScopeKey).toBe(key);
+      expect(predictionsListBurners).toHaveBeenCalledTimes(1);
+      unmount();
+    } finally {
+      jest.useRealTimers();
+      mode.mockRestore();
+    }
   });
 
   it('syncs hasActiveTransfers from Repo.predictionsTransfers while ignoring restored backup rows', async () => {
