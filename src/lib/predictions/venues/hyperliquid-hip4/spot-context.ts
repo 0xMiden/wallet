@@ -38,43 +38,50 @@ export function buildUsdcSpotCtxMap(spotTuple: RawSpotMetaAndAssetCtxsResponse):
   const tokens = Array.isArray(meta?.tokens) ? meta.tokens : [];
   const universe = Array.isArray(meta?.universe) ? meta.universe : [];
   const tokenByIndex = new Map(tokens.map(token => [token.index, token]));
-  const usdcPairCoins = new Set<string>();
-  const allUniverseBaseCoins = new Set<string>();
-  const usdcPairNameByIndex = new Map<number, string>();
-  const outcomeCoinByPairName = new Map<string, string>();
+  type Pair = { outcomeCoin: string | undefined; isUsdc: boolean };
+  const pairByIndex = new Map<number, Pair>();
+  const pairByName = new Map<string, Pair>();
+  const pairsByOutcome = new Map<string, Pair[]>();
 
-  for (const pair of universe) {
-    const baseToken = tokenByIndex.get(pair.tokens[0]);
-    const quoteToken = tokenByIndex.get(pair.tokens[1]);
-    const pairName = pair.name ?? baseToken?.name;
-    if (!pairName) continue;
-    const pairBase = pairName.split('/')[0] ?? pairName;
-    const baseCoin = normalizeOutcomeCoin(baseToken?.name);
-    const aliases = baseCoin ? [pairName, pairBase, baseCoin] : [pairName, pairBase];
-    for (const alias of aliases) allUniverseBaseCoins.add(alias);
-    if (quoteToken?.name.toUpperCase() !== 'USDC') continue;
-    for (const alias of aliases) usdcPairCoins.add(alias);
-    usdcPairNameByIndex.set(pair.index, pairName);
-    if (baseCoin) outcomeCoinByPairName.set(pairName, baseCoin);
+  for (const market of universe) {
+    const baseToken = tokenByIndex.get(market.tokens[0]);
+    const quoteToken = tokenByIndex.get(market.tokens[1]);
+    const outcomeCoin = normalizeOutcomeCoin(baseToken?.name) ?? normalizeOutcomeCoin(market.name?.split('/')[0]);
+    const pair = { outcomeCoin, isUsdc: quoteToken?.name.toUpperCase() === 'USDC' };
+    pairByIndex.set(market.index, pair);
+    if (market.name) pairByName.set(market.name, pair);
+    if (outcomeCoin) {
+      const listed = pairsByOutcome.get(outcomeCoin);
+      if (listed) listed.push(pair);
+      else pairsByOutcome.set(outcomeCoin, [pair]);
+    }
   }
 
   for (let i = 0; i < ctxs.length; i += 1) {
     const ctx = ctxs[i];
     if (!ctx) continue;
-    const rawCoin = ctx.coin ?? usdcPairNameByIndex.get(i);
-    if (!rawCoin) continue;
-    const pairKey = rawCoin.split('/')[0] ?? rawCoin;
-    const resolvedBase =
-      outcomeCoinByPairName.get(rawCoin) ?? (pairKey.startsWith('#') ? normalizeOutcomeCoin(pairKey) : undefined);
-    if (!resolvedBase) continue;
-
-    // A bare outcome context without a universe entry is the provider's live USDC quote.
-    const listedInUniverse = allUniverseBaseCoins.has(rawCoin) || allUniverseBaseCoins.has(pairKey);
-    const explicitNonUsdcPair = rawCoin.includes('/') && !rawCoin.toUpperCase().endsWith('/USDC');
-    const isUsdcPair = explicitNonUsdcPair
-      ? usdcPairCoins.has(rawCoin)
-      : !listedInUniverse || usdcPairCoins.has(rawCoin) || usdcPairCoins.has(pairKey);
-    if (isUsdcPair) map.set(resolvedBase, ctx);
+    const rawCoin = ctx.coin;
+    const positional = pairByIndex.get(i);
+    const bareOutcome = normalizeOutcomeCoin(rawCoin);
+    let pair: Pair | undefined;
+    let explicitUsdcOutcome: string | undefined;
+    if (!rawCoin) {
+      pair = positional;
+    } else if (bareOutcome) {
+      const listed = pairsByOutcome.get(bareOutcome);
+      if (positional?.outcomeCoin === bareOutcome) pair = positional;
+      else if (listed?.length === 1) pair = listed[0];
+      else if (!listed && rawCoin.startsWith('#')) explicitUsdcOutcome = bareOutcome;
+    } else {
+      pair = pairByName.get(rawCoin) ?? (/^@\d+$/.test(rawCoin) ? pairByIndex.get(Number(rawCoin.slice(1))) : undefined);
+      if (!pair && rawCoin.toUpperCase().endsWith('/USDC')) {
+        const outcomeCoin = normalizeOutcomeCoin(rawCoin.split('/')[0]);
+        const listed = outcomeCoin ? pairsByOutcome.get(outcomeCoin) : undefined;
+        if (!listed || listed.some(candidate => candidate.isUsdc)) explicitUsdcOutcome = outcomeCoin;
+      }
+    }
+    const outcomeCoin = pair?.isUsdc ? pair.outcomeCoin : explicitUsdcOutcome;
+    if (outcomeCoin) map.set(outcomeCoin, ctx);
   }
 
   return map;
