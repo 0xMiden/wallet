@@ -71,7 +71,8 @@ jest.mock('@capacitor/core', () => {
       if (args[0] !== 'PushAlerts') return core.registerPlugin(...args);
       return {
         checkPermissions: (...args: unknown[]) => (mockPushCheckPermissions as (...a: unknown[]) => unknown)(...args),
-        requestPermissions: (...args: unknown[]) => (mockPushRequestPermissions as (...a: unknown[]) => unknown)(...args),
+        requestPermissions: (...args: unknown[]) =>
+          (mockPushRequestPermissions as (...a: unknown[]) => unknown)(...args),
         registerForPush: (...args: unknown[]) => (mockPushRegisterForPush as (...a: unknown[]) => unknown)(...args),
         showLocalAlert: (...args: unknown[]) => (mockPushShowLocalAlert as (...a: unknown[]) => unknown)(...args),
         setBadgeCount: (...args: unknown[]) => (mockPushSetBadgeCount as (...a: unknown[]) => unknown)(...args),
