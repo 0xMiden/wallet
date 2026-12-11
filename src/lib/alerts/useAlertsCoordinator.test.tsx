@@ -7,6 +7,7 @@ import { usePredictionsStore } from 'lib/predictions/store';
 import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
 
+import { accountRefForPublicKey } from './api-client';
 import { registerPlatformNotificationSink } from './dispatcher';
 import { setPendingAlertDeepLink } from './pending-deep-link';
 import { buildAlertScopeKey, useAlertsStore } from './store';
@@ -25,6 +26,10 @@ const mockFetchInbox = jest.fn<Promise<{ items: unknown[]; profileId?: string }>
   profileId: 'prof_1'
 }));
 const mockAckInbox = jest.fn(async (..._args: unknown[]) => true);
+const remoteOrigin = (accountPublicKey = 'pk_coord') => ({
+  accountRef: accountRefForPublicKey(accountPublicKey),
+  originNetwork: 'mainnet'
+});
 const mockClearSession = jest.fn();
 const mockDecrypt = jest.fn(async (..._args: unknown[]) => ({
   detailedTitle: 'Decrypted Alert',
@@ -442,6 +447,7 @@ describe('useAlertsCoordinator', () => {
         items: [
           {
             id: 'ev_enc_1',
+            ...remoteOrigin(),
             kind: 'liquidation_urgent',
             category: 'perps',
             severity: 'urgent',
@@ -707,7 +713,7 @@ describe('useAlertsCoordinator', () => {
       expect(useAlertsStore.getState().remoteSyncState.lastError).toBe('sync_failed');
       h1.unmount();
 
-      // Recoverable defaults + redacted inbox item without a response profile
+      // Recoverable defaults with an encrypted item awaiting an authenticated profile
       mockFetchAllMids.mockResolvedValue({ BTC: '90000', sol: '100.5' });
       mockPredFetchMarkets.mockResolvedValue({ outcomes: [{ outcomeId: 5, title: 'Cut', yesPx: '0.7' }], groups: [] });
       mockFetchInbox.mockReset();
@@ -715,6 +721,7 @@ describe('useAlertsCoordinator', () => {
         items: [
           {
             id: 'ev_noprof_1',
+            ...remoteOrigin(),
             kind: 'liquidation_urgent',
             category: 'perps',
             severity: 'urgent',
@@ -998,6 +1005,7 @@ describe('useAlertsCoordinator', () => {
         items: [
           {
             id: 'ev_stale_decrypt',
+            ...remoteOrigin(),
             kind: 'price_target',
             category: 'prices',
             severity: 'normal',
@@ -1034,6 +1042,94 @@ describe('useAlertsCoordinator', () => {
       });
       expect(useAlertsStore.getState().inboxByScope[scope]).toBe(inboxAfterLock);
       expect(mockAckInbox).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('stores one mixed-scope inbox poll on each originating account and network', async () => {
+    jest.useFakeTimers();
+    try {
+      useAlertsStore.setState({ hydrated: true });
+      useAlertsStore.getState().setPreferences({ remotePushOptIn: true });
+      useAlertsStore.getState().setRemoteSyncState({
+        profileRegistered: true,
+        registrationId: null,
+        registeredAccountPublicKey: 'pk_coord',
+        deviceId: 'dev_1',
+        lastSyncedPrivacyMode: 'private',
+        lastSyncedQuietHoursJson: JSON.stringify(useAlertsStore.getState().preferences.quietHours)
+      });
+      const owned = [
+        { accountPublicKey: 'pk_coord', network: 'mainnet' },
+        { accountPublicKey: 'pk_other_coord', network: 'testnet' }
+      ];
+      const items = owned.map((origin, index) => {
+        const rule = useAlertsStore.getState().addRule({
+          ...origin,
+          kind: 'spot_price_target',
+          category: 'prices',
+          params: { symbol: 'BTC', direction: 'above', targetPrice: '100000', repeat: true }
+        });
+        return {
+          id: `evt_coord_scope_${index}`,
+          ruleId: rule.id,
+          ruleArmRev: rule.armRevision,
+          kind: 'price_target' as const,
+          category: 'prices' as const,
+          severity: 'normal' as const,
+          redactedTitle: 'Bread Alert',
+          redactedBody: 'Open Bread',
+          createdAt: 5_000 + index
+        };
+      });
+      const hashedOrigin = { accountPublicKey: 'pk_hash_coord', network: 'localnet' };
+      useAlertsStore.getState().addRule({
+        ...hashedOrigin,
+        kind: 'spot_price_target',
+        category: 'prices',
+        params: { symbol: 'ETH', direction: 'above', targetPrice: '4000', repeat: true }
+      });
+      const hashed = {
+        id: 'evt_coord_origin',
+        kind: 'price_target' as const,
+        category: 'prices' as const,
+        severity: 'normal' as const,
+        redactedTitle: 'Bread Alert',
+        redactedBody: 'Open Bread',
+        createdAt: 5_002,
+        originNetwork: hashedOrigin.network,
+        accountRef: accountRefForPublicKey(hashedOrigin.accountPublicKey)
+      };
+      const unresolved = {
+        id: 'evt_coord_unresolved',
+        ruleId: 'rule_missing_scope',
+        kind: 'price_target' as const,
+        category: 'prices' as const,
+        severity: 'normal' as const,
+        redactedTitle: 'Bread Alert',
+        redactedBody: 'Open Bread',
+        createdAt: 5_003
+      };
+      mockFetchInbox.mockResolvedValueOnce({
+        profileId: 'prof_1',
+        items: [...items, hashed, unresolved]
+      });
+      render(<CoordinatorHarness />);
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(400);
+      });
+      for (const [index, origin] of owned.entries()) {
+        const itemScope = buildAlertScopeKey(origin.accountPublicKey, origin.network);
+        expect(useAlertsStore.getState().inboxByScope[itemScope]).toMatchObject([{ ...origin, id: items[index]!.id }]);
+      }
+      const hashedScope = buildAlertScopeKey(hashedOrigin.accountPublicKey, hashedOrigin.network);
+      expect(useAlertsStore.getState().inboxByScope[hashedScope]).toMatchObject([{ ...hashedOrigin, id: hashed.id }]);
+      const storedIds = Object.values(useAlertsStore.getState().inboxByScope)
+        .flat()
+        .map(item => item.id);
+      expect(storedIds).not.toContain(unresolved.id);
+      expect(mockAckInbox).toHaveBeenCalledWith(expect.any(Object), [...items.map(item => item.id), hashed.id]);
     } finally {
       jest.useRealTimers();
     }
@@ -1312,12 +1408,12 @@ describe('useAlertsCoordinator', () => {
         items: [
           {
             id: 'ev_sync_1',
+            ...remoteOrigin('pk_storm'),
             kind: 'price_target',
             category: 'prices',
             severity: 'normal',
             redactedTitle: 'Alert',
-            redactedBody: 'Open',
-            e2eeEnvelope: 'cipher_with_no_profile'
+            redactedBody: 'Open'
           }
         ]
       });
@@ -1597,6 +1693,7 @@ describe('useAlertsCoordinator', () => {
           items: [
             {
               id: 'ev_desk_1',
+              ...remoteOrigin(),
               kind: 'price_target',
               category: 'prices',
               severity: 'urgent',

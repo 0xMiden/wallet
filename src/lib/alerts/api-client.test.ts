@@ -11,6 +11,7 @@ import {
   AlertsApiClient,
   AlertsApiError,
   AlertsVaultSigner,
+  accountRefForPublicKey,
   createIntercomAlertsVaultSigner,
   decryptRemoteAlertPayload,
   getOrCreateAlertsDeviceId,
@@ -818,6 +819,64 @@ describe('alerts API client & triple-gate zero egress', () => {
     await client.reactivateRule(ctx, 'r_react_sync', 4243);
     const reactBody = JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body)) as { reactivatedAt?: number };
     expect(reactBody).toEqual({ reactivatedAt: 4243 });
+  });
+
+  it('sends one cached account ref for a shared wallet key and keeps the raw key local', async () => {
+    const priv = new Uint8Array(32).fill(11);
+    const pub = bytesToHex(secp256k1.getPublicKey(priv, true));
+    const signLogin = jest.fn(async (msg: string) =>
+      bytesToHex(secp256k1.sign(sha256(utf8ToBytes(msg)), priv, { prehash: false }).toCompactRawBytes())
+    );
+    const fetchMock = jest.fn();
+    const client = new AlertsApiClient({
+      signer: {
+        getPublicKey: async () => pub,
+        signLogin,
+        getE2eePublicKey: async () => 'e2ee_pub',
+        decryptEnvelope: async () => null
+      },
+      fetchImpl: fetchMock as unknown as typeof fetch,
+      sleepMs: async () => {},
+      nowMs: () => 7_000_000
+    });
+    const ctx = {
+      remoteConfig: makeSnapshot(true),
+      preferences: { ...createDefaultAlertPreferences(), remotePushOptIn: true },
+      platform: 'ios' as const,
+      envOverride: 'http://127.0.0.1:8788'
+    };
+    const accountPublicKey = 'pk_shared_origin';
+    const rule = {
+      id: 'r_origin_a',
+      kind: 'spot_price_target' as const,
+      category: 'prices' as const,
+      network: 'testnet',
+      accountPublicKey,
+      status: 'active' as const,
+      params: { symbol: 'BTC', direction: 'above' as const, targetPrice: '100000' },
+      cooldownSec: 60,
+      triggerCount: 0,
+      createdAt: 1,
+      updatedAt: 2
+    };
+    fetchMock
+      .mockResolvedValueOnce({ ok: true, status: 200, text: async () => JSON.stringify({ nonce: 'n_ref' }) })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ accessToken: 'jwt_ref', expiresIn: 600, profileId: 'prof_ref' })
+      })
+      .mockResolvedValueOnce({ ok: true, status: 200, text: async () => '{}' });
+    await client.syncRules(ctx, [rule, { ...rule, id: 'r_origin_b', network: 'mainnet' }]);
+    const body = JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body)) as {
+      rules: Array<{ id: string; accountRef?: string; accountPublicKey?: string; network: string }>;
+    };
+    const accountRef = accountRefForPublicKey(accountPublicKey);
+    expect(signLogin).toHaveBeenCalledTimes(1);
+    expect(body.rules.map(item => item.accountRef)).toEqual([accountRef, accountRef]);
+    expect(body.rules.every(item => item.accountPublicKey === undefined)).toBe(true);
+    expect(JSON.stringify(body)).not.toContain(accountPublicKey);
+    expect(accountRef).toHaveLength(64);
   });
 
   it('serializes registerDevice/syncRules/unregisterDevice and cleans up if opted out mid-registration', async () => {

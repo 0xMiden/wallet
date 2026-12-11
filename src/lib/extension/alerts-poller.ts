@@ -1,6 +1,7 @@
 import browser from 'webextension-polyfill';
 
 import {
+  accountRefForPublicKey,
   decryptRemoteAlertPayload,
   isRemoteAlertsEligible,
   setAlertsVaultSigner,
@@ -10,10 +11,11 @@ import {
 import { ALERTS_EXTENSION_POLLER_STATE_KEY, ALERT_DEFAULT_SNOOZE_MS } from 'lib/alerts/constants';
 import { sanitizeAlertRoute } from 'lib/alerts/deep-link';
 import {
-  ingestRemoteInboxItem,
+  cacheAccountScopeRefs,
   notifyIngestedAlertEvent,
   registerPlatformNotificationSink,
   registerUnreadBadgeUpdater,
+  stageRemoteInboxItem,
   type PlatformNotificationPayload
 } from 'lib/alerts/dispatcher';
 import { setPendingAlertDeepLink } from 'lib/alerts/pending-deep-link';
@@ -25,7 +27,8 @@ import {
   persistAlertsInboxForAcknowledgement,
   selectUnreadAlertCount,
   selectUrgentUnreadCount,
-  useAlertsStore
+  useAlertsStore,
+  type InboxAckExpectation
 } from 'lib/alerts/store';
 import { registerAlertsLockListener } from 'lib/miden/back/actions';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
@@ -429,7 +432,6 @@ async function pollExtensionAlertsInbox(): Promise<{ fetched: number }> {
 
   try {
     const network = getEffectiveNetworkName();
-    const scope = buildAlertScopeKey(accountPublicKey, network);
     const baseContext = {
       remoteConfig: getBridgeConfigSnapshot(),
       preferences: latestStore.preferences,
@@ -461,7 +463,15 @@ async function pollExtensionAlertsInbox(): Promise<{ fetched: number }> {
     const res = await sharedAlertsApiClient.fetchInbox(context);
     if (!allowsInbox() || res.items.length === 0) return { fetched: 0 };
     const { profileId } = res;
-    const ackIds: string[] = [];
+    const inboxState = useAlertsStore.getState();
+    const active = { accountPublicKey, network };
+    const scopeRefs = cacheAccountScopeRefs(
+      inboxState.rulesByScope,
+      inboxState.inboxByScope,
+      active,
+      accountRefForPublicKey
+    );
+    const accepted: InboxAckExpectation[] = [];
 
     for (const rawItem of res.items) {
       let decrypted: Record<string, unknown> | null = null;
@@ -473,25 +483,26 @@ async function pollExtensionAlertsInbox(): Promise<{ fetched: number }> {
         });
       }
       if (!allowsInbox()) return { fetched: 0 };
-      const alreadyStored = useAlertsStore.getState().inboxByScope[scope]?.some(item => item.id === rawItem.id);
-      if (!alreadyStored) {
-        const item = ingestRemoteInboxItem(rawItem, decrypted, { accountPublicKey, network });
-        await notifyIngestedAlertEvent(item, {
+      const staged = stageRemoteInboxItem(rawItem, decrypted, scopeRefs);
+      if (!staged) continue;
+      if (staged.notify) {
+        await notifyIngestedAlertEvent(staged.item, {
           bypassQuietHours: true,
           isPublicMarketAlert: rawItem.category === 'prices' || rawItem.kind === 'prediction_odds',
           canDeliver: allowsInbox
         });
       }
-      ackIds.push(rawItem.id);
+      accepted.push({ scope: staged.scope, expected: staged.item });
     }
 
-    if (ackIds.length > 0 && allowsInbox()) {
-      const persistedIds = await persistAlertsInboxForAcknowledgement(scope, ackIds);
+    if (accepted.length > 0 && allowsInbox()) {
+      const persistedIds = await persistAlertsInboxForAcknowledgement(accepted);
       if (persistedIds.length && allowsInbox()) {
         await sharedAlertsApiClient.ackInbox(context, persistedIds);
       }
+      return { fetched: persistedIds.length };
     }
-    return { fetched: ackIds.length };
+    return { fetched: 0 };
   } catch {
     return { fetched: 0 };
   }

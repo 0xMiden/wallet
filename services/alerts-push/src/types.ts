@@ -82,6 +82,7 @@ export interface RuleRecord {
   client_rev?: number | null;
   arm_rev?: number | null;
   client_updated_at?: number | null;
+  account_ref?: string | null;
   created_at: number;
   updated_at: number;
 }
@@ -98,6 +99,8 @@ export interface InboxEventRecord {
   redacted_body: string;
   route: string;
   e2ee_envelope: string | null;
+  origin_network?: string | null;
+  account_ref?: string | null;
   created_at: number;
   expires_at: number | null;
 }
@@ -115,5 +118,6 @@ export interface ValidatedRuleInput {
   reactivatedAt?: number;
   clientRevision?: number;
   armRevision?: number;
+  accountRef?: string;
   updatedAt: number;
 }

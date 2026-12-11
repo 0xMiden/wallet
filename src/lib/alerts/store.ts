@@ -409,16 +409,29 @@ export async function flushAlertsPersistence(): Promise<void> {
   await writeAlertsSnapshot(false).catch(() => {});
 }
 
-export async function persistAlertsInboxForAcknowledgement(scope: string, ids: string[]): Promise<string[]> {
+export interface InboxAckExpectation {
+  scope: string;
+  expected: AlertInboxItem;
+}
+
+function inboxAcknowledgementMatches(stored: AlertInboxItem, expected: AlertInboxItem): boolean {
+  return isEqual({ ...stored, readAt: undefined }, { ...expected, readAt: undefined });
+}
+
+export async function persistAlertsInboxForAcknowledgement(entries: readonly InboxAckExpectation[]): Promise<string[]> {
   const started = lifecycleEpoch;
   try {
     await writeAlertsSnapshot(false);
     return await inStorageTurn(ALERTS_STORE_STORAGE_KEY, async () => {
       const raw = (await getStorageProvider().get([ALERTS_STORE_STORAGE_KEY]))?.[ALERTS_STORE_STORAGE_KEY];
       if (started !== lifecycleEpoch || readStorageEpoch(raw) !== storageEpoch) return [];
-      const items = normalizePersistedPayload(raw).inboxByScope[scope] ?? [];
-      const persistedIds = new Set(items.map(item => item.id));
-      return ids.filter(id => persistedIds.has(id));
+      const inboxByScope = normalizePersistedPayload(raw).inboxByScope;
+      const acknowledged: string[] = [];
+      for (const entry of entries) {
+        const stored = (inboxByScope[entry.scope] ?? []).find(item => item.id === entry.expected.id);
+        if (stored && inboxAcknowledgementMatches(stored, entry.expected)) acknowledged.push(entry.expected.id);
+      }
+      return acknowledged;
     });
   } catch {
     return [];

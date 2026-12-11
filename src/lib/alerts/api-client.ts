@@ -32,6 +32,11 @@ export function hashPushTokenForState(platform: PerpsPlatform, token: string): s
   return bytesToHex(sha256(utf8ToBytes(`${platform}:${token}`))).slice(0, 32);
 }
 
+/** Opaque account scope for remote rules. Full sha256 hex; the raw wallet key stays local. */
+export function accountRefForPublicKey(accountPublicKey: string): string {
+  return bytesToHex(sha256(utf8ToBytes(accountPublicKey)));
+}
+
 export function isRuleAllowedByPreferences(
   rule: Pick<AlertRule, 'kind'>,
   preferences?: Partial<Pick<AlertPreferences, 'burnerWatchOptIn' | 'noteTagWakeupOptIn'>>
@@ -123,6 +128,8 @@ export interface RemoteInboxRawItem {
   route?: string;
   primaryAction?: AlertInboxItem['primaryAction'];
   e2eeEnvelope?: string;
+  originNetwork?: string | null;
+  accountRef?: string | null;
   createdAt?: number;
   readAt?: number;
 }
@@ -339,7 +346,22 @@ export function createIntercomAlertsVaultSigner(): AlertsVaultSigner {
   };
 }
 
-function serializeRemoteRule(rule: AlertRule, syncTimestamp: number, watchRevision?: number): Record<string, unknown> {
+function cachedAccountRef(accountPublicKey: string | undefined, cache: Map<string, string>): string | undefined {
+  const key = accountPublicKey?.trim();
+  if (!key) return undefined;
+  const cached = cache.get(key);
+  if (cached) return cached;
+  const ref = accountRefForPublicKey(key);
+  cache.set(key, ref);
+  return ref;
+}
+
+function serializeRemoteRule(
+  rule: AlertRule,
+  syncTimestamp: number,
+  accountRefs: Map<string, string>,
+  watchRevision?: number
+): Record<string, unknown> {
   const isWatch = rule.id.startsWith('watch_');
   const updatedAt =
     isWatch || rule.updatedAt <= 0 ? Math.max(rule.updatedAt, syncTimestamp) : (rule.editedAt ?? rule.updatedAt);
@@ -347,6 +369,7 @@ function serializeRemoteRule(rule: AlertRule, syncTimestamp: number, watchRevisi
   const armRevision = isWatch
     ? Number.parseInt(bytesToHex(sha256(utf8ToBytes(JSON.stringify(rule.params)))).slice(0, 13), 16) + 1
     : rule.armRevision;
+  const accountRef = cachedAccountRef(rule.accountPublicKey, accountRefs);
   return {
     id: rule.id,
     kind: rule.kind,
@@ -360,6 +383,7 @@ function serializeRemoteRule(rule: AlertRule, syncTimestamp: number, watchRevisi
     ...(typeof rule.reactivatedAt === 'number' ? { reactivatedAt: rule.reactivatedAt } : {}),
     ...(clientRevision === undefined ? {} : { clientRevision }),
     ...(armRevision === undefined ? {} : { armRevision }),
+    ...(accountRef ? { accountRef } : {}),
     updatedAt
   };
 }
@@ -876,6 +900,7 @@ export class AlertsApiClient {
       checkRequest();
       const syncTimestamp = Math.max(1, this.now(), this.lastRuleSyncAt + 1);
       this.lastRuleSyncAt = syncTimestamp;
+      const accountRefs = new Map<string, string>();
       let synced = 0;
       const result = await this.requestAuthed<{ skipped?: string }>(
         endpoint,
@@ -886,7 +911,7 @@ export class AlertsApiClient {
           const latestRules = scopeWatchRulesForDevice(
             rules.filter(rule => syncableKindSet.has(rule.kind) && isRuleAllowedByPreferences(rule, preferences)),
             deviceId
-          ).map(rule => serializeRemoteRule(rule, syncTimestamp, watchRevision));
+          ).map(rule => serializeRemoteRule(rule, syncTimestamp, accountRefs, watchRevision));
           synced = latestRules.length;
           return {
             deviceId,
