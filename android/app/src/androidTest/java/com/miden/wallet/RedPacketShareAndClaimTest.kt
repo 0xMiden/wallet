@@ -3,6 +3,7 @@ package com.miden.wallet
 import android.app.Activity
 import android.app.Instrumentation.ActivityMonitor
 import android.app.Instrumentation.ActivityResult
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -13,6 +14,8 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.getcapacitor.JSObject
+import com.getcapacitor.PluginCall
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.nio.charset.StandardCharsets
@@ -162,6 +165,39 @@ class RedPacketShareAndClaimTest {
         assertTrue(MessengerShareLogic.supportedChannels().containsAll(listOf("telegram", "whatsapp", "signal")))
         assertFalse(MessengerShareLogic.supportedChannels().contains("imessage"))
         assertFalse(MessengerShareLogic.supportedChannels().contains("discord"))
+    }
+
+    @Test
+    fun messengerLaunchFailureReturnsUnavailable() {
+        val launched = ActivityScenario.launch(MainActivity::class.java)
+        scenario = launched
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val failures = listOf(ActivityNotFoundException("Test target disappeared"), SecurityException("Test target denied launch"))
+        for (failure in failures) {
+            val monitor = object : ActivityMonitor() {
+                override fun onStartActivity(intent: Intent): ActivityResult = throw failure
+            }
+            instrumentation.addMonitor(monitor)
+            try {
+                launched.onActivity { activity ->
+                    val plugin = MessengerSharePlugin()
+                    plugin.setBridge(activity.bridge)
+                    plugin.isTargetAvailable = { _, _ -> true }
+                    var opened: Boolean? = null
+                    val data = JSObject().put("channel", "telegram").put("url", "https://example.invalid")
+                    val call = object : PluginCall(null, "MessengerShare", "test", "shareToMessenger", data) {
+                        override fun resolve(data: JSObject) {
+                            opened = data.getBoolean("opened")
+                        }
+                    }
+                    val result = runCatching { plugin.shareToMessenger(call) }
+                    assertTrue("The bridge should handle ${failure.javaClass.simpleName}", result.isSuccess)
+                    assertEquals(false, opened)
+                }
+            } finally {
+                instrumentation.removeMonitor(monitor)
+            }
+        }
     }
 
     private fun evaluateJavaScript(launched: ActivityScenario<MainActivity>, script: String): String {
