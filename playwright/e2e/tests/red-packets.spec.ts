@@ -153,7 +153,7 @@ test.describe('Bread Links / Red Packets Live Network E2E', () => {
         await expect(preview.getByText(`${SLOT_COUNT} of ${SLOT_COUNT} left`, { exact: true })).toBeVisible({
           timeout: 6_000
         });
-      }).toPass({ timeout: 240_000, intervals: [1_000, 2_000, 5_000] });
+      }).toPass({ timeout: 60_000, intervals: [1_000, 2_000, 5_000] });
 
       await walletB.page.getByTestId('claim-red-packet-submit').click();
       await expect(walletB.page.getByTestId('claim-red-packet-success')).toBeVisible({ timeout: 30_000 });
