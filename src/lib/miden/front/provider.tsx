@@ -61,9 +61,8 @@ const preloadedStorageKeys = () => [
   // boundary. Spelled out: the gate's module imports this one through the front barrel.
   'seed_backup_required_v1',
   'wallet_prompts_v1',
-  // Privacy redaction toggle (lib/markets/hooks's HIDE_BALANCES_STORAGE_KEY). Warmed before first render so
-  // fail-closed screens do not flash redacted while storage is still pending.
-  'command_hide_balances'
+  // Warm the privacy preference before the wallet renders.
+  MidenSharedStorageKey.HideBalances
 ];
 
 /**
