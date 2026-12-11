@@ -1011,7 +1011,7 @@ export async function routeRequest(
           detailedTitle: 'Test alert',
           detailedBody: 'This is a test alert.',
           route: '/settings/notifications',
-          testPushScope
+          ...(testPushScope ? { testPushScope } : {})
         },
         nowMs,
         deps?.transports,
