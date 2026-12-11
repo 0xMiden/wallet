@@ -73,7 +73,12 @@ describe('rewards/quests (capability filtering & arithmetically guaranteed winna
       result,
       eligibility: MINIMAL_IOS_GEO_ELIG,
       nowMs,
-      claimedQuestKeys: { [pioneerKey]: nowMs, [questClaimKey(firstSlot)]: nowMs, [sweepKey]: nowMs }
+      claimedQuestKeys: {
+        [pioneerKey]: nowMs,
+        [questClaimKey(firstSlot)]: nowMs,
+        [`${firstSlot.periodKey}:wk-send-1`]: nowMs + 1,
+        [sweepKey]: nowMs
+      }
     });
     expect({
       pioneer: afterSwitch.quests.filter(q => q.category === 'pioneer').length,
@@ -107,6 +112,15 @@ describe('rewards/quests (capability filtering & arithmetically guaranteed winna
     expect(firstMilestone.claimableQuestPointsByKey[pillarsKey]).toBe(300);
     const afterUnlock = evaluateQuests({ result: sendOnlyResult, eligibility: FULL_ELIG, nowMs, claimedQuestKeys });
     expect(afterUnlock.claimableQuestPointsByKey[pillarsKey]).toBe(300);
+
+    const lostEvidence = evaluateQuests({
+      result: sendOnlyResult,
+      eligibility: { ...MINIMAL_IOS_GEO_ELIG, canBridgeIn: false },
+      nowMs,
+      claimedQuestKeys,
+      claimedSeasonalPillarTarget: 2
+    });
+    expect(lostEvidence.claimableQuestPointsByKey[pillarsKey]).toBeUndefined();
   });
 
   it('guarantees 3/3 winnable Pioneer quests and 250/wk Weekly quests even on iOS + geo-blocked + single-key', () => {
