@@ -391,7 +391,7 @@ export function usePredictionsRuntime(): PredictionsRuntimeState {
         usePredictionsStore.getState().applyMarkets(marketSnapshot.outcomes, marketSnapshot.groups);
         venueEntry.marketsError = false;
       } catch {
-        if (!venueEntry.disposed) {
+        if (!venueEntry.disposed && isCurrentProvider(venueEntry.key, network)) {
           venueEntry.marketsError = usePredictionsStore.getState().markets.length === 0;
         }
       } finally {

@@ -363,7 +363,7 @@ export function evaluateActivePerpsMarketRules(
       applyRuleEvaluationOutcome(scope, rule, outcome, nowMs, canDeliver);
     } else if (
       rule.kind === 'perps_pct_move_24h' &&
-      (marketContexts === undefined || (marketContexts && wsStatus === 'disconnected'))
+      (marketContexts === undefined || (marketContexts && wsStatus === 'disconnected' && !feedStale))
     ) {
       const upper = rule.params.coin.toUpperCase();
       const market = (marketContexts ?? markets).find(item => item.coin.toUpperCase() === upper);
