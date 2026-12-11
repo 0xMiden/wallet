@@ -3,7 +3,6 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { parseBridgeConfig } from '../../../../src/lib/remote-config/schema';
-
 import { expect, test } from '../../fixtures/two-wallets';
 import { pendingNoteTotal, vaultBalanceByFaucetId, walletDiscoveredNativeFaucetId } from '../../helpers/balance-truth';
 import { setEligibilityFixtureState } from '../../helpers/feature-eligibility';
@@ -63,7 +62,12 @@ async function goHome(page: Page): Promise<void> {
   await expect(page.locator('[data-tab-pane="home"]').getByTestId('asset-list')).toBeVisible({ timeout: 15_000 });
 }
 
-async function fillAndObserveProductionQuote(page: Page, input: Locator, amount: string, quoteUrl: string): Promise<void> {
+async function fillAndObserveProductionQuote(
+  page: Page,
+  input: Locator,
+  amount: string,
+  quoteUrl: string
+): Promise<void> {
   const [response] = await Promise.all([
     page.waitForResponse(
       response =>
