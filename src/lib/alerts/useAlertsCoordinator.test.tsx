@@ -4249,6 +4249,50 @@ describe('useAlertsCoordinator', () => {
     }
   });
 
+  it('rechecks scope after a relay upgrade without interrupting ordinary Inbox polling', async () => {
+    jest.useFakeTimers();
+    useAlertsStore.setState({ hydrated: true });
+    useAlertsStore.getState().setPreferences({ enabled: true, remotePushOptIn: true });
+    const register = mockRegisterDevice.getMockImplementation()!;
+    let acceptsScope = false;
+    mockRegisterDevice.mockImplementation(async (...args) => {
+      const result = await register(...args);
+      useAlertsStore.getState().setRemoteSyncState({
+        registrationId: 'fixture-uuid',
+        registeredScopeConfirmed: acceptsScope,
+        lastSyncAt: Date.now()
+      });
+      return result;
+    });
+    const view = render(<CoordinatorHarness />);
+    try {
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(1_000);
+      });
+      expect(mockRegisterDevice).toHaveBeenCalledTimes(1);
+      expect(mockFetchInbox).toHaveBeenCalledTimes(1);
+      expect(useAlertsStore.getState().remoteSyncState.registeredScopeConfirmed).toBeFalsy();
+      acceptsScope = true;
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(4 * 60_000);
+      });
+      expect(mockRegisterDevice).toHaveBeenCalledTimes(1);
+      expect(mockFetchInbox).toHaveBeenCalledTimes(5);
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(2 * 60_000);
+      });
+      expect(mockRegisterDevice).toHaveBeenCalledTimes(2);
+      expect(useAlertsStore.getState().remoteSyncState.registeredScopeConfirmed).toBe(true);
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(6 * 60_000);
+      });
+      expect(mockRegisterDevice).toHaveBeenCalledTimes(2);
+    } finally {
+      view.unmount();
+      jest.useRealTimers();
+    }
+  });
+
   it('does not fetch or delete an unbound legacy registration at the current endpoint', async () => {
     jest.useFakeTimers();
     let finishRegistration!: () => void;
