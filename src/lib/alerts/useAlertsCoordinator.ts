@@ -50,7 +50,6 @@ import {
 import {
   ALERT_MIDEN_NOTETAG_MAX_BITS,
   ALERTS_PENDING_DEEP_LINK_KEY,
-  MAX_ALERT_RULES_PER_SCOPE,
   PERPS_CAUTION_DISTANCE_PCT,
   PERPS_URGENT_DISTANCE_PCT
 } from './constants';
@@ -83,6 +82,8 @@ import {
 import type { AlertPreferences, AlertRule, PendingAlertDeepLink } from './types';
 
 const EVM_ADDR_RE = /^0x[0-9a-fA-F]{40}$/;
+const MAX_REMOTE_RULES_PER_PROFILE = 50;
+const REMOTE_RULE_LIMIT_ERROR = `Max ${MAX_REMOTE_RULES_PER_PROFILE} rules allowed per profile`;
 
 /** Derives a k-anonymous 14-bit Miden NoteTag prefix from an account's public key. */
 export function deriveMidenNoteTagPrefix14(accountPublicKey: string): number {
@@ -114,6 +115,7 @@ export function buildEffectiveSyncRules(params: {
     watchUpdatedAt = Math.max(1, Date.now())
   } = params;
   const out = allRules.filter(rule => isRuleAllowedByPreferences(rule, preferences));
+  if (!accountPublicKey || out.length >= MAX_REMOTE_RULES_PER_PROFILE) return out;
   const seenKeys = new Set<string>();
   const seenBurners = new Set<string>();
   for (const rule of out) {
@@ -127,14 +129,14 @@ export function buildEffectiveSyncRules(params: {
   }
 
   const pushWatchRule = (dedupKey: string, rule: AlertRule) => {
-    if (out.length >= MAX_ALERT_RULES_PER_SCOPE || seenKeys.has(dedupKey)) return;
+    if (out.length >= MAX_REMOTE_RULES_PER_PROFILE || seenKeys.has(dedupKey)) return;
     if ('burnerAddress' in rule.params && typeof rule.params.burnerAddress === 'string') {
       const lower = rule.params.burnerAddress.trim().toLowerCase();
       if (lower && !seenBurners.has(lower) && seenBurners.size >= MAX_OFF_TAB_BURNERS) return;
       if (lower) seenBurners.add(lower);
     }
     seenKeys.add(dedupKey);
-    out.push(rule);
+    out.push({ ...rule, accountPublicKey });
   };
 
   const safeNet = network.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 12) || 'mainnet';
@@ -223,13 +225,12 @@ export function buildEffectiveSyncRules(params: {
     }
   }
 
-  if (preferences.noteTagWakeupOptIn && preferences.categories.wallet && accountPublicKey) {
+  if (preferences.noteTagWakeupOptIn && preferences.categories.wallet) {
     pushWatchRule('miden_notetag_wakeup', {
       id: `watch_nt_${safeNet}`,
       kind: 'miden_notetag_wakeup',
       category: 'wallet',
       network,
-      accountPublicKey,
       status: 'active',
       params: {
         prefix: deriveMidenNoteTagPrefix14(accountPublicKey),
@@ -412,6 +413,7 @@ function stableRulesSignature(rules: AlertRule[], incompleteWatchCategories: rea
       kind: r.kind,
       category: r.category,
       network: r.network,
+      accountPublicKey: r.accountPublicKey,
       status: r.status,
       params: r.params,
       cooldownSec: r.cooldownSec,
@@ -422,6 +424,20 @@ function stableRulesSignature(rules: AlertRule[], incompleteWatchCategories: rea
       armRevision: r.armRevision ?? null
     }))
   ]);
+}
+
+function isKnownWatchScope(
+  state: { hydratedAccountPublicKey: string | null; hydratedApiUrl: string | null; burnerLoadError: unknown },
+  accountPublicKey: string | null,
+  apiUrl: string | undefined
+): boolean {
+  return Boolean(
+    accountPublicKey &&
+    apiUrl &&
+    !state.burnerLoadError &&
+    state.hydratedAccountPublicKey === accountPublicKey &&
+    state.hydratedApiUrl === apiUrl
+  );
 }
 
 /**
@@ -447,15 +463,17 @@ export function useAlertsCoordinator(): void {
   const tokenPrices = useWalletStore(s => s.tokenPrices);
   const tokenPricesStatus = useWalletStore(s => s.tokenPricesStatus);
 
+  const snapshot = useBridgeConfigSnapshot();
+  const perpsApiUrl = selectPerpsConfig(snapshot)?.apiUrl;
+  const predictionsApiUrl = selectPredictionsConfig(snapshot)?.apiUrl;
+
   const perpsMids = usePerpsStore(s => s.mids);
   const perpsMarkets = usePerpsStore(s => s.markets);
   const perpsLastMidUpdateAt = usePerpsStore(s => s.lastMidUpdateAt);
   const perpsHasExposure = usePerpsStore(s => s.hasAnyExposure);
   const perpsWsStatus = usePerpsStore(s => s.wsStatus);
   const perpsBurners = usePerpsStore(s => s.burners);
-  const perpsBurnersKnown = usePerpsStore(
-    s => s.loaded && !s.burnerLoadError && s.hydratedAccountPublicKey === accountPublicKey
-  );
+  const perpsBurnersKnown = usePerpsStore(s => s.loaded && isKnownWatchScope(s, accountPublicKey, perpsApiUrl));
 
   const predictionsMarkets = usePredictionsStore(s => s.markets);
   const predictionsLastMarketSnapshotAt = usePredictionsStore(s => s.lastMarketSnapshotAt);
@@ -464,10 +482,9 @@ export function useAlertsCoordinator(): void {
   const predictionsBurners = usePredictionsStore(s => s.burners);
   const predictionsBurnerSnapshots = usePredictionsStore(s => s.burnerSnapshots);
   const predictionsBurnersKnown = usePredictionsStore(
-    s => s.exposureHydrated && !s.burnerLoadError && s.hydratedAccountPublicKey === accountPublicKey
+    s => s.exposureHydrated && isKnownWatchScope(s, accountPublicKey, predictionsApiUrl)
   );
 
-  const snapshot = useBridgeConfigSnapshot();
   const hydrated = useAlertsStore(s => s.hydrated);
   const preferences = useAlertsStore(s => s.preferences);
   const rulesByScope = useAlertsStore(s => s.rulesByScope);
@@ -476,10 +493,7 @@ export function useAlertsCoordinator(): void {
 
   const network = getEffectiveNetworkName();
   const scope = useMemo(() => buildAlertScopeKey(accountPublicKey, network), [accountPublicKey, network]);
-  const allRules = useMemo(
-    () => Object.values(rulesByScope).flat().slice(0, MAX_ALERT_RULES_PER_SCOPE),
-    [rulesByScope]
-  );
+  const allRules = useMemo(() => Object.values(rulesByScope).flat(), [rulesByScope]);
   const effectiveSyncRules = useMemo(
     () =>
       buildEffectiveSyncRules({
@@ -487,11 +501,21 @@ export function useAlertsCoordinator(): void {
         preferences,
         accountPublicKey,
         network,
-        perpsBurners,
-        predictionsBurners,
+        perpsBurners: perpsBurnersKnown ? perpsBurners : [],
+        predictionsBurners: predictionsBurnersKnown ? predictionsBurners : [],
         predictionsBurnerSnapshots
       }),
-    [accountPublicKey, allRules, network, perpsBurners, predictionsBurnerSnapshots, predictionsBurners, preferences]
+    [
+      accountPublicKey,
+      allRules,
+      network,
+      perpsBurners,
+      perpsBurnersKnown,
+      predictionsBurnerSnapshots,
+      predictionsBurners,
+      predictionsBurnersKnown,
+      preferences
+    ]
   );
   const currentRules = useMemo(() => rulesByScope[scope] ?? [], [rulesByScope, scope]);
   const rulesSignature = useMemo(
@@ -1085,12 +1109,16 @@ export function useAlertsCoordinator(): void {
             const durable = await captureDurableAlertsSnapshot();
             const perps = usePerpsStore.getState();
             const predictions = usePredictionsStore.getState();
+            const liveConfig = getBridgeConfigSnapshot();
+            const perpsKnown =
+              perps.loaded && isKnownWatchScope(perps, accountPublicKey, selectPerpsConfig(liveConfig)?.apiUrl);
+            const predictionsKnown =
+              predictions.exposureHydrated &&
+              isKnownWatchScope(predictions, accountPublicKey, selectPredictionsConfig(liveConfig)?.apiUrl);
             const incompleteWatchCategories = getIncompleteWatchCategories(
               durable.preferences,
-              perps.loaded && !perps.burnerLoadError && perps.hydratedAccountPublicKey === accountPublicKey,
-              predictions.exposureHydrated &&
-                !predictions.burnerLoadError &&
-                predictions.hydratedAccountPublicKey === accountPublicKey
+              perpsKnown,
+              predictionsKnown
             );
             const syncContext = {
               ...inboxContext,
@@ -1101,18 +1129,26 @@ export function useAlertsCoordinator(): void {
             };
             if (!stillFetchingForRegistration() || !isRemoteAlertsEligible(syncContext)) return;
             const capturedRules = buildEffectiveSyncRules({
-              allRules: Object.values(durable.rulesByScope).flat().slice(0, MAX_ALERT_RULES_PER_SCOPE),
+              allRules: Object.values(durable.rulesByScope).flat(),
               preferences: durable.preferences,
               accountPublicKey,
               network,
-              perpsBurners: perps.burners,
-              predictionsBurners: predictions.burners,
+              perpsBurners: perpsKnown ? perps.burners : [],
+              predictionsBurners: predictionsKnown ? predictions.burners : [],
               predictionsBurnerSnapshots: predictions.burnerSnapshots
             });
-            const sync = await sharedAlertsApiClient.syncRules(syncContext, capturedRules);
-            if (!stillFetchingForRegistration() || sync?.skipped === 'stale_registration') return;
-            if (!sync?.skipped) {
-              prevRuleSigRef.current = stableRulesSignature(capturedRules, incompleteWatchCategories);
+            if (capturedRules.length > MAX_REMOTE_RULES_PER_PROFILE) {
+              prevRuleSigRef.current = '';
+              const store = useAlertsStore.getState();
+              if (store.remoteSyncState.lastError !== REMOTE_RULE_LIMIT_ERROR) {
+                store.setRemoteSyncState({ lastError: REMOTE_RULE_LIMIT_ERROR });
+              }
+            } else {
+              const sync = await sharedAlertsApiClient.syncRules(syncContext, capturedRules);
+              if (!stillFetchingForRegistration() || sync?.skipped === 'stale_registration') return;
+              if (!sync?.skipped) {
+                prevRuleSigRef.current = stableRulesSignature(capturedRules, incompleteWatchCategories);
+              }
             }
           }
           if (isExtension() || !stillFetchingForRegistration()) return;

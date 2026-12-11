@@ -13,7 +13,6 @@ import { useWalletStore } from 'lib/store';
 import {
   AlertsApiClient,
   accountRefForPublicKey,
-  AlertsApiClient,
   resolveAlertsApiUrl,
   type RegisterDeviceParams,
   type RemoteAlertsEligibilityInput
