@@ -211,25 +211,19 @@ function createLookupSignals(): LookupSignals {
   return { providerFailure: false, budgetDeferred: false };
 }
 
-function noteHttpProviderFailure(signals: LookupSignals, status: number): void {
-  if (status === 500 || status === 429) signals.providerFailure = true;
-}
-
 function noteKrakenProviderError(signals: LookupSignals, error: unknown): void {
   if (!Array.isArray(error) || error.some(entry => /unknown asset pair/i.test(String(entry)))) return;
   if (error.some(entry => /rate limit/i.test(String(entry)))) signals.providerFailure = true;
 }
 
 function recordLookup(counts: { providerFailures: number; budgetDeferrals: number }, signals: LookupSignals): void {
-  if (signals.budgetDeferred) {
-    counts.budgetDeferrals += 1;
-    return;
-  }
+  if (signals.budgetDeferred) counts.budgetDeferrals += 1;
   if (signals.providerFailure) counts.providerFailures += 1;
 }
 
 async function boundedMarketJson<T>(
   fetchImpl: typeof fetch,
+  signals: LookupSignals,
   url: string,
   init: RequestInit,
   deadlineMs = Infinity
@@ -237,8 +231,10 @@ async function boundedMarketJson<T>(
   const remainingMs = deadlineMs - Date.now();
   if (remainingMs <= 0) throw new MarketBudgetDeferred();
   const signal = AbortSignal.timeout(Math.max(1, Math.min(MARKET_FETCH_TIMEOUT_MS, remainingMs)));
+  let response: Response | undefined;
   try {
-    const response = await fetchImpl(url, { redirect: 'manual', ...init, signal });
+    response = await fetchImpl(url, { redirect: 'manual', ...init, signal });
+    if (response.status >= 500 || response.status === 429) signals.providerFailure = true;
     return { status: response.status, body: response.ok ? await response.json<T>() : undefined };
   } catch (error) {
     if (
@@ -248,6 +244,7 @@ async function boundedMarketJson<T>(
     ) {
       throw new MarketBudgetDeferred();
     }
+    if (!response || !(error instanceof SyntaxError)) signals.providerFailure = true;
     throw error;
   }
 }
@@ -379,11 +376,12 @@ async function resolveCronMarketDataInternal(
   async function fetchHyperCoreNet(net: string): Promise<void> {
     const signals = createLookupSignals();
     try {
-      const { status, body: data } = await boundedMarketJson<[
+      const { body: data } = await boundedMarketJson<[
         { universe?: Array<{ name?: string }> },
         Array<{ markPx?: string; prevDayPx?: string }>
       ]>(
         fetchImpl,
+        signals,
         hyperliquidInfoUrl(net),
         {
           method: 'POST',
@@ -392,7 +390,6 @@ async function resolveCronMarketDataInternal(
         },
         marketDeadlineMs
       );
-      noteHttpProviderFailure(signals, status);
       if (!data) return;
       const universe = data[0]?.universe ?? [];
       const ctxs = data[1] ?? [];
@@ -433,10 +430,11 @@ async function resolveCronMarketDataInternal(
     out.perpsPositionsByNetwork[net] = out.perpsPositionsByNetwork[net] ?? {};
     const signals = createLookupSignals();
     try {
-      const { status, body: ch } = await boundedMarketJson<{
+      const { body: ch } = await boundedMarketJson<{
         assetPositions?: Array<{ position?: { coin?: string; szi?: string; entryPx?: string; liquidationPx?: string | null } }>;
       }>(
         fetchImpl,
+        signals,
         hyperliquidInfoUrl(net),
         {
           method: 'POST',
@@ -445,7 +443,6 @@ async function resolveCronMarketDataInternal(
         },
         marketDeadlineMs
       );
-      noteHttpProviderFailure(signals, status);
       if (!ch) return;
       const list: Array<{ coin: string; distancePct: number }> = [];
       for (const item of ch.assetPositions ?? []) {
@@ -479,8 +476,9 @@ async function resolveCronMarketDataInternal(
     out.predictionFillsByNetwork[net] = out.predictionFillsByNetwork[net] ?? {};
     const signals = createLookupSignals();
     try {
-      const { status, body: rawFills } = await boundedMarketJson<Array<{ coin?: string; tid?: number }>>(
+      const { body: rawFills } = await boundedMarketJson<Array<{ coin?: string; tid?: number }>>(
         fetchImpl,
+        signals,
         hyperliquidInfoUrl(net),
         {
           method: 'POST',
@@ -489,7 +487,6 @@ async function resolveCronMarketDataInternal(
         },
         marketDeadlineMs
       );
-      noteHttpProviderFailure(signals, status);
       if (!rawFills) return;
       out.perpsFillsByNetwork[net]![burner] = rawFills
         .filter(f => typeof f.coin === 'string' && !f.coin.startsWith('#') && typeof f.tid === 'number')
@@ -511,11 +508,12 @@ async function resolveCronMarketDataInternal(
   async function fetchPredNet(net: string): Promise<void> {
     const signals = createLookupSignals();
     try {
-      const { status, body: meta } = await boundedMarketJson<{
+      const { body: meta } = await boundedMarketJson<{
         outcomes?: Array<{ outcome?: number; quoteToken?: string; settled?: boolean; yesPx?: string }>;
         questions?: Array<{ settledNamedOutcomes?: number[] }>;
       }>(
         fetchImpl,
+        signals,
         hyperliquidInfoUrl(net),
         {
           method: 'POST',
@@ -524,12 +522,11 @@ async function resolveCronMarketDataInternal(
         },
         marketDeadlineMs
       );
-      noteHttpProviderFailure(signals, status);
       if (!meta) return;
       const spotPrices = new Map<string, number>();
       let spotDeferred = false;
       try {
-        const { status: spotStatus, body: spotData } = await boundedMarketJson<[
+        const { body: spotData } = await boundedMarketJson<[
           {
             tokens?: Array<{ index: number; name: string }>;
             universe?: Array<{ index: number; tokens: [number, number] }>;
@@ -537,6 +534,7 @@ async function resolveCronMarketDataInternal(
           Array<{ coin?: string; midPx?: string | null; markPx?: string | null }>
         ]>(
           fetchImpl,
+          signals,
           hyperliquidInfoUrl(net),
           {
             method: 'POST',
@@ -545,7 +543,6 @@ async function resolveCronMarketDataInternal(
           },
           marketDeadlineMs
         );
-        noteHttpProviderFailure(signals, spotStatus);
         const ctxs = spotData?.[1] ?? [];
         const tokensByIndex = new Map((spotData?.[0]?.tokens ?? []).map(token => [token.index, token.name]));
         for (const asset of spotData?.[0]?.universe ?? []) {
@@ -598,13 +595,13 @@ async function resolveCronMarketDataInternal(
     const base = env.ONE_CLICK_API_URL.replace(/\/+$/, '');
     const signals = createLookupSignals();
     try {
-      const { status: httpStatus, body } = await boundedMarketJson<{ status?: string }>(
+      const { body } = await boundedMarketJson<{ status?: string }>(
         fetchImpl,
+        signals,
         `${base}/v0/status?depositAddress=${encodeURIComponent(addr)}`,
         {},
         marketDeadlineMs
       );
-      noteHttpProviderFailure(signals, httpStatus);
       const status = body?.status;
       if (
         status === 'PENDING_DEPOSIT' ||
@@ -642,11 +639,11 @@ async function resolveCronMarketDataInternal(
             const pairs = allSpotSymbols.map(s => `${s}USDT`);
             const { status, body } = await boundedMarketJson<unknown>(
               fetchImpl,
+              signals,
               `${BINANCE_VISION_API}?symbols=${encodeURIComponent(JSON.stringify(pairs))}`,
               {},
               marketDeadlineMs
             );
-            noteHttpProviderFailure(signals, status);
             binanceSymbolRejection = status === 400;
             ingestBinanceSpotPayload(spotPrices, body);
           } catch (error) {
@@ -662,13 +659,13 @@ async function resolveCronMarketDataInternal(
               effectiveSpotDeadline,
               unresolvedSpotSymbols,
               async sym => {
-                const { status, body } = await boundedMarketJson<unknown>(
+                const { body } = await boundedMarketJson<unknown>(
                   fetchImpl,
+                  signals,
                   `${BINANCE_VISION_API}?symbol=${encodeURIComponent(`${sym}USDT`)}`,
                   {},
                   effectiveSpotDeadline
                 );
-                noteHttpProviderFailure(signals, status);
                 ingestBinanceSpotPayload(spotPrices, body);
               },
               signals
@@ -680,13 +677,13 @@ async function resolveCronMarketDataInternal(
             let krakenSymbolRejection = false;
             try {
               const krakenPairs = missingAfterBinance.map(s => `${toKrakenBaseSymbol(s)}USD`).join(',');
-              const { status, body } = await boundedMarketJson<KrakenTickerPayload>(
+              const { body } = await boundedMarketJson<KrakenTickerPayload>(
                 fetchImpl,
+                signals,
                 `${KRAKEN_PRICE_API}?pair=${encodeURIComponent(krakenPairs)}`,
                 {},
                 marketDeadlineMs
               );
-              noteHttpProviderFailure(signals, status);
               if (body) {
                 if (!Array.isArray(body.error) || body.error.length === 0) {
                   ingestKrakenSpotPayload(spotPrices, body, missingAfterBinance);
@@ -710,13 +707,13 @@ async function resolveCronMarketDataInternal(
                 unresolvedSpotSymbols,
                 async sym => {
                   const pair = `${toKrakenBaseSymbol(sym)}USD`;
-                  const { status, body } = await boundedMarketJson<KrakenTickerPayload>(
+                  const { body } = await boundedMarketJson<KrakenTickerPayload>(
                     fetchImpl,
+                    signals,
                     `${KRAKEN_PRICE_API}?pair=${encodeURIComponent(pair)}`,
                     {},
                     effectiveSpotDeadline
                   );
-                  noteHttpProviderFailure(signals, status);
                   if (body && (!Array.isArray(body.error) || body.error.length === 0)) {
                     ingestKrakenSpotPayload(spotPrices, body, [sym]);
                   } else {
@@ -748,13 +745,13 @@ async function resolveCronMarketDataInternal(
         try {
           const base = env.MIDEN_NOTE_TAG_API_URL!.replace(/\/+$/, '');
           const prefixes = [...noteTagPrefixes].sort((a, b) => a - b).join(',');
-          const { status, body } = await boundedMarketJson<{ matchedPrefixes?: unknown }>(
+          const { body } = await boundedMarketJson<{ matchedPrefixes?: unknown }>(
             fetchImpl,
+            signals,
             `${base}/v1/matched-notetags?prefixes=${encodeURIComponent(prefixes)}`,
             {},
             marketDeadlineMs
           );
-          noteHttpProviderFailure(signals, status);
           if (body) {
             const validPrefixes = new Set(noteTagPrefixes);
             out.matchedNoteTagPrefixes = Array.isArray(body.matchedPrefixes)
