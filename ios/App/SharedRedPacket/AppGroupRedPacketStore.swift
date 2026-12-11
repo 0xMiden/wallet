@@ -58,10 +58,19 @@ public final class AppGroupRedPacketStore {
 
     private let baseDirectory: URL?
     private let fileManager: FileManager
+    private let makeWriteCoordinator: () -> NSFileCoordinator
 
-    public init(baseDirectory: URL? = nil, fileManager: FileManager = .default) {
+    public convenience init(baseDirectory: URL? = nil, fileManager: FileManager = .default) {
+        self.init(baseDirectory: baseDirectory, fileManager: fileManager) { NSFileCoordinator(filePresenter: nil) }
+    }
+
+    init(
+        baseDirectory: URL?, fileManager: FileManager = .default,
+        makeWriteCoordinator: @escaping () -> NSFileCoordinator
+    ) {
         self.baseDirectory = baseDirectory
         self.fileManager = fileManager
+        self.makeWriteCoordinator = makeWriteCoordinator
     }
 
     private func storeFileURL() throws -> URL {
@@ -229,7 +238,7 @@ public final class AppGroupRedPacketStore {
     }
 
     private func coordinateWrite(at url: URL, options: NSFileCoordinator.WritingOptions, block: (URL) throws -> Void) throws {
-        let coordinator = NSFileCoordinator(filePresenter: nil)
+        let coordinator = makeWriteCoordinator()
         var coordinationError: NSError?
         var blockError: Error?
         coordinator.coordinate(writingItemAt: url, options: options, error: &coordinationError) { coordinatedURL in
