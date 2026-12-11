@@ -551,4 +551,16 @@ test('actionable alerts full E2E: zero-egress default, chart target line, E2EE r
 
   await sidepanel.close();
   await page.close();
+
+  const recordingDirectory = process.env.E2E_ALERTS_DEMO_OUTPUT_DIR;
+  if (recordingDirectory) {
+    const fullpageRecording = page.video();
+    const sidepanelRecording = sidepanel.video();
+    if (!fullpageRecording || !sidepanelRecording) throw new Error('Alerts demo recordings are unavailable');
+    mkdirSync(recordingDirectory, { recursive: true });
+    await Promise.all([
+      fullpageRecording.saveAs(join(recordingDirectory, 'alerts-fullpage.webm')),
+      sidepanelRecording.saveAs(join(recordingDirectory, 'alerts-sidepanel.webm'))
+    ]);
+  }
 });
