@@ -223,7 +223,11 @@ async function runClientStorageCleanup(preserveDesktopKeys: boolean, clearBackup
       removeLocalStorageExcept(PRESERVED_STORAGE_KEYS, preserveDesktopKeys);
       if (preserveDesktopKeys) {
         for (const key of REWARDS_ALL_KV_KEYS) {
-          localStorage.removeItem(DESKTOP_STORAGE_PREFIX + key);
+          try {
+            localStorage.removeItem(DESKTOP_STORAGE_PREFIX + key);
+          } catch (error) {
+            recordRewardsRemovalError(error);
+          }
         }
       } else {
         if (isMobile()) {
@@ -236,6 +240,7 @@ async function runClientStorageCleanup(preserveDesktopKeys: boolean, clearBackup
           await browser.default.storage.local.remove([...REWARDS_ALL_KV_KEYS]).catch(recordRewardsRemovalError);
         }
       }
+      await Repo.rewardsReceipts?.clear().catch(recordRewardsRemovalError);
       removeSessionStorageExcept([...OPEN_LINK_SESSION_KEYS, ...BREAD_CONNECT_SESSION_KEYS]);
     } finally {
       if (clearBackupCache) {
@@ -246,11 +251,13 @@ async function runClientStorageCleanup(preserveDesktopKeys: boolean, clearBackup
       storageCleared();
     }
   };
-  await inWalletStorageWipeTurn(wipe, isDesktop() && !preserveDesktopKeys);
-  await Repo.portfolioObservations.clear();
-  await Repo.positionEvents.clear();
-  await Repo.rewardsReceipts?.clear();
-  if (rewardsRemovalErrors.length > 0) throw rewardsRemovalErrors[0];
+  try {
+    await inWalletStorageWipeTurn(wipe, isDesktop() && !preserveDesktopKeys);
+    await Repo.portfolioObservations.clear();
+    await Repo.positionEvents.clear();
+  } finally {
+    if (rewardsRemovalErrors.length > 0) throw rewardsRemovalErrors[0];
+  }
 }
 
 export async function clearClientStorage(): Promise<void> {
