@@ -116,6 +116,14 @@ it('upgrades the published alerts schema without losing existing rules or inbox 
     const legacyOrigin = db.prepare('SELECT origin_network, account_ref FROM inbox_events WHERE event_id = ?').get('seen');
     expect(legacyOrigin).toEqual({ origin_network: null, account_ref: null });
     expect(db.prepare('SELECT account_ref FROM rules WHERE rule_id = ?').get('r')).toEqual({ account_ref: null });
+    expect(columns('devices')).toEqual(expect.arrayContaining(['category_prefs_json']));
+    expect(
+      db.prepare('SELECT device_id, platform, category_prefs_json FROM devices ORDER BY device_id').all()
+    ).toEqual([
+      { device_id: 'one', platform: 'ios', category_prefs_json: null },
+      { device_id: 'three', platform: 'ios', category_prefs_json: null },
+      { device_id: 'two', platform: 'extension', category_prefs_json: null }
+    ]);
     expect(() => db.exec("INSERT INTO batch_assert (code) VALUES ('stale batch')")).toThrow('stale batch');
   } finally {
     db.close();

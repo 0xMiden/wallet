@@ -49,6 +49,14 @@ export interface QuietHoursConfig {
   timezone: string;
 }
 
+/** Explicit per-category opt-outs. A missing key stays enabled. Null storage means the legacy default, all enabled. */
+export interface DeviceCategoryPrefs {
+  prices?: boolean;
+  perps?: boolean;
+  predictions?: boolean;
+  wallet?: boolean;
+}
+
 export interface DeviceRecord {
   profile_id: string;
   device_id: string;
@@ -60,6 +68,7 @@ export interface DeviceRecord {
   push_token: string | null;
   push_token_hash: string | null;
   quiet_hours_json: string | null;
+  category_prefs_json: string | null;
   created_at: number;
   updated_at: number;
 }

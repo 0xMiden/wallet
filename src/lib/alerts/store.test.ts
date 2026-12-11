@@ -92,17 +92,25 @@ describe('alerts persisted store', () => {
     expect(useAlertsStore.getState().osSnoozeIntents[target.eventId]?.claimToken).toBe(second[0]!.claimToken);
   });
 
-  it('restores the endpoint that produced a device registration', async () => {
+  it('restores the endpoint and category preferences acknowledged for a device registration', async () => {
+    const lastSyncedCategoriesJson = JSON.stringify({
+      ...useAlertsStore.getState().preferences.categories,
+      prices: false
+    });
     useAlertsStore.getState().setRemoteSyncState({
       profileRegistered: true,
       deviceId: 'dev_bound',
       registrationId: 'reg_bound',
-      registeredEndpoint: 'https://alerts.example/push/'
+      registeredEndpoint: 'https://alerts.example/push/',
+      lastSyncedCategoriesJson
     });
     await flushAlertsPersistence();
     useAlertsStore.getState().reset();
     await useAlertsStore.getState().hydrate();
-    expect(useAlertsStore.getState().remoteSyncState.registeredEndpoint).toBe('https://alerts.example/push');
+    expect(useAlertsStore.getState().remoteSyncState).toMatchObject({
+      registeredEndpoint: 'https://alerts.example/push',
+      lastSyncedCategoriesJson
+    });
   });
 
   it.each(['https://user:pass@alerts.example/secret', 'http://alerts.example/push'])(

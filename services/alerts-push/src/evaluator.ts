@@ -191,6 +191,15 @@ export function isDeviceSuppressedByQuietHours(
   return q.startMin < q.endMin ? cur >= q.startMin && cur < q.endMin : cur >= q.startMin || cur < q.endMin;
 }
 
+/** Null column and a missing key stay enabled. Explicit false is the only opt-out. */
+function deviceCategoryAllowedSql(): string {
+  return '(category_prefs_json IS NULL OR json_extract(category_prefs_json, ?) IS NOT 0)';
+}
+
+function categoryPrefPath(category: string): string {
+  return `$.${category}`;
+}
+
 class MarketBudgetDeferred extends Error {}
 
 interface LookupSignals {
@@ -965,6 +974,7 @@ async function deliverPreparedPushes(
              WHERE profile_id = ? AND device_id = ? AND profile_generation = ?
                AND platform = ? AND push_token = ? AND privacy_mode = ? AND e2ee_public_key = ?
                AND quiet_hours_json IS ?
+               AND ${deviceCategoryAllowedSql()}
                AND EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?)`
           )
           .bind(
@@ -976,6 +986,7 @@ async function deliverPreparedPushes(
             device.privacy_mode,
             device.e2ee_public_key,
             device.quiet_hours_json,
+            categoryPrefPath(candidate.category),
             device.profile_id,
             profileGeneration
           )
@@ -1298,9 +1309,21 @@ export async function evaluateActiveRules(
            ${guardPredicateSql}
            AND ${currentRuleSql}
            ${extraPreGuardSql}
+           AND EXISTS (
+             SELECT 1 FROM devices
+             WHERE profile_id = ? AND profile_generation = ?
+               AND ${deviceCategoryAllowedSql()}
+           )
          )`
       )
-      .bind(...gBinds, ...currentRuleBindings(rule), ...extraPreGuardBinds);
+      .bind(
+        ...gBinds,
+        ...currentRuleBindings(rule),
+        ...extraPreGuardBinds,
+        rule.profile_id,
+        rule.profile_generation,
+        categoryPrefPath(candidate.category)
+      );
     const inboxStmt = buildInboxInsertStatement(
       db,
       prepared,
