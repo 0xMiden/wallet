@@ -2212,10 +2212,28 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     const next = await push(scoped);
     expect(next.status).toBe(200);
     expect((await inbox(ownerId, registrationId)).json.items).toEqual([expect.objectContaining({ id: next.json.eventId })]);
+    const legacyRefresh = await req(
+      'PUT', '/v1/devices', { deviceId: ownerId, platform: 'desktop', e2eePublicKey: owner.publicKeyB64Url }, accessToken
+    );
+    expect(legacyRefresh.json.registrationId).toBe(registrationId);
+    expect((await inbox(ownerId, registrationId)).json.items).toEqual([]);
+    expect(await register(ownerId, owner.publicKeyB64Url)).toBe(registrationId);
+    expect((await inbox(ownerId, registrationId)).json.items).toEqual([expect.objectContaining({ id: next.json.eventId })]);
     expect((await req('DELETE', `/v1/devices/${ownerId}`, undefined, accessToken)).status).toBe(200);
     const replacement = await register(ownerId, makeDeviceE2eeKeyPair().publicKeyB64Url);
     expect(replacement).not.toBe(registrationId);
     expect((await inbox(ownerId, replacement)).json.items).toEqual([]);
+
+    d1.db.prepare(
+      `INSERT INTO inbox_events (event_id, profile_id, kind, category, severity, redacted_title, redacted_body, route, created_at)
+       VALUES ('fixture_unscoped_alert', ?, 'price_target', 'prices', 'normal', 'Price alert', 'Open Wallet', '/alerts', ?)`
+    ).run(profileId, nowMs);
+    for (const [device, registration] of [[ownerId, replacement], [siblingId, siblingRegistrationId]] as const) {
+      const { json } = await inbox(device, registration);
+      expect(json.items).toEqual([expect.objectContaining({ id: 'fixture_unscoped_alert' })]);
+      expect(json.items[0]).not.toHaveProperty('accountRef');
+      expect(json.items[0]).not.toHaveProperty('originNetwork');
+    }
   });
 
   it('keeps test push inbox copy neutral when no provider accepts the alert', async () => {
@@ -2243,6 +2261,8 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
       redactedTitle: 'Bread',
       redactedBody: 'Open Bread to view your test alert.'
     });
+    expect(item).not.toHaveProperty('accountRef');
+    expect(item).not.toHaveProperty('originNetwork');
     expect(
       decryptAlertPayloadEnvelope(item.e2eeEnvelope, dev.privateKeyBytes, {
         profileId: auth.profileId,
