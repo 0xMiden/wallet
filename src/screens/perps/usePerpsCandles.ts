@@ -42,7 +42,7 @@ function normalizeCandle(payload: unknown, coin: string, interval: CandleInterva
   ) {
     return undefined;
   }
-  return { t, T, s, i, o: String(o), c: String(c), h: String(h), l: String(l), v: String(v), n };
+  return { t, T, s: coin, i: interval, o: String(o), c: String(c), h: String(h), l: String(l), v: String(v), n };
 }
 
 function sameBar(first: CandleBar, next: CandleBar): boolean {
