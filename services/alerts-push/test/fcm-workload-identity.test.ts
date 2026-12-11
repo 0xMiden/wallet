@@ -52,6 +52,7 @@ test('exchanges the relay certificate for a cached Firebase-scoped token', async
   expect(env.FCM_STS.fetch).toHaveBeenCalledTimes(1);
   const [stsUrl, stsInit] = env.FCM_STS.fetch.mock.calls[0]!;
   expect(stsUrl).toBe('https://sts.mtls.googleapis.com/v1/token');
+  expect(stsInit?.redirect).toBe('manual');
   expect(JSON.parse(String(stsInit?.body))).toEqual({
     audience,
     grant_type: 'urn:ietf:params:oauth:grant-type:token-exchange',
@@ -66,6 +67,7 @@ test('exchanges the relay certificate for a cached Firebase-scoped token', async
     `https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/${encodeURIComponent(account)}:generateAccessToken`
   );
   expect(iamInit.headers).toMatchObject({ authorization: 'Bearer federated-token' });
+  expect(iamInit.redirect).toBe('manual');
   expect(JSON.parse(String(iamInit.body))).toEqual({ scope: ['https://www.googleapis.com/auth/firebase.messaging'] });
   for (const [url, init] of transport.mock.calls.slice(1)) {
     expect(url).toBe('https://fcm.googleapis.com/v1/projects/wallet-push/messages:send');
