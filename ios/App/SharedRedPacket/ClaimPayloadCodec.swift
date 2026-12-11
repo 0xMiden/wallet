@@ -40,7 +40,7 @@ public struct DecodedClaimPayload: Equatable {
     func unverifiedHeadline(format: String) -> String? {
         guard let symbol = previewSymbol, let decimals = previewDecimals else { return nil }
         let amount = ClaimPayloadCodec.formatAmount(totalAmount, decimals: decimals)
-        return String(format: format, "\(amount) \(symbol)")
+        return "\(amount) \(symbol)"
     }
 }
 
