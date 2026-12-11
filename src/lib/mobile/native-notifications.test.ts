@@ -1,6 +1,7 @@
 import { LocalNotifications } from '@capacitor/local-notifications';
 
 import { InAppBrowser } from '@miden/dapp-browser';
+import { ALERT_DEFAULT_SNOOZE_MS } from 'lib/alerts/constants';
 import {
   dispatchAlertEvent,
   ingestRemoteInboxItem,
@@ -657,6 +658,55 @@ describe('native-notifications', () => {
       ingestRemoteInboxItem({ ...raw, id: 'evt_cold_snooze' }, null, ctx);
       await settlePendingOsSnoozes();
       expect(latestRule()?.snoozedUntilMs).toBe(deadline);
+    });
+
+    it('keeps the original Snooze deadline when the same exact armed notification is tapped again', async () => {
+      const firstTapAt = Date.UTC(2026, 5, 10, 12);
+      const clock = jest.spyOn(Date, 'now').mockReturnValue(firstTapAt);
+      const target = { accountPublicKey: 'pk_snooze_replay', network: 'mainnet' };
+      const scope = buildAlertScopeKey(target.accountPublicKey, target.network);
+      const rule = useAlertsStore.getState().addRule({
+        ...target,
+        kind: 'spot_price_target',
+        category: 'prices',
+        params: { symbol: 'BTC', direction: 'above', targetPrice: '100000', repeat: true }
+      }, firstTapAt - 1_000);
+      const tap = {
+        type: 'snooze',
+        route: '/alerts',
+        alertId: 'evt_os_snooze_replayed',
+        ruleId: rule.id
+      } as const;
+      const latestRule = () => useAlertsStore.getState().rulesByScope[scope]?.find(item => item.id === rule.id);
+
+      try {
+        expect(rule.armRevision).toEqual(expect.any(Number));
+        ingestRemoteInboxItem({
+          id: tap.alertId,
+          ruleId: rule.id,
+          ruleArmRev: rule.armRevision,
+          kind: 'price_target',
+          category: 'prices',
+          severity: 'normal',
+          redactedTitle: 'Bread',
+          redactedBody: 'Open Bread to review the alert.',
+          createdAt: firstTapAt - 500
+        }, null, target);
+        await settlePendingOsSnoozes();
+        expect(useAlertsStore.getState().inboxByScope[scope]).toEqual([
+          expect.objectContaining({ id: tap.alertId, ruleId: rule.id, ruleArmRev: rule.armRevision })
+        ]);
+
+        await handlePushAlertsActionEvent(tap);
+        const originalDeadline = firstTapAt + ALERT_DEFAULT_SNOOZE_MS;
+        expect(latestRule()).toMatchObject({ snoozedUntilMs: originalDeadline, armRevision: rule.armRevision });
+
+        clock.mockReturnValue(firstTapAt + 60_000);
+        await handlePushAlertsActionEvent(tap);
+        expect(latestRule()).toMatchObject({ snoozedUntilMs: originalDeadline, armRevision: rule.armRevision });
+      } finally {
+        clock.mockRestore();
+      }
     });
 
     it('wires first-party PushAlerts plugin for dispatch, push token, badge count, and snooze action', async () => {
