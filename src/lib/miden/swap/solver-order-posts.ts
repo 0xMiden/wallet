@@ -128,15 +128,19 @@ export function nextSolverPost(
  * write applied.
  */
 async function writeSolverPost(txId: string, next: ISwapSolverPost): Promise<boolean> {
-  const written = await Repo.transactions.where({ id: txId }).modify(tx => {
+  // Dexie counts a row in the `modify` result even when the callback skips it, so the count cannot tell a skipped
+  // write. This flag is set only by the write that applied.
+  let applied = false;
+  await Repo.transactions.where({ id: txId }).modify(tx => {
     // `false`, not a bare return: Dexie writes the clone again for any other value.
     if (!isSwapTransaction(tx)) return false;
     const state = tx.extraInputs?.solverPost?.state;
     if (state === 'done' || state === 'rejected') return false;
     tx.extraInputs = { ...tx.extraInputs, solverPost: next };
+    applied = true;
     return undefined;
   });
-  return written > 0;
+  return applied;
 }
 
 /** Cancels a rejected order once per realm, so the settlement tick takes its funds back. Never throws. */
@@ -202,8 +206,8 @@ async function postOne(txId: string, nowSeconds: number, readSeconds: () => numb
  * One tick of the post state machine over `rows` (the settlement tick's swap orders). Posts the due orders,
  * at most `SOLVER_POSTS_PER_TICK` and never more than `SOLVER_POSTS_IN_FLIGHT_MAX` in flight, the most overdue first.
  * `readSeconds` reads the clock when an answer arrives. Cancels a rejected order that this realm did not cancel
- * yet, for a refusal whose cancel did not run (the realm stopped between the two writes). Does nothing while the
- * document names no solver.
+ * yet, for a refusal whose cancel did not run (the realm stopped between the two writes). Posts nothing while the
+ * document names no solver, but still cancels a rejected private order then, so its funds come back.
  */
 export async function postSolverOrders(
   rows: readonly ITransaction[],

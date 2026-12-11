@@ -377,6 +377,36 @@ describe('postSolverOrders', () => {
     await Promise.all([first, second]);
   });
 
+  // A refusal that loses the race to a `done` write must not cancel: the order is filled, and a cancel would stamp
+  // an expiry on a filled order.
+  it('does not cancel a private order that another realm marked done while the refused post was out', async () => {
+    await transactions.add(swapRow('swap-1'));
+    jest.mocked(postOrderNote).mockImplementation(async () => {
+      await transactions.update('swap-1', { 'extraInputs.solverPost': { state: 'done', firstAttemptAt: NOW } });
+      return rejected(422, 'pair_not_traded', 'pair_not_traded');
+    });
+
+    await tick(NOW);
+
+    expect(await solverPostOf('swap-1')).toEqual({ state: 'done', firstAttemptAt: NOW });
+    expect(cancelSwapOrder).not.toHaveBeenCalled();
+  });
+
+  // A refused private order's funds must come back even after the document stops naming a solver.
+  it('still cancels a rejected private order while the document names no solver, and posts nothing', async () => {
+    jest.mocked(getPrivateSwapOrdersEnabled).mockReturnValue(false);
+    await transactions.add(
+      swapRow('swap-1', {}, { solverPost: { state: 'rejected', firstAttemptAt: NOW - 10, reason: 'invalid' } })
+    );
+    await transactions.add(swapRow('swap-2'));
+
+    await tick(NOW);
+
+    expect(cancelSwapOrder).toHaveBeenCalledTimes(1);
+    expect(cancelSwapOrder).toHaveBeenCalledWith('swap-1');
+    expect(postOrderNote).not.toHaveBeenCalled();
+  });
+
   it('does not write over a done state that another realm wrote during the post', async () => {
     await transactions.add(swapRow('swap-1'));
     jest.mocked(postOrderNote).mockImplementation(async () => {
