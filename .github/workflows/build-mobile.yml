@@ -8,10 +8,14 @@ on:
       validate_ios:
         type: boolean
         default: true
+      validate_wallet:
+        type: boolean
+        default: true
 permissions:
   contents: read
 jobs:
   wallet:
+    if: inputs.validate_wallet
     name: Wallet reset alert regression
     runs-on: ubuntu-latest
     timeout-minutes: 15
