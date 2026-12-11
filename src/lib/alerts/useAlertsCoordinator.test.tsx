@@ -4,13 +4,15 @@ import { act, render, waitFor } from '@testing-library/react';
 
 import type { PerpsInfoClient } from 'lib/perps/info-client';
 import { usePerpsStore } from 'lib/perps/store';
+import { getStorageProvider } from 'lib/platform/storage-adapter';
 import { usePredictionsStore } from 'lib/predictions/store';
 import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
 
 import { accountRefForPublicKey } from './api-client';
+import { ALERTS_PENDING_DEEP_LINK_KEY } from './constants';
 import { registerPlatformNotificationSink } from './dispatcher';
-import { setPendingAlertDeepLink } from './pending-deep-link';
+import { clearPendingAlertDeepLink, consumePendingAlertDeepLink, setPendingAlertDeepLink } from './pending-deep-link';
 import { buildAlertScopeKey, useAlertsStore } from './store';
 import {
   evaluateActivePerpsMarketRules,
@@ -1429,12 +1431,87 @@ describe('useAlertsCoordinator', () => {
       });
 
       expect(mockNavigate).not.toHaveBeenCalledWith('/perps/position/BTC?action=add-margin');
-      const { consumePendingAlertDeepLink } = require('./pending-deep-link');
-      expect((await consumePendingAlertDeepLink())?.route).toBe('/perps/position/BTC?action=add-margin');
+      const stored = await getStorageProvider().get([ALERTS_PENDING_DEEP_LINK_KEY]);
+      expect(stored[ALERTS_PENDING_DEEP_LINK_KEY]?.route).toBe('/perps/position/BTC?action=add-margin');
       unmount();
     } finally {
       (globalThis as { __mockCoordIsExtension?: boolean }).__mockCoordIsExtension = false;
-      const { clearPendingAlertDeepLink } = require('./pending-deep-link');
+      await clearPendingAlertDeepLink();
+    }
+  });
+
+  it('leaves a pending link for Unlock on a native Locked-to-Ready transition', async () => {
+    useWalletStore.setState({
+      status: WalletStatus.Locked,
+      currentAccount: { publicKey: 'pk_native_lock', name: 'Native' } as any
+    });
+    useAlertsStore.setState({ hydrated: true });
+    await setPendingAlertDeepLink({ route: '/perps/position/BTC?action=add-margin' });
+
+    const { unmount } = render(<CoordinatorHarness />);
+    try {
+      act(() => {
+        useWalletStore.setState({ status: WalletStatus.Ready });
+      });
+      await act(async () => {
+        for (let i = 0; i < 8; i++) await Promise.resolve();
+      });
+
+      expect(mockNavigate).not.toHaveBeenCalled();
+      expect((await consumePendingAlertDeepLink())?.route).toBe('/perps/position/BTC?action=add-margin');
+    } finally {
+      unmount();
+      await clearPendingAlertDeepLink();
+    }
+  });
+
+  it('opens one cold-ready pending link and leaves the current URL when the link is absent or expired', async () => {
+    window.location.hash = '#/markets/spot';
+    useWalletStore.setState({ status: WalletStatus.Idle });
+    mockReady = false;
+    await setPendingAlertDeepLink({ route: '/perps/market/ETH', alertId: 'cold_ready' });
+    const ready = render(<CoordinatorHarness />);
+    try {
+      expect(mockNavigate).not.toHaveBeenCalled();
+      act(() => {
+        mockReady = true;
+        useWalletStore.setState({ status: WalletStatus.Ready });
+      });
+      await waitFor(() => expect(mockNavigate).toHaveBeenCalledTimes(1));
+      expect(mockNavigate).toHaveBeenCalledWith('/perps/market/ETH');
+      expect(await consumePendingAlertDeepLink()).toBeNull();
+    } finally {
+      ready.unmount();
+    }
+
+    mockNavigate.mockClear();
+    window.location.hash = '#/receive';
+    const absent = render(<CoordinatorHarness />);
+    try {
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 30));
+      });
+      expect(mockNavigate).not.toHaveBeenCalled();
+      expect(window.location.hash).toBe('#/receive');
+    } finally {
+      absent.unmount();
+    }
+
+    await getStorageProvider().set({
+      [ALERTS_PENDING_DEEP_LINK_KEY]: { route: '/alerts', createdAt: Date.now() - 11 * 60 * 1000 }
+    });
+    mockNavigate.mockClear();
+    window.location.hash = '#/settings';
+    const expired = render(<CoordinatorHarness />);
+    try {
+      await waitFor(async () => {
+        const stored = await getStorageProvider().get([ALERTS_PENDING_DEEP_LINK_KEY]);
+        expect(stored[ALERTS_PENDING_DEEP_LINK_KEY]).toBeUndefined();
+      });
+      expect(mockNavigate).not.toHaveBeenCalled();
+      expect(window.location.hash).toBe('#/settings');
+    } finally {
+      expired.unmount();
       await clearPendingAlertDeepLink();
     }
   });
