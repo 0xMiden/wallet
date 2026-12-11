@@ -238,6 +238,48 @@ describe('HIP-4 template resolution and zero-leak sanitizer', () => {
     ).resolves.toBeUndefined();
   });
 
+  it('renders a live typed UTC timestamp in the title while preserving the venue rules', () => {
+    const raw = {
+      outcome: 53892,
+      name: 'template:priceTouch',
+      description: 'perp:HYPE|priceDescription:HYPE-USDC perp mark|seconds:3|target:80|time:20270101-0000',
+      sideSpecs: [{ name: 'template:Yes' }, { name: 'template:No' }],
+      quoteToken: 'USDC'
+    };
+    const template = {
+      id: 'priceTouch',
+      keywords: [['time', 'dateTime']],
+      name: '{perp} touches {target} by {time}',
+      description: 'Resolve from the HYPE mark before {time}.'
+    };
+    const cached = {
+      [raw.outcome]: {
+        title: 'HYPE touches 80 by 20270101-0000',
+        shortLabel: 'HYPE touches 80 by 20270101-0000',
+        category: 'crypto' as const,
+        sideLabels: ['Yes', 'No'] as [string, string],
+        updatedAt: 1
+      }
+    };
+    const resolved = resolveHip4OutcomeCopy(raw, [template], cached);
+
+    expect(resolved.title).toBe('HYPE touches 80 by Jan 1, 2027, 00:00 UTC');
+    expect(resolved.shortLabel).toBe(resolved.title);
+    expect(resolved.description).toBe('Resolve from the HYPE mark before 20270101-0000.');
+    expect(raw.description).toContain('time:20270101-0000');
+  });
+
+  it.each([
+    ['20270229-1730', 'dateTime'],
+    ['20270101-2400', 'dateTime'],
+    ['20270101-0000', 'string'],
+    ['20270101', 'date']
+  ])('keeps invalid or unsupported title tokens %s (%s) as written', (value, hint) => {
+    const question = { name: 'template:checkpoint', description: `time:${value}` };
+    const template = { id: 'checkpoint', name: 'Checkpoint at {time}', keywords: [['time', hint]] };
+    expect(resolveHip4QuestionTitle(question, [template])).toBe(`Checkpoint at ${value}`);
+  });
+
   it('resolves live Hyperliquid Mainnet id-based templates, strips metadata= suffixes, and extracts participant shortLabel', () => {
     const priceTouch = resolveHip4OutcomeCopy(
       {
