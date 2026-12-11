@@ -68,17 +68,8 @@ function makeSnapshot(
 }
 
 describe('usePerpsStore', () => {
-  it('requires and retains the source API URL even for an empty market list', () => {
-    const { applyMarkets } = usePerpsStore.getState();
-    type PublishArgs = Parameters<typeof applyMarkets>;
-    const apiUrl: PublishArgs extends [unknown, string] ? string : never = 'https://perps-a.example';
-
-    applyMarkets([], apiUrl);
-
-    expect(usePerpsStore.getState()).toMatchObject({ markets: [], marketsApiUrl: apiUrl });
-  });
-
   it('replaces Perps mids when either source endpoint changes', () => {
+    expect(usePerpsStore.getInitialState().midsSource).toBeNull();
     const store = usePerpsStore.getState();
     const source = { apiUrl: 'https://perps-a.example', wsUrl: 'wss://perps-a.example/ws' };
     const nextSocket = { ...source, wsUrl: 'wss://perps-b.example/ws' };
@@ -106,6 +97,23 @@ describe('usePerpsStore', () => {
       currentAccount: { publicKey: 'acct-perps-default' } as never
     });
     usePerpsStore.getState().resetOnLock();
+  });
+
+  it('retains the last market cache when publication has no source API URL', () => {
+    const store = usePerpsStore.getState();
+    type PublishArgs = Parameters<typeof store.applyMarkets>;
+    const apiUrl: PublishArgs extends [unknown, string] ? string : never = 'https://perps-a.example';
+    const markets = [{ coin: 'BTC', markPx: '100' } as never];
+    store.applyMarkets(markets, apiUrl);
+
+    Reflect.apply(store.applyMarkets, store, [[], undefined]);
+    expect(usePerpsStore.getState()).toMatchObject({ markets, marketsApiUrl: apiUrl });
+
+    store.applyMarkets([], '');
+    expect(usePerpsStore.getState()).toMatchObject({ markets, marketsApiUrl: apiUrl });
+
+    store.applyMarkets([], apiUrl);
+    expect(usePerpsStore.getState()).toMatchObject({ markets: [], marketsApiUrl: apiUrl });
   });
 
   it('distinguishes loaded=false initial sentinel from $0 hydrated state and aggregates multi-burner exposure', () => {
