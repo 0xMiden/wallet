@@ -245,6 +245,7 @@ export function buildEffectiveSyncRules(params: {
 const OFF_TAB_POLL_INTERVAL_MS = 30_000;
 const REMOTE_INBOX_POLL_INTERVAL_MS = 60_000;
 const REMOTE_INBOX_RESUME_MIN_GAP_MS = 5_000;
+const SCOPED_REGISTRATION_RETRY_MS = 5 * 60_000;
 const MAX_OFF_TAB_BURNERS = 5;
 
 function applyRuleEvaluationOutcome(
@@ -567,6 +568,7 @@ export function useAlertsCoordinator(): void {
   const prevRuleSigRef = useRef<string>('');
   const pausedRulesRef = useRef<{ binding: string; revisions: Map<string, number> }>();
   const remoteLifecycleChainRef = useRef<Promise<void>>(Promise.resolve());
+  const scopeRegistrationAttemptAtRef = useRef<number>();
   const inboxContinuationRef = useRef<{ binding: string; continuation: RemoteInboxContinuation } | undefined>(
     undefined
   );
@@ -1129,6 +1131,12 @@ export function useAlertsCoordinator(): void {
           }
           const tokenHash = effectiveToken ? hashPushTokenForState(platform, effectiveToken) : undefined;
           const previous = useAlertsStore.getState().remoteSyncState;
+          const lastScopeAttempt = scopeRegistrationAttemptAtRef.current ?? previous.lastSyncAt;
+          const recheckScope =
+            network !== 'devnet' &&
+            !previous.registeredScopeConfirmed &&
+            lastScopeAttempt !== undefined &&
+            Date.now() - lastScopeAttempt >= SCOPED_REGISTRATION_RETRY_MS;
           const needsRegister =
             !previous.profileRegistered ||
             !previous.deviceId ||
@@ -1139,8 +1147,10 @@ export function useAlertsCoordinator(): void {
             previous.lastSyncedPrivacyMode !== currentPreferences.privacyMode ||
             previous.lastSyncedQuietHoursJson !== quietJson ||
             previous.lastSyncedCategoriesJson !== categoryJson ||
-            Boolean(tokenHash && previous.pushTokenHash !== tokenHash);
+            Boolean(tokenHash && previous.pushTokenHash !== tokenHash) ||
+            recheckScope;
           if (needsRegister) {
+            scopeRegistrationAttemptAtRef.current = Date.now();
             const registration = await sharedAlertsApiClient.registerDevice(liveContext, {
               platform,
               privacyMode: currentPreferences.privacyMode,
