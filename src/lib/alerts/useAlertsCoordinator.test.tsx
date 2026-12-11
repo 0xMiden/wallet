@@ -60,6 +60,7 @@ jest.mock('webextension-polyfill', () => {
 const mockRegisterDevice = jest.fn(async (..._args: unknown[]) => ({ registered: true, deviceId: 'dev_1' }));
 const mockUnregisterDevice = jest.fn(async (..._args: unknown[]) => true);
 const mockSyncRules = jest.fn(async (..._args: unknown[]) => ({ synced: 0 }));
+const mockPauseRule = jest.fn(async (..._args: unknown[]) => ({ applied: true }));
 const mockFetchInbox = jest.fn<Promise<{ items: unknown[]; profileId?: string }>, unknown[]>(async () => ({
   items: [],
   profileId: 'prof_1'
@@ -216,6 +217,7 @@ jest.mock('./api-client', () => {
       registerDevice: (...args: unknown[]) => mockRegisterDevice(...args),
       unregisterDevice: (...args: unknown[]) => mockUnregisterDevice(...args),
       syncRules: (...args: unknown[]) => mockSyncRules(...args),
+      pauseRule: (...args: unknown[]) => mockPauseRule(...args),
       fetchInbox: (...args: unknown[]) => mockFetchInbox(...args),
       ackInbox: (...args: unknown[]) => mockAckInbox(...args),
       clearSession: () => mockClearSession(),
@@ -286,11 +288,11 @@ describe('useAlertsCoordinator', () => {
     );
   }
 
-  it('R5 rule sync refuses a partial authoritative snapshot across accounts', async () => {
+  it('pauses a synced rule without sending a truncated snapshot when the profile exceeds capacity', async () => {
     jest.useFakeTimers();
     useAlertsStore.setState({ hydrated: true });
     useAlertsStore.getState().setPreferences({ enabled: true, remotePushOptIn: true });
-    addSavedPriceRules('pk_coord', 50);
+    const [existing] = addSavedPriceRules('pk_coord', 50);
     addSavedPriceRules('pk_other_account', 1);
     const view = render(<CoordinatorHarness />);
     try {
@@ -302,6 +304,24 @@ describe('useAlertsCoordinator', () => {
       expect(mockFetchInbox).toHaveBeenCalledTimes(1);
       expect(mockSyncRules.mock.calls.length).toBe(0);
       expect(useAlertsStore.getState().remoteSyncState.lastError).toMatch(/rule.*limit|50.*rule/i);
+      expect(mockPauseRule).not.toHaveBeenCalled();
+      const scope = buildAlertScopeKey('pk_coord', 'mainnet');
+      const registrationId = 'reg_pause_fixture';
+      await act(async () => {
+        useAlertsStore.getState().setRemoteSyncState({ registrationId, lastSyncAt: Date.now() - 1 });
+        useAlertsStore.getState().toggleRuleStatus(scope, existing!.id);
+        await flushAlertsPersistence();
+        await jest.advanceTimersByTimeAsync(60_100);
+      });
+      const paused = useAlertsStore.getState().rulesByScope[scope]?.find(rule => rule.id === existing!.id);
+      expect(paused).toMatchObject({ status: 'paused', clientRevision: expect.any(Number) });
+      expect(mockPauseRule).toHaveBeenCalledWith(expect.any(Object), existing!.id, {
+        deviceId: 'dev_1',
+        registrationId,
+        clientRevision: paused?.clientRevision
+      });
+      expect(mockSyncRules).not.toHaveBeenCalled();
+
     } finally {
       view.unmount();
       jest.useRealTimers();
