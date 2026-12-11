@@ -122,14 +122,21 @@ export async function sendFcmPush(
     signal: AbortSignal.timeout(PUSH_FETCH_TIMEOUT_MS)
   });
 
-  let errBody = '';
-  if (!res.ok) {
+  let deadToken = false;
+  if (res.status === 404) {
     try {
-      errBody = await res.text();
+      const body = await res.json<{ error?: { details?: unknown } }>();
+      const details = body?.error?.details;
+      deadToken =
+        Array.isArray(details) &&
+        details.some(
+          detail =>
+            detail?.['@type'] === 'type.googleapis.com/google.firebase.fcm.v1.FcmError' &&
+            detail?.errorCode === 'UNREGISTERED'
+        );
     } catch {
-      errBody = '';
+      // An unreadable response cannot confirm that a registration was removed.
     }
   }
-  const deadToken = res.status === 404 || (res.status === 400 && errBody.includes('UNREGISTERED'));
   return { delivered: res.ok, status: res.status, deadToken };
 }
