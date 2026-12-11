@@ -108,6 +108,18 @@ it('keeps the Rewards evidence snapshot across transaction stage stamps', async 
   expect(afterEvidenceChange.revision).not.toBe(afterStamps.revision);
   expect(afterEvidenceChange.value).toBe(2n);
   expect(read).toHaveBeenCalledTimes(2);
+
+  const updateAmount = () => ({ amount: 3n });
+  transactions.hook('updating', updateAmount);
+  try {
+    await setTransactionStage(id, 'executing');
+    const afterHook = await readRewardsEvidence(Table.Transactions, afterEvidenceChange, read);
+    expect(afterHook.revision).not.toBe(afterEvidenceChange.revision);
+    expect(afterHook.value).toBe(3n);
+    expect(read).toHaveBeenCalledTimes(3);
+  } finally {
+    transactions.hook.updating.unsubscribe(updateAmount);
+  }
 });
 
 describe('miden repo export/import', () => {

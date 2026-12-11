@@ -18,6 +18,7 @@ import { crossedCandidateNonce, latestEntry, upsertEvidenceEntry } from './verdi
 import { splitLandedOutputNotes } from '../activity/fee-notes';
 import { compareAccountIds } from '../activity/utils';
 import { deleteEphemeralClaimSecret } from '../claim-links/ephemeral-secrets';
+import { stageOnlyRows } from '../db/stage-only-writes';
 import {
   hasLeftQueue,
   IBridgedSendExtraInputs,
@@ -399,6 +400,7 @@ export const setTransactionStage = async (
     // from scratch rather than inheriting this one's boundaries.
     if (!tx.stageTimestamps) tx.stageTimestamps = {};
     if (tx.stageTimestamps[stage] === undefined) tx.stageTimestamps[stage] = Date.now();
+    stageOnlyRows.add(tx);
     return undefined;
   });
 };
