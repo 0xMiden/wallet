@@ -1284,13 +1284,18 @@ describe('alerts API client & triple-gate zero egress', () => {
     function setup({
       profileDeleteStatus = 200,
       beforeLoginResponse,
-      beforeFirstPutResponse
+      beforeFirstPutResponse,
+      endpointAvailable = () => true,
+      waitForDelete
     }: {
       profileDeleteStatus?: number;
       beforeLoginResponse?: () => void;
       beforeFirstPutResponse?: () => void;
+      endpointAvailable?: (endpoint: string) => boolean;
+      waitForDelete?: (endpoint: string, signal?: AbortSignal | null) => Promise<void>;
     } = {}) {
       const requests: string[] = [];
+      const deletes: Array<{ endpoint: string; path: string; authorization: string | null }> = [];
       const deviceIds: string[] = [];
       let releaseFirstPut: (() => void) | undefined;
       const firstPut = new Promise<void>(resolve => {
@@ -1307,10 +1312,11 @@ describe('alerts API client & triple-gate zero egress', () => {
         const url = new URL(String(input));
         const method = init?.method ?? 'GET';
         requests.push(`${method} ${url.origin}${url.pathname}`);
+        if (!endpointAvailable(url.origin)) return json({}, 503);
         if (url.pathname === '/v1/auth/nonce') return json({ nonce: 'nonce' });
         if (url.pathname === '/v1/auth/login') {
           beforeLoginResponse?.();
-          return json({ accessToken: 'token', expiresIn: 600, profileId: 'profile' });
+          return json({ accessToken: `token-${url.hostname}`, expiresIn: 600, profileId: 'profile' });
         }
         if (url.pathname === '/v1/devices' && method === 'PUT') {
           const body = JSON.parse(String(init?.body)) as { deviceId?: string };
@@ -1324,7 +1330,15 @@ describe('alerts API client & triple-gate zero egress', () => {
           }
           return json({ registrationId });
         }
-        if (url.pathname === '/v1/profile' && method === 'DELETE') return json({}, profileDeleteStatus);
+        if (method === 'DELETE') {
+          deletes.push({
+            endpoint: url.origin,
+            path: url.pathname,
+            authorization: new Headers(init?.headers).get('authorization')
+          });
+          await waitForDelete?.(url.origin, init?.signal);
+          if (url.pathname === '/v1/profile') return json({}, profileDeleteStatus);
+        }
         return json({});
       };
       const client = new AlertsApiClient({
@@ -1342,6 +1356,7 @@ describe('alerts API client & triple-gate zero egress', () => {
       return {
         client,
         requests,
+        deletes,
         deviceIds,
         firstPutStarted,
         releaseFirstPut: () => releaseFirstPut?.()
@@ -1492,6 +1507,98 @@ describe('alerts API client & triple-gate zero egress', () => {
         expect(mockStorage.has(ALERTS_DEVICE_ID_KEY)).toBe(false);
       }
     );
+
+    it('deletes the active profile and recorded retired device when its Alerts endpoint comes back before reset', async () => {
+      let oldEndpointAvailable = true;
+      const { client, deletes, releaseFirstPut } = setup({
+        endpointAvailable: endpoint => endpoint !== endpointA || oldEndpointAvailable
+      });
+      releaseFirstPut();
+      const registration = { privacyMode: 'private' as const, accountPublicKey: 'pk_a' };
+      await expect(client.registerDevice(context(endpointA), registration)).resolves.toMatchObject({
+        registered: true
+      });
+      oldEndpointAvailable = false;
+      await expect(client.registerDevice(context(endpointB), registration)).resolves.toMatchObject({
+        registered: true
+      });
+      const retired = useAlertsStore.getState().remoteSyncState.retiredDevices?.[0];
+      expect(retired).toMatchObject({ endpoint: endpointA, registrationId: 'reg-a' });
+      await expect(
+        client.unregisterDevice(
+          makeSnapshot(false, endpointB),
+          retired!.deviceId,
+          'ios',
+          '',
+          undefined,
+          endpointA,
+          retired
+        )
+      ).rejects.toThrow();
+      oldEndpointAvailable = true;
+
+      await expect(client.deleteRemoteProfileBestEffort(makeSnapshot(false, endpointB))).resolves.toBe(true);
+
+      expect(deletes).toHaveLength(2);
+      expect(deletes).toEqual(
+        expect.arrayContaining([
+          {
+            endpoint: endpointA,
+            path: `/v1/devices/${retired!.deviceId}`,
+            authorization: 'Bearer token-alerts-a.example'
+          },
+          { endpoint: endpointB, path: '/v1/profile', authorization: 'Bearer token-alerts-b.example' }
+        ])
+      );
+      expect(useAlertsStore.getState().remoteSyncState.retiredDevices ?? []).toEqual([]);
+    });
+
+    it('deletes a retired-only Alerts device without using the current config or another vault binding', async () => {
+      const { client, deletes } = setup();
+      const retired = {
+        id: 'retired-a',
+        endpoint: endpointA,
+        deviceId: 'dev_a',
+        vaultPublicKey: 'fixture-public-key',
+        registrationId: 'reg-a'
+      };
+      const foreign = { id: 'foreign-b', endpoint: endpointB, deviceId: 'dev_b', vaultPublicKey: 'other-wallet' };
+      useAlertsStore.getState().setRemoteSyncState({ retiredDevices: [retired, foreign] });
+
+      await client.deleteRemoteProfileBestEffort(makeSnapshot(true, endpointB));
+
+      expect(deletes).toEqual([
+        { endpoint: endpointA, path: '/v1/devices/dev_a', authorization: 'Bearer token-alerts-a.example' }
+      ]);
+      expect(useAlertsStore.getState().remoteSyncState.retiredDevices).toEqual([foreign]);
+    });
+
+    it('cleans up the active Alerts profile before a stalled retired endpoint uses the one reset deadline', async () => {
+      const { client, deletes, releaseFirstPut } = setup({
+        waitForDelete: (endpoint, signal) =>
+          endpoint !== endpointA
+            ? Promise.resolve()
+            : new Promise((_, reject) => signal?.addEventListener('abort', () => reject(signal.reason), { once: true }))
+      });
+      releaseFirstPut();
+      const registration = { privacyMode: 'private' as const, accountPublicKey: 'pk_a' };
+      await client.registerDevice(context(endpointA), registration);
+      await client.registerDevice(context(endpointB), registration);
+      jest.useFakeTimers();
+      try {
+        const deletion = client.deleteRemoteProfileBestEffort(makeSnapshot(false, endpointB), { timeoutMs: 800 });
+        await jest.advanceTimersByTimeAsync(0);
+        expect(useAlertsStore.getState().remoteSyncState.profileRegistered).toBe(false);
+        expect(deletes.map(request => request.endpoint).sort()).toEqual([endpointA, endpointB]);
+        await jest.advanceTimersByTimeAsync(800);
+        await deletion;
+        expect(useAlertsStore.getState().remoteSyncState.retiredDevices).toEqual([
+          expect.objectContaining({ endpoint: endpointA })
+        ]);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
 
     it('keeps the recorded profile when deletion at its original host fails', async () => {
       const { client, requests, releaseFirstPut } = setup({ profileDeleteStatus: 403 });

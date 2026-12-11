@@ -254,6 +254,8 @@ describe('alerts unified dispatcher & lockscreen privacy gate', () => {
       kind: 'price_target',
       category: 'prices',
       severity: 'normal',
+      redactedTitle: 'Bread',
+      redactedBody: 'Open Bread',
       route: '/alerts?tab=inbox'
     } as const;
     ingestRemoteInboxItem(raw, null, { accountPublicKey: 'pk_1', network: 'mainnet' });

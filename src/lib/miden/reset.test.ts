@@ -102,6 +102,7 @@ jest.mock('lib/miden/front/storage', () => ({
 
 let mockAlertsHydrated = true;
 let mockAlertsProfileRegistered = false;
+let mockRetiredAlertsDevices: Array<{ id: string }> = [];
 const mockAlertsHydrate = jest.fn(async () => {
   mockAlertsHydrated = true;
 });
@@ -118,7 +119,7 @@ jest.mock('lib/alerts/store', () => ({
   useAlertsStore: {
     getState: () => ({
       hydrated: mockAlertsHydrated,
-      remoteSyncState: { profileRegistered: mockAlertsProfileRegistered },
+      remoteSyncState: { profileRegistered: mockAlertsProfileRegistered, retiredDevices: mockRetiredAlertsDevices },
       hydrate: () => mockAlertsHydrate(),
       setRemoteSyncState: (patch: { profileRegistered?: boolean }) => mockSetAlertsRemoteSyncState(patch)
     })
@@ -175,6 +176,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockAlertsHydrated = true;
   mockAlertsProfileRegistered = false;
+  mockRetiredAlertsDevices = [];
   mockAlertsHydrate.mockClear();
   mockSetAlertsRemoteSyncState.mockClear();
   mockDeleteRemoteProfile.mockClear();
@@ -1223,6 +1225,15 @@ describe('the Explore catalog version floor', () => {
     await clearClientStorage();
 
     expect(Object.keys(localStorage)).toEqual(['miden_wallet_explore_config_floor_v1']);
+  });
+
+  it('starts remote profile cleanup for retired-only Alerts bindings on reset', async () => {
+    mockAlertsHydrated = false;
+    mockRetiredAlertsDevices = [{ id: 'retired-alerts-device' }];
+
+    await expect(deleteRegisteredRemoteAlertsProfileBestEffort(600)).resolves.toBe(true);
+    expect(mockAlertsHydrate).toHaveBeenCalledTimes(1);
+    expect(mockDeleteRemoteProfile).toHaveBeenCalledWith(expect.anything(), { timeoutMs: 600 });
   });
 
   it('skips remote profile delete when profileRegistered is false and deletes once when registered', async () => {
