@@ -353,40 +353,67 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     expect((await fetchInbox(boundary)).json.items).toEqual([]);
   });
 
-  it('binds both inbox queries to the authenticated profile generation', async () => {
-    const { accessToken, profileId } = await loginAs(makeIdentity(72));
-    const deviceId = 'fixture_bound_inbox';
-    await registerWorkerFixtureDevice(accessToken, deviceId);
-    const profile = d1.db.prepare('SELECT generation FROM profiles WHERE profile_id = ?').get(profileId);
-    const generation = profile?.generation;
-    expect(typeof generation).toBe('number');
+  it.each(['first page', 'cursor page', 'ACK'] as const)(
+    'binds Inbox %s to the registered device in the current profile generation',
+    async operation => {
+      const { accessToken, profileId } = await loginAs(makeIdentity(72));
+      const retiredDeviceId = 'fixture_inbox_retired';
+      const deviceId = 'fixture_inbox_sibling';
+      await registerWorkerFixtureDevice(accessToken, retiredDeviceId);
+      await registerWorkerFixtureDevice(accessToken, deviceId);
+      const push = await req('POST', '/v1/profile/test-push', { deviceId }, accessToken);
+      expect(push.status).toBe(200);
+      const eventId = push.json.eventId;
+      expect((await req('DELETE', `/v1/devices/${retiredDeviceId}`, undefined, accessToken)).status).toBe(200);
+      const profile = d1.db.prepare('SELECT generation FROM profiles WHERE profile_id = ?').get(profileId);
+      const generation = profile?.generation;
+      expect(typeof generation).toBe('number');
 
-    const prepare = d1.prepare.bind(d1);
-    const inboxReads: Array<{ sql: string; bindings: unknown[] }> = [];
-    const prepareSpy = jest.spyOn(d1, 'prepare').mockImplementation(sql => {
-      const statement = prepare(sql);
-      if (sql.includes('FROM inbox_events AS e')) {
-        const bind = statement.bind.bind(statement);
-        jest.spyOn(statement, 'bind').mockImplementation((...bindings: unknown[]) => {
-          inboxReads.push({ sql, bindings });
-          return bind(...bindings);
-        });
+      const prepare = d1.prepare.bind(d1);
+      const inboxQueries: Array<{ sql: string; bindings: unknown[] }> = [];
+      const prepareSpy = jest.spyOn(d1, 'prepare').mockImplementation(sql => {
+        const statement = prepare(sql);
+        if (/^\s*(?:SELECT e\.\* FROM inbox_events|INSERT INTO inbox_event_acks)\b/.test(sql)) {
+          const bind = statement.bind.bind(statement);
+          jest.spyOn(statement, 'bind').mockImplementation((...bindings: unknown[]) => {
+            inboxQueries.push({ sql, bindings });
+            return bind(...bindings);
+          });
+        }
+        return statement;
+      });
+      try {
+        if (operation === 'ACK') {
+          const ack = await req('POST', '/v1/inbox/ack', { deviceId, ids: [eventId] }, accessToken);
+          expect(ack.status).toBe(200);
+          expect(ack.json).toEqual({ ok: true });
+          expect(d1.db.prepare('SELECT event_id, device_id FROM inbox_event_acks').all()).toEqual([
+            { event_id: eventId, device_id: deviceId }
+          ]);
+        } else {
+          const params = new URLSearchParams({ deviceId });
+          if (operation === 'cursor page') {
+            params.set('beforeCreatedAt', String(nowMs + 1));
+            params.set('beforeEventId', 'fixture_cursor');
+          }
+          const inbox = await req('GET', `/v1/inbox?${params}`, undefined, accessToken);
+          expect(inbox.status).toBe(200);
+          expect(inbox.json.items).toEqual([
+            expect.objectContaining({ id: eventId, e2eeEnvelope: expect.any(String) })
+          ]);
+        }
+      } finally {
+        prepareSpy.mockRestore();
       }
-      return statement;
-    });
-    try {
-      expect((await req('GET', `/v1/inbox?deviceId=${deviceId}`, undefined, accessToken)).status).toBe(200);
-      const cursor = new URLSearchParams({ deviceId, beforeCreatedAt: String(nowMs), beforeEventId: 'fixture_cursor' });
-      expect((await req('GET', `/v1/inbox?${cursor}`, undefined, accessToken)).status).toBe(200);
-    } finally {
-      prepareSpy.mockRestore();
+      expect(inboxQueries).toHaveLength(1);
+      const { sql, bindings } = inboxQueries[0]!;
+      expect(sql).toMatch(/\bprofiles\b[\s\S]*\bgeneration\s*=\s*\?/i);
+      expect(sql).toMatch(/\b(?:FROM|JOIN)\s+devices\b/i);
+      expect(sql).toMatch(/\bprofile_generation\s*=\s*\w+\.generation\b/i);
+      expect(sql).toMatch(/\bdevice_id\s*=\s*\?/i);
+      expect(bindings).toEqual(expect.arrayContaining([deviceId, generation]));
     }
-    expect(inboxReads).toHaveLength(2);
-    for (const { sql, bindings } of inboxReads) {
-      expect(sql).toMatch(/profiles[\s\S]*generation\s*=\s*\?/i);
-      expect(bindings).toContain(generation);
-    }
-  });
+  );
 
   it('R5 worker rejects incomplete or out-of-range inbox cursors', async () => {
     const { accessToken } = await loginAs(makeIdentity(71));
