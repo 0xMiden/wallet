@@ -431,6 +431,7 @@ describe('AlertsHub', () => {
         expect(await screen.findByTestId('alerts-test-feedback-sent')).toBeInTheDocument();
         expect(await screen.findByTestId(`alerts-test-push-${status}`)).toHaveTextContent(textKey);
         expect(relay).toHaveBeenCalledTimes(1);
+        expect(relay).toHaveBeenCalledWith(expect.any(Object), { accountPublicKey: ACCOUNT_PUBKEY, network: 'mainnet' });
       } finally {
         relay.mockRestore();
       }
