@@ -93,6 +93,7 @@ const mockPredFetchBurner = jest.fn(async () => ({
 let mockReady = true;
 let mockPerpsAvailState: 'available' | 'unavailable' = 'unavailable';
 let mockPredOpen = false;
+let mockNetwork: 'mainnet' | 'testnet' = 'mainnet';
 let mockPredIncludeDispose = true;
 const mockPredWsReset = jest.fn();
 let mockSnapshot: any = {
@@ -133,7 +134,7 @@ jest.mock('lib/miden/front', () => ({
   useMidenContext: () => ({ ready: mockReady })
 }));
 jest.mock('lib/miden-chain/effective-endpoints', () => ({
-  getEffectiveNetworkName: () => 'mainnet'
+  getEffectiveNetworkName: () => mockNetwork
 }));
 jest.mock('lib/woozie', () => ({
   navigate: (...args: unknown[]) => mockNavigate(...args)
@@ -827,6 +828,49 @@ describe('useAlertsCoordinator', () => {
       view.unmount();
     } finally {
       registerPlatformNotificationSink(null);
+      mockPredOpen = false;
+      jest.useRealTimers();
+    }
+  });
+
+  it('discards an off-tab settlement when the network switches before cleanup', async () => {
+    jest.useFakeTimers();
+    const sink = jest.fn();
+    mockPredOpen = true;
+    registerPlatformNotificationSink(sink);
+    useAlertsStore.setState({ hydrated: true });
+    usePredictionsStore.setState({
+      hasAnyExposure: true,
+      burners: [{ index: 0, address: '0x0' }],
+      burnerSnapshots: {},
+      settledOutcomes: {},
+      wsStatus: 'disconnected'
+    });
+    const settlement = await mockPredFetchBurner();
+    let resolveSettlement!: (result: typeof settlement) => void;
+    mockPredFetchBurner.mockReturnValueOnce(
+      new Promise(resolve => {
+        resolveSettlement = resolve;
+      })
+    );
+    const view = render(<CoordinatorHarness />);
+    try {
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(30_100);
+      });
+      expect(mockPredFetchBurner).toHaveBeenCalledTimes(2);
+      mockNetwork = 'testnet';
+      await act(async () => {
+        resolveSettlement(settlement);
+        await jest.advanceTimersByTimeAsync(0);
+      });
+      expect(usePredictionsStore.getState().burnerSnapshots).toEqual({});
+      expect(useAlertsStore.getState().inboxByScope[buildAlertScopeKey('pk_coord', 'mainnet')] ?? []).toEqual([]);
+      expect(sink).not.toHaveBeenCalled();
+    } finally {
+      view.unmount();
+      registerPlatformNotificationSink(null);
+      mockNetwork = 'mainnet';
       mockPredOpen = false;
       jest.useRealTimers();
     }
