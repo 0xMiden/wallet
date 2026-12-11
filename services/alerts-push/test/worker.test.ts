@@ -555,7 +555,8 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
             { coin: '#440/USDC', midPx: '0.625' },
             { coin: '#440/EURC', midPx: '0.875' },
             { coin: '@45', midPx: '0' },
-            { coin: '#460', midPx: '1' }
+            { coin: '#460', midPx: '1' },
+            { coin: '#430', midPx: '0.875' }
           ]
         ]);
       }

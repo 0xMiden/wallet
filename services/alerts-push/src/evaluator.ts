@@ -1,3 +1,11 @@
+import {
+  buildUsdcSpotCtxMap,
+  readBoundedUnitInterval,
+  readObservedYesProbability,
+  type RawSpotAssetCtx,
+  type RawSpotMetaAndAssetCtxsResponse
+} from '../../../src/lib/predictions/venues/hyperliquid-hip4/spot-context';
+
 import { encryptEnvelopeForDevice } from './crypto';
 import { sendApnsPush, type ApnsTransport } from './push/apns';
 import { sendFcmPush, type FcmTransport } from './push/fcm';
@@ -523,16 +531,10 @@ async function resolveCronMarketDataInternal(
         marketDeadlineMs
       );
       if (!meta) return;
-      const spotPrices = new Map<string, number>();
+      let spotContexts: ReadonlyMap<string, RawSpotAssetCtx> | undefined;
       let spotDeferred = false;
       try {
-        const { body: spotData } = await boundedMarketJson<[
-          {
-            tokens?: Array<{ index: number; name: string }>;
-            universe?: Array<{ index: number; tokens: [number, number] }>;
-          },
-          Array<{ coin?: string; midPx?: string | null; markPx?: string | null }>
-        ]>(
+        const { body: spotData } = await boundedMarketJson<RawSpotMetaAndAssetCtxsResponse>(
           fetchImpl,
           signals,
           hyperliquidInfoUrl(net),
@@ -543,21 +545,7 @@ async function resolveCronMarketDataInternal(
           },
           marketDeadlineMs
         );
-        const ctxs = spotData?.[1] ?? [];
-        const tokensByIndex = new Map((spotData?.[0]?.tokens ?? []).map(token => [token.index, token.name]));
-        for (const asset of spotData?.[0]?.universe ?? []) {
-          const tokenName = tokensByIndex.get(asset.tokens[0]);
-          const coin = tokenName?.startsWith('+') ? `#${tokenName.slice(1)}` : tokenName;
-          const ctx = ctxs[asset.index];
-          const price = readYesObservation(ctx?.midPx, ctx?.markPx);
-          if (coin?.startsWith('#') && price !== null) {
-            spotPrices.set(coin, price);
-          }
-        }
-        for (const ctx of ctxs) {
-          const price = readYesObservation(ctx.midPx, ctx.markPx);
-          if (ctx.coin && price !== null) spotPrices.set(ctx.coin, price);
-        }
+        if (spotData) spotContexts = buildUsdcSpotCtxMap(spotData);
       } catch (error) {
         spotDeferred = error instanceof MarketBudgetDeferred;
         if (spotDeferred) signals.budgetDeferred = true;
@@ -574,8 +562,8 @@ async function resolveCronMarketDataInternal(
           out.settledOutcomesByNetwork[net]!.push(item.outcome);
           continue;
         }
-        const spotYes = spotPrices.get(`#${item.outcome * 10}`);
-        const yes = spotYes !== undefined ? spotYes : readBoundedUnitInterval(item.yesPx);
+        const yes =
+          readObservedYesProbability(spotContexts?.get(`#${item.outcome * 10}`)) ?? readBoundedUnitInterval(item.yesPx);
         if (yes !== null) {
           out.predictionOddsByNetwork[net]![item.outcome] = yes * 100;
         } else if (spotDeferred) {
@@ -1096,21 +1084,6 @@ export async function dispatchEventToProfileDevices(
   }
 
   return { eventId: prepared.eventId, deliveredDevices };
-}
-
-function readBoundedUnitInterval(raw: unknown): number | null {
-  if (typeof raw === 'number') {
-    return Number.isFinite(raw) && raw >= 0 && raw <= 1 ? raw : null;
-  }
-  if (typeof raw !== 'string' || raw.trim() === '') return null;
-  if (!/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(raw.trim())) return null;
-  const value = Number(raw.trim());
-  return Number.isFinite(value) && value >= 0 && value <= 1 ? value : null;
-}
-
-function readYesObservation(mid: unknown, mark: unknown): number | null {
-  if (mid !== undefined && mid !== null) return readBoundedUnitInterval(mid);
-  return readBoundedUnitInterval(mark);
 }
 
 function evaluateCrossing(
