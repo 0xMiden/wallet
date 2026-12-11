@@ -3234,7 +3234,7 @@
   "alertsEnginePerpsPctTitle": "$coin$-PERP hat sich in 24 Std. um $pct$ verändert",
   "alertsEnginePerpsPriceBody": "Der Markpreis von $coin$-PERP liegt bei $price$ USD.",
   "alertsEnginePredictionBody": "$label$: $side$ liegt jetzt bei $pct$ %.",
-  "alertsEnginePredictionTitle": "Die Wahrscheinlichkeit für $side$ hat $pct$ % überschritten",
+  "alertsEnginePredictionTitle": "Die Wahrscheinlichkeit für $side$ liegt bei $pct$ %",
   "alertsEnginePredictionsBatchFillTitle": "$count$ Prognoseaufträge ausgeführt",
   "alertsEnginePriceAboveTitle": "$symbol$ ist über $target$ gestiegen",
   "alertsEnginePriceBelowTitle": "$symbol$ ist unter $target$ gefallen",

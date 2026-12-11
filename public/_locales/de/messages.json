@@ -15345,7 +15345,7 @@
     }
   },
   "alertsEnginePredictionTitle": {
-    "message": "Die Wahrscheinlichkeit für $side$ hat $pct$ % überschritten",
+    "message": "Die Wahrscheinlichkeit für $side$ liegt bei $pct$ %",
     "englishSource": "$side$ odds crossed $pct$%",
     "placeholders": {
       "side": {
