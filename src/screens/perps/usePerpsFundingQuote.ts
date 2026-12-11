@@ -121,12 +121,12 @@ export function usePerpsFundingQuote({
   const latestRef = useRef({
     fetchQuote,
     trimmedAmount,
-      quoteErrorMessage
+    quoteErrorMessage
   });
   latestRef.current = {
     fetchQuote,
     trimmedAmount,
-      quoteErrorMessage
+    quoteErrorMessage
   };
 
   useEffect(() => {
@@ -162,9 +162,9 @@ export function usePerpsFundingQuote({
   }, [requestKey]);
 
   const quote = requestKey !== null && quoteState?.key === requestKey ? quoteState.quote : null;
-  const error =
+  const error: PerpsFundingQuoteError | null =
     requestKey !== null && errorState?.key === requestKey
-      ? { errorId: 'perpsFundingQuoteFailed' as const, message: errorState.message }
+      ? { errorId: 'perpsFundingQuoteFailed', message: errorState.message }
       : null;
 
   const quotePending = requestKey !== null && quote === null && error === null;
