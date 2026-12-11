@@ -561,6 +561,22 @@ describe('Command routing', () => {
     expect(screen.queryByTestId('full-screen-page')).not.toBeInTheDocument();
   });
 
+  it('opens a pending-deposit link on the Deposit flow, not on the Command bridge', () => {
+    mockExtension.value = true;
+    renderAt('/bridge/deposit?pending=dep-1', { ...ready, fullPage: true });
+    expect(screen.getByTestId('bridge-deposit')).toBeInTheDocument();
+    expect(screen.getByTestId('full-screen-page')).toBeInTheDocument();
+    expect(screen.queryByTestId('command-bridge')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('command-shell')).not.toBeInTheDocument();
+  });
+
+  it('keeps the Command bridge for a deposit link whose query names no pending deposit', () => {
+    mockExtension.value = true;
+    renderAt('/bridge/deposit?source=home', { ...ready, fullPage: true });
+    expect(screen.getByTestId('command-bridge')).toBeInTheDocument();
+    expect(screen.getByTestId('command-shell')).toBeInTheDocument();
+  });
+
   it.each([
     '/send/review',
     '/generating-transaction/tx1',

@@ -11631,6 +11631,26 @@
       }
     }
   },
+  "depositFlowPendingReceived": {
+    "message": "已收到存款。點擊以完成。",
+    "englishSource": "Deposit received. Tap to finish."
+  },
+  "depositFlowPendingFrom": {
+    "message": "$amount$ 來自 $network$",
+    "englishSource": "$amount$ from $network$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
+  "depositFlowArrivalNotice": {
+    "message": "我們已收到您的存款。點擊以追蹤交易。",
+    "englishSource": "We see your deposit. Tap to follow it."
+  },
   "depositFlowAddressExpiresIn": {
     "message": "地址將於",
     "englishSource": "Address expires in"
@@ -11656,6 +11676,19 @@
   "depositFlowPartialRestBody": {
     "message": "其餘內容請寄至此地址。",
     "englishSource": "Send the rest to this address."
+  },
+  "depositFlowNearExpiredBody": {
+    "message": "請啟動新的存款流程以取得新的存款地址。",
+    "englishSource": "Start a new deposit to get a new deposit address."
+  },
+  "depositFlowNearRefunded": {
+    "message": "NEAR Intents 無法完成此筆存款，並已將款項退還至 $address$。",
+    "englishSource": "NEAR Intents could not complete this deposit and refunded it to $address$.",
+    "placeholders": {
+      "address": {
+        "content": "$1"
+      }
+    }
   },
   "midenNameUnsupportedNetwork": {
     "message": "此網路不支援「中間名」。",
@@ -12184,9 +12217,17 @@
     "message": "Circle xReserve",
     "englishSource": "Circle xReserve"
   },
+  "depositFlowNearRoute": {
+    "message": "NEAR 意圖",
+    "englishSource": "NEAR Intents"
+  },
   "depositFlowNearArrives": {
     "message": "2 至 3 分鐘",
     "englishSource": "2 to 3 minutes"
+  },
+  "depositFlowNearGasIncluded": {
+    "message": "費用包含項目",
+    "englishSource": "Included in fee"
   },
   "depositFlowUnavailableTitle": {
     "message": "目前不提供存款服務",
