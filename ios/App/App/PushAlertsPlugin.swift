@@ -407,7 +407,7 @@ public class PushAlertsPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc public func consumePendingAction(_ call: CAPPluginCall) {
         let items = claimPendingActions().map { $0.toJSObject() }
-        call.resolve(["actions": items])
+        _ = items
     }
 
     @objc public func clearDeliveredAlerts(_ call: CAPPluginCall) {
