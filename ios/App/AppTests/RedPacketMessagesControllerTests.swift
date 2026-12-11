@@ -39,9 +39,10 @@ final class RedPacketMessagesControllerTests: XCTestCase {
             XCTAssertEqual(controller.requestedStyles, [.compact])
             XCTAssertEqual(store.listActive(), [selected, other])
 
-            controller.noteDraftDidStartSending(draft)
+            let conversation = MSConversation()
+            controller.didStartSending(draft, conversation: conversation)
             XCTAssertEqual(store.listActive(), [other])
-            controller.noteDraftDidStartSending(draft)
+            controller.didStartSending(draft, conversation: conversation)
             XCTAssertEqual(store.listActive(), [other])
         }
     }
