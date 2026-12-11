@@ -686,6 +686,86 @@ describe('useAlertsCoordinator', () => {
     }
   });
 
+  it('keeps a one-shot Perps 24h alert armed until its current feed supplies both prices', () => {
+    const previousSnapshot = mockSnapshot;
+    const previousPerps = usePerpsStore.getState();
+    const sourceA = { apiUrl: 'https://perps-a.example', wsUrl: 'wss://perps-a.example/ws' };
+    const sourceB = { apiUrl: 'https://perps-b.example', wsUrl: 'wss://perps-b.example/ws' };
+    const setSource = (source: typeof sourceA) => {
+      mockSnapshot = {
+        ...previousSnapshot,
+        config: {
+          ...previousSnapshot.config,
+          perps: { apiUrl: source.apiUrl, wsBaseUrl: source.wsUrl }
+        }
+      };
+    };
+    const market = {
+      assetIndex: 0,
+      coin: 'BTC',
+      szDecimals: 4,
+      maxLeverage: 40,
+      onlyIsolated: false,
+      markPx: '105',
+      midPx: '105',
+      oraclePx: '105',
+      prevDayPx: '100',
+      change24hPct: 5,
+      dayNtlVlm: '1000',
+      openInterest: '10',
+      fundingRate: '0',
+      nextFundingTime: Date.now() + 3_600_000
+    };
+    const scope = buildAlertScopeKey('pk_coord', 'mainnet');
+    const ruleId = 'perps_pct_feed_owner';
+    const ruleStatus = () => useAlertsStore.getState().rulesByScope[scope]?.find(rule => rule.id === ruleId)?.status;
+    const matchingInbox = () => (useAlertsStore.getState().inboxByScope[scope] ?? []).filter(i => i.ruleId === ruleId);
+    try {
+      setSource(sourceA);
+      useAlertsStore.setState({ hydrated: true });
+      useAlertsStore.getState().setPreferences({ enabled: true, remotePushOptIn: false });
+      useAlertsStore.getState().addRule({
+        id: ruleId,
+        kind: 'perps_pct_move_24h',
+        category: 'perps',
+        network: 'mainnet',
+        accountPublicKey: 'pk_coord',
+        params: { coin: 'BTC', direction: 'up', thresholdPct: 20 }
+      });
+      usePerpsStore.getState().applyMarkets([{ ...market, prevDayPx: '125' }], sourceA.apiUrl);
+      usePerpsStore.getState().applyMids({ BTC: '130' }, sourceA);
+      usePerpsStore.getState().setWsStatus('connected');
+      const view = render(<CoordinatorHarness />);
+      expect(ruleStatus()).toBe('active');
+
+      act(() => {
+        setSource(sourceB);
+        usePerpsStore.getState().setWsStatus('connecting');
+        usePerpsStore.getState().applyMarkets([market], sourceB.apiUrl);
+        view.rerender(<CoordinatorHarness />);
+      });
+      expect(usePerpsStore.getState()).toMatchObject({ marketsApiUrl: sourceB.apiUrl, midsSource: sourceA });
+      expect(ruleStatus()).toBe('active');
+      expect(matchingInbox()).toEqual([]);
+
+      act(() => {
+        usePerpsStore.getState().applyMids({ BTC: '105' }, sourceB);
+        usePerpsStore.getState().setWsStatus('connected');
+      });
+      expect(ruleStatus()).toBe('active');
+      expect(matchingInbox()).toEqual([]);
+
+      act(() => {
+        usePerpsStore.getState().applyMids({ BTC: '125' }, sourceB);
+      });
+      expect(ruleStatus()).toBe('triggered');
+      expect(matchingInbox()).toEqual([expect.objectContaining({ ruleId, kind: 'pct_move' })]);
+    } finally {
+      mockSnapshot = previousSnapshot;
+      act(() => usePerpsStore.setState(previousPerps));
+    }
+  });
+
   it('polls off-tab perps/predictions exposure, syncs encrypted remote inbox, and handles errors/locking', async () => {
     jest.useFakeTimers();
     try {
