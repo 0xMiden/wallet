@@ -27,6 +27,7 @@ import {
   requestNotificationPermission,
   resetMobileNavigationReadyForTests,
   setupNotificationTapListener,
+  showMobileAlertNotification,
   showNoteReceivedNotification,
   showPerpsAlertNotification,
   showPredictionsAlertNotification,
@@ -774,6 +775,38 @@ describe('native-notifications', () => {
       const scope = buildAlertScopeKey('pk_mob', 'mainnet');
       const updated = useAlertsStore.getState().rulesByScope[scope]?.find(r => r.id === 'mob_rule_1');
       expect((updated?.snoozedUntilMs ?? 0) > Date.now()).toBe(true);
+    });
+
+    it('reports a native posting failure without retrying a suppressed alert', async () => {
+      mockPushAlertsAvailable = true;
+      const payload = {
+        notificationId: 2042,
+        title: 'Price alert',
+        body: 'Open Wallet',
+        route: '/alerts',
+        category: 'prices',
+        severity: 'normal',
+        channelId: 'miden_price_alerts',
+        alertId: 'native-alert',
+        network: 'mainnet',
+        silent: false
+      } as const;
+      const identifier = 'miden-alert-2042';
+      const disabled = { shown: false, identifier };
+      const failed = { ...disabled, failure: 'post_failed' };
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+      try {
+        mockPushShowLocalAlert.mockResolvedValueOnce(disabled).mockResolvedValueOnce(failed);
+        await showMobileAlertNotification(payload);
+        expect(warn).not.toHaveBeenCalled();
+        await showMobileAlertNotification(payload);
+        expect(warn).toHaveBeenCalledWith('[NativeNotifications] Android notification posting failed');
+        expect(mockPushShowLocalAlert).toHaveBeenCalledTimes(2);
+        expect(LocalNotifications.schedule).not.toHaveBeenCalled();
+      } finally {
+        warn.mockRestore();
+      }
     });
 
     it('stops the native fallback if Alerts are disabled while PushAlerts is pending', async () => {
