@@ -1,0 +1,36 @@
+name: Native bridge type and style verification
+on:
+  push:
+    branches: [ci/alerts-2592-r7-native-js-green-20261211]
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  verification:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: d44fae2ad1377730dc01d1c42e279955c15168ec
+          persist-credentials: false
+      - name: Verify exact source
+        run: test "$(git rev-parse HEAD)" = d44fae2ad1377730dc01d1c42e279955c15168ec
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Inject linked web SDK
+        uses: ./.github/actions/inject-linked-web-sdk-pr
+      - name: Inject linked Guardian
+        uses: ./.github/actions/inject-linked-guardian-pr
+      - name: Install dependencies
+        id: dependencies
+        uses: ./.github/actions/yarn-install
+      - name: Verify shared TypeScript contract
+        run: yarn ts --noEmit
+      - name: Lint changed notification modules
+        if: always() && steps.dependencies.outcome == 'success'
+        run: yarn eslint --max-warnings 0 src/lib/desktop/notifications.ts src/lib/desktop/notifications.test.ts src/lib/mobile/native-notifications.ts src/lib/mobile/native-notifications.test.ts
+      - name: Verify changed notification formatting
+        if: always() && steps.dependencies.outcome == 'success'
+        run: yarn prettier --check src/lib/desktop/notifications.ts src/lib/desktop/notifications.test.ts src/lib/mobile/native-notifications.ts src/lib/mobile/native-notifications.test.ts
