@@ -762,6 +762,43 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
     expect(mockExecuteDeposit).not.toHaveBeenCalled();
   });
 
+  it('shows a withdrawal failure on the page after its authorization closes', async () => {
+    mockHasHardwareProtector = false;
+    mockRemoteConfig = { version: 1 };
+    const { rerender } = render(<PredictionsWithdraw />);
+    const amount = screen.getByTestId('predictions-withdraw-amount');
+    const submit = screen.getByTestId('predictions-withdraw-submit');
+    fireEvent.change(amount, { target: { value: '25' } });
+    await waitFor(() => expect(submit).toBeEnabled());
+
+    let rejectWithdraw!: (error: Error) => void;
+    mockExecuteWithdraw.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectWithdraw = reject;
+        })
+    );
+    fireEvent.click(submit, { detail: 0 });
+    fireEvent.change(screen.getByTestId('predictions-withdraw-password'), { target: { value: 'old-password' } });
+    fireEvent.click(screen.getByTestId('predictions-withdraw-auth-confirm'));
+    expect(mockExecuteWithdraw).toHaveBeenCalledTimes(1);
+
+    mockRemoteConfig = { version: 2 };
+    rerender(<PredictionsWithdraw />);
+    expect(screen.queryByTestId('predictions-withdraw-password')).not.toBeInTheDocument();
+    expect(submit).toBeDisabled();
+    await act(async () => rejectWithdraw(new Error('Invalid password')));
+
+    expect(await screen.findByText('predictionsWithdrawFailed')).toBeVisible();
+    expect(amount).toHaveValue('25');
+    expect(submit).toBeEnabled();
+    await waitFor(() => expect(screen.queryByTestId('flow-spinner')).not.toBeInTheDocument());
+    fireEvent.click(submit, { detail: 0 });
+    expect(screen.getByTestId('predictions-withdraw-password')).toHaveValue('');
+    expect(screen.queryByText('predictionsWithdrawFailed')).not.toBeInTheDocument();
+    expect(mockExecuteWithdraw).toHaveBeenCalledTimes(1);
+  });
+
   it('dismisses withdrawal authorization when a replacement quote fails and clears the credential', async () => {
     mockHasHardwareProtector = false;
     render(<PredictionsWithdraw />);
