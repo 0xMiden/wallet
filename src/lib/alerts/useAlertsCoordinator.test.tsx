@@ -242,6 +242,93 @@ describe('useAlertsCoordinator', () => {
     });
   });
 
+  function addSavedPriceRules(accountPublicKey: string, count: number) {
+    const store = useAlertsStore.getState();
+    return Array.from({ length: count }, (_, index) =>
+      store.addRule({
+        id: `saved_${accountPublicKey}_${index}`,
+        accountPublicKey,
+        network: 'mainnet',
+        kind: 'spot_price_target',
+        category: 'prices',
+        params: { symbol: 'BTC', direction: 'above', targetPrice: '100000' }
+      })
+    );
+  }
+
+  it('R5 rule sync refuses a partial authoritative snapshot across accounts', async () => {
+    jest.useFakeTimers();
+    useAlertsStore.setState({ hydrated: true });
+    useAlertsStore.getState().setPreferences({ enabled: true, remotePushOptIn: true });
+    addSavedPriceRules('pk_coord', 50);
+    addSavedPriceRules('pk_other_account', 1);
+    const view = render(<CoordinatorHarness />);
+    try {
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(400);
+      });
+
+      expect(mockRegisterDevice).toHaveBeenCalledTimes(1);
+      expect(mockFetchInbox).toHaveBeenCalledTimes(1);
+      expect(mockSyncRules.mock.calls.length).toBe(0);
+      expect(useAlertsStore.getState().remoteSyncState.lastError).toMatch(/rule.*limit|50.*rule/i);
+    } finally {
+      view.unmount();
+      jest.useRealTimers();
+    }
+  });
+
+  it('R5 rule sync preserves saved rules ahead of Watch and excludes disabled and deleted rules', async () => {
+    jest.useFakeTimers();
+    const initialPerps = usePerpsStore.getState();
+    usePerpsStore.setState({
+      loaded: true,
+      burnerLoadError: null,
+      hydratedAccountPublicKey: 'pk_coord',
+      hydratedApiUrl: mockSnapshot.config.perps.apiUrl,
+      burners: [{ index: 0, address: `0x${'a'.repeat(40)}` }] as typeof initialPerps.burners
+    });
+    useAlertsStore.setState({ hydrated: true });
+    const store = useAlertsStore.getState();
+    store.setPreferences({ enabled: true, remotePushOptIn: true, burnerWatchOptIn: true, noteTagWakeupOptIn: false });
+    const disabled = store.addRule({
+      id: 'disabled_notetag',
+      accountPublicKey: 'pk_coord',
+      network: 'mainnet',
+      kind: 'miden_notetag_wakeup',
+      category: 'wallet',
+      params: { prefix: 7, bitLength: 14 }
+    });
+    const [removed, ...savedA] = addSavedPriceRules('pk_coord', 49);
+    const savedB = addSavedPriceRules('pk_other_account', 1);
+    const savedIds = [...savedA, ...savedB].map(rule => rule.id);
+    const rulesSynced = () => (mockSyncRules.mock.calls.at(-1)?.[1] ?? []) as Array<{ id: string }>;
+    const view = render(<CoordinatorHarness />);
+    try {
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(400);
+      });
+      expect(mockSyncRules).toHaveBeenCalledTimes(1);
+      expect(rulesSynced().map(rule => rule.id).sort()).toEqual([...savedIds, removed!.id].sort());
+
+      act(() => {
+        store.deleteRule(buildAlertScopeKey('pk_coord', 'mainnet'), removed!.id);
+      });
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(400);
+      });
+      const next = rulesSynced().map(rule => rule.id);
+      expect(mockSyncRules).toHaveBeenCalledTimes(2);
+      expect(next.filter(id => !id.startsWith('watch_')).sort()).toEqual(savedIds.sort());
+      expect(next.filter(id => id.startsWith('watch_'))).toEqual([expect.stringMatching(/^watch_pm_/)]);
+      expect(next).not.toContain(disabled.id);
+    } finally {
+      view.unmount();
+      usePerpsStore.setState(initialPerps);
+      jest.useRealTimers();
+    }
+  });
+
   it('syncs extension rules without fetching or acknowledging the background-owned inbox', async () => {
     const platform = globalThis as { __mockCoordIsExtension?: boolean };
     platform.__mockCoordIsExtension = true;
@@ -1746,9 +1833,17 @@ describe('useAlertsCoordinator', () => {
         currentAccount: { publicKey: 'pk_mobile_1', name: 'Mobile' } as any
       });
       usePerpsStore.setState({
+        loaded: true,
+        burnerLoadError: null,
+        hydratedAccountPublicKey: 'pk_mobile_1',
+        hydratedApiUrl: mockSnapshot.config.perps.apiUrl,
         burners: [{ index: 0, address: '0x1111111111111111111111111111111111111111' } as any]
       });
       usePredictionsStore.setState({
+        exposureHydrated: true,
+        burnerLoadError: null,
+        hydratedAccountPublicKey: 'pk_mobile_1',
+        hydratedApiUrl: mockSnapshot.config.predictions.apiUrl,
         burners: [{ index: 0, address: '0x2222222222222222222222222222222222222222' } as any],
         burnerSnapshots: {
           0: {
@@ -2031,9 +2126,17 @@ describe('useAlertsCoordinator', () => {
         currentAccount: { publicKey: 'pk_burner_cap', name: 'Cap' } as any
       });
       usePerpsStore.setState({
+        loaded: true,
+        burnerLoadError: null,
+        hydratedAccountPublicKey: 'pk_burner_cap',
+        hydratedApiUrl: mockSnapshot.config.perps.apiUrl,
         burners: [1, 2, 3, 4].map(i => ({ index: i - 1, address: `0x${String(i).repeat(40)}` })) as any
       });
       usePredictionsStore.setState({
+        exposureHydrated: true,
+        burnerLoadError: null,
+        hydratedAccountPublicKey: 'pk_burner_cap',
+        hydratedApiUrl: mockSnapshot.config.predictions.apiUrl,
         burners: [5, 6, 7, 8].map(i => ({ index: i - 5, address: `0x${String(i).repeat(40)}` })) as any
       });
       useAlertsStore.setState({ hydrated: true });
@@ -2071,6 +2174,93 @@ describe('useAlertsCoordinator', () => {
       unmount();
     } finally {
       mockIsMobile = false;
+      jest.useRealTimers();
+    }
+  });
+
+  it.each([
+    { exposure: 'verified', current: true },
+    { exposure: 'a previous provider on the same account', current: false }
+  ])('R5 generated Watch rules use $exposure exposure', async ({ current }) => {
+    const { AlertsApiClient } = jest.requireActual<typeof import('./api-client')>('./api-client');
+    const accountPublicKey = 'pk_coord';
+    const initialPerps = usePerpsStore.getState();
+    const initialPredictions = usePredictionsStore.getState();
+    usePerpsStore.setState({
+      loaded: true,
+      burnerLoadError: null,
+      hydratedAccountPublicKey: accountPublicKey,
+      hydratedApiUrl: current ? mockSnapshot.config.perps.apiUrl : 'https://old-perps.example',
+      burners: [{ index: 0, address: `0x${'a'.repeat(40)}` }] as typeof initialPerps.burners
+    });
+    usePredictionsStore.setState({
+      exposureHydrated: true,
+      burnerLoadError: null,
+      hydratedAccountPublicKey: accountPublicKey,
+      hydratedApiUrl: current ? mockSnapshot.config.predictions.apiUrl : 'https://old-predictions.example',
+      burners: [{ index: 0, address: `0x${'b'.repeat(40)}` }] as typeof initialPredictions.burners,
+      burnerSnapshots: {
+        0: { holdings: [{ outcomeId: 41, shares: '1' }] }
+      } as typeof initialPredictions.burnerSnapshots
+    });
+    useAlertsStore.setState({ hydrated: true });
+    useAlertsStore.getState().setPreferences({ enabled: true, remotePushOptIn: true, burnerWatchOptIn: true });
+
+    const putBodies: string[] = [];
+    const response = (body: unknown) =>
+      ({ ok: true, status: 200, text: async () => JSON.stringify(body) }) as Response;
+    const client = new AlertsApiClient({
+      signer: {
+        getPublicKey: async () => 'fixture_public_key',
+        signLogin: async () => 'fixture_signature',
+        getE2eePublicKey: async () => null,
+        decryptEnvelope: async () => null
+      },
+      fetchImpl: async (input, init) => {
+        const url = new URL(String(input));
+        if (url.origin !== 'https://alerts.bread.example') throw new Error('Unexpected alerts endpoint');
+        if (url.pathname === '/v1/auth/nonce') return response({ nonce: 'fixture_nonce' });
+        if (url.pathname === '/v1/auth/login') {
+          return response({ accessToken: 'fixture_token', expiresIn: 3600, profileId: 'prof_1' });
+        }
+        if (url.pathname === '/v1/rules/sync' && init?.method === 'PUT') {
+          putBodies.push(String(init.body));
+          return response({ ok: true });
+        }
+        throw new Error('Unexpected alerts request');
+      }
+    });
+    const originalSync = mockSyncRules.getMockImplementation()!;
+    mockSyncRules.mockImplementation((...args) => Reflect.apply(client.syncRules, client, args));
+    jest.useFakeTimers();
+    const view = render(<CoordinatorHarness />);
+    try {
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(400);
+      });
+      expect(putBodies).toHaveLength(1);
+      const body = JSON.parse(putBodies[0]!) as {
+        rules: Array<{ kind: string; accountRef?: string; network: string }>;
+        incompleteWatchCategories: string[];
+      };
+      expect(putBodies[0]).not.toContain(accountPublicKey);
+      if (current) {
+        expect(body.rules.map(({ kind, accountRef, network }) => ({ kind, accountRef, network }))).toEqual(
+          ['perps_margin_health', 'perps_fill', 'prediction_fill', 'prediction_settlement'].map(kind => ({
+            kind,
+            accountRef: accountRefForPublicKey(accountPublicKey),
+            network: 'mainnet'
+          }))
+        );
+      } else {
+        expect(body.rules.map(rule => rule.kind)).toEqual([]);
+        expect(body.incompleteWatchCategories).toEqual(['perps', 'predictions']);
+      }
+    } finally {
+      view.unmount();
+      mockSyncRules.mockImplementation(originalSync);
+      usePerpsStore.setState(initialPerps);
+      usePredictionsStore.setState(initialPredictions);
       jest.useRealTimers();
     }
   });
@@ -2463,6 +2653,10 @@ describe('useAlertsCoordinator', () => {
         noteTagWakeupOptIn: true
       });
       usePredictionsStore.setState({
+        exposureHydrated: true,
+        burnerLoadError: null,
+        hydratedAccountPublicKey: 'pk_watch_1',
+        hydratedApiUrl: mockSnapshot.config.predictions.apiUrl,
         burners: [{ index: 0, address: '0x2222222222222222222222222222222222222222' } as any],
         burnerSnapshots: {
           0: {
