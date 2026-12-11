@@ -430,6 +430,69 @@ describe('RewardsRoot & satellite components', () => {
     }
   });
 
+  it('clears the previous-season quest badge and claim buttons at rollover', () => {
+    const seasonEnd = SEASON_1_START_MS + SEASON_DURATION_MS;
+    jest.useFakeTimers({ now: seasonEnd - 1 });
+    try {
+      seedStore({ quests: claimableQuests() });
+      render(<RewardsRoot initialTab="quests" />);
+
+      expect(screen.getByTestId('segmented-control-badge')).toBeInTheDocument();
+      expect(screen.getByTestId('rewards-claim-quest-wk-send-1')).toBeInTheDocument();
+
+      act(() => {
+        jest.advanceTimersByTime(1);
+      });
+
+      expect(screen.queryByTestId('segmented-control-badge')).toBeNull();
+      expect(screen.queryByTestId('rewards-claim-quest-wk-send-1')).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('clears the previous-season tier, carryover and points at rollover', () => {
+    const seasonEnd = SEASON_1_START_MS + SEASON_DURATION_MS;
+    jest.useFakeTimers({ now: seasonEnd - 1 });
+    try {
+      seedStore();
+      render(<RewardsRoot initialTab="tiers" />);
+
+      expect(screen.getByTestId('rewards-current-tier-pill')).toHaveTextContent('Silver');
+      expect(screen.getByTestId('rewards-carryover-pill')).toBeInTheDocument();
+      expect(screen.getByTestId('rewards-tiers-tab')).toHaveTextContent('rewardsTierTotalPts(pts=2,750)');
+
+      act(() => {
+        jest.advanceTimersByTime(1);
+      });
+
+      expect(screen.getByTestId('rewards-current-tier-pill')).toHaveTextContent('Starter');
+      expect(screen.queryByTestId('rewards-carryover-pill')).toBeNull();
+      expect(screen.getByTestId('rewards-tiers-tab')).toHaveTextContent('rewardsTierTotalPts(pts=0)');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('drops previous-season claim clicks before the rollover timer fires', async () => {
+    const seasonEnd = SEASON_1_START_MS + SEASON_DURATION_MS;
+    jest.useFakeTimers({ now: seasonEnd - 1 });
+    try {
+      seedStore({ quests: claimableQuests() });
+      render(<RewardsRoot initialTab="quests" />);
+
+      const claimButton = screen.getByTestId('rewards-claim-quest-wk-send-1');
+      jest.setSystemTime(seasonEnd);
+      await act(async () => {
+        fireEvent.click(claimButton);
+      });
+
+      expect(mockClaimQuest).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('clears metrics from a previous window with the same season ID', () => {
     jest.useFakeTimers({ now: SEASON_1_START_MS + 1000 });
     try {
