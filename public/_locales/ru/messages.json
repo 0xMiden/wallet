@@ -2995,6 +2995,50 @@
     "message": "Автопринятие",
     "englishSource": "Auto accept"
   },
+  "swapOrderType": {
+    "message": "Тип ордера",
+    "englishSource": "Order type"
+  },
+  "swapOrderTypePrivateHelp": {
+    "message": "Этот ордер можете видеть только вы и система исполнения ордеров.",
+    "englishSource": "Only you and the solver see this order."
+  },
+  "swapOrderTypePublicHelp": {
+    "message": "Этот ордер доступен всем в блокчейне.",
+    "englishSource": "Anyone can see this order on chain."
+  },
+  "swapsPaused": {
+    "message": "Обмены приостановлены. Повторите попытку через некоторое время.",
+    "englishSource": "Swaps are paused. Try again shortly."
+  },
+  "swapSolverStatus": {
+    "message": "Система исполнения ордеров",
+    "englishSource": "Solver"
+  },
+  "swapSolverPostPending": {
+    "message": "Отправка в систему исполнения ордеров",
+    "englishSource": "Sending to solver"
+  },
+  "swapSolverPostSlow": {
+    "message": "Ордер ещё не поступил в систему исполнения",
+    "englishSource": "Not yet with the solver"
+  },
+  "swapSolverPostLive": {
+    "message": "Ожидание встречного ордера",
+    "englishSource": "Waiting for a match"
+  },
+  "swapSolverPostSettling": {
+    "message": "Ордер исполняется",
+    "englishSource": "Filling"
+  },
+  "swapSolverPostRejected": {
+    "message": "Система исполнения не приняла ордер. Средства возвращаются.",
+    "englishSource": "Not accepted by the solver. Returning funds."
+  },
+  "swapSolverPostRejectedOpen": {
+    "message": "Система исполнения не приняла ордер. Он останется открытым, пока не истечёт срок его действия или пока вы его не отмените.",
+    "englishSource": "Not accepted by the solver. The order stays open until it expires or you cancel it."
+  },
   "swapSameToken": {
     "message": "Выберите два разных жетона для обмена.",
     "englishSource": "Pick two different tokens to swap."
@@ -5281,6 +5325,18 @@
   "swapReviewHeadline": {
     "message": "Обменять $offer$ примерно на $request$",
     "englishSource": "Swap $offer$ for about $request$",
+    "placeholders": {
+      "offer": {
+        "content": "$1"
+      },
+      "request": {
+        "content": "$2"
+      }
+    }
+  },
+  "swapReviewHeadlinePrivate": {
+    "message": "Обменять $offer$ примерно на $request$ приватно",
+    "englishSource": "Swap Privately $offer$ for about $request$",
     "placeholders": {
       "offer": {
         "content": "$1"

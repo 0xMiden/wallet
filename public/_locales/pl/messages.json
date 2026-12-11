@@ -2994,6 +2994,50 @@
     "message": "Automatyczna akceptacja",
     "englishSource": "Auto accept"
   },
+  "swapOrderType": {
+    "message": "Typ zlecenia",
+    "englishSource": "Order type"
+  },
+  "swapOrderTypePrivateHelp": {
+    "message": "Tylko Ty i solver możecie zobaczyć to zlecenie.",
+    "englishSource": "Only you and the solver see this order."
+  },
+  "swapOrderTypePublicHelp": {
+    "message": "Każdy może zobaczyć to zlecenie w łańcuchu.",
+    "englishSource": "Anyone can see this order on chain."
+  },
+  "swapsPaused": {
+    "message": "Wymiany są wstrzymane. Spróbuj ponownie za chwilę.",
+    "englishSource": "Swaps are paused. Try again shortly."
+  },
+  "swapSolverStatus": {
+    "message": "Solver",
+    "englishSource": "Solver"
+  },
+  "swapSolverPostPending": {
+    "message": "Wysyłanie do solvera",
+    "englishSource": "Sending to solver"
+  },
+  "swapSolverPostSlow": {
+    "message": "Zlecenie nie dotarło jeszcze do solvera",
+    "englishSource": "Not yet with the solver"
+  },
+  "swapSolverPostLive": {
+    "message": "Oczekiwanie na dopasowanie",
+    "englishSource": "Waiting for a match"
+  },
+  "swapSolverPostSettling": {
+    "message": "Realizacja zlecenia",
+    "englishSource": "Filling"
+  },
+  "swapSolverPostRejected": {
+    "message": "Solver nie przyjął zlecenia. Środki są zwracane.",
+    "englishSource": "Not accepted by the solver. Returning funds."
+  },
+  "swapSolverPostRejectedOpen": {
+    "message": "Solver nie przyjął zlecenia. Zlecenie pozostaje otwarte, dopóki nie wygaśnie lub go nie anulujesz.",
+    "englishSource": "Not accepted by the solver. The order stays open until it expires or you cancel it."
+  },
   "swapSameToken": {
     "message": "Wybierz dwa różne żetony, które chcesz zamienić.",
     "englishSource": "Pick two different tokens to swap."
@@ -5280,6 +5324,18 @@
   "swapReviewHeadline": {
     "message": "Wymień $offer$ na około $request$",
     "englishSource": "Swap $offer$ for about $request$",
+    "placeholders": {
+      "offer": {
+        "content": "$1"
+      },
+      "request": {
+        "content": "$2"
+      }
+    }
+  },
+  "swapReviewHeadlinePrivate": {
+    "message": "Wymień prywatnie $offer$ na około $request$",
+    "englishSource": "Swap Privately $offer$ for about $request$",
     "placeholders": {
       "offer": {
         "content": "$1"
