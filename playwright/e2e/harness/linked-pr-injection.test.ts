@@ -746,6 +746,7 @@ describe('every install a push or a dispatch can run injects the linked PRs firs
       'e2e-usdcx-live.yml mobile-usdcx-live-executor: push 200, dispatch 285',
       'e2e-usdcx.yml chrome-usdcx-arc: push 210, dispatch 240',
       'e2e-usdcx.yml chrome-usdcx-l2: push 325, dispatch 355',
+      'pages.yml ci-funds: push 30, dispatch 110',
       'pr-e2e-earn.yml earn-e2e: push 120, dispatch 270',
       'pr-e2e-local.yml chrome-local: push 120, dispatch 270',
       'pr-e2e-swap.yml swap-e2e: push 120, dispatch 270',

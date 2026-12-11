@@ -80,6 +80,16 @@ jobs:
         if: steps.inject-web-sdk.outputs.patched == 'true' || steps.inject-guardian.outputs.patched == 'true'
         uses: ./.github/actions/yarn-install
 
+      # The key's balances before the suites, for this job's cost row on the CI funds page. By its public address:
+      # the step gets no secret.
+      - name: Record the CI funds at the start
+        continue-on-error: true
+        timeout-minutes: 10
+        uses: ./.github/actions/ci-funds-snapshot
+        with:
+          sources: testnet-usdcx-harness-evm
+          phase: start
+
       # With package.json's kernel pin, or a linked client or Protocol PR, this exports MIDEN_CLIENT_BIN, and the
       # runner then uses that CLI instead of installing its own.
       - name: Install miden-client-cli
@@ -175,6 +185,16 @@ jobs:
             cat test-results/usdcx-payout-fees.md >> "$GITHUB_STEP_SUMMARY"
           fi
 
+      - name: Record the CI funds at the end
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 10
+        uses: ./.github/actions/ci-funds-snapshot
+        with:
+          sources: testnet-usdcx-harness-evm
+          phase: end
+          job-status: ${{ job.status }}
+
   # After the Arc job, red or green: its suites leave nothing pending on Base Sepolia, Arbitrum Sepolia or Ethereum
   # Sepolia, so a red one cannot break a proof here. Never in a cancelled run. This job's own setup guards the key: a
   # failed step skips usdcx-in-l2 and, through its condition, usdcx-burn-l2. `needs` also keeps the two jobs from
@@ -222,6 +242,16 @@ jobs:
       - name: Install dependencies (linked PRs injected)
         if: steps.inject-web-sdk.outputs.patched == 'true' || steps.inject-guardian.outputs.patched == 'true'
         uses: ./.github/actions/yarn-install
+
+      # The key's balances before the suites, for this job's cost row on the CI funds page. By its public address:
+      # the step gets no secret.
+      - name: Record the CI funds at the start
+        continue-on-error: true
+        timeout-minutes: 10
+        uses: ./.github/actions/ci-funds-snapshot
+        with:
+          sources: testnet-usdcx-harness-evm
+          phase: start
 
       # With package.json's kernel pin, or a linked client or Protocol PR, this exports MIDEN_CLIENT_BIN, and the
       # runner then uses that CLI instead of installing its own.
@@ -298,3 +328,13 @@ jobs:
           if [ -f test-results/usdcx-payout-fees.md ]; then
             cat test-results/usdcx-payout-fees.md >> "$GITHUB_STEP_SUMMARY"
           fi
+
+      - name: Record the CI funds at the end
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 10
+        uses: ./.github/actions/ci-funds-snapshot
+        with:
+          sources: testnet-usdcx-harness-evm
+          phase: end
+          job-status: ${{ job.status }}

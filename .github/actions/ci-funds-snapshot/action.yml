@@ -1,0 +1,56 @@
+name: CI funds snapshot
+description: >-
+  Records the balances of the CI funds sources a job spends from (scripts/ci-funds/catalog.mjs), at the start or the
+  end of the job. It takes NO secret: it reads the sources' public addresses from the published CI funds page, which
+  the Pages workflow derives from the secrets, and their balances by address. The end step uploads both snapshots as
+  the artifact ci-funds-run-<run>-<attempt>-<job>[-<label>], which the Pages workflow turns into the job's cost row on
+  /ci-funds/. It needs the dependencies installed. A failed read gives a warning and never fails the job; the caller
+  also sets continue-on-error.
+
+inputs:
+  phase:
+    description: start or end
+    required: true
+  sources:
+    description: Comma-separated source ids from scripts/ci-funds/catalog.mjs.
+    required: true
+  chains:
+    description: Comma-separated EVM chain ids to read; empty reads every chain of the source's network.
+    required: false
+    default: ''
+  label:
+    description: Tells apart the jobs of a matrix (for example the matrix value). Optional.
+    required: false
+    default: ''
+  job-status:
+    description: The job's status at the end step (job.status).
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Take the ${{ inputs.phase }} snapshot
+      shell: bash
+      env:
+        CI_FUNDS_PHASE: ${{ inputs.phase }}
+        CI_FUNDS_SOURCES: ${{ inputs.sources }}
+        CI_FUNDS_CHAINS: ${{ inputs.chains }}
+        CI_FUNDS_JOB_LABEL: ${{ inputs.label }}
+        CI_FUNDS_JOB_STATUS: ${{ inputs.job-status }}
+      run: |
+        case "$CI_FUNDS_PHASE" in start|end) ;; *) echo "::error::phase must be start or end"; exit 1 ;; esac
+        dir="$RUNNER_TEMP/ci-funds-run"
+        mkdir -p "$dir"
+        if ! timeout 8m node scripts/ci-funds/run.mjs --phase "$CI_FUNDS_PHASE" --out "$dir/$CI_FUNDS_PHASE.json"; then
+          echo "::warning title=CI funds snapshot::The $CI_FUNDS_PHASE snapshot failed, so this job has no cost row."
+        fi
+
+    - name: Upload the snapshots
+      if: inputs.phase == 'end'
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      with:
+        name: ci-funds-run-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}${{ inputs.label != '' && format('-{0}', inputs.label) || '' }}
+        path: ${{ runner.temp }}/ci-funds-run/
+        retention-days: 90
+        if-no-files-found: ignore

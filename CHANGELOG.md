@@ -2,6 +2,7 @@
 
 ## 1.19.2 (TBD)
 
+- [CHANGE][ci] Publish a CI funds page at /ci-funds/ on GitHub Pages: the balances of the testnet and mainnet CI addresses, derived from the repository secrets by the Pages workflow, and the balance change of each run of the USDCx workflows.
 - [FEAT][all] Add Private Claimable Payment Links (Bread Links) & Multi-Claim Red Packets across Chrome Extension, Desktop, iOS (with native iMessage App Extension), and Android with Level-1 sharing via Telegram, WhatsApp, Signal, system share sheet, copy link, and QR code (#2596).
 - [FEAT][all] Unify Pulse, Spot, Perps, and Prediction Markets into the Markets tab with shared watchlist persistence, Cmd+K cross-venue search, privacy balance redaction, and remote kill-switch and geo-eligibility gating. Perps charts update live while preserving the viewport.
 - [CHANGE][ci] Cover One Click response handling and Predictions funding recovery edge cases.
