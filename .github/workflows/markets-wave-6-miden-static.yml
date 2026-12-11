@@ -1,0 +1,51 @@
+name: Markets expected storage attachment type failure
+run-name: Markets expected storage attachment type failure 32f44ea6bbb1a7529a36c05b1a5f1c8ef5e6c7f5
+on:
+  push:
+    branches: [ci/markets-w6-storage-attachment-red-20261211]
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  storage-privacy:
+    name: storage-privacy
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out frozen Markets source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 32f44ea6bbb1a7529a36c05b1a5f1c8ef5e6c7f5
+          persist-credentials: false
+      - name: Verify frozen Markets source
+        run: test "$(git rev-parse HEAD)" = "32f44ea6bbb1a7529a36c05b1a5f1c8ef5e6c7f5"
+      - name: Use Node 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Inject linked web-sdk PR
+        uses: ./.github/actions/inject-linked-web-sdk-pr
+      - name: Inject linked guardian PR
+        uses: ./.github/actions/inject-linked-guardian-pr
+      - name: Run Install
+        uses: ./.github/actions/yarn-install
+      - name: Prove pre-fix storage attachment type mismatch
+        run: |
+          cat > tsconfig.storage-privacy-proof.json <<'TS_CONFIG'
+          {
+            "extends": "./tsconfig.json",
+            "include": [
+              "src/react-app.d.ts",
+              "src/lib/miden/front/storage.ts",
+              "src/lib/miden/front/storage.test.ts"
+            ]
+          }
+          TS_CONFIG
+          set +e
+          yarn tsc --noEmit --project tsconfig.storage-privacy-proof.json > "$RUNNER_TEMP/attachment-types.log" 2>&1
+          test_status=$?
+          set -e
+          cat "$RUNNER_TEMP/attachment-types.log"
+          test "$test_status" -eq 2
+          grep -Eq 'src/lib/miden/front/storage.test.ts\([0-9]+,[0-9]+\): error TS2322:' "$RUNNER_TEMP/attachment-types.log"
+          grep -Fq 'Promise<boolean | void>' "$RUNNER_TEMP/attachment-types.log"
