@@ -1090,10 +1090,7 @@ export function useAlertsCoordinator(): void {
       ...context,
       isCurrentWalletScope,
       resolveCurrentRemoteConfig: getBridgeConfigSnapshot,
-      resolveCurrentPreferences: () => {
-        const preferences = useAlertsStore.getState().preferences;
-        return cancelled ? { ...preferences, remotePushOptIn: false } : preferences;
-      }
+      resolveCurrentPreferences: () => useAlertsStore.getState().preferences
     };
     const allowsRequest = () =>
       !cancelled &&
@@ -1149,6 +1146,7 @@ export function useAlertsCoordinator(): void {
               quietHours: currentPreferences.quietHours,
               categories: currentPreferences.categories,
               accountPublicKey,
+              canStart: allowsRequest,
               ...(effectiveToken ? { pushToken: effectiveToken } : {})
             });
             if (!registration.registered) return;

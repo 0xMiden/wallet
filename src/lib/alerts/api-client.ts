@@ -138,6 +138,7 @@ export interface RegisterDeviceParams {
   quietHours?: AlertQuietHours;
   categories?: AlertPreferences['categories'];
   accountPublicKey?: string;
+  canStart?: () => boolean;
 }
 
 export interface RemoteInboxRawItem {
@@ -931,6 +932,7 @@ export class AlertsApiClient {
         'PUT',
         '/v1/devices',
         () => {
+          if (!attemptedDeviceId && params.canStart?.() === false) throw new AlertsRequestCancelled();
           const preferences = context.resolveCurrentPreferences?.();
           privacyMode = preferences?.privacyMode ?? params.privacyMode;
           quietHours = preferences?.quietHours ?? params.quietHours;
