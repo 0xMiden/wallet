@@ -244,7 +244,7 @@ export function evaluateQuests(input: EvaluateQuestsInput): EvaluateQuestsOutput
 
   const buildWeeklyForWeek = (
     targetWeekKey: string
-  ): { slots: RewardsQuestProgress[]; sweep: RewardsQuestProgress; allTemplates: RewardsQuestProgress[] } => {
+  ): { slots: RewardsQuestProgress[]; sweep: RewardsQuestProgress; claimCatalog: RewardsQuestProgress[] } => {
     const wPeriodKey = `${seasonId}:${targetWeekKey}`;
     const weekReceipts = receipts.filter(r => r.utcWeek === targetWeekKey);
     let weekSwapUsd = 0;
@@ -434,7 +434,9 @@ export function evaluateQuests(input: EvaluateQuestsInput): EvaluateQuestsOutput
     const verifiedSlots: RewardsQuestProgress[] = [];
     let completedPools = 0;
     const slots = [slot1Pool, slot2Pool, slot3Pool].flatMap((pool, i) => {
-      const catalog = pool.map(tpl => buildQuest({ ...tpl, category: 'weekly', periodKey: wPeriodKey, claimedQuestKeys }));
+      const catalog = pool.map(tpl =>
+        buildQuest({ ...tpl, category: 'weekly', periodKey: wPeriodKey, claimedQuestKeys })
+      );
       if (catalog.some(quest => quest.completed)) completedPools += 1;
       const [recorded] = recordedQuests(catalog, claimedQuestKeys);
       if (recorded) {
@@ -461,10 +463,10 @@ export function evaluateQuests(input: EvaluateQuestsInput): EvaluateQuestsOutput
       claimedQuestKeys
     });
 
-    return { slots, sweep, allTemplates: [...verifiedSlots, sweep] };
+    return { slots, sweep, claimCatalog: [...verifiedSlots, sweep] };
   };
 
-  const { slots: weeklySlots, sweep: weeklySweep, allTemplates: currentWeekCatalog } = buildWeeklyForWeek(weekKey);
+  const { slots: weeklySlots, sweep: weeklySweep, claimCatalog: currentWeekCatalog } = buildWeeklyForWeek(weekKey);
 
   // ---------------------------------------------------------------------------
   // 3. Seasonal Milestones (1,250 pts total = 300 + 300 + 350 + 300)
@@ -472,7 +474,7 @@ export function evaluateQuests(input: EvaluateQuestsInput): EvaluateQuestsOutput
   const pillarsClaimed = Number.isFinite(claimedQuestKeys[`${seasonId}:seasonal-pillars`]);
   // Older claims did not retain their assigned target. One was the minimum.
   const requiredSeasonalPillars = pillarsClaimed
-    ? input.claimedSeasonalPillarTarget ?? 1
+    ? (input.claimedSeasonalPillarTarget ?? 1)
     : Math.max(1, Math.min(3, availableWeeklyPillars));
   const seasonalQuests: RewardsQuestProgress[] = [
     buildQuest({
@@ -568,8 +570,7 @@ export function evaluateQuests(input: EvaluateQuestsInput): EvaluateQuestsOutput
 
   const displayQuests = [...pioneerQuests, ...weeklySlots, weeklySweep, ...seasonalQuests, ...ecosystemQuests];
 
-  // Full verification catalog across ALL templates & historical weeks preserves validly earned
-  // claims if user switches platform (Desktop -> iOS), enters geo restriction, or rotates week.
+  // Reconstruct recorded awards for prior weeks independently of the current capability filter.
   const priorWeekCatalog: RewardsQuestProgress[] = [];
   const seenHistoricalWeeks = new Set<string>([weekKey]);
   const prefix = `${seasonId}:`;
@@ -581,7 +582,7 @@ export function evaluateQuests(input: EvaluateQuestsInput): EvaluateQuestsOutput
     const histWeek = rest.slice(0, colonIdx);
     if (!/^\d{4}-W\d{2}$/.test(histWeek) || seenHistoricalWeeks.has(histWeek)) continue;
     seenHistoricalWeeks.add(histWeek);
-    priorWeekCatalog.push(...buildWeeklyForWeek(histWeek).allTemplates);
+    priorWeekCatalog.push(...buildWeeklyForWeek(histWeek).claimCatalog);
   }
 
   const verificationCatalog = [

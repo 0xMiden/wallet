@@ -74,6 +74,7 @@ export function sanitizeRewardsState(raw: unknown): RewardsPersistedState | null
   const feeTierId: RewardsTierId = r.feeTierId && VALID_TIER_IDS.has(r.feeTierId) ? r.feeTierId : tierId;
   const carryoverTierId: RewardsTierId | null =
     r.carryoverTierId && VALID_TIER_IDS.has(r.carryoverTierId) ? r.carryoverTierId : null;
+  const { claimedSeasonalPillarTarget } = r;
 
   return {
     version: 1,
@@ -135,8 +136,8 @@ export function sanitizeRewardsState(raw: unknown): RewardsPersistedState | null
             weekEndsInMs: 0
           },
     claimedQuestKeys: r.claimedQuestKeys && typeof r.claimedQuestKeys === 'object' ? { ...r.claimedQuestKeys } : {},
-    ...(r.claimedSeasonalPillarTarget === 1 || r.claimedSeasonalPillarTarget === 2 || r.claimedSeasonalPillarTarget === 3
-      ? { claimedSeasonalPillarTarget: r.claimedSeasonalPillarTarget }
+    ...(claimedSeasonalPillarTarget === 1 || claimedSeasonalPillarTarget === 2 || claimedSeasonalPillarTarget === 3
+      ? { claimedSeasonalPillarTarget }
       : {}),
     shieldGrantedKeys: r.shieldGrantedKeys && typeof r.shieldGrantedKeys === 'object' ? { ...r.shieldGrantedKeys } : {},
     notifiedKeys: r.notifiedKeys && typeof r.notifiedKeys === 'object' ? { ...r.notifiedKeys } : {},
