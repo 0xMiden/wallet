@@ -62,6 +62,38 @@ final class RedPacketMessagesControllerTests: XCTestCase {
     }
 
     @MainActor
+    func testEmptyCompactShelfShowsOneCreateAction() {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let controller = ControllerProbe(store: AppGroupRedPacketStore(baseDirectory: directory))
+        controller.compact = true
+        controller.loadViewIfNeeded()
+        controller.renderShelf()
+
+        let actions = identifiedViews("bread-extension-create-cta", in: controller.view)
+        XCTAssertEqual(actions.count, 1)
+    }
+
+    @MainActor
+    func testAddToMessageOffersFeedbackWithoutAnActiveConversation() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = AppGroupRedPacketStore(baseDirectory: directory)
+        let packet = try stagePacket("keep-for-retry", in: store)
+        let controller = ControllerProbe(store: store)
+        controller.canInsertDraft = false
+        controller.loadViewIfNeeded()
+        controller.renderShelf()
+
+        let add = try XCTUnwrap(button("bread-extension-send-0", in: controller.view))
+        add.sendActions(for: .primaryActionTriggered)
+
+        XCTAssertNotNil(identifiedViews("bread-extension-add-feedback", in: controller.view).first as? UILabel)
+        XCTAssertTrue(controller.drafts.isEmpty)
+        XCTAssertTrue(controller.requestedStyles.isEmpty)
+        XCTAssertEqual(store.listActive(), [packet])
+    }
+
+    @MainActor
     func testShelfButtonsInsertTheSelectedDraftAndSendingRemovesOnlyThatPacket() throws {
         for compact in [true, false] {
             let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -82,8 +114,10 @@ final class RedPacketMessagesControllerTests: XCTestCase {
             drainMainQueue()
             XCTAssertEqual(store.listActive(), [selected, other])
             XCTAssertTrue(controller.requestedStyles.isEmpty)
+            XCTAssertNotNil(identifiedViews("bread-extension-add-feedback", in: controller.view).first as? UILabel)
 
             send.sendActions(for: .primaryActionTriggered)
+            XCTAssertTrue(identifiedViews("bread-extension-add-feedback", in: controller.view).isEmpty)
             let draft = try XCTUnwrap(controller.drafts.last)
             XCTAssertEqual(controller.drafts.count, 2)
             XCTAssertEqual(draft.url?.absoluteString, selected.shareUrl)
@@ -149,10 +183,13 @@ final class RedPacketMessagesControllerTests: XCTestCase {
 
     @MainActor
     private func button(_ identifier: String, in view: UIView) -> UIButton? {
-        if let button = view as? UIButton, button.accessibilityIdentifier == identifier {
-            return button
-        }
-        return view.subviews.lazy.compactMap { self.button(identifier, in: $0) }.first
+        identifiedViews(identifier, in: view).compactMap { $0 as? UIButton }.first
+    }
+
+    @MainActor
+    private func identifiedViews(_ identifier: String, in view: UIView) -> [UIView] {
+        let matches = view.accessibilityIdentifier == identifier ? [view] : []
+        return matches + view.subviews.flatMap { identifiedViews(identifier, in: $0) }
     }
 
     @MainActor
@@ -164,6 +201,7 @@ final class RedPacketMessagesControllerTests: XCTestCase {
 
     private final class ControllerProbe: MessagesViewController {
         var compact = false
+        var canInsertDraft = true
         var selection: URL?
         var drafts: [MSMessage] = []
         var completeInsertion: ((Error?) -> Void)?
@@ -182,7 +220,8 @@ final class RedPacketMessagesControllerTests: XCTestCase {
         }
 
         override func makeDraftInserter() -> DraftInsertion? {
-            { message, completion in
+            guard canInsertDraft else { return nil }
+            return { message, completion in
                 self.drafts.append(message)
                 self.completeInsertion = completion
             }
