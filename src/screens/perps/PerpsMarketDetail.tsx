@@ -38,7 +38,7 @@ import type { L2BookSnapshot } from 'lib/perps/types';
 import { useWalletStore } from 'lib/store';
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from 'lib/ui/drawer';
 import { cn } from 'lib/ui/util';
-import { navigate } from 'lib/woozie';
+import { HistoryAction, navigate } from 'lib/woozie';
 import { formatRulePriceDisplay } from 'screens/alerts/alert-formatting';
 import { AlertBellButton } from 'screens/alerts/AlertBellButton';
 import { QuickAlertDrawer } from 'screens/alerts/QuickAlertDrawer';
@@ -180,6 +180,7 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
     if (parsed.action !== 'trade') return;
     handledDeepLinkRef.current = rawRoute;
     const sideQuery = parsed.side === 'short' || parsed.side === 'long' ? `?side=${parsed.side}` : '';
+    navigate(parsed.pathname, HistoryAction.Replace);
     openGatedTrade(`/perps/trade/${encodeURIComponent(resolvedCoin)}${sideQuery}`);
   }, [alertScope, closeOnly, location.pathname, location.search, markInboxRead, market, openGatedTrade, resolvedCoin]);
 

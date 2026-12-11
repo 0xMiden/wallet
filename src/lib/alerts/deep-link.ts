@@ -71,7 +71,7 @@ export function parseAlertDeepLink(raw: unknown): ParsedAlertDeepLink {
   const qIndex = trimmed.indexOf('?');
   const rawPath = qIndex === -1 ? trimmed : trimmed.slice(0, qIndex);
   const rawQuery = qIndex === -1 ? '' : trimmed.slice(qIndex + 1);
-  if (rawPath.includes('..') || rawPath.includes('%') || rawQuery.includes('://')) return fallback;
+  if (rawPath.includes('..') || trimmed.includes('%') || rawQuery.includes('://')) return fallback;
 
   const queryPairs = rawQuery.split('&').flatMap((pair): QueryPair[] => {
     const eq = pair.indexOf('=');

@@ -65,7 +65,6 @@ function sanitizeSwAlertRoute(raw) {
     trimmed.length > 512 ||
     !trimmed.startsWith('/') ||
     trimmed.startsWith('//') ||
-    trimmed.includes('..') ||
     trimmed.includes('\\') ||
     trimmed.includes('#') ||
     trimmed.includes('%') ||
@@ -76,6 +75,7 @@ function sanitizeSwAlertRoute(raw) {
   var qIdx = trimmed.indexOf('?');
   var path = qIdx >= 0 ? trimmed.slice(0, qIdx) : trimmed;
   var query = qIdx >= 0 ? trimmed.slice(qIdx + 1) : '';
+  if (path.includes('..') || query.includes('://')) return fallback;
   var staticAllowed = [
     '/me', '/receive', '/settings', '/settings/notifications', '/markets', '/markets/spot',
     '/markets/perps', '/markets/predictions', '/alerts', '/history', '/swap', '/perps', '/predictions'
@@ -103,19 +103,18 @@ function sanitizeSwAlertRoute(raw) {
     if (route === 'prediction-position') return key === 'alertId' && alertId.test(value);
     return false;
   }
-  var safeParams = [];
-  var seen = new Set();
+  var safeValues = new Map();
   var pairs = query.split('&');
   for (var i = 0; i < pairs.length; i += 1) {
     var eq = pairs[i].indexOf('=');
     if (eq <= 0) continue;
     var key = pairs[i].slice(0, eq);
     var value = pairs[i].slice(eq + 1);
-    if (!seen.has(key) && allowed(key, value)) {
-      seen.add(key);
-      safeParams.push(key + '=' + value);
-    }
+    if (!safeValues.has(key) && allowed(key, value)) safeValues.set(key, value);
   }
+  var safeParams = ['tab', 'filter', 'view', 'action', 'side', 'to', 'alertId']
+    .filter(function (key) { return safeValues.has(key); })
+    .map(function (key) { return key + '=' + safeValues.get(key); });
   return safeParams.length > 0 ? path + '?' + safeParams.join('&') : path;
 }
 

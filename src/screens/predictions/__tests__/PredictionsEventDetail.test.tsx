@@ -22,10 +22,12 @@ jest.mock('webextension-polyfill', () =>
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string) => k, i18n: { resolvedLanguage: 'en' } })
 }));
+let mockAlertRoute = { pathname: '', search: '' };
 jest.mock('lib/woozie', () => ({
   ...jest.requireActual<typeof import('lib/woozie')>('lib/woozie'),
   createLocationState: () => ({ href: '/', historyPosition: 0 }),
   navigate: jest.fn(),
+  useLocation: () => ({ historyPosition: 0, ...mockAlertRoute }),
   goBack: jest.fn()
 }));
 let mockPresentation: 'mobile' | 'command' = 'mobile';
@@ -107,6 +109,7 @@ describe('PredictionsEventDetail', () => {
   beforeEach(async () => {
     jest.clearAllMocks();
     await seedPredictionsBalancePrivacy();
+    mockAlertRoute = { pathname: '', search: '' };
     mockCloseOnly = false;
     useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'mid1acct' } as never });
     mockPresentation = 'mobile';
@@ -187,6 +190,13 @@ describe('PredictionsEventDetail', () => {
     expect(entries).toEqual([
       expect.objectContaining({ title: 'Scalar', route: '/predictions/event/103', priceLabel: '46¢' })
     ]);
+  });
+
+  it('replaces the Prediction alert action before opening the trade', () => {
+    mockAlertRoute = { pathname: '/predictions/event/103', search: '?action=trade&side=1' };
+    render(<PredictionsEventDetail eventId={103} />);
+    expect(navigate).toHaveBeenNthCalledWith(1, '/predictions/event/103?side=1', HistoryAction.Replace);
+    expect(navigate).toHaveBeenNthCalledWith(2, '/predictions/trade/103?side=1&action=buy');
   });
 
   it('displays scalar implied value, chart empty message for <2 candles, order book, and Buy Yes CTA', async () => {

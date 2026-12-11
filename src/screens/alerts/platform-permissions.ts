@@ -10,7 +10,7 @@ import {
 } from 'lib/mobile/native-notifications';
 import { isDesktop, isExtension, isMobile } from 'lib/platform';
 import { detectPerpsPlatform } from 'lib/remote-config/availability';
-import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
+import { getBridgeConfigSnapshot, type BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { useWalletStore } from 'lib/store';
 
 export type AlertPermissionStatus = 'granted' | 'denied' | 'prompt' | 'unsupported';
@@ -107,23 +107,30 @@ export async function requestAlertNotificationPermission(
             .then(tokenRes => {
               const token = tokenRes.token?.trim();
               if (!token) return undefined;
+              const liveSnapshot = getBridgeConfigSnapshot();
               const freshPrefs = useAlertsStore.getState().preferences;
-              if (!isRemoteAlertsEligible({ remoteConfig, preferences: freshPrefs, platform })) {
+              const accountPublicKey = useWalletStore.getState().currentAccount?.publicKey;
+              if (
+                !accountPublicKey ||
+                !isRemoteAlertsEligible({ remoteConfig: liveSnapshot, preferences: freshPrefs, platform })
+              ) {
                 return undefined;
               }
               return sharedAlertsApiClient.registerDevice(
                 {
-                  remoteConfig,
+                  remoteConfig: liveSnapshot,
                   preferences: freshPrefs,
                   platform,
-                  resolveCurrentPreferences: () => useAlertsStore.getState().preferences
+                  resolveCurrentPreferences: () => useAlertsStore.getState().preferences,
+                  resolveCurrentRemoteConfig: getBridgeConfigSnapshot,
+                  isCurrentWalletScope: () => useWalletStore.getState().currentAccount?.publicKey === accountPublicKey
                 },
                 {
                   platform,
                   pushToken: token,
                   privacyMode: freshPrefs.privacyMode,
                   quietHours: freshPrefs.quietHours,
-                  accountPublicKey: useWalletStore.getState().currentAccount?.publicKey ?? undefined
+                  accountPublicKey
                 }
               );
             })

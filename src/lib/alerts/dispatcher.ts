@@ -11,7 +11,9 @@ import { setPendingAlertDeepLink } from './pending-deep-link';
 import { isWithinQuietHours } from './quiet-hours';
 import {
   buildAlertScopeKey,
+  claimLocalAlertDelivery,
   finishOsSnoozeClaim,
+  inCurrentAlertsStorageTurn,
   splitAlertScopeKey,
   syncOsSnoozes,
   useAlertsStore,
@@ -51,7 +53,7 @@ export type PlatformNotificationSink = (
 ) => Promise<void> | void;
 
 export interface DispatchAlertResult {
-  status: 'dispatched' | 'inbox_only_quiet' | 'suppressed_disabled' | 'suppressed_cooldown';
+  status: 'dispatched' | 'inbox_only_quiet' | 'suppressed_disabled' | 'suppressed_cooldown' | 'suppressed_unavailable';
   item?: AlertInboxItem;
   escalated?: boolean;
 }
@@ -141,25 +143,13 @@ function makeInboxId(entityKey: string, nowMs: number): string {
   return `alrt_${deterministicNotificationId(entityKey)}_${nowMs.toString(36)}_${rand}`;
 }
 
-export function isOsDeliverySuppressed(
-  preferences: AlertPreferences,
-  severity: AlertSeverity,
-  bypassQuietHours: boolean | undefined,
-  nowMs: number
-): boolean {
-  if (preferences.focusMuteUntilMs !== null && nowMs < preferences.focusMuteUntilMs) {
-    const urgentOverride = severity === 'urgent' && (bypassQuietHours || preferences.quietHours.allowUrgent);
-    if (!urgentOverride) return true;
-  }
-  const quiet = {
-    ...preferences.quietHours,
-    timezone: preferences.quietHours.timezone || detectLocalTimezone()
-  };
-  if (isWithinQuietHours(quiet, nowMs)) {
-    const urgentOverride = severity === 'urgent' && (bypassQuietHours || quiet.allowUrgent);
-    if (!urgentOverride) return true;
-  }
-  return false;
+export function isOsDeliverySuppressed(preferences: AlertPreferences, severity: AlertSeverity, nowMs: number): boolean {
+  if (severity === 'urgent' && preferences.quietHours.allowUrgent) return false;
+  if (preferences.focusMuteUntilMs !== null && nowMs < preferences.focusMuteUntilMs) return true;
+  return isWithinQuietHours(
+    { ...preferences.quietHours, timezone: preferences.quietHours.timezone || detectLocalTimezone() },
+    nowMs
+  );
 }
 
 function syncUnreadBadge(scope: string): void {
@@ -182,27 +172,10 @@ function syncUnreadBadge(scope: string): void {
 
 export async function dispatchAlertEvent(
   input: AlertDispatchInput & { ruleArmRev?: number },
-  options?: { nowMs?: number }
+  options?: { nowMs?: number; fallbackSink?: PlatformNotificationSink }
 ): Promise<DispatchAlertResult> {
   const nowMs = options?.nowMs ?? Date.now();
-  const store = useAlertsStore.getState();
-  const { preferences } = store;
-
-  if (!preferences.enabled || !preferences.categories[input.category]) {
-    return { status: 'suppressed_disabled' };
-  }
-
-  const cooldownMs = input.cooldownMs ?? 0;
-  const dedupResult = store.shouldDispatchAndRecord(
-    input.dedupKey,
-    input.severity,
-    cooldownMs,
-    Boolean(input.bypassCooldown),
-    nowMs
-  );
-  if (!dedupResult.allowed) {
-    return { status: 'suppressed_cooldown' };
-  }
+  const runtime = getAlertsRuntimeContext();
 
   const accountPublicKey = input.accountPublicKey ?? runtimeAccountPublicKey ?? undefined;
   const network = input.network || runtimeNetwork;
@@ -239,44 +212,59 @@ export async function dispatchAlertEvent(
     createdAt: nowMs
   };
 
-  store.recordInboxItem(scope, item);
+  const claim = await claimLocalAlertDelivery(scope, item, input.cooldownMs ?? 0, Boolean(input.bypassCooldown));
+  if (claim.status !== 'claimed') return { status: claim.status };
+
+  const isCurrent = () =>
+    runtime.accountPublicKey === runtimeAccountPublicKey &&
+    runtime.network === runtimeNetwork &&
+    runtime.locked === runtimeLocked &&
+    Boolean(useAlertsStore.getState().inboxByScope[scope]?.some(candidate => candidate.id === item.id));
+  const stillStored = await inCurrentAlertsStorageTurn(async () => isCurrent()).catch(() => false);
+  if (!stillStored || !isCurrent()) return { status: 'suppressed_unavailable' };
+
   syncUnreadBadge(scope);
+  const { preferences } = useAlertsStore.getState();
+  const canDeliver = () => {
+    const current = useAlertsStore.getState().preferences;
+    return (
+      isCurrent() &&
+      current.enabled &&
+      current.categories[input.category] &&
+      !isOsDeliverySuppressed(current, input.severity, nowMs)
+    );
+  };
+  if (!canDeliver()) return { status: 'inbox_only_quiet', item, escalated: claim.escalated };
 
-  const suppressed = isOsDeliverySuppressed(
-    preferences,
-    input.severity,
-    input.bypassQuietHours || dedupResult.escalated,
-    nowMs
-  );
-  if (suppressed) {
-    return { status: 'inbox_only_quiet', item, escalated: dedupResult.escalated };
-  }
-
-  if (platformSink) {
+  const sink = platformSink ?? options?.fallbackSink;
+  if (sink) {
     const osCopy = selectOsNotificationCopy(input, preferences);
     try {
-      await platformSink({
-        notificationId,
-        title: osCopy.title,
-        body: osCopy.body,
-        route,
-        category: input.category,
-        severity: input.severity,
-        channelId: resolveChannelId(input.category, input.severity),
-        primaryAction: item.primaryAction,
-        alertId: item.id,
-        ...(item.ruleId ? { ruleId: item.ruleId } : {}),
-        ...(item.ruleArmRev === undefined ? {} : { ruleArmRev: item.ruleArmRev }),
-        accountPublicKey,
-        network,
-        silent: input.severity === 'silent'
-      });
+      await sink(
+        {
+          notificationId,
+          title: osCopy.title,
+          body: osCopy.body,
+          route,
+          category: input.category,
+          severity: input.severity,
+          channelId: resolveChannelId(input.category, input.severity),
+          primaryAction: item.primaryAction,
+          alertId: item.id,
+          ...(item.ruleId ? { ruleId: item.ruleId } : {}),
+          ...(item.ruleArmRev === undefined ? {} : { ruleArmRev: item.ruleArmRev }),
+          accountPublicKey,
+          network,
+          silent: input.severity === 'silent'
+        },
+        canDeliver
+      );
     } catch {
       // Inbox already recorded the event cleanly; OS sink errors must not crash monitors
     }
   }
 
-  return { status: 'dispatched', item, escalated: dedupResult.escalated };
+  return { status: 'dispatched', item, escalated: claim.escalated };
 }
 
 /**
@@ -285,7 +273,7 @@ export async function dispatchAlertEvent(
  */
 export async function notifyIngestedAlertEvent(
   item: AlertInboxItem,
-  options?: { isPublicMarketAlert?: boolean; bypassQuietHours?: boolean; nowMs?: number; canDeliver?: () => boolean }
+  options?: { isPublicMarketAlert?: boolean; nowMs?: number; canDeliver?: () => boolean }
 ): Promise<DispatchAlertResult> {
   const nowMs = options?.nowMs ?? Date.now();
   const store = useAlertsStore.getState();
@@ -295,7 +283,7 @@ export async function notifyIngestedAlertEvent(
     return { status: 'suppressed_disabled', item };
   }
 
-  const suppressed = isOsDeliverySuppressed(preferences, item.severity, Boolean(options?.bypassQuietHours), nowMs);
+  const suppressed = isOsDeliverySuppressed(preferences, item.severity, nowMs);
   if (suppressed) {
     return { status: 'inbox_only_quiet', item };
   }

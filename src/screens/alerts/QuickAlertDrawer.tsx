@@ -187,8 +187,9 @@ export const QuickAlertDrawer: FC<QuickAlertDrawerProps> = ({ open, onOpenChange
         setDirection(editingRule.params.direction);
         setPctDirection('either');
         const rawProb = Number(editingRule.params.targetProbability);
-        const pctVal = Number.isFinite(rawProb) ? clampPctPoints(rawProb <= 1 ? rawProb * 100 : rawProb) : 60;
-        setTargetInput(String(pctVal));
+        const percent = rawProb <= 1 ? rawProb * 100 : rawProb;
+        const pctVal = Number.isFinite(percent) ? Math.min(99, Math.max(1, percent)) : 60;
+        setTargetInput(String(Number(pctVal.toFixed(2))));
         setPctInput('5');
         setRepeat(Boolean(editingRule.params.repeat));
       }

@@ -44,7 +44,7 @@ object PushAlertsNotifier {
         request: PushAlertsDisplayRequest
     ): Intent {
         val safeRoute = PushAlertsLogic.sanitizeAlertRoute(route)
-        return Intent(context, MainActivity::class.java).apply {
+        return Intent(context, PushAlertsNotificationActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(PushAlertsLogic.EXTRA_FROM_ALERT, true)
             putExtra(PushAlertsLogic.EXTRA_ROUTE, safeRoute)

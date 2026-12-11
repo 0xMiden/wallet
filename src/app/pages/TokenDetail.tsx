@@ -433,10 +433,9 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
     }
     if (parsed.action === 'trade' && handledDeepLinkRef.current !== rawRoute) {
       handledDeepLinkRef.current = rawRoute;
+      navigate(location.pathname, HistoryAction.Replace);
       if (isSwapEnabled()) {
         navigate({ pathname: '/swap', search: `?to=${tokenId}` });
-      } else {
-        navigate(location.pathname, HistoryAction.Replace);
       }
     }
   }, [alertScope, location.pathname, location.search, markInboxRead, tokenId]);

@@ -104,6 +104,7 @@ const SwapManager: React.FC<SwapManagerProps> = ({ defaultPair, onBusyChange }) 
   const lastQueryKeyRef = useRef<string | null>(
     pathname.startsWith('/swap') && search ? `${historyPosition}:${search}` : null
   );
+  const activeSwapHistoryPosition = useRef<typeof historyPosition | undefined>(historyPosition);
   const reviewGenerationRef = useRef(0);
   const { publicKey } = useAccount();
   const activeAccount = useRef(publicKey);
@@ -251,6 +252,7 @@ const SwapManager: React.FC<SwapManagerProps> = ({ defaultPair, onBusyChange }) 
   // user arrives at /swap (after this screen mounted inside the Home stack), and
   // a step reported before then would land in no flow at all.
   const currentStep = cardStack[cardStack.length - 1]?.name;
+
   useEffect(() => {
     if (!onSwapRoute) return;
     if (currentStep === SwapFlowStep.SwapAmounts) flowRef.current?.step('swap_amounts');
@@ -384,12 +386,17 @@ const SwapManager: React.FC<SwapManagerProps> = ({ defaultPair, onBusyChange }) 
     if (!pathname.startsWith('/swap')) {
       if (lastQueryKeyRef.current !== null) reviewGenerationRef.current += 1;
       lastQueryKeyRef.current = null;
+      activeSwapHistoryPosition.current = undefined;
       return;
     }
     if (submitting || spendingLimitChallenge !== undefined) return;
     const key = `${historyPosition}:${search}`;
+    const sameEntry = activeSwapHistoryPosition.current === historyPosition;
+    activeSwapHistoryPosition.current = historyPosition;
     if (lastQueryKeyRef.current === key) return;
     lastQueryKeyRef.current = key;
+    const isAlert = sameEntry || new URLSearchParams(search).has('alertId');
+    if (isAlert && (savedSwap || offerAmount || requestAmount)) return;
     const pair = resolveSwapQueryPair(search, getSwapTokens());
     if (!pair) return;
     reviewGenerationRef.current += 1;
@@ -403,7 +410,18 @@ const SwapManager: React.FC<SwapManagerProps> = ({ defaultPair, onBusyChange }) 
     if (cardStack.length > 1) {
       goBack();
     }
-  }, [cardStack.length, goBack, historyPosition, pathname, search, spendingLimitChallenge, submitting]);
+  }, [
+    cardStack.length,
+    goBack,
+    historyPosition,
+    offerAmount,
+    pathname,
+    requestAmount,
+    savedSwap,
+    search,
+    spendingLimitChallenge,
+    submitting
+  ]);
 
   // The review's Rate, verdict and fill-time lines come from the same quote as its amount, so they
   // hold with it: a held amount beside a live rate would show a price the swap does not use.

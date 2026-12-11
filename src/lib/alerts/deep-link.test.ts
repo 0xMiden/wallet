@@ -120,6 +120,23 @@ describe('alerts closed allowlist deep-link sanitizer', () => {
     expect(sanitizeAlertRoute('/receive/near-intents/row.99')).toBe('/receive/near-intents/row.99');
   });
 
+  it.each([
+    ['/perps/position/BTC?action=add-margin&unknown=1', '/perps/position/BTC?action=add-margin'],
+    ['/alerts?filter=urgent&tab=inbox&tab=rules', '/alerts?tab=inbox&filter=urgent'],
+    ['/swap?alertId=r2&to=MIDEN&to=USDC', '/swap?to=MIDEN&alertId=r2']
+  ])('matches canonical app and service-worker routes for %s', (raw, expected) => {
+    expect(sanitizeAlertRoute(raw)).toBe(expected);
+    expect(loadServiceWorker().sanitizeSwAlertRoute!(raw)).toBe(expected);
+  });
+
+  it.each(['/alerts?tab=inbox&source=https://example.test', '/alerts?tab=inbox&unknown=%25'])(
+    'keeps safe caller-specific defaults for invalid alert route %s',
+    raw => {
+      expect(sanitizeAlertRoute(raw)).toBe('/');
+      expect(loadServiceWorker().sanitizeSwAlertRoute!(raw)).toBe('/alerts');
+    }
+  );
+
   it('aligns public/sw.js sanitizeSwAlertRoute with the closed allowlist', () => {
     const swSanitize = loadServiceWorker().sanitizeSwAlertRoute!;
     expect(typeof swSanitize).toBe('function');
@@ -139,9 +156,7 @@ describe('alerts closed allowlist deep-link sanitizer', () => {
     expect(swSanitize('/token-detail/MIDEN?action=trade&alertId=a1')).toBe(
       '/token-detail/MIDEN?action=trade&alertId=a1'
     );
-    expect(swSanitize('/perps/position/ETH?action=close&redirect=https://evil.com')).toBe(
-      '/perps/position/ETH?action=close'
-    );
+    expect(swSanitize('/perps/position/ETH?action=close&redirect=https://evil.com')).toBe('/alerts');
     expect(swSanitize('/alerts?tab=inbox&tab=rules')).toBe('/alerts?tab=inbox');
     expect(swSanitize('/alerts?filter=unread')).toBe('/alerts');
     expect(swSanitize('/predictions/event/42?side=long')).toBe('/predictions/event/42');

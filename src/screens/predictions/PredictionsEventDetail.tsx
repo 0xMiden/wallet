@@ -30,7 +30,7 @@ import { usePredictionsStore } from 'lib/predictions/store';
 import type { CandleInterval, L2BookSnapshot, PredictionSideIndex } from 'lib/predictions/types';
 import { useWalletStore } from 'lib/store';
 import { cn } from 'lib/ui/util';
-import { navigate } from 'lib/woozie';
+import { HistoryAction, navigate } from 'lib/woozie';
 import { AlertBellButton } from 'screens/alerts/AlertBellButton';
 import { QuickAlertDrawer } from 'screens/alerts/QuickAlertDrawer';
 import { useAlertLocation } from 'screens/alerts/useAlertLocation';
@@ -272,6 +272,8 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
     }
 
     if (parsed.action === 'trade' && !closeOnly && !outcome.settled) {
+      const source = parsed.side ? `${parsed.pathname}?side=${parsed.side}` : parsed.pathname;
+      navigate(source, HistoryAction.Replace);
       const query = new URLSearchParams({ side: String(resolvedSide), action: 'buy' });
       const route = `/predictions/trade/${outcome.outcomeId}?${query.toString()}`;
       if (needsOnboarding && termsVersion) {

@@ -1,6 +1,5 @@
 import { LocalNotifications } from '@capacitor/local-notifications';
 
-import { InAppBrowser } from '@miden/dapp-browser';
 import { ALERT_DEFAULT_SNOOZE_MS } from 'lib/alerts/constants';
 import {
   dispatchAlertEvent,
@@ -47,6 +46,7 @@ const mockPushAddListener = jest.fn(async (_n: string, _cb: (ev: any) => void) =
 let mockPushAlertsAvailable = false;
 
 const mockPreferences = new Map<string, string>();
+const mockCloseAllDapps = jest.fn();
 
 jest.mock('@capacitor/core', () => {
   const core = jest.requireActual<typeof import('@capacitor/core')>('@capacitor/core');
@@ -100,7 +100,7 @@ jest.mock('@miden/dapp-browser', () => ({
     // PR-4 chunk 9: native-notifications now closes ALL active dApp
     // instances on notification tap, not just the legacy default slot.
     close: jest.fn(),
-    closeAll: jest.fn()
+    closeAll: () => mockCloseAllDapps()
   }
 }));
 
@@ -343,7 +343,7 @@ describe('native-notifications', () => {
         await setupNotificationTapListener();
         await capturedCallback!({ notification: { extra: { type: 'note_received', navigateTo: '/history' } } });
         jest.advanceTimersByTime(200);
-        expect(InAppBrowser.closeAll).not.toHaveBeenCalled();
+        expect(mockCloseAllDapps).not.toHaveBeenCalled();
         expect(navigate).not.toHaveBeenCalled();
       } finally {
         cleanup();
@@ -461,7 +461,7 @@ describe('native-notifications', () => {
 
       // PR-4 chunk 9: must call closeAll() so multi-instance dApps are
       // also torn down, not just the legacy default slot via close().
-      expect(InAppBrowser.closeAll).toHaveBeenCalled();
+      expect(mockCloseAllDapps).toHaveBeenCalled();
 
       jest.useRealTimers();
     });
@@ -625,7 +625,10 @@ describe('native-notifications', () => {
       expect(navigate).toHaveBeenCalledWith('/');
     });
 
-    it('keeps the matching fallback alert pending while the wallet is locked', async () => {
+    it.each([
+      ['/alerts?tab=inbox', false],
+      ['/perps/position/BTC?action=add-margin', true]
+    ])('keeps the matching fallback alert pending while the wallet is locked on %s', async (route, opensMargin) => {
       const previous = getAlertsRuntimeContext();
       const owner = { accountPublicKey: 'pk_fallback', network: 'mainnet' };
       const scope = buildAlertScopeKey(owner.accountPublicKey, owner.network);
@@ -639,7 +642,6 @@ describe('native-notifications', () => {
       try {
         await initNativeNotifications();
         markMobileNavigationReady();
-        const route = '/perps/position/BTC?action=add-margin';
         const delivered = await dispatchAlertEvent({
           ...owner,
           entityKey: 'fallback_margin',
@@ -659,7 +661,7 @@ describe('native-notifications', () => {
         await tap!({ notification });
         expect(navigate).not.toHaveBeenCalled();
         expect(await consumePendingAlertDeepLink()).toMatchObject({
-          route: `${route}&alertId=${delivered.item!.id}`,
+          route: opensMargin ? `${route}&alertId=${delivered.item!.id}` : route,
           alertId: delivered.item!.id
         });
         expect(useAlertsStore.getState().inboxByScope[scope]?.[0]?.readAt).toEqual(expect.any(Number));
@@ -831,6 +833,33 @@ describe('native-notifications', () => {
       expect((updated?.snoozedUntilMs ?? 0) > Date.now()).toBe(true);
     });
 
+    it('stops the native fallback if Alerts are disabled while PushAlerts is pending', async () => {
+      mockPushAlertsAvailable = true;
+      useAlertsStore.getState().setPreferences({ enabled: true });
+      mockPushShowLocalAlert.mockImplementationOnce(async () => {
+        useAlertsStore.getState().setPreferences({ enabled: false });
+        throw new Error('native show failed');
+      });
+      await initNativeNotifications();
+
+      await dispatchAlertEvent({
+        entityKey: 'native-fallback-guard',
+        dedupKey: 'native-fallback-guard',
+        kind: 'price_target',
+        category: 'prices',
+        severity: 'normal',
+        network: 'mainnet',
+        redactedTitle: 'Price alert',
+        redactedBody: 'Open Wallet',
+        detailedTitle: 'Price alert',
+        detailedBody: 'Price threshold reached',
+        route: '/alerts'
+      });
+
+      expect(mockPushShowLocalAlert).toHaveBeenCalledTimes(1);
+      expect(LocalNotifications.schedule).not.toHaveBeenCalled();
+    });
+
     it('covers PushAlerts error fallbacks, non-mobile token guards, silent skip, dApp browser close, and deferred ready timer', async () => {
       jest.useFakeTimers();
       try {
@@ -907,9 +936,14 @@ describe('native-notifications', () => {
         await setupNotificationTapListener();
         expect(actionCb).not.toBeNull();
         useAlertsStore.setState({ hydrated: false });
+        jest.mocked(navigate).mockClear();
         actionCb!({ type: 'navigate', route: '/perps' });
-        await jest.advanceTimersByTimeAsync(300);
-        expect(InAppBrowser.closeAll).toHaveBeenCalled();
+        await jest.advanceTimersByTimeAsync(199);
+        expect(navigate).not.toHaveBeenCalled();
+        await jest.advanceTimersByTimeAsync(1);
+        expect(navigate).toHaveBeenCalledTimes(1);
+        expect(navigate).toHaveBeenCalledWith('/perps');
+        expect(mockCloseAllDapps).toHaveBeenCalled();
 
         // Additional branch coverage: already granted PushAlerts, non-Error throw on registerForPush,
         // non-mobile & error guards on perps/predictions helpers, showMobileAlertNotification without primaryAction

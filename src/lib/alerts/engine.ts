@@ -114,6 +114,10 @@ function isRuleInactiveOrSnoozed(rule: AlertRuleBase, nowMs: number): 'active' |
   return 'active';
 }
 
+function thresholdDedupKey(entityKey: string, armRevision: number | undefined): string {
+  return armRevision === undefined ? entityKey : `${entityKey}:arm:${armRevision}`;
+}
+
 export function evaluateSpotPriceRule(
   rule: AlertRuleBase<'spot_price_target'>,
   quote: { price: number; updatedAtMs?: number } | undefined,
@@ -149,11 +153,12 @@ export function evaluateSpotPriceRule(
   const formattedCurrent = formatAlertPrice(quote.price);
   const verb = params.direction === 'above' ? 'crossed above' : 'dropped below';
   const titleKey = params.direction === 'above' ? 'alertsEnginePriceAboveTitle' : 'alertsEnginePriceBelowTitle';
+  const entityKey = `spot_price:${rule.id}`;
 
   return {
     dispatch: {
-      entityKey: `spot_price:${rule.id}`,
-      dedupKey: `spot_price:${rule.id}`,
+      entityKey,
+      dedupKey: thresholdDedupKey(entityKey, rule.armRevision),
       ruleId: rule.id,
       kind: 'price_target',
       category: 'prices',
@@ -222,11 +227,12 @@ export function evaluateSpotPctRule(
     : sanitizeAlertRoute(`/swap?alertId=${rule.id}`);
   const signedPct = `${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%`;
   const formattedCurrent = formatAlertPrice(quote.price);
+  const entityKey = `spot_pct:${rule.id}`;
 
   return {
     dispatch: {
-      entityKey: `spot_pct:${rule.id}`,
-      dedupKey: `spot_pct:${rule.id}`,
+      entityKey,
+      dedupKey: thresholdDedupKey(entityKey, rule.armRevision),
       ruleId: rule.id,
       kind: 'pct_move',
       category: 'prices',
@@ -293,11 +299,12 @@ export function evaluatePerpsPriceRule(
   const formattedTarget = formatAlertPrice(target);
   const formattedMid = formatAlertPrice(midPrice);
   const perpsTitleKey = params.direction === 'above' ? 'alertsEnginePerpsAboveTitle' : 'alertsEnginePerpsBelowTitle';
+  const entityKey = `perps_price:${rule.id}`;
 
   return {
     dispatch: {
-      entityKey: `perps_price:${rule.id}`,
-      dedupKey: `perps_price:${rule.id}`,
+      entityKey,
+      dedupKey: thresholdDedupKey(entityKey, rule.armRevision),
       ruleId: rule.id,
       kind: 'price_target',
       category: 'perps',
@@ -364,11 +371,12 @@ export function evaluatePerpsPctRule(
   const route = sanitizeAlertRoute(`/perps/market/${coin}?action=trade&alertId=${rule.id}`);
   const signedPct = `${pct24h >= 0 ? '+' : ''}${pct24h.toFixed(1)}%`;
   const formattedPrice = formatAlertPrice(price);
+  const entityKey = `perps_pct:${rule.id}`;
 
   return {
     dispatch: {
-      entityKey: `perps_pct:${rule.id}`,
-      dedupKey: `perps_pct:${rule.id}`,
+      entityKey,
+      dedupKey: thresholdDedupKey(entityKey, rule.armRevision),
       ruleId: rule.id,
       kind: 'pct_move',
       category: 'perps',
@@ -451,11 +459,12 @@ export function evaluatePredictionOddsRule(
   );
   const roundedTarget = Math.round(target);
   const roundedOdds = Math.round(sideOddsPct);
+  const entityKey = `prediction_odds:${rule.id}`;
 
   return {
     dispatch: {
-      entityKey: `prediction_odds:${rule.id}`,
-      dedupKey: `prediction_odds:${rule.id}`,
+      entityKey,
+      dedupKey: thresholdDedupKey(entityKey, rule.armRevision),
       ruleId: rule.id,
       kind: 'prediction_odds',
       category: 'predictions',
@@ -556,6 +565,17 @@ export function buildFillAlertDispatch(
   };
 }
 
+export function buildMarginHealthDispatchKey(
+  accountPublicKey: string | undefined,
+  network: string,
+  coin: string,
+  burnerAddress?: string
+): string {
+  const marketKey = `perps_margin:${accountPublicKey || 'anon'}:${network}:${coin.trim().toUpperCase()}`;
+  const burnerKey = burnerAddress?.trim().toLowerCase();
+  return burnerKey ? `${marketKey}:${burnerKey}` : marketKey;
+}
+
 export function buildMarginHealthDispatch(params: {
   coin: string;
   distancePct: number;
@@ -567,7 +587,7 @@ export function buildMarginHealthDispatch(params: {
   urgentPct?: number;
 }): AlertDispatchInput {
   const coin = params.coin.trim();
-  const coinDedupKey = coin.toUpperCase();
+  const key = buildMarginHealthDispatchKey(params.accountPublicKey, params.network, coin, params.burnerAddress);
   const urgentThreshold = params.urgentPct ?? PERPS_URGENT_DISTANCE_PCT;
   const cautionThreshold = params.cautionPct ?? PERPS_CAUTION_DISTANCE_PCT;
   const level = params.urgent ? 'urgent' : 'caution';
@@ -575,8 +595,8 @@ export function buildMarginHealthDispatch(params: {
   const roundedDist = Math.max(0, params.distancePct).toFixed(1);
 
   return {
-    entityKey: `perps_margin:${params.accountPublicKey ?? 'anon'}:${params.network}:${coinDedupKey}`,
-    dedupKey: `perps_margin:${params.accountPublicKey ?? 'anon'}:${params.network}:${coinDedupKey}`,
+    entityKey: key,
+    dedupKey: key,
     kind: level === 'urgent' ? 'liquidation_urgent' : 'liquidation_caution',
     category: 'perps',
     severity: level,
@@ -614,7 +634,6 @@ export function buildMarginHealthDispatch(params: {
       fallbackLabel: 'Add Margin',
       route: addMarginRoute
     },
-    bypassQuietHours: level === 'urgent',
     cooldownMs: PERPS_ALERT_COOLDOWN_MS,
     isPublicMarketAlert: false
   };

@@ -2,6 +2,7 @@ import React from 'react';
 
 import { act, render, waitFor } from '@testing-library/react';
 
+import { inStorageTurn } from 'lib/miden/front/storage';
 import type { PerpsInfoClient } from 'lib/perps/info-client';
 import { usePerpsStore } from 'lib/perps/store';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
@@ -11,16 +12,17 @@ import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
 
 import {
+  AlertsApiClient,
   accountRefForPublicKey,
   resolveAlertsApiUrl,
   type RegisterDeviceParams,
   type RemoteAlertsEligibilityInput
 } from './api-client';
-import { ALERTS_PENDING_DEEP_LINK_KEY } from './constants';
+import { ALERTS_DEVICE_ID_KEY, ALERTS_PENDING_DEEP_LINK_KEY } from './constants';
 import { dispatchAlertEvent, registerPlatformNotificationSink } from './dispatcher';
-import { deterministicNotificationId } from './engine';
+import { deterministicNotificationId, evaluateSpotPriceRule } from './engine';
 import { clearPendingAlertDeepLink, consumePendingAlertDeepLink, setPendingAlertDeepLink } from './pending-deep-link';
-import { buildAlertScopeKey, useAlertsStore } from './store';
+import { buildAlertScopeKey, flushAlertsPersistence, useAlertsStore } from './store';
 import {
   evaluateActivePerpsMarketRules,
   evaluateActivePredictionMarketRules,
@@ -273,6 +275,94 @@ describe('useAlertsCoordinator', () => {
     });
   });
 
+  function addSavedPriceRules(accountPublicKey: string, count: number) {
+    const store = useAlertsStore.getState();
+    return Array.from({ length: count }, (_, index) =>
+      store.addRule({
+        id: `saved_${accountPublicKey}_${index}`,
+        accountPublicKey,
+        network: 'mainnet',
+        kind: 'spot_price_target',
+        category: 'prices',
+        params: { symbol: 'BTC', direction: 'above', targetPrice: '100000' }
+      })
+    );
+  }
+
+  it('R5 rule sync refuses a partial authoritative snapshot across accounts', async () => {
+    jest.useFakeTimers();
+    useAlertsStore.setState({ hydrated: true });
+    useAlertsStore.getState().setPreferences({ enabled: true, remotePushOptIn: true });
+    addSavedPriceRules('pk_coord', 50);
+    addSavedPriceRules('pk_other_account', 1);
+    const view = render(<CoordinatorHarness />);
+    try {
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(400);
+      });
+
+      expect(mockRegisterDevice).toHaveBeenCalledTimes(1);
+      expect(mockFetchInbox).toHaveBeenCalledTimes(1);
+      expect(mockSyncRules.mock.calls.length).toBe(0);
+      expect(useAlertsStore.getState().remoteSyncState.lastError).toMatch(/rule.*limit|50.*rule/i);
+    } finally {
+      view.unmount();
+      jest.useRealTimers();
+    }
+  });
+
+  it('R5 rule sync preserves saved rules ahead of Watch and excludes disabled and deleted rules', async () => {
+    jest.useFakeTimers();
+    const initialPerps = usePerpsStore.getState();
+    usePerpsStore.setState({
+      loaded: true,
+      burnerLoadError: null,
+      hydratedAccountPublicKey: 'pk_coord',
+      hydratedApiUrl: mockSnapshot.config.perps.apiUrl,
+      burners: [{ index: 0, address: `0x${'a'.repeat(40)}` }] as typeof initialPerps.burners
+    });
+    useAlertsStore.setState({ hydrated: true });
+    const store = useAlertsStore.getState();
+    store.setPreferences({ enabled: true, remotePushOptIn: true, burnerWatchOptIn: true, noteTagWakeupOptIn: false });
+    const disabled = store.addRule({
+      id: 'disabled_notetag',
+      accountPublicKey: 'pk_coord',
+      network: 'mainnet',
+      kind: 'miden_notetag_wakeup',
+      category: 'wallet',
+      params: { prefix: 7, bitLength: 14 }
+    });
+    const [removed, ...savedA] = addSavedPriceRules('pk_coord', 49);
+    const savedB = addSavedPriceRules('pk_other_account', 1);
+    const savedIds = [...savedA, ...savedB].map(rule => rule.id);
+    const rulesSynced = () => (mockSyncRules.mock.calls.at(-1)?.[1] ?? []) as Array<{ id: string }>;
+    const view = render(<CoordinatorHarness />);
+    try {
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(400);
+      });
+      expect(mockSyncRules).toHaveBeenCalledTimes(1);
+      const firstIds = rulesSynced().map(rule => rule.id);
+      expect(firstIds.sort()).toEqual([...savedIds, removed!.id].sort());
+
+      act(() => {
+        store.deleteRule(buildAlertScopeKey('pk_coord', 'mainnet'), removed!.id);
+      });
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(400);
+      });
+      const next = rulesSynced().map(rule => rule.id);
+      expect(mockSyncRules).toHaveBeenCalledTimes(2);
+      expect(next.filter(id => !id.startsWith('watch_')).sort()).toEqual(savedIds.sort());
+      expect(next.filter(id => id.startsWith('watch_'))).toEqual([expect.stringMatching(/^watch_pm_/)]);
+      expect(next).not.toContain(disabled.id);
+    } finally {
+      view.unmount();
+      usePerpsStore.setState(initialPerps);
+      jest.useRealTimers();
+    }
+  });
+
   it('syncs extension rules without fetching or acknowledging the background-owned inbox', async () => {
     const platform = globalThis as { __mockCoordIsExtension?: boolean };
     platform.__mockCoordIsExtension = true;
@@ -362,7 +452,7 @@ describe('useAlertsCoordinator', () => {
     expect(sink).not.toHaveBeenCalled();
 
     // Fresh quote triggers cleanly
-    evaluateActiveSpotRules(scope, Date.now());
+    await act(async () => evaluateActiveSpotRules(scope, Date.now()));
 
     expect(sink).toHaveBeenCalledTimes(1);
     expect(useAlertsStore.getState().rulesByScope[scope]![0]!.status).toBe('triggered');
@@ -407,6 +497,163 @@ describe('useAlertsCoordinator', () => {
     // Non-crashing calls when Perps / Predictions stores empty
     evaluateActivePerpsMarketRules(buildAlertScopeKey('pk_coord', 'mainnet'));
     evaluateActivePredictionMarketRules(buildAlertScopeKey('pk_coord', 'mainnet'));
+  });
+
+  describe('retiring alerts devices across endpoints', () => {
+    const endpointA = 'https://retire-alerts-a.example';
+    const endpointB = 'https://retire-alerts-b.example';
+    const deviceA = 'dev_retired_a';
+
+    async function setupRotation() {
+      const deletes: { endpoint: string; deviceId: string }[] = [];
+      const remoteDevices = new Map<string, string>();
+      let oldHostAvailable = false;
+      let registration = 0;
+      const json = (payload: unknown, status = 200) =>
+        ({ ok: status === 200, status, text: async () => JSON.stringify(payload) }) as Response;
+      const fetchImpl: typeof fetch = async (input, init) => {
+        const { origin, pathname } = new URL(String(input));
+        if (pathname === '/v1/auth/nonce') return json({ nonce: 'fixture-nonce' });
+        if (pathname === '/v1/auth/login') {
+          return json({ accessToken: 'fixture-token', expiresIn: 600, profileId: 'fixture-profile' });
+        }
+        if (init?.method === 'PUT' && pathname === '/v1/devices') {
+          const { deviceId } = JSON.parse(String(init.body)) as { deviceId: string };
+          const registrationId = 'fixture-registration-' + ++registration;
+          remoteDevices.set(origin + '/' + deviceId, registrationId);
+          return json({ registrationId });
+        }
+        if (init?.method === 'DELETE' && pathname.startsWith('/v1/devices/')) {
+          const deviceId = pathname.slice('/v1/devices/'.length);
+          deletes.push({ endpoint: origin, deviceId });
+          if (origin === endpointA && !oldHostAvailable) return json({}, 503);
+          remoteDevices.delete(origin + '/' + deviceId);
+        }
+        return json({});
+      };
+      const client = new AlertsApiClient({
+        signer: {
+          getPublicKey: async () => 'fixture-key',
+          signLogin: async () => 'fixture-signature',
+          getE2eePublicKey: async () => 'fixture-e2ee',
+          decryptEnvelope: async () => null
+        },
+        fetchImpl,
+        sleepMs: async () => {}
+      });
+      const prefs = useAlertsStore.getState().preferences;
+      useAlertsStore.getState().setPreferences({ enabled: true, remotePushOptIn: true });
+      useAlertsStore.setState({ hydrated: true });
+      const oldSnapshot = mockSnapshot;
+      const setEndpoint = (serviceUrl: string) => {
+        mockSnapshot = {
+          ...oldSnapshot,
+          config: { ...oldSnapshot.config, alerts: { ...oldSnapshot.config.alerts, serviceUrl } }
+        };
+      };
+      setEndpoint(endpointA);
+      await getStorageProvider().set({ [ALERTS_DEVICE_ID_KEY]: deviceA });
+      await expect(
+        client.registerDevice(
+          {
+            remoteConfig: mockSnapshot,
+            preferences: { ...prefs, enabled: true, remotePushOptIn: true },
+            platform: 'extension'
+          },
+          { privacyMode: prefs.privacyMode, accountPublicKey: 'pk_coord' }
+        )
+      ).resolves.toMatchObject({ registered: true, deviceId: deviceA });
+      mockRegisterDevice.mockImplementation((...args) =>
+        client.registerDevice(...(args as Parameters<AlertsApiClient['registerDevice']>)).then(result => ({
+          registered: result.registered,
+          deviceId: result.deviceId ?? ''
+        }))
+      );
+      mockUnregisterDevice.mockImplementation((...args) =>
+        client.unregisterDevice(...(args as Parameters<AlertsApiClient['unregisterDevice']>))
+      );
+      setEndpoint(endpointB);
+      return {
+        deletes,
+        remoteDevices,
+        setEndpoint,
+        recoverOldHost: () => {
+          oldHostAvailable = true;
+        },
+        restoreSnapshot: () => {
+          mockSnapshot = oldSnapshot;
+        }
+      };
+    }
+
+    it('removes the current device while the previous host cleanup fails, then retries that previous host', async () => {
+      jest.useFakeTimers();
+      const fixture = await setupRotation();
+      const view = render(<CoordinatorHarness />);
+      try {
+        await act(async () => {
+          await jest.advanceTimersByTimeAsync(2_000);
+        });
+        const active = useAlertsStore.getState().remoteSyncState;
+        expect(active).toMatchObject({ profileRegistered: true, registeredEndpoint: endpointB });
+        expect(active.deviceId).not.toBe(deviceA);
+        expect(fixture.deletes).toContainEqual({ endpoint: endpointA, deviceId: deviceA });
+        expect(fixture.remoteDevices.has(endpointA + '/' + deviceA)).toBe(true);
+
+        act(() => useAlertsStore.getState().setPreferences({ remotePushOptIn: false }));
+        await act(async () => {
+          await jest.advanceTimersByTimeAsync(2_000);
+        });
+        expect(fixture.deletes).toContainEqual({ endpoint: endpointB, deviceId: active.deviceId });
+        expect(fixture.remoteDevices.has(endpointB + '/' + active.deviceId)).toBe(false);
+        expect(fixture.remoteDevices.has(endpointA + '/' + deviceA)).toBe(true);
+
+        fixture.recoverOldHost();
+        await act(async () => {
+          await jest.advanceTimersByTimeAsync(65_000);
+        });
+        expect(fixture.remoteDevices.has(endpointA + '/' + deviceA)).toBe(false);
+        expect(fixture.deletes).not.toContainEqual({ endpoint: endpointB, deviceId: deviceA });
+      } finally {
+        view.unmount();
+        fixture.restoreSnapshot();
+        jest.useRealTimers();
+      }
+    });
+
+    it('keeps the replacement alive when retrying a cleanup for a prior same-host device', async () => {
+      jest.useFakeTimers();
+      const fixture = await setupRotation();
+      const view = render(<CoordinatorHarness />);
+      try {
+        await act(async () => {
+          await jest.advanceTimersByTimeAsync(2_000);
+        });
+        expect(fixture.deletes).toContainEqual({ endpoint: endpointA, deviceId: deviceA });
+        await getStorageProvider().set({ [ALERTS_DEVICE_ID_KEY]: deviceA });
+        fixture.setEndpoint(endpointA);
+        view.rerender(<CoordinatorHarness />);
+        await act(async () => {
+          await jest.advanceTimersByTimeAsync(2_000);
+        });
+        expect(useAlertsStore.getState().remoteSyncState.registeredEndpoint).toBe(endpointA);
+        const replacement = useAlertsStore.getState().remoteSyncState;
+        expect(fixture.remoteDevices.get(endpointA + '/' + replacement.deviceId)).toBe(replacement.registrationId);
+
+        fixture.recoverOldHost();
+        await act(async () => {
+          await jest.advanceTimersByTimeAsync(65_000);
+        });
+        expect(Array.from(fixture.remoteDevices.keys()).filter(key => key.startsWith(endpointA + '/'))).toEqual([
+          endpointA + '/' + replacement.deviceId
+        ]);
+        expect(fixture.remoteDevices.get(endpointA + '/' + replacement.deviceId)).toBe(replacement.registrationId);
+      } finally {
+        view.unmount();
+        fixture.restoreSnapshot();
+        jest.useRealTimers();
+      }
+    });
   });
 
   it('retries the pending device deletion after restoring an opted-out wallet', async () => {
@@ -464,6 +711,111 @@ describe('useAlertsCoordinator', () => {
     });
   });
 
+  it('delivers a reactivated one-shot inside the previous cooldown and keeps its notification id', async () => {
+    const scope = buildAlertScopeKey('pk_coord', 'mainnet');
+    const now = Date.now();
+    const alerts = useAlertsStore.getState();
+    alerts.setPreferences({ enabled: true, remotePushOptIn: false });
+    const rule = alerts.addRule({
+      id: 'rearmed_spot_one_shot',
+      kind: 'spot_price_target',
+      category: 'prices',
+      network: 'mainnet',
+      accountPublicKey: 'pk_coord',
+      cooldownSec: 300,
+      params: { symbol: 'MIDEN', direction: 'above', targetPrice: '1.2' }
+    });
+    const sink = jest.fn();
+    registerPlatformNotificationSink(sink);
+    const ruleNow = () => useAlertsStore.getState().rulesByScope[scope]?.find(item => item.id === rule.id);
+    const inboxNow = () =>
+      (useAlertsStore.getState().inboxByScope[scope] ?? []).filter(item => item.ruleId === rule.id);
+    try {
+      await flushAlertsPersistence();
+      await act(async () => evaluateActiveSpotRules(scope, now, now));
+      await waitFor(() =>
+        expect(ruleNow()).toMatchObject({ status: 'triggered', lastTriggeredAt: now, triggerCount: 1 })
+      );
+      expect(sink).toHaveBeenCalledTimes(1);
+      expect(inboxNow()).toHaveLength(1);
+      const first = inboxNow()[0]!;
+
+      const reactivatedAt = now + 1_000;
+      useAlertsStore.getState().toggleRuleStatus(scope, rule.id, reactivatedAt);
+      const rearmed = ruleNow()!;
+      expect(rearmed.status).toBe('active');
+      expect(rearmed.armRevision).not.toBe(rule.armRevision);
+      await flushAlertsPersistence();
+      await act(async () => evaluateActiveSpotRules(scope, reactivatedAt, reactivatedAt));
+
+      expect(sink).toHaveBeenCalledTimes(2);
+      expect(inboxNow()).toHaveLength(2);
+      expect(inboxNow()).toContainEqual(
+        expect.objectContaining({ ruleArmRev: rearmed.armRevision, notificationId: first.notificationId })
+      );
+      expect(ruleNow()).toMatchObject({ status: 'triggered', lastTriggeredAt: reactivatedAt, triggerCount: 2 });
+
+      await act(async () => evaluateActiveSpotRules(scope, reactivatedAt + 1, reactivatedAt + 1));
+      expect(sink).toHaveBeenCalledTimes(2);
+      expect(inboxNow()).toHaveLength(2);
+    } finally {
+      registerPlatformNotificationSink(null);
+    }
+  });
+
+  it.each(['banner', 'inbox only'] as const)(
+    'leaves a one-shot armed when the mounted coordinator encounters an accepted same-arm %s delivery',
+    async delivery => {
+      const scope = buildAlertScopeKey('pk_coord', 'mainnet');
+      const now = Date.now();
+      const muted = delivery === 'inbox only';
+      useAlertsStore.setState({ hydrated: true });
+      const alerts = useAlertsStore.getState();
+      alerts.setPreferences({ enabled: true, remotePushOptIn: false, focusMuteUntilMs: muted ? now + 60_000 : null });
+      const draft = {
+        kind: 'spot_price_target',
+        category: 'prices',
+        network: 'mainnet',
+        accountPublicKey: 'pk_coord',
+        cooldownSec: 300,
+        params: { symbol: 'MIDEN', direction: 'above', targetPrice: '1.2' }
+      } as const;
+      const suffix = muted ? 'muted' : 'shown';
+      const rule = alerts.addRule({ ...draft, id: `duplicate_active_spot_arm_${suffix}` });
+      const control = alerts.addRule({ ...draft, id: `new_live_spot_arm_${suffix}` });
+      const trigger = evaluateSpotPriceRule(
+        { ...rule, ...draft },
+        { price: 1.5, updatedAtMs: now },
+        true,
+        now
+      ).dispatch;
+      if (!trigger) throw new Error('Expected the active threshold to cross');
+      const sink = jest.fn();
+      registerPlatformNotificationSink(sink);
+      const rulesNow = () => useAlertsStore.getState().rulesByScope[scope] ?? [];
+      try {
+        await flushAlertsPersistence();
+        await expect(
+          dispatchAlertEvent({ ...trigger, ruleArmRev: rule.armRevision }, { nowMs: now })
+        ).resolves.toMatchObject({ status: muted ? 'inbox_only_quiet' : 'dispatched', item: { ruleId: rule.id } });
+        expect(rulesNow().find(item => item.id === rule.id)?.status).toBe('active');
+        const view = render(<CoordinatorHarness />);
+        try {
+          await waitFor(() => expect(rulesNow().find(item => item.id === control.id)?.status).toBe('triggered'));
+          expect(sink).toHaveBeenCalledTimes(muted ? 0 : 2);
+          const active = rulesNow().find(item => item.id === rule.id);
+          expect(active).toMatchObject({ status: 'active', triggerCount: 0, armRevision: rule.armRevision });
+          expect(active?.lastTriggeredAt).toBeUndefined();
+          expect(useAlertsStore.getState().isRuleArmed(rule.id)).toBe(true);
+        } finally {
+          view.unmount();
+        }
+      } finally {
+        registerPlatformNotificationSink(null);
+      }
+    }
+  );
+
   it('evaluates spot pct, perps, and prediction market rules directly and consumes pending deep links', async () => {
     const sink = jest.fn();
     registerPlatformNotificationSink(sink);
@@ -480,7 +832,7 @@ describe('useAlertsCoordinator', () => {
       accountPublicKey: 'pk_coord',
       params: { symbol: 'MIDEN', direction: 'up', thresholdPct: 3 }
     });
-    evaluateActiveSpotRules(scope, now, now);
+    await act(async () => evaluateActiveSpotRules(scope, now, now));
     expect(sink).toHaveBeenCalledTimes(1);
 
     // Perps & predictions active rule evaluation
@@ -536,8 +888,10 @@ describe('useAlertsCoordinator', () => {
       wsStatus: 'disconnected'
     });
 
-    evaluateActivePerpsMarketRules(scope, now);
-    evaluateActivePredictionMarketRules(scope, now);
+    await act(async () => {
+      evaluateActivePerpsMarketRules(scope, now);
+      evaluateActivePredictionMarketRules(scope, now);
+    });
     expect(sink).toHaveBeenCalledTimes(4);
 
     // Deferred pending deep-link sets mismatch banner and navigates
@@ -551,7 +905,7 @@ describe('useAlertsCoordinator', () => {
     expect(useAlertsStore.getState().pendingMismatchAccount).toBe('pk_other');
   });
 
-  it('requires a fresh observed odds quote even with fresh order book data', () => {
+  it('requires a fresh observed odds quote even with fresh order book data', async () => {
     const now = Date.now();
     const scope = buildAlertScopeKey('pk_coord', 'mainnet');
     const previous = usePredictionsStore.getState();
@@ -577,16 +931,16 @@ describe('useAlertsCoordinator', () => {
         feedStale: false,
         ...fresh
       });
-      evaluateActivePredictionMarketRules(scope, now);
+      await act(async () => evaluateActivePredictionMarketRules(scope, now));
       expect(readInbox()).toEqual([]);
 
       const observed = { ...market, observedYesProbability: 0.5 };
       usePredictionsStore.setState({ markets: [observed] as any, ...stale });
-      evaluateActivePredictionMarketRules(scope, now);
+      await act(async () => evaluateActivePredictionMarketRules(scope, now));
       expect(readInbox()).toEqual([]);
 
       usePredictionsStore.setState({ markets: [observed] as any, ...fresh });
-      evaluateActivePredictionMarketRules(scope, now);
+      await act(async () => evaluateActivePredictionMarketRules(scope, now));
       expect(readInbox()).toEqual([
         expect.objectContaining({ ruleId: 'real_prediction_observation', kind: 'prediction_odds' })
       ]);
@@ -595,7 +949,7 @@ describe('useAlertsCoordinator', () => {
     }
   });
 
-  it('keeps a one-shot Predictions odds alert armed when a previous endpoint publishes fresh quotes', () => {
+  it('keeps a one-shot Predictions odds alert armed when a previous endpoint publishes fresh quotes', async () => {
     const previousSnapshot = mockSnapshot;
     const previousPredictions = usePredictionsStore.getState();
     const previousNetwork = mockNetwork;
@@ -656,13 +1010,13 @@ describe('useAlertsCoordinator', () => {
       setSource(apiB);
       view.rerender(<CoordinatorHarness />);
       const lateQuoteAt = Date.now();
-      act(() => usePredictionsStore.getState().applyMarkets([market], [], apiA));
+      await act(async () => usePredictionsStore.getState().applyMarkets([market], [], apiA));
       expect(usePredictionsStore.getState().marketsApiUrl).toBe(apiA);
       expect(usePredictionsStore.getState().lastMarketSnapshotAt).toBeGreaterThanOrEqual(lateQuoteAt);
       expect(ruleStatus()).toBe('active');
       expect(matchingInbox()).toEqual([]);
 
-      act(() => usePredictionsStore.getState().applyMarkets([market], [], apiB));
+      await act(async () => usePredictionsStore.getState().applyMarkets([market], [], apiB));
       expect(usePredictionsStore.getState().marketsApiUrl).toBe(apiB);
       expect(ruleStatus()).toBe('triggered');
       expect(matchingInbox()).toEqual([expect.objectContaining({ ruleId, kind: 'prediction_odds' })]);
@@ -670,6 +1024,65 @@ describe('useAlertsCoordinator', () => {
       mockSnapshot = previousSnapshot;
       mockNetwork = previousNetwork;
       act(() => usePredictionsStore.setState(previousPredictions));
+    }
+  });
+
+  it('delivers a Prediction settlement while its crossed odds rule stays armed', async () => {
+    jest.useFakeTimers();
+    const previous = usePredictionsStore.getState();
+    const scope = buildAlertScopeKey('pk_coord', 'mainnet');
+    const ruleId = 'settled_market_one_shot';
+    mockPredOpen = true;
+    useAlertsStore.setState({ hydrated: true });
+    const alerts = useAlertsStore.getState();
+    alerts.setPreferences({ enabled: true, remotePushOptIn: false });
+    alerts.addRule({
+      id: ruleId,
+      kind: 'prediction_odds_target',
+      category: 'predictions',
+      network: 'mainnet',
+      accountPublicKey: 'pk_coord',
+      params: { venue: 'hyperliquid-hip4', outcomeId: 5, side: 0, direction: 'above', targetProbability: '0.6' }
+    });
+    usePredictionsStore.setState({
+      markets: [],
+      lastMarketSnapshotAt: null,
+      hasAnyExposure: true,
+      burners: [{ index: 0, address: '0x0', alias: 'Test burner', createdAt: 0 }],
+      burnerSnapshots: {},
+      settledOutcomes: {},
+      wsStatus: 'disconnected'
+    });
+    const market = { outcomeId: 5, title: 'Test market', yesPx: '0.65', observedYesProbability: 0.65, settled: true };
+    mockPredFetchMarkets.mockResolvedValueOnce({ outcomes: [market], groups: [] });
+    const view = render(<CoordinatorHarness />);
+
+    try {
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(30_100);
+      });
+
+      const readInbox = () => useAlertsStore.getState().inboxByScope[scope] ?? [];
+      expect(mockPredFetchMarkets).toHaveBeenCalledTimes(1);
+      expect(readInbox()).toContainEqual(expect.objectContaining({ kind: 'prediction_settled' }));
+      expect(readInbox().filter(item => item.ruleId === ruleId)).toEqual([]);
+      expect(useAlertsStore.getState().rulesByScope[scope]?.find(rule => rule.id === ruleId)?.status).toBe('active');
+      expect(useAlertsStore.getState().isRuleArmed(ruleId)).toBe(true);
+
+      act(() => {
+        usePredictionsStore.setState({
+          markets: [{ ...market, settled: false }] as any,
+          lastMarketSnapshotAt: Date.now()
+        });
+      });
+      await waitFor(() =>
+        expect(readInbox()).toContainEqual(expect.objectContaining({ ruleId, kind: 'prediction_odds' }))
+      );
+    } finally {
+      view.unmount();
+      usePredictionsStore.setState(previous);
+      mockPredOpen = false;
+      jest.useRealTimers();
     }
   });
 
@@ -805,7 +1218,7 @@ describe('useAlertsCoordinator', () => {
     }
   });
 
-  it('uses one current feed for both Perps 24h prices', () => {
+  it('uses one current feed for both Perps 24h prices', async () => {
     const previousSnapshot = mockSnapshot;
     const previousPerps = usePerpsStore.getState();
     const sourceA = { apiUrl: 'https://perps-a.example', wsUrl: 'wss://perps-a.example/ws' };
@@ -857,7 +1270,7 @@ describe('useAlertsCoordinator', () => {
       const view = render(<CoordinatorHarness />);
       expect(ruleStatus()).toBe('active');
 
-      act(() => {
+      await act(async () => {
         setSource(sourceB);
         usePerpsStore.getState().setWsStatus('connecting');
         usePerpsStore.getState().applyMarkets([market], sourceB.apiUrl);
@@ -867,14 +1280,14 @@ describe('useAlertsCoordinator', () => {
       expect(ruleStatus()).toBe('active');
       expect(matchingInbox()).toEqual([]);
 
-      act(() => {
+      await act(async () => {
         usePerpsStore.getState().applyMids({ BTC: '105' }, sourceB);
         usePerpsStore.getState().setWsStatus('connected');
       });
       expect(ruleStatus()).toBe('active');
       expect(matchingInbox()).toEqual([]);
 
-      act(() => {
+      await act(async () => {
         usePerpsStore.getState().applyMids({ BTC: '125' }, sourceB);
       });
       expect(ruleStatus()).toBe('active');
@@ -882,6 +1295,222 @@ describe('useAlertsCoordinator', () => {
     } finally {
       mockSnapshot = previousSnapshot;
       act(() => usePerpsStore.setState(previousPerps));
+    }
+  });
+
+  it('R5 application inbox coordinator continues behind an unstageable full page', async () => {
+    const endpoint = 'https://alerts.bread.example';
+    const profileId = 'prof_1';
+    const deviceId = 'dev_1';
+    const scope = buildAlertScopeKey('pk_coord', 'mainnet');
+    const now = Date.now();
+    const item = {
+      ...remoteOrigin(),
+      kind: 'price_target',
+      category: 'prices',
+      severity: 'silent',
+      redactedTitle: 'Price alert',
+      redactedBody: 'Open Wallet'
+    };
+    const ordinary = { ...item, id: 'evt_ordinary', createdAt: now - 200 };
+    const blocked = Array.from({ length: 100 }, (_, index) => ({
+      ...item,
+      ...remoteOrigin('pk_unowned_remote'),
+      id: `evt_unowned_${index}`,
+      createdAt: now - index - 1
+    }));
+    const boundary = blocked[99]!;
+    const older = { ...item, id: 'evt_older', createdAt: boundary.createdAt };
+    const newest = { ...item, id: 'evt_newest', createdAt: now };
+    const freshQuery = { deviceId };
+    const olderQuery = {
+      deviceId,
+      beforeCreatedAt: String(boundary.createdAt),
+      beforeEventId: boundary.id
+    };
+    const inboxRequests: Array<Record<string, string>> = [];
+    const acknowledgements: Array<{ deviceId: string; ids: string[] }> = [];
+    let freshItems = [ordinary];
+
+    const response = (payload: unknown) =>
+      ({ ok: true, status: 200, text: async () => JSON.stringify(payload) }) as Response;
+    const fetchFixture: typeof fetch = async (input, init) => {
+      const url = new URL(String(input));
+      if (url.origin !== endpoint) throw new Error('Unexpected alerts endpoint');
+      if (url.pathname === '/v1/auth/nonce') return response({ nonce: 'fixture_nonce' });
+      if (url.pathname === '/v1/auth/login') {
+        return response({ accessToken: 'fixture_token', expiresIn: 3600, profileId });
+      }
+      if (url.pathname === '/v1/inbox' && init?.method === 'GET') {
+        const query = Object.fromEntries(url.searchParams);
+        inboxRequests.push(query);
+        const isOlderPage =
+          query.beforeCreatedAt === olderQuery.beforeCreatedAt && query.beforeEventId === olderQuery.beforeEventId;
+        return response({ profileId, items: isOlderPage ? [older] : freshItems });
+      }
+      if (url.pathname === '/v1/inbox/ack' && init?.method === 'POST') {
+        acknowledgements.push(JSON.parse(String(init.body)));
+        return response({ ok: true });
+      }
+      throw new Error('Unexpected alerts request');
+    };
+    const inboxIds = () => (useAlertsStore.getState().inboxByScope[scope] ?? []).map(entry => entry.id).sort();
+    const acknowledgedIds = () => acknowledgements.flatMap(ack => ack.ids).sort();
+
+    const client = new AlertsApiClient({
+      fetchImpl: fetchFixture,
+      signer: {
+        getPublicKey: async () => 'fixture_public_key',
+        signLogin: async () => 'fixture_signature',
+        getE2eePublicKey: async () => null,
+        decryptEnvelope: async () => null
+      }
+    });
+    const priorFetchInbox = mockFetchInbox.getMockImplementation()!;
+    const priorAckInbox = mockAckInbox.getMockImplementation()!;
+    mockFetchInbox.mockImplementation((...args) => Reflect.apply(client.fetchInbox, client, args));
+    mockAckInbox.mockImplementation((...args) => Reflect.apply(client.ackInbox, client, args));
+    jest.useFakeTimers();
+    useAlertsStore.setState({ hydrated: true });
+    useAlertsStore.getState().setPreferences({ enabled: true, remotePushOptIn: true });
+    const view = render(<CoordinatorHarness />);
+    let delay = 400;
+    const poll = async () => {
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(delay);
+      });
+      delay = 60_000;
+    };
+    try {
+      await poll();
+      expect(inboxRequests).toEqual([freshQuery]);
+      expect(inboxIds()).toEqual([ordinary.id]);
+      expect(acknowledgements).toEqual([{ deviceId, ids: [ordinary.id] }]);
+
+      freshItems = blocked;
+      await poll();
+      expect(inboxRequests).toEqual([freshQuery, freshQuery]);
+      expect(inboxIds()).toEqual([ordinary.id]);
+      expect(acknowledgedIds()).toEqual([ordinary.id]);
+
+      freshItems = [newest, ...blocked.slice(0, 99)];
+      await poll();
+      expect(inboxIds()).toContain(newest.id);
+      expect(inboxRequests.slice(2)).toEqual([freshQuery, olderQuery]);
+      expect(inboxIds()).toEqual([newest.id, older.id, ordinary.id].sort());
+      expect(acknowledgedIds()).toEqual([newest.id, older.id, ordinary.id].sort());
+      expect(acknowledgements.map(ack => ack.deviceId)).toEqual(acknowledgements.map(() => deviceId));
+    } finally {
+      view.unmount();
+      mockFetchInbox.mockImplementation(priorFetchInbox);
+      mockAckInbox.mockImplementation(priorAckInbox);
+      jest.useRealTimers();
+    }
+  });
+
+  it.each(['same scope', 'different account', 'different network', 'different endpoint'] as const)(
+    'checks the live %s before applying an already-started Perps poll',
+    async transition => {
+      jest.useFakeTimers();
+      const previousPerps = usePerpsStore.getState();
+      const previousWallet = useWalletStore.getState();
+      const previousSnapshot = mockSnapshot;
+      const previousNetwork = mockNetwork;
+      mockPerpsAvailState = 'available';
+      useAlertsStore.setState({ hydrated: true });
+      const alerts = useAlertsStore.getState();
+      alerts.setPreferences({ enabled: true, remotePushOptIn: false });
+      alerts.addRule({
+        kind: 'perps_price_target',
+        category: 'perps',
+        network: mockNetwork,
+        accountPublicKey: 'pk_coord',
+        params: { coin: 'BTC', direction: 'above', targetPrice: '200' }
+      });
+      usePerpsStore.setState({ mids: {}, lastMidUpdateAt: null, feedStale: false, wsStatus: 'disconnected' });
+      const returnedMids = { BTC: '125' };
+      let respond!: (mids: Record<string, string>) => void;
+      mockFetchAllMids.mockReturnValueOnce(new Promise(resolve => (respond = resolve)));
+      const writes: Array<Record<string, string>> = [];
+      const unsubscribe = usePerpsStore.subscribe(
+        state => state.mids,
+        mids => writes.push(mids)
+      );
+      const view = render(<CoordinatorHarness />);
+
+      try {
+        await act(async () => {
+          await jest.advanceTimersByTimeAsync(30_100);
+        });
+        expect(mockFetchAllMids).toHaveBeenCalledTimes(1);
+        await act(async () => {
+          if (transition === 'different account') {
+            useWalletStore.setState({ currentAccount: { publicKey: 'pk_replacement', name: 'Replacement' } as any });
+          } else if (transition === 'different network') {
+            mockNetwork = mockNetwork === 'mainnet' ? 'testnet' : 'mainnet';
+          } else if (transition === 'different endpoint') {
+            mockSnapshot = {
+              ...previousSnapshot,
+              config: { ...previousSnapshot.config, perps: { apiUrl: 'https://perps-new.example' } }
+            };
+          }
+          respond(returnedMids);
+          await jest.advanceTimersByTimeAsync(0);
+        });
+        const applied = writes.some(mids => mids.BTC === returnedMids.BTC);
+        expect(applied).toBe(transition === 'same scope');
+      } finally {
+        unsubscribe();
+        view.unmount();
+        mockNetwork = previousNetwork;
+        mockSnapshot = previousSnapshot;
+        useWalletStore.setState(previousWallet);
+        usePerpsStore.setState(previousPerps);
+        jest.useRealTimers();
+      }
+    }
+  );
+
+  it('discards a burner snapshot returned after the off-tab Perps endpoint changes', async () => {
+    jest.useFakeTimers();
+    const previousPerps = usePerpsStore.getState();
+    const previousSnapshot = mockSnapshot;
+    mockPerpsAvailState = 'available';
+    useAlertsStore.setState({ hydrated: true });
+    useAlertsStore.getState().setPreferences({ enabled: true, remotePushOptIn: false });
+    usePerpsStore.setState({
+      hasAnyExposure: true,
+      burners: [{ index: 0, address: '0x0', alias: 'Test burner', createdAt: 0 }],
+      burnerSnapshots: {},
+      feedStale: false,
+      wsStatus: 'disconnected'
+    });
+    const reply = await mockFetchBurnerSnap();
+    mockFetchBurnerSnap.mockClear();
+    let respond!: (snapshot: typeof reply) => void;
+    mockFetchBurnerSnap.mockReturnValueOnce(new Promise(resolve => (respond = resolve)));
+    const view = render(<CoordinatorHarness />);
+
+    try {
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(30_100);
+      });
+      expect(mockFetchBurnerSnap).toHaveBeenCalledTimes(1);
+      expect(usePerpsStore.getState().burnerSnapshots).toEqual({});
+      mockSnapshot = {
+        ...previousSnapshot,
+        config: { ...previousSnapshot.config, perps: { apiUrl: 'https://perps-new.example' } }
+      };
+      await act(async () => {
+        respond(reply);
+        await jest.advanceTimersByTimeAsync(0);
+      });
+      expect(usePerpsStore.getState().burnerSnapshots).toEqual({});
+    } finally {
+      view.unmount();
+      mockSnapshot = previousSnapshot;
+      usePerpsStore.setState(previousPerps);
+      jest.useRealTimers();
     }
   });
 
@@ -1969,13 +2598,16 @@ describe('useAlertsCoordinator', () => {
 
   it('does not steal pending deep-link on Extension lock->unlock transition before Unlock reloads', async () => {
     (globalThis as { __mockCoordIsExtension?: boolean }).__mockCoordIsExtension = true;
+    const initialUrl = window.location.href;
+    const route = '/perps/position/BTC?action=add-margin';
+    window.history.replaceState(null, '', `/fullpage.html#${route}`);
     try {
       useWalletStore.setState({
         status: WalletStatus.Locked,
         currentAccount: { publicKey: 'pk_ext_lock', name: 'Ext' } as any
       });
       useAlertsStore.setState({ hydrated: true });
-      await setPendingAlertDeepLink({ route: '/perps/position/BTC?action=add-margin' });
+      await setPendingAlertDeepLink({ route });
 
       const { unmount } = render(<CoordinatorHarness />);
       await act(async () => {
@@ -1989,12 +2621,13 @@ describe('useAlertsCoordinator', () => {
         for (let i = 0; i < 6; i++) await Promise.resolve();
       });
 
-      expect(mockNavigate).not.toHaveBeenCalledWith('/perps/position/BTC?action=add-margin');
+      expect(mockNavigate).not.toHaveBeenCalled();
       const stored = await getStorageProvider().get([ALERTS_PENDING_DEEP_LINK_KEY]);
-      expect(stored[ALERTS_PENDING_DEEP_LINK_KEY]?.route).toBe('/perps/position/BTC?action=add-margin');
+      expect(stored[ALERTS_PENDING_DEEP_LINK_KEY]?.route).toBe(route);
       unmount();
     } finally {
       (globalThis as { __mockCoordIsExtension?: boolean }).__mockCoordIsExtension = false;
+      window.history.replaceState(null, '', initialUrl);
       await clearPendingAlertDeepLink();
     }
   });
@@ -2045,6 +2678,39 @@ describe('useAlertsCoordinator', () => {
       unmount();
       await clearPendingAlertDeepLink();
       platform.__mockCoordIsExtension = false;
+      window.history.replaceState(null, '', initialUrl);
+    }
+  });
+
+  it('keeps a different pending alert when a Ready extension fullpage mounts at an existing route', async () => {
+    const platform = globalThis as { __mockCoordIsExtension?: boolean };
+    const initialUrl = window.location.href;
+    platform.__mockCoordIsExtension = true;
+    window.history.replaceState(null, '', '/fullpage.html#/markets/spot');
+    useAlertsStore.setState({ hydrated: true });
+    const pending = await setPendingAlertDeepLink({ route: '/perps/market/ETH', alertId: 'evt_for_another_route' });
+    const stored = async () =>
+      (await getStorageProvider().get([ALERTS_PENDING_DEEP_LINK_KEY]))[ALERTS_PENDING_DEEP_LINK_KEY];
+    expect(await stored()).toEqual(pending);
+
+    let mounted = render(<CoordinatorHarness />);
+    try {
+      await act(async () => {
+        await inStorageTurn(ALERTS_PENDING_DEEP_LINK_KEY, async () => {});
+      });
+      expect(await stored()).toEqual(pending);
+      expect(mockNavigate).not.toHaveBeenCalled();
+      expect(window.location.hash).toBe('#/markets/spot');
+
+      mounted.unmount();
+      window.history.replaceState(null, '', '#/perps/market/ETH');
+      mounted = render(<CoordinatorHarness />);
+      await waitFor(async () => expect(await stored()).toBeUndefined());
+      expect(mockNavigate).not.toHaveBeenCalled();
+    } finally {
+      mounted.unmount();
+      await clearPendingAlertDeepLink();
+      delete platform.__mockCoordIsExtension;
       window.history.replaceState(null, '', initialUrl);
     }
   });
@@ -2183,6 +2849,118 @@ describe('useAlertsCoordinator', () => {
       unmount();
     } finally {
       mockIsMobile = false;
+      jest.useRealTimers();
+    }
+  });
+
+  it.each([
+    { exposure: 'verified provider exposure', current: true },
+    { exposure: 'previous provider exposure on the same account', current: false }
+  ])('R5 generated Watch rules preserve scope for $exposure', async ({ current }) => {
+    const { AlertsApiClient } = jest.requireActual<typeof import('./api-client')>('./api-client');
+    const accountPublicKey = 'pk_coord';
+    const initialPerps = usePerpsStore.getState();
+    const initialPredictions = usePredictionsStore.getState();
+    usePerpsStore.setState({
+      loaded: true,
+      burnerLoadError: null,
+      hydratedAccountPublicKey: accountPublicKey,
+      hydratedApiUrl: current ? mockSnapshot.config.perps.apiUrl : 'https://old-perps.example',
+      burners: [{ index: 0, address: `0x${'a'.repeat(40)}` }] as typeof initialPerps.burners
+    });
+    usePredictionsStore.setState({
+      exposureHydrated: true,
+      burnerLoadError: null,
+      hydratedAccountPublicKey: accountPublicKey,
+      hydratedApiUrl: current ? mockSnapshot.config.predictions.apiUrl : 'https://old-predictions.example',
+      burners: [{ index: 0, address: `0x${'b'.repeat(40)}` }] as typeof initialPredictions.burners,
+      burnerSnapshots: {
+        0: {
+          burnerIndex: 0,
+          address: `0x${'b'.repeat(40)}`,
+          userRole: 'user',
+          activated: true,
+          spotUsdcUsd: '0',
+          perpWithdrawableUsd: '0',
+          perpAccountValueUsd: '0',
+          outcomeSharesValueUsd: '1',
+          clearinghouse: null,
+          spotBalances: [],
+          holdings: [
+            {
+              outcomeId: 41,
+              side: 0,
+              encoding: 410,
+              balanceCoin: '+410',
+              coin: '#410',
+              assetId: 100_000_410,
+              shares: '1',
+              holdShares: '0',
+              availableShares: '1',
+              markPx: '1',
+              marketValueUsd: '1'
+            }
+          ],
+          openOrders: [],
+          updatedAt: Date.now()
+        }
+      }
+    });
+    useAlertsStore.setState({ hydrated: true });
+    useAlertsStore.getState().setPreferences({ enabled: true, remotePushOptIn: true, burnerWatchOptIn: true });
+
+    const putBodies: string[] = [];
+    const response = (body: unknown) => ({ ok: true, status: 200, text: async () => JSON.stringify(body) }) as Response;
+    const client = new AlertsApiClient({
+      signer: {
+        getPublicKey: async () => 'fixture_public_key',
+        signLogin: async () => 'fixture_signature',
+        getE2eePublicKey: async () => null,
+        decryptEnvelope: async () => null
+      },
+      fetchImpl: async (input, init) => {
+        const url = new URL(String(input));
+        if (url.origin !== 'https://alerts.bread.example') throw new Error('Unexpected alerts endpoint');
+        if (url.pathname === '/v1/auth/nonce') return response({ nonce: 'fixture_nonce' });
+        if (url.pathname === '/v1/auth/login') {
+          return response({ accessToken: 'fixture_token', expiresIn: 3600, profileId: 'prof_1' });
+        }
+        if (url.pathname === '/v1/rules/sync' && init?.method === 'PUT') {
+          putBodies.push(String(init.body));
+          return response({ ok: true });
+        }
+        throw new Error('Unexpected alerts request');
+      }
+    });
+    const originalSync = mockSyncRules.getMockImplementation()!;
+    mockSyncRules.mockImplementation((...args) => Reflect.apply(client.syncRules, client, args));
+    jest.useFakeTimers();
+    const view = render(<CoordinatorHarness />);
+    try {
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(400);
+      });
+      expect(putBodies).toHaveLength(1);
+      const body = JSON.parse(putBodies[0]!) as {
+        rules: Array<{ kind: string; accountRef?: string; network: string }>;
+        incompleteWatchCategories: string[];
+      };
+      expect(putBodies[0]).not.toContain(accountPublicKey);
+      const expectedKinds = current
+        ? ['perps_margin_health', 'perps_fill', 'prediction_fill', 'prediction_settlement']
+        : [];
+      const expectedRules = expectedKinds.map(kind => ({
+        kind,
+        accountRef: accountRefForPublicKey(accountPublicKey),
+        network: 'mainnet'
+      }));
+      expect(body.rules.map(({ kind, accountRef, network }) => ({ kind, accountRef, network }))).toEqual(expectedRules);
+      expect(body.incompleteWatchCategories).toEqual(current ? [] : ['perps', 'predictions']);
+    } finally {
+      view.unmount();
+      mockSyncRules.mockImplementation(originalSync);
+      usePerpsStore.setState(initialPerps);
+      usePredictionsStore.setState(initialPredictions);
       jest.useRealTimers();
     }
   });
@@ -2334,6 +3112,7 @@ describe('useAlertsCoordinator', () => {
 
   it('guards cold-start unregister, preserves state on failed unregister, serializes pollers with fresh markets, and notifies on desktop', async () => {
     const prevSnapshot = mockSnapshot;
+    const originalApplyMarkets = usePredictionsStore.getState().applyMarkets;
     const sink = jest.fn();
     registerPlatformNotificationSink(sink);
     jest.useFakeTimers();
@@ -2470,7 +3249,7 @@ describe('useAlertsCoordinator', () => {
       expect(mockFetchAllMids).toHaveBeenCalledTimes(2);
       expect(mockPredFetchMarkets).toHaveBeenCalledTimes(2);
 
-      // 4) Desktop remote inbox ingestion triggers notifyIngestedAlertEvent (urgent bypasses quietHours),
+      // 4) Desktop inbox delivers urgent alerts when the preference allows it,
       //    and syncRemote inFlight guard serializes overlapping 60s polls then releases in finally
       sink.mockClear();
       (globalThis as { __mockCoordIsDesktop?: boolean }).__mockCoordIsDesktop = true;
@@ -2480,20 +3259,21 @@ describe('useAlertsCoordinator', () => {
           remoteSyncState: {
             profileRegistered: true,
             deviceId: 'dev_desk',
+            registeredEndpoint: 'https://alerts.bread.example',
             registeredAccountPublicKey: 'pk_coord',
             lastSyncedPrivacyMode: 'private',
             lastSyncedQuietHoursJson: JSON.stringify({
               enabled: true,
               startMin: 0,
               endMin: 1439,
-              allowUrgent: false,
+              allowUrgent: true,
               timezone: 'UTC'
             })
           }
         });
         useAlertsStore.getState().setPreferences({
           remotePushOptIn: true,
-          quietHours: { enabled: true, startMin: 0, endMin: 1439, allowUrgent: false, timezone: 'UTC' }
+          quietHours: { enabled: true, startMin: 0, endMin: 1439, allowUrgent: true, timezone: 'UTC' }
         });
       });
 
@@ -2510,6 +3290,11 @@ describe('useAlertsCoordinator', () => {
         for (let i = 0; i < 6; i++) await Promise.resolve();
       });
       expect(mockFetchInbox).toHaveBeenCalledTimes(1);
+      expect(
+        mockFetchInbox.mock.calls.map(
+          ([context]) => (context as RemoteAlertsEligibilityInput).remoteConfig?.config?.alerts?.serviceUrl
+        )
+      ).toEqual(['https://alerts.bread.example']);
 
       // 60s timer tick while first syncRemote is still awaiting fetchInbox MUST NOT start overlapping fetchInbox
       await act(async () => {
@@ -2546,6 +3331,7 @@ describe('useAlertsCoordinator', () => {
 
       unmount();
     } finally {
+      usePredictionsStore.setState({ applyMarkets: originalApplyMarkets });
       mockSnapshot = prevSnapshot;
       delete (globalThis as { __mockCoordIsDesktop?: boolean }).__mockCoordIsDesktop;
       jest.useRealTimers();
@@ -3191,11 +3977,10 @@ describe('useAlertsCoordinator', () => {
         deviceId: 'dev_same',
         registrationId: 'reg_b'
       });
-      for (const call of mockFetchInbox.mock.calls) {
-        const serviceUrl = (call[0] as { remoteConfig?: { config?: { alerts?: { serviceUrl?: string } } } })
-          .remoteConfig?.config?.alerts?.serviceUrl;
-        expect(serviceUrl).toBe(endpointB);
-      }
+      const inboxEndpoints = mockFetchInbox.mock.calls.map(
+        ([context]) => (context as RemoteAlertsEligibilityInput).remoteConfig?.config?.alerts?.serviceUrl
+      );
+      expect([...new Set(inboxEndpoints)]).toEqual([endpointB]);
       unmount();
     } finally {
       unsubscribe();
@@ -3317,7 +4102,7 @@ describe('useAlertsCoordinator', () => {
         lastMidUpdateAt: Date.now(),
         feedStale: false
       });
-      evaluateActivePerpsMarketRules('pk_kpepe_poll:mainnet', Date.now());
+      await act(async () => evaluateActivePerpsMarketRules('pk_kpepe_poll:mainnet', Date.now()));
       const precRules = useAlertsStore.getState().rulesByScope['pk_kpepe_poll:mainnet'] ?? [];
       const precInbox = useAlertsStore.getState().inboxByScope['pk_kpepe_poll:mainnet'] ?? [];
       expect(precRules.find(r => r.id === 'perps_price_market_prec')?.status).toBe('triggered');

@@ -225,7 +225,6 @@ export interface AlertDispatchInput {
   route: string;
   primaryAction?: AlertPrimaryAction;
   bypassCooldown?: boolean;
-  bypassQuietHours?: boolean;
   cooldownMs?: number;
   /** Public-ticker price/odds alerts contain no holdings; position/note alerts stay E2EE on push. */
   isPublicMarketAlert?: boolean;

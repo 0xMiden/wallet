@@ -9,21 +9,17 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
-  useState
+  useState,
+  useSyncExternalStore
 } from 'react';
 
 import { usePageActive } from 'app/layouts/page-active';
-import {
-  dispatchAlertEvent,
-  hasRegisteredPlatformSink,
-  isOsDeliverySuppressed,
-  selectOsNotificationCopy
-} from 'lib/alerts/dispatcher';
-import { buildFillAlertDispatch, sharedFillCoalescer } from 'lib/alerts/engine';
-import { useAlertsStore } from 'lib/alerts/store';
+import { PERPS_ALERT_COOLDOWN_MS } from 'lib/alerts/constants';
+import { dispatchAlertEvent } from 'lib/alerts/dispatcher';
+import { buildFillAlertDispatch, buildMarginHealthDispatchKey, sharedFillCoalescer } from 'lib/alerts/engine';
 import type { AlertDispatchInput } from 'lib/alerts/types';
-import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
-import { showPerpsAlertNotification } from 'lib/mobile/native-notifications';
+import { getEffectiveNetworkName, subscribeEffectiveEndpoints } from 'lib/miden-chain/effective-endpoints';
+import { showMobileAlertNotification, showPerpsAlertNotification } from 'lib/mobile/native-notifications';
 import { buildPerpsAlertMonitor, type PerpsAlertMonitor } from 'lib/perps/alerts/monitor';
 import { PERPS_DEFAULT_MAINNET_API_URL, PERPS_DEFAULT_MAINNET_WS_URL } from 'lib/perps/config';
 import { buildPerpsExchangeClient, type PerpsExchangeClient } from 'lib/perps/exchange-client';
@@ -48,6 +44,7 @@ const PERPS_RECONCILE_INTERVAL_MS = 15_000;
 // Privacy-preserving alert monitor lifecycle (persists across /perps/* route unmounts; reset on lock or account switch).
 interface AlertRuntimeSession {
   accountPublicKey: string;
+  network: string;
   monitor: PerpsAlertMonitor;
   alertSinceMs: number;
   polledActivatedBurners: Set<string>;
@@ -58,24 +55,33 @@ interface AlertRuntimeSession {
 
 let activeAlertSession: AlertRuntimeSession | null = null;
 
+function isCurrentAlertSession(session: AlertRuntimeSession): boolean {
+  return (
+    activeAlertSession === session &&
+    useWalletStore.getState().currentAccount?.publicKey === session.accountPublicKey &&
+    getEffectiveNetworkName() === session.network
+  );
+}
+
 function disposeAlertSession(): void {
   const session = activeAlertSession;
   if (!session) return;
   activeAlertSession = null;
-  sharedFillCoalescer.clear(`perps:${session.accountPublicKey || 'anon'}:${getEffectiveNetworkName()}`);
+  sharedFillCoalescer.clear(`perps:${session.accountPublicKey || 'anon'}:${session.network}`);
   session.unregisterReset();
   session.monitor.reset();
 }
 
-function getOrCreateAlertSession(accountPublicKey: string): AlertRuntimeSession {
-  if (activeAlertSession && activeAlertSession.accountPublicKey === accountPublicKey) {
+function getOrCreateAlertSession(accountPublicKey: string, network: string): AlertRuntimeSession {
+  if (activeAlertSession?.accountPublicKey === accountPublicKey && activeAlertSession.network === network) {
     return activeAlertSession;
   }
   disposeAlertSession();
+  let session: AlertRuntimeSession;
   const monitor = buildPerpsAlertMonitor({
     notify: payload => {
+      if (!isCurrentAlertSession(session)) return;
       const nowMs = Date.now();
-      const network = getEffectiveNetworkName();
       const isUrgent = payload.kind === 'liquidation-urgent';
       const isLiquidation = isUrgent || payload.kind === 'liquidation-caution';
       const coin = payload.route.startsWith('/perps/position/')
@@ -93,19 +99,16 @@ function getOrCreateAlertSession(accountPublicKey: string): AlertRuntimeSession 
             detailedLine: payload.body
           },
           items => {
+            if (!isCurrentAlertSession(session)) return;
             const emitNow = Date.now();
             const input = buildFillAlertDispatch('perps', items, { accountPublicKey, network });
-            const latestPrefs = useAlertsStore.getState().preferences;
-            const shouldShowFallback =
-              !hasRegisteredPlatformSink() &&
-              latestPrefs.enabled &&
-              latestPrefs.categories.perps &&
-              !isOsDeliverySuppressed(latestPrefs, 'normal', false, emitNow);
-            if (shouldShowFallback) {
-              const osCopy = selectOsNotificationCopy(input, latestPrefs);
-              void showPerpsAlertNotification(payload.idOffset, osCopy.title, osCopy.body, input.route);
-            }
-            void dispatchAlertEvent(input, { nowMs: emitNow });
+            void dispatchAlertEvent(input, {
+              nowMs: emitNow,
+              fallbackSink: (alert, canDeliver) => {
+                if (!isCurrentAlertSession(session) || canDeliver?.() === false) return;
+                return showPerpsAlertNotification(payload.idOffset, alert.title, alert.body, alert.route);
+              }
+            });
           },
           nowMs
         );
@@ -113,16 +116,13 @@ function getOrCreateAlertSession(accountPublicKey: string): AlertRuntimeSession 
       }
 
       const actionRoute = `${payload.route}?action=add-margin`;
-      const dedupKey = coin
-        ? `perps_margin:${accountPublicKey || 'anon'}:${network}:${coin}`
-        : `perps_runtime:${payload.kind}:${payload.route}:${payload.idOffset}`;
-      const entityKey = coin
-        ? `perps_margin:${accountPublicKey || 'anon'}:${network}:${coin}`
-        : `perps:${payload.kind}:${payload.idOffset}:${payload.route}`;
+      const marginKey = coin
+        ? buildMarginHealthDispatchKey(accountPublicKey, network, coin, payload.burnerAddress)
+        : null;
 
       const liquidationInput: AlertDispatchInput = {
-        entityKey,
-        dedupKey,
+        entityKey: marginKey ?? `perps:${payload.kind}:${payload.idOffset}:${payload.route}`,
+        dedupKey: marginKey ?? `perps_runtime:${payload.kind}:${payload.route}:${payload.idOffset}`,
         kind: isUrgent ? 'liquidation_urgent' : 'liquidation_caution',
         category: 'perps',
         severity: isUrgent ? 'urgent' : 'caution',
@@ -140,26 +140,17 @@ function getOrCreateAlertSession(accountPublicKey: string): AlertRuntimeSession 
           route: actionRoute
         },
         ...(payload.burnerAddress ? { burnerAddress: payload.burnerAddress } : {}),
-        bypassCooldown: true,
-        bypassQuietHours: isUrgent,
+        cooldownMs: PERPS_ALERT_COOLDOWN_MS,
         isPublicMarketAlert: false
       };
 
-      const { preferences } = useAlertsStore.getState();
-      const shouldShowFallback =
-        !hasRegisteredPlatformSink() &&
-        preferences.enabled &&
-        preferences.categories.perps &&
-        !isOsDeliverySuppressed(preferences, isUrgent ? 'urgent' : 'caution', isUrgent, nowMs);
-      if (shouldShowFallback) {
-        const osCopy = selectOsNotificationCopy(liquidationInput, preferences);
-        void showPerpsAlertNotification(payload.idOffset, osCopy.title, osCopy.body, payload.route);
-      }
-
-      void dispatchAlertEvent(liquidationInput, { nowMs });
+      void dispatchAlertEvent(liquidationInput, {
+        nowMs,
+        fallbackSink: (notification, canDeliver) =>
+          showMobileAlertNotification(notification, () => isCurrentAlertSession(session) && canDeliver?.() !== false)
+      });
     }
   });
-  let session: AlertRuntimeSession;
   const unregisterReset = registerPerpsWsResetHook(() => {
     if (activeAlertSession === session) {
       disposeAlertSession();
@@ -167,6 +158,7 @@ function getOrCreateAlertSession(accountPublicKey: string): AlertRuntimeSession 
   });
   session = {
     accountPublicKey,
+    network,
     monitor,
     alertSinceMs: Date.now(),
     polledActivatedBurners: new Set<string>(),
@@ -235,6 +227,7 @@ function usePerpsRuntimeInternal({
 }: UsePerpsRuntimeOptions = {}): PerpsRuntimeState {
   const pageActive = usePageActive() && active;
   const accountPublicKey = useWalletStore(state => state.currentAccount?.publicKey ?? '');
+  const network = useSyncExternalStore(subscribeEffectiveEndpoints, getEffectiveNetworkName);
   const exposureResetEpoch = usePerpsStore(getPerpsExposureResetEpoch);
   const {
     snapshot,
@@ -552,14 +545,14 @@ function usePerpsRuntimeInternal({
       return undefined;
     }
     if (publicOnly || !pageActive || !infoClient) return undefined;
-    const session = getOrCreateAlertSession(accountPublicKey);
+    const session = getOrCreateAlertSession(accountPublicKey, network);
     let cancelled = false;
 
     const evaluateSnapshotsClearinghouse = (
       snapshots: Record<number, PerpsBurnerAccountSnapshot>,
       mids: Record<string, string>
     ) => {
-      if (cancelled || activeAlertSession !== session) return;
+      if (cancelled || !isCurrentAlertSession(session)) return;
       for (const snap of Object.values(snapshots)) {
         if (snap.activated && snap.clearinghouse) {
           session.monitor.evaluateClearinghouse(snap.clearinghouse, mids, snap.address.toLowerCase());
@@ -568,7 +561,7 @@ function usePerpsRuntimeInternal({
     };
 
     const pollBurnerFills = (snap: PerpsBurnerAccountSnapshot, force = false) => {
-      if (cancelled || activeAlertSession !== session || !infoClient || !snap.activated) return;
+      if (cancelled || !isCurrentAlertSession(session) || !infoClient || !snap.activated) return;
       const burnerKey = snap.address.toLowerCase();
       if (!force && session.polledActivatedBurners.has(burnerKey)) return;
       if (session.inFlightFillBurners.has(burnerKey)) return;
@@ -580,7 +573,7 @@ function usePerpsRuntimeInternal({
       void (async () => {
         try {
           const fills = await infoClient.fetchUserFillsByTime(snap.address, prevSince);
-          if (cancelled || activeAlertSession !== session) return;
+          if (cancelled || !isCurrentAlertSession(session)) return;
           const maxFillTime = fills.reduce((max, fill) => Math.max(max, fill.time), -1);
           const nextSince = Math.max(prevSince, maxFillTime >= 0 ? maxFillTime + 1 : prevSince, pollStartedAt - 5_000);
           session.sinceByBurner.set(burnerKey, nextSince);
@@ -632,7 +625,7 @@ function usePerpsRuntimeInternal({
       unsubSnapshots();
       unsubMids();
     };
-  }, [accountPublicKey, exposureResetEpoch, infoClient, pageActive, publicOnly]);
+  }, [accountPublicKey, exposureResetEpoch, infoClient, network, pageActive, publicOnly]);
 
   return useMemo(
     () => ({

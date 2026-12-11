@@ -30,16 +30,16 @@ class PushAlertsPlugin : Plugin() {
         private val instanceLock = Any()
         private var activeInstance: WeakReference<PushAlertsPlugin>? = null
 
-        @JvmStatic
-        fun captureLaunchIntent(context: Context, intent: Intent?) {
-            val event = PushAlertsLogic.extractFromIntent(intent) ?: return
-            val notificationId = intent?.getIntExtra(PushAlertsLogic.EXTRA_NOTIFICATION_ID, 0) ?: 0
+        internal fun captureNotificationTap(context: Context, intent: Intent): Boolean {
+            if (!intent.getBooleanExtra(PushAlertsLogic.EXTRA_FROM_ALERT, false)) return false
+            val event = PushAlertsLogic.extractFromIntent(intent) ?: return false
+            val notificationId = intent.getIntExtra(PushAlertsLogic.EXTRA_NOTIFICATION_ID, 0)
             if (notificationId != 0) {
                 PushAlertsNotifier.cancelNotification(context, notificationId)
             }
-            intent?.removeExtra(PushAlertsLogic.EXTRA_FROM_ALERT)
-            intent?.removeExtra("google.message_id")
+            intent.removeExtra(PushAlertsLogic.EXTRA_FROM_ALERT)
             dispatchOrBufferAction(event, context)
+            return true
         }
 
         fun dispatchOrBufferAction(event: PushAlertsActionEvent, context: Context) {
@@ -80,11 +80,6 @@ class PushAlertsPlugin : Plugin() {
             activeInstance = WeakReference(this)
         }
         PushAlertsNotifier.ensureChannels(context)
-    }
-
-    override fun handleOnNewIntent(intent: Intent) {
-        super.handleOnNewIntent(intent)
-        captureLaunchIntent(context, intent)
     }
 
     override fun handleOnDestroy() {

@@ -1,8 +1,11 @@
 package com.miden.wallet
 
+import android.app.Activity
 import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.ComponentName
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
@@ -16,13 +19,14 @@ import com.getcapacitor.PluginHandle
 import java.util.ArrayDeque
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.Mockito
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows
@@ -314,25 +318,82 @@ class PushAlertsNotifierTest {
     }
 
     @Test
-    fun `extractFromIntent ignores unrelated intents and captures valid alert launch intents once`() {
-        assertNull(PushAlertsLogic.extractFromIntent(null))
-        assertNull(PushAlertsLogic.extractFromIntent(Intent()))
+    fun `wallet notifications open through a private activity and deliver the selected tap once`() {
+        val packageManager = app.packageManager
+        val walletLauncher = ComponentName(app, MainActivity::class.java)
 
-        val alertIntent = Intent(app, MainActivity::class.java).apply {
-            putExtra(PushAlertsLogic.EXTRA_FROM_ALERT, true)
-            putExtra(PushAlertsLogic.EXTRA_NOTIFICATION_ID, 2099)
-            putExtra(PushAlertsLogic.EXTRA_ROUTE, "/perps/position/BTC?action=add-margin&alertId=a_9")
-            putExtra(PushAlertsLogic.EXTRA_ALERT_ID, "a_9")
-            putExtra(PushAlertsLogic.EXTRA_RULE_ID, "rule_9")
-            putExtra(PushAlertsLogic.EXTRA_CATEGORY, "perps")
+        val cold = PushAlertsDisplayRequest(
+            notificationId = 2099,
+            title = "Margin warning",
+            body = "Review your position.",
+            route = "/alerts?tab=inbox",
+            primaryRoute = "/perps/position/BTC",
+            primaryLabel = "Open",
+            channelId = "miden_perps_urgent",
+            severity = "urgent",
+            alertId = "a_cold",
+            ruleId = "rule_cold",
+            category = "perps"
+        )
+        val warm = cold.copy(
+            notificationId = 2100,
+            primaryRoute = "/perps/position/ETH",
+            alertId = "a_warm",
+            ruleId = "rule_warm"
+        )
+        val coldNotification = PushAlertsNotifier.buildNotification(app, cold)
+        val warmNotification = PushAlertsNotifier.buildNotification(app, warm)
+
+        fun notificationEntry(label: String, pending: PendingIntent): Intent {
+            val shadow = Shadows.shadowOf(pending)
+            val target = requireNotNull(shadow.savedIntent.component)
+            assertNotEquals("$label must use a dedicated notification activity", walletLauncher, target)
+            assertTrue("$label must start an activity", shadow.isActivity)
+            assertTrue("$label must be immutable", pending.isImmutable)
+            assertEquals(app.packageName, pending.creatorPackage)
+            assertEquals(app.packageName, target.packageName)
+            assertFalse("$label must target a non-exported activity", packageManager.getActivityInfo(target, 0).exported)
+            return shadow.savedIntent
         }
-        PushAlertsPlugin.captureLaunchIntent(app, alertIntent)
-        val firstDrain = PushAlertsPendingStore.drainAll(app)
-        assertEquals(1, firstDrain.size)
-        assertEquals("/perps/position/BTC?action=add-margin&alertId=a_9", firstDrain[0].route)
 
-        // Second call with the same launch intent must not replay because EXTRA_FROM_ALERT was removed
-        PushAlertsPlugin.captureLaunchIntent(app, alertIntent)
+        val bodyIntent = notificationEntry("Notification body tap", coldNotification.contentIntent)
+        val primaryIntent = notificationEntry("Notification primary tap", warmNotification.actions[0].actionIntent)
+        assertEquals(bodyIntent.component, primaryIntent.component)
+
+        val launcherIntent = requireNotNull(packageManager.getLaunchIntentForPackage(app.packageName))
+        assertEquals(walletLauncher, launcherIntent.component)
+        assertEquals(Intent.ACTION_MAIN, launcherIntent.action)
+        assertTrue(launcherIntent.hasCategory(Intent.CATEGORY_LAUNCHER))
+        assertTrue("The normal wallet launcher remains exported", packageManager.getActivityInfo(walletLauncher, 0).exported)
+        assertTrue(PushAlertsPendingStore.drainAll(app).isEmpty())
+
+        val manager = requireNotNull(app.getSystemService(NotificationManager::class.java))
+        manager.notify(cold.notificationId, coldNotification)
+        manager.notify(warm.notificationId, warmNotification)
+        assertEquals(setOf(cold.notificationId, warm.notificationId), manager.activeNotifications.map { it.id }.toSet())
+
+        fun assertTap(request: PushAlertsDisplayRequest, expectedRoute: String) {
+            val event = PushAlertsPendingStore.drainAll(app).single()
+            assertEquals("navigate", event.type)
+            assertEquals(expectedRoute, event.route)
+            assertEquals(request.alertId, event.alertId)
+            assertEquals(request.ruleId, event.ruleId)
+            assertEquals(request.notificationId.toString(), event.notificationId)
+            assertEquals(walletLauncher, Shadows.shadowOf(app).nextStartedActivity?.component)
+        }
+
+        val targetClass = Class.forName(requireNotNull(bodyIntent.component).className).asSubclass(Activity::class.java)
+        val controller = Robolectric.buildActivity(targetClass, bodyIntent).create()
+        try {
+            assertTap(cold, cold.route)
+            assertEquals(setOf(warm.notificationId), manager.activeNotifications.map { it.id }.toSet())
+
+            controller.newIntent(primaryIntent)
+            assertTap(warm, warm.primaryRoute)
+            assertTrue(manager.activeNotifications.isEmpty())
+        } finally {
+            controller.destroy()
+        }
         assertTrue(PushAlertsPendingStore.drainAll(app).isEmpty())
     }
 }

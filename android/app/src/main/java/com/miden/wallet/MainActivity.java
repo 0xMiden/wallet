@@ -33,8 +33,6 @@ public class MainActivity extends BridgeActivity {
         Intent intent = getIntent();
         if (LaunchIntentLogic.alreadyDelivered(savedInstanceState != null, intent.getFlags())) {
             intent.setData(null);
-        } else {
-            PushAlertsPlugin.captureLaunchIntent(this, intent);
         }
 
         super.onCreate(savedInstanceState);
@@ -43,7 +41,6 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     protected void onNewIntent(Intent intent) {
-        PushAlertsPlugin.captureLaunchIntent(this, intent);
         super.onNewIntent(BreadAuthCallbacks.consume(intent));
     }
 

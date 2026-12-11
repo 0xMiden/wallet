@@ -83,6 +83,14 @@
 
         </activity>
 
+        <activity
+            android:name=".PushAlertsNotificationActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.NoDisplay"
+            android:launchMode="singleTop"
+            android:excludeFromRecents="true"
+            android:noHistory="true" />
+
         <receiver
             android:name=".PushAlertsActionReceiver"
             android:exported="false" />
