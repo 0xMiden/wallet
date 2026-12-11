@@ -921,7 +921,8 @@ jobs:
           MIDEN_NETWORK: mainnet
           MIDEN_E2E_TEST: 'true'
           MIDEN_E2E_DISABLE_ENDPOINT_OVERRIDES: 'true'
-          MODE_ENV: production
+          # The E2E network guard reads the baked network assignment before opening the browser.
+          MODE_ENV: e2e
           NODE_ENV: production
         run: |
           node --input-type=module <<'NODE'
