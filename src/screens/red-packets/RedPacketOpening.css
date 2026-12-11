@@ -2,6 +2,10 @@
   background: radial-gradient(ellipse at 46% 40%, #813021 0%, #541815 64%, #381012 100%);
 }
 
+.red-packet-paper__details {
+  border-block-start: 1px solid #ffd5a526;
+}
+
 .red-packet-opening {
   --red-packet-opening-duration: 700ms;
   --red-packet-opening-ease: cubic-bezier(0.22, 1, 0.36, 1);
@@ -46,6 +50,21 @@
   .red-packet-opening:not(.red-packet-opening--compact) .red-packet-opening__envelope {
     margin-block-start: 1rem;
     scale: 0.72;
+  }
+}
+
+@media (max-height: 580px) {
+  .red-packet-opening:not(.red-packet-opening--compact) {
+    block-size: 5.25rem;
+  }
+
+  .red-packet-opening:not(.red-packet-opening--compact) .red-packet-opening__envelope {
+    margin-block-start: 0.5rem;
+    scale: 0.55;
+  }
+
+  .red-packet-paper__result {
+    padding-block: 0.5rem 0.625rem;
   }
 }
 

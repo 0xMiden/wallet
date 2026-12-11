@@ -397,6 +397,23 @@ const CreateRedPacketForm: FC<{ accountId: string; networkId: string }> = ({ acc
               size="compact"
               data-testid="red-packet-amount-input"
             />
+
+            <label className="flex flex-col gap-1">
+              <div className="flex items-center justify-between">
+                <span className="text-caption-heading font-semibold text-muted">{t('redPacketsMemoLabel')}</span>
+                <span className={`text-caption tabular-nums ${memoTooLong ? 'text-negative-ink' : 'text-muted'}`}>
+                  {`${memoBytes}/${MAX_CLAIM_MEMO_UTF8_BYTES}`}
+                </span>
+              </div>
+              <input
+                type="text"
+                placeholder={t('redPacketsMemoPlaceholder')}
+                value={memo}
+                onChange={e => setMemo(e.target.value)}
+                data-testid="red-packet-memo-input"
+                className="rounded-xl border border-hairline bg-page px-3 py-2.5 text-body-sm text-ink outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
+              />
+            </label>
           </Card>
 
           <Card surface="outline" padding="tile" className="flex flex-col gap-4">
@@ -443,23 +460,6 @@ const CreateRedPacketForm: FC<{ accountId: string; networkId: string }> = ({ acc
                 }))}
               />
             </div>
-
-            <label className="flex flex-col gap-1">
-              <div className="flex items-center justify-between">
-                <span className="text-caption-heading font-semibold text-muted">{t('redPacketsMemoLabel')}</span>
-                <span className={`text-caption tabular-nums ${memoTooLong ? 'text-negative-ink' : 'text-muted'}`}>
-                  {`${memoBytes}/${MAX_CLAIM_MEMO_UTF8_BYTES}`}
-                </span>
-              </div>
-              <input
-                type="text"
-                placeholder={t('redPacketsMemoPlaceholder')}
-                value={memo}
-                onChange={e => setMemo(e.target.value)}
-                data-testid="red-packet-memo-input"
-                className="rounded-xl border border-hairline bg-page px-3 py-2.5 text-body-sm text-ink outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
-              />
-            </label>
           </Card>
 
           <Card surface="outline" padding="tile" className="col-span-full flex flex-col gap-3">

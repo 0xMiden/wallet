@@ -230,13 +230,14 @@ export const ClaimRedPacketScreen: FC = () => {
             {claimed ? (
               <div
                 data-testid="claim-red-packet-success"
-                className="border-t border-amber-200/10 px-4 pb-4 pt-3 text-center"
+                role="status"
+                className="red-packet-paper__details red-packet-paper__result px-4 pb-4 pt-3 text-center"
               >
                 <div className="font-heading text-lg font-bold text-pure-white">{t('redPacketsClaimQueuedTitle')}</div>
                 <p className="mt-1 text-caption text-amber-100">{t('redPacketsClaimQueuedBody')}</p>
               </div>
             ) : (
-              <div className="border-t border-amber-200/10 px-4 pb-4 pt-3">
+              <div className="red-packet-paper__details px-4 pb-4 pt-3">
                 {parsedPayload.mode === 'group' && parsedPayload.slotCount > 1 && (
                   <div className="text-caption font-medium text-amber-100">{t('redPacketsPacketTotal')}</div>
                 )}
