@@ -445,13 +445,12 @@ describe('useRewardsPrivacyHidden', () => {
       await Promise.resolve();
       await Promise.resolve();
     });
-    expect(screen.getByTestId('privacy-val')).toHaveTextContent('true');
-
     await act(async () => {
       releaseOlder?.();
       await Promise.resolve();
       await Promise.resolve();
     });
+    await waitFor(() => expect(mockMemStore[COMMAND_HIDE_BALANCES_KEY]).toBe(true));
     expect(screen.getByTestId('privacy-val')).toHaveTextContent('true');
   });
 

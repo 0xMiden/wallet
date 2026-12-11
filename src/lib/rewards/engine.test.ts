@@ -518,7 +518,7 @@ describe('rewards/engine', () => {
     engine.stop();
   });
 
-  it('does not double-count persisted pred-win receipts alongside live pred-outcome holdings across restarts', async () => {
+  it.each([0, 25])('keeps a persisted wallet outcome at %s points after partial live refresh', async points => {
     const persistedOutcomeReceipt = {
       id: 'pred-win:77',
       seasonId: 'season-1',
@@ -527,10 +527,10 @@ describe('rewards/engine', () => {
       settledAt: SEASON_1_START_MS + 5_000,
       utcDay: '2026-09-25',
       utcWeek: '2026-W39',
-      notionalUsd: 5,
-      rawPoints: 0,
-      creditedPoints: 0,
-      meta: { outcomeId: 77, totalCostUsd: 5, netProfitUsd: 1.5 }
+      notionalUsd: points ? 2.5 : 1.5,
+      rawPoints: points,
+      creditedPoints: points,
+      meta: { outcomeId: 77, totalCostUsd: points ? 10 : 5, netProfitUsd: points ? 2.5 : 1.5 }
     };
     const latestReceipts: any[] = [];
     const engine = createRewardsEngine({
@@ -592,9 +592,9 @@ describe('rewards/engine', () => {
     });
     await engine.refresh();
 
-    // $1.50 profit is below $2 floor -> must stay 0 pts (NOT double-counted to $3.00 -> 25 pts)
     const predWinReceipt = latestReceipts.find(r => r.id === 'pred-win:77');
-    expect(predWinReceipt?.creditedPoints ?? 0).toBe(0);
+    expect(predWinReceipt?.creditedPoints).toBe(points);
+    expect(predWinReceipt?.meta?.netProfitUsd).toBe(persistedOutcomeReceipt.meta.netProfitUsd);
     engine.stop();
   });
 

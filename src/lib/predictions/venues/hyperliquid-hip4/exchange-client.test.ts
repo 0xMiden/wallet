@@ -316,9 +316,11 @@ describe('HIP-4 exchange client and order action construction', () => {
     });
     expect(fetchImpl).toHaveBeenCalledTimes(dispatchCount);
 
-    jest.mocked(infoClient.fetchFrontendOpenOrders).mockResolvedValueOnce([
-      { cloid, oid: 1 } as Awaited<ReturnType<typeof infoClient.fetchFrontendOpenOrders>>[number]
-    ]);
+    jest
+      .mocked(infoClient.fetchFrontendOpenOrders)
+      .mockResolvedValueOnce([
+        { cloid, oid: 1 } as Awaited<ReturnType<typeof infoClient.fetchFrontendOpenOrders>>[number]
+      ]);
     await expect(reopened.reconcilePendingOrders!(BURNER)).resolves.toMatchObject({ matched: [cloid] });
     await expect(reopened.placeOrder(retryOrder)).resolves.toMatchObject({ ok: true });
   });

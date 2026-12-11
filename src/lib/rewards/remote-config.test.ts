@@ -32,6 +32,14 @@ describe('rewards/remote-config', () => {
     });
   });
 
+  it.each([
+    { season: 'invalid' },
+    { season: { id: 's1', number: 1, startsAt: 20, endsAt: 10 } },
+    { obsidianOmitsBuilder: 'invalid' }
+  ])('preserves an explicit disable with malformed optional fields %j', fields => {
+    expect(readRewards({ enabled: false, ...fields })).toEqual({ enabled: false });
+  });
+
   it('selectRewardsConfig safely reads BridgeConfigSnapshot', () => {
     expect(selectRewardsConfig(null)).toBeNull();
     expect(selectRewardsConfig({ config: { rewards: { enabled: true } } } as any)).toEqual({ enabled: true });

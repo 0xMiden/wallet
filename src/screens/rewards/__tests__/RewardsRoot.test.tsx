@@ -554,24 +554,35 @@ describe('RewardsRoot & satellite components', () => {
     expect(bronzeText).not.toContain('rewardsTierPredictionsDiscount');
   });
 
-  it('auto-opens unseen SeasonRecapDrawer and persists dismissal', () => {
+  it('auto-opens the newest unseen SeasonRecapDrawer and persists dismissal', () => {
     const setPrefsSpy = jest.fn(async () => {});
     mockPerpsMaxBps = 5;
+    const olderArchive: SeasonArchive = {
+      seasonId: 'season-0',
+      seasonNumber: 0,
+      startsAt: 1,
+      endsAt: 2,
+      totalPoints: 1200,
+      volumePoints: 1000,
+      questPoints: 200,
+      bonusPoints: 0,
+      peakTierId: 'bronze',
+      longestStreakWeeks: 2,
+      estimatedFeesSavedUsd: 1.5,
+      archivedAt: 3
+    };
     seedStore({
+      lastSeenRecapSeasonId: olderArchive.seasonId,
       archives: [
+        olderArchive,
         {
-          seasonId: 'season-0',
-          seasonNumber: 0,
-          startsAt: 1,
-          endsAt: 2,
-          totalPoints: 1200,
-          volumePoints: 1000,
-          questPoints: 200,
-          bonusPoints: 0,
-          peakTierId: 'bronze',
-          longestStreakWeeks: 2,
-          estimatedFeesSavedUsd: 1.5,
-          archivedAt: 3
+          ...olderArchive,
+          seasonId: 'season-1',
+          seasonNumber: 1,
+          startsAt: 3,
+          endsAt: 4,
+          archivedAt: 5,
+          estimatedFeesSavedUsd: 8.25
         }
       ]
     });
@@ -579,9 +590,9 @@ describe('RewardsRoot & satellite components', () => {
 
     render(<RewardsRoot />);
     expect(screen.getByTestId('rewards-recap-drawer')).toBeInTheDocument();
-    expect(screen.getByTestId('rewards-recap-fees-saved')).toHaveTextContent('$1.50');
+    expect(screen.getByTestId('rewards-recap-fees-saved')).toHaveTextContent('$8.25');
     fireEvent.click(screen.getByTestId('rewards-recap-dismiss-btn'));
-    expect(setPrefsSpy).toHaveBeenCalledWith({ lastSeenRecapSeasonId: 'season-0' });
+    expect(setPrefsSpy).toHaveBeenCalledWith({ lastSeenRecapSeasonId: 'season-1' });
   });
 
   it('drawSeasonShareCard renders strictly safe fields without wallet addresses, USD, or fees', () => {
