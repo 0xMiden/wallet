@@ -651,14 +651,15 @@ describe('NearDepositFlow review and slide', () => {
   });
 
   it('reports a deposit address only after its tracking row is saved and before navigation', async () => {
-    const reportDeposit = jest.fn(async <T,>(attempt: () => Promise<T>) => {
+    const recordReport = jest.fn();
+    const reportDeposit: NonNullable<NearDepositFlowProps['reportDeposit']> = async attempt => {
+      recordReport();
       const result = await attempt();
       expect(persistNearIntentsDeposit).toHaveBeenCalledTimes(1);
       expect(navigate).not.toHaveBeenCalled();
       return result;
-    });
-    const reported = { initialAmount: '2', reportDeposit };
-    toReview(reported);
+    };
+    toReview({ reportDeposit });
     jest.mocked(requestOneClickQuote).mockResolvedValue(quote(SOL_REFUND, false));
     jest.mocked(persistNearIntentsDeposit).mockResolvedValue('row 1');
 
@@ -666,7 +667,7 @@ describe('NearDepositFlow review and slide', () => {
       fireEvent.click(screen.getByRole('button', { name: 'slide' }));
     });
 
-    expect(reportDeposit).toHaveBeenCalledTimes(1);
+    expect(recordReport).toHaveBeenCalledTimes(1);
     expect(navigate).toHaveBeenCalledWith('/receive/near-intents/row%201');
   });
 
