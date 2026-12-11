@@ -108,6 +108,9 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
     useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: account } as never });
 
     jest.useFakeTimers();
+    const timer = jest.spyOn(globalThis, "setTimeout");
+    const storage = getStorageProvider();
+    const read = jest.spyOn(storage, "get");
     try {
       const { unmount } = renderHook(() => usePredictionsExposureBootstrap(true, account, snapshot));
       await act(async () => jest.advanceTimersByTimeAsync(10));
@@ -115,15 +118,26 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
       expect(attach).toHaveBeenCalledTimes(1);
       expect(usePredictionsStore.getState().prefsHydratedScopeKey).toBe(key);
       expect(predictionsListBurners).toHaveBeenCalledTimes(1);
+      expect(timer.mock.calls.map(([, delay]) => delay)).toContain(30_000);
 
-      await getStorageProvider().set({ [key]: {} });
+      await storage.set({ [key]: {} });
+      expect((await storage.get([key]))[key]).toEqual({});
+      read.mockClear();
       await act(async () => jest.advanceTimersByTimeAsync(45_000));
+      expect({
+        attachCalls: attach.mock.calls.length,
+        readKeys: read.mock.calls
+      }).toEqual({
+        attachCalls: 2,
+        readKeys: [[key, VAULT_KEY_PASSWORD_STORAGE_KEY]]
+      });
       expect(usePredictionsStore.getState().acceptedTermsVersion).toBeUndefined();
-      expect(attach).toHaveBeenCalledTimes(2);
       expect(usePredictionsStore.getState().prefsHydratedScopeKey).toBe(key);
       expect(predictionsListBurners).toHaveBeenCalledTimes(1);
       unmount();
     } finally {
+      timer.mockRestore();
+      read.mockRestore();
       jest.useRealTimers();
       mode.mockRestore();
     }
