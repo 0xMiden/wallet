@@ -154,7 +154,7 @@ button:hover {
 
 .accounts {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(400px, 1fr));
   gap: 12px;
 }
 
@@ -229,6 +229,11 @@ th {
 .card table td,
 .card table th {
   padding: 4px 0;
+  white-space: nowrap;
+}
+
+.card table {
+  font-size: 13px;
 }
 
 .card table td + td,
