@@ -71,11 +71,11 @@ describe('useFundTelemetry', () => {
         },
         () => false
       );
-      if (outcome === 'resolved') {
-        await expect(report).resolves.toBe('row');
-      } else {
-        await expect(report).rejects.toBe(failure);
-      }
+      const disposition = await report.then(
+        value => ({ value }),
+        error => ({ error })
+      );
+      expect(disposition).toEqual(outcome === 'resolved' ? { value: 'row' } : { error: failure });
     });
     expect(handleAt(0).cancel).toHaveBeenCalledTimes(1);
     expect(handleAt(0).complete).not.toHaveBeenCalled();
