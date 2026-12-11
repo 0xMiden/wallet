@@ -3,6 +3,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 import { isRemoteAlertsEligible, sharedAlertsApiClient } from 'lib/alerts/api-client';
 import { registerForMobilePushToken, requestNotificationPermission } from 'lib/mobile/native-notifications';
 import { isAndroid, isDesktop, isExtension, isIOS, isMobile } from 'lib/platform';
+import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import {
   getAlertNotificationPermission,
   requestAlertNotificationPermission
@@ -34,10 +35,31 @@ jest.mock('lib/mobile/native-notifications', () => ({
 }));
 
 jest.mock('lib/alerts/api-client', () => ({
+  ...jest.requireActual('lib/alerts/api-client'),
   isRemoteAlertsEligible: jest.fn(() => false),
   sharedAlertsApiClient: {
     registerDevice: jest.fn(async () => ({ registered: true, deviceId: 'dev_mob' }))
   }
+}));
+
+function alertsSnapshot(serviceUrl: string, alertsPush = true): BridgeConfigSnapshot {
+  return {
+    status: 'ready',
+    network: 'mainnet',
+    lastFetch: { at: 1000, ok: true },
+    derived: null,
+    config: {
+      features: { alertsPush },
+      alerts: { serviceUrl, platforms: { ios: true } }
+    } as NonNullable<BridgeConfigSnapshot['config']>
+  };
+}
+
+const permissionEndpoint = 'https://permission-alerts-a.example';
+let mockLiveSnapshot = alertsSnapshot(permissionEndpoint);
+jest.mock('lib/remote-config/runtime', () => ({
+  ...jest.requireActual('lib/remote-config/runtime'),
+  getBridgeConfigSnapshot: () => mockLiveSnapshot
 }));
 
 let mockPrefs: {
@@ -68,6 +90,7 @@ describe('platform-permissions', () => {
     (isIOS as jest.Mock).mockReturnValue(false);
     (isAndroid as jest.Mock).mockReturnValue(false);
     mockPrefs = { enabled: true, remotePushOptIn: true, privacyMode: 'private' };
+    mockLiveSnapshot = alertsSnapshot(permissionEndpoint);
     (Capacitor.isNativePlatform as jest.Mock).mockReturnValue(false);
     delete (globalThis as { Notification?: unknown }).Notification;
     delete (globalThis as { chrome?: unknown }).chrome;
@@ -115,12 +138,12 @@ describe('platform-permissions', () => {
     (requestNotificationPermission as jest.Mock).mockResolvedValue(true);
     (isRemoteAlertsEligible as jest.Mock).mockReturnValue(true);
     (registerForMobilePushToken as jest.Mock).mockRejectedValueOnce(new Error('ignore'));
-    expect(await requestAlertNotificationPermission({} as never)).toBe('granted');
+    expect(await requestAlertNotificationPermission(mockLiveSnapshot)).toBe('granted');
     expect(registerForMobilePushToken).toHaveBeenCalledTimes(1);
 
     (isIOS as jest.Mock).mockReturnValue(true);
     (registerForMobilePushToken as jest.Mock).mockResolvedValueOnce({ token: 'apns_999', supported: true });
-    expect(await requestAlertNotificationPermission({} as never)).toBe('granted');
+    expect(await requestAlertNotificationPermission(mockLiveSnapshot)).toBe('granted');
     await Promise.resolve();
     await Promise.resolve();
     expect(sharedAlertsApiClient.registerDevice).toHaveBeenCalledWith(
@@ -139,7 +162,7 @@ describe('platform-permissions', () => {
 
     // Covers empty token early-return branch cleanly
     (registerForMobilePushToken as jest.Mock).mockResolvedValueOnce({ token: '   ', supported: true });
-    expect(await requestAlertNotificationPermission({} as never)).toBe('granted');
+    expect(await requestAlertNotificationPermission(mockLiveSnapshot)).toBe('granted');
     await Promise.resolve();
     await Promise.resolve();
 
@@ -151,7 +174,7 @@ describe('platform-permissions', () => {
         resolveDelayedToken = resolve;
       })
     );
-    expect(await requestAlertNotificationPermission({} as never)).toBe('granted');
+    expect(await requestAlertNotificationPermission(mockLiveSnapshot)).toBe('granted');
     mockPrefs = { ...mockPrefs, remotePushOptIn: false };
     (isRemoteAlertsEligible as jest.Mock).mockImplementation(({ preferences }: { preferences?: typeof mockPrefs }) =>
       Boolean(preferences?.enabled && preferences?.remotePushOptIn)
@@ -169,7 +192,7 @@ describe('platform-permissions', () => {
       })
     );
     mockPrefs = { enabled: true, remotePushOptIn: true, privacyMode: 'private' };
-    expect(await requestAlertNotificationPermission({} as never)).toBe('granted');
+    expect(await requestAlertNotificationPermission(mockLiveSnapshot)).toBe('granted');
     mockPrefs = {
       enabled: true,
       remotePushOptIn: true,
@@ -191,6 +214,38 @@ describe('platform-permissions', () => {
     (requestNotificationPermission as jest.Mock).mockResolvedValue(false);
     checkPermissions.mockResolvedValue({ display: 'denied' });
     expect(await requestAlertNotificationPermission()).toBe('denied');
+  });
+
+  it.each([true, false])('revalidates the alerts host after the native token wait (enabled: %s)', async enabled => {
+    (isMobile as jest.Mock).mockReturnValue(true);
+    (isIOS as jest.Mock).mockReturnValue(true);
+    (requestNotificationPermission as jest.Mock).mockResolvedValue(true);
+    const actual = jest.requireActual<typeof import('lib/alerts/api-client')>('lib/alerts/api-client');
+    jest.mocked(isRemoteAlertsEligible).mockImplementation(actual.isRemoteAlertsEligible);
+    let resolveToken!: (token: { token: string; supported: boolean }) => void;
+    jest.mocked(registerForMobilePushToken).mockReturnValueOnce(
+      new Promise(resolve => {
+        resolveToken = resolve;
+      })
+    );
+    const captured = mockLiveSnapshot;
+    const next = alertsSnapshot('https://permission-alerts-b.example', enabled);
+
+    expect(await requestAlertNotificationPermission(captured)).toBe('granted');
+    expect(registerForMobilePushToken).toHaveBeenCalledTimes(1);
+    mockLiveSnapshot = next;
+    resolveToken({ token: 'apns_fixture', supported: true });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const registrations = jest.mocked(sharedAlertsApiClient.registerDevice).mock.calls;
+    expect(registrations.map(([requested]) => requested.remoteConfig?.config?.alerts?.serviceUrl)).not.toContain(
+      permissionEndpoint
+    );
+    if (!enabled) expect(registrations).toHaveLength(0);
+    for (const [requested] of registrations) {
+      expect(requested.resolveCurrentRemoteConfig?.()).toBe(next);
+    }
   });
 
   it('checks and requests extension chrome.notifications and Notification API fallbacks', async () => {

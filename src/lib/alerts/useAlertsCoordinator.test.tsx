@@ -10,12 +10,13 @@ import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
 
 import {
+  AlertsApiClient,
   accountRefForPublicKey,
   resolveAlertsApiUrl,
   type RegisterDeviceParams,
   type RemoteAlertsEligibilityInput
 } from './api-client';
-import { ALERTS_PENDING_DEEP_LINK_KEY } from './constants';
+import { ALERTS_DEVICE_ID_KEY, ALERTS_PENDING_DEEP_LINK_KEY } from './constants';
 import { dispatchAlertEvent, registerPlatformNotificationSink } from './dispatcher';
 import { deterministicNotificationId } from './engine';
 import { clearPendingAlertDeepLink, consumePendingAlertDeepLink, setPendingAlertDeepLink } from './pending-deep-link';
@@ -375,6 +376,159 @@ describe('useAlertsCoordinator', () => {
     // Non-crashing calls when Perps / Predictions stores empty
     evaluateActivePerpsMarketRules(buildAlertScopeKey('pk_coord', 'mainnet'));
     evaluateActivePredictionMarketRules(buildAlertScopeKey('pk_coord', 'mainnet'));
+  });
+
+  describe('retiring alerts devices across endpoints', () => {
+    const endpointA = 'https://retire-alerts-a.example';
+    const endpointB = 'https://retire-alerts-b.example';
+    const deviceA = 'dev_retired_a';
+
+    async function setupRotation() {
+      const deletes: { endpoint: string; deviceId: string }[] = [];
+      const remoteDevices = new Map<string, string>();
+      let oldHostAvailable = false;
+      let registration = 0;
+      const json = (payload: unknown, status = 200) =>
+        ({ ok: status === 200, status, text: async () => JSON.stringify(payload) }) as Response;
+      const fetchImpl: typeof fetch = async (input, init) => {
+        const { origin, pathname } = new URL(String(input));
+        if (pathname === '/v1/auth/nonce') return json({ nonce: 'fixture-nonce' });
+        if (pathname === '/v1/auth/login') {
+          return json({ accessToken: 'fixture-token', expiresIn: 600, profileId: 'fixture-profile' });
+        }
+        if (init?.method === 'PUT' && pathname === '/v1/devices') {
+          const { deviceId } = JSON.parse(String(init.body)) as { deviceId: string };
+          const registrationId = 'fixture-registration-' + ++registration;
+          remoteDevices.set(origin + '/' + deviceId, registrationId);
+          return json({ registrationId });
+        }
+        if (init?.method === 'DELETE' && pathname.startsWith('/v1/devices/')) {
+          const deviceId = pathname.slice('/v1/devices/'.length);
+          deletes.push({ endpoint: origin, deviceId });
+          if (origin === endpointA && !oldHostAvailable) return json({}, 503);
+          remoteDevices.delete(origin + '/' + deviceId);
+        }
+        return json({});
+      };
+      const client = new AlertsApiClient({
+        signer: {
+          getPublicKey: async () => 'fixture-key',
+          signLogin: async () => 'fixture-signature',
+          getE2eePublicKey: async () => 'fixture-e2ee',
+          decryptEnvelope: async () => null
+        },
+        fetchImpl,
+        sleepMs: async () => {}
+      });
+      const prefs = useAlertsStore.getState().preferences;
+      useAlertsStore.getState().setPreferences({ enabled: true, remotePushOptIn: true });
+      useAlertsStore.setState({ hydrated: true });
+      const oldSnapshot = mockSnapshot;
+      const setEndpoint = (serviceUrl: string) => {
+        mockSnapshot = {
+          ...oldSnapshot,
+          config: { ...oldSnapshot.config, alerts: { ...oldSnapshot.config.alerts, serviceUrl } }
+        };
+      };
+      setEndpoint(endpointA);
+      await getStorageProvider().set({ [ALERTS_DEVICE_ID_KEY]: deviceA });
+      await expect(
+        client.registerDevice(
+          { remoteConfig: mockSnapshot, preferences: { ...prefs, enabled: true, remotePushOptIn: true }, platform: 'extension' },
+          { privacyMode: prefs.privacyMode, accountPublicKey: 'pk_coord' }
+        )
+      ).resolves.toMatchObject({ registered: true, deviceId: deviceA });
+      mockRegisterDevice.mockImplementation((...args) =>
+        client.registerDevice(...(args as Parameters<AlertsApiClient['registerDevice']>)).then(result => ({
+          registered: result.registered,
+          deviceId: result.deviceId ?? ''
+        }))
+      );
+      mockUnregisterDevice.mockImplementation((...args) =>
+        client.unregisterDevice(...(args as Parameters<AlertsApiClient['unregisterDevice']>))
+      );
+      setEndpoint(endpointB);
+      return {
+        deletes,
+        remoteDevices,
+        setEndpoint,
+        recoverOldHost: () => {
+          oldHostAvailable = true;
+        },
+        restoreSnapshot: () => {
+          mockSnapshot = oldSnapshot;
+        }
+      };
+    }
+
+    it('removes the current device while the previous host cleanup fails, then retries that previous host', async () => {
+      jest.useFakeTimers();
+      const fixture = await setupRotation();
+      const view = render(<CoordinatorHarness />);
+      try {
+        await act(async () => {
+          await jest.advanceTimersByTimeAsync(2_000);
+        });
+        const active = useAlertsStore.getState().remoteSyncState;
+        expect(active).toMatchObject({ profileRegistered: true, registeredEndpoint: endpointB });
+        expect(active.deviceId).not.toBe(deviceA);
+        expect(fixture.deletes).toContainEqual({ endpoint: endpointA, deviceId: deviceA });
+        expect(fixture.remoteDevices.has(endpointA + '/' + deviceA)).toBe(true);
+
+        act(() => useAlertsStore.getState().setPreferences({ remotePushOptIn: false }));
+        await act(async () => {
+          await jest.advanceTimersByTimeAsync(2_000);
+        });
+        expect(fixture.deletes).toContainEqual({ endpoint: endpointB, deviceId: active.deviceId });
+        expect(fixture.remoteDevices.has(endpointB + '/' + active.deviceId)).toBe(false);
+        expect(fixture.remoteDevices.has(endpointA + '/' + deviceA)).toBe(true);
+
+        fixture.recoverOldHost();
+        await act(async () => {
+          await jest.advanceTimersByTimeAsync(65_000);
+        });
+        expect(fixture.remoteDevices.has(endpointA + '/' + deviceA)).toBe(false);
+        expect(fixture.deletes).not.toContainEqual({ endpoint: endpointB, deviceId: deviceA });
+      } finally {
+        view.unmount();
+        fixture.restoreSnapshot();
+        jest.useRealTimers();
+      }
+    });
+
+    it('keeps the replacement alive when retrying a cleanup for a prior same-host device', async () => {
+      jest.useFakeTimers();
+      const fixture = await setupRotation();
+      const view = render(<CoordinatorHarness />);
+      try {
+        await act(async () => {
+          await jest.advanceTimersByTimeAsync(2_000);
+        });
+        expect(fixture.deletes).toContainEqual({ endpoint: endpointA, deviceId: deviceA });
+        await getStorageProvider().set({ [ALERTS_DEVICE_ID_KEY]: deviceA });
+        fixture.setEndpoint(endpointA);
+        view.rerender(<CoordinatorHarness />);
+        await act(async () => {
+          await jest.advanceTimersByTimeAsync(2_000);
+        });
+        expect(useAlertsStore.getState().remoteSyncState.registeredEndpoint).toBe(endpointA);
+        const replacement = useAlertsStore.getState().remoteSyncState;
+        expect(fixture.remoteDevices.get(endpointA + '/' + replacement.deviceId)).toBe(replacement.registrationId);
+
+        fixture.recoverOldHost();
+        await act(async () => {
+          await jest.advanceTimersByTimeAsync(65_000);
+        });
+        if (replacement.deviceId !== deviceA) {
+          expect(fixture.remoteDevices.has(endpointA + '/' + deviceA)).toBe(false);
+        }
+        expect(fixture.remoteDevices.get(endpointA + '/' + replacement.deviceId)).toBe(replacement.registrationId);
+      } finally {
+        view.unmount();
+        fixture.restoreSnapshot();
+        jest.useRealTimers();
+      }
+    });
   });
 
   it('retries the pending device deletion after restoring an opted-out wallet', async () => {
