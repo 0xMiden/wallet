@@ -56,11 +56,10 @@ function attachTrackerForFlow(flow: FlowHandle | null | undefined): {
  * are all visible as abandonment, which is where this flow actually loses
  * people. It ends at the outcome of the deposit submission.
  *
- * A deposit is "completed" once the bridge transfer is accepted and tracked;
- * what the bridge does afterwards plays out on the status screen and is not the
- * user's part of the flow. A failed submission settles the flow errored, and the
- * next tap begins a fresh one, so a retry's outcome is never swallowed by the
- * (idempotent) handle of the attempt that failed.
+ * A relay deposit completes when its transfer is accepted and tracked. A NEAR
+ * deposit completes when its deposit address and tracking row are saved. A
+ * failed submission settles the flow as errored, and the next tap begins a
+ * fresh attempt.
  */
 export function useFundFlow() {
   const flowRef = useRef<FlowHandle | null>(null);
@@ -160,7 +159,7 @@ export function useFundFlow() {
     trackerRef.current?.recordRetry();
   }, []);
 
-  const settleDepositAttempt = useCallback(async <T>(attempt: () => Promise<T>): Promise<T> => {
+  const settleDepositAttempt = useCallback<ReportDeposit>(async (attempt, isCurrent) => {
     const wasRetry = hasFailedAttemptRef.current;
     let flow = flowRef.current;
     let activeTracker = trackerRef.current;
@@ -196,21 +195,33 @@ export function useFundFlow() {
     const depositToken = activeDepositTokenRef.current + 1;
     activeDepositTokenRef.current = depositToken;
 
+    const takeCurrentFlow = () => {
+      // A leave or a newer attempt already owns the flow's outcome.
+      if (!flow || flowRef.current !== flow || activeDepositTokenRef.current !== depositToken) return null;
+      flowRef.current = null;
+      if (isCurrent?.() !== false) return flow;
+
+      if (trackerRef.current === activeTracker) {
+        detachRef.current?.();
+        detachRef.current = null;
+        activeTracker?.finish('leave');
+        trackerRef.current = null;
+      }
+      flow.cancel();
+      return null;
+    };
+
     try {
       const result = await attempt();
-      // Only settle while the ref still holds this flow: a leave mid-deposit has
-      // already reported it abandoned, and that reading should stand.
-      if (flow && flowRef.current === flow && activeDepositTokenRef.current === depositToken) {
-        flowRef.current = null;
-        if (trackerRef.current === activeTracker) {
-          activeTracker?.transition('continue');
-        }
-        flow.complete();
+      const completedFlow = takeCurrentFlow();
+      if (completedFlow) {
+        if (trackerRef.current === activeTracker) activeTracker?.transition('continue');
+        completedFlow.complete();
       }
       return result;
     } catch (err) {
-      if (flow && flowRef.current === flow && activeDepositTokenRef.current === depositToken) {
-        flowRef.current = null;
+      const failedFlow = takeCurrentFlow();
+      if (failedFlow) {
         hasFailedAttemptRef.current = true;
         if (trackerRef.current === activeTracker) {
           detachRef.current?.();
@@ -218,7 +229,7 @@ export function useFundFlow() {
           activeTracker?.finish('leave');
           trackerRef.current = null;
         }
-        flow.fail(classifyError(err));
+        failedFlow.fail(classifyError(err));
         postFailureDwellRef.current = startVisibleDwellTimer();
       }
       throw err;
@@ -226,10 +237,10 @@ export function useFundFlow() {
   }, []);
 
   const reportDeposit = useCallback<ReportDeposit>(
-    async attempt => {
+    async (attempt, isCurrent) => {
       const release = retainDepositAttempt();
       try {
-        return await settleDepositAttempt(attempt);
+        return await settleDepositAttempt(attempt, isCurrent);
       } finally {
         release();
       }
