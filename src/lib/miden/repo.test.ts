@@ -1,7 +1,9 @@
+import { act, renderHook, waitFor } from '@testing-library/react';
 import Dexie, { DBCore, DBCoreCursor, DBCoreMutateResponse, DBCoreTable, Middleware } from 'dexie';
 import { IDBDatabase, IDBObjectStore } from 'fake-indexeddb';
 
 import { deriveSwapReceipt } from 'app/templates/history/swapReceipt';
+import { onStorageCleared } from 'lib/storage-cleared';
 import {
   annotateCrash,
   snapshotCrashDiagnostics,
@@ -12,6 +14,7 @@ import {
 import { badgesFromHistory } from '../badges/backfill';
 import { BADGE_EVIDENCE_TYPES } from '../badges/evidence';
 import * as rewardsStore from '../rewards/store';
+import { REWARDS_ARCHIVES_STORAGE_KEY, REWARDS_STATE_STORAGE_KEY } from '../rewards/types';
 import { compareAccountIds } from './activity/utils';
 import { BridgedSendTransaction, ISwapExtraInputs, ITransaction, ITransactionStatus } from './db/types';
 import {
@@ -1058,6 +1061,48 @@ describe('miden repo export/import', () => {
       expect(await db.table(Table.RewardsReceipts).toArray()).toEqual([]);
     } finally {
       clearSpy.mockRestore();
+    }
+  });
+
+  it('reconciles mounted Rewards readers after a partial backup purge and reports the original error', async () => {
+    const extensionId = jest.replaceProperty(chrome.runtime, 'id', '');
+    const { getStorageProvider } = await import('lib/platform/storage-adapter');
+    const { useNonSuspendingStorage } = await import('./front/storage');
+    const storage = getStorageProvider();
+    const remove = storage.remove.bind(storage);
+    const purgeError = new Error('Rewards archive removal failed');
+    const state = { seasonId: 'season-1', totalPoints: 999 };
+    const archives = [{ seasonId: 'prior-season' }];
+    await storage.set({ [REWARDS_STATE_STORAGE_KEY]: state, [REWARDS_ARCHIVES_STORAGE_KEY]: archives });
+    const removeSpy = jest.spyOn(storage, 'remove').mockImplementation(async () => {
+      await remove([REWARDS_STATE_STORAGE_KEY]);
+      throw purgeError;
+    });
+    const onClear = jest.fn();
+    const unsubscribe = onStorageCleared(onClear);
+
+    try {
+      const { result } = renderHook(() =>
+        useNonSuspendingStorage<typeof state | null>(REWARDS_STATE_STORAGE_KEY, null)
+      );
+      await waitFor(() => expect(result.current).toEqual(state));
+
+      await act(async () => {
+        await expect(importDb('{}')).rejects.toBe(purgeError);
+      });
+
+      await expect(storage.get([REWARDS_STATE_STORAGE_KEY, REWARDS_ARCHIVES_STORAGE_KEY])).resolves.toEqual({
+        [REWARDS_ARCHIVES_STORAGE_KEY]: archives
+      });
+      expect({ displayed: result.current, clearEvents: onClear.mock.calls.length }).toEqual({
+        displayed: null,
+        clearEvents: 1
+      });
+    } finally {
+      unsubscribe();
+      removeSpy.mockRestore();
+      await remove([REWARDS_STATE_STORAGE_KEY, REWARDS_ARCHIVES_STORAGE_KEY]);
+      extensionId.restore();
     }
   });
 });
