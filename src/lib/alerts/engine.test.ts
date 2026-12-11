@@ -438,7 +438,7 @@ describe('alerts evaluation engine', () => {
       updatedAt: 1
     };
 
-    // Expired, paused, snoozed, missing quote, below trigger without tokenId (/swap route), non-crossed
+    // Expired, paused, snoozed, missing quote, below trigger without tokenId, non-crossed
     expect(evaluateSpotPriceRule({ ...baseRule, expiresAt: now - 1 }, { price: 1900 }, true, now).nextStatus).toBe(
       'expired'
     );
@@ -449,7 +449,8 @@ describe('alerts evaluation engine', () => {
     expect(evaluateSpotPriceRule(baseRule, { price: 2500, updatedAtMs: now }, true, now).dispatch).toBeNull();
     const spotBelow = evaluateSpotPriceRule(baseRule, { price: 1900, updatedAtMs: now }, true, now);
     expect(spotBelow.nextStatus).toBe('active');
-    expect(spotBelow.dispatch?.route).toBe('/swap?alertId=s1');
+    expect(spotBelow.dispatch?.route).toBe('/alerts?tab=inbox');
+    expect(spotBelow.dispatch?.primaryAction).toBeUndefined();
     expect(spotBelow.dispatch?.detailedTitle).toContain('dropped below');
 
     // Spot pct move: expired, paused, invalid threshold, up/either/no-match
@@ -477,13 +478,13 @@ describe('alerts evaluation engine', () => {
       evaluateSpotPctRule(pctBase, { price: 1.2, percentageChange24h: 6.5, updatedAtMs: now }, now).dispatch
         ?.detailedTitle
     ).toContain('+6.5%');
-    expect(
-      evaluateSpotPctRule(
-        { ...pctBase, params: { ...pctBase.params, tokenId: undefined, direction: 'either' } },
-        { price: 1.2, percentageChange24h: -7.5, updatedAtMs: now },
-        now
-      ).dispatch?.route
-    ).toBe('/swap?alertId=sp1');
+    const tickerMove = evaluateSpotPctRule(
+      { ...pctBase, params: { ...pctBase.params, tokenId: undefined, direction: 'either' } },
+      { price: 1.2, percentageChange24h: -7.5, updatedAtMs: now },
+      now
+    ).dispatch;
+    expect(tickerMove?.route).toBe('/alerts?tab=inbox');
+    expect(tickerMove?.primaryAction).toBeUndefined();
 
     // Perps price & pct rules
     const perpsPrice: AlertRuleBase<'perps_price_target'> = {

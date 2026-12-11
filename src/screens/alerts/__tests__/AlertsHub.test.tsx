@@ -6,6 +6,8 @@ import { AlertsApiError, sharedAlertsApiClient } from 'lib/alerts/api-client';
 import { ALERTS_STORE_STORAGE_KEY, ALERT_DEFAULT_SNOOZE_MS } from 'lib/alerts/constants';
 import { dispatchAlertEvent } from 'lib/alerts/dispatcher';
 import { buildAlertScopeKey, flushAlertsPersistence, useAlertsStore } from 'lib/alerts/store';
+import { TEST_TOKEN_IBTC, TEST_TOKEN_IETH } from 'lib/miden/swap/testing/registry';
+import { _setSwapTokensForTest } from 'lib/miden/swap/tokens';
 import { usePerpsStore } from 'lib/perps/store';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
 import { usePredictionsStore } from 'lib/predictions/store';
@@ -227,6 +229,55 @@ describe('AlertsHub', () => {
     view.rerender(entry);
     expect(screen.queryByTestId(`alerts-category-toggle-${venue}`)).toBeNull();
     expect(screen.queryByTestId('alerts-burner-watch-toggle')).toBeNull();
+  });
+
+  it('saves each picker faucet separately when both share a configured Spot quote', async () => {
+    const faucets = [TEST_TOKEN_IBTC, { ...TEST_TOKEN_IETH, priceSymbol: 'BTC' }];
+    _setSwapTokensForTest(faucets);
+    try {
+      render(<AlertsRulesTab />);
+      for (const [i, token] of faucets.entries()) {
+        fireEvent.click(screen.getByTestId(i === 0 ? 'alerts-rules-empty-add-btn' : 'alerts-add-rule-btn'));
+        const picker = within(await screen.findByTestId('alert-asset-picker-drawer'));
+        const row = picker.getByRole('button', { name: new RegExp(token.symbol) });
+        expect(within(row).getByText('$100,000')).toBeInTheDocument();
+        fireEvent.click(row);
+        const drawer = within(await screen.findByTestId('quick-alert-drawer'));
+        fireEvent.click(drawer.getByTestId('quick-alert-save-btn'));
+      }
+
+      expect(useAlertsStore.getState().rulesByScope[SCOPE]).toHaveLength(2);
+      expect(useAlertsStore.getState().rulesByScope[SCOPE]?.map(rule => rule.params)).toEqual(
+        expect.arrayContaining(faucets.map(token => expect.objectContaining({ tokenId: token.faucetId })))
+      );
+    } finally {
+      _setSwapTokensForTest(undefined);
+    }
+  });
+
+  it('shows the current Spot quote when editing a saved faucet rule', async () => {
+    _setSwapTokensForTest([{ ...TEST_TOKEN_IBTC, priceSymbol: 'ETH' }]);
+    try {
+      useWalletStore.setState(state => ({
+        tokenPrices: {
+          ...state.tokenPrices,
+          ETH: { price: 200, change24h: 0, percentageChange24h: 0, kind: 'market' }
+        }
+      }));
+      const rule = useAlertsStore.getState().addRule({
+        accountPublicKey: ACCOUNT_PUBKEY,
+        network: 'mainnet',
+        category: 'prices',
+        kind: 'spot_price_target',
+        params: { tokenId: TEST_TOKEN_IBTC.faucetId, symbol: 'BTC', direction: 'above', targetPrice: '110' }
+      });
+      render(<AlertsRulesTab />);
+      fireEvent.click(within(screen.getByTestId(`alert-rule-row-${rule.id}`)).getByText('alertsEditRule'));
+      const drawer = within(await screen.findByTestId('quick-alert-drawer'));
+      expect(drawer.getByText('$200.00')).toBeInTheDocument();
+    } finally {
+      _setSwapTokensForTest(undefined);
+    }
   });
 
   const inboxSnoozeScenarios = [

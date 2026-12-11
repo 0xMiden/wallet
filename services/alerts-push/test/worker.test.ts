@@ -190,6 +190,118 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     };
   }
 
+  it.each(['spot_price_target', 'spot_pct_move_24h'] as const)(
+    'keeps ticker-only %s alerts in the Inbox and routes an explicit faucet to Trade',
+    async kind => {
+      const { accessToken, profileId } = await loginAs(makeIdentity(97));
+      const deviceId = 'fixture_spot_route_device';
+      const dev = makeDeviceE2eeKeyPair();
+      await registerWorkerFixtureDevice(accessToken, deviceId, { e2eePublicKey: dev.publicKeyB64Url });
+      const faucetId = 'mtst1azhcg3xy5lqfzy2xv6km5fw96qqklx5k';
+      const params =
+        kind === 'spot_price_target'
+          ? { symbol: 'BTC', direction: 'above', targetPrice: '100' }
+          : { symbol: 'BTC', direction: 'up', thresholdPct: 5 };
+      const rule = { kind, category: 'prices', network: 'mainnet', updatedAt: nowMs };
+      const sync = await req(
+        'PUT',
+        '/v1/rules/sync',
+        {
+          rules: [
+            { ...rule, id: 'spot_ticker_only', params },
+            { ...rule, id: 'spot_with_faucet', params: { ...params, tokenId: faucetId } }
+          ]
+        },
+        accessToken
+      );
+      expect(sync.status).toBe(200);
+      const result = await evaluateActiveRules(
+        d1,
+        env,
+        { spotPrices: { BTC: { price: 150, pct24h: 10 } } },
+        nowMs,
+        transports
+      );
+      expect(result.triggered).toBe(2);
+
+      const inbox = await req('GET', '/v1/inbox?deviceId=' + deviceId, undefined, accessToken);
+      expect(inbox.status).toBe(200);
+      expect(inbox.json.items).toHaveLength(2);
+      const details = Object.fromEntries(
+        inbox.json.items.map((item: { id: string; ruleId: string; e2eeEnvelope: string }) => [
+          item.ruleId,
+          decryptAlertPayloadEnvelope(item.e2eeEnvelope, dev.privateKeyBytes, { profileId, deviceId, eventId: item.id })
+        ])
+      );
+      const route = `/token-detail/${faucetId}?action=trade&alertId=spot_with_faucet`;
+      expect(details.spot_with_faucet).toMatchObject({ route, primaryAction: { id: 'trade', route } });
+      expect(details.spot_ticker_only).toMatchObject({ route: '/alerts?tab=inbox' });
+      expect(details.spot_ticker_only).not.toHaveProperty('primaryAction');
+    }
+  );
+
+  it('refreshes only the current owned Spot quote at the same rule revision', async () => {
+    const { accessToken } = await loginAs(makeIdentity(98));
+    const deviceId = 'fixture_spot_sync_device';
+    const registrationId = await registerWorkerFixtureDevice(accessToken, deviceId);
+    const id = 'fixture_spot_canonical_quote';
+    const params = {
+      symbol: 'BTC',
+      tokenId: 'mtst1azhcg3xy5lqfzy2xv6km5fw96qqklx5k',
+      direction: 'above',
+      targetPrice: '100'
+    };
+    const rule = {
+      ...pauseFixtureRule(id, params.symbol, params.targetPrice, nowMs),
+      params,
+      snoozedUntilMs: nowMs + 600_000
+    };
+    const sync = (snapshotRevision: number, ruleParams: typeof params) =>
+      req(
+        'PUT',
+        '/v1/rules/sync',
+        { deviceId, registrationId, snapshotRevision, rules: [{ ...rule, params: ruleParams }] },
+        accessToken
+      );
+    expect((await sync(10, params)).status).toBe(200);
+    d1.db.prepare('UPDATE rules SET armed = 0, last_fired_at = ? WHERE rule_id = ?').run(nowMs - 1, id);
+    const read = () =>
+      d1.db.prepare(
+        'SELECT params_json, armed, last_fired_at, snoozed_until, client_rev, arm_rev, status FROM rules WHERE rule_id = ?'
+      ).get(id);
+    const original = read();
+    expect(original).toMatchObject({
+      params_json: JSON.stringify(params),
+      armed: 0,
+      last_fired_at: nowMs - 1,
+      snoozed_until: rule.snoozedUntilMs,
+      client_rev: rule.clientRevision,
+      arm_rev: rule.armRevision,
+      status: 'active'
+    });
+
+    expect((await sync(10, { ...params, symbol: 'ETH' })).json.count).toBe(0);
+    expect(read()).toEqual(original);
+    expect((await sync(11, { ...params, symbol: 'ETH', targetPrice: '99' })).status).toBe(200);
+    expect(read()).toEqual(original);
+    expect(
+      (await sync(12, { ...params, symbol: 'ETH', tokenId: 'mtst1ar3nfx83zanxz5ftttzdakrwcuw5fcz0' })).status
+    ).toBe(200);
+    expect(read()).toEqual(original);
+
+    expect((await sync(13, { ...params, symbol: 'ETH' })).status).toBe(200);
+    expect(read()).toEqual({ ...original, params_json: JSON.stringify({ ...params, symbol: 'ETH' }) });
+    expect((await sync(12, { ...params, symbol: 'BTC' })).json.count).toBe(0);
+    expect(read()).toMatchObject({ params_json: JSON.stringify({ ...params, symbol: 'ETH' }) });
+
+    nowMs = rule.snoozedUntilMs + 1;
+    d1.db.prepare('UPDATE rules SET armed = 1 WHERE rule_id = ?').run(id);
+    const fire = (btc: number, eth: number) =>
+      evaluateActiveRules(d1, env, { spotPrices: { BTC: { price: btc }, ETH: { price: eth } } }, nowMs, transports);
+    expect((await fire(200, 50)).triggered).toBe(0);
+    expect((await fire(50, 200)).triggered).toBe(1);
+  });
+
   it('pauses only the owned rule at the profile cap without replacing its snapshot', async () => {
     const { accessToken, profileId } = await loginAs(makeIdentity(95));
     const ownerId = 'fixture_pause_owner';

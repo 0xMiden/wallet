@@ -3,6 +3,8 @@ import React from 'react';
 import { act, render, waitFor } from '@testing-library/react';
 
 import { inStorageTurn } from 'lib/miden/front/storage';
+import { TEST_TOKEN_IBTC } from 'lib/miden/swap/testing/registry';
+import { _setSwapTokensForTest } from 'lib/miden/swap/tokens';
 import type { PerpsInfoClient } from 'lib/perps/info-client';
 import { usePerpsStore } from 'lib/perps/store';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
@@ -30,6 +32,7 @@ import { deterministicNotificationId, evaluateSpotPriceRule } from './engine';
 import { clearPendingAlertDeepLink, consumePendingAlertDeepLink, setPendingAlertDeepLink } from './pending-deep-link';
 import { buildAlertScopeKey, flushAlertsPersistence, useAlertsStore } from './store';
 import {
+  buildEffectiveSyncRules,
   evaluateActivePerpsMarketRules,
   evaluateActivePredictionMarketRules,
   evaluateActiveSpotRules,
@@ -282,6 +285,76 @@ describe('useAlertsCoordinator', () => {
       },
       tokenPricesStatus: 'ready'
     });
+  });
+
+  it.each(['remote sync', 'local firing'] as const)('uses the current faucet quote for %s', async mode => {
+    const faucetId = TEST_TOKEN_IBTC.faucetId;
+    _setSwapTokensForTest([{ ...TEST_TOKEN_IBTC, priceSymbol: 'ETH' }]);
+    try {
+      const store = useAlertsStore.getState();
+      const scope = buildAlertScopeKey('pk_coord', 'mainnet');
+      const identity = { accountPublicKey: 'pk_coord', network: 'mainnet', category: 'prices' } as const;
+      const price = store.addRule({
+        ...identity,
+        kind: 'spot_price_target',
+        params: { tokenId: faucetId, symbol: 'BTC', direction: 'above', targetPrice: '150' }
+      });
+      const move = store.addRule({
+        ...identity,
+        kind: 'spot_pct_move_24h',
+        params: { tokenId: faucetId, symbol: 'BTC', direction: 'up', thresholdPct: 10 }
+      });
+      const ticker = store.addRule({
+        ...identity,
+        kind: 'spot_price_target',
+        params: { symbol: 'BTC', direction: 'above', targetPrice: '150' }
+      });
+      const legacy = store.addRule({
+        ...identity,
+        kind: 'spot_price_target',
+        params: { tokenId: 'MIDEN', symbol: 'MIDEN', direction: 'above', targetPrice: '1' }
+      });
+      const now = Date.now();
+      useWalletStore.setState({
+        tokenPricesStatus: 'ready',
+        tokenPrices: {
+          BTC: { price: 100, change24h: 1, percentageChange24h: 1, kind: 'market' },
+          ETH: { price: 200, change24h: 40, percentageChange24h: 20, kind: 'market' },
+          MIDEN: { price: 2, change24h: 0, percentageChange24h: 0, kind: 'market' }
+        }
+      });
+      if (mode === 'remote sync') {
+        const savedRules = useAlertsStore.getState().rulesByScope[scope] ?? [];
+        const remote = buildEffectiveSyncRules({
+          allRules: savedRules,
+          preferences: store.preferences,
+          accountPublicKey: identity.accountPublicKey,
+          network: identity.network,
+          perpsBurners: [],
+          predictionsBurners: [],
+          predictionsBurnerSnapshots: {}
+        });
+        expect(Object.fromEntries(remote.map(rule => [rule.id, rule.params]))).toMatchObject({
+          [price.id]: { tokenId: faucetId, symbol: 'ETH' },
+          [move.id]: { tokenId: faucetId, symbol: 'ETH' },
+          [ticker.id]: { symbol: 'BTC' },
+          [legacy.id]: { tokenId: 'MIDEN', symbol: 'MIDEN' }
+        });
+        expect(savedRules.find(rule => rule.id === price.id)?.params).toMatchObject({
+          tokenId: faucetId,
+          symbol: 'BTC'
+        });
+        expect(remote.find(rule => rule.id === ticker.id)?.params).not.toHaveProperty('tokenId');
+      } else {
+        evaluateActiveSpotRules(scope, now);
+        await waitFor(() => {
+          const items = useAlertsStore.getState().inboxByScope[scope];
+          expect(items?.map(item => item.ruleId).sort()).toEqual([price.id, move.id, legacy.id].sort());
+        });
+      }
+    } finally {
+      _setSwapTokensForTest(undefined);
+    }
   });
 
   function addSavedPriceRules(accountPublicKey: string, count: number) {
