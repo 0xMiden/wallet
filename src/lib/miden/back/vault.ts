@@ -1,3 +1,4 @@
+import { generateMnemonic, validateMnemonic } from '@miden/hd-key';
 import {
   AccountBuilder,
   AccountComponent,
@@ -22,7 +23,6 @@ import type { Address, Hex } from 'viem';
 import { mnemonicToAccount, privateKeyToAccount } from 'viem/accounts';
 import type { PrivateKeyAccount } from 'viem/accounts';
 
-import { generateMnemonic, validateMnemonic } from '@miden/hd-key';
 import { MidenDAppErrorType } from 'lib/adapter/types';
 import {
   alertsPublicKeyHex,
@@ -31,6 +31,7 @@ import {
   isValidAlertsSecretKey,
   signAlertsMessage
 } from 'lib/alerts/alert-key';
+import { ALERTS_STORE_STORAGE_KEY } from 'lib/alerts/constants';
 import {
   alertsE2eePublicKeyFromSecret,
   decryptAlertPayloadEnvelope,
@@ -60,6 +61,7 @@ import { signableArbitraryElements } from 'lib/miden/dapp-sign-inputs';
 import { DAPP_SIGN_RULE } from 'lib/miden/dapp-sign-rule';
 import { readTransactionIndexChunks, statusIndexSpecs } from 'lib/miden/db/index-query';
 import { isCurrentRotationRequest, ITransaction, ITransactionStatus } from 'lib/miden/db/types';
+import { inStorageTurn } from 'lib/miden/front/storage';
 import { encodePrivateKeyPair, parsePrivateKeyPair } from 'lib/miden/guardian/private-key-pair';
 import { deriveLoginKeyScalar } from 'lib/miden/login-key/derive';
 import * as Passworder from 'lib/miden/passworder';
@@ -508,9 +510,6 @@ async function undoRejectedSpawn(spawned: Vault | undefined, protectorInstalled:
 }
 
 export class Vault {
-  private alertsKeyInitPromise: Promise<string | null> | null = null;
-  private alertsE2eeKeyInitPromise: Promise<string | null> | null = null;
-
   // Where the SDK hands this vault's new account secrets. Three transitions move
   // the realm's slot: the constructor installs this sink (a spawn inserts before
   // the store adopts it); lock retires it by identity (`retire`, so a newer vault's
@@ -4069,34 +4068,29 @@ export class Vault {
     }
   }
 
-  private async ensureAlertsSecretHex(): Promise<string | null> {
-    if (this.alertsKeyInitPromise) return this.alertsKeyInitPromise;
-    const run = (async () => {
-      if (await isStored(alertsSecretKeyStrgKey)) {
-        return fetchAndDecryptOne<string>(alertsSecretKeyStrgKey, this.vaultKey);
+  private readOrCreateAlertsKey(
+    slot: string,
+    generate: () => Uint8Array | Promise<Uint8Array>
+  ): Promise<string | null> {
+    return inStorageTurn(ALERTS_STORE_STORAGE_KEY, async () => {
+      if (await isStored(slot)) {
+        return fetchAndDecryptOne<string | null>(slot, this.vaultKey);
       }
-      let hex: string;
-      if ((await this.fetchSeedPhraseStatus()) === 'stored') {
-        const mnemonic = await fetchAndDecryptOne<string>(mnemonicStrgKey, this.vaultKey);
-        const derived = deriveAlertsSecretKey(mnemonic);
-        hex = bytesToHex(derived);
-        derived.fill(0);
-      } else {
-        const generated = generateRandomAlertsSecretKey();
-        hex = bytesToHex(generated);
-        generated.fill(0);
-      }
-      await encryptAndSaveMany([[alertsSecretKeyStrgKey, hex]], this.vaultKey);
+      // Authenticate the current vault before recreating a key slot the reset turn may have wiped.
+      await fetchAndDecryptOne<string>(checkStrgKey, this.vaultKey);
+      const secret = await generate();
+      const hex = bytesToHex(secret);
+      secret.fill(0);
+      await encryptAndSaveMany([[slot, hex]], this.vaultKey);
       return hex;
-    })().finally(() => {
-      this.alertsKeyInitPromise = null;
     });
-    this.alertsKeyInitPromise = run;
-    return run;
   }
 
   private async withAlertsSecretKey<T>(use: (secret: Uint8Array) => T): Promise<T | null> {
-    const secretHex = await this.ensureAlertsSecretHex();
+    const secretHex = await this.readOrCreateAlertsKey(alertsSecretKeyStrgKey, async () => {
+      if ((await this.fetchSeedPhraseStatus()) !== 'stored') return generateRandomAlertsSecretKey();
+      return deriveAlertsSecretKey(await fetchAndDecryptOne<string>(mnemonicStrgKey, this.vaultKey));
+    });
     if (secretHex === null || !/^[0-9a-f]{64}$/.test(secretHex)) return null;
     const secret = new Uint8Array(Buffer.from(secretHex, 'hex'));
     try {
@@ -4106,26 +4100,8 @@ export class Vault {
     }
   }
 
-  private async ensureAlertsE2eeSecretHex(): Promise<string | null> {
-    if (this.alertsE2eeKeyInitPromise) return this.alertsE2eeKeyInitPromise;
-    const run = (async () => {
-      if (await isStored(alertsE2eeSecretKeyStrgKey)) {
-        return fetchAndDecryptOne<string>(alertsE2eeSecretKeyStrgKey, this.vaultKey);
-      }
-      const generated = generateAlertsE2eeSecretKey();
-      const hex = bytesToHex(generated);
-      generated.fill(0);
-      await encryptAndSaveMany([[alertsE2eeSecretKeyStrgKey, hex]], this.vaultKey);
-      return hex;
-    })().finally(() => {
-      this.alertsE2eeKeyInitPromise = null;
-    });
-    this.alertsE2eeKeyInitPromise = run;
-    return run;
-  }
-
   private async withAlertsE2eeSecretKey<T>(use: (secret: Uint8Array) => T): Promise<T | null> {
-    const secretHex = await this.ensureAlertsE2eeSecretHex();
+    const secretHex = await this.readOrCreateAlertsKey(alertsE2eeSecretKeyStrgKey, generateAlertsE2eeSecretKey);
     if (secretHex === null || !/^[0-9a-f]{64}$/.test(secretHex)) return null;
     const secret = new Uint8Array(Buffer.from(secretHex, 'hex'));
     try {
