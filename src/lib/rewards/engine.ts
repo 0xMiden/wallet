@@ -1148,22 +1148,19 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
       return;
     }
 
-    const [rawPrevState, rawArchives, rawPrefs, rawCursors, rawBadges, midenRawEvents, pendingActivity] =
-      await Promise.all([
-        deps.fetchStorage(REWARDS_STATE_STORAGE_KEY),
-        deps.fetchStorage(REWARDS_ARCHIVES_STORAGE_KEY),
-        deps.fetchStorage(REWARDS_PREFS_STORAGE_KEY).catch(() => null),
-        deps.fetchStorage(REWARDS_CURSORS_STORAGE_KEY).catch(() => null),
-        deps.fetchStorage(BADGE_STORAGE_KEY).catch(() => null),
-        deps.readMidenEvents(accounts, deps.getPrices()),
-        deps.readPendingActivity(accounts)
-      ]);
+    const [rawPrevState, rawArchives, rawCursors, rawBadges, midenRawEvents, pendingActivity] = await Promise.all([
+      deps.fetchStorage(REWARDS_STATE_STORAGE_KEY),
+      deps.fetchStorage(REWARDS_ARCHIVES_STORAGE_KEY),
+      deps.fetchStorage(REWARDS_CURSORS_STORAGE_KEY).catch(() => null),
+      deps.fetchStorage(BADGE_STORAGE_KEY).catch(() => null),
+      deps.readMidenEvents(accounts, deps.getPrices()),
+      deps.readPendingActivity(accounts)
+    ]);
 
     if (!isCurrent()) return;
 
     const prevState = sanitizeRewardsState(rawPrevState);
     const archives = sanitizeSeasonArchives(rawArchives);
-    const prefs = sanitizeRewardsPrefs(rawPrefs);
     const existingCursors: RewardsCursorsMap =
       rawCursors && typeof rawCursors === 'object' ? (rawCursors as RewardsCursorsMap) : {};
 
@@ -1313,13 +1310,6 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
       pendingCount: pendingActivity.length
     };
 
-    const notifCandidates = evaluatePendingRewardsNotifications({
-      state: finalState,
-      notifiedKeys: existingNotified,
-      prefs,
-      nowMs: scoringNowMs,
-      remoteSeasonOverride: activeOverride
-    });
     if (!(await deps.isWalletStored()) || !isCurrent()) return;
 
     let committedSnapshot = false;
@@ -1339,6 +1329,18 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
         return;
       }
 
+      const rawPrefs = await deps.fetchStorage(REWARDS_PREFS_STORAGE_KEY).catch(() => undefined);
+      if (!isCurrent()) return;
+      const notifCandidates =
+        rawPrefs === undefined
+          ? []
+          : evaluatePendingRewardsNotifications({
+              state: finalState,
+              notifiedKeys: existingNotified,
+              prefs: sanitizeRewardsPrefs(rawPrefs),
+              nowMs: scoringNowMs,
+              remoteSeasonOverride: activeOverride
+            });
       const newlyDispatched = await deps.notify(notifCandidates, nowMs);
       if (!isCurrent()) return;
       finalState.notifiedKeys = { ...finalState.notifiedKeys, ...newlyDispatched };

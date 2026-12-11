@@ -214,6 +214,10 @@ export async function resetStorageDestructive({
 // open-link's and Bread Connect's records, because the platform keeps reporting the launch link for the rest of the
 // app session. Only Desktop cleanup that removes platform keys needs the Perps preference turn.
 async function runClientStorageCleanup(preserveDesktopKeys: boolean, clearBackupCache: boolean): Promise<void> {
+  const rewardsRemovalErrors: unknown[] = [];
+  const recordRewardsRemovalError = (error: unknown) => {
+    rewardsRemovalErrors.push(error);
+  };
   const wipe = async () => {
     try {
       removeLocalStorageExcept(PRESERVED_STORAGE_KEYS, preserveDesktopKeys);
@@ -225,11 +229,11 @@ async function runClientStorageCleanup(preserveDesktopKeys: boolean, clearBackup
         if (isMobile()) {
           const { Preferences } = await import('@capacitor/preferences');
           for (const key of REWARDS_ALL_KV_KEYS) {
-            await Preferences.remove({ key }).catch(() => {});
+            await Preferences.remove({ key }).catch(recordRewardsRemovalError);
           }
         } else if (isExtension()) {
           const browser = await import('webextension-polyfill');
-          await browser.default.storage.local.remove([...REWARDS_ALL_KV_KEYS]).catch(() => {});
+          await browser.default.storage.local.remove([...REWARDS_ALL_KV_KEYS]).catch(recordRewardsRemovalError);
         }
       }
       removeSessionStorageExcept([...OPEN_LINK_SESSION_KEYS, ...BREAD_CONNECT_SESSION_KEYS]);
@@ -246,6 +250,7 @@ async function runClientStorageCleanup(preserveDesktopKeys: boolean, clearBackup
   await Repo.portfolioObservations.clear();
   await Repo.positionEvents.clear();
   await Repo.rewardsReceipts?.clear();
+  if (rewardsRemovalErrors.length > 0) throw rewardsRemovalErrors[0];
 }
 
 export async function clearClientStorage(): Promise<void> {
