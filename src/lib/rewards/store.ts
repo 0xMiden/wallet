@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { subscribeWithSelector } from 'zustand/middleware';
 
+import { BADGE_STORAGE_KEY } from 'lib/badges/types';
 import { isStored } from 'lib/miden/back/safe-storage';
 import {
   fetchFromStorage,
@@ -275,18 +276,21 @@ export const useRewardsStore = create<RewardsStoreState>()(
     },
 
     async setPrefs(patch) {
+      const generation = getRewardsLifecycleGeneration();
+      const isCurrent = () => generation === getRewardsLifecycleGeneration();
       const merged = sanitizeRewardsPrefs({ ...get().prefs, ...patch });
       set({ prefs: merged });
       try {
-        await inStorageTurn(REWARDS_PREFS_STORAGE_KEY, async () => {
-          if (!(await isStored('vault_check'))) return;
+        await inStorageTurn(BADGE_STORAGE_KEY, async () => {
+          if (!isCurrent() || !(await isStored('vault_check'))) return;
           const storedRaw = await fetchFromStorage(REWARDS_PREFS_STORAGE_KEY).catch(() => null);
+          if (!isCurrent()) return;
           const next = sanitizeRewardsPrefs({ ...sanitizeRewardsPrefs(storedRaw), ...patch });
           await putToStorage(REWARDS_PREFS_STORAGE_KEY, next);
-          set({ prefs: next });
+          if (isCurrent()) set({ prefs: next });
         });
       } catch (err) {
-        set({ lastError: err instanceof Error ? err.message : String(err) });
+        if (isCurrent()) set({ lastError: err instanceof Error ? err.message : String(err) });
       }
     },
 

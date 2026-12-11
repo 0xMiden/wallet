@@ -1112,7 +1112,7 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
     return verified;
   }
 
-  async function runPass(forceSecondaryPoll = false): Promise<void> {
+  async function runPass(forceSecondaryPoll = false, trustedClockMs = 0): Promise<void> {
     const lifecycleGeneration = getRewardsLifecycleGeneration();
     const accounts = deps.getAccounts();
     if (stopped || accounts.length === 0) return;
@@ -1167,7 +1167,8 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
     const existingCursors: RewardsCursorsMap =
       rawCursors && typeof rawCursors === 'object' ? (rawCursors as RewardsCursorsMap) : {};
 
-    const effectiveNow = Math.max(nowMs, prevState?.highWaterNowMs ?? 0);
+    const highWaterNowMs = Math.max(trustedClockMs, prevState?.highWaterNowMs ?? 0);
+    const effectiveNow = Math.max(nowMs, highWaterNowMs);
     const remoteOverride = rewardsCfg?.season;
     const activeOverride =
       remoteOverride && effectiveNow >= remoteOverride.startsAt && effectiveNow < remoteOverride.endsAt
@@ -1241,7 +1242,7 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
       prevState.totalPoints > 0 &&
       !nextArchiveSnapshots.some(a => a.seasonId === prevState.seasonId)
     ) {
-      const rolled = buildSeasonArchive(prevState, nowMs);
+      const rolled = buildSeasonArchive(prevState, effectiveNow);
       if (rolled) {
         const previousOverride = seasonOverrideHistory.find(window => window.id === prevState.seasonId);
         nextArchiveSnapshots.push(previousOverride ? { ...rolled, endsAt: previousOverride.endsAt } : rolled);
@@ -1258,7 +1259,7 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
     const commonComputeFields = {
       events: combinedEvents,
       nowMs,
-      highWaterNowMs: prevState?.highWaterNowMs ?? 0,
+      highWaterNowMs,
       claimedQuestKeys,
       prevSeasonArchive: prevArchive,
       perpsMaxBuilderFeeBps: perpsCfg?.maxBuilderFeeBps ?? 0,
@@ -1272,6 +1273,17 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
       ...commonComputeFields,
       questPointsInSeason: 0
     });
+    const scoringNowMs = Math.max(effectiveNow, computed.allTimeTrustedHighWaterMs);
+    const scoringSeason = resolveActiveSeason(scoringNowMs, remoteOverride);
+    if (
+      scoringSeason.id !== season.id ||
+      scoringSeason.startsAt !== season.startsAt ||
+      scoringSeason.endsAt !== season.endsAt
+    ) {
+      // Reload receipts and archives for the same season the trusted evidence selects.
+      if (isCurrent()) await runPass(forceSecondaryPoll, scoringNowMs);
+      return;
+    }
     let questEval = evaluateQuests({
       result: computed,
       eligibility,
@@ -1305,7 +1317,7 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
       state: finalState,
       notifiedKeys: existingNotified,
       prefs,
-      nowMs: effectiveNow,
+      nowMs: scoringNowMs,
       remoteSeasonOverride: activeOverride
     });
     if (!(await deps.isWalletStored()) || !isCurrent()) return;
