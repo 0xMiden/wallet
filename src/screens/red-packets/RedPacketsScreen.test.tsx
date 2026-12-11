@@ -187,6 +187,24 @@ describe('RedPacketsScreen', () => {
     mockSyncClaimPacketStatuses.mockResolvedValue(PACKETS);
   });
 
+  it('refreshes reclaim availability while the screen is open', async () => {
+    jest.useFakeTimers();
+    try {
+      mockReconcileStoredClaimPackets.mockResolvedValue(PACKETS);
+      mockGetClaimPacketSyncHeight.mockResolvedValueOnce(150).mockResolvedValueOnce(250);
+      render(<RedPacketsScreen />);
+
+      await screen.findByTestId('packet-card-pack-sent-1');
+      expect(screen.queryByTestId('reclaim-packet-pack-sent-1')).not.toBeInTheDocument();
+      await act(async () => {
+        jest.advanceTimersByTime(30_000);
+      });
+      expect(screen.queryByTestId('reclaim-packet-pack-sent-1')).toBeInTheDocument();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('shows stored packets before chain reads and shares a refresh already in flight', async () => {
     let finishHeight = (_height: number) => {};
     const height = new Promise<number>(resolve => {

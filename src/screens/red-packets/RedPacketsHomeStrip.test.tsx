@@ -32,7 +32,7 @@ describe('RedPacketsHomeStrip', () => {
     await Repo.claimPackets.clear();
   });
 
-  it('renders the home strip, shows active packet badge, and navigates to /red-packets', async () => {
+  it('updates the active packet badge while mounted and navigates to /red-packets', async () => {
     await Repo.claimPackets.put({
       packId: 'p1',
       role: 'sent',
@@ -67,6 +67,11 @@ describe('RedPacketsHomeStrip', () => {
     await waitFor(() => {
       expect(screen.getByTestId('red-packets-active-badge')).toHaveTextContent('redPacketsActiveCount:{"count":1}');
     });
+
+    const packet = await Repo.claimPackets.get('p1');
+    if (!packet) throw new Error('Expected the active fixture packet');
+    await Repo.claimPackets.update('p1', { slots: packet.slots.map(slot => ({ ...slot, status: 'claimed' })) });
+    await waitFor(() => expect(screen.queryByTestId('red-packets-active-badge')).not.toBeInTheDocument());
 
     fireEvent.click(strip);
     expect(navigate).toHaveBeenCalledWith('/red-packets');
