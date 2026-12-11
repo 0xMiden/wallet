@@ -8,14 +8,12 @@ import { Button, ButtonVariant } from 'components/ui/Button';
 import { Card } from 'components/ui/Card';
 import { Notice } from 'components/ui/Notice';
 import { isMobile } from 'lib/platform';
-import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
-import { selectRewardsConfig } from 'lib/remote-config/values';
-import { formatCountdownParts, resolveActiveSeason } from 'lib/rewards/seasons';
 import { formatRewardsTierLabel } from 'lib/rewards/tiers';
 import type { RewardsPersistedState, RewardsTierId } from 'lib/rewards/types';
 import { Drawer, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle } from 'lib/ui/drawer';
 
 import { PRIVACY_MASK, TIER_VISUAL_STYLES, formatPointsMultiplier, formatRewardsPoints } from './tier-styles';
+import { useRewardsSeason } from './useRewardsSeason';
 
 export interface SeasonShareCardRenderData {
   brandLabel: string;
@@ -138,33 +136,34 @@ export const SeasonShareDrawer: React.FC<SeasonShareDrawerProps> = ({ open, onOp
   }, []);
   const [status, setStatus] = useState<{ tone: 'positive' | 'negative'; text: string } | null>(null);
 
-  const nowMs = Math.max(Date.now(), state?.highWaterNowMs ?? 0);
-  const bridgeSnapshot = useBridgeConfigSnapshot({ load: false });
-  const remoteSeason = selectRewardsConfig(bridgeSnapshot)?.season;
-  const season = resolveActiveSeason(nowMs, remoteSeason);
-  const countdown = formatCountdownParts(Math.max(0, season.endsAt - nowMs));
-  const seasonState = state?.seasonId === season.id ? state : null;
-  const tierId: RewardsTierId = seasonState?.tierId ?? 'starter';
-  const totalPoints = seasonState?.totalPoints ?? 0;
-  const streak = seasonState?.streak;
-  const streakWeeks = streak?.currentWeeks ?? 0;
-  const multiplierBps = streak?.multiplierBps;
-
-  const renderData = useMemo<SeasonShareCardRenderData>(
-    () => ({
-      brandLabel: t('appName'),
-      seasonLabel: t('rewardsShareSeasonSubtitle', { number: season.number, days: countdown.days }),
-      tierLabel: formatRewardsTierLabel(tierId, t),
-      tierId,
-      pointsLabel: t('rewardsSeasonPointsLabel'),
-      pointsValue: formatRewardsPoints(totalPoints, privacyHidden),
-      streakLabel: t('rewardsStreakLabel'),
-      streakValue: privacyHidden ? PRIVACY_MASK : t('rewardsWeeksShort', { count: streakWeeks }),
-      multiplierLabel: t('rewardsMultiplierLabel'),
-      multiplierValue: privacyHidden ? PRIVACY_MASK : formatPointsMultiplier(multiplierBps),
-      footerLabel: t('rewardsShareFooter')
-    }),
-    [t, season.number, countdown.days, tierId, totalPoints, privacyHidden, streakWeeks, multiplierBps]
+  const {
+    projection: { season, countdown, currentState },
+    readCurrent
+  } = useRewardsSeason(state, open);
+  const buildRenderData = useCallback(
+    (number: number, days: number, seasonState: RewardsPersistedState | null): SeasonShareCardRenderData => {
+      const tierId = seasonState?.tierId ?? 'starter';
+      return {
+        brandLabel: t('appName'),
+        seasonLabel: t('rewardsShareSeasonSubtitle', { number, days }),
+        tierLabel: formatRewardsTierLabel(tierId, t),
+        tierId,
+        pointsLabel: t('rewardsSeasonPointsLabel'),
+        pointsValue: formatRewardsPoints(seasonState?.totalPoints ?? 0, privacyHidden),
+        streakLabel: t('rewardsStreakLabel'),
+        streakValue: privacyHidden
+          ? PRIVACY_MASK
+          : t('rewardsWeeksShort', { count: seasonState?.streak.currentWeeks ?? 0 }),
+        multiplierLabel: t('rewardsMultiplierLabel'),
+        multiplierValue: privacyHidden ? PRIVACY_MASK : formatPointsMultiplier(seasonState?.streak.multiplierBps),
+        footerLabel: t('rewardsShareFooter')
+      };
+    },
+    [privacyHidden, t]
+  );
+  const renderData = useMemo(
+    () => buildRenderData(season.number, countdown.days, currentState),
+    [buildRenderData, season.number, countdown.days, currentState]
   );
 
   useEffect(() => {
@@ -188,8 +187,9 @@ export const SeasonShareDrawer: React.FC<SeasonShareDrawerProps> = ({ open, onOp
   const handleDownload = async () => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    drawSeasonShareCard(canvas, renderData);
-    const fileName = `bread-season-${season.number}-rewards.png`;
+    const current = readCurrent();
+    drawSeasonShareCard(canvas, buildRenderData(current.season.number, current.countdown.days, current.currentState));
+    const fileName = `bread-season-${current.season.number}-rewards.png`;
     try {
       const dataUrl = canvas.toDataURL('image/png');
       if (isMobile()) {
@@ -222,17 +222,19 @@ export const SeasonShareDrawer: React.FC<SeasonShareDrawerProps> = ({ open, onOp
   };
 
   const handleCopySummary = async () => {
+    const current = readCurrent();
+    const tier = formatRewardsTierLabel(current.currentState?.tierId ?? 'starter', t);
     const summaryText = privacyHidden
       ? t('rewardsShareSummaryMasked', {
-          season: season.number,
-          tier: formatRewardsTierLabel(tierId, t),
+          season: current.season.number,
+          tier,
           mask: PRIVACY_MASK
         })
       : t('rewardsShareSummaryText', {
-          season: season.number,
-          tier: formatRewardsTierLabel(tierId, t),
-          points: formatRewardsPoints(totalPoints),
-          weeks: streakWeeks
+          season: current.season.number,
+          tier,
+          points: formatRewardsPoints(current.currentState?.totalPoints ?? 0),
+          weeks: current.currentState?.streak.currentWeeks ?? 0
         });
     if (typeof navigator.clipboard?.writeText !== 'function') {
       setStatus({ tone: 'negative', text: t('rewardsShareActionFailed') });
