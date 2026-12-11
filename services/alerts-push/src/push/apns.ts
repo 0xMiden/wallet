@@ -32,7 +32,7 @@ function apnsCategory(category: string, kind?: string): string {
     case 'prices':
       return 'ALERT_PRICE';
     case 'perps':
-      return 'ALERT_PERPS_MARGIN';
+      return kind === 'liquidation_caution' || kind === 'liquidation_urgent' ? 'ALERT_PERPS_MARGIN' : 'ALERT_PRICE';
     case 'predictions':
       return 'ALERT_PREDICTIONS';
     case 'fill':
