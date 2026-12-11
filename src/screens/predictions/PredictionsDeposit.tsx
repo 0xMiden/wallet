@@ -13,7 +13,8 @@ import {
   Skeleton,
   StatusBadge,
   SwipeToConfirm,
-  UsdAmount
+  UsdAmount,
+  WaveDots
 } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
@@ -68,6 +69,7 @@ export const PredictionsDeposit: FC = () => {
   const [amountUsd, setAmountUsd] = useState('');
   const [quote, setQuote] = useState<PredictionsFundingQuote | null>(null);
   const [quoteFailed, setQuoteFailed] = useState(false);
+  const [quotePending, setQuotePending] = useState(false);
   const [quoteAttempt, setQuoteAttempt] = useState(0);
   const [activeTransfers, setActiveTransfers] = useState<IPredictionsTransfer[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -176,12 +178,14 @@ export const PredictionsDeposit: FC = () => {
   useEffect(() => {
     setQuote(null);
     setQuoteFailed(false);
+    setQuotePending(false);
     setErrorMsg(null);
     if (closeOnly || prefsHydrating || needsOnboarding || !validPositiveAmount || exceedsWalletUsdc) return undefined;
     const activeAdapter = adapterRef.current;
     if (!activeAdapter || selectedBurnerIndex === null || !selectedBurnerAddress || !accountPublicKey) return undefined;
 
     let cancelled = false;
+    setQuotePending(true);
     void activeAdapter
       .quoteDeposit({
         snapshot: snapshotRef.current,
@@ -197,6 +201,9 @@ export const PredictionsDeposit: FC = () => {
       })
       .catch(() => {
         if (!cancelled) setQuoteFailed(true);
+      })
+      .finally(() => {
+        if (!cancelled) setQuotePending(false);
       });
 
     return () => {
@@ -420,6 +427,7 @@ export const PredictionsDeposit: FC = () => {
         ))}
       </div>
 
+      {quotePending && <WaveDots label={t('calculatingQuote')} className="px-1 py-2 text-muted" />}
       {quote && !exceedsWalletUsdc && (
         <div
           data-testid="predictions-deposit-quote"

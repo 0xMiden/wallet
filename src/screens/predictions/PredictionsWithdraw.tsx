@@ -6,7 +6,17 @@ import { useTranslation } from 'react-i18next';
 import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
 import { useHardwareProtector } from 'app/hooks/useHardwareProtector';
 import { Icon, IconName } from 'app/icons/v2';
-import { Button, ButtonVariant, Card, ErrorLine, Notice, Pill, SwipeToConfirm, UsdAmount } from 'components/ui';
+import {
+  Button,
+  ButtonVariant,
+  Card,
+  ErrorLine,
+  Notice,
+  Pill,
+  SwipeToConfirm,
+  UsdAmount,
+  WaveDots
+} from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
@@ -66,6 +76,7 @@ export const PredictionsWithdraw: FC = () => {
   const [amountUsd, setAmountUsd] = useState('');
   const [quote, setQuote] = useState<PredictionsFundingQuote | null>(null);
   const [quoteFailed, setQuoteFailed] = useState(false);
+  const [quotePending, setQuotePending] = useState(false);
   const [quoteAttempt, setQuoteAttempt] = useState(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [authErrorMsg, setAuthErrorMsg] = useState<string | null>(null);
@@ -152,6 +163,7 @@ export const PredictionsWithdraw: FC = () => {
   useEffect(() => {
     setQuote(null);
     setQuoteFailed(false);
+    setQuotePending(false);
     setErrorMsg(null);
     const activeAdapter = adapterRef.current;
     if (
@@ -167,6 +179,7 @@ export const PredictionsWithdraw: FC = () => {
     }
 
     let cancelled = false;
+    setQuotePending(true);
     void activeAdapter
       .quoteWithdraw({
         snapshot: snapshotRef.current,
@@ -181,6 +194,9 @@ export const PredictionsWithdraw: FC = () => {
       })
       .catch(() => {
         if (!cancelled) setQuoteFailed(true);
+      })
+      .finally(() => {
+        if (!cancelled) setQuotePending(false);
       });
 
     return () => {
@@ -451,6 +467,7 @@ export const PredictionsWithdraw: FC = () => {
         <ErrorLine errorId="predictionsWithdrawFailed">{t('predictionsInsufficientSpotTitle')}</ErrorLine>
       )}
 
+      {quotePending && <WaveDots label={t('calculatingQuote')} className="px-1 py-2 text-muted" />}
       {quote && !belowMin && !exceedsAvailable && (
         <div
           data-testid="predictions-withdraw-quote"
