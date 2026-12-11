@@ -550,6 +550,7 @@ describe('PredictionsOrderEntry', () => {
       render(<PredictionsOrderEntry outcomeId={101} />);
       expect(screen.getByTestId('predictions-limit-price-input')).toHaveValue(60);
       expect(screen.getByText('predictionsSharesAvailableLabelOne')).toBeInTheDocument();
+      fireEvent.change(screen.getByTestId('predictions-shares-input'), { target: { value: '2' } });
       expect(screen.getByText('predictionsInsufficientSharesError')).toBeInTheDocument();
       fireEvent.click(screen.getByTestId('predictions-max-shares-btn'));
       expect(screen.getByTestId('predictions-shares-input')).toHaveValue(1);
