@@ -14539,6 +14539,18 @@
     "message": "自选",
     "englishSource": "Watchlist"
   },
+  "perpsEnableCta": {
+    "message": "启用永续合约",
+    "englishSource": "Enable Perpetuals"
+  },
+  "perpsOiShort": {
+    "message": "持仓量",
+    "englishSource": "OI"
+  },
+  "tokenDetailMarketPrice": {
+    "message": "市场价格",
+    "englishSource": "Market price"
+  },
   "marketsColBalance": {
     "message": "余额",
     "englishSource": "Balance"
@@ -14640,10 +14652,6 @@
     "message": "热门",
     "englishSource": "Trending"
   },
-  "perpsEnableCta": {
-    "message": "启用永续合约",
-    "englishSource": "Enable Perpetuals"
-  },
   "perpsMarketsLoadErrorBody": {
     "message": "暂时无法获取永续合约行情。",
     "englishSource": "Could not reach Perpetuals quotes right now."
@@ -14651,10 +14659,6 @@
   "perpsMarketsLoadErrorTitle": {
     "message": "无法加载市场",
     "englishSource": "Unable to load markets"
-  },
-  "perpsOiShort": {
-    "message": "持仓量",
-    "englishSource": "OI"
   },
   "predictionsNoCents": {
     "message": "$label$ $cents$¢",
@@ -14679,10 +14683,6 @@
         "content": "$2"
       }
     }
-  },
-  "tokenDetailMarketPrice": {
-    "message": "市场价格",
-    "englishSource": "Market price"
   },
   "perps24hVolume": {
     "message": "24h 成交量",

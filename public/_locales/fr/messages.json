@@ -14544,6 +14544,18 @@
     "message": "Favoris",
     "englishSource": "Watchlist"
   },
+  "perpsEnableCta": {
+    "message": "Activer Perpétuels",
+    "englishSource": "Enable Perpetuals"
+  },
+  "perpsOiShort": {
+    "message": "OI",
+    "englishSource": "OI"
+  },
+  "tokenDetailMarketPrice": {
+    "message": "Prix du marché",
+    "englishSource": "Market price"
+  },
   "marketsColBalance": {
     "message": "Solde",
     "englishSource": "Balance"
@@ -14645,10 +14657,6 @@
     "message": "Tendances",
     "englishSource": "Trending"
   },
-  "perpsEnableCta": {
-    "message": "Activer Perpétuels",
-    "englishSource": "Enable Perpetuals"
-  },
   "perpsMarketsLoadErrorBody": {
     "message": "Cours des Perpétuels indisponibles pour le moment.",
     "englishSource": "Could not reach Perpetuals quotes right now."
@@ -14656,10 +14664,6 @@
   "perpsMarketsLoadErrorTitle": {
     "message": "Chargement impossible",
     "englishSource": "Unable to load markets"
-  },
-  "perpsOiShort": {
-    "message": "OI",
-    "englishSource": "OI"
   },
   "predictionsNoCents": {
     "message": "$label$ $cents$¢",
@@ -14684,10 +14688,6 @@
         "content": "$2"
       }
     }
-  },
-  "tokenDetailMarketPrice": {
-    "message": "Prix du marché",
-    "englishSource": "Market price"
   },
   "perps24hVolume": {
     "message": "Vol. 24h",

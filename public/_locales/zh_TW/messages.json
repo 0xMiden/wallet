@@ -14539,6 +14539,18 @@
     "message": "自選",
     "englishSource": "Watchlist"
   },
+  "perpsEnableCta": {
+    "message": "啟用永續合約",
+    "englishSource": "Enable Perpetuals"
+  },
+  "perpsOiShort": {
+    "message": "未平倉",
+    "englishSource": "OI"
+  },
+  "tokenDetailMarketPrice": {
+    "message": "市場價格",
+    "englishSource": "Market price"
+  },
   "marketsColBalance": {
     "message": "餘額",
     "englishSource": "Balance"
@@ -14640,10 +14652,6 @@
     "message": "熱門",
     "englishSource": "Trending"
   },
-  "perpsEnableCta": {
-    "message": "啟用永續合約",
-    "englishSource": "Enable Perpetuals"
-  },
   "perpsMarketsLoadErrorBody": {
     "message": "目前無法連線至永續合約報價。",
     "englishSource": "Could not reach Perpetuals quotes right now."
@@ -14651,10 +14659,6 @@
   "perpsMarketsLoadErrorTitle": {
     "message": "無法載入市場",
     "englishSource": "Unable to load markets"
-  },
-  "perpsOiShort": {
-    "message": "未平倉",
-    "englishSource": "OI"
   },
   "predictionsNoCents": {
     "message": "$label$ $cents$¢",
@@ -14679,10 +14683,6 @@
         "content": "$2"
       }
     }
-  },
-  "tokenDetailMarketPrice": {
-    "message": "市場價格",
-    "englishSource": "Market price"
   },
   "perps24hVolume": {
     "message": "24h 成交量",

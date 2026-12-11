@@ -14539,6 +14539,18 @@
     "message": "관심목록",
     "englishSource": "Watchlist"
   },
+  "perpsEnableCta": {
+    "message": "선물 활성화",
+    "englishSource": "Enable Perpetuals"
+  },
+  "perpsOiShort": {
+    "message": "미결제",
+    "englishSource": "OI"
+  },
+  "tokenDetailMarketPrice": {
+    "message": "시장가",
+    "englishSource": "Market price"
+  },
   "marketsColBalance": {
     "message": "잔액",
     "englishSource": "Balance"
@@ -14640,10 +14652,6 @@
     "message": "인기",
     "englishSource": "Trending"
   },
-  "perpsEnableCta": {
-    "message": "선물 활성화",
-    "englishSource": "Enable Perpetuals"
-  },
   "perpsMarketsLoadErrorBody": {
     "message": "현재 무기한 선물 시세에 연결할 수 없습니다.",
     "englishSource": "Could not reach Perpetuals quotes right now."
@@ -14651,10 +14659,6 @@
   "perpsMarketsLoadErrorTitle": {
     "message": "마켓 불러오기 실패",
     "englishSource": "Unable to load markets"
-  },
-  "perpsOiShort": {
-    "message": "미결제",
-    "englishSource": "OI"
   },
   "predictionsNoCents": {
     "message": "$label$ $cents$¢",
@@ -14679,10 +14683,6 @@
         "content": "$2"
       }
     }
-  },
-  "tokenDetailMarketPrice": {
-    "message": "시장가",
-    "englishSource": "Market price"
   },
   "perps24hVolume": {
     "message": "24시간 거래대금",

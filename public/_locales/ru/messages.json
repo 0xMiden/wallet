@@ -14545,6 +14545,18 @@
     "message": "Избранное",
     "englishSource": "Watchlist"
   },
+  "perpsEnableCta": {
+    "message": "Включить перпы",
+    "englishSource": "Enable Perpetuals"
+  },
+  "perpsOiShort": {
+    "message": "OI",
+    "englishSource": "OI"
+  },
+  "tokenDetailMarketPrice": {
+    "message": "Рыночная цена",
+    "englishSource": "Market price"
+  },
   "marketsColBalance": {
     "message": "Баланс",
     "englishSource": "Balance"
@@ -14646,10 +14658,6 @@
     "message": "Тренды",
     "englishSource": "Trending"
   },
-  "perpsEnableCta": {
-    "message": "Включить перпы",
-    "englishSource": "Enable Perpetuals"
-  },
   "perpsMarketsLoadErrorBody": {
     "message": "Не удалось получить котировки перпов.",
     "englishSource": "Could not reach Perpetuals quotes right now."
@@ -14657,10 +14665,6 @@
   "perpsMarketsLoadErrorTitle": {
     "message": "Не удалось загрузить рынки",
     "englishSource": "Unable to load markets"
-  },
-  "perpsOiShort": {
-    "message": "OI",
-    "englishSource": "OI"
   },
   "predictionsNoCents": {
     "message": "$label$ $cents$¢",
@@ -14685,10 +14689,6 @@
         "content": "$2"
       }
     }
-  },
-  "tokenDetailMarketPrice": {
-    "message": "Рыночная цена",
-    "englishSource": "Market price"
   },
   "perps24hVolume": {
     "message": "Объём 24ч",
