@@ -102,17 +102,13 @@ function getOrCreateAlertSession(accountPublicKey: string, network: string): Ale
             if (!isCurrentAlertSession(session)) return;
             const emitNow = Date.now();
             const input = buildFillAlertDispatch('perps', items, { accountPublicKey, network });
-            const latestPrefs = useAlertsStore.getState().preferences;
-            const shouldShowFallback =
-              !hasRegisteredPlatformSink() &&
-              latestPrefs.enabled &&
-              latestPrefs.categories.perps &&
-              !isOsDeliverySuppressed(latestPrefs, 'normal', emitNow);
-            if (shouldShowFallback) {
-              const osCopy = selectOsNotificationCopy(input, latestPrefs);
-              void showPerpsAlertNotification(payload.idOffset, osCopy.title, osCopy.body, input.route);
-            }
-            void dispatchAlertEvent(input, { nowMs: emitNow });
+            void dispatchAlertEvent(input, {
+              nowMs: emitNow,
+              fallbackSink: (alert, canDeliver) => {
+                if (!isCurrentAlertSession(session) || canDeliver?.() === false) return;
+                return showPerpsAlertNotification(payload.idOffset, alert.title, alert.body, alert.route);
+              }
+            });
           },
           nowMs
         );

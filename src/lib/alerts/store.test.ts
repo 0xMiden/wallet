@@ -65,6 +65,161 @@ describe('alerts persisted store', () => {
     return { now, eventId, scope, ruleId };
   }
 
+  const localAlert = {
+    entityKey: 'spot:BTC',
+    dedupKey: 'spot:BTC:threshold',
+    kind: 'price_target',
+    category: 'prices',
+    severity: 'normal',
+    network: 'mainnet',
+    accountPublicKey: 'pk_local_claim',
+    cooldownMs: 60_000,
+    redactedTitle: 'Price alert',
+    redactedBody: 'Open Wallet',
+    detailedTitle: 'BTC crossed the target',
+    detailedBody: 'Review the alert',
+    route: '/alerts'
+  } as const;
+  const localAlertScope = buildAlertScopeKey(localAlert.accountPublicKey, localAlert.network);
+
+  function durableLocalAlert() {
+    const stored = mockStorage.get(ALERTS_STORE_STORAGE_KEY) as Partial<ReturnType<typeof useAlertsStore.getState>>;
+    return {
+      inbox: stored?.inboxByScope?.[localAlertScope] ?? [],
+      ledger: Object.values(stored?.dedupLedger ?? {})
+    };
+  }
+
+  async function withLocalClaimLock(test: () => Promise<void>): Promise<void> {
+    const initialLocks = Object.getOwnPropertyDescriptor(navigator, 'locks');
+    Object.defineProperty(navigator, 'locks', { configurable: true, value: new SharedEarnLocks() });
+    try {
+      await test();
+    } finally {
+      if (initialLocks) Object.defineProperty(navigator, 'locks', initialLocks);
+      else Reflect.deleteProperty(navigator, 'locks');
+    }
+  }
+
+  it('R5 local delivery claim reserves one durable inbox row across two extension windows', async () => {
+    const popup = jest.requireActual<typeof import('./dispatcher')>('./dispatcher');
+    const observed: ReturnType<typeof durableLocalAlert>[] = [];
+    const sink = jest.fn(() => {
+      observed.push(durableLocalAlert());
+    });
+    popup.registerPlatformNotificationSink(sink);
+    try {
+      await withLocalClaimLock(async () => {
+        await useAlertsStore.getState().hydrate();
+        await jest.isolateModulesAsync(async () => {
+          const panelStore = jest.requireActual<typeof import('./store')>('./store');
+          const panel = jest.requireActual<typeof import('./dispatcher')>('./dispatcher');
+          await panelStore.useAlertsStore.getState().hydrate();
+          panel.registerPlatformNotificationSink(sink);
+          const nowMs = Date.now();
+          const { claims } = await inStorageTurn(ALERTS_STORE_STORAGE_KEY, async () => ({
+            claims: [popup.dispatchAlertEvent(localAlert, { nowMs }), panel.dispatchAlertEvent(localAlert, { nowMs })]
+          }));
+
+          const results = await Promise.all(claims);
+          await Promise.all([flushAlertsPersistence(), panelStore.flushAlertsPersistence()]);
+          expect(results.filter(result => result.status === 'dispatched').length).toBe(1);
+          expect(results.filter(result => result.status === 'suppressed_cooldown').length).toBe(1);
+          expect(sink).toHaveBeenCalledTimes(1);
+          const accepted = results.find(result => result.status === 'dispatched')?.item;
+          expect(durableLocalAlert()).toEqual({
+            inbox: [accepted],
+            ledger: [{ timestamp: nowMs, severity: 'normal' }]
+          });
+          expect(observed).toEqual([durableLocalAlert()]);
+        });
+      });
+    } finally {
+      popup.registerPlatformNotificationSink(null);
+    }
+  });
+
+  it('R5 local delivery claim suppresses a failed write and permits an exact retry', async () => {
+    const dispatcher = jest.requireActual<typeof import('./dispatcher')>('./dispatcher');
+    await useAlertsStore.getState().hydrate();
+    const sink = jest.fn();
+    dispatcher.registerPlatformNotificationSink(sink);
+    const nowMs = Date.now();
+    try {
+      mockStorageWriteFails = true;
+      const failed = await dispatcher.dispatchAlertEvent(localAlert, { nowMs });
+      await flushAlertsPersistence();
+      expect(sink.mock.calls.length).toBe(0);
+      expect(failed.item).toBeUndefined();
+      expect(durableLocalAlert()).toEqual({ inbox: [], ledger: [] });
+
+      mockStorageWriteFails = false;
+      const retried = await dispatcher.dispatchAlertEvent(localAlert, { nowMs });
+      expect(retried.status).toBe('dispatched');
+      expect(sink).toHaveBeenCalledTimes(1);
+      expect(durableLocalAlert()).toEqual({
+        inbox: [retried.item],
+        ledger: [{ timestamp: nowMs, severity: 'normal' }]
+      });
+    } finally {
+      mockStorageWriteFails = false;
+      dispatcher.registerPlatformNotificationSink(null);
+    }
+  });
+
+  it('R5 local delivery claim discards a queued dispatch when the store is reset', async () => {
+    const dispatcher = jest.requireActual<typeof import('./dispatcher')>('./dispatcher');
+    const sink = jest.fn();
+    dispatcher.registerPlatformNotificationSink(sink);
+    try {
+      await withLocalClaimLock(async () => {
+        await useAlertsStore.getState().hydrate();
+        const resetMarker = { version: 1, storageEpoch: 'local-delivery-reset', pendingMismatchAccount: null };
+        const { claim } = await inStorageTurn(ALERTS_STORE_STORAGE_KEY, async () => {
+          const claim = dispatcher.dispatchAlertEvent(localAlert);
+          mockStorage.set(ALERTS_STORE_STORAGE_KEY, resetMarker);
+          return { claim };
+        });
+        const result = await claim;
+        await flushAlertsPersistence();
+
+        expect(sink.mock.calls.length).toBe(0);
+        expect(result.item).toBeUndefined();
+        expect(mockStorage.get(ALERTS_STORE_STORAGE_KEY)).toEqual(resetMarker);
+        expect(durableLocalAlert()).toEqual({ inbox: [], ledger: [] });
+      });
+    } finally {
+      dispatcher.registerPlatformNotificationSink(null);
+    }
+  });
+
+  it('R5 local delivery claim uses only one platform or fallback sink after persistence', async () => {
+    const dispatcher = jest.requireActual<typeof import('./dispatcher')>('./dispatcher');
+    await useAlertsStore.getState().hydrate();
+    const observed: number[] = [];
+    const fallbackSink = jest.fn(() => {
+      observed.push(durableLocalAlert().inbox.length);
+    });
+    const platformSink = jest.fn();
+    try {
+      const options = { fallbackSink, nowMs: Date.now() };
+      const first = await dispatcher.dispatchAlertEvent(localAlert, options);
+      expect(first.status).toBe('dispatched');
+      expect(observed).toEqual([1]);
+
+      dispatcher.registerPlatformNotificationSink(platformSink);
+      const second = await dispatcher.dispatchAlertEvent(
+        { ...localAlert, dedupKey: 'spot:BTC:second-threshold' },
+        options
+      );
+      expect(second.status).toBe('dispatched');
+      expect(fallbackSink).toHaveBeenCalledTimes(1);
+      expect(platformSink).toHaveBeenCalledTimes(1);
+    } finally {
+      dispatcher.registerPlatformNotificationSink(null);
+    }
+  });
+
   it('returns no Watch snooze claim when durable claim storage fails', async () => {
     const { now, ...target } = await storeWatchEvent();
     mockStorageWriteFails = true;

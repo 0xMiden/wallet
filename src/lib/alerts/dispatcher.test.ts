@@ -256,7 +256,7 @@ describe('alerts unified dispatcher & lockscreen privacy gate', () => {
     expect(resolveChannelId('wallet', 'normal')).toBe('miden_notes');
 
     // Focus mute suppresses non-urgent and respects urgent bypass
-    const now = 5_000_000;
+    const now = new Date().setHours(12, 0, 0, 0);
     useAlertsStore.getState().setPreferences({
       focusMuteUntilMs: now + 60_000,
       quietHours: { enabled: false, startMin: 0, endMin: 60, allowUrgent: false, timezone: 'UTC' }
@@ -350,13 +350,10 @@ describe('alerts unified dispatcher & lockscreen privacy gate', () => {
     // Covers quietHours missing timezone fallback, urgent non-bypass quiet hours, runtime network fallback,
     // locked tap without optional account/alertId, and undefined redactedTitle/redactedBody in ingestRemoteInboxItem
     setAlertsRuntimeContext({ accountPublicKey: 'pk_disp', network: 'testnet', locked: true });
-    useAlertsStore.setState(state => ({
-      preferences: {
-        ...state.preferences,
-        focusMuteUntilMs: null,
-        quietHours: { enabled: true, startMin: 0, endMin: 1439, allowUrgent: false, timezone: '' }
-      }
-    }));
+    const quietHours = { enabled: true, startMin: 0, endMin: 1439, allowUrgent: false, timezone: '' };
+    const testPreferences = { ...useAlertsStore.getState().preferences, focusMuteUntilMs: null, quietHours };
+    expect(isOsDeliverySuppressed(testPreferences, 'urgent', now)).toBe(true);
+    useAlertsStore.getState().setPreferences({ focusMuteUntilMs: null, quietHours });
     const urgentQuiet = await dispatchAlertEvent(
       { ...baseInput, dedupKey: 'k_uq', severity: 'urgent', network: '' },
       { nowMs: now }

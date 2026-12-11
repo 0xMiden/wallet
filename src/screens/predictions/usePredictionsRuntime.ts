@@ -1,14 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { usePageActive } from 'app/layouts/page-active';
-import {
-  dispatchAlertEvent,
-  hasRegisteredPlatformSink,
-  isOsDeliverySuppressed,
-  selectOsNotificationCopy
-} from 'lib/alerts/dispatcher';
+import { dispatchAlertEvent } from 'lib/alerts/dispatcher';
 import { buildFillAlertDispatch, sharedFillCoalescer } from 'lib/alerts/engine';
-import { useAlertsStore } from 'lib/alerts/store';
 import type { AlertDispatchInput } from 'lib/alerts/types';
 import { useAccount } from 'lib/miden/front';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
@@ -161,17 +155,14 @@ function getOrCreateAlertSession(accountPublicKey: string, network: string): Ale
           items => {
             const emitNow = Date.now();
             const input = buildFillAlertDispatch('predictions', items, { accountPublicKey, network });
-            const latestPrefs = useAlertsStore.getState().preferences;
-            const shouldShowFallback =
-              !hasRegisteredPlatformSink() &&
-              latestPrefs.enabled &&
-              latestPrefs.categories.predictions &&
-              !isOsDeliverySuppressed(latestPrefs, 'normal', emitNow);
-            if (shouldShowFallback) {
-              const osCopy = selectOsNotificationCopy(input, latestPrefs);
-              void showPredictionsAlertNotification(payload.idOffset, osCopy.title, osCopy.body, input.route);
-            }
-            void dispatchAlertEvent(input, { nowMs: emitNow });
+            void dispatchAlertEvent(input, {
+              nowMs: emitNow,
+              fallbackSink: (alert, canDeliver) => {
+                if (activeAlertSession !== session || getEffectiveNetworkName() !== network || canDeliver?.() === false)
+                  return;
+                return showPredictionsAlertNotification(payload.idOffset, alert.title, alert.body, alert.route);
+              }
+            });
           },
           nowMs
         );
@@ -208,29 +199,18 @@ function getOrCreateAlertSession(accountPublicKey: string, network: string): Ale
         isPublicMarketAlert: false
       };
 
-      void dispatchAlertEvent(settledInput, { nowMs }).then(dispatched => {
-        if (
-          dispatched.status !== 'dispatched' ||
-          dispatched.item === undefined ||
-          activeAlertSession !== session ||
-          getEffectiveNetworkName() !== network
-        ) {
-          return;
+      void dispatchAlertEvent(settledInput, {
+        nowMs,
+        fallbackSink: (alert, canDeliver) => {
+          if (activeAlertSession !== session || getEffectiveNetworkName() !== network || canDeliver?.() === false)
+            return;
+          return showPredictionsAlertNotification(
+            alert.notificationId % 1_000_000_000,
+            alert.title,
+            alert.body,
+            alert.route
+          );
         }
-        const latestPrefs = useAlertsStore.getState().preferences;
-        const gatesAllow =
-          !hasRegisteredPlatformSink() &&
-          latestPrefs.enabled &&
-          latestPrefs.categories.predictions &&
-          !isOsDeliverySuppressed(latestPrefs, settledInput.severity, Date.now());
-        if (!gatesAllow) return;
-        const osCopy = selectOsNotificationCopy(settledInput, latestPrefs);
-        void showPredictionsAlertNotification(
-          dispatched.item.notificationId % 1_000_000_000,
-          osCopy.title,
-          osCopy.body,
-          payload.route
-        );
       });
     }
   });

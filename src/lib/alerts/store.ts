@@ -301,6 +301,21 @@ function pruneDedupLedger(ledger: Record<string, DedupLedgerEntry>, now: number)
   return Object.fromEntries(entries.slice(0, MAX_DEDUP_ENTRIES));
 }
 
+function localDedupDecision(
+  previous: DedupLedgerEntry | undefined,
+  severity: AlertSeverity,
+  cooldownMs: number,
+  bypassCooldown: boolean,
+  now: number
+): { allowed: boolean; escalated: boolean } {
+  const insideCooldown = previous && now - previous.timestamp < Math.max(0, cooldownMs);
+  const rankImproved = previous && severityRank(severity) > severityRank(previous.severity);
+  if (insideCooldown && !bypassCooldown && !rankImproved) {
+    return { allowed: false, escalated: false };
+  }
+  return { allowed: true, escalated: Boolean(previous && severity === 'urgent' && previous.severity !== 'urgent') };
+}
+
 function sanitizeInboxItem(raw: unknown): AlertInboxItem | null {
   if (!raw || typeof raw !== 'object') return null;
   const item = raw as AlertInboxItem;
@@ -319,6 +334,16 @@ function sanitizeInboxItem(raw: unknown): AlertInboxItem | null {
         }
       : {})
   };
+}
+
+function replaceInboxItem(state: AlertsData, scope: string, item: AlertInboxItem): Pick<AlertsData, 'inboxByScope'> {
+  const existing = state.inboxByScope[scope] ?? [];
+  const readAt = existing.find(candidate => candidate.id === item.id)?.readAt ?? item.readAt;
+  const nextItem = readAt === undefined ? item : { ...item, readAt };
+  const nextList = [nextItem, ...existing.filter(candidate => candidate.id !== item.id)]
+    .sort((a, b) => b.createdAt - a.createdAt)
+    .slice(0, MAX_INBOX_EVENTS_PER_SCOPE);
+  return { inboxByScope: { ...state.inboxByScope, [scope]: nextList } };
 }
 
 function snapshotForPersist(state: AlertsData, snapshotRevision: number): PersistedAlertsPayload {
@@ -472,6 +497,57 @@ export async function updateDurableAlertsRemoteSyncState(
     return { remoteSyncState: { ...state.remoteSyncState, ...patch } };
   });
   return applied && snapshot !== undefined;
+}
+
+type LocalAlertClaim =
+  | { status: 'claimed'; escalated: boolean }
+  | { status: 'suppressed_disabled' | 'suppressed_cooldown' | 'suppressed_unavailable' };
+
+export async function claimLocalAlertDelivery(
+  scope: string,
+  item: AlertInboxItem,
+  cooldownMs: number,
+  bypassCooldown: boolean
+): Promise<LocalAlertClaim> {
+  const unavailable: LocalAlertClaim = { status: 'suppressed_unavailable' };
+  const clean = sanitizeInboxItem(item);
+  if (!clean || !Number.isFinite(clean.createdAt)) return unavailable;
+
+  const result: { claim: LocalAlertClaim } = { claim: unavailable };
+  const key = JSON.stringify([scope, clean.dedupKey]);
+  try {
+    const snapshot = await writeAlertsSnapshot(false, state => {
+      if (!state.preferences.enabled || !state.preferences.categories[clean.category]) {
+        result.claim = { status: 'suppressed_disabled' };
+        return undefined;
+      }
+      const previous = state.dedupLedger[key] ?? state.dedupLedger[clean.dedupKey];
+      const { allowed, escalated } = localDedupDecision(
+        previous,
+        clean.severity,
+        cooldownMs,
+        bypassCooldown,
+        clean.createdAt
+      );
+      if (!allowed) {
+        result.claim = { status: 'suppressed_cooldown' };
+        return undefined;
+      }
+      const inbox = replaceInboxItem(state, scope, clean);
+      if (!inbox.inboxByScope[scope]?.some(candidate => candidate.id === clean.id)) return undefined;
+      const timestamp = Math.max(previous?.timestamp ?? clean.createdAt, clean.createdAt);
+      const dedupLedger = pruneDedupLedger(
+        { ...state.dedupLedger, [key]: { timestamp, severity: clean.severity } },
+        clean.createdAt
+      );
+      if (!dedupLedger[key]) return undefined;
+      result.claim = { status: 'claimed', escalated };
+      return { ...inbox, dedupLedger };
+    });
+    return result.claim.status === 'claimed' && !snapshot ? unavailable : result.claim;
+  } catch {
+    return unavailable;
+  }
 }
 
 export interface InboxAckExpectation {
@@ -1223,18 +1299,7 @@ export const useAlertsStore = create<AlertsStoreState>()(
     recordInboxItem(scope, item) {
       const clean = sanitizeInboxItem(item);
       if (!clean) return;
-      mutateAlerts(state => {
-        const existing = state.inboxByScope[scope] ?? [];
-        const readAt = existing.find(candidate => candidate.id === clean.id)?.readAt ?? clean.readAt;
-        const deduped = existing.filter(candidate => candidate.id !== clean.id);
-        const nextItem = readAt === undefined ? clean : { ...clean, readAt };
-        const nextList = [nextItem, ...deduped]
-          .sort((a, b) => b.createdAt - a.createdAt)
-          .slice(0, MAX_INBOX_EVENTS_PER_SCOPE);
-        return {
-          inboxByScope: { ...state.inboxByScope, [scope]: nextList }
-        };
-      });
+      mutateAlerts(state => replaceInboxItem(state, scope, clean));
     },
 
     markInboxRead(scope, itemId, readAt = Date.now()) {
@@ -1290,15 +1355,8 @@ export const useAlertsStore = create<AlertsStoreState>()(
     },
 
     shouldDispatchAndRecord(dedupKey, severity, cooldownMs, bypassCooldown, now = Date.now()) {
-      const state = get();
-      const prev = state.dedupLedger[dedupKey];
-      const insideCooldown = Boolean(prev && now - prev.timestamp < Math.max(0, cooldownMs));
-      const rankImproved = Boolean(prev && severityRank(severity) > severityRank(prev.severity));
-      const escalated = Boolean(prev && severity === 'urgent' && prev.severity !== 'urgent');
-
-      if (insideCooldown && !bypassCooldown && !rankImproved) {
-        return { allowed: false, escalated: false };
-      }
+      const decision = localDedupDecision(get().dedupLedger[dedupKey], severity, cooldownMs, bypassCooldown, now);
+      if (!decision.allowed) return decision;
 
       mutateAlerts(data => {
         if ((data.dedupLedger[dedupKey]?.timestamp ?? 0) > now) return;
@@ -1306,7 +1364,7 @@ export const useAlertsStore = create<AlertsStoreState>()(
           dedupLedger: pruneDedupLedger({ ...data.dedupLedger, [dedupKey]: { timestamp: now, severity } }, now)
         };
       });
-      return { allowed: true, escalated };
+      return decision;
     },
 
     setRearmed(ruleId, armed) {
