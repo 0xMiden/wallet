@@ -141,6 +141,22 @@ describe('ShareRedPacketSheet', () => {
     ).toHaveLength(imessage ? 2 : 0);
   });
 
+  it.each(['imessage', 'telegram', 'whatsapp', 'signal'])('announces a successful direct %s share', async channel => {
+    mockShareRedPacket.mockResolvedValueOnce({ shared: true, method: channel });
+    render(
+      <ShareRedPacketSheet
+        open
+        onOpenChange={jest.fn()}
+        shareUrls={['https://example.test/claim#synthetic']}
+        mode="group"
+      />
+    );
+
+    fireEvent.click(screen.getByTestId(`share-channel-${channel}`));
+
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('redPacketsMessengerOpened'));
+  });
+
   it('leaves the share sheet idle when the iMessage composer is cancelled', async () => {
     let finishShare!: (result: { shared: boolean; method: string; cancelled: boolean }) => void;
     mockShareRedPacket.mockReturnValueOnce(
