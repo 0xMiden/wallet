@@ -74,7 +74,7 @@ import {
   isQuoteStale
 } from './engine';
 import { consumePendingAlertDeepLink } from './pending-deep-link';
-import { spotQuoteSymbol, spotRuleQuote } from './spot-quotes';
+import { spotQuoteProjection, spotRuleQuote } from './spot-quotes';
 import { buildAlertScopeKey, captureDurableAlertsSnapshot, ensureAlertsStorageListener, useAlertsStore } from './store';
 import type { AlertPreferences, AlertRule, PendingAlertDeepLink } from './types';
 
@@ -114,13 +114,11 @@ export function buildEffectiveSyncRules(params: {
   const out = allRules
     .filter(rule => isRuleAllowedByPreferences(rule, preferences))
     .map(rule => {
-      if (rule.network !== network || (rule.kind !== 'spot_price_target' && rule.kind !== 'spot_pct_move_24h')) {
-        return rule;
-      }
-      const symbol = spotQuoteSymbol(rule.params);
-      return symbol === undefined || symbol === rule.params.symbol
+      if (rule.kind !== 'spot_price_target' && rule.kind !== 'spot_pct_move_24h') return rule;
+      const quote = spotQuoteProjection(rule.params, rule.network, network);
+      return quote.symbol === rule.params.symbol && quote.quoteState === undefined
         ? rule
-        : { ...rule, params: { ...rule.params, symbol } };
+        : { ...rule, params: { ...rule.params, ...quote } };
     });
   if (!accountPublicKey || out.length >= MAX_REMOTE_RULES_PER_PROFILE) return out;
   const seenKeys = new Set<string>();

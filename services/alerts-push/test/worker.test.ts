@@ -315,11 +315,20 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
           : { direction: 'up', thresholdPct: 5 };
       const params = { tokenId: 'mtst1azhcg3xy5lqfzy2xv6km5fw96qqklx5k', symbol: 'BTC', ...target };
       const rule = { ...pauseFixtureRule(id, 'BTC', '100', nowMs), kind };
-      const sync = (snapshotRevision: number, quote: { symbol: string; quoteState?: string }) =>
+      const sync = (
+        snapshotRevision: number,
+        quote: { symbol: string; quoteState?: string },
+        clientRevision = rule.clientRevision
+      ) =>
         req(
           'PUT',
           '/v1/rules/sync',
-          { deviceId, registrationId, snapshotRevision, rules: [{ ...rule, params: { ...params, ...quote } }] },
+          {
+            deviceId,
+            registrationId,
+            snapshotRevision,
+            rules: [{ ...rule, clientRevision, params: { ...params, ...quote } }]
+          },
           accessToken
         );
       const read = () =>
@@ -353,7 +362,10 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
       expect((await sync(23, { symbol: 'BTC', quoteState: 'unknown' })).status).toBe(200);
       expect(read()).toMatchObject({ params_json: JSON.stringify({ ...params, quoteState: 'unlisted' }) });
       expect((await sync(24, { symbol: 'ETH' })).status).toBe(200);
-      expect(read()).toEqual({ ...initial, params_json: JSON.stringify({ ...params, symbol: 'ETH' }) });
+      const remapped = { ...initial, params_json: JSON.stringify({ ...params, symbol: 'ETH' }) };
+      expect(read()).toEqual(remapped);
+      expect((await sync(25, { symbol: 'BTC', quoteState: 'unknown' }, 6)).status).toBe(200);
+      expect(read()).toEqual({ ...remapped, client_rev: 6 });
       expect((await fire(150, 50)).triggered).toBe(0);
       expect((await fire(50, 150)).triggered).toBe(1);
     }

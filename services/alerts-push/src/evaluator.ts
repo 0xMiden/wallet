@@ -60,6 +60,11 @@ export interface DispatchEventCandidate {
   burnerAddress?: string;
 }
 
+function spotMarketSymbol(params: Record<string, unknown>): string {
+  if (params.quoteState === 'unlisted' || params.quoteState === 'unknown') return '';
+  return String(params.symbol ?? '').trim().toUpperCase();
+}
+
 function spotAlertDestination(
   ruleId: string, tokenId: unknown
 ): Pick<DispatchEventCandidate, 'route' | 'primaryAction'> {
@@ -356,7 +361,7 @@ async function resolveCronMarketDataInternal(
     }
     const net = rule.network === 'testnet' ? 'testnet' : 'mainnet';
     if (rule.kind === 'spot_price_target' || rule.kind === 'spot_pct_move_24h') {
-      const sym = String(p.symbol ?? '').trim().toUpperCase();
+      const sym = spotMarketSymbol(p);
       if (sym) {
         spotSymbols.add(sym);
         recordPriorityTask(seenKeys, 'spot', idx);
@@ -810,7 +815,7 @@ async function resolveCronMarketDataInternal(
     }
     const net = rule.network === 'testnet' ? 'testnet' : 'mainnet';
     if (rule.kind === 'spot_price_target' || rule.kind === 'spot_pct_move_24h') {
-      const sym = String(p.symbol ?? '').trim().toUpperCase();
+      const sym = spotMarketSymbol(p);
       const quote = out.spotPrices?.[sym];
       const hasQuote = rule.kind === 'spot_price_target' ? quote?.price !== undefined : quote?.pct24h !== undefined;
       return unresolvedSpotSymbols.has(sym) && !hasQuote;
@@ -1543,7 +1548,8 @@ export async function evaluateActiveRules(
           }
 
           if (rule.kind === 'spot_price_target') {
-            const sym = String(params.symbol ?? '').toUpperCase();
+            const sym = spotMarketSymbol(params);
+            if (!sym) continue;
             const quote = marketData.spotPrices?.[sym];
             if (!quote) continue;
             const target = Number(params.targetPrice);
@@ -1588,7 +1594,8 @@ export async function evaluateActiveRules(
           }
 
           if (rule.kind === 'spot_pct_move_24h') {
-            const sym = String(params.symbol ?? '').toUpperCase();
+            const sym = spotMarketSymbol(params);
+            if (!sym) continue;
             const quote = marketData.spotPrices?.[sym];
             if (!quote || quote.pct24h === undefined || insideCooldown) continue;
             if (!matchesPctThreshold(String(params.direction ?? 'either'), quote.pct24h, Number(params.thresholdPct))) continue;
