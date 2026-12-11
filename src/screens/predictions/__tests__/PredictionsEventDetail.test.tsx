@@ -3,6 +3,7 @@ import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import { PageActiveContext } from 'app/layouts/page-active';
+import { resolveWatchlistEntries } from 'lib/markets/selectors';
 import { buildWatchlistStorageKey, useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { usePredictionsStore } from 'lib/predictions/store';
@@ -159,6 +160,27 @@ describe('PredictionsEventDetail', () => {
         storageKey: buildWatchlistStorageKey('mid1acct', getEffectiveNetworkName())
       });
     });
+  });
+
+  it('keeps a starred event in Watchlist when the live catalog is absent', () => {
+    render(<PredictionsEventDetail eventId={103} />);
+    fireEvent.click(screen.getByTestId('predictions-detail-watchlist-btn'));
+
+    expect(useMarketsWatchlistStore.getState().isWatchlisted('predictions', '103')).toBe(true);
+    const { entries } = resolveWatchlistEntries({
+      items: useMarketsWatchlistStore.getState().items,
+      spotRows: [],
+      perpsMarkets: [],
+      predictionMarkets: [],
+      perpsAvailable: true,
+      predictionsAvailable: true,
+      venueLabels: { spot: 'Spot', perps: 'Perps', predictions: 'Predictions' },
+      formatPerpTitle: coin => coin,
+      formatPerpLeverage: leverage => `${leverage}x`
+    });
+    expect(entries).toEqual([
+      expect.objectContaining({ title: 'Scalar', route: '/predictions/event/103', priceLabel: '46¢' })
+    ]);
   });
 
   it('displays scalar implied value, chart empty message for <2 candles, order book, and Buy Yes CTA', async () => {
