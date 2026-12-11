@@ -109,7 +109,7 @@ export const ShareRedPacketSheet: FC<ShareRedPacketSheetProps> = ({
             ? t('redPacketsLinkCopied')
             : t('redPacketsShareOpened')
         );
-      } else {
+      } else if (!res.cancelled) {
         setFeedback(t('redPacketsShareFailed'));
       }
     } finally {
