@@ -6,6 +6,7 @@ import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
 import { usePerpsStore } from 'lib/perps/store';
 import type { PerpsMarket, PerpsOrderDraft } from 'lib/perps/types';
 import { reportOperation } from 'lib/telemetry/report-operation';
+import { HistoryAction, navigate } from 'lib/woozie';
 
 import { PerpsOrderEntry } from '../PerpsOrderEntry';
 
@@ -16,6 +17,8 @@ jest.mock('react-i18next', () => ({
 }));
 let mockSearch = '';
 jest.mock('lib/woozie', () => ({
+  ...jest.requireActual<typeof import('lib/woozie')>('lib/woozie'),
+  createLocationState: () => ({ href: '/', historyPosition: 0 }),
   navigate: jest.fn(),
   goBack: jest.fn(),
   useLocation: () => ({ pathname: '/perps/trade/BTC', search: mockSearch })
@@ -116,6 +119,8 @@ describe('PerpsOrderEntry', () => {
       statuses: [{ filled: { totalSz: '0.01', avgPx: '100000', oid: 77 } }]
     });
     usePerpsStore.setState({
+      prefsHydrated: true,
+      acceptedTermsVersion: 'v1',
       proMode: false,
       slippageBps: 50,
       feedStale: false,
@@ -145,6 +150,23 @@ describe('PerpsOrderEntry', () => {
         }
       }
     });
+  });
+
+  it('fails closed with PerpsOnboarding before allowing order entry when terms are unaccepted', () => {
+    usePerpsStore.setState({ prefsHydrated: true, acceptedTermsVersion: undefined });
+    render(<PerpsOrderEntry coin="BTC" />);
+
+    expect(screen.getByTestId('perps-onboarding')).toBeInTheDocument();
+    expect(screen.queryByTestId('perps-order-swipe')).not.toBeInTheDocument();
+  });
+
+  it('renders loading skeleton without onboarding flash while prefsHydrated is false', () => {
+    usePerpsStore.setState({ prefsHydrated: false, acceptedTermsVersion: undefined });
+    render(<PerpsOrderEntry coin="BTC" />);
+
+    expect(screen.getByTestId('perps-trade').querySelector('[data-slot="skeleton"]')).toBeInTheDocument();
+    expect(screen.queryByTestId('perps-onboarding')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('perps-order-swipe')).not.toBeInTheDocument();
   });
 
   it('caps leverage slider, computes One-Way net preview, validates SL vs Liq, and places order via SwipeToConfirm', async () => {
@@ -889,5 +911,19 @@ describe('PerpsOrderEntry', () => {
         })
       );
     });
+  });
+
+  it('falls back to /markets/perps on cold-open back with or without accepted terms', () => {
+    usePerpsStore.setState({ prefsHydrated: true, acceptedTermsVersion: undefined });
+    const first = render(<PerpsOrderEntry coin="BTC" />);
+    fireEvent.click(screen.getByTestId('page-back'));
+    expect(navigate).toHaveBeenLastCalledWith('/markets/perps', HistoryAction.Replace);
+    first.unmount();
+
+    jest.clearAllMocks();
+    act(() => usePerpsStore.setState({ acceptedTermsVersion: 'v1' }));
+    render(<PerpsOrderEntry coin="BTC" />);
+    fireEvent.click(screen.getByTestId('page-back'));
+    expect(navigate).toHaveBeenLastCalledWith('/markets/perps', HistoryAction.Replace);
   });
 });

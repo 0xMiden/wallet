@@ -23,6 +23,8 @@ import { ARCADE_COINS_PATH } from 'lib/arcade';
 import { ONBOARDING_HANDOFF_ROUTES, OUTSIDE_WALLET_SHELL_ROUTES } from 'lib/extension/side-panel-handoff';
 import { isSwapEnabled } from 'lib/feature-flags';
 import { backgroundLockPending } from 'lib/lock-up/background-lock';
+import type { MarketLensId } from 'lib/markets/types';
+import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
 import { useMidenContext } from 'lib/miden/front';
 import { isMidenNameSupported } from 'lib/miden/name/config';
 import { getMidenNameScope, subscribeMidenNameScope } from 'lib/miden/name/scope';
@@ -54,6 +56,7 @@ import EarnWithdrawAmount from 'screens/earn-flow/EarnWithdrawAmount';
 import EarnWithdrawReview from 'screens/earn-flow/EarnWithdrawReview';
 import EarnWithdrawStatus from 'screens/earn-flow/EarnWithdrawStatus';
 import { GeneratingTransactionPage } from 'screens/generating-transaction/GeneratingTransaction';
+import { MarketsRoot } from 'screens/markets/MarketsRoot';
 import MidenNameClaim from 'screens/miden-name/MidenNameClaim';
 import MidenNameStatus from 'screens/miden-name/MidenNameStatus';
 import { NearIntentsDepositPage } from 'screens/near-intents-flow/NearIntentsDepositPage';
@@ -63,7 +66,6 @@ import { PerpsMarketDetail } from 'screens/perps/PerpsMarketDetail';
 import { PerpsOrderEntry } from 'screens/perps/PerpsOrderEntry';
 import { PerpsPositionDetail } from 'screens/perps/PerpsPositionDetail';
 import { PerpsRecovery } from 'screens/perps/PerpsRecovery';
-import { PerpsRoot } from 'screens/perps/PerpsRoot';
 import { PerpsWithdraw } from 'screens/perps/PerpsWithdraw';
 import { PerpsRuntimeProvider } from 'screens/perps/usePerpsRuntime';
 import { PredictionsDeposit } from 'screens/predictions/PredictionsDeposit';
@@ -72,7 +74,6 @@ import { PredictionsHistory } from 'screens/predictions/PredictionsHistory';
 import { PredictionsOrderEntry } from 'screens/predictions/PredictionsOrderEntry';
 import { PredictionsPositionDetail } from 'screens/predictions/PredictionsPositionDetail';
 import { PredictionsRecovery } from 'screens/predictions/PredictionsRecovery';
-import { PredictionsRoot } from 'screens/predictions/PredictionsRoot';
 import { PredictionsWithdraw } from 'screens/predictions/PredictionsWithdraw';
 import { ReviewTransaction } from 'screens/send-flow/ReviewTransaction';
 import { SendFlow } from 'screens/send-flow/SendManager';
@@ -148,6 +149,15 @@ const MidenNameRoute: FC<{ txId?: string }> = ({ txId }) => {
   if (snapshot.status === 'loading' && !snapshot.config) return <RootSuspenseFallback />;
   return <Woozie.Redirect to="/" />;
 };
+
+const MARKETS_DEFAULT_LENS = {
+  '/markets': 'pulse',
+  '/markets/spot': 'spot',
+  '/markets/perps': 'perps',
+  '/markets/predictions': 'predictions',
+  '/perps': 'perps',
+  '/predictions': 'predictions'
+} as const satisfies Record<string, MarketLensId>;
 
 const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
   // Onboarding → side panel handoff (Chrome). Placed before the `*`
@@ -445,11 +455,15 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
   ],
   [
     '/token-detail/:tokenId',
-    onlyReady(({ tokenId }) => (
-      <FullScreenPage key={`token-detail-${tokenId}`}>
-        <TokenDetail tokenId={tokenId!} />
-      </FullScreenPage>
-    ))
+    onlyReady(({ tokenId }, ctx) =>
+      ctx.command ? (
+        <TokenDetail key={`token-detail-${tokenId}`} tokenId={tokenId!} />
+      ) : (
+        <FullScreenPage key={`token-detail-${tokenId}`}>
+          <TokenDetail tokenId={tokenId!} />
+        </FullScreenPage>
+      )
+    )
   ],
   [
     // Full-screen review page — registered before /send (earn convention).
@@ -632,6 +646,59 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
   // The retired Pending notes page: an old link or a restored URL still lands where it went.
   ['/pending-notes', () => <Woozie.Redirect to={ACTIVITY_PENDING_PATH} />],
   [
+    '/markets/spot',
+    onlyReady((_params, ctx) =>
+      ctx.command ? (
+        <MarketsRoot initialLens={MARKETS_DEFAULT_LENS['/markets/spot']} routePath="/markets/spot" />
+      ) : (
+        <TabLayout>
+          <MarketsRoot initialLens={MARKETS_DEFAULT_LENS['/markets/spot']} routePath="/markets/spot" />
+        </TabLayout>
+      )
+    )
+  ],
+  [
+    '/markets/perps',
+    onlyReady((_params, ctx) => {
+      if (!ctx.perps.configResolved) return <RootSuspenseFallback />;
+      if (!ctx.perps.canOpenPerps) return <Woozie.Redirect to="/markets" />;
+      return ctx.command ? (
+        <MarketsRoot initialLens={MARKETS_DEFAULT_LENS['/markets/perps']} routePath="/markets/perps" />
+      ) : (
+        <TabLayout>
+          <MarketsRoot initialLens={MARKETS_DEFAULT_LENS['/markets/perps']} routePath="/markets/perps" />
+        </TabLayout>
+      );
+    })
+  ],
+  [
+    '/markets/predictions',
+    onlyReady((_params, ctx) => {
+      if (!ctx.predictions.configResolved) return <RootSuspenseFallback />;
+      if (!ctx.predictions.canOpenPredictions) return <Woozie.Redirect to="/markets" />;
+      return ctx.command ? (
+        <MarketsRoot initialLens={MARKETS_DEFAULT_LENS['/markets/predictions']} routePath="/markets/predictions" />
+      ) : (
+        <TabLayout>
+          <MarketsRoot initialLens={MARKETS_DEFAULT_LENS['/markets/predictions']} routePath="/markets/predictions" />
+        </TabLayout>
+      );
+    })
+  ],
+  // Leaving initialLens unset preserves the stored lens. The map supplies the runtime default.
+  [
+    '/markets',
+    onlyReady((_params, ctx) =>
+      ctx.command ? (
+        <MarketsRoot routePath="/markets" />
+      ) : (
+        <TabLayout>
+          <MarketsRoot routePath="/markets" />
+        </TabLayout>
+      )
+    )
+  ],
+  [
     '/perps/recovery',
     onlyReady((_params, ctx) => {
       if (!ctx.perps.configResolved) return <RootSuspenseFallback />;
@@ -743,10 +810,10 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
       if (!ctx.perps.configResolved) return <RootSuspenseFallback />;
       if (!ctx.perps.canOpenPerps) return <Woozie.Redirect to="/" />;
       return ctx.command ? (
-        <PerpsRoot />
+        <MarketsRoot initialLens={MARKETS_DEFAULT_LENS['/perps']} routePath="/perps" />
       ) : (
         <TabLayout>
-          <PerpsRoot />
+          <MarketsRoot initialLens={MARKETS_DEFAULT_LENS['/perps']} routePath="/perps" />
         </TabLayout>
       );
     })
@@ -795,10 +862,10 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
     '/predictions',
     onlyPredictions((_params, ctx) =>
       ctx.command ? (
-        <PredictionsRoot />
+        <MarketsRoot initialLens={MARKETS_DEFAULT_LENS['/predictions']} routePath="/predictions" />
       ) : (
         <TabLayout>
-          <PredictionsRoot />
+          <MarketsRoot initialLens={MARKETS_DEFAULT_LENS['/predictions']} routePath="/predictions" />
         </TabLayout>
       )
     )
@@ -922,8 +989,13 @@ const PageRouter: FC = () => {
     page.type === FullScreenPage &&
     (page.props.entrance ?? defaultPageEntrance()) === 'slide';
   const walletOpen = ctx.ready && !ctx.locked && ctx.hydrated;
+  const routeLensOverride = useMarketsWatchlistStore(s => s.routeLensOverride);
   const perpsRuntimeActive =
-    walletOpen && Boolean(accountId) && !lockPending && perps.configResolved && isEnabledPerpsRoute(pathname, perps);
+    walletOpen &&
+    Boolean(accountId) &&
+    !lockPending &&
+    perps.configResolved &&
+    isEnabledPerpsRoute(pathname, perps, routeLensOverride);
   // The banner follows the router's own root view (not locked, hydrated, ready, and not holding for
   // onboarding to finish) and stays off the onboarding and recovery routes.
   const appView = resolveRootView(ctx) === 'app';
@@ -972,12 +1044,25 @@ const PageRouter: FC = () => {
 
 export default PageRouter;
 
-function isEnabledPerpsRoute(pathname: string, perps: PerpsAvailabilityState): boolean {
+function isMarketsDefaultLensPath(pathname: string): pathname is keyof typeof MARKETS_DEFAULT_LENS {
+  return pathname in MARKETS_DEFAULT_LENS;
+}
+
+function isEnabledPerpsRoute(
+  pathname: string,
+  perps: PerpsAvailabilityState,
+  routeLensOverride: { pathname: string; lens: MarketLensId } | null
+): boolean {
   if (pathname === '/perps/recovery') {
     return perps.recoveryAvailable;
   }
-  if (pathname === '/perps' || pathname.startsWith('/perps/')) {
+  if (pathname.startsWith('/perps/')) {
     return perps.canOpenPerps;
+  }
+  if (isMarketsDefaultLensPath(pathname)) {
+    const effectiveLens =
+      routeLensOverride?.pathname === pathname ? routeLensOverride.lens : MARKETS_DEFAULT_LENS[pathname];
+    return effectiveLens === 'perps' ? perps.canOpenPerps : false;
   }
   return false;
 }

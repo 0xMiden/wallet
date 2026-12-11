@@ -227,6 +227,9 @@ export default {
         'action-bar': 'var(--ds-action-bar)',
         hairline: 'var(--ds-hairline)',
         raised: 'var(--ds-raised)',
+        well: 'var(--ds-well)',
+        'lens-raised': 'var(--ds-lens-raised)',
+        'lens-muted': 'var(--ds-lens-muted)',
         ink: 'var(--ds-ink)',
         'back-glyph': 'var(--ds-back-glyph)',
         muted: 'var(--ds-muted)',
@@ -281,6 +284,9 @@ export default {
         // state; theme-aware through the CSS vars.
         raised: 'var(--ds-shadow-raised)',
         'raised-pressed': 'var(--ds-shadow-raised-pressed)',
+        well: 'var(--ds-shadow-well)',
+        lens: 'var(--ds-shadow-lens)',
+        'lens-pressed': 'var(--ds-shadow-lens-pressed)',
         outline: isDevnet ? '0 0 0 3px rgba(114, 134, 160, 0.5)' : '0 0 0 3px rgba(231, 117, 55, 0.5)'
       },
       // Custom border radius

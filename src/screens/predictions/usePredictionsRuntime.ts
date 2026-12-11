@@ -43,11 +43,11 @@ interface InFlightSnapshotEntry {
 interface SharedVenueClientEntry {
   key: string;
   client: PredictionVenueClient;
-  refCount: number;
-  pollerRefCount: number;
+  activeLeases: Set<symbol>;
+  handoffHolders: Set<symbol>;
   pollerAccountKey: string | null;
   pollerTimer: ReturnType<typeof setInterval> | null;
-  pollerCallbacks: Map<symbol, () => void>;
+  pollerCallbacks: Map<symbol, { run: () => void; publicOnly: boolean }>;
   marketsLoading: boolean;
   marketsError: boolean;
   marketsFetchInFlight: Promise<void> | null;
@@ -83,6 +83,8 @@ function disposeVenueClient(client: PredictionVenueClient): void {
 function disposeSharedVenueEntry(entry: SharedVenueClientEntry): void {
   if (entry.disposed) return;
   entry.disposed = true;
+  entry.activeLeases.clear();
+  entry.handoffHolders.clear();
   if (entry.pollerTimer !== null) {
     clearInterval(entry.pollerTimer);
     entry.pollerTimer = null;
@@ -150,6 +152,12 @@ function getOrCreateAlertSession(accountPublicKey: string): AlertRuntimeSession 
   return session;
 }
 
+export interface UsePredictionsRuntimeOptions {
+  active?: boolean;
+  publicOnly?: boolean;
+  skipAlerts?: boolean;
+}
+
 export interface PredictionsRuntimeState {
   closeOnly: boolean;
   tradeAvailable: boolean;
@@ -169,7 +177,10 @@ export interface PredictionsRuntimeState {
  * Coordinates the Predictions venue client, funding adapters, burner snapshots,
  * live WebSocket connection lifecycle, and lockscreen-redacted alerts for `/predictions*`.
  */
-export function usePredictionsRuntime(): PredictionsRuntimeState {
+export function usePredictionsRuntime(options: UsePredictionsRuntimeOptions = {}): PredictionsRuntimeState {
+  const active = options.active ?? true;
+  const publicOnly = options.publicOnly ?? false;
+  const skipAlerts = options.skipAlerts ?? false;
   const account = useAccount();
   const accountPublicKey = account.publicKey;
   const accountPublicKeyRef = useRef(accountPublicKey);
@@ -182,16 +193,19 @@ export function usePredictionsRuntime(): PredictionsRuntimeState {
   const wsUrl = predictionsConfig?.wsBaseUrl ?? PREDICTIONS_DEFAULT_MAINNET_WS_URL;
   const hasPredictionsConfig = Boolean(predictionsConfig);
 
-  const pageActive = usePageActive();
+  const pageActive = usePageActive() && active;
   const burners = usePredictionsStore(s => s.burners);
   const burnersLoaded = usePredictionsStore(s => s.loaded);
+  const shouldListBurners = !publicOnly;
   const activeBurnerIndex = usePredictionsStore(s => s.activeBurnerIndex);
   const markets = usePredictionsStore(s => s.markets);
   const burnersKey = useMemo(() => burners.map(b => `${b.index}:${b.address.toLowerCase()}`).join(','), [burners]);
 
   const [entryRevision, setEntryRevision] = useState(0);
+  const [committedEntry, setCommittedEntry] = useState<SharedVenueClientEntry | null>(null);
   const [, setMarketsStatusTick] = useState(0);
   const pollerTokenRef = useRef(Symbol('predictions-poller'));
+  const holderToken = pollerTokenRef.current;
   const prevAccountRef = useRef(accountPublicKey);
   const [burnersListedAccount, setBurnersListedAccount] = useState<string | null>(() => accountPublicKey || null);
   const burnersReadyForAccount =
@@ -209,39 +223,35 @@ export function usePredictionsRuntime(): PredictionsRuntimeState {
     };
   }, []);
 
-  const venueKey = hasPredictionsConfig ? `${venueId}|${apiUrl}|${wsUrl}` : null;
-  const venueEntry = useMemo(() => {
+  const canUseVenue =
+    hasPredictionsConfig &&
+    pageActive &&
+    (Boolean(accountPublicKey) || publicOnly) &&
+    (!publicOnly || canOpenPredictions);
+  const venueKey = canUseVenue ? `${venueId}|${apiUrl}|${wsUrl}` : null;
+  const liveExistingEntry = useMemo(() => {
     if (!venueKey) return null;
     const existing = sharedVenueClients.get(venueKey);
-    if (existing && !existing.disposed) return existing;
-    const created: SharedVenueClientEntry = {
-      key: venueKey,
-      client: createPredictionVenueClient(venueId, {
-        apiUrl,
-        wsUrl,
-        signer: buildWalletPredictionsSigner(),
-        onWsStatusChange: status => usePredictionsStore.getState().setWsStatus(status),
-        onWsStaleChange: stale => usePredictionsStore.getState().setFeedStale(stale)
-      }),
-      refCount: 0,
-      pollerRefCount: 0,
-      pollerAccountKey: null,
-      pollerTimer: null,
-      pollerCallbacks: new Map(),
-      marketsLoading: usePredictionsStore.getState().markets.length === 0,
-      marketsError: false,
-      marketsFetchInFlight: null,
-      marketsStatusListeners: new Set(),
-      snapshotInFlight: new Map(),
-      snapshotGen: new Map(),
-      hydratedBurnersAccount: null,
-      hydratedBurnersKey: null,
-      disposed: false
+    if (existing && !existing.disposed) {
+      existing.handoffHolders.add(holderToken);
+      return existing;
+    }
+    return null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- entryRevision forces re-evaluation after resetOnLock
+  }, [entryRevision, holderToken, venueKey]);
+
+  useEffect(() => {
+    return () => {
+      liveExistingEntry?.handoffHolders.delete(holderToken);
     };
-    sharedVenueClients.set(venueKey, created);
-    return created;
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- entryRevision forces re-acquisition after disposal/reset
-  }, [apiUrl, entryRevision, venueId, venueKey, wsUrl]);
+  }, [holderToken, liveExistingEntry]);
+
+  const venueEntry =
+    venueKey === null
+      ? null
+      : committedEntry && !committedEntry.disposed && committedEntry.key === venueKey
+        ? committedEntry
+        : liveExistingEntry;
   const venueClient = venueEntry?.client ?? null;
 
   useEffect(() => {
@@ -262,11 +272,13 @@ export function usePredictionsRuntime(): PredictionsRuntimeState {
   );
 
   useEffect(() => {
-    usePredictionsStore.getState().setCloseOnly(closeOnly);
-  }, [closeOnly]);
+    if (!publicOnly && pageActive) {
+      usePredictionsStore.getState().setCloseOnly(closeOnly);
+    }
+  }, [closeOnly, pageActive, publicOnly]);
 
   const refreshMarkets = useCallback(async () => {
-    if (!venueEntry || venueEntry.disposed || !accountPublicKey) return;
+    if (!venueEntry || venueEntry.disposed || (!accountPublicKey && !publicOnly)) return;
     if (venueEntry.marketsFetchInFlight) {
       return venueEntry.marketsFetchInFlight;
     }
@@ -277,7 +289,7 @@ export function usePredictionsRuntime(): PredictionsRuntimeState {
       try {
         const marketSnapshot = await venueEntry.client.fetchMarkets();
         if (venueEntry.disposed) return;
-        usePredictionsStore.getState().applyMarkets(marketSnapshot.outcomes, marketSnapshot.groups);
+        usePredictionsStore.getState().applyMarkets(marketSnapshot.outcomes, marketSnapshot.groups, apiUrl);
         venueEntry.marketsError = false;
       } catch {
         if (!venueEntry.disposed) {
@@ -293,11 +305,11 @@ export function usePredictionsRuntime(): PredictionsRuntimeState {
     })();
     venueEntry.marketsFetchInFlight = run;
     return run;
-  }, [accountPublicKey, venueEntry]);
+  }, [accountPublicKey, apiUrl, publicOnly, venueEntry]);
 
   const refreshSnapshot = useCallback(
     async (burnerIndex?: number, signal?: AbortSignal, options?: { force?: boolean }) => {
-      if (!venueEntry || venueEntry.disposed || !accountPublicKey || signal?.aborted) return;
+      if (!venueEntry || venueEntry.disposed || publicOnly || !accountPublicKey || signal?.aborted) return;
       if (!burnersReadyRef.current && !options?.force) return;
       const store = usePredictionsStore.getState();
       const targetIndex = burnerIndex ?? store.activeBurnerIndex;
@@ -405,7 +417,7 @@ export function usePredictionsRuntime(): PredictionsRuntimeState {
             latestStore.applySettledOutcomes(result.settledOutcomes);
           }
 
-          if (result.snapshot?.activated) {
+          if (!skipAlerts && result.snapshot?.activated) {
             const session = getOrCreateAlertSession(accountPublicKey);
             const heldOutcomeIds = result.snapshot.holdings.map(h => h.outcomeId);
             if (heldOutcomeIds.length > 0 && Object.keys(result.settledOutcomes).length > 0) {
@@ -459,19 +471,21 @@ export function usePredictionsRuntime(): PredictionsRuntimeState {
       venueEntry.snapshotInFlight.set(flightKey, entry);
       await waitWithSignal(entry);
     },
-    [accountPublicKey, venueEntry]
+    [accountPublicKey, publicOnly, skipAlerts, venueEntry]
   );
 
   // Hydrate persisted prefs scoped by account and network
   useEffect(() => {
+    if (publicOnly || !pageActive || !accountPublicKey) return;
     void usePredictionsStore.getState().hydratePrefs({
       accountPublicKey,
       networkScope: snapshot.network ?? apiUrl
     });
-  }, [accountPublicKey, apiUrl, entryRevision, snapshot.network]);
+  }, [accountPublicKey, apiUrl, entryRevision, pageActive, publicOnly, snapshot.network]);
 
   // Hydrate burner metadata cleanly, resetting prior account burners on account switch
   useEffect(() => {
+    if (!shouldListBurners || !pageActive) return undefined;
     let cancelled = false;
     const store = usePredictionsStore.getState();
     const accountSwitched = prevAccountRef.current !== accountPublicKey;
@@ -507,7 +521,7 @@ export function usePredictionsRuntime(): PredictionsRuntimeState {
     return () => {
       cancelled = true;
     };
-  }, [accountPublicKey, entryRevision]);
+  }, [accountPublicKey, entryRevision, pageActive, shouldListBurners]);
 
   // Sync loading indicator if another stacked screen already populated markets
   useEffect(() => {
@@ -517,78 +531,121 @@ export function usePredictionsRuntime(): PredictionsRuntimeState {
     }
   }, [markets.length, venueEntry]);
 
-  // Ref-counted shared venue client & WS lifecycle across stacked Predictions routes
+  // Commit-phase shared venue client allocation & WS lifecycle with same-commit parent/child handoff retention
   useEffect(() => {
-    if (!venueEntry) return undefined;
-    if (venueEntry.disposed) {
-      setEntryRevision(rev => rev + 1);
+    if (!venueKey) {
+      setCommittedEntry(prev => (prev === null ? prev : null));
       return undefined;
     }
-    venueEntry.refCount += 1;
+    let entry = sharedVenueClients.get(venueKey);
+    if (!entry || entry.disposed) {
+      entry = {
+        key: venueKey,
+        client: createPredictionVenueClient(venueId, {
+          apiUrl,
+          wsUrl,
+          signer: buildWalletPredictionsSigner(),
+          onWsStatusChange: status => usePredictionsStore.getState().setWsStatus(status),
+          onWsStaleChange: stale => usePredictionsStore.getState().setFeedStale(stale)
+        }),
+        activeLeases: new Set<symbol>(),
+        handoffHolders: new Set<symbol>(),
+        pollerAccountKey: null,
+        pollerTimer: null,
+        pollerCallbacks: new Map(),
+        marketsLoading: usePredictionsStore.getState().markets.length === 0,
+        marketsError: false,
+        marketsFetchInFlight: null,
+        marketsStatusListeners: new Set(),
+        snapshotInFlight: new Map(),
+        snapshotGen: new Map(),
+        hydratedBurnersAccount: null,
+        hydratedBurnersKey: null,
+        disposed: false
+      };
+      sharedVenueClients.set(venueKey, entry);
+    }
+    const leasedEntry = entry;
+    leasedEntry.handoffHolders.delete(holderToken);
+    leasedEntry.activeLeases.add(holderToken);
+    setCommittedEntry(prev => (prev === leasedEntry ? prev : leasedEntry));
     return () => {
-      venueEntry.refCount = Math.max(0, venueEntry.refCount - 1);
-      if (venueEntry.refCount === 0) {
-        disposeSharedVenueEntry(venueEntry);
+      leasedEntry.handoffHolders.delete(holderToken);
+      leasedEntry.activeLeases.delete(holderToken);
+      if (leasedEntry.activeLeases.size === 0 && !leasedEntry.disposed) {
+        if (leasedEntry.handoffHolders.size > 0) {
+          queueMicrotask(() => {
+            if (leasedEntry.activeLeases.size === 0 && !leasedEntry.disposed) {
+              disposeSharedVenueEntry(leasedEntry);
+            }
+          });
+        } else {
+          disposeSharedVenueEntry(leasedEntry);
+        }
       }
     };
-  }, [venueEntry]);
+  }, [apiUrl, entryRevision, holderToken, venueId, venueKey, wsUrl]);
 
   // Single initial markets fetch + shared 15s poller while >= 1 active Predictions screen is visible
   useEffect(() => {
-    if (!venueEntry || !accountPublicKey || !pageActive || venueEntry.disposed) return undefined;
+    if (!venueEntry || (!accountPublicKey && !publicOnly) || !pageActive || venueEntry.disposed) return undefined;
     const pollerToken = pollerTokenRef.current;
     const controller = new AbortController();
-    const wasIdle = venueEntry.pollerRefCount === 0;
+    const wasIdle = venueEntry.pollerCallbacks.size === 0;
+    const wasPrivateIdle =
+      !publicOnly && ![...venueEntry.pollerCallbacks.values()].some(callback => !callback.publicOnly);
     const needsInitialLoad =
       wasIdle ||
       venueEntry.pollerAccountKey !== accountPublicKey ||
       (usePredictionsStore.getState().markets.length === 0 && !venueEntry.marketsFetchInFlight);
-    venueEntry.pollerRefCount += 1;
-    venueEntry.pollerAccountKey = accountPublicKey;
-    venueEntry.pollerCallbacks.set(pollerToken, () => {
-      if (burnersReadyRef.current) {
-        void refreshSnapshot(usePredictionsStore.getState().activeBurnerIndex, controller.signal);
+    if (wasIdle && venueEntry.pollerAccountKey !== null && venueEntry.pollerAccountKey !== accountPublicKey) {
+      try {
+        venueEntry.client.getWsConnection().reset();
+      } catch {
+        // The replacement poller still needs to start if the old connection cannot reset.
       }
-      void refreshMarkets();
+    }
+    venueEntry.pollerAccountKey = accountPublicKey;
+    venueEntry.pollerCallbacks.set(pollerToken, {
+      publicOnly,
+      run: () => {
+        if (!publicOnly && accountPublicKey && burnersReadyRef.current) {
+          void refreshSnapshot(usePredictionsStore.getState().activeBurnerIndex, controller.signal);
+        }
+        void refreshMarkets();
+      }
     });
     if (needsInitialLoad) {
       void refreshMarkets();
     }
-    if (wasIdle && burnersReadyRef.current) {
+    if ((wasIdle || wasPrivateIdle) && !publicOnly && accountPublicKey && burnersReadyRef.current) {
       void refreshSnapshot(usePredictionsStore.getState().activeBurnerIndex, controller.signal);
     }
     if (venueEntry.pollerTimer === null) {
       venueEntry.pollerTimer = setInterval(() => {
         const callbacks = Array.from(venueEntry.pollerCallbacks.values());
-        const latest = callbacks[callbacks.length - 1];
-        latest?.();
+        const latestPrivate = [...callbacks].reverse().find(c => !c.publicOnly);
+        const latest = latestPrivate ?? callbacks[callbacks.length - 1];
+        latest?.run();
       }, PREDICTIONS_POLL_INTERVAL_MS);
     }
     return () => {
       controller.abort();
       venueEntry.pollerCallbacks.delete(pollerToken);
-      venueEntry.pollerRefCount = Math.max(0, venueEntry.pollerRefCount - 1);
-      if (venueEntry.pollerRefCount === 0) {
-        if (venueEntry.pollerTimer !== null) {
-          clearInterval(venueEntry.pollerTimer);
-          venueEntry.pollerTimer = null;
-        }
-        venueEntry.pollerAccountKey = null;
-        if (!venueEntry.disposed) {
-          try {
-            venueEntry.client.getWsConnection().reset();
-          } catch {
-            // Ignore idle pause reset failure
-          }
-        }
+      if (venueEntry.pollerCallbacks.size > 0) return;
+      if (venueEntry.pollerTimer !== null) {
+        clearInterval(venueEntry.pollerTimer);
+        venueEntry.pollerTimer = null;
       }
+      // The venue lease owns final socket disposal; retain the outgoing account for the next poller.
     };
-  }, [accountPublicKey, pageActive, refreshMarkets, refreshSnapshot, venueEntry]);
+  }, [accountPublicKey, pageActive, publicOnly, refreshMarkets, refreshSnapshot, venueEntry]);
 
   // Hydrate snapshots across listed burners once per (account, burnersKey) while active
   useEffect(() => {
     if (
       !venueEntry ||
+      publicOnly ||
       !accountPublicKey ||
       !burnersReadyForAccount ||
       !burnersKey ||
@@ -621,11 +678,18 @@ export function usePredictionsRuntime(): PredictionsRuntimeState {
         venueEntry.hydratedBurnersKey = null;
       }
     };
-  }, [accountPublicKey, burnersKey, burnersReadyForAccount, pageActive, refreshSnapshot, venueEntry]);
+  }, [accountPublicKey, burnersKey, burnersReadyForAccount, pageActive, publicOnly, refreshSnapshot, venueEntry]);
 
   // Fetch active burner snapshot immediately on switcher selection if missing while active
   useEffect(() => {
-    if (!venueEntry || !accountPublicKey || !burnersReadyForAccount || !pageActive || venueEntry.disposed) {
+    if (
+      publicOnly ||
+      !venueEntry ||
+      !accountPublicKey ||
+      !burnersReadyForAccount ||
+      !pageActive ||
+      venueEntry.disposed
+    ) {
       return undefined;
     }
     if (!usePredictionsStore.getState().burnerSnapshots[activeBurnerIndex]) {
@@ -636,7 +700,15 @@ export function usePredictionsRuntime(): PredictionsRuntimeState {
       };
     }
     return undefined;
-  }, [accountPublicKey, activeBurnerIndex, burnersReadyForAccount, pageActive, refreshSnapshot, venueEntry]);
+  }, [
+    accountPublicKey,
+    activeBurnerIndex,
+    burnersReadyForAccount,
+    pageActive,
+    publicOnly,
+    refreshSnapshot,
+    venueEntry
+  ]);
 
   return {
     closeOnly,

@@ -2,7 +2,11 @@ import React from 'react';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
-import { usePredictionsStore } from 'lib/predictions/store';
+import { getStorageProvider } from 'lib/platform/storage-adapter';
+import { VAULT_KEY_PASSWORD_STORAGE_KEY } from 'lib/platform-auth/types';
+import { buildPredictionsPrefsStorageKey, usePredictionsStore } from 'lib/predictions/store';
+import { WalletStatus } from 'lib/shared/types';
+import { useWalletStore } from 'lib/store';
 
 import { PredictionsOnboarding } from '../PredictionsOnboarding';
 
@@ -18,10 +22,18 @@ jest.mock('lib/ui/drawer', () => ({
 }));
 
 describe('PredictionsOnboarding', () => {
-  beforeEach(() => {
-    act(() => {
-      usePredictionsStore.setState({ acceptedTermsVersion: undefined });
+  beforeEach(async () => {
+    const scope = { accountPublicKey: 'mid1acct', networkScope: 'testnet' };
+    const scopeKey = buildPredictionsPrefsStorageKey(scope.accountPublicKey, scope.networkScope);
+    useWalletStore.setState({
+      status: WalletStatus.Ready,
+      currentAccount: { publicKey: scope.accountPublicKey } as never
     });
+    await getStorageProvider().set({
+      [scopeKey]: {},
+      [VAULT_KEY_PASSWORD_STORAGE_KEY]: 'fixture-vault-binding'
+    });
+    await act(() => usePredictionsStore.getState().hydratePrefs(scope));
   });
 
   it('requires risk checkbox before accepting terms and triggers onAccepted', () => {

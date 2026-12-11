@@ -35,9 +35,7 @@ import { useHasUnreadBadges } from 'lib/badges/useWalletBadges';
 import { isSwapEnabled } from 'lib/feature-flags';
 import { hapticSelection } from 'lib/mobile/haptics';
 import { isReturningFromWebview } from 'lib/mobile/webview-state';
-import { usePerpsAvailability } from 'lib/perps/use-perps-availability';
 import { isDesktop, isIOS, isMobile } from 'lib/platform';
-import { usePredictionsAvailability } from 'lib/predictions/use-predictions-availability';
 import { PropsWithChildren } from 'lib/props-with-children';
 import { HistoryAction, navigate, useLocation } from 'lib/woozie';
 
@@ -56,8 +54,7 @@ import { HistoryAction, navigate, useLocation } from 'lib/woozie';
  */
 const TAB_ROUTES: Record<string, string> = {
   home: '/',
-  perps: '/perps',
-  predictions: '/predictions',
+  markets: '/markets',
   explore: '/browser',
   me: '/me'
 };
@@ -105,8 +102,7 @@ const TabPane: FC<TabPaneProps> = ({ id, active, children }) => {
 
 function activeTabFromPath(pathname: string): string {
   const segment = pathname.split('/')[1] ?? '';
-  if (segment === 'perps') return 'perps';
-  if (segment === 'predictions') return 'predictions';
+  if (segment === 'markets' || segment === 'perps' || segment === 'predictions') return 'markets';
   if (segment === 'browser') return 'explore';
   if (pathname === '/me') return 'me';
   return 'home';
@@ -178,6 +174,13 @@ const FloatingNavBar = forwardRef<FloatingNavBarHandle, FloatingNavBarProps>(
           return;
         }
 
+        if (
+          scroll.current?.target !== target &&
+          target.scrollWidth > target.clientWidth &&
+          target.scrollHeight <= target.clientHeight + 2
+        ) {
+          return;
+        }
         const max = target.scrollHeight - target.clientHeight;
         if (max <= 0 && scroll.current?.target !== target) return;
         const top = Math.max(0, Math.min(max, target.scrollTop));
@@ -211,7 +214,7 @@ const FloatingNavBar = forwardRef<FloatingNavBarHandle, FloatingNavBarProps>(
         data-navbar-presentation={mobile ? presentation : undefined}
         className={classNames(
           'pointer-events-none flex-1 min-w-0 flex justify-center',
-          items.length >= 5 ? 'px-2.5' : 'px-4',
+          'px-4',
           !isIOS() && 'pb-2',
           mobile && 'items-end'
         )}
@@ -255,8 +258,6 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
   const appear = !reduce && !isReturningFromWebview() && !revealedByLayer;
   const initial = appear ? (fade.initial ?? false) : false;
 
-  const { canOpenPerps } = usePerpsAvailability();
-  const { canOpenPredictions } = usePredictionsAvailability();
   const activeTab = activeTabFromPath(pathname);
 
   const tabs: BottomNavItem[] = [
@@ -266,24 +267,11 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
       icon: <Icon name={IconName.Home} className="w-6 h-6" fill="currentColor" />,
       unread: hasUnreadActivity && activeTab !== 'home' ? { label: t('activityUnread') } : undefined
     },
-    ...(canOpenPerps
-      ? [
-          {
-            id: 'perps',
-            label: t('perps'),
-            icon: <Icon name={IconName.Perps} className="w-6 h-6" />
-          }
-        ]
-      : []),
-    ...(canOpenPredictions
-      ? [
-          {
-            id: 'predictions',
-            label: t('commandPredictions'),
-            icon: <Icon name={IconName.Predictions} className="w-6 h-6" />
-          }
-        ]
-      : []),
+    {
+      id: 'markets',
+      label: t('markets'),
+      icon: <Icon name={IconName.Markets} className="w-6 h-6" />
+    },
     {
       id: 'explore',
       label: t('explore'),
@@ -335,11 +323,7 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
   const activeAction = activeActionFromPath(pathname);
   const showActionBar = HOME_GROUP_ROUTES.has(pathname);
   const onScreen = usePageOnScreen();
-  const unavailableNavFeatures = [
-    ...(!canOpenPerps ? (['perps'] as const) : []),
-    ...(!canOpenPredictions ? (['predictions'] as const) : [])
-  ];
-  const navDiscovery = useFeatureDiscovery<HTMLDivElement>('bottom_nav', onScreen, unavailableNavFeatures);
+  const navDiscovery = useFeatureDiscovery<HTMLDivElement>('bottom_nav', onScreen);
   const actionDiscovery = useFeatureDiscovery<HTMLDivElement>(
     'home_actions',
     onScreen && showActionBar,
@@ -370,21 +354,19 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
   // Home tap from /send, /receive, etc. returns to Overview; a tap on the
   // route we're already on stays a silent no-op.
   const handleTabChange = (id: string) => {
+    if (id === 'markets' && activeTab === 'markets') {
+      hapticSelection();
+      if (pathname !== '/markets') {
+        navigate('/markets', HistoryAction.Push, 'bottom_nav');
+      }
+      window.dispatchEvent(new CustomEvent('markets-tab-reset'));
+      return;
+    }
     const to = TAB_ROUTES[id];
     if (to && to !== pathname) {
       hapticSelection();
       navDiscovery.select(id === 'home' ? 'overview' : id);
       navigate(to, HistoryAction.Push, 'bottom_nav');
-      return;
-    }
-    if (id === 'perps' && to === pathname) {
-      hapticSelection();
-      window.dispatchEvent(new CustomEvent('perps-tab-reset'));
-      return;
-    }
-    if (id === 'predictions' && to === pathname) {
-      hapticSelection();
-      window.dispatchEvent(new CustomEvent('predictions-tab-reset'));
     }
   };
 
@@ -473,12 +455,6 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
   // Each pane stays mounted after its first visit, like a native tab controller, so a tab change is
   // one visibility swap and each tab keeps its scroll position and state. Panes render in visit
   // order: a tab only ever joins the end, so no pane moves and no list of tab ids can fall behind.
-  if (!canOpenPerps && activeTab !== 'perps') {
-    delete panesRef.current.perps;
-  }
-  if (!canOpenPredictions && activeTab !== 'predictions') {
-    delete panesRef.current.predictions;
-  }
   const panes = Object.keys(panesRef.current);
 
   return (

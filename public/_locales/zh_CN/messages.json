@@ -13561,7 +13561,7 @@
   },
   "predictionsCategoryWatchlist": {
     "message": "自选",
-    "englishSource": "Saved"
+    "englishSource": "Watchlist"
   },
   "predictionsChartEmpty": {
     "message": "暂无价格走势",
@@ -14386,7 +14386,319 @@
     "englishSource": "Yes"
   },
   "predictionsYourPositions": {
-    "message": "我的持仓",
+    "message": "当前持仓",
     "englishSource": "Your positions"
+  },
+  "markets": {
+    "message": "市场",
+    "englishSource": "Markets"
+  },
+  "marketsBuildStarterWatchlist": {
+    "message": "生成初始自选",
+    "englishSource": "Build starter watchlist"
+  },
+  "marketsClearSearch": {
+    "message": "清除搜索",
+    "englishSource": "Clear search"
+  },
+  "marketsFeaturedPredictionTitle": {
+    "message": "热门预测",
+    "englishSource": "Featured prediction"
+  },
+  "marketsFilterAll": {
+    "message": "全部",
+    "englishSource": "All"
+  },
+  "marketsJumpPerpsSubtitle": {
+    "message": "交易永续合约",
+    "englishSource": "Trade perpetuals"
+  },
+  "marketsJumpPredictionsSubtitle": {
+    "message": "事件合约",
+    "englishSource": "Event contracts"
+  },
+  "marketsJumpSpotSubtitle": {
+    "message": "Miden 代币",
+    "englishSource": "Miden tokens"
+  },
+  "marketsLensPulse": {
+    "message": "脉搏",
+    "englishSource": "Pulse"
+  },
+  "marketsLensSwitcherAria": {
+    "message": "市场视图",
+    "englishSource": "Markets views"
+  },
+  "marketsNoMoversYet": {
+    "message": "行情加载后将显示涨跌幅榜。",
+    "englishSource": "Live movers will appear once quotes arrive."
+  },
+  "marketsRecentSearches": {
+    "message": "最近搜索",
+    "englishSource": "Recent searches"
+  },
+  "marketsRelatedTitle": {
+    "message": "相关市场",
+    "englishSource": "Related markets"
+  },
+  "marketsSearchNoResultsSubtitle": {
+    "message": "尝试搜索代码、代币或事件。",
+    "englishSource": "Try searching a ticker, token, or event."
+  },
+  "marketsSearchNoResultsTitle": {
+    "message": "未找到市场",
+    "englishSource": "No markets found"
+  },
+  "marketsSearchPlaceholder": {
+    "message": "搜索市场",
+    "englishSource": "Search markets"
+  },
+  "marketsSeeAll": {
+    "message": "查看全部",
+    "englishSource": "See all"
+  },
+  "marketsShowAllTokens": {
+    "message": "显示全部代币",
+    "englishSource": "Show all tokens"
+  },
+  "marketsSpotEmptyFilter": {
+    "message": "当前筛选下没有匹配的代币。",
+    "englishSource": "No tokens match this filter right now."
+  },
+  "marketsSpotEmptyHeld": {
+    "message": "您持有的代币将显示在这里。",
+    "englishSource": "Tokens you hold will appear here."
+  },
+  "marketsSpotEmptyWatchlist": {
+    "message": "点击星标即可在此追踪代币。",
+    "englishSource": "Star any token to track it here."
+  },
+  "marketsSpotFilterGainers": {
+    "message": "涨幅榜",
+    "englishSource": "Gainers"
+  },
+  "marketsSpotFilterHeld": {
+    "message": "持有",
+    "englishSource": "Held"
+  },
+  "marketsSpotFilterLosers": {
+    "message": "跌幅榜",
+    "englishSource": "Losers"
+  },
+  "marketsSpotFiltersAria": {
+    "message": "现货筛选",
+    "englishSource": "Spot token filters"
+  },
+  "marketsTopMoversTitle": {
+    "message": "涨跌幅榜",
+    "englishSource": "Top movers"
+  },
+  "marketsUnwatchAria": {
+    "message": "从自选中移除 $name$",
+    "englishSource": "Remove $name$ from watchlist",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "marketsVenuePerp": {
+    "message": "永续",
+    "englishSource": "Perp"
+  },
+  "marketsVenuePredict": {
+    "message": "预测",
+    "englishSource": "Predict"
+  },
+  "marketsVenueSpot": {
+    "message": "现货",
+    "englishSource": "Spot"
+  },
+  "marketsVenuesTitle": {
+    "message": "探索板块",
+    "englishSource": "Explore venues"
+  },
+  "marketsWatchAria": {
+    "message": "添加 $name$ 到自选",
+    "englishSource": "Add $name$ to watchlist",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "marketsWatchlistEmptySubtitle": {
+    "message": "一站追踪现货、永续合约和预测市场。",
+    "englishSource": "Track Spot tokens, Perpetuals, and Predictions in one place."
+  },
+  "marketsWatchlistEmptyTitle": {
+    "message": "自选列表为空",
+    "englishSource": "Your watchlist is empty"
+  },
+  "marketsWatchlistTitle": {
+    "message": "自选",
+    "englishSource": "Watchlist"
+  },
+  "perpsEnableCta": {
+    "message": "启用永续合约",
+    "englishSource": "Enable Perpetuals"
+  },
+  "perpsOiShort": {
+    "message": "持仓量",
+    "englishSource": "OI"
+  },
+  "tokenDetailMarketPrice": {
+    "message": "市场价格",
+    "englishSource": "Market price"
+  },
+  "marketsColBalance": {
+    "message": "余额",
+    "englishSource": "Balance"
+  },
+  "marketsColChange24h": {
+    "message": "24h",
+    "englishSource": "24h"
+  },
+  "marketsColFunding": {
+    "message": "资金费率",
+    "englishSource": "Funding"
+  },
+  "marketsColMarket": {
+    "message": "市场",
+    "englishSource": "Market"
+  },
+  "marketsColOi": {
+    "message": "未平仓",
+    "englishSource": "OI"
+  },
+  "marketsColPrice": {
+    "message": "价格",
+    "englishSource": "Price"
+  },
+  "marketsColTrend": {
+    "message": "24h 走势",
+    "englishSource": "24h trend"
+  },
+  "marketsLiveStatus": {
+    "message": "实时",
+    "englishSource": "Live"
+  },
+  "marketsMaxLeverageBadge": {
+    "message": "$leverage$x",
+    "englishSource": "$leverage$x",
+    "placeholders": {
+      "leverage": {
+        "content": "$1"
+      }
+    }
+  },
+  "marketsPerpTicker": {
+    "message": "$coin$-PERP",
+    "englishSource": "$coin$-PERP",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "marketsQuickSwap": {
+    "message": "兑换",
+    "englishSource": "Swap"
+  },
+  "marketsQuickTrade": {
+    "message": "交易",
+    "englishSource": "Trade"
+  },
+  "marketsRelatedSpotSwap": {
+    "message": "现货 • 兑换",
+    "englishSource": "Spot • Swap"
+  },
+  "marketsRelatedUpToLev": {
+    "message": "最高 $leverage$x",
+    "englishSource": "Up to $leverage$x",
+    "placeholders": {
+      "leverage": {
+        "content": "$1"
+      }
+    }
+  },
+  "marketsShowAll": {
+    "message": "全部 ($count$)",
+    "englishSource": "Show all ($count$)",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "marketsShowLess": {
+    "message": "收起",
+    "englishSource": "Show less"
+  },
+  "marketsSpotNavBadge": {
+    "message": "净值",
+    "englishSource": "NAV"
+  },
+  "marketsTelemetryCount": {
+    "message": "$count$ 实时",
+    "englishSource": "$count$ live",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "marketsTrendingHeading": {
+    "message": "热门",
+    "englishSource": "Trending"
+  },
+  "perpsMarketsLoadErrorBody": {
+    "message": "暂时无法获取永续合约行情。",
+    "englishSource": "Could not reach Perpetuals quotes right now."
+  },
+  "perpsMarketsLoadErrorTitle": {
+    "message": "无法加载市场",
+    "englishSource": "Unable to load markets"
+  },
+  "predictionsNoCents": {
+    "message": "$label$ $cents$¢",
+    "englishSource": "$label$ $cents$¢",
+    "placeholders": {
+      "label": {
+        "content": "$1"
+      },
+      "cents": {
+        "content": "$2"
+      }
+    }
+  },
+  "predictionsYesCents": {
+    "message": "$label$ $cents$¢",
+    "englishSource": "$label$ $cents$¢",
+    "placeholders": {
+      "label": {
+        "content": "$1"
+      },
+      "cents": {
+        "content": "$2"
+      }
+    }
+  },
+  "perps24hVolume": {
+    "message": "24h 成交量",
+    "englishSource": "24h vol"
+  },
+  "perpsOpenOrdersCountOne": {
+    "message": "1 个挂单",
+    "englishSource": "1 Open Order"
+  },
+  "marketsSearchAllVenues": {
+    "message": "搜索全部市场 ($count$)",
+    "englishSource": "Search all venues ($count$)",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
   }
 }
