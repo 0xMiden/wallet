@@ -18,6 +18,7 @@ import { useWalletStore } from 'lib/store';
 import { navigate } from 'lib/woozie';
 
 import {
+  clearMobileAlertsForWalletReset,
   clearNoteReceivedNotification,
   getCachedMobilePushToken,
   handlePushAlertsActionEvent,
@@ -41,6 +42,7 @@ const mockPushRegisterForPush = jest.fn(async () => ({ token: 'apns_tok_123', su
 const mockPushShowLocalAlert = jest.fn(async () => ({ shown: true, identifier: 'miden-alert-1' }));
 const mockPushSetBadgeCount = jest.fn(async ({ count }: { count: number }) => ({ count }));
 const mockPushConsumePendingAction = jest.fn(async () => ({ actions: [] as any[] }));
+const mockPushClearDeliveredAlerts = jest.fn(async (_options: { forWalletReset: boolean }) => {});
 const mockPushAddListener = jest.fn(async (_n: string, _cb: (ev: any) => void) => ({
   remove: jest.fn(async () => {})
 }));
@@ -79,6 +81,7 @@ jest.mock('@capacitor/core', () => {
         setBadgeCount: (...args: unknown[]) => (mockPushSetBadgeCount as (...a: unknown[]) => unknown)(...args),
         consumePendingAction: (...args: unknown[]) =>
           (mockPushConsumePendingAction as (...a: unknown[]) => unknown)(...args),
+        clearDeliveredAlerts: (options: { forWalletReset: boolean }) => mockPushClearDeliveredAlerts(options),
         addListener: (...args: unknown[]) => (mockPushAddListener as (...a: unknown[]) => unknown)(...args)
       };
     }
@@ -91,6 +94,7 @@ jest.mock('@capacitor/local-notifications', () => ({
     requestPermissions: jest.fn(),
     createChannel: jest.fn(),
     cancel: jest.fn(),
+    getPending: jest.fn(),
     schedule: jest.fn(),
     addListener: jest.fn()
   }
@@ -168,6 +172,23 @@ describe('native-notifications', () => {
 
       await expect(clearNoteReceivedNotification()).resolves.toBeUndefined();
     });
+  });
+
+  it('clears native wallet alerts and only the app-owned scheduled Android fallbacks', async () => {
+    mockPushAlertsAvailable = true;
+    jest.mocked(LocalNotifications.getPending).mockResolvedValueOnce({
+      notifications: [
+        { id: 1, title: 'Wallet Alert', body: '', extra: { type: 'wallet_alert' } },
+        { id: 2, title: 'Price Alert', body: '', extra: { type: 'prices_alert' } },
+        { id: 3, title: 'Note', body: '', extra: { type: 'note_received' } },
+        { id: 4, title: 'Other', body: '' }
+      ]
+    });
+
+    await clearMobileAlertsForWalletReset();
+
+    expect(mockPushClearDeliveredAlerts).toHaveBeenCalledWith({ forWalletReset: true });
+    expect(LocalNotifications.cancel).toHaveBeenCalledWith({ notifications: [{ id: 1 }, { id: 2 }] });
   });
 
   describe('requestNotificationPermission', () => {

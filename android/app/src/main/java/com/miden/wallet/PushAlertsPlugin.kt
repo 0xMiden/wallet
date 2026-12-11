@@ -27,6 +27,7 @@ class PushAlertsPlugin : Plugin() {
     companion object {
         const val NOTIFICATIONS_ALIAS = "notifications"
         private const val ALERT_ACTION = "alertAction"
+        private const val LEGACY_NOTE_NOTIFICATION_ID = 1001
         private val instanceLock = Any()
         private var activeInstance: WeakReference<PushAlertsPlugin>? = null
 
@@ -248,8 +249,9 @@ class PushAlertsPlugin : Plugin() {
 
     @PluginMethod
     fun clearDeliveredAlerts(call: PluginCall) {
+        val forWalletReset = call.getBoolean("forWalletReset", false) == true
         val identifiers = call.getArray("identifiers")
-        if (identifiers != null && identifiers.length() > 0) {
+        if (!forWalletReset && identifiers != null && identifiers.length() > 0) {
             for (i in 0 until identifiers.length()) {
                 val raw = identifiers.optString(i, "")
                 val numeric = raw.removePrefix("miden-alert-").toIntOrNull()
@@ -257,16 +259,22 @@ class PushAlertsPlugin : Plugin() {
                     PushAlertsNotifier.cancelNotification(context, numeric)
                 }
             }
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        } else {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
             val alertChannels = PushAlertsLogic.CHANNELS.map { it.id }.toSet()
-            nm?.activeNotifications?.forEach { sbn ->
-                if (sbn.notification.channelId in alertChannels) {
-                    PushAlertsNotifier.cancelNotification(context, sbn.id)
+            nm?.run {
+                for (sbn in activeNotifications) {
+                    val legacyNote = sbn.notification.channelId == "miden_notes" &&
+                        sbn.id == LEGACY_NOTE_NOTIFICATION_ID && sbn.tag == null
+                    if (sbn.notification.channelId in alertChannels && !(forWalletReset && legacyNote)) {
+                        cancel(sbn.tag, sbn.id)
+                    }
                 }
             }
-        } else {
-            NotificationManagerCompat.from(context).cancelAll()
+        }
+        if (forWalletReset && !synchronized(instanceLock) { PushAlertsPendingStore.clearForWalletReset(context) }) {
+            call.reject("Could not clear buffered wallet alerts")
+            return
         }
         call.resolve()
     }
