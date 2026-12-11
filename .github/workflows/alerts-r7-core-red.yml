@@ -1,5 +1,5 @@
 name: Red-before tests
-run-name: Red-before (red) ${{ 'ea87fc11633606f0b38c2e31cba6ea93e0b1f1c1' }}
+run-name: Red-before (red) ${{ 'f8cc755f2fc3b97a0a3b5314bdcf5520994c339d' }}
 
 # Runs named Jest test files at one exact commit and checks the outcome against
 # what the caller expects. It exists so a regression test pushed in its own
@@ -45,7 +45,7 @@ jobs:
       - name: Validate inputs
         id: validate
         env:
-          SHA: ${{ 'ea87fc11633606f0b38c2e31cba6ea93e0b1f1c1' }}
+          SHA: ${{ 'f8cc755f2fc3b97a0a3b5314bdcf5520994c339d' }}
           TESTS: "src/lib/miden/reset.test.ts src/lib/alerts/dispatcher.test.ts src/lib/extension/alerts-poller.test.ts src/lib/alerts/useAlertsCoordinator.test.tsx"
           PATTERN: "preserves saved alerts when listing|marks the originating notification read after switching|suppresses the OS notification when the inbox row cannot be written|delivers a zero-cooldown one-shot only once"
           FAILING: "clearStorage preserves saved alerts when listing the Preferences keys fails | clearStorage preserves saved alerts when listing the extension keys fails | alerts unified dispatcher & lockscreen privacy gate marks the originating notification read after switching account and network | extension MV3 alerts poller & notification action router suppresses the OS notification when the inbox row cannot be written durably | useAlertsCoordinator delivers a zero-cooldown one-shot only once while its first banner is still pending"
@@ -79,7 +79,7 @@ jobs:
       - name: Confirm the commit is on the dispatched branch
         env:
           GH_TOKEN: ${{ github.token }}
-          SHA: ${{ 'ea87fc11633606f0b38c2e31cba6ea93e0b1f1c1' }}
+          SHA: ${{ 'f8cc755f2fc3b97a0a3b5314bdcf5520994c339d' }}
           REF_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
@@ -90,12 +90,12 @@ jobs:
       - name: Check out the tested commit
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ 'ea87fc11633606f0b38c2e31cba6ea93e0b1f1c1' }}
+          ref: ${{ 'f8cc755f2fc3b97a0a3b5314bdcf5520994c339d' }}
           persist-credentials: false
 
       - name: Confirm the checked-out commit
         env:
-          SHA: ${{ 'ea87fc11633606f0b38c2e31cba6ea93e0b1f1c1' }}
+          SHA: ${{ 'f8cc755f2fc3b97a0a3b5314bdcf5520994c339d' }}
           TESTS: "src/lib/miden/reset.test.ts src/lib/alerts/dispatcher.test.ts src/lib/extension/alerts-poller.test.ts src/lib/alerts/useAlertsCoordinator.test.tsx"
         run: |
           set -euo pipefail
@@ -190,7 +190,7 @@ jobs:
       - name: Check the outcome
         env:
           EXPECT: "red"
-          SHA: ${{ 'ea87fc11633606f0b38c2e31cba6ea93e0b1f1c1' }}
+          SHA: ${{ 'f8cc755f2fc3b97a0a3b5314bdcf5520994c339d' }}
           TESTS: "src/lib/miden/reset.test.ts src/lib/alerts/dispatcher.test.ts src/lib/extension/alerts-poller.test.ts src/lib/alerts/useAlertsCoordinator.test.tsx"
           FAILING: "clearStorage preserves saved alerts when listing the Preferences keys fails | clearStorage preserves saved alerts when listing the extension keys fails | alerts unified dispatcher & lockscreen privacy gate marks the originating notification read after switching account and network | extension MV3 alerts poller & notification action router suppresses the OS notification when the inbox row cannot be written durably | useAlertsCoordinator delivers a zero-cooldown one-shot only once while its first banner is still pending"
         run: |
@@ -248,7 +248,7 @@ jobs:
         if: always() && steps.validate.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: red-before-${{ 'ea87fc11633606f0b38c2e31cba6ea93e0b1f1c1' }}-${{ github.run_attempt }}
+          name: red-before-${{ 'f8cc755f2fc3b97a0a3b5314bdcf5520994c339d' }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/jest.json
             ${{ runner.temp }}/jest.log
