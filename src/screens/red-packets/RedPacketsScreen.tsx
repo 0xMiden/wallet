@@ -37,6 +37,7 @@ import { ShareRedPacketSheet } from './ShareRedPacketSheet';
 
 type PacketTab = 'sent' | 'received';
 const PACKET_TABS: readonly PacketTab[] = ['sent', 'received'];
+const PACKET_REFRESH_MS = 30_000;
 
 export const RedPacketsScreen: FC = () => {
   const { t } = useTranslation();
@@ -64,13 +65,13 @@ export const RedPacketsScreen: FC = () => {
     slotAmounts?: readonly bigint[];
   }>({ open: false, urls: [], packet: null });
 
-  const refreshPackets = useCallback(() => {
+  const refreshPackets = useCallback((showLoading = true) => {
     const current = refreshInFlight.current;
     if (current && current.network === network) return current.request;
 
     const id = Symbol();
     const isCurrent = () => refreshInFlight.current?.id === id && activeNetwork.current === network;
-    setLoading(true);
+    if (showLoading) setLoading(true);
     const request = (async () => {
       try {
         const storedPackets = await reconcileStoredClaimPackets();
@@ -120,6 +121,15 @@ export const RedPacketsScreen: FC = () => {
 
   useEffect(() => {
     void refreshPackets();
+    const refreshVisible = () => {
+      if (!document.hidden) void refreshPackets(false);
+    };
+    const timer = window.setInterval(refreshVisible, PACKET_REFRESH_MS);
+    document.addEventListener('visibilitychange', refreshVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refreshVisible);
+    };
   }, [refreshPackets]);
 
   useEffect(

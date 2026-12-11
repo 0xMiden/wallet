@@ -92,6 +92,7 @@ describe('RedPacketsHomeStrip', () => {
         }) as unknown as ReturnType<typeof Repo.claimPackets.toArray>
     );
     const lateView = render(<RedPacketsHomeStrip />);
+    await waitFor(() => expect(lateSpy).toHaveBeenCalled());
     lateView.unmount();
     resolveLate([]);
     await Promise.resolve();

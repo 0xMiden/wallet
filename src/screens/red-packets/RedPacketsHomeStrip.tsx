@@ -3,6 +3,7 @@ import React, { FC, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Icon, IconName } from 'app/icons/v2';
+import { subscribeToLiveQuery } from 'lib/dexie-live-query';
 import * as Repo from 'lib/miden/repo';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { selectRedPacketsEnabled } from 'lib/remote-config/values';
@@ -23,20 +24,13 @@ export const RedPacketsHomeStrip: FC<RedPacketsHomeStripProps> = ({ reveal }) =>
 
   useEffect(() => {
     if (!redPacketsEnabled) return;
-    let cancelled = false;
-    Repo.claimPackets
-      .toArray()
-      .then(packets => {
-        if (cancelled) return;
-        const count = packets.filter(
+    return subscribeToLiveQuery(
+      async () =>
+        (await Repo.claimPackets.toArray()).filter(
           p => p.role === 'sent' && p.slots.some(s => s.status === 'pending' || s.status === 'unclaimed')
-        ).length;
-        setActiveCount(count);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
+        ).length,
+      { next: setActiveCount, error: () => {} }
+    );
   }, [redPacketsEnabled]);
 
   if (!redPacketsEnabled) return null;
