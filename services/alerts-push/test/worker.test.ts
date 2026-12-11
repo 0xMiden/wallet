@@ -182,6 +182,7 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     });
     const changedScope = '1'.repeat(64);
     const deletedScope = '2'.repeat(64);
+    const editedScope = '3'.repeat(64);
     const common = {
       kind: 'spot_price_target',
       category: 'prices',
@@ -227,14 +228,16 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
 
     nowMs += 2_000;
     expect((await sync([
-      { ...changedRule, network: 'mainnet', clientRevision: 12, armRevision: 12, updatedAt: nowMs },
+      { ...changedRule, network: 'mainnet', accountRef: editedScope, clientRevision: 12, armRevision: 12, updatedAt: nowMs },
       deletedRule
     ])).status).toBe(200);
     const removed = await req('DELETE', '/v1/rules/f45_deleted', { clientRevision: 12 }, accessToken);
     expect(removed.status).toBe(200);
     expect(d1.db.prepare(
-      'SELECT rule_id, network, arm_rev FROM rules WHERE profile_id = ? ORDER BY rule_id'
-    ).all(profileId)).toEqual([{ rule_id: 'f45_edited', network: 'mainnet', arm_rev: 12 }]);
+      'SELECT rule_id, network, arm_rev, account_ref FROM rules WHERE profile_id = ? ORDER BY rule_id'
+    ).all(profileId)).toEqual([
+      { rule_id: 'f45_edited', network: 'mainnet', arm_rev: 12, account_ref: editedScope }
+    ]);
 
     const inbox = await req('GET', `/v1/inbox?deviceId=${deviceId}`, undefined, accessToken);
     expect(inbox.status).toBe(200);
