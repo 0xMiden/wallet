@@ -412,15 +412,51 @@ describe('RedPacketsScreen', () => {
     sanitizedView.unmount();
   });
 
-  it('retains stored rows and staged Messages items when the chain refresh rejects', async () => {
-    mockReconcileStoredClaimPackets.mockResolvedValueOnce(PACKETS);
-    mockSyncClaimPacketStatuses.mockRejectedValueOnce(new Error('rpc sync error'));
-    render(<RedPacketsScreen />);
+  it('clears a load error after automatic refresh succeeds', async () => {
+    jest.useFakeTimers();
+    try {
+      mockReconcileStoredClaimPackets.mockResolvedValue(PACKETS);
+      mockSyncClaimPacketStatuses.mockRejectedValueOnce(new Error('rpc sync error'));
+      render(<RedPacketsScreen />);
 
-    expect(await screen.findByTestId('red-packets-error')).toHaveTextContent('rpc sync error');
-    expect(screen.getByTestId('packet-card-pack-sent-1')).toBeInTheDocument();
-    expect(mockCreateClaimHistorySpentLookup).toHaveBeenCalledWith('testnet');
-    expect(mockUnstageIMessagePacket).not.toHaveBeenCalled();
+      expect(await screen.findByTestId('red-packets-error')).toHaveTextContent('rpc sync error');
+      expect(screen.getByTestId('packet-card-pack-sent-1')).toBeInTheDocument();
+      expect(mockCreateClaimHistorySpentLookup).toHaveBeenCalledWith('testnet');
+      expect(mockUnstageIMessagePacket).not.toHaveBeenCalled();
+      await act(async () => {
+        jest.advanceTimersByTime(30_000);
+      });
+      expect(mockSyncClaimPacketStatuses).toHaveBeenCalledTimes(2);
+      expect(screen.queryByTestId('red-packets-error')).not.toBeInTheDocument();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('stops a pending refresh from starting chain work after leaving', async () => {
+    jest.useFakeTimers();
+    try {
+      let finishStorage = (_packets: IClaimPacketRecord[]) => {};
+      mockReconcileStoredClaimPackets.mockReturnValueOnce(
+        new Promise(resolve => {
+          finishStorage = resolve;
+        })
+      );
+      const { unmount } = render(<RedPacketsScreen />);
+      expect(mockReconcileStoredClaimPackets).toHaveBeenCalledTimes(1);
+      unmount();
+      await act(async () => {
+        finishStorage(PACKETS);
+        jest.advanceTimersByTime(30_000);
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      expect(mockReconcileStoredClaimPackets).toHaveBeenCalledTimes(1);
+      expect(mockGetClaimPacketSyncHeight).not.toHaveBeenCalled();
+      expect(mockSyncClaimPacketStatuses).not.toHaveBeenCalled();
+      expect(mockUnstageIMessagePacket).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('resolves restored 8-decimal packet scale and withholds unknown-scale amounts', async () => {

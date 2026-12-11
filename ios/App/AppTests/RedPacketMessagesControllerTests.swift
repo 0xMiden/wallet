@@ -76,6 +76,8 @@ final class RedPacketMessagesControllerTests: XCTestCase {
             let conversation = MSConversation()
             controller.didStartSending(draft, conversation: conversation)
             XCTAssertEqual(store.listActive(), [other])
+            XCTAssertNotNil(button("bread-extension-send-0", in: controller.view))
+            XCTAssertNil(button("bread-extension-send-1", in: controller.view))
             controller.didStartSending(draft, conversation: conversation)
             XCTAssertEqual(store.listActive(), [other])
         }

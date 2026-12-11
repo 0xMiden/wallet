@@ -74,13 +74,15 @@ final class BreadRedPacketUITests: XCTestCase {
             app.open(claimUrl)
         }
 
-        let sealedEnvelopeText = webView.staticTexts.matching(
-            NSPredicate(format: "label CONTAINS[c] %@ OR label CONTAINS[c] %@", "USDCx", "iOS Bread Link")
+        let sealedEnvelope = webView.descendants(matching: .any).matching(
+            NSPredicate(format: "label == %@", "Pending Bread Red Packet")
         ).firstMatch
         XCTAssertTrue(
-            sealedEnvelopeText.waitForExistence(timeout: 20),
+            sealedEnvelope.waitForExistence(timeout: 20),
             "Pre-Onboarding Sealed Envelope must appear for incoming Bread Link claim URL"
         )
+        XCTAssertTrue(sealedEnvelope.staticTexts["10 USDCx"].exists, "The envelope must show the group amount")
+        XCTAssertTrue(sealedEnvelope.staticTexts["\"iOS Bread Link\""].exists, "The envelope must show the memo")
         attachScreenshot(name: "ios-sealed-envelope", app: app)
 
         let discordPredicate = NSPredicate(format: "label CONTAINS[c] 'discord'")
