@@ -191,10 +191,15 @@ final class PushAlertsLogicTests: XCTestCase {
             }, error: { _ in XCTFail("The next alert listener must succeed") }))
         let removeCall = try XCTUnwrap(CAPPluginCall(callbackId: UUID().uuidString, methodName: "removeAllListeners",
             options: [:], success: { _, _ in }, error: { _ in XCTFail("Alert listener removal must succeed") }))
-        let consumeCall = try XCTUnwrap(CAPPluginCall(callbackId: UUID().uuidString, methodName: "consumePendingAction",
-            options: [:], success: { result, _ in
-                XCTAssertEqual((result?.data?["actions"] as? [[String: Any]])?.count, 0)
-            }, error: { _ in XCTFail("The explicit drain must succeed") }))
+        func emptyDrainCall(_ response: XCTestExpectation) throws -> CAPPluginCall {
+            try XCTUnwrap(CAPPluginCall(callbackId: UUID().uuidString, methodName: "consumePendingAction",
+                options: [:], success: { result, _ in
+                    XCTAssertEqual((result?.data?["actions"] as? [[String: Any]])?.count, 0)
+                    response.fulfill()
+                }, error: { _ in XCTFail("The explicit drain must succeed") }))
+        }
+        let liveDrainResponse = expectation(description: "explicit drain replied after live delivery")
+        let liveDrainCall = try emptyDrainCall(liveDrainResponse)
 
         func submit(_ id: String) {
             PushAlertsPlugin.dispatchOrBufferAction(PushAlertsActionEvent(
@@ -230,16 +235,18 @@ final class PushAlertsLogicTests: XCTestCase {
         submitFromColdStartDelegate("late_cold_start")
         for id in 1...20 { submit("live_\(id)") }
         bridge.dispatchQueue.async {
-            plugin.consumePendingAction(consumeCall)
+            plugin.consumePendingAction(liveDrainCall)
             plugin.removeAllListeners(removeCall)
             checked.fulfill()
         }
-        await fulfillment(of: [checked], timeout: 5)
+        await fulfillment(of: [checked, liveDrainResponse], timeout: 5)
         let expected = ["during_reset", "late_cold_start"] + (1...20).map { "live_\($0)" }
         XCTAssertTrue(first.isEmpty, "An alert action reached the removed listener")
         XCTAssertEqual(next, expected)
 
         let reloaded = expectation(description: "WebView reset and next pending drain checked")
+        let reloadDrainResponse = expectation(description: "explicit drain replied after WebView reload")
+        let reloadDrainCall = try emptyDrainCall(reloadDrainResponse)
         let staleAttached = expectation(description: "listener active in the previous WebView")
         let webView = try XCTUnwrap(controller.webView)
         let navigationDelegate = try XCTUnwrap(webView.navigationDelegate as? WebViewDelegationHandler)
@@ -262,12 +269,12 @@ final class PushAlertsLogicTests: XCTestCase {
         submitFromColdStartDelegate("during_reload")
         bridge.dispatchQueue.async {
             plugin.addListener(nextCall)
-            plugin.consumePendingAction(consumeCall)
+            plugin.consumePendingAction(reloadDrainCall)
             plugin.removeAllListeners(removeCall)
             reloaded.fulfill()
         }
         releaseReload.signal()
-        await fulfillment(of: [reloaded], timeout: 5)
+        await fulfillment(of: [reloaded, reloadDrainResponse], timeout: 5)
         XCTAssertTrue(first.isEmpty, "An alert action reached the listener from the previous WebView")
         XCTAssertEqual(next, expected + ["before_reload", "during_reload"])
     }
