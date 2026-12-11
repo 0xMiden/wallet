@@ -335,8 +335,11 @@ export async function setMobileAlertsBadge(count: number): Promise<void> {
   }
 }
 
-export async function showMobileAlertNotification(payload: PlatformNotificationPayload): Promise<void> {
-  if (!isMobile() || payload.silent) return;
+export async function showMobileAlertNotification(
+  payload: PlatformNotificationPayload,
+  canDeliver?: () => boolean
+): Promise<void> {
+  if (!isMobile() || payload.silent || canDeliver?.() === false) return;
   const safeRoute = sanitizeAlertRoute(payload.route);
   const safePrimaryRoute = payload.primaryAction?.route ? sanitizeAlertRoute(payload.primaryAction.route) : safeRoute;
   const ruleMatch = findRuleScopeAndId(payload.alertId);
@@ -364,6 +367,7 @@ export async function showMobileAlertNotification(payload: PlatformNotificationP
     }
   }
 
+  if (canDeliver?.() === false) return;
   try {
     await LocalNotifications.schedule({
       notifications: [
@@ -624,9 +628,7 @@ export function registerMobileAlertsBridge(): void {
   registerUnreadBadgeUpdater(count => {
     void setMobileAlertsBadge(count);
   });
-  registerPlatformNotificationSink(async payload => {
-    await showMobileAlertNotification(payload);
-  });
+  registerPlatformNotificationSink(showMobileAlertNotification);
 }
 
 /**

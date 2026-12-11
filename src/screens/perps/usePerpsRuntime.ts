@@ -141,10 +141,8 @@ function getOrCreateAlertSession(accountPublicKey: string, network: string): Ale
 
       void dispatchAlertEvent(liquidationInput, {
         nowMs,
-        fallbackSink: (notification, canDeliver) => {
-          if (!isCurrentAlertSession(session) || canDeliver?.() === false) return;
-          return showMobileAlertNotification(notification);
-        }
+        fallbackSink: (notification, canDeliver) =>
+          showMobileAlertNotification(notification, () => isCurrentAlertSession(session) && canDeliver?.() !== false)
       });
     }
   });

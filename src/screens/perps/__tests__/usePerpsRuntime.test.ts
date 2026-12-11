@@ -268,7 +268,8 @@ describe('usePerpsRuntime', () => {
           title: 'Position health warning',
           body: 'Open Miden Wallet to review margin health.',
           route: '/perps'
-        })
+        }),
+        expect.any(Function)
       )
     );
   });
@@ -1167,7 +1168,8 @@ describe('usePerpsRuntime', () => {
         expect.objectContaining({
           route: '/perps/position/ETH?action=add-margin',
           alertId: expect.stringMatching(/^alrt_/)
-        })
+        }),
+        expect.any(Function)
       );
       expect(JSON.stringify(mockShowMobileAlertNotification.mock.calls).toLowerCase()).not.toContain(
         payload.burnerAddress
