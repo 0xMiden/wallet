@@ -4287,8 +4287,14 @@ export class Vault {
 
   async saveClaimPacketSecret(bundle: ClaimPacketSecretBundle): Promise<void> {
     return withError('Failed to save claim packet secret', async () => {
-      await encryptAndSaveMany([[claimPacketSecretStrgKey(bundle.packId), bundle]], this.vaultKey);
+      const key = claimPacketSecretStrgKey(bundle.packId);
+      if (await isStored(key)) throw new PublicError('A Red Packet bundle already exists');
+      await encryptAndSaveMany([[key, bundle]], this.vaultKey);
     });
+  }
+
+  discardUnqueuedClaimPacketSecret(packId: string): Promise<void> {
+    return removeMany([claimPacketSecretStrgKey(packId)]);
   }
 
   async getClaimPacketSecret(packId: string): Promise<ClaimPacketSecretBundle | null> {

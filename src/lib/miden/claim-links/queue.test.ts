@@ -4,7 +4,7 @@ import * as Repo from 'lib/miden/repo';
 import { SpendingLimitAuthorizationRequiredError } from 'lib/miden/spending-limits/types';
 import { resolveSpendsUsd } from 'lib/miden/spending-limits/valuation';
 import { b64ToU8 } from 'lib/shared/helpers';
-import { WalletMessageType } from 'lib/shared/types';
+import { type BuildClaimPacketCreateRequest, WalletMessageType } from 'lib/shared/types';
 import { getIntercom } from 'lib/store';
 
 import { computePackId } from './crypto';
@@ -24,6 +24,7 @@ import {
 import {
   getClaimPacketSyncHeight,
   inspectClaimPacketAvailability,
+  queueBuiltRedPacket,
   queueClaimRedPacketTransaction,
   queueCreateRedPacketTransaction,
   queueReclaimRedPacketTransaction
@@ -34,7 +35,7 @@ import type { IClaimPacketRecord, ParsedClaimLinkPayload } from './types';
 jest.mock('lib/miden/spending-limits/valuation', () => ({ resolveSpendsUsd: jest.fn() }));
 
 const CREATED_WIRE_RESULT = {
-  requestBytesB64: 'AQID',
+  requestBytes: Uint8Array.of(1, 2, 3),
   approvedOutputNoteIds: ['0xnote0', '0xnote1'],
   packetRecord: {
     packId: 'pack-q-1',
@@ -75,9 +76,19 @@ const CREATED_WIRE_RESULT = {
   shareUrls: ['https://bread.miden.xyz/claim#v=1&p=test']
 };
 
+const mockBuildCreate = jest.fn(() => CREATED_WIRE_RESULT);
 const defaultIntercomRequest = async (req: { type?: string }) => {
-  if (req?.type === 'BUILD_CLAIM_PACKET_CREATE_REQUEST') {
-    return { type: 'BUILD_CLAIM_PACKET_CREATE_RESPONSE', result: CREATED_WIRE_RESULT };
+  if (req?.type === WalletMessageType.BuildClaimPacketCreateRequest) {
+    const { input, options } = req as BuildClaimPacketCreateRequest;
+    const result = await queueBuiltRedPacket(
+      input,
+      mockBuildCreate(),
+      {
+        delegateTransaction: options?.delegateTransaction
+      },
+      async () => {}
+    );
+    return { type: WalletMessageType.BuildClaimPacketCreateResponse, result };
   }
   if (req?.type === 'GET_CLAIM_PACKET_SYNC_HEIGHT_REQUEST') {
     return { type: 'GET_CLAIM_PACKET_SYNC_HEIGHT_RESPONSE', syncHeight: 100 };
@@ -203,10 +214,7 @@ describe('claim-links queue orchestration', () => {
       ...CREATED_WIRE_RESULT,
       packetRecord: { ...CREATED_WIRE_RESULT.packetRecord, feeDustFaucetId: FAUCET, feeDustPerSlot: '20' }
     };
-    mockIntercomRequest.mockResolvedValueOnce({
-      type: WalletMessageType.BuildClaimPacketCreateResponse,
-      result: built
-    });
+    mockBuildCreate.mockReturnValueOnce(built);
     jest.mocked(resolveSpendsUsd).mockResolvedValueOnce(240n);
 
     const created = await queueCreateRedPacketTransaction({
@@ -244,10 +252,7 @@ describe('claim-links queue orchestration', () => {
         slots: CREATED_WIRE_RESULT.packetRecord.slots.map(slot => ({ ...slot, feeDustAmount: '20' }))
       }
     };
-    mockIntercomRequest.mockResolvedValueOnce({
-      type: WalletMessageType.BuildClaimPacketCreateResponse,
-      result: built
-    });
+    mockBuildCreate.mockReturnValueOnce(built);
     jest
       .mocked(resolveSpendsUsd)
       .mockImplementationOnce(async spends => spends.reduce((total, { amount }) => total + amount, 0n));
@@ -892,6 +897,10 @@ describe('claim-links queue orchestration', () => {
     ).rejects.toThrow(ClaimPacketSpentError);
 
     // Additional queue branch coverage: blocksUntilExpiry = 0, existingPack partial claim, feeDust + memo/displayMeta, and reclaim with 0 eligible slots
+    mockBuildCreate.mockReturnValueOnce({
+      ...CREATED_WIRE_RESULT,
+      packetRecord: { ...CREATED_WIRE_RESULT.packetRecord, packId: 'pack-without-expiry' }
+    });
     const noExpiryCreated = await queueCreateRedPacketTransaction({
       accountId: SENDER,
       faucetId: FAUCET,
@@ -903,7 +912,7 @@ describe('claim-links queue orchestration', () => {
       blocksUntilExpiry: 0,
       delegateTransaction: false
     });
-    expect(noExpiryCreated.txId).toBeTruthy();
+    expect(await Repo.transactions.get(noExpiryCreated.txId)).toMatchObject({ delegateTransaction: false });
 
     // Queue claim with existingPack in Repo.claimPackets (partial slot update) + feeDust + display meta + non-mock RPC
     mockGetRpcEndpoint.mockReturnValue('https://rpc.testnet.miden.io');
@@ -1050,6 +1059,10 @@ describe('claim-links queue orchestration', () => {
 
     // Off-extension triggers startBackgroundTransactionProcessing without forwarding baseUrl
     mockIsExtension.mockReturnValue(false);
+    mockBuildCreate.mockReturnValueOnce({
+      ...CREATED_WIRE_RESULT,
+      packetRecord: { ...CREATED_WIRE_RESULT.packetRecord, packId: 'pack-off-extension' }
+    });
     await (queueCreateRedPacketTransaction as (...args: unknown[]) => Promise<unknown>)({
       accountId: SENDER,
       faucetId: FAUCET,

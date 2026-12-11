@@ -3665,17 +3665,16 @@ describe('Red Packets claim-link backend actions', () => {
       updatedAt: 1
     });
 
-    const txId = '01111111-1111-4111-8111-111111111111';
-    const refusal = await buildClaimPacketCreate(createInput, { txId }).catch((error: unknown) => error);
+    const refusal = await buildClaimPacketCreate(createInput).catch((error: unknown) => error);
     if (!(refusal instanceof SpendingLimitAuthorizationRequiredError)) throw new Error('Expected spending challenge');
     const authorization = createSpendingLimitAuthorization(refusal.assessment, [
       { faucetId: createInput.faucetId, amount: BigInt(createInput.totalAmount) }
     ]);
     if (authorization.kind !== 'usd') throw new Error('Expected priced authorization');
     const result = await buildClaimPacketCreate(createInput, {
-      txId,
       spendingLimitAuthorization: { ...authorization, usdAmount: authorization.usdAmount.toString() }
     });
+    const { txId } = result;
 
     expect(result).toEqual({
       txId,

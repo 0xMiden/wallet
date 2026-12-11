@@ -115,9 +115,8 @@ const signatureSchemeStatus: GuardianSignatureSchemeStatus = {
 const mockGetGuardianSignatureSchemeStatus = jest.fn(async (_accountPublicKey: string) => signatureSchemeStatus);
 const mockSwitchGuardianSignatureScheme = jest.fn(async (_accountPublicKey: string, _reviewToken: string) => 'tx1');
 const mockGetClaimPacketSyncHeight = jest.fn(async () => 420);
-const mockBuildClaimPacketCreate = jest.fn(async (_input: unknown) => ({
-  requestBytesB64: 'AQID',
-  approvedOutputNoteIds: ['0xn0'],
+const mockBuildClaimPacketCreate = jest.fn(async (_input: unknown, _options: unknown) => ({
+  txId: 'queued-packet-1',
   packetRecord: { packId: 'pack-1' },
   shareUrls: ['https://bread.miden.xyz/claim#v=1&p=test']
 }));
@@ -132,7 +131,7 @@ jest.mock('lib/miden/back/actions', () => ({
   stageEphemeralClaimSecret: (...args: unknown[]) =>
     (mockStageEphemeralClaimSecret as (...a: unknown[]) => unknown)(...args),
   deleteEphemeralClaimSecretByTxId: (txId: string) => mockDeleteEphemeralClaimSecretByTxId(txId),
-  buildClaimPacketCreate: (input: unknown) => mockBuildClaimPacketCreate(input),
+  buildClaimPacketCreate: (input: unknown, options: unknown) => mockBuildClaimPacketCreate(input, options),
   getClaimPacketSyncHeight: () => mockGetClaimPacketSyncHeight(),
   signEvm: (...args: unknown[]) => mockSignEvm(...args),
   signRelay: (accountPublicKey: string, request: RelaySignRequest) => mockSignRelay(accountPublicKey, request),
@@ -613,6 +612,7 @@ describe('processInProcessRequest', () => {
     const createRes = await processInProcessRequest(
       {
         type: WalletMessageType.BuildClaimPacketCreateRequest,
+        options: { delegateTransaction: false },
         input: {
           accountId: '0x11',
           faucetId: '0x22',
@@ -628,8 +628,9 @@ describe('processInProcessRequest', () => {
     );
     expect(createRes).toEqual({
       type: WalletMessageType.BuildClaimPacketCreateResponse,
-      result: expect.objectContaining({ requestBytesB64: 'AQID' })
+      result: expect.objectContaining({ txId: 'queued-packet-1' })
     });
+    expect(mockBuildClaimPacketCreate).toHaveBeenCalledWith(expect.anything(), { delegateTransaction: false });
     expect('secretBundle' in (createRes as { result: Record<string, unknown> }).result).toBe(false);
     expect((WalletMessageType as Record<string, unknown>).SaveClaimPacketSecretRequest).toBeUndefined();
     expect((WalletMessageType as Record<string, unknown>).SaveClaimPacketSecretResponse).toBeUndefined();

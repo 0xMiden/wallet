@@ -1,3 +1,5 @@
+import type { SpendingLimitAuthorization } from '../spending-limits/types';
+
 export type ClaimPacketMode = 'group' | 'individual';
 export type ClaimPacketDistribution = 'equal' | 'random';
 export type ClaimPacketNetwork = 'mainnet' | 'testnet' | 'devnet' | 'local';
@@ -162,4 +164,17 @@ export interface BuiltClaimPacketCreateWireResult {
   shareUrls: string[];
 }
 
-export type BuiltClaimPacketCreateResult = Omit<BuiltClaimPacketCreateWireResult, 'secretBundle'>;
+type SerializedCreateAuthorization =
+  | Exclude<SpendingLimitAuthorization, { kind: 'usd' }>
+  | (Omit<Extract<SpendingLimitAuthorization, { kind: 'usd' }>, 'usdAmount'> & { usdAmount: string });
+
+export interface ClaimPacketCreateOptions {
+  delegateTransaction?: boolean;
+  spendingLimitAuthorization?: SerializedCreateAuthorization;
+}
+
+export interface QueuedClaimPacketCreateResult {
+  txId: string;
+  packetRecord: IClaimPacketRecord;
+  shareUrls: string[];
+}

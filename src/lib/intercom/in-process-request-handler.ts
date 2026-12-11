@@ -565,7 +565,7 @@ export async function processInProcessRequest(req: WalletRequest, label: string)
     case WalletMessageType.BuildClaimPacketCreateRequest:
       return {
         type: WalletMessageType.BuildClaimPacketCreateResponse,
-        result: await Actions.buildClaimPacketCreate(req.input)
+        result: await Actions.buildClaimPacketCreate(req.input, req.options)
       };
 
     case WalletMessageType.GetClaimPacketSyncHeightRequest:

@@ -2,9 +2,10 @@ import type { AuthPurpose } from 'lib/auth/auth-purpose';
 import type { StrictAuthenticationProtectors } from 'lib/auth/strict-action-authentication';
 import type {
   BuildClaimPacketCreateInput,
-  BuiltClaimPacketCreateResult,
+  ClaimPacketCreateOptions,
   ClaimPacketSecretBundle,
-  IConsumeClaimPacketLink
+  IConsumeClaimPacketLink,
+  QueuedClaimPacketCreateResult
 } from 'lib/miden/claim-links/types';
 import type { PerpsBurnerMetadata } from 'lib/miden/perps-key/derive';
 import type { HyperliquidUserActionPayload, HyperliquidWireSignature } from 'lib/miden/perps-key/hyperliquid-digest';
@@ -1495,11 +1496,12 @@ export interface DeleteEphemeralClaimSecretResponse extends WalletMessageBase {
 export interface BuildClaimPacketCreateRequest extends WalletMessageBase {
   type: WalletMessageType.BuildClaimPacketCreateRequest;
   input: BuildClaimPacketCreateInput;
+  options?: ClaimPacketCreateOptions;
 }
 
 export interface BuildClaimPacketCreateResponse extends WalletMessageBase {
   type: WalletMessageType.BuildClaimPacketCreateResponse;
-  result: BuiltClaimPacketCreateResult;
+  result: QueuedClaimPacketCreateResult;
 }
 
 export interface GetClaimPacketSyncHeightRequest extends WalletMessageBase {

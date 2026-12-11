@@ -46,9 +46,10 @@ import {
 import { clearStagedIMessagePackets } from 'lib/miden/claim-links/share';
 import type {
   BuildClaimPacketCreateInput,
-  BuiltClaimPacketCreateResult,
+  ClaimPacketCreateOptions,
   ClaimPacketSecretBundle,
-  IConsumeClaimPacketLink
+  IConsumeClaimPacketLink,
+  QueuedClaimPacketCreateResult
 } from 'lib/miden/claim-links/types';
 import type { PerpsBurnerMetadata } from 'lib/miden/perps-key/derive';
 import type { HyperliquidNetwork, HyperliquidUserActionPayload } from 'lib/miden/perps-key/hyperliquid-digest';
@@ -105,7 +106,7 @@ import {
   selectPredictionsConfig,
   selectPredictionsRelayConfig
 } from 'lib/remote-config/values';
-import { b64ToU8, u8ToB64 } from 'lib/shared/helpers';
+import { b64ToU8 } from 'lib/shared/helpers';
 import {
   BackupRefreshOutcome,
   BackupRefreshReason,
@@ -2109,20 +2110,51 @@ export async function deleteEphemeralClaimSecretByTxId(txId: string): Promise<vo
   deleteEphemeralClaimSecret(txId);
 }
 
-export function buildClaimPacketCreate(input: BuildClaimPacketCreateInput): Promise<BuiltClaimPacketCreateResult> {
+export function buildClaimPacketCreate(
+  input: BuildClaimPacketCreateInput,
+  options: ClaimPacketCreateOptions = {}
+): Promise<QueuedClaimPacketCreateResult> {
   return withUnlocked(async ({ vault }) => {
+    const { queueBuiltRedPacket } = await import('../claim-links/queue');
     const build = (assertLive?: AssertLive) => midenClientProxy.buildClaimPacketCreateRequest(input, assertLive);
-    const { requestBytes, secretBundle, ...rest } = runsWasmInThisRealm()
+    const built = runsWasmInThisRealm()
       ? await withWasmClientLock(
           hold => build(step => assertWasmHoldCurrent(hold, 'in buildClaimPacketCreate', step)),
           { label: 'claim-packet-create' }
         )
       : await build();
-    await vault.saveClaimPacketSecret(secretBundle);
-    return {
-      ...rest,
-      requestBytesB64: u8ToB64(requestBytes)
-    };
+    if (built.secretBundle.packId !== built.packetRecord.packId) {
+      throw new PublicError('Red Packet data does not match its saved bundle');
+    }
+    const authorization = options.spendingLimitAuthorization;
+    let saving: Promise<void> | undefined;
+    try {
+      return await queueBuiltRedPacket(
+        input,
+        built,
+        {
+          delegateTransaction: options.delegateTransaction,
+          spendingLimitAuthorization:
+            authorization?.kind === 'usd'
+              ? { ...authorization, usdAmount: parseSerializedSpendingAmount(authorization.usdAmount) }
+              : authorization
+        },
+        () =>
+          withUnlocked(({ vault: activeVault }) => {
+            if (activeVault !== vault) throw new PublicError('Wallet changed while preparing Red Packet');
+            saving = vault.saveClaimPacketSecret(built.secretBundle);
+            return saving;
+          })
+      );
+    } catch (error) {
+      await saving
+        ?.then(
+          () => vault.discardUnqueuedClaimPacketSecret(built.packetRecord.packId),
+          () => {}
+        )
+        .catch(() => console.warn('[claim-links] Failed to discard an unqueued Red Packet bundle'));
+      throw error;
+    }
   });
 }
 

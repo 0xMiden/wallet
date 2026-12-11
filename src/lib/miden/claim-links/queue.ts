@@ -1,3 +1,4 @@
+import Dexie from 'dexie';
 import { v4 as uuid } from 'uuid';
 
 import { requestSWTransactionProcessing } from 'lib/miden/activity';
@@ -9,7 +10,7 @@ import type { SpendingLimitAuthorization } from 'lib/miden/spending-limits/types
 import { NoteTypeEnum } from 'lib/miden/types';
 import { isExtension } from 'lib/platform';
 import { withRequestTimeout } from 'lib/remote-json';
-import { b64ToU8, u8ToB64 } from 'lib/shared/helpers';
+import { u8ToB64 } from 'lib/shared/helpers';
 import { WalletMessageType, type WalletResponse, WalletStatus } from 'lib/shared/types';
 import { getIntercom } from 'lib/store';
 
@@ -21,7 +22,7 @@ import {
   ClaimPacketSpentError,
   ClaimPacketStatusUnavailableError
 } from './errors';
-import { selectCandidateSlotOrder, toClaimPacketBackupHeader } from './lifecycle';
+import { type BuiltCreateRedPacketResult, selectCandidateSlotOrder, toClaimPacketBackupHeader } from './lifecycle';
 import { MAX_RED_PACKET_SLOTS } from './note-script-roots';
 import { sanitizeClaimMemo } from './payload';
 import {
@@ -31,13 +32,15 @@ import {
   withClaimRpcClient
 } from './transport';
 import type {
+  BuildClaimPacketCreateInput,
   ClaimPacketDistribution,
   ClaimPacketMode,
   ClaimPacketNetwork,
   IClaimPacketRecord,
   IClaimPacketSlotRecord,
   IConsumeClaimPacketLink,
-  ParsedClaimLinkPayload
+  ParsedClaimLinkPayload,
+  QueuedClaimPacketCreateResult
 } from './types';
 
 export interface QueueCreateRedPacketParams {
@@ -237,13 +240,19 @@ function toConsumeClaimLink(
   };
 }
 
-export async function queueCreateRedPacketTransaction(params: QueueCreateRedPacketParams): Promise<{
-  txId: string;
-  packetRecord: IClaimPacketRecord;
-  shareUrls: string[];
-}> {
+export async function queueCreateRedPacketTransaction(
+  params: QueueCreateRedPacketParams
+): Promise<QueuedClaimPacketCreateResult> {
+  const authorization = params.spendingLimitAuthorization;
   const response = await getIntercom().request({
     type: WalletMessageType.BuildClaimPacketCreateRequest,
+    options: {
+      delegateTransaction: params.delegateTransaction,
+      spendingLimitAuthorization:
+        authorization?.kind === 'usd'
+          ? { ...authorization, usdAmount: authorization.usdAmount.toString() }
+          : authorization
+    },
     input: {
       accountId: params.accountId,
       faucetId: params.faucetId,
@@ -263,8 +272,16 @@ export async function queueCreateRedPacketTransaction(params: QueueCreateRedPack
   if (response.type !== WalletMessageType.BuildClaimPacketCreateResponse) {
     throw new ClaimPacketPayloadError('Failed to build Red Packet transaction');
   }
-  const built = response.result;
-  const requestBytes = b64ToU8(built.requestBytesB64);
+  await triggerRedPacketTransactionProcessing();
+  return response.result;
+}
+
+export async function queueBuiltRedPacket(
+  params: BuildClaimPacketCreateInput,
+  built: Omit<BuiltCreateRedPacketResult, 'secretBundle'>,
+  options: Pick<QueueCreateRedPacketParams, 'delegateTransaction' | 'spendingLimitAuthorization'>,
+  saveSecret: () => Promise<void>
+): Promise<QueuedClaimPacketCreateResult> {
   const { totalAmount, faucetId, feeDustFaucetId, feeDustPerSlot, slotCount } = built.packetRecord;
   const gift = { faucetId, amount: BigInt(totalAmount) };
   const spends = [gift];
@@ -286,10 +303,10 @@ export async function queueCreateRedPacketTransaction(params: QueueCreateRedPack
     built.packetRecord.faucetId,
     NoteTypeEnum.Private,
     params.blocksUntilExpiry > 0 ? params.blocksUntilExpiry : undefined,
-    params.delegateTransaction ?? true
+    options.delegateTransaction ?? true
   );
   tx.displayMessage = 'Sending Red Packet';
-  tx.requestBytes = requestBytes;
+  tx.requestBytes = built.requestBytes;
   tx.approvedOutputNoteIds = built.approvedOutputNoteIds;
   tx.extraInputs = {
     ...tx.extraInputs,
@@ -310,8 +327,9 @@ export async function queueCreateRedPacketTransaction(params: QueueCreateRedPack
   };
 
   const insert = async (row: ITransaction) => {
-    await Repo.claimPackets.put(packetRecord);
+    await Repo.claimPackets.add(packetRecord);
     await Repo.transactions.add(row);
+    await Dexie.waitFor(saveSecret());
   };
   const tables = [Repo.spendingLimits, Repo.claimPackets, Repo.transactions];
   const insertedWithoutLimit =
@@ -325,11 +343,9 @@ export async function queueCreateRedPacketTransaction(params: QueueCreateRedPack
     const now = Math.floor(Date.now() / 1000);
     const price = await resolveOutgoingSpendUsd(spends, now);
     await Repo.db.transaction('rw', tables, async () => {
-      await insert(await admitOutgoingTransaction(tx, spends, price, params.spendingLimitAuthorization, now));
+      await insert(await admitOutgoingTransaction(tx, spends, price, options.spendingLimitAuthorization, now));
     });
   }
-
-  await triggerRedPacketTransactionProcessing();
 
   return {
     txId: tx.id,
