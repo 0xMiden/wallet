@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
 import { usePerpsStore } from 'lib/perps/store';
@@ -277,6 +277,25 @@ describe('PerpsOrderEntry', () => {
     const fundBtn = screen.getByTestId('perps-open-quick-fund');
     fireEvent.click(fundBtn);
     expect(screen.getByTestId('mock-funding-drawer')).toBeInTheDocument();
+  });
+
+  it.each([false, true])('hides liquidation for an unaffordable order (compact: %s)', keyboardOpen => {
+    mockKeyboardOpen = keyboardOpen;
+    render(<PerpsOrderEntry coin="BTC" />);
+
+    const size = screen.getByTestId('perps-size-input');
+    const risk = screen.getByTestId('perps-risk-ribbon');
+    fireEvent.change(size, { target: { value: '1' } });
+
+    expect(screen.getByText('perpsInsufficientMarginTitle')).toBeInTheDocument();
+    expect(screen.getByTestId('perps-order-swipe')).toBeDisabled();
+    expect(risk).toHaveTextContent('unavailable');
+    expect(within(risk).queryByRole('progressbar')).not.toBeInTheDocument();
+
+    fireEvent.change(size, { target: { value: '0.01' } });
+
+    expect(risk).not.toHaveTextContent('unavailable');
+    expect(within(risk).getByRole('progressbar')).toBeInTheDocument();
   });
 
   it('locks margin mode to isolated when market.onlyIsolated is true', () => {
