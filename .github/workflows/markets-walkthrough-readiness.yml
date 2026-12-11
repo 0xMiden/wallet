@@ -30,6 +30,8 @@ jobs:
       - uses: ./.github/actions/yarn-install
       - name: Start wallet eligibility fixture
         uses: ./.github/actions/start-eligibility-fixture
+        env:
+          E2E_NETWORK: mainnet
       - name: Qualify the nightly policy adapter without a wallet
         env:
           E2E_NETWORK: mainnet
