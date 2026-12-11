@@ -465,7 +465,6 @@ export async function routeRequest(
              ON CONFLICT(profile_id, rule_id) DO UPDATE SET
                kind = excluded.kind,
                network = excluded.network,
-               account_ref = COALESCE(excluded.account_ref, rules.account_ref),
                category = excluded.category,
                owner_device_id = excluded.owner_device_id,
                status = CASE
