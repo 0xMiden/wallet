@@ -216,6 +216,7 @@ export async function dispatchAlertEvent(
     notificationId,
     dedupKey: input.dedupKey,
     ...(input.ruleId ? { ruleId: input.ruleId } : {}),
+    ...(input.burnerAddress ? { burnerAddress: input.burnerAddress } : {}),
     ...(input.ruleArmRev === undefined ? {} : { ruleArmRev: input.ruleArmRev }),
     kind: input.kind,
     category: input.category,
@@ -470,6 +471,7 @@ function buildIngestedRemoteInboxItem(
   const decDetailedBody =
     typeof decryptedPayload?.detailedBody === 'string' ? decryptedPayload.detailedBody : undefined;
   const decRoute = typeof decryptedPayload?.route === 'string' ? decryptedPayload.route : undefined;
+  const decBurner = typeof decryptedPayload?.burnerAddress === 'string' ? decryptedPayload.burnerAddress : undefined;
   const rawPrimary = (decryptedPayload?.primaryAction ?? raw.primaryAction) as AlertPrimaryAction | undefined;
   const safeRoute = sanitizeAlertRoute(decRoute ?? raw.route ?? '/alerts');
   return {
@@ -477,6 +479,7 @@ function buildIngestedRemoteInboxItem(
     notificationId: deterministicNotificationId(`remote:${raw.id}`),
     dedupKey: `remote:${raw.id}`,
     ...(raw.ruleId ? { ruleId: raw.ruleId } : {}),
+    ...(decBurner ? { burnerAddress: decBurner } : {}),
     ...(typeof raw.ruleArmRev === 'number' ? { ruleArmRev: raw.ruleArmRev } : {}),
     kind: raw.kind,
     category: raw.category,
