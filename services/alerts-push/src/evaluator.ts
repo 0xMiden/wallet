@@ -312,6 +312,12 @@ function recordPriorityTask(
   return true;
 }
 
+function ruleLifecycle(rule: RuleRecord, nowMs: number): 'expired' | 'snoozed' | 'ready' {
+  if (typeof rule.expires_at === 'number' && nowMs >= rule.expires_at) return 'expired';
+  if (typeof rule.snoozed_until === 'number' && nowMs < rule.snoozed_until) return 'snoozed';
+  return 'ready';
+}
+
 async function resolveCronMarketDataInternal(
   rules: RuleRecord[],
   fetchImpl: typeof fetch = fetch,
@@ -340,6 +346,7 @@ async function resolveCronMarketDataInternal(
 
   for (let idx = 0; idx < rules.length; idx += 1) {
     const rule = rules[idx]!;
+    if (ruleLifecycle(rule, nowMs) !== 'ready') continue;
     let p: Record<string, unknown>;
     try {
       p = JSON.parse(rule.params_json) as Record<string, unknown>;
@@ -1438,7 +1445,8 @@ export async function evaluateActiveRules(
       let pageStoppedEarly = false;
       for (let ruleIdx = 0; ruleIdx < rules.length; ruleIdx += 1) {
         const rule = rules[ruleIdx]!;
-        const unresolved = Boolean(leaseToken && resolution.isRuleUnresolved(rule));
+        const lifecycle = ruleLifecycle(rule, nowMs);
+        const unresolved = Boolean(leaseToken && lifecycle === 'ready' && resolution.isRuleUnresolved(rule));
         if (
           leaseToken &&
           (unresolved ||
@@ -1451,7 +1459,7 @@ export async function evaluateActiveRules(
           break;
         }
         try {
-          if (typeof rule.expires_at === 'number' && nowMs >= rule.expires_at) {
+          if (lifecycle === 'expired') {
             if (rule.kind === 'one_click_settlement') {
               if (await writeGuarded('DELETE FROM rules WHERE profile_id = ? AND rule_id = ?', [rule.profile_id, rule.rule_id], rule)) {
                 hardDeleted += 1;
@@ -1462,9 +1470,7 @@ export async function evaluateActiveRules(
             continue;
           }
 
-          if (typeof rule.snoozed_until === 'number' && nowMs < rule.snoozed_until) {
-            continue;
-          }
+          if (lifecycle === 'snoozed') continue;
 
           const params = JSON.parse(rule.params_json) as Record<string, unknown>;
           const insideCooldown =
