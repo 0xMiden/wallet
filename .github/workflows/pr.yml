@@ -598,7 +598,7 @@ jobs:
           if [ "${{ needs.mock-e2e.result }}" != "$mock_expected" ]; then
             echo "mock-e2e ${{ needs.mock-e2e.result }}, expected $mock_expected"; exit 1; fi
           if [ "${{ needs.markets-visual.result }}" != "$markets_visual_expected" ]; then
-            echo "markets-visual ${{ needs.markets_visual.result }}, expected $markets_visual_expected"; exit 1; fi
+            echo "markets-visual ${{ needs.markets-visual.result }}, expected $markets_visual_expected"; exit 1; fi
           if [ "${{ needs.native-toolbar.result }}" != "success" ]; then
             echo "native-toolbar ${{ needs.native-toolbar.result }}, expected success"; exit 1; fi
           echo "unit, mock-e2e, markets-visual and native-toolbar ok"
