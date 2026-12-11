@@ -1,34 +1,21 @@
-import type { RpcClient } from '@miden-sdk/miden-sdk/lazy';
-
 import { ITransactionStatus } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 
 import { restoreClaimPacketsFromHistoryTransactions, syncClaimPacketStatuses } from './recovery';
-import { checkPacketSlotStatuses } from './transport';
+import type { ClaimHistorySpentLookup } from './transport';
 import type { IClaimPacketRecord, IClaimPacketSlotRecord } from './types';
 
 const reclaimSettlement = (packId: string, noteId: string) => ({
   claimPacketReclaimSettlement: { packId, noteIds: [noteId] }
 });
 
-jest.mock('./transport', () => ({
-  checkPacketSlotStatuses: jest.fn(async ({ slots }: { slots: { noteId: string; nullifierHex: string }[] }) => {
-    const map = new Map();
-    for (const s of slots) {
-      map.set(s.noteId.toLowerCase(), {
-        noteId: s.noteId.toLowerCase(),
-        nullifierHex: s.nullifierHex.toLowerCase(),
-        isCommitted: true,
-        isSpent: s.noteId.toLowerCase().endsWith('0'),
-        spentAtBlock: s.noteId.toLowerCase().endsWith('0') ? 45 : undefined
-      });
-    }
-    return map;
-  })
-}));
+const lookupSpentNullifiers = jest.fn<ReturnType<ClaimHistorySpentLookup>, Parameters<ClaimHistorySpentLookup>>(
+  async nullifiers => new Map(nullifiers.filter(hex => hex.endsWith('0')).map(hex => [hex.toLowerCase(), 45]))
+);
 
 describe('claim-links recovery reconciliation', () => {
   beforeEach(async () => {
+    lookupSpentNullifiers.mockClear();
     await Repo.db.open();
     await Repo.transactions.clear();
     await Repo.claimPackets.clear();
@@ -79,6 +66,7 @@ describe('claim-links recovery reconciliation', () => {
       packet.slots = packet.slots.map(slot => ({
         ...slot,
         noteId: `${packet.packId}-${slot.index}`,
+        nullifier: `${packet.packId}-${slot.index}-nullifier`,
         status: 'expired'
       }));
       return packet;
@@ -86,8 +74,6 @@ describe('claim-links recovery reconciliation', () => {
     const foreign = makePacket('batch-devnet', { network: 'devnet', txId: undefined, createdAt: 20 });
     foreign.slots = foreign.slots.map(slot => ({ ...slot, status: 'unclaimed' }));
     await Repo.claimPackets.bulkAdd([...packets, foreign]);
-    const lookup = jest.mocked(checkPacketSlotStatuses);
-    lookup.mockClear();
 
     let finishFirstLookup = () => {};
     const firstLookupPending = new Promise<void>(resolve => {
@@ -97,29 +83,31 @@ describe('claim-links recovery reconciliation', () => {
     const firstLookupStarted = new Promise<void>(resolve => {
       notifyFirstLookup = resolve;
     });
-    lookup.mockImplementationOnce(async () => {
+    lookupSpentNullifiers.mockImplementationOnce(async () => {
       notifyFirstLookup();
       await firstLookupPending;
-      return new Map();
+      throw new Error('history batch unavailable');
     });
 
-    const rpcClient: RpcClient = Object.create(null);
-    const options = { network: packets[0]!.network, rpcClient };
+    const options = { network: packets[0]!.network, lookupSpentNullifiers };
     const refresh = syncClaimPacketStatuses(options);
     await firstLookupStarted;
     try {
-      expect(lookup).toHaveBeenCalledTimes(1);
+      expect(lookupSpentNullifiers).toHaveBeenCalledTimes(1);
     } finally {
       finishFirstLookup();
       await refresh;
     }
 
-    const batches = lookup.mock.calls.map(([{ slots, createdAtBlock }]) => ({ size: slots.length, createdAtBlock }));
+    const batches = lookupSpentNullifiers.mock.calls.map(([nullifiers, createdAtBlock]) => ({
+      size: nullifiers.length,
+      createdAtBlock
+    }));
     expect(batches).toEqual([
       { size: 32, createdAtBlock: 11 },
       { size: 2, createdAtBlock: 10 }
     ]);
-    expect(lookup.mock.calls.flatMap(([{ slots }]) => slots.map(slot => slot.noteId))).not.toContain('0xnote0');
+    expect(lookupSpentNullifiers.mock.calls.flatMap(([nullifiers]) => nullifiers)).not.toContain('0xnull0');
     expect(await Repo.claimPackets.get(foreign.packId)).toEqual(foreign);
   });
 
@@ -129,15 +117,11 @@ describe('claim-links recovery reconciliation', () => {
       const packet = makePacket('unmatched-network', { txId: undefined });
       packet.slots = packet.slots.map(slot => ({ ...slot, status: 'unclaimed' }));
       await Repo.claimPackets.put(packet);
-      const lookup = jest.mocked(checkPacketSlotStatuses);
-      lookup.mockClear();
-
-      const rpcClient: RpcClient = Object.create(null);
-      const options = { network, rpcClient, currentBlockHeight: 60 };
+      const options = { network, lookupSpentNullifiers, currentBlockHeight: 60 };
       const [updated] = await syncClaimPacketStatuses(options);
 
       expect(updated?.slots.map(slot => slot.status)).toEqual(['unclaimed', 'unclaimed']);
-      expect(lookup).not.toHaveBeenCalled();
+      expect(lookupSpentNullifiers).not.toHaveBeenCalled();
     }
   );
 
@@ -175,20 +159,14 @@ describe('claim-links recovery reconciliation', () => {
       { ...receipt, id: 'tx-partial-reclaim', transactionId: 'chain-partial-reclaim', extraInputs },
       { ...receipt, id: 'tx-other-packet', extraInputs: reclaimSettlement('other-packet', '0xnote0') }
     ]);
-    jest.mocked(checkPacketSlotStatuses).mockImplementationOnce(async () => {
+    lookupSpentNullifiers.mockImplementationOnce(async () => {
       await Repo.claimPackets.update(packet.packId, {
         slots: packet.slots.map(slot => (slot.index === 1 ? { ...slot, status: 'claimed', claimedAt: 1700 } : slot))
       });
-      return new Map(
-        packet.slots.map(slot => [
-          slot.noteId,
-          { noteId: slot.noteId, nullifierHex: slot.nullifier, isCommitted: true, isSpent: true }
-        ])
-      );
+      return new Map(packet.slots.map(slot => [slot.nullifier, 45]));
     });
-    const rpcClient: RpcClient = Object.create(null);
 
-    await syncClaimPacketStatuses({ network: 'testnet', rpcClient, currentBlockHeight: 60 });
+    await syncClaimPacketStatuses({ network: 'testnet', lookupSpentNullifiers, currentBlockHeight: 60 });
 
     expect((await Repo.claimPackets.get(packet.packId))?.slots).toEqual([
       expect.objectContaining({ status: 'claimed' }),
@@ -208,18 +186,12 @@ describe('claim-links recovery reconciliation', () => {
     const lookupStarted = new Promise<void>(resolve => {
       startLookup = resolve;
     });
-    jest.mocked(checkPacketSlotStatuses).mockImplementationOnce(async ({ slots }) => {
+    lookupSpentNullifiers.mockImplementationOnce(async () => {
       startLookup();
       await lookupCanFinish;
-      return new Map(
-        slots.map(slot => [
-          slot.noteId,
-          { noteId: slot.noteId, nullifierHex: slot.nullifierHex, isCommitted: true, isSpent: false }
-        ])
-      );
+      return new Map();
     });
-    const rpcClient: RpcClient = Object.create(null);
-    const refresh = syncClaimPacketStatuses({ network: 'testnet', rpcClient, currentBlockHeight: 60 });
+    const refresh = syncClaimPacketStatuses({ network: 'testnet', lookupSpentNullifiers, currentBlockHeight: 60 });
 
     await lookupStarted;
     try {
@@ -259,13 +231,13 @@ describe('claim-links recovery reconciliation', () => {
                 txId: 'newer-reclaim'
               }))
             };
-      jest.mocked(checkPacketSlotStatuses).mockImplementationOnce(async () => {
+      lookupSpentNullifiers.mockImplementationOnce(async () => {
         await Repo.claimPackets.put(replacement);
         return new Map();
       });
 
       expect(
-        await syncClaimPacketStatuses({ network: 'testnet', rpcClient: {} as RpcClient, currentBlockHeight: 60 })
+        await syncClaimPacketStatuses({ network: 'testnet', lookupSpentNullifiers, currentBlockHeight: 60 })
       ).toEqual([replacement]);
       expect(await Repo.claimPackets.get(packet.packId)).toEqual(replacement);
     }
@@ -285,7 +257,7 @@ describe('claim-links recovery reconciliation', () => {
 
     const updated = await syncClaimPacketStatuses({
       network: 'testnet',
-      rpcClient: {} as RpcClient,
+      lookupSpentNullifiers,
       currentBlockHeight: 55
     });
 
@@ -357,7 +329,7 @@ describe('claim-links recovery reconciliation', () => {
     });
     const reclaimed = await syncClaimPacketStatuses({
       network: 'testnet',
-      rpcClient: {} as RpcClient,
+      lookupSpentNullifiers,
       currentBlockHeight: 60
     });
     expect(reclaimed[0]!.slots[0]!.status).toBe('reclaimed');
@@ -441,7 +413,7 @@ describe('claim-links recovery reconciliation', () => {
     expect(noArgsRes).toHaveLength(3);
     const beforeExpiryRpc = await syncClaimPacketStatuses({
       network: 'testnet',
-      rpcClient: {} as RpcClient,
+      lookupSpentNullifiers,
       currentBlockHeight: 10
     });
     expect(beforeExpiryRpc.find(p => p.packId === 'pack-claimed-role')?.slots[0]?.status).toBe('unclaimed');
@@ -476,16 +448,15 @@ describe('claim-links recovery reconciliation', () => {
         ]
       })
     );
-    const { checkPacketSlotStatuses } = jest.requireMock('./transport') as { checkPacketSlotStatuses: jest.Mock };
-    checkPacketSlotStatuses.mockResolvedValueOnce(
+    lookupSpentNullifiers.mockResolvedValueOnce(
       new Map([
-        ['0xnote0', { noteId: '0xnote0', nullifierHex: '0xnull0', isCommitted: true, isSpent: true }],
-        ['0xnote1', { noteId: '0xnote1', nullifierHex: '0xnull1', isCommitted: true, isSpent: true, spentAtBlock: 15 }]
+        ['0xnull0', 15],
+        ['0xnull1', 15]
       ])
     );
     const syncedClaimed = await syncClaimPacketStatuses({
       network: 'testnet',
-      rpcClient: {} as RpcClient,
+      lookupSpentNullifiers,
       currentBlockHeight: 20
     });
     const updatedPack = syncedClaimed.find(p => p.packId === 'pack-reclaimed-role');
@@ -758,16 +729,15 @@ describe('claim-links recovery reconciliation', () => {
         ]
       })
     );
-    const { checkPacketSlotStatuses } = jest.requireMock('./transport') as { checkPacketSlotStatuses: jest.Mock };
-    checkPacketSlotStatuses.mockResolvedValueOnce(
+    lookupSpentNullifiers.mockResolvedValueOnce(
       new Map([
-        ['0xnote0', { noteId: '0xnote0', nullifierHex: '0xnull0', isCommitted: true, isSpent: true, spentAtBlock: 20 }],
-        ['0xnote1', { noteId: '0xnote1', nullifierHex: '0xnull1', isCommitted: true, isSpent: true, spentAtBlock: 60 }]
+        ['0xnull0', 20],
+        ['0xnull1', 60]
       ])
     );
     const perNote = await syncClaimPacketStatuses({
       network: 'testnet',
-      rpcClient: {} as RpcClient,
+      lookupSpentNullifiers,
       currentBlockHeight: 70
     });
     expect(perNote[0]?.slots[0]?.status).toBe('claimed');

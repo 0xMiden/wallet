@@ -1,7 +1,7 @@
 import { type IConsumeClaimPacketExtraInputs, type ITransaction, ITransactionStatus } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 
-import { checkPacketSlotStatuses } from './transport';
+import type { ClaimHistorySpentLookup } from './transport';
 import type { ClaimPacketNetwork, IClaimPacketRecord, IClaimPacketSlotRecord } from './types';
 
 const HISTORY_RPC_BATCH_SIZE = 32;
@@ -190,7 +190,7 @@ async function persistClaimPacketSlots(
 
 export async function syncClaimPacketStatuses(options?: {
   network?: ClaimPacketNetwork;
-  rpcClient?: Parameters<typeof checkPacketSlotStatuses>[0]['rpcClient'];
+  lookupSpentNullifiers?: ClaimHistorySpentLookup;
   currentBlockHeight?: number;
   storedPackets?: IClaimPacketRecord[];
 }): Promise<IClaimPacketRecord[]> {
@@ -198,10 +198,10 @@ export async function syncClaimPacketStatuses(options?: {
   const network = options?.network;
   if (network === undefined) return packets;
 
-  const rpcClient = options?.rpcClient;
+  const lookupSpentNullifiers = options?.lookupSpentNullifiers;
   const currentBlock = options?.currentBlockHeight ?? 0;
   const spentSlots = new Set<IClaimPacketSlotRecord>();
-  if (rpcClient) {
+  if (lookupSpentNullifiers) {
     const activeSlots = packets
       .filter(packet => packet.network === network)
       .flatMap(packet =>
@@ -212,14 +212,12 @@ export async function syncClaimPacketStatuses(options?: {
     for (let i = 0; i < activeSlots.length; i += HISTORY_RPC_BATCH_SIZE) {
       const batch = activeSlots.slice(i, i + HISTORY_RPC_BATCH_SIZE);
       try {
-        const statuses = await checkPacketSlotStatuses({
-          slots: batch.map(({ slot }) => ({ noteId: slot.noteId, nullifierHex: slot.nullifier })),
-          createdAtBlock: Math.min(...batch.map(item => item.createdAtBlock)),
-          rpcClient
-        });
+        const spent = await lookupSpentNullifiers(
+          batch.map(({ slot }) => slot.nullifier),
+          Math.min(...batch.map(item => item.createdAtBlock))
+        );
         for (const { slot } of batch) {
-          const status = statuses.get(slot.noteId.toLowerCase());
-          if (status?.isSpent && status.nullifierHex === slot.nullifier.toLowerCase()) spentSlots.add(slot);
+          if (spent.has(slot.nullifier.toLowerCase())) spentSlots.add(slot);
         }
       } catch {
         // A failed batch must not hold up the rest of the stored history.

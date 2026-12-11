@@ -11,9 +11,9 @@ jest.mock('lib/store', () => ({
   getIntercom: () => ({ request: (...args: unknown[]) => mockIntercomRequest(...args) })
 }));
 
-const mockCreateClaimHistoryRpcClient = jest.fn();
+const mockCreateClaimHistorySpentLookup = jest.fn();
 jest.mock('lib/miden/claim-links/transport', () => ({
-  createClaimHistoryRpcClient: (network: string) => mockCreateClaimHistoryRpcClient(network)
+  createClaimHistorySpentLookup: (network: string) => mockCreateClaimHistorySpentLookup(network)
 }));
 
 const mockUnstageIMessagePacket = jest.fn<Promise<void>, [string]>(async () => undefined);
@@ -374,7 +374,7 @@ describe('RedPacketsScreen', () => {
 
     expect(await screen.findByTestId('red-packets-error')).toHaveTextContent('rpc sync error');
     expect(screen.getByTestId('packet-card-pack-sent-1')).toBeInTheDocument();
-    expect(mockCreateClaimHistoryRpcClient).toHaveBeenCalledWith('testnet');
+    expect(mockCreateClaimHistorySpentLookup).toHaveBeenCalledWith('testnet');
     expect(mockUnstageIMessagePacket).not.toHaveBeenCalled();
   });
 

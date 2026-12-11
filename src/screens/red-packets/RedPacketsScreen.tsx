@@ -19,7 +19,7 @@ import {
 } from 'lib/miden/claim-links/queue';
 import { reconcileStoredClaimPackets, syncClaimPacketStatuses } from 'lib/miden/claim-links/recovery';
 import { unstageIMessagePacket } from 'lib/miden/claim-links/share';
-import { createClaimHistoryRpcClient } from 'lib/miden/claim-links/transport';
+import { createClaimHistorySpentLookup } from 'lib/miden/claim-links/transport';
 import type { ClaimPacketNetwork, IClaimPacketRecord } from 'lib/miden/claim-links/types';
 import { useAllTokensBaseMetadata, useNetwork } from 'lib/miden/front';
 import { WalletMessageType } from 'lib/shared/types';
@@ -87,7 +87,7 @@ export const RedPacketsScreen: FC = () => {
           network,
           currentBlockHeight: blockHeight,
           storedPackets,
-          rpcClient: createClaimHistoryRpcClient(network)
+          lookupSpentNullifiers: createClaimHistorySpentLookup(network)
         });
         if (!isCurrent()) return;
         setPackets(list);

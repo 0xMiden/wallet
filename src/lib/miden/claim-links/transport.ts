@@ -55,26 +55,55 @@ export interface SlotStatusCheckResult {
   isSpent: boolean;
 }
 
-type ClaimPacketStatusRpc = Pick<RpcClient, 'getNullifierCommitHeights' | 'getNotesById'>;
+export type ClaimHistorySpentLookup = (
+  nullifiers: readonly string[],
+  createdAtBlock: number
+) => Promise<Map<string, number>>;
+const unsettledHistoryReads = new Map<string, number>();
+const MAX_UNSETTLED_HISTORY_READS = 2;
 
-export function createClaimHistoryRpcClient(network: ClaimPacketNetwork): ClaimPacketStatusRpc | undefined {
+export function createClaimHistorySpentLookup(network: ClaimPacketNetwork): ClaimHistorySpentLookup | undefined {
   if (process.env.MIDEN_USE_MOCK_CLIENT === 'true') return undefined;
   const networkName = network === 'local' ? 'localnet' : network;
   const rpcUrl = getEffectiveRpcUrl();
 
-  // A timed-out WASM read can still be running. Each attempt owns its client until it settles.
-  const read = <T>(run: (rpc: RpcClient) => Promise<T>, label: string): Promise<T> =>
-    withRpcTimeout(() => {
-      if (getEffectiveNetworkName() !== networkName || getEffectiveRpcUrl() !== rpcUrl) {
-        throw new Error('Claim packet history network changed');
-      }
-      return readWithOwnRpcClient(run);
-    }, label);
+  return async (nullifiers, createdAtBlock) => {
+    if (nullifiers.length === 0) return new Map();
+    try {
+      await ensureSdkWasmReady();
+      const updates = await withRpcTimeout(() => {
+        if (getEffectiveNetworkName() !== networkName || getEffectiveRpcUrl() !== rpcUrl) {
+          throw new Error('Claim packet history network changed');
+        }
+        const active = unsettledHistoryReads.get(rpcUrl) ?? 0;
+        if (active >= MAX_UNSETTLED_HISTORY_READS)
+          throw new Error('Previous claim packet history reads are still active');
 
-  return {
-    getNullifierCommitHeights: (...args) =>
-      read(rpc => rpc.getNullifierCommitHeights(...args), 'claim history nullifiers'),
-    getNotesById: (...args) => read(rpc => rpc.getNotesById(...args), 'claim history notes')
+        // The timeout ends the wait. Only native settlement releases capacity.
+        unsettledHistoryReads.set(rpcUrl, active + 1);
+        const settled = () => {
+          const remaining = (unsettledHistoryReads.get(rpcUrl) ?? 1) - 1;
+          if (remaining > 0) unsettledHistoryReads.set(rpcUrl, remaining);
+          else unsettledHistoryReads.delete(rpcUrl);
+        };
+        try {
+          const pending = readWithOwnRpcClient(rpc =>
+            rpc.getNullifierCommitHeights(
+              nullifiers.map(hex => Word.fromHex(hex)),
+              Math.max(0, createdAtBlock - 1)
+            )
+          );
+          void pending.then(settled, settled);
+          return pending;
+        } catch (error) {
+          settled();
+          throw error;
+        }
+      }, 'claim history nullifiers');
+      return spentNullifierHeights(updates);
+    } catch {
+      return new Map();
+    }
   };
 }
 
@@ -270,7 +299,7 @@ export async function withClaimRpcClient<T>(read: (rpcClient: RpcClient | undefi
 export async function checkPacketSlotStatuses(params: {
   slots: readonly { noteId: string; nullifierHex: string }[];
   createdAtBlock: number;
-  rpcClient?: ClaimPacketStatusRpc;
+  rpcClient?: RpcClient;
   requireNullifierStatus?: boolean;
 }): Promise<Map<string, SlotStatusCheckResult>> {
   const { slots, createdAtBlock, rpcClient } = params;
@@ -292,22 +321,7 @@ export async function checkPacketSlotStatuses(params: {
   }
   const fetchedNotes = await rpcClient.getNotesById(noteIds).catch(() => []);
 
-  const spentByNullifier = new Map<string, number>();
-  for (const update of nullifierUpdates) {
-    const u = update as unknown as {
-      nullifier?: Word | (() => Word);
-      blockNum?: number | (() => number);
-      block_num?: number;
-    };
-    const nullifierWord = typeof u.nullifier === 'function' ? u.nullifier() : u.nullifier;
-    const hex = nullifierWord ? nullifierWord.toHex().toLowerCase() : undefined;
-    const height =
-      typeof u.blockNum === 'function' ? u.blockNum() : typeof u.blockNum === 'number' ? u.blockNum : u.block_num;
-    if (hex && typeof height === 'number') {
-      spentByNullifier.set(hex, height);
-    }
-  }
-
+  const spentByNullifier = spentNullifierHeights(nullifierUpdates);
   const committedNoteIds = new Set<string>();
   for (const fetched of fetchedNotes) {
     committedNoteIds.add(fetched.noteId.toString().toLowerCase());
@@ -327,6 +341,25 @@ export async function checkPacketSlotStatuses(params: {
   }
 
   return results;
+}
+
+function spentNullifierHeights(
+  updates: Awaited<ReturnType<RpcClient['getNullifierCommitHeights']>>
+): Map<string, number> {
+  const heights = new Map<string, number>();
+  for (const update of updates) {
+    const u = update as unknown as {
+      nullifier?: Word | (() => Word);
+      blockNum?: number | (() => number);
+      block_num?: number;
+    };
+    const nullifierWord = typeof u.nullifier === 'function' ? u.nullifier() : u.nullifier;
+    const hex = nullifierWord ? nullifierWord.toHex().toLowerCase() : undefined;
+    const height =
+      typeof u.blockNum === 'function' ? u.blockNum() : typeof u.blockNum === 'number' ? u.blockNum : u.block_num;
+    if (hex && typeof height === 'number') heights.set(hex, height);
+  }
+  return heights;
 }
 
 /**

@@ -15,7 +15,7 @@ import {
 } from './lifecycle';
 import { encodeClaimLinkUrl, parseClaimLinkUrl } from './payload';
 import * as transportModule from './transport';
-import { checkPacketSlotStatuses, createClaimHistoryRpcClient, importReconstructedPacketNote } from './transport';
+import { checkPacketSlotStatuses, createClaimHistorySpentLookup, importReconstructedPacketNote } from './transport';
 
 const mockRpcFree = jest.fn();
 const mockRpcClientCtor = jest.fn((..._args: unknown[]) => ({ free: mockRpcFree }));
@@ -730,21 +730,18 @@ describe('claim-links lifecycle & transport', () => {
       }),
       getNotesById: jest.fn(async () => [])
     };
-    mockRpcClientCtor.mockReturnValueOnce(rpc).mockReturnValueOnce(rpc).mockReturnValueOnce(rpc);
+    mockRpcClientCtor.mockReturnValueOnce(rpc).mockReturnValueOnce(rpc);
 
     try {
       const name = getEffectiveNetworkName();
-      const rpcClient = createClaimHistoryRpcClient(name === 'localnet' ? 'local' : name);
-      const statuses = await checkPacketSlotStatuses({
-        slots: [{ noteId: '0x01', nullifierHex: '0x02' }],
-        createdAtBlock: 10,
-        rpcClient
-      });
+      const lookup = createClaimHistorySpentLookup(name === 'localnet' ? 'local' : name);
+      const heights = await lookup?.(['0x02'], 10);
 
-      expect(statuses.get('0x01')).toEqual(expect.objectContaining({ isSpent: true, spentAtBlock: 25 }));
+      expect(heights?.get('0x02')).toBe(25);
       expect(attempts).toBe(2);
       const calls = rpc.getNullifierCommitHeights.mock.calls;
       expect(calls[1]?.[0][0]).not.toBe(calls[0]?.[0][0]);
+      expect(rpc.getNotesById).not.toHaveBeenCalled();
     } finally {
       mockRpcClientCtor.mockReset().mockReturnValue({ free: mockRpcFree });
       if (priorMockMode === undefined) delete process.env.MIDEN_USE_MOCK_CLIENT;
@@ -778,9 +775,8 @@ describe('claim-links lifecycle & transport', () => {
     try {
       const name = getEffectiveNetworkName();
       const network = name === 'localnet' ? 'local' : name;
-      const rpcClient = createClaimHistoryRpcClient(network);
-      const check = (noteId: string, client = rpcClient) =>
-        checkPacketSlotStatuses({ slots: [{ noteId, nullifierHex: '0x02' }], createdAtBlock: 10, rpcClient: client });
+      const lookup = createClaimHistorySpentLookup(network);
+      const check = (nullifier: string, read = lookup) => read?.([nullifier], 10);
       const statuses = check('0x01');
       await jest.advanceTimersByTimeAsync(30_001);
       await expect(statuses).resolves.toEqual(new Map());
@@ -794,7 +790,7 @@ describe('claim-links lifecycle & transport', () => {
       expect(retry.rpc.free).not.toHaveBeenCalled();
 
       const nextBatch = check('0x03');
-      const nextRefresh = check('0x04', createClaimHistoryRpcClient(network));
+      const nextRefresh = check('0x04', createClaimHistorySpentLookup(network));
       await jest.advanceTimersByTimeAsync(30_001);
       await expect(nextBatch).resolves.toEqual(new Map());
       await expect(nextRefresh).resolves.toEqual(new Map());
@@ -806,7 +802,7 @@ describe('claim-links lifecycle & transport', () => {
       expect(first.rpc.free).toHaveBeenCalledTimes(1);
       expect(retry.rpc.free).toHaveBeenCalledTimes(1);
 
-      const resumed = check('0x05', createClaimHistoryRpcClient(network));
+      const resumed = check('0x05', createClaimHistorySpentLookup(network));
       await jest.advanceTimersByTimeAsync(0);
       expect(reads).toHaveLength(3);
       reads[2]?.finish();
