@@ -50,6 +50,15 @@ jobs:
       - name: Run PushAlertsNotifier tests
         working-directory: android
         run: ./gradlew :app:testDebugUnitTest --tests com.miden.wallet.PushAlertsNotifierTest --console=plain
+      - name: Verify Android test count
+        run: |
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          suite = ET.parse('android/app/build/test-results/testDebugUnitTest/TEST-com.miden.wallet.PushAlertsNotifierTest.xml').getroot()
+          tests, failures, errors = (int(suite.attrib[name]) for name in ('tests', 'failures', 'errors'))
+          print(f'{tests} Android notifier tests, {failures} failures, {errors} errors')
+          assert tests > 0 and failures == errors == 0
+          PY
   ios:
     if: inputs.validate_ios
     name: iOS reset alert regression
