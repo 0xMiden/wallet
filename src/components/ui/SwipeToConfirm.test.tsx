@@ -2,6 +2,8 @@ import React from 'react';
 
 import { createEvent, fireEvent, render, screen } from '@testing-library/react';
 
+import { hapticLight, hapticMedium } from 'lib/mobile/haptics';
+
 import { SwipeToConfirm } from './SwipeToConfirm';
 
 jest.mock('lib/mobile/haptics', () => ({ hapticLight: jest.fn(), hapticMedium: jest.fn() }));
@@ -129,6 +131,22 @@ describe('SwipeToConfirm', () => {
 
       send('pointerUp', at(260, 3000));
       expect(onConfirm).toHaveBeenCalledTimes(1);
+    });
+
+    it('supports haptic={false} without firing light or medium haptics on drag and confirm', () => {
+      jest.clearAllMocks();
+      const onConfirm = jest.fn();
+      render(<SwipeToConfirm label="Swipe to trade" accent="perps" haptic={false} onConfirm={onConfirm} />);
+
+      expect(screen.getByRole('button')).toHaveClass('bg-accent-perps');
+
+      send('pointerDown', at(0, 1));
+      send('pointerMove', at(260, 2000));
+      send('pointerUp', at(260, 3000));
+
+      expect(onConfirm).toHaveBeenCalledTimes(1);
+      expect(hapticLight).not.toHaveBeenCalled();
+      expect(hapticMedium).not.toHaveBeenCalled();
     });
   });
 });

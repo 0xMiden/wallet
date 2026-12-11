@@ -122,3 +122,13 @@ it('renders the title row and the rule, and no filter row, on a tab root that do
   // the point of the shared band; its body adds no top padding of its own.
   expect(header.nextElementSibling).toHaveClass('mx-4', 'mb-2', 'h-1', 'bg-fill');
 });
+
+it('forwards optional onBack, backTestId, and focusTitleOnMount to TabHeader', () => {
+  const onBack = jest.fn();
+  render(<TabRootHeader title="Activity" onBack={onBack} backTestId="custom-back" focusTitleOnMount />);
+
+  const backBtn = screen.getByTestId('custom-back');
+  fireEvent.click(backBtn);
+  expect(onBack).toHaveBeenCalledTimes(1);
+  expect(document.activeElement).toBe(screen.getByTestId('tab-header-title'));
+});

@@ -88,11 +88,14 @@ import { ReactComponent as List } from './list.svg';
 import { ReactComponent as Loader } from './loader.svg';
 import { ReactComponent as LockFilled } from './lock-filled.svg';
 import { ReactComponent as Lock } from './lock.svg';
+import { ReactComponent as Markets } from './markets.svg';
 import { ReactComponent as MidenLogoWhite } from './miden-logo-white.svg';
 import { ReactComponent as MidenLogo } from './miden-logo.svg';
 import { ReactComponent as More } from './more.svg';
 import { ReactComponent as PendingNotes } from './pending-notes.svg';
+import { ReactComponent as Perps } from './perps.svg';
 import { ReactComponent as PhoneRestore } from './phone-restore.svg';
+import { ReactComponent as Predictions } from './predictions.svg';
 import { ReactComponent as ProfileApps } from './profile-apps.svg';
 import { ReactComponent as ProfileBadge } from './profile-badge.svg';
 import { ReactComponent as QrScan } from './qr-scan.svg';
@@ -212,9 +215,12 @@ export enum IconName {
   Bolt = 'bolt',
   Lock = 'lock',
   LockFilled = 'lock-filled',
+  Markets = 'markets',
   ShieldCheck = 'shield-check',
   More = 'more',
   PendingNotes = 'pending-notes',
+  Perps = 'perps',
+  Predictions = 'predictions',
   QrScan = 'qr-scan',
   PhoneRestore = 'phone-restore',
   Refresh = 'refresh',
@@ -428,10 +434,16 @@ const IconSwitch = (props: IconProps) => {
       return <Lock {...props} />;
     case IconName.LockFilled:
       return <LockFilled {...props} />;
+    case IconName.Markets:
+      return <Markets {...props} />;
     case IconName.ShieldCheck:
       return <ShieldCheck {...props} />;
     case IconName.More:
       return <More {...props} />;
+    case IconName.Perps:
+      return <Perps {...props} />;
+    case IconName.Predictions:
+      return <Predictions {...props} />;
     case IconName.QrScan:
       return <QrScan {...props} />;
     case IconName.PhoneRestore:

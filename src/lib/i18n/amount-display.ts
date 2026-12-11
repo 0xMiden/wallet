@@ -2,6 +2,12 @@ import BigNumber from 'bignumber.js';
 
 import { getAdaptiveDecimalPlaces, isDisplayable, MAX_DISPLAY_DECIMAL_PLACES } from './adaptive-precision';
 
+export const REDACTED_AMOUNT_TEXT = '••••••';
+
+export function formatPrivateAmount(displayValue: string, hidden: boolean): string {
+  return hidden ? REDACTED_AMOUNT_TEXT : displayValue;
+}
+
 export type AmountFormatting = 'adaptive' | 'exact' | 'fixed';
 export type AmountRounding = 'up' | 'down' | 'nearest';
 export type DisplayAmount = BigNumber.Value | bigint;

@@ -164,6 +164,72 @@ describe('mainnet nightly workflow', () => {
     expect(main).toContain('deposit_address_only needs E2E_MAINNET_RELAY_BASE_URL and no other selection or approval.');
   });
 
+  it('runs the live Perps mainnet loop after USDCx bridges and publishes its sanitized summary', () => {
+    const main = jobText('mainnet-nightly');
+    const usdcx = main.indexOf('yarn playwright test mainnet-bridge-loop.spec.ts');
+    const perpsRun = main.indexOf('yarn playwright test mainnet-perps-loop.spec.ts');
+    const summaryStep = main.indexOf('      - name: Publish the perps summary\n');
+    expect(perpsRun).toBeGreaterThan(usdcx);
+    expect(summaryStep).toBeGreaterThan(perpsRun);
+    expect(main).toContain(
+      'E2E_PLAYWRIGHT_OUTPUT_DIR=test-results/mainnet-perps-loop bash scripts/wallet-e2e/run.sh perps-round-trip xvfb-run -a yarn playwright test mainnet-perps-loop.spec.ts --config playwright.mainnet.config.ts --retries=0'
+    );
+    const runStep = main.slice(
+      main.indexOf('      - name: Run perps mainnet round trip\n'),
+      main.indexOf('\n      - name:', main.indexOf('      - name: Run perps mainnet round trip\n') + 1)
+    );
+    for (const guard of [
+      '!inputs.swaps_only',
+      '!inputs.bridges_only',
+      '!inputs.loops_only',
+      "recovery_only != 'true'",
+      "recovery_cleared == 'true'",
+      "legacy_cleared == 'true'",
+      "native-roundtrip.outcome == 'success'"
+    ]) {
+      expect(runStep).toContain(guard);
+    }
+    const publishBody = main.slice(summaryStep, main.indexOf('\n      - name:', summaryStep + 1));
+    expect(publishBody).toMatch(/\n {8}if: always\(\)\n/);
+    expect(publishBody).toContain('test-results/mainnet-perps-summary.md');
+    expect(main).toContain('test-results/mainnet-perps-summary.json');
+    expect(main).toContain('REPORT_INVOCATION_PERPS_ROUND_TRIP: ${{ steps.wallet-observe-perps-round-trip.outcome }}');
+  });
+
+  it('runs the live Predictions mainnet loop after Perps and publishes its sanitized summary', () => {
+    const main = jobText('mainnet-nightly');
+    const perpsRun = main.indexOf('yarn playwright test mainnet-perps-loop.spec.ts');
+    const predictionsRun = main.indexOf('yarn playwright test mainnet-predictions-loop.spec.ts');
+    const summaryStep = main.indexOf('      - name: Publish the predictions summary\n');
+    expect(predictionsRun).toBeGreaterThan(perpsRun);
+    expect(summaryStep).toBeGreaterThan(predictionsRun);
+    expect(main).toContain(
+      'E2E_PLAYWRIGHT_OUTPUT_DIR=test-results/mainnet-predictions-loop bash scripts/wallet-e2e/run.sh predictions-round-trip xvfb-run -a yarn playwright test mainnet-predictions-loop.spec.ts --config playwright.mainnet.config.ts --retries=0'
+    );
+    const runStep = main.slice(
+      main.indexOf('      - name: Run predictions mainnet round trip\n'),
+      main.indexOf('\n      - name:', main.indexOf('      - name: Run predictions mainnet round trip\n') + 1)
+    );
+    for (const guard of [
+      '!inputs.swaps_only',
+      '!inputs.bridges_only',
+      '!inputs.loops_only',
+      "recovery_only != 'true'",
+      "recovery_cleared == 'true'",
+      "legacy_cleared == 'true'",
+      "native-roundtrip.outcome == 'success'"
+    ]) {
+      expect(runStep).toContain(guard);
+    }
+    const publishBody = main.slice(summaryStep, main.indexOf('\n      - name:', summaryStep + 1));
+    expect(publishBody).toMatch(/\n {8}if: always\(\)\n/);
+    expect(publishBody).toContain('test-results/mainnet-predictions-summary.md');
+    expect(main).toContain('test-results/mainnet-predictions-summary.json');
+    expect(main).toContain(
+      'REPORT_INVOCATION_PREDICTIONS_ROUND_TRIP: ${{ steps.wallet-observe-predictions-round-trip.outcome }}'
+    );
+  });
+
   it('fails the AggLayer job when the Ethereum key is empty', () => {
     const agglayer = jobText('mainnet-agglayer');
     const guard = agglayer.indexOf('E2E_MAINNET_EVM_KEY is empty');

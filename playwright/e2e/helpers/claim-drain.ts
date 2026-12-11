@@ -29,7 +29,7 @@ export interface PendingSample {
   loading: boolean;
 }
 
-const ACTIVITY_PANE = `document.querySelector('[data-tab-pane="activity"]:not([inert])')`;
+const ACTIVITY_PANE = `document.querySelector('[data-page-layer="/history"]:not([inert])')`;
 const ACCEPT_ALL = `pane?.querySelector('[data-testid="pending-row-accept-all"]')`;
 const IS_BUSY = `(b.disabled || b.getAttribute('aria-disabled') === 'true' || b.getAttribute('aria-busy') === 'true')`;
 

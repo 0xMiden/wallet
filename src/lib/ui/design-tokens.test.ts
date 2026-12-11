@@ -68,7 +68,10 @@ const TOKENS = [
   'negative-tint',
   'positive-tint-ink',
   'pending-tint-ink',
-  'negative-tint-ink'
+  'negative-tint-ink',
+  'well',
+  'lens-raised',
+  'lens-muted'
 ];
 
 describe.each([':root', '.dark'] as const)('design tokens in %s', selector => {
@@ -103,7 +106,10 @@ describe.each([':root', '.dark'] as const)('design tokens in %s', selector => {
     ['positive-tint-ink', 'page'],
     ['negative-tint-ink', 'page'],
     // StatusBadge's neutral tone (cancelled, reclaimed, unavailable, not connected).
-    ['ink', 'fill-pressed']
+    ['ink', 'fill-pressed'],
+    // MarketsLensRail well & raised pill contrast parity.
+    ['lens-muted', 'well'],
+    ['ink', 'lens-raised']
   ])('%s on %s reads at 4.5:1 or better', (text, surface) => {
     expect(contrast(vRequired(text), vRequired(surface))).toBeGreaterThanOrEqual(4.5);
   });
@@ -323,6 +329,46 @@ const ACTION_CARD = [
   ['swap', 'purple']
 ] as const;
 const FLOWS = ['send', 'receive', 'earn', 'swap'] as const;
+const PERPS_THEME_COLORS = {
+  ':root': {
+    perps: '#477c82',
+    tint: '#e9eff0',
+    ink: '#3a696e',
+    on: '#ffffff',
+    tx: '#477c82'
+  },
+  '.dark': {
+    perps: '#94c4ca',
+    tint: '#282e2e',
+    ink: '#94c4ca',
+    on: '#191919',
+    tx: '#6d989d'
+  }
+} as const;
+const PREDICTIONS_THEME_COLORS = {
+  ':root': {
+    predictions: '#5b5bd6',
+    tint: '#ebebfa',
+    ink: '#4747b8',
+    on: '#ffffff',
+    tx: '#5b5bd6',
+    yesBg: '#2f7236',
+    yesOn: '#ffffff',
+    noBg: '#b83227',
+    noOn: '#ffffff'
+  },
+  '.dark': {
+    predictions: '#9ea2ff',
+    tint: '#292935',
+    ink: '#9ea2ff',
+    on: '#191919',
+    tx: '#6266d6',
+    yesBg: '#82c48c',
+    yesOn: '#191919',
+    noBg: '#f27469',
+    noOn: '#191919'
+  }
+} as const;
 
 describe('action colours', () => {
   const root = themeVars(':root');
@@ -442,7 +488,9 @@ const FLOW_FILLS = [
   ['send', 'accent-send'],
   ['receive', 'accent-receive'],
   ['earn', 'accent-earn'],
-  ['swap', 'accent-swap']
+  ['swap', 'accent-swap'],
+  ['perps', 'accent-perps'],
+  ['predictions', 'accent-predictions']
 ] as const;
 
 describe.each([':root', '.dark'] as const)('flow on-colours in %s', selector => {
@@ -502,7 +550,13 @@ const BADGE_FILL_ALIASES = [
   'var(--accent-earn)',
   'var(--tx-faucet)',
   '#ba839f',
-  '#777487'
+  '#777487',
+  'var(--action-perps)',
+  'var(--tx-perps)',
+  'var(--accent-perps)',
+  'var(--action-predictions)',
+  'var(--tx-predictions)',
+  'var(--accent-predictions)'
 ] as const;
 
 it.each(BADGE_FILL_ALIASES)('%s is an explicit ARROW_INK entry', fill => {
@@ -646,5 +700,135 @@ describe('testnet recolors the Tailwind primary ramp', () => {
   it('hands inline-style consumers the live accent variable outside a devnet build', () => {
     expect(PRIMARY_HEX).toBe('var(--accent-primary)');
     expect(ACCENT_HEX).toBe('var(--accent-primary)');
+  });
+});
+
+describe('perps flow colours', () => {
+  const root = themeVars(':root');
+  const dark = themeVars('.dark');
+
+  it('draws the perps tab glyph in currentColor without hardcoded hexes', () => {
+    const svg = fs.readFileSync(path.join(__dirname, '../../app/icons/v2/perps.svg'), 'utf8');
+    expect(svg).toContain('currentColor');
+    expect(svg.replace(/xmlns="[^"]*"/, '')).not.toMatch(/#[0-9a-f]{3,8}\b/i);
+  });
+
+  it('wires action-perps, accent-perps, and tx-perps CSS vars and Tailwind tokens', () => {
+    for (const token of [
+      'action-perps',
+      'action-perps-tint',
+      'action-perps-ink',
+      'accent-perps',
+      'accent-perps-tint',
+      'accent-perps-ink',
+      'accent-perps-on',
+      'tx-perps'
+    ]) {
+      expect(config).toContain(`'${token}': 'var(--${token})'`);
+    }
+
+    expect(root['accent-perps']).toBe('var(--action-perps)');
+    expect(root['accent-perps-tint']).toBe('var(--action-perps-tint)');
+    expect(root['accent-perps-ink']).toBe('var(--action-perps-ink)');
+    expect(root['tx-perps']).toBe('var(--action-perps)');
+
+    expect(dark['accent-perps']).toBeUndefined();
+    expect(dark['accent-perps-tint']).toBeUndefined();
+    expect(dark['accent-perps-ink']).toBeUndefined();
+    expect(dark['action-perps-ink']).toBe('var(--action-perps)');
+    expect(dark['tx-perps']).toMatch(/^#[0-9a-f]{6}$/);
+  });
+
+  it.each([':root', '.dark'] as const)('holds exact Perps palette and WCAG AA contrast in %s', selector => {
+    const value = (name: string) => resolved(selector, name);
+    const expected = PERPS_THEME_COLORS[selector];
+
+    expect(value('action-perps').toLowerCase()).toBe(expected.perps);
+    expect(value('action-perps-ink').toLowerCase()).toBe(expected.ink);
+    expect(value('accent-perps-on').toLowerCase()).toBe(expected.on);
+    expect(value('tx-perps').toLowerCase()).toBe(expected.tx);
+
+    const [r, g, b] = rgba(value('action-perps'));
+    expect(value('action-perps-tint')).toBe(over(`rgba(${r}, ${g}, ${b}, 0.12)`, value('ds-page')));
+
+    for (const surface of ['ds-page', 'ds-raised', 'ds-action-bar', 'ds-fill', 'action-perps-tint']) {
+      expect(contrast(value('action-perps'), value(surface))).toBeGreaterThanOrEqual(3);
+    }
+
+    for (const surface of ['ds-page', 'ds-fill', 'action-perps-tint']) {
+      expect(contrast(value('action-perps-ink'), value(surface))).toBeGreaterThanOrEqual(4.5);
+    }
+
+    expect(contrast('#FFFFFF', value('tx-perps'))).toBeGreaterThanOrEqual(3);
+  });
+});
+
+describe('predictions flow colours', () => {
+  const root = themeVars(':root');
+  const dark = themeVars('.dark');
+
+  it('draws the predictions glyph in currentColor without hardcoded hexes', () => {
+    const svg = fs.readFileSync(path.join(__dirname, '../../app/icons/v2/predictions.svg'), 'utf8');
+    expect(svg).toContain('currentColor');
+    expect(svg.replace(/xmlns="[^"]*"/, '')).not.toMatch(/#[0-9a-f]{3,8}\b/i);
+  });
+
+  it('wires action-predictions, accent-predictions, tx-predictions, and outcome tokens', () => {
+    for (const token of [
+      'action-predictions',
+      'action-predictions-tint',
+      'action-predictions-ink',
+      'accent-predictions',
+      'accent-predictions-tint',
+      'accent-predictions-ink',
+      'accent-predictions-on',
+      'tx-predictions',
+      'predictions-yes-bg',
+      'predictions-yes-on',
+      'predictions-no-bg',
+      'predictions-no-on'
+    ]) {
+      expect(config).toContain(`'${token}': 'var(--${token})'`);
+    }
+
+    expect(root['accent-predictions']).toBe('var(--action-predictions)');
+    expect(root['accent-predictions-tint']).toBe('var(--action-predictions-tint)');
+    expect(root['accent-predictions-ink']).toBe('var(--action-predictions-ink)');
+    expect(root['tx-predictions']).toBe('var(--action-predictions)');
+
+    expect(dark['accent-predictions']).toBeUndefined();
+    expect(dark['accent-predictions-tint']).toBeUndefined();
+    expect(dark['accent-predictions-ink']).toBeUndefined();
+    expect(dark['action-predictions-ink']).toBe('var(--action-predictions)');
+    expect(dark['tx-predictions']).toMatch(/^#[0-9a-f]{6}$/);
+  });
+
+  it.each([':root', '.dark'] as const)('holds exact Predictions palette and WCAG AA contrast in %s', selector => {
+    const value = (name: string) => resolved(selector, name);
+    const expected = PREDICTIONS_THEME_COLORS[selector];
+
+    expect(value('action-predictions').toLowerCase()).toBe(expected.predictions);
+    expect(value('action-predictions-ink').toLowerCase()).toBe(expected.ink);
+    expect(value('accent-predictions-on').toLowerCase()).toBe(expected.on);
+    expect(value('tx-predictions').toLowerCase()).toBe(expected.tx);
+    expect(value('predictions-yes-bg').toLowerCase()).toBe(expected.yesBg);
+    expect(value('predictions-yes-on').toLowerCase()).toBe(expected.yesOn);
+    expect(value('predictions-no-bg').toLowerCase()).toBe(expected.noBg);
+    expect(value('predictions-no-on').toLowerCase()).toBe(expected.noOn);
+
+    const [r, g, b] = rgba(value('action-predictions'));
+    expect(value('action-predictions-tint')).toBe(over(`rgba(${r}, ${g}, ${b}, 0.12)`, value('ds-page')));
+
+    for (const surface of ['ds-page', 'ds-raised', 'ds-action-bar', 'ds-fill', 'action-predictions-tint']) {
+      expect(contrast(value('action-predictions'), value(surface))).toBeGreaterThanOrEqual(3);
+    }
+
+    for (const surface of ['ds-page', 'ds-fill', 'action-predictions-tint']) {
+      expect(contrast(value('action-predictions-ink'), value(surface))).toBeGreaterThanOrEqual(4.5);
+    }
+
+    expect(contrast(value('predictions-yes-on'), value('predictions-yes-bg'))).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(value('predictions-no-on'), value('predictions-no-bg'))).toBeGreaterThanOrEqual(4.5);
+    expect(contrast('#FFFFFF', value('tx-predictions'))).toBeGreaterThanOrEqual(3);
   });
 });

@@ -30,6 +30,7 @@ import React from 'react';
 import { act, cleanup, render, screen } from '@testing-library/react';
 
 import { backgroundLockPending } from 'lib/lock-up/background-lock';
+import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
 import { setMidenNameDeployment } from 'lib/miden/name/deployment';
 import { TESTNET_MIDEN_NAME_DEPLOYMENT } from 'lib/miden/name/test-support/deployment';
 import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
@@ -50,9 +51,25 @@ const mockLocation: { pathname: string; search: string; trigger: string | null }
 };
 const mockEnv = { popup: false, fullPage: false, sidePanel: false, confirmWindow: false };
 var mockExtension = { value: false };
-const mockAccount = { publicKey: 'account-a' };
+let mockAccount: { publicKey: string } | null = { publicKey: 'account-a' };
 const mockMiden = { ready: false, locked: false, hydrated: false };
 const mockSwapEnabled = { value: true };
+const mockPerpsAvailability = {
+  snapshot: { status: 'ready', network: 'mainnet', config: null, derived: null, lastFetch: null },
+  canOpenPerps: false,
+  closeOnly: false,
+  tradeAvailable: false,
+  recoveryAvailable: false,
+  configResolved: true
+};
+const mockPredictionsAvailability = {
+  snapshot: { status: 'ready', network: 'mainnet', config: null, derived: null, lastFetch: null },
+  canOpenPredictions: false,
+  closeOnly: false,
+  tradeAvailable: false,
+  recoveryAvailable: false,
+  configResolved: true
+};
 // Whether the user has already answered the telemetry consent prompt. Read by
 // the `/help-improve-wallet` route factory, which refuses to re-ask.
 const mockTelemetryChoice = { made: false };
@@ -65,7 +82,7 @@ jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) =>
 
 jest.mock('lib/woozie', () => ({
   __esModule: true,
-  Router: jest.requireActual('lib/woozie/router'),
+  Router: { ...jest.requireActual('lib/woozie/router') },
   useLocation: () => mockLocation,
   listen: () => () => {},
   createLocationState: () => ({ historyPosition: 0, href: mockLocation.pathname }),
@@ -104,7 +121,10 @@ jest.mock('app/env', () => ({
 
 jest.mock('lib/miden/front', () => ({
   useAccount: () => mockAccount,
-  useMidenContext: () => mockMiden
+  useMidenContext: () => mockMiden,
+  useAllTokensBaseMetadata: () => ({}),
+  useAllBalances: () => ({ data: undefined, isLoading: false }),
+  useAllTokensRefresher: () => {}
 }));
 jest.mock('lib/miden/front/claimable-notes', () => ({
   useClaimableNotes: () => ({ data: undefined, isLoading: false })
@@ -114,7 +134,7 @@ jest.mock('lib/platform', () => ({
   isExtension: () => mockExtension?.value ?? false
 }));
 jest.mock('lib/store', () => ({
-  useWalletStore: (select: (state: { currentAccount: { publicKey: string } }) => unknown) =>
+  useWalletStore: (select: (state: { currentAccount: { publicKey: string } | null }) => unknown) =>
     select({ currentAccount: mockAccount })
 }));
 jest.mock('lib/miden-chain/effective-endpoints', () => ({
@@ -129,6 +149,9 @@ jest.mock('lib/miden-chain/effective-endpoints', () => ({
 const mockUseAppLifecycleTelemetry = jest.fn();
 jest.mock('app/hooks/useAppLifecycleTelemetry', () => ({
   useAppLifecycleTelemetry: (ctx: unknown) => mockUseAppLifecycleTelemetry(ctx)
+}));
+jest.mock('app/hooks/useHasUnreadActivity', () => ({
+  useHasUnreadActivity: () => false
 }));
 
 // The loading spinner shown during MV3 cold-start (before hydration), or while the finishing mark holds a new wallet.
@@ -297,6 +320,104 @@ jest.mock('screens/swap-flow/SwapManager', () => ({ SwapFlow: () => <div data-te
 jest.mock('lib/feature-flags', () => ({
   isSwapEnabled: () => mockSwapEnabled.value
 }));
+jest.mock('lib/perps/use-perps-availability', () => ({
+  usePerpsAvailability: () => mockPerpsAvailability
+}));
+jest.mock('lib/perps/use-perps-exposure-bootstrap', () => ({
+  usePerpsExposureBootstrap: jest.fn()
+}));
+const mockUsePerpsTransferReconciler = jest.fn();
+jest.mock('lib/perps/use-perps-transfer-reconciler', () => ({
+  usePerpsTransferReconciler: (...args: unknown[]) => mockUsePerpsTransferReconciler(...args)
+}));
+const mockPerpsRuntimeProvider = jest.fn();
+jest.mock('screens/perps/usePerpsRuntime', () => ({
+  PerpsRuntimeProvider: ({
+    children,
+    ...props
+  }: {
+    children: React.ReactNode;
+    active?: boolean;
+    skipTransferReconcile?: boolean;
+  }) => {
+    mockPerpsRuntimeProvider(props);
+    return <>{children}</>;
+  }
+}));
+jest.mock('lib/markets/hooks', () => ({
+  useMarketsCatalog: () => ({
+    spotRows: [],
+    perpsMarkets: [],
+    predictionMarkets: [],
+    perpsAvailable: false,
+    predictionsAvailable: false,
+    isLoading: false,
+    refresh: async () => {}
+  }),
+  useHideBalances: () => false,
+  useMarketsPublicFeeds: () => {},
+  useEnsurePublicMarketQuotes: () => {},
+  formatPrivateAmount: (value: string) => value
+}));
+jest.mock('screens/markets/MarketsRoot', () => ({
+  MarketsRoot: ({ initialLens, routePath }: { initialLens?: string; routePath?: string }) => (
+    <div data-testid="markets-root" data-initial-lens={initialLens ?? 'omitted'} data-route-path={routePath ?? ''} />
+  )
+}));
+jest.mock('screens/perps/PerpsRoot', () => ({ PerpsRoot: () => <div data-testid="perps-root" /> }));
+jest.mock('screens/perps/PerpsMarketDetail', () => ({
+  PerpsMarketDetail: ({ coin }: { coin: string }) => <div data-testid="perps-market" data-coin={coin} />
+}));
+jest.mock('screens/perps/PerpsOrderEntry', () => ({
+  PerpsOrderEntry: ({ coin }: { coin: string }) => <div data-testid="perps-trade" data-coin={coin} />
+}));
+jest.mock('screens/perps/PerpsPositionDetail', () => ({
+  PerpsPositionDetail: ({ coin }: { coin: string }) => <div data-testid="perps-position" data-coin={coin} />
+}));
+jest.mock('screens/perps/PerpsDeposit', () => ({ PerpsDeposit: () => <div data-testid="perps-deposit" /> }));
+jest.mock('screens/perps/PerpsWithdraw', () => ({ PerpsWithdraw: () => <div data-testid="perps-withdraw" /> }));
+jest.mock('screens/perps/PerpsHistory', () => ({ PerpsHistory: () => <div data-testid="perps-history" /> }));
+jest.mock('screens/perps/PerpsRecovery', () => ({ PerpsRecovery: () => <div data-testid="perps-recovery" /> }));
+jest.mock('lib/predictions/use-predictions-availability', () => ({
+  usePredictionsAvailability: () => mockPredictionsAvailability
+}));
+jest.mock('lib/predictions/use-predictions-exposure-bootstrap', () => ({
+  usePredictionsExposureBootstrap: jest.fn()
+}));
+const mockUsePredictionsTransferReconciler = jest.fn();
+jest.mock('lib/predictions/use-predictions-transfer-reconciler', () => ({
+  usePredictionsTransferReconciler: (...args: unknown[]) => mockUsePredictionsTransferReconciler(...args)
+}));
+jest.mock('screens/predictions/PredictionsRoot', () => ({
+  PredictionsRoot: () => <div data-testid="predictions-root" />
+}));
+jest.mock('screens/predictions/PredictionsEventDetail', () => ({
+  PredictionsEventDetail: ({ eventId }: { eventId: number }) => (
+    <div data-testid="predictions-event" data-event-id={String(eventId)} />
+  )
+}));
+jest.mock('screens/predictions/PredictionsOrderEntry', () => ({
+  PredictionsOrderEntry: ({ outcomeId }: { outcomeId: number }) => (
+    <div data-testid="predictions-trade" data-outcome-id={String(outcomeId)} />
+  )
+}));
+jest.mock('screens/predictions/PredictionsPositionDetail', () => ({
+  PredictionsPositionDetail: ({ encoding }: { encoding: number }) => (
+    <div data-testid="predictions-position" data-encoding={String(encoding)} />
+  )
+}));
+jest.mock('screens/predictions/PredictionsDeposit', () => ({
+  PredictionsDeposit: () => <div data-testid="predictions-deposit" />
+}));
+jest.mock('screens/predictions/PredictionsWithdraw', () => ({
+  PredictionsWithdraw: () => <div data-testid="predictions-withdraw" />
+}));
+jest.mock('screens/predictions/PredictionsHistory', () => ({
+  PredictionsHistory: () => <div data-testid="predictions-history" />
+}));
+jest.mock('screens/predictions/PredictionsRecovery', () => ({
+  PredictionsRecovery: () => <div data-testid="predictions-recovery" />
+}));
 
 jest.mock('./pages/AllHistory', () => ({
   __esModule: true,
@@ -362,9 +483,10 @@ type Ctx = {
   confirmWindow?: boolean;
 };
 
-function renderAt(pathname: string, ctx: Ctx = {}, trigger: string | null = null, search = '') {
-  mockLocation.pathname = pathname;
-  mockLocation.search = search;
+function renderAt(pathname: string, ctx: Ctx = {}, trigger: string | null = null) {
+  const qIdx = pathname.indexOf('?');
+  mockLocation.pathname = qIdx >= 0 ? pathname.slice(0, qIdx) : pathname;
+  mockLocation.search = qIdx >= 0 ? pathname.slice(qIdx) : '';
   mockLocation.trigger = trigger;
   mockEnv.popup = ctx.popup ?? false;
   mockEnv.fullPage = ctx.fullPage ?? false;
@@ -404,7 +526,8 @@ describe('Command routing', () => {
     ['/earn/positions', 'earn-positions'],
     ['/earn/vaults/v1/deposit', 'earn-deposit-amount'],
     ['/earn/positions/p1/withdraw/review', 'earn-withdraw-review'],
-    ['/bridge/deposit', 'command-bridge']
+    ['/bridge/deposit', 'command-bridge'],
+    ['/history', 'all-history']
   ])('renders only the active %s controller in the Command workbench', (path, id) => {
     mockExtension.value = true;
     renderAt(path, { ...ready, fullPage: true });
@@ -416,7 +539,7 @@ describe('Command routing', () => {
 
   it('opens a pending-deposit link on the Deposit flow, not on the Command bridge', () => {
     mockExtension.value = true;
-    renderAt('/bridge/deposit', { ...ready, fullPage: true }, null, '?pending=dep-1');
+    renderAt('/bridge/deposit?pending=dep-1', { ...ready, fullPage: true });
     expect(screen.getByTestId('bridge-deposit')).toBeInTheDocument();
     expect(screen.getByTestId('full-screen-page')).toBeInTheDocument();
     expect(screen.queryByTestId('command-bridge')).not.toBeInTheDocument();
@@ -425,20 +548,23 @@ describe('Command routing', () => {
 
   it('keeps the Command bridge for a deposit link whose query names no pending deposit', () => {
     mockExtension.value = true;
-    renderAt('/bridge/deposit', { ...ready, fullPage: true }, null, '?source=home');
+    renderAt('/bridge/deposit?source=home', { ...ready, fullPage: true });
     expect(screen.getByTestId('command-bridge')).toBeInTheDocument();
     expect(screen.getByTestId('command-shell')).toBeInTheDocument();
   });
 
-  it.each(['/send/review', '/generating-transaction/tx1', '/earn/withdraw-status/tx2', '/history-details/tx3'])(
-    'keeps registered deep link %s in the Command workbench',
-    path => {
-      mockExtension.value = true;
-      renderAt(path, { ...ready, fullPage: true });
-      expect(screen.getByTestId('command-shell')).toBeInTheDocument();
-      expect(screen.queryByTestId('tab-layout')).not.toBeInTheDocument();
-    }
-  );
+  it.each([
+    '/send/review',
+    '/generating-transaction/tx1',
+    '/earn/withdraw-status/tx2',
+    '/history-details/tx3',
+    '/history/prog-1'
+  ])('keeps registered deep link %s in the Command workbench', path => {
+    mockExtension.value = true;
+    renderAt(path, { ...ready, fullPage: true });
+    expect(screen.getByTestId('command-shell')).toBeInTheDocument();
+    expect(screen.queryByTestId('tab-layout')).not.toBeInTheDocument();
+  });
 
   it.each([
     ['locked', { ready: true, hydrated: true, fullPage: true, locked: true }],
@@ -823,15 +949,16 @@ describe('app/PageRouter — ready tab & full-screen routes', () => {
     renderAt(`/arcade/${page}`, { ...ready, locked: true });
     expect(screen.queryByTestId(`arcade-${page}`)).toBeNull();
   });
-  it('/history/:programId passes the program id into AllHistory', () => {
+  it('/history/:programId passes the program id into AllHistory inside FullScreenPage', () => {
     renderAt('/history/prog-1', ready);
     const el = screen.getByTestId('all-history');
-    expect(screen.getByTestId('tab-layout')).toContainElement(el);
+    expect(screen.getByTestId('full-screen-page')).toContainElement(el);
+    expect(screen.getByTestId('full-screen-page')).toHaveAttribute('data-entrance', 'slide');
     expect(el).toHaveAttribute('data-program-id', 'prog-1');
   });
 
   it('keeps every tab route in one page layer, and keeps that layer mounted under a slide page', () => {
-    const { container, rerender } = renderAt('/history', ready);
+    const { container, rerender } = renderAt('/browser', ready);
     const tabs = container.querySelector('[data-page-layer]');
     expect(tabs).not.toBeNull();
 
@@ -842,7 +969,7 @@ describe('app/PageRouter — ready tab & full-screen routes', () => {
     expect(container.querySelector('[data-page-layer]')).toBe(tabs);
 
     // A slide page stacks over the tabs layer, which stays mounted beneath it.
-    mockLocation.pathname = '/settings/general';
+    mockLocation.pathname = '/history';
     rerender(<PageRouter />);
     expect(container.querySelectorAll('[data-page-layer]')).toHaveLength(2);
     expect(tabs?.isConnected).toBe(true);
@@ -936,14 +1063,14 @@ describe('app/PageRouter — ready tab & full-screen routes', () => {
     expect(screen.getByTestId('tab-layout')).toContainElement(screen.getByTestId('receive'));
   });
 
-  it('sends the retired /pending-notes to the Activity tab with its Pending filter chosen', () => {
+  it('sends the retired /pending-notes to Activity in a sliding FullScreenPage with its Pending filter chosen', () => {
     renderAt('/pending-notes', ready);
     expect(screen.getByTestId('redirect')).toHaveAttribute('data-to', '/history?filter=pending&view=list');
     cleanup();
 
-    // Where that redirect lands: the Activity page, which reads `filter` off the location.
+    // Where that redirect lands: the Activity page pushed over the tab stack.
     renderAt('/history', ready);
-    expect(screen.getByTestId('tab-layout')).toContainElement(screen.getByTestId('all-history'));
+    expect(screen.getByTestId('full-screen-page')).toContainElement(screen.getByTestId('all-history'));
   });
 
   it('/history-details/:transactionId passes the id into HistoryDetails', () => {
@@ -1233,4 +1360,445 @@ it('unfinished sidebar onboarding also returns to the full-page surface', () => 
   renderAt('/', { sidePanel: true, fullPage: false, locked: false, ready: false, hydrated: true });
   expect(screen.getByTestId('open-in-full-page')).toBeInTheDocument();
   expect(screen.queryByTestId('welcome')).not.toBeInTheDocument();
+});
+
+describe('app/PageRouter — Perps routes and compliance guards', () => {
+  afterEach(() => {
+    mockPerpsAvailability.canOpenPerps = false;
+    mockPerpsAvailability.closeOnly = false;
+    mockPerpsAvailability.tradeAvailable = false;
+    mockPerpsAvailability.recoveryAvailable = false;
+    mockPerpsAvailability.configResolved = true;
+  });
+
+  it('redirects /perps to / when geolocked or disabled with $0 exposure', () => {
+    mockPerpsAvailability.canOpenPerps = false;
+    mockPerpsAvailability.recoveryAvailable = true;
+    mockPerpsAvailability.configResolved = true;
+
+    renderAt('/perps', ready);
+    expect(screen.getByTestId('redirect')).toHaveAttribute('data-to', '/');
+    expect(screen.queryByTestId('perps-root')).not.toBeInTheDocument();
+  });
+
+  it('always allows /perps/recovery when perps endpoints exist even under geolock and $0 exposure', () => {
+    mockPerpsAvailability.canOpenPerps = false;
+    mockPerpsAvailability.recoveryAvailable = true;
+    mockPerpsAvailability.configResolved = true;
+
+    renderAt('/perps/recovery', ready);
+    expect(screen.getByTestId('full-screen-page')).toContainElement(screen.getByTestId('perps-recovery'));
+  });
+
+  it('enforces Close-Only Safe Mode by redirecting deposit/trade opens to /perps while allowing withdraw and positions', () => {
+    mockPerpsAvailability.canOpenPerps = true;
+    mockPerpsAvailability.closeOnly = true;
+    mockPerpsAvailability.tradeAvailable = false;
+    mockPerpsAvailability.recoveryAvailable = true;
+
+    const { unmount } = renderAt('/perps/deposit', ready);
+    expect(screen.getByTestId('redirect')).toHaveAttribute('data-to', '/perps');
+    unmount();
+
+    const { unmount: unmountTrade } = renderAt('/perps/trade/BTC', ready);
+    expect(screen.getByTestId('redirect')).toHaveAttribute('data-to', '/perps');
+    unmountTrade();
+
+    const { unmount: unmountWithdraw } = renderAt('/perps/withdraw', ready);
+    expect(screen.getByTestId('full-screen-page')).toContainElement(screen.getByTestId('perps-withdraw'));
+    unmountWithdraw();
+
+    renderAt('/perps/position/BTC', ready);
+    expect(screen.getByTestId('perps-position')).toHaveAttribute('data-coin', 'BTC');
+  });
+
+  it('renders /perps inside TabLayout and subroutes in FullScreenPage when trade is enabled', () => {
+    mockPerpsAvailability.canOpenPerps = true;
+    mockPerpsAvailability.tradeAvailable = true;
+    mockPerpsAvailability.recoveryAvailable = true;
+
+    const { unmount } = renderAt('/perps', ready);
+    expect(screen.getByTestId('tab-layout')).toContainElement(screen.getByTestId('markets-root'));
+    expect(screen.getByTestId('markets-root')).toHaveAttribute('data-initial-lens', 'perps');
+    unmount();
+
+    renderAt('/perps/market/ETH', ready);
+    expect(screen.getByTestId('full-screen-page')).toContainElement(screen.getByTestId('perps-market'));
+    expect(screen.getByTestId('perps-market')).toHaveAttribute('data-coin', 'ETH');
+  });
+
+  it('wires root transfer reconciler and keeps /perps* in suspense while configResolved is false', () => {
+    mockPerpsAvailability.canOpenPerps = false;
+    mockPerpsAvailability.closeOnly = false;
+    mockPerpsAvailability.tradeAvailable = false;
+    mockPerpsAvailability.configResolved = false;
+
+    for (const path of ['/perps', '/perps/market/BTC', '/perps/trade/BTC', '/perps/position/BTC']) {
+      const { unmount } = renderAt(path, ready);
+      expect(screen.getByTestId('root-suspense-fallback')).toBeInTheDocument();
+      expect(screen.queryByTestId('redirect')).not.toBeInTheDocument();
+      unmount();
+    }
+
+    expect(mockUsePerpsTransferReconciler).toHaveBeenCalledWith(false, 'account-a', expect.anything(), true);
+
+    mockUsePerpsTransferReconciler.mockClear();
+    mockPerpsAvailability.configResolved = true;
+    const { unmount: unmountResolved } = renderAt('/perps', ready);
+    expect(mockUsePerpsTransferReconciler).toHaveBeenCalledWith(true, 'account-a', expect.anything(), true);
+    unmountResolved();
+
+    mockUsePerpsTransferReconciler.mockClear();
+    mockPerpsAvailability.tradeAvailable = true;
+    mockPerpsAvailability.canOpenPerps = true;
+    const { unmount: unmountTrade } = renderAt('/perps', ready);
+    expect(mockUsePerpsTransferReconciler).toHaveBeenCalledWith(true, 'account-a', expect.anything(), false);
+    unmountTrade();
+
+    mockUsePerpsTransferReconciler.mockClear();
+    renderAt('/perps', { ready: true, locked: true, hydrated: true });
+    expect(mockUsePerpsTransferReconciler).toHaveBeenCalledWith(false, 'account-a', expect.anything(), false);
+  });
+
+  it('activates shared PerpsRuntimeProvider with skipTransferReconcile across /perps* routes and deactivates off-perps or locked', () => {
+    mockPerpsAvailability.configResolved = true;
+    mockPerpsAvailability.canOpenPerps = true;
+    mockPerpsAvailability.tradeAvailable = true;
+    mockPerpsAvailability.recoveryAvailable = true;
+    mockPerpsAvailability.closeOnly = false;
+
+    for (const path of ['/perps', '/perps/market/ETH', '/perps/trade/ETH', '/perps/recovery']) {
+      mockPerpsRuntimeProvider.mockClear();
+      const { unmount } = renderAt(path, ready);
+      expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: true, skipTransferReconcile: true });
+      unmount();
+    }
+
+    mockPerpsRuntimeProvider.mockClear();
+    const { unmount: unmountHome } = renderAt('/', ready);
+    expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: false, skipTransferReconcile: true });
+    unmountHome();
+
+    mockPerpsRuntimeProvider.mockClear();
+    const { unmount: unmountLocked } = renderAt('/perps', { ready: true, locked: true, hydrated: true });
+    expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: false, skipTransferReconcile: true });
+    unmountLocked();
+
+    mockPerpsRuntimeProvider.mockClear();
+    act(() => backgroundLockPending.set(true));
+    const { unmount: unmountParked } = renderAt('/perps', ready);
+    expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: false, skipTransferReconcile: true });
+    unmountParked();
+    act(() => backgroundLockPending.set(false));
+
+    mockPerpsAvailability.canOpenPerps = false;
+    mockPerpsAvailability.recoveryAvailable = true;
+    mockPerpsRuntimeProvider.mockClear();
+    const { unmount: unmountDisabledPerps } = renderAt('/perps', ready);
+    expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: false, skipTransferReconcile: true });
+    unmountDisabledPerps();
+
+    mockPerpsRuntimeProvider.mockClear();
+    const { unmount: unmountRecoveryOnly } = renderAt('/perps/recovery', ready);
+    expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: true, skipTransferReconcile: true });
+    unmountRecoveryOnly();
+
+    mockPerpsAvailability.canOpenPerps = true;
+    mockPerpsAvailability.configResolved = false;
+    mockPerpsRuntimeProvider.mockClear();
+    const { unmount: unmountUnresolved } = renderAt('/perps', ready);
+    expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: false, skipTransferReconcile: true });
+    unmountUnresolved();
+
+    mockPerpsAvailability.configResolved = true;
+    mockPerpsRuntimeProvider.mockClear();
+    try {
+      mockAccount = null;
+      const { unmount: unmountOnboarding } = renderAt('/', { ready: false, locked: false, hydrated: true });
+      expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: false, skipTransferReconcile: true });
+      unmountOnboarding();
+
+      mockPerpsRuntimeProvider.mockClear();
+      renderAt('/perps', ready);
+      expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: false, skipTransferReconcile: true });
+    } finally {
+      mockAccount = { publicKey: 'account-a' };
+    }
+  });
+});
+
+describe('app/PageRouter — Predictions routes and compliance guards', () => {
+  afterEach(() => {
+    mockExtension.value = false;
+    mockLocation.search = '';
+    mockPredictionsAvailability.canOpenPredictions = false;
+    mockPredictionsAvailability.closeOnly = false;
+    mockPredictionsAvailability.tradeAvailable = false;
+    mockPredictionsAvailability.recoveryAvailable = false;
+    mockPredictionsAvailability.configResolved = true;
+  });
+
+  it('redirects /predictions to / when disabled with $0 exposure', () => {
+    mockPredictionsAvailability.canOpenPredictions = false;
+    mockPredictionsAvailability.recoveryAvailable = true;
+    mockPredictionsAvailability.configResolved = true;
+
+    renderAt('/predictions', ready);
+    expect(screen.getByTestId('redirect')).toHaveAttribute('data-to', '/');
+    expect(screen.queryByTestId('predictions-root')).not.toBeInTheDocument();
+  });
+
+  it('renders /predictions inside TabLayout and subroutes in FullScreenPage when enabled', () => {
+    mockPredictionsAvailability.canOpenPredictions = true;
+    mockPredictionsAvailability.tradeAvailable = true;
+    mockPredictionsAvailability.recoveryAvailable = true;
+
+    const { unmount } = renderAt('/predictions', ready);
+    expect(screen.getByTestId('tab-layout')).toContainElement(screen.getByTestId('markets-root'));
+    expect(screen.getByTestId('markets-root')).toHaveAttribute('data-initial-lens', 'predictions');
+    expect(screen.queryByTestId('full-screen-page')).not.toBeInTheDocument();
+    unmount();
+
+    renderAt('/predictions/event/101', ready);
+    expect(screen.getByTestId('full-screen-page')).toContainElement(screen.getByTestId('predictions-event'));
+    expect(screen.getByTestId('predictions-event')).toHaveAttribute('data-event-id', '101');
+  });
+
+  it('enforces Close-Only Safe Mode on Predictions by blocking deposit/trade and allowing withdraw/positions', () => {
+    mockPredictionsAvailability.canOpenPredictions = true;
+    mockPredictionsAvailability.closeOnly = true;
+    mockPredictionsAvailability.tradeAvailable = false;
+    mockPredictionsAvailability.recoveryAvailable = true;
+
+    const { unmount: unmountDeposit } = renderAt('/predictions/deposit', ready);
+    expect(screen.getByTestId('redirect')).toHaveAttribute('data-to', '/predictions');
+    unmountDeposit();
+
+    const { unmount: unmountTrade } = renderAt('/predictions/trade/101', ready);
+    expect(screen.getByTestId('redirect')).toHaveAttribute('data-to', '/predictions');
+    unmountTrade();
+
+    const { unmount: unmountSell } = renderAt('/predictions/trade/101?side=0&action=sell', ready);
+    expect(screen.getByTestId('full-screen-page')).toContainElement(screen.getByTestId('predictions-trade'));
+    expect(screen.getByTestId('predictions-trade')).toHaveAttribute('data-outcome-id', '101');
+    unmountSell();
+
+    const { unmount: unmountWithdraw } = renderAt('/predictions/withdraw', ready);
+    expect(screen.getByTestId('full-screen-page')).toContainElement(screen.getByTestId('predictions-withdraw'));
+    unmountWithdraw();
+
+    renderAt('/predictions/position/1010', ready);
+    expect(screen.getByTestId('predictions-position')).toHaveAttribute('data-encoding', '1010');
+  });
+
+  it('wires Predictions transfer reconciler and guards /predictions/recovery on recoveryAvailable', () => {
+    mockPredictionsAvailability.canOpenPredictions = false;
+    mockPredictionsAvailability.recoveryAvailable = true;
+    mockPredictionsAvailability.configResolved = true;
+
+    const { unmount } = renderAt('/predictions/recovery', ready);
+    expect(screen.getByTestId('full-screen-page')).toContainElement(screen.getByTestId('predictions-recovery'));
+    unmount();
+
+    mockUsePredictionsTransferReconciler.mockClear();
+    mockPredictionsAvailability.tradeAvailable = true;
+    mockPredictionsAvailability.canOpenPredictions = true;
+    renderAt('/predictions', ready);
+    expect(mockUsePredictionsTransferReconciler).toHaveBeenCalledWith(true, 'account-a', expect.anything(), false);
+  });
+
+  it('shows suspense fallback across /predictions routes while remote config is unresolved', () => {
+    mockPredictionsAvailability.configResolved = false;
+    mockPredictionsAvailability.canOpenPredictions = false;
+    mockPredictionsAvailability.recoveryAvailable = false;
+
+    for (const path of ['/predictions', '/predictions/recovery', '/predictions/history', '/predictions/trade/101']) {
+      const { unmount } = renderAt(path, ready);
+      expect(screen.getByTestId('root-suspense-fallback')).toBeInTheDocument();
+      expect(screen.queryByTestId('redirect')).not.toBeInTheDocument();
+      unmount();
+    }
+  });
+
+  it('renders /predictions routes directly in Command without TabLayout or FullScreenPage', () => {
+    mockExtension.value = true;
+    mockPredictionsAvailability.configResolved = true;
+    mockPredictionsAvailability.canOpenPredictions = true;
+    mockPredictionsAvailability.recoveryAvailable = true;
+
+    const commandReady = { ...ready, fullPage: true };
+    const { unmount: unmountRoot } = renderAt('/predictions', commandReady);
+    expect(screen.getByTestId('command-workbench')).toBeInTheDocument();
+    expect(screen.getByTestId('markets-root')).toHaveAttribute('data-initial-lens', 'predictions');
+    expect(screen.queryByTestId('tab-layout')).not.toBeInTheDocument();
+    unmountRoot();
+
+    for (const [path, testId] of [
+      ['/predictions/history', 'predictions-history'],
+      ['/predictions/recovery', 'predictions-recovery'],
+      ['/predictions/event/101', 'predictions-event'],
+      ['/predictions/trade/101', 'predictions-trade'],
+      ['/predictions/position/1010', 'predictions-position']
+    ] as const) {
+      const { unmount } = renderAt(path, commandReady);
+      expect(screen.getByTestId('command-workbench')).toBeInTheDocument();
+      expect(screen.getByTestId(testId)).toBeInTheDocument();
+      expect(screen.queryByTestId('full-screen-page')).not.toBeInTheDocument();
+      unmount();
+    }
+  });
+
+  it('renders /predictions/history in FullScreenPage when enabled and rejects invalid integer params', () => {
+    mockPredictionsAvailability.configResolved = true;
+    mockPredictionsAvailability.canOpenPredictions = true;
+
+    const { unmount: unmountHistory } = renderAt('/predictions/history', ready);
+    expect(screen.getByTestId('full-screen-page')).toContainElement(screen.getByTestId('predictions-history'));
+    unmountHistory();
+
+    for (const invalidPath of [
+      '/predictions/event/not-a-number',
+      '/predictions/trade/-1',
+      '/predictions/position/1.5'
+    ]) {
+      const { unmount } = renderAt(invalidPath, ready);
+      expect(screen.getByTestId('redirect')).toHaveAttribute('data-to', '/predictions');
+      unmount();
+    }
+  });
+
+  it('re-evaluates closeOnly trade action when query string changes in place on /predictions/trade/:outcomeId', () => {
+    mockPredictionsAvailability.configResolved = true;
+    mockPredictionsAvailability.canOpenPredictions = true;
+    mockPredictionsAvailability.closeOnly = true;
+    mockPredictionsAvailability.tradeAvailable = false;
+    mockPredictionsAvailability.recoveryAvailable = true;
+
+    const { rerender } = renderAt('/predictions/trade/101?action=buy', ready);
+    expect(screen.getByTestId('redirect')).toHaveAttribute('data-to', '/predictions');
+    expect(screen.queryByTestId('predictions-trade')).not.toBeInTheDocument();
+
+    mockLocation.search = '?action=sell';
+    rerender(<PageRouter />);
+    expect(screen.getByTestId('full-screen-page')).toContainElement(screen.getByTestId('predictions-trade'));
+    expect(screen.getByTestId('predictions-trade')).toHaveAttribute('data-outcome-id', '101');
+
+    mockLocation.search = '?action=buy';
+    rerender(<PageRouter />);
+    expect(screen.getByTestId('redirect')).toHaveAttribute('data-to', '/predictions');
+    expect(screen.queryByTestId('predictions-trade')).not.toBeInTheDocument();
+  });
+
+  it('does not re-resolve non-trade routes when only the query string changes', () => {
+    const resolveSpy = jest.spyOn(Woozie.Router, 'resolve');
+    try {
+      const { rerender } = renderAt('/history?filter=all', ready);
+      expect(screen.getByTestId('all-history')).toBeInTheDocument();
+      expect(resolveSpy).toHaveBeenCalledTimes(1);
+
+      mockLocation.search = '?filter=swap';
+      rerender(<PageRouter />);
+      expect(resolveSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      resolveSpy.mockRestore();
+    }
+  });
+});
+
+describe('app/PageRouter - unified /markets routes', () => {
+  beforeEach(() => {
+    mockExtension.value = false;
+    mockPerpsAvailability.canOpenPerps = true;
+    mockPerpsAvailability.configResolved = true;
+    mockPredictionsAvailability.canOpenPredictions = true;
+    mockPredictionsAvailability.configResolved = true;
+    useMarketsWatchlistStore.getState().setRouteLensOverride(null);
+  });
+
+  afterEach(() => {
+    mockExtension.value = false;
+    mockPerpsAvailability.canOpenPerps = false;
+    mockPredictionsAvailability.canOpenPredictions = false;
+    useMarketsWatchlistStore.getState().setRouteLensOverride(null);
+  });
+
+  it.each([
+    ['/markets', 'omitted'],
+    ['/markets/spot', 'spot'],
+    ['/markets/perps', 'perps'],
+    ['/markets/predictions', 'predictions'],
+    ['/perps', 'perps'],
+    ['/predictions', 'predictions']
+  ] as const)('renders %s inside TabLayout and Command mode with initialLens=%s', (path, lens) => {
+    const { unmount } = renderAt(path, ready);
+    expect(screen.getByTestId('tab-layout')).toContainElement(screen.getByTestId('markets-root'));
+    expect(screen.getByTestId('markets-root')).toHaveAttribute('data-initial-lens', lens);
+    expect(screen.getByTestId('markets-root')).toHaveAttribute('data-route-path', path);
+    unmount();
+
+    mockExtension.value = true;
+    renderAt(path, { ...ready, fullPage: true });
+    expect(screen.getByTestId('command-workbench')).toContainElement(screen.getByTestId('markets-root'));
+    expect(screen.getByTestId('markets-root')).toHaveAttribute('data-initial-lens', lens);
+    expect(screen.getByTestId('markets-root')).toHaveAttribute('data-route-path', path);
+  });
+
+  it('redirects /markets/perps and /markets/predictions back to /markets when venue disabled', () => {
+    mockPerpsAvailability.canOpenPerps = false;
+    mockPredictionsAvailability.canOpenPredictions = false;
+
+    const { unmount } = renderAt('/markets/perps', ready);
+    expect(screen.getByTestId('redirect')).toHaveAttribute('data-to', '/markets');
+    unmount();
+
+    renderAt('/markets/predictions', ready);
+    expect(screen.getByTestId('redirect')).toHaveAttribute('data-to', '/markets');
+  });
+
+  it('keeps PerpsRuntimeProvider public on /markets Pulse and activates full runtime on /markets/perps', () => {
+    mockPerpsRuntimeProvider.mockClear();
+    const { unmount } = renderAt('/markets', ready);
+    expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: false, skipTransferReconcile: true });
+    unmount();
+
+    mockPerpsRuntimeProvider.mockClear();
+    renderAt('/markets/perps', ready);
+    expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: true, skipTransferReconcile: true });
+  });
+
+  it('updates PerpsRuntimeProvider when the active Markets route lens override changes', () => {
+    mockPerpsRuntimeProvider.mockClear();
+    const marketsView = renderAt('/markets', ready);
+    expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: false, skipTransferReconcile: true });
+
+    act(() => {
+      useMarketsWatchlistStore.getState().setRouteLensOverride({ pathname: '/markets', lens: 'perps' });
+    });
+    expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: true, skipTransferReconcile: true });
+    marketsView.unmount();
+
+    mockPerpsRuntimeProvider.mockClear();
+    const perpsMarketsView = renderAt('/markets/perps', ready);
+    expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: true, skipTransferReconcile: true });
+
+    act(() => {
+      useMarketsWatchlistStore.getState().setRouteLensOverride({ pathname: '/markets/perps', lens: 'spot' });
+    });
+    expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: false, skipTransferReconcile: true });
+
+    mockLocation.pathname = '/perps/market/BTC';
+    perpsMarketsView.rerender(<PageRouter />);
+    expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: true, skipTransferReconcile: true });
+    perpsMarketsView.unmount();
+
+    mockPerpsRuntimeProvider.mockClear();
+    const perpsAliasView = renderAt('/perps', ready);
+    expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: true, skipTransferReconcile: true });
+
+    act(() => {
+      useMarketsWatchlistStore.getState().setRouteLensOverride({ pathname: '/perps', lens: 'pulse' });
+    });
+    expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: false, skipTransferReconcile: true });
+    perpsAliasView.unmount();
+  });
 });

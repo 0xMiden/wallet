@@ -12,7 +12,12 @@ import { hapticLight, hapticMedium } from 'lib/mobile/haptics';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
 import { requestOneClickQuote } from 'lib/one-click/client';
 import { persistNearIntentsDeposit } from 'lib/one-click/tracking';
-import type { NearIntentsCatalog, NearIntentsConfig, OneClickQuoteRequest } from 'lib/one-click/types';
+import type {
+  NearIntentsCatalog,
+  NearIntentsConfig,
+  OneClickQuoteRequest,
+  OneClickQuoteResponse
+} from 'lib/one-click/types';
 import { isExtension, isMobile } from 'lib/platform';
 import type { WalletAccount } from 'lib/shared/types';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
@@ -128,6 +133,11 @@ export const NearDepositFlow: React.FC<NearDepositFlowProps> = ({
   const [routeSheetOpen, setRouteSheetOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitFailed, setSubmitFailed] = useState(false);
+  const [submittedPreview, setSubmittedPreview] = useState<{
+    quote: OneClickQuoteResponse;
+    routeKey: string;
+    isCurrent: () => boolean;
+  }>();
   const [slideResetKey, setSlideResetKey] = useState(0);
 
   const pair = nearPairOf(pairs, pairId);
@@ -235,6 +245,7 @@ export const NearDepositFlow: React.FC<NearDepositFlowProps> = ({
     const { token, output } = route;
     const faucetId = output.faucetId;
     const submission = beginSubmission();
+    setSubmittedPreview(quote && { quote, routeKey: nearQuoteRouteKey(current), isCurrent: submission.isCurrent });
     submittingRef.current = true;
     setSubmitting(true);
     setSubmitFailed(false);
@@ -272,7 +283,7 @@ export const NearDepositFlow: React.FC<NearDepositFlowProps> = ({
         setSubmitting(false);
       }
     }
-  }, [beginSubmission, config, publicKey, route]);
+  }, [beginSubmission, config, publicKey, quote, route]);
 
   const back = useCallback(() => {
     if (submittingRef.current) return;
@@ -350,11 +361,23 @@ export const NearDepositFlow: React.FC<NearDepositFlowProps> = ({
   const arrivesIn = t('depositFlowNearArrives');
   const networkGas = t('depositFlowNearGasIncluded');
   const waiting = amountUnits !== undefined && quoteState.loading;
-  const bridgeFee = nearFeeOf(quote, token.asset.decimals, waiting, t('loading'));
-  const received = quote === undefined ? undefined : nearQuoteReceived(quote, output.decimals);
-  const receivedUsd = quote === undefined ? undefined : quoteUsdOf(quote.quote.amountOutUsd);
-  const amountUsd = quote === undefined ? undefined : quoteUsdOf(quote.quote.amountInUsd);
-  const feeShare = quote === undefined ? undefined : nearQuoteFee(quote, token.asset.decimals)?.share;
+  // Pausing the preview for a submit hides its quote while the review is still on screen.
+  const savedPreview =
+    step === 'review' &&
+    pageActive &&
+    (submitting || submitFailed) &&
+    request &&
+    submittedPreview?.routeKey === nearQuoteRouteKey(request) &&
+    submittedPreview.isCurrent() &&
+    !nearIntentsQuoteExpired(submittedPreview.quote)
+      ? submittedPreview.quote
+      : undefined;
+  const displayedQuote = quote ?? savedPreview;
+  const bridgeFee = nearFeeOf(displayedQuote, token.asset.decimals, waiting, t('loading'));
+  const received = displayedQuote === undefined ? undefined : nearQuoteReceived(displayedQuote, output.decimals);
+  const receivedUsd = quoteUsdOf(displayedQuote?.quote.amountOutUsd);
+  const amountUsd = quoteUsdOf(quote?.quote.amountInUsd);
+  const feeShare = displayedQuote === undefined ? undefined : nearQuoteFee(displayedQuote, token.asset.decimals)?.share;
 
   const routes = rankRouteOptions(
     [

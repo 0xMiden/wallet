@@ -1,3 +1,5 @@
+import { useEffect, useState } from 'react';
+
 import { Keyboard } from '@capacitor/keyboard';
 
 import { isIOS, isMobile } from 'lib/platform';
@@ -85,6 +87,7 @@ export async function initKeyboardInset(): Promise<void> {
   let active = true;
   const hide = () => {
     if (ios) root.style.setProperty('--keyboard-height', '0px');
+    delete root.dataset.keyboardOpen;
     releaseNavbar?.();
     releaseNavbar = undefined;
   };
@@ -97,6 +100,7 @@ export async function initKeyboardInset(): Promise<void> {
       // dApp window re-fit that dismisses it is native iOS behavior.
       if (ios && !walletIsEditing()) return;
       if (ios) root.style.setProperty('--keyboard-height', `${info.keyboardHeight || 0}px`);
+      root.dataset.keyboardOpen = 'true';
       // A keyboard type change reports WillShow again without a hide: one hold, not two.
       releaseNavbar ??= holdNavbarHidden();
     }),
@@ -135,4 +139,30 @@ export async function initKeyboardInset(): Promise<void> {
       target.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     }, 300);
   });
+}
+
+function readKeyboardOpen(): boolean {
+  if (typeof document === 'undefined') return false;
+  return document.documentElement.dataset.keyboardOpen === 'true';
+}
+
+/**
+ * Observes `data-keyboard-open` on `<html>` so tight forms can collapse auxiliary strips while a soft
+ * keyboard occupies the viewport on iOS or Android.
+ */
+export function useKeyboardOpen(): boolean {
+  const [open, setOpen] = useState(readKeyboardOpen);
+
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return undefined;
+    setOpen(readKeyboardOpen());
+    const root = document.documentElement;
+    const observer = new MutationObserver(() => {
+      setOpen(readKeyboardOpen());
+    });
+    observer.observe(root, { attributes: true, attributeFilter: ['data-keyboard-open'] });
+    return () => observer.disconnect();
+  }, []);
+
+  return open;
 }

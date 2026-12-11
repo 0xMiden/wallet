@@ -87,6 +87,9 @@ jest.mock('lib/woozie', () => ({
 }));
 jest.mock('screens/command/CommandHomePrompts', () => ({ CommandHomePrompts: () => null }));
 jest.mock('screens/command/CommandPortfolio', () => ({ CommandPortfolio: () => null }));
+jest.mock('app/hooks/useHasUnreadActivity', () => ({
+  useHasUnreadActivity: () => false
+}));
 
 const renderReceive = () =>
   render(

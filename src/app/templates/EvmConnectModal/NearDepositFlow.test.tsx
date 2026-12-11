@@ -17,6 +17,7 @@ import type { DepositAmountViewProps } from 'screens/deposit-flow/DepositAmountV
 import type { DepositReviewViewProps } from 'screens/deposit-flow/DepositReviewView';
 import type { DepositRouteSheetProps } from 'screens/deposit-flow/DepositRouteSheet';
 import type { DepositTokenSheetProps } from 'screens/deposit-flow/DepositTokenSheet';
+import { PREVIEW_DEBOUNCE_MS } from 'screens/near-intents-flow/usePolledPreview';
 import { WalletType } from 'screens/onboarding/types';
 
 import type { BridgeInBalanceCapVerdict } from './bridge-in-balance-cap';
@@ -81,18 +82,27 @@ jest.mock('components/PageHeader', () => ({
   )
 }));
 
+let mockUseRealQuote = false;
 let mockQuote: NearDepositQuote = { loading: false };
 const mockQuoteInputs: NearDepositQuoteInput[] = [];
 jest.mock('./useNearDepositQuote', () => ({
   useNearDepositQuote: (input: NearDepositQuoteInput) => {
     mockQuoteInputs.push(input);
-    return mockQuote;
+    const useQuote = mockUseRealQuote
+      ? jest.requireActual<typeof import('./useNearDepositQuote')>('./useNearDepositQuote').useNearDepositQuote
+      : () => mockQuote;
+    return useQuote(input);
   }
 }));
 let mockCap: BridgeInBalanceCapVerdict = { state: 'none' };
 jest.mock('./bridge-in-balance-cap', () => ({ useBridgeInBalanceCap: () => mockCap }));
 let mockExpired = false;
-jest.mock('screens/near-intents-flow/useNearIntentsQuote', () => ({ nearIntentsQuoteExpired: () => mockExpired }));
+jest.mock('screens/near-intents-flow/useNearIntentsQuote', () => ({
+  ...jest.requireActual<typeof import('screens/near-intents-flow/useNearIntentsQuote')>(
+    'screens/near-intents-flow/useNearIntentsQuote'
+  ),
+  nearIntentsQuoteExpired: () => mockExpired
+}));
 
 let amountProps: DepositAmountViewProps | undefined;
 let reviewProps: DepositReviewViewProps | undefined;
@@ -320,6 +330,7 @@ function typeRefund(value: string) {
 }
 
 beforeEach(() => {
+  mockUseRealQuote = false;
   mockQuote = { loading: false };
   mockQuoteInputs.length = 0;
   mockCap = { state: 'none' };
@@ -570,6 +581,46 @@ describe('NearDepositFlow review and slide', () => {
       confirmDisabled: false
     });
     expect(reviewProps?.feeShare).toBeCloseTo(0.02);
+  });
+
+  it('keeps the reviewed quote visible while requesting a deposit address and after a request error', async () => {
+    mockUseRealQuote = true;
+    jest.useFakeTimers();
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    let fail: (error: Error) => void = () => undefined;
+    jest
+      .mocked(requestOneClickQuote)
+      .mockResolvedValueOnce(quote(SOL_REFUND))
+      .mockReturnValueOnce(new Promise((_, reject) => (fail = reject)));
+
+    try {
+      render(<NearDepositFlow {...props()} />);
+      typeRefund(SOL_REFUND);
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(PREVIEW_DEBOUNCE_MS);
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'review' }));
+      const reviewed = {
+        received: { amount: 196_000_000n, decimals: 8 },
+        receivedUsd: 352.8,
+        bridgeFee: reviewProps?.bridgeFee,
+        feeShare: reviewProps?.feeShare
+      };
+      expect(reviewed.feeShare).toBeCloseTo(0.02);
+
+      fireEvent.click(screen.getByRole('button', { name: 'slide' }));
+      const pending = reviewProps;
+      await act(async () => {
+        fail(new Error('unavailable'));
+      });
+
+      expect(pending).toMatchObject({ ...reviewed, confirmDisabled: true });
+      expect(reviewProps).toMatchObject({ ...reviewed, confirmDisabled: true });
+      expect(screen.getByTestId('near-deposit-submit-failed')).toBeInTheDocument();
+    } finally {
+      warn.mockRestore();
+      jest.useRealTimers();
+    }
   });
 
   it('asks for the deposit quote, saves the row and opens its deposit page on the slide', async () => {

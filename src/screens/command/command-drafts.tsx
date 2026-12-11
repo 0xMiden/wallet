@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useReducer, useRef } from 'react';
 
 import type { AccountScope } from 'lib/miden-chain/account-scope';
+import type { PerpsOrderDraft } from 'lib/perps/types';
 import type { SendDraft } from 'screens/send-flow/send-draft';
 
 import type { CommandAction } from './command-routes';
@@ -24,7 +25,10 @@ export interface CommandDrafts {
     autoReview?: boolean;
   };
   earn: { mode: 'deposit' | 'withdraw'; subjectId: string; amount: string };
+  markets: Record<string, never>;
   bridge: { direction: 'in' | 'out'; route: string; amount: string; externalAccountId: string; autoReview?: boolean };
+  perps: PerpsOrderDraft;
+  predictions: { outcomeId?: number; side?: 0 | 1; shares?: string };
 }
 
 interface SendAdmission {

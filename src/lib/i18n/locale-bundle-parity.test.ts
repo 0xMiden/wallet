@@ -405,3 +405,31 @@ it('says tokens without price history were left out of the performance figures',
     expect(entry?.englishSource).toBe(enSource.commandAiPerformanceNoteNoHistory);
   }
 });
+
+describe('exact-case placeholder parity across messages.json and flat runtime bundles', () => {
+  const extractPlaceholders = (text: string): string[] =>
+    [...text.matchAll(/\$([A-Za-z0-9_]+)\$/g)].map(match => match[1]!).sort();
+
+  it.each(ALL_LOCALES)('%s keeps exact-case $placeholder$ tokens matching en.json', locale => {
+    const mismatches: string[] = [];
+    for (const [key, entry] of Object.entries(loadMessages(locale))) {
+      const english = enSource[key];
+      if (!english) continue;
+      const expected = extractPlaceholders(english);
+      const actual = extractPlaceholders(entry.message);
+      if (actual.join(',') !== expected.join(',')) {
+        mismatches.push(`${locale}/messages.json:${key} got=[${actual.join(',')}] want=[${expected.join(',')}]`);
+      }
+    }
+    for (const [key, text] of Object.entries(loadFlat(locale))) {
+      const english = enSource[key];
+      if (!english) continue;
+      const expected = extractPlaceholders(english);
+      const actual = extractPlaceholders(text);
+      if (actual.join(',') !== expected.join(',')) {
+        mismatches.push(`${locale}/${locale}.json:${key} got=[${actual.join(',')}] want=[${expected.join(',')}]`);
+      }
+    }
+    expect(mismatches).toEqual([]);
+  });
+});
