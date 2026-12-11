@@ -1897,6 +1897,7 @@ describe('rewards/engine', () => {
       };
       let now = scheduledStart + day;
       let useStaleClock = false;
+      let evidenceBefore = Number.POSITIVE_INFINITY;
       let override: typeof custom | undefined;
       const storage = new Map<string, unknown>();
       const receipts = new Map<string, IRewardsReceipt[]>();
@@ -1923,9 +1924,10 @@ describe('rewards/engine', () => {
           snapshot.config.rewards = { enabled: true, season: override };
           return snapshot;
         },
-        readMidenEvents: async () => events.filter(event => event.settledAt <= now),
+        readMidenEvents: async () => events.filter(event => event.settledAt <= now && event.settledAt < evidenceBefore),
         readPendingActivity: async () => [],
-        readPersistedSeasonReceipts: async id => receipts.get(id) ?? [],
+        readPersistedSeasonReceipts: async id =>
+          (receipts.get(id) ?? []).filter(receipt => receipt.settledAt < evidenceBefore),
         getSecondaryBurners: () => [],
         fetchStorage: async key => storage.get(key) ?? null,
         putStorage: async (key, value) => {
@@ -1960,7 +1962,7 @@ describe('rewards/engine', () => {
       now = resumeAt;
       if (!clockLag) override = undefined;
       useStaleClock = clockLag;
-      const restarted = createRewardsEngine(deps);
+      let restarted = createRewardsEngine(deps);
       try {
         await restarted.refresh();
         const { state, archives } = useRewardsStore.getState();
@@ -1971,6 +1973,26 @@ describe('rewards/engine', () => {
         expect(receipts.get(custom.id)?.map(receipt => receipt.id)).toEqual(['custom-swap']);
         const storedArchives = storage.get(REWARDS_ARCHIVES_STORAGE_KEY);
         expect(storedArchives).toEqual(archives);
+
+        if (clockLag) {
+          expect(storage.get(REWARDS_STATE_STORAGE_KEY)).toMatchObject({ highWaterNowMs: resumeAt });
+          restarted.stop();
+          useRewardsStore.getState().resetMemory();
+          evidenceBefore = resumeAt;
+
+          restarted = createRewardsEngine(deps);
+          await restarted.refresh();
+          expect(useRewardsStore.getState().state).toMatchObject({
+            seasonId: 'season-2',
+            highWaterNowMs: resumeAt
+          });
+          expect(useRewardsStore.getState().archives).toEqual(archives);
+          expect(receipts.get('season-2')?.map(receipt => receipt.id)).toEqual(['scheduled-swap']);
+
+          evidenceBefore = Number.POSITIVE_INFINITY;
+          await restarted.refresh();
+          expect(receipts.get('season-2')?.map(receipt => receipt.id)).toEqual(['scheduled-swap', 'resumed-swap']);
+        }
 
         useStaleClock = false;
         now = scheduledStart + SEASON_DURATION_MS;

@@ -1,12 +1,12 @@
 import React, { Suspense } from 'react';
 
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { mutate } from 'swr';
 
-import { fetchFromStorage, onStorageChanged } from 'lib/miden/front/storage';
+import { fetchFromStorage, inStorageTurn, onStorageChanged } from 'lib/miden/front/storage';
 import { storageCleared } from 'lib/storage-cleared';
 
-import { useCommandPrivacy } from '../../command/useCommandPrivacy';
+import { subscribeCommandPrivacyCommits, useCommandPrivacy } from '../../command/useCommandPrivacy';
 import { useRewardsPrivacyHidden } from '../useRewardsPrivacyHidden';
 
 const COMMAND_HIDE_BALANCES_KEY = 'command_hide_balances';
@@ -68,6 +68,7 @@ jest.mock('lib/miden/front/storage', () => {
     fetchFromStorage: jest.fn((...args: Parameters<typeof actual.fetchFromStorage>) =>
       actual.fetchFromStorage(...args)
     ),
+    inStorageTurn: jest.fn((...args: Parameters<typeof actual.inStorageTurn>) => actual.inStorageTurn(...args)),
     onStorageChanged: jest.fn((...args: Parameters<typeof actual.onStorageChanged>) => actual.onStorageChanged(...args))
   };
 });
@@ -414,7 +415,7 @@ describe('useRewardsPrivacyHidden', () => {
     expect(screen.getByTestId('privacy-val')).toHaveTextContent('true');
   });
 
-  it('ignores an older Command write that completes after a newer committed hide', async () => {
+  it('serializes a Command hide behind a pending unhide', async () => {
     mockIsExt = false;
     mockMemStore[COMMAND_HIDE_BALANCES_KEY] = false;
     let releaseOlder: (() => void) | undefined;
@@ -440,18 +441,69 @@ describe('useRewardsPrivacyHidden', () => {
     await waitFor(() => expect(screen.getByTestId('privacy-val')).toHaveTextContent('false'));
 
     fireEvent.click(screen.getByTestId('command-privacy-unhide'));
+    await waitFor(() => expect(releaseOlder).toBeDefined());
     await act(async () => {
       fireEvent.click(screen.getByTestId('command-privacy-toggle'));
-      await Promise.resolve();
-      await Promise.resolve();
     });
+    expect(mockMemStore[COMMAND_HIDE_BALANCES_KEY]).toBe(false);
     await act(async () => {
       releaseOlder?.();
-      await Promise.resolve();
-      await Promise.resolve();
     });
     await waitFor(() => expect(mockMemStore[COMMAND_HIDE_BALANCES_KEY]).toBe(true));
     expect(screen.getByTestId('privacy-val')).toHaveTextContent('true');
+  });
+
+  it('ignores an older Command unhide that completes after a newer committed hide', async () => {
+    mockIsExt = false;
+    mockMemStore[COMMAND_HIDE_BALANCES_KEY] = true;
+    let startOlder!: () => void;
+    const olderStarted = new Promise<void>(resolve => {
+      startOlder = resolve;
+    });
+    let releaseOlder!: () => void;
+    const olderReleased = new Promise<void>(resolve => {
+      releaseOlder = resolve;
+    });
+    holdSet = async items => {
+      Object.assign(mockMemStore, items);
+      if (items[COMMAND_HIDE_BALANCES_KEY] === false) {
+        startOlder();
+        await olderReleased;
+      }
+    };
+    jest
+      .mocked(inStorageTurn)
+      .mockImplementationOnce((_key, operation) => operation())
+      .mockImplementationOnce((_key, operation) => operation());
+    const { result } = renderHook(() => useCommandPrivacy(), { wrapper: Suspense });
+    render(<Harness />);
+    await waitFor(() => expect(result.current?.[0]).toBe(true));
+    await waitFor(() => expect(fetchFromStorage).toHaveBeenCalledWith(COMMAND_HIDE_BALANCES_KEY));
+    const [, setHidden] = result.current;
+    const onCommit = jest.fn();
+    const unsubscribe = subscribeCommandPrivacyCommits(onCommit);
+
+    try {
+      const older = setHidden(false);
+      await olderStarted;
+      expect(mockMemStore[COMMAND_HIDE_BALANCES_KEY]).toBe(false);
+      await act(async () => {
+        await setHidden(true);
+      });
+      expect(mockMemStore[COMMAND_HIDE_BALANCES_KEY]).toBe(true);
+      expect(screen.getByTestId('privacy-val')).toHaveTextContent('true');
+
+      await act(async () => {
+        releaseOlder();
+        await older;
+      });
+      expect(mockMemStore[COMMAND_HIDE_BALANCES_KEY]).toBe(true);
+      expect(screen.getByTestId('privacy-val')).toHaveTextContent('true');
+      expect(onCommit.mock.calls).toEqual([[expect.objectContaining({ hidden: true })]]);
+    } finally {
+      releaseOlder();
+      unsubscribe();
+    }
   });
 
   it('stays masked when extension listener setup fails, then unhides after reattachment', async () => {
