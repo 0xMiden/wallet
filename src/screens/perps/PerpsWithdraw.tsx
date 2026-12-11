@@ -49,7 +49,7 @@ export const PerpsWithdraw: FC = () => {
   const [submitError, setSubmitError] = useState<{ key: string | null; message: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [transferringSpot, setTransferringSpot] = useState(false);
-  const [authOpen, setAuthOpen] = useState(false);
+  const [authRequestKey, setAuthRequestKey] = useState<string | null>(null);
   const [password, setPassword] = useState('');
 
   const adapters = useMemo(
@@ -97,6 +97,12 @@ export const PerpsWithdraw: FC = () => {
     quoteErrorMessage: t('perpsFundingQuoteFailed')
   });
 
+  const authOpen = authRequestKey !== null && authRequestKey === requestKey && quote !== null;
+  if (authRequestKey !== null && !authOpen) {
+    setAuthRequestKey(null);
+    setPassword('');
+  }
+
   const activeSubmitError = submitError && submitError.key === requestKey ? submitError.message : null;
 
   const executeWithdrawWithCredential = async (credential?: string) => {
@@ -116,7 +122,7 @@ export const PerpsWithdraw: FC = () => {
         })
       );
       setPassword('');
-      setAuthOpen(false);
+      setAuthRequestKey(null);
       await refreshSnapshot(activeBurner.index);
       goBack();
     } catch {
@@ -134,7 +140,7 @@ export const PerpsWithdraw: FC = () => {
       return;
     }
     setSubmitError(null);
-    setAuthOpen(true);
+    setAuthRequestKey(requestKey);
   };
 
   const handleSpotToPerp = async () => {
@@ -255,8 +261,10 @@ export const PerpsWithdraw: FC = () => {
       <Drawer
         open={authOpen}
         onOpenChange={next => {
-          setAuthOpen(next);
-          if (!next) setPassword('');
+          if (!next) {
+            setAuthRequestKey(null);
+            setPassword('');
+          }
         }}
         screenKey="perps-withdraw-auth"
       >
@@ -268,7 +276,7 @@ export const PerpsWithdraw: FC = () => {
             className="flex flex-col gap-3 px-4 pb-6"
             onSubmit={e => {
               e.preventDefault();
-              if (password.length > 0 && !submitting) {
+              if (authOpen && password.length > 0 && !submitting) {
                 void executeWithdrawWithCredential(password);
               }
             }}
@@ -291,7 +299,7 @@ export const PerpsWithdraw: FC = () => {
               accent="perps"
               title={t('continue')}
               isLoading={submitting}
-              disabled={password.length === 0 || submitting}
+              disabled={!authOpen || password.length === 0 || submitting}
               data-testid="perps-withdraw-auth-confirm"
             />
           </form>
