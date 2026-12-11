@@ -158,118 +158,22 @@ export function qualifyMainnetLoopConfig(document: unknown, catalog: unknown, to
   }
   if (!Object.keys(chains).length)
     throw new Error('No published stablecoin route with supported all-in fee accounting');
-  const validateOriginUrl = (value: unknown, protocol: 'https:' | 'wss:', message: string): string => {
-    if (typeof value !== 'string') throw new Error(message);
-    const parsed = new URL(value);
-    if (parsed.protocol !== protocol || parsed.username || parsed.password || parsed.search || parsed.hash) {
-      throw new Error(message);
-    }
-    return value.replace(/\/+$/, '');
-  };
-
   const previous = record(document.nearIntents) ? document.nearIntents : {};
-  validateOriginUrl(previous.serviceUrl ?? MAINNET_NIGHTLY_ONE_CLICK_URL, 'https:', 'Invalid real 1Click service');
-
-  const validateHyperCoreSection = (
-    section: unknown,
-    label: string
-  ): { apiUrl: string; wsBaseUrl: string; cctp?: unknown } => {
-    if (section !== undefined && !record(section)) {
-      throw new Error(`Invalid published ${label} configuration`);
-    }
-    const prev = record(section) ? section : {};
-    const apiUrl = validateOriginUrl(prev.apiUrl ?? HYPERLIQUID_MAINNET_API_URL, 'https:', `Invalid ${label} API URL`);
-    const wsBaseUrl = validateOriginUrl(
-      prev.wsBaseUrl ?? HYPERLIQUID_MAINNET_WS_URL,
-      'wss:',
-      `Invalid ${label} WS URL`
-    );
-    if (prev.funding !== undefined && !record(prev.funding)) {
-      throw new Error(`Invalid published ${label} funding configuration`);
-    }
-    const prevFunding = record(prev.funding) ? prev.funding : {};
-    if (prevFunding.nearIntents !== undefined) {
-      if (!record(prevFunding.nearIntents)) throw new Error(`Invalid published ${label} NEAR Intents configuration`);
-      if (prevFunding.nearIntents.serviceUrl !== undefined) {
-        validateOriginUrl(prevFunding.nearIntents.serviceUrl, 'https:', `Invalid ${label} NEAR Intents service URL`);
-      }
-    }
-    return { apiUrl, wsBaseUrl, ...(prevFunding.cctp !== undefined ? { cctp: prevFunding.cctp } : {}) };
-  };
-
-  const perpsMeta = validateHyperCoreSection(document.perps, 'perps');
-  const predictionsMeta = validateHyperCoreSection(document.predictions, 'predictions');
-
-  let perpsConfig: Record<string, unknown> | undefined;
-  let predictionsConfig: Record<string, unknown> | undefined;
-  const listedHypercoreUsdc = catalog.find(asset => asset.assetId === HYPERCORE_SPOT_USDC_ASSET_ID);
-  if (listedHypercoreUsdc) {
-    if (
-      listedHypercoreUsdc.blockchain !== 'hypercore' ||
-      listedHypercoreUsdc.symbol !== 'USDC' ||
-      listedHypercoreUsdc.decimals !== 8 ||
-      typeof listedHypercoreUsdc.contractAddress !== 'string' ||
-      listedHypercoreUsdc.contractAddress.toLowerCase() !== HYPERCORE_SPOT_USDC_TOKEN_ID
-    ) {
-      throw new Error('The live catalog disagrees with the verified HyperCore USDC asset');
-    }
-    const buildFunding = (cctp: unknown) => ({
-      ...(cctp !== undefined ? { cctp } : {}),
-      nearIntents: {
-        serviceUrl: MAINNET_NIGHTLY_ONE_CLICK_URL,
-        spotUsdcTokenId: HYPERCORE_SPOT_USDC_TOKEN_ID,
-        midenAssets: { usdcx: { assetId: nativeAssetId, faucetId: hex, decimals: native.decimals } },
-        chains: {
-          hypercore: {
-            name: 'HyperCore',
-            addressKind: 'evm',
-            tokens: {
-              USDC: {
-                assetId: HYPERCORE_SPOT_USDC_ASSET_ID,
-                decimals: 8,
-                contractAddress: HYPERCORE_SPOT_USDC_TOKEN_ID,
-                miden: ['usdcx']
-              }
-            }
-          }
-        }
-      }
-    });
-    const baseMarket = (meta: { apiUrl: string; wsBaseUrl: string; cctp?: unknown }) => ({
-      apiUrl: meta.apiUrl,
-      wsBaseUrl: meta.wsBaseUrl,
-      isTestnet: false,
-      platforms: { ios: true, android: true, extension: true, desktop: true },
-      maxBuilderFeeBps: 0,
-      termsVersion: '1',
-      funding: buildFunding(meta.cctp)
-    });
-    perpsConfig = {
-      ...baseMarket(perpsMeta),
-      maxLeverage: 40
-    };
-    predictionsConfig = {
-      ...baseMarket(predictionsMeta),
-      venue: 'hyperliquid-hip4',
-      minOrderNotionalUsd: 10
-    };
+  const serviceUrl = previous.serviceUrl ?? MAINNET_NIGHTLY_ONE_CLICK_URL;
+  if (typeof serviceUrl !== 'string') throw new Error('Invalid real 1Click service');
+  const service = new URL(serviceUrl);
+  if (service.protocol !== 'https:' || service.username || service.password || service.search || service.hash) {
+    throw new Error('Invalid real 1Click service');
   }
 
   return {
     ...document,
-    features: {
-      ...document.features,
-      nearIntents: true,
-      ...(perpsConfig ? { perps: true } : {}),
-      ...(predictionsConfig ? { predictions: true } : {})
-    },
+    features: { ...document.features, nearIntents: true },
     nearIntents: {
       // The direct service preserves the nightly's signed quote checks and recovery checkpoint binding.
       serviceUrl: MAINNET_NIGHTLY_ONE_CLICK_URL,
       midenAssets: { usdcx: { assetId: nativeAssetId, faucetId: hex, decimals: native.decimals } },
       chains
-    },
-    ...(perpsConfig ? { perps: perpsConfig } : {}),
-    ...(predictionsConfig ? { predictions: predictionsConfig } : {})
+    }
   };
 }

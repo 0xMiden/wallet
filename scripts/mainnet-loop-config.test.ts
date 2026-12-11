@@ -219,7 +219,9 @@ describe('nightly-only mainnet NEAR configuration', () => {
   ];
 
   it('preserves published Markets routes and policy in the nightly snapshot', () => {
-    const funding = { nearIntents: { serviceUrl: 'https://published-proxy.example', spotUsdcTokenId: HYPERCORE_SPOT_USDC_TOKEN_ID } };
+    const funding = {
+      nearIntents: { serviceUrl: 'https://published-proxy.example', spotUsdcTokenId: HYPERCORE_SPOT_USDC_TOKEN_ID }
+    };
     const venue = {
       apiUrl: HYPERLIQUID_MAINNET_API_URL,
       wsBaseUrl: HYPERLIQUID_MAINNET_WS_URL,
@@ -236,7 +238,11 @@ describe('nightly-only mainnet NEAR configuration', () => {
       geo: { perps: { restrictedCountries: ['US'] }, predictions: { restrictedCountries: ['CA'] } }
     };
     const snapshot = qualifyMainnetLoopConfig(published, hyperCoreCatalog(), tokens());
-    expect(snapshot).toEqual({ ...published, features: { ...published.features, nearIntents: true }, nearIntents: expect.anything() });
+    expect(snapshot).toEqual({
+      ...published,
+      features: { ...published.features, nearIntents: true },
+      nearIntents: expect.anything()
+    });
   });
 
   it('preserves published Markets omissions even with HyperCore USDC in the catalog', () => {
