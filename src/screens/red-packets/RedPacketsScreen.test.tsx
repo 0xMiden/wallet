@@ -366,7 +366,7 @@ describe('RedPacketsScreen', () => {
     expect(button).toBeEnabled();
   });
 
-  it('removes sharing from a fully spent packet and closes its open share sheet', async () => {
+  it('keeps a reclaimable gift staged until it is spent', async () => {
     render(<RedPacketsScreen />);
     const share = await screen.findByTestId('share-packet-pack-sent-1');
     mockIntercomRequest.mockResolvedValueOnce({
@@ -375,6 +375,7 @@ describe('RedPacketsScreen', () => {
     });
     fireEvent.click(share);
     await screen.findByTestId('mock-share-sheet');
+    expect(mockUnstageIMessagePacket).not.toHaveBeenCalled();
 
     const packet = PACKETS[0]!;
     const reclaimed: IClaimPacketRecord = {
@@ -390,6 +391,8 @@ describe('RedPacketsScreen', () => {
     expect(screen.getByTestId('packet-card-pack-sent-1')).toBeInTheDocument();
     expect(screen.queryByTestId('share-packet-pack-sent-1')).not.toBeInTheDocument();
     expect(screen.queryByTestId('mock-share-sheet')).not.toBeInTheDocument();
+    expect(mockUnstageIMessagePacket).toHaveBeenCalledTimes(1);
+    expect(mockUnstageIMessagePacket).toHaveBeenCalledWith('pack-sent-1');
   });
 
   it('handles missing Vault secrets, offline SDK, reclaim/load errors gracefully', async () => {
@@ -400,7 +403,7 @@ describe('RedPacketsScreen', () => {
     await waitFor(() => expect(screen.getByTestId('share-packet-pack-sent-1')).toBeInTheDocument());
     expect(screen.queryByTestId('reclaim-packet-pack-sent-1')).not.toBeInTheDocument();
     expect(screen.getByTestId('reclaim-locked-pack-sent-1')).toHaveTextContent('redPacketsReclaimLockedUntil');
-    expect(mockUnstageIMessagePacket).toHaveBeenCalledWith('pack-sent-1');
+    expect(mockUnstageIMessagePacket).not.toHaveBeenCalled();
     offlineView.unmount();
 
     const online = render(<RedPacketsScreen />);
