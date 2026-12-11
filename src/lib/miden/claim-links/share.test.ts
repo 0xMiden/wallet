@@ -68,6 +68,8 @@ import {
   unstageIMessagePacket
 } from './share';
 
+const cardChannel = String('imessage-card') as Parameters<typeof shareRedPacket>[0];
+
 const LINK = encodeClaimLinkUrl({
   mode: 'group',
   network: 'testnet',
@@ -255,6 +257,42 @@ describe('claim-links Level-1 messenger share engine', () => {
     openSpy.mockRestore();
   });
 
+  it.each([true, false])('reports the native card stage result %s without opening or sending a link', async staged => {
+    mockIsMobile.mockReturnValue(true);
+    mockIsIOS.mockReturnValue(true);
+    mockStagePacket.mockResolvedValueOnce({ staged, id: 'pack:2' });
+    const payload = { url: LINK, packId: 'pack', slotIndex: 2, amountDisplay: '3', symbol: 'USDCx' };
+
+    await expect(shareRedPacket(cardChannel, payload)).resolves.toEqual({ method: 'imessage-card', staged });
+    expect(mockStagePacket).toHaveBeenCalledWith({
+      packId: 'pack',
+      shareUrl: LINK,
+      slotIndex: 2,
+      amountDisplay: '3',
+      symbol: 'USDCx',
+      memo: undefined
+    });
+    expect(mockShareToMessenger).not.toHaveBeenCalled();
+    expect(mockSharePlugin).not.toHaveBeenCalled();
+    expect(mockWriteSecretToClipboard).not.toHaveBeenCalled();
+  });
+
+  it('cancels the plain iMessage link composer without staging the card or copying the link', async () => {
+    mockIsMobile.mockReturnValue(true);
+    mockIsIOS.mockReturnValue(true);
+    mockShareToMessenger.mockResolvedValueOnce({ opened: false, cancelled: true });
+
+    await expect(shareRedPacket('imessage', { url: LINK })).resolves.toEqual({
+      shared: false,
+      method: 'imessage',
+      cancelled: true
+    });
+    expect(mockShareToMessenger).toHaveBeenCalledWith({ channel: 'imessage', url: LINK, text: expect.any(String) });
+    expect(mockStagePacket).not.toHaveBeenCalled();
+    expect(mockSharePlugin).not.toHaveBeenCalled();
+    expect(mockWriteSecretToClipboard).not.toHaveBeenCalled();
+  });
+
   it('leaves the Messages shelf empty after pending stages settle', async () => {
     mockIsMobile.mockReturnValue(true);
     mockIsIOS.mockReturnValue(true);
@@ -286,14 +324,14 @@ describe('claim-links Level-1 messenger share engine', () => {
       return { cleared: true };
     });
 
-    const share = shareRedPacket('imessage', { url: LINK });
-    const secondShare = shareRedPacket('imessage', { url: LINK });
+    const stage = stagePacketForIMessage({ url: LINK });
+    const secondStage = stagePacketForIMessage({ url: LINK });
     const clear = clearStagedIMessagePackets();
     const blockedStage = await stagePacketForIMessage({ url: LINK });
     finishStaging();
-    await expect(share).resolves.toEqual({ shared: false, method: 'imessage' });
+    await expect(stage).resolves.toBe(false);
     loseStageReply();
-    await expect(secondShare).resolves.toEqual({ shared: false, method: 'imessage' });
+    await expect(secondStage).resolves.toBe(false);
     await expect(clear).resolves.toBeUndefined();
 
     expect(shelf.size).toBe(0);
@@ -304,7 +342,7 @@ describe('claim-links Level-1 messenger share engine', () => {
     expect(mockWriteSecretToClipboard).not.toHaveBeenCalled();
   });
 
-  it('blocks Messages shares during a coalesced shelf clear and lets a failed clear be retried', async () => {
+  it('blocks staging during a coalesced shelf clear and lets a failed clear be retried', async () => {
     mockIsMobile.mockReturnValue(true);
     mockIsIOS.mockReturnValue(true);
     let finishClear!: (result: { cleared: boolean }) => void;
@@ -317,7 +355,7 @@ describe('claim-links Level-1 messenger share engine', () => {
     const firstClear = clearStagedIMessagePackets();
     const secondClear = clearStagedIMessagePackets();
     const clearResults = Promise.allSettled([firstClear, secondClear]);
-    await expect(shareRedPacket('imessage', { url: LINK })).resolves.toEqual({ shared: false, method: 'imessage' });
+    await expect(stagePacketForIMessage({ url: LINK })).resolves.toBe(false);
     expect(mockStagePacket).not.toHaveBeenCalled();
     expect(mockShareToMessenger).not.toHaveBeenCalled();
     expect(mockClearStagedPackets).toHaveBeenCalledTimes(1);

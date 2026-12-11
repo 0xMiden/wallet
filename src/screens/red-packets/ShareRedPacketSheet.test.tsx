@@ -46,7 +46,7 @@ describe('ShareRedPacketSheet', () => {
       copy: true,
       qr: true
     });
-    mockShareRedPacket.mockResolvedValue({ shared: true, method: 'copy' });
+    mockShareRedPacket.mockReset().mockResolvedValue({ shared: true, method: 'copy' });
   });
 
   it('renders Level-1 messengers (iMessage on iOS, Telegram, WhatsApp, Signal, Copy, QR, System) and never Discord', async () => {
@@ -110,7 +110,7 @@ describe('ShareRedPacketSheet', () => {
   });
 
   it.each([
-    [true, false, 'imessage'],
+    [true, false, 'imessage-card'],
     [false, true, 'system'],
     [false, false, 'copy']
   ])('puts the available platform action first for Messages=%s and system sharing=%s', (imessage, system, primary) => {
@@ -136,6 +136,10 @@ describe('ShareRedPacketSheet', () => {
       .getAllByRole('button')
       .find(button => button.dataset.testid?.startsWith('share-channel-'));
     expect(firstShareAction).toBe(screen.getByTestId(`share-channel-${primary}`));
+    if (!imessage) {
+      expect(screen.queryByRole('button', { name: /redPacketsStageIMessageCard/ })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /redPacketsSendIMessageLink/ })).not.toBeInTheDocument();
+    }
   });
 
   it('leaves the share sheet idle when the iMessage composer is cancelled', async () => {
@@ -154,12 +158,17 @@ describe('ShareRedPacketSheet', () => {
       />
     );
 
-    const imessage = screen.getByTestId('share-channel-imessage');
+    const imessage = screen.getByRole('button', { name: /redPacketsSendIMessageLink/ });
     fireEvent.click(imessage);
     expect(imessage).toBeDisabled();
     finishShare({ shared: false, method: 'imessage', cancelled: true });
     await waitFor(() => expect(imessage).toBeEnabled());
+    expect(mockShareRedPacket).toHaveBeenCalledWith(
+      'imessage',
+      expect.objectContaining({ url: 'https://example.test/claim#synthetic' })
+    );
     expect(screen.queryByTestId('share-feedback')).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
   });
 
   it('covers group fallback headline, empty shareUrls disable, and open=false', () => {
@@ -174,9 +183,10 @@ describe('ShareRedPacketSheet', () => {
     expect(screen.getByTestId('share-channel-copy')).toBeDisabled();
   });
 
-  it('pairs the selected individual gift URL with its own public amount', async () => {
+  it('prepares the selected individual gift with its own amount and announces the draft instructions', async () => {
     const shareUrls = ['https://bread.miden.xyz/claim#v=1&p=one', 'https://bread.miden.xyz/claim#v=1&p=two'];
     const slotDetails = { slotAmounts: [3_000_000n, 7_000_000n] };
+    mockShareRedPacket.mockResolvedValueOnce({ method: 'imessage-card', staged: true });
     render(
       <ShareRedPacketSheet
         open
@@ -192,15 +202,34 @@ describe('ShareRedPacketSheet', () => {
     );
 
     fireEvent.change(screen.getByRole('combobox', { name: /redPacketsSelectGiftLink/ }), { target: { value: '1' } });
-    fireEvent.click(screen.getByTestId('share-channel-imessage'));
-    await waitFor(() =>
+    fireEvent.click(screen.getByRole('button', { name: /redPacketsStageIMessageCard/ }));
+    await waitFor(() => {
       expect(mockShareRedPacket).toHaveBeenCalledWith(
-        'imessage',
+        'imessage-card',
         expect.objectContaining({ url: shareUrls[1], slotIndex: 1, amountDisplay: '7', symbol: 'USDCx' })
-      )
-    );
+      );
+      expect(screen.getByRole('status')).toHaveTextContent('redPacketsIMessageCardReady');
+    });
+    expect(screen.getByRole('status')).not.toHaveTextContent('redPacketsShareOpened');
     expect(screen.getByText('7 USDCx')).toBeInTheDocument();
     expect(screen.queryByText('10 USDCx')).not.toBeInTheDocument();
+  });
+
+  it('reports that card preparation failed while keeping the text link and Copy actions available', async () => {
+    mockShareRedPacket.mockResolvedValueOnce({ method: 'imessage-card', staged: false });
+    render(
+      <ShareRedPacketSheet
+        open
+        onOpenChange={jest.fn()}
+        shareUrls={['https://example.invalid/claim#gift']}
+        mode="group"
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /redPacketsStageIMessageCard/ }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('redPacketsIMessageCardFailed');
+    expect(screen.getByRole('button', { name: /redPacketsSendIMessageLink/ })).toBeEnabled();
+    expect(screen.getByTestId('share-channel-copy')).toBeEnabled();
   });
 
   it('filters used links while keeping the available gift numbers, amounts and native indices', async () => {
