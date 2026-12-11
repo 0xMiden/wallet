@@ -278,6 +278,32 @@ fn ensure_macos_app_id() {
     });
 }
 
+#[cfg(target_os = "windows")]
+fn windows_notification(
+    title: &str,
+    body: &str,
+    primary_label: Option<&str>,
+) -> notify_rust::Notification {
+    let mut notification = notify_rust::Notification::new();
+    notification.appname("Bread").summary(title).body(body);
+    if let Some(label) = primary_label {
+        notification
+            .action("open", label)
+            .action("snooze24h", "Snooze 24h");
+    }
+    notification
+}
+
+#[cfg(target_os = "windows")]
+fn windows_alert_action(response: &notify_rust::NotificationResponse) -> Option<&str> {
+    use notify_rust::NotificationResponse;
+    match response {
+        NotificationResponse::Default => Some("default"),
+        NotificationResponse::Action(action) => Some(action),
+        NotificationResponse::Closed(_) | NotificationResponse::Reply(_) => None,
+    }
+}
+
 #[tauri::command]
 pub fn alerts_show_notification(
     webview: tauri::Webview,
@@ -393,9 +419,32 @@ pub fn alerts_show_notification(
 
     #[cfg(target_os = "windows")]
     {
-        let mut notification = notify_rust::Notification::new();
-        notification.appname("Bread").summary(&title).body(&body);
-        if let Err(err) = notification.show() {
+        if let Some(guard) = WaiterGuard::try_acquire() {
+            tauri::async_runtime::spawn_blocking(move || {
+                let _guard = guard;
+                let result = windows_notification(&title, &body, Some(&primary_label))
+                    .show()
+                    .and_then(|handle| {
+                        handle.wait_for_response(|response: &notify_rust::NotificationResponse| {
+                            if let Some(action) = windows_alert_action(response) {
+                                handle_notification_action(
+                                    &app,
+                                    action,
+                                    default_route,
+                                    primary_route,
+                                    "", // Windows reports registered identifiers.
+                                    alert_id,
+                                    rule_id,
+                                    category,
+                                );
+                            }
+                        })
+                    });
+                if let Err(err) = result {
+                    log::warn!("Windows notification dispatch failed: {}", err);
+                }
+            });
+        } else if let Err(err) = windows_notification(&title, &body, None).show() {
             log::warn!("Windows notification dispatch failed: {}", err);
         }
         return Ok(());
@@ -427,6 +476,33 @@ pub fn alerts_set_badge(
 #[cfg(test)]
 mod tests {
     use super::{sanitize_desktop_route, truncate_utf8};
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_notifications_offer_open_and_snooze_when_a_waiter_is_available() {
+        let notification = super::windows_notification("Margin alert", "Review your position", Some("Add Margin"));
+        assert_eq!(
+            notification.actions,
+            ["open", "Add Margin", "snooze24h", "Snooze 24h"]
+        );
+        let fallback = super::windows_notification("Margin alert", "Review your position", None);
+        assert!(fallback.actions.is_empty());
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_alert_responses_keep_body_and_button_actions_distinct() {
+        use notify_rust::{CloseReason, NotificationResponse};
+
+        for (response, expected) in [
+            (NotificationResponse::Default, Some("default")),
+            (NotificationResponse::Action("open".into()), Some("open")),
+            (NotificationResponse::Action("snooze24h".into()), Some("snooze24h")),
+            (NotificationResponse::Closed(CloseReason::Dismissed), None),
+        ] {
+            assert_eq!(super::windows_alert_action(&response), expected);
+        }
+    }
 
     #[test]
     fn sanitize_desktop_route_permits_valid_routes_and_rejects_unsafe() {
