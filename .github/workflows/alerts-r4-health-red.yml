@@ -1,0 +1,26 @@
+name: Alerts deployment baseline
+on:
+  push:
+    branches: [ci/alerts-2592-r4-health-red-20261211]
+jobs:
+  deployment-probe:
+    name: Deployment probe expected red
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: e9ee223e5699dd3bbbf40d248e95129cfa17ea51
+          persist-credentials: false
+      - name: Prove the probe accepts an unrelated service
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = e9ee223e5699dd3bbbf40d248e95129cfa17ea51
+          status=0
+          node --test --test-reporter=tap --test-name-pattern 'rejects a different healthy service' services/alerts-push/check-deployment.test.mjs > "$RUNNER_TEMP/probe.log" 2>&1 || status=$?
+          cat "$RUNNER_TEMP/probe.log"
+          test "$status" -eq 1
+          grep -F 'Missing expected rejection' "$RUNNER_TEMP/probe.log"
+          grep -F '# fail 1' "$RUNNER_TEMP/probe.log"
