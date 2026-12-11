@@ -9,6 +9,7 @@ import * as Repo from 'lib/miden/repo';
 import { ENDPOINT_OVERRIDE_STORAGE_KEY, forgetDeveloperNetworkChoice } from 'lib/miden-chain/effective-endpoints';
 import { primeNativeAssetId, resetNativeAssetCache } from 'lib/miden-chain/native-asset';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
+import { PERPS_PREFS_STORAGE_KEY } from 'lib/perps/config';
 import { isDesktop, isExtension, isMobile } from 'lib/platform';
 import { DESKTOP_STORAGE_PREFIX } from 'lib/platform/storage-adapter';
 import { PLATFORM_CREDENTIALS_STORAGE_KEY, PLATFORM_RESET_STORAGE_KEY } from 'lib/platform-auth/types';
@@ -54,14 +55,16 @@ const DEVELOPER_RESET_KEPT_KEYS: readonly string[] = PRESERVED_STORAGE_KEYS.filt
   key => key !== ENDPOINT_OVERRIDE_STORAGE_KEY && !BRIDGE_CONFIG_DOCUMENT_KEYS.includes(key)
 );
 
-// Removes every key but the kept ones. A kept key is never deleted and written back, so no
-// failure can lose it, and a failure rejects the reset rather than being swallowed. Badge writers
-// hold this same turn until their seen-key write settles, so the snapshot, the removal of exactly
-// those keys, the cache re-read and, off the extension, this realm's clear announcement stay in one
-// hold: an in-flight seen write is in the snapshot, and a writer queued behind the turn observes
-// the clear before it can write.
+function inWalletStorageWipeTurn(wipe: () => Promise<void>, clearsPerpsPreferences = true): Promise<void> {
+  return inStorageTurn(BADGE_STORAGE_KEY, () =>
+    clearsPerpsPreferences ? inStorageTurn(PERPS_PREFS_STORAGE_KEY, wipe) : wipe()
+  );
+}
+
+// A kept key is never deleted and written back, so a partial wipe cannot lose it. Wait for Badge and Perps
+// preference writes to settle before taking the removal snapshot, and hold the turns through cache reconciliation.
 async function clearPlatformKeyValueStorage(keep: readonly string[]): Promise<void> {
-  await inStorageTurn(BADGE_STORAGE_KEY, async () => {
+  await inWalletStorageWipeTurn(async () => {
     try {
       if (isExtension()) await preparePlatformCredentialWipeInTurn();
       if (isMobile()) {
@@ -202,10 +205,9 @@ export async function resetStorageDestructive({
 // what a wallet-setup reset keeps, and re-reads the cache as every other wipe does; on the extension
 // and mobile those names are not in it, and the re-read finds nothing changed. sessionStorage keeps
 // open-link's and Bread Connect's records, because the platform keeps reporting the launch link for the rest of the
-// app session. The badge storage turn stays held across that localStorage snapshot and removal, the
-// session-storage removal, the cache re-read and the clear announcement.
+// app session. Only Desktop cleanup that removes platform keys needs the Perps preference turn.
 async function runClientStorageCleanup(preserveDesktopKeys: boolean, clearBackupCache: boolean): Promise<void> {
-  await inStorageTurn(BADGE_STORAGE_KEY, async () => {
+  const wipe = async () => {
     try {
       removeLocalStorageExcept(PRESERVED_STORAGE_KEYS, preserveDesktopKeys);
       removeSessionStorageExcept([...OPEN_LINK_SESSION_KEYS, ...BREAD_CONNECT_SESSION_KEYS]);
@@ -217,7 +219,8 @@ async function runClientStorageCleanup(preserveDesktopKeys: boolean, clearBackup
       // localStorage was cleared in this document, which gets no storage event for it (activity-read caches it).
       storageCleared();
     }
-  });
+  };
+  await inWalletStorageWipeTurn(wipe, isDesktop() && !preserveDesktopKeys);
   await Repo.portfolioObservations.clear();
   await Repo.positionEvents.clear();
 }
