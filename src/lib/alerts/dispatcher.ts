@@ -239,7 +239,6 @@ export async function dispatchAlertEvent(
   if (!stillStored || !isCurrent()) return { status: 'suppressed_unavailable' };
 
   syncUnreadBadge(scope);
-  const { preferences } = useAlertsStore.getState();
   const canDeliver = () => {
     const current = useAlertsStore.getState().preferences;
     return (
@@ -253,13 +252,18 @@ export async function dispatchAlertEvent(
 
   const sink = platformSink ?? options?.fallbackSink;
   if (sink) {
-    const osCopy = selectOsNotificationCopy(input, preferences);
+    // Native bridges may await before posting or retrying a notification.
+    const currentCopy = () => selectOsNotificationCopy(input, useAlertsStore.getState().preferences);
     try {
       await sink(
         {
           notificationId,
-          title: osCopy.title,
-          body: osCopy.body,
+          get title() {
+            return currentCopy().title;
+          },
+          get body() {
+            return currentCopy().body;
+          },
           route,
           kind: item.kind,
           category: input.category,
@@ -305,21 +309,20 @@ export async function notifyIngestedAlertEvent(
   }
 
   if (platformSink) {
-    const osCopy = selectOsNotificationCopy(
-      {
-        redactedTitle: item.redactedTitle,
-        redactedBody: item.redactedBody,
-        detailedTitle: item.detailedTitle,
-        detailedBody: item.detailedBody,
-        isPublicMarketAlert: options?.isPublicMarketAlert
-      },
-      preferences
-    );
+    const currentCopy = () =>
+      selectOsNotificationCopy(
+        { ...item, isPublicMarketAlert: options?.isPublicMarketAlert },
+        useAlertsStore.getState().preferences
+      );
     try {
       const payload: PlatformNotificationPayload = {
         notificationId: item.notificationId,
-        title: osCopy.title,
-        body: osCopy.body,
+        get title() {
+          return currentCopy().title;
+        },
+        get body() {
+          return currentCopy().body;
+        },
         route: sanitizeAlertRoute(item.route),
         kind: item.kind,
         category: item.category,
