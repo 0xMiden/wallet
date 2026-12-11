@@ -2,6 +2,7 @@ import React from 'react';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
+import { makeWatchlistKey, useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
 import { usePerpsStore } from 'lib/perps/store';
 import type { PerpsBurnerAccountSnapshot } from 'lib/perps/types';
 import { beginFlow } from 'lib/telemetry';
@@ -297,6 +298,23 @@ describe('PerpsRoot', () => {
     expect(screen.getByTestId('perps-filter-all')).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByTestId('perps-market-row-ETH')).toBeInTheDocument();
     expect(scrollToSpy).toHaveBeenCalledWith({ top: 0, behavior: 'smooth' });
+  });
+
+  it('shows the starred Perps market and hides unstarred markets in the watchlist filter', () => {
+    const watched = useMarketsWatchlistStore.getState().items;
+    try {
+      useMarketsWatchlistStore.setState({
+        items: [{ key: makeWatchlistKey('perps', 'BTC'), kind: 'perps', id: 'BTC', addedAt: 1 }]
+      });
+      render(<PerpsRoot />);
+
+      fireEvent.click(screen.getByTestId('perps-filter-watchlist'));
+
+      expect(screen.getByTestId('perps-market-row-BTC')).toBeInTheDocument();
+      expect(screen.queryByTestId('perps-market-row-ETH')).not.toBeInTheDocument();
+    } finally {
+      useMarketsWatchlistStore.setState({ items: watched });
+    }
   });
 
   it('keeps portfolio card, switcher, settings, and Withdraw/History visible when needsOnboarding is true with exposure or prior terms', () => {
