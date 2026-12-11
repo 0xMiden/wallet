@@ -1,6 +1,6 @@
 import { LocalNotifications } from '@capacitor/local-notifications';
-import { InAppBrowser } from '@miden/dapp-browser';
 
+import { InAppBrowser } from '@miden/dapp-browser';
 import {
   dispatchAlertEvent,
   ingestRemoteInboxItem,
