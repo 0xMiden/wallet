@@ -786,7 +786,10 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
     mockRemoteConfig = { version: 2 };
     rerender(<PredictionsWithdraw />);
     expect(screen.queryByTestId('predictions-withdraw-password')).not.toBeInTheDocument();
-    expect(submit).toBeDisabled();
+    expect(screen.getByTestId('flow-spinner')).toBeVisible();
+    fireEvent.click(submit, { detail: 0 });
+    expect(mockExecuteWithdraw).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('predictions-withdraw-password')).not.toBeInTheDocument();
     await act(async () => rejectWithdraw(new Error('Invalid password')));
 
     expect(await screen.findByText('predictionsWithdrawFailed')).toBeVisible();
