@@ -287,6 +287,73 @@ export function predictionsTradeAvailability(
   return externalMarketTradeAvailability('predictions', snapshot, platform);
 }
 
+interface ExternalMarketAvailabilityOptions {
+  hasAnyExposure: boolean;
+  exposureChecking: boolean;
+  accountMismatch?: boolean;
+  apiUrlMismatch?: boolean;
+  platform?: PerpsPlatform;
+}
+
+function resolveExternalMarketAvailability(
+  feature: 'perps' | 'predictions',
+  snapshot: AvailabilityInput,
+  options: ExternalMarketAvailabilityOptions
+) {
+  const tradeAvailability = externalMarketTradeAvailability(
+    feature,
+    snapshot,
+    options.platform === undefined ? detectPerpsPlatform() : options.platform
+  );
+  const closeOnlyAvailability = externalMarketCloseOnlyAvailability(feature, snapshot, options.hasAnyExposure);
+  const tradeAvailable = tradeAvailability.state === 'available';
+  const geoPending = tradeAvailability.state === 'unavailable' && tradeAvailability.reason === 'pending';
+  const closeOnly =
+    !tradeAvailable &&
+    !geoPending &&
+    !options.accountMismatch &&
+    !options.apiUrlMismatch &&
+    closeOnlyAvailability.state === 'available';
+  const canOpen = tradeAvailable || closeOnly;
+  const recoveryAvailable = snapshot.config?.[feature] !== undefined;
+  const settled = !geoPending && !options.exposureChecking && !options.accountMismatch && !options.apiUrlMismatch;
+  const configResolved =
+    snapshot.status === 'ready' && (tradeAvailable || settled || (feature === 'predictions' && !recoveryAvailable));
+  return {
+    tradeAvailability,
+    closeOnlyAvailability,
+    tradeAvailable,
+    closeOnly,
+    canOpen,
+    recoveryAvailable,
+    configResolved
+  };
+}
+
+export interface ResolvedPerpsAvailability {
+  tradeAvailability: FeatureAvailability;
+  closeOnlyAvailability: FeatureAvailability;
+  tradeAvailable: boolean;
+  closeOnly: boolean;
+  canOpenPerps: boolean;
+  configResolved: boolean;
+}
+
+export function resolvePerpsAvailability(
+  snapshot: AvailabilityInput,
+  options: ExternalMarketAvailabilityOptions
+): ResolvedPerpsAvailability {
+  const resolved = resolveExternalMarketAvailability('perps', snapshot, options);
+  return {
+    tradeAvailability: resolved.tradeAvailability,
+    closeOnlyAvailability: resolved.closeOnlyAvailability,
+    tradeAvailable: resolved.tradeAvailable,
+    closeOnly: resolved.closeOnly,
+    canOpenPerps: resolved.canOpen,
+    configResolved: resolved.configResolved
+  };
+}
+
 export interface ResolvedPredictionsAvailability {
   tradeAvailability: FeatureAvailability;
   closeOnlyAvailability: FeatureAvailability;
@@ -297,40 +364,33 @@ export interface ResolvedPredictionsAvailability {
   configResolved: boolean;
 }
 
+export function hasHydratedMarketScopeMismatch(params: {
+  currentAccountPublicKey: string | null;
+  hydratedAccountPublicKey: string | null;
+  expectedApiUrl: string | null;
+  hydratedApiUrl: string | null;
+}): { accountMismatch: boolean; apiUrlMismatch: boolean } {
+  const accountMismatch =
+    Boolean(params.currentAccountPublicKey) &&
+    Boolean(params.hydratedAccountPublicKey) &&
+    params.hydratedAccountPublicKey !== params.currentAccountPublicKey;
+  const apiUrlMismatch =
+    Boolean(params.expectedApiUrl) && Boolean(params.hydratedApiUrl) && params.hydratedApiUrl !== params.expectedApiUrl;
+  return { accountMismatch, apiUrlMismatch };
+}
+
 export function resolvePredictionsAvailability(
   snapshot: AvailabilityInput,
-  options: {
-    hasAnyExposure: boolean;
-    exposureChecking: boolean;
-    accountMismatch?: boolean;
-    apiUrlMismatch?: boolean;
-    platform?: PerpsPlatform;
-  }
+  options: ExternalMarketAvailabilityOptions
 ): ResolvedPredictionsAvailability {
-  const tradeAvailability = predictionsTradeAvailability(snapshot, options.platform);
-  const closeOnlyAvailability = externalMarketCloseOnlyAvailability('predictions', snapshot, options.hasAnyExposure);
-  const tradeAvailable = tradeAvailability.state === 'available';
-  const geoPending = tradeAvailability.state === 'unavailable' && tradeAvailability.reason === 'pending';
-  const closeOnly =
-    !tradeAvailable &&
-    !geoPending &&
-    !options.accountMismatch &&
-    !options.apiUrlMismatch &&
-    closeOnlyAvailability.state === 'available';
-  const canOpenPredictions = tradeAvailable || closeOnly;
-  const recoveryAvailable = snapshot.config?.predictions !== undefined;
-  const configResolved =
-    snapshot.status === 'ready' &&
-    (!recoveryAvailable ||
-      tradeAvailable ||
-      (!geoPending && !options.exposureChecking && !options.accountMismatch && !options.apiUrlMismatch));
+  const resolved = resolveExternalMarketAvailability('predictions', snapshot, options);
   return {
-    tradeAvailability,
-    closeOnlyAvailability,
-    tradeAvailable,
-    closeOnly,
-    canOpenPredictions,
-    recoveryAvailable,
-    configResolved
+    tradeAvailability: resolved.tradeAvailability,
+    closeOnlyAvailability: resolved.closeOnlyAvailability,
+    tradeAvailable: resolved.tradeAvailable,
+    closeOnly: resolved.closeOnly,
+    canOpenPredictions: resolved.canOpen,
+    recoveryAvailable: resolved.recoveryAvailable,
+    configResolved: resolved.configResolved
   };
 }

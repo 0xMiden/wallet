@@ -2,11 +2,13 @@ import React, { FC, useMemo, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
+import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
 import { useHardwareProtector } from 'app/hooks/useHardwareProtector';
 import { Icon, IconName } from 'app/icons/v2';
 import { Button, ButtonVariant, Card, ErrorLine, Notice } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
+import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
 import { PERPS_WITHDRAW3_MIN_USD } from 'lib/perps/config';
 import { selectPerpsFundingAdapter } from 'lib/perps/funding/adapter';
 import { buildDefaultPerpsFundingAdapters } from 'lib/perps/funding/default-adapters';
@@ -25,7 +27,9 @@ import { useRefreshBurnerSnapshot } from './useRefreshBurnerSnapshot';
  * Spot <-> Perp transfers, accessible even when Close-Only Safe Mode is active.
  */
 export const PerpsWithdraw: FC = () => {
+  const handleBack = useBackWithFallback('/markets/perps');
   const { t } = useTranslation();
+  const hideBalances = useHideBalances();
   const { snapshot, perpsConfig, accountPublicKey, exchangeClient, infoClient, refreshSnapshot } = usePerpsRuntime();
   const { hasHardwareProtector } = useHardwareProtector();
 
@@ -159,7 +163,7 @@ export const PerpsWithdraw: FC = () => {
     <SubPageLayout
       data-testid="perps-withdraw"
       title={t('perpsWithdrawTitle')}
-      onBack={goBack}
+      onBack={handleBack}
       footer={
         <Button
           accent="perps"
@@ -179,7 +183,9 @@ export const PerpsWithdraw: FC = () => {
         <div className="flex items-center justify-between text-caption text-muted">
           <span>{t('perpsWithdrawAmountLabel')}</span>
           <span className="tabular-nums">
-            {t('perpsAvailableMargin', { amount: formatUsdDisplay(withdrawableStr) })}
+            {t('perpsAvailableMargin', {
+              amount: formatPrivateAmount(formatUsdDisplay(withdrawableStr), hideBalances)
+            })}
           </span>
         </div>
         <input
@@ -213,12 +219,12 @@ export const PerpsWithdraw: FC = () => {
         <Card surface="fill" padding="tile" className="flex flex-col gap-2">
           <div className="text-label text-ink">{t('perpsTransferPerpSpotTitle')}</div>
           <div className="text-caption text-muted tabular-nums">
-            {t('perpsSpotAvailableLabel', { amount: formatUsdDisplay(spotUsdcStr) })}
+            {t('perpsSpotAvailableLabel', { amount: formatPrivateAmount(formatUsdDisplay(spotUsdcStr), hideBalances) })}
           </div>
           <Button
             size="sm"
             variant={ButtonVariant.Secondary}
-            title={t('perpsTransferToPerpCta', { amount: spotUsdcStr })}
+            title={t('perpsTransferToPerpCta', { amount: formatPrivateAmount(spotUsdcStr, hideBalances) })}
             isLoading={transferringSpot}
             data-testid="perps-transfer-spot-to-perp"
             onClick={() => void handleSpotToPerp()}
