@@ -1,0 +1,90 @@
+name: Alert watch browser diagnostic
+run-name: Alert watch browser e434077c3712d6ebebca5039b6a56f59d29c0a18
+on:
+  push:
+    branches: [ci/alerts-2592-watch-browser-margin-event]
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  alerts-browser:
+    name: mock-e2e
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check Out Code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: e434077c3712d6ebebca5039b6a56f59d29c0a18
+          persist-credentials: false
+
+      - name: Confirm tested revision
+        run: test "$(git rev-parse HEAD)" = "e434077c3712d6ebebca5039b6a56f59d29c0a18"
+
+      - name: Use Node 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+
+      - name: Inject linked web-sdk PR
+        uses: ./.github/actions/inject-linked-web-sdk-pr
+        with:
+          # playwright/tests/mock-web-client.spec.ts imports the SDK under node
+          # and needs the napi binary the published package supplies through its
+          # platform optionalDependencies; a `file:` source build has none.
+          build-node-module: 'true'
+      - name: Inject linked guardian PR
+        uses: ./.github/actions/inject-linked-guardian-pr
+
+      - name: Run Install
+        uses: ./.github/actions/yarn-install
+
+      # #1081: the wallet builds its consume requests itself, safe only while they serialize to the SDK's own, and an
+      # SDK bump can change that, so every PR re-proves it. In this job because it runs check:deps (Build chrome's
+      # prebuild) and has the SDK's napi binary, a linked web-sdk PR's included. Offline on a mock chain, about 15 s;
+      # exit 1 is a real difference, exit 2 a broken gate.
+      - name: Check the consume request equivalence
+        timeout-minutes: 5
+        run: node scripts/consume-request-equivalence.mjs
+
+      - name: Run guarded custom request regressions
+        timeout-minutes: 5
+        run: yarn test:custom-request
+
+      - name: Check Wallet TypeScript
+        run: yarn ts --noEmit
+
+      - name: Install Chrome
+        uses: browser-actions/setup-chrome@c785b87e244131f27c9f19c1a33e2ead956ab7ce # v1
+
+      - name: Start wallet eligibility fixture
+        uses: ./.github/actions/start-eligibility-fixture
+        env:
+          E2E_FIXTURE_PRELAUNCH_TESTNET: 'true'
+
+      - name: Build chrome
+        uses: borales/actions-yarn@97ba8bebfe5b549bb7999261698a52a81fd62f1b # v4
+        with:
+          cmd: build:chrome
+        env:
+          MIDEN_USE_MOCK_CLIENT: 'true'
+          MIDEN_E2E_DISABLE_SIDEPANEL: 'false'
+
+      - name: Verify the built extension manifest
+        run: node -e "const fs = require('node:fs'); const path = 'dist/chrome_unpacked/manifest.json'; if (!fs.statSync(path).isFile()) process.exit(1); JSON.parse(fs.readFileSync(path, 'utf8'));"
+
+      - name: Verify emitted platform startup barriers
+        run: node --experimental-vm-modules --test scripts/platform-startup-artifact.test.mjs
+
+      - name: Drop apt repositories this repo never installs from
+        uses: ./.github/actions/apt-drop-unused-repos
+
+      - name: Install Playwright Browsers
+        # `--with-deps` shells out to apt, and the browser download itself has
+        # wedged for 2h18m. Cap it so a stall fails fast instead of eating the job.
+        timeout-minutes: 12
+        run: npx playwright install --with-deps chromium
+
+
+      - name: Run the full mock Alerts browser test
+        timeout-minutes: 14
+        run: xvfb-run -a yarn test:e2e playwright/tests/alerts-notifications.spec.ts
