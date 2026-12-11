@@ -11,6 +11,7 @@ import {
   postSolverOrders,
   SOLVER_POST_BACKOFF_MAX_SECONDS,
   SOLVER_POST_STATUS_CHECK_SECONDS,
+  SOLVER_POSTS_IN_FLIGHT_MAX,
   SOLVER_POSTS_PER_TICK
 } from './solver-order-posts';
 import { type PostOrderAnswer, postOrderNote } from './solver-orders';
@@ -77,7 +78,7 @@ async function solverPostOf(id: string): Promise<ISwapSolverPost | undefined> {
 
 /** One tick over the rows as the settlement tick reads them. */
 async function tick(nowSeconds: number): Promise<void> {
-  await postSolverOrders(await transactions.toArray(), nowSeconds);
+  await postSolverOrders(await transactions.toArray(), nowSeconds, () => nowSeconds);
 }
 
 beforeEach(async () => {
@@ -332,6 +333,46 @@ describe('postSolverOrders', () => {
     await first;
 
     expect(postOrderNote).toHaveBeenCalledTimes(1);
+  });
+
+  it('counts the next attempt from the time of the answer, not from the start of the tick', async () => {
+    await transactions.add(swapRow('swap-1'));
+    let clock = NOW;
+    jest.mocked(postOrderNote).mockImplementation(async () => {
+      clock = NOW + 30;
+      return retry(2);
+    });
+
+    await postSolverOrders(await transactions.toArray(), NOW, () => clock);
+
+    expect(await solverPostOf('swap-1')).toMatchObject({
+      state: 'pending',
+      firstAttemptAt: NOW,
+      nextAttemptAt: NOW + 32
+    });
+  });
+
+  it('starts no new post while the cap of posts is in flight', async () => {
+    const rows = Array.from({ length: SOLVER_POSTS_IN_FLIGHT_MAX + 4 }, (_, i) =>
+      swapRow(`swap-${i}`, {}, { solverPost: { state: 'pending', firstAttemptAt: NOW - 100, nextAttemptAt: NOW - i } })
+    );
+    await transactions.bulkAdd(rows);
+    const answers: ((value: PostOrderAnswer) => void)[] = [];
+    jest.mocked(postOrderNote).mockImplementation(
+      () =>
+        new Promise<PostOrderAnswer>(resolve => {
+          answers.push(resolve);
+        })
+    );
+
+    const first = tick(NOW);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const second = tick(NOW);
+    await new Promise(resolve => setTimeout(resolve, 20));
+
+    expect(postOrderNote).toHaveBeenCalledTimes(SOLVER_POSTS_IN_FLIGHT_MAX);
+    answers.forEach(answer => answer(accepted('live')));
+    await Promise.all([first, second]);
   });
 
   it('does not write over a done state that another realm wrote during the post', async () => {

@@ -24,8 +24,9 @@ import { type ISwapSolverPost, type ITransaction, ITransactionStatus, type SwapT
  * - `rejected`: the solver refused the bytes for good (400, 413, 415, 422). The wallet stops. For a private order it
  *   also cancels the order, so the settlement tick takes the offered funds back. A public order stays open on chain.
  *
- * The tick holds NO WASM lock: each post is plain HTTP. One post is in flight per row in each realm, and one tick
- * starts at most `SOLVER_POSTS_PER_TICK` posts.
+ * The tick holds NO WASM lock: each post is plain HTTP. One post is in flight per row in each realm, one tick
+ * starts at most `SOLVER_POSTS_PER_TICK` posts, and at most `SOLVER_POSTS_IN_FLIGHT_MAX` posts are in flight in a
+ * realm. The next attempt counts from the time of the answer.
  */
 
 /** The interval of the status check while the solver has the order. */
@@ -36,6 +37,8 @@ export const SOLVER_POST_BACKOFF_BASE_SECONDS = 2;
 export const SOLVER_POST_BACKOFF_MAX_SECONDS = 300;
 /** The most posts that one tick starts. */
 export const SOLVER_POSTS_PER_TICK = 4;
+/** The most posts in flight in one realm. A post that outlives its tick counts against the next tick. */
+export const SOLVER_POSTS_IN_FLIGHT_MAX = SOLVER_POSTS_PER_TICK;
 
 /** The rows with a post in flight in this realm. */
 const postsInFlight = new Set<string>();
@@ -163,7 +166,7 @@ function logRefusal(txId: string, answer: Extract<PostOrderAnswer, { kind: 'reje
 }
 
 /** One post of one row: read the row again, post its bytes, and write the answer. Never throws. */
-async function postOne(txId: string, nowSeconds: number): Promise<void> {
+async function postOne(txId: string, nowSeconds: number, readSeconds: () => number): Promise<void> {
   if (postsInFlight.has(txId)) return;
   postsInFlight.add(txId);
   try {
@@ -178,7 +181,10 @@ async function postOne(txId: string, nowSeconds: number): Promise<void> {
       await writeSolverPost(txId, { state: 'pending', firstAttemptAt: nowSeconds });
     }
     const answer = await postOrderNote(bytes);
-    const next = nextSolverPost(current ?? { state: 'pending', firstAttemptAt: nowSeconds }, answer, nowSeconds);
+    // A post can take up to the request time limit. The next attempt counts from the answer, so a slow solver gets
+    // the full backoff and the full status check interval.
+    const answeredAt = readSeconds();
+    const next = nextSolverPost(current ?? { state: 'pending', firstAttemptAt: nowSeconds }, answer, answeredAt);
     const written = await writeSolverPost(txId, next);
     if (answer.kind !== 'rejected') return;
     logRefusal(txId, answer);
@@ -194,13 +200,15 @@ async function postOne(txId: string, nowSeconds: number): Promise<void> {
 
 /**
  * One tick of the post state machine over `rows` (the settlement tick's swap orders). Posts the due orders,
- * at most `SOLVER_POSTS_PER_TICK`, the most overdue first. Cancels a rejected order that this realm did not cancel
+ * at most `SOLVER_POSTS_PER_TICK` and never more than `SOLVER_POSTS_IN_FLIGHT_MAX` in flight, the most overdue first.
+ * `readSeconds` reads the clock when an answer arrives. Cancels a rejected order that this realm did not cancel
  * yet, for a refusal whose cancel did not run (the realm stopped between the two writes). Does nothing while the
  * document names no solver.
  */
 export async function postSolverOrders(
   rows: readonly ITransaction[],
-  nowSeconds: number = Math.floor(Date.now() / 1000)
+  nowSeconds: number = Math.floor(Date.now() / 1000),
+  readSeconds: () => number = () => Math.floor(Date.now() / 1000)
 ): Promise<void> {
   const candidates = rows.flatMap(row => {
     const order = isSolverPostCandidate(row, nowSeconds) ? ownOpenOrderWithBytes(row, nowSeconds) : undefined;
@@ -223,8 +231,8 @@ export async function postSolverOrders(
   const due = candidates
     .filter(order => isDue(order, nowSeconds) && !postsInFlight.has(order.id))
     .sort((a, b) => (a.extraInputs.solverPost?.nextAttemptAt ?? 0) - (b.extraInputs.solverPost?.nextAttemptAt ?? 0))
-    .slice(0, SOLVER_POSTS_PER_TICK);
-  await Promise.all(due.map(order => postOne(order.id, nowSeconds)));
+    .slice(0, Math.min(SOLVER_POSTS_PER_TICK, Math.max(0, SOLVER_POSTS_IN_FLIGHT_MAX - postsInFlight.size)));
+  await Promise.all(due.map(order => postOne(order.id, nowSeconds, readSeconds)));
 }
 
 /**
