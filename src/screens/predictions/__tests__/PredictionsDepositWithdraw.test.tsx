@@ -253,6 +253,7 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
     await screen.findByText(net);
     expect(screen.getByTestId(`predictions-${direction}-quote`)).toHaveTextContent(net);
     expect(quote).toHaveBeenCalledTimes(2);
+    expect(quote).toHaveBeenLastCalledWith(expect.objectContaining({ amountUsd: '17' }));
     expect(screen.queryByText('predictionsFundingQuoteFailed')).not.toBeInTheDocument();
     expect(execute).not.toHaveBeenCalled();
   });
