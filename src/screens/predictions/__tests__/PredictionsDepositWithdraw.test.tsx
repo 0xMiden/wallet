@@ -676,6 +676,7 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'retry' }));
     await waitFor(() => expect(submit).toBeEnabled());
+    await waitFor(() => expect(screen.queryByTestId('flow-spinner')).not.toBeInTheDocument());
     fireEvent.click(submit, { detail: 0 });
     expect(screen.getByTestId('predictions-withdraw-password')).toHaveValue('');
     expect(screen.getByTestId('predictions-withdraw-auth-confirm')).toBeDisabled();
