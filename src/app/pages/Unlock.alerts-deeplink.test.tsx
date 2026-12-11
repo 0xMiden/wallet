@@ -4,8 +4,10 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 import { consumePendingAlertDeepLink, setPendingAlertDeepLink } from 'lib/alerts/pending-deep-link';
 import { useAlertsStore } from 'lib/alerts/store';
+import { deferred } from 'lib/epoch/testing/earn-locks';
 import type { PlatformUnlockState } from 'lib/platform-auth/types';
 import { getPlatformCredential } from 'lib/platform-auth/webauthn';
+import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
 
 import Unlock from './Unlock';
@@ -15,6 +17,7 @@ const mockPlatformUnlock = jest.fn();
 const mockNavigate = jest.fn();
 const mockStore = new Map<string, unknown>();
 const mockHasPasswordProtector = jest.fn(async () => true);
+const mockBridgeSnapshot = { status: 'loading', network: 'mainnet' };
 let mockExt = false;
 let mockMob = false;
 let mockHasBioKey = false;
@@ -32,6 +35,16 @@ jest.mock('lib/platform/storage-adapter', () => ({
       for (const k of keys) mockStore.delete(k);
     }
   })
+}));
+
+jest.mock('lib/mobile/native-notifications', () => ({
+  getCachedMobilePushToken: () => null,
+  registerForMobilePushToken: jest.fn(),
+  subscribeMobilePushTokenRefresh: () => () => undefined
+}));
+jest.mock('lib/remote-config/use-feature-availability', () => ({
+  ...jest.requireActual('lib/remote-config/use-feature-availability'),
+  useBridgeConfigSnapshot: () => mockBridgeSnapshot
 }));
 
 jest.mock('lib/telemetry/user-visible-error', () => ({ reportUserVisibleError: jest.fn() }));
@@ -69,12 +82,20 @@ jest.mock('lib/miden/front', () => {
   const R = require('react');
   return {
     __esModule: true,
-    useMidenContext: () => ({ unlock: mockUnlock, platformUnlock: mockPlatformUnlock }),
+    useMidenContext: () => ({ ready: true, unlock: mockUnlock, platformUnlock: mockPlatformUnlock }),
     readLocalStorage: (_key: string, fallback: unknown) => fallback,
     writeLocalStorage: () => true,
     useLocalStorage: (_key: string, initial: unknown) => R.useState(initial)
   };
 });
+
+function CoordinatorHarness() {
+  const { useAlertsCoordinator } = jest.requireActual<typeof import('lib/alerts/useAlertsCoordinator')>(
+    'lib/alerts/useAlertsCoordinator'
+  );
+  useAlertsCoordinator();
+  return null;
+}
 
 describe('Unlock alert deep-link consumption', () => {
   beforeEach(() => {
@@ -194,6 +215,43 @@ describe('Unlock alert deep-link consumption', () => {
     await useAlertsStore.getState().hydrate();
     expect(useAlertsStore.getState().pendingMismatchAccount).toBe('pk_mismatch_target');
     void rerender;
+  });
+
+  it('keeps the alert route when wallet readiness precedes the native unlock reply', async () => {
+    mockMob = true;
+    mockHasBioKey = true;
+    const alertRoute = '/perps/position/BTC?action=add-margin';
+    const reply = deferred<void>();
+    const originalStatus = useWalletStore.getState().status;
+    mockUnlock.mockReturnValueOnce(reply.promise);
+    useWalletStore.setState({ status: WalletStatus.Locked });
+    useAlertsStore.getState().setPreferences({ enabled: false, remotePushOptIn: false });
+    await setPendingAlertDeepLink({ route: alertRoute, alertId: 'alrt_ready_before_reply' });
+
+    const { unmount } = render(
+      <>
+        <CoordinatorHarness />
+        <Unlock />
+      </>
+    );
+    try {
+      await waitFor(() => expect(mockUnlock).toHaveBeenCalledTimes(1));
+
+      await act(async () => {
+        useWalletStore.setState({ status: WalletStatus.Ready });
+      });
+
+      await act(async () => {
+        reply.resolve();
+        await reply.promise;
+      });
+
+      await waitFor(() => expect(mockNavigate.mock.calls).toEqual([[alertRoute]]));
+    } finally {
+      reply.resolve();
+      unmount();
+      useWalletStore.setState({ status: originalStatus });
+    }
   });
 
   it('guards confirmWindow on onRetryHardwareUnlock across rerender and consumes deep-link in normal window', async () => {
