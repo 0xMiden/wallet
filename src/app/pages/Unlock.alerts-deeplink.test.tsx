@@ -19,6 +19,7 @@ const mockStore = new Map<string, unknown>();
 const mockHasPasswordProtector = jest.fn(async () => true);
 const mockBridgeSnapshot = { status: 'loading', network: 'mainnet' };
 let mockExt = false;
+let mockDesktop = false;
 let mockMob = false;
 let mockHasBioKey = false;
 let mockConfirmWin = false;
@@ -61,7 +62,7 @@ jest.mock('react-i18next', () => ({
 }));
 jest.mock('lib/platform', () => ({
   isExtension: () => mockExt,
-  isDesktop: () => false,
+  isDesktop: () => mockDesktop,
   isMobile: () => mockMob
 }));
 jest.mock('lib/woozie', () => ({
@@ -75,6 +76,7 @@ jest.mock('lib/biometric', () => ({
   hasHardwareKey: () => Promise.resolve(mockHasBioKey),
   checkBiometricAvailability: () => Promise.resolve({ biometryType: 'none' })
 }));
+jest.mock('lib/desktop/secure-storage', () => ({ hasHardwareKey: () => Promise.resolve(mockHasBioKey) }));
 jest.mock('lib/miden/back/vault', () => ({
   Vault: { hasPasswordProtector: () => mockHasPasswordProtector() }
 }));
@@ -102,6 +104,7 @@ describe('Unlock alert deep-link consumption', () => {
     jest.clearAllMocks();
     mockStore.clear();
     mockExt = false;
+    mockDesktop = false;
     mockMob = false;
     mockHasBioKey = false;
     mockConfirmWin = false;
@@ -268,31 +271,44 @@ describe('Unlock alert deep-link consumption', () => {
     }
   });
 
-  it('does not consume a pending link when hardware unlock starts already ready', async () => {
-    mockMob = true;
-    mockHasBioKey = true;
-    const originalStatus = useWalletStore.getState().status;
-    const alertRoute = '/perps/position/BTC?action=add-margin';
-    useWalletStore.setState({ status: WalletStatus.Ready });
-    useAlertsStore.getState().setPreferences({ enabled: false, remotePushOptIn: false });
-    await setPendingAlertDeepLink({ route: alertRoute, alertId: 'already_ready' });
-    window.location.hash = '#/markets/spot';
+  it.each(['mobile', 'desktop'])(
+    'does not consume a pending link when %s hardware unlock starts ready',
+    async platform => {
+      mockMob = platform === 'mobile';
+      mockDesktop = platform === 'desktop';
+      mockHasBioKey = true;
+      const reply = deferred<void>();
+      mockUnlock.mockReturnValueOnce(reply.promise);
+      const originalStatus = useWalletStore.getState().status;
+      const alertRoute = '/perps/position/BTC?action=add-margin';
+      useWalletStore.setState({ status: WalletStatus.Ready });
+      useAlertsStore.getState().setPreferences({ enabled: false, remotePushOptIn: false });
+      await setPendingAlertDeepLink({ route: alertRoute, alertId: 'already_ready' });
+      window.location.hash = '#/markets/spot';
 
-    const { unmount } = render(
-      <>
-        <CoordinatorHarness />
-        <Unlock />
-      </>
-    );
-    try {
-      await waitFor(() => expect(mockNavigate.mock.calls).toEqual([[alertRoute]]));
-      expect(window.location.hash).toBe('#/markets/spot');
-      expect(await consumePendingAlertDeepLink()).toBeNull();
-    } finally {
-      unmount();
-      useWalletStore.setState({ status: originalStatus });
+      const { unmount } = render(
+        <>
+          <CoordinatorHarness />
+          <Unlock />
+        </>
+      );
+      try {
+        await waitFor(() => expect(mockUnlock).toHaveBeenCalledTimes(1));
+        await waitFor(() => expect(mockNavigate.mock.calls).toEqual([[alertRoute]]));
+        await act(async () => {
+          reply.resolve();
+          await reply.promise;
+        });
+        expect(mockNavigate.mock.calls).toEqual([[alertRoute]]);
+        expect(window.location.hash).toBe('#/markets/spot');
+        expect(await consumePendingAlertDeepLink()).toBeNull();
+      } finally {
+        reply.resolve();
+        unmount();
+        useWalletStore.setState({ status: originalStatus });
+      }
     }
-  });
+  );
 
   it('guards confirmWindow on onRetryHardwareUnlock across rerender and consumes deep-link in normal window', async () => {
     mockExt = false;
