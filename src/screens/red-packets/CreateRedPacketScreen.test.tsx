@@ -224,25 +224,80 @@ describe('CreateRedPacketScreen', () => {
     expect(mockQueueCreate).not.toHaveBeenCalled();
   });
 
-  it('shares only after verifying that the funded packet can be claimed', async () => {
-    mockTransactionStatus = ITransactionStatus.Queued;
-    mockListClaimablePacketSlotIndices.mockResolvedValueOnce(undefined);
-    const { rerender } = render(<CreateRedPacketScreen />);
-    fireEvent.change(screen.getByTestId('red-packet-amount-input'), { target: { value: '3' } });
-    await act(async () => {
-      fireEvent.click(screen.getByTestId('create-red-packet-submit'));
-    });
+  it('offers manual recheck when funding is confirmed but share availability stays unknown', async () => {
+    jest.useFakeTimers();
+    try {
+      mockTransactionStatus = ITransactionStatus.Queued;
+      mockListClaimablePacketSlotIndices.mockResolvedValue(undefined);
+      const { rerender } = render(<CreateRedPacketScreen />);
+      fireEvent.change(screen.getByTestId('red-packet-amount-input'), { target: { value: '3' } });
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('create-red-packet-submit'));
+      });
 
-    expect(screen.queryByTestId('create-share-sheet')).not.toBeInTheDocument();
-    expect(mockListClaimablePacketSlotIndices).not.toHaveBeenCalled();
+      expect(screen.queryByTestId('create-share-sheet')).not.toBeInTheDocument();
+      expect(mockListClaimablePacketSlotIndices).not.toHaveBeenCalled();
 
-    mockTransactionStatus = ITransactionStatus.Completed;
-    rerender(<CreateRedPacketScreen />);
-    await waitFor(() => expect(mockListClaimablePacketSlotIndices).toHaveBeenCalledTimes(1));
-    expect(screen.queryByTestId('create-share-sheet')).not.toBeInTheDocument();
+      mockTransactionStatus = ITransactionStatus.Completed;
+      rerender(<CreateRedPacketScreen />);
+      await act(async () => jest.advanceTimersByTimeAsync(60_000));
+      expect(mockListClaimablePacketSlotIndices).toHaveBeenCalled();
+      expect(screen.queryByTestId('create-share-sheet')).not.toBeInTheDocument();
 
-    fireEvent.click(await screen.findByRole('button', { name: /^tryAgain:/ }));
-    expect(await screen.findByTestId('create-share-sheet')).toBeVisible();
+      mockListClaimablePacketSlotIndices.mockResolvedValueOnce([0]);
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: /^tryAgain:/ }));
+      });
+      expect(screen.getByTestId('create-share-sheet')).toBeVisible();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('automatically opens sharing once all gift slots become available after funding', async () => {
+    jest.useFakeTimers();
+    try {
+      let verifyRemainingSlots: (indices: number[]) => void = () => {};
+      const finalRead = new Promise<number[]>(resolve => {
+        verifyRemainingSlots = resolve;
+      });
+      mockListClaimablePacketSlotIndices
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([0])
+        .mockReturnValue(finalRead);
+      mockQueueCreate.mockResolvedValueOnce({
+        txId: 'tx-1',
+        packetRecord: {
+          packId: 'pack-1',
+          createdAtBlock: 100,
+          slots: [0, 1].map(index => ({
+            index,
+            noteId: `note-${index}`,
+            nullifier: `nullifier-${index}`,
+            amount: '1500000'
+          }))
+        },
+        shareUrls: ['https://bread.miden.xyz/claim#v=1&p=created']
+      });
+
+      render(<CreateRedPacketScreen />);
+      fireEvent.change(screen.getByTestId('red-packet-slots-input'), { target: { value: '2' } });
+      fireEvent.change(screen.getByTestId('red-packet-amount-input'), { target: { value: '3' } });
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('create-red-packet-submit'));
+      });
+      expect(mockListClaimablePacketSlotIndices).toHaveBeenCalledTimes(1);
+      expect(screen.queryByTestId('create-share-sheet')).not.toBeInTheDocument();
+
+      await act(async () => jest.advanceTimersByTimeAsync(60_000));
+      expect(mockListClaimablePacketSlotIndices).toHaveBeenCalledTimes(3);
+      expect(screen.queryByTestId('create-share-sheet')).not.toBeInTheDocument();
+
+      await act(async () => verifyRemainingSlots([0, 1]));
+      expect(screen.getByTestId('create-share-sheet')).toBeVisible();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('keeps the draft editable when funding fails without exposing share links', async () => {

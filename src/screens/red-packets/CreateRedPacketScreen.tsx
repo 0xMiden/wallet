@@ -51,6 +51,8 @@ const DEFAULT_FEE_DUST_PER_SLOT = 500n;
 const EXPIRY_OPTIONS = [24, 72, 168] as const;
 const PACKET_MODES = ['group', 'individual'] as const;
 const SPLIT_MODES = ['equal', 'random'] as const;
+const SHARE_READY_RETRY_DELAYS_MS = [1_000, 2_500, 5_000, 10_000, 15_000, 20_000] as const;
+const SHARE_READY_WINDOW_MS = 60_000;
 
 function resolveTokenBaseUnits(token: TokenBalanceData | undefined): bigint | null {
   if (!token) return null;
@@ -147,18 +149,31 @@ const CreateRedPacketForm: FC<{ accountId: string; networkId: string }> = ({ acc
   useEffect(() => {
     if (!result || !fundingCompleted) return;
     let current = true;
+    let retry: number | undefined;
+    const deadline = performance.now() + SHARE_READY_WINDOW_MS;
     const { packetRecord } = result;
-    void listClaimablePacketSlotIndices(packetRecord)
-      .catch(() => undefined)
-      .then(indices => {
-        if (current) {
-          setShareAvailable(
-            !!indices && packetRecord.slots.length > 0 && packetRecord.slots.every(slot => indices.includes(slot.index))
-          );
-        }
-      });
+
+    const verify = async (attempt: number) => {
+      const indices = await listClaimablePacketSlotIndices(packetRecord).catch(() => undefined);
+      if (!current) return;
+      if (indices && packetRecord.slots.length > 0 && packetRecord.slots.every(slot => indices.includes(slot.index))) {
+        setShareAvailable(true);
+        return;
+      }
+
+      const delay = SHARE_READY_RETRY_DELAYS_MS[attempt];
+      if (delay === undefined || performance.now() + delay > deadline) {
+        setShareAvailable(false);
+        return;
+      }
+      // A committed transaction can reach the wallet before its notes reach the RPC index.
+      retry = window.setTimeout(() => void verify(attempt + 1), delay);
+    };
+
+    void verify(0);
     return () => {
       current = false;
+      window.clearTimeout(retry);
     };
   }, [result, fundingCompleted, shareCheck]);
 
