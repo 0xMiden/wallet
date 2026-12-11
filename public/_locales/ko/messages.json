@@ -15170,6 +15170,10 @@
     "message": "iMessage",
     "englishSource": "iMessage"
   },
+  "redPacketsMessengerOpened": {
+    "message": "메시지 공유 화면을 열었습니다",
+    "englishSource": "Messaging opened"
+  },
   "redPacketsShareOpened": {
     "message": "공유 시트가 열렸습니다",
     "englishSource": "Share sheet opened"

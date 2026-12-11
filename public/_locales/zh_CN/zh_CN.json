@@ -3223,6 +3223,7 @@
   "redPacketsShareCopy": "复制链接",
   "redPacketsShareFailed": "无法打开分享目标",
   "redPacketsShareIMessage": "iMessage",
+  "redPacketsMessengerOpened": "已打开消息分享",
   "redPacketsShareOpened": "已打开分享面板",
   "redPacketsShareQr": "二维码",
   "redPacketsShareSignal": "Signal",

@@ -148,6 +148,8 @@ export const ShareRedPacketSheet: FC<ShareRedPacketSheetProps> = ({
         setFeedback({ slotIndex: activeIndex, message: t('redPacketsLinkCopied') });
       } else if (res.method === 'system' || res.method === 'system-fallback') {
         setFeedback({ slotIndex: activeIndex, message: t('redPacketsShareOpened') });
+      } else {
+        setFeedback({ slotIndex: activeIndex, message: t('redPacketsMessengerOpened') });
       }
     } catch {
       fail(channel);

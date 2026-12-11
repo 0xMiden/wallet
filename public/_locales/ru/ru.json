@@ -3217,6 +3217,7 @@
   "redPacketsShareCopy": "Копировать ссылку",
   "redPacketsShareFailed": "Не удалось открыть способ отправки",
   "redPacketsShareIMessage": "iMessage",
+  "redPacketsMessengerOpened": "Открыта отправка сообщения",
   "redPacketsShareOpened": "Меню «Поделиться» открыто",
   "redPacketsShareQr": "QR-код",
   "redPacketsShareSignal": "Signal",

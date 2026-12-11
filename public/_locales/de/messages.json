@@ -15180,6 +15180,10 @@
     "message": "iMessage",
     "englishSource": "iMessage"
   },
+  "redPacketsMessengerOpened": {
+    "message": "Messenger geöffnet",
+    "englishSource": "Messaging opened"
+  },
   "redPacketsShareOpened": {
     "message": "Freigabemenü geöffnet",
     "englishSource": "Share sheet opened"

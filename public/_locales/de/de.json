@@ -3213,6 +3213,7 @@
   "redPacketsShareCopy": "Link kopieren",
   "redPacketsShareFailed": "Ziel zum Teilen konnte nicht geöffnet werden",
   "redPacketsShareIMessage": "iMessage",
+  "redPacketsMessengerOpened": "Messenger geöffnet",
   "redPacketsShareOpened": "Freigabemenü geöffnet",
   "redPacketsShareQr": "QR-Code",
   "redPacketsShareSignal": "Signal",

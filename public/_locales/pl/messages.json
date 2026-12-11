@@ -15175,6 +15175,10 @@
     "message": "iMessage",
     "englishSource": "iMessage"
   },
+  "redPacketsMessengerOpened": {
+    "message": "Otwarto udostępnianie wiadomości",
+    "englishSource": "Messaging opened"
+  },
   "redPacketsShareOpened": {
     "message": "Otwarto arkusz udostępniania",
     "englishSource": "Share sheet opened"

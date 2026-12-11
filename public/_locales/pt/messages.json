@@ -15178,6 +15178,10 @@
     "message": "iMessage",
     "englishSource": "iMessage"
   },
+  "redPacketsMessengerOpened": {
+    "message": "Compartilhamento por mensagem aberto",
+    "englishSource": "Messaging opened"
+  },
   "redPacketsShareOpened": {
     "message": "Menu de compartilhamento aberto",
     "englishSource": "Share sheet opened"

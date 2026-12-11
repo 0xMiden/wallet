@@ -3223,6 +3223,7 @@
   "redPacketsShareCopy": "링크 복사",
   "redPacketsShareFailed": "공유 대상을 열 수 없습니다",
   "redPacketsShareIMessage": "iMessage",
+  "redPacketsMessengerOpened": "메시지 공유 화면을 열었습니다",
   "redPacketsShareOpened": "공유 시트가 열렸습니다",
   "redPacketsShareQr": "QR 코드",
   "redPacketsShareSignal": "Signal",

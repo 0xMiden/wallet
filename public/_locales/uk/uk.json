@@ -3221,6 +3221,7 @@
   "redPacketsShareCopy": "Копіювати посилання",
   "redPacketsShareFailed": "Не вдалося відкрити ціль поширення",
   "redPacketsShareIMessage": "iMessage",
+  "redPacketsMessengerOpened": "Відкрито надсилання повідомлення",
   "redPacketsShareOpened": "Меню поширення відкрито",
   "redPacketsShareQr": "QR-код",
   "redPacketsShareSignal": "Signal",

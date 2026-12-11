@@ -3221,6 +3221,7 @@
   "redPacketsShareCopy": "Bağlantıyı Kopyala",
   "redPacketsShareFailed": "Paylaşım hedefi açılamıyor",
   "redPacketsShareIMessage": "iMessage",
+  "redPacketsMessengerOpened": "Mesaj paylaşımı açıldı",
   "redPacketsShareOpened": "Paylaşım sayfası açıldı",
   "redPacketsShareQr": "QR Kodu",
   "redPacketsShareSignal": "Signal",

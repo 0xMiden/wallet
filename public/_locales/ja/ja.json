@@ -3223,6 +3223,7 @@
   "redPacketsShareCopy": "リンクをコピー",
   "redPacketsShareFailed": "共有先を開けません",
   "redPacketsShareIMessage": "iMessage",
+  "redPacketsMessengerOpened": "メッセージの共有画面を開きました",
   "redPacketsShareOpened": "共有シートを開きました",
   "redPacketsShareQr": "QRコード",
   "redPacketsShareSignal": "Signal",

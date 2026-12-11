@@ -3218,6 +3218,7 @@
   "redPacketsShareCopy": "Copier le lien",
   "redPacketsShareFailed": "Impossible d’ouvrir la cible de partage",
   "redPacketsShareIMessage": "iMessage",
+  "redPacketsMessengerOpened": "Messagerie ouverte",
   "redPacketsShareOpened": "Feuille de partage ouverte",
   "redPacketsShareQr": "Code QR",
   "redPacketsShareSignal": "Signal",
