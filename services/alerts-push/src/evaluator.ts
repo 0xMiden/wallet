@@ -252,9 +252,8 @@ async function boundedMarketJson<T>(
   const remainingMs = deadlineMs - Date.now();
   if (remainingMs <= 0) throw new MarketBudgetDeferred();
   const signal = AbortSignal.timeout(Math.max(1, Math.min(MARKET_FETCH_TIMEOUT_MS, remainingMs)));
-  let response: Response | undefined;
   try {
-    response = await fetchImpl(url, { redirect: 'manual', ...init, signal });
+    const response = await fetchImpl(url, { redirect: 'manual', ...init, signal });
     if (response.status >= 500 || response.status === 429) signals.providerFailure = true;
     return { status: response.status, body: response.ok ? await response.json<T>() : undefined };
   } catch (error) {
@@ -265,7 +264,7 @@ async function boundedMarketJson<T>(
     ) {
       throw new MarketBudgetDeferred();
     }
-    if (!response || !(error instanceof SyntaxError)) signals.providerFailure = true;
+    signals.providerFailure = true;
     throw error;
   }
 }
