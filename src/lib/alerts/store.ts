@@ -404,6 +404,11 @@ async function writeAlertsSnapshot(
     });
     if (started !== lifecycleEpoch || (!reserveRevision && !applyInTurn && pendingMutations.length === 0)) return;
     const storage = getStorageProvider();
+    if (trace) {
+      const backend = storage?.constructor?.name;
+      const isKnown = ['CapacitorStorage', 'DesktopStorage', 'ExtensionStorage'].includes(backend);
+      trace('write.provider', { backend: isKnown ? backend : 'Other', hasGet: typeof storage?.get === 'function' });
+    }
     const raw = (await storage.get([ALERTS_STORE_STORAGE_KEY]))?.[ALERTS_STORE_STORAGE_KEY];
     const currentLifecycle = started === lifecycleEpoch;
     const storedEpochMatches = currentLifecycle && readStorageEpoch(raw) === storageEpoch;
@@ -927,7 +932,19 @@ export async function syncOsSnoozes(
     trace
   ).catch((error: unknown) => {
     const errorClass = error instanceof TypeError ? 'TypeError' : error instanceof Error ? 'Error' : 'Other';
-    trace?.('write.error', { errorClass });
+    if (trace) {
+      const message = error instanceof Error ? error.message : '';
+      const frame = error instanceof Error ? error.stack?.match(/(?:src\/lib\/platform\/storage-adapter|src\/lib\/alerts\/store|src\/lib\/miden\/front\/storage|native-notifications\.test)\.tsx?:[0-9]+:[0-9]+/) : null;
+      const known = [
+        'Preferences.get is not a function',
+        'storage.get is not a function',
+        "Cannot read properties of undefined (reading 'get')",
+        "Cannot read properties of undefined (reading 'local')",
+        "Cannot read properties of undefined (reading 'Preferences')",
+        "Cannot read properties of null (reading 'get')"
+      ];
+      trace('write.error', { errorClass, reason: known.includes(message) ? message : 'Other', frame: frame?.[0] ?? 'Other' });
+    }
     return undefined;
   });
   trace?.('settle.finished', { persisted: persisted !== undefined });
