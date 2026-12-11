@@ -187,7 +187,10 @@ describe('usePredictionsRuntime', () => {
     const storage = getStorageProvider();
     await storage.set({ [VAULT_KEY_PASSWORD_STORAGE_KEY]: 'test-vault', [key]: { acceptedTermsVersion: '1' } });
     usePredictionsStore.getState().resetOnLock();
-    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: mockAccountPublicKey } as never });
+    useWalletStore.setState({
+      status: WalletStatus.Ready,
+      currentAccount: { publicKey: mockAccountPublicKey } as never
+    });
 
     jest.useFakeTimers();
     const { unmount } = renderHook(() => usePredictionsRuntime({ skipAlerts: true }));
