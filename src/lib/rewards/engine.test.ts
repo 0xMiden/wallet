@@ -520,10 +520,11 @@ describe('rewards/engine', () => {
   });
 
   it.each([
-    { points: 0, detailed: false },
-    { points: 25, detailed: false },
-    { points: 25, detailed: true }
-  ])('preserves wallet outcome points after a partial refresh %j', async ({ points, detailed }) => {
+    { points: 0, detailed: false, concurrent: false },
+    { points: 25, detailed: false, concurrent: false },
+    { points: 25, detailed: true, concurrent: false },
+    { points: 25, detailed: true, concurrent: true }
+  ])('preserves wallet outcome points after a partial refresh %j', async ({ points, detailed, concurrent }) => {
     const legacyReceipt: IRewardsReceipt = {
       id: 'pred-win:77',
       seasonId: 'season-1',
@@ -567,7 +568,8 @@ describe('rewards/engine', () => {
           questPointsInSeason: 0
         }).receipts[0]!
       : legacyReceipt;
-    const latestReceipts: IRewardsReceipt[] = [persistedOutcomeReceipt];
+    const latestReceipts: IRewardsReceipt[] = concurrent ? [] : [persistedOutcomeReceipt];
+    let concurrentWritePending = concurrent;
     const engine = createRewardsEngine({
       now: () => SEASON_1_START_MS + 10_000,
       isMainnet: () => true,
@@ -577,7 +579,7 @@ describe('rewards/engine', () => {
       getBridgeSnapshot: () => makeBridgeSnapshot(),
       readMidenEvents: async () => [],
       readPendingActivity: async () => [],
-      readPersistedSeasonReceipts: async () => latestReceipts,
+      readPersistedSeasonReceipts: async () => [...latestReceipts],
       getSecondaryBurners: () => [],
       fetchBurnerFills: async () => [],
       canVerifyWasm: () => false,
@@ -585,7 +587,13 @@ describe('rewards/engine', () => {
       reportWasmVerified: jest.fn(),
       fetchStorage: async () => null,
       putStorage: async () => {},
-      inTurn: async (_n, op) => op(),
+      inTurn: async (_n, op) => {
+        if (concurrentWritePending) {
+          concurrentWritePending = false;
+          latestReceipts.push(persistedOutcomeReceipt);
+        }
+        return op();
+      },
       isWalletStored: async () => true,
       replaceSeasonReceipts: async (_s, receipts) => {
         latestReceipts.splice(0, latestReceipts.length, ...receipts);

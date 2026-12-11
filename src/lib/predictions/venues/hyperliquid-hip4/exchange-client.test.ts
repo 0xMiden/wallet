@@ -296,7 +296,13 @@ describe('HIP-4 exchange client and order action construction', () => {
     const journal = (storageData['predictions_pending_cloids_v1'] as Array<{ cloid: string }>) ?? [];
     expect(journal.some(entry => entry.cloid === cloid)).toBe(true);
 
-    const reopened = buildHip4ExchangeClient({ apiUrl: 'https://api.example', signer, infoClient, fetchImpl, storage });
+    const reopened = buildHip4ExchangeClient({
+      apiUrl: 'https://new-endpoint.example',
+      signer,
+      infoClient,
+      fetchImpl,
+      storage
+    });
     const retryOrder = {
       accountPublicKey: 'pk1',
       burnerIndex: 1,
@@ -323,6 +329,12 @@ describe('HIP-4 exchange client and order action construction', () => {
       ]);
     await expect(reopened.reconcilePendingOrders!(BURNER)).resolves.toMatchObject({ matched: [cloid] });
     await expect(reopened.placeOrder(retryOrder)).resolves.toMatchObject({ ok: true });
+
+    const afterReconciliation = jest.mocked(fetchImpl).mock.calls.length;
+    storageData['predictions_pending_cloids_v1'] = 'invalid stored data';
+    await expect(reopened.placeOrder(retryOrder)).rejects.toThrow('Stored Predictions order journal is invalid');
+    expect(fetchImpl).toHaveBeenCalledTimes(afterReconciliation);
+    expect(storageData['predictions_pending_cloids_v1']).toBe('invalid stored data');
   });
 
   it('preserves explicit pre-dispatch errors on user actions without flattening to UNKNOWN', async () => {
