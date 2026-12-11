@@ -718,6 +718,7 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
 
   it('invalidates the deposit quote at render when the same burner activates', async () => {
     const burner = usePredictionsStore.getState().burnerSnapshots[0];
+    if (!burner) throw new Error('The activation test requires a burner snapshot');
     act(() => usePredictionsStore.setState({ burnerSnapshots: { 0: { ...burner, activated: false } } }));
     const estimate = () => screen.queryByTestId('predictions-deposit-quote');
     const visibleDuringRefresh: boolean[] = [];
