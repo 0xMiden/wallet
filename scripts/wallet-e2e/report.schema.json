@@ -55,7 +55,7 @@
     "runId": {"$ref": "#/$defs/id"},
     "runNumber": {"$ref": "#/$defs/id"},
     "runAttempt": {"$ref": "#/$defs/id"},
-    "jobKey": {"enum": ["mainnet", "agglayer", "deposit-address"]},
+    "jobKey": {"enum": ["mainnet", "agglayer"]},
     "jobId": {
       "anyOf": [
         {
@@ -367,8 +367,7 @@
         "mainnet-bridge-loop.spec.ts",
         "mainnet-agglayer-loop.spec.ts",
         "mainnet-perps-loop.spec.ts",
-        "mainnet-predictions-loop.spec.ts",
-        "mainnet-deposit-address-loop.spec.ts"
+        "mainnet-predictions-loop.spec.ts"
       ]
     },
     "operationKind": {"enum": ["swap", "bridge", "setup", "recovery", "other"]},
@@ -421,8 +420,7 @@
         "usdcx-round-trip",
         "agglayer-round-trip",
         "perps-round-trip",
-        "predictions-round-trip",
-        "deposit-address-loop"
+        "predictions-round-trip"
       ]
     },
     "tokenSymbol": {
@@ -996,8 +994,7 @@
             "loops the minimum on every mainnet USDCx route",
             "loops ETH from Ethereum to Miden and back over AggLayer",
             "loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx claim",
-            "loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDCx claim",
-            "bridges one inbound leg of each relay route through the deposit address"
+            "loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDCx claim"
           ]
         },
         "project": {"const": "default"},
@@ -1028,7 +1025,7 @@
       "properties": {
         "id": {"$ref": "#/$defs/invocationId"},
         "mode": {"$ref": "#/$defs/mode"},
-        "suite": {"enum": ["solver", "epoch", "near", "native", "usdcx", "agglayer", "perps", "predictions", "deposit_address"]},
+        "suite": {"enum": ["solver", "epoch", "near", "native", "usdcx", "agglayer", "perps", "predictions"]},
         "spec": {"$ref": "#/$defs/spec"},
         "shard": {
           "anyOf": [

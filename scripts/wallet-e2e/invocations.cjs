@@ -20,15 +20,8 @@ const DEFINITIONS = [
   ['usdcx-round-trip', 'round_trip', 'usdcx', 'bridge-loop'],
   ['agglayer-round-trip', 'round_trip', 'agglayer', 'agglayer-loop'],
   ['perps-round-trip', 'round_trip', 'perps', 'perps-loop'],
-  ['predictions-round-trip', 'round_trip', 'predictions', 'predictions-loop'],
-  ['deposit-address-loop', 'forward', 'deposit_address', 'deposit-address-loop', 130]
+  ['predictions-round-trip', 'round_trip', 'predictions', 'predictions-loop']
 ];
-
-/** The job of each suite that does not run in the main job. */
-const SUITE_JOBS = new Map([
-  ['agglayer', 'agglayer'],
-  ['deposit_address', 'deposit-address']
-]);
 
 const INVOCATIONS = new Map(
   DEFINITIONS.map(([id, mode, suite, basename, timeoutMinutes]) => [
@@ -38,7 +31,7 @@ const INVOCATIONS = new Map(
       mode,
       suite,
       spec: 'mainnet-' + basename + '.spec.ts',
-      jobKey: SUITE_JOBS.get(suite) ?? 'mainnet',
+      jobKey: suite === 'agglayer' ? 'agglayer' : 'mainnet',
       timeoutMs: timeoutMinutes === undefined ? undefined : timeoutMinutes * 60_000
     }
   ])
@@ -55,8 +48,7 @@ const TITLES = new Map([
   ['usdcx', ['loops the minimum on every mainnet USDCx route']],
   ['agglayer', ['loops ETH from Ethereum to Miden and back over AggLayer']],
   ['perps', ['loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx claim']],
-  ['predictions', ['loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDCx claim']],
-  ['deposit_address', ['bridges one inbound leg of each relay route through the deposit address']]
+  ['predictions', ['loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDCx claim']]
 ]);
 
 const STATUS = new Map([

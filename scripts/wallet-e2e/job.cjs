@@ -23,18 +23,11 @@ const WORKFLOW_PATH = '.github/workflows/e2e-mainnet-nightly.yml';
 const WORKFLOW_REF = '0xMiden/wallet/' + WORKFLOW_PATH + '@refs/heads/main';
 const JOB_CODES = new Map([
   ['mainnet-nightly', 'mainnet'],
-  ['mainnet-agglayer', 'agglayer'],
-  ['mainnet-deposit-address', 'deposit-address']
+  ['mainnet-agglayer', 'agglayer']
 ]);
 const JOB_TIMEOUT_MINUTES = new Map([
   ['mainnet', { scheduled: 200, manual: 245 }],
-  ['agglayer', { scheduled: 185, manual: 230 }],
-  ['deposit-address', { scheduled: 150, manual: 195 }]
-]);
-/** The bridge invocations of each job that runs no swap. */
-const BRIDGE_ONLY_JOBS = new Map([
-  ['agglayer', ['agglayer-round-trip']],
-  ['deposit-address', ['deposit-address-loop']]
+  ['agglayer', { scheduled: 185, manual: 230 }]
 ]);
 
 function utcNow() {
@@ -323,9 +316,11 @@ function assemble(root, identity, env) {
   const jobLimits = JOB_TIMEOUT_MINUTES.get(identity.jobKey);
   const timeoutMs = jobLimits[identity.event === 'schedule' ? 'scheduled' : 'manual'] * 60_000;
   const observations = workflowObservations(env);
-  const bridgeOnly = BRIDGE_ONLY_JOBS.get(identity.jobKey);
-  const bridges = bridgeOnly ? [...bridgeOnly] : ['epoch-forward', 'epoch-reverse', 'near-forward', 'near-reverse'];
-  if (!bridgeOnly && !job.loopsOnly) bridges.push('usdcx-round-trip');
+  const agglayer = identity.jobKey === 'agglayer';
+  const bridges = agglayer
+    ? ['agglayer-round-trip']
+    : ['epoch-forward', 'epoch-reverse', 'near-forward', 'near-reverse'];
+  if (!agglayer && !job.loopsOnly) bridges.push('usdcx-round-trip');
   const swapLegs = ['swap-forward', 'swap-reverse'];
   const swapPrepare = dispositions.get('swap-prepare');
   const freshSwapsStarted = freshSwapCount(
@@ -343,11 +338,11 @@ function assemble(root, identity, env) {
       ? ['swap-prepare']
       : swapLegs;
   const coverage = {
-    swap: bridgeOnly
+    swap: agglayer
       ? { selection: 'not_selected', status: 'not_started', reason: 'outside_job' }
       : coverageFor(!job.bridgesOnly && !job.approvalsOnly, swapExpected, dispositions, observations.blocked),
     bridge: coverageFor(!job.swapsOnly && !job.approvalsOnly, bridges, dispositions, observations.blocked),
-    freshSwapsStarted: bridgeOnly ? unknown('not_applicable') : verifiedForwardSkip ? known(0) : freshSwapsStarted
+    freshSwapsStarted: agglayer ? unknown('not_applicable') : verifiedForwardSkip ? known(0) : freshSwapsStarted
   };
   const now = utcNow();
   const report = makeReport({
