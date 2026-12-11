@@ -371,6 +371,64 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     }
   );
 
+  it.each([
+    { label: 'confirmed unlisted quote', status: 'triggered', quote: { symbol: 'BTC', quoteState: 'unlisted' } },
+    { label: 'replacement quote symbol', status: 'active', quote: { symbol: 'ETH' } }
+  ] as const)('preserves Spot runtime state across a newer local Snooze with a $label', async ({ status, quote }) => {
+    const { accessToken } = await loginAs(makeIdentity(101));
+    const deviceId = 'fixture_spot_snooze_quote';
+    const registrationId = await registerWorkerFixtureDevice(accessToken, deviceId);
+    const id = 'fixture_snooze_quote';
+    const params = {
+      symbol: 'BTC',
+      tokenId: 'mtst1azhcg3xy5lqfzy2xv6km5fw96qqklx5k',
+      direction: 'above',
+      targetPrice: '100'
+    };
+    const rule = { ...pauseFixtureRule(id, 'BTC', '100', nowMs), params };
+    const sync = (snapshotRevision: number, saved: typeof rule & { snoozedUntilMs?: number }) =>
+      req('PUT', '/v1/rules/sync', { deviceId, registrationId, snapshotRevision, rules: [saved] }, accessToken);
+    expect((await sync(30, rule)).status).toBe(200);
+    const firedAt = nowMs - 10_000;
+    d1.db.prepare('UPDATE rules SET status = ?, armed = 0, last_fired_at = ? WHERE rule_id = ?').run(status, firedAt, id);
+
+    const snoozedUntilMs = nowMs + 60_000;
+    const snooze = { ...rule, clientRevision: 6, params: { ...params, ...quote }, snoozedUntilMs };
+    expect((await sync(31, snooze)).status).toBe(200);
+    const current = () =>
+      d1.db
+        .prepare('SELECT status, params_json, armed, last_fired_at, snoozed_until, client_rev, arm_rev FROM rules WHERE rule_id = ?')
+        .get(id);
+    expect(current()).toEqual({
+      status,
+      params_json: JSON.stringify(snooze.params),
+      armed: 0,
+      last_fired_at: firedAt,
+      snoozed_until: snoozedUntilMs,
+      client_rev: 6,
+      arm_rev: rule.armRevision
+    });
+
+    const changedTarget = {
+      ...snooze,
+      clientRevision: 7,
+      params: { ...snooze.params, symbol: 'SOL', targetPrice: '105' }
+    };
+    expect((await sync(32, changedTarget)).status).toBe(200);
+    expect(current()).toMatchObject({
+      status: 'active',
+      armed: 1,
+      last_fired_at: null,
+      client_rev: 7,
+      arm_rev: rule.armRevision
+    });
+
+    d1.db.prepare('UPDATE rules SET armed = 0, last_fired_at = ? WHERE rule_id = ?').run(firedAt, id);
+    const rearmed = { ...changedTarget, clientRevision: 8, armRevision: 8, params: { ...changedTarget.params, symbol: 'ETH' } };
+    expect((await sync(33, rearmed)).status).toBe(200);
+    expect(current()).toMatchObject({ status: 'active', armed: 1, last_fired_at: null, client_rev: 8, arm_rev: 8 });
+  });
+
   it('pauses only the owned rule at the profile cap without replacing its snapshot', async () => {
     const { accessToken, profileId } = await loginAs(makeIdentity(95));
     const ownerId = 'fixture_pause_owner';

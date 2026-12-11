@@ -374,8 +374,13 @@ export async function routeRequest(
       const profileGuardSql = 'EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?)';
       const deviceGuardSql =
         'EXISTS (SELECT 1 FROM devices WHERE profile_id = ? AND device_id = ? AND profile_generation = ?)';
-      const sameRuleSql =
-        'rules.params_json = excluded.params_json AND rules.kind = excluded.kind AND rules.network = excluded.network';
+      const sameSpotDefinitionParamsSql = (previous: string, incoming: string) => `NOT EXISTS (
+        SELECT key, type, value FROM json_each(${previous}) WHERE key NOT IN ('symbol', 'quoteState')
+        EXCEPT SELECT key, type, value FROM json_each(${incoming}) WHERE key NOT IN ('symbol', 'quoteState')
+      ) AND NOT EXISTS (
+        SELECT key, type, value FROM json_each(${incoming}) WHERE key NOT IN ('symbol', 'quoteState')
+        EXCEPT SELECT key, type, value FROM json_each(${previous}) WHERE key NOT IN ('symbol', 'quoteState')
+      )`;
       const armChangedSql = '(excluded.arm_rev IS NOT NULL AND excluded.arm_rev IS NOT rules.arm_rev)';
       const statements: D1PreparedStatement[] = [];
 
@@ -495,6 +500,18 @@ export async function routeRequest(
           (r.kind === 'spot_price_target' || r.kind === 'spot_pct_move_24h') &&
           typeof r.params.tokenId === 'string' &&
           r.params.tokenId !== 'MIDEN';
+        const sameRuleSql = `rules.kind = excluded.kind AND rules.network = excluded.network AND (
+          rules.params_json = excluded.params_json${ownsSpotSnapshot
+            ? ` OR (
+              rules.category = excluded.category
+              AND rules.arm_rev IS excluded.arm_rev
+              AND rules.cooldown_sec = excluded.cooldown_sec
+              AND rules.expires_at IS excluded.expires_at
+              AND (excluded.account_ref IS NULL OR rules.account_ref IS excluded.account_ref)
+              AND ${sameSpotDefinitionParamsSql('rules.params_json', 'excluded.params_json')}
+            )`
+            : ''}
+        )`;
         const keepSpotQuote = ownsSpotSnapshot && r.params.quoteState === 'unknown';
         // An owned faucet keeps its last accepted quote during a registry outage.
         const paramsSql = keepSpotQuote
@@ -605,17 +622,11 @@ export async function routeRequest(
                WHERE profile_id = ? AND rule_id = ? AND owner_device_id = ?
                  AND kind = ? AND category = ? AND network = ?
                  AND client_rev IS ? AND synced_client_rev IS ? AND arm_rev IS ?
+                 AND cooldown_sec = ? AND expires_at IS ? AND (? IS NULL OR account_ref IS ?)
                  AND json_extract(params_json, '$.tokenId') = ?
                  AND (json_extract(params_json, '$.symbol') IS NOT ?
                    OR json_extract(params_json, '$.quoteState') IS NOT ?)
-                 AND NOT EXISTS (
-                   SELECT key, type, value FROM json_each(params_json) WHERE key NOT IN ('symbol', 'quoteState')
-                   EXCEPT SELECT key, type, value FROM json_each(?) WHERE key NOT IN ('symbol', 'quoteState')
-                 )
-                 AND NOT EXISTS (
-                   SELECT key, type, value FROM json_each(?) WHERE key NOT IN ('symbol', 'quoteState')
-                   EXCEPT SELECT key, type, value FROM json_each(params_json) WHERE key NOT IN ('symbol', 'quoteState')
-                 )
+                 AND ${sameSpotDefinitionParamsSql('params_json', '?')}
                  AND ${profileGuardSql} AND ${deviceGuardSql}`
             ).bind(
               nextParamsJson,
@@ -629,6 +640,10 @@ export async function routeRequest(
               clientRevision,
               clientRevision,
               r.armRevision ?? null,
+              r.cooldownSec,
+              r.expiresAt ?? null,
+              r.accountRef ?? null,
+              r.accountRef ?? null,
               r.params.tokenId,
               r.params.symbol,
               r.params.quoteState ?? null,
