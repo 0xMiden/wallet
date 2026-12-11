@@ -1,4 +1,4 @@
-import { useEffect, useReducer } from 'react';
+import { useCallback, useEffect, useReducer } from 'react';
 
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { selectRewardsConfig } from 'lib/remote-config/values';
@@ -22,7 +22,7 @@ export function useRewardsSeason(state: RewardsPersistedState | null, enabled = 
   const bridgeSnapshot = useBridgeConfigSnapshot({ load: false });
   const override = selectRewardsConfig(bridgeSnapshot)?.season;
   const [revision, refresh] = useReducer(value => value + 1, 0);
-  const readCurrent = () => projectSeason(state, override);
+  const readCurrent = useCallback(() => projectSeason(state, override), [state, override]);
   const projection = readCurrent();
   const { nowMs, season } = projection;
   const boundary =
