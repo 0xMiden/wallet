@@ -560,7 +560,7 @@ describe('rewards/engine', () => {
       waitMs: async () => {}
     });
 
-    engine.ingestPredictionsSnapshot({
+    const ingestion = engine.ingestPredictionsSnapshot({
       accountId: 'acc1',
       burnerAddress: '0xb1',
       fills: [],
@@ -585,11 +585,13 @@ describe('rewards/engine', () => {
           outcomeId: 77,
           settledPxBySide: ['1', '0'],
           settleFractionSide0: 1,
-          winningSide: 0
+          winningSide: 0,
+          settledAt: SEASON_1_START_MS + 5_000
         }
       },
       isTestnet: false
     });
+    expect(ingestion.settlementCandidates[0]?.sufficientEvidence).toBe(true);
     await engine.refresh();
 
     const predWinReceipt = latestReceipts.find(r => r.id === 'pred-win:77');
