@@ -53,7 +53,7 @@ export function selectSuitesForEvent(event, request, suites = RELEASE_SUITES, { 
       return { ...suite, run: false, skippedReason: 'its own nightly cron' };
     }
     if (suite.trustedReleaseRefOnly && !trustedReleaseRef) {
-      return { ...suite, run: false, skippedReason: 'requires main or a protected release tag' };
+      return { ...suite, run: false, skippedReason: 'requires main or a Wallet release tag' };
     }
     return { ...suite, run: true };
   });
@@ -91,7 +91,7 @@ function classifyEntry(entry, targetSha) {
       kind: 'failed',
       label: 'sha mismatch',
       hint: '',
-      detail: `expected ${targetSha.slice(0, 9)}, got ${String(entry.run.headSha || 'unknown').slice(0, 9)}`,
+      detail: `expected ${targetSha.slice(0, 9)}, got ${((entry.run.testedSha ?? entry.run.headSha) || 'unknown').slice(0, 9)}`,
       url: entry.run.url || null
     };
   }
@@ -159,7 +159,8 @@ export function formatSummaryMarkdown({ ref, targetSha, isTag, event, entries })
       continue;
     }
     const url = entry.run.url || '#';
-    const testedSha = entry.run.headSha ? `\`${entry.run.headSha.slice(0, 9)}\`` : '-';
+    const observedSha = entry.run.testedSha ?? entry.run.headSha;
+    const testedSha = observedSha ? `\`${observedSha.slice(0, 9)}\`` : '-';
     const commitCell = entry.shaMismatch ? `${testedSha} (expected \`${shortSha}\`)` : testedSha;
     lines.push(`| [${entry.file}](${url}) | ${commitCell} | ${resultCell} |`);
   }
@@ -241,7 +242,8 @@ export async function runReleaseE2eGate({
   const plan = selectSuitesForEvent(event, request, suites, { ref, isTag });
   const entries = plan.map(item => ({
     file: item.file,
-    inputs: item.inputs ?? {},
+    trustedReleaseRefOnly: item.trustedReleaseRefOnly,
+    inputs: item.trustedReleaseRefOnly ? { source_ref: ref, source_sha: targetSha } : (item.inputs ?? {}),
     skippedReason: item.skippedReason ?? null,
     error: null,
     run: null,
@@ -263,7 +265,7 @@ export async function runReleaseE2eGate({
       '-H',
       'X-GitHub-Api-Version: 2026-03-10',
       '-f',
-      `ref=${ref}`
+      `ref=${entry.trustedReleaseRefOnly ? 'main' : ref}`
     ];
     for (const [key, value] of Object.entries(entry.inputs ?? {})) {
       args.push('-f', `inputs[${key}]=${value}`);
@@ -312,18 +314,21 @@ export async function runReleaseE2eGate({
           '--repo',
           repo,
           '--json',
-          'status,conclusion,headSha'
+          entry.trustedReleaseRefOnly ? 'status,conclusion,headSha,headBranch,displayTitle' : 'status,conclusion,headSha'
         ]);
         if (now() > deadline) break;
         const updated = JSON.parse(stdout);
         const { status, conclusion } = updated;
         if (typeof status !== 'string') continue;
         const headSha = typeof updated.headSha === 'string' ? updated.headSha : '';
-        Object.assign(entry.run, { status, conclusion, headSha });
+        const testedSha = entry.trustedReleaseRefOnly
+          ? (updated.headBranch === 'main' && /^Live Android push ([a-f0-9]{40})$/.exec(updated.displayTitle)?.[1]) || ''
+          : headSha;
+        Object.assign(entry.run, { status, conclusion, headSha, testedSha });
         entry.lookupError = null;
-        entry.shaMismatch = headSha !== targetSha;
+        entry.shaMismatch = testedSha !== targetSha;
         if (entry.shaMismatch) {
-          const tested = headSha || 'unknown';
+          const tested = testedSha || 'unknown';
           warn(
             `::error title=Release E2E::${entry.file} tested ${tested}, expected ${targetSha}: ${entry.run.url}`
           );

@@ -45,6 +45,7 @@ test('receives a real FCM test notification in the Android notification center',
       const mnemonic = mainnet ? process.env.WALLET_PUSH_MAINNET_MNEMONIC?.trim() : generateMnemonic(wordlist);
       if (!mnemonic) throw new Error('Configure the dedicated unfunded mainnet push wallet');
       await wallet.waitFor('[data-testid="onboarding-welcome"]', { timeoutMs: 45_000 });
+      expect(await wallet.evalJs('return document.documentElement.dataset.network;')).toBe(network);
       // Seed the fixture on the build's network without running the onboarding mainnet migration.
       // The production Wallet registration still checks that the mainnet fixture is already admitted.
       const ready = await cdp.evalAsync<boolean>(

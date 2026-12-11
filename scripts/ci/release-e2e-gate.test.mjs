@@ -25,10 +25,58 @@ test('manual feature branch builds keep existing suites without protected push c
     selectSuitesForEvent('workflow_dispatch', 'release-e2e 42-1', RELEASE_SUITES, { ref, isTag }).find(
       suite => suite.file === 'e2e-live-push.yml'
     );
-  assert.equal(selectPush('feature/push', false)?.skippedReason, 'requires main or a protected release tag');
+  assert.equal(selectPush('feature/push', false)?.skippedReason, 'requires main or a Wallet release tag');
   assert.equal(selectPush('v1.20.0', false)?.run, false);
   assert.equal(selectPush('v1.20.0', true)?.run, true);
   assert.equal(selectPush('v1.20.0-rc.1', true)?.run, true);
+});
+
+test('dispatches a release tag to the protected main workflow and binds its receipt to the tag commit', async t => {
+  const suite = RELEASE_SUITES.find(candidate => candidate.file === 'e2e-live-push.yml');
+  assert.ok(suite);
+  for (const [headBranch, testedSha, passed] of [
+    ['main', TARGET_SHA, true],
+    ['main', OTHER_SHA, false],
+    ['feature/push', TARGET_SHA, false]
+  ]) {
+    await t.test(`${headBranch}: ${passed ? 'matching receipt' : 'rejected receipt'}`, async () => {
+      const result = await runReleaseE2eGate({
+        repo: '0xMiden/wallet',
+        ref: 'v1.20.0',
+        event: 'release',
+        request: 'release-e2e 42-1',
+        suites: [suite],
+        dispatchDelayMs: 0,
+        pollIntervalMs: 0,
+        warn: () => {},
+        log: () => {},
+        gh: async args => {
+          if (args[1]?.includes('/commits/')) return { stdout: TARGET_SHA };
+          if (args[1]?.includes('/git/ref/tags/')) return { stdout: '' };
+          if (args[1]?.includes('/e2e-live-push.yml/dispatches')) {
+            assert.ok(args.includes('ref=main'));
+            assert.ok(args.includes('inputs[source_ref]=v1.20.0'));
+            assert.ok(args.includes(`inputs[source_sha]=${TARGET_SHA}`));
+            return { stdout: '{"workflow_run_id":301}' };
+          }
+          if (args[1]?.includes('/nightly-e2e.yml/dispatches')) {
+            return { stdout: '{"workflow_run_id":302}' };
+          }
+          assert.equal(args[0], 'run');
+          return {
+            stdout: JSON.stringify({
+              status: 'completed',
+              conclusion: 'success',
+              ...(args[2] === '301'
+                ? { headBranch, displayTitle: `Live Android push ${testedSha}`, headSha: OTHER_SHA }
+                : { headSha: TARGET_SHA })
+            })
+          };
+        }
+      });
+      assert.equal(result.passed, passed);
+    });
+  }
 });
 
 test('requires the Falcon rotation journey on Chrome and iOS', () => {

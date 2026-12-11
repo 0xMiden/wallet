@@ -39,9 +39,11 @@ export const OnboardingNetwork: FC<{
 }> = ({ children, requireInviteOnly = false, showWhilePreparing = false }) => {
   const { t } = useTranslation();
   const launched = useMainnetLaunched();
+  const pinTestnetFixture = process.env.MIDEN_E2E_TEST === 'true' && process.env.MIDEN_E2E_PIN_TESTNET === 'true';
   const status = useWalletStore(s => s.status);
   const required =
-    requireInviteOnly || isInviteOnlyRequired(launched, getEffectiveNetworkName(), hasDeveloperNetworkChoice());
+    requireInviteOnly ||
+    isInviteOnlyRequired(launched, getEffectiveNetworkName(), pinTestnetFixture || hasDeveloperNetworkChoice());
   const [inviteOnly, setInviteOnly] = useState(required);
   const [state, setState] = useState<'idle' | 'pending' | 'ready' | 'failed'>('idle');
   const [attempt, setAttempt] = useState(0);
