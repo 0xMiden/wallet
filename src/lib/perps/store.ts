@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { subscribeWithSelector } from 'zustand/middleware';
 
-import { isStored } from 'lib/miden/back/safe-storage';
+import { readVaultMarkerFingerprint } from 'lib/miden/back/safe-storage';
 import { inStorageTurn } from 'lib/miden/front/storage';
 import type { PerpsBurnerMetadata } from 'lib/miden/perps-key/derive';
 import { subscribeEffectiveEndpoints } from 'lib/miden-chain/effective-endpoints';
@@ -103,6 +103,18 @@ const PERPS_PREF_KEYS: readonly PerpsPrefKey[] = [
 
 let prefsDiskHydrated = false;
 let prefsResetEpoch = 0;
+let prefsWalletFingerprint: Promise<string | null | undefined> | undefined;
+
+function capturePrefsWalletFingerprint(): Promise<string | null | undefined> {
+  if (!prefsWalletFingerprint) {
+    const read: Promise<string | null | undefined> = readVaultMarkerFingerprint().catch(() => {
+      if (prefsWalletFingerprint === read) prefsWalletFingerprint = undefined;
+      return undefined;
+    });
+    prefsWalletFingerprint = read;
+  }
+  return prefsWalletFingerprint;
+}
 
 function isPerpsWalletScopeDisallowed(): boolean {
   if (typeof useWalletStore?.getState !== 'function') return false;
@@ -298,12 +310,18 @@ function mutateAndPersistPref(
   void ensureExtensionStorageListener();
 
   const enqueuedEpoch = prefsResetEpoch;
+  const originatingWallet = capturePrefsWalletFingerprint();
   pendingPrefsWrites += 1;
   prefsWriteChain = prefsWriteChain
     .then(async () => {
+      const expectedWallet = await originatingWallet;
       if (enqueuedEpoch !== prefsResetEpoch || dirtyPrefKeys.size === 0) return;
       if (isPerpsWalletScopeDisallowed()) {
         clearSettledDirtyPrefs(Array.from(dirtyPrefKeys), { ...lastMutatedSeq }, enqueuedEpoch);
+        return;
+      }
+      if (expectedWallet === undefined) {
+        restoreInitiatingPref(key, callSeq, enqueuedEpoch, undefined);
         return;
       }
 
@@ -327,13 +345,13 @@ function mutateAndPersistPref(
         }
 
         // A different realm can still look Ready when it receives the turn after a storage wipe.
-        const walletStillStored = await isStored('vault_check');
+        const currentWallet = await readVaultMarkerFingerprint();
         if (enqueuedEpoch !== prefsResetEpoch || dirtyPrefKeys.size === 0) return;
         if (isPerpsWalletScopeDisallowed()) {
           clearSettledDirtyPrefs(Array.from(dirtyPrefKeys), { ...lastMutatedSeq }, enqueuedEpoch);
           return;
         }
-        if (!walletStillStored) {
+        if (expectedWallet === null || currentWallet !== expectedWallet) {
           get().resetPrefs();
           return;
         }
@@ -467,6 +485,7 @@ export const usePerpsStore = create<PerpsStoreState>()(
 
     async hydratePrefs() {
       if (isPerpsWalletScopeDisallowed()) return false;
+      void capturePrefsWalletFingerprint();
       const resetEpoch = prefsResetEpoch;
       const attachPromise = ensureExtensionStorageListener();
       if (attachPromise) {
@@ -695,6 +714,7 @@ if (typeof useWalletStore?.subscribe === 'function') {
     state => state.status,
     status => {
       if (status !== WalletStatus.Ready) {
+        prefsWalletFingerprint = undefined;
         usePerpsStore.getState().resetOnLock();
         usePerpsStore.getState().resetPrefs();
       }
@@ -705,6 +725,7 @@ if (typeof useWalletStore?.subscribe === 'function') {
     acct => {
       usePerpsStore.getState().resetOnLock();
       if (!acct || useWalletStore.getState().status !== WalletStatus.Ready) {
+        prefsWalletFingerprint = undefined;
         usePerpsStore.getState().resetPrefs();
       }
     }
