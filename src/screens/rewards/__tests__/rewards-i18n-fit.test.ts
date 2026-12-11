@@ -1,6 +1,5 @@
 import fs from 'fs';
 import path from 'path';
-
 import ts from 'typescript';
 
 import i18n from '../../../i18n';
