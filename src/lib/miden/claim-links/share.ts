@@ -38,6 +38,7 @@ const RedPacketBridge = registerPlugin<RedPacketBridgePlugin>('RedPacketBridge')
 
 let shelfGeneration = 0;
 let shelfClearInFlight: Promise<void> | undefined;
+const shelfStagesInFlight = new Set<Promise<unknown>>();
 
 export interface RedPacketSharePayload {
   url: string;
@@ -57,13 +58,17 @@ export async function stagePacketForIMessage(payload: RedPacketSharePayload): Pr
   if (!checkIsIOS() || shelfClearInFlight) return false;
   const generation = shelfGeneration;
   try {
-    const res = await RedPacketBridge.stagePacket({
+    const staging = RedPacketBridge.stagePacket({
       packId: payload.packId,
       shareUrl: payload.url,
       slotIndex: payload.slotIndex,
       amountDisplay: payload.amountDisplay,
       symbol: payload.symbol,
       memo: sanitizeClaimMemo(payload.memo)
+    });
+    shelfStagesInFlight.add(staging);
+    const res = await staging.finally(() => {
+      shelfStagesInFlight.delete(staging);
     });
     return generation === shelfGeneration && Boolean(res?.staged);
   } catch {
@@ -77,7 +82,9 @@ export async function clearStagedIMessagePackets(): Promise<void> {
   if (!checkIsIOS()) return;
   if (shelfClearInFlight) return shelfClearInFlight;
   shelfGeneration += 1;
-  const clearing = RedPacketBridge.clearStagedPackets()
+  // A native write may complete even if its reply fails.
+  const clearing = Promise.allSettled(shelfStagesInFlight)
+    .then(() => RedPacketBridge.clearStagedPackets())
     .then(result => {
       if (!result?.cleared) throw new Error('Red Packet shelf is still active');
     })
