@@ -51,6 +51,7 @@ const mockFetchRelayAccount = () =>
     sequence: 0n,
     feeTokens: [USDC],
     allowedTargets: null,
+    relayerFunded: null,
     balances: [{ token: USDC, balance: 0n }]
   }));
 const mockFetchRelayQuote = () =>
