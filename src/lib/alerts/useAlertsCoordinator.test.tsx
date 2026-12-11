@@ -2078,22 +2078,26 @@ describe('useAlertsCoordinator', () => {
   });
 
   it.each([
-    { phase: 'registration', registered: false },
-    { phase: 'rule sync', registered: true }
-  ])('does not fetch the inbox after unmounting during pending $phase', async ({ registered }) => {
+    { phase: 'registration', registered: false, mounted: true },
+    { phase: 'registration', registered: false, mounted: false },
+    { phase: 'rule sync', registered: true, mounted: false }
+  ])('completes pending $phase with coordinator mounted: $mounted', async ({ registered, mounted }) => {
     jest.useFakeTimers();
     try {
       useAlertsStore.setState({ hydrated: true });
       useAlertsStore.getState().setPreferences({ enabled: true, remotePushOptIn: true });
-      useAlertsStore.getState().setRemoteSyncState({
-        profileRegistered: registered,
-        registeredEndpoint: 'https://alerts.bread.example',
-        registrationId: null,
-        registeredAccountPublicKey: 'pk_coord',
-        deviceId: 'dev_1',
-        lastSyncedPrivacyMode: 'private',
-        lastSyncedQuietHoursJson: JSON.stringify(useAlertsStore.getState().preferences.quietHours)
-      });
+      const endpoint = 'https://alerts.bread.example';
+      if (registered) {
+        useAlertsStore.getState().setRemoteSyncState({
+          profileRegistered: true,
+          registeredEndpoint: endpoint,
+          registrationId: null,
+          registeredAccountPublicKey: 'pk_coord',
+          deviceId: 'dev_1',
+          lastSyncedPrivacyMode: 'private',
+          lastSyncedQuietHoursJson: JSON.stringify(useAlertsStore.getState().preferences.quietHours)
+        });
+      }
       let completeRequest!: () => void;
       if (registered) {
         mockSyncRules.mockImplementationOnce(
@@ -2103,26 +2107,41 @@ describe('useAlertsCoordinator', () => {
             })
         );
       } else {
-        mockRegisterDevice.mockImplementationOnce(
-          () =>
-            new Promise(resolve => {
-              completeRequest = () => resolve({ registered: true, deviceId: 'stale_registration' });
-            })
-        );
+        const persistRegistration = mockRegisterDevice.getMockImplementation()!;
+        mockRegisterDevice.mockImplementationOnce(async (...args) => {
+          await new Promise<void>(resolve => {
+            completeRequest = resolve;
+          });
+          return persistRegistration(...args);
+        });
       }
       const { unmount } = render(<CoordinatorHarness />);
       await act(async () => {
         await jest.advanceTimersByTimeAsync(400);
       });
       expect(completeRequest).toEqual(expect.any(Function));
-      unmount();
-      const registrationAfterUnmount = useAlertsStore.getState().remoteSyncState;
+      expect(mockFetchInbox).not.toHaveBeenCalled();
+      if (!mounted) unmount();
       await act(async () => {
         completeRequest();
         await jest.advanceTimersByTimeAsync(0);
       });
-      expect(useAlertsStore.getState().remoteSyncState).toBe(registrationAfterUnmount);
-      expect(mockFetchInbox).not.toHaveBeenCalled();
+
+      expect(useAlertsStore.getState().remoteSyncState).toMatchObject({
+        profileRegistered: true,
+        registeredEndpoint: endpoint,
+        registrationId: null,
+        registeredAccountPublicKey: 'pk_coord',
+        deviceId: 'dev_1'
+      });
+      if (mounted) {
+        expect(mockSyncRules).toHaveBeenCalledTimes(1);
+        expect(mockFetchInbox).toHaveBeenCalledTimes(1);
+        unmount();
+      } else {
+        expect(mockSyncRules).toHaveBeenCalledTimes(registered ? 1 : 0);
+        expect(mockFetchInbox).not.toHaveBeenCalled();
+      }
     } finally {
       jest.useRealTimers();
     }
