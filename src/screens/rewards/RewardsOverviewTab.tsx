@@ -15,10 +15,8 @@ import { TextAction } from 'components/ui/TextAction';
 import { durations, easings, springs, usePreset } from 'lib/animation';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { getNumberSymbols } from 'lib/i18n/core';
-import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
-import { selectRewardsConfig } from 'lib/remote-config/values';
 import { questClaimKey } from 'lib/rewards/quests';
-import { DAY_MS, formatCountdownParts, resolveActiveSeason } from 'lib/rewards/seasons';
+import { DAY_MS, formatCountdownParts } from 'lib/rewards/seasons';
 import { REWARDS_TIER_BY_ID, formatRewardsTierLabel, nextTierFor } from 'lib/rewards/tiers';
 import type {
   IRewardsReceipt,
@@ -41,6 +39,7 @@ import {
   verticalTitleKey,
   type RewardsFeeVisibility
 } from './tier-styles';
+import { useRewardsSeason } from './useRewardsSeason';
 
 export interface RewardsOverviewTabProps {
   state: RewardsPersistedState | null;
@@ -67,7 +66,7 @@ const formatHeroPoints = (v: number) => formatRewardsPoints(v, false);
 export const RewardsOverviewTab: React.FC<RewardsOverviewTabProps> = ({
   state,
   effectiveFeeTierId,
-  receipts,
+  receipts: seasonReceipts,
   quests,
   pending,
   privacyHidden,
@@ -76,7 +75,7 @@ export const RewardsOverviewTab: React.FC<RewardsOverviewTabProps> = ({
   recentlyClaimedKeys,
   heroCelebrating,
   sessionDeltaPoints,
-  activeTierUp,
+  activeTierUp: seasonTierUp,
   feeVisibility,
   onClaimQuest,
   onOpenQuestsTab,
@@ -88,6 +87,12 @@ export const RewardsOverviewTab: React.FC<RewardsOverviewTabProps> = ({
   const [showAllReceipts, setShowAllReceipts] = useState(false);
   const [tierCrossoverStage, setTierCrossoverStage] = useState<'idle' | 'ceiling' | 'reset'>('idle');
   const numberSymbols = getNumberSymbols();
+  const {
+    projection: { nowMs, season, countdown: seasonCountdown, currentState }
+  } = useRewardsSeason(state);
+  const stale = state !== currentState;
+  const activeTierUp = stale ? null : seasonTierUp;
+  const receipts = stale ? [] : seasonReceipts;
 
   const canAnimateBrowser = typeof window !== 'undefined' && typeof window.matchMedia === 'function';
   useEffect(() => {
@@ -104,7 +109,7 @@ export const RewardsOverviewTab: React.FC<RewardsOverviewTabProps> = ({
     };
   }, [activeTierUp, canAnimateBrowser, reduceMotion]);
 
-  const tierId: RewardsTierId = state?.tierId ?? 'starter';
+  const tierId: RewardsTierId = currentState?.tierId ?? 'starter';
   const tierDef = REWARDS_TIER_BY_ID[tierId];
   const tierStyle = TIER_VISUAL_STYLES[tierId];
   const prevTierRef = useRef(tierId);
@@ -118,40 +123,34 @@ export const RewardsOverviewTab: React.FC<RewardsOverviewTabProps> = ({
     }
   }, [tierId, reduceMotion, activeTierUp]);
   const nextTier = nextTierFor(tierId);
-  const totalPoints = state?.totalPoints ?? 0;
-  const streak = state?.streak;
+  const totalPoints = currentState?.totalPoints ?? 0;
+  const streak = currentState?.streak;
   const streakWeeks = streak?.currentWeeks ?? 0;
   const shieldsHeld = streak?.shieldsHeld ?? 0;
   const multiplierText = formatPointsMultiplier(streak?.multiplierBps);
 
-  const nowMs = Math.max(Date.now(), state?.highWaterNowMs ?? 0);
-  const bridgeSnapshot = useBridgeConfigSnapshot({ load: false });
-  const remoteSeason = selectRewardsConfig(bridgeSnapshot)?.season;
-  const season = useMemo(() => resolveActiveSeason(nowMs, remoteSeason), [nowMs, remoteSeason]);
-  const seasonCountdown = useMemo(
-    () => formatCountdownParts(Math.max(0, season.endsAt - nowMs)),
-    [season.endsAt, nowMs]
-  );
   const weekCountdown = useMemo(() => formatCountdownParts(streak?.weekEndsInMs ?? 0), [streak?.weekEndsInMs]);
 
   const tierProgressSpan = nextTier ? Math.max(1, nextTier.minPoints - tierDef.minPoints) : 1;
   const tierProgressVal = nextTier ? Math.max(0, Math.min(tierProgressSpan, totalPoints - tierDef.minPoints)) : 1;
-  const meterVal = tierCrossoverStage === 'ceiling' ? 1 : tierCrossoverStage === 'reset' ? 0 : tierProgressVal;
-  const meterMax = tierCrossoverStage === 'ceiling' ? 1 : tierProgressSpan;
+  const meterStage = stale ? 'idle' : tierCrossoverStage;
+  const meterVal = meterStage === 'ceiling' ? 1 : meterStage === 'reset' ? 0 : tierProgressVal;
+  const meterMax = meterStage === 'ceiling' ? 1 : tierProgressSpan;
   const pointsToNext = nextTier ? Math.max(0, nextTier.minPoints - totalPoints) : 0;
 
   const previewQuests = useMemo(() => {
+    if (stale) return [];
     const claimableOrHolding = quests.filter(
       q => (q.completed && !q.claimed) || recentlyClaimedKeys.has(questClaimKey(q))
     );
     const active = quests.filter(q => !q.completed && !recentlyClaimedKeys.has(questClaimKey(q)));
     return [...claimableOrHolding, ...active].slice(0, Math.max(3, claimableOrHolding.length));
-  }, [quests, recentlyClaimedKeys]);
+  }, [quests, recentlyClaimedKeys, stale]);
 
   const visibleReceipts = showAllReceipts ? receipts : receipts.slice(0, INITIAL_RECEIPT_LIMIT);
   const activeWeekdays = Math.min(7, streak?.activeDaysThisWeek.length ?? 0);
 
-  const showSavedFees = isMainnet && feeVisibility.hasAnyFeeDiscount && (state?.estimatedFeesSavedUsd ?? 0) > 0;
+  const showSavedFees = isMainnet && feeVisibility.hasAnyFeeDiscount && (currentState?.estimatedFeesSavedUsd ?? 0) > 0;
 
   const seasonRemainingLabel =
     seasonCountdown.days > 0
@@ -167,7 +166,7 @@ export const RewardsOverviewTab: React.FC<RewardsOverviewTabProps> = ({
     <div className="flex flex-col gap-5 overflow-x-clip" data-testid="rewards-overview-tab">
       <Card surface="outline" padding="tile" className="relative flex flex-col gap-4" data-testid="rewards-season-hero">
         <QuestCardSheen
-          active={heroCelebrating}
+          active={!stale && heroCelebrating}
           tierAccentVar={activeTierUp ? TIER_VISUAL_STYLES[activeTierUp.nextTierId].accentVar : undefined}
         />
         <div className="flex items-start justify-between gap-2">
@@ -203,7 +202,7 @@ export const RewardsOverviewTab: React.FC<RewardsOverviewTabProps> = ({
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <div className="flex items-baseline gap-2">
               <AnimatedNumber
-                value={privacyHidden || !state ? null : totalPoints}
+                value={privacyHidden || !currentState ? null : totalPoints}
                 format={formatHeroPoints}
                 placeholder={privacyHidden ? PRIVACY_MASK : formatRewardsPoints(0)}
                 animateFromZero
@@ -212,7 +211,7 @@ export const RewardsOverviewTab: React.FC<RewardsOverviewTabProps> = ({
               />
               {!privacyHidden && (
                 <AnimatePresence>
-                  {sessionDeltaPoints > 0 && (
+                  {!stale && sessionDeltaPoints > 0 && (
                     <motion.span
                       key={sessionDeltaPoints}
                       initial={pop.initial}
@@ -245,8 +244,8 @@ export const RewardsOverviewTab: React.FC<RewardsOverviewTabProps> = ({
           <ProgressMeter
             value={meterVal}
             max={meterMax}
-            instant={tierCrossoverStage === 'reset'}
-            barClassName={tierCrossoverStage === 'ceiling' ? 'bg-status-positive' : undefined}
+            instant={meterStage === 'reset'}
+            barClassName={meterStage === 'ceiling' ? 'bg-status-positive' : undefined}
             aria-label={t('rewardsTierProgressAria')}
             data-testid="rewards-tier-progress"
           />
@@ -278,7 +277,7 @@ export const RewardsOverviewTab: React.FC<RewardsOverviewTabProps> = ({
           </Card>
         </div>
 
-        {showSavedFees && state && (
+        {showSavedFees && currentState && (
           <Card
             surface="fill"
             padding="row"
@@ -294,7 +293,7 @@ export const RewardsOverviewTab: React.FC<RewardsOverviewTabProps> = ({
             <span className="text-row-title font-bold tabular-nums text-positive-ink">
               {privacyHidden
                 ? PRIVACY_MASK
-                : formatUsdDisplay(state.estimatedFeesSavedUsd, {
+                : formatUsdDisplay(currentState.estimatedFeesSavedUsd, {
                     separators: { group: numberSymbols.group, decimal: numberSymbols.decimal }
                   })}
             </span>
