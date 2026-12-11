@@ -17,17 +17,22 @@ import {
   listPendingRedPacketReclaimPackIds,
   queueReclaimRedPacketTransaction
 } from 'lib/miden/claim-links/queue';
-import { syncClaimPacketStatuses } from 'lib/miden/claim-links/recovery';
+import { reconcileStoredClaimPackets, syncClaimPacketStatuses } from 'lib/miden/claim-links/recovery';
 import { unstageIMessagePacket } from 'lib/miden/claim-links/share';
-import { withClaimRpcClient } from 'lib/miden/claim-links/transport';
-import type { IClaimPacketRecord } from 'lib/miden/claim-links/types';
-import { useAllTokensBaseMetadata } from 'lib/miden/front';
+import { createClaimHistoryRpcClient } from 'lib/miden/claim-links/transport';
+import type { ClaimPacketNetwork, IClaimPacketRecord } from 'lib/miden/claim-links/types';
+import { useAllTokensBaseMetadata, useNetwork } from 'lib/miden/front';
 import { WalletMessageType } from 'lib/shared/types';
 import { getIntercom } from 'lib/store';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error';
 import { navigate } from 'lib/woozie';
 
-import { formatBlocksDuration, resolvePacketRecordAmountDisplay, summarizePacketProgress } from './format';
+import {
+  formatBlocksDuration,
+  normalizeClaimPacketNetwork,
+  resolvePacketRecordAmountDisplay,
+  summarizePacketProgress
+} from './format';
 import { ShareRedPacketSheet } from './ShareRedPacketSheet';
 
 type PacketTab = 'sent' | 'received';
@@ -40,8 +45,13 @@ export const RedPacketsScreen: FC = () => {
   const [tab, setTab] = useState<PacketTab>('sent');
   const allTokensMetadata = useAllTokensBaseMetadata();
   const nativeFeeFaucetId = useNativeFeeFaucetId() ?? null;
+  const network = normalizeClaimPacketNetwork(useNetwork().id) ?? undefined;
+  const activeNetwork = useRef(network);
+  activeNetwork.current = network;
+  const refreshInFlight = useRef<{ id: symbol; network?: ClaimPacketNetwork; request: Promise<void> }>();
   const [packets, setPackets] = useState<IClaimPacketRecord[]>([]);
-  const [currentBlock, setCurrentBlock] = useState(0);
+  const [knownHeight, setKnownHeight] = useState<{ network: ClaimPacketNetwork; block: number }>();
+  const currentBlock = knownHeight?.network === network ? (knownHeight?.block ?? 0) : 0;
   const [loading, setLoading] = useState(true);
   const [errorState, setErrorState] = useState<{ id: UserErrorId; message: string } | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -54,37 +64,59 @@ export const RedPacketsScreen: FC = () => {
     slotAmounts?: readonly bigint[];
   }>({ open: false, urls: [], packet: null });
 
-  const refreshPackets = useCallback(async () => {
+  const refreshPackets = useCallback(() => {
+    const current = refreshInFlight.current;
+    if (current && current.network === network) return current.request;
+
+    const id = Symbol();
+    const isCurrent = () => refreshInFlight.current?.id === id && activeNetwork.current === network;
     setLoading(true);
-    try {
-      const blockHeight = await getClaimPacketSyncHeight();
-      if (blockHeight > 0) {
-        setCurrentBlock(blockHeight);
-      }
+    const request = (async () => {
+      try {
+        const storedPackets = await reconcileStoredClaimPackets();
+        if (!isCurrent()) return;
+        setPackets(storedPackets);
+        setLoading(false);
+        if (network === undefined) return;
 
-      const list = await withClaimRpcClient(rpcClient =>
-        syncClaimPacketStatuses({ currentBlockHeight: blockHeight, rpcClient })
-      );
-      setPackets(list);
+        const blockHeight = await getClaimPacketSyncHeight();
+        if (!isCurrent()) return;
+        if (blockHeight > 0) setKnownHeight({ network, block: blockHeight });
 
-      for (const packet of list) {
-        if (
-          packet.role === 'sent' &&
-          packet.slots.length > 0 &&
-          packet.slots.every(s => s.status === 'claimed' || s.status === 'expired' || s.status === 'reclaimed')
-        ) {
-          void unstageIMessagePacket(packet.packId).catch(() => {});
+        const list = await syncClaimPacketStatuses({
+          network,
+          currentBlockHeight: blockHeight,
+          storedPackets,
+          rpcClient: createClaimHistoryRpcClient(network)
+        });
+        if (!isCurrent()) return;
+        setPackets(list);
+
+        for (const packet of list) {
+          if (
+            packet.network === network &&
+            packet.role === 'sent' &&
+            packet.slots.length > 0 &&
+            packet.slots.every(s => s.status === 'claimed' || s.status === 'expired' || s.status === 'reclaimed')
+          ) {
+            void unstageIMessagePacket(packet.packId).catch(() => {});
+          }
         }
+      } catch (error) {
+        if (isCurrent()) {
+          setErrorState({
+            id: 'redPacketsLoadError',
+            message: redactClaimUrl(error instanceof Error ? error.message : tRef.current('redPacketsLoadError'))
+          });
+        }
+      } finally {
+        if (isCurrent()) setLoading(false);
+        if (refreshInFlight.current?.id === id) refreshInFlight.current = undefined;
       }
-    } catch (error) {
-      setErrorState({
-        id: 'redPacketsLoadError',
-        message: redactClaimUrl(error instanceof Error ? error.message : tRef.current('redPacketsLoadError'))
-      });
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+    })();
+    refreshInFlight.current = { id, network, request };
+    return request;
+  }, [network]);
 
   useEffect(() => {
     void refreshPackets();
@@ -216,7 +248,7 @@ export const RedPacketsScreen: FC = () => {
         </Notice>
       )}
 
-      {loading ? (
+      {loading && packets.length === 0 ? (
         <div className="py-8 text-center text-body-sm text-muted">{t('loading')}</div>
       ) : visiblePackets.length === 0 ? (
         <Card surface="outline" padding="tile" className="text-center" data-testid="red-packets-empty">
@@ -233,13 +265,11 @@ export const RedPacketsScreen: FC = () => {
             const symbol = resolvedDisplay.symbol ?? t('redPacketsUnknownToken');
             const safeMemo = sanitizeClaimMemo(packet.memo);
             const hasRemaining = summary.unclaimed + summary.pending + summary.expired > 0;
+            const reclaimMatchesNetwork = packet.role === 'sent' && packet.network === network;
             const canReclaim =
-              packet.role === 'sent' &&
-              hasRemaining &&
-              packet.reclaimHeight > 0 &&
-              currentBlock >= packet.reclaimHeight;
+              reclaimMatchesNetwork && hasRemaining && packet.reclaimHeight > 0 && currentBlock >= packet.reclaimHeight;
             const isReclaimLocked =
-              packet.role === 'sent' && hasRemaining && packet.reclaimHeight > 0 && currentBlock < packet.reclaimHeight;
+              reclaimMatchesNetwork && hasRemaining && packet.reclaimHeight > 0 && currentBlock < packet.reclaimHeight;
 
             return (
               <Card

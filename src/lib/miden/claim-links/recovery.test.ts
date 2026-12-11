@@ -188,7 +188,7 @@ describe('claim-links recovery reconciliation', () => {
     });
     const rpcClient: RpcClient = Object.create(null);
 
-    await syncClaimPacketStatuses({ rpcClient, currentBlockHeight: 60 });
+    await syncClaimPacketStatuses({ network: 'testnet', rpcClient, currentBlockHeight: 60 });
 
     expect((await Repo.claimPackets.get(packet.packId))?.slots).toEqual([
       expect.objectContaining({ status: 'claimed' }),
@@ -219,7 +219,7 @@ describe('claim-links recovery reconciliation', () => {
       );
     });
     const rpcClient: RpcClient = Object.create(null);
-    const refresh = syncClaimPacketStatuses({ rpcClient, currentBlockHeight: 60 });
+    const refresh = syncClaimPacketStatuses({ network: 'testnet', rpcClient, currentBlockHeight: 60 });
 
     await lookupStarted;
     try {
@@ -264,9 +264,9 @@ describe('claim-links recovery reconciliation', () => {
         return new Map();
       });
 
-      expect(await syncClaimPacketStatuses({ rpcClient: {} as RpcClient, currentBlockHeight: 60 })).toEqual([
-        replacement
-      ]);
+      expect(
+        await syncClaimPacketStatuses({ network: 'testnet', rpcClient: {} as RpcClient, currentBlockHeight: 60 })
+      ).toEqual([replacement]);
       expect(await Repo.claimPackets.get(packet.packId)).toEqual(replacement);
     }
   );
@@ -284,6 +284,7 @@ describe('claim-links recovery reconciliation', () => {
     await Repo.claimPackets.put(makePacket('pack-1'));
 
     const updated = await syncClaimPacketStatuses({
+      network: 'testnet',
       rpcClient: {} as RpcClient,
       currentBlockHeight: 55
     });
@@ -321,11 +322,11 @@ describe('claim-links recovery reconciliation', () => {
         ]
       })
     );
-    const localExpired = await syncClaimPacketStatuses({ currentBlockHeight: 60 });
+    const localExpired = await syncClaimPacketStatuses({ network: 'testnet', currentBlockHeight: 60 });
     expect(localExpired[0]!.slots[0]!.status).toBe('expired');
 
     // Unchanged pass when already expired & no RPC
-    const unchanged = await syncClaimPacketStatuses({ currentBlockHeight: 60 });
+    const unchanged = await syncClaimPacketStatuses({ network: 'testnet', currentBlockHeight: 60 });
     expect(unchanged[0]!.slots[0]!.status).toBe('expired');
 
     // Completed reclaim tx causes RPC-spent slot to transition to 'reclaimed'
@@ -354,7 +355,11 @@ describe('claim-links recovery reconciliation', () => {
         }
       }
     });
-    const reclaimed = await syncClaimPacketStatuses({ rpcClient: {} as RpcClient, currentBlockHeight: 60 });
+    const reclaimed = await syncClaimPacketStatuses({
+      network: 'testnet',
+      rpcClient: {} as RpcClient,
+      currentBlockHeight: 60
+    });
     expect(reclaimed[0]!.slots[0]!.status).toBe('reclaimed');
 
     // Additional recovery branches: default args, claimed role with RPC, unchanged tx status, before reclaimHeight
@@ -434,7 +439,11 @@ describe('claim-links recovery reconciliation', () => {
 
     const noArgsRes = await syncClaimPacketStatuses();
     expect(noArgsRes).toHaveLength(3);
-    const beforeExpiryRpc = await syncClaimPacketStatuses({ rpcClient: {} as RpcClient, currentBlockHeight: 10 });
+    const beforeExpiryRpc = await syncClaimPacketStatuses({
+      network: 'testnet',
+      rpcClient: {} as RpcClient,
+      currentBlockHeight: 10
+    });
     expect(beforeExpiryRpc.find(p => p.packId === 'pack-claimed-role')?.slots[0]?.status).toBe('unclaimed');
 
     // Terminal reclaimed slot remains unchanged & sent unclaimed slot reconciles spent via RPC
@@ -474,7 +483,11 @@ describe('claim-links recovery reconciliation', () => {
         ['0xnote1', { noteId: '0xnote1', nullifierHex: '0xnull1', isCommitted: true, isSpent: true, spentAtBlock: 15 }]
       ])
     );
-    const syncedClaimed = await syncClaimPacketStatuses({ rpcClient: {} as RpcClient, currentBlockHeight: 20 });
+    const syncedClaimed = await syncClaimPacketStatuses({
+      network: 'testnet',
+      rpcClient: {} as RpcClient,
+      currentBlockHeight: 20
+    });
     const updatedPack = syncedClaimed.find(p => p.packId === 'pack-reclaimed-role');
     expect(updatedPack?.slots[0]?.status).toBe('reclaimed');
     expect(updatedPack?.slots[1]?.status).toBe('claimed');
@@ -752,7 +765,11 @@ describe('claim-links recovery reconciliation', () => {
         ['0xnote1', { noteId: '0xnote1', nullifierHex: '0xnull1', isCommitted: true, isSpent: true, spentAtBlock: 60 }]
       ])
     );
-    const perNote = await syncClaimPacketStatuses({ rpcClient: {} as RpcClient, currentBlockHeight: 70 });
+    const perNote = await syncClaimPacketStatuses({
+      network: 'testnet',
+      rpcClient: {} as RpcClient,
+      currentBlockHeight: 70
+    });
     expect(perNote[0]?.slots[0]?.status).toBe('claimed');
     expect(perNote[0]?.slots[1]?.status).toBe('reclaimed');
   });

@@ -2,6 +2,7 @@ import { MidenClient, RpcClient, Word } from '@miden-sdk/miden-sdk/lazy';
 
 import { WasmClientPoisonedError } from 'lib/miden/sdk/wasm-client-poison';
 import { ensureSdkWasmReady } from 'lib/miden-chain/constants';
+import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 
 import { deriveSlotMaterial, limbsToBytes32 } from './crypto';
 import { ClaimPacketPayloadError } from './errors';
@@ -14,7 +15,7 @@ import {
 } from './lifecycle';
 import { encodeClaimLinkUrl, parseClaimLinkUrl } from './payload';
 import * as transportModule from './transport';
-import { checkPacketSlotStatuses, importReconstructedPacketNote } from './transport';
+import { checkPacketSlotStatuses, createClaimHistoryRpcClient, importReconstructedPacketNote } from './transport';
 
 const mockRpcFree = jest.fn();
 const mockRpcClientCtor = jest.fn((..._args: unknown[]) => ({ free: mockRpcFree }));
@@ -709,6 +710,52 @@ describe('claim-links lifecycle & transport', () => {
     expect(mockBuilderChain.withExpirationDelta).toHaveBeenCalledWith(180);
     expect(mockBuilderChain.ignoreInvalidInputNotes).toHaveBeenCalledTimes(1);
     expect(linkReclaimBytes.length).toBeGreaterThan(0);
+  });
+
+  it('bounds history lookups and keeps each client alive until its abandoned read settles', async () => {
+    const priorMockMode = process.env.MIDEN_USE_MOCK_CLIENT;
+    delete process.env.MIDEN_USE_MOCK_CLIENT;
+    jest.useFakeTimers();
+    const newAttempt = () => {
+      let finish = () => {};
+      const pending = new Promise<[]>(resolve => {
+        finish = () => resolve([]);
+      });
+      const rpc = { free: jest.fn(), getNullifierCommitHeights: jest.fn(() => pending), getNotesById: jest.fn() };
+      return { finish, rpc };
+    };
+    const first = newAttempt();
+    const retry = newAttempt();
+    mockRpcClientCtor.mockReturnValueOnce(first.rpc).mockReturnValueOnce(retry.rpc);
+
+    try {
+      const name = getEffectiveNetworkName();
+      const rpcClient = createClaimHistoryRpcClient(name === 'localnet' ? 'local' : name);
+      const statuses = checkPacketSlotStatuses({
+        slots: [{ noteId: '0x01', nullifierHex: '0x02' }],
+        createdAtBlock: 10,
+        rpcClient
+      });
+      await jest.advanceTimersByTimeAsync(30_001);
+      await expect(statuses).resolves.toEqual(new Map());
+      expect(first.rpc.getNullifierCommitHeights).toHaveBeenCalledTimes(1);
+      expect(retry.rpc.getNullifierCommitHeights).toHaveBeenCalledTimes(1);
+      expect(retry.rpc.getNotesById).not.toHaveBeenCalled();
+      expect(first.rpc.free).not.toHaveBeenCalled();
+      expect(retry.rpc.free).not.toHaveBeenCalled();
+
+      first.finish();
+      retry.finish();
+      await jest.advanceTimersByTimeAsync(0);
+      expect(first.rpc.free).toHaveBeenCalledTimes(1);
+      expect(retry.rpc.free).toHaveBeenCalledTimes(1);
+    } finally {
+      first.finish();
+      retry.finish();
+      jest.useRealTimers();
+      if (priorMockMode === undefined) delete process.env.MIDEN_USE_MOCK_CLIENT;
+      else process.env.MIDEN_USE_MOCK_CLIENT = priorMockMode;
+    }
   });
 
   it('sequentializes RPC calls in checkPacketSlotStatuses and manages RpcClient lifetime in withClaimRpcClient', async () => {

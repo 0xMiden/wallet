@@ -11,15 +11,9 @@ jest.mock('lib/store', () => ({
   getIntercom: () => ({ request: (...args: unknown[]) => mockIntercomRequest(...args) })
 }));
 
-const mockRpcFree = jest.fn();
-jest.mock('@miden-sdk/miden-sdk/lazy', () => ({
-  RpcClient: jest.fn(() => ({ free: (...args: unknown[]) => mockRpcFree(...args) }))
-}));
-
-const mockEnsureSdkWasmReady = jest.fn(async () => undefined);
-jest.mock('lib/miden-chain/constants', () => ({
-  getRpcEndpoint: jest.fn(() => 'https://rpc.testnet.miden.io'),
-  ensureSdkWasmReady: () => mockEnsureSdkWasmReady()
+const mockCreateClaimHistoryRpcClient = jest.fn();
+jest.mock('lib/miden/claim-links/transport', () => ({
+  createClaimHistoryRpcClient: (network: string) => mockCreateClaimHistoryRpcClient(network)
 }));
 
 const mockUnstageIMessagePacket = jest.fn<Promise<void>, [string]>(async () => undefined);
@@ -373,33 +367,15 @@ describe('RedPacketsScreen', () => {
     sanitizedView.unmount();
   });
 
-  it('awaits ensureSdkWasmReady before constructing RpcClient and frees it even on sync error', async () => {
-    const { RpcClient } = jest.requireMock('@miden-sdk/miden-sdk/lazy') as { RpcClient: jest.Mock };
-    const order: string[] = [];
-    mockEnsureSdkWasmReady.mockImplementation(async () => {
-      order.push('wasm-ready');
-    });
-    RpcClient.mockImplementation(() => {
-      order.push('rpc-new');
-      return {
-        free: () => {
-          order.push('rpc-free');
-          mockRpcFree();
-        }
-      };
-    });
-
-    const first = render(<RedPacketsScreen />);
-    await waitFor(() => expect(first.getByTestId('packet-card-pack-sent-1')).toBeInTheDocument());
-    expect(order).toEqual(['wasm-ready', 'rpc-new', 'rpc-free']);
-    first.unmount();
-
-    order.length = 0;
+  it('retains stored rows and staged Messages items when the chain refresh rejects', async () => {
+    mockReconcileStoredClaimPackets.mockResolvedValueOnce(PACKETS);
     mockSyncClaimPacketStatuses.mockRejectedValueOnce(new Error('rpc sync error'));
-    const second = render(<RedPacketsScreen />);
-    await waitFor(() => expect(second.getByTestId('red-packets-error')).toBeInTheDocument());
-    expect(order).toEqual(['wasm-ready', 'rpc-new', 'rpc-free']);
-    second.unmount();
+    render(<RedPacketsScreen />);
+
+    expect(await screen.findByTestId('red-packets-error')).toHaveTextContent('rpc sync error');
+    expect(screen.getByTestId('packet-card-pack-sent-1')).toBeInTheDocument();
+    expect(mockCreateClaimHistoryRpcClient).toHaveBeenCalledWith('testnet');
+    expect(mockUnstageIMessagePacket).not.toHaveBeenCalled();
   });
 
   it('resolves restored 8-decimal packet scale and withholds unknown-scale amounts', async () => {

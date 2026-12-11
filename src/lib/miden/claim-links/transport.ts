@@ -25,13 +25,14 @@ import {
 import { accountRefToSdk, resolveHeldFungibleAsset, walletAccountIdToSdk } from 'lib/miden/sdk/helpers';
 import { rethrowTrapOrKill } from 'lib/miden/sdk/sdk-error-code';
 import { ensureSdkWasmReady } from 'lib/miden-chain/constants';
+import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { withRpcTimeout } from 'lib/miden-chain/rpc-timeout';
 import { readWithOwnRpcClient } from 'lib/usdcx/rpc-client';
 
 import { deriveSlotMaterial, normalizeAccountHex15 } from './crypto';
 import { ClaimPacketStatusUnavailableError } from './errors';
 import { loadClaimPacketScript } from './script';
-import type { IClaimPacketSlotRecord, ParsedClaimLinkPayload } from './types';
+import type { ClaimPacketNetwork, IClaimPacketSlotRecord, ParsedClaimLinkPayload } from './types';
 
 export interface ReconstructedPacketSlot {
   slotIndex: number;
@@ -52,6 +53,29 @@ export interface SlotStatusCheckResult {
   isCommitted: boolean;
   spentAtBlock?: number;
   isSpent: boolean;
+}
+
+type ClaimPacketStatusRpc = Pick<RpcClient, 'getNullifierCommitHeights' | 'getNotesById'>;
+
+export function createClaimHistoryRpcClient(network: ClaimPacketNetwork): ClaimPacketStatusRpc | undefined {
+  if (process.env.MIDEN_USE_MOCK_CLIENT === 'true') return undefined;
+  const networkName = network === 'local' ? 'localnet' : network;
+  const rpcUrl = getEffectiveRpcUrl();
+
+  // A timed-out WASM read can still be running. Each attempt owns its client until it settles.
+  const read = <T>(run: (rpc: RpcClient) => Promise<T>, label: string): Promise<T> =>
+    withRpcTimeout(() => {
+      if (getEffectiveNetworkName() !== networkName || getEffectiveRpcUrl() !== rpcUrl) {
+        throw new Error('Claim packet history network changed');
+      }
+      return readWithOwnRpcClient(run);
+    }, label);
+
+  return {
+    getNullifierCommitHeights: (...args) =>
+      read(rpc => rpc.getNullifierCommitHeights(...args), 'claim history nullifiers'),
+    getNotesById: (...args) => read(rpc => rpc.getNotesById(...args), 'claim history notes')
+  };
 }
 
 function buildWordFromLimbs(limbs: readonly [bigint, bigint, bigint, bigint]): Word {
@@ -246,7 +270,7 @@ export async function withClaimRpcClient<T>(read: (rpcClient: RpcClient | undefi
 export async function checkPacketSlotStatuses(params: {
   slots: readonly { noteId: string; nullifierHex: string }[];
   createdAtBlock: number;
-  rpcClient?: RpcClient;
+  rpcClient?: ClaimPacketStatusRpc;
   requireNullifierStatus?: boolean;
 }): Promise<Map<string, SlotStatusCheckResult>> {
   const { slots, createdAtBlock, rpcClient } = params;
