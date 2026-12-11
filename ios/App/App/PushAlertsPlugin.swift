@@ -337,16 +337,23 @@ public class PushAlertsPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc public func registerForPush(_ call: CAPPluginCall) {
         #if targetEnvironment(simulator)
-        call.resolve([
-            "token": NSNull(),
-            "supported": false,
-            "reason": "APNs device tokens are unavailable on iOS Simulator"
-        ])
+        #if DEBUG
+        let usesLiveSandbox = ProcessInfo.processInfo.environment["BREAD_LIVE_APNS_SANDBOX"] == "1"
         #else
+        let usesLiveSandbox = false
+        #endif
+        guard usesLiveSandbox else {
+            call.resolve([
+                "token": NSNull(),
+                "supported": false,
+                "reason": "APNs registration is disabled for ordinary iOS Simulator runs"
+            ])
+            return
+        }
+        #endif
         PushAlertsTokenBridge.shared.register(call) {
             UIApplication.shared.registerForRemoteNotifications()
         }
-        #endif
     }
 
     @objc public func showLocalAlert(_ call: CAPPluginCall) {

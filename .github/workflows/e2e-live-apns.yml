@@ -1,0 +1,82 @@
+name: Live iOS APNs sandbox
+
+on:
+  workflow_call:
+    inputs:
+      source_sha:
+        description: Exact wallet commit on main
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wallet-live-apns-sandbox
+  cancel-in-progress: false
+
+jobs:
+  live-apns:
+    if: github.repository == '0xMiden/wallet' && github.ref == 'refs/heads/main'
+    runs-on: macos-26-xlarge
+    timeout-minutes: 45
+    environment: wallet-live-apns-sandbox
+    env:
+      E2E_NETWORK: testnet
+      E2E_APNS_SANDBOX_RELAY_URL: ${{ vars.E2E_APNS_SANDBOX_RELAY_URL }}
+      FEATURE_ELIGIBILITY_URL: ${{ vars.FEATURE_ELIGIBILITY_URL }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.source_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact source and sandbox relay
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          git merge-base --is-ancestor "$SOURCE_SHA" refs/remotes/origin/main
+          test "$E2E_APNS_SANDBOX_RELAY_URL" = 'https://miden-alerts-apns-sandbox.wiktor-s-e3d.workers.dev'
+          test "$(uname -m)" = arm64
+          curl --fail --silent --show-error --max-time 15 "$E2E_APNS_SANDBOX_RELAY_URL/healthz" |
+            jq -e '.ok == true and .service == "alerts-push"' >/dev/null
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.11'
+      - name: Start an iPhone simulator
+        shell: bash
+        run: |
+          udid=$(xcrun simctl list devices available -j | jq -er '
+            [.devices | to_entries[] | select(.key | contains("SimRuntime.iOS-")) |
+             .value[] | select(.name == "iPhone 17" and .isAvailable)] | first | .udid')
+          [[ "$udid" =~ ^[0-9a-fA-F-]{36}$ ]]
+          printf 'E2E_APNS_SIMULATOR_UDID=%s\n' "$udid" >> "$GITHUB_ENV"
+          open -a Simulator
+          xcrun simctl boot "$udid" || xcrun simctl list devices booted -j |
+            jq -e --arg udid "$udid" 'any(.devices[][]; .udid == $udid)' >/dev/null
+      - name: Install notification prompt driver
+        run: |
+          brew trust facebook/fb || true
+          brew install facebook/fb/idb-companion
+          python3 -m pip install fb-idb
+      - run: yarn install --frozen-lockfile
+      - name: Build the sandbox-signed Wallet simulator app
+        shell: bash
+        run: |
+          /usr/libexec/PlistBuddy -c 'Add :aps-environment string development' ios/App/App/App.entitlements
+          yarn test:e2e:mobile:build
+          app=ios/App/build/Build/Products/Debug-iphonesimulator/App.app
+          test -s "$app/Info.plist"
+          codesign -d --entitlements - "$app" > "$RUNNER_TEMP/aps-entitlements.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :aps-environment' "$RUNNER_TEMP/aps-entitlements.plist")" = development
+      - name: Verify relay acceptance and actual iOS Notification Center receipt
+        run: yarn playwright test --config playwright.ios.live-apns.config.ts
+      - name: Stop test simulator
+        if: always() && env.E2E_APNS_SIMULATOR_UDID != ''
+        run: xcrun simctl shutdown "$E2E_APNS_SIMULATOR_UDID"
