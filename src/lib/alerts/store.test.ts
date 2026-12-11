@@ -5,20 +5,24 @@ import { ALERTS_STORE_STORAGE_KEY, MAX_ALERT_RULES_PER_SCOPE, MAX_INBOX_EVENTS_P
 import {
   buildAlertScopeKey,
   ensureAlertsStorageListener,
+  finishOsSnoozeClaim,
   flushAlertsPersistence,
   selectUnreadAlertCount,
   selectUrgentUnreadCount,
+  syncOsSnoozes,
   type AddAlertRuleInput,
   useAlertsStore
 } from './store';
 import type { AlertInboxItem } from './types';
 
 const mockStorage = new Map<string, unknown>();
+let mockStorageWriteFails = false;
 
 jest.mock('lib/platform/storage-adapter', () => ({
   getStorageProvider: () => ({
     get: async (keys: string[]) => Object.fromEntries(keys.map(k => [k, mockStorage.get(k)])),
     set: async (items: Record<string, unknown>) => {
+      if (mockStorageWriteFails) throw new Error('Alerts storage unavailable');
       for (const [k, v] of Object.entries(items)) mockStorage.set(k, v);
     },
     remove: async (keys: string[]) => {
@@ -30,7 +34,62 @@ jest.mock('lib/platform/storage-adapter', () => ({
 describe('alerts persisted store', () => {
   beforeEach(() => {
     mockStorage.clear();
+    mockStorageWriteFails = false;
     useAlertsStore.getState().reset();
+  });
+
+  async function storeWatchEvent() {
+    const eventId = 'watch-snooze';
+    const scope = buildAlertScopeKey('pk_watch_snooze', 'mainnet');
+    const ruleId = 'watch_remote';
+    const now = Date.now();
+    useAlertsStore.getState().recordInboxItem(scope, {
+      id: eventId,
+      notificationId: 901,
+      dedupKey: eventId,
+      accountPublicKey: 'pk_watch_snooze',
+      network: 'mainnet',
+      ruleId,
+      ruleArmRev: 9,
+      kind: 'perps_fill',
+      category: 'perps',
+      severity: 'normal',
+      redactedTitle: 'Bread',
+      redactedBody: 'Open Bread',
+      detailedTitle: 'Order filled',
+      detailedBody: 'Review activity',
+      route: '/alerts',
+      createdAt: now - 1000
+    });
+    await flushAlertsPersistence();
+    return { now, eventId, scope, ruleId };
+  }
+
+  it('returns no Watch snooze claim when durable claim storage fails', async () => {
+    const { now, ...target } = await storeWatchEvent();
+    mockStorageWriteFails = true;
+    try {
+      expect(await syncOsSnoozes(target, now)).toEqual([]);
+    } finally {
+      mockStorageWriteFails = false;
+    }
+  });
+
+  it('rechecks Watch snooze ownership in storage and fences an expired claim', async () => {
+    const { now, ...target } = await storeWatchEvent();
+    const first = await syncOsSnoozes(target, now);
+    expect(first).toHaveLength(1);
+    await flushAlertsPersistence();
+
+    useAlertsStore.setState({ osSnoozeIntents: {} });
+    expect(await syncOsSnoozes(target, now + 1000)).toEqual([]);
+
+    const afterLease = now + 3 * 60_000;
+    const second = await syncOsSnoozes(undefined, afterLease);
+    expect(second).toHaveLength(1);
+    expect(second[0]!.claimToken).not.toBe(first[0]!.claimToken);
+    await finishOsSnoozeClaim(target.eventId, first[0]!.claimToken, 'applied', afterLease);
+    expect(useAlertsStore.getState().osSnoozeIntents[target.eventId]?.claimToken).toBe(second[0]!.claimToken);
   });
 
   it('restores the endpoint that produced a device registration', async () => {

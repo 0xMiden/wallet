@@ -4525,6 +4525,70 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     expect(row.last_fired_at).toBeNull();
   });
 
+  it('snoozes a server-only Watch rule for the remaining duration and rejects another arm', async () => {
+    const auth = await loginAs(makeIdentity(219));
+    const deviceId = 'dev_c02_watch';
+    await registerWorkerFixtureDevice(auth.accessToken, deviceId);
+    const ruleId = 'watch_pf_server_only_snooze_d1';
+    const synced = await req(
+      'PUT',
+      '/v1/rules/sync',
+      {
+        deviceId,
+        rules: [
+          {
+            id: ruleId,
+            kind: 'perps_fill',
+            category: 'perps',
+            network: 'mainnet',
+            status: 'active',
+            params: { burnerAddress: '0x1111111111111111111111111111111111111111' },
+            clientRevision: 4,
+            armRevision: 9,
+            updatedAt: nowMs - 1000
+          }
+        ]
+      },
+      auth.accessToken
+    );
+    expect(synced.status).toBe(200);
+    const stored = () =>
+      d1.db
+        .prepare('SELECT snoozed_until, arm_rev FROM rules WHERE profile_id = ? AND rule_id = ?')
+        .get(auth.profileId, ruleId) as { snoozed_until: number | null; arm_rev: number };
+    const durationMs = 22 * 60 * 60 * 1000;
+
+    const wrong = await req(
+      'POST',
+      `/v1/rules/${ruleId}/snooze`,
+      { durationMs, expectedArmRevision: 8 },
+      auth.accessToken
+    );
+    expect(wrong.status).toBe(200);
+    expect(wrong.json.applied).toBe(false);
+    expect(stored()).toMatchObject({ snoozed_until: null, arm_rev: 9 });
+
+    const applied = await req(
+      'POST',
+      `/v1/rules/${ruleId}/snooze`,
+      { durationMs, expectedArmRevision: 9 },
+      auth.accessToken
+    );
+    expect(applied.status).toBe(200);
+    expect(applied.json).toMatchObject({ applied: true, snoozedUntilMs: nowMs + durationMs });
+    expect(stored()).toMatchObject({ snoozed_until: nowMs + durationMs, arm_rev: 9 });
+
+    const later = await req(
+      'POST',
+      `/v1/rules/${ruleId}/snooze`,
+      { durationMs, expectedArmRevision: 8 },
+      auth.accessToken
+    );
+    expect(later.status).toBe(200);
+    expect(later.json.applied).toBe(false);
+    expect(stored()).toMatchObject({ snoozed_until: nowMs + durationMs, arm_rev: 9 });
+  });
+
   describe('C-11: versioned alert rule mutations', () => {
     const deviceId = 'dev_c11_target';
     const ruleId = 'r_c11_target';
