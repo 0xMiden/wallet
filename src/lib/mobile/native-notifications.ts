@@ -41,6 +41,7 @@ export interface PushAlertsNativeAction {
   ruleId?: string;
   category?: string;
   notificationId?: string;
+  tappedAtMs?: number;
 }
 
 export interface PushAlertsTokenResult {
@@ -518,26 +519,33 @@ async function closeDappBrowserIfOpen(): Promise<void> {
 }
 
 export async function handlePushAlertsActionEvent(event: PushAlertsNativeAction): Promise<void> {
-  const tappedAt = Date.now();
+  const receivedAt = Date.now();
   const store = useAlertsStore.getState();
   if (!store.hydrated) {
     await store.hydrate();
   }
   if (event.type === 'snooze') {
+    const { tappedAtMs } = event;
+    const nativeTap =
+      tappedAtMs !== undefined && Number.isSafeInteger(tappedAtMs) && tappedAtMs > 0
+        ? Math.min(tappedAtMs, receivedAt)
+        : undefined;
     if (event.alertId) {
       const target = resolveOsSnoozeTarget(event.alertId, event.ruleId);
       const ruleId = target.ruleId ?? event.ruleId;
       await settlePendingOsSnoozes({
         eventId: event.alertId,
-        tappedAt,
+        tappedAt: nativeTap ?? receivedAt,
         ...(target.scope ? { scope: target.scope } : {}),
         ...(ruleId ? { ruleId } : {})
       });
       return;
     }
     const match = findRuleScopeAndId(undefined, event.ruleId);
-    if (match.ruleId) {
-      useAlertsStore.getState().snoozeRule(match.scope, match.ruleId, ALERT_DEFAULT_SNOOZE_MS);
+    const now = Date.now();
+    const remainingMs = (nativeTap ?? now) + ALERT_DEFAULT_SNOOZE_MS - now;
+    if (match.ruleId && remainingMs > 0) {
+      useAlertsStore.getState().snoozeRule(match.scope, match.ruleId, remainingMs, now);
     }
     return;
   }
