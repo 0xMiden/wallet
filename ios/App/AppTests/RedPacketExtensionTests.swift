@@ -306,6 +306,57 @@ final class RedPacketExtensionTests: XCTestCase {
         XCTAssertEqual(extensionStore.listActive(now: 1_030), [fresh])
     }
 
+    private final class FailingWriteCoordinator: NSFileCoordinator, @unchecked Sendable {
+        override func coordinate(
+            writingItemAt url: URL,
+            options: NSFileCoordinator.WritingOptions,
+            error outError: NSErrorPointer,
+            byAccessor writer: (URL) -> Void
+        ) {
+            outError?.pointee = CocoaError(.userCancelled) as NSError
+        }
+    }
+
+    func testAppGroupWipeRevokesShelfWhenWriteCoordinationFails() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("rp-wipe-coordination-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let messagesStore = AppGroupRedPacketStore(baseDirectory: tempDir)
+        let walletStore = AppGroupRedPacketStore(baseDirectory: tempDir) {
+            FailingWriteCoordinator(filePresenter: nil)
+        }
+        let packet = StagedRedPacket(
+            id: "fixture:0",
+            packId: "fixture",
+            shareUrl: "https://example.invalid/claim#synthetic-fixture",
+            mode: "individual",
+            network: "testnet",
+            slotCount: 1,
+            slotIndex: 0,
+            amountDisplay: nil,
+            symbol: nil,
+            memo: nil,
+            hasFeeDust: false,
+            createdAtEpochSec: 1_000,
+            expiresAtEpochSec: 1_100
+        )
+        try messagesStore.stage(packet, now: 1_000)
+        XCTAssertEqual(messagesStore.listActive(now: 1_010), [packet])
+
+        XCTAssertThrowsError(try walletStore.wipeAll()) { error in
+            XCTAssertEqual((error as NSError).code, CocoaError.userCancelled.rawValue)
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: tempDir.appendingPathComponent("staged_red_packets.json").path))
+        XCTAssertTrue(messagesStore.listActive(now: 1_020).isEmpty)
+        XCTAssertFalse(
+            messagesStore.withPacketForInsertion(
+                packet,
+                now: 1_020,
+                insert: { _, _ in XCTFail("A revoked card must never reach the inserter") },
+                didInsert: { _ in XCTFail("A revoked card must never be marked pending") }
+            )
+        )
+    }
+
     func testAppGroupStorePersistsPrunesByTtlAndWipesCleanly() throws {
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("rp-store-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: tempDir) }
