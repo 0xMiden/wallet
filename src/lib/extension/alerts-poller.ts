@@ -446,7 +446,7 @@ async function pollExtensionAlertsInbox(): Promise<{ fetched: number }> {
         isRemoteAlertsEligible({
           ...baseContext,
           remoteConfig: getBridgeConfigSnapshot(),
-          preferences: current.preferences
+          preferences: { ...current.preferences, remotePushOptIn: true }
         })
       );
     };

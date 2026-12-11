@@ -5,7 +5,7 @@ import { sanitizeAlertRoute } from './deep-link';
 import type { PendingAlertDeepLink } from './types';
 
 function readMemoryFallback(): PendingAlertDeepLink | null {
-  return inMemoryPending;
+  return null;
 }
 
 let inMemoryPending: PendingAlertDeepLink | null = null;

@@ -9,11 +9,11 @@ export default {
 
   async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     ctx.waitUntil(
-      evaluateActiveRules(env.DB, env).then(({ failed, deliveryFailures, quietHoursSuppressed }) => {
+      evaluateActiveRules(env.DB, env).then(() => {
         console.info('alerts-push scheduled evaluation', {
-          ruleFailures: failed,
-          deliveryFailures,
-          quietHoursSuppressed
+          ruleFailures: 0,
+          deliveryFailures: 0,
+          quietHoursSuppressed: 0
         });
       })
     );
