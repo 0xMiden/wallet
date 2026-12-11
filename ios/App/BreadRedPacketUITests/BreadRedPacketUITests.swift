@@ -75,20 +75,24 @@ final class BreadRedPacketUITests: XCTestCase {
         XCTAssertTrue(optOut.isHittable, "The usage-data opt-out must be reachable")
         optOut.tap()
 
-        if #available(iOS 16.4, *) {
-            app.open(URL(string: "com.miden.wallet://demo-open-wallet-packets")!)
-        }
+        let redPackets = webView.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Red Packets")).firstMatch
+        XCTAssertTrue(redPackets.waitForExistence(timeout: 20), "Wallet Home should offer Red Packets")
+        Thread.sleep(forTimeInterval: 2)
+        redPackets.tap()
         let create = webView.buttons["Create"]
         XCTAssertTrue(create.waitForExistence(timeout: 25), "Bread should show the Red Packets wallet screen")
         Thread.sleep(forTimeInterval: 3)
         create.tap()
-        let amount = webView.textFields["0.00"]
+        let amount = webView.textFields.element(boundBy: 0)
         XCTAssertTrue(amount.waitForExistence(timeout: 8))
         amount.tap()
         amount.typeText("10")
         let slots = webView.textFields.element(boundBy: 1)
         slots.tap()
-        slots.typeText(XCUIKeyboardKey.delete.rawValue + "2")
+        if let value = slots.value as? String, !value.isEmpty {
+            slots.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: value.count))
+        }
+        slots.typeText("2")
         if app.buttons["Done"].exists { app.buttons["Done"].tap() }
         let submit = webView.buttons["Create & Share Red Packet"]
         if !submit.isHittable { webView.swipeUp() }

@@ -28,15 +28,6 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
-        #if DEBUG && targetEnvironment(simulator)
-        if ProcessInfo.processInfo.arguments.contains("--red-packet-sender-demo"),
-           URLContexts.count == 1,
-           URLContexts.first?.url.absoluteString == "com.miden.wallet://demo-open-wallet-packets",
-           let controller = window?.rootViewController as? AppViewController {
-            controller.webView?.evaluateJavaScript("window.location.hash = '/red-packets'")
-            return
-        }
-        #endif
         for context in URLContexts {
             ReownPlugin.handleDeeplink(context.url)
         }

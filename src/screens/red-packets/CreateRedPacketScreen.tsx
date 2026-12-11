@@ -79,7 +79,7 @@ export const CreateRedPacketScreen: FC = () => {
   const [distribution, setDistribution] = useState<ClaimPacketDistribution>('equal');
   const [mode, setMode] = useState<ClaimPacketMode>('group');
   const [expiryHours, setExpiryHours] = useState<number>(72);
-  const [memo, setMemo] = useState('');
+  const [memo, setMemo] = useState(capture ? 'A little thank-you' : '');
   const [includeFeeDust, setIncludeFeeDust] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [spendingLimitChallenge, setSpendingLimitChallenge] = useState<{
