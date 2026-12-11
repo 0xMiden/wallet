@@ -1,5 +1,3 @@
-import isEqual from 'fast-deep-equal';
-
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { detectPerpsPlatform } from 'lib/remote-config/availability';
 import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
@@ -14,14 +12,16 @@ import {
   claimLocalAlertDelivery,
   finishOsSnoozeClaim,
   inCurrentAlertsStorageTurn,
-  persistAlertsInboxForAcknowledgement,
+  persistRemoteInboxEntries,
+  recordRemoteInboxEntry,
   resolveOsSnoozeTarget,
   splitAlertScopeKey,
   syncOsSnoozes,
   useAlertsStore,
   type LocalAlertRuleOutcome,
   type OsSnoozeEnqueue,
-  type OsSnoozeRemoteClaim
+  type OsSnoozeRemoteClaim,
+  type RemoteInboxEntry
 } from './store';
 import type {
   AlertCategory,
@@ -533,41 +533,17 @@ export function ingestRemoteInboxItem(
   context: { accountPublicKey?: string; network: string }
 ): AlertInboxItem {
   const scope = buildAlertScopeKey(context.accountPublicKey, context.network);
-  const item = buildIngestedRemoteInboxItem(raw, decryptedPayload, context);
-  const existing = (useAlertsStore.getState().inboxByScope[scope] ?? []).find(candidate => candidate.id === item.id);
-  if (existing) {
-    const verifiedTimeArrived = existing.remoteEventTimeUnknown && !item.remoteEventTimeUnknown;
-    if (!decryptedPayload && !verifiedTimeArrived) {
-      void settlePendingOsSnoozes();
-      return existing;
-    }
-    const next: AlertInboxItem = {
-      ...(decryptedPayload ? item : existing),
-      createdAt: item.remoteEventTimeUnknown ? existing.createdAt : item.createdAt,
-      ...(typeof existing.readAt === 'number' ? { readAt: existing.readAt } : {})
-    };
-    if (!item.remoteEventTimeUnknown || !existing.remoteEventTimeUnknown) delete next.remoteEventTimeUnknown;
-    const unchanged = isEqual(existing, next);
-    if (!unchanged) {
-      useAlertsStore.getState().recordInboxItem(scope, next);
-      syncUnreadBadge(scope);
-    }
-    void settlePendingOsSnoozes();
-    return unchanged ? existing : next;
-  }
-
-  reconcileRemoteOneShotFire(scope, item, raw.createdAt);
-  useAlertsStore.getState().recordInboxItem(scope, item);
+  const item = recordRemoteInboxEntry({
+    scope,
+    item: buildIngestedRemoteInboxItem(raw, decryptedPayload, context),
+    decrypted: decryptedPayload !== null
+  });
   syncUnreadBadge(scope);
   void settlePendingOsSnoozes();
   return item;
 }
 
-export interface StagedRemoteInboxItem {
-  scope: string;
-  item: AlertInboxItem;
-  notify: boolean;
-}
+export type StagedRemoteInboxItem = RemoteInboxEntry;
 
 export function stageRemoteInboxItem(
   raw: RawRemoteInboxEvent,
@@ -578,10 +554,11 @@ export function stageRemoteInboxItem(
   const rulesByScope = useAlertsStore.getState().rulesByScope;
   const target = resolveRemoteInboxScope(raw, rulesByScope, scopeRefs);
   if (!target) return null;
-  const scope = buildAlertScopeKey(target.accountPublicKey, target.network);
-  const existed = (useAlertsStore.getState().inboxByScope[scope] ?? []).some(item => item.id === raw.id);
-  const item = ingestRemoteInboxItem(raw, decryptedPayload, target);
-  return { scope, item, notify: !existed };
+  return {
+    scope: buildAlertScopeKey(target.accountPublicKey, target.network),
+    item: buildIngestedRemoteInboxItem(raw, decryptedPayload, target),
+    decrypted: decryptedPayload !== null
+  };
 }
 
 export async function persistRemoteInboxPage(
@@ -589,69 +566,22 @@ export async function persistRemoteInboxPage(
   canDeliver: () => boolean,
   showNotifications = true
 ): Promise<string[]> {
-  const persisted = await persistAlertsInboxForAcknowledgement(
-    staged.map(({ scope, item }) => ({ scope, expected: item }))
-  );
-  if (showNotifications) {
-    const visible = new Set(persisted);
-    for (const { item, notify } of staged) {
-      if (!canDeliver()) break;
-      if (!notify || !visible.delete(item.id)) continue;
-      await notifyIngestedAlertEvent(item, {
-        isPublicMarketAlert: item.category === 'prices' || item.kind === 'prediction_odds',
-        canDeliver
-      });
-    }
+  const persisted = await persistRemoteInboxEntries(staged, canDeliver, showNotifications);
+  if (persisted.length > 0) {
+    for (const scope of new Set(persisted.map(entry => entry.scope))) syncUnreadBadge(scope);
+    void settlePendingOsSnoozes();
   }
-  return persisted;
-}
-
-function legacyOneShotFireIsCurrent(rule: AlertRule, createdAt: number | undefined): boolean {
-  return (
-    typeof createdAt === 'number' &&
-    Number.isFinite(createdAt) &&
-    createdAt > Math.max(rule.editedAt ?? 0, rule.reactivatedAt ?? 0, rule.lastTriggeredAt ?? 0)
-  );
-}
-
-function isOneShotThresholdRule(rule: AlertRule): boolean {
-  if (
-    rule.kind !== 'spot_price_target' &&
-    rule.kind !== 'perps_price_target' &&
-    rule.kind !== 'prediction_odds_target'
-  ) {
-    return false;
+  const notified = new Set<string>();
+  for (const { item, notify } of persisted) {
+    if (!canDeliver()) break;
+    if (!notify || notified.has(item.id)) continue;
+    notified.add(item.id);
+    await notifyIngestedAlertEvent(item, {
+      isPublicMarketAlert: item.category === 'prices' || item.kind === 'prediction_odds',
+      canDeliver
+    });
   }
-  return !Boolean(rule.params.repeat);
-}
-
-function reconcileRemoteOneShotFire(scope: string, item: AlertInboxItem, eventCreatedAt: number | undefined): void {
-  if (!item.ruleId) return;
-  const store = useAlertsStore.getState();
-  const alreadyIngested = (store.inboxByScope[scope] ?? []).some(existing => existing.id === item.id);
-  if (alreadyIngested) return;
-  const matchedRule = (store.rulesByScope[scope] ?? []).find(
-    rule => rule.id === item.ruleId || rule.remoteRuleId === item.ruleId
-  );
-  if (!matchedRule || matchedRule.status !== 'active' || !isOneShotThresholdRule(matchedRule)) {
-    return;
-  }
-  if (item.ruleArmRev !== undefined && matchedRule.armRevision !== undefined) {
-    if (item.ruleArmRev !== matchedRule.armRevision) return;
-  } else if (!legacyOneShotFireIsCurrent(matchedRule, eventCreatedAt)) {
-    return;
-  }
-  store.applyRuleOutcome(
-    scope,
-    matchedRule,
-    {
-      status: 'triggered',
-      lastTriggeredAt: item.createdAt,
-      triggerCount: matchedRule.triggerCount + 1,
-      updatedAt: Math.max(matchedRule.updatedAt, item.createdAt)
-    },
-    false
-  );
+  return persisted.map(({ item }) => item.id);
 }
 
 const osSnoozeInflight = new Map<string, Promise<void>>();
