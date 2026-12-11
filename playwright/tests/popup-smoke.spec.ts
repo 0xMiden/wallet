@@ -1,7 +1,8 @@
 import type { BrowserContext } from '@playwright/test';
 
-import { openImportTypeScreen } from '../e2e/helpers/onboarding-entry';
+import { allocatorHealthResponse, allocatorRecipientResponse } from '../e2e/helpers/fake-epoch-allocator';
 import { passImportConfirmation } from '../e2e/helpers/onboarding-confirmation';
+import { openImportTypeScreen } from '../e2e/helpers/onboarding-entry';
 import { dismissTelemetryConsent } from '../e2e/helpers/telemetry-consent';
 import { expect, test } from '../fixtures/extension';
 
@@ -114,6 +115,18 @@ test.describe('Fullpage UI', () => {
     });
 
     const page = await extensionContext.newPage();
+    // Startup probes Epoch even when the extension uses a mock chain.
+    const epochResponses = {
+      '/health': allocatorHealthResponse(),
+      '/miden-recipient': allocatorRecipientResponse()
+    };
+    for (const [path, json] of Object.entries(epochResponses)) {
+      await page.route(`https://testnet-dev.epochprotocol.xyz${path}`, route =>
+        route.request().method() === 'GET'
+          ? route.fulfill({ json, headers: { 'access-control-allow-origin': '*' } })
+          : route.continue()
+      );
+    }
     await page.goto(fullpageUrl, { waitUntil: 'domcontentloaded' });
 
     await expect(page).toHaveTitle('Miden Wallet');
