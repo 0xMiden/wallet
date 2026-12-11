@@ -1,7 +1,7 @@
 import { LocalNotifications } from '@capacitor/local-notifications';
 
 import { InAppBrowser } from '@miden/dapp-browser';
-import { ALERT_DEFAULT_SNOOZE_MS } from 'lib/alerts/constants';
+import { ALERT_DEFAULT_SNOOZE_MS, ALERTS_STORE_STORAGE_KEY } from 'lib/alerts/constants';
 import {
   dispatchAlertEvent,
   getAlertsRuntimeContext,
@@ -65,11 +65,32 @@ jest.mock('@capacitor/core', () => ({
 }));
 
 const mockPreferences = new Map<string, string>();
+type SnoozeDiagnosticFlags = Record<string, boolean | string>;
+const snoozeDiagnosticTarget = globalThis as {
+  __walletNativeSnoozeDiagnostic?: (phase: string, flags: SnoozeDiagnosticFlags) => void;
+};
+let snoozeDiagnostic:
+  | { test: 'cold' | 'replay' | 'plugin'; phases: Array<{ phase: string; flags: SnoozeDiagnosticFlags }> }
+  | undefined;
+
+function traceSnoozeDiagnostic(phase: string, flags: SnoozeDiagnosticFlags = {}): void {
+  if (!snoozeDiagnostic || snoozeDiagnostic.phases.length >= 100) return;
+  snoozeDiagnostic.phases.push({ phase, flags });
+}
+
+function startSnoozeDiagnostic(test: 'cold' | 'replay' | 'plugin'): void {
+  snoozeDiagnostic = { test, phases: [] };
+  snoozeDiagnosticTarget.__walletNativeSnoozeDiagnostic = traceSnoozeDiagnostic;
+}
 
 jest.mock('@capacitor/preferences', () => ({
   Preferences: {
-    get: async ({ key }: { key: string }) => ({ value: mockPreferences.get(key) ?? null }),
+    get: async ({ key }: { key: string }) => {
+      if (key === ALERTS_STORE_STORAGE_KEY) traceSnoozeDiagnostic('mock.get', { present: mockPreferences.has(key) });
+      return { value: mockPreferences.get(key) ?? null };
+    },
     set: async ({ key, value }: { key: string; value: string }) => {
+      if (key === ALERTS_STORE_STORAGE_KEY) traceSnoozeDiagnostic('mock.set', { replacing: mockPreferences.has(key) });
       mockPreferences.set(key, value);
     },
     remove: async ({ key }: { key: string }) => {
@@ -139,6 +160,12 @@ describe('native-notifications', () => {
     mockIsMobile.mockReturnValue(true);
     mockIsAndroid.mockReturnValue(true);
     mockGetMessage.mockImplementation((key: string) => key);
+  });
+
+  afterEach(() => {
+    if (snoozeDiagnostic) console.info(`[native-snooze-diag] ${JSON.stringify(snoozeDiagnostic)}`);
+    snoozeDiagnostic = undefined;
+    delete snoozeDiagnosticTarget.__walletNativeSnoozeDiagnostic;
   });
 
   describe('clearNoteReceivedNotification', () => {
@@ -663,6 +690,7 @@ describe('native-notifications', () => {
     });
 
     it('applies a cold native snooze only after its exact inbox event arrives', async () => {
+      startSnoozeDiagnostic('cold');
       const ctx = { accountPublicKey: 'pk_cold_snooze', network: 'mainnet' };
       const scope = buildAlertScopeKey(ctx.accountPublicKey, ctx.network);
       const store = useAlertsStore.getState();
@@ -692,14 +720,17 @@ describe('native-notifications', () => {
       await initNativeNotifications();
       expect(mockPushConsumePendingAction).toHaveBeenCalledTimes(1);
       expect(latestRule()?.snoozedUntilMs).toBeUndefined();
+      traceSnoozeDiagnostic('fixture.unrelatedEvent');
       ingestRemoteInboxItem(raw, null, ctx);
       await settlePendingOsSnoozes();
       expect(latestRule()?.snoozedUntilMs).toBeUndefined();
 
+      traceSnoozeDiagnostic('fixture.unknownEventTime');
       ingestRemoteInboxItem({ ...raw, id: 'evt_cold_snooze', createdAt: undefined }, null, ctx);
       await settlePendingOsSnoozes();
       expect(latestRule()?.snoozedUntilMs).toBeUndefined();
 
+      traceSnoozeDiagnostic('fixture.knownEventTime');
       ingestRemoteInboxItem({ ...raw, id: 'evt_cold_snooze' }, null, ctx);
       await settlePendingOsSnoozes();
       expect(latestRule()?.snoozedUntilMs).toBeGreaterThan(raw.createdAt);
@@ -710,6 +741,7 @@ describe('native-notifications', () => {
     });
 
     it('keeps the original Snooze deadline when the same exact armed notification is tapped again', async () => {
+      startSnoozeDiagnostic('replay');
       const firstTapAt = Date.UTC(2026, 5, 10, 12);
       const clock = jest.spyOn(Date, 'now').mockReturnValue(firstTapAt);
       const target = { accountPublicKey: 'pk_snooze_replay', network: 'mainnet' };
@@ -753,11 +785,13 @@ describe('native-notifications', () => {
           expect.objectContaining({ id: tap.alertId, ruleId: rule.id, ruleArmRev: rule.armRevision })
         ]);
 
+        traceSnoozeDiagnostic('fixture.firstTap');
         await handlePushAlertsActionEvent(tap);
         const originalDeadline = firstTapAt + ALERT_DEFAULT_SNOOZE_MS;
         expect(latestRule()).toMatchObject({ snoozedUntilMs: originalDeadline, armRevision: rule.armRevision });
 
         clock.mockReturnValue(firstTapAt + 60_000);
+        traceSnoozeDiagnostic('fixture.replayedTap');
         await handlePushAlertsActionEvent(tap);
         expect(latestRule()).toMatchObject({ snoozedUntilMs: originalDeadline, armRevision: rule.armRevision });
       } finally {
@@ -766,6 +800,7 @@ describe('native-notifications', () => {
     });
 
     it('wires first-party PushAlerts plugin for dispatch, push token, badge count, and snooze action', async () => {
+      startSnoozeDiagnostic('plugin');
       mockPushAlertsAvailable = true;
       mockPushConsumePendingAction.mockResolvedValueOnce({
         actions: [{ type: 'navigate', route: '/perps/position/BTC?action=add-margin', alertId: 'cold_1' }]
@@ -814,6 +849,7 @@ describe('native-notifications', () => {
       );
       expect(mockPushSetBadgeCount).toHaveBeenCalledWith({ count: 1 });
 
+      traceSnoozeDiagnostic('fixture.notificationTap');
       await handlePushAlertsActionEvent({
         type: 'snooze',
         route: '/alerts',

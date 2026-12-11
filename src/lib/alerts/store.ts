@@ -389,17 +389,31 @@ function adoptStoredAlerts(raw: unknown): void {
 
 type DurableAlertsSnapshot = Pick<AlertsStoreState, 'rulesByScope' | 'preferences'> & { snapshotRevision: number };
 
+type NativeSnoozeDiagnostic = (phase: string, flags: Record<string, boolean | string>) => void;
+
 async function writeAlertsSnapshot(
   reserveRevision: boolean,
-  applyInTurn?: AlertsMutation
+  applyInTurn?: AlertsMutation,
+  trace?: NativeSnoozeDiagnostic
 ): Promise<DurableAlertsSnapshot | undefined> {
   const started = lifecycleEpoch;
   return inStorageTurn(ALERTS_STORE_STORAGE_KEY, async () => {
+    trace?.('write.enter', {
+      currentLifecycle: started === lifecycleEpoch,
+      pendingMutations: pendingMutations.length > 0
+    });
     if (started !== lifecycleEpoch || (!reserveRevision && !applyInTurn && pendingMutations.length === 0)) return;
     const storage = getStorageProvider();
     const raw = (await storage.get([ALERTS_STORE_STORAGE_KEY]))?.[ALERTS_STORE_STORAGE_KEY];
-    if (started !== lifecycleEpoch) return;
-    if (readStorageEpoch(raw) !== storageEpoch) {
+    const currentLifecycle = started === lifecycleEpoch;
+    const storedEpochMatches = currentLifecycle && readStorageEpoch(raw) === storageEpoch;
+    trace?.('write.read', {
+      currentLifecycle,
+      hasSnapshot: raw != null,
+      storedEpochMatches
+    });
+    if (!currentLifecycle) return;
+    if (!storedEpochMatches) {
       adoptStoredAlerts(raw);
       return;
     }
@@ -407,6 +421,7 @@ async function writeAlertsSnapshot(
     const completed = pendingMutations.length;
     const rebased = rebaseMutations(normalizeCurrentEpoch(raw), pendingMutations);
     const patch = applyInTurn?.(rebased);
+    trace?.('write.plan', { pendingMutations: completed > 0, hasPatch: patch !== undefined });
     if (!reserveRevision && !completed && !patch) return;
     const data = patch ? { ...rebased, ...patch } : rebased;
     const previous = storedMetadata(raw).snapshotRevision;
@@ -415,7 +430,9 @@ async function writeAlertsSnapshot(
       data.ruleSequence
     );
     if (!Number.isSafeInteger(snapshotRevision)) throw new Error('Alert snapshot revision exhausted');
+    trace?.('write.attempt', {});
     await storage.set({ [ALERTS_STORE_STORAGE_KEY]: snapshotForPersist(data, snapshotRevision) });
+    trace?.('write.finished', { currentLifecycle: started === lifecycleEpoch });
     if (started !== lifecycleEpoch) return;
 
     pendingMutations.splice(0, completed);
@@ -793,23 +810,35 @@ function stepOsSnooze(
   state: AlertsData,
   intent: OsSnoozeIntent,
   now: number,
-  canClaimRemote: (scope: string) => boolean
+  canClaimRemote: (scope: string) => boolean,
+  trace?: NativeSnoozeDiagnostic
 ): { intents: Record<string, OsSnoozeIntent>; patch?: Partial<AlertsData>; claim?: OsSnoozeRemoteClaim } | undefined {
   if (osSnoozeRemainingMs(intent.tappedAt, now) <= 0) {
+    trace?.('match.expired', {});
     return { intents: withoutOsSnoozeIntent(state.osSnoozeIntents, intent.eventId) };
   }
-  if (intent.settled || (intent.claimToken && intent.claimUntil !== undefined && intent.claimUntil > now)) return;
+  if (intent.settled || (intent.claimToken && intent.claimUntil !== undefined && intent.claimUntil > now)) {
+    trace?.('match.alreadyHandled', { settled: intent.settled === true });
+    return;
+  }
   const located = locateOsSnoozeInbox(state, intent.eventId, intent.scope);
+  trace?.('match.inbox', { located: located !== null, scopedIntent: intent.scope !== undefined });
   if (!located) return;
   const { scope, item } = located;
   if (osSnoozeRuleIdsConflict(state, scope, intent.ruleId, item.ruleId)) {
+    trace?.('match.ruleConflict', {});
     return { intents: withoutOsSnoozeIntent(state.osSnoozeIntents, intent.eventId) };
   }
   const ruleId = item.ruleId ?? intent.ruleId;
+  trace?.('match.event', {
+    hasRule: Boolean(ruleId),
+    verifiedTime: Number.isFinite(item.createdAt) && item.createdAt > 0 && !item.remoteEventTimeUnknown
+  });
   if (!ruleId || !Number.isFinite(item.createdAt) || item.createdAt <= 0 || item.remoteEventTimeUnknown) return;
   const event: InboxSnoozeEvent = { ruleId, ruleArmRev: item.ruleArmRev, createdAt: item.createdAt };
   if (osSnoozeLocalRule(state, scope, ruleId) || osSnoozeLocalRule(state, scope, intent.ruleId)) {
     const snoozed = withInboxSnooze(state, scope, event, osSnoozeRemainingMs(intent.tappedAt, now), now);
+    trace?.('match.localRule', { matched: snoozed !== undefined, requiresArm: event.ruleArmRev !== undefined });
     if (!snoozed) return { intents: withoutOsSnoozeIntent(state.osSnoozeIntents, intent.eventId) };
     return {
       intents: { ...state.osSnoozeIntents, [intent.eventId]: { ...intent, scope, ruleId, settled: true } },
@@ -817,6 +846,7 @@ function stepOsSnooze(
     };
   }
   const arm = item.ruleArmRev;
+  trace?.('match.noLocalRule', { hasArm: typeof arm === 'number' && Number.isSafeInteger(arm) && arm > 0 });
   if (typeof arm !== 'number' || !Number.isSafeInteger(arm) || arm < 1 || !canClaimRemote(scope)) return;
   const claimToken = crypto.randomUUID();
   const claimUntil = now + OS_SNOOZE_CLAIM_LEASE_MS;
@@ -840,14 +870,16 @@ function stepOsSnooze(
 function planOsSnoozes(
   state: AlertsData,
   now: number,
-  canClaimRemote: (scope: string) => boolean
+  canClaimRemote: (scope: string) => boolean,
+  trace?: NativeSnoozeDiagnostic
 ): { patch?: Partial<AlertsData>; claims: OsSnoozeRemoteClaim[] } {
   let next = state;
   const claims: OsSnoozeRemoteClaim[] = [];
+  trace?.('match.begin', { hasIntents: Object.keys(next.osSnoozeIntents).length > 0 });
   for (const intent of Object.values(next.osSnoozeIntents)) {
     const current = next.osSnoozeIntents[intent.eventId];
     if (!current) continue;
-    const step = stepOsSnooze(next, current, now, canClaimRemote);
+    const step = stepOsSnooze(next, current, now, canClaimRemote, trace);
     if (!step) continue;
     if (step.claim) claims.push(step.claim);
     next = { ...next, ...step.patch, osSnoozeIntents: step.intents };
@@ -875,6 +907,9 @@ export async function syncOsSnoozes(
   now = Date.now(),
   canClaimRemote: (scope: string) => boolean = () => true
 ): Promise<OsSnoozeRemoteClaim[]> {
+  const trace = (globalThis as { __walletNativeSnoozeDiagnostic?: NativeSnoozeDiagnostic })
+    .__walletNativeSnoozeDiagnostic;
+  trace?.('settle.begin', { enqueue: Boolean(enqueue?.eventId) });
   if (enqueue?.eventId) {
     mutateAlerts(state => {
       const next = enqueueOsSnooze(state, enqueue, now);
@@ -882,11 +917,20 @@ export async function syncOsSnoozes(
     });
   }
   let claims: OsSnoozeRemoteClaim[] = [];
-  const persisted = await writeAlertsSnapshot(false, state => {
-    const planned = planOsSnoozes(state, now, canClaimRemote);
-    claims = planned.claims;
-    return planned.patch;
-  }).catch(() => undefined);
+  const persisted = await writeAlertsSnapshot(
+    false,
+    state => {
+      const planned = planOsSnoozes(state, now, canClaimRemote, trace);
+      claims = planned.claims;
+      return planned.patch;
+    },
+    trace
+  ).catch((error: unknown) => {
+    const errorClass = error instanceof TypeError ? 'TypeError' : error instanceof Error ? 'Error' : 'Other';
+    trace?.('write.error', { errorClass });
+    return undefined;
+  });
+  trace?.('settle.finished', { persisted: persisted !== undefined });
   return persisted ? claims : [];
 }
 
