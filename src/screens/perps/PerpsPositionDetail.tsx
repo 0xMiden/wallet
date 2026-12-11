@@ -8,13 +8,11 @@ import { Button, ButtonVariant, Card, MetricCard, Notice, Pill, PositionHealthBa
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { parseAlertDeepLink } from 'lib/alerts/deep-link';
 import { buildAlertScopeKey, useAlertsStore } from 'lib/alerts/store';
-import type { AlertInboxItem } from 'lib/alerts/types';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import type { PerpsExchangeClient } from 'lib/perps/exchange-client';
 import { classifyPositionHealth, computeDistanceToLiqPct, lookupPerpsMid } from 'lib/perps/margin';
 import { usePerpsStore } from 'lib/perps/store';
-import type { PerpsBurnerAccountSnapshot } from 'lib/perps/types';
 import { useWalletStore } from 'lib/store';
 import { cn } from 'lib/ui/util';
 import { goBack, HistoryAction, navigate } from 'lib/woozie';
@@ -24,6 +22,7 @@ import { QuickAlertDrawer } from 'screens/alerts/QuickAlertDrawer';
 import { useAlertLocation } from 'screens/alerts/useAlertLocation';
 
 import { AddRemoveMarginDrawer } from './AddRemoveMarginDrawer';
+import { matchesAlertMarginItem, positionOnSnapshot, type AlertMarginProof } from './alert-margin-proof';
 import { ClosePositionDrawer } from './ClosePositionDrawer';
 import { EditTpSlDrawer } from './EditTpSlDrawer';
 import { formatLeverageBadge, formatSignedPct, formatSignedUsd } from './formatters';
@@ -36,34 +35,7 @@ export interface PerpsPositionDetailProps {
   coin: string;
 }
 
-interface AlertMarginProof {
-  alertId: string;
-  accountPublicKey: string;
-  network: string;
-  burnerAddress: string;
-}
-
 const ALERT_MARGIN_REVIEW_ROUTE = '/alerts?tab=inbox';
-
-function positionOnSnapshot(snapshot: PerpsBurnerAccountSnapshot | undefined, coin: string) {
-  const positions = snapshot?.clearinghouse?.assetPositions;
-  return (
-    positions?.find(entry => entry.position.coin === coin) ??
-    positions?.find(entry => entry.position.coin.toUpperCase() === coin.toUpperCase())
-  )?.position;
-}
-
-function matchesAlertMarginItem(item: AlertInboxItem | undefined, proof: AlertMarginProof, coin: string): boolean {
-  return Boolean(
-    item &&
-    item.id === proof.alertId &&
-    item.accountPublicKey === proof.accountPublicKey &&
-    item.network === proof.network &&
-    item.burnerAddress?.trim().toLowerCase() === proof.burnerAddress.toLowerCase() &&
-    (item.kind === 'liquidation_urgent' || item.kind === 'liquidation_caution') &&
-    parseAlertDeepLink(item.route).pathname.toUpperCase() === `/perps/position/${coin}`.toUpperCase()
-  );
-}
 
 function guardAlertMarginClient(
   client: PerpsExchangeClient,
@@ -324,7 +296,11 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
           open={rescueOpen}
           onOpenChange={setRescueOpen}
           coin={resolvedCoin}
-          onDepositPerps={() => navigate('/perps/deposit')}
+          onDepositPerps={() => {
+            if (alertMarginLive) {
+              navigate({ pathname: '/perps/deposit', state: { alertId: alertMarginProof.alertId } });
+            }
+          }}
           onClosePosition={() => setCloseOpen(true)}
           onEditTpSl={() => setTpSlOpen(true)}
         />

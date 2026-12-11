@@ -265,7 +265,10 @@ describe('Alert Deep-Links & Account Mismatch Banner', () => {
 
     await waitFor(() => expect(screen.getByTestId('cross-margin-rescue-drawer')).toBeInTheDocument());
     fireEvent.click(screen.getByTestId('cross-margin-deposit-btn'));
-    expect(navigate).toHaveBeenCalledWith('/perps/deposit');
+    expect(navigate).toHaveBeenCalledWith({
+      pathname: '/perps/deposit',
+      state: { alertId: 'alert-cross-margin' }
+    });
   });
 
   it('opens isolated margin modal on isolated position with ?action=add-margin and marks alert read', async () => {
