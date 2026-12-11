@@ -279,6 +279,18 @@ describe('PerpsOrderEntry', () => {
     expect(screen.getByTestId('mock-funding-drawer')).toBeInTheDocument();
   });
 
+  it('reports an unavailable liquidation estimate and distance on an affordable cross order', () => {
+    render(<PerpsOrderEntry coin="BTC" />);
+    fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.001' } });
+
+    expect(screen.getByTestId('perps-order-swipe')).toBeEnabled();
+    const risk = within(screen.getByTestId('perps-risk-ribbon'));
+    expect(risk.getByText('unavailable')).toBeInTheDocument();
+    expect(risk.getByText('perpsHealthAriaLabel: unavailable')).toBeInTheDocument();
+    expect(risk.queryByRole('progressbar')).not.toBeInTheDocument();
+    expect(risk.queryByText('perpsNoLiqRisk')).not.toBeInTheDocument();
+  });
+
   it.each([false, true])('hides liquidation for an unaffordable order (compact: %s)', keyboardOpen => {
     mockKeyboardOpen = keyboardOpen;
     render(<PerpsOrderEntry coin="BTC" />);
