@@ -23,9 +23,27 @@ describe('mainnet perps E2E helpers', () => {
   it('observes mainnet eligibility and receipt through the production wallet', () => {
     const spec = readFileSync(join(__dirname, '../tests/mainnet/mainnet-perps-loop.spec.ts'), 'utf8');
     expect(spec).not.toContain('setEligibilityFixtureState');
-    const receipt = spec.split("key: 'usable_receipt'")[1];
-    expect(receipt).toBeDefined();
-    expect(receipt).not.toMatch(/triggerSync|refreshBalances|claimAllNotes/);
+    for (const publishedPath of [
+      'loadMainnetDocument()',
+      'parseBridgeConfig',
+      'features.perps',
+      'isTestnet',
+      'platforms.extension',
+      'openMainnetMarketsSidebar',
+      'waitForMarketsFundingAccount'
+    ]) {
+      expect(spec).toContain(publishedPath);
+    }
+
+    const receiptTail = spec.split("key: 'usable_receipt'")[1];
+    expect(receiptTail).toBeDefined();
+    expect(receiptTail).not.toMatch(/triggerSync|refreshBalances|claimAllNotes/);
+    const receiptSections = receiptTail?.split('const postHl');
+    expect(receiptSections).toHaveLength(2);
+    const receipt = receiptSections?.[0];
+    expect(receipt).toContain('vaultBalanceByFaucetId');
+    expect(receipt).toContain('pendingNoteTotal');
+    expect(receipt).toContain('Activity list did not render the Received +USDCX row');
   });
 
   it('parses deposit quote fee and estimated trading margin across minus formats', () => {
