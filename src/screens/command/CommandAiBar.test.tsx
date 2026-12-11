@@ -107,9 +107,15 @@ jest.mock('components/TokenLogo', () => ({
   )
 }));
 let mockHidden = true;
-jest.mock('lib/miden/front/storage', () => ({
-  useStorage: () => [mockHidden, jest.fn()]
-}));
+jest.mock('lib/miden/front/storage', () => {
+  const actual = jest.requireActual<typeof import('lib/miden/front/storage')>('lib/miden/front/storage');
+  return {
+    ...actual,
+    useStorage: () => [mockHidden, jest.fn()],
+    useNonSuspendingStorage: (key: string, fallback: unknown) =>
+      key === 'command_hide_balances' ? mockHidden : fallback
+  };
+});
 jest.mock('lib/command-ai/performance', () => {
   const actual = jest.requireActual<typeof import('lib/command-ai/performance')>('lib/command-ai/performance');
   return { ...actual, loadPerformance: jest.fn() };

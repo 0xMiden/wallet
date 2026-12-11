@@ -88,6 +88,7 @@ import { ReactComponent as List } from './list.svg';
 import { ReactComponent as Loader } from './loader.svg';
 import { ReactComponent as LockFilled } from './lock-filled.svg';
 import { ReactComponent as Lock } from './lock.svg';
+import { ReactComponent as Markets } from './markets.svg';
 import { ReactComponent as MidenLogoWhite } from './miden-logo-white.svg';
 import { ReactComponent as MidenLogo } from './miden-logo.svg';
 import { ReactComponent as More } from './more.svg';
@@ -214,6 +215,7 @@ export enum IconName {
   Bolt = 'bolt',
   Lock = 'lock',
   LockFilled = 'lock-filled',
+  Markets = 'markets',
   ShieldCheck = 'shield-check',
   More = 'more',
   PendingNotes = 'pending-notes',
@@ -432,6 +434,8 @@ const IconSwitch = (props: IconProps) => {
       return <Lock {...props} />;
     case IconName.LockFilled:
       return <LockFilled {...props} />;
+    case IconName.Markets:
+      return <Markets {...props} />;
     case IconName.ShieldCheck:
       return <ShieldCheck {...props} />;
     case IconName.More:

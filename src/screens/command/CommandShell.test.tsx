@@ -140,6 +140,7 @@ jest.mock('./CommandPortfolio', () => ({
 jest.mock('lib/woozie', () => ({
   navigate: jest.fn(),
   goBack: jest.fn(),
+  useLocation: () => ({ pathname: '/send', search: '' }),
   createLocationState: () => ({ historyPosition: 1, href: '/send' }),
   listen: () => () => {},
   HistoryAction: { Replace: 'REPLACE' }

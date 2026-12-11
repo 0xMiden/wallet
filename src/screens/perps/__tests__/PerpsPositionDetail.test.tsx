@@ -3,17 +3,27 @@ import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
+import { HIDE_BALANCES_STORAGE_KEY } from 'lib/markets/hooks';
+import { preloadStorage, putToStorage } from 'lib/miden/front/storage';
 import { usePerpsStore } from 'lib/perps/store';
 import type { PerpsMarket } from 'lib/perps/types';
+import { goBack, HistoryAction, navigate } from 'lib/woozie';
 
 import { PerpsPositionDetail } from '../PerpsPositionDetail';
+
+jest.mock('lib/platform', () => ({ ...jest.requireActual('lib/platform'), isExtension: () => false }));
 
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, vars?: Record<string, unknown>) => (vars ? `${key}:${JSON.stringify(vars)}` : key)
   })
 }));
-jest.mock('lib/woozie', () => ({ goBack: jest.fn(), navigate: jest.fn() }));
+jest.mock('lib/woozie', () => ({
+  ...jest.requireActual<typeof import('lib/woozie')>('lib/woozie'),
+  createLocationState: () => ({ href: '/', historyPosition: 0 }),
+  goBack: jest.fn(),
+  navigate: jest.fn()
+}));
 jest.mock('lib/mobile/haptics', () => ({
   hapticLight: jest.fn(),
   hapticSelection: jest.fn(),
@@ -70,9 +80,11 @@ describe('PerpsPositionDetail', () => {
     Element.prototype.scrollIntoView = jest.fn();
   });
 
-  beforeEach(() => {
+  beforeEach(async () => {
     jest.clearAllMocks();
     mockCloseOnly = false;
+    await putToStorage(HIDE_BALANCES_STORAGE_KEY, false);
+    await preloadStorage([HIDE_BALANCES_STORAGE_KEY]);
     usePerpsStore.setState({
       markets: [BTC_MARKET],
       mids: { BTC: '98000' },
@@ -130,6 +142,21 @@ describe('PerpsPositionDetail', () => {
 
     fireEvent.click(screen.getByTestId('perps-position-close-btn'));
     expect(screen.getByTestId('perps-close-drawer-submit')).toBeInTheDocument();
+  });
+
+  it('renders the unavailable state for a position with an invalid size', () => {
+    const snapshot = usePerpsStore.getState().burnerSnapshots[0]!;
+    const clearinghouse = snapshot.clearinghouse!;
+    const original = clearinghouse.assetPositions[0]!;
+    const position = { ...original, position: { ...original.position, szi: 'NaN' } };
+    usePerpsStore.setState({
+      burnerSnapshots: { 0: { ...snapshot, clearinghouse: { ...clearinghouse, assetPositions: [position] } } }
+    });
+
+    render(<PerpsPositionDetail coin="BTC" />);
+
+    expect(screen.queryByTestId('perps-position-close-btn')).not.toBeInTheDocument();
+    expect(screen.queryByText(/perpsShort/)).not.toBeInTheDocument();
   });
 
   it('disables Reverse in Close-Only Safe Mode while keeping Close enabled', () => {
@@ -205,5 +232,18 @@ describe('PerpsPositionDetail', () => {
     await waitFor(() => {
       expect(mockRefreshSnapshot).toHaveBeenCalledWith(0);
     });
+  });
+
+  it('falls back to /markets/perps on cold-open back for both missing and active positions', () => {
+    const { unmount } = render(<PerpsPositionDetail coin="UNKNOWN" />);
+    fireEvent.click(screen.getByTestId('page-back'));
+    expect(navigate).toHaveBeenLastCalledWith('/markets/perps', HistoryAction.Replace);
+    unmount();
+
+    jest.clearAllMocks();
+    render(<PerpsPositionDetail coin="BTC" />);
+    fireEvent.click(screen.getByTestId('page-back'));
+    expect(navigate).toHaveBeenLastCalledWith('/markets/perps', HistoryAction.Replace);
+    expect(goBack).not.toHaveBeenCalled();
   });
 });

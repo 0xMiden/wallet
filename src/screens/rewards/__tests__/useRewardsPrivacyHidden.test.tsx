@@ -189,8 +189,8 @@ describe('useRewardsPrivacyHidden', () => {
   });
 
   it('awaits extension listener attachment before reading and ignores late initial reads after an event', async () => {
-    let resolveAttached: (() => void) | undefined;
-    const attached = new Promise<void>(resolve => {
+    let resolveAttached: ((ok: boolean) => void) | undefined;
+    const attached = new Promise<boolean>(resolve => {
       resolveAttached = resolve;
     });
     let listener: ((val: boolean) => void) | undefined;
@@ -212,7 +212,7 @@ describe('useRewardsPrivacyHidden', () => {
     expect(fetchFromStorage).not.toHaveBeenCalled();
 
     await act(async () => {
-      resolveAttached?.();
+      resolveAttached?.(true);
       await Promise.resolve();
       await Promise.resolve();
     });
@@ -237,7 +237,7 @@ describe('useRewardsPrivacyHidden', () => {
           resolveInitial = resolve;
         })
     );
-    jest.mocked(onStorageChanged).mockReturnValueOnce(Object.assign(() => {}, { attached: Promise.resolve() }));
+    jest.mocked(onStorageChanged).mockReturnValueOnce(Object.assign(() => {}, { attached: Promise.resolve(true) }));
 
     render(<Harness />);
     await waitFor(() => expect(fetchFromStorage).toHaveBeenCalledTimes(1));
@@ -252,7 +252,7 @@ describe('useRewardsPrivacyHidden', () => {
   it('honors a stored unhide even when the privacy cache still says hidden', async () => {
     await mutate(COMMAND_HIDE_BALANCES_KEY, true, { revalidate: false });
     jest.mocked(fetchFromStorage).mockResolvedValueOnce(false);
-    jest.mocked(onStorageChanged).mockReturnValueOnce(Object.assign(() => {}, { attached: Promise.resolve() }));
+    jest.mocked(onStorageChanged).mockReturnValueOnce(Object.assign(() => {}, { attached: Promise.resolve(true) }));
 
     render(<Harness />);
     expect(screen.getByTestId('privacy-val')).toHaveTextContent('true');
@@ -303,7 +303,7 @@ describe('useRewardsPrivacyHidden', () => {
           pending.push(resolve);
         })
     );
-    jest.mocked(onStorageChanged).mockReturnValue(Object.assign(() => {}, { attached: Promise.resolve() }));
+    jest.mocked(onStorageChanged).mockReturnValue(Object.assign(() => {}, { attached: Promise.resolve(true) }));
 
     render(<Harness />);
     expect(screen.getByTestId('privacy-val')).toHaveTextContent('true');

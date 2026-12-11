@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 
 import type { PerpsFundingAdapter } from 'lib/perps/funding/adapter';
 import { usePerpsStore } from 'lib/perps/store';
+import { goBack, HistoryAction, navigate } from 'lib/woozie';
 
 import { PerpsDeposit } from '../PerpsDeposit';
 import { PerpsWithdraw } from '../PerpsWithdraw';
@@ -13,7 +14,12 @@ jest.mock('react-i18next', () => ({
     t: (key: string, vars?: Record<string, unknown>) => (vars ? `${key}:${JSON.stringify(vars)}` : key)
   })
 }));
-jest.mock('lib/woozie', () => ({ goBack: jest.fn(), navigate: jest.fn() }));
+jest.mock('lib/woozie', () => ({
+  ...jest.requireActual<typeof import('lib/woozie')>('lib/woozie'),
+  createLocationState: () => ({ href: '/', historyPosition: 0 }),
+  goBack: jest.fn(),
+  navigate: jest.fn()
+}));
 jest.mock('lib/mobile/haptics', () => ({
   hapticLight: jest.fn(),
   hapticSelection: jest.fn(),
@@ -139,6 +145,8 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
     });
 
     usePerpsStore.setState({
+      prefsHydrated: true,
+      acceptedTermsVersion: 'v1',
       slippageBps: 50,
       activeBurnerIndex: 0,
       burners: [
@@ -172,6 +180,24 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
         }
       }
     });
+  });
+
+  it('blocks deposit quoting and renders onboarding when terms are not accepted', () => {
+    usePerpsStore.setState({ prefsHydrated: true, acceptedTermsVersion: undefined });
+    render(<PerpsDeposit />);
+
+    expect(screen.getByTestId('perps-onboarding')).toBeInTheDocument();
+    expect(mockAdapter.quoteDeposit).not.toHaveBeenCalled();
+  });
+
+  it('waits on skeleton without onboarding flash or quoting while prefsHydrated is false', () => {
+    usePerpsStore.setState({ prefsHydrated: false, acceptedTermsVersion: undefined });
+    render(<PerpsDeposit />);
+
+    expect(screen.getByTestId('perps-deposit').querySelector('[data-slot="skeleton"]')).toBeInTheDocument();
+    expect(screen.queryByTestId('perps-onboarding')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('perps-deposit-submit')).not.toBeInTheDocument();
+    expect(mockAdapter.quoteDeposit).not.toHaveBeenCalled();
   });
 
   it('PerpsDeposit shows burner activation badges, -$1.00 warning on unactivated burner, and submits deposit', async () => {
@@ -752,5 +778,26 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
     fireEvent.change(screen.getByTestId('perps-withdraw-amount'), { target: { value: '35' } });
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     await waitFor(() => expect(typeof resolveWdQuote4).toBe('function'));
+  });
+
+  it('falls back to /markets/perps on cold-open back for PerpsDeposit and PerpsWithdraw', () => {
+    usePerpsStore.setState({ prefsHydrated: true, acceptedTermsVersion: undefined });
+    const firstDeposit = render(<PerpsDeposit />);
+    fireEvent.click(screen.getByTestId('page-back'));
+    expect(navigate).toHaveBeenLastCalledWith('/markets/perps', HistoryAction.Replace);
+    firstDeposit.unmount();
+
+    jest.clearAllMocks();
+    act(() => usePerpsStore.setState({ acceptedTermsVersion: 'v1' }));
+    const secondDeposit = render(<PerpsDeposit />);
+    fireEvent.click(screen.getByTestId('page-back'));
+    expect(navigate).toHaveBeenLastCalledWith('/markets/perps', HistoryAction.Replace);
+    secondDeposit.unmount();
+
+    jest.clearAllMocks();
+    render(<PerpsWithdraw />);
+    fireEvent.click(screen.getByTestId('page-back'));
+    expect(navigate).toHaveBeenLastCalledWith('/markets/perps', HistoryAction.Replace);
+    expect(goBack).not.toHaveBeenCalled();
   });
 });

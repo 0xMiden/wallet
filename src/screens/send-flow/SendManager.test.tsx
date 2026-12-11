@@ -125,7 +125,6 @@ let mockBalancesLoading = false;
 let mockHiddenTokensLoaded = true;
 let mockHiddenTokenIds = new Set<string>();
 let mockRpcUrl = 'https://testnet.example';
-const mockEndpointListeners = new Set<() => void>();
 const nameRegistryScope = () => JSON.stringify([getEffectiveNetworkName(), mockRpcUrl]);
 const useAllTokensBaseMetadataMock = jest.fn(() => ({}) as any);
 const useFilteredContactsMock = jest.fn(() => ({ contacts: [] as any[] }));
@@ -577,14 +576,18 @@ jest.mock('lib/miden/front/claimable-notes', () => ({
 jest.mock('app/hooks/useHiddenTokens', () => ({
   useHiddenTokens: () => ({ loaded: mockHiddenTokensLoaded, isHidden: (id: string) => mockHiddenTokenIds.has(id) })
 }));
-jest.mock('lib/miden-chain/effective-endpoints', () => ({
-  ...jest.requireActual('lib/miden-chain/effective-endpoints'),
-  getEffectiveRpcUrl: () => mockRpcUrl,
-  subscribeEffectiveEndpoints: (listener: () => void) => {
-    mockEndpointListeners.add(listener);
-    return () => mockEndpointListeners.delete(listener);
-  }
-}));
+jest.mock('lib/miden-chain/effective-endpoints', () => {
+  const listeners = new Set<() => void>();
+  return {
+    ...jest.requireActual('lib/miden-chain/effective-endpoints'),
+    getEffectiveRpcUrl: () => mockRpcUrl,
+    subscribeEffectiveEndpoints: (listener: () => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    emitEffectiveEndpointsChange: () => listeners.forEach(listener => listener())
+  };
+});
 let mockBaseFee: number | null = 0;
 jest.mock('app/hooks/useVerificationBaseFee', () => ({
   __esModule: true,
@@ -3631,7 +3634,9 @@ describe('Miden Name recipient', () => {
     resolveMidenNameMock.mockResolvedValueOnce('mtst1alternate');
     act(() => {
       mockRpcUrl = 'https://another-rpc.example';
-      mockEndpointListeners.forEach(listener => listener());
+      jest
+        .requireMock<{ emitEffectiveEndpointsChange: () => void }>('lib/miden-chain/effective-endpoints')
+        .emitEffectiveEndpointsChange();
     });
     expect(screen.getByTestId('sr-valid')).toHaveTextContent('false');
     expect(screen.getByTestId('sr-name')).toBeEmptyDOMElement();

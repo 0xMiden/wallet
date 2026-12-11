@@ -3,6 +3,8 @@ import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 
 import { usePerpsStore } from 'lib/perps/store';
+import { WalletStatus } from 'lib/shared/types';
+import { useWalletStore } from 'lib/store';
 import { navigate } from 'lib/woozie';
 
 import { PerpsSettingsDrawer } from '../PerpsSettingsDrawer';
@@ -24,6 +26,7 @@ jest.mock('lib/ui/drawer', () => ({
 describe('PerpsSettingsDrawer', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'mid1acct' } as never });
     usePerpsStore.setState({ proMode: false, slippageBps: 50, builderFeeConsentedBps: 0 });
   });
 

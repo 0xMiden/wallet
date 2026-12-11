@@ -58,7 +58,7 @@ jest.mock('lib/miden/front/storage', () => ({
   onStorageChanged: (key: string, callback: (value: unknown) => void) => {
     const listeners = (globalThis as any).__nativeAssetTest.storageListeners;
     listeners.set(key, callback);
-    return Object.assign(() => listeners.delete(key), { attached: Promise.resolve() });
+    return Object.assign(() => listeners.delete(key), { attached: Promise.resolve(true) });
   },
   fetchFromStorage: (key: string) => (globalThis as any).__nativeAssetTest.fetchFromStorage(key),
   putToStorage: (key: string, value: any) => (globalThis as any).__nativeAssetTest.putToStorage(key, value)

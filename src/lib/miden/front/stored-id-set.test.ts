@@ -361,3 +361,15 @@ it('reads a key that an event marked while a refused save was out', async () => 
     resetStorage();
   }
 });
+
+it('reads the stored ids when attaching the change listener resolves false', async () => {
+  const store = createStoredIdSet('test');
+  storedIds.set(KEY, ['kept']);
+  subscribe.mockReturnValueOnce(Object.assign(jest.fn(), { attached: Promise.resolve(false) }));
+  const { result } = renderHook(() => store.useEntry(KEY));
+
+  await waitFor(() => expect(result.current.status).toBe('ready'));
+
+  expect(read).toHaveBeenCalledWith(KEY);
+  expect(result.current).toEqual({ ids: new Set(['kept']), status: 'ready', saveFailed: false });
+});

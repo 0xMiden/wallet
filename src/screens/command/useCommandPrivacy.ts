@@ -1,8 +1,7 @@
 import { type SetStateAction, useCallback, useMemo } from 'react';
 
 import { inStorageTurn, storageSequenceCurrent, useStorage, type StorageCommit } from 'lib/miden/front/storage';
-
-const COMMAND_HIDE_BALANCES_KEY = 'command_hide_balances';
+import { MidenSharedStorageKey } from 'lib/miden/types';
 
 export type CommandPrivacyCommit = { hidden: boolean; sequence: number };
 
@@ -17,14 +16,14 @@ export function subscribeCommandPrivacyCommits(listener: (commit: CommandPrivacy
 }
 
 function notifyPrivacyCommit({ sequence, value }: StorageCommit<boolean>): void {
-  if (!storageSequenceCurrent(COMMAND_HIDE_BALANCES_KEY, sequence)) return;
+  if (!storageSequenceCurrent(MidenSharedStorageKey.HideBalances, sequence)) return;
   commitListeners.forEach(listener => listener({ hidden: value, sequence }));
 }
 
 export function useCommandPrivacy(): [boolean, (value: SetStateAction<boolean>) => Promise<void>] {
-  const [hidden, writeHidden] = useStorage<boolean>(COMMAND_HIDE_BALANCES_KEY, false, notifyPrivacyCommit);
+  const [hidden, writeHidden] = useStorage<boolean>(MidenSharedStorageKey.HideBalances, false, notifyPrivacyCommit);
   const setHidden = useCallback(
-    (value: SetStateAction<boolean>) => inStorageTurn(COMMAND_HIDE_BALANCES_KEY, () => writeHidden(value)),
+    (value: SetStateAction<boolean>) => inStorageTurn(MidenSharedStorageKey.HideBalances, () => writeHidden(value)),
     [writeHidden]
   );
   return useMemo(() => [hidden, setHidden], [hidden, setHidden]);
