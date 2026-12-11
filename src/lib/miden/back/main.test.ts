@@ -1567,7 +1567,7 @@ describe('processRequest', () => {
     };
     Actions.buildClaimPacketCreate.mockResolvedValueOnce(mockCreated);
     const buildRes = await dispatch({
-      type: WalletMessageType.BuildClaimPacketCreateRequest,
+      type: WalletMessageType.QueueClaimPacketCreateRequest,
       options: { delegateTransaction: false },
       input: {
         accountId: 'acc',
@@ -1581,7 +1581,7 @@ describe('processRequest', () => {
       }
     });
     expect(buildRes).toEqual({
-      type: WalletMessageType.BuildClaimPacketCreateResponse,
+      type: WalletMessageType.QueueClaimPacketCreateResponse,
       result: mockCreated
     });
     expect(Actions.buildClaimPacketCreate).toHaveBeenCalledWith(expect.anything(), { delegateTransaction: false });

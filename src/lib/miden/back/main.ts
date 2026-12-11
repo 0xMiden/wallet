@@ -1197,9 +1197,9 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
       return {
         type: WalletMessageType.DeleteEphemeralClaimSecretResponse
       };
-    case WalletMessageType.BuildClaimPacketCreateRequest:
+    case WalletMessageType.QueueClaimPacketCreateRequest:
       return {
-        type: WalletMessageType.BuildClaimPacketCreateResponse,
+        type: WalletMessageType.QueueClaimPacketCreateResponse,
         result: await Actions.buildClaimPacketCreate(req.input, req.options)
       };
     case WalletMessageType.GetClaimPacketSyncHeightRequest:

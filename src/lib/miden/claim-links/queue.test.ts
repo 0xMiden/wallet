@@ -4,7 +4,7 @@ import * as Repo from 'lib/miden/repo';
 import { SpendingLimitAuthorizationRequiredError } from 'lib/miden/spending-limits/types';
 import { resolveSpendsUsd } from 'lib/miden/spending-limits/valuation';
 import { b64ToU8 } from 'lib/shared/helpers';
-import { type BuildClaimPacketCreateRequest, WalletMessageType } from 'lib/shared/types';
+import { type QueueClaimPacketCreateRequest, WalletMessageType } from 'lib/shared/types';
 import { getIntercom } from 'lib/store';
 
 import { computePackId } from './crypto';
@@ -78,8 +78,8 @@ const CREATED_WIRE_RESULT = {
 
 const mockBuildCreate = jest.fn(() => CREATED_WIRE_RESULT);
 const defaultIntercomRequest = async (req: { type?: string }) => {
-  if (req?.type === WalletMessageType.BuildClaimPacketCreateRequest) {
-    const { input, options } = req as BuildClaimPacketCreateRequest;
+  if (req?.type === WalletMessageType.QueueClaimPacketCreateRequest) {
+    const { input, options } = req as QueueClaimPacketCreateRequest;
     const result = await queueBuiltRedPacket(
       input,
       mockBuildCreate(),
@@ -88,7 +88,7 @@ const defaultIntercomRequest = async (req: { type?: string }) => {
       },
       async () => {}
     );
-    return { type: WalletMessageType.BuildClaimPacketCreateResponse, result };
+    return { type: WalletMessageType.QueueClaimPacketCreateResponse, result };
   }
   if (req?.type === 'GET_CLAIM_PACKET_SYNC_HEIGHT_REQUEST') {
     return { type: 'GET_CLAIM_PACKET_SYNC_HEIGHT_RESPONSE', syncHeight: 100 };
@@ -500,7 +500,7 @@ describe('claim-links queue orchestration', () => {
 
     expect(mockIntercomRequest).toHaveBeenCalledTimes(1);
     expect(mockIntercomRequest).toHaveBeenCalledWith(
-      expect.objectContaining({ type: WalletMessageType.BuildClaimPacketCreateRequest })
+      expect.objectContaining({ type: WalletMessageType.QueueClaimPacketCreateRequest })
     );
     expect(mockRequestSWTransactionProcessing).toHaveBeenCalledTimes(1);
     expect(res.shareUrls).toEqual(['https://bread.miden.xyz/claim#v=1&p=test']);
@@ -1079,7 +1079,7 @@ describe('claim-links queue orchestration', () => {
       type?: string;
       input?: Record<string, unknown>;
     };
-    expect(lastCreateCall?.type).toBe(WalletMessageType.BuildClaimPacketCreateRequest);
+    expect(lastCreateCall?.type).toBe(WalletMessageType.QueueClaimPacketCreateRequest);
     expect(lastCreateCall?.input).not.toHaveProperty('baseUrl');
 
     // Claim Dexie failure cleans up staged ephemeral secret over Intercom
@@ -1226,7 +1226,7 @@ describe('claim-links queue orchestration', () => {
     mockIntercomRequest.mockRejectedValueOnce(new Error('ipc offline'));
     expect(await getClaimPacketSyncHeight()).toBe(0);
 
-    mockIntercomRequest.mockResolvedValueOnce({ type: WalletMessageType.UnlockResponse } as never);
+    mockIntercomRequest.mockResolvedValueOnce({ type: 'BUILD_CLAIM_PACKET_CREATE_RESPONSE' });
     await expect(
       queueCreateRedPacketTransaction({
         accountId: SENDER,

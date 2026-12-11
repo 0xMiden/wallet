@@ -152,8 +152,8 @@ export enum WalletMessageType {
   StageEphemeralClaimSecretResponse = 'STAGE_EPHEMERAL_CLAIM_SECRET_RESPONSE',
   DeleteEphemeralClaimSecretRequest = 'DELETE_EPHEMERAL_CLAIM_SECRET_REQUEST',
   DeleteEphemeralClaimSecretResponse = 'DELETE_EPHEMERAL_CLAIM_SECRET_RESPONSE',
-  BuildClaimPacketCreateRequest = 'BUILD_CLAIM_PACKET_CREATE_REQUEST',
-  BuildClaimPacketCreateResponse = 'BUILD_CLAIM_PACKET_CREATE_RESPONSE',
+  QueueClaimPacketCreateRequest = 'QUEUE_CLAIM_PACKET_CREATE_REQUEST',
+  QueueClaimPacketCreateResponse = 'QUEUE_CLAIM_PACKET_CREATE_RESPONSE',
   GetClaimPacketSyncHeightRequest = 'GET_CLAIM_PACKET_SYNC_HEIGHT_REQUEST',
   GetClaimPacketSyncHeightResponse = 'GET_CLAIM_PACKET_SYNC_HEIGHT_RESPONSE',
   PersistNewHotKeyRequest = 'PERSIST_NEW_HOT_KEY_REQUEST',
@@ -1493,14 +1493,14 @@ export interface DeleteEphemeralClaimSecretResponse extends WalletMessageBase {
   type: WalletMessageType.DeleteEphemeralClaimSecretResponse;
 }
 
-export interface BuildClaimPacketCreateRequest extends WalletMessageBase {
-  type: WalletMessageType.BuildClaimPacketCreateRequest;
+export interface QueueClaimPacketCreateRequest extends WalletMessageBase {
+  type: WalletMessageType.QueueClaimPacketCreateRequest;
   input: BuildClaimPacketCreateInput;
   options?: ClaimPacketCreateOptions;
 }
 
-export interface BuildClaimPacketCreateResponse extends WalletMessageBase {
-  type: WalletMessageType.BuildClaimPacketCreateResponse;
+export interface QueueClaimPacketCreateResponse extends WalletMessageBase {
+  type: WalletMessageType.QueueClaimPacketCreateResponse;
   result: QueuedClaimPacketCreateResult;
 }
 
@@ -1972,7 +1972,7 @@ export type WalletRequest =
   | GetClaimPacketSecretRequest
   | StageEphemeralClaimSecretRequest
   | DeleteEphemeralClaimSecretRequest
-  | BuildClaimPacketCreateRequest
+  | QueueClaimPacketCreateRequest
   | GetClaimPacketSyncHeightRequest
   | PersistNewHotKeyRequest
   | SwapHotKeyRequest
@@ -2081,7 +2081,7 @@ export type WalletResponse =
   | GetClaimPacketSecretResponse
   | StageEphemeralClaimSecretResponse
   | DeleteEphemeralClaimSecretResponse
-  | BuildClaimPacketCreateResponse
+  | QueueClaimPacketCreateResponse
   | GetClaimPacketSyncHeightResponse
   | PersistNewHotKeyResponse
   | SwapHotKeyResponse

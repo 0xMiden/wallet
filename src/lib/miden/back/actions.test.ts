@@ -3747,10 +3747,9 @@ describe('Red Packets claim-link backend actions', () => {
     jest.spyOn(midenClientProxy, 'buildClaimPacketCreateRequest').mockResolvedValueOnce(built);
     mockVault.saveClaimPacketSecret.mockRejectedValueOnce(new Error('vault write failed'));
 
-    const txId = '02222222-2222-4222-8222-222222222222';
-    await expect(buildClaimPacketCreate(createInput, { txId })).rejects.toThrow('vault write failed');
+    await expect(buildClaimPacketCreate(createInput)).rejects.toThrow('vault write failed');
     expect(await claimPackets.get(built.packetRecord.packId)).toBeUndefined();
-    expect(await transactions.get(txId)).toBeUndefined();
+    expect(await transactions.where('accountId').equals(createInput.accountId).count()).toBe(0);
     expect(mockVault.discardUnqueuedClaimPacketSecret).not.toHaveBeenCalled();
   });
 

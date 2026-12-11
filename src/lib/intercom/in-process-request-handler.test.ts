@@ -611,7 +611,7 @@ describe('processInProcessRequest', () => {
 
     const createRes = await processInProcessRequest(
       {
-        type: WalletMessageType.BuildClaimPacketCreateRequest,
+        type: WalletMessageType.QueueClaimPacketCreateRequest,
         options: { delegateTransaction: false },
         input: {
           accountId: '0x11',
@@ -627,7 +627,7 @@ describe('processInProcessRequest', () => {
       'MobileIntercomAdapter'
     );
     expect(createRes).toEqual({
-      type: WalletMessageType.BuildClaimPacketCreateResponse,
+      type: WalletMessageType.QueueClaimPacketCreateResponse,
       result: expect.objectContaining({ txId: 'queued-packet-1' })
     });
     expect(mockBuildClaimPacketCreate).toHaveBeenCalledWith(expect.anything(), { delegateTransaction: false });

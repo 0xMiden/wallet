@@ -245,7 +245,7 @@ export async function queueCreateRedPacketTransaction(
 ): Promise<QueuedClaimPacketCreateResult> {
   const authorization = params.spendingLimitAuthorization;
   const response = await getIntercom().request({
-    type: WalletMessageType.BuildClaimPacketCreateRequest,
+    type: WalletMessageType.QueueClaimPacketCreateRequest,
     options: {
       delegateTransaction: params.delegateTransaction,
       spendingLimitAuthorization:
@@ -269,8 +269,8 @@ export async function queueCreateRedPacketTransaction(
       ...(params.displayDecimals !== undefined ? { displayDecimals: params.displayDecimals } : {})
     }
   });
-  if (response.type !== WalletMessageType.BuildClaimPacketCreateResponse) {
-    throw new ClaimPacketPayloadError('Failed to build Red Packet transaction');
+  if (response?.type !== WalletMessageType.QueueClaimPacketCreateResponse) {
+    throw new ClaimPacketPayloadError('Failed to queue Red Packet transaction');
   }
   await triggerRedPacketTransactionProcessing();
   return response.result;
