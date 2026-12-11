@@ -199,16 +199,12 @@ public final class AppGroupRedPacketStore {
         guard fileManager.fileExists(atPath: url.path) || fileManager.fileExists(atPath: shelfAuthorizationURL(for: url).path) else {
             return
         }
+        // Revoke the shelf even if file coordination prevents the payload cleanup.
+        let revocation = Result { try writeShelfAuthorization(false, at: url) }
         try coordinateWrite(at: url, options: .forReplacing) { coordinatedURL in
-            // The extension must reject earlier staged cards even if removing the data file fails.
-            do {
-                try writeShelfAuthorization(false, at: coordinatedURL)
-            } catch {
-                try wipeUnlocked(at: coordinatedURL)
-                throw error
-            }
             try wipeUnlocked(at: coordinatedURL)
         }
+        try revocation.get()
     }
 
     private func ensureParentDirectoryExists(for url: URL) throws {
