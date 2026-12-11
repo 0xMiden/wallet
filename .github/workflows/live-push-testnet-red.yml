@@ -1,0 +1,27 @@
+name: Testnet push onboarding regression proof
+on:
+  push:
+    branches: [ci/wallet-live-push-testnet-red-20261211]
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - run: yarn install --frozen-lockfile
+      - name: Prove the Testnet fixture switches networks without its build pin
+        run: |
+          result=0
+          yarn jest --runInBand --runTestsByPath src/app/templates/OnboardingNetwork.test.tsx -t 'pins the explicit Testnet fixture' > "$RUNNER_TEMP/onboarding-red.log" 2>&1 || result=$?
+          cat "$RUNNER_TEMP/onboarding-red.log"
+          test "$result" = 1
+          grep -F 'pins the explicit Testnet fixture only in an E2E build (true)' "$RUNNER_TEMP/onboarding-red.log"
+          grep -Fx '    Expected element to have text content:' "$RUNNER_TEMP/onboarding-red.log"
+          grep -E 'Tests:.*1 failed.*, 1 passed' "$RUNNER_TEMP/onboarding-red.log"
