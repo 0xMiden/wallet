@@ -46,6 +46,7 @@ let mockCloseOnly = false;
 let mockHasHardwareProtector: boolean | null = false;
 let mockInfoAvailable = true;
 let mockIsTestnet = false;
+let mockFundingHydrated = false;
 
 jest.mock('app/hooks/useHardwareProtector', () => ({
   useHardwareProtector: () => ({
@@ -59,7 +60,14 @@ jest.mock('app/hooks/useHardwareProtector', () => ({
 jest.mock('../usePerpsRuntime', () => ({
   usePerpsRuntime: () => ({
     closeOnly: mockCloseOnly,
-    snapshot: { network: 'mainnet', status: 'ready', config: null, derived: null, lastFetch: null },
+    snapshot: {
+      network: 'mainnet',
+      status: 'ready',
+      hydrated: mockFundingHydrated,
+      config: null,
+      derived: null,
+      lastFetch: null
+    },
     perpsConfig: {
       apiUrl: 'https://api.hyperliquid.xyz',
       wsBaseUrl: 'wss://api.hyperliquid.xyz/ws',
@@ -92,6 +100,7 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
     mockHasHardwareProtector = false;
     mockInfoAvailable = true;
     mockIsTestnet = false;
+    mockFundingHydrated = false;
     mockAdapter.isAvailable.mockReturnValue(true);
     mockAdapter.quoteDeposit.mockResolvedValue({
       rail: 'near-intents',
@@ -426,6 +435,47 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
     fireEvent.change(screen.getByTestId('perps-deposit-amount'), { target: { value: '55' } });
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     await waitFor(() => expect(screen.getByTestId('perps-deposit-submit')).toBeEnabled());
+  });
+
+  it('requires fresh authorization after the funding snapshot invalidates a withdrawal quote', async () => {
+    const { rerender } = render(<PerpsWithdraw />);
+    const amount = screen.getByTestId('perps-withdraw-amount');
+    const submit = screen.getByTestId('perps-withdraw-submit');
+    fireEvent.change(amount, { target: { value: '25' } });
+    await waitFor(() => expect(submit).toBeEnabled());
+    fireEvent.click(submit);
+    fireEvent.change(await screen.findByTestId('perps-withdraw-password'), {
+      target: { value: 'test withdrawal password' }
+    });
+    expect(screen.getByTestId('perps-withdraw-auth-confirm')).toBeEnabled();
+
+    let rejectReplacement!: (error: Error) => void;
+    mockAdapter.quoteWithdraw.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectReplacement = reject;
+        })
+    );
+    mockFundingHydrated = true;
+    rerender(<PerpsWithdraw />);
+
+    expect(submit).toBeDisabled();
+    expect(screen.queryByTestId('perps-withdraw-auth-confirm')).not.toBeInTheDocument();
+    await act(async () => {
+      rejectReplacement(new Error('Replacement quote unavailable'));
+    });
+
+    expect(amount).toHaveValue('25');
+    expect(screen.getByRole('alert')).toHaveTextContent('perpsFundingQuoteFailed');
+    fireEvent.click(screen.getByRole('button', { name: 'retry' }));
+    await waitFor(() => expect(submit).toBeEnabled());
+    expect(mockAdapter.quoteWithdraw).toHaveBeenLastCalledWith(expect.objectContaining({ amountUsd: '25' }));
+    expect(screen.queryByTestId('perps-withdraw-password')).not.toBeInTheDocument();
+    expect(mockAdapter.executeWithdraw).not.toHaveBeenCalled();
+
+    fireEvent.click(submit);
+    expect(await screen.findByTestId('perps-withdraw-password')).toHaveValue('');
+    expect(screen.getByTestId('perps-withdraw-auth-confirm')).toBeDisabled();
   });
 
   it('clears a rejected withdrawal credential so retry cannot reuse it', async () => {
