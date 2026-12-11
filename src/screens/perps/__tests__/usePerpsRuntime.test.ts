@@ -1880,20 +1880,36 @@ describe('usePerpsRuntime', () => {
       expect(accepted).toEqual(['1:1', '2:2']);
 
       const overflow = Array.from({ length: HYPERLIQUID_FILL_PAGE_LIMIT + 1 }, (_, index) =>
-        fill(index + 20, at + index)
+        fill(index + 20, at + index + 1)
       );
+      const retained = overflow.slice(0, HYPERLIQUID_FILL_PAGE_LIMIT);
+      const callsBeforeOverflow = ingestSpy.mock.calls.length;
       accept = false;
-      mockFetchUserFillsByTime.mockResolvedValueOnce(overflow);
+      accepted.length = 0;
+      mockFetchUserFillsByTime.mockImplementation(async (_address, start) => (start === at ? overflow : []));
       await act(async () => {
         await jest.advanceTimersByTimeAsync(15_000);
       });
+      expect(mockFetchUserFillsByTime).toHaveBeenLastCalledWith(address, at);
+      expect(ingestSpy).toHaveBeenCalledTimes(callsBeforeOverflow + 1);
+      expect(ingestSpy).toHaveBeenLastCalledWith(expect.objectContaining({ fills: retained }));
+      expect(accepted).toEqual([]);
+
       accept = true;
       mockFetchUserFillsByTime.mockResolvedValue([]);
       await act(async () => {
         await jest.advanceTimersByTimeAsync(15_000);
       });
-      expect((ingestSpy.mock.calls.at(-1)?.[0].fills.length ?? 0) <= HYPERLIQUID_FILL_PAGE_LIMIT).toBe(true);
-      expect(mockFetchUserFillsByTime).toHaveBeenCalledWith(address, expect.any(Number));
+      expect(mockFetchUserFillsByTime).toHaveBeenLastCalledWith(address, retained[0]!.time);
+      expect(ingestSpy).toHaveBeenCalledTimes(callsBeforeOverflow + 2);
+      expect(ingestSpy).toHaveBeenLastCalledWith(expect.objectContaining({ fills: retained }));
+      expect(accepted).toEqual(retained.map(({ tid, oid }) => `${tid}:${oid}`));
+
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(15_000);
+      });
+      expect(mockFetchUserFillsByTime).toHaveBeenLastCalledWith(address, retained.at(-1)!.time);
+      expect(ingestSpy).toHaveBeenCalledTimes(callsBeforeOverflow + 2);
     } finally {
       ingestSpy.mockRestore();
       jest.useRealTimers();
