@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 public struct StagedRedPacket: Codable, Equatable {
@@ -51,6 +52,7 @@ public struct StagedRedPacket: Codable, Equatable {
 /// prunes expired entries, and clears all staged items on lock or reset.
 public final class AppGroupRedPacketStore {
     public static let appGroupIdentifier = "group.com.miden.bread"
+    static let shelfDidChange = "com.miden.bread.red-packet-shelf-did-change"
     public static let defaultTtlSeconds: TimeInterval = 15 * 60
     public static let maxStagedPackets = 20
     private static let storeFileName = "staged_red_packets.json"
@@ -112,6 +114,7 @@ public final class AppGroupRedPacketStore {
                 }
             }
         }
+        _ = notify_post(Self.shelfDidChange)
     }
 
     public func listActive(now: TimeInterval = Date().timeIntervalSince1970) -> [StagedRedPacket] {
@@ -192,6 +195,7 @@ public final class AppGroupRedPacketStore {
                 try persistUnlocked(remaining, to: coordinatedURL)
             }
         }
+        _ = notify_post(Self.shelfDidChange)
     }
 
     public func wipeAll() throws {
@@ -199,6 +203,7 @@ public final class AppGroupRedPacketStore {
         guard fileManager.fileExists(atPath: url.path) || fileManager.fileExists(atPath: shelfAuthorizationURL(for: url).path) else {
             return
         }
+        defer { _ = notify_post(Self.shelfDidChange) }
         // Revoke the shelf even if file coordination prevents the payload cleanup.
         let revocation = Result { try writeShelfAuthorization(false, at: url) }
         try coordinateWrite(at: url, options: .forReplacing) { coordinatedURL in
