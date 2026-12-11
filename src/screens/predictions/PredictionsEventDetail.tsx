@@ -498,6 +498,7 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
             ) : (
               <CandlestickChart
                 candles={candles}
+                seriesKey={candleKey}
                 height={command ? 210 : outcome.scalarBounds?.isScalar ? 148 : 184}
                 priceFormat={CANDLE_PRICE_FORMAT}
                 emptyLabel={t('predictionsChartEmpty')}
