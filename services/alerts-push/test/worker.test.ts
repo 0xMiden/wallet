@@ -2161,7 +2161,7 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
         'PUT', '/v1/devices', { deviceId, platform: 'desktop', e2eePublicKey, accountRef, network }, accessToken
       );
       expect(result.status).toBe(200);
-      expect(result.json.registrationId).toEqual(expect.any(String));
+      expect(result.json).toEqual({ ok: true, deviceId, registrationId: expect.any(String), accountRef, network });
       return String(result.json.registrationId);
     };
     const registrationId = await register(ownerId, owner.publicKeyB64Url);
@@ -2215,7 +2215,7 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     const legacyRefresh = await req(
       'PUT', '/v1/devices', { deviceId: ownerId, platform: 'desktop', e2eePublicKey: owner.publicKeyB64Url }, accessToken
     );
-    expect(legacyRefresh.json.registrationId).toBe(registrationId);
+    expect(legacyRefresh.json).toEqual({ ok: true, deviceId: ownerId, registrationId });
     expect((await inbox(ownerId, registrationId)).json.items).toEqual([]);
     expect(await register(ownerId, owner.publicKeyB64Url)).toBe(registrationId);
     expect((await inbox(ownerId, registrationId)).json.items).toEqual([expect.objectContaining({ id: next.json.eventId })]);
