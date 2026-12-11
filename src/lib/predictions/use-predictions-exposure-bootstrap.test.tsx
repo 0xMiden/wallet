@@ -118,9 +118,10 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
   it('recovers the mounted preference listener after a successful first read without it', async () => {
     const mode = jest.spyOn(platform, 'isExtension').mockReturnValue(true);
     const attach = jest.mocked(browser.storage.onChanged.addListener);
-    attach.mockImplementationOnce(() => {
+    const rejectAttachment = () => {
       throw new Error('Extension storage listener is temporarily unavailable');
-    });
+    };
+    attach.mockImplementationOnce(rejectAttachment).mockImplementationOnce(rejectAttachment);
     const account = 'acc-listener-recovery';
     const key = buildPredictionsPrefsStorageKey(account, 'mainnet');
     await getStorageProvider().set({
@@ -147,10 +148,15 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
       expect(usePredictionsStore.getState().prefsHydratedScopeKey).toBe(key);
       expect(predictionsListBurners).toHaveBeenCalledTimes(1);
 
+      await act(async () => jest.advanceTimersByTimeAsync(30_000));
+      expect(attach.mock.results.map(result => result.type)).toEqual(['throw', 'throw']);
+      expect(usePredictionsStore.getState().prefsHydratedScopeKey).toBe(key);
+      expect(predictionsListBurners).toHaveBeenCalledTimes(1);
+
       await getStorageProvider().set({ [key]: {} });
       await act(async () => jest.advanceTimersByTimeAsync(45_000));
       expect(usePredictionsStore.getState().acceptedTermsVersion).toBeUndefined();
-      expect(attach).toHaveBeenCalledTimes(2);
+      expect(attach).toHaveBeenCalledTimes(3);
       expect(usePredictionsStore.getState().prefsHydratedScopeKey).toBe(key);
       expect(predictionsListBurners).toHaveBeenCalledTimes(1);
       unmount();
