@@ -1974,25 +1974,23 @@ describe('rewards/engine', () => {
         const storedArchives = storage.get(REWARDS_ARCHIVES_STORAGE_KEY);
         expect(storedArchives).toEqual(archives);
 
-        if (clockLag) {
-          expect(storage.get(REWARDS_STATE_STORAGE_KEY)).toMatchObject({ highWaterNowMs: resumeAt });
-          restarted.stop();
-          useRewardsStore.getState().resetMemory();
-          evidenceBefore = resumeAt;
+        expect(storage.get(REWARDS_STATE_STORAGE_KEY)).toMatchObject({ highWaterNowMs: resumeAt });
+        restarted.stop();
+        useRewardsStore.getState().resetMemory();
+        evidenceBefore = resumeAt;
 
-          restarted = createRewardsEngine(deps);
-          await restarted.refresh();
-          expect(useRewardsStore.getState().state).toMatchObject({
-            seasonId: 'season-2',
-            highWaterNowMs: resumeAt
-          });
-          expect(useRewardsStore.getState().archives).toEqual(archives);
-          expect(receipts.get('season-2')?.map(receipt => receipt.id)).toEqual(['scheduled-swap']);
+        restarted = createRewardsEngine(deps);
+        await restarted.refresh();
+        expect(useRewardsStore.getState().state).toMatchObject({
+          seasonId: 'season-2',
+          highWaterNowMs: resumeAt
+        });
+        expect(useRewardsStore.getState().archives).toEqual(archives);
+        expect(receipts.get('season-2')?.map(receipt => receipt.id)).toEqual(['scheduled-swap']);
 
-          evidenceBefore = Number.POSITIVE_INFINITY;
-          await restarted.refresh();
-          expect(receipts.get('season-2')?.map(receipt => receipt.id)).toEqual(['scheduled-swap', 'resumed-swap']);
-        }
+        evidenceBefore = Number.POSITIVE_INFINITY;
+        await restarted.refresh();
+        expect(receipts.get('season-2')?.map(receipt => receipt.id)).toEqual(['scheduled-swap', 'resumed-swap']);
 
         useStaleClock = false;
         now = scheduledStart + SEASON_DURATION_MS;
