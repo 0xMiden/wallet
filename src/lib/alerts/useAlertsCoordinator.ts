@@ -719,14 +719,16 @@ export function useAlertsCoordinator(): void {
               const settled = holding.settled ?? predStore.settledOutcomes[holding.outcomeId];
               const shares = Number(holding.shares);
               if (!settled || !Number.isFinite(shares) || shares <= 0) continue;
+              if (!accountPublicKey) continue;
               const route = `/predictions/event/${holding.outcomeId}`;
+              const settlementKey = `predictions_settled:${accountPublicKey}:${network}:${holding.outcomeId}`;
               void dispatchAlertEvent({
-                entityKey: `predictions:settled:${holding.outcomeId}`,
-                dedupKey: `predictions_settled:${holding.outcomeId}`,
+                entityKey: settlementKey,
+                dedupKey: settlementKey,
                 kind: 'prediction_settled',
                 category: 'predictions',
                 severity: 'normal',
-                accountPublicKey: accountPublicKey ?? undefined,
+                accountPublicKey,
                 network,
                 redactedTitle: tAlert('alertsEngineSettledRedactedTitle', 'Prediction market settled'),
                 redactedBody: tAlert('alertsEngineSettledRedactedBody', 'Open Bread to check your settled outcome.'),

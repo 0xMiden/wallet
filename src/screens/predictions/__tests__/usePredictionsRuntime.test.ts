@@ -3,7 +3,10 @@ import React, { StrictMode } from 'react';
 import { act, renderHook, waitFor } from '@testing-library/react';
 
 import { PageActiveContext } from 'app/layouts/page-active';
+import { dispatchAlertEvent, registerPlatformNotificationSink } from 'lib/alerts/dispatcher';
 import { deterministicNotificationId } from 'lib/alerts/engine';
+import { buildAlertScopeKey, useAlertsStore } from 'lib/alerts/store';
+import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { usePredictionsStore } from 'lib/predictions/store';
 
 import { usePredictionsRuntime } from '../usePredictionsRuntime';
@@ -11,6 +14,13 @@ import { usePredictionsRuntime } from '../usePredictionsRuntime';
 const mockShowNotification = jest.fn();
 let mockAccountPublicKey = 'mid1acct';
 let mockHasPredictionsConfig = true;
+let mockAlertsNetwork: 'mainnet' | 'testnet' | undefined;
+jest.mock('lib/miden-chain/effective-endpoints', () => {
+  const actual = jest.requireActual<typeof import('lib/miden-chain/effective-endpoints')>(
+    'lib/miden-chain/effective-endpoints'
+  );
+  return { ...actual, getEffectiveNetworkName: () => mockAlertsNetwork ?? actual.getEffectiveNetworkName() };
+});
 jest.mock('lib/miden/front', () => ({
   useAccount: () => ({ publicKey: mockAccountPublicKey })
 }));
@@ -24,9 +34,9 @@ jest.mock('lib/predictions/use-predictions-availability', () => ({
     canOpenPredictions: mockHasPredictionsConfig,
     snapshot: {
       status: 'ready',
-      network: 'testnet',
+      network: mockAlertsNetwork ?? 'testnet',
       config: {
-        network: 'testnet',
+        network: mockAlertsNetwork ?? 'testnet',
         version: 1,
         features: { predictions: true },
         predictions: mockHasPredictionsConfig
@@ -140,6 +150,7 @@ describe('usePredictionsRuntime', () => {
     jest.clearAllMocks();
     mockAccountPublicKey = 'mid1acct';
     mockHasPredictionsConfig = true;
+    mockAlertsNetwork = undefined;
     mockFetchSettledOutcomes.mockResolvedValue({});
     mockListBurners.mockResolvedValue([{ index: 0, address: '0x1111111111111111111111111111111111111111' }]);
     mockFetchSpot.mockResolvedValue({ balances: [{ coin: 'USDC', total: '20', hold: '0' }] });
@@ -236,6 +247,232 @@ describe('usePredictionsRuntime', () => {
     expect(result.current.marketsError).toBe(false);
   });
 
+  it('discards an old settlement across a network switch and alerts once in each network scope', async () => {
+    mockAccountPublicKey = 'mid1samewallet';
+    mockAlertsNetwork = 'testnet';
+    const testnetScope = buildAlertScopeKey(mockAccountPublicKey, 'testnet');
+    const mainnetScope = buildAlertScopeKey(mockAccountPublicKey, 'mainnet');
+    const inbox = (scope: string) => useAlertsStore.getState().inboxByScope[scope] ?? [];
+    const settlement = {
+      101: { outcomeId: 101, settledPxBySide: ['1', '0'], settleFractionSide0: 1, winningSide: 0 }
+    };
+    const route = '/predictions/event/101';
+    useAlertsStore.getState().reset();
+    registerPlatformNotificationSink(null);
+    mockFetchSpot.mockResolvedValue({ balances: [{ coin: '+1010', total: '5', hold: '0' }] });
+    mockFetchSettledOutcomes.mockResolvedValue({});
+    const view = renderHook(() => usePredictionsRuntime());
+    let finishOldSettlement!: (result: typeof settlement) => void;
+    const oldSettlement = new Promise<typeof settlement>(resolve => {
+      finishOldSettlement = resolve;
+    });
+
+    try {
+      await waitFor(() => expect(mockFetchUserFillsByTime).toHaveBeenCalledTimes(1));
+      expect(mockFetchSettledOutcomes).toHaveBeenCalledTimes(1);
+      expect(mockShowNotification).not.toHaveBeenCalled();
+      mockFetchSettledOutcomes.mockReturnValueOnce(oldSettlement);
+      let oldRefresh!: Promise<void>;
+      await act(async () => {
+        oldRefresh = view.result.current.refreshSnapshot(undefined, undefined, { force: true });
+      });
+      await waitFor(() => expect(mockFetchSettledOutcomes).toHaveBeenCalledTimes(2));
+
+      mockAlertsNetwork = 'mainnet';
+      view.rerender();
+      expect(getEffectiveNetworkName()).toBe('mainnet');
+      await act(async () => {
+        finishOldSettlement(settlement);
+        await oldRefresh;
+      });
+      expect(inbox(mainnetScope)).toEqual([]);
+      expect(inbox(testnetScope)).toEqual([]);
+      expect(mockShowNotification).not.toHaveBeenCalled();
+      expect(usePredictionsStore.getState().settledOutcomes[101]).toBeUndefined();
+
+      mockFetchSettledOutcomes.mockResolvedValue(settlement);
+      await act(async () => {
+        await view.result.current.refreshSnapshot(undefined, undefined, { force: true });
+      });
+      await waitFor(() => expect(inbox(mainnetScope)).toHaveLength(1));
+      expect(inbox(testnetScope)).toEqual([]);
+
+      mockAlertsNetwork = 'testnet';
+      view.rerender();
+      expect(getEffectiveNetworkName()).toBe('testnet');
+      await act(async () => {
+        await view.result.current.refreshSnapshot(undefined, undefined, { force: true });
+      });
+      await waitFor(() => expect(inbox(testnetScope)).toHaveLength(1));
+      await act(async () => {
+        await view.result.current.refreshSnapshot(undefined, undefined, { force: true });
+      });
+
+      expect(inbox(mainnetScope)).toEqual([
+        expect.objectContaining({
+          accountPublicKey: mockAccountPublicKey,
+          dedupKey: `predictions_settled:${mockAccountPublicKey}:mainnet:101`,
+          kind: 'prediction_settled',
+          network: 'mainnet',
+          route
+        })
+      ]);
+      expect(inbox(testnetScope)).toEqual([
+        expect.objectContaining({
+          accountPublicKey: mockAccountPublicKey,
+          dedupKey: `predictions_settled:${mockAccountPublicKey}:testnet:101`,
+          kind: 'prediction_settled',
+          network: 'testnet',
+          route
+        })
+      ]);
+      const [mainnetAlert] = inbox(mainnetScope);
+      const [testnetAlert] = inbox(testnetScope);
+      expect(mainnetAlert!.notificationId).not.toBe(testnetAlert!.notificationId);
+      expect(mockShowNotification.mock.calls.map(([notificationId]) => notificationId)).toEqual([
+        mainnetAlert!.notificationId % 1_000_000_000,
+        testnetAlert!.notificationId % 1_000_000_000
+      ]);
+    } finally {
+      view.unmount();
+      finishOldSettlement(settlement);
+      mockAlertsNetwork = undefined;
+      useAlertsStore.getState().reset();
+    }
+  });
+
+  it('keeps the accepted settlement in its inbox without an OS fallback after a network switch', async () => {
+    mockAccountPublicKey = 'mid1samewallet';
+    mockAlertsNetwork = 'testnet';
+    const testnetScope = buildAlertScopeKey(mockAccountPublicKey, 'testnet');
+    useAlertsStore.getState().reset();
+    registerPlatformNotificationSink(null);
+    mockFetchSpot.mockResolvedValue({ balances: [{ coin: '+1010', total: '5', hold: '0' }] });
+    mockFetchSettledOutcomes.mockResolvedValue({
+      101: { outcomeId: 101, settledPxBySide: ['1', '0'], settleFractionSide0: 1, winningSide: 0 }
+    });
+    const unsubscribe = useAlertsStore.subscribe(state => {
+      if (state.inboxByScope[testnetScope]?.length) mockAlertsNetwork = 'mainnet';
+    });
+    const view = renderHook(() => usePredictionsRuntime());
+    try {
+      await waitFor(() => expect(useAlertsStore.getState().inboxByScope[testnetScope]).toHaveLength(1));
+      expect(getEffectiveNetworkName()).toBe('mainnet');
+      expect(mockShowNotification).not.toHaveBeenCalled();
+    } finally {
+      view.unmount();
+      unsubscribe();
+      mockAlertsNetwork = undefined;
+      useAlertsStore.getState().reset();
+    }
+  });
+
+  it('suppresses the on-tab settlement fallback after off-tab delivery in the same wallet scope', async () => {
+    mockAccountPublicKey = 'mid1settlement';
+    const network = getEffectiveNetworkName();
+    const scope = buildAlertScopeKey(mockAccountPublicKey, network);
+    const outcomeId = 101;
+    const identity = `predictions_settled:${mockAccountPublicKey}:${network}:${outcomeId}`;
+    const route = `/predictions/event/${outcomeId}`;
+    useAlertsStore.getState().reset();
+    registerPlatformNotificationSink(null);
+    mockFetchSpot.mockResolvedValue({ balances: [{ coin: '+1010', total: '5', hold: '0' }] });
+    mockFetchSettledOutcomes.mockResolvedValue({
+      [outcomeId]: { outcomeId, settledPxBySide: ['1', '0'], settleFractionSide0: 1, winningSide: 0 }
+    });
+    const input = {
+      entityKey: identity,
+      dedupKey: identity,
+      kind: 'prediction_settled' as const,
+      category: 'predictions' as const,
+      severity: 'normal' as const,
+      accountPublicKey: mockAccountPublicKey,
+      network,
+      redactedTitle: 'Prediction market settled',
+      redactedBody: 'Open Bread to check the outcome',
+      detailedTitle: 'Outcome settled',
+      detailedBody: 'Review the settlement',
+      route,
+      cooldownMs: 365 * 24 * 60 * 60 * 1000
+    };
+    await expect(dispatchAlertEvent(input)).resolves.toMatchObject({ status: 'dispatched' });
+    const { unmount } = renderHook(() => usePredictionsRuntime());
+
+    try {
+      await waitFor(() => expect(mockFetchUserFillsByTime).toHaveBeenCalled());
+      expect(usePredictionsStore.getState().settledOutcomes[outcomeId]?.outcomeId).toBe(outcomeId);
+      expect(useAlertsStore.getState().inboxByScope[scope]).toHaveLength(1);
+      expect(mockShowNotification).not.toHaveBeenCalled();
+    } finally {
+      unmount();
+      useAlertsStore.getState().reset();
+    }
+  });
+
+  it('alerts the same settled outcome once for each wallet account', async () => {
+    const accountA = 'mid1settleA';
+    const accountB = 'mid1settleB';
+    mockAccountPublicKey = accountA;
+    mockAlertsNetwork = 'testnet';
+    const network = 'testnet';
+    const scopeA = buildAlertScopeKey(accountA, network);
+    const scopeB = buildAlertScopeKey(accountB, network);
+    const settlement = {
+      101: { outcomeId: 101, settledPxBySide: ['1', '0'], settleFractionSide0: 1, winningSide: 0 }
+    };
+    const inbox = (scope: string) => useAlertsStore.getState().inboxByScope[scope] ?? [];
+    useAlertsStore.getState().reset();
+    registerPlatformNotificationSink(null);
+    mockFetchSpot.mockResolvedValue({ balances: [{ coin: '+1010', total: '5', hold: '0' }] });
+    mockFetchSettledOutcomes.mockResolvedValue(settlement);
+    const view = renderHook(() => usePredictionsRuntime());
+
+    try {
+      await waitFor(() => expect(inbox(scopeA)).toHaveLength(1));
+      mockAccountPublicKey = accountB;
+      view.rerender();
+      await waitFor(() => expect(inbox(scopeB)).toHaveLength(1));
+      await act(async () => {
+        await view.result.current.refreshSnapshot(undefined, undefined, { force: true });
+      });
+
+      expect(inbox(scopeA)).toEqual([
+        expect.objectContaining({
+          accountPublicKey: accountA,
+          dedupKey: `predictions_settled:${accountA}:${network}:101`,
+          kind: 'prediction_settled',
+          network,
+          route: '/predictions/event/101'
+        })
+      ]);
+      expect(inbox(scopeB)).toEqual([
+        expect.objectContaining({
+          accountPublicKey: accountB,
+          dedupKey: `predictions_settled:${accountB}:${network}:101`,
+          kind: 'prediction_settled',
+          network,
+          route: '/predictions/event/101'
+        })
+      ]);
+      for (const item of [...inbox(scopeA), ...inbox(scopeB)]) {
+        const copy = `${item.redactedTitle}${item.redactedBody}${item.detailedTitle}${item.detailedBody}`;
+        expect(copy).not.toContain(accountA);
+        expect(copy).not.toContain(accountB);
+      }
+      const [alertA] = inbox(scopeA);
+      const [alertB] = inbox(scopeB);
+      expect(alertA!.notificationId).not.toBe(alertB!.notificationId);
+      expect(mockShowNotification.mock.calls.map(([notificationId]) => notificationId)).toEqual([
+        alertA!.notificationId % 1_000_000_000,
+        alertB!.notificationId % 1_000_000_000
+      ]);
+    } finally {
+      view.unmount();
+      mockAlertsNetwork = undefined;
+      useAlertsStore.getState().reset();
+    }
+  });
+
   it('notifies on held settlements and fresh fills, advancing the cursor without replaying older fills', async () => {
     mockAccountPublicKey = 'mid1alerts';
     mockFetchSpot.mockResolvedValue({
@@ -254,7 +491,8 @@ describe('usePredictionsRuntime', () => {
     const [address, cursor] = mockFetchUserFillsByTime.mock.calls[0]! as [string, number];
     expect(mockShowNotification).toHaveBeenCalledTimes(1);
     expect(mockShowNotification).toHaveBeenCalledWith(
-      deterministicNotificationId('predictions:settled:101') % 1_000_000_000,
+      deterministicNotificationId(`predictions_settled:${mockAccountPublicKey}:${getEffectiveNetworkName()}:101`) %
+        1_000_000_000,
       expect.any(String),
       expect.any(String),
       '/predictions/event/101'
