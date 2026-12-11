@@ -653,6 +653,35 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
     expect(screen.getByText('$74.40')).toBeInTheDocument();
   });
 
+  it('dismisses withdrawal authorization when a replacement quote fails and clears the credential', async () => {
+    mockHasHardwareProtector = false;
+    render(<PredictionsWithdraw />);
+    const amount = screen.getByTestId('predictions-withdraw-amount');
+    const submit = screen.getByTestId('predictions-withdraw-submit');
+
+    fireEvent.change(amount, { target: { value: '25' } });
+    await waitFor(() => expect(submit).toBeEnabled());
+    fireEvent.click(submit, { detail: 0 });
+    fireEvent.change(screen.getByTestId('predictions-withdraw-password'), { target: { value: 'stale-password' } });
+    expect(screen.getByTestId('predictions-withdraw-auth-confirm')).toBeEnabled();
+
+    mockQuoteWithdraw.mockRejectedValueOnce(new Error('quote unavailable'));
+    act(() => usePredictionsStore.setState({ slippageBps: 600 }));
+
+    await screen.findByText('predictionsFundingQuoteFailed');
+    expect(screen.queryByTestId('predictions-withdraw-password')).not.toBeInTheDocument();
+    expect(amount).toHaveValue('25');
+    expect(submit).toBeDisabled();
+    expect(mockExecuteWithdraw).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'retry' }));
+    await waitFor(() => expect(submit).toBeEnabled());
+    fireEvent.click(submit, { detail: 0 });
+    expect(screen.getByTestId('predictions-withdraw-password')).toHaveValue('');
+    expect(screen.getByTestId('predictions-withdraw-auth-confirm')).toBeDisabled();
+    expect(mockExecuteWithdraw).not.toHaveBeenCalled();
+  });
+
   it('handles software password withdrawal drawer, failure clearing, Perp sweep, and 429 transfer sync recovery', async () => {
     const { PredictionsError } = await import('lib/predictions/errors');
     mockHasHardwareProtector = false;
