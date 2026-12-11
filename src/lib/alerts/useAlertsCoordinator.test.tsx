@@ -3352,7 +3352,10 @@ describe('useAlertsCoordinator', () => {
         });
         for (let i = 0; i < 12; i++) await Promise.resolve();
       });
-      expect(sink).toHaveBeenCalledWith(expect.objectContaining({ alertId: 'ev_desk_1' }));
+      expect(sink).toHaveBeenCalledWith(
+        expect.objectContaining({ alertId: 'ev_desk_1' }),
+        expect.any(Function)
+      );
 
       // Next 60s poll after resolve must run again (finally resets syncRemote inFlight = false)
       await act(async () => {
