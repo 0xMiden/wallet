@@ -44,10 +44,12 @@ const DEFAULT_DISPATCH_DELAY_MS = 250;
 const DEFAULT_POLL_INTERVAL_MS = 60_000;
 const DEFAULT_WAIT_TIMEOUT_MS = 345 * 60_000;
 const DISPATCH_DEADLINE_ERROR = 'gate deadline expired before dispatch';
+const RELEASE_TAG = /^v\d+\.\d+\.\d+(?:-rc\.\d+)?$/;
 
 export function selectSuitesForEvent(event, request, suites = RELEASE_SUITES, { ref = 'main', isTag = false } = {}) {
   const all = [...suites, { ...NIGHTLY_SUITE, inputs: { request } }];
-  const trustedReleaseRef = ref === 'main' || (isTag && /^v\d+\.\d+\.\d+(?:-rc\.\d+)?$/.test(ref));
+  // A published release must run the child even if its tag subsequently fails child validation.
+  const trustedReleaseRef = event === 'release' || ref === 'main' || (isTag && RELEASE_TAG.test(ref));
   return all.map(suite => {
     if (event === 'schedule' && suite.cronOwned) {
       return { ...suite, run: false, skippedReason: 'its own nightly cron' };
@@ -229,13 +231,16 @@ export async function runReleaseE2eGate({
     throw error;
   }
 
-  let isTag = false;
-  if (remainingMs() > 0) {
+  let isTag = event === 'release';
+  if (!isTag && remainingMs() > 0) {
     try {
       await runGh(['api', `repos/${repo}/git/ref/tags/${ref}`, '--silent']);
       isTag = true;
-    } catch {
-      isTag = false;
+    } catch (error) {
+      if (RELEASE_TAG.test(ref) && suites.some(suite => suite.trustedReleaseRefOnly) &&
+          runLookupDiagnostic(error) !== 'run lookup failed (HTTP 404)') {
+        throw new Error(`Release E2E could not verify the Wallet release tag ${ref}`, { cause: error });
+      }
     }
   }
 

@@ -52,7 +52,7 @@ test('dispatches a release tag to the protected main workflow and binds its rece
         log: () => {},
         gh: async args => {
           if (args[1]?.includes('/commits/')) return { stdout: TARGET_SHA };
-          if (args[1]?.includes('/git/ref/tags/')) return { stdout: '' };
+          if (args[1]?.includes('/git/ref/tags/')) throw new Error('HTTP 502');
           if (args[1]?.includes('/e2e-live-push.yml/dispatches')) {
             assert.ok(args.includes('ref=main'));
             assert.ok(args.includes('inputs[source_ref]=v1.20.0'));
@@ -77,6 +77,25 @@ test('dispatches a release tag to the protected main workflow and binds its rece
       assert.equal(result.passed, passed);
     });
   }
+});
+
+test('does not skip live push when a manual release tag lookup fails ambiguously', async () => {
+  await assert.rejects(
+    runReleaseE2eGate({
+      repo: '0xMiden/wallet',
+      ref: 'v1.20.0',
+      event: 'workflow_dispatch',
+      request: 'release-e2e 42-1',
+      log: () => {},
+      warn: () => {},
+      gh: async args => {
+        if (args[1]?.includes('/commits/')) return { stdout: TARGET_SHA };
+        assert.match(args[1], /\/git\/ref\/tags\//);
+        throw new Error('HTTP 502');
+      }
+    }),
+    /could not verify the Wallet release tag/
+  );
 });
 
 test('requires the Falcon rotation journey on Chrome and iOS', () => {
