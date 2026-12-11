@@ -15,8 +15,11 @@ import {
   FIXTURE_PREDICTIONS_CONFIG,
   getVisualFixtureMode,
   NOW_MS,
+  putToStorage,
+  SPOT_FAUCET_MIDEN,
   type VisualFixtureMode
 } from './stubs';
+import { buildWatchlistStorageKey, type PersistedWatchlistData } from '../../../src/lib/markets/watchlist-store';
 import { usePerpsStore } from '../../../src/lib/perps/store';
 import { buildPredictionsPrefsStorageKey, usePredictionsStore } from '../../../src/lib/predictions/store';
 
@@ -37,6 +40,18 @@ export function seedMarketsFixtureStores(mode: VisualFixtureMode = getVisualFixt
   const predictionsLoading = mode === 'predictions-loading';
   const closeOnly = mode === 'closeOnly';
   const predPrefsKey = buildPredictionsPrefsStorageKey(ACCOUNT_PUB, 'testnet');
+  const watchlistKey = buildWatchlistStorageKey(ACCOUNT_PUB, 'testnet');
+
+  void putToStorage<PersistedWatchlistData>(watchlistKey, {
+    version: 1,
+    items: [
+      { key: `spot:${SPOT_FAUCET_MIDEN}`, kind: 'spot', id: SPOT_FAUCET_MIDEN, addedAt: NOW_MS - DAY_MS },
+      { key: 'perps:BTC', kind: 'perps', id: 'BTC', addedAt: NOW_MS - DAY_MS + 1 },
+      { key: 'predictions:101', kind: 'predictions', id: '101', addedAt: NOW_MS - DAY_MS + 2 }
+    ],
+    recentSearches: ['BTC', 'MIDEN'],
+    migratedPredictions: true
+  });
 
   usePerpsStore.setState({
     loaded: !loading,

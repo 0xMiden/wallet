@@ -563,6 +563,7 @@ test('captures unified Markets visual matrix and runs Grader v2.0 mechanical aud
   await page.setViewportSize({ width: 400, height: 800 });
   await page.goto('/?screen=markets-mobile&lens=pulse&surface=extension&dark=1');
   await expect(page.getByTestId('markets-pulse-view')).toBeVisible();
+  await expectSavedPulseRows();
   await captureWithRail('10-markets-sidepanel-400-dark.png', {
     screen: 'markets-sidepanel-400-dark',
     viewport: { width: 400, height: 800 },
@@ -632,6 +633,7 @@ test('captures unified Markets visual matrix and runs Grader v2.0 mechanical aud
     await page.waitForTimeout(80);
   }
   await expect(page.getByTestId('markets-pulse-view')).toBeVisible();
+  await expectSavedPulseRows();
   await captureWithRail('15-markets-reduced-motion-375-dark.png', {
     screen: 'markets-reduced-motion-375-dark',
     viewport: { width: 375, height: 812 },
