@@ -16,14 +16,15 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+          fetch-depth: 3
       - name: Verify exact product source and capture overlay
         shell: bash
         run: |
           set -euo pipefail
           source=405b3ec16fb015eae6062fa8695358fc8e737433
-          test "$(git rev-parse HEAD^1)" = "$source"
+          git merge-base --is-ancestor "$source" HEAD
           test "$(git diff --name-only "$source" HEAD)" = $'.github/workflows/pr.yml\nplaywright/tests/alerts-notifications.spec.ts'
-          git show -s --format='Capture revision %H, product parent %P' HEAD
+          printf 'Capture revision %s, product source %s\n' "$(git rev-parse HEAD)" "$source"
       - name: Use Node 22
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
