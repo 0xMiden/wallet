@@ -68,7 +68,10 @@ const TOKENS = [
   'negative-tint',
   'positive-tint-ink',
   'pending-tint-ink',
-  'negative-tint-ink'
+  'negative-tint-ink',
+  'well',
+  'lens-raised',
+  'lens-muted'
 ];
 
 describe.each([':root', '.dark'] as const)('design tokens in %s', selector => {
@@ -103,7 +106,10 @@ describe.each([':root', '.dark'] as const)('design tokens in %s', selector => {
     ['positive-tint-ink', 'page'],
     ['negative-tint-ink', 'page'],
     // StatusBadge's neutral tone (cancelled, reclaimed, unavailable, not connected).
-    ['ink', 'fill-pressed']
+    ['ink', 'fill-pressed'],
+    // MarketsLensRail well & raised pill contrast parity.
+    ['lens-muted', 'well'],
+    ['ink', 'lens-raised']
   ])('%s on %s reads at 4.5:1 or better', (text, surface) => {
     expect(contrast(vRequired(text), vRequired(surface))).toBeGreaterThanOrEqual(4.5);
   });

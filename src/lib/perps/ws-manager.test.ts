@@ -37,6 +37,127 @@ describe('perps ws-manager', () => {
     jest.useRealTimers();
   });
 
+  it('routes candle and order-book messages to the requested market and interval', () => {
+    const manager = buildPerpsWsManager({ wsUrl: 'wss://hl.test/ws', WebSocketCtor: FakeSocket });
+    const candle = jest.fn();
+    const book = jest.fn();
+    const candleSubscription = { type: 'candle', coin: 'BTC', interval: '1m' } as const;
+    const bookSubscription = { type: 'l2Book', coin: 'ETH', nSigFigs: 4 } as const;
+    const removeCandle = manager.subscribe(candleSubscription, candle);
+    const socket = FakeSocket.instances[0]!;
+    socket.emitOpen();
+    const removeBook = manager.subscribe(bookSubscription, book);
+
+    expect(socket.sent).toEqual([
+      { method: 'subscribe', subscription: candleSubscription },
+      { method: 'subscribe', subscription: bookSubscription }
+    ]);
+    socket.emitMessage({ channel: 'candle', data: { s: 'ETH', i: '1m' } });
+    socket.emitMessage({ channel: 'candle', data: { s: 'BTC', i: '5m' } });
+    socket.emitMessage({ channel: 'l2Book', data: { coin: 'BTC' } });
+    expect(candle).not.toHaveBeenCalled();
+    expect(book).not.toHaveBeenCalled();
+
+    const btcCandle = { s: 'BTC', i: '1m' };
+    const ethBook = { coin: 'ETH', levels: [[], []] };
+    socket.emitMessage({ channel: 'candle', data: btcCandle });
+    socket.emitMessage({ channel: 'l2Book', data: ethBook });
+    expect(candle).toHaveBeenCalledWith(btcCandle);
+    expect(book).toHaveBeenCalledWith(ethBook);
+
+    removeCandle();
+    removeBook();
+    removeBook();
+    expect(manager.getStatus()).toBe('disconnected');
+  });
+
+  it('deduplicates account subscriptions when the address casing differs', () => {
+    const manager = buildPerpsWsManager({ wsUrl: 'wss://hl.test/ws', WebSocketCtor: FakeSocket });
+    const first = jest.fn();
+    const second = jest.fn();
+    const subscription = { type: 'orderUpdates', user: '0xAB' } as const;
+    const removeFirst = manager.subscribe(subscription, first);
+    const removeSecond = manager.subscribe({ ...subscription, user: '0xab' }, second);
+    const socket = FakeSocket.instances[0]!;
+    socket.emitOpen();
+
+    expect(socket.sent).toEqual([{ method: 'subscribe', subscription }]);
+    socket.emitMessage(null);
+    socket.emitMessage({});
+    socket.onmessage?.({ data: 'not JSON' });
+    expect(first).not.toHaveBeenCalled();
+    expect(second).not.toHaveBeenCalled();
+    const update = [{ status: 'filled' }];
+    socket.emitMessage({ channel: 'orderUpdates', data: update });
+    expect(first).toHaveBeenCalledWith(update);
+    expect(second).toHaveBeenCalledWith(update);
+    expect(manager.isFeedStale()).toBe(false);
+
+    removeFirst();
+    removeSecond();
+    expect(socket.sent).toContainEqual({ method: 'unsubscribe', subscription });
+  });
+
+  it('retains a paused subscription and only reconnects once when resumed', () => {
+    const manager = buildPerpsWsManager({
+      wsUrl: 'wss://hl.test/ws',
+      WebSocketCtor: FakeSocket,
+      heartbeatMs: 1_000
+    });
+    const handler = jest.fn();
+    const subscription = { type: 'l2Book', coin: 'BTC' } as const;
+    manager.pause();
+    const unsubscribe = manager.subscribe(subscription, handler);
+    expect(FakeSocket.instances).toHaveLength(0);
+    expect(manager.isFeedStale()).toBe(false);
+
+    manager.resume();
+    const socket = FakeSocket.instances[0]!;
+    socket.emitOpen();
+    manager.resume();
+    jest.advanceTimersByTime(1_000);
+    expect(FakeSocket.instances).toHaveLength(1);
+    expect(socket.sent).toEqual([{ method: 'subscribe', subscription }, { method: 'ping' }]);
+
+    jest.spyOn(socket, 'close').mockImplementationOnce(() => {
+      throw new Error('Socket already closed');
+    });
+    manager.reset();
+    unsubscribe();
+    jest.advanceTimersByTime(2_000);
+    expect(manager.getStatus()).toBe('disconnected');
+    expect(FakeSocket.instances).toHaveLength(1);
+  });
+
+  it('retries when the socket cannot be constructed and stops retrying after unsubscribe', () => {
+    let attempts = 0;
+    class IntermittentSocket extends FakeSocket {
+      constructor(url: string) {
+        if (++attempts === 1) throw new Error('Socket unavailable');
+        super(url);
+      }
+    }
+    const status = jest.fn();
+    const manager = buildPerpsWsManager({
+      wsUrl: 'wss://hl.test/ws',
+      WebSocketCtor: IntermittentSocket,
+      reconnectBaseMs: 250,
+      onStatusChange: status
+    });
+    const unsubscribe = manager.subscribe({ type: 'allMids' }, jest.fn());
+
+    expect(manager.getStatus()).toBe('disconnected');
+    jest.advanceTimersByTime(250);
+    const socket = FakeSocket.instances[0]!;
+    socket.emitOpen();
+    expect(status.mock.calls).toEqual([['connecting'], ['disconnected'], ['connecting'], ['connected']]);
+    socket.close();
+    unsubscribe();
+    jest.advanceTimersByTime(1_000);
+    expect(attempts).toBe(2);
+    expect(manager.getStatus()).toBe('disconnected');
+  });
+
   it('multiplexes ref-counted subscriptions, deduplicates frames, and pauses/resumes cleanly', () => {
     const mgr = buildPerpsWsManager({
       wsUrl: 'wss://hl.test/ws',

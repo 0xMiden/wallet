@@ -13,6 +13,12 @@ const mockPortfolioObservationsClear = jest.fn();
 const mockPositionEventsClear = jest.fn();
 const mockPerpsTransfersClear = jest.fn();
 const mockPredictionsTransfersClear = jest.fn();
+const mockClaimPacketsClear = jest.fn();
+const mockClearMobileAlertsForWalletReset = jest.fn(async () => true);
+jest.mock('lib/mobile/native-notifications', () => ({
+  clearMobileAlertsForWalletReset: () => mockClearMobileAlertsForWalletReset()
+}));
+
 jest.mock('lib/miden/repo', () => ({
   db: {
     delete: () => mockDbDelete(),
@@ -33,6 +39,9 @@ jest.mock('lib/miden/repo', () => ({
   },
   predictionsTransfers: {
     clear: () => mockPredictionsTransfersClear()
+  },
+  claimPackets: {
+    clear: () => mockClaimPacketsClear()
   }
 }));
 
@@ -60,6 +69,13 @@ const mockBrowserStorageSet = jest.fn();
 jest.mock('webextension-polyfill', () => ({
   __esModule: true,
   default: {
+    runtime: {
+      onMessage: {
+        addListener: jest.fn(),
+        removeListener: jest.fn()
+      },
+      sendMessage: jest.fn()
+    },
     storage: {
       local: {
         get: (...args: unknown[]) => mockBrowserStorageGet(...args),
@@ -93,6 +109,41 @@ jest.mock('lib/miden/front/storage', () => ({
   putToStorage: (key: string, value: unknown) => mockPutToStorage(key, value)
 }));
 
+let mockAlertsHydrated = true;
+let mockAlertsProfileRegistered = false;
+let mockRetiredAlertsDevices: Array<{ id: string }> = [];
+const mockAlertsHydrate = jest.fn(async () => {
+  mockAlertsHydrated = true;
+});
+const mockSetAlertsRemoteSyncState = jest.fn((patch: { profileRegistered?: boolean }) => {
+  if (typeof patch.profileRegistered === 'boolean') {
+    mockAlertsProfileRegistered = patch.profileRegistered;
+  }
+});
+const mockDeleteRemoteProfile = jest.fn(async () => {
+  mockAlertsProfileRegistered = false;
+  return true;
+});
+jest.mock('lib/alerts/store', () => ({
+  useAlertsStore: {
+    getState: () => ({
+      hydrated: mockAlertsHydrated,
+      remoteSyncState: { profileRegistered: mockAlertsProfileRegistered, retiredDevices: mockRetiredAlertsDevices },
+      hydrate: () => mockAlertsHydrate(),
+      setRemoteSyncState: (patch: { profileRegistered?: boolean }) => mockSetAlertsRemoteSyncState(patch)
+    })
+  }
+}));
+jest.mock('lib/alerts/api-client', () => ({
+  sharedAlertsApiClient: {
+    deleteRemoteProfileBestEffort: (...args: unknown[]) =>
+      (mockDeleteRemoteProfile as (...a: unknown[]) => unknown)(...args)
+  }
+}));
+jest.mock('lib/remote-config/runtime', () => ({
+  getBridgeConfigSnapshot: () => ({ status: 'ready', config: null })
+}));
+
 jest.mock(
   '@capacitor/preferences',
   () => ({
@@ -101,14 +152,24 @@ jest.mock(
   { virtual: true }
 );
 
+import { ALERTS_STORE_STORAGE_KEY } from 'lib/alerts/constants';
 import { backupStorageEpoch } from 'lib/backup/state';
 import { BADGE_SEEN_STORAGE_KEY, BADGE_STORAGE_KEY } from 'lib/badges/types';
 import { CARRIED_MAINNET_CODE_STORAGE_KEY } from 'lib/carried-mainnet-code';
 import { getAccountsWriteQueue } from 'lib/miden/back/accounts-write-queue';
+import { encodeClaimLinkUrl } from 'lib/miden/claim-links/payload';
+import {
+  __resetPendingClaimLinksForTest,
+  acceptClaimLink,
+  getPendingClaimLink,
+  PENDING_CLAIM_LINK_KEY,
+  PENDING_CLAIM_TAKEN_KEY
+} from 'lib/miden/claim-links/pending-claim';
 import { inStorageTurn, putToStorage } from 'lib/miden/front/storage';
 import { primeNativeAssetId, resetNativeAssetCache } from 'lib/miden-chain/native-asset';
+import { PERPS_PREFS_STORAGE_KEY } from 'lib/perps/config';
 import { isDesktop, isExtension, isMobile } from 'lib/platform';
-import { DESKTOP_STORAGE_PREFIX } from 'lib/platform/storage-adapter';
+import { CapacitorStorage, DESKTOP_STORAGE_PREFIX } from 'lib/platform/storage-adapter';
 import {
   PLATFORM_CREDENTIALS_STORAGE_KEY,
   PLATFORM_RESET_STORAGE_KEY,
@@ -121,20 +182,41 @@ import {
   clearClientStorage,
   clearClientStorageAfterRestore,
   clearStorage,
+  deleteRegisteredRemoteAlertsProfileBestEffort,
   PENDING_ADMISSION_STORAGE_KEY,
   PRESERVED_STORAGE_KEYS,
   resetStorageDestructive,
   SETUP_WIPE_KEPT_KEYS
 } from './reset';
 
+const PENDING_CLAIM_URL = encodeClaimLinkUrl({
+  mode: 'individual',
+  network: 'testnet',
+  slotCount: 1,
+  slotIndex: 0,
+  createdAtBlock: 100,
+  reclaimHeight: 500,
+  senderAccountIdHex: '0x112233445566778899001122334455',
+  faucetIdHex: '0x998877665544332211009988776655',
+  amounts: [100n],
+  keyBytes: new Uint8Array(16).fill(0xa5)
+});
+
 beforeEach(() => {
   jest.clearAllMocks();
+  mockAlertsHydrated = true;
+  mockAlertsProfileRegistered = false;
+  mockRetiredAlertsDevices = [];
+  mockAlertsHydrate.mockClear();
+  mockSetAlertsRemoteSyncState.mockClear();
+  mockDeleteRemoteProfile.mockClear();
   mockStorageTurnTails.clear();
   mockStorageTurnObservers.clear();
   mockInStorageTurn.mockClear();
   mockPutToStorage.mockReset().mockResolvedValue(undefined);
   localStorage.clear();
   sessionStorage.clear();
+  __resetPendingClaimLinksForTest();
   (isMobile as jest.Mock).mockReturnValue(false);
   (isDesktop as jest.Mock).mockReturnValue(false);
   (isExtension as jest.Mock).mockReturnValue(false);
@@ -148,6 +230,7 @@ beforeEach(() => {
     mockPositionEventsClear,
     mockPerpsTransfersClear,
     mockPredictionsTransfersClear,
+    mockClaimPacketsClear,
     mockBrowserStorageRemove,
     mockForgetDeveloperNetworkChoice,
     _g.__resetTest.prefStub.remove
@@ -159,11 +242,44 @@ beforeEach(() => {
   mockBrowserStorageSet.mockReset().mockResolvedValue(undefined);
 });
 
+describe('pending claim links across wallet setup and replacement', () => {
+  it.each([
+    ['destructive reset', resetStorageDestructive],
+    ['committed restore', clearClientStorageAfterRestore]
+  ] as const)('clears the pending bearer and suppresses its launch replay after %s', async (_label, wipe) => {
+    expect(acceptClaimLink(PENDING_CLAIM_URL, 1_000, { fromLaunch: true })).toBe(true);
+    expect(getPendingClaimLink()?.url).toBe(PENDING_CLAIM_URL);
+
+    await wipe();
+
+    expect(sessionStorage.getItem(PENDING_CLAIM_LINK_KEY)).toBeNull();
+    expect(getPendingClaimLink()).toBeNull();
+    expect(JSON.parse(sessionStorage.getItem(PENDING_CLAIM_TAKEN_KEY) ?? '[]')).toEqual([
+      expect.stringMatching(/^[0-9a-f]{64}$/)
+    ]);
+
+    __resetPendingClaimLinksForTest();
+    expect(acceptClaimLink(PENDING_CLAIM_URL, 4_000, { fromLaunch: true })).toBe(false);
+    expect(getPendingClaimLink()).toBeNull();
+  });
+
+  it('carries an incoming claim into the wallet during soft setup', async () => {
+    expect(acceptClaimLink(PENDING_CLAIM_URL, 1_000)).toBe(true);
+
+    await clearStorage();
+
+    expect(getPendingClaimLink()?.url).toBe(PENDING_CLAIM_URL);
+    expect(sessionStorage.getItem(PENDING_CLAIM_LINK_KEY)).toBe(PENDING_CLAIM_URL);
+  });
+});
+
 const extensionWipes: Array<[string, () => Promise<void>]> = [
   ['setup', () => clearStorage(false)],
   ['options', () => resetStorageDestructive()],
   ['developer', () => resetStorageDestructive({ keepEndpointOverride: false })]
 ];
+const alertsResetMarker = () => ({ version: 1, storageEpoch: expect.any(String), pendingMismatchAccount: null });
+const desktopAlertsKey = `${DESKTOP_STORAGE_PREFIX}${ALERTS_STORE_STORAGE_KEY}`;
 it.each(extensionWipes)(
   'journals credential IDs before the %s wipe without reentering its account turn',
   async (_name, wipe) => {
@@ -226,6 +342,7 @@ describe('clearStorage', () => {
     expect(mockPositionEventsClear).toHaveBeenCalledTimes(2);
     expect(mockPerpsTransfersClear).toHaveBeenCalledTimes(1);
     expect(mockPredictionsTransfersClear).toHaveBeenCalledTimes(1);
+    expect(mockClaimPacketsClear).toHaveBeenCalledTimes(1);
   });
   it('clears the transactions table by default and never deletes the DB', async () => {
     await clearStorage();
@@ -236,6 +353,7 @@ describe('clearStorage', () => {
     expect(mockSpendingLimitsClear).toHaveBeenCalled();
     expect(mockPerpsTransfersClear).toHaveBeenCalled();
     expect(mockPredictionsTransfersClear).toHaveBeenCalled();
+    expect(mockClaimPacketsClear).toHaveBeenCalled();
     // db.delete() would force every other open handle closed and leave the
     // page Dexie connection unrecoverable — see commit message.
     expect(mockDbDelete).not.toHaveBeenCalled();
@@ -252,23 +370,38 @@ describe('clearStorage', () => {
 
   const OVERRIDE = { networkName: 'localnet', rpcUrl: 'https://rpc.custom' };
 
-  it('removes every Preferences key but the kept ones on mobile, and never clears or writes', async () => {
+  it('preserves kept Preferences keys and writes only the alert reset fence on mobile', async () => {
     (isMobile as jest.Mock).mockReturnValue(true);
     _g.__resetTest.prefStub.keys.mockResolvedValue({ keys: ['endpoint_overrides', 'vault_key', 'accounts'] });
+    const write = jest.spyOn(CapacitorStorage.prototype, 'set').mockResolvedValue(undefined);
 
-    await clearStorage();
+    try {
+      await clearStorage();
 
-    expect(_g.__resetTest.prefStub.remove.mock.calls).toEqual([[{ key: 'vault_key' }], [{ key: 'accounts' }]]);
-    expect(_g.__resetTest.prefStub.clear).not.toHaveBeenCalled();
-    expect(_g.__resetTest.prefStub.set).not.toHaveBeenCalled();
+      expect(_g.__resetTest.prefStub.remove.mock.calls).toEqual([[{ key: 'vault_key' }], [{ key: 'accounts' }]]);
+      expect(_g.__resetTest.prefStub.clear).not.toHaveBeenCalled();
+      expect(write.mock.calls).toEqual([[{ [ALERTS_STORE_STORAGE_KEY]: alertsResetMarker() }]]);
+    } finally {
+      write.mockRestore();
+    }
   });
 
-  it('rejects when listing the Preferences keys fails, and removes nothing', async () => {
+  it('preserves saved alerts when listing the Preferences keys fails', async () => {
     jest.mocked(isMobile).mockReturnValue(true);
     _g.__resetTest.prefStub.keys.mockRejectedValue(new Error('bridge down'));
+    const savedAlerts = { version: 1, storageEpoch: 'prior', rulesByScope: { private: ['price-rule'] } };
+    const data = { [ALERTS_STORE_STORAGE_KEY]: savedAlerts };
+    const write = jest.spyOn(CapacitorStorage.prototype, 'set').mockImplementation(async value => {
+      Object.assign(data, value);
+    });
 
-    await expect(clearStorage()).rejects.toThrow('bridge down');
-    expect(_g.__resetTest.prefStub.remove).not.toHaveBeenCalled();
+    try {
+      await expect(clearStorage()).rejects.toThrow('bridge down');
+      expect(_g.__resetTest.prefStub.remove).not.toHaveBeenCalled();
+      expect(data[ALERTS_STORE_STORAGE_KEY]).toEqual(savedAlerts);
+    } finally {
+      write.mockRestore();
+    }
   });
 
   it('rejects when a Preferences removal fails, having never offered a kept key for removal', async () => {
@@ -281,7 +414,7 @@ describe('clearStorage', () => {
     expect(removed).not.toContain('endpoint_overrides');
   });
 
-  it('removes every localStorage key but the kept ones in their desktop form, and never clears or writes', async () => {
+  it('removes wallet localStorage keys while preserving the endpoint override and the new alerts reset marker', async () => {
     (isDesktop as jest.Mock).mockReturnValue(true);
     localStorage.setItem('miden_wallet_endpoint_overrides', JSON.stringify(OVERRIDE));
     localStorage.setItem('miden_wallet_vault_key', 'v');
@@ -292,17 +425,18 @@ describe('clearStorage', () => {
     try {
       await clearStorage();
 
-      expect(Object.keys(localStorage)).toEqual(['miden_wallet_endpoint_overrides']);
+      expect(Object.keys(localStorage).sort()).toEqual([desktopAlertsKey, 'miden_wallet_endpoint_overrides'].sort());
       expect(localStorage.getItem('miden_wallet_endpoint_overrides')).toBe(JSON.stringify(OVERRIDE));
       expect(clearSpy).not.toHaveBeenCalled();
-      expect(setSpy).not.toHaveBeenCalled();
+      expect(setSpy).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(localStorage.getItem(desktopAlertsKey)!)).toEqual(alertsResetMarker());
     } finally {
       clearSpy.mockRestore();
       setSpy.mockRestore();
     }
   });
 
-  it('removes every extension key but the kept ones in one call, and never clears or writes', async () => {
+  it('removes extension wallet data in one call and writes only the new alerts reset marker', async () => {
     (isExtension as jest.Mock).mockReturnValue(true);
     mockBrowserStorageGet.mockResolvedValue({ endpoint_overrides: OVERRIDE, vault_key: 'v', accounts: [] });
 
@@ -311,7 +445,24 @@ describe('clearStorage', () => {
     expect(mockBrowserStorageGet).toHaveBeenCalledWith(null);
     expect(mockBrowserStorageRemove.mock.calls).toEqual([[['vault_key', 'accounts']]]);
     expect(mockBrowserStorageClear).not.toHaveBeenCalled();
-    expect(mockBrowserStorageSet).not.toHaveBeenCalled();
+    expect(mockBrowserStorageSet.mock.calls).toEqual([[{ [ALERTS_STORE_STORAGE_KEY]: alertsResetMarker() }]]);
+  });
+
+  it('replaces existing alert data with a new empty generation before removing extension wallet keys', async () => {
+    jest.mocked(isExtension).mockReturnValue(true);
+    mockBrowserStorageGet.mockResolvedValue({
+      [ALERTS_STORE_STORAGE_KEY]: { storageEpoch: 'previous', rulesByScope: { private: ['old_rule'] } },
+      vault_key: 'v'
+    });
+
+    await clearStorage(false);
+
+    expect(mockBrowserStorageSet.mock.calls).toEqual([[{ [ALERTS_STORE_STORAGE_KEY]: alertsResetMarker() }]]);
+    expect(mockBrowserStorageSet.mock.calls[0]?.[0]?.[ALERTS_STORE_STORAGE_KEY]?.storageEpoch).not.toBe('previous');
+    expect(mockBrowserStorageSet.mock.invocationCallOrder[0]!).toBeLessThan(
+      mockBrowserStorageRemove.mock.invocationCallOrder[0]!
+    );
+    expect(mockBrowserStorageRemove.mock.calls).toEqual([[['vault_key']]]);
   });
 
   it('makes no removal call on the extension when only kept keys exist', async () => {
@@ -354,12 +505,22 @@ describe('clearStorage', () => {
     expect(mockBrowserStorageRemove.mock.calls).toEqual([[['endpoint_overrides', 'vault_key']]]);
   });
 
-  it('rejects when listing the extension keys fails, and removes nothing', async () => {
+  it('preserves saved alerts when listing the extension keys fails', async () => {
     jest.mocked(isExtension).mockReturnValue(true);
-    mockBrowserStorageGet.mockRejectedValue(new Error('storage down'));
+    const savedAlerts = { version: 1, storageEpoch: 'prior', rulesByScope: { private: ['price-rule'] } };
+    const data = { [ALERTS_STORE_STORAGE_KEY]: savedAlerts };
+    mockBrowserStorageGet.mockImplementation(async key => {
+      if (key === null) throw new Error('storage down');
+      return {};
+    });
+    mockBrowserStorageSet.mockImplementation(async value => {
+      Object.assign(data, value);
+    });
 
     await expect(clearStorage()).rejects.toThrow('storage down');
+    expect(mockBrowserStorageGet).toHaveBeenCalledWith(null);
     expect(mockBrowserStorageRemove).not.toHaveBeenCalled();
+    expect(data[ALERTS_STORE_STORAGE_KEY]).toEqual(savedAlerts);
   });
 
   // The key-value store holds the vault, so a wipe that stops partway never leaves a wallet that
@@ -417,6 +578,36 @@ async function announcementsSeeingTheKeyGone(clear: () => unknown): Promise<bool
 }
 
 describe('resetStorageDestructive', () => {
+  it('clears mobile alert delivery and buffered actions only during a destructive wipe', async () => {
+    (isMobile as jest.Mock).mockReturnValue(true);
+    _g.__resetTest.prefStub.keys.mockResolvedValue({ keys: ['vault_key'] });
+
+    await clearStorage();
+    expect(mockClearMobileAlertsForWalletReset).not.toHaveBeenCalled();
+
+    await resetStorageDestructive();
+
+    expect(mockClearMobileAlertsForWalletReset).toHaveBeenCalledTimes(1);
+    const [clearedAlerts] = mockClearMobileAlertsForWalletReset.mock.invocationCallOrder;
+    expect(clearedAlerts).toBeGreaterThan(_g.__resetTest.prefStub.remove.mock.invocationCallOrder.at(-1));
+    expect(clearedAlerts!).toBeLessThan(mockDbDelete.mock.invocationCallOrder[0]!);
+  });
+
+  it('finishes the wipe and reports incomplete native alert cleanup without logging native data', async () => {
+    (isMobile as jest.Mock).mockReturnValue(true);
+    const warning = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    mockClearMobileAlertsForWalletReset.mockRejectedValueOnce(new Error('native details'));
+    try {
+      await expect(resetStorageDestructive()).resolves.toBeUndefined();
+
+      expect(mockDbDelete).toHaveBeenCalledTimes(1);
+      expect(mockDbOpen).toHaveBeenCalledTimes(1);
+      expect(warning).toHaveBeenCalledWith('[WalletReset] Native wallet alert cleanup did not complete');
+    } finally {
+      warning.mockRestore();
+    }
+  });
+
   it('drops and reopens the IndexedDB and keeps only the endpoint override', async () => {
     (isExtension as jest.Mock).mockReturnValue(true);
     mockBrowserStorageGet.mockResolvedValue({
@@ -453,7 +644,7 @@ describe('resetStorageDestructive', () => {
     await resetStorageDestructive();
 
     expect(mockBrowserStorageRemove.mock.calls).toEqual([[['vault_key']]]);
-    expect(mockBrowserStorageSet).not.toHaveBeenCalled();
+    expect(mockBrowserStorageSet.mock.calls).toEqual([[{ [ALERTS_STORE_STORAGE_KEY]: alertsResetMarker() }]]);
   });
 
   it('clears the endpoint override when asked not to keep it', async () => {
@@ -464,7 +655,7 @@ describe('resetStorageDestructive', () => {
     await resetStorageDestructive({ keepEndpointOverride: false });
 
     expect(mockBrowserStorageRemove.mock.calls).toEqual([[['endpoint_overrides', 'vault_key']]]);
-    expect(mockBrowserStorageSet).not.toHaveBeenCalled();
+    expect(mockBrowserStorageSet.mock.calls).toEqual([[{ [ALERTS_STORE_STORAGE_KEY]: alertsResetMarker() }]]);
   });
 
   it('strips the developer marker before the key-value clear and the database delete', async () => {
@@ -538,6 +729,7 @@ describe('resetStorageDestructive', () => {
     expect(mockPositionEventsClear).toHaveBeenCalledTimes(1);
     expect(mockPerpsTransfersClear).toHaveBeenCalledTimes(1);
     expect(mockPredictionsTransfersClear).toHaveBeenCalledTimes(1);
+    expect(mockClaimPacketsClear).toHaveBeenCalledTimes(1);
   });
 
   it('still drops the developer network choice, and rejects with the delete error, when the delete rejects', async () => {
@@ -654,6 +846,7 @@ describe('clearClientStorage', () => {
     expect(mockPositionEventsClear).toHaveBeenCalledTimes(1);
     expect(mockPerpsTransfersClear).toHaveBeenCalledTimes(1);
     expect(mockPredictionsTransfersClear).toHaveBeenCalledTimes(1);
+    expect(mockClaimPacketsClear).toHaveBeenCalledTimes(1);
 
     expect(Object.keys(localStorage)).toEqual(['miden_wallet_endpoint_overrides']);
     expect(sessionStorage.getItem('open-link:taken')).toBe(
@@ -809,14 +1002,31 @@ describe('announcing a storage clear', () => {
   });
 });
 
-describe('badge storage reset serialization', () => {
-  it.each(['extension', 'mobile', 'desktop', 'client'] as const)(
-    'removes an in-flight seen write from the reset snapshot (%s)',
-    async mode => {
+describe('wallet storage reset serialization', () => {
+  const cases = (['extension', 'mobile', 'desktop', 'client'] as const).flatMap(mode => [
+    {
+      mode,
+      label: 'badge seen',
+      turn: BADGE_STORAGE_KEY,
+      key: BADGE_SEEN_STORAGE_KEY,
+      value: ['first-send']
+    },
+    {
+      mode,
+      label: 'Perps preferences',
+      turn: PERPS_PREFS_STORAGE_KEY,
+      key: PERPS_PREFS_STORAGE_KEY,
+      value: { proMode: true }
+    }
+  ]);
+
+  it.each(cases)(
+    'removes an in-flight $label write from the reset snapshot ($mode)',
+    async ({ mode, turn, key, value }) => {
       const desktop = mode === 'desktop' || mode === 'client';
       const values = new Map<string, unknown>([['vault_check', 'v']]);
       const removed = new Set<string>();
-      const seenDesktopKey = `${DESKTOP_STORAGE_PREFIX}${BADGE_SEEN_STORAGE_KEY}`;
+      const desktopKey = `${DESKTOP_STORAGE_PREFIX}${key}`;
       const vaultDesktopKey = `${DESKTOP_STORAGE_PREFIX}vault_check`;
       let releaseWrite!: () => void;
       const writeGate = new Promise<void>(resolve => {
@@ -844,13 +1054,13 @@ describe('badge storage reset serialization', () => {
       let writer: Promise<unknown> | undefined;
       let removeSpy: jest.SpyInstance | undefined;
       const resetTurnObserver = (name: string) => {
-        if (name === BADGE_STORAGE_KEY) signalResetTurn();
+        if (name === turn) signalResetTurn();
       };
 
       if (mode === 'extension') {
         jest.mocked(isExtension).mockReturnValue(true);
-        mockBrowserStorageGet.mockImplementation(async () => {
-          signalSnapshot();
+        mockBrowserStorageGet.mockImplementation(async (keys: string[] | null) => {
+          if (keys === null) signalSnapshot();
           return Object.fromEntries(values);
         });
         mockBrowserStorageRemove.mockImplementation(async (keys: string[]) => {
@@ -894,7 +1104,7 @@ describe('badge storage reset serialization', () => {
       });
 
       try {
-        writer = inStorageTurn(BADGE_STORAGE_KEY, () => putToStorage(BADGE_SEEN_STORAGE_KEY, ['first-send']));
+        writer = inStorageTurn(turn, () => putToStorage(key, value));
         await writeStarted;
         mockStorageTurnObservers.add(resetTurnObserver);
         resetPromise = mode === 'client' ? clearClientStorage() : clearStorage(false);
@@ -906,22 +1116,9 @@ describe('badge storage reset serialization', () => {
         releaseWrite();
         await Promise.all([writer, resetPromise]);
 
-        const seenRemoved =
-          mode === 'extension'
-            ? mockBrowserStorageRemove.mock.calls.some(
-                ([keys]) => Array.isArray(keys) && keys.includes(BADGE_SEEN_STORAGE_KEY)
-              )
-            : mode === 'mobile'
-              ? (_g.__resetTest.prefStub.remove as jest.Mock).mock.calls.some(
-                  ([arg]) => arg?.key === BADGE_SEEN_STORAGE_KEY
-                )
-              : removed.has(BADGE_SEEN_STORAGE_KEY);
-        const seenLeft =
-          mode === 'extension' || mode === 'mobile'
-            ? values.has(BADGE_SEEN_STORAGE_KEY)
-            : localStorage.getItem(seenDesktopKey) !== null;
-        expect(seenRemoved).toBe(true);
-        expect(seenLeft).toBe(false);
+        expect(removed.has(key)).toBe(true);
+        const stored = desktop ? localStorage.getItem(desktopKey) !== null : values.has(key);
+        expect(stored).toBe(false);
         expect(resetQueuedBeforeSnapshot).toBe(true);
       } finally {
         mockStorageTurnObservers.delete(resetTurnObserver);
@@ -1064,7 +1261,7 @@ describe('the bridge config documents', () => {
 
     await clearStorage();
 
-    expect(desktopKeys()).toEqual(DOCUMENTS.map(key => `miden_wallet_${key}`).sort());
+    expect(desktopKeys()).toEqual([...DOCUMENTS.map(key => `miden_wallet_${key}`), desktopAlertsKey].sort());
   });
 
   it('survive the wallet-setup wipe on the extension, which removes the rest', async () => {
@@ -1125,5 +1322,74 @@ describe('the Explore catalog version floor', () => {
     await clearClientStorage();
 
     expect(Object.keys(localStorage)).toEqual(['miden_wallet_explore_config_floor_v1']);
+  });
+
+  it('starts remote profile cleanup for retired-only Alerts bindings on reset', async () => {
+    mockAlertsHydrated = false;
+    mockRetiredAlertsDevices = [{ id: 'retired-alerts-device' }];
+
+    await expect(deleteRegisteredRemoteAlertsProfileBestEffort(600)).resolves.toBe(true);
+    expect(mockAlertsHydrate).toHaveBeenCalledTimes(1);
+    expect(mockDeleteRemoteProfile).toHaveBeenCalledWith(expect.anything(), { timeoutMs: 600 });
+  });
+
+  it('skips remote profile delete when profileRegistered is false and deletes once when registered', async () => {
+    mockAlertsProfileRegistered = false;
+    await resetStorageDestructive();
+    expect(mockDeleteRemoteProfile).not.toHaveBeenCalled();
+
+    mockAlertsHydrated = false;
+    mockAlertsProfileRegistered = true;
+    await resetStorageDestructive();
+    expect(mockAlertsHydrate).toHaveBeenCalledTimes(1);
+    expect(mockDeleteRemoteProfile).toHaveBeenCalledTimes(1);
+    expect(mockDeleteRemoteProfile).toHaveBeenCalledWith(expect.anything(), { timeoutMs: 800 });
+    expect(mockAlertsProfileRegistered).toBe(false);
+
+    // Repeating resetStorageDestructive after cleanup does not re-issue remote delete
+    await resetStorageDestructive();
+    expect(mockDeleteRemoteProfile).toHaveBeenCalledTimes(1);
+
+    // Custom timeoutMs forwarding + boolean return value
+    mockAlertsProfileRegistered = true;
+    await expect(deleteRegisteredRemoteAlertsProfileBestEffort(600)).resolves.toBe(true);
+    expect(mockDeleteRemoteProfile).toHaveBeenLastCalledWith(expect.anything(), { timeoutMs: 600 });
+
+    mockAlertsProfileRegistered = true;
+    mockDeleteRemoteProfile.mockResolvedValueOnce(false);
+    await expect(deleteRegisteredRemoteAlertsProfileBestEffort(600)).resolves.toBe(false);
+    expect(mockAlertsProfileRegistered).toBe(true);
+    expect(mockSetAlertsRemoteSyncState).not.toHaveBeenCalled();
+
+    // Non-fatal catch returns boolean false
+    mockAlertsHydrated = false;
+    mockAlertsHydrate.mockRejectedValueOnce(new Error('hydrate err'));
+    await expect(deleteRegisteredRemoteAlertsProfileBestEffort(600)).resolves.toBe(false);
+  });
+
+  it('leaves remote Alerts intact when preparing the reset fails', async () => {
+    mockAlertsProfileRegistered = true;
+    const failure = new Error('network choice could not be cleared');
+    mockForgetDeveloperNetworkChoice.mockRejectedValueOnce(failure);
+
+    await expect(resetStorageDestructive()).rejects.toBe(failure);
+
+    expect(mockDeleteRemoteProfile).not.toHaveBeenCalled();
+    expect(mockDbDelete).not.toHaveBeenCalled();
+  });
+
+  it('cleans up remote Alerts once before locking and wiping the wallet', async () => {
+    mockAlertsProfileRegistered = true;
+    const beforeWipe = jest.fn(async () => {
+      expect(mockForgetDeveloperNetworkChoice).toHaveBeenCalledTimes(1);
+      expect(mockDeleteRemoteProfile).toHaveBeenCalledTimes(1);
+      expect(mockDbDelete).not.toHaveBeenCalled();
+    });
+
+    await resetStorageDestructive({ cleanupTimeoutMs: 600, beforeWipe });
+
+    expect(beforeWipe).toHaveBeenCalledTimes(1);
+    expect(mockDeleteRemoteProfile).toHaveBeenCalledWith(expect.anything(), { timeoutMs: 600 });
+    expect(mockDbDelete).toHaveBeenCalledTimes(1);
   });
 });

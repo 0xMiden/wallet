@@ -1,4 +1,4 @@
-import { buildHip4InfoClient, invertCandlesForSide1 } from './info-client';
+import { buildHip4InfoClient, invertCandlesForSide1, normalizeHip4Markets } from './info-client';
 
 function jsonRes(body: unknown): Response {
   return {
@@ -90,6 +90,185 @@ describe('HIP-4 info client', () => {
     expect(book.noAsks).toEqual([{ px: '0.29', sz: '20', n: 1 }]);
   });
 
+  it.each([
+    { label: 'last', usdc: { coin: '#50', midPx: '0.25' }, yesPx: '0.25', observedYesProbability: 0.25 },
+    { label: 'the only quote', usdc: {}, yesPx: '0.5', observedYesProbability: null }
+  ])('C-14 ignores a bare same-base non-USDC quote when it is $label', ({ usdc, yesPx, observedYesProbability }) => {
+    const { outcomes } = normalizeHip4Markets(
+      { outcomes: [{ outcome: 5, name: 'Open market' }] },
+      [],
+      [
+        {
+          tokens: [
+            { index: 0, name: 'USDC' },
+            { index: 1, name: 'USDH' },
+            { index: 2, name: '#50' }
+          ],
+          universe: [
+            { index: 0, name: '#50/USDC', tokens: [2, 0] },
+            { index: 1, name: '#50/USDH', tokens: [2, 1] }
+          ]
+        },
+        [usdc, { coin: '#50', midPx: '0.75' }]
+      ]
+    );
+    expect(outcomes).toEqual([expect.objectContaining({ outcomeId: 5, yesPx, observedYesProbability })]);
+  });
+
+  it.each([
+    ['0', 0],
+    ['1', 1],
+    ['', null],
+    [null, null]
+  ] as const)('keeps actual mark-only observations for odds alerts (%s)', (markPx, observedYesProbability) => {
+    const { outcomes } = normalizeHip4Markets(
+      { outcomes: [{ outcome: 5, name: 'Open market' }] },
+      [],
+      [
+        {
+          tokens: [
+            { index: 0, name: 'USDC' },
+            { index: 1, name: '#50' }
+          ],
+          universe: [{ index: 0, name: '#50/USDC', tokens: [1, 0] }]
+        },
+        [{ coin: '#50/USDC', midPx: null, markPx }]
+      ]
+    );
+    expect(outcomes).toHaveLength(1);
+    expect(outcomes[0]).toMatchObject({ yesPx: '0.5', observedYesProbability });
+  });
+
+  it('keeps the displayed settled price without publishing it as an odds observation', () => {
+    const { outcomes } = normalizeHip4Markets(
+      {
+        outcomes: [
+          { outcome: 5, name: 'Open' },
+          { outcome: 6, name: 'Closed by outcome', settled: true },
+          { outcome: 7, name: 'Closed by question' }
+        ],
+        questions: [{ question: 2, namedOutcomes: [7], settledNamedOutcomes: [7] }]
+      },
+      [],
+      [
+        {
+          tokens: [
+            { index: 0, name: 'USDC' },
+            { index: 1, name: '#50' },
+            { index: 2, name: '#60' },
+            { index: 3, name: '#70' }
+          ],
+          universe: [
+            { index: 0, name: '#50/USDC', tokens: [1, 0] },
+            { index: 1, name: '#60/USDC', tokens: [2, 0] },
+            { index: 2, name: '#70/USDC', tokens: [3, 0] }
+          ]
+        },
+        ['#50/USDC', '#60/USDC', '#70/USDC'].map(coin => ({ coin, midPx: '0.65', markPx: '0.65' }))
+      ]
+    );
+
+    expect(outcomes).toMatchObject([
+      { outcomeId: 5, settled: false, yesPx: '0.65', observedYesProbability: 0.65 },
+      { outcomeId: 6, settled: true, yesPx: '0.65', observedYesProbability: null },
+      { outcomeId: 7, settled: true, yesPx: '0.65', observedYesProbability: null }
+    ]);
+  });
+
+  it('normalizes sparse spot responses and groups open and settled outcomes together', () => {
+    const { outcomes, groups } = normalizeHip4Markets(
+      {
+        outcomes: [
+          { outcome: 5, name: 'Open market' },
+          { outcome: 6, name: 'Settled group member' },
+          { outcome: 7, name: 'Standalone outcome' },
+          { outcome: 8, name: 'Live market without a price' }
+        ],
+        questions: [{ question: 2, outcomes: [5, 6], settledNamedOutcomes: [6] }]
+      },
+      [],
+      [
+        {
+          tokens: [
+            { index: 0, name: 'USDC' },
+            { index: 1, name: '+50' },
+            { index: 2, name: '#70' }
+          ],
+          universe: [
+            { index: 0, name: 'Open/USDC', tokens: [1, 0] },
+            { index: 1, name: '#70', tokens: [2, 0] }
+          ]
+        },
+        [{ midPx: '0.123456', dayNtlVlm: '15' }, { coin: '#70/USDC', midPx: '1', dayNtlVlm: 'NaN' }, {}]
+      ]
+    );
+
+    expect(outcomes).toMatchObject([
+      { outcomeId: 5, questionId: 2, yesPx: '0.12346', noPx: '0.87654', markPx: '0.12346', settled: false },
+      { outcomeId: 6, questionId: 2, yesPx: '0.5', dayNtlVlm: '0', settled: true },
+      { outcomeId: 7, yesPx: '0.5', markPx: '0.5', settled: false }
+    ]);
+    expect(groups).toMatchObject([
+      {
+        groupKey: 'q:2',
+        outcomes: [{ outcomeId: 5 }, { outcomeId: 6 }],
+        totalDayNtlVlm: 15,
+        settled: false
+      },
+      { groupKey: 'o:7', title: 'Standalone outcome', totalDayNtlVlm: 0, settled: false }
+    ]);
+  });
+
+  it('keeps a fully settled question visible without spot metadata or quotes', () => {
+    const { outcomes, groups } = normalizeHip4Markets(
+      {
+        outcomes: [
+          { outcome: 5, name: 'First settled option' },
+          { outcome: 6, name: 'Second settled option' },
+          { outcome: -1, name: 'Unassigned option' }
+        ],
+        questions: [
+          { question: 2, name: 'Closed question', namedOutcomes: [5, 6], settledNamedOutcomes: [5, 6] },
+          { question: -0.5, namedOutcomes: [5] }
+        ]
+      },
+      [],
+      [{}, []]
+    );
+
+    expect(outcomes).toMatchObject([
+      { outcomeId: 5, settled: true, questionId: 2, yesPx: '0.5' },
+      { outcomeId: 6, settled: true, questionId: 2, yesPx: '0.5' }
+    ]);
+    expect(groups).toMatchObject([{ groupKey: 'q:2', title: 'Closed question', settled: true }]);
+  });
+
+  it('normalizes winning-side-only settlements and leaves unresolved results uncached', async () => {
+    const fetchImpl = jest
+      .fn()
+      .mockResolvedValueOnce(jsonRes({ winningSide: 0 }))
+      .mockResolvedValueOnce(jsonRes({ winningSide: 1 }))
+      .mockResolvedValueOnce(jsonRes({ settledAt: 1 }))
+      .mockResolvedValueOnce(jsonRes({ settledPx: ['0.4', '0.6'] }));
+    const info = buildHip4InfoClient({ apiUrl: 'https://api.example', fetchImpl, storage: createMemoryStorage() });
+
+    await expect(info.fetchSettledOutcome(5)).resolves.toMatchObject({
+      winningSide: 0,
+      settledPxBySide: ['1', '0']
+    });
+    await expect(info.fetchSettledOutcome(6)).resolves.toMatchObject({
+      winningSide: 1,
+      settledPxBySide: ['0', '1']
+    });
+    await expect(info.fetchSettledOutcome(7)).resolves.toBeNull();
+    await expect(info.fetchSettledOutcome(7)).resolves.toMatchObject({
+      winningSide: null,
+      settleFractionSide0: 0.4,
+      settledPxBySide: ['0.4', '0.6']
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(4);
+  });
+
   it('inverts NO-side candles cleanly and caches immutable settledOutcome responses', async () => {
     const calls: number[] = [];
     const fetchImpl = jest.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
@@ -131,6 +310,12 @@ describe('HIP-4 info client', () => {
       h: '0.0001',
       l: '0.0001'
     });
+
+    expect(
+      invertCandlesForSide1([
+        { t: 10, T: 20, s: '#50', i: '1m', o: '0.5', c: '0.5', h: '0.2', l: '0.8', v: '1', n: 1 }
+      ])[0]
+    ).toMatchObject({ h: '0.8', l: '0.2' });
 
     // Query scoped holdings (including deduplicated IDs) -> repeated calls hit immutable cache!
     const s1 = await info.fetchSettledOutcomesForHoldings([5, 5, 11]);
@@ -370,6 +555,32 @@ describe('HIP-4 info client', () => {
     expect(groups[0]!.title).toBe('Barcelona wins La Liga');
     expect(groups[0]!.title).not.toBe('UNRELATED OUTCOME 50 TITLE');
     expect(groups[0]!.title).not.toBe('Market #50');
+  });
+
+  it('starts a fresh settlement read after the sole subscriber cancels', async () => {
+    let requestSignal: AbortSignal | null | undefined;
+    const fetchImpl = jest
+      .fn<ReturnType<typeof fetch>, Parameters<typeof fetch>>()
+      .mockImplementationOnce((_url, init) => {
+        requestSignal = init?.signal;
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), {
+            once: true
+          });
+        });
+      })
+      .mockResolvedValueOnce(jsonRes({ winningSide: 1 }));
+    const info = buildHip4InfoClient({ apiUrl: 'https://api.example', fetchImpl, storage: createMemoryStorage() });
+    const controller = new AbortController();
+    const first = info.fetchSettledOutcome(5, controller.signal);
+    controller.abort();
+    await expect(first).rejects.toThrow(/request aborted/i);
+    expect(requestSignal?.aborted).toBe(true);
+
+    const settled = await info.fetchSettledOutcome(5);
+    expect(settled).toMatchObject({ outcomeId: 5, settledPxBySide: ['0', '1'] });
+    await expect(info.fetchSettledOutcome(5)).resolves.toBe(settled);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
 
   it('coalesces concurrent fetchSettledOutcome calls cleanly and hydrates scalar bounds on cold holdings lookup', async () => {

@@ -15,6 +15,7 @@ import { subscribeBridgeConfig } from 'lib/remote-config/runtime';
 import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
 import { navigate } from 'lib/woozie';
+import { HomeAlertsBell } from 'screens/alerts/HomeAlertsBell';
 
 export function CommandHeader({ scope }: { scope: AccountScope }): React.ReactElement {
   const { t } = useTranslation();
@@ -32,7 +33,7 @@ export function CommandHeader({ scope }: { scope: AccountScope }): React.ReactEl
     <header className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-hairline bg-fill/40 px-4 py-3 sm:px-8 lg:px-12 lg:py-5">
       <button
         type="button"
-        className="flex shrink-0 items-center gap-2 rounded-lg text-title-tab text-ink focus-visible:outline-2 focus-visible:outline-accent-tint-ink dark:focus-visible:outline-accent-primary"
+        className="-my-1.5 flex min-h-11 shrink-0 items-center gap-2 rounded-lg py-1.5 text-title-tab text-ink focus-visible:outline-2 focus-visible:outline-accent-tint-ink dark:focus-visible:outline-accent-primary"
         onClick={() => navigate('/')}
       >
         <BreadLogo className="h-8 w-8" aria-hidden="true" />
@@ -45,6 +46,7 @@ export function CommandHeader({ scope }: { scope: AccountScope }): React.ReactEl
             <NetworkChip kind="miden" label={network.name} />
           </div>
         )}
+        <HomeAlertsBell variant="command" />
         <div className="relative shrink-0">
           <IconButton
             icon={IconName.Activity}

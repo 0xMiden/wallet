@@ -92,16 +92,19 @@ async function waitForChartCanvas(page: Page, pathname: string): Promise<void> {
 async function waitForDarkSurface(page: Page): Promise<void> {
   await page.waitForFunction(() => {
     if (!document.documentElement.classList.contains('dark')) return false;
-    const root =
-      document.querySelector(
-        '[data-page-layer="/predictions"]:not([aria-hidden="true"]) [data-testid="predictions-root"]'
-      ) ?? document.querySelector('[data-testid="predictions-root"]');
-    if (!root) return false;
-    const bg = getComputedStyle(root).backgroundColor;
-    const match = bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
-    if (!match) return false;
-    const [, r, g, b] = match;
-    return Number(r) + Number(g) + Number(b) < 240;
+    const surface =
+      document.querySelector('[data-testid="predictions-root"]') ??
+      document.querySelector('[data-tab-layout]') ??
+      document.body;
+    for (let node: Element | null = surface; node; node = node.parentElement) {
+      const bg = getComputedStyle(node).backgroundColor;
+      const match = bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
+      if (!match) continue;
+      const alpha = match[4] !== undefined ? Number(match[4]) : 1;
+      if (alpha <= 0.1) continue;
+      return Number(match[1]) + Number(match[2]) + Number(match[3]) < 240;
+    }
+    return false;
   });
   await page.evaluate(() =>
     Promise.all(
@@ -251,24 +254,24 @@ test('predictions full lifecycle: BottomNav tab, topbar Activity slide-in, brows
 
   await importWallet(extensionContext, extensionId);
 
-  // 1. Command shell Home shows widened 7-item Dock + CommandHeader Activity button (no discovery strip clutter)
+  // 1. Command shell Home shows compact 6-item Dock with unified Markets + CommandHeader Activity button
   const page = await openExtensionPage(extensionContext, extensionId, '/');
   await expect(page.getByTestId('command-portfolio-surface')).toBeVisible({ timeout: 20_000 });
   await expect(page.getByTestId('predictions-discovery-strip')).toHaveCount(0);
   await expect(page.getByTestId('command-activity-button')).toBeVisible({ timeout: 15_000 });
 
   const dockNav = page.getByRole('navigation', { name: /actions/i });
-  await expect(dockNav.getByRole('button', { name: 'Predict' })).toBeVisible({ timeout: 15_000 });
-  await expect(dockNav).toHaveClass(/max-w-\[44rem\]/);
+  await expect(dockNav.getByRole('button', { name: 'Markets', exact: true })).toBeVisible({ timeout: 15_000 });
+  await expect(dockNav).toHaveClass(/max-w-\[38rem\]/);
   await snap(page, '01-home-discovery-desktop.png');
 
-  // Sidepanel keeps 5 BottomNav tabs (Home, Perps, Predict, Explore, Profile), puts Activity in the topbar,
+  // Sidepanel keeps 4 BottomNav tabs (Home, Markets, Explore, Profile), puts Activity in the topbar,
   // and keeps Explore free of Predictions promos.
   const sidepanel = await extensionContext.newPage();
   await sidepanel.setViewportSize({ width: 390, height: 844 });
   await sidepanel.goto(`chrome-extension://${extensionId}/sidepanel.html#/`, { waitUntil: 'domcontentloaded' });
   await expect(sidepanel.getByTestId('topbar-activity-button')).toBeVisible({ timeout: 20_000 });
-  expect(await sidepanel.locator('[data-tabbar-footer="true"] nav button').count()).toBe(5);
+  expect(await sidepanel.locator('[data-tabbar-footer="true"] nav button').count()).toBe(4);
   await assertNoHorizontalOverflow(sidepanel);
 
   // Open Activity from Home topbar button (slides in over TabLayout), then navigate back to Home
@@ -283,12 +286,14 @@ test('predictions full lifecycle: BottomNav tab, topbar Activity slide-in, brows
   await expect(sidepanel.getByTestId('predictions-explore-card')).toHaveCount(0);
   await snap(sidepanel, '02-explore-clean-mobile.png');
 
-  // Tapping Predict in BottomNav navigates to /predictions as a TabLayout root (no back button, navbar visible)
-  await sidepanel.locator('[data-tabbar-footer="true"]').getByRole('button', { name: 'Predict' }).click();
-  const mobileRoot = await waitForMobileLayer(sidepanel, '/predictions');
+  // Tapping Markets in BottomNav opens /markets and switching to Predict lens reveals PredictionsRoot (no back button, navbar visible)
+  await sidepanel.locator('[data-tabbar-footer="true"]').getByRole('button', { name: 'Markets' }).click();
+  const mobileRoot = await waitForMobileLayer(sidepanel, '/markets');
+  await expect(mobileRoot.getByTestId('markets-lens-predictions')).toBeVisible({ timeout: 15_000 });
+  await mobileRoot.getByTestId('markets-lens-predictions').click();
   await expect(mobileRoot.getByTestId('predictions-root')).toBeVisible({ timeout: 15_000 });
   await expect(mobileRoot.getByTestId('page-back')).toHaveCount(0);
-  expect(await sidepanel.locator('[data-tabbar-footer="true"] nav button').count()).toBe(5);
+  expect(await sidepanel.locator('[data-tabbar-footer="true"] nav button').count()).toBe(4);
 
   // 2. Desktop Command workbench markets root + multi-outcome template verification
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -301,9 +306,9 @@ test('predictions full lifecycle: BottomNav tab, topbar Activity slide-in, brows
   await expect(page.getByTestId('predictions-root')).not.toContainText('fed_decision');
   await expect(page.getByTestId('predictions-root')).not.toContainText('category:macro|');
 
-  const burnerChip = page.getByTestId('predictions-burner-address');
-  await expect(burnerChip).toHaveAttribute('data-address', /^0x[0-9a-fA-F]{40}$/, { timeout: 15_000 });
-  const burnerAddress = (await burnerChip.getAttribute('data-address'))!;
+  const predictionsRoot = page.getByTestId('predictions-root');
+  await expect(predictionsRoot).toHaveAttribute('data-address', /^0x[0-9a-fA-F]{40}$/, { timeout: 15_000 });
+  const burnerAddress = (await predictionsRoot.getAttribute('data-address'))!;
   await snap(page, '03-markets-root-desktop-light.png');
   await groupCard.scrollIntoViewIfNeeded();
   await snap(page, '03b-markets-root-desktop-groups.png');
@@ -375,9 +380,10 @@ test('predictions full lifecycle: BottomNav tab, topbar Activity slide-in, brows
   await snap(sidepanel, '09-order-entry-buy-mobile.png');
   await confirmSwipe(buyOrderLayer, 'predictions-order-submit');
 
-  // Position appears on Portfolio, Position Detail, and Desktop Home Strip
+  // Position appears on Portfolio (behind compact mobile summary toggle), Position Detail, and Desktop Home Strip
   const rootAfterBuy = await waitForMobileLayer(sidepanel, '/predictions');
   await expect(rootAfterBuy.getByTestId('predictions-root')).toBeVisible({ timeout: 15_000 });
+  await rootAfterBuy.getByTestId('predictions-positions-compact-toggle').click();
   const positionRow = rootAfterBuy.getByTestId('predictions-position-row-1010');
   await expect(positionRow).toBeVisible({ timeout: 15_000 });
 

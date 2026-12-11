@@ -26,7 +26,7 @@ name: Release E2E
 # 02:13 UTC nightly schedule, the four suites that run on their own nightly crons
 # (nightly-e2e at 02:00, e2e-usdcx-live at 03:17, e2e-stress at 04:00, and
 # e2e-resilience at 05:00 UTC) are skipped; on workflow_dispatch and full
-# releases, all 21 suites are dispatched and gated. next's suite has its own
+# releases, all 22 suites are dispatched and gated. next's suite has its own
 # nightly, next-e2e-devnet.yml.
 
 on:

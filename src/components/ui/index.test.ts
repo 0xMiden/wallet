@@ -42,6 +42,7 @@ import * as UI from './index';
 import { InfoHint } from './InfoHint';
 import { ListGroup } from './ListGroup';
 import { ListRow } from './ListRow';
+import { MarketsLensRail } from './MarketsLensRail';
 import { MetricCard } from './MetricCard';
 import { Notice } from './Notice';
 import { OrderBook } from './OrderBook';
@@ -114,6 +115,7 @@ describe('components/ui barrel', () => {
     AssetListItemSkeleton,
     SegmentedActionBar,
     SegmentedControl,
+    MarketsLensRail,
     SelectionCheck,
     BottomNav,
     HeaderRule,

@@ -84,6 +84,9 @@ export { SegmentedControl } from './SegmentedControl';
 // internal until one exists.
 export type { SegmentedControlProps, SegmentedControlItem } from './SegmentedControl';
 
+export { MarketsLensRail } from './MarketsLensRail';
+export type { MarketsLensRailProps, MarketLensOption, MarketLensId } from './MarketsLensRail';
+
 export { BottomNav } from './BottomNav';
 export type { BottomNavProps, BottomNavItem } from './BottomNav';
 

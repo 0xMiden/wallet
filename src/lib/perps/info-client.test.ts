@@ -93,4 +93,24 @@ describe('perps info-client', () => {
       markPx: '95000'
     });
   });
+
+  it('keeps a new market with no daily reference price and skips markets without a matching context', async () => {
+    const fetchImpl = jest.fn(async () =>
+      jsonRes([
+        {
+          universe: [
+            { name: 'NEW', szDecimals: 2, maxLeverage: 5, onlyIsolated: true },
+            { name: 'LATER', szDecimals: 3, maxLeverage: 10 }
+          ]
+        },
+        [{ funding: '0', openInterest: '0', prevDayPx: '0', dayNtlVlm: '0', oraclePx: '12', markPx: '12' }]
+      ])
+    );
+    const client = buildPerpsInfoClient({ apiUrl: 'https://hl.test', fetchImpl });
+
+    const { markets } = await client.fetchMetaAndAssetCtxs();
+    expect(markets).toEqual([
+      expect.objectContaining({ coin: 'NEW', assetIndex: 0, change24hPct: 0, onlyIsolated: true })
+    ]);
+  });
 });

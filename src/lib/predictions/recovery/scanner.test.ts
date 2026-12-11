@@ -1,6 +1,6 @@
 import type { Address } from 'viem';
 
-import { derivePredictionsBurnerKey } from 'lib/miden/predictions-key/derive';
+import { derivePredictionsBurnerKey, MAX_PREDICTIONS_BURNER_INDEX } from 'lib/miden/predictions-key/derive';
 import type { PredictionsSignerPort } from 'lib/predictions/signing';
 import type { PredictionVenueClient } from 'lib/predictions/venue';
 
@@ -87,6 +87,44 @@ describe('Predictions gap-limit recovery scanner', () => {
     });
     expect(batch.highestScannedIndex).toBe(10);
     expect(batchRestore).toHaveBeenCalledWith(ACC_PUB, [{ index: 6, activatedOnHyperCore: true }]);
+  });
+
+  it('discovers margin-only burners and bounds the default batch to the final index', async () => {
+    const startIndex = MAX_PREDICTIONS_BURNER_INDEX - 1;
+    const firstAddress: Address = '0x1111111111111111111111111111111111111111';
+    const finalAddress: Address = '0x2222222222222222222222222222222222222222';
+    const deriveAddress = jest.fn((index: number) => (index === startIndex ? firstAddress : finalAddress));
+    const onDiscovered = jest.fn();
+    const venueClient = {
+      fetchClearinghouseState: jest
+        .fn()
+        .mockResolvedValueOnce({ marginSummary: { accountValue: '0' }, withdrawable: '4', assetPositions: [] })
+        .mockResolvedValueOnce({
+          marginSummary: { accountValue: '0' },
+          withdrawable: '0',
+          assetPositions: [{ position: { szi: '-0.01' } }]
+        }),
+      fetchSpotClearinghouseState: jest.fn().mockResolvedValue({}),
+      fetchFrontendOpenOrders: jest.fn().mockResolvedValue([]),
+      fetchUserRole: jest.fn()
+    };
+
+    const result = await scanNextPredictionsBurnerBatch({
+      accountPublicKey: ACC_PUB,
+      startIndex,
+      deriveAddress,
+      venueClient,
+      onDiscovered
+    });
+
+    expect(deriveAddress.mock.calls).toEqual([[startIndex], [MAX_PREDICTIONS_BURNER_INDEX]]);
+    expect(result.discovered).toMatchObject([
+      { address: firstAddress, activatedOnHyperCore: true, perpWithdrawableUsd: '4', hasOpenOrdersOrPositions: false },
+      { address: finalAddress, activatedOnHyperCore: true, perpWithdrawableUsd: '0', hasOpenOrdersOrPositions: true }
+    ]);
+    expect(result.highestScannedIndex).toBe(MAX_PREDICTIONS_BURNER_INDEX);
+    expect(onDiscovered.mock.calls).toEqual(result.discovered.map(detail => [detail]));
+    expect(venueClient.fetchUserRole).not.toHaveBeenCalled();
   });
 
   it('respects AbortSignal mid-scan, stops cleanly on empty range, and handles RPC rejections', async () => {

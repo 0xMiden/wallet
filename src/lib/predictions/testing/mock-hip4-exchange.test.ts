@@ -15,7 +15,7 @@ import {
   buildUsdClassTransferAction,
   buildWithdraw3Action
 } from 'lib/perps/canonicalize';
-import { encodeOutcome, outcomeAssetId } from 'lib/predictions/venues/hyperliquid-hip4/encoding';
+import { encodeOutcome, outcomeAssetId, outcomeBalanceCoin } from 'lib/predictions/venues/hyperliquid-hip4/encoding';
 
 import { MockHip4Exchange } from './mock-hip4-exchange';
 
@@ -37,6 +37,62 @@ async function signUser(exchange: MockHip4Exchange, action: HyperliquidUserActio
 }
 
 describe('MockHip4Exchange', () => {
+  it('publishes bounded books and reports partial and losing-side settlements', async () => {
+    const exchange = new MockHip4Exchange();
+    const broadcast = jest.fn();
+    exchange.setBroadcastHook(broadcast);
+    const coin = '#1010';
+    expect(await exchange.handleInfo({ type: 'settledOutcome', outcome: 101 })).toBeNull();
+
+    exchange.setOutcomeMidPrice(101, '0.01');
+    expect(broadcast).toHaveBeenLastCalledWith(
+      'l2Book',
+      expect.objectContaining({ coin, levels: [[], expect.arrayContaining([expect.objectContaining({ px: '0.02' })])] })
+    );
+    exchange.setOutcomeMidPrice(101, '0.99');
+    expect(broadcast).toHaveBeenLastCalledWith(
+      'l2Book',
+      expect.objectContaining({ coin, levels: [expect.arrayContaining([expect.objectContaining({ px: '0.98' })]), []] })
+    );
+
+    exchange.settleOutcome(101, 0.25);
+    expect(await exchange.handleInfo({ type: 'settledOutcome', outcome: 101 })).toMatchObject({
+      settledPx: ['0.25', '0.75'],
+      winningSide: undefined
+    });
+    exchange.settleOutcome(101, -0.1);
+    expect(await exchange.handleInfo({ type: 'settledOutcome', outcome: 101 })).toMatchObject({
+      settledPx: ['0', '1'],
+      winningSide: 1
+    });
+    exchange.reset();
+    expect(await exchange.handleInfo({ type: 'settledOutcome', outcome: 101 })).toBeNull();
+  });
+
+  it('accumulates share cost across credits and clears the account on reset', async () => {
+    const exchange = new MockHip4Exchange();
+    const user = masterAccount.address;
+    expect(() => exchange.creditSpotUsdc(user, '0')).toThrow('Spot credit must be positive');
+    expect(() => exchange.creditPerpUsdc(user, '-1')).toThrow('Perp credit must be positive');
+    expect(() => exchange.creditShares(user, 101, 1, '0')).toThrow('Share credit must be positive');
+    expect(await exchange.handleInfo({ type: 'userRole', user })).toEqual({ role: 'missing' });
+
+    exchange.creditShares(user, 101, 1, '2', '0.25');
+    exchange.creditShares(user, 101, 1, '3', '0.50');
+    expect(await exchange.handleInfo({ type: 'spotClearinghouseState', user })).toEqual({
+      balances: [
+        { coin: 'USDC', token: 0, total: '0', hold: '0' },
+        { coin: outcomeBalanceCoin(encodeOutcome(101, 1)), token: 1, total: '5', hold: '0', entryNtl: '2' }
+      ]
+    });
+    expect(await exchange.handleInfo({ type: 'userRole', user })).toEqual({ role: 'user' });
+    exchange.reset();
+    expect(await exchange.handleInfo({ type: 'spotClearinghouseState', user })).toEqual({
+      balances: [{ coin: 'USDC', token: 0, total: '0', hold: '0' }]
+    });
+    expect(await exchange.handleInfo({ type: 'userRole', user })).toEqual({ role: 'missing' });
+  });
+
   it('serves outcomeMeta, outcomeTemplates, spotMetaAndAssetCtxs, l2Book, candles, and settledOutcome', async () => {
     const exchange = new MockHip4Exchange('testnet');
     const meta = (await exchange.handleInfo({ type: 'outcomeMeta' })) as { outcomes: Array<{ outcome: number }> };

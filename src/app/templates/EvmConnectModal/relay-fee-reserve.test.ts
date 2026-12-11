@@ -12,6 +12,7 @@ import {
   feeReserveFieldOf,
   PREPARED_FEE_MIN_SECONDS,
   type RelayArrivalFees,
+  type RelayBlockCause,
   RELAY_ESTIMATE_MARGIN,
   RELAY_FEE_RESERVE_OFF,
   type RelayEstimateState,
@@ -29,9 +30,12 @@ import {
   relayFeeRefusalOf,
   type RelayFeeReserve,
   type RelayFeeTexts,
+  relayBlockCauseOf,
+  relayCheckPendingOf,
   relayGasModeOf,
   relayReservesOf,
   relayReserveUnavailableOf,
+  relaySponsorReserveOf,
   type ReservedDeposit
 } from './relay-fee-reserve';
 
@@ -112,6 +116,55 @@ describe('relayFeeReserveOf: the reserve of one relay of each route', () => {
     expect(relayFeeReserveOf({ status: 'loading', unitsPerRelay: 0n }, states(NONE)).status).toBe('loading');
     expect(relayFeeReserveOf({ status: 'off', unitsPerRelay: 0n }, states(NONE))).toEqual(RELAY_FEE_RESERVE_OFF);
   });
+
+  it('is unavailable with the cause when an estimate shows that the relay cannot run a deposit', () => {
+    const blocked = relayFeeReserveOf(
+      limit,
+      states({ kind: 'fee', fee: 10_000n }, { kind: 'blocked', cause: 'relayer-unfunded' })
+    );
+    expect(blocked.status).toBe('unavailable');
+    expect(blocked.blocked).toBe('relayer-unfunded');
+    // The amount step names the cause for a new deposit only: a pending deposit has its funds at the address already.
+    expect(relayBlockCauseOf(blocked, null)).toBe('relayer-unfunded');
+    expect(relayBlockCauseOf(blocked, {})).toBeUndefined();
+    expect(relayReserveUnavailableOf(blocked, null)).toBe(true);
+    // A reserve with no price of the token is unavailable with no cause.
+    expect(relayBlockCauseOf(relayFeeReserveOf(limit, states({ kind: 'no-price' })), null)).toBeUndefined();
+  });
+});
+
+describe('relaySponsorReserveOf', () => {
+  it('is off with no fee when the check found no cause, and when no check is wanted', () => {
+    expect(relaySponsorReserveOf({ cause: undefined }, true)).toBe(RELAY_FEE_RESERVE_OFF);
+    expect(relaySponsorReserveOf(undefined, false)).toBe(RELAY_FEE_RESERVE_OFF);
+    expect(relayCheckPendingOf(RELAY_FEE_RESERVE_OFF, null)).toBe(false);
+    expect(relayReservesOf(RELAY_FEE_RESERVE_OFF, USDC, null)).toEqual({ agglayer: 0n, epoch: 0n, usdcx: 0n });
+  });
+
+  it('waits for the first answer of a wanted check, with no fee and no cause', () => {
+    const checking = relaySponsorReserveOf(undefined, true);
+    expect(checking).toEqual({ status: 'off', perRelay: { agglayer: 0n, epoch: 0n, usdcx: 0n }, checking: true });
+    // Only a new deposit waits: a pending deposit has its funds at the address already.
+    expect(relayCheckPendingOf(checking, null)).toBe(true);
+    expect(relayCheckPendingOf(checking, {})).toBe(false);
+    expect(relayBlockCauseOf(checking, null)).toBeUndefined();
+    expect(relayReserveUnavailableOf(checking, null)).toBe(false);
+  });
+
+  it.each<RelayBlockCause>(['relayer-unfunded', 'config-mismatch'])(
+    'is unavailable with the cause %s, so the amount step refuses a new deposit',
+    cause => {
+      const blocked = relaySponsorReserveOf({ cause }, true);
+      expect(blocked.status).toBe('unavailable');
+      expect(relayBlockCauseOf(blocked, null)).toBe(cause);
+      expect(relayCheckPendingOf(blocked, null)).toBe(false);
+      // No route has an amount to bridge, so the review cannot start.
+      expect(relayReservesOf(blocked, USDC, null)).toEqual({ agglayer: null, epoch: null, usdcx: null });
+      // A pending deposit keeps the reserve of its record and names no cause.
+      expect(relayBlockCauseOf(blocked, {})).toBeUndefined();
+      expect(relayReservesOf(blocked, USDC, {})).toEqual({ agglayer: 0n, epoch: 0n, usdcx: 0n });
+    }
+  );
 });
 
 describe('arrivalFeesFor', () => {
@@ -299,6 +352,18 @@ describe('relayFeeHooks', () => {
     await expect(feeFor?.([CALL])).rejects.toBeInstanceOf(RelayFeeRefusedError);
   });
 
+  it('counts a renewed fee in the place of the fee that it replaces', async () => {
+    const quote = jest.fn().mockResolvedValue(checkedQuote(50_000n));
+    const { feeFor } = hooks(quote);
+
+    const first = await feeFor?.([CALL]);
+    const renewed = await feeFor?.([CALL], first);
+    await expect(feeFor?.([CALL], renewed)).resolves.toEqual(relayQuoteFee(checkedQuote(50_000n)));
+    // Only one fee of 50 000 is counted, so one more send still fits the reserve of 100 000.
+    await feeFor?.([CALL]);
+    await expect(feeFor?.([CALL])).rejects.toMatchObject({ refusal: 'above-reserve' });
+  });
+
   it('refuses every fee with no known reserve', async () => {
     const { feeFor } = hooks(jest.fn().mockResolvedValue(checkedQuote(1n)), { reserveUnits: null });
 
@@ -385,6 +450,22 @@ describe('relayFeeHooks', () => {
       await expect(feeFor?.([CALL])).resolves.toBe(PREPARED);
       await expect(feeFor?.([CALL])).rejects.toMatchObject({ refusal: 'above-reserve', message: 'above the review' });
       expect(quote).not.toHaveBeenCalled();
+    });
+
+    it('asks for a new quote for a renewal of the fee of the same send, also while the prepared quote is valid', async () => {
+      const quote = jest.fn().mockResolvedValue(checkedQuote(30_000n));
+      const { feeFor } = prepared(quote, BOUNDARY_MS - 1);
+
+      await expect(feeFor?.([CALL])).resolves.toBe(PREPARED);
+      await expect(feeFor?.([CALL], PREPARED)).resolves.toEqual(relayQuoteFee(checkedQuote(30_000n)));
+      expect(quote).toHaveBeenCalledTimes(1);
+    });
+
+    it('refuses a renewed fee above the prepared fee', async () => {
+      const { feeFor } = prepared(jest.fn().mockResolvedValue(checkedQuote(30_001n)), BOUNDARY_MS - 1);
+
+      await feeFor?.([CALL]);
+      await expect(feeFor?.([CALL], PREPARED)).rejects.toMatchObject({ refusal: 'above-reserve' });
     });
 
     it('refuses a second send after a new quote', async () => {

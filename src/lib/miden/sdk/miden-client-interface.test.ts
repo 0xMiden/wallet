@@ -6384,6 +6384,160 @@ describe('MidenClientInterface', () => {
     expect(jest.isMockFunction(Math.random)).toBe(false);
     expect(jest.isMockFunction(console.warn)).toBe(false);
   });
+
+  it('buildClaimPacketCreateRequest reads sync height and delegates to buildCreateRedPacketRequest', async () => {
+    const buildCreate = jest.fn(async (params: any) => ({
+      requestBytes: new Uint8Array([9, 8, 7]),
+      approvedOutputNoteIds: ['0xn0'],
+      packetRecord: {
+        packId: 'pack-iface',
+        createdAtBlock: params.createdAtBlock,
+        reclaimHeight: params.reclaimHeight
+      },
+      secretBundle: { packId: 'pack-iface' },
+      shareUrls: ['https://bread.miden.xyz/claim#v=1&p=iface']
+    }));
+
+    await jest.isolateModulesAsync(async () => {
+      jest.doMock('lib/miden/claim-links/lifecycle', () => ({
+        buildConsumeClaimRequestFromLink: jest.fn(),
+        buildCreateRedPacketRequest: buildCreate
+      }));
+      const { MidenClientInterface } = await import('./miden-client-interface');
+      const fake = buildFakeMidenClient({ getSyncHeight: jest.fn(async () => 400) });
+      const client = await MidenClientInterface.fromClient(fake as any, 'testnet');
+      const res = await client.buildClaimPacketCreateRequest({
+        accountId: 'acc-1',
+        faucetId: '0xf1',
+        totalAmount: '500',
+        feeDustFaucetId: '0xdust',
+        feeDustPerSlot: '250',
+        slotCount: 2,
+        distribution: 'equal',
+        mode: 'group',
+        network: 'testnet',
+        blocksUntilExpiry: 120
+      });
+      expect(res.requestBytes).toEqual(new Uint8Array([9, 8, 7]));
+      expect(buildCreate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          createdAtBlock: 400,
+          reclaimHeight: 520,
+          totalAmount: 500n,
+          feeDustPerSlot: 250n
+        })
+      );
+      expect(buildCreate.mock.calls[0]?.[0]).not.toHaveProperty('baseUrl');
+    });
+  });
+
+  it('buildClaimPacketConsumeRequest frees temporary RpcClient on failure and rethrows WASM traps from notes.get', async () => {
+    const freeRpc = jest.fn();
+    await jest.isolateModulesAsync(async () => {
+      jest.doMock('@miden-sdk/miden-sdk/lazy', () => ({
+        ...jest.requireActual('@miden-sdk/miden-sdk/lazy'),
+        RpcClient: jest.fn(() => ({ free: freeRpc })),
+        Endpoint: jest.fn((url: string) => ({ url }))
+      }));
+      jest.doMock('lib/miden/claim-links/transport', () => ({
+        reconstructPacketSlotForReclaim: jest.fn(async () => ({ noteId: '0xn0' })),
+        importReconstructedPacketNote: jest.fn(async () => {
+          throw new Error('rpc import failed');
+        })
+      }));
+      jest.doMock('lib/miden/claim-links/lifecycle', () => ({
+        buildConsumeClaimRequestFromLink: jest.fn(),
+        buildCreateRedPacketRequest: jest.fn()
+      }));
+
+      const { MidenClientInterface } = await import('./miden-client-interface');
+      const fake = buildFakeMidenClient({
+        notes: { get: jest.fn(async () => null) }
+      });
+      const client = await MidenClientInterface.fromClient(fake as any, 'testnet');
+      await expect(
+        client.buildClaimPacketConsumeRequest(
+          'acc-1',
+          [
+            {
+              packId: 'p1',
+              slotIndex: 0,
+              noteId: '0xn0',
+              faucetId: '0xf1',
+              amount: '10',
+              senderAccountId: '0xs1',
+              serialHex: '0x01',
+              digestHex: '0x02',
+              tag: 1,
+              createdAtBlock: 10,
+              reclaimHeight: 100
+            }
+          ],
+          new Uint8Array(32).fill(1)
+        )
+      ).rejects.toThrow('rpc import failed');
+      expect(freeRpc).toHaveBeenCalledTimes(1);
+
+      const trapClient = await MidenClientInterface.fromClient(
+        buildFakeMidenClient({
+          notes: {
+            get: jest.fn(async () => {
+              throw new WebAssembly.RuntimeError('unreachable');
+            })
+          }
+        }) as any,
+        'testnet'
+      );
+      await expect(
+        trapClient.buildClaimPacketConsumeRequest(
+          'acc-1',
+          [
+            {
+              packId: 'p1',
+              slotIndex: 0,
+              noteId: '0xn0',
+              faucetId: '0xf1',
+              amount: '10',
+              senderAccountId: '0xs1',
+              serialHex: '0x01',
+              digestHex: '0x02',
+              tag: 1,
+              createdAtBlock: 10,
+              reclaimHeight: 100
+            }
+          ],
+          new Uint8Array(32).fill(1)
+        )
+      ).rejects.toThrow(WebAssembly.RuntimeError);
+      expect(freeRpc).toHaveBeenCalledTimes(2);
+
+      freeRpc.mockImplementationOnce(() => {
+        throw new Error('rpc free trap');
+      });
+      await expect(
+        trapClient.buildClaimPacketConsumeRequest(
+          'acc-1',
+          [
+            {
+              packId: 'p1',
+              slotIndex: 0,
+              noteId: '0xn0',
+              faucetId: '0xf1',
+              amount: '10',
+              senderAccountId: '0xs1',
+              serialHex: '0x01',
+              digestHex: '0x02',
+              tag: 1,
+              createdAtBlock: 10,
+              reclaimHeight: 100
+            }
+          ],
+          new Uint8Array(32).fill(1)
+        )
+      ).rejects.toThrow(WebAssembly.RuntimeError);
+      expect(freeRpc).toHaveBeenCalledTimes(3);
+    });
+  });
 });
 
 // Vault arithmetic has its own SDK-read regressions; these fixtures isolate staged proof routing.

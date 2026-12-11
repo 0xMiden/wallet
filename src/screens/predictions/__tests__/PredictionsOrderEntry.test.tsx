@@ -3,17 +3,29 @@ import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import { PageActiveContext } from 'app/layouts/page-active';
+import { durations } from 'lib/animation';
+import { getStorageProvider } from 'lib/platform/storage-adapter';
+import { VAULT_KEY_PASSWORD_STORAGE_KEY } from 'lib/platform-auth/types';
 import { computeMaxBuyShares, computeOrderReservationUsd, computeOutcomeMarketLimitCap } from 'lib/predictions/math';
-import { usePredictionsStore } from 'lib/predictions/store';
+import { buildPredictionsPrefsStorageKey, usePredictionsStore } from 'lib/predictions/store';
+import { WalletStatus } from 'lib/shared/types';
+import { useWalletStore } from 'lib/store';
 import { navigate } from 'lib/woozie';
 
+import { seedPredictionsBalancePrivacy } from '../../../../test/fixtures/predictions-screen-storage';
 import { PredictionsOrderEntry } from '../PredictionsOrderEntry';
+
+jest.mock('webextension-polyfill', () =>
+  jest.requireActual('../../../../test/fixtures/predictions-screen-storage').makePredictionsScreenBrowserMock()
+);
 
 let mockOrderSearch = '?side=0&action=buy';
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (k: string, vars?: Record<string, unknown>) =>
-      vars && ('needed' in vars || 'available' in vars || 'amount' in vars) ? `${k}:${JSON.stringify(vars)}` : k,
+      vars && ('needed' in vars || 'available' in vars || 'amount' in vars || 'filled' in vars || 'pct' in vars)
+        ? `${k}:${JSON.stringify(vars)}`
+        : k,
     i18n: { resolvedLanguage: 'en' }
   })
 }));
@@ -91,10 +103,26 @@ jest.mock('../usePredictionsRuntime', () => ({
   usePredictionsRuntime: () => mockRuntime
 }));
 
+const TEST_PREFS_SCOPE = { accountPublicKey: 'mid1acct', networkScope: 'testnet' };
+const TEST_PREFS_SCOPE_KEY = buildPredictionsPrefsStorageKey(
+  TEST_PREFS_SCOPE.accountPublicKey,
+  TEST_PREFS_SCOPE.networkScope
+);
+
+async function hydrateUnacceptedTerms(builderFeeConsentedByAddress: Record<string, number> = {}) {
+  await getStorageProvider().set({
+    [TEST_PREFS_SCOPE_KEY]: { slippageBps: 500, builderFeeConsentedBps: 10, builderFeeConsentedByAddress },
+    [VAULT_KEY_PASSWORD_STORAGE_KEY]: 'fixture-vault-binding'
+  });
+  await usePredictionsStore.getState().hydratePrefs(TEST_PREFS_SCOPE);
+}
+
 describe('PredictionsOrderEntry', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     jest.clearAllMocks();
+    await seedPredictionsBalancePrivacy();
     mockOrderSearch = '?side=0&action=buy';
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'mid1acct' } as never });
     mockRuntime = {
       closeOnly: false,
       predictionsConfig: BASE_RUNTIME_CONFIG,
@@ -114,8 +142,11 @@ describe('PredictionsOrderEntry', () => {
     act(() => {
       usePredictionsStore.setState({
         acceptedTermsVersion: '1',
+        prefsScopeKey: TEST_PREFS_SCOPE_KEY,
+        prefsHydratedScopeKey: TEST_PREFS_SCOPE_KEY,
         slippageBps: 500,
         builderFeeConsentedBps: 10,
+        builderFeeConsentedByAddress: {},
         burners: [{ index: 0, address: '0x1111111111111111111111111111111111111111', alias: 'Main', createdAt: 1 }],
         activeBurnerIndex: 0,
         burnerSnapshots: {
@@ -240,6 +271,134 @@ describe('PredictionsOrderEntry', () => {
     );
   });
 
+  it('validates No sell quantity and limit price before submitting the selected holding', async () => {
+    mockOrderSearch = '?side=1&action=sell&px=0.4';
+    const { burnerSnapshots, markets } = usePredictionsStore.getState();
+    const snapshot = burnerSnapshots[0]!;
+    const holding = snapshot.holdings[0]!;
+    act(() => {
+      usePredictionsStore.setState({
+        markets: [{ ...markets[0]!, scalarBounds: { isScalar: true, low: 80_000, high: 120_000, unit: 'USD' } }],
+        burnerSnapshots: {
+          0: {
+            ...snapshot,
+            holdings: [
+              holding,
+              {
+                ...holding,
+                side: 1,
+                encoding: 1011,
+                coin: '#1011',
+                balanceCoin: '+1011',
+                assetId: 100_001_011,
+                shares: '5',
+                availableShares: '5'
+              }
+            ]
+          }
+        }
+      });
+    });
+
+    render(<PredictionsOrderEntry outcomeId={101} />);
+    const submit = screen.getByTestId('predictions-order-submit');
+    const quantity = screen.getByTestId('predictions-shares-input');
+    fireEvent.change(quantity, { target: { value: '6' } });
+    expect(screen.getByText('predictionsInsufficientSharesError')).toBeInTheDocument();
+    expect(submit).toBeDisabled();
+
+    fireEvent.click(screen.getByText('50%'));
+    expect(quantity).toHaveValue(2);
+    expect(screen.queryByText('predictionsInsufficientSharesError')).not.toBeInTheDocument();
+    const price = screen.getByTestId('predictions-limit-price-input');
+    fireEvent.change(price, { target: { value: '100' } });
+    expect(screen.getByText('predictionsInvalidLimitPrice')).toBeInTheDocument();
+    expect(submit).toBeDisabled();
+    expect(mockPlaceOrder).not.toHaveBeenCalled();
+
+    fireEvent.change(price, { target: { value: '40' } });
+    expect(screen.getByText('predictionsScalarBreakeven')).toBeInTheDocument();
+    expect(screen.getByText('$104,000')).toBeInTheDocument();
+    expect(submit).toBeEnabled();
+    fireEvent.click(submit, { detail: 0 });
+    await waitFor(() =>
+      expect(mockPlaceOrder).toHaveBeenCalledWith(
+        expect.objectContaining({
+          side: 1,
+          isBuy: false,
+          tif: 'Gtc',
+          price: '0.4',
+          shares: '2',
+          closeOnly: false,
+          builder: null
+        })
+      )
+    );
+    expect(mockApproveBuilderFee).not.toHaveBeenCalled();
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/predictions'));
+  });
+
+  it('reviews terms and obtains builder fee consent for the active trading address before buying', async () => {
+    const { burners, burnerSnapshots } = usePredictionsStore.getState();
+    const second = { ...burners[0]!, index: 1, address: '0x3333333333333333333333333333333333333333' as const };
+    act(() => {
+      usePredictionsStore.setState({
+        acceptedTermsVersion: undefined,
+        prefsHydratedScopeKey: null,
+        burners: [...burners, second],
+        activeBurnerIndex: second.index,
+        burnerSnapshots: {
+          0: burnerSnapshots[0]!,
+          1: { ...burnerSnapshots[0]!, burnerIndex: second.index, address: second.address }
+        },
+        builderFeeConsentedByAddress: { [burners[0]!.address]: 10 }
+      });
+    });
+
+    await act(() => hydrateUnacceptedTerms({ [burners[0]!.address]: 10 }));
+    render(<PredictionsOrderEntry outcomeId={101} />);
+    expect(screen.queryByTestId('predictions-order-submit')).not.toBeInTheDocument();
+
+    jest.useFakeTimers();
+    try {
+      expect(screen.getByTestId('predictions-onboarding')).toBeInTheDocument();
+      expect(mockApproveBuilderFee).not.toHaveBeenCalled();
+      expect(mockPlaceOrder).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByTestId('predictions-onboarding-consent'));
+      fireEvent.click(screen.getByTestId('predictions-onboarding-continue'));
+      expect(mockPlaceOrder).not.toHaveBeenCalled();
+
+      act(() => jest.advanceTimersByTime(durations.page * 1000));
+    } finally {
+      jest.useRealTimers();
+    }
+    fireEvent.change(await screen.findByTestId('predictions-shares-input'), { target: { value: '25' } });
+    const submit = screen.getByTestId('predictions-order-submit');
+    await waitFor(() => expect(submit).toBeEnabled());
+    fireEvent.click(submit, { detail: 0 });
+    await waitFor(() =>
+      expect(mockApproveBuilderFee).toHaveBeenCalledWith(
+        'testnet',
+        'mid1acct',
+        second.index,
+        second.address,
+        BASE_RUNTIME_CONFIG.builderAddress,
+        10
+      )
+    );
+    await waitFor(() =>
+      expect(mockPlaceOrder).toHaveBeenCalledWith(
+        expect.objectContaining({
+          burnerIndex: second.index,
+          burnerAddress: second.address,
+          builder: { address: BASE_RUNTIME_CONFIG.builderAddress, feeBps: 10 }
+        })
+      )
+    );
+    expect(usePredictionsStore.getState().builderFeeConsentedByAddress?.[second.address]).toBe(10);
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/predictions'));
+  });
+
   it('enforces $10 min notional on buys, restores initialPx across side toggles, approves builder fee, and localizes errors', async () => {
     mockOrderSearch = '?side=0&action=buy&px=0.64';
     act(() => {
@@ -291,6 +450,81 @@ describe('PredictionsOrderEntry', () => {
     render(<PredictionsOrderEntry outcomeId={101} />);
     await waitFor(() => expect(screen.getByText('predictionsEmptyBookTitle')).toBeInTheDocument());
     expect(screen.getByTestId('predictions-order-submit')).toBeDisabled();
+  });
+
+  it('distinguishes an order larger than visible depth from one with a high estimated price drift', async () => {
+    mockFetchMergedOrderBook.mockResolvedValueOnce({
+      outcomeId: 101,
+      yesCoin: '#1010',
+      time: 1,
+      yesBids: [],
+      yesAsks: [
+        { px: '0.5', sz: '12', n: 1 },
+        { px: '0.6', sz: '10', n: 1 }
+      ],
+      noBids: [],
+      noAsks: []
+    });
+    render(<PredictionsOrderEntry outcomeId={101} />);
+    const shares = screen.getByTestId('predictions-shares-input');
+    fireEvent.change(shares, { target: { value: '30' } });
+    await screen.findByText('predictionsLowDepthTitle');
+    expect(screen.getByText(/predictionsLowDepthBody:.*"filled":"22"/)).toBeInTheDocument();
+    expect(screen.queryByText('predictionsHighSlippageTitle')).not.toBeInTheDocument();
+
+    fireEvent.change(shares, { target: { value: '22' } });
+    expect(screen.queryByText('predictionsLowDepthTitle')).not.toBeInTheDocument();
+    expect(screen.getByText('predictionsHighSlippageTitle')).toBeInTheDocument();
+    expect(screen.getByText(/predictionsHighSlippageBody:.*"pct":"9\.1"/)).toBeInTheDocument();
+    expect(mockPlaceOrder).not.toHaveBeenCalled();
+  });
+
+  it('uses cached Spot cash when the balance list has no USDC row and offers the deposit route for a shortfall', async () => {
+    mockOrderSearch = '?side=0&action=buy&px=0.50';
+    const snapshot = usePredictionsStore.getState().burnerSnapshots[0]!;
+    act(() =>
+      usePredictionsStore.setState({
+        burnerSnapshots: {
+          0: { ...snapshot, spotUsdcUsd: '10', spotBalances: [{ coin: 'OTHER', token: 1, total: '500', hold: '20' }] }
+        }
+      })
+    );
+    render(<PredictionsOrderEntry outcomeId={101} />);
+    fireEvent.change(screen.getByTestId('predictions-shares-input'), { target: { value: '30' } });
+    await screen.findByText('predictionsInsufficientSpotTitle');
+    expect(screen.getByText(/"available":"\$10\.00"/)).toBeInTheDocument();
+    expect(screen.getByTestId('predictions-order-submit')).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'predictionsDeposit' }));
+    expect(navigate).toHaveBeenCalledWith('/predictions/deposit');
+    expect(mockPlaceOrder).not.toHaveBeenCalled();
+  });
+
+  it('restores a sell link from the hash and caps Max at the one unreserved share', async () => {
+    const previousUrl = window.location.href;
+    mockOrderSearch = '';
+    window.history.replaceState(null, '', '#/predictions/trade/101?side=0&action=sell&px=0.6');
+    try {
+      const snapshot = usePredictionsStore.getState().burnerSnapshots[0]!;
+      act(() =>
+        usePredictionsStore.setState({
+          activeBurnerIndex: 99,
+          burnerSnapshots: {
+            0: { ...snapshot, holdings: [{ ...snapshot.holdings[0]!, holdShares: '29', availableShares: '1' }] }
+          }
+        })
+      );
+      render(<PredictionsOrderEntry outcomeId={101} />);
+      expect(screen.getByTestId('predictions-limit-price-input')).toHaveValue(60);
+      expect(screen.getByText('predictionsSharesAvailableLabelOne')).toBeInTheDocument();
+      expect(screen.getByText('predictionsInsufficientSharesError')).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('predictions-max-shares-btn'));
+      expect(screen.getByTestId('predictions-shares-input')).toHaveValue(1);
+      expect(screen.getByTestId('predictions-order-submit')).toBeEnabled();
+      expect(mockPlaceOrder).not.toHaveBeenCalled();
+      await waitFor(() => expect(mockFetchMergedOrderBook).toHaveBeenCalled());
+    } finally {
+      window.history.replaceState(null, '', previousUrl);
+    }
   });
 
   it('rounds needed reservation UP and available cash DOWN across sub-cent insufficient-balance boundaries', async () => {
@@ -444,5 +678,31 @@ describe('PredictionsOrderEntry', () => {
     await waitFor(() => expect(mockFetchMergedOrderBook).toHaveBeenCalledTimes(2));
     expect(mockSubscribeOutcomeBook).toHaveBeenCalledTimes(2);
     unmount();
+  });
+
+  it('shows Skeleton while prefs hydrate and enforces fail-closed onboarding on Buy when terms are unaccepted', async () => {
+    act(() => {
+      usePredictionsStore.setState({
+        acceptedTermsVersion: undefined,
+        prefsScopeKey: TEST_PREFS_SCOPE_KEY,
+        prefsHydratedScopeKey: null
+      });
+    });
+
+    render(<PredictionsOrderEntry outcomeId={101} />);
+    expect(screen.getByTestId('predictions-order-loading')).toBeInTheDocument();
+    expect(screen.queryByTestId('predictions-onboarding')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('predictions-order-submit')).not.toBeInTheDocument();
+
+    await act(() => hydrateUnacceptedTerms());
+
+    expect(screen.getByTestId('predictions-onboarding')).toBeInTheDocument();
+    expect(screen.queryByTestId('predictions-order-submit')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('predictions-onboarding-consent'));
+    expect(screen.queryByTestId('predictions-order-submit')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('predictions-onboarding-continue'));
+    expect(screen.queryByTestId('predictions-onboarding')).not.toBeInTheDocument();
+    expect(screen.getByTestId('predictions-order-submit')).toBeInTheDocument();
   });
 });

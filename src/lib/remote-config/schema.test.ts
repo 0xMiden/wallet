@@ -446,6 +446,49 @@ describe('features.relayDeposit and the relay section', () => {
   });
 });
 
+describe('the deposit section', () => {
+  const withDeposit = (deposit: ConfigValue) => doc({ deposit });
+
+  it('is left out when absent', () => {
+    const parsed = parseBridgeConfig(doc(), 'testnet');
+    expect(parsed).not.toBeNull();
+    expect(parsed).not.toHaveProperty('deposit');
+  });
+
+  it.each([
+    [{ defaultMode: 'connect-wallet', userSelectable: false }],
+    [{ defaultMode: 'deposit-address', userSelectable: true }],
+    [{ defaultMode: 'deposit-address', userSelectable: false }]
+  ])('reads %j', deposit => {
+    expect(parseBridgeConfig(withDeposit(deposit), 'testnet')?.deposit).toEqual(deposit);
+  });
+
+  it('ignores unknown keys', () => {
+    const parsed = parseBridgeConfig(
+      withDeposit({ defaultMode: 'connect-wallet', userSelectable: true, extra: 1 }),
+      'testnet'
+    );
+    expect(parsed?.deposit).toEqual({ defaultMode: 'connect-wallet', userSelectable: true });
+  });
+
+  it.each([
+    ['a null section', null],
+    ['a section that is not an object', 'deposit-address'],
+    ['a section list', [{ defaultMode: 'connect-wallet', userSelectable: false }]],
+    ['an empty section', {}],
+    ['no default mode', { userSelectable: true }],
+    ['no userSelectable', { defaultMode: 'connect-wallet' }],
+    ['an unknown default mode', { defaultMode: 'walletconnect', userSelectable: true }],
+    ['a default mode in another case', { defaultMode: 'Deposit-Address', userSelectable: true }],
+    ['a null default mode', { defaultMode: null, userSelectable: true }],
+    ['a string userSelectable', { defaultMode: 'connect-wallet', userSelectable: 'true' }],
+    ['a number userSelectable', { defaultMode: 'connect-wallet', userSelectable: 1 }],
+    ['a null userSelectable', { defaultMode: 'connect-wallet', userSelectable: null }]
+  ])('rejects %s', (_name, deposit) => {
+    expect(parseBridgeConfig(withDeposit(deposit), 'testnet')).toBeNull();
+  });
+});
+
 describe('features.nearIntents', () => {
   it('defaults to false when absent and accepts an explicit true', () => {
     expect(parseBridgeConfig(doc(), 'testnet')?.features.nearIntents).toBe(false);
@@ -961,7 +1004,9 @@ describe('values this build does not know', () => {
   it('keeps an Epoch route of any token and its Miden symbol, and leaves out one that lists none', () => {
     const baseSepolia = chains['base-sepolia'];
     const listed = { WETH: { contractAddress: '0x4200000000000000000000000000000000000006', midenSymbol: 'ETH' } };
-    const withEpoch = (tokens: Record<string, { contractAddress: string; midenSymbol?: string }>) => {
+    const withEpoch = (
+      tokens: Record<string, { contractAddress: string; midenSymbol?: string; outputs?: ConfigValue }>
+    ) => {
       const epoch = { depositEnabled: true, withdrawalEnabled: true, tokens };
       return parseBridgeConfig(
         withChains({ ...chains, 'base-sepolia': { ...baseSepolia, bridges: { ...baseSepolia.bridges, epoch } } }),
@@ -973,6 +1018,11 @@ describe('values this build does not know', () => {
     });
     expect(withEpoch({})).toStrictEqual(published);
     expect(withEpoch({ WETH: { ...listed.WETH, midenSymbol: 'eth' } })).toBeNull();
+    expect(withEpoch({ weth: listed.WETH })).toBeNull();
+    expect(withEpoch({ ...listed, ETH: listed.WETH })).toBeNull();
+    expect(withEpoch({ WETH: { ...listed.WETH, outputs: 'usdc-testnet-output' } })).toBeNull();
+    expect(withEpoch({ WETH: { ...listed.WETH, outputs: [10] } })).toBeNull();
+    expect(withEpoch({ WETH: { ...listed.WETH, outputs: ['usdc-testnet-output', 'usdc-testnet-output'] } })).toBeNull();
   });
 
   it('leaves out a USDCx route that lists no token it knows', () => {
@@ -1723,6 +1773,79 @@ describe('perps config section', () => {
     }
   };
 
+  it.each([
+    ['omitted funding', {}],
+    ['empty funding', { funding: {} }]
+  ])('applies Perps defaults with %s', (_label, overrides) => {
+    const { apiUrl, wsBaseUrl, termsVersion } = validPerps;
+    const parsed = parseBridgeConfig(
+      doc({
+        features: { earn: true, perps: true },
+        perps: { apiUrl, wsBaseUrl, termsVersion, ...overrides }
+      }),
+      'testnet'
+    );
+
+    expect(parsed?.perps).toEqual({
+      apiUrl,
+      wsBaseUrl,
+      termsVersion,
+      isTestnet: false,
+      platforms: { ios: true, android: true, extension: true, desktop: true },
+      maxBuilderFeeBps: 0,
+      maxLeverage: 40
+    });
+  });
+
+  it('keeps older NEAR-only Perps configuration without a Spot USDC token ID', () => {
+    const { serviceUrl, chains, midenAssets } = validPerps.funding.nearIntents;
+    const parsed = parseBridgeConfig(
+      doc({
+        network: 'mainnet',
+        features: { earn: true, perps: true },
+        perps: { ...validPerps, funding: { nearIntents: { serviceUrl, chains, midenAssets } } }
+      }),
+      'mainnet'
+    );
+
+    expect(parsed?.perps?.funding).toEqual({
+      nearIntents: {
+        serviceUrl,
+        chains: [expect.objectContaining({ id: 'hypercore' })],
+        midenAssets: [{ id: 'usdcx', ...midenAssets.usdcx }]
+      }
+    });
+  });
+
+  it('reads the configured Perps builder fee and address', () => {
+    const builderAddress = '0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+    const parsed = parseBridgeConfig(
+      doc({
+        features: { earn: true, perps: true },
+        perps: { ...validPerps, maxBuilderFeeBps: 100, builderAddress }
+      }),
+      'testnet'
+    );
+
+    expect(parsed?.perps).toMatchObject({ maxBuilderFeeBps: 100, builderAddress: builderAddress.toLowerCase() });
+  });
+
+  it.each([
+    ['leverage below the minimum', { maxLeverage: 0 }],
+    ['leverage above the maximum', { maxLeverage: 101 }],
+    ['a builder fee above the maximum', { maxBuilderFeeBps: 101, builderAddress: validCctp.bridge2 }],
+    ['a nonpositive CCTP chain ID', { funding: { cctp: { ...validCctp, chainId: 0 } } }],
+    ['a WebSocket endpoint given as a number', { wsBaseUrl: 123 }],
+    ['a malformed WebSocket endpoint', { wsBaseUrl: 'not a URL' }]
+  ])('rejects %s in the Perps section', (_label, overrides) => {
+    expect(
+      parseBridgeConfig(
+        doc({ features: { earn: true, perps: true }, perps: { ...validPerps, ...overrides } }),
+        'testnet'
+      )
+    ).toBeNull();
+  });
+
   it('parses a complete Perps section on mainnet including isolated funding.nearIntents and retains it when features.perps is false (Close-Only)', () => {
     const active = parseBridgeConfig(
       doc({ network: 'mainnet', features: { earn: true, perps: true }, perps: validPerps }),
@@ -1907,5 +2030,49 @@ describe('predictions config section', () => {
         'testnet'
       )
     ).toBeNull();
+  });
+
+  it('defaults omitted Predictions options while honoring an explicit platform switch', () => {
+    const predictions = {
+      apiUrl: validPredictions.apiUrl,
+      wsBaseUrl: validPredictions.wsBaseUrl,
+      isTestnet: false,
+      maxBuilderFeeBps: 0,
+      termsVersion: validPredictions.termsVersion,
+      platforms: { ios: false }
+    };
+    const parsed = parseBridgeConfig(
+      doc({ network: 'mainnet', features: { earn: true, predictions: true }, predictions }),
+      'mainnet'
+    );
+    expect(parsed?.predictions).toEqual({
+      ...predictions,
+      venue: 'hyperliquid-hip4',
+      minOrderNotionalUsd: 10,
+      platforms: { ios: false, android: true, extension: true, desktop: true }
+    });
+  });
+
+  it.each([1, 1000])('preserves the %s USD Predictions limit with CCTP as the only funding rail', min => {
+    const parsed = parseBridgeConfig(
+      doc({
+        network: 'mainnet',
+        features: { earn: true, predictions: true },
+        predictions: { ...validPredictions, minOrderNotionalUsd: min, funding: { cctp: validCctp } }
+      }),
+      'mainnet'
+    );
+    expect(parsed?.predictions?.minOrderNotionalUsd).toBe(min);
+    expect(parsed?.predictions?.funding).toEqual({ cctp: validCctp });
+  });
+
+  it('requires a Predictions section only when the feature is enabled', () => {
+    expect(
+      parseBridgeConfig(doc({ network: 'mainnet', features: { earn: true, predictions: true } }), 'mainnet')
+    ).toBeNull();
+    expect(
+      parseBridgeConfig(doc({ network: 'mainnet', features: { earn: true, predictions: false } }), 'mainnet')?.features
+        .predictions
+    ).toBe(false);
   });
 });

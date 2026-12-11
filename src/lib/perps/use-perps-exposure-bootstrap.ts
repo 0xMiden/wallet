@@ -11,7 +11,7 @@ import { useWalletStore } from 'lib/store';
 import { PERPS_DUST_EXPOSURE_USD } from './config';
 import { buildPerpsInfoClient, type PerpsInfoClient } from './info-client';
 import { buildWalletPerpsSigner } from './signing';
-import { getPerpsLockEpoch, usePerpsStore } from './store';
+import { getPerpsExposureResetEpoch, getPerpsLockEpoch, usePerpsStore } from './store';
 import type { PerpsBurnerAccountSnapshot, PerpsUserRole } from './types';
 import { resetUserRoleRateLimiterForTests, tryAcquireUserRoleSlot } from './user-role-rate-limiter';
 
@@ -277,6 +277,7 @@ export function usePerpsExposureBootstrap(
   accountPublicKey: string | undefined,
   snapshot: BridgeConfigSnapshot
 ): void {
+  const exposureResetEpoch = usePerpsStore(getPerpsExposureResetEpoch);
   const perpsConfig = selectPerpsConfig(snapshot);
   const apiUrl = perpsConfig?.apiUrl;
 
@@ -338,7 +339,7 @@ export function usePerpsExposureBootstrap(
     const runAttempt = async (attempt: number): Promise<void> => {
       let shouldRetry = false;
       try {
-        await usePerpsStore.getState().hydratePrefs();
+        const confirmedPrefs = await usePerpsStore.getState().hydratePrefs();
 
         const activeTransfers = await syncActivePerpsTransfers(accountPublicKey, lockEpoch, () => cancelled);
         if (!isWalletScopeActive()) return;
@@ -347,7 +348,11 @@ export function usePerpsExposureBootstrap(
           usePerpsStore.getState();
         if (cancelled) return;
         if (!acceptedTermsVersion && !hasRestoredBurners && !activeTransfers) {
-          usePerpsStore.getState().setHydratedAccountPublicKey(accountPublicKey, apiUrl);
+          if (confirmedPrefs) {
+            usePerpsStore.getState().setHydratedAccountPublicKey(accountPublicKey, apiUrl);
+          } else {
+            shouldRetry = true;
+          }
           return;
         }
         if (exposureHydrated && hydratedAccountPublicKey === accountPublicKey && hydratedApiUrl === apiUrl) {
@@ -418,5 +423,5 @@ export function usePerpsExposureBootstrap(
         retryTimer = undefined;
       }
     };
-  }, [ready, accountPublicKey, snapshot.status, apiUrl]);
+  }, [ready, accountPublicKey, snapshot.status, apiUrl, exposureResetEpoch]);
 }

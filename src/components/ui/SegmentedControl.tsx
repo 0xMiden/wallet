@@ -27,8 +27,8 @@ export interface SegmentedControlItem<T extends string = string> {
   'data-testid'?: string;
 }
 
-/** `sm` is 32px (a dense row: chart timeframes); `md` is 40px (a filter row, a settings choice). */
-export type SegmentedControlSize = 'sm' | 'md';
+/** `sm` is 32px (a dense row: chart timeframes); `md` is 40px (a filter row, a settings choice); `lg` is 44px touch-target. */
+export type SegmentedControlSize = 'sm' | 'md' | 'lg';
 
 /**
  * `scroll`: items at their natural width in a row that scrolls sideways when it outgrows the
@@ -92,7 +92,8 @@ const segment = cva(
     variants: {
       size: {
         sm: 'h-8 px-3',
-        md: 'h-10 px-4'
+        md: 'h-10 px-4',
+        lg: 'h-11 min-w-11 px-3.5'
       },
       layout: {
         scroll: 'shrink-0',
@@ -116,7 +117,8 @@ const content = cva('flex min-w-0 items-center', {
   variants: {
     size: {
       sm: 'gap-1',
-      md: 'gap-1.5'
+      md: 'gap-1.5',
+      lg: 'gap-1.5'
     }
   },
   defaultVariants: { size: 'md' }

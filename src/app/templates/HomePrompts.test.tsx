@@ -914,7 +914,7 @@ describe('HomePrompts', () => {
     mockVerifiedPriceAssets.set(NATIVE_FAUCET_ID, 'MIDEN');
     try {
       mockUseWalletPromptStorage.mockReturnValue(makePromptState());
-      const renderWith = (notes: PendingNoteValue[]) => (
+      const renderWith = (notes: PendingNoteValue[], maskMonetaryValues = false) => (
         <HomePrompts
           account={account}
           balances={zeroBalance}
@@ -922,6 +922,7 @@ describe('HomePrompts', () => {
           claimableNotes={notes}
           fundingNotes={notes}
           tokenPrices={tokenPrices}
+          maskMonetaryValues={maskMonetaryValues}
         />
       );
 
@@ -936,6 +937,9 @@ describe('HomePrompts', () => {
       rerender(renderWith(pendingNotes));
       await waitFor(() => expect(faucetCard).toHaveAttribute('data-hero', 'faucetPromptFunded'));
       expect(faucetCard).toHaveAttribute('data-hero-sub', 'faucetPromptFundedSub:$2.50');
+
+      rerender(renderWith(pendingNotes, true));
+      expect(faucetCard).toHaveAttribute('data-hero-sub', 'faucetPromptFundedSubGeneric');
     } finally {
       _setSwapTokensForTest(undefined);
     }

@@ -8,11 +8,15 @@ import { getE2eOverrides, type MidenUsdc } from './e2e-overrides';
 import { type BridgeConfigSnapshot, getBridgeConfigSnapshot } from './runtime';
 import {
   type AgglayerRecoveryConfig,
+  DEFAULT_DEPOSIT_MODE_CONFIG,
+  type DepositModeConfig,
   EARN_VAULT_LOGO,
   type EarnVaultConfig,
   epochCollateralFaucetId,
+  type AlertsPushConfig,
   RELAY_L1_CHAIN_IDS,
   type PerpsConfig,
+  type PerpsPlatform,
   type PredictionsConfig,
   type RelayChainConfig,
   type RelayConfig,
@@ -257,6 +261,18 @@ export function selectPredictionsConfig(s: BridgeConfigSnapshot | null | undefin
   return s?.config?.predictions ?? null;
 }
 
+export function selectAlertsConfig(s: BridgeConfigSnapshot | null | undefined): AlertsPushConfig | null {
+  return s?.config?.features.alertsPush === true ? (s.config.alerts ?? null) : null;
+}
+
+export function selectAlertsServiceUrl(
+  s: BridgeConfigSnapshot | null | undefined,
+  platform: PerpsPlatform
+): string | null {
+  const alerts = selectAlertsConfig(s);
+  return alerts && alerts.platforms[platform] === true ? alerts.serviceUrl : null;
+}
+
 function selectHyperCoreRelayConfig(
   s: BridgeConfigSnapshot | null | undefined,
   feature: 'perps' | 'predictions'
@@ -278,6 +294,14 @@ export function selectPerpsRelayConfig(s: BridgeConfigSnapshot | null | undefine
  */
 export function selectPredictionsRelayConfig(s: BridgeConfigSnapshot | null | undefined): RelayConfig | null {
   return selectHyperCoreRelayConfig(s, 'predictions');
+}
+
+/**
+ * The Deposit UI (`deposit`): the default mode and whether the user can change it. Never null: while no document is
+ * accepted, or while the document has no section, this is `DEFAULT_DEPOSIT_MODE_CONFIG`.
+ */
+export function selectDepositModeConfig(s: BridgeConfigSnapshot): DepositModeConfig {
+  return s.config?.deposit ?? DEFAULT_DEPOSIT_MODE_CONFIG;
 }
 
 /**
@@ -486,6 +510,11 @@ export function getRelayConfig(): RelayConfig | null {
   return selectRelayConfig(getBridgeConfigSnapshot());
 }
 
+/** This realm's `selectDepositModeConfig`: the default, never a throw, while no document is accepted. */
+export function getDepositModeConfig(): DepositModeConfig {
+  return selectDepositModeConfig(getBridgeConfigSnapshot());
+}
+
 export function getPerpsConfig(): PerpsConfig {
   return getValue('perps config', selectPerpsConfig);
 }
@@ -575,4 +604,8 @@ export function selectAgglayerRecoveryConfig(
     evmNetworkId,
     ...(nativeEth ? { nativeEthFaucetId: nativeEth.midenFaucetId, nativeEthScale: nativeEth.scale } : {})
   };
+}
+
+export function selectRedPacketsEnabled(s: BridgeConfigSnapshot): boolean {
+  return s.config?.features.redPackets !== false;
 }

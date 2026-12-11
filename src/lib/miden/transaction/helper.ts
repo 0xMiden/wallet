@@ -17,6 +17,7 @@ import { RESULT_BYTES_RETENTION_MS } from './trim-result-bytes';
 import { crossedCandidateNonce, latestEntry, upsertEvidenceEntry } from './verdict-rules';
 import { splitLandedOutputNotes } from '../activity/fee-notes';
 import { compareAccountIds } from '../activity/utils';
+import { deleteEphemeralClaimSecret } from '../claim-links/ephemeral-secrets';
 import {
   hasLeftQueue,
   IBridgedSendExtraInputs,
@@ -319,6 +320,9 @@ export const updateTransactionStatus = async <K extends keyof ITransaction>(
     if (tx.type === 'swap' && status === ITransactionStatus.Completed) {
       logOperationEnd('swap', 'completed', elapsedMsSince(tx.initiatedAt));
     }
+  }
+  if (status === ITransactionStatus.Completed || status === ITransactionStatus.Failed) {
+    deleteEphemeralClaimSecret(id);
   }
   if (!isLiveTransaction({ status }) && !tx.restoredFromBackup) signalTransactionCompleted();
 };

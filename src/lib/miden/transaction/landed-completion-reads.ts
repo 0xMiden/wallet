@@ -183,6 +183,19 @@ const readSend = (tx: SendTransaction, result: TransactionResult): LandedRead<Se
   readOnce(
     () => {
       const executedTx = result.executedTransaction();
+      if (tx.extraInputs?.claimPacket) {
+        const { userNotes } = splitLandedOutputNotes(result, tx.id);
+        const outputNoteIds = userNotes.map(noteItem => noteItem.id().toString());
+        const landed = readLandedResultFields(result, tx.id);
+        return {
+          executedTx,
+          note: undefined,
+          noteId: outputNoteIds[0],
+          outputNoteIds,
+          isPrivateSend: false,
+          landed
+        };
+      }
       const note = extractFullNote(result, tx.id);
       const noteId = note?.id().toString();
       const outputNoteIds = noteId ? [noteId] : [];

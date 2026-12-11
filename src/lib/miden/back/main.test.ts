@@ -262,7 +262,15 @@ jest.mock('lib/miden/back/actions', () => ({
   predictionsMarkAgentApproved: jest.fn(),
   predictionsSignL1Action: jest.fn(),
   predictionsSignUserAction: jest.fn(),
-  predictionsSignBurnerEvmOp: jest.fn()
+  predictionsSignBurnerEvmOp: jest.fn(),
+  getAlertsPublicKey: jest.fn(),
+  signAlertsLogin: jest.fn(),
+  getAlertsE2eePublicKey: jest.fn(),
+  decryptAlertEnvelope: jest.fn(),
+  stageEphemeralClaimSecret: jest.fn(),
+  deleteEphemeralClaimSecretByTxId: jest.fn(),
+  buildClaimPacketCreate: jest.fn(),
+  getClaimPacketSyncHeight: jest.fn()
 }));
 const Actions: any = jest.requireMock('lib/miden/back/actions');
 
@@ -1528,6 +1536,74 @@ describe('processRequest', () => {
     expect(res.key).toBe('secret-key');
   });
 
+  it('forwards Red Packet secret staging, build create, and sync height requests to Actions', async () => {
+    const fb = [
+      {
+        link: {
+          packId: 'p1',
+          slotIndex: 1,
+          noteId: '0xn1',
+          faucetId: '0xf1',
+          amount: '10',
+          senderAccountId: '0xs1',
+          serialHex: '0x01',
+          digestHex: '0x02',
+          tag: 1,
+          createdAtBlock: 10,
+          reclaimHeight: 100
+        },
+        secretBase64: Buffer.alloc(32, 2).toString('base64')
+      }
+    ];
+    const stageRes = await dispatch({
+      type: WalletMessageType.StageEphemeralClaimSecretRequest,
+      txId: 'tx-1',
+      secretBase64: Buffer.alloc(32, 1).toString('base64'),
+      fallbackCandidates: fb
+    });
+    expect(Actions.stageEphemeralClaimSecret).toHaveBeenCalledWith('tx-1', Buffer.alloc(32, 1).toString('base64'), fb);
+    expect(stageRes.type).toBe(WalletMessageType.StageEphemeralClaimSecretResponse);
+
+    const mockCreated = {
+      txId: 'queued-packet-1',
+      packetRecord: { packId: 'p1' },
+      shareUrls: ['https://bread.miden.xyz/claim#v=1&p=test']
+    };
+    Actions.buildClaimPacketCreate.mockResolvedValueOnce(mockCreated);
+    const buildRes = await dispatch({
+      type: WalletMessageType.QueueClaimPacketCreateRequest,
+      options: { delegateTransaction: false },
+      input: {
+        accountId: 'acc',
+        faucetId: '0xf1',
+        totalAmount: '100',
+        slotCount: 1,
+        distribution: 'equal',
+        mode: 'group',
+        network: 'testnet',
+        blocksUntilExpiry: 0
+      }
+    });
+    expect(buildRes).toEqual({
+      type: WalletMessageType.QueueClaimPacketCreateResponse,
+      result: mockCreated
+    });
+    expect(Actions.buildClaimPacketCreate).toHaveBeenCalledWith(
+      expect.anything(),
+      { delegateTransaction: false },
+      expect.any(Function)
+    );
+
+    Actions.getClaimPacketSyncHeight.mockResolvedValueOnce(777);
+    const heightRes = await dispatch({
+      type: WalletMessageType.GetClaimPacketSyncHeightRequest
+    });
+    expect(heightRes).toEqual({
+      type: WalletMessageType.GetClaimPacketSyncHeightResponse,
+      syncHeight: 777
+    });
+  });
+
   it('SetGuardianOperatorCommitmentRequest forwards to Actions', async () => {
     const res = await dispatch({
       type: WalletMessageType.SetGuardianOperatorCommitmentRequest,
@@ -1616,6 +1692,43 @@ describe('processRequest', () => {
     expect(Actions.deleteBackup).toHaveBeenCalledTimes(1);
     expect(Actions.refreshBackup).not.toHaveBeenCalled();
     expect(res).toEqual({ type: WalletMessageType.BackupDeleteProfileResponse, outcome: 'disabled' });
+  });
+
+  it('GetAlertsPublicKeyRequest returns the alerts identity public key', async () => {
+    Actions.getAlertsPublicKey.mockResolvedValueOnce('02deadbeef');
+    const res = await dispatch({ type: WalletMessageType.GetAlertsPublicKeyRequest });
+    expect(Actions.getAlertsPublicKey).toHaveBeenCalledTimes(1);
+    expect(res).toEqual({ type: WalletMessageType.GetAlertsPublicKeyResponse, publicKey: '02deadbeef' });
+  });
+
+  it('SignAlertsLoginRequest forwards challenge message to signAlertsLogin', async () => {
+    Actions.signAlertsLogin.mockResolvedValueOnce('sig_hex');
+    const res = await dispatch({
+      type: WalletMessageType.SignAlertsLoginRequest,
+      message: 'miden-alerts:login:n1:pk1'
+    });
+    expect(Actions.signAlertsLogin).toHaveBeenCalledWith('miden-alerts:login:n1:pk1');
+    expect(res).toEqual({ type: WalletMessageType.SignAlertsLoginResponse, signatureHex: 'sig_hex' });
+  });
+
+  it('routes GetAlertsE2eePublicKeyRequest and DecryptAlertEnvelopeRequest through Actions', async () => {
+    Actions.getAlertsE2eePublicKey.mockResolvedValueOnce('e2ee_pub_1');
+    expect(await dispatch({ type: WalletMessageType.GetAlertsE2eePublicKeyRequest })).toEqual({
+      type: WalletMessageType.GetAlertsE2eePublicKeyResponse,
+      publicKeyB64Url: 'e2ee_pub_1'
+    });
+
+    Actions.decryptAlertEnvelope.mockResolvedValueOnce({ route: '/perps/position/BTC?action=add-margin' });
+    const ctx = { profileId: 'p1', deviceId: 'd1', eventId: 'e1' };
+    expect(
+      await dispatch({ type: WalletMessageType.DecryptAlertEnvelopeRequest, envelopeB64Url: 'env', context: ctx })
+    ).toEqual({
+      type: WalletMessageType.DecryptAlertEnvelopeResponse,
+      payload: { route: '/perps/position/BTC?action=add-margin' }
+    });
+    expect(Actions.decryptAlertEnvelope.mock.calls).toEqual([
+      ['env', { profileId: 'p1', deviceId: 'd1', eventId: 'e1' }]
+    ]);
   });
 
   it('DAppGetAllSessionsRequest returns the sessions map', async () => {

@@ -45,6 +45,7 @@ function account(overrides: Partial<RelayAccount> = {}): RelayAccount {
     feeTokens: [],
     allowedTargets: null,
     balances: [],
+    relayerFunded: null,
     ...overrides
   };
 }
