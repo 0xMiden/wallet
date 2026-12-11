@@ -483,17 +483,18 @@ describe('alerts unified dispatcher & lockscreen privacy gate', () => {
     const context = { accountPublicKey: 'pk_legacy_edit', network: 'mainnet' };
     const scope = buildAlertScopeKey(context.accountPublicKey, context.network);
     const now = Date.now();
+    const params = { symbol: 'BTC', direction: 'above', targetPrice: '50000' } as const;
     const rule = useAlertsStore.getState().addRule(
       {
         ...context,
         kind: 'spot_price_target',
         category: 'prices',
-        params: { symbol: 'BTC', direction: 'above', targetPrice: '50000' }
+        params
       },
       now - 4_000
     );
     useAlertsStore.getState().updateRule(scope, rule.id, {
-      params: { ...rule.params, targetPrice: '100000' },
+      params: { ...params, targetPrice: '100000' },
       updatedAt: now
     });
     const edited = useAlertsStore.getState().rulesByScope[scope]![0]!;
@@ -505,6 +506,8 @@ describe('alerts unified dispatcher & lockscreen privacy gate', () => {
       kind: 'price_target',
       category: 'prices',
       severity: 'normal',
+      redactedTitle: 'Bread Alert',
+      redactedBody: 'Open Bread',
       createdAt: now - 1_000
     } as const;
     ingestRemoteInboxItem(event, null, context);
