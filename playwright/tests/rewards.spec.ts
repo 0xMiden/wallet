@@ -598,10 +598,14 @@ test('seasonal rewards lifecycle across Desktop, Popup, Mobile, 0-bps silence, 5
   });
 
   // Onboard Perps under maxBuilderFeeBps = 0, verify zero fee pill + omitted builder fields on wire
-  await openFullpage(extensionContext, extensionId, '/perps', { width: 1280, height: 800 }, page);
-  await expect(page.getByTestId('perps-onboarding')).toBeVisible({ timeout: 20_000 });
-  await page.getByTestId('perps-onboarding-consent').click();
-  await page.getByTestId('perps-onboarding-continue').click();
+  await openFullpage(extensionContext, extensionId, '/markets/perps', { width: 1280, height: 800 }, page);
+  await page.getByTestId('perps-enable-trigger').click();
+  const perpsOnboarding = page.getByTestId('perps-onboarding-drawer');
+  await expect(perpsOnboarding).toBeVisible({ timeout: 20_000 });
+  const perpsContinue = perpsOnboarding.getByTestId('perps-onboarding-continue');
+  await expect(perpsContinue).toBeDisabled();
+  await perpsOnboarding.getByTestId('perps-onboarding-consent').click();
+  await perpsContinue.click();
   const perpsRoot = page.getByTestId('perps-root');
   await expect(perpsRoot).toBeVisible({ timeout: 20_000 });
   await expect(perpsRoot).toHaveAttribute('data-address', /^0x[0-9a-fA-F]{40}$/, { timeout: 15_000 });
@@ -622,6 +626,7 @@ test('seasonal rewards lifecycle across Desktop, Popup, Mobile, 0-bps silence, 5
   await expect(page.getByTestId('perps-fee-tier-pill')).toHaveCount(0);
   await swipeOrderConfirm(page);
   await expect(page.getByTestId('perps-market')).toBeVisible({ timeout: 15_000 });
+  expect(capturedExchange.some(r => r.type === 'order' && r.reduceOnly === false)).toBe(true);
   expect(capturedExchange.some(r => r.type === 'approveBuilderFee')).toBe(false);
   expect(capturedExchange.some(r => r.type === 'order' && r.builder !== undefined)).toBe(false);
 
@@ -638,7 +643,7 @@ test('seasonal rewards lifecycle across Desktop, Popup, Mobile, 0-bps silence, 5
   await expect(page.getByTestId('rewards-rules-fee-section')).toBeVisible({ timeout: 10_000 });
   await page.keyboard.press('Escape');
 
-  await openFullpage(extensionContext, extensionId, '/perps', { width: 1280, height: 800 }, page);
+  await openFullpage(extensionContext, extensionId, '/markets/perps', { width: 1280, height: 800 }, page);
   await page.getByTestId('perps-market-row-BTC').click();
   await expect(page.getByTestId('perps-market')).toBeVisible({ timeout: 15_000 });
   await page.getByTestId('perps-open-long-cta').click();
