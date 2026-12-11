@@ -16,7 +16,7 @@ import {
 import { buildAlertScopeKey, resolveOsSnoozeTarget, useAlertsStore } from 'lib/alerts/store';
 import { getMessage } from 'lib/i18n/core';
 import { hapticSuccess } from 'lib/mobile/haptics';
-import { isAndroid, isMobile } from 'lib/platform';
+import { isAndroid, isIOS, isMobile } from 'lib/platform';
 import { useWalletStore } from 'lib/store';
 import { isRecord } from 'lib/update/guards';
 import { navigate } from 'lib/woozie';
@@ -610,6 +610,13 @@ async function closeDappBrowserIfOpen(): Promise<void> {
 }
 
 export async function handlePushAlertsActionEvent(event: PushAlertsNativeAction): Promise<void> {
+  if (isIOS() && event.type === 'navigate' && event.category === 'rewards_alert') {
+    await closeDappBrowserIfOpen();
+    const route = sanitizeRewardsNotificationRoute(event.route);
+    runWhenMobileNavigationReady(() => navigate(route));
+    return;
+  }
+
   const receivedAt = Date.now();
   const store = useAlertsStore.getState();
   if (!store.hydrated) {
