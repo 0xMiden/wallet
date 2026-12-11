@@ -1,5 +1,6 @@
 import { useStorage } from 'lib/miden/front/storage';
+import { MidenSharedStorageKey } from 'lib/miden/types';
 
 export function useCommandPrivacy() {
-  return useStorage<boolean>('command_hide_balances', false);
+  return useStorage<boolean>(MidenSharedStorageKey.HideBalances, false);
 }

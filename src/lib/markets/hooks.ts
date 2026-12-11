@@ -4,6 +4,7 @@ import { usePageActive } from 'app/layouts/page-active';
 import { useAccount, useAllBalances, useAllTokensBaseMetadata } from 'lib/miden/front';
 import { useNonSuspendingStorage } from 'lib/miden/front/storage';
 import { useSwapTokens } from 'lib/miden/swap/use-swap-tokens';
+import { MidenSharedStorageKey } from 'lib/miden/types';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { PERPS_DEFAULT_MAINNET_API_URL, PERPS_DEFAULT_MAINNET_WS_URL } from 'lib/perps/config';
 import { buildPerpsInfoClient } from 'lib/perps/info-client';
@@ -43,11 +44,11 @@ import type { MarketLensId, PerpsCatalogMarket } from './types';
 
 export { formatPrivateAmount, REDACTED_AMOUNT_TEXT } from 'lib/i18n/amount-display';
 
-export const HIDE_BALANCES_STORAGE_KEY = 'command_hide_balances';
+export const HIDE_BALANCES_STORAGE_KEY = MidenSharedStorageKey.HideBalances;
 
 /**
  * Non-suspending privacy toggle reader safe for Mobile, Sidepanel, and Desktop Command screens.
- * Shares the same SWR cache key written by `useCommandPrivacy` (`command_hide_balances`).
+ * Shares the same SWR cache key written by `useCommandPrivacy`.
  * Fails closed (`true`) while unresolved or on read error until storage settles.
  */
 export function useHideBalances(): boolean {
