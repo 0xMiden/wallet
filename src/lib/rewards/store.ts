@@ -86,6 +86,22 @@ export function sanitizeRewardsState(raw: unknown): RewardsPersistedState | null
     ...(typeof r.seasonEndsAt === 'number' && Number.isFinite(r.seasonEndsAt) && r.seasonEndsAt >= 0
       ? { seasonEndsAt: r.seasonEndsAt }
       : {}),
+    ...(Array.isArray(r.seasonOverrideHistory)
+      ? {
+          seasonOverrideHistory: r.seasonOverrideHistory.filter(
+            season =>
+              season &&
+              typeof season.id === 'string' &&
+              season.id !== '' &&
+              Number.isSafeInteger(season.number) &&
+              season.number > 0 &&
+              Number.isFinite(season.startsAt) &&
+              season.startsAt >= 0 &&
+              Number.isFinite(season.endsAt) &&
+              season.endsAt > season.startsAt
+          )
+        }
+      : {}),
     highWaterNowMs: typeof r.highWaterNowMs === 'number' && Number.isFinite(r.highWaterNowMs) ? r.highWaterNowMs : 0,
     totalPoints: typeof r.totalPoints === 'number' && Number.isFinite(r.totalPoints) ? r.totalPoints : 0,
     receiptPoints: typeof r.receiptPoints === 'number' && Number.isFinite(r.receiptPoints) ? r.receiptPoints : 0,

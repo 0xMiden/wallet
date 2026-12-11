@@ -8,7 +8,14 @@ import {
   DAY_MS
 } from './seasons';
 import { REWARDS_TIER_BY_ID, resolveCarryoverTier, resolveEffectiveFeeTier, tierForPoints } from './tiers';
-import type { IRewardsReceipt, RewardsPersistedState, RewardsTierId, RewardsVertical, SeasonArchive } from './types';
+import type {
+  IRewardsReceipt,
+  RewardsPersistedState,
+  RewardsRemoteSeasonOverride,
+  RewardsTierId,
+  RewardsVertical,
+  SeasonArchive
+} from './types';
 
 export const MAX_STREAK_SHIELDS_HELD = 2;
 export const MAX_CARRYOVER_SHIELDS = 1;
@@ -173,7 +180,8 @@ export interface ComputeRewardsInput {
   perpsMaxBuilderFeeBps?: number;
   predictionsMaxBuilderFeeBps?: number;
   obsidianOmitsBuilder?: boolean;
-  remoteSeasonOverride?: { id: string; number: number; startsAt: number; endsAt: number };
+  remoteSeasonOverride?: RewardsRemoteSeasonOverride;
+  seasonOverrideHistory?: readonly RewardsRemoteSeasonOverride[];
 }
 
 export interface ComputeRewardsResult {
@@ -286,6 +294,12 @@ export function computeSeasonalRewards(input: ComputeRewardsInput): ComputeRewar
   const highWaterNowMs = Math.max(input.highWaterNowMs, maxEventTs);
   const effectiveNowMs = Math.max(input.nowMs, highWaterNowMs);
   const season = resolveActiveSeason(effectiveNowMs, input.remoteSeasonOverride);
+  const eventSeasonId = (settledAt: number) => {
+    const override = input.seasonOverrideHistory
+      ? input.seasonOverrideHistory.find(window => settledAt >= window.startsAt && settledAt < window.endsAt)
+      : input.remoteSeasonOverride;
+    return seasonIdForTimestamp(settledAt, override);
+  };
 
   const sortedEvents = [...input.events].sort((a, b) => a.settledAt - b.settledAt || a.id.localeCompare(b.id));
 
@@ -317,7 +331,7 @@ export function computeSeasonalRewards(input: ComputeRewardsInput): ComputeRewar
   >();
   for (const ev of sortedEvents) {
     if (ev.kind !== 'pred-outcome') continue;
-    const evSeasonId = seasonIdForTimestamp(ev.settledAt, input.remoteSeasonOverride);
+    const evSeasonId = eventSeasonId(ev.settledAt);
     if (evSeasonId !== season.id) continue;
     const key = `${evSeasonId}:${ev.outcomeId}`;
     const prev = predOutcomesByKey.get(key);
@@ -426,7 +440,7 @@ export function computeSeasonalRewards(input: ComputeRewardsInput): ComputeRewar
       continue;
     }
 
-    const evSeasonId = seasonIdForTimestamp(ev.settledAt, input.remoteSeasonOverride);
+    const evSeasonId = eventSeasonId(ev.settledAt);
     if (evSeasonId !== season.id) {
       if (ev.kind === 'bridge-out') {
         bridgeOutPool.push({ at: ev.settledAt, remainingUsd: ev.notionalUsd });
@@ -1011,7 +1025,7 @@ export function computeSeasonalRewards(input: ComputeRewardsInput): ComputeRewar
           ? tranches.reduce((sum, t) => (t.openedAt <= weekStart ? sum + t.remainingUsd : sum), 0)
           : 0;
 
-      if (eligibleHeldUsd >= MIN_NOTIONAL_USD.earnHold) {
+      if (eligibleHeldUsd >= MIN_NOTIONAL_USD.earnHold && eventSeasonId(weekEnd - 1) === season.id) {
         const baseHold = Math.min(
           WEEKLY_CAPS.earnHold,
           Math.floor(

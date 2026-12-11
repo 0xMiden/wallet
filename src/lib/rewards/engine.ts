@@ -52,6 +52,7 @@ import {
   type PendingRewardsActivity,
   type RewardsCursorsMap,
   type RewardsPersistedState,
+  type RewardsRemoteSeasonOverride,
   type SeasonArchive
 } from './types';
 
@@ -600,6 +601,41 @@ function buildSeasonArchive(prevState: RewardsPersistedState, archivedAt: number
   };
 }
 
+function updateSeasonOverrideHistory(
+  prevState: RewardsPersistedState | null,
+  activeOverride: RewardsRemoteSeasonOverride | undefined,
+  nowMs: number
+): RewardsRemoteSeasonOverride[] {
+  const history = [...(prevState?.seasonOverrideHistory ?? [])];
+  const previousNow = prevState?.highWaterNowMs ?? -1;
+  if (!prevState?.seasonOverrideHistory && prevState?.seasonNumber && prevState.seasonStartsAt !== undefined) {
+    const startsAt = prevState.seasonStartsAt;
+    const endsAt = prevState.seasonEndsAt;
+    const scheduled = resolveActiveSeason(startsAt);
+    if (
+      endsAt !== undefined &&
+      endsAt > startsAt &&
+      (prevState.seasonId !== scheduled.id || startsAt !== scheduled.startsAt || endsAt !== scheduled.endsAt)
+    ) {
+      history.push({ id: prevState.seasonId, number: prevState.seasonNumber, startsAt, endsAt });
+    }
+  }
+  const previous = history[0];
+  if (previous && previous.id === prevState?.seasonId && previous.endsAt > previousNow) {
+    if (previous.id === activeOverride?.id) {
+      history[0] = { ...previous, endsAt: activeOverride.endsAt };
+      return history;
+    }
+    history[0] = { ...previous, endsAt: Math.min(previous.endsAt, Math.max(nowMs, previousNow + 1)) };
+  }
+  if (activeOverride) {
+    // A newly delivered override cannot reassign events from an already processed period.
+    const startsAt = Math.max(activeOverride.startsAt, previousNow + 1, history[0]?.endsAt ?? 0);
+    if (startsAt < activeOverride.endsAt) history.unshift({ ...activeOverride, startsAt });
+  }
+  return history;
+}
+
 function hyperCoreEventKey(venue: 'perps' | 'predictions', burnerAddress: string): string {
   const prefix = venue === 'predictions' ? 'pred' : 'perps';
   return `${prefix}:${burnerAddress.trim().toLowerCase()}`;
@@ -1114,8 +1150,8 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
 
     const [rawPrevState, rawArchives, rawPrefs, rawCursors, rawBadges, midenRawEvents, pendingActivity] =
       await Promise.all([
-        deps.fetchStorage(REWARDS_STATE_STORAGE_KEY).catch(() => null),
-        deps.fetchStorage(REWARDS_ARCHIVES_STORAGE_KEY).catch(() => null),
+        deps.fetchStorage(REWARDS_STATE_STORAGE_KEY),
+        deps.fetchStorage(REWARDS_ARCHIVES_STORAGE_KEY),
         deps.fetchStorage(REWARDS_PREFS_STORAGE_KEY).catch(() => null),
         deps.fetchStorage(REWARDS_CURSORS_STORAGE_KEY).catch(() => null),
         deps.fetchStorage(BADGE_STORAGE_KEY).catch(() => null),
@@ -1131,7 +1167,14 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
     const existingCursors: RewardsCursorsMap =
       rawCursors && typeof rawCursors === 'object' ? (rawCursors as RewardsCursorsMap) : {};
 
-    const season = resolveActiveSeason(Math.max(nowMs, prevState?.highWaterNowMs ?? 0), rewardsCfg?.season);
+    const effectiveNow = Math.max(nowMs, prevState?.highWaterNowMs ?? 0);
+    const remoteOverride = rewardsCfg?.season;
+    const activeOverride =
+      remoteOverride && effectiveNow >= remoteOverride.startsAt && effectiveNow < remoteOverride.endsAt
+        ? remoteOverride
+        : undefined;
+    const season = resolveActiveSeason(effectiveNow, activeOverride);
+    const seasonOverrideHistory = updateSeasonOverrideHistory(prevState, activeOverride, effectiveNow);
     const priorSeasonIds = new Set<string>(
       archives.filter(a => a.seasonId !== season.id && a.endsAt >= season.startsAt - 365 * DAY_MS).map(a => a.seasonId)
     );
@@ -1143,7 +1186,7 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
       ...[...priorSeasonIds].map(id => deps.readPersistedSeasonReceipts(id))
     ]);
     if (!isCurrent()) return;
-    const persistedSnapshot = JSON.stringify([rawPrevState, rawCursors, persistedReceipts]);
+    const persistedSnapshot = JSON.stringify([rawPrevState, rawArchives, rawCursors, persistedReceipts]);
     const priorReceipts = priorReceiptLists.flat();
     const { cursors: nextCursors, updated: cursorsUpdated } = await pollSecondaryBurners(
       nowMs,
@@ -1191,19 +1234,25 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
     const hyperCore = mergeHyperCoreEvents([...persistedReceipts, ...priorReceipts]);
     const combinedEvents: RewardsCandidateEvent[] = [...verifiedMidenEvents, ...hyperCore.events, ...legacyBadgeEvents];
 
-    let updatedArchives = [...archives];
+    const nextArchiveSnapshots = [...archives];
     if (
       prevState &&
       prevState.seasonId !== season.id &&
       prevState.totalPoints > 0 &&
-      !updatedArchives.some(a => a.seasonId === prevState.seasonId)
+      !nextArchiveSnapshots.some(a => a.seasonId === prevState.seasonId)
     ) {
       const rolled = buildSeasonArchive(prevState, nowMs);
-      if (rolled) updatedArchives.push(rolled);
+      if (rolled) {
+        const previousOverride = seasonOverrideHistory.find(window => window.id === prevState.seasonId);
+        nextArchiveSnapshots.push(previousOverride ? { ...rolled, endsAt: previousOverride.endsAt } : rolled);
+      }
     }
 
+    const updatedArchives = nextArchiveSnapshots.filter(a => a.seasonId !== season.id);
     const prevArchive =
-      updatedArchives.filter(a => a.seasonId !== season.id).sort((a, b) => b.seasonNumber - a.seasonNumber)[0] ?? null;
+      updatedArchives
+        .filter(a => a.seasonNumber === season.number - 1 && a.endsAt <= season.startsAt)
+        .sort((a, b) => b.endsAt - a.endsAt)[0] ?? null;
 
     const claimedQuestKeys = prevState?.claimedQuestKeys ?? {};
     const commonComputeFields = {
@@ -1215,7 +1264,8 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
       perpsMaxBuilderFeeBps: perpsCfg?.maxBuilderFeeBps ?? 0,
       predictionsMaxBuilderFeeBps: predCfg?.maxBuilderFeeBps ?? 0,
       obsidianOmitsBuilder: rewardsCfg?.obsidianOmitsBuilder === true,
-      remoteSeasonOverride: rewardsCfg?.season
+      remoteSeasonOverride: activeOverride,
+      seasonOverrideHistory
     };
 
     let computed = computeSeasonalRewards({
@@ -1246,6 +1296,7 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
     const existingNotified = prevState?.notifiedKeys ?? {};
     let finalState: RewardsPersistedState = {
       ...computed.state,
+      ...(seasonOverrideHistory.length > 0 ? { seasonOverrideHistory } : {}),
       notifiedKeys: { ...existingNotified },
       pendingCount: pendingActivity.length
     };
@@ -1254,8 +1305,8 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
       state: finalState,
       notifiedKeys: existingNotified,
       prefs,
-      nowMs,
-      remoteSeasonOverride: rewardsCfg?.season
+      nowMs: effectiveNow,
+      remoteSeasonOverride: activeOverride
     });
     if (!(await deps.isWalletStored()) || !isCurrent()) return;
 
@@ -1264,7 +1315,8 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
       if (!isCurrent() || !(await deps.isWalletStored()) || !isCurrent()) return;
 
       const latest = await Promise.all([
-        deps.fetchStorage(REWARDS_STATE_STORAGE_KEY).catch(() => null),
+        deps.fetchStorage(REWARDS_STATE_STORAGE_KEY),
+        deps.fetchStorage(REWARDS_ARCHIVES_STORAGE_KEY),
         deps.fetchStorage(REWARDS_CURSORS_STORAGE_KEY).catch(() => null),
         deps.readPersistedSeasonReceipts(season.id)
       ]);
@@ -1291,6 +1343,7 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
         prevState !== null ||
         [
           computed.receipts.length,
+          seasonOverrideHistory.length,
           finalState.totalPoints,
           finalState.pendingCount,
           finalState.legacyBadgesCredited.length,
@@ -1298,12 +1351,15 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
           Object.keys(finalState.notifiedKeys).length
         ].some(n => n > 0);
       const storageWrites: Array<[string, unknown]> = [];
-      // Save the recap before advancing the state needed to reconstruct it on retry.
-      if (updatedArchives.length !== archives.length) {
-        storageWrites.push([REWARDS_ARCHIVES_STORAGE_KEY, updatedArchives]);
+      // Preserve the old recap until the replacement active state is durable.
+      if (nextArchiveSnapshots.length !== archives.length) {
+        storageWrites.push([REWARDS_ARCHIVES_STORAGE_KEY, nextArchiveSnapshots]);
       }
       if (hasPersistableState) {
         storageWrites.push([REWARDS_STATE_STORAGE_KEY, finalState]);
+      }
+      if (updatedArchives.length !== nextArchiveSnapshots.length) {
+        storageWrites.push([REWARDS_ARCHIVES_STORAGE_KEY, updatedArchives]);
       }
       if (cursorsUpdated) {
         storageWrites.push([REWARDS_CURSORS_STORAGE_KEY, nextCursors]);

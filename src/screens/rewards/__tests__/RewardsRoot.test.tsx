@@ -613,7 +613,8 @@ describe('RewardsRoot & satellite components', () => {
           archivedAt: 5,
           estimatedFeesSavedUsd: 8.25
         },
-        { ...olderArchive, seasonId: 'season-2', seasonNumber: 2, archivedAt: 7, estimatedFeesSavedUsd: 99 }
+        { ...olderArchive, seasonId: 'season-2', seasonNumber: 2, archivedAt: 7, estimatedFeesSavedUsd: 99 },
+        { ...olderArchive, seasonId: 'season-3', seasonNumber: 3, endsAt: Date.UTC(2026, 9, 16) }
       ]
     });
     useRewardsStore.setState({ setPrefs: setPrefsSpy });

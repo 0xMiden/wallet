@@ -145,6 +145,7 @@ export interface RewardsPersistedState {
   seasonNumber?: number;
   seasonStartsAt?: number;
   seasonEndsAt?: number;
+  seasonOverrideHistory?: RewardsRemoteSeasonOverride[];
   highWaterNowMs: number;
   totalPoints: number;
   receiptPoints: number;
