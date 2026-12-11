@@ -11,6 +11,7 @@ test.describe.configure({ mode: 'serial', retries: 0, timeout: 240_000 });
 test.use({ trace: 'off', video: 'off', screenshot: 'off' });
 
 const frameRate = 12;
+const nightlyExtensionId = 'dfkbipcpggpmndndboecmjgjdgcncbhl';
 const hold = (ms: number) => new Promise<void>(wait => setTimeout(wait, ms));
 
 async function selectLens(page: Page, lens: string, content: string) {
@@ -37,7 +38,7 @@ async function configureMarketsWalkthrough() {
       isTestnet: boolean;
       platforms: Record<string, boolean>;
       termsVersion: string;
-      funding: { nearIntents?: unknown };
+      funding: { nearIntents?: { serviceUrl: string } };
     };
     predictions?: unknown;
   };
@@ -66,6 +67,22 @@ async function configureMarketsWalkthrough() {
     }
   });
   await setEligibilityFixtureState('allowed', { wallet: true, perps: true, predictions: true });
+  return venue.funding.nearIntents.serviceUrl;
+}
+
+async function requireNightlyQuoteAdmission(serviceUrl: string) {
+  const origin = `chrome-extension://${nightlyExtensionId}`;
+  const response = await fetch(`${serviceUrl.replace(/\/$/, '')}/v0/quote`, {
+    method: 'OPTIONS',
+    headers: {
+      Origin: origin,
+      'Access-Control-Request-Method': 'POST',
+      'Access-Control-Request-Headers': 'content-type'
+    },
+    signal: AbortSignal.timeout(12_000)
+  });
+  expect(response.status, '1Click nightly quote admission').toBe(204);
+  expect(response.headers.get('access-control-allow-origin')).toBe(origin);
 }
 
 test('walks through Markets on a nightly wallet using actual mainnet market data', async () => {
@@ -79,9 +96,10 @@ test('walks through Markets on a nightly wallet using actual mainnet market data
   const progress = process.env.MARKETS_WALKTHROUGH_PROGRESS;
   if (!secret || !frames || !progress) throw new Error('The mainnet walkthrough inputs are missing');
   const stage = (name: string) => writeFile(progress, name + '\n');
-  await stage('wallet setup');
+  await stage('1Click quote admission');
   delete process.env.E2E_MAINNET_PLAIN_SEED;
-  await configureMarketsWalkthrough();
+  await requireNightlyQuoteAdmission(await configureMarketsWalkthrough());
+  await stage('wallet setup');
 
   const profile = await mkdtemp(join(tmpdir(), 'bread-markets-walkthrough-'));
   const extension = resolve('dist/chrome_unpacked');
@@ -98,7 +116,8 @@ test('walks through Markets on a nightly wallet using actual mainnet market data
     const serviceWorker =
       context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker', { timeout: 30_000 }));
     const extensionId = new URL(serviceWorker.url()).host;
-    const walletHome = `chrome-extension://${extensionId}/fullpage.html`;
+    expect(extensionId).toBe(nightlyExtensionId);
+    const walletHome = `chrome-extension://${extensionId}/sidepanel.html`;
 
     await serviceWorker.evaluate(async () => {
       await chrome.storage.local.set({ auto_consume_setting: false, command_hide_balances: true });
@@ -119,9 +138,18 @@ test('walks through Markets on a nightly wallet using actual mainnet market data
     await page.addInitScript(() => {
       localStorage.setItem('auto_consume_setting', JSON.stringify(false));
     });
-    await page.goto(`${walletHome}#/markets`, { waitUntil: 'domcontentloaded' });
     await stage('mainnet Markets entry');
+    await page.goto(`chrome-extension://${extensionId}/fullpage.html`, { waitUntil: 'domcontentloaded' });
+    const portfolio = page.getByTestId('command-portfolio-surface');
+    await expect(portfolio).toBeVisible({ timeout: 30_000 });
+    const hideBalances = page.getByRole('button', { name: 'Hide balances', exact: true });
+    if (await hideBalances.isVisible()) await hideBalances.click();
+    await expect(portfolio).toContainText('Hidden');
+    await page.setViewportSize({ width: 400, height: 900 });
+    await page.goto(`${walletHome}#/markets`, { waitUntil: 'domcontentloaded' });
     await expect(page.locator('html')).toHaveAttribute('data-network', 'mainnet');
+    await expect(page).toHaveURL(/\/sidepanel\.html#\/markets/);
+    await expect(page.getByTestId('command-workbench')).toHaveCount(0);
     await expect(page.getByTestId('markets-root')).toBeVisible({ timeout: 30_000 });
     await expect(page.getByTestId('markets-pulse-view')).toBeVisible();
     await setup.close();
@@ -139,7 +167,7 @@ test('walks through Markets on a nightly wallet using actual mainnet market data
     await capture.send('Page.startScreencast', {
       format: 'jpeg',
       quality: 85,
-      maxWidth: 1440,
+      maxWidth: 400,
       maxHeight: 900
     });
     const timer = setInterval(() => {
@@ -160,9 +188,22 @@ test('walks through Markets on a nightly wallet using actual mainnet market data
         } else {
           await page.goto(`${walletHome}#/${venue}/${action}`, { waitUntil: 'domcontentloaded' });
         }
-        await expect(page.getByTestId(`${venue}-${action}`)).toBeVisible();
+        const screen = page.getByTestId(`${venue}-${action}`);
+        await expect(screen).toBeVisible();
+        await expect(screen.getByRole('alert')).toHaveCount(0);
         if (action !== 'history') {
-          await page.getByTestId(`${venue}-${action}-amount`).fill('15');
+          const amount = screen.getByTestId(`${venue}-${action}-amount`);
+          await expect(amount).toHaveValue('');
+          if (action === 'deposit' || venue === 'perps') {
+            await amount.fill(action === 'deposit' ? '15' : '25');
+            const estimate = screen.getByTestId(`${venue}-${action}-quote`);
+            const retry = screen.getByRole('button', { name: 'Retry', exact: true });
+            await expect(estimate.or(retry).first()).toBeVisible({ timeout: 18_000 });
+            if (await retry.isVisible()) await retry.click();
+            await expect(estimate).toBeVisible({ timeout: 18_000 });
+            await expect(screen.getByRole('alert')).toHaveCount(0);
+            await estimate.scrollIntoViewIfNeeded();
+          }
         }
         await hold(3000);
         if (await page.getByRole('button', { name: 'Back', exact: true }).first().isVisible()) {
@@ -187,6 +228,8 @@ test('walks through Markets on a nightly wallet using actual mainnet market data
       await expect(search).toBeVisible();
       await expect(search).toContainText('ETH', { timeout: 30_000 });
       await hold(3300);
+      await page.keyboard.press('Escape');
+      await expect(searchInput).toHaveValue('');
       await page.keyboard.press('Escape');
       await expect(search).not.toBeVisible();
 
@@ -241,7 +284,8 @@ test('walks through Markets on a nightly wallet using actual mainnet market data
         await perpsOnboarding.getByTestId('perps-onboarding-continue').click();
       }
       await expect(perpsForm).toBeVisible();
-      await perpsSize.fill('0.001');
+      await expect(perpsSize).toHaveValue('');
+      await expect(perpsForm.getByRole('alert')).toHaveCount(0);
       await expect(page.getByTestId('perps-risk-ribbon')).toBeVisible();
       await hold(3800);
       await perpsForm.getByRole('radio', { name: 'Short', exact: true }).click();
@@ -252,6 +296,7 @@ test('walks through Markets on a nightly wallet using actual mainnet market data
       await expect(perpsDetail).toBeVisible();
       await returnToMarkets(page);
       await expect(page.getByTestId('perps-root')).toBeVisible();
+      await expect(page.getByTestId('perps-equity-value')).toHaveText('••••••', { timeout: 20_000 });
       await stage('Perps funding and history');
       await previewFunding('perps');
 
@@ -285,7 +330,8 @@ test('walks through Markets on a nightly wallet using actual mainnet market data
       }
       const predictionForm = page.getByTestId('predictions-order-entry');
       await expect(predictionForm).toBeVisible();
-      await shares.fill('40');
+      await expect(shares).toHaveValue('');
+      await expect(predictionForm.getByRole('alert')).toHaveCount(0);
       await hold(3200);
       await predictionForm.getByTestId('predictions-side-no').click();
       await hold(3200);

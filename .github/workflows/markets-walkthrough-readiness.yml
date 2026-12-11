@@ -16,7 +16,7 @@ jobs:
       - name: Check the recording source binding
         run: |
           git diff --exit-code HEAD^ HEAD -- src public packages package.json yarn.lock
-          grep -F "test \"\$(git rev-parse HEAD^)\" = $(git rev-parse HEAD^)" \
+          grep -F 'git merge-base --is-ancestor "$merged" HEAD' \
             playwright/e2e/tests/mainnet/markets-walkthrough.workflow-sample.yml
       - name: Lint the recording workflow
         env:

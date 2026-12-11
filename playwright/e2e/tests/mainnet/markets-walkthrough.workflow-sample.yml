@@ -1,4 +1,4 @@
-name: Bread Markets mainnet walkthrough
+name: Bread Markets sidebar mainnet walkthrough
 on:
   push:
     branches: [ci/bread-markets-mainnet-walkthrough]
@@ -18,12 +18,15 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          fetch-depth: 2
+          fetch-depth: 5
           persist-credentials: false
       - name: Verify the merged wallet source
         run: |
-          test "$(git rev-parse HEAD^)" = d21a9e1a434c1ed57cb53b2be42415950278f9e2
-          test -z "$(git diff --name-only HEAD^ HEAD -- src public packages package.json yarn.lock)"
+          merged=64b0fee5c4364672d4a531caac7a386aa6969200
+          git merge-base --is-ancestor "$merged" HEAD
+          git diff --exit-code "$merged" HEAD -- . \
+            ':(exclude).github/workflows/mainnet-markets-walkthrough.yml' \
+            ':(exclude)playwright/e2e/tests/mainnet/mainnet-markets-walkthrough.spec.ts'
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
@@ -31,6 +34,9 @@ jobs:
       - name: Start isolated nightly eligibility
         uses: ./.github/actions/start-eligibility-fixture
       - name: Build the mainnet extension
+        env:
+          MIDEN_E2E_MAINNET_NIGHTLY: 'true'
+          WALLETCONNECT_PROJECT_ID: ${{ secrets.WALLETCONNECT_ONE_CLICK_E2E_PROJECT_ID }}
         run: |
           yarn test:e2e:blockchain:build
           test -s dist/chrome_unpacked/manifest.json
@@ -53,13 +59,15 @@ jobs:
               > "$RUNNER_TEMP/markets-recording/playwright.private.log" 2>&1; then
             stage=$(cat "$MARKETS_WALKTHROUGH_PROGRESS" 2>/dev/null || true)
             case "$stage" in
-              'wallet setup'|'mainnet Markets entry'|'Pulse and search'|'Spot and watchlist'|\
+              '1Click quote admission'|'wallet setup'|'mainnet Markets entry'|'Pulse and search'|'Spot and watchlist'|\
               'Perps markets and pro chart'|'Perps order form'|'Perps funding and history'|\
               'Prediction markets and event detail'|'Predictions order form'|\
               'Predictions positions, funding, and history'|'return to Pulse'|'recording complete')
                 echo "Walkthrough stopped at $stage";;
               *) echo "Walkthrough stopped during runner setup";;
             esac
+            grep -Eo 'mainnet-markets-walkthrough\.spec\.ts:[0-9]+:[0-9]+' \
+              "$RUNNER_TEMP/markets-recording/playwright.private.log" | sort -u || true
             exit 1
           fi
       - name: Encode and encrypt the recording
@@ -67,10 +75,10 @@ jobs:
           umask 077
           capture="$RUNNER_TEMP/markets-recording"
           ffmpeg -hide_banner -loglevel error -framerate 12 -i "$capture/frames/%05d.jpg" \
-            -c:v libx264 -pix_fmt yuv420p -movflags +faststart "$capture/bread-markets-mainnet.mp4"
+            -c:v libx264 -pix_fmt yuv420p -movflags +faststart "$capture/bread-markets-sidebar-mainnet.mp4"
           ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height,duration -of json \
-            "$capture/bread-markets-mainnet.mp4" | jq -e '.streams | length == 1 and all(.[];
-              .codec_name == "h264" and .width == 1440 and .height == 900 and (.duration | tonumber) >= 60)'
+            "$capture/bread-markets-sidebar-mainnet.mp4" | jq -e '.streams | length == 1 and all(.[];
+              .codec_name == "h264" and .width == 400 and .height == 900 and (.duration | tonumber) >= 60)'
           cat > "$capture/recording-certificate.pem" <<'CERTIFICATE'
           -----BEGIN CERTIFICATE-----
           MIIDwDCCAigCCQDF3BFZF0Rf0TANBgkqhkiG9w0BAQsFADAiMSAwHgYDVQQDDBdC
@@ -96,14 +104,14 @@ jobs:
           dZTZ1g==
           -----END CERTIFICATE-----
           CERTIFICATE
-          openssl cms -encrypt -binary -aes256 -outform DER -in "$capture/bread-markets-mainnet.mp4" \
-            -out "$capture/bread-markets-mainnet.mp4.cms" "$capture/recording-certificate.pem"
-          test -s "$capture/bread-markets-mainnet.mp4.cms"
+          openssl cms -encrypt -binary -aes256 -outform DER -in "$capture/bread-markets-sidebar-mainnet.mp4" \
+            -out "$capture/bread-markets-sidebar-mainnet.mp4.cms" "$capture/recording-certificate.pem"
+          test -s "$capture/bread-markets-sidebar-mainnet.mp4.cms"
       - name: Upload the encrypted walkthrough
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: bread-markets-mainnet-encrypted
-          path: ${{ runner.temp }}/markets-recording/bread-markets-mainnet.mp4.cms
+          name: bread-markets-sidebar-mainnet-encrypted
+          path: ${{ runner.temp }}/markets-recording/bread-markets-sidebar-mainnet.mp4.cms
           if-no-files-found: error
           retention-days: 7
       - name: Remove the private recording workspace
