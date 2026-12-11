@@ -265,7 +265,11 @@ describe('extension MV3 alerts poller & notification action router', () => {
       const expectedPost = (elapsedMs: number) => ({
         url: `${endpoint}/v1/rules/${ruleId}/snooze`,
         authorization: `Bearer ${sessionToken}`,
-        body: { durationMs: ALERT_DEFAULT_SNOOZE_MS - elapsedMs, expectedArmRevision }
+        body: {
+          durationMs: ALERT_DEFAULT_SNOOZE_MS - elapsedMs,
+          expectedArmRevision,
+          snoozedUntil: tappedAt + ALERT_DEFAULT_SNOOZE_MS
+        }
       });
       const inFlight: Promise<unknown>[] = [];
       try {

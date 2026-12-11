@@ -368,7 +368,9 @@ describe('useAlertsCoordinator', () => {
         ruleId,
         ALERT_DEFAULT_SNOOZE_MS - (retryAt - tappedAt),
         undefined,
-        armRevision
+        armRevision,
+        undefined,
+        tappedAt + ALERT_DEFAULT_SNOOZE_MS
       );
       expect(useAlertsStore.getState().osSnoozeIntents[eventId]).toMatchObject({ tappedAt, settled: true });
     } finally {
