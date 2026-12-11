@@ -120,7 +120,6 @@ const mockFetchSettledOutcomes = jest.fn().mockResolvedValue({});
 const mockFetchOpenOrders = jest.fn().mockResolvedValue([]);
 const mockReconcilePendingOrders = jest.fn().mockResolvedValue(undefined);
 const mockFetchUserFillsByTime = jest.fn().mockResolvedValue([]);
-const mockFetchSettledOutcomes = jest.fn().mockResolvedValue({});
 const mockFetchPredictionSnapshot = jest.fn();
 
 const createdClients: Array<{ venueId: string }> = [];
@@ -256,6 +255,13 @@ describe('usePredictionsRuntime', () => {
 
   it('notifies on held settlements and fresh fills, advancing the cursor without replaying older fills', async () => {
     mockAccountPublicKey = 'mid1alerts';
+    const ingestSpy = jest.spyOn(rewardsEngine, 'ingestPredictionsSnapshot').mockImplementation(({ fills }) => ({
+      accepted: true,
+      acceptedFillPairs: fills.map(({ oid, tid }) => ({ oid, tid })),
+      unacceptedFillPairs: [],
+      settlementCandidates: []
+    }));
+    const started = Date.now();
     mockFetchSpot.mockResolvedValue({
       balances: [
         { coin: 'USDC', total: '20', hold: '0' },
@@ -267,42 +273,47 @@ describe('usePredictionsRuntime', () => {
     });
     mockFetchUserFillsByTime.mockRejectedValueOnce(new Error('fill history unavailable'));
 
-    const { result } = renderHook(() => usePredictionsRuntime());
-    await waitFor(() => expect(mockFetchUserFillsByTime).toHaveBeenCalledTimes(1));
-    const [address, cursor] = mockFetchUserFillsByTime.mock.calls[0]! as [string, number];
-    expect(mockShowNotification).toHaveBeenCalledTimes(1);
-    expect(mockShowNotification).toHaveBeenCalledWith(
-      301,
-      expect.any(String),
-      expect.any(String),
-      '/predictions/event/101'
-    );
-    expect(usePredictionsStore.getState().settledOutcomes[101]?.outcomeId).toBe(101);
+    try {
+      const { result } = renderHook(() => usePredictionsRuntime());
+      await waitFor(() => expect(mockFetchUserFillsByTime).toHaveBeenCalledTimes(1));
+      const [address] = mockFetchUserFillsByTime.mock.calls[0]! as [string];
+      expect(mockShowNotification).toHaveBeenCalledTimes(1);
+      expect(mockShowNotification).toHaveBeenCalledWith(
+        301,
+        expect.any(String),
+        expect.any(String),
+        '/predictions/event/101'
+      );
+      expect(usePredictionsStore.getState().settledOutcomes[101]?.outcomeId).toBe(101);
 
-    const fill = { coin: '#1010', tid: 22, time: cursor + 1 };
-    mockFetchUserFillsByTime.mockResolvedValue([fill, { ...fill, tid: 23, time: cursor - 1 }]);
-    await act(async () => {
-      await result.current.refreshSnapshot();
-    });
-    expect(mockFetchUserFillsByTime).toHaveBeenLastCalledWith(address, cursor, undefined, expect.any(AbortSignal));
-    expect(mockShowNotification).toHaveBeenCalledTimes(2);
-    expect(mockShowNotification).toHaveBeenLastCalledWith(
-      32,
-      expect.any(String),
-      expect.any(String),
-      '/predictions/event/101'
-    );
+      const fill = { coin: '#1010', tid: 22, oid: 32, time: started + 5_000 };
+      mockFetchUserFillsByTime.mockResolvedValue([fill, { ...fill, tid: 23, oid: 33, time: started - 1 }]);
+      await act(async () => {
+        await result.current.refreshSnapshot();
+      });
+      expect(mockFetchUserFillsByTime).toHaveBeenNthCalledWith(2, address, 0, undefined, expect.any(AbortSignal));
+      expect(mockShowNotification).toHaveBeenCalledTimes(2);
+      expect(mockShowNotification).toHaveBeenLastCalledWith(
+        32,
+        expect.any(String),
+        expect.any(String),
+        '/predictions/event/101'
+      );
 
-    await act(async () => {
-      await result.current.refreshSnapshot();
-    });
-    expect(mockFetchUserFillsByTime).toHaveBeenLastCalledWith(
-      address,
-      fill.time + 1,
-      undefined,
-      expect.any(AbortSignal)
-    );
-    expect(mockShowNotification).toHaveBeenCalledTimes(2);
+      await act(async () => {
+        await result.current.refreshSnapshot();
+      });
+      expect(mockFetchUserFillsByTime).toHaveBeenNthCalledWith(
+        4,
+        address,
+        fill.time,
+        undefined,
+        expect.any(AbortSignal)
+      );
+      expect(mockShowNotification).toHaveBeenCalledTimes(2);
+    } finally {
+      ingestSpy.mockRestore();
+    }
   });
 
   it('hydrates burners, fetches markets & snapshot, and resets WS on unmount', async () => {

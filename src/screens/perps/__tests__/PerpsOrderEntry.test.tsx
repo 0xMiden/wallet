@@ -3,7 +3,6 @@ import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import { PageActiveContext } from 'app/layouts/page-active';
-import { usePerpsStore } from 'lib/perps/store';
 import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
 import { usePerpsStore } from 'lib/perps/store';
 import type { PerpsMarket, PerpsOrderDraft } from 'lib/perps/types';
