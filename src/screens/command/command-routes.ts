@@ -1,4 +1,4 @@
-export type CommandAction = 'send' | 'receive' | 'swap' | 'earn' | 'bridge' | 'perps' | 'predictions';
+export type CommandAction = 'send' | 'receive' | 'swap' | 'earn' | 'markets' | 'bridge' | 'perps' | 'predictions';
 
 export type CommandRoute =
   | { kind: 'dashboard' }
@@ -21,6 +21,8 @@ const earnRoutes = [
   /^\/earn\/vaults\/[^/]+(?:\/deposit(?:\/review)?)?$/,
   /^\/earn\/positions\/[^/]+(?:\/withdraw(?:\/review)?)?$/
 ];
+
+const marketsRoutes = [/^\/markets(?:\/(?:spot|perps|predictions))?$/, /^\/token-detail\/[^/]+$/];
 
 const perpsRoutes = [
   /^\/perps$/,
@@ -47,6 +49,7 @@ export function resolveCommandRoute(pathname: string): CommandRoute | null {
   const action = actionRoutes[pathname];
   if (action) return { kind: 'flow', action };
   if (earnRoutes.some(route => route.test(pathname))) return { kind: 'flow', action: 'earn' };
+  if (marketsRoutes.some(route => route.test(pathname))) return { kind: 'flow', action: 'markets' };
   if (perpsRoutes.some(route => route.test(pathname))) return { kind: 'flow', action: 'perps' };
   if (predictionsRoutes.some(route => route.test(pathname))) return { kind: 'flow', action: 'predictions' };
   if (activityRoute.test(pathname)) return { kind: 'activity' };

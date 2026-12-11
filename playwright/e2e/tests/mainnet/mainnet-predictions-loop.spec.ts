@@ -37,6 +37,7 @@ import {
   type PredictionsNightlySummary
 } from '../../helpers/mainnet-predictions';
 import { settledRoundTripBalance } from '../../helpers/mainnet-roundtrip-balance';
+import { completeSettledMarketConsent, prepareMarketHubConsent } from '../../helpers/onboarding-entry';
 import { PASSWORD } from '../../helpers/wallet-page';
 import { nightlyAmount, observeNightly, observedStage } from '../../reporting/nightly-observation';
 
@@ -64,13 +65,18 @@ function navButton(page: Page, name: string | RegExp) {
 
 async function openPredictionsTab(page: Page): Promise<void> {
   await waitForWalletShell(page);
-  const predictionsBtn = page
+  const marketsBtn = page
     .getByRole('navigation', { name: /wallet actions/i })
-    .getByRole('button', { name: /^(Predict|Predictions)$/i })
-    .or(navButton(page, /^(Predict|Predictions)$/i))
+    .getByRole('button', { name: 'Markets', exact: true })
+    .or(navButton(page, 'Markets'))
     .first();
-  await expect(predictionsBtn).toBeVisible({ timeout: 30_000 });
-  await predictionsBtn.click();
+  await expect(marketsBtn).toBeVisible({ timeout: 30_000 });
+  await marketsBtn.click();
+  const predictionsLens = page.getByTestId('markets-lens-predictions');
+  await expect(predictionsLens).toBeVisible({ timeout: 30_000 });
+  if ((await predictionsLens.getAttribute('aria-checked')) !== 'true') {
+    await predictionsLens.click();
+  }
 }
 
 async function clickHeaderBack(page: Page): Promise<void> {
@@ -126,17 +132,6 @@ async function confirmSwipe(locator: Locator): Promise<void> {
   await expect(locator).toBeEnabled({ timeout: 25_000 });
   await locator.focus();
   await locator.press('Enter');
-}
-
-async function acceptPredictionsOnboardingIfShown(page: Page, expectedTarget: Locator): Promise<void> {
-  const onboarding = page.getByTestId('predictions-onboarding');
-  await expect(onboarding.or(expectedTarget).first()).toBeVisible({ timeout: 20_000 });
-  if (await onboarding.isVisible().catch(() => false)) {
-    await page.getByTestId('predictions-onboarding-consent').click();
-    await page.getByTestId('predictions-onboarding-continue').click();
-    await onboarding.waitFor({ state: 'hidden', timeout: 10_000 });
-  }
-  await expect(expectedTarget).toBeVisible({ timeout: 20_000 });
 }
 
 async function sweepPerpToSpot(page: Page, predictionsRoot: Locator): Promise<void> {
@@ -405,10 +400,10 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
 
     const predictionsRoot = page.getByTestId('predictions-root');
     await expect(predictionsRoot).toBeVisible({ timeout: 20_000 });
-    const burnerBadge = page.getByTestId('predictions-burner-address');
-    await expect(burnerBadge).toHaveAttribute('data-address', /^0x[0-9a-fA-F]{40}$/, { timeout: 20_000 });
-    const burnerAddress = (await burnerBadge.getAttribute('data-address'))!;
+    await expect(predictionsRoot).toHaveAttribute('data-address', /^0x[0-9a-fA-F]{40}$/, { timeout: 20_000 });
+    const burnerAddress = (await predictionsRoot.getAttribute('data-address'))!;
     summary.burnerAddress = burnerAddress;
+    await prepareMarketHubConsent(page, 'predictions');
 
     const preHl = await readHyperliquidPredictionsBurnerState(burnerAddress);
     summary.preHlSpotUsd = preHl.spotAvailable;
@@ -454,10 +449,12 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
         observeDeposit,
         { key: 'execution', origin: 'wallet_ui', errorCode: 'bridge_failed' },
         async () => {
+          await prepareMarketHubConsent(page, 'predictions');
           await page.getByTestId('predictions-deposit-btn').click();
           const depositPage = page.getByTestId('predictions-deposit');
-          await acceptPredictionsOnboardingIfShown(page, depositPage);
-          await page.getByTestId('predictions-deposit-amount').fill(String(PREDICTIONS_DEPOSIT_USD));
+          const depositAmount = page.getByTestId('predictions-deposit-amount');
+          await completeSettledMarketConsent(page, 'predictions', depositAmount);
+          await depositAmount.fill(String(PREDICTIONS_DEPOSIT_USD));
           const submitBtn = page.getByTestId('predictions-deposit-submit');
           await expect(submitBtn).toBeEnabled({ timeout: 25_000 });
           const quoteSummary = (await depositPage.textContent()) ?? '';
@@ -575,7 +572,7 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
 
         await page.getByTestId('predictions-detail-buy-yes').click();
         const orderEntry = page.getByTestId('predictions-order-entry');
-        await acceptPredictionsOnboardingIfShown(page, orderEntry);
+        await completeSettledMarketConsent(page, 'predictions', page.getByTestId('predictions-shares-input'));
 
         await page.getByTestId('predictions-shares-input').fill(String(selected.sharesToBuy));
         await confirmSwipe(page.getByTestId('predictions-order-submit'));
@@ -599,6 +596,7 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
         await expect(page.getByTestId('predictions-position-detail')).toBeVisible({ timeout: 10_000 });
         await page.getByTestId('predictions-position-sell-btn').click();
         await expect(orderEntry).toBeVisible({ timeout: 10_000 });
+        await completeSettledMarketConsent(page, 'predictions', page.getByTestId('predictions-shares-input'));
         await page.getByTestId('predictions-max-shares-btn').click();
         await confirmSwipe(page.getByTestId('predictions-order-submit'));
         await expect(orderEntry).toBeHidden({ timeout: 30_000 });

@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { Area, AreaChart, ReferenceLine, Tooltip, YAxis } from 'recharts';
 
 import { useAppEnv } from 'app/env';
+import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
 import { useHiddenTokens } from 'app/hooks/useHiddenTokens';
 import useMidenFaucetId from 'app/hooks/useMidenFaucetId';
 import { Icon, IconName } from 'app/icons/v2';
@@ -15,6 +16,12 @@ import History from 'app/templates/history/History';
 import type { PendingActivityItem, PendingActivityStatus } from 'app/templates/history/PendingActivityCard';
 import { useActivityClaimList } from 'app/templates/history/useActivityClaimList';
 import { BasketComposition } from 'components/BasketComposition';
+import {
+  useCommandWorkbenchHeaderSlots,
+  useFlowPresentation,
+  useRegisterCommandFlowBack,
+  useRegisterCommandFlowTitle
+} from 'components/flow/FlowPresentation';
 import { NetworkChip } from 'components/NetworkChip';
 import { PageHeader } from 'components/PageHeader';
 import { TokenLogo } from 'components/TokenLogo';
@@ -22,6 +29,7 @@ import { AnimatedNumber } from 'components/ui/AnimatedNumber';
 import { Button, ButtonVariant } from 'components/ui/Button';
 import { CopyButton } from 'components/ui/CopyButton';
 import { DetailCard, DetailDisclosure, DetailRow } from 'components/ui/DetailCard';
+import { EmptyState } from 'components/ui/EmptyState';
 import { ErrorLine } from 'components/ui/ErrorLine';
 import { Hero } from 'components/ui/Hero';
 import { Notice } from 'components/ui/Notice';
@@ -36,11 +44,17 @@ import { parseAlertDeepLink } from 'lib/alerts/deep-link';
 import { buildAlertScopeKey, useAlertsStore } from 'lib/alerts/store';
 import { isSwapEnabled } from 'lib/feature-flags';
 import { formatAmountDisplay } from 'lib/i18n/amount-display';
+import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
+import { findMetadataByFaucetId, resolveSpotTokenMetadata } from 'lib/markets/metadata-fallback';
+import { buildCanonicalWatchlistSnapshot } from 'lib/markets/selectors';
+import { classifyMarketDelta, EMPTY_METRIC_DASH, formatSignedDeltaPct } from 'lib/markets/sparkline';
+import { buildSpotCatalog } from 'lib/markets/spot-catalog';
 import { useAccount, useAllBalances, useAllTokensBaseMetadata } from 'lib/miden/front';
 import { canOverrideMetadata } from 'lib/miden/metadata/overrides';
 import { hasKnownScale } from 'lib/miden/metadata/scale';
 import type { AssetMetadata } from 'lib/miden/metadata/types';
-import { normalizedFaucetId, priceSymbolFor, quoteMayArrive } from 'lib/miden/swap/tokens';
+import { getSwapPartners, normalizedFaucetId, priceSymbolFor, quoteMayArrive } from 'lib/miden/swap/tokens';
+import { useSwapTokens } from 'lib/miden/swap/use-swap-tokens';
 import { getExplorerAccountUrl } from 'lib/miden-chain/constants';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
@@ -62,12 +76,14 @@ import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availabil
 import { useWalletStore } from 'lib/store';
 import { useTokenVerification } from 'lib/token-list/useTokenVerification';
 import { ChartContainer } from 'lib/ui/charts';
-import { goBack, HistoryAction, navigate } from 'lib/woozie';
+import { HistoryAction, navigate, useLocation } from 'lib/woozie';
 import { formatRulePriceDisplay } from 'screens/alerts/alert-formatting';
 import { AlertBellButton } from 'screens/alerts/AlertBellButton';
 import { QuickAlertDrawer } from 'screens/alerts/QuickAlertDrawer';
 import { useAlertLocation } from 'screens/alerts/useAlertLocation';
 import { EXPLORER_TITLE } from 'screens/generating-transaction/constants';
+import { RelatedMarketsSection } from 'screens/markets/RelatedMarketsSection';
+import { WatchlistStarButton } from 'screens/markets/WatchlistStarButton';
 import { truncateHash } from 'utils/string';
 
 import { EditTokenDetailsDrawer, TokenDetailsValues } from './EditTokenDetailsDrawer';
@@ -273,7 +289,10 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
   const account = useAccount();
   const scrollParentRef = useRef<HTMLDivElement>(null);
   const sendReasonId = useId();
+  const command = useFlowPresentation() === 'command';
+  const hideBalances = useHideBalances();
   const allTokensMetadata = useAllTokensBaseMetadata();
+  const swapTokens = useSwapTokens();
   const {
     data: balances,
     isLoading: balancesLoading,
@@ -288,13 +307,38 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
   const bridgeConfig = useBridgeConfigSnapshot({ load: false });
   const nativeFaucetId = useMidenFaucetId();
 
+  const { search } = useLocation();
+  const fromMarkets = new URLSearchParams(search).get('from') === 'markets';
   const canonicalTokenId = normalizedFaucetId(tokenId);
   const effectiveNetwork = getEffectiveNetworkName();
   const scopeKey = `${account.publicKey}:${effectiveNetwork}:${canonicalTokenId}`;
   const token = balances?.find(b => normalizedFaucetId(b.tokenId) === canonicalTokenId);
-  const metadata = token?.metadata ?? findByFaucetId(allTokensMetadata, tokenId, canonicalTokenId);
+  const metadata =
+    fromMarkets || balances !== null
+      ? resolveSpotTokenMetadata(tokenId, {
+          balanceMeta: token?.metadata,
+          allTokensMetadata,
+          swapTokens,
+          network: effectiveNetwork
+        })
+      : findMetadataByFaucetId(allTokensMetadata, tokenId, canonicalTokenId);
+  const swappable = isSwapEnabled() && getSwapPartners(tokenId).length > 0;
+  const spotRows = useMemo(
+    () =>
+      buildSpotCatalog({
+        balances,
+        allTokensMetadata,
+        swapTokens,
+        tokenPrices,
+        cachedQuotes,
+        bridgeConfig,
+        network: effectiveNetwork
+      }),
+    [allTokensMetadata, balances, bridgeConfig, cachedQuotes, effectiveNetwork, swapTokens, tokenPrices]
+  );
   const symbol = metadata?.symbol || t('unknown');
   const title = midenTokenLabel(bridgeConfig, tokenId, symbol);
+  useRegisterCommandFlowTitle(title);
   // No figure until the balances have been read: the page shows the placeholder, not a made-up
   // 0.00. Once read, a token with no entry holds nothing.
   const balance = !balancesLoading && balances ? (token?.balance ?? 0) : null;
@@ -429,6 +473,7 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
     tokenPricesStatus,
     t
   );
+  const showInlineQuoteNotice = Boolean(quoteContext && (!fromMarkets || quoteContext.tone === 'warning'));
   const sendReason = resolveSendDisabledReason({
     retired: isRetiredTransferToken(bridgeConfig, tokenId, nativeFaucetId),
     balance,
@@ -437,34 +482,122 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
     hasPendingNotes: Boolean(toClaim || claiming)
   });
 
-  const handleBack = () => goBack();
+  const handleBack = useBackWithFallback(fromMarkets ? '/markets' : '/');
+
+  const zeroBalance =
+    balance === 0 &&
+    (!token || (token.balanceBaseUnits === undefined ? scaleIsKnown : /^0+$/.test(token.balanceBaseUnits)));
+  const hasPendingClaims = Boolean(toClaim || claiming);
+  const retired = isRetiredTransferToken(bridgeConfig, tokenId, nativeFaucetId);
+  const marketDiscovery = fromMarkets && zeroBalance && !hasPendingClaims && !retired;
+  const rawChange24h =
+    quoteVisible && quote
+      ? quote.kind === 'basket' && quote.composition && !showingLastKnown
+        ? basketChange24h(quote.composition, tokenPrices)
+        : quote.percentageChange24h
+      : undefined;
+  const change24hPct = typeof rawChange24h === 'number' && Number.isFinite(rawChange24h) ? rawChange24h : null;
+  const marketDeltaClass = classifyMarketDelta(change24hPct ?? undefined);
+  const marketDeltaTone: PillTone =
+    marketDeltaClass === 'positive' ? 'positive' : marketDeltaClass === 'negative' ? 'negative' : 'neutral';
+  const marketDeltaText = change24hPct !== null ? formatSignedDeltaPct(change24hPct, 2) : null;
+  const hiddenAmountText = formatPrivateAmount('', true);
+  const watchRow = spotRows.find(row => row.canonicalTokenId === canonicalTokenId);
+  const watchVenue = t('marketsVenueSpot');
+  const watchSnapshot = watchRow
+    ? buildCanonicalWatchlistSnapshot({ kind: 'spot', row: watchRow, venueLabel: watchVenue })
+    : metadata?.symbol
+      ? { title, subtitle: watchVenue }
+      : undefined;
+  const watchAction = (
+    <WatchlistStarButton
+      kind="spot"
+      id={tokenId}
+      label={title}
+      snapshot={watchSnapshot}
+      data-testid="token-detail-watchlist-btn"
+    />
+  );
+  useRegisterCommandFlowBack(handleBack);
+  const headerActions = (
+    <>
+      {watchAction}
+      {priceSymbol && (
+        <AlertBellButton
+          activeRuleCount={activeSpotRules.length}
+          onClick={() => setAlertDrawerOpen(true)}
+          testId="token-detail-alert-bell"
+        />
+      )}
+    </>
+  );
+  const commandHeaderSlot = useCommandWorkbenchHeaderSlots(null, command ? headerActions : null);
 
   const containerClass =
-    isMobile() || sidePanel
+    command || isMobile() || sidePanel
       ? 'h-full w-full'
       : fullPage
         ? 'h-[640px] max-h-[640px] w-[600px] max-w-[600px]'
         : 'h-[600px] max-h-[600px] w-[360px] max-w-[360px]';
 
+  const showSend = !marketDiscovery;
+  const showSwap = fromMarkets && swappable && !retired;
+  const hasThreeActions = showSend && showSwap;
+
+  const sendActionBtn = showSend ? (
+    <Button
+      key="send"
+      variant={ButtonVariant.Primary}
+      accent="send"
+      disabled={balance === null || sendReason !== null}
+      aria-describedby={sendReason ? sendReasonId : undefined}
+      onClick={() => navigate({ pathname: '/send', search: `?tokenId=${tokenId}` })}
+      data-testid="token-detail-send"
+      className={hasThreeActions ? 'min-w-0 max-w-none' : 'min-w-0 flex-1 max-w-none'}
+    >
+      <SendIcon aria-hidden="true" className="h-4 w-4 shrink-0 [&_path]:fill-current" />
+      <span className="truncate">{t('send')}</span>
+    </Button>
+  ) : null;
+
+  const swapActionBtn = showSwap ? (
+    <Button
+      key="swap"
+      variant={ButtonVariant.Primary}
+      accent="swap"
+      onClick={() => navigate(`/swap?to=${encodeURIComponent(tokenId)}`)}
+      data-testid="token-detail-swap"
+      className={hasThreeActions ? 'col-span-2 min-w-0 max-w-none md:col-span-1' : 'min-w-0 flex-1 max-w-none'}
+    >
+      <Icon name={IconName.Convert} size="sm" className="shrink-0" />
+      <span className="truncate">{t('swap')}</span>
+    </Button>
+  ) : null;
+
+  const receiveActionBtn = (
+    <Button
+      key="receive"
+      variant={ButtonVariant.Primary}
+      accent="receive"
+      onClick={() => navigate('/receive')}
+      data-testid="token-detail-receive"
+      className={hasThreeActions ? 'min-w-0 max-w-none' : 'min-w-0 flex-1 max-w-none'}
+    >
+      <ReceiveIcon aria-hidden="true" className="h-4 w-4 shrink-0 [&_path]:fill-current" />
+      <span className="truncate">{t('receive')}</span>
+    </Button>
+  );
+
   return (
     <div className={classNames(containerClass, 'mx-auto overflow-hidden flex flex-col bg-page')}>
-      <PageHeader
-        className="px-4"
-        title={title}
-        onBack={handleBack}
-        actions={
-          priceSymbol ? (
-            <AlertBellButton
-              activeRuleCount={activeSpotRules.length}
-              onClick={() => setAlertDrawerOpen(true)}
-              testId="token-detail-alert-bell"
-            />
-          ) : undefined
-        }
-      />
+      {command ? (
+        commandHeaderSlot.node
+      ) : (
+        <PageHeader className="px-4" title={title} onBack={handleBack} actions={headerActions} />
+      )}
 
       <div className="flex-1 min-h-0 overflow-y-auto" ref={scrollParentRef}>
-        <div className="flex flex-col gap-5 px-4 pb-4">
+        <div className={classNames('flex flex-col gap-5 pb-6', command ? 'px-6' : 'px-4')}>
           <Hero
             data-testid="token-detail-hero"
             valueClassName="font-extrabold"
@@ -491,19 +624,46 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
               />
             }
             value={
-              <div className="flex flex-col items-center gap-1">
-                <span className="text-caption font-normal text-muted">{t('available')}</span>
-                <TokenAmount
-                  amount={scaleIsKnown ? balance : null}
-                  animated
-                  rounding="down"
-                  trimTrailingZeros={false}
-                />
-              </div>
+              marketDiscovery ? (
+                <div className="flex flex-col items-center gap-1">
+                  <span className="text-caption font-normal text-muted">{t('tokenDetailMarketPrice')}</span>
+                  {quoteVisible && quote ? (
+                    <UsdAmount amount={quote.price} className="tabular-nums" data-testid="token-detail-market-price" />
+                  ) : (
+                    <span className="tabular-nums" data-testid="token-detail-market-price">
+                      {EMPTY_METRIC_DASH}
+                    </span>
+                  )}
+                </div>
+              ) : (
+                <div className="flex flex-col items-center gap-1">
+                  <span className="text-caption font-normal text-muted">{t('available')}</span>
+                  {hideBalances ? (
+                    <span>{hiddenAmountText}</span>
+                  ) : (
+                    <TokenAmount
+                      amount={scaleIsKnown ? balance : null}
+                      animated
+                      rounding="down"
+                      trimTrailingZeros={false}
+                    />
+                  )}
+                </div>
+              )
             }
             subtitle={
-              scaleIsKnown && (quoteVisible || displayQuoteState === 'loading') ? (
-                <UsdAmount amount={fiatValue} animated grouping={false} />
+              marketDiscovery ? (
+                marketDeltaText !== null ? (
+                  <Pill size="sm" tone={marketDeltaTone} className="tabular-nums">
+                    {marketDeltaText}
+                  </Pill>
+                ) : undefined
+              ) : scaleIsKnown && (quoteVisible || displayQuoteState === 'loading') ? (
+                hideBalances ? (
+                  <span className="text-body-sm text-muted">{hiddenAmountText}</span>
+                ) : (
+                  <UsdAmount amount={fiatValue} animated grouping={false} />
+                )
               ) : undefined
             }
           />
@@ -513,12 +673,18 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
             <div className="-mt-3 flex flex-col items-center gap-1 text-caption text-muted">
               {toClaim && (
                 <p data-testid="token-detail-pending-claim">
-                  {t('tokenDetailToClaim', { amount: toClaim.amount, symbol: toClaim.symbol })}
+                  {t('tokenDetailToClaim', {
+                    amount: formatPrivateAmount(toClaim.amount, hideBalances),
+                    symbol: toClaim.symbol
+                  })}
                 </p>
               )}
               {claiming && (
                 <p data-testid="token-detail-pending-claiming">
-                  {t('tokenDetailClaiming', { amount: claiming.amount, symbol: claiming.symbol })}
+                  {t('tokenDetailClaiming', {
+                    amount: formatPrivateAmount(claiming.amount, hideBalances),
+                    symbol: claiming.symbol
+                  })}
                 </p>
               )}
               {balanceState && (
@@ -554,7 +720,7 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
             </div>
           )}
 
-          {quoteContext && (
+          {showInlineQuoteNotice && quoteContext && (
             <Notice
               variant="inline"
               tone={quoteContext.tone}
@@ -568,35 +734,21 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
             </Notice>
           )}
 
-          <div className="flex gap-2.5">
-            {/* The pair names the two flows it opens, so each takes that flow's colour, like the
-                tab bar's icons: Send blue, Receive green. Labels are the 19px bold CTA face, which
-                is the size the 3:1 floor on an action colour is allowed at. */}
-            <Button
-              variant={ButtonVariant.Primary}
-              accent="send"
-              disabled={balance === null || sendReason !== null}
-              aria-describedby={sendReason ? sendReasonId : undefined}
-              onClick={() => navigate({ pathname: '/send', search: `?tokenId=${tokenId}` })}
-              data-testid="token-detail-send"
-              className="min-w-0 flex-1 max-w-none"
-            >
-              <SendIcon aria-hidden="true" className="h-4 w-4 shrink-0 [&_path]:fill-current" />
-              <span className="truncate">{t('send')}</span>
-            </Button>
-            <Button
-              variant={ButtonVariant.Primary}
-              accent="receive"
-              onClick={() => navigate('/receive')}
-              data-testid="token-detail-receive"
-              className="min-w-0 flex-1 max-w-none"
-            >
-              <ReceiveIcon aria-hidden="true" className="h-4 w-4 shrink-0 [&_path]:fill-current" />
-              <span className="truncate">{t('receive')}</span>
-            </Button>
-          </div>
+          {hasThreeActions ? (
+            <div className="grid grid-cols-2 gap-2.5 md:grid-cols-3">
+              {swapActionBtn}
+              {sendActionBtn}
+              {receiveActionBtn}
+            </div>
+          ) : (
+            <div className="flex gap-2.5">
+              {sendActionBtn}
+              {swapActionBtn}
+              {receiveActionBtn}
+            </div>
+          )}
 
-          {sendReason && (
+          {sendReason && !marketDiscovery && (
             <Notice
               id={sendReasonId}
               variant="inline"
@@ -612,86 +764,164 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
 
           <SectionDivider />
 
-          {quoteVisible && quote?.kind === 'market' && priceSymbol && (
-            <>
-              <PriceChart
-                key={`${scopeKey}:${priceSymbol}`}
-                symbol={priceSymbol}
-                tokenId={canonicalTokenId}
-                priceInfo={quote}
-              />
-              <SectionDivider />
-            </>
-          )}
+          {(() => {
+            const chartNode = (
+              <>
+                {quoteVisible && quote?.kind === 'market' && priceSymbol && (
+                  <>
+                    <PriceChart
+                      key={`${scopeKey}:${priceSymbol}`}
+                      symbol={priceSymbol}
+                      tokenId={canonicalTokenId}
+                      priceInfo={quote}
+                      hideHeader={marketDiscovery}
+                      marketsStyle={fromMarkets}
+                    />
+                    <SectionDivider />
+                  </>
+                )}
 
-          {/* A basket priced from its vault: its line and move are its tokens', weighted by the vault's mix, and the
-              mix itself follows. */}
-          {quoteVisible && quote?.kind === 'basket' && quote.composition && priceSymbol && (
-            <>
-              <PriceChart
-                key={`${scopeKey}:${priceSymbol}`}
-                symbol={priceSymbol}
-                tokenId={canonicalTokenId}
-                priceInfo={quote}
-                basket={{
-                  composition: quote.composition,
-                  prices: showingLastKnown ? displayPrices : tokenPrices,
-                  lastKnown: showingLastKnown
-                }}
-              />
-              <SectionDivider />
-              <BasketComposition components={quote.composition} />
-              <SectionDivider />
-            </>
-          )}
+                {/* A basket priced from its vault: its line and move are its tokens', weighted by the vault's mix, and the
+                    mix itself follows. */}
+                {quoteVisible && quote?.kind === 'basket' && quote.composition && priceSymbol && (
+                  <>
+                    <PriceChart
+                      key={`${scopeKey}:${priceSymbol}`}
+                      symbol={priceSymbol}
+                      tokenId={canonicalTokenId}
+                      priceInfo={quote}
+                      hideHeader={marketDiscovery}
+                      marketsStyle={fromMarkets}
+                      basket={{
+                        composition: quote.composition,
+                        prices: showingLastKnown ? displayPrices : tokenPrices,
+                        lastKnown: showingLastKnown
+                      }}
+                    />
+                    <SectionDivider />
+                    <BasketComposition components={quote.composition} />
+                    <SectionDivider />
+                  </>
+                )}
+              </>
+            );
 
-          {positionHeld !== undefined && metadata && (
-            <>
-              <TokenDetailPosition
+            const positionNode =
+              positionHeld !== undefined && metadata ? (
+                <>
+                  <TokenDetailPosition
+                    key={scopeKey}
+                    accountId={account.publicKey}
+                    network={effectiveNetwork}
+                    faucetId={canonicalTokenId}
+                    held={positionHeld}
+                    decimals={metadata.decimals}
+                    symbol={metadata.symbol}
+                    quote={liveQuote?.kind === 'nominal' ? undefined : liveQuote}
+                    hideBalances={hideBalances}
+                  />
+                  <SectionDivider />
+                </>
+              ) : null;
+
+            const infoNode = (
+              <TokenInfo
                 key={scopeKey}
-                accountId={account.publicKey}
-                network={effectiveNetwork}
-                faucetId={canonicalTokenId}
-                held={positionHeld}
-                decimals={metadata.decimals}
-                symbol={metadata.symbol}
-                quote={liveQuote?.kind === 'nominal' ? undefined : liveQuote}
+                tokenId={tokenId}
+                address={account.publicKey}
+                metadata={metadata}
+                quoteSource={fromMarkets && !showInlineQuoteNotice ? quoteContext : undefined}
               />
-              <SectionDivider />
-            </>
-          )}
+            );
 
-          <TokenInfo key={scopeKey} tokenId={tokenId} address={account.publicKey} metadata={metadata} />
+            const relatedNode = (
+              <RelatedMarketsSection
+                kind="spot"
+                id={tokenId}
+                symbol={symbol}
+                priceSymbol={priceSymbol}
+                spotRows={spotRows}
+              />
+            );
 
-          <SectionDivider />
+            const activityNode = (
+              <section data-testid="token-detail-activity">
+                <SectionHeader
+                  size="2xl"
+                  tone="muted"
+                  className="px-0 pb-3"
+                  action={
+                    !hideBalances && (
+                      <TextAction onClick={() => navigate('/history')} data-testid="token-detail-see-all">
+                        {t('seeAll')}
+                      </TextAction>
+                    )
+                  }
+                >
+                  {t('recentActivity')}
+                </SectionHeader>
+                {hideBalances ? (
+                  <EmptyState icon={IconName.ArrowUpDown} size="compact" title={t('commandMaskedBalance')} />
+                ) : (
+                  <History
+                    address={account.publicKey}
+                    tokenId={tokenId}
+                    fullHistory={true}
+                    numItems={RECENT_ACTIVITY_COUNT}
+                    // The section's heading names the list; each day is a quiet caption under it.
+                    dateStyle="caption"
+                    scrollParentRef={scrollParentRef}
+                    pendingItems={representedItems}
+                    drawnPendingItems={drawnTokenPendingItems}
+                    renderPendingItem={renderPendingItem}
+                    externalLoading={isLoadingNotes}
+                  />
+                )}
+              </section>
+            );
 
-          <section data-testid="token-detail-activity">
-            <SectionHeader
-              size="2xl"
-              tone="muted"
-              className="px-0 pb-3"
-              action={
-                <TextAction onClick={() => navigate('/history')} data-testid="token-detail-see-all">
-                  {t('seeAll')}
-                </TextAction>
-              }
-            >
-              {t('recentActivity')}
-            </SectionHeader>
-            <History
-              address={account.publicKey}
-              tokenId={tokenId}
-              fullHistory={true}
-              numItems={RECENT_ACTIVITY_COUNT}
-              // The section's heading names the list; each day is a quiet caption under it.
-              dateStyle="caption"
-              scrollParentRef={scrollParentRef}
-              pendingItems={representedItems}
-              drawnPendingItems={drawnTokenPendingItems}
-              renderPendingItem={renderPendingItem}
-              externalLoading={isLoadingNotes}
-            />
-          </section>
+            if (command && fromMarkets) {
+              return (
+                <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,62fr)_minmax(0,38fr)] lg:items-start">
+                  <div className="flex min-w-0 flex-col gap-5">
+                    {chartNode}
+                    {relatedNode}
+                  </div>
+                  <div className="flex min-w-0 flex-col gap-5">
+                    {positionNode}
+                    {infoNode}
+                    {activityNode}
+                  </div>
+                </div>
+              );
+            }
+
+            const primarySections = (
+              <>
+                {chartNode}
+                {positionNode}
+                {infoNode}
+              </>
+            );
+            const secondarySections = (
+              <>
+                {relatedNode}
+                {activityNode}
+              </>
+            );
+
+            return command ? (
+              <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+                <div className="flex flex-col gap-5 lg:col-span-7">{primarySections}</div>
+                <div className="flex flex-col gap-5 lg:col-span-5">{secondarySections}</div>
+              </div>
+            ) : (
+              <>
+                {primarySections}
+                {secondarySections}
+              </>
+            );
+          })()}
         </div>
       </div>
       {priceSymbol && (
@@ -732,8 +962,10 @@ const PriceChart: FC<{
   symbol: string;
   tokenId?: string;
   priceInfo: TokenPriceInfo;
+  hideHeader?: boolean;
+  marketsStyle?: boolean;
   basket?: { composition: BasketComponent[]; prices: TokenPrices; lastKnown: boolean };
-}> = ({ symbol, tokenId, priceInfo, basket }) => {
+}> = ({ symbol, tokenId, priceInfo, hideHeader = false, marketsStyle = false, basket }) => {
   const { t } = useTranslation();
   const [timeframe, setTimeframe] = useState<Timeframe>('1D');
   const accountPublicKey = useWalletStore(s => s.currentAccount?.publicKey ?? null);
@@ -800,29 +1032,33 @@ const PriceChart: FC<{
   // card, and a neutral `Pill` on a `fill` card would not show at all.
   return (
     <section data-testid="token-detail-price">
-      <SectionHeader size="2xl" tone="muted" className="px-0 pb-3">
-        {t('tokenPrice')}
-      </SectionHeader>
-      <div className="flex items-center justify-between gap-3 px-1">
-        <UsdAmount
-          className="min-w-0 truncate text-hero-value text-ink"
-          amount={priceInfo.price}
-          minimumFractionDigits={minimumFormatDecimals}
-          grouping={false}
-          animated
-        />
-        {/* The tone is the SHOWN change's, read once from the destination, so the pill does not
-            change colour on its way there; the label follows each frame. */}
-        {change && percentage !== undefined && (
-          <Pill size="md" tone={change.tone} data-testid="token-detail-price-change">
-            <AnimatedNumber
-              value={percentage}
-              format={value => t('tokenDetailChange24h', { change: priceChange(value).label })}
+      {!hideHeader && (
+        <>
+          <SectionHeader size="2xl" tone="muted" className="px-0 pb-3">
+            {t('tokenPrice')}
+          </SectionHeader>
+          <div className="flex items-center justify-between gap-3 px-1">
+            <UsdAmount
+              className="min-w-0 truncate text-hero-value text-ink"
+              amount={priceInfo.price}
+              minimumFractionDigits={minimumFormatDecimals}
+              grouping={false}
+              animated
             />
-          </Pill>
-        )}
-      </div>
-      <div className="mt-4 h-28">
+            {/* The tone is the SHOWN change's, read once from the destination, so the pill does not
+                change colour on its way there; the label follows each frame. */}
+            {change && percentage !== undefined && (
+              <Pill size="md" tone={change.tone} data-testid="token-detail-price-change">
+                <AnimatedNumber
+                  value={percentage}
+                  format={value => t('tokenDetailChange24h', { change: priceChange(value).label })}
+                />
+              </Pill>
+            )}
+          </div>
+        </>
+      )}
+      <div className={hideHeader ? 'h-32' : 'mt-4 h-28'}>
         {loading ? (
           <Skeleton className="h-full w-full rounded-2xl" />
         ) : !hasChartData ? (
@@ -869,6 +1105,7 @@ const PriceChart: FC<{
                 strokeWidth={2}
                 fill="url(#token-price-fill)"
                 dot={false}
+                isAnimationActive={false}
                 activeDot={{ r: 4, stroke: CHART_STROKE, fill: 'var(--ds-page)', strokeWidth: 2 }}
               />
               {visibleSpotAlertTargets.map(target => (
@@ -891,7 +1128,8 @@ const PriceChart: FC<{
         items={TIMEFRAME_ITEMS}
         value={timeframe}
         onChange={setTimeframe}
-        size="md"
+        size={marketsStyle ? 'lg' : 'md'}
+        bubble={marketsStyle ? 'tint' : 'solid'}
         layout="fill"
         aria-label={t('chartTimeframe')}
         className="mt-2"
@@ -905,6 +1143,8 @@ type TokenInfoProps = {
   address: string;
   /** The metadata the page shows: the faucet's, with the user's override applied. The page resolves it once. */
   metadata?: AssetMetadata;
+  /** Optional market quote attribution rendered quietly inside the Info card on Market Discovery views. */
+  quoteSource?: { title?: string; body: string } | null;
 };
 
 /** The decimals are the user's to set while the faucet's scale is unknown: no known scale, or one the user stated. */
@@ -921,7 +1161,7 @@ function tokenDetailsValues(metadata: AssetMetadata | undefined): TokenDetailsVa
   };
 }
 
-const TokenInfo: FC<TokenInfoProps> = ({ tokenId, address, metadata }) => {
+const TokenInfo: FC<TokenInfoProps> = ({ tokenId, address, metadata, quoteSource }) => {
   const { t } = useTranslation();
   const bridgeConfig = useBridgeConfigSnapshot({ load: false });
   // Testnet iETH is a test asset, not ETH: the wallet says so itself instead of trusting its faucet's words.
@@ -1026,6 +1266,11 @@ const TokenInfo: FC<TokenInfoProps> = ({ tokenId, address, metadata }) => {
           {/* The effective network, not the legacy selection, which never names mainnet. */}
           <NetworkChip kind="miden" label={t(getEffectiveNetworkName())} />
         </DetailRow>
+        {quoteSource && (
+          <DetailRow label={quoteSource.title ?? t('marketsColPrice')} stacked data-testid="token-detail-quote-context">
+            <span className="text-caption text-muted">{quoteSource.body}</span>
+          </DetailRow>
+        )}
         {explorerUrl && (
           // An `accent-tint-ink` text action, not a nested `ListRow`: a `ListRow` draws its own
           // hairline via a `before:` pseudo-element, which would double up with `DetailCard`'s

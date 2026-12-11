@@ -4,14 +4,18 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
 import { buildAlertScopeKey, useAlertsStore } from 'lib/alerts/store';
+import { HIDE_BALANCES_STORAGE_KEY } from 'lib/markets/hooks';
+import { preloadStorage, putToStorage } from 'lib/miden/front/storage';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
 import { usePerpsStore } from 'lib/perps/store';
 import type { PerpsMarket } from 'lib/perps/types';
 import { useWalletStore } from 'lib/store';
-import { HistoryAction, navigate } from 'lib/woozie';
+import { goBack, HistoryAction, navigate } from 'lib/woozie';
 
 import { PerpsPositionDetail } from '../PerpsPositionDetail';
+
+jest.mock('lib/platform', () => ({ ...jest.requireActual('lib/platform'), isExtension: () => false }));
 
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -20,7 +24,8 @@ jest.mock('react-i18next', () => ({
 }));
 let mockAlertLocation = { pathname: '', search: '' };
 jest.mock('lib/woozie', () => ({
-  HistoryAction: { Replace: 'replacestate' },
+  ...jest.requireActual<typeof import('lib/woozie')>('lib/woozie'),
+  createLocationState: () => ({ href: '/', historyPosition: 0 }),
   goBack: jest.fn(),
   navigate: jest.fn()
 }));
@@ -105,9 +110,11 @@ describe('PerpsPositionDetail', () => {
     Element.prototype.scrollIntoView = jest.fn();
   });
 
-  beforeEach(() => {
+  beforeEach(async () => {
     jest.clearAllMocks();
     mockCloseOnly = false;
+    await putToStorage(HIDE_BALANCES_STORAGE_KEY, false);
+    await preloadStorage([HIDE_BALANCES_STORAGE_KEY]);
     mockAlertLocation = { pathname: '', search: '' };
     usePerpsStore.setState({
       markets: [BTC_MARKET],
@@ -166,6 +173,21 @@ describe('PerpsPositionDetail', () => {
 
     fireEvent.click(screen.getByTestId('perps-position-close-btn'));
     expect(screen.getByTestId('perps-close-drawer-submit')).toBeInTheDocument();
+  });
+
+  it('renders the unavailable state for a position with an invalid size', () => {
+    const snapshot = usePerpsStore.getState().burnerSnapshots[0]!;
+    const clearinghouse = snapshot.clearinghouse!;
+    const original = clearinghouse.assetPositions[0]!;
+    const position = { ...original, position: { ...original.position, szi: 'NaN' } };
+    usePerpsStore.setState({
+      burnerSnapshots: { 0: { ...snapshot, clearinghouse: { ...clearinghouse, assetPositions: [position] } } }
+    });
+
+    render(<PerpsPositionDetail coin="BTC" />);
+
+    expect(screen.queryByTestId('perps-position-close-btn')).not.toBeInTheDocument();
+    expect(screen.queryByText(/perpsShort/)).not.toBeInTheDocument();
   });
 
   it('reopens the close drawer when the same action URL is visited again', () => {
@@ -229,6 +251,7 @@ describe('PerpsPositionDetail', () => {
     const selected = perps.burnerSnapshots[0]!;
     const clearinghouse = selected.clearinghouse!;
     usePerpsStore.setState({
+      markets: perps.markets,
       burners: [...perps.burners, burner],
       burnerSnapshots: {
         0: selectedHasPosition ? selected : { ...selected, clearinghouse: null },
@@ -314,6 +337,7 @@ describe('PerpsPositionDetail', () => {
       const state = usePerpsStore.getState();
       const burner = state.burners[0]!;
       const activePosition = {
+        markets: state.markets,
         activeBurnerIndex: 0,
         burners: [burner],
         burnerSnapshots: { 0: state.burnerSnapshots[0]! },
@@ -494,5 +518,18 @@ describe('PerpsPositionDetail', () => {
     });
     render(<PerpsPositionDetail coin="KPEPE" />);
     expect(screen.getByText('perpsDistanceToLiq:{"pct":"5.0"}')).toBeInTheDocument();
+  });
+
+  it('falls back to /markets/perps on cold-open back for both missing and active positions', () => {
+    const { unmount } = render(<PerpsPositionDetail coin="UNKNOWN" />);
+    fireEvent.click(screen.getByTestId('page-back'));
+    expect(navigate).toHaveBeenLastCalledWith('/markets/perps', HistoryAction.Replace);
+    unmount();
+
+    jest.clearAllMocks();
+    render(<PerpsPositionDetail coin="BTC" />);
+    fireEvent.click(screen.getByTestId('page-back'));
+    expect(navigate).toHaveBeenLastCalledWith('/markets/perps', HistoryAction.Replace);
+    expect(goBack).not.toHaveBeenCalled();
   });
 });

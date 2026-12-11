@@ -2,11 +2,19 @@ import React from 'react';
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
-import { usePredictionsStore } from 'lib/predictions/store';
-import { navigate } from 'lib/woozie';
+import { getStorageProvider } from 'lib/platform/storage-adapter';
+import { VAULT_KEY_PASSWORD_STORAGE_KEY } from 'lib/platform-auth/types';
+import { buildPredictionsPrefsStorageKey, usePredictionsStore } from 'lib/predictions/store';
+import { WalletStatus } from 'lib/shared/types';
+import { HistoryAction, navigate } from 'lib/woozie';
 
+import { seedPredictionsBalancePrivacy } from '../../../../test/fixtures/predictions-screen-storage';
 import { PredictionsDeposit } from '../PredictionsDeposit';
 import { PredictionsWithdraw } from '../PredictionsWithdraw';
+
+jest.mock('webextension-polyfill', () =>
+  jest.requireActual('../../../../test/fixtures/predictions-screen-storage').makePredictionsScreenBrowserMock()
+);
 
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -18,8 +26,12 @@ let mockNativeAssetId: string | null = null;
 jest.mock('lib/miden-chain/native-asset', () => ({
   getNativeAssetIdSync: () => mockNativeAssetId
 }));
-jest.mock('lib/woozie', () => ({ navigate: jest.fn(), goBack: jest.fn() }));
-jest.mock('app/hooks/useBackWithFallback', () => ({ useBackWithFallback: () => jest.fn() }));
+jest.mock('lib/woozie', () => ({
+  ...jest.requireActual<typeof import('lib/woozie')>('lib/woozie'),
+  createLocationState: () => ({ href: '/', historyPosition: 0 }),
+  navigate: jest.fn(),
+  goBack: jest.fn()
+}));
 jest.mock('components/flow/FlowPresentation', () => ({
   useFlowPresentation: () => 'mobile',
   useRegisterCommandFlowBack: jest.fn(),
@@ -50,25 +62,25 @@ jest.mock('lib/miden/repo', () => ({
   }
 }));
 
+const mockReadyWalletStatus = WalletStatus.Ready;
 let mockWalletBalances: Array<{ tokenId: string; balance: number; metadata?: { symbol?: string } }> | undefined;
 let mockWalletBalancesByAccount:
   | Record<string, Array<{ tokenId: string; balance: number; metadata?: { symbol?: string } }> | undefined>
   | undefined;
-jest.mock('lib/store', () => ({
-  useWalletStore: (
-    selector: (s: {
-      balances?: Record<
-        string,
-        Array<{ tokenId: string; balance: number; metadata?: { symbol?: string } }> | undefined
-      >;
-    }) => unknown
-  ) =>
-    selector({
-      balances:
-        mockWalletBalancesByAccount ??
-        (mockWalletBalances !== undefined ? { [mockAccountPublicKey || 'mid1acct']: mockWalletBalances } : undefined)
+jest.mock('lib/store', () => {
+  const getState = () => ({
+    status: mockReadyWalletStatus,
+    currentAccount: { publicKey: mockAccountPublicKey },
+    balances:
+      mockWalletBalancesByAccount ??
+      (mockWalletBalances !== undefined ? { [mockAccountPublicKey || 'mid1acct']: mockWalletBalances } : undefined)
+  });
+  return {
+    useWalletStore: Object.assign((selector: (state: ReturnType<typeof getState>) => unknown) => selector(getState()), {
+      getState
     })
-}));
+  };
+});
 
 jest.mock('lib/ui/drawer', () => ({
   Drawer: ({
@@ -155,9 +167,13 @@ jest.mock('../usePredictionsRuntime', () => ({
   })
 }));
 
+const PREFS_SCOPE = { accountPublicKey: 'mid1acct', networkScope: 'testnet' };
+const PREFS_KEY = buildPredictionsPrefsStorageKey(PREFS_SCOPE.accountPublicKey, PREFS_SCOPE.networkScope);
+
 describe('PredictionsDeposit & PredictionsWithdraw', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     jest.clearAllMocks();
+    await seedPredictionsBalancePrivacy();
     mockHasHardwareProtector = true;
     mockTransferRows = [];
     mockListTransfersImpl = null;
@@ -178,8 +194,8 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
       usePredictionsStore.setState({
         sessionEpoch: 0,
         acceptedTermsVersion: '1',
-        prefsScopeKey: null,
-        prefsHydratedScopeKey: null,
+        prefsScopeKey: PREFS_KEY,
+        prefsHydratedScopeKey: PREFS_KEY,
         slippageBps: 500,
         burners: [{ index: 0, address: '0x1111111111111111111111111111111111111111', alias: 'Main', createdAt: 1 }],
         activeBurnerIndex: 0,
@@ -331,7 +347,7 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
     mockNativeAssetId = 'cctp-faucet';
     mockWalletBalances = [{ tokenId: 'cctp-faucet', balance: 80 }];
     act(() => {
-      usePredictionsStore.setState({ activeBurnerIndex: 9 });
+      usePredictionsStore.setState({ activeBurnerIndex: 9, acceptedTermsVersion: 'v1' });
     });
 
     const view = render(<PredictionsDeposit />);
@@ -467,27 +483,40 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
     expect(navigate).toHaveBeenCalledWith('/predictions');
   });
 
-  it('keeps deposit slider interactive after dismissing terms and reopens onboarding on swipe', async () => {
+  it('enforces fail-closed onboarding without firing quoteDeposit until terms are accepted, and renders Skeleton while prefs hydrate', async () => {
     act(() => {
       usePredictionsStore.setState({
         acceptedTermsVersion: undefined,
-        prefsScopeKey: 'mid1acct:testnet',
-        prefsHydratedScopeKey: 'mid1acct:testnet'
+        prefsScopeKey: PREFS_KEY,
+        prefsHydratedScopeKey: null
       });
     });
     render(<PredictionsDeposit />);
+    expect(screen.getByTestId('predictions-deposit-loading')).toBeInTheDocument();
+    expect(screen.queryByTestId('predictions-onboarding')).not.toBeInTheDocument();
+    expect(mockQuoteDeposit).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await getStorageProvider().set({
+        [PREFS_KEY]: {},
+        [VAULT_KEY_PASSWORD_STORAGE_KEY]: 'fixture-vault-binding'
+      });
+      await usePredictionsStore.getState().hydratePrefs(PREFS_SCOPE);
+    });
 
     expect(screen.getByTestId('predictions-onboarding')).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId('drawer-dismiss-trigger'));
+    expect(screen.queryByTestId('predictions-deposit-submit')).not.toBeInTheDocument();
+    expect(mockQuoteDeposit).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId('predictions-onboarding-consent'));
+    expect(screen.queryByTestId('predictions-deposit-submit')).not.toBeInTheDocument();
+    expect(mockQuoteDeposit).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId('predictions-onboarding-continue'));
+
     await waitFor(() => expect(screen.queryByTestId('predictions-onboarding')).not.toBeInTheDocument());
-
     await waitFor(() => expect(mockQuoteDeposit).toHaveBeenCalled());
-    const submit = screen.getByTestId('predictions-deposit-submit');
-    await waitFor(() => expect(submit).toBeEnabled());
-    fireEvent.click(submit, { detail: 0 });
-
-    expect(screen.getByTestId('predictions-onboarding')).toBeInTheDocument();
-    expect(mockExecuteDeposit).not.toHaveBeenCalled();
+    expect(usePredictionsStore.getState().acceptedTermsVersion).toBe('1');
+    expect(screen.getByTestId('predictions-deposit-submit')).toBeInTheDocument();
   });
 
   it('caps deposit against Miden USDC balance including empty-match 0 balance and supports Max + rail switch', async () => {
@@ -938,7 +967,7 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
     expect(screen.queryByTestId('predictions-onboarding')).not.toBeInTheDocument();
 
     act(() => {
-      usePredictionsStore.setState({ prefsScopeKey: 'mid1acct:testnet', prefsHydratedScopeKey: null });
+      usePredictionsStore.setState({ prefsScopeKey: PREFS_KEY, prefsHydratedScopeKey: null });
     });
     expect(screen.queryByTestId('predictions-onboarding')).not.toBeInTheDocument();
 
@@ -946,7 +975,7 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
       usePredictionsStore.setState({
         sessionEpoch: 0,
         acceptedTermsVersion: '1',
-        prefsHydratedScopeKey: 'mid1acct:testnet'
+        prefsHydratedScopeKey: PREFS_KEY
       });
     });
     expect(screen.queryByTestId('predictions-onboarding')).not.toBeInTheDocument();
@@ -955,8 +984,8 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
     act(() => {
       usePredictionsStore.setState({
         acceptedTermsVersion: undefined,
-        prefsScopeKey: 'mid1acct:testnet',
-        prefsHydratedScopeKey: 'mid1acct:testnet'
+        prefsScopeKey: PREFS_KEY,
+        prefsHydratedScopeKey: PREFS_KEY
       });
     });
     await waitFor(() => expect(screen.getByTestId('predictions-onboarding')).toBeInTheDocument());
@@ -1328,5 +1357,17 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
       await Promise.resolve();
     });
     expect(mockSyncTransfers).toHaveBeenCalledWith('mid1acct', 29);
+  });
+
+  it('falls back to /markets/predictions on cold-open back for PredictionsDeposit and PredictionsWithdraw', () => {
+    const { unmount } = render(<PredictionsDeposit />);
+    fireEvent.click(screen.getByTestId('page-back'));
+    expect(navigate).toHaveBeenLastCalledWith('/markets/predictions', HistoryAction.Replace);
+    unmount();
+
+    jest.clearAllMocks();
+    render(<PredictionsWithdraw />);
+    fireEvent.click(screen.getByTestId('page-back'));
+    expect(navigate).toHaveBeenLastCalledWith('/markets/predictions', HistoryAction.Replace);
   });
 });

@@ -612,7 +612,7 @@ export function useAlertsCoordinator(): void {
         if (contexts) evaluateActivePerpsMarketRules(scope, Date.now(), contexts.markets);
         if (!mids) return;
         const perpsStore = usePerpsStore.getState();
-        perpsStore.applyMids(mids);
+        perpsStore.applyMids(mids, { apiUrl: perpsConfig.apiUrl, wsUrl: perpsConfig.wsBaseUrl });
         if (perpsHasExposure && perpsStore.burners.length > 0) {
           for (const burner of perpsStore.burners.slice(0, MAX_OFF_TAB_BURNERS)) {
             if (cancelled) break;
@@ -711,7 +711,7 @@ export function useAlertsCoordinator(): void {
       try {
         const marketSnap = await client.fetchMarkets();
         if (!isCurrentScope()) return;
-        usePredictionsStore.getState().applyMarkets(marketSnap.outcomes, marketSnap.groups);
+        usePredictionsStore.getState().applyMarkets(marketSnap.outcomes, marketSnap.groups, predConfig.apiUrl);
         const predStore = usePredictionsStore.getState();
         if (predictionsHasExposure && predStore.burners.length > 0) {
           for (const burner of predStore.burners.slice(0, MAX_OFF_TAB_BURNERS)) {

@@ -304,7 +304,13 @@ function DrawerHeader({ className, children }: { className?: string; children?: 
         {/* A title in the header takes the tab title's size; a `DrawerTitle` outside it (an
             `AlertSheet`'s question) keeps its own. */}
         <div className="flex min-w-0 flex-col gap-0.5 [&>[data-slot=drawer-title]]:text-title-tab">{children}</div>
-        <IconButton icon={IconName.Close} label={t('close')} appearance="circle" onClick={onClose} />
+        <IconButton
+          icon={IconName.Close}
+          label={t('close')}
+          appearance="circle"
+          className="size-11 shrink-0"
+          onClick={onClose}
+        />
       </div>
       <HeaderRule />
     </div>

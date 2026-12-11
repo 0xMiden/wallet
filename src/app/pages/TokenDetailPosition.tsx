@@ -7,6 +7,7 @@ import { DetailCard, DetailRow } from 'components/ui/DetailCard';
 import { SectionHeader } from 'components/ui/SectionHeader';
 import { UsdAmount } from 'components/ui/TokenAmount';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
+import { formatPrivateAmount } from 'lib/markets/hooks';
 import { useTrackedPosition } from 'lib/miden/front/use-tracked-position';
 import { provenBadgeNetwork } from 'lib/miden-chain/effective-endpoints';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
@@ -26,6 +27,7 @@ type TokenDetailPositionProps = {
   decimals: number;
   symbol: string;
   quote: TokenPriceInfo | undefined;
+  hideBalances?: boolean;
 };
 
 /** Since-arrival profit and loss of the held amount, shown as a number only when this device's records explain it. */
@@ -36,7 +38,8 @@ export const TokenDetailPosition: FC<TokenDetailPositionProps> = ({
   held,
   decimals,
   symbol,
-  quote
+  quote,
+  hideBalances = false
 }) => {
   const { t } = useTranslation();
   const isBasket = quote?.kind === 'basket';
@@ -66,27 +69,45 @@ export const TokenDetailPosition: FC<TokenDetailPositionProps> = ({
               <span
                 data-testid="token-detail-pnl-value"
                 className={classNames(
-                  pnl.pnlMicro > 0n && 'text-positive-tint-ink',
-                  pnl.pnlMicro < 0n && 'text-negative-tint-ink'
+                  hideBalances
+                    ? 'text-muted'
+                    : pnl.pnlMicro > 0n
+                      ? 'text-positive-tint-ink'
+                      : pnl.pnlMicro < 0n
+                        ? 'text-negative-tint-ink'
+                        : undefined
                 )}
               >
-                <UsdAmount
-                  amount={pnl.pnlMicro}
-                  decimals={MICRO_DECIMALS}
-                  renderText={text => (pnl.pnlMicro > 0n ? `+${text}` : text)}
-                />
-                {pnl.pnlBps !== undefined && ` (${t('tokenDetailPnlPercent', { percent: signedPercent(pnl.pnlBps) })})`}
+                {hideBalances ? (
+                  formatPrivateAmount('', true)
+                ) : (
+                  <>
+                    <UsdAmount
+                      amount={pnl.pnlMicro}
+                      decimals={MICRO_DECIMALS}
+                      renderText={text => (pnl.pnlMicro > 0n ? `+${text}` : text)}
+                    />
+                    {pnl.pnlBps !== undefined &&
+                      ` (${t('tokenDetailPnlPercent', { percent: signedPercent(pnl.pnlBps) })})`}
+                  </>
+                )}
               </span>
             </DetailRow>
             <DetailRow label={t('tokenDetailPnlCost')} data-testid="token-detail-pnl-cost">
-              <UsdAmount amount={pnl.costMicro} decimals={MICRO_DECIMALS} />
+              {hideBalances ? (
+                formatPrivateAmount('', true)
+              ) : (
+                <UsdAmount amount={pnl.costMicro} decimals={MICRO_DECIMALS} />
+              )}
             </DetailRow>
             {pnl.averageCostMicro !== undefined && (
               <DetailRow label={t('tokenDetailPnlAverageCost')} data-testid="token-detail-pnl-average">
-                {t('tokenDetailPnlAverageCostValue', {
-                  amount: formatUsdDisplay(pnl.averageCostMicro, { decimals: MICRO_DECIMALS }),
-                  symbol
-                })}
+                {hideBalances
+                  ? formatPrivateAmount('', true)
+                  : t('tokenDetailPnlAverageCostValue', {
+                      amount: formatUsdDisplay(pnl.averageCostMicro, { decimals: MICRO_DECIMALS }),
+                      symbol
+                    })}
               </DetailRow>
             )}
           </>

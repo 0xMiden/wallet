@@ -4,6 +4,7 @@ import BigNumber from 'bignumber.js';
 import { useTranslation } from 'react-i18next';
 import type { Address } from 'viem';
 
+import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
 import { Icon, IconName } from 'app/icons/v2';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import {
@@ -14,12 +15,14 @@ import {
   Pill,
   PositionHealthBar,
   SegmentedControl,
+  Skeleton,
   Slider,
   SwipeToConfirm,
   Toggle
 } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
+import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
 import { useKeyboardOpen } from 'lib/mobile/keyboard-inset';
 import type { HyperliquidOrderGrouping, HyperliquidWireOrderType } from 'lib/perps/canonicalize';
 import { PERPS_MIN_ORDER_NOTIONAL_USD } from 'lib/perps/config';
@@ -48,6 +51,7 @@ import { useOptionalCommandDrafts } from 'screens/command/command-drafts';
 
 import { formatLeverageBadge, formatPctBadge } from './formatters';
 import { FundingSourceDrawer } from './FundingSourceDrawer';
+import { PerpsOnboarding } from './PerpsOnboarding';
 import { usePerpsRuntime } from './usePerpsRuntime';
 
 const PCT_PRESETS = [0.25, 0.5, 0.75, 1] as const;
@@ -97,7 +101,9 @@ export interface PerpsOrderEntryProps {
  * stale-feed protection, explicit $1 unactivated burner warning, and a docked Liquidation Risk Ribbon.
  */
 export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
+  const handleBack = useBackWithFallback('/markets/perps');
   const { t } = useTranslation();
+  const hideBalances = useHideBalances();
   const location = useLocation();
   const commandDrafts = useOptionalCommandDrafts();
   const perpsDraft = commandDrafts?.readDraft('perps');
@@ -113,6 +119,10 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
     refreshSnapshot
   } = runtime;
 
+  const prefsHydrated = usePerpsStore(state => state.prefsHydrated);
+  const acceptedTermsVersion = usePerpsStore(state => state.acceptedTermsVersion);
+  const requiredTerms = perpsConfig?.termsVersion || 'v1';
+  const termsAccepted = closeOnly || acceptedTermsVersion === requiredTerms;
   const proMode = usePerpsStore(state => state.proMode);
   const slippageBps = usePerpsStore(state => state.slippageBps);
   const builderFeeConsentedBps = usePerpsStore(state => state.builderFeeConsentedBps);
@@ -298,6 +308,7 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
   const limitMissing = usesLimitPrice && parsedLimitPrice === null;
 
   const canSubmit =
+    termsAccepted &&
     !closeOnly &&
     !staleBlocked &&
     !submitting &&
@@ -358,7 +369,7 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
   };
 
   const handleSubmit = async () => {
-    if (!canSubmit || !market || !exchangeClient || !activeBurner || !accountPublicKey) return;
+    if (!termsAccepted || !canSubmit || !market || !exchangeClient || !activeBurner || !accountPublicKey) return;
     setSubmitting(true);
     setSubmitError(null);
     const startedAt = performance.now();
@@ -576,12 +587,29 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
     </Pill>
   );
 
+  if (!termsAccepted) {
+    return (
+      <SubPageLayout
+        data-testid="perps-trade"
+        data-coin={coin}
+        title={t('perpsTradeTitle', { coin })}
+        onBack={handleBack}
+      >
+        {!prefsHydrated ? (
+          <Skeleton className="h-32 w-full rounded-2xl" />
+        ) : (
+          <PerpsOnboarding termsVersion={requiredTerms} maxLeverage={perpsConfig?.maxLeverage ?? 40} />
+        )}
+      </SubPageLayout>
+    );
+  }
+
   return (
     <SubPageLayout
       data-testid="perps-trade"
       data-coin={coin}
       title={t('perpsTradeTitle', { coin })}
-      onBack={goBack}
+      onBack={handleBack}
       footer={riskRibbonFooter}
       headerActions={command ? undefined : activationBadge}
     >
@@ -685,7 +713,9 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
         <div className="flex items-center justify-between text-caption text-muted">
           <span>{t('perpsSizeLabel', { coin })}</span>
           <span className="tabular-nums">
-            {t('perpsAvailableMargin', { amount: formatUsdDisplay(availableMarginNum) })}
+            {t('perpsAvailableMargin', {
+              amount: formatPrivateAmount(formatUsdDisplay(availableMarginNum), hideBalances)
+            })}
           </span>
         </div>
         <input
