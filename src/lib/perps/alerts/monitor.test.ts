@@ -247,9 +247,19 @@ describe('perps privacy-preserving alert monitor', () => {
         }
       ]
     };
-    monitor.evaluateClearinghouse(twoAssetState, { BTC: '100', ETH: '100' });
+    const quotes = { BTC: '100', ETH: '100' };
+    monitor.evaluateClearinghouse(twoAssetState, quotes);
     expect(notify).toHaveBeenCalledTimes(2);
     expect(notify.mock.calls[0]![0].idOffset).not.toBe(notify.mock.calls[1]![0].idOffset);
+
+    const reversedNotify = jest.fn();
+    buildPerpsAlertMonitor({ notify: reversedNotify }).evaluateClearinghouse(
+      { ...twoAssetState, assetPositions: [...twoAssetState.assetPositions].reverse() },
+      quotes
+    );
+    expect(reversedNotify.mock.calls.map(([alert]) => [alert.route, alert.idOffset])).toEqual(
+      notify.mock.calls.map(([alert]) => [alert.route, alert.idOffset]).reverse()
+    );
   });
 
   it('resolves mixed-case mids keys case-insensitively during clearinghouse checks', () => {
