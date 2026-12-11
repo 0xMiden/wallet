@@ -604,6 +604,79 @@ describe('useAlertsCoordinator', () => {
     evaluateActivePredictionMarketRules(buildAlertScopeKey('pk_coord', 'mainnet'));
   });
 
+  it.each(['unmount', 'opt out'] as const)('handles an in-flight device registration after %s', async transition => {
+    jest.useFakeTimers();
+    const deviceId = 'dev_pending';
+    const requests: string[] = [];
+    let finishPut!: () => void;
+    const put = new Promise<void>(resolve => {
+      finishPut = resolve;
+    });
+    const client = new AlertsApiClient({
+      signer: {
+        getPublicKey: async () => 'fixture-key',
+        signLogin: async () => 'fixture-signature',
+        getE2eePublicKey: async () => 'fixture-e2ee',
+        decryptEnvelope: async () => null
+      },
+      fetchImpl: async (input, init) => {
+        const { pathname } = new URL(String(input));
+        requests.push(`${init?.method} ${pathname}`);
+        let payload: unknown = { deleted: true };
+        if (pathname === '/v1/auth/nonce') payload = { nonce: 'fixture-nonce' };
+        if (pathname === '/v1/auth/login') {
+          payload = { accessToken: 'fixture-token', expiresIn: 600, profileId: 'fixture-profile' };
+        }
+        if (pathname === '/v1/devices' && init?.method === 'PUT') {
+          await put;
+          payload = { registrationId: 'reg_pending' };
+        }
+        return { ok: true, status: 200, text: async () => JSON.stringify(payload) } as Response;
+      }
+    });
+    mockRegisterDevice.mockImplementation((...args) =>
+      client.registerDevice(...(args as Parameters<AlertsApiClient['registerDevice']>)).then(result => ({
+        registered: result.registered,
+        deviceId: result.deviceId ?? ''
+      }))
+    );
+    await getStorageProvider().set({ [ALERTS_DEVICE_ID_KEY]: deviceId });
+    useAlertsStore.getState().setPreferences({ enabled: true, remotePushOptIn: true });
+    useAlertsStore.setState({ hydrated: true });
+    const view = render(<CoordinatorHarness />);
+    try {
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(400);
+      });
+      expect(requests).toContain('PUT /v1/devices');
+
+      if (transition === 'unmount') view.unmount();
+      else act(() => useAlertsStore.getState().setPreferences({ remotePushOptIn: false }));
+
+      await act(async () => {
+        finishPut();
+        await jest.advanceTimersByTimeAsync(2_000);
+      });
+      expect(mockSyncRules).not.toHaveBeenCalled();
+      expect(mockFetchInbox).not.toHaveBeenCalled();
+      if (transition === 'unmount') {
+        expect(requests).not.toContain(`DELETE /v1/devices/${deviceId}`);
+        expect(useAlertsStore.getState().remoteSyncState).toMatchObject({
+          profileRegistered: true,
+          deviceId,
+          registrationId: 'reg_pending'
+        });
+      } else {
+        expect(requests).toContain(`DELETE /v1/devices/${deviceId}`);
+        expect(useAlertsStore.getState().remoteSyncState.profileRegistered).toBe(false);
+      }
+    } finally {
+      finishPut();
+      view.unmount();
+      jest.useRealTimers();
+    }
+  });
+
   describe('retiring alerts devices across endpoints', () => {
     const endpointA = 'https://retire-alerts-a.example';
     const endpointB = 'https://retire-alerts-b.example';
@@ -4151,6 +4224,10 @@ describe('useAlertsCoordinator', () => {
 
   it('does not fetch or delete an unbound legacy registration at the current endpoint', async () => {
     jest.useFakeTimers();
+    let finishRegistration!: () => void;
+    const registration = new Promise<void>(resolve => {
+      finishRegistration = resolve;
+    });
     try {
       useAlertsStore.setState({ hydrated: true });
       useAlertsStore.getState().setPreferences({ enabled: true, remotePushOptIn: true, privacyMode: 'private' });
@@ -4163,6 +4240,7 @@ describe('useAlertsCoordinator', () => {
         lastSyncedQuietHoursJson: JSON.stringify(useAlertsStore.getState().preferences.quietHours)
       });
       mockRegisterDevice.mockImplementation(async () => {
+        await registration;
         useAlertsStore.getState().setRemoteSyncState({
           profileRegistered: true,
           deviceId: 'dev_fresh',
@@ -4174,6 +4252,31 @@ describe('useAlertsCoordinator', () => {
         });
         return { registered: true, deviceId: 'dev_fresh' };
       });
+      const fetchedDeviceIds: Array<string | null> = [];
+      const client = new AlertsApiClient({
+        signer: {
+          getPublicKey: async () => 'fixture-key',
+          signLogin: async () => 'fixture-signature',
+          getE2eePublicKey: async () => 'fixture-e2ee',
+          decryptEnvelope: async () => null
+        },
+        fetchImpl: async input => {
+          const url = new URL(String(input));
+          let payload: unknown = { nonce: 'fixture-nonce' };
+          if (url.pathname === '/v1/auth/login') {
+            payload = { accessToken: 'fixture-token', expiresIn: 600, profileId: 'fixture-profile' };
+          }
+          if (url.pathname === '/v1/inbox') {
+            fetchedDeviceIds.push(url.searchParams.get('deviceId'));
+            payload = { items: [] };
+          }
+          return { ok: true, status: 200, text: async () => JSON.stringify(payload) } as Response;
+        }
+      });
+      mockFetchInbox.mockImplementation(async (...args) => {
+        const page = await client.fetchInbox(...(args as Parameters<AlertsApiClient['fetchInbox']>));
+        return { items: page.items, profileId: page.profileId ?? undefined };
+      });
 
       render(<CoordinatorHarness />);
       await act(async () => {
@@ -4181,14 +4284,17 @@ describe('useAlertsCoordinator', () => {
       });
 
       expect(mockUnregisterDevice).not.toHaveBeenCalled();
-      expect(mockRegisterDevice).toHaveBeenCalled();
-      const registerOrder = mockRegisterDevice.mock.invocationCallOrder[0] ?? 0;
-      for (const order of mockFetchInbox.mock.invocationCallOrder) {
-        expect(order).toBeGreaterThan(registerOrder);
-      }
+      expect(mockRegisterDevice).toHaveBeenCalledTimes(1);
+      expect(mockFetchInbox).not.toHaveBeenCalled();
+      await act(async () => {
+        finishRegistration();
+        await jest.advanceTimersByTimeAsync(400);
+      });
+      expect(fetchedDeviceIds).toEqual(['dev_fresh']);
       expect(useAlertsStore.getState().remoteSyncState.deviceId).toBe('dev_fresh');
       expect(useAlertsStore.getState().remoteSyncState.registeredEndpoint).toBe('https://alerts.bread.example');
     } finally {
+      finishRegistration();
       mockRegisterDevice.mockReset().mockResolvedValue({ registered: true, deviceId: 'dev_1' });
       jest.useRealTimers();
     }
