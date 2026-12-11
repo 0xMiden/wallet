@@ -217,7 +217,7 @@ describe('PredictionsEventDetail', () => {
     expect(navigate).not.toHaveBeenCalled();
     view.rerender(page(true));
     expect(jest.mocked(navigate).mock.calls).toEqual([
-      ['/predictions/event/103?side=1', 'replace'],
+      ['/predictions/event/103?side=1', HistoryAction.Replace],
       ['/predictions/trade/103?side=1&action=buy']
     ]);
     view.rerender(page(true));
@@ -257,7 +257,7 @@ describe('PredictionsEventDetail', () => {
       expect(jest.mocked(navigate).mock.calls).toEqual(
         scenario === 'settled'
           ? []
-          : [['/predictions/event/103?side=1', 'replace'], ['/predictions/trade/103?side=1&action=buy']]
+          : [['/predictions/event/103?side=1', HistoryAction.Replace], ['/predictions/trade/103?side=1&action=buy']]
       );
     }
   );
