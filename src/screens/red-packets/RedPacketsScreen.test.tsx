@@ -321,6 +321,32 @@ describe('RedPacketsScreen', () => {
     expect(button).toBeEnabled();
   });
 
+  it('removes sharing from a fully spent packet and closes its open share sheet', async () => {
+    render(<RedPacketsScreen />);
+    const share = await screen.findByTestId('share-packet-pack-sent-1');
+    mockIntercomRequest.mockResolvedValueOnce({
+      type: WalletMessageType.GetClaimPacketSecretResponse,
+      bundle: { packId: 'pack-sent-1' }
+    });
+    fireEvent.click(share);
+    await screen.findByTestId('mock-share-sheet');
+
+    const packet = PACKETS[0]!;
+    const reclaimed: IClaimPacketRecord = {
+      ...packet,
+      slots: packet.slots.map(slot => (slot.status === 'expired' ? { ...slot, status: 'reclaimed' } : slot))
+    };
+    mockReconcileStoredClaimPackets.mockResolvedValue([reclaimed]);
+    mockSyncClaimPacketStatuses.mockResolvedValue([reclaimed]);
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+
+    expect(screen.getByTestId('packet-card-pack-sent-1')).toBeInTheDocument();
+    expect(screen.queryByTestId('share-packet-pack-sent-1')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('mock-share-sheet')).not.toBeInTheDocument();
+  });
+
   it('handles missing Vault secrets, offline SDK, reclaim/load errors gracefully', async () => {
     mockGetClaimPacketSyncHeight.mockReset().mockResolvedValue(250);
     mockUnstageIMessagePacket.mockClear();
