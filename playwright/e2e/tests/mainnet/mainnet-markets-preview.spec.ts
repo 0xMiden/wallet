@@ -5,6 +5,7 @@ import { expect, test } from '../../fixtures/two-wallets';
 import { importWallet } from '../../helpers/import-wallet';
 import { loadMainnetDocument } from '../../helpers/mainnet-bridge-read';
 import { blockMainnetConsumeAuthorization } from '../../helpers/mainnet-consume-authorization';
+import { fillPublishedMarketsQuote } from '../../helpers/mainnet-markets-quote';
 import { PERPS_DEPOSIT_USD } from '../../helpers/mainnet-perps';
 import { PREDICTIONS_DEPOSIT_USD } from '../../helpers/mainnet-predictions';
 import { setAutoConsume } from '../../helpers/test-dapp';
@@ -26,18 +27,7 @@ async function expectFundingQuote(page: Page, venue: 'perps' | 'predictions', se
   await expect(input).toHaveValue('');
 
   const endpoint = `${serviceUrl.replace(/\/$/, '')}/v0/quote`;
-  await Promise.all([
-    page.waitForResponse(response => {
-      const request = response.request();
-      return (
-        response.ok() &&
-        response.url() === endpoint &&
-        request.method() === 'POST' &&
-        request.postDataJSON()?.dry === true
-      );
-    }),
-    input.fill(String(amount))
-  ]);
+  await fillPublishedMarketsQuote(page, input, String(amount), endpoint);
   await expect(deposit.getByTestId(`${venue}-deposit-quote`)).toBeVisible();
   await expect(deposit.getByRole('alert')).toHaveCount(0);
 }

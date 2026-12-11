@@ -5,10 +5,6 @@ import { Address } from '@miden-sdk/miden-sdk';
 import { parseTokenList } from '../../../src/lib/token-list/parse';
 
 export const MAINNET_NIGHTLY_ONE_CLICK_URL = 'https://1click.chaindefuser.com';
-export const HYPERCORE_SPOT_USDC_TOKEN_ID = '0x6d1e7cde53ba9467b783cb7c530ce054';
-export const HYPERCORE_SPOT_USDC_ASSET_ID = `1cs_v1:hypercore:hip1:${HYPERCORE_SPOT_USDC_TOKEN_ID}`;
-export const HYPERLIQUID_MAINNET_API_URL = 'https://api.hyperliquid.xyz';
-export const HYPERLIQUID_MAINNET_WS_URL = 'wss://api.hyperliquid.xyz/ws';
 
 const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);

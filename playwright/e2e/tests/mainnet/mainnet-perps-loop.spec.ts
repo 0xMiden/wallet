@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { parseBridgeConfig } from '../../../../src/lib/remote-config/schema';
+import { fillPublishedMarketsQuote } from '../../helpers/mainnet-markets-quote';
 import { expect, test } from '../../fixtures/two-wallets';
 import { pendingNoteTotal, vaultBalanceByFaucetId, walletDiscoveredNativeFaucetId } from '../../helpers/balance-truth';
 import { readTransactionRows, TxStatus, type TransactionRowSnapshot } from '../../helpers/history';
@@ -60,20 +61,6 @@ async function clickHeaderBack(page: Page): Promise<void> {
 async function goHome(page: Page): Promise<void> {
   await navButton(page, 'Home').click();
   await expect(page.locator('[data-tab-pane="home"]').getByTestId('asset-list')).toBeVisible({ timeout: 15_000 });
-}
-
-async function fillFundingQuote(page: Page, input: Locator, amount: string, quoteUrl: string): Promise<void> {
-  const [response] = await Promise.all([
-    page.waitForResponse(
-      response =>
-        response.url() === quoteUrl &&
-        response.request().method() === 'POST' &&
-        response.request().postDataJSON()?.dry === true,
-      { timeout: 25_000 }
-    ),
-    input.fill(amount)
-  ]);
-  expect(response.ok(), `Published Perps quote route answered HTTP ${response.status()}`).toBe(true);
 }
 
 async function sweepSpotToPerp(page: Page, perpsRoot: Locator): Promise<void> {
@@ -293,7 +280,7 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
           const amountInput = page.getByTestId('perps-deposit-amount');
           await completeSettledMarketConsent(page, 'perps', amountInput);
           await expect(depositPage).toBeVisible({ timeout: 15_000 });
-          await fillFundingQuote(page, amountInput, String(PERPS_DEPOSIT_USD), quoteUrl);
+          await fillPublishedMarketsQuote(page, amountInput, String(PERPS_DEPOSIT_USD), quoteUrl);
           const depositQuote = depositPage.getByTestId('perps-deposit-quote');
           await expect(depositQuote).toBeVisible({ timeout: 25_000 });
           assertPerpsDepositQuoteInBounds((await depositQuote.textContent()) ?? '');
@@ -510,7 +497,12 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
         await page.getByTestId('perps-action-withdraw').click();
         const withdrawPage = page.getByTestId('perps-withdraw');
         await expect(withdrawPage).toBeVisible({ timeout: 10_000 });
-        await fillFundingQuote(page, withdrawPage.getByTestId('perps-withdraw-amount'), withdrawAmountUsd, quoteUrl);
+        await fillPublishedMarketsQuote(
+          page,
+          withdrawPage.getByTestId('perps-withdraw-amount'),
+          withdrawAmountUsd,
+          quoteUrl
+        );
         const withdrawQuote = withdrawPage.getByTestId('perps-withdraw-quote');
         await expect(withdrawQuote).toBeVisible({ timeout: 25_000 });
         const estimatedArrivalUsd = parsePerpsWithdrawEstimatedArrival((await withdrawQuote.textContent()) ?? '');

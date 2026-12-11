@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { parseBridgeConfig } from '../../../../src/lib/remote-config/schema';
+import { fillPublishedMarketsQuote } from '../../helpers/mainnet-markets-quote';
 import { expect, test } from '../../fixtures/two-wallets';
 import { pendingNoteTotal, vaultBalanceByFaucetId, walletDiscoveredNativeFaucetId } from '../../helpers/balance-truth';
 import { readTransactionRows, TxStatus, type TransactionRowSnapshot } from '../../helpers/history';
@@ -59,25 +60,6 @@ async function clickHeaderBack(page: Page): Promise<void> {
 async function goHome(page: Page): Promise<void> {
   await navButton(page, 'Home').click();
   await expect(page.locator('[data-tab-pane="home"]').getByTestId('asset-list')).toBeVisible({ timeout: 15_000 });
-}
-
-async function fillAndObserveProductionQuote(
-  page: Page,
-  input: Locator,
-  amount: string,
-  quoteUrl: string
-): Promise<void> {
-  const [response] = await Promise.all([
-    page.waitForResponse(
-      response =>
-        response.url() === quoteUrl &&
-        response.request().method() === 'POST' &&
-        response.request().postDataJSON()?.dry === true,
-      { timeout: 25_000 }
-    ),
-    input.fill(amount)
-  ]);
-  expect(response.ok(), `Published Predictions funding quote returned HTTP ${response.status()}`).toBe(true);
 }
 
 async function confirmSwipe(locator: Locator): Promise<void> {
@@ -326,7 +308,7 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
           const depositPage = page.getByTestId('predictions-deposit');
           const depositAmount = page.getByTestId('predictions-deposit-amount');
           await completeSettledMarketConsent(page, 'predictions', depositAmount);
-          await fillAndObserveProductionQuote(page, depositAmount, String(PREDICTIONS_DEPOSIT_USD), quoteUrl);
+          await fillPublishedMarketsQuote(page, depositAmount, String(PREDICTIONS_DEPOSIT_USD), quoteUrl);
           const submitBtn = page.getByTestId('predictions-deposit-submit');
           await expect(submitBtn).toBeEnabled({ timeout: 25_000 });
           const quote = depositPage.getByTestId('predictions-deposit-quote');
@@ -513,7 +495,7 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
         await page.getByTestId('predictions-withdraw-btn').click();
         const withdrawPage = page.getByTestId('predictions-withdraw');
         await expect(withdrawPage).toBeVisible({ timeout: 10_000 });
-        await fillAndObserveProductionQuote(
+        await fillPublishedMarketsQuote(
           page,
           page.getByTestId('predictions-withdraw-amount'),
           withdrawAmountUsd,

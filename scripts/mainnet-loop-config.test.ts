@@ -1,13 +1,11 @@
 /** @jest-environment node */
-import {
-  canonicalMainnetLoopFaucet,
-  HYPERCORE_SPOT_USDC_ASSET_ID,
-  HYPERCORE_SPOT_USDC_TOKEN_ID,
-  HYPERLIQUID_MAINNET_API_URL,
-  HYPERLIQUID_MAINNET_WS_URL,
-  qualifyMainnetLoopConfig
-} from '../playwright/e2e/helpers/mainnet-loop-config';
+import { canonicalMainnetLoopFaucet, qualifyMainnetLoopConfig } from '../playwright/e2e/helpers/mainnet-loop-config';
 import { parseBridgeConfig } from '../src/lib/remote-config/schema';
+
+const HYPERCORE_SPOT_USDC_TOKEN_ID = '0x6d1e7cde53ba9467b783cb7c530ce054';
+const HYPERCORE_SPOT_USDC_ASSET_ID = `1cs_v1:hypercore:hip1:${HYPERCORE_SPOT_USDC_TOKEN_ID}`;
+const HYPERLIQUID_MAINNET_API_URL = 'https://api.hyperliquid.xyz';
+const HYPERLIQUID_MAINNET_WS_URL = 'wss://api.hyperliquid.xyz/ws';
 
 const native = 'mm1arnfum9xuwwlrvgvrefejwvlavn3vk24';
 const hex = '0xe69e6ca6e39df1b10c1e5399399feb';
