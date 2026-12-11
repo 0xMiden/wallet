@@ -249,6 +249,45 @@ describe('PredictionsRoot', () => {
     expect(navigate).toHaveBeenCalledWith('/predictions/trade/101?side=0&action=buy');
   });
 
+  it('shows exact equity only while balances are visible', async () => {
+    const snapshot = usePredictionsStore.getState().burnerSnapshots[0]!;
+    usePredictionsStore.setState({ burnerSnapshots: { 0: { ...snapshot, spotUsdcUsd: '100.125' } } });
+
+    render(<PredictionsRoot />);
+    const equity = screen.getByTestId('predictions-portfolio-equity');
+    expect(equity).toHaveTextContent('$100.12');
+    expect(equity).toHaveAttribute('title', '$100.125');
+
+    await act(async () => {
+      await mutate(HIDE_BALANCES_STORAGE_KEY, true, { revalidate: false });
+    });
+
+    expect(screen.getByTestId('predictions-portfolio-equity')).not.toHaveAttribute('title');
+    expect(screen.queryByTitle('$100.125')).not.toBeInTheDocument();
+    expect(screen.getByTestId('predictions-portfolio-equity')).not.toHaveTextContent('$100.12');
+  });
+
+  it('stays on Markets when enabling Predictions after dismissing a quick trade', () => {
+    usePredictionsStore.setState({
+      burners: [],
+      burnerSnapshots: {},
+      hasAnyExposure: false,
+      hasRestoredBurners: false
+    });
+    render(<PredictionsRoot />);
+
+    fireEvent.click(screen.getByTestId('predictions-quick-yes-101'));
+    expect(screen.getByTestId('predictions-onboarding')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('drawer-dismiss-trigger'));
+    expect(screen.queryByTestId('predictions-onboarding')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('predictions-enable-trigger'));
+    fireEvent.click(screen.getByTestId('predictions-onboarding-consent'));
+    fireEvent.click(screen.getByTestId('predictions-onboarding-continue'));
+
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
   it('does not open onboarding prematurely on quick CTA before prefsHydrated settles', () => {
     act(() => {
       usePredictionsStore.setState({
@@ -567,7 +606,7 @@ describe('PredictionsRoot', () => {
     expect(create).toBeDisabled();
   });
 
-  it('rounds portfolio equity and available Spot cash down cleanly without .toFixed(2) inflation', () => {
+  it('rounds portfolio equity and available Spot cash down cleanly without .toFixed(2) inflation', async () => {
     act(() => {
       const snap = usePredictionsStore.getState().burnerSnapshots[0]!;
       usePredictionsStore.setState({
@@ -603,10 +642,18 @@ describe('PredictionsRoot', () => {
     expect(screen.getByTestId('predictions-portfolio-equity')).toHaveTextContent('$158.00');
     expect(screen.getByText(/"amount":"\$99\.99"/)).toBeInTheDocument();
     expect(screen.getByTestId('predictions-positions-compact-toggle')).toHaveTextContent('$32.00');
-    expect(screen.getByTestId('predictions-position-row-9990')).toHaveTextContent('$32.00');
+    const position = screen.getByTestId('predictions-position-row-9990');
+    expect(position).toHaveTextContent('$32.00');
+    expect(position.querySelector('[title="$32.009"]')).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('predictions-burner-address'));
     expect(screen.getByTestId('predictions-trading-address-switcher')).toHaveTextContent('$158.00');
+
+    await act(async () => {
+      await mutate(HIDE_BALANCES_STORAGE_KEY, true, { revalidate: false });
+    });
+    expect(position).not.toHaveTextContent('$32.00');
+    expect(position.querySelector('[title="$32.009"]')).not.toBeInTheDocument();
   });
 
   it('sorts grouped markets, finds individual outcomes, and navigates without entering trades in close-only mode', async () => {

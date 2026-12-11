@@ -479,7 +479,7 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
         prefsHydratedScopeKey: null
       });
     });
-    const { rerender } = render(<PredictionsDeposit />);
+    render(<PredictionsDeposit />);
     expect(screen.getByTestId('predictions-deposit-loading')).toBeInTheDocument();
     expect(screen.queryByTestId('predictions-onboarding')).not.toBeInTheDocument();
     expect(mockQuoteDeposit).not.toHaveBeenCalled();
@@ -489,13 +489,14 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
         prefsHydratedScopeKey: 'mid1acct:testnet'
       });
     });
-    rerender(<PredictionsDeposit />);
 
     expect(screen.getByTestId('predictions-onboarding')).toBeInTheDocument();
     expect(screen.queryByTestId('predictions-deposit-submit')).not.toBeInTheDocument();
     expect(mockQuoteDeposit).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByTestId('predictions-onboarding-consent'));
+    expect(screen.queryByTestId('predictions-deposit-submit')).not.toBeInTheDocument();
+    expect(mockQuoteDeposit).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId('predictions-onboarding-continue'));
 
     await waitFor(() => expect(screen.queryByTestId('predictions-onboarding')).not.toBeInTheDocument());
