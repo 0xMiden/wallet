@@ -78,6 +78,7 @@ function createMockCanvasContext(fillRect = jest.fn(), fillText = jest.fn()): Ca
 describe('SeasonShareDrawer', () => {
   beforeEach(() => {
     jest.useFakeTimers();
+    jest.setSystemTime(SEASON_1_START_MS);
   });
 
   afterEach(() => {
@@ -229,6 +230,22 @@ describe('SeasonShareDrawer', () => {
       writeText.mockClear();
       fillText.mockClear();
       jest.setSystemTime(seasonEnd + 3_600_000);
+      rerender(<SeasonShareDrawer open onOpenChange={jest.fn()} state={populatedState} privacyHidden={false} />);
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('rewards-share-copy-btn'));
+      });
+      expect(writeText).toHaveBeenCalledWith('rewardsShareSummaryText(season=2,tier=Starter,points=0,weeks=0)');
+      const rolloverCanvasText = fillText.mock.calls.map(([text]) => String(text));
+      expect(rolloverCanvasText).toContain('rewardsShareSeasonSubtitle(number=2,days=89)');
+      expect(rolloverCanvasText).toContain('Starter');
+      expect(rolloverCanvasText).toContain('0');
+      expect(rolloverCanvasText).toContain('rewardsWeeksShort(count=0)');
+      expect(rolloverCanvasText).not.toContain('123,456');
+      expect(rolloverCanvasText).not.toContain('1.70x');
+
+      writeText.mockClear();
+      fillText.mockClear();
       rerender(<SeasonShareDrawer open onOpenChange={jest.fn()} state={populatedState} privacyHidden />);
 
       await act(async () => {
