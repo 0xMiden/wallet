@@ -5,13 +5,20 @@ import { privateKeyToAccount } from 'viem/accounts';
 
 import { encryptAlertPayloadEnvelope } from 'lib/alerts/__tests__/e2ee-test-helper';
 import { alertsLoginMessage, alertsPublicKeyHex, deriveAlertsSecretKey } from 'lib/alerts/alert-key';
+import { ALERTS_STORE_STORAGE_KEY } from 'lib/alerts/constants';
 import { fromBase64Url } from 'lib/alerts/crypto';
+import { inStorageTurn } from 'lib/miden/front/storage';
 import * as Passworder from 'lib/miden/passworder';
 
-import { encryptAndSaveMany, removeMany, savePlain } from './safe-storage';
+import { encryptAndSaveMany, isStored, removeMany, savePlain } from './safe-storage';
 import { Vault } from './vault';
 
 const memoryStore: Record<string, unknown> = {};
+
+jest.mock('./safe-storage', () => {
+  const actual = jest.requireActual<typeof import('./safe-storage')>('./safe-storage');
+  return { ...actual, isStored: jest.fn(actual.isStored) };
+});
 
 jest.mock('lib/platform/storage-adapter', () => ({
   getStorageProvider: jest.fn(() => ({
@@ -34,7 +41,11 @@ const TEST_MNEMONIC = 'test test test test test test test test test test test ju
 const TEST_ACC_PUB = 'mtst1qre9z4example0000000000000000000000000000000';
 const TEST_EVM_KEY = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80';
 
-async function makeVault(withMnemonic: boolean): Promise<Vault> {
+function openTestVault(vaultKey: CryptoKey): Vault {
+  return new (Vault as unknown as new (key: CryptoKey) => Vault)(vaultKey);
+}
+
+async function prepareVault(withMnemonic: boolean): Promise<CryptoKey> {
   for (const key of Object.keys(memoryStore)) delete memoryStore[key];
   const vaultKeyBytes = Passworder.generateVaultKey();
   const vaultKey = await Passworder.importVaultKey(vaultKeyBytes);
@@ -51,7 +62,47 @@ async function makeVault(withMnemonic: boolean): Promise<Vault> {
   await encryptAndSaveMany(entries, vaultKey);
   await savePlain('vault_curraccpubkey', TEST_ACC_PUB);
   await savePlain('vault_ownmnemonic', false);
-  return new (Vault as unknown as new (key: CryptoKey) => Vault)(vaultKey);
+  return vaultKey;
+}
+
+async function makeVault(withMnemonic: boolean): Promise<Vault> {
+  return openTestVault(await prepareVault(withMnemonic));
+}
+
+function signal() {
+  let resolve!: () => void;
+  const promise = new Promise<void>(done => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+function pauseFirstSlotRead(slot: string) {
+  const firstRead = signal();
+  const secondRead = signal();
+  const release = signal();
+  const readStored = jest.requireActual<typeof import('./safe-storage')>('./safe-storage').isStored;
+  let reads = 0;
+  const mockedRead = jest.mocked(isStored);
+  mockedRead.mockImplementation(async key => {
+    if (key !== slot) return readStored(key);
+    const read = ++reads;
+    const present = await readStored(key);
+    if (read === 1) {
+      firstRead.resolve();
+      await release.promise;
+    } else if (read === 2) {
+      secondRead.resolve();
+    }
+    return present;
+  });
+  return {
+    firstRead,
+    secondRead,
+    release,
+    reads: () => reads,
+    restore: () => mockedRead.mockImplementation(readStored)
+  };
 }
 
 describe('Vault alerts identity key derivation & seedless persistence', () => {
@@ -113,5 +164,85 @@ describe('Vault alerts identity key derivation & seedless persistence', () => {
     expect(secp256k1.verify(hexToBytes(sigHex!), sha256(utf8ToBytes(msg)), hexToBytes(pub1!), { lowS: true })).toBe(
       true
     );
+  });
+
+  it('returns the same first E2EE key from overlapping Vault instances', async () => {
+    const vaultKey = await prepareVault(false);
+    const first = openTestVault(vaultKey);
+    const second = openTestVault(vaultKey);
+    const read = pauseFirstSlotRead('vault_alertse2eesecretkey');
+    try {
+      const firstKey = first.alertsE2eePublicKey();
+      await read.firstRead.promise;
+      const secondKey = second.alertsE2eePublicKey();
+      // With shared serialization, the second caller waits before reading the slot.
+      if (read.reads() > 1) await read.secondRead.promise;
+      read.release.resolve();
+
+      const advertised = await Promise.all([firstKey, secondKey]);
+      expect(advertised.every(Boolean)).toBe(true);
+      expect(new Set(advertised).size).toBe(1);
+      expect(await openTestVault(vaultKey).alertsE2eePublicKey()).toBe(advertised[0]);
+    } finally {
+      read.release.resolve();
+      read.restore();
+    }
+  });
+
+  it('preserves the phrase-derived identity when seed removal overlaps its first use', async () => {
+    const vaultKey = await prepareVault(true);
+    const background = openTestVault(vaultKey);
+    const seedRemoval = openTestVault(vaultKey);
+    const read = pauseFirstSlotRead('vault_alertssecretkey');
+    try {
+      const pending = background.alertsPublicKey();
+      await read.firstRead.promise;
+      const retained = seedRemoval.alertsPublicKey().then(async key => {
+        await encryptAndSaveMany([['vault_seedremoval', { status: 'removing', recoveryPublicKeys: [] }]], vaultKey);
+        await removeMany(['vault_mnemonic']);
+        return key;
+      });
+      if (read.reads() > 1) await retained;
+      read.release.resolve();
+
+      const [advertisedKey, retainedKey] = await Promise.all([pending, retained]);
+      expect(retainedKey).toBeTruthy();
+      expect(await seedRemoval.fetchSeedPhraseStatus()).toBe('removing');
+      expect(advertisedKey === retainedKey).toBe(true);
+      expect(await openTestVault(vaultKey).alertsPublicKey()).toBe(retainedKey);
+    } finally {
+      read.release.resolve();
+      read.restore();
+    }
+  });
+
+  it('prevents an older Vault from writing an E2EE key after replacement', async () => {
+    const stale = await makeVault(false);
+    const wipeStarted = signal();
+    const allowWipe = signal();
+    const replacement = inStorageTurn(ALERTS_STORE_STORAGE_KEY, async () => {
+      wipeStarted.resolve();
+      await allowWipe.promise;
+      return makeVault(false);
+    });
+    await wipeStarted.promise;
+
+    const read = pauseFirstSlotRead('vault_alertse2eesecretkey');
+    try {
+      const staleResult = Promise.allSettled([stale.alertsE2eePublicKey()]);
+      if (read.reads() > 0) await read.firstRead.promise;
+      allowWipe.resolve();
+      const current = await replacement;
+      const keysAfterWipe = Object.keys(memoryStore).length;
+      read.release.resolve();
+
+      await staleResult;
+      expect(Object.keys(memoryStore)).toHaveLength(keysAfterWipe);
+      expect(await current.alertsE2eePublicKey()).toBeTruthy();
+    } finally {
+      allowWipe.resolve();
+      read.release.resolve();
+      read.restore();
+    }
   });
 });
