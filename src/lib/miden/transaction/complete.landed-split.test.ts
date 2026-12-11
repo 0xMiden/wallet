@@ -99,6 +99,42 @@ it('completes a landed swap whose fee-rate read traps, recording its order note'
   await expectWaitRetiresNothingMore(swap.id);
 });
 
+it('completes a landed private swap whose result names no order, opening the private note its saved bytes hold', async () => {
+  const swap = new SwapTransaction('account', 'offer', 70n, 'requested', 30n);
+  swap.noteType = NoteTypeEnum.Private;
+  swap.status = ITransactionStatus.GeneratingTransaction;
+  swap.requestBytes = new Uint8Array([4, 5, 6]);
+  await Repo.transactions.add(swap);
+  const privateOrderNote = {
+    id: () => ({ toString: () => 'private-order-note' }),
+    metadata: () => ({ noteType: () => NoteType.Private }),
+    recipient: () => ({
+      script: () => ({ root: () => NoteScript.pswap().root() }),
+      serialNum: () => ({ toFelts: () => [0n, 42n, 0n, 0n].map(value => ({ asInt: () => value })) })
+    })
+  };
+  // A private note leaves the result as its header only, so the result names no order.
+  const resultNote = {
+    id: () => ({ toString: () => 'private-order-note' }),
+    metadata: () => ({ noteType: () => NoteType.Private }),
+    intoFull: () => undefined
+  };
+  const sdk = require('@miden-sdk/miden-sdk/lazy');
+  const original = sdk.TransactionRequest.deserialize;
+  sdk.TransactionRequest.deserialize = jest.fn(() => ({ expectedOutputOwnNotes: () => [privateOrderNote] }));
+  try {
+    await completeSwapTransaction(swap, landedWithTrappingHeader(resultNote));
+  } finally {
+    sdk.TransactionRequest.deserialize = original;
+  }
+
+  expect(await Repo.transactions.get(swap.id)).toMatchObject({
+    status: ITransactionStatus.Completed,
+    outputNoteIds: ['private-order-note'],
+    extraInputs: { orderId: 42n }
+  });
+});
+
 it('completes a landed custom transaction whose fee-rate read traps', async () => {
   const custom: ITransaction = {
     id: 'custom',

@@ -32,6 +32,8 @@ import {
   getRelayChain,
   getRelayConfig,
   getPerpsConfig,
+  getPrivateSwapOrdersEnabled,
+  selectPrivateSwapOrdersEnabled,
   selectPerpsConfig,
   selectPerpsRelayConfig,
   selectPredictionsConfig,
@@ -461,6 +463,25 @@ describe('the encrypted backup base URL', () => {
     expect(getBackupBaseUrl()).toBe(BACKUP_URL);
     jest.mocked(getBridgeConfigSnapshot).mockReturnValue(EMPTY);
     expect(getBackupBaseUrl()).toBeNull();
+  });
+});
+
+describe('private swap orders', () => {
+  const ETA_URL = 'https://api.forkchoice.xyz';
+  const withSolver = (etaUrl: string | undefined) =>
+    snapshot({ ...CONFIG, swap: etaUrl === undefined ? {} : { etaUrl } });
+
+  it('are on while the document names the solver', () => {
+    expect(selectPrivateSwapOrdersEnabled(withSolver(ETA_URL))).toBe(true);
+    expect(selectPrivateSwapOrdersEnabled(withSolver(undefined))).toBe(false);
+    expect(selectPrivateSwapOrdersEnabled(EMPTY)).toBe(false);
+  });
+
+  it("reads this realm's snapshot without throwing", () => {
+    jest.mocked(getBridgeConfigSnapshot).mockReturnValue(withSolver(ETA_URL));
+    expect(getPrivateSwapOrdersEnabled()).toBe(true);
+    jest.mocked(getBridgeConfigSnapshot).mockReturnValue(EMPTY);
+    expect(getPrivateSwapOrdersEnabled()).toBe(false);
   });
 });
 

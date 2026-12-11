@@ -19,6 +19,7 @@ import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import { GuardianChangeSummary } from 'components/GuardianChangeSummary';
 import { GuardianHoldNotice } from 'components/GuardianHoldNotice';
 import { PageHeader } from 'components/PageHeader';
+import { swapOrderTypeOf } from 'components/SwapOrderTypeTag';
 import { TokenLogo } from 'components/TokenLogo';
 import { TokenValue } from 'components/TokenValue';
 import { DetailRow } from 'components/ui/DetailCard';
@@ -100,6 +101,7 @@ import { guardianHistoryIcon, guardianRecoveredActionKey } from './guardianHisto
 import { HistoryEntryType, IHistoryEntry, midenNameActivityOf, midenNameLabelOf } from './IHistoryEntry';
 import { SwapDetail } from './SwapDetail';
 import { deriveSwapReceipt } from './swapReceipt';
+import { swapSolverRefusalReturnsFunds } from './swapSolverPost';
 import { TransactionFailureCard } from './TransactionFailureCard';
 import TransactionIcon, { isGuardianOp } from './TransactionIcon';
 import { ExternalLinkValue, StatusPill } from './TransactionStatus';
@@ -700,6 +702,11 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
   const [swapAutoConsume, setSwapAutoConsume] = useState(true);
   const [swapSlippageBps, setSwapSlippageBps] = useState<number | undefined>(undefined);
   const [swapExpiresAt, setSwapExpiresAt] = useState<number | null>(null);
+  // The order type and the solver post of a swap row, read off the row on each render, so a solver answer that the
+  // settlement loop writes shows at once.
+  const swapRow = transaction?.type === 'swap' ? transaction : undefined;
+  const swapRowExtra: Partial<ISwapExtraInputs> | undefined = swapRow?.extraInputs;
+  const swapOrderType = swapRow === undefined ? undefined : swapOrderTypeOf(swapRow);
   // Smart Withdraw metadata (market, position owner, intent nonce, phase) for the details card.
   const [earnWithdraw, setEarnWithdraw] = useState<IEarnWithdrawExtraInputs | null>(null);
   // Smart Deposit (open-position) metadata for the details card.
@@ -1280,6 +1287,9 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
             paybackRetryErrorId={actions.paybackRetryErrorId}
             paybackRetryErrorDiagnostics={actions.paybackRetryErrorDiagnostics}
             onRetryPayback={actions.onRetryPayback}
+            orderType={swapOrderType}
+            solverPost={swapRowExtra?.solverPost}
+            solverRefusalReturnsFunds={swapRow !== undefined && swapSolverRefusalReturnsFunds(swapRow)}
           />
         ) : (
           <div className={cn('flex-1 flex min-w-0 flex-col', !command && 'overflow-y-auto overflow-x-hidden')}>

@@ -28,6 +28,7 @@ import { assertSwapVaultBalance } from 'lib/miden/swap/balance';
 import { normalizedFaucetId } from 'lib/miden/swap/faucet-ids';
 import { swapMinimumError } from 'lib/miden/swap/minimum';
 import { DEFAULT_SWAP_SLIPPAGE_BPS, swapEtaBlocksSubmit, SwapQuote, SwapQuoteErrorCode } from 'lib/miden/swap/quote';
+import { fetchOrdersOpen } from 'lib/miden/swap/solver-orders';
 import {
   getDefaultSwapPair,
   getSwapPartners,
@@ -39,6 +40,7 @@ import {
   tokenQuote
 } from 'lib/miden/swap/tokens';
 import { swapAvailability, useSwapTokens } from 'lib/miden/swap/use-swap-tokens';
+import { NoteTypeEnum } from 'lib/miden/types';
 import { cacheScope } from 'lib/miden-chain/native-asset';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
 import { isExtension } from 'lib/platform';
@@ -46,6 +48,7 @@ import { quoteExpiryMs, usdQuoteStatus } from 'lib/prices/amount';
 import { useQuoteClock } from 'lib/prices/use-quote-clock';
 import { geoFeatureGate } from 'lib/remote-config/availability';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
+import { getPrivateSwapOrdersEnabled } from 'lib/remote-config/values';
 import { isDelegateProofEnabled } from 'lib/settings/helpers';
 import { useWalletStore } from 'lib/store';
 import { beginFlow, classifyError, FlowHandle } from 'lib/telemetry';
@@ -53,6 +56,7 @@ import { useRouteDwell } from 'lib/telemetry/use-route-dwell';
 import { UserErrorId } from 'lib/telemetry/user-visible-error-contract';
 import { HistoryAction, navigate, useLocation } from 'lib/woozie';
 import { useOptionalCommandDrafts } from 'screens/command/command-drafts';
+import type { TransferType } from 'screens/send-flow/TransferTypeDrawer';
 
 import { isValidExpirySeconds } from './expiry';
 import { ReviewSwap, type ReviewSwapProps, swapReviewTermsChanged } from './ReviewSwap';
@@ -135,6 +139,9 @@ const SwapManager: React.FC<SwapManagerProps> = ({ defaultPair, onBusyChange }) 
   const [expirySeconds, setExpirySeconds] = useState(savedSwap?.expirySeconds ?? String(DEFAULT_EXPIRY_SECONDS));
   const [slippageBps, setSlippageBps] = useState(savedSwap?.slippageBps ?? DEFAULT_SWAP_SLIPPAGE_BPS);
   const [autoConsume, setAutoConsume] = useState(savedSwap?.autoAccept ?? true);
+  // Private is the default order type. The review offers the choice only while private swap orders are on; while
+  // they are off, the order is public whatever this value is.
+  const [orderType, setOrderType] = useState<TransferType>('private');
   const [selectingSide, setSelectingSide] = useState<SwapSide>('offer');
   const [showTokenDrawer, setShowTokenDrawer] = useState(false);
   const offerTokenAnchorRef = useRef<HTMLButtonElement>(null);
@@ -646,8 +653,28 @@ const SwapManager: React.FC<SwapManagerProps> = ({ defaultPair, onBusyChange }) 
         releaseSubmission();
         return;
       }
+      // The order type and the flag are read once, here, before any await. The gate read and the note type both use
+      // this value.
+      const privateOrder = getPrivateSwapOrdersEnabled() && orderType === 'private';
+      submissionPhase.current = 'executing';
+      onBusyChange(true);
+      setSubmitting(true);
+      setSubmitWarning(null);
+      setSpendingLimitChallenge(undefined);
+      // Only a private order depends on the solver's gate. It is read once more just before the order is queued,
+      // because the review page reads it only every few seconds. A closed or unknown gate stops the swap. This read
+      // is the only await before the queue, so the checks below see the state as it is at the queue.
+      if (privateOrder) {
+        const gate = await fetchOrdersOpen().catch(() => ({ open: false }));
+        if (!gate.open) {
+          setSubmitWarning({ message: t('swapsPaused') });
+          setSubmitting(false);
+          releaseSubmission();
+          return;
+        }
+      }
       // The gate holds this manager and its pair while a submission is in flight, so a delist that lands while the
-      // user authorizes reaches here.
+      // user authorizes, or while the gate is read, reaches here.
       if (!isSwapPair(offerToken.faucetId, requestToken.faucetId)) {
         setSubmitWarning({ message: t('swapPairNotListed'), id: 'swapPairNotListed' });
         setSpendingLimitChallenge(undefined);
@@ -672,11 +699,7 @@ const SwapManager: React.FC<SwapManagerProps> = ({ defaultPair, onBusyChange }) 
         releaseSubmission();
         return;
       }
-      submissionPhase.current = 'executing';
-      onBusyChange(true);
-      setSubmitting(true);
-      setSubmitWarning(null);
-      setSpendingLimitChallenge(undefined);
+      const noteType = privateOrder ? NoteTypeEnum.Private : NoteTypeEnum.Public;
       // Past the point of no return for both the review button and a spending-limit
       // authorization. A failure inside this try is ours, not a change of mind.
       flowRef.current?.step('submitting');
@@ -694,10 +717,7 @@ const SwapManager: React.FC<SwapManagerProps> = ({ defaultPair, onBusyChange }) 
           // The order counts as filled at `requested × (1 − slippage)`; a typed ask has no slippage.
           requestEdited ? undefined : slippageBps
         ] as const;
-        const txId =
-          authorization === undefined
-            ? await initiateSwapTransaction(...commonArguments)
-            : await initiateSwapTransaction(...commonArguments, authorization);
+        const txId = await initiateSwapTransaction(...commonArguments, authorization, noteType);
         if (isExtension()) requestSWTransactionProcessing();
         // Settled before navigation: that navigation unmounts this component and
         // the route cleanup would otherwise report the swap as abandoned.
@@ -749,6 +769,7 @@ const SwapManager: React.FC<SwapManagerProps> = ({ defaultPair, onBusyChange }) 
       offerToken.symbol,
       onBusyChange,
       openUnpricedChallenge,
+      orderType,
       publicKey,
       requestAmountBaseUnits,
       requestEdited,
@@ -1031,6 +1052,8 @@ const SwapManager: React.FC<SwapManagerProps> = ({ defaultPair, onBusyChange }) 
               expirySeconds={expirySeconds}
               slippageBps={slippageBps}
               autoConsume={autoConsume}
+              orderType={orderType}
+              onOrderTypeChange={setOrderType}
               onExpirySecondsChange={setExpirySeconds}
               onSlippageBpsChange={setSlippageBps}
               onAutoConsumeChange={setAutoConsume}
@@ -1059,6 +1082,7 @@ const SwapManager: React.FC<SwapManagerProps> = ({ defaultPair, onBusyChange }) 
       expirySeconds,
       slippageBps,
       autoConsume,
+      orderType,
       submitting,
       submitWarning,
       canProceed,

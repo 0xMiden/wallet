@@ -234,6 +234,10 @@ export async function classifySwapOrderSnapshot(
 
     const currentTipNoteId = lineage.currentTipNoteId;
     const currentDepth = lineage.currentDepth;
+    // For a private order (`isPrivateSwapOrder`) the SDK rebuilds each remainder from its stored order note and the
+    // attachment words on chain. Its `filled` or `reclaimed` state can be early when the remainder attachment and the
+    // payback arrive in different syncs, so a reader must not close a private order on that state alone. This
+    // classifier only labels notes that are still consumable, so a payback of such an order is still claimed.
     const state = lineageState(lineage.state);
     // A reclaim is a round of its own that pays nothing, so a reclaimed order's last payback is one round back.
     const lastPaidDepth = state === 'reclaimed' ? currentDepth - 1 : currentDepth;

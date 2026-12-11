@@ -14,6 +14,7 @@ import { FlowLayout } from 'components/flow/FlowLayout';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import { GuardianHoldNotice } from 'components/GuardianHoldNotice';
 import { RecoverySeedPrompt } from 'components/RecoverySeedPrompt';
+import { SwapOrderTypeTag } from 'components/SwapOrderTypeTag';
 import { EmptyState } from 'components/ui/EmptyState';
 import { ErrorDetails } from 'components/ui/ErrorDetails';
 import { outlineSurfaceClassName } from 'components/ui/surfaces';
@@ -30,6 +31,7 @@ import { ITransactionStatus } from 'lib/miden/db/types';
 import { useMidenContext } from 'lib/miden/front';
 import { reconcileUnconfirmedInApp, zustandProvider } from 'lib/miden/front/guardian-sync';
 import { sameWalletAccountId } from 'lib/miden/sdk/helpers';
+import { isPrivateSwapOrder } from 'lib/miden/swap/order-note-type';
 import { ClaimFeeRefusedError } from 'lib/miden/transaction/claim-fee';
 import { retryRefusalText } from 'lib/miden/transaction/retry-refusal';
 import { readsAsNotConfirmed, shownSubmissionFeedback } from 'lib/miden/transaction/submission-feedback';
@@ -580,6 +582,9 @@ export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
   // A swap keeps the review's frame: no header, the pair as the hero with its status on the token
   // received, and its two sides in a line, so the receipt can take over around the same pair.
   const isSwap = (activeType ?? completedTransaction?.type) === 'swap';
+  // A private order shows its lock tag under the title, so the user sees that the order is private while it is made.
+  const swapRow = activeTransaction ?? completedTransaction;
+  const privateSwapOrder = isSwap && swapRow !== undefined && isPrivateSwapOrder(swapRow);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-app-bg text-ink">
@@ -695,6 +700,7 @@ export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
               <h2 className="mt-4 w-full px-1 text-center text-hero-name text-ink">
                 {transactionComplete && !hasErrors ? t(processingTitleKey) : visibleTitle}
               </h2>
+              {privateSwapOrder && <SwapOrderTypeTag orderType="private" size="sm" className="mt-2" />}
             </>
           ) : (
             <>

@@ -2993,6 +2993,50 @@
     "message": "自動で受け取る",
     "englishSource": "Auto accept"
   },
+  "swapOrderType": {
+    "message": "注文タイプ",
+    "englishSource": "Order type"
+  },
+  "swapOrderTypePrivateHelp": {
+    "message": "この注文を確認できるのは、ご自身とソルバーだけです。",
+    "englishSource": "Only you and the solver see this order."
+  },
+  "swapOrderTypePublicHelp": {
+    "message": "この注文はチェーン上で誰でも確認できます。",
+    "englishSource": "Anyone can see this order on chain."
+  },
+  "swapsPaused": {
+    "message": "スワップは一時停止中です。しばらくしてからもう一度お試しください。",
+    "englishSource": "Swaps are paused. Try again shortly."
+  },
+  "swapSolverStatus": {
+    "message": "ソルバー",
+    "englishSource": "Solver"
+  },
+  "swapSolverPostPending": {
+    "message": "ソルバーに送信中",
+    "englishSource": "Sending to solver"
+  },
+  "swapSolverPostSlow": {
+    "message": "ソルバーに未到達",
+    "englishSource": "Not yet with the solver"
+  },
+  "swapSolverPostLive": {
+    "message": "マッチング待ち",
+    "englishSource": "Waiting for a match"
+  },
+  "swapSolverPostSettling": {
+    "message": "約定処理中",
+    "englishSource": "Filling"
+  },
+  "swapSolverPostRejected": {
+    "message": "ソルバーが注文を受け付けませんでした。資金を返還しています。",
+    "englishSource": "Not accepted by the solver. Returning funds."
+  },
+  "swapSolverPostRejectedOpen": {
+    "message": "ソルバーが注文を受け付けませんでした。注文は期限切れになるか、ご自身でキャンセルするまで有効です。",
+    "englishSource": "Not accepted by the solver. The order stays open until it expires or you cancel it."
+  },
   "swapSameToken": {
     "message": "交換する2つの異なるトークンを選んでください。",
     "englishSource": "Pick two different tokens to swap."
@@ -5279,6 +5323,18 @@
   "swapReviewHeadline": {
     "message": "$offer$ を約 $request$ にスワップ",
     "englishSource": "Swap $offer$ for about $request$",
+    "placeholders": {
+      "offer": {
+        "content": "$1"
+      },
+      "request": {
+        "content": "$2"
+      }
+    }
+  },
+  "swapReviewHeadlinePrivate": {
+    "message": "$offer$ を約 $request$ に非公開でスワップ",
+    "englishSource": "Swap Privately $offer$ for about $request$",
     "placeholders": {
       "offer": {
         "content": "$1"
