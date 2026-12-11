@@ -27,6 +27,7 @@ import {
   type IRewardsReceipt,
   REWARDS_ARCHIVES_STORAGE_KEY,
   REWARDS_CURSORS_STORAGE_KEY,
+  REWARDS_PREFS_STORAGE_KEY,
   REWARDS_STATE_STORAGE_KEY
 } from './types';
 
@@ -1553,6 +1554,72 @@ describe('rewards/engine', () => {
     expect(putStorage).not.toHaveBeenCalled();
     expect(replaceSeasonReceipts).not.toHaveBeenCalled();
     emptyEngine.stop();
+  });
+
+  it.each([
+    { prefsAtCommit: 'enabled', expectedKeys: ['rewards:season-recap:season-1'] },
+    { prefsAtCommit: 'disabled', expectedKeys: [] },
+    { prefsAtCommit: 'unreadable', expectedKeys: [] }
+  ])('reads $prefsAtCommit notification prefs inside the storage turn', async ({ prefsAtCommit, expectedKeys }) => {
+    const now = SEASON_1_START_MS + SEASON_DURATION_MS - 1_000;
+    const storage = new Map<string, unknown>([[REWARDS_PREFS_STORAGE_KEY, { notificationsEnabled: true }]]);
+    let prefsUnavailable = false;
+    let enterTurn!: () => void;
+    const entered = new Promise<void>(resolve => {
+      enterTurn = resolve;
+    });
+    let releaseTurn!: () => void;
+    const released = new Promise<void>(resolve => {
+      releaseTurn = resolve;
+    });
+    const notify = jest.fn(async (candidates: readonly notificationsMod.RewardsNotificationCandidate[]) =>
+      Object.fromEntries(candidates.map(({ key }) => [key, now]))
+    );
+    const engine = createRewardsEngine({
+      now: () => now,
+      isMainnet: () => true,
+      getAccounts: () => ['acc1'],
+      getAccountMetas: () => [{ publicKey: 'acc1' }],
+      getExposureFlags: () => ({ hasPerpsExposure: false, hasPredictionsExposure: false }),
+      getBridgeSnapshot: () => makeBridgeSnapshot(),
+      readMidenEvents: async () => [
+        { kind: 'earn-deposit', id: 'earn-recap', accountId: 'acc1', notionalUsd: 100, settledAt: now - 1_000 }
+      ],
+      readPendingActivity: async () => [],
+      readPersistedSeasonReceipts: async () => [],
+      getSecondaryBurners: () => [],
+      fetchStorage: async key => {
+        if (key === REWARDS_PREFS_STORAGE_KEY && prefsUnavailable) throw new Error('Preferences unavailable');
+        return storage.get(key) ?? null;
+      },
+      putStorage: async (key, value) => {
+        storage.set(key, value);
+      },
+      inTurn: async (_key, op) => {
+        enterTurn();
+        await released;
+        return op();
+      },
+      isWalletStored: async () => true,
+      replaceSeasonReceipts: async () => {},
+      notify
+    });
+
+    try {
+      const refresh = engine.refresh();
+      await entered;
+      if (prefsAtCommit === 'disabled') storage.set(REWARDS_PREFS_STORAGE_KEY, { notificationsEnabled: false });
+      prefsUnavailable = prefsAtCommit === 'unreadable';
+      releaseTurn();
+      await refresh;
+
+      expect(useRewardsStore.getState().state?.totalPoints).toBeGreaterThan(0);
+      expect(notify.mock.calls.flatMap(([candidates]) => candidates.map(({ key }) => key))).toEqual(expectedKeys);
+      expect(Object.keys(useRewardsStore.getState().state?.notifiedKeys ?? {})).toEqual(expectedKeys);
+    } finally {
+      releaseTurn();
+      engine.stop();
+    }
   });
 
   it('rejects bridge-in events missing verifyTxIds in filterVerifiedMidenEvents while preserving verified ones', async () => {

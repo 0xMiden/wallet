@@ -120,7 +120,7 @@ import {
   PLATFORM_UNLOCK_STORAGE_KEY
 } from 'lib/platform-auth/types';
 import * as rewardsStore from 'lib/rewards/store';
-import { REWARDS_ALL_KV_KEYS } from 'lib/rewards/types';
+import { REWARDS_ALL_KV_KEYS, REWARDS_STATE_STORAGE_KEY } from 'lib/rewards/types';
 import { ACTIVITY_READ_STORAGE_KEY } from 'lib/settings/constants';
 import { onStorageCleared } from 'lib/storage-cleared';
 
@@ -746,6 +746,37 @@ describe('clearClientStorage', () => {
 });
 
 describe('clearClientStorageAfterRestore', () => {
+  it.each(['mobile', 'extension'] as const)(
+    'reports a failed Rewards state removal after attempting all Rewards keys and reconciling caches on %s',
+    async platform => {
+      const mobile = platform === 'mobile';
+      jest.mocked(isMobile).mockReturnValue(mobile);
+      jest.mocked(isExtension).mockReturnValue(!mobile);
+      const remove: jest.Mock = mobile ? _g.__resetTest.prefStub.remove : mockBrowserStorageRemove;
+      const removalError = new Error('Rewards state removal failed');
+      remove.mockImplementation(async (input: { key: string } | string[]) => {
+        const keys = Array.isArray(input) ? input : [input.key];
+        if (keys.includes(REWARDS_STATE_STORAGE_KEY)) throw removalError;
+      });
+
+      const cleared = jest.fn();
+      const unsubscribe = onStorageCleared(cleared);
+      try {
+        const result = await clearClientStorageAfterRestore().catch((error: unknown) => error);
+        const removalCalls = mobile ? REWARDS_ALL_KV_KEYS.map(key => [{ key }]) : [[REWARDS_ALL_KV_KEYS]];
+        expect(remove.mock.calls).toEqual(removalCalls);
+        expect(mockReread).toHaveBeenCalledTimes(1);
+        expect(cleared).toHaveBeenCalledTimes(1);
+        const rereadAt = mockReread.mock.invocationCallOrder[0]!;
+        expect(rereadAt).toBeGreaterThan(Math.max(...remove.mock.invocationCallOrder));
+        expect(cleared.mock.invocationCallOrder[0]!).toBeGreaterThan(rereadAt);
+        expect(result).toBe(removalError);
+      } finally {
+        unsubscribe();
+      }
+    }
+  );
+
   it('preserves miden_wallet_* desktop storage and preserved keys while clearing stale UI cache and session records when isDesktop() is true', async () => {
     (isDesktop as jest.Mock).mockReturnValue(true);
     localStorage.setItem('miden_wallet_endpoint_overrides', '{"rpcUrl":"https://rpc.custom"}');
