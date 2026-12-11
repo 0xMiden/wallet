@@ -1,5 +1,5 @@
-import Darwin
 import Foundation
+import notify
 
 public struct StagedRedPacket: Codable, Equatable {
     public let id: String
