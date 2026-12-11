@@ -180,7 +180,7 @@ export const PredictionsDeposit: FC = () => {
     setQuoteFailed(false);
     setQuotePending(false);
     setErrorMsg(null);
-    if (closeOnly || prefsHydrating || needsOnboarding || !validPositiveAmount || exceedsWalletUsdc) return undefined;
+    if (closeOnly || prefsHydrating || !validPositiveAmount || exceedsWalletUsdc) return undefined;
     const activeAdapter = adapterRef.current;
     if (!activeAdapter || selectedBurnerIndex === null || !selectedBurnerAddress || !accountPublicKey) return undefined;
 
