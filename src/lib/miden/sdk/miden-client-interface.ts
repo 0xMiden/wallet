@@ -442,6 +442,22 @@ export interface PswapCancelRequestOptions {
   orderNoteBytes?: Uint8Array;
 }
 
+/**
+ * The row's saved order note, or undefined when there are no bytes or they do not decode. The decode builds a
+ * standalone object and does not call the client. A trap or a kill leaves as itself; any other failure means the
+ * bytes cannot serve the cancel, so the caller goes on to its other sources.
+ */
+function decodeOwnOrderNote(orderNoteBytes: Uint8Array | undefined, noteId: string): Note | undefined {
+  if (orderNoteBytes === undefined) return undefined;
+  try {
+    return Note.deserialize(orderNoteBytes);
+  } catch (error) {
+    rethrowTrapOrKill(error);
+    console.warn('[buildPswapCancelRequest] the saved order note does not decode', noteId, error);
+    return undefined;
+  }
+}
+
 const noAssertLive: AssertLive = () => {};
 
 /** A leaf's stage stamp; the 'submitting' call carries the evidence read just before the submit (#1081). */
@@ -2313,9 +2329,10 @@ export class MidenClientInterface {
   ): Promise<Uint8Array> {
     const [record] = await this.client.notes.listSent({ ids: [noteId] });
     assertLive('after the output-note listing');
-    // The row's own copy of the order note, used only when it is this note: a remainder after a partial fill is
-    // another note. A standalone object, so this decode does not call the client.
-    const ownOrderNote = orderNoteBytes === undefined ? undefined : Note.deserialize(orderNoteBytes);
+    // The row's own copy of the order note, used only when the store has no record and only when it is this note: a
+    // remainder after a partial fill is another note. Decoded only in that branch, so bytes that do not decode never
+    // break a cancel that the record or the node can serve.
+    const ownOrderNote = record ? undefined : decodeOwnOrderNote(orderNoteBytes, noteId);
     let note: Note;
     if (record) {
       if (record.isConsumed()) throw new Error(`PSWAP cancel output note ${noteId} is already consumed`);

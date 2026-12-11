@@ -268,3 +268,85 @@ describe('MidenClientInterface PSWAP cancel request from the row`s order note by
     expect(inner.newPswapCancelTransactionRequest).not.toHaveBeenCalled();
   });
 });
+
+// Saved bytes can stop decoding (an SDK upgrade, an imported row). They are only a fallback, so they must never
+// break a cancel that the store record or the node can serve.
+describe('MidenClientInterface PSWAP cancel request with order note bytes that do not decode', () => {
+  afterEach(() => {
+    jest.resetModules();
+    jest.clearAllMocks();
+  });
+
+  const arrange = async (records: unknown[]) => {
+    const requestBytes = new Uint8Array([7, 7, 7]);
+    const deserialize = jest.fn(() => {
+      throw new Error('unexpected end of input');
+    });
+    const nodeNote = { id: () => ({ toString: () => 'order-note' }) };
+    const readPswapOrderNote = jest.fn(async () => ({ kind: 'open', note: nodeNote }));
+    const MockNote = Object.assign(
+      jest.fn(function MockNote() {
+        return { id: () => ({ toString: () => 'order-note' }) };
+      }),
+      { deserialize }
+    );
+    jest.doMock('@miden-sdk/miden-sdk/lazy', () => ({
+      ...jest.requireActual('@miden-sdk/miden-sdk/lazy'),
+      Note: MockNote
+    }));
+    jest.doMock('./helpers', () => ({
+      ...jest.requireActual('./helpers'),
+      walletAccountIdToSdk: (accountId: string) => ({ toString: () => `sdk-${accountId}` })
+    }));
+    jest.doMock('./pswap-order-note', () => ({ readPswapOrderNote }));
+    const inner = { newPswapCancelTransactionRequest: jest.fn(async () => ({ serialize: () => requestBytes })) };
+    const fakeClient = {
+      notes: { listSent: jest.fn(async () => records) },
+      _withInnerWebClient: jest.fn(async (operation: (value: typeof inner) => Promise<unknown>) => operation(inner))
+    };
+    const { MidenClientInterface } = await import('./miden-client-interface');
+    const client = Reflect.apply(MidenClientInterface.fromClient, MidenClientInterface, [fakeClient, 'test']);
+    return { client, inner, deserialize, readPswapOrderNote, requestBytes, nodeNote };
+  };
+
+  it("builds from the store record when the row's bytes do not decode", async () => {
+    const record = {
+      isConsumed: () => false,
+      isCommitted: () => true,
+      recipient: () => ({ kind: 'recipient' }),
+      assets: () => ({ kind: 'assets' }),
+      metadata: () => ({ sender: () => ({ toString: () => 'sdk-account-1' }) })
+    };
+    const { client, deserialize, requestBytes } = await arrange([record]);
+
+    await expect(
+      client.buildPswapCancelRequest('account-1', 'order-note', undefined, { orderNoteBytes: new Uint8Array([1]) })
+    ).resolves.toEqual(requestBytes);
+    expect(deserialize).not.toHaveBeenCalled();
+  });
+
+  it('reads the node when the bytes do not decode and the store has no record', async () => {
+    const { client, inner, readPswapOrderNote, requestBytes, nodeNote } = await arrange([]);
+
+    await expect(
+      client.buildPswapCancelRequest('account-1', 'order-note', undefined, {
+        allowNodeNote: true,
+        orderNoteBytes: new Uint8Array([1])
+      })
+    ).resolves.toEqual(requestBytes);
+    expect(readPswapOrderNote).toHaveBeenCalledWith('order-note', 'account-1');
+    expect(inner.newPswapCancelTransactionRequest).toHaveBeenCalledWith(
+      nodeNote,
+      expect.objectContaining({ toString: expect.any(Function) })
+    );
+  });
+
+  it('keeps the untracked refusal when the bytes do not decode and nothing else can serve', async () => {
+    const { client, inner } = await arrange([]);
+
+    await expect(
+      client.buildPswapCancelRequest('account-1', 'order-note', undefined, { orderNoteBytes: new Uint8Array([1]) })
+    ).rejects.toThrow('is not tracked');
+    expect(inner.newPswapCancelTransactionRequest).not.toHaveBeenCalled();
+  });
+});
