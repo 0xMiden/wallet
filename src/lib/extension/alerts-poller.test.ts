@@ -336,6 +336,103 @@ describe('extension MV3 alerts poller & notification action router', () => {
     }
   });
 
+  it('R5 application inbox extension poller continues behind an unstageable full page', async () => {
+    enableRemoteInbox(true);
+    const endpoint = 'https://alerts.example';
+    const profileId = remoteInboxResponse.profileId;
+    const deviceId = 'dev_poll_race';
+    const scope = buildAlertScopeKey('pk_poll_race', getEffectiveNetworkName());
+    const now = Date.now();
+    const item = {
+      ...remoteOrigin(),
+      kind: 'price_target',
+      category: 'prices',
+      severity: 'silent',
+      redactedTitle: 'Price alert',
+      redactedBody: 'Open Wallet'
+    };
+    const ordinary = { ...item, id: 'evt_ordinary', createdAt: now - 200 };
+    const blocked = Array.from({ length: 100 }, (_, index) => ({
+      ...item,
+      ...remoteOrigin('pk_unowned_remote'),
+      id: `evt_unowned_${index}`,
+      createdAt: now - index - 1
+    }));
+    const boundary = blocked[99]!;
+    const older = { ...item, id: 'evt_older', createdAt: boundary.createdAt };
+    const newest = { ...item, id: 'evt_newest', createdAt: now };
+    const freshQuery = { deviceId };
+    const olderQuery = {
+      deviceId,
+      beforeCreatedAt: String(boundary.createdAt),
+      beforeEventId: boundary.id
+    };
+    const inboxRequests: Array<Record<string, string>> = [];
+    const acknowledgements: Array<{ deviceId: string; ids: string[] }> = [];
+    let freshItems = [ordinary];
+
+    const response = (payload: unknown) =>
+      ({ ok: true, status: 200, text: async () => JSON.stringify(payload) }) as Response;
+    const fetchFixture: typeof fetch = async (input, init) => {
+      const url = new URL(String(input));
+      if (url.origin !== endpoint) throw new Error('Unexpected alerts endpoint');
+      if (url.pathname === '/v1/auth/nonce') return response({ nonce: 'fixture_nonce' });
+      if (url.pathname === '/v1/auth/login') {
+        return response({ accessToken: 'fixture_token', expiresIn: 3600, profileId });
+      }
+      if (url.pathname === '/v1/inbox' && init?.method === 'GET') {
+        const query = Object.fromEntries(url.searchParams);
+        inboxRequests.push(query);
+        const isOlderPage =
+          query.beforeCreatedAt === olderQuery.beforeCreatedAt && query.beforeEventId === olderQuery.beforeEventId;
+        return response({ profileId, items: isOlderPage ? [older] : freshItems });
+      }
+      if (url.pathname === '/v1/inbox/ack' && init?.method === 'POST') {
+        acknowledgements.push(JSON.parse(String(init.body)));
+        return response({ ok: true });
+      }
+      throw new Error('Unexpected alerts request');
+    };
+    const inboxIds = () => (useAlertsStore.getState().inboxByScope[scope] ?? []).map(entry => entry.id).sort();
+    const acknowledgedIds = () => acknowledgements.flatMap(ack => ack.ids).sort();
+
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = fetchFixture;
+    mockGetAlertsPublicKey.mockResolvedValueOnce('fixture_public_key');
+    mockSignAlertsLogin.mockResolvedValueOnce('fixture_signature');
+    const poll = handleExtensionAlertsAlarm;
+    try {
+      await poll();
+      expect(inboxRequests).toEqual([freshQuery]);
+      expect(inboxIds()).toEqual([ordinary.id]);
+      expect(acknowledgements).toEqual([{ deviceId, ids: [ordinary.id] }]);
+
+      freshItems = blocked;
+      await poll();
+      expect(inboxRequests).toEqual([freshQuery, freshQuery]);
+      expect(inboxIds()).toEqual([ordinary.id]);
+      expect(acknowledgedIds()).toEqual([ordinary.id]);
+
+      resetExtensionAlertsForTests();
+      sharedAlertsApiClient.clearSession();
+      useAlertsStore.getState().reset();
+      useAlertsStore.setState({ hydrated: false });
+      mockGetAlertsPublicKey.mockResolvedValueOnce('fixture_public_key');
+      mockSignAlertsLogin.mockResolvedValueOnce('fixture_signature');
+
+      freshItems = [newest, ...blocked.slice(0, 99)];
+      await poll();
+      expect(inboxIds()).toContain(newest.id);
+      expect(inboxRequests.slice(2)).toEqual([freshQuery, olderQuery]);
+      expect(inboxIds()).toEqual([newest.id, older.id, ordinary.id].sort());
+      expect(acknowledgedIds()).toEqual([newest.id, older.id, ordinary.id].sort());
+      expect(acknowledgements.map(ack => ack.deviceId)).toEqual(acknowledgements.map(() => deviceId));
+    } finally {
+      globalThis.fetch = originalFetch;
+      sharedAlertsApiClient.clearSession();
+    }
+  });
+
   it('retries an encrypted inbox event and acknowledges only after decryption', async () => {
     enableRemoteInbox(true);
     const accountPublicKey = 'pk_poll_race';

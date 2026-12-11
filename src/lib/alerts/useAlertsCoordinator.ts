@@ -42,8 +42,10 @@ import {
   isRemoteAlertsEligible,
   isRuleAllowedByPreferences,
   normalizeAlertsEndpoint,
+  readRemoteInboxPages,
   resolveAlertsApiUrl,
-  sharedAlertsApiClient
+  sharedAlertsApiClient,
+  type RemoteInboxContinuation
 } from './api-client';
 import {
   ALERT_MIDEN_NOTETAG_MAX_BITS,
@@ -515,6 +517,9 @@ export function useAlertsCoordinator(): void {
 
   const prevRuleSigRef = useRef<string>('');
   const remoteLifecycleChainRef = useRef<Promise<void>>(Promise.resolve());
+  const inboxContinuationRef = useRef<{ binding: string; continuation: RemoteInboxContinuation } | undefined>(
+    undefined
+  );
   const spotPricesObservedAtRef = useRef<number>(Date.now());
   const latestPreferencesRef = useRef(preferences);
   latestPreferencesRef.current = preferences;
@@ -876,11 +881,15 @@ export function useAlertsCoordinator(): void {
 
   // Triple-gate remote push sync across all scopes + Vault E2EE inbox fetch + opt-out unregister
   useEffect(() => {
-    if (!hydrated || isLocked || !accountPublicKey) return;
+    if (!hydrated || isLocked || !accountPublicKey) {
+      inboxContinuationRef.current = undefined;
+      return;
+    }
     const platform = detectPerpsPlatform();
     const currentPreferences = latestPreferencesRef.current;
     const context = { remoteConfig: snapshot, preferences: currentPreferences, platform };
     const eligible = isRemoteAlertsEligible(context);
+    if (!eligible) inboxContinuationRef.current = undefined;
     const isCurrentWalletScope = () => {
       const wallet = useWalletStore.getState();
       return (
@@ -1107,43 +1116,60 @@ export function useAlertsCoordinator(): void {
             }
           }
           if (isExtension() || !stillFetchingForRegistration()) return;
-          const inboxRes = await sharedAlertsApiClient.fetchInbox(inboxContext);
-          if (!stillFetchingForRegistration() || inboxRes.items.length === 0) return;
-          const { deviceId } = registration;
-          const { profileId } = inboxRes;
-          const inboxState = useAlertsStore.getState();
-          const active = { accountPublicKey, network };
-          const scopeRefs = cacheAccountScopeRefs(
-            inboxState.rulesByScope,
-            inboxState.inboxByScope,
-            active,
-            accountRefForPublicKey
+          const binding = JSON.stringify([
+            registration.registeredEndpoint,
+            registration.deviceId,
+            registration.registrationId,
+            scope
+          ]);
+          const pending = inboxContinuationRef.current;
+          if (pending?.binding !== binding) inboxContinuationRef.current = undefined;
+          const next = await readRemoteInboxPages(
+            before => sharedAlertsApiClient.fetchInbox(inboxContext, undefined, before),
+            pending?.binding === binding ? pending.continuation : undefined,
+            stillFetchingForRegistration,
+            async inboxRes => {
+              if (inboxRes.items.length === 0) return;
+              const { deviceId } = registration;
+              const { profileId } = inboxRes;
+              const inboxState = useAlertsStore.getState();
+              const active = { accountPublicKey, network };
+              const scopeRefs = cacheAccountScopeRefs(
+                inboxState.rulesByScope,
+                inboxState.inboxByScope,
+                active,
+                accountRefForPublicKey
+              );
+              const accepted: InboxAckExpectation[] = [];
+              for (const rawItem of inboxRes.items) {
+                let decrypted: Record<string, unknown> | null = null;
+                if (rawItem.e2eeEnvelope && profileId && deviceId) {
+                  decrypted = await decryptRemoteAlertPayload(rawItem.e2eeEnvelope, {
+                    profileId,
+                    deviceId,
+                    eventId: rawItem.id
+                  });
+                }
+                if (!stillFetchingForRegistration()) return;
+                const staged = stageRemoteInboxItem(rawItem, decrypted, scopeRefs);
+                if (!staged) continue;
+                if (staged.notify && isDesktop()) {
+                  await notifyIngestedAlertEvent(staged.item, {
+                    isPublicMarketAlert: rawItem.category === 'prices' || rawItem.kind === 'prediction_odds'
+                  });
+                }
+                accepted.push({ scope: staged.scope, expected: staged.item });
+              }
+              if (accepted.length > 0 && stillFetchingForRegistration()) {
+                const persistedIds = await persistAlertsInboxForAcknowledgement(accepted);
+                if (persistedIds.length && stillFetchingForRegistration()) {
+                  await sharedAlertsApiClient.ackInbox(inboxContext, persistedIds);
+                }
+              }
+            }
           );
-          const accepted: InboxAckExpectation[] = [];
-          for (const rawItem of inboxRes.items) {
-            let decrypted: Record<string, unknown> | null = null;
-            if (rawItem.e2eeEnvelope && profileId && deviceId) {
-              decrypted = await decryptRemoteAlertPayload(rawItem.e2eeEnvelope, {
-                profileId,
-                deviceId,
-                eventId: rawItem.id
-              });
-            }
-            if (!stillFetchingForRegistration()) return;
-            const staged = stageRemoteInboxItem(rawItem, decrypted, scopeRefs);
-            if (!staged) continue;
-            if (staged.notify && isDesktop()) {
-              await notifyIngestedAlertEvent(staged.item, {
-                isPublicMarketAlert: rawItem.category === 'prices' || rawItem.kind === 'prediction_odds'
-              });
-            }
-            accepted.push({ scope: staged.scope, expected: staged.item });
-          }
-          if (accepted.length > 0 && stillFetchingForRegistration()) {
-            const persistedIds = await persistAlertsInboxForAcknowledgement(accepted);
-            if (persistedIds.length && stillFetchingForRegistration()) {
-              await sharedAlertsApiClient.ackInbox(inboxContext, persistedIds);
-            }
+          if (stillFetchingForRegistration()) {
+            inboxContinuationRef.current = next ? { binding, continuation: next } : undefined;
           }
         } catch (err) {
           if (!cancelled) {

@@ -160,6 +160,67 @@ export interface RemoteInboxRawItem {
   readAt?: number;
 }
 
+export interface RemoteInboxPage {
+  items: RemoteInboxRawItem[];
+  profileId?: string;
+}
+
+export interface RemoteInboxCursor {
+  beforeCreatedAt: number;
+  beforeEventId: string;
+}
+
+export interface RemoteInboxContinuation {
+  profileId: string;
+  before: RemoteInboxCursor;
+}
+
+const REMOTE_INBOX_PAGE_SIZE = 100;
+
+export function isRemoteInboxContinuation(value: unknown): value is RemoteInboxContinuation {
+  const continuation = value as Partial<RemoteInboxContinuation> | undefined;
+  const beforeCreatedAt = continuation?.before?.beforeCreatedAt;
+  const beforeEventId = continuation?.before?.beforeEventId;
+  return (
+    typeof continuation?.profileId === 'string' &&
+    continuation.profileId.length > 0 &&
+    typeof beforeCreatedAt === 'number' &&
+    Number.isSafeInteger(beforeCreatedAt) &&
+    beforeCreatedAt > 0 &&
+    typeof beforeEventId === 'string' &&
+    /^[a-z0-9_-]{1,128}$/i.test(beforeEventId)
+  );
+}
+
+function inboxPageContinuation(page: RemoteInboxPage): RemoteInboxContinuation | undefined {
+  if (page.items.length < REMOTE_INBOX_PAGE_SIZE) return undefined;
+  const last = page.items.at(-1);
+  const continuation = {
+    profileId: page.profileId,
+    before: { beforeCreatedAt: last?.createdAt, beforeEventId: last?.id }
+  };
+  return isRemoteInboxContinuation(continuation) ? continuation : undefined;
+}
+
+export async function readRemoteInboxPages(
+  fetchPage: (before?: RemoteInboxCursor) => Promise<RemoteInboxPage>,
+  continuation: RemoteInboxContinuation | undefined,
+  isCurrent: () => boolean,
+  ingest: (page: RemoteInboxPage) => Promise<void>
+): Promise<RemoteInboxContinuation | undefined> {
+  const fresh = await fetchPage();
+  if (!isCurrent()) return undefined;
+  await ingest(fresh);
+  if (!isCurrent()) return undefined;
+  if (!continuation || fresh.profileId !== continuation.profileId) return inboxPageContinuation(fresh);
+
+  const older = await fetchPage(continuation.before);
+  if (!isCurrent()) return undefined;
+  if (older.profileId !== continuation.profileId) return inboxPageContinuation(fresh);
+  await ingest(older);
+  return inboxPageContinuation(older);
+}
+
 export interface RemoteTestPushResult {
   sent: boolean;
   delivered: number;
@@ -1397,15 +1458,20 @@ export class AlertsApiClient {
 
   async fetchInbox(
     context: RemoteAlertsEligibilityInput,
-    since?: number
-  ): Promise<{ items: RemoteInboxRawItem[]; profileId?: string }> {
+    since?: number,
+    before?: RemoteInboxCursor
+  ): Promise<RemoteInboxPage> {
     const result = await this.requestWithConsent(
       context,
       async (baseUrl, checkRequest) => {
         const deviceId = await registeredAlertsDeviceId();
         const qsParams = new URLSearchParams({ deviceId });
         if (typeof since === 'number') qsParams.set('since', String(Math.floor(since)));
-        const inbox = await this.requestAuthed<{ items: RemoteInboxRawItem[]; profileId?: string }>(
+        if (before) {
+          qsParams.set('beforeCreatedAt', String(before.beforeCreatedAt));
+          qsParams.set('beforeEventId', before.beforeEventId);
+        }
+        const inbox = await this.requestAuthed<RemoteInboxPage>(
           baseUrl,
           'GET',
           `/v1/inbox?${qsParams.toString()}`,

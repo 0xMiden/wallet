@@ -172,6 +172,81 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     expect(registration.status).toBe(200);
   }
 
+  it('R5 worker continues inbox discovery behind a full unstageable page', async () => {
+    const { accessToken, profileId } = await loginAs(makeIdentity(70));
+    const deviceId = 'fixture_r5_inbox';
+    await registerWorkerFixtureDevice(accessToken, deviceId);
+    const knownAccountRef = 'a'.repeat(64);
+    const unknownAccountRef = 'b'.repeat(64);
+    const insert = d1.db.prepare(
+      "INSERT INTO inbox_events (event_id, profile_id, kind, category, severity, redacted_title, redacted_body, route, created_at, origin_network, account_ref) VALUES (?, ?, 'price_target', 'prices', 'normal', 'Price alert', 'Open Wallet', '/alerts', ?, 'mainnet', ?)"
+    );
+    const blockedIds = Array.from({ length: 100 }, (_, i) => `blocked_${String(i).padStart(2, '0')}`);
+    for (const [i, id] of blockedIds.entries()) {
+      insert.run(id, profileId, nowMs + i, unknownAccountRef);
+    }
+    insert.run('available_a', profileId, nowMs, knownAccountRef);
+    insert.run('available_b', profileId, nowMs, knownAccountRef);
+
+    const fetchInbox = (before?: { id: string; createdAt: number }) => {
+      const params = new URLSearchParams({ deviceId });
+      if (before) {
+        params.set('beforeCreatedAt', String(before.createdAt));
+        params.set('beforeEventId', before.id);
+      }
+      return req('GET', `/v1/inbox?${params}`, undefined, accessToken);
+    };
+
+    const first = await fetchInbox();
+    expect(first.status).toBe(200);
+    expect(first.json.items.map((item: { id: string }) => item.id)).toEqual([...blockedIds].reverse());
+    const boundary = first.json.items.at(-1);
+
+    insert.run('fresh_event', profileId, nowMs + 100, knownAccountRef);
+    const fresh = await fetchInbox();
+    expect(fresh.status).toBe(200);
+    expect(fresh.json.items[0].id).toBe('fresh_event');
+
+    const older = await fetchInbox(boundary);
+    expect(older.status).toBe(200);
+    expect(older.json.items[0]?.id).toBe('available_b');
+    expect(older.json.items.map((item: { id: string }) => item.id)).toEqual(['available_b', 'available_a']);
+    expect(older.json.items.map((item: { accountRef: string }) => item.accountRef)).toEqual([
+      knownAccountRef,
+      knownAccountRef
+    ]);
+
+    const ackBody = { deviceId, ids: ['available_b', 'available_a'] };
+    expect((await req('POST', '/v1/inbox/ack', ackBody, accessToken)).status).toBe(200);
+    expect(
+      d1.db
+        .prepare('SELECT event_id, device_id FROM inbox_event_acks WHERE profile_id = ? ORDER BY event_id')
+        .all(profileId)
+    ).toEqual([
+      { event_id: 'available_a', device_id: deviceId },
+      { event_id: 'available_b', device_id: deviceId }
+    ]);
+    expect((await fetchInbox(boundary)).json.items).toEqual([]);
+  });
+
+  it('R5 worker rejects incomplete or out-of-range inbox cursors', async () => {
+    const { accessToken } = await loginAs(makeIdentity(71));
+    const deviceId = 'fixture_r5_cursor';
+    await registerWorkerFixtureDevice(accessToken, deviceId);
+    for (const cursor of [
+      'beforeCreatedAt=1',
+      'beforeEventId=evt_fixture',
+      'beforeCreatedAt=1.5&beforeEventId=evt_fixture',
+      'beforeCreatedAt=9007199254740992&beforeEventId=evt_fixture',
+      'beforeCreatedAt=1&beforeEventId=',
+      `beforeCreatedAt=1&beforeEventId=${'a'.repeat(129)}`
+    ]) {
+      const result = await req('GET', `/v1/inbox?deviceId=${deviceId}&${cursor}`, undefined, accessToken);
+      expect(result.status).toBe(400);
+      expect(result.json.error).toBe('invalid_inbox_cursor');
+    }
+  });
+
   it('keeps the exact alert origin when the originating rules are edited or deleted', async () => {
     const alertIdentity = makeIdentity(45);
     const { accessToken, profileId } = await loginAs(alertIdentity);

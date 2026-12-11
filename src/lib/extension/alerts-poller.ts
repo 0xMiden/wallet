@@ -4,7 +4,9 @@ import {
   accountRefForPublicKey,
   decryptRemoteAlertPayload,
   isRemoteAlertsEligible,
+  isRemoteInboxContinuation,
   normalizeAlertsEndpoint,
+  readRemoteInboxPages,
   resolveAlertsApiUrl,
   setAlertsVaultSigner,
   sharedAlertsApiClient,
@@ -45,6 +47,7 @@ import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
 
 export const EXTENSION_ALERTS_ALARM_NAME = 'miden-alerts-poll';
 const MAX_STORED_TARGETS = 50;
+const INBOX_CONTINUATION_KEY = `${ALERTS_EXTENSION_POLLER_STATE_KEY}:inbox`;
 
 export interface StoredNotificationTarget {
   notificationId: string;
@@ -453,7 +456,7 @@ export async function handleExtensionAlertsAlarm(): Promise<{ fetched: number }>
   ]);
   const current = activeInboxPolls.get(key);
   if (current) return current;
-  const poll = pollExtensionAlertsInbox(registration, network, origin, baseContext).finally(() => {
+  const poll = pollExtensionAlertsInbox(registration, network, origin, key, baseContext).finally(() => {
     if (activeInboxPolls.get(key) === poll) activeInboxPolls.delete(key);
   });
   activeInboxPolls.set(key, poll);
@@ -464,9 +467,11 @@ async function pollExtensionAlertsInbox(
   registration: AlertsRemoteSyncState,
   network: string,
   capturedEndpoint: string,
+  binding: string,
   baseContext: RemoteAlertsEligibilityInput
 ): Promise<{ fetched: number }> {
   const { registeredAccountPublicKey: accountPublicKey, deviceId, registrationId } = registration;
+  let fetched = 0;
 
   try {
     const allowsInbox = () => {
@@ -495,55 +500,77 @@ async function pollExtensionAlertsInbox(
       }
     };
     if (!allowsInbox()) return { fetched: 0 };
-    const res = await sharedAlertsApiClient.fetchInbox(context);
-    let fetched = 0;
-    if (allowsInbox() && res.items.length > 0) {
-      const { profileId } = res;
-      const inboxState = useAlertsStore.getState();
-      const active = { accountPublicKey, network };
-      const scopeRefs = cacheAccountScopeRefs(
-        inboxState.rulesByScope,
-        inboxState.inboxByScope,
-        active,
-        accountRefForPublicKey
-      );
-      const accepted: InboxAckExpectation[] = [];
 
-      for (const rawItem of res.items) {
-        let decrypted: Record<string, unknown> | null = null;
-        if (rawItem.e2eeEnvelope && profileId && deviceId) {
-          decrypted = await decryptRemoteAlertPayload(rawItem.e2eeEnvelope, {
-            profileId,
-            deviceId,
-            eventId: rawItem.id
-          });
-        }
-        if (!allowsInbox()) break;
-        const staged = stageRemoteInboxItem(rawItem, decrypted, scopeRefs);
-        if (!staged) continue;
-        if (staged.notify) {
-          await notifyIngestedAlertEvent(staged.item, {
-            isPublicMarketAlert: rawItem.category === 'prices' || rawItem.kind === 'prediction_odds',
-            canDeliver: allowsInbox
-          });
-        }
-        accepted.push({ scope: staged.scope, expected: staged.item });
-      }
+    const storage = getStorageProvider();
+    const storedData = await storage.get([INBOX_CONTINUATION_KEY]).catch(() => undefined);
+    const stored = storedData?.[INBOX_CONTINUATION_KEY] as { binding?: unknown; continuation?: unknown } | undefined;
+    const continuation =
+      stored?.binding === binding && isRemoteInboxContinuation(stored.continuation) ? stored.continuation : undefined;
+    if (!allowsInbox()) return { fetched: 0 };
 
-      if (accepted.length > 0 && allowsInbox()) {
-        const persistedIds = await persistAlertsInboxForAcknowledgement(accepted);
-        if (persistedIds.length && allowsInbox()) {
-          await sharedAlertsApiClient.ackInbox(context, persistedIds);
+    const next = await readRemoteInboxPages(
+      before => sharedAlertsApiClient.fetchInbox(context, undefined, before),
+      continuation,
+      allowsInbox,
+      async res => {
+        if (res.items.length === 0) return;
+        const { profileId } = res;
+        const inboxState = useAlertsStore.getState();
+        const active = { accountPublicKey, network };
+        const scopeRefs = cacheAccountScopeRefs(
+          inboxState.rulesByScope,
+          inboxState.inboxByScope,
+          active,
+          accountRefForPublicKey
+        );
+        const accepted: InboxAckExpectation[] = [];
+
+        for (const rawItem of res.items) {
+          let decrypted: Record<string, unknown> | null = null;
+          if (rawItem.e2eeEnvelope && profileId && deviceId) {
+            decrypted = await decryptRemoteAlertPayload(rawItem.e2eeEnvelope, {
+              profileId,
+              deviceId,
+              eventId: rawItem.id
+            });
+          }
+          if (!allowsInbox()) break;
+          const staged = stageRemoteInboxItem(rawItem, decrypted, scopeRefs);
+          if (!staged) continue;
+          if (staged.notify) {
+            await notifyIngestedAlertEvent(staged.item, {
+              isPublicMarketAlert: rawItem.category === 'prices' || rawItem.kind === 'prediction_odds',
+              canDeliver: allowsInbox
+            });
+          }
+          accepted.push({ scope: staged.scope, expected: staged.item });
         }
-        fetched = persistedIds.length;
+
+        if (accepted.length > 0 && allowsInbox()) {
+          const persistedIds = await persistAlertsInboxForAcknowledgement(accepted);
+          if (persistedIds.length && allowsInbox()) {
+            await sharedAlertsApiClient.ackInbox(context, persistedIds);
+          }
+          fetched += persistedIds.length;
+        }
       }
+    );
+    if (allowsInbox() && (next || stored !== undefined)) {
+      await inCurrentAlertsStorageTurn(async () => {
+        if (!allowsInbox()) return;
+        if (next) {
+          await storage.set({ [INBOX_CONTINUATION_KEY]: { binding, continuation: next } });
+        } else {
+          await storage.remove([INBOX_CONTINUATION_KEY]);
+        }
+      }).catch(() => {});
     }
     if (allowsInbox()) await settlePendingOsSnoozes();
     await waitForOsSnoozeClaims();
     return { fetched };
   } catch {
     await waitForOsSnoozeClaims();
-    return { fetched: 0 };
+    return { fetched };
   }
 }
 
