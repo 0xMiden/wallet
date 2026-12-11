@@ -484,7 +484,7 @@ function buildIngestedRemoteInboxItem(
           }
         }
       : {}),
-    createdAt: typeof raw.createdAt === 'number' && Number.isFinite(raw.createdAt) ? raw.createdAt : Date.now(),
+    createdAt: typeof raw.createdAt === 'number' ? raw.createdAt : Date.now(),
     ...(typeof raw.readAt === 'number' ? { readAt: raw.readAt } : {})
   };
 }
