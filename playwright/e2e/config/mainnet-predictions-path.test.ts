@@ -10,6 +10,10 @@ describe('funded Predictions nightly production path', () => {
     expect(source).toContain('parseBridgeConfig');
   });
 
+  it('leaves eligibility to the production Wallet', () => {
+    expect(source.match(/helpers\/feature-eligibility|\/_fixture\//g) ?? []).toEqual([]);
+  });
+
   it('observes the normal consumer after withdrawal', () => {
     const receipt = source.slice(source.indexOf("key: 'usable_receipt'"), source.indexOf('const postHl ='));
     expect(receipt).toContain('pendingNoteTotal');
