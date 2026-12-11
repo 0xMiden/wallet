@@ -3,7 +3,7 @@ import React from 'react';
 import { act, render, waitFor } from '@testing-library/react';
 
 import { inStorageTurn } from 'lib/miden/front/storage';
-import { TEST_TOKEN_IBTC } from 'lib/miden/swap/testing/registry';
+import { TEST_TOKEN_IBTC, testSwapPairsToken } from 'lib/miden/swap/testing/registry';
 import { _setSwapTokensForTest } from 'lib/miden/swap/tokens';
 import type { PerpsInfoClient } from 'lib/perps/info-client';
 import { usePerpsStore } from 'lib/perps/store';
@@ -155,8 +155,17 @@ let mockSnapshot: any = {
 
 let mockIsMobile = false;
 let mockCachedPushToken: string | null = null;
+let mockSpotPriceAssets: Map<string, string> | undefined;
 const mockRegisterMobileToken = jest.fn(async () => ({ token: 'apns_tok_init', supported: true }));
 let pushRefreshSubscriber: ((tok: string) => void) | null = null;
+
+jest.mock('lib/token-list/runtime', () => {
+  const actual = jest.requireActual<typeof import('lib/token-list/runtime')>('lib/token-list/runtime');
+  return {
+    ...actual,
+    peekTokenPriceAssets: (network: string) => mockSpotPriceAssets ?? actual.peekTokenPriceAssets(network)
+  };
+});
 
 jest.mock('lib/platform', () => ({
   isMobile: () => mockIsMobile,
@@ -368,6 +377,56 @@ describe('useAlertsCoordinator', () => {
       });
     } finally {
       _setSwapTokensForTest(undefined);
+    }
+  });
+
+  it.each([
+    { pairing: 'unlisted', network: 'mainnet', quoteState: 'unlisted' },
+    { pairing: 'provider outage', network: 'mainnet', quoteState: 'unknown' },
+    { pairing: 'other network', network: 'testnet', quoteState: 'unknown' }
+  ])('classifies a missing faucet mapping in the $pairing case', ({ pairing, network, quoteState }) => {
+    const previous = mockSnapshot;
+    mockSpotPriceAssets = new Map();
+    try {
+      const unlisted = testSwapPairsToken({ ...TEST_TOKEN_IBTC, priceSymbol: undefined });
+      mockSnapshot = {
+        ...previous,
+        config: { ...previous.config, swap: { etaUrl: 'https://swap.example' } },
+        derived: {
+          swap: {
+            pairs:
+              pairing === 'provider outage'
+                ? { state: 'error', message: 'Mock solver unavailable' }
+                : { state: 'ok', value: { tokens: [unlisted], pairs: [] } }
+          }
+        }
+      };
+      const store = useAlertsStore.getState();
+      const rule = store.addRule({
+        accountPublicKey: 'pk_coord',
+        network,
+        category: 'prices',
+        kind: 'spot_price_target',
+        params: { tokenId: TEST_TOKEN_IBTC.faucetId, symbol: 'BTC', direction: 'above', targetPrice: '150' }
+      });
+      const [projected] = buildEffectiveSyncRules({
+        allRules: [rule],
+        preferences: store.preferences,
+        accountPublicKey: 'pk_coord',
+        network: 'mainnet',
+        perpsBurners: [],
+        predictionsBurners: [],
+        predictionsBurnerSnapshots: {}
+      });
+      expect(projected).toMatchObject({
+        id: rule.id,
+        armRevision: rule.armRevision,
+        params: { ...rule.params, quoteState }
+      });
+      expect(rule.params).not.toHaveProperty('quoteState');
+    } finally {
+      mockSpotPriceAssets = undefined;
+      mockSnapshot = previous;
     }
   });
 

@@ -302,6 +302,63 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     expect((await fire(50, 200)).triggered).toBe(1);
   });
 
+  it.each(['spot_price_target', 'spot_pct_move_24h'] as const)(
+    'keeps %s quiet after a confirmed mapping removal while preserving the same rule',
+    async kind => {
+      const { accessToken } = await loginAs(makeIdentity(99));
+      const deviceId = 'fixture_unlisted_spot_quote';
+      const registrationId = await registerWorkerFixtureDevice(accessToken, deviceId);
+      const id = 'fixture_unlisted_quote';
+      const target =
+        kind === 'spot_price_target'
+          ? { direction: 'above', targetPrice: '100' }
+          : { direction: 'up', thresholdPct: 5 };
+      const params = { tokenId: 'mtst1azhcg3xy5lqfzy2xv6km5fw96qqklx5k', symbol: 'BTC', ...target };
+      const rule = { ...pauseFixtureRule(id, 'BTC', '100', nowMs), kind };
+      const sync = (snapshotRevision: number, quote: { symbol: string; quoteState?: string }) =>
+        req(
+          'PUT',
+          '/v1/rules/sync',
+          { deviceId, registrationId, snapshotRevision, rules: [{ ...rule, params: { ...params, ...quote } }] },
+          accessToken
+        );
+      const read = () =>
+        d1.db
+          .prepare('SELECT params_json, status, armed, client_rev, arm_rev, last_fired_at, snoozed_until FROM rules WHERE rule_id = ?')
+          .get(id);
+      const fire = (btc: number, eth: number) =>
+        evaluateActiveRules(
+          d1,
+          env,
+          { spotPrices: { BTC: { price: btc, pct24h: btc >= 100 ? 15 : 0 }, ETH: { price: eth, pct24h: eth >= 100 ? 15 : 0 } } },
+          nowMs,
+          transports
+        );
+
+      expect((await sync(20, { symbol: 'BTC' })).status).toBe(200);
+      const initial = read();
+      expect(initial).toMatchObject({
+        params_json: JSON.stringify(params),
+        status: 'active',
+        armed: 1,
+        client_rev: 5,
+        arm_rev: 3
+      });
+      expect((await sync(21, { symbol: 'ETH', quoteState: 'unknown' })).status).toBe(200);
+      expect(read()).toEqual(initial);
+
+      expect((await sync(22, { symbol: 'BTC', quoteState: 'unlisted' })).status).toBe(200);
+      expect((await fire(150, 50)).triggered).toBe(0);
+      expect(read()).toEqual({ ...initial, params_json: JSON.stringify({ ...params, quoteState: 'unlisted' }) });
+      expect((await sync(23, { symbol: 'BTC', quoteState: 'unknown' })).status).toBe(200);
+      expect(read()).toMatchObject({ params_json: JSON.stringify({ ...params, quoteState: 'unlisted' }) });
+      expect((await sync(24, { symbol: 'ETH' })).status).toBe(200);
+      expect(read()).toEqual({ ...initial, params_json: JSON.stringify({ ...params, symbol: 'ETH' }) });
+      expect((await fire(150, 50)).triggered).toBe(0);
+      expect((await fire(50, 150)).triggered).toBe(1);
+    }
+  );
+
   it('pauses only the owned rule at the profile cap without replacing its snapshot', async () => {
     const { accessToken, profileId } = await loginAs(makeIdentity(95));
     const ownerId = 'fixture_pause_owner';
