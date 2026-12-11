@@ -109,9 +109,9 @@ public class MessagesViewController: MSMessagesAppViewController {
     }
 
     func noteDraftDidStartSending(_ message: MSMessage, conversation: MSConversation? = nil) {
-        guard let sentUrl = message.url else { return }
+        guard message.url != nil else { return }
         do {
-            try store.removeSentPacket(matching: sentUrl)
+            try store.wipeAll()
         } catch {
             NSLog("Failed to remove sent Red Packet from Messages shelf")
         }
