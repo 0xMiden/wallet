@@ -13,6 +13,9 @@
         <package android:name="com.uniswap.mobile" />
         <package android:name="com.okinc.okex.gp" />
         <package android:name="org.toshi" />
+        <package android:name="org.telegram.messenger" />
+        <package android:name="com.whatsapp" />
+        <package android:name="org.thoughtcrime.securesms" />
         <!-- Lets Bread read the certificate of the app a Bread Connect callback's assetlinks.json names. -->
         <intent>
             <action android:name="android.intent.action.VIEW" />
@@ -63,6 +66,7 @@
 
                 <data android:scheme="https" android:host="bread.miden.xyz" android:path="/open" />
                 <data android:scheme="https" android:host="bread.miden.xyz" android:path="/request" />
+                <data android:scheme="https" android:host="bread.miden.xyz" android:path="/claim" />
             </intent-filter>
 
         </activity>

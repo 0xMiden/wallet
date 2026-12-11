@@ -14701,6 +14701,386 @@
       }
     }
   },
+  "redPacketsActiveCount": {
+    "message": "$count$ 件有効",
+    "englishSource": "$count$ active",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "redPacketsAmountPlaceholder": {
+    "message": "0.00",
+    "englishSource": "0.00"
+  },
+  "redPacketsAmountTooSmallError": {
+    "message": "合計金額は受取人ごとに少なくとも1最小単位が必要です",
+    "englishSource": "Total amount must provide at least 1 base unit per recipient"
+  },
+  "redPacketsBackToList": {
+    "message": "レッドパケット一覧に戻る",
+    "englishSource": "Back to Red Packets"
+  },
+  "redPacketsClaimCta": {
+    "message": "リンクを受け取る",
+    "englishSource": "Claim Link"
+  },
+  "redPacketsClaimFailed": {
+    "message": "レッドパケットの受け取りに失敗しました",
+    "englishSource": "Failed to claim Red Packet"
+  },
+  "redPacketsClaimPlaceholder": {
+    "message": "https://bread.miden.xyz/claim#v=1&p=...",
+    "englishSource": "https://bread.miden.xyz/claim#v=1&p=..."
+  },
+  "redPacketsClaimQueuedBody": {
+    "message": "受け取り証明をお使いの端末上でローカル生成しています。",
+    "englishSource": "Your claim proof is being generated locally on your device."
+  },
+  "redPacketsClaimQueuedTitle": {
+    "message": "受け取りをローカルでキューに登録しました",
+    "englishSource": "Claim queued locally"
+  },
+  "redPacketsClaimTitle": {
+    "message": "レッドパケットを受け取る",
+    "englishSource": "Claim Red Packet"
+  },
+  "redPacketsCreateCta": {
+    "message": "作成",
+    "englishSource": "Create"
+  },
+  "redPacketsCreateFailed": {
+    "message": "レッドパケットの作成に失敗しました",
+    "englishSource": "Failed to create Red Packet"
+  },
+  "redPacketsCreateSubmit": {
+    "message": "レッドパケットを作成して共有",
+    "englishSource": "Create & Share Red Packet"
+  },
+  "redPacketsCreateTitle": {
+    "message": "新しいレッドパケット",
+    "englishSource": "New Red Packet"
+  },
+  "redPacketsEmptyReceived": {
+    "message": "受け取ったレッドパケットはまだありません",
+    "englishSource": "No claimed Red Packets yet"
+  },
+  "redPacketsEmptySent": {
+    "message": "送信したレッドパケットはまだありません",
+    "englishSource": "No sent Red Packets yet"
+  },
+  "redPacketsErrorAllClaimed": {
+    "message": "このレッドパケットのギフトはすべて受け取られました。",
+    "englishSource": "All gifts in this Red Packet have already been claimed."
+  },
+  "redPacketsErrorAlreadyClaimed": {
+    "message": "このレッドパケットのギフトはすでに受け取り済みです。",
+    "englishSource": "You already claimed a gift from this Red Packet."
+  },
+  "redPacketsErrorExpired": {
+    "message": "このレッドパケットは期限切れとなり、送信者によって回収されました。",
+    "englishSource": "This Red Packet expired and was reclaimed by its sender."
+  },
+  "redPacketsInsufficientBalanceError": {
+    "message": "このレッドパケットに対する$symbol$残高が不足しています。",
+    "englishSource": "Insufficient $symbol$ balance for this Red Packet.",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      }
+    }
+  },
+  "redPacketsExpiryHours": {
+    "message": "$hours$時間",
+    "englishSource": "$hours$h",
+    "placeholders": {
+      "hours": {
+        "content": "$1"
+      }
+    }
+  },
+  "redPacketsExpiryLabel": {
+    "message": "自動回収までの時間",
+    "englishSource": "Auto-reclaim after"
+  },
+  "redPacketsFeeDustHint": {
+    "message": "残高ゼロの受取人でも受け取れるよう、少額のネイティブMIDEN手数料ダストを含める",
+    "englishSource": "Include small native MIDEN claim-fee dust so recipients with a zero balance can claim"
+  },
+  "redPacketsGiftNumber": {
+    "message": "ギフト #$index$",
+    "englishSource": "Gift #$index$",
+    "placeholders": {
+      "index": {
+        "content": "$1"
+      }
+    }
+  },
+  "redPacketsGroupSlotsSummary": {
+    "message": "グループパケット（$count$ 個のギフト）",
+    "englishSource": "Group packet ($count$ gifts)",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "redPacketsHomeHint": {
+    "message": "プライベートな受取可能ギフトリンク＆封筒",
+    "englishSource": "Private claimable gift links & envelopes"
+  },
+  "redPacketsIncludesFeeDust": {
+    "message": "受取手数料ダストを含む",
+    "englishSource": "Includes claim fee dust"
+  },
+  "redPacketsInvalidAmountError": {
+    "message": "有効な金額を入力してください",
+    "englishSource": "Enter a valid amount"
+  },
+  "redPacketsInvalidClaimLink": {
+    "message": "有効なBreadレッドパケットリンクを入力してください",
+    "englishSource": "Enter a valid Bread Red Packet link"
+  },
+  "redPacketsInvalidSlotsError": {
+    "message": "受取人数は 1 〜 $max$ の間で指定してください",
+    "englishSource": "Recipients must be between 1 and $max$",
+    "placeholders": {
+      "max": {
+        "content": "$1"
+      }
+    }
+  },
+  "redPacketsLinkCopied": {
+    "message": "受取リンクをコピーしました",
+    "englishSource": "Claim link copied"
+  },
+  "redPacketsLinkModeLabel": {
+    "message": "リンクの種類",
+    "englishSource": "Link type"
+  },
+  "redPacketsLoadError": {
+    "message": "レッドパケットを読み込めません",
+    "englishSource": "Unable to load Red Packets"
+  },
+  "redPacketsMemoLabel": {
+    "message": "メッセージ（任意）",
+    "englishSource": "Message (optional)"
+  },
+  "redPacketsMemoPlaceholder": {
+    "message": "おめでとう！",
+    "englishSource": "Best wishes!"
+  },
+  "redPacketsMemoTooLongError": {
+    "message": "メッセージは $max$ バイト以内にしてください",
+    "englishSource": "Message must fit within $max$ bytes",
+    "placeholders": {
+      "max": {
+        "content": "$1"
+      }
+    }
+  },
+  "redPacketsModeGroup": {
+    "message": "グループリンク",
+    "englishSource": "Group Link"
+  },
+  "redPacketsModeIndividual": {
+    "message": "個別リンクパック",
+    "englishSource": "Individual Links Pack"
+  },
+  "redPacketsNetworkMismatch": {
+    "message": "このリンクは $network$ 用です。受け取る前にネットワークを切り替えてください。",
+    "englishSource": "This link is for $network$. Switch networks before claiming.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "redPacketsOpenGiftButton": {
+    "message": "レッドパケットを開く",
+    "englishSource": "Open Red Packet"
+  },
+  "redPacketsPasteLinkLabel": {
+    "message": "レッドパケットリンク",
+    "englishSource": "Red Packet link"
+  },
+  "redPacketsProgressSummary": {
+    "message": "$total$ 件中 $claimed$ 件受取済み",
+    "englishSource": "$claimed$ of $total$ claimed",
+    "placeholders": {
+      "claimed": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      }
+    }
+  },
+  "redPacketsQrHint": {
+    "message": "Breadまたはカメラでスキャンして受け取る",
+    "englishSource": "Scan in Bread or any camera to claim"
+  },
+  "redPacketsReclaimButton": {
+    "message": "未受取分を回収",
+    "englishSource": "Reclaim unclaimed"
+  },
+  "redPacketsReclaimFailed": {
+    "message": "未請求の notes の回収に失敗しました",
+    "englishSource": "Failed to reclaim unclaimed notes"
+  },
+  "redPacketsReclaimLockedUntil": {
+    "message": "ブロック #$block$ までロック中（約 $duration$）",
+    "englishSource": "Locked until Block #$block$ (~$duration$)",
+    "placeholders": {
+      "block": {
+        "content": "$1"
+      },
+      "duration": {
+        "content": "$2"
+      }
+    }
+  },
+  "redPacketsReclaimSubmitted": {
+    "message": "回収トランザクションをキューに登録しました",
+    "englishSource": "Reclaim transaction queued"
+  },
+  "redPacketsRecipientsLabel": {
+    "message": "受取人数",
+    "englishSource": "Recipients"
+  },
+  "redPacketsSealedBadge": {
+    "message": "封印されたレッドパケット",
+    "englishSource": "Sealed Red Packet"
+  },
+  "redPacketsSealedEnvelopeAria": {
+    "message": "保留中のBreadレッドパケット",
+    "englishSource": "Pending Bread Red Packet"
+  },
+  "redPacketsSealedGiftFallback": {
+    "message": "封印されたMidenギフト",
+    "englishSource": "Sealed Miden Gift"
+  },
+  "redPacketsSealedOnboardingHint": {
+    "message": "ギフトを開くにはウォレットを作成またはインポートしてください — ここで待機しています。",
+    "englishSource": "Create or import a wallet to open your gift — it stays waiting here."
+  },
+  "redPacketsSealedUnlockHint": {
+    "message": "待機中のギフトを開くにはウォレットをアンロックしてください。",
+    "englishSource": "Unlock your wallet to open your waiting gift."
+  },
+  "redPacketsSecretUnavailable": {
+    "message": "このセッションでは封筒のシークレットを利用できません",
+    "englishSource": "Envelope secret is unavailable in this session"
+  },
+  "redPacketsSelectGiftLink": {
+    "message": "共有する受取人リンクを選択してください",
+    "englishSource": "Choose a recipient link to share"
+  },
+  "redPacketsSelectTokenError": {
+    "message": "先にトークンを選択してください",
+    "englishSource": "Select a token first"
+  },
+  "redPacketsShareButton": {
+    "message": "共有",
+    "englishSource": "Share"
+  },
+  "redPacketsShareCopy": {
+    "message": "リンクをコピー",
+    "englishSource": "Copy Link"
+  },
+  "redPacketsShareFailed": {
+    "message": "共有先を開けません",
+    "englishSource": "Unable to open share target"
+  },
+  "redPacketsShareIMessage": {
+    "message": "iMessage",
+    "englishSource": "iMessage"
+  },
+  "redPacketsShareOpened": {
+    "message": "共有シートを開きました",
+    "englishSource": "Share sheet opened"
+  },
+  "redPacketsShareQr": {
+    "message": "QRコード",
+    "englishSource": "QR Code"
+  },
+  "redPacketsShareSignal": {
+    "message": "Signal",
+    "englishSource": "Signal"
+  },
+  "redPacketsShareSystem": {
+    "message": "その他",
+    "englishSource": "More"
+  },
+  "redPacketsShareTelegram": {
+    "message": "Telegram",
+    "englishSource": "Telegram"
+  },
+  "redPacketsShareTitle": {
+    "message": "レッドパケットを共有",
+    "englishSource": "Share Red Packet"
+  },
+  "redPacketsShareWhatsApp": {
+    "message": "WhatsApp",
+    "englishSource": "WhatsApp"
+  },
+  "redPacketsSingleRecipient": {
+    "message": "1人専用のギフトリンク",
+    "englishSource": "Single-recipient gift link"
+  },
+  "redPacketsSlotsRemaining": {
+    "message": "残り $remaining$ / $total$",
+    "englishSource": "$remaining$ of $total$ left",
+    "placeholders": {
+      "remaining": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      }
+    }
+  },
+  "redPacketsSplitEqual": {
+    "message": "均等割り",
+    "englishSource": "Equal Split"
+  },
+  "redPacketsSplitLucky": {
+    "message": "ラッキーランダム",
+    "englishSource": "Lucky Random"
+  },
+  "redPacketsSplitModeLabel": {
+    "message": "金額の配分方法",
+    "englishSource": "Amount distribution"
+  },
+  "redPacketsTabReceived": {
+    "message": "受取済み",
+    "englishSource": "Received"
+  },
+  "redPacketsTabSent": {
+    "message": "送信済み",
+    "englishSource": "Sent"
+  },
+  "redPacketsTapToUnwrap": {
+    "message": "タップして封筒を開封",
+    "englishSource": "Tap to Unwrap Envelope"
+  },
+  "redPacketsTitle": {
+    "message": "レッドパケット",
+    "englishSource": "Red Packets"
+  },
+  "redPacketsTokenLabel": {
+    "message": "トークン",
+    "englishSource": "Token"
+  },
+  "redPacketsUnknownToken": {
+    "message": "トークン",
+    "englishSource": "Tokens"
+  },
+  "redPacketsUnwrappedBadge": {
+    "message": "開封済み",
+    "englishSource": "Envelope Unwrapped"
+  },
   "alertsActionAddMargin": {
     "message": "証拠金を追加",
     "englishSource": "Add Margin"

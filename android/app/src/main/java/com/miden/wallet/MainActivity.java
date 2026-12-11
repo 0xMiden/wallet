@@ -25,6 +25,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(SystemChromePlugin.class);
         registerPlugin(UpdateAvailabilityPlugin.class);
         registerPlugin(BreadConnectOpenerPlugin.class);
+        registerPlugin(MessengerSharePlugin.class);
         registerPlugin(WalletPaymentsPlugin.class);
         registerPlugin(PushAlertsPlugin.class);
 

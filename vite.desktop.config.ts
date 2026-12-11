@@ -92,7 +92,8 @@ export default defineConfig({
       components: resolve(__dirname, 'src/components'),
       screens: resolve(__dirname, 'src/screens'),
       utils: resolve(__dirname, 'src/utils'),
-      stories: resolve(__dirname, 'src/stories')
+      stories: resolve(__dirname, 'src/stories'),
+      'webextension-polyfill': resolve(__dirname, 'src/lib/webextension-polyfill-mock.js')
     }
   },
 

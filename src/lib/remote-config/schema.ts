@@ -232,6 +232,8 @@ export interface BridgeConfig {
     predictions?: boolean;
     /** Actionable Remote Push & Price/Position Alerts service switch; absent means off. */
     alertsPush?: boolean;
+    /** Private claimable Bread Links / Red Packets toggle. */
+    redPackets?: boolean;
   };
   /**
    * Places where a feature must not start. Only the "yes" answers are kept. Absent means no place
@@ -1349,7 +1351,8 @@ function readConfig(
           'openFullscreen',
           'perps',
           'predictions',
-          'alertsPush'
+          'alertsPush',
+          'redPackets'
         ]
           .filter(name => features[name] !== undefined)
           .map(name => [name, featureSwitch(features, name)])

@@ -34,6 +34,7 @@ import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
 import { setMidenNameDeployment } from 'lib/miden/name/deployment';
 import { TESTNET_MIDEN_NAME_DEPLOYMENT } from 'lib/miden/name/test-support/deployment';
 import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
+import * as FeatureAvailability from 'lib/remote-config/use-feature-availability';
 import * as Woozie from 'lib/woozie';
 
 import { ONBOARDING_FINISH_BUDGET_MS, markOnboardingFinishing } from './onboarding-finish';
@@ -110,6 +111,14 @@ jest.mock('./root-view', () => {
     __esModule: true,
     ...actual,
     resolveRootView: jest.fn(actual.resolveRootView)
+  };
+});
+jest.mock('lib/remote-config/use-feature-availability', () => {
+  const actual = jest.requireActual('lib/remote-config/use-feature-availability');
+  return {
+    __esModule: true,
+    ...actual,
+    useBridgeConfigSnapshot: jest.fn(actual.useBridgeConfigSnapshot)
   };
 });
 
@@ -384,6 +393,15 @@ jest.mock('screens/perps/PerpsDeposit', () => ({ PerpsDeposit: () => <div data-t
 jest.mock('screens/perps/PerpsWithdraw', () => ({ PerpsWithdraw: () => <div data-testid="perps-withdraw" /> }));
 jest.mock('screens/perps/PerpsHistory', () => ({ PerpsHistory: () => <div data-testid="perps-history" /> }));
 jest.mock('screens/perps/PerpsRecovery', () => ({ PerpsRecovery: () => <div data-testid="perps-recovery" /> }));
+jest.mock('screens/red-packets/RedPacketsScreen', () => ({
+  RedPacketsScreen: () => <div data-testid="red-packets-screen" />
+}));
+jest.mock('screens/red-packets/CreateRedPacketScreen', () => ({
+  CreateRedPacketScreen: () => <div data-testid="create-red-packet-screen" />
+}));
+jest.mock('screens/red-packets/ClaimRedPacketScreen', () => ({
+  ClaimRedPacketScreen: () => <div data-testid="claim-red-packet-screen" />
+}));
 jest.mock('lib/predictions/use-predictions-availability', () => ({
   usePredictionsAvailability: () => mockPredictionsAvailability
 }));
@@ -1350,6 +1368,49 @@ it('unfinished sidebar onboarding also returns to the full-page surface', () => 
   renderAt('/', { sidePanel: true, fullPage: false, locked: false, ready: false, hydrated: true });
   expect(screen.getByTestId('open-in-full-page')).toBeInTheDocument();
   expect(screen.queryByTestId('welcome')).not.toBeInTheDocument();
+});
+
+describe('app/PageRouter — Red Packet routes', () => {
+  it('renders /red-packets when ready', () => {
+    renderAt('/red-packets', ready);
+    expect(screen.getByTestId('full-screen-page')).toContainElement(screen.getByTestId('red-packets-screen'));
+  });
+
+  it('renders /red-packets/create when ready', () => {
+    renderAt('/red-packets/create', ready);
+    expect(screen.getByTestId('full-screen-page')).toContainElement(screen.getByTestId('create-red-packet-screen'));
+  });
+
+  it('renders /red-packets/claim when ready', () => {
+    renderAt('/red-packets/claim', ready);
+    expect(screen.getByTestId('full-screen-page')).toContainElement(screen.getByTestId('claim-red-packet-screen'));
+  });
+
+  it('redirects /red-packets routes to / when features.redPackets kill-switch is false', () => {
+    const snapshotMock = jest.mocked(FeatureAvailability.useBridgeConfigSnapshot);
+    snapshotMock.mockReturnValue({
+      network: 'testnet',
+      status: 'ready',
+      config: { features: { redPackets: false } } as never,
+      derived: null,
+      lastFetch: null
+    });
+    try {
+      for (const route of ['/red-packets', '/red-packets/create', '/red-packets/claim']) {
+        const { unmount } = renderAt(route, ready);
+        expect(screen.getByTestId('redirect')).toHaveAttribute('data-to', '/');
+        expect(screen.queryByTestId('red-packets-screen')).not.toBeInTheDocument();
+        expect(screen.queryByTestId('create-red-packet-screen')).not.toBeInTheDocument();
+        expect(screen.queryByTestId('claim-red-packet-screen')).not.toBeInTheDocument();
+        unmount();
+      }
+    } finally {
+      snapshotMock.mockImplementation(
+        jest.requireActual<typeof FeatureAvailability>('lib/remote-config/use-feature-availability')
+          .useBridgeConfigSnapshot
+      );
+    }
+  });
 });
 
 describe('app/PageRouter — Perps routes and compliance guards', () => {

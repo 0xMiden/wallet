@@ -465,6 +465,17 @@ function resetControl() {
     clientBuildPswapCancelRequest: jest.fn(
       async (_accountId: string, _noteId: string) => new Uint8Array([20, 14, 7, 6])
     ),
+    clientBuildClaimPacketConsumeRequest: jest.fn(
+      async (_accountId: string, _slots: unknown, secretBytes?: Uint8Array) =>
+        new Uint8Array(secretBytes ? [secretBytes[0] ?? 0, 9, 8] : [9, 8])
+    ),
+    clientBuildClaimPacketCreateRequest: jest.fn(async () => ({
+      requestBytes: new Uint8Array([4, 5, 6]),
+      approvedOutputNoteIds: ['0xn0'],
+      packetRecord: { packId: 'p1' },
+      secretBundle: { packId: 'p1' },
+      shareUrls: ['https://bread.miden.xyz/claim#v=1&p=test']
+    })),
     // Slice-5 consume: the offscreen-owned client's consumeNoteId returns a
     // TransactionResult-like object exposing serialize() (the offscreen DISPATCH
     // ships the serialized bytes back).
@@ -628,6 +639,10 @@ function resetControl() {
         getConsumableNoteDtos: (...a: any[]) => (globalThis as any).__off.clientGetConsumableNoteDtos(...a),
         getBalanceVaultSnapshot: (...args: unknown[]) => G.__off.clientGetBalanceVaultSnapshot(...args),
         buildPswapCancelRequest: (...a: any[]) => (globalThis as any).__off.clientBuildPswapCancelRequest(...a),
+        buildClaimPacketConsumeRequest: (...a: any[]) =>
+          (globalThis as any).__off.clientBuildClaimPacketConsumeRequest(...a),
+        buildClaimPacketCreateRequest: (...a: any[]) =>
+          (globalThis as any).__off.clientBuildClaimPacketCreateRequest(...a),
         consumeNoteId: (...a: any[]) => (globalThis as any).__off.clientConsumeNoteId(...a),
         sendTransaction: (...a: any[]) => (globalThis as any).__off.clientSendTransaction(...a),
         swapTransaction: (...a: any[]) => (globalThis as any).__off.clientSwapTransaction(...a),
@@ -2683,6 +2698,83 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
       }
     );
     expect(sendResponse.mock.calls[0][0].ok).toBe(true);
+  });
+
+  it('dispatches buildClaimPacketCreateRequest → encodes wire payload with requestBytesB64', async () => {
+    await loadModule();
+    const sendResponse = jest.fn();
+    const input = {
+      accountId: 'acc',
+      faucetId: '0xf1',
+      totalAmount: '100',
+      slotCount: 1,
+      distribution: 'equal',
+      mode: 'group',
+      network: 'testnet',
+      blocksUntilExpiry: 10
+    };
+    const ret = capturedListener!(
+      callReq({
+        method: 'buildClaimPacketCreateRequest',
+        argsB64: [encodeArg(JSON.stringify(input))]
+      }),
+      {},
+      sendResponse
+    );
+    expect(ret).toBe(true);
+    await flush();
+
+    expect(G.__off.clientBuildClaimPacketCreateRequest).toHaveBeenCalledWith(input, expect.any(Function));
+    const resp = sendResponse.mock.calls[0][0];
+    expect(resp.ok).toBe(true);
+    const wire = JSON.parse(Buffer.from(resp.resultB64, 'base64').toString('utf8'));
+    expect(wire.requestBytesB64).toBe(Buffer.from([4, 5, 6]).toString('base64'));
+    expect(wire.packetRecord.packId).toBe('p1');
+  });
+
+  it('dispatches buildClaimPacketConsumeRequest with hold guard and zeroes secretBytes after build', async () => {
+    const actualCodec = jest.requireActual(
+      'lib/miden/back/offscreen-codec'
+    ) as typeof import('lib/miden/back/offscreen-codec');
+    const mockB64ToBytes = jest.fn((b64: string) => actualCodec.b64ToBytes(b64));
+    jest.doMock('lib/miden/back/offscreen-codec', () => ({ ...actualCodec, b64ToBytes: mockB64ToBytes }));
+    try {
+      await loadModule();
+      const sendResponse = jest.fn();
+      let seenSecretRef: Uint8Array | undefined;
+      let seenSecretCopy: Uint8Array | undefined;
+      G.__off.clientBuildClaimPacketConsumeRequest.mockImplementationOnce(
+        async (_accountId: string, _slots: unknown, secretBytes?: Uint8Array) => {
+          seenSecretRef = secretBytes;
+          seenSecretCopy = secretBytes ? Uint8Array.from(secretBytes) : undefined;
+          return new Uint8Array([7, 8, 9]);
+        }
+      );
+      const secretB64 = Buffer.alloc(32, 0xab).toString('base64');
+      const ret = capturedListener!(
+        callReq({
+          method: 'buildClaimPacketConsumeRequest',
+          argsB64: [encodeArg('acc'), encodeArg('[]'), encodeArg(secretB64)]
+        }),
+        {},
+        sendResponse
+      );
+      expect(ret).toBe(true);
+      await flush();
+
+      expect(mockB64ToBytes).toHaveBeenCalledWith(secretB64);
+      expect(seenSecretCopy).toEqual(new Uint8Array(32).fill(0xab));
+      expect(G.__off.clientBuildClaimPacketConsumeRequest).toHaveBeenCalledWith(
+        'acc',
+        [],
+        expect.any(Uint8Array),
+        expect.any(Function)
+      );
+      expect(seenSecretRef).toEqual(new Uint8Array(32).fill(0));
+      expect(sendResponse.mock.calls[0][0].ok).toBe(true);
+    } finally {
+      jest.dontMock('lib/miden/back/offscreen-codec');
+    }
   });
 
   // ─── Slice 7a: deferred reach-through reads ─────────────────────────────────

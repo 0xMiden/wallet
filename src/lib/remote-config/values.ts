@@ -574,3 +574,7 @@ export function selectAgglayerRecoveryConfig(
     ...(nativeEth ? { nativeEthFaucetId: nativeEth.midenFaucetId, nativeEthScale: nativeEth.scale } : {})
   };
 }
+
+export function selectRedPacketsEnabled(s: BridgeConfigSnapshot): boolean {
+  return s.config?.features.redPackets !== false;
+}

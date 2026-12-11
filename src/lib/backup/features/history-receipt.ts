@@ -13,6 +13,7 @@ type Field =
   | 'boolean'
   | 'decimal'
   | 'identifier'
+  | 'noteId'
   | { literal: string }
   | { fields: Shape; required?: readonly string[] }
   | { list: Field }
@@ -87,10 +88,58 @@ const agglayerRoute = fields({
   evmNetworkId: 'number'
 });
 
+const claimPacketSlotBackup = fields(
+  {
+    index: 'number',
+    noteId: 'string',
+    nullifier: 'string',
+    serialHex: 'string',
+    digestHex: 'string',
+    tag: 'number',
+    amount: 'decimal',
+    feeDustAmount: 'decimal'
+  },
+  ['index', 'noteId', 'nullifier', 'serialHex', 'digestHex', 'tag', 'amount']
+);
+
+const claimPacket = fields(
+  {
+    packId: 'string',
+    mode: 'string',
+    slotCount: 'number',
+    reclaimHeight: 'number',
+    faucetId: 'string',
+    totalAmount: 'decimal',
+    feeDustPerSlot: 'decimal',
+    memo: 'string'
+  },
+  ['packId', 'mode', 'slotCount', 'reclaimHeight', 'faucetId', 'totalAmount']
+);
+
+const claimPacketReclaimMeta = fields(
+  {
+    network: 'string',
+    senderAccountId: 'string',
+    createdAtBlock: 'number',
+    feeDustFaucetId: 'string',
+    feeDustPerSlot: 'decimal'
+  },
+  ['network', 'senderAccountId', 'createdAtBlock']
+);
+
 const receiptFields: Record<ITransactionType, Shape> = {
-  send: { recallBlocks: 'number', calendarRecallTarget: 'string', oneClick },
+  send: {
+    recallBlocks: 'number',
+    calendarRecallTarget: 'string',
+    oneClick,
+    claimPacket,
+    claimPacketReclaimMeta,
+    claimPacketReclaimSlots: list(claimPacketSlotBackup)
+  },
   execute: {},
   consume: {
+    claimPacketClaimedPackId: 'noteId',
+    claimPacketReclaimSettlement: fields({ packId: 'string', noteIds: list('noteId') }, ['packId', 'noteIds']),
     swapOrderTxId: 'string',
     swapSettleKind: 'string',
     // What each payback of the claim paid. A device that did not place the order has no lineage, so these amounts
@@ -228,6 +277,8 @@ function readField(field: Field, value: ReceiptInput | undefined): ReceiptValue 
         return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
       case 'identifier':
         return typeof value === 'string' || typeof value === 'bigint' ? value.toString() : undefined;
+      case 'noteId':
+        return typeof value === 'string' && NOTE_ID_KEY.test(value) ? value.toLowerCase() : undefined;
       case 'boolean':
         return typeof value === 'boolean' ? value : undefined;
       case 'string':
