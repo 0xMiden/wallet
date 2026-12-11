@@ -209,7 +209,9 @@ export const EVM_CHAINS = {
  * @property {string | null} explorer null while the network has no public explorer
  * @property {'mtst' | 'mm'} bech32
  * @property {string} config the wallet-config document, read for the network's Guardian operators
- * @property {Record<string, string>} stableFaucets faucet ids (0x hex) whose one unit is one US dollar
+ * @property {Record<string, 'stable' | 'ETH'>} pricedFaucets how the page prices a faucet's token, by faucet id
+ *   (0x hex): 'stable' at one US dollar a unit, 'ETH' at the price of ether. By id, never by symbol, since any faucet
+ *   can take any symbol.
  */
 
 /** @type {Record<FundsNetwork, MidenNetwork>} */
@@ -219,13 +221,18 @@ export const MIDEN_NETWORKS = {
     explorer: 'https://testnet.midenscan.com',
     bech32: 'mtst',
     config: 'https://raw.githubusercontent.com/0xMiden/wallet-config/main/testnet.json',
-    stableFaucets: {}
+    pricedFaucets: {}
   },
   mainnet: {
     rpc: 'https://rpc.mainnet.miden.io',
     explorer: null,
     bech32: 'mm',
     config: 'https://raw.githubusercontent.com/0xMiden/wallet-config/main/mainnet.json',
-    stableFaucets: { '0xe69e6ca6e39df1b10c1e5399399feb': 'USDCX' }
+    pricedFaucets: {
+      // USDCX, the native asset.
+      '0xe69e6ca6e39df1b10c1e5399399feb': 'stable',
+      // ETH on Miden: wallet-config's nearIntents.midenAssets.eth.
+      '0x419f8f4bff72959132aa7cea15a4c1': 'ETH'
+    }
   }
 };

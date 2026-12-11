@@ -295,7 +295,7 @@ function readFaucetMetadata(rpc, faucetId) {
  */
 async function midenVaultBalances(account, network) {
   const rpc = new RpcClient(new Endpoint(MIDEN_NETWORKS[network].rpc));
-  const stable = MIDEN_NETWORKS[network].stableFaucets;
+  const priced = MIDEN_NETWORKS[network].pricedFaucets;
   return Promise.all(
     account
       .vault()
@@ -311,7 +311,7 @@ async function midenVaultBalances(account, network) {
           asset: hex,
           decimals: metadata.decimals,
           amount: asset.amount().toString(),
-          usd: hex in stable ? 'stable' : null
+          usd: priced[hex.toLowerCase()] ?? null
         };
       })
   );
