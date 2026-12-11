@@ -385,6 +385,15 @@ export const PredictionsWithdraw: FC = () => {
     !sweepingPerp &&
     !submitting &&
     hasHardwareProtector !== null;
+  const canKeepAuthOpen = canSubmit || submitting;
+
+  useEffect(() => {
+    if (authOpen && !canKeepAuthOpen) {
+      setAuthOpen(false);
+      setPassword('');
+      setAuthErrorMsg(null);
+    }
+  }, [authOpen, canKeepAuthOpen]);
 
   return (
     <SubPageLayout
@@ -521,7 +530,7 @@ export const PredictionsWithdraw: FC = () => {
       )}
 
       <Drawer
-        open={authOpen}
+        open={authOpen && canKeepAuthOpen}
         onOpenChange={next => {
           setAuthOpen(next);
           if (!next) {
@@ -540,15 +549,7 @@ export const PredictionsWithdraw: FC = () => {
             className="flex flex-col gap-3 px-4 pb-6"
             onSubmit={e => {
               e.preventDefault();
-              if (
-                password.length > 0 &&
-                !submitting &&
-                !submittingRef.current &&
-                transfersLoaded &&
-                !hasActiveBurnerWithdraw &&
-                !sweepingPerp &&
-                !sweepingPerpRef.current
-              ) {
+              if (password.length > 0 && canSubmit && !submittingRef.current && !sweepingPerpRef.current) {
                 void executeWithdrawWithCredential(password);
               }
             }}
@@ -571,7 +572,7 @@ export const PredictionsWithdraw: FC = () => {
               accent="predictions"
               title={t('continue')}
               isLoading={submitting}
-              disabled={password.length === 0 || submitting}
+              disabled={password.length === 0 || !canSubmit}
               data-testid="predictions-withdraw-auth-confirm"
             />
           </form>
