@@ -1045,7 +1045,10 @@ describe('alerts API client & triple-gate zero egress', () => {
       envOverride: ''
     });
 
-    function setup(beforeLogin?: (endpoint: string) => Promise<void>) {
+    function setup(
+      beforeLogin?: (endpoint: string) => Promise<void>,
+      handleDeviceRequest?: (endpoint: string, method: string) => Promise<unknown>
+    ) {
       const inboxRequests: { endpoint: string; authorization: string | null }[] = [];
       const logins: string[] = [];
       const json = (payload: unknown) =>
@@ -1063,6 +1066,9 @@ describe('alerts API client & triple-gate zero egress', () => {
           logins.push(endpoint);
           await beforeLogin?.(endpoint);
           return json({ accessToken: 'token-' + suffix, expiresIn: 600, profileId: 'p-' + suffix });
+        }
+        if (handleDeviceRequest && url.pathname.startsWith('/v1/devices')) {
+          return json(await handleDeviceRequest(endpoint, init?.method ?? 'GET'));
         }
         inboxRequests.push({ endpoint, authorization: new Headers(init?.headers).get('authorization') });
         return json({ items: [{ id: 'event-' + suffix }] });
@@ -1188,6 +1194,43 @@ describe('alerts API client & triple-gate zero egress', () => {
       } finally {
         releaseDeviceLookup();
         mockBeforeDeviceIdRead = undefined;
+      }
+    });
+
+    it('cleans up only the old endpoint after a superseded registration response', async () => {
+      let markAStarted!: () => void;
+      const aStarted = new Promise<void>(resolve => {
+        markAStarted = resolve;
+      });
+      let releaseA!: () => void;
+      const aPaused = new Promise<void>(resolve => {
+        releaseA = resolve;
+      });
+      const deviceCalls: Array<[string, string]> = [];
+      const { client } = setup(undefined, async (endpoint, method) => {
+        deviceCalls.push([endpoint, method]);
+        if (method === 'PUT' && endpoint === endpointA) {
+          markAStarted();
+          await aPaused;
+        }
+        return method === 'PUT' ? { registrationId: endpoint === endpointA ? 'reg-a' : 'reg-b' } : {};
+      });
+
+      const oldRegistration = client.registerDevice(context(endpointA), { privacyMode: 'private' });
+      try {
+        await aStarted;
+        const replacement = client.registerDevice(context(endpointB), { privacyMode: 'private' });
+        releaseA();
+        await expect(oldRegistration).resolves.toMatchObject({ registered: false });
+        await expect(replacement).resolves.toMatchObject({ registered: true });
+        expect(deviceCalls).toEqual([
+          [endpointA, 'PUT'],
+          [endpointA, 'DELETE'],
+          [endpointB, 'PUT']
+        ]);
+        expect(useAlertsStore.getState().remoteSyncState).toMatchObject({ registrationId: 'reg-b' });
+      } finally {
+        releaseA();
       }
     });
 
