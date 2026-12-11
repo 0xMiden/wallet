@@ -246,23 +246,53 @@ describe('claim-links Level-1 messenger share engine', () => {
     openSpy.mockRestore();
   });
 
-  it('does not open a delayed Messages share after the shelf is invalidated', async () => {
+  it('leaves the Messages shelf empty after pending stages settle', async () => {
     mockIsMobile.mockReturnValue(true);
     mockIsIOS.mockReturnValue(true);
-    let finishStaging = () => {};
-    mockStagePacket.mockImplementationOnce(
-      () =>
-        new Promise(resolve => {
-          finishStaging = () => resolve({ staged: true, id: 'pack:0' });
-        })
-    );
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const shelf = new Set<string>();
+    let finishStaging!: () => void;
+    let loseStageReply!: () => void;
+    mockStagePacket
+      .mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            finishStaging = () => {
+              shelf.add('pack:0');
+              resolve({ staged: true, id: 'pack:0' });
+            };
+          })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            loseStageReply = () => {
+              shelf.add('pack:1');
+              reject(new Error('Stage reply lost'));
+            };
+          })
+      );
+    mockClearStagedPackets.mockImplementation(async () => {
+      shelf.clear();
+      return { cleared: true };
+    });
 
     const share = shareRedPacket('imessage', { url: LINK });
-    await clearStagedIMessagePackets();
+    const secondShare = shareRedPacket('imessage', { url: LINK });
+    const clear = clearStagedIMessagePackets();
+    const blockedStage = await stagePacketForIMessage({ url: LINK });
     finishStaging();
-
     await expect(share).resolves.toEqual({ shared: false, method: 'imessage' });
+    loseStageReply();
+    await expect(secondShare).resolves.toEqual({ shared: false, method: 'imessage' });
+    await expect(clear).resolves.toBeUndefined();
+
+    expect(shelf.size).toBe(0);
+    expect(blockedStage).toBe(false);
+    expect(mockStagePacket).toHaveBeenCalledTimes(2);
+    expect(mockClearStagedPackets).toHaveBeenCalledTimes(1);
     expect(mockShareToMessenger).not.toHaveBeenCalled();
+    expect(mockWriteSecretToClipboard).not.toHaveBeenCalled();
   });
 
   it('blocks Messages shares during a coalesced shelf clear and lets a failed clear be retried', async () => {
