@@ -10,6 +10,7 @@ import { parseOutcomeCoin } from 'lib/predictions/venues/hyperliquid-hip4/encodi
 import type { TokenPrices } from 'lib/prices/binance';
 
 import type { RewardsCandidateEvent } from './calculator';
+import { getRewardsLifecycleGeneration } from './store';
 import type { PendingRewardsActivity } from './types';
 import { parsePositiveUsd, valueMidenAssetUsd } from './valuation';
 
@@ -57,24 +58,43 @@ export interface TransferExclusionSets {
   txHashes: Set<string>;
 }
 
+type TransferEvidence = {
+  midenTxId?: string;
+  externalId?: string;
+  depositAddress?: string;
+  txHash?: string;
+};
+
+type RewardsTransactionEvidence = Pick<
+  ITransaction,
+  | 'accountId'
+  | 'amount'
+  | 'badgeNetwork'
+  | 'completedAt'
+  | 'consumeEntryPoint'
+  | 'dappOrigins'
+  | 'extraInputs'
+  | 'faucetId'
+  | 'id'
+  | 'initiatedAt'
+  | 'noteId'
+  | 'noteIds'
+  | 'recovered'
+  | 'restoredFromBackup'
+  | 'secondaryAccountId'
+  | 'status'
+  | 'transactionId'
+  | 'type'
+> & { consumedNotes?: ReadonlyArray<{ id: string }> };
+
 /**
  * Builds normalized lookup sets of identifiers belonging to Perps & Predictions funding transfers
  * and Earn Smart Withdraws so internal funding/withdraw legs are NEVER double-counted as Miden bridges.
  */
 export function buildTransferExclusionSets(
-  perpsTransfers: ReadonlyArray<{
-    midenTxId?: string;
-    externalId?: string;
-    depositAddress?: string;
-    txHash?: string;
-  }>,
-  predictionsTransfers: ReadonlyArray<{
-    midenTxId?: string;
-    externalId?: string;
-    depositAddress?: string;
-    txHash?: string;
-  }>,
-  earnWithdrawRows: readonly ITransaction[] = []
+  perpsTransfers: readonly TransferEvidence[],
+  predictionsTransfers: readonly TransferEvidence[],
+  earnWithdrawRows: readonly RewardsTransactionEvidence[] = []
 ): TransferExclusionSets {
   const midenIds = new Set<string>();
   const externalIds = new Set<string>();
@@ -106,7 +126,7 @@ export function buildTransferExclusionSets(
   return { midenIds, externalIds, addresses, txHashes };
 }
 
-function isExcludedByTransfers(row: ITransaction, exclusions: TransferExclusionSets): boolean {
+function isExcludedByTransfers(row: RewardsTransactionEvidence, exclusions: TransferExclusionSets): boolean {
   const keys = [normalizeIdKey(row.id), normalizeIdKey(row.transactionId)];
   if (keys.some(k => k && exclusions.midenIds.has(k))) return true;
 
@@ -144,7 +164,7 @@ function isExcludedByTransfers(row: ITransaction, exclusions: TransferExclusionS
   return hashCandidates.some(h => h && exclusions.txHashes.has(h));
 }
 
-function isConfirmedBridgedSend(row: ITransaction): boolean {
+function isConfirmedBridgedSend(row: RewardsTransactionEvidence): boolean {
   const ext = row.extraInputs;
   if (!ext || typeof ext.provider !== 'string') return false;
   switch (ext.provider) {
@@ -162,7 +182,7 @@ function isConfirmedBridgedSend(row: ITransaction): boolean {
 }
 
 export interface NormalizeMidenRowsInput {
-  rows: readonly ITransaction[];
+  rows: readonly RewardsTransactionEvidence[];
   accounts: readonly string[];
   perpsTransfers?: Parameters<typeof buildTransferExclusionSets>[0];
   predictionsTransfers?: Parameters<typeof buildTransferExclusionSets>[1];
@@ -201,7 +221,7 @@ export async function normalizeMidenTransactions(input: NormalizeMidenRowsInput)
   const earnWithdrawRows = eligible.filter(r => r.type === 'earn-withdraw' && r.extraInputs?.phase === 'received');
   const exclusions = buildTransferExclusionSets(perpsTransfers, predictionsTransfers, earnWithdrawRows);
 
-  const swapClaimsByOrder = new Map<string, ITransaction[]>();
+  const swapClaimsByOrder = new Map<string, RewardsTransactionEvidence[]>();
   const consumeTxByNoteId = new Map<string, { transactionId: string; accountId: string }>();
   for (const row of eligible) {
     if (row.type !== 'consume' || !isChainTxId(row.transactionId)) continue;
@@ -596,7 +616,7 @@ export function normalizeHyperCoreFills(input: NormalizeHyperCoreFillsInput): Re
  * for Pending-vs-Settled UI transparency. Zero points or streak are ever credited here.
  */
 export function extractPendingActivity(
-  rows: readonly ITransaction[],
+  rows: readonly RewardsTransactionEvidence[],
   accounts: readonly string[]
 ): PendingRewardsActivity[] {
   if (accounts.length === 0) return [];
@@ -668,27 +688,138 @@ export function extractPendingActivity(
   return pending.sort((a, b) => b.startedAt - a.startedAt).slice(0, 12);
 }
 
-/** Indexed Dexie read for settled Mainnet rewards evidence (never calls `transactions.toArray()`). */
+function projectRewardsTransaction(row: ITransaction): RewardsTransactionEvidence {
+  return {
+    accountId: row.accountId,
+    amount: row.amount,
+    badgeNetwork: row.badgeNetwork,
+    completedAt: row.completedAt,
+    consumeEntryPoint: row.consumeEntryPoint,
+    consumedNotes: Array.isArray(row.consumedNotes) ? row.consumedNotes.map(({ id }) => ({ id })) : undefined,
+    dappOrigins: row.dappOrigins,
+    extraInputs: row.extraInputs,
+    faucetId: row.faucetId,
+    id: row.id,
+    initiatedAt: row.initiatedAt,
+    noteId: row.noteId,
+    noteIds: row.noteIds,
+    recovered: row.recovered,
+    restoredFromBackup: row.restoredFromBackup,
+    secondaryAccountId: row.secondaryAccountId,
+    status: row.status,
+    transactionId: row.transactionId,
+    type: row.type
+  };
+}
+
+async function readTransactionEvidence(accounts: readonly string[]) {
+  const pendingStatuses = [
+    ITransactionStatus.Queued,
+    ITransactionStatus.GeneratingTransaction,
+    ITransactionStatus.Unconfirmed
+  ];
+  const keys = [
+    ...REWARDS_EVIDENCE_ROW_TYPES.map(type => ['mainnet', ITransactionStatus.Completed, type]),
+    ...pendingStatuses.flatMap(status => PENDING_EVIDENCE_ROW_TYPES.map(type => ['mainnet', status, type]))
+  ];
+  const rows: RewardsTransactionEvidence[] = [];
+  await Repo.transactions
+    .where('[badgeNetwork+status+type]')
+    .anyOf(keys)
+    .each(row => {
+      if (
+        !row.restoredFromBackup &&
+        !row.recovered &&
+        accounts.some(account => compareAccountIds(account, row.accountId))
+      ) {
+        rows.push(projectRewardsTransaction(row));
+      }
+    });
+  return {
+    settled: rows.filter(row => row.status === ITransactionStatus.Completed),
+    pending: extractPendingActivity(rows, accounts)
+  };
+}
+
+async function readTransferEvidence(table: typeof Repo.perpsTransfers | typeof Repo.predictionsTransfers) {
+  const evidence: TransferEvidence[] = [];
+  await table.each(({ midenTxId, externalId, depositAddress, txHash }) => {
+    evidence.push({ midenTxId, externalId, depositAddress, txHash });
+  });
+  return evidence;
+}
+
+interface RewardsHistory {
+  revisions: ReadonlyArray<string | undefined>;
+  transactions: Awaited<ReturnType<typeof readTransactionEvidence>>;
+  perpsTransfers: TransferEvidence[];
+  predictionsTransfers: TransferEvidence[];
+}
+
+interface RewardsHistoryCache {
+  identity: string;
+  snapshot?: RewardsHistory;
+  pending?: Promise<RewardsHistory>;
+}
+
+let rewardsHistory: RewardsHistoryCache | undefined;
+
+export function clearRewardsHistory(): void {
+  rewardsHistory = undefined;
+}
+
+function readRewardsHistory(accounts: readonly string[]): Promise<RewardsHistory> {
+  const identity = JSON.stringify([getRewardsLifecycleGeneration(), [...accounts].sort()]);
+  const cache = rewardsHistory?.identity === identity ? rewardsHistory : (rewardsHistory = { identity });
+  if (cache.pending) return cache.pending;
+
+  // The revision and its rows must be read in the same transaction.
+  const transferTables = [Repo.perpsTransfers, Repo.predictionsTransfers];
+  cache.pending = Repo.db
+    .transaction('r', [Repo.rewardsEvidenceRevisions, Repo.transactions, ...transferTables], async () => {
+      const revisions = (
+        await Repo.rewardsEvidenceRevisions.bulkGet([
+          Repo.Table.Transactions,
+          Repo.Table.PerpsTransfers,
+          Repo.Table.PredictionsTransfers
+        ])
+      ).map(row => row?.revision);
+      const previous = cache.snapshot;
+      const [transactions, perpsTransfers, predictionsTransfers] = await Promise.all([
+        previous && previous.revisions[0] === revisions[0] ? previous.transactions : readTransactionEvidence(accounts),
+        previous && previous.revisions[1] === revisions[1]
+          ? previous.perpsTransfers
+          : readTransferEvidence(Repo.perpsTransfers),
+        previous && previous.revisions[2] === revisions[2]
+          ? previous.predictionsTransfers
+          : readTransferEvidence(Repo.predictionsTransfers)
+      ]);
+      return { revisions, transactions, perpsTransfers, predictionsTransfers };
+    })
+    .then(snapshot => {
+      cache.snapshot = snapshot;
+      return snapshot;
+    })
+    .finally(() => {
+      cache.pending = undefined;
+    });
+  return cache.pending;
+}
+
+/** Settled Mainnet evidence is revalued with current prices even when the underlying rows are unchanged. */
 export async function readSettledMidenTransactions(
   accounts: readonly string[],
   prices?: TokenPrices,
   nativeFaucetId?: string | null
 ): Promise<RewardsCandidateEvent[]> {
   if (accounts.length === 0) return [];
-  const [txRows, pTransfers, prTransfers] = await Promise.all([
-    Repo.transactions
-      .where('[badgeNetwork+status+type]')
-      .anyOf(REWARDS_EVIDENCE_ROW_TYPES.map(type => ['mainnet', ITransactionStatus.Completed, type]))
-      .toArray(),
-    Repo.perpsTransfers.toArray(),
-    Repo.predictionsTransfers.toArray()
-  ]);
+  const history = await readRewardsHistory(accounts);
 
   return normalizeMidenTransactions({
-    rows: txRows,
+    rows: history.transactions.settled,
     accounts,
-    perpsTransfers: pTransfers,
-    predictionsTransfers: prTransfers,
+    perpsTransfers: history.perpsTransfers,
+    predictionsTransfers: history.predictionsTransfers,
     prices,
     nativeFaucetId
   });
@@ -697,15 +828,5 @@ export async function readSettledMidenTransactions(
 /** Indexed Dexie read for Pending-vs-Settled activity UI (never scans non-evidence rows). */
 export async function readPendingMidenActivity(accounts: readonly string[]): Promise<PendingRewardsActivity[]> {
   if (accounts.length === 0) return [];
-  const statuses = [
-    ITransactionStatus.Queued,
-    ITransactionStatus.GeneratingTransaction,
-    ITransactionStatus.Unconfirmed,
-    ITransactionStatus.Completed
-  ];
-  const keys = statuses.flatMap(status =>
-    PENDING_EVIDENCE_ROW_TYPES.map(type => ['mainnet', status, type] as [string, ITransactionStatus, ITransactionType])
-  );
-  const rows = await Repo.transactions.where('[badgeNetwork+status+type]').anyOf(keys).toArray();
-  return extractPendingActivity(rows, accounts);
+  return (await readRewardsHistory(accounts)).transactions.pending;
 }

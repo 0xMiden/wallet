@@ -7,6 +7,7 @@ import { encodeOutcome, outcomeCoin } from 'lib/predictions/venues/hyperliquid-h
 
 import {
   buildTransferExclusionSets,
+  clearRewardsHistory,
   extractPendingActivity,
   isChainTxId,
   normalizeHyperCoreFills,
@@ -16,11 +17,17 @@ import {
   REWARDS_EVIDENCE_ROW_TYPES
 } from './evidence';
 import { SEASON_1_START_MS } from './seasons';
+import * as valuation from './valuation';
 
 jest.mock('lib/miden/swap/tokens', () => ({
   ...jest.requireActual('lib/miden/swap/tokens'),
   isSwapPair: jest.fn(() => true)
 }));
+
+jest.mock('./valuation', () => {
+  const actual = jest.requireActual<typeof valuation>('./valuation');
+  return { ...actual, valueMidenAssetUsd: jest.fn(actual.valueMidenAssetUsd) };
+});
 
 const CHAIN_TX_1 = '0x' + '1'.repeat(64);
 const CHAIN_TX_2 = '0x' + '2'.repeat(64);
@@ -618,8 +625,8 @@ describe('rewards/evidence', () => {
 
     await Repo.transactions.bulkPut([oldOwnedName, queuedName]);
     const where = jest.spyOn(Repo.transactions, 'where');
-    const perpsScan = jest.spyOn(Repo.perpsTransfers, 'toArray');
-    const predictionsScan = jest.spyOn(Repo.predictionsTransfers, 'toArray');
+    const perpsScan = jest.spyOn(Repo.perpsTransfers, 'each');
+    const predictionsScan = jest.spyOn(Repo.predictionsTransfers, 'each');
     try {
       const read = async () => ({
         settled: await readSettledMidenTransactions(['acc1']),
@@ -644,28 +651,129 @@ describe('rewards/evidence', () => {
     }
   });
 
+  it('refreshes completed, deleted, and imported evidence after writes from another wallet view', async () => {
+    const name: ITransaction = {
+      id: 'peer-name',
+      accountId: 'acc1',
+      badgeNetwork: 'mainnet',
+      type: 'register-name',
+      transactionId: CHAIN_TX_1,
+      status: ITransactionStatus.Unconfirmed,
+      initiatedAt: 1_720_000_000,
+      displayIcon: 'DEFAULT',
+      extraInputs: { phase: 'submitting' }
+    };
+    const peer = Repo.createSchemaFor(Repo.db.name);
+    const peerTransactions = peer.table<ITransaction, string>(Repo.Table.Transactions);
+    try {
+      await peerTransactions.put(name);
+      await expect(readPendingMidenActivity(['acc1'])).resolves.toMatchObject([{ id: 'pending-name:peer-name' }]);
+
+      await peerTransactions.update(name.id, {
+        status: ITransactionStatus.Completed,
+        extraInputs: { phase: 'owned' }
+      });
+      await expect(readPendingMidenActivity(['acc1'])).resolves.toEqual([]);
+      await expect(readSettledMidenTransactions(['acc1'])).resolves.toMatchObject([{ id: `miden-name:${CHAIN_TX_1}` }]);
+
+      const readHistory = jest.spyOn(Repo.transactions, 'where');
+      try {
+        await expect(
+          peer.transaction('rw', peerTransactions, async () => {
+            await peerTransactions.delete(name.id);
+            throw new Error('test rollback');
+          })
+        ).rejects.toThrow('test rollback');
+        await expect(readSettledMidenTransactions(['acc1'])).resolves.toHaveLength(1);
+        expect(readHistory).not.toHaveBeenCalled();
+      } finally {
+        readHistory.mockRestore();
+      }
+
+      await peerTransactions.delete(name.id);
+      await expect(readSettledMidenTransactions(['acc1'])).resolves.toEqual([]);
+      await peerTransactions.put({ ...name, status: ITransactionStatus.Completed, extraInputs: { phase: 'owned' } });
+      await expect(readSettledMidenTransactions(['acc1'])).resolves.toHaveLength(1);
+
+      const dump = await Repo.exportDb();
+      await Repo.importDb(dump);
+      await expect(readSettledMidenTransactions(['acc1'])).resolves.toEqual([]);
+      await expect(readPendingMidenActivity(['acc1'])).resolves.toEqual([]);
+    } finally {
+      peer.close();
+      await Repo.transactions.delete(name.id);
+    }
+  });
+
+  it('revalues cached activity and refreshes transfer exclusions independently of transactions', async () => {
+    const send: ITransaction = {
+      id: 'history-send',
+      accountId: 'acc1',
+      secondaryAccountId: 'external-recipient',
+      badgeNetwork: 'mainnet',
+      type: 'send',
+      transactionId: CHAIN_TX_1,
+      faucetId: NATIVE_FAUCET,
+      amount: 30_000_000n,
+      status: ITransactionStatus.Completed,
+      initiatedAt: 1_720_000_000,
+      displayIcon: 'SEND'
+    };
+    const peer = Repo.createSchemaFor(Repo.db.name);
+    const peerTransfers = peer.table<Parameters<typeof Repo.perpsTransfers.put>[0], string>(Repo.Table.PerpsTransfers);
+    const quote = jest.mocked(valuation.valueMidenAssetUsd).mockResolvedValue(30);
+    const readHistory = jest.spyOn(Repo.transactions, 'where');
+    try {
+      await Repo.transactions.put(send);
+      await expect(readSettledMidenTransactions(['acc1'])).resolves.toMatchObject([{ notionalUsd: 30 }]);
+      readHistory.mockClear();
+
+      quote.mockResolvedValue(40);
+      await expect(readSettledMidenTransactions(['acc1'])).resolves.toMatchObject([{ notionalUsd: 40 }]);
+      await peerTransfers.put({
+        id: 'history-transfer',
+        accountId: 'acc1',
+        burnerIndex: 0,
+        burnerAddress: 'burner-0',
+        direction: 'deposit',
+        rail: 'near-intents',
+        status: 'completed',
+        amountUsd: '30',
+        midenTxId: CHAIN_TX_1,
+        createdAt: 1_720_000_000,
+        updatedAt: 1_720_000_000
+      });
+      await expect(readSettledMidenTransactions(['acc1'])).resolves.toEqual([]);
+
+      await peerTransfers.clear();
+      await expect(readSettledMidenTransactions(['acc1'])).resolves.toMatchObject([{ notionalUsd: 40 }]);
+      expect(readHistory).not.toHaveBeenCalled();
+    } finally {
+      quote.mockImplementation(jest.requireActual<typeof valuation>('./valuation').valueMidenAssetUsd);
+      readHistory.mockRestore();
+      peer.close();
+      await Repo.perpsTransfers.delete('history-transfer');
+      await Repo.transactions.delete(send.id);
+    }
+  });
+
   it('uses indexed [badgeNetwork+status+type] queries and extracts pending non-crediting rows', async () => {
-    const anyOfSpy = jest.fn(() => ({ toArray: jest.fn(async () => []) }));
+    clearRewardsHistory();
+    const anyOfSpy = jest.fn(() => ({ each: jest.fn(async () => undefined) }));
     const origWhere = Repo.transactions.where;
     (Repo.transactions as any).where = jest.fn(() => ({ anyOf: anyOfSpy }));
-    const origPerpsToArray = Repo.perpsTransfers.toArray;
-    const origPredToArray = Repo.predictionsTransfers.toArray;
-    (Repo.perpsTransfers as any).toArray = jest.fn(async () => []);
-    (Repo.predictionsTransfers as any).toArray = jest.fn(async () => []);
-
     try {
       await readSettledMidenTransactions(['acc1']);
       expect(Repo.transactions.where).toHaveBeenCalledWith('[badgeNetwork+status+type]');
       expect(anyOfSpy).toHaveBeenCalledWith(
-        REWARDS_EVIDENCE_ROW_TYPES.map(t => ['mainnet', ITransactionStatus.Completed, t])
+        expect.arrayContaining(REWARDS_EVIDENCE_ROW_TYPES.map(t => ['mainnet', ITransactionStatus.Completed, t]))
       );
 
       await readPendingMidenActivity(['acc1']);
       expect(Repo.transactions.where).toHaveBeenCalledWith('[badgeNetwork+status+type]');
     } finally {
       (Repo.transactions as any).where = origWhere;
-      (Repo.perpsTransfers as any).toArray = origPerpsToArray;
-      (Repo.predictionsTransfers as any).toArray = origPredToArray;
+      clearRewardsHistory();
     }
 
     const pending = extractPendingActivity(

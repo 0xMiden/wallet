@@ -24,6 +24,7 @@ import { selectPerpsConfig, selectPredictionsConfig, selectRewardsConfig } from 
 import { computeSeasonalRewards, type ComputeRewardsResult, type RewardsCandidateEvent } from './calculator';
 import { resolveRewardsEligibility } from './eligibility';
 import {
+  clearRewardsHistory,
   isChainTxId,
   normalizeHyperCoreFills,
   readPendingMidenActivity,
@@ -1091,6 +1092,7 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
 
     if (!deps.isMainnet() || !eligibility.isMainnet || rewardsCfg?.enabled === false) {
       // Fail closed off-mainnet / under custom endpoint overrides / remote kill switch: purge in-memory UI exposure.
+      clearRewardsHistory();
       useRewardsStore.getState().resetMemory();
       useRewardsStore.setState({ eligibility });
       return;
@@ -1393,6 +1395,7 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
 
   function resetMemory(): void {
     invalidateRewardsLifecycle();
+    clearRewardsHistory();
     dirty = false;
     pendingForceSecondary = false;
     activeIngestedEvents.clear();

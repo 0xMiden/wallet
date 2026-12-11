@@ -222,7 +222,7 @@ describe('transactions upgrades', () => {
     expect(byId['restored-spent']).toMatchObject({ relayAttempts: 4, nextRelayAt: now + 1800 });
     expect(byId['undelivered-unspent']).toMatchObject({ relayAttempts: 2, nextRelayAt: now + 1800 });
     for (const row of Object.values(byId)) expect(row).not.toHaveProperty('badgeEvidenceRevision');
-    expect(repo!.db.verno).toBe(4);
+    expect(repo!.db.verno).toBe(4.1);
 
     repo!.db.close();
     await Dexie.delete(DB_NAME);
@@ -269,7 +269,7 @@ describe('transactions upgrades', () => {
     });
 
     await repo!.db.open();
-    expect(repo!.db.verno).toBe(4);
+    expect(repo!.db.verno).toBe(4.1);
     expect(written).toEqual([]);
     expect((await repo!.transactions.get('send-v33'))?.resultBytes).toBeDefined();
     expect(await repo!.spendingLimits.get('acc')).toMatchObject({ limit: '50' });
@@ -397,7 +397,7 @@ describe('transactions upgrades', () => {
     });
 
     await repo!.db.open();
-    expect(repo!.db.verno).toBe(4);
+    expect(repo!.db.verno).toBe(4.1);
     expect(written).toEqual([]);
     expect((await repo!.transactions.get('v39-row'))?.resultBytes).toEqual(new Uint8Array(1024));
     expect(await repo!.predictionsTransfers.get('pred-v39')).toMatchObject({ status: 'completed' });

@@ -46,7 +46,18 @@ export enum Table {
   RecipientHistory = 'recipientHistory',
   PerpsTransfers = 'perpsTransfers',
   PredictionsTransfers = 'predictionsTransfers',
-  RewardsReceipts = 'rewardsReceipts'
+  RewardsReceipts = 'rewardsReceipts',
+  RewardsEvidenceRevisions = 'rewardsEvidenceRevisions'
+}
+
+type RewardsEvidenceSource = Table.Transactions | Table.PerpsTransfers | Table.PredictionsTransfers;
+interface RewardsEvidenceRevision {
+  source: RewardsEvidenceSource;
+  revision: string;
+}
+
+function isRewardsEvidenceSource(name: string): name is RewardsEvidenceSource {
+  return name === Table.Transactions || name === Table.PerpsTransfers || name === Table.PredictionsTransfers;
 }
 
 /**
@@ -525,6 +536,8 @@ function defineSchema(target: Dexie): void {
     [Table.RewardsReceipts]: REWARDS_RECEIPTS_V4_STORE
   });
 
+  target.version(4.1).stores({ [Table.RewardsEvidenceRevisions]: 'source' });
+
   // Every new transaction row is inserted with add or bulkAdd, so the placeable-`initiatedAt` check
   // (#1007) sits on `add` alone. It is a middleware, not a `creating` hook, because any hook routes
   // every put, so every `.modify()` and `.update()`, through a read of the rows it replaces.
@@ -572,8 +585,52 @@ function defineSchema(target: Dexie): void {
 function buildTridentDb(name: string): Dexie {
   const target = new Dexie(name, { modifyChunkSize: 25 });
   defineSchema(target);
+  installRewardsEvidenceRevisions(target);
   installWalletStorageDiagnostics(target);
   return target;
+}
+
+function installRewardsEvidenceRevisions(target: Dexie): void {
+  const writes = new WeakMap<DBCoreTransaction, Map<RewardsEvidenceSource, Promise<void>>>();
+  target.use({
+    stack: 'dbcore',
+    name: 'RewardsEvidenceRevisions',
+    create: down => ({
+      ...down,
+      transaction(stores, mode, options) {
+        if (mode !== 'readwrite' || !stores.some(isRewardsEvidenceSource)) {
+          return down.transaction(stores, mode, options);
+        }
+        const trans = down.transaction([...new Set([...stores, Table.RewardsEvidenceRevisions])], mode, options);
+        writes.set(trans, new Map());
+        return trans;
+      },
+      table(name) {
+        const table = down.table(name);
+        if (!isRewardsEvidenceSource(name)) return table;
+        return {
+          ...table,
+          mutate(req) {
+            // Upgrade transactions start before this schema exists and cannot have a live Rewards reader.
+            const revisions = writes.get(req.trans);
+            if (!revisions || recipientProjectionWrites.has(req.trans)) return table.mutate(req);
+            let revision = revisions.get(name);
+            if (!revision) {
+              const value: RewardsEvidenceRevision = { source: name, revision: crypto.randomUUID() };
+              revision = down
+                .table(Table.RewardsEvidenceRevisions)
+                .mutate({ type: 'put', trans: req.trans, values: [value] })
+                .then(result => {
+                  if (result.numFailures > 0) throw result.failures[0];
+                });
+              revisions.set(name, revision);
+            }
+            return revision.then(() => table.mutate(req));
+          }
+        };
+      }
+    })
+  });
 }
 
 function walletTableOwner(name: string): StorageOwner | undefined {
@@ -683,6 +740,9 @@ function installWalletStorageDiagnostics(target: Dexie): void {
 export const db = buildTridentDb('TridentMain');
 
 export const transactions = db.table<ITransaction, string>(Table.Transactions);
+export const rewardsEvidenceRevisions = db.table<RewardsEvidenceRevision, RewardsEvidenceSource>(
+  Table.RewardsEvidenceRevisions
+);
 
 interface RecipientHistoryProgress {
   id: 'history';
