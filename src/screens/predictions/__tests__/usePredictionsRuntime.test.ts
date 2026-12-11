@@ -25,7 +25,7 @@ jest.mock('lib/mobile/native-notifications', () => ({
 }));
 jest.mock('lib/platform', () => {
   const actual = jest.requireActual('lib/platform');
-  return { ...actual, isExtension: jest.fn(actual.isExtension) };
+  return { ...actual, isExtension: jest.fn(() => false) };
 });
 jest.mock('webextension-polyfill', () => {
   const mock = jest.requireActual('../../../../__mocks__/webextension-polyfill').default;
@@ -126,6 +126,7 @@ const mockFetchSettledOutcomes = jest.fn().mockResolvedValue({});
 const mockFetchOpenOrders = jest.fn().mockResolvedValue([]);
 const mockReconcilePendingOrders = jest.fn().mockResolvedValue(undefined);
 const mockFetchUserFillsByTime = jest.fn().mockResolvedValue([]);
+const mockFetchSettledOutcomes = jest.fn().mockResolvedValue({});
 
 const createdClients: Array<{ venueId: string }> = [];
 const mockCreateVenueClient = jest.fn();
@@ -166,6 +167,7 @@ describe('usePredictionsRuntime', () => {
     });
     mockFetchOpenOrders.mockResolvedValue([]);
     mockFetchUserFillsByTime.mockResolvedValue([]);
+    mockFetchSettledOutcomes.mockResolvedValue({});
     createdClients.length = 0;
     mockDispose = undefined;
     act(() => {
@@ -178,6 +180,44 @@ describe('usePredictionsRuntime', () => {
         questionGroups: []
       });
     });
+  });
+
+  it('refreshes consent after the mounted runtime recovers its storage listener', async () => {
+    const extension = jest.spyOn(platform, 'isExtension').mockReturnValue(true);
+    const attach = jest.mocked(browser.storage.onChanged.addListener);
+    attach.mockImplementationOnce(() => {
+      throw new Error('Extension storage listener is temporarily unavailable');
+    });
+    const { status, currentAccount } = useWalletStore.getState();
+    const key = buildPredictionsPrefsStorageKey(mockAccountPublicKey, 'testnet');
+    const storage = getStorageProvider();
+    await storage.set({ [VAULT_KEY_PASSWORD_STORAGE_KEY]: 'test-vault', [key]: { acceptedTermsVersion: '1' } });
+    usePredictionsStore.getState().resetOnLock();
+    useWalletStore.setState({
+      status: WalletStatus.Ready,
+      currentAccount: { publicKey: mockAccountPublicKey } as never
+    });
+
+    jest.useFakeTimers();
+    const { unmount } = renderHook(() => usePredictionsRuntime({ skipAlerts: true }));
+    try {
+      await act(async () => jest.advanceTimersByTimeAsync(10));
+      expect(usePredictionsStore.getState()).toMatchObject({ prefsHydratedScopeKey: key, acceptedTermsVersion: '1' });
+      expect(attach).toHaveBeenCalledTimes(1);
+
+      await storage.set({ [key]: {} });
+      await act(async () => jest.advanceTimersByTimeAsync(45_000));
+
+      expect(usePredictionsStore.getState().acceptedTermsVersion).toBeUndefined();
+      expect(attach).toHaveBeenCalledTimes(2);
+    } finally {
+      unmount();
+      usePredictionsStore.getState().resetOnLock();
+      useWalletStore.setState({ status, currentAccount });
+      await storage.set({ [key]: undefined, [VAULT_KEY_PASSWORD_STORAGE_KEY]: undefined });
+      jest.useRealTimers();
+      extension.mockRestore();
+    }
   });
 
   it('does not fetch markets or balances with no configured venue', async () => {
@@ -313,41 +353,6 @@ describe('usePredictionsRuntime', () => {
     expect(result.current.canOpenPredictions).toBe(true);
     unmount();
     expect(mockResetWs).toHaveBeenCalled();
-  });
-
-  it('refreshes consent after the mounted runtime recovers its storage listener', async () => {
-    const extension = jest.spyOn(platform, 'isExtension').mockReturnValue(true);
-    const attach = jest.mocked(browser.storage.onChanged.addListener);
-    attach.mockImplementationOnce(() => {
-      throw new Error('Extension storage listener is temporarily unavailable');
-    });
-    const { status, currentAccount } = useWalletStore.getState();
-    const key = buildPredictionsPrefsStorageKey(mockAccountPublicKey, 'testnet');
-    const storage = getStorageProvider();
-    await storage.set({ [VAULT_KEY_PASSWORD_STORAGE_KEY]: 'test-vault', [key]: { acceptedTermsVersion: '1' } });
-    usePredictionsStore.getState().resetOnLock();
-    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: mockAccountPublicKey } as never });
-
-    jest.useFakeTimers();
-    const { unmount } = renderHook(() => usePredictionsRuntime({ skipAlerts: true }));
-    try {
-      await act(async () => jest.advanceTimersByTimeAsync(10));
-      expect(usePredictionsStore.getState()).toMatchObject({ prefsHydratedScopeKey: key, acceptedTermsVersion: '1' });
-      expect(attach).toHaveBeenCalledTimes(1);
-
-      await storage.set({ [key]: {} });
-      await act(async () => jest.advanceTimersByTimeAsync(45_000));
-
-      expect(usePredictionsStore.getState().acceptedTermsVersion).toBeUndefined();
-      expect(attach).toHaveBeenCalledTimes(2);
-    } finally {
-      unmount();
-      usePredictionsStore.getState().resetOnLock();
-      useWalletStore.setState({ status, currentAccount });
-      await storage.set({ [key]: undefined, [VAULT_KEY_PASSWORD_STORAGE_KEY]: undefined });
-      jest.useRealTimers();
-      extension.mockRestore();
-    }
   });
 
   it('can suppress private alert reads without suppressing snapshot refreshes', async () => {
@@ -1059,6 +1064,9 @@ describe('usePredictionsRuntime', () => {
   });
 
   it('reuses one shared PredictionVenueClient without WS teardown across parent/child Pulse and Predictions handoffs', async () => {
+    jest.useFakeTimers();
+    const startTimer = jest.spyOn(globalThis, 'setInterval');
+    const clearTimer = jest.spyOn(globalThis, 'clearInterval');
     mockDispose = jest.fn();
     const hydratePrefsSpy = jest.spyOn(usePredictionsStore.getState(), 'hydratePrefs');
     try {
@@ -1075,16 +1083,23 @@ describe('usePredictionsRuntime', () => {
       await waitFor(() => expect(mockCreateVenueClient).toHaveBeenCalledTimes(1));
       await waitFor(() => expect(mockFetchMarkets).toHaveBeenCalledTimes(1));
       expect(mockDispose).not.toHaveBeenCalled();
+      expect(mockResetWs).not.toHaveBeenCalled();
 
+      const initialMarketPoller = startTimer.mock.calls.findIndex(([, delay]) => delay === 15_000);
+      expect(initialMarketPoller).toBeGreaterThanOrEqual(0);
+      const initialTimer = startTimer.mock.results[initialMarketPoller]!.value;
       rerender({ showChild: true });
+      expect(clearTimer).toHaveBeenCalledWith(initialTimer);
       await waitFor(() => expect(hydratePrefsSpy).toHaveBeenCalledTimes(1));
       expect(mockCreateVenueClient).toHaveBeenCalledTimes(1);
       expect(mockDispose).not.toHaveBeenCalled();
+      expect(mockResetWs).not.toHaveBeenCalled();
 
       rerender({ showChild: false });
       await Promise.resolve();
       expect(mockCreateVenueClient).toHaveBeenCalledTimes(1);
       expect(mockDispose).not.toHaveBeenCalled();
+      expect(mockResetWs).not.toHaveBeenCalled();
       expect(hydratePrefsSpy).toHaveBeenCalledTimes(1);
 
       unmount();
@@ -1092,6 +1107,28 @@ describe('usePredictionsRuntime', () => {
       expect(mockDispose).toHaveBeenCalledTimes(1);
     } finally {
       hydratePrefsSpy.mockRestore();
+      startTimer.mockRestore();
+      clearTimer.mockRestore();
+      jest.useRealTimers();
     }
+  });
+
+  it('resets the idle Predictions socket before the next account polls during a route handoff', async () => {
+    const { rerender } = renderHook(
+      ({ showChild }: { showChild: boolean }) => {
+        usePredictionsRuntime({ active: !showChild, publicOnly: true, skipAlerts: true });
+        usePredictionsRuntime({ active: showChild });
+      },
+      { initialProps: { showChild: false } }
+    );
+    await waitFor(() => expect(usePredictionsStore.getState().markets).toHaveLength(1));
+    expect(mockResetWs).not.toHaveBeenCalled();
+
+    mockAccountPublicKey = 'mid1nextaccount';
+    rerender({ showChild: true });
+
+    await waitFor(() => expect(mockFetchMarkets).toHaveBeenCalledTimes(2));
+    expect(mockResetWs).toHaveBeenCalledTimes(1);
+    expect(mockResetWs.mock.invocationCallOrder[0]).toBeLessThan(mockFetchMarkets.mock.invocationCallOrder[1]!);
   });
 });
