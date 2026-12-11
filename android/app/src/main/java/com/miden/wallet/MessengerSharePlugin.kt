@@ -1,5 +1,6 @@
 package com.miden.wallet
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -40,13 +41,20 @@ class MessengerSharePlugin : Plugin() {
             putExtra(Intent.EXTRA_TEXT, body)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        if (isTargetAvailable(targetPackage, targeted)) {
-            context.startActivity(targeted)
-            call.resolve(JSObject().put("opened", true))
+        if (!isTargetAvailable(targetPackage, targeted)) {
+            call.resolve(JSObject().put("opened", false))
             return
         }
 
-        call.resolve(JSObject().put("opened", false))
+        val opened = try {
+            context.startActivity(targeted)
+            true
+        } catch (_: ActivityNotFoundException) {
+            false
+        } catch (_: SecurityException) {
+            false
+        }
+        call.resolve(JSObject().put("opened", opened))
     }
 
     private fun isPackageInstalled(pm: PackageManager, packageName: String): Boolean =

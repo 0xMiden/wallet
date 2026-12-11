@@ -165,14 +165,22 @@ class RedPacketShareAndClaimTest {
         assertTrue(MessengerShareLogic.supportedChannels().containsAll(listOf("telegram", "whatsapp", "signal")))
         assertFalse(MessengerShareLogic.supportedChannels().contains("imessage"))
         assertFalse(MessengerShareLogic.supportedChannels().contains("discord"))
+        assertMessengerLaunchFailureReturnsUnavailable(launched)
     }
 
     @Test
     fun messengerLaunchFailureReturnsUnavailable() {
         val launched = ActivityScenario.launch(MainActivity::class.java)
         scenario = launched
+        assertMessengerLaunchFailureReturnsUnavailable(launched)
+    }
+
+    private fun assertMessengerLaunchFailureReturnsUnavailable(launched: ActivityScenario<MainActivity>) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val failures = listOf(ActivityNotFoundException("Test target disappeared"), SecurityException("Test target denied launch"))
+        val failures = listOf(
+            ActivityNotFoundException("Test target disappeared"),
+            SecurityException("Test target denied launch"),
+        )
         for (failure in failures) {
             val monitor = object : ActivityMonitor() {
                 override fun onStartActivity(intent: Intent): ActivityResult = throw failure
