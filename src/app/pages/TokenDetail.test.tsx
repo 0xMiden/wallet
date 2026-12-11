@@ -2714,6 +2714,31 @@ describe('position profit and loss', () => {
     expect(mockUseTrackedPosition).not.toHaveBeenCalled();
   });
 
+  it('returns from an alert-triggered swap to the original token without reopening the trade', () => {
+    const pathname = `/token-detail/${TOKEN_ID}`;
+    mockSwapEnabledOverride = true;
+    mockLocation = { pathname, search: '?action=trade&alertId=a1' };
+    let source = mockLocation;
+    mockNavigate.mockImplementation((to, action) => {
+      if (action === 'replace') source = { pathname: typeof to === 'string' ? to : to.pathname, search: '' };
+    });
+    try {
+      const original = renderPage();
+      expect(mockNavigate).toHaveBeenCalledWith({ pathname: '/swap', search: `?to=${TOKEN_ID}` });
+      original.unmount();
+
+      mockLocation = source;
+      const returned = renderPage();
+      expect(mockLocation).toEqual({ pathname, search: '' });
+      expect(mockNavigate.mock.calls.filter(([to]) => to?.pathname === '/swap')).toHaveLength(1);
+      returned.unmount();
+    } finally {
+      mockNavigate.mockReset();
+      mockLocation = { pathname: '', search: '' };
+      mockSwapEnabledOverride = undefined;
+    }
+  });
+
   it('guards Spot ?action=trade with isSwapEnabled() and replaces query when disabled', () => {
     try {
       mockSwapEnabledOverride = false;

@@ -11,6 +11,7 @@ import { useFlowPresentation, useRegisterCommandFlowBack } from 'components/flow
 import { Navigator, NavigatorProvider, Route, useNavigator } from 'components/Navigator';
 import { SpendingLimitChallenge, SpendingLimitChallengeProps } from 'components/SpendingLimitChallenge';
 import { Notice } from 'components/ui/Notice';
+import { parseAlertDeepLink } from 'lib/alerts/deep-link';
 import { confirmSensitiveAction } from 'lib/biometric';
 import { amountExceedsTokenDecimals, formatBigInt, stringToBigInt, typedAmountExceedsBalance } from 'lib/i18n/numbers';
 import { initiateSwapTransaction, requestSWTransactionProcessing } from 'lib/miden/activity';
@@ -95,7 +96,8 @@ const SwapManager: React.FC<SwapManagerProps> = ({ defaultPair, onBusyChange }) 
   const savedSwap = savedDraft?.engine === 'swap' ? savedDraft : undefined;
   const autoReviewPending = useRef(Boolean(savedSwap?.autoReview));
   const { navigateTo, goBack, cardStack } = useNavigator();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
+  const handledAlertRoute = useRef<string | undefined>(undefined);
   const { publicKey } = useAccount();
   const activeAccount = useRef(publicKey);
   activeAccount.current = publicKey;
@@ -240,6 +242,40 @@ const SwapManager: React.FC<SwapManagerProps> = ({ defaultPair, onBusyChange }) 
   // user arrives at /swap (after this screen mounted inside the Home stack), and
   // a step reported before then would land in no flow at all.
   const currentStep = cardStack[cardStack.length - 1]?.name;
+
+  useEffect(() => {
+    if (pathname !== '/swap' || !search) {
+      handledAlertRoute.current = undefined;
+      return;
+    }
+    if (handledAlertRoute.current === search) return;
+    handledAlertRoute.current = search;
+
+    if (savedSwap || offerAmount || requestAmount || submitting || spendingLimitChallenge !== undefined) return;
+    if (currentStep !== SwapFlowStep.SwapAmounts) return;
+    const route = parseAlertDeepLink(pathname + search);
+    const faucetId = new URLSearchParams(route.search).get('to');
+    const request = getSwapTokenByFaucetId(faucetId ?? undefined);
+    if (!request) return;
+    const partners = getSwapPartners(request.faucetId);
+    const offer =
+      partners.find(token => normalizedFaucetId(token.faucetId) === normalizedFaucetId(offerToken.faucetId)) ??
+      partners[0];
+    if (!offer) return;
+
+    setOfferToken(offer);
+    setRequestToken(request);
+  }, [
+    currentStep,
+    offerAmount,
+    offerToken.faucetId,
+    pathname,
+    requestAmount,
+    savedSwap,
+    search,
+    spendingLimitChallenge,
+    submitting
+  ]);
   useEffect(() => {
     if (!onSwapRoute) return;
     if (currentStep === SwapFlowStep.SwapAmounts) flowRef.current?.step('swap_amounts');

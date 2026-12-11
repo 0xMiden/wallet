@@ -12,7 +12,13 @@ import { PredictionsEventDetail } from '../PredictionsEventDetail';
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string) => k, i18n: { resolvedLanguage: 'en' } })
 }));
-jest.mock('lib/woozie', () => ({ navigate: jest.fn(), goBack: jest.fn() }));
+let mockAlertRoute = { pathname: '', search: '' };
+jest.mock('lib/woozie', () => ({
+  navigate: jest.fn(),
+  goBack: jest.fn(),
+  useLocation: () => mockAlertRoute,
+  HistoryAction: { Replace: 'replace' }
+}));
 jest.mock('app/hooks/useBackWithFallback', () => ({ useBackWithFallback: () => jest.fn() }));
 let mockPresentation: 'mobile' | 'command' = 'mobile';
 jest.mock('components/flow/FlowPresentation', () => ({
@@ -91,6 +97,7 @@ describe('PredictionsEventDetail', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    mockAlertRoute = { pathname: '', search: '' };
     mockCloseOnly = false;
     mockPresentation = 'mobile';
     act(() => {
@@ -142,6 +149,13 @@ describe('PredictionsEventDetail', () => {
         burnerSnapshots: {}
       });
     });
+  });
+
+  it('replaces the Prediction alert action before opening the trade', () => {
+    mockAlertRoute = { pathname: '/predictions/event/103', search: '?action=trade&side=1' };
+    render(<PredictionsEventDetail eventId={103} />);
+    expect(navigate).toHaveBeenNthCalledWith(1, '/predictions/event/103?side=1', 'replace');
+    expect(navigate).toHaveBeenNthCalledWith(2, '/predictions/trade/103?side=1&action=buy');
   });
 
   it('displays scalar implied value, chart empty message for <2 candles, order book, and Buy Yes CTA', async () => {

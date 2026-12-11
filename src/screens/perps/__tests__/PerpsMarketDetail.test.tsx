@@ -47,7 +47,13 @@ jest.mock('react-i18next', () => ({
     t: (key: string, vars?: Record<string, unknown>) => (vars ? `${key}:${JSON.stringify(vars)}` : key)
   })
 }));
-jest.mock('lib/woozie', () => ({ navigate: jest.fn(), goBack: jest.fn() }));
+let mockAlertRoute = { pathname: '', search: '' };
+jest.mock('lib/woozie', () => ({
+  navigate: jest.fn(),
+  goBack: jest.fn(),
+  useLocation: () => mockAlertRoute,
+  HistoryAction: { Replace: 'replace' }
+}));
 jest.mock('lib/mobile/haptics', () => ({
   hapticLight: jest.fn(),
   hapticSelection: jest.fn(),
@@ -150,6 +156,7 @@ describe('PerpsMarketDetail', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    mockAlertRoute = { pathname: '', search: '' };
     setWideViewport(false);
     mockRuntime.closeOnly = false;
     mockFetchCandleSnapshot.mockResolvedValue(CANDLES);
@@ -162,6 +169,13 @@ describe('PerpsMarketDetail', () => {
       activeBurnerIndex: 0,
       burnerSnapshots: {}
     });
+  });
+
+  it('replaces the Perps alert entry before opening the trade', () => {
+    mockAlertRoute = { pathname: '/perps/market/BTC', search: '?action=trade&side=short' };
+    render(<PerpsMarketDetail coin="BTC" />);
+    expect(navigate).toHaveBeenNthCalledWith(1, '/perps/market/BTC', 'replace');
+    expect(navigate).toHaveBeenNthCalledWith(2, '/perps/trade/BTC?side=short');
   });
 
   it('renders Simple Mode AreaChart and reloads candles when interval changes', async () => {
