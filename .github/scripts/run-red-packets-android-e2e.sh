@@ -37,7 +37,7 @@ if [[ "$RECORD_DEMO" == "true" ]]; then
 fi
 
 TEST_CLASS='com.miden.wallet.RedPacketShareAndClaimTest'
-TEST_METHOD='incomingClaimDeepLinkRendersSealedEnvelopeAndMessengerShareBridge'
+TEST_METHOD='messengerLaunchFailureReturnsUnavailable'
 set +e
 OUT=$(adb shell am instrument -w -r \
   -e class "$TEST_CLASS#$TEST_METHOD" \
