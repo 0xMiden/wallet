@@ -8,12 +8,12 @@ import { buildPredictionsPrefsStorageKey, usePredictionsStore } from 'lib/predic
 import { WalletStatus } from 'lib/shared/types';
 import { HistoryAction, navigate } from 'lib/woozie';
 
+import { seedPredictionsBalancePrivacy } from '../../../../test/fixtures/predictions-screen-storage';
 import { PredictionsDeposit } from '../PredictionsDeposit';
 import { PredictionsWithdraw } from '../PredictionsWithdraw';
-import { seedPredictionsBalancePrivacy } from './predictionsScreenStorage';
 
 jest.mock('webextension-polyfill', () =>
-  jest.requireActual('./predictionsScreenStorage').makePredictionsScreenBrowserMock()
+  jest.requireActual('../../../../test/fixtures/predictions-screen-storage').makePredictionsScreenBrowserMock()
 );
 
 jest.mock('react-i18next', () => ({

@@ -8,11 +8,11 @@ import type { PredictionOutcomeMarket } from 'lib/predictions/types';
 import type { PredictionsConfig } from 'lib/remote-config/schema';
 import { navigate } from 'lib/woozie';
 
+import { seedPredictionsBalancePrivacy } from '../../../../test/fixtures/predictions-screen-storage';
 import { PredictionsRoot } from '../PredictionsRoot';
-import { seedPredictionsBalancePrivacy } from './predictionsScreenStorage';
 
 jest.mock('webextension-polyfill', () =>
-  jest.requireActual('./predictionsScreenStorage').makePredictionsScreenBrowserMock()
+  jest.requireActual('../../../../test/fixtures/predictions-screen-storage').makePredictionsScreenBrowserMock()
 );
 
 jest.mock('react-i18next', () => ({

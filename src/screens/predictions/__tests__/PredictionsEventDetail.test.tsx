@@ -12,11 +12,11 @@ import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
 import { HistoryAction, navigate } from 'lib/woozie';
 
+import { seedPredictionsBalancePrivacy } from '../../../../test/fixtures/predictions-screen-storage';
 import { PredictionsEventDetail } from '../PredictionsEventDetail';
-import { seedPredictionsBalancePrivacy } from './predictionsScreenStorage';
 
 jest.mock('webextension-polyfill', () =>
-  jest.requireActual('./predictionsScreenStorage').makePredictionsScreenBrowserMock()
+  jest.requireActual('../../../../test/fixtures/predictions-screen-storage').makePredictionsScreenBrowserMock()
 );
 
 jest.mock('react-i18next', () => ({

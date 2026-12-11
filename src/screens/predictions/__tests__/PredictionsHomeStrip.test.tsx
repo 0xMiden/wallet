@@ -5,11 +5,11 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { usePredictionsStore } from 'lib/predictions/store';
 import { navigate } from 'lib/woozie';
 
+import { seedPredictionsBalancePrivacy } from '../../../../test/fixtures/predictions-screen-storage';
 import { PredictionsHomeStrip } from '../PredictionsHomeStrip';
-import { seedPredictionsBalancePrivacy } from './predictionsScreenStorage';
 
 jest.mock('webextension-polyfill', () =>
-  jest.requireActual('./predictionsScreenStorage').makePredictionsScreenBrowserMock()
+  jest.requireActual('../../../../test/fixtures/predictions-screen-storage').makePredictionsScreenBrowserMock()
 );
 
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (k: string) => k }) }));
