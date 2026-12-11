@@ -404,10 +404,14 @@ test('captures unified Markets visual matrix and runs Grader v2.0 mechanical aud
     return report;
   };
 
+  const expectSavedPulseRows = () =>
+    expect(page.getByTestId(/^pulse-watchlist-row-/), 'persisted fixture Watchlist rows').toHaveCount(3);
+
   // 01: 375x812 Mobile Light Pulse
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto('/?screen=markets-mobile&lens=pulse&surface=mobile&unread=1');
   await expect(page.getByTestId('markets-pulse-view')).toBeVisible();
+  await expectSavedPulseRows();
   await captureWithRail('01-markets-pulse-375-light.png', {
     screen: 'markets-pulse-375-light',
     viewport: { width: 375, height: 812 },
@@ -437,6 +441,7 @@ test('captures unified Markets visual matrix and runs Grader v2.0 mechanical aud
     return { ruleY: rule!.y, pills };
   };
   const baseRailGeometry = await readRailGeometry();
+  await expectSavedPulseRows();
   await captureWithRail('02-markets-pulse-375-dark.png', {
     screen: 'markets-pulse-375-dark',
     viewport: { width: 375, height: 812 },
@@ -536,6 +541,7 @@ test('captures unified Markets visual matrix and runs Grader v2.0 mechanical aud
   await page.setViewportSize({ width: 320, height: 568 });
   await page.goto('/?screen=markets-mobile&lens=pulse&surface=mobile');
   await expect(page.getByTestId('markets-pulse-view')).toBeVisible();
+  await expectSavedPulseRows();
   await captureWithRail('08-markets-pulse-320-light.png', {
     screen: 'markets-pulse-320-light',
     viewport: { width: 320, height: 568 },
@@ -568,6 +574,7 @@ test('captures unified Markets visual matrix and runs Grader v2.0 mechanical aud
   await page.goto('/?screen=markets-desktop&lens=pulse&surface=command');
   await expect(page.getByTestId('command-workbench')).toBeVisible();
   await expect(page.getByTestId('markets-pulse-view')).toBeVisible();
+  await expectSavedPulseRows();
   await captureWithRail('11-markets-pulse-1440-light.png', {
     screen: 'markets-pulse-1440-light',
     viewport: { width: 1440, height: 900 },
@@ -576,6 +583,7 @@ test('captures unified Markets visual matrix and runs Grader v2.0 mechanical aud
 
   await page.goto('/?screen=markets-desktop&lens=pulse&surface=command&dark=1');
   await expect(page.getByTestId('markets-pulse-view')).toBeVisible();
+  await expectSavedPulseRows();
   await captureWithRail('12-markets-pulse-1440-dark.png', {
     screen: 'markets-pulse-1440-dark',
     viewport: { width: 1440, height: 900 },
@@ -680,7 +688,8 @@ test('captures unified Markets visual matrix and runs Grader v2.0 mechanical aud
 
   // 19: Mobile Home + HomeWatchlistStrip + Perps/Predictions strips
   await page.goto('/?screen=home-mobile&surface=mobile&dark=1');
-  await expect(page.getByTestId('home-watchlist-strip')).toBeVisible();
+  const mobileWatchlist = page.getByTestId('home-watchlist-strip');
+  await expect(mobileWatchlist.getByTestId(/^home-watchlist-card-/)).toHaveCount(3);
   await captureWithoutRail('19-home-watchlist-375-dark.png', {
     screen: 'home-watchlist-375-dark',
     viewport: { width: 375, height: 812 },
@@ -690,7 +699,10 @@ test('captures unified Markets visual matrix and runs Grader v2.0 mechanical aud
   // 20: Desktop Command Home + HomeWatchlistStrip + 2-col strips
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/?screen=home-desktop&surface=command&dark=1');
-  await expect(page.getByTestId('home-watchlist-strip')).toBeVisible();
+  const desktopWatchlist = page.getByTestId('home-watchlist-strip');
+  await expect(desktopWatchlist.getByTestId(/^home-watchlist-card-/)).toHaveCount(3);
+  await desktopWatchlist.scrollIntoViewIfNeeded();
+  await expect(desktopWatchlist).toBeInViewport();
   await captureWithoutRail('20-home-watchlist-1440-dark.png', {
     screen: 'home-watchlist-1440-dark',
     viewport: { width: 1440, height: 900 },
