@@ -196,8 +196,36 @@ describe('ClaimRedPacketScreen', () => {
       completeClaim({ txId: 'claim-tx-1', packId: 'pack-1' });
     });
 
-    expect(screen.getByTestId('claim-red-packet-success')).toBeInTheDocument();
     expect(getPendingClaimLink() === nextPending).toBe(true);
+    if (incomingLink === LINK) {
+      expect(screen.getByTestId('claim-red-packet-success')).toBeInTheDocument();
+      return;
+    }
+
+    expect(screen.queryByTestId('claim-red-packet-success')).not.toBeInTheDocument();
+    mockQueueClaim.mockResolvedValueOnce({ txId: 'claim-tx-2', packId: 'pack-2' });
+    fireEvent.click(screen.getByTestId('claim-red-packet-submit'));
+    await screen.findByTestId('claim-red-packet-success');
+    expect(mockQueueClaim).toHaveBeenLastCalledWith(expect.objectContaining({ payload: nextPending?.payload }));
+    expect(getPendingClaimLink()).toBeNull();
+  });
+
+  it('does not show blocked availability from the previous link while checking a new gift', async () => {
+    mockInspectAvailability
+      .mockResolvedValueOnce({ state: 'already-claimed', remainingSlots: 0, totalSlots: 3 })
+      .mockImplementationOnce(() => new Promise(() => {}));
+    acceptClaimLink(LINK);
+    render(<ClaimRedPacketScreen />);
+    expect(await screen.findByTestId('claim-status-banner')).toHaveTextContent('redPacketsErrorAlreadyClaimed');
+
+    const newLink = encodeClaimLinkUrl({ ...PACKET, memo: 'Second gift' });
+    await act(async () => {
+      expect(acceptClaimLink(newLink, Date.now() + 3_001)).toBe(true);
+    });
+
+    expect(screen.getByTestId('claim-envelope-preview')).toHaveTextContent('Second gift');
+    expect(screen.queryByTestId('claim-status-banner')).not.toBeInTheDocument();
+    expect(screen.getByTestId('claim-red-packet-submit')).toBeEnabled();
   });
 
   it('uses verified faucet metadata when pasting a different link and preserves the pending link', async () => {
