@@ -122,7 +122,7 @@ jobs:
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         env:
           ANDROID_SERIAL: emulator-5554
-          WALLET_PUSH_MAINNET_MNEMONIC: ${{ matrix.network == 'mainnet' && secrets.WALLET_PUSH_MAINNET_MNEMONIC || '' }}
+          E2E_MAINNET_PLAIN_SEED: ${{ matrix.network == 'mainnet' && secrets.E2E_MAINNET_PLAIN_SEED || '' }}
         with:
           api-level: 34
           target: google_apis

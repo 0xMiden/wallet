@@ -42,8 +42,8 @@ test('receives a real FCM test notification in the Android notification center',
     try {
       const wallet = new AndroidWalletPage({ cdp, emulator, serial, packageName: PACKAGE });
       const mainnet = network === 'mainnet';
-      const mnemonic = mainnet ? process.env.WALLET_PUSH_MAINNET_MNEMONIC?.trim() : generateMnemonic(wordlist);
-      if (!mnemonic) throw new Error('Configure the dedicated unfunded mainnet push wallet');
+      const mnemonic = mainnet ? process.env.E2E_MAINNET_PLAIN_SEED?.trim() : generateMnemonic(wordlist);
+      if (!mnemonic) throw new Error('E2E_MAINNET_PLAIN_SEED is required for the mainnet push test');
       await wallet.waitFor('[data-testid="onboarding-welcome"]', { timeoutMs: 45_000 });
       expect(await wallet.evalJs('return document.documentElement.dataset.network;')).toBe(network);
       // Seed the fixture on the build's network without running the onboarding mainnet migration.
@@ -56,7 +56,7 @@ test('receives a real FCM test notification in the Android notification center',
              .then(() => done(true), () => done(false));`,
         { timeoutMs: 120_000 }
       );
-      if (!ready) throw new Error(`The dedicated unfunded ${network} push wallet could not be prepared`);
+      if (!ready) throw new Error(`The ${network} E2E wallet could not be prepared`);
       await wallet.navigateHome();
       await dismissTelemetryConsent(wallet, { nextSurface: '[data-testid="explore-page"]', timeoutMs: 60_000 });
       await wallet.navigateTo('/settings/notifications');
