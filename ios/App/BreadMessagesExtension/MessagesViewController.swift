@@ -105,7 +105,6 @@ public class MessagesViewController: MSMessagesAppViewController {
 
     public override func didStartSending(_ message: MSMessage, conversation: MSConversation) {
         super.didStartSending(message, conversation: conversation)
-        noteDraftDidStartSending(message, conversation: conversation)
     }
 
     func noteDraftDidStartSending(_ message: MSMessage, conversation: MSConversation? = nil) {
