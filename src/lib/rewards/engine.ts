@@ -870,8 +870,13 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
 
     const descriptors = [...combinedByKey.entries()].filter(([k, b]) => {
       const eventKey = hyperCoreEventKey(b.venue, b.address);
-      const ingested = activeIngestedEvents.get(eventKey);
-      return !(b.isActiveBurner && ingested !== undefined && (ingested.length > 0 || existingCursors[k] !== undefined));
+      const cursor = existingCursors[k];
+      return !(
+        b.isActiveBurner &&
+        activeIngestedEvents.has(eventKey) &&
+        cursor &&
+        cursor.lastFillTimeMs >= seasonStartsAt
+      );
     });
     if (descriptors.length === 0) return { cursors: nextCursors, updated: anyUpdated };
 
