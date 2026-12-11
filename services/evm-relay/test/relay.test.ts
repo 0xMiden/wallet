@@ -2,7 +2,17 @@
  * @jest-environment node
  */
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
-import { decodeFunctionData, encodeFunctionData, erc20Abi, keccak256, parseTransaction, type Hex } from 'viem';
+import {
+  decodeFunctionData,
+  encodeFunctionData,
+  erc20Abi,
+  keccak256,
+  numberToHex,
+  pad,
+  parseAbi,
+  parseTransaction,
+  type Hex
+} from 'viem';
 import { privateKeyToAccount, type PrivateKeyAccount } from 'viem/accounts';
 
 import {
@@ -549,6 +559,83 @@ describe('POST /v1/relay allowed targets', () => {
   ])('refuses in deduct mode %s to another target', async (_name, calls) => {
     const harness = harnessFor('deduct', TARGETED_CONFIG);
     expect(await outcomeOf(harness, (await signed({ calls })).body)).toEqual(refused(400, 'target_not_allowed'));
+  });
+});
+
+describe('POST /v1/relay allowed calls', () => {
+  /** The network id of Miden on the bridge of the tests. */
+  const MIDEN_NETWORK = 77;
+  const BRIDGE_ABI = parseAbi([
+    'function bridgeAsset(uint32 destinationNetwork,address destinationAddress,uint256 amount,address token,bool forceUpdateGlobalExitRoot,bytes permitData)'
+  ]);
+  /** Chain 8453 allows only an approval of USDC for the bridge, and a bridge of USDC to Miden. */
+  const RULED_CONFIG = relayConfigOf({
+    '8453': chainEntry({
+      allowedCalls: [
+        { targets: [USDC], selector: '0x095ea7b3', bytes: [{ at: 4, oneOf: [pad(TARGET, { size: 32 })] }] },
+        {
+          targets: [TARGET],
+          selector: '0xcd586579',
+          bytes: [
+            { at: 4, oneOf: [numberToHex(MIDEN_NETWORK, { size: 32 })] },
+            { at: 100, oneOf: [pad(USDC, { size: 32 })] }
+          ]
+        }
+      ]
+    }),
+    '1': chainEntry()
+  });
+
+  function bridgeAsset(network: number, token: Hex = USDC): BatchCall {
+    const data = encodeFunctionData({
+      abi: BRIDGE_ABI,
+      functionName: 'bridgeAsset',
+      args: [network, STRANGER, 2_000_000n, token, true, '0x']
+    });
+    return { to: TARGET, value: 0n, data };
+  }
+
+  const TO_MIDEN = bridgeAsset(MIDEN_NETWORK);
+  const TRANSFER: BatchCall = {
+    to: USDC,
+    value: 0n,
+    data: encodeFunctionData({ abi: erc20Abi, functionName: 'transfer', args: [STRANGER, 2_000_000n] })
+  };
+  const APPROVE_STRANGER: BatchCall = {
+    to: USDC,
+    value: 0n,
+    data: encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [STRANGER, 2_000_000n] })
+  };
+
+  it('relays a sponsored batch whose every call matches a rule', async () => {
+    const harness = harnessFor('sponsor', RULED_CONFIG);
+    expect((await post(harness, (await signed({ calls: [APPROVE, TO_MIDEN] })).body)).status).toBe(200);
+  });
+
+  const refusedCalls: [string, BatchCall[]][] = [
+    ['a bridge to another network', [APPROVE, bridgeAsset(MIDEN_NETWORK + 1)]],
+    ['a bridge of another token', [APPROVE, bridgeAsset(MIDEN_NETWORK, OTHER_TOKEN)]],
+    ['a token transfer to an allowed target', [TRANSFER, TO_MIDEN]],
+    ['an approval for another spender', [APPROVE_STRANGER, TO_MIDEN]],
+    ['a call to the bridge with other calldata', [APPROVE, BRIDGE_CALL]],
+    ['a call to the bridge with a value and no calldata', [{ to: TARGET, value: 1n, data: '0x' }]],
+    ['a fee-shaped last call, which sponsor mode does not exempt', [TO_MIDEN, NATIVE_FEE]]
+  ];
+  it.each(refusedCalls)('refuses in sponsor mode %s', async (_name, calls) => {
+    const harness = harnessFor('sponsor', RULED_CONFIG);
+    expect(await outcomeOf(harness, (await signed({ calls })).body)).toEqual(refused(400, 'target_not_allowed'));
+  });
+
+  it('exempts the verified fee call of a deduct batch', async () => {
+    const harness = harnessFor('deduct', RULED_CONFIG);
+    const batch = await signed({ calls: [APPROVE, TO_MIDEN, DEDUCT_USDC_FEE] });
+    expect((await post(harness, await quotedBody(harness, batch))).status).toBe(200);
+  });
+
+  it('refuses in deduct mode a call before the fee call that matches no rule', async () => {
+    const harness = harnessFor('deduct', RULED_CONFIG);
+    const batch = await signed({ calls: [TRANSFER, TO_MIDEN, DEDUCT_USDC_FEE] });
+    expect(await outcomeOf(harness, batch.body)).toEqual(refused(400, 'target_not_allowed'));
   });
 });
 

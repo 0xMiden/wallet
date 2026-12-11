@@ -3,8 +3,9 @@
 //
 // All chains use one Calibur pin and one fee recipient, at the top of RELAY_CONFIG. The Worker serves each chain that
 // has an `RPC_URL_<chainId>` secret, and no other chain. The optional `chains` object holds only the values that are
-// different on each chain: the price symbol of the native coin, the fee tokens (token addresses) and the allowed
-// targets (contract addresses).
+// different on each chain: the price symbol of the native coin, the fee tokens (token addresses), and the allowed
+// targets (contract addresses) or the allowed calls (call-rules.ts).
+import { parseCallRules, type CallRule } from './call-rules';
 import { notConfigured } from './errors';
 import { isRecord } from './http';
 import { ParseError, address, fail, shape, type Hex } from './parse';
@@ -128,6 +129,12 @@ export interface ChainConfig {
    * entry, or its entry has no `allowedTargets`.
    */
   allowedTargets: readonly Hex[] | null;
+  /**
+   * The call rules of the chain, in config order: each call of a batch must match one rule (call-rules.ts). Null when
+   * the chain has no entry, or its entry has no `allowedCalls`. An entry has `allowedTargets` or `allowedCalls`, never
+   * both.
+   */
+  allowedCalls: readonly CallRule[] | null;
 }
 
 export interface RelayConfig {
@@ -219,6 +226,7 @@ interface ChainEntry {
   nativePrice: PriceSymbol | null;
   feeTokens: Map<Hex, PriceSymbol>;
   allowedTargets: Hex[] | null;
+  allowedCalls: CallRule[] | null;
 }
 
 /** A positive decimal chain id that is a safe integer, else null. */
@@ -231,13 +239,20 @@ function parseChainEntry(key: string, value: unknown): [number, ChainEntry] {
   const path = `RELAY_CONFIG.chains.${key}`;
   const chainId = chainIdOf(key);
   if (chainId === null) fail(path, 'must have a positive decimal chain id key');
-  const fields = shape(value, path, [], ['nativePrice', 'feeTokens', 'allowedTargets']);
+  const fields = shape(value, path, [], ['nativePrice', 'feeTokens', 'allowedTargets', 'allowedCalls']);
+  const allowedTargets = parseTargets(fields.allowedTargets, `${path}.allowedTargets`);
+  const allowedCalls = parseCallRules(fields.allowedCalls, `${path}.allowedCalls`);
+  // The call rules name their targets, so a second target list can only contradict them.
+  if (allowedTargets !== null && allowedCalls !== null) {
+    fail(`${path}.allowedCalls`, 'must not be set together with allowedTargets');
+  }
   return [
     chainId,
     {
       nativePrice: fields.nativePrice === undefined ? null : priceSymbol(fields.nativePrice, `${path}.nativePrice`),
       feeTokens: parseFeeTokens(fields.feeTokens, `${path}.feeTokens`),
-      allowedTargets: parseTargets(fields.allowedTargets, `${path}.allowedTargets`)
+      allowedTargets,
+      allowedCalls
     }
   ];
 }
@@ -307,9 +322,9 @@ export interface ParsedRelayConfig {
 
 /**
  * Parse `RELAY_CONFIG` for the served chains `chainIds`. Each served chain gets the one Calibur pin and the one fee
- * recipient, and the native price, the fee tokens and the allowed targets of its `chains` entry. A served chain
- * without an entry gets the native price of `DEFAULT_NATIVE_PRICES` (none for a chain that the table does not have),
- * the fee tokens of `DEFAULT_FEE_TOKENS` and no target list. In `deduct` mode each served chain needs a native price:
+ * recipient, and the native price, the fee tokens, the allowed targets and the allowed calls of its `chains` entry. A
+ * served chain without an entry gets the native price of `DEFAULT_NATIVE_PRICES` (none for a chain that the table does
+ * not have), the fee tokens of `DEFAULT_FEE_TOKENS`, no target list and no call rule. In `deduct` mode each served chain needs a native price:
  * a chain that is not in the table needs an entry with `nativePrice`. The parse checks an entry of a chain that is not
  * served, but does not keep it: that chain is not supported.
  *
@@ -352,7 +367,8 @@ export function parseRelayConfig(
         feeRecipient,
         nativePrice,
         feeTokens: feeTokensOf(chainId, entry?.feeTokens),
-        allowedTargets: entry?.allowedTargets ?? null
+        allowedTargets: entry?.allowedTargets ?? null,
+        allowedCalls: entry?.allowedCalls ?? null
       });
     }
     return { calibur, feeRecipient, chains };

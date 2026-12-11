@@ -16,7 +16,7 @@ import { calibrationFor, encodeSelfExecution, quoteGasOf } from '../quote-gas';
 import { limitReadAddress } from '../rate-limit';
 import { relayerAddress } from '../secrets';
 import type { EstimateResponse, QuoteResponse, RequestContext } from '../types';
-import { checkTargets, parseCall, parsed } from './relay';
+import { checkAllowedCalls, parseCall, parsed } from './relay';
 
 /** The most calls of a quote request: the relay route takes 8, and the fee call is the 8th. */
 const MAX_QUOTE_CALLS = 7;
@@ -110,7 +110,7 @@ async function batchFee(context: RequestContext, simulateAs: SimulationAccount):
   if (!isFeeToken(chain, request.feeToken)) {
     throw new ApiError(400, 'fee_token_not_accepted', 'The chain takes no fee in the token.');
   }
-  checkTargets(chain, request.calls);
+  checkAllowedCalls(chain, request.calls);
   await limitReadAddress(context, request.evmAddress);
 
   const calls = [...request.calls, buildFeeCall({ token: request.feeToken, recipient, amount: SIMULATED_FEE })];

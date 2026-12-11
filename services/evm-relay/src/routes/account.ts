@@ -1,4 +1,5 @@
 // GET /v1/account: the values that the wallet needs to sign a batch, and the balances of the tokens it asks for.
+import { targetsOf } from '../call-rules';
 import { ChainIntegrityError, RpcUnavailableError, type AccountState } from '../chain';
 import { routeConfig, type ChainConfig, type Hex, type RelayConfig } from '../config';
 import { ApiError, invalidRequest, notConfigured } from '../errors';
@@ -75,6 +76,16 @@ async function readState(
   }
 }
 
+/**
+ * The targets that the wallet can check its calls against before it signs: the chain's target list, else the targets of
+ * its call rules, else null. The answer does not have the call rules: the relay route applies them.
+ */
+function allowedTargetsOf(chain: ChainConfig): Hex[] | null {
+  if (chain.allowedTargets !== null) return [...chain.allowedTargets];
+  if (chain.allowedCalls !== null) return targetsOf(chain.allowedCalls);
+  return null;
+}
+
 export async function account(context: RequestContext): Promise<Response> {
   const config = routeConfig(context.env);
   const { searchParams } = context.url;
@@ -100,7 +111,7 @@ export async function account(context: RequestContext): Promise<Response> {
     sequence: state.sequence.toString(),
     // The native coin is always a fee token in deduct mode, and comes first.
     feeTokens: sponsored ? [] : [NATIVE_TOKEN, ...chain.feeTokens.keys()],
-    allowedTargets: chain.allowedTargets === null ? null : [...chain.allowedTargets],
+    allowedTargets: allowedTargetsOf(chain),
     balances: tokens.map((token, index) => {
       const balance = state.balances[index];
       if (balance === undefined) throw new Error('The reader returned fewer balances than tokens.');

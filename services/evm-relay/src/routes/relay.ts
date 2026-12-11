@@ -15,6 +15,7 @@ import {
   type BatchEnvelope,
   type RelayFee
 } from '../../../../src/lib/evm-relay/batch';
+import { isAllowedCall } from '../call-rules';
 import {
   ChainIntegrityError,
   RpcUnavailableError,
@@ -165,8 +166,8 @@ function checkFeeCall(chain: ChainConfig, call: BatchCall): RelayFee {
 }
 
 /**
- * Apply the fee rule of the gas mode. Return the calls that the target rule checks, and the fee of a `deduct` batch.
- * In `deduct` mode the last call is the fee call: after its check, the target rule does not apply to it.
+ * Apply the fee rule of the gas mode. Return the calls that the target rule and the call rule check, and the fee of a
+ * `deduct` batch. In `deduct` mode the last call is the fee call: after its check, those two rules do not apply to it.
  */
 function feeCheckedCalls(
   gasMode: GasMode,
@@ -206,12 +207,17 @@ async function checkQuote(relayer: Hex, request: RelayRequest, fee: RelayFee | n
   return maxGasForQuote(gas);
 }
 
-/** When the chain has `allowedTargets`, every call must go to one of them. POST /v1/quote uses it too. */
-export function checkTargets(chain: ChainConfig, calls: readonly BatchCall[]): void {
-  const allowed = chain.allowedTargets;
-  if (allowed === null) return;
-  if (calls.some(call => !allowed.includes(`0x${call.to.slice(2).toLowerCase()}`))) {
+/**
+ * The target rule and the call rule of the chain. When the chain has `allowedTargets`, every call must go to one of
+ * them. When it has `allowedCalls`, every call must match one of its rules. POST /v1/quote uses it too.
+ */
+export function checkAllowedCalls(chain: ChainConfig, calls: readonly BatchCall[]): void {
+  const { allowedTargets, allowedCalls } = chain;
+  if (allowedTargets !== null && calls.some(call => !allowedTargets.includes(`0x${call.to.slice(2).toLowerCase()}`))) {
     throw new ApiError(400, 'target_not_allowed', 'A call goes to an address that the chain does not allow.');
+  }
+  if (allowedCalls !== null && calls.some(call => !isAllowedCall(allowedCalls, call))) {
+    throw new ApiError(400, 'target_not_allowed', 'A call is not an allowed call of the chain.');
   }
 }
 
@@ -295,7 +301,7 @@ export async function relay(context: RequestContext): Promise<Response> {
   if (chain === undefined) throw new ApiError(400, 'unsupported_chain', 'The chain is not supported.');
   checkEnvelope(request, relayer);
   const { checked, fee } = feeCheckedCalls(config.gasMode, chain, request.calls);
-  checkTargets(chain, checked);
+  checkAllowedCalls(chain, checked);
 
   // The batch has the calls exactly as the request sends them, in the same order.
   const { calls, evmAddress, signature } = request;

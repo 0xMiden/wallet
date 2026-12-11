@@ -87,8 +87,23 @@ describe('parseConfig', () => {
         [BASE_USDC, 'usd'],
         [`0x${'aa'.repeat(20)}`, 'usd']
       ]),
-      allowedTargets: [`0x${'2a'.repeat(20)}`, OTHER_TARGET]
+      allowedTargets: [`0x${'2a'.repeat(20)}`, OTHER_TARGET],
+      allowedCalls: null
     });
+  });
+
+  it('parses the call rules of an entry, which then has no target list', () => {
+    const rule = { targets: [TARGET], selector: '0xCD586579', bytes: [{ at: 4, oneOf: [`0x${'00'.repeat(31)}4D`] }] };
+    const parsed = parseConfig(env({ '1': entry({ allowedCalls: [rule] }) }, 'sponsor', ['1', '8453']));
+    expect(parsed.chains.get(1)?.allowedTargets).toBeNull();
+    expect(parsed.chains.get(1)?.allowedCalls).toEqual([
+      {
+        targets: [`0x${'2a'.repeat(20)}`],
+        selector: '0xcd586579',
+        bytes: [{ at: 4, length: 32, oneOf: [`0x${'00'.repeat(31)}4d`] }]
+      }
+    ]);
+    expect(parsed.chains.get(8453)?.allowedCalls).toBeNull();
   });
 
   it('serves exactly the chains with an RPC_URL_ secret, in chain id order', () => {
@@ -406,6 +421,17 @@ describe('parseConfig', () => {
       'a target repeated in another case',
       entry({ allowedTargets: [TARGET, TARGET.toLowerCase()] }),
       `${at}.allowedTargets.1 repeats a target address.`
+    ],
+    ['empty allowedCalls', entry({ allowedCalls: [] }), `${at}.allowedCalls must be a non-empty array.`],
+    [
+      'a call rule without a selector',
+      entry({ allowedCalls: [{ targets: [TARGET] }] }),
+      `${at}.allowedCalls.0.selector is missing.`
+    ],
+    [
+      'allowedCalls together with allowedTargets',
+      entry({ allowedTargets: [TARGET], allowedCalls: [{ targets: [TARGET], selector: '0xcd586579' }] }),
+      `${at}.allowedCalls must not be set together with allowedTargets.`
     ]
   ])('refuses %s', (_name, value, message) => {
     expect(parseError(env({ '1': value }))).toBe(message);

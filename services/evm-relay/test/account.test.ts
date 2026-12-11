@@ -113,6 +113,19 @@ describe('GET /v1/account', () => {
     expect(body.allowedTargets).toEqual([TARGET, OTHER_TARGET]);
   });
 
+  it('answers the distinct targets of the call rules when the chain has allowedCalls', async () => {
+    const allowedCalls = [
+      { targets: [USDC, TARGET], selector: '0x095ea7b3' },
+      { targets: [TARGET, OTHER_TARGET], selector: '0xcd586579', bytes: [{ at: 4, oneOf: ['0x4d'] }] }
+    ];
+    const config = relayConfigOf({ '8453': chainEntry({ allowedCalls }) });
+    const harness = createHarness({ relayConfig: config, chains: [8453] });
+    const body = await bodyOf(await send(harness, accountPath('8453', ADDRESS)));
+    expect(body.allowedTargets).toEqual([USDC, TARGET, OTHER_TARGET]);
+    // The answer does not have the rules: the wallet checks the targets, and the relay route applies the rules.
+    expect(body).not.toHaveProperty('allowedCalls');
+  });
+
   it('serves a chain that has an RPC URL and no chains entry, with no target list and no fee', async () => {
     const harness = createHarness({ relayConfig: relayConfigOf(), chains: [10] });
     const response = await send(harness, accountPath('10', ADDRESS));

@@ -27,6 +27,7 @@ The service contains the config parse, the router, CORS, the error bodies, the r
 | `src/router.ts` | Typed route match, the method check, the rate limit and the dispatch |
 | `src/config.ts` | Strict parse of `GAS_MODE`, `ALLOWED_ORIGINS` and `RELAY_CONFIG` into `RelayConfig`, and the served chains from the `RPC_URL_<chainId>` keys |
 | `src/parse.ts` | The strict parse helpers of the config and the request bodies |
+| `src/call-rules.ts` | The call rules of a chain (`allowedCalls`): their parse, and the byte comparison of a call with a rule |
 | `src/rate-limit.ts` | The read and relay rate limits per caller IP and per address |
 | `src/secrets.ts` | The relayer address from `RELAYER_PRIVATE_KEY`, and the `RPC_URL_<chainId>` of a chain |
 | `src/chain.ts` | The chain reader (the account reads, the quote read and the relay read, in JSON-RPC batches, and the cache of token decimals), the receipt and fee reads of the Sender, and the broadcast |
@@ -62,7 +63,7 @@ The source is TypeScript. Wrangler bundles it directly, with no build step. Requ
 | `RELAYER_PRIVATE_KEY` | Worker secret | The key of the relayer account, `0x` and 64 hex characters. The relayer executes the batches and pays the gas. The Worker derives the `executor` address from it, and the Sender signs the relay transactions with it. The Worker never logs it |
 | `RPC_URL_<chainId>` | Worker secret | The HTTP(S) JSON-RPC URL of a chain, for example `RPC_URL_8453`. The Worker serves each chain that has this secret, and no other chain. It is a paid URL: the Worker sends it only its own reads and signed relay transactions, and never forwards a caller's RPC request |
 
-The committed `wrangler.jsonc` holds placeholders: `ALLOWED_ORIGINS` is `[]`, `DEPLOYMENT_REVISION` is `unknown`, `GAS_MODE` is `sponsor` and `RELAY_CONFIG` has only the Calibur pin: the Uniswap Calibur address and the hash of its runtime code. That contract has the same address and the same code on each chain that was checked (Ethereum, Base, Arbitrum One, Polygon and Sepolia), so with an `RPC_URL_<chainId>` in `.dev.vars` a local Worker serves that chain with no other config. The rate limits use the namespace ids 189405 and 189406; 189401 to 189404 belong to the other Workers of the account.
+The committed `wrangler.jsonc` holds placeholders: `ALLOWED_ORIGINS` is `[]`, `DEPLOYMENT_REVISION` is `unknown`, `GAS_MODE` is `sponsor` and `RELAY_CONFIG` has the Calibur pin (the Uniswap Calibur address and the hash of its runtime code) and the call rules of each chain of the wallet-config documents (see The committed call rules). That contract has the same address and the same code on each chain that was checked (Ethereum, Base, Arbitrum One, Polygon and Sepolia), so with an `RPC_URL_<chainId>` in `.dev.vars` a local Worker serves that chain with no other config. A local Worker thus relays only a bridge-in to Miden on these chains. The rate limits use the namespace ids 189405 and 189406; 189401 to 189404 belong to the other Workers of the account.
 
 ### Served chains
 
@@ -76,9 +77,13 @@ The Worker serves exactly the chains that have an `RPC_URL_<chainId>` secret. Th
   "chains": { "<chainId as decimal string>": {
     "nativePrice": "<market symbol of the native coin against USD, for example ETHUSDT, or usd>",
     "feeTokens": { "0x<ERC-20 token address>": "<market symbol of the token against USD, or usd>" },
-    "allowedTargets": ["0x<40 hex>"]
+    "allowedTargets": ["0x<40 hex>"],
+    "allowedCalls": [ { "targets": ["0x<40 hex>"], "selector": "0x<8 hex>",
+                        "bytes": [ { "at": <byte offset>, "oneOf": ["0x<hex>"] } ] } ]
 } } }
 ```
+
+An entry has `allowedTargets` or `allowedCalls`, not the two together.
 
 For example, a `deduct` setup on Base that takes the fee in the native coin and in USDC:
 
@@ -96,23 +101,90 @@ For example, a `sponsor` setup for Base only, with no target list, is this `RELA
 
 The parse is strict. It refuses an unknown field and a missing field, and it lower-cases every address and hash.
 
-- `calibur` is required. `feeRecipient` and `chains` are optional. An entry of `chains` has only the optional fields `nativePrice`, `feeTokens` and `allowedTargets`, so `{}` is a valid entry. The old `fees` table is an unknown field and is refused.
+- `calibur` is required. `feeRecipient` and `chains` are optional. An entry of `chains` has only the optional fields `nativePrice`, `feeTokens`, `allowedTargets` and `allowedCalls`, so `{}` is a valid entry. The old `fees` table is an unknown field and is refused.
 - A chain id (a key of `chains`, and the suffix of each `RPC_URL_` secret) is a positive decimal safe integer with no leading zero. An `RPC_URL_` secret with another suffix is a config error.
 - An address is 20 bytes of hex, and never the zero address.
 - A hash is 32 bytes of hex. `domainName` and `domainVersion` are non-empty strings.
 - A price symbol is `usd` or a 5 to 20 character `A-Z0-9` market symbol ending in `USDT` or `USDC`. `usd` is a USD stablecoin, priced at 1 USD with no price request (for example USDC, or the native coin of Arc). Any other symbol is a USD market symbol of the price sources in the Binance form: `ETHUSDT`, `POLUSDT`, `BTCUSDC` (see Prices).
 - `nativePrice` is the price symbol of the chain's native coin. It is optional for a chain of the Worker's default table, `DEFAULT_NATIVE_PRICES` in `src/config.ts`: `ETHUSDT` for Ethereum (1), Optimism (10), Robinhood (4663), Base (8453), Arbitrum One (42161), Base Sepolia (84532), Arbitrum Sepolia (421614) and Sepolia (11155111); `POLUSDT` for Polygon (137); `usd` for Arc (5042) and Arc Testnet (5042002). A testnet takes the symbol of its mainnet coin. A `nativePrice` in the entry replaces the value of the table. For a new chain, add a line to the table, or set `nativePrice` in its entry.
 - `feeTokens` maps an ERC-20 token to its price symbol. A token occurs one time only, in any case. The zero address is refused: the native coin is always a fee token in `deduct` mode, and needs no price. No `feeTokens` is the same as `{}`. The Worker has a default table, `DEFAULT_FEE_TOKENS` in `src/config.ts`: the ERC-20 tokens that the wallet can bridge from each chain (the `supportedEvmChains` of the wallet config documents), each with its Binance price symbol. So a deposit pays its fee in the token that it bridges, with no `feeTokens` in the config. The fee tokens of a chain are the tokens of the table, then the tokens of the entry in config order; an entry that names a token of the table replaces its symbol. A chain that is not in the table, without `feeTokens`, takes the fee in the native coin only. For a new token, add a line to the table, or name it in `feeTokens`.
-- `allowedTargets` is a non-empty list of distinct addresses that are not the zero address. Without it, a call can go to any address.
+- `allowedTargets` is a non-empty list of distinct addresses that are not the zero address. Without it, and without `allowedCalls`, a call can go to any address.
+- `allowedCalls` is a non-empty list of call rules (see Call rules). A rule has `targets` (a non-empty list of distinct addresses that are not the zero address), `selector` (4 bytes of hex) and the optional `bytes` (a non-empty list). An entry of `bytes` has `at` (an integer of at least 4: a byte offset in the calldata) and `oneOf` (a non-empty list of distinct hex values of 1 to 1024 bytes, all of one length). An entry with `allowedTargets` and `allowedCalls` together is refused.
 - When `GAS_MODE` is `deduct`, a config without `feeRecipient` pays the fee to the relayer (the address of `RELAYER_PRIVATE_KEY`, the `executor` of the API), and every served chain needs a native price: a chain that is not in the default table needs an entry with `nativePrice`. So for the chains and tokens of the default tables, `deduct` mode needs only `GAS_MODE`. In `sponsor` mode the parse checks `nativePrice` and `feeTokens` when they are present, and the Worker does not use them.
 - The parse checks the entry of a chain without an RPC URL, but the Worker does not serve that chain. The release check refuses such an entry (see Release check).
 - No `chains`, and no `RPC_URL_` secret, are valid. With no `RPC_URL_` secret, the Worker serves no chain.
 
 ### No bridge code
 
-The Worker does not know a bridge. A bridge flow in the wallet gives the transactions that it must send (`to`, `value`, `data`). The wallet puts them in a batch as calls, signs the batch and sends the calls in the relay request. The Worker relays the calls as the request sends them, in the same order, and never builds a call of a relay. (The quote adds a fee call of 1 base unit to the calls for its simulation only.) It checks only rules that do not depend on a bridge: the signature, the nonce key, the deadline, the fee call in `deduct` mode, and `allowedTargets` when the chain has it. A new bridge thus needs no change to the Worker; if the chain has `allowedTargets`, add the contracts of the bridge to the list.
+The Worker does not know a bridge. A bridge flow in the wallet gives the transactions that it must send (`to`, `value`, `data`). The wallet puts them in a batch as calls, signs the batch and sends the calls in the relay request. The Worker relays the calls as the request sends them, in the same order, and never builds a call of a relay. (The quote adds a fee call of 1 base unit to the calls for its simulation only.) It checks only rules that do not depend on a bridge: the signature, the nonce key, the deadline, the fee call in `deduct` mode, and `allowedTargets` or `allowedCalls` when the chain has one. A new bridge thus needs no change to the Worker; if the chain has `allowedTargets` or `allowedCalls`, add the contracts or the calls of the bridge to the config.
 
-In `sponsor` mode a chain without `allowedTargets` (also a served chain without a `chains` entry) pays the gas of any batch that a relay address signs, whatever its calls do. The rate limits are then the only bound on that cost. Set `allowedTargets` in the `chains` entry of a `sponsor` chain to limit the gas to the calls of known contracts.
+In `sponsor` mode a chain without `allowedTargets` and without `allowedCalls` (also a served chain without a `chains` entry) pays the gas of any batch that a relay address signs, whatever its calls do. The rate limits are then the only bound on that cost. `allowedTargets` limits the gas to the calls of known contracts, but it does not read the calldata: a deposit batch approves its token, so the token is a target, and a batch can then also send `transfer` on that token to any address. `allowedCalls` closes this.
+
+### Call rules
+
+`allowedCalls` makes a chain relay only the calls that its config names. Use it to relay only a bridge-in to Miden. The Worker has no caller authentication, so the rules do not say who can use the relay: each key whose batch has only allowed calls can use it.
+
+Every call of a batch must match one rule or more (`target_not_allowed`). In `deduct` mode the fee call, which the fee rule checks, is not in this rule. A call matches a rule when:
+
+- its `to` is in `targets`;
+- its calldata starts with `selector`;
+- for each entry of `bytes`, the calldata has one of the `oneOf` values at the byte offset `at`. The selector is at offset 0, so argument `n` of static type (counted from 0) is the 32 bytes at `4 + 32 × n`. Calldata that ends before the last byte of a value does not match.
+
+A call with less than 4 bytes of calldata matches no rule, so a chain with `allowedCalls` relays no plain transfer of the native coin (the fee call of `deduct` mode excepted).
+
+The Worker compares bytes and decodes no argument: the config holds the knowledge of each bridge. These rules must hold for a config to be safe:
+
+- **Name each token.** Put only known tokens in the `targets` of an `approve` rule, and pin the token argument of a bridge call. A rule that lets the caller choose the token lets the caller run the code of a contract of its own (its `approve`, or the `transferFrom` that the bridge calls) with gas that the relayer pays.
+- **Pin the spender of `approve`** to the bridge contract.
+- **Pin the destination** of each bridge call to Miden.
+- **Pin the offset word of a dynamic argument** before a value inside it. The offset word says where the contract reads the argument, so a value at a fixed offset proves nothing without it.
+- **Do not name a contract that forwards calls** (a multicall or a router) as a target: the rules read only the outer call.
+
+The calls of the wallet's bridge-in routes, with the bytes that a rule must pin:
+
+| Route | Call | Selector | Pin |
+| --- | --- | --- | --- |
+| All | `approve(address spender, uint256 amount)` on the token | `0x095ea7b3` | `at: 4`: the bridge contract of the route (the Agglayer bridge, the xReserve, The Compact), as a 32-byte word |
+| Agglayer | `bridgeAsset(uint32 destinationNetwork, address destinationAddress, uint256 amount, address token, bool, bytes)` | `0xcd586579` | `at: 4`: the network id of Miden. `at: 100`: the tokens (the zero word for the native coin) |
+| Circle xReserve | `depositToRemote(uint256 value, uint32 remoteDomain, bytes32 remoteRecipient, address localToken, uint256 maxFee, bytes hookData)` | `0xfaadb53b` | `at: 36`: the domain of Miden. `at: 100`: USDC |
+| Circle CCTP | `depositForBurnWithHookAndFees(uint256 amount, uint32 destinationDomain, bytes32 mintRecipient, address burnToken, bytes32 destinationCaller, bytes hookData, (bytes, address) claim)` on the token messenger | `0xc62fa55e` | From `at: 36` (the destination domain) to the end of the hook data: each byte but for the Miden recipient and the recovery address, in the layout of the wallet's encoders (`lib/usdcx/executor.ts`) |
+| Epoch | `depositERC20AndRegister(address token, bytes12 lockTag, uint256 amount, bytes32 claimHash, bytes32 typehash)` on The Compact | `0x3ddf7400` | `at: 4`: the tokens. `at: 36`: the lock tags of the Epoch allocator, each as 12 bytes and then 20 zero bytes |
+| Epoch | `depositNativeAndRegister(bytes12 lockTag, bytes32 claimHash, bytes32 typehash)` on The Compact | `0x01aaa5d8` | `at: 4`: the lock tags of the Epoch allocator |
+| Epoch | `register(bytes32 claimHash, bytes32 typehash)` on The Compact (the retry of a deposit) | `0x2f926732` | None |
+
+For example, the rules of an Agglayer bridge-in of one token, with the network id 77 for Miden:
+
+```json
+"allowedCalls": [
+  { "targets": ["0x<token>"], "selector": "0x095ea7b3",
+    "bytes": [ { "at": 4, "oneOf": ["0x000000000000000000000000<bridge, 40 hex>"] } ] },
+  { "targets": ["0x<bridge>"], "selector": "0xcd586579",
+    "bytes": [ { "at": 4, "oneOf": ["0x000000000000000000000000000000000000000000000000000000000000004d"] },
+               { "at": 100, "oneOf": ["0x000000000000000000000000<token, 40 hex>"] } ] }
+]
+```
+
+#### The committed call rules
+
+The `RELAY_CONFIG` of the committed `wrangler.jsonc` has `allowedCalls` for each chain of the testnet and mainnet wallet-config documents (`0xMiden/wallet-config`), for each route with `depositEnabled`. Change them when a document changes a bridge, a token or a route. Their values come from these sources:
+
+| Value | Source |
+| --- | --- |
+| Bridge contracts, tokens, the Circle domains, the executor and its handler | The `supportedEvmChains` and `bridge-providers` of the document |
+| The Compact address, and the lock tag of the Epoch allocator (reset period 4, scope 0) | `GET <bridge-providers.epoch.allocatorUrl>/health` |
+| The Agglayer network id of Miden: 30 on mainnet, 73 on testnet | The document does not have it. It is the one rollup network whose exits the Agglayer indexer of the document serves (`GET <indexerUrl>/bridge?net_id=<id>&deposit_cnt=0`). The wallet reads the same id from the bridge account on Miden |
+| The Circle CCTP burn (`depositForBurnWithHookAndFees`) | The wallet's encoders (`lib/usdcx/executor.ts`): the rule pins each byte from the destination domain to the end of the hook data, but for the Miden recipient and the recovery address |
+
+Each chain has the three recovery calls of a locked Epoch deposit and `register` (see Known limits). An Agglayer rule names the tokens of the document and the native coin only, so a chain whose document has a `tokenApiUrl` does not relay a deposit of another token.
+
+A Cloudflare variable can have 5 KB at most, and the committed value has about 21 KB (about 13 KB for the mainnet chains, and 4.5 KB for Ethereum alone). `wrangler dev` does not apply the limit. A deploy does, so the `EVM_RELAY_CONFIG` of a deployment cannot hold these rules for more than one or two chains.
+
+Known limits:
+
+- **Epoch.** The destination of an Epoch deposit is in the intent, which is not on the chain: `register` has only its hash. The rules can prove that a deposit goes into the lock of the Epoch allocator, and cannot prove that the intent is for Miden. The lock tag also holds the reset period and the scope that the allocator reports, so a change of these needs a new value in `oneOf`.
+- **Recovery of a locked Epoch deposit.** `enableForcedWithdrawal(uint256)` (`0xeb35a6d2`), `disableForcedWithdrawal(uint256)` (`0x70030190`) and `forcedWithdrawal(uint256 id, address recipient, uint256 amount)` (`0x2e3ff2f7`) on The Compact are not a bridge-in. The wallet sends them through the relay, because a relay address usually holds no native coin for gas. Without rules for them, the relay thus refuses the recovery of a locked deposit of a relay address. With them, a batch can withdraw a lock to any recipient after the reset period.
+- **Circle through CCTP** (`depositForBurnWithHookAndFees`). Miden is inside the hook data, behind two dynamic arguments and a nested call. The committed rule pins it by byte offset in the layout of the wallet's encoders, so a change of that layout, of the executor or of its handler needs a new rule. The rule does not pin the amount, the Miden recipient, the recovery address or the claim after the hook data.
+- The rules do not read the `value` of a call, and they do not read what a call does inside the target contract.
 
 `/healthz` answers `200 {"ok":true,"revision":"<DEPLOYMENT_REVISION>"}` when the variables parse, both rate limit bindings and the `RELAY_SENDER` binding are present, `RELAYER_PRIVATE_KEY` is a valid key and the `RPC_URL_<chainId>` of each served chain is an HTTP(S) URL. Else it answers `503` with `ok: false`. It never puts a variable or a secret in its body.
 
@@ -162,7 +234,7 @@ A price is accepted only as plain decimal text above 0 (at most 30 integer digit
 
 ## Quote
 
-`POST /v1/quote` charges the caller IP (`read:<CF-Connecting-IP>`), parses the config (`503 service_unavailable` when it does not parse), answers `400 fee_not_needed` in `sponsor` mode before it reads the body, then reads the body with the 64 KiB cap and parses it strictly (`invalid_request`). Then it checks the chain (`unsupported_chain`), that `evmAddress` is not the relayer (`invalid_request`), the fee token (`fee_token_not_accepted`: not the native coin and not in `feeTokens`), and `allowedTargets` for each call of the request (`target_not_allowed`), charges the address (`read-address:<evmAddress>`), and reads the chain in one JSON-RPC batch (8 seconds):
+`POST /v1/quote` charges the caller IP (`read:<CF-Connecting-IP>`), parses the config (`503 service_unavailable` when it does not parse), answers `400 fee_not_needed` in `sponsor` mode before it reads the body, then reads the body with the 64 KiB cap and parses it strictly (`invalid_request`). Then it checks the chain (`unsupported_chain`), that `evmAddress` is not the relayer (`invalid_request`), the fee token (`fee_token_not_accepted`: not the native coin and not in `feeTokens`), and `allowedTargets` or `allowedCalls` for each call of the request (`target_not_allowed`), charges the address (`read-address:<evmAddress>`), and reads the chain in one JSON-RPC batch (8 seconds):
 
 1. `eth_getCode` of the address (does it delegate?), `eth_feeHistory` and `eth_maxPriorityFeePerGas`.
 2. The estimate of the batch as the address itself (below).
@@ -253,7 +325,7 @@ A quote costs 4 `eth_estimateGas` in its batch. Each isolate signs one calibrati
 2. The chain (`unsupported_chain`).
 3. The envelope: `evmAddress` is not the relayer (`invalid_request`) and `isRelayNonce(batchNonce)` is true, so the top 192 bits are `RELAY_NONCE_KEY` (`invalid_request`).
 4. The form of the fee call. `sponsor` mode has none. In `deduct` mode the batch needs a call before the fee call (`invalid_request`), and the last call must be a fee call that `readFeeCall` reads, to the chain's `feeRecipient` (`fee_too_low`, with no `required`), in a fee token of the chain: the native coin or a token of `feeTokens` (`fee_token_not_accepted`). A fee call is an ERC-20 `transfer(recipient, amount)` with no value, or a native transfer of `amount` with no data.
-5. The target rule: when the chain has `allowedTargets`, every call must go to an address in the list (`target_not_allowed`). In `deduct` mode the fee call that step 4 checked is not in this rule.
+5. The target rule and the call rule: when the chain has `allowedTargets`, every call must go to an address in the list, and when it has `allowedCalls`, every call must match one of its rules (`target_not_allowed` for the two; see Call rules). In `deduct` mode the fee call that step 4 checked is not in these rules.
 6. The Worker builds the batch from the calls exactly as the request sends them, in the same order. It recovers the batch signer and compares it with `evmAddress` (`bad_signature`). The `id` is the EIP-712 digest of the batch.
 7. An authorization must name the pinned Calibur and the chain, have an `s` of at most secp256k1n/2, and recover to `evmAddress` (`bad_signature`).
 8. The address is charged on `relay-address:<evmAddress>`.
@@ -397,7 +469,7 @@ All amounts are decimal strings in token base units. Addresses and hashes are lo
 
 - The wallet signs with `batchNonce = batchNonceOf(sequence)`.
 - `feeTokens` lists the tokens that the chain takes a fee in, in `deduct` mode: the zero address (the native coin) first, then the `feeTokens` of the config in config order. The fee itself comes from `POST /v1/quote`. In `sponsor` mode `feeTokens` is `[]` and `feeRecipient` is `null`, whatever the config holds.
-- `allowedTargets` is the chain's list, or `null` when a call can go to any address. The wallet can check its calls against it before it signs.
+- `allowedTargets` is the chain's list, else the distinct targets of its `allowedCalls` in rule order, or `null` when a call can go to any address. The wallet can check its calls against it before it signs. The answer does not have the call rules: `POST /v1/relay` and `POST /v1/quote` apply them.
 - `balances` has one entry for each token of the `tokens` query, in query order, and is `[]` without `tokens`. The tokens need not be fee tokens.
 - Errors: `invalid_request` for a bad `chainId` or `address`, for the relayer's own address, and for a bad `tokens` value: an empty value, a value that is not an address, a token that occurs two times (in any case), more than 16 tokens, or a second `tokens` parameter. `unsupported_chain` for a chain that the Worker does not serve (it has no `RPC_URL_<chainId>`).
 
@@ -419,7 +491,7 @@ All amounts are decimal strings in token base units. Addresses and hashes are lo
 - Submit the quote's `gas`, `validUntil` and `signature` with the batch. Use `batchNonceOf(sequence)` for the batch nonce.
 - The response has `Cache-Control: private, no-store`.
 - The caller IP is charged on `read:<CF-Connecting-IP>` and the address on `read-address:<evmAddress>`, as `GET /v1/account`.
-- Errors: `400 fee_not_needed` in `sponsor` mode (for any body, before the body is read); `invalid_request` for a malformed body, an unknown field, 0 or more than 7 calls, a non-boolean `authorization` or the relayer as `evmAddress`; `unsupported_chain`; `target_not_allowed` for a call of the request outside `allowedTargets` (the fee call is not checked); `fee_token_not_accepted`; `409 simulation_failed` when the calls revert; `503 price_unavailable`; `502 rpc_unavailable`; `rate_limited`, `origin_not_allowed`, `method_not_allowed` (`Allow: POST`), `payload_too_large` and `service_unavailable`.
+- Errors: `400 fee_not_needed` in `sponsor` mode (for any body, before the body is read); `invalid_request` for a malformed body, an unknown field, 0 or more than 7 calls, a non-boolean `authorization` or the relayer as `evmAddress`; `unsupported_chain`; `target_not_allowed` for a call of the request outside `allowedTargets` or one that matches no rule of `allowedCalls` (the fee call is not checked); `fee_token_not_accepted`; `409 simulation_failed` when the calls revert; `503 price_unavailable`; `502 rpc_unavailable`; `rate_limited`, `origin_not_allowed`, `method_not_allowed` (`Allow: POST`), `payload_too_large` and `service_unavailable`.
 
 `POST /v1/estimate` (`deduct` mode) gives the fee of a batch before the funds are at the deposit address (see Estimate):
 
@@ -457,7 +529,7 @@ All amounts are decimal strings in token base units. Addresses and hashes are lo
 - The server builds the batch from `calls` exactly as the request sends them, in the same order, and never adds, removes or changes a call. The request authenticates itself through the signature; there is no login.
 - In `deduct` mode the batch must include `quote` and end with a transfer of the quoted fee to the configured recipient. It must include at least one other call.
 - A malformed fee call or an incorrect recipient gives `400 fee_too_low`. A missing, expired or mismatched quote, or a signed batch that exceeds the quote's gas allowance, gives `400 invalid_fee_quote`.
-- When `allowedTargets` is not null, every call goes to an address in it, except the fee call in `deduct` mode.
+- When `allowedTargets` is not null, every call goes to an address in it, except the fee call in `deduct` mode. A chain with call rules also refuses a call to one of these addresses that matches no rule, with the same `target_not_allowed`.
 - The same request sent again returns the stored relay in its current state (any of the four), not a new transaction, whatever its deadline now is. The id is the digest, so a request with another signature encoding of the same batch also returns it.
 - A `batchNonce` whose key is not `RELAY_NONCE_KEY` is `invalid_request`. For a relay that the Sender does not hold, a deadline 60 seconds or less from now, or more than 24 hours and 5 minutes from now, is `stale_request`.
 - Send `authorization` when `/v1/account` says `needsAuthorization`, with `nonce` = `authorizationNonce`. For an address that delegates already, the server ignores it.
@@ -476,7 +548,7 @@ An error body contains `error`, `message` and optional fields `retryAfter` and `
 | --- | --- | --- |
 | `invalid_request` | 400 | The request is malformed |
 | `unsupported_chain` | 400 | The Worker does not serve the chain: it has no `RPC_URL_<chainId>` |
-| `target_not_allowed` | 400 | A call goes to an address that is not in the chain's `allowedTargets` |
+| `target_not_allowed` | 400 | A call goes to an address that is not in the chain's `allowedTargets`, or matches no rule of its `allowedCalls` |
 | `fee_too_low` | 400 | The last call of a deduct batch must pay the configured fee recipient |
 | `invalid_fee_quote` | 400 | The quote is missing, expired, does not match the fee terms, or covers less gas than the signed estimate |
 | `fee_token_not_accepted` | 400 | In `deduct` mode, the fee token is not the native coin and not in the chain's `feeTokens` |
