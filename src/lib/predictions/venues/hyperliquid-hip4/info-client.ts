@@ -194,11 +194,28 @@ function buildUsdcSpotCtxMap(spotTuple: RawSpotMetaAndAssetCtxsResponse): Map<st
   return map;
 }
 
-function safeProbabilityString(raw: string | null | undefined, fallback = '0.5'): string {
-  if (!raw) return fallback;
-  const n = Number(raw);
+function safeProbabilityString(raw: string | number | null | undefined, fallback = '0.5'): string {
+  if (raw === null || raw === undefined || raw === '') return fallback;
+  const n = typeof raw === 'number' ? raw : Number(raw);
   if (!Number.isFinite(n) || n <= 0 || n >= 1) return fallback;
-  return isValidOutcomePriceString(raw) ? raw : quantizeOutcomePrice(n, 'nearest');
+  return typeof raw === 'string' && isValidOutcomePriceString(raw) ? raw : quantizeOutcomePrice(n, 'nearest');
+}
+
+/** Accepts a real 0 or 1 before Number() can turn a blank, boolean, or other junk value into 0. */
+function readBoundedUnitInterval(raw: unknown): number | null {
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) && raw >= 0 && raw <= 1 ? raw : null;
+  }
+  if (typeof raw !== 'string' || raw.trim() === '') return null;
+  if (!/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(raw.trim())) return null;
+  const value = Number(raw.trim());
+  return Number.isFinite(value) && value >= 0 && value <= 1 ? value : null;
+}
+
+function readObservedYesProbability(ctx: { midPx?: unknown; markPx?: unknown } | undefined): number | null {
+  if (!ctx) return null;
+  if (ctx.midPx !== undefined && ctx.midPx !== null) return readBoundedUnitInterval(ctx.midPx);
+  return readBoundedUnitInterval(ctx.markPx);
 }
 
 function invertClampedPrice(px: string): string {
@@ -313,6 +330,7 @@ export function normalizeHip4Markets(
       scalarBounds: copy.scalarBounds,
       yesPx,
       noPx,
+      observedYesProbability: readObservedYesProbability(ctx),
       prevYesPx,
       change24hPct,
       dayNtlVlm: ctx?.dayNtlVlm ?? '0',

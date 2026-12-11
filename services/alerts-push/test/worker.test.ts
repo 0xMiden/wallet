@@ -264,6 +264,172 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
       !Object.hasOwn(item, 'accountPublicKey'))).toBe(true);
   });
 
+  it.each([
+    { side: 0, yesProbability: 0 },
+    { side: 1, yesProbability: 100 }
+  ])('fires a below target and rearms a repeating above target at 0% for side $side', async ({ side, yesProbability }) => {
+    const { accessToken, profileId } = await loginAs(makeIdentity(37));
+    const deviceId = 'fixture_f37_device';
+    await registerWorkerFixtureDevice(accessToken, deviceId);
+
+    const common = {
+      kind: 'prediction_odds_target',
+      category: 'predictions',
+      network: 'mainnet',
+      status: 'active',
+      updatedAt: nowMs
+    };
+    const sync = await req(
+      'PUT',
+      '/v1/rules/sync',
+      {
+        deviceId,
+        rules: [
+          {
+            ...common,
+            id: 'f37_fire',
+            params: { outcomeId: 101, side, direction: 'below', targetProbability: '20' }
+          },
+          {
+            ...common,
+            id: 'f37_rearm',
+            params: { outcomeId: 101, side, direction: 'above', targetProbability: '20', repeat: true }
+          }
+        ]
+      },
+      accessToken
+    );
+    expect(sync.status).toBe(200);
+    expect(
+      d1.db.prepare("UPDATE rules SET armed = 0 WHERE profile_id = ? AND rule_id = 'f37_rearm'").run(profileId).changes
+    ).toBe(1);
+
+    const result = await evaluateActiveRules(d1, env, { predictionOdds: { 101: yesProbability } }, nowMs, transports);
+    expect(result).toMatchObject({ evaluated: 2, triggered: 1, failed: 0 });
+    expect(
+      d1.db.prepare('SELECT rule_id, status, armed FROM rules WHERE profile_id = ? ORDER BY rule_id').all(profileId)
+    ).toEqual([
+      { rule_id: 'f37_fire', status: 'triggered', armed: 0 },
+      { rule_id: 'f37_rearm', status: 'active', armed: 1 }
+    ]);
+    expect(d1.db.prepare('SELECT rule_id FROM inbox_events WHERE profile_id = ?').all(profileId)).toEqual([
+      { rule_id: 'f37_fire' }
+    ]);
+
+    const laterYesProbability = side === 0 ? 25 : 75;
+    const repeat = await evaluateActiveRules(
+      d1,
+      env,
+      { predictionOdds: { 101: laterYesProbability } },
+      nowMs + 1_000,
+      transports
+    );
+    expect(repeat).toMatchObject({ evaluated: 1, triggered: 1, failed: 0 });
+    expect(
+      d1.db.prepare('SELECT rule_id FROM inbox_events WHERE profile_id = ? ORDER BY rule_id').all(profileId)
+    ).toEqual([{ rule_id: 'f37_fire' }, { rule_id: 'f37_rearm' }]);
+  });
+
+  it('keeps numeric prediction endpoints without coercing missing provider odds to zero', async () => {
+    const { accessToken, profileId } = await loginAs(makeIdentity(37));
+    const deviceId = 'fixture_f37_quotes';
+    await registerWorkerFixtureDevice(accessToken, deviceId);
+    const sync = await req(
+      'PUT',
+      '/v1/rules/sync',
+      {
+        deviceId,
+        rules: [{
+          id: 'f37_provider',
+          kind: 'prediction_odds_target',
+          category: 'predictions',
+          network: 'mainnet',
+          params: { outcomeId: 41, side: 0, direction: 'below', targetProbability: '20' },
+          updatedAt: nowMs
+        }]
+      },
+      accessToken
+    );
+    expect(sync.status).toBe(200);
+    const rules = d1.db.prepare('SELECT * FROM rules WHERE profile_id = ?').all(profileId) as unknown as RuleRecord[];
+    expect(rules).toHaveLength(1);
+
+    const provider = jest.fn<typeof fetch>(async (_input, init) => {
+      const { type } = JSON.parse(String(init?.body)) as { type: string };
+      if (type === 'outcomeMeta') {
+        return Response.json({
+          outcomes: [
+            { outcome: 41, yesPx: '0' },
+            { outcome: 42, yesPx: 1 },
+            { outcome: 43, yesPx: null },
+            { outcome: 44, yesPx: ' ' },
+            { outcome: 45, yesPx: false },
+            { outcome: 46 },
+            { outcome: 47 },
+            { outcome: 48 }
+          ]
+        });
+      }
+      if (type === 'spotMetaAndAssetCtxs') {
+        return Response.json([{}, [
+          { coin: '#460', midPx: null, markPx: null },
+          { coin: '#470', midPx: '', markPx: null },
+          { coin: '#480', midPx: null, markPx: '0' }
+        ]]);
+      }
+      throw new Error('Unexpected prediction provider request');
+    });
+
+    const result = await resolveCronMarketData(rules, provider);
+    expect(provider).toHaveBeenCalledTimes(2);
+    expect(result.predictionOddsByNetwork?.mainnet).toEqual({ 41: 0, 42: 100, 48: 0 });
+  });
+
+  it('keeps zero spot and perp prices invalid for threshold alerts', async () => {
+    const { accessToken, profileId } = await loginAs(makeIdentity(37));
+    const deviceId = 'fixture_f37_prices';
+    await registerWorkerFixtureDevice(accessToken, deviceId);
+    const sync = await req(
+      'PUT',
+      '/v1/rules/sync',
+      {
+        deviceId,
+        rules: [
+          {
+            id: 'f37_spot',
+            kind: 'spot_price_target',
+            category: 'prices',
+            network: 'mainnet',
+            params: { symbol: 'BTC', direction: 'below', targetPrice: '100' },
+            updatedAt: nowMs
+          },
+          {
+            id: 'f37_perp',
+            kind: 'perps_price_target',
+            category: 'perps',
+            network: 'mainnet',
+            params: { coin: 'ETH', direction: 'below', targetPrice: '100' },
+            updatedAt: nowMs
+          }
+        ]
+      },
+      accessToken
+    );
+    expect(sync.status).toBe(200);
+
+    const result = await evaluateActiveRules(
+      d1, env, { spotPrices: { BTC: { price: 0 } }, perpsMids: { ETH: 0 } }, nowMs, transports
+    );
+    expect(result).toMatchObject({ evaluated: 2, triggered: 0, failed: 0 });
+    expect(
+      d1.db.prepare('SELECT rule_id, status, armed FROM rules WHERE profile_id = ? ORDER BY rule_id').all(profileId)
+    ).toEqual([
+      { rule_id: 'f37_perp', status: 'active', armed: 1 },
+      { rule_id: 'f37_spot', status: 'active', armed: 1 }
+    ]);
+    expect(d1.db.prepare('SELECT rule_id FROM inbox_events WHERE profile_id = ?').all(profileId)).toEqual([]);
+  });
+
   it('refuses login when the profile upsert returns no row', async () => {
     const existingIdentity = makeIdentity(4);
     const inserted = await loginAs(existingIdentity);

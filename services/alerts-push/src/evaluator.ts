@@ -486,14 +486,14 @@ async function resolveCronMarketDataInternal(
           const tokenName = tokensByIndex.get(asset.tokens[0]);
           const coin = tokenName?.startsWith('+') ? `#${tokenName.slice(1)}` : tokenName;
           const ctx = ctxs[asset.index];
-          const price = Number(ctx?.midPx ?? ctx?.markPx);
-          if (coin?.startsWith('#') && Number.isFinite(price) && price >= 0 && price <= 1) {
+          const price = readYesObservation(ctx?.midPx, ctx?.markPx);
+          if (coin?.startsWith('#') && price !== null) {
             spotPrices.set(coin, price);
           }
         }
         for (const ctx of ctxs) {
-          const price = Number(ctx.midPx ?? ctx.markPx);
-          if (ctx.coin && Number.isFinite(price) && price >= 0 && price <= 1) spotPrices.set(ctx.coin, price);
+          const price = readYesObservation(ctx.midPx, ctx.markPx);
+          if (ctx.coin && price !== null) spotPrices.set(ctx.coin, price);
         }
       } catch (error) {
         spotDeferred = error instanceof MarketBudgetDeferred;
@@ -506,8 +506,9 @@ async function resolveCronMarketDataInternal(
       for (const item of meta.outcomes ?? []) {
         if (typeof item.outcome !== 'number' || !Number.isSafeInteger(item.outcome) || item.outcome < 0) continue;
         if (item.quoteToken && item.quoteToken.toUpperCase() !== 'USDC') continue;
-        const yes = Number(spotPrices.get(`#${item.outcome * 10}`) ?? item.yesPx);
-        if (Number.isFinite(yes) && yes >= 0 && yes <= 1) {
+        const spotYes = spotPrices.get(`#${item.outcome * 10}`);
+        const yes = spotYes !== undefined ? spotYes : readBoundedUnitInterval(item.yesPx);
+        if (yes !== null) {
           out.predictionOddsByNetwork[net]![item.outcome] = yes * 100;
         } else if (spotDeferred) {
           unresolvedPredictionOdds.add(`${net}:${item.outcome}`);
@@ -986,11 +987,34 @@ export async function dispatchEventToProfileDevices(
   return { eventId: prepared.eventId, deliveredDevices };
 }
 
-function evaluateCrossing(direction: string, target: number, current: number, armed: boolean, repeat: boolean): {
+function readBoundedUnitInterval(raw: unknown): number | null {
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) && raw >= 0 && raw <= 1 ? raw : null;
+  }
+  if (typeof raw !== 'string' || raw.trim() === '') return null;
+  if (!/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(raw.trim())) return null;
+  const value = Number(raw.trim());
+  return Number.isFinite(value) && value >= 0 && value <= 1 ? value : null;
+}
+
+function readYesObservation(mid: unknown, mark: unknown): number | null {
+  if (mid !== undefined && mid !== null) return readBoundedUnitInterval(mid);
+  return readBoundedUnitInterval(mark);
+}
+
+function evaluateCrossing(
+  direction: string,
+  target: number,
+  current: number,
+  armed: boolean,
+  repeat: boolean,
+  allowZero = false
+): {
   triggered: boolean;
   nextArmed: boolean;
 } {
-  if (!Number.isFinite(target) || target <= 0 || !Number.isFinite(current) || current <= 0) {
+  const currentValid = Number.isFinite(current) && (allowZero ? current >= 0 : current > 0);
+  if (!Number.isFinite(target) || target <= 0 || !currentValid) {
     return { triggered: false, nextArmed: armed };
   }
   if (armed) {
@@ -1653,7 +1677,7 @@ export async function evaluateActiveRules(
             const yesProb =
               marketData.predictionOddsByNetwork?.[net]?.[outcomeId] ??
               (net === 'mainnet' ? marketData.predictionOdds?.[outcomeId] : undefined);
-            if (yesProb === undefined) continue;
+            if (yesProb === undefined || !Number.isFinite(yesProb) || yesProb < 0 || yesProb > 100) continue;
             const side = Number(params.side ?? 0);
             const sideProb = side === 0 ? yesProb : 100 - yesProb;
             const rawTarget = Number(params.targetProbability);
@@ -1663,7 +1687,7 @@ export async function evaluateActiveRules(
                 : rawTarget
               : NaN;
             const repeat = Boolean(params.repeat);
-            const crossing = evaluateCrossing(String(params.direction ?? 'above'), target, sideProb, rule.armed === 1, repeat);
+            const crossing = evaluateCrossing(String(params.direction ?? 'above'), target, sideProb, rule.armed === 1, repeat, true);
             if (!crossing.triggered) {
               if (crossing.nextArmed !== (rule.armed === 1)) {
                 await writeGuarded('UPDATE rules SET armed = ?, updated_at = ? WHERE profile_id = ? AND rule_id = ?', [crossing.nextArmed ? 1 : 0, nowMs, rule.profile_id, rule.rule_id], rule);

@@ -15,6 +15,41 @@ import {
 import type { AlertRuleBase } from './types';
 
 describe('alerts evaluation engine', () => {
+  it.each([
+    [0, 0],
+    [1, 100]
+  ] as const)('crosses and rearms prediction side %s at zero odds', (side, yesPct) => {
+    const now = Date.now();
+    const rule: AlertRuleBase<'prediction_odds_target'> = {
+      id: 'prediction_endpoint',
+      kind: 'prediction_odds_target',
+      category: 'predictions',
+      network: 'mainnet',
+      status: 'active',
+      cooldownSec: 0,
+      triggerCount: 0,
+      createdAt: now,
+      updatedAt: now,
+      params: {
+        venue: 'hyperliquid-hip4',
+        outcomeId: 5,
+        side,
+        direction: 'below',
+        targetProbability: '0.4',
+        repeat: true
+      }
+    };
+    const triggered = evaluatePredictionOddsRule(rule, yesPct, now, true, now);
+    expect(triggered.dispatch?.kind).toBe('prediction_odds');
+    expect(triggered.nextArmed).toBe(false);
+
+    const above = { ...rule, params: { ...rule.params, direction: 'above' as const } };
+    expect(evaluatePredictionOddsRule(above, yesPct, now, false, now)).toMatchObject({
+      dispatch: null,
+      nextArmed: true
+    });
+  });
+
   it('computes collision-free deterministic notification IDs across different assets', () => {
     const btcId = deterministicNotificationId('perps_margin:pk1:mainnet:BTC');
     const ethId = deterministicNotificationId('perps_margin:pk1:mainnet:ETH');
