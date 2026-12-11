@@ -27,6 +27,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(BreadConnectOpenerPlugin.class);
         registerPlugin(MessengerSharePlugin.class);
         registerPlugin(WalletPaymentsPlugin.class);
+        registerPlugin(PushAlertsPlugin.class);
 
         // A launch intent whose link an earlier instance already received is dropped here, before the bridge
         // reads the launch URL, so it cannot open its page again.

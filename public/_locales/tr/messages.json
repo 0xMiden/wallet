@@ -15155,5 +15155,1140 @@
   "redPacketsUnwrappedBadge": {
     "message": "Zarf açıldı",
     "englishSource": "Envelope Unwrapped"
+  },
+  "alertsActionAddMargin": {
+    "message": "Teminat ekle",
+    "englishSource": "Add Margin"
+  },
+  "alertsActionReview": {
+    "message": "Ayrıntıları Görüntüle",
+    "englishSource": "View Details"
+  },
+  "alertsActionTrade": {
+    "message": "İşlem yap",
+    "englishSource": "Trade"
+  },
+  "alertsActionViewMarket": {
+    "message": "Piyasayı görüntüle",
+    "englishSource": "View Market"
+  },
+  "alertsAddRuleCta": {
+    "message": "Uyarı ekle",
+    "englishSource": "Add Alert"
+  },
+  "alertsBellMutedAria": {
+    "message": "Uyarılar (sessizde)",
+    "englishSource": "Alerts (Muted)"
+  },
+  "alertsBellUnreadAria": {
+    "message": "Uyarılar ($count$ okunmamış)",
+    "englishSource": "Alerts ($count$ unread)",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsBridgeSettlementRuleTitle": {
+    "message": "Köprü uzlaşma durumu",
+    "englishSource": "Bridge Settlement Update"
+  },
+  "alertsBurnerWatchDesc": {
+    "message": "Uygulama kapalıyken açık Perps ve tahmin pozisyonlarını izle.",
+    "englishSource": "Monitor open perps and prediction positions when the app is closed."
+  },
+  "alertsBurnerWatchTitle": {
+    "message": "İşlem hesaplarını izle",
+    "englishSource": "Watch Trading Accounts"
+  },
+  "alertsCategoriesSectionTitle": {
+    "message": "Uyarı kategorileri",
+    "englishSource": "Alert Categories"
+  },
+  "alertsCategoryPerps": {
+    "message": "Perps",
+    "englishSource": "Perps"
+  },
+  "alertsCategoryPredictions": {
+    "message": "Tahminler",
+    "englishSource": "Predictions"
+  },
+  "alertsCategoryPrices": {
+    "message": "Fiyatlar",
+    "englishSource": "Prices"
+  },
+  "alertsCategoryWallet": {
+    "message": "Cüzdan",
+    "englishSource": "Wallet"
+  },
+  "alertsChartTargetTag": {
+    "message": "Uyarı",
+    "englishSource": "Alert"
+  },
+  "alertsClearInbox": {
+    "message": "Tümünü temizle",
+    "englishSource": "Clear all"
+  },
+  "alertsCreateCta": {
+    "message": "Uyarı oluştur",
+    "englishSource": "Create Alert"
+  },
+  "alertsCreateRuleCta": {
+    "message": "Uyarı oluştur",
+    "englishSource": "Create Alert"
+  },
+  "alertsCrossMarginCloseCta": {
+    "message": "Pozisyonu azalt veya kapat",
+    "englishSource": "Reduce or Close Position"
+  },
+  "alertsCrossMarginDepositCta": {
+    "message": "Teminat yatır",
+    "englishSource": "Deposit Collateral"
+  },
+  "alertsCrossMarginRescueBody": {
+    "message": "$coin$-USD pozisyonunuz, hesabınızın teminatını diğer pozisyonlarla paylaşan çapraz teminat kullanıyor. Teminat yatırın veya pozisyonunuzu küçültün.",
+    "englishSource": "Your $coin$-USD position uses Cross Margin, which shares your account collateral. Deposit collateral or reduce exposure instead.",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsCrossMarginRescueNoticeTitle": {
+    "message": "Çapraz teminat koruması",
+    "englishSource": "Cross-Margin Protection"
+  },
+  "alertsCrossMarginRescueTitle": {
+    "message": "$coin$-USD için teminat uyarısı",
+    "englishSource": "$coin$-USD Margin Rescue",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsCrossMarginTpSlCta": {
+    "message": "Kâr al / zarar durdur seviyelerini düzenle",
+    "englishSource": "Edit Take Profit / Stop Loss"
+  },
+  "alertsCurrentOddsLabel": {
+    "message": "$side$ için güncel olasılık",
+    "englishSource": "Current $side$ probability",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsCurrentPriceLabel": {
+    "message": "Güncel fiyat",
+    "englishSource": "Current price"
+  },
+  "alertsDelete": {
+    "message": "Sil",
+    "englishSource": "Delete"
+  },
+  "alertsDeleteRuleAria": {
+    "message": "Uyarı kuralını sil",
+    "englishSource": "Delete alert rule"
+  },
+  "alertsDetailBellActiveAria": {
+    "message": "Uyarıları yönet ($count$ etkin)",
+    "englishSource": "Manage alerts ($count$ active)",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsDetailBellAria": {
+    "message": "Uyarı ayarla",
+    "englishSource": "Set alert"
+  },
+  "alertsDirectionAbove": {
+    "message": "Eşiğin üstüne çıktığında",
+    "englishSource": "Crosses above"
+  },
+  "alertsDirectionAboveShort": {
+    "message": "üstünde",
+    "englishSource": "above"
+  },
+  "alertsDirectionAria": {
+    "message": "Tetikleme yönü",
+    "englishSource": "Trigger direction"
+  },
+  "alertsDirectionBelow": {
+    "message": "Eşiğin altına düştüğünde",
+    "englishSource": "Crosses below"
+  },
+  "alertsDirectionBelowShort": {
+    "message": "altında",
+    "englishSource": "below"
+  },
+  "alertsDismiss": {
+    "message": "Kapat",
+    "englishSource": "Dismiss"
+  },
+  "alertsDone": {
+    "message": "Tamam",
+    "englishSource": "Done"
+  },
+  "alertsEnableOsNotifications": {
+    "message": "Bildirimleri etkinleştir",
+    "englishSource": "Enable Notifications"
+  },
+  "alertsExistingForTarget": {
+    "message": "Bu varlığa ait uyarılar",
+    "englishSource": "Alerts on this asset"
+  },
+  "alertsFilterAll": {
+    "message": "Tümü",
+    "englishSource": "All"
+  },
+  "alertsFocus1h": {
+    "message": "1h",
+    "englishSource": "1h"
+  },
+  "alertsFocus24h": {
+    "message": "24 sa.",
+    "englishSource": "24h"
+  },
+  "alertsFocus4h": {
+    "message": "4h",
+    "englishSource": "4h"
+  },
+  "alertsFocus8h": {
+    "message": "8 sa.",
+    "englishSource": "8h"
+  },
+  "alertsFocusMuteLabel": {
+    "message": "Odak sessize alma",
+    "englishSource": "Focus Mute"
+  },
+  "alertsFocusMutedBannerBody": {
+    "message": "Uyarı sesleri ve bildirim başlıkları duraklatıldı.",
+    "englishSource": "Alert sound and banner notifications are paused."
+  },
+  "alertsFocusMutedBannerTitle": {
+    "message": "Odak sessize alma etkin",
+    "englishSource": "Focus Mute active"
+  },
+  "alertsFocusOff": {
+    "message": "Kapalı",
+    "englishSource": "Off"
+  },
+  "alertsInboxAllRead": {
+    "message": "Okunmamış uyarı yok",
+    "englishSource": "All caught up"
+  },
+  "alertsInboxEmptyDesc": {
+    "message": "Fiyat hedefleri, teminat uyarıları ve cüzdan güncellemeleri burada görünür.",
+    "englishSource": "Price targets, margin warnings, and wallet updates will appear here."
+  },
+  "alertsInboxEmptyTitle": {
+    "message": "Henüz uyarı yok",
+    "englishSource": "No alerts yet"
+  },
+  "alertsInboxUnreadCount": {
+    "message": "$count$ okunmamış",
+    "englishSource": "$count$ unread",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsMarginGuardrailTitle": {
+    "message": "Teminat koruması (uyarı: <%$caution$, acil: <%$urgent$)",
+    "englishSource": "Margin guardrail (< $caution$% caution, < $urgent$% urgent)",
+    "placeholders": {
+      "caution": {
+        "content": "$1"
+      },
+      "urgent": {
+        "content": "$2"
+      }
+    }
+  },
+  "alertsMarkAllRead": {
+    "message": "Tümünü okundu olarak işaretle",
+    "englishSource": "Mark all read"
+  },
+  "alertsMasterToggleDesc": {
+    "message": "Fiyat, pozisyon ve cüzdan kurallarını kontrol et.",
+    "englishSource": "Evaluate price, position, and wallet rules."
+  },
+  "alertsMasterToggleTitle": {
+    "message": "Uyarıları etkinleştir",
+    "englishSource": "Enable Alerts"
+  },
+  "alertsMismatchBody": {
+    "message": "Bu bildirim $account$ hesabı için tetiklendi. Tüm ayrıntıları görmek için hesap değiştirin.",
+    "englishSource": "This notification was triggered for $account$. Switch accounts to view its full details.",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsMismatchTitle": {
+    "message": "Uyarı $account$ hesabına ait",
+    "englishSource": "Alert belongs to $account$",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsModePctMove": {
+    "message": "24 saatlik değişim (%)",
+    "englishSource": "24h % Move"
+  },
+  "alertsModePriceTarget": {
+    "message": "Fiyat hedefi",
+    "englishSource": "Price Target"
+  },
+  "alertsNoteTagWakeupDesc": {
+    "message": "Gizliliği koruyan gelen Note uyandırmaları (14 bitlik ön ek).",
+    "englishSource": "Privacy-preserving incoming note wakeups (14-bit prefix)."
+  },
+  "alertsNoteTagWakeupTitle": {
+    "message": "Note uyandırma bildirimi",
+    "englishSource": "Note Wakeup Push"
+  },
+  "alertsNoteWakeupRuleTitle": {
+    "message": "Gelen Note uyandırması",
+    "englishSource": "Incoming Note Wakeup"
+  },
+  "alertsOsPermissionLabel": {
+    "message": "Sistem izni",
+    "englishSource": "System permission"
+  },
+  "alertsPctDirectionDown": {
+    "message": "Düşüş",
+    "englishSource": "Drop"
+  },
+  "alertsPctDirectionEither": {
+    "message": "Her iki yönde",
+    "englishSource": "Either way"
+  },
+  "alertsPctDirectionUp": {
+    "message": "Yükseliş",
+    "englishSource": "Surge"
+  },
+  "alertsPctDownLabel": {
+    "message": "%$pct$ düşüş (24 sa.)",
+    "englishSource": "down $pct$% (24h)",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsPctEitherLabel": {
+    "message": "%$pct$ değişim (24 sa.)",
+    "englishSource": "moves $pct$% (24h)",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsPctThresholdLabel": {
+    "message": "24 saatlik değişim eşiği (%)",
+    "englishSource": "24h change threshold (%)"
+  },
+  "alertsPctThresholdPlaceholder": {
+    "message": "Örn. 5",
+    "englishSource": "e.g. 5"
+  },
+  "alertsPctUpLabel": {
+    "message": "%$pct$ yükseliş (24 sa.)",
+    "englishSource": "up $pct$% (24h)",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsPermDenied": {
+    "message": "Engellendi",
+    "englishSource": "Blocked"
+  },
+  "alertsPermGranted": {
+    "message": "İzin verildi",
+    "englishSource": "Allowed"
+  },
+  "alertsPermissionDeniedInlineBody": {
+    "message": "Sistem bildirimleri engellendi. Kural tetiklendiğinde uyarıyı uygulamadaki gelen kutusunda görmeye devam edersiniz.",
+    "englishSource": "System notifications are blocked. Your rule will still trigger in the in-app Alerts Inbox."
+  },
+  "alertsPermissionDeniedSettingsBody": {
+    "message": "Kilit ekranında uyarı almak için cihazınızın veya tarayıcınızın ayarlarından Bread bildirimlerine izin verin.",
+    "englishSource": "Enable notifications for Bread in your device or browser settings to receive lockscreen alerts."
+  },
+  "alertsPermissionDeniedTitle": {
+    "message": "Sistem bildirimleri engellendi",
+    "englishSource": "OS Notifications Blocked"
+  },
+  "alertsPermissionPrimerBody": {
+    "message": "Bread arka plandayken veya ekran kilitliyken uyarı almak için sistem bildirimlerine izin verin.",
+    "englishSource": "Allow system notifications so Bread can alert you even when minimized or locked."
+  },
+  "alertsPermPrompt": {
+    "message": "Henüz istenmedi",
+    "englishSource": "Not asked"
+  },
+  "alertsPermUnsupported": {
+    "message": "Yalnızca uygulamada",
+    "englishSource": "In-app only"
+  },
+  "alertsPerpsFillsRuleTitle": {
+    "message": "Gerçekleşen Perps emirleri",
+    "englishSource": "Perps Order Fills"
+  },
+  "alertsPickAssetEmpty": {
+    "message": "Eşleşen token veya piyasa bulunamadı.",
+    "englishSource": "No matching tokens or markets found."
+  },
+  "alertsPickAssetSearchPlaceholder": {
+    "message": "Token, Perps veya tahmin piyasası ara",
+    "englishSource": "Search tokens, perps, or predictions"
+  },
+  "alertsPickAssetTitle": {
+    "message": "Varlık seç",
+    "englishSource": "Choose Asset"
+  },
+  "alertsPredictionFillsRuleTitle": {
+    "message": "Gerçekleşen tahmin emirleri",
+    "englishSource": "Prediction Order Fills"
+  },
+  "alertsPredictionSettlementRuleTitle": {
+    "message": "Tahmin uzlaşmaları",
+    "englishSource": "Prediction Settlements"
+  },
+  "alertsPreviewLockscreenBadge": {
+    "message": "Kilit ekranı önizlemesi",
+    "englishSource": "Lockscreen Preview"
+  },
+  "alertsPreviewRedactedBody": {
+    "message": "Ayrıntıları gizli olarak incelemek için Bread’i açın.",
+    "englishSource": "Open Bread to review details privately."
+  },
+  "alertsPreviewRedactedTitle": {
+    "message": "Bread Wallet uyarısı",
+    "englishSource": "Bread Wallet Alert"
+  },
+  "alertsPreviewRichBody": {
+    "message": "Herkese açık fiyat uyarısı. Bakiyeler ve pozisyonlar uçtan uca şifreli kalır.",
+    "englishSource": "Public price alert — balances and positions stay end-to-end encrypted."
+  },
+  "alertsPreviewRichTitle": {
+    "message": "BTC hedef fiyatı geçti",
+    "englishSource": "BTC crossed target price"
+  },
+  "alertsPreviewTimestampNow": {
+    "message": "şimdi",
+    "englishSource": "now"
+  },
+  "alertsPrivacyPrivateDesc": {
+    "message": "Kilit ekranında tutarları, pozisyonları ve piyasa adlarını gizle.",
+    "englishSource": "Hide amounts, positions, and market names on the lock screen."
+  },
+  "alertsPrivacyPrivateTitle": {
+    "message": "Özel",
+    "englishSource": "Private"
+  },
+  "alertsPrivacyRichDesc": {
+    "message": "Herkese açık varlık fiyatlarını kilit ekranında göster. Bakiyeler, pozisyonlar ve Note’lar gizli ve uçtan uca şifreli kalır.",
+    "englishSource": "Show public ticker prices on the lock screen. Balances, positions, and notes stay private and E2EE."
+  },
+  "alertsPrivacyRichTitle": {
+    "message": "Ayrıntılı önizleme",
+    "englishSource": "Rich Preview"
+  },
+  "alertsPrivacySectionSubtitle": {
+    "message": "Cihazınız kilitliyken uyarıların nasıl görüneceğini ayarlayın",
+    "englishSource": "Control how alerts appear while your device is locked"
+  },
+  "alertsPrivacySectionTitle": {
+    "message": "Kilit ekranı gizliliği",
+    "englishSource": "Lockscreen Privacy"
+  },
+  "alertsQuickTitleOdds": {
+    "message": "$side$ hedefe ulaştığında uyar",
+    "englishSource": "Alert when $side$ hits",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsQuickTitlePrice": {
+    "message": "$asset$ fiyat uyarısı",
+    "englishSource": "$asset$ Price Alert",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsQuietAllowUrgentDesc": {
+    "message": "Likidasyon riski uyarıları sessiz saatlerde de gösterilir.",
+    "englishSource": "Liquidation risk alerts still break through during quiet hours."
+  },
+  "alertsQuietAllowUrgentTitle": {
+    "message": "Acil uyarılara izin ver",
+    "englishSource": "Allow Urgent Alerts"
+  },
+  "alertsQuietEndLabel": {
+    "message": "Bitiş",
+    "englishSource": "End"
+  },
+  "alertsQuietHoursSectionTitle": {
+    "message": "Sessiz saatler",
+    "englishSource": "Quiet Hours"
+  },
+  "alertsQuietHoursToggleDesc": {
+    "message": "Belirli saatlerde acil olmayan uyarıları sessize al.",
+    "englishSource": "Silence non-urgent alerts during scheduled hours."
+  },
+  "alertsQuietHoursToggleTitle": {
+    "message": "Sessiz saatleri etkinleştir",
+    "englishSource": "Enable Quiet Hours"
+  },
+  "alertsQuietStartLabel": {
+    "message": "Başla",
+    "englishSource": "Start"
+  },
+  "alertsRemoteBadge": {
+    "message": "Anlık bildirim",
+    "englishSource": "Push"
+  },
+  "alertsRemotePushSectionSubtitle": {
+    "message": "Açıkça izin vermediğiniz sürece veri gönderilmez",
+    "englishSource": "Zero-egress unless explicitly opted in"
+  },
+  "alertsRemotePushSectionTitle": {
+    "message": "Arka plan bildirim aktarıcısı",
+    "englishSource": "Background Push Relay"
+  },
+  "alertsRemotePushToggleDesc": {
+    "message": "Fiyat kurallarını eşitleyin ve uçtan uca şifreli uyandırma bildirimleri alın.",
+    "englishSource": "Sync price rules and receive end-to-end encrypted wakeup pushes."
+  },
+  "alertsRemotePushToggleTitle": {
+    "message": "Uçtan uca şifreli bildirimleri etkinleştir",
+    "englishSource": "Enable E2EE Push Notifications"
+  },
+  "alertsRemotePushUnavailableDesc": {
+    "message": "Bu sürümde bildirim aktarıcısı yapılandırılmamış. Yerel uyarılar çalışmaya devam eder.",
+    "englishSource": "Push relay service is not configured for this build. Local alerts remain active."
+  },
+  "alertsRepeatHint": {
+    "message": "Fiyat hedefin ters tarafına %0,5 geçtiğinde uyarıyı otomatik olarak yeniden etkinleştir.",
+    "englishSource": "Re-arm automatically after a 0.5% move back across target."
+  },
+  "alertsRepeatLabel": {
+    "message": "Uyarıyı tekrarla",
+    "englishSource": "Repeat Alert"
+  },
+  "alertsResumeAlerts": {
+    "message": "Sürdür",
+    "englishSource": "Resume"
+  },
+  "alertsRulesActiveSummary": {
+    "message": "$active$ / $total$ etkin",
+    "englishSource": "$active$ active of $total$",
+    "placeholders": {
+      "active": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      }
+    }
+  },
+  "alertsRuleSavedTitle": {
+    "message": "Uyarı oluşturuldu",
+    "englishSource": "Alert Created"
+  },
+  "alertsRulesEmptyDesc": {
+    "message": "Herhangi bir token, Perps piyasası veya tahmin sonucu için hedef belirleyin.",
+    "englishSource": "Set targets on any token, perp market, or prediction outcome."
+  },
+  "alertsRulesEmptyTitle": {
+    "message": "Etkin kural yok",
+    "englishSource": "No active rules"
+  },
+  "alertsRuleTypeAria": {
+    "message": "Uyarı kuralı türü",
+    "englishSource": "Alert rule type"
+  },
+  "alertsSendTestCta": {
+    "message": "Test bildirimi gönder",
+    "englishSource": "Send Test Notification"
+  },
+  "alertsSettingsTitle": {
+    "message": "Bildirimler",
+    "englishSource": "Notifications"
+  },
+  "alertsSeverityCaution": {
+    "message": "Dikkat",
+    "englishSource": "Caution"
+  },
+  "alertsSeverityUrgent": {
+    "message": "Acil",
+    "englishSource": "Urgent"
+  },
+  "alertsSnooze24h": {
+    "message": "24 saat ertele",
+    "englishSource": "Snooze 24h"
+  },
+  "alertsStatusActive": {
+    "message": "Etkin",
+    "englishSource": "Active"
+  },
+  "alertsStatusExpired": {
+    "message": "Süresi dolmuş",
+    "englishSource": "Expired"
+  },
+  "alertsStatusPaused": {
+    "message": "Duraklatıldı",
+    "englishSource": "Paused"
+  },
+  "alertsStatusSnoozed": {
+    "message": "Ertelendi",
+    "englishSource": "Snoozed"
+  },
+  "alertsStatusTriggered": {
+    "message": "Tetiklendi",
+    "englishSource": "Triggered"
+  },
+  "alertsSwitchAccount": {
+    "message": "Hesap değiştir",
+    "englishSource": "Switch Account"
+  },
+  "alertsTabInbox": {
+    "message": "Gelen kutusu",
+    "englishSource": "Inbox"
+  },
+  "alertsTabRules": {
+    "message": "Kurallar",
+    "englishSource": "Rules"
+  },
+  "alertsTabsAria": {
+    "message": "Uyarı bölümleri",
+    "englishSource": "Alerts sections"
+  },
+  "alertsTabSettings": {
+    "message": "Ayarlar",
+    "englishSource": "Settings"
+  },
+  "alertsTargetPriceLabel": {
+    "message": "Hedef fiyat (USD)",
+    "englishSource": "Target price (USD)"
+  },
+  "alertsTargetPricePlaceholder": {
+    "message": "Örn. 100000",
+    "englishSource": "e.g. 100000"
+  },
+  "alertsTargetProbabilityLabel": {
+    "message": "Hedef olasılık (%)",
+    "englishSource": "Target probability (%)"
+  },
+  "alertsTargetProbabilityPlaceholder": {
+    "message": "Örn. 65",
+    "englishSource": "e.g. 65"
+  },
+  "alertsTestDetailedBody": {
+    "message": "Bu, yerel bir test uyarısıdır.",
+    "englishSource": "This is a local test alert."
+  },
+  "alertsTestDetailedTitle": {
+    "message": "Bread test bildirimi",
+    "englishSource": "Bread Test Notification"
+  },
+  "alertsTestFeedbackSent": {
+    "message": "Test uyarısı gelen kutunuza eklendi.",
+    "englishSource": "Test alert added to your inbox."
+  },
+  "alertsTestFeedbackSuppressed": {
+    "message": "Uyarılar şu anda duraklatılmış veya sessize alınmış.",
+    "englishSource": "Alerts are currently paused or muted."
+  },
+  "alertsTestRedactedBody": {
+    "message": "Bildirim ayarlarını kontrol etmek için Bread’i açın.",
+    "englishSource": "Open Bread to verify notification settings."
+  },
+  "alertsTestRedactedTitle": {
+    "message": "Bread Wallet uyarısı",
+    "englishSource": "Bread Wallet Alert"
+  },
+  "alertsTimeDaysAgo": {
+    "message": "$count$ gün önce",
+    "englishSource": "$count$d ago",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsTimeHoursAgo": {
+    "message": "$count$ sa. önce",
+    "englishSource": "$count$h ago",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsTimeJustNow": {
+    "message": "şimdi",
+    "englishSource": "now"
+  },
+  "alertsTimeMinutesAgo": {
+    "message": "$count$ dk. önce",
+    "englishSource": "$count$m ago",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsTitle": {
+    "message": "Uyarılar",
+    "englishSource": "Alerts"
+  },
+  "alertsToggleRuleAria": {
+    "message": "Uyarı kuralını aç veya kapat",
+    "englishSource": "Toggle alert rule"
+  },
+  "alertsUnreadDotAria": {
+    "message": "Okunmamış uyarı",
+    "englishSource": "Unread alert"
+  },
+  "alertsUnreadLabel": {
+    "message": "$count$ okunmamış uyarı",
+    "englishSource": "$count$ unread alerts",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsValidationInvalidOdds": {
+    "message": "%1 ile %99 arasında bir olasılık girin.",
+    "englishSource": "Enter a probability between 1% and 99%."
+  },
+  "alertsValidationInvalidPct": {
+    "message": "%0,5 ile %500 arasında bir yüzde girin.",
+    "englishSource": "Enter a percentage between 0.5% and 500%."
+  },
+  "alertsValidationInvalidPrice": {
+    "message": "Sıfırdan büyük geçerli bir fiyat girin.",
+    "englishSource": "Enter a valid positive price."
+  },
+  "alertsCancel": {
+    "message": "İptal",
+    "englishSource": "Cancel"
+  },
+  "alertsCategoriesPausedByMaster": {
+    "message": "Uyarılar kapalıyken duraklatılır.",
+    "englishSource": "Paused while Alerts are turned off."
+  },
+  "alertsClearConfirmBody": {
+    "message": "Gelen kutusu geçmişinizdeki tüm uyarılar silinir.",
+    "englishSource": "This removes every alert from your inbox history."
+  },
+  "alertsClearConfirmCta": {
+    "message": "Gelen kutusunu temizle",
+    "englishSource": "Clear Inbox"
+  },
+  "alertsClearConfirmTitle": {
+    "message": "Tüm uyarılar temizlensin mi?",
+    "englishSource": "Clear all alerts?"
+  },
+  "alertsDeltaPctHint": {
+    "message": "Güncel fiyata uzaklık: $pct$",
+    "englishSource": "$pct$ from current price",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsDeltaPtsHint": {
+    "message": "Güncel olasılığa uzaklık: $pts$ yüzde puan",
+    "englishSource": "$pts$ pts from current probability",
+    "placeholders": {
+      "pts": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsEditRule": {
+    "message": "Düzenle",
+    "englishSource": "Edit"
+  },
+  "alertsEngineCautionPositionDetailedBody": {
+    "message": "$coin$ gösterge fiyatı likidasyon fiyatına %$threshold$ eşiğinden daha fazla yaklaştı (kalan mesafe %$distance$).",
+    "englishSource": "$coin$ mark price moved within $threshold$% of liquidation ($distance$% away).",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      },
+      "threshold": {
+        "content": "$2"
+      },
+      "distance": {
+        "content": "$3"
+      }
+    }
+  },
+  "alertsEngineCautionPositionDetailedTitle": {
+    "message": "$coin$ pozisyonu için teminat uyarısı (kalan mesafe %$distance$)",
+    "englishSource": "$coin$ position margin caution ($distance$% away)",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      },
+      "distance": {
+        "content": "$2"
+      }
+    }
+  },
+  "alertsEngineCautionPositionRedactedBody": {
+    "message": "Kaldıraçlı bir pozisyon teminat eşiğine yaklaşıyor.",
+    "englishSource": "A leveraged position is approaching its margin threshold."
+  },
+  "alertsEngineCautionPositionTitle": {
+    "message": "Pozisyon sağlığı uyarısı",
+    "englishSource": "Position health alert"
+  },
+  "alertsEngineFillBatchRedactedBody": {
+    "message": "Birden fazla emir gerçekleşti.",
+    "englishSource": "Multiple orders filled."
+  },
+  "alertsEngineFillRedactedTitle": {
+    "message": "Bread",
+    "englishSource": "Bread"
+  },
+  "alertsEngineFillSingleDetailedTitle": {
+    "message": "$asset$ emri gerçekleşti",
+    "englishSource": "$asset$ order filled",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsEngineFillSingleRedactedBody": {
+    "message": "Bir emir gerçekleşti.",
+    "englishSource": "An order was filled."
+  },
+  "alertsEnginePctMoveBody": {
+    "message": "$symbol$ şu anda $current$ USD (24 saatte $pct$).",
+    "englishSource": "$symbol$ is at $current$ USD ($pct$ 24h).",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      },
+      "current": {
+        "content": "$2"
+      },
+      "pct": {
+        "content": "$3"
+      }
+    }
+  },
+  "alertsEnginePctMoveTitle": {
+    "message": "$symbol$ 24 saatte $pct$ değişti",
+    "englishSource": "$symbol$ moved $pct$ in 24h",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      },
+      "pct": {
+        "content": "$2"
+      }
+    }
+  },
+  "alertsEnginePerpsAboveTitle": {
+    "message": "$coin$-PERP, $target$ seviyesinin üzerine çıktı",
+    "englishSource": "$coin$-PERP crossed above $target$",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      },
+      "target": {
+        "content": "$2"
+      }
+    }
+  },
+  "alertsEnginePerpsBatchFillTitle": {
+    "message": "$count$ Perps emri gerçekleşti",
+    "englishSource": "$count$ Perps orders filled",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsEnginePerpsBelowTitle": {
+    "message": "$coin$-PERP, $target$ seviyesinin altına düştü",
+    "englishSource": "$coin$-PERP dropped below $target$",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      },
+      "target": {
+        "content": "$2"
+      }
+    }
+  },
+  "alertsEnginePerpsPctBody": {
+    "message": "$coin$-PERP yaklaşık $price$ USD seviyesinde işlem görüyor ($pct$).",
+    "englishSource": "$coin$-PERP is trading around $price$ USD ($pct$).",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      },
+      "price": {
+        "content": "$2"
+      },
+      "pct": {
+        "content": "$3"
+      }
+    }
+  },
+  "alertsEnginePerpsPctTitle": {
+    "message": "$coin$-PERP 24 saatte $pct$ değişti",
+    "englishSource": "$coin$-PERP moved $pct$ in 24h",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      },
+      "pct": {
+        "content": "$2"
+      }
+    }
+  },
+  "alertsEnginePerpsPriceBody": {
+    "message": "$coin$-PERP gösterge fiyatı $price$ USD.",
+    "englishSource": "$coin$-PERP mark price is $price$ USD.",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      },
+      "price": {
+        "content": "$2"
+      }
+    }
+  },
+  "alertsEnginePredictionBody": {
+    "message": "$label$: $side$ olasılığı artık %$pct$.",
+    "englishSource": "$label$: $side$ is now $pct$%.",
+    "placeholders": {
+      "label": {
+        "content": "$1"
+      },
+      "side": {
+        "content": "$2"
+      },
+      "pct": {
+        "content": "$3"
+      }
+    }
+  },
+  "alertsEnginePredictionTitle": {
+    "message": "$side$ olasılığı %$pct$ eşiğini geçti",
+    "englishSource": "$side$ odds crossed $pct$%",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      },
+      "pct": {
+        "content": "$2"
+      }
+    }
+  },
+  "alertsEnginePredictionsBatchFillTitle": {
+    "message": "$count$ tahmin emri gerçekleşti",
+    "englishSource": "$count$ Prediction orders filled",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsEnginePriceAboveTitle": {
+    "message": "$symbol$, $target$ seviyesinin üzerine çıktı",
+    "englishSource": "$symbol$ crossed above $target$",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      },
+      "target": {
+        "content": "$2"
+      }
+    }
+  },
+  "alertsEnginePriceBelowTitle": {
+    "message": "$symbol$, $target$ seviyesinin altına düştü",
+    "englishSource": "$symbol$ dropped below $target$",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      },
+      "target": {
+        "content": "$2"
+      }
+    }
+  },
+  "alertsEnginePriceBody": {
+    "message": "$symbol$ şu anda $current$ (hedef $target$ USD).",
+    "englishSource": "$symbol$ is now $current$ (target $target$ USD).",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      },
+      "current": {
+        "content": "$2"
+      },
+      "target": {
+        "content": "$3"
+      }
+    }
+  },
+  "alertsEngineRedactedMarketBody": {
+    "message": "Bir piyasa fiyatı uyarısı tetiklendi.",
+    "englishSource": "A market price alert triggered."
+  },
+  "alertsEngineRedactedMoveBody": {
+    "message": "24 saatlik bir piyasa hareketi uyarısı tetiklendi.",
+    "englishSource": "A 24h market move alert triggered."
+  },
+  "alertsEngineRedactedPredictionBody": {
+    "message": "Bir tahmin piyasası olasılık uyarısı tetiklendi.",
+    "englishSource": "A prediction market odds alert triggered."
+  },
+  "alertsEngineRedactedPriceBody": {
+    "message": "Ayarladığınız bir fiyat uyarısı tetiklendi.",
+    "englishSource": "A price alert you set just triggered."
+  },
+  "alertsEngineRedactedTitle": {
+    "message": "Bread uyarısı",
+    "englishSource": "Bread Alert"
+  },
+  "alertsEngineRedactedVolBody": {
+    "message": "Bir piyasa oynaklığı uyarısı tetiklendi.",
+    "englishSource": "A market volatility alert triggered."
+  },
+  "alertsEngineSettledDetailedBody": {
+    "message": "Uzlaşma durumunu görmek için dokunun.",
+    "englishSource": "Tap to review settlement status."
+  },
+  "alertsEngineSettledDetailedTitle": {
+    "message": "#$id$ numaralı sonuç uzlaştı",
+    "englishSource": "Outcome #$id$ settled",
+    "placeholders": {
+      "id": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsEngineSettledRedactedBody": {
+    "message": "Uzlaşan sonucunuzu kontrol etmek için Bread’i açın.",
+    "englishSource": "Open Bread to check your settled outcome."
+  },
+  "alertsEngineSettledRedactedTitle": {
+    "message": "Tahmin piyasası sonuçlandı",
+    "englishSource": "Prediction market settled"
+  },
+  "alertsEngineUrgentPositionDetailedBody": {
+    "message": "$coin$ gösterge fiyatı likidasyondan %$distance$ uzakta (eşik %$threshold$). Teminat ekleyin veya pozisyonunuzu küçültün.",
+    "englishSource": "$coin$ mark price is $distance$% from liquidation (threshold $threshold$%). Add margin or reduce exposure.",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      },
+      "distance": {
+        "content": "$2"
+      },
+      "threshold": {
+        "content": "$3"
+      }
+    }
+  },
+  "alertsEngineUrgentPositionDetailedTitle": {
+    "message": "$coin$ için likidasyon riski (kalan mesafe %$distance$)",
+    "englishSource": "$coin$ liquidation danger ($distance$% away)",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      },
+      "distance": {
+        "content": "$2"
+      }
+    }
+  },
+  "alertsEngineUrgentPositionRedactedBody": {
+    "message": "Kaldıraçlı bir pozisyonun teminatı hemen kontrol edilmeli.",
+    "englishSource": "A leveraged position needs immediate margin review."
+  },
+  "alertsEngineUrgentPositionTitle": {
+    "message": "Acil pozisyon uyarısı",
+    "englishSource": "Urgent position alert"
+  },
+  "alertsInboxFilteredEmptyDesc": {
+    "message": "Kategoriyi değiştirin veya tüm uyarıları görüntüleyin.",
+    "englishSource": "Try switching categories or view all alerts."
+  },
+  "alertsInboxFilteredEmptyTitle": {
+    "message": "Eşleşen uyarı yok",
+    "englishSource": "No matching alerts"
+  },
+  "alertsPredictionSideAria": {
+    "message": "Tahmin sonucu tarafı",
+    "englishSource": "Prediction outcome side"
+  },
+  "alertsPresetMinusPts": {
+    "message": "-$pts$ puan",
+    "englishSource": "-$pts$ pts",
+    "placeholders": {
+      "pts": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsPresetPlusPts": {
+    "message": "+$pts$ puan",
+    "englishSource": "+$pts$ pts",
+    "placeholders": {
+      "pts": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsShowAllFilter": {
+    "message": "Tümünü göster",
+    "englishSource": "Show all"
+  },
+  "alertsUnsnooze": {
+    "message": "Ertelemeyi kaldır",
+    "englishSource": "Unsnooze"
+  },
+  "alertsSaveChangesCta": {
+    "message": "Değişiklikleri kaydet",
+    "englishSource": "Save Changes"
+  },
+  "alertsTestPushAccepted": {
+    "message": "Bildirim sağlayıcısı test uyarısını kabul etti.",
+    "englishSource": "The push provider accepted the test alert."
+  },
+  "alertsTestPushFailed": {
+    "message": "Bildirim sağlayıcısı test uyarısını kabul edemedi.",
+    "englishSource": "The push provider could not accept the test alert."
   }
 }

@@ -1,10 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { usePageActive } from 'app/layouts/page-active';
+import { dispatchAlertEvent } from 'lib/alerts/dispatcher';
+import { buildFillAlertDispatch, sharedFillCoalescer } from 'lib/alerts/engine';
+import type { AlertDispatchInput } from 'lib/alerts/types';
 import { useAccount } from 'lib/miden/front';
+import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { showPredictionsAlertNotification } from 'lib/mobile/native-notifications';
 import { buildPredictionsAlertMonitor, type PredictionsAlertMonitor } from 'lib/predictions/alerts/monitor';
-import { PREDICTIONS_DEFAULT_MAINNET_API_URL, PREDICTIONS_DEFAULT_MAINNET_WS_URL } from 'lib/predictions/config';
+import {
+  PREDICTIONS_DEFAULT_MAINNET_API_URL,
+  PREDICTIONS_DEFAULT_MAINNET_WS_URL,
+  predictionsProviderKey
+} from 'lib/predictions/config';
 import type { PredictionsFundingAdapter } from 'lib/predictions/funding/adapter';
 import { buildDefaultPredictionsFundingAdapters } from 'lib/predictions/funding/default-adapters';
 import { buildWalletPredictionsSigner } from 'lib/predictions/signing';
@@ -17,14 +25,18 @@ import {
 } from 'lib/predictions/use-predictions-exposure-bootstrap';
 import type { PredictionVenueClient } from 'lib/predictions/venue';
 import { createPredictionVenueClient } from 'lib/predictions/venues/hyperliquid-hip4/venue-client';
-import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
+import { getBridgeConfigSnapshot, type BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import type { PredictionsConfig } from 'lib/remote-config/schema';
 import { selectPredictionsConfig } from 'lib/remote-config/values';
+import { WalletStatus } from 'lib/shared/types';
+import { useWalletStore } from 'lib/store';
 
 const PREDICTIONS_POLL_INTERVAL_MS = 15_000;
 
 interface AlertRuntimeSession {
   accountPublicKey: string;
+  network: string;
+  providerKey: string;
   monitor: PredictionsAlertMonitor;
   alertSinceMs: number;
   inFlightFillBurners: Set<string>;
@@ -120,21 +132,119 @@ function disposeAlertSession(): void {
   const session = activeAlertSession;
   if (!session) return;
   activeAlertSession = null;
+  sharedFillCoalescer.clear(`predictions:${session.accountPublicKey || 'anon'}:${session.network}`);
   session.unregisterReset();
   session.monitor.reset();
 }
 
-function getOrCreateAlertSession(accountPublicKey: string): AlertRuntimeSession {
-  if (activeAlertSession && activeAlertSession.accountPublicKey === accountPublicKey) {
+function isCurrentProvider(providerKey: string, network: string): boolean {
+  return (
+    getEffectiveNetworkName() === network &&
+    predictionsProviderKey(selectPredictionsConfig(getBridgeConfigSnapshot())) === providerKey
+  );
+}
+
+function isCurrentWalletScope(accountPublicKey: string, providerKey: string, network: string): boolean {
+  const wallet = useWalletStore.getState();
+  return (
+    wallet.status === WalletStatus.Ready &&
+    wallet.currentAccount?.publicKey === accountPublicKey &&
+    isCurrentProvider(providerKey, network)
+  );
+}
+
+function getOrCreateAlertSession(accountPublicKey: string, network: string, providerKey: string): AlertRuntimeSession {
+  if (
+    activeAlertSession &&
+    activeAlertSession.accountPublicKey === accountPublicKey &&
+    activeAlertSession.network === network &&
+    activeAlertSession.providerKey === providerKey
+  ) {
     return activeAlertSession;
   }
   disposeAlertSession();
+  let session: AlertRuntimeSession;
+  const canDeliver = () =>
+    activeAlertSession === session && isCurrentWalletScope(accountPublicKey, providerKey, network);
   const monitor = buildPredictionsAlertMonitor({
     notify: payload => {
-      void showPredictionsAlertNotification(payload.idOffset, payload.title, payload.body, payload.route);
+      if (!canDeliver()) return;
+      const nowMs = Date.now();
+      const isSettled = payload.kind === 'settled';
+
+      if (!isSettled) {
+        const coalesceKey = `predictions:${accountPublicKey || 'anon'}:${network}`;
+        sharedFillCoalescer.push(
+          coalesceKey,
+          {
+            coinOrTitle: payload.title,
+            route: payload.route,
+            dedupToken: `${payload.kind}:${payload.idOffset}:${payload.route}`,
+            detailedLine: payload.body
+          },
+          items => {
+            if (!canDeliver()) return;
+            const emitNow = Date.now();
+            const input = buildFillAlertDispatch('predictions', items, { accountPublicKey, network });
+            void dispatchAlertEvent(input, {
+              nowMs: emitNow,
+              canDeliver,
+              fallbackSink: (alert, canShow) => {
+                if (!canDeliver() || canShow?.() === false) return;
+                return showPredictionsAlertNotification(payload.idOffset, alert.title, alert.body, alert.route);
+              }
+            });
+          },
+          nowMs
+        );
+        return;
+      }
+
+      const outcomeId = payload.route.startsWith('/predictions/event/')
+        ? payload.route.slice('/predictions/event/'.length).split('?')[0]
+        : '';
+      const identity = outcomeId
+        ? `predictions_settled:${accountPublicKey}:${network}:${outcomeId}`
+        : `predictions_runtime:${accountPublicKey}:${network}:${payload.kind}:${payload.route}:${payload.idOffset}`;
+
+      const settledInput: AlertDispatchInput = {
+        entityKey: identity,
+        dedupKey: identity,
+        kind: 'prediction_settled',
+        category: 'predictions',
+        severity: 'normal',
+        accountPublicKey,
+        network,
+        redactedTitle: payload.title,
+        redactedBody: payload.body,
+        detailedTitle: payload.title,
+        detailedBody: payload.body,
+        route: payload.route,
+        primaryAction: {
+          id: 'claim',
+          labelKey: 'alertsActionViewMarket',
+          fallbackLabel: 'View Market',
+          route: payload.route
+        },
+        cooldownMs: 365 * 24 * 60 * 60 * 1000,
+        isPublicMarketAlert: false
+      };
+
+      void dispatchAlertEvent(settledInput, {
+        nowMs,
+        canDeliver,
+        fallbackSink: (alert, canShow) => {
+          if (!canDeliver() || canShow?.() === false) return;
+          return showPredictionsAlertNotification(
+            alert.notificationId % 1_000_000_000,
+            alert.title,
+            alert.body,
+            alert.route
+          );
+        }
+      });
     }
   });
-  let session: AlertRuntimeSession;
   const unregisterReset = registerPredictionsWsResetHook(() => {
     if (activeAlertSession === session) {
       disposeAlertSession();
@@ -142,6 +252,8 @@ function getOrCreateAlertSession(accountPublicKey: string): AlertRuntimeSession 
   });
   session = {
     accountPublicKey,
+    network,
+    providerKey,
     monitor,
     alertSinceMs: Date.now(),
     inFlightFillBurners: new Set<string>(),
@@ -183,15 +295,12 @@ export function usePredictionsRuntime(options: UsePredictionsRuntimeOptions = {}
   const skipAlerts = options.skipAlerts ?? false;
   const account = useAccount();
   const accountPublicKey = account.publicKey;
-  const accountPublicKeyRef = useRef(accountPublicKey);
-  accountPublicKeyRef.current = accountPublicKey;
 
   const { snapshot, closeOnly, tradeAvailable, canOpenPredictions } = usePredictionsAvailability();
   const predictionsConfig = selectPredictionsConfig(snapshot);
   const venueId = predictionsConfig?.venue ?? 'hyperliquid-hip4';
   const apiUrl = predictionsConfig?.apiUrl ?? PREDICTIONS_DEFAULT_MAINNET_API_URL;
   const wsUrl = predictionsConfig?.wsBaseUrl ?? PREDICTIONS_DEFAULT_MAINNET_WS_URL;
-  const hasPredictionsConfig = Boolean(predictionsConfig);
 
   const pageActive = usePageActive() && active;
   const burners = usePredictionsStore(s => s.burners);
@@ -223,12 +332,8 @@ export function usePredictionsRuntime(options: UsePredictionsRuntimeOptions = {}
     };
   }, []);
 
-  const canUseVenue =
-    hasPredictionsConfig &&
-    pageActive &&
-    (Boolean(accountPublicKey) || publicOnly) &&
-    (!publicOnly || canOpenPredictions);
-  const venueKey = canUseVenue ? `${venueId}|${apiUrl}|${wsUrl}` : null;
+  const canUseVenue = pageActive && (Boolean(accountPublicKey) || publicOnly) && (!publicOnly || canOpenPredictions);
+  const venueKey = canUseVenue ? predictionsProviderKey(predictionsConfig) : null;
   const liveExistingEntry = useMemo(() => {
     if (!venueKey) return null;
     const existing = sharedVenueClients.get(venueKey);
@@ -279,6 +384,8 @@ export function usePredictionsRuntime(options: UsePredictionsRuntimeOptions = {}
 
   const refreshMarkets = useCallback(async () => {
     if (!venueEntry || venueEntry.disposed || (!accountPublicKey && !publicOnly)) return;
+    const network = getEffectiveNetworkName();
+    if (!isCurrentProvider(venueEntry.key, network)) return;
     if (venueEntry.marketsFetchInFlight) {
       return venueEntry.marketsFetchInFlight;
     }
@@ -288,11 +395,11 @@ export function usePredictionsRuntime(options: UsePredictionsRuntimeOptions = {}
       notifyMarketsStatus(venueEntry);
       try {
         const marketSnapshot = await venueEntry.client.fetchMarkets();
-        if (venueEntry.disposed) return;
+        if (venueEntry.disposed || !isCurrentProvider(venueEntry.key, network)) return;
         usePredictionsStore.getState().applyMarkets(marketSnapshot.outcomes, marketSnapshot.groups, apiUrl);
         venueEntry.marketsError = false;
       } catch {
-        if (!venueEntry.disposed) {
+        if (!venueEntry.disposed && isCurrentProvider(venueEntry.key, network)) {
           venueEntry.marketsError = usePredictionsStore.getState().markets.length === 0;
         }
       } finally {
@@ -310,13 +417,16 @@ export function usePredictionsRuntime(options: UsePredictionsRuntimeOptions = {}
   const refreshSnapshot = useCallback(
     async (burnerIndex?: number, signal?: AbortSignal, options?: { force?: boolean }) => {
       if (!venueEntry || venueEntry.disposed || publicOnly || !accountPublicKey || signal?.aborted) return;
+      const alertNetwork = getEffectiveNetworkName();
+      const isCurrentScope = () => isCurrentWalletScope(accountPublicKey, venueEntry.key, alertNetwork);
+      if (!isCurrentScope()) return;
       if (!burnersReadyRef.current && !options?.force) return;
       const store = usePredictionsStore.getState();
       const targetIndex = burnerIndex ?? store.activeBurnerIndex;
       const burner = store.burners.find(b => b.index === targetIndex);
       if (!burner) return;
 
-      const flightKey = `${accountPublicKey}:${targetIndex}:${burner.address.toLowerCase()}`;
+      const flightKey = `${alertNetwork}:${accountPublicKey}:${targetIndex}:${burner.address.toLowerCase()}`;
       const existing = venueEntry.snapshotInFlight.get(flightKey);
       if (existing && (existing.controller.signal.aborted || options?.force)) {
         if (options?.force) {
@@ -402,7 +512,8 @@ export function usePredictionsRuntime(options: UsePredictionsRuntimeOptions = {}
           const latestStore = usePredictionsStore.getState();
           const latestBurner = latestStore.burners.find(b => b.index === targetIndex);
           if (
-            accountPublicKeyRef.current !== accountPublicKey ||
+            !isCurrentScope() ||
+            latestStore.sessionEpoch !== store.sessionEpoch ||
             latestBurner?.address.toLowerCase() !== burner.address.toLowerCase()
           ) {
             return;
@@ -418,7 +529,7 @@ export function usePredictionsRuntime(options: UsePredictionsRuntimeOptions = {}
           }
 
           if (!skipAlerts && result.snapshot?.activated) {
-            const session = getOrCreateAlertSession(accountPublicKey);
+            const session = getOrCreateAlertSession(accountPublicKey, alertNetwork, venueEntry.key);
             const heldOutcomeIds = result.snapshot.holdings.map(h => h.outcomeId);
             if (heldOutcomeIds.length > 0 && Object.keys(result.settledOutcomes).length > 0) {
               session.monitor.evaluateSettlements(result.settledOutcomes, heldOutcomeIds);
@@ -438,7 +549,7 @@ export function usePredictionsRuntime(options: UsePredictionsRuntimeOptions = {}
                   venueEntry.disposed ||
                   sharedController.signal.aborted ||
                   activeAlertSession !== session ||
-                  accountPublicKeyRef.current !== accountPublicKey ||
+                  !isCurrentScope() ||
                   venueEntry.snapshotGen.get(flightKey) !== gen
                 ) {
                   return;

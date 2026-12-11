@@ -230,6 +230,8 @@ export interface BridgeConfig {
     perps?: boolean;
     /** Prediction Markets trading enable switch; Close-Only Safe Mode ignores when `predictions` endpoints exist. */
     predictions?: boolean;
+    /** Actionable Remote Push & Price/Position Alerts service switch; absent means off. */
+    alertsPush?: boolean;
     /** Private claimable Bread Links / Red Packets toggle. */
     redPackets?: boolean;
   };
@@ -288,7 +290,14 @@ export interface BridgeConfig {
   deposit?: DepositModeConfig;
   perps?: PerpsConfig;
   predictions?: PredictionsConfig;
+  /** Actionable Remote Push service (`services/alerts-push`). Active when `features.alertsPush` is true. */
+  alerts?: AlertsPushConfig;
   updates?: UpdatesConfig;
+}
+
+export interface AlertsPushConfig {
+  serviceUrl: string;
+  platforms: Record<PerpsPlatform, boolean>;
 }
 
 export type PerpsPlatform = 'ios' | 'android' | 'extension' | 'desktop';
@@ -816,6 +825,19 @@ function readPerpsPlatforms(value: unknown): Record<PerpsPlatform, boolean> {
   };
 }
 
+/**
+ * The actionable push-alerts service (`services/alerts-push`): parsed whenever present so ops can flip
+ * `features.alertsPush` off as a kill switch without failing document validation; required when `alertsPush` is true.
+ */
+function readAlerts(value: ConfigValue, enabled: boolean, allowLocalHttp: boolean): AlertsPushConfig | undefined {
+  if (value === undefined) return enabled ? invalid() : undefined;
+  const input = record(value);
+  return {
+    serviceUrl: baseUrl(input.serviceUrl, allowLocalHttp),
+    platforms: readPerpsPlatforms(input.platforms)
+  };
+}
+
 const SPOT_USDC_TOKEN_ID = /^0x[0-9a-fA-F]{32}$/;
 
 function spotUsdcTokenIdHex(value: unknown, required: boolean): string | undefined {
@@ -1329,6 +1351,7 @@ function readConfig(
     allowLocalHttp,
     allowOneClickLocalE2E
   );
+  const alerts = readAlerts(body.alerts, featureSwitch(features, 'alertsPush'), allowLocalHttp);
   const midenName = read(body, 'midenName', value => {
     const input = record(value);
     if (!isSafeIntegerInRange(input.registryCreationBlock, 0, 0xffff_ffff)) return invalid();
@@ -1371,6 +1394,7 @@ function readConfig(
           'openFullscreen',
           'perps',
           'predictions',
+          'alertsPush',
           'redPackets'
         ]
           .filter(name => features[name] !== undefined)
@@ -1389,6 +1413,7 @@ function readConfig(
     ...(deposit === undefined ? {} : { deposit }),
     ...(perps === undefined ? {} : { perps }),
     ...(predictions === undefined ? {} : { predictions }),
+    ...(alerts === undefined ? {} : { alerts }),
     ...(midenName === undefined ? {} : { midenName }),
     ...(geo === undefined ? {} : { geo }),
     ...(updates === undefined ? {} : { updates })

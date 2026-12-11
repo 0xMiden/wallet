@@ -41,6 +41,8 @@ import { selectRedPacketsEnabled } from 'lib/remote-config/values';
 import { hasTelemetryChoice } from 'lib/settings/helpers';
 import { useWalletStore } from 'lib/store';
 import * as Woozie from 'lib/woozie';
+import { AlertsHub } from 'screens/alerts/AlertsHub';
+import { AlertsRuntimeBridge } from 'screens/alerts/AlertsRuntimeBridge';
 import { CommandBridge } from 'screens/command/bridge/CommandBridge';
 import { resolveCommandRoute } from 'screens/command/command-routes';
 import { CommandShell } from 'screens/command/CommandShell';
@@ -289,6 +291,7 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
       )
     )
   ],
+  ['/alerts', onlyReady((_p, ctx) => commandOrSlide(ctx, <AlertsHub />, 'alerts'))],
   // Arcade destinations are native Explore subpages, with the same wallet-ready guard.
   [
     ARCADE_COINS_PATH,
@@ -1049,6 +1052,7 @@ const PageRouter: FC = () => {
       data-sidebar-home-view={ctx.sidePanel && pathname === '/' && appView ? '' : undefined}
     >
       {showCountdown && <MainnetCountdownBanner />}
+      <AlertsRuntimeBridge />
       <div className="relative min-h-0 flex-1">
         <PerpsRuntimeProvider active={perpsRuntimeActive} skipTransferReconcile>
           {layered}

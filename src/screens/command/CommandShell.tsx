@@ -147,7 +147,7 @@ export function CommandShell({
                           <CommandOperation>{children}</CommandOperation>
                         </Suspense>
                       ) : (
-                        <React.Fragment key={route.kind === 'flow' ? route.action : 'activity'}>
+                        <React.Fragment key={route.kind === 'flow' ? route.action : route.kind}>
                           {children}
                         </React.Fragment>
                       )}

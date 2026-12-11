@@ -59,6 +59,7 @@ import * as dappBrowser from './dapp-browser';
 import * as confirmationModal from './DesktopDappConfirmationModal';
 import * as handler from './DesktopDappHandler';
 import * as barrel from './index';
+import * as notifications from './notifications';
 import * as secureStorage from './secure-storage';
 
 // `import * as barrel` yields a namespace binding that ESLint's
@@ -98,7 +99,13 @@ describe('desktop barrel — re-export identity', () => {
     ['DesktopDappHandler', handler, 'DesktopDappHandler'],
     ['useDesktopDappHandler', handler, 'useDesktopDappHandler'],
     // DesktopDappConfirmationModal
-    ['DesktopDappConfirmationModal', confirmationModal, 'DesktopDappConfirmationModal']
+    ['DesktopDappConfirmationModal', confirmationModal, 'DesktopDappConfirmationModal'],
+    // notifications
+    ['initDesktopAlertsBridge', notifications, 'initDesktopAlertsBridge'],
+    ['getDesktopNotificationPermission', notifications, 'getDesktopNotificationPermission'],
+    ['requestDesktopNotificationPermission', notifications, 'requestDesktopNotificationPermission'],
+    ['showDesktopAlertNotification', notifications, 'showDesktopAlertNotification'],
+    ['setDesktopAlertsBadge', notifications, 'setDesktopAlertsBadge']
   ];
 
   it.each(cases)('re-exports %s from its source module by identity', (barrelName, sourceMod, sourceName) => {
@@ -137,7 +144,12 @@ describe('desktop barrel — export shapes', () => {
       'onDappWalletRequest',
       'onDappWindowClose',
       'sendDappWalletResponse',
-      'useDesktopDappHandler'
+      'useDesktopDappHandler',
+      'initDesktopAlertsBridge',
+      'getDesktopNotificationPermission',
+      'requestDesktopNotificationPermission',
+      'showDesktopAlertNotification',
+      'setDesktopAlertsBadge'
     ];
     for (const name of fns) {
       expect(typeof barrelByName[name]).toBe('function');

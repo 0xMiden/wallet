@@ -15,6 +15,7 @@ import { subscribeBridgeConfig } from 'lib/remote-config/runtime';
 import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
 import { navigate } from 'lib/woozie';
+import { HomeAlertsBell } from 'screens/alerts/HomeAlertsBell';
 
 export function CommandHeader({ scope }: { scope: AccountScope }): React.ReactElement {
   const { t } = useTranslation();
@@ -45,6 +46,7 @@ export function CommandHeader({ scope }: { scope: AccountScope }): React.ReactEl
             <NetworkChip kind="miden" label={network.name} />
           </div>
         )}
+        <HomeAlertsBell variant="command" />
         <div className="relative shrink-0">
           <IconButton
             icon={IconName.Activity}

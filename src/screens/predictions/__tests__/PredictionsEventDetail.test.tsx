@@ -3,6 +3,7 @@ import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import { PageActiveContext } from 'app/layouts/page-active';
+import { useAlertsStore } from 'lib/alerts/store';
 import { resolveWatchlistEntries } from 'lib/markets/selectors';
 import { buildWatchlistStorageKey, useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
@@ -22,10 +23,12 @@ jest.mock('webextension-polyfill', () =>
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string) => k, i18n: { resolvedLanguage: 'en' } })
 }));
+let mockAlertRoute = { pathname: '', search: '' };
 jest.mock('lib/woozie', () => ({
   ...jest.requireActual<typeof import('lib/woozie')>('lib/woozie'),
   createLocationState: () => ({ href: '/', historyPosition: 0 }),
   navigate: jest.fn(),
+  useLocation: () => ({ historyPosition: 0, ...mockAlertRoute }),
   goBack: jest.fn()
 }));
 let mockPresentation: 'mobile' | 'command' = 'mobile';
@@ -37,6 +40,7 @@ jest.mock('components/flow/FlowPresentation', () => ({
   useCommandWorkbenchSlots: (footer: React.ReactNode) => footer
 }));
 jest.mock('lib/mobile/haptics', () => ({ hapticLight: jest.fn(), hapticSelection: jest.fn() }));
+const mockCreatePriceLine = jest.fn();
 jest.mock(
   'lightweight-charts',
   () => ({
@@ -45,7 +49,7 @@ jest.mock(
       addSeries: jest.fn(() => ({
         setData: jest.fn(),
         applyOptions: jest.fn(),
-        createPriceLine: jest.fn(),
+        createPriceLine: mockCreatePriceLine,
         removePriceLine: jest.fn()
       })),
       applyOptions: jest.fn(),
@@ -107,6 +111,8 @@ describe('PredictionsEventDetail', () => {
   beforeEach(async () => {
     jest.clearAllMocks();
     await seedPredictionsBalancePrivacy();
+    useAlertsStore.getState().reset();
+    mockAlertRoute = { pathname: '', search: '' };
     mockCloseOnly = false;
     useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'mid1acct' } as never });
     mockPresentation = 'mobile';
@@ -187,6 +193,109 @@ describe('PredictionsEventDetail', () => {
     expect(entries).toEqual([
       expect.objectContaining({ title: 'Scalar', route: '/predictions/event/103', priceLabel: '46¢' })
     ]);
+  });
+
+  it('replaces the Prediction alert action before opening the trade', () => {
+    mockAlertRoute = { pathname: '/predictions/event/103', search: '?action=trade&side=1' };
+    render(<PredictionsEventDetail eventId={103} />);
+    expect(navigate).toHaveBeenNthCalledWith(1, '/predictions/event/103?side=1', HistoryAction.Replace);
+    expect(navigate).toHaveBeenNthCalledWith(2, '/predictions/trade/103?side=1&action=buy');
+  });
+
+  it('waits for a covered Predictions alert page to become active', async () => {
+    const { markets } = usePredictionsStore.getState();
+    usePredictionsStore.setState({ markets: [] });
+    mockAlertRoute = { pathname: '/predictions/event/103', search: '?action=trade&side=1' };
+    const page = (active: boolean) => (
+      <PageActiveContext.Provider value={active}>
+        <PredictionsEventDetail eventId={103} />
+      </PageActiveContext.Provider>
+    );
+
+    const view = render(page(false));
+    await act(async () => usePredictionsStore.setState({ markets }));
+    expect(navigate).not.toHaveBeenCalled();
+    view.rerender(page(true));
+    expect(jest.mocked(navigate).mock.calls).toEqual([
+      ['/predictions/event/103?side=1', HistoryAction.Replace],
+      ['/predictions/trade/103?side=1&action=buy']
+    ]);
+    view.rerender(page(true));
+    expect(navigate).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['direct', 'onboarding', 'settled'] as const)(
+    'uses the pathname outcome for a Predictions trade alert after selecting a sibling (%s)',
+    async scenario => {
+      const parent = { ...usePredictionsStore.getState().markets[0]!, questionId: 9, settled: scenario === 'settled' };
+      const sibling = { ...parent, outcomeId: 105, title: 'Sibling B', shortLabel: 'Sibling B', settled: false };
+      usePredictionsStore.setState({
+        acceptedTermsVersion: scenario === 'onboarding' ? undefined : '1',
+        markets: [parent, sibling],
+        questionGroups: [
+          {
+            groupKey: 'q:9',
+            questionId: 9,
+            title: 'Grouped Macro',
+            category: 'macro',
+            outcomes: [parent, sibling],
+            totalDayNtlVlm: 500100,
+            settled: false
+          }
+        ]
+      });
+      mockAlertRoute = { pathname: '/predictions/event/103', search: '' };
+      const view = render(<PredictionsEventDetail eventId={103} />);
+      fireEvent.click(screen.getByText('Sibling B'));
+      mockAlertRoute = { pathname: '/predictions/event/103', search: '?action=trade&side=1' };
+      view.rerender(<PredictionsEventDetail eventId={103} />);
+      if (scenario === 'onboarding') {
+        fireEvent.click(await screen.findByTestId('predictions-onboarding-consent'));
+        fireEvent.click(screen.getByTestId('predictions-onboarding-continue'));
+      }
+
+      expect(jest.mocked(navigate).mock.calls).toEqual(
+        scenario === 'settled'
+          ? []
+          : [['/predictions/event/103?side=1', HistoryAction.Replace], ['/predictions/trade/103?side=1&action=buy']]
+      );
+    }
+  );
+
+  it.each([
+    ['65', 0.65, '↑ 65%'],
+    ['0.65', 0.65, '↑ 65%'],
+    ['0.6543', 0.6543, '↑ 65.43%']
+  ])('renders saved odds target %s with its exact chart label', async (targetProbability, price, title) => {
+    const accountPublicKey = useWalletStore.getState().currentAccount?.publicKey;
+    useAlertsStore.getState().addRule({
+      kind: 'prediction_odds_target',
+      category: 'predictions',
+      network: getEffectiveNetworkName(),
+      accountPublicKey,
+      params: { venue: 'hyperliquid-hip4', outcomeId: 103, side: 0, direction: 'above', targetProbability }
+    });
+    const bar = {
+      t: 1_700_000_000_000,
+      T: 1_700_003_600_000,
+      s: '#1030',
+      i: '1h',
+      o: '0.45',
+      h: '0.48',
+      l: '0.44',
+      c: '0.46',
+      v: '1',
+      n: 2
+    };
+    mockVenueClient.fetchOutcomeCandles.mockResolvedValueOnce([bar, { ...bar, t: bar.T, T: bar.T + 3_600_000 }]);
+
+    render(<PredictionsEventDetail eventId={103} />);
+
+    await waitFor(() =>
+      expect(mockCreatePriceLine).toHaveBeenCalledWith(
+        expect.objectContaining({ price: expect.closeTo(price, 10), lineStyle: 2, title })
+      )
+    );
   });
 
   it('displays scalar implied value, chart empty message for <2 candles, order book, and Buy Yes CTA', async () => {
