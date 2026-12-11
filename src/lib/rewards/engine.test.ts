@@ -2156,7 +2156,7 @@ describe('rewards/engine', () => {
     await pWalletCheck;
     expect(notify).not.toHaveBeenCalled();
 
-    // 6. Invalidation via store resetMemory() during deferred notify() skips entering inTurn
+    // 6. Invalidation during deferred notify() cancels writes even after acquiring the turn
     deferWalletCheckCall = null;
     deferNotify = true;
     const pStoreResetDuringNotify = engine.refresh();
@@ -2165,7 +2165,7 @@ describe('rewards/engine', () => {
     useRewardsStore.getState().resetMemory();
     releaseNotify();
     await pStoreResetDuringNotify;
-    expect(inTurn).not.toHaveBeenCalled();
+    expect(inTurn).toHaveBeenCalledTimes(1);
     expect(replaceSeasonReceipts).not.toHaveBeenCalled();
     expect(putStorage).not.toHaveBeenCalled();
     expect(useRewardsStore.getState().state).toBeNull();

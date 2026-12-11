@@ -1127,6 +1127,7 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
       ...[...priorSeasonIds].map(id => deps.readPersistedSeasonReceipts(id))
     ]);
     if (!isCurrent()) return;
+    const persistedSnapshot = JSON.stringify([rawPrevState, rawCursors, persistedReceipts]);
     const priorReceipts = priorReceiptLists.flat();
     const { cursors: nextCursors, updated: cursorsUpdated } = await pollSecondaryBurners(
       nowMs,
@@ -1243,35 +1244,26 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
       remoteSeasonOverride: rewardsCfg?.season
     });
     if (!(await deps.isWalletStored()) || !isCurrent()) return;
-    const newlyDispatched = await deps.notify(notifCandidates, nowMs);
-    if (!isCurrent()) return;
-    if (Object.keys(newlyDispatched).length > 0) {
-      finalState = {
-        ...finalState,
-        notifiedKeys: { ...finalState.notifiedKeys, ...newlyDispatched }
-      };
-    }
 
-    let addedConcurrentClaim = false;
+    let committedSnapshot = false;
     await deps.inTurn(BADGE_STORAGE_KEY, async () => {
       if (!isCurrent() || !(await deps.isWalletStored()) || !isCurrent()) return;
 
-      const concurrentRaw = await deps.fetchStorage(REWARDS_STATE_STORAGE_KEY).catch(() => null);
+      const latest = await Promise.all([
+        deps.fetchStorage(REWARDS_STATE_STORAGE_KEY).catch(() => null),
+        deps.fetchStorage(REWARDS_CURSORS_STORAGE_KEY).catch(() => null),
+        deps.readPersistedSeasonReceipts(season.id)
+      ]);
       if (!isCurrent()) return;
-      const concurrentState = sanitizeRewardsState(concurrentRaw);
-      const concurrentClaims = concurrentState?.claimedQuestKeys ?? {};
-      let mergedClaims = finalState.claimedQuestKeys;
-      for (const [k, ts] of Object.entries(concurrentClaims)) {
-        if (mergedClaims[k] === undefined) {
-          if (!addedConcurrentClaim) mergedClaims = { ...mergedClaims };
-          mergedClaims[k] = ts;
-          addedConcurrentClaim = true;
-        }
-      }
-      if (addedConcurrentClaim) {
+      if (JSON.stringify(latest) !== persistedSnapshot) {
         dirty = true;
-        finalState = { ...finalState, claimedQuestKeys: mergedClaims };
+        pendingForceSecondary ||= forceSecondaryPoll;
+        return;
       }
+
+      const newlyDispatched = await deps.notify(notifCandidates, nowMs);
+      if (!isCurrent()) return;
+      finalState.notifiedKeys = { ...finalState.notifiedKeys, ...newlyDispatched };
 
       if (computed.receipts.length > 0 || persistedReceipts.length > 0) {
         try {
@@ -1305,9 +1297,10 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
         if (!isCurrent()) return;
         await deps.putStorage(key, value);
       }
+      committedSnapshot = true;
     });
 
-    if (isCurrent() && !addedConcurrentClaim) {
+    if (isCurrent() && committedSnapshot) {
       useRewardsStore.getState().applySnapshot({
         state: finalState,
         receipts: computed.receipts,
