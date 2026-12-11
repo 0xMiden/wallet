@@ -506,7 +506,9 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
         const quote = withdrawPage.getByTestId('predictions-withdraw-quote');
         await expect(quote).toBeVisible();
         const estimatedReceivedUsd = parsePredictionsWithdrawEstimatedReceived((await quote.textContent()) ?? '');
-        expect(estimatedReceivedUsd ?? 0, 'Expected a visible Predictions withdrawal estimate').toBeGreaterThan(0);
+        if (estimatedReceivedUsd === null || !Number.isFinite(estimatedReceivedUsd) || estimatedReceivedUsd <= 0) {
+          throw new Error('The Predictions withdrawal quote did not show a positive return estimate');
+        }
         minExpectedReturnBaseUnits = computePredictionsMinExpectedReturnBaseUnits(
           withdrawAmountUsd,
           estimatedReceivedUsd

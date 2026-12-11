@@ -332,18 +332,18 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
 
     const nominalFunding = summary.depositExecuted && summary.reconcilerSweptAutomatically;
     if (nominalFunding) {
-      await expect
-        .poll(() => readUiEquity(page), { timeout: 25_000, message: 'UI equity never reflected funded HL burner' })
-        .toBeGreaterThanOrEqual(4.5);
-
-      const fundedHl = await readHyperliquidBurnerState(burnerAddress);
-      expect(fundedHl.perpEquity, 'HyperCore Perp equity before trade').toBeGreaterThanOrEqual(4.5);
-
       // ETH market detail -> Simple chart -> Pro chart + Order Book -> ETH 5x Long -> TP/SL -> Close 100%
       await observedStage(
         observeTrade,
         { key: 'execution', origin: 'wallet_ui', errorCode: 'execution_failed' },
         async () => {
+          await expect
+            .poll(() => readUiEquity(page), { timeout: 25_000, message: 'UI equity never reflected funded HL burner' })
+            .toBeGreaterThanOrEqual(4.5);
+
+          const fundedHl = await readHyperliquidBurnerState(burnerAddress);
+          expect(fundedHl.perpEquity, 'HyperCore Perp equity before trade').toBeGreaterThanOrEqual(4.5);
+
           const searchInput = page.getByTestId('markets-search-input');
           if (!(await searchInput.isVisible().catch(() => false))) {
             const searchToggle = page.getByTestId('markets-search-toggle');
