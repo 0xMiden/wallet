@@ -841,7 +841,7 @@ describe('useAlertsCoordinator', () => {
     useAlertsStore.setState({ hydrated: true });
     usePredictionsStore.setState({
       hasAnyExposure: true,
-      burners: [{ index: 0, address: '0x0' }],
+      burners: [{ index: 0, address: '0x0', alias: 'Burner 1', createdAt: 0 }],
       burnerSnapshots: {},
       settledOutcomes: {},
       wsStatus: 'disconnected'
