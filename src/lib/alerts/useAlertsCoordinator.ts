@@ -257,27 +257,35 @@ function applyRuleEvaluationOutcome(
   outcome: ReturnType<typeof evaluateSpotPriceRule>,
   nowMs: number
 ): void {
-  const store = useAlertsStore.getState();
-  const prevArmed = store.isRuleArmed(rule.id);
-  const patch: Partial<Pick<AlertRule, 'status' | 'lastTriggeredAt' | 'triggerCount'>> = {};
-  let dirty = outcome.nextArmed !== prevArmed;
-
-  if (outcome.nextStatus && outcome.nextStatus !== rule.status) {
-    patch.status = outcome.nextStatus;
-    dirty = true;
-  }
-  if (outcome.dispatch) {
-    patch.lastTriggeredAt = nowMs;
-    patch.triggerCount = rule.triggerCount + 1;
-    dirty = true;
+  const status = outcome.nextStatus !== rule.status ? outcome.nextStatus : undefined;
+  const patch = { ...(status ? { status } : {}), updatedAt: nowMs };
+  if (!outcome.dispatch) {
+    const store = useAlertsStore.getState();
+    if (status || outcome.nextArmed !== store.isRuleArmed(rule.id)) {
+      store.applyRuleOutcome(scope, rule, patch, outcome.nextArmed);
+    }
+    return;
   }
 
-  if (dirty) {
-    store.applyRuleOutcome(scope, rule, { ...patch, updatedAt: nowMs }, outcome.nextArmed);
-  }
-  if (outcome.dispatch) {
-    void dispatchAlertEvent({ ...outcome.dispatch, ruleArmRev: rule.armRevision }, { nowMs });
-  }
+  void dispatchAlertEvent({ ...outcome.dispatch, ruleArmRev: rule.armRevision }, { nowMs })
+    .then(result => {
+      if (!result.item || (result.status !== 'dispatched' && result.status !== 'inbox_only_quiet')) return;
+      const store = useAlertsStore.getState();
+      const current = store.rulesByScope[scope]?.find(item => item.id === rule.id);
+      if (!current) return;
+      store.applyRuleOutcome(
+        scope,
+        rule,
+        {
+          ...patch,
+          updatedAt: Math.max(current.updatedAt, nowMs),
+          lastTriggeredAt: Math.max(current.lastTriggeredAt ?? nowMs, nowMs),
+          triggerCount: current.triggerCount + 1
+        },
+        outcome.nextArmed
+      );
+    })
+    .catch(() => undefined);
 }
 
 export function evaluateActiveSpotRules(scope: string, spotUpdatedAtMs: number, nowMs = Date.now()): void {

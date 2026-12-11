@@ -19,9 +19,9 @@ import {
 } from './api-client';
 import { ALERTS_DEVICE_ID_KEY, ALERTS_PENDING_DEEP_LINK_KEY } from './constants';
 import { dispatchAlertEvent, registerPlatformNotificationSink } from './dispatcher';
-import { deterministicNotificationId } from './engine';
+import { deterministicNotificationId, evaluateSpotPriceRule } from './engine';
 import { clearPendingAlertDeepLink, consumePendingAlertDeepLink, setPendingAlertDeepLink } from './pending-deep-link';
-import { buildAlertScopeKey, useAlertsStore } from './store';
+import { buildAlertScopeKey, flushAlertsPersistence, useAlertsStore } from './store';
 import {
   evaluateActivePerpsMarketRules,
   evaluateActivePredictionMarketRules,
@@ -449,7 +449,7 @@ describe('useAlertsCoordinator', () => {
     expect(sink).not.toHaveBeenCalled();
 
     // Fresh quote triggers cleanly
-    evaluateActiveSpotRules(scope, Date.now());
+    await act(async () => evaluateActiveSpotRules(scope, Date.now()));
 
     expect(sink).toHaveBeenCalledTimes(1);
     expect(useAlertsStore.getState().rulesByScope[scope]![0]!.status).toBe('triggered');
@@ -708,6 +708,111 @@ describe('useAlertsCoordinator', () => {
     });
   });
 
+  it('delivers a reactivated one-shot inside the previous cooldown and keeps its notification id', async () => {
+    const scope = buildAlertScopeKey('pk_coord', 'mainnet');
+    const now = Date.now();
+    const alerts = useAlertsStore.getState();
+    alerts.setPreferences({ enabled: true, remotePushOptIn: false });
+    const rule = alerts.addRule({
+      id: 'rearmed_spot_one_shot',
+      kind: 'spot_price_target',
+      category: 'prices',
+      network: 'mainnet',
+      accountPublicKey: 'pk_coord',
+      cooldownSec: 300,
+      params: { symbol: 'MIDEN', direction: 'above', targetPrice: '1.2' }
+    });
+    const sink = jest.fn();
+    registerPlatformNotificationSink(sink);
+    const ruleNow = () => useAlertsStore.getState().rulesByScope[scope]?.find(item => item.id === rule.id);
+    const inboxNow = () =>
+      (useAlertsStore.getState().inboxByScope[scope] ?? []).filter(item => item.ruleId === rule.id);
+    try {
+      await flushAlertsPersistence();
+      await act(async () => evaluateActiveSpotRules(scope, now, now));
+      await waitFor(() =>
+        expect(ruleNow()).toMatchObject({ status: 'triggered', lastTriggeredAt: now, triggerCount: 1 })
+      );
+      expect(sink).toHaveBeenCalledTimes(1);
+      expect(inboxNow()).toHaveLength(1);
+      const first = inboxNow()[0]!;
+
+      const reactivatedAt = now + 1_000;
+      useAlertsStore.getState().toggleRuleStatus(scope, rule.id, reactivatedAt);
+      const rearmed = ruleNow()!;
+      expect(rearmed.status).toBe('active');
+      expect(rearmed.armRevision).not.toBe(rule.armRevision);
+      await flushAlertsPersistence();
+      await act(async () => evaluateActiveSpotRules(scope, reactivatedAt, reactivatedAt));
+
+      expect(sink).toHaveBeenCalledTimes(2);
+      expect(inboxNow()).toHaveLength(2);
+      expect(inboxNow()).toContainEqual(
+        expect.objectContaining({ ruleArmRev: rearmed.armRevision, notificationId: first.notificationId })
+      );
+      expect(ruleNow()).toMatchObject({ status: 'triggered', lastTriggeredAt: reactivatedAt, triggerCount: 2 });
+
+      await act(async () => evaluateActiveSpotRules(scope, reactivatedAt + 1, reactivatedAt + 1));
+      expect(sink).toHaveBeenCalledTimes(2);
+      expect(inboxNow()).toHaveLength(2);
+    } finally {
+      registerPlatformNotificationSink(null);
+    }
+  });
+
+  it.each(['banner', 'inbox only'] as const)(
+    'leaves a one-shot armed when the mounted coordinator encounters an accepted same-arm %s delivery',
+    async delivery => {
+      const scope = buildAlertScopeKey('pk_coord', 'mainnet');
+      const now = Date.now();
+      const muted = delivery === 'inbox only';
+      useAlertsStore.setState({ hydrated: true });
+      const alerts = useAlertsStore.getState();
+      alerts.setPreferences({ enabled: true, remotePushOptIn: false, focusMuteUntilMs: muted ? now + 60_000 : null });
+      const draft = {
+        kind: 'spot_price_target',
+        category: 'prices',
+        network: 'mainnet',
+        accountPublicKey: 'pk_coord',
+        cooldownSec: 300,
+        params: { symbol: 'MIDEN', direction: 'above', targetPrice: '1.2' }
+      } as const;
+      const suffix = muted ? 'muted' : 'shown';
+      const rule = alerts.addRule({ ...draft, id: `duplicate_active_spot_arm_${suffix}` });
+      const control = alerts.addRule({ ...draft, id: `new_live_spot_arm_${suffix}` });
+      const trigger = evaluateSpotPriceRule(
+        { ...rule, ...draft },
+        { price: 1.5, updatedAtMs: now },
+        true,
+        now
+      ).dispatch;
+      if (!trigger) throw new Error('Expected the active threshold to cross');
+      const sink = jest.fn();
+      registerPlatformNotificationSink(sink);
+      const rulesNow = () => useAlertsStore.getState().rulesByScope[scope] ?? [];
+      try {
+        await flushAlertsPersistence();
+        await expect(
+          dispatchAlertEvent({ ...trigger, ruleArmRev: rule.armRevision }, { nowMs: now })
+        ).resolves.toMatchObject({ status: muted ? 'inbox_only_quiet' : 'dispatched', item: { ruleId: rule.id } });
+        expect(rulesNow().find(item => item.id === rule.id)?.status).toBe('active');
+        const view = render(<CoordinatorHarness />);
+        try {
+          await waitFor(() => expect(rulesNow().find(item => item.id === control.id)?.status).toBe('triggered'));
+          expect(sink).toHaveBeenCalledTimes(muted ? 0 : 2);
+          const active = rulesNow().find(item => item.id === rule.id);
+          expect(active).toMatchObject({ status: 'active', triggerCount: 0, armRevision: rule.armRevision });
+          expect(active?.lastTriggeredAt).toBeUndefined();
+          expect(useAlertsStore.getState().isRuleArmed(rule.id)).toBe(true);
+        } finally {
+          view.unmount();
+        }
+      } finally {
+        registerPlatformNotificationSink(null);
+      }
+    }
+  );
+
   it('evaluates spot pct, perps, and prediction market rules directly and consumes pending deep links', async () => {
     const sink = jest.fn();
     registerPlatformNotificationSink(sink);
@@ -724,7 +829,7 @@ describe('useAlertsCoordinator', () => {
       accountPublicKey: 'pk_coord',
       params: { symbol: 'MIDEN', direction: 'up', thresholdPct: 3 }
     });
-    evaluateActiveSpotRules(scope, now, now);
+    await act(async () => evaluateActiveSpotRules(scope, now, now));
     expect(sink).toHaveBeenCalledTimes(1);
 
     // Perps & predictions active rule evaluation
@@ -777,8 +882,10 @@ describe('useAlertsCoordinator', () => {
       wsStatus: 'disconnected'
     });
 
-    evaluateActivePerpsMarketRules(scope, now);
-    evaluateActivePredictionMarketRules(scope, now);
+    await act(async () => {
+      evaluateActivePerpsMarketRules(scope, now);
+      evaluateActivePredictionMarketRules(scope, now);
+    });
     expect(sink).toHaveBeenCalledTimes(4);
 
     // Deferred pending deep-link sets mismatch banner and navigates
@@ -792,7 +899,7 @@ describe('useAlertsCoordinator', () => {
     expect(useAlertsStore.getState().pendingMismatchAccount).toBe('pk_other');
   });
 
-  it('requires a fresh observed odds quote even with fresh order book data', () => {
+  it('requires a fresh observed odds quote even with fresh order book data', async () => {
     const now = Date.now();
     const scope = buildAlertScopeKey('pk_coord', 'mainnet');
     const previous = usePredictionsStore.getState();
@@ -812,16 +919,16 @@ describe('useAlertsCoordinator', () => {
       const fresh = { lastMarketSnapshotAt: now };
       const stale = { lastMarketSnapshotAt: now - 60 * 60 * 1000 };
       usePredictionsStore.setState({ markets: [market] as any, lastMidUpdateAt: now, feedStale: false, ...fresh });
-      evaluateActivePredictionMarketRules(scope, now);
+      await act(async () => evaluateActivePredictionMarketRules(scope, now));
       expect(readInbox()).toEqual([]);
 
       const observed = { ...market, observedYesProbability: 0.5 };
       usePredictionsStore.setState({ markets: [observed] as any, ...stale });
-      evaluateActivePredictionMarketRules(scope, now);
+      await act(async () => evaluateActivePredictionMarketRules(scope, now));
       expect(readInbox()).toEqual([]);
 
       usePredictionsStore.setState({ markets: [observed] as any, ...fresh });
-      evaluateActivePredictionMarketRules(scope, now);
+      await act(async () => evaluateActivePredictionMarketRules(scope, now));
       expect(readInbox()).toEqual([
         expect.objectContaining({ ruleId: 'real_prediction_observation', kind: 'prediction_odds' })
       ]);
@@ -3818,7 +3925,7 @@ describe('useAlertsCoordinator', () => {
         lastMidUpdateAt: Date.now(),
         feedStale: false
       });
-      evaluateActivePerpsMarketRules('pk_kpepe_poll:mainnet', Date.now());
+      await act(async () => evaluateActivePerpsMarketRules('pk_kpepe_poll:mainnet', Date.now()));
       const precRules = useAlertsStore.getState().rulesByScope['pk_kpepe_poll:mainnet'] ?? [];
       const precInbox = useAlertsStore.getState().inboxByScope['pk_kpepe_poll:mainnet'] ?? [];
       expect(precRules.find(r => r.id === 'perps_price_market_prec')?.status).toBe('triggered');
