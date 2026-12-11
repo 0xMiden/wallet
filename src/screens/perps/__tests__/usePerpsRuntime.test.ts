@@ -24,7 +24,14 @@ const mockEvaluateClearinghouse = jest.fn();
 const mockEvaluateFills = jest.fn();
 const mockMonitorReset = jest.fn();
 let capturedAlertNotify:
-  | ((payload: { idOffset: number; kind?: string; title: string; body: string; route: string }) => void)
+  | ((payload: {
+      idOffset: number;
+      kind?: string;
+      title: string;
+      body: string;
+      route: string;
+      burnerAddress?: string;
+    }) => void)
   | null = null;
 const mockShowPerpsAlertNotification = jest.fn();
 const mockWsReset = jest.fn();
@@ -107,9 +114,7 @@ jest.mock('lib/perps/funding/reconciler', () => ({
 }));
 
 jest.mock('lib/perps/alerts/monitor', () => ({
-  buildPerpsAlertMonitor: (deps: {
-    notify: (payload: { idOffset: number; kind?: string; title: string; body: string; route: string }) => void;
-  }) => {
+  buildPerpsAlertMonitor: (deps: { notify: NonNullable<typeof capturedAlertNotify> }) => {
     capturedAlertNotify = deps.notify;
     return {
       evaluateClearinghouse: mockEvaluateClearinghouse,
@@ -1001,6 +1006,85 @@ describe('usePerpsRuntime', () => {
       expect(mockPerpsListBurners).toHaveBeenCalledWith('mid1acct');
     });
     unmount();
+  });
+
+  it('delivers each margin burner independently and suppresses another tick for the same burner', async () => {
+    const { useAlertsStore } = require('lib/alerts/store');
+    const { registerPlatformNotificationSink } = require('lib/alerts/dispatcher');
+    const sink = jest.fn();
+    registerPlatformNotificationSink(sink);
+    useAlertsStore.getState().reset();
+    useAlertsStore.setState({ hydrated: true });
+    const firstAddress = '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const otherAddress = '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+    const payload = {
+      kind: 'liquidation-urgent',
+      title: 'BTC margin warning',
+      body: 'Open the position',
+      route: '/perps/position/BTC'
+    };
+    try {
+      render(
+        React.createElement(
+          PerpsRuntimeProvider,
+          { active: true, skipTransferReconcile: true },
+          React.createElement('div', null)
+        )
+      );
+      await act(async () => {
+        capturedAlertNotify!({ ...payload, idOffset: 311, burnerAddress: firstAddress });
+        capturedAlertNotify!({ ...payload, idOffset: 312, burnerAddress: otherAddress });
+      });
+      expect(sink).toHaveBeenCalledTimes(2);
+      const deliveries = sink.mock.calls.map(([notification]) => notification);
+      expect(new Set(deliveries.map(notification => notification.notificationId)).size).toBe(2);
+      for (const notification of deliveries) {
+        const osPayload = JSON.stringify(notification).toLowerCase();
+        expect(osPayload).not.toContain(firstAddress);
+        expect(osPayload).not.toContain(otherAddress);
+      }
+
+      await act(async () => {
+        capturedAlertNotify!({
+          ...payload,
+          idOffset: 313,
+          burnerAddress: '0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+        });
+      });
+      expect(sink).toHaveBeenCalledTimes(2);
+    } finally {
+      registerPlatformNotificationSink(null);
+      useAlertsStore.getState().reset();
+    }
+  });
+
+  it('shows the native margin fallback only for an accepted event when no platform sink is registered', async () => {
+    const { useAlertsStore } = require('lib/alerts/store');
+    const { registerPlatformNotificationSink } = require('lib/alerts/dispatcher');
+    registerPlatformNotificationSink(null);
+    useAlertsStore.getState().reset();
+    useAlertsStore.setState({ hydrated: true });
+    const payload = {
+      kind: 'liquidation-urgent',
+      title: 'BTC margin warning',
+      body: 'Open the position',
+      route: '/perps/position/BTC',
+      burnerAddress: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+    };
+    try {
+      renderHook(() => usePerpsRuntime());
+      await act(async () => {
+        capturedAlertNotify!({ ...payload, idOffset: 321 });
+        capturedAlertNotify!({ ...payload, idOffset: 322 });
+      });
+
+      expect(mockShowPerpsAlertNotification).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(mockShowPerpsAlertNotification.mock.calls).toLowerCase()).not.toContain(
+        payload.burnerAddress
+      );
+    } finally {
+      useAlertsStore.getState().reset();
+    }
   });
 
   it('coalesces multi-fill perps alerts inside the 4s coalescing window into a single summary notification', async () => {
