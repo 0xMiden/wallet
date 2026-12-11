@@ -14400,8 +14400,8 @@
     "englishSource": "Add Margin"
   },
   "alertsActionReview": {
-    "message": "Обзор",
-    "englishSource": "Review"
+    "message": "Посмотреть подробности",
+    "englishSource": "View Details"
   },
   "alertsActionTrade": {
     "message": "Торговать",

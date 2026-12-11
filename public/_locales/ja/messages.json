@@ -14394,8 +14394,8 @@
     "englishSource": "Add Margin"
   },
   "alertsActionReview": {
-    "message": "レビュー",
-    "englishSource": "Review"
+    "message": "詳細を見る",
+    "englishSource": "View Details"
   },
   "alertsActionTrade": {
     "message": "取引",

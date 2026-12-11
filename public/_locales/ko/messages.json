@@ -14394,8 +14394,8 @@
     "englishSource": "Add Margin"
   },
   "alertsActionReview": {
-    "message": "리뷰",
-    "englishSource": "Review"
+    "message": "상세 정보 보기",
+    "englishSource": "View Details"
   },
   "alertsActionTrade": {
     "message": "거래",

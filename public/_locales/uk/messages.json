@@ -14396,8 +14396,8 @@
     "englishSource": "Add Margin"
   },
   "alertsActionReview": {
-    "message": "Огляд",
-    "englishSource": "Review"
+    "message": "Переглянути деталі",
+    "englishSource": "View Details"
   },
   "alertsActionTrade": {
     "message": "Торгувати",

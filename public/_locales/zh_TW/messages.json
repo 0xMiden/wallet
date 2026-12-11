@@ -14394,8 +14394,8 @@
     "englishSource": "Add Margin"
   },
   "alertsActionReview": {
-    "message": "評論",
-    "englishSource": "Review"
+    "message": "查看詳情",
+    "englishSource": "View Details"
   },
   "alertsActionTrade": {
     "message": "交易",

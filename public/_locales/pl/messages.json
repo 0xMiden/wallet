@@ -14399,8 +14399,8 @@
     "englishSource": "Add Margin"
   },
   "alertsActionReview": {
-    "message": "Recenzja",
-    "englishSource": "Review"
+    "message": "Zobacz szczegóły",
+    "englishSource": "View Details"
   },
   "alertsActionTrade": {
     "message": "Handluj",

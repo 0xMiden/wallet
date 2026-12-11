@@ -14396,8 +14396,8 @@
     "englishSource": "Add Margin"
   },
   "alertsActionReview": {
-    "message": "İnceleme",
-    "englishSource": "Review"
+    "message": "Ayrıntıları Görüntüle",
+    "englishSource": "View Details"
   },
   "alertsActionTrade": {
     "message": "İşlem yap",
