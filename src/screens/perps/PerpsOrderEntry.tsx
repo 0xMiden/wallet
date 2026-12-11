@@ -519,7 +519,11 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
     }
   }, [coin, oneWayPreview, t]);
 
-  const liqPriceDisplay = estLiqBn ? formatUsdDisplay(estLiqBn) : t('perpsNoLiqRisk');
+  const liqPriceDisplay = insufficientMargin
+    ? t('unavailable')
+    : estLiqBn
+      ? formatUsdDisplay(estLiqBn)
+      : t('perpsNoLiqRisk');
   const distLabel =
     distToLiqPct === null ? t('perpsNoLiqRisk') : t('perpsDistanceToLiq', { pct: distToLiqPct.toFixed(1) });
   const swipeLabel = submitting
@@ -534,13 +538,15 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
       data-compact={keyboardOpen ? 'true' : 'false'}
       className="flex w-full flex-col gap-2"
     >
-      <PositionHealthBar
-        health={health}
-        distanceToLiqPct={distToLiqPct}
-        compact={keyboardOpen}
-        label={distLabel}
-        aria-label={t('perpsHealthAriaLabel')}
-      />
+      {!insufficientMargin && (
+        <PositionHealthBar
+          health={health}
+          distanceToLiqPct={distToLiqPct}
+          compact={keyboardOpen}
+          label={distLabel}
+          aria-label={t('perpsHealthAriaLabel')}
+        />
+      )}
 
       {keyboardOpen ? (
         <div className="flex items-center justify-between text-caption tabular-nums text-muted">
