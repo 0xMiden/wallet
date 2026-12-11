@@ -229,6 +229,41 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     expect((await fetchInbox(boundary)).json.items).toEqual([]);
   });
 
+  it('binds both inbox queries to the authenticated profile generation', async () => {
+    const { accessToken, profileId } = await loginAs(makeIdentity(72));
+    const deviceId = 'fixture_bound_inbox';
+    await registerWorkerFixtureDevice(accessToken, deviceId);
+    const profile = d1.db.prepare('SELECT generation FROM profiles WHERE profile_id = ?').get(profileId);
+    const generation = profile?.generation;
+    expect(typeof generation).toBe('number');
+
+    const prepare = d1.prepare.bind(d1);
+    const inboxReads: Array<{ sql: string; bindings: unknown[] }> = [];
+    const prepareSpy = jest.spyOn(d1, 'prepare').mockImplementation(sql => {
+      const statement = prepare(sql);
+      if (sql.includes('FROM inbox_events AS e')) {
+        const bind = statement.bind.bind(statement);
+        jest.spyOn(statement, 'bind').mockImplementation((...bindings: unknown[]) => {
+          inboxReads.push({ sql, bindings });
+          return bind(...bindings);
+        });
+      }
+      return statement;
+    });
+    try {
+      expect((await req('GET', `/v1/inbox?deviceId=${deviceId}`, undefined, accessToken)).status).toBe(200);
+      const cursor = new URLSearchParams({ deviceId, beforeCreatedAt: String(nowMs), beforeEventId: 'fixture_cursor' });
+      expect((await req('GET', `/v1/inbox?${cursor}`, undefined, accessToken)).status).toBe(200);
+    } finally {
+      prepareSpy.mockRestore();
+    }
+    expect(inboxReads).toHaveLength(2);
+    for (const { sql, bindings } of inboxReads) {
+      expect(sql).toMatch(/profiles[\s\S]*generation\s*=\s*\?/i);
+      expect(bindings).toContain(generation);
+    }
+  });
+
   it('R5 worker rejects incomplete or out-of-range inbox cursors', async () => {
     const { accessToken } = await loginAs(makeIdentity(71));
     const deviceId = 'fixture_r5_cursor';
@@ -458,6 +493,78 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     const result = await resolveCronMarketData(rules, provider);
     expect(provider).toHaveBeenCalledTimes(2);
     expect(result.predictionOddsByNetwork?.mainnet).toEqual({ 41: 0, 42: 100, 48: 0 });
+  });
+
+  it('loads HIP-4 odds from USDC quotes only and resolves indexed and named pairs', async () => {
+    const { accessToken, profileId } = await loginAs(makeIdentity(73));
+    const deviceId = 'fixture_prediction_usdc';
+    await registerWorkerFixtureDevice(accessToken, deviceId);
+    const sync = await req(
+      'PUT',
+      '/v1/rules/sync',
+      {
+        deviceId,
+        rules: [
+          {
+            id: 'prediction_usdc',
+            kind: 'prediction_odds_target',
+            category: 'predictions',
+            network: 'mainnet',
+            params: { outcomeId: 41, side: 0, direction: 'above', targetProbability: '62.5' },
+            updatedAt: nowMs
+          }
+        ]
+      },
+      accessToken
+    );
+    expect(sync.status).toBe(200);
+    const { results: rules } = await d1
+      .prepare('SELECT * FROM rules WHERE profile_id = ?')
+      .bind(profileId)
+      .all<RuleRecord>();
+    expect(rules).toHaveLength(1);
+
+    const provider = jest.fn<typeof fetch>(async (_input, init) => {
+      const { type }: { type: string } = JSON.parse(String(init?.body));
+      if (type === 'outcomeMeta') {
+        return Response.json({ outcomes: [41, 42, 43, 44, 45, 46].map(outcome => ({ outcome })) });
+      }
+      if (type === 'spotMetaAndAssetCtxs') {
+        return Response.json([
+          {
+            tokens: [
+              { index: 0, name: 'USDC' },
+              { index: 1, name: 'EURC' },
+              { index: 2, name: '+420' },
+              { index: 3, name: '+430' },
+              { index: 4, name: '+440' },
+              { index: 5, name: '+450' }
+            ],
+            universe: [
+              { index: 1, tokens: [2, 0], name: '@42' },
+              { index: 2, tokens: [3, 1], name: '#430/EURC' },
+              { index: 3, tokens: [4, 0], name: '#440/USDC' },
+              { index: 4, tokens: [4, 1], name: '#440/EURC' },
+              { index: 5, tokens: [5, 0], name: '@45' }
+            ]
+          },
+          [
+            { coin: '#410/USDC', midPx: '0.75' },
+            { midPx: '0.5' },
+            { midPx: '0.875' },
+            { coin: '#440/USDC', midPx: '0.625' },
+            { coin: '#440/EURC', midPx: '0.875' },
+            { coin: '@45', midPx: '0' },
+            { coin: '#460', midPx: '1' }
+          ]
+        ]);
+      }
+      throw new Error('Unexpected prediction provider request');
+    });
+
+    const result = await resolveCronMarketData(rules, provider);
+    expect(provider).toHaveBeenCalledTimes(2);
+    expect(result.predictionOddsByNetwork?.mainnet).toEqual({ 41: 75, 42: 50, 44: 62.5, 45: 0, 46: 100 });
   });
 
   it.each(['outcome flag', 'settled question'])(
@@ -1907,6 +2014,7 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     // Rich public market alert forwards specific primaryRoute; perps_fill maps to ALERT_FILL with redacted route
     const devRich = makeDeviceE2eeKeyPair();
     const richToken = 'c'.repeat(64);
+    const burnerAddress = '0x3333333333333333333333333333333333333333';
     expect(
       (
         await req(
@@ -1936,7 +2044,7 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
                 category: 'perps',
                 network: 'mainnet',
                 status: 'active',
-                params: { burnerAddress: '0x3333333333333333333333333333333333333333' },
+                params: { burnerAddress },
                 updatedAt: nowMs + 2000
               },
               {
@@ -1946,6 +2054,24 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
                 network: 'mainnet',
                 status: 'active',
                 params: { coin: 'ETH', direction: 'above', targetPrice: '3000' },
+                updatedAt: nowMs + 2000
+              },
+              {
+                id: 'r_rich_move',
+                kind: 'perps_pct_move_24h',
+                category: 'perps',
+                network: 'mainnet',
+                status: 'active',
+                params: { coin: 'ETH', direction: 'up', thresholdPct: 5 },
+                updatedAt: nowMs + 2000
+              },
+              {
+                id: 'r_rich_margin',
+                kind: 'perps_margin_health',
+                category: 'perps',
+                network: 'mainnet',
+                status: 'active',
+                params: { burnerAddress },
                 updatedAt: nowMs + 2000
               }
             ]
@@ -1959,8 +2085,10 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
       d1,
       env,
       {
-        perpsFills: { '0x3333333333333333333333333333333333333333': [{ coin: 'ETH', tid: 77 }] },
-        perpsMids: { ETH: 3500 }
+        perpsFills: { [burnerAddress]: [{ coin: 'ETH', tid: 77 }] },
+        perpsMids: { ETH: 3500 },
+        perpsPct24h: { ETH: 10 },
+        perpsPositions: { [burnerAddress]: [{ coin: 'ETH', distancePct: 5 }] }
       },
       nowMs + 3000,
       transports
@@ -1971,8 +2099,16 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     expect(richFillApns?.body.primaryRoute).toBe('/alerts');
 
     const richPubApns = apnsCalls.find(c => c.url.includes(richToken) && c.body.ruleId === 'r_rich_pub');
-    expect(richPubApns?.body.aps.category).toBe('ALERT_PERPS_MARGIN');
+    const richMoveApns = apnsCalls.find(c => c.url.includes(richToken) && c.body.ruleId === 'r_rich_move');
+    const richMarginApns = apnsCalls.find(c => c.url.includes(richToken) && c.body.ruleId === 'r_rich_margin');
     expect(richPubApns?.body.primaryRoute).toContain('/perps/market/ETH');
+    expect(richMoveApns?.body.primaryRoute).toContain('/perps/market/ETH');
+    expect(richMarginApns?.body.primaryRoute).toBe('/alerts');
+    expect([richPubApns, richMoveApns, richMarginApns].map(call => call?.body.aps.category)).toEqual([
+      'ALERT_PRICE',
+      'ALERT_PRICE',
+      'ALERT_PERPS_MARGIN'
+    ]);
 
     // Expiry retention cleanup sweeps inbox_event_acks alongside expired inbox_events (> 30 days)
     const expiredEval = await evaluateActiveRules(d1, env, {}, nowMs + 31 * 86_400_000, transports);
@@ -1981,25 +2117,25 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
       (d1.db.prepare('SELECT COUNT(*) AS cnt FROM inbox_event_acks WHERE event_id = ?').get(inbox.json.items[0].id) as any)
         .cnt
     ).toBe(0);
+  });
 
-    // DELETE /v1/profile removes inbox_event_acks too
-    await req(
-      'POST',
-      '/v1/inbox/ack',
-      { ids: [inboxB.json.items[0].id], deviceId: 'priv_and_1' },
-      auth.accessToken
-    );
-    const inboxAll = await req('GET', '/v1/inbox?deviceId=rich_ios_fill', undefined, auth.accessToken);
-    if (inboxAll.json.items[0]) {
-      await req(
-        'POST',
-        '/v1/inbox/ack',
-        { ids: [inboxAll.json.items[0].id], deviceId: 'rich_ios_fill' },
-        auth.accessToken
-      );
-    }
-    expect((await req('DELETE', '/v1/profile', {}, auth.accessToken)).status).toBe(200);
-    expect((d1.db.prepare('SELECT COUNT(*) AS cnt FROM inbox_event_acks WHERE profile_id = ?').get(auth.profileId) as any).cnt).toBe(0);
+  it('deletes live device acknowledgements when their profile is deleted', async () => {
+    const { accessToken, profileId } = await loginAs(makeIdentity(74));
+    const deviceId = 'fixture_delete_inbox';
+    await registerWorkerFixtureDevice(accessToken, deviceId);
+
+    const push = await req('POST', '/v1/profile/test-push', { deviceId }, accessToken);
+    expect(push.status).toBe(200);
+    const inbox = await req('GET', `/v1/inbox?deviceId=${deviceId}`, undefined, accessToken);
+    expect(inbox.status).toBe(200);
+    expect(inbox.json.items).toMatchObject([{ id: push.json.eventId }]);
+    const eventId = inbox.json.items[0].id;
+    expect((await req('POST', '/v1/inbox/ack', { ids: [eventId], deviceId }, accessToken)).status).toBe(200);
+
+    const acknowledgements = d1.db.prepare('SELECT event_id, device_id FROM inbox_event_acks WHERE profile_id = ?');
+    expect(acknowledgements.all(profileId)).toEqual([{ event_id: eventId, device_id: deviceId }]);
+    expect((await req('DELETE', '/v1/profile', undefined, accessToken)).status).toBe(200);
+    expect(acknowledgements.all(profileId)).toEqual([]);
   });
 
   it('clears snooze at durationMs=0, preserves triggered/snoozed on sync, retains sibling device rules, and purges orphan rules when last device deletes', async () => {
