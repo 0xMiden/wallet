@@ -95,7 +95,7 @@ export function usePassiveStorage<T = any>(key: string, fallback?: T): [T, Dispa
  * failed and was logged, or the subscription was cancelled before the listener was added, and the listener is not
  * attached. Off the extension the key is re-read on this document's own wipes and there is no `attached`.
  */
-export type StorageChangeSubscription = (() => void) & { attached?: Promise<boolean | void> };
+export type StorageChangeSubscription = (() => void) & { attached?: Promise<boolean> };
 
 export function onStorageChanged<T = any>(key: string, callback: (newValue: T) => void): StorageChangeSubscription {
   // Off the extension, no storage-change event fires in this document: reset.ts announces its own

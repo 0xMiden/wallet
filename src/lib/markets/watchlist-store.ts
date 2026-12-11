@@ -431,7 +431,7 @@ async function rereadWatchlistFromStorage(): Promise<void> {
   await useMarketsWatchlistStore.getState().hydrate(lastWatchlistScope);
 }
 
-function ensureWatchlistStorageListener(storageKey: string): Promise<boolean | void> | undefined {
+function ensureWatchlistStorageListener(storageKey: string): Promise<boolean> | undefined {
   if (typeof registerStorageReread === 'function') {
     registerStorageReread(rereadWatchlistFromStorage);
   }

@@ -1303,8 +1303,8 @@ describe('markets watchlist store', () => {
   });
 
   it('awaits onStorageChanged attached promise before calling fetchFromStorage in hydrate and aborts on scope change', async () => {
-    let releaseAttached!: () => void;
-    let attachedPromise = new Promise<void>(resolve => {
+    let releaseAttached!: (attached: boolean) => void;
+    let attachedPromise = new Promise<boolean>(resolve => {
       releaseAttached = resolve;
     });
     const fetchMock = jest.fn(async () => null);
@@ -1330,13 +1330,13 @@ describe('markets watchlist store', () => {
       expect(onChangedMock).toHaveBeenCalledTimes(1);
       expect(fetchMock).not.toHaveBeenCalled();
 
-      releaseAttached();
+      releaseAttached(true);
       await hydratePromise;
       expect(fetchMock).toHaveBeenNthCalledWith(1, 'markets_watchlist_v1:acct-attach:testnet');
       expect(fetchMock).toHaveBeenCalledTimes(2);
 
       // Resetting scope while awaiting attached aborts before calling fetchFromStorage.
-      attachedPromise = new Promise<void>(resolve => {
+      attachedPromise = new Promise<boolean>(resolve => {
         releaseAttached = resolve;
       });
       fetchMock.mockClear();
@@ -1348,7 +1348,7 @@ describe('markets watchlist store', () => {
       await Promise.resolve();
       expect(fetchMock).not.toHaveBeenCalled();
       isolatedStore.getState().resetOnLock();
-      releaseAttached();
+      releaseAttached(true);
       await abortedHydrate;
       expect(fetchMock).not.toHaveBeenCalled();
     });
