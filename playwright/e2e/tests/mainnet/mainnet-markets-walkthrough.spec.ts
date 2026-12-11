@@ -4,6 +4,7 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
+import { eligibilityFixtureUrl, setEligibilityFixtureConfig, setEligibilityFixtureState } from '../../helpers/feature-eligibility';
 import { ChromeWalletPage } from '../../helpers/wallet-page';
 
 test.describe.configure({ mode: 'serial', retries: 0, timeout: 240_000 });
@@ -28,8 +29,56 @@ async function chooseMarket(rows: Locator, testId: string) {
   await expect(rows.page().getByTestId(testId)).toBeVisible();
 }
 
+async function configureMarketsWalkthrough() {
+  const response = await fetch(eligibilityFixtureUrl() + '/mainnet.json');
+  if (!response.ok) throw new Error('The nightly mainnet policy fixture is unavailable');
+  const policy = (await response.json()) as {
+    network: string;
+    version: number;
+    features: Record<string, boolean>;
+    perps?: {
+      apiUrl: string;
+      wsBaseUrl: string;
+      isTestnet: boolean;
+      platforms: Record<string, boolean>;
+      termsVersion: string;
+      funding: { nearIntents?: unknown };
+    };
+    predictions?: unknown;
+  };
+  const venue = policy.perps;
+  if (
+    policy.network !== 'mainnet' ||
+    policy.features.perps !== true ||
+    venue?.isTestnet !== false ||
+    !venue.funding.nearIntents
+  ) {
+    throw new Error('The mainnet Markets venue and funding configuration are unavailable');
+  }
+  await setEligibilityFixtureConfig({
+    ...policy,
+    features: { ...policy.features, predictions: true },
+    predictions: policy.predictions ?? {
+      venue: 'hyperliquid-hip4',
+      apiUrl: venue.apiUrl,
+      wsBaseUrl: venue.wsBaseUrl,
+      isTestnet: false,
+      platforms: venue.platforms,
+      maxBuilderFeeBps: 0,
+      minOrderNotionalUsd: 10,
+      termsVersion: venue.termsVersion,
+      funding: { nearIntents: venue.funding.nearIntents }
+    }
+  });
+  await setEligibilityFixtureState('allowed', { wallet: true, perps: true, predictions: true });
+}
+
 test('walks through Markets on a nightly wallet using actual mainnet market data', async () => {
   if (process.env.E2E_NETWORK !== 'mainnet') throw new Error('The walkthrough requires a mainnet build');
+  if (process.env.MARKETS_WALKTHROUGH_CONFIG_ONLY === '1') {
+    await configureMarketsWalkthrough();
+    return;
+  }
   const secret = process.env.E2E_MAINNET_PLAIN_SEED;
   const frames = process.env.MARKETS_WALKTHROUGH_FRAMES;
   const progress = process.env.MARKETS_WALKTHROUGH_PROGRESS;
@@ -37,6 +86,7 @@ test('walks through Markets on a nightly wallet using actual mainnet market data
   const stage = (name: string) => writeFile(progress, name + '\n');
   await stage('wallet setup');
   delete process.env.E2E_MAINNET_PLAIN_SEED;
+  await configureMarketsWalkthrough();
 
   const profile = await mkdtemp(join(tmpdir(), 'bread-markets-walkthrough-'));
   const extension = resolve('dist/chrome_unpacked');
@@ -171,7 +221,7 @@ test('walks through Markets on a nightly wallet using actual mainnet market data
       const perpsPro = page.getByTestId('perps-market-pro-toggle');
       await perpsPro.click();
       await expect(page.getByTestId('perps-candlestick-chart')).toBeVisible();
-      await hold(2500);
+      await hold(7500);
       const perpsBook = page.getByTestId('perps-order-book');
       if (!(await perpsBook.isVisible())) {
         await page.getByTestId('perps-pro-tabs').getByRole('radio', { name: 'Order Book', exact: true }).click();

@@ -28,6 +28,13 @@ jobs:
         with:
           node-version: 22
       - uses: ./.github/actions/yarn-install
+      - name: Start wallet eligibility fixture
+        uses: ./.github/actions/start-eligibility-fixture
+      - name: Qualify the nightly policy adapter without a wallet
+        env:
+          E2E_NETWORK: mainnet
+          MARKETS_WALKTHROUGH_CONFIG_ONLY: '1'
+        run: yarn test:e2e:mainnet:run --workers=1 --reporter=dot mainnet-markets-walkthrough.spec.ts
       - name: Verify the walkthrough is the only selected test
         env:
           E2E_NETWORK: mainnet

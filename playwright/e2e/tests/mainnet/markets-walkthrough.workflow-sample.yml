@@ -27,6 +27,8 @@ jobs:
         with:
           node-version: 22
       - uses: ./.github/actions/yarn-install
+      - name: Start isolated nightly eligibility
+        uses: ./.github/actions/start-eligibility-fixture
       - name: Build the mainnet extension
         run: |
           yarn test:e2e:blockchain:build
