@@ -1797,6 +1797,82 @@ describe('rewards/engine', () => {
     e3.stop();
   });
 
+  it('keeps the active season out of the archive after a temporary override expires', async () => {
+    const day = 24 * 60 * 60_000;
+    const scheduledStart = SEASON_1_START_MS + SEASON_DURATION_MS;
+    const custom = {
+      id: 'season-custom-9',
+      number: 9,
+      startsAt: scheduledStart + 2 * day,
+      endsAt: scheduledStart + 4 * day
+    };
+    let now = scheduledStart + day;
+    let override: typeof custom | undefined;
+    const storage = new Map<string, unknown>();
+    const receipts = new Map<string, IRewardsReceipt[]>();
+    const events = [
+      { id: 'scheduled-swap', settledAt: now - 1_000 },
+      { id: 'custom-swap', settledAt: custom.startsAt + 1_000 }
+    ].map(event => ({
+      ...event,
+      kind: 'swap' as const,
+      accountId: 'acc1',
+      offeredFaucetId: '0xA',
+      requestedFaucetId: '0xB',
+      notionalUsd: 1_000
+    }));
+
+    const deps: NonNullable<Parameters<typeof createRewardsEngine>[0]> = {
+      now: () => now,
+      isMainnet: () => true,
+      getAccounts: () => ['acc1'],
+      getAccountMetas: () => [{ publicKey: 'acc1' }],
+      getBridgeSnapshot: () => {
+        const snapshot = makeBridgeSnapshot();
+        snapshot.config.rewards = { enabled: true, season: override };
+        return snapshot;
+      },
+      readMidenEvents: async () => events.filter(event => event.settledAt <= now),
+      readPendingActivity: async () => [],
+      readPersistedSeasonReceipts: async id => receipts.get(id) ?? [],
+      getSecondaryBurners: () => [],
+      fetchStorage: async key => storage.get(key) ?? null,
+      putStorage: async (key, value) => {
+        storage.set(key, value);
+      },
+      inTurn: async (_key, op) => op(),
+      isWalletStored: async () => true,
+      replaceSeasonReceipts: async (id, seasonReceipts) => {
+        receipts.set(id, seasonReceipts);
+      },
+      notify: async () => ({})
+    };
+
+    const engine = createRewardsEngine(deps);
+    await engine.refresh();
+    expect(useRewardsStore.getState().state?.seasonId).toBe('season-2');
+    expect(receipts.get('season-2')?.map(receipt => receipt.id)).toEqual(['scheduled-swap']);
+
+    now = custom.startsAt + 2_000;
+    override = custom;
+    await engine.refresh();
+    expect(useRewardsStore.getState().state?.seasonId).toBe(custom.id);
+    expect(receipts.get(custom.id)?.map(receipt => receipt.id)).toEqual(['custom-swap']);
+    engine.stop();
+
+    now = custom.endsAt;
+    override = undefined;
+    const restarted = createRewardsEngine(deps);
+    try {
+      await restarted.refresh();
+      const { state, archives } = useRewardsStore.getState();
+      expect(state?.seasonId).toBeDefined();
+      expect(archives.map(archive => archive.seasonId)).not.toContain(state?.seasonId);
+    } finally {
+      restarted.stop();
+    }
+  });
+
   it('preserves custom remote seasonNumber and dates across rollover archives for next-season carryover', async () => {
     const s9Start = Date.UTC(2027, 0, 1, 0, 0, 0);
     const s9End = Date.UTC(2027, 1, 15, 0, 0, 0);
