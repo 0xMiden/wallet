@@ -138,6 +138,48 @@ final class RedPacketMessagesControllerTests: XCTestCase {
     }
 
     @MainActor
+    func testDraftInsertionFailureRemainsVisibleAfterShelfReactivation() throws {
+        for compact in [true, false] {
+            for completesWhileInactive in [true, false] {
+                let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                defer { try? FileManager.default.removeItem(at: directory) }
+                let store = AppGroupRedPacketStore(baseDirectory: directory)
+                let packet = try stagePacket("keep-for-retry", in: store)
+                let controller = ControllerProbe(store: store)
+                controller.compact = compact
+                controller.loadViewIfNeeded()
+                let conversation = MSConversation()
+                controller.willBecomeActive(with: conversation)
+
+                let add = try XCTUnwrap(button("bread-extension-send-0", in: controller.view))
+                add.sendActions(for: .primaryActionTriggered)
+                let rejectInsert = try XCTUnwrap(controller.completeInsertion)
+                controller.willResignActive(with: conversation)
+
+                if completesWhileInactive {
+                    rejectInsert(CocoaError(.fileWriteNoPermission))
+                    drainMainQueue()
+                }
+                controller.willBecomeActive(with: conversation)
+                if !completesWhileInactive {
+                    rejectInsert(CocoaError(.fileWriteNoPermission))
+                    drainMainQueue()
+                }
+
+                XCTAssertNotNil(identifiedViews("bread-extension-add-feedback", in: controller.view).first)
+                XCTAssertEqual(store.listActive(), [packet])
+                XCTAssertTrue(controller.requestedStyles.isEmpty)
+
+                let retry = try XCTUnwrap(button("bread-extension-send-0", in: controller.view))
+                retry.sendActions(for: .primaryActionTriggered)
+                XCTAssertTrue(identifiedViews("bread-extension-add-feedback", in: controller.view).isEmpty)
+                XCTAssertEqual(controller.drafts.count, 2)
+                controller.willResignActive(with: conversation)
+            }
+        }
+    }
+
+    @MainActor
     func testOpenClaimTriesNormalizedLinksThenOffersCopy() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let controller = ControllerProbe(store: AppGroupRedPacketStore(baseDirectory: directory))
