@@ -5,6 +5,9 @@ on:
       validate_android:
         type: boolean
         default: true
+      validate_ios:
+        type: boolean
+        default: true
 permissions:
   contents: read
 jobs:
@@ -48,6 +51,7 @@ jobs:
         working-directory: android
         run: ./gradlew :app:testDebugUnitTest --tests com.miden.wallet.PushAlertsNotifierTest --console=plain
   ios:
+    if: inputs.validate_ios
     name: iOS reset alert regression
     runs-on: xcode-27-xlarge
     timeout-minutes: 40
