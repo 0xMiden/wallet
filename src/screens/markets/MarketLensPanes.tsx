@@ -63,8 +63,9 @@ export const MarketLensPanes: FC<{
   panes: readonly MarketLensPaneDescriptor[];
   activeLens: MarketLensId;
   searchActive: boolean;
+  scrollResetCount?: number;
   className?: string;
-}> = ({ panes, activeLens, searchActive, className }) => {
+}> = ({ panes, activeLens, searchActive, scrollResetCount = 0, className }) => {
   const parentActive = usePageActive();
   const reduceMotion = useReducedMotion();
   const visitedRef = useRef(new Set<MarketLensId>(searchActive ? [] : [activeLens]));
@@ -75,6 +76,7 @@ export const MarketLensPanes: FC<{
   const prevSearchActiveRef = useRef<boolean>(searchActive);
   const mountedPanesRef = useRef<Set<MarketLensId>>(new Set());
   const scrollTopsRef = useRef<Partial<Record<MarketLensId, number>>>({});
+  const scrollResetValueRef = useRef(scrollResetCount);
 
   const validIds = new Set(panes.map(p => p.id));
   for (const staleId of Array.from(visitedRef.current)) {
@@ -98,6 +100,7 @@ export const MarketLensPanes: FC<{
   const paneIdsKey = panes.map(p => p.id).join(',');
 
   useLayoutEffect(() => {
+    const resetScroll = scrollResetValueRef.current !== scrollResetCount;
     const focused = document.activeElement;
     if (focused instanceof HTMLElement) {
       const focusedPane = focused.closest('[data-markets-pane]');
@@ -113,7 +116,7 @@ export const MarketLensPanes: FC<{
     const previousSearchActive = prevSearchActiveRef.current;
     const lensChanged = previousLens !== activeLens;
     const searchChanged = previousSearchActive !== searchActive;
-    const shouldSyncVisibility = !hasInitializedRef.current || lensChanged || searchChanged;
+    const shouldSyncVisibility = !hasInitializedRef.current || lensChanged || searchChanged || resetScroll;
 
     const currentMounted = new Set<MarketLensId>();
     const newlyMountedElements: HTMLElement[] = [];
@@ -146,6 +149,7 @@ export const MarketLensPanes: FC<{
       }
 
       container.style.display = searchActive ? 'none' : '';
+      if (resetScroll && !searchActive) scrollTopsRef.current[activeLens] = 0;
 
       // Pass 2: show the active pane and restore its scroll position.
       for (const el of elements) {
@@ -185,7 +189,8 @@ export const MarketLensPanes: FC<{
     prevLensRef.current = activeLens;
     prevSearchActiveRef.current = searchActive;
     mountedPanesRef.current = currentMounted;
-  }, [activeLens, paneIdsKey, reduceMotion, searchActive]);
+    scrollResetValueRef.current = scrollResetCount;
+  }, [activeLens, paneIdsKey, reduceMotion, scrollResetCount, searchActive]);
 
   return (
     <div ref={containerRef} className={cn('relative flex min-h-0 flex-1 flex-col', className)}>

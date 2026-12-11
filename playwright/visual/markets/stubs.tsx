@@ -12,6 +12,7 @@ import React, {
 
 import BigNumber from 'bignumber.js';
 import { mutate } from 'swr';
+import type { PerpsInfoClient } from '../../../src/lib/perps/info-client';
 import type { Address } from 'viem';
 
 import type { IPredictionsTransfer } from '../../../src/lib/miden/db/types';
@@ -27,6 +28,8 @@ import type {
   PredictionSettledOutcome
 } from '../../../src/lib/predictions/types';
 import type { KlineSeries, TokenPriceInfo, TokenPrices } from '../../../src/lib/prices/binance';
+import type { BridgeConfigSnapshot } from '../../../src/lib/remote-config/runtime';
+import type { PerpsConfig, PredictionsConfig } from '../../../src/lib/remote-config/schema';
 
 export type VisualFixtureMode =
   | 'active'
@@ -1039,7 +1042,8 @@ export const useNetwork = () => ({ id: 'testnet', name: 'Testnet' });
 export const useSetNetworkId = () => () => undefined;
 export const useAllAccounts = () => [{ publicKey: ACCOUNT_PUB, name: 'Main Wallet' }];
 export const request = async () => ({});
-export const useStorage = <T,>(_k: string, fallback: T) => [fallback, async () => undefined] as const;
+export const useStorage = <T,>(key: string, fallback: T) =>
+  [useNonSuspendingStorage(key, fallback), async () => undefined] as const;
 export const useLocalStorage = <T,>(_k: string, fallback: T) => [fallback, () => undefined] as const;
 export const readLocalStorage = () => null;
 export const writeLocalStorage = () => undefined;
@@ -1128,10 +1132,38 @@ export const hasSentToRecipient = async () => false;
 export const useSwapPickerTokens = () => FIXTURE_SWAP_TOKENS;
 export const swapAvailability = () => ({ enabled: true });
 
-export const STATIC_BRIDGE_SNAPSHOT = {
+const fixtureVenueConfig = {
+  isTestnet: true,
+  platforms: { ios: true, android: true, extension: true, desktop: true },
+  maxBuilderFeeBps: 0,
+  termsVersion: '1'
+};
+export const FIXTURE_PERPS_CONFIG: PerpsConfig = {
+  ...fixtureVenueConfig,
+  apiUrl: 'https://perps.fixture.test',
+  wsBaseUrl: 'wss://perps.fixture.test/ws',
+  maxLeverage: 40
+};
+export const FIXTURE_PREDICTIONS_CONFIG: PredictionsConfig = {
+  ...fixtureVenueConfig,
+  apiUrl: 'https://predictions.fixture.test',
+  wsBaseUrl: 'wss://predictions.fixture.test/ws',
+  venue: 'hyperliquid-hip4',
+  minOrderNotionalUsd: 10
+};
+
+export const STATIC_BRIDGE_SNAPSHOT: BridgeConfigSnapshot = {
   status: 'ready',
   network: 'testnet',
-  config: null,
+  config: {
+    network: 'testnet',
+    version: 1,
+    'bridge-providers': { epoch: {}, agglayer: {}, usdcx: {} },
+    supportedEvmChains: {},
+    features: { earn: false, nearIntents: false, perps: true, predictions: true },
+    perps: FIXTURE_PERPS_CONFIG,
+    predictions: FIXTURE_PREDICTIONS_CONFIG
+  },
   derived: null,
   lastFetch: null
 };
@@ -1219,31 +1251,46 @@ export const usePerpsExposureBootstrap = () => undefined;
 export const usePerpsTransferReconciler = () => undefined;
 export const PerpsRuntimeProvider: FC<{ children?: ReactNode }> = ({ children }) => <>{children}</>;
 
-const mockPerpsInfoClient = {
-  fetchCandleSnapshot: async (coin: string) => {
+const mockPerpsInfoClient: Pick<PerpsInfoClient, 'fetchCandleSnapshot' | 'fetchL2Book'> = {
+  fetchCandleSnapshot: async (coin, interval) => {
     const market = FIXTURE_PERPS_MARKETS.find(m => m.coin === coin) ?? FIXTURE_PERPS_MARKETS[0]!;
-    return buildCandlesForMid(Number(market.markPx));
+    return buildCandlesForMid(Number(market.markPx)).map(candle => ({ ...candle, s: coin, i: interval }));
   },
-  fetchL2Book: async (coin: string) => {
+  fetchL2Book: async coin => {
     const market = FIXTURE_PERPS_MARKETS.find(m => m.coin === coin) ?? FIXTURE_PERPS_MARKETS[0]!;
     const px = Number(market.markPx);
     return {
       coin: market.coin,
       time: NOW_MS,
-      bids: Array.from({ length: 6 }, (_, i) => ({
-        px: (px * (1 - (i + 1) * 0.001)).toFixed(2),
-        sz: String(2 + i),
-        n: 1
-      })),
-      asks: Array.from({ length: 6 }, (_, i) => ({
-        px: (px * (1 + (i + 1) * 0.001)).toFixed(2),
-        sz: String(2 + i),
-        n: 1
-      }))
+      levels: [
+        Array.from({ length: 6 }, (_, i) => ({
+          px: (px * (1 - (i + 1) * 0.001)).toFixed(2),
+          sz: String(2 + i),
+          n: 1
+        })),
+        Array.from({ length: 6 }, (_, i) => ({
+          px: (px * (1 + (i + 1) * 0.001)).toFixed(2),
+          sz: String(2 + i),
+          n: 1
+        }))
+      ]
     };
   }
 };
 const noopAsync = async () => undefined;
+
+function subscribeFixturePerpsCandles(coin: string, interval: string, onCandle: (payload: unknown) => void) {
+  const market = FIXTURE_PERPS_MARKETS.find(entry => entry.coin === coin);
+  if (!market) return () => undefined;
+  const last = buildCandlesForMid(Number(market.markPx)).at(-1)!;
+  const update = (event: Event) => {
+    const factor = (event as CustomEvent<number>).detail;
+    const close = Number(last.c) * factor;
+    onCandle([{ ...last, s: coin, i: interval, c: String(close), l: String(Math.min(Number(last.l), close)) }]);
+  };
+  window.addEventListener('markets-fixture-perps-candle', update);
+  return () => window.removeEventListener('markets-fixture-perps-candle', update);
+}
 
 export function usePerpsRuntime() {
   const mode = getVisualFixtureMode();
@@ -1265,6 +1312,7 @@ export function usePerpsRuntime() {
     refreshSnapshot: noopAsync,
     refreshMarkets: noopAsync,
     infoClient: mockPerpsInfoClient,
+    subscribeCandles: subscribeFixturePerpsCandles,
     exchangeClient: { cancelOrders: async () => ({}) }
   };
 }

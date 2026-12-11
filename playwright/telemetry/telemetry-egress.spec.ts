@@ -661,7 +661,7 @@ function assertTaskStepProps(eventName: string, props: Record<string, unknown>):
 
 function assertFeatureDiscoveryProps(visitProps: Record<string, unknown>): void {
   const featuresByEntry = {
-    bottom_nav: ['overview', 'markets', 'perps', 'predictions', 'explore', 'me'],
+    bottom_nav: ['overview', 'markets', 'explore', 'me'],
     home_actions: ['overview', 'send', 'receive', 'earn', 'swap', 'activity'],
     receive_tile: ['funding']
   };

@@ -41,9 +41,10 @@ import { TextAction } from 'components/ui/TextAction';
 import { TokenAmount, UsdAmount } from 'components/ui/TokenAmount';
 import { UnverifiedTokenSheet } from 'components/UnverifiedTokenSheet';
 import { isSwapEnabled } from 'lib/feature-flags';
-import { formatAmountDisplay, formatUsdDisplay } from 'lib/i18n/amount-display';
+import { formatAmountDisplay } from 'lib/i18n/amount-display';
 import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
 import { findMetadataByFaucetId, resolveSpotTokenMetadata } from 'lib/markets/metadata-fallback';
+import { buildCanonicalWatchlistSnapshot } from 'lib/markets/selectors';
 import { classifyMarketDelta, EMPTY_METRIC_DASH, formatSignedDeltaPct } from 'lib/markets/sparkline';
 import { buildSpotCatalog } from 'lib/markets/spot-catalog';
 import { useAccount, useAllBalances, useAllTokensBaseMetadata } from 'lib/miden/front';
@@ -438,7 +439,9 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
 
   const handleBack = useBackWithFallback(fromMarkets ? '/markets' : '/');
 
-  const zeroBalance = scaleIsKnown && balance === 0;
+  const zeroBalance =
+    balance === 0 &&
+    (!token || (token.balanceBaseUnits === undefined ? scaleIsKnown : /^0+$/.test(token.balanceBaseUnits)));
   const hasPendingClaims = Boolean(toClaim || claiming);
   const retired = isRetiredTransferToken(bridgeConfig, tokenId, nativeFaucetId);
   const marketDiscovery = fromMarkets && zeroBalance && !hasPendingClaims && !retired;
@@ -453,10 +456,22 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
   const marketDeltaTone: PillTone =
     marketDeltaClass === 'positive' ? 'positive' : marketDeltaClass === 'negative' ? 'negative' : 'neutral';
   const marketDeltaText = change24hPct !== null ? formatSignedDeltaPct(change24hPct, 2) : null;
-  const marketPriceText = quoteVisible && quote ? formatUsdDisplay(quote.price) : EMPTY_METRIC_DASH;
   const hiddenAmountText = formatPrivateAmount('', true);
+  const watchRow = spotRows.find(row => row.canonicalTokenId === canonicalTokenId);
+  const watchVenue = t('marketsVenueSpot');
+  const watchSnapshot = watchRow
+    ? buildCanonicalWatchlistSnapshot({ kind: 'spot', row: watchRow, venueLabel: watchVenue })
+    : metadata?.symbol
+      ? { title, subtitle: watchVenue }
+      : undefined;
   const watchAction = (
-    <WatchlistStarButton kind="spot" id={tokenId} label={title} data-testid="token-detail-watchlist-btn" />
+    <WatchlistStarButton
+      kind="spot"
+      id={tokenId}
+      label={title}
+      snapshot={watchSnapshot}
+      data-testid="token-detail-watchlist-btn"
+    />
   );
   useRegisterCommandFlowBack(handleBack);
   const commandHeaderSlot = useCommandWorkbenchHeaderSlots(null, command ? watchAction : null);
@@ -555,9 +570,13 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
               marketDiscovery ? (
                 <div className="flex flex-col items-center gap-1">
                   <span className="text-caption font-normal text-muted">{t('tokenDetailMarketPrice')}</span>
-                  <span className="tabular-nums" data-testid="token-detail-market-price">
-                    {marketPriceText}
-                  </span>
+                  {quoteVisible && quote ? (
+                    <UsdAmount amount={quote.price} className="tabular-nums" data-testid="token-detail-market-price" />
+                  ) : (
+                    <span className="tabular-nums" data-testid="token-detail-market-price">
+                      {EMPTY_METRIC_DASH}
+                    </span>
+                  )}
                 </div>
               ) : (
                 <div className="flex flex-col items-center gap-1">

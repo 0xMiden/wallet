@@ -150,6 +150,15 @@ const MidenNameRoute: FC<{ txId?: string }> = ({ txId }) => {
   return <Woozie.Redirect to="/" />;
 };
 
+const MARKETS_DEFAULT_LENS = {
+  '/markets': 'pulse',
+  '/markets/spot': 'spot',
+  '/markets/perps': 'perps',
+  '/markets/predictions': 'predictions',
+  '/perps': 'perps',
+  '/predictions': 'predictions'
+} as const satisfies Record<string, MarketLensId>;
+
 const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
   // Onboarding → side panel handoff (Chrome). Placed before the `*`
   // catch-all so it renders regardless of Ready: creating the wallet turns it
@@ -640,10 +649,10 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
     '/markets/spot',
     onlyReady((_params, ctx) =>
       ctx.command ? (
-        <MarketsRoot initialLens="spot" routePath="/markets/spot" />
+        <MarketsRoot initialLens={MARKETS_DEFAULT_LENS['/markets/spot']} routePath="/markets/spot" />
       ) : (
         <TabLayout>
-          <MarketsRoot initialLens="spot" routePath="/markets/spot" />
+          <MarketsRoot initialLens={MARKETS_DEFAULT_LENS['/markets/spot']} routePath="/markets/spot" />
         </TabLayout>
       )
     )
@@ -654,10 +663,10 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
       if (!ctx.perps.configResolved) return <RootSuspenseFallback />;
       if (!ctx.perps.canOpenPerps) return <Woozie.Redirect to="/markets" />;
       return ctx.command ? (
-        <MarketsRoot initialLens="perps" routePath="/markets/perps" />
+        <MarketsRoot initialLens={MARKETS_DEFAULT_LENS['/markets/perps']} routePath="/markets/perps" />
       ) : (
         <TabLayout>
-          <MarketsRoot initialLens="perps" routePath="/markets/perps" />
+          <MarketsRoot initialLens={MARKETS_DEFAULT_LENS['/markets/perps']} routePath="/markets/perps" />
         </TabLayout>
       );
     })
@@ -668,14 +677,15 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
       if (!ctx.predictions.configResolved) return <RootSuspenseFallback />;
       if (!ctx.predictions.canOpenPredictions) return <Woozie.Redirect to="/markets" />;
       return ctx.command ? (
-        <MarketsRoot initialLens="predictions" routePath="/markets/predictions" />
+        <MarketsRoot initialLens={MARKETS_DEFAULT_LENS['/markets/predictions']} routePath="/markets/predictions" />
       ) : (
         <TabLayout>
-          <MarketsRoot initialLens="predictions" routePath="/markets/predictions" />
+          <MarketsRoot initialLens={MARKETS_DEFAULT_LENS['/markets/predictions']} routePath="/markets/predictions" />
         </TabLayout>
       );
     })
   ],
+  // Leaving initialLens unset preserves the stored lens. The map supplies the runtime default.
   [
     '/markets',
     onlyReady((_params, ctx) =>
@@ -800,10 +810,10 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
       if (!ctx.perps.configResolved) return <RootSuspenseFallback />;
       if (!ctx.perps.canOpenPerps) return <Woozie.Redirect to="/" />;
       return ctx.command ? (
-        <MarketsRoot initialLens="perps" routePath="/perps" />
+        <MarketsRoot initialLens={MARKETS_DEFAULT_LENS['/perps']} routePath="/perps" />
       ) : (
         <TabLayout>
-          <MarketsRoot initialLens="perps" routePath="/perps" />
+          <MarketsRoot initialLens={MARKETS_DEFAULT_LENS['/perps']} routePath="/perps" />
         </TabLayout>
       );
     })
@@ -852,10 +862,10 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
     '/predictions',
     onlyPredictions((_params, ctx) =>
       ctx.command ? (
-        <MarketsRoot initialLens="predictions" routePath="/predictions" />
+        <MarketsRoot initialLens={MARKETS_DEFAULT_LENS['/predictions']} routePath="/predictions" />
       ) : (
         <TabLayout>
-          <MarketsRoot initialLens="predictions" routePath="/predictions" />
+          <MarketsRoot initialLens={MARKETS_DEFAULT_LENS['/predictions']} routePath="/predictions" />
         </TabLayout>
       )
     )
@@ -1034,14 +1044,9 @@ const PageRouter: FC = () => {
 
 export default PageRouter;
 
-const MARKETS_DEFAULT_LENS: Record<string, MarketLensId> = {
-  '/markets': 'pulse',
-  '/markets/spot': 'spot',
-  '/markets/perps': 'perps',
-  '/markets/predictions': 'predictions',
-  '/perps': 'perps',
-  '/predictions': 'predictions'
-};
+function isMarketsDefaultLensPath(pathname: string): pathname is keyof typeof MARKETS_DEFAULT_LENS {
+  return pathname in MARKETS_DEFAULT_LENS;
+}
 
 function isEnabledPerpsRoute(
   pathname: string,
@@ -1054,7 +1059,7 @@ function isEnabledPerpsRoute(
   if (pathname.startsWith('/perps/')) {
     return perps.canOpenPerps;
   }
-  if (pathname in MARKETS_DEFAULT_LENS) {
+  if (isMarketsDefaultLensPath(pathname)) {
     const effectiveLens =
       routeLensOverride?.pathname === pathname ? routeLensOverride.lens : MARKETS_DEFAULT_LENS[pathname];
     return effectiveLens === 'perps' ? perps.canOpenPerps : false;

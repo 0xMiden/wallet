@@ -7,6 +7,7 @@ import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
 import { Button, ButtonVariant, Card, ErrorLine } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
+import { REDACTED_AMOUNT_TEXT, useHideBalances } from 'lib/markets/hooks';
 import { PERPS_RECOVERY_BATCH_SIZE } from 'lib/perps/config';
 import {
   type DiscoveredBurnerDetail,
@@ -25,6 +26,7 @@ const PREVIEW_BATCH_SIZE = 20;
 
 export const PerpsRecovery: FC = () => {
   const { t } = useTranslation();
+  const hideBalances = useHideBalances();
   const handleBack = useBackWithFallback('/settings/advanced');
   const { accountPublicKey, infoClient, refreshSnapshot } = usePerpsRuntime();
   const hydrateBurners = usePerpsStore(state => state.hydrateBurners);
@@ -232,7 +234,9 @@ export const PerpsRecovery: FC = () => {
                   <div className="text-row-title font-semibold text-ink">{formatBurnerIndexBadge(item.index)}</div>
                   <div className="text-caption text-muted tabular-nums">{truncateAddress(item.address, false, 6)}</div>
                 </div>
-                <span className="text-value text-ink tabular-nums">{formatUsdDisplay(item.accountValueUsd)}</span>
+                <span className="text-value text-ink tabular-nums">
+                  {hideBalances ? REDACTED_AMOUNT_TEXT : formatUsdDisplay(item.accountValueUsd)}
+                </span>
               </Card>
             ))
           )}

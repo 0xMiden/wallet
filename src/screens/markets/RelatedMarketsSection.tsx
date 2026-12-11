@@ -2,17 +2,15 @@ import React, { FC, useMemo } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
+import { usePageActive } from 'app/layouts/page-active';
 import { CardButton, SectionHeader } from 'components/ui';
 import { useEnsurePublicMarketQuotes, usePublicMarketsCatalog } from 'lib/markets/hooks';
 import { selectRelatedMarkets } from 'lib/markets/selectors';
 import { deltaTextToneClass, formatSignedDeltaPct, venueDotClass } from 'lib/markets/sparkline';
 import type { MarketKind, SpotMarketRow } from 'lib/markets/types';
-import { usePerpsStore } from 'lib/perps/store';
+import { normalizedFaucetId } from 'lib/miden/swap/faucet-ids';
 import type { PerpsMarket } from 'lib/perps/types';
-import { usePerpsAvailability } from 'lib/perps/use-perps-availability';
-import { usePredictionsStore } from 'lib/predictions/store';
 import type { PredictionOutcomeMarket } from 'lib/predictions/types';
-import { usePredictionsAvailability } from 'lib/predictions/use-predictions-availability';
 import { cn } from 'lib/ui/util';
 import { navigate } from 'lib/woozie';
 
@@ -131,35 +129,53 @@ const RelatedMarketsView: FC<RelatedMarketsViewProps> = ({
   );
 };
 
-const RelatedMarketsFromSpot: FC<RelatedMarketsSectionProps & { spotRows: SpotMarketRow[] }> = ({
-  spotRows,
-  ...rest
-}) => {
-  const { canOpenPerps } = usePerpsAvailability({ load: false });
-  const { canOpenPredictions } = usePredictionsAvailability({ load: false });
-  const perpsMarkets = usePerpsStore(s => s.markets);
-  const predictionMarkets = usePredictionsStore(s => s.markets);
-  useEnsurePublicMarketQuotes({ needsPerps: true, needsPredictions: true });
-
-  return (
-    <RelatedMarketsView
-      {...rest}
-      spotRows={spotRows}
-      perpsMarkets={perpsMarkets}
-      predictionMarkets={predictionMarkets}
-      perpsAvailable={canOpenPerps}
-      predictionsAvailable={canOpenPredictions}
-    />
+const verifiedSpotSource = (rows: readonly SpotMarketRow[], sourceId: string): SpotMarketRow | undefined => {
+  const normalizedSourceId = normalizedFaucetId(sourceId);
+  return rows.find(
+    row =>
+      row.verified &&
+      (normalizedFaucetId(row.canonicalTokenId) === normalizedSourceId ||
+        normalizedFaucetId(row.tokenId) === normalizedSourceId)
   );
 };
 
-const RelatedMarketsFromCatalog: FC<RelatedMarketsSectionProps> = props => {
-  const { spotRows, perpsMarkets, predictionMarkets, perpsAvailable, predictionsAvailable } = usePublicMarketsCatalog();
-  useEnsurePublicMarketQuotes({ needsPerps: true, needsPredictions: true });
+export const RelatedMarketsSection: FC<RelatedMarketsSectionProps> = ({
+  kind,
+  id,
+  symbol,
+  title,
+  priceSymbol,
+  spotRows: explicitSpotRows,
+  className
+}) => {
+  const pageActive = usePageActive();
+  const {
+    spotRows: catalogSpotRows,
+    perpsMarkets,
+    predictionMarkets,
+    perpsAvailable,
+    predictionsAvailable
+  } = usePublicMarketsCatalog();
+  const spotRows = explicitSpotRows !== undefined ? explicitSpotRows : catalogSpotRows;
+  const verifiedSpot =
+    kind === 'spot'
+      ? ((explicitSpotRows && verifiedSpotSource(explicitSpotRows, id)) ?? verifiedSpotSource(catalogSpotRows, id))
+      : undefined;
+  const spotSourceReady = kind !== 'spot' || verifiedSpot !== undefined;
+  const needsPerps = pageActive && perpsAvailable && kind !== 'perps' && spotSourceReady;
+  const needsPredictions = pageActive && predictionsAvailable && kind !== 'predictions' && spotSourceReady;
+  useEnsurePublicMarketQuotes({ needsPerps, needsPredictions });
+
+  if (!spotSourceReady) return null;
 
   return (
     <RelatedMarketsView
-      {...props}
+      kind={kind}
+      id={id}
+      symbol={verifiedSpot !== undefined ? verifiedSpot.symbol : symbol}
+      title={verifiedSpot !== undefined ? verifiedSpot.title : title}
+      priceSymbol={verifiedSpot !== undefined ? verifiedSpot.priceSymbol : priceSymbol}
+      className={className}
       spotRows={spotRows}
       perpsMarkets={perpsMarkets}
       predictionMarkets={predictionMarkets}
@@ -168,10 +184,3 @@ const RelatedMarketsFromCatalog: FC<RelatedMarketsSectionProps> = props => {
     />
   );
 };
-
-export const RelatedMarketsSection: FC<RelatedMarketsSectionProps> = props =>
-  props.spotRows !== undefined ? (
-    <RelatedMarketsFromSpot {...props} spotRows={props.spotRows} />
-  ) : (
-    <RelatedMarketsFromCatalog {...props} />
-  );

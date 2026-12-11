@@ -8,15 +8,18 @@ import {
   FIXTURE_GROUPS,
   FIXTURE_MARKETS,
   FIXTURE_PERPS_ACTIVE_SNAPSHOT,
+  FIXTURE_PERPS_CONFIG,
   FIXTURE_PERPS_EMPTY_SNAPSHOT,
   FIXTURE_PERPS_MARKETS,
   FIXTURE_PERPS_MIDS,
+  FIXTURE_PREDICTIONS_CONFIG,
   getVisualFixtureMode,
   NOW_MS,
+  putToStorage,
   SPOT_FAUCET_MIDEN,
   type VisualFixtureMode
 } from './stubs';
-import { buildWatchlistStorageKey, useMarketsWatchlistStore } from '../../../src/lib/markets/watchlist-store';
+import { buildWatchlistStorageKey, type PersistedWatchlistData } from '../../../src/lib/markets/watchlist-store';
 import { usePerpsStore } from '../../../src/lib/perps/store';
 import { buildPredictionsPrefsStorageKey, usePredictionsStore } from '../../../src/lib/predictions/store';
 
@@ -26,17 +29,17 @@ export function seedMarketsFixtureStores(mode: VisualFixtureMode = getVisualFixt
   const predictionsLoading = mode === 'predictions-loading';
   const closeOnly = mode === 'closeOnly';
   const predPrefsKey = buildPredictionsPrefsStorageKey(ACCOUNT_PUB, 'testnet');
+  const watchlistKey = buildWatchlistStorageKey(ACCOUNT_PUB, 'testnet');
 
-  useMarketsWatchlistStore.setState({
-    hydrated: true,
-    storageKey: buildWatchlistStorageKey(ACCOUNT_PUB, 'testnet'),
+  void putToStorage<PersistedWatchlistData>(watchlistKey, {
+    version: 1,
     items: [
       { key: `spot:${SPOT_FAUCET_MIDEN}`, kind: 'spot', id: SPOT_FAUCET_MIDEN, addedAt: NOW_MS - DAY_MS },
       { key: 'perps:BTC', kind: 'perps', id: 'BTC', addedAt: NOW_MS - DAY_MS + 1 },
       { key: 'predictions:101', kind: 'predictions', id: '101', addedAt: NOW_MS - DAY_MS + 2 }
     ],
     recentSearches: ['BTC', 'MIDEN'],
-    activeLens: 'pulse'
+    migratedPredictions: true
   });
 
   usePerpsStore.setState({
@@ -55,6 +58,7 @@ export function seedMarketsFixtureStores(mode: VisualFixtureMode = getVisualFixt
     hasAnyExposure: !onboarding && !loading,
     totalExposureUsd: onboarding || loading ? 0 : 1485.4,
     markets: FIXTURE_PERPS_MARKETS,
+    marketsApiUrl: FIXTURE_PERPS_CONFIG.apiUrl,
     mids: FIXTURE_PERPS_MIDS,
     feedStale: false
   });
@@ -66,13 +70,14 @@ export function seedMarketsFixtureStores(mode: VisualFixtureMode = getVisualFixt
     exposureChecking: false,
     burnerLoadError: null,
     closeOnly,
-    acceptedTermsVersion: onboarding ? undefined : '1',
-    burners: onboarding
+    acceptedTermsVersion: onboarding || predictionsLoading ? undefined : '1',
+    burners: onboarding || predictionsLoading
       ? []
       : [{ index: 0, address: BURNER_0, alias: 'Predictions 1', createdAt: NOW_MS - 7 * DAY_MS }],
     activeBurnerIndex: 0,
     burnerSnapshots: onboarding || predictionsLoading ? {} : { 0: ACTIVE_PREDICTIONS_SNAPSHOT },
     markets: FIXTURE_MARKETS,
+    marketsApiUrl: FIXTURE_PREDICTIONS_CONFIG.apiUrl,
     questionGroups: FIXTURE_GROUPS,
     settledOutcomes: {},
     orderBooks: {
@@ -92,14 +97,32 @@ export function seedMarketsFixtureStores(mode: VisualFixtureMode = getVisualFixt
     feedStale: false
   });
 
-  if (loading) {
-    window.setTimeout(() => {
-      usePerpsStore.setState({
-        loaded: true,
-        prefsHydrated: true,
-        acceptedTermsVersion: '1',
-        burnerSnapshots: { 0: FIXTURE_PERPS_ACTIVE_SNAPSHOT }
-      });
-    }, 600);
+  if (loading || predictionsLoading) {
+    window.__marketsVisual = {
+      setPerpsPhase: phase => {
+        const resolved = phase === 'resolved';
+        usePerpsStore.setState({
+          loaded: true,
+          prefsHydrated: true,
+          acceptedTermsVersion: resolved ? '1' : undefined,
+          burners: [{ index: 0, address: BURNER_0, alias: 'Perps 1', createdAt: NOW_MS - 7 * DAY_MS }],
+          burnerSnapshots: resolved ? { 0: FIXTURE_PERPS_ACTIVE_SNAPSHOT } : {},
+          hasAnyExposure: resolved,
+          totalExposureUsd: resolved ? 1485.4 : 0
+        });
+      },
+      setPredictionsPhase: phase => {
+        const resolved = phase === 'resolved';
+        usePredictionsStore.setState({
+          loaded: true,
+          prefsHydratedScopeKey: predPrefsKey,
+          acceptedTermsVersion: resolved ? '1' : undefined,
+          burners: [{ index: 0, address: BURNER_0, alias: 'Predictions 1', createdAt: NOW_MS - 7 * DAY_MS }],
+          burnerSnapshots: resolved ? { 0: ACTIVE_PREDICTIONS_SNAPSHOT } : {},
+          hasAnyExposure: resolved,
+          totalExposureUsd: resolved ? 247 : 0
+        });
+      }
+    };
   }
 }

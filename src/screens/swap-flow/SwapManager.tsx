@@ -97,14 +97,14 @@ const SwapManager: React.FC<SwapManagerProps> = ({ defaultPair, onBusyChange }) 
   const savedSwap = savedDraft?.engine === 'swap' ? savedDraft : undefined;
   const { navigateTo, goBack, cardStack } = useNavigator();
   const { pathname, search, historyPosition } = useLocation();
-  const initialQueryPair = useMemo(
-    () => (pathname.startsWith('/swap') ? resolveSwapQueryPair(search, getSwapTokens()) : null),
-    [pathname, search]
+  const [initialQueryPair] = useState(() =>
+    pathname.startsWith('/swap') ? resolveSwapQueryPair(search, getSwapTokens()) : null
   );
   const autoReviewPending = useRef(!initialQueryPair && Boolean(savedSwap?.autoReview));
   const lastQueryKeyRef = useRef<string | null>(
     pathname.startsWith('/swap') && search ? `${historyPosition}:${search}` : null
   );
+  const reviewGenerationRef = useRef(0);
   const { publicKey } = useAccount();
   const activeAccount = useRef(publicKey);
   activeAccount.current = publicKey;
@@ -147,28 +147,6 @@ const SwapManager: React.FC<SwapManagerProps> = ({ defaultPair, onBusyChange }) 
   const [spendingLimitChallenge, setSpendingLimitChallenge] =
     useState<Pick<SpendingLimitChallengeProps, 'assessment' | 'spends' | 'unpriced'>>();
 
-  useEffect(() => {
-    if (!pathname.startsWith('/swap')) {
-      lastQueryKeyRef.current = null;
-      return;
-    }
-    if (submitting || spendingLimitChallenge !== undefined) return;
-    const key = `${historyPosition}:${search}`;
-    if (lastQueryKeyRef.current === key) return;
-    lastQueryKeyRef.current = key;
-    const pair = resolveSwapQueryPair(search, getSwapTokens());
-    if (!pair) return;
-    autoReviewPending.current = false;
-    setOfferToken(pair.offer);
-    setRequestToken(pair.request);
-    setOfferAmount('');
-    setRequestAmount('');
-    setRequestEdited(false);
-    setSubmitWarning(null);
-    if (cardStack.length > 1) {
-      goBack();
-    }
-  }, [cardStack.length, goBack, historyPosition, pathname, search, spendingLimitChallenge, submitting]);
   const submissionPhase = useRef<'idle' | 'checking' | 'challenge' | 'executing'>('idle');
   const releaseSubmission = useCallback(() => {
     submissionPhase.current = 'idle';
@@ -401,6 +379,32 @@ const SwapManager: React.FC<SwapManagerProps> = ({ defaultPair, onBusyChange }) 
     spendingLimitChallenge
   ]);
 
+  // Apply a new pair after both quote mirrors so their old amounts cannot overwrite the reset.
+  useEffect(() => {
+    if (!pathname.startsWith('/swap')) {
+      if (lastQueryKeyRef.current !== null) reviewGenerationRef.current += 1;
+      lastQueryKeyRef.current = null;
+      return;
+    }
+    if (submitting || spendingLimitChallenge !== undefined) return;
+    const key = `${historyPosition}:${search}`;
+    if (lastQueryKeyRef.current === key) return;
+    lastQueryKeyRef.current = key;
+    const pair = resolveSwapQueryPair(search, getSwapTokens());
+    if (!pair) return;
+    reviewGenerationRef.current += 1;
+    autoReviewPending.current = false;
+    setOfferToken(pair.offer);
+    setRequestToken(pair.request);
+    setOfferAmount('');
+    setRequestAmount('');
+    setRequestEdited(false);
+    setSubmitWarning(null);
+    if (cardStack.length > 1) {
+      goBack();
+    }
+  }, [cardStack.length, goBack, historyPosition, pathname, search, spendingLimitChallenge, submitting]);
+
   // The review's Rate, verdict and fill-time lines come from the same quote as its amount, so they
   // hold with it: a held amount beside a live rate would show a price the swap does not use.
   const [reviewQuote, setReviewQuote] = useState<SwapQuote | undefined>(swapQuote.quote);
@@ -490,6 +494,11 @@ const SwapManager: React.FC<SwapManagerProps> = ({ defaultPair, onBusyChange }) 
     !swapEtaBlocksSubmit(swapQuote.quote.eta) &&
     validExpiry;
 
+  const pushReview = useCallback(() => {
+    const captured = reviewGenerationRef.current;
+    navigateTo(SwapFlowStep.ReviewSwap, () => captured === reviewGenerationRef.current);
+  }, [navigateTo]);
+
   useEffect(() => {
     if (
       !command ||
@@ -502,8 +511,8 @@ const SwapManager: React.FC<SwapManagerProps> = ({ defaultPair, onBusyChange }) 
     }
     autoReviewPending.current = false;
     setReviewQuote(swapQuote.quote);
-    navigateTo(SwapFlowStep.ReviewSwap);
-  }, [command, currentStep, canProceed, swapQuote.quote, navigateTo]);
+    pushReview();
+  }, [command, currentStep, canProceed, swapQuote.quote, pushReview]);
 
   const onOfferAmountChange = useCallback((amount: string) => {
     autoReviewPending.current = false;
@@ -981,7 +990,7 @@ const SwapManager: React.FC<SwapManagerProps> = ({ defaultPair, onBusyChange }) 
               onConfirm={() => {
                 if (canProceed) {
                   if (command) setReviewQuote(swapQuote.quote);
-                  navigateTo(SwapFlowStep.ReviewSwap);
+                  pushReview();
                 }
               }}
               canProceed={canProceed}
@@ -1047,7 +1056,7 @@ const SwapManager: React.FC<SwapManagerProps> = ({ defaultPair, onBusyChange }) 
       onSelectRequestToken,
       onSwapDirection,
       onSubmit,
-      navigateTo,
+      pushReview,
       goBack,
       // Rendered into the review step. Omitted, the "you have no MIDEN to pay the
       // fee" state is captured from first render, before the balance and the base

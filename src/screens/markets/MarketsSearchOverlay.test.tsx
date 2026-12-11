@@ -5,6 +5,7 @@ import i18n from 'i18next';
 import { I18nextProvider, initReactI18next } from 'react-i18next';
 
 import { PageActiveContext } from 'app/layouts/page-active';
+import { SearchInput } from 'components/ui/SearchInput';
 import type { MarketSearchResult } from 'lib/markets/types';
 import { buildWatchlistStorageKey, useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
@@ -222,6 +223,18 @@ describe('MarketsSearchOverlay', () => {
     expect(navigate).not.toHaveBeenCalled();
   });
 
+  it('shows the available live Perps price in Search', () => {
+    const result = RESULTS.find(entry => entry.kind === 'perps')!;
+    const live = { ...result, perp: { ...result.perp, liveMidPrice: '99120' } };
+    const props = { query: 'btc', activeLens: 'pulse' as const, onPickRecent: jest.fn(), onClearSearch: jest.fn() };
+    const { rerender } = render(<MarketsSearchOverlay {...props} results={[live]} />);
+
+    expect(screen.getByTestId('search-result-perps-BTC')).toHaveTextContent('$99,120.00');
+
+    rerender(<MarketsSearchOverlay {...props} results={[result]} />);
+    expect(screen.getByTestId('search-result-perps-BTC')).toHaveTextContent('$98,420.00');
+  });
+
   it('renders empty-match state with Clear Search and 1-tap Search all venues CTA when scoped', () => {
     const onClearSearch = jest.fn();
     const onShowAllVenues = jest.fn();
@@ -292,5 +305,56 @@ describe('MarketsSearchOverlay', () => {
       .getAllByRole('button')
       .filter(btn => ['FIN2M', 'FIN100K', 'INF', 'BAD'].includes(btn.textContent?.trim() ?? ''));
     expect(chips.map(c => c.textContent?.trim())).toEqual(['FIN2M', 'FIN100K', 'BAD', 'INF']);
+  });
+
+  it('keeps the highlighted market selected when a live result above it disappears', () => {
+    const view = (results: MarketSearchResult[]) => (
+      <MarketsSearchOverlay
+        query="btc"
+        activeLens="pulse"
+        results={results}
+        onPickRecent={jest.fn()}
+        onClearSearch={jest.fn()}
+      />
+    );
+    const { rerender } = render(view(RESULTS));
+    fireEvent.keyDown(window, { key: 'ArrowDown' });
+    fireEvent.keyDown(window, { key: 'ArrowDown' });
+    expect(screen.getByTestId('search-result-perps-BTC')).toHaveAttribute('data-highlighted', 'true');
+
+    rerender(view(RESULTS.slice(1)));
+    fireEvent.keyDown(window, { key: 'Enter' });
+
+    expect(navigate).toHaveBeenCalledTimes(1);
+    expect(navigate).toHaveBeenCalledWith('/perps/market/BTC');
+  });
+
+  it('keeps Enter available to the input method while composing a query', () => {
+    render(
+      <>
+        <SearchInput
+          onChange={jest.fn()}
+          onEscape={jest.fn()}
+          placeholder="Search markets"
+          value="btc"
+          data-testid="markets-search-input"
+        />
+        <MarketsSearchOverlay
+          query="btc"
+          activeLens="pulse"
+          results={RESULTS}
+          onPickRecent={jest.fn()}
+          onClearSearch={jest.fn()}
+        />
+      </>
+    );
+    const input = screen.getByPlaceholderText('Search markets');
+
+    expect(fireEvent.keyDown(input, { key: 'Enter', isComposing: true })).toBe(true);
+    expect(fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 })).toBe(true);
+    expect(navigate).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(navigate).toHaveBeenCalledWith('/token-detail/faucet-btc?from=markets');
   });
 });

@@ -1,10 +1,13 @@
 import { create } from 'zustand';
 import { subscribeWithSelector } from 'zustand/middleware';
 
+import { BADGE_STORAGE_KEY } from 'lib/badges/types';
+import { inStorageTurn } from 'lib/miden/front/storage';
 import type { PredictionsBurnerMetadata } from 'lib/miden/predictions-key/derive';
 import { subscribeEffectiveEndpoints } from 'lib/miden-chain/effective-endpoints';
 import { isExtension } from 'lib/platform';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
+import { VAULT_KEY_PASSWORD_STORAGE_KEY } from 'lib/platform-auth/types';
 import { WalletStatus } from 'lib/shared/types';
 import { onStorageCleared } from 'lib/storage-cleared';
 import { useWalletStore } from 'lib/store';
@@ -156,12 +159,12 @@ function remarkBurnerSnapshots(
 }
 
 type PredictionsPrefKey = keyof PredictionsPersistedPrefs;
+type PredictionsScalarPrefKey = Exclude<PredictionsPrefKey, 'builderFeeConsentedByAddress'>;
 
-const PREF_KEYS: readonly PredictionsPrefKey[] = [
+const SCALAR_PREF_KEYS: readonly PredictionsScalarPrefKey[] = [
   'proMode',
   'slippageBps',
   'builderFeeConsentedBps',
-  'builderFeeConsentedByAddress',
   'acceptedTermsVersion',
   'hasRestoredBurners'
 ];
@@ -177,13 +180,23 @@ const DEFAULT_PREFS: PredictionsPersistedPrefs = {
 
 interface ScopePrefSyncState {
   writeEpoch: number;
+  hydrateSeq: number;
   pendingWrites: number;
   onChangedSeq: number;
-  lastOnChangedPrefs: PredictionsPersistedPrefs | null;
-  lastMutatedSeq: Partial<Record<PredictionsPrefKey, number>>;
-  dirtyPrefKeys: Set<PredictionsPrefKey>;
-  pendingPatch: Partial<PredictionsPersistedPrefs>;
+  confirmSeq: number;
+  lastConfirmedPrefs: PredictionsPersistedPrefs | null;
+  lastConfirmedWithListener: boolean;
+  confirmedScalarSeq: Partial<Record<PredictionsScalarPrefKey, number>>;
+  confirmedAddressSeq: Record<string, number>;
+  dirtyScalarKeys: Set<PredictionsScalarPrefKey>;
+  pendingScalars: Partial<PredictionsPersistedPrefs>;
+  lastMutatedScalarSeq: Partial<Record<PredictionsScalarPrefKey, number>>;
+  dirtyConsentedAddresses: Set<string>;
+  pendingConsentedByAddress: Record<string, number>;
+  lastMutatedAddressSeq: Record<string, number>;
   writeChain: Promise<void>;
+  activeHydrateSeq?: number;
+  hydrationSuperseded?: boolean;
 }
 
 const scopePrefSyncs = new Map<string, ScopePrefSyncState>();
@@ -193,17 +206,60 @@ function getScopePrefSync(storageKey: string): ScopePrefSyncState {
   if (!sync) {
     sync = {
       writeEpoch: 0,
+      hydrateSeq: 0,
       pendingWrites: 0,
       onChangedSeq: 0,
-      lastOnChangedPrefs: null,
-      lastMutatedSeq: {},
-      dirtyPrefKeys: new Set<PredictionsPrefKey>(),
-      pendingPatch: {},
+      confirmSeq: 0,
+      lastConfirmedPrefs: null,
+      lastConfirmedWithListener: false,
+      confirmedScalarSeq: {},
+      confirmedAddressSeq: {},
+      dirtyScalarKeys: new Set<PredictionsScalarPrefKey>(),
+      pendingScalars: {},
+      lastMutatedScalarSeq: {},
+      dirtyConsentedAddresses: new Set<string>(),
+      pendingConsentedByAddress: {},
+      lastMutatedAddressSeq: {},
       writeChain: Promise.resolve()
     };
     scopePrefSyncs.set(storageKey, sync);
   }
   return sync;
+}
+
+function clonePrefs(prefs: PredictionsPersistedPrefs): PredictionsPersistedPrefs {
+  return {
+    ...prefs,
+    builderFeeConsentedByAddress: { ...prefs.builderFeeConsentedByAddress }
+  };
+}
+
+function resetScopeSyncState(sync: ScopePrefSyncState, confirmDefaults: boolean): void {
+  sync.writeEpoch += 1;
+  sync.hydrateSeq += 1;
+  sync.activeHydrateSeq = undefined;
+  sync.hydrationSuperseded = false;
+  sync.pendingWrites = 0;
+  sync.dirtyScalarKeys.clear();
+  sync.pendingScalars = {};
+  sync.lastMutatedScalarSeq = {};
+  sync.dirtyConsentedAddresses.clear();
+  sync.pendingConsentedByAddress = {};
+  sync.lastMutatedAddressSeq = {};
+  sync.confirmedScalarSeq = {};
+  sync.confirmedAddressSeq = {};
+  if (confirmDefaults) {
+    sync.confirmSeq += 1;
+    sync.lastConfirmedPrefs = clonePrefs(DEFAULT_PREFS);
+    sync.lastConfirmedWithListener = extensionStorageListenerAttached;
+    for (const k of SCALAR_PREF_KEYS) {
+      sync.confirmedScalarSeq[k] = sync.confirmSeq;
+    }
+  } else {
+    sync.onChangedSeq = 0;
+    sync.lastConfirmedPrefs = null;
+    sync.lastConfirmedWithListener = false;
+  }
 }
 
 function normalizePredictionsAccountKey(key?: string | null): string | null {
@@ -238,6 +294,43 @@ let activePrefsMutationSeq = 0;
 let prefsDiskHydratedScopeKey: string | null = null;
 let extensionStorageListenerAttached = false;
 let extensionStorageListenerPromise: Promise<void> | null = null;
+let extensionVaultBinding: string | null = null;
+let extensionVaultChangeSeq = 0;
+let retryPrefs: (() => void) | undefined;
+let prefsRetryTimer: ReturnType<typeof setTimeout> | undefined;
+let prefsRetryScopeKey: string | null = null;
+let prefsRetryEpoch = 0;
+let prefsRetryCount = 0;
+const MAX_PREFS_RETRIES = 4;
+const INITIAL_PREFS_RETRY_DELAY_MS = 250;
+const SLOW_PREFS_RETRY_DELAY_MS = 30_000;
+
+function clearPrefsRetry() {
+  retryPrefs = undefined;
+  clearTimeout(prefsRetryTimer);
+  prefsRetryTimer = undefined;
+  prefsRetryScopeKey = null;
+  prefsRetryCount = 0;
+}
+
+function confirmPrefsReadiness(
+  scopeKey: string,
+  sync: ScopePrefSyncState,
+  state: PredictionsStoreState,
+  forceRecovery = false
+): Partial<PredictionsStoreState> {
+  const recovered =
+    (prefsRetryScopeKey === scopeKey && state.prefsHydratedScopeKey !== scopeKey) ||
+    sync.hydrationSuperseded ||
+    forceRecovery;
+  sync.hydrationSuperseded = false;
+  clearPrefsRetry();
+  prefsDiskHydratedScopeKey = scopeKey;
+  return {
+    prefsHydratedScopeKey: scopeKey,
+    ...(recovered ? { prefsRecoveryGeneration: state.prefsRecoveryGeneration + 1, exposureHydrated: false } : {})
+  };
+}
 
 function ensureExtensionStorageListener(): Promise<void> | undefined {
   if (extensionStorageListenerAttached || !isExtension()) return undefined;
@@ -249,41 +342,54 @@ function ensureExtensionStorageListener(): Promise<void> | undefined {
       const onChanged = browser?.storage?.onChanged;
       if (onChanged && typeof onChanged.addListener === 'function' && !extensionStorageListenerAttached) {
         onChanged.addListener((changes, areaName) => {
-          if (areaName !== 'local' || isPredictionsWalletScopeDisallowed()) return;
-          const currentKey = usePredictionsStore.getState().prefsScopeKey;
-          if (!doesPredictionsScopeMatchActiveWallet(currentKey) || !currentKey || !(currentKey in changes)) return;
-          activePrefsMutationSeq += 1;
-          const sync = getScopePrefSync(currentKey);
-          sync.onChangedSeq += 1;
-          const change = changes[currentKey];
-          if (change?.newValue === undefined) {
-            activePrefsEpoch += 1;
-            sync.writeEpoch += 1;
-            sync.pendingWrites = 0;
-            sync.lastOnChangedPrefs = null;
-            sync.dirtyPrefKeys.clear();
-            sync.pendingPatch = {};
-            sync.lastMutatedSeq = {};
-            prefsDiskHydratedScopeKey = currentKey;
-            usePredictionsStore.setState({
-              prefsHydratedScopeKey: currentKey,
-              ...DEFAULT_PREFS
-            });
+          if (areaName !== 'local') return;
+          const vaultChange = changes[VAULT_KEY_PASSWORD_STORAGE_KEY];
+          if (vaultChange) extensionVaultChangeSeq += 1;
+          if (
+            vaultChange &&
+            (vaultChange.newValue === undefined ||
+              (extensionVaultBinding !== null && vaultChange.newValue !== extensionVaultBinding))
+          ) {
+            extensionVaultBinding = null;
+            usePredictionsStore.getState().resetOnLock();
             return;
           }
-          const source = isRecord(change.newValue) ? normalizePredictionsPrefs(change.newValue) : { ...DEFAULT_PREFS };
-          sync.lastOnChangedPrefs = { ...source };
-          const patch: Partial<PredictionsPersistedPrefs> = {};
-          for (const key of PREF_KEYS) {
-            if (!sync.dirtyPrefKeys.has(key)) {
-              assignPrefField(patch, source, key);
+          for (const [changedKey, change] of Object.entries(changes)) {
+            const isCurrent = changedKey === usePredictionsStore.getState().prefsScopeKey;
+            if (!doesPredictionsScopeMatchActiveWallet(changedKey) || (!isCurrent && !scopePrefSyncs.has(changedKey))) {
+              continue;
+            }
+            const sync = getScopePrefSync(changedKey);
+            sync.onChangedSeq += 1;
+            if (extensionVaultBinding === null) {
+              if (isCurrent) retryPrefs?.();
+              continue;
+            }
+            if (change?.newValue === undefined) {
+              resetScopeSyncState(sync, true);
+              if (isCurrent) {
+                activePrefsEpoch += 1;
+                activePrefsMutationSeq += 1;
+                usePredictionsStore.setState(current => ({
+                  ...confirmPrefsReadiness(changedKey, sync, current, true),
+                  ...clonePrefs(DEFAULT_PREFS)
+                }));
+              }
+              continue;
+            }
+
+            const source = isRecord(change.newValue)
+              ? normalizePredictionsPrefs(change.newValue)
+              : clonePrefs(DEFAULT_PREFS);
+            promoteConfirmedPrefs(sync, source, sync.writeEpoch);
+            if (isCurrent) {
+              activePrefsMutationSeq += 1;
+              usePredictionsStore.setState(current => ({
+                ...confirmPrefsReadiness(changedKey, sync, current),
+                ...mergeConfirmedAndPending(sync.lastConfirmedPrefs ?? source, sync)
+              }));
             }
           }
-          prefsDiskHydratedScopeKey = currentKey;
-          usePredictionsStore.setState({
-            prefsHydratedScopeKey: currentKey,
-            ...patch
-          });
         });
         extensionStorageListenerAttached = true;
       }
@@ -304,8 +410,9 @@ function normalizeConsentedByAddress(raw: unknown): Record<string, number> {
   if (!isRecord(raw)) return {};
   const result: Record<string, number> = {};
   for (const [key, val] of Object.entries(raw)) {
-    if (typeof val === 'number' && Number.isFinite(val)) {
-      result[key] = val;
+    const normalizedKey = key.trim().toLowerCase();
+    if (normalizedKey && typeof val === 'number' && Number.isFinite(val)) {
+      result[normalizedKey] = val;
     }
   }
   return result;
@@ -339,10 +446,10 @@ function extractPrefsFromState(state: PredictionsStoreState): PredictionsPersist
   };
 }
 
-function assignPrefField(
+function assignScalarPrefField(
   target: Partial<PredictionsPersistedPrefs>,
   source: PredictionsPersistedPrefs,
-  key: PredictionsPrefKey
+  key: PredictionsScalarPrefKey
 ): void {
   switch (key) {
     case 'proMode':
@@ -354,16 +461,105 @@ function assignPrefField(
     case 'builderFeeConsentedBps':
       target.builderFeeConsentedBps = source.builderFeeConsentedBps;
       break;
-    case 'builderFeeConsentedByAddress':
-      target.builderFeeConsentedByAddress = source.builderFeeConsentedByAddress;
-      break;
     case 'acceptedTermsVersion':
       target.acceptedTermsVersion = source.acceptedTermsVersion;
       break;
     case 'hasRestoredBurners':
       target.hasRestoredBurners = source.hasRestoredBurners;
       break;
+    default: {
+      const exhaustiveCheck: never = key;
+      void exhaustiveCheck;
+    }
   }
+}
+
+function mergeConfirmedAndPending(
+  confirmed: PredictionsPersistedPrefs,
+  sync: ScopePrefSyncState
+): PredictionsPersistedPrefs {
+  const merged = clonePrefs(confirmed);
+  const pendingSource: PredictionsPersistedPrefs = { ...DEFAULT_PREFS, ...sync.pendingScalars };
+  for (const key of sync.dirtyScalarKeys) {
+    if (key in sync.pendingScalars) {
+      assignScalarPrefField(merged, pendingSource, key);
+    }
+  }
+  const mergedAddresses = merged.builderFeeConsentedByAddress ?? {};
+  for (const addr of sync.dirtyConsentedAddresses) {
+    if (addr in sync.pendingConsentedByAddress) {
+      mergedAddresses[addr] = sync.pendingConsentedByAddress[addr]!;
+    }
+  }
+  merged.builderFeeConsentedByAddress = mergedAddresses;
+  return merged;
+}
+
+/**
+ * Promotes confirmed preference values into `sync.lastConfirmedPrefs` subject to the epoch and
+ * monotonic per-field/per-address `confirmSeq` freshness fence so delayed reads or late acks
+ * cannot replace newer confirmations or deletion resets.
+ */
+function promoteConfirmedPrefs(
+  sync: ScopePrefSyncState,
+  incoming: PredictionsPersistedPrefs,
+  expectedWriteEpoch: number,
+  minConfirmSeq?: number,
+  onlyKeys?: { scalars?: ReadonlySet<PredictionsScalarPrefKey>; addresses?: ReadonlySet<string> }
+): void {
+  if (expectedWriteEpoch !== sync.writeEpoch) return;
+  sync.confirmSeq += 1;
+  const seq = sync.confirmSeq;
+  const prev = sync.lastConfirmedPrefs ? clonePrefs(sync.lastConfirmedPrefs) : clonePrefs(DEFAULT_PREFS);
+
+  if (onlyKeys) {
+    if (onlyKeys.scalars) {
+      for (const k of onlyKeys.scalars) {
+        assignScalarPrefField(prev, incoming, k);
+        sync.confirmedScalarSeq[k] = seq;
+      }
+    }
+    if (onlyKeys.addresses && onlyKeys.addresses.size > 0) {
+      const nextAddresses = { ...(prev.builderFeeConsentedByAddress ?? {}) };
+      const incomingAddresses = incoming.builderFeeConsentedByAddress ?? {};
+      for (const addr of onlyKeys.addresses) {
+        if (addr in incomingAddresses) {
+          nextAddresses[addr] = incomingAddresses[addr]!;
+        } else {
+          delete nextAddresses[addr];
+        }
+        sync.confirmedAddressSeq[addr] = seq;
+      }
+      prev.builderFeeConsentedByAddress = nextAddresses;
+    }
+    sync.lastConfirmedPrefs = prev;
+    return;
+  }
+
+  for (const k of SCALAR_PREF_KEYS) {
+    if (minConfirmSeq !== undefined && (sync.confirmedScalarSeq[k] ?? 0) > minConfirmSeq) continue;
+    assignScalarPrefField(prev, incoming, k);
+    sync.confirmedScalarSeq[k] = seq;
+  }
+
+  const nextAddresses: Record<string, number> = {};
+  const incomingAddresses = incoming.builderFeeConsentedByAddress ?? {};
+  for (const [addr, bps] of Object.entries(incomingAddresses)) {
+    if (minConfirmSeq !== undefined && (sync.confirmedAddressSeq[addr] ?? 0) > minConfirmSeq) continue;
+    nextAddresses[addr] = bps;
+    sync.confirmedAddressSeq[addr] = seq;
+  }
+  if (minConfirmSeq !== undefined) {
+    const prevAddresses = prev.builderFeeConsentedByAddress ?? {};
+    for (const [addr, bps] of Object.entries(prevAddresses)) {
+      if ((sync.confirmedAddressSeq[addr] ?? 0) > minConfirmSeq) {
+        nextAddresses[addr] = bps;
+      }
+    }
+  }
+  prev.builderFeeConsentedByAddress = nextAddresses;
+  sync.lastConfirmedPrefs = prev;
+  sync.lastConfirmedWithListener = extensionStorageListenerAttached;
 }
 
 async function persistPrefs(storageKey: string, prefs: PredictionsPersistedPrefs): Promise<boolean> {
@@ -376,124 +572,226 @@ async function persistPrefs(storageKey: string, prefs: PredictionsPersistedPrefs
   }
 }
 
-function clearSettledDirtyPrefs(
+function retireMutationEntries(
   sync: ScopePrefSyncState,
-  flushedKeys: readonly PredictionsPrefKey[],
-  seqSnapshot: Partial<Record<PredictionsPrefKey, number>>,
+  scalarKeys: readonly PredictionsScalarPrefKey[],
+  scalarSeqSnapshot: Partial<Record<PredictionsScalarPrefKey, number>>,
+  addresses: readonly string[],
+  addressSeqSnapshot: Record<string, number>,
   enqueuedEpoch: number
 ): void {
   if (enqueuedEpoch !== sync.writeEpoch) return;
-  for (const flushedKey of flushedKeys) {
-    if (sync.lastMutatedSeq[flushedKey] === seqSnapshot[flushedKey]) {
-      sync.dirtyPrefKeys.delete(flushedKey);
-      delete sync.pendingPatch[flushedKey];
+  for (const key of scalarKeys) {
+    if (sync.lastMutatedScalarSeq[key] === scalarSeqSnapshot[key]) {
+      sync.dirtyScalarKeys.delete(key);
+      delete sync.pendingScalars[key];
+    }
+  }
+  for (const addr of addresses) {
+    if (sync.lastMutatedAddressSeq[addr] === addressSeqSnapshot[addr]) {
+      sync.dirtyConsentedAddresses.delete(addr);
+      delete sync.pendingConsentedByAddress[addr];
     }
   }
 }
 
+function projectScopePrefsIfActive(
+  storageKey: string,
+  sync: ScopePrefSyncState,
+  set: (
+    partial: Partial<PredictionsStoreState> | ((state: PredictionsStoreState) => Partial<PredictionsStoreState>)
+  ) => void,
+  get: () => PredictionsStoreState
+): void {
+  if (get().prefsScopeKey !== storageKey) return;
+  const base = sync.lastConfirmedPrefs ?? DEFAULT_PREFS;
+  set(mergeConfirmedAndPending(base, sync));
+}
+
 function mutateAndPersistPrefs(
-  keys: readonly PredictionsPrefKey[],
+  keys: readonly PredictionsScalarPrefKey[],
   set: (
     partial: Partial<PredictionsStoreState> | ((state: PredictionsStoreState) => Partial<PredictionsStoreState>)
   ) => void,
   get: () => PredictionsStoreState,
-  patch: Partial<PredictionsStoreState> | ((state: PredictionsStoreState) => Partial<PredictionsStoreState>)
+  patch: Partial<PredictionsStoreState> | ((state: PredictionsStoreState) => Partial<PredictionsStoreState>),
+  burnerConsent?: { address: string; bps: number }
 ): void {
-  if (isPredictionsWalletScopeDisallowed()) return;
-  const preState = get();
-  if (preState.prefsScopeKey && !doesPredictionsScopeMatchActiveWallet(preState.prefsScopeKey)) return;
+  const storageKey = get().prefsScopeKey;
+  const extension = isExtension();
+  const binding = extensionVaultBinding;
+  if (!storageKey || !doesPredictionsScopeMatchActiveWallet(storageKey) || (extension && binding === null)) return;
+  const epoch = activePrefsEpoch;
+  const callSeq = ++activePrefsMutationSeq;
   void ensureExtensionStorageListener();
   set(patch);
-  activePrefsMutationSeq += 1;
   const state = get();
-  const storageKey = state.prefsScopeKey;
-  if (!doesPredictionsScopeMatchActiveWallet(storageKey) || !storageKey) return;
+  if (
+    state.prefsScopeKey !== storageKey ||
+    epoch !== activePrefsEpoch ||
+    !doesPredictionsScopeMatchActiveWallet(storageKey)
+  ) {
+    return;
+  }
   const sync = getScopePrefSync(storageKey);
   const callSnapshot = extractPrefsFromState(state);
-  const callKeys = [...keys];
-  const callSeqSnapshot: Partial<Record<PredictionsPrefKey, number>> = {};
-  for (const key of callKeys) {
-    sync.dirtyPrefKeys.add(key);
-    sync.lastMutatedSeq[key] = activePrefsMutationSeq;
-    callSeqSnapshot[key] = activePrefsMutationSeq;
-    assignPrefField(sync.pendingPatch, callSnapshot, key);
+  const callScalars: PredictionsScalarPrefKey[] = [];
+  const callScalarSeq: Partial<Record<PredictionsScalarPrefKey, number>> = {};
+  for (const key of keys) {
+    if ((sync.lastMutatedScalarSeq[key] ?? 0) > callSeq) continue;
+    callScalars.push(key);
+    sync.dirtyScalarKeys.add(key);
+    sync.lastMutatedScalarSeq[key] = callSeq;
+    callScalarSeq[key] = callSeq;
+    assignScalarPrefField(sync.pendingScalars, callSnapshot, key);
   }
+  const callAddresses: string[] = [];
+  const callAddressSeq: Record<string, number> = {};
+  if (burnerConsent) {
+    const normalizedAddr = burnerConsent.address.trim().toLowerCase();
+    if (normalizedAddr && (sync.lastMutatedAddressSeq[normalizedAddr] ?? 0) <= callSeq) {
+      callAddresses.push(normalizedAddr);
+      sync.dirtyConsentedAddresses.add(normalizedAddr);
+      sync.lastMutatedAddressSeq[normalizedAddr] = callSeq;
+      callAddressSeq[normalizedAddr] = callSeq;
+      sync.pendingConsentedByAddress[normalizedAddr] = burnerConsent.bps;
+    }
+  }
+  if (callScalars.length === 0 && callAddresses.length === 0) return;
   const enqueuedEpoch = sync.writeEpoch;
+  const retireCallAndProject = () => {
+    retireMutationEntries(sync, callScalars, callScalarSeq, callAddresses, callAddressSeq, enqueuedEpoch);
+    if (enqueuedEpoch === sync.writeEpoch) {
+      projectScopePrefsIfActive(storageKey, sync, set, get);
+    }
+  };
+  const retireAllAndProject = () => {
+    retireMutationEntries(
+      sync,
+      Array.from(sync.dirtyScalarKeys),
+      { ...sync.lastMutatedScalarSeq },
+      Array.from(sync.dirtyConsentedAddresses),
+      { ...sync.lastMutatedAddressSeq },
+      enqueuedEpoch
+    );
+    projectScopePrefsIfActive(storageKey, sync, set, get);
+  };
   sync.pendingWrites += 1;
-  sync.writeChain = sync.writeChain.then(async () => {
+  const runWriteTurn = async () => {
     try {
-      if (enqueuedEpoch !== sync.writeEpoch || sync.dirtyPrefKeys.size === 0) {
-        return;
-      }
-      if (!doesPredictionsScopeMatchActiveWallet(storageKey)) {
-        clearSettledDirtyPrefs(sync, Array.from(sync.dirtyPrefKeys), { ...sync.lastMutatedSeq }, enqueuedEpoch);
-        return;
-      }
-      const latestState = get();
-      let base: PredictionsPersistedPrefs;
-      if (
-        latestState.prefsScopeKey === storageKey &&
-        latestState.prefsHydratedScopeKey === storageKey &&
-        prefsDiskHydratedScopeKey === storageKey
-      ) {
-        base = extractPrefsFromState(latestState);
-      } else {
-        const startOnChangedSeq = sync.onChangedSeq;
-        try {
-          const res = await getStorageProvider().get([storageKey]);
-          if (enqueuedEpoch !== sync.writeEpoch || sync.dirtyPrefKeys.size === 0) {
+      await inStorageTurn(BADGE_STORAGE_KEY, async () => {
+        if (
+          enqueuedEpoch !== sync.writeEpoch ||
+          (sync.dirtyScalarKeys.size === 0 && sync.dirtyConsentedAddresses.size === 0)
+        ) {
+          return;
+        }
+        if (!doesPredictionsScopeMatchActiveWallet(storageKey)) {
+          retireAllAndProject();
+          return;
+        }
+
+        let base: PredictionsPersistedPrefs = clonePrefs(DEFAULT_PREFS);
+        let preservedWatchlist: unknown[] | undefined;
+        let baseOnChangedSeq = sync.onChangedSeq;
+        let startConfirmSeq = sync.confirmSeq;
+        let hasFreshDiskRead = false;
+
+        // Re-read inside the storage turn if onChanged arrives mid-get so delayed echoes cannot override newer disk state.
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          const readStartOnChangedSeq = sync.onChangedSeq;
+          startConfirmSeq = sync.confirmSeq;
+          const res = await getStorageProvider().get(
+            extension ? [storageKey, VAULT_KEY_PASSWORD_STORAGE_KEY] : [storageKey]
+          );
+          if (
+            enqueuedEpoch !== sync.writeEpoch ||
+            (sync.dirtyScalarKeys.size === 0 && sync.dirtyConsentedAddresses.size === 0)
+          ) {
             return;
           }
           if (!doesPredictionsScopeMatchActiveWallet(storageKey)) {
-            clearSettledDirtyPrefs(sync, Array.from(sync.dirtyPrefKeys), { ...sync.lastMutatedSeq }, enqueuedEpoch);
+            retireAllAndProject();
             return;
           }
-          if (sync.onChangedSeq !== startOnChangedSeq) {
-            if (sync.lastOnChangedPrefs) {
-              base = { ...sync.lastOnChangedPrefs };
-            } else {
-              const latestAfterGet = get();
-              if (
-                latestAfterGet.prefsScopeKey === storageKey &&
-                latestAfterGet.prefsHydratedScopeKey === storageKey &&
-                prefsDiskHydratedScopeKey === storageKey
-              ) {
-                base = extractPrefsFromState(latestAfterGet);
-              } else {
-                const raw = res?.[storageKey];
-                base = isRecord(raw) ? normalizePredictionsPrefs(raw) : { ...DEFAULT_PREFS };
-              }
+          if (extension && res?.[VAULT_KEY_PASSWORD_STORAGE_KEY] !== binding) {
+            if (extensionVaultBinding === binding) {
+              extensionVaultBinding = null;
+              get().resetOnLock();
             }
-          } else {
-            const raw = res?.[storageKey];
-            base = isRecord(raw) ? normalizePredictionsPrefs(raw) : { ...DEFAULT_PREFS };
+            return;
           }
-        } catch {
-          clearSettledDirtyPrefs(sync, callKeys, callSeqSnapshot, enqueuedEpoch);
+          if (sync.onChangedSeq === readStartOnChangedSeq) {
+            const raw = res?.[storageKey];
+            base = isRecord(raw) ? normalizePredictionsPrefs(raw) : clonePrefs(DEFAULT_PREFS);
+            preservedWatchlist = isRecord(raw) && Array.isArray(raw.watchlist) ? [...raw.watchlist] : undefined;
+            baseOnChangedSeq = readStartOnChangedSeq;
+            hasFreshDiskRead = true;
+            break;
+          }
+        }
+
+        if (!hasFreshDiskRead) {
+          retireCallAndProject();
           return;
         }
-      }
-      const seqSnapshot = { ...sync.lastMutatedSeq };
-      const flushedKeys = Array.from(sync.dirtyPrefKeys);
-      const nextPrefs: PredictionsPersistedPrefs = { ...base };
-      const patchSource: PredictionsPersistedPrefs = { ...DEFAULT_PREFS, ...sync.pendingPatch };
-      for (const dirtyKey of flushedKeys) {
-        if (dirtyKey in sync.pendingPatch) {
-          assignPrefField(nextPrefs, patchSource, dirtyKey);
+        promoteConfirmedPrefs(sync, base, enqueuedEpoch, startConfirmSeq);
+        if (
+          get().prefsScopeKey === storageKey &&
+          (get().prefsHydratedScopeKey !== storageKey || prefsDiskHydratedScopeKey !== storageKey)
+        ) {
+          set(current => ({
+            ...confirmPrefsReadiness(storageKey, sync, current),
+            ...mergeConfirmedAndPending(sync.lastConfirmedPrefs ?? base, sync)
+          }));
+          if (enqueuedEpoch !== sync.writeEpoch || !doesPredictionsScopeMatchActiveWallet(storageKey)) return;
         }
-      }
-      const persisted = await persistPrefs(storageKey, nextPrefs);
-      if (persisted) {
-        clearSettledDirtyPrefs(sync, flushedKeys, seqSnapshot, enqueuedEpoch);
-      } else {
-        clearSettledDirtyPrefs(sync, callKeys, callSeqSnapshot, enqueuedEpoch);
-      }
+
+        const flushedScalars = Array.from(sync.dirtyScalarKeys);
+        const scalarSeqSnapshot = { ...sync.lastMutatedScalarSeq };
+        const flushedAddresses = Array.from(sync.dirtyConsentedAddresses);
+        const addressSeqSnapshot = { ...sync.lastMutatedAddressSeq };
+        const nextPrefs = mergeConfirmedAndPending(base, sync);
+        const storagePayload =
+          preservedWatchlist !== undefined ? { ...nextPrefs, watchlist: preservedWatchlist } : nextPrefs;
+
+        const persisted = await persistPrefs(storageKey, storagePayload);
+        if (enqueuedEpoch !== sync.writeEpoch) return;
+
+        if (persisted) {
+          retireMutationEntries(
+            sync,
+            flushedScalars,
+            scalarSeqSnapshot,
+            flushedAddresses,
+            addressSeqSnapshot,
+            enqueuedEpoch
+          );
+          if (sync.onChangedSeq === baseOnChangedSeq) {
+            promoteConfirmedPrefs(sync, nextPrefs, enqueuedEpoch);
+            if (get().prefsScopeKey === storageKey) {
+              prefsDiskHydratedScopeKey = storageKey;
+            }
+          } else {
+            promoteConfirmedPrefs(sync, nextPrefs, enqueuedEpoch, undefined, {
+              scalars: new Set(flushedScalars),
+              addresses: new Set(flushedAddresses)
+            });
+          }
+          projectScopePrefsIfActive(storageKey, sync, set, get);
+        } else {
+          retireCallAndProject();
+        }
+      });
+    } catch {
+      retireCallAndProject();
     } finally {
       if (enqueuedEpoch === sync.writeEpoch) {
         sync.pendingWrites = Math.max(0, sync.pendingWrites - 1);
       }
     }
-  });
+  };
+  sync.writeChain = sync.writeChain.then(runWriteTurn, runWriteTurn);
 }
 
 export type PredictionsBurnerLoadError = 'no-evm-key' | 'load-failed';
@@ -501,6 +799,8 @@ export type PredictionsBurnerLoadError = 'no-evm-key' | 'load-failed';
 export interface PredictionsStoreState {
   loaded: boolean;
   sessionEpoch: number;
+  resetGeneration: number;
+  prefsRecoveryGeneration: number;
   burnerLoadError: PredictionsBurnerLoadError | null;
   exposureHydrated: boolean;
   hydratedAccountPublicKey: string | null;
@@ -539,8 +839,8 @@ export interface PredictionsStoreState {
   applyBurnerSnapshot: (snapshot: PredictionBurnerAccountSnapshot) => void;
   applyMarkets: (
     outcomes: PredictionOutcomeMarket[],
-    groups?: PredictionQuestionGroup[],
-    apiUrl?: string | null
+    groups: PredictionQuestionGroup[] | undefined,
+    apiUrl: string
   ) => void;
   applySettledOutcomes: (settled: Record<number, PredictionSettledOutcome>) => void;
   applyOrderBook: (book: PredictionMergedOrderBook) => void;
@@ -563,6 +863,8 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
   subscribeWithSelector((set, get) => ({
     loaded: false,
     sessionEpoch: 0,
+    resetGeneration: 0,
+    prefsRecoveryGeneration: 0,
     burnerLoadError: null,
     exposureHydrated: false,
     hydratedAccountPublicKey: null,
@@ -599,87 +901,153 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
       const scopeKey = buildPredictionsPrefsStorageKey(scope?.accountPublicKey, scope?.networkScope);
       if (scopeKey === PREDICTIONS_PREFS_STORAGE_KEY) return;
       const state = get();
+      const extension = isExtension();
+      const sync = getScopePrefSync(scopeKey);
       if (
         state.prefsHydratedScopeKey === scopeKey &&
         prefsDiskHydratedScopeKey === scopeKey &&
-        (!isExtension() || extensionStorageListenerAttached)
+        sync.pendingWrites === 0 &&
+        (!extension || (sync.lastConfirmedWithListener && extensionVaultBinding !== null))
       ) {
         return;
       }
-      if (state.prefsScopeKey !== null && state.prefsScopeKey !== scopeKey) {
+      const changingScope = state.prefsScopeKey !== scopeKey;
+      if (changingScope) {
         activePrefsEpoch += 1;
         prefsDiskHydratedScopeKey = null;
-        set({
-          prefsScopeKey: scopeKey,
-          prefsHydratedScopeKey: null,
-          ...DEFAULT_PREFS
-        });
-      } else if (state.prefsScopeKey === null) {
-        set({ prefsScopeKey: scopeKey });
+        clearPrefsRetry();
+      } else if (sync.activeHydrateSeq !== undefined && state.prefsHydratedScopeKey !== scopeKey) {
+        sync.hydrationSuperseded = true;
       }
       const startEpoch = activePrefsEpoch;
-      const attachPromise = ensureExtensionStorageListener();
-      if (attachPromise) {
-        await attachPromise;
-        if (
-          activePrefsEpoch !== startEpoch ||
-          get().prefsScopeKey !== scopeKey ||
-          isPredictionsWalletScopeDisallowed(expectedAccountPublicKey)
-        ) {
-          return;
+      const myHydrateSeq = ++sync.hydrateSeq;
+      sync.activeHydrateSeq = myHydrateSeq;
+      const isCurrent = () =>
+        activePrefsEpoch === startEpoch &&
+        get().prefsScopeKey === scopeKey &&
+        !isPredictionsWalletScopeDisallowed(expectedAccountPublicKey) &&
+        sync.hydrateSeq === myHydrateSeq;
+      const recoveringListener =
+        extension && !sync.lastConfirmedWithListener && state.prefsHydratedScopeKey === scopeKey;
+      const scheduleRetry = (slow = false) => {
+        if (prefsRetryScopeKey !== scopeKey || prefsRetryEpoch !== startEpoch) {
+          clearPrefsRetry();
+          prefsRetryScopeKey = scopeKey;
+          prefsRetryEpoch = startEpoch;
         }
-      }
-      const sync = getScopePrefSync(scopeKey);
-      while (sync.pendingWrites > 0) {
-        await sync.writeChain;
-        if (
-          activePrefsEpoch !== startEpoch ||
-          get().prefsScopeKey !== scopeKey ||
-          isPredictionsWalletScopeDisallowed(expectedAccountPublicKey)
-        ) {
-          return;
+        if (slow) prefsRetryCount = MAX_PREFS_RETRIES;
+        if (prefsRetryTimer === undefined) {
+          retryPrefs = () => {
+            if (
+              prefsRetryTimer !== undefined ||
+              activePrefsEpoch !== startEpoch ||
+              get().prefsScopeKey !== scopeKey ||
+              prefsRetryScopeKey !== scopeKey ||
+              prefsRetryEpoch !== startEpoch
+            )
+              return;
+            const delay =
+              prefsRetryCount < MAX_PREFS_RETRIES
+                ? INITIAL_PREFS_RETRY_DELAY_MS * 2 ** prefsRetryCount
+                : SLOW_PREFS_RETRY_DELAY_MS;
+            prefsRetryCount = Math.min(prefsRetryCount + 1, MAX_PREFS_RETRIES);
+            prefsRetryTimer = setTimeout(() => {
+              prefsRetryTimer = undefined;
+              if (activePrefsEpoch === startEpoch && get().prefsScopeKey === scopeKey) {
+                void get().hydratePrefs(scope);
+              }
+            }, delay);
+          };
+          retryPrefs();
         }
-      }
-      const startOnChangedSeq = sync.onChangedSeq;
-      const keySeqSnapshot = { ...sync.lastMutatedSeq };
+      };
       try {
-        const res = await getStorageProvider().get([scopeKey]);
-        if (
-          activePrefsEpoch !== startEpoch ||
-          get().prefsScopeKey !== scopeKey ||
-          isPredictionsWalletScopeDisallowed(expectedAccountPublicKey)
-        ) {
-          return;
+        if (changingScope) {
+          set({
+            prefsScopeKey: scopeKey,
+            prefsHydratedScopeKey: null,
+            ...mergeConfirmedAndPending(sync.lastConfirmedPrefs ?? DEFAULT_PREFS, sync)
+          });
+          if (!isCurrent()) return;
         }
-        if (sync.onChangedSeq !== startOnChangedSeq) {
-          prefsDiskHydratedScopeKey = scopeKey;
-          set({ prefsHydratedScopeKey: scopeKey });
-          return;
+        const attachPromise = ensureExtensionStorageListener();
+        if (attachPromise) {
+          await attachPromise;
+          if (!isCurrent()) return;
         }
-        const raw = res?.[scopeKey];
-        const hasStoredPrefs = isRecord(raw);
-        const normalized = hasStoredPrefs ? normalizePredictionsPrefs(raw) : { ...DEFAULT_PREFS };
-        const patch: Partial<PredictionsPersistedPrefs> = {};
-        for (const key of PREF_KEYS) {
-          if (sync.dirtyPrefKeys.has(key)) continue;
-          if ((sync.lastMutatedSeq[key] ?? 0) !== (keySeqSnapshot[key] ?? 0)) continue;
-          if (!hasStoredPrefs && (sync.lastMutatedSeq[key] ?? 0) > 0) continue;
-          assignPrefField(patch, normalized, key);
+        while (sync.pendingWrites > 0) {
+          await sync.writeChain.catch(() => undefined);
+          if (!isCurrent()) return;
         }
-        prefsDiskHydratedScopeKey = scopeKey;
-        set({
-          prefsHydratedScopeKey: scopeKey,
-          ...patch
-        });
-      } catch {
-        // Mark UI scope settled without trusting unhydrated defaults on subsequent writes.
-        if (
-          activePrefsEpoch === startEpoch &&
-          get().prefsScopeKey === scopeKey &&
-          !isPredictionsWalletScopeDisallowed(expectedAccountPublicKey)
-        ) {
-          set({ prefsHydratedScopeKey: scopeKey });
+        const startWriteEpoch = sync.writeEpoch;
+        const keys = extension ? [scopeKey, VAULT_KEY_PASSWORD_STORAGE_KEY] : [scopeKey];
+        let startOnChangedSeq = sync.onChangedSeq;
+        let startConfirmSeq = sync.confirmSeq;
+        let startVaultChangeSeq = extensionVaultChangeSeq;
+        try {
+          const provider = getStorageProvider();
+          let res = await provider.get(keys);
+          for (let attempt = 0; ; attempt += 1) {
+            if (!isCurrent() || sync.writeEpoch !== startWriteEpoch) return;
+            const protectorChanged = extensionVaultChangeSeq !== startVaultChangeSeq;
+            const unboundPrefsChanged = extensionVaultBinding === null && sync.onChangedSeq !== startOnChangedSeq;
+            if (!extension || (!protectorChanged && !unboundPrefsChanged)) break;
+            if (attempt === 2) throw new Error('Prediction preferences changed during verification');
+            startOnChangedSeq = sync.onChangedSeq;
+            startConfirmSeq = sync.confirmSeq;
+            startVaultChangeSeq = extensionVaultChangeSeq;
+            res = await provider.get(keys);
+          }
+          if (extension) {
+            const binding = res?.[VAULT_KEY_PASSWORD_STORAGE_KEY];
+            if (extensionVaultBinding !== null && binding !== extensionVaultBinding) {
+              extensionVaultBinding = null;
+              get().resetOnLock();
+              return;
+            }
+            if (typeof binding !== 'string' || !binding) throw new Error('Wallet storage binding unavailable');
+            extensionVaultBinding = binding;
+          }
+          if (sync.onChangedSeq === startOnChangedSeq) {
+            const raw = res?.[scopeKey];
+            const normalized = isRecord(raw) ? normalizePredictionsPrefs(raw) : clonePrefs(DEFAULT_PREFS);
+            promoteConfirmedPrefs(sync, normalized, startWriteEpoch, startConfirmSeq);
+          }
+          const prefs = mergeConfirmedAndPending(sync.lastConfirmedPrefs ?? DEFAULT_PREFS, sync);
+          set(current => ({
+            ...confirmPrefsReadiness(
+              scopeKey,
+              sync,
+              current,
+              recoveringListener &&
+                (prefs.acceptedTermsVersion !== current.acceptedTermsVersion ||
+                  prefs.hasRestoredBurners !== current.hasRestoredBurners)
+            ),
+            ...prefs
+          }));
+          if (extension && !extensionStorageListenerAttached && isCurrent()) scheduleRetry(true);
+        } catch {
+          if (!isCurrent() || sync.writeEpoch !== startWriteEpoch) return;
+          const canUseConfirmedPrefs = !extension || (sync.lastConfirmedWithListener && extensionVaultBinding !== null);
+          if (sync.lastConfirmedPrefs && canUseConfirmedPrefs) {
+            set(current => ({
+              ...confirmPrefsReadiness(scopeKey, sync, current),
+              ...mergeConfirmedAndPending(sync.lastConfirmedPrefs ?? DEFAULT_PREFS, sync)
+            }));
+            return;
+          }
+          const trusted =
+            get().prefsHydratedScopeKey === scopeKey && prefsDiskHydratedScopeKey === scopeKey && canUseConfirmedPrefs;
+          if (!trusted) {
+            if (extension && get().prefsHydratedScopeKey === scopeKey) {
+              prefsDiskHydratedScopeKey = null;
+              set({ prefsHydratedScopeKey: null });
+            }
+            scheduleRetry();
+          }
         }
+      } finally {
+        if (sync.activeHydrateSeq === myHydrateSeq) sync.activeHydrateSeq = undefined;
       }
     },
 
@@ -737,9 +1105,13 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
 
     applyBurnerSnapshot(snapshot) {
       set(state => {
+        const compatibleMarkets =
+          state.hydratedApiUrl && state.marketsApiUrl && state.marketsApiUrl !== state.hydratedApiUrl
+            ? []
+            : state.markets;
         const { nextSnapshots: remarkedIncoming } = remarkBurnerSnapshots(
           { [snapshot.burnerIndex]: snapshot },
-          state.markets,
+          compatibleMarkets,
           state.settledOutcomes
         );
         const remarkedSnapshot = remarkedIncoming[snapshot.burnerIndex] ?? snapshot;
@@ -754,22 +1126,28 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
       });
     },
 
-    applyMarkets(markets, questionGroups, apiUrl = null) {
+    applyMarkets(markets, questionGroups, apiUrl) {
       set(state => {
-        const { nextSnapshots, changed } = remarkBurnerSnapshots(state.burnerSnapshots, markets, state.settledOutcomes);
+        const nextQuestionGroups =
+          questionGroups ??
+          (state.marketsApiUrl === null || state.marketsApiUrl === apiUrl ? state.questionGroups : []);
+        const { nextSnapshots, changed } =
+          !state.hydratedApiUrl || state.hydratedApiUrl === apiUrl
+            ? remarkBurnerSnapshots(state.burnerSnapshots, markets, state.settledOutcomes)
+            : { nextSnapshots: state.burnerSnapshots, changed: false };
         if (!changed) {
           return {
             markets,
-            marketsApiUrl: apiUrl ?? null,
-            questionGroups: questionGroups ?? state.questionGroups
+            marketsApiUrl: apiUrl,
+            questionGroups: nextQuestionGroups
           };
         }
 
         const rollup = rollupExposure(nextSnapshots);
         return {
           markets,
-          marketsApiUrl: apiUrl ?? null,
-          questionGroups: questionGroups ?? state.questionGroups,
+          marketsApiUrl: apiUrl,
+          questionGroups: nextQuestionGroups,
           burnerSnapshots: nextSnapshots,
           hasAnyExposure: rollup.hasAnyExposure || state.hasActiveTransfers,
           totalExposureUsd: rollup.totalExposureUsd
@@ -781,7 +1159,15 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
       if (Object.keys(settled).length === 0) return;
       set(state => {
         const settledOutcomes = { ...state.settledOutcomes, ...settled };
-        const { nextSnapshots, changed } = remarkBurnerSnapshots(state.burnerSnapshots, state.markets, settledOutcomes);
+        const compatibleMarkets =
+          state.hydratedApiUrl && state.marketsApiUrl && state.marketsApiUrl !== state.hydratedApiUrl
+            ? []
+            : state.markets;
+        const { nextSnapshots, changed } = remarkBurnerSnapshots(
+          state.burnerSnapshots,
+          compatibleMarkets,
+          settledOutcomes
+        );
         if (!changed) {
           return { settledOutcomes };
         }
@@ -818,16 +1204,18 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
     },
 
     setBuilderFeeConsent(builderFeeConsentedBps, burnerAddress) {
+      const normalizedAddress = burnerAddress?.trim().toLowerCase();
       mutateAndPersistPrefs(
-        burnerAddress ? ['builderFeeConsentedBps', 'builderFeeConsentedByAddress'] : ['builderFeeConsentedBps'],
+        ['builderFeeConsentedBps'],
         set,
         get,
         state => ({
           builderFeeConsentedBps,
-          builderFeeConsentedByAddress: burnerAddress
-            ? { ...state.builderFeeConsentedByAddress, [burnerAddress.toLowerCase()]: builderFeeConsentedBps }
+          builderFeeConsentedByAddress: normalizedAddress
+            ? { ...state.builderFeeConsentedByAddress, [normalizedAddress]: builderFeeConsentedBps }
             : state.builderFeeConsentedByAddress
-        })
+        }),
+        normalizedAddress ? { address: normalizedAddress, bps: builderFeeConsentedBps } : undefined
       );
     },
 
@@ -870,13 +1258,9 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
       activePrefsEpoch += 1;
       activePrefsMutationSeq += 1;
       prefsDiskHydratedScopeKey = null;
+      clearPrefsRetry();
       for (const sync of scopePrefSyncs.values()) {
-        sync.writeEpoch += 1;
-        sync.pendingWrites = 0;
-        sync.onChangedSeq = 0;
-        sync.dirtyPrefKeys.clear();
-        sync.pendingPatch = {};
-        sync.lastMutatedSeq = {};
+        resetScopeSyncState(sync, false);
       }
       for (const hook of activeWsResetHooks) {
         try {
@@ -888,6 +1272,7 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
       set(state => ({
         loaded: false,
         sessionEpoch: state.sessionEpoch + 1,
+        resetGeneration: state.resetGeneration + 1,
         burnerLoadError: null,
         exposureHydrated: false,
         hydratedAccountPublicKey: null,
@@ -939,6 +1324,7 @@ if (typeof useWalletStore?.subscribe === 'function') {
 }
 
 onStorageCleared(() => {
+  extensionVaultBinding = null;
   usePredictionsStore.getState().resetOnLock();
 });
 

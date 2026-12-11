@@ -141,6 +141,21 @@ describe('PerpsPositionDetail', () => {
     expect(screen.getByTestId('perps-close-drawer-submit')).toBeInTheDocument();
   });
 
+  it('renders the unavailable state for a position with an invalid size', () => {
+    const snapshot = usePerpsStore.getState().burnerSnapshots[0]!;
+    const clearinghouse = snapshot.clearinghouse!;
+    const original = clearinghouse.assetPositions[0]!;
+    const position = { ...original, position: { ...original.position, szi: 'NaN' } };
+    usePerpsStore.setState({
+      burnerSnapshots: { 0: { ...snapshot, clearinghouse: { ...clearinghouse, assetPositions: [position] } } }
+    });
+
+    render(<PerpsPositionDetail coin="BTC" />);
+
+    expect(screen.queryByTestId('perps-position-close-btn')).not.toBeInTheDocument();
+    expect(screen.queryByText(/perpsShort/)).not.toBeInTheDocument();
+  });
+
   it('disables Reverse in Close-Only Safe Mode while keeping Close enabled', () => {
     mockCloseOnly = true;
     render(<PerpsPositionDetail coin="BTC" />);

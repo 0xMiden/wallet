@@ -1,11 +1,16 @@
 import React from 'react';
 
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { mutate } from 'swr';
 
 import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
+import { HIDE_BALANCES_STORAGE_KEY } from 'lib/markets/hooks';
+import { resolveWatchlistEntries } from 'lib/markets/selectors';
 import { EMPTY_METRIC_DASH } from 'lib/markets/sparkline';
+import { buildWatchlistStorageKey, useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
+import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { usePerpsStore } from 'lib/perps/store';
-import type { CandleBar, L2BookSnapshot, PerpsMarket } from 'lib/perps/types';
+import type { CandleBar, CandleInterval, L2BookSnapshot, PerpsMarket } from 'lib/perps/types';
 import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
 import { goBack, HistoryAction, navigate } from 'lib/woozie';
@@ -37,7 +42,11 @@ jest.mock('recharts', () => ({
   ResponsiveContainer: ({ children }: { children: React.ReactNode }) => (
     <div data-testid="recharts-container">{children}</div>
   ),
-  AreaChart: ({ children }: { children: React.ReactNode }) => <svg data-testid="recharts-area-chart">{children}</svg>,
+  AreaChart: ({ children, data }: { children: React.ReactNode; data: { time: number; close: number }[] }) => (
+    <svg data-testid="recharts-area-chart" data-candles={JSON.stringify(data)}>
+      {children}
+    </svg>
+  ),
   Area: () => null,
   Tooltip: () => null,
   XAxis: () => null,
@@ -63,6 +72,10 @@ jest.mock('lib/mobile/haptics', () => ({
 
 const mockFetchCandleSnapshot = jest.fn();
 const mockFetchL2Book = jest.fn();
+const mockUnsubscribeCandles = jest.fn();
+const mockSubscribeCandles = jest.fn(
+  (_coin: string, _interval: CandleInterval, _handler: (payload: unknown) => void) => mockUnsubscribeCandles
+);
 let mockRuntime = {
   closeOnly: false,
   snapshot: { network: 'mainnet', status: 'ready' as const, config: null, derived: null, lastFetch: null },
@@ -80,6 +93,7 @@ let mockRuntime = {
     fetchCandleSnapshot: mockFetchCandleSnapshot,
     fetchL2Book: mockFetchL2Book
   },
+  subscribeCandles: mockSubscribeCandles,
   exchangeClient: {},
   refreshSnapshot: jest.fn().mockResolvedValue(undefined)
 };
@@ -150,6 +164,49 @@ function setWideViewport(wide: boolean) {
   });
 }
 
+function setOpenPosition(szi: string) {
+  const marginSummary = { accountValue: '1000', totalNtlPos: '1540', totalRawUsd: '1000', totalMarginUsed: '100' };
+  usePerpsStore.setState({
+    burnerSnapshots: {
+      0: {
+        burnerIndex: 0,
+        address: '0x1111111111111111111111111111111111111111',
+        userRole: 'user',
+        activated: true,
+        accountValueUsd: '1000',
+        withdrawableUsd: '700',
+        spotUsdcUsd: '0',
+        openOrders: [],
+        updatedAt: 0,
+        clearinghouse: {
+          marginSummary,
+          crossMarginSummary: marginSummary,
+          crossMaintenanceMarginUsed: '10',
+          withdrawable: '700',
+          time: 0,
+          assetPositions: [
+            {
+              type: 'oneWay',
+              position: {
+                coin: 'BTC',
+                szi,
+                leverage: { type: 'cross', value: 10 },
+                entryPx: '95000',
+                positionValue: '1540.25',
+                unrealizedPnl: '1030.5',
+                returnOnEquity: '0.25',
+                liquidationPx: null,
+                marginUsed: '100',
+                maxLeverage: 40
+              }
+            }
+          ]
+        }
+      }
+    }
+  });
+}
+
 describe('PerpsMarketDetail', () => {
   beforeAll(() => {
     Element.prototype.scrollIntoView = jest.fn();
@@ -159,6 +216,7 @@ describe('PerpsMarketDetail', () => {
     jest.clearAllMocks();
     setWideViewport(false);
     mockRuntime.closeOnly = false;
+    mockRuntime.subscribeCandles = mockSubscribeCandles;
     mockFetchCandleSnapshot.mockResolvedValue(CANDLES);
     mockFetchL2Book.mockResolvedValue(L2_BOOK);
     usePerpsStore.setState({
@@ -171,6 +229,75 @@ describe('PerpsMarketDetail', () => {
       activeBurnerIndex: 0,
       burnerSnapshots: {}
     });
+  });
+
+  it.each([
+    { state: 'loaded', markets: [BTC_MARKET] },
+    { state: 'cold', markets: [] }
+  ])('keeps a starred $state market in Watchlist without a live catalog', ({ state, markets }) => {
+    const wallet = useWalletStore.getState();
+    try {
+      useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'mid1acct' } as never });
+      usePerpsStore.setState({ markets });
+      useMarketsWatchlistStore.setState({
+        items: [],
+        recentSearches: [],
+        hydrated: true,
+        storageKey: buildWatchlistStorageKey('mid1acct', getEffectiveNetworkName())
+      });
+
+      render(<PerpsMarketDetail coin="BTC" />);
+      fireEvent.click(screen.getByTestId('perps-detail-watchlist-btn'));
+
+      expect(useMarketsWatchlistStore.getState().isWatchlisted('perps', 'BTC')).toBe(true);
+      const { entries } = resolveWatchlistEntries({
+        items: useMarketsWatchlistStore.getState().items,
+        spotRows: [],
+        perpsMarkets: [],
+        predictionMarkets: [],
+        perpsAvailable: true,
+        predictionsAvailable: true,
+        venueLabels: { spot: 'Spot', perps: 'Perps', predictions: 'Predictions' },
+        formatPerpTitle: coin => coin,
+        formatPerpLeverage: leverage => `${leverage}x`
+      });
+      expect(entries).toEqual([
+        expect.objectContaining({ title: 'marketsPerpTicker:{"coin":"BTC"}', route: '/perps/market/BTC' })
+      ]);
+      const snapshot = useMarketsWatchlistStore.getState().items[0]?.snapshot;
+      expect(snapshot).toMatchObject({ title: 'marketsPerpTicker:{"coin":"BTC"}' });
+      expect(snapshot?.priceText).toBe(state === 'cold' ? undefined : '$95,000.00');
+      expect(snapshot?.subtitle).toBe(
+        state === 'cold' ? 'marketsVenuePerp' : 'marketsMaxLeverageBadge:{"leverage":40} marketsVenuePerp'
+      );
+    } finally {
+      useWalletStore.setState({ status: wallet.status, currentAccount: wallet.currentAccount });
+    }
+  });
+
+  it('groups position PnL and masks the position amounts when balances are hidden', async () => {
+    setOpenPosition('0.016');
+    render(<PerpsMarketDetail coin="BTC" />);
+    const position = within(screen.getByTestId('perps-market-open-position-card'));
+    expect(position.getByText('$1,540.25')).toBeVisible();
+    expect(position.getByText('+$1,030.50')).toBeVisible();
+
+    try {
+      await act(() => mutate(HIDE_BALANCES_STORAGE_KEY, true, false));
+      expect(position.getAllByText('••••••')).toHaveLength(2);
+      expect(position.queryByText('$1,540.25')).not.toBeInTheDocument();
+      expect(position.queryByText('+$1,030.50')).not.toBeInTheDocument();
+    } finally {
+      await act(() => mutate(HIDE_BALANCES_STORAGE_KEY, false, false));
+    }
+  });
+
+  it.each(['NaN', 'Infinity', '0'])('omits the market position banner for invalid size %s', async szi => {
+    setOpenPosition(szi);
+    render(<PerpsMarketDetail coin="BTC" />);
+
+    await screen.findByTestId('recharts-area-chart');
+    expect(screen.queryByTestId('perps-market-open-position-card')).not.toBeInTheDocument();
   });
 
   it('renders Simple Mode AreaChart and reloads candles when interval changes', async () => {
@@ -204,6 +331,80 @@ describe('PerpsMarketDetail', () => {
     });
   });
 
+  it('merges live candles over delayed history and keeps the same chart during updates', async () => {
+    let finishHistory!: (bars: CandleBar[]) => void;
+    mockFetchCandleSnapshot.mockReturnValueOnce(
+      new Promise<CandleBar[]>(resolve => {
+        finishHistory = resolve;
+      })
+    );
+    render(<PerpsMarketDetail coin="BTC" />);
+
+    await waitFor(() => expect(mockSubscribeCandles).toHaveBeenCalledWith('BTC', '1h', expect.any(Function)));
+    const onCandles = mockSubscribeCandles.mock.calls[0]![2];
+    const first = CANDLES[0]!;
+    const second = CANDLES[1]!;
+    act(() => onCandles([{ ...second, c: 95_200 }]));
+    const chart = screen.getByTestId('recharts-area-chart');
+    const currentCandles = () => JSON.parse(chart.getAttribute('data-candles')!);
+    expect(currentCandles()).toEqual([{ time: second.t, close: 95_200 }]);
+
+    await act(async () => finishHistory(CANDLES));
+    expect(currentCandles()).toEqual([
+      { time: first.t, close: 95_000 },
+      { time: second.t, close: 95_200 }
+    ]);
+
+    const nextTime = second.T + 1;
+    act(() => onCandles({ ...second, t: nextTime, T: nextTime + 3_599_999, c: '95300' }));
+    expect(screen.getByTestId('recharts-area-chart')).toBe(chart);
+    expect(currentCandles()).toEqual([
+      { time: first.t, close: 95_000 },
+      { time: second.t, close: 95_200 },
+      { time: nextTime, close: 95_300 }
+    ]);
+  });
+
+  it('discards obsolete candle frames when the interval or feed changes', async () => {
+    const candle = CANDLES[0]!;
+    mockFetchCandleSnapshot.mockResolvedValue([]);
+    const { rerender, unmount } = render(<PerpsMarketDetail coin="BTC" />);
+    await waitFor(() => expect(mockSubscribeCandles).toHaveBeenCalledWith('BTC', '1h', expect.any(Function)));
+    const oldInterval = mockSubscribeCandles.mock.calls[0]![2];
+    const oldSignal = mockFetchCandleSnapshot.mock.calls[0]![4] as AbortSignal;
+
+    fireEvent.click(screen.getByText('perpsInterval15m'));
+    await waitFor(() => expect(mockSubscribeCandles).toHaveBeenCalledWith('BTC', '15m', expect.any(Function)));
+    expect(oldSignal.aborted).toBe(true);
+    expect(mockUnsubscribeCandles).toHaveBeenCalledTimes(1);
+    const oldFeed = mockSubscribeCandles.mock.calls[1]![2];
+    const replacementUnsubscribe = jest.fn();
+    const replacementSubscribe = jest.fn().mockReturnValue(replacementUnsubscribe);
+    mockRuntime.subscribeCandles = replacementSubscribe;
+    rerender(<PerpsMarketDetail coin="BTC" />);
+
+    await waitFor(() => expect(replacementSubscribe).toHaveBeenCalledWith('BTC', '15m', expect.any(Function)));
+    expect(mockUnsubscribeCandles).toHaveBeenCalledTimes(2);
+    const currentFeed = replacementSubscribe.mock.calls[0]![2];
+    act(() => {
+      oldInterval(candle);
+      oldFeed({ ...candle, i: '15m' });
+      currentFeed([
+        { ...candle, i: '15m', s: 'ETH' },
+        { ...candle, i: '15m', c: 'NaN' }
+      ]);
+    });
+    expect(screen.queryByTestId('recharts-area-chart')).not.toBeInTheDocument();
+
+    act(() => currentFeed({ ...candle, i: '15m', c: '94050' }));
+    const chart = screen.getByTestId('recharts-area-chart');
+    act(() => oldFeed({ ...candle, i: '15m' }));
+    expect(screen.getByTestId('recharts-area-chart')).toBe(chart);
+    expect(chart).toHaveAttribute('data-candles', JSON.stringify([{ time: candle.t, close: 94_050 }]));
+    unmount();
+    expect(replacementUnsubscribe).toHaveBeenCalledTimes(1);
+  });
+
   it('renders Pro Mode tabbed view below 560px and navigates with pre-filled limit price on order book tap', async () => {
     usePerpsStore.setState({ proMode: true });
     render(<PerpsMarketDetail coin="BTC" />);
@@ -222,6 +423,28 @@ describe('PerpsMarketDetail', () => {
     const bidButton = await screen.findByText('94990');
     fireEvent.click(bidButton);
     expect(navigate).toHaveBeenCalledWith('/perps/trade/BTC?side=long&orderType=limit&price=94990');
+  });
+
+  it('can exit Pro Mode directly from the narrow order book', async () => {
+    const wallet = useWalletStore.getState();
+    try {
+      useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'mid1acct' } as never });
+      usePerpsStore.setState({ proMode: true });
+      render(<PerpsMarketDetail coin="BTC" />);
+      expect(screen.getAllByTestId('perps-market-pro-toggle')).toHaveLength(1);
+
+      await act(async () => {
+        fireEvent.click(screen.getByText('perpsOrderBookTab'));
+      });
+      expect(screen.queryByTestId('perps-market-pro-toggle')).toBeInTheDocument();
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('perps-market-pro-toggle'));
+      });
+
+      expect(screen.getByTestId('perps-simple-chart')).toBeInTheDocument();
+    } finally {
+      useWalletStore.setState({ status: wallet.status, currentAccount: wallet.currentAccount });
+    }
   });
 
   it('renders 62/38 split layout in Pro Mode at >= 560px', async () => {
@@ -245,18 +468,26 @@ describe('PerpsMarketDetail', () => {
     expect(screen.getByTestId('perps-open-short-cta')).toBeDisabled();
   });
 
-  it('navigates directly instead of opening onboarding while prefsHydrated is false, and gates after hydration', () => {
+  it('resumes the pending detail trade only after hydrated onboarding consent', () => {
     usePerpsStore.setState({ prefsHydrated: false, acceptedTermsVersion: undefined });
     render(<PerpsMarketDetail coin="BTC" />);
     fireEvent.click(screen.getByTestId('perps-open-long-cta'));
     expect(screen.queryByTestId('perps-onboarding')).not.toBeInTheDocument();
     expect(navigate).toHaveBeenCalledWith('/perps/trade/BTC?side=long');
+    jest.mocked(navigate).mockClear();
 
     act(() => {
       usePerpsStore.setState({ prefsHydrated: true, acceptedTermsVersion: undefined });
     });
     fireEvent.click(screen.getByTestId('perps-open-short-cta'));
     expect(screen.getByTestId('perps-onboarding')).toBeInTheDocument();
+    expect(navigate).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId('perps-onboarding-consent'));
+    fireEvent.click(screen.getByTestId('perps-onboarding-continue'));
+
+    expect(navigate).toHaveBeenCalledWith('/perps/trade/BTC?side=short');
+    expect(screen.getByTestId('perps-onboarding-drawer')).toHaveAttribute('data-state', 'closed');
   });
 
   it('falls back to /markets/perps on cold-open back', () => {

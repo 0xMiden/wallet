@@ -675,6 +675,7 @@ const HomeOverview: FC<HomeOverviewProps> = ({
         claimableNotes={claimableNotes}
         fundingNotes={fundingNotes}
         tokenPrices={tokenPrices}
+        maskMonetaryValues={hideBalances}
       />
 
       <div data-home-reveal="" className="empty:hidden">
@@ -737,7 +738,7 @@ interface HiddenAssetsProps {
   tokens: TokenBalanceData[];
   tokenPrices: TokenPrices;
   liveTokenPrices: TokenPrices;
-  hideBalances?: boolean;
+  hideBalances: boolean;
   onUnhide: (tokenId: string) => Promise<boolean>;
   assetListRef: RefObject<HTMLDivElement>;
 }
@@ -747,7 +748,7 @@ const HiddenAssets: FC<HiddenAssetsProps> = ({
   tokens,
   tokenPrices,
   liveTokenPrices,
-  hideBalances = false,
+  hideBalances,
   onUnhide,
   assetListRef
 }) => {

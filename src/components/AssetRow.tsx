@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { TokenLogo } from 'components/TokenLogo';
 import { AnimatedNumber, AssetListItem, Pill, Sparkline } from 'components/ui';
 import { TokenAmount, UsdAmount } from 'components/ui/TokenAmount';
-import { formatPrivateAmount } from 'lib/markets/hooks';
+import { REDACTED_AMOUNT_TEXT } from 'lib/i18n/amount-display';
 import type { TokenBalanceData } from 'lib/miden/front';
 import { hasKnownScale } from 'lib/miden/metadata/scale';
 import { priceSymbolFor } from 'lib/miden/swap/tokens';
@@ -157,7 +157,7 @@ export const AssetRow: FC<AssetRowProps> = ({
       amount={
         scaleIsKnown ? (
           hideBalances ? (
-            formatPrivateAmount('', true)
+            REDACTED_AMOUNT_TEXT
           ) : (
             <TokenAmount
               amount={balance}
@@ -190,7 +190,7 @@ export const AssetRow: FC<AssetRowProps> = ({
       price={
         fiatValue !== undefined ? (
           hideBalances ? (
-            formatPrivateAmount('', true)
+            REDACTED_AMOUNT_TEXT
           ) : (
             <UsdAmount amount={fiatValue} animated grouping={false} />
           )

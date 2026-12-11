@@ -194,6 +194,7 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
     usePerpsStore.setState({ prefsHydrated: false, acceptedTermsVersion: undefined });
     render(<PerpsDeposit />);
 
+    expect(screen.getByTestId('perps-deposit').querySelector('[data-slot="skeleton"]')).toBeInTheDocument();
     expect(screen.queryByTestId('perps-onboarding')).not.toBeInTheDocument();
     expect(screen.queryByTestId('perps-deposit-submit')).not.toBeInTheDocument();
     expect(mockAdapter.quoteDeposit).not.toHaveBeenCalled();

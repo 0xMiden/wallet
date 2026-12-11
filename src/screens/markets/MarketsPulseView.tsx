@@ -3,6 +3,7 @@ import React, { FC, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Icon, IconName } from 'app/icons/v2';
+import { usePageActive } from 'app/layouts/page-active';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import { TokenLogo } from 'components/TokenLogo';
 import { Button, ButtonVariant, Card, CardButton, Pill, SectionHeader, Sparkline } from 'components/ui';
@@ -51,6 +52,7 @@ export const MarketsPulseView: FC<MarketsPulseViewProps> = ({
   onSelectLens
 }) => {
   const { t } = useTranslation();
+  const pageActive = usePageActive();
   const isCommand = useFlowPresentation() === 'command';
   const [showAllWatchlist, setShowAllWatchlist] = useState(false);
   const watchlistItems = useMarketsWatchlistStore(s => s.items);
@@ -80,22 +82,27 @@ export const MarketsPulseView: FC<MarketsPulseViewProps> = ({
   );
 
   useEffect(() => {
-    if (Object.keys(liveSnapshots).length > 0) {
+    if (pageActive && Object.keys(liveSnapshots).length > 0) {
       void updateSnapshots(liveSnapshots);
     }
-  }, [liveSnapshots, updateSnapshots]);
+  }, [liveSnapshots, pageActive, updateSnapshots]);
 
   const allMovers = useMemo(
     () => selectPulseMovers(spotRows, perpsMarkets, { perpsAvailable, limit: 12 }),
     [perpsAvailable, perpsMarkets, spotRows]
   );
 
+  const visibleWatchlist = useMemo(
+    () => (showAllWatchlist ? resolvedWatchlist : resolvedWatchlist.slice(0, DEFAULT_WATCHLIST_PREVIEW_COUNT)),
+    [resolvedWatchlist, showAllWatchlist]
+  );
+
   // Deduplicate Top Movers against visible Watchlist rows when enough distinct movers exist
   const movers = useMemo(() => {
-    const watchedKeys = new Set(resolvedWatchlist.map(w => w.key));
+    const watchedKeys = new Set(visibleWatchlist.map(w => w.key));
     const distinct = allMovers.filter(m => !watchedKeys.has(m.key));
     return (distinct.length >= 3 ? distinct : allMovers).slice(0, 6);
-  }, [allMovers, resolvedWatchlist]);
+  }, [allMovers, visibleWatchlist]);
 
   const sparklineSymbols = useMemo(
     () => movers.map(m => m.sparklineSymbol).filter((s): s is string => Boolean(s)),
@@ -123,9 +130,6 @@ export const MarketsPulseView: FC<MarketsPulseViewProps> = ({
   );
 
   const outerPadding = isCommand ? 'px-0 pt-0 pb-6' : 'px-4 pt-1 pb-28';
-  const visibleWatchlist = showAllWatchlist
-    ? resolvedWatchlist
-    : resolvedWatchlist.slice(0, DEFAULT_WATCHLIST_PREVIEW_COUNT);
   const canToggleWatchlist = resolvedWatchlist.length > DEFAULT_WATCHLIST_PREVIEW_COUNT;
   const watchlistToggleLabel = showAllWatchlist
     ? t('marketsShowLess')
@@ -280,7 +284,7 @@ export const MarketsPulseView: FC<MarketsPulseViewProps> = ({
                       ? ` · ${t('marketsMaxLeverageBadge', { leverage: mover.maxLeverage })}`
                       : '';
                     const subtitleText = `${venueLabel}${leverageSuffix}`;
-                    const priceText = formatPriceOrDash(mover.priceUsd);
+                    const priceText = formatPriceOrDash(mover.displayPriceUsd ?? mover.priceUsd);
                     const deltaText = formatSignedDeltaPct(mover.change24hPct, 2);
                     const titleText = mover.kind === 'perps' ? mover.symbol : mover.title;
                     const starLabel =
@@ -288,7 +292,7 @@ export const MarketsPulseView: FC<MarketsPulseViewProps> = ({
                     const moverSnapshot: WatchlistSnapshot = {
                       title: starLabel,
                       subtitle: subtitleText,
-                      priceText,
+                      priceText: formatPriceOrDash(mover.priceUsd),
                       changePct: mover.change24hPct
                     };
 

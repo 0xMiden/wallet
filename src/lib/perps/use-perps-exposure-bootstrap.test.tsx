@@ -1,6 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { Address } from 'viem';
 
+import { clearEndpointOverride } from 'lib/miden-chain/effective-endpoints';
 import { getPerpsLockEpoch, usePerpsStore } from 'lib/perps/store';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { WalletStatus } from 'lib/shared/types';
@@ -121,6 +122,28 @@ describe('usePerpsExposureBootstrap', () => {
     expect(mockFetchClearinghouseState).not.toHaveBeenCalled();
   });
 
+  it('rechecks exposure after an endpoint reset with the same wallet and Perps configuration', async () => {
+    mockStorageGet.mockResolvedValue({});
+    const snapshot = readySnapshot(true);
+    renderHook(() => usePerpsExposureBootstrap(true, 'miden-acc-1', snapshot));
+
+    await waitFor(() => {
+      expect(usePerpsStore.getState().exposureChecking).toBe(false);
+    });
+    const previousLockEpoch = getPerpsLockEpoch();
+    await act(async () => {
+      await clearEndpointOverride();
+    });
+
+    expect(getPerpsLockEpoch()).toBeGreaterThan(previousLockEpoch);
+    await waitFor(() => {
+      expect(usePerpsStore.getState()).toMatchObject({
+        exposureChecking: false,
+        hydratedAccountPublicKey: 'miden-acc-1'
+      });
+    });
+  });
+
   it('hydrates burners and sets hasAnyExposure when acceptedTermsVersion is set', async () => {
     mockStorageGet.mockResolvedValue({
       perps_prefs_v1: { proMode: false, slippageBps: 50, builderFeeConsentedBps: 0, acceptedTermsVersion: '1' }
@@ -147,6 +170,42 @@ describe('usePerpsExposureBootstrap', () => {
     expect(mockPerpsListBurners).toHaveBeenCalledWith('miden-acc-1');
     expect(usePerpsStore.getState().hasAnyExposure).toBe(true);
     expect(usePerpsStore.getState().totalExposureUsd).toBe(250);
+  });
+
+  it('recovers opted-in Perps exposure after the first preferences read fails', async () => {
+    mockStorageGet.mockRejectedValueOnce(new Error('preferences temporarily unavailable')).mockResolvedValue({
+      perps_prefs_v1: { acceptedTermsVersion: '1' }
+    });
+    mockPerpsListBurners.mockResolvedValue([{ index: 0, address: B0, alias: 'Trading 1', createdAt: 1 }]);
+    mockFetchClearinghouseState.mockResolvedValue({
+      marginSummary: { accountValue: '250', totalNtlPos: '100', totalRawUsd: '250', totalMarginUsed: '25' },
+      crossMarginSummary: { accountValue: '250', totalNtlPos: '100', totalRawUsd: '250', totalMarginUsed: '25' },
+      crossMaintenanceMarginUsed: '5',
+      withdrawable: '225',
+      assetPositions: [],
+      time: 1_700_000_000_000
+    });
+    mockFetchSpotClearinghouseState.mockResolvedValue({ balances: [] });
+    mockFetchFrontendOpenOrders.mockResolvedValue([]);
+
+    jest.useFakeTimers();
+    try {
+      renderHook(() => usePerpsExposureBootstrap(true, 'miden-acc-1', readySnapshot(true)));
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(mockStorageGet).toHaveBeenCalledTimes(1);
+      expect(mockPerpsListBurners).not.toHaveBeenCalled();
+
+      await act(async () => {
+        jest.advanceTimersByTime(2000);
+      });
+
+      expect(usePerpsStore.getState()).toMatchObject({ exposureHydrated: true, hasAnyExposure: true });
+      expect(mockPerpsListBurners).toHaveBeenCalledWith('miden-acc-1');
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('clears exposureChecking immediately when perpsConfig is absent', () => {
@@ -476,8 +535,12 @@ describe('usePerpsExposureBootstrap', () => {
       useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'miden-acc-3' } as never });
       usePerpsStore.getState().setHydratedAccountPublicKey('miden-acc-3', 'https://api.hyperliquid-testnet.xyz');
       usePerpsStore.getState().setExposureHydrated(true);
+      const preferenceReads = mockStorageGet.mock.calls.length;
       renderHook(() => usePerpsExposureBootstrap(true, 'miden-acc-3', readySnapshot(true)));
-      await Promise.resolve();
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(0);
+      });
+      expect(mockStorageGet).toHaveBeenCalledTimes(preferenceReads);
       expect(mockPerpsListBurners).not.toHaveBeenCalled();
     } finally {
       jest.useRealTimers();
@@ -668,31 +731,41 @@ describe('usePerpsExposureBootstrap', () => {
     expect(usePerpsStore.getState().hasAnyExposure).toBe(true);
   });
 
-  it('still reconciles and hydrates exposure when acceptedTermsVersion is unset if active transfers exist', async () => {
-    usePerpsStore.getState().resetOnLock();
-    mockStorageGet.mockResolvedValue({});
-    mockPerpsListBurners.mockResolvedValueOnce([{ index: 0, address: B0, alias: 'Trading 1', createdAt: 1 }]);
-    mockFetchClearinghouseState.mockResolvedValue({
-      marginSummary: { accountValue: '0', totalNtlPos: '0', totalRawUsd: '0', totalMarginUsed: '0' },
-      crossMarginSummary: { accountValue: '0', totalNtlPos: '0', totalRawUsd: '0', totalMarginUsed: '0' },
-      crossMaintenanceMarginUsed: '0',
-      withdrawable: '0',
-      assetPositions: [],
-      time: 1
-    });
-    mockFetchSpotClearinghouseState.mockResolvedValue({ balances: [] });
-    mockFetchFrontendOpenOrders.mockResolvedValue([]);
-    mockFetchUserRole.mockResolvedValue('missing');
-    mockDexieTransfers = [{ id: 't-active', accountId: 'miden-acc-1', status: 'submitted', restoredFromBackup: false }];
+  it.each([false, true])(
+    'still reconciles and hydrates exposure with active transfers when the preference read rejects: %s',
+    async readRejected => {
+      usePerpsStore.getState().resetOnLock();
+      if (readRejected) {
+        mockStorageGet.mockRejectedValueOnce(new Error('preferences temporarily unavailable'));
+      } else {
+        mockStorageGet.mockResolvedValue({});
+      }
+      mockPerpsListBurners.mockResolvedValueOnce([{ index: 0, address: B0, alias: 'Trading 1', createdAt: 1 }]);
+      mockFetchClearinghouseState.mockResolvedValue({
+        marginSummary: { accountValue: '0', totalNtlPos: '0', totalRawUsd: '0', totalMarginUsed: '0' },
+        crossMarginSummary: { accountValue: '0', totalNtlPos: '0', totalRawUsd: '0', totalMarginUsed: '0' },
+        crossMaintenanceMarginUsed: '0',
+        withdrawable: '0',
+        assetPositions: [],
+        time: 1
+      });
+      mockFetchSpotClearinghouseState.mockResolvedValue({ balances: [] });
+      mockFetchFrontendOpenOrders.mockResolvedValue([]);
+      mockFetchUserRole.mockResolvedValue('missing');
+      mockDexieTransfers = [
+        { id: 't-active', accountId: 'miden-acc-1', status: 'submitted', restoredFromBackup: false }
+      ];
 
-    renderHook(() => usePerpsExposureBootstrap(true, 'miden-acc-1', readySnapshot(true)));
-    await waitFor(() => {
-      expect(usePerpsStore.getState().exposureChecking).toBe(false);
-    });
-    expect(mockPerpsListBurners).toHaveBeenCalledWith('miden-acc-1');
-    expect(usePerpsStore.getState().hasActiveTransfers).toBe(true);
-    expect(usePerpsStore.getState().hasAnyExposure).toBe(true);
-  });
+      renderHook(() => usePerpsExposureBootstrap(true, 'miden-acc-1', readySnapshot(true)));
+      await waitFor(() => {
+        expect(usePerpsStore.getState().exposureChecking).toBe(false);
+      });
+      expect(mockPerpsListBurners).toHaveBeenCalledWith('miden-acc-1');
+      expect(usePerpsStore.getState().hasActiveTransfers).toBe(true);
+      expect(usePerpsStore.getState().hasAnyExposure).toBe(true);
+      expect(usePerpsStore.getState().exposureHydrated).toBe(true);
+    }
+  );
 
   it('runTrackedPerpsTransfer syncs hasActiveTransfers on active submission and ambiguous pending errors', async () => {
     usePerpsStore.setState({ hydratedAccountPublicKey: 'miden-acc-1', hasActiveTransfers: false, burnerSnapshots: {} });

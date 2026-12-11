@@ -5,7 +5,7 @@ import { useAccount, useAllBalances, useAllTokensBaseMetadata } from 'lib/miden/
 import { useNonSuspendingStorage } from 'lib/miden/front/storage';
 import { useSwapTokens } from 'lib/miden/swap/use-swap-tokens';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
-import { PERPS_DEFAULT_MAINNET_API_URL } from 'lib/perps/config';
+import { PERPS_DEFAULT_MAINNET_API_URL, PERPS_DEFAULT_MAINNET_WS_URL } from 'lib/perps/config';
 import { buildPerpsInfoClient } from 'lib/perps/info-client';
 import { usePerpsStore } from 'lib/perps/store';
 import { usePerpsAvailability } from 'lib/perps/use-perps-availability';
@@ -20,7 +20,7 @@ import {
   resolvePerpsAvailability,
   resolvePredictionsAvailability
 } from 'lib/remote-config/availability';
-import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
+import { type BridgeConfigSnapshot, getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { selectPerpsConfig, selectPredictionsConfig } from 'lib/remote-config/values';
 import { WalletStatus } from 'lib/shared/types';
@@ -39,10 +39,11 @@ import { usePredictionsRuntime } from 'screens/predictions/usePredictionsRuntime
 
 import type { SpotTokenListSnapshot } from './metadata-fallback';
 import { buildSpotCatalog } from './spot-catalog';
-import type { MarketLensId } from './types';
+import type { MarketLensId, PerpsCatalogMarket } from './types';
+
+export { formatPrivateAmount, REDACTED_AMOUNT_TEXT } from 'lib/i18n/amount-display';
 
 export const HIDE_BALANCES_STORAGE_KEY = 'command_hide_balances';
-export const REDACTED_AMOUNT_TEXT = '••••••';
 
 /**
  * Non-suspending privacy toggle reader safe for Mobile, Sidepanel, and Desktop Command screens.
@@ -51,10 +52,6 @@ export const REDACTED_AMOUNT_TEXT = '••••••';
  */
 export function useHideBalances(): boolean {
   return useNonSuspendingStorage<boolean>(HIDE_BALANCES_STORAGE_KEY, false, true);
-}
-
-export function formatPrivateAmount(displayValue: string, hidden: boolean): string {
-  return hidden ? REDACTED_AMOUNT_TEXT : displayValue;
 }
 
 /**
@@ -253,6 +250,25 @@ export function useEnsurePublicMarketQuotes({
   ]);
 }
 
+function usePerpsCatalogMarkets(bridgeConfig: BridgeConfigSnapshot): PerpsCatalogMarket[] {
+  const config = selectPerpsConfig(bridgeConfig);
+  const apiUrl = expectedApiUrl(config, PERPS_DEFAULT_MAINNET_API_URL);
+  const wsUrl = config?.wsBaseUrl ?? PERPS_DEFAULT_MAINNET_WS_URL;
+  const markets = usePerpsStore(s => (apiUrl && s.marketsApiUrl === apiUrl ? s.markets : EMPTY_PERPS_MARKETS));
+  const mids = usePerpsStore(s =>
+    apiUrl && !s.feedStale && s.midsSource?.apiUrl === apiUrl && s.midsSource.wsUrl === wsUrl ? s.mids : null
+  );
+
+  return useMemo(() => {
+    if (!mids) return markets;
+    return markets.map(market => {
+      const liveMidPrice = mids[market.coin];
+      const price = Number(liveMidPrice);
+      return Number.isFinite(price) && price > 0 ? { ...market, liveMidPrice } : market;
+    });
+  }, [markets, mids]);
+}
+
 /**
  * Public catalog reader safe for detail surfaces rendered without an active unlocked account.
  */
@@ -267,11 +283,8 @@ export function usePublicMarketsCatalog() {
 
   const { canOpenPerps } = usePerpsAvailability({ load: false });
   const { canOpenPredictions } = usePredictionsAvailability({ load: false });
-  const perpsApiUrl = expectedApiUrl(selectPerpsConfig(bridgeConfig), PERPS_DEFAULT_MAINNET_API_URL);
+  const perpsMarkets = usePerpsCatalogMarkets(bridgeConfig);
   const predictionsApiUrl = expectedApiUrl(selectPredictionsConfig(bridgeConfig), PREDICTIONS_DEFAULT_MAINNET_API_URL);
-  const perpsMarkets = usePerpsStore(s =>
-    perpsApiUrl && s.marketsApiUrl === perpsApiUrl ? s.markets : EMPTY_PERPS_MARKETS
-  );
   const predictionMarkets = usePredictionsStore(s =>
     predictionsApiUrl && s.marketsApiUrl === predictionsApiUrl ? s.markets : EMPTY_PREDICTION_MARKETS
   );
@@ -316,11 +329,8 @@ export function useMarketsCatalog() {
 
   const { canOpenPerps } = usePerpsAvailability({ load: false });
   const { canOpenPredictions } = usePredictionsAvailability({ load: false });
-  const perpsApiUrl = expectedApiUrl(selectPerpsConfig(bridgeConfig), PERPS_DEFAULT_MAINNET_API_URL);
+  const perpsMarkets = usePerpsCatalogMarkets(bridgeConfig);
   const predictionsApiUrl = expectedApiUrl(selectPredictionsConfig(bridgeConfig), PREDICTIONS_DEFAULT_MAINNET_API_URL);
-  const perpsMarkets = usePerpsStore(s =>
-    perpsApiUrl && s.marketsApiUrl === perpsApiUrl ? s.markets : EMPTY_PERPS_MARKETS
-  );
   const predictionMarkets = usePredictionsStore(s =>
     predictionsApiUrl && s.marketsApiUrl === predictionsApiUrl ? s.markets : EMPTY_PREDICTION_MARKETS
   );

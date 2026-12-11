@@ -138,7 +138,8 @@ export const OrderBook: FC<OrderBookProps> = ({
       return (
         <div
           key={`${side}-${index}-${level.px}`}
-          aria-label={`${displayPx} ${formatLevelSize(level.sz, szDecimals)}`}
+          role="group"
+          aria-label={`${priceLabel} ${displayPx}, ${sizeLabel} ${formatLevelSize(level.sz, szDecimals)}`}
           className="relative flex w-full items-center justify-between overflow-hidden rounded-lg px-2 py-1 text-left cursor-default"
         >
           {rowContent}

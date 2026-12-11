@@ -2,11 +2,9 @@ import React from 'react';
 
 import { fireEvent, render, screen } from '@testing-library/react';
 
-import { useEnsurePublicMarketQuotes } from 'lib/markets/hooks';
+import { useEnsurePublicMarketQuotes, usePublicMarketsCatalog } from 'lib/markets/hooks';
 import { usePerpsStore } from 'lib/perps/store';
-import { usePerpsAvailability } from 'lib/perps/use-perps-availability';
 import { usePredictionsStore } from 'lib/predictions/store';
-import { usePredictionsAvailability } from 'lib/predictions/use-predictions-availability';
 import { navigate } from 'lib/woozie';
 
 import { RelatedMarketsSection } from './RelatedMarketsSection';
@@ -15,43 +13,32 @@ jest.mock('lib/woozie', () => ({
   navigate: jest.fn()
 }));
 
-jest.mock('lib/perps/use-perps-availability', () => ({
-  usePerpsAvailability: jest.fn(() => ({ canOpenPerps: true }))
-}));
-
-jest.mock('lib/predictions/use-predictions-availability', () => ({
-  usePredictionsAvailability: jest.fn(() => ({ canOpenPredictions: true }))
-}));
-
 jest.mock('lib/markets/hooks', () => ({
   useMarketsCatalog: jest.fn(),
   usePublicMarketsCatalog: jest.fn(),
   useEnsurePublicMarketQuotes: jest.fn()
 }));
 
-const SPOT_ROWS = [
-  {
-    kind: 'spot' as const,
-    tokenId: 'faucet-eth',
-    canonicalTokenId: 'faucet-eth',
-    symbol: 'ETH',
-    title: 'Ethereum',
-    decimals: 8,
-    priceSymbol: 'ETH',
-    priceUsd: 3520,
-    change24hPct: 4.85,
-    balance: 0,
-    balanceUsd: 0,
-    verified: true,
-    swappable: true
-  }
-];
+const SPOT_ROW = {
+  kind: 'spot' as const,
+  tokenId: 'faucet-eth',
+  canonicalTokenId: 'faucet-eth',
+  symbol: 'ETH',
+  title: 'Ethereum',
+  decimals: 8,
+  priceSymbol: 'ETH',
+  priceUsd: 3520,
+  change24hPct: 4.85,
+  balance: 0,
+  balanceUsd: 0,
+  verified: true,
+  swappable: true
+};
+const SPOT_ROWS = [SPOT_ROW];
 
 describe('RelatedMarketsSection', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    (usePerpsAvailability as jest.Mock).mockReturnValue({ canOpenPerps: true });
-    (usePredictionsAvailability as jest.Mock).mockReturnValue({ canOpenPredictions: true });
     usePerpsStore.setState({
       markets: [
         {
@@ -96,13 +83,18 @@ describe('RelatedMarketsSection', () => {
         }
       ]
     });
+    jest.mocked(usePublicMarketsCatalog).mockReturnValue({
+      spotRows: SPOT_ROWS,
+      perpsMarkets: usePerpsStore.getState().markets,
+      predictionMarkets: usePredictionsStore.getState().markets,
+      perpsAvailable: true,
+      predictionsAvailable: true
+    });
   });
 
   it('renders localized related markets from spot context, calls public REST quotes, and navigates cross-venue', () => {
     render(<RelatedMarketsSection kind="spot" id="faucet-eth" symbol="ETH" priceSymbol="ETH" spotRows={SPOT_ROWS} />);
 
-    expect(usePerpsAvailability).toHaveBeenCalledWith({ load: false });
-    expect(usePredictionsAvailability).toHaveBeenCalledWith({ load: false });
     expect(useEnsurePublicMarketQuotes).toHaveBeenCalledWith({ needsPerps: true, needsPredictions: true });
     const perpCard = screen.getByTestId('related-market-perps:ETH');
     expect(perpCard).toHaveTextContent('marketsPerpTicker');
@@ -115,9 +107,78 @@ describe('RelatedMarketsSection', () => {
     expect(navigate).toHaveBeenCalledWith('/perps/market/ETH');
   });
 
+  it('uses the current public catalog for the related venue cards on Spot detail', () => {
+    jest.mocked(usePublicMarketsCatalog).mockReturnValue({
+      spotRows: SPOT_ROWS,
+      perpsMarkets: [],
+      predictionMarkets: [],
+      perpsAvailable: true,
+      predictionsAvailable: true
+    });
+
+    render(<RelatedMarketsSection kind="spot" id="faucet-eth" symbol="ETH" priceSymbol="ETH" spotRows={SPOT_ROWS} />);
+
+    expect(screen.queryByTestId('related-market-perps:ETH')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('related-market-predictions:77')).not.toBeInTheDocument();
+  });
+
+  it.each(['explicit', 'default'] as const)('uses verified spot identity before loading venues for %s rows', source => {
+    const spotRows = [
+      ...SPOT_ROWS,
+      { ...SPOT_ROW, tokenId: 'faucet-other-eth', canonicalTokenId: 'faucet-other-eth', verified: false }
+    ];
+    jest.mocked(usePublicMarketsCatalog).mockReturnValue({
+      spotRows,
+      perpsMarkets: usePerpsStore.getState().markets,
+      predictionMarkets: usePredictionsStore.getState().markets,
+      perpsAvailable: true,
+      predictionsAvailable: true
+    });
+    render(
+      <RelatedMarketsSection
+        kind="spot"
+        id="faucet-other-eth"
+        symbol="ETH"
+        spotRows={source === 'explicit' ? spotRows : undefined}
+      />
+    );
+
+    expect(screen.queryByTestId('related-markets-section')).not.toBeInTheDocument();
+    expect(useEnsurePublicMarketQuotes).toHaveBeenCalledWith({ needsPerps: false, needsPredictions: false });
+  });
+
+  it('refreshes a Spot detail from its verified catalog identity when explicit rows stay stale', () => {
+    const explicitRows = [{ ...SPOT_ROW, verified: false }];
+    const catalog = {
+      spotRows: explicitRows,
+      perpsMarkets: usePerpsStore.getState().markets,
+      predictionMarkets: usePredictionsStore.getState().markets,
+      perpsAvailable: true,
+      predictionsAvailable: true
+    };
+    jest.mocked(usePublicMarketsCatalog).mockReturnValue(catalog);
+    const view = () => <RelatedMarketsSection kind="spot" id="faucet-eth" symbol="ETH" spotRows={explicitRows} />;
+    const { rerender } = render(view());
+
+    expect(screen.queryByTestId('related-markets-section')).not.toBeInTheDocument();
+    expect(useEnsurePublicMarketQuotes).toHaveBeenLastCalledWith({ needsPerps: false, needsPredictions: false });
+
+    jest.mocked(usePublicMarketsCatalog).mockReturnValue({ ...catalog, spotRows: SPOT_ROWS });
+    rerender(view());
+
+    expect(screen.getByTestId('related-market-perps:ETH')).toBeInTheDocument();
+    expect(screen.getByTestId('related-market-predictions:77')).toBeInTheDocument();
+    expect(useEnsurePublicMarketQuotes).toHaveBeenLastCalledWith({ needsPerps: true, needsPredictions: true });
+  });
+
   it('respects geo availability gating and hides restricted venues', () => {
-    (usePerpsAvailability as jest.Mock).mockReturnValue({ canOpenPerps: false });
-    (usePredictionsAvailability as jest.Mock).mockReturnValue({ canOpenPredictions: false });
+    jest.mocked(usePublicMarketsCatalog).mockReturnValue({
+      spotRows: SPOT_ROWS,
+      perpsMarkets: usePerpsStore.getState().markets,
+      predictionMarkets: usePredictionsStore.getState().markets,
+      perpsAvailable: false,
+      predictionsAvailable: false
+    });
 
     const { container } = render(
       <RelatedMarketsSection kind="spot" id="faucet-eth" symbol="ETH" priceSymbol="ETH" spotRows={SPOT_ROWS} />

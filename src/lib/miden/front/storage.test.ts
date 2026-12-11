@@ -45,6 +45,7 @@ jest.mock('lib/platform/storage-adapter', () => ({
   getStorageProvider: () => mockStorage.local
 }));
 
+const actualUseRetryableSWR = jest.requireActual<typeof import('lib/swr')>('lib/swr').useRetryableSWR;
 const mockUseRetryableSWR = jest.fn();
 jest.mock('lib/swr', () => ({
   useRetryableSWR: (...args: any[]) => mockUseRetryableSWR(...args)
@@ -58,6 +59,86 @@ describe('storage utilities', () => {
     jest.clearAllMocks();
     mockIsExtension.mockReturnValue(true);
     mockUseRetryableSWR.mockReturnValue({ data: undefined, mutate: jest.fn() });
+  });
+
+  it('keeps balances hidden until a post-attachment read confirms privacy', async () => {
+    const key = 'unobserved-privacy-key';
+    let canAttach = false;
+    let attached = false;
+    let storedPreference = false;
+    let holdObservedReads = false;
+    let observedReads = 0;
+    const heldReads: Array<() => void> = [];
+    const warned = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    mockUseRetryableSWR.mockImplementation(actualUseRetryableSWR);
+    mockStorage.local.set.mockResolvedValue(undefined);
+    mockStorage.onChanged.addListener.mockImplementation(() => {
+      if (!canAttach) throw new Error('listener unavailable');
+      attached = true;
+    });
+    mockStorage.local.get.mockImplementation(async ([storageKey]: string[]) => {
+      if (storageKey !== key) return {};
+      if (!attached) return { [key]: storedPreference };
+      observedReads += 1;
+      if (!holdObservedReads) return { [key]: storedPreference };
+      return new Promise(resolve => {
+        heldReads.push(() => resolve({ [key]: storedPreference }));
+      });
+    });
+    jest.useFakeTimers();
+    try {
+      await preloadStorage([key]);
+      const { result, unmount } = renderHook(() => ({
+        strict: useNonSuspendingStorage(key, false, true),
+        raw: useStorage<boolean>(key, false)[0]
+      }));
+      try {
+        expect(result.current.strict).toBe(true);
+        expect(result.current.raw).toBe(false);
+
+        await act(async () => {
+          await putToStorage(key, false);
+        });
+        expect(result.current.strict).toBe(true);
+        expect(result.current.raw).toBe(false);
+
+        await act(() => jest.advanceTimersByTimeAsync(50));
+        expect(attached).toBe(false);
+        expect(observedReads).toBe(0);
+        expect(result.current.strict).toBe(true);
+        expect(result.current.raw).toBe(false);
+
+        storedPreference = true;
+        canAttach = true;
+        holdObservedReads = true;
+        await act(() => jest.advanceTimersByTimeAsync(30_000));
+        expect(attached).toBe(true);
+        expect(observedReads).toBeGreaterThan(0);
+        expect(result.current.strict).toBe(true);
+        expect(result.current.raw).toBe(false);
+
+        holdObservedReads = false;
+        await act(async () => {
+          heldReads.splice(0).forEach(release => release());
+          await jest.advanceTimersByTimeAsync(0);
+        });
+        expect(result.current.strict).toBe(true);
+        expect(result.current.raw).toBe(true);
+
+        storedPreference = false;
+        await act(() => preloadStorage([key]));
+        expect(result.current.strict).toBe(false);
+        expect(result.current.raw).toBe(false);
+      } finally {
+        heldReads.splice(0).forEach(release => release());
+        unmount();
+      }
+    } finally {
+      jest.useRealTimers();
+      mockStorage.onChanged.addListener.mockReset();
+      mockStorage.local.get.mockReset();
+      warned.mockRestore();
+    }
   });
 
   describe('fetchFromStorage', () => {
@@ -387,6 +468,14 @@ describe('storage utilities', () => {
       } finally {
         warnSpy.mockRestore();
       }
+    });
+
+    it('resolves attached to false when cleanup precedes extension listener attachment', async () => {
+      const stop = onStorageChanged('my-key', jest.fn());
+      stop();
+
+      await expect(stop.attached).resolves.toBe(false);
+      expect(mockStorage.onChanged.addListener).not.toHaveBeenCalled();
     });
   });
 
@@ -782,6 +871,7 @@ describe('storage utilities', () => {
 
   describe('useNonSuspendingStorage unresolved fallback', () => {
     it('returns unresolvedFallback while data is undefined or errored and fallback once null settles', () => {
+      mockIsExtension.mockReturnValue(false);
       mockUseRetryableSWR.mockReturnValue({ data: undefined, error: undefined, mutate: jest.fn() });
       const pending = renderHook(() => useNonSuspendingStorage('command_hide_balances', false, true));
       expect(pending.result.current).toBe(true);
@@ -793,6 +883,77 @@ describe('storage utilities', () => {
       mockUseRetryableSWR.mockReturnValue({ data: null, error: undefined, mutate: jest.fn() });
       const absent = renderHook(() => useNonSuspendingStorage('command_hide_balances', false, true));
       expect(absent.result.current).toBe(false);
+    });
+
+    it('redacts after a failed SWR refresh until a direct read confirms the stored preference', async () => {
+      const key = 'privacy-swr-refresh-key';
+      mockUseRetryableSWR.mockImplementation(actualUseRetryableSWR);
+      mockStorage.local.get.mockResolvedValue({ [key]: false });
+      const { result } = renderHook(() => useNonSuspendingStorage(key, false, true));
+      await waitFor(() => expect(result.current).toBe(false));
+
+      mockStorage.local.get.mockRejectedValueOnce(new Error('read failed'));
+      await act(() => mutate(key));
+      expect(mockStorage.local.get).toHaveBeenCalledTimes(2);
+      expect(result.current).toBe(true);
+
+      await act(() => preloadStorage([key]));
+      expect(result.current).toBe(false);
+    });
+
+    it('redacts after a failed direct refresh until a newer read confirms the stored preference', async () => {
+      const key = 'privacy-direct-refresh-key';
+      mockUseRetryableSWR.mockImplementation(actualUseRetryableSWR);
+      mockStorage.local.get.mockResolvedValue({ [key]: false });
+      const { result } = renderHook(() => useNonSuspendingStorage(key, false, true));
+      await waitFor(() => expect(result.current).toBe(false));
+
+      const pending = deferred<Record<string, boolean>>();
+      mockStorage.local.get.mockReturnValueOnce(pending.promise);
+      const olderRead = preloadStorage([key]);
+      try {
+        mockStorage.local.get.mockRejectedValueOnce(new Error('direct read failed'));
+        await act(async () => {
+          await expect(preloadStorage([key])).rejects.toThrow('direct read failed');
+        });
+        expect(result.current).toBe(true);
+
+        const later = renderHook(() => useNonSuspendingStorage(key, false, true));
+        expect(later.result.current).toBe(true);
+
+        await act(async () => {
+          pending.resolve({ [key]: false });
+          await olderRead;
+        });
+        expect(result.current).toBe(true);
+
+        await act(() => preloadStorage([key]));
+        expect(result.current).toBe(false);
+      } finally {
+        pending.resolve({ [key]: false });
+        await olderRead;
+      }
+    });
+
+    it('retries a transient privacy preference read and displays the confirmed setting', async () => {
+      const key = 'privacy-retry-key';
+      mockUseRetryableSWR.mockImplementation(actualUseRetryableSWR);
+      mockStorage.local.get
+        .mockRejectedValueOnce(new Error('storage unavailable'))
+        .mockResolvedValueOnce({ [key]: false });
+      jest.useFakeTimers();
+      try {
+        const { result } = renderHook(() => useNonSuspendingStorage(key, false, true));
+        await act(() => jest.advanceTimersByTimeAsync(0));
+        expect(result.current).toBe(true);
+        expect(mockStorage.local.get).toHaveBeenCalledTimes(1);
+
+        await act(() => jest.advanceTimersByTimeAsync(30_000));
+        expect(result.current).toBe(false);
+        expect(mockStorage.local.get).toHaveBeenCalledTimes(2);
+      } finally {
+        jest.useRealTimers();
+      }
     });
   });
 });

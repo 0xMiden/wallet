@@ -5,6 +5,8 @@ import { act, render, renderHook, waitFor } from '@testing-library/react';
 import { PageActiveContext } from 'app/layouts/page-active';
 import { usePerpsStore } from 'lib/perps/store';
 import { resetFetchUserRoleRateLimiterForTests } from 'lib/perps/use-perps-exposure-bootstrap';
+import type { buildPerpsWsManager, PerpsWsManager } from 'lib/perps/ws-manager';
+import { storageCleared } from 'lib/storage-cleared';
 import { useWalletStore } from 'lib/store';
 
 import * as RuntimeModule from '../usePerpsRuntime';
@@ -28,10 +30,19 @@ let capturedAlertNotify: ((payload: { idOffset: number; title: string; body: str
   null;
 const mockShowPerpsAlertNotification = jest.fn();
 const mockWsReset = jest.fn();
-const mockBuildPerpsWsManager = jest.fn(() => ({
-  subscribe: () => jest.fn(),
-  reset: mockWsReset
-}));
+type WsOptions = Parameters<typeof buildPerpsWsManager>[0];
+function createMockWsManager(subscribe: PerpsWsManager['subscribe'] = () => jest.fn()): PerpsWsManager {
+  return {
+    subscribe,
+    pause: jest.fn(),
+    resume: jest.fn(),
+    reset: mockWsReset,
+    isFeedStale: () => false,
+    getLastMidUpdateAt: () => null,
+    getStatus: () => 'disconnected'
+  };
+}
+const mockBuildPerpsWsManager = jest.fn((_options: WsOptions) => createMockWsManager());
 let mockAccountPublicKey: string | null = 'mid1acct';
 
 function setMockAccountPublicKey(key: string | null): void {
@@ -124,7 +135,7 @@ jest.mock('lib/mobile/native-notifications', () => ({
 }));
 
 jest.mock('lib/perps/ws-manager', () => ({
-  buildPerpsWsManager: () => mockBuildPerpsWsManager()
+  buildPerpsWsManager: (options: WsOptions) => mockBuildPerpsWsManager(options)
 }));
 
 describe('usePerpsRuntime', () => {
@@ -196,6 +207,51 @@ describe('usePerpsRuntime', () => {
         }
       }
     };
+  });
+
+  it('uses the shared mids connection for candles and revokes the previous feed', async () => {
+    const subscriptions: Array<{
+      channel: Parameters<PerpsWsManager['subscribe']>[0];
+      receive: (payload: unknown) => void;
+      unsubscribe: jest.Mock;
+    }> = [];
+    mockBuildPerpsWsManager.mockImplementation(() =>
+      createMockWsManager((channel, receive) => {
+        const unsubscribe = jest.fn();
+        subscriptions.push({ channel, receive, unsubscribe });
+        return unsubscribe;
+      })
+    );
+    const wrapper = ({ children }: React.PropsWithChildren) =>
+      React.createElement(PerpsRuntimeProvider, null, children);
+    const { result, rerender, unmount } = renderHook(() => usePerpsRuntime(), { wrapper });
+    try {
+      await waitFor(() => expect(mockBuildPerpsWsManager).toHaveBeenCalledTimes(1));
+      expect(result.current).toHaveProperty('subscribeCandles', expect.any(Function));
+      const subscribe = Reflect.get(result.current, 'subscribeCandles');
+      const onCandles = jest.fn();
+      const stop = subscribe('BTC', '1h', onCandles);
+      expect(mockBuildPerpsWsManager).toHaveBeenCalledTimes(1);
+      expect(subscriptions.map(({ channel }) => channel)).toEqual([
+        { type: 'allMids' },
+        { type: 'candle', coin: 'BTC', interval: '1h' }
+      ]);
+      const frame = [{ s: 'BTC', i: '1h', t: 1 }];
+      subscriptions[1]!.receive(frame);
+      expect(onCandles).toHaveBeenCalledWith(frame);
+
+      mockAvailabilityValue.snapshot.perps.wsBaseUrl = 'wss://replaced.example/ws';
+      rerender();
+      await waitFor(() => expect(mockBuildPerpsWsManager).toHaveBeenCalledTimes(2));
+      expect(Reflect.get(result.current, 'subscribeCandles')).not.toBe(subscribe);
+      subscriptions[1]!.receive(frame);
+      expect(onCandles).toHaveBeenCalledTimes(1);
+      stop();
+      expect(subscriptions[1]!.unsubscribe).toHaveBeenCalledTimes(1);
+    } finally {
+      unmount();
+      mockBuildPerpsWsManager.mockImplementation(() => createMockWsManager());
+    }
   });
 
   it('hydrates snapshots for all listed burners after perpsListBurners resolves and refreshes on burner switch', async () => {
@@ -282,7 +338,12 @@ describe('usePerpsRuntime', () => {
 
       const evalCallsBeforeMids = mockEvaluateClearinghouse.mock.calls.length;
       act(() => {
-        usePerpsStore.getState().applyMids({ BTC: '95000' });
+        usePerpsStore
+          .getState()
+          .applyMids(
+            { BTC: '95000' },
+            { apiUrl: 'https://api.hyperliquid.xyz', wsUrl: 'wss://api.hyperliquid.xyz/ws' }
+          );
       });
       expect(mockEvaluateClearinghouse.mock.calls.length).toBeGreaterThan(evalCallsBeforeMids);
 
@@ -733,7 +794,9 @@ describe('usePerpsRuntime', () => {
         openOrders: [],
         updatedAt: Date.now()
       });
-      usePerpsStore.getState().applyMids({ ETH: '3600' });
+      usePerpsStore
+        .getState()
+        .applyMids({ ETH: '3600' }, { apiUrl: 'https://api.hyperliquid.xyz', wsUrl: 'wss://api.hyperliquid.xyz/ws' });
       resolveInFlightFills([{ coin: 'BTC', px: '95000', sz: '0.01', side: 'B', time: Date.now(), tid: 77 }]);
       await Promise.resolve();
       await Promise.resolve();
@@ -1037,6 +1100,261 @@ describe('usePerpsRuntime', () => {
     unmount();
   });
 
+  it.each([
+    { mode: 'private', publicOnly: false },
+    { mode: 'public', publicOnly: true }
+  ])('restarts the mounted $mode market feed after storage clears', async ({ publicOnly }) => {
+    const hydratePrefs = jest.spyOn(usePerpsStore.getState(), 'hydratePrefs').mockResolvedValue(true);
+    try {
+      renderHook(() => usePerpsRuntime({ publicOnly }));
+
+      await waitFor(() => expect(mockFetchMetaAndAssetCtxs).toHaveBeenCalledTimes(1));
+      expect(mockBuildPerpsWsManager).toHaveBeenCalledTimes(1);
+      expect(mockPerpsListBurners).toHaveBeenCalledTimes(publicOnly ? 0 : 1);
+      expect(hydratePrefs).toHaveBeenCalledTimes(publicOnly ? 0 : 1);
+      const initialAlertNotify = capturedAlertNotify;
+      expect(initialAlertNotify === null).toBe(publicOnly);
+
+      act(storageCleared);
+      expect(mockWsReset).toHaveBeenCalled();
+
+      await waitFor(() => expect(mockBuildPerpsWsManager).toHaveBeenCalledTimes(2));
+      expect(mockFetchMetaAndAssetCtxs).toHaveBeenCalledTimes(2);
+      expect(mockPerpsListBurners).toHaveBeenCalledTimes(publicOnly ? 0 : 2);
+      expect(hydratePrefs).toHaveBeenCalledTimes(publicOnly ? 0 : 2);
+      expect(mockMonitorReset).toHaveBeenCalledTimes(publicOnly ? 0 : 1);
+      expect(capturedAlertNotify !== initialAlertNotify).toBe(!publicOnly);
+    } finally {
+      hydratePrefs.mockRestore();
+    }
+  });
+
+  it.each(['market', 'snapshot'])('rejects a retained %s refresh after deactivation', async kind => {
+    const { result, rerender } = renderHook(({ active }) => usePerpsRuntime({ active }), {
+      initialProps: { active: true }
+    });
+    await waitFor(() => {
+      expect(usePerpsStore.getState().burnerSnapshots[0]?.accountValueUsd).toBe('250.00');
+    });
+
+    const refresh = kind === 'market' ? result.current.refreshMarkets : result.current.refreshSnapshot;
+    const fetch = kind === 'market' ? mockFetchMetaAndAssetCtxs : mockFetchClearinghouseState;
+    const previousCalls = fetch.mock.calls.length;
+    rerender({ active: false });
+    expect(result.current.infoClient).toBeNull();
+
+    await act(async () => {
+      await refresh();
+    });
+
+    expect(fetch).toHaveBeenCalledTimes(previousCalls);
+  });
+
+  it('rejects a retained market refresh immediately when storage is cleared', async () => {
+    const { result } = renderHook(() => usePerpsRuntime());
+    await waitFor(() => expect(mockFetchMetaAndAssetCtxs).toHaveBeenCalledTimes(1));
+    const refresh = result.current.refreshMarkets;
+
+    act(() => {
+      storageCleared();
+      void refresh();
+      expect(mockFetchMetaAndAssetCtxs).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it.each(['market', 'snapshot'])('rejects a retained %s refresh after a committed account change', async kind => {
+    const { result, rerender } = renderHook(() => usePerpsRuntime());
+    await waitFor(() => {
+      expect(usePerpsStore.getState().burnerSnapshots[0]?.accountValueUsd).toBe('250.00');
+    });
+    const refresh = kind === 'market' ? result.current.refreshMarkets : result.current.refreshSnapshot;
+
+    act(() => {
+      setMockAccountPublicKey('mid2acct');
+    });
+    rerender();
+    await waitFor(() => {
+      expect(mockPerpsListBurners).toHaveBeenCalledWith('mid2acct');
+      expect(usePerpsStore.getState().burnerSnapshots[0]?.accountValueUsd).toBe('250.00');
+      expect(usePerpsStore.getState().burnerSnapshots[1]?.accountValueUsd).toBe('0');
+    });
+
+    const fetch = kind === 'market' ? mockFetchMetaAndAssetCtxs : mockFetchClearinghouseState;
+    const previousCalls = fetch.mock.calls.length;
+    await act(async () => {
+      await refresh();
+    });
+    expect(fetch).toHaveBeenCalledTimes(previousCalls);
+  });
+
+  it('accepts a committed refresh after an abandoned render suspends', async () => {
+    const never = new Promise<void>(() => {});
+    let abandon: (() => void) | undefined;
+    let committedRefresh: (() => Promise<void>) | undefined;
+
+    function Harness() {
+      const [pending, setPending] = React.useState(false);
+      abandon = () => {
+        React.startTransition(() => {
+          setPending(true);
+        });
+      };
+      const runtime = usePerpsRuntime({ active: !pending });
+      if (!pending) committedRefresh = runtime.refreshMarkets;
+      if (pending) throw never;
+      return React.createElement('span', null, 'committed');
+    }
+
+    const view = render(
+      React.createElement(
+        React.Suspense,
+        { fallback: React.createElement('span', null, 'pending') },
+        React.createElement(Harness)
+      )
+    );
+    await waitFor(() => expect(mockFetchMetaAndAssetCtxs).toHaveBeenCalledTimes(1));
+
+    await act(async () => {
+      abandon?.();
+    });
+    expect(view.getByText('committed')).toBeTruthy();
+
+    const previousCalls = mockFetchMetaAndAssetCtxs.mock.calls.length;
+    await act(async () => {
+      await committedRefresh?.();
+    });
+    expect(mockFetchMetaAndAssetCtxs).toHaveBeenCalledTimes(previousCalls + 1);
+    view.unmount();
+  });
+
+  it('revokes in-flight refresh results when the wallet account changes without a replacement render', async () => {
+    const { result } = renderHook(() => usePerpsRuntime());
+    await waitFor(() => {
+      expect(usePerpsStore.getState().burnerSnapshots[0]?.accountValueUsd).toBe('250.00');
+    });
+
+    let resolveMarkets!: (value: { markets: Array<{ markPx: string }> }) => void;
+    let resolveClearinghouse!: (value: unknown) => void;
+    mockFetchMetaAndAssetCtxs.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolveMarkets = resolve;
+        })
+    );
+    mockFetchClearinghouseState.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolveClearinghouse = resolve;
+        })
+    );
+
+    const refreshMarkets = result.current.refreshMarkets;
+    const refreshSnapshot = result.current.refreshSnapshot;
+    const marketsPromise = refreshMarkets();
+    const snapshotPromise = refreshSnapshot(0);
+    await waitFor(() => {
+      expect(typeof resolveMarkets).toBe('function');
+      expect(typeof resolveClearinghouse).toBe('function');
+    });
+
+    const account = useWalletStore.getState().currentAccount as { publicKey: string };
+    account.publicKey = 'mid2acct';
+
+    await act(async () => {
+      resolveMarkets({ markets: [{ markPx: '111' }] });
+      resolveClearinghouse({
+        marginSummary: { accountValue: '999.00', totalNtlPos: '0', totalRawUsd: '999.00', totalMarginUsed: '0' },
+        withdrawable: '999.00',
+        assetPositions: []
+      });
+      await marketsPromise;
+      await snapshotPromise;
+    });
+
+    expect(usePerpsStore.getState().markets).toEqual([]);
+    expect(usePerpsStore.getState().burnerSnapshots[0]?.accountValueUsd).toBe('250.00');
+
+    const marketCalls = mockFetchMetaAndAssetCtxs.mock.calls.length;
+    const snapshotCalls = mockFetchClearinghouseState.mock.calls.length;
+    await act(async () => {
+      await refreshMarkets();
+      await refreshSnapshot(0);
+    });
+    expect(mockFetchMetaAndAssetCtxs).toHaveBeenCalledTimes(marketCalls);
+    expect(mockFetchClearinghouseState).toHaveBeenCalledTimes(snapshotCalls);
+  });
+
+  it.each([
+    { mode: 'private', publicOnly: false },
+    { mode: 'public', publicOnly: true }
+  ])('revokes the old $mode WebSocket feed when only its URL changes', ({ publicOnly }) => {
+    const publishes: Array<(payload: unknown) => void> = [];
+    const recordedBuild = mockBuildPerpsWsManager.getMockImplementation();
+    mockBuildPerpsWsManager.mockImplementation(() =>
+      createMockWsManager((_channel, publish) => {
+        publishes.push(publish);
+        return jest.fn();
+      })
+    );
+    const originalAvailability = mockAvailabilityValue;
+    const capture = jest.fn();
+    const { rerender } = renderHook(
+      ({ emitOld }: { emitOld: boolean }) => {
+        usePerpsRuntime({ publicOnly });
+        React.useLayoutEffect(() => {
+          if (!emitOld) return;
+          const oldManager = mockBuildPerpsWsManager.mock.calls[0]![0];
+          oldManager.onStatusChange?.('connected');
+          oldManager.onStaleChange?.(true);
+          publishes[0]?.({ mids: { BTC: '123' } });
+          const { wsStatus, feedStale, mids } = usePerpsStore.getState();
+          capture({ wsStatus, feedStale, mids });
+        }, [emitOld]);
+      },
+      { initialProps: { emitOld: false } }
+    );
+
+    const { wsStatus, feedStale, mids } = usePerpsStore.getState();
+    try {
+      mockAvailabilityValue = {
+        ...originalAvailability,
+        snapshot: {
+          ...originalAvailability.snapshot,
+          perps: { ...originalAvailability.snapshot.perps, wsBaseUrl: 'wss://alternate.example/ws' }
+        }
+      };
+      rerender({ emitOld: true });
+      expect(capture).toHaveBeenCalledWith({ wsStatus, feedStale, mids });
+      expect(mockBuildPerpsWsManager).toHaveBeenCalledTimes(2);
+      expect(mockBuildPerpsWsManager).toHaveBeenLastCalledWith(
+        expect.objectContaining({ wsUrl: 'wss://alternate.example/ws' })
+      );
+
+      act(() => {
+        const activeManager = mockBuildPerpsWsManager.mock.calls.at(-1)![0];
+        activeManager.onStatusChange?.('connected');
+        publishes.at(-1)?.({ mids: { BTC: '123' } });
+        activeManager.onStaleChange?.(true);
+      });
+      expect(usePerpsStore.getState().wsStatus).toBe('connected');
+      expect(usePerpsStore.getState().mids).toEqual({ BTC: '123' });
+      expect(usePerpsStore.getState().feedStale).toBe(true);
+
+      act(() => {
+        const oldManager = mockBuildPerpsWsManager.mock.calls[0]![0];
+        oldManager.onStatusChange?.('disconnected');
+        oldManager.onStaleChange?.(false);
+        publishes[0]?.({ mids: { ETH: '1' } });
+      });
+      expect(usePerpsStore.getState().wsStatus).toBe('connected');
+      expect(usePerpsStore.getState().mids).toEqual({ BTC: '123' });
+      expect(usePerpsStore.getState().feedStale).toBe(true);
+    } finally {
+      mockAvailabilityValue = originalAvailability;
+      if (recordedBuild) mockBuildPerpsWsManager.mockImplementation(recordedBuild);
+    }
+  });
+
   it('stops Perps WebSocket, burner polling, and reconcile/fill timers when PageActiveContext turns false', async () => {
     jest.useFakeTimers();
     try {
@@ -1261,6 +1579,64 @@ describe('usePerpsRuntime', () => {
     unmount();
   });
 
+  const makeMarket = (coin: string, markPx: string) => ({
+    assetIndex: 0,
+    coin,
+    szDecimals: 4,
+    maxLeverage: 50,
+    onlyIsolated: false,
+    markPx,
+    oraclePx: markPx,
+    midPx: markPx,
+    prevDayPx: markPx,
+    change24hPct: 0,
+    dayNtlVlm: '100',
+    openInterest: '10',
+    fundingRate: '0',
+    nextFundingTime: 0
+  });
+
+  it('ignores overlapping market failures and successes from older requests in the same runtime', async () => {
+    const marketRequests: Array<{ resolve: (v: unknown) => void; reject: (e: unknown) => void }> = [];
+    mockFetchMetaAndAssetCtxs.mockImplementation(
+      () =>
+        new Promise((resolve, reject) => {
+          marketRequests.push({ resolve, reject });
+        })
+    );
+    const { result } = renderHook(() => usePerpsRuntime());
+    await waitFor(() => expect(marketRequests).toHaveLength(1));
+    act(() => {
+      void result.current.refreshMarkets();
+    });
+    await waitFor(() => expect(marketRequests).toHaveLength(2));
+
+    await act(async () => {
+      marketRequests[0]!.reject(new Error('older request timed out'));
+    });
+    expect(result.current.marketsError).toBe(false);
+    expect(usePerpsStore.getState().markets).toEqual([]);
+
+    await act(async () => {
+      marketRequests[1]!.resolve({ markets: [makeMarket('BTC', '99000')] });
+    });
+    expect(usePerpsStore.getState().markets[0]?.markPx).toBe('99000');
+
+    act(() => {
+      void result.current.refreshMarkets();
+      void result.current.refreshMarkets();
+    });
+    await waitFor(() => expect(marketRequests).toHaveLength(4));
+    await act(async () => {
+      marketRequests[3]!.resolve({ markets: [makeMarket('BTC', '101000')] });
+    });
+    await act(async () => {
+      marketRequests[2]!.resolve({ markets: [makeMarket('BTC', '50000')] });
+    });
+    expect(usePerpsStore.getState().markets[0]?.markPx).toBe('101000');
+    expect(result.current.marketsError).toBe(false);
+  });
+
   it('drops stale in-flight refreshMarkets and initial fetchMetaAndAssetCtxs writes across retries, endpoint switch, and publicOnly unmount', async () => {
     const marketRequests: Array<{ resolve: (v: unknown) => void; reject: (e: unknown) => void }> = [];
     mockFetchMetaAndAssetCtxs.mockImplementation(
@@ -1269,22 +1645,6 @@ describe('usePerpsRuntime', () => {
           marketRequests.push({ resolve, reject });
         })
     );
-    const makeMarket = (coin: string, markPx: string) => ({
-      assetIndex: 0,
-      coin,
-      szDecimals: 4,
-      maxLeverage: 50,
-      onlyIsolated: false,
-      markPx,
-      oraclePx: markPx,
-      midPx: markPx,
-      prevDayPx: markPx,
-      change24hPct: 0,
-      dayNtlVlm: '100',
-      openInterest: '10',
-      fundingRate: '0',
-      nextFundingTime: 0
-    });
 
     // 1. Overlapping retry wins over older initial failure/success and clears stale marketsError.
     const { result, rerender, unmount } = renderHook(() => usePerpsRuntime());
@@ -1362,7 +1722,7 @@ describe('usePerpsRuntime', () => {
   });
 
   it('gates hydratePrefs, setCloseOnly, and publicOnly infoClient/ws on accountPublicKey, pageActive, publicOnly, and canOpenPerps', async () => {
-    const hydrateSpy = jest.spyOn(usePerpsStore.getState(), 'hydratePrefs').mockResolvedValue(undefined);
+    const hydrateSpy = jest.spyOn(usePerpsStore.getState(), 'hydratePrefs').mockResolvedValue(true);
     const setCloseOnlySpy = jest.spyOn(usePerpsStore.getState(), 'setCloseOnly');
     const prevAvailability = mockAvailabilityValue;
     try {
