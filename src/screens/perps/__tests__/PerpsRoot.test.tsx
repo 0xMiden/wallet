@@ -5,6 +5,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { HIDE_BALANCES_STORAGE_KEY } from 'lib/markets/hooks';
 import { makeWatchlistKey, useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
 import { preloadStorage, putToStorage } from 'lib/miden/front/storage';
+import { hapticSelection } from 'lib/mobile/haptics';
 import { usePerpsStore } from 'lib/perps/store';
 import type { PerpsBurnerAccountSnapshot } from 'lib/perps/types';
 import { beginFlow } from 'lib/telemetry';
@@ -321,6 +322,24 @@ describe('PerpsRoot', () => {
     } finally {
       useMarketsWatchlistStore.setState({ items: watched });
     }
+  });
+
+  it('plays a selection haptic only when the user changes the market filter', () => {
+    render(<PerpsRoot />);
+    const all = screen.getByTestId('perps-filter-all');
+    const volume = screen.getByTestId('perps-filter-volume');
+
+    fireEvent.click(all);
+    expect(hapticSelection).not.toHaveBeenCalled();
+
+    fireEvent.click(volume);
+    expect(volume).toHaveAttribute('aria-selected', 'true');
+    expect(hapticSelection).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(volume);
+    act(() => window.dispatchEvent(new CustomEvent('markets-tab-reset')));
+    expect(all).toHaveAttribute('aria-selected', 'true');
+    expect(hapticSelection).toHaveBeenCalledTimes(1);
   });
 
   it('keeps portfolio card, switcher, settings, and Withdraw/History visible when needsOnboarding is true with exposure or prior terms', () => {
