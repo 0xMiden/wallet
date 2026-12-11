@@ -190,6 +190,153 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     };
   }
 
+  function seedFixtureInboxEvent(
+    profileId: string,
+    eventId: string,
+    createdAt: number,
+    expiresAt: number | null = null
+  ) {
+    d1.db
+      .prepare(
+        `INSERT INTO inbox_events (event_id, profile_id, kind, category, severity, redacted_title, redacted_body, route, created_at, expires_at)
+         VALUES (?, ?, 'price_target', 'prices', 'normal', 'Price alert', 'Open Wallet', '/alerts', ?, ?)`
+      )
+      .run(eventId, profileId, createdAt, expiresAt);
+  }
+
+  it('retires the previous device rules and Inbox receipts when the same provider token moves profiles', async () => {
+    const previous = await loginAs(makeIdentity(107));
+    const next = await loginAs(makeIdentity(108));
+    const deviceId = 'fixture_shared_install';
+    const siblingId = 'fixture_retained_sibling';
+    const push = { platform: 'android', pushToken: VALID_FCM_TOKEN } as const;
+    const previousReg = await registerWorkerFixtureDevice(previous.accessToken, deviceId, push);
+    const siblingReg = await registerWorkerFixtureDevice(previous.accessToken, siblingId);
+    const nextReg = await registerWorkerFixtureDevice(next.accessToken, deviceId);
+    const sync = (accessToken: string, id: string, registrationId: string, rule: ReturnType<typeof pauseFixtureRule>) =>
+      req('PUT', '/v1/rules/sync', { deviceId: id, registrationId, snapshotRevision: 1, rules: [rule] }, accessToken);
+    expect(
+      (await sync(previous.accessToken, deviceId, previousReg, pauseFixtureRule('fixture_retired', 'BTC', '100', nowMs)))
+        .status
+    ).toBe(200);
+    expect(
+      (await sync(previous.accessToken, siblingId, siblingReg, pauseFixtureRule('fixture_sibling', 'ETH', '100', nowMs)))
+        .status
+    ).toBe(200);
+    expect(
+      (await sync(next.accessToken, deviceId, nextReg, pauseFixtureRule('fixture_new_owner', 'BTC', '200', nowMs)))
+        .status
+    ).toBe(200);
+
+    seedFixtureInboxEvent(previous.profileId, 'fixture_previous_event', nowMs - 1);
+    seedFixtureInboxEvent(next.profileId, 'fixture_next_event', nowMs - 1);
+    const ack = (accessToken: string, deviceId: string, registrationId: string, eventId: string) =>
+      req('POST', '/v1/inbox/ack', { deviceId, registrationId, ids: [eventId] }, accessToken);
+    expect((await ack(previous.accessToken, deviceId, previousReg, 'fixture_previous_event')).status).toBe(200);
+    expect((await ack(previous.accessToken, siblingId, siblingReg, 'fixture_previous_event')).status).toBe(200);
+    expect((await ack(next.accessToken, deviceId, nextReg, 'fixture_next_event')).status).toBe(200);
+    expect(d1.db.prepare('SELECT COUNT(*) AS count FROM inbox_event_acks').get()).toEqual({ count: 3 });
+
+    expect(await registerWorkerFixtureDevice(next.accessToken, deviceId, push)).toBe(nextReg);
+    const devices = (profileId: string) =>
+      d1.db.prepare('SELECT device_id FROM devices WHERE profile_id = ?').all(profileId);
+    expect(devices(previous.profileId)).toEqual([{ device_id: siblingId }]);
+    expect(devices(next.profileId)).toEqual([{ device_id: deviceId }]);
+
+    const evaluation = await evaluateActiveRules(
+      d1,
+      env,
+      { spotPrices: { BTC: { price: 150 }, ETH: { price: 150 } } },
+      nowMs,
+      transports
+    );
+    const rules = (profileId: string) =>
+      d1.db.prepare('SELECT rule_id FROM rules WHERE profile_id = ? ORDER BY rule_id').all(profileId);
+    const receipts = (profileId: string) =>
+      d1.db.prepare('SELECT device_id FROM inbox_event_acks WHERE profile_id = ? ORDER BY device_id').all(profileId);
+    expect({
+      previousRules: rules(previous.profileId),
+      previousReceipts: receipts(previous.profileId),
+      triggered: evaluation.triggered
+    }).toEqual({
+      previousRules: [{ rule_id: 'fixture_sibling' }],
+      previousReceipts: [{ device_id: siblingId }],
+      triggered: 1
+    });
+    expect(rules(next.profileId)).toEqual([{ rule_id: 'fixture_new_owner' }]);
+    expect(receipts(next.profileId)).toEqual([{ device_id: deviceId }]);
+    expect(
+      d1.db.prepare('SELECT rule_id FROM inbox_events WHERE profile_id = ? AND rule_id IS NOT NULL').all(previous.profileId)
+    ).toEqual([{ rule_id: 'fixture_sibling' }]);
+  });
+
+  it('retains delivery dedup for the same held settlement after a week', async () => {
+    const { accessToken, profileId } = await loginAs(makeIdentity(109));
+    await registerWorkerFixtureDevice(accessToken, 'fixture_long_settlement');
+    const rule = {
+      id: 'fixture_held_settlement',
+      kind: 'prediction_settlement',
+      category: 'predictions',
+      network: 'mainnet',
+      updatedAt: nowMs,
+      params: { burnerAddress: '0x1111111111111111111111111111111111111111', outcomeIds: [42] }
+    };
+    const fillRule = {
+      ...rule,
+      id: 'fixture_prediction_fill',
+      kind: 'prediction_fill',
+      params: { burnerAddress: rule.params.burnerAddress }
+    };
+    expect((await req('PUT', '/v1/rules/sync', { rules: [rule, fillRule] }, accessToken)).status).toBe(200);
+    const settled = { settledOutcomes: [42] };
+    const first = {
+      ...settled,
+      predictionFills: { [rule.params.burnerAddress]: [{ outcomeId: 42, tid: 1 }] }
+    };
+    expect((await evaluateActiveRules(d1, env, first, nowMs, transports)).triggered).toBe(2);
+    const weekMs = 7 * 24 * 60 * 60 * 1000;
+    const settlementExpiry = nowMs + 365 * 24 * 60 * 60 * 1000;
+    const receipts = () =>
+      d1.db.prepare('SELECT rule_id, expires_at FROM deliveries WHERE profile_id = ? ORDER BY rule_id').all(profileId);
+    expect(receipts()).toEqual([
+      { rule_id: rule.id, expires_at: settlementExpiry },
+      { rule_id: fillRule.id, expires_at: nowMs + weekMs }
+    ]);
+
+    nowMs += weekMs + 1;
+    await evaluateActiveRules(d1, env, { settledOutcomes: [] }, nowMs, transports);
+    expect(receipts()).toEqual([{ rule_id: rule.id, expires_at: settlementExpiry }]);
+    expect((await evaluateActiveRules(d1, env, settled, nowMs, transports)).triggered).toBe(0);
+    expect(d1.db.prepare('SELECT rule_id FROM inbox_events WHERE profile_id = ? ORDER BY rule_id').all(profileId)).toEqual([
+      { rule_id: rule.id },
+      { rule_id: fillRule.id }
+    ]);
+  });
+
+  it.each(['fresh page', 'cursor page'] as const)(
+    'keeps expired Inbox events out of a %s before the retention sweep',
+    async page => {
+      const { accessToken, profileId } = await loginAs(makeIdentity(110));
+      const deviceId = 'fixture_retention_inbox';
+      const registrationId = await registerWorkerFixtureDevice(accessToken, deviceId);
+      seedFixtureInboxEvent(profileId, 'fixture_fresh_expired', nowMs - 1, nowMs);
+      seedFixtureInboxEvent(profileId, 'fixture_valid', nowMs - 2, nowMs + 1);
+      seedFixtureInboxEvent(profileId, 'fixture_older_expired', nowMs - 3, nowMs - 1);
+      seedFixtureInboxEvent(profileId, 'fixture_legacy', nowMs - 4);
+      const query = new URLSearchParams({ deviceId, registrationId });
+      if (page === 'cursor page') {
+        query.set('beforeCreatedAt', String(nowMs - 2));
+        query.set('beforeEventId', 'fixture_valid');
+      }
+
+      const inbox = await req('GET', `/v1/inbox?${query}`, undefined, accessToken);
+      expect(inbox.status).toBe(200);
+      expect(inbox.json.items.map((item: { id: string }) => item.id)).toEqual(
+        page === 'fresh page' ? ['fixture_valid', 'fixture_legacy'] : ['fixture_legacy']
+      );
+    }
+  );
+
   it.each(['spot_price_target', 'spot_pct_move_24h'] as const)(
     'keeps ticker-only %s alerts in the Inbox and routes an explicit faucet to Trade',
     async kind => {

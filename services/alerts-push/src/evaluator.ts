@@ -88,6 +88,7 @@ const BINANCE_VISION_API = 'https://data-api.binance.vision/api/v3/ticker/24hr';
 const KRAKEN_PRICE_API = 'https://api.kraken.com/0/public/Ticker';
 const INBOX_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 const DELIVERY_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+const SETTLEMENT_DELIVERY_RETENTION_MS = 365 * 24 * 60 * 60 * 1000;
 const CRON_LEASE_MS = 55_000;
 const SPOT_FALLBACK_BUDGET_MS = 12_000;
 const CRON_MARKET_BUDGET_MS = 25_000;
@@ -1436,7 +1437,7 @@ export async function evaluateActiveRules(
         rule.rule_id,
         severity,
         nowMs,
-        nowMs + DELIVERY_RETENTION_MS,
+        nowMs + (rule.kind === 'prediction_settlement' ? SETTLEMENT_DELIVERY_RETENTION_MS : DELIVERY_RETENTION_MS),
         ...guardBindings(rule)
       );
 
