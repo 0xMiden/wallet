@@ -11,6 +11,7 @@ import { _setSwapTokensForTest } from 'lib/miden/swap/tokens';
 import { usePerpsStore } from 'lib/perps/store';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
 import { usePredictionsStore } from 'lib/predictions/store';
+import type { PredictionOutcomeMarket } from 'lib/predictions/types';
 import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
 import { navigate } from 'lib/woozie';
@@ -985,10 +986,14 @@ describe('AlertsHub', () => {
     let mixedRuleId = '';
     act(() => {
       usePerpsStore.setState({ mids: { BTC: '90000', AVAX: '0', kPEPE: '123.45' }, hasAnyExposure: true });
-      usePredictionsStore.setState({
-        hasAnyExposure: true,
-        markets: [{ outcomeId: 77, title: 'M77', yesPx: '0.6', noPx: '0.4', sideSpecs: {} }]
-      });
+      const outcomeWithoutSideMetadata = {
+        outcomeId: 77,
+        title: 'M77',
+        yesPx: '0.6',
+        noPx: '0.4',
+        sideSpecs: {}
+      } as unknown as PredictionOutcomeMarket;
+      usePredictionsStore.setState({ hasAnyExposure: true, markets: [outcomeWithoutSideMetadata] });
       const rPct = useAlertsStore.getState().addRule({
         kind: 'perps_pct_move_24h',
         category: 'perps',
