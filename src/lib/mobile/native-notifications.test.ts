@@ -777,6 +777,30 @@ describe('native-notifications', () => {
       expect((updated?.snoozedUntilMs ?? 0) > Date.now()).toBe(true);
     });
 
+    it.each([
+      ['perps', 'perps_fill'],
+      ['predictions', 'prediction_fill']
+    ] as const)('forwards %s notification kind %s for the fill action', async (category, kind) => {
+      mockPushAlertsAvailable = true;
+      const payload = {
+        notificationId: 2042,
+        title: 'Order fill',
+        body: 'Open Wallet',
+        route: '/alerts',
+        category,
+        kind,
+        severity: 'normal',
+        channelId: 'miden_price_alerts',
+        alertId: 'fill-alert',
+        network: 'mainnet',
+        silent: false
+      } as const;
+
+      await showMobileAlertNotification(payload);
+
+      expect(mockPushShowLocalAlert).toHaveBeenCalledWith(expect.objectContaining({ category, kind }));
+    });
+
     it('reports a native posting failure without retrying a suppressed alert', async () => {
       mockPushAlertsAvailable = true;
       const payload = {
