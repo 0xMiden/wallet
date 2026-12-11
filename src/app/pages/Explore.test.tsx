@@ -313,7 +313,8 @@ jest.mock('lib/miden/front', () => ({
   useAccount: () => mockAccount,
   useAllBalances: () => ({ data: mockAllBalances, mutate: mockMutateBalances, isLoading: mockBalancesLoading }),
   useAllTokensBaseMetadata: () => ({}),
-  useMidenContext: () => ({ signTransaction: mockSignTransaction })
+  useMidenContext: () => ({ signTransaction: mockSignTransaction }),
+  useNetwork: () => ({ id: jest.requireActual('lib/miden-chain/effective-endpoints').getEffectiveNetworkName() })
 }));
 
 jest.mock('lib/miden/front/claimable-notes', () => ({
@@ -341,9 +342,9 @@ const mockHapticLight = jest.mocked(hapticLight);
 // The hidden-token set is the real module store (`useHiddenTokens`); only its storage is stubbed.
 let mockStoredHiddenTokens: string[] | null = null;
 jest.mock('lib/miden/front/storage', () => ({
+  ...jest.requireActual('lib/miden/front/storage'),
   fetchFromStorage: jest.fn(),
   putToStorage: jest.fn(),
-  inStorageTurn: jest.requireActual('lib/miden/front/storage').inStorageTurn,
   onStorageChanged: jest.fn(() => () => {}),
   registerStorageReread: jest.fn()
 }));
