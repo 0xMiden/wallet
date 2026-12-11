@@ -600,7 +600,7 @@ describe('RewardsRoot & satellite components', () => {
       archivedAt: 3
     };
     seedStore({
-      state: makeState({ seasonId: 'season-2' }),
+      state: makeState({ seasonId: 'season-2', highWaterNowMs: 3 }),
       lastSeenRecapSeasonId: olderArchive.seasonId,
       archives: [
         olderArchive,
