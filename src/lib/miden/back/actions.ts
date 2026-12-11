@@ -1,5 +1,6 @@
 import { Buffer } from 'buffer';
 import PQueue from 'p-queue';
+import { validate as isUuid } from 'uuid';
 import { parseSignature, type Address, type Hex } from 'viem';
 import type { Runtime } from 'webextension-polyfill';
 
@@ -21,6 +22,7 @@ import {
   revertGuardianEndpointAfterDiscard as revertDiscardedGuardianEndpoint
 } from 'lib/miden/back/guardian-drift';
 import { maybeStartGuardianRecovery, releaseGuardianRecoveriesOnLock } from 'lib/miden/back/guardian-recovery';
+import { midenClientProxy, runsWasmInThisRealm } from 'lib/miden/back/miden-client-proxy';
 import * as PlatformUnlock from 'lib/miden/back/platform-unlock-store';
 import {
   toFront,
@@ -36,6 +38,21 @@ import {
   currentAccountUpdated
 } from 'lib/miden/back/store';
 import { Vault, type GuardianBindingPatch } from 'lib/miden/back/vault';
+import {
+  clearEphemeralClaimSecrets,
+  deleteEphemeralClaimSecret,
+  setEphemeralClaimSecret,
+  type EphemeralClaimFallbackCandidate
+} from 'lib/miden/claim-links/ephemeral-secrets';
+import { buildShareUrlsForSecretBundle } from 'lib/miden/claim-links/lifecycle';
+import { clearStagedIMessagePackets } from 'lib/miden/claim-links/share';
+import type {
+  BuildClaimPacketCreateInput,
+  ClaimPacketCreateOptions,
+  ClaimPacketSecretBundle,
+  IConsumeClaimPacketLink,
+  QueuedClaimPacketCreateResult
+} from 'lib/miden/claim-links/types';
 import type { PerpsBurnerMetadata } from 'lib/miden/perps-key/derive';
 import type { HyperliquidNetwork, HyperliquidUserActionPayload } from 'lib/miden/perps-key/hyperliquid-digest';
 import type { PerpsBurnerEvmWithdrawTarget } from 'lib/miden/perps-key/sign-rules';
@@ -50,6 +67,7 @@ import {
   uninstallRealmKeystore,
   withWasmClientLock
 } from 'lib/miden/sdk/miden-client';
+import type { AssertLive } from 'lib/miden/sdk/miden-client-interface';
 import {
   readSpendingLimit as readStoredSpendingLimit,
   saveSpendingLimit as saveStoredSpendingLimit
@@ -90,6 +108,7 @@ import {
   selectPredictionsConfig,
   selectPredictionsRelayConfig
 } from 'lib/remote-config/values';
+import { b64ToU8 } from 'lib/shared/helpers';
 import {
   BackupRefreshOutcome,
   BackupRefreshReason,
@@ -650,11 +669,13 @@ export async function lockForResetInTurn() {
     onBackupLock();
     // Synchronous fire-and-forget Perps teardown; never await inside WASM lock.
     onPerpsLock();
+    clearEphemeralClaimSecrets();
     locked();
     // Only the vault being locked gives up its insert-key sink; one an unlock in
     // flight just installed stays (#878).
     vault?.retire();
   });
+  await clearStagedIMessagePackets();
 }
 
 export function unlock(password?: string) {
@@ -2045,4 +2066,140 @@ export function prepareRecoveryTransaction(transactionId: string) {
 
 export function releaseRecoveryAuthorization(transactionId: string) {
   return clearRecoveryAuthorization(transactionId);
+}
+
+export function getClaimPacketSecret(packId: string): Promise<ClaimPacketSecretBundle | null> {
+  return withUnlocked(({ vault }) => vault.getClaimPacketSecret(packId));
+}
+
+export function stageEphemeralClaimSecret(
+  txId: string,
+  secretBase64: string,
+  fallbackCandidates?: ReadonlyArray<{ link: IConsumeClaimPacketLink; secretBase64: string }>
+): Promise<void> {
+  return withUnlocked(async () => {
+    if (!txId || typeof txId !== 'string') {
+      throw new PublicError('Invalid ephemeral claim secret token');
+    }
+    const bytes = b64ToU8(secretBase64);
+    if (bytes.length !== 32) {
+      bytes.fill(0);
+      throw new PublicError('Ephemeral claim secret must be 32 bytes');
+    }
+    const decodedFallbacks: EphemeralClaimFallbackCandidate[] = [];
+    try {
+      if (fallbackCandidates) {
+        for (const item of fallbackCandidates) {
+          const fbBytes = b64ToU8(item.secretBase64);
+          if (fbBytes.length !== 32) {
+            fbBytes.fill(0);
+            throw new PublicError('Ephemeral claim secret must be 32 bytes');
+          }
+          decodedFallbacks.push({ link: item.link, secretWordBytes32: fbBytes });
+        }
+      }
+      setEphemeralClaimSecret(txId, bytes, undefined, decodedFallbacks);
+    } finally {
+      bytes.fill(0);
+      for (const fb of decodedFallbacks) {
+        fb.secretWordBytes32.fill(0);
+      }
+    }
+  });
+}
+
+export async function deleteEphemeralClaimSecretByTxId(txId: string): Promise<void> {
+  deleteEphemeralClaimSecret(txId);
+}
+
+export function buildClaimPacketCreate(
+  input: BuildClaimPacketCreateInput,
+  options: ClaimPacketCreateOptions = {},
+  assertRequesterConnected?: () => void
+): Promise<QueuedClaimPacketCreateResult> {
+  return withUnlocked(async ({ vault }) => {
+    if (options.txId !== undefined && !isUuid(options.txId)) throw new PublicError('Invalid Red Packet transaction ID');
+    const requireCurrentVault = () =>
+      withUnlocked(({ vault: activeVault }) => {
+        if (activeVault !== vault) throw new PublicError('Wallet changed while preparing Red Packet');
+        return activeVault;
+      });
+    const recoverQueued = async (): Promise<QueuedClaimPacketCreateResult | undefined> => {
+      if (!options.txId) return;
+      const { claimPackets, transactions } = await import('../repo');
+      const transaction = await transactions.get(options.txId);
+      if (!transaction) return;
+      const packId = transaction.type === 'send' ? transaction.extraInputs?.claimPacket?.packId : undefined;
+      const packetRecord = packId ? await claimPackets.get(packId) : undefined;
+      if (
+        !packetRecord?.txId ||
+        (packetRecord.txId !== transaction.id && packetRecord.txId !== transaction.transactionId) ||
+        packetRecord.role !== 'sent' ||
+        packetRecord.network !== input.network ||
+        packetRecord.totalAmount !== input.totalAmount ||
+        !sameWalletAccountId(packetRecord.faucetId, input.faucetId) ||
+        !sameWalletAccountId(packetRecord.senderAccountId, input.accountId)
+      ) {
+        throw new PublicError('The Red Packet transaction ID is already in use');
+      }
+      const bundle = await requireCurrentVault().getClaimPacketSecret(packetRecord.packId);
+      if (!bundle) throw new PublicError('This packet is already queued. Open Red Packets to check its status.');
+      return { txId: options.txId, packetRecord, shareUrls: buildShareUrlsForSecretBundle(bundle) };
+    };
+
+    const queued = await recoverQueued();
+    if (queued) return queued;
+    const { queueBuiltRedPacket } = await import('../claim-links/queue');
+    const build = (assertLive?: AssertLive) => midenClientProxy.buildClaimPacketCreateRequest(input, assertLive);
+    const built = runsWasmInThisRealm()
+      ? await withWasmClientLock(
+          hold => build(step => assertWasmHoldCurrent(hold, 'in buildClaimPacketCreate', step)),
+          { label: 'claim-packet-create' }
+        )
+      : await build();
+    if (built.secretBundle.packId !== built.packetRecord.packId) {
+      throw new PublicError('Red Packet data does not match its saved bundle');
+    }
+    const authorization = options.spendingLimitAuthorization;
+    let saving: Promise<void> | undefined;
+    try {
+      return await queueBuiltRedPacket(
+        input,
+        built,
+        {
+          txId: options.txId,
+          delegateTransaction: options.delegateTransaction,
+          spendingLimitAuthorization:
+            authorization?.kind === 'usd'
+              ? { ...authorization, usdAmount: parseSerializedSpendingAmount(authorization.usdAmount) }
+              : authorization
+        },
+        () => {
+          assertRequesterConnected?.();
+          saving = requireCurrentVault().saveClaimPacketSecret(built.secretBundle);
+          return saving.then(() => assertRequesterConnected?.());
+        }
+      );
+    } catch (error) {
+      await saving
+        ?.then(
+          () => vault.discardUnqueuedClaimPacketSecret(built.packetRecord.packId),
+          () => {}
+        )
+        .catch(() => console.warn('[claim-links] Failed to discard an unqueued Red Packet bundle'));
+      if (error instanceof Error && error.name === 'ConstraintError') {
+        const existing = await recoverQueued();
+        if (existing) return existing;
+      }
+      throw error;
+    }
+  });
+}
+
+export function getClaimPacketSyncHeight(): Promise<number> {
+  return withUnlocked(() =>
+    runsWasmInThisRealm()
+      ? withWasmClientLock(() => midenClientProxy.getSyncHeight(), { label: 'claim-packet-sync-height' })
+      : midenClientProxy.getSyncHeight()
+  );
 }

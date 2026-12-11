@@ -38,6 +38,7 @@ test('selectSuitesForEvent skips cron-owned suites only on schedule and includes
     const selected = selectSuitesForEvent(event, 'release-e2e 42-1');
     assert.equal(selected.length, RELEASE_SUITES.length + 1);
     assert.equal(selected.filter(item => item.run).length, RELEASE_SUITES.length + 1);
+    assert.ok(selected.some(item => item.file === 'e2e-red-packets.yml' && item.run));
     assert.ok(selected.some(item => item.file === 'e2e-stress.yml' && item.run));
     const nightly = selected.find(item => item.file === NIGHTLY_SUITE.file);
     assert.deepEqual(nightly?.inputs, { request: 'release-e2e 42-1' });

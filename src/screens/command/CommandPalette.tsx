@@ -9,6 +9,8 @@ import { useMarketsCatalog, useEnsurePublicMarketQuotes } from 'lib/markets/hook
 import { resolvePerpsChange24hPct, selectUnifiedSearchResults } from 'lib/markets/selectors';
 import { deltaTextToneClass, formatCentsOrDash, formatPriceOrDash, formatSignedDeltaPct } from 'lib/markets/sparkline';
 import { hapticSelection } from 'lib/mobile/haptics';
+import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
+import { selectRedPacketsEnabled } from 'lib/remote-config/values';
 import { navigate } from 'lib/woozie';
 
 import type { CommandAction } from './command-routes';
@@ -23,6 +25,8 @@ type PaletteEntry = {
   icon: IconName;
   route: string;
 };
+
+type PaletteAction = CommandAction | 'explore' | 'redPackets';
 
 export function CommandPalette(props: {
   open: boolean;
@@ -45,19 +49,25 @@ function CommandPaletteContent({
   const { t } = useTranslation();
   const { spotRows, perpsMarkets, predictionMarkets, perpsAvailable, predictionsAvailable } = useMarketsCatalog();
   useEnsurePublicMarketQuotes({ needsPerps: open, needsPredictions: open });
+  const redPacketsEnabled = selectRedPacketsEnabled(useBridgeConfigSnapshot({ load: false }));
   const [query, setQuery] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const activeOption = useRef<HTMLButtonElement>(null);
 
-  const labelForAction = (action: CommandAction | 'explore') => {
+  const labelForAction = (action: PaletteAction) => {
     if (action === 'bridge') return t('commandBridge');
+    if (action === 'redPackets') return t('redPacketsTitle');
     return t(action);
   };
 
-  const navActions: readonly (readonly [CommandAction | 'explore', IconName])[] = useMemo(
-    () => [...COMMAND_ACTION_ICONS, ['explore', IconName.Explore] as const],
-    []
+  const navActions: readonly (readonly [PaletteAction, IconName])[] = useMemo(
+    () => [
+      ...COMMAND_ACTION_ICONS,
+      ...(redPacketsEnabled ? [['redPackets', IconName.Send] as const] : []),
+      ['explore', IconName.Explore] as const
+    ],
+    [redPacketsEnabled]
   );
 
   const entries = useMemo<PaletteEntry[]>(() => {
@@ -68,7 +78,8 @@ function CommandPaletteContent({
         id: action,
         label: labelForAction(action),
         icon,
-        route: action === 'explore' ? '/browser' : COMMAND_DESTINATIONS[action]
+        route:
+          action === 'explore' ? '/browser' : action === 'redPackets' ? '/red-packets' : COMMAND_DESTINATIONS[action]
       }));
 
     if (q.length > 0) {

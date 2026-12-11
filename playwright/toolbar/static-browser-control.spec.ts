@@ -113,6 +113,7 @@ for (const theme of ['light', 'dark'] as const) {
       });
       const panelCount = () => worker.evaluate(() => (Reflect.get(globalThis, 'sidePanelShown') ? 1 : 0));
       await persistDiagnostic('browser', { version: context.browser()?.version(), userAgent: await control.evaluate(() => navigator.userAgent) });
+      await control.bringToFront();
       await activate();
       await expect.poll(panelCount).toBe(1);
       await new Promise(resolve => setTimeout(resolve, 500));

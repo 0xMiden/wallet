@@ -9,6 +9,9 @@ export type CommandRoute =
 const actionRoutes: Record<string, CommandAction> = {
   '/send': 'send',
   '/send/review': 'send',
+  '/red-packets': 'send',
+  '/red-packets/create': 'send',
+  '/red-packets/claim': 'send',
   '/receive': 'receive',
   '/swap': 'swap',
   '/earn': 'earn',
