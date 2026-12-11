@@ -746,6 +746,50 @@ describe('clearClientStorage', () => {
 });
 
 describe('clearClientStorageAfterRestore', () => {
+  it.each(['succeeds', 'fails'])(
+    'continues a desktop Rewards purge after one key fails and keeps the original error when receipt cleanup %s',
+    async receiptCleanup => {
+      jest.mocked(isDesktop).mockReturnValue(true);
+      const keys = REWARDS_ALL_KV_KEYS.map(key => DESKTOP_STORAGE_PREFIX + key);
+      const failedKey = DESKTOP_STORAGE_PREFIX + REWARDS_STATE_STORAGE_KEY;
+      for (const key of keys) localStorage.setItem(key, 'old Rewards');
+      const vaultKey = DESKTOP_STORAGE_PREFIX + 'vault_check';
+      localStorage.setItem(vaultKey, 'restored vault');
+      const originalRemove = Storage.prototype.removeItem;
+      const removalError = new Error('Rewards state removal failed');
+      const remove = jest.spyOn(Storage.prototype, 'removeItem').mockImplementation(function (this: Storage, key) {
+        if (key === failedKey) throw removalError;
+        originalRemove.call(this, key);
+      });
+      if (receiptCleanup === 'fails') mockRewardsReceiptsClear.mockRejectedValueOnce(new Error('Receipt clear failed'));
+      const cleared = jest.fn();
+      const unsubscribe = onStorageCleared(cleared);
+
+      try {
+        const failure = await clearClientStorageAfterRestore().catch((error: unknown) => error);
+
+        expect({
+          attempted: remove.mock.calls.flat(),
+          retained: Object.keys(localStorage).sort(),
+          receiptClears: mockRewardsReceiptsClear.mock.calls.length,
+          rereads: mockReread.mock.calls.length,
+          announcements: cleared.mock.calls.length
+        }).toEqual({
+          attempted: keys,
+          retained: [failedKey, vaultKey].sort(),
+          receiptClears: 1,
+          rereads: 1,
+          announcements: 1
+        });
+        expect(localStorage.getItem(vaultKey)).toBe('restored vault');
+        expect(failure).toBe(removalError);
+      } finally {
+        unsubscribe();
+        remove.mockRestore();
+      }
+    }
+  );
+
   it.each(['mobile', 'extension'] as const)(
     'reports a failed Rewards state removal after attempting all Rewards keys and reconciling caches on %s',
     async platform => {
