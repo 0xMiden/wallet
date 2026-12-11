@@ -485,7 +485,6 @@ export const usePerpsStore = create<PerpsStoreState>()(
 
     async hydratePrefs() {
       if (isPerpsWalletScopeDisallowed()) return false;
-      void capturePrefsWalletFingerprint();
       const resetEpoch = prefsResetEpoch;
       const attachPromise = ensureExtensionStorageListener();
       if (attachPromise) {
