@@ -31,6 +31,7 @@ const mockTokenC = { symbol: 'CCC', faucetId: 'faucet-C', decimals: 8 };
 // Mutable module-level state driven per test (all `mock`-prefixed for hoisting).
 let mockRenderedRoutes: Array<{ name: string }>;
 let mockPathname = '/swap';
+let mockSearch = '';
 let mockNav: { navigateTo: jest.Mock; goBack: jest.Mock; cardStack: Array<{ name: string }> };
 let mockBackHandler: (() => boolean) | null;
 let mockWalletState: {
@@ -435,7 +436,7 @@ jest.mock('lib/woozie', () => ({
   navigate: (...args: unknown[]) => mockNavigate(...args),
   // The swap flow only reports while its route is showing, because the home
   // carousel keeps this screen mounted the whole time the wallet is open.
-  useLocation: () => ({ pathname: mockPathname }),
+  useLocation: () => ({ pathname: mockPathname, search: mockSearch }),
   HistoryAction: { Push: 'push', Replace: 'replace' }
 }));
 
@@ -507,6 +508,7 @@ beforeEach(() => {
   mockNativeFaucetId = 'MIDEN-ID';
   mockRenderedRoutes = [{ name: 'SwapAmounts' }, { name: 'ReviewSwap' }];
   mockPathname = '/swap';
+  mockSearch = '';
   swapFlowHandles.length = 0;
   mockBeginFlow.mockClear();
   mockNav = { navigateTo: jest.fn(), goBack: jest.fn(), cardStack: [{ name: 'SwapAmounts' }] };
@@ -634,6 +636,25 @@ const breachAssessment = (overrides: Record<string, unknown> = {}) => ({
 });
 
 describe('SwapFlow / SwapManager', () => {
+  it('selects a paired receive token when the mounted Swap flow opens an alert route', () => {
+    mockPathname = '/';
+    const { rerender } = render(<SwapFlow />);
+    expect(screen.getByTestId('sa-request-token')).toHaveTextContent('BBB');
+    mockPathname = '/swap';
+    mockSearch = '?to=faucet-C';
+    rerender(<SwapFlow />);
+    expect(screen.getByTestId('sa-offer-token')).toHaveTextContent('AAA');
+    expect(screen.getByTestId('sa-request-token')).toHaveTextContent('CCC');
+  });
+
+  it('keeps an in-progress swap when an alert requests another receive token', () => {
+    const { rerender } = render(<SwapFlow />);
+    setOffer('10');
+    mockSearch = '?to=faucet-C';
+    rerender(<SwapFlow />);
+    expect(screen.getByTestId('sa-request-token')).toHaveTextContent('BBB');
+  });
+
   it('opens the Command token picker without installing a changing Back handler', () => {
     render(
       <CommandFlowBackProvider>
