@@ -9,8 +9,6 @@ import { SeedPhraseStatus } from 'lib/shared/types';
 import { goBack, navigate } from 'lib/woozie';
 
 import { PRIVACY_POLICY_URL, TERMS_OF_USE_URL } from '../constants';
-// Import the component under test AFTER the mocks are declared.
-import Settings from './Settings';
 
 // ---------------------------------------------------------------------------
 // Mutable state used by the store / platform / motion mocks. Names are
@@ -333,6 +331,9 @@ jest.mock('./RecoverLockedFunds', () => ({
   __esModule: true,
   default: mockLayoutPage('recover-locked-funds')
 }));
+
+// Venue stores check the platform when Settings loads.
+const { default: Settings } = jest.requireActual<typeof import('./Settings')>('./Settings');
 
 const mockNavigate = navigate as jest.Mock;
 const mockGoBack = goBack as jest.Mock;
