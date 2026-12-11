@@ -182,6 +182,7 @@ export interface AlertInboxItem {
   route: string;
   primaryAction?: AlertPrimaryAction;
   createdAt: number;
+  remoteEventTimeUnknown?: true;
   readAt?: number;
 }
 

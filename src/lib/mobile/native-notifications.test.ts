@@ -1,10 +1,12 @@
 import { LocalNotifications } from '@capacitor/local-notifications';
-
 import { InAppBrowser } from '@miden/dapp-browser';
+
 import {
   dispatchAlertEvent,
+  ingestRemoteInboxItem,
   registerPlatformNotificationSink,
-  registerUnreadBadgeUpdater
+  registerUnreadBadgeUpdater,
+  settlePendingOsSnoozes
 } from 'lib/alerts/dispatcher';
 import { buildAlertScopeKey, useAlertsStore } from 'lib/alerts/store';
 import { hapticSuccess } from 'lib/mobile/haptics';
@@ -58,6 +60,17 @@ jest.mock('@capacitor/core', () => ({
   })
 }));
 
+const mockPreferences = new Map<string, string>();
+
+jest.mock('@capacitor/preferences', () => ({
+  Preferences: {
+    get: async ({ key }: { key: string }) => ({ value: mockPreferences.get(key) ?? null }),
+    set: async ({ key, value }: { key: string; value: string }) => {
+      mockPreferences.set(key, value);
+    }
+  }
+}));
+
 jest.mock('@capacitor/local-notifications', () => ({
   LocalNotifications: {
     checkPermissions: jest.fn(),
@@ -109,6 +122,7 @@ const mockIsAndroid = isAndroid as jest.MockedFunction<typeof isAndroid>;
 describe('native-notifications', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockPreferences.clear();
     mockPushConsumePendingAction.mockReset().mockResolvedValue({ actions: [] });
     mockPushAlertsAvailable = false;
     resetMobileNavigationReadyForTests();
@@ -596,6 +610,53 @@ describe('native-notifications', () => {
       (navigate as jest.Mock).mockClear();
       await capturedCallback!({ notification: { extra: { navigateTo: 'https://evil.example/steal' } } });
       expect(navigate).toHaveBeenCalledWith('/');
+    });
+
+    it('applies a cold native snooze only after its exact inbox event arrives', async () => {
+      const ctx = { accountPublicKey: 'pk_cold_snooze', network: 'mainnet' };
+      const scope = buildAlertScopeKey(ctx.accountPublicKey, ctx.network);
+      const store = useAlertsStore.getState();
+      const rule = store.addRule({
+        ...ctx,
+        kind: 'spot_price_target',
+        category: 'prices',
+        params: { symbol: 'BTC', direction: 'above', targetPrice: '100000', repeat: true }
+      });
+      const raw = {
+        id: 'evt_cold_snooze_other',
+        ruleId: rule.id,
+        ruleArmRev: rule.armRevision,
+        kind: 'price_target' as const,
+        category: 'prices' as const,
+        severity: 'normal' as const,
+        redactedTitle: 'Bread',
+        redactedBody: 'Open Bread to review the alert.',
+        createdAt: Date.now()
+      };
+      const latestRule = () => useAlertsStore.getState().rulesByScope[scope]?.find(item => item.id === rule.id);
+      mockPushAlertsAvailable = true;
+      mockPushConsumePendingAction.mockResolvedValueOnce({
+        actions: [{ type: 'snooze', route: '/alerts', alertId: 'evt_cold_snooze', ruleId: rule.id }]
+      });
+
+      await initNativeNotifications();
+      expect(mockPushConsumePendingAction).toHaveBeenCalledTimes(1);
+      expect(latestRule()?.snoozedUntilMs).toBeUndefined();
+      ingestRemoteInboxItem(raw, null, ctx);
+      await settlePendingOsSnoozes();
+      expect(latestRule()?.snoozedUntilMs).toBeUndefined();
+
+      ingestRemoteInboxItem({ ...raw, id: 'evt_cold_snooze', createdAt: undefined }, null, ctx);
+      await settlePendingOsSnoozes();
+      expect(latestRule()?.snoozedUntilMs).toBeUndefined();
+
+      ingestRemoteInboxItem({ ...raw, id: 'evt_cold_snooze' }, null, ctx);
+      await settlePendingOsSnoozes();
+      expect(latestRule()?.snoozedUntilMs).toBeGreaterThan(raw.createdAt);
+      const deadline = latestRule()?.snoozedUntilMs;
+      ingestRemoteInboxItem({ ...raw, id: 'evt_cold_snooze' }, null, ctx);
+      await settlePendingOsSnoozes();
+      expect(latestRule()?.snoozedUntilMs).toBe(deadline);
     });
 
     it('wires first-party PushAlerts plugin for dispatch, push token, badge count, and snooze action', async () => {

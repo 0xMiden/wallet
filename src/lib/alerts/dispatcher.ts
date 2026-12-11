@@ -1,11 +1,23 @@
 import isEqual from 'fast-deep-equal';
 
-import { detectLocalTimezone } from './constants';
+import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
+import { detectPerpsPlatform } from 'lib/remote-config/availability';
+import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
+
+import { ALERT_DEFAULT_SNOOZE_MS, detectLocalTimezone } from './constants';
 import { sanitizeAlertRoute } from './deep-link';
 import { deterministicNotificationId } from './engine';
 import { setPendingAlertDeepLink } from './pending-deep-link';
 import { isWithinQuietHours } from './quiet-hours';
-import { buildAlertScopeKey, useAlertsStore } from './store';
+import {
+  buildAlertScopeKey,
+  finishOsSnoozeClaim,
+  splitAlertScopeKey,
+  syncOsSnoozes,
+  useAlertsStore,
+  type OsSnoozeEnqueue,
+  type OsSnoozeRemoteClaim
+} from './store';
 import type {
   AlertCategory,
   AlertDispatchInput,
@@ -484,7 +496,9 @@ function buildIngestedRemoteInboxItem(
           }
         }
       : {}),
-    createdAt: typeof raw.createdAt === 'number' && Number.isFinite(raw.createdAt) ? raw.createdAt : Date.now(),
+    ...(typeof raw.createdAt === 'number' && Number.isFinite(raw.createdAt) && raw.createdAt > 0
+      ? { createdAt: raw.createdAt }
+      : { createdAt: Date.now(), remoteEventTimeUnknown: true as const }),
     ...(typeof raw.readAt === 'number' ? { readAt: raw.readAt } : {})
   };
 }
@@ -498,21 +512,30 @@ export function ingestRemoteInboxItem(
   const item = buildIngestedRemoteInboxItem(raw, decryptedPayload, context);
   const existing = (useAlertsStore.getState().inboxByScope[scope] ?? []).find(candidate => candidate.id === item.id);
   if (existing) {
-    if (!decryptedPayload) return existing;
+    const verifiedTimeArrived = existing.remoteEventTimeUnknown && !item.remoteEventTimeUnknown;
+    if (!decryptedPayload && !verifiedTimeArrived) {
+      void settlePendingOsSnoozes();
+      return existing;
+    }
     const next: AlertInboxItem = {
-      ...item,
-      ...(Number.isFinite(raw.createdAt) ? {} : { createdAt: existing.createdAt }),
+      ...(decryptedPayload ? item : existing),
+      createdAt: item.remoteEventTimeUnknown ? existing.createdAt : item.createdAt,
       ...(typeof existing.readAt === 'number' ? { readAt: existing.readAt } : {})
     };
-    if (isEqual(existing, next)) return existing;
-    useAlertsStore.getState().recordInboxItem(scope, next);
-    syncUnreadBadge(scope);
-    return next;
+    if (!item.remoteEventTimeUnknown || !existing.remoteEventTimeUnknown) delete next.remoteEventTimeUnknown;
+    const unchanged = isEqual(existing, next);
+    if (!unchanged) {
+      useAlertsStore.getState().recordInboxItem(scope, next);
+      syncUnreadBadge(scope);
+    }
+    void settlePendingOsSnoozes();
+    return unchanged ? existing : next;
   }
 
   reconcileRemoteOneShotFire(scope, item, raw.createdAt);
   useAlertsStore.getState().recordInboxItem(scope, item);
   syncUnreadBadge(scope);
+  void settlePendingOsSnoozes();
   return item;
 }
 
@@ -577,4 +600,96 @@ function reconcileRemoteOneShotFire(scope: string, item: AlertInboxItem, eventCr
     },
     false
   );
+}
+
+const osSnoozeInflight = new Map<string, Promise<void>>();
+const MIN_REMOTE_SNOOZE_MS = 60_000;
+type OsSnoozeApi = typeof import('./api-client');
+
+function remoteSnoozeReady(scope: string, api: OsSnoozeApi): boolean {
+  const { accountPublicKey, network } = splitAlertScopeKey(scope);
+  if (accountPublicKey === 'anon' || runtimeLocked) return false;
+  if (runtimeAccountPublicKey && runtimeAccountPublicKey !== accountPublicKey) return false;
+  const { preferences, remoteSyncState } = useAlertsStore.getState();
+  const platform = detectPerpsPlatform();
+  const remoteConfig = getBridgeConfigSnapshot();
+  const endpoint = api.resolveAlertsApiUrl(remoteConfig, platform);
+  return Boolean(
+    endpoint &&
+    api.isRemoteAlertsEligible({ remoteConfig, preferences, platform }) &&
+    remoteSyncState.profileRegistered &&
+    remoteSyncState.deviceId &&
+    remoteSyncState.registrationId &&
+    remoteSyncState.registeredEndpoint === api.normalizeAlertsEndpoint(endpoint) &&
+    remoteSyncState.registeredAccountPublicKey === accountPublicKey &&
+    getEffectiveNetworkName() === network
+  );
+}
+
+async function executeOsSnoozeClaim(claim: OsSnoozeRemoteClaim, api: OsSnoozeApi): Promise<void> {
+  const durationRemaining = () => claim.tappedAt + ALERT_DEFAULT_SNOOZE_MS - Date.now();
+  const owner = useAlertsStore.getState().remoteSyncState;
+  const isCurrentWalletScope = () => {
+    const { inboxByScope, osSnoozeIntents, remoteSyncState } = useAlertsStore.getState();
+    const observed = inboxByScope[claim.scope]?.find(item => item.id === claim.eventId);
+    return (
+      durationRemaining() >= MIN_REMOTE_SNOOZE_MS &&
+      Date.now() < claim.claimUntil &&
+      osSnoozeIntents[claim.eventId]?.claimToken === claim.claimToken &&
+      remoteSyncState.deviceId === owner.deviceId &&
+      remoteSyncState.registrationId === owner.registrationId &&
+      remoteSyncState.registeredEndpoint === owner.registeredEndpoint &&
+      remoteSnoozeReady(claim.scope, api) &&
+      observed?.ruleId === claim.ruleId &&
+      observed.ruleArmRev === claim.ruleArmRev &&
+      !observed.remoteEventTimeUnknown
+    );
+  };
+
+  if (durationRemaining() < MIN_REMOTE_SNOOZE_MS) {
+    await finishOsSnoozeClaim(claim.eventId, claim.claimToken, 'stale');
+    return;
+  }
+  let applied = false;
+  try {
+    if (isCurrentWalletScope()) {
+      applied = await api.sharedAlertsApiClient.snoozeRule(
+        {
+          remoteConfig: getBridgeConfigSnapshot(),
+          preferences: useAlertsStore.getState().preferences,
+          platform: detectPerpsPlatform(),
+          resolveCurrentPreferences: () => useAlertsStore.getState().preferences,
+          resolveCurrentRemoteConfig: getBridgeConfigSnapshot,
+          isCurrentWalletScope
+        },
+        claim.ruleId,
+        durationRemaining(),
+        undefined,
+        claim.ruleArmRev
+      );
+    }
+  } catch {
+    // The alarm can reclaim this intent before the original deadline.
+  }
+  await finishOsSnoozeClaim(claim.eventId, claim.claimToken, applied ? 'applied' : 'retry');
+}
+
+export async function settlePendingOsSnoozes(enqueue?: OsSnoozeEnqueue): Promise<void> {
+  const api = await import('./api-client').catch(() => null);
+  const claims = await syncOsSnoozes(enqueue, Date.now(), scope => api !== null && remoteSnoozeReady(scope, api));
+  if (!api) return;
+  for (const claim of claims) {
+    const task = executeOsSnoozeClaim(claim, api).finally(() => {
+      osSnoozeInflight.delete(claim.claimToken);
+    });
+    osSnoozeInflight.set(claim.claimToken, task);
+  }
+}
+
+export async function waitForOsSnoozeClaims(): Promise<void> {
+  await Promise.all([...osSnoozeInflight.values()]);
+}
+
+export function resetOsSnoozeClaimsForTests(): void {
+  osSnoozeInflight.clear();
 }

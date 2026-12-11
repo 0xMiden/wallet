@@ -3,11 +3,12 @@ import { sanitizeAlertRoute } from 'lib/alerts/deep-link';
 import {
   getAlertsRuntimeContext,
   handleAlertNotificationTap,
+  settlePendingOsSnoozes,
   registerPlatformNotificationSink,
   registerUnreadBadgeUpdater,
   type PlatformNotificationPayload
 } from 'lib/alerts/dispatcher';
-import { buildAlertScopeKey, useAlertsStore } from 'lib/alerts/store';
+import { buildAlertScopeKey, resolveOsSnoozeTarget, useAlertsStore } from 'lib/alerts/store';
 import { isDesktop } from 'lib/platform';
 import { navigate } from 'lib/woozie';
 
@@ -100,22 +101,27 @@ export async function handleDesktopNavigateEvent(event: DesktopNavigatePayload |
 }
 
 export async function handleDesktopSnoozeEvent(event: DesktopSnoozePayload | undefined): Promise<void> {
+  const tappedAt = Date.now();
   if (!event) return;
   const store = useAlertsStore.getState();
   if (!store.hydrated) {
     await store.hydrate();
   }
-  const matched = findInboxMatch(event.alertId);
-  const ruleId = event.ruleId ?? matched?.ruleId;
-  if (!ruleId) return;
-  const fallbackNetwork = getAlertsRuntimeContext().network || 'mainnet';
-  const scope = findRuleScope(ruleId) ?? matched?.scopeKey ?? buildAlertScopeKey(null, fallbackNetwork);
-  const current = useAlertsStore.getState();
   if (event.alertId) {
-    current.snoozeInboxRule(scope, { ruleId, ruleArmRev: matched?.ruleArmRev, createdAt: matched?.createdAt ?? 0 });
-  } else {
-    current.snoozeRule(scope, ruleId, ALERT_DEFAULT_SNOOZE_MS);
+    const target = resolveOsSnoozeTarget(event.alertId, event.ruleId);
+    const ruleId = target.ruleId ?? event.ruleId;
+    await settlePendingOsSnoozes({
+      eventId: event.alertId,
+      tappedAt,
+      ...(target.scope ? { scope: target.scope } : {}),
+      ...(ruleId ? { ruleId } : {})
+    });
+    return;
   }
+  if (!event.ruleId) return;
+  const fallbackNetwork = getAlertsRuntimeContext().network || 'mainnet';
+  const scope = findRuleScope(event.ruleId) ?? buildAlertScopeKey(null, fallbackNetwork);
+  useAlertsStore.getState().snoozeRule(scope, event.ruleId, ALERT_DEFAULT_SNOOZE_MS);
 }
 
 export async function initDesktopAlertsBridge(): Promise<void> {
