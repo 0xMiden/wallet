@@ -1,0 +1,19 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+const source = readFileSync(resolve(__dirname, '../tests/mainnet/mainnet-predictions-loop.spec.ts'), 'utf8');
+
+describe('funded Predictions nightly production path', () => {
+  it('uses published Predictions funding without rewriting the configured market', () => {
+    expect(source).not.toMatch(/MAINNET_NIGHTLY_ONE_CLICK_URL|setEligibilityFixtureConfig|forgetFixtureConfig/);
+    expect(source).toContain('loadMainnetDocument()');
+    expect(source).toContain('parseBridgeConfig');
+  });
+
+  it('observes the normal consumer after withdrawal', () => {
+    const receipt = source.slice(source.indexOf("key: 'usable_receipt'"), source.indexOf('const postHl ='));
+    expect(receipt).toContain('pendingNoteTotal');
+    expect(receipt).toContain("message: 'Activity list did not render the Received +USDCX row'");
+    expect(receipt).not.toMatch(/__TEST_INTERCOM__|PROCESS_TRANSACTIONS_REQUEST|triggerSync\(/);
+  });
+});
