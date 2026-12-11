@@ -116,6 +116,52 @@ describe('updateTransactionStatus keeps the live evidence (#1081)', () => {
     ]);
     expect(row?.neverCommittedAt).toBe(5);
   });
+
+  // A single-key swap completes with the pick-time row. Its order note bytes come only from the crossing, so the
+  // completion must keep them: without them the order is never posted to the solver.
+  const swapExtra = { requestedFaucetId: 'wanted', requestedAmount: 20n };
+
+  it('a swap completion that forwards the pick-time row keeps the order note bytes the crossing wrote', async () => {
+    const picked = generating({ type: 'swap', extraInputs: swapExtra });
+    await Repo.transactions.put(picked);
+    await recordSubmitCrossing('tx-1', { orderNoteB64: 'AQID' }, attempt);
+    await updateTransactionStatus('tx-1', ITransactionStatus.Completed, {
+      ...picked,
+      extraInputs: { ...swapExtra, orderId: '42' },
+      displayMessage: 'Swapped'
+    });
+    const row = await read();
+    expect(row?.extraInputs?.orderNoteBytes).toEqual(new Uint8Array([1, 2, 3]));
+    expect(row?.extraInputs?.orderId).toBe('42');
+    expect(row?.extraInputs?.requestedFaucetId).toBe('wanted');
+  });
+
+  it('keeps the stored bytes when the completion forwards no extra inputs', async () => {
+    const picked = generating({ type: 'swap', extraInputs: swapExtra });
+    await Repo.transactions.put(picked);
+    await recordSubmitCrossing('tx-1', { orderNoteB64: 'AQID' }, attempt);
+    await updateTransactionStatus('tx-1', ITransactionStatus.Completed, {
+      ...picked,
+      extraInputs: undefined,
+      displayMessage: 'Swapped'
+    });
+    expect((await read())?.extraInputs?.orderNoteBytes).toEqual(new Uint8Array([1, 2, 3]));
+  });
+
+  it("keeps the stored bytes over an older attempt's bytes on the pick-time row", async () => {
+    const picked = generating({ type: 'swap', extraInputs: { ...swapExtra, orderNoteBytes: new Uint8Array([9]) } });
+    await Repo.transactions.put(picked);
+    await recordSubmitCrossing('tx-1', { orderNoteB64: 'AQID' }, attempt);
+    await updateTransactionStatus('tx-1', ITransactionStatus.Completed, { ...picked, displayMessage: 'Swapped' });
+    expect((await read())?.extraInputs?.orderNoteBytes).toEqual(new Uint8Array([1, 2, 3]));
+  });
+
+  it('adds no order note bytes when the stored row has none', async () => {
+    const picked = generating({ type: 'swap', extraInputs: swapExtra });
+    await Repo.transactions.put(picked);
+    await updateTransactionStatus('tx-1', ITransactionStatus.Completed, { ...picked, displayMessage: 'Swapped' });
+    expect((await read())?.extraInputs).not.toHaveProperty('orderNoteBytes');
+  });
 });
 
 describe('the Guardian pin and its retirement (#1081)', () => {
