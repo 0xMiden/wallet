@@ -256,8 +256,15 @@ describe('Alert Deep-Links & Account Mismatch Banner', () => {
     });
   });
 
-  it('opens CrossMarginRescueDrawer when ?action=add-margin lands on cross-margin position', async () => {
+  it('passes the exact alert ID to Deposit for the verified cross-margin burner', async () => {
     seedPerpsPosition('cross');
+    usePerpsStore.setState(state => ({
+      burners: [
+        ...state.burners,
+        { index: 1, address: '0x2222222222222222222222222222222222222222', alias: 'Selected', createdAt: 2 }
+      ],
+      activeBurnerIndex: 1
+    }));
     seedMarginAlert('alert-cross-margin', 'BTC');
     mockLocation = { pathname: '/perps/position/BTC', search: '?action=add-margin&alertId=alert-cross-margin' };
 
@@ -265,7 +272,7 @@ describe('Alert Deep-Links & Account Mismatch Banner', () => {
 
     await waitFor(() => expect(screen.getByTestId('cross-margin-rescue-drawer')).toBeInTheDocument());
     fireEvent.click(screen.getByTestId('cross-margin-deposit-btn'));
-    expect(navigate).toHaveBeenCalledWith({
+    expect(navigate).toHaveBeenLastCalledWith({
       pathname: '/perps/deposit',
       state: { alertId: 'alert-cross-margin' }
     });

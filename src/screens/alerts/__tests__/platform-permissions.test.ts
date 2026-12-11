@@ -239,12 +239,12 @@ describe('platform-permissions', () => {
     await Promise.resolve();
 
     const registrations = jest.mocked(sharedAlertsApiClient.registerDevice).mock.calls;
-    expect(registrations.map(([requested]) => requested.remoteConfig?.config?.alerts?.serviceUrl)).not.toContain(
-      permissionEndpoint
-    );
-    expect(registrations.every(([requested]) => enabled && requested.resolveCurrentRemoteConfig?.() === next)).toBe(
-      true
-    );
+    const expectedRegistration = [
+      expect.objectContaining({ remoteConfig: next, platform: 'ios' }),
+      expect.objectContaining({ pushToken: 'apns_fixture', accountPublicKey: 'pk_mob' })
+    ];
+    expect(registrations).toEqual(enabled ? [expectedRegistration] : []);
+    expect(registrations.map(([context]) => context.resolveCurrentRemoteConfig?.())).toEqual(enabled ? [next] : []);
   });
 
   it('checks and requests extension chrome.notifications and Notification API fallbacks', async () => {
