@@ -35,6 +35,7 @@ import { truncateAddress } from 'utils/string';
 
 import { PredictionsOnboarding } from './PredictionsOnboarding';
 import { usePredictionsRuntime } from './usePredictionsRuntime';
+import { buildPerpsSnapshotQuoteKey } from '../perps/usePerpsFundingQuote';
 
 const DEPOSIT_PRESETS = ['10', '25', '50', '100'] as const;
 
@@ -67,7 +68,7 @@ export const PredictionsDeposit: FC = () => {
   const [selectedRail, setSelectedRail] = useState<'near-intents' | 'usdcx-cctp'>('near-intents');
   const [selectedBurnerIdx, setSelectedBurnerIdx] = useState(activeBurnerIndex);
   const [amountUsd, setAmountUsd] = useState('');
-  const [quote, setQuote] = useState<PredictionsFundingQuote | null>(null);
+  const [quoteState, setQuoteState] = useState<{ key: string; quote: PredictionsFundingQuote } | null>(null);
   const [quoteFailed, setQuoteFailed] = useState(false);
   const [quotePending, setQuotePending] = useState(false);
   const [quoteAttempt, setQuoteAttempt] = useState(0);
@@ -96,7 +97,7 @@ export const PredictionsDeposit: FC = () => {
   snapshotRef.current = snapshot;
   const adapterRail = adapter?.rail ?? null;
   const effectiveRail = adapterRail ?? selectedRail;
-  const snapshotKey = `${snapshot.status}:${snapshot.network}:${Boolean(snapshot.config)}`;
+  const snapshotKey = useMemo(() => buildPerpsSnapshotQuoteKey(snapshot), [snapshot]);
 
   const walletUsdcBalance = useMemo(() => {
     if (!walletBalances) return null;
@@ -175,8 +176,26 @@ export const PredictionsDeposit: FC = () => {
   const exceedsWalletUsdc =
     walletUsdcBalance !== null && validPositiveAmount && new BigNumber(amountUsd).gt(walletUsdcBalance);
 
+  const requestKey = JSON.stringify([
+    snapshotKey,
+    accountPublicKey,
+    selectedBurnerIndex,
+    selectedBurnerAddress,
+    adapterRail,
+    amountUsd,
+    slippageBps,
+    quoteAttempt,
+    activated,
+    closeOnly,
+    needsOnboarding,
+    prefsHydrating,
+    validPositiveAmount,
+    exceedsWalletUsdc
+  ]);
+  const quote = quoteState?.key === requestKey ? quoteState.quote : null;
+
   useEffect(() => {
-    setQuote(null);
+    setQuoteState(null);
     setQuoteFailed(false);
     setQuotePending(false);
     setErrorMsg(null);
@@ -197,7 +216,7 @@ export const PredictionsDeposit: FC = () => {
         slippageBps
       })
       .then(res => {
-        if (!cancelled) setQuote(res);
+        if (!cancelled) setQuoteState({ key: requestKey, quote: res });
       })
       .catch(() => {
         if (!cancelled) setQuoteFailed(true);
@@ -212,15 +231,13 @@ export const PredictionsDeposit: FC = () => {
   }, [
     accountPublicKey,
     activated,
-    adapterRail,
     amountUsd,
     closeOnly,
     exceedsWalletUsdc,
-    quoteAttempt,
+    requestKey,
     selectedBurnerAddress,
     selectedBurnerIndex,
     slippageBps,
-    snapshotKey,
     needsOnboarding,
     prefsHydrating,
     validPositiveAmount
