@@ -3366,6 +3366,9 @@ export async function proveWithFallback<T>(
   delegateTransaction: boolean | undefined,
   liveness: ClientLiveness
 ): Promise<T> {
+  if (process.env.MIDEN_E2E_TEST === 'true' && process.env.MIDEN_E2E_NO_TRANSACTIONS === 'true') {
+    throw new Error('Transactions are disabled in this E2E build');
+  }
   recordProveTiming(`withProverFallback entered delegateTransaction=${delegateTransaction}`);
   const shouldDelegate = delegateTransaction === true;
 

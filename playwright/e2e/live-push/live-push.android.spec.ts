@@ -10,6 +10,7 @@ import { EmulatorControl } from '../android/helpers/emulator-control';
 
 import { dismissTelemetryConsent } from '../helpers/telemetry-consent';
 import { checkLivePushRelay, hasNewRelayNotification } from '../../../scripts/ci/e2e-live-push.mjs';
+import { AUTO_CONSUME_STORAGE_KEY } from '../../../src/lib/settings/constants';
 
 const PACKAGE = 'com.miden.wallet';
 const settings = '[data-testid="alerts-settings-tab"]';
@@ -46,6 +47,17 @@ test('receives a real FCM test notification in the Android notification center',
       if (!mnemonic) throw new Error('E2E_MAINNET_PLAIN_SEED is required for the mainnet push test');
       await wallet.waitFor('[data-testid="onboarding-welcome"]', { timeoutMs: 45_000 });
       expect(await wallet.evalJs('return document.documentElement.dataset.network;')).toBe(network);
+      expect(await wallet.evalJs('return window.__TEST_NO_TRANSACTIONS__;')).toBe(true);
+      const disableAutoConsume = () =>
+        cdp.evalAsync<boolean>(`
+          const done = arguments[0];
+          const key = ${JSON.stringify(AUTO_CONSUME_STORAGE_KEY)};
+          localStorage.setItem(key, 'false');
+          window.Capacitor.nativePromise('Preferences', 'set', { key, value: 'false' })
+            .then(() => window.Capacitor.nativePromise('Preferences', 'get', { key }))
+            .then(({ value }) => done(value === 'false' && localStorage.getItem(key) === 'false'), () => done(false));
+        `);
+      if (mainnet) expect(await disableAutoConsume()).toBe(true);
       // Seed the fixture on the build's network without running the onboarding mainnet migration.
       // The production Wallet registration still checks that the mainnet fixture is already admitted.
       const ready = await cdp.evalAsync<boolean>(
@@ -57,6 +69,8 @@ test('receives a real FCM test notification in the Android notification center',
         { timeoutMs: 120_000 }
       );
       if (!ready) throw new Error(`The ${network} E2E wallet could not be prepared`);
+      // Import clears the platform preferences mirror.
+      if (mainnet) expect(await disableAutoConsume()).toBe(true);
       await wallet.navigateHome();
       await dismissTelemetryConsent(wallet, { nextSurface: '[data-testid="explore-page"]', timeoutMs: 60_000 });
       await wallet.navigateTo('/settings/notifications');

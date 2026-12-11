@@ -102,6 +102,7 @@ jobs:
       - name: Build a Firebase-enabled Android APK from the release source
         env:
           ANDROID_FIREBASE_CONFIG_BASE64: ${{ secrets.ANDROID_FIREBASE_CONFIG_BASE64 }}
+          MIDEN_E2E_NO_TRANSACTIONS: 'true'
         shell: bash
         run: |
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
