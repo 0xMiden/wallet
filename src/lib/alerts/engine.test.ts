@@ -201,7 +201,23 @@ describe('alerts evaluation engine', () => {
       network: 'mainnet'
     });
     expect(kPepeMargin.route).toBe('/perps/position/kPEPE?action=add-margin');
+    expect(kPepeMargin.primaryAction?.route).toBe('/perps/position/kPEPE?action=add-margin');
     expect(kPepeMargin.detailedTitle).toContain('kPEPE');
+    const burnerAddress = '0x1111111111111111111111111111111111111111';
+    const namedBurner = buildMarginHealthDispatch({
+      coin: 'kPEPE',
+      distancePct: 4.5,
+      urgent: true,
+      accountPublicKey: 'pk_1',
+      network: 'mainnet',
+      burnerAddress
+    });
+    expect(namedBurner.burnerAddress).toBe(burnerAddress);
+    expect(namedBurner.route).toBe('/perps/position/kPEPE?action=add-margin');
+    expect(namedBurner.primaryAction?.route).toBe(namedBurner.route);
+    expect(
+      `${namedBurner.route} ${namedBurner.redactedTitle} ${namedBurner.redactedBody} ${namedBurner.detailedTitle} ${namedBurner.detailedBody}`
+    ).not.toContain(burnerAddress);
 
     // Prediction odds (0..100%)
     const predRule: AlertRuleBase<'prediction_odds_target'> = {

@@ -168,6 +168,8 @@ export interface AlertInboxItem {
   dedupKey: string;
   ruleId?: string;
   ruleArmRev?: number;
+  /** Local trading address proven by an unlocked inbox item or decrypted remote detail. Never a route or OS field. */
+  burnerAddress?: string;
   kind: AlertInboxKind;
   category: AlertCategory;
   severity: AlertSeverity;
@@ -209,6 +211,8 @@ export interface AlertDispatchInput {
   entityKey: string;
   dedupKey: string;
   ruleId?: string;
+  /** Local trading address for a margin alert. Kept off the route, title, and body. */
+  burnerAddress?: string;
   kind: AlertInboxKind;
   category: AlertCategory;
   severity: AlertSeverity;
