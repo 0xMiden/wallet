@@ -1,5 +1,7 @@
 import Capacitor
+import MessageUI
 import Messages
+import UIKit
 import XCTest
 @testable import App
 
@@ -454,22 +456,29 @@ final class RedPacketExtensionTests: XCTestCase {
         XCTAssertEqual(components.queryItems?.first(where: { $0.name == "body" })?.value, body)
     }
 
-    func testMessengerShareDispatchesSampleContentThroughNativeRoutes() throws {
+    @MainActor
+    func testMessengerShareDispatchesSampleContentThroughNativeRoutes() async throws {
         let plugin = MessengerShareProbe()
         let link = "https://example.test/share#preview=one&label=two"
         let text = "Gift + note"
         let body = "\(text)\n\(link)"
 
-        try shareWithMessenger(plugin, channel: "imessage", url: link, text: text, opened: true)
+        var messageReply: [String: Bool]?
+        try beginMessengerShare(plugin, channel: "imessage", url: link, text: text) { messageReply = $0 }
+        await drainMainQueue()
         XCTAssertEqual(plugin.messageBody, body)
         XCTAssertNil(plugin.openedUrl)
+        let composer = try XCTUnwrap(plugin.presenter.composers.first)
+        plugin.finishMessageComposer(composer, result: .sent)
+        composer.completeDismissal()
+        XCTAssertEqual(messageReply, ["opened": true])
 
         let schemes: [(String, String, String, [URLQueryItem])] = [
             ("telegram", "tg", "msg_url", [URLQueryItem(name: "url", value: link), URLQueryItem(name: "text", value: text)]),
             ("whatsapp", "whatsapp", "send", [URLQueryItem(name: "text", value: body)]),
         ]
         for (channel, scheme, host, query) in schemes {
-            try shareWithMessenger(plugin, channel: channel, url: link, text: text, opened: true)
+            try await shareWithMessenger(plugin, channel: channel, url: link, text: text, opened: true)
             let url = try XCTUnwrap(plugin.openedUrl)
             let components = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
             XCTAssertEqual(components.scheme, scheme)
@@ -478,52 +487,135 @@ final class RedPacketExtensionTests: XCTestCase {
         }
     }
 
-    func testMessengerShareReportsUnavailableTargetsWithoutLaunching() throws {
+    @MainActor
+    func testMessengerShareReportsUnavailableTargetsWithoutLaunching() async throws {
         let plugin = MessengerShareProbe()
         plugin.canCompose = false
         plugin.canOpen = false
 
         for (channel, scheme) in [("imessage", "sms"), ("telegram", "tg"), ("whatsapp", "whatsapp")] {
-            try shareWithMessenger(plugin, channel: channel, url: "https://example.test/share", text: "", opened: false)
+            try await shareWithMessenger(plugin, channel: channel, url: "https://example.test/share", text: "", opened: false)
             XCTAssertEqual(plugin.checkedUrl?.scheme, scheme)
             XCTAssertNil(plugin.openedUrl)
         }
     }
 
+    @MainActor
+    func testMessengerShareKeepsTheActiveCallUntilItsComposerDismisses() async throws {
+        let plugin = MessengerShareProbe()
+        let link = "https://example.test/share"
+        var firstReplies: [[String: Bool]] = []
+        var overlappingReplies: [[String: Bool]] = []
+        var dismissingReplies: [[String: Bool]] = []
+
+        try beginMessengerShare(plugin, channel: "imessage", url: link, text: "First") { firstReplies.append($0) }
+        await drainMainQueue()
+        let composer = try XCTUnwrap(plugin.presenter.composers.first)
+
+        try beginMessengerShare(plugin, channel: "imessage", url: link, text: "Overlap") { overlappingReplies.append($0) }
+        await drainMainQueue()
+        XCTAssertEqual(overlappingReplies, [["opened": false, "busy": true]])
+        XCTAssertEqual(plugin.presenter.composers.count, 1)
+
+        plugin.finishMessageComposer(composer, result: .sent)
+        plugin.finishMessageComposer(composer, result: .sent)
+        XCTAssertEqual(composer.dismissalCount, 1)
+        XCTAssertTrue(firstReplies.isEmpty)
+        try beginMessengerShare(plugin, channel: "imessage", url: link, text: "Dismissing") { dismissingReplies.append($0) }
+        await drainMainQueue()
+        XCTAssertEqual(dismissingReplies, [["opened": false, "busy": true]])
+        XCTAssertEqual(plugin.presenter.composers.count, 1)
+        XCTAssertNil(plugin.checkedUrl)
+        XCTAssertNil(plugin.openedUrl)
+
+        composer.completeDismissal()
+        XCTAssertEqual(firstReplies, [["opened": true]])
+    }
+
+    @MainActor
+    func testMessengerShareIgnoresCallbacksFromForeignAndFinishedComposers() async throws {
+        let plugin = MessengerShareProbe()
+        let link = "https://example.test/share"
+        var firstReplies: [[String: Bool]] = []
+        var nextReplies: [[String: Bool]] = []
+
+        try beginMessengerShare(plugin, channel: "imessage", url: link, text: "First") { firstReplies.append($0) }
+        await drainMainQueue()
+        let first = try XCTUnwrap(plugin.presenter.composers.first)
+        let foreign = MessageComposerProbe()
+        plugin.finishMessageComposer(foreign, result: .failed)
+        foreign.completeDismissal()
+        XCTAssertEqual(foreign.dismissalCount, 1)
+        XCTAssertTrue(firstReplies.isEmpty)
+
+        plugin.finishMessageComposer(first, result: .sent)
+        first.completeDismissal()
+        XCTAssertEqual(firstReplies, [["opened": true]])
+
+        try beginMessengerShare(plugin, channel: "imessage", url: link, text: "Next") { nextReplies.append($0) }
+        await drainMainQueue()
+        XCTAssertEqual(plugin.presenter.composers.count, 2)
+        let next = try XCTUnwrap(plugin.presenter.composers.last)
+        plugin.finishMessageComposer(first, result: .cancelled)
+        first.completeDismissal()
+        XCTAssertTrue(nextReplies.isEmpty)
+        XCTAssertEqual(firstReplies, [["opened": true]])
+
+        plugin.finishMessageComposer(next, result: .failed)
+        next.completeDismissal()
+        XCTAssertEqual(nextReplies, [["opened": false]])
+    }
+
+    @MainActor
     private func shareWithMessenger(
         _ plugin: MessengerShareProbe, channel: String, url: String, text: String, opened: Bool
+    ) async throws {
+        var reply: [String: Bool]?
+        try beginMessengerShare(plugin, channel: channel, url: url, text: text) { reply = $0 }
+        await drainMainQueue()
+        XCTAssertEqual(reply?["opened"], opened)
+    }
+
+    private func beginMessengerShare(
+        _ plugin: MessengerShareProbe, channel: String, url: String, text: String, receive: @escaping ([String: Bool]) -> Void
     ) throws {
-        let resolved = expectation(description: "\(channel) share resolves")
         let call = try XCTUnwrap(CAPPluginCall(
-            callbackId: channel,
+            callbackId: UUID().uuidString,
             methodName: "shareToMessenger",
             options: ["channel": channel, "url": url, "text": text],
             success: { result, _ in
-                XCTAssertEqual(result?.data?["opened"] as? Bool, opened)
-                resolved.fulfill()
+                receive(result?.data as? [String: Bool] ?? [:])
             },
             error: { error in
                 XCTFail("Unexpected messenger error: \(String(describing: error?.message))")
-                resolved.fulfill()
             }
         ))
         plugin.shareToMessenger(call)
-        wait(for: [resolved], timeout: 2)
+    }
+
+    private func drainMainQueue() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            DispatchQueue.main.async { continuation.resume() }
+        }
     }
 }
 
 private final class MessengerShareProbe: MessengerSharePlugin {
+    @MainActor lazy var presenter = MessagePresenterProbe()
     var canCompose = true
     var canOpen = true
     var messageBody: String?
     var checkedUrl: URL?
     var openedUrl: URL?
 
-    override func presentMessageComposer(call: CAPPluginCall, body: String) -> Bool {
-        guard canCompose else { return false }
+    override func messagePresenter() -> UIViewController? {
+        presenter
+    }
+
+    override func makeMessageComposer(body: String) -> UIViewController? {
+        guard canCompose else { return nil }
         messageBody = body
-        call.resolve(["opened": true])
-        return true
+        return MessageComposerProbe()
     }
 
     override func canOpenUrl(_ url: URL) -> Bool {
@@ -534,5 +626,34 @@ private final class MessengerShareProbe: MessengerSharePlugin {
     override func openUrl(_ url: URL, completion: @escaping (Bool) -> Void) {
         openedUrl = url
         completion(true)
+    }
+}
+
+private final class MessagePresenterProbe: UIViewController {
+    private(set) var composers: [MessageComposerProbe] = []
+
+    override func present(_ controller: UIViewController, animated: Bool, completion: (() -> Void)? = nil) {
+        guard let composer = controller as? MessageComposerProbe else {
+            XCTFail("Expected a synthetic composer")
+            return
+        }
+        composers.append(composer)
+        completion?()
+    }
+}
+
+private final class MessageComposerProbe: UIViewController {
+    private(set) var dismissalCount = 0
+    private var dismissals: [() -> Void] = []
+
+    override func dismiss(animated: Bool, completion: (() -> Void)? = nil) {
+        dismissalCount += 1
+        if let completion { dismissals.append(completion) }
+    }
+
+    func completeDismissal() {
+        let completions = dismissals
+        dismissals.removeAll()
+        completions.forEach { $0() }
     }
 }

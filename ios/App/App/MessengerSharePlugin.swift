@@ -73,13 +73,24 @@ public class MessengerSharePlugin: CAPPlugin, CAPBridgedPlugin, MFMessageCompose
 
     @MainActor
     func presentMessageComposer(call: CAPPluginCall, body: String) -> Bool {
-        guard MFMessageComposeViewController.canSendText(), let presenter = bridge?.viewController else { return false }
-        let composer = MFMessageComposeViewController()
-        composer.messageComposeDelegate = self
-        composer.body = body
+        guard let presenter = messagePresenter(), let composer = makeMessageComposer(body: body) else { return false }
         pendingMessageCall = call
         presenter.present(composer, animated: true)
         return true
+    }
+
+    @MainActor
+    func messagePresenter() -> UIViewController? {
+        bridge?.viewController
+    }
+
+    @MainActor
+    func makeMessageComposer(body: String) -> UIViewController? {
+        guard MFMessageComposeViewController.canSendText() else { return nil }
+        let composer = MFMessageComposeViewController()
+        composer.messageComposeDelegate = self
+        composer.body = body
+        return composer
     }
 
     @MainActor
@@ -109,6 +120,10 @@ public class MessengerSharePlugin: CAPPlugin, CAPBridgedPlugin, MFMessageCompose
         _ controller: MFMessageComposeViewController,
         didFinishWith result: MessageComposeResult
     ) {
+        finishMessageComposer(controller, result: result)
+    }
+
+    func finishMessageComposer(_ controller: UIViewController, result: MessageComposeResult) {
         let call = pendingMessageCall
         pendingMessageCall = nil
         controller.dismiss(animated: true) {

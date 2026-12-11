@@ -1,0 +1,144 @@
+import Messages
+import UIKit
+import XCTest
+@testable import App
+
+final class RedPacketMessagesControllerTests: XCTestCase {
+    private static let tsGoldenGroupFragment =
+        "#v=1&p=AT4DAAAAAGQAAAH0ERERERERERERERERERERIiIiIiIiIiIiIiIiIiIiMzMzMzMzMzMzMzMzMzMzAAAAAAAAAMgAAAAAAA9CQEREREREREREREREREREREQGBVVTREN4BEdpZnRtvg"
+
+    @MainActor
+    func testShelfButtonsInsertTheSelectedDraftAndSendingRemovesOnlyThatPacket() throws {
+        for compact in [true, false] {
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let store = AppGroupRedPacketStore(baseDirectory: directory)
+            let other = try stagePacket("other", in: store)
+            let selected = try stagePacket("selected", in: store)
+            let controller = ControllerProbe(store: store)
+            controller.compact = compact
+            controller.loadViewIfNeeded()
+            controller.renderShelf()
+
+            let send = try XCTUnwrap(button("bread-extension-send-0", in: controller.view))
+            send.sendActions(for: .primaryActionTriggered)
+            XCTAssertEqual(controller.drafts.map { $0.url?.absoluteString }, [selected.shareUrl])
+            let rejectInsert = try XCTUnwrap(controller.completeInsertion)
+            rejectInsert(CocoaError(.fileWriteNoPermission))
+            drainMainQueue()
+            XCTAssertEqual(store.listActive(), [selected, other])
+            XCTAssertTrue(controller.requestedStyles.isEmpty)
+
+            send.sendActions(for: .primaryActionTriggered)
+            let draft = try XCTUnwrap(controller.drafts.last)
+            XCTAssertEqual(controller.drafts.count, 2)
+            XCTAssertEqual(draft.url?.absoluteString, selected.shareUrl)
+            let finishInsert = try XCTUnwrap(controller.completeInsertion)
+            finishInsert(nil)
+            drainMainQueue()
+            XCTAssertEqual(controller.requestedStyles, [.compact])
+            XCTAssertEqual(store.listActive(), [selected, other])
+
+            controller.noteDraftDidStartSending(draft)
+            XCTAssertEqual(store.listActive(), [other])
+            controller.noteDraftDidStartSending(draft)
+            XCTAssertEqual(store.listActive(), [other])
+        }
+    }
+
+    @MainActor
+    func testOpenClaimTriesNormalizedLinksThenOffersCopy() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let controller = ControllerProbe(store: AppGroupRedPacketStore(baseDirectory: directory))
+        let fragment = Self.tsGoldenGroupFragment
+        let selected = try XCTUnwrap(URL(string: "com.miden.wallet://claim/\(fragment)"))
+        controller.selection = selected
+        let openAttempts = expectation(description: "Open all three candidate URLs")
+        openAttempts.expectedFulfillmentCount = 3
+        controller.didAttemptOpen = { openAttempts.fulfill() }
+        controller.loadViewIfNeeded()
+        controller.renderShelf()
+
+        let open = try XCTUnwrap(button("bread-extension-open-claim", in: controller.view))
+        open.sendActions(for: .primaryActionTriggered)
+        wait(for: [openAttempts], timeout: 2)
+        drainMainQueue()
+
+        XCTAssertEqual(controller.openedURLs.map(\.absoluteString), [
+            "https://bread.miden.xyz/claim\(fragment)",
+            "com.miden.wallet://claim\(fragment)",
+            selected.absoluteString,
+        ])
+        let copy = try XCTUnwrap(button("bread-extension-copy-fallback", in: controller.view))
+        copy.sendActions(for: .touchUpInside)
+        let write = try XCTUnwrap(controller.pasteboardWrites.first)
+        XCTAssertEqual(controller.pasteboardWrites.count, 1)
+        XCTAssertEqual(write.text, "https://bread.miden.xyz/claim\(fragment)")
+        XCTAssertEqual(write.options[.localOnly] as? Bool, true)
+        XCTAssertEqual(write.options[.expirationDate] as? Date, controller.copyTime.addingTimeInterval(60))
+    }
+
+    private func stagePacket(_ id: String, in store: AppGroupRedPacketStore) throws -> StagedRedPacket {
+        let now = Date().timeIntervalSince1970
+        let packet = StagedRedPacket(
+            id: id, packId: id, shareUrl: "https://example.invalid/claim#synthetic-\(id)", mode: "individual",
+            network: "testnet", slotCount: 1, slotIndex: 0, amountDisplay: nil, symbol: nil, memo: nil,
+            hasFeeDust: false, createdAtEpochSec: now, expiresAtEpochSec: now + 60
+        )
+        try store.stage(packet, now: now)
+        return packet
+    }
+
+    @MainActor
+    private func button(_ identifier: String, in view: UIView) -> UIButton? {
+        if let button = view as? UIButton, button.accessibilityIdentifier == identifier {
+            return button
+        }
+        return view.subviews.lazy.compactMap { self.button(identifier, in: $0) }.first
+    }
+
+    @MainActor
+    private func drainMainQueue() {
+        let drained = expectation(description: "Run pending main queue work")
+        DispatchQueue.main.async { drained.fulfill() }
+        wait(for: [drained], timeout: 2)
+    }
+
+    private final class ControllerProbe: MessagesViewController {
+        var compact = false
+        var selection: URL?
+        var drafts: [MSMessage] = []
+        var completeInsertion: ((Error?) -> Void)?
+        var requestedStyles: [MSMessagesAppPresentationStyle] = []
+        var openedURLs: [URL] = []
+        var didAttemptOpen: (() -> Void)?
+        let copyTime = Date(timeIntervalSince1970: 1_700_000_000)
+        var pasteboardWrites: [(text: String, options: [UIPasteboard.OptionsKey: Any])] = []
+
+        override func incomingSelectionURL(for conversation: MSConversation?) -> URL? { selection }
+        override func showsCompactShelf() -> Bool { compact }
+        override func pasteboardNow() -> Date { copyTime }
+
+        override func writeClaimLinkToPasteboard(_ text: String, options: [UIPasteboard.OptionsKey: Any]) {
+            pasteboardWrites.append((text, options))
+        }
+
+        override func makeDraftInserter() -> DraftInsertion? {
+            { message, completion in
+                self.drafts.append(message)
+                self.completeInsertion = completion
+            }
+        }
+
+        override func requestPresentationStyle(_ presentationStyle: MSMessagesAppPresentationStyle) {
+            requestedStyles.append(presentationStyle)
+        }
+
+        override func openHostURL(_ url: URL, completion: @escaping (Bool) -> Void) -> Bool {
+            openedURLs.append(url)
+            completion(false)
+            didAttemptOpen?()
+            return true
+        }
+    }
+}

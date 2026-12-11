@@ -1,11 +1,32 @@
 import Messages
 import UIKit
 
+#if BREAD_MESSAGES_CONTROLLER_TESTS
+@testable import App
+#endif
+
+#if !BREAD_MESSAGES_CONTROLLER_TESTS
 @objc(MessagesViewController)
-public final class MessagesViewController: MSMessagesAppViewController {
-    private let store = AppGroupRedPacketStore()
+#endif
+public class MessagesViewController: MSMessagesAppViewController {
+    private let store: AppGroupRedPacketStore
     private let resourceBundle = Bundle(for: MessagesViewController.self)
     private var stagedPackets: [StagedRedPacket] = []
+
+    init(store: AppGroupRedPacketStore) {
+        self.store = store
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    public override init(nibName nibNameOrNil: String?, bundle nibBundleOrNil: Bundle?) {
+        store = AppGroupRedPacketStore()
+        super.init(nibName: nibNameOrNil, bundle: nibBundleOrNil)
+    }
+
+    public required init?(coder: NSCoder) {
+        store = AppGroupRedPacketStore()
+        super.init(coder: coder)
+    }
 
     private static let accentCrimson = UIColor { traits in
         traits.userInterfaceStyle == .dark
@@ -64,37 +85,60 @@ public final class MessagesViewController: MSMessagesAppViewController {
 
     public override func willBecomeActive(with conversation: MSConversation) {
         super.willBecomeActive(with: conversation)
-        stagedPackets = store.listActive()
-        rebuildUI(for: conversation)
+        renderShelf(for: conversation)
     }
 
     public override func didSelect(_ message: MSMessage, conversation: MSConversation) {
         super.didSelect(message, conversation: conversation)
-        stagedPackets = store.listActive()
-        if message.url != nil, presentationStyle == .compact {
+        if message.url != nil, showsCompactShelf() {
             requestPresentationStyle(.expanded)
         }
-        rebuildUI(for: conversation)
+        renderShelf(for: conversation)
     }
 
     public override func willTransition(to presentationStyle: MSMessagesAppPresentationStyle) {
         super.willTransition(to: presentationStyle)
         if let conversation = activeConversation {
-            stagedPackets = store.listActive()
-            rebuildUI(for: conversation)
+            renderShelf(for: conversation)
         }
     }
 
     public override func didStartSending(_ message: MSMessage, conversation: MSConversation) {
         super.didStartSending(message, conversation: conversation)
+        noteDraftDidStartSending(message, conversation: conversation)
+    }
+
+    func noteDraftDidStartSending(_ message: MSMessage, conversation: MSConversation? = nil) {
         guard let sentUrl = message.url else { return }
         do {
             try store.removeSentPacket(matching: sentUrl)
         } catch {
             NSLog("Failed to remove sent Red Packet from Messages shelf")
         }
-        stagedPackets = store.listActive()
-        rebuildUI(for: conversation)
+        renderShelf(for: conversation)
+    }
+
+    typealias DraftInsertion = (MSMessage, @escaping (Error?) -> Void) -> Void
+
+    func makeDraftInserter() -> DraftInsertion? {
+        guard let conversation = activeConversation else { return nil }
+        return { message, completion in
+            conversation.insert(message, completionHandler: completion)
+        }
+    }
+
+    func incomingSelectionURL(for conversation: MSConversation?) -> URL? {
+        (conversation ?? activeConversation)?.selectedMessage?.url
+    }
+
+    func showsCompactShelf() -> Bool {
+        presentationStyle == .compact
+    }
+
+    func openHostURL(_ url: URL, completion: @escaping (Bool) -> Void) -> Bool {
+        guard let context = extensionContext else { return false }
+        context.open(url, completionHandler: completion)
+        return true
     }
 
     private func localized(_ key: String) -> String {
@@ -125,11 +169,12 @@ public final class MessagesViewController: MSMessagesAppViewController {
         }
     }
 
-    private func rebuildUI(for conversation: MSConversation) {
+    func renderShelf(for conversation: MSConversation? = nil) {
+        stagedPackets = store.listActive()
         clearStackView()
 
         var hasIncomingCard = false
-        if let incomingUrl = conversation.selectedMessage?.url,
+        if let incomingUrl = incomingSelectionURL(for: conversation),
            let parsed = ClaimPayloadCodec.parseUrl(incomingUrl.absoluteString)
         {
             hasIncomingCard = true
@@ -140,7 +185,7 @@ public final class MessagesViewController: MSMessagesAppViewController {
             return
         }
 
-        if presentationStyle == .compact {
+        if showsCompactShelf() {
             rebuildCompactShelf()
             return
         }
@@ -340,15 +385,14 @@ public final class MessagesViewController: MSMessagesAppViewController {
             showOpenFallback(fallbackCopyText: fallbackCopyText, into: feedbackStack)
             return
         }
-        guard let context = extensionContext else {
-            showOpenFallback(fallbackCopyText: fallbackCopyText, into: feedbackStack)
-            return
-        }
-        context.open(nextUrl) { [weak self] opened in
+        let attempted = openHostURL(nextUrl) { [weak self] opened in
             if opened { return }
             DispatchQueue.main.async {
                 self?.openHostApp(urls: Array(urls.dropFirst()), fallbackCopyText: fallbackCopyText, feedbackStack: feedbackStack)
             }
+        }
+        if !attempted {
+            showOpenFallback(fallbackCopyText: fallbackCopyText, into: feedbackStack)
         }
     }
 
@@ -379,7 +423,7 @@ public final class MessagesViewController: MSMessagesAppViewController {
             copyBtn.titleLabel?.adjustsFontForContentSizeCategory = true
             copyBtn.addAction(
                 UIAction { [weak self, weak copyBtn] _ in
-                    UIPasteboard.general.string = copyText
+                    self?.writeClaimLinkToPasteboard(copyText, options: [:])
                     var updated = copyBtn?.configuration ?? copyConfig
                     updated.title = self?.localized("red_packets_copied_claim_link")
                     copyBtn?.configuration = updated
@@ -389,6 +433,12 @@ public final class MessagesViewController: MSMessagesAppViewController {
             feedbackStack.addArrangedSubview(copyBtn)
         }
     }
+
+    func writeClaimLinkToPasteboard(_ text: String, options: [UIPasteboard.OptionsKey: Any]) {
+        UIPasteboard.general.setItems([["public.utf8-plain-text": text]], options: options)
+    }
+
+    func pasteboardNow() -> Date { Date() }
 
     private func makeStagedPacketButton(packet: StagedRedPacket, index: Int) -> UIView {
         let (headline, slotsLabel) = packetDisplayStrings(packet)
@@ -444,7 +494,7 @@ public final class MessagesViewController: MSMessagesAppViewController {
         headline: String,
         slotsLabel: String
     ) {
-        guard let conversation = activeConversation else { return }
+        guard let insertDraft = makeDraftInserter() else { return }
         let authorized = store.withPacketForInsertion(stagedPacket) { packet, completion in
             guard let shareUrl = URL(string: packet.shareUrl) else { return }
 
@@ -459,15 +509,14 @@ public final class MessagesViewController: MSMessagesAppViewController {
                 summary: String(format: localized("red_packets_summary_prefix"), headline)
             )
 
-            conversation.insert(message, completionHandler: completion)
+            insertDraft(message, completion)
         } didInsert: { [weak self] _ in
             DispatchQueue.main.async {
                 self?.requestPresentationStyle(.compact)
             }
         }
         if !authorized {
-            stagedPackets = store.listActive()
-            rebuildUI(for: conversation)
+            renderShelf()
         }
     }
 

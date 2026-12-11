@@ -51,6 +51,8 @@
 		B9EA00000000000000000013 /* BreadMessagesExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = B9EA00000000000000000012 /* BreadMessagesExtension.appex */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		B9EA00000000000000000021 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B9EA00000000000000000020 /* Assets.xcassets */; };
 		B9EA00000000000000000023 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = B9EA00000000000000000022 /* Localizable.strings */; };
+		B9EA00000000000000000024 /* MessagesViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9EA0000000000000000000D /* MessagesViewController.swift */; };
+		B9EA00000000000000000025 /* RedPacketMessagesControllerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9EA00000000000000000026 /* RedPacketMessagesControllerTests.swift */; };
 		AABBCCDD0000000000000002 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AABBCCDD0000000000000001 /* PrivacyInfo.xcprivacy */; };
 		B54E83DC5BCCDB512256423A /* LocalBiometricPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21A34DAD709C71D553F88951 /* LocalBiometricPlugin.swift */; };
 		C7D4E92A3F8B1C5D00A2B9E1 /* BarcodeScannerPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7D4E92B3F8B1C5D00A2B9E2 /* BarcodeScannerPlugin.swift */; };
@@ -139,6 +141,7 @@
 		B9EA0000000000000000000E /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		B9EA0000000000000000000F /* BreadMessagesExtension.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = BreadMessagesExtension.entitlements; sourceTree = "<group>"; };
 		B9EA00000000000000000011 /* RedPacketExtensionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RedPacketExtensionTests.swift; sourceTree = "<group>"; };
+		B9EA00000000000000000026 /* RedPacketMessagesControllerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RedPacketMessagesControllerTests.swift; sourceTree = "<group>"; };
 		B9EA00000000000000000012 /* BreadMessagesExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = BreadMessagesExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		B9EA00000000000000000020 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		B9EA00000000000000000022 /* Localizable.strings */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = Localizable.strings; path = en.lproj/Localizable.strings; sourceTree = "<group>"; };
@@ -282,6 +285,7 @@
 				BCAD00000000000000000004 /* BreadAuthTests.swift */,
 				EA1599000000000000000002 /* AppViewControllerTests.swift */,
 				B9EA00000000000000000011 /* RedPacketExtensionTests.swift */,
+				B9EA00000000000000000026 /* RedPacketMessagesControllerTests.swift */,
 			);
 			path = AppTests;
 			sourceTree = "<group>";
@@ -481,6 +485,8 @@
 				BCAD00000000000000000003 /* BreadAuthTests.swift in Sources */,
 				EA1599000000000000000001 /* AppViewControllerTests.swift in Sources */,
 				B9EA00000000000000000010 /* RedPacketExtensionTests.swift in Sources */,
+				B9EA00000000000000000024 /* MessagesViewController.swift in Sources */,
+				B9EA00000000000000000025 /* RedPacketMessagesControllerTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -582,6 +588,7 @@
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.miden.bread.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) BREAD_MESSAGES_CONTROLLER_TESTS";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 1;
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/App.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/App";
@@ -598,6 +605,7 @@
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.miden.bread.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) BREAD_MESSAGES_CONTROLLER_TESTS";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 1;
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/App.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/App";
