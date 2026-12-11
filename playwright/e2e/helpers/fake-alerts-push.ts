@@ -208,7 +208,7 @@ export async function startFakeAlertsPushServer(): Promise<FakeAlertsPushServer>
   });
 
   const fcmSink = await startSinkServer((capture, res) => {
-    if (capture.url.includes('/oauth2/token')) {
+    if (capture.url === '/oauth2/token') {
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ access_token: 'loopback_fcm_oauth_token', expires_in: 3600 }));
       return;
@@ -250,11 +250,11 @@ export async function startFakeAlertsPushServer(): Promise<FakeAlertsPushServer>
   };
 
   const fcmTransport: HttpTransport = (targetUrl, init) => {
-    if (targetUrl.includes('oauth2.googleapis.com')) {
+    const { origin, pathname } = new URL(targetUrl);
+    if (origin === 'https://oauth2.googleapis.com' && pathname === '/token') {
       return fetch(`${fcmSink.url}/oauth2/token`, init);
     }
-    const targetPath = new URL(targetUrl).pathname;
-    return fetch(`${fcmSink.url}${targetPath}`, init);
+    return fetch(`${fcmSink.url}${pathname}`, init);
   };
 
   let serverPort = 0;
