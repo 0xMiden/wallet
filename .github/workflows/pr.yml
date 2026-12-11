@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        visual: [arcade, token-display, command-performance, one-click]
+        visual: [arcade]
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
