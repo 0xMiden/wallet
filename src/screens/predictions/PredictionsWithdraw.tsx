@@ -31,6 +31,7 @@ import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from 'lib/ui/drawer'
 import { navigate } from 'lib/woozie';
 
 import { usePredictionsRuntime } from './usePredictionsRuntime';
+import { buildPerpsSnapshotQuoteKey } from '../perps/usePerpsFundingQuote';
 
 const isActiveWithdrawTransfer = (r: IPredictionsTransfer): boolean =>
   r.direction === 'withdraw' &&
@@ -74,7 +75,7 @@ export const PredictionsWithdraw: FC = () => {
 
   const [selectedRail, setSelectedRail] = useState<'near-intents' | 'usdcx-cctp'>('near-intents');
   const [amountUsd, setAmountUsd] = useState('');
-  const [quote, setQuote] = useState<PredictionsFundingQuote | null>(null);
+  const [quoteState, setQuoteState] = useState<{ key: string; quote: PredictionsFundingQuote } | null>(null);
   const [quoteFailed, setQuoteFailed] = useState(false);
   const [quotePending, setQuotePending] = useState(false);
   const [quoteAttempt, setQuoteAttempt] = useState(0);
@@ -82,7 +83,7 @@ export const PredictionsWithdraw: FC = () => {
   const [authErrorMsg, setAuthErrorMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [sweepingPerp, setSweepingPerp] = useState(false);
-  const [authOpen, setAuthOpen] = useState(false);
+  const [authRequestKey, setAuthRequestKey] = useState<string | null>(null);
   const [password, setPassword] = useState('');
   const [activeWithdraws, setActiveWithdraws] = useState<IPredictionsTransfer[]>([]);
   const [transfersLoaded, setTransfersLoaded] = useState(false);
@@ -129,14 +130,14 @@ export const PredictionsWithdraw: FC = () => {
   }, [accountPublicKey]);
 
   useEffect(() => {
-    setAuthOpen(false);
+    setAuthRequestKey(null);
     setPassword('');
     setAuthErrorMsg(null);
     setErrorMsg(null);
   }, [accountPublicKey]);
 
   useEffect(() => {
-    setQuote(null);
+    setQuoteState(null);
     setErrorMsg(null);
     setAuthErrorMsg(null);
   }, [accountPublicKey, activeBurnerIndex, selectedRail]);
@@ -150,7 +151,7 @@ export const PredictionsWithdraw: FC = () => {
   const snapshotRef = useRef(snapshot);
   snapshotRef.current = snapshot;
   const adapterRail = adapter?.rail ?? null;
-  const snapshotKey = `${snapshot.status}:${snapshot.network}:${Boolean(snapshot.config)}`;
+  const snapshotKey = useMemo(() => buildPerpsSnapshotQuoteKey(snapshot), [snapshot]);
   const activeBurnerIndexVal = activeBurner?.index ?? null;
   const activeBurnerAddress = activeBurner?.address;
 
@@ -160,8 +161,22 @@ export const PredictionsWithdraw: FC = () => {
   const exceedsAvailable =
     amountUsd.trim() !== '' && Number.isFinite(amountNum) && new BigNumber(amountUsd).gt(combinedUsd);
 
+  const requestKey = JSON.stringify([
+    snapshotKey,
+    accountPublicKey,
+    activeBurnerIndexVal,
+    activeBurnerAddress,
+    adapterRail,
+    amountUsd,
+    slippageBps,
+    quoteAttempt,
+    belowMin,
+    exceedsAvailable
+  ]);
+  const quote = quoteState?.key === requestKey ? quoteState.quote : null;
+
   useEffect(() => {
-    setQuote(null);
+    setQuoteState(null);
     setQuoteFailed(false);
     setQuotePending(false);
     setErrorMsg(null);
@@ -190,7 +205,7 @@ export const PredictionsWithdraw: FC = () => {
         slippageBps
       })
       .then(res => {
-        if (!cancelled) setQuote(res);
+        if (!cancelled) setQuoteState({ key: requestKey, quote: res });
       })
       .catch(() => {
         if (!cancelled) setQuoteFailed(true);
@@ -206,13 +221,11 @@ export const PredictionsWithdraw: FC = () => {
     accountPublicKey,
     activeBurnerAddress,
     activeBurnerIndexVal,
-    adapterRail,
     amountUsd,
     belowMin,
     exceedsAvailable,
-    quoteAttempt,
-    slippageBps,
-    snapshotKey
+    requestKey,
+    slippageBps
   ]);
 
   const hasActiveBurnerWithdraw = activeBurner
@@ -225,6 +238,7 @@ export const PredictionsWithdraw: FC = () => {
       !adapter ||
       !activeBurner ||
       !quote ||
+      (credential !== undefined && authRequestKey !== requestKey) ||
       !transfersLoaded ||
       hasActiveBurnerWithdraw ||
       belowMin ||
@@ -256,7 +270,7 @@ export const PredictionsWithdraw: FC = () => {
       if (accountPublicKeyRef.current !== capturedAccountKey) return;
       if (mountedRef.current) {
         setPassword('');
-        setAuthOpen(false);
+        setAuthRequestKey(null);
         setErrorMsg(null);
         setAuthErrorMsg(null);
       }
@@ -285,7 +299,7 @@ export const PredictionsWithdraw: FC = () => {
         if (!mountedRef.current || accountPublicKeyRef.current !== capturedAccountKey) return;
         setActiveWithdraws(activeRows);
         if (activeRows.some(r => r.burnerIndex === capturedBurnerIndex)) {
-          setAuthOpen(false);
+          setAuthRequestKey(null);
           setAuthErrorMsg(null);
           setErrorMsg(null);
           return;
@@ -328,7 +342,7 @@ export const PredictionsWithdraw: FC = () => {
       return;
     }
     setErrorMsg(null);
-    setAuthOpen(true);
+    setAuthRequestKey(requestKey);
   };
 
   const handleSweepPerpToSpot = async () => {
@@ -385,15 +399,12 @@ export const PredictionsWithdraw: FC = () => {
     !sweepingPerp &&
     !submitting &&
     hasHardwareProtector !== null;
-  const canKeepAuthOpen = canSubmit || submitting;
-
-  useEffect(() => {
-    if (authOpen && !canKeepAuthOpen) {
-      setAuthOpen(false);
-      setPassword('');
-      setAuthErrorMsg(null);
-    }
-  }, [authOpen, canKeepAuthOpen]);
+  const authOpen = authRequestKey === requestKey && quote !== null && (canSubmit || submitting);
+  if (authRequestKey !== null && !authOpen) {
+    setAuthRequestKey(null);
+    setPassword('');
+    setAuthErrorMsg(null);
+  }
 
   return (
     <SubPageLayout
@@ -530,10 +541,10 @@ export const PredictionsWithdraw: FC = () => {
       )}
 
       <Drawer
-        open={authOpen && canKeepAuthOpen}
+        open={authOpen}
         onOpenChange={next => {
-          setAuthOpen(next);
           if (!next) {
+            setAuthRequestKey(null);
             setPassword('');
             setAuthErrorMsg(null);
             setErrorMsg(null);
@@ -549,7 +560,7 @@ export const PredictionsWithdraw: FC = () => {
             className="flex flex-col gap-3 px-4 pb-6"
             onSubmit={e => {
               e.preventDefault();
-              if (password.length > 0 && canSubmit && !submittingRef.current && !sweepingPerpRef.current) {
+              if (authOpen && password.length > 0 && canSubmit && !submittingRef.current && !sweepingPerpRef.current) {
                 void executeWithdrawWithCredential(password);
               }
             }}
@@ -572,7 +583,7 @@ export const PredictionsWithdraw: FC = () => {
               accent="predictions"
               title={t('continue')}
               isLoading={submitting}
-              disabled={password.length === 0 || !canSubmit}
+              disabled={!authOpen || password.length === 0 || !canSubmit}
               data-testid="predictions-withdraw-auth-confirm"
             />
           </form>

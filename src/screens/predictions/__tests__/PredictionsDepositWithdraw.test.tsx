@@ -677,18 +677,20 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
       if (direction === 'withdraw') {
         fireEvent.click(submit, { detail: 0 });
         fireEvent.change(screen.getByTestId('predictions-withdraw-password'), { target: { value: 'old-password' } });
-        expect(screen.getByTestId('predictions-withdraw-auth-confirm')).toBeEnabled();
       }
+      expect(screen.queryByTestId('predictions-withdraw-auth-confirm')?.hasAttribute('disabled')).toBe(
+        direction === 'withdraw' ? false : undefined
+      );
 
       let resolveQuote!: (value: { rail: string; feeUsd: string; estimatedNetUsd: string }) => void;
-      quote.mockImplementationOnce(
+      mockRemoteConfig = config(2);
+      quote.withImplementation(
         () =>
           new Promise(resolve => {
             resolveQuote = resolve;
-          })
+          }),
+        () => rerender(<Screen />)
       );
-      mockRemoteConfig = config(2);
-      rerender(<Screen />);
 
       expect(password()).not.toBeInTheDocument();
       expect(estimate()).not.toBeInTheDocument();
@@ -707,11 +709,9 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
       expect(estimate()).toHaveTextContent('$24.00');
       expect(submit).toBeEnabled();
       expect(password()).not.toBeInTheDocument();
-      if (direction === 'withdraw') {
-        await waitFor(() => expect(screen.queryByTestId('flow-spinner')).not.toBeInTheDocument());
-        fireEvent.click(submit, { detail: 0 });
-        expect(password()).toHaveValue('');
-      }
+      await waitFor(() => expect(screen.queryByTestId('flow-spinner')).not.toBeInTheDocument());
+      if (direction === 'withdraw') fireEvent.click(submit, { detail: 0 });
+      expect(password()?.getAttribute('value')).toBe(direction === 'withdraw' ? '' : undefined);
       expect(execute).not.toHaveBeenCalled();
     }
   );
