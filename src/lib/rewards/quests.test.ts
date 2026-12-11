@@ -40,6 +40,75 @@ const MINIMAL_IOS_GEO_ELIG: RewardsEligibility = {
 };
 
 describe('rewards/quests (capability filtering & arithmetically guaranteed winnability)', () => {
+  it('keeps claimed quest slots and verifies the sweep across distinct slots when capabilities change', () => {
+    const settledAt = Date.UTC(2026, 9, 2, 12);
+    const nowMs = settledAt + 1_000;
+    const result = computeSeasonalRewards({
+      events: [
+        {
+          kind: 'swap',
+          id: 'swap',
+          accountId: 'acc1',
+          offeredFaucetId: '0xA',
+          requestedFaucetId: '0xB',
+          notionalUsd: 30,
+          settledAt
+        },
+        { kind: 'bridge-in', id: 'bridge', accountId: 'acc1', notionalUsd: 30, settledAt },
+        { kind: 'send', id: 'send', accountId: 'acc1', recipientKey: 'bob', notionalUsd: 10, settledAt }
+      ],
+      nowMs,
+      highWaterNowMs: 0,
+      claimedQuestKeys: {},
+      questPointsInSeason: 0
+    });
+    const initial = evaluateQuests({ result, eligibility: FULL_ELIG, nowMs, claimedQuestKeys: {} });
+    const firstSlot = initial.weeklySlots[0]!;
+    expect(firstSlot.id).toBe('wk-swap-25');
+    expect(firstSlot.completed).toBe(true);
+
+    const pioneerKey = 'season-1:pioneer-first-swap';
+    const sweepKey = `${firstSlot.periodKey}:wk-sweep`;
+    const afterSwitch = evaluateQuests({
+      result,
+      eligibility: MINIMAL_IOS_GEO_ELIG,
+      nowMs,
+      claimedQuestKeys: { [pioneerKey]: nowMs, [questClaimKey(firstSlot)]: nowMs, [sweepKey]: nowMs }
+    });
+    expect({
+      pioneer: afterSwitch.quests.filter(q => q.category === 'pioneer').length,
+      firstWeeklySlot: afterSwitch.weeklySlots[0]?.id,
+      claimed: afterSwitch.claimableQuestPointsByKey
+    }).toEqual({
+      pioneer: 2,
+      firstWeeklySlot: firstSlot.id,
+      claimed: { [pioneerKey]: 100, [questClaimKey(firstSlot)]: 50 }
+    });
+  });
+
+  it('keeps a legacy pillar milestone when enabling new capabilities raises its live target', () => {
+    const settledAt = Date.UTC(2026, 9, 2, 12);
+    const nowMs = settledAt + 1_000;
+    const sendOnlyResult = computeSeasonalRewards({
+      events: [{ kind: 'send', id: 'send', accountId: 'acc1', recipientKey: 'bob', notionalUsd: 10, settledAt }],
+      nowMs,
+      highWaterNowMs: 0,
+      claimedQuestKeys: {},
+      questPointsInSeason: 0
+    });
+    const pillarsKey = 'season-1:seasonal-pillars';
+    const claimedQuestKeys = { [pillarsKey]: nowMs };
+    const firstMilestone = evaluateQuests({
+      result: sendOnlyResult,
+      eligibility: { ...MINIMAL_IOS_GEO_ELIG, canBridgeIn: false },
+      nowMs,
+      claimedQuestKeys
+    });
+    expect(firstMilestone.claimableQuestPointsByKey[pillarsKey]).toBe(300);
+    const afterUnlock = evaluateQuests({ result: sendOnlyResult, eligibility: FULL_ELIG, nowMs, claimedQuestKeys });
+    expect(afterUnlock.claimableQuestPointsByKey[pillarsKey]).toBe(300);
+  });
+
   it('guarantees 3/3 winnable Pioneer quests and 250/wk Weekly quests even on iOS + geo-blocked + single-key', () => {
     const nowMs = SEASON_1_START_MS + 3 * DAY_MS;
     const baseResult = computeSeasonalRewards({
