@@ -16,6 +16,7 @@ import {
 import { getMessage } from 'lib/i18n';
 import { getAccountsWriteQueue } from 'lib/miden/back/accounts-write-queue';
 import { PublicError } from 'lib/miden/back/defaults';
+import { buildShareUrlsForSecretBundle } from 'lib/miden/claim-links/lifecycle';
 import type { BuildClaimPacketCreateInput } from 'lib/miden/claim-links/types';
 import { SendTransaction } from 'lib/miden/db/types';
 import { planRelaySignature } from 'lib/miden/relay-key/sign-rules';
@@ -192,6 +193,7 @@ const mockVault = {
   retire: jest.fn(),
   insertKeySink: jest.fn(),
   saveClaimPacketSecret: jest.fn(async () => undefined),
+  getClaimPacketSecret: jest.fn(),
   discardUnqueuedClaimPacketSecret: jest.fn(async () => undefined)
 };
 
@@ -3687,6 +3689,27 @@ describe('Red Packets claim-link backend actions', () => {
     expect(await claimPackets.get(refused.packetRecord.packId)).toBeUndefined();
     expect(await claimPackets.get(admitted.packetRecord.packId)).toEqual(result.packetRecord);
     expect(await transactions.get(txId)).toMatchObject({ spendingLimitAuthorizationId: authorization.id });
+    expect(await transactions.where('accountId').equals(createInput.accountId).count()).toBe(1);
+  });
+
+  it('returns the same admitted Red Packet when its request is repeated', async () => {
+    const built = buildFixture('replayed-create');
+    built.secretBundle.slotKeysHex = ['77'.repeat(16)];
+    built.shareUrls = buildShareUrlsForSecretBundle(built.secretBundle);
+    mockVault.getClaimPacketSecret.mockResolvedValueOnce(built.secretBundle);
+    const build = jest
+      .spyOn(midenClientProxy, 'buildClaimPacketCreateRequest')
+      .mockResolvedValueOnce(built)
+      .mockResolvedValueOnce(buildFixture('unexpected-replay'));
+    const options = { txId: '03333333-3333-4333-8333-333333333333', delegateTransaction: true };
+
+    const first = await buildClaimPacketCreate(createInput, options);
+    const replay = await buildClaimPacketCreate(createInput, options);
+
+    expect(replay).toEqual(first);
+    expect(first.txId).toBe(options.txId);
+    expect(build).toHaveBeenCalledTimes(1);
+    expect(mockVault.saveClaimPacketSecret).toHaveBeenCalledTimes(1);
     expect(await transactions.where('accountId').equals(createInput.accountId).count()).toBe(1);
   });
 
