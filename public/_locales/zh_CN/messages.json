@@ -2993,6 +2993,50 @@
     "message": "自动接受",
     "englishSource": "Auto accept"
   },
+  "swapOrderType": {
+    "message": "订单类型",
+    "englishSource": "Order type"
+  },
+  "swapOrderTypePrivateHelp": {
+    "message": "只有您和解算器可以看到此订单。",
+    "englishSource": "Only you and the solver see this order."
+  },
+  "swapOrderTypePublicHelp": {
+    "message": "任何人都可以在链上看到此订单。",
+    "englishSource": "Anyone can see this order on chain."
+  },
+  "swapsPaused": {
+    "message": "兑换已暂停，请稍后重试。",
+    "englishSource": "Swaps are paused. Try again shortly."
+  },
+  "swapSolverStatus": {
+    "message": "解算器",
+    "englishSource": "Solver"
+  },
+  "swapSolverPostPending": {
+    "message": "正在发送给解算器",
+    "englishSource": "Sending to solver"
+  },
+  "swapSolverPostSlow": {
+    "message": "解算器尚未收到订单",
+    "englishSource": "Not yet with the solver"
+  },
+  "swapSolverPostLive": {
+    "message": "等待撮合",
+    "englishSource": "Waiting for a match"
+  },
+  "swapSolverPostSettling": {
+    "message": "正在成交",
+    "englishSource": "Filling"
+  },
+  "swapSolverPostRejected": {
+    "message": "解算器未接受此订单，正在退回资金。",
+    "englishSource": "Not accepted by the solver. Returning funds."
+  },
+  "swapSolverPostRejectedOpen": {
+    "message": "解算器未接受此订单。订单会保持开放，直至到期或由您取消。",
+    "englishSource": "Not accepted by the solver. The order stays open until it expires or you cancel it."
+  },
   "swapSameToken": {
     "message": "选择两个不同的代币进行交换。",
     "englishSource": "Pick two different tokens to swap."
@@ -5279,6 +5323,18 @@
   "swapReviewHeadline": {
     "message": "将 $offer$ 兑换为约 $request$",
     "englishSource": "Swap $offer$ for about $request$",
+    "placeholders": {
+      "offer": {
+        "content": "$1"
+      },
+      "request": {
+        "content": "$2"
+      }
+    }
+  },
+  "swapReviewHeadlinePrivate": {
+    "message": "将 $offer$ 私密兑换为约 $request$",
+    "englishSource": "Swap Privately $offer$ for about $request$",
     "placeholders": {
       "offer": {
         "content": "$1"

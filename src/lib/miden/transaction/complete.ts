@@ -106,6 +106,7 @@ import { retireLandedTrap } from '../sdk/landed-trap-retirement';
 import { assertWasmHoldCurrent, withWasmClientLock } from '../sdk/miden-client';
 import { isPoisonedPipeline } from '../sdk/sdk-error-code';
 import { isWasmClientPoisonedError } from '../sdk/wasm-client-poison';
+import { isPrivateSwapOrder } from '../swap/order-note-type';
 import { isRecoveredSwapOrder } from '../swap/recovered-order';
 
 export const completeCustomTransaction = async (transaction: ITransaction, result: TransactionResult) => {
@@ -524,7 +525,9 @@ export const completeSwapTransaction = async (tx: SwapTransaction, result: Trans
   // below, so it does not stand in. Decoded before the status write; this runs past submit, outside any hold.
   const recorded = fromResult === undefined ? recordedSwapOrder(tx.extraInputs) : undefined;
   const fromRequest =
-    fromResult === undefined && recorded === undefined ? await orderFromSavedRequest(tx.requestBytes) : undefined;
+    fromResult === undefined && recorded === undefined
+      ? await orderFromSavedRequest(tx.requestBytes, { includePrivate: isPrivateSwapOrder(tx) })
+      : undefined;
   const order = fromResult ?? recorded ?? fromRequest;
 
   // TODO: track the created PSWAP note + payback note for richer activity
@@ -563,10 +566,12 @@ export const completeSwapTransaction = async (tx: SwapTransaction, result: Trans
 /** Read the swap order again when its tail fails, without replacing the original failure if the result traps. */
 export const landedSwapOrder = (
   landing: string,
-  result: TransactionResult
+  result: TransactionResult,
+  /** The row's order note is private: open the private PSWAP note too. */
+  includePrivate = false
 ): { orderId?: string; orderNoteId?: string } => {
   try {
-    return swapOrderOf(splitLandedOutputNotes(result, landing)) ?? {};
+    return swapOrderOf(splitLandedOutputNotes(result, landing), { includePrivate }) ?? {};
   } catch (error) {
     retireLandedTrap(error, landing, result);
     return {};
