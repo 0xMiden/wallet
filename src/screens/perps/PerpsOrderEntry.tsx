@@ -531,18 +531,15 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
       data-compact={keyboardOpen ? 'true' : 'false'}
       className="flex w-full flex-col gap-2"
     >
-      {!insufficientMargin &&
-        (hasDistance ? (
-          <PositionHealthBar
-            health={classifyPositionHealth(distToLiqPct)}
-            distanceToLiqPct={distToLiqPct}
-            compact={keyboardOpen}
-            label={t('perpsDistanceToLiq', { pct: distToLiqPct.toFixed(1) })}
-            aria-label={t('perpsHealthAriaLabel')}
-          />
-        ) : (
-          <p className="text-caption text-muted">{`${t('perpsHealthAriaLabel')}: ${t('unavailable')}`}</p>
-        ))}
+      {!insufficientMargin && hasDistance && (
+        <PositionHealthBar
+          health={classifyPositionHealth(distToLiqPct)}
+          distanceToLiqPct={distToLiqPct}
+          compact={keyboardOpen}
+          label={t('perpsDistanceToLiq', { pct: distToLiqPct.toFixed(1) })}
+          aria-label={t('perpsHealthAriaLabel')}
+        />
+      )}
 
       {keyboardOpen ? (
         <div className="flex items-center justify-between text-caption tabular-nums text-muted">
