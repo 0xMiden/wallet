@@ -118,6 +118,16 @@ describe('FakeBridgeConfig', () => {
     await expect(res.json()).resolves.toMatchObject({ features: { earn: true } });
   });
 
+  it('serves a raw document at the network it is given, as a copy', async () => {
+    const document: Record<string, unknown> = { network: 'testnet', version: 7, extra: { kept: true } };
+    server.setRawDocument('testnet', document);
+    document.version = 8;
+    const res = await fetch(`${server.baseUrl}/testnet.json`);
+    expect(res.status).toBe(200);
+    await expect(res.json()).resolves.toEqual({ network: 'testnet', version: 7, extra: { kept: true } });
+    server.removeDocument('testnet');
+  });
+
   it('answers a preflight', async () => {
     const res = await fetch(`${server.baseUrl}/localnet.json`, { method: 'OPTIONS' });
     expect(res.status).toBe(204);
