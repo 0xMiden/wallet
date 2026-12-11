@@ -555,14 +555,14 @@ describe('NearDepositFlow refund address', () => {
 });
 
 describe('NearDepositFlow review and slide', () => {
-  function toReview() {
+  function toReview(overrides?: Partial<NearDepositFlowProps>) {
     mockQuote = {
       loading: false,
       request: request(SOL_REFUND),
       quote: quote(SOL_REFUND),
       amountUnits: 2_000_000_000n
     };
-    const view = render(<NearDepositFlow {...props()} />);
+    const view = render(<NearDepositFlow {...props(overrides)} />);
     typeRefund(SOL_REFUND);
     fireEvent.click(screen.getByRole('button', { name: 'review' }));
     return view;
@@ -647,6 +647,26 @@ describe('NearDepositFlow review and slide', () => {
         faucetId: 'wsol'
       })
     );
+    expect(navigate).toHaveBeenCalledWith('/receive/near-intents/row%201');
+  });
+
+  it('reports a deposit address only after its tracking row is saved and before navigation', async () => {
+    const reportDeposit = jest.fn(async <T,>(attempt: () => Promise<T>) => {
+      const result = await attempt();
+      expect(persistNearIntentsDeposit).toHaveBeenCalledTimes(1);
+      expect(navigate).not.toHaveBeenCalled();
+      return result;
+    });
+    const reported = { initialAmount: '2', reportDeposit };
+    toReview(reported);
+    jest.mocked(requestOneClickQuote).mockResolvedValue(quote(SOL_REFUND, false));
+    jest.mocked(persistNearIntentsDeposit).mockResolvedValue('row 1');
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'slide' }));
+    });
+
+    expect(reportDeposit).toHaveBeenCalledTimes(1);
     expect(navigate).toHaveBeenCalledWith('/receive/near-intents/row%201');
   });
 

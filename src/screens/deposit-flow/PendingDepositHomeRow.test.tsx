@@ -124,6 +124,17 @@ describe('PendingDepositHomeRow', () => {
     expect(mockUseDepositArrival).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'newest' }));
   });
 
+  it('masks the amount of a pending relay deposit when balances are hidden', () => {
+    mockDeposits = [deposit('newest')];
+    const privacy = { maskMonetaryValues: true };
+    render(<PendingDepositHomeRow accountPublicKey="mtst1account" {...privacy} />);
+    const row = screen.getByTestId('pending-deposit-row');
+    expect(row).not.toHaveTextContent('70.25');
+    expect(row).toHaveTextContent('depositFlowWaitingTitle');
+    fireEvent.click(row);
+    expect(mockNavigate).toHaveBeenCalledWith('/bridge/deposit?pending=newest');
+  });
+
   it('keeps a partial deposit waiting', () => {
     mockDeposits = [deposit('newest')];
     mockUseDepositArrival.mockReturnValue(arrival('partial'));
@@ -180,6 +191,13 @@ describe('PendingDepositHomeRow with NEAR Intents deposits', () => {
     expect(mockUseNearDeposits).toHaveBeenLastCalledWith('mtst1account', true);
     fireEvent.click(row);
     expect(mockNavigate).toHaveBeenCalledWith('/receive/near-intents/row%201');
+  });
+
+  it('masks the amount of a pending NEAR deposit when balances are hidden', () => {
+    mockNearDeposits = [nearDeposit('near', 1_000)];
+    const privacy = { maskMonetaryValues: true };
+    render(<PendingDepositHomeRow accountPublicKey="mtst1account" {...privacy} />);
+    expect(screen.getByTestId('pending-deposit-row')).not.toHaveTextContent('46 USDC');
   });
 
   it('shows a NEAR deposit that 1Click saw as received', () => {
