@@ -4,6 +4,11 @@ import { v4 as uuid } from 'uuid';
 import type { BridgeOperationSnapshot } from 'lib/bridge/operation';
 import type { EpochReviewedOutput } from 'lib/epoch/types';
 import type { RelayJobRef } from 'lib/evm-relay/types';
+import type {
+  IClaimPacketBackupHeader,
+  IClaimPacketSlotRecord,
+  IConsumeClaimPacketLink
+} from 'lib/miden/claim-links/types';
 import type { ClaimFeeNote } from 'lib/miden/fees/spendable';
 import type {
   NearIntentsConfig,
@@ -242,6 +247,17 @@ export interface ISendExtraInputs {
   calendarRecallTarget?: string;
   /** Written only by older builds: a NEAR Intents send is now a `bridged-send` row with `provider: 'near-intents'`. */
   oneClick?: IOneClickTrackingData;
+  /** Non-secret bounded Red Packet summary header (<160B). Secrets NEVER live here. */
+  claimPacket?: IClaimPacketBackupHeader;
+  /** Non-secret Red Packet sender note descriptors for post-wipe permissionless reclaim. */
+  claimPacketReclaimMeta?: {
+    network: string;
+    senderAccountId: string;
+    createdAtBlock: number;
+    feeDustFaucetId?: string;
+    feeDustPerSlot?: string;
+  };
+  claimPacketReclaimSlots?: IClaimPacketSlotRecord[];
 }
 
 /**
@@ -972,10 +988,21 @@ export interface IConsumeGcPurchaseExtraInputs {
   };
 }
 
+export interface IConsumeClaimPacketExtraInputs {
+  claimPacketClaim?: IConsumeClaimPacketLink;
+  /** Recipient claim identity retained in encrypted history. */
+  claimPacketClaimedPackId?: string;
+  /** Batch sender reclaim of multiple unclaimed expired Red Packet slots. */
+  claimPacketReclaimSlots?: IConsumeClaimPacketLink[];
+  /** Reclaim inputs confirmed by the executed transaction, carried in encrypted history. */
+  claimPacketReclaimSettlement?: { packId: string; noteIds: string[] };
+}
+
 export type IConsumeExtraInputs = Partial<IConsumeBridgeInExtraInputs> &
   Partial<IConsumeSwapSettleExtraInputs> &
   Partial<IConsumeGcPurchaseExtraInputs> &
-  Partial<IConsumeMidenNameExtraInputs>;
+  Partial<IConsumeMidenNameExtraInputs> &
+  Partial<IConsumeClaimPacketExtraInputs>;
 
 /**
  * Sub-phase of a transaction while `status === GeneratingTransaction` (or
@@ -1624,6 +1651,8 @@ export class SendTransaction implements ITransaction {
   secondaryAccountId: string;
   faucetId: string;
   noteType: NoteType;
+  requestBytes?: Uint8Array;
+  approvedOutputNoteIds?: string[];
   transactionId?: string;
   status: ITransactionStatus;
   initiatedAt: number;

@@ -56,7 +56,9 @@ jest.mock('app/templates/history/useActivityClaimList', () => ({
     isLoadingNotes: false
   })
 }));
-jest.mock('lib/remote-config/use-feature-availability', () => ({ useBridgeConfigSnapshot: () => ({ config: {} }) }));
+jest.mock('lib/remote-config/use-feature-availability', () => ({
+  useBridgeConfigSnapshot: () => ({ config: { features: {} } })
+}));
 jest.mock('lib/usdcx/use-bridge-in-availability', () => ({
   useBridgeInAvailability: () => ({ state: 'available' }),
   isBridgeInOfferedOnNetwork: () => true
