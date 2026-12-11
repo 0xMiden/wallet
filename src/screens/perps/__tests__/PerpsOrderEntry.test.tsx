@@ -286,7 +286,7 @@ describe('PerpsOrderEntry', () => {
     expect(screen.getByTestId('perps-order-swipe')).toBeEnabled();
     const risk = within(screen.getByTestId('perps-risk-ribbon'));
     expect(risk.getByText('unavailable')).toBeInTheDocument();
-    expect(risk.getByText('perpsHealthAriaLabel: unavailable')).toBeInTheDocument();
+    expect(risk.queryByText('perpsHealthAriaLabel: unavailable')).not.toBeInTheDocument();
     expect(risk.queryByRole('progressbar')).not.toBeInTheDocument();
     expect(risk.queryByText('perpsNoLiqRisk')).not.toBeInTheDocument();
   });
