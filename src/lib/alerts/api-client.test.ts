@@ -339,7 +339,7 @@ describe('alerts API client & triple-gate zero egress', () => {
         text: async () => JSON.stringify({ items: [{ id: 'ev1' }], profileId: 'p1' })
       })
       .mockResolvedValueOnce({ ok: true, status: 200, text: async () => '{}' })
-      .mockResolvedValueOnce({ ok: true, status: 200, text: async () => '{}' });
+      .mockResolvedValueOnce({ ok: true, status: 200, text: async () => '{"deleted":true}' });
 
     const syncRes = await client.syncRules(enabledCtx, [
       {
@@ -927,6 +927,7 @@ describe('alerts API client & triple-gate zero egress', () => {
         }
         return { ok: true, status: 200, text: async () => '{}' };
       }
+      if (method === 'DELETE') return { ok: true, status: 200, text: async () => '{"deleted":true}' };
       return { ok: true, status: 200, text: async () => '{}' };
     });
 
@@ -1078,6 +1079,7 @@ describe('alerts API client & triple-gate zero egress', () => {
       if (method === 'DELETE') {
         delStarted();
         await delPromise;
+        return { ok: true, status: 200, text: async () => '{"deleted":true}' };
       }
       return { ok: true, status: 200, text: async () => '{}' };
     });
@@ -1125,6 +1127,7 @@ describe('alerts API client & triple-gate zero egress', () => {
           return json({ accessToken: 'token-' + suffix, expiresIn: 600, profileId: 'p-' + suffix });
         }
         inboxRequests.push({ endpoint, authorization: new Headers(init?.headers).get('authorization') });
+        if (init?.method === 'DELETE') return json({ deleted: true });
         return json({ items: [{ id: 'event-' + suffix }] });
       };
       const client = new AlertsApiClient({
@@ -1287,7 +1290,7 @@ describe('alerts API client & triple-gate zero egress', () => {
       beforeFirstPutResponse,
       endpointAvailable = () => true,
       waitForDelete,
-      acknowledgeCleanup = () => false
+      acknowledgeCleanup = () => true
     }: {
       profileDeleteStatus?: number;
       beforeLoginResponse?: () => void;
@@ -1592,10 +1595,12 @@ describe('alerts API client & triple-gate zero egress', () => {
           ]
         });
       }
-      const before = useAlertsStore.getState().remoteSyncState;
+      const { retiredDevices, ...before } = useAlertsStore.getState().remoteSyncState;
 
       await expect(client.deleteRemoteProfileBestEffort(makeSnapshot(true, endpointA))).resolves.toBe(false);
-      expect(useAlertsStore.getState().remoteSyncState).toEqual(before);
+      const current = useAlertsStore.getState().remoteSyncState;
+      expect(current).toMatchObject(before);
+      expect(current.retiredDevices ?? []).toEqual(retiredDevices ?? []);
 
       acknowledged = true;
       await expect(client.deleteRemoteProfileBestEffort(makeSnapshot(true, endpointA))).resolves.toBe(true);

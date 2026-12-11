@@ -708,6 +708,7 @@ describe('useAlertsCoordinator', () => {
           deletes.push({ endpoint: origin, deviceId });
           if (origin === endpointA && !oldHostAvailable) return json({}, 503);
           remoteDevices.delete(origin + '/' + deviceId);
+          return json({ deleted: true });
         }
         return json({});
       };

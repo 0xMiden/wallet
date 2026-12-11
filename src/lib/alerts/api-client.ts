@@ -776,6 +776,7 @@ export class AlertsApiClient {
     checkRequest?: () => void
   ): Promise<T> {
     const canRetry = isIdempotentRequest(method, path);
+    const cleanup = method === 'DELETE' && (path === '/v1/profile' || path.startsWith('/v1/devices/'));
     const maxAttempts = canRetry ? RETRY_DELAYS_MS.length + 1 : 1;
     let lastError: unknown;
 
@@ -788,6 +789,7 @@ export class AlertsApiClient {
           method,
           cache: 'no-store',
           credentials: 'omit',
+          ...(cleanup ? { redirect: 'error' as const } : {}),
           signal,
           headers: {
             'content-type': 'application/json',
@@ -1217,7 +1219,7 @@ export class AlertsApiClient {
         : undefined);
     checkRequest();
     if (owningVault && (await this.signer.getPublicKey()) !== owningVault) return false;
-    await cleanupClient.requestAuthed(
+    const response = await cleanupClient.requestAuthed<{ deleted?: boolean }>(
       endpoint,
       'DELETE',
       `/v1/devices/${encodeURIComponent(deviceId)}`,
@@ -1227,7 +1229,7 @@ export class AlertsApiClient {
       false,
       owningVault
     );
-    return true;
+    return response?.deleted === true;
   }
 
   async syncRules(context: RuleSyncContext, rules: AlertRule[]): Promise<{ synced: number; skipped?: string }> {
@@ -1666,7 +1668,7 @@ export class AlertsApiClient {
       if ((await this.signer.getPublicKey()) !== vaultPublicKey) return false;
       checkBinding();
       const cleanupClient = this.sessionEndpoint === endpoint ? this : new AlertsApiClient(this.deps);
-      await cleanupClient.requestAuthed(
+      const response = await cleanupClient.requestAuthed<{ deleted?: boolean }>(
         endpoint,
         'DELETE',
         '/v1/profile',
@@ -1676,6 +1678,7 @@ export class AlertsApiClient {
         true,
         vaultPublicKey
       );
+      if (response?.deleted !== true) return false;
       if (this.sessionEndpoint === endpoint) this.clearSession();
       const cleared = await updateDurableAlertsRemoteSyncState(state => {
         checkBinding(state);
