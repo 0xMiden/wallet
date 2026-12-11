@@ -374,36 +374,36 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
 
     const nominalFunding = summary.depositExecuted && summary.reconcilerSweptAutomatically;
     if (nominalFunding) {
-      await expect
-        .poll(() => readUiPortfolioEquity(page), {
-          timeout: 25_000,
-          message: 'UI equity never reflected funded HyperCore balance'
-        })
-        .toBeGreaterThanOrEqual(PREDICTIONS_MIN_FUNDED_SPOT_USD);
-
-      await expect
-        .poll(() => readUiSpotAvailable(page), {
-          timeout: 25_000,
-          message: 'UI Spot available balance never reflected swept HyperCore Spot USDC'
-        })
-        .toBeGreaterThanOrEqual(PREDICTIONS_MIN_FUNDED_SPOT_USD);
-
-      const fundedHl = await readHyperliquidPredictionsBurnerState(burnerAddress);
-      expect(fundedHl.spotAvailable, 'HyperCore Spot USDC before trade').toBeGreaterThanOrEqual(
-        PREDICTIONS_MIN_FUNDED_SPOT_USD
-      );
-
-      const selected = await selectLiquidHip4Outcome({
-        maxBuyNotionalUsd: Math.min(13.0, Math.max(10.8, fundedHl.spotAvailable * 0.96))
-      });
-      summary.selectedOutcomeId = selected.outcomeId;
-      summary.selectedYesEncoding = selected.yesEncoding;
-      summary.sharesTraded = selected.sharesToBuy;
-
       await observedStage(
         observeTrade,
         { key: 'execution', origin: 'wallet_ui', errorCode: 'execution_failed' },
         async () => {
+          await expect
+            .poll(() => readUiPortfolioEquity(page), {
+              timeout: 25_000,
+              message: 'UI equity never reflected funded HyperCore balance'
+            })
+            .toBeGreaterThanOrEqual(PREDICTIONS_MIN_FUNDED_SPOT_USD);
+
+          await expect
+            .poll(() => readUiSpotAvailable(page), {
+              timeout: 25_000,
+              message: 'UI Spot available balance never reflected swept HyperCore Spot USDC'
+            })
+            .toBeGreaterThanOrEqual(PREDICTIONS_MIN_FUNDED_SPOT_USD);
+
+          const fundedHl = await readHyperliquidPredictionsBurnerState(burnerAddress);
+          expect(fundedHl.spotAvailable, 'HyperCore Spot USDC before trade').toBeGreaterThanOrEqual(
+            PREDICTIONS_MIN_FUNDED_SPOT_USD
+          );
+
+          const selected = await selectLiquidHip4Outcome({
+            maxBuyNotionalUsd: Math.min(13.0, Math.max(10.8, fundedHl.spotAvailable * 0.96))
+          });
+          summary.selectedOutcomeId = selected.outcomeId;
+          summary.selectedYesEncoding = selected.yesEncoding;
+          summary.sharesTraded = selected.sharesToBuy;
+
           const marketCard = page.getByTestId(`predictions-market-card-${selected.outcomeId}`);
           await expect(marketCard).toBeVisible({ timeout: 25_000 });
           await marketCard.scrollIntoViewIfNeeded();
@@ -570,8 +570,10 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
     await page.getByRole('radio', { name: /transfers/i }).click();
     await expect(historyPage.getByText(/completed/i).first()).toBeVisible({ timeout: 15_000 });
     if (nominalFunding) {
-      await page.getByRole('radio', { name: /trades/i }).click();
-      await expect(historyPage.getByText(/buy|sell/i).first()).toBeVisible({ timeout: 15_000 });
+      await test.step('Verify trade history after the fresh round trip', async () => {
+        await page.getByRole('radio', { name: /trades/i }).click();
+        await expect(historyPage.getByText(/buy|sell/i).first()).toBeVisible({ timeout: 15_000 });
+      });
     }
     await clickHeaderBack(page);
     await expect(predictionsRoot).toBeVisible({ timeout: 10_000 });
