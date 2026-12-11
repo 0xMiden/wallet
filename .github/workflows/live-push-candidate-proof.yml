@@ -11,14 +11,14 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 80c7e16844072bce5d4cd466acdb148411b04c62
+          ref: b0ab681763ff7dd20fc2bceed5b407338d0f532f
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
       - name: Verify release dispatch and Android receipt checks
         run: |
-          test "$(git rev-parse HEAD)" = 80c7e16844072bce5d4cd466acdb148411b04c62
+          test "$(git rev-parse HEAD)" = b0ab681763ff7dd20fc2bceed5b407338d0f532f
           node --test scripts/ci/e2e-live-push.test.mjs scripts/ci/release-e2e-gate.test.mjs
       - name: Check live relay configuration prerequisites
         run: |
@@ -36,3 +36,7 @@ jobs:
         run: |
           yarn playwright test --config playwright.live-push.config.ts --list | tee "$RUNNER_TEMP/playwright-live-push-list.txt"
           grep -F 'Total: 1 test in 1 file' "$RUNNER_TEMP/playwright-live-push-list.txt"
+          yarn playwright test --config playwright.android.config.ts --list > "$RUNNER_TEMP/ordinary-android-list.txt"
+          if grep -F 'live-push.android.spec.ts' "$RUNNER_TEMP/ordinary-android-list.txt"; then exit 1; fi
+      - name: Check workflow contracts
+        run: yarn jest --runInBand --runTestsByPath playwright/e2e/harness/release-e2e-workflow.test.ts
