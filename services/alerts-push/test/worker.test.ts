@@ -646,7 +646,7 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     expect(result.predictionOddsByNetwork?.mainnet).toEqual({ 41: 0, 42: 100, 48: 0 });
   });
 
-  it('loads HIP-4 odds from USDC quotes only and resolves indexed and named pairs', async () => {
+  it('C-14 loads HIP-4 odds from USDC quotes only and resolves indexed and named pairs', async () => {
     const { accessToken, profileId } = await loginAs(makeIdentity(73));
     const deviceId = 'fixture_prediction_usdc';
     await registerWorkerFixtureDevice(accessToken, deviceId);
@@ -678,7 +678,7 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     const provider = jest.fn<typeof fetch>(async (_input, init) => {
       const { type }: { type: string } = JSON.parse(String(init?.body));
       if (type === 'outcomeMeta') {
-        return Response.json({ outcomes: [41, 42, 43, 44, 45, 46].map(outcome => ({ outcome })) });
+        return Response.json({ outcomes: [41, 42, 43, 44, 45, 46, 47].map(outcome => ({ outcome })) });
       }
       if (type === 'spotMetaAndAssetCtxs') {
         return Response.json([
@@ -689,14 +689,17 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
               { index: 2, name: '+420' },
               { index: 3, name: '+430' },
               { index: 4, name: '+440' },
-              { index: 5, name: '+450' }
+              { index: 5, name: '+450' },
+              { index: 6, name: '+470' }
             ],
             universe: [
               { index: 1, tokens: [2, 0], name: '@42' },
               { index: 2, tokens: [3, 1], name: '#430/EURC' },
               { index: 3, tokens: [4, 0], name: '#440/USDC' },
               { index: 4, tokens: [4, 1], name: '#440/EURC' },
-              { index: 5, tokens: [5, 0], name: '@45' }
+              { index: 5, tokens: [5, 0], name: '@45' },
+              { index: 8, tokens: [6, 0], name: '#470/USDC' },
+              { index: 9, tokens: [6, 1], name: '#470/EURC' }
             ]
           },
           [
@@ -704,10 +707,12 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
             { midPx: '0.5' },
             { midPx: '0.875' },
             { coin: '#440/USDC', midPx: '0.625' },
-            { coin: '#440/EURC', midPx: '0.875' },
+            { coin: '#440', midPx: '0.875' },
             { coin: '@45', midPx: '0' },
             { coin: '#460', midPx: '1' },
-            { coin: '#430', midPx: '0.875' }
+            { coin: '#430', midPx: '0.875' },
+            {},
+            { coin: '#470', midPx: '0.9' }
           ]
         ]);
       }
@@ -934,6 +939,146 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     expect(waitUntil).toHaveBeenCalledTimes(1);
     await waitUntil.mock.calls[0]![0];
   }
+
+  it('C-13 leaves liquidation deliveries and cooldowns unchanged until a live mark is available', async () => {
+    const { accessToken, profileId } = await loginAs(makeIdentity(39));
+    const deviceId = 'fixture_live_margin';
+    const burner = '0x' + '1'.repeat(40);
+    await registerWorkerFixtureDevice(accessToken, deviceId);
+    const rule = {
+      id: 'live_margin',
+      kind: 'perps_margin_health',
+      category: 'perps',
+      network: 'mainnet',
+      params: { burnerAddress: burner, urgentDistancePct: 8, cautionDistancePct: 15 },
+      cooldownSec: 900,
+      updatedAt: nowMs
+    };
+    expect((await req('PUT', '/v1/rules/sync', { deviceId, rules: [rule] }, accessToken)).status).toBe(200);
+
+    let markPx: string | undefined;
+    let entryPx = '100';
+    const provider: typeof fetch = async (_input, init) => {
+      const { type }: { type: string } = JSON.parse(String(init?.body));
+      if (type === 'metaAndAssetCtxs') {
+        return Response.json([{ universe: [{ name: 'BTC' }] }, [{ midPx: '100', markPx }]]);
+      }
+      if (type === 'clearinghouseState') {
+        return Response.json({
+          assetPositions: [{ position: { coin: 'BTC', szi: '1', entryPx, liquidationPx: '96' } }]
+        });
+      }
+      throw new Error('Unexpected fixture lookup');
+    };
+    const tick = (offset: number) => evaluateActiveRules(d1, env, undefined, nowMs + offset, transports, provider);
+    const cooldowns = () => d1.db.prepare('SELECT delivered_at FROM deliveries WHERE profile_id = ?').all(profileId);
+
+    expect((await tick(0)).triggered).toBe(0);
+    expect(cooldowns()).toEqual([]);
+    markPx = '100';
+    expect((await tick(1000)).triggered).toBe(1);
+    expect(cooldowns()).toEqual([{ delivered_at: nowMs + 1000 }]);
+    entryPx = '120';
+    markPx = undefined;
+    expect((await tick(2000)).triggered).toBe(0);
+    expect(cooldowns()).toEqual([{ delivered_at: nowMs + 1000 }]);
+    markPx = '120';
+    expect((await tick(3000)).triggered).toBe(0);
+    expect(cooldowns()).toEqual([]);
+  });
+
+  it('C-17 counts a malformed successful market response while a healthy lookup delivers', async () => {
+    const { accessToken, profileId } = await loginAs(makeIdentity(40));
+    const deviceId = 'fixture_provider_json';
+    await registerWorkerFixtureDevice(accessToken, deviceId);
+    const rules = [
+      {
+        id: 'malformed_perps',
+        kind: 'perps_price_target',
+        category: 'perps',
+        network: 'mainnet',
+        params: { coin: 'BTC', direction: 'above', targetPrice: '100' },
+        updatedAt: nowMs
+      },
+      {
+        id: 'healthy_spot',
+        kind: 'spot_price_target',
+        category: 'prices',
+        network: 'mainnet',
+        params: { symbol: 'ETH', direction: 'above', targetPrice: '2000' },
+        updatedAt: nowMs
+      }
+    ];
+    expect((await req('PUT', '/v1/rules/sync', { deviceId, rules }, accessToken)).status).toBe(200);
+    const fetch = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const host = new URL(String(input)).hostname;
+      if (host.endsWith('hyperliquid.xyz')) {
+        const response = new Response('{', { status: 200 });
+        jest.spyOn(response, 'json').mockRejectedValueOnce(new SyntaxError('Invalid fixture JSON'));
+        return response;
+      }
+      if (host === 'data-api.binance.vision') return Response.json([{ symbol: 'ETHUSDT', lastPrice: '3000' }]);
+      throw new Error('Unexpected fixture lookup');
+    });
+    const info = jest.spyOn(console, 'info').mockImplementation(() => {});
+    try {
+      await runScheduledWorkerFixture();
+      expect(d1.db.prepare('SELECT rule_id FROM inbox_events WHERE profile_id = ?').all(profileId)).toEqual([
+        { rule_id: 'healthy_spot' }
+      ]);
+      expect(info).toHaveBeenCalledWith('alerts-push scheduled evaluation', expect.objectContaining({
+        providerFailures: 1,
+        budgetDeferrals: 0
+      }));
+    } finally {
+      info.mockRestore();
+      fetch.mockRestore();
+    }
+  });
+
+  it.each([
+    { label: 'empty 404', body: '', cleared: false },
+    { label: 'generic 404', body: JSON.stringify({ error: { status: 'NOT_FOUND' } }), cleared: false },
+    {
+      label: 'typed unregistered 404',
+      body: JSON.stringify({
+        error: {
+          status: 'NOT_FOUND',
+          details: [{ '@type': 'type.googleapis.com/google.firebase.fcm.v1.FcmError', errorCode: 'UNREGISTERED' }]
+        }
+      }),
+      cleared: true
+    }
+  ])('C-16 handles the FCM token after $label', async ({ body, cleared }) => {
+    const { accessToken, profileId } = await loginAs(makeIdentity(41));
+    const deviceId = 'fixture_fcm_registration';
+    await registerWorkerFixtureDevice(accessToken, deviceId, { platform: 'android', pushToken: VALID_FCM_TOKEN });
+    const rule = {
+      id: 'fcm_registration_alert',
+      kind: 'spot_price_target',
+      category: 'prices',
+      network: 'mainnet',
+      params: { symbol: 'BTC', direction: 'above', targetPrice: '100' },
+      updatedAt: nowMs
+    };
+    expect((await req('PUT', '/v1/rules/sync', { deviceId, rules: [rule] }, accessToken)).status).toBe(200);
+    const getToken = () =>
+      d1.db.prepare('SELECT push_token, push_token_hash FROM devices WHERE profile_id = ? AND device_id = ?')
+        .get(profileId, deviceId);
+    const before = getToken();
+    expect(before).toMatchObject({ push_token: VALID_FCM_TOKEN, push_token_hash: expect.any(String) });
+    const transport = jest.fn(async (url: string, init: RequestInit) =>
+      url.includes('oauth2.googleapis.com') ? transports.fcm(url, init) : new Response(body, { status: 404 })
+    );
+
+    const evaluation = await evaluateActiveRules(d1, env, { spotPrices: { BTC: { price: 110 } } }, nowMs, {
+      ...transports,
+      fcm: transport
+    });
+    expect(transport).toHaveBeenCalledWith(expect.stringContaining('/messages:send'), expect.anything());
+    expect(evaluation).toMatchObject({ triggered: 1, deliveryFailures: 1 });
+    expect(getToken()).toEqual(cleared ? { push_token: null, push_token_hash: null } : before);
+  });
 
   it.each([
     { scenario: 'healthy', binanceUnavailable: false, krakenStatus: 0, providerFailures: 0 },
@@ -2650,6 +2795,76 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     expect(seenSignals.every(Boolean)).toBe(true);
   });
 
+  it('C-15 expires or skips rules without waiting on their market lookups', async () => {
+    const { accessToken, profileId } = await loginAs(makeIdentity(42));
+    await registerWorkerFixtureDevice(accessToken, 'fixture_expiry_checkpoint');
+    const insert = d1.db.prepare(
+      `INSERT INTO rules (profile_id, rule_id, kind, category, network, status, params_json, expires_at,
+                          snoozed_until, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?)`
+    );
+    insert.run(profileId, 'a_warmup', 'perps_price_target', 'perps', 'mainnet',
+      JSON.stringify({ coin: 'ETH', direction: 'above', targetPrice: '3000', priceBasis: 'mark' }),
+      null, null, nowMs, nowMs);
+    insert.run(profileId, 'b_expired_deposit', 'one_click_settlement', 'wallet', 'mainnet',
+      JSON.stringify({ depositAddress: 'fixture_expired_deposit' }), nowMs - 1, null, nowMs, nowMs);
+    insert.run(profileId, 'c_expired_spot', 'spot_price_target', 'prices', 'mainnet',
+      JSON.stringify({ symbol: 'BTC', direction: 'above', targetPrice: '100' }),
+      nowMs - 1, null, nowMs, nowMs);
+    insert.run(profileId, 'd_snoozed_fills', 'perps_fill', 'perps', 'mainnet',
+      JSON.stringify({ burnerAddress: '0x' + '2'.repeat(40) }), null, nowMs + 60_000, nowMs, nowMs);
+    insert.run(profileId, 'e_healthy', 'perps_price_target', 'perps', 'testnet',
+      JSON.stringify({ coin: 'BTC', direction: 'above', targetPrice: '100', priceBasis: 'mark' }),
+      null, null, nowMs, nowMs);
+
+    let wallNow = nowMs;
+    const calls: string[] = [];
+    const abort = new AbortController();
+    const nativeTimeout = AbortSignal.timeout;
+    const wallClock = jest.spyOn(Date, 'now').mockImplementation(() => wallNow);
+    const timeout = jest.spyOn(AbortSignal, 'timeout').mockImplementation(ms =>
+      ms === 5000 ? abort.signal : nativeTimeout(ms)
+    );
+    const provider: typeof fetch = async (input, init) => {
+      const host = new URL(String(input)).hostname;
+      if (host === 'oneclick.invalid') {
+        calls.push('expired deposit');
+        wallNow += 5000;
+        abort.abort(new DOMException('Fixture clipped deadline', 'AbortError'));
+        throw init?.signal?.reason;
+      }
+      const { type }: { type?: string } = JSON.parse(String(init?.body ?? '{}'));
+      if (type === 'metaAndAssetCtxs' && host === 'api.hyperliquid.xyz') {
+        calls.push('warmup');
+        wallNow += 20_000;
+        return Response.json([{ universe: [{ name: 'ETH' }] }, [{ markPx: '2000' }]]);
+      }
+      if (type === 'metaAndAssetCtxs' && host === 'api.hyperliquid-testnet.xyz') {
+        calls.push('eligible');
+        return Response.json([{ universe: [{ name: 'BTC' }] }, [{ markPx: '110' }]]);
+      }
+      calls.push(type ?? host);
+      throw new Error('Unexpected fixture lookup');
+    };
+    try {
+      const result = await evaluateActiveRules(
+        d1, { ...env, ONE_CLICK_API_URL: 'https://oneclick.invalid' }, undefined, nowMs, transports, provider
+      );
+      expect(result).toMatchObject({ hardDeleted: 1, triggered: 1, budgetDeferrals: 0 });
+      expect(calls).toEqual(['warmup', 'eligible']);
+      expect(d1.db.prepare('SELECT rule_id, status, snoozed_until FROM rules WHERE profile_id = ? ORDER BY rule_id')
+        .all(profileId)).toEqual([
+          { rule_id: 'a_warmup', status: 'active', snoozed_until: null },
+          { rule_id: 'c_expired_spot', status: 'expired', snoozed_until: null },
+          { rule_id: 'd_snoozed_fills', status: 'active', snoozed_until: nowMs + 60_000 },
+          { rule_id: 'e_healthy', status: 'triggered', snoozed_until: null }
+        ]);
+    } finally {
+      timeout.mockRestore();
+      wallClock.mockRestore();
+    }
+  });
+
   it('retains the cursor before the first rule on a page deferred by the market budget', async () => {
     const auth = await loginAs(makeIdentity(92));
     const { publicKeyB64Url } = makeDeviceE2eeKeyPair();
@@ -2805,6 +3020,10 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
       }
     ];
     expect((await req('PUT', '/v1/rules/sync', { deviceId, rules }, auth.accessToken)).status).toBe(200);
+    d1.db.prepare(
+      `INSERT INTO rules (profile_id, rule_id, kind, category, network, status, params_json, expires_at, created_at, updated_at)
+       VALUES (?, 'clipped_budget_0_expired', 'one_click_settlement', 'wallet', 'mainnet', 'active', ?, ?, ?, ?)`
+    ).run(auth.profileId, JSON.stringify({ depositAddress: 'near_clipped_budget' }), nowMs - 1, nowMs, nowMs);
 
     const withEndpoint = { ...env, ONE_CLICK_API_URL: 'https://oneclick.invalid' };
     let wallNow = nowMs;
@@ -2831,14 +3050,14 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
       const first = await evaluateActiveRules(d1, withEndpoint, undefined, nowMs, transports, fetchWithClippedLookup);
       expect(timedOutSignal).toBe(abort.signal);
       expect(abort.signal.aborted).toBe(true);
-      expect(first.triggered).toBe(0);
+      expect(first).toMatchObject({ triggered: 0, hardDeleted: 1, budgetDeferrals: 1 });
       const checkpoint = d1.db.prepare("SELECT cursor_rule_id FROM cron_progress WHERE job_name = 'evaluator'").get();
       wallNow += 60_000;
       const next = await evaluateActiveRules(d1, withEndpoint, undefined, nowMs + 60_000, transports, async () =>
         Response.json({ status: 'SUCCESS' })
       );
 
-      expect(checkpoint).toEqual({ cursor_rule_id: 'clipped_budget_0' });
+      expect(checkpoint).toEqual({ cursor_rule_id: 'clipped_budget_0_expired' });
       expect(next.evaluated).toBe(1);
       expect(next.triggered).toBe(1);
       expect(d1.db.prepare('SELECT rule_id FROM inbox_events').all()).toEqual([{ rule_id: 'clipped_budget_1' }]);
@@ -4909,7 +5128,10 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
           );
         }
         if (body.type === 'metaAndAssetCtxs') {
-          return new Response(JSON.stringify([{ universe: [{ name: 'ETH' }] }, [{ markPx: '3000', prevDayPx: '2500' }]]), { status: 200 });
+          return Response.json([
+            { universe: [{ name: 'ETH' }, { name: 'SOL' }] },
+            [{ markPx: '3000', prevDayPx: '2500' }, { markPx: '100' }]
+          ]);
         }
         if (body.type === 'clearinghouseState') {
           if (body.user?.startsWith('0xaaaa')) {
