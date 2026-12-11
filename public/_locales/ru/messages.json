@@ -15016,12 +15016,12 @@
     }
   },
   "redPacketsModeGroup": {
-    "message": "Групповая ссылка",
-    "englishSource": "Group Link"
+    "message": "Одна общая ссылка",
+    "englishSource": "One shared link"
   },
   "redPacketsModeIndividual": {
-    "message": "Набор личных ссылок",
-    "englishSource": "Individual Links Pack"
+    "message": "Отдельная ссылка для каждого подарка",
+    "englishSource": "One link per gift"
   },
   "redPacketsNetworkMismatch": {
     "message": "Эта ссылка для сети $network$. Переключите сеть перед получением.",
@@ -15139,6 +15139,22 @@
   "redPacketsViewClaim": {
     "message": "Посмотреть статус получения",
     "englishSource": "View claim status"
+  },
+  "redPacketsStageIMessageCard": {
+    "message": "Подготовить карточку iMessage",
+    "englishSource": "Prepare iMessage Card"
+  },
+  "redPacketsSendIMessageLink": {
+    "message": "Отправить ссылку в Сообщениях",
+    "englishSource": "Send Link in Messages"
+  },
+  "redPacketsIMessageCardReady": {
+    "message": "Карточка готова. Откройте беседу в Сообщениях, нажмите +, затем Bread Red Packet. Выберите подарок, чтобы добавить его в черновик.",
+    "englishSource": "Card prepared. In Messages, open a conversation, tap +, then Bread Red Packet. Pick the gift to add it to the draft."
+  },
+  "redPacketsIMessageCardFailed": {
+    "message": "Не удалось подготовить карточку. Вы всё равно можете поделиться ссылкой для получения.",
+    "englishSource": "Could not prepare the card. You can still share the claim link."
   },
   "redPacketsSelectTokenError": {
     "message": "Сначала выберите токен",

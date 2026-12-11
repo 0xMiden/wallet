@@ -15018,12 +15018,12 @@
     }
   },
   "redPacketsModeGroup": {
-    "message": "Link em grupo",
-    "englishSource": "Group Link"
+    "message": "Um link compartilhado",
+    "englishSource": "One shared link"
   },
   "redPacketsModeIndividual": {
-    "message": "Pacote de links individuais",
-    "englishSource": "Individual Links Pack"
+    "message": "Um link por presente",
+    "englishSource": "One link per gift"
   },
   "redPacketsNetworkMismatch": {
     "message": "Este link é para $network$. Troque de rede antes de resgatar.",
@@ -15141,6 +15141,22 @@
   "redPacketsViewClaim": {
     "message": "Ver status do resgate",
     "englishSource": "View claim status"
+  },
+  "redPacketsStageIMessageCard": {
+    "message": "Preparar cartão do iMessage",
+    "englishSource": "Prepare iMessage Card"
+  },
+  "redPacketsSendIMessageLink": {
+    "message": "Enviar link no Mensagens",
+    "englishSource": "Send Link in Messages"
+  },
+  "redPacketsIMessageCardReady": {
+    "message": "Cartão pronto. No Mensagens, abra uma conversa, toque em + e depois em Bread Red Packet. Escolha o presente para adicioná-lo ao rascunho.",
+    "englishSource": "Card prepared. In Messages, open a conversation, tap +, then Bread Red Packet. Pick the gift to add it to the draft."
+  },
+  "redPacketsIMessageCardFailed": {
+    "message": "Não foi possível preparar o cartão. Você ainda pode compartilhar o link de resgate.",
+    "englishSource": "Could not prepare the card. You can still share the claim link."
   },
   "redPacketsSelectTokenError": {
     "message": "Selecione um token primeiro",

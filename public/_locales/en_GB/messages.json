@@ -15010,12 +15010,12 @@
     }
   },
   "redPacketsModeGroup": {
-    "message": "Group Link",
-    "englishSource": "Group Link"
+    "message": "One shared link",
+    "englishSource": "One shared link"
   },
   "redPacketsModeIndividual": {
-    "message": "Individual Links Pack",
-    "englishSource": "Individual Links Pack"
+    "message": "One link per gift",
+    "englishSource": "One link per gift"
   },
   "redPacketsNetworkMismatch": {
     "message": "This link is for $network$. Switch networks before claiming.",
@@ -15133,6 +15133,22 @@
   "redPacketsViewClaim": {
     "message": "View claim status",
     "englishSource": "View claim status"
+  },
+  "redPacketsStageIMessageCard": {
+    "message": "Prepare iMessage Card",
+    "englishSource": "Prepare iMessage Card"
+  },
+  "redPacketsSendIMessageLink": {
+    "message": "Send Link in Messages",
+    "englishSource": "Send Link in Messages"
+  },
+  "redPacketsIMessageCardReady": {
+    "message": "Card prepared. In Messages, open a conversation, tap +, then Bread Red Packet. Pick the gift to add it to the draft.",
+    "englishSource": "Card prepared. In Messages, open a conversation, tap +, then Bread Red Packet. Pick the gift to add it to the draft."
+  },
+  "redPacketsIMessageCardFailed": {
+    "message": "Could not prepare the card. You can still share the claim link.",
+    "englishSource": "Could not prepare the card. You can still share the claim link."
   },
   "redPacketsSelectTokenError": {
     "message": "Select a token first",

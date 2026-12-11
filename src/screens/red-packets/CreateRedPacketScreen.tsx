@@ -346,7 +346,7 @@ const CreateRedPacketForm: FC<{ accountId: string; networkId: string }> = ({ acc
       )}
 
       {!creation && (
-        <>
+        <div className="grid items-start gap-3 [grid-template-columns:repeat(auto-fit,minmax(min(100%,21rem),1fr))]">
           <Card surface="outline" padding="tile" className="flex flex-col gap-4">
             <label className="flex flex-col gap-1">
               <span className="text-caption-heading font-semibold text-muted">{t('redPacketsTokenLabel')}</span>
@@ -377,8 +377,8 @@ const CreateRedPacketForm: FC<{ accountId: string; networkId: string }> = ({ acc
             </label>
 
             <AmountInput
-              aria-label={t('amount')}
-              label={t('amount')}
+              aria-label={t('redPacketsPacketTotal')}
+              label={t('redPacketsPacketTotal')}
               placeholder={t('redPacketsAmountPlaceholder')}
               value={activeToken ? amountInput : ''}
               onValueChange={value => {
@@ -455,7 +455,7 @@ const CreateRedPacketForm: FC<{ accountId: string; networkId: string }> = ({ acc
             </label>
           </Card>
 
-          <Card surface="outline" padding="tile" className="flex flex-col gap-3">
+          <Card surface="outline" padding="tile" className="col-span-full flex flex-col gap-3">
             <h2 className="text-body-sm font-semibold text-ink">{t('advancedOptions')}</h2>
             <div className="flex flex-col gap-1">
               <span className="text-caption-heading font-semibold text-muted">{t('redPacketsExpiryLabel')}</span>
@@ -487,7 +487,7 @@ const CreateRedPacketForm: FC<{ accountId: string; networkId: string }> = ({ acc
               </label>
             )}
           </Card>
-        </>
+        </div>
       )}
 
       {spendingLimitChallenge && (

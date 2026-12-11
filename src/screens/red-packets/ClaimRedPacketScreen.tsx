@@ -54,6 +54,7 @@ export const ClaimRedPacketScreen: FC = () => {
   const claimInFlight = useRef(false);
   const restoreResultFocus = useRef(false);
   const resultButton = useRef<HTMLButtonElement>(null);
+  const envelopePreview = useRef<HTMLDivElement>(null);
   const [inspection, setInspection] = useState<{ key: string; availability: ClaimPacketAvailability }>();
   const [submittingKey, setSubmittingKey] = useState<string>();
   const [lastSubmission, setLastSubmission] = useState<ClaimSubmission>();
@@ -132,6 +133,7 @@ export const ClaimRedPacketScreen: FC = () => {
     if (!parsedClaim || networkMismatch || claimInFlight.current) return;
     claimInFlight.current = true;
     restoreResultFocus.current = restoreFocus;
+    envelopePreview.current?.scrollIntoView?.({ block: 'start', behavior: 'instant' });
     const { payload } = parsedClaim;
     const verifiedDisplay = previewAmount?.unverified ? null : previewAmount;
     setLastSubmission(undefined);
@@ -176,78 +178,126 @@ export const ClaimRedPacketScreen: FC = () => {
         clearDisplayedPending();
         navigate('/red-packets');
       }}
+      footer={
+        claimed ? (
+          <div className="flex w-full flex-wrap gap-2">
+            <Button
+              ref={resultButton}
+              type="button"
+              size="lg"
+              variant={ButtonVariant.Primary}
+              className="min-w-36 flex-1"
+              onClick={() => navigate(`/generating-transaction/${encodeURIComponent(queuedClaim.txId)}`)}
+            >
+              {t('redPacketsViewClaim')}
+            </Button>
+            <Button
+              type="button"
+              size="lg"
+              variant={ButtonVariant.Secondary}
+              className="min-w-28 flex-1"
+              onClick={() => navigate('/red-packets?tab=received')}
+            >
+              {t('redPacketsTabReceived')}
+            </Button>
+          </div>
+        ) : (
+          <Button
+            type="button"
+            size="lg"
+            variant={ButtonVariant.Primary}
+            isLoading={submitting}
+            disabled={!parsedPayload || networkMismatch || submittingKey !== undefined || Boolean(blockedStatusErrorId)}
+            data-testid="claim-red-packet-submit"
+            onClick={event => void handleClaim(event.detail === 0)}
+          >
+            {t('redPacketsOpenGiftButton')}
+          </Button>
+        )
+      }
       data-testid="claim-red-packet-screen"
     >
       {parsedPayload && (
         <Card surface="outline" padding="tile" className="flex flex-col gap-3">
           <div
+            ref={envelopePreview}
             data-testid="claim-envelope-preview"
             data-unwrapped={claimed ? 'true' : 'false'}
             className="overflow-hidden rounded-2xl border border-amber-300/45 bg-gradient-to-br from-[#631917] via-[#9F231C] to-[#B63822] text-pure-white"
           >
             <RedPacketOpening open={claimed} busy={submitting} />
-            <div className="border-t border-amber-200/20 px-4 pb-4 pt-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <button
-                  type="button"
-                  data-testid="claim-gift-details"
-                  aria-expanded={detailsOpen}
-                  aria-controls={giftDetailsId}
-                  onClick={() => {
-                    void hapticLight();
-                    setDetailsKey(detailsOpen ? undefined : claimKey);
-                  }}
-                  className="rounded-md px-2 py-1 text-left text-caption font-medium text-amber-100 hover:bg-amber-300/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-200"
-                >
-                  {t('redPacketsPreviewGift')}
-                </button>
-                <span className="rounded-full bg-pure-black/25 px-2.5 py-0.5 text-caption font-medium text-amber-50">
-                  {parsedPayload.network}
-                </span>
+            {claimed ? (
+              <div
+                data-testid="claim-red-packet-success"
+                className="border-t border-amber-200/20 px-4 pb-4 pt-3 text-center"
+              >
+                <div className="font-heading text-lg font-bold text-pure-white">{t('redPacketsClaimQueuedTitle')}</div>
+                <p className="mt-1 text-caption text-amber-100">{t('redPacketsClaimQueuedBody')}</p>
               </div>
-              {parsedPayload.mode === 'group' && parsedPayload.slotCount > 1 && (
-                <div className="mt-2 text-caption font-medium text-amber-100">{t('redPacketsPacketTotal')}</div>
-              )}
-              <div className="mt-1 font-heading text-2xl font-extrabold text-pure-white">
-                {previewAmount ? (
-                  <TokenAmount
-                    amount={previewAmount.amount}
-                    decimals={previewAmount.decimals}
-                    symbol={previewAmount.symbol}
-                  />
-                ) : (
-                  t('redPacketsSealedGiftFallback')
+            ) : (
+              <div className="border-t border-amber-200/20 px-4 pb-4 pt-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    data-testid="claim-gift-details"
+                    aria-expanded={detailsOpen}
+                    aria-controls={giftDetailsId}
+                    onClick={() => {
+                      void hapticLight();
+                      setDetailsKey(detailsOpen ? undefined : claimKey);
+                    }}
+                    className="rounded-md px-2 py-1 text-left text-caption font-medium text-amber-100 hover:bg-amber-300/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-200"
+                  >
+                    {t('redPacketsPreviewGift')}
+                  </button>
+                  <span className="rounded-full bg-pure-black/25 px-2.5 py-0.5 text-caption font-medium text-amber-50">
+                    {parsedPayload.network}
+                  </span>
+                </div>
+                {parsedPayload.mode === 'group' && parsedPayload.slotCount > 1 && (
+                  <div className="mt-2 text-caption font-medium text-amber-100">{t('redPacketsPacketTotal')}</div>
                 )}
-              </div>
-              <div className="mt-1 flex flex-wrap items-center gap-1.5 text-caption text-amber-100/90">
-                {previewAmount?.unverified && <span>{t('unverifiedToken')}</span>}
-                <span>
-                  {parsedPayload.mode === 'group' && parsedPayload.slotCount > 1
-                    ? t('redPacketsGroupSlotsSummary', { count: parsedPayload.slotCount })
-                    : t('redPacketsSingleRecipient')}
-                </span>
-                {availability &&
-                  parsedPayload.mode === 'group' &&
-                  parsedPayload.slotCount > 1 &&
-                  availability.remainingSlots > 0 && (
-                    <span className="rounded-full bg-pure-black/25 px-2 py-0.5 text-[11px] font-semibold text-amber-50">
-                      {t('redPacketsSlotsRemaining', {
-                        remaining: availability.remainingSlots,
-                        total: availability.totalSlots
-                      })}
-                    </span>
+                <div className="mt-1 font-heading text-2xl font-extrabold text-pure-white">
+                  {previewAmount ? (
+                    <TokenAmount
+                      amount={previewAmount.amount}
+                      decimals={previewAmount.decimals}
+                      symbol={previewAmount.symbol}
+                    />
+                  ) : (
+                    t('redPacketsSealedGiftFallback')
                   )}
+                </div>
+                <div className="mt-1 flex flex-wrap items-center gap-1.5 text-caption text-amber-100/90">
+                  {previewAmount?.unverified && <span>{t('unverifiedToken')}</span>}
+                  <span>
+                    {parsedPayload.mode === 'group' && parsedPayload.slotCount > 1
+                      ? t('redPacketsGroupSlotsSummary', { count: parsedPayload.slotCount })
+                      : t('redPacketsSingleRecipient')}
+                  </span>
+                  {availability &&
+                    parsedPayload.mode === 'group' &&
+                    parsedPayload.slotCount > 1 &&
+                    availability.remainingSlots > 0 && (
+                      <span className="rounded-full bg-pure-black/25 px-2 py-0.5 text-[11px] font-semibold text-amber-50">
+                        {t('redPacketsSlotsRemaining', {
+                          remaining: availability.remainingSlots,
+                          total: availability.totalSlots
+                        })}
+                      </span>
+                    )}
+                </div>
+                <div id={giftDetailsId} hidden={!detailsOpen} className="mt-2 space-y-1 text-caption text-amber-100">
+                  {parsedPayload.feeDustPerSlot !== undefined && parsedPayload.feeDustPerSlot > 0n && (
+                    <p>{t('redPacketsIncludesFeeDust')}</p>
+                  )}
+                  {parsedPayload.reclaimHeight > 0 && (
+                    <p>{`${t('redPacketsExpiryLabel')} Block #${parsedPayload.reclaimHeight}`}</p>
+                  )}
+                </div>
+                {safeMemo && <div className="mt-2 text-caption italic text-amber-50">{`"${safeMemo}"`}</div>}
               </div>
-              <div id={giftDetailsId} hidden={!detailsOpen} className="mt-2 space-y-1 text-caption text-amber-100">
-                {parsedPayload.feeDustPerSlot !== undefined && parsedPayload.feeDustPerSlot > 0n && (
-                  <p>{t('redPacketsIncludesFeeDust')}</p>
-                )}
-                {parsedPayload.reclaimHeight > 0 && (
-                  <p>{`${t('redPacketsExpiryLabel')} Block #${parsedPayload.reclaimHeight}`}</p>
-                )}
-              </div>
-              {safeMemo && <div className="mt-2 text-caption italic text-amber-50">{`"${safeMemo}"`}</div>}
-            </div>
+            )}
           </div>
 
           {(blockedStatusErrorId || statusUnavailable) && (
@@ -279,81 +329,41 @@ export const ClaimRedPacketScreen: FC = () => {
         </Notice>
       )}
 
-      {claimed ? (
-        <Card
-          surface="outline"
-          padding="tile"
-          data-testid="claim-red-packet-success"
-          className="flex flex-col gap-3 border-positive-tint-ink/30"
+      {!claimed && (
+        <details
+          open={editingLink}
+          onToggle={event => setEditingLink(event.currentTarget.open)}
+          className="rounded-2xl border border-hairline bg-page p-3"
         >
-          <div className="font-heading text-lg font-bold text-ink">{t('redPacketsClaimQueuedTitle')}</div>
-          <div className="text-caption text-muted">{t('redPacketsClaimQueuedBody')}</div>
-          <Button
-            ref={resultButton}
-            type="button"
-            size="lg"
-            variant={ButtonVariant.Primary}
-            onClick={() => navigate('/red-packets?tab=received')}
-          >
-            {t('redPacketsTabReceived')}
-          </Button>
-          <Button
-            type="button"
-            size="lg"
-            variant={ButtonVariant.Secondary}
-            onClick={() => navigate(`/generating-transaction/${encodeURIComponent(queuedClaim.txId)}`)}
-          >
-            {t('redPacketsViewClaim')}
-          </Button>
-        </Card>
-      ) : (
-        <>
-          <details
-            open={editingLink}
-            onToggle={event => setEditingLink(event.currentTarget.open)}
-            className="rounded-2xl border border-hairline bg-page p-3"
-          >
-            <summary className="cursor-pointer rounded-md text-body-sm font-medium text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary">
-              {t('redPacketsPasteLinkLabel')}
-            </summary>
-            <div className="mt-3 flex flex-col gap-2">
-              <label className="flex flex-col gap-1">
-                <span className="sr-only">{t('redPacketsPasteLinkLabel')}</span>
-                <input
-                  type="text"
-                  autoComplete="off"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  placeholder={t('redPacketsClaimPlaceholder')}
-                  value={rawInput}
-                  onChange={e => {
-                    setRawInput(e.target.value);
-                    setDetailsKey(undefined);
-                  }}
-                  data-testid="claim-link-input"
-                  className="rounded-xl border border-hairline bg-page px-3 py-2.5 text-body-sm text-ink outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
-                />
-              </label>
+          <summary className="cursor-pointer rounded-md text-body-sm font-medium text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary">
+            {t('redPacketsPasteLinkLabel')}
+          </summary>
+          <div className="mt-3 flex flex-col gap-2">
+            <label className="flex flex-col gap-1">
+              <span className="sr-only">{t('redPacketsPasteLinkLabel')}</span>
+              <input
+                type="text"
+                autoComplete="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                placeholder={t('redPacketsClaimPlaceholder')}
+                value={rawInput}
+                onChange={e => {
+                  setRawInput(e.target.value);
+                  setDetailsKey(undefined);
+                }}
+                data-testid="claim-link-input"
+                className="rounded-xl border border-hairline bg-page px-3 py-2.5 text-body-sm text-ink outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
+              />
+            </label>
 
-              {rawInput.trim() && !parsedPayload && (
-                <Notice tone="warning" data-testid="claim-link-invalid">
-                  {t('redPacketsInvalidClaimLink')}
-                </Notice>
-              )}
-            </div>
-          </details>
-          <Button
-            type="button"
-            size="lg"
-            variant={ButtonVariant.Primary}
-            isLoading={submitting}
-            disabled={!parsedPayload || networkMismatch || submittingKey !== undefined || Boolean(blockedStatusErrorId)}
-            data-testid="claim-red-packet-submit"
-            onClick={event => void handleClaim(event.detail === 0)}
-          >
-            {t('redPacketsOpenGiftButton')}
-          </Button>
-        </>
+            {rawInput.trim() && !parsedPayload && (
+              <Notice tone="warning" data-testid="claim-link-invalid">
+                {t('redPacketsInvalidClaimLink')}
+              </Notice>
+            )}
+          </div>
+        </details>
       )}
     </SubPageLayout>
   );

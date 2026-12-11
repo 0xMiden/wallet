@@ -346,10 +346,11 @@ test('Chrome CommandShell queues Red Packet creation and claim, previews the sea
       await expect(queued).toBeVisible({ timeout: 30_000 });
       await expect(queued).toContainText('Claim queued locally');
       await expect(envelope).toHaveAttribute('data-open', 'true');
+      await expect(envelope).toBeInViewport({ ratio: 0.85 });
 
       await claimPage.emulateMedia({ reducedMotion: 'reduce' });
       await expect.poll(() => envelope.evaluate(element => element.getAnimations({ subtree: true }).length)).toBe(0);
-      await expect(queued.getByRole('button', { name: 'View claim status' })).toBeVisible();
+      await expect(claimPage.getByRole('button', { name: 'View claim status' })).toBeVisible();
       expect(await claimPage.getByText(/discord/i).count()).toBe(0);
 
       // Inspect the matching queued consume for local proving and absence of persisted secrets

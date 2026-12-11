@@ -15010,12 +15010,12 @@
     }
   },
   "redPacketsModeGroup": {
-    "message": "그룹 링크",
-    "englishSource": "Group Link"
+    "message": "공유 링크 하나",
+    "englishSource": "One shared link"
   },
   "redPacketsModeIndividual": {
-    "message": "개별 링크 팩",
-    "englishSource": "Individual Links Pack"
+    "message": "선물마다 링크 하나",
+    "englishSource": "One link per gift"
   },
   "redPacketsNetworkMismatch": {
     "message": "이 링크는 $network$용입니다. 수령하기 전에 네트워크를 전환하세요.",
@@ -15133,6 +15133,22 @@
   "redPacketsViewClaim": {
     "message": "받기 상태 보기",
     "englishSource": "View claim status"
+  },
+  "redPacketsStageIMessageCard": {
+    "message": "iMessage 카드 준비",
+    "englishSource": "Prepare iMessage Card"
+  },
+  "redPacketsSendIMessageLink": {
+    "message": "메시지에서 링크 보내기",
+    "englishSource": "Send Link in Messages"
+  },
+  "redPacketsIMessageCardReady": {
+    "message": "카드가 준비되었습니다. 메시지에서 대화를 열고 +를 누른 다음 Bread Red Packet을 선택하세요. 선물을 골라 초안에 추가하세요.",
+    "englishSource": "Card prepared. In Messages, open a conversation, tap +, then Bread Red Packet. Pick the gift to add it to the draft."
+  },
+  "redPacketsIMessageCardFailed": {
+    "message": "카드를 준비하지 못했습니다. 받기 링크는 계속 공유할 수 있습니다.",
+    "englishSource": "Could not prepare the card. You can still share the claim link."
   },
   "redPacketsSelectTokenError": {
     "message": "먼저 토큰을 선택하세요",

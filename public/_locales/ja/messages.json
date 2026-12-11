@@ -15010,12 +15010,12 @@
     }
   },
   "redPacketsModeGroup": {
-    "message": "グループリンク",
-    "englishSource": "Group Link"
+    "message": "共通リンク1件",
+    "englishSource": "One shared link"
   },
   "redPacketsModeIndividual": {
-    "message": "個別リンクパック",
-    "englishSource": "Individual Links Pack"
+    "message": "ギフトごとにリンク1件",
+    "englishSource": "One link per gift"
   },
   "redPacketsNetworkMismatch": {
     "message": "このリンクは $network$ 用です。受け取る前にネットワークを切り替えてください。",
@@ -15133,6 +15133,22 @@
   "redPacketsViewClaim": {
     "message": "受け取り状況を確認",
     "englishSource": "View claim status"
+  },
+  "redPacketsStageIMessageCard": {
+    "message": "iMessageカードを準備",
+    "englishSource": "Prepare iMessage Card"
+  },
+  "redPacketsSendIMessageLink": {
+    "message": "メッセージでリンクを送信",
+    "englishSource": "Send Link in Messages"
+  },
+  "redPacketsIMessageCardReady": {
+    "message": "カードを準備しました。メッセージで会話を開き、＋、Bread Red Packet の順にタップします。ギフトを選んで下書きに追加してください。",
+    "englishSource": "Card prepared. In Messages, open a conversation, tap +, then Bread Red Packet. Pick the gift to add it to the draft."
+  },
+  "redPacketsIMessageCardFailed": {
+    "message": "カードを準備できませんでした。受け取りリンクは引き続き共有できます。",
+    "englishSource": "Could not prepare the card. You can still share the claim link."
   },
   "redPacketsSelectTokenError": {
     "message": "先にトークンを選択してください",

@@ -42,7 +42,17 @@ jest.mock('@capacitor/app', () => ({
 }));
 
 jest.mock('components/ui/SubPageLayout', () => ({
-  SubPageLayout: ({ children, title, onBack }: { children: React.ReactNode; title: string; onBack?: () => void }) => (
+  SubPageLayout: ({
+    children,
+    footer,
+    title,
+    onBack
+  }: {
+    children: React.ReactNode;
+    footer?: React.ReactNode;
+    title: string;
+    onBack?: () => void;
+  }) => (
     <div>
       {onBack && (
         <button type="button" onClick={onBack}>
@@ -51,6 +61,7 @@ jest.mock('components/ui/SubPageLayout', () => ({
       )}
       <h1>{title}</h1>
       {children}
+      {footer}
     </div>
   )
 }));

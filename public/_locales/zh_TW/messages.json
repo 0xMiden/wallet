@@ -15010,12 +15010,12 @@
     }
   },
   "redPacketsModeGroup": {
-    "message": "群組連結",
-    "englishSource": "Group Link"
+    "message": "一個共用連結",
+    "englishSource": "One shared link"
   },
   "redPacketsModeIndividual": {
-    "message": "獨立連結包",
-    "englishSource": "Individual Links Pack"
+    "message": "每份禮物各有一個連結",
+    "englishSource": "One link per gift"
   },
   "redPacketsNetworkMismatch": {
     "message": "此連結適用於 $network$。領取前請先切換網路。",
@@ -15133,6 +15133,22 @@
   "redPacketsViewClaim": {
     "message": "查看領取狀態",
     "englishSource": "View claim status"
+  },
+  "redPacketsStageIMessageCard": {
+    "message": "準備 iMessage 卡片",
+    "englishSource": "Prepare iMessage Card"
+  },
+  "redPacketsSendIMessageLink": {
+    "message": "在訊息中傳送連結",
+    "englishSource": "Send Link in Messages"
+  },
+  "redPacketsIMessageCardReady": {
+    "message": "卡片已準備好。在訊息中開啟對話，點一下 +，再選擇 Bread Red Packet。選取禮物即可加入草稿。",
+    "englishSource": "Card prepared. In Messages, open a conversation, tap +, then Bread Red Packet. Pick the gift to add it to the draft."
+  },
+  "redPacketsIMessageCardFailed": {
+    "message": "無法準備卡片。你仍可分享領取連結。",
+    "englishSource": "Could not prepare the card. You can still share the claim link."
   },
   "redPacketsSelectTokenError": {
     "message": "請先選擇代幣",

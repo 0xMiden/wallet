@@ -15012,12 +15012,12 @@
     }
   },
   "redPacketsModeGroup": {
-    "message": "Grup Bağlantısı",
-    "englishSource": "Group Link"
+    "message": "Tek ortak bağlantı",
+    "englishSource": "One shared link"
   },
   "redPacketsModeIndividual": {
-    "message": "Bireysel Bağlantı Paketi",
-    "englishSource": "Individual Links Pack"
+    "message": "Her hediye için bir bağlantı",
+    "englishSource": "One link per gift"
   },
   "redPacketsNetworkMismatch": {
     "message": "Bu bağlantı $network$ içindir. Talep etmeden önce ağı değiştirin.",
@@ -15135,6 +15135,22 @@
   "redPacketsViewClaim": {
     "message": "Talep durumunu görüntüle",
     "englishSource": "View claim status"
+  },
+  "redPacketsStageIMessageCard": {
+    "message": "iMessage kartını hazırla",
+    "englishSource": "Prepare iMessage Card"
+  },
+  "redPacketsSendIMessageLink": {
+    "message": "Bağlantıyı Mesajlar’da gönder",
+    "englishSource": "Send Link in Messages"
+  },
+  "redPacketsIMessageCardReady": {
+    "message": "Kart hazır. Mesajlar’da bir konuşma aç, + simgesine, ardından Bread Red Packet’a dokun. Hediyeyi seçerek taslağa ekle.",
+    "englishSource": "Card prepared. In Messages, open a conversation, tap +, then Bread Red Packet. Pick the gift to add it to the draft."
+  },
+  "redPacketsIMessageCardFailed": {
+    "message": "Kart hazırlanamadı. Talep bağlantısını yine de paylaşabilirsin.",
+    "englishSource": "Could not prepare the card. You can still share the claim link."
   },
   "redPacketsSelectTokenError": {
     "message": "Önce bir token seçin",

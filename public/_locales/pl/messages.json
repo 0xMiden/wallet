@@ -15015,12 +15015,12 @@
     }
   },
   "redPacketsModeGroup": {
-    "message": "Link grupowy",
-    "englishSource": "Group Link"
+    "message": "Jeden wspólny link",
+    "englishSource": "One shared link"
   },
   "redPacketsModeIndividual": {
-    "message": "Pakiet indywidualnych linków",
-    "englishSource": "Individual Links Pack"
+    "message": "Jeden link na prezent",
+    "englishSource": "One link per gift"
   },
   "redPacketsNetworkMismatch": {
     "message": "Ten link dotyczy sieci $network$. Przełącz sieć przed odbiorem.",
@@ -15138,6 +15138,22 @@
   "redPacketsViewClaim": {
     "message": "Sprawdź stan odbioru",
     "englishSource": "View claim status"
+  },
+  "redPacketsStageIMessageCard": {
+    "message": "Przygotuj kartę iMessage",
+    "englishSource": "Prepare iMessage Card"
+  },
+  "redPacketsSendIMessageLink": {
+    "message": "Wyślij link w Wiadomościach",
+    "englishSource": "Send Link in Messages"
+  },
+  "redPacketsIMessageCardReady": {
+    "message": "Karta jest gotowa. W Wiadomościach otwórz rozmowę, stuknij + i wybierz Bread Red Packet. Wybierz prezent, aby dodać go do wersji roboczej.",
+    "englishSource": "Card prepared. In Messages, open a conversation, tap +, then Bread Red Packet. Pick the gift to add it to the draft."
+  },
+  "redPacketsIMessageCardFailed": {
+    "message": "Nie udało się przygotować karty. Nadal możesz udostępnić link do odbioru.",
+    "englishSource": "Could not prepare the card. You can still share the claim link."
   },
   "redPacketsSelectTokenError": {
     "message": "Najpierw wybierz token",

@@ -15015,12 +15015,12 @@
     }
   },
   "redPacketsModeGroup": {
-    "message": "Lien de groupe",
-    "englishSource": "Group Link"
+    "message": "Un lien partagé",
+    "englishSource": "One shared link"
   },
   "redPacketsModeIndividual": {
-    "message": "Lot de liens individuels",
-    "englishSource": "Individual Links Pack"
+    "message": "Un lien par cadeau",
+    "englishSource": "One link per gift"
   },
   "redPacketsNetworkMismatch": {
     "message": "Ce lien est destiné à $network$. Changez de réseau avant de réclamer.",
@@ -15138,6 +15138,22 @@
   "redPacketsViewClaim": {
     "message": "Voir le statut de la demande",
     "englishSource": "View claim status"
+  },
+  "redPacketsStageIMessageCard": {
+    "message": "Préparer la carte iMessage",
+    "englishSource": "Prepare iMessage Card"
+  },
+  "redPacketsSendIMessageLink": {
+    "message": "Envoyer le lien dans Messages",
+    "englishSource": "Send Link in Messages"
+  },
+  "redPacketsIMessageCardReady": {
+    "message": "Carte prête. Dans Messages, ouvrez une conversation, touchez +, puis Bread Red Packet. Choisissez le cadeau à ajouter au brouillon.",
+    "englishSource": "Card prepared. In Messages, open a conversation, tap +, then Bread Red Packet. Pick the gift to add it to the draft."
+  },
+  "redPacketsIMessageCardFailed": {
+    "message": "Impossible de préparer la carte. Vous pouvez toujours partager le lien de récupération.",
+    "englishSource": "Could not prepare the card. You can still share the claim link."
   },
   "redPacketsSelectTokenError": {
     "message": "Sélectionnez d’abord un jeton",

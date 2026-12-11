@@ -15010,12 +15010,12 @@
     }
   },
   "redPacketsModeGroup": {
-    "message": "群链接",
-    "englishSource": "Group Link"
+    "message": "一个共享链接",
+    "englishSource": "One shared link"
   },
   "redPacketsModeIndividual": {
-    "message": "独立链接包",
-    "englishSource": "Individual Links Pack"
+    "message": "每份礼物各有一个链接",
+    "englishSource": "One link per gift"
   },
   "redPacketsNetworkMismatch": {
     "message": "此链接适用于 $network$。领取前请切换网络。",
@@ -15133,6 +15133,22 @@
   "redPacketsViewClaim": {
     "message": "查看领取状态",
     "englishSource": "View claim status"
+  },
+  "redPacketsStageIMessageCard": {
+    "message": "准备 iMessage 卡片",
+    "englishSource": "Prepare iMessage Card"
+  },
+  "redPacketsSendIMessageLink": {
+    "message": "在信息中发送链接",
+    "englishSource": "Send Link in Messages"
+  },
+  "redPacketsIMessageCardReady": {
+    "message": "卡片已准备好。在信息中打开对话，轻点 +，再选择 Bread Red Packet。选中礼物即可添加到草稿。",
+    "englishSource": "Card prepared. In Messages, open a conversation, tap +, then Bread Red Packet. Pick the gift to add it to the draft."
+  },
+  "redPacketsIMessageCardFailed": {
+    "message": "无法准备卡片。你仍可分享领取链接。",
+    "englishSource": "Could not prepare the card. You can still share the claim link."
   },
   "redPacketsSelectTokenError": {
     "message": "请先选择代币",
