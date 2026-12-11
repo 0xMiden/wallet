@@ -2,8 +2,14 @@ import './RedPacketOpening.css';
 
 import React, { FC } from 'react';
 
-export const RedPacketOpening: FC<{ open: boolean }> = ({ open }) => (
-  <div className="red-packet-opening" data-testid="red-packet-opening" data-open={open} aria-hidden="true">
+export const RedPacketOpening: FC<{ open: boolean; busy: boolean }> = ({ open, busy }) => (
+  <div
+    className="red-packet-opening"
+    data-testid="red-packet-opening"
+    data-open={open}
+    data-busy={busy}
+    aria-hidden="true"
+  >
     <div className="red-packet-opening__envelope">
       <div className="red-packet-opening__reverse" />
       <div className="red-packet-opening__insert" />

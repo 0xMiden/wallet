@@ -286,8 +286,10 @@ test('Chrome CommandShell queues Red Packet creation and claim, previews the sea
       const envelope = claimPage.getByTestId('red-packet-opening');
       await expect(envelope).toHaveAttribute('data-open', 'false');
 
-      await claimPage.getByTestId('claim-envelope-unwrap').click();
-      await expect(preview).toHaveAttribute('data-unwrapped', 'true');
+      const details = claimPage.getByTestId('claim-gift-details');
+      await details.click();
+      await expect(details).toHaveAttribute('aria-expanded', 'true');
+      await expect(envelope).toHaveAttribute('data-open', 'false');
 
       await claimPage.getByTestId('claim-red-packet-submit').click();
       const queued = claimPage.getByTestId('claim-red-packet-success');

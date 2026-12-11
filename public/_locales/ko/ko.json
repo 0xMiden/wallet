@@ -3199,7 +3199,7 @@
   "redPacketsCreateFunding": "레드 패킷에 자금을 넣는 중",
   "redPacketsCreateFundingUnverified": "Bread에서 선물을 공유할 준비가 되었는지 확인하지 못했습니다.",
   "redPacketsPacketTotal": "패킷의 총액",
-  "redPacketsPreviewGift": "선물 미리보기",
+  "redPacketsPreviewGift": "선물 상세 정보",
   "redPacketsShareUnavailable": "Bread에서 공유할 선물을 확인하지 못했습니다. 다시 시도해 주세요.",
   "redPacketsViewClaim": "받기 상태 보기",
   "redPacketsSelectTokenError": "먼저 토큰을 선택하세요",

@@ -3191,7 +3191,7 @@
   "redPacketsCreateFunding": "Adicionando fundos ao envelope vermelho",
   "redPacketsCreateFundingUnverified": "O Bread não conseguiu verificar se os presentes estão prontos para compartilhar.",
   "redPacketsPacketTotal": "Total do envelope",
-  "redPacketsPreviewGift": "Prévia do presente",
+  "redPacketsPreviewGift": "Detalhes do presente",
   "redPacketsShareUnavailable": "O Bread não conseguiu verificar um presente para compartilhar. Tente novamente.",
   "redPacketsViewClaim": "Ver status do resgate",
   "redPacketsSelectTokenError": "Selecione um token primeiro",

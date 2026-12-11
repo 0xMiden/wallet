@@ -15069,8 +15069,8 @@
     "englishSource": "Packet total"
   },
   "redPacketsPreviewGift": {
-    "message": "Hediyeyi önizle",
-    "englishSource": "Preview gift"
+    "message": "Hediye ayrıntıları",
+    "englishSource": "Gift details"
   },
   "redPacketsShareUnavailable": {
     "message": "Bread, paylaşılabilecek bir hediyeyi doğrulayamadı. Tekrar deneyin.",

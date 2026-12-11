@@ -15073,8 +15073,8 @@
     "englishSource": "Packet total"
   },
   "redPacketsPreviewGift": {
-    "message": "Предпросмотр подарка",
-    "englishSource": "Preview gift"
+    "message": "О подарке",
+    "englishSource": "Gift details"
   },
   "redPacketsShareUnavailable": {
     "message": "Bread не удалось проверить подарок для отправки. Попробуйте ещё раз.",

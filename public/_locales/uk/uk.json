@@ -3197,7 +3197,7 @@
   "redPacketsCreateFunding": "Поповнення червоного конверта",
   "redPacketsCreateFundingUnverified": "Bread не вдалося перевірити, чи готові подарунки до надсилання.",
   "redPacketsPacketTotal": "Загальна сума в конверті",
-  "redPacketsPreviewGift": "Попередній перегляд подарунка",
+  "redPacketsPreviewGift": "Деталі подарунка",
   "redPacketsShareUnavailable": "Bread не вдалося перевірити подарунок для надсилання. Спробуйте ще раз.",
   "redPacketsViewClaim": "Переглянути стан отримання",
   "redPacketsSelectTokenError": "Спочатку виберіть токен",

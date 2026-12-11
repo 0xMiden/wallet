@@ -3194,7 +3194,7 @@
   "redPacketsCreateFunding": "Financement de l’enveloppe rouge",
   "redPacketsCreateFundingUnverified": "Bread n’a pas pu vérifier que les cadeaux sont prêts à être partagés.",
   "redPacketsPacketTotal": "Total de l’enveloppe",
-  "redPacketsPreviewGift": "Aperçu du cadeau",
+  "redPacketsPreviewGift": "Détails du cadeau",
   "redPacketsShareUnavailable": "Bread n’a pas pu vérifier de cadeau à partager. Réessayez.",
   "redPacketsViewClaim": "Voir le statut de la demande",
   "redPacketsSelectTokenError": "Sélectionnez d’abord un jeton",

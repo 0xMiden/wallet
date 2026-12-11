@@ -3189,7 +3189,7 @@
   "redPacketsCreateFunding": "Rotes Päckchen wird finanziert",
   "redPacketsCreateFundingUnverified": "Bread konnte nicht bestätigen, dass die Geschenke geteilt werden können.",
   "redPacketsPacketTotal": "Gesamtbetrag des Päckchens",
-  "redPacketsPreviewGift": "Geschenkvorschau",
+  "redPacketsPreviewGift": "Geschenkdetails",
   "redPacketsShareUnavailable": "Bread konnte kein Geschenk zum Teilen bestätigen. Versuche es erneut.",
   "redPacketsViewClaim": "Einlösestatus ansehen",
   "redPacketsSelectTokenError": "Zuerst einen Token auswählen",

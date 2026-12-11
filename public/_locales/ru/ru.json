@@ -3193,7 +3193,7 @@
   "redPacketsCreateFunding": "Пополняем красный конверт",
   "redPacketsCreateFundingUnverified": "Bread не удалось проверить, готовы ли подарки к отправке.",
   "redPacketsPacketTotal": "Общая сумма в конверте",
-  "redPacketsPreviewGift": "Предпросмотр подарка",
+  "redPacketsPreviewGift": "О подарке",
   "redPacketsShareUnavailable": "Bread не удалось проверить подарок для отправки. Попробуйте ещё раз.",
   "redPacketsViewClaim": "Посмотреть статус получения",
   "redPacketsSelectTokenError": "Сначала выберите токен",

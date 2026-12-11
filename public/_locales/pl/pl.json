@@ -3194,7 +3194,7 @@
   "redPacketsCreateFunding": "Zasilanie czerwonej koperty",
   "redPacketsCreateFundingUnverified": "Bread nie mógł potwierdzić, że prezenty są gotowe do udostępnienia.",
   "redPacketsPacketTotal": "Łączna kwota w kopercie",
-  "redPacketsPreviewGift": "Podgląd prezentu",
+  "redPacketsPreviewGift": "Szczegóły prezentu",
   "redPacketsShareUnavailable": "Bread nie mógł potwierdzić prezentu do udostępnienia. Spróbuj ponownie.",
   "redPacketsViewClaim": "Sprawdź stan odbioru",
   "redPacketsSelectTokenError": "Najpierw wybierz token",

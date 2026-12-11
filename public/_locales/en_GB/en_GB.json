@@ -3199,7 +3199,7 @@
   "redPacketsCreateFunding": "Funding Red Packet",
   "redPacketsCreateFundingUnverified": "Bread could not verify that the gifts are ready to share.",
   "redPacketsPacketTotal": "Packet total",
-  "redPacketsPreviewGift": "Preview gift",
+  "redPacketsPreviewGift": "Gift details",
   "redPacketsShareUnavailable": "Bread could not verify a gift to share. Try again.",
   "redPacketsViewClaim": "View claim status",
   "redPacketsSelectTokenError": "Select a token first",

@@ -15067,8 +15067,8 @@
     "englishSource": "Packet total"
   },
   "redPacketsPreviewGift": {
-    "message": "预览礼物",
-    "englishSource": "Preview gift"
+    "message": "礼物详情",
+    "englishSource": "Gift details"
   },
   "redPacketsShareUnavailable": {
     "message": "Bread 无法确认有可分享的礼物。请重试。",

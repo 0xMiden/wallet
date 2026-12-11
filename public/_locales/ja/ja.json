@@ -3199,7 +3199,7 @@
   "redPacketsCreateFunding": "レッドパケットに資金を入れています",
   "redPacketsCreateFundingUnverified": "ギフトを共有できる状態か、Bread で確認できませんでした。",
   "redPacketsPacketTotal": "パケットの合計額",
-  "redPacketsPreviewGift": "ギフトのプレビュー",
+  "redPacketsPreviewGift": "ギフトの詳細",
   "redPacketsShareUnavailable": "共有できるギフトを Bread で確認できませんでした。もう一度お試しください。",
   "redPacketsViewClaim": "受け取り状況を確認",
   "redPacketsSelectTokenError": "先にトークンを選択してください",

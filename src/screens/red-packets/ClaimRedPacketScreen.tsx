@@ -1,4 +1,4 @@
-import React, { FC, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import React, { FC, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
@@ -48,7 +48,8 @@ export const ClaimRedPacketScreen: FC = () => {
   const pending = useSyncExternalStore(subscribePendingClaimLink, getPendingClaimLink, getPendingClaimLink);
 
   const [rawInput, setRawInput] = useState(() => pending?.url ?? '');
-  const [previewedKey, setPreviewedKey] = useState<string>();
+  const [detailsKey, setDetailsKey] = useState<string>();
+  const giftDetailsId = useId();
   const [editingLink, setEditingLink] = useState(!pending?.url);
   const claimInFlight = useRef(false);
   const restoreResultFocus = useRef(false);
@@ -80,7 +81,7 @@ export const ClaimRedPacketScreen: FC = () => {
   const submission = lastSubmission?.key === claimKey ? lastSubmission : undefined;
   const queuedClaim = submission?.state === 'queued' ? submission : undefined;
   const claimed = queuedClaim !== undefined;
-  const unwrapped = claimed || previewedKey === claimKey;
+  const detailsOpen = detailsKey === claimKey;
   const errorState = submission?.state === 'failed' ? submission.error : undefined;
 
   useEffect(() => {
@@ -180,24 +181,24 @@ export const ClaimRedPacketScreen: FC = () => {
         <Card surface="outline" padding="tile" className="flex flex-col gap-3">
           <div
             data-testid="claim-envelope-preview"
-            data-unwrapped={unwrapped ? 'true' : 'false'}
+            data-unwrapped={claimed ? 'true' : 'false'}
             className="overflow-hidden rounded-2xl border border-amber-300/45 bg-gradient-to-br from-[#631917] via-[#9F231C] to-[#B63822] text-pure-white"
           >
-            <RedPacketOpening open={claimed} />
+            <RedPacketOpening open={claimed} busy={submitting} />
             <div className="border-t border-amber-200/20 px-4 pb-4 pt-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <button
                   type="button"
-                  data-testid="claim-envelope-unwrap"
-                  aria-pressed={unwrapped}
+                  data-testid="claim-gift-details"
+                  aria-expanded={detailsOpen}
+                  aria-controls={giftDetailsId}
                   onClick={() => {
-                    if (unwrapped) return;
                     void hapticLight();
-                    setPreviewedKey(claimKey);
+                    setDetailsKey(detailsOpen ? undefined : claimKey);
                   }}
                   className="rounded-md px-2 py-1 text-left text-caption font-medium text-amber-100 hover:bg-amber-300/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-200"
                 >
-                  {t(unwrapped ? 'redPacketsUnwrappedBadge' : 'redPacketsPreviewGift')}
+                  {t('redPacketsPreviewGift')}
                 </button>
                 <span className="rounded-full bg-pure-black/25 px-2.5 py-0.5 text-caption font-medium text-amber-50">
                   {parsedPayload.network}
@@ -235,17 +236,15 @@ export const ClaimRedPacketScreen: FC = () => {
                       })}
                     </span>
                   )}
+              </div>
+              <div id={giftDetailsId} hidden={!detailsOpen} className="mt-2 space-y-1 text-caption text-amber-100">
                 {parsedPayload.feeDustPerSlot !== undefined && parsedPayload.feeDustPerSlot > 0n && (
-                  <span className="rounded-full bg-amber-300/25 px-2 py-0.5 text-[11px] font-semibold text-amber-50">
-                    {t('redPacketsIncludesFeeDust')}
-                  </span>
+                  <p>{t('redPacketsIncludesFeeDust')}</p>
+                )}
+                {parsedPayload.reclaimHeight > 0 && (
+                  <p>{`${t('redPacketsExpiryLabel')} Block #${parsedPayload.reclaimHeight}`}</p>
                 )}
               </div>
-              {parsedPayload.reclaimHeight > 0 && (
-                <div className="mt-1.5 text-caption text-amber-100/80">
-                  {`${t('redPacketsExpiryLabel')}: Block #${parsedPayload.reclaimHeight}`}
-                </div>
-              )}
               {safeMemo && <div className="mt-2 text-caption italic text-amber-50">{`"${safeMemo}"`}</div>}
             </div>
           </div>
@@ -328,7 +327,7 @@ export const ClaimRedPacketScreen: FC = () => {
                   value={rawInput}
                   onChange={e => {
                     setRawInput(e.target.value);
-                    setPreviewedKey(undefined);
+                    setDetailsKey(undefined);
                   }}
                   data-testid="claim-link-input"
                   className="rounded-xl border border-hairline bg-page px-3 py-2.5 text-body-sm text-ink outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"

@@ -15067,8 +15067,8 @@
     "englishSource": "Packet total"
   },
   "redPacketsPreviewGift": {
-    "message": "선물 미리보기",
-    "englishSource": "Preview gift"
+    "message": "선물 상세 정보",
+    "englishSource": "Gift details"
   },
   "redPacketsShareUnavailable": {
     "message": "Bread에서 공유할 선물을 확인하지 못했습니다. 다시 시도해 주세요.",

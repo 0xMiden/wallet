@@ -15072,8 +15072,8 @@
     "englishSource": "Packet total"
   },
   "redPacketsPreviewGift": {
-    "message": "Aperçu du cadeau",
-    "englishSource": "Preview gift"
+    "message": "Détails du cadeau",
+    "englishSource": "Gift details"
   },
   "redPacketsShareUnavailable": {
     "message": "Bread n’a pas pu vérifier de cadeau à partager. Réessayez.",

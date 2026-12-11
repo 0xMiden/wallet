@@ -15067,8 +15067,8 @@
     "englishSource": "Packet total"
   },
   "redPacketsPreviewGift": {
-    "message": "ギフトのプレビュー",
-    "englishSource": "Preview gift"
+    "message": "ギフトの詳細",
+    "englishSource": "Gift details"
   },
   "redPacketsShareUnavailable": {
     "message": "共有できるギフトを Bread で確認できませんでした。もう一度お試しください。",

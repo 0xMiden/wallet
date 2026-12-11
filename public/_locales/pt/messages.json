@@ -15075,8 +15075,8 @@
     "englishSource": "Packet total"
   },
   "redPacketsPreviewGift": {
-    "message": "Prévia do presente",
-    "englishSource": "Preview gift"
+    "message": "Detalhes do presente",
+    "englishSource": "Gift details"
   },
   "redPacketsShareUnavailable": {
     "message": "O Bread não conseguiu verificar um presente para compartilhar. Tente novamente.",

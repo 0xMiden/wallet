@@ -3199,7 +3199,7 @@
   "redPacketsCreateFunding": "正在為紅包注入資金",
   "redPacketsCreateFundingUnverified": "Bread 無法確認禮物是否已可分享。",
   "redPacketsPacketTotal": "紅包總額",
-  "redPacketsPreviewGift": "預覽禮物",
+  "redPacketsPreviewGift": "禮物詳細資料",
   "redPacketsShareUnavailable": "Bread 無法確認有可分享的禮物。請重試。",
   "redPacketsViewClaim": "查看領取狀態",
   "redPacketsSelectTokenError": "請先選擇代幣",

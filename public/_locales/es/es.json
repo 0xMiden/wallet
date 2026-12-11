@@ -3191,7 +3191,7 @@
   "redPacketsCreateFunding": "Financiando el sobre rojo",
   "redPacketsCreateFundingUnverified": "Bread no pudo verificar que los regalos estén listos para compartir.",
   "redPacketsPacketTotal": "Total del sobre",
-  "redPacketsPreviewGift": "Vista previa del regalo",
+  "redPacketsPreviewGift": "Detalles del regalo",
   "redPacketsShareUnavailable": "Bread no pudo verificar ningún regalo para compartir. Inténtalo de nuevo.",
   "redPacketsViewClaim": "Ver estado del canje",
   "redPacketsSelectTokenError": "Selecciona un token primero",

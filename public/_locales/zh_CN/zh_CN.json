@@ -3199,7 +3199,7 @@
   "redPacketsCreateFunding": "正在为红包注入资金",
   "redPacketsCreateFundingUnverified": "Bread 无法确认礼物是否已可分享。",
   "redPacketsPacketTotal": "红包总额",
-  "redPacketsPreviewGift": "预览礼物",
+  "redPacketsPreviewGift": "礼物详情",
   "redPacketsShareUnavailable": "Bread 无法确认有可分享的礼物。请重试。",
   "redPacketsViewClaim": "查看领取状态",
   "redPacketsSelectTokenError": "请先选择代币",

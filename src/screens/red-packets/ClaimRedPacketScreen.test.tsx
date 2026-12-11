@@ -167,7 +167,7 @@ describe('ClaimRedPacketScreen', () => {
 
     expect(envelope).toHaveAttribute('aria-hidden', 'true');
     expect(envelope).toHaveAttribute('data-open', 'false');
-    fireEvent.click(screen.getByTestId('claim-envelope-unwrap'));
+    fireEvent.click(screen.getByTestId('claim-gift-details'));
     expect(mockQueueClaim).not.toHaveBeenCalled();
     expect(envelope).toHaveAttribute('data-open', 'false');
 
@@ -452,9 +452,9 @@ describe('ClaimRedPacketScreen', () => {
     expect(preview).toHaveAttribute('data-unwrapped', 'false');
     await waitFor(() => expect(preview).toHaveTextContent('redPacketsSlotsRemaining'));
 
-    fireEvent.click(screen.getByTestId('claim-envelope-unwrap'));
-    expect(preview).toHaveAttribute('data-unwrapped', 'true');
-    expect(preview).toHaveTextContent('redPacketsUnwrappedBadge');
+    fireEvent.click(screen.getByTestId('claim-gift-details'));
+    expect(preview).toHaveAttribute('data-unwrapped', 'false');
+    expect(screen.getByTestId('claim-gift-details')).toHaveAttribute('aria-expanded', 'true');
     view.unmount();
 
     for (const [state, expectedId] of [

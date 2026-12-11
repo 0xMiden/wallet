@@ -158,6 +158,14 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  .red-packet-opening[data-open='false'] .red-packet-opening__envelope {
+    transition: transform 150ms var(--red-packet-opening-ease);
+  }
+
+  .red-packet-opening[data-open='false'][data-busy='true'] .red-packet-opening__envelope {
+    transform: scale(0.98);
+  }
+
   .red-packet-opening[data-open='true'] .red-packet-opening__envelope {
     animation: red-packet-envelope-press var(--red-packet-opening-duration) var(--red-packet-opening-ease);
   }

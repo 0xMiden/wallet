@@ -15069,8 +15069,8 @@
     "englishSource": "Packet total"
   },
   "redPacketsPreviewGift": {
-    "message": "Попередній перегляд подарунка",
-    "englishSource": "Preview gift"
+    "message": "Деталі подарунка",
+    "englishSource": "Gift details"
   },
   "redPacketsShareUnavailable": {
     "message": "Bread не вдалося перевірити подарунок для надсилання. Спробуйте ще раз.",
