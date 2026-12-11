@@ -390,6 +390,7 @@ describe('native-notifications', () => {
     });
 
     it('generic notification ignores incoming handler', async () => {
+      jest.useFakeTimers();
       let capturedCallback: ((action: any) => Promise<void>) | null = null;
       (LocalNotifications.addListener as jest.Mock).mockImplementation((_event, callback) => {
         capturedCallback = callback;
@@ -400,9 +401,12 @@ describe('native-notifications', () => {
       try {
         await setupNotificationTapListener();
         await capturedCallback!({ notification: { extra: { type: 'generic', navigateTo: '/settings' } } });
+        jest.advanceTimersByTime(200);
         expect(handler).not.toHaveBeenCalled();
+        expect(navigate).toHaveBeenCalledWith('/settings');
       } finally {
         cleanup();
+        jest.useRealTimers();
       }
     });
 
