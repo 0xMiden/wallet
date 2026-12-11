@@ -1,6 +1,6 @@
 import { LocalNotifications } from '@capacitor/local-notifications';
-import { InAppBrowser } from '@miden/dapp-browser';
 
+import { InAppBrowser } from '@miden/dapp-browser';
 import { ALERT_DEFAULT_SNOOZE_MS } from 'lib/alerts/constants';
 import {
   dispatchAlertEvent,
