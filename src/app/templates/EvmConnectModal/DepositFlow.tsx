@@ -226,6 +226,7 @@ export const DepositFlow: React.FC<DepositFlowProps> = ({
         pairs={pairs}
         initialPairId={near.pairId}
         initialAmount={near.amount}
+        reportDeposit={reportDeposit}
         onRelay={handleRelay}
         onClose={onClose}
       />

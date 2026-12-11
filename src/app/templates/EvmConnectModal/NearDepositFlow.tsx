@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Clipboard } from '@capacitor/clipboard';
 import { useTranslation } from 'react-i18next';
 
+import type { ReportDeposit } from 'app/hooks/useFundTelemetry';
 import { usePageActive } from 'app/layouts/page-active';
 import { NetworkModeBanner, NetworkNamedByShell } from 'components/NetworkModeBanner';
 import { PageHeader } from 'components/PageHeader';
@@ -66,6 +67,7 @@ export interface NearDepositFlowProps {
   initialPairId?: string;
   /** The typed amount to open on, decimal text. */
   initialAmount: string;
+  reportDeposit?: ReportDeposit;
   /**
    * Hands the flow to the relay screen: a pick of a relay route in the route sheet, or of a pair that the relay serves
    * in the token sheet.
@@ -114,6 +116,7 @@ export const NearDepositFlow: React.FC<NearDepositFlowProps> = ({
   pairs,
   initialPairId,
   initialAmount,
+  reportDeposit,
   onRelay,
   onClose
 }) => {
@@ -185,6 +188,8 @@ export const NearDepositFlow: React.FC<NearDepositFlowProps> = ({
   // A submit runs for the account, network and RPC of its start, and only while the flow is the page on screen.
   const activeAccount = useRef(publicKey);
   activeAccount.current = publicKey;
+  const activePage = useRef(pageActive);
+  activePage.current = pageActive;
   const networkName = getEffectiveNetworkName();
   const rpcUrl = getEffectiveRpcUrl();
   const submittingRef = useRef(false);
@@ -209,6 +214,7 @@ export const NearDepositFlow: React.FC<NearDepositFlowProps> = ({
       networkName,
       isCurrent: () =>
         mountedRef.current &&
+        activePage.current &&
         submissionGenRef.current === gen &&
         !controller.signal.aborted &&
         activeAccount.current === publicKey &&
@@ -238,7 +244,14 @@ export const NearDepositFlow: React.FC<NearDepositFlowProps> = ({
     const resetSlide = () => setSlideResetKey(count => count + 1);
     const current = requestRef.current;
     // A deposit quote must carry the refund address of the user, never a preview placeholder.
-    if (!current || !route || !publicKey || submittingRef.current || isPreviewRefundAddress(current.refundTo)) {
+    if (
+      !activePage.current ||
+      !current ||
+      !route ||
+      !publicKey ||
+      submittingRef.current ||
+      isPreviewRefundAddress(current.refundTo)
+    ) {
       resetSlide();
       return;
     }
@@ -250,17 +263,16 @@ export const NearDepositFlow: React.FC<NearDepositFlowProps> = ({
     setSubmitting(true);
     setSubmitFailed(false);
     const depositRequest: OneClickQuoteRequest = { ...current, deadline: nearQuoteDeadline() };
-    try {
+    const isCurrent = () => {
+      const latest = requestRef.current;
+      return submission.isCurrent() && !!latest && nearQuoteRouteKey(latest) === nearQuoteRouteKey(depositRequest);
+    };
+    const prepareDeposit = async () => {
       if (!faucetId) throw new Error('The Miden output token has no faucet id');
       const depositQuote = await requestOneClickQuote(config, depositRequest, false, undefined, submission.signal);
       // The route, the account, the network or the RPC changed while the quote was on its way: no orphan row.
-      const latest = requestRef.current;
-      if (!submission.isCurrent()) return;
-      if (!latest || nearQuoteRouteKey(latest) !== nearQuoteRouteKey(depositRequest)) {
-        resetSlide();
-        return;
-      }
-      const rowId = await persistNearIntentsDeposit({
+      if (!isCurrent()) return;
+      return persistNearIntentsDeposit({
         request: depositRequest,
         quote: depositQuote,
         config,
@@ -271,11 +283,21 @@ export const NearDepositFlow: React.FC<NearDepositFlowProps> = ({
         destinationAsset: output,
         faucetId
       });
-      if (submission.isCurrent()) navigate(`/receive/near-intents/${encodeURIComponent(rowId)}`);
+    };
+    try {
+      const rowId = await (reportDeposit ? reportDeposit(prepareDeposit, isCurrent) : prepareDeposit());
+      if (!submission.isCurrent()) return;
+      if (!isCurrent() || rowId === undefined) {
+        resetSlide();
+        return;
+      }
+      navigate(`/receive/near-intents/${encodeURIComponent(rowId)}`);
     } catch (error) {
       if (!submission.isCurrent()) return;
-      console.warn('[NearDepositFlow] the deposit address request failed', error);
-      setSubmitFailed(true);
+      if (isCurrent()) {
+        console.warn('[NearDepositFlow] the deposit address request failed', error);
+        setSubmitFailed(true);
+      }
       resetSlide();
     } finally {
       if (submission.isCurrent()) {
@@ -283,7 +305,7 @@ export const NearDepositFlow: React.FC<NearDepositFlowProps> = ({
         setSubmitting(false);
       }
     }
-  }, [beginSubmission, config, publicKey, quote, route]);
+  }, [beginSubmission, config, publicKey, quote, reportDeposit, route]);
 
   const back = useCallback(() => {
     if (submittingRef.current) return;
