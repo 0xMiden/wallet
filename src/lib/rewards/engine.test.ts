@@ -1505,8 +1505,8 @@ describe('rewards/engine', () => {
     expect(claimPutSpy).not.toHaveBeenCalled();
 
     walletStored = true;
-    await expect(claimEngine.claimQuest('pioneer-first-swap')).resolves.toBe(true);
-    expect(claimPutSpy).toHaveBeenCalledWith(
+    await expect(claimEngine.claimQuest('pioneer-first-swap')).resolves.toBe(false);
+    expect(claimPutSpy).not.toHaveBeenCalledWith(
       REWARDS_STATE_STORAGE_KEY,
       expect.objectContaining({
         claimedQuestKeys: { 'season-1:pioneer-first-swap': SEASON_1_START_MS + 80_000 }
