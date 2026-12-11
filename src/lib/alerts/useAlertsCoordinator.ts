@@ -17,6 +17,7 @@ import { usePerpsStore } from 'lib/perps/store';
 import type { PerpsMarket } from 'lib/perps/types';
 import { fetchBurnerAccountSnapshot } from 'lib/perps/use-perps-exposure-bootstrap';
 import { isDesktop, isExtension, isMobile } from 'lib/platform';
+import { predictionsProviderKey } from 'lib/predictions/config';
 import { buildWalletPredictionsSigner } from 'lib/predictions/signing';
 import { usePredictionsStore } from 'lib/predictions/store';
 import { fetchPredictionBurnerAccountSnapshot } from 'lib/predictions/use-predictions-exposure-bootstrap';
@@ -315,21 +316,28 @@ export function evaluateActiveSpotRules(scope: string, spotUpdatedAtMs: number, 
 export function evaluateActivePerpsMarketRules(
   scope: string,
   nowMs = Date.now(),
-  percentageMarkets?: PerpsMarket[] | null
+  marketContexts?: PerpsMarket[] | null,
+  canDeliver?: () => boolean
 ): void {
   const store = useAlertsStore.getState();
   const rules = store.rulesByScope[scope];
   if (!rules || rules.length === 0 || !store.preferences.enabled || !store.preferences.categories.perps) return;
 
-  const { mids, markets, lastMidUpdateAt, feedStale } = usePerpsStore.getState();
-  const observedAt = percentageMarkets ? nowMs : lastMidUpdateAt;
-  if (feedStale || observedAt === null) return;
+  const { mids, markets, lastMidUpdateAt, feedStale, wsStatus } = usePerpsStore.getState();
+  const observedAt = marketContexts ? nowMs : lastMidUpdateAt;
+  if ((!marketContexts && feedStale) || observedAt === null) return;
 
   for (const rule of rules) {
-    if (rule.kind === 'perps_price_target' && !percentageMarkets) {
+    if (rule.kind === 'perps_price_target') {
+      const basis = rule.params.priceBasis;
+      if (basis !== undefined && basis !== 'mark' && basis !== 'mid' && basis !== 'oracle') continue;
+      const usesContext = basis === 'mark' || basis === 'oracle';
+      if (usesContext !== Boolean(marketContexts)) continue;
       const upper = rule.params.coin.toUpperCase();
-      const market = markets.find(item => item.coin.toUpperCase() === upper);
-      const rawPx = lookupPerpsMid(mids, market?.coin, rule.params.coin) ?? market?.markPx;
+      const market = (marketContexts ?? markets).find(item => item.coin.toUpperCase() === upper);
+      const rawPx = usesContext
+        ? market?.[basis === 'oracle' ? 'oraclePx' : 'markPx']
+        : (lookupPerpsMid(mids, market?.coin, rule.params.coin) ?? (basis === undefined ? market?.markPx : undefined));
       const numericPx = rawPx !== undefined ? Number(rawPx) : NaN;
       const outcome = evaluatePerpsPriceRule(
         rule,
@@ -338,11 +346,14 @@ export function evaluateActivePerpsMarketRules(
         store.isRuleArmed(rule.id),
         nowMs
       );
-      applyRuleEvaluationOutcome(scope, rule, outcome, nowMs);
-    } else if (rule.kind === 'perps_pct_move_24h' && percentageMarkets !== null) {
+      applyRuleEvaluationOutcome(scope, rule, outcome, nowMs, canDeliver);
+    } else if (
+      rule.kind === 'perps_pct_move_24h' &&
+      (marketContexts === undefined || (marketContexts && wsStatus === 'disconnected' && !feedStale))
+    ) {
       const upper = rule.params.coin.toUpperCase();
-      const market = (percentageMarkets ?? markets).find(item => item.coin.toUpperCase() === upper);
-      const rawPx = percentageMarkets
+      const market = (marketContexts ?? markets).find(item => item.coin.toUpperCase() === upper);
+      const rawPx = marketContexts
         ? (market?.midPx ?? market?.markPx)
         : (lookupPerpsMid(mids, market?.coin, rule.params.coin) ?? market?.markPx);
       const price = rawPx !== undefined ? Number(rawPx) : NaN;
@@ -358,12 +369,16 @@ export function evaluateActivePerpsMarketRules(
         observedAt,
         nowMs
       );
-      applyRuleEvaluationOutcome(scope, rule, outcome, nowMs);
+      applyRuleEvaluationOutcome(scope, rule, outcome, nowMs, canDeliver);
     }
   }
 }
 
-export function evaluateActivePredictionMarketRules(scope: string, nowMs = Date.now()): void {
+export function evaluateActivePredictionMarketRules(
+  scope: string,
+  nowMs = Date.now(),
+  canDeliver?: () => boolean
+): void {
   const store = useAlertsStore.getState();
   const rules = store.rulesByScope[scope];
   if (!rules || rules.length === 0 || !store.preferences.enabled || !store.preferences.categories.predictions) return;
@@ -384,8 +399,21 @@ export function evaluateActivePredictionMarketRules(scope: string, nowMs = Date.
       store.isRuleArmed(rule.id),
       nowMs
     );
-    applyRuleEvaluationOutcome(scope, rule, outcome, nowMs);
+    applyRuleEvaluationOutcome(scope, rule, outcome, nowMs, canDeliver);
   }
+}
+
+function isCurrentMarketAlertScope(accountPublicKey: string | null, network: string): boolean {
+  const wallet = useWalletStore.getState();
+  return (
+    wallet.status === WalletStatus.Ready &&
+    (wallet.currentAccount?.publicKey ?? null) === accountPublicKey &&
+    getEffectiveNetworkName() === network
+  );
+}
+
+function currentPredictionsProviderKey(): string | null {
+  return predictionsProviderKey(selectPredictionsConfig(getBridgeConfigSnapshot()));
 }
 
 function getIncompleteWatchCategories(
@@ -529,6 +557,12 @@ export function useAlertsCoordinator(): void {
   const hasActivePerpsPctRules = currentRules.some(
     rule => rule.kind === 'perps_pct_move_24h' && rule.status === 'active'
   );
+  const hasActivePerpsContextRules = currentRules.some(
+    rule =>
+      rule.kind === 'perps_price_target' &&
+      rule.status === 'active' &&
+      (rule.params.priceBasis === 'mark' || rule.params.priceBasis === 'oracle')
+  );
   const hasActivePredictionsRules = useMemo(
     () => currentRules.some(r => r.category === 'predictions' && r.status === 'active'),
     [currentRules]
@@ -638,20 +672,44 @@ export function useAlertsCoordinator(): void {
 
   useEffect(() => {
     if (!hydrated || isLocked || perpsLastMidUpdateAt === null) return;
+    const provider = selectPerpsConfig(getBridgeConfigSnapshot());
     // Off-tab percentage rules use a current and previous-day price from the same response.
-    evaluateActivePerpsMarketRules(scope, undefined, perpsWsStatus === 'disconnected' ? null : undefined);
-  }, [hydrated, isLocked, perpsMids, perpsMarkets, perpsLastMidUpdateAt, perpsWsStatus, scope]);
+    evaluateActivePerpsMarketRules(scope, undefined, perpsWsStatus === 'disconnected' ? null : undefined, () => {
+      const current = selectPerpsConfig(getBridgeConfigSnapshot());
+      return (
+        current?.apiUrl === provider?.apiUrl &&
+        current?.wsBaseUrl === provider?.wsBaseUrl &&
+        isCurrentMarketAlertScope(accountPublicKey, network)
+      );
+    });
+  }, [
+    hydrated,
+    isLocked,
+    perpsMids,
+    perpsMarkets,
+    perpsLastMidUpdateAt,
+    perpsWsStatus,
+    scope,
+    accountPublicKey,
+    network
+  ]);
 
   useEffect(() => {
     if (!hydrated || isLocked || predictionsLastMarketSnapshotAt === null) return;
-    evaluateActivePredictionMarketRules(scope);
-  }, [hydrated, isLocked, predictionsMarkets, predictionsLastMarketSnapshotAt, scope]);
+    const provider = currentPredictionsProviderKey();
+    evaluateActivePredictionMarketRules(
+      scope,
+      undefined,
+      () => currentPredictionsProviderKey() === provider && isCurrentMarketAlertScope(accountPublicKey, network)
+    );
+  }, [hydrated, isLocked, predictionsMarkets, predictionsLastMarketSnapshotAt, scope, accountPublicKey, network]);
 
-  // Gated off-tab Perps poll: ZERO network traffic unless feature/geo eligible AND user has exposure or active rules
+  // The allMids stream has no mark or oracle quote, so active rules for those bases also need a fresh context on-tab.
   useEffect(() => {
     if (!hydrated || isLocked || !preferences.enabled || !preferences.categories.perps) return;
     if (!perpsHasExposure && !hasActivePerpsRules) return;
-    if (perpsWsStatus !== 'disconnected' || usePerpsStore.getState().feedStale) return;
+    const pollOffTab = perpsWsStatus === 'disconnected';
+    if (!hasActivePerpsContextRules && (!pollOffTab || usePerpsStore.getState().feedStale)) return;
 
     const perpsConfig = selectPerpsConfig(snapshot);
     if (!perpsConfig) return;
@@ -662,45 +720,43 @@ export function useAlertsCoordinator(): void {
     const infoClient = buildPerpsInfoClient({ apiUrl: perpsConfig.apiUrl });
     let cancelled = false;
     let inFlight = false;
-    const isCurrentPoll = () => {
+    const canDeliver = () => {
       const current = selectPerpsConfig(getBridgeConfigSnapshot());
-      const wallet = useWalletStore.getState();
-      const { feedStale, wsStatus } = usePerpsStore.getState();
       return (
-        !cancelled &&
-        !feedStale &&
-        wsStatus === 'disconnected' &&
         current !== null &&
         current.apiUrl === perpsConfig.apiUrl &&
         current.wsBaseUrl === perpsConfig.wsBaseUrl &&
-        wallet.status === WalletStatus.Ready &&
-        (wallet.currentAccount?.publicKey ?? null) === accountPublicKey &&
-        getEffectiveNetworkName() === network
+        isCurrentMarketAlertScope(accountPublicKey, network)
       );
     };
+    const isCurrentPoll = () => !cancelled && usePerpsStore.getState().wsStatus === perpsWsStatus && canDeliver();
+    const isCurrentOffTabPoll = () => pollOffTab && !usePerpsStore.getState().feedStale && isCurrentPoll();
 
     const pollOnce = async () => {
       if (inFlight || !isCurrentPoll()) return;
+      const fetchMids = isCurrentOffTabPoll();
+      const fetchContexts = hasActivePerpsContextRules || (fetchMids && hasActivePerpsPctRules);
+      if (!fetchMids && !fetchContexts) return;
       inFlight = true;
       try {
         const [mids, contexts] = await Promise.all([
-          infoClient.fetchAllMids().catch(() => null),
-          hasActivePerpsPctRules ? infoClient.fetchMetaAndAssetCtxs().catch(() => null) : null
+          fetchMids ? infoClient.fetchAllMids().catch(() => null) : null,
+          fetchContexts ? infoClient.fetchMetaAndAssetCtxs().catch(() => null) : null
         ]);
         if (!isCurrentPoll()) return;
-        if (contexts) evaluateActivePerpsMarketRules(scope, Date.now(), contexts.markets);
-        if (!mids || !isCurrentPoll()) return;
+        if (contexts) evaluateActivePerpsMarketRules(scope, Date.now(), contexts.markets, canDeliver);
+        if (!mids || !isCurrentOffTabPoll()) return;
         const perpsStore = usePerpsStore.getState();
         perpsStore.applyMids(mids);
         if (perpsHasExposure && perpsStore.burners.length > 0) {
           for (const burner of perpsStore.burners.slice(0, MAX_OFF_TAB_BURNERS)) {
-            if (!isCurrentPoll()) break;
+            if (!isCurrentOffTabPoll()) break;
             const snapRes = await fetchBurnerAccountSnapshot(
               infoClient,
               burner,
               perpsStore.burnerSnapshots[burner.index]
             );
-            if (!isCurrentPoll()) break;
+            if (!isCurrentOffTabPoll()) break;
             if (!snapRes.snapshot) continue;
             perpsStore.applyBurnerSnapshot(snapRes.snapshot);
             const clearinghouse = snapRes.snapshot.clearinghouse;
@@ -713,7 +769,7 @@ export function useAlertsCoordinator(): void {
               const distancePct = computeDistanceToLiqPct(markPx, pos.liquidationPx, szi >= 0);
               if (distancePct === null || distancePct >= PERPS_CAUTION_DISTANCE_PCT) continue;
               const urgent = distancePct < PERPS_URGENT_DISTANCE_PCT;
-              if (!isCurrentPoll()) break;
+              if (!isCurrentOffTabPoll()) break;
               void dispatchAlertEvent(
                 buildMarginHealthDispatch({
                   coin: pos.coin,
@@ -722,7 +778,8 @@ export function useAlertsCoordinator(): void {
                   accountPublicKey: accountPublicKey ?? undefined,
                   network,
                   burnerAddress: burner.address
-                })
+                }),
+                { canDeliver }
               );
             }
           }
@@ -752,6 +809,7 @@ export function useAlertsCoordinator(): void {
     perpsHasExposure,
     hasActivePerpsRules,
     hasActivePerpsPctRules,
+    hasActivePerpsContextRules,
     perpsWsStatus,
     snapshot
   ]);
@@ -772,19 +830,15 @@ export function useAlertsCoordinator(): void {
 
     const client = createPredictionVenueClient(predConfig.venue ?? 'hyperliquid-hip4', {
       apiUrl: predConfig.apiUrl,
+      wsUrl: predConfig.wsBaseUrl,
       signer: buildWalletPredictionsSigner()
     });
     let cancelled = false;
     let inFlight = false;
-    const isCurrentScope = () => {
-      const wallet = useWalletStore.getState();
-      return (
-        !cancelled &&
-        wallet.status === WalletStatus.Ready &&
-        (wallet.currentAccount?.publicKey ?? null) === accountPublicKey &&
-        getEffectiveNetworkName() === network
-      );
-    };
+    const provider = predictionsProviderKey(predConfig);
+    const canDeliver = () =>
+      currentPredictionsProviderKey() === provider && isCurrentMarketAlertScope(accountPublicKey, network);
+    const isCurrentScope = () => !cancelled && usePredictionsStore.getState().wsStatus !== 'connected' && canDeliver();
 
     const pollOnce = async () => {
       if (inFlight || !isCurrentScope()) return;
@@ -813,30 +867,33 @@ export function useAlertsCoordinator(): void {
               if (!accountPublicKey || !isCurrentScope()) break;
               const route = `/predictions/event/${holding.outcomeId}`;
               const settlementKey = `predictions_settled:${accountPublicKey}:${network}:${holding.outcomeId}`;
-              void dispatchAlertEvent({
-                entityKey: settlementKey,
-                dedupKey: settlementKey,
-                kind: 'prediction_settled',
-                category: 'predictions',
-                severity: 'normal',
-                accountPublicKey,
-                network,
-                redactedTitle: tAlert('alertsEngineSettledRedactedTitle', 'Prediction market settled'),
-                redactedBody: tAlert('alertsEngineSettledRedactedBody', 'Open Bread to check your settled outcome.'),
-                detailedTitle: tAlert('alertsEngineSettledDetailedTitle', `Outcome #${holding.outcomeId} settled`, {
-                  id: holding.outcomeId
-                }),
-                detailedBody: tAlert('alertsEngineSettledDetailedBody', 'Tap to review settlement status.'),
-                route,
-                primaryAction: {
-                  id: 'claim',
-                  labelKey: 'alertsActionViewMarket',
-                  fallbackLabel: 'View Market',
-                  route
+              void dispatchAlertEvent(
+                {
+                  entityKey: settlementKey,
+                  dedupKey: settlementKey,
+                  kind: 'prediction_settled',
+                  category: 'predictions',
+                  severity: 'normal',
+                  accountPublicKey,
+                  network,
+                  redactedTitle: tAlert('alertsEngineSettledRedactedTitle', 'Prediction market settled'),
+                  redactedBody: tAlert('alertsEngineSettledRedactedBody', 'Open Bread to check your settled outcome.'),
+                  detailedTitle: tAlert('alertsEngineSettledDetailedTitle', `Outcome #${holding.outcomeId} settled`, {
+                    id: holding.outcomeId
+                  }),
+                  detailedBody: tAlert('alertsEngineSettledDetailedBody', 'Tap to review settlement status.'),
+                  route,
+                  primaryAction: {
+                    id: 'claim',
+                    labelKey: 'alertsActionViewMarket',
+                    fallbackLabel: 'View Market',
+                    route
+                  },
+                  cooldownMs: 365 * 24 * 60 * 60 * 1000,
+                  isPublicMarketAlert: false
                 },
-                cooldownMs: 365 * 24 * 60 * 60 * 1000,
-                isPublicMarketAlert: false
-              });
+                { canDeliver }
+              );
             }
           }
         }

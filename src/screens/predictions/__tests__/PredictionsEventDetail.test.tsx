@@ -3,8 +3,11 @@ import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import { PageActiveContext } from 'app/layouts/page-active';
+import { useAlertsStore } from 'lib/alerts/store';
+import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { usePredictionsStore } from 'lib/predictions/store';
 import type { PredictionOutcomeMarket } from 'lib/predictions/types';
+import { useWalletStore } from 'lib/store';
 import { navigate } from 'lib/woozie';
 
 import { PredictionsEventDetail } from '../PredictionsEventDetail';
@@ -28,6 +31,7 @@ jest.mock('components/flow/FlowPresentation', () => ({
   useCommandWorkbenchSlots: (footer: React.ReactNode) => footer
 }));
 jest.mock('lib/mobile/haptics', () => ({ hapticLight: jest.fn(), hapticSelection: jest.fn() }));
+const mockCreatePriceLine = jest.fn();
 jest.mock(
   'lightweight-charts',
   () => ({
@@ -36,7 +40,7 @@ jest.mock(
       addSeries: jest.fn(() => ({
         setData: jest.fn(),
         applyOptions: jest.fn(),
-        createPriceLine: jest.fn(),
+        createPriceLine: mockCreatePriceLine,
         removePriceLine: jest.fn()
       })),
       applyOptions: jest.fn(),
@@ -97,6 +101,7 @@ describe('PredictionsEventDetail', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    useAlertsStore.getState().reset();
     mockAlertRoute = { pathname: '', search: '' };
     mockCloseOnly = false;
     mockPresentation = 'mobile';
@@ -156,6 +161,36 @@ describe('PredictionsEventDetail', () => {
     render(<PredictionsEventDetail eventId={103} />);
     expect(navigate).toHaveBeenNthCalledWith(1, '/predictions/event/103?side=1', 'replace');
     expect(navigate).toHaveBeenNthCalledWith(2, '/predictions/trade/103?side=1&action=buy');
+  });
+
+  it.each(['65', '0.65'])('renders saved odds target %s at the same chart price', async targetProbability => {
+    const accountPublicKey = useWalletStore.getState().currentAccount?.publicKey;
+    useAlertsStore.getState().addRule({
+      kind: 'prediction_odds_target',
+      category: 'predictions',
+      network: getEffectiveNetworkName(),
+      accountPublicKey,
+      params: { venue: 'hyperliquid-hip4', outcomeId: 103, side: 0, direction: 'above', targetProbability }
+    });
+    const bar = {
+      t: 1_700_000_000_000,
+      T: 1_700_003_600_000,
+      s: '#1030',
+      i: '1h',
+      o: '0.45',
+      h: '0.48',
+      l: '0.44',
+      c: '0.46',
+      v: '1',
+      n: 2
+    };
+    mockVenueClient.fetchOutcomeCandles.mockResolvedValueOnce([bar, { ...bar, t: bar.T, T: bar.T + 3_600_000 }]);
+
+    render(<PredictionsEventDetail eventId={103} />);
+
+    await waitFor(() =>
+      expect(mockCreatePriceLine).toHaveBeenCalledWith(expect.objectContaining({ price: 0.65, lineStyle: 2 }))
+    );
   });
 
   it('displays scalar implied value, chart empty message for <2 candles, order book, and Buy Yes CTA', async () => {

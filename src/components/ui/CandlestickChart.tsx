@@ -254,8 +254,13 @@ export const CandlestickChart: FC<CandlestickChartProps> = ({
     const chart = chartRef.current;
     if (!ready || !series || !chart) return;
 
-    const data = toSortedCandles(candles);
-    series.setData(data);
+    series.setData(toSortedCandles(candles));
+    chart.timeScale().fitContent();
+  }, [ready, candles]);
+
+  useEffect(() => {
+    const series = seriesRef.current;
+    if (!ready || !series) return;
 
     for (const line of priceLinesRef.current) {
       series.removePriceLine(line);
@@ -308,9 +313,7 @@ export const CandlestickChart: FC<CandlestickChartProps> = ({
         alertColorMetaRef.current.set(created, line.color);
       }
     }
-
-    chart.timeScale().fitContent();
-  }, [ready, candles, entryPx, liquidationPx, entryLabel, liquidationLabel, alertLines]);
+  }, [ready, entryPx, liquidationPx, entryLabel, liquidationLabel, alertLines]);
 
   if (!hasCandles || loadFailed) {
     return (
