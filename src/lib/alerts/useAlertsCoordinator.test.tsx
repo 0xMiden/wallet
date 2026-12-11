@@ -1040,95 +1040,102 @@ describe('useAlertsCoordinator', () => {
     }
   });
 
-  it.each(['connected', 'disconnected'] as const)(
-    'waits for a fresh Perps mark crossing when the midpoint crossed first and the socket is %s',
-    async wsStatus => {
-      jest.useFakeTimers();
-      const previous = usePerpsStore.getState();
-      const asset = { name: 'BTC', szDecimals: 4, maxLeverage: 40 };
-      const readContexts = (markPx: string) => {
-        const context = {
-          markPx,
-          midPx: '110',
-          oraclePx: '110',
-          prevDayPx: '100',
-          dayNtlVlm: '1000',
-          openInterest: '10',
-          funding: '0'
-        };
-        return {
-          meta: { universe: [asset] },
-          assetCtxs: [context],
-          markets: [
-            {
-              ...context,
-              assetIndex: 0,
-              coin: asset.name,
-              szDecimals: asset.szDecimals,
-              maxLeverage: asset.maxLeverage,
-              onlyIsolated: false,
-              change24hPct: 0,
-              fundingRate: context.funding,
-              nextFundingTime: Date.now() + 3_600_000
-            }
-          ]
-        };
+  it.each([
+    ['mark', 'connected'],
+    ['mark', 'disconnected'],
+    ['oracle', 'connected'],
+    ['mid', 'connected']
+  ] as const)('waits for an explicit Perps %s price crossing on the %s socket', async (priceBasis, wsStatus) => {
+    jest.useFakeTimers();
+    const previous = usePerpsStore.getState();
+    const asset = { name: 'BTC', szDecimals: 4, maxLeverage: 40 };
+    const readContexts = (observed: string) => {
+      const context = {
+        markPx: priceBasis === 'mark' ? observed : '110',
+        midPx: '110',
+        oraclePx: priceBasis === 'oracle' ? observed : '110',
+        prevDayPx: '100',
+        dayNtlVlm: '1000',
+        openInterest: '10',
+        funding: '0'
       };
-      mockPerpsAvailState = 'available';
-      const scope = buildAlertScopeKey('pk_coord', 'mainnet');
-      const ruleId = 'perps_explicit_mark';
-      const ruleStatus = () => useAlertsStore.getState().rulesByScope[scope]?.find(rule => rule.id === ruleId)?.status;
-      const inbox = () => useAlertsStore.getState().inboxByScope[scope] ?? [];
-      const initial = readContexts('95');
-      const crossed = readContexts('105');
-      useAlertsStore.setState({ hydrated: true });
-      useAlertsStore.getState().setPreferences({ enabled: true, remotePushOptIn: false });
-      useAlertsStore.getState().addRule({
-        id: ruleId,
-        kind: 'perps_price_target',
-        category: 'perps',
-        network: 'mainnet',
-        accountPublicKey: 'pk_coord',
-        params: { coin: 'BTC', direction: 'above', targetPrice: '100', priceBasis: 'mark' }
+      return {
+        meta: { universe: [asset] },
+        assetCtxs: [context],
+        markets: [
+          {
+            ...context,
+            assetIndex: 0,
+            coin: asset.name,
+            szDecimals: asset.szDecimals,
+            maxLeverage: asset.maxLeverage,
+            onlyIsolated: false,
+            change24hPct: 0,
+            fundingRate: context.funding,
+            nextFundingTime: Date.now() + 3_600_000
+          }
+        ]
+      };
+    };
+    mockPerpsAvailState = 'available';
+    const scope = buildAlertScopeKey('pk_coord', 'mainnet');
+    const ruleId = 'perps_explicit_basis';
+    const ruleStatus = () => useAlertsStore.getState().rulesByScope[scope]?.find(rule => rule.id === ruleId)?.status;
+    const inbox = () => useAlertsStore.getState().inboxByScope[scope] ?? [];
+    const initial = readContexts('95');
+    const crossed = readContexts('105');
+    useAlertsStore.setState({ hydrated: true });
+    useAlertsStore.getState().setPreferences({ enabled: true, remotePushOptIn: false });
+    useAlertsStore.getState().addRule({
+      id: ruleId,
+      kind: 'perps_price_target',
+      category: 'perps',
+      network: 'mainnet',
+      accountPublicKey: 'pk_coord',
+      params: { coin: 'BTC', direction: 'above', targetPrice: '100', priceBasis }
+    });
+    usePerpsStore.setState({
+      markets: initial.markets,
+      mids: priceBasis === 'mid' ? {} : { BTC: '110' },
+      lastMidUpdateAt: Date.now(),
+      feedStale: false,
+      wsStatus,
+      hasAnyExposure: false,
+      burners: [],
+      burnerSnapshots: {}
+    });
+    mockFetchAllMids.mockResolvedValue({ BTC: '110' });
+    mockFetchMetaAndAssetCtxs.mockResolvedValue(initial);
+    const view = render(<CoordinatorHarness />);
+    try {
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(30_100);
+        await flushAlertsPersistence();
       });
-      usePerpsStore.setState({
-        markets: initial.markets,
-        mids: { BTC: '110' },
-        lastMidUpdateAt: Date.now(),
-        feedStale: false,
-        wsStatus,
-        hasAnyExposure: false,
-        burners: [],
-        burnerSnapshots: {}
-      });
-      mockFetchAllMids.mockResolvedValue({ BTC: '110' });
-      mockFetchMetaAndAssetCtxs.mockResolvedValue(initial);
-      const view = render(<CoordinatorHarness />);
-      try {
-        await act(async () => {
-          await jest.advanceTimersByTimeAsync(30_100);
-          await flushAlertsPersistence();
-        });
-        expect(ruleStatus()).toBe('active');
-        expect(inbox()).toEqual([]);
+      expect(ruleStatus()).toBe('active');
+      expect(inbox()).toEqual([]);
+      if (priceBasis === 'mid') {
+        expect(mockFetchMetaAndAssetCtxs).not.toHaveBeenCalled();
+      } else {
         expect(mockFetchMetaAndAssetCtxs).toHaveBeenCalled();
-
-        mockFetchMetaAndAssetCtxs.mockResolvedValue(crossed);
-        await act(async () => {
-          await jest.advanceTimersByTimeAsync(30_100);
-          await flushAlertsPersistence();
-        });
-        expect(ruleStatus()).toBe('triggered');
-        expect(inbox()).toEqual([expect.objectContaining({ ruleId, kind: 'price_target' })]);
-      } finally {
-        view.unmount();
-        usePerpsStore.setState(previous);
-        mockFetchAllMids.mockReset().mockResolvedValue({ BTC: '90000' });
-        mockFetchMetaAndAssetCtxs.mockReset().mockResolvedValue(emptyPerpsMarketContexts);
-        jest.useRealTimers();
       }
+
+      mockFetchMetaAndAssetCtxs.mockResolvedValue(crossed);
+      await act(async () => {
+        if (priceBasis === 'mid') usePerpsStore.getState().applyMids({ BTC: '105' });
+        await jest.advanceTimersByTimeAsync(30_100);
+        await flushAlertsPersistence();
+      });
+      expect(ruleStatus()).toBe('triggered');
+      expect(inbox()).toEqual([expect.objectContaining({ ruleId, kind: 'price_target' })]);
+    } finally {
+      view.unmount();
+      usePerpsStore.setState(previous);
+      mockFetchAllMids.mockReset().mockResolvedValue({ BTC: '90000' });
+      mockFetchMetaAndAssetCtxs.mockReset().mockResolvedValue(emptyPerpsMarketContexts);
+      jest.useRealTimers();
     }
-  );
+  });
 
   it('fires an active Perps 24h alert before the Perps tab has loaded market metadata', async () => {
     jest.useFakeTimers();
