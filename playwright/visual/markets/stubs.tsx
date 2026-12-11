@@ -1276,6 +1276,19 @@ const mockPerpsInfoClient = {
 };
 const noopAsync = async () => undefined;
 
+function subscribeFixturePerpsCandles(coin: string, interval: string, onCandle: (payload: unknown) => void) {
+  const market = FIXTURE_PERPS_MARKETS.find(entry => entry.coin === coin);
+  if (!market) return () => undefined;
+  const last = buildCandlesForMid(Number(market.markPx)).at(-1)!;
+  const update = (event: Event) => {
+    const factor = (event as CustomEvent<number>).detail;
+    const close = Number(last.c) * factor;
+    onCandle([{ ...last, s: coin, i: interval, c: String(close), l: String(Math.min(Number(last.l), close)) }]);
+  };
+  window.addEventListener('markets-fixture-perps-candle', update);
+  return () => window.removeEventListener('markets-fixture-perps-candle', update);
+}
+
 export function usePerpsRuntime() {
   const mode = getVisualFixtureMode();
   return {
@@ -1296,6 +1309,7 @@ export function usePerpsRuntime() {
     refreshSnapshot: noopAsync,
     refreshMarkets: noopAsync,
     infoClient: mockPerpsInfoClient,
+    subscribeCandles: subscribeFixturePerpsCandles,
     exchangeClient: { cancelOrders: async () => ({}) }
   };
 }
