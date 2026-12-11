@@ -984,10 +984,21 @@ describe('SwapDetail order type and solver post', () => {
   it.each([
     ['live', 'swapSolverPostLive'],
     ['settling', 'swapSolverPostSettling'],
-    ['rejected', 'swapSolverPostRejected']
+    ['rejected', 'swapSolverPostRejectedOpen']
   ] as const)('shows the solver line for a %s post, on a public order too', (state, label) => {
     renderDetail({ orderType: 'public', solverPost: { state } });
     expect(rowByLabel('swapSolverStatus')).toHaveTextContent(label);
+  });
+
+  it('says funds return for a refused order that the wallet cancels', () => {
+    renderDetail({ orderType: 'private', solverPost: { state: 'rejected' }, solverRefusalReturnsFunds: true });
+    expect(rowByLabel('swapSolverStatus')).toHaveTextContent('swapSolverPostRejected');
+    expect(rowByLabel('swapSolverStatus')).not.toHaveTextContent('swapSolverPostRejectedOpen');
+  });
+
+  it('says the order stays open for a refused order that the wallet does not cancel', () => {
+    renderDetail({ orderType: 'private', solverPost: { state: 'rejected' }, solverRefusalReturnsFunds: false });
+    expect(rowByLabel('swapSolverStatus')).toHaveTextContent('swapSolverPostRejectedOpen');
   });
 
   it('reads a pending post by its age', () => {

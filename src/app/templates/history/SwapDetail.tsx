@@ -96,6 +96,11 @@ interface SwapDetailProps {
   orderType?: SwapOrderType;
   /** The order's post to the solver (`extraInputs.solverPost`). Absent: the receipt shows no solver line. */
   solverPost?: ISwapSolverPost;
+  /**
+   * True when the wallet cancels the order after the solver refuses it (`swapSolverRefusalReturnsFunds`). Default
+   * false: a refused order then reads as staying open.
+   */
+  solverRefusalReturnsFunds?: boolean;
 }
 
 interface SwapNoteRowProps {
@@ -294,10 +299,11 @@ export const SwapDetail: FC<SwapDetailProps> = ({
   paybackRetryErrorDiagnostics,
   onRetryPayback,
   orderType,
-  solverPost
+  solverPost,
+  solverRefusalReturnsFunds = false
 }) => {
   const { t } = useTranslation();
-  const solverPostKey = swapSolverPostLabelKey(solverPost, Math.floor(Date.now() / 1000));
+  const solverPostKey = swapSolverPostLabelKey(solverPost, Math.floor(Date.now() / 1000), solverRefusalReturnsFunds);
   const nativeFaucetId = useMidenFaucetId();
   const command = useFlowPresentation() === 'command';
   // An unknown fill (no lineage and no settlement consume in the requested

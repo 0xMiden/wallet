@@ -628,6 +628,7 @@
   "swapSolverPostLive": "Waiting for a match",
   "swapSolverPostSettling": "Filling",
   "swapSolverPostRejected": "Not accepted by the solver. Returning funds.",
+  "swapSolverPostRejectedOpen": "Not accepted by the solver. The order stays open until it expires or you cancel it.",
   "swapSameToken": "Pick two different tokens to swap.",
   "swapInvalidAmounts": "Enter a valid amount to swap.",
   "swapPairNotListed": "This pair can no longer be swapped. Go back and choose another token.",
