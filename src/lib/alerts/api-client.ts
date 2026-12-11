@@ -246,10 +246,11 @@ export function isActiveAlertsDevice(state: AlertsRemoteSyncState, record: Alert
   );
 }
 
-async function forgetRetirement(record: AlertsDeviceRetirement): Promise<void> {
-  await updateDurableAlertsRemoteSyncState(state => ({
-    retiredDevices: state.retiredDevices?.filter(candidate => candidate.id !== record.id)
-  }));
+async function forgetRetirement(record: AlertsDeviceRetirement, signal?: AbortSignal): Promise<void> {
+  await updateDurableAlertsRemoteSyncState(state => {
+    if (signal?.aborted) return;
+    return { retiredDevices: state.retiredDevices?.filter(candidate => candidate.id !== record.id) };
+  });
 }
 
 export function normalizeAlertsEndpoint(baseUrl: string): string {
@@ -1113,38 +1114,7 @@ export class AlertsApiClient {
     registeredEndpoint?: string,
     retirement?: AlertsDeviceRetirement
   ): Promise<boolean> {
-    if (retirement) {
-      return inAlertsEndpointTurn(retirement.endpoint, async () => {
-        await useAlertsStore.getState().hydrate();
-        const stillRetired = () => {
-          const state = useAlertsStore.getState().remoteSyncState;
-          return (
-            shouldContinue?.() !== false &&
-            !isActiveAlertsDevice(state, retirement) &&
-            state.retiredDevices?.some(
-              record =>
-                record.id === retirement.id &&
-                record.endpoint === retirement.endpoint &&
-                record.deviceId === retirement.deviceId &&
-                record.vaultPublicKey === retirement.vaultPublicKey
-            ) === true
-          );
-        };
-        if (!stillRetired()) return false;
-        const cleanup = new AlertsApiClient(this.deps);
-        const removed = await cleanup.performUnregisterDevice(
-          retirement.endpoint,
-          retirement.deviceId,
-          stillRetired,
-          retirement.vaultPublicKey
-        );
-        if (removed) await forgetRetirement(retirement);
-        return removed;
-      }).catch(error => {
-        if (error instanceof AlertsRequestCancelled) return false;
-        throw error;
-      });
-    }
+    if (retirement) return this.deleteRetiredDevice(retirement, shouldContinue);
     const ownerGeneration = this.registrationGeneration;
     const captured = useAlertsStore.getState().remoteSyncState;
     const matchesDevice = captured.deviceId === deviceId || captured.pendingUnregisterDeviceId === deviceId;
@@ -1182,11 +1152,53 @@ export class AlertsApiClient {
     });
   }
 
+  private deleteRetiredDevice(
+    retirement: AlertsDeviceRetirement,
+    shouldContinue?: () => boolean,
+    signal?: AbortSignal
+  ): Promise<boolean> {
+    return inAlertsEndpointTurn(retirement.endpoint, async () => {
+      if (signal?.aborted) return false;
+      await useAlertsStore.getState().hydrate();
+      const stillRetired = () => {
+        const state = useAlertsStore.getState().remoteSyncState;
+        return (
+          !signal?.aborted &&
+          shouldContinue?.() !== false &&
+          !isActiveAlertsDevice(state, retirement) &&
+          state.retiredDevices?.some(
+            record =>
+              record.id === retirement.id &&
+              record.endpoint === retirement.endpoint &&
+              record.deviceId === retirement.deviceId &&
+              record.vaultPublicKey === retirement.vaultPublicKey &&
+              record.registrationId === retirement.registrationId
+          ) === true
+        );
+      };
+      if (!stillRetired()) return false;
+      const cleanup = new AlertsApiClient(this.deps);
+      const removed = await cleanup.performUnregisterDevice(
+        retirement.endpoint,
+        retirement.deviceId,
+        stillRetired,
+        retirement.vaultPublicKey,
+        signal
+      );
+      if (removed) await forgetRetirement(retirement, signal);
+      return removed;
+    }).catch(error => {
+      if (error instanceof AlertsRequestCancelled) return false;
+      throw error;
+    });
+  }
+
   private async performUnregisterDevice(
     endpoint: string,
     deviceId: string,
     shouldContinue: () => boolean,
-    expectedVaultPublicKey?: string
+    expectedVaultPublicKey?: string,
+    signal?: AbortSignal
   ): Promise<boolean> {
     if (!isValidAlertsServiceUrl(endpoint, true)) return false;
     const state = useAlertsStore.getState().remoteSyncState;
@@ -1208,7 +1220,7 @@ export class AlertsApiClient {
       'DELETE',
       `/v1/devices/${encodeURIComponent(deviceId)}`,
       undefined,
-      undefined,
+      signal,
       checkRequest,
       false,
       owningVault
@@ -1581,87 +1593,109 @@ export class AlertsApiClient {
     _remoteConfig: BridgeConfigSnapshot | null | undefined,
     options: { platform?: PerpsPlatform; envOverride?: string; timeoutMs?: number } = {}
   ): Promise<boolean> {
-    const {
-      registeredEndpoint: endpoint,
-      registeredVaultPublicKey: vaultPublicKey,
-      registrationId,
-      deviceId
-    } = useAlertsStore.getState().remoteSyncState;
-    if (!endpoint || !vaultPublicKey || !isValidAlertsServiceUrl(endpoint, true)) return false;
+    const recorded = useAlertsStore.getState().remoteSyncState;
+    const { registeredEndpoint, registeredVaultPublicKey } = recorded;
+    const activeEndpoint =
+      registeredVaultPublicKey && registeredEndpoint && isValidAlertsServiceUrl(registeredEndpoint, true)
+        ? registeredEndpoint
+        : undefined;
+    if (!activeEndpoint && !recorded.retiredDevices?.length) return false;
 
     const timeoutMs = options.timeoutMs ?? 800;
     const abortCtrl = new AbortController();
+    const { signal } = abortCtrl;
     const timedOut = new Promise<false>(resolve =>
-      abortCtrl.signal.addEventListener('abort', () => resolve(false), { once: true })
+      signal.addEventListener('abort', () => resolve(false), { once: true })
     );
     const timer =
       timeoutMs > 0 ? setTimeout(() => abortCtrl.abort(new Error('reset cleanup timeout')), timeoutMs) : null;
 
-    const checkBinding = (current = useAlertsStore.getState().remoteSyncState) => {
-      if (
-        abortCtrl.signal.aborted ||
-        current.registeredEndpoint !== endpoint ||
-        current.registeredVaultPublicKey !== vaultPublicKey ||
-        current.registrationId !== registrationId ||
-        current.deviceId !== deviceId
-      ) {
-        throw new AlertsRequestCancelled();
+    const cleanup = async () => {
+      if (signal.aborted) return false;
+      const vaultPublicKey = await this.signer.getPublicKey();
+      if (signal.aborted || !vaultPublicKey) return false;
+      const endpoint = recorded.registeredVaultPublicKey === vaultPublicKey ? activeEndpoint : undefined;
+      const deletes = endpoint ? [this.deleteActiveProfile(endpoint, vaultPublicKey, recorded, signal)] : [];
+      for (const retirement of recorded.retiredDevices ?? []) {
+        // An active profile deletion already includes devices at that endpoint.
+        if (retirement.vaultPublicKey === vaultPublicKey && retirement.endpoint !== endpoint) {
+          deletes.push(this.deleteRetiredDevice(retirement, undefined, signal));
+        }
       }
+      const results = await Promise.all(deletes.map(deletion => deletion.catch(() => false)));
+      return results.length > 0 && results.every(Boolean);
     };
 
     try {
-      return await Promise.race([
-        timedOut,
-        this.runSerializedLifecycle(() =>
-          inAlertsEndpointTurn(endpoint, async () => {
-            await useAlertsStore.getState().hydrate();
-            checkBinding();
-            if ((await this.signer.getPublicKey()) !== vaultPublicKey) return false;
-            checkBinding();
-            const cleanupClient = this.sessionEndpoint === endpoint ? this : new AlertsApiClient(this.deps);
-            await cleanupClient.requestAuthed(
-              endpoint,
-              'DELETE',
-              '/v1/profile',
-              undefined,
-              abortCtrl.signal,
-              checkBinding,
-              true,
-              vaultPublicKey
-            );
-            if (this.sessionEndpoint === endpoint) this.clearSession();
-            const cleared = await updateDurableAlertsRemoteSyncState(state => {
-              checkBinding(state);
-              return {
-                profileRegistered: false,
-                registeredEndpoint: undefined,
-                registeredAccountPublicKey: undefined,
-                registeredVaultPublicKey: undefined,
-                retiredDevices: state.retiredDevices?.filter(
-                  record => record.endpoint !== endpoint || record.vaultPublicKey !== vaultPublicKey
-                ),
-                deviceId: undefined,
-                registrationId: undefined,
-                pushTokenHash: undefined,
-                lastSyncedPrivacyMode: undefined,
-                lastSyncedQuietHoursJson: undefined,
-                lastSyncedCategoriesJson: undefined,
-                lastError: null
-              };
-            });
-            if (!cleared) return false;
-            await getStorageProvider()
-              .remove([ALERTS_DEVICE_ID_KEY])
-              .catch(() => {});
-            return true;
-          })
-        )
-      ]);
+      return await Promise.race([timedOut, this.runSerializedLifecycle(() => Promise.race([timedOut, cleanup()]))]);
     } catch {
       return false;
     } finally {
       if (timer) clearTimeout(timer);
     }
+  }
+
+  private deleteActiveProfile(
+    endpoint: string,
+    vaultPublicKey: string,
+    recorded: AlertsRemoteSyncState,
+    signal: AbortSignal
+  ): Promise<boolean> {
+    const checkBinding = (current = useAlertsStore.getState().remoteSyncState) => {
+      if (
+        signal.aborted ||
+        current.registeredEndpoint !== endpoint ||
+        current.registeredVaultPublicKey !== vaultPublicKey ||
+        current.registrationId !== recorded.registrationId ||
+        current.deviceId !== recorded.deviceId
+      ) {
+        throw new AlertsRequestCancelled();
+      }
+    };
+
+    return inAlertsEndpointTurn(endpoint, async () => {
+      if (signal.aborted) return false;
+      await useAlertsStore.getState().hydrate();
+      checkBinding();
+      if ((await this.signer.getPublicKey()) !== vaultPublicKey) return false;
+      checkBinding();
+      const cleanupClient = this.sessionEndpoint === endpoint ? this : new AlertsApiClient(this.deps);
+      await cleanupClient.requestAuthed(
+        endpoint,
+        'DELETE',
+        '/v1/profile',
+        undefined,
+        signal,
+        checkBinding,
+        true,
+        vaultPublicKey
+      );
+      if (this.sessionEndpoint === endpoint) this.clearSession();
+      const cleared = await updateDurableAlertsRemoteSyncState(state => {
+        checkBinding(state);
+        return {
+          profileRegistered: false,
+          registeredEndpoint: undefined,
+          registeredAccountPublicKey: undefined,
+          registeredVaultPublicKey: undefined,
+          retiredDevices: state.retiredDevices?.filter(
+            record => record.endpoint !== endpoint || record.vaultPublicKey !== vaultPublicKey
+          ),
+          deviceId: undefined,
+          registrationId: undefined,
+          pushTokenHash: undefined,
+          lastSyncedPrivacyMode: undefined,
+          lastSyncedQuietHoursJson: undefined,
+          lastSyncedCategoriesJson: undefined,
+          lastError: null
+        };
+      });
+      if (!cleared) return false;
+      await getStorageProvider()
+        .remove([ALERTS_DEVICE_ID_KEY])
+        .catch(() => {});
+      return true;
+    });
   }
 }
 
