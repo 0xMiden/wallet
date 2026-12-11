@@ -47,7 +47,7 @@ if (params.get('i18n') === 'expanded') {
     true
   );
 }
-seedMarketsFixtureStores(getVisualFixtureMode());
+await seedMarketsFixtureStores(getVisualFixtureMode());
 
 function parseLensParam(raw: string | null): MarketLensId {
   if (raw === 'spot' || raw === 'perps' || raw === 'predictions') return raw;

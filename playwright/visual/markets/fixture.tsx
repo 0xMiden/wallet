@@ -20,10 +20,14 @@ import {
   type VisualFixtureMode
 } from './stubs';
 import { buildWatchlistStorageKey, type PersistedWatchlistData } from '../../../src/lib/markets/watchlist-store';
+import { encryptAndSaveMany } from '../../../src/lib/miden/back/safe-storage';
 import { usePerpsStore } from '../../../src/lib/perps/store';
 import { buildPredictionsPrefsStorageKey, usePredictionsStore } from '../../../src/lib/predictions/store';
 
-export function seedMarketsFixtureStores(mode: VisualFixtureMode = getVisualFixtureMode()): void {
+export async function seedMarketsFixtureStores(mode: VisualFixtureMode = getVisualFixtureMode()): Promise<void> {
+  const fixtureVaultKey = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt']);
+  await encryptAndSaveMany([['vault_check', 'visual-fixture-wallet']], fixtureVaultKey);
+
   const onboarding = mode === 'onboarding';
   const loading = mode === 'loading';
   const predictionsLoading = mode === 'predictions-loading';
