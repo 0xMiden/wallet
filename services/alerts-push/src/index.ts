@@ -9,13 +9,17 @@ export default {
 
   async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     ctx.waitUntil(
-      evaluateActiveRules(env.DB, env).then(({ failed, deliveryFailures, quietHoursSuppressed }) => {
-        console.info('alerts-push scheduled evaluation', {
-          ruleFailures: failed,
-          deliveryFailures,
-          quietHoursSuppressed
-        });
-      })
+      evaluateActiveRules(env.DB, env).then(
+        ({ failed, deliveryFailures, quietHoursSuppressed, providerFailures, budgetDeferrals }) => {
+          console.info('alerts-push scheduled evaluation', {
+            ruleFailures: failed,
+            deliveryFailures,
+            quietHoursSuppressed,
+            providerFailures,
+            budgetDeferrals
+          });
+        }
+      )
     );
   }
 };

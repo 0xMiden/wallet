@@ -191,6 +191,32 @@ export function isDeviceSuppressedByQuietHours(
 
 class MarketBudgetDeferred extends Error {}
 
+interface LookupSignals {
+  providerFailure: boolean;
+  budgetDeferred: boolean;
+}
+
+function createLookupSignals(): LookupSignals {
+  return { providerFailure: false, budgetDeferred: false };
+}
+
+function noteHttpProviderFailure(signals: LookupSignals, status: number): void {
+  if (status === 500 || status === 429) signals.providerFailure = true;
+}
+
+function noteKrakenProviderError(signals: LookupSignals, error: unknown): void {
+  if (!Array.isArray(error) || error.some(entry => /unknown asset pair/i.test(String(entry)))) return;
+  if (error.some(entry => /rate limit/i.test(String(entry)))) signals.providerFailure = true;
+}
+
+function recordLookup(counts: { providerFailures: number; budgetDeferrals: number }, signals: LookupSignals): void {
+  if (signals.budgetDeferred) {
+    counts.budgetDeferrals += 1;
+    return;
+  }
+  if (signals.providerFailure) counts.providerFailures += 1;
+}
+
 async function boundedMarketJson<T>(
   fetchImpl: typeof fetch,
   url: string,
@@ -219,7 +245,8 @@ async function runSpotPerSymbolFallback(
   symbols: readonly string[],
   deadlineMs: number,
   deferredSymbols: Set<string>,
-  fn: (sym: string) => Promise<void>
+  fn: (sym: string) => Promise<void>,
+  signals: LookupSignals
 ): Promise<void> {
   const pendingSymbols = new Set(symbols);
   await runBoundedPool(
@@ -235,12 +262,15 @@ async function runSpotPerSymbolFallback(
     },
     deadlineMs
   );
+  if (pendingSymbols.size > 0) signals.budgetDeferred = true;
   for (const sym of pendingSymbols) deferredSymbols.add(sym);
 }
 
 export interface CronMarketResolution {
   marketData: MarketEvalOverrides;
   isRuleUnresolved: (rule: RuleRecord) => boolean;
+  providerFailures: number;
+  budgetDeferrals: number;
 }
 
 function recordPriorityTask(
@@ -274,6 +304,7 @@ async function resolveCronMarketDataInternal(
   const unresolvedPredictionOdds = new Set<string>();
   const unresolvedOneClickAddrs = new Set<string>();
   let unresolvedNoteTag = false;
+  const lookupCounts = { providerFailures: 0, budgetDeferrals: 0 };
 
   type ScheduledTask = { priority: number; subPriority: number; run: () => Promise<void> };
   const tasks: ScheduledTask[] = [];
@@ -335,8 +366,9 @@ async function resolveCronMarketDataInternal(
   }
 
   async function fetchHyperCoreNet(net: string): Promise<void> {
+    const signals = createLookupSignals();
     try {
-      const { body: data } = await boundedMarketJson<[
+      const { status, body: data } = await boundedMarketJson<[
         { universe?: Array<{ name?: string }> },
         Array<{ markPx?: string; prevDayPx?: string }>
       ]>(
@@ -349,6 +381,7 @@ async function resolveCronMarketDataInternal(
         },
         marketDeadlineMs
       );
+      noteHttpProviderFailure(signals, status);
       if (!data) return;
       const universe = data[0]?.universe ?? [];
       const ctxs = data[1] ?? [];
@@ -375,15 +408,21 @@ async function resolveCronMarketDataInternal(
       out.perpsPct24hByNetwork[net] = netPct;
       out.perpsCanonicalCoinsByNetwork[net] = netCanonical;
     } catch (error) {
-      if (error instanceof MarketBudgetDeferred) unresolvedHyperCoreNets.add(net);
+      if (error instanceof MarketBudgetDeferred) {
+        signals.budgetDeferred = true;
+        unresolvedHyperCoreNets.add(net);
+      }
+    } finally {
+      recordLookup(lookupCounts, signals);
     }
   }
 
   async function fetchMarginBurner(net: string, burner: string, key: string): Promise<void> {
     out.perpsPositionsByNetwork = out.perpsPositionsByNetwork ?? {};
     out.perpsPositionsByNetwork[net] = out.perpsPositionsByNetwork[net] ?? {};
+    const signals = createLookupSignals();
     try {
-      const { body: ch } = await boundedMarketJson<{
+      const { status, body: ch } = await boundedMarketJson<{
         assetPositions?: Array<{ position?: { coin?: string; szi?: string; entryPx?: string; liquidationPx?: string | null } }>;
       }>(
         fetchImpl,
@@ -395,6 +434,7 @@ async function resolveCronMarketDataInternal(
         },
         marketDeadlineMs
       );
+      noteHttpProviderFailure(signals, status);
       if (!ch) return;
       const list: Array<{ coin: string; distancePct: number }> = [];
       for (const item of ch.assetPositions ?? []) {
@@ -412,7 +452,12 @@ async function resolveCronMarketDataInternal(
       }
       out.perpsPositionsByNetwork[net]![burner] = list;
     } catch (error) {
-      if (error instanceof MarketBudgetDeferred) unresolvedMarginBurners.add(key);
+      if (error instanceof MarketBudgetDeferred) {
+        signals.budgetDeferred = true;
+        unresolvedMarginBurners.add(key);
+      }
+    } finally {
+      recordLookup(lookupCounts, signals);
     }
   }
 
@@ -421,8 +466,9 @@ async function resolveCronMarketDataInternal(
     out.perpsFillsByNetwork[net] = out.perpsFillsByNetwork[net] ?? {};
     out.predictionFillsByNetwork = out.predictionFillsByNetwork ?? {};
     out.predictionFillsByNetwork[net] = out.predictionFillsByNetwork[net] ?? {};
+    const signals = createLookupSignals();
     try {
-      const { body: rawFills } = await boundedMarketJson<Array<{ coin?: string; tid?: number }>>(
+      const { status, body: rawFills } = await boundedMarketJson<Array<{ coin?: string; tid?: number }>>(
         fetchImpl,
         hyperliquidInfoUrl(net),
         {
@@ -432,6 +478,7 @@ async function resolveCronMarketDataInternal(
         },
         marketDeadlineMs
       );
+      noteHttpProviderFailure(signals, status);
       if (!rawFills) return;
       out.perpsFillsByNetwork[net]![burner] = rawFills
         .filter(f => typeof f.coin === 'string' && !f.coin.startsWith('#') && typeof f.tid === 'number')
@@ -441,13 +488,19 @@ async function resolveCronMarketDataInternal(
         .map(f => ({ outcomeId: Math.floor(Number(f.coin!.slice(1)) / 10), tid: f.tid! }))
         .filter(f => Number.isFinite(f.outcomeId) && f.outcomeId >= 0);
     } catch (error) {
-      if (error instanceof MarketBudgetDeferred) unresolvedFillBurners.add(key);
+      if (error instanceof MarketBudgetDeferred) {
+        signals.budgetDeferred = true;
+        unresolvedFillBurners.add(key);
+      }
+    } finally {
+      recordLookup(lookupCounts, signals);
     }
   }
 
   async function fetchPredNet(net: string): Promise<void> {
+    const signals = createLookupSignals();
     try {
-      const { body: meta } = await boundedMarketJson<{
+      const { status, body: meta } = await boundedMarketJson<{
         outcomes?: Array<{ outcome?: number; quoteToken?: string; settled?: boolean; yesPx?: string }>;
         questions?: Array<{ settledNamedOutcomes?: number[] }>;
       }>(
@@ -460,11 +513,12 @@ async function resolveCronMarketDataInternal(
         },
         marketDeadlineMs
       );
+      noteHttpProviderFailure(signals, status);
       if (!meta) return;
       const spotPrices = new Map<string, number>();
       let spotDeferred = false;
       try {
-        const { body: spotData } = await boundedMarketJson<[
+        const { status: spotStatus, body: spotData } = await boundedMarketJson<[
           {
             tokens?: Array<{ index: number; name: string }>;
             universe?: Array<{ index: number; tokens: [number, number] }>;
@@ -480,6 +534,7 @@ async function resolveCronMarketDataInternal(
           },
           marketDeadlineMs
         );
+        noteHttpProviderFailure(signals, spotStatus);
         const ctxs = spotData?.[1] ?? [];
         const tokensByIndex = new Map((spotData?.[0]?.tokens ?? []).map(token => [token.index, token.name]));
         for (const asset of spotData?.[0]?.universe ?? []) {
@@ -497,6 +552,7 @@ async function resolveCronMarketDataInternal(
         }
       } catch (error) {
         spotDeferred = error instanceof MarketBudgetDeferred;
+        if (spotDeferred) signals.budgetDeferred = true;
       }
       out.predictionOddsByNetwork = out.predictionOddsByNetwork ?? {};
       out.predictionOddsByNetwork[net] = out.predictionOddsByNetwork[net] ?? {};
@@ -516,7 +572,12 @@ async function resolveCronMarketDataInternal(
         if (item.settled || settled.has(item.outcome)) out.settledOutcomesByNetwork[net]!.push(item.outcome);
       }
     } catch (error) {
-      if (error instanceof MarketBudgetDeferred) unresolvedPredNets.add(net);
+      if (error instanceof MarketBudgetDeferred) {
+        signals.budgetDeferred = true;
+        unresolvedPredNets.add(net);
+      }
+    } finally {
+      recordLookup(lookupCounts, signals);
     }
   }
 
@@ -524,13 +585,15 @@ async function resolveCronMarketDataInternal(
     out.oneClickStatuses = out.oneClickStatuses ?? {};
     if (!env.ONE_CLICK_API_URL) return;
     const base = env.ONE_CLICK_API_URL.replace(/\/+$/, '');
+    const signals = createLookupSignals();
     try {
-      const { body } = await boundedMarketJson<{ status?: string }>(
+      const { status: httpStatus, body } = await boundedMarketJson<{ status?: string }>(
         fetchImpl,
         `${base}/v0/status?depositAddress=${encodeURIComponent(addr)}`,
         {},
         marketDeadlineMs
       );
+      noteHttpProviderFailure(signals, httpStatus);
       const status = body?.status;
       if (
         status === 'PENDING_DEPOSIT' ||
@@ -542,7 +605,12 @@ async function resolveCronMarketDataInternal(
         out.oneClickStatuses[addr] = status;
       }
     } catch (error) {
-      if (error instanceof MarketBudgetDeferred) unresolvedOneClickAddrs.add(addr);
+      if (error instanceof MarketBudgetDeferred) {
+        signals.budgetDeferred = true;
+        unresolvedOneClickAddrs.add(addr);
+      }
+    } finally {
+      recordLookup(lookupCounts, signals);
     }
   }
 
@@ -552,91 +620,108 @@ async function resolveCronMarketDataInternal(
       priority: spotPri,
       subPriority: 0,
       run: async () => {
-        const allSpotSymbols = [...spotSymbols];
-        const effectiveSpotDeadline = Math.min(fallbackDeadlineMs, marketDeadlineMs ?? Infinity);
-        const spotPrices: Record<string, { price: number; pct24h?: number }> = {};
-        let binanceSymbolRejection = false;
-
+        const signals = createLookupSignals();
         try {
-          const pairs = allSpotSymbols.map(s => `${s}USDT`);
-          const { status, body } = await boundedMarketJson<unknown>(
-            fetchImpl,
-            `${BINANCE_VISION_API}?symbols=${encodeURIComponent(JSON.stringify(pairs))}`,
-            {},
-            marketDeadlineMs
-          );
-          binanceSymbolRejection = status === 400;
-          ingestBinanceSpotPayload(spotPrices, body);
-        } catch (error) {
-          if (error instanceof MarketBudgetDeferred) {
-            for (const sym of allSpotSymbols) unresolvedSpotSymbols.add(sym);
-          }
-        }
+          const allSpotSymbols = [...spotSymbols];
+          const effectiveSpotDeadline = Math.min(fallbackDeadlineMs, marketDeadlineMs ?? Infinity);
+          const spotPrices: Record<string, { price: number; pct24h?: number }> = {};
+          let binanceSymbolRejection = false;
 
-        if (binanceSymbolRejection && allSpotSymbols.length > 1) {
-          await runSpotPerSymbolFallback(
-            allSpotSymbols,
-            effectiveSpotDeadline,
-            unresolvedSpotSymbols,
-            async sym => {
-              const { body } = await boundedMarketJson<unknown>(
-                fetchImpl,
-                `${BINANCE_VISION_API}?symbol=${encodeURIComponent(`${sym}USDT`)}`,
-                {},
-                effectiveSpotDeadline
-              );
-              ingestBinanceSpotPayload(spotPrices, body);
-            }
-          );
-        }
-
-        const missingAfterBinance = allSpotSymbols.filter(sym => !spotPrices[sym]);
-        if (missingAfterBinance.length > 0) {
-          let krakenSymbolRejection = false;
           try {
-            const krakenPairs = missingAfterBinance.map(s => `${toKrakenBaseSymbol(s)}USD`).join(',');
-            const { body } = await boundedMarketJson<KrakenTickerPayload>(
+            const pairs = allSpotSymbols.map(s => `${s}USDT`);
+            const { status, body } = await boundedMarketJson<unknown>(
               fetchImpl,
-              `${KRAKEN_PRICE_API}?pair=${encodeURIComponent(krakenPairs)}`,
+              `${BINANCE_VISION_API}?symbols=${encodeURIComponent(JSON.stringify(pairs))}`,
               {},
               marketDeadlineMs
             );
-            if (body) {
-              if (!Array.isArray(body.error) || body.error.length === 0) {
-                ingestKrakenSpotPayload(spotPrices, body, missingAfterBinance);
-              } else if (body.error.some(err => /unknown asset pair/i.test(String(err)))) {
-                krakenSymbolRejection = true;
-              }
-            }
+            noteHttpProviderFailure(signals, status);
+            binanceSymbolRejection = status === 400;
+            ingestBinanceSpotPayload(spotPrices, body);
           } catch (error) {
             if (error instanceof MarketBudgetDeferred) {
-              for (const sym of missingAfterBinance) unresolvedSpotSymbols.add(sym);
+              signals.budgetDeferred = true;
+              for (const sym of allSpotSymbols) unresolvedSpotSymbols.add(sym);
             }
           }
 
-          if (krakenSymbolRejection && missingAfterBinance.length > 1) {
+          if (binanceSymbolRejection && allSpotSymbols.length > 1) {
             await runSpotPerSymbolFallback(
-              missingAfterBinance,
+              allSpotSymbols,
               effectiveSpotDeadline,
               unresolvedSpotSymbols,
               async sym => {
-                const pair = `${toKrakenBaseSymbol(sym)}USD`;
-                const { body } = await boundedMarketJson<KrakenTickerPayload>(
+                const { status, body } = await boundedMarketJson<unknown>(
                   fetchImpl,
-                  `${KRAKEN_PRICE_API}?pair=${encodeURIComponent(pair)}`,
+                  `${BINANCE_VISION_API}?symbol=${encodeURIComponent(`${sym}USDT`)}`,
                   {},
                   effectiveSpotDeadline
                 );
-                if (body && (!Array.isArray(body.error) || body.error.length === 0)) {
-                  ingestKrakenSpotPayload(spotPrices, body, [sym]);
-                }
-              }
+                noteHttpProviderFailure(signals, status);
+                ingestBinanceSpotPayload(spotPrices, body);
+              },
+              signals
             );
           }
-        }
 
-        if (Object.keys(spotPrices).length > 0) {
-          out.spotPrices = spotPrices;
+          const missingAfterBinance = allSpotSymbols.filter(sym => !spotPrices[sym]);
+          if (missingAfterBinance.length > 0) {
+            let krakenSymbolRejection = false;
+            try {
+              const krakenPairs = missingAfterBinance.map(s => `${toKrakenBaseSymbol(s)}USD`).join(',');
+              const { status, body } = await boundedMarketJson<KrakenTickerPayload>(
+                fetchImpl,
+                `${KRAKEN_PRICE_API}?pair=${encodeURIComponent(krakenPairs)}`,
+                {},
+                marketDeadlineMs
+              );
+              noteHttpProviderFailure(signals, status);
+              if (body) {
+                if (!Array.isArray(body.error) || body.error.length === 0) {
+                  ingestKrakenSpotPayload(spotPrices, body, missingAfterBinance);
+                } else if (body.error.some(err => /unknown asset pair/i.test(String(err)))) {
+                  krakenSymbolRejection = true;
+                } else {
+                  noteKrakenProviderError(signals, body.error);
+                }
+              }
+            } catch (error) {
+              if (error instanceof MarketBudgetDeferred) {
+                signals.budgetDeferred = true;
+                for (const sym of missingAfterBinance) unresolvedSpotSymbols.add(sym);
+              }
+            }
+
+            if (krakenSymbolRejection && missingAfterBinance.length > 1) {
+              await runSpotPerSymbolFallback(
+                missingAfterBinance,
+                effectiveSpotDeadline,
+                unresolvedSpotSymbols,
+                async sym => {
+                  const pair = `${toKrakenBaseSymbol(sym)}USD`;
+                  const { status, body } = await boundedMarketJson<KrakenTickerPayload>(
+                    fetchImpl,
+                    `${KRAKEN_PRICE_API}?pair=${encodeURIComponent(pair)}`,
+                    {},
+                    effectiveSpotDeadline
+                  );
+                  noteHttpProviderFailure(signals, status);
+                  if (body && (!Array.isArray(body.error) || body.error.length === 0)) {
+                    ingestKrakenSpotPayload(spotPrices, body, [sym]);
+                  } else {
+                    noteKrakenProviderError(signals, body?.error);
+                  }
+                },
+                signals
+              );
+            }
+          }
+
+          if (Object.keys(spotPrices).length > 0) {
+            out.spotPrices = spotPrices;
+          }
+        } finally {
+          recordLookup(lookupCounts, signals);
         }
       }
     });
@@ -648,15 +733,17 @@ async function resolveCronMarketDataInternal(
       priority: ntPri,
       subPriority: 0,
       run: async () => {
+        const signals = createLookupSignals();
         try {
           const base = env.MIDEN_NOTE_TAG_API_URL!.replace(/\/+$/, '');
           const prefixes = [...noteTagPrefixes].sort((a, b) => a - b).join(',');
-          const { body } = await boundedMarketJson<{ matchedPrefixes?: unknown }>(
+          const { status, body } = await boundedMarketJson<{ matchedPrefixes?: unknown }>(
             fetchImpl,
             `${base}/v1/matched-notetags?prefixes=${encodeURIComponent(prefixes)}`,
             {},
             marketDeadlineMs
           );
+          noteHttpProviderFailure(signals, status);
           if (body) {
             const validPrefixes = new Set(noteTagPrefixes);
             out.matchedNoteTagPrefixes = Array.isArray(body.matchedPrefixes)
@@ -666,7 +753,12 @@ async function resolveCronMarketDataInternal(
               : [];
           }
         } catch (error) {
-          if (error instanceof MarketBudgetDeferred) unresolvedNoteTag = true;
+          if (error instanceof MarketBudgetDeferred) {
+            signals.budgetDeferred = true;
+            unresolvedNoteTag = true;
+          }
+        } finally {
+          recordLookup(lookupCounts, signals);
         }
       }
     });
@@ -721,7 +813,12 @@ async function resolveCronMarketDataInternal(
     return false;
   };
 
-  return { marketData: out, isRuleUnresolved };
+  return {
+    marketData: out,
+    isRuleUnresolved,
+    providerFailures: lookupCounts.providerFailures,
+    budgetDeferrals: lookupCounts.budgetDeferrals
+  };
 }
 
 export async function resolveCronMarketData(
@@ -1116,9 +1213,17 @@ export async function evaluateActiveRules(
   failed: number;
   deliveryFailures: number;
   quietHoursSuppressed: number;
+  providerFailures: number;
+  budgetDeferrals: number;
   skippedLock?: boolean;
 }> {
-  const counts = { failed: 0, deliveryFailures: 0, quietHoursSuppressed: 0 };
+  const counts = {
+    failed: 0,
+    deliveryFailures: 0,
+    quietHoursSuppressed: 0,
+    providerFailures: 0,
+    budgetDeferrals: 0
+  };
   const isManualOverrideRun = overrides !== undefined;
   let leaseToken: string | null = null;
   if (!isManualOverrideRun) {
@@ -1289,7 +1394,7 @@ export async function evaluateActiveRules(
       if (rules.length === 0) break;
       const lastRule = rules[rules.length - 1]!;
       const resolution = overrides
-        ? { marketData: overrides, isRuleUnresolved: () => false }
+        ? { marketData: overrides, isRuleUnresolved: () => false, providerFailures: 0, budgetDeferrals: 0 }
         : await resolveCronMarketDataInternal(
             rules,
             fetchImpl,
@@ -1298,6 +1403,8 @@ export async function evaluateActiveRules(
             spotFallbackDeadlineMs,
             cronMarketDeadlineMs
           );
+      counts.providerFailures += resolution.providerFailures;
+      counts.budgetDeferrals += resolution.budgetDeferrals;
       const marketData = resolution.marketData;
       if (leaseToken && !(await hasValidCronLease(db, leaseToken, currentEvalNowMs()))) {
         stoppedEarly = true;
