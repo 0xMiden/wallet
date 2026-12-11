@@ -21,10 +21,13 @@ import { HomeWatchlistStrip } from '../../../src/screens/markets/HomeWatchlistSt
 import { MarketsRoot } from '../../../src/screens/markets/MarketsRoot';
 import { PerpsHomeStrip } from '../../../src/screens/perps/PerpsHomeStrip';
 import { PerpsMarketDetail } from '../../../src/screens/perps/PerpsMarketDetail';
+import { PerpsOrderEntry } from '../../../src/screens/perps/PerpsOrderEntry';
 import { PerpsRoot } from '../../../src/screens/perps/PerpsRoot';
 import { PredictionsEventDetail } from '../../../src/screens/predictions/PredictionsEventDetail';
 import { PredictionsHomeStrip } from '../../../src/screens/predictions/PredictionsHomeStrip';
+import { PredictionsOrderEntry } from '../../../src/screens/predictions/PredictionsOrderEntry';
 import { PredictionsRoot } from '../../../src/screens/predictions/PredictionsRoot';
+import { PredictionsWithdraw } from '../../../src/screens/predictions/PredictionsWithdraw';
 
 const params = new URLSearchParams(window.location.search);
 if (params.has('dark')) {
@@ -234,6 +237,20 @@ function VisualApp() {
         <div className="flex h-full min-h-0 w-full flex-col bg-page text-ink">
           <PredictionsEventDetail eventId={101} />
         </div>
+      </FlowPresentationProvider>
+    );
+  }
+
+  const previews = [
+    { screen: 'preview-perps', content: <PerpsOrderEntry coin="BTC" /> },
+    { screen: 'preview-predict', content: <PredictionsOrderEntry outcomeId={101} /> },
+    { screen: 'preview-predict-withdraw', content: <PredictionsWithdraw /> }
+  ];
+  const preview = previews.find(entry => entry.screen === screen)?.content;
+  if (preview) {
+    return (
+      <FlowPresentationProvider value="compact">
+        <div className="flex h-full min-h-0 w-full flex-col bg-page text-ink">{preview}</div>
       </FlowPresentationProvider>
     );
   }
