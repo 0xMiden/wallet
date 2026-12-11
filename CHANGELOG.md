@@ -3,6 +3,11 @@
 ## 1.19.2 (TBD)
 
 - [FEAT][all] Add an Alerts Inbox and configurable price, perpetual futures, and prediction market alerts, with quiet hours and opt-in push notifications (#2592).
+- [FIX][all] A deposit to a deposit address now tries a failed relay again, up to 10 times with a longer wait each time, before it shows a failure, and the failure has a "Try again" action.
+- [FIX][all] The Deposit amount step now stops a deposit to an address, with a message, before it shows the address, when the relayer cannot pay the gas or the deposit service does not match the wallet configuration. This applies to both gas modes of the deposit service: when the service pays the gas itself, its account answer says if the relayer holds enough for new deposits.
+- [FIX][all] A new deposit to a deposit address no longer starts from the balance that an earlier deposit read, and an address that holds too little now says so and no longer shows a relay fee message.
+- [FIX][all] A deposit from a deposit address through Epoch now deposits the full amount at the address less the relay fee, so no small rest stays at the deposit address.
+- [FEAT][all] The Deposit page now has both of its forms: deposit from a connected EVM wallet, or send funds to a deposit address with no wallet connection. The wallet configuration names the default form and whether Settings > Advanced shows the "Deposit without connecting a wallet" switch. NEAR Intents is available in both forms, and a pending deposit to a deposit address always opens.
 - [FEAT][all] Deposit through NEAR Intents from the Deposit flow: it is a route beside the deposit-address routes, with the same amount, review, address and progress screens, and no longer a tab of Receive. Home shows the newest pending deposit, and a one-time notice says when its funds arrive. The connect-wallet page is removed: when the deposit relay is off, Deposit offers NEAR Intents alone, or says why it is not available.
 - [FIX][all] Open NEAR Intents Deposit as soon as its token catalog is ready, even if the deposit relay is slow or unavailable.
 - [FEAT][all] Add Private Claimable Payment Links (Bread Links) & Multi-Claim Red Packets across Chrome Extension, Desktop, iOS (with native iMessage App Extension), and Android with Level-1 sharing via Telegram, WhatsApp, Signal, system share sheet, copy link, and QR code (#2596).

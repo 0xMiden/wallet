@@ -16,7 +16,13 @@ import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/eff
 
 import { readCompactLockBalance, strandedDepositAmount } from './bridge-in-lock';
 import { MIDEN_DESTINATION_CHAIN_ID } from './config';
-import type { CrossChainIntentParams, EpochReviewedOutput, EVMToMidenIntentParams, IntentResult } from './types';
+import type {
+  CrossChainIntentParams,
+  EpochReviewedOutput,
+  EVMToMidenIntentParams,
+  EVMToMidenSendParams,
+  IntentResult
+} from './types';
 
 export function reviewedEpochMinimum(value: string, decimals: number): bigint {
   if (
@@ -68,7 +74,10 @@ export interface CrossChainQuote {
   params: CrossChainIntentParams;
 }
 
-/** Pre-fetched EVM->Miden reverse quote (`tokenInAmount: "0"` + Miden `minTokenOut`). */
+/**
+ * Pre-fetched EVM->Miden quote: a reverse quote (`tokenInAmount: "0"` + Miden `minTokenOut`), or a forward quote (a
+ * fixed `tokenInAmount` + the Miden `minTokenOut` that the allocator gives for it).
+ */
 export interface EVMToMidenQuote {
   taskTypeString: string;
   intentData: unknown;
@@ -213,17 +222,26 @@ export function evmToMidenMinTokenOut(amount: string, faucetDecimals: number): s
 }
 
 export function buildEVMToMidenTaskDataParams(params: EVMToMidenIntentParams) {
-  const midenRecipientHex = normalizeMidenIdToHex(params.midenRecipientId);
-  const midenFaucetHex = normalizeMidenIdToHex(params.midenFaucetId);
-
   const minHuman = (params.minTokenOut ?? '').trim();
   // Do not scale using frontend-provided decimals. Treat minTokenOut as already
   // being in base units, and let backend derive/validate decimals from faucet id.
   const scaledMinMidenOut = minHuman ? minHuman : '0';
 
+  // The quote that the wallet signs always has a floor on what arrives on Miden.
   if (scaledMinMidenOut === '0') {
-    throw new Error('EVM→Miden: set minTokenOut (Miden tokens to receive, in base units) for the reverse quote.');
+    throw new Error('EVM→Miden: set minTokenOut (Miden tokens to receive, in base units) for the quote.');
   }
+
+  return evmToMidenTaskData(params, scaledMinMidenOut);
+}
+
+/**
+ * The task data of an EVM→Miden quote with `minTokenOut` as its floor. This function does not refuse a floor of 0:
+ * only the discovery quote of `getEVMToMidenSendQuote` uses 0, and the wallet never signs that quote.
+ */
+function evmToMidenTaskData(params: Omit<EVMToMidenIntentParams, 'minTokenOut'>, minTokenOut: string) {
+  const midenRecipientHex = normalizeMidenIdToHex(params.midenRecipientId);
+  const midenFaucetHex = normalizeMidenIdToHex(params.midenFaucetId);
 
   const destinationChainId = params.destinationChainId ?? MIDEN_DESTINATION_CHAIN_ID;
   if (destinationChainId !== MIDEN_DESTINATION_CHAIN_ID) {
@@ -237,10 +255,11 @@ export function buildEVMToMidenTaskDataParams(params: EVMToMidenIntentParams) {
     intentData: {
       isNative: params.isNative === true,
       depositTokenAddress: params.isNative === true ? ZERO_ADDRESS : params.evmTokenAddress,
-      // Reverse quote: the allocator derives the EVM `tokenIn` from minTokenOut.
-      tokenInAmount: '0',
+      // A forward quote has a fixed deposit. A reverse quote has '0': the allocator then derives the EVM `tokenIn`
+      // from minTokenOut.
+      tokenInAmount: (params.tokenInAmount ?? '').trim() || '0',
       outputTokenAddress: ZERO_ADDRESS,
-      minTokenOut: scaledMinMidenOut, // Miden-side minimum out (base units)
+      minTokenOut, // Miden-side minimum out (base units)
       destinationChainId: String(destinationChainId),
       protocolHashIdentifier: ZERO_HASH,
       recipient: params.evmSourceAddress
@@ -258,32 +277,94 @@ export function buildEVMToMidenTaskDataParams(params: EVMToMidenIntentParams) {
   return taskDataParams;
 }
 
-/**
- * Step 1: reverse-quote EVM->Miden. The allocator only quotes this direction
- * from the Miden-side `minTokenOut` (base units) with `tokenInAmount: "0"`
- * and answers with the EVM `tokenIn` the sponsor must deposit. A forward
- * quote (fixed EVM input) returns NO_QUOTE_AVAILABLE.
- */
-export async function getEVMToMidenQuote(
-  sdk: EpochIntentSDK,
-  params: EVMToMidenIntentParams,
+/** The SDK calls of an EVM→Miden quote. */
+type EVMToMidenQuoteSdk = Pick<EpochIntentSDK, 'getTaskData' | 'getIntentQuote'>;
+
+/** One EVM→Miden quote of the allocator for `taskDataParams`. It rejects when the quote is not a success. */
+async function requestEVMToMidenQuote(
+  sdk: EVMToMidenQuoteSdk,
+  taskDataParams: ReturnType<typeof evmToMidenTaskData>,
+  isNative: boolean,
   sponsorAddress: string
-): Promise<EVMToMidenQuote> {
-  const taskDataParams = buildEVMToMidenTaskDataParams(params);
+): Promise<Omit<EVMToMidenQuote, 'params'>> {
   const { taskTypeString, intentData } = await sdk.getTaskData(taskDataParams);
 
   const quoteResult = await sdk.getIntentQuote({
     sponsorAddress: sponsorAddress as `0x${string}`,
     taskTypeString,
     intentData,
-    isNative: params.isNative === true
+    isNative
   });
 
   if (!quoteResult.success) {
     throw new Error(quoteResult.error ?? 'Quote failed');
   }
 
-  return { taskTypeString, intentData, quoteResult, params };
+  return { taskTypeString, intentData, quoteResult };
+}
+
+/**
+ * Step 1: quote EVM->Miden. Without `params.tokenInAmount` this is a reverse
+ * quote: the allocator takes the Miden-side `minTokenOut` (base units) with
+ * `tokenInAmount: "0"` and answers with the EVM `tokenIn` the sponsor must
+ * deposit. For a fixed deposit, use `getEVMToMidenSendQuote`.
+ */
+export async function getEVMToMidenQuote(
+  sdk: EpochIntentSDK,
+  params: EVMToMidenIntentParams,
+  sponsorAddress: string
+): Promise<EVMToMidenQuote> {
+  const quote = await requestEVMToMidenQuote(
+    sdk,
+    buildEVMToMidenTaskDataParams(params),
+    params.isNative === true,
+    sponsorAddress
+  );
+  return { ...quote, params };
+}
+
+/** The base units of `value` when it is a decimal integer text, else undefined. */
+function baseUnitsOf(value: unknown): bigint | undefined {
+  return typeof value === 'string' && /^\d+$/.test(value) ? BigInt(value) : undefined;
+}
+
+/**
+ * The forward EVM->Miden quote of a fixed deposit (`params.tokenInAmount`, source base units). It sends two quotes:
+ * 1. A discovery quote with a floor of 0. Its `tokenOut` is what arrives on Miden for the deposit. The function never
+ *    returns this quote, so the wallet never signs a quote with no floor.
+ * 2. The quote to sign, with that `tokenOut` as its floor (`minTokenOut`). The allocator refuses a floor that it
+ *    cannot give.
+ * Each quote must be a success, and its `tokenIn` must be the deposit (the discovery quote can have no `tokenIn`). The
+ * discovery quote must give more than 0. The returned params hold the floor as `minTokenOut`, so a reader of the quote
+ * finds the deposit in `quoteResult.tokenIn` and what arrives in `params.minTokenOut`, as for a reverse quote.
+ */
+export async function getEVMToMidenSendQuote(
+  sdk: EVMToMidenQuoteSdk,
+  params: EVMToMidenSendParams,
+  sponsorAddress: string
+): Promise<EVMToMidenQuote> {
+  const deposit = baseUnitsOf(params.tokenInAmount);
+  if (deposit === undefined || deposit <= 0n) {
+    throw new Error('EVM→Miden: set tokenInAmount (the deposit, in base units) for the forward quote.');
+  }
+  const isNative = params.isNative === true;
+
+  const discovery = await requestEVMToMidenQuote(sdk, evmToMidenTaskData(params, '0'), isNative, sponsorAddress);
+  const discoveredIn = discovery.quoteResult.tokenIn;
+  if (discoveredIn !== undefined && baseUnitsOf(discoveredIn) !== deposit) {
+    throw new Error('EVM→Miden: the quote is for a different deposit.');
+  }
+  const tokenOut = baseUnitsOf(discovery.quoteResult.tokenOut);
+  if (tokenOut === undefined || tokenOut <= 0n) {
+    throw new Error('EVM→Miden: the quote gives nothing on Miden for this deposit.');
+  }
+
+  const signed: EVMToMidenIntentParams = { ...params, minTokenOut: tokenOut.toString() };
+  const quote = await requestEVMToMidenQuote(sdk, buildEVMToMidenTaskDataParams(signed), isNative, sponsorAddress);
+  if (baseUnitsOf(quote.quoteResult.tokenIn) !== deposit) {
+    throw new Error('EVM→Miden: the quote is for a different deposit.');
+  }
+  return { ...quote, params: signed };
 }
 
 /** `solveResult.intentRequestData.compact.expires`, when that path is present. */

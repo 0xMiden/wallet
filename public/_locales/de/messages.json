@@ -7752,6 +7752,14 @@
     "message": "Schaltfläche „Vollbild anzeigen“",
     "englishSource": "Show fullscreen button"
   },
+  "depositWithoutConnectingWallet": {
+    "message": "Einzahlung ohne Verbindung einer Wallet",
+    "englishSource": "Deposit without connecting a wallet"
+  },
+  "depositWithoutConnectingWalletDescription": {
+    "message": "Senden Sie Gelder stattdessen an eine Einzahlungsadresse",
+    "englishSource": "Send funds to a deposit address instead"
+  },
   "devNominalUnquotedPrice": {
     "message": "Bewerte nicht in Anführungszeichen gesetzte Token mit 1 $ (nur Testnetzwerke)",
     "englishSource": "Value unquoted tokens at $1 (test networks only)"
@@ -9010,6 +9018,14 @@
   "bridgeConnectTestWalletBody": {
     "message": "Verbinden Sie niemals eine Wallet, die echte Geldmittel enthält.",
     "englishSource": "Never connect a wallet holding real funds."
+  },
+  "bridgeConnectOtherChainAction": {
+    "message": "Einzahlung aus einer anderen Blockchain",
+    "englishSource": "Deposit from another chain"
+  },
+  "bridgeConnectOtherChainHint": {
+    "message": "Über NEAR Intents, ohne dass eine Wallet verbunden werden muss.",
+    "englishSource": "Through NEAR Intents, with no wallet to connect."
   },
   "bridgeChooseRoute": {
     "message": "Wählen Sie eine Route",
@@ -12133,9 +12149,25 @@
     "message": "Das Relay hat die Einzahlung nicht gesendet. Ihr Guthaben befindet sich weiterhin an Ihrer Einzahlungsadresse. Versuchen Sie es später erneut.",
     "englishSource": "The relay did not send the deposit. Your funds are still at your deposit address. Try again later."
   },
+  "depositFlowRelayAgain": {
+    "message": "Versuchen Sie es erneut",
+    "englishSource": "Try again"
+  },
   "depositFlowRelayFeeUnavailable": {
     "message": "Die Relay-Gebühr ist für diesen Token derzeit nicht verfügbar. Bitte versuchen Sie es später erneut.",
     "englishSource": "The relay fee is not available for this token now. Try again later."
+  },
+  "depositFlowFundsShort": {
+    "message": "Ihre Einzahlungsadresse weist einen geringeren Betrag als diese Einzahlung auf, daher wurde nichts gesendet. Möglicherweise wurden die Mittel bereits für eine frühere Einzahlung verwendet. Sehen Sie unter „Aktivität“ nach, bevor Sie weitere Beträge senden.",
+    "englishSource": "Your deposit address holds less than this deposit, so nothing was sent. An earlier deposit possibly used the funds. Look in Activity before you send more."
+  },
+  "depositFlowRelayerUnfunded": {
+    "message": "Einzahlungen auf eine Adresse sind in diesem Netzwerk derzeit nicht möglich. Versuchen Sie es später erneut.",
+    "englishSource": "Deposits to an address are not available on this network now. Try again later."
+  },
+  "depositFlowRelayMismatch": {
+    "message": "Einzahlungen auf eine Adresse sind derzeit nicht möglich. Der Einzahlungsdienst entspricht nicht der Konfiguration dieser Wallet.",
+    "englishSource": "Deposits to an address are not available now. The deposit service does not match the configuration of this wallet."
   },
   "depositFlowRelayFeeAboveReserve": {
     "message": "Die Relay-Gebühr ist nun höher als die in Ihrer Übersicht angegebene Gebühr, daher wurde nichts gesendet. Ihr Guthaben befindet sich weiterhin an Ihrer Einzahlungsadresse. Versuchen Sie es später erneut.",

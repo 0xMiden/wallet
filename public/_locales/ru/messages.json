@@ -7749,6 +7749,14 @@
     "message": "Кнопка «Показать в полноэкранном режиме»",
     "englishSource": "Show fullscreen button"
   },
+  "depositWithoutConnectingWallet": {
+    "message": "Депозит без подключения кошелька",
+    "englishSource": "Deposit without connecting a wallet"
+  },
+  "depositWithoutConnectingWalletDescription": {
+    "message": "Вместо этого отправляйте средства на адрес депозита",
+    "englishSource": "Send funds to a deposit address instead"
+  },
   "devNominalUnquotedPrice": {
     "message": "Стоимость токенов без кавычек — 1 доллар (только в тестовых сетях)",
     "englishSource": "Value unquoted tokens at $1 (test networks only)"
@@ -9007,6 +9015,14 @@
   "bridgeConnectTestWalletBody": {
     "message": "Никогда не подключайте кошелек, на котором хранятся реальные средства.",
     "englishSource": "Never connect a wallet holding real funds."
+  },
+  "bridgeConnectOtherChainAction": {
+    "message": "Депозит из другой цепочки",
+    "englishSource": "Deposit from another chain"
+  },
+  "bridgeConnectOtherChainHint": {
+    "message": "Через NEAR Intents, без необходимости подключения кошелька.",
+    "englishSource": "Through NEAR Intents, with no wallet to connect."
   },
   "bridgeChooseRoute": {
     "message": "Выберите маршрут",
@@ -12129,9 +12145,25 @@
     "message": "Релей не отправил депозит. Ваши средства по-прежнему находятся на вашем депозитном адресе. Попытайтесь позже.",
     "englishSource": "The relay did not send the deposit. Your funds are still at your deposit address. Try again later."
   },
+  "depositFlowRelayAgain": {
+    "message": "Попробуйте ещё раз",
+    "englishSource": "Try again"
+  },
   "depositFlowRelayFeeUnavailable": {
     "message": "Комиссия за ретрансляцию для этого токена в настоящее время недоступна. Попробуйте позже.",
     "englishSource": "The relay fee is not available for this token now. Try again later."
+  },
+  "depositFlowFundsShort": {
+    "message": "На вашем адресе пополнения находится сумма меньше, чем этот депозит, поэтому ничего не было отправлено. Возможно, средства были использованы при более раннем пополнении. Перед отправкой дополнительных средств проверьте раздел «Активность».",
+    "englishSource": "Your deposit address holds less than this deposit, so nothing was sent. An earlier deposit possibly used the funds. Look in Activity before you send more."
+  },
+  "depositFlowRelayerUnfunded": {
+    "message": "В настоящее время в этой сети недоступны депозиты на адрес. Попробуйте позже.",
+    "englishSource": "Deposits to an address are not available on this network now. Try again later."
+  },
+  "depositFlowRelayMismatch": {
+    "message": "Внесение средств на адрес в настоящее время недоступно. Услуга пополнения не соответствует настройкам данного кошелька.",
+    "englishSource": "Deposits to an address are not available now. The deposit service does not match the configuration of this wallet."
   },
   "depositFlowRelayFeeAboveReserve": {
     "message": "Комиссия за ретрансляцию теперь превышает комиссию, указанную в вашем отчете, поэтому ничего не было отправлено. Ваши средства по-прежнему находятся на вашем адресе депозита. Попытайтесь позже.",
