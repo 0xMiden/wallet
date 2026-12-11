@@ -142,6 +142,7 @@ let mockSnapshot: any = {
   status: 'ready',
   network: 'mainnet',
   config: {
+    supportedEvmChains: {},
     features: { alertsPush: true, perps: true, predictions: true },
     perps: { apiUrl: 'https://perps.example' },
     predictions: { venue: 'hyperliquid-hip4', apiUrl: 'https://pred.example' },
@@ -176,7 +177,9 @@ jest.mock('lib/miden/front', () => ({
   useMidenContext: () => ({ ready: mockReady })
 }));
 jest.mock('lib/miden-chain/effective-endpoints', () => ({
-  getEffectiveNetworkName: () => mockNetwork
+  ...jest.requireActual<typeof import('lib/miden-chain/effective-endpoints')>('lib/miden-chain/effective-endpoints'),
+  getEffectiveNetworkName: () => mockNetwork,
+  getEffectiveRpcUrl: () => `https://rpc.${mockNetwork}.example`
 }));
 jest.mock('lib/woozie', () => ({
   navigate: (...args: unknown[]) => mockNavigate(...args)
@@ -2317,7 +2320,11 @@ describe('useAlertsCoordinator', () => {
         feedStale: false,
         burners: [{ index: 0, address: '0x0' } as any]
       });
-      mockSnapshot = { status: 'ready', network: 'mainnet', config: { features: { alertsPush: false } } };
+      mockSnapshot = {
+        status: 'ready',
+        network: 'mainnet',
+        config: { ...origSnapshot.config, features: { alertsPush: false } }
+      };
       const h4 = render(<CoordinatorHarness />);
       h4.unmount();
       mockSnapshot = origSnapshot;

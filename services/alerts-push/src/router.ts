@@ -548,6 +548,57 @@ export async function routeRequest(
             versionedWatch ? 1 : 0
           )
         );
+        if (
+          deviceId &&
+          registrationId &&
+          snapshotRevision !== null &&
+          !versionedWatch &&
+          (r.kind === 'spot_price_target' || r.kind === 'spot_pct_move_24h') &&
+          typeof r.params.tokenId === 'string' &&
+          r.params.tokenId !== 'MIDEN'
+        ) {
+          // Refresh the owned faucet's quote without replaying the saved rule or its runtime state.
+          statements.push(
+            env.DB.prepare(
+              `UPDATE rules SET params_json = json_set(params_json, '$.symbol', ?), updated_at = MAX(updated_at, ?)
+               WHERE profile_id = ? AND rule_id = ? AND owner_device_id = ?
+                 AND kind = ? AND category = ? AND network = ?
+                 AND client_rev IS ? AND synced_client_rev IS ? AND arm_rev IS ?
+                 AND json_extract(params_json, '$.tokenId') = ?
+                 AND json_extract(params_json, '$.symbol') <> ?
+                 AND NOT EXISTS (
+                   SELECT key, type, value FROM json_each(params_json) WHERE key <> 'symbol'
+                   EXCEPT SELECT key, type, value FROM json_each(?) WHERE key <> 'symbol'
+                 )
+                 AND NOT EXISTS (
+                   SELECT key, type, value FROM json_each(?) WHERE key <> 'symbol'
+                   EXCEPT SELECT key, type, value FROM json_each(params_json) WHERE key <> 'symbol'
+                 )
+                 AND ${profileGuardSql} AND ${deviceGuardSql}`
+            ).bind(
+              r.params.symbol,
+              nowMs,
+              auth.profileId,
+              r.id,
+              deviceId,
+              r.kind,
+              r.category,
+              r.network,
+              clientRevision,
+              clientRevision,
+              r.armRevision ?? null,
+              r.params.tokenId,
+              r.params.symbol,
+              nextParamsJson,
+              nextParamsJson,
+              auth.profileId,
+              auth.generation,
+              auth.profileId,
+              deviceId,
+              auth.generation
+            )
+          );
+        }
         if (r.accountRef && !versionedWatch) {
           // Bind a legacy definition without replaying its armed state or cooldown.
           statements.push(

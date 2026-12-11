@@ -60,6 +60,14 @@ export interface DispatchEventCandidate {
   burnerAddress?: string;
 }
 
+function spotAlertDestination(
+  ruleId: string, tokenId: unknown
+): Pick<DispatchEventCandidate, 'route' | 'primaryAction'> {
+  if (typeof tokenId !== 'string' || !tokenId) return { route: '/alerts?tab=inbox' };
+  const route = `/token-detail/${tokenId}?action=trade&alertId=${ruleId}`;
+  return { route, primaryAction: { id: 'trade', labelKey: 'alertsActionTrade', fallbackLabel: 'Trade', route } };
+}
+
 const HYSTERESIS_RATIO = 0.005;
 const TERMINAL_ONE_CLICK = new Set(['SUCCESS', 'REFUNDED', 'FAILED']);
 const BINANCE_VISION_API = 'https://data-api.binance.vision/api/v3/ticker/24hr';
@@ -1548,8 +1556,7 @@ export async function evaluateActiveRules(
               continue;
             }
             if (insideCooldown) continue;
-            const tokenId = typeof params.tokenId === 'string' && params.tokenId ? params.tokenId : sym;
-            const route = `/token-detail/${tokenId}?action=trade&alertId=${rule.rule_id}`;
+            const destination = spotAlertDestination(rule.rule_id, params.tokenId);
             if (
               await commitCronRuleEvent(
                 rule,
@@ -1566,8 +1573,7 @@ export async function evaluateActiveRules(
                   richPublicTitle: `${sym} price alert`,
                   richPublicBody: `${sym} crossed your configured threshold.`,
                   isPublicMarketAlert: true,
-                  route,
-                  primaryAction: { id: 'trade', labelKey: 'alertsActionTrade', fallbackLabel: 'Trade', route }
+                  ...destination
                 },
                 buildRuleTransitionStmt(
                   'UPDATE rules SET status = ?, armed = ?, last_fired_at = ?, updated_at = ? WHERE profile_id = ? AND rule_id = ?',
@@ -1586,8 +1592,7 @@ export async function evaluateActiveRules(
             const quote = marketData.spotPrices?.[sym];
             if (!quote || quote.pct24h === undefined || insideCooldown) continue;
             if (!matchesPctThreshold(String(params.direction ?? 'either'), quote.pct24h, Number(params.thresholdPct))) continue;
-            const tokenId = typeof params.tokenId === 'string' && params.tokenId ? params.tokenId : sym;
-            const route = `/token-detail/${tokenId}?action=trade&alertId=${rule.rule_id}`;
+            const destination = spotAlertDestination(rule.rule_id, params.tokenId);
             if (
               await commitCronRuleEvent(
                 rule,
@@ -1604,8 +1609,7 @@ export async function evaluateActiveRules(
                   richPublicTitle: `${sym} 24h move alert`,
                   richPublicBody: `${sym} exceeded your 24h volatility threshold.`,
                   isPublicMarketAlert: true,
-                  route,
-                  primaryAction: { id: 'trade', labelKey: 'alertsActionTrade', fallbackLabel: 'Trade', route }
+                  ...destination
                 },
                 buildRuleTransitionStmt(
                   'UPDATE rules SET last_fired_at = ?, updated_at = ? WHERE profile_id = ? AND rule_id = ?',
