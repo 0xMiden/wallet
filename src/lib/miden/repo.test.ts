@@ -39,6 +39,7 @@ import {
 } from './repo';
 import { isOpenRecoveredOrder, isRecoveredReturnOrder, recoveredSwapOrderRef } from './swap/recovered-order';
 import { getCompletedTransactionsPage } from './transaction/get';
+import { setTransactionStage } from './transaction/helper';
 import { isRequeueableTransaction } from './transaction/retry';
 import { NoteTypeEnum } from './types';
 
@@ -71,6 +72,41 @@ it('rereads Rewards evidence after a peer recreates the database with the same r
     peer.close();
     if (!db.isOpen()) await db.open();
   }
+});
+
+it('keeps the Rewards evidence snapshot across transaction stage stamps', async () => {
+  const id = 'rewards-stage-stamps';
+  await transactions.add({
+    id,
+    accountId: 'account',
+    type: 'send',
+    status: ITransactionStatus.GeneratingTransaction,
+    initiatedAt: 1_720_000_000,
+    displayIcon: 'SEND',
+    badgeNetwork: 'mainnet',
+    amount: 1n
+  });
+
+  const read = jest.fn(async () => (await transactions.get(id))?.amount);
+  const before = await readRewardsEvidence(Table.Transactions, undefined, read);
+  expect(before.value).toBe(1n);
+
+  await setTransactionStage(id, 'proving');
+  await setTransactionStage(id, 'submitting', { timingOnly: true });
+  expect(await transactions.get(id)).toMatchObject({
+    stage: 'proving',
+    stageTimestamps: { proving: expect.any(Number), submitting: expect.any(Number) }
+  });
+
+  const afterStamps = await readRewardsEvidence(Table.Transactions, before, read);
+  expect(afterStamps).toBe(before);
+  expect(read).toHaveBeenCalledTimes(1);
+
+  await transactions.update(id, { stage: 'confirming', amount: 2n });
+  const afterEvidenceChange = await readRewardsEvidence(Table.Transactions, afterStamps, read);
+  expect(afterEvidenceChange.revision).not.toBe(afterStamps.revision);
+  expect(afterEvidenceChange.value).toBe(2n);
+  expect(read).toHaveBeenCalledTimes(2);
 });
 
 describe('miden repo export/import', () => {
