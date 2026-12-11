@@ -4,6 +4,7 @@ import { sha256 } from '@noble/hashes/sha2';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils';
 
 import { useMidenContext } from 'lib/miden/front';
+import { onStorageChanged } from 'lib/miden/front/storage';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import {
   getCachedMobilePushToken,
@@ -45,6 +46,7 @@ import {
 } from './api-client';
 import {
   ALERT_MIDEN_NOTETAG_MAX_BITS,
+  ALERTS_PENDING_DEEP_LINK_KEY,
   MAX_ALERT_RULES_PER_SCOPE,
   PERPS_CAUTION_DISTANCE_PCT,
   PERPS_URGENT_DISTANCE_PCT
@@ -75,7 +77,7 @@ import {
   useAlertsStore,
   type InboxAckExpectation
 } from './store';
-import type { AlertPreferences, AlertRule } from './types';
+import type { AlertPreferences, AlertRule, PendingAlertDeepLink } from './types';
 
 const EVM_ADDR_RE = /^0x[0-9a-fA-F]{40}$/;
 
@@ -602,11 +604,42 @@ export function useAlertsCoordinator(): void {
           if (pending.accountPublicKey && accountPublicKey && pending.accountPublicKey !== accountPublicKey) {
             useAlertsStore.getState().setPendingMismatchAccount(pending.accountPublicKey);
           }
-          navigate(pending.route);
+          if (!isExtension() || window.location.hash !== `#${pending.route}`) navigate(pending.route);
         }
       })
       .catch(() => {});
   }, [hydrated, isLocked, accountPublicKey, walletStatus]);
+
+  useEffect(() => {
+    if (isLocked || !hydrated || !isExtension() || !window.location.pathname.endsWith('/fullpage.html')) return;
+    const settleDirectLink = () => {
+      const route = window.location.hash.slice(1);
+      if (!route.startsWith('/')) return;
+      void consumePendingAlertDeepLink(
+        Date.now(),
+        pending =>
+          pending.route === route &&
+          window.location.hash === `#${route}` &&
+          useWalletStore.getState().status === WalletStatus.Ready
+      )
+        .then(pending => {
+          const account = useWalletStore.getState().currentAccount?.publicKey;
+          if (pending?.accountPublicKey && account && pending.accountPublicKey !== account) {
+            useAlertsStore.getState().setPendingMismatchAccount(pending.accountPublicKey);
+          }
+        })
+        .catch(() => {});
+    };
+
+    window.addEventListener('hashchange', settleDirectLink);
+    const stop = onStorageChanged<PendingAlertDeepLink | undefined>(ALERTS_PENDING_DEEP_LINK_KEY, pending => {
+      if (pending && window.location.hash === `#${pending.route}`) settleDirectLink();
+    });
+    return () => {
+      window.removeEventListener('hashchange', settleDirectLink);
+      stop();
+    };
+  }, [hydrated, isLocked]);
 
   useEffect(() => {
     spotPricesObservedAtRef.current = Date.now();
