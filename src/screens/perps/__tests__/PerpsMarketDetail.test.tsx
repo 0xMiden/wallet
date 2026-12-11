@@ -385,10 +385,10 @@ describe('PerpsMarketDetail', () => {
     expect(screen.queryByTestId('recharts-area-chart')).not.toBeInTheDocument();
 
     act(() => currentFeed({ ...candle, i: '15m', c: '94050' }));
-    expect(screen.getByTestId('recharts-area-chart')).toHaveAttribute(
-      'data-candles',
-      JSON.stringify([{ time: candle.t, close: 94_050 }])
-    );
+    const chart = screen.getByTestId('recharts-area-chart');
+    act(() => oldFeed({ ...candle, i: '15m' }));
+    expect(screen.getByTestId('recharts-area-chart')).toBe(chart);
+    expect(chart).toHaveAttribute('data-candles', JSON.stringify([{ time: candle.t, close: 94_050 }]));
     unmount();
     expect(replacementUnsubscribe).toHaveBeenCalledTimes(1);
   });
