@@ -811,7 +811,10 @@ function stepOsSnooze(
   if (osSnoozeLocalRule(state, scope, ruleId) || osSnoozeLocalRule(state, scope, intent.ruleId)) {
     const snoozed = withInboxSnooze(state, scope, event, osSnoozeRemainingMs(intent.tappedAt, now), now);
     if (!snoozed) return { intents: withoutOsSnoozeIntent(state.osSnoozeIntents, intent.eventId) };
-    return { intents: withoutOsSnoozeIntent(state.osSnoozeIntents, intent.eventId), patch: snoozed };
+    return {
+      intents: { ...state.osSnoozeIntents, [intent.eventId]: { ...intent, scope, ruleId, settled: true } },
+      patch: snoozed
+    };
   }
   const arm = item.ruleArmRev;
   if (typeof arm !== 'number' || !Number.isSafeInteger(arm) || arm < 1 || !canClaimRemote(scope)) return;
