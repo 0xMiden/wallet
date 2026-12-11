@@ -1,0 +1,53 @@
+name: Markets live Perps charts visual qualification
+run-name: Markets live Perps charts visual qualification 4be90e60e0e453996eb77da0fe3af5892914d5c4
+on:
+  push:
+    branches: [ci/bread-markets-perps-live-browser-20261211]
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  markets-visual:
+    name: markets-visual
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out frozen Markets source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 4be90e60e0e453996eb77da0fe3af5892914d5c4
+          persist-credentials: false
+      - name: Verify frozen Markets source
+        run: test "$(git rev-parse HEAD)" = "4be90e60e0e453996eb77da0fe3af5892914d5c4"
+      - name: Use Node 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Inject linked web-sdk PR
+        uses: ./.github/actions/inject-linked-web-sdk-pr
+      - name: Inject linked guardian PR
+        uses: ./.github/actions/inject-linked-guardian-pr
+      - name: Run Install
+        uses: ./.github/actions/yarn-install
+      - name: Check E2E harness conventions
+        run: node scripts/lint-e2e-harness.mjs
+      - name: Drop apt repositories this repo never installs from
+        uses: ./.github/actions/apt-drop-unused-repos
+      - name: Install Playwright Browsers
+        timeout-minutes: 12
+        run: npx playwright install --with-deps chromium
+      - name: Check Markets visual & mechanical audit
+        timeout-minutes: 5
+        run: |
+          PLAYWRIGHT_JSON_OUTPUT_FILE="$RUNNER_TEMP/layout.json" yarn playwright test --config playwright.markets-visual.config.ts --reporter=list,json
+          node -e 'const a=require("node:assert/strict"), r=require(process.argv[1]); a.equal(r.stats.expected,14); a.equal(r.stats.unexpected,0); a.equal(r.stats.skipped,0); a.equal(r.stats.flaky,0)' "$RUNNER_TEMP/layout.json"
+      - name: Upload Markets visual screenshots
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: markets-visual
+          path: |
+            test-results/markets-visual/
+            ${{ runner.temp }}/layout.json
+          retention-days: 7
+          if-no-files-found: error
