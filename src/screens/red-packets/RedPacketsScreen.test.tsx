@@ -3,6 +3,8 @@ import React from 'react';
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
+import { PageActiveContext } from 'app/layouts/page-active';
+
 const mockNavigate = jest.fn();
 jest.mock('lib/woozie', () => ({ navigate: (to: string) => mockNavigate(to) }));
 
@@ -201,6 +203,31 @@ describe('RedPacketsScreen', () => {
       });
       expect(screen.queryByTestId('reclaim-packet-pack-sent-1')).toBeInTheDocument();
       expect(mockUnstageIMessagePacket).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('pauses polling while covered by a slide and refreshes when revealed', async () => {
+    jest.useFakeTimers();
+    try {
+      const renderPage = (active: boolean) => (
+        <PageActiveContext.Provider value={active}>
+          <RedPacketsScreen />
+        </PageActiveContext.Provider>
+      );
+      const { rerender } = render(renderPage(true));
+      await screen.findByTestId('packet-card-pack-sent-1');
+      expect(mockGetClaimPacketSyncHeight).toHaveBeenCalledTimes(1);
+
+      rerender(renderPage(false));
+      await act(async () => {
+        jest.advanceTimersByTime(30_000);
+      });
+      expect(mockGetClaimPacketSyncHeight).toHaveBeenCalledTimes(1);
+
+      rerender(renderPage(true));
+      await waitFor(() => expect(mockGetClaimPacketSyncHeight).toHaveBeenCalledTimes(2));
     } finally {
       jest.useRealTimers();
     }
