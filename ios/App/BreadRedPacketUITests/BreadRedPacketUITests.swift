@@ -56,11 +56,9 @@ final class BreadRedPacketUITests: XCTestCase {
     }
 
     @MainActor
-    func testOpenSimulatedRecipientPacketFromMessages() throws {
+    func testSendSimulatedPacketFromWalletThroughMessages() throws {
         let app = XCUIApplication()
-        let claimURL = buildSampleClaimUrl()
-        app.launchArguments.append("--red-packet-recipient-demo")
-        app.launchEnvironment["BREAD_DEMO_SELECTED_PACKET"] = claimURL.absoluteString
+        app.launchArguments.append("--red-packet-sender-demo")
         app.launch()
         let webView = app.webViews.firstMatch
         let openWallet = webView.buttons["Open wallet"]
@@ -76,6 +74,34 @@ final class BreadRedPacketUITests: XCTestCase {
         if !optOut.isHittable { webView.swipeUp() }
         XCTAssertTrue(optOut.isHittable, "The usage-data opt-out must be reachable")
         optOut.tap()
+
+        if #available(iOS 16.4, *) {
+            app.open(URL(string: "com.miden.wallet://demo-open-wallet-packets")!)
+        }
+        let create = webView.buttons["Create"]
+        XCTAssertTrue(create.waitForExistence(timeout: 25), "Bread should show the Red Packets wallet screen")
+        Thread.sleep(forTimeInterval: 3)
+        create.tap()
+        let amount = webView.textFields["0.00"]
+        XCTAssertTrue(amount.waitForExistence(timeout: 8))
+        amount.tap()
+        amount.typeText("10")
+        let slots = webView.textFields.element(boundBy: 1)
+        slots.tap()
+        slots.typeText(XCUIKeyboardKey.delete.rawValue + "2")
+        if app.buttons["Done"].exists { app.buttons["Done"].tap() }
+        let submit = webView.buttons["Create & Share Red Packet"]
+        if !submit.isHittable { webView.swipeUp() }
+        XCTAssertTrue(submit.isHittable, "The completed packet form should be visible")
+        Thread.sleep(forTimeInterval: 2)
+        submit.tap()
+        let shareInMessages = webView.buttons["iMessage"]
+        XCTAssertTrue(shareInMessages.waitForExistence(timeout: 12), "The actual wallet share drawer should offer iMessage")
+        Thread.sleep(forTimeInterval: 3)
+        shareInMessages.tap()
+        Thread.sleep(forTimeInterval: 3)
+        let cancel = app.buttons["Cancel"].firstMatch
+        if cancel.exists && cancel.isHittable { cancel.tap() }
 
         // Launch Apple Messages (com.apple.MobileSMS) and open app drawer / BreadMessagesExtension surface
         let messages = XCUIApplication(bundleIdentifier: "com.apple.MobileSMS")
@@ -142,24 +168,11 @@ final class BreadRedPacketUITests: XCTestCase {
         )
         breadExtensionCell.tap()
 
-        let openPacket = messages.buttons["bread-extension-open-claim"]
-        XCTAssertTrue(openPacket.waitForExistence(timeout: 10), "The selected sample should render inside Messages")
+        let gift = messages.buttons["bread-extension-send-0"]
+        XCTAssertTrue(gift.waitForExistence(timeout: 12), "The packet shared in Bread should appear on the Messages shelf")
         Thread.sleep(forTimeInterval: 3)
-        attachScreenshot(name: "ios-incoming-packet-in-messages", app: messages)
-        openPacket.tap()
-        if !app.wait(for: .runningForeground, timeout: 8),
-           messages.buttons["Copy claim link"].waitForExistence(timeout: 3) {
-            messages.buttons["Copy claim link"].tap()
-            if #available(iOS 16.4, *) { app.open(claimURL) }
-        }
-        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15), "Bread should open from the Messages handoff")
-        let claim = webView.buttons["Open Red Packet"]
-        XCTAssertTrue(claim.waitForExistence(timeout: 30), "Bread should show the recipient claim")
-        Thread.sleep(forTimeInterval: 3)
-        claim.tap()
-        let queued = webView.staticTexts["Claim queued locally"]
-        XCTAssertTrue(queued.waitForExistence(timeout: 30), "A mock claim should be queued locally")
+        gift.tap()
         Thread.sleep(forTimeInterval: 5)
-        attachScreenshot(name: "ios-simulated-claim-queued", app: app)
+        attachScreenshot(name: "ios-packet-in-messages-composer", app: messages)
     }
 }

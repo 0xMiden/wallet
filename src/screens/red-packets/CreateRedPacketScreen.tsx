@@ -12,7 +12,7 @@ import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatAmountDisplay } from 'lib/i18n/amount-display';
 import { stringToBigInt } from 'lib/i18n/numbers';
 import { MAX_RED_PACKET_SLOTS } from 'lib/miden/claim-links/note-script-roots';
-import { MAX_CLAIM_MEMO_UTF8_BYTES, redactClaimUrl, sanitizeClaimMemo } from 'lib/miden/claim-links/payload';
+import { MAX_CLAIM_MEMO_UTF8_BYTES, encodeClaimLinkUrl, redactClaimUrl, sanitizeClaimMemo } from 'lib/miden/claim-links/payload';
 import { queueCreateRedPacketTransaction, type QueueCreateRedPacketParams } from 'lib/miden/claim-links/queue';
 import type { ClaimPacketDistribution, ClaimPacketMode } from 'lib/miden/claim-links/types';
 import type { IConsumedAssetTotal } from 'lib/miden/db/types';
@@ -70,6 +70,10 @@ export const CreateRedPacketScreen: FC = () => {
   const packetNetwork = normalizeClaimPacketNetwork(network.id) ?? 'testnet';
 
   const [selectedFaucetId, setSelectedFaucetId] = useState<string>('');
+  const capture =
+    process.env.MIDEN_E2E_TEST === 'true' &&
+    process.env.MIDEN_USE_MOCK_CLIENT === 'true' &&
+    (globalThis as { __BREAD_PACKET_CAPTURE?: boolean }).__BREAD_PACKET_CAPTURE === true;
   const [amountInput, setAmountInput] = useState('');
   const [slotCountInput, setSlotCountInput] = useState('3');
   const [distribution, setDistribution] = useState<ClaimPacketDistribution>('equal');
@@ -105,10 +109,11 @@ export const CreateRedPacketScreen: FC = () => {
     return balances[0];
   }, [balances, selectedFaucetId]);
 
-  const activeFaucetId = activeToken?.tokenId ?? nativeFeeFaucetId ?? '';
-  const activeMeta =
-    activeToken?.metadata ??
-    (activeFaucetId ? resolveDisplayMetadata(activeFaucetId, allTokensMetadata, nativeFeeFaucetId ?? null) : undefined);
+  const activeFaucetId = capture ? '0x4cbdcaffe75f0a317482224dae6436' : (activeToken?.tokenId ?? nativeFeeFaucetId ?? '');
+  const activeMeta = capture
+    ? { decimals: 6, symbol: 'USDCx', name: 'USDCx' }
+    : (activeToken?.metadata ??
+      (activeFaucetId ? resolveDisplayMetadata(activeFaucetId, allTokensMetadata, nativeFeeFaucetId ?? null) : undefined));
   const hasActiveScale = hasKnownScale(activeMeta);
   const activeSymbol = activeMeta?.symbol ?? 'MIDEN';
   const activeDecimals = hasActiveScale ? activeMeta?.decimals : undefined;
@@ -124,6 +129,25 @@ export const CreateRedPacketScreen: FC = () => {
   const submitPacket = async (params: QueueCreateRedPacketParams, authorization?: SpendingLimitAuthorization) => {
     setSubmitting(true);
     try {
+      if (capture) {
+        const perSlot = params.totalAmount / BigInt(params.slotCount);
+        const amounts = Array.from({ length: params.slotCount }, (_, index) =>
+          perSlot + (index === 0 ? params.totalAmount % BigInt(params.slotCount) : 0n)
+        );
+        const url = encodeClaimLinkUrl({
+          mode: 'group', network: 'testnet', slotIndex: 0, slotCount: params.slotCount,
+          createdAtBlock: 120, reclaimHeight: 50_000,
+          senderAccountIdHex: '0x8da911727d5b53916f2c221c00c091', faucetIdHex: params.faucetId,
+          amounts, keyBytes: Uint8Array.from({ length: 16 }, (_, index) => index + 1),
+          previewDecimals: params.displayDecimals, previewSymbol: params.displaySymbol, memo: params.memo
+        });
+        setShareModal({
+          open: true, packId: 'simulator-demo', urls: [url], mode: 'group',
+          amount: params.totalAmount, slotAmounts: amounts, decimals: params.displayDecimals,
+          symbol: params.displaySymbol ?? '', memo: params.memo ?? '', slotCount: params.slotCount
+        });
+        return;
+      }
       const created = await queueCreateRedPacketTransaction({
         ...params,
         ...(authorization && { spendingLimitAuthorization: authorization })

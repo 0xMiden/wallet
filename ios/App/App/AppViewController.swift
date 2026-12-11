@@ -21,9 +21,9 @@ class AppViewController: CAPBridgeViewController, UIGestureRecognizerDelegate {
 
     override open func capacitorDidLoad() {
         #if DEBUG && targetEnvironment(simulator)
-        if ProcessInfo.processInfo.arguments.contains("--red-packet-recipient-demo") {
+        if ProcessInfo.processInfo.arguments.contains("--red-packet-sender-demo") {
             webView?.configuration.userContentController.addUserScript(WKUserScript(
-                source: "globalThis.__TEST_SKIP_ONBOARDING = true;",
+                source: "globalThis.__TEST_SKIP_ONBOARDING = true; globalThis.__BREAD_PACKET_CAPTURE = true;",
                 injectionTime: .atDocumentStart,
                 forMainFrameOnly: true
             ))
