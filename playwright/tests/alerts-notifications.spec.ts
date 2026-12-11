@@ -96,27 +96,25 @@ async function expectPrivatePush(
   }
 }
 
-async function expectPrivateWire(secrets: string[]): Promise<void> {
+async function expectPrivateWire(secrets: string[]): Promise<string> {
   const apnsPushes = fakeAlerts.getCapturedApns();
   const fcmPushes = fakeAlerts.getCapturedFcm();
   expect(apnsPushes).toHaveLength(1);
   expect(fcmPushes).toHaveLength(1);
-  for (const { rawBody } of apnsPushes) {
-    const { e2eeEnvelope, ...plaintext } = JSON.parse(rawBody);
-    await expectPrivatePush(plaintext.eventId, 'e2e_ios_device', e2eeEnvelope, plaintext, secrets);
-  }
-  for (const { rawBody } of fcmPushes) {
-    const { message, ...payload } = JSON.parse(rawBody);
-    const { data, ...messageFields } = message;
-    const { e2eeEnvelope, ...dataFields } = data;
-    await expectPrivatePush(
-      dataFields.eventId,
-      'e2e_android_device',
-      e2eeEnvelope,
-      { ...payload, message: { ...messageFields, data: dataFields } },
-      secrets
-    );
-  }
+  const { e2eeEnvelope: apnsEnvelope, ...apns } = JSON.parse(apnsPushes[0]!.rawBody);
+  const { message, ...payload } = JSON.parse(fcmPushes[0]!.rawBody);
+  const { data, ...messageFields } = message;
+  const { e2eeEnvelope: fcmEnvelope, ...fcm } = data;
+  expect(fcm.eventId).toBe(apns.eventId);
+  await expectPrivatePush(apns.eventId, 'e2e_ios_device', apnsEnvelope, apns, secrets);
+  await expectPrivatePush(
+    fcm.eventId,
+    'e2e_android_device',
+    fcmEnvelope,
+    { ...payload, message: { ...messageFields, data: fcm } },
+    secrets
+  );
+  return apns.eventId;
 }
 
 test.beforeAll(async () => {
@@ -298,7 +296,7 @@ test('actionable alerts full E2E: zero-egress default, chart target line, E2EE r
   expect(evalRes.triggered).toBe(1);
 
   // Verify real HTTP deliveries to loopback APNs & FCM sinks with strict zero-leak invariants
-  await expectPrivateWire(['108765', '112345', 'BTC-PERP', '/perps/market/BTC']);
+  const priceAlertId = await expectPrivateWire(['108765', '112345', 'BTC-PERP', '/perps/market/BTC']);
   const parsedApns = JSON.parse(fakeAlerts.getCapturedApns()[0]!.rawBody) as {
     aps?: { alert?: { title?: string; body?: string } };
   };
@@ -483,17 +481,28 @@ test('actionable alerts full E2E: zero-egress default, chart target line, E2EE r
     Date.now() + 500
   );
   expect(evalUrgent.triggered).toBe(1);
-  await expectPrivateWire([burner0Address, '3.5', '/perps/position/BTC']);
+  const liquidationAlertId = await expectPrivateWire([burner0Address, '3.5', '/perps/position/BTC']);
+  const findInboxScope = (id: string) =>
+    fakeAlerts.d1
+      .prepare('SELECT origin_network AS network, account_ref FROM inbox_events WHERE event_id = ?')
+      .bind(id)
+      .first<{ network: string; account_ref: string | null }>();
+  const priceScope = await findInboxScope(priceAlertId);
+  expect(priceScope?.account_ref).toEqual(expect.any(String));
+  expect(await findInboxScope(liquidationAlertId)).toEqual({
+    network: 'testnet',
+    account_ref: priceScope?.account_ref
+  });
 
   await page.goto(`chrome-extension://${extensionId}/fullpage.html#/alerts?tab=inbox`, {
     waitUntil: 'domcontentloaded'
   });
   await page.reload({ waitUntil: 'domcontentloaded' });
   await expect(page.getByTestId('alerts-inbox-tab')).toContainText('ETH-PERP crossed 4000', { timeout: 75_000 });
-  await expect(page.locator('[data-testid^="alert-inbox-card-"]').first()).toContainText('BTC liquidation danger', {
+  await expect(page.getByTestId(`alert-inbox-card-${liquidationAlertId}`)).toContainText('BTC liquidation danger', {
     timeout: 20_000
   });
-  const addMarginCta = page.locator('[data-testid^="alert-inbox-action-"]').first();
+  const addMarginCta = page.getByTestId(`alert-inbox-action-${liquidationAlertId}`);
   await expect(addMarginCta).toContainText(/Add Margin/i);
   await addMarginCta.click();
   await expect(page).toHaveURL(/\/perps\/position\/BTC/, { timeout: 20_000 });
@@ -506,12 +515,11 @@ test('actionable alerts full E2E: zero-egress default, chart target line, E2EE r
 
   // 10. Locked-wallet deep-link replay: lock wallet, persist pending route, unlock -> lands directly on /perps/position/BTC with drawer auto-open
   await page.keyboard.press('Escape');
-  await page.evaluate(async () => {
+  await page.evaluate(async alertId => {
     const intercom = (globalThis as unknown as { __TEST_INTERCOM__?: { request: (req: unknown) => Promise<unknown> } })
       .__TEST_INTERCOM__;
-    if (intercom) {
-      await intercom.request({ type: 'LOCK_REQUEST' });
-    }
+    if (!intercom) throw new Error('Test wallet intercom is unavailable');
+    await intercom.request({ type: 'LOCK_REQUEST' });
     const g = globalThis as unknown as {
       chrome?: { storage?: { local?: { set: (items: Record<string, unknown>, cb: () => void) => void } } };
     };
@@ -519,14 +527,15 @@ test('actionable alerts full E2E: zero-egress default, chart target line, E2EE r
       g.chrome?.storage?.local?.set(
         {
           'wallet_alerts_pending_deep_link:v1': {
-            route: '/perps/position/BTC?action=add-margin',
+            route: `/perps/position/BTC?action=add-margin&alertId=${encodeURIComponent(alertId)}`,
+            alertId,
             createdAt: Date.now()
           }
         },
         () => resolve()
       );
     });
-  });
+  }, liquidationAlertId);
   await page.goto(`chrome-extension://${extensionId}/fullpage.html#/`, { waitUntil: 'domcontentloaded' });
   const unlockInput = page.locator('#unlock-password');
   await expect(unlockInput).toBeVisible({ timeout: 15_000 });
