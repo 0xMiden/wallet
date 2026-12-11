@@ -3,6 +3,8 @@ import { getPrivateSwapOrdersEnabled } from 'lib/remote-config/values';
 import { readCappedText, withRequestTimeout } from 'lib/remote-json';
 import { isRecord } from 'lib/update/guards';
 
+import { SOLVER_ORDER_MAX_BYTES } from './order-note-type';
+
 /**
  * The client of the solver's Wallet Orders API. The API is on the origin of the document's `swap.etaUrl`, the same
  * service that gives the swap quote. It has no key.
@@ -14,8 +16,8 @@ import { isRecord } from 'lib/update/guards';
  * Both calls hold no WASM lock: they are plain HTTP.
  */
 
-/** The largest order note the API takes, in bytes. */
-export const SOLVER_ORDER_MAX_BYTES = 4096;
+/** The largest order note the API takes, in bytes. It lives with the pre-submit check that reads it. */
+export { SOLVER_ORDER_MAX_BYTES };
 /** The time limit of one request, its body read included. */
 export const SOLVER_ORDERS_TIMEOUT_MS = 15_000;
 /** The wait the API asks for when an answer that can be retried has no `Retry-After` header. */

@@ -13,3 +13,25 @@ export const isPrivateSwapOrder = (row: { noteType?: NoteType | string }): boole
     return false;
   }
 };
+
+/** The largest order note the solver's Wallet Orders API takes, in bytes. */
+export const SOLVER_ORDER_MAX_BYTES = 4096;
+
+/**
+ * The error that refuses a private order before its submit, or undefined when the order may go on. The solver gets a
+ * private order only from its note bytes, so an order with no bytes, or with more bytes than the API takes, can never
+ * be posted and its funds would stay locked. A public order needs no bytes and is never refused here.
+ */
+export const unpostablePrivateOrderError = (
+  privateOrder: boolean,
+  orderNoteBytes: Uint8Array | undefined
+): Error | undefined => {
+  if (!privateOrder) return undefined;
+  if (orderNoteBytes === undefined) {
+    return new Error('The private swap order note could not be read. The swap was not sent.');
+  }
+  if (orderNoteBytes.byteLength > SOLVER_ORDER_MAX_BYTES) {
+    return new Error('The private swap order note is too large for the solver. The swap was not sent.');
+  }
+  return undefined;
+};

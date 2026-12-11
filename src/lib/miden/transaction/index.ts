@@ -319,7 +319,7 @@ import {
 } from '../sdk/test-guardian-authorization';
 import { observeTransactionExecutionRequest } from '../sdk/transaction-execution-diagnostics';
 import { isSyncWatchdogEviction, WasmClientPoisonedError } from '../sdk/wasm-client-poison';
-import { isPrivateSwapOrder } from '../swap/order-note-type';
+import { isPrivateSwapOrder, unpostablePrivateOrderError } from '../swap/order-note-type';
 import { isRecoveredReturnOrder } from '../swap/recovered-order';
 
 export * from './cancel';
@@ -5309,10 +5309,15 @@ const generateGuardianTransaction = async (
               // of its own notes serves both readers, each inside its own catch.
               let ownNotes: Note[] | undefined;
               const readOwnNotes = (): Note[] => (ownNotes ??= request.expectedOutputOwnNotes());
+              const orderNoteBytes = orderNoteBytesOf(readOwnNotes);
+              // A private order with no bytes, or with more than the solver takes, can never be posted. It stops
+              // here, inside the build step and the hold, before any bytes are stored or any proposal exists.
+              const unpostable = unpostablePrivateOrderError(privateOrder, orderNoteBytes);
+              if (unpostable !== undefined) throw unpostable;
               return {
                 bytes: request.serialize(),
                 order: requestOrderOf(readOwnNotes, { includePrivate: privateOrder }),
-                orderNoteBytes: orderNoteBytesOf(readOwnNotes)
+                orderNoteBytes
               };
             });
           })

@@ -43,6 +43,7 @@ import { splitExecutedOutputNotes } from 'lib/miden/activity/fee-notes';
 import { PublicError } from 'lib/miden/back/defaults';
 import { isOffscreenAvailable, proveViaOffscreen } from 'lib/miden/back/offscreen-prover';
 import { assertSwapAccountBalance, getSwapFeeContextSync, type SwapFeeContext } from 'lib/miden/swap/balance';
+import { unpostablePrivateOrderError } from 'lib/miden/swap/order-note-type';
 import { computeSyncBackoffMs, monotonicNowMs } from 'lib/miden/sync-backoff';
 import { ensureSdkWasmReady, isOtherNetworkGuardian } from 'lib/miden-chain/constants';
 import {
@@ -2631,6 +2632,10 @@ export class MidenClientInterface {
         // The order note itself rides the crossing, which writes it onto the row before the submit: for a private
         // order the solver can get the order only from these bytes.
         const orderNoteBytes = orderNoteBytesOf(readOwnNotes);
+        // A private order with no bytes, or with more than the solver takes, can never be posted. The attempt has not
+        // crossed, so it stops here and no execute or submit follows.
+        const unpostable = unpostablePrivateOrderError(privateOrder, orderNoteBytes);
+        if (unpostable !== undefined) throw markErrorBeforeSubmit(unpostable);
         const swapEvidence: StagedSubmit = {
           requestOrder,
           ...(orderNoteBytes === undefined ? {} : { orderNoteB64: u8ToB64(orderNoteBytes) })
