@@ -372,93 +372,104 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
       }
     }
 
-    await expect
-      .poll(() => readUiPortfolioEquity(page), {
-        timeout: 25_000,
-        message: 'UI equity never reflected funded HyperCore balance'
-      })
-      .toBeGreaterThanOrEqual(PREDICTIONS_MIN_FUNDED_SPOT_USD);
+    const nominalFunding = summary.depositExecuted && summary.reconcilerSweptAutomatically;
+    if (nominalFunding) {
+      await expect
+        .poll(() => readUiPortfolioEquity(page), {
+          timeout: 25_000,
+          message: 'UI equity never reflected funded HyperCore balance'
+        })
+        .toBeGreaterThanOrEqual(PREDICTIONS_MIN_FUNDED_SPOT_USD);
 
-    await expect
-      .poll(() => readUiSpotAvailable(page), {
-        timeout: 25_000,
-        message: 'UI Spot available balance never reflected swept HyperCore Spot USDC'
-      })
-      .toBeGreaterThanOrEqual(PREDICTIONS_MIN_FUNDED_SPOT_USD);
+      await expect
+        .poll(() => readUiSpotAvailable(page), {
+          timeout: 25_000,
+          message: 'UI Spot available balance never reflected swept HyperCore Spot USDC'
+        })
+        .toBeGreaterThanOrEqual(PREDICTIONS_MIN_FUNDED_SPOT_USD);
 
-    const fundedHl = await readHyperliquidPredictionsBurnerState(burnerAddress);
-    expect(fundedHl.spotAvailable, 'HyperCore Spot USDC before trade').toBeGreaterThanOrEqual(
-      PREDICTIONS_MIN_FUNDED_SPOT_USD
-    );
+      const fundedHl = await readHyperliquidPredictionsBurnerState(burnerAddress);
+      expect(fundedHl.spotAvailable, 'HyperCore Spot USDC before trade').toBeGreaterThanOrEqual(
+        PREDICTIONS_MIN_FUNDED_SPOT_USD
+      );
 
-    const selected = await selectLiquidHip4Outcome({
-      maxBuyNotionalUsd: Math.min(13.0, Math.max(10.8, fundedHl.spotAvailable * 0.96))
-    });
-    summary.selectedOutcomeId = selected.outcomeId;
-    summary.selectedYesEncoding = selected.yesEncoding;
-    summary.sharesTraded = selected.sharesToBuy;
+      const selected = await selectLiquidHip4Outcome({
+        maxBuyNotionalUsd: Math.min(13.0, Math.max(10.8, fundedHl.spotAvailable * 0.96))
+      });
+      summary.selectedOutcomeId = selected.outcomeId;
+      summary.selectedYesEncoding = selected.yesEncoding;
+      summary.sharesTraded = selected.sharesToBuy;
 
-    await observedStage(
-      observeTrade,
-      { key: 'execution', origin: 'wallet_ui', errorCode: 'execution_failed' },
-      async () => {
-        const marketCard = page.getByTestId(`predictions-market-card-${selected.outcomeId}`);
-        await expect(marketCard).toBeVisible({ timeout: 25_000 });
-        await marketCard.scrollIntoViewIfNeeded();
-        await marketCard.locator('button').first().click();
+      await observedStage(
+        observeTrade,
+        { key: 'execution', origin: 'wallet_ui', errorCode: 'execution_failed' },
+        async () => {
+          const marketCard = page.getByTestId(`predictions-market-card-${selected.outcomeId}`);
+          await expect(marketCard).toBeVisible({ timeout: 25_000 });
+          await marketCard.scrollIntoViewIfNeeded();
+          await marketCard.locator('button').first().click();
 
-        const detailPage = page.getByTestId('predictions-event-detail');
-        await expect(detailPage).toBeVisible({ timeout: 15_000 });
-        await expect(
-          page
-            .getByTestId('predictions-detail-probability')
-            .or(page.getByTestId('predictions-scalar-implied-card'))
-            .first()
-        ).toBeVisible({ timeout: 15_000 });
-        await expect(page.getByTestId('predictions-order-book')).toBeVisible({ timeout: 15_000 });
+          const detailPage = page.getByTestId('predictions-event-detail');
+          await expect(detailPage).toBeVisible({ timeout: 15_000 });
+          await expect(
+            page
+              .getByTestId('predictions-detail-probability')
+              .or(page.getByTestId('predictions-scalar-implied-card'))
+              .first()
+          ).toBeVisible({ timeout: 15_000 });
+          await expect(page.getByTestId('predictions-order-book')).toBeVisible({ timeout: 15_000 });
 
-        await page.getByTestId('predictions-detail-buy-yes').click();
-        const orderEntry = page.getByTestId('predictions-order-entry');
-        await completeSettledMarketConsent(page, 'predictions', page.getByTestId('predictions-shares-input'));
+          await page.getByTestId('predictions-detail-buy-yes').click();
+          const orderEntry = page.getByTestId('predictions-order-entry');
+          await completeSettledMarketConsent(page, 'predictions', page.getByTestId('predictions-shares-input'));
 
-        await page.getByTestId('predictions-shares-input').fill(String(selected.sharesToBuy));
-        await confirmSwipe(page.getByTestId('predictions-order-submit'));
-        await expect(orderEntry).toBeHidden({ timeout: 30_000 });
-        await expect(predictionsRoot).toBeVisible({ timeout: 15_000 });
+          await page.getByTestId('predictions-shares-input').fill(String(selected.sharesToBuy));
+          await confirmSwipe(page.getByTestId('predictions-order-submit'));
+          await expect(orderEntry).toBeHidden({ timeout: 30_000 });
+          await expect(predictionsRoot).toBeVisible({ timeout: 15_000 });
 
-        const positionRow = page.getByTestId(`predictions-position-row-${selected.yesEncoding}`);
-        await expect(positionRow).toBeVisible({ timeout: 25_000 });
+          const positionRow = page.getByTestId(`predictions-position-row-${selected.yesEncoding}`);
+          await expect(positionRow).toBeVisible({ timeout: 25_000 });
 
-        await expect
-          .poll(
-            () =>
-              readHyperliquidPredictionsBurnerState(burnerAddress).then(state =>
-                Number(state.activeHoldings.find(h => h.encoding === selected.yesEncoding)?.total ?? '0')
-              ),
-            { timeout: 25_000, message: `HIP-4 holding +${selected.yesEncoding} never appeared on HyperCore` }
-          )
-          .toBeGreaterThanOrEqual(selected.sharesToBuy);
+          await expect
+            .poll(
+              () =>
+                readHyperliquidPredictionsBurnerState(burnerAddress).then(state =>
+                  Number(state.activeHoldings.find(h => h.encoding === selected.yesEncoding)?.total ?? '0')
+                ),
+              { timeout: 25_000, message: `HIP-4 holding +${selected.yesEncoding} never appeared on HyperCore` }
+            )
+            .toBeGreaterThanOrEqual(selected.sharesToBuy);
 
-        await positionRow.click();
-        await expect(page.getByTestId('predictions-position-detail')).toBeVisible({ timeout: 10_000 });
-        await page.getByTestId('predictions-position-sell-btn').click();
-        await expect(orderEntry).toBeVisible({ timeout: 10_000 });
-        await completeSettledMarketConsent(page, 'predictions', page.getByTestId('predictions-shares-input'));
-        await page.getByTestId('predictions-max-shares-btn').click();
-        await confirmSwipe(page.getByTestId('predictions-order-submit'));
-        await expect(orderEntry).toBeHidden({ timeout: 30_000 });
-        await expect(predictionsRoot).toBeVisible({ timeout: 15_000 });
+          await positionRow.click();
+          await expect(page.getByTestId('predictions-position-detail')).toBeVisible({ timeout: 10_000 });
+          await page.getByTestId('predictions-position-sell-btn').click();
+          await expect(orderEntry).toBeVisible({ timeout: 10_000 });
+          await completeSettledMarketConsent(page, 'predictions', page.getByTestId('predictions-shares-input'));
+          await page.getByTestId('predictions-max-shares-btn').click();
+          await confirmSwipe(page.getByTestId('predictions-order-submit'));
+          await expect(orderEntry).toBeHidden({ timeout: 30_000 });
+          await expect(predictionsRoot).toBeVisible({ timeout: 15_000 });
 
-        await expect(positionRow).toHaveCount(0, { timeout: 25_000 });
-        await expect
-          .poll(() => readHyperliquidPredictionsBurnerState(burnerAddress).then(state => state.activeHoldings.length), {
-            timeout: 25_000,
-            message: 'HIP-4 outcome holding was not cleared after 100% sell'
-          })
-          .toBe(0);
-      }
-    );
-    observeTrade({ outcome: 'executed' });
+          await expect(positionRow).toHaveCount(0, { timeout: 25_000 });
+          await expect
+            .poll(
+              () => readHyperliquidPredictionsBurnerState(burnerAddress).then(state => state.activeHoldings.length),
+              {
+                timeout: 25_000,
+                message: 'HIP-4 outcome holding was not cleared after 100% sell'
+              }
+            )
+            .toBe(0);
+        }
+      );
+      observeTrade({ outcome: 'executed' });
+    } else {
+      info.annotations.push({
+        type: 'predictions-recovery',
+        description: summary.depositExecuted ? 'Manual Perps-to-Spot sweep' : 'Prior HyperCore principal'
+      });
+    }
 
     // Drain any pre-existing pending native notes before withdrawal so the post-withdraw delta is isolated.
     await walletA.triggerSync(true);
@@ -558,8 +569,10 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
     await expect(historyPage).toBeVisible({ timeout: 10_000 });
     await page.getByRole('radio', { name: /transfers/i }).click();
     await expect(historyPage.getByText(/completed/i).first()).toBeVisible({ timeout: 15_000 });
-    await page.getByRole('radio', { name: /trades/i }).click();
-    await expect(historyPage.getByText(/buy|sell/i).first()).toBeVisible({ timeout: 15_000 });
+    if (nominalFunding) {
+      await page.getByRole('radio', { name: /trades/i }).click();
+      await expect(historyPage.getByText(/buy|sell/i).first()).toBeVisible({ timeout: 15_000 });
+    }
     await clickHeaderBack(page);
     await expect(predictionsRoot).toBeVisible({ timeout: 10_000 });
 
@@ -664,9 +677,9 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
     summary.postHlSpotUsd = postHl?.spotAvailable ?? 0;
     const fills = await readHyperliquidPredictionsRecentFills(burnerAddress).catch(() => []);
     summary.fillsCount = fills.length;
-    if (reusedFunds || !summary.reconcilerSweptAutomatically) {
-      throw new Error('Predictions funds returned to Miden, but the fresh deposit flow required recovery');
-    }
+    expect(nominalFunding, 'Predictions funds returned to Miden, but the fresh deposit flow required recovery').toBe(
+      true
+    );
   } finally {
     mkdirSync('test-results', { recursive: true });
     writeFileSync(SUMMARY_JSON_PATH, `${JSON.stringify(summary, null, 2)}\n`, 'utf8');

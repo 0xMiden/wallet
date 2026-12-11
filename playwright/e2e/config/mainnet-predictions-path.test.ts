@@ -1,6 +1,5 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-
 import ts from 'typescript';
 
 const source = readFileSync(resolve(__dirname, '../tests/mainnet/mainnet-predictions-loop.spec.ts'), 'utf8');
