@@ -11,7 +11,7 @@ import { sendApnsPush, type ApnsTransport } from './push/apns';
 import { sendFcmPush, type FcmTransport } from './push/fcm';
 import { assertRedactedPushBanner } from './push/redact';
 import type { AlertSeverity, DeviceRecord, Env, QuietHoursConfig, RuleRecord } from './types';
-import { sanitizeServerRoute } from './validation';
+import { sanitizeServerRoute, type AlertsAccountScope } from './validation';
 
 interface PerpsMarketPrices {
   mid?: number;
@@ -58,7 +58,16 @@ export interface DispatchEventCandidate {
   primaryAction?: Record<string, unknown>;
   /** Copied into the encrypted detail only. Never a route or push-data field. */
   burnerAddress?: string;
+  testPushScope?: RegisteredTestPushScope;
 }
+
+interface RegisteredTestPushScope extends AlertsAccountScope {
+  deviceId: string;
+  registrationId: string;
+}
+
+const TEST_PUSH_REGISTRATION_SCOPE = 'registration_id = ? AND account_ref = ? AND origin_network = ?';
+const testPushScopeBindings = (scope: RegisteredTestPushScope) => [scope.registrationId, scope.accountRef, scope.network];
 
 const HYSTERESIS_RATIO = 0.005;
 const TERMINAL_ONE_CLICK = new Set(['SUCCESS', 'REFUNDED', 'FAILED']);
@@ -891,10 +900,15 @@ async function prepareDispatchEnvelopes(
   });
   const safeRoute = sanitizeServerRoute(candidate.route);
   const eventId = `evt_${crypto.randomUUID()}`;
-  const devicesRes = targetDeviceId
+  const testScope = candidate.testPushScope;
+  const deviceId = testScope?.deviceId ?? targetDeviceId;
+  const devicesRes = deviceId
     ? await db
-        .prepare('SELECT * FROM devices WHERE profile_id = ? AND device_id = ? AND profile_generation = ?')
-        .bind(candidate.profileId, targetDeviceId, profileGeneration)
+        .prepare(
+          `SELECT * FROM devices WHERE profile_id = ? AND device_id = ? AND profile_generation = ?
+           ${testScope ? `AND ${TEST_PUSH_REGISTRATION_SCOPE}` : ''}`
+        )
+        .bind(candidate.profileId, deviceId, profileGeneration, ...(testScope ? testPushScopeBindings(testScope) : []))
         .all<DeviceRecord>()
     : await db
         .prepare('SELECT * FROM devices WHERE profile_id = ? AND profile_generation = ?')
@@ -911,7 +925,8 @@ async function prepareDispatchEnvelopes(
           detailedBody: candidate.detailedBody,
           route: safeRoute,
           ...(candidate.primaryAction ? { primaryAction: candidate.primaryAction } : {}),
-          ...(candidate.burnerAddress ? { burnerAddress: candidate.burnerAddress } : {})
+          ...(candidate.burnerAddress ? { burnerAddress: candidate.burnerAddress } : {}),
+          ...(testScope ? { accountRef: testScope.accountRef, originNetwork: testScope.network } : {})
         },
         device.e2ee_public_key,
         { profileId: candidate.profileId, deviceId: device.device_id, eventId }
@@ -936,8 +951,8 @@ function buildInboxInsertStatement(
 ): D1PreparedStatement {
   return db
     .prepare(
-      `INSERT INTO inbox_events (event_id, profile_id, rule_id, kind, category, severity, redacted_title, redacted_body, route, e2ee_envelope, created_at, expires_at, rule_arm_rev, origin_network, account_ref)
-       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+      `INSERT INTO inbox_events (event_id, profile_id, rule_id, kind, category, severity, redacted_title, redacted_body, route, e2ee_envelope, created_at, expires_at, rule_arm_rev, origin_network, account_ref, target_device_id, target_registration_id)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
        WHERE ${guardSql}`
     )
     .bind(
@@ -956,6 +971,8 @@ function buildInboxInsertStatement(
       armRevision,
       origin.network,
       origin.accountRef,
+      candidate.testPushScope?.deviceId ?? null,
+      candidate.testPushScope?.registrationId ?? null,
       ...guardBinds
     );
 }
@@ -969,6 +986,7 @@ async function deliverPreparedPushes(
   transports?: { apns?: ApnsTransport; fcm?: FcmTransport }
 ): Promise<{ deliveredDevices: number; deliveryFailures: number; quietHoursSuppressed: number }> {
   const { eventId, profileGeneration, safeBanner, safeRoute, devices, envelopesByDevice } = prepared;
+  const testScope = candidate.testPushScope;
   let deliveredDevices = 0;
   let deliveryFailures = 0;
   let quietHoursSuppressed = 0;
@@ -992,6 +1010,7 @@ async function deliverPreparedPushes(
              WHERE profile_id = ? AND device_id = ? AND profile_generation = ?
                AND platform = ? AND push_token = ? AND privacy_mode = ? AND e2ee_public_key = ?
                AND quiet_hours_json IS ?
+               ${testScope ? `AND ${TEST_PUSH_REGISTRATION_SCOPE}` : ''}
                AND ${deviceCategoryAllowedSql()}
                AND EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?)`
           )
@@ -1004,6 +1023,7 @@ async function deliverPreparedPushes(
             device.privacy_mode,
             device.e2ee_public_key,
             device.quiet_hours_json,
+            ...(testScope ? testPushScopeBindings(testScope) : []),
             categoryPrefPath(candidate.category),
             device.profile_id,
             profileGeneration
@@ -1098,15 +1118,38 @@ export async function dispatchEventToProfileDevices(
     return { eventId: '', deliveredDevices: 0 };
   }
 
+  const scope = candidate.testPushScope;
+  const recipient = prepared.devices[0];
+  if (scope && (!recipient || !prepared.envelopesByDevice[scope.deviceId])) {
+    return { eventId: '', deliveredDevices: 0 };
+  }
+
   const { deliveredDevices } = await deliverPreparedPushes(db, env, prepared, candidate, nowMs, transports);
 
+  const liveProfile = 'EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?)';
+  const liveRegistration = `EXISTS (
+    SELECT 1 FROM devices WHERE profile_id = ? AND device_id = ? AND profile_generation = ?
+      AND ${TEST_PUSH_REGISTRATION_SCOPE} AND e2ee_public_key = ?
+  )`;
+  const registrationBindings =
+    scope && recipient
+      ? [
+          candidate.profileId,
+          scope.deviceId,
+          prepared.profileGeneration,
+          ...testPushScopeBindings(scope),
+          recipient.e2ee_public_key
+        ]
+      : [];
   const inboxRes = await buildInboxInsertStatement(
     db,
     prepared,
     candidate,
     nowMs,
-    'EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?)',
-    [candidate.profileId, prepared.profileGeneration]
+    scope ? `${liveProfile} AND ${liveRegistration}` : liveProfile,
+    [candidate.profileId, prepared.profileGeneration, ...registrationBindings],
+    undefined,
+    scope ? { network: scope.network, accountRef: scope.accountRef } : undefined
   ).run();
 
   if ((inboxRes.meta?.changes ?? 0) === 0) {

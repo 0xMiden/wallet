@@ -207,6 +207,7 @@ export function validateDevicePayload(raw: unknown): {
   pushToken: string | null;
   quietHours: QuietHoursConfig | null;
   categories: DeviceCategoryPrefs | null;
+  scope: AlertsAccountScope | undefined;
 } {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new HttpError(400, 'invalid_body', 'Invalid device payload');
@@ -250,7 +251,8 @@ export function validateDevicePayload(raw: unknown): {
     e2eePublicKey,
     pushToken,
     quietHours: validateQuietHours(obj.quietHours),
-    categories: validateCategoryPrefs(obj.categories)
+    categories: validateCategoryPrefs(obj.categories),
+    scope: readAlertsAccountScope(obj.accountRef, obj.network)
   };
 }
 
@@ -267,6 +269,21 @@ function readAccountRef(raw: unknown): string | undefined {
     throw new HttpError(400, 'invalid_account_ref', 'accountRef must be a sha256 hex digest');
   }
   return raw.toLowerCase();
+}
+
+export interface AlertsAccountScope {
+  accountRef: string;
+  network: 'mainnet' | 'testnet' | 'localnet';
+}
+
+export function readAlertsAccountScope(account: unknown, network: unknown): AlertsAccountScope | undefined {
+  if (account === undefined && network === undefined) return undefined;
+  const accountRef = readAccountRef(account);
+  if (!accountRef) throw new HttpError(400, 'invalid_account_ref', 'accountRef is required for a scoped device');
+  if (network !== 'mainnet' && network !== 'testnet' && network !== 'localnet') {
+    throw new HttpError(400, 'invalid_alert_scope_network', 'Invalid Alerts account scope network');
+  }
+  return { accountRef, network };
 }
 
 export function validateRuleId(raw: unknown): string {

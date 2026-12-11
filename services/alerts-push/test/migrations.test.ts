@@ -95,7 +95,9 @@ it('upgrades the published alerts schema without losing existing rules or inbox 
         'arm_rev',
         'client_updated_at'
       ]),
-      inboxColumns: expect.arrayContaining(['rule_arm_rev', 'origin_network', 'account_ref']),
+      inboxColumns: expect.arrayContaining([
+        'rule_arm_rev', 'origin_network', 'account_ref', 'target_device_id', 'target_registration_id'
+      ]),
       lockColumns: expect.arrayContaining(['lease_token']),
       schemaObjects: expect.arrayContaining(['inbox_event_acks', 'cron_progress', 'batch_assert', 'trg_batch_assert'])
     });
@@ -113,10 +115,18 @@ it('upgrades the published alerts schema without losing existing rules or inbox 
       { profile_id: 'p', event_id: 'seen', device_id: 'one', acked_at: 30 },
       { profile_id: 'p', event_id: 'seen', device_id: 'two', acked_at: 30 }
     ]);
-    const legacyOrigin = db.prepare('SELECT origin_network, account_ref FROM inbox_events WHERE event_id = ?').get('seen');
-    expect(legacyOrigin).toEqual({ origin_network: null, account_ref: null });
+    const legacyOrigin = db.prepare(
+      'SELECT origin_network, account_ref, target_device_id, target_registration_id FROM inbox_events WHERE event_id = ?'
+    ).get('seen');
+    expect(legacyOrigin).toEqual({
+      origin_network: null, account_ref: null, target_device_id: null, target_registration_id: null
+    });
     expect(db.prepare('SELECT account_ref FROM rules WHERE rule_id = ?').get('r')).toEqual({ account_ref: null });
-    expect(columns('devices')).toEqual(expect.arrayContaining(['category_prefs_json']));
+    expect(columns('devices')).toEqual(expect.arrayContaining(['category_prefs_json', 'account_ref', 'origin_network']));
+    expect(db.prepare('SELECT account_ref, origin_network FROM devices WHERE device_id = ?').get('one')).toEqual({
+      account_ref: null,
+      origin_network: null
+    });
     expect(
       db.prepare('SELECT device_id, platform, category_prefs_json FROM devices ORDER BY device_id').all()
     ).toEqual([
