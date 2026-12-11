@@ -238,6 +238,10 @@ export async function resetStorageDestructive({
   // key-value clear empties localStorage, and the extension's service worker has none.
   if (isMobile()) localStorage.removeItem(BREAD_CONNECT_QUEUE_KEY);
   await clearPlatformKeyValueStorage(keepEndpointOverride ? PRESERVED_STORAGE_KEYS : DEVELOPER_RESET_KEPT_KEYS);
+  if (isMobile()) {
+    const { clearMobileAlertsForWalletReset } = await import('lib/mobile/native-notifications');
+    await clearMobileAlertsForWalletReset();
+  }
   try {
     await Repo.db.delete();
     await Repo.db.open();
