@@ -3,11 +3,14 @@ import { LocalNotifications } from '@capacitor/local-notifications';
 import { InAppBrowser } from '@miden/dapp-browser';
 import {
   dispatchAlertEvent,
+  getAlertsRuntimeContext,
   ingestRemoteInboxItem,
   registerPlatformNotificationSink,
   registerUnreadBadgeUpdater,
+  setAlertsRuntimeContext,
   settlePendingOsSnoozes
 } from 'lib/alerts/dispatcher';
+import { consumePendingAlertDeepLink } from 'lib/alerts/pending-deep-link';
 import { buildAlertScopeKey, useAlertsStore } from 'lib/alerts/store';
 import { hapticSuccess } from 'lib/mobile/haptics';
 import { isMobile, isAndroid } from 'lib/platform';
@@ -42,34 +45,43 @@ const mockPushAddListener = jest.fn(async (_n: string, _cb: (ev: any) => void) =
 }));
 let mockPushAlertsAvailable = false;
 
-jest.mock('@capacitor/core', () => ({
-  ...jest.requireActual('@capacitor/core'),
-  Capacitor: {
-    ...jest.requireActual('@capacitor/core').Capacitor,
-    isPluginAvailable: (name: string) => (name === 'PushAlerts' ? mockPushAlertsAvailable : false)
-  },
-  registerPlugin: () => ({
-    checkPermissions: (...args: unknown[]) => (mockPushCheckPermissions as (...a: unknown[]) => unknown)(...args),
-    requestPermissions: (...args: unknown[]) => (mockPushRequestPermissions as (...a: unknown[]) => unknown)(...args),
-    registerForPush: (...args: unknown[]) => (mockPushRegisterForPush as (...a: unknown[]) => unknown)(...args),
-    showLocalAlert: (...args: unknown[]) => (mockPushShowLocalAlert as (...a: unknown[]) => unknown)(...args),
-    setBadgeCount: (...args: unknown[]) => (mockPushSetBadgeCount as (...a: unknown[]) => unknown)(...args),
-    consumePendingAction: (...args: unknown[]) =>
-      (mockPushConsumePendingAction as (...a: unknown[]) => unknown)(...args),
-    addListener: (...args: unknown[]) => (mockPushAddListener as (...a: unknown[]) => unknown)(...args)
-  })
-}));
-
 const mockPreferences = new Map<string, string>();
 
-jest.mock('@capacitor/preferences', () => ({
-  Preferences: {
-    get: async ({ key }: { key: string }) => ({ value: mockPreferences.get(key) ?? null }),
-    set: async ({ key, value }: { key: string; value: string }) => {
-      mockPreferences.set(key, value);
+jest.mock('@capacitor/core', () => {
+  const core = jest.requireActual<typeof import('@capacitor/core')>('@capacitor/core');
+  return {
+    ...core,
+    Capacitor: {
+      ...core.Capacitor,
+      isPluginAvailable: (name: string) => name === 'PushAlerts' && mockPushAlertsAvailable
+    },
+    registerPlugin: (...args: Parameters<typeof core.registerPlugin>) => {
+      if (args[0] === 'Preferences') {
+        return {
+          get: async ({ key }: { key: string }) => ({ value: mockPreferences.get(key) ?? null }),
+          set: async ({ key, value }: { key: string; value: string }) => {
+            mockPreferences.set(key, value);
+          },
+          remove: async ({ key }: { key: string }) => {
+            mockPreferences.delete(key);
+          }
+        };
+      }
+      if (args[0] !== 'PushAlerts') return core.registerPlugin(...args);
+      return {
+        checkPermissions: (...args: unknown[]) => (mockPushCheckPermissions as (...a: unknown[]) => unknown)(...args),
+        requestPermissions: (...args: unknown[]) =>
+          (mockPushRequestPermissions as (...a: unknown[]) => unknown)(...args),
+        registerForPush: (...args: unknown[]) => (mockPushRegisterForPush as (...a: unknown[]) => unknown)(...args),
+        showLocalAlert: (...args: unknown[]) => (mockPushShowLocalAlert as (...a: unknown[]) => unknown)(...args),
+        setBadgeCount: (...args: unknown[]) => (mockPushSetBadgeCount as (...a: unknown[]) => unknown)(...args),
+        consumePendingAction: (...args: unknown[]) =>
+          (mockPushConsumePendingAction as (...a: unknown[]) => unknown)(...args),
+        addListener: (...args: unknown[]) => (mockPushAddListener as (...a: unknown[]) => unknown)(...args)
+      };
     }
-  }
-}));
+  };
+});
 
 jest.mock('@capacitor/local-notifications', () => ({
   LocalNotifications: {
@@ -610,6 +622,49 @@ describe('native-notifications', () => {
       (navigate as jest.Mock).mockClear();
       await capturedCallback!({ notification: { extra: { navigateTo: 'https://evil.example/steal' } } });
       expect(navigate).toHaveBeenCalledWith('/');
+    });
+
+    it('keeps the matching fallback alert pending while the wallet is locked', async () => {
+      const previous = getAlertsRuntimeContext();
+      const owner = { accountPublicKey: 'pk_fallback', network: 'mainnet' };
+      const scope = buildAlertScopeKey(owner.accountPublicKey, owner.network);
+      let tap: ((action: unknown) => Promise<void>) | undefined;
+      jest.mocked(LocalNotifications.addListener).mockImplementationOnce(async (_event, callback) => {
+        tap = callback as typeof tap;
+        return { remove: async () => {} };
+      });
+      jest.mocked(LocalNotifications.schedule).mockResolvedValueOnce({ notifications: [] });
+      setAlertsRuntimeContext({ ...owner, locked: true });
+      try {
+        await initNativeNotifications();
+        markMobileNavigationReady();
+        const route = '/alerts?tab=inbox';
+        const delivered = await dispatchAlertEvent({
+          ...owner,
+          entityKey: 'fallback_margin',
+          dedupKey: 'fallback_margin',
+          kind: 'liquidation_urgent',
+          category: 'perps',
+          severity: 'urgent',
+          redactedTitle: 'Bread Alert',
+          redactedBody: 'Review margin.',
+          detailedTitle: 'Margin warning',
+          detailedBody: 'Review your position.',
+          route
+        });
+        const notification = jest.mocked(LocalNotifications.schedule).mock.lastCall?.[0]?.notifications[0];
+        expect(notification?.extra).toMatchObject({ alertId: delivered.item?.id, navigateTo: route });
+
+        await tap!({ notification });
+        expect(navigate).not.toHaveBeenCalled();
+        expect(await consumePendingAlertDeepLink()).toMatchObject({
+          route,
+          alertId: delivered.item!.id
+        });
+        expect(useAlertsStore.getState().inboxByScope[scope]?.[0]?.readAt).toEqual(expect.any(Number));
+      } finally {
+        setAlertsRuntimeContext(previous);
+      }
     });
 
     it('applies a cold native snooze only after its exact inbox event arrives', async () => {
