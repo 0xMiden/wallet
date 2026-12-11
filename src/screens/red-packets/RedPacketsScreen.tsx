@@ -22,7 +22,7 @@ import {
 import { reconcileStoredClaimPackets, syncClaimPacketStatuses } from 'lib/miden/claim-links/recovery';
 import { unstageIMessagePacket } from 'lib/miden/claim-links/share';
 import { createClaimHistorySpentLookup, listClaimablePacketSlotIndices } from 'lib/miden/claim-links/transport';
-import type { ClaimPacketNetwork, IClaimPacketRecord } from 'lib/miden/claim-links/types';
+import type { ClaimPacketNetwork, IClaimPacketRecord, IClaimPacketSlotRecord } from 'lib/miden/claim-links/types';
 import { useAllTokensBaseMetadata, useNetwork } from 'lib/miden/front';
 import { WalletMessageType } from 'lib/shared/types';
 import { getIntercom } from 'lib/store';
@@ -41,8 +41,8 @@ type PacketTab = 'sent' | 'received';
 const PACKET_TABS: readonly PacketTab[] = ['sent', 'received'];
 const PACKET_REFRESH_MS = 30_000;
 
-function hasShareableSlots(packet: IClaimPacketRecord): boolean {
-  return packet.slots.some(slot => slot.status === 'unclaimed' || slot.status === 'expired');
+function isShareableSlot(slot: IClaimPacketSlotRecord): boolean {
+  return slot.status === 'unclaimed' || slot.status === 'expired';
 }
 
 export const RedPacketsScreen: FC = () => {
@@ -178,7 +178,10 @@ export const RedPacketsScreen: FC = () => {
     setErrorState(null);
     setStatusMsg(null);
     try {
-      const availableSlotIndices = await listClaimablePacketSlotIndices(packet);
+      const availableSlotIndices = await listClaimablePacketSlotIndices({
+        ...packet,
+        slots: packet.slots.filter(isShareableSlot)
+      });
       if (!stillCurrent()) return;
       if (!availableSlotIndices?.length) {
         setErrorState({ message: t('redPacketsShareUnavailable') });
@@ -236,7 +239,7 @@ export const RedPacketsScreen: FC = () => {
   };
 
   const visiblePackets = packets.filter(p => p.role === (tab === 'sent' ? 'sent' : 'claimed'));
-  const sharePacket = packets.find(packet => packet.packId === shareModal.packId && hasShareableSlots(packet));
+  const sharePacket = packets.find(packet => packet.packId === shareModal.packId && packet.slots.some(isShareableSlot));
   const shareSheetData = sharePacket
     ? {
         packet: sharePacket,
@@ -317,7 +320,7 @@ export const RedPacketsScreen: FC = () => {
             const safeMemo = sanitizeClaimMemo(packet.memo);
             const hasRemaining = summary.unclaimed + summary.pending + summary.expired > 0;
             const claimPending = packet.role === 'claimed' && summary.claimed === 0;
-            const canShare = packet.role === 'sent' && packet.network === network && hasShareableSlots(packet);
+            const canShare = packet.role === 'sent' && packet.network === network && packet.slots.some(isShareableSlot);
             const reclaimMatchesNetwork = packet.role === 'sent' && packet.network === network;
             const canReclaim =
               reclaimMatchesNetwork && hasRemaining && packet.reclaimHeight > 0 && currentBlock >= packet.reclaimHeight;
@@ -421,9 +424,7 @@ export const RedPacketsScreen: FC = () => {
           availableSlotIndices={
             shareSheetData.packet.mode === 'individual'
               ? shareModal.availableSlotIndices?.filter(index =>
-                  shareSheetData.packet.slots.some(
-                    slot => slot.index === index && slot.status !== 'claimed' && slot.status !== 'reclaimed'
-                  )
+                  shareSheetData.packet.slots.some(slot => slot.index === index && isShareableSlot(slot))
                 )
               : undefined
           }
