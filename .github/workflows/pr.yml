@@ -99,7 +99,7 @@ jobs:
         run: npx playwright install --with-deps chromium
 
       - name: Run narrow Command chart regression
-        run: xvfb-run -a yarn test:e2e playwright/tests/command-wallet.spec.ts --grep 'compact launcher opens the real Command workspace'
+        run: xvfb-run -a yarn test:e2e playwright/tests/command-wallet.spec.ts --grep 'compact launcher opens the real Command workspace' --retries=0
 
       - name: Upload Command wallet screenshots
         if: always()

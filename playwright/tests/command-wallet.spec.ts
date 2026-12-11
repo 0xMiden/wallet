@@ -637,6 +637,41 @@ test('compact launcher opens the real Command workspace and preserves a minimize
   await command.setViewportSize({ width: 390, height: 844 });
   await chart.scrollIntoViewIfNeeded();
   await chart.hover({ position: { x: (await chart.boundingBox())!.width - 1, y: 1 } });
+  const measureMarker = () =>
+    marker.evaluate(
+      element =>
+        new Promise(resolve => {
+          const observer = new IntersectionObserver(([entry]) => {
+            observer.disconnect();
+            const ancestors = [];
+            for (let node = element.parentElement; node && ancestors.length < 12; node = node.parentElement) {
+              const style = getComputedStyle(node);
+              ancestors.push({
+                tag: node.tagName,
+                testId: node.dataset.testid,
+                rect: node.getBoundingClientRect().toJSON(),
+                clientWidth: node.clientWidth,
+                clientHeight: node.clientHeight,
+                scrollTop: node.scrollTop,
+                scrollLeft: node.scrollLeft,
+                overflow: style.overflow
+              });
+            }
+            resolve({
+              viewport: [window.innerWidth, window.innerHeight],
+              marker: entry.boundingClientRect.toJSON(),
+              intersection: entry.intersectionRect.toJSON(),
+              ancestors
+            });
+          });
+          observer.observe(element);
+        })
+    );
+  console.log('Command marker after scrollIntoViewIfNeeded', JSON.stringify(await measureMarker()));
+  await captureCommand(command, info, 'command-dashboard-chart-390x844-before-centering');
+  await chart.evaluate(el => el.scrollIntoView({ block: 'center', inline: 'center' }));
+  await chart.hover({ position: { x: (await chart.boundingBox())!.width - 1, y: 1 } });
+  console.log('Command marker after centering', JSON.stringify(await measureMarker()));
   await expect(week).toBeInViewport({ ratio: 1 });
   await expect(marker).toBeInViewport({ ratio: 1 });
   await captureCommand(command, info, 'command-dashboard-chart-390x844');
