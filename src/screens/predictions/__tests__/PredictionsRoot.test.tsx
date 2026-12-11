@@ -1,9 +1,7 @@
 import React from 'react';
 
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { mutate } from 'swr';
 
-import { HIDE_BALANCES_STORAGE_KEY } from 'lib/markets/hooks';
 import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
 import { usePredictionsStore } from 'lib/predictions/store';
 import type { PredictionOutcomeMarket } from 'lib/predictions/types';
@@ -11,6 +9,11 @@ import type { PredictionsConfig } from 'lib/remote-config/schema';
 import { navigate } from 'lib/woozie';
 
 import { PredictionsRoot } from '../PredictionsRoot';
+import { seedPredictionsBalancePrivacy } from './predictionsScreenStorage';
+
+jest.mock('webextension-polyfill', () =>
+  jest.requireActual<typeof import('./predictionsScreenStorage')>('./predictionsScreenStorage').makePredictionsScreenBrowserMock()
+);
 
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -185,7 +188,7 @@ describe('PredictionsRoot', () => {
 
   beforeEach(async () => {
     jest.clearAllMocks();
-    await mutate(HIDE_BALANCES_STORAGE_KEY, false, { revalidate: false });
+    await seedPredictionsBalancePrivacy();
     jest.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
     mockPresentation = 'mobile';
     mockRuntime = mockDefaultRuntime;
@@ -259,7 +262,7 @@ describe('PredictionsRoot', () => {
     expect(equity).toHaveAttribute('title', '$100.125');
 
     await act(async () => {
-      await mutate(HIDE_BALANCES_STORAGE_KEY, true, { revalidate: false });
+      await seedPredictionsBalancePrivacy(true);
     });
 
     expect(screen.getByTestId('predictions-portfolio-equity')).not.toHaveAttribute('title');
@@ -650,7 +653,7 @@ describe('PredictionsRoot', () => {
     expect(screen.getByTestId('predictions-trading-address-switcher')).toHaveTextContent('$158.00');
 
     await act(async () => {
-      await mutate(HIDE_BALANCES_STORAGE_KEY, true, { revalidate: false });
+      await seedPredictionsBalancePrivacy(true);
     });
     expect(position).not.toHaveTextContent('$32.00');
     expect(position.querySelector('[title="$32.009"]')).not.toBeInTheDocument();
