@@ -156,6 +156,126 @@ describe('extension MV3 alerts poller & notification action router', () => {
     });
   }
 
+  it('retries an encrypted inbox event and acknowledges only after decryption', async () => {
+    enableRemoteInbox(true);
+    const accountPublicKey = 'pk_poll_race';
+    const network = getEffectiveNetworkName();
+    const scope = buildAlertScopeKey(accountPublicKey, network);
+    const rule = useAlertsStore.getState().addRule({
+      accountPublicKey,
+      network,
+      kind: 'spot_price_target',
+      category: 'prices',
+      params: { symbol: 'BTC', direction: 'above', targetPrice: '100000', repeat: true }
+    });
+    const item = {
+      ...remoteInboxResponse.items[0]!,
+      id: 'evt_retry_decrypt',
+      ruleId: rule.id,
+      ruleArmRev: rule.armRevision,
+      e2eeEnvelope: 'temporary_envelope',
+      createdAt: Date.now()
+    };
+    const fetchInbox = jest.spyOn(sharedAlertsApiClient, 'fetchInbox').mockResolvedValue({
+      profileId: remoteInboxResponse.profileId,
+      items: [item]
+    });
+    const acknowledge = jest.spyOn(sharedAlertsApiClient, 'ackInbox').mockResolvedValue(true);
+    const decrypt = mockDecryptRemote.getMockImplementation()!;
+    mockDecryptRemote.mockResolvedValueOnce(null).mockResolvedValueOnce({
+      detailedTitle: 'Market details',
+      detailedBody: 'Threshold crossed',
+      route: '/alerts'
+    });
+    try {
+      await expect(handleExtensionAlertsAlarm()).resolves.toEqual({ fetched: 0 });
+      expect(acknowledge).not.toHaveBeenCalled();
+      expect(mockNotifCreate).not.toHaveBeenCalled();
+
+      await expect(handleExtensionAlertsAlarm()).resolves.toEqual({ fetched: 1 });
+      expect(useAlertsStore.getState().inboxByScope[scope]).toMatchObject([
+        { id: item.id, detailedTitle: 'Market details', detailedBody: 'Threshold crossed' }
+      ]);
+      expect(acknowledge).toHaveBeenCalledTimes(1);
+      expect(acknowledge).toHaveBeenCalledWith(expect.any(Object), [item.id]);
+    } finally {
+      mockDecryptRemote.mockReset().mockImplementation(decrypt);
+      fetchInbox.mockRestore();
+      acknowledge.mockRestore();
+    }
+  });
+
+  it('acknowledges profile inbox rows only after storing their originating scopes', async () => {
+    enableRemoteInbox(true);
+    const owned = [
+      { accountPublicKey: 'pk_poll_race', network: getEffectiveNetworkName() },
+      { accountPublicKey: 'pk_other_poll', network: 'localnet' }
+    ];
+    const items = owned.map((origin, index) => {
+      const rule = useAlertsStore.getState().addRule({
+        ...origin,
+        kind: 'spot_price_target',
+        category: 'prices',
+        params: { symbol: 'BTC', direction: 'above', targetPrice: '100000', repeat: true }
+      });
+      return {
+        ...remoteInboxResponse.items[0]!,
+        id: `evt_scope_${index}`,
+        createdAt: Date.now(),
+        ruleId: rule.id,
+        ruleArmRev: rule.armRevision
+      };
+    });
+    const fetchInbox = jest.spyOn(sharedAlertsApiClient, 'fetchInbox').mockResolvedValueOnce({
+      profileId: remoteInboxResponse.profileId,
+      items
+    });
+    const acknowledge = jest.spyOn(sharedAlertsApiClient, 'ackInbox').mockResolvedValue(true);
+
+    try {
+      await expect(handleExtensionAlertsAlarm()).resolves.toEqual({ fetched: 2 });
+      for (const [index, origin] of owned.entries()) {
+        const scope = buildAlertScopeKey(origin.accountPublicKey, origin.network);
+        expect(useAlertsStore.getState().inboxByScope[scope]).toMatchObject([{ ...origin, id: items[index]!.id }]);
+      }
+      expect(acknowledge).toHaveBeenCalledWith(expect.any(Object), items.map(item => item.id));
+    } finally {
+      fetchInbox.mockRestore();
+      acknowledge.mockRestore();
+    }
+  });
+
+  it('discards an inbox response from the previous service URL', async () => {
+    enableRemoteInbox(true);
+    const initial = getBridgeConfigSnapshot();
+    const registration = { registeredEndpoint: 'https://alerts.example' };
+    useAlertsStore.getState().setRemoteSyncState({ registrationId: 'reg_poll_race', ...registration });
+    const fetchInbox = jest.spyOn(sharedAlertsApiClient, 'fetchInbox').mockImplementationOnce(async () => {
+      jest.mocked(getBridgeConfigSnapshot).mockReturnValue({
+        ...initial,
+        config: {
+          ...initial.config!,
+          alerts: { ...initial.config!.alerts!, serviceUrl: 'https://replacement-alerts.example' }
+        }
+      });
+      return remoteInboxResponse;
+    });
+    const acknowledge = jest.spyOn(sharedAlertsApiClient, 'ackInbox').mockResolvedValue(true);
+
+    try {
+      const result = await handleExtensionAlertsAlarm();
+      expect(fetchInbox).toHaveBeenCalledTimes(1);
+      expect(result).toEqual({ fetched: 0 });
+      expect(Object.values(useAlertsStore.getState().inboxByScope).flat()).toEqual([]);
+      expect(mockNotifCreate).not.toHaveBeenCalled();
+      expect(acknowledge).not.toHaveBeenCalled();
+    } finally {
+      jest.mocked(getBridgeConfigSnapshot).mockReturnValue(initial);
+      fetchInbox.mockRestore();
+      acknowledge.mockRestore();
+    }
+  });
+
   it('acknowledges a silent alert without displaying an OS notification', async () => {
     enableRemoteInbox(true);
     const item = { ...remoteInboxResponse.items[0]!, severity: 'silent' as const };
@@ -235,20 +355,23 @@ describe('extension MV3 alerts poller & notification action router', () => {
     expect(getSyncMemoryNotificationTarget(target.notificationId)).toEqual(target);
   });
 
-  it('skips remote fetch when remotePushOptIn is false (zero-egress guarantee)', async () => {
-    jest.mocked(getBridgeConfigSnapshot).mockReturnValue({
-      status: 'ready',
-      network: 'mainnet',
-      lastFetch: null,
-      derived: null,
-      config: {
-        features: { alertsPush: true },
-        alerts: { serviceUrl: 'https://alerts.example', platforms: { extension: true } }
-      }
-    } as any);
-    expect(EXTENSION_ALERTS_ALARM_NAME).toBe('miden-alerts-poll');
-    useAlertsStore.setState({ hydrated: true });
-    expect(await handleExtensionAlertsAlarm()).toEqual({ fetched: 0 });
+  it('prevents the registered extension poller from fetching after opt-out', async () => {
+    enableRemoteInbox(true);
+    const fetchInbox = jest.spyOn(sharedAlertsApiClient, 'fetchInbox').mockResolvedValue({
+      profileId: remoteInboxResponse.profileId,
+      items: []
+    });
+    try {
+      expect(EXTENSION_ALERTS_ALARM_NAME).toBe('miden-alerts-poll');
+      await expect(handleExtensionAlertsAlarm()).resolves.toEqual({ fetched: 0 });
+      expect(fetchInbox).toHaveBeenCalledTimes(1);
+
+      useAlertsStore.getState().setPreferences({ remotePushOptIn: false });
+      await expect(handleExtensionAlertsAlarm()).resolves.toEqual({ fetched: 0 });
+      expect(fetchInbox).toHaveBeenCalledTimes(1);
+    } finally {
+      fetchInbox.mockRestore();
+    }
   });
 
   it.each([

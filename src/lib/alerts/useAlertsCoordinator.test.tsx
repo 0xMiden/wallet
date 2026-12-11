@@ -2,6 +2,7 @@ import React from 'react';
 
 import { act, render, waitFor } from '@testing-library/react';
 
+import type { PerpsInfoClient } from 'lib/perps/info-client';
 import { usePerpsStore } from 'lib/perps/store';
 import { usePredictionsStore } from 'lib/predictions/store';
 import { WalletStatus } from 'lib/shared/types';
@@ -33,6 +34,10 @@ const mockDecrypt = jest.fn(async (..._args: unknown[]) => ({
 }));
 const mockNavigate = jest.fn();
 const mockFetchAllMids = jest.fn<Promise<Record<string, string>>, []>(async () => ({ BTC: '90000' }));
+const emptyPerpsMarketContexts = { meta: { universe: [] }, assetCtxs: [], markets: [] };
+const mockFetchMetaAndAssetCtxs = jest
+  .fn<ReturnType<PerpsInfoClient['fetchMetaAndAssetCtxs']>, []>()
+  .mockResolvedValue(emptyPerpsMarketContexts);
 const mockFetchBurnerSnap = jest.fn(async () => ({
   snapshot: {
     burnerIndex: 0,
@@ -130,7 +135,10 @@ jest.mock('lib/remote-config/availability', () => ({
   resolvePredictionsAvailability: () => ({ canOpenPredictions: mockPredOpen })
 }));
 jest.mock('lib/perps/info-client', () => ({
-  buildPerpsInfoClient: () => ({ fetchAllMids: () => mockFetchAllMids() })
+  buildPerpsInfoClient: () => ({
+    fetchAllMids: () => mockFetchAllMids(),
+    fetchMetaAndAssetCtxs: () => mockFetchMetaAndAssetCtxs()
+  })
 }));
 jest.mock('lib/perps/use-perps-exposure-bootstrap', () => ({
   fetchBurnerAccountSnapshot: () => mockFetchBurnerSnap()
@@ -432,6 +440,118 @@ describe('useAlertsCoordinator', () => {
     expect(useAlertsStore.getState().pendingMismatchAccount).toBe('pk_other');
   });
 
+  it('fires a cold off-tab prediction rule from the actual market observation', async () => {
+    jest.useFakeTimers();
+    const previous = usePredictionsStore.getState();
+    try {
+      mockPredOpen = true;
+      useAlertsStore.setState({ hydrated: true });
+      useAlertsStore.getState().setPreferences({ enabled: true, remotePushOptIn: false });
+      useAlertsStore.getState().addRule({
+        id: 'cold_prediction_odds',
+        kind: 'prediction_odds_target',
+        category: 'predictions',
+        network: 'mainnet',
+        accountPublicKey: 'pk_coord',
+        params: { venue: 'hyperliquid-hip4', outcomeId: 5, side: 0, direction: 'below', targetProbability: '0.4' }
+      });
+      usePredictionsStore.setState({
+        markets: [],
+        lastMidUpdateAt: null,
+        feedStale: true,
+        wsStatus: 'disconnected',
+        hasAnyExposure: false,
+        burners: [],
+        burnerSnapshots: {}
+      });
+      const outcome = { outcomeId: 5, title: 'Cut', yesPx: '0.5', observedYesProbability: 0 };
+      mockPredFetchMarkets.mockResolvedValueOnce({ outcomes: [outcome], groups: [] });
+
+      render(<CoordinatorHarness />);
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(100);
+      });
+
+      expect(mockPredFetchMarkets).toHaveBeenCalledTimes(1);
+      expect(usePredictionsStore.getState().feedStale).toBe(true);
+      const scope = buildAlertScopeKey('pk_coord', 'mainnet');
+      expect(useAlertsStore.getState().inboxByScope[scope]).toEqual(
+        expect.arrayContaining([expect.objectContaining({ ruleId: 'cold_prediction_odds', kind: 'prediction_odds' })])
+      );
+    } finally {
+      usePredictionsStore.setState(previous);
+      jest.useRealTimers();
+    }
+  });
+
+  it('fires an active Perps 24h alert before the Perps tab has loaded market metadata', async () => {
+    jest.useFakeTimers();
+    try {
+      mockPerpsAvailState = 'available';
+      useAlertsStore.setState({ hydrated: true });
+      useAlertsStore.getState().setPreferences({ enabled: true, remotePushOptIn: false });
+      useAlertsStore.getState().addRule({
+        id: 'cold_perps_pct',
+        kind: 'perps_pct_move_24h',
+        category: 'perps',
+        network: 'mainnet',
+        accountPublicKey: 'pk_coord',
+        params: { coin: 'BTC', direction: 'up', thresholdPct: 20 }
+      });
+
+      usePerpsStore.setState({
+        markets: [],
+        mids: {},
+        lastMidUpdateAt: null,
+        feedStale: false,
+        wsStatus: 'disconnected',
+        hasAnyExposure: false,
+        burners: [],
+        burnerSnapshots: {}
+      });
+      const asset = { name: 'BTC', szDecimals: 4, maxLeverage: 40 };
+      const context = {
+        markPx: '125',
+        midPx: '125',
+        oraclePx: '125',
+        prevDayPx: '100',
+        dayNtlVlm: '1000',
+        openInterest: '10',
+        funding: '0'
+      };
+      mockFetchMetaAndAssetCtxs.mockResolvedValue({
+        meta: { universe: [asset] },
+        assetCtxs: [context],
+        markets: [
+          {
+            ...context,
+            assetIndex: 0,
+            coin: asset.name,
+            szDecimals: asset.szDecimals,
+            maxLeverage: asset.maxLeverage,
+            onlyIsolated: false,
+            change24hPct: 25,
+            fundingRate: context.funding,
+            nextFundingTime: Date.now() + 3_600_000
+          }
+        ]
+      });
+
+      render(<CoordinatorHarness />);
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(30_100);
+      });
+
+      const scope = buildAlertScopeKey('pk_coord', 'mainnet');
+      expect(useAlertsStore.getState().inboxByScope[scope] ?? []).toEqual(
+        expect.arrayContaining([expect.objectContaining({ ruleId: 'cold_perps_pct', kind: 'pct_move' })])
+      );
+    } finally {
+      mockFetchMetaAndAssetCtxs.mockReset().mockResolvedValue(emptyPerpsMarketContexts);
+      jest.useRealTimers();
+    }
+  });
+
   it('polls off-tab perps/predictions exposure, syncs encrypted remote inbox, and handles errors/locking', async () => {
     jest.useFakeTimers();
     try {
@@ -518,6 +638,50 @@ describe('useAlertsCoordinator', () => {
 
       unmount();
       expect(mockPredDispose).toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('delivers the same held settlement separately to each wallet account', async () => {
+    jest.useFakeTimers();
+    try {
+      mockPredOpen = true;
+      useAlertsStore.setState({ hydrated: true });
+      useAlertsStore.getState().setPreferences({ enabled: true, remotePushOptIn: false });
+      const setExposure = (address: `0x${string}`) => {
+        usePredictionsStore.setState({
+          burners: [{ index: 0, address, alias: 'Main', createdAt: 1 }],
+          hasAnyExposure: true,
+          wsStatus: 'disconnected',
+          burnerSnapshots: {},
+          settledOutcomes: {}
+        });
+      };
+      const readSettlements = (account: string) => {
+        const scope = buildAlertScopeKey(account, 'mainnet');
+        return (useAlertsStore.getState().inboxByScope[scope] ?? []).filter(item => item.kind === 'prediction_settled');
+      };
+
+      setExposure('0x1111111111111111111111111111111111111111');
+      render(<CoordinatorHarness />);
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(30_100);
+      });
+      expect(readSettlements('pk_coord')).toHaveLength(1);
+
+      act(() => {
+        useWalletStore.setState({
+          currentAccount: { ...useWalletStore.getState().currentAccount!, publicKey: 'pk_other_settler' }
+        });
+        setExposure('0x2222222222222222222222222222222222222222');
+      });
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(30_100);
+      });
+
+      expect(readSettlements('pk_other_settler')).toHaveLength(1);
+      expect(readSettlements('pk_coord')).toHaveLength(1);
     } finally {
       jest.useRealTimers();
     }

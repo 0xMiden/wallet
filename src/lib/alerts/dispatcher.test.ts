@@ -479,6 +479,41 @@ describe('alerts unified dispatcher & lockscreen privacy gate', () => {
     expect(secondSpot.triggerCount).toBe(2);
   });
 
+  it('does not reconcile a legacy one-shot fire that predates the latest rule edit', () => {
+    const context = { accountPublicKey: 'pk_legacy_edit', network: 'mainnet' };
+    const scope = buildAlertScopeKey(context.accountPublicKey, context.network);
+    const now = Date.now();
+    const rule = useAlertsStore.getState().addRule(
+      {
+        ...context,
+        kind: 'spot_price_target',
+        category: 'prices',
+        params: { symbol: 'BTC', direction: 'above', targetPrice: '50000' }
+      },
+      now - 4_000
+    );
+    useAlertsStore.getState().updateRule(scope, rule.id, {
+      params: { ...rule.params, targetPrice: '100000' },
+      updatedAt: now
+    });
+    const edited = useAlertsStore.getState().rulesByScope[scope]![0]!;
+    expect(edited.armRevision).not.toBe(rule.armRevision);
+
+    const event = {
+      id: 'evt_pre_edit',
+      ruleId: rule.id,
+      kind: 'price_target',
+      category: 'prices',
+      severity: 'normal',
+      createdAt: now - 1_000
+    } as const;
+    ingestRemoteInboxItem(event, null, context);
+    expect(useAlertsStore.getState().rulesByScope[scope]![0]).toMatchObject({ status: 'active', triggerCount: 0 });
+
+    ingestRemoteInboxItem({ ...event, id: 'evt_post_edit', createdAt: now + 1_000 }, null, context);
+    expect(useAlertsStore.getState().rulesByScope[scope]![0]).toMatchObject({ status: 'triggered', triggerCount: 1 });
+  });
+
   it.each([
     { eventRevision: 1, createdAt: 30_000, expectedStatus: 'active', expectedCount: 0, armed: true },
     { eventRevision: 2, createdAt: 10_000, expectedStatus: 'triggered', expectedCount: 1, armed: false }

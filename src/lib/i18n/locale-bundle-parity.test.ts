@@ -83,6 +83,14 @@ const msg = (bundle: Record<string, Entry>, key: string): string => {
 };
 
 describe('runtime locale bundles (the files src/i18n.ts actually renders from)', () => {
+  it.each(ALL_LOCALES)('labels the alert details action consistently in %s', locale => {
+    const flat = loadFlat(locale);
+    const messages = loadMessages(locale);
+    expect(flat.alertsActionReview).toBe(flat.viewDetails);
+    expect(msg(messages, 'alertsActionReview')).toBe(msg(messages, 'viewDetails'));
+    expect(messages.alertsActionReview?.englishSource).toBe('View Details');
+  });
+
   it('keeps the ordinary Japanese amount label translated', () => {
     expect(loadFlat('ja').amount).toBe('金額');
   });

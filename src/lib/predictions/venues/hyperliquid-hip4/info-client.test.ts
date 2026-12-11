@@ -90,6 +90,27 @@ describe('HIP-4 info client', () => {
     expect(book.noAsks).toEqual([{ px: '0.29', sz: '20', n: 1 }]);
   });
 
+  it.each([
+    ['0', 0],
+    ['1', 1],
+    ['', null],
+    [null, null]
+  ] as const)('keeps actual mark-only observations for odds alerts (%s)', (markPx, observedYesProbability) => {
+    const { outcomes } = normalizeHip4Markets(
+      { outcomes: [{ outcome: 5, name: 'Open market' }] },
+      [],
+      [
+        {
+          tokens: [{ index: 0, name: 'USDC' }, { index: 1, name: '#50' }],
+          universe: [{ index: 0, name: '#50/USDC', tokens: [1, 0] }]
+        },
+        [{ coin: '#50/USDC', midPx: null, markPx }]
+      ]
+    );
+    expect(outcomes).toHaveLength(1);
+    expect(outcomes[0]).toMatchObject({ yesPx: '0.5', observedYesProbability });
+  });
+
   it('normalizes sparse spot responses and groups open and settled outcomes together', () => {
     const { outcomes, groups } = normalizeHip4Markets(
       {

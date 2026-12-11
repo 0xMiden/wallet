@@ -145,6 +145,525 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     return loginRes.json as { accessToken: string; expiresIn: number; profileId: string };
   }
 
+  async function registerWorkerFixtureDevice(
+    accessToken: string,
+    deviceId: string,
+    options: {
+      platform?: 'ios' | 'android';
+      pushToken?: string;
+      e2eePublicKey?: string;
+      quietHours?: { enabled: boolean; startMin: number; endMin: number; timezone: string };
+      categories?: { prices: boolean; perps: boolean; predictions: boolean; wallet: boolean };
+    } = {}
+  ): Promise<void> {
+    const { platform = 'ios', e2eePublicKey = makeDeviceE2eeKeyPair().publicKeyB64Url, ...deviceOptions } = options;
+    const registration = await req(
+      'PUT',
+      '/v1/devices',
+      {
+        deviceId,
+        platform,
+        privacyMode: 'private',
+        e2eePublicKey,
+        ...deviceOptions
+      },
+      accessToken
+    );
+    expect(registration.status).toBe(200);
+  }
+
+  async function runScheduledWorkerFixture(scheduledEnv = env): Promise<void> {
+    const waitUntil = jest.fn<ExecutionContext['waitUntil']>();
+    await worker.scheduled({} as ScheduledController, scheduledEnv, { waitUntil } as unknown as ExecutionContext);
+    expect(waitUntil).toHaveBeenCalledTimes(1);
+    await waitUntil.mock.calls[0]![0];
+  }
+
+  it.each([
+    { side: 0, yesProbability: 0 },
+    { side: 1, yesProbability: 100 }
+  ])('fires a below target and rearms a repeating above target at 0% for side $side', async ({ side, yesProbability }) => {
+    const { accessToken, profileId } = await loginAs(makeIdentity(37));
+    const deviceId = 'fixture_f37_device';
+    await registerWorkerFixtureDevice(accessToken, deviceId);
+
+    const common = {
+      kind: 'prediction_odds_target',
+      category: 'predictions',
+      network: 'mainnet',
+      status: 'active',
+      updatedAt: nowMs
+    };
+    const sync = await req(
+      'PUT',
+      '/v1/rules/sync',
+      {
+        deviceId,
+        rules: [
+          {
+            ...common,
+            id: 'f37_fire',
+            params: { outcomeId: 101, side, direction: 'below', targetProbability: '20' }
+          },
+          {
+            ...common,
+            id: 'f37_rearm',
+            params: { outcomeId: 101, side, direction: 'above', targetProbability: '20', repeat: true }
+          }
+        ]
+      },
+      accessToken
+    );
+    expect(sync.status).toBe(200);
+    expect(
+      d1.db.prepare("UPDATE rules SET armed = 0 WHERE profile_id = ? AND rule_id = 'f37_rearm'").run(profileId).changes
+    ).toBe(1);
+
+    const result = await evaluateActiveRules(d1, env, { predictionOdds: { 101: yesProbability } }, nowMs, transports);
+    expect(result).toMatchObject({ evaluated: 2, triggered: 1, failed: 0 });
+    expect(
+      d1.db.prepare('SELECT rule_id, status, armed FROM rules WHERE profile_id = ? ORDER BY rule_id').all(profileId)
+    ).toEqual([
+      { rule_id: 'f37_fire', status: 'triggered', armed: 0 },
+      { rule_id: 'f37_rearm', status: 'active', armed: 1 }
+    ]);
+    expect(d1.db.prepare('SELECT rule_id FROM inbox_events WHERE profile_id = ?').all(profileId)).toEqual([
+      { rule_id: 'f37_fire' }
+    ]);
+
+    const laterYesProbability = side === 0 ? 25 : 75;
+    const repeat = await evaluateActiveRules(
+      d1,
+      env,
+      { predictionOdds: { 101: laterYesProbability } },
+      nowMs + 1_000,
+      transports
+    );
+    expect(repeat).toMatchObject({ evaluated: 1, triggered: 1, failed: 0 });
+    expect(
+      d1.db.prepare('SELECT rule_id FROM inbox_events WHERE profile_id = ? ORDER BY rule_id').all(profileId)
+    ).toEqual([{ rule_id: 'f37_fire' }, { rule_id: 'f37_rearm' }]);
+  });
+
+  it('keeps numeric prediction endpoints without coercing missing provider odds to zero', async () => {
+    const { accessToken, profileId } = await loginAs(makeIdentity(37));
+    const deviceId = 'fixture_f37_quotes';
+    await registerWorkerFixtureDevice(accessToken, deviceId);
+    const sync = await req(
+      'PUT',
+      '/v1/rules/sync',
+      {
+        deviceId,
+        rules: [{
+          id: 'f37_provider',
+          kind: 'prediction_odds_target',
+          category: 'predictions',
+          network: 'mainnet',
+          params: { outcomeId: 41, side: 0, direction: 'below', targetProbability: '20' },
+          updatedAt: nowMs
+        }]
+      },
+      accessToken
+    );
+    expect(sync.status).toBe(200);
+    const rules = d1.db.prepare('SELECT * FROM rules WHERE profile_id = ?').all(profileId) as unknown as RuleRecord[];
+    expect(rules).toHaveLength(1);
+
+    const provider = jest.fn<typeof fetch>(async (_input, init) => {
+      const { type } = JSON.parse(String(init?.body)) as { type: string };
+      if (type === 'outcomeMeta') {
+        return Response.json({
+          outcomes: [
+            { outcome: 41, yesPx: '0' },
+            { outcome: 42, yesPx: 1 },
+            { outcome: 43, yesPx: null },
+            { outcome: 44, yesPx: ' ' },
+            { outcome: 45, yesPx: false },
+            { outcome: 46 },
+            { outcome: 47 },
+            { outcome: 48 }
+          ]
+        });
+      }
+      if (type === 'spotMetaAndAssetCtxs') {
+        return Response.json([{}, [
+          { coin: '#460', midPx: null, markPx: null },
+          { coin: '#470', midPx: '', markPx: null },
+          { coin: '#480', midPx: null, markPx: '0' }
+        ]]);
+      }
+      throw new Error('Unexpected prediction provider request');
+    });
+
+    const result = await resolveCronMarketData(rules, provider);
+    expect(provider).toHaveBeenCalledTimes(2);
+    expect(result.predictionOddsByNetwork?.mainnet).toEqual({ 41: 0, 42: 100, 48: 0 });
+  });
+
+  it('keeps zero spot and perp prices invalid for threshold alerts', async () => {
+    const { accessToken, profileId } = await loginAs(makeIdentity(37));
+    const deviceId = 'fixture_f37_prices';
+    await registerWorkerFixtureDevice(accessToken, deviceId);
+    const sync = await req(
+      'PUT',
+      '/v1/rules/sync',
+      {
+        deviceId,
+        rules: [
+          {
+            id: 'f37_spot',
+            kind: 'spot_price_target',
+            category: 'prices',
+            network: 'mainnet',
+            params: { symbol: 'BTC', direction: 'below', targetPrice: '100' },
+            updatedAt: nowMs
+          },
+          {
+            id: 'f37_perp',
+            kind: 'perps_price_target',
+            category: 'perps',
+            network: 'mainnet',
+            params: { coin: 'ETH', direction: 'below', targetPrice: '100' },
+            updatedAt: nowMs
+          }
+        ]
+      },
+      accessToken
+    );
+    expect(sync.status).toBe(200);
+
+    const result = await evaluateActiveRules(
+      d1, env, { spotPrices: { BTC: { price: 0 } }, perpsMids: { ETH: 0 } }, nowMs, transports
+    );
+    expect(result).toMatchObject({ evaluated: 2, triggered: 0, failed: 0 });
+    expect(
+      d1.db.prepare('SELECT rule_id, status, armed FROM rules WHERE profile_id = ? ORDER BY rule_id').all(profileId)
+    ).toEqual([
+      { rule_id: 'f37_perp', status: 'active', armed: 1 },
+      { rule_id: 'f37_spot', status: 'active', armed: 1 }
+    ]);
+    expect(d1.db.prepare('SELECT rule_id FROM inbox_events WHERE profile_id = ?').all(profileId)).toEqual([]);
+  });
+
+  it.each([
+    { scenario: 'healthy', krakenStatus: 0, providerFailures: 0 },
+    { scenario: 'HTTP rejection', krakenStatus: 429, providerFailures: 1 },
+    { scenario: 'API rate limit', krakenStatus: 200, providerFailures: 1 }
+  ])('reports scheduled market outcomes for $scenario', async ({ krakenStatus, providerFailures }) => {
+    const { accessToken, profileId } = await loginAs(makeIdentity(38));
+    const deviceId = 'fixture_f38_device';
+    await registerWorkerFixtureDevice(accessToken, deviceId);
+    const sync = await req(
+      'PUT',
+      '/v1/rules/sync',
+      {
+        deviceId,
+        rules: [{
+          id: 'f38_spot',
+          kind: 'spot_price_target',
+          category: 'prices',
+          network: 'mainnet',
+          params: { symbol: 'BTC', direction: 'above', targetPrice: '100000' },
+          updatedAt: nowMs
+        }]
+      },
+      accessToken
+    );
+    expect(sync.status).toBe(200);
+
+    const providerError = 'EAPI:Rate limit exceeded';
+    const hosts: string[] = [];
+    const marketFetch = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const host = new URL(String(input)).hostname;
+      hosts.push(host);
+      if (host === 'data-api.binance.vision') {
+        return krakenStatus === 0
+          ? Response.json([{ symbol: 'BTCUSDT', lastPrice: '95000' }])
+          : new Response('redact-fixture-provider-body', { status: 500 });
+      }
+      if (host === 'api.kraken.com') {
+        return krakenStatus === 200
+          ? Response.json({ error: [providerError] })
+          : new Response('redact-fixture-rate-limit-body', { status: krakenStatus });
+      }
+      throw new Error('Unexpected scheduled provider request');
+    });
+    const info = jest.spyOn(console, 'info').mockImplementation(() => {});
+    try {
+      await runScheduledWorkerFixture();
+      expect(hosts).toEqual(krakenStatus === 0 ? ['data-api.binance.vision'] : [
+        'data-api.binance.vision', 'api.kraken.com'
+      ]);
+      expect(d1.db.prepare('SELECT status, armed, last_fired_at FROM rules WHERE profile_id = ?').get(profileId))
+        .toEqual({ status: 'active', armed: 1, last_fired_at: null });
+      expect(d1.db.prepare('SELECT event_id FROM inbox_events WHERE profile_id = ?').all(profileId)).toEqual([]);
+      expect(info.mock.calls).toEqual([
+        ['alerts-push scheduled evaluation', {
+          ruleFailures: 0,
+          deliveryFailures: 0,
+          quietHoursSuppressed: 0,
+          providerFailures,
+          budgetDeferrals: 0
+        }]
+      ]);
+    } finally {
+      info.mockRestore();
+      marketFetch.mockRestore();
+    }
+  });
+
+  it('emits distinct counts from one real scheduled delivery', async () => {
+    const { accessToken, profileId } = await loginAs(makeIdentity(39));
+    const deviceId = 'fixture_f39_429';
+    const failingDevices = [
+      { device: deviceId, token: VALID_APNS_TOKEN_A, status: 429 },
+      { device: 'fixture_f39_500', token: VALID_APNS_TOKEN_B, status: 500 }
+    ];
+    for (const { device, token } of failingDevices) {
+      await registerWorkerFixtureDevice(accessToken, device, { pushToken: token });
+    }
+    for (const suffix of ['c', 'd', 'e']) {
+      await registerWorkerFixtureDevice(accessToken, `fixture_f39_quiet_${suffix}`, {
+        pushToken: suffix.repeat(64),
+        quietHours: { enabled: true, startMin: 0, endMin: 0, timezone: 'UTC' }
+      });
+    }
+    const common = {
+      kind: 'spot_price_target',
+      category: 'prices',
+      network: 'mainnet',
+      params: { symbol: 'BTC', direction: 'above', targetPrice: '90000' },
+      updatedAt: nowMs
+    };
+    const sync = await req(
+      'PUT',
+      '/v1/rules/sync',
+      { deviceId, rules: [{ ...common, id: 'f39_broken_rule' }, { ...common, id: 'f39_triggered_rule' }] },
+      accessToken
+    );
+    expect(sync.status).toBe(200);
+    const brokenRule = d1.db.prepare("UPDATE rules SET params_json = ? WHERE profile_id = ? AND rule_id = 'f39_broken_rule'")
+      .run('{fixture_private_invalid_json', profileId);
+    expect(brokenRule.changes).toBe(1);
+
+    const attemptedStatuses: number[] = [];
+    const fetchFixture = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const url = new URL(String(input));
+      if (url.hostname === 'data-api.binance.vision') {
+        return Response.json([{ symbol: 'BTCUSDT', lastPrice: '95000' }]);
+      }
+      const device = failingDevices.find(({ token }) => url.pathname === `/3/device/${token}`);
+      if (device && url.hostname === 'api.push.apple.com') {
+        attemptedStatuses.push(device.status);
+        return new Response('fixture_private_push_error', { status: device.status });
+      }
+      throw new Error('Unexpected scheduled provider request');
+    });
+    const info = jest.spyOn(console, 'info').mockImplementation(() => {});
+    try {
+      await runScheduledWorkerFixture();
+      expect(attemptedStatuses.sort()).toEqual([429, 500]);
+      expect(d1.db.prepare('SELECT rule_id FROM inbox_events WHERE profile_id = ?').all(profileId)).toEqual([
+        { rule_id: 'f39_triggered_rule' }
+      ]);
+      expect(
+        d1.db.prepare(
+          'SELECT rule_id, status, armed FROM rules WHERE profile_id = ? ORDER BY rule_id'
+        ).all(profileId)
+      ).toEqual([
+        { rule_id: 'f39_broken_rule', status: 'active', armed: 1 },
+        { rule_id: 'f39_triggered_rule', status: 'triggered', armed: 0 }
+      ]);
+      expect(info.mock.calls).toEqual([
+        ['alerts-push scheduled evaluation', {
+          ruleFailures: 1,
+          deliveryFailures: 2,
+          quietHoursSuppressed: 3
+        }]
+      ]);
+    } finally {
+      info.mockRestore();
+      fetchFixture.mockRestore();
+    }
+  });
+
+  it('keeps the exact alert origin when the originating rules are edited or deleted', async () => {
+    const alertIdentity = makeIdentity(45);
+    const { accessToken, profileId } = await loginAs(alertIdentity);
+    const deviceId = 'fixture_f45_ios';
+    await registerWorkerFixtureDevice(accessToken, deviceId, { pushToken: VALID_APNS_TOKEN_A });
+    await registerWorkerFixtureDevice(accessToken, 'fixture_f45_android', {
+      platform: 'android', pushToken: VALID_FCM_TOKEN
+    });
+    const changedScope = '1'.repeat(64);
+    const deletedScope = '2'.repeat(64);
+    const common = {
+      kind: 'spot_price_target',
+      category: 'prices',
+      params: { symbol: 'BTC', direction: 'above', targetPrice: '90000' },
+      status: 'active',
+      updatedAt: nowMs,
+      clientRevision: 11,
+      armRevision: 11
+    };
+    const changedRule = {
+      ...common, id: 'f45_edited', network: 'testnet', accountRef: changedScope
+    };
+    const deletedRule = {
+      ...common, id: 'f45_deleted', network: 'mainnet', accountRef: deletedScope
+    };
+    const sync = (rules: Array<typeof changedRule>) =>
+      req('PUT', '/v1/rules/sync', { deviceId, rules }, accessToken);
+    expect((await sync([changedRule, deletedRule])).status).toBe(200);
+    const fired = await evaluateActiveRules(
+      d1, env, { spotPrices: { BTC: { price: 95_000 } } }, nowMs + 1_000, transports
+    );
+    expect(fired.triggered).toBe(2);
+    const sentViaApns = apnsCalls.map(call => call.body as { eventId: string; ruleId: string });
+    const sentViaFcm = fcmCalls.filter(call => call.url.includes('messages:send')).map(call =>
+      (JSON.parse(call.body ?? '{}') as { message: { data: { eventId: string; ruleId: string } } }).message.data
+    );
+    for (const sent of [sentViaApns, sentViaFcm]) {
+      expect(sent.map(message => message.ruleId).sort()).toEqual(['f45_deleted', 'f45_edited']);
+      expect(JSON.stringify(sent)).not.toContain(changedScope);
+      expect(JSON.stringify(sent)).not.toContain(deletedScope);
+      expect(JSON.stringify(sent)).not.toContain(alertIdentity.pub);
+      expect(sent.every(message => !Object.hasOwn(message, 'accountPublicKey'))).toBe(true);
+    }
+
+    nowMs += 2_000;
+    expect((await sync([
+      { ...changedRule, network: 'mainnet', clientRevision: 12, armRevision: 12, updatedAt: nowMs },
+      deletedRule
+    ])).status).toBe(200);
+    const removed = await req('DELETE', '/v1/rules/f45_deleted', { clientRevision: 12 }, accessToken);
+    expect(removed.status).toBe(200);
+    expect(d1.db.prepare(
+      'SELECT rule_id, network, arm_rev FROM rules WHERE profile_id = ? ORDER BY rule_id'
+    ).all(profileId)).toEqual([{ rule_id: 'f45_edited', network: 'mainnet', arm_rev: 12 }]);
+
+    const inbox = await req('GET', `/v1/inbox?deviceId=${deviceId}`, undefined, accessToken);
+    expect(inbox.status).toBe(200);
+    expect(inbox.json.profileId).toBe(profileId);
+    expect(inbox.json.items).toHaveLength(2);
+    expect(inbox.json.items).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        id: sentViaApns.find(message => message.ruleId === 'f45_edited')!.eventId,
+        ruleId: 'f45_edited',
+        ruleArmRev: 11,
+        originNetwork: 'testnet',
+        accountRef: changedScope
+      }),
+      expect.objectContaining({
+        id: sentViaApns.find(message => message.ruleId === 'f45_deleted')!.eventId,
+        ruleId: 'f45_deleted',
+        ruleArmRev: 11,
+        originNetwork: 'mainnet',
+        accountRef: deletedScope
+      })
+    ]));
+    expect(JSON.stringify(inbox.json)).not.toContain(alertIdentity.pub);
+    expect(inbox.json.items.every((item: unknown) => item !== null && typeof item === 'object' &&
+      !Object.hasOwn(item, 'accountPublicKey'))).toBe(true);
+  });
+
+  it('preserves a saved rule while its category is disabled and resumes APNs and FCM after enable', async () => {
+    const { accessToken, profileId } = await loginAs(makeIdentity(51));
+    const deviceId = 'fixture_f51_ios';
+    const devices = [
+      {
+        deviceId,
+        platform: 'ios' as const,
+        pushToken: VALID_APNS_TOKEN_A,
+        e2eePublicKey: makeDeviceE2eeKeyPair().publicKeyB64Url
+      },
+      {
+        deviceId: 'fixture_f51_android',
+        platform: 'android' as const,
+        pushToken: VALID_FCM_TOKEN,
+        e2eePublicKey: makeDeviceE2eeKeyPair().publicKeyB64Url
+      }
+    ];
+    const categories = { prices: true, perps: true, predictions: true, wallet: true };
+    const registerBoth = async (options?: typeof categories) => {
+      for (const device of devices) {
+        await registerWorkerFixtureDevice(accessToken, device.deviceId, {
+          platform: device.platform,
+          pushToken: device.pushToken,
+          e2eePublicKey: device.e2eePublicKey,
+          ...(options ? { categories: options } : {})
+        });
+      }
+    };
+    await registerBoth(categories);
+
+    const sync = await req(
+      'PUT',
+      '/v1/rules/sync',
+      {
+        deviceId,
+        rules: [
+          {
+            id: 'f51_saved_price',
+            kind: 'spot_price_target',
+            category: 'prices',
+            network: 'mainnet',
+            params: { symbol: 'BTC', direction: 'above', targetPrice: '90000' },
+            updatedAt: nowMs,
+            clientRevision: 23,
+            armRevision: 17
+          },
+          {
+            id: 'f51_other_category',
+            kind: 'prediction_odds_target',
+            category: 'predictions',
+            network: 'mainnet',
+            params: { outcomeId: 101, side: 0, direction: 'above', targetProbability: '70' },
+            updatedAt: nowMs,
+            clientRevision: 24,
+            armRevision: 18
+          }
+        ]
+      },
+      accessToken
+    );
+    expect(sync.status).toBe(200);
+    const savedRule = () => d1.db.prepare(
+      "SELECT status, armed, last_fired_at, client_rev, arm_rev FROM rules WHERE profile_id = ? AND rule_id = 'f51_saved_price'"
+    ).get(profileId);
+    const previouslySaved = { status: 'active', armed: 1, last_fired_at: null, client_rev: 23, arm_rev: 17 };
+    expect(savedRule()).toEqual(previouslySaved);
+
+    await registerBoth({ ...categories, prices: false });
+    // An older client can refresh its existing registration without clearing the stored opt-out.
+    await registerBoth();
+    const quotes = { spotPrices: { BTC: { price: 95_000 } }, predictionOdds: { 101: 82 } };
+    const deliveredRuleIds = () => ({
+      apns: apnsCalls.map(call => call.body.ruleId),
+      fcm: fcmCalls.filter(call => call.url.includes('messages:send')).map(call =>
+        (JSON.parse(call.body ?? '{}') as { message: { data: { ruleId: string } } }).message.data.ruleId
+      )
+    });
+    const disabled = await evaluateActiveRules(d1, env, quotes, nowMs, transports);
+    expect(deliveredRuleIds()).toEqual({ apns: ['f51_other_category'], fcm: ['f51_other_category'] });
+    expect(disabled.triggered).toBe(1);
+    expect(savedRule()).toEqual(previouslySaved);
+    expect(d1.db.prepare('SELECT rule_id FROM inbox_events WHERE profile_id = ?').all(profileId)).toEqual([
+      { rule_id: 'f51_other_category' }
+    ]);
+
+    await registerBoth(categories);
+    const resumed = await evaluateActiveRules(d1, env, quotes, nowMs + 1_000, transports);
+    expect(resumed.triggered).toBe(1);
+    expect(deliveredRuleIds()).toEqual({
+      apns: ['f51_other_category', 'f51_saved_price'],
+      fcm: ['f51_other_category', 'f51_saved_price']
+    });
+    expect(savedRule()).toEqual({
+      ...previouslySaved, status: 'triggered', armed: 0, last_fired_at: nowMs + 1_000
+    });
+  });
+
   it('refuses login when the profile upsert returns no row', async () => {
     const existingIdentity = makeIdentity(4);
     const inserted = await loginAs(existingIdentity);

@@ -81,12 +81,15 @@ it('upgrades the published alerts schema without losing existing rules or inbox 
     const columns = (table: string) =>
       db.prepare('SELECT name FROM pragma_table_info(?)').all(table).map(row => row.name);
     expect({
+      deviceColumns: columns('devices'),
       ruleColumns: columns('rules'),
       inboxColumns: columns('inbox_events'),
       lockColumns: columns('cron_locks'),
       schemaObjects: db.prepare('SELECT name FROM sqlite_schema').all().map(row => row.name)
     }).toEqual({
+      deviceColumns: expect.arrayContaining(['category_prefs_json']),
       ruleColumns: expect.arrayContaining([
+        'account_ref',
         'owner_device_id',
         'reactivated_at',
         'client_rev',
@@ -94,7 +97,7 @@ it('upgrades the published alerts schema without losing existing rules or inbox 
         'arm_rev',
         'client_updated_at'
       ]),
-      inboxColumns: expect.arrayContaining(['rule_arm_rev']),
+      inboxColumns: expect.arrayContaining(['rule_arm_rev', 'origin_network', 'account_ref']),
       lockColumns: expect.arrayContaining(['lease_token']),
       schemaObjects: expect.arrayContaining(['inbox_event_acks', 'cron_progress', 'batch_assert', 'trg_batch_assert'])
     });
@@ -112,6 +115,12 @@ it('upgrades the published alerts schema without losing existing rules or inbox 
       { profile_id: 'p', event_id: 'seen', device_id: 'one', acked_at: 30 },
       { profile_id: 'p', event_id: 'seen', device_id: 'two', acked_at: 30 }
     ]);
+    const legacyOrigin = db.prepare('SELECT origin_network, account_ref FROM inbox_events WHERE event_id = ?').get('seen');
+    expect(legacyOrigin).toEqual({ origin_network: null, account_ref: null });
+    expect(db.prepare('SELECT account_ref FROM rules WHERE rule_id = ?').get('r')).toEqual({ account_ref: null });
+    expect(db.prepare('SELECT category_prefs_json FROM devices WHERE device_id = ?').get('one')).toEqual({
+      category_prefs_json: null
+    });
     expect(() => db.exec("INSERT INTO batch_assert (code) VALUES ('stale batch')")).toThrow('stale batch');
   } finally {
     db.close();

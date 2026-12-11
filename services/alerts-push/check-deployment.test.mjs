@@ -46,6 +46,16 @@ test('checkAlertsDeployment rejects an OK HTTP response without boolean health',
   );
 });
 
+test('checkAlertsDeployment rejects a different healthy service', async () => {
+  await assert.rejects(
+    checkAlertsDeployment({
+      endpoint: 'https://alerts.bread.example',
+      fetchImpl: async () => new Response(JSON.stringify({ ok: true, service: 'other-service' }), { status: 200 })
+    }),
+    /returned unhealthy payload/
+  );
+});
+
 test('docs/alerts-push-release.md documents exact Worker Env secret names', () => {
   const doc = fs.readFileSync(path.join(ROOT_DIR, 'docs/alerts-push-release.md'), 'utf8');
   const types = fs.readFileSync(path.join(ROOT_DIR, 'services/alerts-push/src/types.ts'), 'utf8');

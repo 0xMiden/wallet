@@ -5,6 +5,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
 import { usePerpsStore } from 'lib/perps/store';
 import type { PerpsMarket } from 'lib/perps/types';
+import { HistoryAction, navigate } from 'lib/woozie';
 
 import { PerpsPositionDetail } from '../PerpsPositionDetail';
 
@@ -13,14 +14,36 @@ jest.mock('react-i18next', () => ({
     t: (key: string, vars?: Record<string, unknown>) => (vars ? `${key}:${JSON.stringify(vars)}` : key)
   })
 }));
-jest.mock('lib/woozie', () => ({ goBack: jest.fn(), navigate: jest.fn() }));
+let mockAlertLocation = { pathname: '', search: '' };
+jest.mock('lib/woozie', () => ({
+  HistoryAction: { Replace: 'replacestate' },
+  goBack: jest.fn(),
+  navigate: jest.fn()
+}));
+jest.mock('screens/alerts/useAlertLocation', () => ({ useAlertLocation: () => mockAlertLocation }));
 jest.mock('lib/mobile/haptics', () => ({
   hapticLight: jest.fn(),
   hapticSelection: jest.fn(),
   hapticMedium: jest.fn()
 }));
 jest.mock('lib/ui/drawer', () => ({
-  Drawer: ({ open, children }: { open?: boolean; children: React.ReactNode }) => (open ? <div>{children}</div> : null),
+  Drawer: ({
+    open,
+    onOpenChange,
+    children
+  }: {
+    open?: boolean;
+    onOpenChange?: (nextOpen: boolean) => void;
+    children: React.ReactNode;
+  }) =>
+    open ? (
+      <div>
+        {children}
+        <button type="button" onClick={() => onOpenChange?.(false)}>
+          Dismiss drawer
+        </button>
+      </div>
+    ) : null,
   DrawerContent: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   DrawerHeader: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   DrawerTitle: ({ children }: { children: React.ReactNode }) => <h2>{children}</h2>
@@ -73,6 +96,7 @@ describe('PerpsPositionDetail', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockCloseOnly = false;
+    mockAlertLocation = { pathname: '', search: '' };
     usePerpsStore.setState({
       markets: [BTC_MARKET],
       mids: { BTC: '98000' },
@@ -130,6 +154,46 @@ describe('PerpsPositionDetail', () => {
 
     fireEvent.click(screen.getByTestId('perps-position-close-btn'));
     expect(screen.getByTestId('perps-close-drawer-submit')).toBeInTheDocument();
+  });
+
+  it('reopens the close drawer when the same action URL is visited again', () => {
+    const pathname = '/perps/position/BTC';
+    const search = '?action=close';
+    mockAlertLocation = { pathname, search };
+    const { rerender } = render(<PerpsPositionDetail coin="BTC" />);
+
+    expect(screen.getByTestId('perps-close-drawer-submit')).toBeInTheDocument();
+    expect(navigate).toHaveBeenCalledWith(pathname, HistoryAction.Replace);
+
+    mockAlertLocation = { pathname, search: '' };
+    rerender(<PerpsPositionDetail coin="BTC" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss drawer' }));
+    expect(screen.queryByTestId('perps-close-drawer-submit')).not.toBeInTheDocument();
+
+    mockAlertLocation = { pathname, search };
+    rerender(<PerpsPositionDetail coin="BTC" />);
+
+    expect(screen.getByTestId('perps-close-drawer-submit')).toBeInTheDocument();
+    expect(navigate).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps an unbound legacy margin alert from targeting the currently selected burner', () => {
+    const state = usePerpsStore.getState();
+    const address = '0x2222222222222222222222222222222222222222';
+    const burner = { ...state.burners[0]!, index: 1, address };
+    usePerpsStore.setState({
+      activeBurnerIndex: 1,
+      burners: [...state.burners, burner],
+      burnerSnapshots: {
+        ...state.burnerSnapshots,
+        1: { ...state.burnerSnapshots[0]!, burnerIndex: 1, address }
+      }
+    });
+    mockAlertLocation = { pathname: '/perps/position/BTC', search: '?action=add-margin&alertId=evt_old_margin' };
+    render(<PerpsPositionDetail coin="BTC" />);
+
+    expect(screen.getByTestId('perps-position-margin-btn')).toBeInTheDocument();
+    expect(screen.queryByTestId('perps-margin-drawer-submit')).not.toBeInTheDocument();
   });
 
   it('disables Reverse in Close-Only Safe Mode while keeping Close enabled', () => {
