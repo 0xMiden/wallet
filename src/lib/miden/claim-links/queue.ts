@@ -10,7 +10,7 @@ import { NoteTypeEnum } from 'lib/miden/types';
 import { isExtension } from 'lib/platform';
 import { withRequestTimeout } from 'lib/remote-json';
 import { b64ToU8, u8ToB64 } from 'lib/shared/helpers';
-import { WalletMessageType, WalletStatus } from 'lib/shared/types';
+import { WalletMessageType, type WalletResponse, WalletStatus } from 'lib/shared/types';
 import { getIntercom } from 'lib/store';
 
 import { computePackId, limbsToBytes32 } from './crypto';
@@ -86,9 +86,14 @@ export interface ClaimPacketAvailability {
 
 export async function getClaimPacketSyncHeight(): Promise<number> {
   try {
-    const response = await getIntercom().request({
-      type: WalletMessageType.GetClaimPacketSyncHeightRequest
-    });
+    const response = await withRequestTimeout<WalletResponse>(5_000, signal =>
+      new Promise((resolve, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+        void getIntercom()
+          .request({ type: WalletMessageType.GetClaimPacketSyncHeightRequest }, { rejectOnDisconnect: true, signal })
+          .then(resolve, reject);
+      })
+    );
     if (response.type === WalletMessageType.GetClaimPacketSyncHeightResponse) {
       return response.syncHeight;
     }
