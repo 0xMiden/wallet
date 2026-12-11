@@ -4,7 +4,7 @@ import { act, render, renderHook, waitFor } from '@testing-library/react';
 
 import { ALERT_FILL_COALESCE_WINDOW_MS } from 'lib/alerts/constants';
 import { registerPlatformNotificationSink } from 'lib/alerts/dispatcher';
-import { useAlertsStore } from 'lib/alerts/store';
+import { flushAlertsPersistence, useAlertsStore } from 'lib/alerts/store';
 import { usePerpsStore } from 'lib/perps/store';
 import { resetFetchUserRoleRateLimiterForTests } from 'lib/perps/use-perps-exposure-bootstrap';
 import { useWalletStore } from 'lib/store';
@@ -713,18 +713,13 @@ describe('usePerpsRuntime', () => {
     'only sends a buffered fill for its live network when the wallet %s',
     async transition => {
       jest.useFakeTimers();
-      const previousAlerts = useAlertsStore.getState();
+      const previousPreferences = useAlertsStore.getState().preferences;
       const sink = jest.fn(async () => {});
       registerPlatformNotificationSink(sink);
-      useAlertsStore.setState({
-        inboxByScope: {},
-        dedupLedger: {},
-        preferences: {
-          ...previousAlerts.preferences,
-          enabled: true,
-          categories: { ...previousAlerts.preferences.categories, perps: true },
-          quietHours: { ...previousAlerts.preferences.quietHours, enabled: false }
-        }
+      useAlertsStore.getState().setPreferences({
+        enabled: true,
+        categories: { ...previousPreferences.categories, perps: true },
+        quietHours: { ...previousPreferences.quietHours, enabled: false }
       });
       mockNetwork = 'testnet';
       const bufferedBody = `${transition}: buffered fill`;
@@ -743,7 +738,7 @@ describe('usePerpsRuntime', () => {
           capturedAlertNotify!(fill);
           capturedAlertNotify!({ ...fill, idOffset: idOffset + 1, body: bufferedBody });
         });
-        expect(sink).toHaveBeenCalledTimes(1);
+        await waitFor(() => expect(sink).toHaveBeenCalledTimes(1));
         sink.mockClear();
 
         if (transition === 'switches networks') {
@@ -757,17 +752,18 @@ describe('usePerpsRuntime', () => {
           await jest.advanceTimersByTimeAsync(ALERT_FILL_COALESCE_WINDOW_MS);
         });
 
+        const shouldDeliver = transition === 'stays on the same network';
+        await waitFor(() => expect(sink).toHaveBeenCalledTimes(shouldDeliver ? 1 : 0));
         const inbox = useAlertsStore.getState().inboxByScope['mid1acct:testnet'] ?? [];
         const buffered = inbox.filter(item => item.detailedBody === bufferedBody);
-        const shouldDeliver = transition === 'stays on the same network';
-        expect(sink).toHaveBeenCalledTimes(shouldDeliver ? 1 : 0);
         const expected = shouldDeliver ? [['testnet', 'perps_fill']] : [];
         expect(buffered.map(item => [item.network, item.kind])).toEqual(expected);
       } finally {
         view.unmount();
         usePerpsStore.getState().resetOnLock();
         registerPlatformNotificationSink(null);
-        useAlertsStore.setState(previousAlerts);
+        useAlertsStore.getState().setPreferences(previousPreferences);
+        await flushAlertsPersistence();
         mockNetwork = 'mainnet';
         jest.useRealTimers();
       }
@@ -1226,17 +1222,13 @@ describe('usePerpsRuntime', () => {
         });
       });
 
-      // Immediate first emission + delayed batch summary after 4s window (not 3 separate buzzes)
-      await act(async () => {
-        for (let i = 0; i < 4; i++) await Promise.resolve();
-      });
-      expect(sink).toHaveBeenCalledTimes(1);
+      // A leading fill, followed by one batched notification after the coalescing window.
+      await waitFor(() => expect(sink).toHaveBeenCalledTimes(1));
 
       await act(async () => {
-        jest.advanceTimersByTime(4_100);
-        for (let i = 0; i < 4; i++) await Promise.resolve();
+        await jest.advanceTimersByTimeAsync(ALERT_FILL_COALESCE_WINDOW_MS);
       });
-      expect(sink).toHaveBeenCalledTimes(2);
+      await waitFor(() => expect(sink).toHaveBeenCalledTimes(2));
       expect(sink.mock.calls[1]?.[0]?.body).toBe('Multiple orders filled.');
       const inboxItems = Object.values(useAlertsStore.getState().inboxByScope).flat() as Array<{
         detailedBody: string;
@@ -1255,14 +1247,19 @@ describe('usePerpsRuntime', () => {
           route: '/perps/market/BTC'
         });
       });
-      expect(mockShowPerpsAlertNotification).toHaveBeenCalledWith(
-        4,
-        'Bread',
-        'An order was filled.',
-        '/perps/market/BTC'
+      await waitFor(() =>
+        expect(mockShowPerpsAlertNotification).toHaveBeenCalledWith(
+          4,
+          'Bread',
+          'An order was filled.',
+          '/perps/market/BTC'
+        )
       );
+      expect(mockShowPerpsAlertNotification).toHaveBeenCalledTimes(1);
+      expect(sink).toHaveBeenCalledTimes(2);
       unmount();
     } finally {
+      registerPlatformNotificationSink(null);
       jest.useRealTimers();
     }
   });
