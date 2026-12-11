@@ -539,7 +539,7 @@ export async function handlePushAlertsActionEvent(event: PushAlertsNativeAction)
     void handleAlertNotificationTap({
       route: safeRoute,
       alertId: event.alertId,
-      onNavigate: dest => navigate(dest)
+      onNavigate: () => {}
     });
   });
 }

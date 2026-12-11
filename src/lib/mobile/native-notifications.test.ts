@@ -850,8 +850,13 @@ describe('native-notifications', () => {
         await setupNotificationTapListener();
         expect(actionCb).not.toBeNull();
         useAlertsStore.setState({ hydrated: false });
+        jest.mocked(navigate).mockClear();
         actionCb!({ type: 'navigate', route: '/perps' });
-        await jest.advanceTimersByTimeAsync(300);
+        await jest.advanceTimersByTimeAsync(199);
+        expect(navigate).not.toHaveBeenCalled();
+        await jest.advanceTimersByTimeAsync(1);
+        expect(navigate).toHaveBeenCalledTimes(1);
+        expect(navigate).toHaveBeenCalledWith('/perps');
         expect(InAppBrowser.closeAll).toHaveBeenCalled();
 
         // Additional branch coverage: already granted PushAlerts, non-Error throw on registerForPush,
