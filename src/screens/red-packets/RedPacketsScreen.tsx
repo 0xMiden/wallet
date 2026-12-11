@@ -50,6 +50,7 @@ export const RedPacketsScreen: FC = () => {
   const activeNetwork = useRef(network);
   activeNetwork.current = network;
   const refreshInFlight = useRef<{ id: symbol; network?: ClaimPacketNetwork; request: Promise<void> }>();
+  const unstagedPacketIds = useRef(new Set<string>());
   const [packets, setPackets] = useState<IClaimPacketRecord[]>([]);
   const [knownHeight, setKnownHeight] = useState<{ network: ClaimPacketNetwork; block: number }>();
   const currentBlock = knownHeight?.network === network ? (knownHeight?.block ?? 0) : 0;
@@ -96,10 +97,14 @@ export const RedPacketsScreen: FC = () => {
           if (
             packet.network === network &&
             packet.role === 'sent' &&
+            !unstagedPacketIds.current.has(packet.packId) &&
             packet.slots.length > 0 &&
             packet.slots.every(s => s.status === 'claimed' || s.status === 'expired' || s.status === 'reclaimed')
           ) {
-            void unstageIMessagePacket(packet.packId).catch(() => {});
+            unstagedPacketIds.current.add(packet.packId);
+            void unstageIMessagePacket(packet.packId).then(unstaged => {
+              if (!unstaged) unstagedPacketIds.current.delete(packet.packId);
+            });
           }
         }
       } catch (error) {

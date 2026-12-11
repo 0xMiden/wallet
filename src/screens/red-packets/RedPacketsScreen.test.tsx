@@ -16,7 +16,7 @@ jest.mock('lib/miden/claim-links/transport', () => ({
   createClaimHistorySpentLookup: (network: string) => mockCreateClaimHistorySpentLookup(network)
 }));
 
-const mockUnstageIMessagePacket = jest.fn<Promise<void>, [string]>(async () => undefined);
+const mockUnstageIMessagePacket = jest.fn<Promise<boolean>, [string]>(async () => true);
 jest.mock('lib/miden/claim-links/share', () => ({
   unstageIMessagePacket: (packId: string) => mockUnstageIMessagePacket(packId)
 }));
@@ -200,6 +200,7 @@ describe('RedPacketsScreen', () => {
         jest.advanceTimersByTime(30_000);
       });
       expect(screen.queryByTestId('reclaim-packet-pack-sent-1')).toBeInTheDocument();
+      expect(mockUnstageIMessagePacket).toHaveBeenCalledTimes(1);
     } finally {
       jest.useRealTimers();
     }

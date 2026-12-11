@@ -99,12 +99,13 @@ export async function clearStagedIMessagePackets(): Promise<void> {
 }
 
 /** Unstages a specific pack from iOS App Group storage once all slots are terminal. */
-export async function unstageIMessagePacket(packId: string): Promise<void> {
-  if (!checkIsIOS() || !packId) return;
+export async function unstageIMessagePacket(packId: string): Promise<boolean> {
+  if (!checkIsIOS() || !packId) return true;
   try {
-    await RedPacketBridge.unstagePacket({ packId });
+    return Boolean((await RedPacketBridge.unstagePacket({ packId }))?.unstaged);
   } catch {
     console.warn('[claim-links] unstageIMessagePacket failed');
+    return false;
   }
 }
 
