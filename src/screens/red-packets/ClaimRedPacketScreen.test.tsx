@@ -7,10 +7,11 @@ const mockNavigate = jest.fn();
 jest.mock('lib/woozie', () => ({ navigate: (to: string) => mockNavigate(to) }));
 
 let mockNetworkId = 'testnet';
+let mockAccountId = '0xclaimer';
 let mockTokenMetadata: Record<string, { decimals: number; symbol: string; name: string }> = {};
 let mockNativeFeeFaucetId: string | null = '0xmiden';
 jest.mock('lib/miden/front', () => ({
-  useAccount: () => ({ publicKey: '0xclaimer' }),
+  useAccount: () => ({ publicKey: mockAccountId }),
   useNetwork: () => ({ id: mockNetworkId, name: mockNetworkId }),
   useAllTokensBaseMetadata: () => mockTokenMetadata
 }));
@@ -97,6 +98,7 @@ describe('ClaimRedPacketScreen', () => {
     sessionStorage.clear();
     __resetPendingClaimLinksForTest();
     mockNetworkId = 'testnet';
+    mockAccountId = '0xclaimer';
     mockTokenMetadata = {};
     mockNativeFeeFaucetId = '0xmiden';
     jest.clearAllMocks();
@@ -226,6 +228,19 @@ describe('ClaimRedPacketScreen', () => {
     expect(screen.getByTestId('claim-envelope-preview')).toHaveTextContent('Second gift');
     expect(screen.queryByTestId('claim-status-banner')).not.toBeInTheDocument();
     expect(screen.getByTestId('claim-red-packet-submit')).toBeEnabled();
+  });
+
+  it('refreshes availability when the active account changes for the same link', async () => {
+    mockInspectAvailability.mockResolvedValueOnce({ state: 'already-claimed', remainingSlots: 0, totalSlots: 3 });
+    acceptClaimLink(LINK);
+    const { rerender } = render(<ClaimRedPacketScreen />);
+    expect(await screen.findByTestId('claim-status-banner')).toHaveTextContent('redPacketsErrorAlreadyClaimed');
+
+    mockAccountId = '0xother';
+    rerender(<ClaimRedPacketScreen />);
+
+    expect(screen.queryByTestId('claim-status-banner')).not.toBeInTheDocument();
+    await waitFor(() => expect(mockInspectAvailability).toHaveBeenCalledTimes(2));
   });
 
   it('uses verified faucet metadata when pasting a different link and preserves the pending link', async () => {
@@ -430,6 +445,22 @@ describe('ClaimRedPacketScreen', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     expect(getPendingClaimLink()).toBeNull();
+    expect(mockNavigate).toHaveBeenCalledWith('/red-packets');
+  });
+
+  it('preserves an incoming link that has not reached the preview when navigating back', async () => {
+    acceptClaimLink(LINK, 1);
+    render(<ClaimRedPacketScreen />);
+    const back = screen.getByRole('button', { name: 'Back' });
+    const newerLink = encodeClaimLinkUrl({ ...PACKET, memo: 'Second gift' });
+
+    await act(async () => {
+      expect(acceptClaimLink(newerLink, 3_001)).toBe(true);
+      expect(screen.getByTestId('claim-envelope-preview')).toHaveTextContent('Surprise!');
+      back.click();
+    });
+
+    expect(getPendingClaimLink()?.url).toBe(newerLink);
     expect(mockNavigate).toHaveBeenCalledWith('/red-packets');
   });
 });
