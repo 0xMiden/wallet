@@ -1,0 +1,191 @@
+#!/usr/bin/env node
+/**
+ * Builds the CI funds page's data.json from:
+ *   --inventory <file>  the snapshot the Pages workflow took of every source (snapshot.mjs, phase inventory)
+ *   --runs <dir>        the run artifacts collect-runs.mjs downloaded: one directory per artifact, each with a
+ *                       start.json and an end.json snapshot taken inside a CI job
+ *   --previous <file>   the data.json the site serves now, so the run history outlives the artifacts' retention
+ *   --out <file>
+ *
+ * A run's cost is its end balances less its start balances, per account, chain and token. A top-up during the run
+ * shows as a gain, and a balance that one of the two snapshots could not read gives no row for that token.
+ */
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { parseArgs } from 'node:util';
+
+import { EVM_CHAINS, MIDEN_NETWORKS } from './catalog.mjs';
+
+export const SITE_SCHEMA = 'ci-funds-site/v1';
+const SNAPSHOT_SCHEMA = 'ci-funds-snapshot/v1';
+/** Rows kept on the page. Each is a few hundred bytes, so this caps data.json near 1 MB. */
+export const MAX_RUN_ROWS = 3000;
+
+/** @param {string} file */
+function readJson(file) {
+  try {
+    return JSON.parse(readFileSync(file, 'utf8'));
+  } catch {
+    return undefined;
+  }
+}
+
+/** @param {unknown} snapshot */
+function isSnapshot(snapshot) {
+  return (
+    typeof snapshot === 'object' &&
+    snapshot !== null &&
+    Reflect.get(snapshot, 'schema') === SNAPSHOT_SCHEMA &&
+    Array.isArray(Reflect.get(snapshot, 'accounts'))
+  );
+}
+
+/**
+ * @param {{ source: string }} account
+ * @param {{ chainId: number | null, asset: string }} balance
+ */
+function balanceKey(account, balance) {
+  return `${account.source}|${balance.chainId ?? 'miden'}|${balance.asset}`;
+}
+
+/**
+ * The run row of one job's start and end snapshots, or undefined when they do not belong to one job run.
+ *
+ * @param {any} start
+ * @param {any} end
+ */
+export function runRow(start, end) {
+  if (!isSnapshot(start) || !isSnapshot(end) || !start.run || !end.run) return undefined;
+  const same = ['runId', 'runAttempt', 'job', 'jobLabel'].every(field => start.run[field] === end.run[field]);
+  if (!same) return undefined;
+
+  /** @type {Map<string, { account: any, balance: any }>} */
+  const before = new Map();
+  for (const account of start.accounts) {
+    for (const balance of account.balances) before.set(balanceKey(account, balance), { account, balance });
+  }
+
+  const changes = [];
+  const unread = new Set();
+  for (const account of end.accounts) {
+    for (const error of account.errors) unread.add(`${account.label}: ${error}`);
+    for (const balance of account.balances) {
+      const prior = before.get(balanceKey(account, balance));
+      if (!prior) continue;
+      const delta = BigInt(balance.amount) - BigInt(prior.balance.amount);
+      if (delta === 0n) continue;
+      changes.push({
+        source: account.source,
+        label: account.label,
+        network: account.network,
+        address: account.address,
+        chain: balance.chain,
+        chainId: balance.chainId,
+        symbol: balance.symbol,
+        asset: balance.asset,
+        decimals: balance.decimals,
+        usd: balance.usd,
+        delta: delta.toString()
+      });
+    }
+  }
+  for (const account of start.accounts) {
+    for (const error of account.errors) unread.add(`${account.label}: ${error}`);
+  }
+
+  const run = end.run;
+  return {
+    key: `${run.runId}/${run.runAttempt}/${run.job}${run.jobLabel ? `/${run.jobLabel}` : ''}`,
+    workflow: run.workflow,
+    job: run.job,
+    jobLabel: run.jobLabel,
+    runId: run.runId,
+    runAttempt: run.runAttempt,
+    runNumber: run.runNumber,
+    event: run.event,
+    ref: run.ref,
+    sha: run.sha,
+    url: run.url,
+    status: run.jobStatus,
+    startedAt: start.takenAt,
+    endedAt: end.takenAt,
+    networks: [...new Set(end.accounts.map(account => account.network))],
+    changes,
+    unread: [...unread]
+  };
+}
+
+/**
+ * Every run row found under `dir`: each directory that holds an end.json is one downloaded artifact. collect-runs.mjs
+ * puts them at `<dir>/<run>/<artifact>/`, so the walk goes at most three levels down.
+ *
+ * @param {string} dir
+ * @param {number} [depth]
+ */
+export function rowsFromRunsDir(dir, depth = 0) {
+  if (!existsSync(dir)) return [];
+  if (existsSync(join(dir, 'end.json'))) {
+    const row = runRow(readJson(join(dir, 'start.json')), readJson(join(dir, 'end.json')));
+    return row ? [row] : [];
+  }
+  if (depth >= 3) return [];
+  return readdirSync(dir, { withFileTypes: true })
+    .filter(entry => entry.isDirectory())
+    .flatMap(entry => rowsFromRunsDir(join(dir, entry.name), depth + 1));
+}
+
+/**
+ * @param {any} previous the data.json the site serves now, if any
+ * @param {any} inventory
+ * @param {any[]} newRows
+ * @param {string[]} processedRuns run ids collect-runs.mjs has now read, kept so the next build skips them
+ * @param {string} generatedAt
+ */
+export function buildSiteData(previous, inventory, newRows, processedRuns, generatedAt) {
+  const prior = previous?.schema === SITE_SCHEMA ? previous : undefined;
+  /** @type {Map<string, any>} */
+  const rows = new Map();
+  for (const row of prior?.runs ?? []) rows.set(row.key, row);
+  for (const row of newRows) rows.set(row.key, row);
+  const runs = [...rows.values()]
+    .sort((a, b) => String(b.endedAt).localeCompare(String(a.endedAt)))
+    .slice(0, MAX_RUN_ROWS);
+
+  // The inventory of this build, else the last one: a failed read must not blank the balances.
+  const current = isSnapshot(inventory) ? inventory : prior?.inventory;
+  const processed = [...new Set([...(prior?.processedRuns ?? []), ...processedRuns])].slice(-5000);
+
+  return {
+    schema: SITE_SCHEMA,
+    generatedAt,
+    inventory: current ? { takenAt: current.takenAt, accounts: current.accounts } : { takenAt: null, accounts: [] },
+    chains: EVM_CHAINS,
+    miden: MIDEN_NETWORKS,
+    runs,
+    processedRuns: processed
+  };
+}
+
+function main() {
+  const { values } = parseArgs({
+    options: {
+      inventory: { type: 'string' },
+      runs: { type: 'string' },
+      previous: { type: 'string' },
+      processed: { type: 'string' },
+      out: { type: 'string' }
+    }
+  });
+  if (!values.out) throw new Error('--out is required');
+  const previous = values.previous ? readJson(values.previous) : undefined;
+  const inventory = values.inventory ? readJson(values.inventory) : undefined;
+  const rows = values.runs ? rowsFromRunsDir(values.runs) : [];
+  const processed = values.processed ? (readJson(values.processed) ?? []) : [];
+  const data = buildSiteData(previous, inventory, rows, processed, new Date().toISOString());
+  writeFileSync(values.out, `${JSON.stringify(data)}\n`);
+  console.log(
+    `CI funds data: ${data.inventory.accounts.length} accounts, ${rows.length} new run rows, ${data.runs.length} rows in all.`
+  );
+}
+
+if (process.argv[1] && import.meta.url === `file://${process.argv[1]}`) main();

@@ -6,6 +6,12 @@ name: Pages (docs + E2E gallery)
 #   /      → the existing Jekyll docs (built from ./docs, same as legacy Pages)
 #   /e2e/  → a browsable gallery of the E2E screenshot filmstrips, aggregated
 #            from the latest main-branch run of every E2E workflow.
+#   /ci-funds/ → the balances of the CI funds addresses and the cost of each
+#            CI run (scripts/ci-funds). The ci-funds job derives the public
+#            addresses from the secrets each time; it alone sees them, and it
+#            has no Pages or id-token permission. A dispatch on another branch
+#            runs only that job and uploads the page as the artifact
+#            ci-funds-site, since the github-pages environment deploys only main.
 #
 # ONE-TIME ADMIN STEP TO ACTIVATE: Settings → Pages → Build and deployment →
 # Source → "GitHub Actions". Until that switch is flipped, Pages keeps serving
@@ -29,7 +35,17 @@ on:
       - 'Earn E2E (Chrome)'
       - 'Guardian Lifecycle E2E (Chrome)'
       - 'Guardian Bridge-Out E2E (Chrome)'
+      # The workflows that spend CI funds: each run adds its cost row to /ci-funds/.
+      - 'E2E Mainnet Nightly'
+      - 'E2E Mainnet Wallet Canary'
+      - 'E2E Upgrade'
+      - 'E2E USDCx Bridge-IN (live)'
+      - 'E2E USDCx'
+      - 'E2E Deposit Address'
     types: [completed]
+  # Refresh the CI funds balances when no spending run has finished for a while.
+  schedule:
+    - cron: '23 */6 * * *'
   # Rebuild docs (and the gallery) when docs or the gallery tooling changes.
   push:
     branches: [main]
@@ -38,6 +54,8 @@ on:
       - 'scripts/build-e2e-gallery.mjs'
       - '.github/workflows/pages.yml'
       - 'tools/bread-signal-explorer/static/**'
+      - 'tools/ci-funds/static/**'
+      - 'scripts/ci-funds/**'
   workflow_dispatch:
 
 permissions:
@@ -51,9 +69,96 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build-and-deploy:
+  ci-funds:
+    name: CI funds page
     # For workflow_run triggers, only act on main-branch runs.
     if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.head_branch == 'main' }}
+    runs-on: ubuntu-latest
+    # Install and reads take about 10 minutes. A dispatch from a pull request's branch may first build its linked
+    # web-sdk PR from source, which takes up to 75 more.
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 110 || 30 }}
+    # Reads run artifacts only; the deploy job publishes.
+    permissions:
+      contents: read
+      actions: read
+      # The linked-PR injections list a dispatched branch's open pull request and read its description.
+      pull-requests: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: yarn
+
+      # On a dispatch from a pull request's branch these build against that pull request's linked
+      # web-sdk and Guardian PRs, as its own CI does; on any other run both are no-ops.
+      - name: Inject linked web-sdk PR
+        id: inject-web-sdk
+        uses: ./.github/actions/inject-linked-web-sdk-pr
+      - name: Inject linked guardian PR
+        id: inject-guardian
+        uses: ./.github/actions/inject-linked-guardian-pr
+
+      - name: Install dependencies
+        if: steps.inject-web-sdk.outputs.patched != 'true' && steps.inject-guardian.outputs.patched != 'true'
+        run: yarn install --frozen-lockfile
+      # Not frozen: an injection rewrites package.json to `file:` deps the committed lockfile cannot match.
+      - name: Install dependencies (linked PRs injected)
+        if: steps.inject-web-sdk.outputs.patched == 'true' || steps.inject-guardian.outputs.patched == 'true'
+        uses: ./.github/actions/yarn-install
+
+      # The page served now: its run rows outlive the 90-day artifacts, and its run ids tell which runs are new.
+      - name: Read the published data
+        run: |
+          mkdir -p _ci_funds
+          curl -fsSL --max-time 30 https://0xmiden.github.io/wallet/ci-funds/data.json -o _ci_funds/previous.json ||
+            echo 'No published CI funds data yet.'
+
+      - name: Collect the spending runs' snapshots
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/ci-funds/collect-runs.mjs --previous _ci_funds/previous.json \
+            --dir _ci_funds/runs --processed-out _ci_funds/processed.json
+
+      # The only step that sees the secrets. It writes public addresses and balances, never a key.
+      - name: Read the balances of every CI funds source
+        timeout-minutes: 15
+        env:
+          USDCX_LIVE_EVM_PRIVATE_KEY: ${{ secrets.USDCX_LIVE_EVM_PRIVATE_KEY }}
+          USDCX_HARNESS_ARC_KEY: ${{ secrets.USDCX_HARNESS_ARC_KEY }}
+          E2E_TESTNET_RELAY_EVM_KEY: ${{ secrets.E2E_TESTNET_RELAY_EVM_KEY }}
+          USDCX_RELAYER_ACCOUNT_ID: ${{ vars.USDCX_RELAYER_ACCOUNT_ID }}
+          E2E_MAINNET_EVM_KEY: ${{ secrets.E2E_MAINNET_EVM_KEY }}
+          E2E_MAINNET_GUARDIAN_KEY_PAIR: ${{ secrets.E2E_MAINNET_GUARDIAN_KEY_PAIR }}
+          E2E_MAINNET_PLAIN_SEED: ${{ secrets.E2E_MAINNET_PLAIN_SEED }}
+          MAINNET_CANARY_ACCOUNT: ${{ vars.MAINNET_CANARY_ACCOUNT }}
+        run: node scripts/ci-funds/run.mjs --phase inventory --out _ci_funds/inventory.json
+
+      - name: Build the page
+        run: |
+          mkdir -p _ci_funds/site
+          cp -R tools/ci-funds/static/. _ci_funds/site/
+          node scripts/ci-funds/build-data.mjs --previous _ci_funds/previous.json --inventory _ci_funds/inventory.json \
+            --runs _ci_funds/runs --processed _ci_funds/processed.json --out _ci_funds/site/data.json
+
+      - name: Upload the page
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ci-funds-site
+          path: _ci_funds/site/
+          retention-days: 7
+
+  build-and-deploy:
+    needs: ci-funds
+    # For workflow_run triggers, only act on main-branch runs. Only main may deploy (the github-pages environment's
+    # branch policy). A failed ci-funds job keeps the rest of the site deploying, with no /ci-funds/ this time.
+    if: ${{ always() && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || github.event.workflow_run.head_branch == 'main') }}
     runs-on: ubuntu-latest
     environment:
       name: github-pages
@@ -133,6 +238,13 @@ jobs:
           mkdir -p _site/signal
           cp -R tools/bread-signal-explorer/static/. _site/signal/
           printf 'window.SIGNAL_API=%s;\n' "$(node -e 'process.stdout.write(JSON.stringify(process.env.SIGNAL_API))')" > _site/signal/config.js
+
+      - name: Add the CI funds page at /ci-funds
+        if: needs.ci-funds.result == 'success'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ci-funds-site
+          path: ./_site/ci-funds
 
       - name: Build E2E gallery into /e2e
         run: |

@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>CI funds · Miden Wallet</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header class="top">
+      <div>
+        <h1>CI funds</h1>
+        <p class="muted">
+          The addresses the wallet's CI spends from, their balances, and what each CI run cost. Addresses are derived
+          from the repository secrets when the Pages workflow runs; no key leaves GitHub.
+        </p>
+      </div>
+      <div class="meta" id="meta"></div>
+    </header>
+
+    <nav class="tabs" role="tablist">
+      <button role="tab" data-network="mainnet" aria-selected="true">Mainnet</button>
+      <button role="tab" data-network="testnet" aria-selected="false">Testnet</button>
+    </nav>
+
+    <main>
+      <section aria-labelledby="balances-title">
+        <div class="section-head">
+          <h2 id="balances-title">Balances</h2>
+          <label class="toggle"><input type="checkbox" id="show-empty" /> Show empty balances</label>
+          <button type="button" id="refresh">Refresh live balances</button>
+        </div>
+        <div id="accounts" class="accounts"></div>
+      </section>
+
+      <section aria-labelledby="runs-title">
+        <div class="section-head">
+          <h2 id="runs-title">Cost per run</h2>
+          <label
+            >Workflow
+            <select id="workflow-filter"></select
+          ></label>
+        </div>
+        <div id="totals" class="totals"></div>
+        <div class="table-wrap">
+          <table id="runs">
+            <thead>
+              <tr>
+                <th scope="col">Ended</th>
+                <th scope="col">Workflow · job</th>
+                <th scope="col">Result</th>
+                <th scope="col">Duration</th>
+                <th scope="col">Balance changes</th>
+                <th scope="col" class="num">Net USD</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <p class="muted small">
+          A run's cost is the balance at the end of the job less the balance at its start, read by the job itself. Funds
+          a test moved to Miden count as spent from the key; a top-up during a run shows as a gain. USDC and USDCX count
+          as one dollar; ETH is priced at the current Coinbase spot price, not the price on the day. Testnet amounts are
+          test funds and carry no value; their USD column shows what the same amounts would cost.
+        </p>
+      </section>
+    </main>
+
+    <script src="app.js" type="module"></script>
+  </body>
+</html>

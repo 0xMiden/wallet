@@ -1,0 +1,130 @@
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+
+import { MAX_RUN_ROWS, SITE_SCHEMA, buildSiteData, rowsFromRunsDir, runRow } from './build-data.mjs';
+
+const run = {
+  workflow: 'E2E USDCx',
+  job: 'chrome-usdcx-arc',
+  jobLabel: null,
+  runId: '100',
+  runAttempt: '1',
+  runNumber: '7',
+  url: 'https://github.com/0xMiden/wallet/actions/runs/100'
+};
+
+/** @param {string} phase @param {string} takenAt @param {Record<string, string>} amounts @param {string[]} [errors] */
+function snapshot(phase, takenAt, amounts, errors = []) {
+  return {
+    schema: 'ci-funds-snapshot/v1',
+    phase,
+    takenAt,
+    run: { ...run, jobStatus: phase === 'end' ? 'success' : null },
+    accounts: [
+      {
+        source: 'testnet-usdcx-harness-evm',
+        network: 'testnet',
+        label: 'USDCx harness key',
+        kind: 'evm',
+        address: '0x0000000000000000000000000000000000000001',
+        errors,
+        balances: Object.entries(amounts).map(([asset, amount]) => ({
+          chainId: 5042002,
+          chain: 'Arc Testnet',
+          symbol: asset === 'native' ? 'ETH' : 'USDC',
+          asset,
+          decimals: asset === 'native' ? 18 : 6,
+          amount,
+          usd: asset === 'native' ? 'ETH' : 'stable'
+        }))
+      }
+    ]
+  };
+}
+
+test('a run row holds each changed balance as end less start', () => {
+  const row = runRow(
+    snapshot('start', '2026-12-11T10:00:00Z', { native: '1000', '0xusdc': '5000000' }),
+    snapshot('end', '2026-12-11T10:30:00Z', { native: '1000', '0xusdc': '3500000' })
+  );
+  assert.ok(row);
+  assert.equal(row.key, '100/1/chrome-usdcx-arc');
+  assert.equal(row.status, 'success');
+  assert.deepEqual(
+    row.changes.map(change => [change.asset, change.delta]),
+    [['0xusdc', '-1500000']]
+  );
+  assert.deepEqual(row.networks, ['testnet']);
+});
+
+test('a token that one snapshot could not read gives no change, and the error is kept', () => {
+  const row = runRow(
+    snapshot('start', '2026-12-11T10:00:00Z', { native: '1000' }),
+    snapshot('end', '2026-12-11T10:30:00Z', { native: '900', '0xusdc': '1' }, ['Arc Testnet USDC: timeout'])
+  );
+  assert.ok(row);
+  assert.deepEqual(
+    row.changes.map(change => change.asset),
+    ['native']
+  );
+  assert.deepEqual(row.unread, ['USDCx harness key: Arc Testnet USDC: timeout']);
+});
+
+test('snapshots of two different jobs make no row', () => {
+  const end = snapshot('end', '2026-12-11T10:30:00Z', { native: '1' });
+  end.run.job = 'chrome-usdcx-l2';
+  assert.equal(runRow(snapshot('start', '2026-12-11T10:00:00Z', { native: '1' }), end), undefined);
+  assert.equal(runRow(undefined, end), undefined);
+});
+
+test('rows are read from the nested directories gh run download makes', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ci-funds-'));
+  try {
+    const artifact = join(dir, '100-1', 'ci-funds-run-100-1-chrome-usdcx-arc');
+    mkdirSync(artifact, { recursive: true });
+    writeFileSync(
+      join(artifact, 'start.json'),
+      JSON.stringify(snapshot('start', '2026-12-11T10:00:00Z', { native: '5' }))
+    );
+    writeFileSync(join(artifact, 'end.json'), JSON.stringify(snapshot('end', '2026-12-11T10:30:00Z', { native: '2' })));
+    const rows = rowsFromRunsDir(dir);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].changes[0].delta, '-3');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('site data keeps earlier rows, replaces a row of the same key, and keeps the last inventory', () => {
+  const start = snapshot('start', '2026-12-11T10:00:00Z', { native: '5' });
+  const end = snapshot('end', '2026-12-11T10:30:00Z', { native: '2' });
+  const first = buildSiteData(undefined, end, [runRow(start, end)], ['100/1'], '2026-12-11T11:00:00Z');
+  assert.equal(first.schema, SITE_SCHEMA);
+  assert.equal(first.runs.length, 1);
+
+  const older = { ...runRow(start, end), key: '99/1/chrome-usdcx-arc', endedAt: '2026-12-10T10:00:00Z' };
+  const second = buildSiteData(first, undefined, [older, runRow(start, end)], ['99/1'], '2026-12-11T12:00:00Z');
+  assert.deepEqual(
+    second.runs.map(row => row.key),
+    ['100/1/chrome-usdcx-arc', '99/1/chrome-usdcx-arc']
+  );
+  assert.equal(second.inventory.takenAt, end.takenAt);
+  assert.deepEqual(second.processedRuns, ['100/1', '99/1']);
+});
+
+test('site data keeps at most MAX_RUN_ROWS rows, newest first', () => {
+  const start = snapshot('start', '2026-12-11T10:00:00Z', { native: '5' });
+  const end = snapshot('end', '2026-12-11T10:30:00Z', { native: '2' });
+  const base = runRow(start, end);
+  const rows = Array.from({ length: MAX_RUN_ROWS + 5 }, (_, index) => ({
+    ...base,
+    key: `${index}/1/job`,
+    endedAt: new Date(Date.UTC(2026, 0, 1) + index * 60000).toISOString()
+  }));
+  const data = buildSiteData(undefined, end, rows, [], '2026-12-11T12:00:00Z');
+  assert.equal(data.runs.length, MAX_RUN_ROWS);
+  assert.equal(data.runs[0].key, `${MAX_RUN_ROWS + 4}/1/job`);
+});

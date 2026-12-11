@@ -1,0 +1,598 @@
+/**
+ * CI funds snapshot, in one of two modes:
+ *
+ *   node scripts/ci-funds/run.mjs --phase inventory --out <file>
+ *     The Pages workflow's mode. It derives the PUBLIC address of every CI funds source in catalog.mjs whose secret or
+ *     variable is set in the environment, and reads its balances.
+ *
+ *   CI_FUNDS_SOURCES=<id,id> [CI_FUNDS_CHAINS=<chainId,chainId>] node scripts/ci-funds/run.mjs --phase start|end --out <file>
+ *     A spending job's mode (.github/actions/ci-funds-snapshot). It takes no secret: it reads the named sources'
+ *     addresses from the published page (CI_FUNDS_ADDRESSES_URL) and their balances by address, on the named chains
+ *     only when CI_FUNDS_CHAINS is set. A private Guardian account has no public balance, so a job cannot read it.
+ *
+ * run.mjs bundles this file first, because @miden/hd-key ships extensionless ESM imports that Node cannot load.
+ *
+ * The output holds addresses, balances and run metadata only. No key, phrase or signature is written or printed, and
+ * an error message names the source, never the value: a library error about a key can quote the key, so every step
+ * that touches a secret replaces its error with a fixed text.
+ */
+import { writeFile } from 'node:fs/promises';
+import { parseArgs } from 'node:util';
+
+import { deriveMidenAccountSeed, mnemonicToSeed, validateMnemonic } from '@miden/hd-key';
+import {
+  AccountId,
+  Address,
+  AuthSecretKey,
+  BasicFungibleFaucetComponent,
+  Endpoint,
+  MidenClient,
+  NetworkId,
+  RpcClient,
+  Account
+} from '@miden-sdk/miden-sdk';
+import { GuardianHttpClient } from '@openzeppelin/guardian-client';
+import { EcdsaSigner, FalconSigner } from '@openzeppelin/miden-multisig-client';
+import { createPublicClient, erc20Abi, http } from 'viem';
+import { privateKeyToAccount } from 'viem/accounts';
+
+import { EVM_CHAINS, MIDEN_NETWORKS, SOURCES } from './catalog.mjs';
+
+export const SNAPSHOT_SCHEMA = 'ci-funds-snapshot/v1';
+const RPC_TIMEOUT_MS = 20_000;
+const FALCON_HOT_KEY_RAW_HEX_LEN = 1281 * 2;
+const FALCON_HOT_KEY_TAG_HEX = '02';
+
+/** A failure whose message is safe to publish: it names the source and the step, never a secret's value. */
+class SafeError extends Error {}
+
+/** @param {string} value */
+function bareHex(value) {
+  return value.trim().replace(/^0x/i, '').toLowerCase();
+}
+
+/**
+ * @param {string} value
+ * @param {string} env
+ * @returns {`0x${string}`}
+ */
+function evmAddressFromKey(value, env) {
+  const hex = bareHex(value);
+  if (!/^[0-9a-f]{64}$/.test(hex)) throw new SafeError(`${env}: the EVM key is not 64 hex characters`);
+  try {
+    return privateKeyToAccount(`0x${hex}`).address;
+  } catch {
+    // viem's own message can quote the key.
+    throw new SafeError(`${env}: the EVM key is not a valid secp256k1 key`);
+  }
+}
+
+/**
+ * A `<hot>:<evm>` Guardian key pair, as parsePrivateKeyPair in src/lib/miden/guardian/private-key-pair.ts reads it.
+ *
+ * @param {string} value
+ * @param {string} env
+ */
+function splitKeyPair(value, env) {
+  const fields = value.trim().split(':');
+  if (fields.length !== 2) throw new SafeError(`${env}: the key pair is not <hot>:<evm>`);
+  return { hot: fields[0], evm: fields[1] };
+}
+
+/**
+ * The hot key as an AuthSecretKey, as deserializeHotSecretKey in src/lib/miden/guardian/hot-key-import.ts builds it.
+ *
+ * @param {string} hot
+ * @param {string} env
+ * @returns {{ key: AuthSecretKey, scheme: 'ecdsa' | 'falcon' }}
+ */
+function hotSecretKey(hot, env) {
+  const hex = bareHex(hot);
+  /** @type {string | undefined} */
+  let full;
+  /** @type {'ecdsa' | 'falcon'} */
+  let scheme = 'ecdsa';
+  switch (hex.length) {
+    case 64: {
+      const probe = AuthSecretKey.ecdsaWithRNG(new Uint8Array(32).fill(1));
+      const tag = Buffer.from(probe.serialize().slice(0, 1)).toString('hex');
+      // The Node build's objects have no free(); the web build's do.
+      probe.free?.();
+      full = tag + hex;
+      break;
+    }
+    case 66:
+      full = hex;
+      break;
+    case FALCON_HOT_KEY_RAW_HEX_LEN:
+      full = FALCON_HOT_KEY_TAG_HEX + hex;
+      scheme = 'falcon';
+      break;
+    case FALCON_HOT_KEY_RAW_HEX_LEN + 2:
+      full = hex;
+      scheme = 'falcon';
+      break;
+    default:
+      throw new SafeError(`${env}: the hot key has an unknown length`);
+  }
+  if (!/^[0-9a-f]+$/.test(full)) throw new SafeError(`${env}: the hot key is not hex`);
+  try {
+    return { key: AuthSecretKey.deserialize(new Uint8Array(Buffer.from(full, 'hex'))), scheme };
+  } catch {
+    throw new SafeError(`${env}: the SDK cannot read the hot key`);
+  }
+}
+
+/**
+ * @param {AccountId} id
+ * @param {'testnet' | 'mainnet'} network
+ */
+function bech32(id, network) {
+  const networkId = network === 'mainnet' ? NetworkId.mainnet() : NetworkId.testnet();
+  return Address.fromAccountId(id, 'BasicWallet').toBech32(networkId);
+}
+
+/**
+ * The account a recovery phrase imports as a public single-key account: Vault.spawn derives the seed with the `v1`
+ * scheme, wallet type on-chain (0), ECDSA (1) and HD index 0, and prepareWalletSeedRecovery builds the account id.
+ *
+ * @param {string} phrase
+ * @param {string} env
+ */
+async function accountIdFromPhrase(phrase, env) {
+  const words = phrase.trim().split(/\s+/).join(' ');
+  if (!validateMnemonic(words)) throw new SafeError(`${env}: the recovery phrase is not a valid BIP-39 phrase`);
+  /** @type {Uint8Array | undefined} */
+  let seed;
+  const master = mnemonicToSeed(words);
+  try {
+    seed = deriveMidenAccountSeed(master, {
+      keyDerivation: 'v1',
+      walletTypeIndex: 0,
+      authSchemeIndex: 1,
+      accountIndex: 0
+    });
+  } catch {
+    throw new SafeError(`${env}: the account seed cannot be derived`);
+  } finally {
+    master.fill(0);
+  }
+  const mock = await MidenClient.createMock();
+  try {
+    const account = await mock.accounts.create({ storage: 'public', seed, auth: 'ecdsa' });
+    return account.id();
+  } catch {
+    throw new SafeError(`${env}: the SDK cannot build the account from the phrase`);
+  } finally {
+    seed.fill(0);
+    mock.terminate();
+  }
+}
+
+/** @param {string} value */
+function accountIdFromText(value) {
+  const text = value.trim().split('_')[0];
+  return /^0x[0-9a-f]+$/i.test(text) ? AccountId.fromHex(text) : Address.fromBech32(text).accountId();
+}
+
+/**
+ * @template T
+ * @param {() => Promise<T>} call
+ * @param {string} what
+ * @returns {Promise<T>}
+ */
+async function withTimeout(call, what) {
+  /** @type {NodeJS.Timeout | undefined} */
+  let timer;
+  try {
+    return await Promise.race([
+      call(),
+      new Promise((_, reject) => {
+        timer = setTimeout(
+          () => reject(new SafeError(`${what}: no answer in ${RPC_TIMEOUT_MS / 1000} s`)),
+          RPC_TIMEOUT_MS
+        );
+      })
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** @param {unknown} error */
+function publicMessage(error) {
+  if (error instanceof SafeError) return error.message;
+  const text = error instanceof Error ? error.message : String(error);
+  return text.split('\n')[0].slice(0, 300);
+}
+
+/**
+ * @typedef {object} Balance
+ * @property {number | null} chainId null for Miden
+ * @property {string} chain
+ * @property {string} symbol
+ * @property {string} asset the ERC-20 address, 'native', or the Miden faucet id
+ * @property {number | null} decimals null when the token's scale could not be read
+ * @property {string} amount base units, as a decimal string
+ * @property {'stable' | 'ETH' | null} usd how the page prices one unit
+ */
+
+/**
+ * @param {`0x${string}`} address
+ * @param {'testnet' | 'mainnet'} network
+ * @param {string[]} errors
+ * @param {Set<number> | null} [onlyChains] read only these chains, when given
+ * @returns {Promise<Balance[]>}
+ */
+async function evmBalances(address, network, errors, onlyChains = null) {
+  const chains = EVM_CHAINS[network].filter(chain => !onlyChains || onlyChains.has(chain.chainId));
+  const reads = chains.map(async chain => {
+    const client = createPublicClient({ transport: http(chain.rpc, { timeout: RPC_TIMEOUT_MS, retryCount: 2 }) });
+    /** @type {Balance[]} */
+    const balances = [];
+    for (const token of chain.tokens) {
+      try {
+        if (token.address === null) {
+          const amount = await client.getBalance({ address });
+          balances.push({
+            chainId: chain.chainId,
+            chain: chain.name,
+            symbol: token.symbol,
+            asset: 'native',
+            decimals: 18,
+            amount: amount.toString(),
+            usd: token.usd ?? null
+          });
+          continue;
+        }
+        const [amount, decimals] = await Promise.all([
+          client.readContract({ address: token.address, abi: erc20Abi, functionName: 'balanceOf', args: [address] }),
+          client.readContract({ address: token.address, abi: erc20Abi, functionName: 'decimals' })
+        ]);
+        balances.push({
+          chainId: chain.chainId,
+          chain: chain.name,
+          symbol: token.symbol,
+          asset: token.address,
+          decimals,
+          amount: amount.toString(),
+          usd: token.usd ?? null
+        });
+      } catch (error) {
+        errors.push(`${chain.name} ${token.symbol}: ${publicMessage(error)}`);
+      }
+    }
+    return balances;
+  });
+  return (await Promise.all(reads)).flat();
+}
+
+/** @type {Map<string, Promise<{ symbol: string, decimals: number | null }>>} */
+const faucetMetadata = new Map();
+
+/**
+ * @param {RpcClient} rpc
+ * @param {AccountId} faucetId
+ */
+function readFaucetMetadata(rpc, faucetId) {
+  const key = faucetId.toString();
+  const cached = faucetMetadata.get(key);
+  if (cached) return cached;
+  const read = withTimeout(async () => {
+    const account = (await rpc.getAccountDetails(faucetId)).account();
+    if (!account) return { symbol: key, decimals: null };
+    const faucet = BasicFungibleFaucetComponent.fromAccountStorage(account.storage());
+    return { symbol: faucet.symbol().toString(), decimals: faucet.decimals() };
+  }, `faucet ${key}`).catch(() => ({ symbol: key, decimals: null }));
+  faucetMetadata.set(key, read);
+  return read;
+}
+
+/**
+ * @param {Account} account
+ * @param {'testnet' | 'mainnet'} network
+ * @returns {Promise<Balance[]>}
+ */
+async function midenVaultBalances(account, network) {
+  const rpc = new RpcClient(new Endpoint(MIDEN_NETWORKS[network].rpc));
+  const stable = MIDEN_NETWORKS[network].stableFaucets;
+  return Promise.all(
+    account
+      .vault()
+      .fungibleAssets()
+      .map(async asset => {
+        const faucetId = asset.faucetId();
+        const hex = faucetId.toString();
+        const metadata = await readFaucetMetadata(rpc, faucetId);
+        return {
+          chainId: null,
+          chain: network === 'mainnet' ? 'Miden' : 'Miden Testnet',
+          symbol: metadata.symbol,
+          asset: hex,
+          decimals: metadata.decimals,
+          amount: asset.amount().toString(),
+          usd: hex in stable ? 'stable' : null
+        };
+      })
+  );
+}
+
+/**
+ * @param {AccountId} id
+ * @param {'testnet' | 'mainnet'} network
+ */
+async function publicMidenBalances(id, network) {
+  const rpc = new RpcClient(new Endpoint(MIDEN_NETWORKS[network].rpc));
+  const fetched = await withTimeout(() => rpc.getAccountDetails(id), 'Miden account');
+  if (fetched.isPrivate()) throw new SafeError('the account is private, so the node holds no balance for it');
+  const account = fetched.account();
+  if (!account) throw new SafeError('the node returned no account state');
+  return midenVaultBalances(account, network);
+}
+
+/** @param {string} url */
+async function guardianEndpoints(url) {
+  const response = await withTimeout(() => fetch(url), 'wallet-config');
+  if (!response.ok) throw new SafeError(`wallet-config answered ${response.status}`);
+  const document = await response.json();
+  const guardians = Array.isArray(document?.guardians) ? document.guardians : [];
+  return guardians
+    .map(entry => entry?.endpoint)
+    .filter(endpoint => typeof endpoint === 'string' && endpoint.startsWith('https://'));
+}
+
+/**
+ * The Guardian account of a hot key. Its state is private, so the balance comes from the operator's signed state read.
+ * With several operators holding the account, the state with the highest nonce wins, as discovery's selectBest picks.
+ *
+ * @param {string} hot
+ * @param {string} env
+ * @param {'testnet' | 'mainnet'} network
+ * @param {string[]} errors
+ */
+async function guardianAccount(hot, env, network, errors) {
+  const { key, scheme } = hotSecretKey(hot, env);
+  try {
+    const signer = scheme === 'falcon' ? new FalconSigner(key) : new EcdsaSigner(key);
+    /** @type {{ account: Account, nonce: bigint, endpoint: string } | undefined} */
+    let best;
+    for (const endpoint of await guardianEndpoints(MIDEN_NETWORKS[network].config)) {
+      const host = new URL(endpoint).host;
+      try {
+        const client = new GuardianHttpClient(endpoint);
+        client.setSigner(signer);
+        const lookup = await withTimeout(() => client.lookupAccountByKeyCommitment(signer.commitment), host);
+        for (const { accountId } of lookup.accounts) {
+          const state = await withTimeout(() => client.getState(accountId), host);
+          const account = Account.deserialize(new Uint8Array(Buffer.from(state.stateJson.data, 'base64')));
+          const nonce = account.nonce().asInt();
+          if (!best || nonce > best.nonce) best = { account, nonce, endpoint: host };
+        }
+      } catch (error) {
+        errors.push(`Guardian ${host}: ${publicMessage(error)}`);
+      }
+    }
+    if (!best) throw new SafeError('no Guardian operator holds an account for this hot key');
+    return best;
+  } finally {
+    key.free?.();
+  }
+}
+
+/**
+ * @typedef {object} AccountSnapshot
+ * @property {string} source
+ * @property {string} env
+ * @property {'testnet' | 'mainnet'} network
+ * @property {string} label
+ * @property {'evm' | 'miden'} kind
+ * @property {string | null} address
+ * @property {string | null} explorer the address's page, when the network has an explorer
+ * @property {string[]} workflows
+ * @property {Balance[]} balances
+ * @property {string[]} errors
+ */
+
+/**
+ * @param {import('./catalog.mjs').FundsSource} source
+ * @param {string} value
+ * @returns {Promise<AccountSnapshot>}
+ */
+async function snapshotSource(source, value) {
+  const kind = source.kind.startsWith('evm') ? 'evm' : 'miden';
+  /** @type {AccountSnapshot} */
+  const entry = {
+    source: source.id,
+    env: source.env,
+    network: source.network,
+    label: source.label,
+    kind,
+    address: null,
+    explorer: null,
+    workflows: source.workflows,
+    balances: [],
+    errors: []
+  };
+  try {
+    switch (source.kind) {
+      case 'evm-key':
+      case 'evm-from-key-pair': {
+        const key = source.kind === 'evm-key' ? value : splitKeyPair(value, source.env).evm;
+        const address = evmAddressFromKey(key, source.env);
+        entry.address = address;
+        entry.balances = await evmBalances(address, source.network, entry.errors);
+        break;
+      }
+      case 'miden-seed': {
+        const id = await accountIdFromPhrase(value, source.env);
+        entry.address = bech32(id, source.network);
+        entry.balances = await publicMidenBalances(id, source.network);
+        break;
+      }
+      case 'miden-account-id': {
+        const id = accountIdFromText(value);
+        entry.address = bech32(id, source.network);
+        entry.balances = await publicMidenBalances(id, source.network);
+        break;
+      }
+      case 'miden-guardian': {
+        const { hot } = splitKeyPair(value, source.env);
+        const found = await guardianAccount(hot, source.env, source.network, entry.errors);
+        entry.address = bech32(found.account.id(), source.network);
+        entry.balances = await midenVaultBalances(found.account, source.network);
+        break;
+      }
+    }
+  } catch (error) {
+    entry.errors.push(publicMessage(error));
+  }
+  const midenExplorer = MIDEN_NETWORKS[source.network].explorer;
+  if (entry.address && kind === 'miden' && midenExplorer) entry.explorer = `${midenExplorer}/account/${entry.address}`;
+  return entry;
+}
+
+/** @param {NodeJS.ProcessEnv} env */
+function runMetadata(env) {
+  if (!env.GITHUB_RUN_ID) return null;
+  const server = env.GITHUB_SERVER_URL ?? 'https://github.com';
+  return {
+    repository: env.GITHUB_REPOSITORY ?? null,
+    workflow: env.GITHUB_WORKFLOW ?? null,
+    job: env.GITHUB_JOB ?? null,
+    jobLabel: env.CI_FUNDS_JOB_LABEL || null,
+    runId: env.GITHUB_RUN_ID,
+    runAttempt: env.GITHUB_RUN_ATTEMPT ?? '1',
+    runNumber: env.GITHUB_RUN_NUMBER ?? null,
+    event: env.GITHUB_EVENT_NAME ?? null,
+    ref: env.GITHUB_REF ?? null,
+    sha: env.GITHUB_SHA ?? null,
+    jobStatus: env.CI_FUNDS_JOB_STATUS || null,
+    url: `${server}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}`
+  };
+}
+
+export const PUBLISHED_DATA_URL = 'https://0xmiden.github.io/wallet/ci-funds/data.json';
+
+/**
+ * The addresses the published page derived, by source id.
+ *
+ * @param {string} url
+ * @returns {Promise<Map<string, string>>}
+ */
+async function publishedAddresses(url) {
+  const response = await withTimeout(() => fetch(url, { cache: 'no-store' }), 'the published CI funds page');
+  if (!response.ok) throw new SafeError(`the published CI funds page answered ${response.status}`);
+  const data = await response.json();
+  const accounts = Array.isArray(data?.inventory?.accounts) ? data.inventory.accounts : [];
+  return new Map(
+    accounts
+      .filter(account => typeof account?.source === 'string' && typeof account?.address === 'string')
+      .map(account => [account.source, account.address])
+  );
+}
+
+/**
+ * A spending job's read: the source's balances at its published address. No secret is involved.
+ *
+ * @param {import('./catalog.mjs').FundsSource} source
+ * @param {string | undefined} address
+ * @param {Set<number> | null} onlyChains
+ * @returns {Promise<AccountSnapshot>}
+ */
+async function snapshotAddress(source, address, onlyChains) {
+  const kind = source.kind.startsWith('evm') ? 'evm' : 'miden';
+  /** @type {AccountSnapshot} */
+  const entry = {
+    source: source.id,
+    env: source.env,
+    network: source.network,
+    label: source.label,
+    kind,
+    address: address ?? null,
+    explorer: null,
+    workflows: source.workflows,
+    balances: [],
+    errors: []
+  };
+  try {
+    if (!address) throw new SafeError('the published page holds no address for this source yet');
+    switch (source.kind) {
+      case 'evm-key':
+      case 'evm-from-key-pair':
+        if (!/^0x[0-9a-fA-F]{40}$/.test(address)) throw new SafeError('the published address is not an EVM address');
+        entry.balances = await evmBalances(address, source.network, entry.errors, onlyChains);
+        break;
+      case 'miden-seed':
+      case 'miden-account-id':
+        entry.balances = await publicMidenBalances(accountIdFromText(address), source.network);
+        break;
+      case 'miden-guardian':
+        throw new SafeError('the account is private; only the Pages workflow reads it, with the hot key');
+    }
+  } catch (error) {
+    entry.errors.push(publicMessage(error));
+  }
+  return entry;
+}
+
+/** @param {string | undefined} text */
+function listOf(text) {
+  return (text ?? '')
+    .split(',')
+    .map(item => item.trim())
+    .filter(Boolean);
+}
+
+/**
+ * @param {NodeJS.ProcessEnv} env
+ * @param {'inventory' | 'start' | 'end'} phase
+ */
+export async function takeSnapshot(env, phase) {
+  const accounts = [];
+  if (phase === 'inventory') {
+    const set = SOURCES.filter(source => (env[source.env] ?? '').trim() !== '');
+    // One at a time: the Miden SDK's mock client and the Guardian reads share one WASM instance.
+    for (const source of set) accounts.push(await snapshotSource(source, env[source.env] ?? ''));
+  } else {
+    const ids = listOf(env.CI_FUNDS_SOURCES);
+    const unknown = ids.filter(id => !SOURCES.some(source => source.id === id));
+    if (unknown.length) throw new SafeError(`unknown CI funds sources: ${unknown.join(', ')}`);
+    const chains = listOf(env.CI_FUNDS_CHAINS).map(Number);
+    const onlyChains = chains.length ? new Set(chains) : null;
+    const addresses = await publishedAddresses(env.CI_FUNDS_ADDRESSES_URL || PUBLISHED_DATA_URL);
+    for (const source of SOURCES.filter(entry => ids.includes(entry.id))) {
+      accounts.push(await snapshotAddress(source, addresses.get(source.id), onlyChains));
+    }
+  }
+  return { schema: SNAPSHOT_SCHEMA, phase, takenAt: new Date().toISOString(), run: runMetadata(env), accounts };
+}
+
+async function main() {
+  const { values } = parseArgs({
+    options: { out: { type: 'string' }, phase: { type: 'string', default: 'inventory' } }
+  });
+  const phase = values.phase;
+  if (phase !== 'inventory' && phase !== 'start' && phase !== 'end') throw new Error(`unknown phase ${phase}`);
+  if (!values.out) throw new Error('--out is required');
+  const snapshot = await takeSnapshot(process.env, phase);
+  await writeFile(values.out, `${JSON.stringify(snapshot, null, 2)}\n`);
+  for (const account of snapshot.accounts) {
+    const held = account.balances.filter(balance => balance.amount !== '0').map(b => `${b.symbol}@${b.chain}`);
+    console.log(
+      `${account.label} (${account.env}): ${account.address ?? 'no address'}; holds ${held.join(', ') || 'nothing'}`
+    );
+    for (const error of account.errors) console.log(`  could not read: ${error}`);
+  }
+  if (snapshot.accounts.length === 0) console.log('No CI funds source is set in this environment.');
+}
+
+// Only as a command (the bundle's entry), never when a test imports it.
+if (process.env.CI_FUNDS_SNAPSHOT_MAIN === '1') {
+  main().then(
+    () => process.exit(0),
+    error => {
+      console.error(`ci-funds snapshot failed: ${publicMessage(error)}`);
+      process.exit(1);
+    }
+  );
+}
