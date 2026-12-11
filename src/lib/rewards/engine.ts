@@ -1283,12 +1283,11 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
       questPointsInSeason: 0
     });
     const scoringNowMs = Math.max(effectiveNow, computed.allTimeTrustedHighWaterMs);
-    const scoringSeason = resolveActiveSeason(scoringNowMs, remoteOverride);
-    if (
-      scoringSeason.id !== season.id ||
-      scoringSeason.startsAt !== season.startsAt ||
-      scoringSeason.endsAt !== season.endsAt
-    ) {
+    const isScoringSeason = (at: number) => {
+      const current = resolveActiveSeason(at, remoteOverride);
+      return current.id === season.id && current.startsAt === season.startsAt && current.endsAt === season.endsAt;
+    };
+    if (!isScoringSeason(scoringNowMs)) {
       // Reload receipts and archives for the same season the trusted evidence selects.
       if (isCurrent()) await runPass(forceSecondaryPoll, scoringNowMs);
       return;
@@ -1336,65 +1335,13 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
         return;
       }
 
-      const claimsToCommit = new Map<string, (typeof questClaims)[number]>();
-      if (questClaims.length > 0 && prevState?.seasonId === season.id) {
-        const claimTime = Math.max(deps.now(), scoringNowMs);
-        const claimSeason = resolveActiveSeason(claimTime, remoteOverride);
-        if (
-          claimSeason.id === season.id &&
-          claimSeason.startsAt === season.startsAt &&
-          claimSeason.endsAt === season.endsAt
-        ) {
-          const claimWeek = `${season.id}:${getIsoWeekInfo(claimTime).weekKey}`;
-          for (const claim of questClaims) {
-            const quest = questEval.quests.find(q => questClaimKey(q) === claim.questKey || q.id === claim.questKey);
-            if (!quest?.completed || quest.claimed) continue;
-            const key = questClaimKey(quest);
-            if (claimedQuestKeys[key] !== undefined || (quest.category === 'weekly' && quest.periodKey !== claimWeek)) {
-              continue;
-            }
-            if (noteCanonicalQuestClaim(accountIdentity, key, claim.token)) claimsToCommit.set(key, claim);
-          }
-          if (claimsToCommit.size > 0) {
-            const nextClaimKeys = { ...claimedQuestKeys };
-            for (const key of claimsToCommit.keys()) nextClaimKeys[key] = claimTime;
-            const verified = evaluateQuests({
-              result: computed,
-              eligibility,
-              nowMs,
-              claimedQuestKeys: nextClaimKeys
-            }).claimableQuestPointsByKey;
-            for (const key of claimsToCommit.keys()) {
-              if (verified[key] === undefined) {
-                claimsToCommit.delete(key);
-                delete nextClaimKeys[key];
-              }
-            }
-            if (claimsToCommit.size > 0) {
-              computed = computeSeasonalRewards({
-                ...commonComputeFields,
-                claimedQuestKeys: nextClaimKeys,
-                questPointsInSeason: 0,
-                claimedQuestPointsByKey: verified
-              });
-              questEval = evaluateQuests({ result: computed, eligibility, nowMs, claimedQuestKeys: nextClaimKeys });
-            }
-          }
-        }
-      }
-      finalState = {
-        ...computed.state,
-        ...(seasonOverrideHistory.length > 0 ? { seasonOverrideHistory } : {}),
-        notifiedKeys: { ...existingNotified },
-        pendingCount: pendingActivity.length
-      };
       const rawPrefs = await deps.fetchStorage(REWARDS_PREFS_STORAGE_KEY).catch(() => undefined);
       if (!isCurrent()) return;
       const notifCandidates =
         rawPrefs === undefined
           ? []
           : evaluatePendingRewardsNotifications({
-              state: finalState,
+              state: computed.state,
               notifiedKeys: existingNotified,
               prefs: sanitizeRewardsPrefs(rawPrefs),
               nowMs: scoringNowMs,
@@ -1402,7 +1349,53 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
             });
       const newlyDispatched = await deps.notify(notifCandidates, nowMs);
       if (!isCurrent()) return;
-      finalState.notifiedKeys = { ...finalState.notifiedKeys, ...newlyDispatched };
+
+      const claimTime = questClaims.length > 0 ? Math.max(deps.now(), scoringNowMs) : scoringNowMs;
+      const claimWeek = getIsoWeekInfo(claimTime).weekKey;
+      const claimsToCommit = new Map<string, { claim: (typeof questClaims)[number]; weekly: boolean }>();
+      if (questClaims.length > 0 && isScoringSeason(claimTime)) {
+        for (const claim of questClaims) {
+          const quest = questEval.quests.find(q => questClaimKey(q) === claim.questKey || q.id === claim.questKey);
+          if (!quest?.completed || quest.claimed) continue;
+          const key = questClaimKey(quest);
+          const weekly = quest.category === 'weekly';
+          if (claimedQuestKeys[key] !== undefined || (weekly && quest.periodKey !== `${season.id}:${claimWeek}`)) {
+            continue;
+          }
+          if (noteCanonicalQuestClaim(accountIdentity, key, claim.token)) claimsToCommit.set(key, { claim, weekly });
+        }
+      }
+      if (claimsToCommit.size > 0) {
+        const nextClaimKeys = { ...claimedQuestKeys };
+        for (const key of claimsToCommit.keys()) nextClaimKeys[key] = claimTime;
+        const verified = evaluateQuests({
+          result: computed,
+          eligibility,
+          nowMs,
+          claimedQuestKeys: nextClaimKeys
+        }).claimableQuestPointsByKey;
+        for (const key of claimsToCommit.keys()) {
+          if (verified[key] === undefined) {
+            claimsToCommit.delete(key);
+            delete nextClaimKeys[key];
+          }
+        }
+        if (claimsToCommit.size > 0) {
+          computed = computeSeasonalRewards({
+            ...commonComputeFields,
+            claimedQuestKeys: nextClaimKeys,
+            questPointsInSeason: 0,
+            claimedQuestPointsByKey: verified
+          });
+          questEval = evaluateQuests({ result: computed, eligibility, nowMs, claimedQuestKeys: nextClaimKeys });
+        }
+      }
+      finalState = {
+        ...computed.state,
+        ...(seasonOverrideHistory.length > 0 ? { seasonOverrideHistory } : {}),
+        notifiedKeys: { ...existingNotified, ...newlyDispatched },
+        pendingCount: pendingActivity.length
+      };
 
       if (computed.receipts.length > 0 || persistedReceipts.length > 0) {
         try {
@@ -1438,9 +1431,18 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
       }
       for (const [key, value] of storageWrites) {
         if (!isCurrent()) return;
+        const writesClaims = key === REWARDS_STATE_STORAGE_KEY && claimsToCommit.size > 0;
+        if (writesClaims) {
+          const commitTime = Math.max(deps.now(), claimTime);
+          const hasWeeklyClaim = [...claimsToCommit.values()].some(({ weekly }) => weekly);
+          if (!isScoringSeason(commitTime) || (hasWeeklyClaim && getIsoWeekInfo(commitTime).weekKey !== claimWeek)) {
+            dirty = true;
+            return;
+          }
+        }
         await deps.putStorage(key, value);
-        if (key === REWARDS_STATE_STORAGE_KEY) {
-          for (const claim of claimsToCommit.values()) claim.committed = true;
+        if (writesClaims) {
+          for (const { claim } of claimsToCommit.values()) claim.committed = true;
         }
       }
       committedSnapshot = true;

@@ -2624,7 +2624,12 @@ describe('rewards/engine', () => {
       actionRoute: '/swap'
     };
 
-    async function claimWhile(mutate: (flags: { mainnet: boolean; enabled: boolean }) => void, cold = false) {
+    const notify = jest.fn(async () => ({}));
+    async function claimWhile(
+      mutate: (flags: { mainnet: boolean; enabled: boolean }) => void,
+      cold = false,
+      failWrite = false
+    ) {
       const flags = { mainnet: true, enabled: true };
       let enterTurn!: () => void;
       const entered = new Promise<void>(resolve => {
@@ -2634,7 +2639,9 @@ describe('rewards/engine', () => {
       const gate = new Promise<void>(resolve => {
         release = resolve;
       });
-      const putStorage = jest.fn(async () => undefined);
+      const putStorage = jest.fn(async () => {
+        if (failWrite) throw new Error('state write failed');
+      });
       const engine = createRewardsEngine({
         now: () => SEASON_1_START_MS + 80_000,
         isMainnet: () => flags.mainnet,
@@ -2646,7 +2653,15 @@ describe('rewards/engine', () => {
           snapshot.config.rewards = { enabled: flags.enabled };
           return snapshot;
         },
-        readMidenEvents: async () => [claimSwap(SEASON_1_START_MS + 79_000)],
+        readMidenEvents: async () => [
+          { ...claimSwap(SEASON_1_START_MS + 79_000), notionalUsd: 1_700 },
+          {
+            ...claimSwap(SEASON_1_START_MS + 78_000),
+            id: 'claim-swap-two',
+            notionalUsd: 1_000,
+            verifyTxIds: [`0x${'b'.repeat(64)}`]
+          }
+        ],
         readPendingActivity: async () => [],
         readPersistedSeasonReceipts: async () => [],
         getSecondaryBurners: () => [],
@@ -2654,7 +2669,10 @@ describe('rewards/engine', () => {
         canVerifyWasm: () => true,
         verifyChainTxCommitted: async () => true,
         reportWasmVerified: jest.fn(),
-        fetchStorage: async key => (key === REWARDS_STATE_STORAGE_KEY && !cold ? prevState : null),
+        fetchStorage: async key => {
+          if (key === REWARDS_PREFS_STORAGE_KEY) return { notificationsEnabled: true };
+          return key === REWARDS_STATE_STORAGE_KEY && !cold ? prevState : null;
+        },
         putStorage,
         inTurn: async (_name, op) => {
           enterTurn();
@@ -2663,7 +2681,7 @@ describe('rewards/engine', () => {
         },
         isWalletStored: async () => true,
         replaceSeasonReceipts: async () => {},
-        notify: async () => ({}),
+        notify,
         randomJitterMs: () => 0,
         waitMs: async () => {}
       });
@@ -2684,6 +2702,7 @@ describe('rewards/engine', () => {
           REWARDS_STATE_STORAGE_KEY,
           expect.objectContaining({
             questPoints: 100,
+            tierId: 'bronze',
             claimedQuestKeys: expect.objectContaining({
               'season-1:pioneer-first-swap': SEASON_1_START_MS + 80_000
             })
@@ -2692,6 +2711,10 @@ describe('rewards/engine', () => {
       ])
     });
     await expect(claimWhile(() => undefined, true)).resolves.toMatchObject({ wrote: true });
+    notify.mockClear();
+    await expect(claimWhile(() => undefined, false, true)).resolves.toMatchObject({ wrote: false });
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenCalledWith([], SEASON_1_START_MS + 80_000);
     const blocked = { wrote: false, writes: [] };
     await expect(
       claimWhile(flags => {
@@ -2715,22 +2738,28 @@ describe('rewards/engine', () => {
       name: 'season rollover before the turn',
       boundary: SEASON_1_START_MS + SEASON_DURATION_MS,
       weekly: false,
-      duringNotify: false
+      holdAt: 'turn'
     },
-    { name: 'ISO week rollover before the turn', boundary: Date.UTC(2026, 9, 5), weekly: true, duringNotify: false },
+    { name: 'ISO week rollover before the turn', boundary: Date.UTC(2026, 9, 5), weekly: true, holdAt: 'turn' },
     {
       name: 'season rollover during notification dispatch',
       boundary: SEASON_1_START_MS + SEASON_DURATION_MS,
       weekly: false,
-      duringNotify: true
+      holdAt: 'notify'
     },
     {
       name: 'ISO week rollover during notification dispatch',
       boundary: Date.UTC(2026, 9, 5),
       weekly: true,
-      duringNotify: true
+      holdAt: 'notify'
+    },
+    {
+      name: 'ISO week rollover during receipt replacement',
+      boundary: Date.UTC(2026, 9, 5),
+      weekly: true,
+      holdAt: 'receipts'
     }
-  ])('rejects a claim queued across $name without recording the key', async ({ boundary, weekly, duringNotify }) => {
+  ])('rejects a claim queued across $name without recording the key', async ({ boundary, weekly, holdAt }) => {
     let now = boundary - 1;
     let enterTurn!: () => void;
     const entered = new Promise<void>(resolve => {
@@ -2762,13 +2791,15 @@ describe('rewards/engine', () => {
       fetchStorage: async key => (key === REWARDS_STATE_STORAGE_KEY ? prevState : null),
       putStorage,
       inTurn: async (_key, op) => {
-        if (!duringNotify) await hold();
+        if (holdAt === 'turn') await hold();
         return op();
       },
       isWalletStored: async () => true,
-      replaceSeasonReceipts: async () => {},
+      replaceSeasonReceipts: async () => {
+        if (holdAt === 'receipts') await hold();
+      },
       notify: async () => {
-        if (duringNotify) await hold();
+        if (holdAt === 'notify') await hold();
         return {};
       }
     });
