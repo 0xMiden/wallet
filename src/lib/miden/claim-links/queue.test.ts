@@ -1,3 +1,4 @@
+import { applyHistoryRows, projectTransaction } from 'lib/backup/features/history';
 import type { IntercomRequestOptions } from 'lib/intercom/client';
 import { type ITransaction, ITransactionStatus } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
@@ -570,6 +571,49 @@ describe('claim-links queue orchestration', () => {
 
     expect(availability).toEqual({ state: 'already-claimed', remainingSlots: 0, totalSlots: 2 });
     expect(mockIntercomRequest).not.toHaveBeenCalled();
+  });
+
+  it('recognizes a recovered Red Packet claim after its history receipt is restored', async () => {
+    const payload = claimPayload();
+    const slot = CREATED_WIRE_RESULT.packetRecord.slots[0]!;
+    const packId = await computePackId(CREATED_WIRE_RESULT.approvedOutputNoteIds);
+    const receipt = projectTransaction({
+      id: 'recovered-packet-claim',
+      type: 'consume',
+      accountId: '0x111111111111111111111111111111',
+      status: ITransactionStatus.Completed,
+      initiatedAt: 100,
+      completedAt: 101,
+      displayIcon: 'RECEIVE',
+      displayMessage: 'Received',
+      noteId: slot.noteId,
+      noteIds: [slot.noteId],
+      inputNoteIds: [slot.noteId],
+      extraInputs: {
+        claimPacketClaim: {
+          packId,
+          slotIndex: slot.index,
+          noteId: slot.noteId,
+          faucetId: FAUCET,
+          amount: slot.amount,
+          senderAccountId: SENDER,
+          serialHex: slot.serialHex,
+          digestHex: slot.digestHex,
+          tag: slot.tag,
+          createdAtBlock: payload.createdAtBlock,
+          reclaimHeight: payload.reclaimHeight,
+          isReclaim: false
+        }
+      }
+    });
+
+    await applyHistoryRows([receipt]);
+
+    expect(await inspectClaimPacketAvailability(payload)).toEqual({
+      state: 'already-claimed',
+      remainingSlots: 0,
+      totalSlots: 2
+    });
   });
 
   it('uses only matching, confirmed receipt inputs to rule out a new claim', async () => {
