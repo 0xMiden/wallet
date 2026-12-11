@@ -341,9 +341,9 @@ test('attributes delayed layout shifts to their entry phase', async ({ page }) =
       }
     });
   });
-  await installClsObserver({ addInitScript: (script: () => void) => page.evaluate(script) } as Page);
+  await installClsObserver({ addInitScript: script => page.evaluate(script) });
   const interactionStartMs = await markClsPhase(page);
-  await page.evaluate(() => (window as Window & { deliverShift: () => void }).deliverShift());
+  await page.evaluate(() => (window as Window & { deliverShift?: () => void }).deliverShift!());
 
   const report = await collectScreenAudit(page, {
     screen: 'layout-shift-delivery',
