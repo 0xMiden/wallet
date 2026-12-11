@@ -223,15 +223,18 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
   it.each([
     ['deposit', PredictionsDeposit, mockQuoteDeposit, mockExecuteDeposit],
     ['withdraw', PredictionsWithdraw, mockQuoteWithdraw, mockExecuteWithdraw]
-  ] as const)('opens %s without initiating a quote for a prefilled amount', async (direction, Screen, quote, execute) => {
-    render(<Screen />);
-    await act(async () => {});
+  ] as const)(
+    'opens %s without initiating a quote for a prefilled amount',
+    async (direction, Screen, quote, execute) => {
+      render(<Screen />);
+      await act(async () => {});
 
-    expect(screen.getByTestId(`predictions-${direction}-amount`)).toHaveValue('');
-    expect(screen.getByTestId(`predictions-${direction}-submit`)).toBeDisabled();
-    expect(quote).not.toHaveBeenCalled();
-    expect(execute).not.toHaveBeenCalled();
-  });
+      expect(screen.getByTestId(`predictions-${direction}-amount`)).toHaveValue('');
+      expect(screen.getByTestId(`predictions-${direction}-submit`)).toBeDisabled();
+      expect(quote).not.toHaveBeenCalled();
+      expect(execute).not.toHaveBeenCalled();
+    }
+  );
 
   it.each([
     ['deposit', PredictionsDeposit, mockQuoteDeposit, mockExecuteDeposit, '$49.75'],
