@@ -1299,11 +1299,43 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
       claimedQuestKeys
     });
 
-    if (Object.keys(questEval.claimableQuestPointsByKey).length > 0) {
+    const verifiedStoredPoints = questEval.claimableQuestPointsByKey;
+    const streakKey = `${season.id}:seasonal-streak`;
+    const streakClaimedAt = claimedQuestKeys[streakKey];
+    if (streakClaimedAt !== undefined) {
+      delete verifiedStoredPoints[streakKey];
+      if (isScoringSeason(streakClaimedAt)) {
+        // A streak can spend a shield earned by an earlier claim, but cannot fund its own shield.
+        const earlierClaims = Object.fromEntries(
+          Object.entries(claimedQuestKeys).filter(([, claimedAt]) => claimedAt < streakClaimedAt)
+        );
+        const earlierPoints = Object.fromEntries(
+          Object.entries(verifiedStoredPoints).filter(([key]) => earlierClaims[key] !== undefined)
+        );
+        const streakReplay = computeSeasonalRewards({
+          ...commonComputeFields,
+          events: combinedEvents.filter(event => event.settledAt <= streakClaimedAt),
+          nowMs: streakClaimedAt,
+          highWaterNowMs: 0,
+          claimedQuestKeys: earlierClaims,
+          questPointsInSeason: 0,
+          claimedQuestPointsByKey: earlierPoints
+        });
+        const streakPoints = evaluateQuests({
+          result: streakReplay,
+          eligibility,
+          nowMs: streakClaimedAt,
+          claimedQuestKeys: { [streakKey]: streakClaimedAt }
+        }).claimableQuestPointsByKey[streakKey];
+        if (streakPoints !== undefined) verifiedStoredPoints[streakKey] = streakPoints;
+      }
+    }
+
+    if (Object.keys(verifiedStoredPoints).length > 0) {
       computed = computeSeasonalRewards({
         ...commonComputeFields,
         questPointsInSeason: 0,
-        claimedQuestPointsByKey: questEval.claimableQuestPointsByKey
+        claimedQuestPointsByKey: verifiedStoredPoints
       });
       questEval = evaluateQuests({
         result: computed,
@@ -1350,6 +1382,8 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
       const newlyDispatched = await deps.notify(notifCandidates, nowMs);
       if (!isCurrent()) return;
 
+      const storedResult = computed;
+      const storedQuestEval = questEval;
       const claimTime = questClaims.length > 0 ? Math.max(deps.now(), scoringNowMs) : scoringNowMs;
       const claimWeek = getIsoWeekInfo(claimTime).weekKey;
       const claimsToCommit = new Map<string, { claim: (typeof questClaims)[number]; weekly: boolean }>();
@@ -1368,16 +1402,20 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
       if (claimsToCommit.size > 0) {
         const nextClaimKeys = { ...claimedQuestKeys };
         for (const key of claimsToCommit.keys()) nextClaimKeys[key] = claimTime;
-        const verified = evaluateQuests({
+        const candidatePoints = evaluateQuests({
           result: computed,
           eligibility,
           nowMs,
           claimedQuestKeys: nextClaimKeys
         }).claimableQuestPointsByKey;
+        const verified = { ...verifiedStoredPoints };
         for (const key of claimsToCommit.keys()) {
-          if (verified[key] === undefined) {
+          const points = candidatePoints[key];
+          if (points === undefined) {
             claimsToCommit.delete(key);
             delete nextClaimKeys[key];
+          } else {
+            verified[key] = points;
           }
         }
         if (claimsToCommit.size > 0) {
@@ -1390,21 +1428,14 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
           questEval = evaluateQuests({ result: computed, eligibility, nowMs, claimedQuestKeys: nextClaimKeys });
         }
       }
-      finalState = {
-        ...computed.state,
+      const walletState = (state: RewardsPersistedState): RewardsPersistedState => ({
+        ...state,
         ...(seasonOverrideHistory.length > 0 ? { seasonOverrideHistory } : {}),
         notifiedKeys: { ...existingNotified, ...newlyDispatched },
         pendingCount: pendingActivity.length
-      };
+      });
+      finalState = walletState(computed.state);
 
-      if (computed.receipts.length > 0 || persistedReceipts.length > 0) {
-        try {
-          await deps.replaceSeasonReceipts(computed.seasonId, computed.receipts, isCurrent);
-        } catch (err) {
-          if (err instanceof RewardsLifecycleAbortedError) return;
-          throw err;
-        }
-      }
       const hasPersistableState =
         prevState !== null ||
         [
@@ -1429,21 +1460,45 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
       if (cursorsUpdated) {
         storageWrites.push([REWARDS_CURSORS_STORAGE_KEY, nextCursors]);
       }
-      for (const [key, value] of storageWrites) {
-        if (!isCurrent()) return;
-        const writesClaims = key === REWARDS_STATE_STORAGE_KEY && claimsToCommit.size > 0;
-        if (writesClaims) {
-          const commitTime = Math.max(deps.now(), claimTime);
-          const hasWeeklyClaim = [...claimsToCommit.values()].some(({ weekly }) => weekly);
-          if (!isScoringSeason(commitTime) || (hasWeeklyClaim && getIsoWeekInfo(commitTime).weekKey !== claimWeek)) {
-            dirty = true;
-            return;
+      let replacedReceipts = false;
+      let writtenState = false;
+      try {
+        if (computed.receipts.length > 0 || persistedReceipts.length > 0) {
+          await deps.replaceSeasonReceipts(season.id, computed.receipts, isCurrent);
+          replacedReceipts = true;
+        }
+        for (const [key, value] of storageWrites) {
+          if (!isCurrent()) return;
+          const writesState = key === REWARDS_STATE_STORAGE_KEY;
+          if (writesState && claimsToCommit.size > 0) {
+            const commitTime = Math.max(deps.now(), claimTime);
+            const hasWeeklyClaim = [...claimsToCommit.values()].some(({ weekly }) => weekly);
+            if (!isScoringSeason(commitTime) || (hasWeeklyClaim && getIsoWeekInfo(commitTime).weekKey !== claimWeek)) {
+              // Finalize the previous period's activity without the expired claim before rebuilding the recap.
+              computed = storedResult;
+              questEval = storedQuestEval;
+              finalState = walletState(computed.state);
+              claimsToCommit.clear();
+              if (replacedReceipts) await deps.replaceSeasonReceipts(season.id, computed.receipts, isCurrent);
+              dirty = true;
+            }
+          }
+          if (!isCurrent()) return;
+          await deps.putStorage(key, writesState ? finalState : value);
+          if (writesState) {
+            writtenState = true;
+            for (const { claim } of claimsToCommit.values()) claim.committed = true;
           }
         }
-        await deps.putStorage(key, value);
-        if (writesClaims) {
-          for (const { claim } of claimsToCommit.values()) claim.committed = true;
+      } catch (err) {
+        if (err instanceof RewardsLifecycleAbortedError) return;
+        // Never leave newer receipts paired with the older state after a rejected write.
+        if (replacedReceipts && !writtenState && isCurrent()) {
+          await deps.replaceSeasonReceipts(season.id, persistedReceipts, isCurrent).catch(restoreError => {
+            console.warn('[rewards] Failed to restore receipts after state write error:', restoreError);
+          });
         }
+        throw err;
       }
       committedSnapshot = true;
     });
