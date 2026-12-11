@@ -138,14 +138,15 @@ export const SeasonShareDrawer: React.FC<SeasonShareDrawerProps> = ({ open, onOp
   }, []);
   const [status, setStatus] = useState<{ tone: 'positive' | 'negative'; text: string } | null>(null);
 
-  const tierId: RewardsTierId = state?.tierId ?? 'starter';
-  const streak = state?.streak;
   const nowMs = Math.max(Date.now(), state?.highWaterNowMs ?? 0);
   const bridgeSnapshot = useBridgeConfigSnapshot({ load: false });
   const remoteSeason = selectRewardsConfig(bridgeSnapshot)?.season;
   const season = resolveActiveSeason(nowMs, remoteSeason);
   const countdown = formatCountdownParts(Math.max(0, season.endsAt - nowMs));
-  const totalPoints = state?.totalPoints ?? 0;
+  const seasonState = state?.seasonId === season.id ? state : null;
+  const tierId: RewardsTierId = seasonState?.tierId ?? 'starter';
+  const totalPoints = seasonState?.totalPoints ?? 0;
+  const streak = seasonState?.streak;
   const streakWeeks = streak?.currentWeeks ?? 0;
   const multiplierBps = streak?.multiplierBps;
 
@@ -230,8 +231,8 @@ export const SeasonShareDrawer: React.FC<SeasonShareDrawerProps> = ({ open, onOp
       : t('rewardsShareSummaryText', {
           season: season.number,
           tier: formatRewardsTierLabel(tierId, t),
-          points: formatRewardsPoints(state?.totalPoints ?? 0),
-          weeks: streak?.currentWeeks ?? 0
+          points: formatRewardsPoints(totalPoints),
+          weeks: streakWeeks
         });
     if (typeof navigator.clipboard?.writeText !== 'function') {
       setStatus({ tone: 'negative', text: t('rewardsShareActionFailed') });
