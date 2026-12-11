@@ -62,7 +62,7 @@ export const CreateRedPacketScreen: FC = () => {
   const account = useAccount();
   const network = useNetwork();
   const allTokensMetadata = useAllTokensBaseMetadata();
-  const { data: balances = [] } = useAllBalances(account.publicKey, allTokensMetadata);
+  const { data: walletBalances = [] } = useAllBalances(account.publicKey, allTokensMetadata);
   const nativeFeeFaucetId = useNativeFeeFaucetId();
   const verificationBaseFee = useVerificationBaseFee();
   const dynamicFeeDust = redPacketClaimFeeDustBaseUnits(verificationBaseFee);
@@ -74,13 +74,25 @@ export const CreateRedPacketScreen: FC = () => {
     process.env.MIDEN_E2E_TEST === 'true' &&
     process.env.MIDEN_USE_MOCK_CLIENT === 'true' &&
     (globalThis as { __BREAD_PACKET_CAPTURE?: boolean }).__BREAD_PACKET_CAPTURE === true;
+  const balances = useMemo<readonly TokenBalanceData[]>(
+    () => capture ? [{
+      tokenId: '0x4cbdcaffe75f0a317482224dae6436',
+      tokenSlug: 'demo-usdcx',
+      metadata: { decimals: 6, symbol: 'USDCx', name: 'USDCx' },
+      balance: 100,
+      balanceBaseUnits: '100000000',
+      fiatPrice: 0,
+      change24h: 0
+    }] : walletBalances,
+    [capture, walletBalances]
+  );
   const [amountInput, setAmountInput] = useState('');
   const [slotCountInput, setSlotCountInput] = useState(capture ? '2' : '3');
   const [distribution, setDistribution] = useState<ClaimPacketDistribution>('equal');
   const [mode, setMode] = useState<ClaimPacketMode>('group');
   const [expiryHours, setExpiryHours] = useState<number>(72);
   const [memo, setMemo] = useState(capture ? 'A little thank-you' : '');
-  const [includeFeeDust, setIncludeFeeDust] = useState(true);
+  const [includeFeeDust, setIncludeFeeDust] = useState(!capture);
   const [submitting, setSubmitting] = useState(false);
   const [spendingLimitChallenge, setSpendingLimitChallenge] = useState<{
     assessment: SpendingLimitAssessment;
@@ -109,11 +121,10 @@ export const CreateRedPacketScreen: FC = () => {
     return balances[0];
   }, [balances, selectedFaucetId]);
 
-  const activeFaucetId = capture ? '0x4cbdcaffe75f0a317482224dae6436' : (activeToken?.tokenId ?? nativeFeeFaucetId ?? '');
-  const activeMeta = capture
-    ? { decimals: 6, symbol: 'USDCx', name: 'USDCx' }
-    : (activeToken?.metadata ??
-      (activeFaucetId ? resolveDisplayMetadata(activeFaucetId, allTokensMetadata, nativeFeeFaucetId ?? null) : undefined));
+  const activeFaucetId = activeToken?.tokenId ?? nativeFeeFaucetId ?? '';
+  const activeMeta =
+    activeToken?.metadata ??
+    (activeFaucetId ? resolveDisplayMetadata(activeFaucetId, allTokensMetadata, nativeFeeFaucetId ?? null) : undefined);
   const hasActiveScale = hasKnownScale(activeMeta);
   const activeSymbol = activeMeta?.symbol ?? 'MIDEN';
   const activeDecimals = hasActiveScale ? activeMeta?.decimals : undefined;
