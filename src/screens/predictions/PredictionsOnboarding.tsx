@@ -13,17 +13,19 @@ export interface PredictionsOnboardingProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   termsVersion: string;
+  inline?: boolean;
   onAccepted?: () => void;
 }
 
 /**
- * Browse-first consent modal presented on a user's first Deposit or Buy attempt
- * (explicitly bypassed in Close-Only Safe Mode so exits are never blocked).
+ * Browse-first consent modal (or non-dismissible inline screen on Trade/Deposit deep-links)
+ * presented on first Deposit or Buy attempt (bypassed in Close-Only Safe Mode).
  */
 export const PredictionsOnboarding: FC<PredictionsOnboardingProps> = ({
   open,
   onOpenChange,
   termsVersion,
+  inline = false,
   onAccepted
 }) => {
   const { t } = useTranslation();
@@ -37,6 +39,75 @@ export const PredictionsOnboarding: FC<PredictionsOnboardingProps> = ({
     onOpenChange(false);
     onAccepted?.();
   };
+
+  if (inline) {
+    return (
+      <div data-testid="predictions-onboarding" className="flex min-h-0 flex-1 flex-col gap-3">
+        <div className="flex flex-col gap-1">
+          <h1 className="text-title-tab text-ink">{t('predictionsOnboardingTitle')}</h1>
+          <p className="text-body-sm text-muted">{t('predictionsOnboardingSubtitle')}</p>
+        </div>
+
+        <div className="flex flex-col gap-3">
+          <Card surface="fill" className="flex flex-col gap-2.5 p-3">
+            <div className="flex items-start gap-2.5">
+              <Icon
+                name={IconName.ShieldCheck}
+                size="sm"
+                fill="currentColor"
+                className="mt-0.5 shrink-0 text-accent-predictions"
+              />
+              <div className="min-w-0">
+                <div className="text-row-title font-semibold text-ink">{t('predictionsOnboardingIsolatedTitle')}</div>
+                <p className="mt-0.5 text-body-sm text-muted">{t('predictionsOnboardingIsolatedBody')}</p>
+              </div>
+            </div>
+
+            <div className="flex items-start gap-2.5 border-t border-hairline pt-2.5">
+              <Icon
+                name={IconName.Coins}
+                size="sm"
+                fill="currentColor"
+                className="mt-0.5 shrink-0 text-accent-predictions"
+              />
+              <div className="min-w-0">
+                <div className="text-row-title font-semibold text-ink">{t('predictionsOnboardingSettlementTitle')}</div>
+                <p className="mt-0.5 text-body-sm text-muted">{t('predictionsOnboardingSettlementBody')}</p>
+              </div>
+            </div>
+          </Card>
+
+          <Notice
+            tone="warning"
+            icon={<Icon name={IconName.WarningFill} size="xs" fill="currentColor" />}
+            title={t('predictionsOnboardingRiskTitle')}
+            className="py-2.5"
+          >
+            {t('predictionsOnboardingRiskBody')}
+          </Notice>
+        </div>
+
+        <div className="mt-auto flex flex-col gap-3 pt-2">
+          <CheckboxConsent
+            checked={accepted}
+            onCheckedChange={setAccepted}
+            data-testid="predictions-onboarding-consent"
+          >
+            {t('predictionsOnboardingAcceptLabel')}
+          </CheckboxConsent>
+
+          <Button
+            accent="predictions"
+            title={t('predictionsOnboardingContinue')}
+            disabled={!accepted}
+            className={cn(!accepted && '!bg-fill-pressed !text-muted')}
+            data-testid="predictions-onboarding-continue"
+            onClick={handleConfirm}
+          />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <Drawer open={open} onOpenChange={onOpenChange} screenKey="predictions-onboarding">

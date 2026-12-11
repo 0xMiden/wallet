@@ -13567,7 +13567,7 @@
   },
   "predictionsCategoryWatchlist": {
     "message": "Избранное",
-    "englishSource": "Saved"
+    "englishSource": "Watchlist"
   },
   "predictionsChartEmpty": {
     "message": "Нет истории цены",
@@ -14394,6 +14394,318 @@
   "predictionsYourPositions": {
     "message": "Ваши позиции",
     "englishSource": "Your positions"
+  },
+  "markets": {
+    "message": "Рынки",
+    "englishSource": "Markets"
+  },
+  "marketsBuildStarterWatchlist": {
+    "message": "Собрать список",
+    "englishSource": "Build starter watchlist"
+  },
+  "marketsClearSearch": {
+    "message": "Очистить поиск",
+    "englishSource": "Clear search"
+  },
+  "marketsFeaturedPredictionTitle": {
+    "message": "Главный прогноз",
+    "englishSource": "Featured prediction"
+  },
+  "marketsFilterAll": {
+    "message": "Все",
+    "englishSource": "All"
+  },
+  "marketsJumpPerpsSubtitle": {
+    "message": "Бессрочные контракты",
+    "englishSource": "Trade perpetuals"
+  },
+  "marketsJumpPredictionsSubtitle": {
+    "message": "Рынки событий",
+    "englishSource": "Event contracts"
+  },
+  "marketsJumpSpotSubtitle": {
+    "message": "Токены Miden",
+    "englishSource": "Miden tokens"
+  },
+  "marketsLensPulse": {
+    "message": "Пульс",
+    "englishSource": "Pulse"
+  },
+  "marketsLensSwitcherAria": {
+    "message": "Разделы рынков",
+    "englishSource": "Markets views"
+  },
+  "marketsNoMoversYet": {
+    "message": "Лидеры роста и падения появятся после загрузки цен.",
+    "englishSource": "Live movers will appear once quotes arrive."
+  },
+  "marketsRecentSearches": {
+    "message": "Недавние запросы",
+    "englishSource": "Recent searches"
+  },
+  "marketsRelatedTitle": {
+    "message": "Связанные рынки",
+    "englishSource": "Related markets"
+  },
+  "marketsSearchNoResultsSubtitle": {
+    "message": "Попробуйте найти тикер, токен или событие.",
+    "englishSource": "Try searching a ticker, token, or event."
+  },
+  "marketsSearchNoResultsTitle": {
+    "message": "Рынки не найдены",
+    "englishSource": "No markets found"
+  },
+  "marketsSearchPlaceholder": {
+    "message": "Поиск рынков",
+    "englishSource": "Search markets"
+  },
+  "marketsSeeAll": {
+    "message": "Все",
+    "englishSource": "See all"
+  },
+  "marketsShowAllTokens": {
+    "message": "Показать все токены",
+    "englishSource": "Show all tokens"
+  },
+  "marketsSpotEmptyFilter": {
+    "message": "Нет токенов по выбранному фильтру.",
+    "englishSource": "No tokens match this filter right now."
+  },
+  "marketsSpotEmptyHeld": {
+    "message": "Здесь появятся ваши токены.",
+    "englishSource": "Tokens you hold will appear here."
+  },
+  "marketsSpotEmptyWatchlist": {
+    "message": "Нажмите звёздочку, чтобы отслеживать токен.",
+    "englishSource": "Star any token to track it here."
+  },
+  "marketsSpotFilterGainers": {
+    "message": "Рост",
+    "englishSource": "Gainers"
+  },
+  "marketsSpotFilterHeld": {
+    "message": "В кошельке",
+    "englishSource": "Held"
+  },
+  "marketsSpotFilterLosers": {
+    "message": "Падение",
+    "englishSource": "Losers"
+  },
+  "marketsSpotFiltersAria": {
+    "message": "Фильтры спот-токенов",
+    "englishSource": "Spot token filters"
+  },
+  "marketsTopMoversTitle": {
+    "message": "Лидеры движения",
+    "englishSource": "Top movers"
+  },
+  "marketsUnwatchAria": {
+    "message": "Удалить $name$ из избранного",
+    "englishSource": "Remove $name$ from watchlist",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "marketsVenuePerp": {
+    "message": "Перп",
+    "englishSource": "Perp"
+  },
+  "marketsVenuePredict": {
+    "message": "Прогнозы",
+    "englishSource": "Predict"
+  },
+  "marketsVenueSpot": {
+    "message": "Спот",
+    "englishSource": "Spot"
+  },
+  "marketsVenuesTitle": {
+    "message": "Все разделы",
+    "englishSource": "Explore venues"
+  },
+  "marketsWatchAria": {
+    "message": "Добавить $name$ в избранное",
+    "englishSource": "Add $name$ to watchlist",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "marketsWatchlistEmptySubtitle": {
+    "message": "Отслеживайте спот, перпы и прогнозы в одном месте.",
+    "englishSource": "Track Spot tokens, Perpetuals, and Predictions in one place."
+  },
+  "marketsWatchlistEmptyTitle": {
+    "message": "Избранное пусто",
+    "englishSource": "Your watchlist is empty"
+  },
+  "marketsWatchlistTitle": {
+    "message": "Избранное",
+    "englishSource": "Watchlist"
+  },
+  "perpsEnableCta": {
+    "message": "Включить перпы",
+    "englishSource": "Enable Perpetuals"
+  },
+  "perpsOiShort": {
+    "message": "OI",
+    "englishSource": "OI"
+  },
+  "tokenDetailMarketPrice": {
+    "message": "Рыночная цена",
+    "englishSource": "Market price"
+  },
+  "marketsColBalance": {
+    "message": "Баланс",
+    "englishSource": "Balance"
+  },
+  "marketsColChange24h": {
+    "message": "24ч",
+    "englishSource": "24h"
+  },
+  "marketsColFunding": {
+    "message": "Фандинг",
+    "englishSource": "Funding"
+  },
+  "marketsColMarket": {
+    "message": "Рынок",
+    "englishSource": "Market"
+  },
+  "marketsColOi": {
+    "message": "OI",
+    "englishSource": "OI"
+  },
+  "marketsColPrice": {
+    "message": "Цена",
+    "englishSource": "Price"
+  },
+  "marketsColTrend": {
+    "message": "Тренд 24ч",
+    "englishSource": "24h trend"
+  },
+  "marketsLiveStatus": {
+    "message": "Онлайн",
+    "englishSource": "Live"
+  },
+  "marketsMaxLeverageBadge": {
+    "message": "$leverage$x",
+    "englishSource": "$leverage$x",
+    "placeholders": {
+      "leverage": {
+        "content": "$1"
+      }
+    }
+  },
+  "marketsPerpTicker": {
+    "message": "$coin$-PERP",
+    "englishSource": "$coin$-PERP",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "marketsQuickSwap": {
+    "message": "Обмен",
+    "englishSource": "Swap"
+  },
+  "marketsQuickTrade": {
+    "message": "Торг",
+    "englishSource": "Trade"
+  },
+  "marketsRelatedSpotSwap": {
+    "message": "Спот • Обмен",
+    "englishSource": "Spot • Swap"
+  },
+  "marketsRelatedUpToLev": {
+    "message": "До $leverage$x",
+    "englishSource": "Up to $leverage$x",
+    "placeholders": {
+      "leverage": {
+        "content": "$1"
+      }
+    }
+  },
+  "marketsShowAll": {
+    "message": "Все ($count$)",
+    "englishSource": "Show all ($count$)",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "marketsShowLess": {
+    "message": "Скрыть",
+    "englishSource": "Show less"
+  },
+  "marketsSpotNavBadge": {
+    "message": "СЧА",
+    "englishSource": "NAV"
+  },
+  "marketsTelemetryCount": {
+    "message": "$count$ актив.",
+    "englishSource": "$count$ live",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "marketsTrendingHeading": {
+    "message": "Тренды",
+    "englishSource": "Trending"
+  },
+  "perpsMarketsLoadErrorBody": {
+    "message": "Не удалось получить котировки перпов.",
+    "englishSource": "Could not reach Perpetuals quotes right now."
+  },
+  "perpsMarketsLoadErrorTitle": {
+    "message": "Не удалось загрузить рынки",
+    "englishSource": "Unable to load markets"
+  },
+  "predictionsNoCents": {
+    "message": "$label$ $cents$¢",
+    "englishSource": "$label$ $cents$¢",
+    "placeholders": {
+      "label": {
+        "content": "$1"
+      },
+      "cents": {
+        "content": "$2"
+      }
+    }
+  },
+  "predictionsYesCents": {
+    "message": "$label$ $cents$¢",
+    "englishSource": "$label$ $cents$¢",
+    "placeholders": {
+      "label": {
+        "content": "$1"
+      },
+      "cents": {
+        "content": "$2"
+      }
+    }
+  },
+  "perps24hVolume": {
+    "message": "Объём 24ч",
+    "englishSource": "24h vol"
+  },
+  "perpsOpenOrdersCountOne": {
+    "message": "1 открытый ордер",
+    "englishSource": "1 Open Order"
+  },
+  "marketsSearchAllVenues": {
+    "message": "Искать на всех рынках ($count$)",
+    "englishSource": "Search all venues ($count$)",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
   },
   "redPacketsActiveCount": {
     "message": "$count$ активн.",

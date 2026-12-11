@@ -31,6 +31,7 @@ import {
   readHyperliquidRecentFills,
   type PerpsNightlySummary
 } from '../../helpers/mainnet-perps';
+import { completeSettledMarketConsent, prepareMarketHubConsent } from '../../helpers/onboarding-entry';
 import { PASSWORD } from '../../helpers/wallet-page';
 import { nightlyAmount, observeNightly, observedStage } from '../../reporting/nightly-observation';
 
@@ -61,13 +62,18 @@ function navButton(page: Page, name: string | RegExp) {
 
 async function openPerpsTab(page: Page): Promise<void> {
   await waitForWalletShell(page);
-  const perpsBtn = page
+  const marketsBtn = page
     .getByRole('navigation', { name: /wallet actions/i })
-    .getByRole('button', { name: 'Perps', exact: true })
-    .or(navButton(page, 'Perps'))
+    .getByRole('button', { name: 'Markets', exact: true })
+    .or(navButton(page, 'Markets'))
     .first();
-  await expect(perpsBtn).toBeVisible({ timeout: 30_000 });
-  await perpsBtn.click();
+  await expect(marketsBtn).toBeVisible({ timeout: 30_000 });
+  await marketsBtn.click();
+  const perpsLens = page.getByTestId('markets-lens-perps');
+  await expect(perpsLens).toBeVisible({ timeout: 30_000 });
+  if ((await perpsLens.getAttribute('aria-checked')) !== 'true') {
+    await perpsLens.click();
+  }
 }
 
 async function clickHeaderBack(page: Page): Promise<void> {
@@ -370,14 +376,9 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
     await forgetFixtureConfig(page, 'mainnet');
     await page.reload({ waitUntil: 'domcontentloaded' });
     await openPerpsTab(page);
+    await prepareMarketHubConsent(page, 'perps');
 
-    const onboarding = page.getByTestId('perps-onboarding');
     const perpsRoot = page.getByTestId('perps-root');
-    await expect(onboarding.or(perpsRoot).first()).toBeVisible({ timeout: 20_000 });
-    if (await onboarding.isVisible().catch(() => false)) {
-      await page.getByTestId('perps-onboarding-consent').click();
-      await page.getByTestId('perps-onboarding-continue').click();
-    }
     await expect(perpsRoot).toBeVisible({ timeout: 20_000 });
     await expect(perpsRoot).toHaveAttribute('data-address', /^0x[0-9a-fA-F]{40}$/, { timeout: 20_000 });
     const burnerAddress = (await perpsRoot.getAttribute('data-address'))!;
@@ -427,14 +428,16 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
         observeDeposit,
         { key: 'execution', origin: 'wallet_ui', errorCode: 'bridge_failed' },
         async () => {
+          await prepareMarketHubConsent(page, 'perps');
           await page.getByTestId('perps-action-deposit').click();
           const depositPage = page.getByTestId('perps-deposit');
+          const amountInput = page.getByTestId('perps-deposit-amount');
+          await completeSettledMarketConsent(page, 'perps', amountInput);
           await expect(depositPage).toBeVisible({ timeout: 15_000 });
           const depositText = (await depositPage.textContent()) ?? '';
           if (!/near/i.test(depositText)) {
             throw new Error(`Expected NEAR Intents funding rail on PerpsDeposit, got: ${depositText.slice(0, 200)}`);
           }
-          const amountInput = page.getByTestId('perps-deposit-amount');
           await amountInput.fill(String(PERPS_DEPOSIT_USD));
           const submitBtn = page.getByTestId('perps-deposit-submit');
           await expect(submitBtn).toBeEnabled({ timeout: 25_000 });
@@ -501,8 +504,16 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
       observeTrade,
       { key: 'execution', origin: 'wallet_ui', errorCode: 'execution_failed' },
       async () => {
-        await page.getByTestId('perps-market-search').fill('ETH');
-        const ethRow = page.getByTestId('perps-market-row-ETH');
+        const searchInput = page.getByTestId('markets-search-input');
+        if (!(await searchInput.isVisible().catch(() => false))) {
+          const searchToggle = page.getByTestId('markets-search-toggle');
+          if (await searchToggle.isVisible().catch(() => false)) {
+            await searchToggle.click();
+          }
+        }
+        await expect(searchInput).toBeVisible({ timeout: 10_000 });
+        await searchInput.fill('ETH');
+        const ethRow = page.getByTestId('search-result-perps-ETH').or(page.getByTestId('perps-market-row-ETH')).first();
         await expect(ethRow).toBeVisible({ timeout: 15_000 });
         await ethRow.click();
         await expect(page.getByTestId('perps-market')).toBeVisible({ timeout: 15_000 });
@@ -538,6 +549,7 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
         await page.getByTestId('perps-open-long-cta').click();
         const tradePage = page.getByTestId('perps-trade');
         await expect(tradePage).toBeVisible({ timeout: 10_000 });
+        await completeSettledMarketConsent(page, 'perps', page.getByTestId('perps-size-input'));
         await page.getByTestId('perps-leverage-slider').getByRole('button', { name: '5x', exact: true }).click();
 
         const ethMid = await readHyperliquidEthMid();

@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 
 import { Icon, IconName } from 'app/icons/v2';
 import { Pill, Skeleton, UsdAmount } from 'components/ui';
+import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
 import { usePredictionsStore } from 'lib/predictions/store';
 import { usePredictionsAvailability } from 'lib/predictions/use-predictions-availability';
 import { cn } from 'lib/ui/util';
@@ -21,6 +22,7 @@ export interface PredictionsHomeStripProps {
  */
 export const PredictionsHomeStrip: FC<PredictionsHomeStripProps> = ({ reveal }) => {
   const { t } = useTranslation();
+  const hideBalances = useHideBalances();
   const { canOpenPredictions, closeOnly } = usePredictionsAvailability({ load: false });
 
   const loaded = usePredictionsStore(state => state.loaded);
@@ -110,15 +112,23 @@ export const PredictionsHomeStrip: FC<PredictionsHomeStripProps> = ({ reveal }) 
           </div>
         </div>
         <div className="flex shrink-0 flex-col items-end gap-0.5 tabular-nums">
-          <UsdAmount amount={totalExposureUsd} rounding="down" className="text-value text-ink" />
+          {hideBalances ? (
+            <span className="text-value text-ink">{formatPrivateAmount('', true)}</span>
+          ) : (
+            <UsdAmount amount={totalExposureUsd} rounding="down" className="text-value text-ink" />
+          )}
           {hasCostBasis && (
             <span
               className={cn(
                 'rounded-full px-1.5 py-0.5 text-badge font-semibold',
-                pnlPositive ? 'bg-positive-tint text-positive-tint-ink' : 'bg-negative-tint text-negative-tint-ink'
+                hideBalances
+                  ? 'bg-fill text-muted'
+                  : pnlPositive
+                    ? 'bg-positive-tint text-positive-tint-ink'
+                    : 'bg-negative-tint text-negative-tint-ink'
               )}
             >
-              {formatSignedUsd(totalUnrealizedPnl)}
+              {formatPrivateAmount(formatSignedUsd(totalUnrealizedPnl), hideBalances)}
             </span>
           )}
         </div>

@@ -30,6 +30,7 @@ import React from 'react';
 import { act, cleanup, render, screen } from '@testing-library/react';
 
 import { backgroundLockPending } from 'lib/lock-up/background-lock';
+import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
 import { setMidenNameDeployment } from 'lib/miden/name/deployment';
 import { TESTNET_MIDEN_NAME_DEPLOYMENT } from 'lib/miden/name/test-support/deployment';
 import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
@@ -129,7 +130,10 @@ jest.mock('app/env', () => ({
 
 jest.mock('lib/miden/front', () => ({
   useAccount: () => mockAccount,
-  useMidenContext: () => mockMiden
+  useMidenContext: () => mockMiden,
+  useAllTokensBaseMetadata: () => ({}),
+  useAllBalances: () => ({ data: undefined, isLoading: false }),
+  useAllTokensRefresher: () => {}
 }));
 jest.mock('lib/miden/front/claimable-notes', () => ({
   useClaimableNotes: () => ({ data: undefined, isLoading: false })
@@ -348,6 +352,26 @@ jest.mock('screens/perps/usePerpsRuntime', () => ({
     mockPerpsRuntimeProvider(props);
     return <>{children}</>;
   }
+}));
+jest.mock('lib/markets/hooks', () => ({
+  useMarketsCatalog: () => ({
+    spotRows: [],
+    perpsMarkets: [],
+    predictionMarkets: [],
+    perpsAvailable: false,
+    predictionsAvailable: false,
+    isLoading: false,
+    refresh: async () => {}
+  }),
+  useHideBalances: () => false,
+  useMarketsPublicFeeds: () => {},
+  useEnsurePublicMarketQuotes: () => {},
+  formatPrivateAmount: (value: string) => value
+}));
+jest.mock('screens/markets/MarketsRoot', () => ({
+  MarketsRoot: ({ initialLens, routePath }: { initialLens?: string; routePath?: string }) => (
+    <div data-testid="markets-root" data-initial-lens={initialLens ?? 'omitted'} data-route-path={routePath ?? ''} />
+  )
 }));
 jest.mock('screens/perps/PerpsRoot', () => ({ PerpsRoot: () => <div data-testid="perps-root" /> }));
 jest.mock('screens/perps/PerpsMarketDetail', () => ({
@@ -1439,7 +1463,8 @@ describe('app/PageRouter — Perps routes and compliance guards', () => {
     mockPerpsAvailability.recoveryAvailable = true;
 
     const { unmount } = renderAt('/perps', ready);
-    expect(screen.getByTestId('tab-layout')).toContainElement(screen.getByTestId('perps-root'));
+    expect(screen.getByTestId('tab-layout')).toContainElement(screen.getByTestId('markets-root'));
+    expect(screen.getByTestId('markets-root')).toHaveAttribute('data-initial-lens', 'perps');
     unmount();
 
     renderAt('/perps/market/ETH', ready);
@@ -1574,7 +1599,8 @@ describe('app/PageRouter — Predictions routes and compliance guards', () => {
     mockPredictionsAvailability.recoveryAvailable = true;
 
     const { unmount } = renderAt('/predictions', ready);
-    expect(screen.getByTestId('tab-layout')).toContainElement(screen.getByTestId('predictions-root'));
+    expect(screen.getByTestId('tab-layout')).toContainElement(screen.getByTestId('markets-root'));
+    expect(screen.getByTestId('markets-root')).toHaveAttribute('data-initial-lens', 'predictions');
     expect(screen.queryByTestId('full-screen-page')).not.toBeInTheDocument();
     unmount();
 
@@ -1648,7 +1674,7 @@ describe('app/PageRouter — Predictions routes and compliance guards', () => {
     const commandReady = { ...ready, fullPage: true };
     const { unmount: unmountRoot } = renderAt('/predictions', commandReady);
     expect(screen.getByTestId('command-workbench')).toBeInTheDocument();
-    expect(screen.getByTestId('predictions-root')).toBeInTheDocument();
+    expect(screen.getByTestId('markets-root')).toHaveAttribute('data-initial-lens', 'predictions');
     expect(screen.queryByTestId('tab-layout')).not.toBeInTheDocument();
     unmountRoot();
 
@@ -1721,5 +1747,103 @@ describe('app/PageRouter — Predictions routes and compliance guards', () => {
     } finally {
       resolveSpy.mockRestore();
     }
+  });
+});
+
+describe('app/PageRouter - unified /markets routes', () => {
+  beforeEach(() => {
+    mockExtension.value = false;
+    mockPerpsAvailability.canOpenPerps = true;
+    mockPerpsAvailability.configResolved = true;
+    mockPredictionsAvailability.canOpenPredictions = true;
+    mockPredictionsAvailability.configResolved = true;
+    useMarketsWatchlistStore.getState().setRouteLensOverride(null);
+  });
+
+  afterEach(() => {
+    mockExtension.value = false;
+    mockPerpsAvailability.canOpenPerps = false;
+    mockPredictionsAvailability.canOpenPredictions = false;
+    useMarketsWatchlistStore.getState().setRouteLensOverride(null);
+  });
+
+  it.each([
+    ['/markets', 'omitted'],
+    ['/markets/spot', 'spot'],
+    ['/markets/perps', 'perps'],
+    ['/markets/predictions', 'predictions'],
+    ['/perps', 'perps'],
+    ['/predictions', 'predictions']
+  ] as const)('renders %s inside TabLayout and Command mode with initialLens=%s', (path, lens) => {
+    const { unmount } = renderAt(path, ready);
+    expect(screen.getByTestId('tab-layout')).toContainElement(screen.getByTestId('markets-root'));
+    expect(screen.getByTestId('markets-root')).toHaveAttribute('data-initial-lens', lens);
+    expect(screen.getByTestId('markets-root')).toHaveAttribute('data-route-path', path);
+    unmount();
+
+    mockExtension.value = true;
+    renderAt(path, { ...ready, fullPage: true });
+    expect(screen.getByTestId('command-workbench')).toContainElement(screen.getByTestId('markets-root'));
+    expect(screen.getByTestId('markets-root')).toHaveAttribute('data-initial-lens', lens);
+    expect(screen.getByTestId('markets-root')).toHaveAttribute('data-route-path', path);
+  });
+
+  it('redirects /markets/perps and /markets/predictions back to /markets when venue disabled', () => {
+    mockPerpsAvailability.canOpenPerps = false;
+    mockPredictionsAvailability.canOpenPredictions = false;
+
+    const { unmount } = renderAt('/markets/perps', ready);
+    expect(screen.getByTestId('redirect')).toHaveAttribute('data-to', '/markets');
+    unmount();
+
+    renderAt('/markets/predictions', ready);
+    expect(screen.getByTestId('redirect')).toHaveAttribute('data-to', '/markets');
+  });
+
+  it('keeps PerpsRuntimeProvider public on /markets Pulse and activates full runtime on /markets/perps', () => {
+    mockPerpsRuntimeProvider.mockClear();
+    const { unmount } = renderAt('/markets', ready);
+    expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: false, skipTransferReconcile: true });
+    unmount();
+
+    mockPerpsRuntimeProvider.mockClear();
+    renderAt('/markets/perps', ready);
+    expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: true, skipTransferReconcile: true });
+  });
+
+  it('updates PerpsRuntimeProvider when the active Markets route lens override changes', () => {
+    mockPerpsRuntimeProvider.mockClear();
+    const marketsView = renderAt('/markets', ready);
+    expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: false, skipTransferReconcile: true });
+
+    act(() => {
+      useMarketsWatchlistStore.getState().setRouteLensOverride({ pathname: '/markets', lens: 'perps' });
+    });
+    expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: true, skipTransferReconcile: true });
+    marketsView.unmount();
+
+    mockPerpsRuntimeProvider.mockClear();
+    const perpsMarketsView = renderAt('/markets/perps', ready);
+    expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: true, skipTransferReconcile: true });
+
+    act(() => {
+      useMarketsWatchlistStore.getState().setRouteLensOverride({ pathname: '/markets/perps', lens: 'spot' });
+    });
+    expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: false, skipTransferReconcile: true });
+
+    mockLocation.pathname = '/perps/market/BTC';
+    perpsMarketsView.rerender(<PageRouter />);
+    expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: true, skipTransferReconcile: true });
+    perpsMarketsView.unmount();
+
+    mockPerpsRuntimeProvider.mockClear();
+    const perpsAliasView = renderAt('/perps', ready);
+    expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: true, skipTransferReconcile: true });
+
+    act(() => {
+      useMarketsWatchlistStore.getState().setRouteLensOverride({ pathname: '/perps', lens: 'pulse' });
+    });
+    expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: false, skipTransferReconcile: true });
+    perpsAliasView.unmount();
   });
 });

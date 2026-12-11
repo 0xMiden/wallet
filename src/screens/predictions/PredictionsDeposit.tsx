@@ -4,9 +4,20 @@ import BigNumber from 'bignumber.js';
 import { useTranslation } from 'react-i18next';
 
 import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
-import { Button, ButtonVariant, ErrorLine, Notice, Pill, StatusBadge, SwipeToConfirm, UsdAmount } from 'components/ui';
+import {
+  Button,
+  ButtonVariant,
+  ErrorLine,
+  Notice,
+  Pill,
+  Skeleton,
+  StatusBadge,
+  SwipeToConfirm,
+  UsdAmount
+} from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
+import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
 import type { IPredictionsTransfer } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 import { sameWalletAccountId } from 'lib/miden/sdk/helpers';
@@ -32,9 +43,10 @@ const DEPOSIT_PRESETS = ['10', '25', '50', '100'] as const;
  */
 export const PredictionsDeposit: FC = () => {
   const { t } = useTranslation();
+  const hideBalances = useHideBalances();
   const tRef = useRef(t);
   tRef.current = t;
-  const handleBack = useBackWithFallback('/predictions');
+  const handleBack = useBackWithFallback('/markets/predictions');
 
   const { closeOnly, snapshot, predictionsConfig, accountPublicKey, fundingAdapters, refreshSnapshot } =
     usePredictionsRuntime();
@@ -118,10 +130,9 @@ export const PredictionsDeposit: FC = () => {
   const selectedSnap = selectedBurner ? burnerSnapshots[selectedBurner.index] : undefined;
   const activated = selectedSnap?.activated ?? false;
 
-  const termsVersion = predictionsConfig?.termsVersion ?? null;
-  const prefsHydrating = prefsScopeKey === null || prefsHydratedScopeKey !== prefsScopeKey;
-  const needsOnboarding = !closeOnly && Boolean(termsVersion) && acceptedTermsVersion !== termsVersion;
-  const [onboardingOpen, setOnboardingOpen] = useState(!prefsHydrating && needsOnboarding);
+  const termsVersion = predictionsConfig?.termsVersion || 'v1';
+  const prefsHydrating = !closeOnly && (prefsScopeKey === null || prefsHydratedScopeKey !== prefsScopeKey);
+  const needsOnboarding = !closeOnly && acceptedTermsVersion !== termsVersion;
 
   useEffect(() => {
     setSelectedBurnerIdx(activeBurnerIndex);
@@ -132,11 +143,6 @@ export const PredictionsDeposit: FC = () => {
     setErrorId(null);
     setErrorMsg(null);
   }, [accountPublicKey, selectedBurnerIdx, selectedRail]);
-
-  useEffect(() => {
-    if (prefsHydrating) return;
-    setOnboardingOpen(needsOnboarding);
-  }, [needsOnboarding, prefsHydrating]);
 
   useEffect(() => {
     setActiveTransfers([]);
@@ -173,6 +179,7 @@ export const PredictionsDeposit: FC = () => {
 
   useEffect(() => {
     setQuote(null);
+    if (prefsHydrating || needsOnboarding) return undefined;
     const activeAdapter = adapterRef.current;
     if (!activeAdapter || selectedBurnerIndex === null || !selectedBurnerAddress || !accountPublicKey) return undefined;
     const numeric = Number(amountUsd);
@@ -215,7 +222,9 @@ export const PredictionsDeposit: FC = () => {
     selectedBurnerAddress,
     selectedBurnerIndex,
     slippageBps,
-    snapshotKey
+    snapshotKey,
+    needsOnboarding,
+    prefsHydrating
   ]);
 
   const numericAmount = Number(amountUsd);
@@ -230,12 +239,13 @@ export const PredictionsDeposit: FC = () => {
     validPositiveAmount &&
     !exceedsWalletUsdc &&
     !submitting &&
-    !closeOnly
+    !closeOnly &&
+    !prefsHydrating &&
+    !needsOnboarding
   );
 
   const handleSubmit = async () => {
-    if (needsOnboarding && termsVersion) {
-      setOnboardingOpen(true);
+    if (needsOnboarding) {
       return;
     }
     if (
@@ -296,6 +306,23 @@ export const PredictionsDeposit: FC = () => {
 
   const railLabelFor = (rail: 'near-intents' | 'usdcx-cctp') =>
     rail === 'near-intents' ? t('predictionsFundingRailNear') : t('predictionsFundingRailCctp');
+
+  if (!closeOnly && (prefsHydrating || needsOnboarding)) {
+    return (
+      <SubPageLayout
+        data-testid="predictions-deposit"
+        title={t('predictionsDepositTitle')}
+        commandTitle={t('predictionsDepositTitle')}
+        onBack={handleBack}
+      >
+        {prefsHydrating ? (
+          <Skeleton data-testid="predictions-deposit-loading" className="h-32 w-full rounded-2xl" />
+        ) : (
+          <PredictionsOnboarding inline open onOpenChange={() => undefined} termsVersion={termsVersion} />
+        )}
+      </SubPageLayout>
+    );
+  }
 
   return (
     <SubPageLayout
@@ -360,7 +387,7 @@ export const PredictionsDeposit: FC = () => {
           {walletUsdcBalance !== null && (
             <span data-testid="predictions-deposit-available" className="tabular-nums">
               {t('predictionsCashAvailableWithAmount', {
-                amount: formatUsdDisplay(walletUsdcBalance, { rounding: 'down' })
+                amount: formatPrivateAmount(formatUsdDisplay(walletUsdcBalance, { rounding: 'down' }), hideBalances)
               })}
             </span>
           )}
@@ -445,7 +472,7 @@ export const PredictionsDeposit: FC = () => {
             >
               <div className="min-w-0">
                 <div className="text-row-title font-semibold text-ink tabular-nums">
-                  {`${formatUsdDisplay(row.amountUsd)} · ${railLabelFor(row.rail)}`}
+                  {`${formatPrivateAmount(formatUsdDisplay(row.amountUsd), hideBalances)} · ${railLabelFor(row.rail)}`}
                 </div>
                 {row.substage === 'awaiting-hypercore-sweep' && (
                   <div className="text-caption text-pending-ink">{t('predictionsAwaitingSweep')}</div>
@@ -458,10 +485,6 @@ export const PredictionsDeposit: FC = () => {
       )}
 
       <ErrorLine errorId={errorId ?? 'predictionsFundingSubmitFailed'}>{errorMsg}</ErrorLine>
-
-      {termsVersion && (
-        <PredictionsOnboarding open={onboardingOpen} onOpenChange={setOnboardingOpen} termsVersion={termsVersion} />
-      )}
     </SubPageLayout>
   );
 };

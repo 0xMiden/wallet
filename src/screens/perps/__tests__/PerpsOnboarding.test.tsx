@@ -3,6 +3,8 @@ import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 
 import { usePerpsStore } from 'lib/perps/store';
+import { WalletStatus } from 'lib/shared/types';
+import { useWalletStore } from 'lib/store';
 
 import { PerpsOnboarding } from '../PerpsOnboarding';
 
@@ -13,6 +15,7 @@ jest.mock('lib/mobile/haptics', () => ({ hapticLight: jest.fn(), hapticSelection
 
 describe('PerpsOnboarding', () => {
   beforeEach(() => {
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-onb' } as never });
     usePerpsStore.setState({ acceptedTermsVersion: undefined });
   });
 

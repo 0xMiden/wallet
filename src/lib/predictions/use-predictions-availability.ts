@@ -1,5 +1,9 @@
 import { usePredictionsStore } from 'lib/predictions/store';
-import { resolvePredictionsAvailability, type ResolvedPredictionsAvailability } from 'lib/remote-config/availability';
+import {
+  hasHydratedMarketScopeMismatch,
+  resolvePredictionsAvailability,
+  type ResolvedPredictionsAvailability
+} from 'lib/remote-config/availability';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import type { PredictionsConfig } from 'lib/remote-config/schema';
 import { type BridgeConfigSnapshotOptions, useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
@@ -35,11 +39,12 @@ export function usePredictionsAvailability(options?: BridgeConfigSnapshotOptions
   const acceptedTermsVersion = usePredictionsStore(s => s.acceptedTermsVersion);
   const currentAccountPublicKey = useWalletStore(s => s.currentAccount?.publicKey ?? null);
 
-  const accountMismatch =
-    Boolean(currentAccountPublicKey) &&
-    hydratedAccountPublicKey !== null &&
-    hydratedAccountPublicKey !== currentAccountPublicKey;
-  const apiUrlMismatch = Boolean(expectedApiUrl) && hydratedApiUrl !== null && hydratedApiUrl !== expectedApiUrl;
+  const { accountMismatch, apiUrlMismatch } = hasHydratedMarketScopeMismatch({
+    currentAccountPublicKey,
+    hydratedAccountPublicKey,
+    expectedApiUrl,
+    hydratedApiUrl
+  });
 
   const resolved = resolvePredictionsAvailability(effectiveSnapshot, {
     hasAnyExposure,

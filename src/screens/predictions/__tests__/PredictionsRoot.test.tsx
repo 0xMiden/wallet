@@ -2,12 +2,18 @@ import React from 'react';
 
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
+import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
 import { usePredictionsStore } from 'lib/predictions/store';
 import type { PredictionOutcomeMarket } from 'lib/predictions/types';
 import type { PredictionsConfig } from 'lib/remote-config/schema';
 import { navigate } from 'lib/woozie';
 
+import { seedPredictionsBalancePrivacy } from '../../../../test/fixtures/predictions-screen-storage';
 import { PredictionsRoot } from '../PredictionsRoot';
+
+jest.mock('webextension-polyfill', () =>
+  jest.requireActual('../../../../test/fixtures/predictions-screen-storage').makePredictionsScreenBrowserMock()
+);
 
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -18,9 +24,6 @@ jest.mock('react-i18next', () => ({
 jest.mock('lib/woozie', () => ({
   navigate: jest.fn(),
   goBack: jest.fn()
-}));
-jest.mock('app/hooks/useBackWithFallback', () => ({
-  useBackWithFallback: () => jest.fn()
 }));
 let mockPresentation: 'mobile' | 'command' = 'mobile';
 jest.mock('components/flow/FlowPresentation', () => ({
@@ -183,8 +186,9 @@ describe('PredictionsRoot', () => {
     });
   });
 
-  beforeEach(() => {
+  beforeEach(async () => {
     jest.clearAllMocks();
+    await seedPredictionsBalancePrivacy();
     jest.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
     mockPresentation = 'mobile';
     mockRuntime = mockDefaultRuntime;
@@ -214,10 +218,12 @@ describe('PredictionsRoot', () => {
         markets: SAMPLE_MARKETS,
         questionGroups: [],
         settledOutcomes: {},
-        watchlist: [],
         acceptedTermsVersion: undefined,
+        prefsScopeKey: 'mid1acct:testnet',
+        prefsHydratedScopeKey: 'mid1acct:testnet',
         feedStale: false
       });
+      useMarketsWatchlistStore.setState({ items: [], recentSearches: [], hydrated: true });
     });
   });
 
@@ -225,10 +231,12 @@ describe('PredictionsRoot', () => {
     jest.restoreAllMocks();
   });
 
-  it('renders markets without nesting buttons and opens onboarding on first Buy click', () => {
+  it('renders markets without nesting buttons or standalone chrome and opens onboarding on first Buy click', () => {
     const { container } = render(<PredictionsRoot />);
     expect(screen.queryByTestId('page-back')).not.toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 1, name: 'predictions' })).toBeInTheDocument();
+    expect(screen.queryByTestId('predictions-search-input')).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1, name: 'predictions' })).not.toBeInTheDocument();
+    expect(screen.getByTestId('predictions-history-btn')).toBeInTheDocument();
     expect(screen.getByTestId('predictions-portfolio-equity')).toHaveTextContent('$100.00');
     expect(screen.getByText('Will BTC finish above $100k?')).toBeInTheDocument();
     expect(screen.getByText('$98,400')).toBeInTheDocument();
@@ -244,25 +252,176 @@ describe('PredictionsRoot', () => {
     expect(navigate).toHaveBeenCalledWith('/predictions/trade/101?side=0&action=buy');
   });
 
-  it('resets filters and scrolls to top on predictions-tab-reset and renders SubPageLayout in command mode', () => {
-    const scrollToSpy = jest.fn();
-    Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value: scrollToSpy });
-    const { unmount } = render(<PredictionsRoot />);
+  it('shows exact equity only while balances are visible', async () => {
+    const snapshot = usePredictionsStore.getState().burnerSnapshots[0]!;
+    usePredictionsStore.setState({ burnerSnapshots: { 0: { ...snapshot, spotUsdcUsd: '100.125' } } });
 
-    fireEvent.change(screen.getByTestId('predictions-search-input'), { target: { value: 'btc' } });
-    fireEvent.click(screen.getByTestId('predictions-cat-macro'));
-    act(() => {
-      window.dispatchEvent(new CustomEvent('predictions-tab-reset'));
+    render(<PredictionsRoot />);
+    const equity = screen.getByTestId('predictions-portfolio-equity');
+    expect(equity).toHaveTextContent('$100.12');
+    expect(equity).toHaveAttribute('title', '$100.125');
+
+    await act(async () => {
+      await seedPredictionsBalancePrivacy(true);
     });
 
-    expect(screen.getByTestId('predictions-search-input')).toHaveValue('');
+    expect(screen.getByTestId('predictions-portfolio-equity')).not.toHaveAttribute('title');
+    expect(screen.queryByTitle('$100.125')).not.toBeInTheDocument();
+    expect(screen.getByTestId('predictions-portfolio-equity')).not.toHaveTextContent('$100.12');
+  });
+
+  it('stays on Markets when enabling Predictions after dismissing a quick trade', () => {
+    usePredictionsStore.setState({
+      burners: [],
+      burnerSnapshots: {},
+      hasAnyExposure: false,
+      hasRestoredBurners: false
+    });
+    render(<PredictionsRoot />);
+
+    fireEvent.click(screen.getByTestId('predictions-quick-yes-101'));
+    expect(screen.getByTestId('predictions-onboarding')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('drawer-dismiss-trigger'));
+    expect(screen.queryByTestId('predictions-onboarding')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('predictions-enable-trigger'));
+    fireEvent.click(screen.getByTestId('predictions-onboarding-consent'));
+    fireEvent.click(screen.getByTestId('predictions-onboarding-continue'));
+
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('does not open onboarding prematurely on quick CTA before prefsHydrated settles', () => {
+    act(() => {
+      usePredictionsStore.setState({
+        prefsScopeKey: 'mid1acct:testnet',
+        prefsHydratedScopeKey: null,
+        acceptedTermsVersion: undefined
+      });
+    });
+
+    render(<PredictionsRoot />);
+    expect(screen.queryByTestId('predictions-enable-banner')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('predictions-quick-yes-101'));
+    expect(screen.queryByTestId('predictions-onboarding')).not.toBeInTheDocument();
+    expect(navigate).toHaveBeenCalledWith('/predictions/trade/101?side=0&action=buy');
+  });
+
+  it('waits for burner discovery before showing the enable banner', () => {
+    act(() => {
+      usePredictionsStore.setState({
+        loaded: false,
+        burners: [],
+        burnerSnapshots: {},
+        acceptedTermsVersion: undefined,
+        prefsHydratedScopeKey: 'mid1acct:testnet'
+      });
+    });
+    const { rerender } = render(<PredictionsRoot />);
+
+    expect(screen.getByTestId('predictions-cash-skeleton')).toBeInTheDocument();
+    expect(screen.queryByTestId('predictions-enable-banner')).not.toBeInTheDocument();
+
+    act(() => usePredictionsStore.setState({ loaded: true }));
+    rerender(<PredictionsRoot />);
+    expect(screen.getByTestId('predictions-enable-banner')).toBeInTheDocument();
+  });
+
+  it('waits for seeded Burner #0 snapshot before showing enable banner for unactivated accounts', () => {
+    act(() => {
+      usePredictionsStore.setState({
+        loaded: true,
+        prefsScopeKey: 'mid1acct:testnet',
+        prefsHydratedScopeKey: 'mid1acct:testnet',
+        acceptedTermsVersion: undefined,
+        hasAnyExposure: false,
+        hasRestoredBurners: false,
+        burners: [{ index: 0, address: '0x1111111111111111111111111111111111111111', alias: 'Main', createdAt: 1 }],
+        burnerSnapshots: {}
+      });
+    });
+    const { rerender } = render(<PredictionsRoot />);
+
+    expect(screen.getByTestId('predictions-cash-skeleton')).toBeInTheDocument();
+    expect(screen.queryByTestId('predictions-enable-banner')).not.toBeInTheDocument();
+
+    act(() => {
+      usePredictionsStore.setState({
+        burnerSnapshots: {
+          0: {
+            burnerIndex: 0,
+            address: '0x1111111111111111111111111111111111111111',
+            userRole: 'user',
+            activated: false,
+            spotUsdcUsd: '0',
+            perpWithdrawableUsd: '0',
+            perpAccountValueUsd: '0',
+            outcomeSharesValueUsd: '0',
+            clearinghouse: null,
+            spotBalances: [],
+            holdings: [],
+            openOrders: [],
+            updatedAt: 1
+          }
+        }
+      });
+    });
+    rerender(<PredictionsRoot />);
+    expect(screen.getByTestId('predictions-enable-banner')).toBeInTheDocument();
+
+    act(() => {
+      usePredictionsStore.setState({
+        burnerSnapshots: {
+          0: {
+            burnerIndex: 0,
+            address: '0x1111111111111111111111111111111111111111',
+            userRole: 'user',
+            activated: true,
+            spotUsdcUsd: '0',
+            perpWithdrawableUsd: '0',
+            perpAccountValueUsd: '0',
+            outcomeSharesValueUsd: '0',
+            clearinghouse: null,
+            spotBalances: [],
+            holdings: [],
+            openOrders: [],
+            updatedAt: 2
+          }
+        }
+      });
+    });
+    rerender(<PredictionsRoot />);
+    expect(screen.queryByTestId('predictions-enable-banner')).not.toBeInTheDocument();
+    expect(screen.getByTestId('predictions-portfolio-equity')).toHaveTextContent('$0.00');
+  });
+
+  it('resets filters and sort and scrolls parent overflow container to top on markets-tab-reset across presentations', () => {
+    const scrollToSpy = jest.fn();
+    Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value: scrollToSpy });
+    const { unmount } = render(
+      <div className="overflow-y-auto" data-testid="predictions-scroll-host">
+        <PredictionsRoot />
+      </div>
+    );
+
+    fireEvent.click(screen.getByTestId('predictions-cat-macro'));
+    fireEvent.click(screen.getByTestId('predictions-sort-toggle'));
+    expect(screen.queryByTestId('predictions-market-card-101')).not.toBeInTheDocument();
+
+    act(() => {
+      window.dispatchEvent(new CustomEvent('markets-tab-reset'));
+    });
+
     expect(screen.getByTestId('predictions-market-card-101')).toBeInTheDocument();
+    expect(screen.getByTestId('predictions-sort-toggle')).toHaveTextContent('predictionsSortVolume');
     expect(scrollToSpy).toHaveBeenCalledWith({ top: 0, behavior: 'smooth' });
     unmount();
 
     mockPresentation = 'command';
     render(<PredictionsRoot />);
     expect(screen.getByTestId('predictions-root')).toBeInTheDocument();
+    expect(screen.queryByTestId('predictions-search-input')).not.toBeInTheDocument();
   });
 
   it('enforces Close-Only Safe Mode banner and hides Deposit while preserving Withdraw', () => {
@@ -309,7 +468,6 @@ describe('PredictionsRoot', () => {
       });
     });
 
-    const { waitFor } = await import('@testing-library/react');
     render(<PredictionsRoot />);
 
     // Uses perpAccountValueUsd (25) + spot (100) = $125.00 consistently
@@ -365,8 +523,15 @@ describe('PredictionsRoot', () => {
             settled: false
           }
         ],
-        markets: groupedOutcomes,
-        watchlist: [201, 202]
+        markets: groupedOutcomes
+      });
+      useMarketsWatchlistStore.setState({
+        items: [
+          { kind: 'predictions', id: '201', key: 'predictions:201', addedAt: 1 },
+          { kind: 'predictions', id: '202', key: 'predictions:202', addedAt: 2 }
+        ],
+        recentSearches: [],
+        hydrated: true
       });
     });
 
@@ -378,12 +543,14 @@ describe('PredictionsRoot', () => {
     expect(screen.getByTestId('predictions-group-card-201')).toBeInTheDocument();
 
     // Unstarring group card clears all starred outcomes in group
-    fireEvent.click(screen.getByLabelText('predictionsUnwatchAria'));
-    expect(usePredictionsStore.getState().watchlist).toEqual([]);
-
-    fireEvent.change(screen.getByTestId('predictions-search-input'), { target: { value: 'does-not-exist' } });
+    fireEvent.click(screen.getByTestId('predictions-watchlist-toggle-201'));
+    expect(useMarketsWatchlistStore.getState().items).toEqual([]);
     expect(screen.getByText('predictionsWatchlistEmpty')).toBeInTheDocument();
+
     fireEvent.click(screen.getByTestId('predictions-cat-all'));
+    act(() => {
+      usePredictionsStore.setState({ questionGroups: [], markets: [] });
+    });
     expect(screen.getByText('predictionsMarketsEmpty')).toBeInTheDocument();
 
     // Address switcher shows 5-unfunded cap notice
@@ -442,7 +609,7 @@ describe('PredictionsRoot', () => {
     expect(create).toBeDisabled();
   });
 
-  it('rounds portfolio equity and available Spot cash down cleanly without .toFixed(2) inflation', () => {
+  it('rounds portfolio equity and available Spot cash down cleanly without .toFixed(2) inflation', async () => {
     act(() => {
       const snap = usePredictionsStore.getState().burnerSnapshots[0]!;
       usePredictionsStore.setState({
@@ -477,13 +644,22 @@ describe('PredictionsRoot', () => {
     render(<PredictionsRoot />);
     expect(screen.getByTestId('predictions-portfolio-equity')).toHaveTextContent('$158.00');
     expect(screen.getByText(/"amount":"\$99\.99"/)).toBeInTheDocument();
-    expect(screen.getByText('$32.00')).toBeInTheDocument();
+    expect(screen.getByTestId('predictions-positions-compact-toggle')).toHaveTextContent('$32.00');
+    const position = screen.getByTestId('predictions-position-row-9990');
+    expect(position).toHaveTextContent('$32.00');
+    expect(position.querySelector('[title="$32.009"]')).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('predictions-burner-address'));
     expect(screen.getByTestId('predictions-trading-address-switcher')).toHaveTextContent('$158.00');
+
+    await act(async () => {
+      await seedPredictionsBalancePrivacy(true);
+    });
+    expect(position).not.toHaveTextContent('$32.00');
+    expect(position.querySelector('[title="$32.009"]')).not.toBeInTheDocument();
   });
 
-  it('sorts grouped markets, finds individual outcomes, and navigates without entering trades in close-only mode', () => {
+  it('sorts grouped markets, finds individual outcomes, and navigates without entering trades in close-only mode', async () => {
     const binary = SAMPLE_MARKETS[0]!;
     const latest = Date.now() + 60 * 60 * 1000;
     const outcomes = ['Under 80', '80 to 90', '90 to 100', 'Over 100', 'Over 110'].map((title, i) => ({
@@ -542,12 +718,15 @@ describe('PredictionsRoot', () => {
     expect(settledCard.getByTestId('predictions-quick-no-101')).toHaveTextContent('predictionsNo');
     expect(settledCard.getByTestId('predictions-quick-no-101')).toBeDisabled();
 
-    fireEvent.click(screen.getByText('predictionsSortEndingSoon'));
+    const sort = screen.getByTestId('predictions-sort-toggle');
+    expect(sort).toHaveTextContent('predictionsSortVolume');
+    fireEvent.click(sort);
     expect(screen.getAllByTestId(/predictions-(?:group|market)-card-/)[0]).toHaveAttribute(
       'data-testid',
       'predictions-group-card-201'
     );
-    fireEvent.click(screen.getByText('predictionsSortVolume'));
+    expect(sort).toHaveTextContent('predictionsSortEndingSoon');
+    fireEvent.click(sort);
     expect(screen.getAllByTestId(/predictions-(?:group|market)-card-/)[0]).toHaveAttribute(
       'data-testid',
       'predictions-market-card-101'
@@ -560,16 +739,14 @@ describe('PredictionsRoot', () => {
     expect(navigate).toHaveBeenLastCalledWith('/predictions/event/201');
     fireEvent.click(group.getByText('80 to 90'));
     expect(navigate).toHaveBeenLastCalledWith('/predictions/event/202');
-    fireEvent.click(group.getByRole('button', { name: 'predictionsWatchAria' }));
-    expect(usePredictionsStore.getState().watchlist).toEqual([201]);
+    fireEvent.click(group.getByTestId('predictions-watchlist-toggle-201'));
+    await waitFor(() =>
+      expect(useMarketsWatchlistStore.getState().items.map(item => item.key)).toEqual(['predictions:201'])
+    );
     fireEvent.click(screen.getByTestId('predictions-cat-watchlist'));
     expect(screen.queryByTestId('predictions-market-card-101')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByTestId('predictions-cat-watchlist'));
-    fireEvent.change(screen.getByTestId('predictions-search-input'), { target: { value: 'over 110' } });
-    expect(screen.getByTestId('predictions-group-card-201')).toBeInTheDocument();
-    expect(screen.queryByTestId('predictions-market-card-101')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('predictions-cat-all'));
 
-    fireEvent.change(screen.getByTestId('predictions-search-input'), { target: { value: '' } });
     act(() => usePredictionsStore.setState({ questionGroups: [], markets: [binary] }));
     mockRuntime = { ...mockRuntime, closeOnly: true };
     view.rerender(<PredictionsRoot />);
@@ -668,6 +845,7 @@ describe('PredictionsRoot', () => {
 
     mockRuntime = { ...mockRuntime, marketsLoading: false };
     view.rerender(<PredictionsRoot />);
+    act(() => usePredictionsStore.setState({ acceptedTermsVersion: 'v1' }));
     fireEvent.click(screen.getByTestId('predictions-deposit-btn'));
     expect(navigate).toHaveBeenLastCalledWith('/predictions/deposit');
     expect(screen.queryByTestId('predictions-onboarding')).not.toBeInTheDocument();
@@ -911,5 +1089,61 @@ describe('PredictionsRoot', () => {
     });
     expect(usePredictionsStore.getState().burners).toHaveLength(2);
     expect(usePredictionsStore.getState().activeBurnerIndex).toBe(0);
+  });
+
+  it('orders groups by finite totalDayNtlVlm and outcomes by finite yesPx ahead of invalid and Infinity values', () => {
+    const baseMarket = SAMPLE_MARKETS[0]!;
+    act(() => {
+      usePredictionsStore.setState({
+        questionGroups: [
+          {
+            groupKey: 'g-bad-vol',
+            title: 'Bad Vol Group',
+            category: 'crypto',
+            totalDayNtlVlm: Number.NaN,
+            settled: false,
+            outcomes: [{ ...baseMarket, outcomeId: 501, shortLabel: 'BadVol', yesPx: '0.50' }]
+          },
+          {
+            groupKey: 'g-inf-vol',
+            title: 'Inf Vol Group',
+            category: 'crypto',
+            totalDayNtlVlm: Number.POSITIVE_INFINITY,
+            settled: false,
+            outcomes: [{ ...baseMarket, outcomeId: 502, shortLabel: 'InfVol', yesPx: '0.50' }]
+          },
+          {
+            groupKey: 'g-fin-vol',
+            title: 'Finite Vol Group',
+            category: 'crypto',
+            totalDayNtlVlm: 5000,
+            settled: false,
+            outcomes: [
+              { ...baseMarket, outcomeId: 503, shortLabel: 'BadPx', yesPx: 'bad' },
+              { ...baseMarket, outcomeId: 504, shortLabel: 'InfPx', yesPx: 'Infinity' },
+              { ...baseMarket, outcomeId: 505, shortLabel: 'Px25', yesPx: '0.25' },
+              { ...baseMarket, outcomeId: 506, shortLabel: 'Px75', yesPx: '0.75' }
+            ]
+          }
+        ]
+      });
+    });
+
+    render(<PredictionsRoot />);
+
+    const cardIds = screen
+      .getAllByTestId(/^predictions-(?:market|group)-card-/)
+      .map(el => el.getAttribute('data-testid'));
+    expect(cardIds).toEqual([
+      'predictions-group-card-503',
+      'predictions-market-card-501',
+      'predictions-market-card-502'
+    ]);
+
+    const groupCard = screen.getByTestId('predictions-group-card-503');
+    const outcomeLabels = Array.from(groupCard.querySelectorAll('button .text-body-sm')).map(el =>
+      el.textContent?.trim()
+    );
+    expect(outcomeLabels).toEqual(['Px75', 'Px25', 'BadPx']);
   });
 });
