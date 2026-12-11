@@ -12,12 +12,17 @@ import {
 import { fundBridgeToken } from '../../helpers/bridge';
 import { forgetFixtureConfig, setEligibilityFixtureConfig } from '../../helpers/feature-eligibility';
 import { readTransactionRows, type TransactionRowSnapshot } from '../../helpers/history';
+import { BRIDGE_DEPOSIT_LAYER } from '../../helpers/send-flow-scripts';
 
 /**
- * NEAR Intents on the Receive page, against the local node and the fake 1Click service. The user picks Solana and
- * SOL, types an amount and a Solana refund address, and gets a Solana deposit address. Nobody pays it here: the fake
- * service reports the provider states that a payment from an external wallet causes, with no deposit-submit call.
- * The wallet must follow the tracked row to `delivered` once the Miden note that the receipt names arrives.
+ * NEAR Intents on the Deposit page (`/bridge/deposit`), against the local node and the fake 1Click service. The user
+ * picks SOL on Solana, types an amount and a Solana refund address, slides to show the address, and gets a Solana
+ * deposit address. Nobody pays it here: the fake service reports the provider states that a payment from an external
+ * wallet causes, with no deposit-submit call. The wallet must follow the tracked row to `delivered` once the Miden note
+ * that the receipt names arrives.
+ *
+ * The suite opens the side panel page, not the full page: on the full page, `/bridge/deposit` is the Command bridge,
+ * which has no NEAR Intents route.
  */
 
 const GUARDIAN_URL = process.env.GUARDIAN_URL ?? 'http://localhost:3000';
@@ -38,7 +43,12 @@ function trackingOf(row: TransactionRowSnapshot | undefined): Record<string, unk
   return typeof tracking === 'object' && tracking !== null && !Array.isArray(tracking) ? { ...tracking } : undefined;
 }
 
-test('Receive gives a NEAR Intents deposit address and follows the row to delivery', async ({
+/** The token sheet row of one NEAR Intents pair: `deposit-token-<id>`, with the id of `nearPairId` (deposit-pairs.ts). */
+function nearDepositTokenTestId(chainId: string, originAssetId: string, outputAssetId: string): string {
+  return `deposit-token-near:${chainId}:${originAssetId}:${outputAssetId}`;
+}
+
+test('Deposit gives a NEAR Intents deposit address and follows the row to delivery', async ({
   walletA,
   midenCli,
   oneClick
@@ -56,38 +66,53 @@ test('Receive gives a NEAR Intents deposit address and follows the row to delive
   await walletA.page.reload({ waitUntil: 'domcontentloaded' });
 
   const page = walletA.page;
-  await walletA.navigateTo('/receive');
-  await page.getByTestId('receive-tab-near-intents').click({ timeout: 90_000 });
-  // The send token drawer lists the tokens of one origin chain; its network filter picks the chain.
-  await page.getByTestId('near-intents-send-token-pill').click({ timeout: 120_000 });
-  await page.getByTestId('near-intents-network-filter').click();
-  await page.getByTestId(`near-intents-network-${ORIGIN_CHAIN_ID}`).click();
-  await page.getByTestId(`near-intents-token-${ORIGIN_TOKEN_ASSET_ID}`).click();
-  await expect(page.getByTestId('near-intents-send-token-pill')).toHaveText(ORIGIN_TOKEN_SYMBOL);
-  await page.getByTestId('near-intents-amount').fill(AMOUNT_SOL);
-  await page.getByTestId('near-intents-refund-address').fill(REFUND_ADDRESS);
+  await page.goto(`chrome-extension://${walletA.extensionId}/sidepanel.html#/bridge/deposit`, {
+    waitUntil: 'domcontentloaded'
+  });
+  // The Home tabs stay mounted under the Deposit page, so the form is read in its own layer. The token sheet is a
+  // portal on the body.
+  const form = page.locator(BRIDGE_DEPOSIT_LAYER);
+  // The token sheet lists the tokens of one network at a time; its network chip picks the chain. The chip of the 1Click
+  // chain `sol` is `solana` (`chainLogoNetwork`).
+  await form.getByTestId('deposit-token-selector').click({ timeout: 120_000 });
+  await page.getByTestId('deposit-token-network-solana').click();
+  await page.getByTestId(nearDepositTokenTestId(ORIGIN_CHAIN_ID, ORIGIN_TOKEN_ASSET_ID, MIDEN_ASSET_ID)).click();
+  await expect(form.getByTestId('deposit-token-selector')).toContainText(ORIGIN_TOKEN_SYMBOL);
+  await form.getByTestId('deposit-amount-input').fill(AMOUNT_SOL);
+  // The form asks for the refund address on every chain.
+  await form.getByTestId('near-deposit-refund').fill(REFUND_ADDRESS);
 
-  const getAddress = page.getByTestId('near-intents-get-deposit-address');
-  await expect(getAddress).toBeEnabled({ timeout: 60_000 });
-  await getAddress.click();
+  // Review enables once the dry quote has loaded for a usable refund address. The review asks for the deposit address
+  // with its slide; the keyboard confirms the slide.
+  const review = form.getByTestId('deposit-amount-review');
+  await expect(review).toBeEnabled({ timeout: 60_000 });
+  await review.click();
+  const slide = form.getByTestId('deposit-review-slide-knob');
+  await expect(slide).toBeEnabled({ timeout: 60_000 });
+  await slide.press('Enter');
 
   // The wet quote names the account as recipient and the typed refund address, for the typed amount.
-  await expect.poll(() => oneClick.service.latestDeposit()?.request ?? null, { timeout: 60_000 }).toMatchObject({
-    dry: false,
-    originAsset: ORIGIN_TOKEN_ASSET_ID,
-    destinationAsset: MIDEN_ASSET_ID,
-    amount: AMOUNT_SOL_BASE.toString(),
-    refundTo: REFUND_ADDRESS,
-    recipient: accountAddress
-  });
+  await expect
+    .poll(() => oneClick.service.latestDeposit()?.request ?? null, { timeout: 60_000 })
+    .toMatchObject({
+      dry: false,
+      originAsset: ORIGIN_TOKEN_ASSET_ID,
+      destinationAsset: MIDEN_ASSET_ID,
+      amount: AMOUNT_SOL_BASE.toString(),
+      refundTo: REFUND_ADDRESS,
+      recipient: accountAddress
+    });
   const deposit = oneClick.service.latestDeposit();
   if (!deposit) throw new Error('The fake 1Click service gave no deposit address');
   const depositAddress = deposit.depositAddress;
 
-  // The page shows the Solana deposit address that the service gave, never an EVM one.
-  await expect(page.getByTestId('near-intents-deposit-page')).toBeVisible({ timeout: 30_000 });
+  // The page shows the Solana deposit address that the service gave, never an EVM one: the address lines on screen and
+  // the full address on the page box.
+  const depositPage = page.getByTestId('near-intents-deposit-page');
+  await expect(depositPage).toBeVisible({ timeout: 30_000 });
   await expect(page).toHaveURL(/#\/receive\/near-intents\//);
-  await expect(page.getByTestId('near-intents-deposit-address-full')).toHaveText(depositAddress);
+  await expect(depositPage).toHaveAttribute('data-deposit-address', depositAddress);
+  await expect(page.getByTestId('deposit-address-lines')).toHaveText(depositAddress);
   expect(depositAddress).not.toMatch(/^0x/);
   expect(bs58.decode(depositAddress)).toHaveLength(32);
   expect(oneClick.service.requests.some(request => request.path === '/v0/deposit/submit')).toBe(false);
@@ -98,14 +123,16 @@ test('Receive gives a NEAR Intents deposit address and follows the row to delive
   const trackedId = await rowId();
   const phase = async (): Promise<unknown> =>
     trackingOf((await readTransactionRows(page)).find(row => row.id === trackedId))?.phase;
-  const statusLine = page.getByTestId('near-intents-deposit-status');
 
   oneClick.service.setDepositStatus(depositAddress, 'PENDING_DEPOSIT');
   await expect.poll(phase, { timeout: 90_000 }).toBe('pending-deposit');
 
   oneClick.service.setDepositStatus(depositAddress, 'PROCESSING', { depositedAmount: AMOUNT_SOL_BASE.toString() });
   await expect.poll(phase, { timeout: 90_000 }).toBe('processing');
-  await expect(statusLine).toHaveAttribute('data-phase', 'processing', { timeout: 30_000 });
+  // The page box carries the tracking phase that the page shows.
+  await expect(depositPage).toHaveAttribute('data-phase', 'processing', { timeout: 30_000 });
+  // `processing` is the bridging step (step 1) of the processing view.
+  await expect(page.getByTestId('deposit-processing-step-1')).toHaveAttribute('data-state', 'now');
 
   oneClick.service.setDepositStatus(depositAddress, 'SUCCESS', {
     depositedAmount: AMOUNT_SOL_BASE.toString(),
@@ -124,6 +151,7 @@ test('Receive gives a NEAR Intents deposit address and follows the row to delive
   // Claiming leaves the deposit page for Activity, so open the row's page again to read its final status.
   if (!trackedId) throw new Error('The tracked NEAR Intents row id is missing');
   await walletA.navigateTo(`/receive/near-intents/${encodeURIComponent(trackedId)}`);
-  await expect(statusLine).toHaveAttribute('data-phase', 'delivered', { timeout: 30_000 });
+  await expect(depositPage).toHaveAttribute('data-phase', 'delivered', { timeout: 30_000 });
+  await expect(page.getByTestId('deposit-success')).toBeVisible();
   expect(oneClick.service.requests.some(request => request.path === '/v0/deposit/submit')).toBe(false);
 });

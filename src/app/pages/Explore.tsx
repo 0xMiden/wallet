@@ -58,6 +58,7 @@ import { WalletAccount } from 'lib/shared/types';
 import { isWalletReadyNow, useWalletStore } from 'lib/store';
 import type { PendingNoteValue } from 'lib/wallet-prompts';
 import { navigate } from 'lib/woozie';
+import { PendingDepositHomeRow } from 'screens/deposit-flow/PendingDepositHomeRow';
 import { HomeWatchlistStrip } from 'screens/markets/HomeWatchlistStrip';
 import { PerpsHomeStrip } from 'screens/perps/PerpsHomeStrip';
 import { PredictionsHomeStrip } from 'screens/predictions/PredictionsHomeStrip';
@@ -666,6 +667,8 @@ const HomeOverview: FC<HomeOverviewProps> = ({
         <RedPacketsHomeStrip />
       </div>
 
+      {/* A deposit the user left, under the Deposit and Withdraw tiles (mock-up `.pend`). */}
+      <PendingDepositHomeRow accountPublicKey={address} maskMonetaryValues={hideBalances} />
       <PerpsHomeStrip reveal={reveal} />
       <PredictionsHomeStrip reveal={reveal} />
 

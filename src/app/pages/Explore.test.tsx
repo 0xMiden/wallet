@@ -193,6 +193,12 @@ jest.mock('app/templates/HomePrompts', () => ({
   )
 }));
 
+jest.mock('screens/deposit-flow/PendingDepositHomeRow', () => ({
+  PendingDepositHomeRow: ({ accountPublicKey }: { accountPublicKey: string }) => (
+    <div data-testid="pending-deposit-home-row">{accountPublicKey}</div>
+  )
+}));
+
 jest.mock('components/AssetRow', () => ({
   AssetRow: ({
     asset,
@@ -755,6 +761,24 @@ describe('Explore', () => {
       expect(screen.getByTestId('balance-account-alias')).toHaveTextContent('alice.miden');
       // The copy target stays the full address.
       expect(screen.getByTestId('balance-account-id')).toHaveTextContent('mtst1account');
+    });
+
+    it('puts the pending deposit row of the account under the Deposit and Withdraw tiles, above Assets', async () => {
+      await renderExplore();
+
+      const row = screen.getByTestId('pending-deposit-home-row');
+      expect(row).toHaveTextContent('mtst1account');
+      const tiles = screen.getByTestId('home-move-actions');
+      const assets = screen.getByTestId('asset-list');
+      expect(tiles.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+        Node.DOCUMENT_POSITION_FOLLOWING
+      );
+      expect(row.compareDocumentPosition(screen.getByTestId('home-prompts')) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+        Node.DOCUMENT_POSITION_FOLLOWING
+      );
+      expect(row.compareDocumentPosition(assets) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+        Node.DOCUMENT_POSITION_FOLLOWING
+      );
     });
 
     it("formats the balance card with the active locale's number symbols", async () => {
