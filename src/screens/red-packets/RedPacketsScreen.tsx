@@ -40,6 +40,10 @@ type PacketTab = 'sent' | 'received';
 const PACKET_TABS: readonly PacketTab[] = ['sent', 'received'];
 const PACKET_REFRESH_MS = 30_000;
 
+function hasShareableSlots(packet: IClaimPacketRecord): boolean {
+  return packet.slots.some(slot => slot.status !== 'claimed' && slot.status !== 'reclaimed');
+}
+
 export const RedPacketsScreen: FC = () => {
   const { t } = useTranslation();
   const pageActive = usePageActive();
@@ -65,9 +69,9 @@ export const RedPacketsScreen: FC = () => {
   const [shareModal, setShareModal] = useState<{
     open: boolean;
     urls: string[];
-    packet: IClaimPacketRecord | null;
+    packId: string | null;
     slotAmounts?: readonly bigint[];
-  }>({ open: false, urls: [], packet: null });
+  }>({ open: false, urls: [], packId: null });
 
   const refreshPackets = useCallback(() => {
     if (!refreshActive.current || activeNetwork.current !== network) return Promise.resolve();
@@ -176,7 +180,7 @@ export const RedPacketsScreen: FC = () => {
         response.bundle.mode === 'individual'
           ? response.bundle.amounts.map((amount: string) => BigInt(amount))
           : undefined;
-      setShareModal({ open: true, urls, packet, slotAmounts });
+      setShareModal({ open: true, urls, packId: packet.packId, slotAmounts });
     } catch (error) {
       setErrorState({
         id: 'redPacketsSecretUnavailable',
@@ -208,10 +212,11 @@ export const RedPacketsScreen: FC = () => {
   };
 
   const visiblePackets = packets.filter(p => p.role === (tab === 'sent' ? 'sent' : 'claimed'));
-  const shareSheetData = shareModal.packet
+  const sharePacket = packets.find(packet => packet.packId === shareModal.packId && hasShareableSlots(packet));
+  const shareSheetData = sharePacket
     ? {
-        packet: shareModal.packet,
-        ...resolvePacketRecordAmountDisplay(shareModal.packet, allTokensMetadata, nativeFeeFaucetId)
+        packet: sharePacket,
+        ...resolvePacketRecordAmountDisplay(sharePacket, allTokensMetadata, nativeFeeFaucetId)
       }
     : null;
 
@@ -293,6 +298,7 @@ export const RedPacketsScreen: FC = () => {
             const symbol = resolvedDisplay.symbol ?? t('redPacketsUnknownToken');
             const safeMemo = sanitizeClaimMemo(packet.memo);
             const hasRemaining = summary.unclaimed + summary.pending + summary.expired > 0;
+            const canShare = packet.role === 'sent' && hasShareableSlots(packet);
             const reclaimMatchesNetwork = packet.role === 'sent' && packet.network === network;
             const canReclaim =
               reclaimMatchesNetwork && hasRemaining && packet.reclaimHeight > 0 && currentBlock >= packet.reclaimHeight;
@@ -343,18 +349,20 @@ export const RedPacketsScreen: FC = () => {
                   </div>
                 )}
 
-                {packet.role === 'sent' && (
+                {(canShare || canReclaim) && (
                   <div className="flex gap-2 pt-1">
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant={ButtonVariant.Secondary}
-                      className="flex-1"
-                      data-testid={`share-packet-${packet.packId}`}
-                      onClick={() => void handleSharePacket(packet)}
-                    >
-                      {t('redPacketsShareButton')}
-                    </Button>
+                    {canShare && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={ButtonVariant.Secondary}
+                        className="flex-1"
+                        data-testid={`share-packet-${packet.packId}`}
+                        onClick={() => void handleSharePacket(packet)}
+                      >
+                        {t('redPacketsShareButton')}
+                      </Button>
+                    )}
                     {canReclaim && (
                       <Button
                         type="button"

@@ -34,6 +34,10 @@ import { navigate } from 'lib/woozie';
 
 import { isPacketNetworkMismatch, resolvePayloadAmountDisplay } from './format';
 
+type ClaimSubmission =
+  | { url: string; state: 'queued' | 'unavailable' }
+  | { url: string; state: 'failed'; error: { id: UserErrorId; message: string } };
+
 export const ClaimRedPacketScreen: FC = () => {
   const { t } = useTranslation();
   const account = useAccount();
@@ -44,10 +48,9 @@ export const ClaimRedPacketScreen: FC = () => {
 
   const [rawInput, setRawInput] = useState(() => pending?.url ?? '');
   const [unwrapped, setUnwrapped] = useState(false);
-  const [availability, setAvailability] = useState<ClaimPacketAvailability | null>(null);
+  const [inspection, setInspection] = useState<{ url: string; availability: ClaimPacketAvailability }>();
   const [submitting, setSubmitting] = useState(false);
-  const [errorState, setErrorState] = useState<{ id: UserErrorId; message: string } | null>(null);
-  const [claimedTxId, setClaimedTxId] = useState<string | null>(null);
+  const [lastSubmission, setLastSubmission] = useState<ClaimSubmission>();
 
   useEffect(() => {
     if (pending?.url) {
@@ -66,30 +69,31 @@ export const ClaimRedPacketScreen: FC = () => {
     return parseIncomingClaimUrl(trimmed);
   }, [rawInput]);
   const parsedPayload = parsedClaim?.payload ?? null;
+  const networkMismatch = parsedPayload ? isPacketNetworkMismatch(parsedPayload.network, network.id) : false;
+  const availability = !networkMismatch && inspection?.url === parsedClaim?.url ? inspection?.availability : undefined;
+  const submission = lastSubmission?.url === parsedClaim?.url ? lastSubmission : undefined;
+  const claimed = submission?.state === 'queued';
+  const errorState = submission?.state === 'failed' ? submission.error : undefined;
 
   useEffect(() => {
     setUnwrapped(false);
   }, [rawInput]);
 
-  const networkMismatch = parsedPayload ? isPacketNetworkMismatch(parsedPayload.network, network.id) : false;
-
   useEffect(() => {
-    if (!parsedPayload || claimedTxId || networkMismatch) {
-      setAvailability(null);
-      return;
-    }
+    if (!parsedClaim || claimed || networkMismatch) return;
+    const { url, payload } = parsedClaim;
     let cancelled = false;
-    inspectClaimPacketAvailability(parsedPayload)
+    inspectClaimPacketAvailability(payload)
       .then(result => {
-        if (!cancelled) setAvailability(result);
+        if (!cancelled) setInspection({ url, availability: result });
       })
       .catch(() => {
-        if (!cancelled) setAvailability(null);
+        if (!cancelled) setInspection(undefined);
       });
     return () => {
       cancelled = true;
     };
-  }, [parsedPayload, claimedTxId, networkMismatch]);
+  }, [parsedClaim, claimed, networkMismatch]);
 
   const blockedStatusErrorId: UserErrorId | null =
     availability?.state === 'already-claimed'
@@ -99,7 +103,7 @@ export const ClaimRedPacketScreen: FC = () => {
         : availability?.state === 'expired'
           ? 'redPacketsErrorExpired'
           : null;
-  const statusUnavailable = availability?.state === 'unavailable';
+  const statusUnavailable = availability?.state === 'unavailable' || submission?.state === 'unavailable';
 
   const previewAmount = parsedPayload
     ? resolvePayloadAmountDisplay(parsedPayload, networkMismatch ? undefined : allTokensMetadata, nativeFeeFaucetId)
@@ -107,20 +111,16 @@ export const ClaimRedPacketScreen: FC = () => {
   const safeMemo = parsedPayload ? sanitizeClaimMemo(parsedPayload.memo) : undefined;
 
   const handleClaim = async () => {
-    if (!parsedClaim) {
-      setErrorState({ id: 'redPacketsInvalidClaimLink', message: t('redPacketsInvalidClaimLink') });
-      return;
-    }
-    if (networkMismatch) return;
-    const { payload } = parsedClaim;
-    const submittedPending = pending?.url === parsedClaim.url ? pending : null;
+    if (!parsedClaim || networkMismatch) return;
+    const { url, payload } = parsedClaim;
+    const submittedPending = pending?.url === url ? pending : null;
     const verifiedDisplay = previewAmount?.unverified ? null : previewAmount;
     hapticMedium();
     setUnwrapped(true);
-    setErrorState(null);
+    setLastSubmission(undefined);
     setSubmitting(true);
     try {
-      const result = await queueClaimRedPacketTransaction({
+      await queueClaimRedPacketTransaction({
         accountId: account.publicKey,
         payload,
         displaySymbol: verifiedDisplay?.symbol,
@@ -129,21 +129,23 @@ export const ClaimRedPacketScreen: FC = () => {
       if (submittedPending && getPendingClaimLink() === submittedPending) {
         clearPendingClaimLink();
       }
-      setClaimedTxId(result.txId);
+      setLastSubmission({ url, state: 'queued' });
     } catch (error) {
+      const fail = (id: UserErrorId, message = t(id)) =>
+        setLastSubmission({ url, state: 'failed', error: { id, message } });
       if (error instanceof ClaimPacketAlreadyClaimedError) {
-        setErrorState({ id: 'redPacketsErrorAlreadyClaimed', message: t('redPacketsErrorAlreadyClaimed') });
+        fail('redPacketsErrorAlreadyClaimed');
       } else if (error instanceof ClaimPacketSpentError) {
-        setErrorState({ id: 'redPacketsErrorAllClaimed', message: t('redPacketsErrorAllClaimed') });
+        fail('redPacketsErrorAllClaimed');
       } else if (error instanceof ClaimPacketExpiredError) {
-        setErrorState({ id: 'redPacketsErrorExpired', message: t('redPacketsErrorExpired') });
+        fail('redPacketsErrorExpired');
       } else if (error instanceof ClaimPacketStatusUnavailableError) {
-        setAvailability({ state: 'unavailable', remainingSlots: 0, totalSlots: payload.slotCount });
+        setLastSubmission({ url, state: 'unavailable' });
       } else {
-        setErrorState({
-          id: 'redPacketsClaimFailed',
-          message: redactClaimUrl(error instanceof Error ? error.message : t('redPacketsClaimFailed'))
-        });
+        fail(
+          'redPacketsClaimFailed',
+          redactClaimUrl(error instanceof Error ? error.message : t('redPacketsClaimFailed'))
+        );
       }
     } finally {
       setSubmitting(false);
@@ -167,10 +169,7 @@ export const ClaimRedPacketScreen: FC = () => {
             type="text"
             placeholder={t('redPacketsClaimPlaceholder')}
             value={rawInput}
-            onChange={e => {
-              setRawInput(e.target.value);
-              setErrorState(null);
-            }}
+            onChange={e => setRawInput(e.target.value)}
             data-testid="claim-link-input"
             className="rounded-xl border border-hairline bg-page px-3 py-2.5 text-body-sm text-ink outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
           />
@@ -280,7 +279,7 @@ export const ClaimRedPacketScreen: FC = () => {
         </Notice>
       )}
 
-      {claimedTxId ? (
+      {claimed ? (
         <Card
           surface="outline"
           padding="tile"
