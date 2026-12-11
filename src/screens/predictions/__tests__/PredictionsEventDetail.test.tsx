@@ -253,7 +253,9 @@ describe('PredictionsEventDetail', () => {
     render(<PredictionsEventDetail eventId={103} />);
 
     await waitFor(() =>
-      expect(mockCreatePriceLine).toHaveBeenCalledWith(expect.objectContaining({ price, lineStyle: 2, title }))
+      expect(mockCreatePriceLine).toHaveBeenCalledWith(
+        expect.objectContaining({ price: expect.closeTo(price, 10), lineStyle: 2, title })
+      )
     );
   });
 

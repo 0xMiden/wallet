@@ -47,9 +47,15 @@ function buildEditTargetForRule(
     }
     case 'perps_price_target':
     case 'perps_pct_move_24h': {
-      const mids = usePerpsStore.getState().mids;
-      const mid = lookupPerpsMid(mids, rule.params.coin);
-      const parsed = mid ? Number(mid) : NaN;
+      const { markets, mids } = usePerpsStore.getState();
+      const coin = rule.params.coin;
+      const market = markets.find(item => item.coin.toUpperCase() === coin.toUpperCase());
+      const basis = rule.kind === 'perps_price_target' ? rule.params.priceBasis : 'mid';
+      const price =
+        basis === 'mark' || basis === 'oracle'
+          ? market?.[basis === 'mark' ? 'markPx' : 'oraclePx']
+          : (lookupPerpsMid(mids, market?.coin, coin) ?? (basis === undefined ? market?.markPx : undefined));
+      const parsed = Number(price);
       return {
         kind: 'perps',
         coin: rule.params.coin,

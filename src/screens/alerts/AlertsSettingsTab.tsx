@@ -10,6 +10,8 @@ import { dispatchAlertEvent } from 'lib/alerts/dispatcher';
 import { useAlertsStore } from 'lib/alerts/store';
 import type { AlertCategory, AlertPrivacyMode } from 'lib/alerts/types';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
+import { usePerpsStore } from 'lib/perps/store';
+import { usePredictionsStore } from 'lib/predictions/store';
 import { detectPerpsPlatform } from 'lib/remote-config/availability';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { useWalletStore } from 'lib/store';
@@ -89,7 +91,9 @@ export const AlertsSettingsTab: FC = () => {
   const accountPublicKey = useWalletStore(s => s.currentAccount?.publicKey ?? null);
   const remoteConfig = useBridgeConfigSnapshot();
   const platform = detectPerpsPlatform();
-  const { showPerps, showPredictions } = useVenueVisibility();
+  const perpsHasExposure = usePerpsStore(s => s.hasAnyExposure);
+  const predictionsHasExposure = usePredictionsStore(s => s.hasAnyExposure);
+  const { showPerps, showPredictions } = useVenueVisibility(perpsHasExposure, predictionsHasExposure);
 
   const preferences = useAlertsStore(s => s.preferences);
   const setPreferences = useAlertsStore(s => s.setPreferences);

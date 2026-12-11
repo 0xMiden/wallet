@@ -1,5 +1,6 @@
 import type { TFunction } from 'i18next';
 
+import { predictionOddsTargetPercent } from 'lib/alerts/engine';
 import type { AlertRule } from 'lib/alerts/types';
 
 export function formatRulePriceDisplay(raw: string | number): string {
@@ -12,6 +13,10 @@ export function formatRulePriceDisplay(raw: string | number): string {
     return num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
   }
   return num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 6 });
+}
+
+export function formatPredictionThresholdPercent(percent: number): string {
+  return `${Number(percent.toFixed(2))}%`;
 }
 
 export function formatAlertRuleTitle(rule: AlertRule, t: TFunction): string {
@@ -48,12 +53,12 @@ export function formatAlertRuleTitle(rule: AlertRule, t: TFunction): string {
     case 'perps_fill':
       return t('alertsPerpsFillsRuleTitle');
     case 'prediction_odds_target': {
-      const pct = Math.round(Number(rule.params.targetProbability) * 100);
+      const pct = predictionOddsTargetPercent(rule.params.targetProbability);
       const label = rule.params.title || `#${rule.params.outcomeId}`;
       const sideText = rule.params.side === 0 ? t('predictionsYes') : t('predictionsNo');
       return `${label} (${sideText}) ${
         rule.params.direction === 'above' ? t('alertsDirectionAboveShort') : t('alertsDirectionBelowShort')
-      } ${pct}%`;
+      }${pct === undefined ? '' : ` ${formatPredictionThresholdPercent(pct)}`}`;
     }
     case 'prediction_fill':
       return t('alertsPredictionFillsRuleTitle');

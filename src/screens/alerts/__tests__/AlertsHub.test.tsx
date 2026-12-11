@@ -56,6 +56,10 @@ jest.mock('lib/miden-chain/effective-endpoints', () => ({
   getEffectiveNetworkName: () => 'mainnet',
   getEffectiveRpcUrl: () => 'https://rpc.testnet.miden.io'
 }));
+jest.mock('lib/remote-config/runtime', () => ({
+  ...jest.requireActual<typeof import('lib/remote-config/runtime')>('lib/remote-config/runtime'),
+  getBridgeConfigSnapshot: () => mockRemoteSnapshot
+}));
 jest.mock('lib/remote-config/use-feature-availability', () => ({
   useBridgeConfigSnapshot: () => mockRemoteSnapshot
 }));
@@ -179,7 +183,7 @@ describe('AlertsHub', () => {
     render(<AlertsRulesTab />);
     fireEvent.click(within(screen.getByTestId(`alert-rule-row-${rule.id}`)).getByText('alertsEditRule'));
     const drawer = within(await screen.findByTestId('quick-alert-drawer'));
-    const liveQuote = drawer.queryByText(`$${value}`);
+    const liveQuote = drawer.queryByText(`$${value}.00`);
     fireEvent.click(drawer.getByTestId('quick-alert-preset-5'));
     const presetInput = (drawer.getByTestId('quick-alert-target-input') as HTMLInputElement).value;
     fireEvent.click(drawer.getByTestId('quick-alert-save-btn'));
@@ -189,7 +193,7 @@ describe('AlertsHub', () => {
       quote: liveQuote?.textContent,
       presetInput,
       priceBasis: saved?.kind === 'perps_price_target' ? saved.params.priceBasis : null
-    }).toEqual({ quote: `$${value}`, presetInput: preset, priceBasis: basis });
+    }).toEqual({ quote: `$${value}.00`, presetInput: preset, priceBasis: basis });
     expect(saved?.params).toMatchObject({ targetPrice: preset });
   });
 
@@ -225,7 +229,16 @@ describe('AlertsHub', () => {
     expect(screen.queryByTestId('alerts-burner-watch-toggle')).toBeNull();
   });
 
-  it.each(['offline', 'rejected', 'cancelled', 'permanent error', 'changed scope', 'new revision'] as const)(
+  const inboxSnoozeScenarios = [
+    'offline',
+    'rejected',
+    'cancelled',
+    'permanent error',
+    'changed scope',
+    'new revision',
+    'consent revoked'
+  ] as const;
+  it.each(inboxSnoozeScenarios)(
     'persists the current Inbox snooze only after a retryable relay failure (%s)',
     async scenario => {
       const clickedAt = Date.UTC(2026, 5, 10, 12);
@@ -285,6 +298,8 @@ describe('AlertsHub', () => {
         await act(async () => {
           if (scenario === 'changed scope') useWalletStore.setState({ currentAccount: null });
           if (scenario === 'new revision') useAlertsStore.getState().updateRule(SCOPE, rule.id, { cooldownSec: 60 });
+          if (scenario === 'consent revoked') useAlertsStore.getState().setPreferences({ remotePushOptIn: false });
+          time.mockReturnValue(clickedAt + 30_000);
           finish();
           await flushAlertsPersistence();
         });
@@ -664,7 +679,7 @@ describe('AlertsHub', () => {
     expect(rearmed.armRevision).toBeGreaterThan(rule.armRevision!);
 
     mockSearch = '?tab=inbox';
-    const snoozeRemoteSpy = jest.spyOn(sharedAlertsApiClient, 'snoozeRule').mockResolvedValue(true);
+    const snoozeRemoteSpy = jest.spyOn(sharedAlertsApiClient, 'snoozeRuleOutcome').mockResolvedValue('applied');
     try {
       render(<AlertsHub />);
       await act(async () => {
@@ -683,6 +698,7 @@ describe('AlertsHub', () => {
   it('covers Inbox mark-all-read/focus-mute resume/cancel-clear and Rules unsnooze, remote sync, guardrail toggle, and perps/pred edit', async () => {
     const deleteRemoteSpy = jest.spyOn(sharedAlertsApiClient, 'deleteRule').mockResolvedValue(true);
     const snoozeRemoteSpy = jest.spyOn(sharedAlertsApiClient, 'snoozeRule').mockResolvedValue(true);
+    const snoozeInboxRemoteSpy = jest.spyOn(sharedAlertsApiClient, 'snoozeRuleOutcome').mockResolvedValue('applied');
     const reactivateRemoteSpy = jest.spyOn(sharedAlertsApiClient, 'reactivateRule').mockResolvedValue(true);
 
     act(() => {
@@ -754,9 +770,11 @@ describe('AlertsHub', () => {
     fireEvent.click(screen.getByTestId('alerts-cancel-clear-btn'));
     expect(screen.getByTestId('alert-inbox-card-evt-in-1')).toBeInTheDocument();
 
-    snoozeRemoteSpy.mockRejectedValueOnce(new Error('network offline'));
-    fireEvent.click(screen.getByTestId('alert-inbox-snooze-evt-in-1'));
-    expect(snoozeRemoteSpy).toHaveBeenCalledWith(
+    snoozeInboxRemoteSpy.mockRejectedValueOnce(new TypeError('network offline'));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('alert-inbox-snooze-evt-in-1'));
+    });
+    expect(snoozeInboxRemoteSpy).toHaveBeenCalledWith(
       expect.anything(),
       'rem-1',
       24 * 60 * 60 * 1000,
@@ -764,10 +782,10 @@ describe('AlertsHub', () => {
       expect.any(Number),
       expect.any(Number)
     );
-    await Promise.resolve();
-    snoozeRemoteSpy.mockResolvedValue(true);
-    fireEvent.click(screen.getByTestId('alert-inbox-snooze-evt-in-local'));
-    expect(snoozeRemoteSpy).toHaveBeenCalledWith(
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('alert-inbox-snooze-evt-in-local'));
+    });
+    expect(snoozeInboxRemoteSpy).toHaveBeenCalledWith(
       expect.anything(),
       'local-only-id',
       24 * 60 * 60 * 1000,

@@ -267,12 +267,11 @@ describe('Alert Deep-Links & Account Mismatch Banner', () => {
       const isMarket = surface === 'market';
       const Detail = isMarket ? PerpsMarketDetail : PerpsPositionDetail;
       const pathname = `/perps/${surface}/BTC`;
-      const scope = seedMarginAlert('evt-covered-perps', 'BTC');
+      const eventId = `evt-covered-perps-${surface}`;
+      const scope = seedMarginAlert(eventId, 'BTC');
       mockLocation = {
         pathname,
-        search: isMarket
-          ? '?action=trade&side=short&alertId=evt-covered-perps'
-          : '?action=add-margin&alertId=evt-covered-perps'
+        search: isMarket ? `?action=trade&side=short&alertId=${eventId}` : `?action=add-margin&alertId=${eventId}`
       };
       const page = (active: boolean) => (
         <PageActiveContext.Provider value={active}>
@@ -284,12 +283,15 @@ describe('Alert Deep-Links & Account Mismatch Banner', () => {
       await act(async () => usePerpsStore.setState({ markets }));
       expect(navigate).not.toHaveBeenCalled();
       expect(screen.queryByTestId('cross-margin-rescue-drawer')).toBeNull();
-      expect(useAlertsStore.getState().inboxByScope[scope]?.[0]?.readAt).toBeUndefined();
+      const inboxItem = () => useAlertsStore.getState().inboxByScope[scope]?.find(item => item.id === eventId);
+      expect(inboxItem()).toMatchObject({ id: eventId });
+      expect(inboxItem()?.readAt).toBeUndefined();
 
       view.rerender(page(true));
       const navigation = isMarket ? [[pathname, 'replace'], ['/perps/trade/BTC?side=short']] : [[pathname, 'replace']];
       await waitFor(() => expect(jest.mocked(navigate).mock.calls).toEqual(navigation));
       expect(Boolean(screen.queryByTestId('cross-margin-rescue-drawer'))).toBe(!isMarket);
+      expect(inboxItem()?.readAt).toEqual(expect.any(Number));
       view.rerender(page(true));
       expect(jest.mocked(navigate).mock.calls).toEqual(navigation);
     }
@@ -305,13 +307,13 @@ describe('Alert Deep-Links & Account Mismatch Banner', () => {
     render(<Detail coin="BTC" />);
     fireEvent.click(screen.getByTestId(`perps-${surface}-alert-bell`));
     const drawer = within(await screen.findByTestId('quick-alert-drawer'));
-    const liveQuote = drawer.queryByText('$102');
+    const liveQuote = drawer.queryByText('$102.00')?.textContent;
     fireEvent.change(drawer.getByTestId('quick-alert-target-input'), { target: { value: '101' } });
     fireEvent.click(drawer.getByTestId('quick-alert-save-btn'));
 
     const rule = useAlertsStore.getState().rulesByScope[buildAlertScopeKey('miden1active', 'mainnet')]?.[0];
     expect(rule?.params).toMatchObject({ direction: 'below', targetPrice: '101', priceBasis: 'mark' });
-    expect(liveQuote).toBeInTheDocument();
+    expect(liveQuote).toBe('$102.00');
   });
 
   it('passes the exact alert ID to Deposit for the verified cross-margin burner', async () => {

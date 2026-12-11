@@ -29,6 +29,7 @@ import type { CandleInterval, L2BookSnapshot, PredictionSideIndex } from 'lib/pr
 import { useWalletStore } from 'lib/store';
 import { cn } from 'lib/ui/util';
 import { HistoryAction, navigate } from 'lib/woozie';
+import { formatPredictionThresholdPercent } from 'screens/alerts/alert-formatting';
 import { AlertBellButton } from 'screens/alerts/AlertBellButton';
 import { QuickAlertDrawer } from 'screens/alerts/QuickAlertDrawer';
 import { useAlertLocation } from 'screens/alerts/useAlertLocation';
@@ -249,31 +250,35 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
         const target = predictionOddsTargetPercent(r.params.targetProbability);
         if (target === undefined) return [];
         const arrow = r.params.direction === 'above' ? '↑' : '↓';
-        return [{ id: r.id, price: target / 100, label: `${arrow} ${Math.round(target)}%` }];
+        return [{ id: r.id, price: target / 100, label: `${arrow} ${formatPredictionThresholdPercent(target)}` }];
       }),
     [activeOutcomeRules]
   );
 
   useEffect(() => {
+    if (!pageActive) return;
     const rawRoute = `${location.pathname}${location.search ?? ''}`;
     const parsed = parseAlertDeepLink(rawRoute);
     if (parsed.alertId) {
       markInboxRead(alertScope, parsed.alertId);
     }
-    if (!outcome || handledDeepLinkRef.current === rawRoute) return;
-    if (!parsed.action && !parsed.side) return;
+    if (handledDeepLinkRef.current === rawRoute || (!parsed.action && !parsed.side)) return;
+    const pathOutcomeId = /^\/predictions\/event\/(\d+)$/.exec(parsed.pathname)?.[1];
+    const linkedOutcome = markets.find(market => market.outcomeId === Number(pathOutcomeId));
+    if (!linkedOutcome) return;
     handledDeepLinkRef.current = rawRoute;
+    setSelectedOutcomeId(linkedOutcome.outcomeId);
 
     const resolvedSide: PredictionSideIndex = parsed.side === '1' ? 1 : parsed.side === '0' ? 0 : activeSide;
     if (parsed.side === '0' || parsed.side === '1') {
       setActiveSide(resolvedSide);
     }
 
-    if (parsed.action === 'trade' && !closeOnly && !outcome.settled) {
+    if (parsed.action === 'trade' && !closeOnly && !linkedOutcome.settled) {
       const source = parsed.side ? `${parsed.pathname}?side=${parsed.side}` : parsed.pathname;
       navigate(source, HistoryAction.Replace);
       const query = new URLSearchParams({ side: String(resolvedSide), action: 'buy' });
-      const route = `/predictions/trade/${outcome.outcomeId}?${query.toString()}`;
+      const route = `/predictions/trade/${linkedOutcome.outcomeId}?${query.toString()}`;
       if (needsOnboarding && termsVersion) {
         pendingTradeRouteRef.current = route;
         setOnboardingOpen(true);
@@ -288,8 +293,9 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
     location.pathname,
     location.search,
     markInboxRead,
+    markets,
     needsOnboarding,
-    outcome,
+    pageActive,
     termsVersion
   ]);
 

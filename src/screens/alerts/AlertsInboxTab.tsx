@@ -4,13 +4,19 @@ import { useTranslation } from 'react-i18next';
 
 import { IconName } from 'app/icons/v2';
 import { AlertSheet, Button, ButtonVariant, EmptyState, Notice, Pill, TextAction } from 'components/ui';
-import { isRemoteAlertsEligible, sharedAlertsApiClient } from 'lib/alerts/api-client';
+import {
+  AlertsApiError,
+  isRemoteAlertsEligible,
+  resolveAlertsApiUrl,
+  sharedAlertsApiClient
+} from 'lib/alerts/api-client';
 import { ALERT_DEFAULT_SNOOZE_MS } from 'lib/alerts/constants';
 import { buildAlertScopeKey, findInboxSnoozeRule, useAlertsStore } from 'lib/alerts/store';
 import type { AlertCategory, AlertInboxItem } from 'lib/alerts/types';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { detectPerpsPlatform } from 'lib/remote-config/availability';
-import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
+import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
+import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
 
 import { AccountMismatchBanner } from './AccountMismatchBanner';
@@ -24,12 +30,18 @@ export interface AlertsInboxTabProps {
   onOpenRules: () => void;
 }
 
+function isRetryableRelayFailure(error: unknown): boolean {
+  if (error instanceof AlertsApiError) {
+    return error.code === 'network_error' || error.status === 408 || error.status === 429 || error.status >= 500;
+  }
+  return error instanceof TypeError || (error instanceof Error && error.message === 'Alerts HTTP timeout');
+}
+
 export const AlertsInboxTab: FC<AlertsInboxTabProps> = ({ initialFilter = 'all', onOpenRules }) => {
   const { t } = useTranslation();
   const network = getEffectiveNetworkName();
   const accountPublicKey = useWalletStore(s => s.currentAccount?.publicKey ?? null);
   const scope = buildAlertScopeKey(accountPublicKey, network);
-  const remoteConfig = useBridgeConfigSnapshot();
   const { showPerps, showPredictions } = useVenueVisibility();
 
   const [filter, setFilter] = useState<InboxCategoryFilter>(initialFilter);
@@ -65,19 +77,33 @@ export const AlertsInboxTab: FC<AlertsInboxTabProps> = ({ initialFilter = 'all',
     const currentRule = findInboxSnoozeRule(scope, item);
     if (matchedRule && !currentRule) return;
 
+    const isCurrentWalletScope = () => {
+      const { currentAccount, status } = useWalletStore.getState();
+      return (
+        status === WalletStatus.Ready &&
+        Boolean(currentAccount?.publicKey) &&
+        buildAlertScopeKey(currentAccount?.publicKey, getEffectiveNetworkName()) === scope
+      );
+    };
+    const platform = detectPerpsPlatform();
+    const remoteConfig = getBridgeConfigSnapshot();
+    const resolveCurrentPreferences = () => useAlertsStore.getState().preferences;
     const context = {
       remoteConfig,
       preferences: store.preferences,
-      platform: detectPerpsPlatform(),
-      resolveCurrentPreferences: () => useAlertsStore.getState().preferences
+      platform,
+      resolveCurrentPreferences,
+      isCurrentWalletScope
     };
     if (!isRemoteAlertsEligible(context)) {
       if (currentRule) store.snoozeInboxRule(scope, item);
       return;
     }
 
-    const applied = await sharedAlertsApiClient
-      .snoozeRule(
+    const clickedAt = Date.now();
+    const endpoint = resolveAlertsApiUrl(remoteConfig, platform);
+    const outcome = await sharedAlertsApiClient
+      .snoozeRuleOutcome(
         context,
         currentRule?.remoteRuleId ?? item.ruleId,
         ALERT_DEFAULT_SNOOZE_MS,
@@ -85,21 +111,25 @@ export const AlertsInboxTab: FC<AlertsInboxTabProps> = ({ initialFilter = 'all',
         item.ruleArmRev ?? currentRule?.armRevision,
         currentRule?.clientRevision
       )
-      .catch(() => false);
+      .catch((error: unknown) => (isRetryableRelayFailure(error) ? 'offline' : 'cancelled'));
+    if (outcome !== 'applied' && outcome !== 'offline') return;
     const latestRule = findInboxSnoozeRule(scope, item);
-    const currentScope = buildAlertScopeKey(
-      useWalletStore.getState().currentAccount?.publicKey,
-      getEffectiveNetworkName()
-    );
+    const liveConfig = getBridgeConfigSnapshot();
     if (
-      applied &&
-      currentRule &&
-      latestRule?.id === currentRule.id &&
-      latestRule.clientRevision === currentRule.clientRevision &&
-      currentScope === scope
+      !currentRule ||
+      latestRule?.id !== currentRule.id ||
+      latestRule.clientRevision !== currentRule.clientRevision ||
+      latestRule.armRevision !== currentRule.armRevision ||
+      !isCurrentWalletScope() ||
+      resolveAlertsApiUrl(liveConfig, platform) !== endpoint ||
+      !isRemoteAlertsEligible({ remoteConfig: liveConfig, platform, preferences: resolveCurrentPreferences() })
     ) {
-      store.snoozeInboxRule(scope, item, ALERT_DEFAULT_SNOOZE_MS, { remoteApplied: true });
+      return;
     }
+
+    const remaining =
+      outcome === 'applied' ? ALERT_DEFAULT_SNOOZE_MS : clickedAt + ALERT_DEFAULT_SNOOZE_MS - Date.now();
+    if (remaining > 0) store.snoozeInboxRule(scope, item, remaining, { remoteApplied: outcome === 'applied' });
   };
 
   const filterChips = useMemo(() => {
