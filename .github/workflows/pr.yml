@@ -1,10 +1,15 @@
-name: Arcade visual regression diagnostic
+name: Wallet visual regression diagnostics
 on:
   workflow_dispatch: {}
 permissions:
   contents: read
 jobs:
-  arcade-visual:
+  visual-regression:
+    name: Visual regression (${{ matrix.visual }})
+    strategy:
+      fail-fast: false
+      matrix:
+        visual: [arcade, token-display, command-performance, one-click]
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -26,4 +31,4 @@ jobs:
         run: yarn playwright install --with-deps chromium
       - name: Run Arcade visual regression diagnostic
         timeout-minutes: 5
-        run: yarn playwright test --config playwright.arcade-visual.config.ts --grep '320px, light, short content'
+        run: yarn playwright test --config playwright.${{ matrix.visual }}-visual.config.ts
