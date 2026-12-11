@@ -33,7 +33,7 @@ export function CommandHeader({ scope }: { scope: AccountScope }): React.ReactEl
     <header className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-hairline bg-fill/40 px-4 py-3 sm:px-8 lg:px-12 lg:py-5">
       <button
         type="button"
-        className="flex shrink-0 items-center gap-2 rounded-lg text-title-tab text-ink focus-visible:outline-2 focus-visible:outline-accent-tint-ink dark:focus-visible:outline-accent-primary"
+        className="-my-1.5 flex min-h-11 shrink-0 items-center gap-2 rounded-lg py-1.5 text-title-tab text-ink focus-visible:outline-2 focus-visible:outline-accent-tint-ink dark:focus-visible:outline-accent-primary"
         onClick={() => navigate('/')}
       >
         <BreadLogo className="h-8 w-8" aria-hidden="true" />

@@ -146,6 +146,7 @@ import { CARRIED_MAINNET_CODE_STORAGE_KEY } from 'lib/carried-mainnet-code';
 import { getAccountsWriteQueue } from 'lib/miden/back/accounts-write-queue';
 import { inStorageTurn, putToStorage } from 'lib/miden/front/storage';
 import { primeNativeAssetId, resetNativeAssetCache } from 'lib/miden-chain/native-asset';
+import { PERPS_PREFS_STORAGE_KEY } from 'lib/perps/config';
 import { isDesktop, isExtension, isMobile } from 'lib/platform';
 import { CapacitorStorage, DESKTOP_STORAGE_PREFIX } from 'lib/platform/storage-adapter';
 import {
@@ -879,14 +880,31 @@ describe('announcing a storage clear', () => {
   });
 });
 
-describe('badge storage reset serialization', () => {
-  it.each(['extension', 'mobile', 'desktop', 'client'] as const)(
-    'removes an in-flight seen write from the reset snapshot (%s)',
-    async mode => {
+describe('wallet storage reset serialization', () => {
+  const cases = (['extension', 'mobile', 'desktop', 'client'] as const).flatMap(mode => [
+    {
+      mode,
+      label: 'badge seen',
+      turn: BADGE_STORAGE_KEY,
+      key: BADGE_SEEN_STORAGE_KEY,
+      value: ['first-send']
+    },
+    {
+      mode,
+      label: 'Perps preferences',
+      turn: PERPS_PREFS_STORAGE_KEY,
+      key: PERPS_PREFS_STORAGE_KEY,
+      value: { proMode: true }
+    }
+  ]);
+
+  it.each(cases)(
+    'removes an in-flight $label write from the reset snapshot ($mode)',
+    async ({ mode, turn, key, value }) => {
       const desktop = mode === 'desktop' || mode === 'client';
       const values = new Map<string, unknown>([['vault_check', 'v']]);
       const removed = new Set<string>();
-      const seenDesktopKey = `${DESKTOP_STORAGE_PREFIX}${BADGE_SEEN_STORAGE_KEY}`;
+      const desktopKey = `${DESKTOP_STORAGE_PREFIX}${key}`;
       const vaultDesktopKey = `${DESKTOP_STORAGE_PREFIX}vault_check`;
       let releaseWrite!: () => void;
       const writeGate = new Promise<void>(resolve => {
@@ -914,13 +932,13 @@ describe('badge storage reset serialization', () => {
       let writer: Promise<unknown> | undefined;
       let removeSpy: jest.SpyInstance | undefined;
       const resetTurnObserver = (name: string) => {
-        if (name === BADGE_STORAGE_KEY) signalResetTurn();
+        if (name === turn) signalResetTurn();
       };
 
       if (mode === 'extension') {
         jest.mocked(isExtension).mockReturnValue(true);
-        mockBrowserStorageGet.mockImplementation(async () => {
-          signalSnapshot();
+        mockBrowserStorageGet.mockImplementation(async (keys: string[] | null) => {
+          if (keys === null) signalSnapshot();
           return Object.fromEntries(values);
         });
         mockBrowserStorageRemove.mockImplementation(async (keys: string[]) => {
@@ -964,7 +982,7 @@ describe('badge storage reset serialization', () => {
       });
 
       try {
-        writer = inStorageTurn(BADGE_STORAGE_KEY, () => putToStorage(BADGE_SEEN_STORAGE_KEY, ['first-send']));
+        writer = inStorageTurn(turn, () => putToStorage(key, value));
         await writeStarted;
         mockStorageTurnObservers.add(resetTurnObserver);
         resetPromise = mode === 'client' ? clearClientStorage() : clearStorage(false);
@@ -976,22 +994,9 @@ describe('badge storage reset serialization', () => {
         releaseWrite();
         await Promise.all([writer, resetPromise]);
 
-        const seenRemoved =
-          mode === 'extension'
-            ? mockBrowserStorageRemove.mock.calls.some(
-                ([keys]) => Array.isArray(keys) && keys.includes(BADGE_SEEN_STORAGE_KEY)
-              )
-            : mode === 'mobile'
-              ? (_g.__resetTest.prefStub.remove as jest.Mock).mock.calls.some(
-                  ([arg]) => arg?.key === BADGE_SEEN_STORAGE_KEY
-                )
-              : removed.has(BADGE_SEEN_STORAGE_KEY);
-        const seenLeft =
-          mode === 'extension' || mode === 'mobile'
-            ? values.has(BADGE_SEEN_STORAGE_KEY)
-            : localStorage.getItem(seenDesktopKey) !== null;
-        expect(seenRemoved).toBe(true);
-        expect(seenLeft).toBe(false);
+        expect(removed.has(key)).toBe(true);
+        const stored = desktop ? localStorage.getItem(desktopKey) !== null : values.has(key);
+        expect(stored).toBe(false);
         expect(resetQueuedBeforeSnapshot).toBe(true);
       } finally {
         mockStorageTurnObservers.delete(resetTurnObserver);

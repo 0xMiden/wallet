@@ -3,15 +3,24 @@ import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import { usePredictionsStore } from 'lib/predictions/store';
-import { navigate } from 'lib/woozie';
+import { HistoryAction, navigate } from 'lib/woozie';
 
+import { seedPredictionsBalancePrivacy } from '../../../../test/fixtures/predictions-screen-storage';
 import { PredictionsPositionDetail } from '../PredictionsPositionDetail';
+
+jest.mock('webextension-polyfill', () =>
+  jest.requireActual('../../../../test/fixtures/predictions-screen-storage').makePredictionsScreenBrowserMock()
+);
 
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string) => k, i18n: { resolvedLanguage: 'en' } })
 }));
-jest.mock('lib/woozie', () => ({ navigate: jest.fn(), goBack: jest.fn() }));
-jest.mock('app/hooks/useBackWithFallback', () => ({ useBackWithFallback: () => jest.fn() }));
+jest.mock('lib/woozie', () => ({
+  ...jest.requireActual<typeof import('lib/woozie')>('lib/woozie'),
+  createLocationState: () => ({ href: '/', historyPosition: 0 }),
+  navigate: jest.fn(),
+  goBack: jest.fn()
+}));
 jest.mock('components/flow/FlowPresentation', () => ({
   useFlowPresentation: () => 'mobile',
   useRegisterCommandFlowBack: jest.fn(),
@@ -49,8 +58,9 @@ jest.mock('../usePredictionsRuntime', () => ({
 }));
 
 describe('PredictionsPositionDetail', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     jest.clearAllMocks();
+    await seedPredictionsBalancePrivacy();
     mockAccountPublicKey = 'mid1acct';
     mockRefreshSnapshot.mockResolvedValue(undefined);
     mockFetchSettledOutcome.mockImplementation(async (outcomeId: number) =>
@@ -649,5 +659,11 @@ describe('PredictionsPositionDetail', () => {
       await Promise.resolve();
     });
     expect(mockRefreshSnapshot).not.toHaveBeenCalled();
+  });
+
+  it('falls back to /markets/predictions on cold-open back', () => {
+    render(<PredictionsPositionDetail encoding={1010} />);
+    fireEvent.click(screen.getByTestId('page-back'));
+    expect(navigate).toHaveBeenCalledWith('/markets/predictions', HistoryAction.Replace);
   });
 });

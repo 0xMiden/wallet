@@ -8,12 +8,15 @@ import { goBack, HistoryAction, navigate, useLocation } from 'lib/woozie';
 import { RECOVER_FUNDS_PATH } from './pages/recover-funds-paths';
 
 // Tab root pages that should return to home on hardware back (plus nested /browser/* routes).
-const TAB_ROOTS = new Set(['/me', '/perps', '/predictions', '/browser']);
+const TAB_ROOTS = new Set(['/me', '/markets', '/perps', '/predictions', '/browser']);
 
 const COLD_FALLBACK_PARENTS: ReadonlyArray<readonly [prefix: string, parent: string]> = [
   [`${RECOVER_FUNDS_PATH}/`, RECOVER_FUNDS_PATH],
+  ['/markets/', '/markets'],
   ['/predictions/recovery', '/settings/advanced'],
-  ['/predictions/', '/predictions'],
+  ['/predictions/', '/markets/predictions'],
+  ['/perps/recovery', '/settings/advanced'],
+  ['/perps/', '/markets/perps'],
   ['/activity/', '/history'],
   ['/history-details/', '/history']
 ];
@@ -50,10 +53,13 @@ function coldFallbackParent(pathname: string): string | undefined {
  * - Home with no history: return false (let system handle - minimize on Android)
  */
 export const MobileBackBridge: FC = () => {
-  const { pathname, historyPosition } = useLocation();
+  const { pathname, search, historyPosition } = useLocation();
 
   const inHome = pathname === '/';
-  const fallbackParent = coldFallbackParent(pathname);
+  const fallbackParent =
+    pathname.startsWith('/token-detail/') && new URLSearchParams(search).get('from') === 'markets'
+      ? '/markets'
+      : coldFallbackParent(pathname);
   const isTabPage = TAB_ROOTS.has(pathname) || pathname.startsWith('/browser/');
 
   useMobileBackHandler(() => {

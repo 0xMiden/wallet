@@ -21,6 +21,7 @@ export interface CandlestickAlertLine {
 
 export interface CandlestickChartProps {
   candles: readonly CandleBar[];
+  seriesKey?: string;
   entryPx?: number | null;
   liquidationPx?: number | null;
   entryLabel?: string;
@@ -54,8 +55,10 @@ function readThemeVar(style: CSSStyleDeclaration | null, name: string, fallback:
   return value ? value : fallback;
 }
 
-function toSortedCandles(candles: readonly CandleBar[]): CandlestickData<UTCTimestamp>[] {
-  const deduped = new Map<number, CandlestickData<UTCTimestamp>>();
+type CandlePoint = CandlestickData<UTCTimestamp>;
+
+function toSortedCandles(candles: readonly CandleBar[]): CandlePoint[] {
+  const deduped = new Map<number, CandlePoint>();
   for (const bar of candles) {
     const timeSec = Math.floor(bar.t / 1000);
     const open = Number(bar.o);
@@ -84,12 +87,23 @@ function toSortedCandles(candles: readonly CandleBar[]): CandlestickData<UTCTime
     .map(([, item]) => item);
 }
 
+function sameCandle(left: CandlePoint, right: CandlePoint): boolean {
+  return (
+    left.time === right.time &&
+    left.open === right.open &&
+    left.high === right.high &&
+    left.low === right.low &&
+    left.close === right.close
+  );
+}
+
 /**
  * Interactive TradingView candlestick chart loaded lazily via dynamic import so background
  * bundles never pull `lightweight-charts`.
  */
 export const CandlestickChart: FC<CandlestickChartProps> = ({
   candles,
+  seriesKey,
   entryPx,
   liquidationPx,
   entryLabel,
@@ -108,6 +122,7 @@ export const CandlestickChart: FC<CandlestickChartProps> = ({
   const seriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
   const priceLinesRef = useRef<IPriceLine[]>([]);
   const alertColorMetaRef = useRef<Map<IPriceLine, string | undefined>>(new Map());
+  const renderedDataRef = useRef<{ key: string | undefined; data: CandlePoint[] } | null>(null);
   const [ready, setReady] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const priceFormatRef = useRef(priceFormat);
@@ -236,6 +251,7 @@ export const CandlestickChart: FC<CandlestickChartProps> = ({
       themeObserver?.disconnect();
       priceLinesRef.current = [];
       alertColorMeta.clear();
+      renderedDataRef.current = null;
       seriesRef.current = null;
       chartRef.current?.remove();
       chartRef.current = null;
@@ -255,7 +271,29 @@ export const CandlestickChart: FC<CandlestickChartProps> = ({
     if (!ready || !series || !chart) return;
 
     const data = toSortedCandles(candles);
-    series.setData(data);
+    const previous = renderedDataRef.current;
+    const resetViewport = !previous || previous.data.length === 0 || previous.key !== seriesKey;
+    const lastIndex = (previous?.data.length ?? 0) - 1;
+
+    if (
+      previous &&
+      !resetViewport &&
+      data.length >= previous.data.length &&
+      data[lastIndex]?.time === previous.data[lastIndex]?.time &&
+      previous.data.slice(0, lastIndex).every((bar, index) => sameCandle(bar, data[index]!))
+    ) {
+      if (!sameCandle(previous.data[lastIndex]!, data[lastIndex]!)) series.update(data[lastIndex]!);
+      for (const newBar of data.slice(lastIndex + 1)) series.update(newBar);
+    } else {
+      series.setData(data);
+    }
+    if (resetViewport && data.length > 0) chart.timeScale().fitContent();
+    renderedDataRef.current = { key: seriesKey, data };
+  }, [ready, candles, seriesKey]);
+
+  useEffect(() => {
+    const series = seriesRef.current;
+    if (!ready || !series) return;
 
     for (const line of priceLinesRef.current) {
       series.removePriceLine(line);
@@ -308,9 +346,7 @@ export const CandlestickChart: FC<CandlestickChartProps> = ({
         alertColorMetaRef.current.set(created, line.color);
       }
     }
-
-    chart.timeScale().fitContent();
-  }, [ready, candles, entryPx, liquidationPx, entryLabel, liquidationLabel, alertLines]);
+  }, [ready, entryPx, liquidationPx, entryLabel, liquidationLabel, alertLines]);
 
   if (!hasCandles || loadFailed) {
     return (

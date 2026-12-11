@@ -3,19 +3,34 @@ import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import { PageActiveContext } from 'app/layouts/page-active';
+import { resolveWatchlistEntries } from 'lib/markets/selectors';
+import { buildWatchlistStorageKey, useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
+import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { usePredictionsStore } from 'lib/predictions/store';
 import type { PredictionOutcomeMarket } from 'lib/predictions/types';
-import { navigate } from 'lib/woozie';
+import { WalletStatus } from 'lib/shared/types';
+import { useWalletStore } from 'lib/store';
+import { HistoryAction, navigate } from 'lib/woozie';
 
+import { seedPredictionsBalancePrivacy } from '../../../../test/fixtures/predictions-screen-storage';
 import { PredictionsEventDetail } from '../PredictionsEventDetail';
+
+jest.mock('webextension-polyfill', () =>
+  jest.requireActual('../../../../test/fixtures/predictions-screen-storage').makePredictionsScreenBrowserMock()
+);
 
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string) => k, i18n: { resolvedLanguage: 'en' } })
 }));
-jest.mock('lib/woozie', () => ({ navigate: jest.fn(), goBack: jest.fn() }));
-jest.mock('app/hooks/useBackWithFallback', () => ({ useBackWithFallback: () => jest.fn() }));
+jest.mock('lib/woozie', () => ({
+  ...jest.requireActual<typeof import('lib/woozie')>('lib/woozie'),
+  createLocationState: () => ({ href: '/', historyPosition: 0 }),
+  navigate: jest.fn(),
+  goBack: jest.fn()
+}));
 let mockPresentation: 'mobile' | 'command' = 'mobile';
 jest.mock('components/flow/FlowPresentation', () => ({
+  ...jest.requireActual<typeof import('components/flow/FlowPresentation')>('components/flow/FlowPresentation'),
   useFlowPresentation: () => mockPresentation,
   useRegisterCommandFlowBack: jest.fn(),
   useRegisterCommandFlowTitle: jest.fn(),
@@ -89,12 +104,16 @@ describe('PredictionsEventDetail', () => {
     });
   });
 
-  beforeEach(() => {
+  beforeEach(async () => {
     jest.clearAllMocks();
+    await seedPredictionsBalancePrivacy();
     mockCloseOnly = false;
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'mid1acct' } as never });
     mockPresentation = 'mobile';
     act(() => {
       usePredictionsStore.setState({
+        prefsScopeKey: 'mid1acct:testnet',
+        prefsHydratedScopeKey: 'mid1acct:testnet',
         acceptedTermsVersion: '1',
         markets: [
           {
@@ -138,10 +157,36 @@ describe('PredictionsEventDetail', () => {
         questionGroups: [],
         orderBooks: {},
         candles: {},
-        watchlist: [],
         burnerSnapshots: {}
       });
+      useMarketsWatchlistStore.setState({
+        items: [],
+        recentSearches: [],
+        hydrated: true,
+        storageKey: buildWatchlistStorageKey('mid1acct', getEffectiveNetworkName())
+      });
     });
+  });
+
+  it('keeps a starred event in Watchlist when the live catalog is absent', () => {
+    render(<PredictionsEventDetail eventId={103} />);
+    fireEvent.click(screen.getByTestId('predictions-detail-watchlist-btn'));
+
+    expect(useMarketsWatchlistStore.getState().isWatchlisted('predictions', '103')).toBe(true);
+    const { entries } = resolveWatchlistEntries({
+      items: useMarketsWatchlistStore.getState().items,
+      spotRows: [],
+      perpsMarkets: [],
+      predictionMarkets: [],
+      perpsAvailable: true,
+      predictionsAvailable: true,
+      venueLabels: { spot: 'Spot', perps: 'Perps', predictions: 'Predictions' },
+      formatPerpTitle: coin => coin,
+      formatPerpLeverage: leverage => `${leverage}x`
+    });
+    expect(entries).toEqual([
+      expect.objectContaining({ title: 'Scalar', route: '/predictions/event/103', priceLabel: '46¢' })
+    ]);
   });
 
   it('displays scalar implied value, chart empty message for <2 candles, order book, and Buy Yes CTA', async () => {
@@ -228,7 +273,7 @@ describe('PredictionsEventDetail', () => {
 
     fireEvent.click(screen.getByText('50bps'));
     fireEvent.click(screen.getByTestId('predictions-detail-watchlist-btn'));
-    expect(usePredictionsStore.getState().watchlist).toContain(105);
+    expect(useMarketsWatchlistStore.getState().isWatchlisted('predictions', '105')).toBe(true);
 
     fireEvent.click(screen.getByTestId('predictions-detail-buy-no'));
     expect(screen.getByTestId('predictions-onboarding')).toBeInTheDocument();
@@ -368,7 +413,7 @@ describe('PredictionsEventDetail', () => {
     const view = render(<PredictionsEventDetail eventId={103} />);
     expect(screen.queryByTestId('predictions-candlestick-chart')).not.toBeInTheDocument();
     fireEvent.click(screen.getByTestId('predictions-detail-watchlist-btn'));
-    expect(usePredictionsStore.getState().watchlist).toContain(103);
+    await waitFor(() => expect(useMarketsWatchlistStore.getState().isWatchlisted('predictions', '103')).toBe(true));
     expect(screen.getByTestId('predictions-detail-buy-no')).toHaveTextContent('predictionsNo');
     const price = await screen.findByRole('button', { name: '45¢ 20' });
 
@@ -383,7 +428,7 @@ describe('PredictionsEventDetail', () => {
 
     mockCloseOnly = true;
     view.rerender(<PredictionsEventDetail eventId={103} />);
-    fireEvent.click(screen.getByRole('button', { name: '45¢ 20' }));
+    expect(screen.queryByRole('button', { name: '45¢ 20' })).not.toBeInTheDocument();
     expect(navigate).toHaveBeenCalledTimes(1);
   });
 
@@ -419,5 +464,75 @@ describe('PredictionsEventDetail', () => {
     expect(mockSubscribeOutcomeCandles).toHaveBeenCalledTimes(2);
     expect(mockSubscribeOutcomeBook).toHaveBeenCalledTimes(2);
     unmount();
+  });
+
+  it('defers onboarding drawer until prefsHydratedScopeKey matches prefsScopeKey', () => {
+    act(() => {
+      usePredictionsStore.setState({
+        prefsScopeKey: 'mid1acct:testnet',
+        prefsHydratedScopeKey: null,
+        acceptedTermsVersion: undefined
+      });
+    });
+    render(<PredictionsEventDetail eventId={103} />);
+    fireEvent.click(screen.getByTestId('predictions-detail-buy-yes'));
+    expect(screen.queryByTestId('predictions-onboarding')).not.toBeInTheDocument();
+    expect(navigate).toHaveBeenCalledWith('/predictions/trade/103?side=0&action=buy');
+  });
+
+  it('falls back to /markets/predictions on cold-open back', () => {
+    render(<PredictionsEventDetail eventId={103} />);
+    fireEvent.click(screen.getByTestId('page-back'));
+    expect(navigate).toHaveBeenCalledWith('/markets/predictions', HistoryAction.Replace);
+  });
+
+  it('renders neutral pill tone for flat 0%, sub-threshold, and NaN 24h deltas across YES and NO sides', () => {
+    const baseMarket = usePredictionsStore.getState().markets[0]!;
+    act(() => {
+      usePredictionsStore.setState({
+        markets: [{ ...baseMarket, change24hPct: 0 }]
+      });
+    });
+
+    const { rerender } = render(<PredictionsEventDetail eventId={103} />);
+    const zeroPill = screen.getByText('0.0%').parentElement!;
+    expect(zeroPill.className).toContain('bg-fill');
+    expect(zeroPill.className).not.toContain('bg-positive-tint');
+    expect(zeroPill.className).not.toContain('bg-negative-tint');
+
+    fireEvent.click(screen.getAllByText('No')[0]!);
+    const negZeroPill = screen.getByText('0.0%').parentElement!;
+    expect(negZeroPill.className).toContain('bg-fill');
+    expect(negZeroPill.className).not.toContain('bg-positive-tint');
+    expect(negZeroPill.className).not.toContain('bg-negative-tint');
+
+    // Sub-threshold non-zero delta (0 < |delta| < 0.1) across NO (-0.05) and YES (+0.05) must stay neutral.
+    act(() => {
+      usePredictionsStore.setState({
+        markets: [{ ...baseMarket, change24hPct: 0.05 }]
+      });
+    });
+    rerender(<PredictionsEventDetail eventId={103} />);
+    const negSubPill = screen.getByText('-0.1%').parentElement!;
+    expect(negSubPill.className).toContain('bg-fill');
+    expect(negSubPill.className).not.toContain('bg-positive-tint');
+    expect(negSubPill.className).not.toContain('bg-negative-tint');
+
+    fireEvent.click(screen.getAllByText('Yes')[0]!);
+    const posSubPill = screen.getByText('+0.1%').parentElement!;
+    expect(posSubPill.className).toContain('bg-fill');
+    expect(posSubPill.className).not.toContain('bg-positive-tint');
+    expect(posSubPill.className).not.toContain('bg-negative-tint');
+
+    act(() => {
+      usePredictionsStore.setState({
+        markets: [{ ...baseMarket, change24hPct: Number.NaN }]
+      });
+    });
+    rerender(<PredictionsEventDetail eventId={103} />);
+    const nanPill = screen.getByText('0.0%').parentElement!;
+    expect(nanPill.className).toContain('bg-fill');
+    expect(nanPill.className).not.toContain('bg-positive-tint');
+    expect(nanPill.className).not.toContain('bg-negative-tint');
   });
 });

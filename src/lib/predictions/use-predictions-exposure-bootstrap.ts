@@ -6,7 +6,7 @@ import * as Repo from 'lib/miden/repo';
 import { tryAcquireUserRoleSlot } from 'lib/perps/user-role-rate-limiter';
 import { PREDICTIONS_DUST_EXPOSURE_USD } from 'lib/predictions/config';
 import { buildWalletPredictionsSigner } from 'lib/predictions/signing';
-import { usePredictionsStore } from 'lib/predictions/store';
+import { buildPredictionsPrefsStorageKey, usePredictionsStore } from 'lib/predictions/store';
 import type {
   PerpsUserRole,
   PredictionBurnerAccountSnapshot,
@@ -258,6 +258,8 @@ export function usePredictionsExposureBootstrap(
   accountPublicKey: string | undefined,
   snapshot: BridgeConfigSnapshot
 ): void {
+  const resetGeneration = usePredictionsStore(s => s.resetGeneration);
+  const prefsRecoveryGeneration = usePredictionsStore(s => s.prefsRecoveryGeneration);
   const cfg = selectPredictionsConfig(snapshot);
   const apiUrl = cfg?.apiUrl;
   const venueId = cfg?.venue ?? 'hyperliquid-hip4';
@@ -287,6 +289,7 @@ export function usePredictionsExposureBootstrap(
         (snapshot.status === 'ready' || Boolean(apiUrl)))
     ) {
       store.resetOnLock();
+      return undefined;
     }
     const currentStore = usePredictionsStore.getState();
     if (
@@ -324,12 +327,19 @@ export function usePredictionsExposureBootstrap(
 
       if (isAttemptStale()) return;
       let shouldRetry = false;
+      let waitingForPrefs = false;
       try {
         await usePredictionsStore.getState().hydratePrefs({
           accountPublicKey,
           networkScope: snapshot.network ?? apiUrl
         });
         if (isAttemptStale()) return;
+        const prefsScopeKey = buildPredictionsPrefsStorageKey(accountPublicKey, snapshot.network ?? apiUrl);
+        const prefsState = usePredictionsStore.getState();
+        if (prefsState.prefsScopeKey !== prefsScopeKey || prefsState.prefsHydratedScopeKey !== prefsScopeKey) {
+          waitingForPrefs = true;
+          return;
+        }
 
         const activeTransfers = await syncActivePredictionsTransfers(accountPublicKey, attemptEpoch);
         if (isAttemptStale()) return;
@@ -378,10 +388,13 @@ export function usePredictionsExposureBootstrap(
                   ? existingSnap
                   : undefined;
 
+              const latestForSnapshot = usePredictionsStore.getState();
+              const compatibleMarkets = latestForSnapshot.marketsApiUrl === apiUrl ? latestForSnapshot.markets : [];
+
               const res = await fetchPredictionBurnerAccountSnapshot(
                 client,
                 burner,
-                usePredictionsStore.getState().markets,
+                compatibleMarkets,
                 prevSnapshot,
                 signal
               );
@@ -406,7 +419,8 @@ export function usePredictionsExposureBootstrap(
           if (isAttemptStale()) return;
           const postState = usePredictionsStore.getState();
           const hasHoldingsNeedingMarks = Object.values(postState.burnerSnapshots).some(s => s.holdings.length > 0);
-          if (postState.markets.length === 0 && hasHoldingsNeedingMarks) {
+          const hasCompatibleMarkets = postState.markets.length > 0 && postState.marketsApiUrl === apiUrl;
+          if (!hasCompatibleMarkets && hasHoldingsNeedingMarks) {
             try {
               const marketSnapshot = await client.fetchMarkets(signal);
               const latestPost = usePredictionsStore.getState();
@@ -415,7 +429,7 @@ export function usePredictionsExposureBootstrap(
                 latestPost.hydratedAccountPublicKey === accountPublicKey &&
                 latestPost.hydratedApiUrl === apiUrl
               ) {
-                latestPost.applyMarkets(marketSnapshot.outcomes, marketSnapshot.groups);
+                latestPost.applyMarkets(marketSnapshot.outcomes, marketSnapshot.groups, apiUrl);
 
                 // Re-resolve holdings whose settlement requires market-derived scalar bounds (or settled flag).
                 const marketById = new Map(marketSnapshot.outcomes.map(m => [m.outcomeId, m]));
@@ -478,7 +492,9 @@ export function usePredictionsExposureBootstrap(
         shouldRetry = !isAttemptStale();
       } finally {
         if (!isAttemptStale()) {
-          if (shouldRetry && attempt < MAX_BOOTSTRAP_RETRIES) {
+          if (waitingForPrefs) {
+            usePredictionsStore.getState().setExposureChecking(true);
+          } else if (shouldRetry && attempt < MAX_BOOTSTRAP_RETRIES) {
             scheduleRetry();
           } else {
             usePredictionsStore.getState().setExposureChecking(false);
@@ -499,5 +515,15 @@ export function usePredictionsExposureBootstrap(
         retryTimer = undefined;
       }
     };
-  }, [ready, accountPublicKey, snapshot.status, snapshot.network, apiUrl, wsUrl, venueId]);
+  }, [
+    ready,
+    accountPublicKey,
+    snapshot.status,
+    snapshot.network,
+    apiUrl,
+    wsUrl,
+    venueId,
+    resetGeneration,
+    prefsRecoveryGeneration
+  ]);
 }

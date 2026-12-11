@@ -76,4 +76,65 @@ describe('usePredictionsAvailability', () => {
     expect(res.canOpenPredictions).toBe(false);
     expect(res.configResolved).toBe(false);
   });
+
+  it('detects apiUrlMismatch against configured apiUrl and clears it when matching', () => {
+    const base = mockSnapshot();
+    const baseConfig = base.config as NonNullable<BridgeConfigSnapshot['config']>;
+    const basePred = baseConfig.predictions!;
+
+    jest.mocked(useBridgeConfigSnapshot).mockReturnValue(
+      mockSnapshot({
+        network: 'mainnet',
+        config: {
+          ...baseConfig,
+          predictions: {
+            ...basePred,
+            apiUrl: 'https://api.hyperliquid.xyz',
+            isTestnet: false
+          }
+        },
+        geo: {
+          state: 'ready',
+          allowed: { wallet: true, earn: true, swap: true, perps: false, predictions: false }
+        } as unknown as BridgeConfigSnapshot['geo']
+      })
+    );
+    act(() => {
+      usePredictionsStore.setState({
+        hasAnyExposure: true,
+        exposureChecking: false,
+        hydratedApiUrl: 'https://api.hyperliquid-testnet.xyz'
+      });
+    });
+
+    const { result, rerender } = renderHook(() => usePredictionsAvailability());
+    expect(result.current.tradeAvailable).toBe(false);
+    expect(result.current.closeOnly).toBe(false);
+    expect(result.current.canOpenPredictions).toBe(false);
+    expect(result.current.configResolved).toBe(false);
+
+    jest.mocked(useBridgeConfigSnapshot).mockReturnValue(
+      mockSnapshot({
+        network: 'testnet',
+        config: {
+          ...baseConfig,
+          predictions: {
+            ...basePred,
+            apiUrl: 'https://api.hyperliquid-testnet.xyz',
+            wsBaseUrl: 'wss://api.hyperliquid-testnet.xyz/ws',
+            isTestnet: true
+          }
+        },
+        geo: {
+          state: 'ready',
+          allowed: { wallet: true, earn: true, swap: true, perps: false, predictions: false }
+        } as unknown as BridgeConfigSnapshot['geo']
+      })
+    );
+    rerender();
+    expect(result.current.tradeAvailable).toBe(false);
+    expect(result.current.closeOnly).toBe(true);
+    expect(result.current.canOpenPredictions).toBe(true);
+    expect(result.current.configResolved).toBe(true);
+  });
 });
