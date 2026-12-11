@@ -14,6 +14,8 @@ public class MessagesViewController: MSMessagesAppViewController {
     private let resourceBundle = Bundle(for: MessagesViewController.self)
     private var stagedPackets: [StagedRedPacket] = []
     private var shelfObserver: Int32?
+    private var shelfIsActive = false
+    private var shelfExpiryTimer: Timer?
 
     init(store: AppGroupRedPacketStore) {
         self.store = store
@@ -31,6 +33,7 @@ public class MessagesViewController: MSMessagesAppViewController {
     }
 
     deinit {
+        shelfExpiryTimer?.invalidate()
         if let shelfObserver { _ = notify_cancel(shelfObserver) }
     }
 
@@ -91,6 +94,7 @@ public class MessagesViewController: MSMessagesAppViewController {
 
     public override func willBecomeActive(with conversation: MSConversation) {
         super.willBecomeActive(with: conversation)
+        shelfIsActive = true
         if shelfObserver == nil {
             var token: Int32 = 0
             let status = notify_register_dispatch(AppGroupRedPacketStore.shelfDidChange, &token, .main) { [weak self] token in
@@ -107,6 +111,9 @@ public class MessagesViewController: MSMessagesAppViewController {
 
     public override func willResignActive(with conversation: MSConversation) {
         super.willResignActive(with: conversation)
+        shelfIsActive = false
+        shelfExpiryTimer?.invalidate()
+        shelfExpiryTimer = nil
         if let shelfObserver { _ = notify_cancel(shelfObserver) }
         shelfObserver = nil
     }
@@ -198,6 +205,7 @@ public class MessagesViewController: MSMessagesAppViewController {
 
     private func renderShelf(_ packets: [StagedRedPacket], for conversation: MSConversation?) {
         stagedPackets = packets
+        scheduleShelfExpiry()
         clearStackView()
 
         var hasIncomingCard = false
@@ -232,6 +240,20 @@ public class MessagesViewController: MSMessagesAppViewController {
         for (idx, packet) in stagedPackets.enumerated() {
             stackView.addArrangedSubview(makeStagedPacketButton(packet: packet, index: idx))
         }
+    }
+
+    private func scheduleShelfExpiry() {
+        shelfExpiryTimer?.invalidate()
+        shelfExpiryTimer = nil
+        guard shelfIsActive, let nextExpiry = stagedPackets.map(\.expiresAtEpochSec).min() else { return }
+        let timer = Timer(fire: Date(timeIntervalSince1970: nextExpiry), interval: 0, repeats: false) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.shelfIsActive else { return }
+                self.renderShelf()
+            }
+        }
+        shelfExpiryTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
     }
 
     private func rebuildCompactShelf() {
