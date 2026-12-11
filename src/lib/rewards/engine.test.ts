@@ -151,6 +151,47 @@ describe('rewards/engine', () => {
     useRewardsStore.getState().resetMemory();
   });
 
+  it('persists the pillar target awarded by an actual claim', async () => {
+    const settledAt = SEASON_1_START_MS + 10_000;
+    const storage = new Map<string, unknown>();
+    const engine = createRewardsEngine({
+      now: () => settledAt + 1_000,
+      isMainnet: () => true,
+      getAccounts: () => ['acc1'],
+      getAccountMetas: () => [{ publicKey: 'acc1' }],
+      getExposureFlags: () => ({ hasPerpsExposure: false, hasPredictionsExposure: false }),
+      getBridgeSnapshot: makeClaimBridgeSnapshot,
+      readMidenEvents: async () => [
+        claimSwap(settledAt),
+        { kind: 'earn-deposit', id: 'earn', accountId: 'acc1', notionalUsd: 100, settledAt },
+        { kind: 'send', id: 'send', accountId: 'acc1', recipientKey: 'bob', notionalUsd: 10, settledAt }
+      ],
+      readPendingActivity: async () => [],
+      readPersistedSeasonReceipts: async () => [],
+      getSecondaryBurners: () => [],
+      canVerifyWasm: () => true,
+      verifyChainTxCommitted: async () => true,
+      reportWasmVerified: jest.fn(),
+      fetchStorage: async key => storage.get(key) ?? null,
+      putStorage: async (key, value) => {
+        storage.set(key, value);
+      },
+      inTurn: async (_key, op) => op(),
+      isWalletStored: async () => true,
+      replaceSeasonReceipts: async () => {},
+      notify: async () => ({})
+    });
+    try {
+      await expect(engine.claimQuest('seasonal-pillars')).resolves.toBe(true);
+      expect(storage.get(REWARDS_STATE_STORAGE_KEY)).toMatchObject({
+        claimedSeasonalPillarTarget: 3,
+        questPoints: 300
+      });
+    } finally {
+      engine.stop();
+    }
+  });
+
   it('ingests active fills, polls only activated+EVM secondary burners sequentially with cursor pagination, and persists state + quests', async () => {
     const storage = new Map<string, unknown>([[BADGE_STORAGE_KEY, ['first-swap', 'miniapp-explorer']]]);
     let persistedReceipts: IRewardsReceipt[] = [];
