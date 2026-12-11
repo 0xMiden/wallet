@@ -1,0 +1,146 @@
+name: Published Markets mainnet preview with E2E geography exception
+on:
+  push:
+    branches: [ci/markets-published-mainnet-preview-geo-integrated-20261211]
+permissions:
+  contents: read
+concurrency:
+  group: e2e-mainnet-nightly
+  cancel-in-progress: false
+jobs:
+  preview:
+    runs-on: warp-ubuntu-latest-x64-8x
+    timeout-minutes: 40
+    env:
+      E2E_NETWORK: mainnet
+      E2E_HEADLESS: '1'
+      MIDEN_E2E_MAINNET_NIGHTLY: 'true'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: a4a17a6e3aaba5ab6c873155a6e6f759581e71c5
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = a4a17a6e3aaba5ab6c873155a6e6f759581e71c5
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - uses: ./.github/actions/yarn-install
+      - name: Install the same pinned CLI as the nightly harness
+        uses: ./.github/actions/install-miden-client-cli
+      - uses: ./.github/actions/apt-drop-unused-repos
+      - run: yarn playwright install --with-deps chromium
+      - name: Check deployed eligibility and build with release configuration
+        env:
+          FEATURE_ELIGIBILITY_URL: ${{ vars.FEATURE_ELIGIBILITY_URL }}
+          MIDEN_NETWORK: mainnet
+          MIDEN_E2E_TEST: 'true'
+          MIDEN_E2E_SKIP_MARKETS_GEO: 'true'
+          MIDEN_E2E_DISABLE_ENDPOINT_OVERRIDES: 'true'
+          MODE_ENV: e2e
+          NODE_ENV: production
+          WALLETCONNECT_PROJECT_ID: ${{ secrets.WALLETCONNECT_ONE_CLICK_E2E_PROJECT_ID }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { validateEndpoint } from './services/feature-eligibility/check-deployment.mjs';
+          const endpoint = validateEndpoint(process.env.FEATURE_ELIGIBILITY_URL);
+          endpoint.searchParams.set('network', 'mainnet');
+          const origin = 'chrome-extension://dfkbipcpggpmndndboecmjgjdgcncbhl';
+          try {
+            const response = await fetch(endpoint, { headers: { Origin: origin }, signal: AbortSignal.timeout(12000) });
+            const body = await response.json().catch(() => ({}));
+            console.log(JSON.stringify({ status: response.status, cors: response.headers.get('Access-Control-Allow-Origin') === origin, policyVersion: body.version ?? null, perpsAllowed: body.allowed?.perps ?? null, predictionsAllowed: body.allowed?.predictions ?? null }));
+          } catch {
+            console.log('The deployed eligibility endpoint is unreachable from the runner');
+          }
+          NODE
+          env -u MIDEN_REMOTE_CONFIG_URL -u MIDEN_E2E_DISABLE_SIDEPANEL yarn build:chrome
+          test -s dist/chrome_unpacked/manifest.json
+      - name: Walk from the sidebar to Markets and request live estimates
+        env:
+          E2E_MAINNET_PLAIN_SEED: ${{ secrets.E2E_MAINNET_PLAIN_SEED }}
+          E2E_PLAYWRIGHT_OUTPUT_DIR: ${{ runner.temp }}/markets-live-test/results
+        run: |
+          umask 077
+          results="$RUNNER_TEMP/markets-live-test"
+          mkdir -p "$results"
+          if ! node_modules/.bin/playwright test mainnet-markets-preview.spec.ts --config playwright.mainnet.config.ts --retries=0 --reporter=json > "$results/report.json" 2>"$results/stderr.log"; then
+            node --input-type=module - "$results/report.json" <<'NODE'
+          import { readFileSync } from 'node:fs';
+          const file = process.argv[2];
+          const report = readFileSync(file, 'utf8') + readFileSync(file.replace('report.json', 'stderr.log'), 'utf8');
+          const known = [
+            /mainnet-markets-preview\.spec\.ts:[0-9]+:[0-9]+/g,
+            /import-wallet\.ts:[0-9]+:[0-9]+/g,
+            /Published mainnet policy does not enable extension (Perps|Predictions) funding/g,
+            /Markets must be available to the runner under the published eligibility policy/g,
+            /Test timeout of [0-9]+ms exceeded/g,
+            /Timeout [0-9]+ms exceeded/g,
+            /Unresolved existing native authorization/g,
+            /getByTestId\('[a-z0-9-]+'\)/g,
+            /browserType.launchPersistentContext/g,
+            /Wallet A failed to initialize/g,
+            /The mainnet Markets account is required/g,
+            /Published Markets quote returned HTTP [0-9]+/g
+          ];
+          const lines = new Set(known.flatMap(pattern => report.match(pattern) ?? []));
+          console.log(lines.size ? [...lines].join('\n') : 'No allowlisted browser failure summary was available');
+          NODE
+            node --input-type=module - "$results" <<'NODE'
+          import { readFileSync, writeFileSync } from 'node:fs';
+          const dir = process.argv[2];
+          const words = (process.env.E2E_MAINNET_PLAIN_SEED ?? '').toLowerCase().trim().split(/\s+/).filter(word => /^[a-z]+$/.test(word));
+          const pattern = words.length ? new RegExp('\\b(?:' + words.join('|') + ')\\b', 'gi') : null;
+          let diagnostic = '';
+          for (const name of ['report.json', 'stderr.log']) {
+            const file = readFileSync(dir + '/' + name, 'utf8');
+            diagnostic += '\n' + name + '\n' + (pattern ? file.replace(pattern, '[word]') : file);
+          }
+          writeFileSync(dir + '/failure.txt', diagnostic, { mode: 0o600 });
+          NODE
+            cat > "$results/certificate.pem" <<'CERTIFICATE'
+          -----BEGIN CERTIFICATE-----
+          MIIDwDCCAigCCQDF3BFZF0Rf0TANBgkqhkiG9w0BAQsFADAiMSAwHgYDVQQDDBdC
+          cmVhZCBNYXJrZXRzIHJlY29yZGluZzAeFw0yNjEyMTAyMzQwMjlaFw0yNjEyMjQy
+          MzQwMjlaMCIxIDAeBgNVBAMMF0JyZWFkIE1hcmtldHMgcmVjb3JkaW5nMIIBojAN
+          BgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA/gaC2E1nmLpOM1AHHAPLagMXkppt
+          myRV3bzYZ85uod1HVxr09JRDb7qZBWS82zFFs7F673C4GsHFA2URcM6GBPnA9Weu
+          /Kw2zMEdq5c4YfCCY+ObK/2rb5Gt5lPuaKX4HbSQtG+1DI+ecEksKWR2MfZM2WFO
+          em1UZbhx95CXeay54+iJUlqbXpPikiCsYmp8YpaZqffAjxHtfAhgxBySmT8sN3dA
+          jJAVEaPVqmkllPx1t2xO0ZUveZBryqocdBIspJ3P1AWk+QRh1/C8jgcMs4/xdiam
+          XWAi/YwAKlbVB+7tq4+lSu+2bB7k8ReAkFReq7a7StBYpUPFJaH70vUw6W16Zwye
+          PDaEenfaaXertJbQ+7+LIBjBklmKVmPDKhAw5R0ULvNogMEr4Lcoc9LfJlEZfICB
+          mcjmfZMKvlI2raQkV7A2tI8yGy7ypHGnO8cA6VvWSMebRvtqhnsHeaGvdlQOkoFU
+          I0pxMUiSwFZoRY7j5Qt/I5kPnBZmvz0ZosVpAgMBAAEwDQYJKoZIhvcNAQELBQAD
+          ggGBADxAGWh+w1Ickx8U0Px9mHktFN8yJzqxngOn0cK2kwRBBzkLrk1xCeC5qu87
+          FYhDRQLPD3HK+zPkFV4go1QDDF+LloQmeMMp4axI/r2a6/WvpTusnmBpJufk8Smw
+          NMffFKVL6DS654rKEOnniyzeds8dYftT4FzbGCue5yzc+IAXNPtlT9yFFIeiKWYh
+          MSkO93aG+fNoP7d/XMkwkkT0CIHTjcEqgzCSIA/8N88BYRqNDn4yRZ+f6wDqKwIe
+          jiZMDZChXl1xHV7O3WQ39k25ZQZGR96pZr8Spt1vBLpdI7mKxbRmnvFp/KTmTIDL
+          p7b5CzJ6ofN12aSUj9FiBb8JT8Q4SPu6E61+3BzZeVw4KesboN77EK8FBwB4D53a
+          GH+HV3R1jLbfPkWeMuYtTo2X6DI4b7wwrj+Q93HBOy8SnYrb+GPP7a6GKidlzKvD
+          CiAKls/uFI8MufMQ6rNr5pUH6Ofz0+cJjFX6qaTDIiKGupGDrYDL3yIHb7GTA9wy
+          dZTZ1g==
+          -----END CERTIFICATE-----
+          CERTIFICATE
+            openssl cms -encrypt -binary -aes256 -outform DER -in "$results/failure.txt" \
+              -out "$results/failure.cms" "$results/certificate.pem"
+            exit 1
+          fi
+          node --input-type=module - "$results/report.json" <<'NODE'
+          import { readFileSync } from 'node:fs';
+          const { expected, unexpected, skipped, flaky } = JSON.parse(readFileSync(process.argv[2], 'utf8')).stats;
+          if (expected !== 1 || unexpected !== 0 || skipped !== 0 || flaky !== 0) {
+            throw new Error('Expected exactly one passing read-only mainnet sidebar test');
+          }
+          console.log('Mainnet sidebar customer path: 1 passed, 0 failed, 0 skipped');
+          NODE
+      - name: Retain the encrypted diagnostics
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: encrypted-markets-preview-diagnostics
+          path: ${{ runner.temp }}/markets-live-test/failure.cms
+          retention-days: 1
+          if-no-files-found: ignore
+      - if: always()
+        run: rm -rf "$RUNNER_TEMP/markets-live-test"
