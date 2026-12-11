@@ -20,7 +20,12 @@ import {
 import * as notificationsMod from './notifications';
 import { SEASON_1_START_MS, SEASON_DURATION_MS } from './seasons';
 import { invalidateRewardsLifecycle, useRewardsStore } from './store';
-import { REWARDS_ARCHIVES_STORAGE_KEY, REWARDS_CURSORS_STORAGE_KEY, REWARDS_STATE_STORAGE_KEY } from './types';
+import {
+  type IRewardsReceipt,
+  REWARDS_ARCHIVES_STORAGE_KEY,
+  REWARDS_CURSORS_STORAGE_KEY,
+  REWARDS_STATE_STORAGE_KEY
+} from './types';
 
 jest.mock('lib/miden/front/storage', () => ({
   fetchFromStorage: jest.fn(async () => null),
@@ -2419,7 +2424,7 @@ describe('rewards/engine', () => {
 
   it('keeps an inclusive venue cursor and credits each shared-timestamp tid/oid once', async () => {
     const storage = new Map<string, unknown>();
-    let latestReceipts: { id: string }[] = [];
+    let latestReceipts: IRewardsReceipt[] = [];
     const at = SEASON_1_START_MS + 8_000;
     const fill = (tid: number, oid: number, sz = '1') => ({
       coin: 'ETH',

@@ -971,12 +971,13 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
         nextCursors[cursorKey] = cursor;
         anyUpdated = true;
       } else if (!existing) {
-        nextCursors[cursorKey] = {
+        const cursor: StoredFillCursor = {
           lastFillTimeMs: Math.max(0, seasonStartsAt - 1),
           updatedAt: nowMs,
           accountId: b.accountId,
           venueClientId: b.apiUrl
         };
+        nextCursors[cursorKey] = cursor;
         anyUpdated = true;
       }
     }

@@ -822,7 +822,12 @@ describe('usePredictionsRuntime', () => {
   });
 
   it('ingests newly discovered settled holdings on first refresh with empty fills and even when fetchUserFillsByTime rejects', async () => {
-    const ingestSpy = jest.spyOn(rewardsEngine, 'ingestPredictionsSnapshot').mockImplementation(() => {});
+    const ingestSpy = jest.spyOn(rewardsEngine, 'ingestPredictionsSnapshot').mockReturnValue({
+      accepted: false,
+      acceptedFillPairs: [],
+      unacceptedFillPairs: [],
+      settlementCandidates: []
+    });
     const settled101 = {
       outcomeId: 101,
       settledPxBySide: ['1', '0'] as [string, string],
