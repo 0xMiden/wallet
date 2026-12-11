@@ -1,6 +1,7 @@
 import { sha256 } from '@noble/hashes/sha2';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils';
 
+import { inStorageTurn } from 'lib/miden/front/storage';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
 import { detectPerpsPlatform } from 'lib/remote-config/availability';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
@@ -83,6 +84,8 @@ export interface RemoteAlertsEligibilityInput {
   envOverride?: string;
   /** Optional live preferences getter re-checked before and after serialized lifecycle requests. */
   resolveCurrentPreferences?: () => RemoteAlertPreferences;
+  resolveCurrentRemoteConfig?: () => BridgeConfigSnapshot;
+  isCurrentWalletScope?: () => boolean;
 }
 
 type RuleSyncContext = RemoteAlertsEligibilityInput & {
@@ -97,9 +100,23 @@ class AlertsRequestCancelled extends AlertsApiError {
   }
 }
 
-function allowedPreferences(context: RemoteAlertsEligibilityInput, platform: PerpsPlatform): RemoteAlertPreferences {
+function allowedPreferences(
+  context: RemoteAlertsEligibilityInput,
+  platform: PerpsPlatform,
+  endpoint: string
+): RemoteAlertPreferences {
+  if (context.isCurrentWalletScope?.() === false) throw new AlertsRequestCancelled();
+  const remoteConfig = context.resolveCurrentRemoteConfig?.() ?? context.remoteConfig;
+  const liveEndpoint = resolveAlertsApiUrl(remoteConfig, platform, context.envOverride);
   const preferences = context.resolveCurrentPreferences?.() ?? context.preferences;
-  if (!isRemoteAlertsEligible({ ...context, preferences, platform })) throw new AlertsRequestCancelled();
+  if (
+    !preferences.enabled ||
+    !preferences.remotePushOptIn ||
+    !liveEndpoint ||
+    normalizeAlertsEndpoint(liveEndpoint) !== endpoint
+  ) {
+    throw new AlertsRequestCancelled();
+  }
   return preferences;
 }
 
@@ -145,7 +162,7 @@ const RETRY_DELAYS_MS = [1000, 2000];
 const DEFAULT_TOKEN_TTL_BUFFER_MS = 30_000;
 const REQUEST_TIMEOUT_MS = 10_000;
 
-function normalizeAlertsEndpoint(baseUrl: string): string {
+export function normalizeAlertsEndpoint(baseUrl: string): string {
   return new URL(baseUrl).href.replace(/\/+$/, '');
 }
 
@@ -226,15 +243,16 @@ export function isRemoteAlertsEligible({
 
 let pendingDeviceIdPromise: Promise<string> | null = null;
 
-async function resolveDeviceIdLocked(): Promise<string> {
+async function resolveDeviceIdLocked(replace?: string): Promise<string> {
   const storage = getStorageProvider();
   try {
     const res = await storage.get([ALERTS_DEVICE_ID_KEY]);
     const existing = res?.[ALERTS_DEVICE_ID_KEY];
-    if (typeof existing === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(existing)) {
+    if (typeof existing === 'string' && existing !== replace && /^[A-Za-z0-9_-]{8,64}$/.test(existing)) {
       return existing;
     }
-  } catch {
+  } catch (error) {
+    if (replace) throw error;
     // Fall back to fresh UUID
   }
   const generated =
@@ -245,7 +263,8 @@ async function resolveDeviceIdLocked(): Promise<string> {
           .join('')}`;
   try {
     await storage.set({ [ALERTS_DEVICE_ID_KEY]: generated });
-  } catch {
+  } catch (error) {
+    if (replace) throw error;
     // Ignore read-only test storage
   }
   return generated;
@@ -253,24 +272,18 @@ async function resolveDeviceIdLocked(): Promise<string> {
 
 export function getOrCreateAlertsDeviceId(): Promise<string> {
   if (!pendingDeviceIdPromise) {
-    const webLocks =
-      typeof navigator !== 'undefined' && typeof navigator.locks?.request === 'function' ? navigator.locks : null;
-    const rawPromise: Promise<string> = webLocks
-      ? (async () => {
-          let resolved: string | undefined;
-          await webLocks.request(ALERTS_DEVICE_ID_KEY, async () => {
-            resolved = await resolveDeviceIdLocked();
-          });
-          return resolved ?? resolveDeviceIdLocked();
-        })()
-      : resolveDeviceIdLocked();
-    const inFlight = rawPromise.finally(() => {
+    const inFlight = inStorageTurn(ALERTS_DEVICE_ID_KEY, () => resolveDeviceIdLocked()).finally(() => {
       pendingDeviceIdPromise = null;
     });
     pendingDeviceIdPromise = inFlight;
     return inFlight;
   }
   return pendingDeviceIdPromise;
+}
+
+async function registeredAlertsDeviceId(): Promise<string> {
+  const state = useAlertsStore.getState().remoteSyncState;
+  return (state.registeredEndpoint && state.deviceId) || getOrCreateAlertsDeviceId();
 }
 
 let watchRevisionQueue: Promise<unknown> = Promise.resolve();
@@ -454,6 +467,8 @@ export class AlertsApiClient {
   private sessionEndpoint: string | null = null;
   private sessionEpoch = 0;
   private lastRuleSyncAt = 0;
+  private registrationGeneration = 0;
+  private boundDevice: { deviceId: string; endpoint: string } | null = null;
   private deviceLifecycleChain: Promise<unknown> = Promise.resolve();
 
   private runSerializedLifecycle<T>(fn: () => Promise<T>): Promise<T> {
@@ -619,13 +634,14 @@ export class AlertsApiClient {
     path: string,
     body?: unknown,
     signal?: AbortSignal,
-    checkRequest?: () => void
+    checkRequest?: () => void,
+    checkResponse = true
   ): Promise<T> {
     const { endpoint, checkSession } = this.bindRequestToSession(baseUrl, () => checkRequest?.());
     let token = await this.ensureAuthenticated(endpoint, false, signal, checkSession);
     const send = async () => {
       const response = await this.rawJson<T>(endpoint, method, path, token, body, signal, checkSession);
-      checkSession();
+      if (checkResponse) checkSession();
       return response;
     };
     try {
@@ -711,10 +727,39 @@ export class AlertsApiClient {
     params: RegisterDeviceParams
   ): Promise<{ registered: boolean; deviceId?: string; skipped?: string }> {
     const platform = params.platform ?? context.platform ?? detectPerpsPlatform();
-    const result = await this.requestWithConsent({ ...context, platform }, (endpoint, checkSession) =>
-      this.runSerializedLifecycle(() => this.performRegisterDevice(context, params, platform, endpoint, checkSession))
+    const eligibleContext = { ...context, platform };
+    if (!isRemoteAlertsEligible(eligibleContext)) {
+      return { registered: false, skipped: 'disabled' };
+    }
+    // Bump before the lifecycle queue so an older cleanup observes the replacement immediately.
+    const generation = ++this.registrationGeneration;
+    const result = await this.requestWithConsent(eligibleContext, (endpoint, checkSession) =>
+      this.runSerializedLifecycle(() =>
+        this.performRegisterDevice(context, params, platform, endpoint, checkSession, generation)
+      )
     );
     return result ?? { registered: false, skipped: 'disabled' };
+  }
+
+  private async deviceIdFor(endpoint: string): Promise<string> {
+    let deviceId = await getOrCreateAlertsDeviceId();
+    const stored = useAlertsStore.getState().remoteSyncState;
+    const storedElsewhere = Boolean(
+      (stored.profileRegistered || stored.registeredEndpoint) &&
+      stored.registeredEndpoint !== endpoint &&
+      stored.deviceId === deviceId
+    );
+    const attemptedElsewhere = Boolean(
+      this.boundDevice && this.boundDevice.endpoint !== endpoint && this.boundDevice.deviceId === deviceId
+    );
+    if (storedElsewhere || attemptedElsewhere) {
+      deviceId = await inStorageTurn(ALERTS_DEVICE_ID_KEY, () => resolveDeviceIdLocked(deviceId));
+    }
+    return deviceId;
+  }
+
+  private registrationStillCurrent(endpoint: string, generation: number): boolean {
+    return generation === this.registrationGeneration && this.sessionEndpoint === endpoint;
   }
 
   private async performRegisterDevice(
@@ -722,7 +767,8 @@ export class AlertsApiClient {
     params: RegisterDeviceParams,
     platform: PerpsPlatform,
     endpoint: string,
-    checkSession: () => RemoteAlertPreferences
+    checkSession: () => RemoteAlertPreferences,
+    generation: number
   ): Promise<{ registered: boolean; deviceId?: string; skipped?: string }> {
     const effectiveToken = (params.pushToken ?? params.apnsToken ?? params.fcmToken)?.trim() || undefined;
     const pushTokenHash = effectiveToken ? hashPushTokenForState(platform, effectiveToken) : undefined;
@@ -730,10 +776,28 @@ export class AlertsApiClient {
     let privacyMode = params.privacyMode;
     let quietHours = params.quietHours;
 
+    const switchedEndpoint = () => {
+      if (context.isCurrentWalletScope?.() === false) return false;
+      const current = context.resolveCurrentRemoteConfig
+        ? resolveAlertsApiUrl(context.resolveCurrentRemoteConfig(), platform, context.envOverride)
+        : this.sessionEndpoint;
+      return current !== null && normalizeAlertsEndpoint(current) !== endpoint;
+    };
+    const superseded = async (deviceId: string | undefined): Promise<{ registered: false; skipped: 'superseded' }> => {
+      if (deviceId && switchedEndpoint()) {
+        await this.performUnregisterDevice(undefined, deviceId, platform, undefined, switchedEndpoint, endpoint).catch(
+          () => false
+        );
+      }
+      return { registered: false, skipped: 'superseded' };
+    };
+
     try {
       checkSession();
-      const deviceId = await getOrCreateAlertsDeviceId();
+      if (!this.registrationStillCurrent(endpoint, generation)) return superseded(undefined);
+      const deviceId = await this.deviceIdFor(endpoint);
       checkSession();
+      if (!this.registrationStillCurrent(endpoint, generation)) return superseded(undefined);
       const e2eePublicKey = await this.signer.getE2eePublicKey();
       if (!e2eePublicKey) return { registered: false, skipped: 'locked' };
 
@@ -746,6 +810,7 @@ export class AlertsApiClient {
           privacyMode = preferences?.privacyMode ?? params.privacyMode;
           quietHours = preferences?.quietHours ?? params.quietHours;
           attemptedDeviceId = deviceId;
+          this.boundDevice = { deviceId, endpoint };
           return {
             deviceId,
             platform,
@@ -760,11 +825,13 @@ export class AlertsApiClient {
         checkSession
       );
       checkSession();
+      if (!this.registrationStillCurrent(endpoint, generation)) return superseded(attemptedDeviceId);
 
       const { pendingUnregisterDeviceId } = useAlertsStore.getState().remoteSyncState;
       useAlertsStore.getState().setRemoteSyncState({
         profileRegistered: true,
         registeredAccountPublicKey: params.accountPublicKey,
+        registeredEndpoint: endpoint,
         deviceId,
         registrationId: result?.registrationId ?? null,
         ...(pendingUnregisterDeviceId === deviceId ? { pendingUnregisterDeviceId: undefined } : {}),
@@ -777,11 +844,12 @@ export class AlertsApiClient {
 
       return { registered: true, deviceId };
     } catch (err) {
+      if (attemptedDeviceId && switchedEndpoint()) return superseded(attemptedDeviceId);
       const preferences = context.resolveCurrentPreferences?.() ?? context.preferences;
       const stillEligible = isRemoteAlertsEligible({ ...context, preferences, platform });
       if (stillEligible && !(err instanceof AlertsRequestCancelled)) throw err;
-      if (!stillEligible && attemptedDeviceId) {
-        await this.removeOptedOutRegistration(context, platform, attemptedDeviceId);
+      if (!stillEligible && attemptedDeviceId && context.isCurrentWalletScope?.() !== false) {
+        await this.removeOptedOutRegistration(context, platform, endpoint, attemptedDeviceId, generation);
       }
       return { registered: false, skipped: 'disabled' };
     }
@@ -790,10 +858,17 @@ export class AlertsApiClient {
   private async removeOptedOutRegistration(
     context: RemoteAlertsEligibilityInput,
     platform: PerpsPlatform,
-    deviceId: string
+    endpoint: string,
+    deviceId: string,
+    generation: number
   ): Promise<void> {
-    useAlertsStore.getState().setRemoteSyncState({ deviceId, pendingUnregisterDeviceId: deviceId });
+    const store = useAlertsStore.getState();
+    const owner = store.remoteSyncState;
+    if (owner.registeredEndpoint && owner.registeredEndpoint !== endpoint) return;
+    store.setRemoteSyncState({ deviceId, registeredEndpoint: endpoint, pendingUnregisterDeviceId: deviceId });
     const shouldContinue = () =>
+      generation === this.registrationGeneration &&
+      context.isCurrentWalletScope?.() !== false &&
       !isRemoteAlertsEligible({
         ...context,
         platform,
@@ -804,12 +879,22 @@ export class AlertsApiClient {
       deviceId,
       platform,
       context.envOverride,
-      shouldContinue
+      shouldContinue,
+      endpoint
     ).catch(() => false);
     if (!removed) return;
+    const latest = useAlertsStore.getState().remoteSyncState;
+    if (
+      latest.registeredEndpoint !== endpoint ||
+      latest.deviceId !== deviceId ||
+      latest.registrationId !== owner.registrationId
+    ) {
+      return;
+    }
     this.clearSession();
     useAlertsStore.getState().setRemoteSyncState({
       profileRegistered: false,
+      registeredEndpoint: undefined,
       deviceId: undefined,
       registrationId: undefined,
       pendingUnregisterDeviceId: undefined,
@@ -824,11 +909,24 @@ export class AlertsApiClient {
     deviceId: string,
     platform: PerpsPlatform = detectPerpsPlatform(),
     envOverride?: string,
-    shouldContinue?: () => boolean
+    shouldContinue?: () => boolean,
+    registeredEndpoint?: string
   ): Promise<boolean> {
+    const ownerGeneration = this.registrationGeneration;
     return this.runSerializedLifecycle(() =>
-      this.performUnregisterDevice(remoteConfig, deviceId, platform, envOverride, shouldContinue)
-    );
+      this.performUnregisterDevice(
+        remoteConfig,
+        deviceId,
+        platform,
+        envOverride,
+        shouldContinue,
+        registeredEndpoint,
+        ownerGeneration
+      )
+    ).catch(error => {
+      if (error instanceof AlertsRequestCancelled) return false;
+      throw error;
+    });
   }
 
   private async performUnregisterDevice(
@@ -836,17 +934,38 @@ export class AlertsApiClient {
     deviceId: string,
     platform: PerpsPlatform,
     envOverride?: string,
-    shouldContinue?: () => boolean
+    shouldContinue?: () => boolean,
+    forceEndpoint?: string,
+    ownerGeneration?: number
   ): Promise<boolean> {
-    const baseUrl = resolveAlertsApiUrl(remoteConfig, platform, envOverride);
-    if (!baseUrl) return false;
+    const state = useAlertsStore.getState().remoteSyncState;
+    if (
+      !forceEndpoint &&
+      !state.registeredEndpoint &&
+      ((state.profileRegistered && state.deviceId === deviceId) || state.pendingUnregisterDeviceId === deviceId)
+    ) {
+      return false;
+    }
+    const recorded =
+      !forceEndpoint &&
+      state.registeredEndpoint &&
+      (state.deviceId === deviceId || state.pendingUnregisterDeviceId === deviceId)
+        ? state.registeredEndpoint
+        : undefined;
+    const baseUrl = forceEndpoint ?? recorded ?? resolveAlertsApiUrl(remoteConfig, platform, envOverride);
+    if (!baseUrl || !isValidAlertsServiceUrl(baseUrl, true)) return false;
     const endpoint = normalizeAlertsEndpoint(baseUrl);
     // A cleanup at a previous endpoint must keep the active session intact.
     const useSeparateSession = this.sessionEndpoint !== null && this.sessionEndpoint !== endpoint;
     const epoch = this.sessionEpoch;
     const cleanupClient = useSeparateSession ? new AlertsApiClient(this.deps) : this;
     const checkRequest = () => {
-      if ((useSeparateSession && epoch !== this.sessionEpoch) || (shouldContinue && !shouldContinue())) {
+      // DELETE cannot identify a superseded registration independently of its device.
+      if (
+        (ownerGeneration !== undefined && ownerGeneration !== this.registrationGeneration) ||
+        (useSeparateSession && epoch !== this.sessionEpoch) ||
+        (shouldContinue && !shouldContinue())
+      ) {
         throw new AlertsRequestCancelled();
       }
     };
@@ -856,14 +975,18 @@ export class AlertsApiClient {
       `/v1/devices/${encodeURIComponent(deviceId)}`,
       undefined,
       undefined,
-      checkRequest
+      checkRequest,
+      false
     );
     return true;
   }
 
   async syncRules(context: RuleSyncContext, rules: AlertRule[]): Promise<{ synced: number; skipped?: string }> {
-    const result = await this.requestWithConsent(context, (endpoint, checkSession) =>
-      this.runSerializedLifecycle(() => this.performSyncRules(context, rules, endpoint, checkSession))
+    const result = await this.requestWithConsent(
+      context,
+      (endpoint, checkSession) =>
+        this.runSerializedLifecycle(() => this.performSyncRules(context, rules, endpoint, checkSession)),
+      true
     );
     return result ?? { synced: 0, skipped: 'disabled' };
   }
@@ -892,7 +1015,7 @@ export class AlertsApiClient {
     };
     try {
       checkRequest();
-      const deviceId = await getOrCreateAlertsDeviceId();
+      const deviceId = await registeredAlertsDeviceId();
       checkRequest();
       const watchRevision =
         snapshotRevision ??
@@ -930,6 +1053,13 @@ export class AlertsApiClient {
       if (result?.skipped === 'stale_registration') {
         throw new AlertsApiError(400, 'invalid_device_id', 'Alert registration changed');
       }
+      const current = useAlertsStore.getState().remoteSyncState;
+      if (current.registeredEndpoint && current.registeredEndpoint !== endpoint) {
+        return { synced: 0, skipped: 'superseded' };
+      }
+      if (current.deviceId && current.deviceId !== deviceId && current.registeredEndpoint === endpoint) {
+        return { synced: 0, skipped: 'superseded' };
+      }
       useAlertsStore.getState().setRemoteSyncState({
         profileRegistered: true,
         deviceId,
@@ -941,8 +1071,15 @@ export class AlertsApiClient {
       if (err instanceof AlertsRequestCancelled) return { synced: 0, skipped: 'disabled' };
       if (snapshotRevision !== undefined && err instanceof AlertsApiError && err.code === 'invalid_device_id') {
         const store = useAlertsStore.getState();
-        if (store.remoteSyncState.registrationId === registrationId) {
-          store.setRemoteSyncState({ profileRegistered: false, registrationId: undefined });
+        if (
+          store.remoteSyncState.registrationId === registrationId &&
+          (!store.remoteSyncState.registeredEndpoint || store.remoteSyncState.registeredEndpoint === endpoint)
+        ) {
+          store.setRemoteSyncState({
+            profileRegistered: false,
+            registrationId: undefined,
+            registeredEndpoint: undefined
+          });
         }
         return { synced: 0, skipped: 'stale_registration' };
       }
@@ -952,17 +1089,39 @@ export class AlertsApiClient {
 
   private async requestWithConsent<T>(
     context: RemoteAlertsEligibilityInput,
-    send: (baseUrl: string, checkRequest: () => RemoteAlertPreferences) => Promise<T>
+    send: (baseUrl: string, checkRequest: () => RemoteAlertPreferences) => Promise<T>,
+    requireBinding = false
   ): Promise<T | undefined> {
     const platform = context.platform ?? detectPerpsPlatform();
     const baseUrl = resolveAlertsApiUrl(context.remoteConfig, platform, context.envOverride);
     if (!baseUrl) return undefined;
     try {
+      const expectedEndpoint = normalizeAlertsEndpoint(baseUrl);
       const { endpoint, checkSession } = this.bindRequestToSession(baseUrl, () =>
-        allowedPreferences(context, platform)
+        allowedPreferences(context, platform, expectedEndpoint)
       );
-      const result = await send(endpoint, checkSession);
-      checkSession();
+      const owner = useAlertsStore.getState().remoteSyncState;
+      const checkBound = () => {
+        if (
+          requireBinding &&
+          (owner.registeredEndpoint || (owner.profileRegistered && owner.registrationId !== undefined))
+        ) {
+          const current = useAlertsStore.getState().remoteSyncState;
+          if (
+            owner.registeredEndpoint !== endpoint ||
+            current.registeredEndpoint !== endpoint ||
+            current.profileRegistered !== owner.profileRegistered ||
+            current.deviceId !== owner.deviceId ||
+            current.registrationId !== owner.registrationId ||
+            current.registeredAccountPublicKey !== owner.registeredAccountPublicKey
+          ) {
+            throw new AlertsRequestCancelled();
+          }
+        }
+        return checkSession();
+      };
+      const result = await send(endpoint, checkBound);
+      checkBound();
       return result;
     } catch (error) {
       if (error instanceof AlertsRequestCancelled) return undefined;
@@ -971,15 +1130,18 @@ export class AlertsApiClient {
   }
 
   async deleteRule(context: RemoteAlertsEligibilityInput, ruleId: string, clientRevision?: number): Promise<boolean> {
-    const result = await this.requestWithConsent(context, (baseUrl, checkRequest) =>
-      this.requestAuthed(
-        baseUrl,
-        'DELETE',
-        `/v1/rules/${encodeURIComponent(ruleId)}`,
-        clientRevision === undefined ? undefined : { clientRevision },
-        undefined,
-        checkRequest
-      )
+    const result = await this.requestWithConsent(
+      context,
+      (baseUrl, checkRequest) =>
+        this.requestAuthed(
+          baseUrl,
+          'DELETE',
+          `/v1/rules/${encodeURIComponent(ruleId)}`,
+          clientRevision === undefined ? undefined : { clientRevision },
+          undefined,
+          checkRequest
+        ),
+      true
     );
     return result !== undefined;
   }
@@ -992,20 +1154,23 @@ export class AlertsApiClient {
     expectedArmRevision?: number,
     expectedClientRevision?: number
   ): Promise<boolean> {
-    const result = await this.requestWithConsent(context, (baseUrl, checkRequest) =>
-      this.requestAuthed<{ applied?: boolean }>(
-        baseUrl,
-        'POST',
-        `/v1/rules/${encodeURIComponent(ruleId)}/snooze`,
-        {
-          durationMs,
-          ...(clientRevision === undefined ? {} : { clientRevision }),
-          ...(expectedArmRevision === undefined ? {} : { expectedArmRevision }),
-          ...(expectedClientRevision === undefined ? {} : { expectedClientRevision })
-        },
-        undefined,
-        checkRequest
-      )
+    const result = await this.requestWithConsent(
+      context,
+      (baseUrl, checkRequest) =>
+        this.requestAuthed<{ applied?: boolean }>(
+          baseUrl,
+          'POST',
+          `/v1/rules/${encodeURIComponent(ruleId)}/snooze`,
+          {
+            durationMs,
+            ...(clientRevision === undefined ? {} : { clientRevision }),
+            ...(expectedArmRevision === undefined ? {} : { expectedArmRevision }),
+            ...(expectedClientRevision === undefined ? {} : { expectedClientRevision })
+          },
+          undefined,
+          checkRequest
+        ),
+      true
     );
     return result !== undefined && result.applied !== false;
   }
@@ -1017,22 +1182,25 @@ export class AlertsApiClient {
     revision?: Pick<AlertRule, 'clientRevision' | 'armRevision'>,
     expectedSyncedClientRevision?: number
   ): Promise<boolean> {
-    const result = await this.requestWithConsent(context, (baseUrl, checkRequest) =>
-      this.requestAuthed(
-        baseUrl,
-        'POST',
-        `/v1/rules/${encodeURIComponent(ruleId)}/reactivate`,
-        {
-          ...(typeof reactivatedAt === 'number' && Number.isFinite(reactivatedAt) && reactivatedAt > 0
-            ? { reactivatedAt }
-            : {}),
-          ...(revision?.clientRevision === undefined ? {} : { clientRevision: revision.clientRevision }),
-          ...(revision?.armRevision === undefined ? {} : { armRevision: revision.armRevision }),
-          ...(expectedSyncedClientRevision === undefined ? {} : { expectedSyncedClientRevision })
-        },
-        undefined,
-        checkRequest
-      )
+    const result = await this.requestWithConsent(
+      context,
+      (baseUrl, checkRequest) =>
+        this.requestAuthed(
+          baseUrl,
+          'POST',
+          `/v1/rules/${encodeURIComponent(ruleId)}/reactivate`,
+          {
+            ...(typeof reactivatedAt === 'number' && Number.isFinite(reactivatedAt) && reactivatedAt > 0
+              ? { reactivatedAt }
+              : {}),
+            ...(revision?.clientRevision === undefined ? {} : { clientRevision: revision.clientRevision }),
+            ...(revision?.armRevision === undefined ? {} : { armRevision: revision.armRevision }),
+            ...(expectedSyncedClientRevision === undefined ? {} : { expectedSyncedClientRevision })
+          },
+          undefined,
+          checkRequest
+        ),
+      true
     );
     return result !== undefined;
   }
@@ -1041,24 +1209,28 @@ export class AlertsApiClient {
     context: RemoteAlertsEligibilityInput,
     since?: number
   ): Promise<{ items: RemoteInboxRawItem[]; profileId?: string }> {
-    const result = await this.requestWithConsent(context, async (baseUrl, checkRequest) => {
-      const deviceId = await getOrCreateAlertsDeviceId();
-      const qsParams = new URLSearchParams({ deviceId });
-      if (typeof since === 'number') qsParams.set('since', String(Math.floor(since)));
-      const inbox = await this.requestAuthed<{ items: RemoteInboxRawItem[]; profileId?: string }>(
-        baseUrl,
-        'GET',
-        `/v1/inbox?${qsParams.toString()}`,
-        undefined,
-        undefined,
-        checkRequest
-      );
-      checkRequest();
-      return {
-        items: inbox.items,
-        profileId: inbox.profileId || (Array.isArray(inbox.items) && inbox.items.length > 0 ? this.profileId : null)
-      };
-    });
+    const result = await this.requestWithConsent(
+      context,
+      async (baseUrl, checkRequest) => {
+        const deviceId = await registeredAlertsDeviceId();
+        const qsParams = new URLSearchParams({ deviceId });
+        if (typeof since === 'number') qsParams.set('since', String(Math.floor(since)));
+        const inbox = await this.requestAuthed<{ items: RemoteInboxRawItem[]; profileId?: string }>(
+          baseUrl,
+          'GET',
+          `/v1/inbox?${qsParams.toString()}`,
+          undefined,
+          undefined,
+          checkRequest
+        );
+        checkRequest();
+        return {
+          items: inbox.items,
+          profileId: inbox.profileId || (Array.isArray(inbox.items) && inbox.items.length > 0 ? this.profileId : null)
+        };
+      },
+      true
+    );
     return {
       items: Array.isArray(result?.items) ? result.items : [],
       ...(result?.profileId ? { profileId: result.profileId } : {})
@@ -1067,25 +1239,33 @@ export class AlertsApiClient {
 
   async ackInbox(context: RemoteAlertsEligibilityInput, ids: string[]): Promise<boolean> {
     if (ids.length === 0) return true;
-    const result = await this.requestWithConsent(context, async (baseUrl, checkRequest) => {
-      const deviceId = await getOrCreateAlertsDeviceId();
-      return this.requestAuthed(baseUrl, 'POST', '/v1/inbox/ack', { ids, deviceId }, undefined, checkRequest);
-    });
+    const result = await this.requestWithConsent(
+      context,
+      async (baseUrl, checkRequest) => {
+        const deviceId = await registeredAlertsDeviceId();
+        return this.requestAuthed(baseUrl, 'POST', '/v1/inbox/ack', { ids, deviceId }, undefined, checkRequest);
+      },
+      true
+    );
     return result !== undefined;
   }
 
   async sendTestPush(context: RemoteAlertsEligibilityInput, deviceId?: string): Promise<RemoteTestPushResult> {
-    const result = await this.requestWithConsent(context, async (baseUrl, checkRequest) => {
-      const effectiveDeviceId = deviceId ?? (await getOrCreateAlertsDeviceId());
-      return this.requestAuthed<RemoteTestPushResult>(
-        baseUrl,
-        'POST',
-        '/v1/profile/test-push',
-        { deviceId: effectiveDeviceId },
-        undefined,
-        checkRequest
-      );
-    });
+    const result = await this.requestWithConsent(
+      context,
+      async (baseUrl, checkRequest) => {
+        const effectiveDeviceId = deviceId ?? (await registeredAlertsDeviceId());
+        return this.requestAuthed<RemoteTestPushResult>(
+          baseUrl,
+          'POST',
+          '/v1/profile/test-push',
+          { deviceId: effectiveDeviceId },
+          undefined,
+          checkRequest
+        );
+      },
+      true
+    );
     return result ?? { sent: false, delivered: 0 };
   }
 
@@ -1111,6 +1291,7 @@ export class AlertsApiClient {
       this.clearSession();
       useAlertsStore.getState().setRemoteSyncState({
         profileRegistered: false,
+        registeredEndpoint: undefined,
         deviceId: undefined,
         registrationId: undefined,
         pushTokenHash: undefined,

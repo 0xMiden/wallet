@@ -4,9 +4,12 @@ import {
   accountRefForPublicKey,
   decryptRemoteAlertPayload,
   isRemoteAlertsEligible,
+  normalizeAlertsEndpoint,
+  resolveAlertsApiUrl,
   setAlertsVaultSigner,
   sharedAlertsApiClient,
-  type AlertsVaultSigner
+  type AlertsVaultSigner,
+  type RemoteAlertsEligibilityInput
 } from 'lib/alerts/api-client';
 import { ALERTS_EXTENSION_POLLER_STATE_KEY, ALERT_DEFAULT_SNOOZE_MS } from 'lib/alerts/constants';
 import { sanitizeAlertRoute } from 'lib/alerts/deep-link';
@@ -28,6 +31,7 @@ import {
   selectUnreadAlertCount,
   selectUrgentUnreadCount,
   useAlertsStore,
+  type AlertsRemoteSyncState,
   type InboxAckExpectation
 } from 'lib/alerts/store';
 import { registerAlertsLockListener } from 'lib/miden/back/actions';
@@ -409,15 +413,14 @@ export async function handleExtensionNotificationButtonClick(
   return safeRoute;
 }
 
-let activeInboxPoll: Promise<{ fetched: number }> | null = null;
+const activeInboxPolls = new Map<string, Promise<{ fetched: number }>>();
 
-export function handleExtensionAlertsAlarm(): Promise<{ fetched: number }> {
-  return (activeInboxPoll ??= pollExtensionAlertsInbox().finally(() => {
-    activeInboxPoll = null;
-  }));
+function extensionPollOrigin(): string {
+  const endpoint = resolveAlertsApiUrl(getBridgeConfigSnapshot(), detectPerpsPlatform());
+  return endpoint ? normalizeAlertsEndpoint(endpoint) : '';
 }
 
-async function pollExtensionAlertsInbox(): Promise<{ fetched: number }> {
+export async function handleExtensionAlertsAlarm(): Promise<{ fetched: number }> {
   installExtensionBackgroundAlertsSigner();
   registerExtensionAlertsBridge();
   ensureAlertsStorageListener();
@@ -427,19 +430,47 @@ async function pollExtensionAlertsInbox(): Promise<{ fetched: number }> {
   }
   const latestStore = useAlertsStore.getState();
   const registration = latestStore.remoteSyncState;
+  const network = getEffectiveNetworkName();
+  const baseContext = {
+    remoteConfig: getBridgeConfigSnapshot(),
+    preferences: latestStore.preferences,
+    platform: detectPerpsPlatform()
+  };
+  const endpoint = resolveAlertsApiUrl(baseContext.remoteConfig, baseContext.platform);
+  if (!registration.profileRegistered || !registration.deviceId || !endpoint) return { fetched: 0 };
+  const origin = normalizeAlertsEndpoint(endpoint);
+  if (registration.registeredEndpoint !== origin) return { fetched: 0 };
+  const key = JSON.stringify([
+    origin,
+    registration.deviceId,
+    registration.registrationId,
+    registration.registeredAccountPublicKey,
+    network
+  ]);
+  const current = activeInboxPolls.get(key);
+  if (current) return current;
+  const poll = pollExtensionAlertsInbox(registration, network, origin, baseContext).finally(() => {
+    if (activeInboxPolls.get(key) === poll) activeInboxPolls.delete(key);
+  });
+  activeInboxPolls.set(key, poll);
+  return poll;
+}
+
+async function pollExtensionAlertsInbox(
+  registration: AlertsRemoteSyncState,
+  network: string,
+  capturedEndpoint: string,
+  baseContext: RemoteAlertsEligibilityInput
+): Promise<{ fetched: number }> {
   const { registeredAccountPublicKey: accountPublicKey, deviceId, registrationId } = registration;
-  if (!registration.profileRegistered || !deviceId) return { fetched: 0 };
 
   try {
-    const network = getEffectiveNetworkName();
-    const baseContext = {
-      remoteConfig: getBridgeConfigSnapshot(),
-      preferences: latestStore.preferences,
-      platform: detectPerpsPlatform()
-    };
     const allowsInbox = () => {
       const current = useAlertsStore.getState();
+      const recorded = current.remoteSyncState.registeredEndpoint;
       return (
+        extensionPollOrigin() === capturedEndpoint &&
+        recorded === capturedEndpoint &&
         current.remoteSyncState.profileRegistered &&
         current.remoteSyncState.registeredAccountPublicKey === accountPublicKey &&
         current.remoteSyncState.deviceId === deviceId &&
@@ -510,6 +541,7 @@ async function pollExtensionAlertsInbox(): Promise<{ fetched: number }> {
 
 export function resetExtensionAlertsForTests(): void {
   memoryTargets.clear();
+  activeInboxPolls.clear();
   bridgeRegistered = false;
   setAlertsVaultSigner(null);
 }
