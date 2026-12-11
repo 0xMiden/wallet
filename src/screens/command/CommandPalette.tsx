@@ -10,13 +10,20 @@ import { resolvePerpsChange24hPct, selectUnifiedSearchResults } from 'lib/market
 import { deltaTextToneClass, formatCentsOrDash, formatPriceOrDash, formatSignedDeltaPct } from 'lib/markets/sparkline';
 import { hapticSelection } from 'lib/mobile/haptics';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
-import { selectRewardsConfig } from 'lib/remote-config/values';
+import { selectRedPacketsEnabled, selectRewardsConfig } from 'lib/remote-config/values';
 import { navigate } from 'lib/woozie';
 
 import type { CommandAction } from './command-routes';
 import { COMMAND_ACTION_ICONS, COMMAND_DESTINATIONS } from './CommandDock';
 
-type PaletteAction = CommandAction | 'rewards' | 'explore';
+type PaletteAction = CommandAction | 'explore' | 'redPackets' | 'rewards';
+
+const PALETTE_DESTINATIONS: Record<PaletteAction, string> = {
+  ...COMMAND_DESTINATIONS,
+  explore: '/browser',
+  redPackets: '/red-packets',
+  rewards: '/rewards'
+};
 
 type PaletteEntry = {
   id: string;
@@ -50,6 +57,7 @@ function CommandPaletteContent({
   const { spotRows, perpsMarkets, predictionMarkets, perpsAvailable, predictionsAvailable } = useMarketsCatalog();
   const bridgeSnapshot = useBridgeConfigSnapshot({ load: false });
   const rewardsEnabled = selectRewardsConfig(bridgeSnapshot)?.enabled !== false;
+  const redPacketsEnabled = selectRedPacketsEnabled(bridgeSnapshot);
   useEnsurePublicMarketQuotes({ needsPerps: open, needsPredictions: open });
   const [query, setQuery] = useState('');
   const [selectedId, setSelectedId] = useState<string | null | false>(null);
@@ -60,6 +68,7 @@ function CommandPaletteContent({
     const labelForAction = (action: PaletteAction) => {
       if (action === 'bridge') return t('commandBridge');
       if (action === 'predictions') return t('commandPredictions');
+      if (action === 'redPackets') return t('redPacketsTitle');
       if (action === 'rewards') return t('rewardsTitle');
       return t(action);
     };
@@ -68,23 +77,25 @@ function CommandPaletteContent({
       ...(perpsAvailable ? [['perps', IconName.Perps] as const] : []),
       ...(predictionsAvailable ? [['predictions', IconName.Predictions] as const] : []),
       ...(rewardsEnabled ? [['rewards', IconName.ProfileBadge] as const] : []),
+      ...(redPacketsEnabled ? [['redPackets', IconName.Send] as const] : []),
       ['explore', IconName.Explore]
     ];
     const q = query.trim().toLowerCase();
     const items: PaletteEntry[] = navActions
-      .filter(
-        ([action]) =>
-          labelForAction(action).toLowerCase().includes(q) ||
-          (action === 'predictions' && t('predictions').toLowerCase().includes(q))
-      )
       .map(([action, icon]) => ({
         id: action,
         label: labelForAction(action),
         icon,
-        route: action === 'explore' ? '/browser' : action === 'rewards' ? '/rewards' : COMMAND_DESTINATIONS[action]
-      }));
+        route: PALETTE_DESTINATIONS[action]
+      }))
+      .filter(
+        entry =>
+          entry.label.toLowerCase().includes(q) ||
+          (entry.id === 'predictions' && t('predictions').toLowerCase().includes(q))
+      );
 
     if (q.length > 0) {
+      items.sort((a, b) => Number(b.label.toLowerCase().startsWith(q)) - Number(a.label.toLowerCase().startsWith(q)));
       const search = selectUnifiedSearchResults(q, {
         spot: spotRows,
         perps: perpsMarkets,
@@ -135,7 +146,17 @@ function CommandPaletteContent({
     }
 
     return items;
-  }, [perpsAvailable, perpsMarkets, predictionMarkets, predictionsAvailable, query, rewardsEnabled, spotRows, t]);
+  }, [
+    perpsAvailable,
+    perpsMarkets,
+    predictionMarkets,
+    predictionsAvailable,
+    query,
+    redPacketsEnabled,
+    rewardsEnabled,
+    spotRows,
+    t
+  ]);
 
   const selected = entries.findIndex(entry => entry.id === selectedId);
   const activeId = entries[selected]?.id;

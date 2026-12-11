@@ -61,6 +61,7 @@ import { navigate } from 'lib/woozie';
 import { HomeWatchlistStrip } from 'screens/markets/HomeWatchlistStrip';
 import { PerpsHomeStrip } from 'screens/perps/PerpsHomeStrip';
 import { PredictionsHomeStrip } from 'screens/predictions/PredictionsHomeStrip';
+import { RedPacketsHomeStrip } from 'screens/red-packets/RedPacketsHomeStrip';
 import { RewardsHomeStrip } from 'screens/rewards/RewardsHomeStrip';
 import { isHexAddress } from 'utils/miden';
 import { truncateAddress } from 'utils/string';
@@ -660,8 +661,9 @@ const HomeOverview: FC<HomeOverviewProps> = ({
       </div>
 
       {/* `empty:hidden`: a piece that renders nothing must not leave a gap in the column. */}
-      <div data-home-reveal="" className="empty:hidden">
+      <div data-home-reveal="" className="flex flex-col gap-2 empty:hidden">
         <HomeMoveActions />
+        <RedPacketsHomeStrip />
       </div>
 
       <PerpsHomeStrip reveal={reveal} />

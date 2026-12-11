@@ -121,10 +121,12 @@ test.describe('Fullpage UI', () => {
       '/miden-recipient': allocatorRecipientResponse()
     };
     for (const [path, json] of Object.entries(epochResponses)) {
-      await page.route(`https://testnet-dev.epochprotocol.xyz${path}`, route =>
-        route.request().method() === 'GET'
-          ? route.fulfill({ json, headers: { 'access-control-allow-origin': '*' } })
-          : route.continue()
+      await extensionContext.route(
+        url => url.origin === 'https://testnet-dev.epochprotocol.xyz' && url.pathname === path,
+        route =>
+          route.request().method() === 'GET'
+            ? route.fulfill({ json, headers: { 'access-control-allow-origin': '*' } })
+            : route.continue()
       );
     }
     await page.goto(fullpageUrl, { waitUntil: 'domcontentloaded' });

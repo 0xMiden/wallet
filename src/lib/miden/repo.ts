@@ -10,6 +10,7 @@ import Dexie, {
   type Table as TransactionTable
 } from 'dexie';
 
+import type { IClaimPacketRecord } from 'lib/miden/claim-links/types';
 import {
   annotateCrash,
   snapshotCrashDiagnostics,
@@ -46,6 +47,7 @@ export enum Table {
   RecipientHistory = 'recipientHistory',
   PerpsTransfers = 'perpsTransfers',
   PredictionsTransfers = 'predictionsTransfers',
+  ClaimPackets = 'claimPackets',
   RewardsReceipts = 'rewardsReceipts'
 }
 
@@ -100,7 +102,8 @@ export const POSITION_EVENTS_V3_5_STORE = '++seq,&key,txId,[accountId+network+fa
 export const POSITION_EVENTS_V3_6_STORE = `${POSITION_EVENTS_V3_5_STORE},[accountId+network+eventAt]`;
 export const PERPS_TRANSFERS_V3_8_STORE = 'id,accountId,[accountId+burnerIndex],status,createdAt';
 export const PREDICTIONS_TRANSFERS_V3_9_STORE = 'id,accountId,[accountId+burnerIndex],status,createdAt';
-export const REWARDS_RECEIPTS_V4_STORE =
+export const CLAIM_PACKETS_V4_STORE = 'packId,role,senderAccountId,createdAt,reclaimHeight';
+export const REWARDS_RECEIPTS_V5_STORE =
   'id,seasonId,accountId,vertical,settledAt,[seasonId+vertical],[seasonId+utcDay]';
 
 /** The current `spendingLimits` shape (1.9), exported for the same reason as the 1.7 constants above. */
@@ -520,9 +523,14 @@ function defineSchema(target: Dexie): void {
     [Table.PredictionsTransfers]: PREDICTIONS_TRANSFERS_V3_9_STORE
   });
 
-  // v4 - add local-only seasonal rewardsReceipts table (never exported, always cleared on import/reset).
+  // v4 - add non-secret claimPackets metadata table (allowlisted on export/import).
   target.version(4).stores({
-    [Table.RewardsReceipts]: REWARDS_RECEIPTS_V4_STORE
+    [Table.ClaimPackets]: CLAIM_PACKETS_V4_STORE
+  });
+
+  // v5 - add local-only seasonal rewardsReceipts table (never exported, always cleared on import/reset).
+  target.version(5).stores({
+    [Table.RewardsReceipts]: REWARDS_RECEIPTS_V5_STORE
   });
 
   // Every new transaction row is inserted with add or bulkAdd, so the placeable-`initiatedAt` check
@@ -899,6 +907,7 @@ export const portfolioObservations = db.table(Table.PortfolioObservations);
 export const positionEvents = db.table(Table.PositionEvents);
 export const perpsTransfers = db.table<IPerpsTransfer, string>(Table.PerpsTransfers);
 export const predictionsTransfers = db.table<IPredictionsTransfer, string>(Table.PredictionsTransfers);
+export const claimPackets = db.table<IClaimPacketRecord, string>(Table.ClaimPackets);
 export const rewardsReceipts = db.table<IRewardsReceipt, string>(Table.RewardsReceipts);
 
 /**
@@ -1162,7 +1171,7 @@ const neutralizeUnfinishedTransaction = <T extends object>(tx: T): T => {
 
 export async function exportDb(): Promise<string> {
   const dump: { [tableName: string]: unknown[] } = {};
-  await db.transaction('r', [transactions, perpsTransfers], async () => {
+  await db.transaction('r', [transactions, perpsTransfers, claimPackets], async () => {
     const rawTransactions = await transactions.toArray();
     // dApp origins stay out because a backup must not record which dApps the user used (#1416).
     const serializableTransactions = rawTransactions.map(
@@ -1186,6 +1195,12 @@ export async function exportDb(): Promise<string> {
     const rawPerpsTransfers = await perpsTransfers.toArray();
     if (rawPerpsTransfers.length > 0) {
       dump[Table.PerpsTransfers] = rawPerpsTransfers.map(row => mapValues(row, toSerializable));
+    }
+    const rawClaimPackets = await claimPackets.toArray();
+    if (rawClaimPackets.length > 0) {
+      dump[Table.ClaimPackets] = rawClaimPackets
+        .map(row => sanitizeImportedClaimPacketRecord(row, { normalizePending: false }))
+        .filter((row): row is IClaimPacketRecord => row !== null);
     }
   });
   return JSON.stringify(dump);
@@ -1243,6 +1258,99 @@ export async function replaceTransactionHistory(rows: readonly ITransaction[] = 
   });
 }
 
+const CLAIM_PACKET_SLOT_STATUSES = new Set(['pending', 'unclaimed', 'claimed', 'reclaimed', 'expired']);
+const CLAIM_PACKET_NETWORKS = new Set(['mainnet', 'testnet', 'devnet', 'local']);
+
+/**
+ * Strict allowlist sanitizer for ClaimPackets in encrypted backups: strips all unexpected
+ * fields (ensuring zero secrets can ever enter or leave an export) and resets in-flight
+ * `'pending'` slot statuses on restore so unclaimed notes remain reclaimable after expiry.
+ */
+function sanitizeImportedClaimPacketRecord(
+  raw: unknown,
+  opts: { normalizePending: boolean }
+): IClaimPacketRecord | null {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
+  const r = raw as Record<string, unknown>;
+  if (
+    typeof r.packId !== 'string' ||
+    (r.role !== 'sent' && r.role !== 'claimed') ||
+    (r.mode !== 'group' && r.mode !== 'individual') ||
+    typeof r.network !== 'string' ||
+    !CLAIM_PACKET_NETWORKS.has(r.network) ||
+    typeof r.senderAccountId !== 'string' ||
+    typeof r.faucetId !== 'string' ||
+    typeof r.totalAmount !== 'string' ||
+    typeof r.slotCount !== 'number' ||
+    typeof r.createdAtBlock !== 'number' ||
+    typeof r.reclaimHeight !== 'number' ||
+    typeof r.createdAt !== 'number' ||
+    typeof r.updatedAt !== 'number' ||
+    !Array.isArray(r.slots)
+  ) {
+    return null;
+  }
+
+  const slots: IClaimPacketRecord['slots'] = [];
+  for (const rawSlot of r.slots) {
+    if (typeof rawSlot !== 'object' || rawSlot === null || Array.isArray(rawSlot)) continue;
+    const s = rawSlot as Record<string, unknown>;
+    if (
+      typeof s.index !== 'number' ||
+      typeof s.noteId !== 'string' ||
+      typeof s.nullifier !== 'string' ||
+      typeof s.serialHex !== 'string' ||
+      typeof s.digestHex !== 'string' ||
+      typeof s.tag !== 'number' ||
+      typeof s.amount !== 'string' ||
+      typeof s.status !== 'string' ||
+      !CLAIM_PACKET_SLOT_STATUSES.has(s.status)
+    ) {
+      continue;
+    }
+    const status =
+      opts.normalizePending && s.status === 'pending'
+        ? 'unclaimed'
+        : (s.status as IClaimPacketRecord['slots'][number]['status']);
+    slots.push({
+      index: s.index,
+      noteId: s.noteId,
+      nullifier: s.nullifier,
+      serialHex: s.serialHex,
+      digestHex: s.digestHex,
+      tag: s.tag,
+      amount: s.amount,
+      ...(typeof s.feeDustAmount === 'string' ? { feeDustAmount: s.feeDustAmount } : {}),
+      status,
+      ...(typeof s.claimedAt === 'number' ? { claimedAt: s.claimedAt } : {}),
+      ...(!opts.normalizePending && typeof s.txId === 'string' ? { txId: s.txId } : {})
+    });
+  }
+
+  return {
+    packId: r.packId,
+    role: r.role,
+    mode: r.mode,
+    network: r.network as IClaimPacketRecord['network'],
+    senderAccountId: r.senderAccountId,
+    faucetId: r.faucetId,
+    totalAmount: r.totalAmount,
+    ...(typeof r.feeDustFaucetId === 'string' ? { feeDustFaucetId: r.feeDustFaucetId } : {}),
+    ...(typeof r.feeDustPerSlot === 'string' ? { feeDustPerSlot: r.feeDustPerSlot } : {}),
+    slotCount: r.slotCount,
+    createdAtBlock: r.createdAtBlock,
+    reclaimHeight: r.reclaimHeight,
+    createdAt: r.createdAt,
+    updatedAt: r.updatedAt,
+    ...(typeof r.memo === 'string' ? { memo: r.memo } : {}),
+    ...(typeof r.displaySymbol === 'string' ? { displaySymbol: r.displaySymbol } : {}),
+    ...(typeof r.displayDecimals === 'number' ? { displayDecimals: r.displayDecimals } : {}),
+    ...(typeof r.txId === 'string' ? { txId: r.txId } : {}),
+    ...(typeof r.claimedSlotIndex === 'number' ? { claimedSlotIndex: r.claimedSlotIndex } : {}),
+    slots
+  };
+}
+
 export async function importDb(dump: string): Promise<void> {
   const { invalidateRewardsLifecycle } = await import('lib/rewards/store');
   invalidateRewardsLifecycle();
@@ -1250,6 +1358,7 @@ export async function importDb(dump: string): Promise<void> {
   const rawTx = data[Table.Transactions];
   const rawPerps = data[Table.PerpsTransfers];
   const rawPredictions = data[Table.PredictionsTransfers];
+  const rawClaimPackets = data[Table.ClaimPackets];
 
   const transactionsToImport: ITransaction[] | null = Array.isArray(rawTx)
     ? rawTx.map((tx: object) => {
@@ -1282,6 +1391,11 @@ export async function importDb(dump: string): Promise<void> {
         neutralizeImportedHyperCoreTransfer<IPredictionsTransfer>(row)
       )
     : null;
+  const claimPacketsToImport = Array.isArray(rawClaimPackets)
+    ? rawClaimPackets
+        .map((row: unknown) => sanitizeImportedClaimPacketRecord(row, { normalizePending: true }))
+        .filter((row): row is IClaimPacketRecord => row !== null)
+    : null;
 
   if (transactionsToImport) {
     const { clearGuardianHistoryCheckpoints } = await import('./guardian/history-storage');
@@ -1290,14 +1404,14 @@ export async function importDb(dump: string): Promise<void> {
 
   await db.transaction(
     'rw',
-    [transactions, recipientHistory, perpsTransfers, predictionsTransfers, rewardsReceipts],
+    [transactions, recipientHistory, perpsTransfers, predictionsTransfers, claimPackets, rewardsReceipts],
     async () => {
       if (transactionsToImport) {
         await transactions.clear();
         await recipientHistory.put(finishedRecipientHistory);
         if (transactionsToImport.length) await transactions.bulkAdd(transactionsToImport);
       }
-      if (transactionsToImport || perpsToImport || predictionsToImport) {
+      if (transactionsToImport || perpsToImport || predictionsToImport || claimPacketsToImport) {
         await perpsTransfers.clear();
         if (perpsToImport && perpsToImport.length > 0) {
           await perpsTransfers.bulkAdd(perpsToImport);
@@ -1305,6 +1419,10 @@ export async function importDb(dump: string): Promise<void> {
         await predictionsTransfers.clear();
         if (predictionsToImport && predictionsToImport.length > 0) {
           await predictionsTransfers.bulkAdd(predictionsToImport);
+        }
+        await claimPackets.clear();
+        if (claimPacketsToImport && claimPacketsToImport.length > 0) {
+          await claimPackets.bulkPut(claimPacketsToImport);
         }
       }
       // Always wipe local-only seasonal rewards receipts on any backup import, including empty dumps.

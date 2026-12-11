@@ -19,6 +19,7 @@ import { compareAccountIds } from './activity/utils';
 import { BridgedSendTransaction, ISwapExtraInputs, ITransaction, ITransactionStatus } from './db/types';
 import {
   BADGE_EVIDENCE_ROW_TYPES,
+  CLAIM_PACKETS_V4_STORE,
   createSchemaFor,
   db,
   exportDb,
@@ -1107,6 +1108,27 @@ describe('miden repo export/import', () => {
   });
 });
 
+describe('Rewards receipt migration', () => {
+  it('adds Rewards receipts without losing Red Packets from version 4', async () => {
+    const name = `rewards-v4-${crypto.randomUUID()}`;
+    const seed = new Dexie(name);
+    seed.version(4).stores({ [Table.ClaimPackets]: CLAIM_PACKETS_V4_STORE });
+    const packet = { packId: 'existing-packet', role: 'sent', reclaimHeight: 100 };
+    await seed.table(Table.ClaimPackets).put(packet);
+    seed.close();
+
+    const upgraded = createSchemaFor(name);
+    try {
+      await upgraded.open();
+      await expect(upgraded.table(Table.ClaimPackets).get(packet.packId)).resolves.toEqual(packet);
+      await expect(upgraded.table(Table.RewardsReceipts).count()).resolves.toBe(0);
+    } finally {
+      upgraded.close();
+      await upgraded.delete();
+    }
+  });
+});
+
 describe('portfolio observation migration', () => {
   it('upgrades a populated 3.2 database without rewriting its transaction or spending-limit rows', async () => {
     const name = `portfolio-v32-${crypto.randomUUID()}`;
@@ -1124,7 +1146,7 @@ describe('portfolio observation migration', () => {
     const upgraded = createSchemaFor(name);
     try {
       await upgraded.open();
-      expect(upgraded.verno).toBe(4);
+      expect(upgraded.verno).toBe(5);
       const rewardsSchema = upgraded.table(Table.RewardsReceipts).schema;
       expect(rewardsSchema.primKey.keyPath).toBe('id');
       expect(rewardsSchema.indexes.map(index => index.name)).toEqual(
@@ -1184,7 +1206,7 @@ describe('spending limits schema', () => {
   it('keeps spending limits keyed by account alone after the observation migration', () => {
     const schema = spendingLimits.schema;
 
-    expect(db.verno).toBe(4);
+    expect(db.verno).toBe(5);
     expect(schema.primKey.keyPath).toBe('accountId');
     expect(schema.indexes.map(index => index.name)).toEqual(expect.arrayContaining(['revision']));
   });
@@ -1362,7 +1384,7 @@ describe('schema migration (1.7 -> 2, 1.9 -> 2)', () => {
     const upgraded = createSchemaFor(name);
 
     await expect(upgraded.open()).resolves.toBeDefined();
-    expect(upgraded.verno).toBe(4);
+    expect(upgraded.verno).toBe(5);
     expect(upgraded.table(Table.SpendingLimits).schema.primKey.keyPath).toBe('accountId');
     expect(upgraded.table(Table.Transactions).schema.indexes.map(index => index.name)).toContain('type');
     await expect(upgraded.table(Table.SpendingLimits).count()).resolves.toBe(0);
@@ -1413,7 +1435,7 @@ describe('schema migration (1.7 -> 2, 1.9 -> 2)', () => {
 
     const upgraded = createSchemaFor(name);
     await upgraded.open();
-    expect(upgraded.verno).toBe(4);
+    expect(upgraded.verno).toBe(5);
     await expect(upgraded.table(Table.SpendingLimits).get('account-a')).resolves.toMatchObject({
       revision: 'rev-1',
       limit: '100'
@@ -1460,7 +1482,7 @@ describe('writing a transaction row', () => {
     const upgraded = createSchemaFor(name);
     try {
       await upgraded.open();
-      expect(upgraded.verno).toBe(4);
+      expect(upgraded.verno).toBe(5);
       const upgradedLegacy = await upgraded.table(Table.Transactions).get(legacy.id);
       expect(upgradedLegacy).toMatchObject(legacy);
       expect(upgradedLegacy).not.toHaveProperty('badgeEvidenceRevision');
@@ -2474,7 +2496,7 @@ describe('wallet storage rejection boundaries', () => {
         target.close();
         let upgrades = 0;
         target
-          .version(5)
+          .version(target.verno + 1)
           .stores({ [Table.Transactions]: TRANSACTIONS_V2_STORE })
           .upgrade(async tx => {
             upgrades++;
@@ -2506,7 +2528,7 @@ describe('wallet storage rejection boundaries', () => {
       await target.open();
       target.close();
       target
-        .version(5)
+        .version(target.verno + 1)
         .stores({ [Table.SpendingLimits]: SPENDING_LIMITS_V19_STORE })
         .upgrade(() => {
           throw failure;
@@ -2869,5 +2891,76 @@ describe('recipient history evidence', () => {
       await checkpoints.delete('history');
       await transactions.clear();
     }
+  });
+
+  it('exports and imports allowlisted non-secret ClaimPackets rows and normalizes pending slots', async () => {
+    const packetsTable = db.table(Table.ClaimPackets);
+    await packetsTable.clear();
+    await packetsTable.put({
+      packId: 'pack-export-1',
+      role: 'sent',
+      mode: 'group',
+      network: 'testnet',
+      senderAccountId: '0xsender',
+      faucetId: '0xfaucet',
+      feeDustFaucetId: '0xdust',
+      feeDustPerSlot: '500',
+      totalAmount: '1000',
+      slotCount: 1,
+      createdAtBlock: 10,
+      reclaimHeight: 200,
+      createdAt: 1000,
+      updatedAt: 1000,
+      memo: 'Gift',
+      displaySymbol: 'USDCx',
+      displayDecimals: 6,
+      txId: 'tx-1',
+      slots: [
+        {
+          index: 0,
+          noteId: '0xnote0',
+          nullifier: '0xnull0',
+          serialHex: '0x01',
+          digestHex: '0x02',
+          tag: 1,
+          amount: '1000',
+          feeDustAmount: '500',
+          status: 'pending'
+        }
+      ],
+      unexpectedSecretField: 'must-strip'
+    });
+
+    const dump = await exportDb();
+    const parsedDump = JSON.parse(dump);
+    expect(parsedDump[Table.ClaimPackets]).toHaveLength(1);
+    expect(parsedDump[Table.ClaimPackets][0].unexpectedSecretField).toBeUndefined();
+
+    await packetsTable.clear();
+    await importDb(
+      JSON.stringify({
+        [Table.ClaimPackets]: [...parsedDump[Table.ClaimPackets], { packId: 'invalid-row' }]
+      })
+    );
+
+    const restored = await packetsTable.get('pack-export-1');
+    expect(restored?.memo).toBe('Gift');
+    expect(restored?.slots[0]?.status).toBe('unclaimed');
+    expect(await packetsTable.get('invalid-row')).toBeUndefined();
+
+    // ClaimPackets must be read inside the same Dexie read transaction as Transactions (atomic snapshot).
+    let inReadTransaction = false;
+    const origToArray = packetsTable.toArray.bind(packetsTable);
+    const toArraySpy = jest.spyOn(packetsTable, 'toArray').mockImplementation(() => {
+      inReadTransaction = Dexie.currentTransaction !== null;
+      return origToArray();
+    });
+    try {
+      await exportDb();
+    } finally {
+      toArraySpy.mockRestore();
+    }
+    expect(inReadTransaction).toBe(true);
+    await packetsTable.clear();
   });
 });

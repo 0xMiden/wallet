@@ -84,6 +84,8 @@ const DIGITS_PATTERN = /\d{4,}/g;
 const URL_USERINFO_PATTERN = /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi;
 /** Everything from the first `?` or `#` of a URL: query strings and fragments carry secrets, paths carry diagnosis. */
 const URL_TAIL_PATTERN = /\b([a-z][a-z0-9+.-]*:\/\/[^\s"'<>)\]}]*?)[?#][^\s"'<>)\]}]*/gi;
+/** Bare or relative claim-link secret fragments (`#v=1&p=...`, `/claim#...`). */
+const CLAIM_FRAGMENT_PATTERN = /(?:#v=\d+&p=[A-Za-z0-9_-]+|\/claim#[^\s"'<>)\]}]+)/gi;
 /** `Bearer <token>` / `Basic <token>`, matched before the assignment rule so the scheme word is not mistaken for the value. */
 const BEARER_PATTERN = /\b(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi;
 /** `password=…`, `"secret": "…"`, `apiKey = …` — the key survives, the value does not. */
@@ -220,6 +222,7 @@ function applyPatterns(text: string): string {
   return text
     .replace(URL_USERINFO_PATTERN, `$1${REDACTED}@`)
     .replace(URL_TAIL_PATTERN, `$1${REDACTED}`)
+    .replace(CLAIM_FRAGMENT_PATTERN, REDACTED)
     .replace(BEARER_PATTERN, REDACTED)
     .replace(ASSIGNMENT_PATTERN, `$1${REDACTED}`)
     .replace(ADDRESS_PATTERN, REDACTED)

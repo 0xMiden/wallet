@@ -4,6 +4,12 @@ import { BREAD_CONNECT_QUEUE_KEY, BREAD_CONNECT_SESSION_KEYS } from 'lib/bread-c
 import { OPEN_LINK_SESSION_KEYS } from 'lib/dapp-browser/open-link-keys';
 import { EXPLORE_CONFIG_FLOOR_KEY } from 'lib/explore-config/floor-key';
 import { preparePlatformCredentialWipeInTurn } from 'lib/miden/back/platform-unlock-store';
+import { clearEphemeralClaimSecrets } from 'lib/miden/claim-links/ephemeral-secrets';
+import {
+  discardPendingClaimLinksForWalletReplacement,
+  PENDING_CLAIM_TAKEN_KEY
+} from 'lib/miden/claim-links/pending-claim';
+import { clearStagedIMessagePackets } from 'lib/miden/claim-links/share';
 import { inStorageTurn, rereadStorageCache } from 'lib/miden/front/storage';
 import * as Repo from 'lib/miden/repo';
 import { ENDPOINT_OVERRIDE_STORAGE_KEY, forgetDeveloperNetworkChoice } from 'lib/miden-chain/effective-endpoints';
@@ -134,7 +140,9 @@ function removeSessionStorageExcept(keep: readonly string[]): void {
 export async function clearStorage(clearDb: boolean = true, keep: readonly string[] = PRESERVED_STORAGE_KEYS) {
   const { invalidateRewardsLifecycle } = await import('lib/rewards/store');
   invalidateRewardsLifecycle();
+  await clearStagedIMessagePackets();
   await clearPlatformKeyValueStorage(keep);
+  clearEphemeralClaimSecrets();
   await Repo.portfolioObservations.clear();
   await Repo.positionEvents.clear();
   await Repo.rewardsReceipts?.clear();
@@ -147,6 +155,7 @@ export async function clearStorage(clearDb: boolean = true, keep: readonly strin
     await Repo.spendingLimits.clear();
     await Repo.perpsTransfers.clear();
     await Repo.predictionsTransfers.clear();
+    await Repo.claimPackets.clear();
   }
   await resetNativeAssetCache();
   // Rediscover now rather than on first use: the wallet being created or imported reads its
@@ -186,10 +195,13 @@ export async function resetStorageDestructive({
   invalidateRewardsLifecycle();
   // A reset wallet must not stay on the developer's network choice, so the kept override loses it before anything
   // is wiped: a failure here leaves the wallet as it was, and no later failure can leave the choice behind.
+  await clearStagedIMessagePackets();
   if (keepEndpointOverride) await forgetDeveloperNetworkChoice();
   // The reload after it would hold again the request links Bread held for the wallet it removes. On desktop the
   // key-value clear empties localStorage, and the extension's service worker has none.
   if (isMobile()) localStorage.removeItem(BREAD_CONNECT_QUEUE_KEY);
+  discardPendingClaimLinksForWalletReplacement();
+  clearEphemeralClaimSecrets();
   await clearPlatformKeyValueStorage(keepEndpointOverride ? PRESERVED_STORAGE_KEYS : DEVELOPER_RESET_KEPT_KEYS);
   try {
     await Repo.db.delete();
@@ -200,6 +212,7 @@ export async function resetStorageDestructive({
     await Repo.spendingLimits.clear().catch(() => {});
     await Repo.perpsTransfers.clear().catch(() => {});
     await Repo.predictionsTransfers.clear().catch(() => {});
+    await Repo.claimPackets.clear().catch(() => {});
     await Repo.portfolioObservations.clear().catch(() => {});
     await Repo.positionEvents.clear().catch(() => {});
     await Repo.rewardsReceipts?.clear().catch(() => {});
@@ -211,9 +224,10 @@ export async function resetStorageDestructive({
 // The recovery page's own wipe. On desktop localStorage is also the key-value store, so it keeps
 // what a wallet-setup reset keeps, and re-reads the cache as every other wipe does; on the extension
 // and mobile those names are not in it, and the re-read finds nothing changed. sessionStorage keeps
-// open-link's and Bread Connect's records, because the platform keeps reporting the launch link for the rest of the
-// app session. Only Desktop cleanup that removes platform keys needs the Perps preference turn.
+// open-link and Bread Connect records and claim-link digests because the platform keeps reporting the launch
+// link for the rest of the app session. Only Desktop cleanup that removes platform keys needs the Perps preference turn.
 async function runClientStorageCleanup(preserveDesktopKeys: boolean, clearBackupCache: boolean): Promise<void> {
+  discardPendingClaimLinksForWalletReplacement();
   const rewardsRemovalErrors: unknown[] = [];
   const recordRewardsRemovalError = (error: unknown) => {
     rewardsRemovalErrors.push(error);
@@ -241,7 +255,7 @@ async function runClientStorageCleanup(preserveDesktopKeys: boolean, clearBackup
         }
       }
       await Repo.rewardsReceipts?.clear().catch(recordRewardsRemovalError);
-      removeSessionStorageExcept([...OPEN_LINK_SESSION_KEYS, ...BREAD_CONNECT_SESSION_KEYS]);
+      removeSessionStorageExcept([...OPEN_LINK_SESSION_KEYS, ...BREAD_CONNECT_SESSION_KEYS, PENDING_CLAIM_TAKEN_KEY]);
     } finally {
       if (clearBackupCache) {
         onBackupStorageCleared();
@@ -261,9 +275,12 @@ async function runClientStorageCleanup(preserveDesktopKeys: boolean, clearBackup
 }
 
 export async function clearClientStorage(): Promise<void> {
+  await clearStagedIMessagePackets();
+  clearEphemeralClaimSecrets();
   await runClientStorageCleanup(false, false);
   await Repo.perpsTransfers.clear();
   await Repo.predictionsTransfers.clear();
+  await Repo.claimPackets.clear();
 }
 
 /**
@@ -273,5 +290,8 @@ export async function clearClientStorage(): Promise<void> {
  * keep them so post-restore UI cleanup never deletes the new vault.
  */
 export async function clearClientStorageAfterRestore(): Promise<void> {
+  await clearStagedIMessagePackets();
+  clearEphemeralClaimSecrets();
   await runClientStorageCleanup(isDesktop(), true);
+  await Repo.claimPackets.clear();
 }
