@@ -59,15 +59,16 @@ browser.alarms.onAlarm.addListener(alarm => {
       .then(() => doSync())
       .catch(err => console.warn('[SyncManager] Alarm sync error:', err));
   } else if (alarm.name === EXTENSION_ALERTS_ALARM_NAME) {
-    ensurePlatformUnlockStartup()
+    backgroundStartup
       .then(() => handleExtensionAlertsAlarm())
       .catch(err => console.warn('[AlertsPoller] Alarm poll error:', err));
   }
   // 'miden-tx-processor' and 'miden-guardian-wait-keepalive' are keepalives only: no action needed
 });
 
-// Chain sync manager + transaction processor setup after start() to ensure Actions.init() completes first
-start()
+// Alerts polling and the background processors both need the hydrated configuration.
+const backgroundStartup = start();
+backgroundStartup
   .then(() => {
     setupSyncManager();
     setupTransactionProcessor();
