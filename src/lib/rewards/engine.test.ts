@@ -413,6 +413,7 @@ describe('rewards/engine', () => {
     await e1.refresh();
     expect(reportWasmVerified).not.toHaveBeenCalled();
     expect(latestReceipts.some(r => r.vertical === 'perps')).toBe(true);
+    expect(latestReceipts).not.toContainEqual(expect.objectContaining({ id: `send:${'0x' + 'a'.repeat(64)}` }));
     const ptsBeforeLock = useRewardsStore.getState().state?.totalPoints ?? 0;
     expect(ptsBeforeLock).toBeGreaterThan(0);
 

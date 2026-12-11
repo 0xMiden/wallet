@@ -337,7 +337,8 @@ describe('rewards/calculator (economics & anti-Sybil proofs)', () => {
 
     const holdW42 = res.receipts.find(r => r.id === 'earn-hold:season-1:2026-W42');
     expect(holdW42).toBeDefined();
-    expect(holdW42?.notionalUsd).toBe(2100);
+    expect(holdW41).toMatchObject({ rawPoints: 180, creditedPoints: 216 });
+    expect(holdW42).toMatchObject({ notionalUsd: 2100, rawPoints: 230, creditedPoints: 241 });
     // Earn Hold in W42 does NOT grant a W42 streak week when zero user-initiated moves occurred in W42!
     expect(res.state.streak.lastActiveWeek).toBe('2026-W41');
   });
@@ -520,7 +521,7 @@ describe('rewards/calculator (economics & anti-Sybil proofs)', () => {
       claimedQuestPointsByKey: { 'season-1:q-late': 600 }, // Unlocks Bronze (+1 shield) IN W42 AFTER W41 was missed!
       questPointsInSeason: 0
     });
-    expect(lateClaimRes.state.streak.currentWeeks).toBe(1); // Restarted cleanly at 1, NOT resurrected to 1+freeze!
+    expect(lateClaimRes.state.streak).toMatchObject({ currentWeeks: 1, shieldsHeld: 1 });
 
     // UTC-midnight 23:59 -> 00:01 swap wrap + 3-hop cycle penalized at 0.25x, and canonical pillars merge pred+pred-win
     const wrapEndOfDay = Date.UTC(2026, 9, 2, 23, 59, 0);
