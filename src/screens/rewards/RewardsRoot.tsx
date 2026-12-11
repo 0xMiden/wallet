@@ -315,22 +315,22 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
     scheduleTimer('tier-up-dismiss', () => setActiveTierUp(null), TIER_UP_AUTO_DISMISS_MS);
   }, [activeTierUp, tierUpHovered, scheduleTimer, clearTimer]);
 
+  const activeSeasonId = projectedState?.seasonId;
   const unseenArchive = useMemo(() => {
     if (activeTierUp) return null;
-    const latest = projectedArchives.reduce<SeasonArchive | undefined>(
-      (newest, archive) =>
-        !newest ||
+    const latest = projectedArchives.reduce<SeasonArchive | undefined>((newest, archive) => {
+      if (archive.seasonId === activeSeasonId) return newest;
+      return !newest ||
         archive.seasonNumber > newest.seasonNumber ||
         (archive.seasonNumber === newest.seasonNumber && archive.archivedAt > newest.archivedAt)
-          ? archive
-          : newest,
-      undefined
-    );
+        ? archive
+        : newest;
+    }, undefined);
     if (!latest) return null;
     if (prefs.lastSeenRecapSeasonId === latest.seasonId) return null;
     if (dismissedRecapId === latest.seasonId) return null;
     return latest;
-  }, [activeTierUp, projectedArchives, prefs.lastSeenRecapSeasonId, dismissedRecapId]);
+  }, [activeTierUp, activeSeasonId, projectedArchives, prefs.lastSeenRecapSeasonId, dismissedRecapId]);
 
   const handleTabChange = useCallback(
     (nextTab: RewardsTab) => {
