@@ -125,6 +125,32 @@ jest.mock('screens/predictions/usePredictionsRuntime', () => ({
   })
 }));
 
+const marginBurnerAddress = '0x1111111111111111111111111111111111111111';
+
+function seedMarginAlert(id: string, coin: string) {
+  const accountPublicKey = 'miden1active';
+  const network = 'mainnet';
+  const scope = buildAlertScopeKey(accountPublicKey, network);
+  useAlertsStore.getState().recordInboxItem(scope, {
+    id,
+    notificationId: 500,
+    dedupKey: id,
+    kind: 'liquidation_urgent',
+    category: 'perps',
+    severity: 'urgent',
+    accountPublicKey,
+    network,
+    burnerAddress: marginBurnerAddress,
+    redactedTitle: 'Urgent',
+    redactedBody: 'Open',
+    detailedTitle: 'Margin warning',
+    detailedBody: `${coin} margin low`,
+    route: `/perps/position/${coin}`,
+    createdAt: Date.now()
+  });
+  return scope;
+}
+
 function seedPerpsPosition(leverageType: 'isolated' | 'cross') {
   usePerpsStore.setState({
     markets: [
@@ -146,12 +172,12 @@ function seedPerpsPosition(leverageType: 'isolated' | 'cross') {
       }
     ],
     mids: { BTC: '98000' },
-    burners: [{ index: 0, address: '0x1111111111111111111111111111111111111111', alias: 'Main', createdAt: 1 }],
+    burners: [{ index: 0, address: marginBurnerAddress, alias: 'Main', createdAt: 1 }],
     activeBurnerIndex: 0,
     burnerSnapshots: {
       0: {
         burnerIndex: 0,
-        address: '0x1111111111111111111111111111111111111111',
+        address: marginBurnerAddress,
         userRole: 'user',
         activated: true,
         accountValueUsd: '600',
@@ -232,7 +258,8 @@ describe('Alert Deep-Links & Account Mismatch Banner', () => {
 
   it('opens CrossMarginRescueDrawer when ?action=add-margin lands on cross-margin position', async () => {
     seedPerpsPosition('cross');
-    mockLocation = { pathname: '/perps/position/BTC', search: '?action=add-margin' };
+    seedMarginAlert('alert-cross-margin', 'BTC');
+    mockLocation = { pathname: '/perps/position/BTC', search: '?action=add-margin&alertId=alert-cross-margin' };
 
     render(<PerpsPositionDetail coin="BTC" />);
 
@@ -243,22 +270,7 @@ describe('Alert Deep-Links & Account Mismatch Banner', () => {
 
   it('opens isolated margin modal on isolated position with ?action=add-margin and marks alert read', async () => {
     seedPerpsPosition('isolated');
-    const scope = buildAlertScopeKey('miden1active', 'mainnet');
-    useAlertsStore.getState().recordInboxItem(scope, {
-      id: 'alert-pos-1',
-      notificationId: 500,
-      dedupKey: 'd1',
-      kind: 'liquidation_urgent',
-      category: 'perps',
-      severity: 'urgent',
-      network: 'mainnet',
-      redactedTitle: 'Urgent',
-      redactedBody: 'Open',
-      detailedTitle: 'Margin warning',
-      detailedBody: 'BTC margin low',
-      route: '/perps/position/BTC',
-      createdAt: Date.now()
-    });
+    const scope = seedMarginAlert('alert-pos-1', 'BTC');
     mockLocation = { pathname: '/perps/position/BTC', search: '?action=add-margin&alertId=alert-pos-1' };
 
     render(<PerpsPositionDetail coin="BTC" />);
@@ -365,11 +377,12 @@ describe('Alert Deep-Links & Account Mismatch Banner', () => {
         } as any
       ],
       mids: { kPEPE: '0.025' },
-      burners: [{ index: 0, address: '0x1111111111111111111111111111111111111111', isSelected: true } as any],
+      burners: [{ index: 0, address: marginBurnerAddress, isSelected: true } as any],
       activeBurnerIndex: 0,
       burnerSnapshots: {
         0: {
           burnerIndex: 0,
+          address: marginBurnerAddress,
           clearinghouse: {
             assetPositions: [
               {
@@ -391,7 +404,8 @@ describe('Alert Deep-Links & Account Mismatch Banner', () => {
       }
     });
 
-    mockLocation = { pathname: '/perps/position/KPEPE', search: '?action=add-margin' };
+    seedMarginAlert('alert-pos-kpepe', 'kPEPE');
+    mockLocation = { pathname: '/perps/position/KPEPE', search: '?action=add-margin&alertId=alert-pos-kpepe' };
     render(<PerpsPositionDetail coin="KPEPE" />);
     await waitFor(() => expect(screen.getByRole('heading', { name: /perpsMarginDrawerTitle/ })).toBeInTheDocument());
 
