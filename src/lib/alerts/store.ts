@@ -1342,7 +1342,7 @@ export const useAlertsStore = create<AlertsStoreState>()(
     setRemoteSyncState(patch) {
       mutateAlerts(state => {
         const next = typeof patch === 'function' ? patch(state.remoteSyncState) : patch;
-        if (next) return { remoteSyncState: { ...state.remoteSyncState, ...next } };
+        return next ? { remoteSyncState: { ...state.remoteSyncState, ...next } } : undefined;
       });
     },
 
