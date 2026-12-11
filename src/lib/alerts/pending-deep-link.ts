@@ -1,12 +1,9 @@
+import { inStorageTurn } from 'lib/miden/front/storage';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
 
 import { ALERT_DEEP_LINK_TTL_MS, ALERTS_PENDING_DEEP_LINK_KEY } from './constants';
 import { sanitizeAlertRoute } from './deep-link';
 import type { PendingAlertDeepLink } from './types';
-
-function readMemoryFallback(): PendingAlertDeepLink | null {
-  return inMemoryPending;
-}
 
 let inMemoryPending: PendingAlertDeepLink | null = null;
 
@@ -31,46 +28,82 @@ function normalizeEntry(raw: unknown, now: number): PendingAlertDeepLink | null 
   return isExpired(entry, now) ? null : entry;
 }
 
-/** Persists a validated post-unlock deep-link so locked taps survive Face ID / passcode / password unlock. */
-export async function setPendingAlertDeepLink(
-  input: Omit<PendingAlertDeepLink, 'createdAt'> & { createdAt?: number }
-): Promise<PendingAlertDeepLink | null> {
-  const now = input.createdAt ?? Date.now();
-  const normalized = normalizeEntry({ ...input, createdAt: now }, now);
-  if (!normalized) {
-    await clearPendingAlertDeepLink();
-    return null;
-  }
-  inMemoryPending = normalized;
-  try {
-    await getStorageProvider().set({ [ALERTS_PENDING_DEEP_LINK_KEY]: normalized });
-  } catch {
-    // Keep in-memory fallback when platform storage is unavailable (e.g., restricted test env)
-  }
-  return normalized;
-}
-
-/** Reads and clears the pending deep-link atomically once unlock succeeds. */
-export async function consumePendingAlertDeepLink(now = Date.now()): Promise<PendingAlertDeepLink | null> {
-  let stored: PendingAlertDeepLink | null = readMemoryFallback();
+function takeMemoryFallback(now: number): PendingAlertDeepLink | null {
+  const memory = inMemoryPending;
   inMemoryPending = null;
-  try {
-    const res = await getStorageProvider().get([ALERTS_PENDING_DEEP_LINK_KEY]);
-    await getStorageProvider().remove([ALERTS_PENDING_DEEP_LINK_KEY]);
-    const fromStorage = normalizeEntry(res?.[ALERTS_PENDING_DEEP_LINK_KEY], now);
-    if (fromStorage) stored = fromStorage;
-  } catch {
-    // Ignore storage read/remove errors and rely on normalized in-memory entry
-  }
-  if (!stored || isExpired(stored, now)) return null;
-  return normalizeEntry(stored, now);
+  if (!memory || isExpired(memory, now)) return null;
+  return normalizeEntry(memory, now);
 }
 
-export async function clearPendingAlertDeepLink(): Promise<void> {
+async function removeStoredLink(): Promise<boolean> {
+  try {
+    await getStorageProvider().remove([ALERTS_PENDING_DEEP_LINK_KEY]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function clearStoredLink(): Promise<void> {
   inMemoryPending = null;
   try {
     await getStorageProvider().remove([ALERTS_PENDING_DEEP_LINK_KEY]);
   } catch {
     // Ignore storage failures on cleanup
   }
+}
+
+/** Persists a validated post-unlock deep-link so locked taps survive Face ID / passcode / password unlock. */
+export async function setPendingAlertDeepLink(
+  input: Omit<PendingAlertDeepLink, 'createdAt'> & { createdAt?: number }
+): Promise<PendingAlertDeepLink | null> {
+  return inStorageTurn(ALERTS_PENDING_DEEP_LINK_KEY, async () => {
+    const now = input.createdAt ?? Date.now();
+    const normalized = normalizeEntry({ ...input, createdAt: now }, now);
+    if (!normalized) {
+      await clearStoredLink();
+      return null;
+    }
+    try {
+      await getStorageProvider().set({ [ALERTS_PENDING_DEEP_LINK_KEY]: normalized });
+    } catch {
+      // One local fallback when this realm cannot persist. A stored entry still wins on claim.
+      inMemoryPending = normalized;
+      return normalized;
+    }
+    inMemoryPending = null;
+    return normalized;
+  });
+}
+
+/**
+ * Claims the pending deep-link once. Set, clear, and claim share one storage turn, so a link written
+ * while a claim is removing the previous value stays stored. A persisted link is returned only after
+ * that same turn removes it.
+ */
+export async function consumePendingAlertDeepLink(now = Date.now()): Promise<PendingAlertDeepLink | null> {
+  return inStorageTurn(ALERTS_PENDING_DEEP_LINK_KEY, async () => {
+    let raw: unknown;
+    try {
+      const res = await getStorageProvider().get([ALERTS_PENDING_DEEP_LINK_KEY]);
+      raw = res?.[ALERTS_PENDING_DEEP_LINK_KEY];
+    } catch {
+      return takeMemoryFallback(now);
+    }
+
+    if (raw != null) {
+      const persisted = normalizeEntry(raw, now);
+      if (!(await removeStoredLink())) return null;
+      if (persisted) {
+        inMemoryPending = null;
+        return persisted;
+      }
+    }
+
+    return takeMemoryFallback(now);
+  });
+}
+
+export async function clearPendingAlertDeepLink(): Promise<void> {
+  await inStorageTurn(ALERTS_PENDING_DEEP_LINK_KEY, clearStoredLink);
 }
