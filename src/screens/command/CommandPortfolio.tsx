@@ -290,7 +290,7 @@ export function CommandPortfolio({
       <CommandAiBar scope={scope} assets={portfolio.actionBalances} tokenPrices={portfolio.livePrices} />
       <div
         data-testid="command-portfolio-surface"
-        className="relative isolate grid min-w-0 overflow-hidden rounded-3xl border border-hairline bg-linear-to-b from-fill/65 to-page lg:col-span-12 lg:grid-cols-12"
+        className="relative isolate grid min-w-0 grid-cols-1 overflow-hidden rounded-3xl border border-hairline bg-linear-to-b from-fill/65 to-page lg:col-span-12 lg:grid-cols-12"
       >
         <div
           aria-hidden="true"
