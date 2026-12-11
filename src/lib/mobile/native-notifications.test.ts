@@ -776,6 +776,33 @@ describe('native-notifications', () => {
       expect((updated?.snoozedUntilMs ?? 0) > Date.now()).toBe(true);
     });
 
+    it('stops the native fallback if Alerts are disabled while PushAlerts is pending', async () => {
+      mockPushAlertsAvailable = true;
+      useAlertsStore.getState().setPreferences({ enabled: true });
+      mockPushShowLocalAlert.mockImplementationOnce(async () => {
+        useAlertsStore.getState().setPreferences({ enabled: false });
+        throw new Error('native show failed');
+      });
+      await initNativeNotifications();
+
+      await dispatchAlertEvent({
+        entityKey: 'native-fallback-guard',
+        dedupKey: 'native-fallback-guard',
+        kind: 'price_target',
+        category: 'prices',
+        severity: 'normal',
+        network: 'mainnet',
+        redactedTitle: 'Price alert',
+        redactedBody: 'Open Wallet',
+        detailedTitle: 'Price alert',
+        detailedBody: 'Price threshold reached',
+        route: '/alerts'
+      });
+
+      expect(mockPushShowLocalAlert).toHaveBeenCalledTimes(1);
+      expect(LocalNotifications.schedule).not.toHaveBeenCalled();
+    });
+
     it('covers PushAlerts error fallbacks, non-mobile token guards, silent skip, dApp browser close, and deferred ready timer', async () => {
       jest.useFakeTimers();
       try {
