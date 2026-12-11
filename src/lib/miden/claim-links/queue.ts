@@ -608,8 +608,8 @@ export async function queueReclaimRedPacketTransaction(params: {
     const pending = await pendingRedPacketReclaims()
       .filter(row => row.accountId === params.accountId && reclaimPacketId(row) === packet.packId)
       .first();
-    if (pending) return pending;
-    await Repo.transactions.add(tx);
+    if (!pending) await Repo.transactions.add(tx);
+    return pending;
   });
   if (existing) {
     return { txId: existing.id, noteIds: existing.noteIds ?? (existing.noteId ? [existing.noteId] : []) };
