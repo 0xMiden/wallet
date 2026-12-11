@@ -1,0 +1,84 @@
+name: Configured FCM regression verification
+run-name: FCM async token and test-selection verification d16f16aaf827aadd5297159631e730f60eb12b66
+on:
+  push:
+    branches: [ci/alerts-2592-r7-native-green-20261211]
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  android:
+    name: FCM async token and test-selection verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: d16f16aaf827aadd5297159631e730f60eb12b66
+          persist-credentials: false
+      - name: Confirm the exact source
+        run: test "$(git rev-parse HEAD)" = "d16f16aaf827aadd5297159631e730f60eb12b66"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: platform-tools
+      - uses: gradle/actions/setup-gradle@748248ddd2a24f49513d8f472f81c3a07d4d50e1
+      - name: Inject linked web-sdk PR
+        uses: ./.github/actions/inject-linked-web-sdk-pr
+      - name: Inject linked guardian PR
+        uses: ./.github/actions/inject-linked-guardian-pr
+      - name: Run Install
+        uses: ./.github/actions/yarn-install
+      - name: Select the FCM sources with a synthetic build fixture
+        run: |
+          mkdir -p android/app
+          cat > android/app/google-services.json <<'JSON'
+          {
+            "project_info": { "project_number": "100000000000", "project_id": "wallet-source-fixture" },
+            "client": [{
+              "client_info": {
+                "mobilesdk_app_id": "1:100000000000:android:0000000000000000",
+                "android_client_info": { "package_name": "com.miden.wallet" }
+              },
+              "api_key": [{ "current_key": "unused-compile-only-fixture" }]
+            }],
+            "configuration_version": "1"
+          }
+          JSON
+      - name: Compile Android test sources without running Firebase
+        run: |
+          yarn mobile:sync
+          cd android
+          ./gradlew :app:compileDebugUnitTestKotlin --console=plain
+      - name: Check for the no-FCM assertion in the FCM test binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          search_root=android/app/build
+          token_class=$(find "$search_root" -name PushTokenBridge.class -print -quit)
+          test_class=$(find "$search_root" -name PushAlertsNotifierTest.class -print -quit)
+          test -n "$token_class"
+          test -n "$test_class"
+          javap -c "$token_class" > "$RUNNER_TEMP/token-bytecode.txt"
+          javap -p "$test_class" > "$RUNNER_TEMP/notification-test-methods.txt"
+          grep -F 'FirebaseMessaging.getInstance' "$RUNNER_TEMP/token-bytecode.txt"
+          if find "$search_root" -name PushAlertsNoFcmTokenBridgeTest.class -print | grep -q . ||
+            grep -F 'nofcm PushTokenBridge' "$RUNNER_TEMP/notification-test-methods.txt"; then
+            echo "::error::The no-FCM stub assertion is compiled into the FCM test binary"
+            exit 1
+          fi
+      - name: Run controlled FCM token callbacks
+        run: cd android && ./gradlew :app:testDebugUnitTest --tests com.miden.wallet.PushAlertsFcmTokenBridgeTest --console=plain
+      - name: Preserve FCM notification test evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: android-fcm-token-test-results
+          path: android/app/build/test-results/testDebugUnitTest/*.xml
+          if-no-files-found: warn
