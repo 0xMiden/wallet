@@ -503,25 +503,85 @@ mod tests {
         assert_eq!(truncate_utf8("abcdef", 4), "abc…");
     }
 
+    fn handler_entries(source: &str) -> Vec<String> {
+        let (_, rest) = source
+            .split_once(".invoke_handler(tauri::generate_handler![")
+            .expect("active Tauri handler registration");
+        let (handlers, _) = rest
+            .split_once("])")
+            .expect("end of Tauri handler registration");
+        let mut input = handlers.chars().peekable();
+        let mut active = String::new();
+        let mut block_depth = 0;
+        while let Some(ch) = input.next() {
+            match (ch, input.peek().copied(), block_depth) {
+                ('/', Some('/'), 0) => {
+                    for next in input.by_ref() {
+                        if next == '\n' {
+                            break;
+                        }
+                    }
+                    active.push(' ');
+                }
+                ('/', Some('*'), _) => {
+                    input.next();
+                    block_depth += 1;
+                    active.push(' ');
+                }
+                ('*', Some('/'), depth) if depth > 0 => {
+                    input.next();
+                    block_depth -= 1;
+                }
+                (_, _, 0) => active.push(ch),
+                _ => {}
+            }
+        }
+        active
+            .split(',')
+            .map(|entry| entry.split_whitespace().collect())
+            .collect()
+    }
+
     #[test]
     fn alerts_commands_are_wired_in_lib_and_acl_manifest() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let lib_rs = std::fs::read_to_string(root.join("src/lib.rs")).expect("read lib.rs");
-        let app_toml =
-            std::fs::read_to_string(root.join("permissions/app.toml")).expect("read app.toml");
+        let handlers = handler_entries(include_str!("lib.rs"));
+        let generated_acl = include_str!(concat!(env!("OUT_DIR"), "/acl-manifests.json"));
+        let acl: serde_json::Value =
+            serde_json::from_str(generated_acl).expect("generated Tauri ACL");
+        let commands =
+            &acl["__app-acl__"]["permissions"]["allow-wallet-window-commands"]["commands"];
+        let allowed = commands["allow"]
+            .as_array()
+            .expect("wallet-window command allow list");
+        let denied = commands["deny"]
+            .as_array()
+            .expect("wallet-window command deny list");
+
         for cmd in ["alerts_show_notification", "alerts_set_badge"] {
             assert!(
-                lib_rs.contains(cmd),
-                "{cmd} missing from lib.rs generate_handler!"
+                handlers.contains(&format!("notifications::{cmd}")),
+                "{cmd} missing from active generate_handler! entries"
             );
             assert!(
-                app_toml.contains(cmd),
-                "{cmd} missing from permissions/app.toml"
+                allowed.iter().any(|value| value == cmd),
+                "{cmd} missing from wallet-window allow list"
+            );
+            assert!(
+                !denied.iter().any(|value| value == cmd),
+                "{cmd} is denied for the wallet window"
             );
         }
         for removed in ["alerts_get_permission", "alerts_request_permission"] {
-            assert!(!lib_rs.contains(removed), "{removed} must not be wired in lib.rs");
-            assert!(!app_toml.contains(removed), "{removed} must not be wired in app.toml");
+            assert!(
+                !handlers
+                    .iter()
+                    .any(|entry| entry.rsplit("::").next() == Some(removed)),
+                "{removed} must not be wired in generate_handler!"
+            );
+            assert!(
+                !allowed.iter().any(|value| value == removed),
+                "{removed} must not be allowed"
+            );
         }
     }
 }
