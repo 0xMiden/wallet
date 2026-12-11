@@ -1264,4 +1264,15 @@ describe('the Explore catalog version floor', () => {
     mockAlertsHydrate.mockRejectedValueOnce(new Error('hydrate err'));
     await expect(deleteRegisteredRemoteAlertsProfileBestEffort(600)).resolves.toBe(false);
   });
+
+  it('leaves remote Alerts intact when preparing the reset fails', async () => {
+    mockAlertsProfileRegistered = true;
+    const failure = new Error('network choice could not be cleared');
+    mockForgetDeveloperNetworkChoice.mockRejectedValueOnce(failure);
+
+    await expect(resetStorageDestructive()).rejects.toBe(failure);
+
+    expect(mockDeleteRemoteProfile).not.toHaveBeenCalled();
+    expect(mockDbDelete).not.toHaveBeenCalled();
+  });
 });

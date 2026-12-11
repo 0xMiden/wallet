@@ -26,10 +26,12 @@ const mockCarry = jest.fn(async (_code: string) => {
   mockSteps.push('code');
 });
 let mockMarkerRemovalFailure = false;
+let mockMarkerWriteFailure = false;
 jest.mock('lib/platform/storage-adapter', () => ({
   getStorageProvider: () => ({
     get: async (keys: string[]) => Object.fromEntries(keys.map(key => [key, mockData.get(key)])),
     set: async (items: Record<string, unknown>) => {
+      if (mockMarkerWriteFailure && PLATFORM_RESET_STORAGE_KEY in items) throw new Error('marker write failed');
       for (const [key, value] of Object.entries(items)) mockData.set(key, value);
     },
     remove: async (keys: string[]) => {
@@ -60,6 +62,7 @@ beforeEach(async () => {
   mockSteps.length = 0;
   mockWipeFailure = false;
   mockMarkerRemovalFailure = false;
+  mockMarkerWriteFailure = false;
   mockWipe.mockClear();
   mockRemoteAlertsCleanup.mockClear();
   mockLock.mockClear();
@@ -123,6 +126,16 @@ it('keeps failed wipes pending for restart instead of permitting stale startup',
   mockWipeFailure = false;
   await resumeExtensionReset();
   expect(mockData.has('vault_key_password')).toBe(false);
+});
+it('leaves remote Alerts intact when writing the reset marker fails', async () => {
+  const nonce = await authorizeExtensionReset({ keepEndpointOverride: true });
+  mockMarkerWriteFailure = true;
+
+  await expect(performAuthorizedExtensionReset(nonce)).rejects.toThrow('marker write failed');
+
+  expect(mockRemoteAlertsCleanup).not.toHaveBeenCalled();
+  expect(mockLock).not.toHaveBeenCalled();
+  expect(mockWipe).not.toHaveBeenCalled();
 });
 it('retries marker removal without wiping a later wallet', async () => {
   const nonce = await authorizeExtensionReset({ keepEndpointOverride: true });
