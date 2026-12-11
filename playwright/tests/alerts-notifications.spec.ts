@@ -347,9 +347,13 @@ test('actionable alerts full E2E: zero-egress default, chart target line, E2EE r
   await page.goto(`chrome-extension://${extensionId}/fullpage.html#/alerts?tab=inbox`, {
     waitUntil: 'domcontentloaded'
   });
-  const tradeAction = page.locator('[data-testid^="alert-inbox-action-"]').first();
+  const tradeAction = page.getByTestId(`alert-inbox-action-${priceAlertId}`);
   await expect(tradeAction).toBeVisible({ timeout: 15_000 });
   await tradeAction.click();
+  const termsDrawer = page.getByTestId('perps-onboarding-drawer');
+  await expect(termsDrawer).toBeVisible({ timeout: 20_000 });
+  await termsDrawer.getByTestId('perps-onboarding-consent').click();
+  await termsDrawer.getByTestId('perps-onboarding-continue').click();
   await expect(page).toHaveURL(/\/perps\/trade\/BTC/, { timeout: 20_000 });
   await expect(page.getByRole('radiogroup', { name: /Trade BTC/i })).toBeVisible({ timeout: 20_000 });
   await snap(page, '08-actionable-deep-link-perps.png');
@@ -360,10 +364,7 @@ test('actionable alerts full E2E: zero-egress default, chart target line, E2EE r
   await expect(page.getByTestId('home-alerts-bell-unread')).toHaveCount(0);
 
   // 8. Establish a live Perps BTC position + enable burnerWatchOptIn & noteTagWakeupOptIn -> worker receives watch rules
-  await page.goto(`chrome-extension://${extensionId}/fullpage.html#/perps`, { waitUntil: 'domcontentloaded' });
-  await expect(page.getByTestId('perps-onboarding')).toBeVisible({ timeout: 15_000 });
-  await page.getByTestId('perps-onboarding-consent').click();
-  await page.getByTestId('perps-onboarding-continue').click();
+  await page.goto(`chrome-extension://${extensionId}/fullpage.html#/markets/perps`, { waitUntil: 'domcontentloaded' });
   const perpsRoot = page.getByTestId('perps-root');
   await expect(perpsRoot).toBeVisible({ timeout: 15_000 });
   await expect(perpsRoot).toHaveAttribute('data-address', /^0x[0-9a-fA-F]{40}$/, { timeout: 15_000 });
