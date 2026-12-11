@@ -11,6 +11,7 @@ import android.content.ContextWrapper
 import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import com.getcapacitor.Bridge
 import com.getcapacitor.JSObject
 import com.getcapacitor.MessageHandler
@@ -185,6 +186,47 @@ class PushAlertsNotifierTest {
                 assertEquals(request.notificationId, intent.getIntExtra(PushAlertsLogic.EXTRA_NOTIFICATION_ID, 0))
                 assertEquals(request.alertId, intent.getStringExtra(PushAlertsLogic.EXTRA_ALERT_ID))
             }
+        }
+    }
+
+    @Test
+    fun `native show result distinguishes disabled notifications and posting failures`() {
+        val bridge = Mockito.mock(Bridge::class.java)
+        Mockito.`when`(bridge.context).thenReturn(app)
+        val plugin = PushAlertsPlugin()
+        plugin.setBridge(bridge)
+        val handler = Mockito.mock(MessageHandler::class.java)
+        val manager = Mockito.mock(NotificationManagerCompat::class.java)
+        Mockito.`when`(manager.areNotificationsEnabled()).thenReturn(false, true, true)
+        Mockito.doThrow(SecurityException("fixture posting error")).doNothing().`when`(manager)
+            .notify(Mockito.anyInt(), Mockito.any(Notification::class.java))
+
+        fun post(id: Int): JSObject {
+            var result: JSObject? = null
+            plugin.showLocalAlert(object : PluginCall(
+                handler, "PushAlerts", "post-$id", "showLocalAlert", JSObject().put("notificationId", id)
+            ) {
+                override fun resolve(data: JSObject) {
+                    result = data
+                }
+            })
+            return requireNotNull(result)
+        }
+
+        Mockito.mockStatic(NotificationManagerCompat::class.java).use { factories ->
+            factories.`when`<NotificationManagerCompat> { NotificationManagerCompat.from(app) }.thenReturn(manager)
+            val disabled = post(101)
+            assertFalse(disabled.optBoolean("shown", true))
+            assertFalse(disabled.has("failure"))
+            Mockito.verify(manager, Mockito.never()).notify(Mockito.anyInt(), Mockito.any(Notification::class.java))
+
+            val failed = post(102)
+            assertFalse(failed.optBoolean("shown", true))
+            assertEquals("post_failed", failed.getString("failure"))
+
+            val shown = post(103)
+            assertTrue(shown.optBoolean("shown", false))
+            assertFalse(shown.has("failure"))
         }
     }
 
