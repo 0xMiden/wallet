@@ -566,6 +566,7 @@ export const usePerpsStore = create<PerpsStoreState>()(
     },
 
     applyMarkets(markets, apiUrl) {
+      if (typeof apiUrl !== 'string' || apiUrl === '') return;
       set({ markets, marketsApiUrl: apiUrl });
     },
 
