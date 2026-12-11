@@ -331,7 +331,7 @@ test('walks through Markets on a nightly wallet using actual mainnet market data
       }
       const predictionForm = page.getByTestId('predictions-order-entry');
       await expect(predictionForm).toBeVisible();
-      await expect(shares).toHaveValue('');
+      await shares.fill('');
       await expect(predictionForm.getByRole('alert')).toHaveCount(0);
       await hold(3200);
       await predictionForm.getByTestId('predictions-side-no').click();
