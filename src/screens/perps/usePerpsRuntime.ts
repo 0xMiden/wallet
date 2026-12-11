@@ -35,6 +35,8 @@ import { selectPerpsConfig } from 'lib/remote-config/values';
 import { useWalletStore } from 'lib/store';
 
 const PERPS_RECONCILE_INTERVAL_MS = 15_000;
+type PerpsFeedState = Pick<ReturnType<typeof usePerpsStore.getState>, 'wsStatus' | 'feedStale'>;
+const perpsFeedOwners: PerpsFeedState[] = [];
 
 // Privacy-preserving alert monitor lifecycle (persists across /perps/* route unmounts; reset on lock or account switch).
 interface AlertRuntimeSession {
@@ -99,6 +101,7 @@ function getOrCreateAlertSession(accountPublicKey: string, network: string): Ale
             const input = buildFillAlertDispatch('perps', items, { accountPublicKey, network });
             void dispatchAlertEvent(input, {
               nowMs: emitNow,
+              canDeliver: () => isCurrentAlertSession(session),
               fallbackSink: (alert, canDeliver) => {
                 if (!isCurrentAlertSession(session) || canDeliver?.() === false) return;
                 return showPerpsAlertNotification(payload.idOffset, alert.title, alert.body, alert.route);
@@ -141,6 +144,7 @@ function getOrCreateAlertSession(accountPublicKey: string, network: string): Ale
 
       void dispatchAlertEvent(liquidationInput, {
         nowMs,
+        canDeliver: () => isCurrentAlertSession(session),
         fallbackSink: (notification, canDeliver) =>
           showMobileAlertNotification(notification, () => isCurrentAlertSession(session) && canDeliver?.() !== false)
       });
@@ -293,11 +297,14 @@ function usePerpsRuntimeInternal({
   useEffect(() => {
     if (!infoClient || !accountPublicKey) return undefined;
     let cancelled = false;
+    const feed: PerpsFeedState = { wsStatus: 'disconnected', feedStale: false };
+    perpsFeedOwners.push(feed);
+    const isFeedOwner = () => perpsFeedOwners.at(-1) === feed;
 
     void infoClient
       .fetchMetaAndAssetCtxs()
       .then(({ markets }) => {
-        if (!cancelled) {
+        if (!cancelled && isFeedOwner()) {
           usePerpsStore.getState().applyMarkets(markets);
         }
       })
@@ -306,15 +313,17 @@ function usePerpsRuntimeInternal({
     const ws = buildPerpsWsManager({
       wsUrl,
       onStatusChange: status => {
-        if (!cancelled) usePerpsStore.getState().setWsStatus(status);
+        feed.wsStatus = status;
+        if (isFeedOwner()) usePerpsStore.getState().setWsStatus(status);
       },
       onStaleChange: stale => {
-        if (!cancelled) usePerpsStore.getState().setFeedStale(stale);
+        feed.feedStale = stale;
+        if (isFeedOwner()) usePerpsStore.getState().setFeedStale(stale);
       }
     });
 
     const unsubWs = ws.subscribe({ type: 'allMids' }, payload => {
-      if (cancelled || !payload || typeof payload !== 'object') return;
+      if (!isFeedOwner() || !payload || typeof payload !== 'object') return;
       const mids = (payload as { mids?: Record<string, string> }).mids;
       if (mids && typeof mids === 'object') {
         usePerpsStore.getState().applyMids(mids);
@@ -325,9 +334,14 @@ function usePerpsRuntimeInternal({
 
     return () => {
       cancelled = true;
+      const wasOwner = isFeedOwner();
+      perpsFeedOwners.splice(perpsFeedOwners.indexOf(feed), 1);
       unsubWs();
       unregisterReset();
       ws.reset();
+      if (wasOwner) {
+        usePerpsStore.setState(perpsFeedOwners.at(-1) ?? { wsStatus: 'disconnected', feedStale: false });
+      }
     };
   }, [accountPublicKey, infoClient, wsUrl]);
 
