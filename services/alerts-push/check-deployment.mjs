@@ -18,7 +18,9 @@ export async function checkAlertsDeployment({ endpoint, fetchImpl = fetch }) {
   const res = await fetchImpl(`${base}/healthz`, { method: 'GET', cache: 'no-store' });
   if (!res.ok) throw new Error(`alerts-push /healthz failed: ${res.status}`);
   const body = await res.json();
-  if (!body || body.ok !== true) throw new Error('alerts-push /healthz returned unhealthy payload');
+  if (!body || body.ok !== true || body.service !== 'alerts-push') {
+    throw new Error('alerts-push /healthz returned unhealthy payload');
+  }
   return body;
 }
 

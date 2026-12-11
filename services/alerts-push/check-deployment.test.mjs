@@ -20,17 +20,17 @@ test('checkAlertsDeployment validates /healthz ok response', async () => {
     fetchImpl: async (url, init) => {
       assert.equal(url, 'https://alerts.bread.example/healthz');
       assert.equal(init.method, 'GET');
-      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      return new Response(JSON.stringify({ ok: true, service: 'alerts-push' }), { status: 200 });
     }
   });
-  assert.equal(res.ok, true);
+  assert.deepEqual(res, { ok: true, service: 'alerts-push' });
 });
 
 test('checkAlertsDeployment rejects a non-OK HTTP response', async () => {
   await assert.rejects(
     checkAlertsDeployment({
       endpoint: 'https://alerts.bread.example',
-      fetchImpl: async () => new Response(JSON.stringify({ ok: true }), { status: 503 })
+      fetchImpl: async () => new Response(JSON.stringify({ ok: true, service: 'alerts-push' }), { status: 503 })
     }),
     /healthz failed: 503/
   );
@@ -40,7 +40,17 @@ test('checkAlertsDeployment rejects an OK HTTP response without boolean health',
   await assert.rejects(
     checkAlertsDeployment({
       endpoint: 'https://alerts.bread.example',
-      fetchImpl: async () => new Response(JSON.stringify({ ok: 'true' }), { status: 200 })
+      fetchImpl: async () => new Response(JSON.stringify({ ok: 'true', service: 'alerts-push' }), { status: 200 })
+    }),
+    /returned unhealthy payload/
+  );
+});
+
+test('checkAlertsDeployment rejects a different healthy service', async () => {
+  await assert.rejects(
+    checkAlertsDeployment({
+      endpoint: 'https://alerts.bread.example',
+      fetchImpl: async () => new Response(JSON.stringify({ ok: true, service: 'other-service' }), { status: 200 })
     }),
     /returned unhealthy payload/
   );
