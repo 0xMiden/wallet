@@ -172,6 +172,63 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     expect(registration.status).toBe(200);
   }
 
+  it('R5 worker continues inbox discovery behind a full unstageable page', async () => {
+    const { accessToken, profileId } = await loginAs(makeIdentity(70));
+    const deviceId = 'fixture_r5_inbox';
+    await registerWorkerFixtureDevice(accessToken, deviceId);
+    const knownAccountRef = 'a'.repeat(64);
+    const unknownAccountRef = 'b'.repeat(64);
+    const insert = d1.db.prepare(
+      "INSERT INTO inbox_events (event_id, profile_id, kind, category, severity, redacted_title, redacted_body, route, created_at, origin_network, account_ref) VALUES (?, ?, 'price_target', 'prices', 'normal', 'Price alert', 'Open Wallet', '/alerts', ?, 'mainnet', ?)"
+    );
+    const blockedIds = Array.from({ length: 100 }, (_, i) => `blocked_${String(i).padStart(2, '0')}`);
+    for (const [i, id] of blockedIds.entries()) {
+      insert.run(id, profileId, nowMs + i, unknownAccountRef);
+    }
+    insert.run('available_a', profileId, nowMs, knownAccountRef);
+    insert.run('available_b', profileId, nowMs, knownAccountRef);
+
+    const fetchInbox = (before?: { id: string; createdAt: number }) => {
+      const params = new URLSearchParams({ deviceId });
+      if (before) {
+        params.set('beforeCreatedAt', String(before.createdAt));
+        params.set('beforeEventId', before.id);
+      }
+      return req('GET', `/v1/inbox?${params}`, undefined, accessToken);
+    };
+
+    const first = await fetchInbox();
+    expect(first.status).toBe(200);
+    expect(first.json.items.map((item: { id: string }) => item.id)).toEqual([...blockedIds].reverse());
+    const boundary = first.json.items.at(-1);
+
+    insert.run('fresh_event', profileId, nowMs + 100, knownAccountRef);
+    const fresh = await fetchInbox();
+    expect(fresh.status).toBe(200);
+    expect(fresh.json.items[0].id).toBe('fresh_event');
+
+    const older = await fetchInbox(boundary);
+    expect(older.status).toBe(200);
+    expect(older.json.items[0]?.id).toBe('available_b');
+    expect(older.json.items.map((item: { id: string }) => item.id)).toEqual(['available_b', 'available_a']);
+    expect(older.json.items.map((item: { accountRef: string }) => item.accountRef)).toEqual([
+      knownAccountRef,
+      knownAccountRef
+    ]);
+
+    const ackBody = { deviceId, ids: ['available_b', 'available_a'] };
+    expect((await req('POST', '/v1/inbox/ack', ackBody, accessToken)).status).toBe(200);
+    expect(
+      d1.db
+        .prepare('SELECT event_id, device_id FROM inbox_event_acks WHERE profile_id = ? ORDER BY event_id')
+        .all(profileId)
+    ).toEqual([
+      { event_id: 'available_a', device_id: deviceId },
+      { event_id: 'available_b', device_id: deviceId }
+    ]);
+    expect((await fetchInbox(boundary)).json.items).toEqual([]);
+  });
+
   it('keeps the exact alert origin when the originating rules are edited or deleted', async () => {
     const alertIdentity = makeIdentity(45);
     const { accessToken, profileId } = await loginAs(alertIdentity);
@@ -385,6 +442,65 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     expect(result.predictionOddsByNetwork?.mainnet).toEqual({ 41: 0, 42: 100, 48: 0 });
   });
 
+  it.each(['outcome flag', 'settled question'])(
+    'R5 worker keeps settled odds armed and delivers settlement via %s',
+    async settlementSource => {
+      const { accessToken, profileId } = await loginAs(makeIdentity(80));
+      const deviceId = 'fixture_r5_settled';
+      await registerWorkerFixtureDevice(accessToken, deviceId, { pushToken: VALID_APNS_TOKEN_A });
+      const common = { category: 'predictions', network: 'mainnet', status: 'active', updatedAt: nowMs };
+      const sync = await req(
+        'PUT',
+        '/v1/rules/sync',
+        {
+          deviceId,
+          rules: [
+            {
+              ...common,
+              id: 'settled_odds',
+              kind: 'prediction_odds_target',
+              params: { outcomeId: 41, side: 0, direction: 'above', targetProbability: '0.60' }
+            },
+            {
+              ...common,
+              id: 'settlement_notice',
+              kind: 'prediction_settlement',
+              params: { outcomeIds: [41] }
+            }
+          ]
+        },
+        accessToken
+      );
+      expect(sync.status).toBe(200);
+
+      const provider = jest.fn<typeof fetch>(async (_input, init) => {
+        const { type } = JSON.parse(String(init?.body)) as { type: string };
+        if (type === 'outcomeMeta') {
+          return Response.json({
+            outcomes: [{ outcome: 41, settled: settlementSource === 'outcome flag' }],
+            questions: settlementSource === 'settled question' ? [{ settledNamedOutcomes: [41] }] : []
+          });
+        }
+        if (type === 'spotMetaAndAssetCtxs') return Response.json([{}, [{ coin: '#410', midPx: '0.65' }]]);
+        throw new Error('Unexpected prediction provider request');
+      });
+
+      const result = await evaluateActiveRules(d1, env, undefined, nowMs, transports, provider);
+      expect(provider).toHaveBeenCalledTimes(2);
+      expect(result.failed).toBe(0);
+      expect(apnsCalls.map(call => call.body.ruleId)).toContain('settlement_notice');
+      expect(
+        d1.db
+          .prepare("SELECT status, armed, last_fired_at FROM rules WHERE profile_id = ? AND rule_id = 'settled_odds'")
+          .get(profileId)
+      ).toEqual({ status: 'active', armed: 1, last_fired_at: null });
+      expect(apnsCalls.map(call => call.body.ruleId)).toEqual(['settlement_notice']);
+      expect(d1.db.prepare('SELECT rule_id FROM inbox_events WHERE profile_id = ?').all(profileId)).toEqual([
+        { rule_id: 'settlement_notice' }
+      ]);
+    }
+  );
+
   it('keeps zero spot and perp prices invalid for threshold alerts', async () => {
     const { accessToken, profileId } = await loginAs(makeIdentity(37));
     const deviceId = 'fixture_f37_prices';
@@ -503,6 +619,82 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
       marketFetch.mockRestore();
     }
   });
+
+  it.each([
+    { scenario: 'HTTP 503', status: 503, defers: false, providerFailures: 1 },
+    { scenario: 'rejected fetch', status: null, defers: false, providerFailures: 1 },
+    { scenario: 'HTTP 500 before a budget deferral', status: 500, defers: true, providerFailures: 1 },
+    { scenario: 'unknown asset pair', status: 400, defers: false, providerFailures: 0 }
+  ])(
+    'R5 worker counts provider failure and deferral independently for $scenario',
+    async ({ status, defers, providerFailures }) => {
+      const { accessToken, profileId } = await loginAs(makeIdentity(82));
+      const deviceId = 'fixture_r5_provider';
+      await registerWorkerFixtureDevice(accessToken, deviceId);
+      const sync = await req(
+        'PUT',
+        '/v1/rules/sync',
+        {
+          deviceId,
+          rules: [{
+            id: 'r5_provider_rule',
+            kind: 'spot_price_target',
+            category: 'prices',
+            network: 'mainnet',
+            params: { symbol: 'BTC', direction: 'above', targetPrice: '100000' },
+            updatedAt: nowMs
+          }]
+        },
+        accessToken
+      );
+      expect(sync.status).toBe(200);
+      const cursor = d1.db.prepare("SELECT cursor_rule_id FROM cron_progress WHERE job_name = 'evaluator'");
+      if (defers) {
+        d1.db
+          .prepare("INSERT INTO cron_progress (job_name, cursor_profile_id, cursor_rule_id, updated_at) VALUES ('evaluator', ?, 'r5_before', ?)")
+          .run(profileId, nowMs);
+      }
+
+      let elapsedMs = 0;
+      const wallClock = jest.spyOn(Date, 'now').mockImplementation(() => nowMs + elapsedMs);
+      const hosts: string[] = [];
+      const provider = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+        const { hostname } = new URL(String(input));
+        hosts.push(hostname);
+        if (hostname === 'data-api.binance.vision') {
+          if (defers) elapsedMs = 26_000;
+          if (status === null) throw new Error('Fixture transport rejection');
+          return new Response('Fixture provider reply', { status });
+        }
+        if (hostname === 'api.kraken.com') {
+          return Response.json({ error: ['EQuery:Unknown asset pair'] });
+        }
+        throw new Error('Unexpected scheduled provider request');
+      });
+      const info = jest.spyOn(console, 'info').mockImplementation(() => {});
+      try {
+        await runScheduledWorkerFixture();
+        expect(hosts).toEqual(
+          defers ? ['data-api.binance.vision'] : ['data-api.binance.vision', 'api.kraken.com']
+        );
+        if (defers) expect(cursor.get()).toEqual({ cursor_rule_id: 'r5_before' });
+        expect(d1.db.prepare('SELECT event_id FROM inbox_events WHERE profile_id = ?').all(profileId)).toEqual([]);
+        expect(info.mock.calls).toEqual([
+          ['alerts-push scheduled evaluation', {
+            ruleFailures: 0,
+            deliveryFailures: 0,
+            quietHoursSuppressed: 0,
+            providerFailures,
+            budgetDeferrals: defers ? 1 : 0
+          }]
+        ]);
+      } finally {
+        info.mockRestore();
+        provider.mockRestore();
+        wallClock.mockRestore();
+      }
+    }
+  );
 
   it('emits distinct counts from one real scheduled delivery', async () => {
     const { accessToken, profileId } = await loginAs(makeIdentity(39));
