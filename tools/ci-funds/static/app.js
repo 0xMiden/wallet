@@ -1,7 +1,12 @@
 // CI funds page. Reads data.json (scripts/ci-funds/build-data.mjs), then refreshes the EVM balances live from the
 // public nodes named in it. Every text goes in through textContent.
 
+// A gas balance under this is low while no recorded run spent from it yet.
 const LOW_NATIVE = { testnet: 0.01, mainnet: 0.002 };
+// The runs-left estimate averages the spend of this many of the latest runs that read the balance.
+const RUNS_LEFT_WINDOW = 10;
+// A balance with fewer runs left than this is low.
+const LOW_RUNS_LEFT = 5;
 const ETH_PRICE_URL = 'https://api.coinbase.com/v2/prices/ETH-USD/spot';
 
 const state = {
@@ -93,6 +98,53 @@ function explorerLink(account, balance) {
   return chain ? `${chain.explorer}/address/${account.address}` : null;
 }
 
+/** The key build-data.mjs records in a run row's `read` list for one balance. */
+function balanceKey(source, chainId, asset) {
+  return `${source}|${chainId ?? 'miden'}|${asset}`;
+}
+
+/**
+ * The mean spend per run of one balance, in base units, over the latest RUNS_LEFT_WINDOW runs that read it. A run that
+ * read the balance and did not change it counts as a run that spent nothing; a gain (a top-up) counts as no spend.
+ * Undefined when no recorded run read the balance.
+ */
+function meanSpend(key) {
+  const spends = [];
+  for (const run of state.data.runs) {
+    const change = run.changes.find(item => balanceKey(item.source, item.chainId, item.asset) === key);
+    if (!change && !(run.read ?? []).includes(key)) continue;
+    const delta = change ? BigInt(change.delta) : 0n;
+    spends.push(delta < 0n ? -delta : 0n);
+    if (spends.length === RUNS_LEFT_WINDOW) break;
+  }
+  if (spends.length === 0) return undefined;
+  return { mean: spends.reduce((sum, spend) => sum + spend, 0n) / BigInt(spends.length), runs: spends.length };
+}
+
+/**
+ * How many more runs one balance pays for at its mean spend. `runs` is null while no run read it, Infinity when the
+ * runs that did spent none of it.
+ */
+function runsLeft(account, balance) {
+  const spend = meanSpend(balanceKey(account.source, balance.chainId, balance.asset));
+  if (!spend) return { runs: null, sample: 0 };
+  if (spend.mean === 0n) return { runs: Infinity, sample: spend.runs };
+  return { runs: Number(BigInt(balance.amount) / spend.mean), sample: spend.runs };
+}
+
+function formatRunsLeft(left) {
+  if (left.runs === null) return '–';
+  if (left.runs === Infinity) return '∞';
+  return left.runs.toLocaleString('en-US');
+}
+
+/** Low means fewer than LOW_RUNS_LEFT runs left; with no run history, a gas balance under LOW_NATIVE. */
+function isLow(account, balance, left) {
+  if (left.runs !== null) return left.runs < LOW_RUNS_LEFT;
+  const units = toNumber(balance.amount, balance.decimals);
+  return balance.asset === 'native' && units !== null && units > 0 && units < LOW_NATIVE[account.network];
+}
+
 function renderMeta() {
   const meta = document.getElementById('meta');
   meta.replaceChildren(
@@ -118,8 +170,8 @@ function renderAccounts() {
       }, 0);
       const isLive = state.live.has(account.source);
       const body = rows.map(balance => {
-        const units = toNumber(balance.amount, balance.decimals);
-        const low = balance.asset === 'native' && units !== null && units > 0 && units < LOW_NATIVE[account.network];
+        const left = runsLeft(account, balance);
+        const low = isLow(account, balance, left);
         const link = explorerLink(account, balance);
         return el(
           'tr',
@@ -131,7 +183,18 @@ function renderAccounts() {
           ),
           el('td', null, balance.symbol, low ? ' (low)' : ''),
           el('td', { class: 'num' }, formatUnits(balance.amount, balance.decimals)),
-          el('td', { class: 'num muted' }, formatUsd(usdOf(balance.amount, balance.decimals, balance.usd)))
+          el('td', { class: 'num muted' }, formatUsd(usdOf(balance.amount, balance.decimals, balance.usd))),
+          el(
+            'td',
+            {
+              class: 'num',
+              title:
+                left.sample === 0
+                  ? 'No recorded run read this balance yet.'
+                  : `Mean spend of the last ${left.sample} run${left.sample === 1 ? '' : 's'} that read it.`
+            },
+            formatRunsLeft(left)
+          )
         );
       });
       return el(
@@ -164,7 +227,8 @@ function renderAccounts() {
                   el('th', null, 'Chain'),
                   el('th', null, 'Token'),
                   el('th', { class: 'num' }, 'Amount'),
-                  el('th', { class: 'num' }, 'USD')
+                  el('th', { class: 'num' }, 'USD'),
+                  el('th', { class: 'num' }, 'Runs left')
                 )
               ),
               el('tbody', null, ...body)

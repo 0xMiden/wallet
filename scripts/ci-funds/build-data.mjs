@@ -66,12 +66,17 @@ export function runRow(start, end) {
   }
 
   const changes = [];
+  /** Every balance both snapshots read, changed or not: a run that spent none of a token still counts toward the
+   * page's runs-left estimate for it. */
+  const read = [];
   const unread = new Set();
   for (const account of end.accounts) {
     for (const error of account.errors) unread.add(`${account.label}: ${error}`);
     for (const balance of account.balances) {
-      const prior = before.get(balanceKey(account, balance));
+      const key = balanceKey(account, balance);
+      const prior = before.get(key);
       if (!prior) continue;
+      read.push(key);
       const delta = BigInt(balance.amount) - BigInt(prior.balance.amount);
       if (delta === 0n) continue;
       changes.push({
@@ -111,6 +116,7 @@ export function runRow(start, end) {
     endedAt: end.takenAt,
     networks: [...new Set(end.accounts.map(account => account.network))],
     changes,
+    read,
     unread: [...unread]
   };
 }

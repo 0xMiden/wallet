@@ -60,6 +60,15 @@ test('a run row holds each changed balance as end less start', () => {
   assert.deepEqual(row.networks, ['testnet']);
 });
 
+test('a run row lists every balance both snapshots read, the unchanged ones too', () => {
+  const row = runRow(
+    snapshot('start', '2026-12-11T10:00:00Z', { native: '1000', '0xusdc': '5000000' }),
+    snapshot('end', '2026-12-11T10:30:00Z', { native: '1000', '0xusdc': '3500000', '0xnew': '1' })
+  );
+  assert.ok(row);
+  assert.deepEqual(row.read, ['testnet-usdcx-harness-evm|5042002|native', 'testnet-usdcx-harness-evm|5042002|0xusdc']);
+});
+
 test('a token that one snapshot could not read gives no change, and the error is kept', () => {
   const row = runRow(
     snapshot('start', '2026-12-11T10:00:00Z', { native: '1000' }),

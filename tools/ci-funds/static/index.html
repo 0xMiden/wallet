@@ -62,7 +62,10 @@
           a test moved to Miden count as spent from the key; a top-up during a run shows as a gain. USDC and USDCX count
           as one dollar; ETH, on an EVM chain or on Miden, is priced at the current Coinbase spot price, not the price
           on the day. Other Miden tokens have no price yet. Testnet amounts are test funds and carry no value; their USD
-          column shows what the same amounts would cost.
+          column shows what the same amounts would cost. Runs left is each balance divided by the mean spend of the last
+          10 recorded runs that read it (– means no run read it yet, ∞ that those runs spent none of it). A balance is
+          low with fewer than 5 runs left; before any run read it, a gas balance is low under 0.01 ETH on testnet or
+          0.002 ETH on mainnet.
         </p>
       </section>
     </main>
