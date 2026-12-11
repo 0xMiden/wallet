@@ -87,9 +87,6 @@ final class BreadRedPacketUITests: XCTestCase {
         XCTAssertTrue(memo.exists, "The envelope must show the memo")
         attachScreenshot(name: "ios-sealed-envelope", app: app)
         Thread.sleep(forTimeInterval: 3)
-        if #available(iOS 16.4, *) {
-            app.open(URL(string: "com.miden.wallet://demo-stage-packet")!)
-        }
 
         let discordPredicate = NSPredicate(format: "label CONTAINS[c] 'discord'")
         XCTAssertEqual(

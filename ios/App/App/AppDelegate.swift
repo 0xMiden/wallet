@@ -6,7 +6,23 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     var window: UIWindow?
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        // Override point for customization after application launch.
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("--red-packet-demo") {
+            let now = Date().timeIntervalSince1970
+            let packet = StagedRedPacket(
+                id: "demo-gift", packId: "demo-gift", shareUrl: "https://example.invalid/claim#demo",
+                mode: "group", network: "testnet", slotCount: 2, slotIndex: 0,
+                amountDisplay: "10", symbol: "USDCx", memo: "A little thank-you",
+                hasFeeDust: false, createdAtEpochSec: now, expiresAtEpochSec: now + 900
+            )
+            do {
+                try AppGroupRedPacketStore().stage(packet, now: now)
+                NSLog("Red Packet demo gift staged successfully")
+            } catch {
+                NSLog("Could not stage the simulator demo packet: %@", String(describing: error))
+            }
+        }
+        #endif
         return true
     }
 

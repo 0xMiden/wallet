@@ -118,7 +118,11 @@ jobs:
               REC_PID=""
             fi
           }
-          trap stop_recording EXIT
+          finish() {
+            stop_recording
+            xcrun simctl spawn "$UDID" log show --last 10m --predicate 'eventMessage CONTAINS "simulator demo packet" OR eventMessage CONTAINS "Red Packet demo gift staged"' || true
+          }
+          trap finish EXIT
           if [[ "${{ github.event_name == 'pull_request' || inputs.record_demo_mp4 == true }}" == "true" ]]; then
             mkdir -p demo-video/ios
             xcrun simctl io "$UDID" recordVideo --codec=h264 --force demo-video/ios/ios-demo.mp4 &
