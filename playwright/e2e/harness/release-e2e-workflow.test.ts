@@ -291,7 +291,7 @@ describe('Release E2E gate on nightly-e2e and all active suites', () => {
   it('polls dispatched run IDs, checks their SHAs, and fails unless all active suites succeed', () => {
     expect(GATE_SCRIPT).toContain('?.workflow_run_id');
     expect(GATE_SCRIPT).toContain('String(entry.run.databaseId)');
-    expect(GATE_SCRIPT).toContain('entry.shaMismatch = headSha !== targetSha;');
+    expect(GATE_SCRIPT).toContain('entry.shaMismatch = testedSha !== targetSha;');
     expect(GATE_SCRIPT).toContain("entry.run.status !== 'completed'");
     expect(GATE_SCRIPT).toContain("entry.run.conclusion !== 'success'");
     expect(GATE_SCRIPT).toContain('if (!result.passed) {');
