@@ -29,3 +29,15 @@ describe('funded Markets account entry', () => {
     expect(spec).toContain('openMainnetMarketsSidebar');
   });
 });
+
+describe('funded Markets startup safeguards', () => {
+  it.each(['perps', 'predictions'])('requires a published wallet sync before %s funding', venue => {
+    const spec = readFileSync(resolve(__dirname, `../tests/mainnet/mainnet-${venue}-loop.spec.ts`), 'utf8');
+    expect(spec).toContain('await waitForMarketsFundingAccount(page, restoredAfter)');
+  });
+
+  it('keeps recovery words out of automation input logs', () => {
+    const entry = readFileSync(resolve(__dirname, '../helpers/import-wallet.ts'), 'utf8');
+    expect(entry).not.toMatch(/\.fill\(seed\[/);
+  });
+});
