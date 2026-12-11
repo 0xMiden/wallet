@@ -1,5 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 
+import { PERPS_PREFS_STORAGE_KEY } from 'lib/perps/config';
 import type { PerpsExchangeClient } from 'lib/perps/exchange-client';
 import type { PerpsInfoClient } from 'lib/perps/info-client';
 import { usePerpsStore } from 'lib/perps/store';
@@ -52,6 +53,11 @@ jest.mock('lib/perps/signing', () => ({
   buildWalletPerpsSigner: () => ({
     perpsListBurners: (...args: unknown[]) => mockListBurners(...args)
   })
+}));
+
+jest.mock('lib/miden/back/safe-storage', () => ({
+  ...jest.requireActual<typeof import('lib/miden/back/safe-storage')>('lib/miden/back/safe-storage'),
+  readVaultMarkerFingerprint: jest.fn().mockResolvedValue('synthetic-reconciler-vault-fingerprint')
 }));
 
 jest.mock('lib/platform/storage-adapter', () => ({
@@ -954,6 +960,7 @@ describe('usePerpsTransferReconciler', () => {
       { initialProps: { acc: 'acc-hook', snap: readySnapshot() } }
     );
     await waitFor(() => expect(typeof releaseHookPrefs).toBe('function'));
+    expect(mockStorageGet).toHaveBeenLastCalledWith([PERPS_PREFS_STORAGE_KEY]);
     let dexieQueriedAfterPrefs = false;
     dexieDelay = async () => {
       dexieQueriedAfterPrefs = true;
