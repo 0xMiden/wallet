@@ -27,7 +27,7 @@ import {
   RANGE_BOUND,
   yieldToEventLoop
 } from './db/index-query';
-import { stageOnlyRows } from './db/stage-only-writes';
+import { rewardsNeutralRows } from './db/rewards-neutral-writes';
 import {
   canSupplyRecipientEvidence,
   IPerpsTransfer,
@@ -56,7 +56,7 @@ export enum Table {
 }
 
 type RewardsEvidenceSource = Table.Transactions | Table.PerpsTransfers | Table.PredictionsTransfers;
-const stageOnlyRequests = new WeakSet<object>();
+const rewardsNeutralRequests = new WeakSet<object>();
 
 interface RewardsEvidenceRevision {
   revision: number;
@@ -222,7 +222,10 @@ const reviseTransactionPut = (
       ...(changeSpec && { changeSpec })
     };
     // A rewritten request can contain changes from a hook, so it must invalidate Rewards.
-    if (req.values.length === 1 && stageOnlyRows.delete(req.values[0])) stageOnlyRequests.add(request);
+    if (req.values.length > 0 && req.values.every(row => rewardsNeutralRows.has(row))) {
+      req.values.forEach(row => rewardsNeutralRows.delete(row));
+      rewardsNeutralRequests.add(request);
+    }
     return coreTable.mutate(request);
   };
   const perKey = req.updates;
@@ -640,7 +643,7 @@ function installRewardsEvidenceRevisions(target: Dexie): void {
           mutate(req) {
             // Upgrade transactions start before this schema exists and cannot have a live Rewards reader.
             const revisions = writes.get(req.trans);
-            if (!revisions || recipientProjectionWrites.has(req.trans) || stageOnlyRequests.has(req)) {
+            if (!revisions || recipientProjectionWrites.has(req.trans) || rewardsNeutralRequests.has(req)) {
               return table.mutate(req);
             }
             let revision = revisions.get(name);
