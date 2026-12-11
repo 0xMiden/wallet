@@ -5,7 +5,6 @@ import { join } from 'node:path';
 import { parseBridgeConfig } from '../../../../src/lib/remote-config/schema';
 import { expect, test } from '../../fixtures/two-wallets';
 import { pendingNoteTotal, vaultBalanceByFaucetId, walletDiscoveredNativeFaucetId } from '../../helpers/balance-truth';
-import { setEligibilityFixtureState } from '../../helpers/feature-eligibility';
 import { readTransactionRows, TxStatus, type TransactionRowSnapshot } from '../../helpers/history';
 import { loadMainnetDocument, openPlainAccount } from '../../helpers/mainnet-bridge-run';
 import {
@@ -256,7 +255,6 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
       throw new Error('Published Wallet mainnet configuration must enable Predictions and its extension funding route');
     }
     const quoteUrl = `${funding.serviceUrl}/v0/quote`;
-    await setEligibilityFixtureState('allowed');
 
     await openPlainAccount(walletA);
     const nativeFaucetId = await walletDiscoveredNativeFaucetId(page);
