@@ -1,6 +1,6 @@
-import Darwin
 import Messages
 import UIKit
+import notify
 
 #if BREAD_MESSAGES_CONTROLLER_TESTS
 @testable import App
