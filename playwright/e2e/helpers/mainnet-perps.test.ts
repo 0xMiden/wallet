@@ -20,6 +20,14 @@ describe('mainnet perps E2E helpers', () => {
     );
   });
 
+  it('observes mainnet eligibility and receipt through the production wallet', () => {
+    const spec = readFileSync(join(__dirname, '../tests/mainnet/mainnet-perps-loop.spec.ts'), 'utf8');
+    expect(spec).not.toContain('setEligibilityFixtureState');
+    const receipt = spec.split("key: 'usable_receipt'")[1];
+    expect(receipt).toBeDefined();
+    expect(receipt).not.toMatch(/triggerSync|refreshBalances|claimAllNotes/);
+  });
+
   it('parses deposit quote fee and estimated trading margin across minus formats', () => {
     expect(parsePerpsDepositQuote('Bridge fee -$0.33 Estimated trading margin $6.67')).toEqual({
       feeUsd: 0.33,
