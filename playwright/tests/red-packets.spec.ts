@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { SIDEBAR_SYNC_VAULT_KEY, sidebarVaultProof } from '../../src/lib/extension/sidebar-home-cache';
 import { encodeClaimLinkUrl, parseClaimLinkUrl } from '../../src/lib/miden/claim-links/payload';
 import type { IClaimPacketRecord } from '../../src/lib/miden/claim-links/types';
-import type { ITransaction } from '../../src/lib/miden/db/types';
+import { ITransactionStatus, type ITransaction } from '../../src/lib/miden/db/types';
 import { TEST_SWAP_PAIRS_RESPONSE, TEST_TOKEN_IMIDEN } from '../../src/lib/miden/swap/testing/registry';
 import type { SyncData } from '../../src/lib/shared/types';
 import { IMPORTED_WALLET_PASSWORD, importWallet } from '../e2e/helpers/import-wallet';
@@ -170,6 +170,56 @@ test('Chrome CommandShell queues Red Packet creation and claim, previews the sea
     await page.getByTestId('red-packet-slots-input').fill('3');
     await page.getByTestId('red-packet-memo-input').fill('Lunar New Year Gift https://phish.test');
     expect(await page.getByText(/discord/i).count()).toBe(0);
+
+    // The mock vault balance above is a UI fixture. Simulate settlement for the exact created send row
+    // before returning it to the page, while leaving the real create request and claim admission in place.
+    await page.evaluate(completedStatus => {
+      type WalletTestRequest = (
+        message: { type: string },
+        options?: unknown
+      ) => Promise<{
+        type: string;
+        result?: { txId: string; packetRecord: { packId: string } };
+      }>;
+      const { __TEST_INTERCOM__: intercom } = window as unknown as {
+        __TEST_INTERCOM__: { request: WalletTestRequest };
+      };
+      const request = intercom.request.bind(intercom);
+      intercom.request = async (message, options) => {
+        const response = await request(message, options);
+        const result = response.result;
+        if (response.type !== 'QUEUE_CLAIM_PACKET_CREATE_RESPONSE' || !result) return response;
+
+        await new Promise<void>((resolve, reject) => {
+          const open = indexedDB.open('TridentMain');
+          open.onerror = () => reject(open.error);
+          open.onsuccess = () => {
+            const db = open.result;
+            const tx = db.transaction('transactions', 'readwrite');
+            const store = tx.objectStore('transactions');
+            const get = store.get(result.txId);
+            tx.oncomplete = () => {
+              db.close();
+              resolve();
+            };
+            tx.onabort = () => {
+              db.close();
+              reject(tx.error ?? new Error('The mock packet funding row is missing'));
+            };
+            get.onsuccess = () => {
+              const row: ITransaction | undefined = get.result;
+              if (row?.type !== 'send' || row.extraInputs?.claimPacket?.packId !== result.packetRecord.packId) {
+                tx.abort();
+                return;
+              }
+              store.put({ ...row, status: completedStatus });
+            };
+          };
+        });
+
+        return response;
+      };
+    }, ITransactionStatus.Completed);
 
     await page.getByTestId('create-red-packet-submit').click();
 
