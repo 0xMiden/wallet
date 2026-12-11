@@ -6,6 +6,10 @@ import { usePerpsStore } from 'lib/perps/store';
 
 import { TradingAddressSwitcher } from '../TradingAddressSwitcher';
 
+jest.mock('lib/markets/hooks', () => ({
+  useHideBalances: jest.fn(() => false),
+  formatPrivateAmount: (val: string, hide: boolean) => (hide ? '••••••' : val)
+}));
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, vars?: Record<string, unknown>) => (vars ? `${key}:${JSON.stringify(vars)}` : key)
@@ -152,5 +156,15 @@ describe('TradingAddressSwitcher', () => {
     render(<TradingAddressSwitcher open onOpenChange={jest.fn()} accountPublicKey="mid1acct" />);
     expect(screen.getByTestId('perps-create-burner-button')).toBeDisabled();
     expect(screen.getByText('perpsCreateAddressCapReached')).toBeInTheDocument();
+  });
+
+  it('redacts burner equity when hideBalances is enabled', () => {
+    const hooks = jest.requireMock('lib/markets/hooks') as { useHideBalances: jest.Mock };
+    hooks.useHideBalances.mockReturnValue(true);
+
+    render(<TradingAddressSwitcher open onOpenChange={jest.fn()} accountPublicKey="mid1acct" />);
+    expect(screen.getAllByText('••••••').length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByText('$250.00')).not.toBeInTheDocument();
+    hooks.useHideBalances.mockReturnValue(false);
   });
 });

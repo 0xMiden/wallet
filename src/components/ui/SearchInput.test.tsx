@@ -183,6 +183,28 @@ describe('SearchInput — Enter/onSubmit handling', () => {
     expect(notPrevented).toBe(false);
   });
 
+  it('leaves Escape to the input method while composing', () => {
+    const onEscape = jest.fn();
+    render(<SearchInput value="q" onChange={jest.fn()} onEscape={onEscape} />);
+
+    expect(fireEvent.keyDown(getInput(), { key: 'Escape', isComposing: true })).toBe(true);
+    expect(fireEvent.keyDown(getInput(), { key: 'Escape', keyCode: 229 })).toBe(true);
+    expect(onEscape).not.toHaveBeenCalled();
+
+    expect(fireEvent.keyDown(getInput(), { key: 'Escape' })).toBe(false);
+    expect(onEscape).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips the IME commit but still submits a Gboard Enter key', () => {
+    const onSubmit = jest.fn();
+    render(<SearchInput value="q" onChange={jest.fn()} onSubmit={onSubmit} />);
+
+    expect(fireEvent.keyDown(getInput(), { key: 'Enter', keyCode: 229 })).toBe(true);
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(fireEvent.keyDown(getInput(), { key: 'Enter', keyCode: 13, isComposing: true })).toBe(false);
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+  });
+
   it('ignores non-Enter keys while onSubmit is provided', () => {
     const onSubmit = jest.fn();
     render(<SearchInput value="q" onChange={jest.fn()} onSubmit={onSubmit} />);
@@ -290,5 +312,19 @@ describe('SearchInput — Escape', () => {
     fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' });
     expect(onSubmit).toHaveBeenCalledTimes(1);
     expect(onEscape).not.toHaveBeenCalled();
+  });
+
+  it('forwards external inputRef stably across rerenders', () => {
+    const ref: React.MutableRefObject<HTMLInputElement | null> = { current: null };
+    const { rerender } = render(<SearchInput value="" onChange={jest.fn()} inputRef={ref} />);
+    const firstNode = ref.current;
+    expect(firstNode).toBe(screen.getByRole('textbox'));
+
+    rerender(<SearchInput value="eth" onChange={jest.fn()} inputRef={ref} />);
+    expect(ref.current).toBe(firstNode);
+    expect(getInput()).toBe(firstNode);
+    expect(firstNode?.isConnected).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: /clear/i }));
+    expect(document.activeElement).toBe(firstNode);
   });
 });

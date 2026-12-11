@@ -4,11 +4,20 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 import { PageActiveContext } from 'app/layouts/page-active';
 import { durations } from 'lib/animation';
+import { getStorageProvider } from 'lib/platform/storage-adapter';
+import { VAULT_KEY_PASSWORD_STORAGE_KEY } from 'lib/platform-auth/types';
 import { computeMaxBuyShares, computeOrderReservationUsd, computeOutcomeMarketLimitCap } from 'lib/predictions/math';
-import { usePredictionsStore } from 'lib/predictions/store';
+import { buildPredictionsPrefsStorageKey, usePredictionsStore } from 'lib/predictions/store';
+import { WalletStatus } from 'lib/shared/types';
+import { useWalletStore } from 'lib/store';
 import { navigate } from 'lib/woozie';
 
+import { seedPredictionsBalancePrivacy } from '../../../../test/fixtures/predictions-screen-storage';
 import { PredictionsOrderEntry } from '../PredictionsOrderEntry';
+
+jest.mock('webextension-polyfill', () =>
+  jest.requireActual('../../../../test/fixtures/predictions-screen-storage').makePredictionsScreenBrowserMock()
+);
 
 let mockOrderSearch = '?side=0&action=buy';
 jest.mock('react-i18next', () => ({
@@ -94,10 +103,26 @@ jest.mock('../usePredictionsRuntime', () => ({
   usePredictionsRuntime: () => mockRuntime
 }));
 
+const TEST_PREFS_SCOPE = { accountPublicKey: 'mid1acct', networkScope: 'testnet' };
+const TEST_PREFS_SCOPE_KEY = buildPredictionsPrefsStorageKey(
+  TEST_PREFS_SCOPE.accountPublicKey,
+  TEST_PREFS_SCOPE.networkScope
+);
+
+async function hydrateUnacceptedTerms(builderFeeConsentedByAddress: Record<string, number> = {}) {
+  await getStorageProvider().set({
+    [TEST_PREFS_SCOPE_KEY]: { slippageBps: 500, builderFeeConsentedBps: 10, builderFeeConsentedByAddress },
+    [VAULT_KEY_PASSWORD_STORAGE_KEY]: 'fixture-vault-binding'
+  });
+  await usePredictionsStore.getState().hydratePrefs(TEST_PREFS_SCOPE);
+}
+
 describe('PredictionsOrderEntry', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     jest.clearAllMocks();
+    await seedPredictionsBalancePrivacy();
     mockOrderSearch = '?side=0&action=buy';
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'mid1acct' } as never });
     mockRuntime = {
       closeOnly: false,
       predictionsConfig: BASE_RUNTIME_CONFIG,
@@ -117,6 +142,8 @@ describe('PredictionsOrderEntry', () => {
     act(() => {
       usePredictionsStore.setState({
         acceptedTermsVersion: '1',
+        prefsScopeKey: TEST_PREFS_SCOPE_KEY,
+        prefsHydratedScopeKey: TEST_PREFS_SCOPE_KEY,
         slippageBps: 500,
         builderFeeConsentedBps: 10,
         builderFeeConsentedByAddress: {},
@@ -317,6 +344,7 @@ describe('PredictionsOrderEntry', () => {
     act(() => {
       usePredictionsStore.setState({
         acceptedTermsVersion: undefined,
+        prefsHydratedScopeKey: null,
         burners: [...burners, second],
         activeBurnerIndex: second.index,
         burnerSnapshots: {
@@ -327,14 +355,12 @@ describe('PredictionsOrderEntry', () => {
       });
     });
 
+    await act(() => hydrateUnacceptedTerms({ [burners[0]!.address]: 10 }));
     render(<PredictionsOrderEntry outcomeId={101} />);
-    fireEvent.change(screen.getByTestId('predictions-shares-input'), { target: { value: '25' } });
-    const submit = screen.getByTestId('predictions-order-submit');
-    await waitFor(() => expect(submit).toBeEnabled());
+    expect(screen.queryByTestId('predictions-order-submit')).not.toBeInTheDocument();
 
     jest.useFakeTimers();
     try {
-      fireEvent.click(submit, { detail: 0 });
       expect(screen.getByTestId('predictions-onboarding')).toBeInTheDocument();
       expect(mockApproveBuilderFee).not.toHaveBeenCalled();
       expect(mockPlaceOrder).not.toHaveBeenCalled();
@@ -346,6 +372,9 @@ describe('PredictionsOrderEntry', () => {
     } finally {
       jest.useRealTimers();
     }
+    fireEvent.change(await screen.findByTestId('predictions-shares-input'), { target: { value: '25' } });
+    const submit = screen.getByTestId('predictions-order-submit');
+    await waitFor(() => expect(submit).toBeEnabled());
     fireEvent.click(submit, { detail: 0 });
     await waitFor(() =>
       expect(mockApproveBuilderFee).toHaveBeenCalledWith(
@@ -649,5 +678,31 @@ describe('PredictionsOrderEntry', () => {
     await waitFor(() => expect(mockFetchMergedOrderBook).toHaveBeenCalledTimes(2));
     expect(mockSubscribeOutcomeBook).toHaveBeenCalledTimes(2);
     unmount();
+  });
+
+  it('shows Skeleton while prefs hydrate and enforces fail-closed onboarding on Buy when terms are unaccepted', async () => {
+    act(() => {
+      usePredictionsStore.setState({
+        acceptedTermsVersion: undefined,
+        prefsScopeKey: TEST_PREFS_SCOPE_KEY,
+        prefsHydratedScopeKey: null
+      });
+    });
+
+    render(<PredictionsOrderEntry outcomeId={101} />);
+    expect(screen.getByTestId('predictions-order-loading')).toBeInTheDocument();
+    expect(screen.queryByTestId('predictions-onboarding')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('predictions-order-submit')).not.toBeInTheDocument();
+
+    await act(() => hydrateUnacceptedTerms());
+
+    expect(screen.getByTestId('predictions-onboarding')).toBeInTheDocument();
+    expect(screen.queryByTestId('predictions-order-submit')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('predictions-onboarding-consent'));
+    expect(screen.queryByTestId('predictions-order-submit')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('predictions-onboarding-continue'));
+    expect(screen.queryByTestId('predictions-onboarding')).not.toBeInTheDocument();
+    expect(screen.getByTestId('predictions-order-submit')).toBeInTheDocument();
   });
 });

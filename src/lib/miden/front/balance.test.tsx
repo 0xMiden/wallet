@@ -31,7 +31,7 @@ jest.mock('./storage', () => {
   return {
     ...actual,
     fetchFromStorage: jest.fn(),
-    onStorageChanged: jest.fn(() => Object.assign(() => {}, { attached: Promise.resolve() }))
+    onStorageChanged: jest.fn(() => Object.assign(() => {}, { attached: Promise.resolve(true) }))
   };
 });
 
@@ -1235,9 +1235,7 @@ describe('extension balance read failures and retries', () => {
     jest.clearAllMocks();
     jest.mocked(isExtension).mockReturnValue(true);
     jest.mocked(fetchFromStorage).mockResolvedValue(null);
-    jest
-      .mocked(onStorageChanged)
-      .mockReturnValue(Object.assign(() => {}, { attached: Promise.resolve() }) as ReturnType<typeof onStorageChanged>);
+    jest.mocked(onStorageChanged).mockReturnValue(Object.assign(() => {}, { attached: Promise.resolve(true) }));
     useWalletStore.setState({
       balances: {},
       balancesLoading: {},

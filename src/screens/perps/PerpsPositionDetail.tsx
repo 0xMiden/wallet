@@ -2,6 +2,7 @@ import React, { FC, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
+import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
 import { Icon, IconName } from 'app/icons/v2';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import { Button, ButtonVariant, Card, MetricCard, Notice, Pill, PositionHealthBar } from 'components/ui';
@@ -9,12 +10,13 @@ import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { parseAlertDeepLink } from 'lib/alerts/deep-link';
 import { buildAlertScopeKey, useAlertsStore } from 'lib/alerts/store';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
+import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { classifyPositionHealth, computeDistanceToLiqPct, lookupPerpsMid } from 'lib/perps/margin';
 import { usePerpsStore } from 'lib/perps/store';
 import { useWalletStore } from 'lib/store';
 import { cn } from 'lib/ui/util';
-import { goBack, HistoryAction, navigate } from 'lib/woozie';
+import { HistoryAction, navigate } from 'lib/woozie';
 import { AlertBellButton } from 'screens/alerts/AlertBellButton';
 import { CrossMarginRescueDrawer } from 'screens/alerts/CrossMarginRescueDrawer';
 import { QuickAlertDrawer } from 'screens/alerts/QuickAlertDrawer';
@@ -38,9 +40,11 @@ export interface PerpsPositionDetailProps {
  * TP/SL editing, and privacy-preserving Canvas2D PnL sharing.
  */
 export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
+  const handleBack = useBackWithFallback('/markets/perps');
   const { t } = useTranslation();
   const { closeOnly, accountPublicKey, exchangeClient, refreshSnapshot } = usePerpsRuntime();
   const command = useFlowPresentation() === 'command';
+  const hideBalances = useHideBalances();
 
   const markets = usePerpsStore(state => state.markets);
   const mids = usePerpsStore(state => state.mids);
@@ -94,13 +98,14 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
 
   useRefreshBurnerSnapshot(activeBurner?.index, refreshSnapshot);
 
+  const sziNum = Number(position?.szi);
   useEffect(() => {
     const rawRoute = `${location.pathname}${location.search ?? ''}`;
     const parsed = parseAlertDeepLink(rawRoute);
     if (parsed.alertId) {
       markInboxRead(alertScope, parsed.alertId);
     }
-    if (!position || !market || !activeBurner) return;
+    if (!position || !market || !activeBurner || !Number.isFinite(sziNum) || sziNum === 0) return;
     if (!parsed.action || handledActionRef.current === rawRoute) return;
     handledActionRef.current = rawRoute;
 
@@ -116,15 +121,15 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
       }
     }
     navigate(location.pathname, HistoryAction.Replace);
-  }, [activeBurner, alertScope, location.pathname, location.search, market, markInboxRead, position]);
+  }, [activeBurner, alertScope, location.pathname, location.search, market, markInboxRead, position, sziNum]);
 
-  if (!position || !market || !activeBurner) {
+  if (!position || !market || !activeBurner || !Number.isFinite(sziNum) || sziNum === 0) {
     return (
       <SubPageLayout
         data-testid="perps-position"
         data-coin={coin}
         title={t('perpsPositionTitle', { coin })}
-        onBack={goBack}
+        onBack={handleBack}
       >
         <div className="rounded-2xl bg-fill p-6 text-center text-body-sm text-muted">
           {t('perpsPositionNotFound', { coin })}
@@ -133,7 +138,6 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
     );
   }
 
-  const sziNum = Number(position.szi);
   const isLong = sziNum > 0;
   const markPx = lookupPerpsMid(mids, resolvedCoin, coin) ?? market.markPx;
   const pnl = Number(position.unrealizedPnl);
@@ -171,7 +175,7 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
       data-testid="perps-position"
       data-coin={resolvedCoin}
       title={t('perpsPositionTitle', { coin: resolvedCoin })}
-      onBack={goBack}
+      onBack={handleBack}
       headerActions={
         command ? undefined : (
           <div className="flex items-center gap-2">
@@ -197,7 +201,7 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
             {sideLevText}
           </Pill>
           <div className="flex items-center gap-2">
-            <span className="text-caption text-muted">{`${t('perpsShareRoiLabel')}: ${roeText}`}</span>
+            <span className="text-caption text-muted">{`${t('perpsShareRoiLabel')}: ${formatPrivateAmount(roeText, hideBalances)}`}</span>
             {command && (
               <>
                 {alertBell}
@@ -208,9 +212,12 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
         </div>
 
         <div
-          className={cn('text-display tabular-nums', pnl >= 0 ? 'text-positive-tint-ink' : 'text-negative-tint-ink')}
+          className={cn(
+            'text-display tabular-nums',
+            hideBalances ? 'text-muted' : pnl >= 0 ? 'text-positive-tint-ink' : 'text-negative-tint-ink'
+          )}
         >
-          {pnlText}
+          {formatPrivateAmount(pnlText, hideBalances)}
         </div>
 
         <PositionHealthBar
@@ -221,15 +228,18 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
         />
 
         <div className="grid grid-cols-2 gap-2">
-          <MetricCard label={t('perpsPositionSizeLabel')} value={absSizeDisplay} />
-          <MetricCard label={t('perpsMarginLabel')} value={formatUsdDisplay(position.marginUsed)} />
+          <MetricCard label={t('perpsPositionSizeLabel')} value={formatPrivateAmount(absSizeDisplay, hideBalances)} />
+          <MetricCard
+            label={t('perpsMarginLabel')}
+            value={formatPrivateAmount(formatUsdDisplay(position.marginUsed), hideBalances)}
+          />
           <MetricCard label={t('perpsEntryPriceLabel')} value={formatUsdDisplay(position.entryPx)} />
           <MetricCard label={t('perpsMarkPrice')} value={formatUsdDisplay(markPx)} />
           <MetricCard
             label={t('perpsEstLiqPrice')}
             value={position.liquidationPx ? formatUsdDisplay(position.liquidationPx) : t('perpsNoLiqRisk')}
           />
-          <MetricCard label={t('perpsFundingSinceOpen')} value={fundingSinceOpen} />
+          <MetricCard label={t('perpsFundingSinceOpen')} value={formatPrivateAmount(fundingSinceOpen, hideBalances)} />
         </div>
       </Card>
 

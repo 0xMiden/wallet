@@ -48,19 +48,26 @@ export const Toggle: FC<ToggleProps> = ({
         onCheckedChange(next);
       }}
       className={cn(
-        'peer inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border border-transparent p-0.5 outline-none transition-colors',
+        'peer -my-2.5 inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-full outline-none',
         'focus-visible:ring-2 focus-visible:ring-accent-primary focus-visible:ring-offset-2 focus-visible:ring-offset-page',
         'disabled:cursor-default disabled:opacity-40',
-        checked ? accentClasses.bg : 'bg-fill-pressed',
         className
       )}
     >
-      <SwitchPrimitive.Thumb
+      <span
+        aria-hidden="true"
         className={cn(
-          'pointer-events-none block size-5 rounded-full bg-page shadow-raised transition-transform',
-          checked ? 'translate-x-5' : 'translate-x-0'
+          'inline-flex h-6 w-11 items-center rounded-full border border-transparent p-0.5 transition-colors',
+          checked ? accentClasses.bg : 'bg-fill-pressed'
         )}
-      />
+      >
+        <SwitchPrimitive.Thumb
+          className={cn(
+            'pointer-events-none block size-5 rounded-full bg-page shadow-raised transition-transform',
+            checked ? 'translate-x-5' : 'translate-x-0'
+          )}
+        />
+      </span>
     </SwitchPrimitive.Root>
   );
 };
