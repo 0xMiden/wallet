@@ -11,14 +11,14 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 9160393c0730c37f3d9792e21518034776549dea
+          ref: 691b331a22e4b2b912b0cafa85af10e13813dd51
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
       - name: Verify release dispatch and Android receipt checks
         run: |
-          test "$(git rev-parse HEAD)" = 9160393c0730c37f3d9792e21518034776549dea
+          test "$(git rev-parse HEAD)" = 691b331a22e4b2b912b0cafa85af10e13813dd51
           node --test scripts/ci/e2e-live-push.test.mjs scripts/ci/release-e2e-gate.test.mjs
       - name: Check live relay configuration prerequisites
         run: |
