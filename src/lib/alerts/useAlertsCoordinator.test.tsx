@@ -288,6 +288,33 @@ describe('useAlertsCoordinator', () => {
     );
   }
 
+  it('retries pending Snoozes on native polls with an empty inbox', async () => {
+    jest.useFakeTimers();
+    mockIsMobile = true;
+    useAlertsStore.setState({ hydrated: true });
+    useAlertsStore.getState().setPreferences({ enabled: true, remotePushOptIn: true });
+    const dispatcher = jest.requireActual<typeof import('./dispatcher')>('./dispatcher');
+    const settle = jest.spyOn(dispatcher, 'settlePendingOsSnoozes').mockResolvedValue(undefined);
+    const view = render(<CoordinatorHarness />);
+    try {
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(400);
+      });
+      expect(mockFetchInbox).toHaveBeenCalledTimes(1);
+      expect(settle).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(60_100);
+      });
+      expect(mockFetchInbox).toHaveBeenCalledTimes(2);
+      expect(settle).toHaveBeenCalledTimes(2);
+    } finally {
+      view.unmount();
+      settle.mockRestore();
+      jest.useRealTimers();
+    }
+  });
+
   it('pauses a synced rule without sending a truncated snapshot when the profile exceeds capacity', async () => {
     jest.useFakeTimers();
     useAlertsStore.setState({ hydrated: true });
