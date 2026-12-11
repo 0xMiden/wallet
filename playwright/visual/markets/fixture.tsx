@@ -23,17 +23,6 @@ import { buildWatchlistStorageKey, type PersistedWatchlistData } from '../../../
 import { usePerpsStore } from '../../../src/lib/perps/store';
 import { buildPredictionsPrefsStorageKey, usePredictionsStore } from '../../../src/lib/predictions/store';
 
-type SnapshotPhase = 'pending' | 'resolved';
-
-declare global {
-  interface Window {
-    __marketsVisual?: {
-      setPerpsPhase: (phase: SnapshotPhase) => void;
-      setPredictionsPhase: (phase: SnapshotPhase) => void;
-    };
-  }
-}
-
 export function seedMarketsFixtureStores(mode: VisualFixtureMode = getVisualFixtureMode()): void {
   const onboarding = mode === 'onboarding';
   const loading = mode === 'loading';

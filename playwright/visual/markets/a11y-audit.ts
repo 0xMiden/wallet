@@ -121,9 +121,9 @@ function contrastFailuresFromShots(
     for (let x = 0; x < width; x += 1) {
       const back = (y * backdrop.width + x) * backdrop.channels;
       const ink = (y * glyph.width + x) * glyph.channels;
-      const red = glyph.data[ink] - backdrop.data[back];
-      const green = glyph.data[ink + 1] - backdrop.data[back + 1];
-      const blue = glyph.data[ink + 2] - backdrop.data[back + 2];
+      const red = (glyph.data[ink] ?? 0) - (backdrop.data[back] ?? 0);
+      const green = (glyph.data[ink + 1] ?? 0) - (backdrop.data[back + 1] ?? 0);
+      const blue = (glyph.data[ink + 2] ?? 0) - (backdrop.data[back + 2] ?? 0);
       delta[y * width + x] = red * red + green * green + blue * blue;
     }
   }
@@ -197,7 +197,7 @@ async function measurePaintedContrast(page: Page, samples: ContrastSample[]): Pr
   }
 }
 
-export async function installClsObserver(page: Page): Promise<void> {
+export async function installClsObserver(page: { addInitScript: (script: () => void) => Promise<void> }): Promise<void> {
   await page.addInitScript(() => {
     const win = window as unknown as {
       __clsEntries?: Array<{ t: number; value: number }>;
@@ -235,10 +235,14 @@ export async function collectScreenAudit(
 ): Promise<ScreenAuditReport> {
   // Keep the measured text bounds aligned with both screenshots as drawers settle.
   await page.evaluate(async () => {
-    const transitions = document.getAnimations().filter(animation =>
-      (animation.pending || animation.playState === 'running') &&
-      (animation.effect?.getComputedTiming().endTime ?? Infinity) < Infinity
-    );
+    const transitions = document.getAnimations().filter(animation => {
+      const endTime = animation.effect?.getComputedTiming().endTime;
+      return (
+        (animation.pending || animation.playState === 'running') &&
+        typeof endTime === 'number' &&
+        Number.isFinite(endTime)
+      );
+    });
     await Promise.allSettled(transitions.map(animation => animation.finished));
   });
 
