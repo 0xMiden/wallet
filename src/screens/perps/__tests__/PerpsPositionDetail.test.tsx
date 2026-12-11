@@ -1,15 +1,17 @@
 import React from 'react';
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { mutate } from 'swr';
 
 import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
 import { HIDE_BALANCES_STORAGE_KEY } from 'lib/markets/hooks';
+import { preloadStorage, putToStorage } from 'lib/miden/front/storage';
 import { usePerpsStore } from 'lib/perps/store';
 import type { PerpsMarket } from 'lib/perps/types';
 import { goBack, HistoryAction, navigate } from 'lib/woozie';
 
 import { PerpsPositionDetail } from '../PerpsPositionDetail';
+
+jest.mock('lib/platform', () => ({ ...jest.requireActual('lib/platform'), isExtension: () => false }));
 
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -81,7 +83,8 @@ describe('PerpsPositionDetail', () => {
   beforeEach(async () => {
     jest.clearAllMocks();
     mockCloseOnly = false;
-    await mutate(HIDE_BALANCES_STORAGE_KEY, false, { revalidate: false });
+    await putToStorage(HIDE_BALANCES_STORAGE_KEY, false);
+    await preloadStorage([HIDE_BALANCES_STORAGE_KEY]);
     usePerpsStore.setState({
       markets: [BTC_MARKET],
       mids: { BTC: '98000' },
