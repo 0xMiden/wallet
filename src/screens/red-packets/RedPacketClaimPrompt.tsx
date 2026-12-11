@@ -8,6 +8,7 @@ import { useOnboardingFinishing } from 'app/onboarding-finish';
 import { useHideForegroundDappWhileOpen, useOptionalDappBrowser } from 'app/providers/DappBrowserProvider';
 import { resolveRootView } from 'app/root-view';
 import { TokenAmount } from 'components/ui/TokenAmount';
+import { usePreset } from 'lib/animation';
 import { OUTSIDE_WALLET_SHELL_ROUTES } from 'lib/extension/side-panel-handoff';
 import { sanitizeClaimMemo } from 'lib/miden/claim-links/payload';
 import {
@@ -36,6 +37,7 @@ import { RedPacketOpening } from './RedPacketOpening';
 export const RedPacketClaimPrompt: FC = () => {
   const { t } = useTranslation();
   const reducedMotion = useReducedMotion();
+  const { transition } = usePreset('fade');
   const dappBrowser = useOptionalDappBrowser();
   const { pathname } = useLocation();
   const { locked, ready, hydrated } = useMidenContext();
@@ -101,7 +103,7 @@ export const RedPacketClaimPrompt: FC = () => {
       aria-label={t('redPacketsSealedEnvelopeAria')}
       initial={reducedMotion ? false : { opacity: 0, y: 16, scale: 0.97 }}
       animate={{ opacity: 1, y: 0, scale: 1 }}
-      transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
+      transition={transition}
       className="red-packet-paper fixed inset-x-3 top-[calc(env(safe-area-inset-top,0px)+0.75rem)] z-50 mx-auto max-w-md rounded-2xl border border-amber-300/30 p-4 pr-12 text-pure-white shadow-xl sm:inset-x-auto sm:top-4 sm:right-4 sm:w-[360px]"
     >
       <div className="flex min-w-0 items-center gap-2">

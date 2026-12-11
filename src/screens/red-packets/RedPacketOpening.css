@@ -7,8 +7,6 @@
 }
 
 .red-packet-opening {
-  --red-packet-opening-duration: 700ms;
-  --red-packet-opening-ease: cubic-bezier(0.22, 1, 0.36, 1);
   display: grid;
   place-items: center;
   block-size: 10rem;
@@ -207,149 +205,10 @@
 
 @media (prefers-reduced-motion: no-preference) {
   .red-packet-opening[data-open='false'] .red-packet-opening__envelope {
-    transition: transform 150ms var(--red-packet-opening-ease);
+    transition: transform var(--red-packet-press-duration) var(--red-packet-opening-ease);
   }
 
   .red-packet-opening[data-open='false'][data-busy='true'] .red-packet-opening__envelope {
     transform: scale(0.98);
-  }
-
-  .red-packet-opening[data-open='true'] .red-packet-opening__envelope {
-    animation: red-packet-envelope-press var(--red-packet-opening-duration) var(--red-packet-opening-ease);
-  }
-
-  .red-packet-opening[data-open='true'] .red-packet-opening__flap {
-    animation:
-      red-packet-flap-open var(--red-packet-opening-duration) var(--red-packet-opening-ease),
-      red-packet-flap-face var(--red-packet-opening-duration) step-end;
-  }
-
-  .red-packet-opening[data-open='true'] .red-packet-opening__reverse {
-    animation:
-      red-packet-flap-open var(--red-packet-opening-duration) var(--red-packet-opening-ease),
-      red-packet-flap-reverse var(--red-packet-opening-duration) step-end;
-  }
-
-  .red-packet-opening[data-open='true'] .red-packet-opening__seal {
-    animation: red-packet-seal-lift var(--red-packet-opening-duration) var(--red-packet-opening-ease);
-  }
-
-  .red-packet-opening[data-open='true'] .red-packet-opening__insert {
-    animation: red-packet-insert-rise var(--red-packet-opening-duration) var(--red-packet-opening-ease);
-  }
-
-  .red-packet-opening[data-open='true'] .red-packet-opening__foil span {
-    animation: red-packet-foil-flicker var(--red-packet-opening-duration) var(--red-packet-opening-ease);
-  }
-}
-
-@keyframes red-packet-envelope-press {
-  0%,
-  48%,
-  100% {
-    transform: none;
-  }
-
-  14% {
-    transform: scale(0.985) translateY(1px);
-  }
-}
-
-@keyframes red-packet-flap-open {
-  0%,
-  21% {
-    transform: scaleY(1);
-  }
-
-  38% {
-    transform: scaleY(0.025);
-  }
-
-  62% {
-    transform: scaleY(-0.8);
-  }
-
-  100% {
-    transform: scaleY(-0.76);
-  }
-}
-
-/* The rear face sits behind the insert, so both faces swap while the flap is edge-on. */
-@keyframes red-packet-flap-reverse {
-  0% {
-    opacity: 0;
-  }
-
-  38%,
-  100% {
-    opacity: 1;
-  }
-}
-
-@keyframes red-packet-flap-face {
-  0% {
-    opacity: 1;
-  }
-
-  38%,
-  100% {
-    opacity: 0;
-  }
-}
-
-@keyframes red-packet-seal-lift {
-  0%,
-  12% {
-    transform: translateX(-50%);
-    opacity: 1;
-  }
-
-  26% {
-    transform: translate(-50%, -4px) rotate(-9deg);
-    opacity: 1;
-  }
-
-  38%,
-  100% {
-    transform: translate(-50%, -4px) rotate(-9deg);
-    opacity: 0;
-  }
-}
-
-@keyframes red-packet-insert-rise {
-  0%,
-  40% {
-    transform: translateY(1.25rem);
-    opacity: 0;
-  }
-
-  47% {
-    opacity: 1;
-  }
-
-  77% {
-    transform: translateY(-1.85rem);
-  }
-
-  100% {
-    transform: translateY(-1.6rem);
-    opacity: 1;
-  }
-}
-
-@keyframes red-packet-foil-flicker {
-  0%,
-  45% {
-    transform: scale(0.4);
-    opacity: 0;
-  }
-
-  59% {
-    opacity: 0.83;
-  }
-
-  100% {
-    transform: translate(var(--foil-x), var(--foil-y)) rotate(var(--foil-angle)) scale(0.65);
-    opacity: 0;
   }
 }
