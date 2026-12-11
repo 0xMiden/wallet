@@ -292,6 +292,7 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
       ) : (
         <CandlestickChart
           candles={candles}
+          seriesKey={`${coin}:${interval}`}
           entryPx={entryPx}
           liquidationPx={liqPx}
           entryLabel={t('perpsEntryLineLabel')}
