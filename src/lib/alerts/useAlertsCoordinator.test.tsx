@@ -432,6 +432,44 @@ describe('useAlertsCoordinator', () => {
     expect(useAlertsStore.getState().pendingMismatchAccount).toBe('pk_other');
   });
 
+  it('requires a fresh observed odds quote even with fresh order book data', () => {
+    const now = Date.now();
+    const scope = buildAlertScopeKey('pk_coord', 'mainnet');
+    const previous = usePredictionsStore.getState();
+    const store = useAlertsStore.getState();
+    store.setPreferences({ enabled: true, remotePushOptIn: false });
+    store.addRule({
+      id: 'real_prediction_observation',
+      kind: 'prediction_odds_target',
+      category: 'predictions',
+      network: 'mainnet',
+      accountPublicKey: 'pk_coord',
+      params: { venue: 'hyperliquid-hip4', outcomeId: 5, side: 0, direction: 'above', targetProbability: '0.4' }
+    });
+    const market = { outcomeId: 5, title: 'Cut', yesPx: '0.5' };
+    const readInbox = () => useAlertsStore.getState().inboxByScope[scope] ?? [];
+    try {
+      const fresh = { lastMarketSnapshotAt: now };
+      const stale = { lastMarketSnapshotAt: now - 60 * 60 * 1000 };
+      usePredictionsStore.setState({ markets: [market] as any, lastMidUpdateAt: now, feedStale: false, ...fresh });
+      evaluateActivePredictionMarketRules(scope, now);
+      expect(readInbox()).toEqual([]);
+
+      const observed = { ...market, observedYesProbability: 0.5 };
+      usePredictionsStore.setState({ markets: [observed] as any, ...stale });
+      evaluateActivePredictionMarketRules(scope, now);
+      expect(readInbox()).toEqual([]);
+
+      usePredictionsStore.setState({ markets: [observed] as any, ...fresh });
+      evaluateActivePredictionMarketRules(scope, now);
+      expect(readInbox()).toEqual([
+        expect.objectContaining({ ruleId: 'real_prediction_observation', kind: 'prediction_odds' })
+      ]);
+    } finally {
+      usePredictionsStore.setState(previous);
+    }
+  });
+
   it('polls off-tab perps/predictions exposure, syncs encrypted remote inbox, and handles errors/locking', async () => {
     jest.useFakeTimers();
     try {
