@@ -462,6 +462,9 @@ describe('HIP-4 exchange client and order action construction', () => {
     });
 
     await expect(exchange.ensureAgentApproved('pk1', 0)).rejects.toThrow('Invalid Hyperliquid exchange response');
+    const rec = await exchange.reconcilePendingOrders!(BURNER);
+    expect(rec.matched).toContain(pendingCloid);
+    expect(rec.remaining).toBe(0);
     const orderRes = await exchange.placeOrder({
       accountPublicKey: 'pk1',
       burnerIndex: 0,
@@ -476,10 +479,6 @@ describe('HIP-4 exchange client and order action construction', () => {
     });
     expect(orderRes).toMatchObject({ ok: true, statuses: [{ resting: { oid: 9 } }] });
     expect(signer.predictionsEnsureAgent).toHaveBeenCalledWith('pk1', 0, { forceRotate: true });
-
-    const rec = await exchange.reconcilePendingOrders!(BURNER);
-    expect(rec.matched).toContain(pendingCloid);
-    expect(rec.remaining).toBe(0);
   });
 
   it('prunes expired CLOIDs inside reconcilePendingOrders directly without calling placeOrder', async () => {
@@ -639,12 +638,12 @@ describe('HIP-4 exchange client and order action construction', () => {
     });
 
     const cloids = [`0x${'10'.repeat(16)}` as const, `0x${'20'.repeat(16)}` as const, `0x${'30'.repeat(16)}` as const];
-    for (const c of cloids) {
+    for (const [index, c] of cloids.entries()) {
       await expect(
         postExchange.placeOrder({
           accountPublicKey: 'pk1',
-          burnerIndex: 0,
-          burnerAddress: BURNER,
+          burnerIndex: index,
+          burnerAddress: `0x${String(index + 1).repeat(40)}`,
           outcomeId: 5,
           side: 0,
           isBuy: true,
@@ -767,8 +766,8 @@ describe('HIP-4 exchange client and order action construction', () => {
     await expect(
       exchange.placeOrder({
         accountPublicKey: 'pk1',
-        burnerIndex: 0,
-        burnerAddress: BURNER,
+        burnerIndex: 1,
+        burnerAddress: AGENT,
         outcomeId: 5,
         side: 0,
         isBuy: true,

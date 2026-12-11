@@ -116,6 +116,8 @@ export function buildPredictionsOrderAction(input: PlacePredictionOrderInput): H
   });
 }
 
+type PendingPredictionOrder = PendingCloidEntry & { venueKey?: string };
+
 export interface Hip4ExchangeClient {
   ensureAgentApproved: (
     accountPublicKey: string,
@@ -197,51 +199,43 @@ export function buildHip4ExchangeClient(opts: {
     return env;
   };
 
-  async function readPendingJournal(): Promise<PendingCloidEntry[]> {
-    try {
-      const existingMap = await storage.get([PREDICTIONS_PENDING_CLOIDS_STORAGE_KEY]);
-      const raw = existingMap?.[PREDICTIONS_PENDING_CLOIDS_STORAGE_KEY];
-      return Array.isArray(raw) ? (raw as PendingCloidEntry[]) : [];
-    } catch {
-      return [];
-    }
+  const matchesVenue = (entry: PendingPredictionOrder) =>
+    entry.venueKey === undefined || entry.venueKey === exchangeUrl;
+
+  async function readPendingJournal(): Promise<PendingPredictionOrder[]> {
+    const existingMap = await storage.get([PREDICTIONS_PENDING_CLOIDS_STORAGE_KEY]);
+    const raw = existingMap?.[PREDICTIONS_PENDING_CLOIDS_STORAGE_KEY];
+    return Array.isArray(raw) ? (raw as PendingPredictionOrder[]) : [];
   }
 
-  async function writePendingJournal(entries: PendingCloidEntry[]): Promise<void> {
-    try {
-      await storage.set({ [PREDICTIONS_PENDING_CLOIDS_STORAGE_KEY]: entries });
-    } catch {
-      // Best-effort journaling
-    }
-  }
-
-  async function recordPendingCloids(entries: PendingCloidEntry[]): Promise<void> {
+  async function reservePendingOrder(entry: PendingPredictionOrder): Promise<void> {
     await withPerpsMutex('predictions-cloid-journal', async () => {
-      const existing = await readPendingJournal();
       const now = getNow();
-      const byCloid = new Map(
-        existing
-          .filter(e => now - e.submittedAt < PREDICTIONS_PENDING_CLOID_TTL_MS)
-          .map(e => [e.cloid.toLowerCase(), e] as const)
-      );
-      for (const entry of entries) {
-        byCloid.set(entry.cloid.toLowerCase(), entry);
+      const pending = (await readPendingJournal()).filter(e => now - e.submittedAt < PREDICTIONS_PENDING_CLOID_TTL_MS);
+      if (pending.some(e => matchesVenue(e) && e.user.toLowerCase() === entry.user.toLowerCase())) {
+        throw new PredictionsError(
+          'UNKNOWN',
+          'predictionsOrderSubmitFailed',
+          'A previous order for this burner is still pending'
+        );
       }
-      await writePendingJournal(Array.from(byCloid.values()));
+      await storage.set({ [PREDICTIONS_PENDING_CLOIDS_STORAGE_KEY]: [...pending, entry] });
     });
   }
 
   async function clearPendingCloidsInner(cloids: Hex[]): Promise<number> {
     const removeSet = new Set(cloids.map(c => c.toLowerCase()));
     const existing = await readPendingJournal();
-    const kept = existing.filter(e => !removeSet.has(e.cloid.toLowerCase()));
-    await writePendingJournal(kept);
+    const kept = existing.filter(e => !matchesVenue(e) || !removeSet.has(e.cloid.toLowerCase()));
+    await storage.set({ [PREDICTIONS_PENDING_CLOIDS_STORAGE_KEY]: kept });
     return kept.length;
   }
 
   async function clearPendingCloids(cloids: Hex[]): Promise<void> {
     if (cloids.length === 0) return;
-    await withPerpsMutex('predictions-cloid-journal', () => clearPendingCloidsInner(cloids));
+    await withPerpsMutex('predictions-cloid-journal', () => clearPendingCloidsInner(cloids)).catch(() => {
+      // Losing the cleanup must not replace a definitive exchange result.
+    });
   }
 
   async function ensureAgentApprovedInternal(
@@ -444,14 +438,15 @@ export function buildHip4ExchangeClient(opts: {
       }
       const action = buildPredictionsOrderAction({ ...input, builder: effectiveBuilder, cloid });
 
-      const journal: PendingCloidEntry = {
+      const journal: PendingPredictionOrder = {
         cloid,
         coin,
         asset,
         user: input.burnerAddress,
+        venueKey: exchangeUrl,
         submittedAt: getNow()
       };
-      await recordPendingCloids([journal]);
+      await reservePendingOrder(journal);
 
       let orderDispatched = false;
       try {
@@ -602,7 +597,7 @@ export function buildHip4ExchangeClient(opts: {
       const promise = (async () => {
         const snapshot = await withPerpsMutex('predictions-cloid-journal', async () => {
           const all = await readPendingJournal();
-          const mine = all.filter(e => e.user.toLowerCase() === targetUser);
+          const mine = all.filter(e => matchesVenue(e) && e.user.toLowerCase() === targetUser);
           return { mine, totalCount: all.length };
         });
         if (snapshot.mine.length === 0) {
