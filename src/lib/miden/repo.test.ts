@@ -2360,7 +2360,7 @@ describe('wallet storage rejection boundaries', () => {
         expect(caught).toBe(failure);
         expect(backendReceiver).toBe(backend);
         const backendStores = stores.includes(Table.Transactions)
-          ? [...stores, Table.RewardsEvidenceRevisions]
+          ? [...stores, Table.RewardsTransactionRevision]
           : stores;
         expect(backendArguments).toEqual([backendStores, 'readwrite', options]);
         expect(snapshotCrashDiagnostics(caught)).toEqual({ storageOwner: owner, storageOperation: 'transaction' });

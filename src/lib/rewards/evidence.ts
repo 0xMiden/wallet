@@ -750,10 +750,9 @@ async function readTransferEvidence(table: typeof Repo.perpsTransfers | typeof R
 }
 
 interface RewardsHistory {
-  revisions: ReadonlyArray<string | undefined>;
-  transactions: Awaited<ReturnType<typeof readTransactionEvidence>>;
-  perpsTransfers: TransferEvidence[];
-  predictionsTransfers: TransferEvidence[];
+  transactions: Repo.RewardsEvidenceSnapshot<Awaited<ReturnType<typeof readTransactionEvidence>>>;
+  perpsTransfers: Repo.RewardsEvidenceSnapshot<TransferEvidence[]>;
+  predictionsTransfers: Repo.RewardsEvidenceSnapshot<TransferEvidence[]>;
 }
 
 interface RewardsHistoryCache {
@@ -773,30 +772,18 @@ function readRewardsHistory(accounts: readonly string[]): Promise<RewardsHistory
   const cache = rewardsHistory?.identity === identity ? rewardsHistory : (rewardsHistory = { identity });
   if (cache.pending) return cache.pending;
 
-  // The revision and its rows must be read in the same transaction.
-  const transferTables = [Repo.perpsTransfers, Repo.predictionsTransfers];
-  cache.pending = Repo.db
-    .transaction('r', [Repo.rewardsEvidenceRevisions, Repo.transactions, ...transferTables], async () => {
-      const revisions = (
-        await Repo.rewardsEvidenceRevisions.bulkGet([
-          Repo.Table.Transactions,
-          Repo.Table.PerpsTransfers,
-          Repo.Table.PredictionsTransfers
-        ])
-      ).map(row => row?.revision);
-      const previous = cache.snapshot;
-      const [transactions, perpsTransfers, predictionsTransfers] = await Promise.all([
-        previous && previous.revisions[0] === revisions[0] ? previous.transactions : readTransactionEvidence(accounts),
-        previous && previous.revisions[1] === revisions[1]
-          ? previous.perpsTransfers
-          : readTransferEvidence(Repo.perpsTransfers),
-        previous && previous.revisions[2] === revisions[2]
-          ? previous.predictionsTransfers
-          : readTransferEvidence(Repo.predictionsTransfers)
-      ]);
-      return { revisions, transactions, perpsTransfers, predictionsTransfers };
-    })
-    .then(snapshot => {
+  const previous = cache.snapshot;
+  cache.pending = Promise.all([
+    Repo.readRewardsEvidence(Repo.Table.Transactions, previous?.transactions, () => readTransactionEvidence(accounts)),
+    Repo.readRewardsEvidence(Repo.Table.PerpsTransfers, previous?.perpsTransfers, () =>
+      readTransferEvidence(Repo.perpsTransfers)
+    ),
+    Repo.readRewardsEvidence(Repo.Table.PredictionsTransfers, previous?.predictionsTransfers, () =>
+      readTransferEvidence(Repo.predictionsTransfers)
+    )
+  ])
+    .then(([transactions, perpsTransfers, predictionsTransfers]) => {
+      const snapshot = { transactions, perpsTransfers, predictionsTransfers };
       cache.snapshot = snapshot;
       return snapshot;
     })
@@ -816,10 +803,10 @@ export async function readSettledMidenTransactions(
   const history = await readRewardsHistory(accounts);
 
   return normalizeMidenTransactions({
-    rows: history.transactions.settled,
+    rows: history.transactions.value.settled,
     accounts,
-    perpsTransfers: history.perpsTransfers,
-    predictionsTransfers: history.predictionsTransfers,
+    perpsTransfers: history.perpsTransfers.value,
+    predictionsTransfers: history.predictionsTransfers.value,
     prices,
     nativeFaucetId
   });
@@ -828,5 +815,5 @@ export async function readSettledMidenTransactions(
 /** Indexed Dexie read for Pending-vs-Settled activity UI (never scans non-evidence rows). */
 export async function readPendingMidenActivity(accounts: readonly string[]): Promise<PendingRewardsActivity[]> {
   if (accounts.length === 0) return [];
-  return (await readRewardsHistory(accounts)).transactions.pending;
+  return (await readRewardsHistory(accounts)).transactions.value.pending;
 }

@@ -47,7 +47,9 @@ export enum Table {
   PerpsTransfers = 'perpsTransfers',
   PredictionsTransfers = 'predictionsTransfers',
   RewardsReceipts = 'rewardsReceipts',
-  RewardsEvidenceRevisions = 'rewardsEvidenceRevisions'
+  RewardsTransactionRevision = 'rewardsTransactionRevision',
+  RewardsPerpsTransferRevision = 'rewardsPerpsTransferRevision',
+  RewardsPredictionTransferRevision = 'rewardsPredictionTransferRevision'
 }
 
 type RewardsEvidenceSource = Table.Transactions | Table.PerpsTransfers | Table.PredictionsTransfers;
@@ -56,8 +58,14 @@ interface RewardsEvidenceRevision {
   revision: string;
 }
 
+const rewardsEvidenceStores = {
+  [Table.Transactions]: Table.RewardsTransactionRevision,
+  [Table.PerpsTransfers]: Table.RewardsPerpsTransferRevision,
+  [Table.PredictionsTransfers]: Table.RewardsPredictionTransferRevision
+};
+
 function isRewardsEvidenceSource(name: string): name is RewardsEvidenceSource {
-  return name === Table.Transactions || name === Table.PerpsTransfers || name === Table.PredictionsTransfers;
+  return Object.prototype.hasOwnProperty.call(rewardsEvidenceStores, name);
 }
 
 /**
@@ -536,7 +544,11 @@ function defineSchema(target: Dexie): void {
     [Table.RewardsReceipts]: REWARDS_RECEIPTS_V4_STORE
   });
 
-  target.version(4.1).stores({ [Table.RewardsEvidenceRevisions]: 'source' });
+  target.version(4.1).stores({
+    [Table.RewardsTransactionRevision]: 'source',
+    [Table.RewardsPerpsTransferRevision]: 'source',
+    [Table.RewardsPredictionTransferRevision]: 'source'
+  });
 
   // Every new transaction row is inserted with add or bulkAdd, so the placeable-`initiatedAt` check
   // (#1007) sits on `add` alone. It is a middleware, not a `creating` hook, because any hook routes
@@ -598,10 +610,11 @@ function installRewardsEvidenceRevisions(target: Dexie): void {
     create: down => ({
       ...down,
       transaction(stores, mode, options) {
-        if (mode !== 'readwrite' || !stores.some(isRewardsEvidenceSource)) {
+        const revisions = stores.filter(isRewardsEvidenceSource).map(source => rewardsEvidenceStores[source]);
+        if (mode !== 'readwrite' || revisions.length === 0) {
           return down.transaction(stores, mode, options);
         }
-        const trans = down.transaction([...new Set([...stores, Table.RewardsEvidenceRevisions])], mode, options);
+        const trans = down.transaction([...new Set([...stores, ...revisions])], mode, options);
         writes.set(trans, new Map());
         return trans;
       },
@@ -618,7 +631,7 @@ function installRewardsEvidenceRevisions(target: Dexie): void {
             if (!revision) {
               const value: RewardsEvidenceRevision = { source: name, revision: crypto.randomUUID() };
               revision = down
-                .table(Table.RewardsEvidenceRevisions)
+                .table(rewardsEvidenceStores[name])
                 .mutate({ type: 'put', trans: req.trans, values: [value] })
                 .then(result => {
                   if (result.numFailures > 0) throw result.failures[0];
@@ -740,9 +753,24 @@ function installWalletStorageDiagnostics(target: Dexie): void {
 export const db = buildTridentDb('TridentMain');
 
 export const transactions = db.table<ITransaction, string>(Table.Transactions);
-export const rewardsEvidenceRevisions = db.table<RewardsEvidenceRevision, RewardsEvidenceSource>(
-  Table.RewardsEvidenceRevisions
-);
+
+export interface RewardsEvidenceSnapshot<T> {
+  revision?: string;
+  value: T;
+}
+
+export function readRewardsEvidence<T>(
+  source: RewardsEvidenceSource,
+  previous: RewardsEvidenceSnapshot<T> | undefined,
+  read: () => Promise<T>
+): Promise<RewardsEvidenceSnapshot<T>> {
+  const revisions = db.table<RewardsEvidenceRevision, RewardsEvidenceSource>(rewardsEvidenceStores[source]);
+  return db.transaction('r', [db.table(source), revisions], async () => {
+    const revision = (await revisions.get(source))?.revision;
+    if (previous && previous.revision === revision) return previous;
+    return { revision, value: await read() };
+  });
+}
 
 interface RecipientHistoryProgress {
   id: 'history';

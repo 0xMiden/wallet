@@ -980,9 +980,7 @@ describe('rewards/engine', () => {
         }
       })
     })) as any);
-    const revisions = jest
-      .spyOn(Repo.rewardsEvidenceRevisions, 'bulkGet')
-      .mockResolvedValue([undefined, undefined, undefined]);
+    const revisions = Repo.db.table(Repo.Table.RewardsTransactionRevision);
     jest.spyOn(Repo.rewardsReceipts, 'where').mockImplementation((() => ({
       equals: () => ({
         toArray: async () => [],
@@ -1048,7 +1046,7 @@ describe('rewards/engine', () => {
         initiatedAt: SEASON_1_START_MS + 3000,
         completedAt: SEASON_1_START_MS + 4000
       };
-      revisions.mockResolvedValue([{ source: Repo.Table.Transactions, revision: 'changed' }, undefined, undefined]);
+      await revisions.put({ source: Repo.Table.Transactions, revision: 'changed' });
       jest.mocked(midenClientProxy.getTransactionCommitState).mockRejectedValueOnce(new Error('wasm dead'));
       await pureEngine.refresh();
       expect(syncFuseMod.noteProbeFailure).toHaveBeenCalledWith('rewards-verdict', expect.any(Error));
@@ -1112,6 +1110,7 @@ describe('rewards/engine', () => {
       if (origDispatch) {
         jest.mocked(notificationsMod.dispatchRewardsNotifications).mockImplementation(origDispatch);
       }
+      await revisions.delete(Repo.Table.Transactions);
       jest.restoreAllMocks();
     }
   });
