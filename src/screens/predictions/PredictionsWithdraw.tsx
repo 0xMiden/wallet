@@ -34,8 +34,6 @@ const isActiveWithdrawTransfer = (r: IPredictionsTransfer): boolean =>
 export const PredictionsWithdraw: FC = () => {
   const { t } = useTranslation();
   const hideBalances = useHideBalances();
-  const tRef = useRef(t);
-  tRef.current = t;
   const handleBack = useBackWithFallback('/markets/predictions');
 
   const { snapshot, predictionsConfig, accountPublicKey, venueClient, fundingAdapters, refreshSnapshot } =
@@ -65,8 +63,10 @@ export const PredictionsWithdraw: FC = () => {
   );
 
   const [selectedRail, setSelectedRail] = useState<'near-intents' | 'usdcx-cctp'>('near-intents');
-  const [amountUsd, setAmountUsd] = useState('25');
+  const [amountUsd, setAmountUsd] = useState('');
   const [quote, setQuote] = useState<PredictionsFundingQuote | null>(null);
+  const [quoteFailed, setQuoteFailed] = useState(false);
+  const [quoteAttempt, setQuoteAttempt] = useState(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [authErrorMsg, setAuthErrorMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -151,6 +151,8 @@ export const PredictionsWithdraw: FC = () => {
 
   useEffect(() => {
     setQuote(null);
+    setQuoteFailed(false);
+    setErrorMsg(null);
     const activeAdapter = adapterRef.current;
     if (
       !activeAdapter ||
@@ -165,7 +167,6 @@ export const PredictionsWithdraw: FC = () => {
     }
 
     let cancelled = false;
-    setErrorMsg(null);
     void activeAdapter
       .quoteWithdraw({
         snapshot: snapshotRef.current,
@@ -179,10 +180,7 @@ export const PredictionsWithdraw: FC = () => {
         if (!cancelled) setQuote(res);
       })
       .catch(() => {
-        if (!cancelled) {
-          setQuote(null);
-          setErrorMsg(tRef.current('predictionsWithdrawFailed'));
-        }
+        if (!cancelled) setQuoteFailed(true);
       });
 
     return () => {
@@ -196,6 +194,7 @@ export const PredictionsWithdraw: FC = () => {
     amountUsd,
     belowMin,
     exceedsAvailable,
+    quoteAttempt,
     slippageBps,
     snapshotKey
   ]);
@@ -453,7 +452,10 @@ export const PredictionsWithdraw: FC = () => {
       )}
 
       {quote && !belowMin && !exceedsAvailable && (
-        <div className="flex flex-col gap-2 rounded-2xl border border-hairline bg-fill p-4 text-body-sm tabular-nums">
+        <div
+          data-testid="predictions-withdraw-quote"
+          className="flex flex-col gap-2 rounded-2xl border border-hairline bg-fill p-4 text-body-sm tabular-nums"
+        >
           <div className="flex items-center justify-between">
             <span className="text-muted">{t('predictionsFundingFeeRow')}</span>
             <UsdAmount amount={quote.feeUsd} rounding="up" renderText={text => `-${text}`} className="text-ink" />
@@ -484,7 +486,22 @@ export const PredictionsWithdraw: FC = () => {
         </Card>
       )}
 
-      {!belowMin && !exceedsAvailable && <ErrorLine errorId="predictionsWithdrawFailed">{errorMsg}</ErrorLine>}
+      {!belowMin && !exceedsAvailable && (
+        <>
+          {quoteFailed && (
+            <div className="flex items-center justify-between gap-2">
+              <ErrorLine errorId="predictionsFundingQuoteFailed">{t('predictionsFundingQuoteFailed')}</ErrorLine>
+              <Button
+                size="sm"
+                variant={ButtonVariant.Secondary}
+                title={t('retry')}
+                onClick={() => setQuoteAttempt(n => n + 1)}
+              />
+            </div>
+          )}
+          <ErrorLine errorId="predictionsWithdrawFailed">{errorMsg}</ErrorLine>
+        </>
+      )}
 
       <Drawer
         open={authOpen}

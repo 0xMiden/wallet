@@ -44,8 +44,6 @@ const DEPOSIT_PRESETS = ['10', '25', '50', '100'] as const;
 export const PredictionsDeposit: FC = () => {
   const { t } = useTranslation();
   const hideBalances = useHideBalances();
-  const tRef = useRef(t);
-  tRef.current = t;
   const handleBack = useBackWithFallback('/markets/predictions');
 
   const { closeOnly, snapshot, predictionsConfig, accountPublicKey, fundingAdapters, refreshSnapshot } =
@@ -67,12 +65,11 @@ export const PredictionsDeposit: FC = () => {
 
   const [selectedRail, setSelectedRail] = useState<'near-intents' | 'usdcx-cctp'>('near-intents');
   const [selectedBurnerIdx, setSelectedBurnerIdx] = useState(activeBurnerIndex);
-  const [amountUsd, setAmountUsd] = useState('50');
+  const [amountUsd, setAmountUsd] = useState('');
   const [quote, setQuote] = useState<PredictionsFundingQuote | null>(null);
+  const [quoteFailed, setQuoteFailed] = useState(false);
+  const [quoteAttempt, setQuoteAttempt] = useState(0);
   const [activeTransfers, setActiveTransfers] = useState<IPredictionsTransfer[]>([]);
-  const [errorId, setErrorId] = useState<'predictionsFundingQuoteFailed' | 'predictionsFundingSubmitFailed' | null>(
-    null
-  );
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const submittingRef = useRef(false);
@@ -139,12 +136,6 @@ export const PredictionsDeposit: FC = () => {
   }, [accountPublicKey, activeBurnerIndex]);
 
   useEffect(() => {
-    setQuote(null);
-    setErrorId(null);
-    setErrorMsg(null);
-  }, [accountPublicKey, selectedBurnerIdx, selectedRail]);
-
-  useEffect(() => {
     setActiveTransfers([]);
     if (!accountPublicKey) {
       return undefined;
@@ -177,19 +168,20 @@ export const PredictionsDeposit: FC = () => {
     };
   }, [accountPublicKey]);
 
+  const numericAmount = Number(amountUsd);
+  const validPositiveAmount = amountUsd.trim() !== '' && Number.isFinite(numericAmount) && numericAmount > 0;
+  const exceedsWalletUsdc =
+    walletUsdcBalance !== null && validPositiveAmount && new BigNumber(amountUsd).gt(walletUsdcBalance);
+
   useEffect(() => {
     setQuote(null);
-    if (prefsHydrating || needsOnboarding) return undefined;
+    setQuoteFailed(false);
+    setErrorMsg(null);
+    if (closeOnly || prefsHydrating || needsOnboarding || !validPositiveAmount || exceedsWalletUsdc) return undefined;
     const activeAdapter = adapterRef.current;
     if (!activeAdapter || selectedBurnerIndex === null || !selectedBurnerAddress || !accountPublicKey) return undefined;
-    const numeric = Number(amountUsd);
-    if (!Number.isFinite(numeric) || numeric <= 0) {
-      return undefined;
-    }
 
     let cancelled = false;
-    setErrorId(null);
-    setErrorMsg(null);
     void activeAdapter
       .quoteDeposit({
         snapshot: snapshotRef.current,
@@ -204,11 +196,7 @@ export const PredictionsDeposit: FC = () => {
         if (!cancelled) setQuote(res);
       })
       .catch(() => {
-        if (!cancelled) {
-          setQuote(null);
-          setErrorId('predictionsFundingQuoteFailed');
-          setErrorMsg(tRef.current('predictionsFundingQuoteFailed'));
-        }
+        if (!cancelled) setQuoteFailed(true);
       });
 
     return () => {
@@ -219,18 +207,18 @@ export const PredictionsDeposit: FC = () => {
     activated,
     adapterRail,
     amountUsd,
+    closeOnly,
+    exceedsWalletUsdc,
+    quoteAttempt,
     selectedBurnerAddress,
     selectedBurnerIndex,
     slippageBps,
     snapshotKey,
     needsOnboarding,
-    prefsHydrating
+    prefsHydrating,
+    validPositiveAmount
   ]);
 
-  const numericAmount = Number(amountUsd);
-  const validPositiveAmount = amountUsd.trim() !== '' && Number.isFinite(numericAmount) && numericAmount > 0;
-  const exceedsWalletUsdc =
-    walletUsdcBalance !== null && validPositiveAmount && new BigNumber(amountUsd).gt(walletUsdcBalance);
   const canSubmit = Boolean(
     accountPublicKey &&
     adapter &&
@@ -266,7 +254,6 @@ export const PredictionsDeposit: FC = () => {
     const capturedEpoch = usePredictionsStore.getState().sessionEpoch;
     submittingRef.current = true;
     setSubmitting(true);
-    setErrorId(null);
     setErrorMsg(null);
     try {
       await adapter.executeDeposit({
@@ -293,7 +280,6 @@ export const PredictionsDeposit: FC = () => {
         }
       }
       if (mountedRef.current && accountPublicKeyRef.current === capturedAccountKey) {
-        setErrorId('predictionsFundingSubmitFailed');
         setErrorMsg(t(classified.userErrorId));
       }
     } finally {
@@ -434,8 +420,11 @@ export const PredictionsDeposit: FC = () => {
         ))}
       </div>
 
-      {quote && (
-        <div className="flex flex-col gap-2 rounded-2xl border border-hairline bg-fill p-4 text-body-sm tabular-nums">
+      {quote && !exceedsWalletUsdc && (
+        <div
+          data-testid="predictions-deposit-quote"
+          className="flex flex-col gap-2 rounded-2xl border border-hairline bg-fill p-4 text-body-sm tabular-nums"
+        >
           <div className="flex items-center justify-between">
             <span className="text-muted">{t('predictionsFundingRailLabel')}</span>
             <span className="font-semibold text-ink">{railLabelFor(quote.rail)}</span>
@@ -484,7 +473,18 @@ export const PredictionsDeposit: FC = () => {
         </div>
       )}
 
-      <ErrorLine errorId={errorId ?? 'predictionsFundingSubmitFailed'}>{errorMsg}</ErrorLine>
+      {quoteFailed && !exceedsWalletUsdc && (
+        <div className="flex items-center justify-between gap-2">
+          <ErrorLine errorId="predictionsFundingQuoteFailed">{t('predictionsFundingQuoteFailed')}</ErrorLine>
+          <Button
+            size="sm"
+            variant={ButtonVariant.Secondary}
+            title={t('retry')}
+            onClick={() => setQuoteAttempt(n => n + 1)}
+          />
+        </div>
+      )}
+      <ErrorLine errorId="predictionsFundingSubmitFailed">{errorMsg}</ErrorLine>
     </SubPageLayout>
   );
 };
