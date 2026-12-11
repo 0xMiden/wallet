@@ -70,7 +70,7 @@ export const PerpsDeposit: FC = () => {
     quotePending,
     retryQuote
   } = usePerpsFundingQuote({
-    adapter: termsAccepted ? adapter : null,
+    adapter,
     accountPublicKey,
     burner: selectedBurner
       ? {
