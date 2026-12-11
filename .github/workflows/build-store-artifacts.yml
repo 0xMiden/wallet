@@ -307,6 +307,19 @@ jobs:
         run: |
           node automation/scripts/store-publishing/create-receipt.mjs android-signing \
             --android-dir source/android --key-file "$RUNNER_TEMP/wallet-upload.keystore"
+      - name: Configure Firebase for Android push
+        env:
+          ANDROID_FIREBASE_CONFIG_BASE64: ${{ secrets.ANDROID_FIREBASE_CONFIG_BASE64 }}
+        shell: bash
+        run: |
+          if [[ -d source/android/app/src/fcm ]]; then
+            : "${ANDROID_FIREBASE_CONFIG_BASE64:?Configure the Android Firebase client settings}"
+            firebase=source/android/app/google-services.json
+            test ! -e "$firebase"
+            umask 077
+            printf '%s' "$ANDROID_FIREBASE_CONFIG_BASE64" | base64 --decode > "$firebase"
+            jq -e 'any(.client[]; .client_info.android_client_info.package_name == "com.miden.wallet")' "$firebase" >/dev/null
+          fi
       - name: Build signed production Android bundle
         working-directory: source/android
         run: |
@@ -319,7 +332,7 @@ jobs:
           grep -q 'jar verified\.' "$RUNNER_TEMP/android-signature.log"
       - name: Remove Android signing material
         if: ${{ always() }}
-        run: rm -f source/android/keystore.properties "$RUNNER_TEMP/wallet-upload.keystore"
+        run: rm -f source/android/keystore.properties "$RUNNER_TEMP/wallet-upload.keystore" source/android/app/google-services.json
       - name: Package and verify Android artifact receipt
         run: |
           mkdir release-output

@@ -1,4 +1,7 @@
-import { sendFcmPush } from '../src/push/fcm';
+/** @jest-environment node */
+import { expect, jest, test } from '@jest/globals';
+
+import { sendFcmPush, type FcmTransport } from '../src/push/fcm';
 import type { Env } from '../src/types';
 
 const audience = '//iam.googleapis.com/projects/123/locations/global/workloadIdentityPools/relays/providers/cloudflare';
@@ -22,7 +25,7 @@ function makeEnv() {
   return {
     DB: {} as Env['DB'],
     FCM_PROJECT_ID: 'wallet-push',
-    FCM_STS: { fetch: jest.fn() },
+    FCM_STS: { fetch: jest.fn<typeof fetch>() },
     FCM_WIF_AUDIENCE: audience,
     FCM_WIF_TRUST_CHAIN: trustChain,
     FCM_WIF_SERVICE_ACCOUNT: account
@@ -31,21 +34,25 @@ function makeEnv() {
 
 test('exchanges the relay certificate for a cached Firebase-scoped token', async () => {
   const env = makeEnv();
-  env.FCM_STS.fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ access_token: 'federated-token' }) });
-  const transport = jest.fn(async (url: string, _init: RequestInit) => {
+  env.FCM_STS.fetch.mockResolvedValueOnce(new Response(JSON.stringify({ access_token: 'federated-token' })));
+  const transport = jest.fn<FcmTransport>(async url => {
     const body = url.startsWith('https://iamcredentials.googleapis.com/')
       ? { accessToken: 'firebase-token', expireTime: new Date(Date.now() + 3_600_000).toISOString() }
       : {};
-    return { ok: true, status: 200, json: async () => body } as Response;
+    return new Response(JSON.stringify(body));
   });
 
-  await expect(sendFcmPush(env, message, transport)).resolves.toEqual({ delivered: true, status: 200, deadToken: false });
+  await expect(sendFcmPush(env, message, transport)).resolves.toEqual({
+    delivered: true,
+    status: 200,
+    deadToken: false
+  });
   await expect(sendFcmPush(env, message, transport)).resolves.toMatchObject({ delivered: true });
 
   expect(env.FCM_STS.fetch).toHaveBeenCalledTimes(1);
-  const [stsUrl, stsInit] = env.FCM_STS.fetch.mock.calls[0];
+  const [stsUrl, stsInit] = env.FCM_STS.fetch.mock.calls[0]!;
   expect(stsUrl).toBe('https://sts.mtls.googleapis.com/v1/token');
-  expect(JSON.parse(stsInit.body)).toEqual({
+  expect(JSON.parse(String(stsInit?.body))).toEqual({
     audience,
     grant_type: 'urn:ietf:params:oauth:grant-type:token-exchange',
     requested_token_type: 'urn:ietf:params:oauth:token-type:access_token',
@@ -54,8 +61,10 @@ test('exchanges the relay certificate for a cached Firebase-scoped token', async
     subject_token: trustChain
   });
   expect(transport).toHaveBeenCalledTimes(3);
-  const [iamUrl, iamInit] = transport.mock.calls[0];
-  expect(iamUrl).toBe(`https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/${encodeURIComponent(account)}:generateAccessToken`);
+  const [iamUrl, iamInit] = transport.mock.calls[0]!;
+  expect(iamUrl).toBe(
+    `https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/${encodeURIComponent(account)}:generateAccessToken`
+  );
   expect(iamInit.headers).toMatchObject({ authorization: 'Bearer federated-token' });
   expect(JSON.parse(String(iamInit.body))).toEqual({ scope: ['https://www.googleapis.com/auth/firebase.messaging'] });
   for (const [url, init] of transport.mock.calls.slice(1)) {
@@ -66,12 +75,12 @@ test('exchanges the relay certificate for a cached Firebase-scoped token', async
 });
 
 test('never falls back to a service-account key when workload identity is incomplete', async () => {
+  const { FCM_WIF_AUDIENCE: _audience, ...partialEnv } = makeEnv();
   const env = {
-    ...makeEnv(),
-    FCM_WIF_AUDIENCE: undefined,
+    ...partialEnv,
     FCM_SERVICE_ACCOUNT_JSON: 'should never be parsed'
   };
-  const transport = jest.fn();
+  const transport = jest.fn<FcmTransport>();
   await expect(sendFcmPush(env, message, transport)).resolves.toMatchObject({ delivered: false });
   expect(env.FCM_STS.fetch).not.toHaveBeenCalled();
   expect(transport).not.toHaveBeenCalled();
