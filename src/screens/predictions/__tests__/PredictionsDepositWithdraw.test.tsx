@@ -566,18 +566,20 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
   });
 
   it('enforces fail-closed onboarding without firing quoteDeposit until terms are accepted, and renders Skeleton while prefs hydrate', async () => {
-    act(() => {
-      usePredictionsStore.setState({
-        acceptedTermsVersion: undefined,
-        prefsScopeKey: PREFS_KEY,
-        prefsHydratedScopeKey: null
-      });
-    });
     render(<PredictionsDeposit />);
+    fireEvent.change(screen.getByTestId('predictions-deposit-amount'), { target: { value: '50' } });
+    await screen.findByTestId('predictions-deposit-quote');
+    expect(mockQuoteDeposit).toHaveBeenCalledWith(expect.objectContaining({ amountUsd: '50' }));
+    mockQuoteDeposit.mockClear();
+
+    act(() => {
+      usePredictionsStore.setState({ prefsHydratedScopeKey: null });
+    });
     expect(screen.getByTestId('predictions-deposit-loading')).toBeInTheDocument();
     expect(screen.queryByTestId('predictions-onboarding')).not.toBeInTheDocument();
     expect(mockQuoteDeposit).not.toHaveBeenCalled();
 
+    mockPredictionsConfig = { termsVersion: '2', isTestnet: true };
     await act(async () => {
       await getStorageProvider().set({
         [PREFS_KEY]: {},
@@ -596,9 +598,9 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
     fireEvent.click(screen.getByTestId('predictions-onboarding-continue'));
 
     await waitFor(() => expect(screen.queryByTestId('predictions-onboarding')).not.toBeInTheDocument());
-    fireEvent.change(screen.getByTestId('predictions-deposit-amount'), { target: { value: '50' } });
-    await waitFor(() => expect(mockQuoteDeposit).toHaveBeenCalled());
-    expect(usePredictionsStore.getState().acceptedTermsVersion).toBe('1');
+    expect(screen.getByTestId('predictions-deposit-amount')).toHaveValue('50');
+    await waitFor(() => expect(mockQuoteDeposit).toHaveBeenCalledWith(expect.objectContaining({ amountUsd: '50' })));
+    expect(usePredictionsStore.getState().acceptedTermsVersion).toBe('2');
     expect(screen.getByTestId('predictions-deposit-submit')).toBeInTheDocument();
   });
 
