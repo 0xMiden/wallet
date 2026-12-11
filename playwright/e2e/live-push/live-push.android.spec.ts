@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 
 import { expect, test } from '@playwright/test';
+import { generateMnemonic } from '@scure/bip39';
+import { wordlist } from '@scure/bip39/wordlists/english';
 
 import { AndroidWalletPage } from '../android/helpers/android-wallet-page';
 import { CdpBridge } from '../android/helpers/cdp-bridge';
@@ -39,23 +41,23 @@ test('receives a real FCM test notification in the Android notification center',
     const cdp = await CdpBridge.connect({ serial, packageName: PACKAGE, hostPort });
     try {
       const wallet = new AndroidWalletPage({ cdp, emulator, serial, packageName: PACKAGE });
-      if (network === 'mainnet') {
-        const mnemonic = process.env.WALLET_PUSH_MAINNET_MNEMONIC?.trim();
-        if (!mnemonic) throw new Error('Configure the dedicated unfunded mainnet push wallet');
-        await wallet.waitFor('[data-testid="onboarding-welcome"]', { timeoutMs: 45_000 });
-        const imported = await cdp.evalAsync<boolean>(
-          `const done = arguments[0];
+      const mainnet = network === 'mainnet';
+      const mnemonic = mainnet ? process.env.WALLET_PUSH_MAINNET_MNEMONIC?.trim() : generateMnemonic(wordlist);
+      if (!mnemonic) throw new Error('Configure the dedicated unfunded mainnet push wallet');
+      await wallet.waitFor('[data-testid="onboarding-welcome"]', { timeoutMs: 45_000 });
+      // Seed the fixture on the build's network without running the onboarding mainnet migration.
+      // The production Wallet registration still checks that the mainnet fixture is already admitted.
+      const ready = await cdp.evalAsync<boolean>(
+        `const done = arguments[0];
            window.__TEST_STORE__.getState()
-             .registerWallet('on-chain', ${JSON.stringify(randomUUID())}, ${JSON.stringify(mnemonic)}, true)
+             .registerWallet(${JSON.stringify(mainnet ? 'on-chain' : 'off-chain')},
+                             ${JSON.stringify(randomUUID())}, ${JSON.stringify(mnemonic)}, ${mainnet})
              .then(() => done(true), () => done(false));`,
-          { timeoutMs: 120_000 }
-        );
-        if (!imported) throw new Error('The dedicated unfunded mainnet push wallet could not be imported');
-        await wallet.navigateHome();
-        await dismissTelemetryConsent(wallet, { nextSurface: '[data-testid="explore-page"]', timeoutMs: 60_000 });
-      } else {
-        await wallet.createNewWallet();
-      }
+        { timeoutMs: 120_000 }
+      );
+      if (!ready) throw new Error(`The dedicated unfunded ${network} push wallet could not be prepared`);
+      await wallet.navigateHome();
+      await dismissTelemetryConsent(wallet, { nextSurface: '[data-testid="explore-page"]', timeoutMs: 60_000 });
       await wallet.navigateTo('/settings/notifications');
       await wallet.waitFor(settings, { timeoutMs: 30_000 });
       expect(await wallet.evalJs('return document.documentElement.dataset.network;')).toBe(network);
