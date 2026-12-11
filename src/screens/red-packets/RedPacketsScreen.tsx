@@ -119,7 +119,7 @@ export const RedPacketsScreen: FC = () => {
             packet.role === 'sent' &&
             !unstagedPacketIds.current.has(packet.packId) &&
             packet.slots.length > 0 &&
-            packet.slots.every(s => s.status === 'claimed' || s.status === 'expired' || s.status === 'reclaimed')
+            packet.slots.every(s => s.status === 'claimed' || s.status === 'reclaimed')
           ) {
             unstagedPacketIds.current.add(packet.packId);
             void unstageIMessagePacket(packet.packId).then(unstaged => {
