@@ -278,6 +278,17 @@ fn ensure_macos_app_id() {
     });
 }
 
+#[cfg(target_os = "windows")]
+fn windows_notification(
+    title: &str,
+    body: &str,
+    _primary_label: Option<&str>,
+) -> notify_rust::Notification {
+    let mut notification = notify_rust::Notification::new();
+    notification.appname("Bread").summary(title).body(body);
+    notification
+}
+
 #[tauri::command]
 pub fn alerts_show_notification(
     webview: tauri::Webview,
@@ -393,8 +404,7 @@ pub fn alerts_show_notification(
 
     #[cfg(target_os = "windows")]
     {
-        let mut notification = notify_rust::Notification::new();
-        notification.appname("Bread").summary(&title).body(&body);
+        let notification = windows_notification(&title, &body, Some(&primary_label));
         if let Err(err) = notification.show() {
             log::warn!("Windows notification dispatch failed: {}", err);
         }
@@ -427,6 +437,18 @@ pub fn alerts_set_badge(
 #[cfg(test)]
 mod tests {
     use super::{sanitize_desktop_route, truncate_utf8};
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_notifications_offer_open_and_snooze_when_a_waiter_is_available() {
+        let notification = super::windows_notification("Margin alert", "Review your position", Some("Add Margin"));
+        assert_eq!(
+            notification.actions,
+            ["open", "Add Margin", "snooze24h", "Snooze 24h"]
+        );
+        let fallback = super::windows_notification("Margin alert", "Review your position", None);
+        assert!(fallback.actions.is_empty());
+    }
 
     #[test]
     fn sanitize_desktop_route_permits_valid_routes_and_rejects_unsafe() {
