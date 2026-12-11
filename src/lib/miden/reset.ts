@@ -205,7 +205,8 @@ export async function deleteRegisteredRemoteAlertsProfileBestEffort(timeoutMs = 
       await useAlertsStore.getState().hydrate();
     }
     const store = useAlertsStore.getState();
-    if (!store.remoteSyncState.profileRegistered && !store.remoteSyncState.registeredEndpoint) {
+    const sync = store.remoteSyncState;
+    if (!sync.profileRegistered && !sync.registeredEndpoint && !sync.retiredDevices?.length) {
       return false;
     }
     const [{ sharedAlertsApiClient }, { getBridgeConfigSnapshot }] = await Promise.all([
