@@ -33,6 +33,38 @@ final class PushAlertsLogicTests: XCTestCase {
         XCTAssertEqual(store.drainAll().compactMap(\.category), ["note_received"])
     }
 
+    func testCleanupIncludesCapacitorRewardsOnlyForWalletReset() {
+        let rewardsContent = UNMutableNotificationContent()
+        rewardsContent.userInfo = ["cap_extra": ["type": "rewards_alert"]]
+        let legacyNoteContent = UNMutableNotificationContent()
+        legacyNoteContent.userInfo = ["cap_extra": ["type": "note_received"]]
+        let requests = [
+            UNNotificationRequest(identifier: "4001", content: rewardsContent, trigger: nil),
+            UNNotificationRequest(identifier: "1001", content: legacyNoteContent, trigger: nil)
+        ]
+
+        XCTAssertEqual(PushAlertsPlugin.alertIDsForCleanup(requests, forWalletReset: true), ["4001"])
+        XCTAssertEqual(PushAlertsPlugin.alertIDsForCleanup(requests, forWalletReset: false), [])
+    }
+
+    func testOnlyLocalCapacitorRewardsGetsTheColdStartCategory() {
+        let userInfo: [AnyHashable: Any] = [
+            "category": "rewards_alert",
+            "cap_extra": ["type": "rewards_alert", "navigateTo": "/rewards/tiers"]
+        ]
+        let local = PushAlertsLogic.extractActionPayload(
+            actionIdentifier: UNNotificationDefaultActionIdentifier, userInfo: userInfo, isLocalNotification: true
+        )
+        XCTAssertEqual(local?.category, "rewards_alert")
+        XCTAssertEqual(local?.route, "/rewards/tiers")
+
+        let remote = PushAlertsLogic.extractActionPayload(
+            actionIdentifier: UNNotificationDefaultActionIdentifier, userInfo: userInfo
+        )
+        XCTAssertNil(remote?.category)
+        XCTAssertEqual(remote?.route, "/alerts")
+    }
+
     func testSanitizeAlertRoutePermitsExpectedAppRoutes() {
         XCTAssertEqual(PushAlertsLogic.sanitizeAlertRoute("/alerts"), "/alerts")
         XCTAssertEqual(PushAlertsLogic.sanitizeAlertRoute("/markets"), "/markets")
@@ -333,7 +365,8 @@ final class PushAlertsLogicTests: XCTestCase {
                     "navigateTo": "/history?filter=pending"
                 ]
             ],
-            notificationIdentifier: "1001"
+            notificationIdentifier: "1001",
+            isLocalNotification: true
         )
         XCTAssertEqual(legacyTap?.type, "navigate")
         XCTAssertEqual(legacyTap?.route, "/history?filter=pending&view=list")

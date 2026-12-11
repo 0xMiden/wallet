@@ -13,7 +13,7 @@ import {
 import { consumePendingAlertDeepLink } from 'lib/alerts/pending-deep-link';
 import { buildAlertScopeKey, useAlertsStore } from 'lib/alerts/store';
 import { hapticSuccess } from 'lib/mobile/haptics';
-import { isMobile, isAndroid } from 'lib/platform';
+import { isMobile, isAndroid, isIOS } from 'lib/platform';
 import { useWalletStore } from 'lib/store';
 import { navigate } from 'lib/woozie';
 
@@ -117,7 +117,8 @@ jest.mock('lib/mobile/haptics', () => ({
 jest.mock('lib/platform', () => ({
   ...jest.requireActual('lib/platform'),
   isMobile: jest.fn(),
-  isAndroid: jest.fn()
+  isAndroid: jest.fn(),
+  isIOS: jest.fn()
 }));
 
 jest.mock('lib/store', () => ({
@@ -150,6 +151,7 @@ describe('native-notifications', () => {
     useAlertsStore.getState().reset();
     mockIsMobile.mockReturnValue(true);
     mockIsAndroid.mockReturnValue(true);
+    jest.mocked(isIOS).mockReturnValue(false);
     mockGetMessage.mockImplementation((key: string) => key);
   });
 
@@ -684,6 +686,35 @@ describe('native-notifications', () => {
       await tap!({ notification: { extra: { type: 'rewards_alert', navigateTo: route } } });
 
       expect(navigate).toHaveBeenCalledWith(expected);
+    });
+
+    it.each([
+      ['/rewards/tiers', '/rewards/tiers'],
+      ['/rewards/../settings', '/rewards']
+    ])(
+      'routes a buffered local Rewards notification from %s to %s after navigation is ready',
+      async (route, expected) => {
+        mockPushAlertsAvailable = true;
+        mockIsAndroid.mockReturnValue(false);
+        jest.mocked(isIOS).mockReturnValue(true);
+        mockPushConsumePendingAction.mockResolvedValueOnce({
+          actions: [{ type: 'navigate', route, category: 'rewards_alert' }]
+        });
+
+        await initNativeNotifications();
+        expect(navigate).not.toHaveBeenCalled();
+        markMobileNavigationReady();
+
+        expect(navigate).toHaveBeenCalledWith(expected);
+      }
+    );
+
+    it('does not treat an Android push category as a local Rewards tap', async () => {
+      markMobileNavigationReady();
+
+      await handlePushAlertsActionEvent({ type: 'navigate', route: '/rewards/tiers', category: 'rewards_alert' });
+
+      expect(navigate).not.toHaveBeenCalledWith(expect.stringMatching(/^\/rewards/));
     });
 
     it.each([
