@@ -9,6 +9,18 @@ import { PERPS_PREFS_STORAGE_KEY, PERPS_SLIPPAGE_DEFAULT_BPS } from './config';
 import { usePerpsStore } from './store';
 import type { PerpsBurnerAccountSnapshot } from './types';
 
+let mockDurableWalletPresent = true;
+
+jest.mock('lib/miden/back/safe-storage', () => {
+  const actual = jest.requireActual<typeof import('lib/miden/back/safe-storage')>('lib/miden/back/safe-storage');
+  return {
+    ...actual,
+    isStored: jest.fn((key: string) =>
+      key === 'vault_check' ? Promise.resolve(mockDurableWalletPresent) : actual.isStored(key)
+    )
+  };
+});
+
 const B0: Address = '0x1111111111111111111111111111111111111111';
 const B1: Address = '0x2222222222222222222222222222222222222222';
 
@@ -1222,6 +1234,64 @@ describe('usePerpsStore', () => {
         } else {
           Reflect.deleteProperty(navigator, 'locks');
         }
+        jest.dontMock('lib/platform/storage-adapter');
+      }
+    });
+  });
+
+  it('drops a queued preference when the durable wallet is absent', async () => {
+    await jest.isolateModulesAsync(async () => {
+      const key = PERPS_PREFS_STORAGE_KEY;
+      let disk: { proMode: boolean; slippageBps: number } | undefined = { proMode: false, slippageBps: 175 };
+      const storage = {
+        get: jest.fn(async () => ({ [key]: disk })),
+        set: jest.fn(async (items: Record<string, typeof disk>) => {
+          disk = items[key];
+        }),
+        remove: jest.fn(async () => undefined)
+      };
+      let signalQueued!: () => void;
+      const queued = new Promise<void>(resolve => {
+        signalQueued = resolve;
+      });
+      let releaseTurn!: () => void;
+      const release = new Promise<void>(resolve => {
+        releaseTurn = resolve;
+      });
+      const request = async (_name: string, work: () => Promise<void>) => {
+        signalQueued();
+        await release;
+        await work();
+      };
+      const originalLocks = Object.getOwnPropertyDescriptor(navigator, 'locks');
+      Object.defineProperty(navigator, 'locks', { configurable: true, value: { request } });
+      jest.doMock('lib/platform/storage-adapter', () => ({ getStorageProvider: () => storage }));
+
+      try {
+        const { usePerpsStore: store } = await import('./store');
+        const { useWalletStore: wallet } = await import('lib/store');
+        wallet.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-perps-pending' } as never });
+        await store.getState().hydratePrefs();
+        expect(store.getState().slippageBps).toBe(175);
+        store.getState().setSlippageBps(450);
+        await queued;
+
+        disk = undefined;
+        mockDurableWalletPresent = false;
+        releaseTurn();
+        await store.getState().hydratePrefs();
+
+        expect(storage.set).not.toHaveBeenCalled();
+        expect(disk).toBeUndefined();
+        expect(store.getState().slippageBps).toBe(PERPS_SLIPPAGE_DEFAULT_BPS);
+      } finally {
+        releaseTurn();
+        if (originalLocks) {
+          Object.defineProperty(navigator, 'locks', originalLocks);
+        } else {
+          Reflect.deleteProperty(navigator, 'locks');
+        }
+        mockDurableWalletPresent = true;
         jest.dontMock('lib/platform/storage-adapter');
       }
     });
