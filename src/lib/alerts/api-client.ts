@@ -1470,7 +1470,8 @@ export class AlertsApiClient {
     durationMs: number,
     clientRevision?: number,
     expectedArmRevision?: number,
-    expectedClientRevision?: number
+    expectedClientRevision?: number,
+    snoozedUntil?: number
   ): Promise<'applied' | 'rejected' | 'cancelled'> {
     const result = await this.requestWithConsent(
       context,
@@ -1481,6 +1482,7 @@ export class AlertsApiClient {
           `/v1/rules/${encodeURIComponent(ruleId)}/snooze`,
           {
             durationMs,
+            ...(snoozedUntil === undefined ? {} : { snoozedUntil }),
             ...(clientRevision === undefined ? {} : { clientRevision }),
             ...(expectedArmRevision === undefined ? {} : { expectedArmRevision }),
             ...(expectedClientRevision === undefined ? {} : { expectedClientRevision })

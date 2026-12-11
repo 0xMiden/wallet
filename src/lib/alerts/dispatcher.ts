@@ -609,7 +609,8 @@ function remoteSnoozeReady(scope: string, api: OsSnoozeApi): boolean {
 }
 
 async function executeOsSnoozeClaim(claim: OsSnoozeRemoteClaim, api: OsSnoozeApi): Promise<void> {
-  const durationRemaining = () => claim.tappedAt + ALERT_DEFAULT_SNOOZE_MS - Date.now();
+  const snoozedUntil = claim.tappedAt + ALERT_DEFAULT_SNOOZE_MS;
+  const durationRemaining = () => snoozedUntil - Date.now();
   const owner = useAlertsStore.getState().remoteSyncState;
   const isCurrentWalletScope = () => {
     const { inboxByScope, osSnoozeIntents, remoteSyncState } = useAlertsStore.getState();
@@ -647,7 +648,9 @@ async function executeOsSnoozeClaim(claim: OsSnoozeRemoteClaim, api: OsSnoozeApi
         claim.ruleId,
         durationRemaining(),
         undefined,
-        claim.ruleArmRev
+        claim.ruleArmRev,
+        undefined,
+        snoozedUntil
       );
       if (result === 'applied') disposition = 'applied';
       if (result === 'rejected') disposition = 'stale';
