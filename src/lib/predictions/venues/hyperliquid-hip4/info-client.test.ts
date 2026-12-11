@@ -114,6 +114,42 @@ describe('HIP-4 info client', () => {
     expect(outcomes[0]).toMatchObject({ yesPx: '0.5', observedYesProbability });
   });
 
+  it('keeps the displayed settled price without publishing it as an odds observation', () => {
+    const { outcomes } = normalizeHip4Markets(
+      {
+        outcomes: [
+          { outcome: 5, name: 'Open' },
+          { outcome: 6, name: 'Closed by outcome', settled: true },
+          { outcome: 7, name: 'Closed by question' }
+        ],
+        questions: [{ question: 2, namedOutcomes: [7], settledNamedOutcomes: [7] }]
+      },
+      [],
+      [
+        {
+          tokens: [
+            { index: 0, name: 'USDC' },
+            { index: 1, name: '#50' },
+            { index: 2, name: '#60' },
+            { index: 3, name: '#70' }
+          ],
+          universe: [
+            { index: 0, name: '#50/USDC', tokens: [1, 0] },
+            { index: 1, name: '#60/USDC', tokens: [2, 0] },
+            { index: 2, name: '#70/USDC', tokens: [3, 0] }
+          ]
+        },
+        ['#50/USDC', '#60/USDC', '#70/USDC'].map(coin => ({ coin, midPx: '0.65', markPx: '0.65' }))
+      ]
+    );
+
+    expect(outcomes).toMatchObject([
+      { outcomeId: 5, settled: false, yesPx: '0.65', observedYesProbability: 0.65 },
+      { outcomeId: 6, settled: true, yesPx: '0.65', observedYesProbability: null },
+      { outcomeId: 7, settled: true, yesPx: '0.65', observedYesProbability: null }
+    ]);
+  });
+
   it('normalizes sparse spot responses and groups open and settled outcomes together', () => {
     const { outcomes, groups } = normalizeHip4Markets(
       {

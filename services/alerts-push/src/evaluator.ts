@@ -570,6 +570,10 @@ async function resolveCronMarketDataInternal(
       for (const item of meta.outcomes ?? []) {
         if (typeof item.outcome !== 'number' || !Number.isSafeInteger(item.outcome) || item.outcome < 0) continue;
         if (item.quoteToken && item.quoteToken.toUpperCase() !== 'USDC') continue;
+        if (item.settled || settled.has(item.outcome)) {
+          out.settledOutcomesByNetwork[net]!.push(item.outcome);
+          continue;
+        }
         const spotYes = spotPrices.get(`#${item.outcome * 10}`);
         const yes = spotYes !== undefined ? spotYes : readBoundedUnitInterval(item.yesPx);
         if (yes !== null) {
@@ -577,7 +581,6 @@ async function resolveCronMarketDataInternal(
         } else if (spotDeferred) {
           unresolvedPredictionOdds.add(`${net}:${item.outcome}`);
         }
-        if (item.settled || settled.has(item.outcome)) out.settledOutcomesByNetwork[net]!.push(item.outcome);
       }
     } catch (error) {
       if (error instanceof MarketBudgetDeferred) {

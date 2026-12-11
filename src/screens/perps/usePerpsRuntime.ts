@@ -7,7 +7,8 @@ import {
   useContext,
   useEffect,
   useMemo,
-  useRef
+  useRef,
+  useSyncExternalStore
 } from 'react';
 
 import {
@@ -19,7 +20,7 @@ import {
 import { buildFillAlertDispatch, sharedFillCoalescer } from 'lib/alerts/engine';
 import { useAlertsStore } from 'lib/alerts/store';
 import type { AlertDispatchInput } from 'lib/alerts/types';
-import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
+import { getEffectiveNetworkName, subscribeEffectiveEndpoints } from 'lib/miden-chain/effective-endpoints';
 import { showPerpsAlertNotification } from 'lib/mobile/native-notifications';
 import { buildPerpsAlertMonitor, type PerpsAlertMonitor } from 'lib/perps/alerts/monitor';
 import { PERPS_DEFAULT_MAINNET_API_URL, PERPS_DEFAULT_MAINNET_WS_URL } from 'lib/perps/config';
@@ -43,6 +44,7 @@ const PERPS_RECONCILE_INTERVAL_MS = 15_000;
 // Privacy-preserving alert monitor lifecycle (persists across /perps/* route unmounts; reset on lock or account switch).
 interface AlertRuntimeSession {
   accountPublicKey: string;
+  network: string;
   monitor: PerpsAlertMonitor;
   alertSinceMs: number;
   polledActivatedBurners: Set<string>;
@@ -53,24 +55,33 @@ interface AlertRuntimeSession {
 
 let activeAlertSession: AlertRuntimeSession | null = null;
 
+function isCurrentAlertSession(session: AlertRuntimeSession): boolean {
+  return (
+    activeAlertSession === session &&
+    useWalletStore.getState().currentAccount?.publicKey === session.accountPublicKey &&
+    getEffectiveNetworkName() === session.network
+  );
+}
+
 function disposeAlertSession(): void {
   const session = activeAlertSession;
   if (!session) return;
   activeAlertSession = null;
-  sharedFillCoalescer.clear(`perps:${session.accountPublicKey || 'anon'}:${getEffectiveNetworkName()}`);
+  sharedFillCoalescer.clear(`perps:${session.accountPublicKey || 'anon'}:${session.network}`);
   session.unregisterReset();
   session.monitor.reset();
 }
 
-function getOrCreateAlertSession(accountPublicKey: string): AlertRuntimeSession {
-  if (activeAlertSession && activeAlertSession.accountPublicKey === accountPublicKey) {
+function getOrCreateAlertSession(accountPublicKey: string, network: string): AlertRuntimeSession {
+  if (activeAlertSession?.accountPublicKey === accountPublicKey && activeAlertSession.network === network) {
     return activeAlertSession;
   }
   disposeAlertSession();
+  let session: AlertRuntimeSession;
   const monitor = buildPerpsAlertMonitor({
     notify: payload => {
+      if (!isCurrentAlertSession(session)) return;
       const nowMs = Date.now();
-      const network = getEffectiveNetworkName();
       const isUrgent = payload.kind === 'liquidation-urgent';
       const isLiquidation = isUrgent || payload.kind === 'liquidation-caution';
       const coin = payload.route.startsWith('/perps/position/')
@@ -88,6 +99,7 @@ function getOrCreateAlertSession(accountPublicKey: string): AlertRuntimeSession 
             detailedLine: payload.body
           },
           items => {
+            if (!isCurrentAlertSession(session)) return;
             const emitNow = Date.now();
             const input = buildFillAlertDispatch('perps', items, { accountPublicKey, network });
             const latestPrefs = useAlertsStore.getState().preferences;
@@ -153,7 +165,6 @@ function getOrCreateAlertSession(accountPublicKey: string): AlertRuntimeSession 
       void dispatchAlertEvent(liquidationInput, { nowMs });
     }
   });
-  let session: AlertRuntimeSession;
   const unregisterReset = registerPerpsWsResetHook(() => {
     if (activeAlertSession === session) {
       disposeAlertSession();
@@ -161,6 +172,7 @@ function getOrCreateAlertSession(accountPublicKey: string): AlertRuntimeSession 
   });
   session = {
     accountPublicKey,
+    network,
     monitor,
     alertSinceMs: Date.now(),
     polledActivatedBurners: new Set<string>(),
@@ -198,6 +210,7 @@ function usePerpsRuntimeInternal({
   skipTransferReconcile = false
 }: UsePerpsRuntimeOptions = {}): PerpsRuntimeState {
   const accountPublicKey = useWalletStore(state => state.currentAccount?.publicKey ?? '');
+  const network = useSyncExternalStore(subscribeEffectiveEndpoints, getEffectiveNetworkName);
   const accountPublicKeyRef = useRef(accountPublicKey);
   accountPublicKeyRef.current = accountPublicKey;
   const { snapshot, closeOnly, tradeAvailable, configResolved } = usePerpsAvailability();
@@ -410,14 +423,14 @@ function usePerpsRuntimeInternal({
       return undefined;
     }
     if (!active) return undefined;
-    const session = getOrCreateAlertSession(accountPublicKey);
+    const session = getOrCreateAlertSession(accountPublicKey, network);
     let cancelled = false;
 
     const evaluateSnapshotsClearinghouse = (
       snapshots: Record<number, PerpsBurnerAccountSnapshot>,
       mids: Record<string, string>
     ) => {
-      if (cancelled || activeAlertSession !== session) return;
+      if (cancelled || !isCurrentAlertSession(session)) return;
       for (const snap of Object.values(snapshots)) {
         if (snap.activated && snap.clearinghouse) {
           session.monitor.evaluateClearinghouse(snap.clearinghouse, mids, snap.address.toLowerCase());
@@ -426,7 +439,7 @@ function usePerpsRuntimeInternal({
     };
 
     const pollBurnerFills = (snap: PerpsBurnerAccountSnapshot, force = false) => {
-      if (cancelled || activeAlertSession !== session || !infoClient || !snap.activated) return;
+      if (cancelled || !isCurrentAlertSession(session) || !infoClient || !snap.activated) return;
       const burnerKey = snap.address.toLowerCase();
       if (!force && session.polledActivatedBurners.has(burnerKey)) return;
       if (session.inFlightFillBurners.has(burnerKey)) return;
@@ -438,7 +451,7 @@ function usePerpsRuntimeInternal({
       void (async () => {
         try {
           const fills = await infoClient.fetchUserFillsByTime(snap.address, prevSince);
-          if (cancelled || activeAlertSession !== session) return;
+          if (cancelled || !isCurrentAlertSession(session)) return;
           const maxFillTime = fills.reduce((max, fill) => Math.max(max, fill.time), -1);
           const nextSince = Math.max(prevSince, maxFillTime >= 0 ? maxFillTime + 1 : prevSince, pollStartedAt - 5_000);
           session.sinceByBurner.set(burnerKey, nextSince);
@@ -490,7 +503,7 @@ function usePerpsRuntimeInternal({
       unsubSnapshots();
       unsubMids();
     };
-  }, [accountPublicKey, active, infoClient]);
+  }, [accountPublicKey, active, infoClient, network]);
 
   return useMemo(
     () => ({

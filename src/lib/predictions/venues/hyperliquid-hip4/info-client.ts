@@ -330,7 +330,7 @@ export function normalizeHip4Markets(
       scalarBounds: copy.scalarBounds,
       yesPx,
       noPx,
-      observedYesProbability: readObservedYesProbability(ctx),
+      observedYesProbability: settled ? null : readObservedYesProbability(ctx),
       prevYesPx,
       change24hPct,
       dayNtlVlm: ctx?.dayNtlVlm ?? '0',

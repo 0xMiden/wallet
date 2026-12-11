@@ -380,6 +380,7 @@ export function evaluateActivePredictionMarketRules(scope: string, nowMs = Date.
   for (const rule of rules) {
     if (rule.kind !== 'prediction_odds_target') continue;
     const market = markets.find(item => item.outcomeId === rule.params.outcomeId);
+    if (market?.settled) continue;
     const observed = market?.observedYesProbability;
     const yesProbPct = typeof observed === 'number' && observed >= 0 && observed <= 1 ? observed * 100 : undefined;
     const outcome = evaluatePredictionOddsRule(
@@ -667,29 +668,46 @@ export function useAlertsCoordinator(): void {
     const infoClient = buildPerpsInfoClient({ apiUrl: perpsConfig.apiUrl });
     let cancelled = false;
     let inFlight = false;
+    const isCurrentPoll = () => {
+      const current = selectPerpsConfig(getBridgeConfigSnapshot());
+      const wallet = useWalletStore.getState();
+      const { feedStale, wsStatus } = usePerpsStore.getState();
+      return (
+        !cancelled &&
+        !feedStale &&
+        wsStatus === 'disconnected' &&
+        current !== null &&
+        current.apiUrl === perpsConfig.apiUrl &&
+        current.wsBaseUrl === perpsConfig.wsBaseUrl &&
+        wallet.status === WalletStatus.Ready &&
+        (wallet.currentAccount?.publicKey ?? null) === accountPublicKey &&
+        getEffectiveNetworkName() === network
+      );
+    };
 
     const pollOnce = async () => {
-      if (cancelled || inFlight || usePerpsStore.getState().feedStale) return;
+      if (inFlight || !isCurrentPoll()) return;
       inFlight = true;
       try {
         const [mids, contexts] = await Promise.all([
           infoClient.fetchAllMids().catch(() => null),
           hasActivePerpsPctRules ? infoClient.fetchMetaAndAssetCtxs().catch(() => null) : null
         ]);
-        if (cancelled || usePerpsStore.getState().feedStale) return;
+        if (!isCurrentPoll()) return;
         if (contexts) evaluateActivePerpsMarketRules(scope, Date.now(), contexts.markets);
-        if (!mids) return;
+        if (!mids || !isCurrentPoll()) return;
         const perpsStore = usePerpsStore.getState();
         perpsStore.applyMids(mids);
         if (perpsHasExposure && perpsStore.burners.length > 0) {
           for (const burner of perpsStore.burners.slice(0, MAX_OFF_TAB_BURNERS)) {
-            if (cancelled) break;
+            if (!isCurrentPoll()) break;
             const snapRes = await fetchBurnerAccountSnapshot(
               infoClient,
               burner,
               perpsStore.burnerSnapshots[burner.index]
             );
-            if (cancelled || !snapRes.snapshot) continue;
+            if (!isCurrentPoll()) break;
+            if (!snapRes.snapshot) continue;
             perpsStore.applyBurnerSnapshot(snapRes.snapshot);
             const clearinghouse = snapRes.snapshot.clearinghouse;
             if (!clearinghouse) continue;
@@ -701,6 +719,7 @@ export function useAlertsCoordinator(): void {
               const distancePct = computeDistanceToLiqPct(markPx, pos.liquidationPx, szi >= 0);
               if (distancePct === null || distancePct >= PERPS_CAUTION_DISTANCE_PCT) continue;
               const urgent = distancePct < PERPS_URGENT_DISTANCE_PCT;
+              if (!isCurrentPoll()) break;
               void dispatchAlertEvent(
                 buildMarginHealthDispatch({
                   coin: pos.coin,
