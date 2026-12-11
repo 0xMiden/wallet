@@ -17,14 +17,15 @@ import { ALERTS_EXTENSION_POLLER_STATE_KEY, ALERT_DEFAULT_SNOOZE_MS } from 'lib/
 import { bindMarginAlertRoute, sanitizeAlertRoute } from 'lib/alerts/deep-link';
 import {
   cacheAccountScopeRefs,
-  notifyIngestedAlertEvent,
+  persistRemoteInboxPage,
   registerPlatformNotificationSink,
   registerUnreadBadgeUpdater,
   resetOsSnoozeClaimsForTests,
   settlePendingOsSnoozes,
   stageRemoteInboxItem,
   waitForOsSnoozeClaims,
-  type PlatformNotificationPayload
+  type PlatformNotificationPayload,
+  type StagedRemoteInboxItem
 } from 'lib/alerts/dispatcher';
 import { setPendingAlertDeepLink } from 'lib/alerts/pending-deep-link';
 import {
@@ -32,12 +33,10 @@ import {
   ensureAlertsStorageListener,
   flushAlertsPersistence,
   inCurrentAlertsStorageTurn,
-  persistAlertsInboxForAcknowledgement,
   selectUnreadAlertCount,
   selectUrgentUnreadCount,
   useAlertsStore,
-  type AlertsRemoteSyncState,
-  type InboxAckExpectation
+  type AlertsRemoteSyncState
 } from 'lib/alerts/store';
 import { registerAlertsLockListener } from 'lib/miden/back/actions';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
@@ -523,7 +522,7 @@ async function pollExtensionAlertsInbox(
           active,
           accountRefForPublicKey
         );
-        const accepted: InboxAckExpectation[] = [];
+        const accepted: StagedRemoteInboxItem[] = [];
 
         for (const rawItem of res.items) {
           let decrypted: Record<string, unknown> | null = null;
@@ -537,17 +536,11 @@ async function pollExtensionAlertsInbox(
           if (!allowsInbox()) break;
           const staged = stageRemoteInboxItem(rawItem, decrypted, scopeRefs);
           if (!staged) continue;
-          if (staged.notify) {
-            await notifyIngestedAlertEvent(staged.item, {
-              isPublicMarketAlert: rawItem.category === 'prices' || rawItem.kind === 'prediction_odds',
-              canDeliver: allowsInbox
-            });
-          }
-          accepted.push({ scope: staged.scope, expected: staged.item });
+          accepted.push(staged);
         }
 
         if (accepted.length > 0 && allowsInbox()) {
-          const persistedIds = await persistAlertsInboxForAcknowledgement(accepted);
+          const persistedIds = await persistRemoteInboxPage(accepted, allowsInbox);
           if (persistedIds.length && allowsInbox()) {
             await sharedAlertsApiClient.ackInbox(context, persistedIds);
           }

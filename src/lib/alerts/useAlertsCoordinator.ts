@@ -57,9 +57,10 @@ import { tAlert } from './copy';
 import {
   cacheAccountScopeRefs,
   dispatchAlertEvent,
-  notifyIngestedAlertEvent,
+  persistRemoteInboxPage,
   setAlertsRuntimeContext,
-  stageRemoteInboxItem
+  stageRemoteInboxItem,
+  type StagedRemoteInboxItem
 } from './dispatcher';
 import {
   buildMarginHealthDispatch,
@@ -75,9 +76,7 @@ import {
   buildAlertScopeKey,
   captureDurableAlertsSnapshot,
   ensureAlertsStorageListener,
-  persistAlertsInboxForAcknowledgement,
-  useAlertsStore,
-  type InboxAckExpectation
+  useAlertsStore
 } from './store';
 import type { AlertPreferences, AlertRule, PendingAlertDeepLink } from './types';
 
@@ -1190,7 +1189,7 @@ export function useAlertsCoordinator(): void {
                 active,
                 accountRefForPublicKey
               );
-              const accepted: InboxAckExpectation[] = [];
+              const accepted: StagedRemoteInboxItem[] = [];
               for (const rawItem of inboxRes.items) {
                 let decrypted: Record<string, unknown> | null = null;
                 if (rawItem.e2eeEnvelope && profileId && deviceId) {
@@ -1203,15 +1202,10 @@ export function useAlertsCoordinator(): void {
                 if (!stillFetchingForRegistration()) return;
                 const staged = stageRemoteInboxItem(rawItem, decrypted, scopeRefs);
                 if (!staged) continue;
-                if (staged.notify && isDesktop()) {
-                  await notifyIngestedAlertEvent(staged.item, {
-                    isPublicMarketAlert: rawItem.category === 'prices' || rawItem.kind === 'prediction_odds'
-                  });
-                }
-                accepted.push({ scope: staged.scope, expected: staged.item });
+                accepted.push(staged);
               }
               if (accepted.length > 0 && stillFetchingForRegistration()) {
-                const persistedIds = await persistAlertsInboxForAcknowledgement(accepted);
+                const persistedIds = await persistRemoteInboxPage(accepted, stillFetchingForRegistration, isDesktop());
                 if (persistedIds.length && stillFetchingForRegistration()) {
                   await sharedAlertsApiClient.ackInbox(inboxContext, persistedIds);
                 }

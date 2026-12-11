@@ -14,6 +14,7 @@ import {
   claimLocalAlertDelivery,
   finishOsSnoozeClaim,
   inCurrentAlertsStorageTurn,
+  persistAlertsInboxForAcknowledgement,
   resolveOsSnoozeTarget,
   splitAlertScopeKey,
   syncOsSnoozes,
@@ -333,7 +334,16 @@ export async function notifyIngestedAlertEvent(
         silent: item.severity === 'silent'
       };
       if (options?.canDeliver) {
-        if (options.canDeliver()) await platformSink(payload, options.canDeliver);
+        const canDeliver = () => {
+          const { preferences: live } = useAlertsStore.getState();
+          return (
+            options.canDeliver?.() === true &&
+            live.enabled &&
+            live.categories[item.category] &&
+            !isOsDeliverySuppressed(live, item.severity, options.nowMs ?? Date.now())
+          );
+        };
+        if (canDeliver()) await platformSink(payload, canDeliver);
       } else {
         await platformSink(payload);
       }
@@ -553,11 +563,17 @@ export function ingestRemoteInboxItem(
   return item;
 }
 
+export interface StagedRemoteInboxItem {
+  scope: string;
+  item: AlertInboxItem;
+  notify: boolean;
+}
+
 export function stageRemoteInboxItem(
   raw: RawRemoteInboxEvent,
   decryptedPayload: Record<string, unknown> | null,
   scopeRefs: ReadonlyMap<string, LocalAccountScope>
-): { scope: string; item: AlertInboxItem; notify: boolean } | null {
+): StagedRemoteInboxItem | null {
   if (raw.e2eeEnvelope && !decryptedPayload) return null;
   const rulesByScope = useAlertsStore.getState().rulesByScope;
   const target = resolveRemoteInboxScope(raw, rulesByScope, scopeRefs);
@@ -566,6 +582,28 @@ export function stageRemoteInboxItem(
   const existed = (useAlertsStore.getState().inboxByScope[scope] ?? []).some(item => item.id === raw.id);
   const item = ingestRemoteInboxItem(raw, decryptedPayload, target);
   return { scope, item, notify: !existed };
+}
+
+export async function persistRemoteInboxPage(
+  staged: readonly StagedRemoteInboxItem[],
+  canDeliver: () => boolean,
+  showNotifications = true
+): Promise<string[]> {
+  const persisted = await persistAlertsInboxForAcknowledgement(
+    staged.map(({ scope, item }) => ({ scope, expected: item }))
+  );
+  if (showNotifications) {
+    const visible = new Set(persisted);
+    for (const { item, notify } of staged) {
+      if (!canDeliver()) break;
+      if (!notify || !visible.delete(item.id)) continue;
+      await notifyIngestedAlertEvent(item, {
+        isPublicMarketAlert: item.category === 'prices' || item.kind === 'prediction_odds',
+        canDeliver
+      });
+    }
+  }
+  return persisted;
 }
 
 function legacyOneShotFireIsCurrent(rule: AlertRule, createdAt: number | undefined): boolean {
