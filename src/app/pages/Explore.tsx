@@ -665,7 +665,7 @@ const HomeOverview: FC<HomeOverviewProps> = ({
       </div>
 
       {/* A deposit the user left, under the Deposit and Withdraw tiles (mock-up `.pend`). */}
-      <PendingDepositHomeRow accountPublicKey={address} />
+      <PendingDepositHomeRow accountPublicKey={address} maskMonetaryValues={hideBalances} />
       <PerpsHomeStrip reveal={reveal} />
       <PredictionsHomeStrip reveal={reveal} />
 

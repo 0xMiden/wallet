@@ -24,6 +24,7 @@ import { PendingDepositRow } from './PendingDepositRow';
 
 export interface PendingDepositHomeRowProps {
   accountPublicKey: string;
+  maskMonetaryValues?: boolean;
   className?: string;
 }
 
@@ -46,7 +47,7 @@ type WaitingDeposit =
   | { kind: 'relay'; startedAt: number; deposit: PendingRelayDeposit }
   | { kind: 'near'; startedAt: number; record: NearDepositRecord; received: boolean };
 
-const NewestPendingDeposit: FC<PendingDepositHomeRowProps> = ({ accountPublicKey, className }) => {
+const NewestPendingDeposit: FC<PendingDepositHomeRowProps> = ({ accountPublicKey, maskMonetaryValues, className }) => {
   const deposits = usePendingRelayDeposits(accountPublicKey);
   const snapshot = useBridgeConfigSnapshot({ load: false });
   // The NEAR rows are read only while Home is the page on screen.
@@ -69,15 +70,31 @@ const NewestPendingDeposit: FC<PendingDepositHomeRowProps> = ({ accountPublicKey
   switch (newest.kind) {
     case 'relay':
       // Keyed by the deposit, so a new deposit does not show the arrival state of the one before it.
-      return <PendingDepositRowContainer key={newest.deposit.id} deposit={newest.deposit} className={className} />;
+      return (
+        <PendingDepositRowContainer
+          key={newest.deposit.id}
+          deposit={newest.deposit}
+          maskMonetaryValues={maskMonetaryValues}
+          className={className}
+        />
+      );
     case 'near':
-      return <NearDepositRow record={newest.record} received={newest.received} className={className} />;
+      return (
+        <NearDepositRow
+          record={newest.record}
+          received={newest.received}
+          maskMonetaryValues={maskMonetaryValues}
+          className={className}
+        />
+      );
   }
 };
 
-const PendingDepositRowContainer: FC<{ deposit: PendingRelayDeposit; className?: string }> = ({
+type PendingDepositRowPresentation = Pick<PendingDepositHomeRowProps, 'maskMonetaryValues' | 'className'>;
+
+const PendingDepositRowContainer: FC<{ deposit: PendingRelayDeposit } & PendingDepositRowPresentation> = ({
   deposit,
-  className
+  ...presentation
 }) => {
   // It reads only while Home is the page on screen (`useRelayAccount` gates on `usePageActive`).
   const arrival = useDepositArrival(deposit);
@@ -88,16 +105,16 @@ const PendingDepositRowContainer: FC<{ deposit: PendingRelayDeposit; className?:
       symbol={deposit.token.symbol}
       networkName={depositNetworkName(deposit.chainId)}
       onClick={() => navigate(pendingDepositPath(deposit.id))}
-      className={className}
+      {...presentation}
     />
   );
 };
 
 /** The row of a NEAR Intents deposit: the quoted amount and the origin chain. A tap opens its deposit page. */
-const NearDepositRow: FC<{ record: NearDepositRecord; received: boolean; className?: string }> = ({
+const NearDepositRow: FC<{ record: NearDepositRecord; received: boolean } & PendingDepositRowPresentation> = ({
   record,
   received,
-  className
+  ...presentation
 }) => (
   <PendingDepositRow
     state={received ? 'received' : 'waiting'}
@@ -105,6 +122,6 @@ const NearDepositRow: FC<{ record: NearDepositRecord; received: boolean; classNa
     symbol={record.tracking.originAsset.symbol}
     networkName={nearIntentsChainName(record.tracking)}
     onClick={() => navigate(nearIntentsDepositPath(record.id))}
-    className={className}
+    {...presentation}
   />
 );
