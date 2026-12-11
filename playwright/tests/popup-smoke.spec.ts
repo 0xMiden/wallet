@@ -1,4 +1,22 @@
 import type { BrowserContext } from '@playwright/test';
+import { createHash } from 'node:crypto';
+
+const knownStartupOrigins = new Map([
+  ['https://api.web3modal.org', 'reown-api'],
+  ['https://rpc.walletconnect.org', 'walletconnect-rpc'],
+  ['https://pulse.walletconnect.org', 'walletconnect-pulse'],
+  ['https://api.reown.com', 'reown-service']
+]);
+
+const summarizeStartupFetch = (rawUrl: string) => {
+  const url = new URL(rawUrl);
+  const fingerprint = createHash('sha256').update(url.origin + url.pathname).digest('hex').slice(0, 12);
+  const route = ['/appkit/v1/config', '/appkit/v1/project-limits', '/projects/v1/origins'].includes(url.pathname)
+    ? url.pathname
+    : 'other-route';
+  return [knownStartupOrigins.get(url.origin) ?? 'other-origin', route, fingerprint].join(' ');
+};
+
 
 import { openImportTypeScreen } from '../e2e/helpers/onboarding-entry';
 import { passImportConfirmation } from '../e2e/helpers/onboarding-confirmation';
@@ -92,6 +110,9 @@ test.describe('Fullpage UI', () => {
     extensionContext.on('page', page => {
       page.on('response', response => {
         const status = response.status();
+        if (response.request().resourceType() === 'fetch' && response.url().startsWith('https://')) {
+          console.log(`fullpage startup ${status} ${summarizeStartupFetch(response.url())}`);
+        }
         if (status < 400) return;
         const location = safeRequestLocation(response.url());
         if (status === 404 && missing.length < 8) missing.push(location);
