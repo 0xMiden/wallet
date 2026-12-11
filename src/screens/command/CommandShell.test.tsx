@@ -847,7 +847,7 @@ it('tracks palette selection by action ID when Rewards, Perps, or Predictions av
     mockPaletteBridgeSnapshot = {
       status: 'ready',
       network: 'mainnet',
-      config: { rewards: { enabled: rewardsEnabled } }
+      config: { features: { earn: false, nearIntents: false }, rewards: { enabled: rewardsEnabled } }
     };
   };
   sync();
