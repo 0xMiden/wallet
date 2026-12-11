@@ -46,37 +46,42 @@ const mockPushAddListener = jest.fn(async (_n: string, _cb: (ev: any) => void) =
 }));
 let mockPushAlertsAvailable = false;
 
-jest.mock('@capacitor/core', () => ({
-  ...jest.requireActual('@capacitor/core'),
-  Capacitor: {
-    ...jest.requireActual('@capacitor/core').Capacitor,
-    isPluginAvailable: (name: string) => (name === 'PushAlerts' ? mockPushAlertsAvailable : false)
-  },
-  registerPlugin: () => ({
-    checkPermissions: (...args: unknown[]) => (mockPushCheckPermissions as (...a: unknown[]) => unknown)(...args),
-    requestPermissions: (...args: unknown[]) => (mockPushRequestPermissions as (...a: unknown[]) => unknown)(...args),
-    registerForPush: (...args: unknown[]) => (mockPushRegisterForPush as (...a: unknown[]) => unknown)(...args),
-    showLocalAlert: (...args: unknown[]) => (mockPushShowLocalAlert as (...a: unknown[]) => unknown)(...args),
-    setBadgeCount: (...args: unknown[]) => (mockPushSetBadgeCount as (...a: unknown[]) => unknown)(...args),
-    consumePendingAction: (...args: unknown[]) =>
-      (mockPushConsumePendingAction as (...a: unknown[]) => unknown)(...args),
-    addListener: (...args: unknown[]) => (mockPushAddListener as (...a: unknown[]) => unknown)(...args)
-  })
-}));
-
 const mockPreferences = new Map<string, string>();
 
-jest.mock('@capacitor/preferences', () => ({
-  Preferences: {
-    get: async ({ key }: { key: string }) => ({ value: mockPreferences.get(key) ?? null }),
-    set: async ({ key, value }: { key: string; value: string }) => {
-      mockPreferences.set(key, value);
+jest.mock('@capacitor/core', () => {
+  const core = jest.requireActual<typeof import('@capacitor/core')>('@capacitor/core');
+  return {
+    ...core,
+    Capacitor: {
+      ...core.Capacitor,
+      isPluginAvailable: (name: string) => name === 'PushAlerts' && mockPushAlertsAvailable
     },
-    remove: async ({ key }: { key: string }) => {
-      mockPreferences.delete(key);
+    registerPlugin: (...args: Parameters<typeof core.registerPlugin>) => {
+      if (args[0] === 'Preferences') {
+        return {
+          get: async ({ key }: { key: string }) => ({ value: mockPreferences.get(key) ?? null }),
+          set: async ({ key, value }: { key: string; value: string }) => {
+            mockPreferences.set(key, value);
+          },
+          remove: async ({ key }: { key: string }) => {
+            mockPreferences.delete(key);
+          }
+        };
+      }
+      if (args[0] !== 'PushAlerts') return core.registerPlugin(...args);
+      return {
+        checkPermissions: (...args: unknown[]) => (mockPushCheckPermissions as (...a: unknown[]) => unknown)(...args),
+        requestPermissions: (...args: unknown[]) => (mockPushRequestPermissions as (...a: unknown[]) => unknown)(...args),
+        registerForPush: (...args: unknown[]) => (mockPushRegisterForPush as (...a: unknown[]) => unknown)(...args),
+        showLocalAlert: (...args: unknown[]) => (mockPushShowLocalAlert as (...a: unknown[]) => unknown)(...args),
+        setBadgeCount: (...args: unknown[]) => (mockPushSetBadgeCount as (...a: unknown[]) => unknown)(...args),
+        consumePendingAction: (...args: unknown[]) =>
+          (mockPushConsumePendingAction as (...a: unknown[]) => unknown)(...args),
+        addListener: (...args: unknown[]) => (mockPushAddListener as (...a: unknown[]) => unknown)(...args)
+      };
     }
-  }
-}));
+  };
+});
 
 jest.mock('@capacitor/local-notifications', () => ({
   LocalNotifications: {
