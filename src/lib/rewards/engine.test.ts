@@ -685,31 +685,27 @@ describe('rewards/engine', () => {
     engine.stop();
   });
 
-  it('backfills active Perps burner history without a cursor and keeps polling unselected account burners', async () => {
+  it.each([false, true])('backfills active Perps history (live fill: %s)', async hasLiveFill => {
     const storage = new Map<string, unknown>();
     let selectedAccount = 'acc1';
-    const fetchBurnerFills = jest.fn(async (_v: any, _u: string, address: string) => {
-      if (address.toLowerCase() === '0xperps_acc1') {
-        return [
-          {
-            coin: 'BTC',
-            px: '50000',
-            sz: '0.002',
-            side: 'B' as const,
-            time: SEASON_1_START_MS + 5_000,
-            oid: 501,
-            fee: '0.05',
-            tid: 501,
-            hash: '0xp501',
-            dir: 'Open Long',
-            startPosition: '0',
-            closedPnl: '0',
-            crossed: true
-          }
-        ];
-      }
-      return [];
-    });
+    const historical = {
+      coin: 'BTC',
+      px: '50000',
+      sz: '0.002',
+      side: 'B' as const,
+      time: SEASON_1_START_MS + 5_000,
+      oid: 501,
+      fee: '0.05',
+      tid: 501,
+      hash: '0xp501',
+      dir: 'Open Long',
+      startPosition: '0',
+      closedPnl: '0',
+      crossed: true
+    };
+    const fetchBurnerFills = jest.fn(async (_v: any, _u: string, address: string) =>
+      address.toLowerCase() === '0xperps_acc1' ? [historical] : []
+    );
 
     const engine = createRewardsEngine({
       now: () => SEASON_1_START_MS + 100_000,
@@ -755,8 +751,14 @@ describe('rewards/engine', () => {
       waitMs: async () => {}
     });
 
-    // Empty livePerps snapshot on mount + activePerps fill -> no cursor exists yet, so Season 1 backfill still runs!
-    engine.ingestPerpsSnapshot({ accountId: 'acc1', burnerAddress: '0xPerps_Acc1', fills: [], isTestnet: false });
+    engine.ingestPerpsSnapshot({
+      accountId: 'acc1',
+      burnerAddress: '0xPerps_Acc1',
+      fills: hasLiveFill
+        ? [{ ...historical, time: SEASON_1_START_MS + 10_000, tid: 502, oid: 502, hash: '0xp502' }]
+        : [],
+      isTestnet: false
+    });
     await engine.refresh({ forceSecondaryPoll: true });
     expect(fetchBurnerFills).toHaveBeenCalledWith('perps', 'https://api.hl', '0xPerps_Acc1', SEASON_1_START_MS);
     const savedCursors = storage.get(REWARDS_CURSORS_STORAGE_KEY) as Record<string, { accountId?: string }>;
