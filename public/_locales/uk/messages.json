@@ -14775,5 +14775,385 @@
         "content": "$1"
       }
     }
+  },
+  "redPacketsActiveCount": {
+    "message": "$count$ активн.",
+    "englishSource": "$count$ active",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "redPacketsAmountPlaceholder": {
+    "message": "0.00",
+    "englishSource": "0.00"
+  },
+  "redPacketsAmountTooSmallError": {
+    "message": "Загальна сума має забезпечувати щонайменше 1 базову одиницю на отримувача",
+    "englishSource": "Total amount must provide at least 1 base unit per recipient"
+  },
+  "redPacketsBackToList": {
+    "message": "Назад до червоних конвертів",
+    "englishSource": "Back to Red Packets"
+  },
+  "redPacketsClaimCta": {
+    "message": "Отримати за посиланням",
+    "englishSource": "Claim Link"
+  },
+  "redPacketsClaimFailed": {
+    "message": "Не вдалося отримати червоний конверт",
+    "englishSource": "Failed to claim Red Packet"
+  },
+  "redPacketsClaimPlaceholder": {
+    "message": "https://bread.miden.xyz/claim#v=1&p=...",
+    "englishSource": "https://bread.miden.xyz/claim#v=1&p=..."
+  },
+  "redPacketsClaimQueuedBody": {
+    "message": "Доказ отримання генерується локально на вашому пристрої.",
+    "englishSource": "Your claim proof is being generated locally on your device."
+  },
+  "redPacketsClaimQueuedTitle": {
+    "message": "Отримання в локальній черзі",
+    "englishSource": "Claim queued locally"
+  },
+  "redPacketsClaimTitle": {
+    "message": "Отримати червоний конверт",
+    "englishSource": "Claim Red Packet"
+  },
+  "redPacketsCreateCta": {
+    "message": "Створити",
+    "englishSource": "Create"
+  },
+  "redPacketsCreateFailed": {
+    "message": "Не вдалося створити червоний конверт",
+    "englishSource": "Failed to create Red Packet"
+  },
+  "redPacketsCreateSubmit": {
+    "message": "Створити й поділитися конвертом",
+    "englishSource": "Create & Share Red Packet"
+  },
+  "redPacketsCreateTitle": {
+    "message": "Новий червоний конверт",
+    "englishSource": "New Red Packet"
+  },
+  "redPacketsEmptyReceived": {
+    "message": "Ще немає отриманих червоних конвертів",
+    "englishSource": "No claimed Red Packets yet"
+  },
+  "redPacketsEmptySent": {
+    "message": "Ще немає надісланих червоних конвертів",
+    "englishSource": "No sent Red Packets yet"
+  },
+  "redPacketsErrorAllClaimed": {
+    "message": "Усі подарунки в цьому червоному конверті вже отримано.",
+    "englishSource": "All gifts in this Red Packet have already been claimed."
+  },
+  "redPacketsErrorAlreadyClaimed": {
+    "message": "Ви вже отримали подарунок із цього червоного конверта.",
+    "englishSource": "You already claimed a gift from this Red Packet."
+  },
+  "redPacketsErrorExpired": {
+    "message": "Термін дії цього червоного конверта минув, і відправник повернув кошти.",
+    "englishSource": "This Red Packet expired and was reclaimed by its sender."
+  },
+  "redPacketsInsufficientBalanceError": {
+    "message": "Недостатньо коштів $symbol$ для цього червоного конверта.",
+    "englishSource": "Insufficient $symbol$ balance for this Red Packet.",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      }
+    }
+  },
+  "redPacketsExpiryHours": {
+    "message": "$hours$ год",
+    "englishSource": "$hours$h",
+    "placeholders": {
+      "hours": {
+        "content": "$1"
+      }
+    }
+  },
+  "redPacketsExpiryLabel": {
+    "message": "Автоповернення через",
+    "englishSource": "Auto-reclaim after"
+  },
+  "redPacketsFeeDustHint": {
+    "message": "Додати трохи нативного MIDEN на комісію, щоб отримувачі з нульовим балансом могли забрати подарунок",
+    "englishSource": "Include small native MIDEN claim-fee dust so recipients with a zero balance can claim"
+  },
+  "redPacketsGiftNumber": {
+    "message": "Подарунок #$index$",
+    "englishSource": "Gift #$index$",
+    "placeholders": {
+      "index": {
+        "content": "$1"
+      }
+    }
+  },
+  "redPacketsGroupSlotsSummary": {
+    "message": "Груповий конверт ($count$ подарунків)",
+    "englishSource": "Group packet ($count$ gifts)",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "redPacketsHomeHint": {
+    "message": "Приватні подарункові посилання та конверти",
+    "englishSource": "Private claimable gift links & envelopes"
+  },
+  "redPacketsIncludesFeeDust": {
+    "message": "Містить комісію отримання",
+    "englishSource": "Includes claim fee dust"
+  },
+  "redPacketsInvalidAmountError": {
+    "message": "Введіть дійсну суму",
+    "englishSource": "Enter a valid amount"
+  },
+  "redPacketsInvalidClaimLink": {
+    "message": "Введіть дійсне посилання червоного конверта Bread",
+    "englishSource": "Enter a valid Bread Red Packet link"
+  },
+  "redPacketsInvalidSlotsError": {
+    "message": "Кількість отримувачів має бути від 1 до $max$",
+    "englishSource": "Recipients must be between 1 and $max$",
+    "placeholders": {
+      "max": {
+        "content": "$1"
+      }
+    }
+  },
+  "redPacketsLinkCopied": {
+    "message": "Посилання скопійовано",
+    "englishSource": "Claim link copied"
+  },
+  "redPacketsLinkModeLabel": {
+    "message": "Тип посилання",
+    "englishSource": "Link type"
+  },
+  "redPacketsLoadError": {
+    "message": "Не вдалося завантажити червоні конверти",
+    "englishSource": "Unable to load Red Packets"
+  },
+  "redPacketsMemoLabel": {
+    "message": "Повідомлення (необов’язково)",
+    "englishSource": "Message (optional)"
+  },
+  "redPacketsMemoPlaceholder": {
+    "message": "Найкращі побажання!",
+    "englishSource": "Best wishes!"
+  },
+  "redPacketsMemoTooLongError": {
+    "message": "Повідомлення має вміщуватися в $max$ байтів",
+    "englishSource": "Message must fit within $max$ bytes",
+    "placeholders": {
+      "max": {
+        "content": "$1"
+      }
+    }
+  },
+  "redPacketsModeGroup": {
+    "message": "Групове посилання",
+    "englishSource": "Group Link"
+  },
+  "redPacketsModeIndividual": {
+    "message": "Набір окремих посилань",
+    "englishSource": "Individual Links Pack"
+  },
+  "redPacketsNetworkMismatch": {
+    "message": "Це посилання для мережі $network$. Перемкніть мережу перед отриманням.",
+    "englishSource": "This link is for $network$. Switch networks before claiming.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "redPacketsOpenGiftButton": {
+    "message": "Відкрити червоний конверт",
+    "englishSource": "Open Red Packet"
+  },
+  "redPacketsPasteLinkLabel": {
+    "message": "Посилання червоного конверта",
+    "englishSource": "Red Packet link"
+  },
+  "redPacketsProgressSummary": {
+    "message": "Отримано $claimed$ з $total$",
+    "englishSource": "$claimed$ of $total$ claimed",
+    "placeholders": {
+      "claimed": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      }
+    }
+  },
+  "redPacketsQrHint": {
+    "message": "Відскануйте у Bread або будь-якою камерою, щоб отримати",
+    "englishSource": "Scan in Bread or any camera to claim"
+  },
+  "redPacketsReclaimButton": {
+    "message": "Повернути незатребуване",
+    "englishSource": "Reclaim unclaimed"
+  },
+  "redPacketsReclaimFailed": {
+    "message": "Не вдалося повернути незатребувані notes",
+    "englishSource": "Failed to reclaim unclaimed notes"
+  },
+  "redPacketsReclaimLockedUntil": {
+    "message": "Заблоковано до блоку #$block$ (~$duration$)",
+    "englishSource": "Locked until Block #$block$ (~$duration$)",
+    "placeholders": {
+      "block": {
+        "content": "$1"
+      },
+      "duration": {
+        "content": "$2"
+      }
+    }
+  },
+  "redPacketsReclaimSubmitted": {
+    "message": "Транзакцію повернення додано в чергу",
+    "englishSource": "Reclaim transaction queued"
+  },
+  "redPacketsRecipientsLabel": {
+    "message": "Отримувачі",
+    "englishSource": "Recipients"
+  },
+  "redPacketsSealedBadge": {
+    "message": "Запечатаний червоний конверт",
+    "englishSource": "Sealed Red Packet"
+  },
+  "redPacketsSealedEnvelopeAria": {
+    "message": "Очікуваний червоний конверт Bread",
+    "englishSource": "Pending Bread Red Packet"
+  },
+  "redPacketsSealedGiftFallback": {
+    "message": "Запечатаний подарунок Miden",
+    "englishSource": "Sealed Miden Gift"
+  },
+  "redPacketsSealedOnboardingHint": {
+    "message": "Створіть або імпортуйте гаманець, щоб відкрити подарунок — він чекає тут.",
+    "englishSource": "Create or import a wallet to open your gift — it stays waiting here."
+  },
+  "redPacketsSealedUnlockHint": {
+    "message": "Розблокуйте гаманець, щоб відкрити очікуваний подарунок.",
+    "englishSource": "Unlock your wallet to open your waiting gift."
+  },
+  "redPacketsSecretUnavailable": {
+    "message": "Секрет конверта недоступний у цій сесії",
+    "englishSource": "Envelope secret is unavailable in this session"
+  },
+  "redPacketsSelectGiftLink": {
+    "message": "Виберіть посилання отримувача для поширення",
+    "englishSource": "Choose a recipient link to share"
+  },
+  "redPacketsSelectTokenError": {
+    "message": "Спочатку виберіть токен",
+    "englishSource": "Select a token first"
+  },
+  "redPacketsShareButton": {
+    "message": "Поділитися",
+    "englishSource": "Share"
+  },
+  "redPacketsShareCopy": {
+    "message": "Копіювати посилання",
+    "englishSource": "Copy Link"
+  },
+  "redPacketsShareFailed": {
+    "message": "Не вдалося відкрити ціль поширення",
+    "englishSource": "Unable to open share target"
+  },
+  "redPacketsShareIMessage": {
+    "message": "iMessage",
+    "englishSource": "iMessage"
+  },
+  "redPacketsShareOpened": {
+    "message": "Меню поширення відкрито",
+    "englishSource": "Share sheet opened"
+  },
+  "redPacketsShareQr": {
+    "message": "QR-код",
+    "englishSource": "QR Code"
+  },
+  "redPacketsShareSignal": {
+    "message": "Signal",
+    "englishSource": "Signal"
+  },
+  "redPacketsShareSystem": {
+    "message": "Ще",
+    "englishSource": "More"
+  },
+  "redPacketsShareTelegram": {
+    "message": "Telegram",
+    "englishSource": "Telegram"
+  },
+  "redPacketsShareTitle": {
+    "message": "Поділитися червоним конвертом",
+    "englishSource": "Share Red Packet"
+  },
+  "redPacketsShareWhatsApp": {
+    "message": "WhatsApp",
+    "englishSource": "WhatsApp"
+  },
+  "redPacketsSingleRecipient": {
+    "message": "Подарункове посилання для одного отримувача",
+    "englishSource": "Single-recipient gift link"
+  },
+  "redPacketsSlotsRemaining": {
+    "message": "Залишилось $remaining$ з $total$",
+    "englishSource": "$remaining$ of $total$ left",
+    "placeholders": {
+      "remaining": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      }
+    }
+  },
+  "redPacketsSplitEqual": {
+    "message": "Порівну",
+    "englishSource": "Equal Split"
+  },
+  "redPacketsSplitLucky": {
+    "message": "Випадковий розподіл",
+    "englishSource": "Lucky Random"
+  },
+  "redPacketsSplitModeLabel": {
+    "message": "Розподіл суми",
+    "englishSource": "Amount distribution"
+  },
+  "redPacketsTabReceived": {
+    "message": "Отримані",
+    "englishSource": "Received"
+  },
+  "redPacketsTabSent": {
+    "message": "Надіслані",
+    "englishSource": "Sent"
+  },
+  "redPacketsTapToUnwrap": {
+    "message": "Торкніться, щоб відкрити конверт",
+    "englishSource": "Tap to Unwrap Envelope"
+  },
+  "redPacketsTitle": {
+    "message": "Червоні конверти",
+    "englishSource": "Red Packets"
+  },
+  "redPacketsTokenLabel": {
+    "message": "Токен",
+    "englishSource": "Token"
+  },
+  "redPacketsUnknownToken": {
+    "message": "Токени",
+    "englishSource": "Tokens"
+  },
+  "redPacketsUnwrappedBadge": {
+    "message": "Конверт відкрито",
+    "englishSource": "Envelope Unwrapped"
   }
 }

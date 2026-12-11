@@ -14773,5 +14773,385 @@
         "content": "$1"
       }
     }
+  },
+  "redPacketsActiveCount": {
+    "message": "$count$개 활성",
+    "englishSource": "$count$ active",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "redPacketsAmountPlaceholder": {
+    "message": "0.00",
+    "englishSource": "0.00"
+  },
+  "redPacketsAmountTooSmallError": {
+    "message": "총액은 수령인당 최소 1 기본 단위 이상이어야 합니다",
+    "englishSource": "Total amount must provide at least 1 base unit per recipient"
+  },
+  "redPacketsBackToList": {
+    "message": "레드 패킷 목록으로",
+    "englishSource": "Back to Red Packets"
+  },
+  "redPacketsClaimCta": {
+    "message": "링크 받기",
+    "englishSource": "Claim Link"
+  },
+  "redPacketsClaimFailed": {
+    "message": "레드 패킷 수령에 실패했습니다",
+    "englishSource": "Failed to claim Red Packet"
+  },
+  "redPacketsClaimPlaceholder": {
+    "message": "https://bread.miden.xyz/claim#v=1&p=...",
+    "englishSource": "https://bread.miden.xyz/claim#v=1&p=..."
+  },
+  "redPacketsClaimQueuedBody": {
+    "message": "기기에서 로컬로 수령 증명을 생성하고 있습니다.",
+    "englishSource": "Your claim proof is being generated locally on your device."
+  },
+  "redPacketsClaimQueuedTitle": {
+    "message": "수령 요청이 로컬 대기열에 추가됨",
+    "englishSource": "Claim queued locally"
+  },
+  "redPacketsClaimTitle": {
+    "message": "레드 패킷 받기",
+    "englishSource": "Claim Red Packet"
+  },
+  "redPacketsCreateCta": {
+    "message": "만들기",
+    "englishSource": "Create"
+  },
+  "redPacketsCreateFailed": {
+    "message": "레드 패킷 생성에 실패했습니다",
+    "englishSource": "Failed to create Red Packet"
+  },
+  "redPacketsCreateSubmit": {
+    "message": "레드 패킷 만들기 및 공유",
+    "englishSource": "Create & Share Red Packet"
+  },
+  "redPacketsCreateTitle": {
+    "message": "새 레드 패킷",
+    "englishSource": "New Red Packet"
+  },
+  "redPacketsEmptyReceived": {
+    "message": "아직 받은 레드 패킷이 없습니다",
+    "englishSource": "No claimed Red Packets yet"
+  },
+  "redPacketsEmptySent": {
+    "message": "아직 보낸 레드 패킷이 없습니다",
+    "englishSource": "No sent Red Packets yet"
+  },
+  "redPacketsErrorAllClaimed": {
+    "message": "이 레드 패킷의 선물이 모두 수령되었습니다.",
+    "englishSource": "All gifts in this Red Packet have already been claimed."
+  },
+  "redPacketsErrorAlreadyClaimed": {
+    "message": "이미 이 레드 패킷의 선물을 수령했습니다.",
+    "englishSource": "You already claimed a gift from this Red Packet."
+  },
+  "redPacketsErrorExpired": {
+    "message": "이 레드 패킷은 만료되어 보낸 사람이 회수했습니다.",
+    "englishSource": "This Red Packet expired and was reclaimed by its sender."
+  },
+  "redPacketsInsufficientBalanceError": {
+    "message": "이 레드 패킷에 대한 $symbol$ 잔액이 부족합니다.",
+    "englishSource": "Insufficient $symbol$ balance for this Red Packet.",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      }
+    }
+  },
+  "redPacketsExpiryHours": {
+    "message": "$hours$시간",
+    "englishSource": "$hours$h",
+    "placeholders": {
+      "hours": {
+        "content": "$1"
+      }
+    }
+  },
+  "redPacketsExpiryLabel": {
+    "message": "자동 회수 기간",
+    "englishSource": "Auto-reclaim after"
+  },
+  "redPacketsFeeDustHint": {
+    "message": "잔액이 0인 수령인도 받을 수 있도록 소량의 네이티브 MIDEN 수수료 더스트 포함",
+    "englishSource": "Include small native MIDEN claim-fee dust so recipients with a zero balance can claim"
+  },
+  "redPacketsGiftNumber": {
+    "message": "선물 #$index$",
+    "englishSource": "Gift #$index$",
+    "placeholders": {
+      "index": {
+        "content": "$1"
+      }
+    }
+  },
+  "redPacketsGroupSlotsSummary": {
+    "message": "그룹 패킷 ($count$개 선물)",
+    "englishSource": "Group packet ($count$ gifts)",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "redPacketsHomeHint": {
+    "message": "비공개로 수령 가능한 선물 링크 및 봉투",
+    "englishSource": "Private claimable gift links & envelopes"
+  },
+  "redPacketsIncludesFeeDust": {
+    "message": "수령 수수료 더스트 포함",
+    "englishSource": "Includes claim fee dust"
+  },
+  "redPacketsInvalidAmountError": {
+    "message": "올바른 금액을 입력하세요",
+    "englishSource": "Enter a valid amount"
+  },
+  "redPacketsInvalidClaimLink": {
+    "message": "유효한 Bread 레드 패킷 링크를 입력하세요",
+    "englishSource": "Enter a valid Bread Red Packet link"
+  },
+  "redPacketsInvalidSlotsError": {
+    "message": "수령인 수는 1에서 $max$ 사이여야 합니다",
+    "englishSource": "Recipients must be between 1 and $max$",
+    "placeholders": {
+      "max": {
+        "content": "$1"
+      }
+    }
+  },
+  "redPacketsLinkCopied": {
+    "message": "수령 링크가 복사되었습니다",
+    "englishSource": "Claim link copied"
+  },
+  "redPacketsLinkModeLabel": {
+    "message": "링크 유형",
+    "englishSource": "Link type"
+  },
+  "redPacketsLoadError": {
+    "message": "레드 패킷을 불러올 수 없습니다",
+    "englishSource": "Unable to load Red Packets"
+  },
+  "redPacketsMemoLabel": {
+    "message": "메시지 (선택)",
+    "englishSource": "Message (optional)"
+  },
+  "redPacketsMemoPlaceholder": {
+    "message": "행운을 빕니다!",
+    "englishSource": "Best wishes!"
+  },
+  "redPacketsMemoTooLongError": {
+    "message": "메시지는 $max$바이트 이내여야 합니다",
+    "englishSource": "Message must fit within $max$ bytes",
+    "placeholders": {
+      "max": {
+        "content": "$1"
+      }
+    }
+  },
+  "redPacketsModeGroup": {
+    "message": "그룹 링크",
+    "englishSource": "Group Link"
+  },
+  "redPacketsModeIndividual": {
+    "message": "개별 링크 팩",
+    "englishSource": "Individual Links Pack"
+  },
+  "redPacketsNetworkMismatch": {
+    "message": "이 링크는 $network$용입니다. 수령하기 전에 네트워크를 전환하세요.",
+    "englishSource": "This link is for $network$. Switch networks before claiming.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "redPacketsOpenGiftButton": {
+    "message": "레드 패킷 열기",
+    "englishSource": "Open Red Packet"
+  },
+  "redPacketsPasteLinkLabel": {
+    "message": "레드 패킷 링크",
+    "englishSource": "Red Packet link"
+  },
+  "redPacketsProgressSummary": {
+    "message": "총 $total$개 중 $claimed$개 수령됨",
+    "englishSource": "$claimed$ of $total$ claimed",
+    "placeholders": {
+      "claimed": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      }
+    }
+  },
+  "redPacketsQrHint": {
+    "message": "Bread 또는 카메라로 스캔하여 받기",
+    "englishSource": "Scan in Bread or any camera to claim"
+  },
+  "redPacketsReclaimButton": {
+    "message": "미수령 회수",
+    "englishSource": "Reclaim unclaimed"
+  },
+  "redPacketsReclaimFailed": {
+    "message": "미수령 notes 회수에 실패했습니다",
+    "englishSource": "Failed to reclaim unclaimed notes"
+  },
+  "redPacketsReclaimLockedUntil": {
+    "message": "블록 #$block$까지 잠금 (약 $duration$)",
+    "englishSource": "Locked until Block #$block$ (~$duration$)",
+    "placeholders": {
+      "block": {
+        "content": "$1"
+      },
+      "duration": {
+        "content": "$2"
+      }
+    }
+  },
+  "redPacketsReclaimSubmitted": {
+    "message": "회수 트랜잭션이 대기열에 추가되었습니다",
+    "englishSource": "Reclaim transaction queued"
+  },
+  "redPacketsRecipientsLabel": {
+    "message": "수령인 수",
+    "englishSource": "Recipients"
+  },
+  "redPacketsSealedBadge": {
+    "message": "봉인된 레드 패킷",
+    "englishSource": "Sealed Red Packet"
+  },
+  "redPacketsSealedEnvelopeAria": {
+    "message": "대기 중인 Bread 레드 패킷",
+    "englishSource": "Pending Bread Red Packet"
+  },
+  "redPacketsSealedGiftFallback": {
+    "message": "봉인된 Miden 선물",
+    "englishSource": "Sealed Miden Gift"
+  },
+  "redPacketsSealedOnboardingHint": {
+    "message": "선물을 열려면 지갑을 생성하거나 가져오세요 — 여기에서 기다리고 있습니다.",
+    "englishSource": "Create or import a wallet to open your gift — it stays waiting here."
+  },
+  "redPacketsSealedUnlockHint": {
+    "message": "대기 중인 선물을 열려면 지갑 잠금을 해제하세요.",
+    "englishSource": "Unlock your wallet to open your waiting gift."
+  },
+  "redPacketsSecretUnavailable": {
+    "message": "이 세션에서는 봉투 비밀키를 사용할 수 없습니다",
+    "englishSource": "Envelope secret is unavailable in this session"
+  },
+  "redPacketsSelectGiftLink": {
+    "message": "공유할 수령인 링크를 선택하세요",
+    "englishSource": "Choose a recipient link to share"
+  },
+  "redPacketsSelectTokenError": {
+    "message": "먼저 토큰을 선택하세요",
+    "englishSource": "Select a token first"
+  },
+  "redPacketsShareButton": {
+    "message": "공유",
+    "englishSource": "Share"
+  },
+  "redPacketsShareCopy": {
+    "message": "링크 복사",
+    "englishSource": "Copy Link"
+  },
+  "redPacketsShareFailed": {
+    "message": "공유 대상을 열 수 없습니다",
+    "englishSource": "Unable to open share target"
+  },
+  "redPacketsShareIMessage": {
+    "message": "iMessage",
+    "englishSource": "iMessage"
+  },
+  "redPacketsShareOpened": {
+    "message": "공유 시트가 열렸습니다",
+    "englishSource": "Share sheet opened"
+  },
+  "redPacketsShareQr": {
+    "message": "QR 코드",
+    "englishSource": "QR Code"
+  },
+  "redPacketsShareSignal": {
+    "message": "Signal",
+    "englishSource": "Signal"
+  },
+  "redPacketsShareSystem": {
+    "message": "더 보기",
+    "englishSource": "More"
+  },
+  "redPacketsShareTelegram": {
+    "message": "Telegram",
+    "englishSource": "Telegram"
+  },
+  "redPacketsShareTitle": {
+    "message": "레드 패킷 공유",
+    "englishSource": "Share Red Packet"
+  },
+  "redPacketsShareWhatsApp": {
+    "message": "WhatsApp",
+    "englishSource": "WhatsApp"
+  },
+  "redPacketsSingleRecipient": {
+    "message": "단일 수령인 선물 링크",
+    "englishSource": "Single-recipient gift link"
+  },
+  "redPacketsSlotsRemaining": {
+    "message": "$total$개 중 $remaining$개 남음",
+    "englishSource": "$remaining$ of $total$ left",
+    "placeholders": {
+      "remaining": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      }
+    }
+  },
+  "redPacketsSplitEqual": {
+    "message": "균등 분배",
+    "englishSource": "Equal Split"
+  },
+  "redPacketsSplitLucky": {
+    "message": "랜덤 분배",
+    "englishSource": "Lucky Random"
+  },
+  "redPacketsSplitModeLabel": {
+    "message": "금액 분배 방식",
+    "englishSource": "Amount distribution"
+  },
+  "redPacketsTabReceived": {
+    "message": "받은 내역",
+    "englishSource": "Received"
+  },
+  "redPacketsTabSent": {
+    "message": "보낸 내역",
+    "englishSource": "Sent"
+  },
+  "redPacketsTapToUnwrap": {
+    "message": "탭하여 봉투 개봉",
+    "englishSource": "Tap to Unwrap Envelope"
+  },
+  "redPacketsTitle": {
+    "message": "레드 패킷",
+    "englishSource": "Red Packets"
+  },
+  "redPacketsTokenLabel": {
+    "message": "토큰",
+    "englishSource": "Token"
+  },
+  "redPacketsUnknownToken": {
+    "message": "토큰",
+    "englishSource": "Tokens"
+  },
+  "redPacketsUnwrappedBadge": {
+    "message": "봉투 개봉됨",
+    "englishSource": "Envelope Unwrapped"
   }
 }
