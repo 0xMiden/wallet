@@ -14,6 +14,7 @@ import {
   claimLocalAlertDelivery,
   finishOsSnoozeClaim,
   inCurrentAlertsStorageTurn,
+  resolveOsSnoozeTarget,
   splitAlertScopeKey,
   syncOsSnoozes,
   useAlertsStore,
@@ -356,24 +357,31 @@ export async function handleAlertNotificationTap(params: {
   onNavigate?: (route: string) => void;
 }): Promise<{ destination: string; deferredUntilUnlock: boolean }> {
   const safeRoute = bindMarginAlertRoute(params.route, params.alertId);
+  const store = useAlertsStore.getState();
+  if (params.alertId && !store.hydrated) await store.hydrate();
   const locked = params.isLocked ?? runtimeLocked;
-  const scope = buildAlertScopeKey(params.accountPublicKey ?? runtimeAccountPublicKey, runtimeNetwork);
+  const scope = params.alertId ? resolveOsSnoozeTarget(params.alertId).scope : undefined;
+  const originAccount = scope ? splitAlertScopeKey(scope).accountPublicKey : undefined;
+  const accountPublicKey = params.accountPublicKey ?? (originAccount === 'anon' ? undefined : originAccount);
 
-  if (params.alertId) {
+  if (params.alertId && scope) {
     useAlertsStore.getState().markInboxRead(scope, params.alertId);
-    syncUnreadBadge(scope);
+    syncUnreadBadge(buildAlertScopeKey(runtimeAccountPublicKey, runtimeNetwork));
   }
 
   if (locked) {
     await setPendingAlertDeepLink({
       route: safeRoute,
-      ...(params.accountPublicKey ? { accountPublicKey: params.accountPublicKey } : {}),
+      ...(accountPublicKey ? { accountPublicKey } : {}),
       ...(params.alertId ? { alertId: params.alertId } : {})
     });
     return { destination: safeRoute, deferredUntilUnlock: true };
   }
 
   if (safeRoute !== '/' && params.onNavigate) {
+    if (accountPublicKey && runtimeAccountPublicKey && accountPublicKey !== runtimeAccountPublicKey) {
+      useAlertsStore.getState().setPendingMismatchAccount(accountPublicKey);
+    }
     params.onNavigate(safeRoute);
   }
   return { destination: safeRoute, deferredUntilUnlock: false };
