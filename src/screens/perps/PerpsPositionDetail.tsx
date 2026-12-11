@@ -123,6 +123,7 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
   const burners = usePerpsStore(state => state.burners);
   const activeBurnerIndex = usePerpsStore(state => state.activeBurnerIndex);
   const burnerSnapshots = usePerpsStore(state => state.burnerSnapshots);
+  const exposureChecking = usePerpsStore(state => state.exposureChecking);
 
   const [closeOpen, setCloseOpen] = useState(false);
   const [reverseOpen, setReverseOpen] = useState(false);
@@ -138,6 +139,7 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
   const alertScope = buildAlertScopeKey(walletAccountPublicKey, networkName);
   const rulesByScope = useAlertsStore(s => s.rulesByScope);
   const inboxByScope = useAlertsStore(s => s.inboxByScope);
+  const alertsHydrated = useAlertsStore(s => s.hydrated);
   const markInboxRead = useAlertsStore(s => s.markInboxRead);
   const handledActionRef = useRef<string | null>(null);
   const [alertMarginProof, setAlertMarginProof] = useState<AlertMarginProof | null>(null);
@@ -207,7 +209,7 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
     )
       return;
     if (handledActionRef.current === rawRoute) return;
-    handledActionRef.current = rawRoute;
+    if (parsed.action !== 'add-margin') handledActionRef.current = rawRoute;
 
     if (parsed.action === 'close') {
       setAlertMarginProof(null);
@@ -221,7 +223,7 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
       navigate(location.pathname, HistoryAction.Replace);
       return;
     }
-    if (parsed.action !== 'add-margin') return;
+    if (parsed.action !== 'add-margin' || (parsed.alertId && !alertsHydrated)) return;
 
     const item = parsed.alertId
       ? (inboxByScope[alertScope] ?? []).find(entry => entry.id === parsed.alertId)
@@ -232,15 +234,19 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
       : undefined;
     const matchedPosition = positionOnSnapshot(matchedBurner ? burnerSnapshots[matchedBurner.index] : undefined, coin);
     const proof =
-      item && matchedBurner && walletAccountPublicKey
+      item && claimedBurner && walletAccountPublicKey
         ? {
             alertId: item.id,
             accountPublicKey: walletAccountPublicKey,
             network: networkName,
-            burnerAddress: matchedBurner.address
+            burnerAddress: claimedBurner
           }
         : undefined;
-    if (!proof || !matchedPosition || !matchesAlertMarginItem(item, proof, coin)) {
+    const verifiedAlert = proof && matchesAlertMarginItem(item, proof, coin);
+    if (verifiedAlert && !matchedPosition && exposureChecking) return;
+    handledActionRef.current = rawRoute;
+
+    if (!verifiedAlert || !proof || !matchedPosition) {
       invalidateAlertMargin();
       navigate(ALERT_MARGIN_REVIEW_ROUTE, HistoryAction.Replace);
       return;
@@ -260,9 +266,11 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
   }, [
     activeBurner,
     alertScope,
+    alertsHydrated,
     burners,
     burnerSnapshots,
     coin,
+    exposureChecking,
     inboxByScope,
     invalidateAlertMargin,
     location.pathname,

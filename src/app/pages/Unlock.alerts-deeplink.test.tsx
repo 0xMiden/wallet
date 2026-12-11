@@ -132,7 +132,7 @@ describe('Unlock alert deep-link consumption', () => {
     });
 
     await waitFor(() => {
-      expect(mockNavigate).toHaveBeenCalledWith('/perps/position/BTC?action=add-margin');
+      expect(mockNavigate).toHaveBeenCalledWith('/perps/position/BTC?action=add-margin&alertId=alrt_1');
     });
   });
 
@@ -191,7 +191,7 @@ describe('Unlock alert deep-link consumption', () => {
     expect(window.location.hash).toBe('#/confirm-tx?id=42');
 
     const preservedLink = await consumePendingAlertDeepLink();
-    expect(preservedLink?.route).toBe('/perps/position/BTC?action=add-margin');
+    expect(preservedLink?.route).toBe('/perps/position/BTC?action=add-margin&alertId=alrt_cw');
     unmount();
 
     // Non-confirmWindow extension unlock sets hash, flushes pendingMismatchAccount, and survives simulated reload
@@ -210,7 +210,9 @@ describe('Unlock alert deep-link consumption', () => {
       fireEvent.change(input2, { target: { value: 'pw-123456' } });
       fireEvent.click(screen.getByRole('button', { name: 'unlock' }));
     });
-    await waitFor(() => expect(window.location.hash).toBe('#/perps/position/BTC?action=add-margin'));
+    await waitFor(() =>
+      expect(window.location.hash).toBe('#/perps/position/BTC?action=add-margin&alertId=alrt_reload')
+    );
 
     // Simulate extension reload wiping in-memory Zustand state before re-hydrating from storage
     useAlertsStore.getState().reset();
@@ -249,7 +251,7 @@ describe('Unlock alert deep-link consumption', () => {
         await reply.promise;
       });
 
-      await waitFor(() => expect(mockNavigate.mock.calls).toEqual([[alertRoute]]));
+      await waitFor(() => expect(mockNavigate.mock.calls).toEqual([[`${alertRoute}&alertId=alrt_ready_before_reply`]]));
     } finally {
       reply.resolve();
       unmount();
@@ -294,12 +296,12 @@ describe('Unlock alert deep-link consumption', () => {
       );
       try {
         await waitFor(() => expect(mockUnlock).toHaveBeenCalledTimes(1));
-        await waitFor(() => expect(mockNavigate.mock.calls).toEqual([[alertRoute]]));
+        await waitFor(() => expect(mockNavigate.mock.calls).toEqual([[`${alertRoute}&alertId=already_ready`]]));
         await act(async () => {
           reply.resolve();
           await reply.promise;
         });
-        expect(mockNavigate.mock.calls).toEqual([[alertRoute]]);
+        expect(mockNavigate.mock.calls).toEqual([[`${alertRoute}&alertId=already_ready`]]);
         expect(window.location.hash).toBe('#/markets/spot');
         expect(await consumePendingAlertDeepLink()).toBeNull();
       } finally {
@@ -338,7 +340,9 @@ describe('Unlock alert deep-link consumption', () => {
       await Promise.resolve();
     });
     await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/'));
-    expect((await consumePendingAlertDeepLink())?.route).toBe('/perps/position/BTC?action=add-margin');
+    expect((await consumePendingAlertDeepLink())?.route).toBe(
+      '/perps/position/BTC?action=add-margin&alertId=alrt_hw_cw'
+    );
     unmount();
 
     // Normal window control: confirmWindow=false consumes pending alert deep-link and navigates to it
@@ -359,7 +363,9 @@ describe('Unlock alert deep-link consumption', () => {
       fireEvent.click(normRetry);
       await Promise.resolve();
     });
-    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/perps/position/BTC?action=add-margin'));
+    await waitFor(() =>
+      expect(mockNavigate).toHaveBeenCalledWith('/perps/position/BTC?action=add-margin&alertId=alrt_hw_norm')
+    );
     expect(await consumePendingAlertDeepLink()).toBeNull();
     normRender.unmount();
   });

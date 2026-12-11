@@ -2,7 +2,7 @@ import { inStorageTurn } from 'lib/miden/front/storage';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
 
 import { ALERT_DEEP_LINK_TTL_MS, ALERTS_PENDING_DEEP_LINK_KEY } from './constants';
-import { sanitizeAlertRoute } from './deep-link';
+import { bindMarginAlertRoute } from './deep-link';
 import type { PendingAlertDeepLink } from './types';
 
 let inMemoryPending: PendingAlertDeepLink | null = null;
@@ -14,7 +14,8 @@ function isExpired(entry: PendingAlertDeepLink, now: number): boolean {
 function normalizeEntry(raw: unknown, now: number): PendingAlertDeepLink | null {
   if (!raw || typeof raw !== 'object') return null;
   const candidate = raw as Partial<PendingAlertDeepLink>;
-  const route = sanitizeAlertRoute(candidate.route);
+  const alertId = typeof candidate.alertId === 'string' && candidate.alertId ? candidate.alertId : undefined;
+  const route = bindMarginAlertRoute(candidate.route, alertId);
   if (route === '/') return null;
   const createdAt = typeof candidate.createdAt === 'number' ? candidate.createdAt : now;
   const entry: PendingAlertDeepLink = {
@@ -22,7 +23,7 @@ function normalizeEntry(raw: unknown, now: number): PendingAlertDeepLink | null 
     ...(typeof candidate.accountPublicKey === 'string' && candidate.accountPublicKey
       ? { accountPublicKey: candidate.accountPublicKey }
       : {}),
-    ...(typeof candidate.alertId === 'string' && candidate.alertId ? { alertId: candidate.alertId } : {}),
+    ...(alertId ? { alertId } : {}),
     createdAt
   };
   return isExpired(entry, now) ? null : entry;
