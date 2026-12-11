@@ -24,7 +24,8 @@ import {
   getActiveOverride,
   getEffectiveNetworkName,
   hasCustomEndpointOverride,
-  isNoteTransportConfigured
+  isNoteTransportConfigured,
+  provenBadgeNetwork
 } from 'lib/miden-chain/effective-endpoints';
 import { cacheScope, getNativeAssetId } from 'lib/miden-chain/native-asset';
 import { nearIntentsEvmChainId } from 'lib/one-click/chains';
@@ -1323,6 +1324,7 @@ export const initiateBridgedSendTransaction = async (
     dbTransaction.noteType = NoteTypeEnum.Public;
   }
   dbTransaction.approvedOutputNoteIds = [ownNoteId];
+  (dbTransaction as ITransaction).badgeNetwork = provenBadgeNetwork();
   try {
     if ((operation && walletScope) || epochReviewedOutput !== undefined) {
       await queueOutgoingTransaction(
@@ -1395,6 +1397,7 @@ export const initiateEarnDepositTransaction = async (
   );
   dbTransaction.extraInputs.epochAllocatorUrl = epochAllocatorUrl;
   dbTransaction.approvedOutputNoteIds = [ownNoteId];
+  (dbTransaction as ITransaction).badgeNetwork = provenBadgeNetwork();
   await queueOutgoingTransaction(dbTransaction, spendsOf(dbTransaction), spendingLimitAuthorization);
   return dbTransaction.id;
 };
@@ -1577,6 +1580,7 @@ export const initiateEarnWithdrawTransaction = async (
     protocol,
     chainId
   );
+  (dbTransaction as ITransaction).badgeNetwork = provenBadgeNetwork();
   await Repo.transactions.add(dbTransaction);
   return dbTransaction.id;
 };

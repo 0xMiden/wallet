@@ -373,6 +373,7 @@ describe('usePerpsStore', () => {
         proMode: true,
         slippageBps: 120,
         builderFeeConsentedBps: 4,
+        builderFeeConsentedByAddress: {},
         acceptedTermsVersion: 'v9',
         hasRestoredBurners: true
       });
@@ -544,7 +545,13 @@ describe('usePerpsStore', () => {
           {
             [PERPS_PREFS_STORAGE_KEY]: {
               oldValue: {},
-              newValue: { proMode: true, slippageBps: 55, acceptedTermsVersion: 'v9' }
+              newValue: {
+                proMode: true,
+                slippageBps: 55,
+                builderFeeConsentedBps: 7,
+                builderFeeConsentedByAddress: { [B0]: 5, [B1]: 7 },
+                acceptedTermsVersion: 'v9'
+              }
             }
           },
           'local'
@@ -553,10 +560,12 @@ describe('usePerpsStore', () => {
           prefsHydrated: true,
           proMode: true,
           slippageBps: 222,
+          builderFeeConsentedBps: 7,
+          builderFeeConsentedByAddress: { [B0.toLowerCase()]: 5, [B1.toLowerCase()]: 7 },
           acceptedTermsVersion: 'v9'
         });
 
-        // Local removal (newValue === undefined) resets all 5 persisted prefs and preserves prefsHydrated: true.
+        // Local removal resets persisted prefs and preserves prefsHydrated.
         listener!({ [PERPS_PREFS_STORAGE_KEY]: { oldValue: { proMode: true }, newValue: undefined } }, 'local');
         expect(isolatedStore.getState()).toMatchObject({
           prefsHydrated: true,
@@ -566,6 +575,8 @@ describe('usePerpsStore', () => {
           acceptedTermsVersion: undefined,
           hasRestoredBurners: false
         });
+
+        expect(isolatedStore.getState().builderFeeConsentedByAddress).toEqual({});
 
         // Transient write failure does not permanently block subsequent onChanged updates.
         mockStorage.local.set.mockRejectedValueOnce(new Error('quota transient'));
@@ -797,6 +808,10 @@ describe('usePerpsStore', () => {
         isolatedStore.setState({ prefsHydrated: false });
         storageCleared();
         expect(isolatedStore.getState().prefsHydrated).toBe(true);
+
+        isolatedStore.getState().setBuilderFeeConsent(5, B0);
+        expect(isolatedStore.getState().builderFeeConsentedByAddress).toEqual({ [B0.toLowerCase()]: 5 });
+        await new Promise(resolve => setTimeout(resolve, 0));
       } finally {
         jest.dontMock('lib/platform');
         jest.dontMock('lib/platform/storage-adapter');

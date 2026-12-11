@@ -15,6 +15,7 @@ import { ARCADE_ACTIVITY_PATH, ARCADE_COINS_PATH, arcadeDiscovery } from 'lib/ar
 import type { ExploreItem, ExploreView } from 'lib/dapp-browser';
 import { Drawer, DrawerContent, DrawerDescription, DrawerFooter, DrawerHeader, DrawerTitle } from 'lib/ui/drawer';
 import { navigate } from 'lib/woozie';
+import { ArcadeQuestStrip } from 'screens/rewards/ArcadeQuestStrip';
 
 import { AppIcon, appTint } from './AppIcon';
 import { AppList } from './AppRow';
@@ -120,6 +121,7 @@ export const ArcadeLanding: React.FC<{ catalog: ExploreView; pending: boolean; o
           <EmptyState icon={IconName.Rocket} title={t('arcadeNoGames')} description={t('arcadeNoGamesDescription')} />
         )}
       </section>
+      <ArcadeQuestStrip />
       <Drawer
         open={Boolean(details)}
         onOpenChange={open => {

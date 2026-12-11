@@ -16,7 +16,7 @@ import {
 import { buildAlertScopeKey, resolveOsSnoozeTarget, useAlertsStore } from 'lib/alerts/store';
 import { getMessage } from 'lib/i18n/core';
 import { hapticSuccess } from 'lib/mobile/haptics';
-import { isAndroid, isMobile } from 'lib/platform';
+import { isAndroid, isIOS, isMobile } from 'lib/platform';
 import { useWalletStore } from 'lib/store';
 import { isRecord } from 'lib/update/guards';
 import { navigate } from 'lib/woozie';
@@ -31,7 +31,16 @@ export const PERPS_CHANNEL_ID = 'miden_perps_alerts';
 export const PERPS_URGENT_CHANNEL_ID = 'miden_perps_urgent';
 export const PREDICTIONS_NOTIFICATION_ID_BASE = 3001;
 export const PREDICTIONS_CHANNEL_ID = 'miden_predictions_alerts';
-const CAPACITOR_ALERT_TYPES = new Set(['prices_alert', 'perps_alert', 'predictions_alert', 'wallet_alert']);
+// Seasonal Rewards notifications occupy 4001+ and use Android VISIBILITY_PRIVATE lockscreen redaction.
+export const REWARDS_NOTIFICATION_ID_BASE = 4001;
+export const REWARDS_CHANNEL_ID = 'miden_rewards_alerts';
+const CAPACITOR_ALERT_TYPES = new Set([
+  'prices_alert',
+  'perps_alert',
+  'predictions_alert',
+  'rewards_alert',
+  'wallet_alert'
+]);
 
 // Android importance levels (from NotificationManager): 4 = IMPORTANCE_HIGH
 const IMPORTANCE_HIGH = 4;
@@ -270,6 +279,18 @@ async function createNotificationChannel(): Promise<void> {
       ),
       importance: IMPORTANCE_HIGH,
       visibility: 0,
+      vibration: true,
+      sound: 'default'
+    });
+    await LocalNotifications.createChannel({
+      id: REWARDS_CHANNEL_ID,
+      name: resolveNotificationCopy('rewardsNotificationChannelName', 'Seasonal Rewards'),
+      description: resolveNotificationCopy(
+        'rewardsNotificationChannelDescription',
+        'Privacy-preserving seasonal tier, streak, and recap alerts'
+      ),
+      importance: IMPORTANCE_HIGH,
+      visibility: 0, // VISIBILITY_PRIVATE: redact details on lockscreen
       vibration: true,
       sound: 'default'
     });
@@ -529,6 +550,55 @@ export async function showPredictionsAlertNotification(
   }
 }
 
+const REWARDS_NOTIFICATION_ROUTES = new Set([
+  '/rewards',
+  '/rewards/overview',
+  '/rewards/quests',
+  '/rewards/tiers',
+  '/rewards/badges'
+]);
+
+function sanitizeRewardsNotificationRoute(route: unknown): string {
+  return typeof route === 'string' && REWARDS_NOTIFICATION_ROUTES.has(route) ? route : '/rewards';
+}
+
+/**
+ * Schedules a privacy-redacted Seasonal Rewards local notification on iOS/Android.
+ */
+export async function showRewardsAlertNotification(
+  idOffset: number,
+  title: string,
+  body: string,
+  route = '/rewards'
+): Promise<boolean> {
+  if (!isMobile()) return false;
+  const safeRoute = sanitizeRewardsNotificationRoute(route);
+  const clampedOffset = Math.min(999, Math.max(0, Math.trunc(idOffset)));
+  const id = REWARDS_NOTIFICATION_ID_BASE + clampedOffset;
+  try {
+    await LocalNotifications.schedule({
+      notifications: [
+        {
+          id,
+          title,
+          body,
+          schedule: { at: new Date(Date.now() + 100) },
+          autoCancel: true,
+          channelId: REWARDS_CHANNEL_ID,
+          extra: {
+            type: 'rewards_alert',
+            navigateTo: safeRoute
+          }
+        }
+      ]
+    });
+    return true;
+  } catch (error) {
+    console.error('[NativeNotifications] Error showing Rewards alert:', error);
+    return false;
+  }
+}
+
 async function closeDappBrowserIfOpen(): Promise<void> {
   const isDappBrowserOpen = useWalletStore.getState().isDappBrowserOpen;
   if (!isDappBrowserOpen) return;
@@ -540,6 +610,13 @@ async function closeDappBrowserIfOpen(): Promise<void> {
 }
 
 export async function handlePushAlertsActionEvent(event: PushAlertsNativeAction): Promise<void> {
+  if (isIOS() && event.type === 'navigate' && event.category === 'rewards_alert') {
+    await closeDappBrowserIfOpen();
+    const route = sanitizeRewardsNotificationRoute(event.route);
+    runWhenMobileNavigationReady(() => navigate(route));
+    return;
+  }
+
   const receivedAt = Date.now();
   const store = useAlertsStore.getState();
   if (!store.hydrated) {
@@ -612,7 +689,10 @@ async function attachNotificationListeners(): Promise<void> {
           await closeDappBrowserIfOpen();
 
           const rawTarget = extra.type === 'note_received' ? ACTIVITY_PENDING_PATH : extra.navigateTo;
-          const safeTarget = sanitizeAlertRoute(rawTarget);
+          const safeTarget =
+            extra.type === 'rewards_alert'
+              ? sanitizeRewardsNotificationRoute(rawTarget)
+              : sanitizeAlertRoute(rawTarget);
 
           runWhenMobileNavigationReady(() => {
             navigate(safeTarget);

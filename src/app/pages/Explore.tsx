@@ -63,6 +63,7 @@ import { HomeWatchlistStrip } from 'screens/markets/HomeWatchlistStrip';
 import { PerpsHomeStrip } from 'screens/perps/PerpsHomeStrip';
 import { PredictionsHomeStrip } from 'screens/predictions/PredictionsHomeStrip';
 import { RedPacketsHomeStrip } from 'screens/red-packets/RedPacketsHomeStrip';
+import { RewardsHomeStrip } from 'screens/rewards/RewardsHomeStrip';
 import { isHexAddress } from 'utils/miden';
 import { truncateAddress } from 'utils/string';
 
@@ -735,6 +736,7 @@ const HomeOverview: FC<HomeOverviewProps> = ({
       )}
       <HomeWatchlistStrip reveal={reveal} />
       <WalletPostQuantumBadge account={account} />
+      <RewardsHomeStrip reveal={reveal} />
     </>
   );
 };

@@ -42,6 +42,8 @@ export type SyncFuseKey =
   | 'swap-zero-fill-build'
   // Shared by the badge issuer's commit and swap verdict holds: one client asking one node.
   | 'badge-verdict'
+  // Rewards engine on-chain verification hold.
+  | 'rewards-verdict'
   | `pending-rotation-recheck:${string}`
   | `guardian-sync:${string}`
   | `guardian-drift:${string}`
