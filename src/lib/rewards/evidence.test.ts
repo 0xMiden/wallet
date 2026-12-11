@@ -705,6 +705,25 @@ describe('rewards/evidence', () => {
     }
   });
 
+  it('scans changed Rewards history without locking other evidence sources', async () => {
+    clearRewardsHistory();
+    const sourceTables = [Repo.transactions, Repo.perpsTransfers, Repo.predictionsTransfers];
+    const transactions = jest.spyOn(Repo.db, 'transaction');
+    try {
+      await readSettledMidenTransactions(['acc1']);
+      const readonlyScopes = transactions.mock.calls
+        .filter(([mode]) => mode === 'r')
+        .map(([, scope]) => (Array.isArray(scope) ? scope : [scope]));
+      expect(readonlyScopes).toHaveLength(3);
+      for (const scope of readonlyScopes) {
+        expect(scope.filter(table => sourceTables.some(source => source === table))).toHaveLength(1);
+      }
+    } finally {
+      transactions.mockRestore();
+      clearRewardsHistory();
+    }
+  });
+
   it('revalues cached activity and refreshes transfer exclusions independently of transactions', async () => {
     const send: ITransaction = {
       id: 'history-send',
