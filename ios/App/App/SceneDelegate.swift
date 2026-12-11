@@ -28,36 +28,6 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
-        #if DEBUG && targetEnvironment(simulator)
-        if ProcessInfo.processInfo.arguments.contains("--red-packet-recipient-demo"),
-           URLContexts.count == 1,
-           let demoURL = URLContexts.first?.url,
-           demoURL.host == "demo-select-packet",
-           let fragment = demoURL.fragment,
-           let selected = URL(string: "com.miden.wallet://claim#" + fragment),
-           ClaimPayloadCodec.parseUrl(selected.absoluteString) != nil {
-            UserDefaults(suiteName: AppGroupRedPacketStore.appGroupIdentifier)?
-                .set(selected.absoluteString, forKey: "breadDemoSelectedPacket")
-            return
-        }
-        if ProcessInfo.processInfo.arguments.contains("--red-packet-demo"),
-           URLContexts.count == 1,
-           URLContexts.first?.url.absoluteString == "com.miden.wallet://demo-stage-packet" {
-            let now = Date().timeIntervalSince1970
-            let packet = StagedRedPacket(
-                id: "demo-gift", packId: "demo-gift", shareUrl: "https://example.invalid/claim#demo",
-                mode: "group", network: "testnet", slotCount: 2, slotIndex: 0,
-                amountDisplay: "10", symbol: "USDCx", memo: "A little thank-you",
-                hasFeeDust: false, createdAtEpochSec: now, expiresAtEpochSec: now + 900
-            )
-            do {
-                try AppGroupRedPacketStore().stage(packet, now: now)
-            } catch {
-                NSLog("Could not stage the simulator demo packet: %@", String(describing: error))
-            }
-            return
-        }
-        #endif
         for context in URLContexts {
             ReownPlugin.handleDeeplink(context.url)
         }

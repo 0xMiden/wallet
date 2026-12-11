@@ -6,7 +6,14 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     var window: UIWindow?
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        // Override point for customization after application launch.
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("--red-packet-recipient-demo"),
+           let selected = ProcessInfo.processInfo.environment["BREAD_DEMO_SELECTED_PACKET"],
+           ClaimPayloadCodec.parseUrl(selected) != nil {
+            UserDefaults(suiteName: AppGroupRedPacketStore.appGroupIdentifier)?
+                .set(selected, forKey: "breadDemoSelectedPacket")
+        }
+        #endif
         return true
     }
 

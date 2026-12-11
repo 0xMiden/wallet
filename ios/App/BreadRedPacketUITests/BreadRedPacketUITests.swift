@@ -61,7 +61,9 @@ final class BreadRedPacketUITests: XCTestCase {
     @MainActor
     func testOpenSimulatedRecipientPacketFromMessages() throws {
         let app = XCUIApplication()
+        let claimURL = buildSampleClaimUrl()
         app.launchArguments.append("--red-packet-recipient-demo")
+        app.launchEnvironment["BREAD_DEMO_SELECTED_PACKET"] = claimURL.absoluteString
         app.launch()
         let webView = app.webViews.firstMatch
         let openWallet = webView.buttons["Open wallet"]
@@ -70,12 +72,6 @@ final class BreadRedPacketUITests: XCTestCase {
         XCTAssertTrue(webView.buttons["Open wallet"].waitForNonExistence(timeout: 90), "The wallet should finish setup")
         let optOut = webView.buttons["Share no data"]
         if optOut.waitForExistence(timeout: 4) && optOut.isHittable { optOut.tap() }
-        let claimURL = buildSampleClaimUrl()
-        var selection = try XCTUnwrap(URLComponents(url: claimURL, resolvingAgainstBaseURL: false))
-        selection.host = "demo-select-packet"
-        if #available(iOS 16.4, *) {
-            app.open(try XCTUnwrap(selection.url))
-        }
 
         // Launch Apple Messages (com.apple.MobileSMS) and open app drawer / BreadMessagesExtension surface
         let messages = XCUIApplication(bundleIdentifier: "com.apple.MobileSMS")
