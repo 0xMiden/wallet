@@ -1286,16 +1286,19 @@ describe('alerts API client & triple-gate zero egress', () => {
       beforeLoginResponse,
       beforeFirstPutResponse,
       endpointAvailable = () => true,
-      waitForDelete
+      waitForDelete,
+      acknowledgeCleanup = () => false
     }: {
       profileDeleteStatus?: number;
       beforeLoginResponse?: () => void;
       beforeFirstPutResponse?: () => void;
       endpointAvailable?: (endpoint: string) => boolean;
       waitForDelete?: (endpoint: string, signal?: AbortSignal | null) => Promise<void>;
+      acknowledgeCleanup?: () => boolean;
     } = {}) {
       const requests: string[] = [];
       const deletes: Array<{ endpoint: string; path: string; authorization: string | null }> = [];
+      const cleanupRedirectModes: Array<RequestRedirect | undefined> = [];
       const deviceIds: string[] = [];
       let releaseFirstPut: (() => void) | undefined;
       const firstPut = new Promise<void>(resolve => {
@@ -1331,13 +1334,15 @@ describe('alerts API client & triple-gate zero egress', () => {
           return json({ registrationId });
         }
         if (method === 'DELETE') {
+          cleanupRedirectModes.push(init?.redirect);
           deletes.push({
             endpoint: url.origin,
             path: url.pathname,
             authorization: new Headers(init?.headers).get('authorization')
           });
           await waitForDelete?.(url.origin, init?.signal);
-          if (url.pathname === '/v1/profile') return json({}, profileDeleteStatus);
+          const status = url.pathname === '/v1/profile' ? profileDeleteStatus : 200;
+          return json(acknowledgeCleanup() ? { deleted: true } : {}, status);
         }
         return json({});
       };
@@ -1357,6 +1362,7 @@ describe('alerts API client & triple-gate zero egress', () => {
         client,
         requests,
         deletes,
+        cleanupRedirectModes,
         deviceIds,
         firstPutStarted,
         releaseFirstPut: () => releaseFirstPut?.()
@@ -1571,6 +1577,31 @@ describe('alerts API client & triple-gate zero egress', () => {
         { endpoint: endpointA, path: '/v1/devices/dev_a', authorization: 'Bearer token-alerts-a.example' }
       ]);
       expect(useAlertsStore.getState().remoteSyncState.retiredDevices).toEqual([foreign]);
+    });
+
+    it.each(['active profile', 'retired device'])('keeps the %s binding until cleanup is acknowledged', async target => {
+      let acknowledged = false;
+      const { client, cleanupRedirectModes, releaseFirstPut } = setup({ acknowledgeCleanup: () => acknowledged });
+      releaseFirstPut();
+      if (target === 'active profile') {
+        await client.registerDevice(context(endpointA), { privacyMode: 'private', accountPublicKey: 'pk_a' });
+      } else {
+        useAlertsStore.getState().setRemoteSyncState({
+          retiredDevices: [
+            { id: 'retired-a', endpoint: endpointA, deviceId: 'dev_a', vaultPublicKey: 'fixture-public-key' }
+          ]
+        });
+      }
+      const before = useAlertsStore.getState().remoteSyncState;
+
+      await expect(client.deleteRemoteProfileBestEffort(makeSnapshot(true, endpointA))).resolves.toBe(false);
+      expect(useAlertsStore.getState().remoteSyncState).toEqual(before);
+
+      acknowledged = true;
+      await expect(client.deleteRemoteProfileBestEffort(makeSnapshot(true, endpointA))).resolves.toBe(true);
+      expect(cleanupRedirectModes).toEqual(['error', 'error']);
+      expect(useAlertsStore.getState().remoteSyncState.registeredEndpoint).toBeUndefined();
+      expect(useAlertsStore.getState().remoteSyncState.retiredDevices ?? []).toEqual([]);
     });
 
     it('cleans up the active Alerts profile before a stalled retired endpoint uses the one reset deadline', async () => {
