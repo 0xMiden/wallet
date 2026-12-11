@@ -86,13 +86,15 @@ export interface ClaimPacketAvailability {
 
 export async function getClaimPacketSyncHeight(): Promise<number> {
   try {
-    const response = await withRequestTimeout<WalletResponse>(5_000, signal =>
-      new Promise((resolve, reject) => {
-        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
-        void getIntercom()
-          .request({ type: WalletMessageType.GetClaimPacketSyncHeightRequest }, { rejectOnDisconnect: true, signal })
-          .then(resolve, reject);
-      })
+    const response = await withRequestTimeout<WalletResponse>(
+      5_000,
+      signal =>
+        new Promise((resolve, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+          void getIntercom()
+            .request({ type: WalletMessageType.GetClaimPacketSyncHeightRequest }, { rejectOnDisconnect: true, signal })
+            .then(resolve, reject);
+        })
     );
     if (response.type === WalletMessageType.GetClaimPacketSyncHeightResponse) {
       return response.syncHeight;
@@ -517,10 +519,14 @@ export async function queueClaimRedPacketTransaction(params: {
         // The background port normally reconnects after one second.
         await new Promise<void>(resolve => {
           const timer = setTimeout(resolve, 1_200);
-          signal.addEventListener('abort', () => {
-            clearTimeout(timer);
-            resolve();
-          }, { once: true });
+          signal.addEventListener(
+            'abort',
+            () => {
+              clearTimeout(timer);
+              resolve();
+            },
+            { once: true }
+          );
         });
         if (!signal.aborted) await deleteSecret();
       }
