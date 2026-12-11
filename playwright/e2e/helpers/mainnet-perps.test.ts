@@ -1,4 +1,7 @@
 /** @jest-environment node */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import {
   assertPerpsDepositQuoteInBounds,
   computeMinExpectedReturnBaseUnits,
@@ -10,6 +13,11 @@ import {
 } from './mainnet-perps';
 
 describe('mainnet perps E2E helpers', () => {
+  it('uses production funding and preferences in the Perps nightly', () => {
+    const spec = readFileSync(join(__dirname, '../tests/mainnet/mainnet-perps-loop.spec.ts'), 'utf8');
+    expect(spec).not.toMatch(/setEligibilityFixtureConfig|forgetFixtureConfig|1click\.chaindefuser\.com|chrome\.storage\.local\.set/);
+  });
+
   it('parses deposit quote fee and estimated trading margin across minus formats', () => {
     expect(parsePerpsDepositQuote('Bridge fee -$0.33 Estimated trading margin $6.67')).toEqual({
       feeUsd: 0.33,
