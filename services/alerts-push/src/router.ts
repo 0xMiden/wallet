@@ -20,6 +20,11 @@ import {
 
 const MAX_REQUEST_BODY_BYTES = 64 * 1024;
 const REGISTRATION_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const INBOX_DEVICE_IS_REGISTERED = `EXISTS (
+  SELECT 1 FROM profiles AS p
+  JOIN devices AS d ON d.profile_id = p.profile_id AND d.profile_generation = p.generation
+  WHERE p.profile_id = e.profile_id AND p.generation = ? AND d.device_id = ?
+)`;
 const encoder = new TextEncoder();
 
 async function readJsonBody(req: Request): Promise<unknown> {
@@ -883,13 +888,20 @@ export async function routeRequest(
       const rows = await env.DB.prepare(
         `SELECT e.* FROM inbox_events AS e
          WHERE e.profile_id = ? AND e.created_at > ? AND e.acked_at IS NULL
-           AND EXISTS (SELECT 1 FROM profiles WHERE profile_id = e.profile_id AND generation = ?)
+           AND ${INBOX_DEVICE_IS_REGISTERED}
            AND NOT EXISTS (SELECT 1 FROM inbox_event_acks AS a
                            WHERE a.profile_id = e.profile_id AND a.event_id = e.event_id AND a.device_id = ?)
            ${hasCursor ? 'AND (e.created_at, e.event_id) < (?, ?)' : ''}
          ORDER BY e.created_at DESC, e.event_id DESC LIMIT 100`
       )
-        .bind(auth.profileId, since, auth.generation, deviceId, ...(hasCursor ? [beforeCreatedAt, beforeEventId] : []))
+        .bind(
+          auth.profileId,
+          since,
+          auth.generation,
+          deviceId,
+          deviceId,
+          ...(hasCursor ? [beforeCreatedAt, beforeEventId] : [])
+        )
         .all<InboxEventRecord>();
 
       return reply({
@@ -929,8 +941,11 @@ export async function routeRequest(
           .slice(0, 100)
           .map(id =>
             env.DB.prepare(
-              'INSERT INTO inbox_event_acks (profile_id, event_id, device_id, acked_at) SELECT ?, event_id, ?, ? FROM inbox_events WHERE profile_id = ? AND event_id = ? AND EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?) ON CONFLICT (profile_id, event_id, device_id) DO NOTHING'
-            ).bind(auth.profileId, deviceId, nowMs, auth.profileId, id, auth.profileId, auth.generation)
+              `INSERT INTO inbox_event_acks (profile_id, event_id, device_id, acked_at)
+               SELECT e.profile_id, e.event_id, ?, ? FROM inbox_events AS e
+               WHERE e.profile_id = ? AND e.event_id = ? AND ${INBOX_DEVICE_IS_REGISTERED}
+               ON CONFLICT (profile_id, event_id, device_id) DO NOTHING`
+            ).bind(deviceId, nowMs, auth.profileId, id, auth.generation, deviceId)
           );
         await env.DB.batch(stmts);
       }
