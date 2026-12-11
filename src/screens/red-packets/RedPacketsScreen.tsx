@@ -51,6 +51,7 @@ export const RedPacketsScreen: FC = () => {
   const network = normalizeClaimPacketNetwork(useNetwork().id) ?? undefined;
   const activeNetwork = useRef(network);
   activeNetwork.current = network;
+  const refreshActive = useRef(false);
   const refreshInFlight = useRef<{ id: symbol; network?: ClaimPacketNetwork; request: Promise<void> }>();
   const unstagedPacketIds = useRef(new Set<string>());
   const [packets, setPackets] = useState<IClaimPacketRecord[]>([]);
@@ -69,18 +70,23 @@ export const RedPacketsScreen: FC = () => {
   }>({ open: false, urls: [], packet: null });
 
   const refreshPackets = useCallback(() => {
+    if (!refreshActive.current || activeNetwork.current !== network) return Promise.resolve();
     const current = refreshInFlight.current;
     if (current && current.network === network) return current.request;
 
     const id = Symbol();
     const isCurrent = () => refreshInFlight.current?.id === id && activeNetwork.current === network;
+    const clearLoadError = () => setErrorState(error => (error?.id === 'redPacketsLoadError' ? null : error));
     const request = (async () => {
       try {
         const storedPackets = await reconcileStoredClaimPackets();
         if (!isCurrent()) return;
         setPackets(storedPackets);
         setLoading(false);
-        if (network === undefined) return;
+        if (network === undefined) {
+          clearLoadError();
+          return;
+        }
 
         const blockHeight = await getClaimPacketSyncHeight();
         if (!isCurrent()) return;
@@ -94,6 +100,7 @@ export const RedPacketsScreen: FC = () => {
         });
         if (!isCurrent()) return;
         setPackets(list);
+        clearLoadError();
 
         for (const packet of list) {
           if (
@@ -127,6 +134,7 @@ export const RedPacketsScreen: FC = () => {
 
   useEffect(() => {
     if (!pageActive) return;
+    refreshActive.current = true;
     setLoading(true);
     void refreshPackets();
     const refreshVisible = () => {
@@ -135,10 +143,12 @@ export const RedPacketsScreen: FC = () => {
     const timer = window.setInterval(refreshVisible, PACKET_REFRESH_MS);
     document.addEventListener('visibilitychange', refreshVisible);
     return () => {
+      refreshActive.current = false;
+      if (refreshInFlight.current?.network === network) refreshInFlight.current = undefined;
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', refreshVisible);
     };
-  }, [pageActive, refreshPackets]);
+  }, [network, pageActive, refreshPackets]);
 
   useEffect(
     () =>
