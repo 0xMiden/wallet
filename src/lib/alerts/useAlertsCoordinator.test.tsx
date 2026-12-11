@@ -9,7 +9,12 @@ import { usePredictionsStore } from 'lib/predictions/store';
 import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
 
-import { accountRefForPublicKey } from './api-client';
+import {
+  accountRefForPublicKey,
+  resolveAlertsApiUrl,
+  type RegisterDeviceParams,
+  type RemoteAlertsEligibilityInput
+} from './api-client';
 import { ALERTS_PENDING_DEEP_LINK_KEY } from './constants';
 import { registerPlatformNotificationSink } from './dispatcher';
 import { clearPendingAlertDeepLink, consumePendingAlertDeepLink, setPendingAlertDeepLink } from './pending-deep-link';
@@ -135,6 +140,10 @@ jest.mock('lib/woozie', () => ({
 jest.mock('lib/remote-config/use-feature-availability', () => ({
   useBridgeConfigSnapshot: () => mockSnapshot
 }));
+jest.mock('lib/remote-config/runtime', () => ({
+  ...jest.requireActual('lib/remote-config/runtime'),
+  getBridgeConfigSnapshot: () => mockSnapshot
+}));
 jest.mock('lib/remote-config/availability', () => ({
   detectPerpsPlatform: () => 'extension',
   perpsTradeAvailability: () => ({ state: mockPerpsAvailState, reason: 'disabled' }),
@@ -191,7 +200,22 @@ function CoordinatorHarness() {
 describe('useAlertsCoordinator', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    mockRegisterDevice.mockReset().mockResolvedValue({ registered: true, deviceId: 'dev_1' });
+    mockUnregisterDevice.mockReset().mockResolvedValue(true);
+    mockRegisterDevice.mockReset().mockImplementation(async (rawContext, rawParams) => {
+      const context = rawContext as RemoteAlertsEligibilityInput;
+      const params = rawParams as RegisterDeviceParams;
+      const preferences = useAlertsStore.getState().preferences;
+      useAlertsStore.getState().setRemoteSyncState({
+        profileRegistered: true,
+        registeredEndpoint: resolveAlertsApiUrl(context.remoteConfig, context.platform) ?? undefined,
+        deviceId: 'dev_1',
+        registrationId: null,
+        registeredAccountPublicKey: params.accountPublicKey,
+        lastSyncedPrivacyMode: preferences.privacyMode,
+        lastSyncedQuietHoursJson: JSON.stringify(preferences.quietHours)
+      });
+      return { registered: true, deviceId: 'dev_1' };
+    });
     mockFetchInbox.mockReset().mockResolvedValue({ items: [], profileId: 'prof_1' });
     mockPredIncludeDispose = true;
     mockPerpsAvailState = 'unavailable';
@@ -292,6 +316,7 @@ describe('useAlertsCoordinator', () => {
     act(() => {
       useAlertsStore.getState().setRemoteSyncState({
         profileRegistered: true,
+        registeredEndpoint: 'https://alerts.bread.example',
         registeredAccountPublicKey: 'pk_coord',
         deviceId: 'dev_1',
         lastSyncedPrivacyMode: 'private'
@@ -317,6 +342,7 @@ describe('useAlertsCoordinator', () => {
     const restoredState = {
       ...useAlertsStore.getState().remoteSyncState,
       profileRegistered: false,
+      registeredEndpoint: 'https://alerts.bread.example',
       deviceId,
       pendingUnregisterDeviceId: deviceId
     };
@@ -354,6 +380,7 @@ describe('useAlertsCoordinator', () => {
     act(() => {
       useAlertsStore.getState().setRemoteSyncState({
         profileRegistered: false,
+        registeredEndpoint: 'https://alerts.bread.example',
         deviceId,
         pendingUnregisterDeviceId: deviceId
       });
@@ -581,6 +608,7 @@ describe('useAlertsCoordinator', () => {
       useAlertsStore.setState({ hydrated: true });
       useAlertsStore.getState().setRemoteSyncState({
         profileRegistered: true,
+        registeredEndpoint: 'https://alerts.bread.example',
         registrationId: null,
         registeredAccountPublicKey: 'pk_coord',
         deviceId: 'dev_1',
@@ -794,6 +822,7 @@ describe('useAlertsCoordinator', () => {
       useAlertsStore.setState({ hydrated: true });
       useAlertsStore.getState().setRemoteSyncState({
         profileRegistered: true,
+        registeredEndpoint: 'https://alerts.bread.example',
         registrationId: null,
         registeredAccountPublicKey: 'pk_coord',
         deviceId: 'dev_1',
@@ -1045,6 +1074,7 @@ describe('useAlertsCoordinator', () => {
       useAlertsStore.getState().setPreferences({ enabled: true, remotePushOptIn: true });
       useAlertsStore.getState().setRemoteSyncState({
         profileRegistered: registered,
+        registeredEndpoint: 'https://alerts.bread.example',
         registrationId: null,
         registeredAccountPublicKey: 'pk_coord',
         deviceId: 'dev_1',
@@ -1092,6 +1122,7 @@ describe('useAlertsCoordinator', () => {
       useAlertsStore.getState().setPreferences({ remotePushOptIn: true });
       useAlertsStore.getState().setRemoteSyncState({
         profileRegistered: true,
+        registeredEndpoint: 'https://alerts.bread.example',
         registrationId: null,
         registeredAccountPublicKey: 'pk_coord',
         deviceId: 'dev_1',
@@ -1152,6 +1183,7 @@ describe('useAlertsCoordinator', () => {
       useAlertsStore.getState().setPreferences({ remotePushOptIn: true });
       useAlertsStore.getState().setRemoteSyncState({
         profileRegistered: true,
+        registeredEndpoint: 'https://alerts.bread.example',
         registrationId: null,
         registeredAccountPublicKey: 'pk_coord',
         deviceId: 'dev_1',
@@ -1364,6 +1396,7 @@ describe('useAlertsCoordinator', () => {
         }
         useAlertsStore.getState().setRemoteSyncState({
           profileRegistered: true,
+          registeredEndpoint: 'https://alerts.bread.example',
           registeredAccountPublicKey: 'pk_mobile_1',
           deviceId: 'dev_1',
           pushTokenHash: 'old_hash',
@@ -1616,6 +1649,7 @@ describe('useAlertsCoordinator', () => {
         const prefs = useAlertsStore.getState().preferences;
         useAlertsStore.getState().setRemoteSyncState({
           profileRegistered: true,
+          registeredEndpoint: 'https://alerts.bread.example',
           deviceId: 'dev_storm',
           registrationId: null,
           registeredAccountPublicKey: 'pk_storm',
@@ -1675,6 +1709,44 @@ describe('useAlertsCoordinator', () => {
     }
   });
 
+  it.each([false, true])(
+    'does not delete an unbound legacy registration at the current endpoint on opt-out (pending: %s)',
+    async pending => {
+      jest.useFakeTimers();
+      const previousSnapshot = mockSnapshot;
+      mockSnapshot = {
+        ...previousSnapshot,
+        config: {
+          ...previousSnapshot.config,
+          alerts: { ...previousSnapshot.config.alerts, serviceUrl: 'https://alerts-current.example' }
+        }
+      };
+      useAlertsStore.setState({ hydrated: true });
+      useAlertsStore.getState().setPreferences({ enabled: true, remotePushOptIn: false });
+      useAlertsStore.getState().setRemoteSyncState({
+        deviceId: 'legacy_device',
+        registrationId: 'legacy_registration',
+        profileRegistered: true,
+        registeredAccountPublicKey: 'pk_coord',
+        ...(pending ? { pendingUnregisterDeviceId: 'legacy_device' } : {})
+      });
+      mockUnregisterDevice.mockResolvedValue(false);
+
+      const coordinator = render(<CoordinatorHarness />);
+      try {
+        await act(async () => {
+          await jest.advanceTimersByTimeAsync(3_200);
+        });
+        expect(mockUnregisterDevice).not.toHaveBeenCalled();
+        expect(mockFetchInbox).not.toHaveBeenCalled();
+      } finally {
+        coordinator.unmount();
+        mockSnapshot = previousSnapshot;
+        jest.useRealTimers();
+      }
+    }
+  );
+
   it('guards cold-start unregister, preserves state on failed unregister, serializes pollers with fresh markets, and notifies on desktop', async () => {
     const prevSnapshot = mockSnapshot;
     const sink = jest.fn();
@@ -1689,6 +1761,7 @@ describe('useAlertsCoordinator', () => {
         registrationId: null,
         deviceId: 'dev_cold',
         registeredAccountPublicKey: 'pk_coord',
+        registeredEndpoint: 'https://alerts.bread.example',
         lastSyncedPrivacyMode: 'private'
       });
       useAlertsStore.getState().setPreferences({ enabled: true, remotePushOptIn: true });
@@ -2045,6 +2118,7 @@ describe('useAlertsCoordinator', () => {
         const prefs = useAlertsStore.getState().preferences;
         useAlertsStore.getState().setRemoteSyncState({
           profileRegistered: true,
+          registeredEndpoint: 'https://alerts.bread.example',
           deviceId: 'dev_reopt_1',
           registrationId: null,
           registeredAccountPublicKey: 'pk_reopt_1',
@@ -2322,6 +2396,7 @@ describe('useAlertsCoordinator', () => {
           profileRegistered: true,
           deviceId: 'dev_race_1',
           registeredAccountPublicKey: 'pk_inflight_race',
+          registeredEndpoint: 'https://alerts.bread.example',
           lastSyncedPrivacyMode: prefs.privacyMode,
           lastSyncedQuietHoursJson: JSON.stringify(prefs.quietHours)
         });
@@ -2353,7 +2428,8 @@ describe('useAlertsCoordinator', () => {
         'dev_race_1',
         'extension',
         undefined,
-        expect.any(Function)
+        expect.any(Function),
+        'https://alerts.bread.example'
       );
       expect(useAlertsStore.getState().remoteSyncState.profileRegistered).toBe(false);
 
@@ -2362,6 +2438,7 @@ describe('useAlertsCoordinator', () => {
       act(() => {
         useAlertsStore.getState().setRemoteSyncState({
           profileRegistered: true,
+          registeredEndpoint: 'https://alerts.bread.example',
           deviceId: 'dev_race_2',
           registeredAccountPublicKey: 'pk_inflight_race',
           lastSyncedPrivacyMode: 'private',
@@ -2406,6 +2483,7 @@ describe('useAlertsCoordinator', () => {
         const prefs = useAlertsStore.getState().preferences;
         useAlertsStore.getState().setRemoteSyncState({
           profileRegistered: true,
+          registeredEndpoint: 'https://alerts.bread.example',
           deviceId: 'dev_race_3',
           registeredAccountPublicKey: 'pk_inflight_race',
           lastSyncedPrivacyMode: prefs.privacyMode,
@@ -2443,6 +2521,141 @@ describe('useAlertsCoordinator', () => {
       expect(useAlertsStore.getState().remoteSyncState.deviceId).toBe('dev_race_3');
       unmount();
     } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('keeps a deferred registration on the endpoint that created it', async () => {
+    jest.useFakeTimers();
+    const previous = mockSnapshot;
+    const endpointA = 'https://alerts-a.example';
+    const endpointB = 'https://alerts-b.example';
+    const snapshotAt = (serviceUrl: string) => ({
+      ...previous,
+      config: {
+        ...previous.config,
+        features: { ...previous.config.features, alertsPush: true },
+        alerts: { ...previous.config.alerts, serviceUrl }
+      }
+    });
+    const committedEndpoints: string[] = [];
+    const unsubscribe = useAlertsStore.subscribe(
+      state => state.remoteSyncState.registeredEndpoint,
+      endpoint => {
+        if (endpoint) committedEndpoints.push(endpoint);
+      }
+    );
+    try {
+      mockSnapshot = snapshotAt(endpointA);
+      let releaseA!: () => void;
+      const gateA = new Promise<void>(resolve => {
+        releaseA = resolve;
+      });
+      mockRegisterDevice.mockImplementation(async (rawContext: unknown) => {
+        const context = rawContext as RemoteAlertsEligibilityInput;
+        const serviceUrl = resolveAlertsApiUrl(context.remoteConfig, context.platform);
+        if (serviceUrl === endpointA) {
+          await gateA;
+        }
+        const liveUrl = resolveAlertsApiUrl(
+          context.resolveCurrentRemoteConfig?.() ?? context.remoteConfig,
+          context.platform
+        );
+        if (liveUrl !== serviceUrl) return { registered: false, deviceId: '' };
+        const endpoint = serviceUrl === endpointB ? endpointB : endpointA;
+        useAlertsStore.getState().setRemoteSyncState({
+          profileRegistered: true,
+          deviceId: 'dev_same',
+          registrationId: endpoint === endpointA ? 'reg_a' : 'reg_b',
+          registeredEndpoint: endpoint,
+          registeredAccountPublicKey: 'pk_coord',
+          lastSyncedPrivacyMode: useAlertsStore.getState().preferences.privacyMode,
+          lastSyncedQuietHoursJson: JSON.stringify(useAlertsStore.getState().preferences.quietHours)
+        });
+        return { registered: true, deviceId: 'dev_same' };
+      });
+      useAlertsStore.setState({ hydrated: true });
+      useAlertsStore.getState().setPreferences({ enabled: true, remotePushOptIn: true, privacyMode: 'private' });
+      const { rerender, unmount } = render(<CoordinatorHarness />);
+      await act(async () => {
+        jest.advanceTimersByTime(400);
+        for (let i = 0; i < 12; i++) await Promise.resolve();
+      });
+      expect(mockRegisterDevice).toHaveBeenCalledTimes(1);
+
+      mockSnapshot = snapshotAt(endpointB);
+      rerender(<CoordinatorHarness />);
+      await act(async () => {
+        releaseA();
+        for (let i = 0; i < 20; i++) await Promise.resolve();
+      });
+      await act(async () => {
+        jest.advanceTimersByTime(400);
+        for (let i = 0; i < 30; i++) await Promise.resolve();
+      });
+
+      expect(committedEndpoints).toEqual([endpointB]);
+      expect(useAlertsStore.getState().remoteSyncState).toMatchObject({
+        profileRegistered: true,
+        registeredEndpoint: endpointB,
+        deviceId: 'dev_same',
+        registrationId: 'reg_b'
+      });
+      for (const call of mockFetchInbox.mock.calls) {
+        const serviceUrl = (call[0] as { remoteConfig?: { config?: { alerts?: { serviceUrl?: string } } } })
+          .remoteConfig?.config?.alerts?.serviceUrl;
+        expect(serviceUrl).toBe(endpointB);
+      }
+      unmount();
+    } finally {
+      unsubscribe();
+      mockSnapshot = previous;
+      mockRegisterDevice.mockReset().mockResolvedValue({ registered: true, deviceId: 'dev_1' });
+      jest.useRealTimers();
+    }
+  });
+
+  it('does not fetch or delete an unbound legacy registration at the current endpoint', async () => {
+    jest.useFakeTimers();
+    try {
+      useAlertsStore.setState({ hydrated: true });
+      useAlertsStore.getState().setPreferences({ enabled: true, remotePushOptIn: true, privacyMode: 'private' });
+      useAlertsStore.getState().setRemoteSyncState({
+        profileRegistered: true,
+        deviceId: 'dev_legacy',
+        registrationId: 'reg_legacy',
+        registeredAccountPublicKey: 'pk_coord',
+        lastSyncedPrivacyMode: 'private',
+        lastSyncedQuietHoursJson: JSON.stringify(useAlertsStore.getState().preferences.quietHours)
+      });
+      mockRegisterDevice.mockImplementation(async () => {
+        useAlertsStore.getState().setRemoteSyncState({
+          profileRegistered: true,
+          deviceId: 'dev_fresh',
+          registrationId: 'reg_fresh',
+          registeredEndpoint: 'https://alerts.bread.example',
+          registeredAccountPublicKey: 'pk_coord',
+          lastSyncedPrivacyMode: 'private',
+          lastSyncedQuietHoursJson: JSON.stringify(useAlertsStore.getState().preferences.quietHours)
+        });
+        return { registered: true, deviceId: 'dev_fresh' };
+      });
+
+      render(<CoordinatorHarness />);
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(400);
+      });
+
+      expect(mockUnregisterDevice).not.toHaveBeenCalled();
+      expect(mockRegisterDevice).toHaveBeenCalled();
+      const registerOrder = mockRegisterDevice.mock.invocationCallOrder[0] ?? 0;
+      for (const order of mockFetchInbox.mock.invocationCallOrder) {
+        expect(order).toBeGreaterThan(registerOrder);
+      }
+      expect(useAlertsStore.getState().remoteSyncState.deviceId).toBe('dev_fresh');
+      expect(useAlertsStore.getState().remoteSyncState.registeredEndpoint).toBe('https://alerts.bread.example');
+    } finally {
+      mockRegisterDevice.mockReset().mockResolvedValue({ registered: true, deviceId: 'dev_1' });
       jest.useRealTimers();
     }
   });

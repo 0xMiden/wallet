@@ -36,6 +36,8 @@ export interface DedupLedgerEntry {
 export interface AlertsRemoteSyncState {
   profileRegistered: boolean;
   registeredAccountPublicKey?: string;
+  /** Normalized alerts service that produced `deviceId` and `registrationId`. */
+  registeredEndpoint?: string;
   deviceId?: string;
   registrationId?: string | null;
   pendingUnregisterDeviceId?: string;
@@ -177,6 +179,23 @@ function defaultRemoteSyncState(): AlertsRemoteSyncState {
     profileRegistered: false,
     lastError: null
   };
+}
+
+function readRegisteredEndpoint(value: unknown): string | undefined {
+  if (typeof value !== 'string' || !value.trim()) return undefined;
+  try {
+    const url = new URL(value);
+    if (url.username || url.password || url.search || url.hash) return undefined;
+    if (
+      url.protocol !== 'https:' &&
+      !(url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))
+    ) {
+      return undefined;
+    }
+    return url.href.replace(/\/+$/, '');
+  } catch {
+    return undefined;
+  }
 }
 
 function createInitialData(): AlertsData {
@@ -500,6 +519,10 @@ function normalizePersistedPayload(raw: unknown): AlertsData {
     }
   }
 
+  const registeredEndpoint =
+    data.remoteSyncState && typeof data.remoteSyncState === 'object'
+      ? readRegisteredEndpoint(data.remoteSyncState.registeredEndpoint)
+      : undefined;
   const remoteSyncState: AlertsRemoteSyncState =
     data.remoteSyncState && typeof data.remoteSyncState === 'object'
       ? {
@@ -507,6 +530,7 @@ function normalizePersistedPayload(raw: unknown): AlertsData {
           ...(typeof data.remoteSyncState.registeredAccountPublicKey === 'string'
             ? { registeredAccountPublicKey: data.remoteSyncState.registeredAccountPublicKey }
             : {}),
+          ...(registeredEndpoint ? { registeredEndpoint } : {}),
           ...(typeof data.remoteSyncState.deviceId === 'string' ? { deviceId: data.remoteSyncState.deviceId } : {}),
           ...(typeof data.remoteSyncState.registrationId === 'string' || data.remoteSyncState.registrationId === null
             ? { registrationId: data.remoteSyncState.registrationId }

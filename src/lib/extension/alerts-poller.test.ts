@@ -133,7 +133,8 @@ describe('extension MV3 alerts poller & notification action router', () => {
       profileRegistered: true,
       deviceId: 'dev_poll_race',
       registeredAccountPublicKey: 'pk_poll_race',
-      registrationId: 'reg_poll_race'
+      registrationId: 'reg_poll_race',
+      registeredEndpoint: 'https://alerts.example'
     };
     useAlertsStore.setState({ hydrated: true });
     const store = useAlertsStore.getState();
@@ -363,20 +364,54 @@ describe('extension MV3 alerts poller & notification action router', () => {
     expect(getSyncMemoryNotificationTarget(target.notificationId)).toEqual(target);
   });
 
-  it('skips remote fetch when remotePushOptIn is false (zero-egress guarantee)', async () => {
-    jest.mocked(getBridgeConfigSnapshot).mockReturnValue({
-      status: 'ready',
-      network: 'mainnet',
-      lastFetch: null,
-      derived: null,
-      config: {
-        features: { alertsPush: true },
-        alerts: { serviceUrl: 'https://alerts.example', platforms: { extension: true } }
-      }
-    } as any);
-    expect(EXTENSION_ALERTS_ALARM_NAME).toBe('miden-alerts-poll');
-    useAlertsStore.setState({ hydrated: true });
-    expect(await handleExtensionAlertsAlarm()).toEqual({ fetched: 0 });
+  it('discards an inbox response from the previous service URL', async () => {
+    enableRemoteInbox(true);
+    const initial = getBridgeConfigSnapshot();
+    const registration = { registeredEndpoint: 'https://alerts.example' };
+    useAlertsStore.getState().setRemoteSyncState({ registrationId: 'reg_poll_race', ...registration });
+    const fetchInbox = jest.spyOn(sharedAlertsApiClient, 'fetchInbox').mockImplementationOnce(async () => {
+      jest.mocked(getBridgeConfigSnapshot).mockReturnValue({
+        ...initial,
+        config: {
+          ...initial.config!,
+          alerts: { ...initial.config!.alerts!, serviceUrl: 'https://replacement-alerts.example' }
+        }
+      });
+      return remoteInboxResponse;
+    });
+    const acknowledge = jest.spyOn(sharedAlertsApiClient, 'ackInbox').mockResolvedValue(true);
+
+    try {
+      const result = await handleExtensionAlertsAlarm();
+      expect(fetchInbox).toHaveBeenCalledTimes(1);
+      expect(result).toEqual({ fetched: 0 });
+      expect(Object.values(useAlertsStore.getState().inboxByScope).flat()).toEqual([]);
+      expect(mockNotifCreate).not.toHaveBeenCalled();
+      expect(acknowledge).not.toHaveBeenCalled();
+    } finally {
+      jest.mocked(getBridgeConfigSnapshot).mockReturnValue(initial);
+      fetchInbox.mockRestore();
+      acknowledge.mockRestore();
+    }
+  });
+
+  it('prevents the registered extension poller from fetching after opt-out', async () => {
+    enableRemoteInbox(true);
+    const fetchInbox = jest.spyOn(sharedAlertsApiClient, 'fetchInbox').mockResolvedValue({
+      profileId: remoteInboxResponse.profileId,
+      items: []
+    });
+    try {
+      expect(EXTENSION_ALERTS_ALARM_NAME).toBe('miden-alerts-poll');
+      await expect(handleExtensionAlertsAlarm()).resolves.toEqual({ fetched: 0 });
+      expect(fetchInbox).toHaveBeenCalledTimes(1);
+
+      useAlertsStore.getState().setPreferences({ remotePushOptIn: false });
+      await expect(handleExtensionAlertsAlarm()).resolves.toEqual({ fetched: 0 });
+      expect(fetchInbox).toHaveBeenCalledTimes(1);
+    } finally {
+      fetchInbox.mockRestore();
+    }
   });
 
   it.each([
@@ -691,7 +726,8 @@ describe('extension MV3 alerts poller & notification action router', () => {
     useAlertsStore.getState().setRemoteSyncState({
       profileRegistered: true,
       deviceId: 'dev_ext',
-      registeredAccountPublicKey: 'pk_poll_race'
+      registeredAccountPublicKey: 'pk_poll_race',
+      registeredEndpoint: 'https://alerts.example'
     });
     jest.mocked(getBridgeConfigSnapshot).mockReturnValue({
       status: 'ready',
@@ -827,7 +863,8 @@ describe('extension MV3 alerts poller & notification action router', () => {
     useAlertsStore.getState().setRemoteSyncState({
       profileRegistered: true,
       deviceId: 'dev_ext',
-      registeredAccountPublicKey: 'pk_1'
+      registeredAccountPublicKey: 'pk_1',
+      registeredEndpoint: 'https://alerts.example'
     });
     jest.mocked(getBridgeConfigSnapshot).mockReturnValue({
       status: 'ready',
@@ -1056,7 +1093,8 @@ describe('extension MV3 alerts poller & notification action router', () => {
     useAlertsStore.getState().setRemoteSyncState({
       profileRegistered: true,
       deviceId: 'dev_bg_direct_1',
-      registeredAccountPublicKey: 'pk_bg_1'
+      registeredAccountPublicKey: 'pk_bg_1',
+      registeredEndpoint: 'https://alerts.example'
     });
     mockStorage.set('wallet_alerts_device_id:v1', 'dev_bg_direct_1');
     jest.mocked(getBridgeConfigSnapshot).mockReturnValue({

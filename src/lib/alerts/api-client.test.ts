@@ -379,6 +379,7 @@ describe('alerts API client & triple-gate zero egress', () => {
     expect(String(inboxGetCall?.[0])).toContain(`deviceId=${encodeURIComponent(d1)}`);
     const inboxAckCall = fetchMock.mock.calls.find(([input]) => String(input).endsWith('/v1/inbox/ack'));
     expect(JSON.parse(String(inboxAckCall?.[1]?.body))).toEqual({ ids: ['ev1'], deviceId: d1 });
+    useAlertsStore.getState().setRemoteSyncState({ registeredEndpoint: enabledCtx.envOverride });
     expect(await client.unregisterDevice(enabledCtx.remoteConfig, d1, 'ios', enabledCtx.envOverride)).toBe(true);
     fetchMock.mockResolvedValueOnce({ ok: true, status: 200, text: async () => '{}' });
     expect(await client.reactivateRule(enabledCtx, 'r1')).toBe(true);
@@ -1262,6 +1263,198 @@ describe('alerts API client & triple-gate zero egress', () => {
       ]);
       expect(logins).toEqual([endpointB, endpointA]);
       expect(inbox.profileId).toBe('p-b');
+    });
+  });
+
+  describe('endpoint-owned registration', () => {
+    const endpointA = 'https://alerts-a.example';
+    const endpointB = 'https://alerts-b.example';
+    const preferences = { ...createDefaultAlertPreferences(), enabled: true, remotePushOptIn: true };
+
+    function context(endpoint: string) {
+      return {
+        remoteConfig: makeSnapshot(true, endpoint),
+        preferences,
+        platform: 'ios' as const,
+        envOverride: '',
+        resolveCurrentPreferences: () => useAlertsStore.getState().preferences
+      };
+    }
+
+    function setup() {
+      const requests: string[] = [];
+      const deviceIds: string[] = [];
+      let releaseFirstPut: (() => void) | undefined;
+      const firstPut = new Promise<void>(resolve => {
+        releaseFirstPut = resolve;
+      });
+      let markFirstPut!: () => void;
+      const firstPutStarted = new Promise<void>(resolve => {
+        markFirstPut = resolve;
+      });
+      let puts = 0;
+      const json = (payload: unknown) =>
+        ({ ok: true, status: 200, text: async () => JSON.stringify(payload) }) as Response;
+      const fetchImpl: typeof fetch = async (input, init) => {
+        const url = new URL(String(input));
+        const method = init?.method ?? 'GET';
+        requests.push(`${method} ${url.origin}${url.pathname}`);
+        if (url.pathname === '/v1/auth/nonce') return json({ nonce: 'nonce' });
+        if (url.pathname === '/v1/auth/login') {
+          return json({ accessToken: 'token', expiresIn: 600, profileId: 'profile' });
+        }
+        if (url.pathname === '/v1/devices' && method === 'PUT') {
+          const body = JSON.parse(String(init?.body)) as { deviceId?: string };
+          if (body.deviceId) deviceIds.push(body.deviceId);
+          puts += 1;
+          const registrationId = url.origin === endpointA ? 'reg-a' : 'reg-b';
+          if (puts === 1 && releaseFirstPut) {
+            markFirstPut();
+            await firstPut;
+          }
+          return json({ registrationId });
+        }
+        return json({});
+      };
+      const client = new AlertsApiClient({
+        signer: {
+          getPublicKey: async () => 'fixture-public-key',
+          signLogin: async () => 'fixture-signature',
+          getE2eePublicKey: async () => 'fixture-e2ee-key',
+          decryptEnvelope: async () => null
+        },
+        fetchImpl,
+        sleepMs: async () => {},
+        nowMs: () => 5_000
+      });
+      useAlertsStore.getState().setPreferences(preferences);
+      return {
+        client,
+        requests,
+        deviceIds,
+        firstPutStarted,
+        releaseFirstPut: () => releaseFirstPut?.()
+      };
+    }
+
+    it.each([false, true])(
+      'keeps a deferred registration on its original endpoint (replacement queued: %s)',
+      async queued => {
+        mockStorage.set(ALERTS_DEVICE_ID_KEY, 'dev_a_bound');
+        const { client, requests, deviceIds, firstPutStarted, releaseFirstPut } = setup();
+        let live = makeSnapshot(true, endpointA);
+        const registrationA = client.registerDevice(
+          {
+            ...context(endpointA),
+            ...(queued ? {} : { resolveCurrentRemoteConfig: () => live })
+          },
+          { privacyMode: 'private', accountPublicKey: 'pk_a' }
+        );
+        const registerB = () =>
+          client.registerDevice(context(endpointB), { privacyMode: 'private', accountPublicKey: 'pk_b' });
+        await firstPutStarted;
+        live = makeSnapshot(true, endpointB);
+        const registrationB = queued ? registerB() : undefined;
+        releaseFirstPut();
+        expect((await registrationA).registered).toBe(false);
+
+        expect(useAlertsStore.getState().remoteSyncState.registeredEndpoint).not.toBe(endpointB);
+        expect(useAlertsStore.getState().remoteSyncState.registrationId).not.toBe('reg-b');
+
+        await (registrationB ?? registerB());
+        const stored = useAlertsStore.getState().remoteSyncState;
+        expect(stored).toMatchObject({
+          profileRegistered: true,
+          registeredEndpoint: endpointB,
+          registrationId: 'reg-b',
+          registeredAccountPublicKey: 'pk_b'
+        });
+        expect(stored.deviceId).not.toBe('dev_a_bound');
+        expect(deviceIds[0]).toBe('dev_a_bound');
+        expect(deviceIds[1]).not.toBe('dev_a_bound');
+        const deletes = requests.filter(request => request.startsWith('DELETE '));
+        expect(deletes).toEqual([`DELETE ${endpointA}/v1/devices/dev_a_bound`]);
+      }
+    );
+
+    it('commits the first registration at B while A is still stored', async () => {
+      mockStorage.set(ALERTS_DEVICE_ID_KEY, 'dev_a_stored');
+      useAlertsStore.getState().setRemoteSyncState({
+        profileRegistered: true,
+        registeredEndpoint: endpointA,
+        deviceId: 'dev_a_stored',
+        registrationId: 'reg_a_stored',
+        registeredAccountPublicKey: 'pk_a'
+      });
+      const { client, requests, deviceIds, releaseFirstPut } = setup();
+      releaseFirstPut();
+      const registration = await client.registerDevice(context(endpointB), {
+        privacyMode: 'private',
+        accountPublicKey: 'pk_b'
+      });
+
+      expect(registration.registered).toBe(true);
+      expect(registration.deviceId).not.toBe('dev_a_stored');
+      expect(deviceIds).toEqual([registration.deviceId]);
+      expect(useAlertsStore.getState().remoteSyncState).toMatchObject({
+        registeredEndpoint: endpointB,
+        deviceId: registration.deviceId,
+        registrationId: 'reg-b'
+      });
+      expect(requests.filter(request => request.startsWith('DELETE ') && request.includes(endpointB))).toEqual([]);
+    });
+
+    it('deletes a recorded registration only at its original endpoint when the current config is disabled', async () => {
+      const { client, requests, releaseFirstPut } = setup();
+      releaseFirstPut();
+      useAlertsStore.getState().setRemoteSyncState({
+        profileRegistered: true,
+        registeredEndpoint: endpointA,
+        deviceId: 'dev_a',
+        registrationId: 'reg_a'
+      });
+
+      await expect(client.unregisterDevice(makeSnapshot(false, endpointB), 'dev_a', 'ios', '')).resolves.toBe(true);
+      expect(requests.filter(request => request.startsWith('DELETE '))).toEqual([
+        `DELETE ${endpointA}/v1/devices/dev_a`
+      ]);
+    });
+
+    it('does not delete an unbound legacy registration at the new endpoint', async () => {
+      const { client, requests, releaseFirstPut } = setup();
+      releaseFirstPut();
+      useAlertsStore.getState().setRemoteSyncState({
+        profileRegistered: true,
+        deviceId: 'dev_legacy',
+        registrationId: 'reg_legacy'
+      });
+
+      await expect(client.unregisterDevice(makeSnapshot(true, endpointB), 'dev_legacy', 'ios', '')).resolves.toBe(
+        false
+      );
+      expect(requests).toEqual([]);
+    });
+
+    it('does not let an older same-origin cleanup delete the replacement registration', async () => {
+      mockStorage.set(ALERTS_DEVICE_ID_KEY, 'dev_same');
+      const { client, requests, deviceIds, firstPutStarted, releaseFirstPut } = setup();
+      const first = client.registerDevice(context(endpointA), { privacyMode: 'private', accountPublicKey: 'pk_a' });
+      await firstPutStarted;
+      const cleanup = client.unregisterDevice(makeSnapshot(true, endpointA), 'dev_same', 'ios', '');
+      const second = client.registerDevice(context(endpointA), { privacyMode: 'private', accountPublicKey: 'pk_a' });
+      releaseFirstPut();
+      await first;
+      await expect(cleanup).resolves.toBe(false);
+      await second;
+
+      expect(useAlertsStore.getState().remoteSyncState).toMatchObject({
+        profileRegistered: true,
+        registeredEndpoint: endpointA,
+        deviceId: 'dev_same',
+        registrationId: 'reg-a'
+      });
+      expect(deviceIds).toEqual(['dev_same', 'dev_same']);
+      expect(requests.filter(request => request.startsWith('DELETE '))).toEqual([]);
     });
   });
 

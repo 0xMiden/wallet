@@ -33,6 +33,36 @@ describe('alerts persisted store', () => {
     useAlertsStore.getState().reset();
   });
 
+  it('restores the endpoint that produced a device registration', async () => {
+    useAlertsStore.getState().setRemoteSyncState({
+      profileRegistered: true,
+      deviceId: 'dev_bound',
+      registrationId: 'reg_bound',
+      registeredEndpoint: 'https://alerts.example/push/'
+    });
+    await flushAlertsPersistence();
+    useAlertsStore.getState().reset();
+    await useAlertsStore.getState().hydrate();
+    expect(useAlertsStore.getState().remoteSyncState.registeredEndpoint).toBe('https://alerts.example/push');
+  });
+
+  it.each(['https://user:pass@alerts.example/secret', 'http://alerts.example/push'])(
+    'drops an unsafe persisted registration endpoint %s',
+    async registeredEndpoint => {
+      mockStorage.set(ALERTS_STORE_STORAGE_KEY, {
+        version: 1,
+        remoteSyncState: {
+          profileRegistered: true,
+          deviceId: 'dev_legacy',
+          registeredEndpoint
+        }
+      });
+      await useAlertsStore.getState().hydrate();
+      expect(useAlertsStore.getState().remoteSyncState.profileRegistered).toBe(true);
+      expect(useAlertsStore.getState().remoteSyncState.registeredEndpoint).toBeUndefined();
+    }
+  );
+
   it('restores the pending deletion for an opted-out device after restart', async () => {
     const deviceId = 'dev_pending_cleanup';
     useAlertsStore.getState().setRemoteSyncState({ deviceId, pendingUnregisterDeviceId: deviceId });

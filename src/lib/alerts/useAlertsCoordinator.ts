@@ -26,6 +26,7 @@ import {
   perpsTradeAvailability,
   resolvePredictionsAvailability
 } from 'lib/remote-config/availability';
+import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { selectPerpsConfig, selectPredictionsConfig } from 'lib/remote-config/values';
 import { WalletStatus } from 'lib/shared/types';
@@ -38,6 +39,8 @@ import {
   hashPushTokenForState,
   isRemoteAlertsEligible,
   isRuleAllowedByPreferences,
+  normalizeAlertsEndpoint,
+  resolveAlertsApiUrl,
   sharedAlertsApiClient
 } from './api-client';
 import {
@@ -416,6 +419,15 @@ function stableRulesSignature(rules: AlertRule[], incompleteWatchCategories: rea
  * - Evaluates Spot (with real quote observation timestamps), Perps, and Predictions rules off-tab.
  * - Enforces triple-gate remote push sync across all scopes + E2EE inbox hydration + opt-out cleanup.
  */
+function sameAlertsEndpoint(left: string | null | undefined, right: string | null | undefined): boolean {
+  if (!left || !right) return false;
+  try {
+    return normalizeAlertsEndpoint(left) === normalizeAlertsEndpoint(right);
+  } catch {
+    return false;
+  }
+}
+
 export function useAlertsCoordinator(): void {
   const { ready } = useMidenContext();
   const walletStatus = useWalletStore(s => s.status);
@@ -763,6 +775,14 @@ export function useAlertsCoordinator(): void {
     const currentPreferences = latestPreferencesRef.current;
     const context = { remoteConfig: snapshot, preferences: currentPreferences, platform };
     const eligible = isRemoteAlertsEligible(context);
+    const isCurrentWalletScope = () => {
+      const wallet = useWalletStore.getState();
+      return (
+        wallet.status === WalletStatus.Ready &&
+        wallet.currentAccount?.publicKey === accountPublicKey &&
+        getEffectiveNetworkName() === network
+      );
+    };
 
     if (!eligible) {
       prevRuleSigRef.current = '';
@@ -771,21 +791,44 @@ export function useAlertsCoordinator(): void {
       let retryDelay = 1_000;
       let removingDeviceId: string | undefined;
       const stillOptedOut = () =>
-        !optOutCancelled && !isRemoteAlertsEligible({ ...context, preferences: useAlertsStore.getState().preferences });
+        !optOutCancelled &&
+        isCurrentWalletScope() &&
+        !isRemoteAlertsEligible({
+          ...context,
+          remoteConfig: getBridgeConfigSnapshot(),
+          preferences: useAlertsStore.getState().preferences
+        });
       const removeRegistration = () => {
         const optOutTask = remoteLifecycleChainRef.current.then(async () => {
           if (!stillOptedOut() || snapshot.status !== 'ready') return;
           const store = useAlertsStore.getState();
-          const { deviceId, pendingUnregisterDeviceId, profileRegistered } = store.remoteSyncState;
+          const { deviceId, pendingUnregisterDeviceId, profileRegistered, registeredEndpoint, registrationId } =
+            store.remoteSyncState;
           const targetDeviceId = pendingUnregisterDeviceId ?? (profileRegistered ? deviceId : undefined);
-          if (!targetDeviceId) return;
+          // An unbound legacy registration has no host to delete. Do not send that DELETE to the current host.
+          if (!targetDeviceId || targetDeviceId !== deviceId || !registeredEndpoint) return;
+          const stillOwner = () => {
+            const current = useAlertsStore.getState().remoteSyncState;
+            return (
+              current.deviceId === targetDeviceId &&
+              current.registrationId === registrationId &&
+              current.registeredEndpoint === registeredEndpoint
+            );
+          };
           removingDeviceId = targetDeviceId;
           if (!pendingUnregisterDeviceId) {
             store.setRemoteSyncState({ pendingUnregisterDeviceId: targetDeviceId });
           }
 
           const unregistered = await sharedAlertsApiClient
-            .unregisterDevice(snapshot, targetDeviceId, platform, undefined, stillOptedOut)
+            .unregisterDevice(
+              snapshot,
+              targetDeviceId,
+              platform,
+              undefined,
+              () => stillOptedOut() && stillOwner(),
+              registeredEndpoint
+            )
             .catch(() => false);
           if (!unregistered) {
             if (stillOptedOut()) {
@@ -795,15 +838,13 @@ export function useAlertsCoordinator(): void {
             return;
           }
 
-          const latest = useAlertsStore.getState().remoteSyncState;
-          if (latest.pendingUnregisterDeviceId === targetDeviceId) {
-            store.setRemoteSyncState({ pendingUnregisterDeviceId: undefined });
-          }
-          if (latest.deviceId === targetDeviceId) {
+          if (stillOwner()) {
             prevRuleSigRef.current = '';
             sharedAlertsApiClient.clearSession();
             store.setRemoteSyncState({
               profileRegistered: false,
+              registeredEndpoint: undefined,
+              pendingUnregisterDeviceId: undefined,
               deviceId: undefined,
               registrationId: undefined,
               pushTokenHash: undefined,
@@ -835,21 +876,32 @@ export function useAlertsCoordinator(): void {
       };
     }
 
-    const liveContext = {
-      ...context,
-      resolveCurrentPreferences: () => useAlertsStore.getState().preferences
-    };
+    const liveEndpoint = resolveAlertsApiUrl(snapshot, platform);
     let cancelled = false;
     let inFlight = false;
     let lastSyncAttemptAt = 0;
+    const liveContext = {
+      ...context,
+      isCurrentWalletScope,
+      resolveCurrentRemoteConfig: getBridgeConfigSnapshot,
+      resolveCurrentPreferences: () => {
+        const preferences = useAlertsStore.getState().preferences;
+        return cancelled ? { ...preferences, remotePushOptIn: false } : preferences;
+      }
+    };
+    const allowsRequest = () =>
+      !cancelled &&
+      isCurrentWalletScope() &&
+      sameAlertsEndpoint(resolveAlertsApiUrl(getBridgeConfigSnapshot(), platform), liveEndpoint) &&
+      isRemoteAlertsEligible({ ...liveContext, preferences: liveContext.resolveCurrentPreferences() });
     const allowsInbox = () => {
-      const wallet = useWalletStore.getState();
+      const current = useAlertsStore.getState().remoteSyncState;
       return (
-        !cancelled &&
-        wallet.status === WalletStatus.Ready &&
-        wallet.currentAccount?.publicKey === accountPublicKey &&
-        getEffectiveNetworkName() === network &&
-        isRemoteAlertsEligible({ ...liveContext, preferences: liveContext.resolveCurrentPreferences() })
+        allowsRequest() &&
+        current.profileRegistered &&
+        Boolean(current.deviceId) &&
+        sameAlertsEndpoint(current.registeredEndpoint, liveEndpoint) &&
+        current.registeredAccountPublicKey === accountPublicKey
       );
     };
     const quietJson = JSON.stringify(currentPreferences.quietHours);
@@ -858,7 +910,7 @@ export function useAlertsCoordinator(): void {
       inFlight = true;
       lastSyncAttemptAt = Date.now();
       const op = remoteLifecycleChainRef.current.then(async () => {
-        if (cancelled) return;
+        if (!allowsRequest()) return;
         try {
           let effectiveToken: string | undefined;
           if (isMobile()) {
@@ -869,18 +921,19 @@ export function useAlertsCoordinator(): void {
               const reg = await registerForMobilePushToken().catch(() => null);
               effectiveToken = reg?.token?.trim() || undefined;
             }
-            if (cancelled) return;
+            if (!allowsRequest()) return;
           }
           const tokenHash = effectiveToken ? hashPushTokenForState(platform, effectiveToken) : undefined;
-          const currentRemote = useAlertsStore.getState().remoteSyncState;
+          const previous = useAlertsStore.getState().remoteSyncState;
           const needsRegister =
-            !currentRemote.profileRegistered ||
-            !currentRemote.deviceId ||
-            currentRemote.registrationId === undefined ||
-            currentRemote.registeredAccountPublicKey !== accountPublicKey ||
-            currentRemote.lastSyncedPrivacyMode !== currentPreferences.privacyMode ||
-            currentRemote.lastSyncedQuietHoursJson !== quietJson ||
-            Boolean(tokenHash && currentRemote.pushTokenHash !== tokenHash);
+            !previous.profileRegistered ||
+            !previous.deviceId ||
+            previous.registrationId === undefined ||
+            !sameAlertsEndpoint(previous.registeredEndpoint, liveEndpoint) ||
+            previous.registeredAccountPublicKey !== accountPublicKey ||
+            previous.lastSyncedPrivacyMode !== currentPreferences.privacyMode ||
+            previous.lastSyncedQuietHoursJson !== quietJson ||
+            Boolean(tokenHash && previous.pushTokenHash !== tokenHash);
           if (needsRegister) {
             const registration = await sharedAlertsApiClient.registerDevice(liveContext, {
               platform,
@@ -892,6 +945,42 @@ export function useAlertsCoordinator(): void {
             if (!registration.registered) return;
           }
           if (!allowsInbox()) return;
+          const registration = useAlertsStore.getState().remoteSyncState;
+          const stillFetchingForRegistration = () => {
+            const current = useAlertsStore.getState().remoteSyncState;
+            return (
+              allowsInbox() &&
+              current.deviceId === registration.deviceId &&
+              current.registrationId === registration.registrationId &&
+              current.registeredEndpoint === registration.registeredEndpoint
+            );
+          };
+          const inboxContext = {
+            ...liveContext,
+            resolveCurrentPreferences: () => {
+              const preferences = liveContext.resolveCurrentPreferences();
+              return stillFetchingForRegistration() ? preferences : { ...preferences, remotePushOptIn: false };
+            }
+          };
+          if (
+            previous.profileRegistered &&
+            previous.deviceId &&
+            previous.registeredEndpoint &&
+            liveEndpoint &&
+            !sameAlertsEndpoint(previous.registeredEndpoint, liveEndpoint)
+          ) {
+            await sharedAlertsApiClient
+              .unregisterDevice(
+                snapshot,
+                previous.deviceId,
+                platform,
+                undefined,
+                stillFetchingForRegistration,
+                previous.registeredEndpoint
+              )
+              .catch(() => false);
+          }
+          if (!stillFetchingForRegistration()) return;
           if (needsRegister || prevRuleSigRef.current !== rulesSignature) {
             const durable = await captureDurableAlertsSnapshot();
             const perps = usePerpsStore.getState();
@@ -904,13 +993,13 @@ export function useAlertsCoordinator(): void {
                 predictions.hydratedAccountPublicKey === accountPublicKey
             );
             const syncContext = {
-              ...liveContext,
+              ...inboxContext,
               preferences: durable.preferences,
               snapshotRevision: durable.snapshotRevision,
-              registrationId: useAlertsStore.getState().remoteSyncState.registrationId,
+              registrationId: registration.registrationId,
               incompleteWatchCategories
             };
-            if (!allowsInbox() || !isRemoteAlertsEligible(syncContext)) return;
+            if (!stillFetchingForRegistration() || !isRemoteAlertsEligible(syncContext)) return;
             const capturedRules = buildEffectiveSyncRules({
               allRules: Object.values(durable.rulesByScope).flat().slice(0, MAX_ALERT_RULES_PER_SCOPE),
               preferences: durable.preferences,
@@ -921,29 +1010,12 @@ export function useAlertsCoordinator(): void {
               predictionsBurnerSnapshots: predictions.burnerSnapshots
             });
             const sync = await sharedAlertsApiClient.syncRules(syncContext, capturedRules);
-            if (sync?.skipped === 'stale_registration') return;
+            if (!stillFetchingForRegistration() || sync?.skipped === 'stale_registration') return;
             if (!sync?.skipped) {
               prevRuleSigRef.current = stableRulesSignature(capturedRules, incompleteWatchCategories);
             }
           }
-          if (isExtension() || !allowsInbox()) return;
-          const registration = useAlertsStore.getState().remoteSyncState;
-          const stillFetchingForRegistration = () => {
-            const current = useAlertsStore.getState().remoteSyncState;
-            return (
-              allowsInbox() &&
-              current.profileRegistered === registration.profileRegistered &&
-              current.deviceId === registration.deviceId &&
-              current.registrationId === registration.registrationId
-            );
-          };
-          const inboxContext = {
-            ...liveContext,
-            resolveCurrentPreferences: () => {
-              const preferences = liveContext.resolveCurrentPreferences();
-              return stillFetchingForRegistration() ? preferences : { ...preferences, remotePushOptIn: false };
-            }
-          };
+          if (isExtension() || !stillFetchingForRegistration()) return;
           const inboxRes = await sharedAlertsApiClient.fetchInbox(inboxContext);
           if (!stillFetchingForRegistration() || inboxRes.items.length === 0) return;
           const { deviceId } = registration;
