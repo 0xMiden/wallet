@@ -1286,16 +1286,16 @@ describe('alerts API client & triple-gate zero egress', () => {
       beforeLoginResponse,
       beforeFirstPutResponse,
       endpointAvailable = () => true,
-      waitForProfileDelete
+      waitForDelete
     }: {
       profileDeleteStatus?: number;
       beforeLoginResponse?: () => void;
       beforeFirstPutResponse?: () => void;
       endpointAvailable?: (endpoint: string) => boolean;
-      waitForProfileDelete?: (endpoint: string, signal?: AbortSignal | null) => Promise<void>;
+      waitForDelete?: (endpoint: string, signal?: AbortSignal | null) => Promise<void>;
     } = {}) {
       const requests: string[] = [];
-      const profileDeletes: Array<{ endpoint: string; authorization: string | null }> = [];
+      const deletes: Array<{ endpoint: string; path: string; authorization: string | null }> = [];
       const deviceIds: string[] = [];
       let releaseFirstPut: (() => void) | undefined;
       const firstPut = new Promise<void>(resolve => {
@@ -1330,10 +1330,14 @@ describe('alerts API client & triple-gate zero egress', () => {
           }
           return json({ registrationId });
         }
-        if (url.pathname === '/v1/profile' && method === 'DELETE') {
-          profileDeletes.push({ endpoint: url.origin, authorization: new Headers(init?.headers).get('authorization') });
-          await waitForProfileDelete?.(url.origin, init?.signal);
-          return json({}, profileDeleteStatus);
+        if (method === 'DELETE') {
+          deletes.push({
+            endpoint: url.origin,
+            path: url.pathname,
+            authorization: new Headers(init?.headers).get('authorization')
+          });
+          await waitForDelete?.(url.origin, init?.signal);
+          if (url.pathname === '/v1/profile') return json({}, profileDeleteStatus);
         }
         return json({});
       };
@@ -1352,7 +1356,7 @@ describe('alerts API client & triple-gate zero egress', () => {
       return {
         client,
         requests,
-        profileDeletes,
+        deletes,
         deviceIds,
         firstPutStarted,
         releaseFirstPut: () => releaseFirstPut?.()
@@ -1504,9 +1508,9 @@ describe('alerts API client & triple-gate zero egress', () => {
       }
     );
 
-    it('deletes both owned profiles when the retired Alerts endpoint comes back before reset', async () => {
+    it('deletes the active profile and recorded retired device when its Alerts endpoint comes back before reset', async () => {
       let oldEndpointAvailable = true;
-      const { client, profileDeletes, releaseFirstPut } = setup({
+      const { client, deletes, releaseFirstPut } = setup({
         endpointAvailable: endpoint => endpoint !== endpointA || oldEndpointAvailable
       });
       releaseFirstPut();
@@ -1535,31 +1539,43 @@ describe('alerts API client & triple-gate zero egress', () => {
 
       await expect(client.deleteRemoteProfileBestEffort(makeSnapshot(false, endpointB))).resolves.toBe(true);
 
-      expect(profileDeletes).toHaveLength(2);
-      expect(profileDeletes).toEqual(
+      expect(deletes).toHaveLength(2);
+      expect(deletes).toEqual(
         expect.arrayContaining([
-          { endpoint: endpointA, authorization: 'Bearer token-alerts-a.example' },
-          { endpoint: endpointB, authorization: 'Bearer token-alerts-b.example' }
+          {
+            endpoint: endpointA,
+            path: `/v1/devices/${retired!.deviceId}`,
+            authorization: 'Bearer token-alerts-a.example'
+          },
+          { endpoint: endpointB, path: '/v1/profile', authorization: 'Bearer token-alerts-b.example' }
         ])
       );
       expect(useAlertsStore.getState().remoteSyncState.retiredDevices ?? []).toEqual([]);
     });
 
-    it('deletes a retired-only Alerts profile without using the current config or another vault binding', async () => {
-      const { client, profileDeletes } = setup();
-      const retired = { id: 'retired-a', endpoint: endpointA, deviceId: 'dev_a', vaultPublicKey: 'fixture-public-key' };
+    it('deletes a retired-only Alerts device without using the current config or another vault binding', async () => {
+      const { client, deletes } = setup();
+      const retired = {
+        id: 'retired-a',
+        endpoint: endpointA,
+        deviceId: 'dev_a',
+        vaultPublicKey: 'fixture-public-key',
+        registrationId: 'reg-a'
+      };
       const foreign = { id: 'foreign-b', endpoint: endpointB, deviceId: 'dev_b', vaultPublicKey: 'other-wallet' };
       useAlertsStore.getState().setRemoteSyncState({ retiredDevices: [retired, foreign] });
 
       await client.deleteRemoteProfileBestEffort(makeSnapshot(true, endpointB));
 
-      expect(profileDeletes).toEqual([{ endpoint: endpointA, authorization: 'Bearer token-alerts-a.example' }]);
+      expect(deletes).toEqual([
+        { endpoint: endpointA, path: '/v1/devices/dev_a', authorization: 'Bearer token-alerts-a.example' }
+      ]);
       expect(useAlertsStore.getState().remoteSyncState.retiredDevices).toEqual([foreign]);
     });
 
     it('cleans up the active Alerts profile before a stalled retired endpoint uses the one reset deadline', async () => {
-      const { client, profileDeletes, releaseFirstPut } = setup({
-        waitForProfileDelete: (endpoint, signal) =>
+      const { client, deletes, releaseFirstPut } = setup({
+        waitForDelete: (endpoint, signal) =>
           endpoint !== endpointA
             ? Promise.resolve()
             : new Promise((_, reject) => signal?.addEventListener('abort', () => reject(signal.reason), { once: true }))
@@ -1573,7 +1589,7 @@ describe('alerts API client & triple-gate zero egress', () => {
         const deletion = client.deleteRemoteProfileBestEffort(makeSnapshot(false, endpointB), { timeoutMs: 800 });
         await jest.advanceTimersByTimeAsync(0);
         expect(useAlertsStore.getState().remoteSyncState.profileRegistered).toBe(false);
-        expect(profileDeletes.map(request => request.endpoint).sort()).toEqual([endpointA, endpointB]);
+        expect(deletes.map(request => request.endpoint).sort()).toEqual([endpointA, endpointB]);
         await jest.advanceTimersByTimeAsync(800);
         await deletion;
         expect(useAlertsStore.getState().remoteSyncState.retiredDevices).toEqual([
