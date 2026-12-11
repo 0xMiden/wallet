@@ -119,8 +119,14 @@ test('walks through Markets on a nightly wallet using actual mainnet market data
     await page.addInitScript(() => {
       localStorage.setItem('auto_consume_setting', JSON.stringify(false));
     });
-    await page.goto(`${walletHome}#/markets`, { waitUntil: 'domcontentloaded' });
     await stage('mainnet Markets entry');
+    await page.goto(walletHome, { waitUntil: 'domcontentloaded' });
+    const portfolio = page.getByTestId('command-portfolio-surface');
+    await expect(portfolio).toBeVisible({ timeout: 30_000 });
+    const hideBalances = page.getByRole('button', { name: 'Hide balances', exact: true });
+    if (await hideBalances.isVisible()) await hideBalances.click();
+    await expect(portfolio).toContainText('Hidden');
+    await page.goto(`${walletHome}#/markets`, { waitUntil: 'domcontentloaded' });
     await expect(page.locator('html')).toHaveAttribute('data-network', 'mainnet');
     await expect(page.getByTestId('markets-root')).toBeVisible({ timeout: 30_000 });
     await expect(page.getByTestId('markets-pulse-view')).toBeVisible();
@@ -161,7 +167,7 @@ test('walks through Markets on a nightly wallet using actual mainnet market data
           await page.goto(`${walletHome}#/${venue}/${action}`, { waitUntil: 'domcontentloaded' });
         }
         await expect(page.getByTestId(`${venue}-${action}`)).toBeVisible();
-        if (action !== 'history') {
+        if (action === 'deposit') {
           await page.getByTestId(`${venue}-${action}-amount`).fill('15');
         }
         await hold(3000);
@@ -254,6 +260,7 @@ test('walks through Markets on a nightly wallet using actual mainnet market data
       await expect(perpsDetail).toBeVisible();
       await returnToMarkets(page);
       await expect(page.getByTestId('perps-root')).toBeVisible();
+      await expect(page.getByTestId('perps-equity-value')).toHaveText('••••••', { timeout: 20_000 });
       await stage('Perps funding and history');
       await previewFunding('perps');
 
