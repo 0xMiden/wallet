@@ -26,6 +26,34 @@ test('renders cached ETH candles in the desktop Spot trend column', async ({ pag
   await expect(row.locator('svg[viewBox="0 0 56 22"]'), 'cached ETH sparkline').toBeVisible();
 });
 
+test('selects enabled Markets lenses with Enter and Space', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto('/?screen=markets-mobile&lens=pulse&surface=mobile&dark=1');
+  const rail = page.getByTestId('markets-lens-rail');
+  const pulse = rail.getByTestId('markets-lens-pulse');
+  const spot = rail.getByTestId('markets-lens-spot');
+  const perps = rail.getByTestId('markets-lens-perps');
+  await expect(pulse).toHaveAttribute('aria-checked', 'true');
+
+  await expect(spot).toBeEnabled();
+  await expect(spot).toHaveAttribute('aria-checked', 'false');
+  await spot.focus();
+  await expect(spot).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(spot).toHaveAttribute('aria-checked', 'true');
+  await expect(pulse).toHaveAttribute('aria-checked', 'false');
+  await expect(page.getByTestId('markets-spot-view')).toBeVisible();
+
+  await expect(perps).toBeEnabled();
+  await expect(perps).toHaveAttribute('aria-checked', 'false');
+  await perps.focus();
+  await expect(perps).toBeFocused();
+  await page.keyboard.press('Space');
+  await expect(perps).toHaveAttribute('aria-checked', 'true');
+  await expect(spot).toHaveAttribute('aria-checked', 'false');
+  await expect(page.getByTestId('perps-root')).toBeVisible();
+});
+
 function writeAudit(reports: ScreenAuditReport[]): void {
   mkdirSync(OUTPUT_DIR, { recursive: true });
   const summary = {
