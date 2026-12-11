@@ -248,6 +248,7 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
     fireEvent.click(screen.getByRole('button', { name: 'retry' }));
     expect(amount).toHaveValue('17');
     await screen.findByText(net);
+    expect(screen.getByTestId(`predictions-${direction}-quote`)).toHaveTextContent(net);
     expect(quote).toHaveBeenCalledTimes(2);
     expect(screen.queryByText('predictionsFundingQuoteFailed')).not.toBeInTheDocument();
     expect(execute).not.toHaveBeenCalled();
@@ -255,7 +256,7 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
 
   it.each([
     ['deposit', PredictionsDeposit, mockQuoteDeposit, mockExecuteDeposit, 'predictionsFundingQuoteFailed'],
-    ['withdraw', PredictionsWithdraw, mockQuoteWithdraw, mockExecuteWithdraw, 'predictionsWithdrawFailed']
+    ['withdraw', PredictionsWithdraw, mockQuoteWithdraw, mockExecuteWithdraw, 'predictionsFundingQuoteFailed']
   ] as const)(
     'ignores a stale %s quote after the current amount fails to quote',
     async (direction, Screen, quote, execute, error) => {
@@ -280,9 +281,10 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
       });
 
       render(<Screen />);
-      await waitFor(() => expect(quote).toHaveBeenCalledTimes(1));
       const amount = screen.getByTestId(`predictions-${direction}-amount`);
       const submit = screen.getByTestId(`predictions-${direction}-submit`);
+      fireEvent.change(amount, { target: { value: '20' } });
+      await waitFor(() => expect(quote).toHaveBeenCalledTimes(1));
       fireEvent.change(amount, { target: { value: '30' } });
       await screen.findByText(error);
       expect(quote).toHaveBeenLastCalledWith(expect.objectContaining({ amountUsd: '30' }));
@@ -384,6 +386,7 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
     });
 
     const view = render(<PredictionsDeposit />);
+    fireEvent.change(screen.getByTestId('predictions-deposit-amount'), { target: { value: '50' } });
     expect(screen.getByTestId('predictions-deposit-available')).toHaveTextContent('$80.00');
     await waitFor(() =>
       expect(quoteDeposit).toHaveBeenCalledWith(
@@ -449,6 +452,7 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
     });
 
     render(<PredictionsWithdraw />);
+    fireEvent.change(screen.getByTestId('predictions-withdraw-amount'), { target: { value: '25' } });
     expect(screen.getByText('predictionsCashAvailableWithAmount:$13.42')).toBeInTheDocument();
     expect(screen.getByText('predictionsInsufficientSpotTitle')).toBeInTheDocument();
     expect(mockQuoteWithdraw).not.toHaveBeenCalled();
@@ -469,6 +473,7 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
       usePredictionsStore.setState({ sessionEpoch: 7 });
     });
     render(<PredictionsDeposit />);
+    fireEvent.change(screen.getByTestId('predictions-deposit-amount'), { target: { value: '50' } });
 
     await waitFor(() => expect(mockQuoteDeposit).toHaveBeenCalled());
     expect(screen.getByText('$49.75')).toBeInTheDocument();
@@ -547,6 +552,7 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
     fireEvent.click(screen.getByTestId('predictions-onboarding-continue'));
 
     await waitFor(() => expect(screen.queryByTestId('predictions-onboarding')).not.toBeInTheDocument());
+    fireEvent.change(screen.getByTestId('predictions-deposit-amount'), { target: { value: '50' } });
     await waitFor(() => expect(mockQuoteDeposit).toHaveBeenCalled());
     expect(usePredictionsStore.getState().acceptedTermsVersion).toBe('1');
     expect(screen.getByTestId('predictions-deposit-submit')).toBeInTheDocument();
@@ -566,9 +572,10 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
     };
     mockWalletBalances = [{ tokenId: 'miden-native', balance: 100, metadata: { symbol: 'MIDEN' } }];
     const { rerender } = render(<PredictionsDeposit />);
+    fireEvent.change(screen.getByTestId('predictions-deposit-amount'), { target: { value: '50' } });
     expect(screen.getByTestId('predictions-deposit-available')).toBeInTheDocument();
     expect(screen.getByText('predictionsInsufficientWalletUsdc')).toBeInTheDocument();
-    await waitFor(() => expect(mockQuoteDeposit).toHaveBeenCalled());
+    expect(mockQuoteDeposit).not.toHaveBeenCalled();
     expect(screen.getByTestId('predictions-deposit-submit')).toBeDisabled();
 
     // Update to $75.439 USDCx and test Max button + alternate rail pill
@@ -816,7 +823,6 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
     mockListTransfersImpl = null;
     mockAccountPublicKey = 'mid1other';
     secondView.rerender(<PredictionsWithdraw />);
-    await waitFor(() => expect(screen.getByTestId('predictions-withdraw-submit')).toBeEnabled());
 
     // Now test Drawer onOpenChange(false) clearing BOTH wrong-password error AND typed password on reopen
     fireEvent.change(screen.getByTestId('predictions-withdraw-amount'), { target: { value: '25' } });
@@ -1064,6 +1070,7 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
     ];
 
     const view = render(<PredictionsDeposit />);
+    fireEvent.change(screen.getByTestId('predictions-deposit-amount'), { target: { value: '50' } });
     expect(screen.getByTestId('predictions-deposit-available')).toHaveTextContent('$12.34');
 
     fireEvent.click(screen.getByText('predictionsFundingRailCctp'));
@@ -1167,6 +1174,7 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
     let resolveOtherDepTransfers!: (rows: Array<Record<string, unknown>>) => void;
     mockListTransfersImpl = null;
     const depView = render(<PredictionsDeposit />);
+    fireEvent.change(screen.getByTestId('predictions-deposit-amount'), { target: { value: '20' } });
     await waitFor(() => expect(screen.getByText('predictionsPendingTransfers')).toBeInTheDocument());
     expect(screen.getByTestId('predictions-deposit-available')).toHaveTextContent('$100.00');
     fireEvent.click(screen.getByText('0x2222222222222222222222222222222222222222'));
@@ -1287,6 +1295,7 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
         })
     );
     const depNetSwitchUnmount = render(<PredictionsDeposit />);
+    fireEvent.change(depNetSwitchUnmount.getByTestId('predictions-deposit-amount'), { target: { value: '20' } });
     await waitFor(() => expect(depNetSwitchUnmount.getByTestId('predictions-deposit-submit')).toBeEnabled());
     fireEvent.click(depNetSwitchUnmount.getByTestId('predictions-deposit-submit'), { detail: 0 });
     mockAccountPublicKey = 'mid1other';
@@ -1312,6 +1321,7 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
         })
     );
     const sameUnmountDepView = render(<PredictionsDeposit />);
+    fireEvent.change(sameUnmountDepView.getByTestId('predictions-deposit-amount'), { target: { value: '20' } });
     await waitFor(() => expect(sameUnmountDepView.getByTestId('predictions-deposit-submit')).toBeEnabled());
     fireEvent.click(sameUnmountDepView.getByTestId('predictions-deposit-submit'), { detail: 0 });
     sameUnmountDepView.unmount();
