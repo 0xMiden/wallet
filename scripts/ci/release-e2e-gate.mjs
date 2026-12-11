@@ -20,7 +20,7 @@ export const RELEASE_SUITES = [
   { file: 'e2e-dapp.yml', inputs: { network: 'testnet' } },
   { file: 'e2e-dapp-browser.yml', inputs: {} },
   { file: 'e2e-deposit-address.yml', inputs: {} },
-  { file: 'e2e-live-push.yml', inputs: {} },
+  { file: 'e2e-live-push.yml', inputs: {}, trustedReleaseRefOnly: true },
   { file: 'e2e-multi-device.yml', inputs: { long_holds: 'true' } },
   { file: 'e2e-red-packets.yml', inputs: { network: 'testnet' } },
   { file: 'e2e-resilience.yml', inputs: {}, cronOwned: true },
@@ -45,11 +45,15 @@ const DEFAULT_POLL_INTERVAL_MS = 60_000;
 const DEFAULT_WAIT_TIMEOUT_MS = 345 * 60_000;
 const DISPATCH_DEADLINE_ERROR = 'gate deadline expired before dispatch';
 
-export function selectSuitesForEvent(event, request, suites = RELEASE_SUITES) {
+export function selectSuitesForEvent(event, request, suites = RELEASE_SUITES, { ref = 'main', isTag = false } = {}) {
   const all = [...suites, { ...NIGHTLY_SUITE, inputs: { request } }];
+  const trustedReleaseRef = ref === 'main' || (isTag && /^v\d+\.\d+\.\d+(?:-rc\.\d+)?$/.test(ref));
   return all.map(suite => {
     if (event === 'schedule' && suite.cronOwned) {
       return { ...suite, run: false, skippedReason: 'its own nightly cron' };
+    }
+    if (suite.trustedReleaseRefOnly && !trustedReleaseRef) {
+      return { ...suite, run: false, skippedReason: 'requires main or a protected release tag' };
     }
     return { ...suite, run: true };
   });
@@ -234,7 +238,7 @@ export async function runReleaseE2eGate({
     }
   }
 
-  const plan = selectSuitesForEvent(event, request, suites);
+  const plan = selectSuitesForEvent(event, request, suites, { ref, isTag });
   const entries = plan.map(item => ({
     file: item.file,
     inputs: item.inputs ?? {},
