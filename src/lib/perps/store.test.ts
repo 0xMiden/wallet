@@ -1382,6 +1382,47 @@ describe('usePerpsStore', () => {
     }
   );
 
+  it('keeps the hydrated vault identity when the first edit follows a wallet replacement', async () => {
+    await jest.isolateModulesAsync(async () => {
+      const prefsKey = PERPS_PREFS_STORAGE_KEY;
+      let storedPrefs: unknown = { proMode: false, slippageBps: 175 };
+      let fingerprint = 'synthetic-initial-vault-fingerprint';
+      const storage = {
+        get: jest.fn(async () => ({ [prefsKey]: storedPrefs })),
+        set: jest.fn(async (items: Record<string, unknown>) => {
+          storedPrefs = items[prefsKey];
+        }),
+        remove: jest.fn(async () => undefined)
+      };
+      jest.doMock('lib/platform/storage-adapter', () => ({ getStorageProvider: () => storage }));
+      const { readVaultMarkerFingerprint } = await import('lib/miden/back/safe-storage');
+      const readWallet = jest.mocked(readVaultMarkerFingerprint);
+      const defaultRead = readWallet.getMockImplementation()!;
+      readWallet.mockImplementation(async () => fingerprint);
+
+      try {
+        const { usePerpsStore: store } = await import('./store');
+        const { useWalletStore: wallet } = await import('lib/store');
+        const { storageCleared: announceStorageCleared } = await import('lib/storage-cleared');
+        wallet.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-original' } as never });
+        await expect(store.getState().hydratePrefs()).resolves.toBe(true);
+        expect(store.getState().slippageBps).toBe(175);
+
+        storedPrefs = undefined;
+        fingerprint = 'synthetic-replacement-vault-fingerprint';
+        announceStorageCleared();
+        store.getState().setSlippageBps(450);
+        await store.getState().hydratePrefs();
+
+        expect(storage.set).not.toHaveBeenCalled();
+        expect(store.getState().slippageBps).toBe(PERPS_SLIPPAGE_DEFAULT_BPS);
+      } finally {
+        readWallet.mockImplementation(defaultRead);
+        jest.dontMock('lib/platform/storage-adapter');
+      }
+    });
+  });
+
   it('restores the confirmed preference when two optimistic edits both fail', async () => {
     await jest.isolateModulesAsync(async () => {
       const key = PERPS_PREFS_STORAGE_KEY;
