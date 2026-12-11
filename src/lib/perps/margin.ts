@@ -101,6 +101,33 @@ export function classifyPositionHealth(distanceToLiqPct: number | null): PerpsHe
   return 'danger';
 }
 
+/**
+ * Resolves a live mid price across candidate coin identifiers by checking exact key,
+ * uppercase key, and finally a case-insensitive key scan in candidate priority order.
+ */
+export function lookupPerpsMid(
+  mids: Record<string, string | undefined>,
+  ...coins: Array<string | undefined>
+): string | undefined {
+  const targets: string[] = [];
+  for (const coin of coins) {
+    if (!coin) continue;
+    const exact = mids[coin];
+    if (exact !== undefined) return exact;
+    const upperKey = coin.toUpperCase();
+    const upper = mids[upperKey];
+    if (upper !== undefined) return upper;
+    if (!targets.includes(upperKey)) targets.push(upperKey);
+  }
+  if (targets.length === 0) return undefined;
+  const entries = Object.entries(mids);
+  for (const upperTarget of targets) {
+    const matched = entries.find(([k, v]) => v !== undefined && k.toUpperCase() === upperTarget);
+    if (matched) return matched[1];
+  }
+  return undefined;
+}
+
 export function computeOneWayPreview(
   currentPos: { szi: BigNumber.Value; entryPx: BigNumber.Value } | null,
   orderSide: 'long' | 'short',

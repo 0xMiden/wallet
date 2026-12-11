@@ -164,6 +164,12 @@ jest.mock('app/hooks/useAppLifecycleTelemetry', () => ({
 jest.mock('app/hooks/useHasUnreadActivity', () => ({
   useHasUnreadActivity: () => false
 }));
+jest.mock('screens/alerts/AlertsRuntimeBridge', () => ({
+  AlertsRuntimeBridge: () => null
+}));
+jest.mock('screens/alerts/AlertsHub', () => ({
+  AlertsHub: () => <div data-testid="alerts-hub" />
+}));
 
 // The loading spinner shown during MV3 cold-start (before hydration), or while the finishing mark holds a new wallet.
 jest.mock('app/a11y/RootSuspenseFallback', () => ({

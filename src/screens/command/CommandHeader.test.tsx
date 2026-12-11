@@ -290,3 +290,17 @@ it('hides command-rewards-pill after hydration when rewards are disabled or a cu
   );
   expect(screen.queryByTestId('command-rewards-pill')).toBeNull();
 });
+
+it('renders the top-right Alerts bell and navigates to /alerts', () => {
+  render(
+    <Dialog.Root>
+      <CommandHeader scope={personalScope} />
+    </Dialog.Root>
+  );
+
+  const bellBtn = screen.getByTestId('home-alerts-bell');
+  expect(bellBtn).toBeInTheDocument();
+
+  fireEvent.click(bellBtn);
+  expect(navigate).toHaveBeenCalledWith('/alerts', undefined, undefined);
+});

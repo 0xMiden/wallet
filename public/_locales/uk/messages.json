@@ -15156,6 +15156,1141 @@
     "message": "Конверт відкрито",
     "englishSource": "Envelope Unwrapped"
   },
+  "alertsActionAddMargin": {
+    "message": "Додати маржу",
+    "englishSource": "Add Margin"
+  },
+  "alertsActionReview": {
+    "message": "Переглянути деталі",
+    "englishSource": "View Details"
+  },
+  "alertsActionTrade": {
+    "message": "Торгувати",
+    "englishSource": "Trade"
+  },
+  "alertsActionViewMarket": {
+    "message": "Переглянути ринок",
+    "englishSource": "View Market"
+  },
+  "alertsAddRuleCta": {
+    "message": "Додати сповіщення",
+    "englishSource": "Add Alert"
+  },
+  "alertsBellMutedAria": {
+    "message": "Сповіщення (без звуку)",
+    "englishSource": "Alerts (Muted)"
+  },
+  "alertsBellUnreadAria": {
+    "message": "Сповіщення (непрочитаних: $count$)",
+    "englishSource": "Alerts ($count$ unread)",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsBridgeSettlementRuleTitle": {
+    "message": "Оновлення розрахунку за переказом між мережами",
+    "englishSource": "Bridge Settlement Update"
+  },
+  "alertsBurnerWatchDesc": {
+    "message": "Відстежуйте відкриті позиції за безстроковими контрактами й на ринках прогнозів, коли застосунок закрито.",
+    "englishSource": "Monitor open perps and prediction positions when the app is closed."
+  },
+  "alertsBurnerWatchTitle": {
+    "message": "Відстежувати торгові рахунки",
+    "englishSource": "Watch Trading Accounts"
+  },
+  "alertsCategoriesSectionTitle": {
+    "message": "Категорії сповіщень",
+    "englishSource": "Alert Categories"
+  },
+  "alertsCategoryPerps": {
+    "message": "Perps",
+    "englishSource": "Perps"
+  },
+  "alertsCategoryPredictions": {
+    "message": "Прогнози",
+    "englishSource": "Predictions"
+  },
+  "alertsCategoryPrices": {
+    "message": "Ціни",
+    "englishSource": "Prices"
+  },
+  "alertsCategoryWallet": {
+    "message": "Гаманець",
+    "englishSource": "Wallet"
+  },
+  "alertsChartTargetTag": {
+    "message": "Попередження",
+    "englishSource": "Alert"
+  },
+  "alertsClearInbox": {
+    "message": "Очистити все",
+    "englishSource": "Clear all"
+  },
+  "alertsCreateCta": {
+    "message": "Створити сповіщення",
+    "englishSource": "Create Alert"
+  },
+  "alertsCreateRuleCta": {
+    "message": "Створити сповіщення",
+    "englishSource": "Create Alert"
+  },
+  "alertsCrossMarginCloseCta": {
+    "message": "Зменшити або закрити позицію",
+    "englishSource": "Reduce or Close Position"
+  },
+  "alertsCrossMarginDepositCta": {
+    "message": "Внести забезпечення",
+    "englishSource": "Deposit Collateral"
+  },
+  "alertsCrossMarginRescueBody": {
+    "message": "Для позиції $coin$-USD використовується крос-маржа зі спільним забезпеченням рахунку. Внесіть забезпечення або зменште позицію.",
+    "englishSource": "Your $coin$-USD position uses Cross Margin, which shares your account collateral. Deposit collateral or reduce exposure instead.",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsCrossMarginRescueNoticeTitle": {
+    "message": "Захист крос-маржі",
+    "englishSource": "Cross-Margin Protection"
+  },
+  "alertsCrossMarginRescueTitle": {
+    "message": "Захист маржі позиції $coin$-USD",
+    "englishSource": "$coin$-USD Margin Rescue",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsCrossMarginTpSlCta": {
+    "message": "Редагувати Take Profit / Stop Loss",
+    "englishSource": "Edit Take Profit / Stop Loss"
+  },
+  "alertsCurrentOddsLabel": {
+    "message": "Поточна ймовірність результату $side$",
+    "englishSource": "Current $side$ probability",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsCurrentPriceLabel": {
+    "message": "Поточна ціна",
+    "englishSource": "Current price"
+  },
+  "alertsDelete": {
+    "message": "Видалити",
+    "englishSource": "Delete"
+  },
+  "alertsDeleteRuleAria": {
+    "message": "Видалити правило сповіщення",
+    "englishSource": "Delete alert rule"
+  },
+  "alertsDetailBellActiveAria": {
+    "message": "Керувати сповіщеннями (активних: $count$)",
+    "englishSource": "Manage alerts ($count$ active)",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsDetailBellAria": {
+    "message": "Налаштувати сповіщення",
+    "englishSource": "Set alert"
+  },
+  "alertsDirectionAbove": {
+    "message": "Перетинає поріг угору",
+    "englishSource": "Crosses above"
+  },
+  "alertsDirectionAboveShort": {
+    "message": "вище",
+    "englishSource": "above"
+  },
+  "alertsDirectionAria": {
+    "message": "Напрямок спрацювання",
+    "englishSource": "Trigger direction"
+  },
+  "alertsDirectionBelow": {
+    "message": "Перетинає поріг униз",
+    "englishSource": "Crosses below"
+  },
+  "alertsDirectionBelowShort": {
+    "message": "нижче",
+    "englishSource": "below"
+  },
+  "alertsDismiss": {
+    "message": "Закрити",
+    "englishSource": "Dismiss"
+  },
+  "alertsDone": {
+    "message": "Готово",
+    "englishSource": "Done"
+  },
+  "alertsEnableOsNotifications": {
+    "message": "Увімкнути сповіщення",
+    "englishSource": "Enable Notifications"
+  },
+  "alertsExistingForTarget": {
+    "message": "Сповіщення для цього активу",
+    "englishSource": "Alerts on this asset"
+  },
+  "alertsFilterAll": {
+    "message": "Усі",
+    "englishSource": "All"
+  },
+  "alertsFocus1h": {
+    "message": "1г",
+    "englishSource": "1h"
+  },
+  "alertsFocus24h": {
+    "message": "24 год",
+    "englishSource": "24h"
+  },
+  "alertsFocus4h": {
+    "message": "4г",
+    "englishSource": "4h"
+  },
+  "alertsFocus8h": {
+    "message": "8 год",
+    "englishSource": "8h"
+  },
+  "alertsFocusMuteLabel": {
+    "message": "Зосередження без сповіщень",
+    "englishSource": "Focus Mute"
+  },
+  "alertsFocusMutedBannerBody": {
+    "message": "Звук і банери сповіщень призупинено.",
+    "englishSource": "Alert sound and banner notifications are paused."
+  },
+  "alertsFocusMutedBannerTitle": {
+    "message": "Увімкнено режим зосередження",
+    "englishSource": "Focus Mute active"
+  },
+  "alertsFocusOff": {
+    "message": "Вимкнено",
+    "englishSource": "Off"
+  },
+  "alertsInboxAllRead": {
+    "message": "Усе прочитано",
+    "englishSource": "All caught up"
+  },
+  "alertsInboxEmptyDesc": {
+    "message": "Тут з’являтимуться цільові ціни, попередження про маржу й оновлення гаманця.",
+    "englishSource": "Price targets, margin warnings, and wallet updates will appear here."
+  },
+  "alertsInboxEmptyTitle": {
+    "message": "Сповіщень поки немає",
+    "englishSource": "No alerts yet"
+  },
+  "alertsInboxUnreadCount": {
+    "message": "Непрочитаних: $count$",
+    "englishSource": "$count$ unread",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsMarginGuardrailTitle": {
+    "message": "Захист маржі (попередження нижче $caution$%, терміново нижче $urgent$%)",
+    "englishSource": "Margin guardrail (< $caution$% caution, < $urgent$% urgent)",
+    "placeholders": {
+      "caution": {
+        "content": "$1"
+      },
+      "urgent": {
+        "content": "$2"
+      }
+    }
+  },
+  "alertsMarkAllRead": {
+    "message": "Позначити все як прочитане",
+    "englishSource": "Mark all read"
+  },
+  "alertsMasterToggleDesc": {
+    "message": "Перевіряйте правила для цін, позицій і гаманця.",
+    "englishSource": "Evaluate price, position, and wallet rules."
+  },
+  "alertsMasterToggleTitle": {
+    "message": "Увімкнути сповіщення про події",
+    "englishSource": "Enable Alerts"
+  },
+  "alertsMismatchBody": {
+    "message": "Це сповіщення стосується рахунку $account$. Перемкніть рахунок, щоб переглянути всі деталі.",
+    "englishSource": "This notification was triggered for $account$. Switch accounts to view its full details.",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsMismatchTitle": {
+    "message": "Сповіщення для рахунку $account$",
+    "englishSource": "Alert belongs to $account$",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsModePctMove": {
+    "message": "Зміна у % за 24 год",
+    "englishSource": "24h % Move"
+  },
+  "alertsModePriceTarget": {
+    "message": "Цільова ціна",
+    "englishSource": "Price Target"
+  },
+  "alertsNoteTagWakeupDesc": {
+    "message": "Приватні сповіщення про вхідні Notes із 14-бітним префіксом.",
+    "englishSource": "Privacy-preserving incoming note wakeups (14-bit prefix)."
+  },
+  "alertsNoteTagWakeupTitle": {
+    "message": "Push-сповіщення про Notes",
+    "englishSource": "Note Wakeup Push"
+  },
+  "alertsNoteWakeupRuleTitle": {
+    "message": "Пробудження за вхідним Note",
+    "englishSource": "Incoming Note Wakeup"
+  },
+  "alertsOsPermissionLabel": {
+    "message": "Дозвіл системи",
+    "englishSource": "System permission"
+  },
+  "alertsPctDirectionDown": {
+    "message": "Падіння",
+    "englishSource": "Drop"
+  },
+  "alertsPctDirectionEither": {
+    "message": "В обидва боки",
+    "englishSource": "Either way"
+  },
+  "alertsPctDirectionUp": {
+    "message": "Зростання",
+    "englishSource": "Surge"
+  },
+  "alertsPctDownLabel": {
+    "message": "падіння на $pct$% (24 год)",
+    "englishSource": "down $pct$% (24h)",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsPctEitherLabel": {
+    "message": "зміна на $pct$% (24 год)",
+    "englishSource": "moves $pct$% (24h)",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsPctThresholdLabel": {
+    "message": "Поріг зміни за 24 год (%)",
+    "englishSource": "24h change threshold (%)"
+  },
+  "alertsPctThresholdPlaceholder": {
+    "message": "напр. 5",
+    "englishSource": "e.g. 5"
+  },
+  "alertsPctUpLabel": {
+    "message": "зростання на $pct$% (24 год)",
+    "englishSource": "up $pct$% (24h)",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsPermDenied": {
+    "message": "Заблоковано",
+    "englishSource": "Blocked"
+  },
+  "alertsPermGranted": {
+    "message": "Дозволено",
+    "englishSource": "Allowed"
+  },
+  "alertsPermissionDeniedInlineBody": {
+    "message": "Системні сповіщення заблоковано. Ваше правило все одно спрацює, а сповіщення з’явиться у вхідних застосунку.",
+    "englishSource": "System notifications are blocked. Your rule will still trigger in the in-app Alerts Inbox."
+  },
+  "alertsPermissionDeniedSettingsBody": {
+    "message": "Увімкніть сповіщення Bread у налаштуваннях пристрою або браузера, щоб отримувати їх на екрані блокування.",
+    "englishSource": "Enable notifications for Bread in your device or browser settings to receive lockscreen alerts."
+  },
+  "alertsPermissionDeniedTitle": {
+    "message": "Системні сповіщення заблоковано",
+    "englishSource": "OS Notifications Blocked"
+  },
+  "alertsPermissionPrimerBody": {
+    "message": "Дозвольте системні сповіщення, щоб Bread міг сповіщати вас навіть у згорнутому стані або коли пристрій заблоковано.",
+    "englishSource": "Allow system notifications so Bread can alert you even when minimized or locked."
+  },
+  "alertsPermPrompt": {
+    "message": "Не запитано",
+    "englishSource": "Not asked"
+  },
+  "alertsPermUnsupported": {
+    "message": "Лише в застосунку",
+    "englishSource": "In-app only"
+  },
+  "alertsPerpsFillsRuleTitle": {
+    "message": "Виконання ордерів на безстрокові контракти",
+    "englishSource": "Perps Order Fills"
+  },
+  "alertsPickAssetEmpty": {
+    "message": "Відповідних токенів або ринків не знайдено.",
+    "englishSource": "No matching tokens or markets found."
+  },
+  "alertsPickAssetSearchPlaceholder": {
+    "message": "Шукайте токени, безстрокові контракти або ринки прогнозів",
+    "englishSource": "Search tokens, perps, or predictions"
+  },
+  "alertsPickAssetTitle": {
+    "message": "Вибрати актив",
+    "englishSource": "Choose Asset"
+  },
+  "alertsPredictionFillsRuleTitle": {
+    "message": "Виконання ордерів на ринках прогнозів",
+    "englishSource": "Prediction Order Fills"
+  },
+  "alertsPredictionSettlementRuleTitle": {
+    "message": "Розрахунки ринків прогнозів",
+    "englishSource": "Prediction Settlements"
+  },
+  "alertsPreviewLockscreenBadge": {
+    "message": "Попередній перегляд екрана блокування",
+    "englishSource": "Lockscreen Preview"
+  },
+  "alertsPreviewRedactedBody": {
+    "message": "Відкрийте Bread, щоб безпечно переглянути деталі.",
+    "englishSource": "Open Bread to review details privately."
+  },
+  "alertsPreviewRedactedTitle": {
+    "message": "Сповіщення гаманця Bread",
+    "englishSource": "Bread Wallet Alert"
+  },
+  "alertsPreviewRichBody": {
+    "message": "Сповіщення про публічну ціну. Баланси й позиції захищено наскрізним шифруванням.",
+    "englishSource": "Public price alert — balances and positions stay end-to-end encrypted."
+  },
+  "alertsPreviewRichTitle": {
+    "message": "BTC досяг цільової ціни",
+    "englishSource": "BTC crossed target price"
+  },
+  "alertsPreviewTimestampNow": {
+    "message": "зараз",
+    "englishSource": "now"
+  },
+  "alertsPrivacyPrivateDesc": {
+    "message": "Приховувати суми, позиції та назви ринків на екрані блокування.",
+    "englishSource": "Hide amounts, positions, and market names on the lock screen."
+  },
+  "alertsPrivacyPrivateTitle": {
+    "message": "Приватне",
+    "englishSource": "Private"
+  },
+  "alertsPrivacyRichDesc": {
+    "message": "Показувати публічні ціни активів на екрані блокування. Баланси, позиції та Notes залишаються приватними й захищеними наскрізним шифруванням.",
+    "englishSource": "Show public ticker prices on the lock screen. Balances, positions, and notes stay private and E2EE."
+  },
+  "alertsPrivacyRichTitle": {
+    "message": "Докладний перегляд",
+    "englishSource": "Rich Preview"
+  },
+  "alertsPrivacySectionSubtitle": {
+    "message": "Виберіть, як сповіщення відображатимуться на заблокованому пристрої",
+    "englishSource": "Control how alerts appear while your device is locked"
+  },
+  "alertsPrivacySectionTitle": {
+    "message": "Конфіденційність на екрані блокування",
+    "englishSource": "Lockscreen Privacy"
+  },
+  "alertsQuickTitleOdds": {
+    "message": "Сповістити, коли $side$ досягне цілі",
+    "englishSource": "Alert when $side$ hits",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsQuickTitlePrice": {
+    "message": "Сповіщення про ціну $asset$",
+    "englishSource": "$asset$ Price Alert",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsQuietAllowUrgentDesc": {
+    "message": "Сповіщення про ризик ліквідації надходитимуть навіть у тихі години.",
+    "englishSource": "Liquidation risk alerts still break through during quiet hours."
+  },
+  "alertsQuietAllowUrgentTitle": {
+    "message": "Дозволити термінові сповіщення",
+    "englishSource": "Allow Urgent Alerts"
+  },
+  "alertsQuietEndLabel": {
+    "message": "Закінчення",
+    "englishSource": "End"
+  },
+  "alertsQuietHoursSectionTitle": {
+    "message": "Тихі години",
+    "englishSource": "Quiet Hours"
+  },
+  "alertsQuietHoursToggleDesc": {
+    "message": "Вимкніть звук нетермінових сповіщень у визначений час.",
+    "englishSource": "Silence non-urgent alerts during scheduled hours."
+  },
+  "alertsQuietHoursToggleTitle": {
+    "message": "Увімкнути тихі години",
+    "englishSource": "Enable Quiet Hours"
+  },
+  "alertsQuietStartLabel": {
+    "message": "Почати",
+    "englishSource": "Start"
+  },
+  "alertsRemoteBadge": {
+    "message": "Push",
+    "englishSource": "Push"
+  },
+  "alertsRemotePushSectionSubtitle": {
+    "message": "Дані не надсилаються без вашої явної згоди",
+    "englishSource": "Zero-egress unless explicitly opted in"
+  },
+  "alertsRemotePushSectionTitle": {
+    "message": "Фонові push-сповіщення",
+    "englishSource": "Background Push Relay"
+  },
+  "alertsRemotePushToggleDesc": {
+    "message": "Синхронізуйте цінові правила й отримуйте наскрізно зашифровані push-сповіщення для пробудження.",
+    "englishSource": "Sync price rules and receive end-to-end encrypted wakeup pushes."
+  },
+  "alertsRemotePushToggleTitle": {
+    "message": "Увімкнути наскрізно зашифровані push-сповіщення",
+    "englishSource": "Enable E2EE Push Notifications"
+  },
+  "alertsRemotePushUnavailableDesc": {
+    "message": "У цій версії службу push-сповіщень не налаштовано. Локальні сповіщення залишаються активними.",
+    "englishSource": "Push relay service is not configured for this build. Local alerts remain active."
+  },
+  "alertsRepeatHint": {
+    "message": "Автоматично відновити правило після зворотного перетину цілі на 0,5%.",
+    "englishSource": "Re-arm automatically after a 0.5% move back across target."
+  },
+  "alertsRepeatLabel": {
+    "message": "Повторювати сповіщення",
+    "englishSource": "Repeat Alert"
+  },
+  "alertsResumeAlerts": {
+    "message": "Відновити",
+    "englishSource": "Resume"
+  },
+  "alertsRulesActiveSummary": {
+    "message": "Активних: $active$ із $total$",
+    "englishSource": "$active$ active of $total$",
+    "placeholders": {
+      "active": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      }
+    }
+  },
+  "alertsRuleSavedTitle": {
+    "message": "Сповіщення створено",
+    "englishSource": "Alert Created"
+  },
+  "alertsRulesEmptyDesc": {
+    "message": "Установлюйте цілі для будь-якого токена, безстрокового контракту або результату на ринку прогнозів.",
+    "englishSource": "Set targets on any token, perp market, or prediction outcome."
+  },
+  "alertsRulesEmptyTitle": {
+    "message": "Немає активних правил",
+    "englishSource": "No active rules"
+  },
+  "alertsRuleTypeAria": {
+    "message": "Тип правила сповіщення",
+    "englishSource": "Alert rule type"
+  },
+  "alertsSendTestCta": {
+    "message": "Надіслати тестове сповіщення",
+    "englishSource": "Send Test Notification"
+  },
+  "alertsSettingsTitle": {
+    "message": "Сповіщення",
+    "englishSource": "Notifications"
+  },
+  "alertsSeverityCaution": {
+    "message": "Попередження",
+    "englishSource": "Caution"
+  },
+  "alertsSeverityUrgent": {
+    "message": "Термінове",
+    "englishSource": "Urgent"
+  },
+  "alertsSnooze24h": {
+    "message": "Відкласти на 24 год",
+    "englishSource": "Snooze 24h"
+  },
+  "alertsStatusActive": {
+    "message": "Активне",
+    "englishSource": "Active"
+  },
+  "alertsStatusExpired": {
+    "message": "Термін дії закінчився",
+    "englishSource": "Expired"
+  },
+  "alertsStatusPaused": {
+    "message": "Призупинено",
+    "englishSource": "Paused"
+  },
+  "alertsStatusSnoozed": {
+    "message": "Відкладено",
+    "englishSource": "Snoozed"
+  },
+  "alertsStatusTriggered": {
+    "message": "Спрацювало",
+    "englishSource": "Triggered"
+  },
+  "alertsSwitchAccount": {
+    "message": "Перемкнути рахунок",
+    "englishSource": "Switch Account"
+  },
+  "alertsTabInbox": {
+    "message": "Вхідні",
+    "englishSource": "Inbox"
+  },
+  "alertsTabRules": {
+    "message": "Правила",
+    "englishSource": "Rules"
+  },
+  "alertsTabsAria": {
+    "message": "Розділи сповіщень",
+    "englishSource": "Alerts sections"
+  },
+  "alertsTabSettings": {
+    "message": "Налаштування",
+    "englishSource": "Settings"
+  },
+  "alertsTargetPriceLabel": {
+    "message": "Цільова ціна (USD)",
+    "englishSource": "Target price (USD)"
+  },
+  "alertsTargetPricePlaceholder": {
+    "message": "напр. 100000",
+    "englishSource": "e.g. 100000"
+  },
+  "alertsTargetProbabilityLabel": {
+    "message": "Цільова ймовірність (%)",
+    "englishSource": "Target probability (%)"
+  },
+  "alertsTargetProbabilityPlaceholder": {
+    "message": "напр. 65",
+    "englishSource": "e.g. 65"
+  },
+  "alertsTestDetailedBody": {
+    "message": "Це локальне тестове сповіщення.",
+    "englishSource": "This is a local test alert."
+  },
+  "alertsTestDetailedTitle": {
+    "message": "Тестове сповіщення Bread",
+    "englishSource": "Bread Test Notification"
+  },
+  "alertsTestFeedbackSent": {
+    "message": "Тестове сповіщення додано до вхідних.",
+    "englishSource": "Test alert added to your inbox."
+  },
+  "alertsTestFeedbackSuppressed": {
+    "message": "Сповіщення наразі призупинено або вимкнено їхній звук.",
+    "englishSource": "Alerts are currently paused or muted."
+  },
+  "alertsTestRedactedBody": {
+    "message": "Відкрийте Bread, щоб перевірити налаштування сповіщень.",
+    "englishSource": "Open Bread to verify notification settings."
+  },
+  "alertsTestRedactedTitle": {
+    "message": "Сповіщення гаманця Bread",
+    "englishSource": "Bread Wallet Alert"
+  },
+  "alertsTimeDaysAgo": {
+    "message": "$count$ дн. тому",
+    "englishSource": "$count$d ago",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsTimeHoursAgo": {
+    "message": "$count$ год тому",
+    "englishSource": "$count$h ago",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsTimeJustNow": {
+    "message": "зараз",
+    "englishSource": "now"
+  },
+  "alertsTimeMinutesAgo": {
+    "message": "$count$ хв тому",
+    "englishSource": "$count$m ago",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsTitle": {
+    "message": "Сповіщення про події",
+    "englishSource": "Alerts"
+  },
+  "alertsToggleRuleAria": {
+    "message": "Увімкнути або вимкнути правило сповіщення",
+    "englishSource": "Toggle alert rule"
+  },
+  "alertsUnreadDotAria": {
+    "message": "Непрочитане сповіщення",
+    "englishSource": "Unread alert"
+  },
+  "alertsUnreadLabel": {
+    "message": "Непрочитаних сповіщень: $count$",
+    "englishSource": "$count$ unread alerts",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsValidationInvalidOdds": {
+    "message": "Введіть імовірність від 1% до 99%.",
+    "englishSource": "Enter a probability between 1% and 99%."
+  },
+  "alertsValidationInvalidPct": {
+    "message": "Введіть відсоток від 0,5% до 500%.",
+    "englishSource": "Enter a percentage between 0.5% and 500%."
+  },
+  "alertsValidationInvalidPrice": {
+    "message": "Введіть дійсну додатну ціну.",
+    "englishSource": "Enter a valid positive price."
+  },
+  "alertsCancel": {
+    "message": "Скасувати",
+    "englishSource": "Cancel"
+  },
+  "alertsCategoriesPausedByMaster": {
+    "message": "Призупинено, доки сповіщення вимкнено.",
+    "englishSource": "Paused while Alerts are turned off."
+  },
+  "alertsClearConfirmBody": {
+    "message": "Усі сповіщення буде видалено з історії вхідних.",
+    "englishSource": "This removes every alert from your inbox history."
+  },
+  "alertsClearConfirmCta": {
+    "message": "Очистити вхідні",
+    "englishSource": "Clear Inbox"
+  },
+  "alertsClearConfirmTitle": {
+    "message": "Очистити всі сповіщення?",
+    "englishSource": "Clear all alerts?"
+  },
+  "alertsDeltaPctHint": {
+    "message": "$pct$ від поточної ціни",
+    "englishSource": "$pct$ from current price",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsDeltaPtsHint": {
+    "message": "$pts$ в. п. від поточної ймовірності",
+    "englishSource": "$pts$ pts from current probability",
+    "placeholders": {
+      "pts": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsEditRule": {
+    "message": "Редагувати",
+    "englishSource": "Edit"
+  },
+  "alertsEngineCautionPositionDetailedBody": {
+    "message": "Маркувальна ціна $coin$ наблизилася до ціни ліквідації менш ніж на $threshold$% (залишилося $distance$%).",
+    "englishSource": "$coin$ mark price moved within $threshold$% of liquidation ($distance$% away).",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      },
+      "threshold": {
+        "content": "$2"
+      },
+      "distance": {
+        "content": "$3"
+      }
+    }
+  },
+  "alertsEngineCautionPositionDetailedTitle": {
+    "message": "Попередження про маржу позиції $coin$ (до ліквідації $distance$%)",
+    "englishSource": "$coin$ position margin caution ($distance$% away)",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      },
+      "distance": {
+        "content": "$2"
+      }
+    }
+  },
+  "alertsEngineCautionPositionRedactedBody": {
+    "message": "Позиція з кредитним плечем наближається до порогу маржі.",
+    "englishSource": "A leveraged position is approaching its margin threshold."
+  },
+  "alertsEngineCautionPositionTitle": {
+    "message": "Сповіщення про стан позиції",
+    "englishSource": "Position health alert"
+  },
+  "alertsEngineFillBatchRedactedBody": {
+    "message": "Виконано кілька ордерів.",
+    "englishSource": "Multiple orders filled."
+  },
+  "alertsEngineFillRedactedTitle": {
+    "message": "Bread",
+    "englishSource": "Bread"
+  },
+  "alertsEngineFillSingleDetailedTitle": {
+    "message": "Виконано ордер на $asset$",
+    "englishSource": "$asset$ order filled",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsEngineFillSingleRedactedBody": {
+    "message": "Виконано ордер.",
+    "englishSource": "An order was filled."
+  },
+  "alertsEnginePctMoveBody": {
+    "message": "Ціна $symbol$ становить $current$ USD ($pct$ за 24 год).",
+    "englishSource": "$symbol$ is at $current$ USD ($pct$ 24h).",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      },
+      "current": {
+        "content": "$2"
+      },
+      "pct": {
+        "content": "$3"
+      }
+    }
+  },
+  "alertsEnginePctMoveTitle": {
+    "message": "Ціна $symbol$ змінилася на $pct$ за 24 год",
+    "englishSource": "$symbol$ moved $pct$ in 24h",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      },
+      "pct": {
+        "content": "$2"
+      }
+    }
+  },
+  "alertsEnginePerpsAboveTitle": {
+    "message": "Ціна $coin$-PERP перевищила $target$",
+    "englishSource": "$coin$-PERP crossed above $target$",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      },
+      "target": {
+        "content": "$2"
+      }
+    }
+  },
+  "alertsEnginePerpsBatchFillTitle": {
+    "message": "Виконано ордерів на безстрокові контракти: $count$",
+    "englishSource": "$count$ Perps orders filled",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsEnginePerpsBelowTitle": {
+    "message": "Ціна $coin$-PERP впала нижче $target$",
+    "englishSource": "$coin$-PERP dropped below $target$",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      },
+      "target": {
+        "content": "$2"
+      }
+    }
+  },
+  "alertsEnginePerpsPctBody": {
+    "message": "Ціна $coin$-PERP становить близько $price$ USD ($pct$).",
+    "englishSource": "$coin$-PERP is trading around $price$ USD ($pct$).",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      },
+      "price": {
+        "content": "$2"
+      },
+      "pct": {
+        "content": "$3"
+      }
+    }
+  },
+  "alertsEnginePerpsPctTitle": {
+    "message": "Ціна $coin$-PERP змінилася на $pct$ за 24 год",
+    "englishSource": "$coin$-PERP moved $pct$ in 24h",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      },
+      "pct": {
+        "content": "$2"
+      }
+    }
+  },
+  "alertsEnginePerpsPriceBody": {
+    "message": "Маркувальна ціна $coin$-PERP становить $price$ USD.",
+    "englishSource": "$coin$-PERP mark price is $price$ USD.",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      },
+      "price": {
+        "content": "$2"
+      }
+    }
+  },
+  "alertsEnginePredictionBody": {
+    "message": "$label$: імовірність результату $side$ тепер становить $pct$%.",
+    "englishSource": "$label$: $side$ is now $pct$%.",
+    "placeholders": {
+      "label": {
+        "content": "$1"
+      },
+      "side": {
+        "content": "$2"
+      },
+      "pct": {
+        "content": "$3"
+      }
+    }
+  },
+  "alertsEnginePredictionTitle": {
+    "message": "Імовірність результату $side$ перетнула поріг $pct$%",
+    "englishSource": "$side$ odds crossed $pct$%",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      },
+      "pct": {
+        "content": "$2"
+      }
+    }
+  },
+  "alertsEnginePredictionsBatchFillTitle": {
+    "message": "Виконано ордерів на ринках прогнозів: $count$",
+    "englishSource": "$count$ Prediction orders filled",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsEnginePriceAboveTitle": {
+    "message": "Ціна $symbol$ перевищила $target$",
+    "englishSource": "$symbol$ crossed above $target$",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      },
+      "target": {
+        "content": "$2"
+      }
+    }
+  },
+  "alertsEnginePriceBelowTitle": {
+    "message": "Ціна $symbol$ впала нижче $target$",
+    "englishSource": "$symbol$ dropped below $target$",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      },
+      "target": {
+        "content": "$2"
+      }
+    }
+  },
+  "alertsEnginePriceBody": {
+    "message": "Ціна $symbol$ тепер становить $current$ (ціль: $target$ USD).",
+    "englishSource": "$symbol$ is now $current$ (target $target$ USD).",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      },
+      "current": {
+        "content": "$2"
+      },
+      "target": {
+        "content": "$3"
+      }
+    }
+  },
+  "alertsEngineRedactedMarketBody": {
+    "message": "Спрацювало сповіщення про ринкову ціну.",
+    "englishSource": "A market price alert triggered."
+  },
+  "alertsEngineRedactedMoveBody": {
+    "message": "Спрацювало сповіщення про зміну ціни за 24 год.",
+    "englishSource": "A 24h market move alert triggered."
+  },
+  "alertsEngineRedactedPredictionBody": {
+    "message": "Спрацювало сповіщення про ймовірність на ринку прогнозів.",
+    "englishSource": "A prediction market odds alert triggered."
+  },
+  "alertsEngineRedactedPriceBody": {
+    "message": "Щойно спрацювало налаштоване вами сповіщення про ціну.",
+    "englishSource": "A price alert you set just triggered."
+  },
+  "alertsEngineRedactedTitle": {
+    "message": "Сповіщення Bread",
+    "englishSource": "Bread Alert"
+  },
+  "alertsEngineRedactedVolBody": {
+    "message": "Спрацювало сповіщення про волатильність ринку.",
+    "englishSource": "A market volatility alert triggered."
+  },
+  "alertsEngineSettledDetailedBody": {
+    "message": "Торкніться, щоб перевірити стан розрахунку.",
+    "englishSource": "Tap to review settlement status."
+  },
+  "alertsEngineSettledDetailedTitle": {
+    "message": "Результат №$id$ розраховано",
+    "englishSource": "Outcome #$id$ settled",
+    "placeholders": {
+      "id": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsEngineSettledRedactedBody": {
+    "message": "Відкрийте Bread, щоб перевірити розрахований результат.",
+    "englishSource": "Open Bread to check your settled outcome."
+  },
+  "alertsEngineSettledRedactedTitle": {
+    "message": "Ринок прогнозів розраховано",
+    "englishSource": "Prediction market settled"
+  },
+  "alertsEngineUrgentPositionDetailedBody": {
+    "message": "Маркувальна ціна $coin$ за $distance$% від ліквідації (поріг: $threshold$%). Додайте маржу або зменште позицію.",
+    "englishSource": "$coin$ mark price is $distance$% from liquidation (threshold $threshold$%). Add margin or reduce exposure.",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      },
+      "distance": {
+        "content": "$2"
+      },
+      "threshold": {
+        "content": "$3"
+      }
+    }
+  },
+  "alertsEngineUrgentPositionDetailedTitle": {
+    "message": "Ризик ліквідації позиції $coin$ (залишилося $distance$%)",
+    "englishSource": "$coin$ liquidation danger ($distance$% away)",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      },
+      "distance": {
+        "content": "$2"
+      }
+    }
+  },
+  "alertsEngineUrgentPositionRedactedBody": {
+    "message": "Позиція з кредитним плечем потребує термінової перевірки маржі.",
+    "englishSource": "A leveraged position needs immediate margin review."
+  },
+  "alertsEngineUrgentPositionTitle": {
+    "message": "Термінове сповіщення про позицію",
+    "englishSource": "Urgent position alert"
+  },
+  "alertsInboxFilteredEmptyDesc": {
+    "message": "Виберіть іншу категорію або перегляньте всі сповіщення.",
+    "englishSource": "Try switching categories or view all alerts."
+  },
+  "alertsInboxFilteredEmptyTitle": {
+    "message": "Відповідних сповіщень немає",
+    "englishSource": "No matching alerts"
+  },
+  "alertsPredictionSideAria": {
+    "message": "Сторона результату прогнозу",
+    "englishSource": "Prediction outcome side"
+  },
+  "alertsPresetMinusPts": {
+    "message": "-$pts$ в. п.",
+    "englishSource": "-$pts$ pts",
+    "placeholders": {
+      "pts": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsPresetPlusPts": {
+    "message": "+$pts$ в. п.",
+    "englishSource": "+$pts$ pts",
+    "placeholders": {
+      "pts": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsShowAllFilter": {
+    "message": "Показати все",
+    "englishSource": "Show all"
+  },
+  "alertsUnsnooze": {
+    "message": "Скасувати відкладення",
+    "englishSource": "Unsnooze"
+  },
+  "alertsSaveChangesCta": {
+    "message": "Зберегти зміни",
+    "englishSource": "Save Changes"
+  },
+  "alertsTestPushAccepted": {
+    "message": "Постачальник push-сповіщень прийняв тестове сповіщення.",
+    "englishSource": "The push provider accepted the test alert."
+  },
+  "alertsTestPushFailed": {
+    "message": "Постачальник push-сповіщень не зміг прийняти тестове сповіщення.",
+    "englishSource": "The push provider could not accept the test alert."
+  },
   "rewardsActiveDaysFraction": {
     "message": "Активних днів: $count$/7",
     "englishSource": "$count$/7 days active",

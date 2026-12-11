@@ -28,6 +28,7 @@ import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
 import { cn } from 'lib/ui/util';
 import { navigate } from 'lib/woozie';
+import { HomeAlertsBell } from 'screens/alerts/HomeAlertsBell';
 import { TIER_VISUAL_STYLES } from 'screens/rewards/tier-styles';
 
 export function CommandHeader({ scope }: { scope: AccountScope }): React.ReactElement {
@@ -117,6 +118,7 @@ export function CommandHeader({ scope }: { scope: AccountScope }): React.ReactEl
             />
           </button>
         )}
+        <HomeAlertsBell variant="command" />
         <div className="relative shrink-0">
           <IconButton
             icon={IconName.Activity}

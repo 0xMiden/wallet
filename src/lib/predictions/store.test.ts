@@ -422,6 +422,19 @@ describe('Predictions Zustand store', () => {
     ).toBe(10);
   });
 
+  it('times a cold market snapshot without refreshing the stale order book', () => {
+    const store = usePredictionsStore.getState();
+    store.setFeedStale(true);
+    const startedAt = Date.now();
+
+    store.applyMarkets([], undefined, 'https://api.example');
+
+    expect(usePredictionsStore.getState().lastMarketSnapshotAt).toBeGreaterThanOrEqual(startedAt);
+    expect(usePredictionsStore.getState()).toMatchObject({ feedStale: true, lastMidUpdateAt: null });
+    store.resetOnLock();
+    expect(usePredictionsStore.getState().lastMarketSnapshotAt).toBeNull();
+  });
+
   it.each([
     ['Yes', 0, '0.75', '7.5000', 17.5],
     ['No', 1, '0.25', '2.5000', 12.5]
@@ -467,6 +480,7 @@ describe('Predictions Zustand store', () => {
         updatedAt: 100
       });
 
+      const snapshotStartedAt = Date.now();
       usePredictionsStore.getState().applyMarkets(
         [
           {
@@ -511,6 +525,8 @@ describe('Predictions Zustand store', () => {
       );
 
       expect(usePredictionsStore.getState().marketsApiUrl).toBe('https://api.example');
+      expect(usePredictionsStore.getState().lastMarketSnapshotAt).toBeGreaterThanOrEqual(snapshotStartedAt);
+      expect(usePredictionsStore.getState().lastMidUpdateAt).toBeNull();
       const updatedSnap = usePredictionsStore.getState().burnerSnapshots[0]!;
       expect(updatedSnap.holdings[0]!.markPx).toBe(px);
       expect(updatedSnap.holdings[0]!.marketValueUsd).toBe(value);

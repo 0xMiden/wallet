@@ -80,6 +80,15 @@ afterAll(() => _setSwapTokensForTest(undefined));
 // sibling ReviewSwap.test.tsx mock).
 // The bridged price entries the testnet config names (the manual mock beside the module).
 jest.mock('lib/miden/swap/bridge-price-allowlist');
+let mockSwapEnabledOverride: boolean | undefined;
+jest.mock('lib/feature-flags', () => {
+  const actual = jest.requireActual<typeof import('lib/feature-flags')>('lib/feature-flags');
+  return {
+    ...actual,
+    isSwapEnabled: () => mockSwapEnabledOverride ?? actual.isSwapEnabled()
+  };
+});
+
 // This realm's bridge config: the real, unloaded one, or the loaded testnet one a case sets.
 let mockBridgeSnapshot: BridgeConfigSnapshot | undefined;
 jest.mock('lib/remote-config/runtime', () =>
@@ -124,8 +133,9 @@ const mockIsMobile = jest.fn();
 jest.mock('lib/platform', () => ({
   isMobile: () => mockIsMobile(),
   // For any module this page loads that branches on the platform. Without it,
-  // a call to `isExtension` in such a module throws.
-  isExtension: () => false
+  // a call to `isExtension` / `isDesktop` in such a module throws.
+  isExtension: () => false,
+  isDesktop: () => false
 }));
 
 const mockUseTrackedPosition = jest.fn();
@@ -260,12 +270,6 @@ jest.mock('lib/markets/hooks', () => ({
   useHideBalances: () => mockHideBalances
 }));
 
-let mockSwapEnabled = true;
-jest.mock('lib/feature-flags', () => ({
-  ...jest.requireActual<typeof import('lib/feature-flags')>('lib/feature-flags'),
-  isSwapEnabled: () => mockSwapEnabled
-}));
-
 const mockHapticSelection = jest.fn();
 const mockHapticLight = jest.fn();
 const mockHapticMedium = jest.fn();
@@ -361,6 +365,7 @@ jest.mock('recharts', () => ({
   Line: () => <div data-testid="line" />,
   AreaChart: ({ children }: { children: React.ReactNode }) => <div data-testid="line-chart">{children}</div>,
   Area: () => <div data-testid="line" />,
+  ReferenceLine: () => null,
   YAxis: (props: { domain?: [number, number] }) => (
     <div data-testid="yaxis" data-domain={JSON.stringify(props.domain)} />
   ),
@@ -592,7 +597,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockHistoryPosition = 1;
   mockHideBalances = false;
-  mockSwapEnabled = true;
+  mockSwapEnabledOverride = true;
   mockActivityItems = [];
   mockActivityLoading = false;
   mockTokenPrices = {};
@@ -2787,6 +2792,56 @@ describe('position profit and loss', () => {
     }
     expect(mockUseTrackedPosition).not.toHaveBeenCalled();
   });
+
+  it('returns from an alert-triggered swap to the original token without reopening the trade', () => {
+    const pathname = `/token-detail/${TOKEN_ID}`;
+    mockSwapEnabledOverride = true;
+    mockLocation = { pathname, search: '?action=trade&alertId=a1' };
+    let source = mockLocation;
+    mockNavigate.mockImplementation((to, action) => {
+      if (action === HistoryAction.Replace) {
+        source =
+          typeof to === 'string' ? { pathname: to, search: '' } : { pathname: to.pathname, search: to.search ?? '' };
+      }
+    });
+    try {
+      const original = renderPage();
+      expect(mockNavigate).toHaveBeenNthCalledWith(1, pathname, HistoryAction.Replace);
+      expect(mockNavigate).toHaveBeenNthCalledWith(2, { pathname: '/swap', search: `?to=${TOKEN_ID}` });
+      original.unmount();
+
+      mockLocation = source;
+      const returned = renderPage();
+      expect(mockLocation).toEqual({ pathname, search: '' });
+      expect(mockNavigate.mock.calls.filter(([to]) => to?.pathname === '/swap')).toHaveLength(1);
+      returned.unmount();
+    } finally {
+      mockNavigate.mockReset();
+      mockLocation = { pathname: '', search: '' };
+      mockSwapEnabledOverride = undefined;
+    }
+  });
+
+  it('guards Spot ?action=trade with isSwapEnabled() and replaces query when disabled', () => {
+    try {
+      mockSwapEnabledOverride = false;
+      mockLocation = { pathname: `/token-detail/${TOKEN_ID}`, search: '?action=trade' };
+      const { unmount } = renderPage();
+      expect(mockNavigate).toHaveBeenCalledWith(`/token-detail/${TOKEN_ID}`, HistoryAction.Replace);
+      expect(mockNavigate).not.toHaveBeenCalledWith({ pathname: '/swap', search: `?to=${TOKEN_ID}` });
+      unmount();
+
+      mockNavigate.mockClear();
+      mockSwapEnabledOverride = true;
+      mockLocation = { pathname: `/token-detail/${TOKEN_ID}`, search: '?action=trade&alertId=a1' };
+      const view2 = renderPage();
+      expect(mockNavigate).toHaveBeenCalledWith({ pathname: '/swap', search: `?to=${TOKEN_ID}` });
+      view2.unmount();
+    } finally {
+      mockLocation = { pathname: '', search: '' };
+      mockSwapEnabledOverride = undefined;
+    }
+  });
 });
 
 describe('TokenDetail market discovery (?from=markets)', () => {
@@ -2876,7 +2931,7 @@ describe('TokenDetail market discovery (?from=markets)', () => {
   it('masks recent activity when hideBalances is active, gates Swap with isSwapEnabled, preserves warning notices, and falls back to /markets', () => {
     mockHistoryPosition = 0;
     mockHideBalances = true;
-    mockSwapEnabled = false;
+    mockSwapEnabledOverride = false;
     const unlistedTokenId = 'mtst1unlisted-from-markets';
     mockLocation = { pathname: `/token-detail/${unlistedTokenId}`, search: '?from=markets' };
     renderPage(

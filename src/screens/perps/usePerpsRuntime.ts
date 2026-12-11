@@ -9,11 +9,17 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
-  useState
+  useState,
+  useSyncExternalStore
 } from 'react';
 
 import { usePageActive } from 'app/layouts/page-active';
-import { showPerpsAlertNotification } from 'lib/mobile/native-notifications';
+import { PERPS_ALERT_COOLDOWN_MS } from 'lib/alerts/constants';
+import { dispatchAlertEvent } from 'lib/alerts/dispatcher';
+import { buildFillAlertDispatch, buildMarginHealthDispatchKey, sharedFillCoalescer } from 'lib/alerts/engine';
+import type { AlertDispatchInput } from 'lib/alerts/types';
+import { getEffectiveNetworkName, subscribeEffectiveEndpoints } from 'lib/miden-chain/effective-endpoints';
+import { showMobileAlertNotification, showPerpsAlertNotification } from 'lib/mobile/native-notifications';
 import { buildPerpsAlertMonitor, type PerpsAlertMonitor } from 'lib/perps/alerts/monitor';
 import { PERPS_DEFAULT_MAINNET_API_URL, PERPS_DEFAULT_MAINNET_WS_URL } from 'lib/perps/config';
 import { buildPerpsExchangeClient, type PerpsExchangeClient } from 'lib/perps/exchange-client';
@@ -59,6 +65,7 @@ interface RewardsBurnerBook {
 // Privacy-preserving alert monitor lifecycle (persists across /perps/* route unmounts; reset on lock or account switch).
 interface AlertRuntimeSession {
   accountPublicKey: string;
+  network: string;
   monitor: PerpsAlertMonitor;
   alertSinceMs: number;
   polledActivatedBurners: Set<string>;
@@ -72,10 +79,19 @@ interface AlertRuntimeSession {
 
 let activeAlertSession: AlertRuntimeSession | null = null;
 
+function isCurrentAlertSession(session: AlertRuntimeSession): boolean {
+  return (
+    activeAlertSession === session &&
+    useWalletStore.getState().currentAccount?.publicKey === session.accountPublicKey &&
+    getEffectiveNetworkName() === session.network
+  );
+}
+
 function disposeAlertSession(): void {
   const session = activeAlertSession;
   if (!session) return;
   activeAlertSession = null;
+  sharedFillCoalescer.clear(`perps:${session.accountPublicKey || 'anon'}:${session.network}`);
   session.unregisterReset();
   session.monitor.reset();
 }
@@ -112,17 +128,87 @@ function parkRewardsCursor(book: RewardsBurnerBook, timeMs: number): void {
   };
 }
 
-function getOrCreateAlertSession(accountPublicKey: string): AlertRuntimeSession {
-  if (activeAlertSession && activeAlertSession.accountPublicKey === accountPublicKey) {
+function getOrCreateAlertSession(accountPublicKey: string, network: string): AlertRuntimeSession {
+  if (activeAlertSession?.accountPublicKey === accountPublicKey && activeAlertSession.network === network) {
     return activeAlertSession;
   }
   disposeAlertSession();
+  let session: AlertRuntimeSession;
   const monitor = buildPerpsAlertMonitor({
     notify: payload => {
-      void showPerpsAlertNotification(payload.idOffset, payload.title, payload.body, payload.route);
+      if (!isCurrentAlertSession(session)) return;
+      const nowMs = Date.now();
+      const isUrgent = payload.kind === 'liquidation-urgent';
+      const isLiquidation = isUrgent || payload.kind === 'liquidation-caution';
+      const coin = payload.route.startsWith('/perps/position/')
+        ? payload.route.slice('/perps/position/'.length).split('?')[0]!.toUpperCase()
+        : '';
+
+      if (!isLiquidation) {
+        const coalesceKey = `perps:${accountPublicKey || 'anon'}:${network}`;
+        sharedFillCoalescer.push(
+          coalesceKey,
+          {
+            coinOrTitle: coin || payload.title,
+            route: payload.route,
+            dedupToken: `${payload.kind}:${payload.idOffset}:${payload.route}`,
+            detailedLine: payload.body
+          },
+          items => {
+            if (!isCurrentAlertSession(session)) return;
+            const emitNow = Date.now();
+            const input = buildFillAlertDispatch('perps', items, { accountPublicKey, network });
+            void dispatchAlertEvent(input, {
+              nowMs: emitNow,
+              canDeliver: () => isCurrentAlertSession(session),
+              fallbackSink: (alert, canDeliver) => {
+                if (!isCurrentAlertSession(session) || canDeliver?.() === false) return;
+                return showPerpsAlertNotification(payload.idOffset, alert.title, alert.body, alert.route);
+              }
+            });
+          },
+          nowMs
+        );
+        return;
+      }
+
+      const actionRoute = `${payload.route}?action=add-margin`;
+      const marginKey = coin
+        ? buildMarginHealthDispatchKey(accountPublicKey, network, coin, payload.burnerAddress)
+        : null;
+
+      const liquidationInput: AlertDispatchInput = {
+        entityKey: marginKey ?? `perps:${payload.kind}:${payload.idOffset}:${payload.route}`,
+        dedupKey: marginKey ?? `perps_runtime:${payload.kind}:${payload.route}:${payload.idOffset}`,
+        kind: isUrgent ? 'liquidation_urgent' : 'liquidation_caution',
+        category: 'perps',
+        severity: isUrgent ? 'urgent' : 'caution',
+        accountPublicKey,
+        network,
+        redactedTitle: payload.title,
+        redactedBody: payload.body,
+        detailedTitle: payload.title,
+        detailedBody: payload.body,
+        route: actionRoute,
+        primaryAction: {
+          id: 'add_margin',
+          labelKey: 'alertsActionAddMargin',
+          fallbackLabel: 'Add Margin',
+          route: actionRoute
+        },
+        ...(payload.burnerAddress ? { burnerAddress: payload.burnerAddress } : {}),
+        cooldownMs: PERPS_ALERT_COOLDOWN_MS,
+        isPublicMarketAlert: false
+      };
+
+      void dispatchAlertEvent(liquidationInput, {
+        nowMs,
+        canDeliver: () => isCurrentAlertSession(session),
+        fallbackSink: (notification, canDeliver) =>
+          showMobileAlertNotification(notification, () => isCurrentAlertSession(session) && canDeliver?.() !== false)
+      });
     }
   });
-  let session: AlertRuntimeSession;
   const unregisterReset = registerPerpsWsResetHook(() => {
     if (activeAlertSession === session) {
       disposeAlertSession();
@@ -130,6 +216,7 @@ function getOrCreateAlertSession(accountPublicKey: string): AlertRuntimeSession 
   });
   session = {
     accountPublicKey,
+    network,
     monitor,
     alertSinceMs: Date.now(),
     polledActivatedBurners: new Set<string>(),
@@ -176,11 +263,17 @@ interface PerpsRuntimeLease {
   exposureResetEpoch: number;
 }
 
+type PerpsFeedState = Pick<ReturnType<typeof usePerpsStore.getState>, 'wsStatus' | 'feedStale'>;
+
 interface PerpsFeedIdentity {
   wsUrl: string;
   lease: PerpsRuntimeLease;
   manager: PerpsWsManager;
+  status: PerpsFeedState;
 }
+
+const disconnectedFeed: PerpsFeedState = { wsStatus: 'disconnected', feedStale: false };
+const perpsFeedOwners: PerpsFeedIdentity[] = [];
 
 function readWalletAccountPublicKey(): string {
   return useWalletStore.getState().currentAccount?.publicKey ?? '';
@@ -201,6 +294,7 @@ function usePerpsRuntimeInternal({
 }: UsePerpsRuntimeOptions = {}): PerpsRuntimeState {
   const pageActive = usePageActive() && active;
   const accountPublicKey = useWalletStore(state => state.currentAccount?.publicKey ?? '');
+  const network = useSyncExternalStore(subscribeEffectiveEndpoints, getEffectiveNetworkName);
   const exposureResetEpoch = usePerpsStore(getPerpsExposureResetEpoch);
   const {
     snapshot,
@@ -268,7 +362,7 @@ function usePerpsRuntimeInternal({
   const marketsSeqRef = useRef(0);
   const feedIsCurrent = useCallback(
     (feed: PerpsFeedIdentity) =>
-      committedFeedRef.current === feed && getPerpsExposureResetEpoch() === feed.lease.exposureResetEpoch,
+      committedFeedRef.current === feed && runtimeLeaseIsCurrent(committedLeaseRef.current, feed.lease),
     []
   );
   useLayoutEffect(() => {
@@ -287,22 +381,41 @@ function usePerpsRuntimeInternal({
       committedFeedRef.current = null;
       return;
     }
+    const feedStatus = { ...disconnectedFeed };
     const identity: PerpsFeedIdentity = {
       wsUrl,
       lease,
+      status: feedStatus,
       manager: buildPerpsWsManager({
         wsUrl,
         onStatusChange: status => {
-          if (feedIsCurrent(identity)) usePerpsStore.getState().setWsStatus(status);
+          if (!feedIsCurrent(identity)) return;
+          feedStatus.wsStatus = status;
+          if (perpsFeedOwners.at(-1) === identity) usePerpsStore.getState().setWsStatus(status);
         },
         onStaleChange: stale => {
-          if (feedIsCurrent(identity)) usePerpsStore.getState().setFeedStale(stale);
+          if (!feedIsCurrent(identity)) return;
+          feedStatus.feedStale = stale;
+          if (perpsFeedOwners.at(-1) === identity) usePerpsStore.getState().setFeedStale(stale);
         }
       })
     };
     committedFeedRef.current = identity;
+    perpsFeedOwners.push(identity);
+    usePerpsStore.setState(feedStatus);
     return () => {
       if (committedFeedRef.current === identity) committedFeedRef.current = null;
+      const wasOwner = perpsFeedOwners.at(-1) === identity;
+      perpsFeedOwners.splice(perpsFeedOwners.indexOf(identity), 1);
+      if (wasOwner) {
+        const replacement = perpsFeedOwners.at(-1);
+        usePerpsStore.setState(
+          replacement?.lease.exposureResetEpoch === getPerpsExposureResetEpoch() &&
+            replacement.lease.accountPublicKey === readWalletAccountPublicKey()
+            ? replacement.status
+            : disconnectedFeed
+        );
+      }
     };
   }, [feedIsCurrent, runtimeLease, wsUrl]);
 
@@ -385,14 +498,13 @@ function usePerpsRuntimeInternal({
   }, [accountPublicKey, exposureResetEpoch, pageActive, shouldListBurners]);
 
   const refreshMarkets = useCallback(async () => {
-    if (!runtimeLease) return;
-    const lease = runtimeLease;
-    if (!runtimeLeaseIsCurrent(committedLeaseRef.current, lease)) return;
+    const feed = committedFeedRef.current;
+    if (!feed || feed.lease !== runtimeLease || !feedIsCurrent(feed) || perpsFeedOwners.at(-1) !== feed) return;
     const nextSeq = ++marketsSeqRef.current;
-    const isStale = () => !runtimeLeaseIsCurrent(committedLeaseRef.current, lease) || marketsSeqRef.current !== nextSeq;
+    const isStale = () => !feedIsCurrent(feed) || perpsFeedOwners.at(-1) !== feed || marketsSeqRef.current !== nextSeq;
     setMarketsError(false);
     try {
-      const { markets } = await lease.infoClient.fetchMetaAndAssetCtxs();
+      const { markets } = await feed.lease.infoClient.fetchMetaAndAssetCtxs();
       if (isStale()) return;
       usePerpsStore.getState().applyMarkets(markets, apiUrl);
       setMarketsError(false);
@@ -400,7 +512,7 @@ function usePerpsRuntimeInternal({
       if (isStale()) return;
       setMarketsError(usePerpsStore.getState().markets.length === 0);
     }
-  }, [apiUrl, runtimeLease]);
+  }, [apiUrl, feedIsCurrent, runtimeLease]);
 
   useEffect(() => {
     const feed = committedFeedRef.current;
@@ -419,9 +531,10 @@ function usePerpsRuntimeInternal({
 
     const ws = feed.manager;
     const unsubWs = ws.subscribe({ type: 'allMids' }, payload => {
-      if (!feedIsCurrent(feed) || !payload || typeof payload !== 'object') return;
+      if (!feedIsCurrent(feed) || perpsFeedOwners.at(-1) !== feed || !payload || typeof payload !== 'object') return;
       const mids = (payload as { mids?: Record<string, string> }).mids;
       if (mids && typeof mids === 'object') {
+        feed.status.feedStale = false;
         usePerpsStore.getState().applyMids(mids, { apiUrl, wsUrl });
       }
     });
@@ -520,13 +633,13 @@ function usePerpsRuntimeInternal({
     }
     const feed = committedFeedRef.current;
     if (publicOnly || !pageActive || !infoClient || !feed) return undefined;
-    const session = getOrCreateAlertSession(accountPublicKey);
+    const session = getOrCreateAlertSession(accountPublicKey, network);
     const rewardsVenueId = `${apiUrl}|${wsUrl}`;
     bindPerpsRewardsVenue(session, rewardsVenueId);
     let cancelled = false;
     const alertSessionIsCurrent = () =>
       !cancelled &&
-      activeAlertSession === session &&
+      isCurrentAlertSession(session) &&
       committedFeedRef.current === feed &&
       runtimeLeaseIsCurrent(committedLeaseRef.current, feed.lease);
 
@@ -666,7 +779,17 @@ function usePerpsRuntimeInternal({
       unsubSnapshots();
       unsubMids();
     };
-  }, [accountPublicKey, apiUrl, exposureResetEpoch, infoClient, pageActive, perpsConfig?.isTestnet, publicOnly, wsUrl]);
+  }, [
+    accountPublicKey,
+    apiUrl,
+    exposureResetEpoch,
+    infoClient,
+    network,
+    pageActive,
+    perpsConfig?.isTestnet,
+    publicOnly,
+    wsUrl
+  ]);
 
   return useMemo(
     () => ({

@@ -659,6 +659,25 @@ const breachAssessment = (overrides: Record<string, unknown> = {}) => ({
 });
 
 describe('SwapFlow / SwapManager', () => {
+  it('selects a paired receive token when the mounted Swap flow opens an alert route', () => {
+    mockPathname = '/';
+    const { rerender } = render(<SwapFlow />);
+    expect(screen.getByTestId('sa-request-token')).toHaveTextContent('BBB');
+    mockPathname = '/swap';
+    mockSearch = '?to=faucet-C';
+    rerender(<SwapFlow />);
+    expect(screen.getByTestId('sa-offer-token')).toHaveTextContent('AAA');
+    expect(screen.getByTestId('sa-request-token')).toHaveTextContent('CCC');
+  });
+
+  it('keeps an in-progress swap when an alert requests another receive token', () => {
+    const { rerender } = render(<SwapFlow />);
+    setOffer('10');
+    mockSearch = '?to=faucet-C';
+    rerender(<SwapFlow />);
+    expect(screen.getByTestId('sa-request-token')).toHaveTextContent('BBB');
+  });
+
   it('opens the Command token picker without installing a changing Back handler', () => {
     render(
       <CommandFlowBackProvider>
