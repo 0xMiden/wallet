@@ -227,9 +227,10 @@ export const ReviewSwap: React.FC<ReviewSwapProps> = ({
   const offerLabel = midenTokenLabel(bridgeConfig, offerToken.faucetId, offerToken.symbol);
   const requestLabel = midenTokenLabel(bridgeConfig, requestToken.faucetId, requestToken.symbol);
   // Private orders go to the solver's Wallet Orders API. While that feature is on, the review offers the order
-  // type, and the solver's gate must be open before the user can confirm any order, private or public.
+  // type, and the solver's gate must be open before the user can confirm a private order. A public order does not
+  // use the gate.
   const privateOrdersEnabled = selectPrivateSwapOrdersEnabled(bridgeConfig);
-  const solverOrdersGate = useSolverOrdersOpen(privateOrdersEnabled);
+  const solverOrdersGate = useSolverOrdersOpen(privateOrdersEnabled && orderType === 'private');
   const swapsPaused = solverOrdersGate !== 'open';
   const [showOrderType, setShowOrderType] = useState(false);
   const orderTypeRowRef = useRef<HTMLElement>(null);

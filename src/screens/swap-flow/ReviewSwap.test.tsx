@@ -761,11 +761,47 @@ describe('private swap orders', () => {
     expect(screen.queryByTestId('swap-orders-paused')).not.toBeInTheDocument();
   });
 
-  it('disables the CTA and says swaps are paused while the gate is closed, for a public order too', async () => {
+  it('keeps the CTA on for a public order while the gate is closed, and reads no gate', async () => {
     mockFetchOrdersOpen.mockResolvedValue({ open: false, reason: 'maintenance' });
     await renderWithPrivateOrders({ orderType: 'public' });
+    expect(mockFetchOrdersOpen).not.toHaveBeenCalled();
+    expect(screen.getByTestId('swap-submit')).not.toBeDisabled();
+    expect(screen.queryByTestId('swap-orders-paused')).not.toBeInTheDocument();
+  });
+
+  it('disables the CTA and says swaps are paused while the gate is closed, for a private order', async () => {
+    mockFetchOrdersOpen.mockResolvedValue({ open: false, reason: 'maintenance' });
+    await renderWithPrivateOrders({ orderType: 'private' });
     expect(screen.getByTestId('swap-submit')).toBeDisabled();
     expect(screen.getByTestId('swap-orders-paused')).toHaveTextContent('swapsPaused');
+  });
+
+  it('keeps the CTA off from public to private until the first read ends', async () => {
+    let answer: (value: { open: boolean }) => void = () => undefined;
+    mockFetchOrdersOpen.mockReturnValue(new Promise<{ open: boolean }>(resolve => (answer = resolve)));
+    const { props, rerender } = await renderWithPrivateOrders({ orderType: 'public' });
+    expect(screen.getByTestId('swap-submit')).not.toBeDisabled();
+    rerender(<ReviewSwap {...props} orderType="private" />);
+    expect(screen.getByTestId('swap-submit')).toBeDisabled();
+    expect(screen.getByTestId('swap-orders-paused')).toBeInTheDocument();
+    await act(async () => {
+      answer({ open: true });
+    });
+    expect(screen.getByTestId('swap-submit')).not.toBeDisabled();
+  });
+
+  it('does not keep an open answer of an earlier read when the order turns private again', async () => {
+    let answer: (value: { open: boolean }) => void = () => undefined;
+    const { props, rerender } = await renderWithPrivateOrders({ orderType: 'private' });
+    expect(screen.getByTestId('swap-submit')).not.toBeDisabled();
+    rerender(<ReviewSwap {...props} orderType="public" />);
+    mockFetchOrdersOpen.mockReturnValue(new Promise<{ open: boolean }>(resolve => (answer = resolve)));
+    rerender(<ReviewSwap {...props} orderType="private" />);
+    expect(screen.getByTestId('swap-submit')).toBeDisabled();
+    await act(async () => {
+      answer({ open: false });
+    });
+    expect(screen.getByTestId('swap-submit')).toBeDisabled();
   });
 
   it('keeps the CTA off before the first answer', () => {

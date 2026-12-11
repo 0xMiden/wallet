@@ -3374,6 +3374,38 @@ describe('SwapFlow / SwapManager', () => {
       expect(mockInitiateSwap).toHaveBeenCalledWith(...PUBLIC_SWAP_ARGS);
     });
 
+    it('places a public order and reads no gate while the gate is closed', async () => {
+      mockPrivateOrdersEnabled.mockReturnValue(true);
+      mockFetchOrdersOpen.mockResolvedValue({ open: false, reason: 'maintenance' });
+      renderFlow();
+      setOffer('10');
+      fireEvent.click(screen.getByTestId('rs-order-type-public'));
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('rs-submit'));
+      });
+      expect(mockFetchOrdersOpen).not.toHaveBeenCalled();
+      expect(mockInitiateSwap).toHaveBeenCalledWith(...PUBLIC_SWAP_ARGS);
+    });
+
+    it('re-checks the pair after the gate read', async () => {
+      mockPrivateOrdersEnabled.mockReturnValue(true);
+      let answer: (value: { open: boolean }) => void = () => undefined;
+      mockFetchOrdersOpen.mockReturnValue(new Promise<{ open: boolean }>(resolve => (answer = resolve)));
+      const { rerender } = renderFlow();
+      setOffer('10');
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('rs-submit'));
+      });
+      expect(mockFetchOrdersOpen).toHaveBeenCalledTimes(1);
+      // The solver drops the pair while the gate read is open. Both tokens stay listed, so the review stays.
+      mockSolverPairs = [['faucet-A', 'faucet-C']];
+      rerender(<SwapFlow />);
+      await act(async () => answer({ open: true }));
+      expect(mockInitiateSwap).not.toHaveBeenCalled();
+      expect(screen.getByTestId('rs-submit-error')).toHaveTextContent('swapPairNotListed');
+      expect(screen.getByTestId('review-swap')).toHaveAttribute('data-submitting', 'false');
+    });
+
     it('queues nothing and says swaps are paused when the gate closed before the confirm', async () => {
       mockPrivateOrdersEnabled.mockReturnValue(true);
       mockFetchOrdersOpen.mockResolvedValue({ open: false, reason: 'maintenance' });

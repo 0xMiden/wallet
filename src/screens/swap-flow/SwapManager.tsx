@@ -593,8 +593,28 @@ const SwapManager: React.FC<SwapManagerProps> = ({ defaultPair, onBusyChange }) 
         releaseSubmission();
         return;
       }
+      // The order type and the flag are read once, here, before any await. The gate read and the note type both use
+      // this value.
+      const privateOrder = getPrivateSwapOrdersEnabled() && orderType === 'private';
+      submissionPhase.current = 'executing';
+      onBusyChange(true);
+      setSubmitting(true);
+      setSubmitWarning(null);
+      setSpendingLimitChallenge(undefined);
+      // Only a private order depends on the solver's gate. It is read once more just before the order is queued,
+      // because the review page reads it only every few seconds. A closed or unknown gate stops the swap. This read
+      // is the only await before the queue, so the checks below see the state as it is at the queue.
+      if (privateOrder) {
+        const gate = await fetchOrdersOpen().catch(() => ({ open: false }));
+        if (!gate.open) {
+          setSubmitWarning({ message: t('swapsPaused') });
+          setSubmitting(false);
+          releaseSubmission();
+          return;
+        }
+      }
       // The gate holds this manager and its pair while a submission is in flight, so a delist that lands while the
-      // user authorizes reaches here.
+      // user authorizes, or while the gate is read, reaches here.
       if (!isSwapPair(offerToken.faucetId, requestToken.faucetId)) {
         setSubmitWarning({ message: t('swapPairNotListed'), id: 'swapPairNotListed' });
         setSpendingLimitChallenge(undefined);
@@ -619,24 +639,7 @@ const SwapManager: React.FC<SwapManagerProps> = ({ defaultPair, onBusyChange }) 
         releaseSubmission();
         return;
       }
-      submissionPhase.current = 'executing';
-      onBusyChange(true);
-      setSubmitting(true);
-      setSubmitWarning(null);
-      setSpendingLimitChallenge(undefined);
-      // While private swap orders are on, the solver's gate is read once more just before the order is queued, for
-      // both order types: the review page reads it only every few seconds. A closed or unknown gate stops the swap.
-      const privateOrdersEnabled = getPrivateSwapOrdersEnabled();
-      if (privateOrdersEnabled) {
-        const gate = await fetchOrdersOpen().catch(() => ({ open: false }));
-        if (!gate.open) {
-          setSubmitWarning({ message: t('swapsPaused') });
-          setSubmitting(false);
-          releaseSubmission();
-          return;
-        }
-      }
-      const noteType = privateOrdersEnabled && orderType === 'private' ? NoteTypeEnum.Private : NoteTypeEnum.Public;
+      const noteType = privateOrder ? NoteTypeEnum.Private : NoteTypeEnum.Public;
       // Past the point of no return for both the review button and a spending-limit
       // authorization. A failure inside this try is ours, not a change of mind.
       flowRef.current?.step('submitting');
