@@ -141,7 +141,11 @@ public class MessengerSharePlugin: CAPPlugin, CAPBridgedPlugin, MFMessageCompose
         controller.dismiss(animated: true) { [weak self, weak controller] in
             guard let self, let controller, self.pendingMessage?.controller === controller else { return }
             self.pendingMessage = nil
-            call.resolve(["opened": result != .failed])
+            if result == .cancelled {
+                call.resolve(["opened": false, "cancelled": true])
+            } else {
+                call.resolve(["opened": result == .sent])
+            }
         }
     }
 }

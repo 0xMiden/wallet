@@ -16,7 +16,7 @@ export interface MessengerSharePlugin {
     channel: NativeMessengerChannel;
     url: string;
     text: string;
-  }): Promise<{ opened: boolean; busy?: boolean }>;
+  }): Promise<{ opened: boolean; busy?: boolean; cancelled?: boolean }>;
 }
 
 interface RedPacketBridgePlugin {
@@ -229,7 +229,11 @@ async function copyText(value: string): Promise<boolean> {
 export async function shareRedPacket(
   channel: RedPacketShareChannel,
   payload: RedPacketSharePayload
-): Promise<{ shared: boolean; method: RedPacketShareChannel | 'copy-fallback' | 'system-fallback' }> {
+): Promise<{
+  shared: boolean;
+  method: RedPacketShareChannel | 'copy-fallback' | 'system-fallback';
+  cancelled?: boolean;
+}> {
   const { amountDisplay, symbol } = resolveAmountHeadline(payload);
   const fullMessage = buildRedPacketShareMessage(payload);
   const caption =
@@ -267,6 +271,7 @@ export async function shareRedPacket(
           text: memoCaption
         });
         if (res.busy) return { shared: false, method: channel };
+        if (res.cancelled) return { shared: false, method: channel, cancelled: true };
         if (res.opened) {
           return { shared: true, method: channel };
         }
