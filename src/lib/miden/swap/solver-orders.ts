@@ -38,14 +38,27 @@ export type PostOrderAnswer =
   | { kind: 'accepted'; noteId: string; state: SolverOrderState }
   /**
    * The post did not get an answer the wallet can keep: 409 (`not_in_block`), 429, 503, 403, 408, 502, 504, an
-   * unexpected status, a network failure, a timeout or a body that is not the API's. Post again after
-   * `retryAfterSeconds`.
+   * unexpected status, a 400, 413, 415 or 422 without the API's own `error` body, a network failure, a timeout or a
+   * body that is not the API's. Post again after `retryAfterSeconds`.
    */
   | { kind: 'retry'; status: number | null; reason: string; retryAfterSeconds: number; noteId?: string }
-  /** HTTP 400, 413, 415 or 422: the solver will never take these bytes. Do not post them again. */
+  /**
+   * HTTP 400, 413, 415 or 422 with the API's own `error` value: the solver will never take these bytes. Do not post
+   * them again.
+   */
   | { kind: 'rejected'; status: number | null; error: SolverOrderRefusal; reason: string; noteId?: string };
 
 const SOLVER_ORDER_STATES: readonly SolverOrderState[] = ['live', 'settling', 'done'];
+
+const SOLVER_ORDER_REFUSALS: readonly SolverOrderRefusal[] = [
+  'invalid',
+  'pair_not_traded',
+  'too_large',
+  'content_type'
+];
+
+const isSolverOrderRefusal = (value: string | undefined): value is SolverOrderRefusal =>
+  value !== undefined && SOLVER_ORDER_REFUSALS.some(refusal => refusal === value);
 
 const isSolverOrderState = (value: unknown): value is SolverOrderState =>
   typeof value === 'string' && SOLVER_ORDER_STATES.some(state => state === value);
@@ -153,14 +166,16 @@ function readPostAnswer(status: number, retryAfter: number | null, body: unknown
       if (noteId !== undefined && isSolverOrderState(state)) return { kind: 'accepted', noteId, state };
       return retry('bad_answer');
     }
+    // A proxy, a CDN or a firewall in front of the solver can also answer 400, 413, 415 or 422. Only a body with the
+    // API's own `error` value is a refusal; any other body gets a retry, so a private order is not cancelled for it.
     case 400:
-      return rejected('invalid', reason ?? error ?? 'invalid');
+      return isSolverOrderRefusal(error) ? rejected('invalid', reason ?? error) : retry(`http_${status}`);
     case 413:
-      return rejected('too_large', reason ?? 'too_large');
+      return isSolverOrderRefusal(error) ? rejected('too_large', reason ?? 'too_large') : retry(`http_${status}`);
     case 415:
-      return rejected('content_type', reason ?? 'content_type');
+      return isSolverOrderRefusal(error) ? rejected('content_type', reason ?? 'content_type') : retry(`http_${status}`);
     case 422:
-      return rejected('pair_not_traded', reason ?? error ?? 'pair_not_traded');
+      return isSolverOrderRefusal(error) ? rejected('pair_not_traded', reason ?? error) : retry(`http_${status}`);
     case 409:
     case 429:
     case 503:

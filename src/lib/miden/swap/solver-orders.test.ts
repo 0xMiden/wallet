@@ -185,6 +185,29 @@ describe('postOrderNote', () => {
     await expect(postOrderNote(NOTE)).resolves.toMatchObject({ kind: 'rejected', status, error, reason });
   });
 
+  // A proxy, a CDN or a firewall in front of the solver can answer with these codes too. Only the API's own error
+  // body is a refusal; any other body is a retry, so a private order is not cancelled for it.
+  it.each<[number, () => Response]>([
+    [400, () => new Response('<html>Bad Request</html>', { status: 400, headers: { 'Content-Type': 'text/html' } })],
+    [413, () => new Response('', { status: 413 })],
+    [415, () => json(415, { error: 'busy' })],
+    [422, () => json(422, { reason: 'x' })],
+    [422, () => new Response('<html>blocked</html>', { status: 422, headers: { 'Content-Type': 'text/html' } })]
+  ])("reads a %i without the API's error body as a retry", async (status, response) => {
+    fetchMock.mockResolvedValue(response());
+    await expect(postOrderNote(NOTE)).resolves.toEqual({
+      kind: 'retry',
+      status,
+      reason: `http_${status}`,
+      retryAfterSeconds: 2
+    });
+  });
+
+  it("obeys Retry-After on a refusal status without the API's error body", async () => {
+    fetchMock.mockResolvedValue(new Response('', { status: 413, headers: { 'Retry-After': '9' } }));
+    await expect(postOrderNote(NOTE)).resolves.toMatchObject({ kind: 'retry', status: 413, retryAfterSeconds: 9 });
+  });
+
   it('reads a network failure as a retry', async () => {
     fetchMock.mockRejectedValue(new TypeError('Failed to fetch'));
     await expect(postOrderNote(NOTE)).resolves.toEqual({
