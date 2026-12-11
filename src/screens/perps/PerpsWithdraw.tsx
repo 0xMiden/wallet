@@ -94,7 +94,6 @@ export const PerpsWithdraw: FC = () => {
         slippageBps
       });
     },
-    quoteErrorId: 'perpsFundingQuoteFailed',
     quoteErrorMessage: t('perpsFundingQuoteFailed')
   });
 

@@ -69,7 +69,7 @@ export const PerpsDeposit: FC = () => {
     error: quoteError,
     quotePending,
     retryQuote
-  } = usePerpsFundingQuote<'perpsFundingQuoteFailed'>({
+  } = usePerpsFundingQuote({
     adapter: termsAccepted ? adapter : null,
     accountPublicKey,
     burner: selectedBurner
@@ -96,7 +96,6 @@ export const PerpsDeposit: FC = () => {
         slippageBps
       });
     },
-    quoteErrorId: 'perpsFundingQuoteFailed',
     quoteErrorMessage: t('perpsFundingQuoteFailed')
   });
 

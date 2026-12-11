@@ -36,7 +36,7 @@ export interface PerpsFundingQuoteBurner {
   activated?: boolean;
 }
 
-export interface UsePerpsFundingQuoteParams<TErrorId extends string> {
+export interface UsePerpsFundingQuoteParams {
   enabled?: boolean;
   adapter: PerpsFundingAdapter | null;
   accountPublicKey: string;
@@ -45,19 +45,18 @@ export interface UsePerpsFundingQuoteParams<TErrorId extends string> {
   slippageBps: number;
   snapshot: BridgeConfigSnapshot;
   fetchQuote: (trimmedAmountUsd: string) => Promise<PerpsFundingQuote>;
-  quoteErrorId: TErrorId;
   quoteErrorMessage: string;
 }
 
-export interface PerpsFundingQuoteError<TErrorId extends string> {
-  errorId: TErrorId;
+export interface PerpsFundingQuoteError {
+  errorId: 'perpsFundingQuoteFailed';
   message: string;
 }
 
-export interface UsePerpsFundingQuoteResult<TErrorId extends string> {
+export interface UsePerpsFundingQuoteResult {
   requestKey: string | null;
   quote: PerpsFundingQuote | null;
-  error: PerpsFundingQuoteError<TErrorId> | null;
+  error: PerpsFundingQuoteError | null;
   quotePending: boolean;
   retryQuote: () => void;
 }
@@ -67,9 +66,8 @@ interface KeyedQuoteState {
   quote: PerpsFundingQuote;
 }
 
-interface KeyedQuoteErrorState<TErrorId extends string> {
+interface KeyedQuoteErrorState {
   key: string;
-  errorId: TErrorId;
   message: string;
 }
 
@@ -77,7 +75,7 @@ interface KeyedQuoteErrorState<TErrorId extends string> {
  * Binds Perps funding quotes and quote errors to the exact active request key so any input,
  * burner, slippage, or funding config/geo snapshot change synchronously invalidates stale quotes.
  */
-export function usePerpsFundingQuote<TErrorId extends string>({
+export function usePerpsFundingQuote({
   enabled = true,
   adapter,
   accountPublicKey,
@@ -86,11 +84,10 @@ export function usePerpsFundingQuote<TErrorId extends string>({
   slippageBps,
   snapshot,
   fetchQuote,
-  quoteErrorId,
   quoteErrorMessage
-}: UsePerpsFundingQuoteParams<TErrorId>): UsePerpsFundingQuoteResult<TErrorId> {
+}: UsePerpsFundingQuoteParams): UsePerpsFundingQuoteResult {
   const [quoteState, setQuoteState] = useState<KeyedQuoteState | null>(null);
-  const [errorState, setErrorState] = useState<KeyedQuoteErrorState<TErrorId> | null>(null);
+  const [errorState, setErrorState] = useState<KeyedQuoteErrorState | null>(null);
   const [attempt, setAttempt] = useState(0);
 
   const trimmedAmount = amountUsd.trim();
@@ -124,14 +121,12 @@ export function usePerpsFundingQuote<TErrorId extends string>({
   const latestRef = useRef({
     fetchQuote,
     trimmedAmount,
-    quoteErrorId,
-    quoteErrorMessage
+      quoteErrorMessage
   });
   latestRef.current = {
     fetchQuote,
     trimmedAmount,
-    quoteErrorId,
-    quoteErrorMessage
+      quoteErrorMessage
   };
 
   useEffect(() => {
@@ -156,7 +151,6 @@ export function usePerpsFundingQuote<TErrorId extends string>({
           setQuoteState(null);
           setErrorState({
             key: activeKey,
-            errorId: latestRef.current.quoteErrorId,
             message: latestRef.current.quoteErrorMessage
           });
         }
@@ -170,7 +164,7 @@ export function usePerpsFundingQuote<TErrorId extends string>({
   const quote = requestKey !== null && quoteState?.key === requestKey ? quoteState.quote : null;
   const error =
     requestKey !== null && errorState?.key === requestKey
-      ? { errorId: errorState.errorId, message: errorState.message }
+      ? { errorId: 'perpsFundingQuoteFailed' as const, message: errorState.message }
       : null;
 
   const quotePending = requestKey !== null && quote === null && error === null;

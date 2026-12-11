@@ -84,7 +84,7 @@ export const FundingSourceDrawer: FC<FundingSourceDrawerProps> = ({
     error: quoteError,
     quotePending,
     retryQuote
-  } = usePerpsFundingQuote<'perpsFundingQuoteFailed'>({
+  } = usePerpsFundingQuote({
     enabled: open,
     adapter,
     accountPublicKey,
@@ -110,7 +110,6 @@ export const FundingSourceDrawer: FC<FundingSourceDrawerProps> = ({
         slippageBps
       });
     },
-    quoteErrorId: 'perpsFundingQuoteFailed',
     quoteErrorMessage: t('perpsFundingQuoteFailed')
   });
 
