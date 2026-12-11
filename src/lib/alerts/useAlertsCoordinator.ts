@@ -74,12 +74,7 @@ import {
   isQuoteStale
 } from './engine';
 import { consumePendingAlertDeepLink } from './pending-deep-link';
-import {
-  buildAlertScopeKey,
-  captureDurableAlertsSnapshot,
-  ensureAlertsStorageListener,
-  useAlertsStore
-} from './store';
+import { buildAlertScopeKey, captureDurableAlertsSnapshot, ensureAlertsStorageListener, useAlertsStore } from './store';
 import type { AlertPreferences, AlertRule, PendingAlertDeepLink } from './types';
 
 const EVM_ADDR_RE = /^0x[0-9a-fA-F]{40}$/;

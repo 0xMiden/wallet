@@ -1266,11 +1266,7 @@ describe('useAlertsCoordinator', () => {
       expect(ruleStatus()).toBe('active');
       expect(inbox()).toEqual([]);
       expect(sink).not.toHaveBeenCalled();
-      if (priceBasis === 'mid') {
-        expect(mockFetchMetaAndAssetCtxs).not.toHaveBeenCalled();
-      } else {
-        expect(mockFetchMetaAndAssetCtxs).toHaveBeenCalled();
-      }
+      expect(mockFetchMetaAndAssetCtxs.mock.calls.length > 0).toBe(priceBasis !== 'mid');
 
       mockFetchMetaAndAssetCtxs.mockResolvedValue(crossed);
       await act(async () => {
