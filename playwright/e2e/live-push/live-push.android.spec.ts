@@ -2,12 +2,12 @@ import { randomUUID } from 'node:crypto';
 
 import { expect, test } from '@playwright/test';
 
-import { AndroidWalletPage } from '../helpers/android-wallet-page';
-import { CdpBridge } from '../helpers/cdp-bridge';
-import { EmulatorControl } from '../helpers/emulator-control';
+import { AndroidWalletPage } from '../android/helpers/android-wallet-page';
+import { CdpBridge } from '../android/helpers/cdp-bridge';
+import { EmulatorControl } from '../android/helpers/emulator-control';
 
-import { dismissTelemetryConsent } from '../../helpers/telemetry-consent';
-import { checkLivePushRelay, hasNewRelayNotification } from '../../../../scripts/ci/e2e-live-push.mjs';
+import { dismissTelemetryConsent } from '../helpers/telemetry-consent';
+import { checkLivePushRelay, hasNewRelayNotification } from '../../../scripts/ci/e2e-live-push.mjs';
 
 const PACKAGE = 'com.miden.wallet';
 const settings = '[data-testid="alerts-settings-tab"]';
