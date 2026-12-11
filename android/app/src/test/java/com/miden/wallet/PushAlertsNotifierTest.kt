@@ -113,6 +113,43 @@ class PushAlertsNotifierTest {
     }
 
     @Test
+    fun `wallet reset clears tagged alerts and buffered actions but leaves the legacy note`() {
+        val bridge = Mockito.mock(Bridge::class.java)
+        Mockito.`when`(bridge.context).thenReturn(app)
+        val plugin = PushAlertsPlugin()
+        plugin.setBridge(bridge)
+        val manager = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        plugin.load()
+        try {
+            val alert = NotificationCompat.Builder(app, "miden_perps_alerts")
+                .setSmallIcon(R.drawable.ic_stat_bread_alerts)
+                .build()
+            val legacyNote = NotificationCompat.Builder(app, "miden_notes")
+                .setSmallIcon(R.drawable.ic_stat_bread_alerts)
+                .build()
+            manager.notify("tagged", 2042, alert)
+            manager.notify(1001, legacyNote)
+            PushAlertsPendingStore.enqueue(PushAlertsActionEvent("navigate", "/alerts", alertId = "old_alert"), app)
+            var resolved = false
+            val call = object : PluginCall(
+                Mockito.mock(MessageHandler::class.java), "PushAlerts", "clear", "clearDeliveredAlerts",
+                JSObject().put("forWalletReset", true)
+            ) {
+                override fun resolve() { resolved = true }
+            }
+
+            plugin.clearDeliveredAlerts(call)
+
+            assertTrue(resolved)
+            val remaining = manager.activeNotifications.map { it.id }.sorted()
+            val pending = PushAlertsPendingStore.drainAll(app).map { it.alertId }
+            assertEquals(Pair(listOf(1001), emptyList<String>()), Pair(remaining, pending))
+        } finally {
+            ReflectionHelpers.callInstanceMethod<Unit>(plugin, "handleOnDestroy")
+        }
+    }
+
+    @Test
     fun `high deterministic notificationIds keep three distinct actions`() {
         for (highId in listOf(2_050_000_123, Int.MAX_VALUE)) {
             val request = PushAlertsDisplayRequest(

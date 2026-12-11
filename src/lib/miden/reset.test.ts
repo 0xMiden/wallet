@@ -13,6 +13,11 @@ const mockPortfolioObservationsClear = jest.fn();
 const mockPositionEventsClear = jest.fn();
 const mockPerpsTransfersClear = jest.fn();
 const mockPredictionsTransfersClear = jest.fn();
+const mockClearMobileAlertsForWalletReset = jest.fn(async () => {});
+jest.mock('lib/mobile/native-notifications', () => ({
+  clearMobileAlertsForWalletReset: () => mockClearMobileAlertsForWalletReset()
+}));
+
 jest.mock('lib/miden/repo', () => ({
   db: {
     delete: () => mockDbDelete(),
@@ -513,6 +518,21 @@ async function announcementsSeeingTheKeyGone(clear: () => unknown): Promise<bool
 }
 
 describe('resetStorageDestructive', () => {
+  it('clears mobile alert delivery and buffered actions only during a destructive wipe', async () => {
+    (isMobile as jest.Mock).mockReturnValue(true);
+    _g.__resetTest.prefStub.keys.mockResolvedValue({ keys: ['vault_key'] });
+
+    await clearStorage();
+    expect(mockClearMobileAlertsForWalletReset).not.toHaveBeenCalled();
+
+    await resetStorageDestructive();
+
+    expect(mockClearMobileAlertsForWalletReset).toHaveBeenCalledTimes(1);
+    const [clearedAlerts] = mockClearMobileAlertsForWalletReset.mock.invocationCallOrder;
+    expect(clearedAlerts).toBeGreaterThan(_g.__resetTest.prefStub.remove.mock.invocationCallOrder.at(-1));
+    expect(clearedAlerts!).toBeLessThan(mockDbDelete.mock.invocationCallOrder[0]!);
+  });
+
   it('drops and reopens the IndexedDB and keeps only the endpoint override', async () => {
     (isExtension as jest.Mock).mockReturnValue(true);
     mockBrowserStorageGet.mockResolvedValue({
