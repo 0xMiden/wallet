@@ -217,10 +217,13 @@ class PushAlertsPlugin : Plugin() {
             category = category
         )
 
-        val shown = PushAlertsNotifier.showNotification(context, request)
+        val outcome = PushAlertsNotifier.showNotification(context, request)
         val result = JSObject()
-        result.put("shown", shown)
+        result.put("shown", outcome == PushAlertsPostResult.SHOWN)
         result.put("identifier", "miden-alert-$notificationId")
+        if (outcome == PushAlertsPostResult.FAILED) {
+            result.put("failure", "post_failed")
+        }
         call.resolve(result)
     }
 

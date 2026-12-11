@@ -65,8 +65,9 @@ export interface PushAlertsPluginContract {
     alertId?: string;
     ruleId?: string;
     category?: string;
+    kind?: PlatformNotificationPayload['kind'];
     silent?: boolean;
-  }): Promise<{ shown: boolean; identifier?: string }>;
+  }): Promise<{ shown: boolean; identifier?: string; failure?: 'post_failed' }>;
   setBadgeCount(options: { count: number }): Promise<{ count: number }>;
   consumePendingAction(): Promise<{ actions: PushAlertsNativeAction[] }>;
   addListener(
@@ -347,7 +348,7 @@ export async function showMobileAlertNotification(
   const pushAlerts = getAvailablePushAlerts();
   if (pushAlerts) {
     try {
-      await pushAlerts.showLocalAlert({
+      const result = await pushAlerts.showLocalAlert({
         notificationId: payload.notificationId,
         title: payload.title,
         body: payload.body,
@@ -359,8 +360,12 @@ export async function showMobileAlertNotification(
         alertId: payload.alertId,
         ruleId: payload.ruleId ?? ruleMatch.ruleId,
         category: payload.category,
+        kind: payload.kind,
         silent: payload.silent
       });
+      if (result?.failure === 'post_failed') {
+        console.warn('[NativeNotifications] Android notification posting failed');
+      }
       return;
     } catch (error) {
       console.warn('[NativeNotifications] PushAlerts.showLocalAlert failed, falling back:', error);

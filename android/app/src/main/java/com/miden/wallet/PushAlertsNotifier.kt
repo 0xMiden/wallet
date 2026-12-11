@@ -24,6 +24,12 @@ data class PushAlertsDisplayRequest(
     val category: String?
 )
 
+internal enum class PushAlertsPostResult {
+    SHOWN,
+    SUPPRESSED,
+    FAILED
+}
+
 object PushAlertsNotifier {
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -125,17 +131,17 @@ object PushAlertsNotifier {
             .build()
     }
 
-    fun showNotification(context: Context, request: PushAlertsDisplayRequest): Boolean {
+    internal fun showNotification(context: Context, request: PushAlertsDisplayRequest): PushAlertsPostResult {
         val manager = NotificationManagerCompat.from(context)
         if (!manager.areNotificationsEnabled()) {
-            return false
+            return PushAlertsPostResult.SUPPRESSED
         }
         val notification = buildNotification(context, request)
         return try {
             manager.notify(request.notificationId, notification)
-            true
+            PushAlertsPostResult.SHOWN
         } catch (_: SecurityException) {
-            false
+            PushAlertsPostResult.FAILED
         }
     }
 

@@ -84,6 +84,26 @@ final class PushAlertsLogicTests: XCTestCase {
     func testServerCategoriesMapToRegisteredNotificationCategories() {
         XCTAssertEqual(PushAlertsLogic.categoryIdentifier(for: "prices"), PushAlertsCategory.price.rawValue)
         XCTAssertEqual(PushAlertsLogic.categoryIdentifier(for: "perps"), PushAlertsCategory.price.rawValue)
+        XCTAssertEqual(
+            PushAlertsLogic.categoryIdentifier(for: "perps", primaryRoute: "/perps/market/ETH?action=trade"),
+            PushAlertsCategory.price.rawValue
+        )
+        XCTAssertEqual(
+            PushAlertsLogic.categoryIdentifier(for: "perps", primaryRoute: "/perps/position/ETH?action=add-margin&alertId=a1"),
+            PushAlertsCategory.perpsMargin.rawValue
+        )
+        XCTAssertEqual(
+            PushAlertsLogic.categoryIdentifier(for: "perps", primaryRoute: "/perps/position/ETH?action=close"),
+            PushAlertsCategory.price.rawValue
+        )
+        XCTAssertEqual(
+            PushAlertsLogic.categoryIdentifier(for: "perps", kind: "perps_fill", primaryRoute: "/perps"),
+            PushAlertsCategory.fill.rawValue
+        )
+        XCTAssertEqual(
+            PushAlertsLogic.categoryIdentifier(for: "predictions", kind: "prediction_fill", primaryRoute: "/predictions"),
+            PushAlertsCategory.fill.rawValue
+        )
         XCTAssertEqual(PushAlertsLogic.categoryIdentifier(for: "predictions"), PushAlertsCategory.predictions.rawValue)
         XCTAssertEqual(PushAlertsLogic.categoryIdentifier(for: "fill"), PushAlertsCategory.fill.rawValue)
         XCTAssertEqual(PushAlertsLogic.categoryIdentifier(for: "wallet"), PushAlertsCategory.note.rawValue)
