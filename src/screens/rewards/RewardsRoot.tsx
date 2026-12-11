@@ -317,7 +317,15 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
 
   const unseenArchive = useMemo(() => {
     if (activeTierUp) return null;
-    const latest = projectedArchives[0];
+    const latest = projectedArchives.reduce<SeasonArchive | undefined>(
+      (newest, archive) =>
+        !newest ||
+        archive.seasonNumber > newest.seasonNumber ||
+        (archive.seasonNumber === newest.seasonNumber && archive.archivedAt > newest.archivedAt)
+          ? archive
+          : newest,
+      undefined
+    );
     if (!latest) return null;
     if (prefs.lastSeenRecapSeasonId === latest.seasonId) return null;
     if (dismissedRecapId === latest.seasonId) return null;
