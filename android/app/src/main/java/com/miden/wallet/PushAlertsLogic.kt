@@ -151,7 +151,7 @@ object PushAlertsLogic {
         val path = if (queryIdx >= 0) trimmed.substring(0, queryIdx) else trimmed
         val query = if (queryIdx >= 0 && queryIdx + 1 < trimmed.length) trimmed.substring(queryIdx + 1) else null
 
-        if (!isAllowedPath(path)) {
+        if (!isAllowedPath(path) || query?.contains("://") == true) {
             return FALLBACK_ROUTE
         }
         if (query.isNullOrEmpty()) {

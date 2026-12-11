@@ -55,6 +55,9 @@ android {
         main {
             java.srcDirs += hasGoogleServices ? 'src/fcm/java' : 'src/nofcm/java'
         }
+        test {
+            java.srcDirs += hasGoogleServices ? 'src/fcmTest/java' : 'src/nofcmTest/java'
+        }
     }
 
     signingConfigs {

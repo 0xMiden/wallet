@@ -1,5 +1,7 @@
 import {
   dispatchAlertEvent,
+  ingestRemoteInboxItem,
+  notifyIngestedAlertEvent,
   registerPlatformNotificationSink,
   registerUnreadBadgeUpdater,
   setAlertsRuntimeContext
@@ -153,6 +155,38 @@ describe('desktop Tauri notifications bridge', () => {
     jest.mocked(navigate).mockClear();
     await handleDesktopNavigateEvent({ route: '//evil.example/perps' });
     expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('checks delivery eligibility again after loading the native notification bridge', async () => {
+    await initDesktopAlertsBridge();
+    const item = ingestRemoteInboxItem(
+      {
+        id: 'desktop-alert',
+        kind: 'price_target',
+        category: 'prices',
+        severity: 'normal',
+        redactedTitle: 'Price alert',
+        redactedBody: 'Open Wallet',
+        route: '/alerts'
+      },
+      null,
+      { accountPublicKey: 'pk_desk', network: 'mainnet' }
+    );
+    mockInvoke.mockClear();
+
+    let allowed = true;
+    const canDeliver = () => {
+      void Promise.resolve().then(() => {
+        allowed = false;
+      });
+      return allowed;
+    };
+    await notifyIngestedAlertEvent(item, { canDeliver });
+
+    expect(allowed).toBe(false);
+    expect(mockInvoke).not.toHaveBeenCalledWith('alerts_show_notification', expect.anything());
+    await notifyIngestedAlertEvent(item, { canDeliver: () => true });
+    expect(mockInvoke).toHaveBeenCalledWith('alerts_show_notification', expect.anything());
   });
 
   it('calls handleDesktopSnoozeEvent safely on missing payload or rule', async () => {

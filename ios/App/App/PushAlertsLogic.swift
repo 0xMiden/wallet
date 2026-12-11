@@ -102,7 +102,7 @@ enum PushAlertsLogic {
         let path = String(parts[0])
         let query = parts.count > 1 ? String(parts[1]) : nil
 
-        guard isAllowedPath(path) else {
+        guard isAllowedPath(path), query?.contains("://") != true else {
             return fallbackRoute
         }
 
@@ -158,10 +158,18 @@ enum PushAlertsLogic {
         deviceToken.map { String(format: "%02x", $0) }.joined()
     }
 
-    static func categoryIdentifier(for category: String?) -> String {
+    static func categoryIdentifier(for category: String?, kind: String? = nil, primaryRoute: String? = nil) -> String {
+        if kind == "perps_fill" || kind == "prediction_fill" {
+            return PushAlertsCategory.fill.rawValue
+        }
         switch category {
         case "perps":
-            return PushAlertsCategory.perpsMargin.rawValue
+            let target = primaryRoute.flatMap { URLComponents(string: $0) }
+            if target?.path.hasPrefix("/perps/position/") == true,
+               target?.queryItems?.contains(where: { $0.name == "action" && $0.value == "add-margin" }) == true {
+                return PushAlertsCategory.perpsMargin.rawValue
+            }
+            return PushAlertsCategory.price.rawValue
         case "predictions":
             return PushAlertsCategory.predictions.rawValue
         case "prices":

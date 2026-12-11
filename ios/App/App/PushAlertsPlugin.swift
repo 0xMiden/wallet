@@ -364,7 +364,11 @@ public class PushAlertsPlugin: CAPPlugin, CAPBridgedPlugin {
         content.title = title
         content.body = body
         content.sound = .default
-        content.categoryIdentifier = PushAlertsLogic.categoryIdentifier(for: category)
+        content.categoryIdentifier = PushAlertsLogic.categoryIdentifier(
+            for: category,
+            kind: call.getString("kind"),
+            primaryRoute: primaryRoute
+        )
         if #available(iOS 15.0, *) {
             content.interruptionLevel = severity == "urgent" ? .timeSensitive : .active
         }

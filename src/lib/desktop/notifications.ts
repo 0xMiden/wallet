@@ -61,9 +61,13 @@ export async function requestDesktopNotificationPermission(): Promise<DesktopNot
   return 'unsupported';
 }
 
-export async function showDesktopAlertNotification(payload: PlatformNotificationPayload): Promise<void> {
+export async function showDesktopAlertNotification(
+  payload: PlatformNotificationPayload,
+  canDeliver?: () => boolean
+): Promise<void> {
   if (!isDesktop() || payload.silent) return;
   const { invoke } = await import('@tauri-apps/api/core');
+  if (canDeliver?.() === false) return;
   await invoke('alerts_show_notification', {
     payload: {
       notificationId: payload.notificationId,
@@ -132,9 +136,7 @@ export async function initDesktopAlertsBridge(): Promise<void> {
   registerUnreadBadgeUpdater(count => {
     void setDesktopAlertsBadge(count);
   });
-  registerPlatformNotificationSink(async payload => {
-    await showDesktopAlertNotification(payload);
-  });
+  registerPlatformNotificationSink(showDesktopAlertNotification);
 
   try {
     const { listen } = await import('@tauri-apps/api/event');
