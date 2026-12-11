@@ -21,6 +21,7 @@ import { SendTransaction } from 'lib/miden/db/types';
 import { planRelaySignature } from 'lib/miden/relay-key/sign-rules';
 import { claimPackets, spendingLimits, transactions } from 'lib/miden/repo';
 import { clearStorage, PENDING_ADMISSION_STORAGE_KEY, SETUP_WIPE_KEPT_KEYS } from 'lib/miden/reset';
+import { createSpendingLimitAuthorization } from 'lib/miden/spending-limits/authorization';
 import {
   SpendingLimitAuthorizationRequiredError,
   SpendingLimitPriceUnavailableError
@@ -190,7 +191,8 @@ const mockVault = {
   signRelayDigest: jest.fn(),
   retire: jest.fn(),
   insertKeySink: jest.fn(),
-  saveClaimPacketSecret: jest.fn(async () => undefined)
+  saveClaimPacketSecret: jest.fn(async () => undefined),
+  discardUnqueuedClaimPacketSecret: jest.fn(async () => undefined)
 };
 
 // A spawned vault whose first read fails, so the action never publishes it.
@@ -3593,6 +3595,7 @@ describe('Red Packets claim-link backend actions', () => {
     mockRunsWasmInThisRealm = true;
     mockAssertWasmHoldCurrent.mockClear();
     mockVault.saveClaimPacketSecret.mockReset().mockResolvedValue(undefined);
+    mockVault.discardUnqueuedClaimPacketSecret.mockReset().mockResolvedValue(undefined);
     mockWithWasmClientLock.mockReset().mockImplementation(async operation => operation(mockHold));
     const storeMock = jest.requireMock('lib/miden/back/store') as { withUnlocked: jest.Mock };
     storeMock.withUnlocked.mockImplementation(async (fn: (arg: { vault: unknown }) => Promise<unknown>) =>
@@ -3600,9 +3603,15 @@ describe('Red Packets claim-link backend actions', () => {
     );
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     clearEphemeralClaimSecrets();
     jest.restoreAllMocks();
+    mockedResolve.mockReset();
+    await Promise.all([
+      spendingLimits.delete(createInput.accountId),
+      claimPackets.where('senderAccountId').equals(createInput.accountId).delete(),
+      transactions.where('accountId').equals(createInput.accountId).delete()
+    ]);
   });
 
   it('requires spending authorization before saving a Red Packet secret', async () => {
@@ -3640,6 +3649,48 @@ describe('Red Packets claim-link backend actions', () => {
     }
   });
 
+  it('retains only the admitted Red Packet secret after a spending challenge', async () => {
+    const refused = buildFixture('challenge-create');
+    const admitted = buildFixture('authorized-create');
+    jest
+      .spyOn(midenClientProxy, 'buildClaimPacketCreateRequest')
+      .mockResolvedValueOnce(refused)
+      .mockResolvedValueOnce(admitted);
+    mockedResolve.mockResolvedValue(100n);
+    await spendingLimits.put({
+      accountId: createInput.accountId,
+      limit: '20',
+      revision: 'authorized-create',
+      createdAt: 1,
+      updatedAt: 1
+    });
+
+    const txId = '01111111-1111-4111-8111-111111111111';
+    const refusal = await buildClaimPacketCreate(createInput, { txId }).catch((error: unknown) => error);
+    if (!(refusal instanceof SpendingLimitAuthorizationRequiredError)) throw new Error('Expected spending challenge');
+    const authorization = createSpendingLimitAuthorization(refusal.assessment, [
+      { faucetId: createInput.faucetId, amount: BigInt(createInput.totalAmount) }
+    ]);
+    if (authorization.kind !== 'usd') throw new Error('Expected priced authorization');
+    const result = await buildClaimPacketCreate(createInput, {
+      txId,
+      spendingLimitAuthorization: { ...authorization, usdAmount: authorization.usdAmount.toString() }
+    });
+
+    expect(result).toEqual({
+      txId,
+      packetRecord: { ...admitted.packetRecord, txId },
+      shareUrls: admitted.shareUrls
+    });
+    expect(mockVault.saveClaimPacketSecret).toHaveBeenCalledTimes(1);
+    expect(mockVault.saveClaimPacketSecret).toHaveBeenCalledWith(admitted.secretBundle);
+    expect(mockVault.discardUnqueuedClaimPacketSecret).not.toHaveBeenCalled();
+    expect(await claimPackets.get(refused.packetRecord.packId)).toBeUndefined();
+    expect(await claimPackets.get(admitted.packetRecord.packId)).toEqual(result.packetRecord);
+    expect(await transactions.get(txId)).toMatchObject({ spendingLimitAuthorizationId: authorization.id });
+    expect(await transactions.where('accountId').equals(createInput.accountId).count()).toBe(1);
+  });
+
   it('validates & stages ephemeral claim secrets including fallback candidates', async () => {
     const validB64 = Buffer.alloc(32, 0x11).toString('base64');
     const fbB64 = Buffer.alloc(32, 0x22).toString('base64');
@@ -3672,74 +3723,43 @@ describe('Red Packets claim-link backend actions', () => {
 
   it('forwards offscreen Red Packet requests without taking the local WASM lock', async () => {
     mockRunsWasmInThisRealm = false;
-    jest.spyOn(midenClientProxy, 'buildClaimPacketCreateRequest').mockResolvedValueOnce({
-      requestBytes: new Uint8Array([1, 2, 3]),
-      approvedOutputNoteIds: ['0xn0'],
-      packetRecord: { packId: 'p1' } as never,
-      secretBundle: { packId: 'p1' } as never,
-      shareUrls: ['https://bread.miden.xyz/claim#v=1&p=test']
-    });
+    const built = buildFixture('offscreen-create');
+    jest.spyOn(midenClientProxy, 'buildClaimPacketCreateRequest').mockResolvedValueOnce(built);
     jest.spyOn(midenClientProxy, 'getSyncHeight').mockResolvedValueOnce(512);
 
-    const created = await buildClaimPacketCreate({
-      accountId: 'acc',
-      faucetId: '0xf1',
-      totalAmount: '100',
-      slotCount: 1,
-      distribution: 'equal',
-      mode: 'group',
-      network: 'testnet',
-      blocksUntilExpiry: 0
+    const created = await buildClaimPacketCreate(createInput);
+    expect(created).toEqual({
+      txId: expect.any(String),
+      packetRecord: { ...built.packetRecord, txId: created.txId },
+      shareUrls: built.shareUrls
     });
-    expect(created.requestBytesB64).toBe(Buffer.from([1, 2, 3]).toString('base64'));
-    expect('secretBundle' in created).toBe(false);
+    expect(await transactions.get(created.txId)).toMatchObject({
+      requestBytes: built.requestBytes,
+      approvedOutputNoteIds: built.approvedOutputNoteIds
+    });
     expect((jest.requireActual('./actions') as Record<string, unknown>).saveClaimPacketSecret).toBeUndefined();
-    expect(mockVault.saveClaimPacketSecret).toHaveBeenCalledWith({ packId: 'p1' });
+    expect(mockVault.saveClaimPacketSecret).toHaveBeenCalledWith(built.secretBundle);
     expect(await getClaimPacketSyncHeight()).toBe(512);
     expect(mockWithWasmClientLock).not.toHaveBeenCalled();
+  });
 
+  it('rolls back the queued Red Packet when saving its Vault secret fails', async () => {
+    const built = buildFixture('vault-write-failed-create');
+    jest.spyOn(midenClientProxy, 'buildClaimPacketCreateRequest').mockResolvedValueOnce(built);
     mockVault.saveClaimPacketSecret.mockRejectedValueOnce(new Error('vault write failed'));
-    jest.spyOn(midenClientProxy, 'buildClaimPacketCreateRequest').mockResolvedValueOnce({
-      requestBytes: new Uint8Array([1, 2, 3]),
-      approvedOutputNoteIds: ['0xn0'],
-      packetRecord: { packId: 'p1' } as never,
-      secretBundle: { packId: 'p1' } as never,
-      shareUrls: ['https://bread.miden.xyz/claim#v=1&p=test']
-    });
-    await expect(
-      buildClaimPacketCreate({
-        accountId: 'acc',
-        faucetId: '0xf1',
-        totalAmount: '100',
-        slotCount: 1,
-        distribution: 'equal',
-        mode: 'group',
-        network: 'testnet',
-        blocksUntilExpiry: 0
-      })
-    ).rejects.toThrow('vault write failed');
+
+    const txId = '02222222-2222-4222-8222-222222222222';
+    await expect(buildClaimPacketCreate(createInput, { txId })).rejects.toThrow('vault write failed');
+    expect(await claimPackets.get(built.packetRecord.packId)).toBeUndefined();
+    expect(await transactions.get(txId)).toBeUndefined();
+    expect(mockVault.discardUnqueuedClaimPacketSecret).not.toHaveBeenCalled();
   });
 
   it('acquires withWasmClientLock for buildClaimPacketCreate and getClaimPacketSyncHeight when inline', async () => {
-    jest.spyOn(midenClientProxy, 'buildClaimPacketCreateRequest').mockResolvedValueOnce({
-      requestBytes: new Uint8Array([1, 2, 3]),
-      approvedOutputNoteIds: ['0xn0'],
-      packetRecord: { packId: 'p1' } as never,
-      secretBundle: { packId: 'p1' } as never,
-      shareUrls: ['https://bread.miden.xyz/claim#v=1&p=test']
-    });
+    jest.spyOn(midenClientProxy, 'buildClaimPacketCreateRequest').mockResolvedValueOnce(buildFixture('inline-create'));
     jest.spyOn(midenClientProxy, 'getSyncHeight').mockResolvedValueOnce(512);
 
-    await buildClaimPacketCreate({
-      accountId: 'acc',
-      faucetId: '0xf1',
-      totalAmount: '100',
-      slotCount: 1,
-      distribution: 'equal',
-      mode: 'group',
-      network: 'testnet',
-      blocksUntilExpiry: 0
-    });
+    await buildClaimPacketCreate(createInput);
     expect(mockWithWasmClientLock).toHaveBeenCalledTimes(1);
 
     await getClaimPacketSyncHeight();
@@ -3764,24 +3784,9 @@ describe('Red Packets claim-link backend actions', () => {
       .mockImplementationOnce(async (_input, assertLive) => {
         expect(lockHeld).toBe(false);
         assertLive?.('after building the fixture packet');
-        return {
-          requestBytes: new Uint8Array([1, 2, 3]),
-          approvedOutputNoteIds: ['0xn0'],
-          packetRecord: { packId: 'p1' } as never,
-          secretBundle: { packId: 'p1' } as never,
-          shareUrls: ['https://bread.miden.xyz/claim#v=1&p=test']
-        };
+        return buildFixture('locked-create');
       });
-    const pendingCreate = buildClaimPacketCreate({
-      accountId: 'acc',
-      faucetId: '0xf1',
-      totalAmount: '100',
-      slotCount: 1,
-      distribution: 'equal',
-      mode: 'group',
-      network: 'testnet',
-      blocksUntilExpiry: 0
-    });
+    const pendingCreate = buildClaimPacketCreate(createInput);
     await Promise.resolve();
     expect(proxyBuildSpy).not.toHaveBeenCalled();
     releaseLock();
