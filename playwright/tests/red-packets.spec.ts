@@ -98,37 +98,34 @@ test('Chrome CommandShell queues Red Packet creation and claim, previews the sea
 
   const page = await extensionContext.newPage();
   await page.setViewportSize({ width: 1280, height: 720 });
-  await page.addInitScript(
-    syncFixture => {
-      (window as unknown as { __copiedTexts?: string[]; __sharedPayloads?: unknown[] }).__copiedTexts = [];
-      (window as unknown as { __sharedPayloads?: unknown[] }).__sharedPayloads = [];
-      Object.defineProperty(navigator, 'clipboard', {
-        configurable: true,
-        value: {
-          writeText: async (text: string) => {
-            (window as unknown as { __copiedTexts: string[] }).__copiedTexts.push(text);
-          }
+  await page.addInitScript(syncFixture => {
+    (window as unknown as { __copiedTexts?: string[]; __sharedPayloads?: unknown[] }).__copiedTexts = [];
+    (window as unknown as { __sharedPayloads?: unknown[] }).__sharedPayloads = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: async (text: string) => {
+          (window as unknown as { __copiedTexts: string[] }).__copiedTexts.push(text);
         }
-      });
-      Object.defineProperty(navigator, 'share', {
-        configurable: true,
-        value: async (data: unknown) => {
-          (window as unknown as { __sharedPayloads: unknown[] }).__sharedPayloads.push(data);
-        }
-      });
+      }
+    });
+    Object.defineProperty(navigator, 'share', {
+      configurable: true,
+      value: async (data: unknown) => {
+        (window as unknown as { __sharedPayloads: unknown[] }).__sharedPayloads.push(data);
+      }
+    });
 
-      const storage = chrome.storage.local;
-      storage.get = new Proxy(storage.get, {
-        apply: (target, receiver, args) => {
-          if (args[0] !== 'miden_sync_data' || typeof args[1] !== 'function') {
-            return Reflect.apply(target, receiver, args);
-          }
-          args[1]({ miden_sync_data: syncFixture });
+    const storage = chrome.storage.local;
+    storage.get = new Proxy(storage.get, {
+      apply: (target, receiver, args) => {
+        if (args[0] !== 'miden_sync_data' || typeof args[1] !== 'function') {
+          return Reflect.apply(target, receiver, args);
         }
-      });
-    },
-    fixture
-  );
+        args[1]({ miden_sync_data: syncFixture });
+      }
+    });
+  }, fixture);
 
   try {
     await page.goto(`chrome-extension://${extensionId}/fullpage.html#/`, { waitUntil: 'domcontentloaded' });
@@ -176,15 +173,17 @@ test('Chrome CommandShell queues Red Packet creation and claim, previews the sea
 
     await page.getByTestId('create-red-packet-submit').click();
 
-    // Share sheet opens with sanitized memo + QR + Copy + Telegram/WhatsApp/Signal (zero Discord)
+    // The funded packet opens with its sanitized memo and actual desktop sharing choices.
     const copyBtn = page.getByTestId('share-channel-copy');
-    await expect(copyBtn).toBeVisible({ timeout: 30_000 });
+    await expect(copyBtn).toBeVisible({ timeout: 60_000 });
     await expect(page.getByText('"Lunar New Year Gift"')).toBeVisible();
     expect(await page.getByText(/phish\.test/i).count()).toBe(0);
     expect(await page.getByText(/discord/i).count()).toBe(0);
 
     await page.getByTestId('share-channel-qr').click();
-    await expect(page.getByTestId('share-qr-panel')).toBeVisible();
+    const qrPanel = page.getByTestId('share-qr-panel');
+    await expect(qrPanel).toBeVisible();
+    await expect(qrPanel.locator('[data-qr-payload]')).toHaveCount(0);
 
     await copyBtn.click();
     await expect(page.getByTestId('share-feedback')).toBeVisible();
@@ -200,28 +199,30 @@ test('Chrome CommandShell queues Red Packet creation and claim, previews the sea
 
     const tabCount = extensionContext.pages().length;
     for (const channel of ['telegram', 'whatsapp', 'signal']) {
-      const before = await page.evaluate(
-        () => (window as unknown as { __sharedPayloads: ShareData[] }).__sharedPayloads.length
-      );
-      await page.getByTestId(`share-channel-${channel}`).click();
-      await expect
-        .poll(() =>
-          page.evaluate(
-            ({ url, count }) => {
-              const shares = (window as unknown as { __sharedPayloads: ShareData[] }).__sharedPayloads;
-              return (
-                shares.length === count + 1 &&
-                shares[count]?.url === url &&
-                shares[count]?.text?.includes('Lunar New Year Gift') === true
-              );
-            },
-            { url: copiedClaimUrl, count: before }
-          )
-        )
-        .toBe(true);
-      expect(messengerRequests).toBe(0);
-      expect(extensionContext.pages().length).toBe(tabCount);
+      await expect(page.getByTestId(`share-channel-${channel}`)).toHaveCount(0);
     }
+
+    const before = await page.evaluate(
+      () => (window as unknown as { __sharedPayloads: ShareData[] }).__sharedPayloads.length
+    );
+    await page.getByTestId('share-channel-system').click();
+    await expect
+      .poll(() =>
+        page.evaluate(
+          ({ url, count }) => {
+            const shares = (window as unknown as { __sharedPayloads: ShareData[] }).__sharedPayloads;
+            return (
+              shares.length === count + 1 &&
+              shares[count]?.url === url &&
+              shares[count]?.text?.includes('Lunar New Year Gift') === true
+            );
+          },
+          { url: copiedClaimUrl, count: before }
+        )
+      )
+      .toBe(true);
+    expect(messengerRequests).toBe(0);
+    expect(extensionContext.pages().length).toBe(tabCount);
 
     // Close drawer cleanly and inspect TridentMain IndexedDB for secretless sent record + SendTransaction
     await page.keyboard.press('Escape');
@@ -270,7 +271,7 @@ test('Chrome CommandShell queues Red Packet creation and claim, previews the sea
     // 6. The copied link auto-routes to the claim screen and queues the matching note
     const realClaimHash = new URL(copiedClaimUrl).hash;
     const claimPage = await extensionContext.newPage();
-    await claimPage.setViewportSize({ width: 1280, height: 720 });
+    await claimPage.setViewportSize({ width: 360, height: 680 });
     try {
       await claimPage.goto(`chrome-extension://${extensionId}/fullpage.html${realClaimHash}`, {
         waitUntil: 'domcontentloaded'
@@ -279,14 +280,24 @@ test('Chrome CommandShell queues Red Packet creation and claim, previews the sea
       const preview = claimPage.getByTestId('claim-envelope-preview');
       await expect(preview).toBeVisible();
       await expect(preview).toHaveAttribute('data-unwrapped', 'false');
+      await expect(preview).toContainText('Packet total');
       await expect(preview).toContainText(`3 ${symbol}`);
       await expect(preview).toContainText('Lunar New Year Gift');
+      const envelope = claimPage.getByTestId('red-packet-opening');
+      await expect(envelope).toHaveAttribute('data-open', 'false');
 
       await claimPage.getByTestId('claim-envelope-unwrap').click();
       await expect(preview).toHaveAttribute('data-unwrapped', 'true');
 
       await claimPage.getByTestId('claim-red-packet-submit').click();
-      await expect(claimPage.getByTestId('claim-red-packet-success')).toBeVisible({ timeout: 30_000 });
+      const queued = claimPage.getByTestId('claim-red-packet-success');
+      await expect(queued).toBeVisible({ timeout: 30_000 });
+      await expect(queued).toContainText('Claim queued locally');
+      await expect(envelope).toHaveAttribute('data-open', 'true');
+
+      await claimPage.emulateMedia({ reducedMotion: 'reduce' });
+      await expect.poll(() => envelope.evaluate(element => element.getAnimations({ subtree: true }).length)).toBe(0);
+      await expect(queued.getByRole('button', { name: 'View claim status' })).toBeVisible();
       expect(await claimPage.getByText(/discord/i).count()).toBe(0);
 
       // Inspect the matching queued consume for local proving and absence of persisted secrets

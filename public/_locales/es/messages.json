@@ -14816,8 +14816,8 @@
     "englishSource": "https://bread.miden.xyz/claim#v=1&p=..."
   },
   "redPacketsClaimQueuedBody": {
-    "message": "La prueba de reclamo se está generando localmente en tu dispositivo.",
-    "englishSource": "Your claim proof is being generated locally on your device."
+    "message": "Bread generará la prueba de canje en este dispositivo.",
+    "englishSource": "Bread will generate your claim proof on this device."
   },
   "redPacketsClaimQueuedTitle": {
     "message": "Reclamo en cola local",
@@ -14882,8 +14882,8 @@
     }
   },
   "redPacketsExpiryLabel": {
-    "message": "Recuperar automáticamente después de",
-    "englishSource": "Auto-reclaim after"
+    "message": "Recuperación disponible a partir de",
+    "englishSource": "Reclaim available after"
   },
   "redPacketsFeeDustHint": {
     "message": "Incluye un pequeño saldo de MIDEN nativo para comisiones para que destinatarios sin saldo puedan reclamar",
@@ -15057,6 +15057,34 @@
   "redPacketsSelectGiftLink": {
     "message": "Elige un enlace de destinatario para compartir",
     "englishSource": "Choose a recipient link to share"
+  },
+  "redPacketsCopyFailed": {
+    "message": "No se pudo copiar el enlace de canje.",
+    "englishSource": "Could not copy the claim link."
+  },
+  "redPacketsCreateFunding": {
+    "message": "Financiando el sobre rojo",
+    "englishSource": "Funding Red Packet"
+  },
+  "redPacketsCreateFundingUnverified": {
+    "message": "Bread no pudo verificar que los regalos estén listos para compartir.",
+    "englishSource": "Bread could not verify that the gifts are ready to share."
+  },
+  "redPacketsPacketTotal": {
+    "message": "Total del sobre",
+    "englishSource": "Packet total"
+  },
+  "redPacketsPreviewGift": {
+    "message": "Vista previa del regalo",
+    "englishSource": "Preview gift"
+  },
+  "redPacketsShareUnavailable": {
+    "message": "Bread no pudo verificar ningún regalo para compartir. Inténtalo de nuevo.",
+    "englishSource": "Bread could not verify a gift to share. Try again."
+  },
+  "redPacketsViewClaim": {
+    "message": "Ver estado del canje",
+    "englishSource": "View claim status"
   },
   "redPacketsSelectTokenError": {
     "message": "Selecciona un token primero",

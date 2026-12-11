@@ -1,6 +1,5 @@
-import React, { FC, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import React, { FC, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
-import { motion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 
 import useNativeFeeFaucetId from 'app/hooks/useNativeFeeFaucetId';
@@ -28,14 +27,16 @@ import {
   type ClaimPacketAvailability
 } from 'lib/miden/claim-links/queue';
 import { useAccount, useAllTokensBaseMetadata, useNetwork } from 'lib/miden/front';
-import { hapticLight, hapticMedium } from 'lib/mobile/haptics';
+import { hapticLight } from 'lib/mobile/haptics';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error';
 import { navigate } from 'lib/woozie';
 
 import { isPacketNetworkMismatch, resolvePayloadAmountDisplay } from './format';
+import { RedPacketOpening } from './RedPacketOpening';
 
 type ClaimSubmission =
-  | { key: string; state: 'queued' | 'unavailable' }
+  | { key: string; state: 'queued'; txId: string }
+  | { key: string; state: 'unavailable' }
   | { key: string; state: 'failed'; error: { id: UserErrorId; message: string } };
 
 export const ClaimRedPacketScreen: FC = () => {
@@ -47,7 +48,11 @@ export const ClaimRedPacketScreen: FC = () => {
   const pending = useSyncExternalStore(subscribePendingClaimLink, getPendingClaimLink, getPendingClaimLink);
 
   const [rawInput, setRawInput] = useState(() => pending?.url ?? '');
-  const [unwrapped, setUnwrapped] = useState(false);
+  const [previewedKey, setPreviewedKey] = useState<string>();
+  const [editingLink, setEditingLink] = useState(!pending?.url);
+  const claimInFlight = useRef(false);
+  const restoreResultFocus = useRef(false);
+  const resultButton = useRef<HTMLButtonElement>(null);
   const [inspection, setInspection] = useState<{ key: string; availability: ClaimPacketAvailability }>();
   const [submitting, setSubmitting] = useState(false);
   const [lastSubmission, setLastSubmission] = useState<ClaimSubmission>();
@@ -73,12 +78,16 @@ export const ClaimRedPacketScreen: FC = () => {
   const networkMismatch = parsedPayload ? isPacketNetworkMismatch(parsedPayload.network, networkId) : false;
   const availability = inspection?.key === claimKey ? inspection.availability : undefined;
   const submission = lastSubmission?.key === claimKey ? lastSubmission : undefined;
-  const claimed = submission?.state === 'queued';
+  const queuedClaim = submission?.state === 'queued' ? submission : undefined;
+  const claimed = queuedClaim !== undefined;
+  const unwrapped = claimed || previewedKey === claimKey;
   const errorState = submission?.state === 'failed' ? submission.error : undefined;
 
   useEffect(() => {
-    setUnwrapped(false);
-  }, [rawInput]);
+    if (!claimed || !restoreResultFocus.current) return;
+    restoreResultFocus.current = false;
+    if (document.activeElement === document.body) resultButton.current?.focus();
+  }, [claimed]);
 
   useEffect(() => {
     if (!parsedClaim || claimed || networkMismatch) {
@@ -117,23 +126,23 @@ export const ClaimRedPacketScreen: FC = () => {
     if (pending && pending.url === parsedClaim?.url && getPendingClaimLink() === pending) clearPendingClaimLink();
   };
 
-  const handleClaim = async () => {
-    if (!parsedClaim || networkMismatch) return;
+  const handleClaim = async (restoreFocus: boolean) => {
+    if (!parsedClaim || networkMismatch || claimInFlight.current) return;
+    claimInFlight.current = true;
+    restoreResultFocus.current = restoreFocus;
     const { payload } = parsedClaim;
     const verifiedDisplay = previewAmount?.unverified ? null : previewAmount;
-    hapticMedium();
-    setUnwrapped(true);
     setLastSubmission(undefined);
     setSubmitting(true);
     try {
-      await queueClaimRedPacketTransaction({
+      const { txId } = await queueClaimRedPacketTransaction({
         accountId,
         payload,
         displaySymbol: verifiedDisplay?.symbol,
         displayDecimals: verifiedDisplay?.decimals
       });
       clearDisplayedPending();
-      setLastSubmission({ key: claimKey, state: 'queued' });
+      setLastSubmission({ key: claimKey, state: 'queued', txId });
     } catch (error) {
       const fail = (id: UserErrorId, message = t(id)) =>
         setLastSubmission({ key: claimKey, state: 'failed', error: { id, message } });
@@ -152,6 +161,7 @@ export const ClaimRedPacketScreen: FC = () => {
         );
       }
     } finally {
+      claimInFlight.current = false;
       setSubmitting(false);
     }
   };
@@ -166,116 +176,102 @@ export const ClaimRedPacketScreen: FC = () => {
       }}
       data-testid="claim-red-packet-screen"
     >
-      <Card surface="outline" padding="tile" className="flex flex-col gap-3">
-        <label className="flex flex-col gap-1">
-          <span className="text-caption-heading font-semibold text-muted">{t('redPacketsPasteLinkLabel')}</span>
-          <input
-            type="text"
-            placeholder={t('redPacketsClaimPlaceholder')}
-            value={rawInput}
-            onChange={e => setRawInput(e.target.value)}
-            data-testid="claim-link-input"
-            className="rounded-xl border border-hairline bg-page px-3 py-2.5 text-body-sm text-ink outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
-          />
-        </label>
-
-        {rawInput.trim() && !parsedPayload && (
-          <Notice tone="warning" data-testid="claim-link-invalid">
-            {t('redPacketsInvalidClaimLink')}
-          </Notice>
-        )}
-
-        {parsedPayload && (
-          <motion.div
+      {parsedPayload && (
+        <Card surface="outline" padding="tile" className="flex flex-col gap-3">
+          <div
             data-testid="claim-envelope-preview"
             data-unwrapped={unwrapped ? 'true' : 'false'}
-            initial={{ opacity: 0, y: 10, scale: 0.97 }}
-            animate={{ opacity: 1, y: 0, scale: unwrapped ? 1.01 : 1 }}
-            transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-            className="relative overflow-hidden rounded-2xl border border-amber-300/45 bg-gradient-to-br from-[#9F1D1B] via-[#C82A1E] to-[#E64D1E] p-4 text-pure-white shadow-lg"
+            className="overflow-hidden rounded-2xl border border-amber-300/45 bg-gradient-to-br from-[#631917] via-[#9F231C] to-[#B63822] text-pure-white"
           >
-            <div className="pointer-events-none absolute -right-6 -top-6 size-24 rounded-full bg-amber-300/15" />
-            <div className="flex items-center justify-between gap-2">
-              <button
-                type="button"
-                data-testid="claim-envelope-unwrap"
-                onClick={() => {
-                  hapticLight();
-                  setUnwrapped(true);
-                }}
-                className="inline-flex items-center rounded-full border border-amber-200/45 bg-amber-300/20 px-2.5 py-0.5 text-caption-heading font-semibold uppercase tracking-wide text-amber-100 transition-colors hover:bg-amber-300/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-200"
-              >
-                {t(unwrapped ? 'redPacketsUnwrappedBadge' : 'redPacketsTapToUnwrap')}
-              </button>
-              <span className="rounded-full bg-pure-black/25 px-2.5 py-0.5 text-caption font-medium text-amber-50">
-                {parsedPayload.network}
-              </span>
-            </div>
-            <motion.div
-              animate={{ opacity: 1, y: unwrapped ? 0 : 2 }}
-              transition={{ duration: 0.2 }}
-              className="mt-2 font-heading text-2xl font-extrabold text-pure-white"
-            >
-              {previewAmount ? (
-                <TokenAmount
-                  amount={previewAmount.amount}
-                  decimals={previewAmount.decimals}
-                  symbol={previewAmount.symbol}
-                />
-              ) : (
-                t('redPacketsSealedGiftFallback')
+            <RedPacketOpening open={claimed} />
+            <div className="border-t border-amber-200/20 px-4 pb-4 pt-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  data-testid="claim-envelope-unwrap"
+                  aria-pressed={unwrapped}
+                  onClick={() => {
+                    if (unwrapped) return;
+                    void hapticLight();
+                    setPreviewedKey(claimKey);
+                  }}
+                  className="rounded-md px-2 py-1 text-left text-caption font-medium text-amber-100 hover:bg-amber-300/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-200"
+                >
+                  {t(unwrapped ? 'redPacketsUnwrappedBadge' : 'redPacketsPreviewGift')}
+                </button>
+                <span className="rounded-full bg-pure-black/25 px-2.5 py-0.5 text-caption font-medium text-amber-50">
+                  {parsedPayload.network}
+                </span>
+              </div>
+              {parsedPayload.mode === 'group' && parsedPayload.slotCount > 1 && (
+                <div className="mt-2 text-caption font-medium text-amber-100">{t('redPacketsPacketTotal')}</div>
               )}
-            </motion.div>
-            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-caption text-amber-100/90">
-              {previewAmount?.unverified && <span>{t('unverifiedToken')}</span>}
-              <span>
-                {parsedPayload.mode === 'group' && parsedPayload.slotCount > 1
-                  ? t('redPacketsGroupSlotsSummary', { count: parsedPayload.slotCount })
-                  : t('redPacketsSingleRecipient')}
-              </span>
-              {availability &&
-                parsedPayload.mode === 'group' &&
-                parsedPayload.slotCount > 1 &&
-                availability.remainingSlots > 0 && (
-                  <span className="rounded-full bg-pure-black/25 px-2 py-0.5 text-[11px] font-semibold text-amber-50">
-                    {t('redPacketsSlotsRemaining', {
-                      remaining: availability.remainingSlots,
-                      total: availability.totalSlots
-                    })}
+              <div className="mt-1 font-heading text-2xl font-extrabold text-pure-white">
+                {previewAmount ? (
+                  <TokenAmount
+                    amount={previewAmount.amount}
+                    decimals={previewAmount.decimals}
+                    symbol={previewAmount.symbol}
+                  />
+                ) : (
+                  t('redPacketsSealedGiftFallback')
+                )}
+              </div>
+              <div className="mt-1 flex flex-wrap items-center gap-1.5 text-caption text-amber-100/90">
+                {previewAmount?.unverified && <span>{t('unverifiedToken')}</span>}
+                <span>
+                  {parsedPayload.mode === 'group' && parsedPayload.slotCount > 1
+                    ? t('redPacketsGroupSlotsSummary', { count: parsedPayload.slotCount })
+                    : t('redPacketsSingleRecipient')}
+                </span>
+                {availability &&
+                  parsedPayload.mode === 'group' &&
+                  parsedPayload.slotCount > 1 &&
+                  availability.remainingSlots > 0 && (
+                    <span className="rounded-full bg-pure-black/25 px-2 py-0.5 text-[11px] font-semibold text-amber-50">
+                      {t('redPacketsSlotsRemaining', {
+                        remaining: availability.remainingSlots,
+                        total: availability.totalSlots
+                      })}
+                    </span>
+                  )}
+                {parsedPayload.feeDustPerSlot !== undefined && parsedPayload.feeDustPerSlot > 0n && (
+                  <span className="rounded-full bg-amber-300/25 px-2 py-0.5 text-[11px] font-semibold text-amber-50">
+                    {t('redPacketsIncludesFeeDust')}
                   </span>
                 )}
-              {parsedPayload.feeDustPerSlot !== undefined && parsedPayload.feeDustPerSlot > 0n && (
-                <span className="rounded-full bg-amber-300/25 px-2 py-0.5 text-[11px] font-semibold text-amber-50">
-                  {t('redPacketsIncludesFeeDust')}
-                </span>
-              )}
-            </div>
-            {parsedPayload.reclaimHeight > 0 && (
-              <div className="mt-1.5 text-caption text-amber-100/80">
-                {`${t('redPacketsExpiryLabel')}: Block #${parsedPayload.reclaimHeight}`}
               </div>
-            )}
-            {safeMemo && <div className="mt-2 text-caption italic text-amber-50">{`"${safeMemo}"`}</div>}
-          </motion.div>
-        )}
+              {parsedPayload.reclaimHeight > 0 && (
+                <div className="mt-1.5 text-caption text-amber-100/80">
+                  {`${t('redPacketsExpiryLabel')}: Block #${parsedPayload.reclaimHeight}`}
+                </div>
+              )}
+              {safeMemo && <div className="mt-2 text-caption italic text-amber-50">{`"${safeMemo}"`}</div>}
+            </div>
+          </div>
 
-        {(blockedStatusErrorId || statusUnavailable) && (
-          <Notice
-            errorId={blockedStatusErrorId ?? undefined}
-            tone="warning"
-            role="status"
-            data-testid="claim-status-banner"
-          >
-            {t(blockedStatusErrorId ?? 'tryAgain')}
-          </Notice>
-        )}
+          {(blockedStatusErrorId || statusUnavailable) && (
+            <Notice
+              errorId={blockedStatusErrorId ?? undefined}
+              tone="warning"
+              role="status"
+              data-testid="claim-status-banner"
+            >
+              {t(blockedStatusErrorId ?? 'tryAgain')}
+            </Notice>
+          )}
 
-        {networkMismatch && parsedPayload && (
-          <Notice tone="warning" data-testid="claim-network-mismatch">
-            {t('redPacketsNetworkMismatch', { network: parsedPayload.network })}
-          </Notice>
-        )}
-      </Card>
+          {networkMismatch && parsedPayload && (
+            <Notice tone="warning" data-testid="claim-network-mismatch">
+              {t('redPacketsNetworkMismatch', { network: parsedPayload.network })}
+            </Notice>
+          )}
+        </Card>
+      )}
+
+      <p className="sr-only" role="status">
+        {claimed ? t('redPacketsClaimQueuedTitle') : submitting ? t('processing') : ''}
+      </p>
 
       {errorState && (
         <Notice errorId={errorState.id} tone="negative" role="alert" data-testid="claim-red-packet-error">
@@ -292,22 +288,72 @@ export const ClaimRedPacketScreen: FC = () => {
         >
           <div className="font-heading text-lg font-bold text-ink">{t('redPacketsClaimQueuedTitle')}</div>
           <div className="text-caption text-muted">{t('redPacketsClaimQueuedBody')}</div>
-          <Button type="button" size="lg" variant={ButtonVariant.Primary} onClick={() => navigate('/red-packets')}>
-            {t('redPacketsBackToList')}
+          <Button
+            ref={resultButton}
+            type="button"
+            size="lg"
+            variant={ButtonVariant.Primary}
+            onClick={() => navigate('/red-packets?tab=received')}
+          >
+            {t('redPacketsTabReceived')}
+          </Button>
+          <Button
+            type="button"
+            size="lg"
+            variant={ButtonVariant.Secondary}
+            onClick={() => navigate(`/generating-transaction/${encodeURIComponent(queuedClaim.txId)}`)}
+          >
+            {t('redPacketsViewClaim')}
           </Button>
         </Card>
       ) : (
-        <Button
-          type="button"
-          size="lg"
-          variant={ButtonVariant.Primary}
-          isLoading={submitting}
-          disabled={!parsedPayload || networkMismatch || submitting || Boolean(blockedStatusErrorId)}
-          data-testid="claim-red-packet-submit"
-          onClick={() => void handleClaim()}
-        >
-          {t('redPacketsOpenGiftButton')}
-        </Button>
+        <>
+          <details
+            open={editingLink}
+            onToggle={event => setEditingLink(event.currentTarget.open)}
+            className="rounded-2xl border border-hairline bg-page p-3"
+          >
+            <summary className="cursor-pointer rounded-md text-body-sm font-medium text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary">
+              {t('redPacketsPasteLinkLabel')}
+            </summary>
+            <div className="mt-3 flex flex-col gap-2">
+              <label className="flex flex-col gap-1">
+                <span className="sr-only">{t('redPacketsPasteLinkLabel')}</span>
+                <input
+                  type="text"
+                  autoComplete="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  placeholder={t('redPacketsClaimPlaceholder')}
+                  value={rawInput}
+                  onChange={e => {
+                    setRawInput(e.target.value);
+                    setPreviewedKey(undefined);
+                  }}
+                  data-testid="claim-link-input"
+                  className="rounded-xl border border-hairline bg-page px-3 py-2.5 text-body-sm text-ink outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
+                />
+              </label>
+
+              {rawInput.trim() && !parsedPayload && (
+                <Notice tone="warning" data-testid="claim-link-invalid">
+                  {t('redPacketsInvalidClaimLink')}
+                </Notice>
+              )}
+            </div>
+          </details>
+          <Button
+            type="button"
+            size="lg"
+            variant={ButtonVariant.Primary}
+            isLoading={submitting}
+            disabled={!parsedPayload || networkMismatch || submitting || Boolean(blockedStatusErrorId)}
+            data-testid="claim-red-packet-submit"
+            onClick={event => void handleClaim(event.detail === 0)}
+          >
+            {t('redPacketsOpenGiftButton')}
+          </Button>
+        </>
       )}
     </SubPageLayout>
   );

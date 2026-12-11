@@ -14813,8 +14813,8 @@
     "englishSource": "https://bread.miden.xyz/claim#v=1&p=..."
   },
   "redPacketsClaimQueuedBody": {
-    "message": "Dowód odbioru jest generowany lokalnie na Twoim urządzeniu.",
-    "englishSource": "Your claim proof is being generated locally on your device."
+    "message": "Bread wygeneruje dowód odbioru na tym urządzeniu.",
+    "englishSource": "Bread will generate your claim proof on this device."
   },
   "redPacketsClaimQueuedTitle": {
     "message": "Odbiór dodany lokalnie do kolejki",
@@ -14879,8 +14879,8 @@
     }
   },
   "redPacketsExpiryLabel": {
-    "message": "Automatyczne odzyskanie po",
-    "englishSource": "Auto-reclaim after"
+    "message": "Zwrot dostępny po",
+    "englishSource": "Reclaim available after"
   },
   "redPacketsFeeDustHint": {
     "message": "Dołącz niewielką ilość natywnego MIDEN na opłatę, aby odbiorcy z zerowym saldem mogli odebrać",
@@ -15054,6 +15054,34 @@
   "redPacketsSelectGiftLink": {
     "message": "Wybierz link odbiorcy do udostępnienia",
     "englishSource": "Choose a recipient link to share"
+  },
+  "redPacketsCopyFailed": {
+    "message": "Nie udało się skopiować linku do odbioru.",
+    "englishSource": "Could not copy the claim link."
+  },
+  "redPacketsCreateFunding": {
+    "message": "Zasilanie czerwonej koperty",
+    "englishSource": "Funding Red Packet"
+  },
+  "redPacketsCreateFundingUnverified": {
+    "message": "Bread nie mógł potwierdzić, że prezenty są gotowe do udostępnienia.",
+    "englishSource": "Bread could not verify that the gifts are ready to share."
+  },
+  "redPacketsPacketTotal": {
+    "message": "Łączna kwota w kopercie",
+    "englishSource": "Packet total"
+  },
+  "redPacketsPreviewGift": {
+    "message": "Podgląd prezentu",
+    "englishSource": "Preview gift"
+  },
+  "redPacketsShareUnavailable": {
+    "message": "Bread nie mógł potwierdzić prezentu do udostępnienia. Spróbuj ponownie.",
+    "englishSource": "Bread could not verify a gift to share. Try again."
+  },
+  "redPacketsViewClaim": {
+    "message": "Sprawdź stan odbioru",
+    "englishSource": "View claim status"
   },
   "redPacketsSelectTokenError": {
     "message": "Najpierw wybierz token",

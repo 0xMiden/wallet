@@ -14808,8 +14808,8 @@
     "englishSource": "https://bread.miden.xyz/claim#v=1&p=..."
   },
   "redPacketsClaimQueuedBody": {
-    "message": "Your claim proof is being generated locally on your device.",
-    "englishSource": "Your claim proof is being generated locally on your device."
+    "message": "Bread will generate your claim proof on this device.",
+    "englishSource": "Bread will generate your claim proof on this device."
   },
   "redPacketsClaimQueuedTitle": {
     "message": "Claim queued locally",
@@ -14874,8 +14874,8 @@
     }
   },
   "redPacketsExpiryLabel": {
-    "message": "Auto-reclaim after",
-    "englishSource": "Auto-reclaim after"
+    "message": "Reclaim available after",
+    "englishSource": "Reclaim available after"
   },
   "redPacketsFeeDustHint": {
     "message": "Include small native MIDEN claim-fee dust so recipients with a zero balance can claim",
@@ -15049,6 +15049,34 @@
   "redPacketsSelectGiftLink": {
     "message": "Choose a recipient link to share",
     "englishSource": "Choose a recipient link to share"
+  },
+  "redPacketsCopyFailed": {
+    "message": "Could not copy the claim link.",
+    "englishSource": "Could not copy the claim link."
+  },
+  "redPacketsCreateFunding": {
+    "message": "Funding Red Packet",
+    "englishSource": "Funding Red Packet"
+  },
+  "redPacketsCreateFundingUnverified": {
+    "message": "Bread could not verify that the gifts are ready to share.",
+    "englishSource": "Bread could not verify that the gifts are ready to share."
+  },
+  "redPacketsPacketTotal": {
+    "message": "Packet total",
+    "englishSource": "Packet total"
+  },
+  "redPacketsPreviewGift": {
+    "message": "Preview gift",
+    "englishSource": "Preview gift"
+  },
+  "redPacketsShareUnavailable": {
+    "message": "Bread could not verify a gift to share. Try again.",
+    "englishSource": "Bread could not verify a gift to share. Try again."
+  },
+  "redPacketsViewClaim": {
+    "message": "View claim status",
+    "englishSource": "View claim status"
   },
   "redPacketsSelectTokenError": {
     "message": "Select a token first",

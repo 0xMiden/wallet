@@ -14818,8 +14818,8 @@
     "englishSource": "https://bread.miden.xyz/claim#v=1&p=..."
   },
   "redPacketsClaimQueuedBody": {
-    "message": "Dein Einlöse-Nachweis wird lokal auf deinem Gerät erstellt.",
-    "englishSource": "Your claim proof is being generated locally on your device."
+    "message": "Bread erstellt den Einlösenachweis auf diesem Gerät.",
+    "englishSource": "Bread will generate your claim proof on this device."
   },
   "redPacketsClaimQueuedTitle": {
     "message": "Einlösung lokal eingereiht",
@@ -14884,8 +14884,8 @@
     }
   },
   "redPacketsExpiryLabel": {
-    "message": "Automatische Rückforderung nach",
-    "englishSource": "Auto-reclaim after"
+    "message": "Rückforderung möglich ab",
+    "englishSource": "Reclaim available after"
   },
   "redPacketsFeeDustHint": {
     "message": "Kleine Menge natives MIDEN-Gebührenguthaben hinzufügen, damit Empfänger ohne Guthaben einlösen können",
@@ -15059,6 +15059,34 @@
   "redPacketsSelectGiftLink": {
     "message": "Empfängerlink zum Teilen auswählen",
     "englishSource": "Choose a recipient link to share"
+  },
+  "redPacketsCopyFailed": {
+    "message": "Der Einlöselink konnte nicht kopiert werden.",
+    "englishSource": "Could not copy the claim link."
+  },
+  "redPacketsCreateFunding": {
+    "message": "Rotes Päckchen wird finanziert",
+    "englishSource": "Funding Red Packet"
+  },
+  "redPacketsCreateFundingUnverified": {
+    "message": "Bread konnte nicht bestätigen, dass die Geschenke geteilt werden können.",
+    "englishSource": "Bread could not verify that the gifts are ready to share."
+  },
+  "redPacketsPacketTotal": {
+    "message": "Gesamtbetrag des Päckchens",
+    "englishSource": "Packet total"
+  },
+  "redPacketsPreviewGift": {
+    "message": "Geschenkvorschau",
+    "englishSource": "Preview gift"
+  },
+  "redPacketsShareUnavailable": {
+    "message": "Bread konnte kein Geschenk zum Teilen bestätigen. Versuche es erneut.",
+    "englishSource": "Bread could not verify a gift to share. Try again."
+  },
+  "redPacketsViewClaim": {
+    "message": "Einlösestatus ansehen",
+    "englishSource": "View claim status"
   },
   "redPacketsSelectTokenError": {
     "message": "Zuerst einen Token auswählen",

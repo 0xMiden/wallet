@@ -155,8 +155,8 @@ describe('ClaimRedPacketScreen', () => {
       expect(screen.getByTestId('claim-red-packet-success')).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByText('redPacketsBackToList:{}'));
-    expect(mockNavigate).toHaveBeenCalledWith('/red-packets');
+    fireEvent.click(screen.getByText('redPacketsTabReceived:{}'));
+    expect(mockNavigate).toHaveBeenCalledWith('/red-packets?tab=received');
   });
 
   it('opens the decorative envelope only after the current claim has queued locally', async () => {
@@ -291,8 +291,8 @@ describe('ClaimRedPacketScreen', () => {
     fireEvent.click(screen.getByTestId('claim-red-packet-submit'));
     await screen.findByTestId('claim-red-packet-success');
     expect(mockQueueClaim).toHaveBeenCalledWith(expect.objectContaining({ displaySymbol: 'TST', displayDecimals: 5 }));
-    fireEvent.click(screen.getByText('redPacketsBackToList:{}'));
-    expect(mockNavigate).toHaveBeenCalledWith('/red-packets');
+    fireEvent.click(screen.getByText('redPacketsTabReceived:{}'));
+    expect(mockNavigate).toHaveBeenCalledWith('/red-packets?tab=received');
     expect(getPendingClaimLink()).toBe(pending);
   });
 

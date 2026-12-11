@@ -1,7 +1,7 @@
 /* eslint-disable import/first */
 import React from 'react';
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 const mockDetectAvailable = jest.fn();
 const mockShareRedPacket = jest.fn();
@@ -11,8 +11,8 @@ jest.mock('lib/miden/claim-links/share', () => ({
 }));
 
 jest.mock('components/QRCode', () => ({
-  QRCode: ({ address, payload }: { address: string; payload?: string }) => (
-    <div data-testid="mock-qr" data-address={address} data-payload={payload} />
+  QRCode: ({ address, payload, sensitive }: { address: string; payload?: string; sensitive?: boolean }) => (
+    <div data-testid="mock-qr" data-address={address} data-payload={payload} data-sensitive={sensitive} />
   )
 }));
 
@@ -85,6 +85,7 @@ describe('ShareRedPacketSheet', () => {
     const qr = screen.getByTestId('mock-qr');
     expect(qr).toHaveAttribute('data-address', 'https://bread.miden.xyz/claim#v=1&p=two');
     expect(qr).toHaveAttribute('data-payload', 'plain');
+    expect(qr).toHaveAttribute('data-sensitive', 'true');
 
     // Trigger Telegram share
     mockShareRedPacket.mockResolvedValueOnce({ shared: true, method: 'system-fallback' });
@@ -259,6 +260,36 @@ describe('ShareRedPacketSheet', () => {
     expect(screen.getByTestId('share-feedback')).toHaveTextContent('redPacketsCopyFailed');
   });
 
+  it('discards copy feedback from a previous gift after the sheet switches to a new link', async () => {
+    let finishCopy!: (result: { shared: boolean; method: string }) => void;
+    mockShareRedPacket.mockReturnValueOnce(
+      new Promise(resolve => {
+        finishCopy = resolve;
+      })
+    );
+    const { rerender } = render(
+      <ShareRedPacketSheet
+        open
+        onOpenChange={jest.fn()}
+        shareUrls={['https://example.invalid/claim#gift-a']}
+        mode="group"
+      />
+    );
+    fireEvent.click(screen.getByTestId('share-channel-copy'));
+
+    rerender(
+      <ShareRedPacketSheet
+        open
+        onOpenChange={jest.fn()}
+        shareUrls={['https://example.invalid/claim#gift-b']}
+        mode="group"
+      />
+    );
+    await act(async () => finishCopy({ shared: true, method: 'copy' }));
+    expect(screen.getByTestId('share-channel-copy')).toBeEnabled();
+    expect(screen.queryByTestId('share-feedback')).not.toBeInTheDocument();
+  });
+
   it('uses the sealed gift preview when an individual gift has no public slot amount', async () => {
     const url = 'https://bread.miden.xyz/claim#v=1&p=gift';
     render(
@@ -298,6 +329,7 @@ describe('ShareRedPacketSheet', () => {
     );
 
     expect(screen.getByText('5 USDCx')).toBeInTheDocument();
+    expect(screen.getByText('redPacketsPacketTotal:{}')).toBeInTheDocument();
     expect(screen.getByText('"Lucky gift now"')).toBeInTheDocument();
     mockShareRedPacket.mockResolvedValueOnce({ shared: true, method: 'telegram' });
     fireEvent.click(screen.getByTestId('share-channel-telegram'));

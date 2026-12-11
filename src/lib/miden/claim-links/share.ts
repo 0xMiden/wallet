@@ -150,9 +150,9 @@ export function detectAvailableShareChannels(): RedPacketShareAvailability {
 
   return {
     imessage: ios,
-    telegram: true,
-    whatsapp: true,
-    signal: true,
+    telegram: mobile,
+    whatsapp: mobile,
+    signal: mobile,
     system: mobile || canNavigatorShare,
     copy: true,
     qr: true
@@ -290,15 +290,13 @@ export async function shareRedPacket(
 
     if (channel !== 'imessage') {
       const nativeStatus = await tryNativeShareSheet(caption, memoCaption, payload.url);
-      if (nativeStatus === 'shared') {
-        return { shared: true, method: channel === 'signal' ? 'signal' : 'system-fallback' };
-      }
-      if (nativeStatus === 'cancelled') return { shared: false, method: channel };
+      if (nativeStatus === 'shared') return { shared: true, method: 'system-fallback' };
+      if (nativeStatus === 'cancelled') return { shared: false, method: channel, cancelled: true };
     }
 
     const navStatus = await tryNavigatorShare(caption, fullMessage, payload.url);
     if (navStatus === 'shared') return { shared: true, method: 'system-fallback' };
-    if (navStatus === 'cancelled') return { shared: false, method: channel };
+    if (navStatus === 'cancelled') return { shared: false, method: channel, cancelled: true };
 
     const copied = await copyText(fullMessage);
     return { shared: copied, method: 'copy-fallback' };
@@ -306,11 +304,11 @@ export async function shareRedPacket(
 
   const nativeStatus = await tryNativeShareSheet(caption, memoCaption, payload.url);
   if (nativeStatus === 'shared') return { shared: true, method: 'system' };
-  if (nativeStatus === 'cancelled') return { shared: false, method: 'system' };
+  if (nativeStatus === 'cancelled') return { shared: false, method: 'system', cancelled: true };
 
   const navStatus = await tryNavigatorShare(caption, fullMessage, payload.url);
   if (navStatus === 'shared') return { shared: true, method: 'system' };
-  if (navStatus === 'cancelled') return { shared: false, method: 'system' };
+  if (navStatus === 'cancelled') return { shared: false, method: 'system', cancelled: true };
 
   const copied = await copyText(payload.url);
   return { shared: copied, method: 'copy-fallback' };

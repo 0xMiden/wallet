@@ -14816,8 +14816,8 @@
     "englishSource": "https://bread.miden.xyz/claim#v=1&p=..."
   },
   "redPacketsClaimQueuedBody": {
-    "message": "Sua prova de resgate está sendo gerada localmente no seu dispositivo.",
-    "englishSource": "Your claim proof is being generated locally on your device."
+    "message": "O Bread vai gerar a prova do seu resgate neste dispositivo.",
+    "englishSource": "Bread will generate your claim proof on this device."
   },
   "redPacketsClaimQueuedTitle": {
     "message": "Resgate na fila local",
@@ -14882,8 +14882,8 @@
     }
   },
   "redPacketsExpiryLabel": {
-    "message": "Recuperação automática após",
-    "englishSource": "Auto-reclaim after"
+    "message": "Recuperação disponível após",
+    "englishSource": "Reclaim available after"
   },
   "redPacketsFeeDustHint": {
     "message": "Incluir pequena quantia de MIDEN nativo para taxa, permitindo resgate sem saldo",
@@ -15057,6 +15057,34 @@
   "redPacketsSelectGiftLink": {
     "message": "Escolha um link de destinatário para compartilhar",
     "englishSource": "Choose a recipient link to share"
+  },
+  "redPacketsCopyFailed": {
+    "message": "Não foi possível copiar o link de resgate.",
+    "englishSource": "Could not copy the claim link."
+  },
+  "redPacketsCreateFunding": {
+    "message": "Adicionando fundos ao envelope vermelho",
+    "englishSource": "Funding Red Packet"
+  },
+  "redPacketsCreateFundingUnverified": {
+    "message": "O Bread não conseguiu verificar se os presentes estão prontos para compartilhar.",
+    "englishSource": "Bread could not verify that the gifts are ready to share."
+  },
+  "redPacketsPacketTotal": {
+    "message": "Total do envelope",
+    "englishSource": "Packet total"
+  },
+  "redPacketsPreviewGift": {
+    "message": "Prévia do presente",
+    "englishSource": "Preview gift"
+  },
+  "redPacketsShareUnavailable": {
+    "message": "O Bread não conseguiu verificar um presente para compartilhar. Tente novamente.",
+    "englishSource": "Bread could not verify a gift to share. Try again."
+  },
+  "redPacketsViewClaim": {
+    "message": "Ver status do resgate",
+    "englishSource": "View claim status"
   },
   "redPacketsSelectTokenError": {
     "message": "Selecione um token primeiro",

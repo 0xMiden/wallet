@@ -141,9 +141,12 @@ jest.mock('react-i18next', () => ({
 
 import { CreateRedPacketScreen } from './CreateRedPacketScreen';
 
+const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
+
 describe('CreateRedPacketScreen', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    HTMLElement.prototype.scrollIntoView = jest.fn();
     mockNativeFeeFaucetId = '0xmiden';
     mockVerificationBaseFee = null;
     mockNetworkId = 'testnet';
@@ -180,6 +183,10 @@ describe('CreateRedPacketScreen', () => {
       },
       shareUrls: ['https://bread.miden.xyz/claim#v=1&p=created']
     });
+  });
+
+  afterEach(() => {
+    HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
   });
 
   it('queues the exact amount entered with a decimal comma', async () => {

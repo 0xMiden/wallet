@@ -1,21 +1,28 @@
-import React, { FC, useMemo, useState } from 'react';
+import React, { FC, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
 import useNativeFeeFaucetId from 'app/hooks/useNativeFeeFaucetId';
 import useVerificationBaseFee from 'app/hooks/useVerificationBaseFee';
+import { AmountInput } from 'components/AmountInput';
 import { SpendingLimitChallenge } from 'components/SpendingLimitChallenge';
 import { Button, ButtonVariant } from 'components/ui/Button';
 import { Card } from 'components/ui/Card';
 import { Notice } from 'components/ui/Notice';
+import { SegmentedControl } from 'components/ui/SegmentedControl';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatAmountDisplay } from 'lib/i18n/amount-display';
 import { stringToBigInt } from 'lib/i18n/numbers';
 import { MAX_RED_PACKET_SLOTS } from 'lib/miden/claim-links/note-script-roots';
 import { MAX_CLAIM_MEMO_UTF8_BYTES, redactClaimUrl, sanitizeClaimMemo } from 'lib/miden/claim-links/payload';
 import { queueCreateRedPacketTransaction, type QueueCreateRedPacketParams } from 'lib/miden/claim-links/queue';
-import type { ClaimPacketDistribution, ClaimPacketMode } from 'lib/miden/claim-links/types';
-import type { IConsumedAssetTotal } from 'lib/miden/db/types';
+import { listClaimablePacketSlotIndices } from 'lib/miden/claim-links/transport';
+import type {
+  ClaimPacketDistribution,
+  ClaimPacketMode,
+  QueuedClaimPacketCreateResult
+} from 'lib/miden/claim-links/types';
+import { ITransactionStatus, type IConsumedAssetTotal } from 'lib/miden/db/types';
 import { redPacketClaimFeeDustBaseUnits } from 'lib/miden/fees/spendable';
 import {
   useAccount,
@@ -34,6 +41,7 @@ import {
 } from 'lib/miden/spending-limits/types';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error';
 import { navigate } from 'lib/woozie';
+import { useTransactionRow } from 'screens/generating-transaction/useTransactionRow';
 
 import { expiryBlocksFromHours, normalizeClaimPacketNetwork, utf8ByteLength } from './format';
 import { ShareRedPacketSheet } from './ShareRedPacketSheet';
@@ -58,16 +66,20 @@ function resolveTokenBaseUnits(token: TokenBalanceData | undefined): bigint | nu
 }
 
 export const CreateRedPacketScreen: FC = () => {
+  const accountId = useAccount().publicKey;
+  const networkId = useNetwork().id;
+  return <CreateRedPacketForm key={`${accountId}/${networkId}`} accountId={accountId} networkId={networkId} />;
+};
+
+const CreateRedPacketForm: FC<{ accountId: string; networkId: string }> = ({ accountId, networkId }) => {
   const { t } = useTranslation();
-  const account = useAccount();
-  const network = useNetwork();
   const allTokensMetadata = useAllTokensBaseMetadata();
-  const { data: balances = [] } = useAllBalances(account.publicKey, allTokensMetadata);
+  const { data: balances = [] } = useAllBalances(accountId, allTokensMetadata);
   const nativeFeeFaucetId = useNativeFeeFaucetId();
   const verificationBaseFee = useVerificationBaseFee();
   const dynamicFeeDust = redPacketClaimFeeDustBaseUnits(verificationBaseFee);
   const feeDustPerSlot = dynamicFeeDust > 0n ? dynamicFeeDust : DEFAULT_FEE_DUST_PER_SLOT;
-  const packetNetwork = normalizeClaimPacketNetwork(network.id) ?? 'testnet';
+  const packetNetwork = normalizeClaimPacketNetwork(networkId) ?? 'testnet';
 
   const [selectedFaucetId, setSelectedFaucetId] = useState<string>('');
   const [amountInput, setAmountInput] = useState('');
@@ -84,28 +96,72 @@ export const CreateRedPacketScreen: FC = () => {
     params: QueueCreateRedPacketParams;
   }>();
   const [errorState, setErrorState] = useState<{ id: UserErrorId; message: string } | null>(null);
-  const [shareModal, setShareModal] = useState<{
-    open: boolean;
-    packId?: string;
-    urls: string[];
-    amount?: bigint;
-    slotAmounts?: readonly bigint[];
-    decimals?: number;
-    symbol: string;
-    memo: string;
-    mode: ClaimPacketMode;
-    slotCount: number;
-  }>({ open: false, urls: [], symbol: '', memo: '', mode: 'group', slotCount: 1 });
+  const [creation, setCreation] = useState<{
+    result: QueuedClaimPacketCreateResult;
+    params: QueueCreateRedPacketParams;
+  }>();
+  const [shareAvailable, setShareAvailable] = useState<boolean>();
+  const [shareCheck, setShareCheck] = useState(0);
+  const mounted = useRef(false);
+  const result = creation?.result;
+  const { row, readFailed } = useTransactionRow(result?.txId ?? '');
+  const fundingRow =
+    result &&
+    !readFailed &&
+    row?.id === result.txId &&
+    row.type === 'send' &&
+    sameSpendingLimitIdentity(row.accountId, accountId) &&
+    row.extraInputs?.claimPacket?.packId === result.packetRecord.packId &&
+    !row.restoredOutcomeUnconfirmed
+      ? row
+      : undefined;
+  const fundingCompleted = fundingRow?.status === ITransactionStatus.Completed;
+  const fundingFailed =
+    fundingRow?.status === ITransactionStatus.Failed &&
+    (fundingRow.neverCommittedAt !== undefined ||
+      (!fundingRow.mayHaveSubmitted &&
+        fundingRow.cancelledInFlightAt === undefined &&
+        !fundingRow.transactionId &&
+        !fundingRow.submitEvidence?.length));
+  const fundingUnverified =
+    readFailed ||
+    fundingRow?.status === ITransactionStatus.Unconfirmed ||
+    fundingRow?.status === ITransactionStatus.Failed ||
+    (fundingCompleted && shareAvailable === false);
 
-  const activeToken = useMemo(() => {
-    if (selectedFaucetId) {
-      const found = balances.find(b => b.tokenId === selectedFaucetId);
-      if (found) return found;
-    }
-    return balances[0];
-  }, [balances, selectedFaucetId]);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
-  const activeFaucetId = activeToken?.tokenId ?? nativeFeeFaucetId ?? '';
+  useEffect(() => {
+    if (!fundingFailed) return;
+    setCreation(undefined);
+    setErrorState({ id: 'redPacketsCreateFailed', message: t('redPacketsCreateFailed') });
+  }, [fundingFailed, t]);
+
+  useEffect(() => {
+    if (!result || !fundingCompleted) return;
+    let current = true;
+    const { packetRecord } = result;
+    void listClaimablePacketSlotIndices(packetRecord)
+      .catch(() => undefined)
+      .then(indices => {
+        if (current) {
+          setShareAvailable(
+            !!indices && packetRecord.slots.length > 0 && packetRecord.slots.every(slot => indices.includes(slot.index))
+          );
+        }
+      });
+    return () => {
+      current = false;
+    };
+  }, [result, fundingCompleted, shareCheck]);
+
+  const activeToken = selectedFaucetId ? balances.find(balance => balance.tokenId === selectedFaucetId) : balances[0];
+  const activeFaucetId = activeToken?.tokenId ?? '';
   const activeMeta =
     activeToken?.metadata ??
     (activeFaucetId ? resolveDisplayMetadata(activeFaucetId, allTokensMetadata, nativeFeeFaucetId ?? null) : undefined);
@@ -122,25 +178,18 @@ export const CreateRedPacketScreen: FC = () => {
   const validSlotCount = Number.isInteger(parsedSlots) && parsedSlots >= 1 && parsedSlots <= MAX_RED_PACKET_SLOTS;
 
   const submitPacket = async (params: QueueCreateRedPacketParams, authorization?: SpendingLimitAuthorization) => {
+    if (!mounted.current) return;
     setSubmitting(true);
     try {
       const created = await queueCreateRedPacketTransaction({
         ...params,
         ...(authorization && { spendingLimitAuthorization: authorization })
       });
-      setShareModal({
-        open: true,
-        packId: created.packetRecord.packId,
-        urls: created.shareUrls,
-        amount: params.totalAmount,
-        slotAmounts: created.packetRecord.slots.map(slot => BigInt(slot.amount)),
-        decimals: params.displayDecimals,
-        symbol: params.displaySymbol ?? '',
-        memo: params.memo ?? '',
-        mode: params.mode,
-        slotCount: params.slotCount
-      });
+      if (!mounted.current) return;
+      setShareAvailable(undefined);
+      setCreation({ result: created, params });
     } catch (error) {
+      if (!mounted.current) return;
       const assessment = spendingLimitAssessmentFromError(error);
       if (assessment?.breach && sameSpendingLimitIdentity(assessment.accountId, params.accountId)) {
         const spends = [{ faucetId: params.faucetId, amount: params.totalAmount }];
@@ -158,13 +207,13 @@ export const CreateRedPacketScreen: FC = () => {
         message: redactClaimUrl(error instanceof Error ? error.message : t('redPacketsCreateFailed'))
       });
     } finally {
-      setSubmitting(false);
+      if (mounted.current) setSubmitting(false);
     }
   };
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (submitting || spendingLimitChallenge) return;
+    if (submitting || spendingLimitChallenge || creation) return;
     setErrorState(null);
 
     if (!activeFaucetId || !hasActiveScale || activeDecimals === undefined) {
@@ -225,7 +274,7 @@ export const CreateRedPacketScreen: FC = () => {
     const safeMemo = sanitizeClaimMemo(memo);
 
     await submitPacket({
-      accountId: account.publicKey,
+      accountId,
       faucetId: activeFaucetId,
       totalAmount: totalBaseUnits,
       slotCount: parsedSlots,
@@ -250,17 +299,23 @@ export const CreateRedPacketScreen: FC = () => {
       formId="create-red-packet-form"
       onSubmit={event => void handleSubmit(event)}
       footer={
-        <Button
-          type="submit"
-          form="create-red-packet-form"
-          size="lg"
-          variant={ButtonVariant.Primary}
-          isLoading={submitting}
-          disabled={submitting || spendingLimitChallenge !== undefined}
-          data-testid="create-red-packet-submit"
-        >
-          {t('redPacketsCreateSubmit')}
-        </Button>
+        creation ? (
+          <Button type="button" size="lg" variant={ButtonVariant.Secondary} onClick={() => navigate('/red-packets')}>
+            {t('redPacketsBackToList')}
+          </Button>
+        ) : (
+          <Button
+            type="submit"
+            form="create-red-packet-form"
+            size="lg"
+            variant={ButtonVariant.Primary}
+            isLoading={submitting}
+            disabled={submitting || spendingLimitChallenge !== undefined}
+            data-testid="create-red-packet-submit"
+          >
+            {t('redPacketsCreateSubmit')}
+          </Button>
+        )
       }
       data-testid="create-red-packet-screen"
     >
@@ -270,155 +325,170 @@ export const CreateRedPacketScreen: FC = () => {
         </Notice>
       )}
 
-      <Card surface="outline" padding="tile" className="flex flex-col gap-3">
-        <label className="flex flex-col gap-1">
-          <span className="text-caption-heading font-semibold text-muted">{t('redPacketsTokenLabel')}</span>
-          <select
-            data-testid="red-packet-token-select"
-            value={activeFaucetId}
-            onChange={e => setSelectedFaucetId(e.target.value)}
-            className="rounded-xl border border-hairline bg-page px-3 py-2.5 text-body-sm text-ink outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
-          >
-            {balances.length > 0 ? (
-              balances.map(asset => {
-                const assetMeta =
-                  asset.metadata ?? resolveDisplayMetadata(asset.tokenId, allTokensMetadata, nativeFeeFaucetId ?? null);
-                const assetLabel = hasKnownScale(assetMeta)
-                  ? `${assetMeta.symbol} (${formatAmountDisplay(asset.balance)})`
-                  : assetMeta.symbol;
-                return (
-                  <option key={asset.tokenId} value={asset.tokenId}>
-                    {assetLabel}
-                  </option>
-                );
-              })
-            ) : (
-              <option value={activeFaucetId}>{activeSymbol}</option>
-            )}
-          </select>
-        </label>
+      {creation && (
+        <Card surface="outline" padding="tile" className="flex flex-col gap-3">
+          <Notice tone={fundingUnverified ? 'warning' : 'neutral'} role="status">
+            {t(fundingUnverified ? 'redPacketsCreateFundingUnverified' : 'redPacketsCreateFunding')}
+          </Notice>
+          {fundingCompleted && shareAvailable === false && (
+            <Button
+              type="button"
+              variant={ButtonVariant.Secondary}
+              onClick={() => {
+                setShareAvailable(undefined);
+                setShareCheck(attempt => attempt + 1);
+              }}
+            >
+              {t('tryAgain')}
+            </Button>
+          )}
+        </Card>
+      )}
 
-        <div className="grid grid-cols-2 gap-3">
-          <label className="flex flex-col gap-1">
-            <span className="text-caption-heading font-semibold text-muted">{t('amount')}</span>
-            <input
-              type="text"
-              inputMode="decimal"
+      {!creation && (
+        <>
+          <Card surface="outline" padding="tile" className="flex flex-col gap-4">
+            <label className="flex flex-col gap-1">
+              <span className="text-caption-heading font-semibold text-muted">{t('redPacketsTokenLabel')}</span>
+              <select
+                data-testid="red-packet-token-select"
+                value={activeFaucetId}
+                onChange={e => {
+                  setSelectedFaucetId(e.target.value);
+                  setAmountInput('');
+                }}
+                className="rounded-xl border border-hairline bg-page px-3 py-2.5 text-body-sm text-ink outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
+              >
+                {!activeToken && <option value="">{t('selectAToken')}</option>}
+                {balances.map(asset => {
+                  const assetMeta =
+                    asset.metadata ??
+                    resolveDisplayMetadata(asset.tokenId, allTokensMetadata, nativeFeeFaucetId ?? null);
+                  const assetLabel = hasKnownScale(assetMeta)
+                    ? `${assetMeta.symbol} (${formatAmountDisplay(asset.balance)})`
+                    : assetMeta.symbol;
+                  return (
+                    <option key={asset.tokenId} value={asset.tokenId}>
+                      {assetLabel}
+                    </option>
+                  );
+                })}
+              </select>
+            </label>
+
+            <AmountInput
+              aria-label={t('amount')}
+              label={t('amount')}
               placeholder={t('redPacketsAmountPlaceholder')}
-              value={amountInput}
-              onChange={e => setAmountInput(e.target.value)}
+              value={activeToken ? amountInput : ''}
+              onValueChange={value => {
+                if (value) setSelectedFaucetId(activeFaucetId);
+                setAmountInput(value ?? '');
+              }}
+              preservePrecision
+              decimalsLimit={activeDecimals ?? 0}
+              maxLength={80}
+              disabled={!hasActiveScale}
+              size="compact"
               data-testid="red-packet-amount-input"
-              className="rounded-xl border border-hairline bg-page px-3 py-2.5 text-body-sm text-ink outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
             />
-          </label>
-          <label className="flex flex-col gap-1">
-            <span className="text-caption-heading font-semibold text-muted">{t('redPacketsRecipientsLabel')}</span>
-            <input
-              type="text"
-              inputMode="numeric"
-              value={slotCountInput}
-              onChange={e => setSlotCountInput(e.target.value)}
-              data-testid="red-packet-slots-input"
-              className="rounded-xl border border-hairline bg-page px-3 py-2.5 text-body-sm text-ink outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
-            />
-          </label>
-        </div>
+          </Card>
 
-        <div className="flex flex-col gap-1">
-          <span className="text-caption-heading font-semibold text-muted">{t('redPacketsLinkModeLabel')}</span>
-          <div className="grid grid-cols-2 gap-2">
-            {PACKET_MODES.map(item => (
-              <button
-                key={item}
-                type="button"
-                data-testid={`red-packet-mode-${item}`}
-                onClick={() => setMode(item)}
-                className={`rounded-xl border px-3 py-2 text-caption font-semibold transition-colors ${
-                  mode === item
-                    ? 'border-accent-primary bg-accent-tint text-accent-tint-ink'
-                    : 'border-hairline bg-page text-ink'
-                }`}
+          <Card surface="outline" padding="tile" className="flex flex-col gap-4">
+            <label className="flex flex-col gap-1">
+              <span className="text-caption-heading font-semibold text-muted">{t('redPacketsRecipientsLabel')}</span>
+              <input
+                type="text"
+                inputMode="numeric"
+                value={slotCountInput}
+                onChange={e => setSlotCountInput(e.target.value)}
+                data-testid="red-packet-slots-input"
+                className="rounded-xl border border-hairline bg-page px-3 py-2.5 text-body-sm text-ink outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
+              />
+            </label>
+
+            <div className="flex flex-col gap-1">
+              <span className="text-caption-heading font-semibold text-muted">{t('redPacketsLinkModeLabel')}</span>
+              <SegmentedControl
+                aria-label={t('redPacketsLinkModeLabel')}
+                value={mode}
+                onChange={setMode}
+                size="lg"
+                items={PACKET_MODES.map(item => ({
+                  id: item,
+                  label: t(item === 'group' ? 'redPacketsModeGroup' : 'redPacketsModeIndividual'),
+                  'data-testid': `red-packet-mode-${item}`
+                }))}
+              />
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <span className="text-caption-heading font-semibold text-muted">{t('redPacketsSplitModeLabel')}</span>
+              <SegmentedControl
+                aria-label={t('redPacketsSplitModeLabel')}
+                value={distribution}
+                onChange={setDistribution}
+                size="lg"
+                items={SPLIT_MODES.map(item => ({
+                  id: item,
+                  label: t(item === 'equal' ? 'redPacketsSplitEqual' : 'redPacketsSplitLucky'),
+                  'data-testid': `red-packet-split-${item}`
+                }))}
+              />
+            </div>
+
+            <label className="flex flex-col gap-1">
+              <div className="flex items-center justify-between">
+                <span className="text-caption-heading font-semibold text-muted">{t('redPacketsMemoLabel')}</span>
+                <span className={`text-caption tabular-nums ${memoTooLong ? 'text-negative-ink' : 'text-muted'}`}>
+                  {`${memoBytes}/${MAX_CLAIM_MEMO_UTF8_BYTES}`}
+                </span>
+              </div>
+              <input
+                type="text"
+                placeholder={t('redPacketsMemoPlaceholder')}
+                value={memo}
+                onChange={e => setMemo(e.target.value)}
+                data-testid="red-packet-memo-input"
+                className="rounded-xl border border-hairline bg-page px-3 py-2.5 text-body-sm text-ink outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
+              />
+            </label>
+          </Card>
+
+          <Card surface="outline" padding="tile" className="flex flex-col gap-3">
+            <h2 className="text-body-sm font-semibold text-ink">{t('advancedOptions')}</h2>
+            <div className="flex flex-col gap-1">
+              <span className="text-caption-heading font-semibold text-muted">{t('redPacketsExpiryLabel')}</span>
+              <SegmentedControl
+                aria-label={t('redPacketsExpiryLabel')}
+                value={String(expiryHours)}
+                onChange={value => setExpiryHours(Number(value))}
+                size="lg"
+                items={EXPIRY_OPTIONS.map(hours => ({
+                  id: String(hours),
+                  label: t('redPacketsExpiryHours', { hours }),
+                  'data-testid': `red-packet-expiry-${hours}h`
+                }))}
+              />
+            </div>
+
+            {isNonNativeToken && (
+              <label
+                data-testid="red-packet-fee-dust-toggle"
+                className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-hairline bg-page p-3"
               >
-                {t(item === 'group' ? 'redPacketsModeGroup' : 'redPacketsModeIndividual')}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="flex flex-col gap-1">
-          <span className="text-caption-heading font-semibold text-muted">{t('redPacketsSplitModeLabel')}</span>
-          <div className="grid grid-cols-2 gap-2">
-            {SPLIT_MODES.map(item => (
-              <button
-                key={item}
-                type="button"
-                data-testid={`red-packet-split-${item}`}
-                onClick={() => setDistribution(item)}
-                className={`rounded-xl border px-3 py-2 text-caption font-semibold transition-colors ${
-                  distribution === item
-                    ? 'border-accent-primary bg-accent-tint text-accent-tint-ink'
-                    : 'border-hairline bg-page text-ink'
-                }`}
-              >
-                {t(item === 'equal' ? 'redPacketsSplitEqual' : 'redPacketsSplitLucky')}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="flex flex-col gap-1">
-          <span className="text-caption-heading font-semibold text-muted">{t('redPacketsExpiryLabel')}</span>
-          <div className="grid grid-cols-3 gap-2">
-            {EXPIRY_OPTIONS.map(hours => (
-              <button
-                key={hours}
-                type="button"
-                data-testid={`red-packet-expiry-${hours}h`}
-                onClick={() => setExpiryHours(hours)}
-                className={`rounded-xl border px-3 py-2 text-caption font-semibold transition-colors ${
-                  expiryHours === hours
-                    ? 'border-accent-primary bg-accent-tint text-accent-tint-ink'
-                    : 'border-hairline bg-page text-ink'
-                }`}
-              >
-                {t('redPacketsExpiryHours', { hours })}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <label className="flex flex-col gap-1">
-          <div className="flex items-center justify-between">
-            <span className="text-caption-heading font-semibold text-muted">{t('redPacketsMemoLabel')}</span>
-            <span className={`text-caption tabular-nums ${memoTooLong ? 'text-negative-ink' : 'text-muted'}`}>
-              {`${memoBytes}/${MAX_CLAIM_MEMO_UTF8_BYTES}`}
-            </span>
-          </div>
-          <input
-            type="text"
-            placeholder={t('redPacketsMemoPlaceholder')}
-            value={memo}
-            onChange={e => setMemo(e.target.value)}
-            data-testid="red-packet-memo-input"
-            className="rounded-xl border border-hairline bg-page px-3 py-2.5 text-body-sm text-ink outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
-          />
-        </label>
-
-        {isNonNativeToken && (
-          <label
-            data-testid="red-packet-fee-dust-toggle"
-            className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-hairline bg-page p-3"
-          >
-            <input
-              type="checkbox"
-              checked={includeFeeDust}
-              onChange={e => setIncludeFeeDust(e.target.checked)}
-              className="mt-0.5"
-            />
-            <span className="text-caption text-ink">{t('redPacketsFeeDustHint')}</span>
-          </label>
-        )}
-      </Card>
+                <input
+                  type="checkbox"
+                  checked={includeFeeDust}
+                  onChange={e => setIncludeFeeDust(e.target.checked)}
+                  className="mt-0.5"
+                />
+                <span className="text-caption text-ink">{t('redPacketsFeeDustHint')}</span>
+              </label>
+            )}
+          </Card>
+        </>
+      )}
 
       {spendingLimitChallenge && (
         <SpendingLimitChallenge
@@ -430,7 +500,7 @@ export const CreateRedPacketScreen: FC = () => {
             if (
               authorization &&
               packetNetwork === params.network &&
-              sameSpendingLimitIdentity(account.publicKey, params.accountId)
+              sameSpendingLimitIdentity(accountId, params.accountId)
             ) {
               void submitPacket(params, authorization);
             }
@@ -438,22 +508,26 @@ export const CreateRedPacketScreen: FC = () => {
         />
       )}
 
-      <ShareRedPacketSheet
-        open={shareModal.open}
-        onOpenChange={open => {
-          setShareModal(prev => ({ ...prev, open }));
-          if (!open) navigate('/red-packets');
-        }}
-        packId={shareModal.packId}
-        shareUrls={shareModal.urls}
-        mode={shareModal.mode}
-        amount={shareModal.amount}
-        slotAmounts={shareModal.slotAmounts}
-        decimals={shareModal.decimals}
-        symbol={shareModal.symbol}
-        memo={shareModal.memo || undefined}
-        slotCount={shareModal.slotCount}
-      />
+      {creation && fundingCompleted && shareAvailable && (
+        <ShareRedPacketSheet
+          open
+          onOpenChange={open => {
+            if (!open) {
+              setCreation(undefined);
+              navigate('/red-packets');
+            }
+          }}
+          packId={creation.result.packetRecord.packId}
+          shareUrls={creation.result.shareUrls}
+          mode={creation.params.mode}
+          amount={creation.params.totalAmount}
+          slotAmounts={creation.result.packetRecord.slots.map(slot => BigInt(slot.amount))}
+          decimals={creation.params.displayDecimals}
+          symbol={creation.params.displaySymbol ?? ''}
+          memo={creation.params.memo}
+          slotCount={creation.params.slotCount}
+        />
+      )}
     </SubPageLayout>
   );
 };

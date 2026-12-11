@@ -14808,8 +14808,8 @@
     "englishSource": "https://bread.miden.xyz/claim#v=1&p=..."
   },
   "redPacketsClaimQueuedBody": {
-    "message": "正在您的裝置上於本機產生領取證明。",
-    "englishSource": "Your claim proof is being generated locally on your device."
+    "message": "Bread 將在此裝置上產生你的領取證明。",
+    "englishSource": "Bread will generate your claim proof on this device."
   },
   "redPacketsClaimQueuedTitle": {
     "message": "已加入本機領取佇列",
@@ -14874,8 +14874,8 @@
     }
   },
   "redPacketsExpiryLabel": {
-    "message": "自動收回時間",
-    "englishSource": "Auto-reclaim after"
+    "message": "在此之後可收回",
+    "englishSource": "Reclaim available after"
   },
   "redPacketsFeeDustHint": {
     "message": "附帶少量原生 MIDEN 手續費，讓零餘額收款人也能順利領取",
@@ -15049,6 +15049,34 @@
   "redPacketsSelectGiftLink": {
     "message": "選擇要分享的收款人連結",
     "englishSource": "Choose a recipient link to share"
+  },
+  "redPacketsCopyFailed": {
+    "message": "無法複製領取連結。",
+    "englishSource": "Could not copy the claim link."
+  },
+  "redPacketsCreateFunding": {
+    "message": "正在為紅包注入資金",
+    "englishSource": "Funding Red Packet"
+  },
+  "redPacketsCreateFundingUnverified": {
+    "message": "Bread 無法確認禮物是否已可分享。",
+    "englishSource": "Bread could not verify that the gifts are ready to share."
+  },
+  "redPacketsPacketTotal": {
+    "message": "紅包總額",
+    "englishSource": "Packet total"
+  },
+  "redPacketsPreviewGift": {
+    "message": "預覽禮物",
+    "englishSource": "Preview gift"
+  },
+  "redPacketsShareUnavailable": {
+    "message": "Bread 無法確認有可分享的禮物。請重試。",
+    "englishSource": "Bread could not verify a gift to share. Try again."
+  },
+  "redPacketsViewClaim": {
+    "message": "查看領取狀態",
+    "englishSource": "View claim status"
   },
   "redPacketsSelectTokenError": {
     "message": "請先選擇代幣",

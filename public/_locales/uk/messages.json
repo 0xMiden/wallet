@@ -14810,8 +14810,8 @@
     "englishSource": "https://bread.miden.xyz/claim#v=1&p=..."
   },
   "redPacketsClaimQueuedBody": {
-    "message": "Доказ отримання генерується локально на вашому пристрої.",
-    "englishSource": "Your claim proof is being generated locally on your device."
+    "message": "Bread створить доказ отримання на цьому пристрої.",
+    "englishSource": "Bread will generate your claim proof on this device."
   },
   "redPacketsClaimQueuedTitle": {
     "message": "Отримання в локальній черзі",
@@ -14876,8 +14876,8 @@
     }
   },
   "redPacketsExpiryLabel": {
-    "message": "Автоповернення через",
-    "englishSource": "Auto-reclaim after"
+    "message": "Повернення доступне після",
+    "englishSource": "Reclaim available after"
   },
   "redPacketsFeeDustHint": {
     "message": "Додати трохи нативного MIDEN на комісію, щоб отримувачі з нульовим балансом могли забрати подарунок",
@@ -15051,6 +15051,34 @@
   "redPacketsSelectGiftLink": {
     "message": "Виберіть посилання отримувача для поширення",
     "englishSource": "Choose a recipient link to share"
+  },
+  "redPacketsCopyFailed": {
+    "message": "Не вдалося скопіювати посилання для отримання.",
+    "englishSource": "Could not copy the claim link."
+  },
+  "redPacketsCreateFunding": {
+    "message": "Поповнення червоного конверта",
+    "englishSource": "Funding Red Packet"
+  },
+  "redPacketsCreateFundingUnverified": {
+    "message": "Bread не вдалося перевірити, чи готові подарунки до надсилання.",
+    "englishSource": "Bread could not verify that the gifts are ready to share."
+  },
+  "redPacketsPacketTotal": {
+    "message": "Загальна сума в конверті",
+    "englishSource": "Packet total"
+  },
+  "redPacketsPreviewGift": {
+    "message": "Попередній перегляд подарунка",
+    "englishSource": "Preview gift"
+  },
+  "redPacketsShareUnavailable": {
+    "message": "Bread не вдалося перевірити подарунок для надсилання. Спробуйте ще раз.",
+    "englishSource": "Bread could not verify a gift to share. Try again."
+  },
+  "redPacketsViewClaim": {
+    "message": "Переглянути стан отримання",
+    "englishSource": "View claim status"
   },
   "redPacketsSelectTokenError": {
     "message": "Спочатку виберіть токен",

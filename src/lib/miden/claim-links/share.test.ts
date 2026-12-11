@@ -217,7 +217,7 @@ describe('claim-links Level-1 messenger share engine', () => {
     });
 
     mockShareToMessenger.mockClear();
-    expect(await shareRedPacket('signal', { url: LINK })).toEqual({ shared: true, method: 'signal' });
+    expect(await shareRedPacket('signal', { url: LINK })).toEqual({ shared: true, method: 'system-fallback' });
     expect(mockShareToMessenger).not.toHaveBeenCalled();
     expect(mockSharePlugin).toHaveBeenCalledTimes(1);
 
@@ -419,7 +419,7 @@ describe('claim-links Level-1 messenger share engine', () => {
     expect(result).toEqual({ shared: true, method: 'system-fallback' });
 
     mockSharePlugin.mockRejectedValueOnce(new Error('Share canceled'));
-    expect(await shareRedPacket(channel, { url })).toEqual({ shared: false, method: channel });
+    expect(await shareRedPacket(channel, { url })).toEqual({ shared: false, method: channel, cancelled: true });
     expect(mockClipboardWrite).not.toHaveBeenCalled();
     expect(navigator.clipboard.writeText).not.toHaveBeenCalled();
   });

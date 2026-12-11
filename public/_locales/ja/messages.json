@@ -14808,8 +14808,8 @@
     "englishSource": "https://bread.miden.xyz/claim#v=1&p=..."
   },
   "redPacketsClaimQueuedBody": {
-    "message": "受け取り証明をお使いの端末上でローカル生成しています。",
-    "englishSource": "Your claim proof is being generated locally on your device."
+    "message": "Bread はこのデバイス上で受け取り証明を生成します。",
+    "englishSource": "Bread will generate your claim proof on this device."
   },
   "redPacketsClaimQueuedTitle": {
     "message": "受け取りをローカルでキューに登録しました",
@@ -14874,8 +14874,8 @@
     }
   },
   "redPacketsExpiryLabel": {
-    "message": "自動回収までの時間",
-    "englishSource": "Auto-reclaim after"
+    "message": "返金可能になる時点",
+    "englishSource": "Reclaim available after"
   },
   "redPacketsFeeDustHint": {
     "message": "残高ゼロの受取人でも受け取れるよう、少額のネイティブMIDEN手数料ダストを含める",
@@ -15049,6 +15049,34 @@
   "redPacketsSelectGiftLink": {
     "message": "共有する受取人リンクを選択してください",
     "englishSource": "Choose a recipient link to share"
+  },
+  "redPacketsCopyFailed": {
+    "message": "受け取りリンクをコピーできませんでした。",
+    "englishSource": "Could not copy the claim link."
+  },
+  "redPacketsCreateFunding": {
+    "message": "レッドパケットに資金を入れています",
+    "englishSource": "Funding Red Packet"
+  },
+  "redPacketsCreateFundingUnverified": {
+    "message": "ギフトを共有できる状態か、Bread で確認できませんでした。",
+    "englishSource": "Bread could not verify that the gifts are ready to share."
+  },
+  "redPacketsPacketTotal": {
+    "message": "パケットの合計額",
+    "englishSource": "Packet total"
+  },
+  "redPacketsPreviewGift": {
+    "message": "ギフトのプレビュー",
+    "englishSource": "Preview gift"
+  },
+  "redPacketsShareUnavailable": {
+    "message": "共有できるギフトを Bread で確認できませんでした。もう一度お試しください。",
+    "englishSource": "Bread could not verify a gift to share. Try again."
+  },
+  "redPacketsViewClaim": {
+    "message": "受け取り状況を確認",
+    "englishSource": "View claim status"
   },
   "redPacketsSelectTokenError": {
     "message": "先にトークンを選択してください",

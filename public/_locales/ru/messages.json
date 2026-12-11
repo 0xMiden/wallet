@@ -14814,8 +14814,8 @@
     "englishSource": "https://bread.miden.xyz/claim#v=1&p=..."
   },
   "redPacketsClaimQueuedBody": {
-    "message": "Доказательство получения создаётся локально на вашем устройстве.",
-    "englishSource": "Your claim proof is being generated locally on your device."
+    "message": "Bread создаст доказательство получения на этом устройстве.",
+    "englishSource": "Bread will generate your claim proof on this device."
   },
   "redPacketsClaimQueuedTitle": {
     "message": "Заявка в локальной очереди",
@@ -14880,8 +14880,8 @@
     }
   },
   "redPacketsExpiryLabel": {
-    "message": "Автовозврат через",
-    "englishSource": "Auto-reclaim after"
+    "message": "Возврат доступен после",
+    "englishSource": "Reclaim available after"
   },
   "redPacketsFeeDustHint": {
     "message": "Добавить немного нативного MIDEN на комиссию, чтобы получатели с нулевым балансом могли забрать подарок",
@@ -15055,6 +15055,34 @@
   "redPacketsSelectGiftLink": {
     "message": "Выберите ссылку получателя для отправки",
     "englishSource": "Choose a recipient link to share"
+  },
+  "redPacketsCopyFailed": {
+    "message": "Не удалось скопировать ссылку для получения.",
+    "englishSource": "Could not copy the claim link."
+  },
+  "redPacketsCreateFunding": {
+    "message": "Пополняем красный конверт",
+    "englishSource": "Funding Red Packet"
+  },
+  "redPacketsCreateFundingUnverified": {
+    "message": "Bread не удалось проверить, готовы ли подарки к отправке.",
+    "englishSource": "Bread could not verify that the gifts are ready to share."
+  },
+  "redPacketsPacketTotal": {
+    "message": "Общая сумма в конверте",
+    "englishSource": "Packet total"
+  },
+  "redPacketsPreviewGift": {
+    "message": "Предпросмотр подарка",
+    "englishSource": "Preview gift"
+  },
+  "redPacketsShareUnavailable": {
+    "message": "Bread не удалось проверить подарок для отправки. Попробуйте ещё раз.",
+    "englishSource": "Bread could not verify a gift to share. Try again."
+  },
+  "redPacketsViewClaim": {
+    "message": "Посмотреть статус получения",
+    "englishSource": "View claim status"
   },
   "redPacketsSelectTokenError": {
     "message": "Сначала выберите токен",

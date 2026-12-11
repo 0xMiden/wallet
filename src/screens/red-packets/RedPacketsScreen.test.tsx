@@ -4,7 +4,7 @@ import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 const mockNavigate = jest.fn();
-jest.mock('lib/woozie', () => ({ navigate: (to: string) => mockNavigate(to) }));
+jest.mock('lib/woozie', () => ({ navigate: (to: string) => mockNavigate(to), useLocation: () => ({ search: '' }) }));
 
 const mockIntercomRequest = jest.fn();
 jest.mock('lib/store', () => ({
