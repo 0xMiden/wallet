@@ -2993,6 +2993,50 @@
     "message": "자동 수락",
     "englishSource": "Auto accept"
   },
+  "swapOrderType": {
+    "message": "주문 유형",
+    "englishSource": "Order type"
+  },
+  "swapOrderTypePrivateHelp": {
+    "message": "회원님과 솔버만 이 주문을 볼 수 있습니다.",
+    "englishSource": "Only you and the solver see this order."
+  },
+  "swapOrderTypePublicHelp": {
+    "message": "누구나 온체인에서 이 주문을 볼 수 있습니다.",
+    "englishSource": "Anyone can see this order on chain."
+  },
+  "swapsPaused": {
+    "message": "스왑이 일시 중지되었습니다. 잠시 후 다시 시도해 주세요.",
+    "englishSource": "Swaps are paused. Try again shortly."
+  },
+  "swapSolverStatus": {
+    "message": "솔버",
+    "englishSource": "Solver"
+  },
+  "swapSolverPostPending": {
+    "message": "솔버로 전송 중",
+    "englishSource": "Sending to solver"
+  },
+  "swapSolverPostSlow": {
+    "message": "아직 솔버에 전달되지 않음",
+    "englishSource": "Not yet with the solver"
+  },
+  "swapSolverPostLive": {
+    "message": "매칭 대기 중",
+    "englishSource": "Waiting for a match"
+  },
+  "swapSolverPostSettling": {
+    "message": "체결 중",
+    "englishSource": "Filling"
+  },
+  "swapSolverPostRejected": {
+    "message": "솔버가 주문을 수락하지 않았습니다. 자금을 반환하고 있습니다.",
+    "englishSource": "Not accepted by the solver. Returning funds."
+  },
+  "swapSolverPostRejectedOpen": {
+    "message": "솔버가 주문을 수락하지 않았습니다. 주문은 만료되거나 직접 취소할 때까지 열린 상태로 유지됩니다.",
+    "englishSource": "Not accepted by the solver. The order stays open until it expires or you cancel it."
+  },
   "swapSameToken": {
     "message": "교환할 서로 다른 토큰 두 개를 골라주세요.",
     "englishSource": "Pick two different tokens to swap."
@@ -5279,6 +5323,18 @@
   "swapReviewHeadline": {
     "message": "$offer$을(를) 약 $request$(으)로 스왑",
     "englishSource": "Swap $offer$ for about $request$",
+    "placeholders": {
+      "offer": {
+        "content": "$1"
+      },
+      "request": {
+        "content": "$2"
+      }
+    }
+  },
+  "swapReviewHeadlinePrivate": {
+    "message": "$offer$을(를) 약 $request$(으)로 비공개 스왑",
+    "englishSource": "Swap Privately $offer$ for about $request$",
     "placeholders": {
       "offer": {
         "content": "$1"

@@ -657,6 +657,29 @@ describe('transactions utilities', () => {
       );
     });
 
+    it('keeps the note type only on a private order row', async () => {
+      await initiateSwapTransaction(
+        'account-a',
+        'faucet-a',
+        10n,
+        'faucet-b',
+        5n,
+        undefined,
+        120,
+        true,
+        5,
+        undefined,
+        NoteTypeEnum.Private
+      );
+      await initiateSwapTransaction('account-a', 'faucet-a', 10n, 'faucet-b', 5n);
+
+      const privateRow = mockQueueOutgoingTransaction.mock.calls[0]?.[0];
+      const publicRow = mockQueueOutgoingTransaction.mock.calls[1]?.[0];
+      expect(privateRow).toEqual(expect.objectContaining({ type: 'swap', noteType: NoteTypeEnum.Private }));
+      expect(publicRow?.noteType).toBeUndefined();
+      expect(privateRow?.extraInputs).not.toHaveProperty('solverPost');
+    });
+
     it('does not queue a swap when the SDK vault fell below its reviewed pay amount', async () => {
       jest.mocked(assertSwapVaultBalance).mockRejectedValueOnce(new Error('amountMustBeLessThanBalance'));
       await expect(initiateSwapTransaction('account-a', 'faucet-a', 10n, 'faucet-b', 5n)).rejects.toThrow(

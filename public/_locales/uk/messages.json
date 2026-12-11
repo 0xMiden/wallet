@@ -2993,6 +2993,50 @@
     "message": "Автоприйняття",
     "englishSource": "Auto accept"
   },
+  "swapOrderType": {
+    "message": "Тип ордера",
+    "englishSource": "Order type"
+  },
+  "swapOrderTypePrivateHelp": {
+    "message": "Цей ордер бачите лише ви та система виконання ордерів.",
+    "englishSource": "Only you and the solver see this order."
+  },
+  "swapOrderTypePublicHelp": {
+    "message": "Цей ордер може побачити будь-хто в блокчейні.",
+    "englishSource": "Anyone can see this order on chain."
+  },
+  "swapsPaused": {
+    "message": "Обміни призупинено. Спробуйте ще раз за кілька хвилин.",
+    "englishSource": "Swaps are paused. Try again shortly."
+  },
+  "swapSolverStatus": {
+    "message": "Система виконання ордерів",
+    "englishSource": "Solver"
+  },
+  "swapSolverPostPending": {
+    "message": "Надсилання до системи виконання ордерів",
+    "englishSource": "Sending to solver"
+  },
+  "swapSolverPostSlow": {
+    "message": "Ордер ще не надійшов до системи виконання",
+    "englishSource": "Not yet with the solver"
+  },
+  "swapSolverPostLive": {
+    "message": "Очікування зустрічного ордера",
+    "englishSource": "Waiting for a match"
+  },
+  "swapSolverPostSettling": {
+    "message": "Ордер виконується",
+    "englishSource": "Filling"
+  },
+  "swapSolverPostRejected": {
+    "message": "Система виконання не прийняла ордер. Кошти повертаються.",
+    "englishSource": "Not accepted by the solver. Returning funds."
+  },
+  "swapSolverPostRejectedOpen": {
+    "message": "Система виконання не прийняла ордер. Він залишиться відкритим, доки не спливе строк його дії або ви його не скасуєте.",
+    "englishSource": "Not accepted by the solver. The order stays open until it expires or you cancel it."
+  },
   "swapSameToken": {
     "message": "Виберіть два різних жетони для обміну.",
     "englishSource": "Pick two different tokens to swap."
@@ -5279,6 +5323,18 @@
   "swapReviewHeadline": {
     "message": "Обміняти $offer$ приблизно на $request$",
     "englishSource": "Swap $offer$ for about $request$",
+    "placeholders": {
+      "offer": {
+        "content": "$1"
+      },
+      "request": {
+        "content": "$2"
+      }
+    }
+  },
+  "swapReviewHeadlinePrivate": {
+    "message": "Обміняти $offer$ приблизно на $request$ приватно",
+    "englishSource": "Swap Privately $offer$ for about $request$",
     "placeholders": {
       "offer": {
         "content": "$1"

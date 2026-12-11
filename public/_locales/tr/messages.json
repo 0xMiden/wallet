@@ -2993,6 +2993,50 @@
     "message": "Otomatik kabul",
     "englishSource": "Auto accept"
   },
+  "swapOrderType": {
+    "message": "Emir türü",
+    "englishSource": "Order type"
+  },
+  "swapOrderTypePrivateHelp": {
+    "message": "Bu emri yalnızca siz ve çözücü görebilirsiniz.",
+    "englishSource": "Only you and the solver see this order."
+  },
+  "swapOrderTypePublicHelp": {
+    "message": "Bu emri zincir üzerinde herkes görebilir.",
+    "englishSource": "Anyone can see this order on chain."
+  },
+  "swapsPaused": {
+    "message": "Takaslar duraklatıldı. Biraz sonra tekrar deneyin.",
+    "englishSource": "Swaps are paused. Try again shortly."
+  },
+  "swapSolverStatus": {
+    "message": "Çözücü",
+    "englishSource": "Solver"
+  },
+  "swapSolverPostPending": {
+    "message": "Çözücüye gönderiliyor",
+    "englishSource": "Sending to solver"
+  },
+  "swapSolverPostSlow": {
+    "message": "Henüz çözücüye ulaşmadı",
+    "englishSource": "Not yet with the solver"
+  },
+  "swapSolverPostLive": {
+    "message": "Eşleşme bekleniyor",
+    "englishSource": "Waiting for a match"
+  },
+  "swapSolverPostSettling": {
+    "message": "Emir gerçekleşiyor",
+    "englishSource": "Filling"
+  },
+  "swapSolverPostRejected": {
+    "message": "Çözücü emri kabul etmedi. Fonlar iade ediliyor.",
+    "englishSource": "Not accepted by the solver. Returning funds."
+  },
+  "swapSolverPostRejectedOpen": {
+    "message": "Çözücü emri kabul etmedi. Emir, süresi dolana veya siz iptal edene kadar açık kalır.",
+    "englishSource": "Not accepted by the solver. The order stays open until it expires or you cancel it."
+  },
   "swapSameToken": {
     "message": "Değiştirmek için iki farklı jeton seçin.",
     "englishSource": "Pick two different tokens to swap."
@@ -5279,6 +5323,18 @@
   "swapReviewHeadline": {
     "message": "$offer$ yaklaşık $request$ ile takas et",
     "englishSource": "Swap $offer$ for about $request$",
+    "placeholders": {
+      "offer": {
+        "content": "$1"
+      },
+      "request": {
+        "content": "$2"
+      }
+    }
+  },
+  "swapReviewHeadlinePrivate": {
+    "message": "$offer$ varlığını yaklaşık $request$ karşılığında özel olarak takas et",
+    "englishSource": "Swap Privately $offer$ for about $request$",
     "placeholders": {
       "offer": {
         "content": "$1"
