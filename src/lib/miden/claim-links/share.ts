@@ -1,8 +1,8 @@
-import { Clipboard } from '@capacitor/clipboard';
 import { registerPlugin } from '@capacitor/core';
 import { Share } from '@capacitor/share';
 
 import { isIOS, isMobile } from 'lib/platform';
+import { writeSecretToClipboard } from 'lib/ui/secret-clipboard';
 
 import { parseClaimLinkUrl, sanitizeClaimMemo } from './payload';
 import type { ClaimPacketMode } from './types';
@@ -16,7 +16,7 @@ export interface MessengerSharePlugin {
     channel: NativeMessengerChannel;
     url: string;
     text: string;
-  }): Promise<{ opened: boolean }>;
+  }): Promise<{ opened: boolean; busy?: boolean }>;
 }
 
 interface RedPacketBridgePlugin {
@@ -201,13 +201,14 @@ async function tryNavigatorShare(
 }
 
 async function copyText(value: string): Promise<boolean> {
-  try {
-    if (isMobile()) {
-      await Clipboard.write({ string: value });
+  if (isMobile()) {
+    try {
+      await writeSecretToClipboard(value);
       return true;
+    } catch {
+      console.warn('[claim-links] native clipboard failed');
+      return false;
     }
-  } catch {
-    console.warn('[claim-links] native clipboard failed');
   }
 
   if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
@@ -265,6 +266,7 @@ export async function shareRedPacket(
           url: payload.url,
           text: memoCaption
         });
+        if (res.busy) return { shared: false, method: channel };
         if (res.opened) {
           return { shared: true, method: channel };
         }
