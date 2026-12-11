@@ -401,7 +401,7 @@ describe('PerpsMarketDetail', () => {
     fireEvent.click(screen.getByTestId('perps-onboarding-continue'));
 
     expect(navigate).toHaveBeenCalledWith('/perps/trade/BTC?side=short');
-    expect(screen.queryByTestId('perps-onboarding')).not.toBeInTheDocument();
+    expect(screen.getByTestId('perps-onboarding-drawer')).toHaveAttribute('data-state', 'closed');
   });
 
   it('falls back to /markets/perps on cold-open back', () => {
