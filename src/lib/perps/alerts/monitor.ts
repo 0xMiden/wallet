@@ -48,7 +48,8 @@ export function buildPerpsAlertMonitor(deps: {
         const pos = entry.position;
         const szi = Number(pos.szi);
         if (!Number.isFinite(szi) || szi === 0) continue;
-        const mark = lookupPerpsMid(mids, pos.coin) ?? pos.entryPx;
+        const mark = lookupPerpsMid(mids, pos.coin);
+        if (mark === undefined) continue;
         const distPct = computeDistanceToLiqPct(mark, pos.liquidationPx, szi > 0);
         if (distPct === null) continue;
 
