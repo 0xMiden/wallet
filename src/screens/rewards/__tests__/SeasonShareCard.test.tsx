@@ -129,7 +129,7 @@ describe('SeasonShareDrawer', () => {
     expect(fillRect).not.toHaveBeenCalled();
 
     act(() => {
-      jest.runAllTimers();
+      jest.advanceTimersByTime(0);
     });
 
     const canvas = screen.getByTestId('rewards-share-canvas') as HTMLCanvasElement;
@@ -149,7 +149,7 @@ describe('SeasonShareDrawer', () => {
     render(<SeasonShareDrawer open onOpenChange={jest.fn()} privacyHidden state={null} />);
 
     act(() => {
-      jest.runAllTimers();
+      jest.advanceTimersByTime(0);
     });
 
     expect(screen.getByTestId('rewards-share-privacy-notice')).toBeTruthy();
@@ -207,7 +207,7 @@ describe('SeasonShareDrawer', () => {
         <SeasonShareDrawer open onOpenChange={jest.fn()} state={populatedState} privacyHidden={false} />
       );
       act(() => {
-        jest.runAllTimers();
+        jest.advanceTimersByTime(0);
       });
 
       await act(async () => {
@@ -229,8 +229,9 @@ describe('SeasonShareDrawer', () => {
 
       writeText.mockClear();
       fillText.mockClear();
-      jest.setSystemTime(seasonEnd + 3_600_000);
-      rerender(<SeasonShareDrawer open onOpenChange={jest.fn()} state={populatedState} privacyHidden={false} />);
+      act(() => {
+        jest.advanceTimersByTime(2 * 3_600_000);
+      });
 
       await act(async () => {
         fireEvent.click(screen.getByTestId('rewards-share-copy-btn'));
@@ -299,6 +300,38 @@ describe('SeasonShareDrawer', () => {
     }
   });
 
+  it('copies and downloads the current season when the clock changes before the drawer refreshes', async () => {
+    const fillText = jest.fn();
+    jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(createMockCanvasContext(jest.fn(), fillText));
+    jest.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,QUJD');
+    const click = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    const previousClipboard = navigator.clipboard;
+    const writeText = jest.fn(async () => {});
+    Object.assign(navigator, { clipboard: { writeText } });
+    const seasonEnd = SEASON_1_START_MS + SEASON_DURATION_MS;
+    jest.setSystemTime(seasonEnd - 1);
+
+    try {
+      render(<SeasonShareDrawer open onOpenChange={jest.fn()} state={null} privacyHidden={false} />);
+      act(() => {
+        jest.advanceTimersByTime(0);
+      });
+      jest.setSystemTime(seasonEnd);
+      fillText.mockClear();
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('rewards-share-copy-btn'));
+        fireEvent.click(screen.getByTestId('rewards-share-download-btn'));
+      });
+
+      expect(writeText).toHaveBeenCalledWith('rewardsShareSummaryText(season=2,tier=Starter,points=0,weeks=0)');
+      expect(click.mock.contexts[0]).toHaveProperty('download', 'bread-season-2-rewards.png');
+      expect(fillText.mock.calls.map(([value]) => value)).toContain('rewardsShareSeasonSubtitle(number=2,days=90)');
+    } finally {
+      Object.assign(navigator, { clipboard: previousClipboard });
+    }
+  });
+
   it('copies text summary and downloads PNG on web with graceful error handling', async () => {
     const mockCtx = createMockCanvasContext();
     jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(mockCtx);
@@ -311,7 +344,7 @@ describe('SeasonShareDrawer', () => {
 
     render(<SeasonShareDrawer open onOpenChange={jest.fn()} privacyHidden={false} state={null} />);
     act(() => {
-      jest.runAllTimers();
+      jest.advanceTimersByTime(0);
     });
 
     await act(async () => {
@@ -373,7 +406,7 @@ describe('SeasonShareDrawer', () => {
       <SeasonShareDrawer open onOpenChange={jest.fn()} state={populatedState} privacyHidden={false} />
     );
     act(() => {
-      jest.runAllTimers();
+      jest.advanceTimersByTime(0);
     });
     const canvasBefore = screen.getByTestId('rewards-share-canvas');
     expect(fillText).toHaveBeenCalledWith(
@@ -420,7 +453,7 @@ describe('SeasonShareDrawer', () => {
         <SeasonShareDrawer open onOpenChange={jest.fn()} privacyHidden={false} state={null} />
       );
       act(() => {
-        jest.runAllTimers();
+        jest.advanceTimersByTime(0);
       });
       const initialRectCalls = rect.mock.calls.length;
       expect(initialRectCalls).toBeGreaterThan(0);
@@ -444,7 +477,7 @@ describe('SeasonShareDrawer', () => {
       rerender(<SeasonShareDrawer open={false} onOpenChange={jest.fn()} privacyHidden={false} state={null} />);
       rerender(<SeasonShareDrawer open onOpenChange={jest.fn()} privacyHidden={false} state={null} />);
       act(() => {
-        jest.runAllTimers();
+        jest.advanceTimersByTime(0);
       });
       expect(screen.queryByTestId('rewards-share-status')).not.toBeInTheDocument();
 
