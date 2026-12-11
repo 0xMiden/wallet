@@ -1,7 +1,7 @@
 import { Capacitor, type PluginListenerHandle, registerPlugin } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
-
 import { InAppBrowser } from '@miden/dapp-browser';
+
 import { ACTIVITY_PENDING_PATH } from 'app/pages/activity-paths';
 import { ALERT_DEFAULT_SNOOZE_MS } from 'lib/alerts/constants';
 import { sanitizeAlertRoute } from 'lib/alerts/deep-link';
@@ -567,6 +567,10 @@ async function attachNotificationListeners(): Promise<void> {
         const extra = action.notification.extra as { type?: string; navigateTo?: string; alertId?: string } | undefined;
         if (extra?.type === 'note_received' && incomingNoteTapHandler?.() === true) return;
         if (extra?.navigateTo) {
+          if (extra.type !== 'note_received' && typeof extra.alertId === 'string' && extra.alertId) {
+            await handlePushAlertsActionEvent({ type: 'navigate', route: extra.navigateTo, alertId: extra.alertId });
+            return;
+          }
           await closeDappBrowserIfOpen();
 
           const rawTarget = extra.type === 'note_received' ? ACTIVITY_PENDING_PATH : extra.navigateTo;
