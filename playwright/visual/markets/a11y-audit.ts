@@ -197,7 +197,9 @@ async function measurePaintedContrast(page: Page, samples: ContrastSample[]): Pr
   }
 }
 
-export async function installClsObserver(page: { addInitScript: (script: () => void) => Promise<void> }): Promise<void> {
+export async function installClsObserver(page: {
+  addInitScript: (script: () => void) => Promise<unknown>;
+}): Promise<void> {
   await page.addInitScript(() => {
     const win = window as unknown as {
       __clsEntries?: Array<{ t: number; value: number }>;
