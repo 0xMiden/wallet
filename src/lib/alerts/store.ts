@@ -63,6 +63,7 @@ interface PersistedAlertsPayload {
   dismissedMismatchScopes: Record<string, boolean>;
   pendingMismatchAccount?: string | null;
   remoteSyncState: AlertsRemoteSyncState;
+  osSnoozeIntents: Record<string, OsSnoozeIntent>;
 }
 
 type AlertsData = Omit<
@@ -102,6 +103,7 @@ export interface AlertsStoreState {
   dismissedMismatchScopes: Record<string, boolean>;
   pendingMismatchAccount: string | null;
   remoteSyncState: AlertsRemoteSyncState;
+  osSnoozeIntents: Record<string, OsSnoozeIntent>;
 
   hydrate: () => Promise<void>;
   setPreferences: (
@@ -208,7 +210,8 @@ function createInitialData(): AlertsData {
     rearmState: {},
     dismissedMismatchScopes: {},
     pendingMismatchAccount: null,
-    remoteSyncState: defaultRemoteSyncState()
+    remoteSyncState: defaultRemoteSyncState(),
+    osSnoozeIntents: {}
   };
 }
 
@@ -385,10 +388,13 @@ function adoptStoredAlerts(raw: unknown): void {
 
 type DurableAlertsSnapshot = Pick<AlertsStoreState, 'rulesByScope' | 'preferences'> & { snapshotRevision: number };
 
-async function writeAlertsSnapshot(reserveRevision: boolean): Promise<DurableAlertsSnapshot | undefined> {
+async function writeAlertsSnapshot(
+  reserveRevision: boolean,
+  applyInTurn?: AlertsMutation
+): Promise<DurableAlertsSnapshot | undefined> {
   const started = lifecycleEpoch;
   return inStorageTurn(ALERTS_STORE_STORAGE_KEY, async () => {
-    if (started !== lifecycleEpoch || (!reserveRevision && pendingMutations.length === 0)) return;
+    if (started !== lifecycleEpoch || (!reserveRevision && !applyInTurn && pendingMutations.length === 0)) return;
     const storage = getStorageProvider();
     const raw = (await storage.get([ALERTS_STORE_STORAGE_KEY]))?.[ALERTS_STORE_STORAGE_KEY];
     if (started !== lifecycleEpoch) return;
@@ -398,7 +404,10 @@ async function writeAlertsSnapshot(reserveRevision: boolean): Promise<DurableAle
     }
 
     const completed = pendingMutations.length;
-    const data = rebaseMutations(normalizeCurrentEpoch(raw), pendingMutations);
+    const rebased = rebaseMutations(normalizeCurrentEpoch(raw), pendingMutations);
+    const patch = applyInTurn?.(rebased);
+    if (!reserveRevision && !completed && !patch) return;
+    const data = patch ? { ...rebased, ...patch } : rebased;
     const previous = storedMetadata(raw).snapshotRevision;
     const snapshotRevision = Math.max(
       typeof previous === 'number' && Number.isSafeInteger(previous) ? previous + 1 : 1,
@@ -409,7 +418,7 @@ async function writeAlertsSnapshot(reserveRevision: boolean): Promise<DurableAle
     if (started !== lifecycleEpoch) return;
 
     pendingMutations.splice(0, completed);
-    if (completed > 0)
+    if (completed > 0 || patch)
       publishRebasedAlerts(rebaseMutations(data, pendingMutations), useAlertsStore.getState().hydrated);
     return { rulesByScope: data.rulesByScope, preferences: data.preferences, snapshotRevision };
   });
@@ -579,7 +588,8 @@ function normalizePersistedPayload(raw: unknown): AlertsData {
       typeof data.pendingMismatchAccount === 'string' && data.pendingMismatchAccount.trim()
         ? data.pendingMismatchAccount.trim()
         : null,
-    remoteSyncState
+    remoteSyncState,
+    osSnoozeIntents: normalizeOsSnoozeIntents(data.osSnoozeIntents, Date.now())
   };
 }
 
@@ -602,6 +612,317 @@ function matchInboxSnoozeRule(state: AlertsData, scope: string, event: InboxSnoo
 
 export function findInboxSnoozeRule(scope: string, event: InboxSnoozeEvent): AlertRule | undefined {
   return matchInboxSnoozeRule(useAlertsStore.getState(), scope, event);
+}
+
+/** An OS Snooze held until the named inbox event is actually stored. */
+export interface OsSnoozeIntent {
+  eventId: string;
+  scope?: string;
+  ruleId?: string;
+  tappedAt: number;
+  claimToken?: string;
+  claimUntil?: number;
+  settled?: true;
+}
+
+export interface OsSnoozeEnqueue {
+  eventId: string;
+  scope?: string;
+  ruleId?: string;
+  tappedAt?: number;
+}
+
+export interface OsSnoozeRemoteClaim {
+  eventId: string;
+  scope: string;
+  ruleId: string;
+  ruleArmRev: number;
+  tappedAt: number;
+  claimToken: string;
+  claimUntil: number;
+}
+
+export type OsSnoozeClaimOutcome = 'applied' | 'stale' | 'retry';
+
+const OS_SNOOZE_CLAIM_LEASE_MS = 2 * 60 * 1000;
+
+export function splitAlertScopeKey(scope: string): { accountPublicKey: string; network: string } {
+  const sep = scope.lastIndexOf(':');
+  if (sep <= 0) return { accountPublicKey: 'anon', network: scope || 'testnet' };
+  return { accountPublicKey: scope.slice(0, sep), network: scope.slice(sep + 1) };
+}
+
+function osSnoozeRemainingMs(tappedAt: number, now: number): number {
+  return tappedAt + ALERT_DEFAULT_SNOOZE_MS - now;
+}
+
+function withoutOsSnoozeIntent(
+  intents: Record<string, OsSnoozeIntent>,
+  eventId: string
+): Record<string, OsSnoozeIntent> {
+  if (!intents[eventId]) return intents;
+  const next = { ...intents };
+  delete next[eventId];
+  return next;
+}
+
+function normalizeOsSnoozeIntents(raw: unknown, now: number): Record<string, OsSnoozeIntent> {
+  if (!raw || typeof raw !== 'object') return {};
+  const intents: Record<string, OsSnoozeIntent> = Object.create(null);
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!value || typeof value !== 'object') continue;
+    const intent = value as Partial<OsSnoozeIntent>;
+    const eventId = typeof intent.eventId === 'string' && intent.eventId.trim() ? intent.eventId.trim() : key.trim();
+    const tappedAt = intent.tappedAt;
+    if (!eventId || typeof tappedAt !== 'number' || !Number.isFinite(tappedAt) || tappedAt <= 0) continue;
+    if (osSnoozeRemainingMs(tappedAt, now) <= 0) continue;
+    const scope = typeof intent.scope === 'string' && intent.scope.trim() ? intent.scope : undefined;
+    const ruleId = typeof intent.ruleId === 'string' && intent.ruleId.trim() ? intent.ruleId : undefined;
+    const claimToken = typeof intent.claimToken === 'string' && intent.claimToken ? intent.claimToken : undefined;
+    const claimUntil =
+      typeof intent.claimUntil === 'number' && Number.isFinite(intent.claimUntil) ? intent.claimUntil : undefined;
+    intents[eventId] = {
+      eventId,
+      tappedAt,
+      ...(scope ? { scope } : {}),
+      ...(ruleId ? { ruleId } : {}),
+      ...(intent.settled === true ? { settled: true as const } : {}),
+      ...(claimToken && claimUntil !== undefined && claimUntil > now ? { claimToken, claimUntil } : {})
+    };
+  }
+  return intents;
+}
+
+function locateOsSnoozeInbox(
+  state: AlertsData,
+  eventId: string,
+  scope: string | undefined
+): { scope: string; item: AlertInboxItem } | null {
+  if (scope) {
+    const item = state.inboxByScope[scope]?.find(entry => entry.id === eventId);
+    return item ? { scope, item } : null;
+  }
+  const hits: Array<{ scope: string; item: AlertInboxItem }> = [];
+  for (const [key, list] of Object.entries(state.inboxByScope)) {
+    const item = list.find(entry => entry.id === eventId);
+    if (!item) continue;
+    hits.push({ scope: key, item });
+    if (hits.length > 1) return null;
+  }
+  return hits[0] ?? null;
+}
+
+function osSnoozeRuleIdsConflict(state: AlertsData, scope: string, left?: string, right?: string): boolean {
+  if (!left || !right || left === right) return false;
+  return !(state.rulesByScope[scope] ?? []).some(
+    rule => (rule.id === left || rule.remoteRuleId === left) && (rule.id === right || rule.remoteRuleId === right)
+  );
+}
+
+function osSnoozeLocalRule(state: AlertsData, scope: string, ruleId: string | undefined): boolean {
+  if (!ruleId) return false;
+  return (state.rulesByScope[scope] ?? []).some(rule => rule.id === ruleId || rule.remoteRuleId === ruleId);
+}
+
+function withInboxSnooze(
+  state: AlertsData,
+  scope: string,
+  event: InboxSnoozeEvent,
+  durationMs: number,
+  now: number
+): Partial<AlertsData> | undefined {
+  if (!event.ruleId || !(event.createdAt > 0) || !(durationMs > 0)) return;
+  const rules = state.rulesByScope[scope];
+  const current = matchInboxSnoozeRule(state, scope, event);
+  if (!rules || !current) return;
+  const revision = nextRuleRevision(state.ruleSequence);
+  const patch = {
+    snoozedUntilMs: now + durationMs,
+    updatedAt: now,
+    clientRevision: revision,
+    editedAt: now,
+    armRevision: current.armRevision ?? revision
+  };
+  return {
+    ...replaceScopedRules(
+      state,
+      scope,
+      rules.map(rule => (rule.id === current.id ? { ...rule, ...patch } : rule))
+    ),
+    ruleSequence: Math.max(state.ruleSequence, revision)
+  };
+}
+
+function enqueueOsSnooze(state: AlertsData, enqueue: OsSnoozeEnqueue, now: number): AlertsData {
+  const eventId = enqueue.eventId.trim();
+  if (!eventId) return state;
+  const tappedAt = typeof enqueue.tappedAt === 'number' && enqueue.tappedAt > 0 ? enqueue.tappedAt : now;
+  const existing = Object.hasOwn(state.osSnoozeIntents, eventId) ? state.osSnoozeIntents[eventId] : undefined;
+  if (existing && osSnoozeRemainingMs(existing.tappedAt, now) > 0) {
+    const scope = existing.scope ?? enqueue.scope;
+    const ruleId = existing.ruleId ?? enqueue.ruleId;
+    if (scope === existing.scope && ruleId === existing.ruleId) return state;
+    return {
+      ...state,
+      osSnoozeIntents: {
+        ...state.osSnoozeIntents,
+        [eventId]: {
+          ...existing,
+          ...(scope ? { scope } : {}),
+          ...(ruleId ? { ruleId } : {})
+        }
+      }
+    };
+  }
+  const scope = enqueue.scope;
+  const ruleId = enqueue.ruleId;
+  return {
+    ...state,
+    osSnoozeIntents: {
+      ...state.osSnoozeIntents,
+      [eventId]: { eventId, tappedAt, ...(scope ? { scope } : {}), ...(ruleId ? { ruleId } : {}) }
+    }
+  };
+}
+
+function stepOsSnooze(
+  state: AlertsData,
+  intent: OsSnoozeIntent,
+  now: number,
+  canClaimRemote: (scope: string) => boolean
+): { intents: Record<string, OsSnoozeIntent>; patch?: Partial<AlertsData>; claim?: OsSnoozeRemoteClaim } | undefined {
+  if (osSnoozeRemainingMs(intent.tappedAt, now) <= 0) {
+    return { intents: withoutOsSnoozeIntent(state.osSnoozeIntents, intent.eventId) };
+  }
+  if (intent.settled || (intent.claimToken && intent.claimUntil !== undefined && intent.claimUntil > now)) return;
+  const located = locateOsSnoozeInbox(state, intent.eventId, intent.scope);
+  if (!located) return;
+  const { scope, item } = located;
+  if (osSnoozeRuleIdsConflict(state, scope, intent.ruleId, item.ruleId)) {
+    return { intents: withoutOsSnoozeIntent(state.osSnoozeIntents, intent.eventId) };
+  }
+  const ruleId = item.ruleId ?? intent.ruleId;
+  if (!ruleId || !Number.isFinite(item.createdAt) || item.createdAt <= 0 || item.remoteEventTimeUnknown) return;
+  const event: InboxSnoozeEvent = { ruleId, ruleArmRev: item.ruleArmRev, createdAt: item.createdAt };
+  if (osSnoozeLocalRule(state, scope, ruleId) || osSnoozeLocalRule(state, scope, intent.ruleId)) {
+    const snoozed = withInboxSnooze(state, scope, event, osSnoozeRemainingMs(intent.tappedAt, now), now);
+    if (!snoozed) return { intents: withoutOsSnoozeIntent(state.osSnoozeIntents, intent.eventId) };
+    return { intents: withoutOsSnoozeIntent(state.osSnoozeIntents, intent.eventId), patch: snoozed };
+  }
+  const arm = item.ruleArmRev;
+  if (typeof arm !== 'number' || !Number.isSafeInteger(arm) || arm < 1 || !canClaimRemote(scope)) return;
+  const claimToken = crypto.randomUUID();
+  const claimUntil = now + OS_SNOOZE_CLAIM_LEASE_MS;
+  return {
+    intents: {
+      ...state.osSnoozeIntents,
+      [intent.eventId]: { ...intent, scope, ruleId, claimToken, claimUntil }
+    },
+    claim: {
+      eventId: intent.eventId,
+      scope,
+      ruleId,
+      ruleArmRev: arm,
+      tappedAt: intent.tappedAt,
+      claimToken,
+      claimUntil
+    }
+  };
+}
+
+function planOsSnoozes(
+  state: AlertsData,
+  now: number,
+  canClaimRemote: (scope: string) => boolean
+): { patch?: Partial<AlertsData>; claims: OsSnoozeRemoteClaim[] } {
+  let next = state;
+  const claims: OsSnoozeRemoteClaim[] = [];
+  for (const intent of Object.values(next.osSnoozeIntents)) {
+    const current = next.osSnoozeIntents[intent.eventId];
+    if (!current) continue;
+    const step = stepOsSnooze(next, current, now, canClaimRemote);
+    if (!step) continue;
+    if (step.claim) claims.push(step.claim);
+    next = { ...next, ...step.patch, osSnoozeIntents: step.intents };
+  }
+  if (
+    next.osSnoozeIntents === state.osSnoozeIntents &&
+    next.rulesByScope === state.rulesByScope &&
+    next.ruleSequence === state.ruleSequence
+  ) {
+    return { claims: [] };
+  }
+  return {
+    claims,
+    patch: {
+      osSnoozeIntents: next.osSnoozeIntents,
+      rulesByScope: next.rulesByScope,
+      rearmState: next.rearmState,
+      ruleSequence: next.ruleSequence
+    }
+  };
+}
+
+export async function syncOsSnoozes(
+  enqueue?: OsSnoozeEnqueue,
+  now = Date.now(),
+  canClaimRemote: (scope: string) => boolean = () => true
+): Promise<OsSnoozeRemoteClaim[]> {
+  if (enqueue?.eventId) {
+    mutateAlerts(state => {
+      const next = enqueueOsSnooze(state, enqueue, now);
+      return next === state ? undefined : { osSnoozeIntents: next.osSnoozeIntents };
+    });
+  }
+  let claims: OsSnoozeRemoteClaim[] = [];
+  const persisted = await writeAlertsSnapshot(false, state => {
+    const planned = planOsSnoozes(state, now, canClaimRemote);
+    claims = planned.claims;
+    return planned.patch;
+  }).catch(() => undefined);
+  return persisted ? claims : [];
+}
+
+export async function finishOsSnoozeClaim(
+  eventId: string,
+  token: string,
+  outcome: OsSnoozeClaimOutcome,
+  now = Date.now()
+): Promise<void> {
+  await writeAlertsSnapshot(false, state => {
+    const current = state.osSnoozeIntents[eventId];
+    if (!current || current.claimToken !== token) return;
+    const next = { ...state.osSnoozeIntents };
+    if (osSnoozeRemainingMs(current.tappedAt, now) <= 0) {
+      delete next[eventId];
+    } else {
+      next[eventId] = {
+        ...current,
+        claimToken: undefined,
+        claimUntil: undefined,
+        ...(outcome === 'retry' ? {} : { settled: true })
+      };
+    }
+    return { osSnoozeIntents: next };
+  }).catch(() => undefined);
+}
+
+/** Scope known from one local rule, otherwise the single inbox row for this event. */
+export function resolveOsSnoozeTarget(alertId: string, explicitRuleId?: string): { scope?: string; ruleId?: string } {
+  const state = useAlertsStore.getState();
+  if (explicitRuleId) {
+    const scopes = Object.entries(state.rulesByScope).filter(([, rules]) =>
+      rules.some(rule => rule.id === explicitRuleId)
+    );
+    if (scopes.length === 1) return { scope: scopes[0]?.[0], ruleId: explicitRuleId };
+  }
+  const hits: Array<{ scope: string; ruleId?: string }> = [];
+  for (const [scope, list] of Object.entries(state.inboxByScope)) {
+    const item = list.find(entry => entry.id === alertId);
+    if (item) hits.push({ scope, ruleId: explicitRuleId ?? item.ruleId });
+  }
+  if (hits.length === 1) return { scope: hits[0]?.scope, ruleId: hits[0]?.ruleId };
+  return { ruleId: explicitRuleId };
 }
 
 function replaceScopedRules(state: AlertsData, scope: string, rules: AlertRule[]) {
