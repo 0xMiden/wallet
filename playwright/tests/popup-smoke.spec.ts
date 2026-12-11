@@ -1,25 +1,9 @@
 import type { BrowserContext } from '@playwright/test';
 import { createHash } from 'node:crypto';
 
-const knownStartupOrigins = new Map([
-  ['https://api.web3modal.org', 'reown-api'],
-  ['https://rpc.walletconnect.org', 'walletconnect-rpc'],
-  ['https://pulse.walletconnect.org', 'walletconnect-pulse'],
-  ['https://api.reown.com', 'reown-service']
-]);
-
-const summarizeStartupFetch = (rawUrl: string) => {
-  const url = new URL(rawUrl);
-  const fingerprint = createHash('sha256').update(url.origin + url.pathname).digest('hex').slice(0, 12);
-  const route = ['/appkit/v1/config', '/appkit/v1/project-limits', '/projects/v1/origins'].includes(url.pathname)
-    ? url.pathname
-    : 'other-route';
-  return [knownStartupOrigins.get(url.origin) ?? 'other-origin', route, fingerprint].join(' ');
-};
-
-
-import { openImportTypeScreen } from '../e2e/helpers/onboarding-entry';
+import { allocatorHealthResponse, allocatorRecipientResponse } from '../e2e/helpers/fake-epoch-allocator';
 import { passImportConfirmation } from '../e2e/helpers/onboarding-confirmation';
+import { openImportTypeScreen } from '../e2e/helpers/onboarding-entry';
 import { dismissTelemetryConsent } from '../e2e/helpers/telemetry-consent';
 import { expect, test } from '../fixtures/extension';
 
@@ -107,12 +91,15 @@ test.describe('Fullpage UI', () => {
       'http://127.0.0.1:8551/v1/eligibility'
     );
 
+    extensionContext.on('response', response => {
+      if (response.status() < 400 || response.request().resourceType() !== 'fetch') return;
+      const url = new URL(response.url());
+      const identity = createHash('sha256').update(url.origin + url.pathname).digest('hex').slice(0, 12);
+      console.log(`startup HTTP ${response.status()} ${identity} source=${response.request().serviceWorker() ? 'worker' : 'frame'} forwarded=${response.fromServiceWorker()}`);
+    });
     extensionContext.on('page', page => {
       page.on('response', response => {
         const status = response.status();
-        if (response.request().resourceType() === 'fetch' && response.url().startsWith('https://')) {
-          console.log(`fullpage startup ${status} ${summarizeStartupFetch(response.url())}`);
-        }
         if (status < 400) return;
         const location = safeRequestLocation(response.url());
         if (status === 404 && missing.length < 8) missing.push(location);
@@ -135,6 +122,22 @@ test.describe('Fullpage UI', () => {
     });
 
     const page = await extensionContext.newPage();
+    // Startup probes Epoch even when the extension uses a mock chain.
+    const epochResponses = {
+      '/health': allocatorHealthResponse(),
+      '/miden-recipient': allocatorRecipientResponse()
+    };
+    for (const [path, json] of Object.entries(epochResponses)) {
+      await extensionContext.route(
+        url => url.origin === 'https://testnet-dev.epochprotocol.xyz' && url.pathname === path,
+        route => {
+          const request = route.request();
+          if (request.method() !== 'GET') return route.continue();
+          console.log(`Epoch fixture ${path} source=${request.serviceWorker() ? 'worker' : 'frame'}`);
+          return route.fulfill({ json, headers: { 'access-control-allow-origin': '*' } });
+        }
+      );
+    }
     await page.goto(fullpageUrl, { waitUntil: 'domcontentloaded' });
 
     await expect(page).toHaveTitle('Miden Wallet');
