@@ -316,11 +316,11 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
   }, [activeTierUp, tierUpHovered, scheduleTimer, clearTimer]);
 
   const activeSeasonId = projectedState?.seasonId;
-  const highWaterNowMs = projectedState?.highWaterNowMs;
+  const recapNowMs = projectedState && Math.max(projectedState.updatedAt, projectedState.highWaterNowMs);
   const unseenArchive = useMemo(() => {
     if (activeTierUp) return null;
     const latest = projectedArchives.reduce<SeasonArchive | undefined>((newest, archive) => {
-      if (archive.seasonId === activeSeasonId || (highWaterNowMs !== undefined && archive.endsAt > highWaterNowMs)) {
+      if (archive.seasonId === activeSeasonId || (recapNowMs !== null && archive.endsAt > recapNowMs)) {
         return newest;
       }
       return !newest ||
@@ -333,7 +333,7 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
     if (prefs.lastSeenRecapSeasonId === latest.seasonId) return null;
     if (dismissedRecapId === latest.seasonId) return null;
     return latest;
-  }, [activeTierUp, activeSeasonId, highWaterNowMs, projectedArchives, prefs.lastSeenRecapSeasonId, dismissedRecapId]);
+  }, [activeTierUp, activeSeasonId, recapNowMs, projectedArchives, prefs.lastSeenRecapSeasonId, dismissedRecapId]);
 
   const handleTabChange = useCallback(
     (nextTab: RewardsTab) => {

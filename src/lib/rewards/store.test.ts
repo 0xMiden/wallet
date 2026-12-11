@@ -31,6 +31,7 @@ jest.mock('lib/storage-cleared', () => ({
 }));
 
 const initialStorageChangedCalls = [...jest.mocked(onStorageChanged).mock.calls];
+const clearStorage = jest.mocked(onStorageCleared).mock.calls[0]![0];
 
 describe('rewards/store', () => {
   beforeEach(() => {
@@ -250,13 +251,18 @@ describe('rewards/store', () => {
     jest.mocked(putToStorage).mockRejectedValueOnce(new Error('quota exceeded'));
     await useRewardsStore.getState().setPrefs({ lastViewedSeasonId: 'season-3' });
     expect(useRewardsStore.getState().lastError).toBe('quota exceeded');
+  });
 
-    // Grab module-level listener hooks before clearAllMocks clears call logs? Re-verify via captured calls in module init:
+  it('dispatches registered reset hooks when storage is cleared and stops after unsubscribe', () => {
     const hook = jest.fn();
-    const unsub1 = registerRewardsResetHook(hook);
-    expect(typeof onStorageCleared).toBe('function');
-    expect(typeof onStorageChanged).toBe('function');
-    unsub1();
+    const unsubscribe = registerRewardsResetHook(hook);
+
+    clearStorage();
+    expect(hook).toHaveBeenCalledTimes(1);
+
+    unsubscribe();
+    clearStorage();
+    expect(hook).toHaveBeenCalledTimes(1);
   });
 
   it('discards stale async hydrate writes after resetMemory or a newer hydrate overlaps', async () => {
