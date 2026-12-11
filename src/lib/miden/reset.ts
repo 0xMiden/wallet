@@ -56,17 +56,23 @@ const DEVELOPER_RESET_KEPT_KEYS: readonly string[] = PRESERVED_STORAGE_KEYS.filt
   key => key !== ENDPOINT_OVERRIDE_STORAGE_KEY && !BRIDGE_CONFIG_DOCUMENT_KEYS.includes(key)
 );
 
-async function withAlertsResetFence(keep: readonly string[], wipe: (kept: readonly string[]) => Promise<void>) {
+async function withAlertsResetFence(
+  keep: readonly string[],
+  prepareWipe: (kept: readonly string[]) => Promise<() => void | Promise<void>>
+) {
   await inStorageTurn(ALERTS_STORE_STORAGE_KEY, async () => {
-    if (keep.includes(ALERTS_STORE_STORAGE_KEY)) return wipe(keep);
-    const storageEpoch = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte =>
-      byte.toString(16).padStart(2, '0')
-    ).join('');
-    // An old writer can resume before receiving the wipe notification, even when no alerts were saved before the wipe.
-    await getStorageProvider().set({
-      [ALERTS_STORE_STORAGE_KEY]: { version: 1, storageEpoch, pendingMismatchAccount: null }
-    });
-    await wipe([...keep, ALERTS_STORE_STORAGE_KEY]);
+    const keepsAlerts = keep.includes(ALERTS_STORE_STORAGE_KEY);
+    const wipe = await prepareWipe(keepsAlerts ? keep : [...keep, ALERTS_STORE_STORAGE_KEY]);
+    if (!keepsAlerts) {
+      const storageEpoch = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte =>
+        byte.toString(16).padStart(2, '0')
+      ).join('');
+      // Fence old writers after preflight succeeds, before any Wallet keys are removed.
+      await getStorageProvider().set({
+        [ALERTS_STORE_STORAGE_KEY]: { version: 1, storageEpoch, pendingMismatchAccount: null }
+      });
+    }
+    await wipe();
   });
 }
 
@@ -87,18 +93,17 @@ async function clearPlatformKeyValueStorage(keep: readonly string[]): Promise<vo
           if (isMobile()) {
             const { Preferences } = await import('@capacitor/preferences');
             const { keys } = await Preferences.keys();
-            for (const key of keys) {
-              if (!kept.includes(key)) await Preferences.remove({ key });
-            }
-          } else if (isDesktop()) {
-            removeLocalStorageExcept(kept);
-          } else {
-            const browser = await import('webextension-polyfill');
-            const doomed = Object.keys(await browser.default.storage.local.get(null)).filter(
-              key => !kept.includes(key)
-            );
-            if (doomed.length > 0) await browser.default.storage.local.remove(doomed);
+            const doomed = keys.filter(key => !kept.includes(key));
+            return async () => {
+              for (const key of doomed) await Preferences.remove({ key });
+            };
           }
+          if (isDesktop()) return () => removeLocalStorageExcept(kept);
+          const browser = await import('webextension-polyfill');
+          const doomed = Object.keys(await browser.default.storage.local.get(null)).filter(key => !kept.includes(key));
+          return async () => {
+            if (doomed.length > 0) await browser.default.storage.local.remove(doomed);
+          };
         });
       }
     } finally {
@@ -256,7 +261,7 @@ async function runClientStorageCleanup(preserveDesktopKeys: boolean, clearBackup
   const wipe = async () => {
     try {
       if (isDesktop() && !preserveDesktopKeys) {
-        await withAlertsResetFence(PRESERVED_STORAGE_KEYS, async kept => removeLocalStorageExcept(kept));
+        await withAlertsResetFence(PRESERVED_STORAGE_KEYS, async kept => () => removeLocalStorageExcept(kept));
       } else {
         removeLocalStorageExcept(PRESERVED_STORAGE_KEYS, preserveDesktopKeys);
       }

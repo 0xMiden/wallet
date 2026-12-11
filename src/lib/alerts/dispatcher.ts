@@ -14,9 +14,12 @@ import {
   claimLocalAlertDelivery,
   finishOsSnoozeClaim,
   inCurrentAlertsStorageTurn,
+  persistAlertsInboxForAcknowledgement,
+  resolveOsSnoozeTarget,
   splitAlertScopeKey,
   syncOsSnoozes,
   useAlertsStore,
+  type LocalAlertRuleOutcome,
   type OsSnoozeEnqueue,
   type OsSnoozeRemoteClaim
 } from './store';
@@ -35,6 +38,7 @@ export interface PlatformNotificationPayload {
   title: string;
   body: string;
   route: string;
+  kind?: AlertInboxItem['kind'];
   category: AlertCategory;
   severity: AlertSeverity;
   channelId: string;
@@ -172,10 +176,21 @@ function syncUnreadBadge(scope: string): void {
 
 export async function dispatchAlertEvent(
   input: AlertDispatchInput & { ruleArmRev?: number },
-  options?: { nowMs?: number; fallbackSink?: PlatformNotificationSink }
+  options?: {
+    nowMs?: number;
+    fallbackSink?: PlatformNotificationSink;
+    ruleOutcome?: LocalAlertRuleOutcome;
+    canDeliver?: () => boolean;
+  }
 ): Promise<DispatchAlertResult> {
   const nowMs = options?.nowMs ?? Date.now();
   const runtime = getAlertsRuntimeContext();
+  const canCommit = () =>
+    runtime.accountPublicKey === runtimeAccountPublicKey &&
+    runtime.network === runtimeNetwork &&
+    runtime.locked === runtimeLocked &&
+    options?.canDeliver?.() !== false;
+  if (!canCommit()) return { status: 'suppressed_unavailable' };
 
   const accountPublicKey = input.accountPublicKey ?? runtimeAccountPublicKey ?? undefined;
   const network = input.network || runtimeNetwork;
@@ -212,14 +227,14 @@ export async function dispatchAlertEvent(
     createdAt: nowMs
   };
 
-  const claim = await claimLocalAlertDelivery(scope, item, input.cooldownMs ?? 0, Boolean(input.bypassCooldown));
+  const claim = await claimLocalAlertDelivery(scope, item, input.cooldownMs ?? 0, Boolean(input.bypassCooldown), {
+    ruleOutcome: options?.ruleOutcome,
+    canCommit
+  });
   if (claim.status !== 'claimed') return { status: claim.status };
 
   const isCurrent = () =>
-    runtime.accountPublicKey === runtimeAccountPublicKey &&
-    runtime.network === runtimeNetwork &&
-    runtime.locked === runtimeLocked &&
-    Boolean(useAlertsStore.getState().inboxByScope[scope]?.some(candidate => candidate.id === item.id));
+    canCommit() && Boolean(useAlertsStore.getState().inboxByScope[scope]?.some(candidate => candidate.id === item.id));
   const stillStored = await inCurrentAlertsStorageTurn(async () => isCurrent()).catch(() => false);
   if (!stillStored || !isCurrent()) return { status: 'suppressed_unavailable' };
 
@@ -246,6 +261,7 @@ export async function dispatchAlertEvent(
           title: osCopy.title,
           body: osCopy.body,
           route,
+          kind: item.kind,
           category: input.category,
           severity: input.severity,
           channelId: resolveChannelId(input.category, input.severity),
@@ -305,6 +321,7 @@ export async function notifyIngestedAlertEvent(
         title: osCopy.title,
         body: osCopy.body,
         route: sanitizeAlertRoute(item.route),
+        kind: item.kind,
         category: item.category,
         severity: item.severity,
         channelId: resolveChannelId(item.category, item.severity),
@@ -317,7 +334,16 @@ export async function notifyIngestedAlertEvent(
         silent: item.severity === 'silent'
       };
       if (options?.canDeliver) {
-        if (options.canDeliver()) await platformSink(payload, options.canDeliver);
+        const canDeliver = () => {
+          const { preferences: live } = useAlertsStore.getState();
+          return (
+            options.canDeliver?.() === true &&
+            live.enabled &&
+            live.categories[item.category] &&
+            !isOsDeliverySuppressed(live, item.severity, options.nowMs ?? Date.now())
+          );
+        };
+        if (canDeliver()) await platformSink(payload, canDeliver);
       } else {
         await platformSink(payload);
       }
@@ -341,24 +367,31 @@ export async function handleAlertNotificationTap(params: {
   onNavigate?: (route: string) => void;
 }): Promise<{ destination: string; deferredUntilUnlock: boolean }> {
   const safeRoute = bindMarginAlertRoute(params.route, params.alertId);
+  const store = useAlertsStore.getState();
+  if (params.alertId && !store.hydrated) await store.hydrate();
   const locked = params.isLocked ?? runtimeLocked;
-  const scope = buildAlertScopeKey(params.accountPublicKey ?? runtimeAccountPublicKey, runtimeNetwork);
+  const scope = params.alertId ? resolveOsSnoozeTarget(params.alertId).scope : undefined;
+  const originAccount = scope ? splitAlertScopeKey(scope).accountPublicKey : undefined;
+  const accountPublicKey = params.accountPublicKey ?? (originAccount === 'anon' ? undefined : originAccount);
 
-  if (params.alertId) {
+  if (params.alertId && scope) {
     useAlertsStore.getState().markInboxRead(scope, params.alertId);
-    syncUnreadBadge(scope);
+    syncUnreadBadge(buildAlertScopeKey(runtimeAccountPublicKey, runtimeNetwork));
   }
 
   if (locked) {
     await setPendingAlertDeepLink({
       route: safeRoute,
-      ...(params.accountPublicKey ? { accountPublicKey: params.accountPublicKey } : {}),
+      ...(accountPublicKey ? { accountPublicKey } : {}),
       ...(params.alertId ? { alertId: params.alertId } : {})
     });
     return { destination: safeRoute, deferredUntilUnlock: true };
   }
 
   if (safeRoute !== '/' && params.onNavigate) {
+    if (accountPublicKey && runtimeAccountPublicKey && accountPublicKey !== runtimeAccountPublicKey) {
+      useAlertsStore.getState().setPendingMismatchAccount(accountPublicKey);
+    }
     params.onNavigate(safeRoute);
   }
   return { destination: safeRoute, deferredUntilUnlock: false };
@@ -530,11 +563,17 @@ export function ingestRemoteInboxItem(
   return item;
 }
 
+export interface StagedRemoteInboxItem {
+  scope: string;
+  item: AlertInboxItem;
+  notify: boolean;
+}
+
 export function stageRemoteInboxItem(
   raw: RawRemoteInboxEvent,
   decryptedPayload: Record<string, unknown> | null,
   scopeRefs: ReadonlyMap<string, LocalAccountScope>
-): { scope: string; item: AlertInboxItem; notify: boolean } | null {
+): StagedRemoteInboxItem | null {
   if (raw.e2eeEnvelope && !decryptedPayload) return null;
   const rulesByScope = useAlertsStore.getState().rulesByScope;
   const target = resolveRemoteInboxScope(raw, rulesByScope, scopeRefs);
@@ -543,6 +582,28 @@ export function stageRemoteInboxItem(
   const existed = (useAlertsStore.getState().inboxByScope[scope] ?? []).some(item => item.id === raw.id);
   const item = ingestRemoteInboxItem(raw, decryptedPayload, target);
   return { scope, item, notify: !existed };
+}
+
+export async function persistRemoteInboxPage(
+  staged: readonly StagedRemoteInboxItem[],
+  canDeliver: () => boolean,
+  showNotifications = true
+): Promise<string[]> {
+  const persisted = await persistAlertsInboxForAcknowledgement(
+    staged.map(({ scope, item }) => ({ scope, expected: item }))
+  );
+  if (showNotifications) {
+    const visible = new Set(persisted);
+    for (const { item, notify } of staged) {
+      if (!canDeliver()) break;
+      if (!notify || !visible.delete(item.id)) continue;
+      await notifyIngestedAlertEvent(item, {
+        isPublicMarketAlert: item.category === 'prices' || item.kind === 'prediction_odds',
+        canDeliver
+      });
+    }
+  }
+  return persisted;
 }
 
 function legacyOneShotFireIsCurrent(rule: AlertRule, createdAt: number | undefined): boolean {
@@ -641,10 +702,10 @@ async function executeOsSnoozeClaim(claim: OsSnoozeRemoteClaim, api: OsSnoozeApi
     await finishOsSnoozeClaim(claim.eventId, claim.claimToken, 'stale');
     return;
   }
-  let applied = false;
+  let disposition: 'retry' | 'stale' | 'applied' = 'retry';
   try {
     if (isCurrentWalletScope()) {
-      applied = await api.sharedAlertsApiClient.snoozeRule(
+      const result = await api.sharedAlertsApiClient.snoozeRuleOutcome(
         {
           remoteConfig: getBridgeConfigSnapshot(),
           preferences: useAlertsStore.getState().preferences,
@@ -658,11 +719,13 @@ async function executeOsSnoozeClaim(claim: OsSnoozeRemoteClaim, api: OsSnoozeApi
         undefined,
         claim.ruleArmRev
       );
+      if (result === 'applied') disposition = 'applied';
+      if (result === 'rejected') disposition = 'stale';
     }
   } catch {
     // The alarm can reclaim this intent before the original deadline.
   }
-  await finishOsSnoozeClaim(claim.eventId, claim.claimToken, applied ? 'applied' : 'retry');
+  await finishOsSnoozeClaim(claim.eventId, claim.claimToken, disposition);
 }
 
 export async function settlePendingOsSnoozes(enqueue?: OsSnoozeEnqueue): Promise<void> {

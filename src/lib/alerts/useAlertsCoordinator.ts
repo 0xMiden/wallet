@@ -58,9 +58,10 @@ import { tAlert } from './copy';
 import {
   cacheAccountScopeRefs,
   dispatchAlertEvent,
-  notifyIngestedAlertEvent,
+  persistRemoteInboxPage,
   setAlertsRuntimeContext,
-  stageRemoteInboxItem
+  stageRemoteInboxItem,
+  type StagedRemoteInboxItem
 } from './dispatcher';
 import {
   buildMarginHealthDispatch,
@@ -76,9 +77,7 @@ import {
   buildAlertScopeKey,
   captureDurableAlertsSnapshot,
   ensureAlertsStorageListener,
-  persistAlertsInboxForAcknowledgement,
-  useAlertsStore,
-  type InboxAckExpectation
+  useAlertsStore
 } from './store';
 import type { AlertPreferences, AlertRule, PendingAlertDeepLink } from './types';
 
@@ -260,8 +259,10 @@ function applyRuleEvaluationOutcome(
   scope: string,
   rule: AlertRule,
   outcome: ReturnType<typeof evaluateSpotPriceRule>,
-  nowMs: number
+  nowMs: number,
+  canDeliver?: () => boolean
 ): void {
+  if (canDeliver?.() === false) return;
   const status = outcome.nextStatus !== rule.status ? outcome.nextStatus : undefined;
   const patch = { ...(status ? { status } : {}), updatedAt: nowMs };
   if (!outcome.dispatch) {
@@ -272,25 +273,10 @@ function applyRuleEvaluationOutcome(
     return;
   }
 
-  void dispatchAlertEvent({ ...outcome.dispatch, ruleArmRev: rule.armRevision }, { nowMs })
-    .then(result => {
-      if (!result.item || (result.status !== 'dispatched' && result.status !== 'inbox_only_quiet')) return;
-      const store = useAlertsStore.getState();
-      const current = store.rulesByScope[scope]?.find(item => item.id === rule.id);
-      if (!current) return;
-      store.applyRuleOutcome(
-        scope,
-        rule,
-        {
-          ...patch,
-          updatedAt: Math.max(current.updatedAt, nowMs),
-          lastTriggeredAt: Math.max(current.lastTriggeredAt ?? nowMs, nowMs),
-          triggerCount: current.triggerCount + 1
-        },
-        outcome.nextArmed
-      );
-    })
-    .catch(() => undefined);
+  void dispatchAlertEvent(
+    { ...outcome.dispatch, ruleArmRev: rule.armRevision },
+    { nowMs, canDeliver, ruleOutcome: { observed: rule, nextStatus: status, nextArmed: outcome.nextArmed } }
+  ).catch(() => undefined);
 }
 
 export function evaluateActiveSpotRules(scope: string, spotUpdatedAtMs: number, nowMs = Date.now()): void {
@@ -609,6 +595,7 @@ export function useAlertsCoordinator(): void {
   );
 
   const prevRuleSigRef = useRef<string>('');
+  const pausedRulesRef = useRef<{ binding: string; revisions: Map<string, number> }>();
   const remoteLifecycleChainRef = useRef<Promise<void>>(Promise.resolve());
   const inboxContinuationRef = useRef<{ binding: string; continuation: RemoteInboxContinuation } | undefined>(
     undefined
@@ -1297,11 +1284,40 @@ export function useAlertsCoordinator(): void {
               if (store.remoteSyncState.lastError !== REMOTE_RULE_LIMIT_ERROR) {
                 store.setRemoteSyncState({ lastError: REMOTE_RULE_LIMIT_ERROR });
               }
+              const { deviceId, registrationId } = registration;
+              if (deviceId && registrationId) {
+                const binding = JSON.stringify([registration.registeredEndpoint, deviceId, registrationId]);
+                if (pausedRulesRef.current?.binding !== binding) {
+                  pausedRulesRef.current = { binding, revisions: new Map() };
+                }
+                const { revisions } = pausedRulesRef.current;
+                let remaining = MAX_REMOTE_RULES_PER_PROFILE;
+                for (const rule of capturedRules) {
+                  if (remaining <= 0 || !stillFetchingForRegistration()) break;
+                  const revision = rule.clientRevision;
+                  if (
+                    rule.status !== 'paused' ||
+                    revision === undefined ||
+                    (rule.editedAt ?? rule.updatedAt) < (registration.lastSyncAt ?? 0) ||
+                    revisions.get(rule.id) === revision
+                  ) {
+                    continue;
+                  }
+                  remaining -= 1;
+                  const outcome = await sharedAlertsApiClient.pauseRule(syncContext, rule.id, {
+                    deviceId,
+                    registrationId,
+                    clientRevision: revision
+                  });
+                  if (outcome) revisions.set(rule.id, revision);
+                }
+              }
             } else {
               const sync = await sharedAlertsApiClient.syncRules(syncContext, capturedRules);
               if (!stillFetchingForRegistration() || sync?.skipped === 'stale_registration') return;
               if (!sync?.skipped) {
                 prevRuleSigRef.current = stableRulesSignature(capturedRules, incompleteWatchCategories);
+                pausedRulesRef.current = undefined;
               }
             }
           }
@@ -1330,7 +1346,7 @@ export function useAlertsCoordinator(): void {
                 active,
                 accountRefForPublicKey
               );
-              const accepted: InboxAckExpectation[] = [];
+              const accepted: StagedRemoteInboxItem[] = [];
               for (const rawItem of inboxRes.items) {
                 let decrypted: Record<string, unknown> | null = null;
                 if (rawItem.e2eeEnvelope && profileId && deviceId) {
@@ -1343,15 +1359,10 @@ export function useAlertsCoordinator(): void {
                 if (!stillFetchingForRegistration()) return;
                 const staged = stageRemoteInboxItem(rawItem, decrypted, scopeRefs);
                 if (!staged) continue;
-                if (staged.notify && isDesktop()) {
-                  await notifyIngestedAlertEvent(staged.item, {
-                    isPublicMarketAlert: rawItem.category === 'prices' || rawItem.kind === 'prediction_odds'
-                  });
-                }
-                accepted.push({ scope: staged.scope, expected: staged.item });
+                accepted.push(staged);
               }
               if (accepted.length > 0 && stillFetchingForRegistration()) {
-                const persistedIds = await persistAlertsInboxForAcknowledgement(accepted);
+                const persistedIds = await persistRemoteInboxPage(accepted, stillFetchingForRegistration, isDesktop());
                 if (persistedIds.length && stillFetchingForRegistration()) {
                   await sharedAlertsApiClient.ackInbox(inboxContext, persistedIds);
                 }

@@ -12,6 +12,7 @@ import {
   MAX_DEVICES_PER_PROFILE,
   MAX_RULES_PER_PROFILE,
   parseRuleRevision,
+  validateDeviceId,
   validateDevicePayload,
   validateRuleId,
   validateRuleInput
@@ -733,6 +734,37 @@ export async function routeRequest(
       return reply({ deleted: true });
     }
 
+    if (method === 'POST' && path.startsWith('/v1/rules/') && path.endsWith('/pause')) {
+      const ruleId = validateRuleId(safeDecodeParam(path.slice('/v1/rules/'.length, -'/pause'.length)));
+      const body = await readJsonBody(req);
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        throw new HttpError(400, 'invalid_body', 'Invalid rule pause payload');
+      }
+      const deviceId = validateDeviceId('deviceId' in body ? body.deviceId : undefined);
+      const registrationId = 'registrationId' in body ? body.registrationId : undefined;
+      if (typeof registrationId !== 'string' || !REGISTRATION_ID_RE.test(registrationId)) {
+        throw new HttpError(400, 'invalid_registration_id', 'Invalid registration ID for a rule pause');
+      }
+      const clientRevision = parseRuleRevision('clientRevision' in body ? body.clientRevision : undefined);
+      if (clientRevision === null) {
+        throw new HttpError(400, 'invalid_rule_revision', 'Alert rule revision is required for a rule pause');
+      }
+
+      const update = await env.DB.prepare(
+        `UPDATE rules SET status = 'paused', updated_at = MAX(updated_at, ?), client_rev = ?
+         WHERE profile_id = ? AND rule_id = ? AND owner_device_id = ? AND client_rev < ?
+           AND EXISTS (
+             SELECT 1 FROM profiles AS p
+             JOIN devices AS d ON d.profile_id = p.profile_id AND d.profile_generation = p.generation
+             WHERE p.profile_id = rules.profile_id AND p.generation = ?
+               AND d.device_id = rules.owner_device_id AND d.registration_id = ?
+           )`
+      )
+        .bind(nowMs, clientRevision, auth.profileId, ruleId, deviceId, clientRevision, auth.generation, registrationId)
+        .run();
+      return reply({ applied: (update.meta?.changes ?? 0) > 0 });
+    }
+
     if (method === 'POST' && path.startsWith('/v1/rules/') && path.endsWith('/snooze')) {
       const ruleId = safeDecodeParam(path.slice('/v1/rules/'.length, -'/snooze'.length));
       const body = (await readJsonBody(req)) as {
@@ -851,12 +883,13 @@ export async function routeRequest(
       const rows = await env.DB.prepare(
         `SELECT e.* FROM inbox_events AS e
          WHERE e.profile_id = ? AND e.created_at > ? AND e.acked_at IS NULL
+           AND EXISTS (SELECT 1 FROM profiles WHERE profile_id = e.profile_id AND generation = ?)
            AND NOT EXISTS (SELECT 1 FROM inbox_event_acks AS a
                            WHERE a.profile_id = e.profile_id AND a.event_id = e.event_id AND a.device_id = ?)
            ${hasCursor ? 'AND (e.created_at, e.event_id) < (?, ?)' : ''}
          ORDER BY e.created_at DESC, e.event_id DESC LIMIT 100`
       )
-        .bind(auth.profileId, since, deviceId, ...(hasCursor ? [beforeCreatedAt, beforeEventId] : []))
+        .bind(auth.profileId, since, auth.generation, deviceId, ...(hasCursor ? [beforeCreatedAt, beforeEventId] : []))
         .all<InboxEventRecord>();
 
       return reply({

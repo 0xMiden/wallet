@@ -1380,6 +1380,39 @@ export class AlertsApiClient {
     }
   }
 
+  async pauseRule(
+    context: RemoteAlertsEligibilityInput,
+    ruleId: string,
+    binding: { deviceId: string; registrationId: string; clientRevision: number }
+  ): Promise<{ applied: boolean } | undefined> {
+    return this.requestWithConsent(
+      context,
+      (baseUrl, checkRequest) => {
+        const checkBinding = () => {
+          const preferences = checkRequest();
+          const registration = useAlertsStore.getState().remoteSyncState;
+          if (
+            registration.deviceId !== binding.deviceId ||
+            registration.registrationId !== binding.registrationId ||
+            registration.registeredEndpoint !== normalizeAlertsEndpoint(baseUrl)
+          ) {
+            throw new AlertsRequestCancelled();
+          }
+          return preferences;
+        };
+        return this.requestAuthed<{ applied: boolean }>(
+          baseUrl,
+          'POST',
+          `/v1/rules/${encodeURIComponent(ruleId)}/pause`,
+          binding,
+          undefined,
+          checkBinding
+        );
+      },
+      true
+    );
+  }
+
   async deleteRule(context: RemoteAlertsEligibilityInput, ruleId: string, clientRevision?: number): Promise<boolean> {
     const result = await this.requestWithConsent(
       context,
@@ -1405,6 +1438,24 @@ export class AlertsApiClient {
     expectedArmRevision?: number,
     expectedClientRevision?: number
   ): Promise<boolean> {
+    return (await this.snoozeRuleOutcome(
+      context,
+      ruleId,
+      durationMs,
+      clientRevision,
+      expectedArmRevision,
+      expectedClientRevision
+    )) === 'applied';
+  }
+
+  async snoozeRuleOutcome(
+    context: RemoteAlertsEligibilityInput,
+    ruleId: string,
+    durationMs: number,
+    clientRevision?: number,
+    expectedArmRevision?: number,
+    expectedClientRevision?: number
+  ): Promise<'applied' | 'rejected' | 'cancelled'> {
     const result = await this.requestWithConsent(
       context,
       (baseUrl, checkRequest) =>
@@ -1423,7 +1474,8 @@ export class AlertsApiClient {
         ),
       true
     );
-    return result !== undefined && result.applied !== false;
+    if (result === undefined) return 'cancelled';
+    return result.applied === false ? 'rejected' : 'applied';
   }
 
   async reactivateRule(

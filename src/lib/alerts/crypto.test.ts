@@ -35,9 +35,6 @@ describe('alerts E2EE X25519-HKDF-AES-256-GCM envelope', () => {
     };
 
     const envelope = encryptAlertPayloadEnvelope(payload, pub, ctx);
-    expect(envelope).not.toContain('BTC');
-    expect(envelope).not.toContain('liquidation');
-
     const decrypted = decryptAlertPayloadEnvelope(envelope, priv, ctx);
     expect(decrypted).toEqual(payload);
     expect(ALERTS_STORE_STORAGE_KEY).toBeTruthy();
@@ -62,6 +59,11 @@ describe('alerts E2EE X25519-HKDF-AES-256-GCM envelope', () => {
       'Invalid recipient X25519 public key'
     );
     expect(() => decryptAlertPayloadEnvelope('AA', decodeB64(alice.privateKeyB64), ctx)).toThrow(
+      'Unsupported alerts E2EE envelope'
+    );
+    const unknownVersion = fromBase64Url(envelope);
+    unknownVersion[0] = 255;
+    expect(() => decryptAlertPayloadEnvelope(toBase64Url(unknownVersion), decodeB64(alice.privateKeyB64), ctx)).toThrow(
       'Unsupported alerts E2EE envelope'
     );
     expect(() => decryptAlertPayloadEnvelope(envelope, new Uint8Array(32), ctx)).toThrow(

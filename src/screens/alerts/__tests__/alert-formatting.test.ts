@@ -220,6 +220,7 @@ describe('alert-formatting & tAlert', () => {
     existsSpy.mockReturnValue(true);
     tSpy.mockReturnValue('Localized Text' as never);
     expect(tAlert('anyKey', 'Fallback Text', { count: 2 })).toBe('Localized Text');
+    expect(tSpy).toHaveBeenCalledWith('anyKey', { count: 2, defaultValue: 'Fallback Text' });
 
     existsSpy.mockImplementation(() => {
       throw new Error('i18n broken');

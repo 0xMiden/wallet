@@ -503,11 +503,18 @@ type LocalAlertClaim =
   | { status: 'claimed'; escalated: boolean }
   | { status: 'suppressed_disabled' | 'suppressed_cooldown' | 'suppressed_unavailable' };
 
+export interface LocalAlertRuleOutcome {
+  observed: ObservedRule;
+  nextStatus?: AlertRule['status'];
+  nextArmed: boolean;
+}
+
 export async function claimLocalAlertDelivery(
   scope: string,
   item: AlertInboxItem,
   cooldownMs: number,
-  bypassCooldown: boolean
+  bypassCooldown: boolean,
+  options?: { ruleOutcome?: LocalAlertRuleOutcome; canCommit?: () => boolean }
 ): Promise<LocalAlertClaim> {
   const unavailable: LocalAlertClaim = { status: 'suppressed_unavailable' };
   const clean = sanitizeInboxItem(item);
@@ -517,6 +524,13 @@ export async function claimLocalAlertDelivery(
   const key = JSON.stringify([scope, clean.dedupKey]);
   try {
     const snapshot = await writeAlertsSnapshot(false, state => {
+      if (options?.canCommit?.() === false) return undefined;
+
+      const outcome = options?.ruleOutcome;
+      const rules = state.rulesByScope[scope];
+      const activeRule = outcome && rules?.find(rule => matchesObservedRule(rule, outcome.observed));
+      if (outcome && (!activeRule || activeRule.status !== 'active')) return undefined;
+
       if (!state.preferences.enabled || !state.preferences.categories[clean.category]) {
         result.claim = { status: 'suppressed_disabled' };
         return undefined;
@@ -542,7 +556,25 @@ export async function claimLocalAlertDelivery(
       );
       if (!dedupLedger[key]) return undefined;
       result.claim = { status: 'claimed', escalated };
-      return { ...inbox, dedupLedger };
+      if (!outcome || !activeRule || !rules) return { ...inbox, dedupLedger };
+
+      // Reserve the alert and consume its rule arm in the same durable write.
+      const resolved = {
+        ...activeRule,
+        ...(outcome.nextStatus ? { status: outcome.nextStatus } : {}),
+        updatedAt: Math.max(activeRule.updatedAt, clean.createdAt),
+        lastTriggeredAt: Math.max(activeRule.lastTriggeredAt ?? clean.createdAt, clean.createdAt),
+        triggerCount: activeRule.triggerCount + 1
+      };
+      return {
+        ...inbox,
+        dedupLedger,
+        rulesByScope: {
+          ...state.rulesByScope,
+          [scope]: rules.map(rule => (rule.id === resolved.id ? resolved : rule))
+        },
+        rearmState: { ...state.rearmState, [resolved.id]: outcome.nextArmed }
+      };
     });
     return result.claim.status === 'claimed' && !snapshot ? unavailable : result.claim;
   } catch {

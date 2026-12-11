@@ -48,7 +48,7 @@ class PushAlertsLogicTest {
         )
         assertEquals(
             "/perps/position/ETH?action=close",
-            PushAlertsLogic.sanitizeAlertRoute("/perps/position/ETH?action=close&redirect=https://evil.com")
+            PushAlertsLogic.sanitizeAlertRoute("/perps/position/ETH?action=close&source=notification")
         )
         assertEquals(
             "/perps/market/kPEPE?action=trade&side=long",
@@ -70,6 +70,7 @@ class PushAlertsLogicTest {
             "",
             "/",
             "/alerts foo",
+            "/alerts?tab=rules&source=https://example.test",
             "https://evil.example/alerts",
             "javascript:alert(1)",
             "//evil.example/perps",

@@ -123,13 +123,18 @@ describe('alerts closed allowlist deep-link sanitizer', () => {
   it.each([
     ['/perps/position/BTC?action=add-margin&unknown=1', '/perps/position/BTC?action=add-margin'],
     ['/alerts?filter=urgent&tab=inbox&tab=rules', '/alerts?tab=inbox&filter=urgent'],
+    ['/alerts?tab=unknown&tab=inbox&tab=rules', '/alerts?tab=inbox'],
     ['/swap?alertId=r2&to=MIDEN&to=USDC', '/swap?to=MIDEN&alertId=r2']
   ])('matches canonical app and service-worker routes for %s', (raw, expected) => {
     expect(sanitizeAlertRoute(raw)).toBe(expected);
     expect(loadServiceWorker().sanitizeSwAlertRoute!(raw)).toBe(expected);
   });
 
-  it.each(['/alerts?tab=inbox&source=https://example.test', '/alerts?tab=inbox&unknown=%25'])(
+  it.each([
+    '/alerts?tab=inbox&source=https://example.test',
+    '/alerts?tab=inbox&unknown=%25',
+    '/history-details/..'
+  ])(
     'keeps safe caller-specific defaults for invalid alert route %s',
     raw => {
       expect(sanitizeAlertRoute(raw)).toBe('/');
@@ -185,6 +190,27 @@ describe('alerts closed allowlist deep-link sanitizer', () => {
     await waitUntil.mock.calls[0]![0];
     expect(close).toHaveBeenCalledTimes(1);
     expect(self.clients.openWindow).toHaveBeenCalledWith(`chrome-extension://wallet/fullpage.html#${route}`);
+  });
+  it('navigates and focuses the existing wallet window on a notification click', async () => {
+    const { self } = loadServiceWorker();
+    const [, click] = self.addEventListener.mock.calls.find(([name]) => name === 'notificationclick')!;
+    const focus = jest.fn().mockResolvedValue(undefined);
+    const target = {
+      url: 'chrome-extension://wallet/fullpage.html#/alerts',
+      navigate: jest.fn().mockResolvedValue({ focus })
+    };
+    self.clients.matchAll.mockResolvedValueOnce([target]);
+    const close = jest.fn();
+    const waitUntil = jest.fn();
+
+    click({ notification: { data: { route: '/alerts?tab=rules&source=notification' }, close }, waitUntil });
+    expect(waitUntil).toHaveBeenCalledTimes(1);
+    await waitUntil.mock.calls[0]![0];
+
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(target.navigate).toHaveBeenCalledWith('chrome-extension://wallet/fullpage.html#/alerts?tab=rules');
+    expect(focus).toHaveBeenCalledTimes(1);
+    expect(self.clients.openWindow).not.toHaveBeenCalled();
   });
 });
 

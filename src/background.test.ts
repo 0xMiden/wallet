@@ -445,6 +445,30 @@ describe('background.ts — core service-worker listeners', () => {
     expect(warnSpy).toHaveBeenCalledWith('[Background] Could not open the Activity tab:', err);
   });
 
+  it('waits for extension configuration before polling an Alerts alarm from cold startup', async () => {
+    let finishStartup!: () => void;
+    mockStart.mockImplementationOnce(
+      () =>
+        new Promise<void>(resolve => {
+          finishStartup = resolve;
+        })
+    );
+    const wep = loadBackground({ target: 'chrome', chrome: makeChromeStub({}, 'resolve') });
+
+    try {
+      fire(wep.alarms.onAlarm, { name: 'miden-alerts-poll' });
+      await flush();
+      expect(mockHandleExtensionAlertsAlarm).not.toHaveBeenCalled();
+
+      finishStartup();
+      await flush();
+      expect(mockHandleExtensionAlertsAlarm).toHaveBeenCalledTimes(1);
+    } finally {
+      finishStartup();
+      await flush();
+    }
+  });
+
   it('polls extension alerts when miden-alerts-poll alarm fires and sets up alerts poller on start', async () => {
     const wep = loadBackground({ target: 'chrome', chrome: makeChromeStub({}, 'resolve') });
     await flush();

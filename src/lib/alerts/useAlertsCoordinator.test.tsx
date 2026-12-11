@@ -18,8 +18,13 @@ import {
   type RegisterDeviceParams,
   type RemoteAlertsEligibilityInput
 } from './api-client';
-import { ALERTS_DEVICE_ID_KEY, ALERTS_PENDING_DEEP_LINK_KEY } from './constants';
-import { dispatchAlertEvent, registerPlatformNotificationSink } from './dispatcher';
+import { ALERT_DEFAULT_SNOOZE_MS, ALERTS_DEVICE_ID_KEY, ALERTS_PENDING_DEEP_LINK_KEY } from './constants';
+import {
+  dispatchAlertEvent,
+  registerPlatformNotificationSink,
+  settlePendingOsSnoozes,
+  waitForOsSnoozeClaims
+} from './dispatcher';
 import { deterministicNotificationId, evaluateSpotPriceRule } from './engine';
 import { clearPendingAlertDeepLink, consumePendingAlertDeepLink, setPendingAlertDeepLink } from './pending-deep-link';
 import { buildAlertScopeKey, flushAlertsPersistence, useAlertsStore } from './store';
@@ -61,6 +66,8 @@ jest.mock('webextension-polyfill', () => {
 const mockRegisterDevice = jest.fn(async (..._args: unknown[]) => ({ registered: true, deviceId: 'dev_1' }));
 const mockUnregisterDevice = jest.fn(async (..._args: unknown[]) => true);
 const mockSyncRules = jest.fn(async (..._args: unknown[]) => ({ synced: 0 }));
+const mockPauseRule = jest.fn(async (..._args: unknown[]) => ({ applied: true }));
+const mockSnoozeRuleOutcome = jest.fn<Promise<'applied'>, unknown[]>();
 const mockFetchInbox = jest.fn<Promise<{ items: unknown[]; profileId?: string }>, unknown[]>(async () => ({
   items: [],
   profileId: 'prof_1'
@@ -219,6 +226,8 @@ jest.mock('./api-client', () => {
       registerDevice: (...args: unknown[]) => mockRegisterDevice(...args),
       unregisterDevice: (...args: unknown[]) => mockUnregisterDevice(...args),
       syncRules: (...args: unknown[]) => mockSyncRules(...args),
+      pauseRule: (...args: unknown[]) => mockPauseRule(...args),
+      snoozeRuleOutcome: (...args: unknown[]) => mockSnoozeRuleOutcome(...args),
       fetchInbox: (...args: unknown[]) => mockFetchInbox(...args),
       ackInbox: (...args: unknown[]) => mockAckInbox(...args),
       clearSession: () => mockClearSession(),
@@ -235,6 +244,7 @@ function CoordinatorHarness() {
 describe('useAlertsCoordinator', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockSnoozeRuleOutcome.mockReset().mockResolvedValue('applied');
     mockUnregisterDevice.mockReset().mockResolvedValue(true);
     mockRegisterDevice.mockReset().mockImplementation(async (rawContext, rawParams) => {
       const context = rawContext as RemoteAlertsEligibilityInput;
@@ -289,11 +299,85 @@ describe('useAlertsCoordinator', () => {
     );
   }
 
-  it('R5 rule sync refuses a partial authoritative snapshot across accounts', async () => {
+  it('retries pending Snoozes on native polls with an empty inbox', async () => {
+    jest.useFakeTimers();
+    mockIsMobile = true;
+    useAlertsStore.setState({ hydrated: true });
+    const store = useAlertsStore.getState();
+    store.setPreferences({ enabled: true, remotePushOptIn: true });
+    mockCachedPushToken = 'apns_snooze_fixture';
+    const scope = buildAlertScopeKey('pk_coord', 'mainnet');
+    const eventId = 'watch_snooze_event';
+    const ruleId = 'watch_snooze_rule';
+    const armRevision = 9;
+    let retryAt = 0;
+    mockSnoozeRuleOutcome
+      .mockRejectedValueOnce(new Error('Temporarily unavailable'))
+      .mockImplementationOnce(async () => {
+        retryAt = Date.now();
+        return 'applied';
+      });
+    const view = render(<CoordinatorHarness />);
+    try {
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(400);
+      });
+      expect(mockFetchInbox).toHaveBeenCalledTimes(1);
+
+      const tappedAt = Date.now();
+      await act(async () => {
+        store.setRemoteSyncState({ registrationId: 'reg_snooze_fixture' });
+        store.recordInboxItem(scope, {
+          id: eventId,
+          notificationId: 123,
+          dedupKey: eventId,
+          ruleId,
+          ruleArmRev: armRevision,
+          kind: 'perps_fill',
+          category: 'perps',
+          severity: 'normal',
+          accountPublicKey: 'pk_coord',
+          network: 'mainnet',
+          redactedTitle: 'Bread',
+          redactedBody: 'Open Bread',
+          detailedTitle: 'Order filled',
+          detailedBody: 'Order filled',
+          route: '/alerts',
+          createdAt: tappedAt - 1_000
+        });
+        await flushAlertsPersistence();
+        await settlePendingOsSnoozes({ eventId, ruleId, scope, tappedAt });
+        await waitForOsSnoozeClaims();
+      });
+      expect(mockSnoozeRuleOutcome).toHaveBeenCalledTimes(1);
+      expect(useAlertsStore.getState().osSnoozeIntents[eventId]).toMatchObject({ tappedAt });
+
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(60_100);
+        await waitForOsSnoozeClaims();
+      });
+      expect(mockFetchInbox).toHaveBeenCalledTimes(2);
+      expect(mockSnoozeRuleOutcome).toHaveBeenCalledTimes(2);
+      expect(retryAt).toBeGreaterThan(tappedAt);
+      expect(mockSnoozeRuleOutcome).toHaveBeenLastCalledWith(
+        expect.any(Object),
+        ruleId,
+        ALERT_DEFAULT_SNOOZE_MS - (retryAt - tappedAt),
+        undefined,
+        armRevision
+      );
+      expect(useAlertsStore.getState().osSnoozeIntents[eventId]).toMatchObject({ tappedAt, settled: true });
+    } finally {
+      view.unmount();
+      jest.useRealTimers();
+    }
+  });
+
+  it('pauses a synced rule without sending a truncated snapshot when the profile exceeds capacity', async () => {
     jest.useFakeTimers();
     useAlertsStore.setState({ hydrated: true });
     useAlertsStore.getState().setPreferences({ enabled: true, remotePushOptIn: true });
-    addSavedPriceRules('pk_coord', 50);
+    const [existing] = addSavedPriceRules('pk_coord', 50);
     addSavedPriceRules('pk_other_account', 1);
     const view = render(<CoordinatorHarness />);
     try {
@@ -305,6 +389,23 @@ describe('useAlertsCoordinator', () => {
       expect(mockFetchInbox).toHaveBeenCalledTimes(1);
       expect(mockSyncRules.mock.calls.length).toBe(0);
       expect(useAlertsStore.getState().remoteSyncState.lastError).toMatch(/rule.*limit|50.*rule/i);
+      expect(mockPauseRule).not.toHaveBeenCalled();
+      const scope = buildAlertScopeKey('pk_coord', 'mainnet');
+      const registrationId = 'reg_pause_fixture';
+      await act(async () => {
+        useAlertsStore.getState().setRemoteSyncState({ registrationId, lastSyncAt: Date.now() - 1 });
+        useAlertsStore.getState().toggleRuleStatus(scope, existing!.id);
+        await flushAlertsPersistence();
+        await jest.advanceTimersByTimeAsync(60_100);
+      });
+      const paused = useAlertsStore.getState().rulesByScope[scope]?.find(rule => rule.id === existing!.id);
+      expect(paused).toMatchObject({ status: 'paused', clientRevision: expect.any(Number) });
+      expect(mockPauseRule).toHaveBeenCalledWith(expect.any(Object), existing!.id, {
+        deviceId: 'dev_1',
+        registrationId,
+        clientRevision: paused?.clientRevision
+      });
+      expect(mockSyncRules).not.toHaveBeenCalled();
     } finally {
       view.unmount();
       jest.useRealTimers();
@@ -709,6 +810,47 @@ describe('useAlertsCoordinator', () => {
     await waitFor(() => {
       expect(mockUnregisterDevice.mock.calls.map(([, target]) => target)).toEqual([deviceId]);
     });
+  });
+
+  it('delivers a zero-cooldown one-shot only once while its first banner is still pending', async () => {
+    const scope = buildAlertScopeKey('pk_coord', 'mainnet');
+    const now = Date.now();
+    const alerts = useAlertsStore.getState();
+    alerts.setPreferences({ enabled: true, remotePushOptIn: false });
+    const rule = alerts.addRule({
+      kind: 'spot_price_target',
+      category: 'prices',
+      network: 'mainnet',
+      accountPublicKey: 'pk_coord',
+      cooldownSec: 0,
+      params: { symbol: 'MIDEN', direction: 'above', targetPrice: '1.2' }
+    });
+    let finishBanner!: () => void;
+    const bannerPending = new Promise<void>(resolve => {
+      finishBanner = resolve;
+    });
+    const sink = jest.fn(() => bannerPending);
+    registerPlatformNotificationSink(sink);
+
+    try {
+      await flushAlertsPersistence();
+      await act(async () => evaluateActiveSpotRules(scope, now, now));
+      await waitFor(() => expect(sink).toHaveBeenCalledTimes(1));
+
+      await act(async () => {
+        evaluateActiveSpotRules(scope, now + 1, now + 1);
+        await flushAlertsPersistence();
+      });
+      expect(sink).toHaveBeenCalledTimes(1);
+      expect(useAlertsStore.getState().inboxByScope[scope]?.filter(item => item.ruleId === rule.id)).toHaveLength(1);
+      expect(useAlertsStore.getState().rulesByScope[scope]?.find(item => item.id === rule.id)).toMatchObject({
+        status: 'triggered',
+        triggerCount: 1
+      });
+    } finally {
+      await act(async () => finishBanner());
+      registerPlatformNotificationSink(null);
+    }
   });
 
   it('delivers a reactivated one-shot inside the previous cooldown and keeps its notification id', async () => {
@@ -2375,22 +2517,29 @@ describe('useAlertsCoordinator', () => {
   });
 
   it.each([
-    { phase: 'registration', registered: false },
-    { phase: 'rule sync', registered: true }
-  ])('does not fetch the inbox after unmounting during pending $phase', async ({ registered }) => {
+    { phase: 'registration', registered: false, mounted: true },
+    { phase: 'registration', registered: false, mounted: false },
+    { phase: 'rule sync', registered: true, mounted: false }
+  ])('completes pending $phase with coordinator mounted: $mounted', async ({ registered, mounted }) => {
     jest.useFakeTimers();
     try {
       useAlertsStore.setState({ hydrated: true });
       useAlertsStore.getState().setPreferences({ enabled: true, remotePushOptIn: true });
-      useAlertsStore.getState().setRemoteSyncState({
-        profileRegistered: registered,
-        registeredEndpoint: 'https://alerts.bread.example',
-        registrationId: null,
-        registeredAccountPublicKey: 'pk_coord',
-        deviceId: 'dev_1',
-        lastSyncedPrivacyMode: 'private',
-        lastSyncedQuietHoursJson: JSON.stringify(useAlertsStore.getState().preferences.quietHours)
-      });
+      const endpoint = 'https://alerts.bread.example';
+      const { preferences } = useAlertsStore.getState();
+      if (registered) {
+        useAlertsStore.getState().setRemoteSyncState({
+          profileRegistered: true,
+          registeredEndpoint: endpoint,
+          registrationId: null,
+          registeredAccountPublicKey: 'pk_coord',
+          deviceId: 'dev_1',
+          lastSyncedPrivacyMode: 'private',
+          lastSyncedQuietHoursJson: JSON.stringify(preferences.quietHours),
+          lastSyncedCategoriesJson: JSON.stringify(preferences.categories)
+        });
+      }
+      let expectedBinding = useAlertsStore.getState().remoteSyncState;
       let completeRequest!: () => void;
       if (registered) {
         mockSyncRules.mockImplementationOnce(
@@ -2400,26 +2549,42 @@ describe('useAlertsCoordinator', () => {
             })
         );
       } else {
-        mockRegisterDevice.mockImplementationOnce(
-          () =>
-            new Promise(resolve => {
-              completeRequest = () => resolve({ registered: true, deviceId: 'stale_registration' });
-            })
-        );
+        const persistRegistration = mockRegisterDevice.getMockImplementation()!;
+        mockRegisterDevice.mockImplementationOnce(async (...args) => {
+          await new Promise<void>(resolve => {
+            completeRequest = resolve;
+          });
+          const registration = await persistRegistration(...args);
+          expectedBinding = useAlertsStore.getState().remoteSyncState;
+          return registration;
+        });
       }
       const { unmount } = render(<CoordinatorHarness />);
       await act(async () => {
         await jest.advanceTimersByTimeAsync(400);
       });
       expect(completeRequest).toEqual(expect.any(Function));
-      unmount();
-      const registrationAfterUnmount = useAlertsStore.getState().remoteSyncState;
+      expect(mockFetchInbox).not.toHaveBeenCalled();
+      if (!mounted) unmount();
+      if (registered) expectedBinding = useAlertsStore.getState().remoteSyncState;
       await act(async () => {
         completeRequest();
         await jest.advanceTimersByTimeAsync(0);
       });
-      expect(useAlertsStore.getState().remoteSyncState).toBe(registrationAfterUnmount);
-      expect(mockFetchInbox).not.toHaveBeenCalled();
+
+      const binding = useAlertsStore.getState().remoteSyncState;
+      expect(binding).toEqual(expectedBinding);
+      expect(binding).toMatchObject({
+        profileRegistered: true,
+        registeredEndpoint: endpoint,
+        registrationId: null,
+        registeredAccountPublicKey: 'pk_coord',
+        deviceId: 'dev_1'
+      });
+      expect(mockRegisterDevice).toHaveBeenCalledTimes(Number(!registered));
+      expect(mockSyncRules).toHaveBeenCalledTimes(Number(mounted || registered));
+      expect(mockFetchInbox).toHaveBeenCalledTimes(Number(mounted));
+      if (mounted) unmount();
     } finally {
       jest.useRealTimers();
     }
@@ -3488,7 +3653,7 @@ describe('useAlertsCoordinator', () => {
         });
         for (let i = 0; i < 12; i++) await Promise.resolve();
       });
-      expect(sink).toHaveBeenCalledWith(expect.objectContaining({ alertId: 'ev_desk_1' }));
+      expect(sink).toHaveBeenCalledWith(expect.objectContaining({ alertId: 'ev_desk_1' }), expect.any(Function));
 
       // Next 60s poll after resolve must run again (finally resets syncRemote inFlight = false)
       await act(async () => {

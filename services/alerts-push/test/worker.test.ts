@@ -155,7 +155,7 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
       quietHours?: { enabled: boolean; startMin: number; endMin: number; timezone: string };
       categories?: { prices: boolean; perps: boolean; predictions: boolean; wallet: boolean };
     } = {}
-  ): Promise<void> {
+  ): Promise<string> {
     const { platform = 'ios', e2eePublicKey = makeDeviceE2eeKeyPair().publicKeyB64Url, ...deviceOptions } = options;
     const registration = await req(
       'PUT',
@@ -170,7 +170,131 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
       accessToken
     );
     expect(registration.status).toBe(200);
+    const registrationId: unknown = registration.json.registrationId;
+    if (typeof registrationId !== 'string') throw new Error('Fixture device was not registered');
+    return registrationId;
   }
+
+  function pauseFixtureRule(id: string, symbol: string, targetPrice: string, nowMs: number) {
+    return {
+      id,
+      kind: 'spot_price_target',
+      category: 'prices',
+      network: 'mainnet',
+      status: 'active',
+      params: { symbol, direction: 'above', targetPrice },
+      clientRevision: 5,
+      armRevision: 3,
+      cooldownSec: 120,
+      updatedAt: nowMs
+    };
+  }
+
+  it('pauses only the owned rule at the profile cap without replacing its snapshot', async () => {
+    const { accessToken, profileId } = await loginAs(makeIdentity(95));
+    const ownerId = 'fixture_pause_owner';
+    const siblingId = 'fixture_pause_sibling';
+    const ownerRegistration = await registerWorkerFixtureDevice(accessToken, ownerId);
+    const siblingRegistration = await registerWorkerFixtureDevice(accessToken, siblingId);
+    const target = pauseFixtureRule('pause_target', 'BTC', '100', nowMs);
+    const ownerRules = [
+      target,
+      ...Array.from({ length: 48 }, (_, i) => pauseFixtureRule(`pause_keep_${i}`, 'BTC', '1000', nowMs))
+    ];
+    const sync = (deviceId: string, registrationId: string, snapshotRevision: number, rules: unknown[]) =>
+      req('PUT', '/v1/rules/sync', { deviceId, registrationId, snapshotRevision, rules }, accessToken);
+    expect((await sync(ownerId, ownerRegistration, 1, ownerRules)).status).toBe(200);
+    expect(
+      (await sync(siblingId, siblingRegistration, 1, [pauseFixtureRule('sibling_alert', 'ETH', '100', nowMs)])).status
+    ).toBe(200);
+
+    const ruleRows = d1.db.prepare('SELECT * FROM rules WHERE profile_id = ? ORDER BY rule_id');
+    const before = ruleRows.all(profileId);
+    expect(before).toHaveLength(50);
+    nowMs += 1_000;
+    const pause = (clientRevision: number) =>
+      req(
+        'POST',
+        '/v1/rules/pause_target/pause',
+        { deviceId: ownerId, registrationId: ownerRegistration, clientRevision },
+        accessToken
+      );
+    const result = await pause(6);
+    expect(result.status).toBe(200);
+    expect(result.json).toEqual({ applied: true });
+    const after = before.map(row =>
+      row.rule_id === target.id ? { ...row, status: 'paused', client_rev: 6, updated_at: nowMs } : row
+    );
+    expect(ruleRows.all(profileId)).toEqual(after);
+
+    for (const revision of [6, 5]) {
+      const repeated = await pause(revision);
+      expect(repeated.status).toBe(200);
+      expect(repeated.json).toEqual({ applied: false });
+    }
+    expect(ruleRows.all(profileId)).toEqual(after);
+    expect((await sync(ownerId, ownerRegistration, 2, ownerRules)).status).toBe(200);
+    expect(
+      d1.db.prepare("SELECT status, client_rev, synced_client_rev, arm_rev FROM rules WHERE rule_id = 'pause_target'")
+        .get()
+    ).toEqual({ status: 'paused', client_rev: 6, synced_client_rev: 5, arm_rev: 3 });
+
+    const evaluated = await evaluateActiveRules(
+      d1,
+      env,
+      { spotPrices: { BTC: { price: 110 }, ETH: { price: 110 } } },
+      nowMs + 1_000,
+      transports
+    );
+    expect(evaluated.triggered).toBe(1);
+    expect(d1.db.prepare('SELECT rule_id FROM inbox_events WHERE profile_id = ?').all(profileId)).toEqual([
+      { rule_id: 'sibling_alert' }
+    ]);
+  });
+
+  it('requires the exact current device registration and a versioned rule for pause', async () => {
+    const { accessToken, profileId } = await loginAs(makeIdentity(96));
+    const ownerId = 'fixture_pause_bound';
+    const siblingId = 'fixture_pause_other';
+    const registrationId = await registerWorkerFixtureDevice(accessToken, ownerId);
+    const siblingRegistration = await registerWorkerFixtureDevice(accessToken, siblingId);
+    const target = pauseFixtureRule('bound_alert', 'BTC', '100', nowMs);
+    const legacy = { ...pauseFixtureRule('legacy_alert', 'ETH', '100', nowMs), clientRevision: undefined };
+    const sync = await req(
+      'PUT',
+      '/v1/rules/sync',
+      { deviceId: ownerId, registrationId, snapshotRevision: 1, rules: [target, legacy] },
+      accessToken
+    );
+    expect(sync.status).toBe(200);
+
+    const pause = (id: string, body: unknown) => req('POST', `/v1/rules/${id}/pause`, body, accessToken);
+    const declined: Array<[ruleId: string, body: { deviceId: string; registrationId: string; clientRevision: number }]> = [
+      [target.id, { deviceId: siblingId, registrationId: siblingRegistration, clientRevision: 6 }],
+      [target.id, { deviceId: ownerId, registrationId: siblingRegistration, clientRevision: 6 }],
+      [legacy.id, { deviceId: ownerId, registrationId, clientRevision: 6 }],
+      ['missing_alert', { deviceId: ownerId, registrationId, clientRevision: 6 }]
+    ];
+    for (const [id, body] of declined) {
+      const result = await pause(id, body);
+      expect(result.status).toBe(200);
+      expect(result.json).toEqual({ applied: false });
+    }
+    for (const body of [
+      { registrationId, clientRevision: 6 },
+      { deviceId: ownerId, clientRevision: 6 },
+      { deviceId: ownerId, registrationId },
+      { deviceId: ownerId, registrationId, clientRevision: 1.5 }
+    ]) {
+      expect((await pause(target.id, body)).status).toBe(400);
+    }
+
+    expect(d1.db.prepare('SELECT rule_id, status, client_rev FROM rules WHERE profile_id = ? ORDER BY rule_id')
+      .all(profileId)).toEqual([
+      { rule_id: 'bound_alert', status: 'active', client_rev: 5 },
+      { rule_id: 'legacy_alert', status: 'active', client_rev: null }
+    ]);
+  });
 
   it('R5 worker continues inbox discovery behind a full unstageable page', async () => {
     const { accessToken, profileId } = await loginAs(makeIdentity(70));
@@ -227,6 +351,41 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
       { event_id: 'available_b', device_id: deviceId }
     ]);
     expect((await fetchInbox(boundary)).json.items).toEqual([]);
+  });
+
+  it('binds both inbox queries to the authenticated profile generation', async () => {
+    const { accessToken, profileId } = await loginAs(makeIdentity(72));
+    const deviceId = 'fixture_bound_inbox';
+    await registerWorkerFixtureDevice(accessToken, deviceId);
+    const profile = d1.db.prepare('SELECT generation FROM profiles WHERE profile_id = ?').get(profileId);
+    const generation = profile?.generation;
+    expect(typeof generation).toBe('number');
+
+    const prepare = d1.prepare.bind(d1);
+    const inboxReads: Array<{ sql: string; bindings: unknown[] }> = [];
+    const prepareSpy = jest.spyOn(d1, 'prepare').mockImplementation(sql => {
+      const statement = prepare(sql);
+      if (sql.includes('FROM inbox_events AS e')) {
+        const bind = statement.bind.bind(statement);
+        jest.spyOn(statement, 'bind').mockImplementation((...bindings: unknown[]) => {
+          inboxReads.push({ sql, bindings });
+          return bind(...bindings);
+        });
+      }
+      return statement;
+    });
+    try {
+      expect((await req('GET', `/v1/inbox?deviceId=${deviceId}`, undefined, accessToken)).status).toBe(200);
+      const cursor = new URLSearchParams({ deviceId, beforeCreatedAt: String(nowMs), beforeEventId: 'fixture_cursor' });
+      expect((await req('GET', `/v1/inbox?${cursor}`, undefined, accessToken)).status).toBe(200);
+    } finally {
+      prepareSpy.mockRestore();
+    }
+    expect(inboxReads).toHaveLength(2);
+    for (const { sql, bindings } of inboxReads) {
+      expect(sql).toMatch(/profiles[\s\S]*generation\s*=\s*\?/i);
+      expect(bindings).toContain(generation);
+    }
   });
 
   it('R5 worker rejects incomplete or out-of-range inbox cursors', async () => {
@@ -460,6 +619,79 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     expect(result.predictionOddsByNetwork?.mainnet).toEqual({ 41: 0, 42: 100, 48: 0 });
   });
 
+  it('loads HIP-4 odds from USDC quotes only and resolves indexed and named pairs', async () => {
+    const { accessToken, profileId } = await loginAs(makeIdentity(73));
+    const deviceId = 'fixture_prediction_usdc';
+    await registerWorkerFixtureDevice(accessToken, deviceId);
+    const sync = await req(
+      'PUT',
+      '/v1/rules/sync',
+      {
+        deviceId,
+        rules: [
+          {
+            id: 'prediction_usdc',
+            kind: 'prediction_odds_target',
+            category: 'predictions',
+            network: 'mainnet',
+            params: { outcomeId: 41, side: 0, direction: 'above', targetProbability: '62.5' },
+            updatedAt: nowMs
+          }
+        ]
+      },
+      accessToken
+    );
+    expect(sync.status).toBe(200);
+    const { results: rules } = await d1
+      .prepare('SELECT * FROM rules WHERE profile_id = ?')
+      .bind(profileId)
+      .all<RuleRecord>();
+    expect(rules).toHaveLength(1);
+
+    const provider = jest.fn<typeof fetch>(async (_input, init) => {
+      const { type }: { type: string } = JSON.parse(String(init?.body));
+      if (type === 'outcomeMeta') {
+        return Response.json({ outcomes: [41, 42, 43, 44, 45, 46].map(outcome => ({ outcome })) });
+      }
+      if (type === 'spotMetaAndAssetCtxs') {
+        return Response.json([
+          {
+            tokens: [
+              { index: 0, name: 'USDC' },
+              { index: 1, name: 'EURC' },
+              { index: 2, name: '+420' },
+              { index: 3, name: '+430' },
+              { index: 4, name: '+440' },
+              { index: 5, name: '+450' }
+            ],
+            universe: [
+              { index: 1, tokens: [2, 0], name: '@42' },
+              { index: 2, tokens: [3, 1], name: '#430/EURC' },
+              { index: 3, tokens: [4, 0], name: '#440/USDC' },
+              { index: 4, tokens: [4, 1], name: '#440/EURC' },
+              { index: 5, tokens: [5, 0], name: '@45' }
+            ]
+          },
+          [
+            { coin: '#410/USDC', midPx: '0.75' },
+            { midPx: '0.5' },
+            { midPx: '0.875' },
+            { coin: '#440/USDC', midPx: '0.625' },
+            { coin: '#440/EURC', midPx: '0.875' },
+            { coin: '@45', midPx: '0' },
+            { coin: '#460', midPx: '1' },
+            { coin: '#430', midPx: '0.875' }
+          ]
+        ]);
+      }
+      throw new Error('Unexpected prediction provider request');
+    });
+
+    const result = await resolveCronMarketData(rules, provider);
+    expect(provider).toHaveBeenCalledTimes(2);
+    expect(result.predictionOddsByNetwork?.mainnet).toEqual({ 41: 75, 42: 50, 44: 62.5, 45: 0, 46: 100 });
+  });
+
   it.each(['outcome flag', 'settled question'])(
     'R5 worker keeps settled odds armed and delivers settlement via %s',
     async settlementSource => {
@@ -518,6 +750,111 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
       ]);
     }
   );
+
+  it('evaluates perp thresholds with the selected price basis and legacy mark fallback', async () => {
+    const { accessToken, profileId } = await loginAs(makeIdentity(75));
+    const deviceId = 'fixture_perp_price_basis';
+    await registerWorkerFixtureDevice(accessToken, deviceId);
+    const rule = (
+      id: string,
+      coin: string,
+      direction: 'above' | 'below',
+      targetPrice: string,
+      priceBasis?: 'mark' | 'mid' | 'oracle',
+      network = 'mainnet'
+    ) => ({
+      id,
+      kind: 'perps_price_target',
+      category: 'perps',
+      network,
+      status: 'active',
+      params: { coin, direction, targetPrice, ...(priceBasis ? { priceBasis } : {}) },
+      updatedAt: nowMs
+    });
+    const sync = await req(
+      'PUT',
+      '/v1/rules/sync',
+      {
+        deviceId,
+        rules: [
+          rule('legacy_mid', 'ETH', 'below', '100'),
+          rule('explicit_mid', 'ETH', 'below', '100', 'mid'),
+          rule('explicit_mark', 'ETH', 'above', '100', 'mark'),
+          rule('explicit_oracle', 'ETH', 'above', '120', 'oracle'),
+          rule('legacy_fallback', 'BTC', 'above', '100'),
+          rule('missing_mid', 'BTC', 'above', '100', 'mid'),
+          rule('missing_oracle', 'BTC', 'above', '100', 'oracle'),
+          rule('testnet_oracle', 'ETH', 'above', '120', 'oracle', 'testnet')
+        ]
+      },
+      accessToken
+    );
+    expect(sync.status).toBe(200);
+
+    const provider = jest.fn<typeof fetch>(async (input, init) => {
+      const { type }: { type: string } = JSON.parse(String(init?.body));
+      if (type !== 'metaAndAssetCtxs') throw new Error('Unexpected perp provider request');
+      if (new URL(String(input)).hostname.includes('testnet')) {
+        return Response.json([
+          { universe: [{ name: 'ETH' }] },
+          [{ midPx: '110', markPx: '125', oraclePx: '80' }]
+        ]);
+      }
+      return Response.json([
+        { universe: [{ name: 'ETH' }, { name: 'BTC' }] },
+        [{ midPx: '90', markPx: '110', oraclePx: '125' }, { midPx: null, markPx: '110' }]
+      ]);
+    });
+    await evaluateActiveRules(d1, env, undefined, nowMs, transports, provider);
+    expect(provider).toHaveBeenCalledTimes(2);
+    expect(
+      d1.db.prepare('SELECT rule_id FROM inbox_events WHERE profile_id = ? ORDER BY rule_id').all(profileId)
+    ).toEqual([
+      { rule_id: 'explicit_mark' },
+      { rule_id: 'explicit_mid' },
+      { rule_id: 'explicit_oracle' },
+      { rule_id: 'legacy_fallback' },
+      { rule_id: 'legacy_mid' }
+    ]);
+    expect(
+      d1.db
+        .prepare(
+          "SELECT rule_id, armed FROM rules WHERE profile_id = ? AND rule_id IN ('missing_mid', 'missing_oracle', 'testnet_oracle') ORDER BY rule_id"
+        )
+        .all(profileId)
+    ).toEqual([
+      { rule_id: 'missing_mid', armed: 1 },
+      { rule_id: 'missing_oracle', armed: 1 },
+      { rule_id: 'testnet_oracle', armed: 1 }
+    ]);
+  });
+
+  it('rejects an invalid explicit perp price basis', async () => {
+    const { accessToken, profileId } = await loginAs(makeIdentity(76));
+    const deviceId = 'fixture_invalid_price_basis';
+    await registerWorkerFixtureDevice(accessToken, deviceId);
+    const result = await req(
+      'PUT',
+      '/v1/rules/sync',
+      {
+        deviceId,
+        rules: [
+          {
+            id: 'invalid_price_basis',
+            kind: 'perps_price_target',
+            category: 'perps',
+            network: 'mainnet',
+            params: { coin: 'ETH', direction: 'above', targetPrice: '100', priceBasis: 'last' },
+            updatedAt: nowMs
+          }
+        ]
+      },
+      accessToken
+    );
+    expect(result.status).toBe(400);
+    expect(result.json.error).toBe('invalid_params');
+    expect(d1.db.prepare('SELECT rule_id FROM rules WHERE profile_id = ?').all(profileId)).toEqual([]);
+  });
 
   it('keeps zero spot and perp prices invalid for threshold alerts', async () => {
     const { accessToken, profileId } = await loginAs(makeIdentity(37));
@@ -1907,6 +2244,7 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     // Rich public market alert forwards specific primaryRoute; perps_fill maps to ALERT_FILL with redacted route
     const devRich = makeDeviceE2eeKeyPair();
     const richToken = 'c'.repeat(64);
+    const burnerAddress = '0x3333333333333333333333333333333333333333';
     expect(
       (
         await req(
@@ -1936,7 +2274,7 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
                 category: 'perps',
                 network: 'mainnet',
                 status: 'active',
-                params: { burnerAddress: '0x3333333333333333333333333333333333333333' },
+                params: { burnerAddress },
                 updatedAt: nowMs + 2000
               },
               {
@@ -1946,6 +2284,24 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
                 network: 'mainnet',
                 status: 'active',
                 params: { coin: 'ETH', direction: 'above', targetPrice: '3000' },
+                updatedAt: nowMs + 2000
+              },
+              {
+                id: 'r_rich_move',
+                kind: 'perps_pct_move_24h',
+                category: 'perps',
+                network: 'mainnet',
+                status: 'active',
+                params: { coin: 'ETH', direction: 'up', thresholdPct: 5 },
+                updatedAt: nowMs + 2000
+              },
+              {
+                id: 'r_rich_margin',
+                kind: 'perps_margin_health',
+                category: 'perps',
+                network: 'mainnet',
+                status: 'active',
+                params: { burnerAddress },
                 updatedAt: nowMs + 2000
               }
             ]
@@ -1959,8 +2315,10 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
       d1,
       env,
       {
-        perpsFills: { '0x3333333333333333333333333333333333333333': [{ coin: 'ETH', tid: 77 }] },
-        perpsMids: { ETH: 3500 }
+        perpsFills: { [burnerAddress]: [{ coin: 'ETH', tid: 77 }] },
+        perpsMids: { ETH: 3500 },
+        perpsPct24h: { ETH: 10 },
+        perpsPositions: { [burnerAddress]: [{ coin: 'ETH', distancePct: 5 }] }
       },
       nowMs + 3000,
       transports
@@ -1971,8 +2329,16 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     expect(richFillApns?.body.primaryRoute).toBe('/alerts');
 
     const richPubApns = apnsCalls.find(c => c.url.includes(richToken) && c.body.ruleId === 'r_rich_pub');
-    expect(richPubApns?.body.aps.category).toBe('ALERT_PERPS_MARGIN');
+    const richMoveApns = apnsCalls.find(c => c.url.includes(richToken) && c.body.ruleId === 'r_rich_move');
+    const richMarginApns = apnsCalls.find(c => c.url.includes(richToken) && c.body.ruleId === 'r_rich_margin');
     expect(richPubApns?.body.primaryRoute).toContain('/perps/market/ETH');
+    expect(richMoveApns?.body.primaryRoute).toContain('/perps/market/ETH');
+    expect(richMarginApns?.body.primaryRoute).toBe('/alerts');
+    expect([richPubApns, richMoveApns, richMarginApns].map(call => call?.body.aps.category)).toEqual([
+      'ALERT_PRICE',
+      'ALERT_PRICE',
+      'ALERT_PERPS_MARGIN'
+    ]);
 
     // Expiry retention cleanup sweeps inbox_event_acks alongside expired inbox_events (> 30 days)
     const expiredEval = await evaluateActiveRules(d1, env, {}, nowMs + 31 * 86_400_000, transports);
@@ -1981,25 +2347,25 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
       (d1.db.prepare('SELECT COUNT(*) AS cnt FROM inbox_event_acks WHERE event_id = ?').get(inbox.json.items[0].id) as any)
         .cnt
     ).toBe(0);
+  });
 
-    // DELETE /v1/profile removes inbox_event_acks too
-    await req(
-      'POST',
-      '/v1/inbox/ack',
-      { ids: [inboxB.json.items[0].id], deviceId: 'priv_and_1' },
-      auth.accessToken
-    );
-    const inboxAll = await req('GET', '/v1/inbox?deviceId=rich_ios_fill', undefined, auth.accessToken);
-    if (inboxAll.json.items[0]) {
-      await req(
-        'POST',
-        '/v1/inbox/ack',
-        { ids: [inboxAll.json.items[0].id], deviceId: 'rich_ios_fill' },
-        auth.accessToken
-      );
-    }
-    expect((await req('DELETE', '/v1/profile', {}, auth.accessToken)).status).toBe(200);
-    expect((d1.db.prepare('SELECT COUNT(*) AS cnt FROM inbox_event_acks WHERE profile_id = ?').get(auth.profileId) as any).cnt).toBe(0);
+  it('deletes live device acknowledgements when their profile is deleted', async () => {
+    const { accessToken, profileId } = await loginAs(makeIdentity(74));
+    const deviceId = 'fixture_delete_inbox';
+    await registerWorkerFixtureDevice(accessToken, deviceId);
+
+    const push = await req('POST', '/v1/profile/test-push', { deviceId }, accessToken);
+    expect(push.status).toBe(200);
+    const inbox = await req('GET', `/v1/inbox?deviceId=${deviceId}`, undefined, accessToken);
+    expect(inbox.status).toBe(200);
+    expect(inbox.json.items).toMatchObject([{ id: push.json.eventId }]);
+    const eventId = inbox.json.items[0].id;
+    expect((await req('POST', '/v1/inbox/ack', { ids: [eventId], deviceId }, accessToken)).status).toBe(200);
+
+    const acknowledgements = d1.db.prepare('SELECT event_id, device_id FROM inbox_event_acks WHERE profile_id = ?');
+    expect(acknowledgements.all(profileId)).toEqual([{ event_id: eventId, device_id: deviceId }]);
+    expect((await req('DELETE', '/v1/profile', undefined, accessToken)).status).toBe(200);
+    expect(acknowledgements.all(profileId)).toEqual([]);
   });
 
   it('clears snooze at durationMs=0, preserves triggered/snoozed on sync, retains sibling device rules, and purges orphan rules when last device deletes', async () => {
@@ -3697,7 +4063,7 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
             category: 'perps',
             network: 'mainnet',
             status: 'active',
-            params: { coin: 'kPEPE', direction: 'above', targetPrice: '0.02' },
+            params: { coin: 'kPEPE', direction: 'above', targetPrice: '0.02', priceBasis: 'mark' },
             updatedAt: nowMs
           },
           {

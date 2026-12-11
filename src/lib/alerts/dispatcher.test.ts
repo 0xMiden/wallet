@@ -248,6 +248,38 @@ describe('alerts unified dispatcher & lockscreen privacy gate', () => {
     expect(nav).toHaveBeenCalledWith('/markets/perps');
   });
 
+  it('marks the originating notification read after switching account and network', async () => {
+    const raw = {
+      id: 'origin-alert',
+      kind: 'price_target',
+      category: 'prices',
+      severity: 'normal',
+      route: '/alerts?tab=inbox'
+    } as const;
+    ingestRemoteInboxItem(raw, null, { accountPublicKey: 'pk_1', network: 'mainnet' });
+    ingestRemoteInboxItem(
+      { ...raw, id: 'current-alert' },
+      null,
+      { accountPublicKey: 'pk_2', network: 'testnet' }
+    );
+    setAlertsRuntimeContext({ accountPublicKey: 'pk_2', network: 'testnet', locked: true });
+
+    await handleAlertNotificationTap({ route: raw.route, alertId: raw.id });
+
+    const { inboxByScope } = useAlertsStore.getState();
+    expect(inboxByScope[buildAlertScopeKey('pk_1', 'mainnet')]).toEqual([
+      expect.objectContaining({ id: raw.id, readAt: expect.any(Number) })
+    ]);
+    const current = inboxByScope[buildAlertScopeKey('pk_2', 'testnet')];
+    expect(current).toMatchObject([{ id: 'current-alert' }]);
+    expect(current?.[0]?.readAt).toBeUndefined();
+    expect(await consumePendingAlertDeepLink()).toMatchObject({
+      route: raw.route,
+      alertId: raw.id,
+      accountPublicKey: 'pk_1'
+    });
+  });
+
   it('covers channel resolution, focus mute, notifyIngestedAlertEvent, disabled/cooldown/error suppression', async () => {
     expect(resolveChannelId('perps', 'urgent')).toBe('miden_perps_urgent');
     expect(resolveChannelId('perps', 'normal')).toBe('miden_perps_alerts');
