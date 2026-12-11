@@ -252,10 +252,8 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
             const wasLocked = useWalletStore.getState().status === WalletStatus.Locked;
             await unlock();
             setAttempt(1);
-            if (wasLocked) {
-              await routeNativeUnlock();
-              navigated = true;
-            }
+            navigate(await consumeAndBuildPostUnlockRoute(confirmWindow));
+            navigated = true;
             return;
           }
         } else if (isMobile()) {
