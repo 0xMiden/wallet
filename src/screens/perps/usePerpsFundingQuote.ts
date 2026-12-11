@@ -58,6 +58,7 @@ export interface UsePerpsFundingQuoteResult<TErrorId extends string> {
   requestKey: string | null;
   quote: PerpsFundingQuote | null;
   error: PerpsFundingQuoteError<TErrorId> | null;
+  quotePending: boolean;
   retryQuote: () => void;
 }
 
@@ -172,5 +173,6 @@ export function usePerpsFundingQuote<TErrorId extends string>({
       ? { errorId: errorState.errorId, message: errorState.message }
       : null;
 
-  return { requestKey, quote, error, retryQuote: () => setAttempt(value => value + 1) };
+  const quotePending = requestKey !== null && quote === null && error === null;
+  return { requestKey, quote, error, quotePending, retryQuote: () => setAttempt(value => value + 1) };
 }
