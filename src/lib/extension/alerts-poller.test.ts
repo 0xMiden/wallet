@@ -739,35 +739,64 @@ describe('extension MV3 alerts poller & notification action router', () => {
     }
   });
 
-  it('suppresses the OS notification when the inbox row cannot be written durably', async () => {
-    enableRemoteInbox(true);
-    const item = remoteInboxResponse.items[0]!;
-    const fetchSpy = jest.spyOn(sharedAlertsApiClient, 'fetchInbox').mockResolvedValueOnce(remoteInboxResponse);
-    const ackSpy = jest.spyOn(sharedAlertsApiClient, 'ackInbox').mockResolvedValue(true);
-    const originalWrite = mockWriteStorage.getMockImplementation()!;
-    let rejectedWrites = 0;
-    mockWriteStorage.mockImplementation(async items => {
-      const candidate = items[ALERTS_STORE_STORAGE_KEY] as
-        | { inboxByScope?: Record<string, Array<{ id: string }>> }
-        | undefined;
-      if (Object.values(candidate?.inboxByScope ?? {}).some(inbox => inbox.some(row => row.id === item.id))) {
-        rejectedWrites += 1;
-        throw new Error('Alerts inbox write refused');
-      }
-      await originalWrite(items);
-    });
+  it.each(['write', 'readback'] as const)(
+    'shows the first OS notification after a durable inbox %s retry',
+    async failedOperation => {
+      enableRemoteInbox(true);
+      const item = remoteInboxResponse.items[0]!;
+      const fetchSpy = jest.spyOn(sharedAlertsApiClient, 'fetchInbox').mockResolvedValue(remoteInboxResponse);
+      const ackSpy = jest.spyOn(sharedAlertsApiClient, 'ackInbox').mockResolvedValue(true);
+      const originalWrite = mockWriteStorage.getMockImplementation()!;
+      const originalRead = mockReadStorage.getMockImplementation()!;
+      let rejectOperation = true;
+      let wroteInboxRow = false;
+      let rejectedOperations = 0;
+      mockWriteStorage.mockImplementation(async items => {
+        const candidate = items[ALERTS_STORE_STORAGE_KEY] as
+          | { inboxByScope?: Record<string, Array<{ id: string }>> }
+          | undefined;
+        const writesInboxRow = Object.values(candidate?.inboxByScope ?? {}).some(inbox =>
+          inbox.some(row => row.id === item.id)
+        );
+        if (rejectOperation && writesInboxRow && failedOperation === 'write') {
+          rejectedOperations += 1;
+          throw new Error('Alerts inbox write refused');
+        }
+        await originalWrite(items);
+        wroteInboxRow ||= writesInboxRow;
+      });
+      mockReadStorage.mockImplementation(async keys => {
+        if (
+          rejectOperation &&
+          wroteInboxRow &&
+          failedOperation === 'readback' &&
+          keys.includes(ALERTS_STORE_STORAGE_KEY)
+        ) {
+          rejectedOperations += 1;
+          throw new Error('Alerts inbox readback refused');
+        }
+        return originalRead(keys);
+      });
 
-    try {
-      await expect(handleExtensionAlertsAlarm()).resolves.toEqual({ fetched: 0 });
-      expect(rejectedWrites).toBeGreaterThan(0);
-      expect(ackSpy).not.toHaveBeenCalled();
-      expect(mockNotifCreate).not.toHaveBeenCalled();
-    } finally {
-      mockWriteStorage.mockImplementation(originalWrite);
-      ackSpy.mockRestore();
-      fetchSpy.mockRestore();
+      try {
+        await expect(handleExtensionAlertsAlarm()).resolves.toEqual({ fetched: 0 });
+        expect(rejectedOperations).toBeGreaterThan(0);
+        expect(ackSpy).not.toHaveBeenCalled();
+        expect(mockNotifCreate).not.toHaveBeenCalled();
+
+        rejectOperation = false;
+        await expect(handleExtensionAlertsAlarm()).resolves.toEqual({ fetched: 1 });
+        expect(ackSpy).toHaveBeenCalledTimes(1);
+        expect(ackSpy).toHaveBeenLastCalledWith(expect.anything(), [item.id]);
+        expect(mockNotifCreate).toHaveBeenCalledTimes(1);
+      } finally {
+        mockWriteStorage.mockImplementation(originalWrite);
+        mockReadStorage.mockImplementation(originalRead);
+        ackSpy.mockRestore();
+        fetchSpy.mockRestore();
+      }
     }
-  });
+  );
 
   it('acknowledges a durably stored inbox redelivery without showing the notification again', async () => {
     enableRemoteInbox(true);

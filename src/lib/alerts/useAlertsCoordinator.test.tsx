@@ -1957,8 +1957,9 @@ describe('useAlertsCoordinator', () => {
     }
   });
 
-  it('suppresses the off-tab settlement when the same scoped delivery already landed', async () => {
+  it('suppresses a held off-tab settlement after an eight-day reload under ledger pressure', async () => {
     jest.useFakeTimers();
+    const sink = jest.fn();
     try {
       mockPredOpen = true;
       registerPlatformNotificationSink(null);
@@ -1993,15 +1994,39 @@ describe('useAlertsCoordinator', () => {
         })
       ).resolves.toMatchObject({ status: 'dispatched' });
 
-      const view = render(<CoordinatorHarness />);
-      await act(async () => {
-        jest.advanceTimersByTime(30_100);
-        for (let i = 0; i < 10; i++) await Promise.resolve();
+      const now = Date.now();
+      for (let i = 0, pressureAt = now + 1; i < 405; i++) {
+        useAlertsStore.getState().shouldDispatchAndRecord(`ordinary:${i}`, 'normal', 60_000, false, pressureAt);
+      }
+      await flushAlertsPersistence();
+      useAlertsStore.getState().reset();
+      jest.setSystemTime(now + 8 * 24 * 60 * 60 * 1000);
+      await useAlertsStore.getState().hydrate();
+      registerPlatformNotificationSink(sink);
+      const existing = await mockPredFetchBurner();
+      const firstHolding = existing.snapshot.holdings[0]!;
+      const newOutcome = 6;
+      const newHolding = {
+        ...firstHolding,
+        outcomeId: newOutcome,
+        settled: { ...firstHolding.settled, outcomeId: newOutcome }
+      };
+      mockPredFetchBurner.mockResolvedValueOnce({
+        snapshot: { ...existing.snapshot, holdings: [firstHolding, newHolding] }
       });
 
-      expect(mockPredFetchBurner).toHaveBeenCalled();
-      expect(useAlertsStore.getState().inboxByScope[scope]).toHaveLength(1);
-      expect(useAlertsStore.getState().inboxByScope[scope]?.[0]?.dedupKey).toBe(identity);
+      const view = render(<CoordinatorHarness />);
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(30_100);
+        await flushAlertsPersistence();
+      });
+
+      expect(mockPredFetchBurner).toHaveBeenCalledTimes(2);
+      expect(sink).toHaveBeenCalledTimes(1);
+      expect(useAlertsStore.getState().inboxByScope[scope]?.map(item => item.dedupKey)).toEqual([
+        `predictions_settled:${account}:${network}:${newOutcome}`,
+        identity
+      ]);
       view.unmount();
     } finally {
       registerPlatformNotificationSink(null);
