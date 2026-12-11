@@ -1405,6 +1405,24 @@ export class AlertsApiClient {
     expectedArmRevision?: number,
     expectedClientRevision?: number
   ): Promise<boolean> {
+    return (await this.snoozeRuleOutcome(
+      context,
+      ruleId,
+      durationMs,
+      clientRevision,
+      expectedArmRevision,
+      expectedClientRevision
+    )) === 'applied';
+  }
+
+  async snoozeRuleOutcome(
+    context: RemoteAlertsEligibilityInput,
+    ruleId: string,
+    durationMs: number,
+    clientRevision?: number,
+    expectedArmRevision?: number,
+    expectedClientRevision?: number
+  ): Promise<'applied' | 'rejected' | 'cancelled'> {
     const result = await this.requestWithConsent(
       context,
       (baseUrl, checkRequest) =>
@@ -1423,7 +1441,8 @@ export class AlertsApiClient {
         ),
       true
     );
-    return result !== undefined && result.applied !== false;
+    if (result === undefined) return 'cancelled';
+    return result.applied === false ? 'rejected' : 'applied';
   }
 
   async reactivateRule(

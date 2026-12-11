@@ -702,10 +702,10 @@ async function executeOsSnoozeClaim(claim: OsSnoozeRemoteClaim, api: OsSnoozeApi
     await finishOsSnoozeClaim(claim.eventId, claim.claimToken, 'stale');
     return;
   }
-  let applied = false;
+  let disposition: 'retry' | 'stale' | 'applied' = 'retry';
   try {
     if (isCurrentWalletScope()) {
-      applied = await api.sharedAlertsApiClient.snoozeRule(
+      const result = await api.sharedAlertsApiClient.snoozeRuleOutcome(
         {
           remoteConfig: getBridgeConfigSnapshot(),
           preferences: useAlertsStore.getState().preferences,
@@ -719,11 +719,13 @@ async function executeOsSnoozeClaim(claim: OsSnoozeRemoteClaim, api: OsSnoozeApi
         undefined,
         claim.ruleArmRev
       );
+      if (result === 'applied') disposition = 'applied';
+      if (result === 'rejected') disposition = 'stale';
     }
   } catch {
     // The alarm can reclaim this intent before the original deadline.
   }
-  await finishOsSnoozeClaim(claim.eventId, claim.claimToken, applied ? 'applied' : 'retry');
+  await finishOsSnoozeClaim(claim.eventId, claim.claimToken, disposition);
 }
 
 export async function settlePendingOsSnoozes(enqueue?: OsSnoozeEnqueue): Promise<void> {
