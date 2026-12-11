@@ -401,7 +401,7 @@ function stableRulesSignature(rules: AlertRule[], incompleteWatchCategories: rea
 /**
  * Wallet-wide alerts runtime coordinator:
  * - Hydrates local persisted rules/inbox/dedup state and clears session on vault lock.
- * - Consumes post-reload pending alert deep-links cleanly on unlock (including extension reload flows).
+ * - Consumes one pending alert deep-link on an already-Ready startup. Unlock owns Locked-to-Ready navigation.
  * - Evaluates Spot (with real quote observation timestamps), Perps, and Predictions rules off-tab.
  * - Enforces triple-gate remote push sync across all scopes + E2EE inbox hydration + opt-out cleanup.
  */
@@ -510,19 +510,15 @@ export function useAlertsCoordinator(): void {
     }
   }, [accountPublicKey, network, isLocked]);
 
-  // Consume any deferred deep-link left across extension cold-start unlocks, skipping pre-reload Extension lock->unlock transitions
-  const wasLockedRef = useRef(isLocked);
+  // Already-Ready startup is the cold-start owner of one pending link. Unlock owns every
+  // Locked-to-Ready transition, including Home when that transition has no link.
+  const sawLockedRef = useRef(isLocked);
   useEffect(() => {
     if (isLocked) {
-      wasLockedRef.current = true;
+      sawLockedRef.current = true;
       return;
     }
-    if (!hydrated) return;
-    if (wasLockedRef.current && isExtension()) {
-      wasLockedRef.current = false;
-      return;
-    }
-    wasLockedRef.current = false;
+    if (!hydrated || sawLockedRef.current) return;
     void consumePendingAlertDeepLink()
       .then(pending => {
         if (pending && pending.route && pending.route !== '/') {

@@ -19,6 +19,8 @@ import { MidenSharedStorageKey } from 'lib/miden/types';
 import { hapticLight } from 'lib/mobile/haptics';
 import { isDesktop, isExtension, isMobile } from 'lib/platform';
 import { getPlatformCredential } from 'lib/platform-auth/webauthn';
+import { WalletStatus } from 'lib/shared/types';
+import { useWalletStore } from 'lib/store';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import { navigate } from 'lib/woozie';
 
@@ -198,6 +200,13 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
   // which is a one-shot latch against Strict Mode double-running the mount effect and is never
   // released - reusing it here would make every later attempt a no-op.
   const unlockInFlightRef = useRef(false);
+  // One native Locked-to-Ready navigation. A second success cannot replace an alert route with Home.
+  const nativeUnlockRoutedRef = useRef(false);
+  const routeNativeUnlock = useCallback(async () => {
+    if (nativeUnlockRoutedRef.current) return;
+    nativeUnlockRoutedRef.current = true;
+    navigate(await consumeAndBuildPostUnlockRoute(confirmWindow));
+  }, [confirmWindow]);
   // The passcode path's share of the guard: the tick leaves a guess to its own catch or success, while a
   // hardware attempt in flight leaves the tick as it was.
   const guessInFlightRef = useRef(false);
@@ -243,10 +252,13 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
 
           if (hasKey) {
             console.log('[Unlock] Attempting desktop hardware unlock (Touch ID)...');
+            const startedReady = useWalletStore.getState().status === WalletStatus.Ready;
             await unlock();
             setAttempt(1);
-            navigate(await consumeAndBuildPostUnlockRoute(confirmWindow));
-            navigated = true;
+            if (!startedReady) {
+              await routeNativeUnlock();
+              navigated = true;
+            }
             return;
           }
         } else if (isMobile()) {
@@ -266,10 +278,13 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
 
           if (hasKey) {
             console.log('[Unlock] Attempting mobile hardware unlock (biometric)...');
+            const startedReady = useWalletStore.getState().status === WalletStatus.Ready;
             await unlock();
             setAttempt(1);
-            navigate(await consumeAndBuildPostUnlockRoute(confirmWindow));
-            navigated = true;
+            if (!startedReady) {
+              await routeNativeUnlock();
+              navigated = true;
+            }
             return;
           }
         }
@@ -294,7 +309,7 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
     };
 
     tryHardwareUnlock();
-  }, [hardwareUnlockAttempted, confirmWindow, unlock, setAttempt, beginUnlock, endUnlock]);
+  }, [hardwareUnlockAttempted, confirmWindow, unlock, setAttempt, beginUnlock, endUnlock, routeNativeUnlock]);
 
   const [timeleft, setTimeleft] = useState(getTimeLeft(timelock, lockLevel));
 
@@ -383,17 +398,23 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
           recordLockout(floorRef.current, 'timelock', provisionalStamp);
         }
 
+        const startedReady = useWalletStore.getState().status === WalletStatus.Ready;
         await unlock(passcode);
 
         floorRef.current = { attempt: 0, timelock: 0 };
         setAttempt(1);
+        if (startedReady) {
+          setIsSubmitting(false);
+          return;
+        }
 
         // On mobile/desktop, don't reload - the backend state is already updated in-process.
         // On extension, preserve any pending alert deep-link across reload without letting background observers race-consume it.
-        const postUnlockRoute = await consumeAndBuildPostUnlockRoute(confirmWindow);
+        // Home is only this Locked-to-Ready claim; an already-Ready startup keeps its current URL.
         if (!isExtension()) {
-          navigate(postUnlockRoute);
+          await routeNativeUnlock();
         } else {
+          const postUnlockRoute = await consumeAndBuildPostUnlockRoute(confirmWindow);
           if (!confirmWindow && postUnlockRoute !== '/') {
             window.location.hash = `#${postUnlockRoute}`;
           }
@@ -419,7 +440,7 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
         endUnlock();
       }
     },
-    [isSubmitting, unlock, setAttempt, beginUnlock, endUnlock, adoptLockout, confirmWindow]
+    [isSubmitting, unlock, setAttempt, beginUnlock, endUnlock, adoptLockout, confirmWindow, routeNativeUnlock]
   );
 
   useEffect(() => {
@@ -524,10 +545,13 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
     setBiometricError(false);
     let navigated = false;
     try {
+      const startedReady = useWalletStore.getState().status === WalletStatus.Ready;
       await unlock();
       setAttempt(1);
-      navigate(await consumeAndBuildPostUnlockRoute(confirmWindow));
-      navigated = true;
+      if (!startedReady) {
+        await routeNativeUnlock();
+        navigated = true;
+      }
     } catch (err) {
       console.log('[Unlock] Hardware unlock retry failed:', err);
       // A cancelled prompt lands here too. Say so on screen: the key is tappable on every unlock
@@ -540,7 +564,7 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
       endUnlock();
       if (!navigated) setIsSubmitting(false);
     }
-  }, [unlock, setAttempt, beginUnlock, endUnlock, confirmWindow]);
+  }, [unlock, setAttempt, beginUnlock, endUnlock, confirmWindow, routeNativeUnlock]);
 
   useEffect(() => {
     const interval = setInterval(() => {
