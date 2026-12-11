@@ -45,7 +45,7 @@ export const PerpsWithdraw: FC = () => {
 
   useRefreshBurnerSnapshot(activeBurner?.index, refreshSnapshot);
 
-  const [amountUsd, setAmountUsd] = useState('25');
+  const [amountUsd, setAmountUsd] = useState('');
   const [submitError, setSubmitError] = useState<{ key: string | null; message: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [transferringSpot, setTransferringSpot] = useState(false);
@@ -65,8 +65,9 @@ export const PerpsWithdraw: FC = () => {
   const {
     requestKey,
     quote,
-    error: quoteError
-  } = usePerpsFundingQuote<'perpsWithdrawFailed'>({
+    error: quoteError,
+    retryQuote
+  } = usePerpsFundingQuote({
     enabled: !belowMin && amountUsd.trim() !== '',
     adapter,
     accountPublicKey,
@@ -92,12 +93,11 @@ export const PerpsWithdraw: FC = () => {
         slippageBps
       });
     },
-    quoteErrorId: 'perpsWithdrawFailed',
-    quoteErrorMessage: t('perpsWithdrawFailed')
+    quoteErrorId: 'perpsFundingQuoteFailed',
+    quoteErrorMessage: t('perpsFundingQuoteFailed')
   });
 
-  const errorMsg =
-    (submitError && submitError.key === requestKey ? submitError.message : null) ?? quoteError?.message ?? null;
+  const activeSubmitError = submitError && submitError.key === requestKey ? submitError.message : null;
 
   const executeWithdrawWithCredential = async (credential?: string) => {
     if (!adapter || !activeBurner || !quote || belowMin || submitting) return;
@@ -203,7 +203,10 @@ export const PerpsWithdraw: FC = () => {
       )}
 
       {quote && !belowMin && (
-        <div className="flex flex-col gap-1.5 rounded-2xl border border-hairline bg-fill p-3 text-body-sm tabular-nums">
+        <div
+          data-testid="perps-withdraw-quote"
+          className="flex flex-col gap-1.5 rounded-2xl border border-hairline bg-fill p-3 text-body-sm tabular-nums"
+        >
           <div className="flex items-center justify-between">
             <span className="text-muted">{t('perpsFundingFeeRow')}</span>
             <span className="text-ink">{formatNegativeUsd(quote.feeUsd)}</span>
@@ -232,7 +235,20 @@ export const PerpsWithdraw: FC = () => {
         </Card>
       )}
 
-      {!belowMin && <ErrorLine errorId="perpsWithdrawFailed">{errorMsg}</ErrorLine>}
+      {!belowMin && (
+        <ErrorLine errorId={activeSubmitError ? 'perpsWithdrawFailed' : quoteError?.errorId}>
+          {activeSubmitError ?? quoteError?.message}
+        </ErrorLine>
+      )}
+      {quoteError && !activeSubmitError && (
+        <Button
+          size="sm"
+          variant={ButtonVariant.Secondary}
+          title={t('retry')}
+          className="self-start"
+          onClick={retryQuote}
+        />
+      )}
 
       <Drawer
         open={authOpen}
@@ -267,7 +283,7 @@ export const PerpsWithdraw: FC = () => {
               data-testid="perps-withdraw-password"
               className="h-11 rounded-xl border border-hairline bg-fill px-3 text-body text-ink outline-none focus-visible:ring-2 focus-visible:ring-accent-perps"
             />
-            <ErrorLine errorId="perpsWithdrawFailed">{errorMsg}</ErrorLine>
+            <ErrorLine errorId="perpsWithdrawFailed">{activeSubmitError}</ErrorLine>
             <Button
               type="submit"
               accent="perps"
