@@ -8,6 +8,7 @@ export interface MarketEvalOverrides {
   perpsMids?: Record<string, number>;
   perpsPct24h?: Record<string, number>;
   perpsMidsByNetwork?: Record<string, Record<string, number>>;
+  perpsPricesByNetwork?: Record<string, Record<string, { mid?: number; mark?: number; oracle?: number }>>;
   perpsPct24hByNetwork?: Record<string, Record<string, number>>;
   perpsCanonicalCoinsByNetwork?: Record<string, Record<string, string>>;
   perpsPositions?: Record<string, Array<{ coin: string; distancePct: number }>>;
