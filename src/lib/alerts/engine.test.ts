@@ -15,6 +15,112 @@ import {
 import type { AlertRuleBase } from './types';
 
 describe('alerts evaluation engine', () => {
+  const thresholdTime = 2_000_000;
+  const thresholdRule = {
+    id: 'threshold_arm',
+    network: 'mainnet',
+    status: 'active',
+    cooldownSec: 300,
+    triggerCount: 0,
+    createdAt: thresholdTime,
+    updatedAt: thresholdTime
+  } as const;
+  const spotQuote = { price: 125, percentageChange24h: 25, updatedAtMs: thresholdTime };
+
+  it.each([
+    [
+      'spot_price',
+      (armRevision: number) =>
+        evaluateSpotPriceRule(
+          {
+            ...thresholdRule,
+            armRevision,
+            kind: 'spot_price_target',
+            category: 'prices',
+            params: { symbol: 'MIDEN', direction: 'above', targetPrice: '100' }
+          },
+          spotQuote,
+          true,
+          thresholdTime
+        )
+    ],
+    [
+      'spot_pct',
+      (armRevision: number) =>
+        evaluateSpotPctRule(
+          {
+            ...thresholdRule,
+            armRevision,
+            kind: 'spot_pct_move_24h',
+            category: 'prices',
+            params: { symbol: 'MIDEN', direction: 'up', thresholdPct: 20 }
+          },
+          spotQuote,
+          thresholdTime
+        )
+    ],
+    [
+      'perps_price',
+      (armRevision: number) =>
+        evaluatePerpsPriceRule(
+          {
+            ...thresholdRule,
+            armRevision,
+            kind: 'perps_price_target',
+            category: 'perps',
+            params: { coin: 'BTC', direction: 'above', targetPrice: '100' }
+          },
+          125,
+          thresholdTime,
+          true,
+          thresholdTime
+        )
+    ],
+    [
+      'perps_pct',
+      (armRevision: number) =>
+        evaluatePerpsPctRule(
+          {
+            ...thresholdRule,
+            armRevision,
+            kind: 'perps_pct_move_24h',
+            category: 'perps',
+            params: { coin: 'BTC', direction: 'up', thresholdPct: 20 }
+          },
+          125,
+          25,
+          thresholdTime,
+          thresholdTime
+        )
+    ],
+    [
+      'prediction_odds',
+      (armRevision: number) =>
+        evaluatePredictionOddsRule(
+          {
+            ...thresholdRule,
+            armRevision,
+            kind: 'prediction_odds_target',
+            category: 'predictions',
+            params: { venue: 'hyperliquid-hip4', outcomeId: 5, side: 0, direction: 'above', targetProbability: '0.6' }
+          },
+          65,
+          thresholdTime,
+          true,
+          thresholdTime
+        )
+    ]
+  ] as const)('%s changes the dedup key on rearm while keeping the notification identity', (prefix, evaluate) => {
+    const first = evaluate(3).dispatch;
+    const replay = evaluate(3).dispatch;
+    const rearmed = evaluate(4).dispatch;
+    const entityKey = `${prefix}:threshold_arm`;
+    expect(first?.entityKey).toBe(entityKey);
+    expect(rearmed?.entityKey).toBe(entityKey);
+    expect(replay?.dedupKey).toBe(first?.dedupKey);
+    expect(rearmed?.dedupKey).not.toBe(first?.dedupKey);
+  });
+
   it.each([
     [0, 0],
     [1, 100]
