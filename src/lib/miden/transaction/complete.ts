@@ -104,6 +104,7 @@ import { retireLandedTrap } from '../sdk/landed-trap-retirement';
 import { assertWasmHoldCurrent, withWasmClientLock } from '../sdk/miden-client';
 import { isPoisonedPipeline } from '../sdk/sdk-error-code';
 import { isWasmClientPoisonedError } from '../sdk/wasm-client-poison';
+import { isPrivateSwapOrder } from '../swap/order-note-type';
 import { isRecoveredSwapOrder } from '../swap/recovered-order';
 
 export const completeCustomTransaction = async (transaction: ITransaction, result: TransactionResult) => {
@@ -381,7 +382,9 @@ export const completeSwapTransaction = async (tx: SwapTransaction, result: Trans
   // below, so it does not stand in. Decoded before the status write; this runs past submit, outside any hold.
   const recorded = fromResult === undefined ? recordedSwapOrder(tx.extraInputs) : undefined;
   const fromRequest =
-    fromResult === undefined && recorded === undefined ? await orderFromSavedRequest(tx.requestBytes) : undefined;
+    fromResult === undefined && recorded === undefined
+      ? await orderFromSavedRequest(tx.requestBytes, { includePrivate: isPrivateSwapOrder(tx) })
+      : undefined;
   const order = fromResult ?? recorded ?? fromRequest;
 
   // TODO: track the created PSWAP note + payback note for richer activity

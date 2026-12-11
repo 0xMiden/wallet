@@ -60,6 +60,7 @@ import { checkPinnedReplayNotes, orderFromSavedRequest, swapOpensOrderFromRead }
 import { NodeReads, RPC_READ_TIMEOUT_MS } from './reconcile-reads';
 import type { IApprovedCustomEffects } from '../db/types';
 import { WasmClientPoisonedError } from '../sdk/wasm-client-poison';
+import { NoteTypeEnum } from '../types';
 
 const FIRST = `0x${'AA'.repeat(32)}`;
 const SECOND = `0x${'BB'.repeat(32)}`;
@@ -240,6 +241,34 @@ describe('the order a pinned swap opens', () => {
     noteInclusions.mockResolvedValue(new Map([[FIRST.toLowerCase(), 140]]));
 
     const check = await checkPinnedReplayNotes(row, { createReads });
+
+    expect(check).toMatchObject({ kind: 'committed', noteId: FIRST.toLowerCase() });
+    expect(check).not.toHaveProperty('order');
+  });
+});
+
+describe('the order a pinned private swap opens', () => {
+  const privateSwap = { ...swap, noteType: NoteTypeEnum.Private };
+
+  it('opens the order of a private swap row`s one private note', async () => {
+    decodesTo(requestNote(FIRST, { noteType: 'Private', orderId: 42n }));
+    noteInclusions.mockResolvedValue(new Map([[FIRST.toLowerCase(), 140]]));
+
+    await expect(checkPinnedReplayNotes(privateSwap, { createReads })).resolves.toEqual({
+      kind: 'committed',
+      noteId: FIRST.toLowerCase(),
+      noteIds: [FIRST.toLowerCase()],
+      block: 140,
+      scope: 'https://node-a.example',
+      order: { orderId: '42', orderNoteId: FIRST }
+    });
+  });
+
+  it('opens no private note for a swap row with no note type', async () => {
+    decodesTo(requestNote(FIRST, { noteType: 'Private' }));
+    noteInclusions.mockResolvedValue(new Map([[FIRST.toLowerCase(), 140]]));
+
+    const check = await checkPinnedReplayNotes(swap, { createReads });
 
     expect(check).toMatchObject({ kind: 'committed', noteId: FIRST.toLowerCase() });
     expect(check).not.toHaveProperty('order');
@@ -446,6 +475,16 @@ describe('orderFromSavedRequest', () => {
     decodesTo(requestNote(FIRST, { orderId: 42n }));
 
     await expect(orderFromSavedRequest(BYTES)).resolves.toEqual({ orderId: '42', orderNoteId: FIRST });
+  });
+
+  it('names a private note only when the caller opens the private order', async () => {
+    decodesTo(requestNote(FIRST, { noteType: 'Private', orderId: 42n }));
+
+    await expect(orderFromSavedRequest(BYTES, { includePrivate: true })).resolves.toEqual({
+      orderId: '42',
+      orderNoteId: FIRST
+    });
+    await expect(orderFromSavedRequest(BYTES)).resolves.toBeUndefined();
   });
 
   it('loads the SDK first, and with an SDK that is not ready takes no lock and decodes nothing', async () => {

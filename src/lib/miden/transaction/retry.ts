@@ -64,6 +64,7 @@ import {
 } from '../db/types';
 import { submittedSwapOrder } from '../sdk/apply-after-submit';
 import { normalizeHex } from '../sdk/submit-evidence';
+import { isPrivateSwapOrder } from '../swap/order-note-type';
 
 /**
  * Types whose failed row can simply be re-queued through the FIFO loop.
@@ -484,7 +485,9 @@ const planRequeue = async (
       // request, so its order is the one the verified transaction's attempt recorded on its stamp.
       const decodedBytes = tx.requestBytes;
       const savedOrder =
-        tx.type === 'swap' && swapOpensOrderFromRead(tx) ? await orderFromSavedRequest(decodedBytes) : undefined;
+        tx.type === 'swap' && swapOpensOrderFromRead(tx)
+          ? await orderFromSavedRequest(decodedBytes, { includePrivate: isPrivateSwapOrder(tx) })
+          : undefined;
       // Not `updateTransactionStatus`: its terminal guard rejects the Failed row
       // this function is defined over, so this branch used to throw rather than
       // complete and the guard's only success path never once worked.
