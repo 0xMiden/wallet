@@ -22,6 +22,7 @@ import { DESKTOP_STORAGE_PREFIX, getStorageProvider } from 'lib/platform/storage
 import { PLATFORM_CREDENTIALS_STORAGE_KEY, PLATFORM_RESET_STORAGE_KEY } from 'lib/platform-auth/types';
 import { bridgeConfigDerivedKey } from 'lib/remote-config/derived-snapshot';
 import { BRIDGE_CONFIG_FLOOR_KEY, bridgeConfigCacheKey } from 'lib/remote-config/source';
+import { REWARDS_ALL_KV_KEYS } from 'lib/rewards/types';
 import { storageCleared } from 'lib/storage-cleared';
 
 const BRIDGE_CONFIG_DOCUMENT_KEYS: readonly string[] = Object.values(MIDEN_NETWORK_NAME).flatMap(network => [
@@ -163,11 +164,14 @@ function removeSessionStorageExcept(keep: readonly string[]): void {
  * from other tabs/contexts" semantic, call `resetStorageDestructive` below.
  */
 export async function clearStorage(clearDb: boolean = true, keep: readonly string[] = PRESERVED_STORAGE_KEYS) {
+  const { invalidateRewardsLifecycle } = await import('lib/rewards/store');
+  invalidateRewardsLifecycle();
   await clearStagedIMessagePackets();
   await clearPlatformKeyValueStorage(keep);
   clearEphemeralClaimSecrets();
   await Repo.portfolioObservations.clear();
   await Repo.positionEvents.clear();
+  await Repo.rewardsReceipts?.clear();
   if (clearDb) {
     await Repo.replaceTransactionHistory();
     // The spend history and the caps computed from it go together. Recovery from the same mnemonic
@@ -244,6 +248,8 @@ export async function resetStorageDestructive({
   if (keepEndpointOverride) await forgetDeveloperNetworkChoice();
   await deleteRegisteredRemoteAlertsProfileBestEffort(cleanupTimeoutMs);
   if (beforeWipe) await beforeWipe();
+  const { invalidateRewardsLifecycle } = await import('lib/rewards/store');
+  invalidateRewardsLifecycle();
   // The reload after it would hold again the request links Bread held for the wallet it removes. On desktop the
   // key-value clear empties localStorage, and the extension's service worker has none.
   if (isMobile()) localStorage.removeItem(BREAD_CONNECT_QUEUE_KEY);
@@ -270,6 +276,7 @@ export async function resetStorageDestructive({
     await Repo.claimPackets.clear().catch(() => {});
     await Repo.portfolioObservations.clear().catch(() => {});
     await Repo.positionEvents.clear().catch(() => {});
+    await Repo.rewardsReceipts?.clear().catch(() => {});
     throw err;
   }
   await resetNativeAssetCache();
@@ -282,6 +289,10 @@ export async function resetStorageDestructive({
 // link for the rest of the app session. Only Desktop cleanup that removes platform keys needs the Perps preference turn.
 async function runClientStorageCleanup(preserveDesktopKeys: boolean, clearBackupCache: boolean): Promise<void> {
   discardPendingClaimLinksForWalletReplacement();
+  const rewardsRemovalErrors: unknown[] = [];
+  const recordRewardsRemovalError = (error: unknown) => {
+    rewardsRemovalErrors.push(error);
+  };
   const wipe = async () => {
     try {
       if (isDesktop() && !preserveDesktopKeys) {
@@ -289,6 +300,26 @@ async function runClientStorageCleanup(preserveDesktopKeys: boolean, clearBackup
       } else {
         removeLocalStorageExcept(PRESERVED_STORAGE_KEYS, preserveDesktopKeys);
       }
+      if (preserveDesktopKeys) {
+        for (const key of REWARDS_ALL_KV_KEYS) {
+          try {
+            localStorage.removeItem(DESKTOP_STORAGE_PREFIX + key);
+          } catch (error) {
+            recordRewardsRemovalError(error);
+          }
+        }
+      } else {
+        if (isMobile()) {
+          const { Preferences } = await import('@capacitor/preferences');
+          for (const key of REWARDS_ALL_KV_KEYS) {
+            await Preferences.remove({ key }).catch(recordRewardsRemovalError);
+          }
+        } else if (isExtension()) {
+          const browser = await import('webextension-polyfill');
+          await browser.default.storage.local.remove([...REWARDS_ALL_KV_KEYS]).catch(recordRewardsRemovalError);
+        }
+      }
+      await Repo.rewardsReceipts?.clear().catch(recordRewardsRemovalError);
       removeSessionStorageExcept([...OPEN_LINK_SESSION_KEYS, ...BREAD_CONNECT_SESSION_KEYS, PENDING_CLAIM_TAKEN_KEY]);
     } finally {
       if (clearBackupCache) {
@@ -299,9 +330,13 @@ async function runClientStorageCleanup(preserveDesktopKeys: boolean, clearBackup
       storageCleared();
     }
   };
-  await inWalletStorageWipeTurn(wipe, isDesktop() && !preserveDesktopKeys);
-  await Repo.portfolioObservations.clear();
-  await Repo.positionEvents.clear();
+  try {
+    await inWalletStorageWipeTurn(wipe, isDesktop() && !preserveDesktopKeys);
+    await Repo.portfolioObservations.clear();
+    await Repo.positionEvents.clear();
+  } finally {
+    if (rewardsRemovalErrors.length > 0) throw rewardsRemovalErrors[0];
+  }
 }
 
 export async function clearClientStorage(): Promise<void> {

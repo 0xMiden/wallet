@@ -1696,6 +1696,89 @@ describe('MidenClientInterface', () => {
     expect(buildPswapCreateRequest.mock.calls[0][4]).toBe(600);
   });
 
+  it.each([
+    ['a private order', 'private', 0],
+    ['a public order', 'public', 1],
+    ['a row without a type', undefined, 1]
+  ])('builds %s note with a public payback', async (_label, noteType, orderType) => {
+    const staged = stagedExecuteRequest();
+    // The built request names one readable PSWAP note: a private order is refused before its execute without one.
+    const readableOrderNote = {
+      recipient: () => ({ script: () => ({ root: () => ({ toHex: () => 'pswap-root' }) }) }),
+      serialize: () => new Uint8Array([1, 2, 3])
+    };
+    mockStagedSdk(
+      { NoteScript: { pswap: () => ({ root: () => ({ toHex: () => 'pswap-root' }) }) } },
+      {
+        buildPswapCreateRequest: jest.fn(() => ({
+          kind: 'pswap',
+          serialize: () => new Uint8Array([4]),
+          expectedOutputOwnNotes: () => [readableOrderNote]
+        }))
+      }
+    );
+    const { MidenClientInterface } = await import('./miden-client-interface');
+    const newPswapCreateTransactionRequest = jest.fn(() => ({ serialize: () => new Uint8Array([3]) }));
+    const client = MidenClientInterface.fromClient(
+      buildFakeMidenClient({
+        transactions: { executeRequest: staged.executeRequest },
+        __inner: { newPswapCreateTransactionRequest }
+      }) as any,
+      'testnet'
+    );
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+    try {
+      await client.swapTransaction({
+        accountId: 'acc-id',
+        faucetId: 'offered-faucet',
+        amount: 10n,
+        type: 'swap',
+        ...(noteType === undefined ? {} : { noteType }),
+        extraInputs: { requestedFaucetId: 'wanted-faucet', requestedAmount: 20n }
+      } as any);
+    } finally {
+      warn.mockRestore();
+    }
+
+    expect(newPswapCreateTransactionRequest).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      10n,
+      expect.anything(),
+      20n,
+      orderType,
+      1
+    );
+  });
+
+  it('refuses a swap row whose note type it cannot read, before any request exists', async () => {
+    const staged = stagedExecuteRequest();
+    mockStagedSdk();
+    const { MidenClientInterface } = await import('./miden-client-interface');
+    const newPswapCreateTransactionRequest = jest.fn();
+    const client = MidenClientInterface.fromClient(
+      buildFakeMidenClient({
+        transactions: { executeRequest: staged.executeRequest },
+        __inner: { newPswapCreateTransactionRequest }
+      }) as any,
+      'testnet'
+    );
+
+    await expect(
+      client.swapTransaction({
+        accountId: 'acc-id',
+        faucetId: 'offered-faucet',
+        amount: 10n,
+        type: 'swap',
+        noteType: 'secret',
+        extraInputs: { requestedFaucetId: 'wanted-faucet', requestedAmount: 20n }
+      } as any)
+    ).rejects.toThrow();
+    expect(newPswapCreateTransactionRequest).not.toHaveBeenCalled();
+    expect(staged.executeRequest).not.toHaveBeenCalled();
+  });
+
   // `newTransaction` (dApp custom transactions + the Agglayer bridged-send) is
   // staged for the same reason the send path is: so a failure at or after submit
   // cannot be retried into a second broadcast of the same request.
@@ -4564,6 +4647,81 @@ describe('MidenClientInterface', () => {
       expect(staged.submit).not.toHaveBeenCalled();
     });
 
+    // The solver gets a private order only from its note bytes, so a private order whose bytes cannot be read, or can
+    // never be posted, is refused before the execute.
+    const unreadableOrderNote = () => ({
+      ...builtOrderNote(),
+      serialize: () => {
+        throw new Error('note cannot serialize');
+      }
+    });
+    const orderNoteOfSize = (size: number) => ({ ...builtOrderNote(), serialize: () => new Uint8Array(size) });
+
+    it.each([
+      ['whose order note cannot be read', unreadableOrderNote],
+      ['whose order note is longer than the solver accepts', () => orderNoteOfSize(4097)]
+    ])('a private swap %s is refused before the execute', async (_label, orderNote) => {
+      const staged = stagedExecuteRequest();
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      const client = await swapClientWithBuiltRequest(
+        staged.executeRequest,
+        jest.fn(() => [orderNote()])
+      );
+      const { hasErrorBeforeSubmit } = await import('./sdk-error-code');
+
+      let rejection: unknown;
+      try {
+        rejection = await client
+          .swapTransaction({ ...swapTx, noteType: 'private' } as any)
+          .catch((caught: unknown) => caught);
+      } finally {
+        warn.mockRestore();
+      }
+      expect(staged.executeRequest).not.toHaveBeenCalled();
+      expect(staged.submit).not.toHaveBeenCalled();
+      expect(rejection).toBeInstanceOf(Error);
+      expect(hasErrorBeforeSubmit(rejection)).toBe(true);
+    });
+
+    // The refusal recurs on every build, so a delegated attempt must not fall back to a local prover and build again.
+    it('a delegated private swap whose order note cannot be read builds once and does not fall back', async () => {
+      const staged = stagedExecuteRequest();
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      const ownNotes = jest.fn(() => [unreadableOrderNote()]);
+      const client = await swapClientWithBuiltRequest(staged.executeRequest, ownNotes);
+      const { hasErrorBeforeSubmit } = await import('./sdk-error-code');
+
+      let rejection: unknown;
+      try {
+        rejection = await client
+          .swapTransaction({ ...swapTx, noteType: 'private', delegateTransaction: true } as any)
+          .catch((caught: unknown) => caught);
+      } finally {
+        warn.mockRestore();
+      }
+      expect(ownNotes).toHaveBeenCalledTimes(1);
+      expect(staged.executeRequest).not.toHaveBeenCalled();
+      expect(hasErrorBeforeSubmit(rejection)).toBe(true);
+    });
+
+    it('a public swap whose order note cannot be read still executes', async () => {
+      const staged = stagedExecuteRequest();
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      const client = await swapClientWithBuiltRequest(
+        staged.executeRequest,
+        jest.fn(() => [unreadableOrderNote()])
+      );
+
+      try {
+        await client.swapTransaction({ ...swapTx, noteType: 'public' } as any);
+      } finally {
+        warn.mockRestore();
+      }
+
+      expect(staged.executeRequest).toHaveBeenCalledTimes(1);
+      expect(staged.submit).toHaveBeenCalledTimes(1);
+    });
+
     // A single-key swap saves no request, so the attempt's stamp is where a landing without the result finds its order.
     it('a swap stamps submitting with the order its built request names, before it submits', async () => {
       const staged = stagedExecuteRequest();
@@ -4578,7 +4736,8 @@ describe('MidenClientInterface', () => {
       jest.dontMock('./miden-client');
       const client = await swapClientWithBuiltRequest(
         staged.executeRequest,
-        jest.fn(() => [builtOrderNote()])
+        // A single-key order's note reaches the row only through this stamp, and the solver post reads only the row.
+        jest.fn(() => [{ ...builtOrderNote(), serialize: () => new Uint8Array([1, 2, 3]) }])
       );
       const { withWasmClientLock } = await import('./miden-client');
 
@@ -4588,7 +4747,8 @@ describe('MidenClientInterface', () => {
         evidence: expect.objectContaining({
           transactionId: 'tx-hex',
           orderId: '42',
-          orderNoteId: BUILT_ORDER_NOTE.toLowerCase()
+          orderNoteId: BUILT_ORDER_NOTE.toLowerCase(),
+          orderNoteB64: 'AQID'
         })
       });
       expect(calls.indexOf('stamp:submitting')).toBeLessThan(calls.indexOf('submit'));

@@ -3,6 +3,7 @@ package com.miden.wallet
 import android.app.Activity
 import android.app.Application
 import android.app.Notification
+import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.ComponentName
@@ -130,8 +131,15 @@ class PushAlertsNotifierTest {
             val legacyNote = NotificationCompat.Builder(app, "miden_notes")
                 .setSmallIcon(R.drawable.ic_stat_bread_alerts)
                 .build()
+            manager.createNotificationChannel(
+                NotificationChannel("miden_rewards_alerts", "Seasonal Rewards", NotificationManager.IMPORTANCE_HIGH)
+            )
+            val rewards = NotificationCompat.Builder(app, "miden_rewards_alerts")
+                .setSmallIcon(R.drawable.ic_stat_bread_alerts)
+                .build()
             manager.notify("tagged", 2042, alert)
             manager.notify(1001, legacyNote)
+            manager.notify(4001, rewards)
             PushAlertsPendingStore.enqueue(PushAlertsActionEvent("navigate", "/alerts", alertId = "old_alert"), app)
             var resolved = false
             val call = object : PluginCall(

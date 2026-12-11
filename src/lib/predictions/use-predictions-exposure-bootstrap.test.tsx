@@ -1017,17 +1017,18 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
         acceptedTermsVersion: '2026-12-01'
       }
     };
-    const readDisk = async (keys: string[]) => {
-      const out: Record<string, unknown> = {};
-      for (const key of keys) {
-        if (key in disk) out[key] = disk[key];
-      }
-      return out;
-    };
-    const readPreferences = jest.fn(readDisk);
+    const readStorage = async (keys: string[]) =>
+      Object.fromEntries(keys.filter(key => key in disk).map(key => [key, disk[key]]));
+    const readPreferences = jest.fn(readStorage);
     const getSpy = jest
       .spyOn(getStorageProvider(), 'get')
-      .mockImplementation(keys => (keys.includes(scopeKey) ? readPreferences(keys) : readDisk(keys)));
+      .mockImplementation(keys => (keys.includes(scopeKey) ? readPreferences(keys) : readStorage(keys)));
+    const notify = (key: string, change: { newValue?: unknown }) => {
+      const { calls, results } = jest.mocked(browser.storage.onChanged.addListener).mock;
+      calls.forEach(([listener], index) => {
+        if (results[index]?.type === 'return') listener({ [key]: change }, 'local');
+      });
+    };
 
     const predictionsListBurners = jest.fn(async () => [
       { index: 0, address: BURNER.address, alias: 'Predictions 1', createdAt: 1 }
@@ -1136,8 +1137,7 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
       let checkingBeforeCurrentRead: boolean | undefined;
       if (recovery === 'notification') {
         readPreferences.mockRejectedValue(new Error('preference reads still unavailable'));
-        const [notify] = jest.mocked(browser.storage.onChanged.addListener).mock.calls.at(-1)!;
-        act(() => notify({ [scopeKey]: { newValue: disk[scopeKey] } }, 'local'));
+        act(() => notify(scopeKey, { newValue: disk[scopeKey] }));
       } else if (writesPreferences) {
         if (recovery === 'rejected write') put.mockRejectedValueOnce(new Error('preference write rejected'));
         act(() => usePredictionsStore.getState().setProMode(false));
@@ -1152,8 +1152,7 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
           checkingBeforeCurrentRead = usePredictionsStore.getState().exposureChecking;
           if (deleting) {
             delete disk[scopeKey];
-            const [notify] = jest.mocked(browser.storage.onChanged.addListener).mock.calls.at(-1)!;
-            act(() => notify({ [scopeKey]: { newValue: undefined } }, 'local'));
+            act(() => notify(scopeKey, { newValue: undefined }));
           }
           await act(async () => {
             releaseSecondRead?.(disk);
@@ -1197,7 +1196,7 @@ describe('Predictions exposure bootstrap snapshot fetcher', () => {
             rerender({ ready: false });
           });
         } else {
-          readPreferences.mockImplementation(readDisk);
+          readPreferences.mockImplementation(readStorage);
         }
         await act(async () => jest.advanceTimersByTimeAsync(60_000));
       } else if (!deleting) {

@@ -266,7 +266,8 @@ class PushAlertsPlugin : Plugin() {
                 for (sbn in activeNotifications) {
                     val legacyNote = sbn.notification.channelId == "miden_notes" &&
                         sbn.id == LEGACY_NOTE_NOTIFICATION_ID && sbn.tag == null
-                    if (sbn.notification.channelId in alertChannels && !(forWalletReset && legacyNote)) {
+                    val resetRewards = forWalletReset && sbn.notification.channelId == "miden_rewards_alerts"
+                    if (resetRewards || (sbn.notification.channelId in alertChannels && !(forWalletReset && legacyNote))) {
                         cancel(sbn.tag, sbn.id)
                     }
                 }

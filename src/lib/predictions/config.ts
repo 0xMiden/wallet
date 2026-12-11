@@ -33,6 +33,7 @@ export function predictionsProviderKey(config: PredictionsConfig | null): string
   if (!config) return null;
   return JSON.stringify([
     config.venue ?? 'hyperliquid-hip4',
+    config.isTestnet,
     config.apiUrl ?? PREDICTIONS_DEFAULT_MAINNET_API_URL,
     config.wsBaseUrl ?? PREDICTIONS_DEFAULT_MAINNET_WS_URL
   ]);

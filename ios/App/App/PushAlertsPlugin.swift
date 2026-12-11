@@ -95,19 +95,27 @@ final class PushAlertsColdStartDelegate: NSObject, UNUserNotificationCenterDeleg
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
+        let request = response.notification.request
         handleAction(
             actionIdentifier: response.actionIdentifier,
-            userInfo: response.notification.request.content.userInfo,
-            notificationIdentifier: response.notification.request.identifier
+            userInfo: request.content.userInfo,
+            notificationIdentifier: request.identifier,
+            isLocalNotification: !(request.trigger is UNPushNotificationTrigger)
         )
         completionHandler()
     }
 
-    func handleAction(actionIdentifier: String, userInfo: [AnyHashable: Any], notificationIdentifier: String) {
+    func handleAction(
+        actionIdentifier: String,
+        userInfo: [AnyHashable: Any],
+        notificationIdentifier: String,
+        isLocalNotification: Bool = false
+    ) {
         if let event = PushAlertsLogic.extractActionPayload(
             actionIdentifier: actionIdentifier,
             userInfo: userInfo,
-            notificationIdentifier: notificationIdentifier
+            notificationIdentifier: notificationIdentifier,
+            isLocalNotification: isLocalNotification
         ) {
             PushAlertsPlugin.dispatchOrBufferAction(event)
         }
@@ -414,6 +422,21 @@ public class PushAlertsPlugin: CAPPlugin, CAPBridgedPlugin {
         call.resolve(["actions": items])
     }
 
+    static func alertIDsForCleanup(_ requests: [UNNotificationRequest], forWalletReset: Bool) -> [String] {
+        let fallbackTypes: Set<String> = ["prices_alert", "perps_alert", "predictions_alert", "wallet_alert", "rewards_alert"]
+        return requests.compactMap { request in
+            let userInfo = request.content.userInfo
+            if (userInfo[PushAlertsLogic.sourceKey] as? String) == PushAlertsLogic.sourceValue {
+                return request.identifier
+            }
+            if forWalletReset, let extra = userInfo["cap_extra"] as? [AnyHashable: Any],
+               let type = extra["type"] as? String, fallbackTypes.contains(type) {
+                return request.identifier
+            }
+            return nil
+        }
+    }
+
     @objc public func clearDeliveredAlerts(_ call: CAPPluginCall) {
         let center = UNUserNotificationCenter.current()
         let forWalletReset = call.getBool("forWalletReset") ?? false
@@ -423,24 +446,9 @@ public class PushAlertsPlugin: CAPPlugin, CAPBridgedPlugin {
             return
         }
 
-        let fallbackTypes: Set<String> = ["prices_alert", "perps_alert", "predictions_alert", "wallet_alert"]
-        func alertIDs(_ requests: [UNNotificationRequest]) -> [String] {
-            requests.compactMap { request in
-                let userInfo = request.content.userInfo
-                if (userInfo[PushAlertsLogic.sourceKey] as? String) == PushAlertsLogic.sourceValue {
-                    return request.identifier
-                }
-                if forWalletReset, let extra = userInfo["cap_extra"] as? [AnyHashable: Any],
-                   let type = extra["type"] as? String, fallbackTypes.contains(type) {
-                    return request.identifier
-                }
-                return nil
-            }
-        }
-
         func clearDelivered() {
             center.getDeliveredNotifications { delivered in
-                let ids = alertIDs(delivered.map(\.request))
+                let ids = Self.alertIDsForCleanup(delivered.map(\.request), forWalletReset: forWalletReset)
                 if !ids.isEmpty {
                     center.removeDeliveredNotifications(withIdentifiers: ids)
                 }
@@ -455,7 +463,7 @@ public class PushAlertsPlugin: CAPPlugin, CAPBridgedPlugin {
 
         if forWalletReset {
             center.getPendingNotificationRequests { pending in
-                let ids = alertIDs(pending)
+                let ids = Self.alertIDsForCleanup(pending, forWalletReset: true)
                 if !ids.isEmpty {
                     center.removePendingNotificationRequests(withIdentifiers: ids)
                 }

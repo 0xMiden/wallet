@@ -1,5 +1,6 @@
 import { ITransaction, ITransactionStatus } from 'lib/miden/db/types';
 import type { GuardianHistoryNote } from 'lib/miden/sdk/guardian-history';
+import { NoteTypeEnum } from 'lib/miden/types';
 
 import {
   isOpenRecoveredOrder,
@@ -155,6 +156,14 @@ describe('recoveredSwapOrderRef', () => {
     expect(recoveredSwapOrderRef(recoveredSwap({}, { recoveredTip }))).toEqual(
       expect.objectContaining({ tipNoteId: 'order-note', tipDepth: 0, tipOfferedAmount: 70n })
     );
+  });
+
+  // A private order note has no body on the node, so no node read can track or cancel it.
+  it('is absent for a private order, by the row`s note type or by the recovered order note summary', () => {
+    expect(recoveredSwapOrderRef(recoveredSwap({ noteType: NoteTypeEnum.Private }))).toBeUndefined();
+    const privateNote: GuardianHistoryNote = { ...orderNote('order-note'), visibility: 'private' };
+    expect(recoveredSwapOrderRef(withOutputNotes([privateNote], ['order-note']))).toBeUndefined();
+    expect(isOpenRecoveredOrder(withOutputNotes([privateNote], ['order-note']))).toBe(false);
   });
 
   it('is absent for an order that is not open', () => {

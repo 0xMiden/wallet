@@ -1,0 +1,50 @@
+import { isPrivateNoteType } from '../helpers';
+import type { NoteType } from '../types';
+
+/**
+ * True when the ORDER note of a swap row is private. Absent means public: every order before private orders was
+ * public. A value that is not a note type reads as public here, because this answer only selects readers; the
+ * request builder reads the type with `isPrivateNoteType` itself and refuses such a value before the submit.
+ */
+export const isPrivateSwapOrder = (row: { noteType?: NoteType | string }): boolean => {
+  try {
+    return isPrivateNoteType(row.noteType);
+  } catch {
+    return false;
+  }
+};
+
+/** The largest order note the solver's Wallet Orders API takes, in bytes. */
+export const SOLVER_ORDER_MAX_BYTES = 4096;
+
+/**
+ * The refusal of a private order that can never be posted. It has its own type because it recurs on every build of
+ * the same order: a delegated attempt must not fall back to a local prover for it.
+ */
+export class UnpostablePrivateOrderError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'UnpostablePrivateOrderError';
+  }
+}
+
+/**
+ * The error that refuses a private order before its submit, or undefined when the order may go on. The solver gets a
+ * private order only from its note bytes, so an order with no bytes, or with more bytes than the API takes, can never
+ * be posted and its funds would stay locked. A public order needs no bytes and is never refused here.
+ */
+export const unpostablePrivateOrderError = (
+  privateOrder: boolean,
+  orderNoteBytes: Uint8Array | undefined
+): UnpostablePrivateOrderError | undefined => {
+  if (!privateOrder) return undefined;
+  if (orderNoteBytes === undefined) {
+    return new UnpostablePrivateOrderError('The private swap order note could not be read. The swap was not sent.');
+  }
+  if (orderNoteBytes.byteLength > SOLVER_ORDER_MAX_BYTES) {
+    return new UnpostablePrivateOrderError(
+      'The private swap order note is too large for the solver. The swap was not sent.'
+    );
+  }
+  return undefined;
+};

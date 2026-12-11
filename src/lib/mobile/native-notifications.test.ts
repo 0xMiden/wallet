@@ -13,7 +13,7 @@ import {
 import { consumePendingAlertDeepLink } from 'lib/alerts/pending-deep-link';
 import { buildAlertScopeKey, useAlertsStore } from 'lib/alerts/store';
 import { hapticSuccess } from 'lib/mobile/haptics';
-import { isMobile, isAndroid } from 'lib/platform';
+import { isMobile, isAndroid, isIOS } from 'lib/platform';
 import { useWalletStore } from 'lib/store';
 import { navigate } from 'lib/woozie';
 
@@ -33,6 +33,7 @@ import {
   showNoteReceivedNotification,
   showPerpsAlertNotification,
   showPredictionsAlertNotification,
+  showRewardsAlertNotification,
   subscribeMobilePushTokenRefresh
 } from './native-notifications';
 
@@ -116,7 +117,8 @@ jest.mock('lib/mobile/haptics', () => ({
 jest.mock('lib/platform', () => ({
   ...jest.requireActual('lib/platform'),
   isMobile: jest.fn(),
-  isAndroid: jest.fn()
+  isAndroid: jest.fn(),
+  isIOS: jest.fn()
 }));
 
 jest.mock('lib/store', () => ({
@@ -149,6 +151,7 @@ describe('native-notifications', () => {
     useAlertsStore.getState().reset();
     mockIsMobile.mockReturnValue(true);
     mockIsAndroid.mockReturnValue(true);
+    jest.mocked(isIOS).mockReturnValue(false);
     mockGetMessage.mockImplementation((key: string) => key);
   });
 
@@ -181,14 +184,15 @@ describe('native-notifications', () => {
         { id: 1, title: 'Wallet Alert', body: '', extra: { type: 'wallet_alert' } },
         { id: 2, title: 'Price Alert', body: '', extra: { type: 'prices_alert' } },
         { id: 3, title: 'Note', body: '', extra: { type: 'note_received' } },
-        { id: 4, title: 'Other', body: '' }
+        { id: 4, title: 'Other', body: '' },
+        { id: 4001, title: 'Seasonal Rewards', body: '', extra: { type: 'rewards_alert' } }
       ]
     });
 
     await clearMobileAlertsForWalletReset();
 
     expect(mockPushClearDeliveredAlerts).toHaveBeenCalledWith({ forWalletReset: true });
-    expect(LocalNotifications.cancel).toHaveBeenCalledWith({ notifications: [{ id: 1 }, { id: 2 }] });
+    expect(LocalNotifications.cancel).toHaveBeenCalledWith({ notifications: [{ id: 1 }, { id: 2 }, { id: 4001 }] });
   });
 
   it('reports incomplete cleanup after a native error and still cancels the Android fallback', async () => {
@@ -516,7 +520,7 @@ describe('native-notifications', () => {
       expect(LocalNotifications.checkPermissions).not.toHaveBeenCalled();
     });
 
-    it('creates all 5 private channels and sets up listener without eager boot permission prompt', async () => {
+    it('creates all 6 private channels and sets up listener without eager boot permission prompt', async () => {
       await initNativeNotifications();
 
       expect(LocalNotifications.checkPermissions).not.toHaveBeenCalled();
@@ -633,11 +637,19 @@ describe('native-notifications', () => {
           description: 'Privacy-preserving margin and order execution alerts'
         })
       );
-      expect(LocalNotifications.createChannel).toHaveBeenLastCalledWith(
+      expect(LocalNotifications.createChannel).toHaveBeenCalledWith(
         expect.objectContaining({
           id: 'miden_predictions_alerts',
           name: 'Prediction Alerts',
           description: 'Privacy-preserving outcome settlement and order alerts'
+        })
+      );
+      expect(LocalNotifications.createChannel).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          id: 'miden_rewards_alerts',
+          name: 'Seasonal Rewards',
+          description: 'Privacy-preserving seasonal tier, streak, and recap alerts',
+          visibility: 0
         })
       );
     });
@@ -657,6 +669,52 @@ describe('native-notifications', () => {
       (navigate as jest.Mock).mockClear();
       await capturedCallback!({ notification: { extra: { navigateTo: 'https://evil.example/steal' } } });
       expect(navigate).toHaveBeenCalledWith('/');
+    });
+
+    it.each([
+      ['/rewards/tiers', '/rewards/tiers'],
+      ['/rewards/../settings', '/rewards']
+    ])('routes a Rewards notification tap from %s to %s', async (route, expected) => {
+      let tap: ((action: unknown) => Promise<void>) | undefined;
+      jest.mocked(LocalNotifications.addListener).mockImplementationOnce(async (_event, callback) => {
+        tap = callback as typeof tap;
+        return { remove: async () => {} };
+      });
+      await setupNotificationTapListener();
+      markMobileNavigationReady();
+
+      await tap!({ notification: { extra: { type: 'rewards_alert', navigateTo: route } } });
+
+      expect(navigate).toHaveBeenCalledWith(expected);
+    });
+
+    it.each([
+      ['/rewards/tiers', '/rewards/tiers'],
+      ['/rewards/../settings', '/rewards']
+    ])(
+      'routes a buffered local Rewards notification from %s to %s after navigation is ready',
+      async (route, expected) => {
+        mockPushAlertsAvailable = true;
+        mockIsAndroid.mockReturnValue(false);
+        jest.mocked(isIOS).mockReturnValue(true);
+        mockPushConsumePendingAction.mockResolvedValueOnce({
+          actions: [{ type: 'navigate', route, category: 'rewards_alert' }]
+        });
+
+        await initNativeNotifications();
+        expect(navigate).not.toHaveBeenCalled();
+        markMobileNavigationReady();
+
+        expect(navigate).toHaveBeenCalledWith(expected);
+      }
+    );
+
+    it('does not treat an Android push category as a local Rewards tap', async () => {
+      markMobileNavigationReady();
+
+      await handlePushAlertsActionEvent({ type: 'navigate', route: '/rewards/tiers', category: 'rewards_alert' });
+
+      expect(navigate).not.toHaveBeenCalledWith(expect.stringMatching(/^\/rewards/));
     });
 
     it.each([
@@ -1204,6 +1262,52 @@ describe('native-notifications', () => {
       } finally {
         jest.useRealTimers();
       }
+    });
+  });
+
+  describe('showRewardsAlertNotification', () => {
+    it.each([
+      [-1, 4001],
+      [1000, 5000]
+    ])('bounds offset %i and falls back from an invalid rewards route', async (offset, id) => {
+      mockIsMobile.mockReturnValue(true);
+      (LocalNotifications.schedule as jest.Mock).mockResolvedValueOnce(undefined);
+
+      await expect(showRewardsAlertNotification(offset, 'Title', 'Body', '/other')).resolves.toBe(true);
+      expect(LocalNotifications.schedule).toHaveBeenLastCalledWith({
+        notifications: [
+          expect.objectContaining({
+            id,
+            extra: { type: 'rewards_alert', navigateTo: '/rewards' }
+          })
+        ]
+      });
+    });
+
+    it('returns true when scheduling succeeds and false on rejection or non-mobile', async () => {
+      mockIsMobile.mockReturnValue(false);
+      await expect(showRewardsAlertNotification(0, 'Title', 'Body')).resolves.toBe(false);
+      expect(LocalNotifications.schedule).not.toHaveBeenCalled();
+
+      mockIsMobile.mockReturnValue(true);
+      (LocalNotifications.schedule as jest.Mock).mockResolvedValueOnce(undefined);
+      await expect(showRewardsAlertNotification(4, 'Tier update', 'Progress moved', '/rewards/quests')).resolves.toBe(
+        true
+      );
+      expect(LocalNotifications.schedule).toHaveBeenLastCalledWith({
+        notifications: [
+          expect.objectContaining({
+            id: 4005,
+            channelId: 'miden_rewards_alerts',
+            extra: { type: 'rewards_alert', navigateTo: '/rewards/quests' }
+          })
+        ]
+      });
+
+      const consoleSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+      (LocalNotifications.schedule as jest.Mock).mockRejectedValueOnce(new Error('schedule rejected'));
+      await expect(showRewardsAlertNotification(5, 'Tier update', 'Progress moved', '/other')).resolves.toBe(false);
+      consoleSpy.mockRestore();
     });
   });
 });

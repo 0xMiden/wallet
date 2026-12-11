@@ -254,6 +254,7 @@ describe('HIP-4 exchange client and order action construction', () => {
 
     const exchange = buildHip4ExchangeClient({
       apiUrl: 'https://api.example',
+      network: 'mainnet',
       signer,
       infoClient,
       fetchImpl,
@@ -295,6 +296,47 @@ describe('HIP-4 exchange client and order action construction', () => {
     ).rejects.toMatchObject({ code: 'NETWORK' });
     const journal = (storageData['predictions_pending_cloids_v1'] as Array<{ cloid: string }>) ?? [];
     expect(journal.some(entry => entry.cloid === cloid)).toBe(true);
+
+    const reopened = buildHip4ExchangeClient({
+      apiUrl: 'https://new-endpoint.example',
+      network: 'mainnet',
+      signer,
+      infoClient,
+      fetchImpl,
+      storage
+    });
+    const retryOrder = {
+      accountPublicKey: 'pk1',
+      burnerIndex: 1,
+      burnerAddress: BURNER,
+      outcomeId: 5,
+      side: 0,
+      isBuy: true,
+      price: '0.62',
+      shares: '10',
+      tif: 'Gtc',
+      closeOnly: false
+    } as const;
+    failOrder = false;
+    const dispatchCount = jest.mocked(fetchImpl).mock.calls.length;
+    await expect(reopened.placeOrder(retryOrder)).rejects.toMatchObject({
+      message: 'A previous order for this burner is still pending'
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(dispatchCount);
+
+    jest
+      .mocked(infoClient.fetchFrontendOpenOrders)
+      .mockResolvedValueOnce([
+        { cloid, oid: 1 } as Awaited<ReturnType<typeof infoClient.fetchFrontendOpenOrders>>[number]
+      ]);
+    await expect(reopened.reconcilePendingOrders!(BURNER)).resolves.toMatchObject({ matched: [cloid] });
+    await expect(reopened.placeOrder(retryOrder)).resolves.toMatchObject({ ok: true });
+
+    const afterReconciliation = jest.mocked(fetchImpl).mock.calls.length;
+    storageData['predictions_pending_cloids_v1'] = 'invalid stored data';
+    await expect(reopened.placeOrder(retryOrder)).rejects.toThrow('Stored Predictions order journal is invalid');
+    expect(fetchImpl).toHaveBeenCalledTimes(afterReconciliation);
+    expect(storageData['predictions_pending_cloids_v1']).toBe('invalid stored data');
   });
 
   it('preserves explicit pre-dispatch errors on user actions without flattening to UNKNOWN', async () => {
@@ -434,6 +476,9 @@ describe('HIP-4 exchange client and order action construction', () => {
     });
 
     await expect(exchange.ensureAgentApproved('pk1', 0)).rejects.toThrow('Invalid Hyperliquid exchange response');
+    const rec = await exchange.reconcilePendingOrders!(BURNER);
+    expect(rec.matched).toContain(pendingCloid);
+    expect(rec.remaining).toBe(0);
     const orderRes = await exchange.placeOrder({
       accountPublicKey: 'pk1',
       burnerIndex: 0,
@@ -448,10 +493,6 @@ describe('HIP-4 exchange client and order action construction', () => {
     });
     expect(orderRes).toMatchObject({ ok: true, statuses: [{ resting: { oid: 9 } }] });
     expect(signer.predictionsEnsureAgent).toHaveBeenCalledWith('pk1', 0, { forceRotate: true });
-
-    const rec = await exchange.reconcilePendingOrders!(BURNER);
-    expect(rec.matched).toContain(pendingCloid);
-    expect(rec.remaining).toBe(0);
   });
 
   it('prunes expired CLOIDs inside reconcilePendingOrders directly without calling placeOrder', async () => {
@@ -611,12 +652,12 @@ describe('HIP-4 exchange client and order action construction', () => {
     });
 
     const cloids = [`0x${'10'.repeat(16)}` as const, `0x${'20'.repeat(16)}` as const, `0x${'30'.repeat(16)}` as const];
-    for (const c of cloids) {
+    for (const [index, c] of cloids.entries()) {
       await expect(
         postExchange.placeOrder({
           accountPublicKey: 'pk1',
-          burnerIndex: 0,
-          burnerAddress: BURNER,
+          burnerIndex: index,
+          burnerAddress: `0x${String(index + 1).repeat(40)}`,
           outcomeId: 5,
           side: 0,
           isBuy: true,
@@ -739,8 +780,8 @@ describe('HIP-4 exchange client and order action construction', () => {
     await expect(
       exchange.placeOrder({
         accountPublicKey: 'pk1',
-        burnerIndex: 0,
-        burnerAddress: BURNER,
+        burnerIndex: 1,
+        burnerAddress: AGENT,
         outcomeId: 5,
         side: 0,
         isBuy: true,

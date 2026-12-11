@@ -9,11 +9,12 @@ import { getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 
 import { createNodeReads, NodeReads, RPC_READ_TIMEOUT_MS } from './reconcile-reads';
 import type { ITransaction } from '../db/types';
-import { recordedSwapOrder, swapOrderOf } from '../sdk/apply-after-submit';
+import { recordedSwapOrder, type SwapOrderReadOptions, swapOrderOf } from '../sdk/apply-after-submit';
 import { accountRefToSdk } from '../sdk/helpers';
 import { withWasmClientLock } from '../sdk/miden-client';
 import { landedOrderFacts, type LandedTransaction, rethrowTrapOrKill } from '../sdk/sdk-error-code';
 import { normalizeHex } from '../sdk/submit-evidence';
+import { isPrivateSwapOrder } from '../swap/order-note-type';
 
 export type PinnedReplayCheck =
   /** No saved request, or one that creates no own note (nor, for an execute, an approved one) to check. */
@@ -68,9 +69,14 @@ const withApprovedNoteIds = (
   return [...ids];
 };
 
-/** `swapOrderOf` on the saved request's notes, with the fee note not set aside. */
-const pinnedOrderOf = (notes: Note[]): ReturnType<typeof swapOrderOf> =>
-  swapOrderOf({ feeNote: undefined, userNotes: notes });
+/**
+ * `swapOrderOf` on the saved request's notes, with the fee note not set aside. It opens a private order note only when
+ * the caller sets `includePrivate`, which only a reader of a swap row whose own order is private does.
+ */
+const pinnedOrderOf = (
+  notes: Note[],
+  { includePrivate }: Required<SwapOrderReadOptions>
+): ReturnType<typeof swapOrderOf> => swapOrderOf({ feeNote: undefined, userNotes: notes }, { includePrivate });
 
 /**
  * True when a landed writer still needs its saved request decoded for the order `completedSwapFields` opens: a swap
@@ -101,12 +107,16 @@ export const sameRequestBytes = (left: Uint8Array | undefined, right: Uint8Array
   left.every((byte, index) => byte === right[index]);
 
 /**
- * The order a saved request names: its one public own note, fee not set aside. Missing or empty bytes return
+ * The order a saved request names: its one own order note, fee not set aside. The note is public, unless the caller
+ * sets `includePrivate` for a swap row whose own order is private. Missing or empty bytes return
  * undefined and take no lock. The lazy SDK loads its WASM first, as `checkPinnedReplayNotes` does, since a static
  * decode in a realm that has not loaded it would fail. A trap is not caught inside the callback, so the lock retires
  * it; the caller catches outside and returns undefined. No node read, and the landing still completes.
  */
-export const orderFromSavedRequest = async (bytes: Uint8Array | undefined): Promise<ReturnType<typeof swapOrderOf>> => {
+export const orderFromSavedRequest = async (
+  bytes: Uint8Array | undefined,
+  { includePrivate = false }: SwapOrderReadOptions = {}
+): Promise<ReturnType<typeof swapOrderOf>> => {
   if (bytes === undefined || bytes.length === 0) return undefined;
   try {
     await ensureSdkWasmReady();
@@ -116,7 +126,7 @@ export const orderFromSavedRequest = async (bytes: Uint8Array | undefined): Prom
   }
   try {
     return await withWasmClientLock(
-      async () => pinnedOrderOf(TransactionRequest.deserialize(bytes).expectedOutputOwnNotes()),
+      async () => pinnedOrderOf(TransactionRequest.deserialize(bytes).expectedOutputOwnNotes(), { includePrivate }),
       { label: 'saved-request-order' }
     );
   } catch (error) {
@@ -132,7 +142,7 @@ export const orderFromSavedRequest = async (bytes: Uint8Array | undefined): Prom
  * `absent`: the caller replays nothing on it.
  */
 export async function checkPinnedReplayNotes(
-  row: Pick<ITransaction, 'type' | 'accountId' | 'requestBytes' | 'approvedEffects'>,
+  row: Pick<ITransaction, 'type' | 'accountId' | 'requestBytes' | 'approvedEffects' | 'noteType'>,
   deps: { createReads?: () => Promise<NodeReads> } = {}
 ): Promise<PinnedReplayCheck> {
   const bytes = row.requestBytes;
@@ -168,7 +178,7 @@ export async function checkPinnedReplayNotes(
         }
         const noteIds = notes.map(note => normalizeHex(note.id().toString()));
         if (row.type !== 'swap') return { noteIds };
-        const order = pinnedOrderOf(notes);
+        const order = pinnedOrderOf(notes, { includePrivate: isPrivateSwapOrder(row) });
         return order === undefined ? { noteIds } : { noteIds, order };
       },
       { label: 'retry-pinned-notes' }

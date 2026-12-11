@@ -1,12 +1,18 @@
 import React from 'react';
-import { createRoot } from 'react-dom/client';
+
 import { MotionConfig } from 'framer-motion';
+import { createRoot } from 'react-dom/client';
+
 import '../../../src/i18n';
 import '../../../src/main.css';
 import { ArcadeLanding } from '../../../src/app/pages/Browser/DappLauncher/ArcadeLanding';
 import type { ExploreView } from '../../../src/lib/dapp-browser/explore-catalog';
+import { MIDEN_NETWORKS } from '../../../src/lib/miden-chain/networks-config';
+import { useWalletStore } from '../../../src/lib/store';
 
-const params = new URLSearchParams(location.search);
+useWalletStore.setState({ networks: MIDEN_NETWORKS });
+
+const params = new URLSearchParams(window.location.search);
 if (params.has('dark')) document.documentElement.classList.add('dark');
 const catalog: ExploreView = {
   items: [

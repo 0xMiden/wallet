@@ -116,12 +116,14 @@ browser.notifications.onClicked.addListener(notificationId => {
       .catch(err => console.warn('[Background] Alert click startup error:', err));
     return;
   }
-  const targetPath = notificationId.startsWith('predictions-')
-    ? '/predictions'
-    : notificationId.startsWith('perps-')
-      ? '/perps'
-      : ACTIVITY_PENDING_PATH;
-  // Deep-link note alerts to Activity pending filter (#467), Perps alerts to /perps, and Predictions alerts to /predictions.
+  const targetPath = notificationId.startsWith('rewards-')
+    ? '/rewards'
+    : notificationId.startsWith('predictions-')
+      ? '/predictions'
+      : notificationId.startsWith('perps-')
+        ? '/perps'
+        : ACTIVITY_PENDING_PATH;
+  // Deep-link note alerts to Activity pending filter (#467), Perps alerts to /perps, Predictions alerts to /predictions, and Rewards alerts to /rewards.
   openOrFocusFullPageRoute(targetPath).catch((err: Error) =>
     console.warn('[Background] Could not open the Activity tab:', err)
   );
