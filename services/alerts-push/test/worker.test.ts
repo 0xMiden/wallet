@@ -430,6 +430,287 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     expect(d1.db.prepare('SELECT rule_id FROM inbox_events WHERE profile_id = ?').all(profileId)).toEqual([]);
   });
 
+  async function runScheduledWorkerFixture(scheduledEnv = env): Promise<void> {
+    const waitUntil = jest.fn<ExecutionContext['waitUntil']>();
+    await worker.scheduled({} as ScheduledController, scheduledEnv, { waitUntil } as unknown as ExecutionContext);
+    expect(waitUntil).toHaveBeenCalledTimes(1);
+    await waitUntil.mock.calls[0]![0];
+  }
+
+  it.each([
+    { scenario: 'healthy', binanceUnavailable: false, krakenStatus: 0, providerFailures: 0 },
+    { scenario: 'Binance 500 and Kraken 429', binanceUnavailable: true, krakenStatus: 429, providerFailures: 1 },
+    { scenario: 'Kraken 429 alone', binanceUnavailable: false, krakenStatus: 429, providerFailures: 1 },
+    { scenario: 'Kraken API rate limit alone', binanceUnavailable: false, krakenStatus: 200, providerFailures: 1 }
+  ])('reports scheduled market outcomes for $scenario', async ({ binanceUnavailable, krakenStatus, providerFailures }) => {
+    const { accessToken, profileId } = await loginAs(makeIdentity(38));
+    const deviceId = 'fixture_f38_device';
+    await registerWorkerFixtureDevice(accessToken, deviceId);
+    const sync = await req(
+      'PUT',
+      '/v1/rules/sync',
+      {
+        deviceId,
+        rules: [{
+          id: 'f38_spot',
+          kind: 'spot_price_target',
+          category: 'prices',
+          network: 'mainnet',
+          params: { symbol: 'BTC', direction: 'above', targetPrice: '100000' },
+          updatedAt: nowMs
+        }]
+      },
+      accessToken
+    );
+    expect(sync.status).toBe(200);
+
+    const providerError = 'EAPI:Rate limit exceeded';
+    const hosts: string[] = [];
+    const marketFetch = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const host = new URL(String(input)).hostname;
+      hosts.push(host);
+      if (host === 'data-api.binance.vision') {
+        if (binanceUnavailable) return new Response('redact-fixture-provider-body', { status: 500 });
+        return Response.json(krakenStatus === 0 ? [{ symbol: 'BTCUSDT', lastPrice: '95000' }] : []);
+      }
+      if (host === 'api.kraken.com') {
+        return krakenStatus === 200
+          ? Response.json({ error: [providerError] })
+          : new Response('redact-fixture-rate-limit-body', { status: krakenStatus });
+      }
+      throw new Error('Unexpected scheduled provider request');
+    });
+    const info = jest.spyOn(console, 'info').mockImplementation(() => {});
+    try {
+      await runScheduledWorkerFixture();
+      expect(hosts).toEqual(krakenStatus === 0 ? ['data-api.binance.vision'] : [
+        'data-api.binance.vision', 'api.kraken.com'
+      ]);
+      expect(d1.db.prepare('SELECT status, armed, last_fired_at FROM rules WHERE profile_id = ?').get(profileId))
+        .toEqual({ status: 'active', armed: 1, last_fired_at: null });
+      expect(d1.db.prepare('SELECT event_id FROM inbox_events WHERE profile_id = ?').all(profileId)).toEqual([]);
+      expect(info.mock.calls).toEqual([
+        ['alerts-push scheduled evaluation', {
+          ruleFailures: 0,
+          deliveryFailures: 0,
+          quietHoursSuppressed: 0,
+          providerFailures,
+          budgetDeferrals: 0
+        }]
+      ]);
+    } finally {
+      info.mockRestore();
+      marketFetch.mockRestore();
+    }
+  });
+
+  it('emits distinct counts from one real scheduled delivery', async () => {
+    const { accessToken, profileId } = await loginAs(makeIdentity(39));
+    const deviceId = 'fixture_f39_429';
+    const failingDevices = [
+      { device: deviceId, token: VALID_APNS_TOKEN_A, status: 429 },
+      { device: 'fixture_f39_500', token: VALID_APNS_TOKEN_B, status: 500 }
+    ];
+    for (const { device, token } of failingDevices) {
+      await registerWorkerFixtureDevice(accessToken, device, { pushToken: token });
+    }
+    for (const suffix of ['c', 'd', 'e']) {
+      await registerWorkerFixtureDevice(accessToken, `fixture_f39_quiet_${suffix}`, {
+        pushToken: suffix.repeat(64),
+        quietHours: { enabled: true, startMin: 0, endMin: 0, timezone: 'UTC' }
+      });
+    }
+    const common = {
+      kind: 'spot_price_target',
+      category: 'prices',
+      network: 'mainnet',
+      params: { symbol: 'BTC', direction: 'above', targetPrice: '90000' },
+      updatedAt: nowMs
+    };
+    const sync = await req(
+      'PUT',
+      '/v1/rules/sync',
+      { deviceId, rules: [{ ...common, id: 'f39_broken_rule' }, { ...common, id: 'f39_triggered_rule' }] },
+      accessToken
+    );
+    expect(sync.status).toBe(200);
+    const brokenRule = d1.db.prepare("UPDATE rules SET params_json = ? WHERE profile_id = ? AND rule_id = 'f39_broken_rule'")
+      .run('{fixture_private_invalid_json', profileId);
+    expect(brokenRule.changes).toBe(1);
+
+    const attemptedStatuses: number[] = [];
+    const fetchFixture = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const url = new URL(String(input));
+      if (url.hostname === 'data-api.binance.vision') {
+        return Response.json([{ symbol: 'BTCUSDT', lastPrice: '95000' }]);
+      }
+      const device = failingDevices.find(({ token }) => url.pathname === `/3/device/${token}`);
+      if (device && url.hostname === 'api.push.apple.com') {
+        attemptedStatuses.push(device.status);
+        return new Response('fixture_private_push_error', { status: device.status });
+      }
+      throw new Error('Unexpected scheduled provider request');
+    });
+    const info = jest.spyOn(console, 'info').mockImplementation(() => {});
+    try {
+      await runScheduledWorkerFixture();
+      expect(attemptedStatuses.sort()).toEqual([429, 500]);
+      expect(d1.db.prepare('SELECT rule_id FROM inbox_events WHERE profile_id = ?').all(profileId)).toEqual([
+        { rule_id: 'f39_triggered_rule' }
+      ]);
+      expect(
+        d1.db.prepare(
+          'SELECT rule_id, status, armed FROM rules WHERE profile_id = ? ORDER BY rule_id'
+        ).all(profileId)
+      ).toEqual([
+        { rule_id: 'f39_broken_rule', status: 'active', armed: 1 },
+        { rule_id: 'f39_triggered_rule', status: 'triggered', armed: 0 }
+      ]);
+      expect(info.mock.calls).toEqual([
+        ['alerts-push scheduled evaluation', {
+          ruleFailures: 1,
+          deliveryFailures: 2,
+          quietHoursSuppressed: 3,
+          providerFailures: 0,
+          budgetDeferrals: 0
+        }]
+      ]);
+    } finally {
+      info.mockRestore();
+      fetchFixture.mockRestore();
+    }
+  });
+
+  it('does not count a Kraken unknown-asset-pair response as a provider failure', async () => {
+    const { accessToken, profileId } = await loginAs(makeIdentity(40));
+    const deviceId = 'fixture_f38_business';
+    await registerWorkerFixtureDevice(accessToken, deviceId);
+    const sync = await req(
+      'PUT',
+      '/v1/rules/sync',
+      {
+        deviceId,
+        rules: [
+          {
+            id: 'f38_unknown_btc',
+            kind: 'spot_price_target',
+            category: 'prices',
+            network: 'mainnet',
+            params: { symbol: 'BTC', direction: 'above', targetPrice: '100000' },
+            updatedAt: nowMs
+          },
+          {
+            id: 'f38_unknown_eth',
+            kind: 'spot_price_target',
+            category: 'prices',
+            network: 'mainnet',
+            params: { symbol: 'ETH', direction: 'above', targetPrice: '100000' },
+            updatedAt: nowMs
+          }
+        ]
+      },
+      accessToken
+    );
+    expect(sync.status).toBe(200);
+
+    const hosts: string[] = [];
+    const marketFetch = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const url = new URL(String(input));
+      hosts.push(url.hostname);
+      if (url.hostname === 'data-api.binance.vision') {
+        return Response.json({ code: -1121, msg: 'Invalid symbol.' }, { status: 400 });
+      }
+      if (url.hostname === 'api.kraken.com') {
+        return Response.json({ error: ['EQuery:Unknown asset pair'] });
+      }
+      throw new Error('Unexpected scheduled provider request');
+    });
+    const info = jest.spyOn(console, 'info').mockImplementation(() => {});
+    try {
+      const cursorBefore = d1.db.prepare("SELECT * FROM cron_progress WHERE job_name = 'evaluator'").get();
+      await runScheduledWorkerFixture();
+      expect(hosts.filter(host => host === 'data-api.binance.vision').length).toBeGreaterThan(0);
+      expect(hosts.filter(host => host === 'api.kraken.com').length).toBeGreaterThan(0);
+      expect(d1.db.prepare("SELECT * FROM cron_progress WHERE job_name = 'evaluator'").get()).toEqual(cursorBefore);
+      expect(d1.db.prepare('SELECT status, armed FROM rules WHERE profile_id = ? ORDER BY rule_id').all(profileId))
+        .toEqual([
+          { status: 'active', armed: 1 },
+          { status: 'active', armed: 1 }
+        ]);
+      expect(info.mock.calls).toEqual([
+        ['alerts-push scheduled evaluation', {
+          ruleFailures: 0,
+          deliveryFailures: 0,
+          quietHoursSuppressed: 0,
+          providerFailures: 0,
+          budgetDeferrals: 0
+        }]
+      ]);
+    } finally {
+      info.mockRestore();
+      marketFetch.mockRestore();
+    }
+  });
+
+  it('counts a market budget deferral without moving the cron cursor', async () => {
+    const { accessToken, profileId } = await loginAs(makeIdentity(41));
+    const deviceId = 'fixture_f38_budget';
+    await registerWorkerFixtureDevice(accessToken, deviceId);
+    const sync = await req(
+      'PUT',
+      '/v1/rules/sync',
+      {
+        deviceId,
+        rules: [{
+          id: 'f38_budget_btc',
+          kind: 'spot_price_target',
+          category: 'prices',
+          network: 'mainnet',
+          params: { symbol: 'BTC', direction: 'above', targetPrice: '100000' },
+          updatedAt: nowMs
+        }]
+      },
+      accessToken
+    );
+    expect(sync.status).toBe(200);
+    d1.db
+      .prepare("INSERT INTO cron_progress (job_name, cursor_profile_id, cursor_rule_id, updated_at) VALUES ('evaluator', ?, 'f38_budget_before', ?)")
+      .run(profileId, nowMs);
+
+    const startedAt = Date.now();
+    let clockCalls = 0;
+    const wallClock = jest.spyOn(Date, 'now').mockImplementation(() => {
+      clockCalls += 1;
+      return clockCalls < 5 ? startedAt : startedAt + 60_000;
+    });
+    const marketFetch = jest.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      throw new Error('budget deferral must not call a provider');
+    });
+    const info = jest.spyOn(console, 'info').mockImplementation(() => {});
+    try {
+      await runScheduledWorkerFixture();
+      expect(marketFetch).not.toHaveBeenCalled();
+      expect(d1.db.prepare("SELECT cursor_rule_id FROM cron_progress WHERE job_name = 'evaluator'").get()).toEqual({
+        cursor_rule_id: 'f38_budget_before'
+      });
+      expect(d1.db.prepare('SELECT status, armed, last_fired_at FROM rules WHERE profile_id = ?').get(profileId))
+        .toEqual({ status: 'active', armed: 1, last_fired_at: null });
+      expect(info.mock.calls).toEqual([
+        ['alerts-push scheduled evaluation', {
+          ruleFailures: 0,
+          deliveryFailures: 0,
+          quietHoursSuppressed: 0,
+          providerFailures: 0,
+          budgetDeferrals: 1
+        }]
+      ]);
+    } finally {
+      info.mockRestore();
+      marketFetch.mockRestore();
+      wallClock.mockRestore();
+    }
+  });
+
   it('refuses login when the profile upsert returns no row', async () => {
     const existingIdentity = makeIdentity(4);
     const inserted = await loginAs(existingIdentity);
@@ -462,7 +743,13 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
       expect(waitUntil).toHaveBeenCalledTimes(1);
       await waitUntil.mock.calls[0]![0];
       expect(info.mock.calls).toEqual([
-        ['alerts-push scheduled evaluation', { ruleFailures: 0, deliveryFailures: 0, quietHoursSuppressed: 0 }]
+        ['alerts-push scheduled evaluation', {
+          ruleFailures: 0,
+          deliveryFailures: 0,
+          quietHoursSuppressed: 0,
+          providerFailures: 0,
+          budgetDeferrals: 0
+        }]
       ]);
     } finally {
       info.mockRestore();
@@ -1157,6 +1444,8 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
       failed: 0,
       deliveryFailures: 0,
       quietHoursSuppressed: 0,
+      providerFailures: 0,
+      budgetDeferrals: 0,
       skippedLock: true
     });
     const afterExpiryEval = await evaluateActiveRules(d1, env, undefined, nowMs + 40_000, transports, krakenFetch);
