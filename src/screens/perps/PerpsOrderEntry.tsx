@@ -258,8 +258,6 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
     [estLiqBn, markPxNum, side]
   );
 
-  const health = classifyPositionHealth(distToLiqPct);
-
   const oneWayPreview = useMemo(() => {
     if (
       !existingPosition ||
@@ -519,13 +517,8 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
     }
   }, [coin, oneWayPreview, t]);
 
-  const liqPriceDisplay = insufficientMargin
-    ? t('unavailable')
-    : estLiqBn
-      ? formatUsdDisplay(estLiqBn)
-      : t('perpsNoLiqRisk');
-  const distLabel =
-    distToLiqPct === null ? t('perpsNoLiqRisk') : t('perpsDistanceToLiq', { pct: distToLiqPct.toFixed(1) });
+  const liqPriceDisplay = !insufficientMargin && estLiqBn ? formatUsdDisplay(estLiqBn) : t('unavailable');
+  const hasDistance = distToLiqPct !== null && Number.isFinite(distToLiqPct);
   const swipeLabel = submitting
     ? t('perpsSwipeSubmitting')
     : side === 'long'
@@ -538,15 +531,18 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
       data-compact={keyboardOpen ? 'true' : 'false'}
       className="flex w-full flex-col gap-2"
     >
-      {!insufficientMargin && (
-        <PositionHealthBar
-          health={health}
-          distanceToLiqPct={distToLiqPct}
-          compact={keyboardOpen}
-          label={distLabel}
-          aria-label={t('perpsHealthAriaLabel')}
-        />
-      )}
+      {!insufficientMargin &&
+        (hasDistance ? (
+          <PositionHealthBar
+            health={classifyPositionHealth(distToLiqPct)}
+            distanceToLiqPct={distToLiqPct}
+            compact={keyboardOpen}
+            label={t('perpsDistanceToLiq', { pct: distToLiqPct.toFixed(1) })}
+            aria-label={t('perpsHealthAriaLabel')}
+          />
+        ) : (
+          <p className="text-caption text-muted">{`${t('perpsHealthAriaLabel')}: ${t('unavailable')}`}</p>
+        ))}
 
       {keyboardOpen ? (
         <div className="flex items-center justify-between text-caption tabular-nums text-muted">
