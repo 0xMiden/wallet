@@ -45,7 +45,7 @@ it('rereads Rewards evidence after a peer recreates the database with the same r
     id: 'before-recreate',
     accountId: 'account',
     type: 'send',
-    status: ITransactionStatus.Pending,
+    status: ITransactionStatus.Queued,
     initiatedAt: 1_720_000_000,
     displayIcon: 'SEND'
   };
