@@ -20,15 +20,8 @@ let mockHasPredictionsConfig = true;
 let mockAlertsNetwork: 'mainnet' | 'testnet' | undefined;
 let mockPredictionsApiUrl = 'https://api.example';
 
-function setMockAccountPublicKey(publicKey: string): void {
-  mockAccountPublicKey = publicKey;
-  useWalletStore.setState({
-    status: publicKey ? WalletStatus.Ready : WalletStatus.Locked,
-    currentAccount: publicKey
-      ? { publicKey, name: 'Test account', isPublic: true, type: WalletType.OnChain, hdIndex: 0, authScheme: 'ecdsa' }
-      : null
-  });
-}
+const getWalletState = useWalletStore.getState;
+
 jest.mock('lib/miden-chain/effective-endpoints', () => {
   const actual = jest.requireActual<typeof import('lib/miden-chain/effective-endpoints')>(
     'lib/miden-chain/effective-endpoints'
@@ -170,10 +163,24 @@ jest.mock('lib/predictions/venues/hyperliquid-hip4/venue-client', () => ({
 describe('usePredictionsRuntime', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    setMockAccountPublicKey('mid1acct');
+    mockAccountPublicKey = 'mid1acct';
     mockHasPredictionsConfig = true;
     mockAlertsNetwork = undefined;
     mockPredictionsApiUrl = 'https://api.example';
+    jest.spyOn(useWalletStore, 'getState').mockImplementation(() => ({
+      ...getWalletState(),
+      status: mockAccountPublicKey ? WalletStatus.Ready : WalletStatus.Locked,
+      currentAccount: mockAccountPublicKey
+        ? {
+            publicKey: mockAccountPublicKey,
+            name: 'Test account',
+            isPublic: true,
+            type: WalletType.OnChain,
+            hdIndex: 0,
+            authScheme: 'ecdsa'
+          }
+        : null
+    }));
     mockFetchSettledOutcomes.mockResolvedValue({});
     mockListBurners.mockResolvedValue([{ index: 0, address: '0x1111111111111111111111111111111111111111' }]);
     mockFetchSpot.mockResolvedValue({ balances: [{ coin: 'USDC', total: '20', hold: '0' }] });
@@ -198,6 +205,8 @@ describe('usePredictionsRuntime', () => {
     });
   });
 
+  afterEach(() => jest.mocked(useWalletStore.getState).mockRestore());
+
   it('does not fetch markets or balances with no configured venue', async () => {
     mockHasPredictionsConfig = false;
     const { result } = renderHook(() => usePredictionsRuntime());
@@ -219,7 +228,7 @@ describe('usePredictionsRuntime', () => {
   });
 
   it('does not fetch markets or balances with no selected account', async () => {
-    setMockAccountPublicKey('');
+    mockAccountPublicKey = '';
     const { result } = renderHook(() => usePredictionsRuntime());
     act(() => {
       usePredictionsStore.setState({
@@ -271,7 +280,7 @@ describe('usePredictionsRuntime', () => {
   });
 
   it('discards an old settlement across a network switch and alerts once in each network scope', async () => {
-    setMockAccountPublicKey('mid1samewallet');
+    mockAccountPublicKey = 'mid1samewallet';
     mockAlertsNetwork = 'testnet';
     const testnetScope = buildAlertScopeKey(mockAccountPublicKey, 'testnet');
     const mainnetScope = buildAlertScopeKey(mockAccountPublicKey, 'mainnet');
@@ -366,6 +375,13 @@ describe('usePredictionsRuntime', () => {
 
   it('discards a Predictions runtime quote after the endpoint changes before React cleanup', async () => {
     const snapshot = await mockFetchMarkets();
+    const staleOutcomeId = 202;
+    const staleQuote = { ...snapshot, outcomes: [{ ...snapshot.outcomes[0], outcomeId: staleOutcomeId }] };
+    const writtenOutcomes: number[] = [];
+    const unsubscribe = usePredictionsStore.subscribe(
+      state => state.markets,
+      markets => writtenOutcomes.push(...markets.map(market => market.outcomeId))
+    );
     mockFetchMarkets.mockClear();
     let resolveMarkets!: (result: typeof snapshot) => void;
     mockFetchMarkets.mockReturnValueOnce(new Promise(resolve => (resolveMarkets = resolve)));
@@ -374,20 +390,21 @@ describe('usePredictionsRuntime', () => {
       await waitFor(() => expect(mockFetchMarkets).toHaveBeenCalledTimes(1));
       mockPredictionsApiUrl = 'https://replacement.example';
       await act(async () => {
-        resolveMarkets(snapshot);
+        resolveMarkets(staleQuote);
       });
-      expect(usePredictionsStore.getState().markets).toEqual([]);
+      expect(writtenOutcomes).not.toContain(staleOutcomeId);
 
       view.rerender();
       await waitFor(() => expect(usePredictionsStore.getState().markets[0]?.outcomeId).toBe(101));
       expect(mockFetchMarkets).toHaveBeenCalledTimes(2);
     } finally {
+      unsubscribe();
       view.unmount();
     }
   });
 
   it('keeps the accepted settlement in its inbox without an OS fallback after a network switch', async () => {
-    setMockAccountPublicKey('mid1fallbackwallet');
+    mockAccountPublicKey = 'mid1fallbackwallet';
     mockAlertsNetwork = 'testnet';
     const testnetScope = buildAlertScopeKey(mockAccountPublicKey, 'testnet');
     useAlertsStore.getState().reset();
@@ -413,7 +430,7 @@ describe('usePredictionsRuntime', () => {
   });
 
   it('suppresses the on-tab settlement fallback after off-tab delivery in the same wallet scope', async () => {
-    setMockAccountPublicKey('mid1settlement');
+    mockAccountPublicKey = 'mid1settlement';
     const network = getEffectiveNetworkName();
     const scope = buildAlertScopeKey(mockAccountPublicKey, network);
     const outcomeId = 101;
@@ -457,7 +474,7 @@ describe('usePredictionsRuntime', () => {
   it('alerts the same settled outcome once for each wallet account', async () => {
     const accountA = 'mid1settleA';
     const accountB = 'mid1settleB';
-    setMockAccountPublicKey(accountA);
+    mockAccountPublicKey = accountA;
     mockAlertsNetwork = 'testnet';
     const network = 'testnet';
     const scopeA = buildAlertScopeKey(accountA, network);
@@ -474,7 +491,7 @@ describe('usePredictionsRuntime', () => {
 
     try {
       await waitFor(() => expect(inbox(scopeA)).toHaveLength(1));
-      setMockAccountPublicKey(accountB);
+      mockAccountPublicKey = accountB;
       view.rerender();
       await waitFor(() => expect(inbox(scopeB)).toHaveLength(1));
       await act(async () => {
@@ -519,7 +536,7 @@ describe('usePredictionsRuntime', () => {
   });
 
   it('notifies on held settlements and fresh fills, advancing the cursor without replaying older fills', async () => {
-    setMockAccountPublicKey('mid1alerts');
+    mockAccountPublicKey = 'mid1alerts';
     mockFetchSpot.mockResolvedValue({
       balances: [
         { coin: 'USDC', total: '20', hold: '0' },
@@ -748,7 +765,7 @@ describe('usePredictionsRuntime', () => {
     const view = renderHook(() => usePredictionsRuntime());
     await waitFor(() => expect(view.result.current.marketsLoading).toBe(true));
 
-    setMockAccountPublicKey('mid1other');
+    mockAccountPublicKey = 'mid1other';
     view.rerender();
 
     await act(async () => {
@@ -842,7 +859,7 @@ describe('usePredictionsRuntime', () => {
     // Switch accountPublicKey while both snapshot A and predictionsListBurners B are in flight
     mockFetchMarkets.mockClear();
     mockResetWs.mockClear();
-    setMockAccountPublicKey('mid1other');
+    mockAccountPublicKey = 'mid1other';
     switchHook.rerender();
     expect(chAbortSignalA?.aborted).toBe(true);
     expect(usePredictionsStore.getState().burners).toEqual([]);
@@ -968,7 +985,7 @@ describe('usePredictionsRuntime', () => {
 
     // 6. While predictionsListBurners rejects and hydrateBurners has not run yet, non-forced refreshSnapshot skips (F27)
     mockListBurners.mockRejectedValueOnce(new Error('list transiently down'));
-    setMockAccountPublicKey('mid1third');
+    mockAccountPublicKey = 'mid1third';
     switchHook.rerender();
     await waitFor(() => expect(usePredictionsStore.getState().burnerLoadError).toBe('load-failed'));
 
@@ -1013,7 +1030,7 @@ describe('usePredictionsRuntime', () => {
       });
       await waitFor(() => expect(usePredictionsStore.getState().burners).toHaveLength(1));
 
-      setMockAccountPublicKey('mid1other');
+      mockAccountPublicKey = 'mid1other';
       hook.rerender();
       await waitFor(() => expect(usePredictionsStore.getState().burnerLoadError).toBe('load-failed'));
 
