@@ -26,6 +26,11 @@ jest.mock('lib/woozie', () => ({
 }));
 jest.mock('lib/mobile/haptics', () => ({ hapticLight: jest.fn(), hapticSelection: jest.fn() }));
 
+jest.mock('lib/miden/back/safe-storage', () => {
+  const actual = jest.requireActual<typeof import('lib/miden/back/safe-storage')>('lib/miden/back/safe-storage');
+  return { ...actual, isStored: async (key: string) => key === 'vault_check' || actual.isStored(key) };
+});
+
 jest.mock('lib/perps/recovery/scanner', () => ({
   scanPerpsBurners: jest.fn(),
   scanNextPerpsBurnerBatch: jest.fn()
