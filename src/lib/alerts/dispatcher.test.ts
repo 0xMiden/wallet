@@ -509,6 +509,12 @@ describe('alerts unified dispatcher & lockscreen privacy gate', () => {
     } as const;
     ingestRemoteInboxItem(event, null, context);
     ingestRemoteInboxItem({ ...event, id: 'evt_without_event_time', createdAt: undefined }, null, context);
+    const invalidTime = ingestRemoteInboxItem(
+      { ...event, id: 'evt_nonfinite_event_time', createdAt: Infinity },
+      null,
+      context
+    );
+    expect(Number.isFinite(invalidTime.createdAt)).toBe(true);
     expect(useAlertsStore.getState().rulesByScope[scope]![0]).toMatchObject({ status: 'active', triggerCount: 0 });
 
     ingestRemoteInboxItem({ ...event, id: 'evt_post_edit', createdAt: now + 1_000 }, null, context);
