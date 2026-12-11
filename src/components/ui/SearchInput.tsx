@@ -1,4 +1,4 @@
-import React, { FC, ChangeEvent, KeyboardEvent, MutableRefObject, RefObject, useRef } from 'react';
+import React, { FC, ChangeEvent, KeyboardEvent, useRef } from 'react';
 
 import classNames from 'clsx';
 
@@ -23,7 +23,7 @@ export interface SearchInputProps {
   /** The accent ring while typing. Off for a tab header's field, whose search button already shows it is open. */
   focusRing?: boolean;
   /** Optional external ref forwarded to the underlying input element. */
-  inputRef?: MutableRefObject<HTMLInputElement | null> | RefObject<HTMLInputElement | null>;
+  inputRef?: { readonly current: HTMLInputElement | null };
   'data-testid'?: string;
 }
 
@@ -41,7 +41,7 @@ export const SearchInput: FC<SearchInputProps> = ({
   inputRef: externalInputRef,
   'data-testid': dataTestId
 }) => {
-  const internalRef = useRef<HTMLInputElement | null>(null);
+  const internalRef = useRef<HTMLInputElement>(null);
 
   const inputRef = externalInputRef ?? internalRef;
 
