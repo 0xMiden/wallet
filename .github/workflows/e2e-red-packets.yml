@@ -9,7 +9,14 @@ on:
       - 'ios/App/SharedRedPacket/**'
       - 'ios/App/App/RedPacketBridgePlugin.swift'
       - 'ios/App/App/MessengerSharePlugin.swift'
+      - 'ios/App/App/Info.plist'
+      - 'ios/App/App/App.entitlements'
+      - 'ios/App/App.xcodeproj/project.pbxproj'
+      - 'ios/App/App.xcodeproj/xcshareddata/xcschemes/App.xcscheme'
+      - 'ios/App/AppTests/RedPacketExtensionTests.swift'
+      - 'ios/App/AppTests/RedPacketMessagesControllerTests.swift'
       - 'ios/App/BreadRedPacketUITests/**'
+      - 'android/app/src/main/AndroidManifest.xml'
       - 'android/app/src/main/java/com/miden/wallet/MessengerShare*'
       - 'android/app/src/androidTest/java/com/miden/wallet/RedPacketShareAndClaimTest.kt'
       - 'playwright/tests/red-packets*.spec.ts'
@@ -271,6 +278,7 @@ jobs:
             -destination "id=$UDID" \
             -derivedDataPath ios/App/build \
             -only-testing:AppTests/RedPacketExtensionTests \
+            -only-testing:AppTests/RedPacketMessagesControllerTests \
             -only-testing:BreadRedPacketUITests \
             CODE_SIGNING_ALLOWED=NO
           stop_recording
