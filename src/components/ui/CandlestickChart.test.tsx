@@ -164,8 +164,13 @@ describe('CandlestickChart', () => {
     expect(mockCreateChart).toHaveBeenCalledTimes(1);
     expect(mockRemove).not.toHaveBeenCalled();
 
-    rerender(chart(SAMPLE_CANDLES, 'BTC:1h'));
+    const corrected = { ...SAMPLE_CANDLES[0]!, l: '94000' };
+    rerender(chart([corrected, last, next]));
     expect(mockSetData).toHaveBeenCalledTimes(2);
+    expect(mockFitContent).toHaveBeenCalledTimes(1);
+
+    rerender(chart(SAMPLE_CANDLES, 'BTC:1h'));
+    expect(mockSetData).toHaveBeenCalledTimes(3);
     expect(mockFitContent).toHaveBeenCalledTimes(2);
     expect(mockCreateChart).toHaveBeenCalledTimes(1);
   });
