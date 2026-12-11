@@ -45,7 +45,6 @@ export function seedMarketsFixtureStores(mode: VisualFixtureMode = getVisualFixt
   usePerpsStore.setState({
     loaded: !loading,
     prefsHydrated: !loading,
-    proMode: new URLSearchParams(window.location.search).get('perpsPro') === '1',
     burnerLoadError: null,
     closeOnly,
     acceptedTermsVersion: onboarding || loading ? undefined : '1',

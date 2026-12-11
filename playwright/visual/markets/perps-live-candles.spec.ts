@@ -41,7 +41,7 @@ test('updates live Perps charts without disturbing the Pro viewport', async ({ p
   await emitCandle(page, 0.96);
   await expect.poll(() => area.getAttribute('d')).not.toBe(initialPath);
 
-  await page.goto('/?screen=detail-perps&surface=mobile&dark=1&perpsPro=1');
+  await page.getByTestId('perps-market-pro-toggle').click();
   const pro = page.getByTestId('perps-candlestick-chart');
   await expect(pro.locator('canvas').first()).toBeAttached();
   const host = await pro.elementHandle();
