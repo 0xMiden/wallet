@@ -409,9 +409,24 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
       arm_rev: rule.armRevision
     });
 
-    const rearmed = { ...snooze, clientRevision: 7, armRevision: 7 };
-    expect((await sync(32, rearmed)).status).toBe(200);
-    expect(current()).toMatchObject({ status: 'active', armed: 1, last_fired_at: null, client_rev: 7, arm_rev: 7 });
+    const changedTarget = {
+      ...snooze,
+      clientRevision: 7,
+      params: { ...snooze.params, symbol: 'SOL', targetPrice: '105' }
+    };
+    expect((await sync(32, changedTarget)).status).toBe(200);
+    expect(current()).toMatchObject({
+      status: 'active',
+      armed: 1,
+      last_fired_at: null,
+      client_rev: 7,
+      arm_rev: rule.armRevision
+    });
+
+    d1.db.prepare('UPDATE rules SET armed = 0, last_fired_at = ? WHERE rule_id = ?').run(firedAt, id);
+    const rearmed = { ...changedTarget, clientRevision: 8, armRevision: 8, params: { ...changedTarget.params, symbol: 'ETH' } };
+    expect((await sync(33, rearmed)).status).toBe(200);
+    expect(current()).toMatchObject({ status: 'active', armed: 1, last_fired_at: null, client_rev: 8, arm_rev: 8 });
   });
 
   it('pauses only the owned rule at the profile cap without replacing its snapshot', async () => {
