@@ -3,11 +3,13 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { parseBridgeConfig } from '../../../../src/lib/remote-config/schema';
-import { fillPublishedMarketsQuote } from '../../helpers/mainnet-markets-quote';
 import { expect, test } from '../../fixtures/two-wallets';
 import { pendingNoteTotal, vaultBalanceByFaucetId, walletDiscoveredNativeFaucetId } from '../../helpers/balance-truth';
 import { readTransactionRows, TxStatus, type TransactionRowSnapshot } from '../../helpers/history';
-import { loadMainnetDocument, openPlainAccount } from '../../helpers/mainnet-bridge-run';
+import { IMPORTED_WALLET_PASSWORD } from '../../helpers/import-wallet';
+import { loadMainnetDocument } from '../../helpers/mainnet-bridge-read';
+import { fillPublishedMarketsQuote } from '../../helpers/mainnet-markets-quote';
+import { openMainnetMarketsSidebar } from '../../helpers/mainnet-markets-sidebar';
 import {
   assertPerpsDepositQuoteInBounds,
   computeMinExpectedReturnBaseUnits,
@@ -26,7 +28,6 @@ import {
 } from '../../helpers/mainnet-perps';
 import { settledRoundTripBalance } from '../../helpers/mainnet-roundtrip-balance';
 import { completeSettledMarketConsent, prepareMarketHubConsent } from '../../helpers/onboarding-entry';
-import { PASSWORD } from '../../helpers/wallet-page';
 import { nightlyAmount, observeNightly, observedStage } from '../../reporting/nightly-observation';
 
 const MIDEN_USDCX_FAUCET_HEX = '0xe69e6ca6e39df1b10c1e5399399feb';
@@ -209,8 +210,7 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
     }
     const quoteUrl = `${serviceUrl.replace(/\/+$/, '')}/v0/quote`;
 
-    await openPlainAccount(walletA);
-    await page.goto(sidebarHomeUrl, { waitUntil: 'domcontentloaded' });
+    await openMainnetMarketsSidebar(page, walletA.extensionId);
     const nativeFaucetId = await walletDiscoveredNativeFaucetId(page);
     if (!nativeFaucetId) {
       throw new Error('Wallet did not discover the native Miden USDCx faucet');
@@ -220,6 +220,12 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
       () => vaultBalanceByFaucetId(page, nativeFaucetId)
     );
     summary.initialMidenUsdcxBaseUnits = initialMidenUsdcx.toString();
+    await expect
+      .poll(() => pendingNoteTotal(page, 'USDCX'), {
+        timeout: 60_000,
+        message: 'Starting USDCx receipts must settle before funding'
+      })
+      .toBe(0n);
 
     await openPerpsTab(page);
     await prepareMarketHubConsent(page, 'perps');
@@ -519,7 +525,7 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
 
         await submitBtn.click();
         await expect(page.getByTestId('perps-withdraw-password')).toBeVisible({ timeout: 5_000 });
-        await page.getByTestId('perps-withdraw-password').fill(PASSWORD);
+        await page.getByTestId('perps-withdraw-password').fill(IMPORTED_WALLET_PASSWORD);
         await page.getByTestId('perps-withdraw-auth-confirm').click();
 
         await expect(withdrawPage).toBeHidden({ timeout: 60_000 });

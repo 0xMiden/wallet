@@ -268,6 +268,7 @@ export function buildChromeSnapshotCaps(page: Page, context: BrowserContext, ext
  * -- since `exposeFunction` is scoped to the current page instance.
  */
 export async function installScreenCapture(page: Page, label: string, outputDir: string): Promise<void> {
+  if (process.env.E2E_NETWORK === 'mainnet') return;
   const screensDir = path.join(outputDir, 'screens');
   const handler = async (key: string, seq: number) => {
     // Bail before issuing any Playwright call once a caller has begun tearing

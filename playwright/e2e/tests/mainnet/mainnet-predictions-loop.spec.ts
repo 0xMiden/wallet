@@ -3,11 +3,13 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { parseBridgeConfig } from '../../../../src/lib/remote-config/schema';
-import { fillPublishedMarketsQuote } from '../../helpers/mainnet-markets-quote';
 import { expect, test } from '../../fixtures/two-wallets';
 import { pendingNoteTotal, vaultBalanceByFaucetId, walletDiscoveredNativeFaucetId } from '../../helpers/balance-truth';
 import { readTransactionRows, TxStatus, type TransactionRowSnapshot } from '../../helpers/history';
-import { loadMainnetDocument, openPlainAccount } from '../../helpers/mainnet-bridge-run';
+import { IMPORTED_WALLET_PASSWORD } from '../../helpers/import-wallet';
+import { loadMainnetDocument } from '../../helpers/mainnet-bridge-read';
+import { fillPublishedMarketsQuote } from '../../helpers/mainnet-markets-quote';
+import { openMainnetMarketsSidebar } from '../../helpers/mainnet-markets-sidebar';
 import {
   assertPredictionsDepositQuoteInBounds,
   computePredictionsMinExpectedReturnBaseUnits,
@@ -26,7 +28,6 @@ import {
 } from '../../helpers/mainnet-predictions';
 import { settledRoundTripBalance } from '../../helpers/mainnet-roundtrip-balance';
 import { completeSettledMarketConsent, prepareMarketHubConsent } from '../../helpers/onboarding-entry';
-import { PASSWORD } from '../../helpers/wallet-page';
 import { nightlyAmount, observeNightly, observedStage } from '../../reporting/nightly-observation';
 
 const MIDEN_USDCX_FAUCET_HEX = '0xe69e6ca6e39df1b10c1e5399399feb';
@@ -43,8 +44,7 @@ function navButton(page: Page, name: string) {
   return page.locator('[data-tabbar-footer="true"]').getByRole('button', { name, exact: true });
 }
 
-async function openPredictionsTab(page: Page, extensionId: string): Promise<void> {
-  await page.goto(`chrome-extension://${extensionId}/sidepanel.html#/`, { waitUntil: 'domcontentloaded' });
+async function openPredictionsTab(page: Page): Promise<void> {
   await navButton(page, 'Markets').click();
   const predictionsLens = page.getByTestId('markets-lens-predictions');
   await expect(predictionsLens).toBeVisible({ timeout: 30_000 });
@@ -238,7 +238,7 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
     }
     const quoteUrl = `${funding.serviceUrl}/v0/quote`;
 
-    await openPlainAccount(walletA);
+    await openMainnetMarketsSidebar(page, walletA.extensionId);
     const nativeFaucetId = await walletDiscoveredNativeFaucetId(page);
     if (!nativeFaucetId) {
       throw new Error('Wallet did not discover the native Miden USDCx faucet');
@@ -248,8 +248,14 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
       () => vaultBalanceByFaucetId(page, nativeFaucetId)
     );
     summary.initialMidenUsdcxBaseUnits = initialMidenUsdcx.toString();
+    await expect
+      .poll(() => pendingNoteTotal(page, 'USDCX'), {
+        timeout: 60_000,
+        message: 'Starting USDCx receipts must settle before funding'
+      })
+      .toBe(0n);
 
-    await openPredictionsTab(page, walletA.extensionId);
+    await openPredictionsTab(page);
 
     const predictionsRoot = page.getByTestId('predictions-root');
     await expect(predictionsRoot).toBeVisible({ timeout: 20_000 });
@@ -466,7 +472,8 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
     await walletA.triggerSync(true);
     if ((await pendingNoteTotal(page, 'USDCX')) > 0n) {
       await walletA.claimAllNotes(180_000);
-      await openPredictionsTab(page, walletA.extensionId);
+      await page.goto(`chrome-extension://${walletA.extensionId}/sidepanel.html#/`, { waitUntil: 'domcontentloaded' });
+      await openPredictionsTab(page);
     }
     await expect(predictionsRoot).toBeVisible({ timeout: 20_000 });
     const preWithdrawMidenUsdcx = await settledRoundTripBalance(
@@ -517,7 +524,7 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
 
         await confirmSwipe(submitBtn);
         await expect(page.getByTestId('predictions-withdraw-password')).toBeVisible({ timeout: 5_000 });
-        await page.getByTestId('predictions-withdraw-password').fill(PASSWORD);
+        await page.getByTestId('predictions-withdraw-password').fill(IMPORTED_WALLET_PASSWORD);
         await page.getByTestId('predictions-withdraw-auth-confirm').click();
 
         await expect(withdrawPage).toBeHidden({ timeout: 60_000 });

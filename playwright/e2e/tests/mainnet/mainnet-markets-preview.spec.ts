@@ -2,12 +2,13 @@ import type { Page } from '@playwright/test';
 
 import { parseBridgeConfig } from '../../../../src/lib/remote-config/schema';
 import { expect, test } from '../../fixtures/two-wallets';
-import { importWallet } from '../../helpers/import-wallet';
 import { loadMainnetDocument } from '../../helpers/mainnet-bridge-read';
 import { blockMainnetConsumeAuthorization } from '../../helpers/mainnet-consume-authorization';
 import { fillPublishedMarketsQuote } from '../../helpers/mainnet-markets-quote';
+import { openMainnetMarketsSidebar } from '../../helpers/mainnet-markets-sidebar';
 import { PERPS_DEPOSIT_USD } from '../../helpers/mainnet-perps';
 import { PREDICTIONS_DEPOSIT_USD } from '../../helpers/mainnet-predictions';
+import { completeSettledMarketConsent, prepareMarketHubConsent } from '../../helpers/onboarding-entry';
 import { setAutoConsume } from '../../helpers/test-dapp';
 
 test.use({ injectFeeFaucet: false });
@@ -15,15 +16,11 @@ test.describe.configure({ retries: 0, timeout: 240_000 });
 
 async function expectFundingQuote(page: Page, venue: 'perps' | 'predictions', serviceUrl: string, amount: number) {
   await page.getByTestId(`markets-lens-${venue}`).click();
+  await prepareMarketHubConsent(page, venue);
   await page.getByTestId(venue === 'perps' ? 'perps-action-deposit' : 'predictions-deposit-btn').click();
   const deposit = page.getByTestId(`${venue}-deposit`);
   const input = deposit.getByTestId(`${venue}-deposit-amount`);
-  const onboarding = page.getByTestId(`${venue}-onboarding`);
-  await expect(input.or(onboarding).first()).toBeVisible();
-  if (await onboarding.isVisible()) {
-    await onboarding.getByTestId(`${venue}-onboarding-consent`).click();
-    await onboarding.getByTestId(`${venue}-onboarding-continue`).click();
-  }
+  await completeSettledMarketConsent(page, venue, input);
   await expect(input).toHaveValue('');
 
   const endpoint = `${serviceUrl.replace(/\/$/, '')}/v0/quote`;
@@ -35,9 +32,6 @@ async function expectFundingQuote(page: Page, venue: 'perps' | 'predictions', se
 test('an eligible mainnet customer can find Markets and get live funding quotes in the sidebar', async ({
   walletA
 }) => {
-  const seed = process.env.E2E_MAINNET_PLAIN_SEED;
-  if (process.env.E2E_NETWORK !== 'mainnet' || !seed) throw new Error('The mainnet preview account is required');
-
   const config = parseBridgeConfig(await loadMainnetDocument(), 'mainnet');
   const perpsUrl = config?.perps?.funding.nearIntents?.serviceUrl;
   if (!config?.features.perps || !config.perps?.platforms.extension || !perpsUrl) {
@@ -46,10 +40,8 @@ test('an eligible mainnet customer can find Markets and get live funding quotes 
 
   await blockMainnetConsumeAuthorization(walletA.page);
   await setAutoConsume(walletA, false);
-  await importWallet(walletA.page.context(), walletA.extensionId, seed.trim().split(/\s+/));
   const page = walletA.page;
-  await page.goto(`chrome-extension://${walletA.extensionId}/sidepanel.html#/`);
-  await expect(page.locator('html')).toHaveAttribute('data-network', 'mainnet');
+  await openMainnetMarketsSidebar(page, walletA.extensionId);
   const markets = page.locator('[data-tabbar-footer="true"]').getByRole('button', { name: 'Markets', exact: true });
   await expect(markets, 'Markets must be available to the runner under the published eligibility policy').toBeVisible();
   await markets.click();
