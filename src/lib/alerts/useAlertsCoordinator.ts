@@ -639,7 +639,8 @@ export function useAlertsCoordinator(): void {
                   distancePct,
                   urgent,
                   accountPublicKey: accountPublicKey ?? undefined,
-                  network
+                  network,
+                  burnerAddress: burner.address
                 })
               );
             }
