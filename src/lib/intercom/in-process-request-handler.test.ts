@@ -116,6 +116,8 @@ const mockSwitchGuardianSignatureScheme = jest.fn(async (_accountPublicKey: stri
 const mockProvideRecoverySeed = jest.fn(
   async (_transactionId: string, _mnemonic: string, _action: GuardianRecoveryAction): Promise<void> => undefined
 );
+const mockDecryptAlertEnvelope = jest.fn(async (env: string, _context: unknown) => ({ env }));
+
 jest.mock('lib/miden/back/actions', () => ({
   signEvm: (...args: unknown[]) => mockSignEvm(...args),
   signRelay: (accountPublicKey: string, request: RelaySignRequest) => mockSignRelay(accountPublicKey, request),
@@ -163,7 +165,7 @@ jest.mock('lib/miden/back/actions', () => ({
   getAlertsPublicKey: () => Promise.resolve('02alerts_pub_hex'),
   signAlertsLogin: (message: string) => Promise.resolve(`sig:${message}`),
   getAlertsE2eePublicKey: () => Promise.resolve('e2ee_pub_b64'),
-  decryptAlertEnvelope: (env: string) => Promise.resolve({ env })
+  decryptAlertEnvelope: (env: string, context: unknown) => mockDecryptAlertEnvelope(env, context)
 }));
 const mockStartTransactionProcessing = jest.fn(async () => undefined);
 jest.mock('lib/miden/back/transaction-processor', () => ({
@@ -604,6 +606,9 @@ describe('processInProcessRequest', () => {
       type: WalletMessageType.DecryptAlertEnvelopeResponse,
       payload: { env: 'env_1' }
     });
+    expect(mockDecryptAlertEnvelope.mock.calls).toEqual([
+      ['env_1', { profileId: 'p1', deviceId: 'd1', eventId: 'e1' }]
+    ]);
   });
 
   it('a failed unlock does not kick transaction processing', async () => {

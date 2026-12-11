@@ -1654,6 +1654,9 @@ describe('processRequest', () => {
       type: WalletMessageType.DecryptAlertEnvelopeResponse,
       payload: { route: '/perps/position/BTC?action=add-margin' }
     });
+    expect(Actions.decryptAlertEnvelope.mock.calls).toEqual([
+      ['env', { profileId: 'p1', deviceId: 'd1', eventId: 'e1' }]
+    ]);
   });
 
   it('DAppGetAllSessionsRequest returns the sessions map', async () => {

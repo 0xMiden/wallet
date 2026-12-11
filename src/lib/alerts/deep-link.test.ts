@@ -5,13 +5,13 @@ import { runInNewContext } from 'node:vm';
 import * as deepLinkModule from './deep-link';
 import { bindMarginAlertRoute, parseAlertDeepLink, sanitizeAlertRoute } from './deep-link';
 
-function loadServiceWorker() {
+function loadServiceWorker(startup = Promise.resolve()) {
   const source = readFileSync(resolve(__dirname, '../../../public/sw.js'), 'utf8');
   const prefix = source.slice(0, source.indexOf('// Load the Vite-built background bundle'));
   const ctx = {
     self: {
       addEventListener: jest.fn(),
-      __midenPlatformStartupReady: Promise.resolve(),
+      __midenPlatformStartupReady: startup,
       __midenEnsurePlatformStartup: jest.fn().mockResolvedValue(undefined),
       clients: { matchAll: jest.fn().mockResolvedValue([]), openWindow: jest.fn().mockResolvedValue(null) }
     },
@@ -28,6 +28,25 @@ function loadServiceWorker() {
   };
   runInNewContext(prefix, ctx);
   return ctx;
+}
+
+function holdStartup() {
+  let resolve!: () => void;
+  let reject!: (error: Error) => void;
+  const ready = new Promise<void>((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+  return { ready, resolve, reject };
+}
+
+function expectNoWindowWork(
+  clients: ReturnType<typeof loadServiceWorker>['self']['clients'],
+  ...existingWindowActions: jest.Mock[]
+): void {
+  expect(clients.matchAll).not.toHaveBeenCalled();
+  expect(clients.openWindow).not.toHaveBeenCalled();
+  for (const action of existingWindowActions) expect(action).not.toHaveBeenCalled();
 }
 
 describe('alerts closed allowlist deep-link sanitizer', () => {
@@ -175,20 +194,28 @@ describe('alerts closed allowlist deep-link sanitizer', () => {
     [undefined, '/receive'],
     [{ route: '/alerts?tab=inbox' }, '/alerts?tab=inbox'],
     [{ route: '/send?amount=100' }, '/alerts']
-  ])('routes notification clicks with data %j to %s', async (data, route) => {
-    const { self } = loadServiceWorker();
+  ])('waits for startup before opening a notification click with data %j at %s', async (data, route) => {
+    const startup = holdStartup();
+    const { self } = loadServiceWorker(startup.ready);
     const [, click] = self.addEventListener.mock.calls.find(([name]) => name === 'notificationclick')!;
     const close = jest.fn();
     const waitUntil = jest.fn();
 
     click({ notification: { data, close }, waitUntil });
     expect(waitUntil).toHaveBeenCalledTimes(1);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expectNoWindowWork(self.clients);
+
+    startup.resolve();
     await waitUntil.mock.calls[0]![0];
     expect(close).toHaveBeenCalledTimes(1);
+    expect(self.clients.matchAll).toHaveBeenCalledTimes(1);
     expect(self.clients.openWindow).toHaveBeenCalledWith(`chrome-extension://wallet/fullpage.html#${route}`);
   });
-  it('navigates and focuses the existing wallet window on a notification click', async () => {
-    const { self } = loadServiceWorker();
+
+  it('waits for startup before navigating and focusing the existing wallet window', async () => {
+    const startup = holdStartup();
+    const { self } = loadServiceWorker(startup.ready);
     const [, click] = self.addEventListener.mock.calls.find(([name]) => name === 'notificationclick')!;
     const focus = jest.fn().mockResolvedValue(undefined);
     const target = {
@@ -201,12 +228,33 @@ describe('alerts closed allowlist deep-link sanitizer', () => {
 
     click({ notification: { data: { route: '/alerts?tab=rules&source=notification' }, close }, waitUntil });
     expect(waitUntil).toHaveBeenCalledTimes(1);
-    await waitUntil.mock.calls[0]![0];
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expectNoWindowWork(self.clients, target.navigate, focus);
 
+    startup.resolve();
+    await waitUntil.mock.calls[0]![0];
     expect(close).toHaveBeenCalledTimes(1);
+    expect(self.clients.matchAll).toHaveBeenCalledTimes(1);
     expect(target.navigate).toHaveBeenCalledWith('chrome-extension://wallet/fullpage.html#/alerts?tab=rules');
     expect(focus).toHaveBeenCalledTimes(1);
     expect(self.clients.openWindow).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])('leaves windows untouched when startup rejects, existing window %s', async hasWindow => {
+    const startup = holdStartup();
+    const { self } = loadServiceWorker(startup.ready);
+    const [, click] = self.addEventListener.mock.calls.find(([name]) => name === 'notificationclick')!;
+    const focus = jest.fn();
+    const navigate = jest.fn();
+    const target = { url: 'chrome-extension://wallet/fullpage.html#/alerts', navigate, focus };
+    self.clients.matchAll.mockResolvedValueOnce(hasWindow ? [target] : []);
+    const waitUntil = jest.fn();
+
+    click({ notification: { close: jest.fn() }, waitUntil });
+    const result = expect(waitUntil.mock.calls[0]![0]).rejects.toThrow('Wallet startup failed');
+    startup.reject(new Error('Wallet startup failed'));
+    await result;
+    expectNoWindowWork(self.clients, navigate, focus);
   });
 });
 
