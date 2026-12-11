@@ -103,7 +103,7 @@ export const POSITION_EVENTS_V3_6_STORE = `${POSITION_EVENTS_V3_5_STORE},[accoun
 export const PERPS_TRANSFERS_V3_8_STORE = 'id,accountId,[accountId+burnerIndex],status,createdAt';
 export const PREDICTIONS_TRANSFERS_V3_9_STORE = 'id,accountId,[accountId+burnerIndex],status,createdAt';
 export const CLAIM_PACKETS_V4_STORE = 'packId,role,senderAccountId,createdAt,reclaimHeight';
-export const REWARDS_RECEIPTS_V5_STORE =
+export const REWARDS_RECEIPTS_V4_STORE =
   'id,seasonId,accountId,vertical,settledAt,[seasonId+vertical],[seasonId+utcDay]';
 
 /** The current `spendingLimits` shape (1.9), exported for the same reason as the 1.7 constants above. */
@@ -523,15 +523,13 @@ function defineSchema(target: Dexie): void {
     [Table.PredictionsTransfers]: PREDICTIONS_TRANSFERS_V3_9_STORE
   });
 
-  // v4 - add non-secret claimPackets metadata table (allowlisted on export/import).
+  // The two v4 variants created different tables. Dexie reapplies v4 during the upgrade,
+  // so declare both there to keep the existing table and create the missing one.
   target.version(4).stores({
-    [Table.ClaimPackets]: CLAIM_PACKETS_V4_STORE
+    [Table.ClaimPackets]: CLAIM_PACKETS_V4_STORE,
+    [Table.RewardsReceipts]: REWARDS_RECEIPTS_V4_STORE
   });
-
-  // v5 - add local-only seasonal rewardsReceipts table (never exported, always cleared on import/reset).
-  target.version(5).stores({
-    [Table.RewardsReceipts]: REWARDS_RECEIPTS_V5_STORE
-  });
+  target.version(5).stores({});
 
   // Every new transaction row is inserted with add or bulkAdd, so the placeable-`initiatedAt` check
   // (#1007) sits on `add` alone. It is a middleware, not a `creating` hook, because any hook routes
