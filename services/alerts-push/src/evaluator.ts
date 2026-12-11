@@ -13,11 +13,18 @@ import { assertRedactedPushBanner } from './push/redact';
 import type { AlertSeverity, DeviceRecord, Env, QuietHoursConfig, RuleRecord } from './types';
 import { sanitizeServerRoute } from './validation';
 
+interface PerpsMarketPrices {
+  mid?: number;
+  mark?: number;
+  oracle?: number;
+}
+
 export interface MarketEvalOverrides {
   spotPrices?: Record<string, { price: number; pct24h?: number }>;
   perpsMids?: Record<string, number>;
   perpsPct24h?: Record<string, number>;
   perpsMidsByNetwork?: Record<string, Record<string, number>>;
+  perpsPricesByNetwork?: Record<string, Record<string, PerpsMarketPrices>>;
   perpsPct24hByNetwork?: Record<string, Record<string, number>>;
   perpsCanonicalCoinsByNetwork?: Record<string, Record<string, string>>;
   perpsPositions?: Record<string, Array<{ coin: string; distancePct: number }>>;
@@ -142,6 +149,12 @@ async function runBoundedPool<T>(
       }
     })
   );
+}
+
+function readPositivePerpsPrice(value: unknown): number | undefined {
+  if (typeof value !== 'string' && typeof value !== 'number') return undefined;
+  const price = Number(value);
+  return Number.isFinite(price) && price > 0 ? price : undefined;
 }
 
 function lookupCaseInsensitive<T>(map: Record<string, T> | undefined, key: string): T | undefined {
@@ -386,7 +399,7 @@ async function resolveCronMarketDataInternal(
     try {
       const { body: data } = await boundedMarketJson<[
         { universe?: Array<{ name?: string }> },
-        Array<{ markPx?: string; prevDayPx?: string }>
+        Array<{ midPx?: string | null; markPx?: string; oraclePx?: string; prevDayPx?: string }>
       ]>(
         fetchImpl,
         signals,
@@ -402,25 +415,36 @@ async function resolveCronMarketDataInternal(
       const universe = data[0]?.universe ?? [];
       const ctxs = data[1] ?? [];
       out.perpsMidsByNetwork = out.perpsMidsByNetwork ?? {};
+      out.perpsPricesByNetwork = out.perpsPricesByNetwork ?? {};
       out.perpsPct24hByNetwork = out.perpsPct24hByNetwork ?? {};
       out.perpsCanonicalCoinsByNetwork = out.perpsCanonicalCoinsByNetwork ?? {};
-      const netMids: Record<string, number> = {};
+      const netMarks: Record<string, number> = {};
+      const netPrices: Record<string, PerpsMarketPrices> = {};
       const netPct: Record<string, number> = {};
       const netCanonical: Record<string, string> = {};
       for (let i = 0; i < universe.length; i += 1) {
         const rawCoin = universe[i]?.name?.trim();
-        const upperCoin = rawCoin?.toUpperCase();
-        const mark = Number(ctxs[i]?.markPx);
-        const prev = Number(ctxs[i]?.prevDayPx);
-        if (rawCoin && upperCoin && Number.isFinite(mark) && mark > 0) {
-          netMids[upperCoin] = mark;
-          netCanonical[upperCoin] = rawCoin;
-          if (Number.isFinite(prev) && prev > 0) {
-            netPct[upperCoin] = ((mark - prev) / prev) * 100;
-          }
+        if (!rawCoin) continue;
+        const upperCoin = rawCoin.toUpperCase();
+        const context = ctxs[i];
+        const mid = readPositivePerpsPrice(context?.midPx);
+        const mark = readPositivePerpsPrice(context?.markPx);
+        const oracle = readPositivePerpsPrice(context?.oraclePx);
+        if (mid === undefined && mark === undefined && oracle === undefined) continue;
+        netCanonical[upperCoin] = rawCoin;
+        netPrices[upperCoin] = {
+          ...(mid === undefined ? {} : { mid }),
+          ...(mark === undefined ? {} : { mark }),
+          ...(oracle === undefined ? {} : { oracle })
+        };
+        if (mark !== undefined) {
+          netMarks[upperCoin] = mark;
+          const prev = readPositivePerpsPrice(context?.prevDayPx);
+          if (prev !== undefined) netPct[upperCoin] = ((mark - prev) / prev) * 100;
         }
       }
-      out.perpsMidsByNetwork[net] = netMids;
+      out.perpsMidsByNetwork[net] = netMarks;
+      out.perpsPricesByNetwork[net] = netPrices;
       out.perpsPct24hByNetwork[net] = netPct;
       out.perpsCanonicalCoinsByNetwork[net] = netCanonical;
     } catch (error) {
@@ -1599,13 +1623,25 @@ export async function evaluateActiveRules(
             const rawCoin = String(params.coin ?? '').trim();
             const coin =
               lookupCaseInsensitive(marketData.perpsCanonicalCoinsByNetwork?.[net], rawCoin) ?? rawCoin;
-            const mid =
-              lookupCaseInsensitive(marketData.perpsMidsByNetwork?.[net], rawCoin) ??
-              (net === 'mainnet' ? lookupCaseInsensitive(marketData.perpsMids, rawCoin) : undefined);
-            if (mid === undefined) continue;
+            const basis = params.priceBasis;
+            if (basis !== undefined && basis !== 'mid' && basis !== 'mark' && basis !== 'oracle') continue;
+            const prices = lookupCaseInsensitive(marketData.perpsPricesByNetwork?.[net], rawCoin);
+            const overrideMid = isManualOverrideRun
+              ? (lookupCaseInsensitive(marketData.perpsMidsByNetwork?.[net], rawCoin) ??
+                (net === 'mainnet' ? lookupCaseInsensitive(marketData.perpsMids, rawCoin) : undefined))
+              : undefined;
+            const mid = prices?.mid ?? overrideMid;
+            const price = basis === undefined ? (mid ?? prices?.mark) : basis === 'mid' ? mid : prices?.[basis];
+            if (price === undefined) continue;
             const target = Number(params.targetPrice);
             const repeat = Boolean(params.repeat);
-            const crossing = evaluateCrossing(String(params.direction ?? 'above'), target, mid, rule.armed === 1, repeat);
+            const crossing = evaluateCrossing(
+              String(params.direction ?? 'above'),
+              target,
+              price,
+              rule.armed === 1,
+              repeat
+            );
             if (!crossing.triggered) {
               if (crossing.nextArmed !== (rule.armed === 1)) {
                 await writeGuarded('UPDATE rules SET armed = ?, updated_at = ? WHERE profile_id = ? AND rule_id = ?', [crossing.nextArmed ? 1 : 0, nowMs, rule.profile_id, rule.rule_id], rule);
@@ -1613,6 +1649,7 @@ export async function evaluateActiveRules(
               continue;
             }
             if (insideCooldown) continue;
+            const priceLabel = basis === undefined ? 'price' : `${basis} price`;
             const route = `/perps/market/${coin}?action=trade&alertId=${rule.rule_id}`;
             if (
               await commitCronRuleEvent(
@@ -1626,7 +1663,7 @@ export async function evaluateActiveRules(
                   redactedTitle: 'Bread Alert',
                   redactedBody: 'A market price alert triggered.',
                   detailedTitle: `${coin}-PERP crossed ${target}`,
-                  detailedBody: `${coin}-PERP mark price is ${mid} USD.`,
+                  detailedBody: `${coin}-PERP ${priceLabel} is ${price} USD.`,
                   richPublicTitle: `${coin} market alert`,
                   richPublicBody: `${coin} crossed your target price.`,
                   isPublicMarketAlert: true,
