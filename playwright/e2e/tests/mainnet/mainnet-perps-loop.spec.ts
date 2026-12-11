@@ -1,20 +1,14 @@
+import type { Locator, Page } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import type { Locator, Page } from '@playwright/test';
-
+import { parseBridgeConfig } from '../../../../src/lib/remote-config/schema';
 import { expect, test } from '../../fixtures/two-wallets';
 import { pendingNoteTotal, vaultBalanceByFaucetId, walletDiscoveredNativeFaucetId } from '../../helpers/balance-truth';
-import {
-  eligibilityFixtureUrl,
-  forgetFixtureConfig,
-  setEligibilityFixtureConfig,
-  setEligibilityFixtureState
-} from '../../helpers/feature-eligibility';
+import { setEligibilityFixtureState } from '../../helpers/feature-eligibility';
 import { readTransactionRows, TxStatus, type TransactionRowSnapshot } from '../../helpers/history';
 import { landedVaultSample } from '../../helpers/mainnet-bridge-plan';
-import { openPlainAccount } from '../../helpers/mainnet-bridge-run';
-import { settledRoundTripBalance } from '../../helpers/mainnet-roundtrip-balance';
+import { loadMainnetDocument, openPlainAccount } from '../../helpers/mainnet-bridge-run';
 import {
   assertPerpsDepositQuoteInBounds,
   computeMinExpectedReturnBaseUnits,
@@ -31,13 +25,11 @@ import {
   readHyperliquidRecentFills,
   type PerpsNightlySummary
 } from '../../helpers/mainnet-perps';
+import { settledRoundTripBalance } from '../../helpers/mainnet-roundtrip-balance';
 import { completeSettledMarketConsent, prepareMarketHubConsent } from '../../helpers/onboarding-entry';
 import { PASSWORD } from '../../helpers/wallet-page';
 import { nightlyAmount, observeNightly, observedStage } from '../../reporting/nightly-observation';
 
-const HYPERCORE_SPOT_USDC_TOKEN_ID = '0x6d1e7cde53ba9467b783cb7c530ce054';
-const HYPERCORE_SPOT_USDC_ASSET_ID = `1cs_v1:hypercore:hip1:${HYPERCORE_SPOT_USDC_TOKEN_ID}`;
-const ONE_CLICK_URL = 'https://1click.chaindefuser.com';
 const MIDEN_USDCX_FAUCET_HEX = '0xe69e6ca6e39df1b10c1e5399399feb';
 const SUMMARY_JSON_PATH = join('test-results', 'mainnet-perps-summary.json');
 const SUMMARY_MD_PATH = join('test-results', 'mainnet-perps-summary.md');
@@ -48,25 +40,12 @@ test.skip(process.env.E2E_NETWORK !== 'mainnet', 'mainnet perps loop');
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
-async function waitForWalletShell(page: Page): Promise<void> {
-  const anyNav = page
-    .getByRole('navigation', { name: /wallet actions/i })
-    .or(page.locator('[data-tabbar-footer="true"]'))
-    .first();
-  await expect(anyNav).toBeVisible({ timeout: 30_000 });
-}
-
-function navButton(page: Page, name: string | RegExp) {
-  return page.locator('[data-tabbar-footer="true"]').getByRole('button', { name });
+function navButton(page: Page, name: string) {
+  return page.locator('[data-tabbar-footer="true"]').getByRole('button', { name, exact: true });
 }
 
 async function openPerpsTab(page: Page): Promise<void> {
-  await waitForWalletShell(page);
-  const marketsBtn = page
-    .getByRole('navigation', { name: /wallet actions/i })
-    .getByRole('button', { name: 'Markets', exact: true })
-    .or(navButton(page, 'Markets'))
-    .first();
+  const marketsBtn = navButton(page, 'Markets');
   await expect(marketsBtn).toBeVisible({ timeout: 30_000 });
   await marketsBtn.click();
   const perpsLens = page.getByTestId('markets-lens-perps');
@@ -77,52 +56,26 @@ async function openPerpsTab(page: Page): Promise<void> {
 }
 
 async function clickHeaderBack(page: Page): Promise<void> {
-  const workbench = page.getByTestId('command-workbench');
-  if (await workbench.isVisible().catch(() => false)) {
-    await workbench.getByRole('button', { name: 'Back', exact: true }).click();
-    return;
-  }
-  const byAria = page.getByRole('button', { name: /back/i }).first();
-  if (await byAria.isVisible().catch(() => false)) {
-    await byAria.click();
-    return;
-  }
-  await page.locator('button').first().click();
+  await page.getByTestId('page-back').click();
 }
 
 async function goHome(page: Page): Promise<void> {
-  const workbench = page.getByTestId('command-workbench');
-  if (await workbench.isVisible().catch(() => false)) {
-    await workbench.getByRole('button', { name: 'Minimize', exact: true }).click();
-  } else if (
-    !(await page
-      .getByTestId('command-shell')
-      .isVisible()
-      .catch(() => false))
-  ) {
-    await navButton(page, 'Home').click();
-  }
-  const homeTarget = page
-    .getByTestId('command-dashboard')
-    .or(page.locator('[data-tab-pane="home"]').getByTestId('asset-list'))
-    .first();
-  await expect(homeTarget).toBeVisible({ timeout: 15_000 });
+  await navButton(page, 'Home').click();
+  await expect(page.locator('[data-tab-pane="home"]').getByTestId('asset-list')).toBeVisible({ timeout: 15_000 });
 }
 
-async function goActivity(page: Page): Promise<void> {
-  if (
-    await page
-      .getByTestId('command-dashboard')
-      .isVisible()
-      .catch(() => false)
-  ) {
-    await page
-      .getByRole('region', { name: 'Recent actions' })
-      .getByRole('button', { name: 'Activity', exact: true })
-      .click();
-    return;
-  }
-  await navButton(page, 'Activity').click();
+async function fillFundingQuote(page: Page, input: Locator, amount: string, quoteUrl: string): Promise<void> {
+  const [response] = await Promise.all([
+    page.waitForResponse(
+      response =>
+        response.url() === quoteUrl &&
+        response.request().method() === 'POST' &&
+        response.request().postDataJSON()?.dry === true,
+      { timeout: 25_000 }
+    ),
+    input.fill(amount)
+  ]);
+  expect(response.ok(), `Published Perps quote route answered HTTP ${response.status()}`).toBe(true);
 }
 
 async function sweepSpotToPerp(page: Page, perpsRoot: Locator): Promise<void> {
@@ -181,10 +134,11 @@ async function readDepositDiagnostics(page: Page): Promise<{ status?: number; er
 }
 
 async function readLatestWithdrawTransferStatus(
-  page: Page
+  page: Page,
+  sinceMs: number
 ): Promise<{ status?: string; errorMessage?: string } | null> {
   return page
-    .evaluate(async () => {
+    .evaluate(async since => {
       return await new Promise<{ status?: string; errorMessage?: string } | null>(resolve => {
         const req = indexedDB.open('TridentMain');
         req.onerror = () => resolve(null);
@@ -201,7 +155,7 @@ async function readLatestWithdrawTransferStatus(
                 createdAt?: number;
               }>;
               const latest = rows
-                .filter(row => row.direction === 'withdraw')
+                .filter(row => row.direction === 'withdraw' && (row.createdAt ?? 0) >= since)
                 .sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0))[0];
               resolve(latest ? { status: latest.status, errorMessage: latest.errorMessage } : null);
             };
@@ -213,7 +167,7 @@ async function readLatestWithdrawTransferStatus(
           }
         };
       });
-    })
+    }, sinceMs)
     .catch(() => null);
 }
 
@@ -240,11 +194,6 @@ function findMatchingConsumeRow(
 
 test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx claim', async ({ walletA }, info) => {
   const { page } = walletA;
-  const fixtureOrigin = eligibilityFixtureUrl();
-  const configuredRemote = process.env.MIDEN_REMOTE_CONFIG_URL?.replace(/\/+$/, '');
-  const usesLoopbackEligibilityAsConfig = !configuredRemote || configuredRemote === fixtureOrigin;
-  let savedFixtureConfig: ({ network: string; version: number } & Record<string, unknown>) | undefined;
-
   const summary: PerpsNightlySummary = {
     burnerAddress: '',
     initialMidenUsdcxBaseUnits: '0',
@@ -267,87 +216,16 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
   };
 
   try {
-    await setEligibilityFixtureState('allowed', { wallet: true, earn: true, swap: true, perps: true });
-    if (usesLoopbackEligibilityAsConfig) {
-      const configRes = await fetch(`${fixtureOrigin}/mainnet.json`);
-      if (configRes.ok) {
-        const baseConfig = (await configRes.json()) as {
-          network: string;
-          version: number;
-          features?: Record<string, boolean>;
-          perps?: {
-            funding?: {
-              nearIntents?: { serviceUrl?: string } & Record<string, unknown>;
-            } & Record<string, unknown>;
-          } & Record<string, unknown>;
-        } & Record<string, unknown>;
-        const existingPerps = baseConfig.perps;
-        const existingPerpsNear = existingPerps?.funding?.nearIntents;
-        if (
-          baseConfig.features?.perps !== true ||
-          !existingPerpsNear ||
-          existingPerpsNear.serviceUrl !== ONE_CLICK_URL
-        ) {
-          savedFixtureConfig = baseConfig;
-          const nextPerps =
-            baseConfig.features?.perps === true && existingPerps && existingPerpsNear
-              ? {
-                  ...existingPerps,
-                  funding: {
-                    ...existingPerps.funding,
-                    nearIntents: {
-                      ...existingPerpsNear,
-                      serviceUrl: ONE_CLICK_URL
-                    }
-                  }
-                }
-              : {
-                  apiUrl: 'https://api.hyperliquid.xyz',
-                  wsBaseUrl: 'wss://api.hyperliquid.xyz/ws',
-                  isTestnet: false,
-                  platforms: { ios: true, android: true, extension: true, desktop: true },
-                  maxBuilderFeeBps: 0,
-                  maxLeverage: 40,
-                  termsVersion: '1',
-                  funding: {
-                    nearIntents: {
-                      serviceUrl: ONE_CLICK_URL,
-                      spotUsdcTokenId: HYPERCORE_SPOT_USDC_TOKEN_ID,
-                      midenAssets: {
-                        usdcx: {
-                          assetId: `1cs_v1:miden:ft:${MIDEN_USDCX_FAUCET_HEX}`,
-                          faucetId: MIDEN_USDCX_FAUCET_HEX,
-                          decimals: 6
-                        }
-                      },
-                      chains: {
-                        hypercore: {
-                          name: 'HyperCore',
-                          addressKind: 'evm',
-                          tokens: {
-                            USDC: {
-                              assetId: HYPERCORE_SPOT_USDC_ASSET_ID,
-                              decimals: 8,
-                              contractAddress: HYPERCORE_SPOT_USDC_TOKEN_ID,
-                              miden: ['usdcx']
-                            }
-                          }
-                        }
-                      }
-                    }
-                  }
-                };
-          await setEligibilityFixtureConfig({
-            ...baseConfig,
-            version: baseConfig.version + 100,
-            features: { ...(baseConfig.features ?? {}), perps: true },
-            perps: nextPerps
-          });
-        }
-      }
+    const published = parseBridgeConfig(await loadMainnetDocument(), 'mainnet');
+    const serviceUrl = published?.perps?.funding?.nearIntents?.serviceUrl;
+    if (published?.features.perps !== true || !serviceUrl) {
+      throw new Error('The published mainnet configuration does not enable the Perps NEAR funding path');
     }
+    const quoteUrl = `${serviceUrl.replace(/\/+$/, '')}/v0/quote`;
 
+    await setEligibilityFixtureState('allowed', { wallet: true, perps: true });
     await openPlainAccount(walletA);
+    await page.goto(`chrome-extension://${walletA.extensionId}/sidepanel.html#/`, { waitUntil: 'domcontentloaded' });
     const nativeFaucetId = await walletDiscoveredNativeFaucetId(page);
     if (!nativeFaucetId) {
       throw new Error('Wallet did not discover the native Miden USDCx faucet');
@@ -358,23 +236,6 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
     );
     summary.initialMidenUsdcxBaseUnits = initialMidenUsdcx.toString();
 
-    await page
-      .evaluate(
-        () =>
-          new Promise<void>(resolve => {
-            chrome.storage.local.get(['perps_prefs_v1'], res => {
-              const current =
-                res?.perps_prefs_v1 && typeof res.perps_prefs_v1 === 'object'
-                  ? (res.perps_prefs_v1 as Record<string, unknown>)
-                  : {};
-              chrome.storage.local.set({ perps_prefs_v1: { ...current, proMode: false } }, () => resolve());
-            });
-          })
-      )
-      .catch(() => undefined);
-
-    await forgetFixtureConfig(page, 'mainnet');
-    await page.reload({ waitUntil: 'domcontentloaded' });
     await openPerpsTab(page);
     await prepareMarketHubConsent(page, 'perps');
 
@@ -434,15 +295,12 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
           const amountInput = page.getByTestId('perps-deposit-amount');
           await completeSettledMarketConsent(page, 'perps', amountInput);
           await expect(depositPage).toBeVisible({ timeout: 15_000 });
-          const depositText = (await depositPage.textContent()) ?? '';
-          if (!/near/i.test(depositText)) {
-            throw new Error(`Expected NEAR Intents funding rail on PerpsDeposit, got: ${depositText.slice(0, 200)}`);
-          }
-          await amountInput.fill(String(PERPS_DEPOSIT_USD));
+          await fillFundingQuote(page, amountInput, String(PERPS_DEPOSIT_USD), quoteUrl);
+          const depositQuote = depositPage.getByTestId('perps-deposit-quote');
+          await expect(depositQuote).toBeVisible({ timeout: 25_000 });
+          assertPerpsDepositQuoteInBounds((await depositQuote.textContent()) ?? '');
           const submitBtn = page.getByTestId('perps-deposit-submit');
           await expect(submitBtn).toBeEnabled({ timeout: 25_000 });
-          const quoteSummary = (await depositPage.textContent()) ?? '';
-          assertPerpsDepositQuoteInBounds(quoteSummary);
           await submitBtn.click();
           await expect(depositPage).toBeHidden({ timeout: 120_000 });
           await expect(perpsRoot).toBeVisible({ timeout: 15_000 });
@@ -637,7 +495,8 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
       PERPS_MIN_WITHDRAW_USD
     );
 
-    const withdrawStartedSec = Math.floor(Date.now() / 1000);
+    const withdrawStartedMs = Date.now();
+    const withdrawStartedSec = Math.floor(withdrawStartedMs / 1000);
     let minExpectedReturnBaseUnits = computeMinExpectedReturnBaseUnits(withdrawAmountUsd, null);
 
     await observedStage(
@@ -647,11 +506,18 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
         await page.getByTestId('perps-action-withdraw').click();
         const withdrawPage = page.getByTestId('perps-withdraw');
         await expect(withdrawPage).toBeVisible({ timeout: 10_000 });
-        await page.getByTestId('perps-withdraw-amount').fill(withdrawAmountUsd);
+        await fillFundingQuote(page, withdrawPage.getByTestId('perps-withdraw-amount'), withdrawAmountUsd, quoteUrl);
+        const withdrawQuote = withdrawPage.getByTestId('perps-withdraw-quote');
+        await expect(withdrawQuote).toBeVisible({ timeout: 25_000 });
+        const estimatedArrivalUsd = parsePerpsWithdrawEstimatedArrival((await withdrawQuote.textContent()) ?? '');
+        if (
+          estimatedArrivalUsd === null ||
+          estimatedArrivalUsd * 1_000_000 < Number(PERPS_MIN_RETURN_FLOOR_BASE_UNITS)
+        ) {
+          throw new Error('The Perps withdrawal quote did not cover the minimum return');
+        }
         const submitBtn = page.getByTestId('perps-withdraw-submit');
         await expect(submitBtn).toBeEnabled({ timeout: 25_000 });
-        const withdrawQuoteText = (await withdrawPage.textContent()) ?? '';
-        const estimatedArrivalUsd = parsePerpsWithdrawEstimatedArrival(withdrawQuoteText);
         minExpectedReturnBaseUnits = computeMinExpectedReturnBaseUnits(withdrawAmountUsd, estimatedArrivalUsd);
         summary.minExpectedReturnBaseUnits = minExpectedReturnBaseUnits.toString();
 
@@ -679,7 +545,7 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
       async () => {
         const deadline = Date.now() + 240_000;
         while (Date.now() < deadline) {
-          const transfer = await readLatestWithdrawTransferStatus(page);
+          const transfer = await readLatestWithdrawTransferStatus(page, withdrawStartedMs);
           if (transfer?.status === 'completed') {
             summary.withdrawCompleted = true;
             return;
@@ -717,16 +583,6 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
           .poll(
             async () => {
               await walletA.triggerSync(true);
-              await page
-                .evaluate(async () => {
-                  const intercom = (
-                    window as unknown as {
-                      __TEST_INTERCOM__?: { request(payload: { type: string }): Promise<unknown> };
-                    }
-                  ).__TEST_INTERCOM__;
-                  await intercom?.request({ type: 'PROCESS_TRANSACTIONS_REQUEST' });
-                })
-                .catch(() => undefined);
               const vault = await landedVaultSample(
                 () => walletA.refreshBalances(),
                 () => vaultBalanceByFaucetId(page, nativeFaucetId)
@@ -761,11 +617,7 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
         const expectedFloorDisplay = (Number(postWithdrawMidenUsdcx / 10_000n) / 100).toFixed(2);
         const [wholePart = '0', fracPart = '00'] = expectedFloorDisplay.split('.');
         const groupedWhole = wholePart.replace(/\B(?=(\d{3})+(?!\d))/g, '[,\\s]?');
-        const assetContainer = page
-          .getByTestId('command-dashboard')
-          .locator('[aria-label="Assets"]')
-          .or(page.locator('[data-tab-pane="home"]').getByTestId('asset-list'))
-          .first();
+        const assetContainer = page.locator('[data-tab-pane="home"]').getByTestId('asset-list');
         await expect(assetContainer).toBeVisible({ timeout: 20_000 });
         await expect
           .poll(async () => (await assetContainer.textContent()) ?? '', {
@@ -775,11 +627,8 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
           .toMatch(new RegExp(`${groupedWhole}[.,]${fracPart}\\s*USDCX?`, 'i'));
         summary.homeUiVerified = true;
 
-        await goActivity(page);
-        const activityPane = page
-          .getByRole('dialog', { name: 'Activity', exact: true })
-          .or(page.locator('[data-tab-pane="activity"]'))
-          .first();
+        await navButton(page, 'Activity').click();
+        const activityPane = page.locator('[data-tab-pane="activity"]');
         await expect(activityPane).toBeVisible({ timeout: 15_000 });
         if (
           await activityPane
@@ -832,9 +681,6 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
     const fills = await readHyperliquidRecentFills(burnerAddress).catch(() => []);
     summary.fillsCount = fills.length;
   } finally {
-    if (savedFixtureConfig) {
-      await setEligibilityFixtureConfig(savedFixtureConfig).catch(() => undefined);
-    }
     await setEligibilityFixtureState('allowed').catch(() => undefined);
     mkdirSync('test-results', { recursive: true });
     writeFileSync(SUMMARY_JSON_PATH, `${JSON.stringify(summary, null, 2)}\n`, 'utf8');

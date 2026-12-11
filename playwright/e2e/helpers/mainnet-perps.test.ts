@@ -15,7 +15,9 @@ import {
 describe('mainnet perps E2E helpers', () => {
   it('uses production funding and preferences in the Perps nightly', () => {
     const spec = readFileSync(join(__dirname, '../tests/mainnet/mainnet-perps-loop.spec.ts'), 'utf8');
-    expect(spec).not.toMatch(/setEligibilityFixtureConfig|forgetFixtureConfig|1click\.chaindefuser\.com|chrome\.storage\.local\.set/);
+    expect(spec).not.toMatch(
+      /setEligibilityFixtureConfig|forgetFixtureConfig|1click\.chaindefuser\.com|chrome\.storage\.local\.set/
+    );
   });
 
   it('parses deposit quote fee and estimated trading margin across minus formats', () => {
@@ -23,7 +25,9 @@ describe('mainnet perps E2E helpers', () => {
       feeUsd: 0.33,
       estimatedMarginUsd: 6.67
     });
-    expect(parsePerpsDepositQuote('Bridge fee −$0.41 HyperCore activation fee −$1.00 Estimated trading margin $5.59')).toEqual({
+    expect(
+      parsePerpsDepositQuote('Bridge fee −$0.41 HyperCore activation fee −$1.00 Estimated trading margin $5.59')
+    ).toEqual({
       feeUsd: 0.41,
       estimatedMarginUsd: 5.59
     });
