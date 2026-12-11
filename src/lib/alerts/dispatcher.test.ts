@@ -147,6 +147,57 @@ describe('alerts unified dispatcher & lockscreen privacy gate', () => {
     expect(isOsDeliverySuppressed(useAlertsStore.getState().preferences, 'normal', false, quietNow)).toBe(true);
   });
 
+  it.each(['quiet hours', 'focus mute'])(
+    'respects Allow Urgent Alerts during %s for local and remote alerts',
+    async mute => {
+      const sink = jest.fn();
+      registerPlatformNotificationSink(sink);
+      const nowMs = Date.UTC(2026, 0, 15, 2);
+      const quietHours = { enabled: mute === 'quiet hours', startMin: 0, endMin: 600, allowUrgent: false, timezone: 'UTC' };
+      useAlertsStore.getState().setPreferences({
+        quietHours,
+        focusMuteUntilMs: mute === 'focus mute' ? nowMs + 60_000 : null
+      });
+      const localInput = {
+        entityKey: 'perp:btc',
+        dedupKey: 'perp:btc',
+        kind: 'liquidation_urgent' as const,
+        category: 'perps' as const,
+        severity: 'urgent' as const,
+        network: 'mainnet',
+        redactedTitle: 'Urgent position alert',
+        redactedBody: 'Review margin.',
+        detailedTitle: 'BTC urgent margin',
+        detailedBody: '5% from liquidation',
+        route: '/perps/position/BTC?action=add-margin',
+        bypassQuietHours: true
+      };
+      const remote = ingestRemoteInboxItem(
+        { ...localInput, id: 'remote-urgent' },
+        null,
+        { accountPublicKey: 'pk_1', network: 'mainnet' }
+      );
+
+      const localMuted = await dispatchAlertEvent(localInput, { nowMs });
+      const remoteMuted = await notifyIngestedAlertEvent(remote, { bypassQuietHours: true, nowMs });
+      expect([localMuted.status, remoteMuted.status, sink.mock.calls.length]).toEqual([
+        'inbox_only_quiet',
+        'inbox_only_quiet',
+        0
+      ]);
+      const scope = buildAlertScopeKey('pk_1', 'mainnet');
+      expect(useAlertsStore.getState().inboxByScope[scope]?.map(item => item.id)).toEqual(
+        expect.arrayContaining([localMuted.item?.id, remote.id])
+      );
+
+      useAlertsStore.getState().setPreferences({ quietHours: { ...quietHours, allowUrgent: true } });
+      const localAllowed = await dispatchAlertEvent({ ...localInput, dedupKey: 'perp:btc:later' }, { nowMs });
+      const remoteAllowed = await notifyIngestedAlertEvent(remote, { bypassQuietHours: true, nowMs });
+      expect([localAllowed.status, remoteAllowed.status]).toEqual(['dispatched', 'dispatched']);
+      expect(sink).toHaveBeenCalledTimes(2);
+    }
+  );
+
   it('defers deep-links when locked, marks inbox read, and ingests sanitized remote E2EE inbox events', async () => {
     expect(getAlertsRuntimeContext()).toEqual({ accountPublicKey: 'pk_1', network: 'mainnet', locked: false });
     const ingested = ingestRemoteInboxItem(
