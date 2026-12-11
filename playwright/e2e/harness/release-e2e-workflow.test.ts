@@ -43,6 +43,21 @@ const dispatchInputs = (text: string): string[] => {
 
 const RELEASE = read('release-e2e.yml');
 
+it('qualifies red packets when packaged share registrations or their tests change', () => {
+  const block = onBlock(read('e2e-red-packets.yml'));
+  const paths = block.slice(block.indexOf('  pull_request:'), block.indexOf('  workflow_dispatch:'));
+  expect(paths).toEqual(
+    expect.arrayContaining([
+      "      - 'ios/App/App/Info.plist'",
+      "      - 'ios/App/App/App.entitlements'",
+      "      - 'ios/App/App.xcodeproj/project.pbxproj'",
+      "      - 'ios/App/App.xcodeproj/xcshareddata/xcschemes/App.xcscheme'",
+      "      - 'ios/App/AppTests/RedPacketExtensionTests.swift'",
+      "      - 'android/app/src/main/AndroidManifest.xml'"
+    ])
+  );
+});
+
 const EXPECTED_RELEASE_SUITES = [
   'bread-connect-sdks.yml',
   'e2e-android.yml',

@@ -27,8 +27,10 @@ jest.mock('lib/miden/claim-links/share', () => ({
   unstageIMessagePacket: (packId: string) => mockUnstageIMessagePacket(packId)
 }));
 
+const mockReconcileStoredClaimPackets = jest.fn<Promise<IClaimPacketRecord[]>, []>();
 const mockSyncClaimPacketStatuses = jest.fn();
 jest.mock('lib/miden/claim-links/recovery', () => ({
+  reconcileStoredClaimPackets: () => mockReconcileStoredClaimPackets(),
   syncClaimPacketStatuses: (...args: unknown[]) => mockSyncClaimPacketStatuses(...args)
 }));
 
@@ -98,6 +100,7 @@ jest.mock('react-i18next', () => ({
 }));
 
 jest.mock('lib/miden/front', () => ({
+  useNetwork: () => ({ id: 'testnet' }),
   useAllTokensBaseMetadata: () => ({
     '0xtst': { decimals: 8, symbol: 'TST', name: 'Test Token' },
     '0xunknown': { decimals: 6, symbol: 'Unknown', name: 'Unknown', scaleIsUnknown: true }
@@ -186,7 +189,45 @@ const PACKETS: IClaimPacketRecord[] = [
 describe('RedPacketsScreen', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockReconcileStoredClaimPackets.mockReset().mockResolvedValue([]);
     mockSyncClaimPacketStatuses.mockResolvedValue(PACKETS);
+  });
+
+  it('shows stored packets before chain reads and shares a refresh already in flight', async () => {
+    let finishHeight = (_height: number) => {};
+    const height = new Promise<number>(resolve => {
+      finishHeight = resolve;
+    });
+    let finishChain = (_packets: IClaimPacketRecord[]) => {};
+    const chain = new Promise<IClaimPacketRecord[]>(resolve => {
+      finishChain = resolve;
+    });
+    mockReconcileStoredClaimPackets.mockResolvedValueOnce(PACKETS);
+    mockGetClaimPacketSyncHeight.mockReturnValueOnce(height);
+    mockSyncClaimPacketStatuses.mockReturnValueOnce(chain);
+
+    render(<RedPacketsScreen />);
+    try {
+      await waitFor(() => expect(mockGetClaimPacketSyncHeight).toHaveBeenCalledTimes(1));
+      expect(screen.queryByTestId('packet-card-pack-sent-1')).toBeInTheDocument();
+      expect(screen.queryByTestId('reclaim-packet-pack-sent-1')).not.toBeInTheDocument();
+
+      await act(async () => finishHeight(250));
+      expect(screen.getByTestId('packet-card-pack-sent-1')).toBeInTheDocument();
+      expect(mockSyncClaimPacketStatuses).toHaveBeenCalledTimes(1);
+      expect(mockUnstageIMessagePacket).not.toHaveBeenCalled();
+
+      await act(async () => fireEvent.click(screen.getByTestId('reclaim-packet-pack-sent-1')));
+      expect(mockQueueReclaim).toHaveBeenCalledWith(expect.objectContaining({ currentBlockHeight: 250 }));
+      expect(mockGetClaimPacketSyncHeight).toHaveBeenCalledTimes(1);
+      expect(mockSyncClaimPacketStatuses).toHaveBeenCalledTimes(1);
+    } finally {
+      await act(async () => {
+        finishHeight(250);
+        finishChain(PACKETS);
+      });
+    }
+    expect(mockUnstageIMessagePacket).toHaveBeenCalledWith('pack-sent-1');
   });
 
   it('lists sent & received packets, loads Vault secret for Share, and submits permissionless Reclaim', async () => {

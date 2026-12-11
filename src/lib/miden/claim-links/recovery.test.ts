@@ -73,6 +73,74 @@ describe('claim-links recovery reconciliation', () => {
     ...overrides
   });
 
+  it('checks active history slots in serial batches of at most 32', async () => {
+    const packets = Array.from({ length: 17 }, (_, index) => {
+      const packet = makePacket(`batch-${index}`, { txId: undefined, createdAt: index, createdAtBlock: 10 + index });
+      packet.slots = packet.slots.map(slot => ({
+        ...slot,
+        noteId: `${packet.packId}-${slot.index}`,
+        status: 'expired'
+      }));
+      return packet;
+    });
+    const foreign = makePacket('batch-devnet', { network: 'devnet', txId: undefined, createdAt: 20 });
+    foreign.slots = foreign.slots.map(slot => ({ ...slot, status: 'unclaimed' }));
+    await Repo.claimPackets.bulkAdd([...packets, foreign]);
+    const lookup = jest.mocked(checkPacketSlotStatuses);
+    lookup.mockClear();
+
+    let finishFirstLookup = () => {};
+    const firstLookupPending = new Promise<void>(resolve => {
+      finishFirstLookup = resolve;
+    });
+    let notifyFirstLookup = () => {};
+    const firstLookupStarted = new Promise<void>(resolve => {
+      notifyFirstLookup = resolve;
+    });
+    lookup.mockImplementationOnce(async () => {
+      notifyFirstLookup();
+      await firstLookupPending;
+      return new Map();
+    });
+
+    const rpcClient: RpcClient = Object.create(null);
+    const options = { network: packets[0]!.network, rpcClient };
+    const refresh = syncClaimPacketStatuses(options);
+    await firstLookupStarted;
+    try {
+      expect(lookup).toHaveBeenCalledTimes(1);
+    } finally {
+      finishFirstLookup();
+      await refresh;
+    }
+
+    const batches = lookup.mock.calls.map(([{ slots, createdAtBlock }]) => ({ size: slots.length, createdAtBlock }));
+    expect(batches).toEqual([
+      { size: 32, createdAtBlock: 11 },
+      { size: 2, createdAtBlock: 10 }
+    ]);
+    expect(lookup.mock.calls.flatMap(([{ slots }]) => slots.map(slot => slot.noteId))).not.toContain('0xnote0');
+    expect(await Repo.claimPackets.get(foreign.packId)).toEqual(foreign);
+  });
+
+  it.each<IClaimPacketRecord['network'] | undefined>(['devnet', undefined])(
+    'does not apply chain status or expiry to testnet packets when the refresh network is %s',
+    async network => {
+      const packet = makePacket('unmatched-network', { txId: undefined });
+      packet.slots = packet.slots.map(slot => ({ ...slot, status: 'unclaimed' }));
+      await Repo.claimPackets.put(packet);
+      const lookup = jest.mocked(checkPacketSlotStatuses);
+      lookup.mockClear();
+
+      const rpcClient: RpcClient = Object.create(null);
+      const options = { network, rpcClient, currentBlockHeight: 60 };
+      const [updated] = await syncClaimPacketStatuses(options);
+
+      expect(updated?.slots.map(slot => slot.status)).toEqual(['unclaimed', 'unclaimed']);
+      expect(lookup).not.toHaveBeenCalled();
+    }
+  );
+
   it('attributes a partial reclaim only to its recorded executed inputs', async () => {
     const packet = makePacket('partial-reclaim', { txId: undefined });
     packet.slots = packet.slots.map(slot => ({ ...slot, status: 'unclaimed' }));

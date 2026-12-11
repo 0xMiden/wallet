@@ -4,6 +4,7 @@ const mockStagePacket = jest.fn();
 const mockClearStagedPackets = jest.fn();
 const mockUnstagePacket = jest.fn();
 const mockClipboardWrite = jest.fn();
+const mockWriteSecretToClipboard = jest.fn();
 const mockSharePlugin = jest.fn();
 const mockIsMobile = jest.fn(() => false);
 const mockIsIOS = jest.fn(() => false);
@@ -30,6 +31,10 @@ jest.mock('@capacitor/clipboard', () => ({
   Clipboard: {
     write: (...args: unknown[]) => mockClipboardWrite(...args)
   }
+}));
+
+jest.mock('lib/ui/secret-clipboard', () => ({
+  writeSecretToClipboard: (...args: unknown[]) => mockWriteSecretToClipboard(...args)
 }));
 
 jest.mock('@capacitor/share', () => ({
@@ -96,6 +101,7 @@ describe('claim-links Level-1 messenger share engine', () => {
     mockOpenUrlInNewTab.mockReset().mockResolvedValue(undefined);
     mockTauriInvoke.mockReset().mockResolvedValue(undefined);
     mockClipboardWrite.mockReset().mockResolvedValue(undefined);
+    mockWriteSecretToClipboard.mockReset().mockResolvedValue(undefined);
     mockSharePlugin.mockReset().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
@@ -379,28 +385,57 @@ describe('claim-links Level-1 messenger share engine', () => {
     expect(navigator.clipboard.writeText).not.toHaveBeenCalled();
   });
 
+  it('uses the protected mobile clipboard for direct and fallback copies', async () => {
+    mockIsMobile.mockReturnValue(true);
+    mockShareToMessenger.mockResolvedValue({ opened: false });
+    mockSharePlugin.mockRejectedValue(new Error('Share unavailable'));
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const payload = { url: LINK, memo: 'Gift' };
+
+    await expect(shareRedPacket('copy', payload)).resolves.toEqual({ shared: true, method: 'copy' });
+    await expect(shareRedPacket('telegram', payload)).resolves.toEqual({ shared: true, method: 'copy-fallback' });
+    await expect(shareRedPacket('system', payload)).resolves.toEqual({ shared: true, method: 'copy-fallback' });
+    expect(mockWriteSecretToClipboard.mock.calls).toEqual([[LINK], [buildRedPacketShareMessage(payload)], [LINK]]);
+    expect(mockClipboardWrite).not.toHaveBeenCalled();
+    expect(navigator.clipboard.writeText).not.toHaveBeenCalled();
+  });
+
+  it('fails closed when the protected mobile clipboard rejects', async () => {
+    mockIsMobile.mockReturnValue(true);
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    mockWriteSecretToClipboard.mockRejectedValue(new Error(`Clipboard unavailable ${LINK}`));
+
+    await expect(shareRedPacket('copy', { url: LINK })).resolves.toEqual({ shared: false, method: 'copy' });
+    expect(mockClipboardWrite).not.toHaveBeenCalled();
+    expect(navigator.clipboard.writeText).not.toHaveBeenCalled();
+    expect(warn.mock.calls).toEqual([['[claim-links] native clipboard failed']]);
+  });
+
+  it.each(['imessage', 'telegram'] as const)('keeps a busy %s share from falling through', async channel => {
+    mockIsMobile.mockReturnValue(true);
+    mockIsIOS.mockReturnValue(true);
+    mockShareToMessenger.mockResolvedValue({ opened: false, busy: true });
+    const webShare = jest.fn(async () => undefined);
+    Object.defineProperty(navigator, 'share', { configurable: true, value: webShare });
+
+    await expect(shareRedPacket(channel, { url: LINK })).resolves.toEqual({ shared: false, method: channel });
+    expect(mockSharePlugin).not.toHaveBeenCalled();
+    expect(webShare).not.toHaveBeenCalled();
+    expect(mockWriteSecretToClipboard).not.toHaveBeenCalled();
+    expect(navigator.clipboard.writeText).not.toHaveBeenCalled();
+  });
+
   it('covers message fallbacks, clipboard errors, and missing window.open', async () => {
     expect(buildRedPacketShareMessage({ url: LINK })).toContain('USDCx');
     expect(buildRedPacketShareMessage({ url: 'not-a-claim-url' })).toContain('Sent you a Bread Red Packet');
     expect(buildRedPacketShareMessage({ url: 'https://example.com', amountDisplay: '5' })).toContain('5');
 
-    mockIsMobile.mockReturnValue(true);
-    mockIsIOS.mockReturnValue(false);
-
-    // Clipboard failures on both Capacitor Clipboard and navigator.clipboard
-    mockClipboardWrite.mockRejectedValueOnce(new Error(`cap fail ${LINK}`));
-    Object.defineProperty(navigator, 'clipboard', {
-      configurable: true,
-      value: {
-        writeText: jest.fn(async () => {
-          throw new Error('web clip fail');
-        })
-      }
-    });
-    expect(await shareRedPacket('copy', { url: LINK })).toEqual({ shared: false, method: 'copy' });
+    jest.mocked(navigator.clipboard.writeText).mockRejectedValueOnce(new Error('Clipboard unavailable'));
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    await expect(shareRedPacket('copy', { url: LINK })).resolves.toEqual({ shared: false, method: 'copy' });
+    expect(warn.mock.calls).toEqual([['[claim-links] web clipboard failed']]);
 
     // Non-mobile Telegram fallback when window.open is missing & navigator.share missing
-    mockIsMobile.mockReturnValue(false);
     const origOpen = window.open;
     // @ts-expect-error test unset window.open
     window.open = undefined;

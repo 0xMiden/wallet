@@ -1,12 +1,19 @@
+import type { IntercomRequestOptions } from 'lib/intercom/client';
 import { type ITransaction, ITransactionStatus } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 import { SpendingLimitAuthorizationRequiredError } from 'lib/miden/spending-limits/types';
 import { resolveSpendsUsd } from 'lib/miden/spending-limits/valuation';
+import { b64ToU8 } from 'lib/shared/helpers';
 import { WalletMessageType } from 'lib/shared/types';
 import { getIntercom } from 'lib/store';
 
 import { computePackId } from './crypto';
-import { clearEphemeralClaimSecrets } from './ephemeral-secrets';
+import {
+  clearEphemeralClaimSecrets,
+  deleteEphemeralClaimSecret,
+  peekEphemeralClaimSecret,
+  setEphemeralClaimSecret
+} from './ephemeral-secrets';
 import {
   ClaimPacketAlreadyClaimedError,
   ClaimPacketExpiredError,
@@ -373,6 +380,78 @@ describe('claim-links queue orchestration', () => {
       type: WalletMessageType.DeleteEphemeralClaimSecretRequest,
       txId: winner.txId
     });
+  });
+
+  it('clears the staged claim secret when the extension disconnects before replying', async () => {
+    const disconnect = new Error('Extension connection closed');
+    let stagedTxId = '';
+    mockIntercomRequest.mockImplementation(async (request: { type?: string; txId?: string; secretBase64?: string }) => {
+      const { type, txId, secretBase64 } = request;
+      if (type === WalletMessageType.StageEphemeralClaimSecretRequest && txId && secretBase64) {
+        stagedTxId = txId;
+        setEphemeralClaimSecret(txId, b64ToU8(secretBase64));
+        throw disconnect;
+      }
+      if (type === WalletMessageType.DeleteEphemeralClaimSecretRequest && txId) {
+        deleteEphemeralClaimSecret(txId);
+        return { type: WalletMessageType.DeleteEphemeralClaimSecretResponse };
+      }
+      return defaultIntercomRequest(request);
+    });
+
+    try {
+      await expect(queueClaimRedPacketTransaction({ accountId: '0xclaimer', payload: claimPayload() })).rejects.toBe(
+        disconnect
+      );
+      expect(stagedTxId).not.toBe('');
+      expect(peekEphemeralClaimSecret(stagedTxId)).toBeUndefined();
+      expect(await Repo.transactions.count()).toBe(0);
+      expect(await Repo.claimPackets.count()).toBe(0);
+      expect(mockRequestSWTransactionProcessing).not.toHaveBeenCalled();
+      expect(mockStartBackgroundTxProcessing).not.toHaveBeenCalled();
+      expect(mockIntercomRequest).toHaveBeenCalledWith(
+        expect.objectContaining({ type: WalletMessageType.StageEphemeralClaimSecretRequest }),
+        { rejectOnDisconnect: true }
+      );
+    } finally {
+      mockIntercomRequest.mockImplementation(defaultIntercomRequest);
+      clearEphemeralClaimSecrets();
+    }
+  });
+
+  it('returns the original disconnect when claim cleanup gets no reply', async () => {
+    const disconnect = new Error('Extension connection closed');
+    let stageCalled = () => {};
+    const stageStarted = new Promise<void>(resolve => {
+      stageCalled = resolve;
+    });
+    mockIntercomRequest.mockImplementation(async (request, options?: IntercomRequestOptions) => {
+      if (request.type === WalletMessageType.StageEphemeralClaimSecretRequest) {
+        jest.useFakeTimers();
+        stageCalled();
+        throw disconnect;
+      }
+      if (request.type === WalletMessageType.DeleteEphemeralClaimSecretRequest) {
+        return new Promise<never>((_resolve, reject) => {
+          options?.signal?.addEventListener('abort', () => reject(new Error('Aborted')), { once: true });
+        });
+      }
+      return defaultIntercomRequest(request);
+    });
+
+    try {
+      const completed = jest.fn();
+      const claim = queueClaimRedPacketTransaction({ accountId: '0xclaimer', payload: claimPayload() });
+      void claim.then(completed, completed);
+      await Promise.race([stageStarted, claim]);
+      await jest.advanceTimersByTimeAsync(1_999);
+      expect(completed).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(1);
+      expect(completed).toHaveBeenCalledWith(disconnect);
+    } finally {
+      jest.useRealTimers();
+      mockIntercomRequest.mockImplementation(defaultIntercomRequest);
+    }
   });
 
   it('queues red packet creation without secrets in Dexie and encrypts secrets via Vault IPC', async () => {
