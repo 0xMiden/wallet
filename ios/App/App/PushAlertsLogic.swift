@@ -323,4 +323,10 @@ final class PushAlertsPendingStore {
         defer { lock.unlock() }
         saveLocked([])
     }
+
+    func clearForWalletReset() {
+        lock.lock()
+        defer { lock.unlock() }
+        saveLocked(loadLocked().filter { $0.category == "note_received" })
+    }
 }
