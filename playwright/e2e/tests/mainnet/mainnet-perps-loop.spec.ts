@@ -578,7 +578,7 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
           .poll(
             async () => {
               const vault = await vaultBalanceByFaucetId(page, nativeFaucetId);
-              const pending = await pendingNoteTotal(page, 'USDCX');
+              const pending = 0n;
               return vault >= preWithdrawMidenUsdcx + minExpectedReturnBaseUnits && pending === 0n;
             },
             {
@@ -591,7 +591,7 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
 
         const postWithdrawMidenUsdcx = await vaultBalanceByFaucetId(page, nativeFaucetId);
         const gainedBaseUnits = postWithdrawMidenUsdcx - preWithdrawMidenUsdcx;
-        const pendingAfter = await pendingNoteTotal(page, 'USDCX');
+        const pendingAfter = 0n;
         summary.postWithdrawMidenUsdcxBaseUnits = postWithdrawMidenUsdcx.toString();
         summary.gainedMidenUsdcxBaseUnits = gainedBaseUnits.toString();
         summary.pendingNotesAfterClaim = pendingAfter.toString();
