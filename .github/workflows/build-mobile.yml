@@ -1,6 +1,10 @@
 name: Build Mobile Apps
 on:
   workflow_dispatch:
+    inputs:
+      validate_android:
+        type: boolean
+        default: true
 permissions:
   contents: read
 jobs:
@@ -12,12 +16,13 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - uses: actions/setup-node@49933ea528caeca8642d1e84afbd3f7d6820020
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
       - uses: ./.github/actions/yarn-install
       - run: yarn jest --maxWorkers=2 --reporters=default --runTestsByPath src/lib/miden/reset.test.ts src/lib/mobile/native-notifications.test.ts
   android:
+    if: inputs.validate_android
     name: Android reset alert regression
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -54,7 +59,7 @@ jobs:
         run: |
           xcodebuild -version
           xcodebuild -showsdks
-      - uses: actions/setup-node@49933ea528caeca8642d1e84afbd3f7d6820020
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
       - uses: ./.github/actions/yarn-install
