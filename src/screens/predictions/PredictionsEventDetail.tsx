@@ -1,4 +1,4 @@
-import React, { FC, useEffect, useMemo, useRef, useState } from 'react';
+import React, { FC, useEffect, useMemo, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
@@ -249,7 +249,11 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
       label={outcome?.shortLabel || outcome?.title || t('predictionsEventDetailTitle')}
       snapshot={
         outcome
-          ? buildCanonicalWatchlistSnapshot({ kind: 'predictions', market: outcome, venueLabel: t('marketsVenuePredict') })
+          ? buildCanonicalWatchlistSnapshot({
+              kind: 'predictions',
+              market: outcome,
+              venueLabel: t('marketsVenuePredict')
+            })
           : undefined
       }
       data-testid="predictions-detail-watchlist-btn"

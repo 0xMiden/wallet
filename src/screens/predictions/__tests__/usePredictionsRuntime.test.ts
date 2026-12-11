@@ -126,7 +126,6 @@ const mockFetchSettledOutcomes = jest.fn().mockResolvedValue({});
 const mockFetchOpenOrders = jest.fn().mockResolvedValue([]);
 const mockReconcilePendingOrders = jest.fn().mockResolvedValue(undefined);
 const mockFetchUserFillsByTime = jest.fn().mockResolvedValue([]);
-const mockFetchSettledOutcomes = jest.fn().mockResolvedValue({});
 
 const createdClients: Array<{ venueId: string }> = [];
 const mockCreateVenueClient = jest.fn();
@@ -167,7 +166,6 @@ describe('usePredictionsRuntime', () => {
     });
     mockFetchOpenOrders.mockResolvedValue([]);
     mockFetchUserFillsByTime.mockResolvedValue([]);
-    mockFetchSettledOutcomes.mockResolvedValue({});
     createdClients.length = 0;
     mockDispose = undefined;
     act(() => {

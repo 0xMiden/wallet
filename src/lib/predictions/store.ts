@@ -927,7 +927,8 @@ export const usePredictionsStore = create<PredictionsStoreState>()(
         get().prefsScopeKey === scopeKey &&
         !isPredictionsWalletScopeDisallowed(expectedAccountPublicKey) &&
         sync.hydrateSeq === myHydrateSeq;
-      const recoveringListener = extension && !sync.lastConfirmedWithListener && state.prefsHydratedScopeKey === scopeKey;
+      const recoveringListener =
+        extension && !sync.lastConfirmedWithListener && state.prefsHydratedScopeKey === scopeKey;
       const scheduleRetry = (slow = false) => {
         if (prefsRetryScopeKey !== scopeKey || prefsRetryEpoch !== startEpoch) {
           clearPrefsRetry();
