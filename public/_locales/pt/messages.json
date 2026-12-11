@@ -14749,5 +14749,385 @@
         "content": "$1"
       }
     }
+  },
+  "redPacketsActiveCount": {
+    "message": "$count$ ativos",
+    "englishSource": "$count$ active",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "redPacketsAmountPlaceholder": {
+    "message": "0.00",
+    "englishSource": "0.00"
+  },
+  "redPacketsAmountTooSmallError": {
+    "message": "O valor total deve fornecer pelo menos 1 unidade base por destinatário",
+    "englishSource": "Total amount must provide at least 1 base unit per recipient"
+  },
+  "redPacketsBackToList": {
+    "message": "Voltar para Envelopes Vermelhos",
+    "englishSource": "Back to Red Packets"
+  },
+  "redPacketsClaimCta": {
+    "message": "Resgatar link",
+    "englishSource": "Claim Link"
+  },
+  "redPacketsClaimFailed": {
+    "message": "Falha ao resgatar o Envelope Vermelho",
+    "englishSource": "Failed to claim Red Packet"
+  },
+  "redPacketsClaimPlaceholder": {
+    "message": "https://bread.miden.xyz/claim#v=1&p=...",
+    "englishSource": "https://bread.miden.xyz/claim#v=1&p=..."
+  },
+  "redPacketsClaimQueuedBody": {
+    "message": "Sua prova de resgate está sendo gerada localmente no seu dispositivo.",
+    "englishSource": "Your claim proof is being generated locally on your device."
+  },
+  "redPacketsClaimQueuedTitle": {
+    "message": "Resgate na fila local",
+    "englishSource": "Claim queued locally"
+  },
+  "redPacketsClaimTitle": {
+    "message": "Resgatar Envelope Vermelho",
+    "englishSource": "Claim Red Packet"
+  },
+  "redPacketsCreateCta": {
+    "message": "Criar",
+    "englishSource": "Create"
+  },
+  "redPacketsCreateFailed": {
+    "message": "Falha ao criar Envelope Vermelho",
+    "englishSource": "Failed to create Red Packet"
+  },
+  "redPacketsCreateSubmit": {
+    "message": "Criar e compartilhar Envelope Vermelho",
+    "englishSource": "Create & Share Red Packet"
+  },
+  "redPacketsCreateTitle": {
+    "message": "Novo Envelope Vermelho",
+    "englishSource": "New Red Packet"
+  },
+  "redPacketsEmptyReceived": {
+    "message": "Nenhum Envelope Vermelho resgatado ainda",
+    "englishSource": "No claimed Red Packets yet"
+  },
+  "redPacketsEmptySent": {
+    "message": "Nenhum Envelope Vermelho enviado ainda",
+    "englishSource": "No sent Red Packets yet"
+  },
+  "redPacketsErrorAllClaimed": {
+    "message": "Todos os presentes deste Envelope Vermelho já foram resgatados.",
+    "englishSource": "All gifts in this Red Packet have already been claimed."
+  },
+  "redPacketsErrorAlreadyClaimed": {
+    "message": "Você já resgatou um presente deste Envelope Vermelho.",
+    "englishSource": "You already claimed a gift from this Red Packet."
+  },
+  "redPacketsErrorExpired": {
+    "message": "Este Envelope Vermelho expirou e foi recuperado pelo remetente.",
+    "englishSource": "This Red Packet expired and was reclaimed by its sender."
+  },
+  "redPacketsInsufficientBalanceError": {
+    "message": "Saldo insuficiente de $symbol$ para este Envelope Vermelho.",
+    "englishSource": "Insufficient $symbol$ balance for this Red Packet.",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      }
+    }
+  },
+  "redPacketsExpiryHours": {
+    "message": "$hours$h",
+    "englishSource": "$hours$h",
+    "placeholders": {
+      "hours": {
+        "content": "$1"
+      }
+    }
+  },
+  "redPacketsExpiryLabel": {
+    "message": "Recuperação automática após",
+    "englishSource": "Auto-reclaim after"
+  },
+  "redPacketsFeeDustHint": {
+    "message": "Incluir pequena quantia de MIDEN nativo para taxa, permitindo resgate sem saldo",
+    "englishSource": "Include small native MIDEN claim-fee dust so recipients with a zero balance can claim"
+  },
+  "redPacketsGiftNumber": {
+    "message": "Presente #$index$",
+    "englishSource": "Gift #$index$",
+    "placeholders": {
+      "index": {
+        "content": "$1"
+      }
+    }
+  },
+  "redPacketsGroupSlotsSummary": {
+    "message": "Pacote em grupo ($count$ presentes)",
+    "englishSource": "Group packet ($count$ gifts)",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "redPacketsHomeHint": {
+    "message": "Links e envelopes de presente privados resgatáveis",
+    "englishSource": "Private claimable gift links & envelopes"
+  },
+  "redPacketsIncludesFeeDust": {
+    "message": "Inclui taxa de resgate",
+    "englishSource": "Includes claim fee dust"
+  },
+  "redPacketsInvalidAmountError": {
+    "message": "Insira um valor válido",
+    "englishSource": "Enter a valid amount"
+  },
+  "redPacketsInvalidClaimLink": {
+    "message": "Insira um link válido do Envelope Vermelho Bread",
+    "englishSource": "Enter a valid Bread Red Packet link"
+  },
+  "redPacketsInvalidSlotsError": {
+    "message": "Os destinatários devem estar entre 1 e $max$",
+    "englishSource": "Recipients must be between 1 and $max$",
+    "placeholders": {
+      "max": {
+        "content": "$1"
+      }
+    }
+  },
+  "redPacketsLinkCopied": {
+    "message": "Link de resgate copiado",
+    "englishSource": "Claim link copied"
+  },
+  "redPacketsLinkModeLabel": {
+    "message": "Tipo de link",
+    "englishSource": "Link type"
+  },
+  "redPacketsLoadError": {
+    "message": "Não foi possível carregar os Envelopes Vermelhos",
+    "englishSource": "Unable to load Red Packets"
+  },
+  "redPacketsMemoLabel": {
+    "message": "Mensagem (opcional)",
+    "englishSource": "Message (optional)"
+  },
+  "redPacketsMemoPlaceholder": {
+    "message": "Muitas felicidades!",
+    "englishSource": "Best wishes!"
+  },
+  "redPacketsMemoTooLongError": {
+    "message": "A mensagem deve caber em até $max$ bytes",
+    "englishSource": "Message must fit within $max$ bytes",
+    "placeholders": {
+      "max": {
+        "content": "$1"
+      }
+    }
+  },
+  "redPacketsModeGroup": {
+    "message": "Link em grupo",
+    "englishSource": "Group Link"
+  },
+  "redPacketsModeIndividual": {
+    "message": "Pacote de links individuais",
+    "englishSource": "Individual Links Pack"
+  },
+  "redPacketsNetworkMismatch": {
+    "message": "Este link é para $network$. Troque de rede antes de resgatar.",
+    "englishSource": "This link is for $network$. Switch networks before claiming.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "redPacketsOpenGiftButton": {
+    "message": "Abrir Envelope Vermelho",
+    "englishSource": "Open Red Packet"
+  },
+  "redPacketsPasteLinkLabel": {
+    "message": "Link do Envelope Vermelho",
+    "englishSource": "Red Packet link"
+  },
+  "redPacketsProgressSummary": {
+    "message": "$claimed$ de $total$ resgatados",
+    "englishSource": "$claimed$ of $total$ claimed",
+    "placeholders": {
+      "claimed": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      }
+    }
+  },
+  "redPacketsQrHint": {
+    "message": "Escaneie no Bread ou em qualquer câmera para resgatar",
+    "englishSource": "Scan in Bread or any camera to claim"
+  },
+  "redPacketsReclaimButton": {
+    "message": "Recuperar não resgatados",
+    "englishSource": "Reclaim unclaimed"
+  },
+  "redPacketsReclaimFailed": {
+    "message": "Falha ao recuperar notes não resgatadas",
+    "englishSource": "Failed to reclaim unclaimed notes"
+  },
+  "redPacketsReclaimLockedUntil": {
+    "message": "Bloqueado até o bloco #$block$ (~$duration$)",
+    "englishSource": "Locked until Block #$block$ (~$duration$)",
+    "placeholders": {
+      "block": {
+        "content": "$1"
+      },
+      "duration": {
+        "content": "$2"
+      }
+    }
+  },
+  "redPacketsReclaimSubmitted": {
+    "message": "Transação de recuperação na fila",
+    "englishSource": "Reclaim transaction queued"
+  },
+  "redPacketsRecipientsLabel": {
+    "message": "Destinatários",
+    "englishSource": "Recipients"
+  },
+  "redPacketsSealedBadge": {
+    "message": "Envelope Vermelho Lacrado",
+    "englishSource": "Sealed Red Packet"
+  },
+  "redPacketsSealedEnvelopeAria": {
+    "message": "Envelope Vermelho Bread pendente",
+    "englishSource": "Pending Bread Red Packet"
+  },
+  "redPacketsSealedGiftFallback": {
+    "message": "Presente Miden Lacrado",
+    "englishSource": "Sealed Miden Gift"
+  },
+  "redPacketsSealedOnboardingHint": {
+    "message": "Crie ou importe uma carteira para abrir seu presente — ele continua aguardando aqui.",
+    "englishSource": "Create or import a wallet to open your gift — it stays waiting here."
+  },
+  "redPacketsSealedUnlockHint": {
+    "message": "Desbloqueie sua carteira para abrir o presente aguardando.",
+    "englishSource": "Unlock your wallet to open your waiting gift."
+  },
+  "redPacketsSecretUnavailable": {
+    "message": "O segredo do envelope não está disponível nesta sessão",
+    "englishSource": "Envelope secret is unavailable in this session"
+  },
+  "redPacketsSelectGiftLink": {
+    "message": "Escolha um link de destinatário para compartilhar",
+    "englishSource": "Choose a recipient link to share"
+  },
+  "redPacketsSelectTokenError": {
+    "message": "Selecione um token primeiro",
+    "englishSource": "Select a token first"
+  },
+  "redPacketsShareButton": {
+    "message": "Compartilhar",
+    "englishSource": "Share"
+  },
+  "redPacketsShareCopy": {
+    "message": "Copiar link",
+    "englishSource": "Copy Link"
+  },
+  "redPacketsShareFailed": {
+    "message": "Não foi possível abrir o destino de compartilhamento",
+    "englishSource": "Unable to open share target"
+  },
+  "redPacketsShareIMessage": {
+    "message": "iMessage",
+    "englishSource": "iMessage"
+  },
+  "redPacketsShareOpened": {
+    "message": "Menu de compartilhamento aberto",
+    "englishSource": "Share sheet opened"
+  },
+  "redPacketsShareQr": {
+    "message": "Código QR",
+    "englishSource": "QR Code"
+  },
+  "redPacketsShareSignal": {
+    "message": "Signal",
+    "englishSource": "Signal"
+  },
+  "redPacketsShareSystem": {
+    "message": "Mais",
+    "englishSource": "More"
+  },
+  "redPacketsShareTelegram": {
+    "message": "Telegram",
+    "englishSource": "Telegram"
+  },
+  "redPacketsShareTitle": {
+    "message": "Compartilhar Envelope Vermelho",
+    "englishSource": "Share Red Packet"
+  },
+  "redPacketsShareWhatsApp": {
+    "message": "WhatsApp",
+    "englishSource": "WhatsApp"
+  },
+  "redPacketsSingleRecipient": {
+    "message": "Link de presente para único destinatário",
+    "englishSource": "Single-recipient gift link"
+  },
+  "redPacketsSlotsRemaining": {
+    "message": "$remaining$ de $total$ restantes",
+    "englishSource": "$remaining$ of $total$ left",
+    "placeholders": {
+      "remaining": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      }
+    }
+  },
+  "redPacketsSplitEqual": {
+    "message": "Divisão igual",
+    "englishSource": "Equal Split"
+  },
+  "redPacketsSplitLucky": {
+    "message": "Aleatório da sorte",
+    "englishSource": "Lucky Random"
+  },
+  "redPacketsSplitModeLabel": {
+    "message": "Distribuição do valor",
+    "englishSource": "Amount distribution"
+  },
+  "redPacketsTabReceived": {
+    "message": "Recebidos",
+    "englishSource": "Received"
+  },
+  "redPacketsTabSent": {
+    "message": "Enviados",
+    "englishSource": "Sent"
+  },
+  "redPacketsTapToUnwrap": {
+    "message": "Toque para abrir o envelope",
+    "englishSource": "Tap to Unwrap Envelope"
+  },
+  "redPacketsTitle": {
+    "message": "Envelopes Vermelhos",
+    "englishSource": "Red Packets"
+  },
+  "redPacketsTokenLabel": {
+    "message": "Token",
+    "englishSource": "Token"
+  },
+  "redPacketsUnknownToken": {
+    "message": "Tokens",
+    "englishSource": "Tokens"
+  },
+  "redPacketsUnwrappedBadge": {
+    "message": "Envelope aberto",
+    "englishSource": "Envelope Unwrapped"
   }
 }

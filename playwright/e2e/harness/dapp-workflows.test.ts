@@ -22,6 +22,111 @@ const jobBlock = (id: string, source = workflow, file = 'e2e-dapp.yml'): string 
   return next === -1 ? source.slice(start) : source.slice(start, start + 1 + next);
 };
 
+describe('Red Packets Android instrumentation gate', () => {
+  const script = resolve(__dirname, '../../../.github/scripts/run-red-packets-android-e2e.sh');
+  const testClass = 'com.miden.wallet.RedPacketShareAndClaimTest';
+  const testMethod = 'incomingClaimDeepLinkRendersSealedEnvelopeAndMessengerShareBridge';
+  const status = (className: string, methodName: string, code: number) => [
+    `INSTRUMENTATION_STATUS: class=${className}`,
+    'INSTRUMENTATION_STATUS: current=1',
+    'INSTRUMENTATION_STATUS: id=AndroidJUnitRunner',
+    'INSTRUMENTATION_STATUS: numtests=1',
+    'INSTRUMENTATION_STATUS: stream=',
+    `INSTRUMENTATION_STATUS: test=${methodName}`,
+    `INSTRUMENTATION_STATUS_CODE: ${code}`
+  ];
+  const started = status(testClass, testMethod, 1);
+  const completed = status(testClass, testMethod, 0);
+  const successSummary = ['OK (1 test)', 'INSTRUMENTATION_CODE: -1'];
+
+  it.each([
+    { name: 'zero executed tests', lines: ['OK (0 tests)'], runnerStatus: 0, expectedStatus: 1 },
+    { name: 'wrong test count', lines: [...completed, 'OK (2 tests)'], runnerStatus: 0, expectedStatus: 1 },
+    {
+      name: 'wrong completed class',
+      lines: [...started, ...status('com.miden.wallet.UnrelatedTest', testMethod, 0), ...successSummary],
+      runnerStatus: 0,
+      expectedStatus: 1
+    },
+    {
+      name: 'wrong completed method',
+      lines: [...started, ...status(testClass, 'unrelatedMethod', 0), ...successSummary],
+      runnerStatus: 0,
+      expectedStatus: 1
+    },
+    {
+      name: 'named start without completion',
+      lines: [...started, ...successSummary],
+      runnerStatus: 0,
+      expectedStatus: 1
+    },
+    {
+      name: 'named test identifiers in separate status bundles',
+      lines: [
+        'INSTRUMENTATION_STATUS: test=incomingClaimDeepLinkRendersSealedEnvelopeAndMessengerShareBridge',
+        'INSTRUMENTATION_STATUS_CODE: 1',
+        `INSTRUMENTATION_STATUS: class=${testClass}`,
+        'INSTRUMENTATION_STATUS_CODE: 0',
+        ...successSummary
+      ],
+      runnerStatus: 0,
+      expectedStatus: 1
+    },
+    {
+      name: 'activity failure',
+      lines: [...completed, 'FAILURES!!!', ...successSummary],
+      runnerStatus: 0,
+      expectedStatus: 1
+    },
+    { name: 'nonzero runner status', lines: [...completed, ...successSummary], runnerStatus: 7, expectedStatus: 1 },
+    {
+      name: 'one completed test with CRLF',
+      lines: [...started, ...completed, ...successSummary],
+      runnerStatus: 0,
+      expectedStatus: 0
+    }
+  ])('qualifies the expected Android test: $name', ({ lines, runnerStatus, expectedStatus }) => {
+    const cwd = mkdtempSync(resolve(tmpdir(), 'red-packets-android-'));
+    try {
+      writeFileSync(
+        resolve(cwd, 'adb'),
+        [
+          '#!/bin/sh',
+          'case "$1 $2 $3" in',
+          "  'install -r '*) exit 0 ;;",
+          "  'shell rm -f /sdcard/demo_part_*.mp4 ') exit 0 ;;",
+          "  'shell am instrument')",
+          '    printf "%s\\n" "$@" > adb-args',
+          '    printf "%s" "$FAKE_INSTRUMENTATION_OUTPUT"',
+          '    exit "$FAKE_INSTRUMENTATION_STATUS" ;;',
+          '  *) exit 127 ;;',
+          'esac'
+        ].join('\n'),
+        { mode: 0o700 }
+      );
+      const result = spawnSync('/bin/bash', [script], {
+        cwd,
+        encoding: 'utf8',
+        env: {
+          NODE_ENV: 'test',
+          PUBLIC_URL: '',
+          PATH: `${cwd}:/usr/bin:/bin`,
+          RECORD_DEMO_MP4: 'false',
+          FAKE_INSTRUMENTATION_OUTPUT: `${lines.join('\r\n')}\r\n`,
+          FAKE_INSTRUMENTATION_STATUS: String(runnerStatus)
+        },
+        timeout: 5_000
+      });
+      expect(result.error).toBeUndefined();
+      expect(result.status).toBe(expectedStatus);
+      const selectors = readFileSync(resolve(cwd, 'adb-args'), 'utf8').split('\n');
+      expect(selectors).toContain(`${testClass}#${testMethod}`);
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('dApp E2E workflow', () => {
   it('runs only by dispatch (Release E2E starts it), never on a push, a pull request or a timer of its own', () => {
     expect(workflow).toMatch(/\non:\n {2}workflow_dispatch:/);

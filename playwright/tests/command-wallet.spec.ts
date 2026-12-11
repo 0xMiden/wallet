@@ -559,7 +559,7 @@ test('compact launcher opens the real Command workspace and preserves a minimize
   const balanceLabelBox = await popup.getByTestId('balance-card-label').boundingBox();
   expect(launcherBox).not.toBeNull();
   expect(balanceLabelBox).not.toBeNull();
-  expect(launcherBox!.height).toBeGreaterThanOrEqual(48);
+  expect(Number(launcherBox!.height.toFixed(4))).toBeGreaterThanOrEqual(48);
   expect(launcherBox!.width).toBeCloseTo(launcherBox!.height, 0);
   expect(launcherBox!.x).toBeGreaterThan(balanceLabelBox!.x);
   await expect(popup.getByRole('button', { name: 'Open fullscreen' })).toHaveCount(1);

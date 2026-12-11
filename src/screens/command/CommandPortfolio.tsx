@@ -21,6 +21,7 @@ import { useWalletStore } from 'lib/store';
 import { HomeWatchlistStrip } from 'screens/markets/HomeWatchlistStrip';
 import { PerpsHomeStrip } from 'screens/perps/PerpsHomeStrip';
 import { PredictionsHomeStrip } from 'screens/predictions/PredictionsHomeStrip';
+import { RedPacketsHomeStrip } from 'screens/red-packets/RedPacketsHomeStrip';
 
 import { buildActivityHistoryObservations } from './activity-history';
 import { CommandAiBar } from './CommandAiBar';
@@ -289,7 +290,7 @@ export function CommandPortfolio({
       <CommandAiBar scope={scope} assets={portfolio.actionBalances} tokenPrices={portfolio.livePrices} />
       <div
         data-testid="command-portfolio-surface"
-        className="relative isolate grid min-w-0 overflow-hidden rounded-3xl border border-hairline bg-linear-to-b from-fill/65 to-page lg:col-span-12 lg:grid-cols-12"
+        className="relative isolate grid min-w-0 grid-cols-1 overflow-hidden rounded-3xl border border-hairline bg-linear-to-b from-fill/65 to-page lg:col-span-12 lg:grid-cols-12"
       >
         <div
           aria-hidden="true"
@@ -352,6 +353,7 @@ export function CommandPortfolio({
             <PredictionsHomeStrip />
           </div>
           <HomeWatchlistStrip />
+          <RedPacketsHomeStrip />
         </div>
         <section
           className="min-w-0 border-t border-hairline bg-page bg-[radial-gradient(ellipse_at_bottom_right,var(--ds-accent-tint),transparent_72%)] px-5 py-5 sm:px-8 lg:col-span-12 lg:row-start-3"

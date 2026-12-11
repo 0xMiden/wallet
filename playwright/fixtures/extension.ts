@@ -55,7 +55,10 @@ export const test = base.extend<Fixtures>({
         headless: extensionHeadless,
         args: [`--disable-extensions-except=${extensionPath}`, `--load-extension=${extensionPath}`],
         // Remove --disable-extensions from default args so our extension can load
-        ignoreDefaultArgs: ['--disable-extensions']
+        ignoreDefaultArgs: ['--disable-extensions'],
+        ...(process.env.E2E_RECORD_VIDEO_DIR
+          ? { recordVideo: { dir: process.env.E2E_RECORD_VIDEO_DIR, size: { width: 1280, height: 720 } } }
+          : {})
       });
 
       await installMockEpochCatalogue(context);
