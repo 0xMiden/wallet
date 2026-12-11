@@ -12,8 +12,10 @@ jest.mock('lib/store', () => ({
 }));
 
 const mockCreateClaimHistorySpentLookup = jest.fn();
+const mockListClaimablePacketSlotIndices = jest.fn(async (..._args: unknown[]) => [1]);
 jest.mock('lib/miden/claim-links/transport', () => ({
-  createClaimHistorySpentLookup: (network: string) => mockCreateClaimHistorySpentLookup(network)
+  createClaimHistorySpentLookup: (network: string) => mockCreateClaimHistorySpentLookup(network),
+  listClaimablePacketSlotIndices: (...args: unknown[]) => mockListClaimablePacketSlotIndices(...args)
 }));
 
 const mockUnstageIMessagePacket = jest.fn<Promise<boolean>, [string]>(async () => true);
@@ -53,12 +55,14 @@ jest.mock('./ShareRedPacketSheet', () => ({
   ShareRedPacketSheet: ({
     open,
     shareUrls,
+    availableSlotIndices,
     amount,
     decimals,
     symbol
   }: {
     open: boolean;
     shareUrls: string[];
+    availableSlotIndices?: readonly number[];
     amount?: bigint;
     decimals?: number;
     symbol?: string;
@@ -66,6 +70,7 @@ jest.mock('./ShareRedPacketSheet', () => ({
     open ? (
       <div
         data-testid="mock-share-sheet"
+        data-available-gifts={availableSlotIndices?.join(',')}
         data-amount={amount?.toString() ?? ''}
         data-decimals={decimals === undefined ? '' : String(decimals)}
         data-symbol={symbol ?? ''}
@@ -305,6 +310,26 @@ describe('RedPacketsScreen', () => {
     expect(mockNavigate).toHaveBeenCalledWith('/red-packets/create');
     fireEvent.click(screen.getByTestId('claim-red-packet-btn'));
     expect(mockNavigate).toHaveBeenCalledWith('/red-packets/claim');
+  });
+
+  it('offers only the original indices of gifts that are still claimable', async () => {
+    const packet: IClaimPacketRecord = { ...PACKETS[0]!, mode: 'individual' };
+    mockReconcileStoredClaimPackets.mockResolvedValueOnce([packet]);
+    mockSyncClaimPacketStatuses.mockResolvedValueOnce([packet]);
+    mockBuildShareUrls.mockReturnValueOnce([
+      'https://bread.miden.xyz/claim#v=1&p=first',
+      'https://bread.miden.xyz/claim#v=1&p=second'
+    ]);
+    mockIntercomRequest.mockResolvedValueOnce({
+      type: WalletMessageType.GetClaimPacketSecretResponse,
+      bundle: { packId: packet.packId, mode: 'individual', amounts: ['2500000', '2500000'] }
+    });
+
+    render(<RedPacketsScreen />);
+    fireEvent.click(await screen.findByTestId('share-packet-pack-sent-1'));
+
+    expect(await screen.findByTestId('mock-share-sheet')).toHaveAttribute('data-available-gifts', '1');
+    expect(mockListClaimablePacketSlotIndices).toHaveBeenCalledWith(packet);
   });
 
   it('keeps reclaim disabled while the packet has a pending reclaim', async () => {

@@ -161,13 +161,6 @@ describe('ClaimRedPacketScreen', () => {
 
   it('opens the decorative envelope only after the current claim has queued locally', async () => {
     acceptClaimLink(LINK);
-    let completeClaim!: (result: { txId: string; packId: string }) => void;
-    mockQueueClaim.mockReturnValueOnce(
-      new Promise(resolve => {
-        completeClaim = resolve;
-      })
-    );
-
     render(<ClaimRedPacketScreen />);
     const envelope = screen.getByTestId('red-packet-opening');
     const submit = screen.getByTestId('claim-red-packet-submit');
@@ -177,6 +170,13 @@ describe('ClaimRedPacketScreen', () => {
     fireEvent.click(screen.getByTestId('claim-envelope-unwrap'));
     expect(mockQueueClaim).not.toHaveBeenCalled();
     expect(envelope).toHaveAttribute('data-open', 'false');
+
+    let completeClaim!: (result: { txId: string; packId: string }) => void;
+    mockQueueClaim.mockReturnValueOnce(
+      new Promise(resolve => {
+        completeClaim = resolve;
+      })
+    );
 
     fireEvent.click(submit);
     fireEvent.click(submit);

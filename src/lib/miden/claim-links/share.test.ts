@@ -137,8 +137,17 @@ describe('claim-links Level-1 messenger share engine', () => {
     const desktop = detectAvailableShareChannels();
     expect(desktop instanceof Promise).toBe(false);
     expect(desktop.imessage).toBe(false);
-    expect(desktop.telegram).toBe(true);
-    expect(desktop.whatsapp).toBe(true);
+    expect(desktop.telegram).toBe(false);
+    expect(desktop.whatsapp).toBe(false);
+    expect(desktop.signal).toBe(false);
+    expect(desktop.system).toBe(false);
+    Object.defineProperty(navigator, 'share', { configurable: true, value: jest.fn() });
+    expect(detectAvailableShareChannels()).toMatchObject({
+      system: true,
+      telegram: false,
+      whatsapp: false,
+      signal: false
+    });
     expect(desktop.copy).toBe(true);
     expect(desktop.qr).toBe(true);
     expect('installedApps' in desktop).toBe(false);
@@ -180,7 +189,7 @@ describe('claim-links Level-1 messenger share engine', () => {
     const webClipboard = jest.mocked(navigator.clipboard.writeText);
     const copiedBeforeCancel = webClipboard.mock.calls.length;
     navShare.mockRejectedValueOnce(Object.assign(new Error('The operation was aborted'), { name: 'AbortError' }));
-    expect(await shareRedPacket('signal', { url: LINK })).toEqual({ shared: false, method: 'signal' });
+    expect(await shareRedPacket('signal', { url: LINK })).toEqual({ shared: false, method: 'signal', cancelled: true });
     expect(webClipboard).toHaveBeenCalledTimes(copiedBeforeCancel);
     expect(mockClipboardWrite).not.toHaveBeenCalled();
 
@@ -217,7 +226,7 @@ describe('claim-links Level-1 messenger share engine', () => {
     const writeTextSpy = jest.fn(async () => undefined);
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: writeTextSpy } });
     mockSharePlugin.mockRejectedValueOnce(new Error('Share canceled'));
-    expect(await shareRedPacket('signal', { url: LINK })).toEqual({ shared: false, method: 'signal' });
+    expect(await shareRedPacket('signal', { url: LINK })).toEqual({ shared: false, method: 'signal', cancelled: true });
     expect(navShare).not.toHaveBeenCalled();
     expect(writeTextSpy).not.toHaveBeenCalled();
 
@@ -238,7 +247,7 @@ describe('claim-links Level-1 messenger share engine', () => {
 
     expect(await shareRedPacket('system', { url: LINK })).toEqual({ shared: true, method: 'system' });
     mockSharePlugin.mockRejectedValueOnce(new Error('Share canceled'));
-    expect(await shareRedPacket('system', { url: LINK })).toEqual({ shared: false, method: 'system' });
+    expect(await shareRedPacket('system', { url: LINK })).toEqual({ shared: false, method: 'system', cancelled: true });
     expect(writeTextSpy).not.toHaveBeenCalled();
     mockSharePlugin.mockRejectedValue(new Error(`share fail ${LINK}`));
     await shareRedPacket('system', { url: LINK });
@@ -331,7 +340,7 @@ describe('claim-links Level-1 messenger share engine', () => {
 
     expect(await shareRedPacket('system', { url: LINK })).toEqual({ shared: true, method: 'system' });
     expect(webShare).toHaveBeenCalledWith(expect.objectContaining({ url: LINK }));
-    expect(await shareRedPacket('system', { url: LINK })).toEqual({ shared: false, method: 'system' });
+    expect(await shareRedPacket('system', { url: LINK })).toEqual({ shared: false, method: 'system', cancelled: true });
     expect(navigator.clipboard.writeText).not.toHaveBeenCalled();
 
     expect(await shareRedPacket('system', { url: LINK })).toEqual({ shared: true, method: 'copy-fallback' });
