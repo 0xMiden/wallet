@@ -127,7 +127,10 @@ describe('rewards/engine', () => {
 
   it('ingests active fills, polls only activated+EVM secondary burners sequentially with cursor pagination, and persists state + quests', async () => {
     const storage = new Map<string, unknown>([[BADGE_STORAGE_KEY, ['first-swap', 'miniapp-explorer']]]);
-    const replaceReceipts = jest.fn(async () => {});
+    let persistedReceipts: IRewardsReceipt[] = [];
+    const replaceReceipts = jest.fn(async (_season: string, receipts: IRewardsReceipt[]) => {
+      persistedReceipts = receipts;
+    });
     const fetchBurnerFills = jest.fn(async (_venue: any, _url: string, address: string) => {
       if (address === '0xb2') {
         return [
@@ -160,7 +163,7 @@ describe('rewards/engine', () => {
       getBridgeSnapshot: () => makeBridgeSnapshot(),
       readMidenEvents: async () => [],
       readPendingActivity: async () => [],
-      readPersistedSeasonReceipts: async () => [],
+      readPersistedSeasonReceipts: async () => persistedReceipts,
       getSecondaryBurners: () => [
         // Activated EVM burner -> polled
         {
@@ -467,6 +470,7 @@ describe('rewards/engine', () => {
     let releaseSlowRead!: () => void;
     let blockNextRead = false;
     let claimTurns = 0;
+    let persistedReceipts: IRewardsReceipt[] = [];
 
     const engine = createRewardsEngine({
       now: () => SEASON_1_START_MS + 10_000,
@@ -492,7 +496,7 @@ describe('rewards/engine', () => {
         ];
       },
       readPendingActivity: async () => [],
-      readPersistedSeasonReceipts: async () => [],
+      readPersistedSeasonReceipts: async () => persistedReceipts,
       getSecondaryBurners: () => [],
       fetchBurnerFills: async () => [],
       canVerifyWasm: () => true,
@@ -507,7 +511,9 @@ describe('rewards/engine', () => {
         return op();
       },
       isWalletStored: async () => true,
-      replaceSeasonReceipts: async () => {},
+      replaceSeasonReceipts: async (_season, receipts) => {
+        persistedReceipts = receipts;
+      },
       notify: async () => ({}),
       randomJitterMs: () => 0,
       waitMs: async () => {}
@@ -1005,6 +1011,7 @@ describe('rewards/engine', () => {
     const txHash = '0x' + 'c'.repeat(64);
     const bulkPut = jest.fn(async () => undefined);
     const del = jest.fn(async () => 0);
+    let receiptReadError: Error | null = null;
 
     const origFetchStorage = jest.mocked(storageMod.fetchFromStorage).getMockImplementation();
     const origPutStorage = jest.mocked(storageMod.putToStorage).getMockImplementation();
@@ -1046,7 +1053,10 @@ describe('rewards/engine', () => {
     jest.spyOn(Repo.predictionsTransfers, 'toArray').mockResolvedValue([]);
     jest.spyOn(Repo.rewardsReceipts, 'where').mockImplementation((() => ({
       equals: () => ({
-        toArray: async () => [],
+        toArray: async () => {
+          if (receiptReadError) throw receiptReadError;
+          return [];
+        },
         delete: del
       })
     })) as any);
@@ -1095,6 +1105,15 @@ describe('rewards/engine', () => {
       expect(predFetch).toHaveBeenCalledWith('0xef56', expect.any(Number));
       expect(syncFuseMod.noteSyncSuccess).toHaveBeenCalledWith('rewards-verdict');
       expect(bulkPut).toHaveBeenCalled();
+
+      bulkPut.mockClear();
+      del.mockClear();
+      receiptReadError = new Error('receipts unavailable');
+      await pureEngine.refresh();
+      expect(useRewardsStore.getState().lastError).toBe('receipts unavailable');
+      expect(del).not.toHaveBeenCalled();
+      expect(bulkPut).not.toHaveBeenCalled();
+      receiptReadError = null;
 
       // Second refresh hits alreadyCommittedReceiptIds & committedTxIds fast-skip + ingest debounce clear
       pureEngine.ingestPerpsSnapshot({ accountId: 'acc1', burnerAddress: '0xabcd1234', fills: [], isTestnet: false });
@@ -2015,7 +2034,8 @@ describe('rewards/engine', () => {
     let deferPutStorageKey: string | null = null;
     let releasePutStorage!: () => void;
 
-    const notify = jest.fn(async () => {
+    const notify = jest.fn(async (): Promise<Record<string, number>> => {
+      if (!accountsList.includes('acc1')) return {};
       if (deferNotify) {
         await new Promise<void>(resolve => {
           releaseNotify = resolve;
@@ -2230,6 +2250,8 @@ describe('rewards/engine', () => {
     expect(useRewardsStore.getState().receipts).toEqual([]);
     expect(useRewardsStore.getState().state?.totalPoints ?? 0).toBe(0);
     useRewardsStore.getState().resetMemory();
+    notify.mockClear();
+    inTurn.mockClear();
     accountsList = ['acc1'];
 
     // 4. Invalidation during verifyChainTxCommitted suppresses reportWasmVerified
@@ -2307,7 +2329,7 @@ describe('rewards/engine', () => {
     await pReplace;
     expect(putStorage).not.toHaveBeenCalled();
 
-    // 10. Invalidation during putStorage(state) stops subsequent archive write AND applySnapshot()
+    // 10. Invalidation during the archive write prevents advancing the active season
     deferReplaceReceipts = false;
     storage.set(REWARDS_STATE_STORAGE_KEY, {
       version: 1,
@@ -2318,14 +2340,14 @@ describe('rewards/engine', () => {
     });
     currentNowMs = SEASON_1_START_MS + SEASON_DURATION_MS + 60_000;
     putStorage.mockClear();
-    deferPutStorageKey = REWARDS_STATE_STORAGE_KEY;
+    deferPutStorageKey = REWARDS_ARCHIVES_STORAGE_KEY;
     const pPut = engine.refresh();
     await new Promise(r => setTimeout(r, 10));
-    expect(putStorage).toHaveBeenCalledWith(REWARDS_STATE_STORAGE_KEY, expect.anything());
+    expect(putStorage).toHaveBeenCalledWith(REWARDS_ARCHIVES_STORAGE_KEY, expect.anything());
     invalidateRewardsLifecycle();
     releasePutStorage();
     await pPut;
-    expect(putStorage).not.toHaveBeenCalledWith(REWARDS_ARCHIVES_STORAGE_KEY, expect.anything());
+    expect(putStorage).not.toHaveBeenCalledWith(REWARDS_STATE_STORAGE_KEY, expect.anything());
     expect(useRewardsStore.getState().state).toBeNull();
 
     // 11. Failure thrown after resetMemory() (while engine not stopped) does not pollute lastError
