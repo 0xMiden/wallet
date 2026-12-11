@@ -64,12 +64,24 @@ const REMOTE_CONFIG_KEYS = [
     key =>
       key !== 'MIDEN_E2E_TEST' &&
       key !== 'MIDEN_E2E_ONE_CLICK_TESTNET' &&
+      key !== 'MIDEN_E2E_SKIP_MARKETS_GEO' &&
       key !== 'NODE_ENV' &&
       key !== 'MIDEN_ELIGIBILITY_OPEN'
   )
   .sort();
 
 describe('remote config defines', () => {
+  it.each(CONFIGS)('%s only supports the Markets geography exception in Chrome E2E', config => {
+    const defines = defineSource(readSource(config));
+    const flag = 'MIDEN_E2E_SKIP_MARKETS_GEO';
+    const value =
+      config === 'vite.desktop.config.ts' || config === 'vite.mobile.config.ts'
+        ? "'false'"
+        : "TARGET_BROWSER === 'chrome' ? (process.env.MIDEN_E2E_SKIP_MARKETS_GEO ?? 'false') : 'false'";
+    expect(occurrences(defines, `'process.env.${flag}':`)).toBe(1);
+    expect(defines).toMatch(defineEntry(flag, value));
+  });
+
   it('finds the served-document URLs among the remote-config and Explore catalog env reads', () => {
     // A read moved out of the modules would otherwise drop out of the cases below unpinned.
     expect(REMOTE_CONFIG_KEYS).toEqual(expect.arrayContaining(['MIDEN_REMOTE_CONFIG_URL', 'MIDEN_EXPLORE_CONFIG_URL']));
