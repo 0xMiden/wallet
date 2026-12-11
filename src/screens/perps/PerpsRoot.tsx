@@ -341,7 +341,7 @@ export const PerpsRoot: FC = () => {
   const filteredMarkets = useMemo(() => {
     let matched = [...markets];
     if (filter === 'watchlist') {
-      matched = matched.filter(m => watchlistedCoins.has(m.coin));
+      matched = [];
     } else if (filter === 'volume') {
       matched.sort((a, b) =>
         compareFiniteValues(parseFiniteNumber(a.dayNtlVlm), parseFiniteNumber(b.dayNtlVlm), 'desc')

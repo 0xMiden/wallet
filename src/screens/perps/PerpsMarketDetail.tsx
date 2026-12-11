@@ -504,7 +504,7 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
               if (pendingTradeRoute) {
                 const target = pendingTradeRoute;
                 setPendingTradeRoute(null);
-                navigate(target);
+                navigate('/markets/perps');
               }
             }}
           />
