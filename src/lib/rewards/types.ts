@@ -155,6 +155,7 @@ export interface RewardsPersistedState {
   carryoverTierId: RewardsTierId | null;
   streak: StreakState;
   claimedQuestKeys: Record<string, number>;
+  claimedSeasonalPillarTarget?: number;
   shieldGrantedKeys: Record<string, number>;
   notifiedKeys: Record<string, number>;
   seasonEarnPeakUsd: number;

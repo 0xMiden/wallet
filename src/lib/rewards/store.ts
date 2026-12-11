@@ -135,6 +135,9 @@ export function sanitizeRewardsState(raw: unknown): RewardsPersistedState | null
             weekEndsInMs: 0
           },
     claimedQuestKeys: r.claimedQuestKeys && typeof r.claimedQuestKeys === 'object' ? { ...r.claimedQuestKeys } : {},
+    ...(r.claimedSeasonalPillarTarget === 1 || r.claimedSeasonalPillarTarget === 2 || r.claimedSeasonalPillarTarget === 3
+      ? { claimedSeasonalPillarTarget: r.claimedSeasonalPillarTarget }
+      : {}),
     shieldGrantedKeys: r.shieldGrantedKeys && typeof r.shieldGrantedKeys === 'object' ? { ...r.shieldGrantedKeys } : {},
     notifiedKeys: r.notifiedKeys && typeof r.notifiedKeys === 'object' ? { ...r.notifiedKeys } : {},
     seasonEarnPeakUsd:

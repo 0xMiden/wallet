@@ -10,6 +10,7 @@ export interface EvaluateQuestsInput {
   eligibility: RewardsEligibility;
   nowMs: number;
   claimedQuestKeys: Record<string, number>;
+  claimedSeasonalPillarTarget?: number;
 }
 
 export interface EvaluateQuestsOutput {
@@ -23,6 +24,11 @@ export interface EvaluateQuestsOutput {
 
 export function questClaimKey(quest: Pick<RewardsQuestProgress, 'id' | 'periodKey'>): string {
   return `${quest.periodKey}:${quest.id}`;
+}
+
+function recordedQuests(quests: RewardsQuestProgress[], claimedQuestKeys: Record<string, number>) {
+  const claimedAt = (quest: RewardsQuestProgress) => claimedQuestKeys[questClaimKey(quest)]!;
+  return quests.filter(quest => Number.isFinite(claimedAt(quest))).sort((a, b) => claimedAt(a) - claimedAt(b));
 }
 
 function stableHash(seed: string): number {
@@ -215,10 +221,14 @@ export function evaluateQuests(input: EvaluateQuestsInput): EvaluateQuestsOutput
   const allPioneerCatalog = allPioneerTemplates.map(tpl =>
     buildQuest({ ...tpl, category: 'pioneer', periodKey: seasonId, claimedQuestKeys })
   );
-  const pioneerQuests = allPioneerTemplates
-    .filter(t => t.eligible)
-    .slice(0, 3)
-    .map(tpl => buildQuest({ ...tpl, category: 'pioneer', periodKey: seasonId, claimedQuestKeys }));
+  const recordedPioneer = recordedQuests(allPioneerCatalog, claimedQuestKeys).slice(0, 3);
+  const availablePioneer = allPioneerCatalog.filter((_, i) => allPioneerTemplates[i]!.eligible);
+  const pioneerQuests = [
+    ...availablePioneer.filter(quest => recordedPioneer.includes(quest)),
+    ...availablePioneer
+      .filter(quest => !Number.isFinite(claimedQuestKeys[questClaimKey(quest)]))
+      .slice(0, 3 - recordedPioneer.length)
+  ];
 
   // ---------------------------------------------------------------------------
   // 2. Weekly 3-Slot Live Allocator (+50 / +75 / +75 + +50 Sweep = 250 pts/wk)
@@ -276,7 +286,7 @@ export function evaluateQuests(input: EvaluateQuestsInput): EvaluateQuestsOutput
       }
     }
 
-    const requiredMultiPillars = Math.max(1, Math.min(2, availableWeeklyPillars));
+    const requiredMultiPillars = 2;
 
     const slot1Pool: CandidateTemplate[] = [
       {
@@ -406,7 +416,7 @@ export function evaluateQuests(input: EvaluateQuestsInput): EvaluateQuestsOutput
         target: requiredMultiPillars,
         actionTarget: eligibility.canBridgeIn ? 'bridge' : 'send',
         actionRoute: eligibility.canBridgeIn ? '/receive' : '/send',
-        eligible: requiredMultiPillars >= 2
+        eligible: availableWeeklyPillars >= requiredMultiPillars
       },
       {
         id: 'wk-active-3d',
@@ -421,36 +431,19 @@ export function evaluateQuests(input: EvaluateQuestsInput): EvaluateQuestsOutput
       }
     ];
 
-    const pickDistinct = (pool: CandidateTemplate[], seedSuffix: string, usedIds: Set<string>): CandidateTemplate => {
-      const eligiblePool = pool.filter(p => p.eligible);
-      const source = eligiblePool.length > 0 ? eligiblePool : pool;
-      const startIdx = stableHash(`${wPeriodKey}:${seedSuffix}`) % source.length;
-      for (let i = 0; i < source.length; i++) {
-        const candidate = source[(startIdx + i) % source.length]!;
-        if (!usedIds.has(candidate.id)) {
-          usedIds.add(candidate.id);
-          return candidate;
-        }
+    const verifiedSlots: RewardsQuestProgress[] = [];
+    let completedPools = 0;
+    const slots = [slot1Pool, slot2Pool, slot3Pool].flatMap((pool, i) => {
+      const catalog = pool.map(tpl => buildQuest({ ...tpl, category: 'weekly', periodKey: wPeriodKey, claimedQuestKeys }));
+      if (catalog.some(quest => quest.completed)) completedPools += 1;
+      const [recorded] = recordedQuests(catalog, claimedQuestKeys);
+      if (recorded) {
+        verifiedSlots.push(recorded);
+        return recorded.claimed || pool.some(tpl => tpl.id === recorded.id && tpl.eligible) ? [recorded] : [];
       }
-      const fallback = source[0]!;
-      usedIds.add(fallback.id);
-      return fallback;
-    };
-
-    const usedWeeklyIds = new Set<string>();
-    const slots = [
-      pickDistinct(slot1Pool, 's1', usedWeeklyIds),
-      pickDistinct(slot2Pool, 's2', usedWeeklyIds),
-      pickDistinct(slot3Pool, 's3', usedWeeklyIds)
-    ].map(tpl => buildQuest({ ...tpl, category: 'weekly', periodKey: wPeriodKey, claimedQuestKeys }));
-
-    const allBuiltTemplates = [...slot1Pool, ...slot2Pool, ...slot3Pool].map(tpl =>
-      buildQuest({ ...tpl, category: 'weekly', periodKey: wPeriodKey, claimedQuestKeys })
-    );
-    const anyCompletedCount = Math.min(
-      3,
-      Math.max(slots.filter(q => q.completed).length, allBuiltTemplates.filter(q => q.completed).length)
-    );
+      const eligible = catalog.filter((_, index) => pool[index]!.eligible);
+      return [eligible[stableHash(`${wPeriodKey}:s${i + 1}`) % eligible.length]!];
+    });
 
     const sweep = buildQuest({
       id: 'wk-sweep',
@@ -459,28 +452,16 @@ export function evaluateQuests(input: EvaluateQuestsInput): EvaluateQuestsOutput
       titleKey: 'rewardsQuestWkSweepTitle',
       descriptionKey: 'rewardsQuestWkSweepDesc',
       points: 50,
-      current: slots.filter(q => q.completed).length,
+      current: Number.isFinite(claimedQuestKeys[`${wPeriodKey}:wk-sweep`])
+        ? completedPools
+        : slots.filter(q => q.completed).length,
       target: 3,
       actionTarget: 'rewards',
       actionRoute: '/rewards',
       claimedQuestKeys
     });
 
-    const historicalSweep = buildQuest({
-      id: 'wk-sweep',
-      category: 'weekly',
-      periodKey: wPeriodKey,
-      titleKey: 'rewardsQuestWkSweepTitle',
-      descriptionKey: 'rewardsQuestWkSweepDesc',
-      points: 50,
-      current: anyCompletedCount,
-      target: 3,
-      actionTarget: 'rewards',
-      actionRoute: '/rewards',
-      claimedQuestKeys
-    });
-
-    return { slots, sweep, allTemplates: [...allBuiltTemplates, historicalSweep] };
+    return { slots, sweep, allTemplates: [...verifiedSlots, sweep] };
   };
 
   const { slots: weeklySlots, sweep: weeklySweep, allTemplates: currentWeekCatalog } = buildWeeklyForWeek(weekKey);
@@ -488,7 +469,11 @@ export function evaluateQuests(input: EvaluateQuestsInput): EvaluateQuestsOutput
   // ---------------------------------------------------------------------------
   // 3. Seasonal Milestones (1,250 pts total = 300 + 300 + 350 + 300)
   // ---------------------------------------------------------------------------
-  const requiredSeasonalPillars = Math.max(1, Math.min(3, availableWeeklyPillars));
+  const pillarsClaimed = Number.isFinite(claimedQuestKeys[`${seasonId}:seasonal-pillars`]);
+  // Older claims did not retain their assigned target. One was the minimum.
+  const requiredSeasonalPillars = pillarsClaimed
+    ? input.claimedSeasonalPillarTarget ?? 1
+    : Math.max(1, Math.min(3, availableWeeklyPillars));
   const seasonalQuests: RewardsQuestProgress[] = [
     buildQuest({
       id: 'seasonal-pillars',
@@ -600,7 +585,7 @@ export function evaluateQuests(input: EvaluateQuestsInput): EvaluateQuestsOutput
   }
 
   const verificationCatalog = [
-    ...allPioneerCatalog,
+    ...recordedPioneer,
     ...currentWeekCatalog,
     ...priorWeekCatalog,
     ...seasonalQuests,
@@ -634,7 +619,7 @@ export function claimableQuestPointsMap(
   const out: Record<string, number> = {};
   for (const key of Object.keys(claimedQuestKeys)) {
     const q = byKey.get(key);
-    if (q && q.completed) {
+    if (q && q.completed && Number.isFinite(claimedQuestKeys[key])) {
       out[key] = q.points;
     }
   }
