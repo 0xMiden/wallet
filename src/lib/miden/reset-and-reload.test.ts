@@ -23,8 +23,10 @@ jest.mock('webextension-polyfill', () => ({
 }));
 
 const resetStorageDestructive = jest.fn<Promise<void>, []>();
+const mockDeleteRemoteProfileInReload = jest.fn(async () => true);
 jest.mock('lib/miden/reset', () => ({
-  resetStorageDestructive: () => resetStorageDestructive()
+  resetStorageDestructive: () => resetStorageDestructive(),
+  deleteRegisteredRemoteAlertsProfileBestEffort: () => mockDeleteRemoteProfileInReload()
 }));
 const mockRequestReset = jest.fn(async (_options: ExtensionResetOptions) => resetStorageDestructive());
 jest.mock('lib/miden/platform-reset', () => ({
@@ -40,26 +42,6 @@ jest.mock('lib/miden-chain/effective-endpoints', () => ({
 const mockCarryCode = jest.fn<Promise<void>, [string]>();
 jest.mock('lib/carried-mainnet-code', () => ({
   carryMainnetAccessCode: (code: string) => mockCarryCode(code)
-}));
-
-const mockDeleteRemoteProfileInReload = jest.fn(async () => true);
-jest.mock('lib/alerts/store', () => ({
-  useAlertsStore: {
-    getState: () => ({
-      hydrated: true,
-      remoteSyncState: { profileRegistered: true },
-      hydrate: async () => {}
-    })
-  }
-}));
-jest.mock('lib/alerts/api-client', () => ({
-  sharedAlertsApiClient: {
-    deleteRemoteProfileBestEffort: (...args: unknown[]) =>
-      (mockDeleteRemoteProfileInReload as (...a: unknown[]) => unknown)(...args)
-  }
-}));
-jest.mock('lib/remote-config/runtime', () => ({
-  getBridgeConfigSnapshot: () => ({ status: 'ready', config: null })
 }));
 
 describe('resetWalletAndReload', () => {
@@ -219,10 +201,14 @@ describe('resetWalletAndReload', () => {
     mockIsExtension.value = false;
     await resetWalletAndReload(onWipeError);
     expect(mockDeleteRemoteProfileInReload).not.toHaveBeenCalled();
+    expect(resetStorageDestructive).toHaveBeenCalledTimes(1);
 
     mockIsExtension.value = true;
+    mockRequestReset.mockClear();
     await resetWalletAndReload(onWipeError);
     expect(mockDeleteRemoteProfileInReload).not.toHaveBeenCalled();
+    expect(mockRequestReset).toHaveBeenCalledTimes(1);
+    expect(onWipeError).not.toHaveBeenCalled();
   });
 
   it('reports a reload that cannot start', async () => {
