@@ -239,8 +239,12 @@ export async function resetStorageDestructive({
   if (isMobile()) localStorage.removeItem(BREAD_CONNECT_QUEUE_KEY);
   await clearPlatformKeyValueStorage(keepEndpointOverride ? PRESERVED_STORAGE_KEYS : DEVELOPER_RESET_KEPT_KEYS);
   if (isMobile()) {
-    const { clearMobileAlertsForWalletReset } = await import('lib/mobile/native-notifications');
-    await clearMobileAlertsForWalletReset();
+    const alertsCleared = await import('lib/mobile/native-notifications')
+      .then(({ clearMobileAlertsForWalletReset }) => clearMobileAlertsForWalletReset())
+      .catch(() => false);
+    if (!alertsCleared) {
+      console.warn('[WalletReset] Native wallet alert cleanup did not complete');
+    }
   }
   try {
     await Repo.db.delete();

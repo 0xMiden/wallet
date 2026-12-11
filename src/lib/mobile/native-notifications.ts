@@ -347,12 +347,14 @@ async function clearScheduledAndroidFallbackAlerts(): Promise<void> {
   if (alerts.length) await LocalNotifications.cancel({ notifications: alerts.map(({ id }) => ({ id })) });
 }
 
-export async function clearMobileAlertsForWalletReset(): Promise<void> {
-  if (!isMobile()) return;
-  await Promise.allSettled([
-    getAvailablePushAlerts()?.clearDeliveredAlerts({ forWalletReset: true }),
+export async function clearMobileAlertsForWalletReset(): Promise<boolean> {
+  if (!isMobile()) return true;
+  const pushAlerts = getAvailablePushAlerts();
+  const results = await Promise.allSettled([
+    Promise.resolve().then(() => pushAlerts?.clearDeliveredAlerts({ forWalletReset: true })),
     isAndroid() ? clearScheduledAndroidFallbackAlerts() : undefined
   ]);
+  return pushAlerts !== null && results.every(result => result.status === 'fulfilled');
 }
 
 export async function showMobileAlertNotification(
