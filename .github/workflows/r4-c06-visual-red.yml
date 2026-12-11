@@ -1,0 +1,48 @@
+name: Unlock browser layout diagnostics
+on:
+  push:
+    branches: [ci/alerts-2592-r4-c06-visual-red-20261211]
+permissions:
+  contents: read
+jobs:
+  layout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      MIDEN_E2E_TEST: 'true'
+      FEATURE_ELIGIBILITY_URL: http://127.0.0.1:8551/v1/eligibility
+      MIDEN_REMOTE_CONFIG_URL: http://127.0.0.1:8551
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: fafe61d27ec0ab7d5dbcc06cd9cc22f3a5034948
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - uses: ./.github/actions/yarn-install
+      - uses: ./.github/actions/apt-drop-unused-repos
+      - run: npx playwright install --with-deps chromium
+      - name: Collect the page load failure from a single viewport
+        run: |
+          test "$(git rev-parse HEAD)" = fafe61d27ec0ab7d5dbcc06cd9cc22f3a5034948
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path('playwright/visual/unlock/visual.spec.ts')
+          source = path.read_text()
+          anchor = '  await page.goto(`/?${params}`);\n'
+          assert source.count(anchor) == 1
+          logs = (
+              '  page.on("pageerror", error => console.error(error));\n'
+              '  page.on("requestfailed", request => console.error(request.url(), request.failure()));\n'
+              '  page.on("console", message => { if (message.type() === "error") console.error(message.text()); });\n'
+          )
+          path.write_text(source.replace(anchor, logs + anchor))
+          PY
+          yarn playwright test --config playwright.unlock-visual.config.ts --project=320-light --grep 'empty password'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: unlock-layout
+          path: test-results/unlock-visual/
+          retention-days: 7
