@@ -734,17 +734,16 @@ export function useAlertsCoordinator(): void {
     const infoClient = buildPerpsInfoClient({ apiUrl: perpsConfig.apiUrl });
     let cancelled = false;
     let inFlight = false;
-    const isCurrentPoll = () => {
+    const canDeliver = () => {
       const current = selectPerpsConfig(getBridgeConfigSnapshot());
       return (
-        !cancelled &&
-        usePerpsStore.getState().wsStatus === perpsWsStatus &&
         current !== null &&
         current.apiUrl === perpsConfig.apiUrl &&
         current.wsBaseUrl === perpsConfig.wsBaseUrl &&
         isCurrentMarketAlertScope(accountPublicKey, network)
       );
     };
+    const isCurrentPoll = () => !cancelled && usePerpsStore.getState().wsStatus === perpsWsStatus && canDeliver();
     const isCurrentOffTabPoll = () => pollOffTab && !usePerpsStore.getState().feedStale && isCurrentPoll();
 
     const pollOnce = async () => {
@@ -759,7 +758,7 @@ export function useAlertsCoordinator(): void {
           fetchContexts ? infoClient.fetchMetaAndAssetCtxs().catch(() => null) : null
         ]);
         if (!isCurrentPoll()) return;
-        if (contexts) evaluateActivePerpsMarketRules(scope, Date.now(), contexts.markets, isCurrentPoll);
+        if (contexts) evaluateActivePerpsMarketRules(scope, Date.now(), contexts.markets, canDeliver);
         if (!mids || !isCurrentOffTabPoll()) return;
         const perpsStore = usePerpsStore.getState();
         perpsStore.applyMids(mids);
@@ -794,7 +793,7 @@ export function useAlertsCoordinator(): void {
                   network,
                   burnerAddress: burner.address
                 }),
-                { canDeliver: isCurrentOffTabPoll }
+                { canDeliver }
               );
             }
           }
@@ -851,11 +850,9 @@ export function useAlertsCoordinator(): void {
     let cancelled = false;
     let inFlight = false;
     const provider = predictionsProviderKey(predConfig);
-    const isCurrentScope = () =>
-      !cancelled &&
-      usePredictionsStore.getState().wsStatus !== 'connected' &&
-      currentPredictionsProviderKey() === provider &&
-      isCurrentMarketAlertScope(accountPublicKey, network);
+    const canDeliver = () =>
+      currentPredictionsProviderKey() === provider && isCurrentMarketAlertScope(accountPublicKey, network);
+    const isCurrentScope = () => !cancelled && usePredictionsStore.getState().wsStatus !== 'connected' && canDeliver();
 
     const pollOnce = async () => {
       if (inFlight || !isCurrentScope()) return;
@@ -909,7 +906,7 @@ export function useAlertsCoordinator(): void {
                   cooldownMs: 365 * 24 * 60 * 60 * 1000,
                   isPublicMarketAlert: false
                 },
-                { canDeliver: isCurrentScope }
+                { canDeliver }
               );
             }
           }

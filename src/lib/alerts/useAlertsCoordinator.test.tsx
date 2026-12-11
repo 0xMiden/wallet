@@ -1106,6 +1106,8 @@ describe('useAlertsCoordinator', () => {
     });
     mockFetchAllMids.mockResolvedValue({ BTC: '110' });
     mockFetchMetaAndAssetCtxs.mockResolvedValue(initial);
+    const sink = jest.fn();
+    registerPlatformNotificationSink(sink);
     const view = render(<CoordinatorHarness />);
     try {
       await act(async () => {
@@ -1114,6 +1116,7 @@ describe('useAlertsCoordinator', () => {
       });
       expect(ruleStatus()).toBe('active');
       expect(inbox()).toEqual([]);
+      expect(sink).not.toHaveBeenCalled();
       if (priceBasis === 'mid') {
         expect(mockFetchMetaAndAssetCtxs).not.toHaveBeenCalled();
       } else {
@@ -1128,8 +1131,10 @@ describe('useAlertsCoordinator', () => {
       });
       expect(ruleStatus()).toBe('triggered');
       expect(inbox()).toEqual([expect.objectContaining({ ruleId, kind: 'price_target' })]);
+      expect(sink).toHaveBeenCalledTimes(1);
     } finally {
       view.unmount();
+      registerPlatformNotificationSink(null);
       usePerpsStore.setState(previous);
       mockFetchAllMids.mockReset().mockResolvedValue({ BTC: '90000' });
       mockFetchMetaAndAssetCtxs.mockReset().mockResolvedValue(emptyPerpsMarketContexts);
