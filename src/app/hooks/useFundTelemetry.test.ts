@@ -60,6 +60,29 @@ describe('useFundTelemetry', () => {
     emittedSteps.length = 0;
   });
 
+  it.each(['resolved', 'rejected'] as const)('cancels a %s deposit when its scope is stale', async outcome => {
+    const { result } = renderHook(() => useFundFlow());
+    const failure = new Error('unused deposit result');
+    await act(async () => {
+      const report = result.current.reportDeposit(
+        async () => {
+          if (outcome === 'rejected') throw failure;
+          return 'row';
+        },
+        () => false
+      );
+      if (outcome === 'resolved') {
+        await expect(report).resolves.toBe('row');
+      } else {
+        await expect(report).rejects.toBe(failure);
+      }
+    });
+    expect(handleAt(0).cancel).toHaveBeenCalledTimes(1);
+    expect(handleAt(0).complete).not.toHaveBeenCalled();
+    expect(handleAt(0).fail).not.toHaveBeenCalled();
+    expect(classifyErrorMock).not.toHaveBeenCalled();
+  });
+
   it('begins one fund flow on entry to the surface', () => {
     renderHook(() => useFundTelemetry());
 

@@ -15,7 +15,7 @@ import { TelemetryStep, TelemetryStepAction } from 'lib/telemetry/types';
  * Wraps one deposit attempt, passing its result — or its error — straight back
  * through, so the bridge screen's own error handling is untouched.
  */
-export type ReportDeposit = <T>(attempt: () => Promise<T>) => Promise<T>;
+export type ReportDeposit = <T>(attempt: () => Promise<T>, isCurrent?: () => boolean) => Promise<T>;
 
 export interface FundFlowTelemetry {
   reportDeposit: ReportDeposit;
