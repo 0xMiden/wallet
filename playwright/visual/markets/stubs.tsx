@@ -1232,6 +1232,7 @@ const FIXTURE_TRANSFERS: IPredictionsTransfer[] = [
 export const predictionsTransfers = {
   where: () => ({ equals: () => ({ reverse: () => ({ sortBy: async () => FIXTURE_TRANSFERS }) }) })
 };
+export const claimPackets = { toArray: async () => [] };
 
 // --- Perps Availability & Runtime ---
 export function usePerpsAvailability() {
