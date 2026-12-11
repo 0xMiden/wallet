@@ -15,7 +15,8 @@ import {
   signAlertsMessage
 } from './alert-key';
 
-const TEST_MNEMONIC = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+const TEST_MNEMONIC = 'test test test test test test test test test test test junk';
+const EXPECTED_ALERTS_PUBLIC_KEY = '035d44006f08d7091f5e1acff3b2666880c351a6e3fca3ce73f507ee8c52f57783';
 
 describe('alerts identity key derivation and signing', () => {
   it('derives a deterministic secp256k1 key domain-separated from the backup sync key', () => {
@@ -28,6 +29,7 @@ describe('alerts identity key derivation and signing', () => {
 
     expect(isValidAlertsSecretKey(sk1)).toBe(true);
     expect(Buffer.from(sk1)).toEqual(Buffer.from(sk2));
+    expect(alertsPublicKeyHex(sk1)).toBe(EXPECTED_ALERTS_PUBLIC_KEY);
     expect(alertsPublicKeyHex(sk1)).not.toBe(syncPublicKeyHex(syncSk));
   });
 
