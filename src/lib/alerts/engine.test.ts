@@ -27,6 +27,23 @@ describe('alerts evaluation engine', () => {
   } as const;
   const spotQuote = { price: 125, percentageChange24h: 25, updatedAtMs: thresholdTime };
 
+  it.each(['mid', 'oracle', undefined] as const)('keeps the Perps %s Inbox quote basis-neutral', priceBasis => {
+    const result = evaluatePerpsPriceRule(
+      {
+        ...thresholdRule,
+        kind: 'perps_price_target',
+        category: 'perps',
+        params: { coin: 'BTC', direction: 'above', targetPrice: '100', priceBasis }
+      },
+      101,
+      thresholdTime,
+      true,
+      thresholdTime
+    );
+    expect(result.dispatch?.detailedBody).toContain('101');
+    expect(result.dispatch?.detailedBody).not.toContain('mark price');
+  });
+
   it.each([
     [
       'spot_price',
