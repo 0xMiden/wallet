@@ -214,6 +214,18 @@ test('workflow keeps automation and source checkouts pinned and signing out of a
   assert.equal((source.match(/path: release-output\//g) ?? []).length, 3);
 });
 
+test('Android store builds load Firebase client config only for source with native FCM support', () => {
+  const source = readFileSync(new URL('../../.github/workflows/build-store-artifacts.yml', import.meta.url), 'utf8');
+  const androidJob = source.match(/\n  android:\n([\s\S]*?)(?=\n  ios:\n)/)?.[1];
+  assert.ok(androidJob);
+  assert.match(androidJob, /ANDROID_FIREBASE_CONFIG_BASE64: \$\{\{ secrets\.ANDROID_FIREBASE_CONFIG_BASE64 \}\}/);
+  assert.match(androidJob, /if \[\[ -d source\/android\/app\/src\/fcm \]\]; then[\s\S]*base64 --decode > "\$firebase"/);
+  assert.match(androidJob, /firebase=source\/android\/app\/google-services\.json/);
+  assert.match(androidJob, /android_client_info\.package_name == "com\.miden\.wallet"/);
+  assert.ok(androidJob.indexOf('base64 --decode') < androidJob.indexOf('bundleRelease'));
+  assert.match(androidJob, /rm -f[^\n]*source\/android\/app\/google-services\.json/);
+});
+
 test('Xcode archive and export log checks distinguish warnings from errors', () => {
   const source = readFileSync(new URL('../../.github/workflows/build-store-artifacts.yml', import.meta.url), 'utf8');
   const sharedPattern = source.match(/^ +xcode_errors='([^']+)'$/m)?.[1];
