@@ -407,20 +407,44 @@ describe('RewardsRoot & satellite components', () => {
     expect(screen.getByTestId('rewards-multiplier-stat')).toHaveTextContent('1.70x');
   });
 
-  it('advances the season countdown without a new trusted activity timestamp', () => {
+  it('advances the season countdown and clears previous-season metrics without a new ledger', () => {
     const seasonEnd = SEASON_1_START_MS + SEASON_DURATION_MS;
     const trustedAt = seasonEnd - 3_600_000;
     jest.useFakeTimers({ now: trustedAt - 3_600_000 });
     try {
-      seedStore({ state: makeState({ highWaterNowMs: trustedAt }) });
-      const { rerender } = render(<RewardsRoot />);
+      seedStore({ state: makeState({ highWaterNowMs: trustedAt, tierId: 'obsidian', totalPoints: 250_000 }) });
+      render(<RewardsRoot />);
       expect(screen.getByTestId('rewards-season-countdown')).toHaveTextContent(
         'rewardsCountdownHoursMins(hours=1,minutes=0)'
       );
+      expect(screen.getByTestId('rewards-hero-tier-pill')).toHaveTextContent('Obsidian');
 
-      jest.setSystemTime(seasonEnd + 3_600_000);
-      rerender(<RewardsRoot />);
+      act(() => {
+        jest.advanceTimersByTime(seasonEnd - Date.now());
+      });
       expect(screen.getByTestId('rewards-season-countdown')).toHaveTextContent('rewardsSeasonNumber(number=2)');
+      expect(screen.getByTestId('rewards-hero-tier-pill')).toHaveTextContent('Starter');
+      expect(screen.getByTestId('rewards-total-points')).toHaveTextContent(/^0$/);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('clears metrics from a previous window with the same season ID', () => {
+    jest.useFakeTimers({ now: SEASON_1_START_MS + 1000 });
+    try {
+      seedStore({
+        state: makeState({
+          seasonEndsAt: SEASON_1_START_MS + SEASON_DURATION_MS - 1000,
+          tierId: 'obsidian',
+          totalPoints: 250_000
+        })
+      });
+      render(<RewardsRoot />);
+
+      expect(screen.getByTestId('rewards-season-countdown')).toHaveTextContent('rewardsSeasonNumber(number=1)');
+      expect(screen.getByTestId('rewards-hero-tier-pill')).toHaveTextContent('Starter');
+      expect(screen.getByTestId('rewards-total-points')).toHaveTextContent(/^0$/);
     } finally {
       jest.useRealTimers();
     }
