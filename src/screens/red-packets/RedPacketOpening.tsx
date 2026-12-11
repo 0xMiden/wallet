@@ -2,9 +2,9 @@ import './RedPacketOpening.css';
 
 import React, { FC } from 'react';
 
-export const RedPacketOpening: FC<{ open: boolean; busy: boolean }> = ({ open, busy }) => (
+export const RedPacketOpening: FC<{ open: boolean; busy: boolean; compact?: boolean }> = ({ open, busy, compact }) => (
   <div
-    className="red-packet-opening"
+    className={compact ? 'red-packet-opening red-packet-opening--compact' : 'red-packet-opening'}
     data-testid="red-packet-opening"
     data-open={open}
     data-busy={busy}

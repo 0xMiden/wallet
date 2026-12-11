@@ -68,8 +68,6 @@ import {
   unstageIMessagePacket
 } from './share';
 
-const cardChannel = String('imessage-card') as Parameters<typeof shareRedPacket>[0];
-
 const LINK = encodeClaimLinkUrl({
   mode: 'group',
   network: 'testnet',
@@ -263,7 +261,7 @@ describe('claim-links Level-1 messenger share engine', () => {
     mockStagePacket.mockResolvedValueOnce({ staged, id: 'pack:2' });
     const payload = { url: LINK, packId: 'pack', slotIndex: 2, amountDisplay: '3', symbol: 'USDCx' };
 
-    await expect(shareRedPacket(cardChannel, payload)).resolves.toEqual({ method: 'imessage-card', staged });
+    await expect(shareRedPacket('imessage-card', payload)).resolves.toEqual({ method: 'imessage-card', staged });
     expect(mockStagePacket).toHaveBeenCalledWith({
       packId: 'pack',
       shareUrl: LINK,
@@ -277,19 +275,22 @@ describe('claim-links Level-1 messenger share engine', () => {
     expect(mockWriteSecretToClipboard).not.toHaveBeenCalled();
   });
 
-  it('cancels the plain iMessage link composer without staging the card or copying the link', async () => {
+  it.each([true, false])('keeps the Messages composer local if it stops (cancelled=%s)', async cancelled => {
     mockIsMobile.mockReturnValue(true);
     mockIsIOS.mockReturnValue(true);
-    mockShareToMessenger.mockResolvedValueOnce({ opened: false, cancelled: true });
+    mockShareToMessenger.mockResolvedValueOnce({ opened: false, cancelled });
+    const webShare = jest.fn(async () => undefined);
+    Object.defineProperty(navigator, 'share', { configurable: true, value: webShare });
 
     await expect(shareRedPacket('imessage', { url: LINK })).resolves.toEqual({
       shared: false,
       method: 'imessage',
-      cancelled: true
+      ...(cancelled ? { cancelled: true } : {})
     });
     expect(mockShareToMessenger).toHaveBeenCalledWith({ channel: 'imessage', url: LINK, text: expect.any(String) });
     expect(mockStagePacket).not.toHaveBeenCalled();
     expect(mockSharePlugin).not.toHaveBeenCalled();
+    expect(webShare).not.toHaveBeenCalled();
     expect(mockWriteSecretToClipboard).not.toHaveBeenCalled();
   });
 
@@ -500,23 +501,6 @@ describe('claim-links Level-1 messenger share engine', () => {
     expect(webShare).not.toHaveBeenCalled();
     expect(mockWriteSecretToClipboard).not.toHaveBeenCalled();
     expect(navigator.clipboard.writeText).not.toHaveBeenCalled();
-  });
-
-  it('does not fall back when the iMessage composer is cancelled', async () => {
-    mockIsMobile.mockReturnValue(true);
-    mockIsIOS.mockReturnValue(true);
-    mockShareToMessenger.mockResolvedValue({ opened: false, cancelled: true });
-    const webShare = jest.fn(async () => undefined);
-    Object.defineProperty(navigator, 'share', { configurable: true, value: webShare });
-
-    await expect(shareRedPacket('imessage', { url: LINK })).resolves.toEqual({
-      shared: false,
-      method: 'imessage',
-      cancelled: true
-    });
-    expect(mockSharePlugin).not.toHaveBeenCalled();
-    expect(webShare).not.toHaveBeenCalled();
-    expect(mockWriteSecretToClipboard).not.toHaveBeenCalled();
   });
 
   it('covers message fallbacks, clipboard errors, and missing window.open', async () => {

@@ -18,6 +18,8 @@ import {
 import type { ClaimPacketMode } from 'lib/miden/claim-links/types';
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from 'lib/ui/drawer';
 
+import { RedPacketOpening } from './RedPacketOpening';
+
 export interface ShareRedPacketSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -113,7 +115,13 @@ export const ShareRedPacketSheet: FC<ShareRedPacketSheetProps> = ({
       setFeedback({
         slotIndex: activeIndex,
         tone: 'negative',
-        message: t(method === 'copy' || method === 'copy-fallback' ? 'redPacketsCopyFailed' : 'redPacketsShareFailed')
+        message: t(
+          method === 'imessage-card'
+            ? 'redPacketsIMessageCardFailed'
+            : method === 'copy' || method === 'copy-fallback'
+              ? 'redPacketsCopyFailed'
+              : 'redPacketsShareFailed'
+        )
       });
     };
     try {
@@ -127,7 +135,16 @@ export const ShareRedPacketSheet: FC<ShareRedPacketSheetProps> = ({
         slotCount,
         mode
       });
-      if (shareRequest.current !== request || res.cancelled) return;
+      if (shareRequest.current !== request) return;
+      if (res.method === 'imessage-card') {
+        if (res.staged) {
+          setFeedback({ slotIndex: activeIndex, tone: 'positive', message: t('redPacketsIMessageCardReady') });
+        } else {
+          fail(res.method);
+        }
+        return;
+      }
+      if (res.cancelled) return;
       if (!res.shared) {
         fail(res.method);
       } else if (res.method === 'copy' || res.method === 'copy-fallback') {
@@ -154,9 +171,10 @@ export const ShareRedPacketSheet: FC<ShareRedPacketSheetProps> = ({
       t('redPacketsSealedGiftFallback')
     );
 
-  const primaryChannel = availability.imessage ? 'imessage' : availability.system ? 'system' : 'copy';
+  const primaryChannel = availability.imessage ? 'imessage-card' : availability.system ? 'system' : 'copy';
   const channels: { id: RedPacketShareChannel; label: string; visible: boolean; icon: IconName }[] = [
-    { id: 'imessage', label: t('redPacketsShareIMessage'), visible: availability.imessage, icon: IconName.Share },
+    { id: 'imessage-card', label: t('redPacketsStageIMessageCard'), visible: availability.imessage, icon: IconName.Share },
+    { id: 'imessage', label: t('redPacketsSendIMessageLink'), visible: availability.imessage, icon: IconName.Send },
     { id: 'telegram', label: t('redPacketsShareTelegram'), visible: availability.telegram, icon: IconName.Send },
     { id: 'whatsapp', label: t('redPacketsShareWhatsApp'), visible: availability.whatsapp, icon: IconName.Globe },
     { id: 'signal', label: t('redPacketsShareSignal'), visible: availability.signal, icon: IconName.Lock },
@@ -173,6 +191,7 @@ export const ShareRedPacketSheet: FC<ShareRedPacketSheetProps> = ({
   const primaryIndex = visibleChannels.findIndex(channel => channel.id === primaryChannel);
   if (primaryIndex > 0) visibleChannels.unshift(...visibleChannels.splice(primaryIndex, 1));
   const activeFeedback = feedback?.slotIndex === activeIndex ? feedback : null;
+  const wholePacket = mode === 'group' && slotCount !== undefined && slotCount > 1;
 
   return (
     <Drawer open={open} onOpenChange={onOpenChange} screenKey="red-packet-share">
@@ -181,16 +200,21 @@ export const ShareRedPacketSheet: FC<ShareRedPacketSheetProps> = ({
           <DrawerTitle>{t('redPacketsShareTitle')}</DrawerTitle>
         </DrawerHeader>
 
-        <div className="flex flex-col gap-4 overflow-y-auto px-4 pb-6">
-          <div className="rounded-2xl border border-accent-primary/25 bg-accent-tint/50 p-4 text-center">
-            <div className="text-caption-heading font-semibold uppercase tracking-wide text-accent-tint-ink">
-              {mode === 'individual' ? t('redPacketsModeIndividual') : t('redPacketsModeGroup')}
+        <div className="flex min-h-0 flex-col gap-4 overflow-y-auto px-4 pb-6">
+          <div className="red-packet-paper flex items-center gap-3 rounded-2xl p-3 text-[#fff4df]">
+            <RedPacketOpening open={false} busy={false} compact />
+            <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+              <div className="text-caption-heading font-semibold text-amber-200">
+                {wholePacket
+                  ? t('redPacketsGroupSlotsSummary', { count: slotCount })
+                  : t(mode === 'individual' ? 'redPacketsModeIndividual' : 'redPacketsModeGroup')}
+              </div>
+              <div className="mt-0.5 font-heading text-xl leading-tight font-extrabold">{headline}</div>
+              {wholePacket && formattedAmountDisplay && (symbol || activeAmount !== undefined) && (
+                <div className="text-caption text-amber-100">{t('redPacketsPacketTotal')}</div>
+              )}
+              {safeMemo && <div className="mt-1 text-caption italic text-amber-100">{`"${safeMemo}"`}</div>}
             </div>
-            <div className="mt-1 font-heading text-2xl font-extrabold text-ink">{headline}</div>
-            {mode === 'group' && (slotCount ?? 1) > 1 && activeAmount !== undefined && decimals !== undefined && (
-              <div className="text-caption text-muted">{t('redPacketsPacketTotal')}</div>
-            )}
-            {safeMemo && <div className="mt-1 text-caption italic text-muted">{`"${safeMemo}"`}</div>}
           </div>
 
           {shareUrls.length > 1 && slotIndices.length > 0 && (
@@ -214,6 +238,19 @@ export const ShareRedPacketSheet: FC<ShareRedPacketSheetProps> = ({
             </label>
           )}
 
+          <div role="status" className="sr-only">
+            {activeFeedback?.tone === 'positive' && activeFeedback.message}
+          </div>
+          {activeFeedback && (
+            <Notice
+              tone={activeFeedback.tone}
+              role={activeFeedback.tone === 'negative' ? 'alert' : 'note'}
+              data-testid="share-feedback"
+            >
+              {activeFeedback.message}
+            </Notice>
+          )}
+
           <div className="grid grid-cols-2 gap-2">
             {visibleChannels.map(c => (
               <Button
@@ -227,13 +264,13 @@ export const ShareRedPacketSheet: FC<ShareRedPacketSheetProps> = ({
                 disabled={sharingChannel !== null || !activeUrl}
                 onClick={() => void handleShare(c.id)}
                 className={
-                  c.id === primaryChannel
-                    ? 'col-span-2 min-h-11 gap-2 rounded-xl px-3'
+                  c.id === primaryChannel || c.id === 'imessage'
+                    ? 'col-span-2 h-auto min-h-11 gap-2 rounded-xl px-3 py-2'
                     : 'min-h-11 justify-start gap-2 rounded-xl px-3'
                 }
               >
                 <Icon name={c.icon} size="xs" />
-                <span className="truncate">{c.label}</span>
+                <span className={c.id === primaryChannel || c.id === 'imessage' ? 'min-w-0' : 'truncate'}>{c.label}</span>
               </Button>
             ))}
           </div>
@@ -248,18 +285,6 @@ export const ShareRedPacketSheet: FC<ShareRedPacketSheetProps> = ({
             </div>
           )}
 
-          <div role="status" className="sr-only">
-            {activeFeedback?.tone === 'positive' && activeFeedback.message}
-          </div>
-          {activeFeedback && (
-            <Notice
-              tone={activeFeedback.tone}
-              role={activeFeedback.tone === 'negative' ? 'alert' : 'note'}
-              data-testid="share-feedback"
-            >
-              {activeFeedback.message}
-            </Notice>
-          )}
         </div>
       </DrawerContent>
     </Drawer>

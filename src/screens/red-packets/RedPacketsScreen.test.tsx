@@ -193,6 +193,26 @@ describe('RedPacketsScreen', () => {
     mockSyncClaimPacketStatuses.mockResolvedValue(PACKETS);
   });
 
+  it('shows a pending received claim without presenting its tentative gift amount', async () => {
+    const packet = PACKETS[1]!;
+    const pendingPacket: IClaimPacketRecord = {
+      ...packet,
+      mode: 'group',
+      slotCount: 3,
+      totalAmount: '7000000',
+      slots: [{ ...packet.slots[0]!, amount: '7000000', status: 'pending', txId: 'tx-pending-claim' }]
+    };
+    mockReconcileStoredClaimPackets.mockResolvedValue([pendingPacket]);
+    mockSyncClaimPacketStatuses.mockResolvedValue([pendingPacket]);
+
+    render(<RedPacketsScreen />);
+    fireEvent.click(screen.getByTestId('red-packets-tab-received'));
+
+    const card = await screen.findByTestId('packet-card-pack-rx-1');
+    expect(card).toHaveTextContent('pending:');
+    expect(card).not.toHaveTextContent(/7\s*MIDEN/);
+  });
+
   it('refreshes reclaim availability while the screen is open', async () => {
     jest.useFakeTimers();
     try {

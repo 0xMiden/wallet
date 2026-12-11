@@ -316,6 +316,7 @@ export const RedPacketsScreen: FC = () => {
             const symbol = resolvedDisplay.symbol ?? t('redPacketsUnknownToken');
             const safeMemo = sanitizeClaimMemo(packet.memo);
             const hasRemaining = summary.unclaimed + summary.pending + summary.expired > 0;
+            const claimPending = packet.role === 'claimed' && summary.claimed === 0;
             const canShare = packet.role === 'sent' && packet.network === network && hasShareableSlots(packet);
             const reclaimMatchesNetwork = packet.role === 'sent' && packet.network === network;
             const canReclaim =
@@ -334,7 +335,9 @@ export const RedPacketsScreen: FC = () => {
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <div className="font-heading text-lg font-extrabold text-ink">
-                      {resolvedDisplay.decimals !== undefined ? (
+                      {claimPending ? (
+                        t('pending')
+                      ) : resolvedDisplay.decimals !== undefined ? (
                         <TokenAmount
                           amount={resolvedDisplay.amount}
                           decimals={resolvedDisplay.decimals}
@@ -344,13 +347,15 @@ export const RedPacketsScreen: FC = () => {
                         symbol
                       )}
                     </div>
-                    <div className="text-caption text-muted">
-                      {packet.role === 'claimed'
-                        ? t(summary.claimed > 0 ? 'received' : 'pending')
-                        : summary.pending > 0
-                          ? t('pending')
-                          : t('redPacketsProgressSummary', { claimed: summary.claimed, total: summary.total })}
-                    </div>
+                    {!claimPending && (
+                      <div className="text-caption text-muted">
+                        {packet.role === 'claimed'
+                          ? t('received')
+                          : summary.pending > 0
+                            ? t('pending')
+                            : t('redPacketsProgressSummary', { claimed: summary.claimed, total: summary.total })}
+                      </div>
+                    )}
                   </div>
                   <span className="rounded-full bg-fill px-2.5 py-0.5 text-caption font-medium text-muted">
                     {t(packet.mode === 'individual' ? 'redPacketsModeIndividual' : 'redPacketsModeGroup')}

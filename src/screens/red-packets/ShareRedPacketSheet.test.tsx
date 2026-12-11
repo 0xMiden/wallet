@@ -357,7 +357,9 @@ describe('ShareRedPacketSheet', () => {
     );
 
     expect(screen.getByText('5 USDCx')).toBeInTheDocument();
+    expect(screen.getByText('redPacketsGroupSlotsSummary:{"count":2}')).toBeInTheDocument();
     expect(screen.getByText('redPacketsPacketTotal:{}')).toBeInTheDocument();
+    expect(screen.getByTestId('red-packet-opening')).toHaveAttribute('aria-hidden', 'true');
     expect(screen.getByText('"Lucky gift now"')).toBeInTheDocument();
     mockShareRedPacket.mockResolvedValueOnce({ shared: true, method: 'telegram' });
     fireEvent.click(screen.getByTestId('share-channel-telegram'));

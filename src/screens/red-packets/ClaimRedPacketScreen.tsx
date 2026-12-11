@@ -3,6 +3,7 @@ import React, { FC, useEffect, useId, useMemo, useRef, useState, useSyncExternal
 import { useTranslation } from 'react-i18next';
 
 import useNativeFeeFaucetId from 'app/hooks/useNativeFeeFaucetId';
+import { Icon, IconName } from 'app/icons/v2';
 import { Button, ButtonVariant } from 'components/ui/Button';
 import { Card } from 'components/ui/Card';
 import { Notice } from 'components/ui/Notice';
@@ -173,29 +174,29 @@ export const ClaimRedPacketScreen: FC = () => {
   return (
     <SubPageLayout
       title={t('redPacketsClaimTitle')}
-      commandTitle={t('redPacketsClaimTitle')}
+      commandTitle={t('claim')}
       onBack={() => {
         clearDisplayedPending();
         navigate('/red-packets');
       }}
       footer={
         claimed ? (
-          <div className="flex w-full flex-wrap gap-2">
+          <div className="flex w-full gap-2">
             <Button
               ref={resultButton}
               type="button"
-              size="lg"
+              size="sm"
               variant={ButtonVariant.Primary}
-              className="min-w-36 flex-1"
+              className="h-auto min-h-11 min-w-0 flex-[1.4] px-2 py-2 text-body-sm"
               onClick={() => navigate(`/generating-transaction/${encodeURIComponent(queuedClaim.txId)}`)}
             >
               {t('redPacketsViewClaim')}
             </Button>
             <Button
               type="button"
-              size="lg"
+              size="sm"
               variant={ButtonVariant.Secondary}
-              className="min-w-28 flex-1"
+              className="h-auto min-h-11 min-w-0 flex-1 px-2 py-2 text-body-sm"
               onClick={() => navigate('/red-packets?tab=received')}
             >
               {t('redPacketsTabReceived')}
@@ -223,39 +224,21 @@ export const ClaimRedPacketScreen: FC = () => {
             ref={envelopePreview}
             data-testid="claim-envelope-preview"
             data-unwrapped={claimed ? 'true' : 'false'}
-            className="overflow-hidden rounded-2xl border border-amber-300/45 bg-gradient-to-br from-[#631917] via-[#9F231C] to-[#B63822] text-pure-white"
+            className="red-packet-paper overflow-hidden rounded-2xl border border-amber-300/30 text-pure-white"
           >
             <RedPacketOpening open={claimed} busy={submitting} />
             {claimed ? (
               <div
                 data-testid="claim-red-packet-success"
-                className="border-t border-amber-200/20 px-4 pb-4 pt-3 text-center"
+                className="border-t border-amber-200/10 px-4 pb-4 pt-3 text-center"
               >
                 <div className="font-heading text-lg font-bold text-pure-white">{t('redPacketsClaimQueuedTitle')}</div>
                 <p className="mt-1 text-caption text-amber-100">{t('redPacketsClaimQueuedBody')}</p>
               </div>
             ) : (
-              <div className="border-t border-amber-200/20 px-4 pb-4 pt-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    data-testid="claim-gift-details"
-                    aria-expanded={detailsOpen}
-                    aria-controls={giftDetailsId}
-                    onClick={() => {
-                      void hapticLight();
-                      setDetailsKey(detailsOpen ? undefined : claimKey);
-                    }}
-                    className="rounded-md px-2 py-1 text-left text-caption font-medium text-amber-100 hover:bg-amber-300/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-200"
-                  >
-                    {t('redPacketsPreviewGift')}
-                  </button>
-                  <span className="rounded-full bg-pure-black/25 px-2.5 py-0.5 text-caption font-medium text-amber-50">
-                    {parsedPayload.network}
-                  </span>
-                </div>
+              <div className="border-t border-amber-200/10 px-4 pb-4 pt-3">
                 {parsedPayload.mode === 'group' && parsedPayload.slotCount > 1 && (
-                  <div className="mt-2 text-caption font-medium text-amber-100">{t('redPacketsPacketTotal')}</div>
+                  <div className="text-caption font-medium text-amber-100">{t('redPacketsPacketTotal')}</div>
                 )}
                 <div className="mt-1 font-heading text-2xl font-extrabold text-pure-white">
                   {previewAmount ? (
@@ -269,7 +252,11 @@ export const ClaimRedPacketScreen: FC = () => {
                   )}
                 </div>
                 <div className="mt-1 flex flex-wrap items-center gap-1.5 text-caption text-amber-100/90">
-                  {previewAmount?.unverified && <span>{t('unverifiedToken')}</span>}
+                  {previewAmount?.unverified && (
+                    <span className="rounded-full border border-amber-200/25 px-2 py-0.5 text-amber-50">
+                      {t('unverifiedToken')}
+                    </span>
+                  )}
                   <span>
                     {parsedPayload.mode === 'group' && parsedPayload.slotCount > 1
                       ? t('redPacketsGroupSlotsSummary', { count: parsedPayload.slotCount })
@@ -287,7 +274,31 @@ export const ClaimRedPacketScreen: FC = () => {
                       </span>
                     )}
                 </div>
-                <div id={giftDetailsId} hidden={!detailsOpen} className="mt-2 space-y-1 text-caption text-amber-100">
+                {safeMemo && <div className="mt-2 text-caption italic text-amber-50">{`"${safeMemo}"`}</div>}
+                <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    data-testid="claim-gift-details"
+                    aria-expanded={detailsOpen}
+                    aria-controls={giftDetailsId}
+                    onClick={() => {
+                      void hapticLight();
+                      setDetailsKey(detailsOpen ? undefined : claimKey);
+                    }}
+                    className="group -ml-2 inline-flex min-h-9 items-center gap-1 rounded-md px-2 text-left text-caption font-medium text-amber-100 hover:bg-amber-300/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-200"
+                  >
+                    {t('redPacketsPreviewGift')}
+                    <Icon
+                      name={IconName.ChevronDown}
+                      className="h-3.5 w-3.5 group-aria-expanded:rotate-180"
+                      aria-hidden="true"
+                    />
+                  </button>
+                  <span className="rounded-full bg-pure-black/25 px-2.5 py-0.5 text-caption font-medium text-amber-50">
+                    {parsedPayload.network}
+                  </span>
+                </div>
+                <div id={giftDetailsId} hidden={!detailsOpen} className="space-y-1 text-caption text-amber-100">
                   {parsedPayload.feeDustPerSlot !== undefined && parsedPayload.feeDustPerSlot > 0n && (
                     <p>{t('redPacketsIncludesFeeDust')}</p>
                   )}
@@ -295,7 +306,6 @@ export const ClaimRedPacketScreen: FC = () => {
                     <p>{`${t('redPacketsExpiryLabel')} Block #${parsedPayload.reclaimHeight}`}</p>
                   )}
                 </div>
-                {safeMemo && <div className="mt-2 text-caption italic text-amber-50">{`"${safeMemo}"`}</div>}
               </div>
             )}
           </div>

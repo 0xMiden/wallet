@@ -44,6 +44,7 @@ import { navigate } from 'lib/woozie';
 import { useTransactionRow } from 'screens/generating-transaction/useTransactionRow';
 
 import { expiryBlocksFromHours, normalizeClaimPacketNetwork, utf8ByteLength } from './format';
+import { RedPacketOpening } from './RedPacketOpening';
 import { ShareRedPacketSheet } from './ShareRedPacketSheet';
 
 const DEFAULT_FEE_DUST_PER_SLOT = 500n;
@@ -116,6 +117,7 @@ const CreateRedPacketForm: FC<{ accountId: string; networkId: string }> = ({ acc
       ? row
       : undefined;
   const fundingCompleted = fundingRow?.status === ITransactionStatus.Completed;
+  const readyToShare = fundingCompleted && shareAvailable === true;
   const fundingFailed =
     fundingRow?.status === ITransactionStatus.Failed &&
     (fundingRow.neverCommittedAt !== undefined ||
@@ -299,7 +301,7 @@ const CreateRedPacketForm: FC<{ accountId: string; networkId: string }> = ({ acc
       formId="create-red-packet-form"
       onSubmit={event => void handleSubmit(event)}
       footer={
-        creation ? (
+        readyToShare ? null : creation ? (
           <Button type="button" size="lg" variant={ButtonVariant.Secondary} onClick={() => navigate('/red-packets')}>
             {t('redPacketsBackToList')}
           </Button>
@@ -325,11 +327,14 @@ const CreateRedPacketForm: FC<{ accountId: string; networkId: string }> = ({ acc
         </Notice>
       )}
 
-      {creation && (
+      {creation && !readyToShare && (
         <Card surface="outline" padding="tile" className="flex flex-col gap-3">
-          <Notice tone={fundingUnverified ? 'warning' : 'neutral'} role="status">
-            {t(fundingUnverified ? 'redPacketsCreateFundingUnverified' : 'redPacketsCreateFunding')}
-          </Notice>
+          <div className="red-packet-paper flex items-center gap-3 rounded-xl p-2">
+            <RedPacketOpening open={false} busy={false} compact />
+            <p className="text-body-sm font-medium text-amber-50" role="status">
+              {t(fundingUnverified ? 'redPacketsCreateFundingUnverified' : 'redPacketsCreateFunding')}
+            </p>
+          </div>
           {fundingCompleted && shareAvailable === false && (
             <Button
               type="button"
@@ -414,6 +419,7 @@ const CreateRedPacketForm: FC<{ accountId: string; networkId: string }> = ({ acc
                 value={mode}
                 onChange={setMode}
                 size="lg"
+                bubble="tint"
                 items={PACKET_MODES.map(item => ({
                   id: item,
                   label: t(item === 'group' ? 'redPacketsModeGroup' : 'redPacketsModeIndividual'),
@@ -429,6 +435,7 @@ const CreateRedPacketForm: FC<{ accountId: string; networkId: string }> = ({ acc
                 value={distribution}
                 onChange={setDistribution}
                 size="lg"
+                bubble="tint"
                 items={SPLIT_MODES.map(item => ({
                   id: item,
                   label: t(item === 'equal' ? 'redPacketsSplitEqual' : 'redPacketsSplitLucky'),
@@ -464,6 +471,7 @@ const CreateRedPacketForm: FC<{ accountId: string; networkId: string }> = ({ acc
                 value={String(expiryHours)}
                 onChange={value => setExpiryHours(Number(value))}
                 size="lg"
+                bubble="tint"
                 items={EXPIRY_OPTIONS.map(hours => ({
                   id: String(hours),
                   label: t('redPacketsExpiryHours', { hours }),
@@ -508,7 +516,7 @@ const CreateRedPacketForm: FC<{ accountId: string; networkId: string }> = ({ acc
         />
       )}
 
-      {creation && fundingCompleted && shareAvailable && (
+      {creation && readyToShare && (
         <ShareRedPacketSheet
           open
           onOpenChange={open => {

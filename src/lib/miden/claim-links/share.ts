@@ -7,7 +7,14 @@ import { writeSecretToClipboard } from 'lib/ui/secret-clipboard';
 import { parseClaimLinkUrl, sanitizeClaimMemo } from './payload';
 import type { ClaimPacketMode } from './types';
 
-export type RedPacketShareChannel = 'imessage' | 'telegram' | 'whatsapp' | 'signal' | 'system' | 'copy' | 'qr';
+type RedPacketLinkShareChannel = 'imessage' | 'telegram' | 'whatsapp' | 'signal' | 'system' | 'copy' | 'qr';
+export type RedPacketShareChannel = RedPacketLinkShareChannel | 'imessage-card';
+
+type RedPacketShareMethod = RedPacketLinkShareChannel | 'copy-fallback' | 'system-fallback';
+
+type RedPacketShareResult =
+  | { method: 'imessage-card'; staged: boolean }
+  | { method: RedPacketShareMethod; shared: boolean; cancelled?: boolean };
 
 export type NativeMessengerChannel = 'imessage' | 'telegram' | 'whatsapp' | 'signal';
 
@@ -231,17 +238,16 @@ async function copyText(value: string): Promise<boolean> {
 }
 
 /**
- * Dispatches Level-1 Red Packet sharing to iMessage (iOS), Telegram, WhatsApp, Signal,
- * System Share Sheet, or Copy Clipboard. Logs contain only fixed diagnostics.
+ * Prepares a card for the iMessage extension or shares the claim link. Logs contain only fixed diagnostics.
  */
 export async function shareRedPacket(
   channel: RedPacketShareChannel,
   payload: RedPacketSharePayload
-): Promise<{
-  shared: boolean;
-  method: RedPacketShareChannel | 'copy-fallback' | 'system-fallback';
-  cancelled?: boolean;
-}> {
+): Promise<RedPacketShareResult> {
+  if (channel === 'imessage-card') {
+    return { method: channel, staged: await stagePacketForIMessage(payload) };
+  }
+
   const { amountDisplay, symbol } = resolveAmountHeadline(payload);
   const fullMessage = buildRedPacketShareMessage(payload);
   const caption =
@@ -260,17 +266,11 @@ export async function shareRedPacket(
     return { shared: ok, method: 'copy' };
   }
 
-  if (channel === 'imessage' && !checkIsIOS()) {
+  if (channel === 'imessage' && (!checkIsIOS() || shelfClearInFlight)) {
     return { shared: false, method: 'imessage' };
   }
 
   if (channel === 'imessage' || channel === 'telegram' || channel === 'whatsapp' || channel === 'signal') {
-    if (channel === 'imessage') {
-      if (shelfClearInFlight) return { shared: false, method: 'imessage' };
-      const generation = shelfGeneration;
-      await stagePacketForIMessage(payload);
-      if (generation !== shelfGeneration) return { shared: false, method: 'imessage' };
-    }
     if (isMobile() && !(channel === 'signal' && checkIsIOS())) {
       try {
         const res = await MessengerShare.shareToMessenger({
@@ -288,11 +288,11 @@ export async function shareRedPacket(
       }
     }
 
-    if (channel !== 'imessage') {
-      const nativeStatus = await tryNativeShareSheet(caption, memoCaption, payload.url);
-      if (nativeStatus === 'shared') return { shared: true, method: 'system-fallback' };
-      if (nativeStatus === 'cancelled') return { shared: false, method: channel, cancelled: true };
-    }
+    if (channel === 'imessage') return { shared: false, method: channel };
+
+    const nativeStatus = await tryNativeShareSheet(caption, memoCaption, payload.url);
+    if (nativeStatus === 'shared') return { shared: true, method: 'system-fallback' };
+    if (nativeStatus === 'cancelled') return { shared: false, method: channel, cancelled: true };
 
     const navStatus = await tryNavigatorShare(caption, fullMessage, payload.url);
     if (navStatus === 'shared') return { shared: true, method: 'system-fallback' };
