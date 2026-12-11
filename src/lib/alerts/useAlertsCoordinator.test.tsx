@@ -384,6 +384,31 @@ describe('useAlertsCoordinator', () => {
     }
   });
 
+  it('keeps stale spot observations from firing after the price list refreshes', async () => {
+    _setSwapTokensForTest([{ ...TEST_TOKEN_IBTC, priceSymbol: 'ETH' }]);
+    try {
+      const { scope, price, move, legacy, now } = seedSpotQuoteRules();
+      const { tokenPrices } = useWalletStore.getState();
+      const eth = tokenPrices.ETH!;
+      useWalletStore.setState({
+        tokenPrices: { ...tokenPrices, ETH: { ...eth, observedAt: now - 120_000 } }
+      });
+
+      await act(async () => evaluateActiveSpotRules(scope, now, now));
+      expect(useAlertsStore.getState().inboxByScope[scope]?.map(item => item.ruleId)).toEqual([legacy.id]);
+
+      useWalletStore.setState({
+        tokenPrices: { ...tokenPrices, ETH: { ...eth, observedAt: now } }
+      });
+      await act(async () => evaluateActiveSpotRules(scope, now, now));
+      expect(useAlertsStore.getState().inboxByScope[scope]?.map(item => item.ruleId).sort()).toEqual(
+        [price.id, move.id, legacy.id].sort()
+      );
+    } finally {
+      _setSwapTokensForTest(undefined);
+    }
+  });
+
   it.each([
     { pairing: 'unlisted', network: 'mainnet', quoteState: 'unlisted' },
     { pairing: 'provider outage', network: 'mainnet', quoteState: 'unknown' },
