@@ -190,6 +190,14 @@ function validateCategoryPrefs(raw: unknown): DeviceCategoryPrefs | null {
   return prefs;
 }
 
+export function validateDeviceId(raw: unknown): string {
+  const deviceId = typeof raw === 'string' ? raw.trim() : '';
+  if (!/^[A-Za-z0-9_-]{8,64}$/.test(deviceId)) {
+    throw new HttpError(400, 'invalid_device_id', 'Invalid deviceId format');
+  }
+  return deviceId;
+}
+
 export function validateDevicePayload(raw: unknown): {
   deviceId: string;
   platform: PlatformKind;
@@ -204,10 +212,7 @@ export function validateDevicePayload(raw: unknown): {
     throw new HttpError(400, 'invalid_body', 'Invalid device payload');
   }
   const obj = raw as Record<string, unknown>;
-  const deviceId = typeof obj.deviceId === 'string' ? obj.deviceId.trim() : '';
-  if (!/^[A-Za-z0-9_-]{8,64}$/.test(deviceId)) {
-    throw new HttpError(400, 'invalid_device_id', 'Invalid deviceId format');
-  }
+  const deviceId = validateDeviceId(obj.deviceId);
   if (typeof obj.platform !== 'string' || !PLATFORMS.has(obj.platform as PlatformKind)) {
     throw new HttpError(400, 'invalid_platform', 'Unsupported device platform');
   }
