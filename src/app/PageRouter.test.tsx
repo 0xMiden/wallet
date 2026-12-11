@@ -149,7 +149,9 @@ jest.mock('lib/store', () => ({
 jest.mock('lib/miden-chain/effective-endpoints', () => ({
   getEffectiveNetworkName: () => 'testnet',
   getEffectiveRpcUrl: () => 'https://rpc.test',
-  subscribeEffectiveEndpoints: () => () => {}
+  subscribeEffectiveEndpoints: () => () => {},
+  getActiveOverride: () => null,
+  hasCustomEndpointOverride: () => false
 }));
 
 // App-lifecycle telemetry (`open` / `return`) is a leaf concern here and has its
@@ -161,6 +163,12 @@ jest.mock('app/hooks/useAppLifecycleTelemetry', () => ({
 }));
 jest.mock('app/hooks/useHasUnreadActivity', () => ({
   useHasUnreadActivity: () => false
+}));
+jest.mock('screens/alerts/AlertsRuntimeBridge', () => ({
+  AlertsRuntimeBridge: () => null
+}));
+jest.mock('screens/alerts/AlertsHub', () => ({
+  AlertsHub: () => <div data-testid="alerts-hub" />
 }));
 
 // The loading spinner shown during MV3 cold-start (before hydration), or while the finishing mark holds a new wallet.
@@ -219,6 +227,10 @@ jest.mock('screens/command/CommandHomePrompts', () => ({
 jest.mock('app/pages/Earn', () => ({ __esModule: true, default: () => <div data-testid="earn-page" /> }));
 jest.mock('app/pages/Me', () => ({ __esModule: true, default: () => <div data-testid="me" /> }));
 jest.mock('app/pages/MyBadges', () => ({ __esModule: true, default: () => <div data-testid="my-badges" /> }));
+jest.mock('app/pages/Rewards', () => ({
+  __esModule: true,
+  default: ({ tab }: { tab?: string }) => <div data-testid="rewards-page" data-tab={tab ?? 'overview'} />
+}));
 jest.mock('app/pages/OpenSidePanel', () => ({
   __esModule: true,
   default: () => <div data-testid="open-side-panel" />
@@ -545,7 +557,9 @@ describe('Command routing', () => {
     ['/earn/vaults/v1/deposit', 'earn-deposit-amount'],
     ['/earn/positions/p1/withdraw/review', 'earn-withdraw-review'],
     ['/bridge/deposit', 'command-bridge'],
-    ['/history', 'all-history']
+    ['/history', 'all-history'],
+    ['/rewards', 'rewards-page'],
+    ['/rewards/quests', 'rewards-page']
   ])('renders only the active %s controller in the Command workbench', (path, id) => {
     mockExtension.value = true;
     renderAt(path, { ...ready, fullPage: true });
@@ -553,6 +567,22 @@ describe('Command routing', () => {
     expect(screen.getByTestId('command-workbench')).toBeInTheDocument();
     expect(screen.queryByTestId('tab-layout')).not.toBeInTheDocument();
     expect(screen.queryByTestId('full-screen-page')).not.toBeInTheDocument();
+  });
+
+  it('opens a pending-deposit link on the Deposit flow, not on the Command bridge', () => {
+    mockExtension.value = true;
+    renderAt('/bridge/deposit?pending=dep-1', { ...ready, fullPage: true });
+    expect(screen.getByTestId('bridge-deposit')).toBeInTheDocument();
+    expect(screen.getByTestId('full-screen-page')).toBeInTheDocument();
+    expect(screen.queryByTestId('command-bridge')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('command-shell')).not.toBeInTheDocument();
+  });
+
+  it('keeps the Command bridge for a deposit link whose query names no pending deposit', () => {
+    mockExtension.value = true;
+    renderAt('/bridge/deposit?source=home', { ...ready, fullPage: true });
+    expect(screen.getByTestId('command-bridge')).toBeInTheDocument();
+    expect(screen.getByTestId('command-shell')).toBeInTheDocument();
   });
 
   it.each([
@@ -999,6 +1029,17 @@ describe('app/PageRouter — ready tab & full-screen routes', () => {
     renderAt('/me/badges', ready);
     expect(screen.getByTestId('full-screen-page')).toContainElement(screen.getByTestId('my-badges'));
     expect(screen.getByTestId('full-screen-page')).toHaveAttribute('data-entrance', 'slide');
+  });
+
+  it('/rewards pushes Seasonal Rewards overview in a slide FullScreenPage', () => {
+    renderAt('/rewards', ready);
+    expect(screen.getByTestId('full-screen-page')).toContainElement(screen.getByTestId('rewards-page'));
+    expect(screen.getByTestId('rewards-page')).toHaveAttribute('data-tab', 'overview');
+  });
+
+  it('/rewards/:tab forwards the active tab to Seasonal Rewards', () => {
+    renderAt('/rewards/quests', ready);
+    expect(screen.getByTestId('rewards-page')).toHaveAttribute('data-tab', 'quests');
   });
 
   it('/settings redirects to Profile without a standalone Settings page', () => {

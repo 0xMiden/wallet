@@ -196,8 +196,21 @@ export function parseSubmitEvidence(value: unknown): SubmitEvidenceFields | unde
       evidence.orderId = order.orderId;
       evidence.orderNoteId = order.orderNoteId;
     }
+    // The order note is a delivery fact like the private notes: a malformed copy costs only itself.
+    const orderNoteB64 = readOrderNoteB64(Reflect.get(value, 'orderNoteB64'));
+    if (orderNoteB64 !== undefined) evidence.orderNoteB64 = orderNoteB64;
     return evidence;
   } catch {
     return undefined;
   }
+}
+
+/** The solver's Wallet Orders API takes at most 4096 bytes, which is at most this many base64 characters. */
+const MAX_ORDER_NOTE_B64_LENGTH = 5464;
+const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
+
+function readOrderNoteB64(value: unknown): string | undefined {
+  return typeof value === 'string' && value.length <= MAX_ORDER_NOTE_B64_LENGTH && BASE64.test(value)
+    ? value
+    : undefined;
 }

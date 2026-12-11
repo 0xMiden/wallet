@@ -6,6 +6,8 @@ import {
   ITransactionStatus
 } from 'lib/miden/db/types';
 
+import { isPrivateSwapOrder } from './order-note-type';
+
 /**
  * A swap order rebuilt by Guardian history recovery. Recovery writes Auto accept off and no expiry, and this device's
  * SDK never tracked the order, so neither its lineage nor its output note exists here: the node's copy of the order
@@ -77,6 +79,9 @@ export function recoveredSwapOrderRef(tx: ITransaction): RecoveredSwapOrderRef |
   const extra = swapExtraOf(tx);
   if (
     tx.recovered !== true ||
+    // A private order note has no body on the node, so the node walk cannot read its lineage and the cancel cannot
+    // read its note there. Only the device that placed the order tracks it (a known limit of private orders).
+    isPrivateSwapOrder(tx) ||
     tx.status !== ITransactionStatus.Completed ||
     extra.lineageClosedAt != null ||
     extra.orderNoteSpentAt != null ||
@@ -87,6 +92,8 @@ export function recoveredSwapOrderRef(tx: ITransaction): RecoveredSwapOrderRef |
     return undefined;
   const noteId = recoveredOrderNoteId(tx);
   if (noteId === undefined) return undefined;
+  // A recovered row has no note type of its own, so the recovered summary of its order note tells a private order.
+  if (tx.recovery?.outputNotes.find(note => note.id === noteId)?.visibility === 'private') return undefined;
   const tip = recordedRecoveredSwapTip(tx);
   const checkpoint = recordedRecoveredSwapCheckpoint(tx);
   return {

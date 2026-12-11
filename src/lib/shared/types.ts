@@ -248,7 +248,16 @@ export enum WalletMessageType {
   ReportTelemetryEventResponse = 'REPORT_TELEMETRY_EVENT_RESPONSE',
   // USDCx burn fee dry run (popup → backend)
   EstimateUsdcxBurnFeeRequest = 'ESTIMATE_USDCX_BURN_FEE_REQUEST',
-  EstimateUsdcxBurnFeeResponse = 'ESTIMATE_USDCX_BURN_FEE_RESPONSE'
+  EstimateUsdcxBurnFeeResponse = 'ESTIMATE_USDCX_BURN_FEE_RESPONSE',
+  // Actionable Push Alerts identity signing
+  GetAlertsPublicKeyRequest = 'GET_ALERTS_PUBLIC_KEY_REQUEST',
+  GetAlertsPublicKeyResponse = 'GET_ALERTS_PUBLIC_KEY_RESPONSE',
+  SignAlertsLoginRequest = 'SIGN_ALERTS_LOGIN_REQUEST',
+  SignAlertsLoginResponse = 'SIGN_ALERTS_LOGIN_RESPONSE',
+  GetAlertsE2eePublicKeyRequest = 'GET_ALERTS_E2EE_PUBLIC_KEY_REQUEST',
+  GetAlertsE2eePublicKeyResponse = 'GET_ALERTS_E2EE_PUBLIC_KEY_RESPONSE',
+  DecryptAlertEnvelopeRequest = 'DECRYPT_ALERT_ENVELOPE_REQUEST',
+  DecryptAlertEnvelopeResponse = 'DECRYPT_ALERT_ENVELOPE_RESPONSE'
 }
 
 export type WalletNotification = StateUpdated | SyncCompleted | NoteClaimStarted;
@@ -1902,6 +1911,45 @@ export interface ImportFromClientResponse extends WalletMessageBase {
   type: WalletMessageType.ImportFromClientResponse;
 }
 
+export interface GetAlertsPublicKeyRequest extends WalletMessageBase {
+  type: WalletMessageType.GetAlertsPublicKeyRequest;
+}
+
+export interface GetAlertsPublicKeyResponse extends WalletMessageBase {
+  type: WalletMessageType.GetAlertsPublicKeyResponse;
+  publicKey: string | null;
+}
+
+export interface SignAlertsLoginRequest extends WalletMessageBase {
+  type: WalletMessageType.SignAlertsLoginRequest;
+  message: string;
+}
+
+export interface SignAlertsLoginResponse extends WalletMessageBase {
+  type: WalletMessageType.SignAlertsLoginResponse;
+  signatureHex: string | null;
+}
+
+export interface GetAlertsE2eePublicKeyRequest extends WalletMessageBase {
+  type: WalletMessageType.GetAlertsE2eePublicKeyRequest;
+}
+
+export interface GetAlertsE2eePublicKeyResponse extends WalletMessageBase {
+  type: WalletMessageType.GetAlertsE2eePublicKeyResponse;
+  publicKeyB64Url: string | null;
+}
+
+export interface DecryptAlertEnvelopeRequest extends WalletMessageBase {
+  type: WalletMessageType.DecryptAlertEnvelopeRequest;
+  envelopeB64Url: string;
+  context: { profileId: string; deviceId: string; eventId: string };
+}
+
+export interface DecryptAlertEnvelopeResponse extends WalletMessageBase {
+  type: WalletMessageType.DecryptAlertEnvelopeResponse;
+  payload: Record<string, unknown> | null;
+}
+
 export enum WalletStatus {
   Idle,
   Locked,
@@ -2014,7 +2062,11 @@ export type WalletRequest =
   | ExportNoteRequest
   | GetInputNoteDetailsRequest
   | ReportTelemetryEventRequest
-  | EstimateUsdcxBurnFeeRequest;
+  | EstimateUsdcxBurnFeeRequest
+  | GetAlertsPublicKeyRequest
+  | SignAlertsLoginRequest
+  | GetAlertsE2eePublicKeyRequest
+  | DecryptAlertEnvelopeRequest;
 
 export type WalletResponse =
   | MidenResponse
@@ -2123,4 +2175,8 @@ export type WalletResponse =
   | ExportNoteResponse
   | GetInputNoteDetailsResponse
   | ReportTelemetryEventResponse
-  | EstimateUsdcxBurnFeeResponse;
+  | EstimateUsdcxBurnFeeResponse
+  | GetAlertsPublicKeyResponse
+  | SignAlertsLoginResponse
+  | GetAlertsE2eePublicKeyResponse
+  | DecryptAlertEnvelopeResponse;

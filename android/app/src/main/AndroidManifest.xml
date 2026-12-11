@@ -87,6 +87,26 @@
 
         </activity>
 
+        <activity
+            android:name=".PushAlertsNotificationActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.NoDisplay"
+            android:launchMode="singleTop"
+            android:excludeFromRecents="true"
+            android:noHistory="true" />
+
+        <receiver
+            android:name=".PushAlertsActionReceiver"
+            android:exported="false" />
+
+        <service
+            android:name=".PushAlertsFirebaseMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

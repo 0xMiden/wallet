@@ -58,10 +58,12 @@ import { WalletAccount } from 'lib/shared/types';
 import { isWalletReadyNow, useWalletStore } from 'lib/store';
 import type { PendingNoteValue } from 'lib/wallet-prompts';
 import { navigate } from 'lib/woozie';
+import { PendingDepositHomeRow } from 'screens/deposit-flow/PendingDepositHomeRow';
 import { HomeWatchlistStrip } from 'screens/markets/HomeWatchlistStrip';
 import { PerpsHomeStrip } from 'screens/perps/PerpsHomeStrip';
 import { PredictionsHomeStrip } from 'screens/predictions/PredictionsHomeStrip';
 import { RedPacketsHomeStrip } from 'screens/red-packets/RedPacketsHomeStrip';
+import { RewardsHomeStrip } from 'screens/rewards/RewardsHomeStrip';
 import { isHexAddress } from 'utils/miden';
 import { truncateAddress } from 'utils/string';
 
@@ -665,6 +667,8 @@ const HomeOverview: FC<HomeOverviewProps> = ({
         <RedPacketsHomeStrip />
       </div>
 
+      {/* A deposit the user left, under the Deposit and Withdraw tiles (mock-up `.pend`). */}
+      <PendingDepositHomeRow accountPublicKey={address} maskMonetaryValues={hideBalances} />
       <PerpsHomeStrip reveal={reveal} />
       <PredictionsHomeStrip reveal={reveal} />
 
@@ -732,6 +736,7 @@ const HomeOverview: FC<HomeOverviewProps> = ({
       )}
       <HomeWatchlistStrip reveal={reveal} />
       <WalletPostQuantumBadge account={account} />
+      <RewardsHomeStrip reveal={reveal} />
     </>
   );
 };

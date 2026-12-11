@@ -13,7 +13,7 @@ import { BrowserScreen } from 'app/pages/Browser/BrowserScreen';
 import { DappActive } from 'app/pages/Browser/DappActive';
 import { dappConfirmationStore, type DAppConfirmationRequest } from 'lib/dapp-browser/confirmation-store';
 import { externalPageFailed } from 'lib/mobile/external-page-failed';
-import { setupNotificationTapListener } from 'lib/mobile/native-notifications';
+import { resetMobileNavigationReadyForTests, setupNotificationTapListener } from 'lib/mobile/native-notifications';
 import { WalletStatus, type WalletAccount } from 'lib/shared/types';
 import { DialogsProvider, dispatchAlertClose, dispatchConfirmClose, useConfirm } from 'lib/ui/dialog';
 import { navigate } from 'lib/woozie';
@@ -429,6 +429,7 @@ function approval(): DAppConfirmationRequest {
 }
 
 beforeEach(async () => {
+  resetMobileNavigationReadyForTests();
   mockRealApproval = false;
   mockBackHandlers.length = 0;
   mockSetVisible.mockClear();

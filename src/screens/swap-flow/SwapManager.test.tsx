@@ -101,6 +101,18 @@ const mockConfirmSensitive = jest.fn().mockResolvedValue(true);
 const mockFormatBigInt = jest.fn((amount: bigint, _decimals: number) => amount.toString());
 const mockStringToBigInt = jest.fn((str: string, _decimals: number) => BigInt(Math.trunc(Number(str) || 0)));
 const mockInitiateSwap = jest.fn().mockResolvedValue('tx-1');
+/** The arguments of the usual 10 AAA for 5 BBB order, public since private swap orders are off by default. */
+const PUBLIC_SWAP_ARGS = ['pk-1', 'faucet-A', 10n, 'faucet-B', 5n, false, 120, true, 5, undefined, 'public'] as const;
+// Private swap orders are off unless a test turns them on; the solver's gate is open unless a test closes it.
+const mockPrivateOrdersEnabled = jest.fn(() => false);
+jest.mock('lib/remote-config/values', () => ({
+  ...jest.requireActual('lib/remote-config/values'),
+  getPrivateSwapOrdersEnabled: () => mockPrivateOrdersEnabled()
+}));
+const mockFetchOrdersOpen = jest.fn();
+jest.mock('lib/miden/swap/solver-orders', () => ({
+  fetchOrdersOpen: () => mockFetchOrdersOpen()
+}));
 const mockVaultPreflight = jest.fn().mockResolvedValue(undefined);
 jest.mock('lib/miden/swap/balance', () => ({
   assertSwapVaultBalance: (...args: unknown[]) => mockVaultPreflight(...args)
@@ -238,6 +250,9 @@ jest.mock('./ReviewSwap', () => ({
         />
         <button data-testid="rs-auto-consume" onClick={() => props.onAutoConsumeChange(!props.autoConsume)}>
           {String(props.autoConsume)}
+        </button>
+        <button data-testid="rs-order-type-public" onClick={() => props.onOrderTypeChange('public')}>
+          {props.orderType}
         </button>
         <span data-testid="rs-submit-error">{props.submitError ?? ''}</span>
         <button data-testid="rs-go-back" onClick={props.onGoBack} />
@@ -523,6 +538,8 @@ beforeEach(() => {
   jest.requireActual<typeof import('lib/miden/swap/tokens')>('lib/miden/swap/tokens')._setSwapTokensForTest(undefined);
   jest.clearAllMocks();
   mockVaultPreflight.mockReset().mockResolvedValue(undefined);
+  mockPrivateOrdersEnabled.mockReturnValue(false);
+  mockFetchOrdersOpen.mockReset().mockResolvedValue({ open: true });
   _resetNormalizedFaucetIdsForTest();
 
   mockNetworkScope = 'testnet|rpc';
@@ -659,6 +676,25 @@ const breachAssessment = (overrides: Record<string, unknown> = {}) => ({
 });
 
 describe('SwapFlow / SwapManager', () => {
+  it('selects a paired receive token when the mounted Swap flow opens an alert route', () => {
+    mockPathname = '/';
+    const { rerender } = render(<SwapFlow />);
+    expect(screen.getByTestId('sa-request-token')).toHaveTextContent('BBB');
+    mockPathname = '/swap';
+    mockSearch = '?to=faucet-C';
+    rerender(<SwapFlow />);
+    expect(screen.getByTestId('sa-offer-token')).toHaveTextContent('AAA');
+    expect(screen.getByTestId('sa-request-token')).toHaveTextContent('CCC');
+  });
+
+  it('keeps an in-progress swap when an alert requests another receive token', () => {
+    const { rerender } = render(<SwapFlow />);
+    setOffer('10');
+    mockSearch = '?to=faucet-C';
+    rerender(<SwapFlow />);
+    expect(screen.getByTestId('sa-request-token')).toHaveTextContent('BBB');
+  });
+
   it('opens the Command token picker without installing a changing Back handler', () => {
     render(
       <CommandFlowBackProvider>
@@ -690,7 +726,19 @@ describe('SwapFlow / SwapManager', () => {
     expect(screen.getByTestId('rs-request-amount')).toHaveTextContent('9');
     expect(mockVaultPreflight).not.toHaveBeenCalled();
     await act(async () => fireEvent.click(screen.getByTestId('rs-submit')));
-    expect(mockInitiateSwap).toHaveBeenCalledWith('pk-1', 'faucet-A', 10n, 'faucet-B', 9n, false, 120, true, 5);
+    expect(mockInitiateSwap).toHaveBeenCalledWith(
+      'pk-1',
+      'faucet-A',
+      10n,
+      'faucet-B',
+      9n,
+      false,
+      120,
+      true,
+      5,
+      undefined,
+      'public'
+    );
   });
 
   it('requires a second review activation when fresh solver terms differ from the Command review', async () => {
@@ -1994,7 +2042,19 @@ describe('SwapFlow / SwapManager', () => {
       expect(mockWalletState.assessSpendingLimit).toHaveBeenCalledTimes(1);
       await act(async () => confirm(true));
       expect(mockInitiateSwap).toHaveBeenCalledTimes(1);
-      expect(mockInitiateSwap).toHaveBeenCalledWith('pk-1', 'faucet-C', 10n, 'faucet-B', 5n, false, 120, true, 5);
+      expect(mockInitiateSwap).toHaveBeenCalledWith(
+        'pk-1',
+        'faucet-C',
+        10n,
+        'faucet-B',
+        5n,
+        false,
+        120,
+        true,
+        5,
+        undefined,
+        'public'
+      );
       expect(swapFlow().complete).toHaveBeenCalledTimes(1);
       expect(swapFlow().cancel).not.toHaveBeenCalled();
       expect(screen.getByTestId('sa-offer-token')).toHaveTextContent('AAA');
@@ -2097,7 +2157,8 @@ describe('SwapFlow / SwapManager', () => {
         120,
         true,
         5,
-        expect.objectContaining({ id: 'authorization-1' })
+        expect.objectContaining({ id: 'authorization-1' }),
+        'public'
       );
       expect(screen.getByTestId('review-swap')).toHaveAttribute('data-submitting', 'true');
       expect(swapFlow().cancel).not.toHaveBeenCalled();
@@ -2182,7 +2243,9 @@ describe('SwapFlow / SwapManager', () => {
         false,
         120,
         true,
-        undefined
+        undefined,
+        undefined,
+        'public'
       );
     });
 
@@ -2208,7 +2271,9 @@ describe('SwapFlow / SwapManager', () => {
         false,
         120,
         true,
-        undefined
+        undefined,
+        undefined,
+        'public'
       );
     });
   });
@@ -2403,7 +2468,19 @@ describe('SwapFlow / SwapManager', () => {
         fireEvent.click(screen.getByTestId('rs-submit'));
       });
 
-      expect(mockInitiateSwap).toHaveBeenCalledWith('pk-1', 'faucet-A', 10n, 'faucet-B', 5n, false, 300, false, 5);
+      expect(mockInitiateSwap).toHaveBeenCalledWith(
+        'pk-1',
+        'faucet-A',
+        10n,
+        'faucet-B',
+        5n,
+        false,
+        300,
+        false,
+        5,
+        undefined,
+        'public'
+      );
       expect(mockWalletState.assessSpendingLimit).toHaveBeenCalledWith('pk-1', [{ faucetId: 'faucet-A', amount: 10n }]);
     });
 
@@ -2436,7 +2513,7 @@ describe('SwapFlow / SwapManager', () => {
       expect(screen.getByTestId('rs-request-amount')).toHaveTextContent('5');
 
       await act(async () => settle(undefined));
-      expect(mockInitiateSwap).toHaveBeenCalledWith('pk-1', 'faucet-A', 10n, 'faucet-B', 5n, false, 120, true, 5);
+      expect(mockInitiateSwap).toHaveBeenCalledWith(...PUBLIC_SWAP_ARGS);
     });
 
     it('holds the rate and fill time with the amount while a press is in flight, then follows the quote', async () => {
@@ -2524,7 +2601,8 @@ describe('SwapFlow / SwapManager', () => {
           id: 'authorization-1',
           accountId: 'pk-1',
           revision: 'revision-1'
-        })
+        }),
+        'public'
       );
       expect(mockConfirmSensitive).not.toHaveBeenCalled();
     });
@@ -2899,7 +2977,19 @@ describe('SwapFlow / SwapManager', () => {
       });
 
       expect(mockWalletState.setLastCompletedTxHash).toHaveBeenCalledWith(null);
-      expect(mockInitiateSwap).toHaveBeenCalledWith('pk-1', 'faucet-A', 10n, 'faucet-B', 5n, true, 120, true, 5);
+      expect(mockInitiateSwap).toHaveBeenCalledWith(
+        'pk-1',
+        'faucet-A',
+        10n,
+        'faucet-B',
+        5n,
+        true,
+        120,
+        true,
+        5,
+        undefined,
+        'public'
+      );
       expect(mockRequestSWProcessing).toHaveBeenCalled();
       expect(mockNavigate).toHaveBeenCalledWith('/generating-transaction/tx%20123', 'replace');
       expect(screen.getByTestId('rs-submit-error')).toHaveTextContent('');
@@ -3209,7 +3299,8 @@ describe('SwapFlow / SwapManager', () => {
         120,
         true,
         5,
-        expect.objectContaining({ revision: 'revision-1' })
+        expect.objectContaining({ revision: 'revision-1' }),
+        'public'
       );
     });
 
@@ -3247,7 +3338,8 @@ describe('SwapFlow / SwapManager', () => {
         120,
         true,
         5,
-        expect.objectContaining({ revision: 'revision-2' })
+        expect.objectContaining({ revision: 'revision-2' }),
+        'public'
       );
     });
 
@@ -3290,6 +3382,94 @@ describe('SwapFlow / SwapManager', () => {
     });
   });
 
+  describe('private swap orders', () => {
+    const submit = async () => {
+      renderFlow();
+      setOffer('10');
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('rs-submit'));
+      });
+    };
+
+    it('places a public order and reads no solver gate while the feature is off', async () => {
+      await submit();
+      expect(mockFetchOrdersOpen).not.toHaveBeenCalled();
+      expect(mockInitiateSwap).toHaveBeenCalledWith(...PUBLIC_SWAP_ARGS);
+    });
+
+    it('places a private order by default once the gate answers open just before the queue', async () => {
+      mockPrivateOrdersEnabled.mockReturnValue(true);
+      await submit();
+      expect(mockFetchOrdersOpen).toHaveBeenCalledTimes(1);
+      expect(mockFetchOrdersOpen.mock.invocationCallOrder[0]).toBeLessThan(
+        mockInitiateSwap.mock.invocationCallOrder[0]!
+      );
+      expect(mockInitiateSwap).toHaveBeenCalledWith(...PUBLIC_SWAP_ARGS.slice(0, 10), 'private');
+    });
+
+    it('places a public order when the user picks Public', async () => {
+      mockPrivateOrdersEnabled.mockReturnValue(true);
+      renderFlow();
+      setOffer('10');
+      expect(screen.getByTestId('rs-order-type-public')).toHaveTextContent('private');
+      fireEvent.click(screen.getByTestId('rs-order-type-public'));
+      expect(screen.getByTestId('rs-order-type-public')).toHaveTextContent('public');
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('rs-submit'));
+      });
+      expect(mockInitiateSwap).toHaveBeenCalledWith(...PUBLIC_SWAP_ARGS);
+    });
+
+    it('places a public order and reads no gate while the gate is closed', async () => {
+      mockPrivateOrdersEnabled.mockReturnValue(true);
+      mockFetchOrdersOpen.mockResolvedValue({ open: false, reason: 'maintenance' });
+      renderFlow();
+      setOffer('10');
+      fireEvent.click(screen.getByTestId('rs-order-type-public'));
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('rs-submit'));
+      });
+      expect(mockFetchOrdersOpen).not.toHaveBeenCalled();
+      expect(mockInitiateSwap).toHaveBeenCalledWith(...PUBLIC_SWAP_ARGS);
+    });
+
+    it('re-checks the pair after the gate read', async () => {
+      mockPrivateOrdersEnabled.mockReturnValue(true);
+      let answer: (value: { open: boolean }) => void = () => undefined;
+      mockFetchOrdersOpen.mockReturnValue(new Promise<{ open: boolean }>(resolve => (answer = resolve)));
+      const { rerender } = renderFlow();
+      setOffer('10');
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('rs-submit'));
+      });
+      expect(mockFetchOrdersOpen).toHaveBeenCalledTimes(1);
+      // The solver drops the pair while the gate read is open. Both tokens stay listed, so the review stays.
+      mockSolverPairs = [['faucet-A', 'faucet-C']];
+      rerender(<SwapFlow />);
+      await act(async () => answer({ open: true }));
+      expect(mockInitiateSwap).not.toHaveBeenCalled();
+      expect(screen.getByTestId('rs-submit-error')).toHaveTextContent('swapPairNotListed');
+      expect(screen.getByTestId('review-swap')).toHaveAttribute('data-submitting', 'false');
+    });
+
+    it('queues nothing and says swaps are paused when the gate closed before the confirm', async () => {
+      mockPrivateOrdersEnabled.mockReturnValue(true);
+      mockFetchOrdersOpen.mockResolvedValue({ open: false, reason: 'maintenance' });
+      await submit();
+      expect(mockInitiateSwap).not.toHaveBeenCalled();
+      expect(screen.getByTestId('rs-submit-error')).toHaveTextContent('swapsPaused');
+      expect(screen.getByTestId('review-swap')).toHaveAttribute('data-submitting', 'false');
+    });
+
+    it('treats a failed gate read as closed', async () => {
+      mockPrivateOrdersEnabled.mockReturnValue(true);
+      mockFetchOrdersOpen.mockRejectedValue(new Error('offline'));
+      await submit();
+      expect(mockInitiateSwap).not.toHaveBeenCalled();
+      expect(screen.getByTestId('rs-submit-error')).toHaveTextContent('swapsPaused');
+    });
+  });
+
   describe('pre-submit check', () => {
     // As the real hook does, a `quoteNow` answer lands in the hook's state as well as in the caller's hands.
     const quoteNowAnswers = (quote: NonNullable<typeof mockSwapQuoteResult.quote>) =>
@@ -3310,7 +3490,7 @@ describe('SwapFlow / SwapManager', () => {
       expect(mockQuoteNow.mock.invocationCallOrder[0]).toBeLessThan(
         mockWalletState.assessSpendingLimit.mock.invocationCallOrder[0]!
       );
-      expect(mockInitiateSwap).toHaveBeenCalledWith('pk-1', 'faucet-A', 10n, 'faucet-B', 5n, false, 120, true, 5);
+      expect(mockInitiateSwap).toHaveBeenCalledWith(...PUBLIC_SWAP_ARGS);
     });
 
     it('requires renewed Command review when a partial fill becomes settlement-delayed at the same price', async () => {
@@ -3344,7 +3524,7 @@ describe('SwapFlow / SwapManager', () => {
       await act(async () => fireEvent.click(screen.getByTestId('rs-submit')));
       expect(mockVaultPreflight).toHaveBeenCalledTimes(1);
       expect(mockInitiateSwap).toHaveBeenCalledTimes(1);
-      expect(mockInitiateSwap).toHaveBeenCalledWith('pk-1', 'faucet-A', 10n, 'faucet-B', 5n, false, 120, true, 5);
+      expect(mockInitiateSwap).toHaveBeenCalledWith(...PUBLIC_SWAP_ARGS);
     });
 
     it('keeps a Command partial review valid when only invisible solver quantities and timestamps change', async () => {
@@ -3598,7 +3778,19 @@ describe('SwapFlow / SwapManager', () => {
         fireEvent.click(screen.getByTestId('rs-submit'));
       });
     const expectTheBuiltAskSent = () =>
-      expect(mockInitiateSwap).toHaveBeenLastCalledWith('pk-1', 'faucet-A', 10n, 'faucet-B', 5n, false, 120, true, 5);
+      expect(mockInitiateSwap).toHaveBeenLastCalledWith(
+        'pk-1',
+        'faucet-A',
+        10n,
+        'faucet-B',
+        5n,
+        false,
+        120,
+        true,
+        5,
+        undefined,
+        'public'
+      );
 
     it('after a cancelled biometric, and a second press sends it', async () => {
       await reviewTheBuiltAsk();

@@ -37,6 +37,7 @@ import {
   storedSendRecipientAddress
 } from './db/types';
 import { PersistedSpendingLimit } from './spending-limits/types';
+import { type IRewardsReceipt, REWARDS_ALL_KV_KEYS } from '../rewards/types';
 
 export enum Table {
   Transactions = 'transactions',
@@ -46,7 +47,8 @@ export enum Table {
   RecipientHistory = 'recipientHistory',
   PerpsTransfers = 'perpsTransfers',
   PredictionsTransfers = 'predictionsTransfers',
-  ClaimPackets = 'claimPackets'
+  ClaimPackets = 'claimPackets',
+  RewardsReceipts = 'rewardsReceipts'
 }
 
 /**
@@ -101,6 +103,8 @@ export const POSITION_EVENTS_V3_6_STORE = `${POSITION_EVENTS_V3_5_STORE},[accoun
 export const PERPS_TRANSFERS_V3_8_STORE = 'id,accountId,[accountId+burnerIndex],status,createdAt';
 export const PREDICTIONS_TRANSFERS_V3_9_STORE = 'id,accountId,[accountId+burnerIndex],status,createdAt';
 export const CLAIM_PACKETS_V4_STORE = 'packId,role,senderAccountId,createdAt,reclaimHeight';
+export const REWARDS_RECEIPTS_V4_STORE =
+  'id,seasonId,accountId,vertical,settledAt,[seasonId+vertical],[seasonId+utcDay]';
 
 /** The current `spendingLimits` shape (1.9), exported for the same reason as the 1.7 constants above. */
 export const SPENDING_LIMITS_V19_STORE = indexes('accountId', 'revision');
@@ -519,10 +523,13 @@ function defineSchema(target: Dexie): void {
     [Table.PredictionsTransfers]: PREDICTIONS_TRANSFERS_V3_9_STORE
   });
 
-  // v4 - add non-secret claimPackets metadata table (allowlisted on export/import).
+  // The two v4 variants created different tables. Dexie reapplies v4 during the upgrade,
+  // so declare both there to keep the existing table and create the missing one.
   target.version(4).stores({
-    [Table.ClaimPackets]: CLAIM_PACKETS_V4_STORE
+    [Table.ClaimPackets]: CLAIM_PACKETS_V4_STORE,
+    [Table.RewardsReceipts]: REWARDS_RECEIPTS_V4_STORE
   });
+  target.version(5).stores({});
 
   // Every new transaction row is inserted with add or bulkAdd, so the placeable-`initiatedAt` check
   // (#1007) sits on `add` alone. It is a middleware, not a `creating` hook, because any hook routes
@@ -899,6 +906,7 @@ export const positionEvents = db.table(Table.PositionEvents);
 export const perpsTransfers = db.table<IPerpsTransfer, string>(Table.PerpsTransfers);
 export const predictionsTransfers = db.table<IPredictionsTransfer, string>(Table.PredictionsTransfers);
 export const claimPackets = db.table<IClaimPacketRecord, string>(Table.ClaimPackets);
+export const rewardsReceipts = db.table<IRewardsReceipt, string>(Table.RewardsReceipts);
 
 /**
  * Builds an independent, uniquely-named database running the exact same version chain as the
@@ -1342,6 +1350,8 @@ function sanitizeImportedClaimPacketRecord(
 }
 
 export async function importDb(dump: string): Promise<void> {
+  const { invalidateRewardsLifecycle } = await import('lib/rewards/store');
+  invalidateRewardsLifecycle();
   const data = JSON.parse(dump);
   const rawTx = data[Table.Transactions];
   const rawPerps = data[Table.PerpsTransfers];
@@ -1390,16 +1400,16 @@ export async function importDb(dump: string): Promise<void> {
     await clearGuardianHistoryCheckpoints();
   }
 
-  if (transactionsToImport || perpsToImport || predictionsToImport || claimPacketsToImport) {
-    await db.transaction(
-      'rw',
-      [transactions, recipientHistory, perpsTransfers, predictionsTransfers, claimPackets],
-      async () => {
-        if (transactionsToImport) {
-          await transactions.clear();
-          await recipientHistory.put(finishedRecipientHistory);
-          if (transactionsToImport.length) await transactions.bulkAdd(transactionsToImport);
-        }
+  await db.transaction(
+    'rw',
+    [transactions, recipientHistory, perpsTransfers, predictionsTransfers, claimPackets, rewardsReceipts],
+    async () => {
+      if (transactionsToImport) {
+        await transactions.clear();
+        await recipientHistory.put(finishedRecipientHistory);
+        if (transactionsToImport.length) await transactions.bulkAdd(transactionsToImport);
+      }
+      if (transactionsToImport || perpsToImport || predictionsToImport || claimPacketsToImport) {
         await perpsTransfers.clear();
         if (perpsToImport && perpsToImport.length > 0) {
           await perpsTransfers.bulkAdd(perpsToImport);
@@ -1413,6 +1423,39 @@ export async function importDb(dump: string): Promise<void> {
           await claimPackets.bulkPut(claimPacketsToImport);
         }
       }
-    );
-  }
+      // Always wipe local-only seasonal rewards receipts on any backup import, including empty dumps.
+      await rewardsReceipts.clear();
+    }
+  );
+
+  // Run KV purge sequentially after IndexedDB transaction closes (never await Web Locks inside a Dexie transaction).
+  const [{ BADGE_STORAGE_KEY }, storageMod, { getStorageProvider }, { isExtension }, { storageCleared }] =
+    await Promise.all([
+      import('lib/badges/types'),
+      import('lib/miden/front/storage'),
+      import('lib/platform/storage-adapter'),
+      import('lib/platform'),
+      import('lib/storage-cleared')
+    ]);
+  const purgeRewardsKv = async () => {
+    invalidateRewardsLifecycle();
+    let purged = false;
+    try {
+      await rewardsReceipts.clear();
+      await getStorageProvider().remove([...REWARDS_ALL_KV_KEYS]);
+      purged = true;
+    } finally {
+      // Removal can partially succeed, and the caller must still receive the original purge error.
+      await Promise.resolve()
+        .then(() => storageMod.rereadStorageCache?.())
+        .finally(() => {
+          if (!isExtension()) storageCleared();
+        })
+        .catch(error => {
+          if (purged) throw error;
+          console.warn('[rewards] Failed to reconcile storage after backup import:', error);
+        });
+    }
+  };
+  await (storageMod.inStorageTurn ? storageMod.inStorageTurn(BADGE_STORAGE_KEY, purgeRewardsKv) : purgeRewardsKv());
 }

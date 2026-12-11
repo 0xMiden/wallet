@@ -18,6 +18,7 @@ import {
   arrivalPricingDue,
   arrivalPricingStale,
   CompactAddressMismatchError,
+  DepositFundsShortError,
   isFinalPricingError,
   priceRelayArrival,
   pricedFeesOf,
@@ -421,10 +422,14 @@ describe('priceRelayArrival: refusals', () => {
     expect(fees?.fee.amount).toBe(RESERVE);
   });
 
-  it('refuses when the paid part takes all of the reserve, before the quote', async () => {
+  it('says that the address holds too little when the paid part takes all of the reserve, before the quote', async () => {
     const fake = fakes({ balance: TYPED - RESERVE });
 
-    await expect(priceRelayArrival(input(fake))).rejects.toMatchObject({ refusal: 'above-reserve' });
+    // Not a fee refusal: the funds left the address, for example in the bridge of an earlier deposit.
+    const short = priceRelayArrival(input(fake));
+    await expect(short).rejects.toBeInstanceOf(DepositFundsShortError);
+    await expect(short).rejects.toMatchObject({ balance: TYPED - RESERVE });
+    await expect(short).rejects.not.toBeInstanceOf(RelayFeeRefusedError);
     expect(fake.quote).not.toHaveBeenCalled();
   });
 
@@ -555,6 +560,7 @@ describe('isFinalPricingError', () => {
   it('is true for a refusal that another try cannot change', () => {
     expect(isFinalPricingError(new RelayFeeRefusedError('above-reserve', 'the fee is above the reserve'))).toBe(true);
     expect(isFinalPricingError(new CompactAddressMismatchError('another Compact address'))).toBe(true);
+    expect(isFinalPricingError(new DepositFundsShortError(1n))).toBe(true);
   });
 
   it('is false for a read or a transport that failed', () => {

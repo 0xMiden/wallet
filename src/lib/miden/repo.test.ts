@@ -1,7 +1,9 @@
+import { act, renderHook, waitFor } from '@testing-library/react';
 import Dexie, { DBCore, DBCoreCursor, DBCoreMutateResponse, DBCoreTable, Middleware } from 'dexie';
 import { IDBDatabase, IDBObjectStore } from 'fake-indexeddb';
 
 import { deriveSwapReceipt } from 'app/templates/history/swapReceipt';
+import { onStorageCleared } from 'lib/storage-cleared';
 import {
   annotateCrash,
   snapshotCrashDiagnostics,
@@ -11,10 +13,13 @@ import {
 
 import { badgesFromHistory } from '../badges/backfill';
 import { BADGE_EVIDENCE_TYPES } from '../badges/evidence';
+import * as rewardsStore from '../rewards/store';
+import { REWARDS_ARCHIVES_STORAGE_KEY, REWARDS_STATE_STORAGE_KEY } from '../rewards/types';
 import { compareAccountIds } from './activity/utils';
 import { BridgedSendTransaction, ISwapExtraInputs, ITransaction, ITransactionStatus } from './db/types';
 import {
   BADGE_EVIDENCE_ROW_TYPES,
+  CLAIM_PACKETS_V4_STORE,
   createSchemaFor,
   db,
   exportDb,
@@ -989,6 +994,171 @@ describe('miden repo export/import', () => {
     await importDb(JSON.stringify({ [Table.Transactions]: [] }));
     await expect(db.table(Table.PredictionsTransfers).toArray()).resolves.toEqual([]);
   });
+
+  it('omits rewardsReceipts from exportDb and clears both rewardsReceipts and rewards KV keys on any importDb', async () => {
+    const receipt = {
+      id: 'swap:tx-1',
+      seasonId: 'season-1',
+      accountId: 'acc-1',
+      vertical: 'swap' as const,
+      settledAt: 1_700_000_000_000,
+      utcDay: '2023-11-14',
+      utcWeek: '2023-W46',
+      notionalUsd: 100,
+      rawPoints: 25,
+      creditedPoints: 25
+    };
+    await db.table(Table.RewardsReceipts).put(receipt);
+    const { getStorageProvider } = await import('lib/platform/storage-adapter');
+    const storageProvider = getStorageProvider();
+    await storageProvider.set({
+      'rewards_state:v1:mainnet': { totalPoints: 999 },
+      'rewards_archives:v1:mainnet': [{ seasonId: 'season-1' }]
+    });
+
+    const exported = JSON.parse(await exportDb()) as Record<string, unknown>;
+    expect(exported[Table.RewardsReceipts]).toBeUndefined();
+
+    // Tampered dump containing rewardsReceipts + empty transactions must still wipe receipts and KV.
+    await importDb(
+      JSON.stringify({
+        [Table.RewardsReceipts]: [{ ...receipt, id: 'tampered', creditedPoints: 99_999 }]
+      })
+    );
+    await expect(db.table(Table.RewardsReceipts).toArray()).resolves.toEqual([]);
+    const afterImport = await storageProvider.get(['rewards_state:v1:mainnet', 'rewards_archives:v1:mainnet']);
+    expect(afterImport['rewards_state:v1:mainnet']).toBeUndefined();
+    expect(afterImport['rewards_archives:v1:mainnet']).toBeUndefined();
+
+    // Even a completely empty dump `{}` clears existing rewardsReceipts.
+    await db.table(Table.RewardsReceipts).put(receipt);
+    await importDb('{}');
+    await expect(db.table(Table.RewardsReceipts).toArray()).resolves.toEqual([]);
+
+    // In-flight receipt write racing right after the Dexie rw tx clear is wiped inside inStorageTurn purge.
+    await db.table(Table.RewardsReceipts).put(receipt);
+    const rewardsTable = db.table(Table.RewardsReceipts);
+    const origClear = rewardsTable.clear.bind(rewardsTable);
+    const getGen = (rewardsStore as { getRewardsLifecycleGeneration?: () => number }).getRewardsLifecycleGeneration;
+    expect(typeof getGen).toBe('function');
+    const clearGens: number[] = [];
+    let injectedStaleWrite = false;
+    const clearSpy = jest.spyOn(rewardsTable, 'clear').mockImplementation(() => {
+      clearGens.push(getGen!());
+      return origClear().then(async () => {
+        if (!injectedStaleWrite) {
+          injectedStaleWrite = true;
+          await rewardsTable.put({ ...receipt, id: 'stale-in-flight-receipt' });
+        }
+      });
+    });
+    try {
+      const genBefore = getGen!();
+      await importDb('{}');
+      expect(clearGens.length).toBeGreaterThanOrEqual(2);
+      expect(clearGens[0]!).toBeGreaterThan(genBefore);
+      expect(clearGens[1]!).toBeGreaterThan(clearGens[0]!);
+      expect(getGen!()).toBeGreaterThanOrEqual(clearGens[1]!);
+      expect(await db.table(Table.RewardsReceipts).toArray()).toEqual([]);
+    } finally {
+      clearSpy.mockRestore();
+    }
+  });
+
+  it('reconciles mounted Rewards readers after a partial backup purge and reports the original error', async () => {
+    const extensionId = jest.replaceProperty(chrome.runtime, 'id', '');
+    const { getStorageProvider } = await import('lib/platform/storage-adapter');
+    const { useNonSuspendingStorage } = await import('./front/storage');
+    const storage = getStorageProvider();
+    const remove = storage.remove.bind(storage);
+    const purgeError = new Error('Rewards archive removal failed');
+    const state = { seasonId: 'season-1', totalPoints: 999 };
+    const archives = [{ seasonId: 'prior-season' }];
+    await storage.set({ [REWARDS_STATE_STORAGE_KEY]: state, [REWARDS_ARCHIVES_STORAGE_KEY]: archives });
+    const removeSpy = jest.spyOn(storage, 'remove').mockImplementation(async () => {
+      await remove([REWARDS_STATE_STORAGE_KEY]);
+      throw purgeError;
+    });
+    const onClear = jest.fn();
+    const unsubscribe = onStorageCleared(onClear);
+
+    try {
+      const { result } = renderHook(() =>
+        useNonSuspendingStorage<typeof state | null>(REWARDS_STATE_STORAGE_KEY, null)
+      );
+      await waitFor(() => expect(result.current).toEqual(state));
+
+      await act(async () => {
+        await expect(importDb('{}')).rejects.toBe(purgeError);
+      });
+
+      await expect(storage.get([REWARDS_STATE_STORAGE_KEY, REWARDS_ARCHIVES_STORAGE_KEY])).resolves.toEqual({
+        [REWARDS_ARCHIVES_STORAGE_KEY]: archives
+      });
+      expect({ displayed: result.current, clearEvents: onClear.mock.calls.length }).toEqual({
+        displayed: null,
+        clearEvents: 1
+      });
+    } finally {
+      unsubscribe();
+      removeSpy.mockRestore();
+      await remove([REWARDS_STATE_STORAGE_KEY, REWARDS_ARCHIVES_STORAGE_KEY]);
+      extensionId.restore();
+    }
+  });
+});
+
+describe('Rewards receipt migration', () => {
+  it('preserves populated Rewards receipts from a Rewards-only version 4 database', async () => {
+    const name = `rewards-only-v4-${crypto.randomUUID()}`;
+    const seed = new Dexie(name);
+    seed.version(4).stores({
+      [Table.RewardsReceipts]: 'id,seasonId,accountId,vertical,settledAt,[seasonId+vertical],[seasonId+utcDay]'
+    });
+    const receipt = {
+      id: 'existing-receipt',
+      seasonId: 'season-1',
+      accountId: 'account-1',
+      vertical: 'swap',
+      settledAt: Date.UTC(2026, 11, 1),
+      utcDay: '2026-12-01',
+      utcWeek: '2026-11-30',
+      notionalUsd: 100,
+      rawPoints: 10,
+      creditedPoints: 10
+    };
+    await seed.table(Table.RewardsReceipts).put(receipt);
+    seed.close();
+
+    const upgraded = createSchemaFor(name);
+    try {
+      await upgraded.open();
+      await expect(upgraded.table(Table.RewardsReceipts).get(receipt.id)).resolves.toEqual(receipt);
+      await expect(upgraded.table(Table.ClaimPackets).count()).resolves.toBe(0);
+    } finally {
+      upgraded.close();
+      await upgraded.delete();
+    }
+  });
+
+  it('adds Rewards receipts without losing Red Packets from version 4', async () => {
+    const name = `rewards-v4-${crypto.randomUUID()}`;
+    const seed = new Dexie(name);
+    seed.version(4).stores({ [Table.ClaimPackets]: CLAIM_PACKETS_V4_STORE });
+    const packet = { packId: 'existing-packet', role: 'sent', reclaimHeight: 100 };
+    await seed.table(Table.ClaimPackets).put(packet);
+    seed.close();
+
+    const upgraded = createSchemaFor(name);
+    try {
+      await upgraded.open();
+      await expect(upgraded.table(Table.ClaimPackets).get(packet.packId)).resolves.toEqual(packet);
+      await expect(upgraded.table(Table.RewardsReceipts).count()).resolves.toBe(0);
+    } finally {
+      upgraded.close();
+      await upgraded.delete();
+    }
+  });
 });
 
 describe('portfolio observation migration', () => {
@@ -1008,7 +1178,19 @@ describe('portfolio observation migration', () => {
     const upgraded = createSchemaFor(name);
     try {
       await upgraded.open();
-      expect(upgraded.verno).toBe(4);
+      expect(upgraded.verno).toBe(5);
+      const rewardsSchema = upgraded.table(Table.RewardsReceipts).schema;
+      expect(rewardsSchema.primKey.keyPath).toBe('id');
+      expect(rewardsSchema.indexes.map(index => index.name)).toEqual(
+        expect.arrayContaining([
+          'seasonId',
+          'accountId',
+          'vertical',
+          'settledAt',
+          '[seasonId+vertical]',
+          '[seasonId+utcDay]'
+        ])
+      );
       const perpsTransfers = upgraded.table(Table.PerpsTransfers).schema;
       expect(perpsTransfers.primKey.keyPath).toBe('id');
       expect(perpsTransfers.indexes.map(index => index.name)).toEqual(
@@ -1056,7 +1238,7 @@ describe('spending limits schema', () => {
   it('keeps spending limits keyed by account alone after the observation migration', () => {
     const schema = spendingLimits.schema;
 
-    expect(db.verno).toBe(4);
+    expect(db.verno).toBe(5);
     expect(schema.primKey.keyPath).toBe('accountId');
     expect(schema.indexes.map(index => index.name)).toEqual(expect.arrayContaining(['revision']));
   });
@@ -1234,7 +1416,7 @@ describe('schema migration (1.7 -> 2, 1.9 -> 2)', () => {
     const upgraded = createSchemaFor(name);
 
     await expect(upgraded.open()).resolves.toBeDefined();
-    expect(upgraded.verno).toBe(4);
+    expect(upgraded.verno).toBe(5);
     expect(upgraded.table(Table.SpendingLimits).schema.primKey.keyPath).toBe('accountId');
     expect(upgraded.table(Table.Transactions).schema.indexes.map(index => index.name)).toContain('type');
     await expect(upgraded.table(Table.SpendingLimits).count()).resolves.toBe(0);
@@ -1285,7 +1467,7 @@ describe('schema migration (1.7 -> 2, 1.9 -> 2)', () => {
 
     const upgraded = createSchemaFor(name);
     await upgraded.open();
-    expect(upgraded.verno).toBe(4);
+    expect(upgraded.verno).toBe(5);
     await expect(upgraded.table(Table.SpendingLimits).get('account-a')).resolves.toMatchObject({
       revision: 'rev-1',
       limit: '100'
@@ -1332,7 +1514,7 @@ describe('writing a transaction row', () => {
     const upgraded = createSchemaFor(name);
     try {
       await upgraded.open();
-      expect(upgraded.verno).toBe(4);
+      expect(upgraded.verno).toBe(5);
       const upgradedLegacy = await upgraded.table(Table.Transactions).get(legacy.id);
       expect(upgradedLegacy).toMatchObject(legacy);
       expect(upgradedLegacy).not.toHaveProperty('badgeEvidenceRevision');
@@ -2346,7 +2528,7 @@ describe('wallet storage rejection boundaries', () => {
         target.close();
         let upgrades = 0;
         target
-          .version(5)
+          .version(target.verno + 1)
           .stores({ [Table.Transactions]: TRANSACTIONS_V2_STORE })
           .upgrade(async tx => {
             upgrades++;
@@ -2378,7 +2560,7 @@ describe('wallet storage rejection boundaries', () => {
       await target.open();
       target.close();
       target
-        .version(5)
+        .version(target.verno + 1)
         .stores({ [Table.SpendingLimits]: SPENDING_LIMITS_V19_STORE })
         .upgrade(() => {
           throw failure;

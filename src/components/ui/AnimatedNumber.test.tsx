@@ -160,6 +160,31 @@ describe('AnimatedNumber', () => {
       expect(screen.getByTestId('n')).toHaveTextContent(shown);
     });
 
+    it('counts up from zero when animateFromZero is true', async () => {
+      installMatchMedia();
+      const { rerender } = render(<AnimatedNumber value={0} format={usd} animateFromZero data-testid="n" />);
+
+      rerender(<AnimatedNumber value={100} format={usd} animateFromZero data-testid="n" />);
+
+      expect(screen.getByTestId('n')).toHaveTextContent('$0.00');
+      const frames = await recordFrames(800);
+      expect(
+        frames.some(frame => {
+          const shown = Number(frame.replace('$', ''));
+          return shown > 0 && shown < 100;
+        })
+      ).toBe(true);
+      expect(screen.getByTestId('n')).toHaveTextContent('$100.00');
+    });
+
+    it('still snaps across sign flips when animateFromZero is true', () => {
+      installMatchMedia();
+      const { rerender } = render(<AnimatedNumber value={100} format={usd} animateFromZero data-testid="n" />);
+
+      rerender(<AnimatedNumber value={-10} format={usd} animateFromZero data-testid="n" />);
+      expect(screen.getByTestId('n')).toHaveTextContent('$-10.00');
+    });
+
     it('still travels between two values of the same sign', async () => {
       installMatchMedia();
       const { rerender } = render(<AnimatedNumber value={2.5} format={usd} data-testid="n" />);

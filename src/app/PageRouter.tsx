@@ -15,6 +15,7 @@ import Me from 'app/pages/Me';
 import MyBadges from 'app/pages/MyBadges';
 import OpenSidePanel from 'app/pages/OpenSidePanel';
 import { Receive } from 'app/pages/Receive';
+import Rewards from 'app/pages/Rewards';
 import Settings from 'app/pages/Settings';
 import Unlock, { useRetireLockoutOnReady } from 'app/pages/Unlock';
 import Welcome from 'app/pages/Welcome';
@@ -41,12 +42,15 @@ import { selectRedPacketsEnabled } from 'lib/remote-config/values';
 import { hasTelemetryChoice } from 'lib/settings/helpers';
 import { useWalletStore } from 'lib/store';
 import * as Woozie from 'lib/woozie';
+import { AlertsHub } from 'screens/alerts/AlertsHub';
+import { AlertsRuntimeBridge } from 'screens/alerts/AlertsRuntimeBridge';
 import { CommandBridge } from 'screens/command/bridge/CommandBridge';
 import { resolveCommandRoute } from 'screens/command/command-routes';
 import { CommandShell } from 'screens/command/CommandShell';
 import { ADDRESS_BOOK_PATH } from 'screens/contacts/contact-paths';
 import { ContactDetailPage } from 'screens/contacts/ContactDetailPage';
 import { NewContactPage } from 'screens/contacts/NewContactPage';
+import { isDepositScreenPath, PENDING_DEPOSIT_PARAM } from 'screens/deposit-flow/pending-deposit-route';
 import DeveloperSettings from 'screens/developer-settings/DeveloperSettings';
 import EarnDepositAmount from 'screens/earn-flow/EarnDepositAmount';
 import EarnDepositReview from 'screens/earn-flow/EarnDepositReview';
@@ -288,6 +292,7 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
       )
     )
   ],
+  ['/alerts', onlyReady((_p, ctx) => commandOrSlide(ctx, <AlertsHub />, 'alerts'))],
   // Arcade destinations are native Explore subpages, with the same wallet-ready guard.
   [
     ARCADE_COINS_PATH,
@@ -340,6 +345,8 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
       </FullScreenPage>
     ))
   ],
+  ['/rewards/:tab', onlyReady(({ tab }, ctx) => commandOrSlide(ctx, <Rewards tab={tab ?? undefined} />, 'rewards'))],
+  ['/rewards', onlyReady((_params, ctx) => commandOrSlide(ctx, <Rewards />, 'rewards'))],
   [
     '/me',
     onlyReady(() => (
@@ -887,7 +894,7 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
 
 const PageRouter: FC = () => {
   const location = Woozie.useLocation();
-  const { trigger, pathname, navigationSource } = location;
+  const { trigger, pathname, search, navigationSource } = location;
 
   // Scroll to top after new location pushed.
   useLayoutEffect(() => {
@@ -925,7 +932,11 @@ const PageRouter: FC = () => {
   useLayoutEffect(() => {
     if (miden.locked || lockPending || !ONBOARDING_HANDOFF_ROUTES.has(pathname)) clearOnboardingPasskeyPassword();
   }, [miden.locked, lockPending, pathname]);
-  const commandRoute = resolveCommandRoute(pathname);
+  // A pending-deposit link (`/bridge/deposit?pending=<id>`: the arrival notice, the Home row) names one relay deposit,
+  // which only the Deposit flow shows. It gets no Command route, so the full-page window draws `BridgeDeposit` for it
+  // and not the Command bridge, which reads no pending deposit.
+  const pendingDepositLink = isDepositScreenPath(pathname) && new URLSearchParams(search).has(PENDING_DEPOSIT_PARAM);
+  const commandRoute = pendingDepositLink ? null : resolveCommandRoute(pathname);
   const commandEnabled =
     isExtension() &&
     appEnv.fullPage &&
@@ -1015,6 +1026,7 @@ const PageRouter: FC = () => {
   useScreenVisitTelemetry(appView, pathname, trigger, navigationSource);
   // The full cover is `BackgroundLockCover` in App. Dropping the pages here unmounts them, which parks the foreground
   // dApp and hides its native window, which a DOM cover cannot do.
+  const slidePageKey = pathname === '/rewards' || pathname.startsWith('/rewards/') ? '/rewards' : pathname;
   const layered =
     lockPending && ctx.ready ? (
       <RootSuspenseFallback data-testid="wallet-pages-parked" />
@@ -1029,7 +1041,7 @@ const PageRouter: FC = () => {
         {page}
       </CommandShell>
     ) : (
-      <MobilePageLayers pageKey={tabPage ? 'tabs' : pathname} slide={slide} location={location}>
+      <MobilePageLayers pageKey={tabPage ? 'tabs' : slidePageKey} slide={slide} location={location}>
         {page}
       </MobilePageLayers>
     );
@@ -1044,6 +1056,7 @@ const PageRouter: FC = () => {
       data-sidebar-home-view={ctx.sidePanel && pathname === '/' && appView ? '' : undefined}
     >
       {showCountdown && <MainnetCountdownBanner />}
+      <AlertsRuntimeBridge />
       <div className="relative min-h-0 flex-1">
         <PerpsRuntimeProvider active={perpsRuntimeActive} skipTransferReconcile>
           {layered}

@@ -66,6 +66,7 @@ const EXPECTED_RELEASE_SUITES = [
   'e2e-bridge-in.yml',
   'e2e-dapp.yml',
   'e2e-dapp-browser.yml',
+  'e2e-deposit-address.yml',
   'e2e-multi-device.yml',
   'e2e-red-packets.yml',
   'e2e-resilience.yml',

@@ -8,6 +8,7 @@ import { Button, ButtonVariant } from 'components/Button';
 import { accentForTransactionType } from 'components/flow/accent';
 import { FlowLayout } from 'components/flow/FlowLayout';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
+import { SwapOrderTypeTag, swapOrderTypeOf } from 'components/SwapOrderTypeTag';
 import { TokenValue } from 'components/TokenValue';
 import { DetailRow } from 'components/ui/DetailCard';
 import { TokenAmount } from 'components/ui/TokenAmount';
@@ -108,6 +109,11 @@ export const SwapSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, 
               {t('swapStatusFilling')}
             </span>
           </DetailRow>
+          {transaction && (
+            <DetailRow label={t('swapOrderType')} className="px-0 py-3.5" data-testid="swap-success-order-type">
+              <SwapOrderTypeTag orderType={swapOrderTypeOf(transaction)} size="sm" />
+            </DetailRow>
+          )}
           {placedAt && (
             <DetailRow label={t('date')} className="px-0 py-3.5">
               {placedAt}

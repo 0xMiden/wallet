@@ -227,6 +227,60 @@ describe('POST /v1/quote', () => {
     expect(harness.prices.requests).toEqual([]);
   });
 
+  it('answers 503 relayer_unfunded on both routes when the relayer cannot pay the quote gas', async () => {
+    const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const harness = harnessFor();
+      const funded = await bodyOf(await postQuote(harness, quoteBody()));
+      if (typeof funded.gas !== 'string') throw new Error('The quote failed');
+      // The cost is the quote gas at 2.1 gwei (twice the base fee plus the priority fee); one wei less is not enough.
+      const cost = BigInt(funded.gas) * 2_100_000_000n;
+      const estimateRequest = { method: 'POST', body: JSON.stringify(quoteBody()), headers: CALLER };
+
+      harness.reader.quote = quoteState({ relayerBalance: cost - 1n });
+      harness.prices.requests.length = 0;
+      await expectError(await postQuote(harness, quoteBody()), 503, 'relayer_unfunded');
+      await expectError(await send(harness, '/v1/estimate', estimateRequest), 503, 'relayer_unfunded');
+      const line = 'evm-relay: the relayer account cannot pay the gas on chain 8453.';
+      expect(log.mock.calls).toEqual([[line], [line]]);
+      // The refusal comes before the price read.
+      expect(harness.prices.requests).toEqual([]);
+
+      harness.reader.quote = quoteState({ relayerBalance: cost });
+      expect((await postQuote(harness, quoteBody())).status).toBe(200);
+      expect((await send(harness, '/v1/estimate', estimateRequest)).status).toBe(200);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it('answers 503 relayer_unfunded, not simulation_failed, when the batch reverts and the relayer cannot pay', async () => {
+    const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const harness = harnessFor();
+      const estimateRequest = { method: 'POST', body: JSON.stringify(quoteBody()), headers: CALLER };
+      // The lower bound of the gas of a batch is the signed calibration estimate, at 2.1 gwei (twice the base fee plus
+      // the priority fee). A relayer with one wei less cannot pay any batch, so a batch that reverts in the simulation
+      // (it runs as the relayer on the estimate route) says nothing about the calls.
+      const least = quoteState().calibration.signed * 2_100_000_000n;
+
+      harness.reader.quote = quoteState({ batchEstimate: null, relayerBalance: least - 1n });
+      await expectError(await postQuote(harness, quoteBody()), 503, 'relayer_unfunded');
+      await expectError(await send(harness, '/v1/estimate', estimateRequest), 503, 'relayer_unfunded');
+      const line = 'evm-relay: the relayer account cannot pay the gas on chain 8453.';
+      expect(log.mock.calls).toEqual([[line], [line]]);
+      expect(harness.prices.requests).toEqual([]);
+
+      // A relayer that can pay the lower bound: the revert is the one of the calls.
+      harness.reader.quote = quoteState({ batchEstimate: null, relayerBalance: least });
+      await expectError(await postQuote(harness, quoteBody()), 409, 'simulation_failed');
+      await expectError(await send(harness, '/v1/estimate', estimateRequest), 409, 'simulation_failed');
+      expect(log.mock.calls).toHaveLength(2);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it('answers 503 price_unavailable when no price is available', async () => {
     const harness = harnessFor();
     harness.prices.prices.clear();

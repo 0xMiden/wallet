@@ -18,8 +18,15 @@ import { getStorageProvider } from 'lib/platform/storage-adapter';
 import { onStorageCleared } from 'lib/storage-cleared';
 import { useRetryableSWR } from 'lib/swr';
 
+/** What `useStorage`'s setter committed: the value written and the sequence captured when that write was issued. */
+export type StorageCommit<T> = { sequence: number; value: T };
+
 /** The setter rejects when the write fails, so a caller that does not await it must catch. */
-export function useStorage<T = any>(key: string, fallback?: T): [T, (val: SetStateAction<T>) => Promise<void>] {
+export function useStorage<T = any>(
+  key: string,
+  fallback?: T,
+  onCommit?: (commit: StorageCommit<T>) => void
+): [T, (val: SetStateAction<T>) => Promise<void>] {
   const { data } = useRetryableSWR<T | null>(key, readThrough<T>, {
     suspense: true,
     revalidateOnFocus: false,
@@ -33,9 +40,11 @@ export function useStorage<T = any>(key: string, fallback?: T): [T, (val: SetSta
     async (val: SetStateAction<T>) => {
       // The base is the cache, which holds the newest value that landed from any writer; the rendered value can lag it.
       const current: T = cache.get(key)?.data ?? fallback;
-      await putToStorage(key, isUpdater(val) ? val(current) : val);
+      const next = isUpdater(val) ? val(current) : val;
+      const sequence = await writeToStorage(key, next);
+      onCommit?.({ sequence, value: next });
     },
-    [cache, key, fallback]
+    [cache, key, fallback, onCommit]
   );
 
   return useMemo(() => [value, setValue], [value, setValue]);
@@ -101,14 +110,26 @@ export function onStorageChanged<T = any>(key: string, callback: (newValue: T) =
   // Off the extension, no storage-change event fires in this document: reset.ts announces its own
   // wipes of the platform store through onStorageCleared instead. On each announcement, re-read
   // this key and take it the same way the extension branch below takes a removal - a missing key
-  // becomes undefined, not null. A failed re-read is logged and calls nothing back.
+  // becomes undefined, not null. The sequence is captured before that read; a newer write keeps the
+  // reread, including an absent key or an older false, from calling back. A failed re-read is logged
+  // and calls nothing back.
   if (!isExtension()) {
-    return onStorageCleared(() => {
+    let readVersion = 0;
+    const stop = onStorageCleared(() => {
+      const version = ++readVersion;
+      const sequence = currentStorageSequence(key);
       void fetchFromStorage<T>(key).then(
-        value => callback((value ?? undefined) as T),
+        value => {
+          if (version !== readVersion || !storageSequenceCurrent(key, sequence)) return;
+          callback((value ?? undefined) as T);
+        },
         error => console.warn(`onStorageChanged: failed to re-read "${key}" after a storage clear`, error)
       );
     });
+    return () => {
+      readVersion += 1;
+      stop();
+    };
   }
 
   // Lazy load browser for extension. The import resolves after this function
@@ -168,6 +189,9 @@ let lastSeq = 0;
 let attachmentBoundary = Number.POSITIVE_INFINITY;
 // Per key, the number of the operation whose value the cache entry holds.
 const appliedSeq = new Map<string, number>();
+// Per key, the number of the newest operation issued, settled or not. A clear reread and a privacy read apply only
+// while theirs is still this number.
+const issuedSeq = new Map<string, number>();
 // Per key, the number of the newest read that failed. A newer success deletes it.
 const failedSeq = new Map<string, number>();
 const { subscribe: subscribeStorageState, notify: notifyStorageState } = createListenerSet();
@@ -194,6 +218,22 @@ function recordReadFailure(key: string, seq: number) {
 // operation on any other key takes a number and settles nothing, so a realm with no reader never touches SWR.
 const cachedKeys = new Set<string>();
 const begin = () => ++lastSeq;
+
+/** Numbers one operation on `key` before its storage call. A later call for that key is newer. */
+function issueStorageSequence(key: string): number {
+  const sequence = begin();
+  issuedSeq.set(key, sequence);
+  return sequence;
+}
+
+export function currentStorageSequence(key: string): number {
+  return issuedSeq.get(key) ?? 0;
+}
+
+/** True when `sequence` is still the newest one issued for `key`. */
+export function storageSequenceCurrent(key: string, sequence: number): boolean {
+  return sequence === currentStorageSequence(key);
+}
 
 // The only writer of a storage key's SWR cache entry. A mutate with a value or a sync updater writes before its first
 // await, so the check and the write are one step. A read parses a fresh copy and consumers key effects on the value's
@@ -334,10 +374,15 @@ export async function rereadStorageCache(): Promise<void> {
  * is issued. Write a key a storage hook reads only through here or the hook's setter: `getStorageProvider().set`
  * bypasses the cache, which then stays stale on mobile and desktop, where no change event reaches it.
  */
-export async function putToStorage<T = any>(key: string, value: T) {
-  const seq = begin();
+export async function putToStorage<T = any>(key: string, value: T): Promise<void> {
+  await writeToStorage(key, value);
+}
+
+async function writeToStorage<T>(key: string, value: T): Promise<number> {
+  const seq = issueStorageSequence(key);
   await getStorageProvider().set({ [key]: value });
   settle(key, seq, value);
+  return seq;
 }
 
 // Each turn name's chain in this realm, used only without Web Locks (iOS before 15.4, older macOS web views), where

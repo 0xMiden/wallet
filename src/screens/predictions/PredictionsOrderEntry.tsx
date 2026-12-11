@@ -33,6 +33,10 @@ import {
 import { quantizeOutcomePrice } from 'lib/predictions/precision';
 import { usePredictionsStore } from 'lib/predictions/store';
 import type { PredictionOrderTif, PredictionSideIndex } from 'lib/predictions/types';
+import { selectRewardsConfig } from 'lib/remote-config/values';
+import { computeEffectiveBuilderFee } from 'lib/rewards/fee-tier';
+import { selectEffectiveFeeTierId, useRewardsStore } from 'lib/rewards/store';
+import { formatRewardsTierLabel } from 'lib/rewards/tiers';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error-contract';
 import { cn } from 'lib/ui/util';
 import { navigate, useLocation } from 'lib/woozie';
@@ -69,7 +73,16 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
   const locale = i18n.resolvedLanguage ?? 'en';
   const handleBack = useBackWithFallback(`/predictions/event/${outcomeId}`);
   const pageActive = usePageActive();
-  const { closeOnly, predictionsConfig, accountPublicKey, venueClient, refreshSnapshot } = usePredictionsRuntime();
+  const pageActiveRef = useRef(pageActive);
+  pageActiveRef.current = pageActive;
+  const {
+    closeOnly,
+    snapshot: configSnapshot,
+    predictionsConfig,
+    accountPublicKey,
+    venueClient,
+    refreshSnapshot
+  } = usePredictionsRuntime();
 
   const location = useLocation();
   const initialQuery = useMemo(() => {
@@ -99,6 +112,8 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
   const acceptedTermsVersion = usePredictionsStore(s => s.acceptedTermsVersion);
   const prefsScopeKey = usePredictionsStore(s => s.prefsScopeKey);
   const prefsHydratedScopeKey = usePredictionsStore(s => s.prefsHydratedScopeKey);
+  const feeTierId = useRewardsStore(selectEffectiveFeeTierId);
+  const rewardsConfig = selectRewardsConfig(configSnapshot);
 
   const [action, setAction] = useState<OrderAction>(initialAction);
   const [side, setSide] = useState<PredictionSideIndex>(initialSide);
@@ -120,16 +135,45 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
   const mountedRef = useRef(true);
   const accountPublicKeyRef = useRef(accountPublicKey);
   accountPublicKeyRef.current = accountPublicKey;
+  const submissionTokenRef = useRef(0);
+  const lockTokenRef = useRef(0);
+  const submissionAbortRef = useRef<AbortController | null>(null);
+  const orderInFlightRef = useRef<{
+    token: number;
+    accountPublicKey: string;
+    burnerAddress: string;
+  } | null>(null);
+  const releaseLockRef = useRef<(token: number) => void>(() => {});
+  releaseLockRef.current = (token: number) => {
+    if (token === 0 || lockTokenRef.current !== token) return;
+    lockTokenRef.current = 0;
+    submittingRef.current = false;
+    if (mountedRef.current) setSubmitting(false);
+  };
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      submissionAbortRef.current?.abort();
+      if (!orderInFlightRef.current) {
+        releaseLockRef.current(lockTokenRef.current);
+      }
     };
   }, []);
 
+  useEffect(() => {
+    if (pageActive) return;
+    submissionAbortRef.current?.abort();
+    if (!orderInFlightRef.current) {
+      releaseLockRef.current(lockTokenRef.current);
+    }
+  }, [pageActive]);
+
   const outcome = useMemo(() => markets.find(m => m.outcomeId === outcomeId), [markets, outcomeId]);
   const activeBurner = burners.find(b => b.index === activeBurnerIndex) ?? burners[0];
+  const activeBurnerAddressRef = useRef(activeBurner?.address);
+  activeBurnerAddressRef.current = activeBurner?.address;
   const snapshot = activeBurner ? burnerSnapshots[activeBurner.index] : undefined;
 
   useEffect(() => {
@@ -234,8 +278,18 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
     return computeOutcomeMarketLimitCap(marketBestRef, action === 'buy', slippageBps);
   }, [action, marketBestRef, orderType, parsedLimitPx, slippageBps]);
 
-  const activeBuilderFeeBps =
-    action === 'sell' || closeOnly ? 0 : Math.max(0, predictionsConfig?.maxBuilderFeeBps ?? 0);
+  const ceilingBuilderFeeBps =
+    action === 'sell' || closeOnly || !predictionsConfig?.builderAddress
+      ? 0
+      : Math.max(0, predictionsConfig?.maxBuilderFeeBps ?? 0);
+  const feeSummary = useMemo(
+    () =>
+      computeEffectiveBuilderFee('predictions', feeTierId, ceilingBuilderFeeBps, {
+        obsidianOmitsBuilder: rewardsConfig?.obsidianOmitsBuilder === true
+      }),
+    [ceilingBuilderFeeBps, feeTierId, rewardsConfig?.obsidianOmitsBuilder]
+  );
+  const activeBuilderFeeBps = feeSummary.builderEnabled ? feeSummary.effectiveFeeBps : 0;
 
   const sharesInt = Math.floor(Number(sharesInput) || 0);
   const depth = useMemo(
@@ -313,18 +367,45 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
   };
 
   const handleSubmit = async () => {
+    if (!pageActiveRef.current) return;
+    const inFlightOrder = orderInFlightRef.current;
+    if (
+      inFlightOrder &&
+      inFlightOrder.accountPublicKey === accountPublicKey &&
+      inFlightOrder.burnerAddress === activeBurner?.address
+    ) {
+      return;
+    }
     if (prefsHydrating || needsOnboarding) return;
     if (!canSubmit || !venueClient || !activeBurner || !outcome || !accountPublicKey || submittingRef.current) return;
 
+    const token = ++submissionTokenRef.current;
+    submissionAbortRef.current?.abort();
+    const controller = new AbortController();
+    submissionAbortRef.current = controller;
+    const signal = controller.signal;
+    lockTokenRef.current = token;
     const capturedAccountKey = accountPublicKey;
+    const capturedBurnerAddress = activeBurner.address;
+    const isSubmissionCurrent = () =>
+      mountedRef.current &&
+      pageActiveRef.current &&
+      !signal.aborted &&
+      lockTokenRef.current === token &&
+      accountPublicKeyRef.current === capturedAccountKey &&
+      activeBurnerAddressRef.current === capturedBurnerAddress;
     submittingRef.current = true;
     setSubmitting(true);
     setErrorId(null);
     setErrorMsg(null);
     try {
-      const builderConfig =
-        activeBuilderFeeBps > 0 && predictionsConfig?.builderAddress
-          ? { address: predictionsConfig.builderAddress, feeBps: activeBuilderFeeBps }
+      const approvalConfig =
+        feeSummary.builderEnabled && ceilingBuilderFeeBps > 0 && predictionsConfig?.builderAddress
+          ? { address: predictionsConfig.builderAddress, feeBps: ceilingBuilderFeeBps }
+          : null;
+      const orderBuilder =
+        feeSummary.builderEnabled && action === 'buy' && !closeOnly && predictionsConfig?.builderAddress
+          ? { address: predictionsConfig.builderAddress, feeBps: feeSummary.effectiveFeeBps }
           : null;
 
       const addressKey = activeBurner.address.toLowerCase();
@@ -337,49 +418,58 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
             ? builderFeeConsentedBps
             : 0;
 
-      if (builderConfig && consentedForBurner < builderConfig.feeBps && predictionsConfig) {
+      if (approvalConfig && consentedForBurner < approvalConfig.feeBps && predictionsConfig) {
         await venueClient.approveBuilderFee(
           predictionsConfig.isTestnet ? 'testnet' : 'mainnet',
           capturedAccountKey,
           activeBurner.index,
           activeBurner.address,
-          builderConfig.address,
-          builderConfig.feeBps
+          approvalConfig.address,
+          approvalConfig.feeBps
         );
-        if (!mountedRef.current || accountPublicKeyRef.current !== capturedAccountKey) return;
-        setBuilderFeeConsent(builderConfig.feeBps, activeBurner.address);
+        if (!isSubmissionCurrent()) return;
+        setBuilderFeeConsent(approvalConfig.feeBps, activeBurner.address);
       }
 
-      const tif: PredictionOrderTif = orderType === 'market' ? 'Ioc' : 'Gtc';
-      await venueClient.placeOrder({
+      if (!isSubmissionCurrent()) return;
+      orderInFlightRef.current = {
+        token,
         accountPublicKey: capturedAccountKey,
-        burnerIndex: activeBurner.index,
-        burnerAddress: activeBurner.address,
-        outcomeId: outcome.outcomeId,
-        side,
-        isBuy: action === 'buy',
-        price: orderLimitCapPx,
-        shares: String(sharesInt),
-        tif,
-        closeOnly,
-        builder: action === 'buy' && !closeOnly ? builderConfig : null
-      });
-      if (!mountedRef.current || accountPublicKeyRef.current !== capturedAccountKey) return;
+        burnerAddress: capturedBurnerAddress
+      };
+      const tif: PredictionOrderTif = orderType === 'market' ? 'Ioc' : 'Gtc';
+      try {
+        await venueClient.placeOrder({
+          accountPublicKey: capturedAccountKey,
+          burnerIndex: activeBurner.index,
+          burnerAddress: activeBurner.address,
+          outcomeId: outcome.outcomeId,
+          side,
+          isBuy: action === 'buy',
+          price: orderLimitCapPx,
+          shares: String(sharesInt),
+          tif,
+          closeOnly,
+          builder: orderBuilder
+        });
+      } finally {
+        if (orderInFlightRef.current?.token === token) {
+          orderInFlightRef.current = null;
+        }
+      }
+      if (!isSubmissionCurrent()) return;
 
-      await refreshSnapshot(activeBurner.index, undefined, { force: true }).catch(() => undefined);
-      if (!mountedRef.current || accountPublicKeyRef.current !== capturedAccountKey) return;
+      await refreshSnapshot(activeBurner.index, signal, { force: true }).catch(() => undefined);
+      if (!isSubmissionCurrent()) return;
       navigate('/predictions');
     } catch (err) {
-      if (mountedRef.current && accountPublicKeyRef.current === capturedAccountKey) {
+      if (isSubmissionCurrent()) {
         const classified = classifyPredictionsError(err);
         setErrorId(classified.userErrorId);
         setErrorMsg(t(classified.userErrorId));
       }
     } finally {
-      submittingRef.current = false;
-      if (mountedRef.current) {
-        setSubmitting(false);
-      }
+      releaseLockRef.current(token);
     }
   };
 
@@ -698,11 +788,18 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
 
         <div className="flex items-center justify-between">
           <span className="text-muted">{action === 'buy' ? t('predictionsEstCost') : t('predictionsEstProceeds')}</span>
-          <UsdAmount
-            amount={payoutSummary.costUsd}
-            rounding={action === 'buy' ? 'up' : 'down'}
-            className="font-semibold text-ink"
-          />
+          <div className="flex items-center gap-2">
+            {feeSummary.maxTenths > 0 && feeSummary.discountActive && action === 'buy' && !closeOnly && (
+              <Pill size="sm" tone="positive" data-testid="predictions-fee-tier-pill">
+                {`${formatRewardsTierLabel(feeTierId, t)} · -${Math.round(feeSummary.discountBps / 100)}%`}
+              </Pill>
+            )}
+            <UsdAmount
+              amount={payoutSummary.costUsd}
+              rounding={action === 'buy' ? 'up' : 'down'}
+              className="font-semibold text-ink"
+            />
+          </div>
         </div>
 
         {action === 'buy' && (

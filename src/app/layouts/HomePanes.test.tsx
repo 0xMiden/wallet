@@ -39,6 +39,9 @@ jest.mock('lib/mobile/high-refresh-rate', () => ({
 jest.mock('lib/feature-flags', () => ({
   isSwapEnabled: () => mockSwapEnabled.value
 }));
+jest.mock('screens/alerts/HomeAlertsBell', () => ({
+  HomeAlertsBell: () => null
+}));
 
 // Child pages pull in the full wallet stack; each marker reports the page-active value it renders under.
 function MockPage({ renders, ...props }: React.ComponentProps<'div'> & { renders?: { count: number } }) {
