@@ -138,6 +138,7 @@ const receiptFields: Record<ITransactionType, Shape> = {
   },
   execute: {},
   consume: {
+    claimPacketClaimedPackId: 'noteId',
     claimPacketReclaimSettlement: fields({ packId: 'string', noteIds: list('noteId') }, ['packId', 'noteIds']),
     swapOrderTxId: 'string',
     swapSettleKind: 'string',
