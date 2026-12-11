@@ -5,6 +5,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
 import { buildAlertScopeKey, useAlertsStore } from 'lib/alerts/store';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
+import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
 import { usePerpsStore } from 'lib/perps/store';
 import type { PerpsMarket } from 'lib/perps/types';
 import { useWalletStore } from 'lib/store';
@@ -29,6 +30,10 @@ jest.mock('lib/mobile/haptics', () => ({
   hapticSelection: jest.fn(),
   hapticMedium: jest.fn()
 }));
+jest.mock('lib/miden-chain/effective-endpoints', () => {
+  const actual = jest.requireActual('lib/miden-chain/effective-endpoints');
+  return { ...actual, getEffectiveNetworkName: jest.fn(actual.getEffectiveNetworkName) };
+});
 jest.mock('lib/ui/drawer', () => ({
   Drawer: ({
     open,
@@ -54,11 +59,14 @@ jest.mock('lib/ui/drawer', () => ({
 
 let mockCloseOnly = false;
 const mockUpdateMargin = jest.fn().mockResolvedValue(undefined);
+const mockPlaceOrder = jest.fn();
+const mockReadAccount = () => useWalletStore.getState().currentAccount?.publicKey ?? 'mid1acct';
+const mockReadNetwork = jest.mocked(getEffectiveNetworkName);
 const mockRefreshSnapshot = jest.fn().mockResolvedValue(undefined);
 jest.mock('../usePerpsRuntime', () => ({
   usePerpsRuntime: () => ({
     closeOnly: mockCloseOnly,
-    snapshot: { network: 'mainnet', status: 'ready', config: null, derived: null, lastFetch: null },
+    snapshot: { network: mockReadNetwork(), status: 'ready', config: null, derived: null, lastFetch: null },
     perpsConfig: {
       apiUrl: 'https://api.hyperliquid.xyz',
       wsBaseUrl: 'wss://api.hyperliquid.xyz/ws',
@@ -68,9 +76,9 @@ jest.mock('../usePerpsRuntime', () => ({
       maxLeverage: 40,
       termsVersion: 'v1'
     },
-    accountPublicKey: 'mid1acct',
+    accountPublicKey: mockReadAccount(),
     infoClient: {},
-    exchangeClient: { placeOrder: jest.fn(), updateIsolatedMargin: mockUpdateMargin },
+    exchangeClient: { placeOrder: mockPlaceOrder, updateIsolatedMargin: mockUpdateMargin },
     refreshSnapshot: mockRefreshSnapshot
   })
 }));
@@ -262,6 +270,91 @@ describe('PerpsPositionDetail', () => {
       useAlertsStore.getState().reset();
     }
   });
+
+  it.each(['account', 'network', 'burner'] as const)(
+    'blocks a prepared alert margin submission after the %s changes',
+    async changedScope => {
+      const originalAccount = useWalletStore.getState().currentAccount;
+      const account = { ...originalAccount, publicKey: 'mid1acct' } as NonNullable<typeof originalAccount>;
+      const originalNetwork = mockReadNetwork();
+      const readNetwork = mockReadNetwork.getMockImplementation()!;
+      const scope = buildAlertScopeKey(account.publicKey, originalNetwork);
+      const state = usePerpsStore.getState();
+      const burner = state.burners[0]!;
+      const activePosition = {
+        activeBurnerIndex: 0,
+        burners: [burner],
+        burnerSnapshots: { 0: state.burnerSnapshots[0]! },
+        mids: state.mids
+      };
+      const target = { burnerAddress: burner.address };
+      const pathname = '/perps/position/BTC';
+      const search = '?action=add-margin&alertId=evt_margin_scope_change';
+      useAlertsStore.getState().reset();
+      useWalletStore.setState({ currentAccount: account });
+      usePerpsStore.setState(activePosition);
+      useAlertsStore.getState().recordInboxItem(scope, {
+        ...target,
+        id: 'evt_margin_scope_change',
+        dedupKey: 'margin-scope-fixture',
+        notificationId: 102,
+        kind: 'liquidation_urgent',
+        category: 'perps',
+        severity: 'urgent',
+        accountPublicKey: account.publicKey,
+        network: originalNetwork,
+        createdAt: Date.now(),
+        redactedTitle: 'Urgent position alert',
+        redactedBody: 'Open Bread',
+        detailedTitle: 'Review margin',
+        detailedBody: 'Margin alert',
+        route: `${pathname}${search}`
+      });
+      mockAlertLocation = { pathname, search };
+      const { rerender, unmount } = render(<PerpsPositionDetail coin="BTC" />);
+
+      try {
+        fireEvent.change(screen.getByTestId('perps-margin-amount-input'), { target: { value: '1' } });
+        expect(screen.getByTestId('perps-margin-drawer-submit')).toBeEnabled();
+        expect(navigate).toHaveBeenCalledWith(pathname, HistoryAction.Replace);
+
+        mockAlertLocation = { pathname, search: '' };
+        rerender(<PerpsPositionDetail coin="BTC" />);
+        act(() => {
+          if (changedScope === 'account') {
+            useWalletStore.setState({ currentAccount: { ...account, publicKey: 'mid1otherfixture' } });
+            usePerpsStore.setState(activePosition);
+          } else if (changedScope === 'network') {
+            mockReadNetwork.mockReturnValue(
+              originalNetwork === MIDEN_NETWORK_NAME.MAINNET ? MIDEN_NETWORK_NAME.TESTNET : MIDEN_NETWORK_NAME.MAINNET
+            );
+          } else {
+            const replacementAddress = '0x3333333333333333333333333333333333333333' as const;
+            usePerpsStore.setState({
+              activeBurnerIndex: 1,
+              burners: [{ ...burner, index: 1, address: replacementAddress }],
+              burnerSnapshots: {
+                1: { ...state.burnerSnapshots[0]!, burnerIndex: 1, address: replacementAddress }
+              }
+            });
+          }
+        });
+        rerender(<PerpsPositionDetail coin="BTC" />);
+
+        const staleSubmit = screen.queryByTestId('perps-margin-drawer-submit');
+        if (staleSubmit) await act(async () => fireEvent.click(staleSubmit));
+        expect(mockUpdateMargin).not.toHaveBeenCalled();
+        expect(mockPlaceOrder).not.toHaveBeenCalled();
+        if (staleSubmit) expect(staleSubmit).toBeDisabled();
+        expect(screen.getByTestId('perps-position-margin-btn')).toBeEnabled();
+      } finally {
+        unmount();
+        mockReadNetwork.mockImplementation(readNetwork);
+        useWalletStore.setState({ currentAccount: originalAccount });
+        useAlertsStore.getState().reset();
+      }
+    }
+  );
 
   it('disables Reverse in Close-Only Safe Mode while keeping Close enabled', () => {
     mockCloseOnly = true;
