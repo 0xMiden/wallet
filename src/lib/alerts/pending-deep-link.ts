@@ -2,7 +2,7 @@ import { inStorageTurn } from 'lib/miden/front/storage';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
 
 import { ALERT_DEEP_LINK_TTL_MS, ALERTS_PENDING_DEEP_LINK_KEY } from './constants';
-import { sanitizeAlertRoute } from './deep-link';
+import { bindMarginAlertRoute } from './deep-link';
 import type { PendingAlertDeepLink } from './types';
 
 let inMemoryPending: PendingAlertDeepLink | null = null;
@@ -14,7 +14,8 @@ function isExpired(entry: PendingAlertDeepLink, now: number): boolean {
 function normalizeEntry(raw: unknown, now: number): PendingAlertDeepLink | null {
   if (!raw || typeof raw !== 'object') return null;
   const candidate = raw as Partial<PendingAlertDeepLink>;
-  const route = sanitizeAlertRoute(candidate.route);
+  const alertId = typeof candidate.alertId === 'string' && candidate.alertId ? candidate.alertId : undefined;
+  const route = bindMarginAlertRoute(candidate.route, alertId);
   if (route === '/') return null;
   const createdAt = typeof candidate.createdAt === 'number' ? candidate.createdAt : now;
   const entry: PendingAlertDeepLink = {
@@ -22,17 +23,20 @@ function normalizeEntry(raw: unknown, now: number): PendingAlertDeepLink | null 
     ...(typeof candidate.accountPublicKey === 'string' && candidate.accountPublicKey
       ? { accountPublicKey: candidate.accountPublicKey }
       : {}),
-    ...(typeof candidate.alertId === 'string' && candidate.alertId ? { alertId: candidate.alertId } : {}),
+    ...(alertId ? { alertId } : {}),
     createdAt
   };
   return isExpired(entry, now) ? null : entry;
 }
 
-function takeMemoryFallback(now: number): PendingAlertDeepLink | null {
-  const memory = inMemoryPending;
+function takeMemoryFallback(
+  now: number,
+  matches?: (link: PendingAlertDeepLink) => boolean
+): PendingAlertDeepLink | null {
+  const memory = normalizeEntry(inMemoryPending, now);
+  if (memory && matches && !matches(memory)) return null;
   inMemoryPending = null;
-  if (!memory || isExpired(memory, now)) return null;
-  return normalizeEntry(memory, now);
+  return memory;
 }
 
 async function removeStoredLink(): Promise<boolean> {
@@ -81,18 +85,22 @@ export async function setPendingAlertDeepLink(
  * while a claim is removing the previous value stays stored. A persisted link is returned only after
  * that same turn removes it.
  */
-export async function consumePendingAlertDeepLink(now = Date.now()): Promise<PendingAlertDeepLink | null> {
+export async function consumePendingAlertDeepLink(
+  now = Date.now(),
+  matches?: (link: PendingAlertDeepLink) => boolean
+): Promise<PendingAlertDeepLink | null> {
   return inStorageTurn(ALERTS_PENDING_DEEP_LINK_KEY, async () => {
     let raw: unknown;
     try {
       const res = await getStorageProvider().get([ALERTS_PENDING_DEEP_LINK_KEY]);
       raw = res?.[ALERTS_PENDING_DEEP_LINK_KEY];
     } catch {
-      return takeMemoryFallback(now);
+      return takeMemoryFallback(now, matches);
     }
 
     if (raw != null) {
       const persisted = normalizeEntry(raw, now);
+      if (persisted && matches && !matches(persisted)) return null;
       if (!(await removeStoredLink())) return null;
       if (persisted) {
         inMemoryPending = null;
@@ -100,7 +108,7 @@ export async function consumePendingAlertDeepLink(now = Date.now()): Promise<Pen
       }
     }
 
-    return takeMemoryFallback(now);
+    return takeMemoryFallback(now, matches);
   });
 }
 

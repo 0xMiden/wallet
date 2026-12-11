@@ -254,7 +254,7 @@ describe('AlertsHub', () => {
 
     fireEvent.click(screen.getByTestId('alerts-filter-all'));
     fireEvent.click(screen.getByTestId('alert-inbox-action-evt-perps'));
-    expect(navigate).toHaveBeenCalledWith('/perps/position/BTC?action=add-margin');
+    expect(navigate).toHaveBeenCalledWith('/perps/position/BTC?action=add-margin&alertId=evt-perps');
 
     fireEvent.click(screen.getByTestId('alert-inbox-snooze-evt-price'));
     const updatedRule = useAlertsStore.getState().rulesByScope[SCOPE]?.[0];

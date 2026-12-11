@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { runInNewContext } from 'node:vm';
 
 import * as deepLinkModule from './deep-link';
-import { parseAlertDeepLink, sanitizeAlertRoute } from './deep-link';
+import { bindMarginAlertRoute, parseAlertDeepLink, sanitizeAlertRoute } from './deep-link';
 
 function loadServiceWorker() {
   const source = readFileSync(resolve(__dirname, '../../../public/sw.js'), 'utf8');
@@ -171,4 +171,14 @@ describe('alerts closed allowlist deep-link sanitizer', () => {
     expect(close).toHaveBeenCalledTimes(1);
     expect(self.clients.openWindow).toHaveBeenCalledWith(`chrome-extension://wallet/fullpage.html#${route}`);
   });
+});
+
+it('binds an exact inbox event only to an allowed Add Margin route', () => {
+  const legacyAction = '/perps/position/BTC?action=add-margin';
+  expect(bindMarginAlertRoute(legacyAction + '&alertId=rule_1', 'evt_1')).toBe(legacyAction + '&alertId=evt_1');
+  expect(bindMarginAlertRoute(legacyAction + '&alertId=rule_1', 'invalid/id')).toBe(legacyAction);
+  expect(bindMarginAlertRoute('/alerts?tab=inbox', 'evt_1')).toBe('/alerts?tab=inbox');
+  expect(bindMarginAlertRoute('/perps/market/BTC?action=trade&alertId=rule_1', 'evt_1')).toBe(
+    '/perps/market/BTC?action=trade&alertId=rule_1'
+  );
 });

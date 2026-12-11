@@ -2,6 +2,7 @@ import React from 'react';
 
 import { act, render, waitFor } from '@testing-library/react';
 
+import { inStorageTurn } from 'lib/miden/front/storage';
 import type { PerpsInfoClient } from 'lib/perps/info-client';
 import { usePerpsStore } from 'lib/perps/store';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
@@ -27,6 +28,34 @@ import {
   evaluateActiveSpotRules,
   useAlertsCoordinator
 } from './useAlertsCoordinator';
+
+const mockExtensionStorage = new Map<string, unknown>();
+const mockExtensionListeners = new Set<(changes: Record<string, unknown>, area: string) => void>();
+
+jest.mock('webextension-polyfill', () => {
+  const mock = jest.requireActual('../../../__mocks__/webextension-polyfill').default;
+  const storage = {
+    local: {
+      get: async (keys: string[]) => Object.fromEntries(keys.map(key => [key, mockExtensionStorage.get(key)])),
+      set: async (values: Record<string, unknown>) => {
+        for (const [key, value] of Object.entries(values)) mockExtensionStorage.set(key, value);
+      },
+      remove: async (keys: string[]) => {
+        for (const key of keys) mockExtensionStorage.delete(key);
+      }
+    },
+    onChanged: {
+      addListener: (listener: (changes: Record<string, unknown>, area: string) => void) => {
+        mockExtensionListeners.add(listener);
+      },
+      removeListener: (listener: (changes: Record<string, unknown>, area: string) => void) => {
+        mockExtensionListeners.delete(listener);
+      }
+    }
+  };
+  const browser = { ...mock, storage };
+  return { ...browser, __esModule: true, default: browser };
+});
 
 const mockRegisterDevice = jest.fn(async (..._args: unknown[]) => ({ registered: true, deviceId: 'dev_1' }));
 const mockUnregisterDevice = jest.fn(async (..._args: unknown[]) => true);
@@ -230,6 +259,7 @@ describe('useAlertsCoordinator', () => {
     mockCachedPushToken = null;
     pushRefreshSubscriber = null;
     localStorage.clear();
+    mockExtensionStorage.clear();
     useAlertsStore.getState().reset();
     registerPlatformNotificationSink(null);
     useWalletStore.setState({
@@ -1915,13 +1945,16 @@ describe('useAlertsCoordinator', () => {
 
   it('does not steal pending deep-link on Extension lock->unlock transition before Unlock reloads', async () => {
     (globalThis as { __mockCoordIsExtension?: boolean }).__mockCoordIsExtension = true;
+    const initialUrl = window.location.href;
+    const route = '/perps/position/BTC?action=add-margin';
+    window.history.replaceState(null, '', `/fullpage.html#${route}`);
     try {
       useWalletStore.setState({
         status: WalletStatus.Locked,
         currentAccount: { publicKey: 'pk_ext_lock', name: 'Ext' } as any
       });
       useAlertsStore.setState({ hydrated: true });
-      await setPendingAlertDeepLink({ route: '/perps/position/BTC?action=add-margin' });
+      await setPendingAlertDeepLink({ route });
 
       const { unmount } = render(<CoordinatorHarness />);
       await act(async () => {
@@ -1935,13 +1968,97 @@ describe('useAlertsCoordinator', () => {
         for (let i = 0; i < 6; i++) await Promise.resolve();
       });
 
-      expect(mockNavigate).not.toHaveBeenCalledWith('/perps/position/BTC?action=add-margin');
+      expect(mockNavigate).not.toHaveBeenCalled();
       const stored = await getStorageProvider().get([ALERTS_PENDING_DEEP_LINK_KEY]);
-      expect(stored[ALERTS_PENDING_DEEP_LINK_KEY]?.route).toBe('/perps/position/BTC?action=add-margin');
+      expect(stored[ALERTS_PENDING_DEEP_LINK_KEY]?.route).toBe(route);
       unmount();
     } finally {
       (globalThis as { __mockCoordIsExtension?: boolean }).__mockCoordIsExtension = false;
+      window.history.replaceState(null, '', initialUrl);
       await clearPendingAlertDeepLink();
+    }
+  });
+
+  it('settles a direct extension alert handoff in an already Ready tab', async () => {
+    const platform = globalThis as { __mockCoordIsExtension?: boolean };
+    platform.__mockCoordIsExtension = true;
+    const initialUrl = window.location.href;
+    const notifyRoute = '/perps/market/ETH';
+    window.history.replaceState(null, '', '/fullpage.html#/markets/spot');
+    useAlertsStore.setState({ hydrated: true });
+    const { unmount } = render(<CoordinatorHarness />);
+    try {
+      await act(async () => {
+        await Promise.resolve();
+      });
+      await setPendingAlertDeepLink({ route: notifyRoute, alertId: 'evt_ready_tab' });
+
+      act(() => {
+        window.history.replaceState(null, '', '#/settings');
+        window.dispatchEvent(new HashChangeEvent('hashchange'));
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      const stored = () => getStorageProvider().get([ALERTS_PENDING_DEEP_LINK_KEY]);
+      expect((await stored())[ALERTS_PENDING_DEEP_LINK_KEY]?.alertId).toBe('evt_ready_tab');
+
+      act(() => {
+        window.history.replaceState(null, '', `#${notifyRoute}`);
+        window.dispatchEvent(new HashChangeEvent('hashchange'));
+      });
+      await waitFor(async () => expect((await stored())[ALERTS_PENDING_DEEP_LINK_KEY]).toBeUndefined());
+      const repeat = await setPendingAlertDeepLink({
+        route: notifyRoute,
+        alertId: 'evt_same_url',
+        accountPublicKey: 'pk_other'
+      });
+      act(() => {
+        for (const listener of mockExtensionListeners) {
+          listener({ [ALERTS_PENDING_DEEP_LINK_KEY]: { newValue: repeat } }, 'local');
+        }
+      });
+      await waitFor(async () => expect((await stored())[ALERTS_PENDING_DEEP_LINK_KEY]).toBeUndefined());
+      expect(useAlertsStore.getState().pendingMismatchAccount).toBe('pk_other');
+      expect(mockNavigate).not.toHaveBeenCalled();
+    } finally {
+      unmount();
+      await clearPendingAlertDeepLink();
+      platform.__mockCoordIsExtension = false;
+      window.history.replaceState(null, '', initialUrl);
+    }
+  });
+
+  it('keeps a different pending alert when a Ready extension fullpage mounts at an existing route', async () => {
+    const platform = globalThis as { __mockCoordIsExtension?: boolean };
+    const initialUrl = window.location.href;
+    platform.__mockCoordIsExtension = true;
+    window.history.replaceState(null, '', '/fullpage.html#/markets/spot');
+    useAlertsStore.setState({ hydrated: true });
+    const pending = await setPendingAlertDeepLink({ route: '/perps/market/ETH', alertId: 'evt_for_another_route' });
+    const stored = async () =>
+      (await getStorageProvider().get([ALERTS_PENDING_DEEP_LINK_KEY]))[ALERTS_PENDING_DEEP_LINK_KEY];
+    expect(await stored()).toEqual(pending);
+
+    let mounted = render(<CoordinatorHarness />);
+    try {
+      await act(async () => {
+        await inStorageTurn(ALERTS_PENDING_DEEP_LINK_KEY, async () => {});
+      });
+      expect(await stored()).toEqual(pending);
+      expect(mockNavigate).not.toHaveBeenCalled();
+      expect(window.location.hash).toBe('#/markets/spot');
+
+      mounted.unmount();
+      window.history.replaceState(null, '', '#/perps/market/ETH');
+      mounted = render(<CoordinatorHarness />);
+      await waitFor(async () => expect(await stored()).toBeUndefined());
+      expect(mockNavigate).not.toHaveBeenCalled();
+    } finally {
+      mounted.unmount();
+      await clearPendingAlertDeepLink();
+      delete platform.__mockCoordIsExtension;
+      window.history.replaceState(null, '', initialUrl);
     }
   });
 

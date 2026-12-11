@@ -283,9 +283,10 @@ describe('Alert widgets & venue visibility', () => {
       const { rerender } = render(<AlertInboxCard item={base} onMarkRead={onMarkRead} onSnoozeRule={onSnoozeRule} />);
       fireEvent.click(screen.getByText('Margin Caution'));
       expect(onMarkRead).toHaveBeenCalledWith('card-1');
-      expect(mockNavigate).toHaveBeenCalledWith('/perps/position/ETH?action=add-margin');
+      expect(mockNavigate).toHaveBeenLastCalledWith('/perps/position/ETH?action=add-margin&alertId=card-1');
 
       fireEvent.click(screen.getByTestId('alert-inbox-action-card-1'));
+      expect(mockNavigate).toHaveBeenLastCalledWith('/perps/position/ETH?action=add-margin&alertId=card-1');
       fireEvent.click(screen.getByTestId('alert-inbox-snooze-card-1'));
       expect(onSnoozeRule).toHaveBeenCalledWith('rule-7', undefined);
 

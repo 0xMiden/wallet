@@ -78,11 +78,11 @@ describe('pending post-unlock alert deep-link store', () => {
       alertId: 'alrt_1',
       createdAt: now
     });
-    expect(saved?.route).toBe('/perps/position/BTC?action=add-margin');
+    expect(saved?.route).toBe('/perps/position/BTC?action=add-margin&alertId=alrt_1');
     expect('peekPendingAlertDeepLink' in pendingDeepLinkModule).toBe(false);
 
     const consumed = await consumePendingAlertDeepLink(now + 60_000);
-    expect(consumed?.route).toBe('/perps/position/BTC?action=add-margin');
+    expect(consumed?.route).toBe('/perps/position/BTC?action=add-margin&alertId=alrt_1');
     expect(await consumePendingAlertDeepLink(now + 60_000)).toBeNull();
   });
 
@@ -95,7 +95,10 @@ describe('pending post-unlock alert deep-link store', () => {
       const second = sibling.consumePendingAlertDeepLink(now);
       release();
 
-      expect(await Promise.all([first, second])).toEqual([entry, null]);
+      expect(await Promise.all([first, second])).toEqual([
+        { ...entry, route: '/perps/position/BTC?action=add-margin&alertId=alrt_once' },
+        null
+      ]);
     });
   });
 

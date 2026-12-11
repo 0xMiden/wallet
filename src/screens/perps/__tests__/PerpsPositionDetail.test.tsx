@@ -201,6 +201,7 @@ describe('PerpsPositionDetail', () => {
         1: { ...state.burnerSnapshots[0]!, burnerIndex: 1, address }
       }
     });
+    useAlertsStore.getState().reset();
     mockAlertLocation = { pathname: '/perps/position/BTC', search: '?action=add-margin&alertId=evt_old_margin' };
     render(<PerpsPositionDetail coin="BTC" />);
 
@@ -389,6 +390,51 @@ describe('PerpsPositionDetail', () => {
       }
     }
   );
+
+  it('waits for the scoped position snapshot before handling a cold Add Margin alert', () => {
+    const previousAccount = useWalletStore.getState().currentAccount;
+    const account = { ...previousAccount, publicKey: 'mid1acct' } as NonNullable<typeof previousAccount>;
+    const network = mockReadNetwork();
+    const scope = buildAlertScopeKey(account.publicKey, network);
+    const { markets, burnerSnapshots, burners, exposureChecking: previousChecking } = usePerpsStore.getState();
+    const pathname = '/perps/position/BTC';
+    const alertId = 'evt_cold_margin';
+    useAlertsStore.getState().reset();
+    useWalletStore.setState({ currentAccount: account });
+    usePerpsStore.setState({ markets, burners, burnerSnapshots: {}, exposureChecking: true });
+    useAlertsStore.getState().recordInboxItem(scope, {
+      id: alertId,
+      dedupKey: alertId,
+      notificationId: 105,
+      kind: 'liquidation_urgent',
+      severity: 'urgent',
+      category: 'perps',
+      accountPublicKey: account.publicKey,
+      network,
+      burnerAddress: burners[0]!.address,
+      route: `${pathname}?action=add-margin`,
+      createdAt: Date.now(),
+      redactedTitle: 'Position alert',
+      redactedBody: 'Open to review',
+      detailedTitle: 'Review margin',
+      detailedBody: 'Margin alert'
+    });
+    mockAlertLocation = { pathname, search: `?action=add-margin&alertId=${alertId}` };
+    const { unmount } = render(<PerpsPositionDetail coin="BTC" />);
+    try {
+      expect(navigate).not.toHaveBeenCalled();
+      expect(screen.queryByTestId('perps-margin-amount-input')).not.toBeInTheDocument();
+
+      act(() => usePerpsStore.setState({ burnerSnapshots, exposureChecking: false }));
+      expect(navigate).toHaveBeenCalledWith(pathname, HistoryAction.Replace);
+      expect(screen.getByTestId('perps-margin-amount-input')).toBeInTheDocument();
+    } finally {
+      unmount();
+      usePerpsStore.setState({ burnerSnapshots, exposureChecking: previousChecking });
+      useWalletStore.setState({ currentAccount: previousAccount });
+      useAlertsStore.getState().reset();
+    }
+  });
 
   it('disables Reverse in Close-Only Safe Mode while keeping Close enabled', () => {
     mockCloseOnly = true;

@@ -12,7 +12,7 @@ import {
   type RemoteAlertsEligibilityInput
 } from 'lib/alerts/api-client';
 import { ALERTS_EXTENSION_POLLER_STATE_KEY, ALERT_DEFAULT_SNOOZE_MS } from 'lib/alerts/constants';
-import { sanitizeAlertRoute } from 'lib/alerts/deep-link';
+import { bindMarginAlertRoute, sanitizeAlertRoute } from 'lib/alerts/deep-link';
 import {
   cacheAccountScopeRefs,
   notifyIngestedAlertEvent,
@@ -343,7 +343,7 @@ export async function resolveExtensionAlertClickRoute(notificationId: string): P
     if (!store.hydrated) {
       await store.hydrate();
     }
-    const safeRoute = sanitizeAlertRoute(target.route);
+    const safeRoute = bindMarginAlertRoute(target.route, target.alertId);
     const scope = buildAlertScopeKey(target.accountPublicKey, target.network);
     if (target.alertId) {
       useAlertsStore.getState().markInboxRead(scope, target.alertId);
@@ -406,7 +406,7 @@ export async function handleExtensionNotificationButtonClick(
     await flushAlertsPersistence();
     refreshBadgeForScope(scope);
   }
-  const safeRoute = sanitizeAlertRoute(target.primaryActionRoute ?? target.route);
+  const safeRoute = bindMarginAlertRoute(target.primaryActionRoute ?? target.route, target.alertId);
   if (safeRoute !== '/') {
     await setPendingAlertDeepLink({
       route: safeRoute,

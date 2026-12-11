@@ -1,6 +1,6 @@
 import { LocalNotifications } from '@capacitor/local-notifications';
-
 import { InAppBrowser } from '@miden/dapp-browser';
+
 import {
   dispatchAlertEvent,
   getAlertsRuntimeContext,
@@ -624,7 +624,10 @@ describe('native-notifications', () => {
       expect(navigate).toHaveBeenCalledWith('/');
     });
 
-    it('keeps the matching fallback alert pending while the wallet is locked', async () => {
+    it.each([
+      ['/alerts?tab=inbox', false],
+      ['/perps/position/BTC?action=add-margin', true]
+    ])('keeps the matching fallback alert pending while the wallet is locked on %s', async (route, opensMargin) => {
       const previous = getAlertsRuntimeContext();
       const owner = { accountPublicKey: 'pk_fallback', network: 'mainnet' };
       const scope = buildAlertScopeKey(owner.accountPublicKey, owner.network);
@@ -638,7 +641,6 @@ describe('native-notifications', () => {
       try {
         await initNativeNotifications();
         markMobileNavigationReady();
-        const route = '/alerts?tab=inbox';
         const delivered = await dispatchAlertEvent({
           ...owner,
           entityKey: 'fallback_margin',
@@ -658,7 +660,7 @@ describe('native-notifications', () => {
         await tap!({ notification });
         expect(navigate).not.toHaveBeenCalled();
         expect(await consumePendingAlertDeepLink()).toMatchObject({
-          route,
+          route: opensMargin ? `${route}&alertId=${delivered.item!.id}` : route,
           alertId: delivered.item!.id
         });
         expect(useAlertsStore.getState().inboxByScope[scope]?.[0]?.readAt).toEqual(expect.any(Number));
@@ -733,7 +735,7 @@ describe('native-notifications', () => {
       await initNativeNotifications();
 
       expect(mockPushConsumePendingAction).toHaveBeenCalledTimes(1);
-      expect(navigate).toHaveBeenCalledWith('/perps/position/BTC?action=add-margin');
+      expect(navigate).toHaveBeenCalledWith('/perps/position/BTC?action=add-margin&alertId=cold_1');
 
       const tokenRes = await registerForMobilePushToken();
       expect(tokenRes).toEqual({ token: 'apns_tok_123', supported: true });

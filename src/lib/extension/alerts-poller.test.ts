@@ -9,6 +9,7 @@ import {
   ALERTS_EXTENSION_POLLER_STATE_KEY,
   ALERTS_STORE_STORAGE_KEY
 } from 'lib/alerts/constants';
+import { consumePendingAlertDeepLink } from 'lib/alerts/pending-deep-link';
 import { buildAlertScopeKey, useAlertsStore } from 'lib/alerts/store';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
@@ -89,7 +90,8 @@ const mockIntercomRequest = jest.fn(async () => {
 });
 
 jest.mock('lib/store', () => ({
-  getIntercom: () => ({ request: mockIntercomRequest })
+  getIntercom: () => ({ request: mockIntercomRequest }),
+  useWalletStore: { getState: () => ({ currentAccount: undefined }) }
 }));
 
 jest.mock('lib/miden/back/actions', () => ({
@@ -761,7 +763,7 @@ describe('extension MV3 alerts poller & notification action router', () => {
     });
     expect(rule.id).toBe('ext_rule_1');
 
-    const notifId = await showExtensionRichAlertNotification({
+    const marginNotification = {
       notificationId: 400_123,
       title: 'Urgent position alert',
       body: 'Review margin.',
@@ -779,11 +781,25 @@ describe('extension MV3 alerts poller & notification action router', () => {
       accountPublicKey: 'pk_1',
       network: 'mainnet',
       silent: false
-    });
+    } satisfies Parameters<typeof showExtensionRichAlertNotification>[0];
+    const notifId = await showExtensionRichAlertNotification(marginNotification);
     expect(notifId).toBe('miden-alert-alrt_ext_1');
-    expect(mockNotifCreate).toHaveBeenCalled();
+    expect(mockNotifCreate).toHaveBeenCalledWith(
+      notifId,
+      expect.objectContaining({ buttons: [{ title: 'Add Margin' }, { title: 'Snooze 24h' }] }),
+      expect.any(Function)
+    );
 
-    expect(await resolveExtensionAlertClickRoute(notifId!)).toBe('/perps/position/BTC?action=add-margin');
+    const route = '/perps/position/BTC?action=add-margin&alertId=alrt_ext_1';
+    expect(await resolveExtensionAlertClickRoute(notifId!)).toBe(route);
+
+    const marginButtonId = await showExtensionRichAlertNotification(marginNotification);
+    expect(await handleExtensionNotificationButtonClick(marginButtonId!, 0)).toBe(route);
+    expect(await consumePendingAlertDeepLink()).toMatchObject({
+      route,
+      accountPublicKey: 'pk_1',
+      alertId: 'alrt_ext_1'
+    });
 
     // Re-create to verify buttonIndex 0 opens primary action & buttonIndex 1 snoozes without opening tab
     const id2 = await showExtensionRichAlertNotification({

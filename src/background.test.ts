@@ -473,19 +473,22 @@ describe('background.ts — core service-worker listeners', () => {
 
   it('handles notification action button clicks for deep links vs silent snooze', async () => {
     const wep = loadBackground({ target: 'chrome', chrome: makeChromeStub({}, 'resolve') });
-    mockHandleExtensionNotificationButtonClick
-      .mockResolvedValueOnce('/perps/BTC-USD?action=add-margin')
-      .mockResolvedValueOnce(null);
+    const notificationId = 'miden-alert-margin-1';
+    const route = '/perps/position/BTC?action=add-margin&alertId=margin-1';
+    mockHandleExtensionNotificationButtonClick.mockImplementation(async (_id, index) => (index === 0 ? route : null));
 
-    fire(wep.notifications.onButtonClicked, 'miden-alert-margin-1', 0);
+    fire(wep.notifications.onButtonClicked, notificationId, 0);
     await flush();
+    expect(mockHandleExtensionNotificationButtonClick).toHaveBeenNthCalledWith(1, notificationId, 0);
     expect(wep.tabs.create).toHaveBeenCalledWith({
-      url: 'chrome-extension://test-id/fullpage.html#/perps/BTC-USD?action=add-margin'
+      url: `chrome-extension://test-id/fullpage.html#${route}`
     });
 
     wep.tabs.create.mockClear();
-    fire(wep.notifications.onButtonClicked, 'miden-alert-margin-1', 1);
+    fire(wep.notifications.onButtonClicked, notificationId, 1);
     await flush();
+    expect(mockHandleExtensionNotificationButtonClick).toHaveBeenNthCalledWith(2, notificationId, 1);
+    expect(mockHandleExtensionNotificationButtonClick).toHaveBeenCalledTimes(2);
     expect(wep.tabs.create).not.toHaveBeenCalled();
   });
 
