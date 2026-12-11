@@ -1,14 +1,16 @@
 import React from 'react';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { mutate } from 'swr';
 
 import { HIDE_BALANCES_STORAGE_KEY } from 'lib/markets/hooks';
+import { preloadStorage, putToStorage } from 'lib/miden/front/storage';
 import { usePerpsStore } from 'lib/perps/store';
 import type { PerpsBurnerAccountSnapshot } from 'lib/perps/types';
 import { navigate } from 'lib/woozie';
 
 import { PerpsHomeStrip } from '../PerpsHomeStrip';
+
+jest.mock('lib/platform', () => ({ ...jest.requireActual('lib/platform'), isExtension: () => false }));
 
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string, vars?: Record<string, unknown>) => `${key}:${JSON.stringify(vars ?? {})}` })
@@ -52,8 +54,10 @@ const SNAP: PerpsBurnerAccountSnapshot = {
 };
 
 describe('PerpsHomeStrip', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     jest.clearAllMocks();
+    await putToStorage(HIDE_BALANCES_STORAGE_KEY, false);
+    await preloadStorage([HIDE_BALANCES_STORAGE_KEY]);
     usePerpsStore.setState({ loaded: false, hasAnyExposure: false, totalExposureUsd: 0, burnerSnapshots: {} });
   });
 
@@ -87,7 +91,6 @@ describe('PerpsHomeStrip', () => {
   });
 
   it('groups signed PnL while visible and removes amounts and sign styling while hidden', async () => {
-    await mutate(HIDE_BALANCES_STORAGE_KEY, false, { revalidate: false });
     const clearinghouse = SNAP.clearinghouse!;
     const row = clearinghouse.assetPositions[0]!;
     usePerpsStore.setState({
@@ -110,9 +113,7 @@ describe('PerpsHomeStrip', () => {
     expect(strip).toHaveTextContent('$1,540.25');
     expect(strip).toHaveTextContent('+$1,030.50');
 
-    await act(async () => {
-      await mutate(HIDE_BALANCES_STORAGE_KEY, true, { revalidate: false });
-    });
+    await act(() => putToStorage(HIDE_BALANCES_STORAGE_KEY, true));
 
     expect(strip).not.toHaveTextContent('$1,540.25');
     expect(strip).not.toHaveTextContent('+$1,030.50');
@@ -123,8 +124,7 @@ describe('PerpsHomeStrip', () => {
     ['0', '+$0.00'],
     ['0.001', '+$0.00'],
     ['-0.001', '-$0.00']
-  ])('preserves two decimals for small displayed PnL %s', async (pnl, expected) => {
-    await mutate(HIDE_BALANCES_STORAGE_KEY, false, { revalidate: false });
+  ])('preserves two decimals for small displayed PnL %s', (pnl, expected) => {
     const clearinghouse = SNAP.clearinghouse!;
     const row = clearinghouse.assetPositions[0]!;
     usePerpsStore.setState({

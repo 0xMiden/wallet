@@ -2,10 +2,14 @@ import React from 'react';
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
+import { HIDE_BALANCES_STORAGE_KEY } from 'lib/markets/hooks';
+import { preloadStorage, putToStorage } from 'lib/miden/front/storage';
 import { usePerpsStore } from 'lib/perps/store';
 import { goBack, HistoryAction, navigate } from 'lib/woozie';
 
 import { PerpsHistory } from '../PerpsHistory';
+
+jest.mock('lib/platform', () => ({ ...jest.requireActual('lib/platform'), isExtension: () => false }));
 
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -92,8 +96,10 @@ describe('PerpsHistory', () => {
     Element.prototype.scrollIntoView = jest.fn();
   });
 
-  beforeEach(() => {
+  beforeEach(async () => {
     jest.clearAllMocks();
+    await putToStorage(HIDE_BALANCES_STORAGE_KEY, false);
+    await preloadStorage([HIDE_BALANCES_STORAGE_KEY]);
     mockAccountPublicKey = 'mid1acct';
     mockFetchTransfers.mockResolvedValue([TRANSFER]);
     mockFetchFills.mockResolvedValue([FILL]);

@@ -1,9 +1,9 @@
 import React from 'react';
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { mutate } from 'swr';
 
 import { HIDE_BALANCES_STORAGE_KEY } from 'lib/markets/hooks';
+import { preloadStorage, putToStorage } from 'lib/miden/front/storage';
 import { scanNextPerpsBurnerBatch, scanPerpsBurners } from 'lib/perps/recovery/scanner';
 import { usePerpsStore } from 'lib/perps/store';
 import { WalletStatus } from 'lib/shared/types';
@@ -11,6 +11,8 @@ import { useWalletStore } from 'lib/store';
 import { goBack, HistoryAction, navigate } from 'lib/woozie';
 
 import { PerpsRecovery } from '../PerpsRecovery';
+
+jest.mock('lib/platform', () => ({ ...jest.requireActual('lib/platform'), isExtension: () => false }));
 
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -63,8 +65,10 @@ jest.mock('../usePerpsRuntime', () => ({
 }));
 
 describe('PerpsRecovery', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     jest.clearAllMocks();
+    await putToStorage(HIDE_BALANCES_STORAGE_KEY, false);
+    await preloadStorage([HIDE_BALANCES_STORAGE_KEY]);
     mockHistoryPosition = 1;
     mockAccountPublicKey = 'mid1acct';
     useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'mid1acct' } as never });
@@ -169,13 +173,13 @@ describe('PerpsRecovery', () => {
     expect(await screen.findByText('$42.50')).toBeVisible();
 
     try {
-      await act(() => mutate(HIDE_BALANCES_STORAGE_KEY, true, { revalidate: false }));
+      await act(() => putToStorage(HIDE_BALANCES_STORAGE_KEY, true));
       expect(screen.queryByText('$42.50')).not.toBeInTheDocument();
       expect(screen.getByText('••••••')).toBeVisible();
       expect(screen.getByText('perpsRecoveryFoundCount:{"count":1}')).toBeVisible();
       expect(screen.getByTestId('perps-recovery-scan-next')).toBeEnabled();
     } finally {
-      await act(() => mutate(HIDE_BALANCES_STORAGE_KEY, false, { revalidate: false }));
+      await act(() => putToStorage(HIDE_BALANCES_STORAGE_KEY, false));
     }
   });
 
