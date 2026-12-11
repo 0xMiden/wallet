@@ -559,7 +559,8 @@ test('compact launcher opens the real Command workspace and preserves a minimize
   const balanceLabelBox = await popup.getByTestId('balance-card-label').boundingBox();
   expect(launcherBox).not.toBeNull();
   expect(balanceLabelBox).not.toBeNull();
-  expect(launcherBox!.height).toBeGreaterThanOrEqual(48);
+  // Chromium can report an exact CSS-pixel dimension with a subpixel float error.
+  expect(Number(launcherBox!.height.toFixed(4))).toBeGreaterThanOrEqual(48);
   expect(launcherBox!.width).toBeCloseTo(launcherBox!.height, 0);
   expect(launcherBox!.x).toBeGreaterThan(balanceLabelBox!.x);
   await expect(popup.getByRole('button', { name: 'Open fullscreen' })).toHaveCount(1);
@@ -634,6 +635,7 @@ test('compact launcher opens the real Command workspace and preserves a minimize
   await command.setViewportSize({ width: 1600, height: 1000 });
   await captureCommand(command, info, 'command-dashboard-chart-1600x1000');
   await command.setViewportSize({ width: 390, height: 844 });
+  await chart.scrollIntoViewIfNeeded();
   await chart.hover({ position: { x: (await chart.boundingBox())!.width - 1, y: 1 } });
   await expect(week).toBeInViewport({ ratio: 1 });
   await expect(marker).toBeInViewport({ ratio: 1 });
