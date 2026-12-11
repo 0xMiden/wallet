@@ -1378,6 +1378,9 @@ describe('rewards/engine', () => {
     expect(pageCalls).toBe(2);
 
     // Fingerprint change bailout, refresh error catch, and claimQuest guards
+    const readStaleReceipts = jest.fn(async () => []);
+    const notifyStale = jest.fn(async () => ({}));
+    const previousSnapshot = useRewardsStore.getState().state;
     const flakyEngine = createRewardsEngine({
       now: () => SEASON_1_START_MS + 70_000,
       isMainnet: () => true,
@@ -1387,7 +1390,7 @@ describe('rewards/engine', () => {
       getBridgeSnapshot: () => makeBridgeSnapshot(),
       readMidenEvents: async () => [],
       readPendingActivity: async () => [],
-      readPersistedSeasonReceipts: async () => [],
+      readPersistedSeasonReceipts: readStaleReceipts,
       getSecondaryBurners: () => [],
       fetchBurnerFills: async () => [],
       canVerifyWasm: () => false,
@@ -1398,11 +1401,14 @@ describe('rewards/engine', () => {
       inTurn: async (_n, op) => op(),
       isWalletStored: async () => true,
       replaceSeasonReceipts: async () => {},
-      notify: async () => ({}),
+      notify: notifyStale,
       randomJitterMs: () => 0,
       waitMs: async () => {}
     });
     await flakyEngine.refresh();
+    expect(readStaleReceipts).not.toHaveBeenCalled();
+    expect(notifyStale).not.toHaveBeenCalled();
+    expect(useRewardsStore.getState().state).toBe(previousSnapshot);
 
     const errorEngine = createRewardsEngine({
       now: () => SEASON_1_START_MS + 70_000,

@@ -391,6 +391,17 @@ describe('background.ts — core service-worker listeners', () => {
     });
   });
 
+  it('opens Rewards when a seasonal notification is clicked', () => {
+    const wep = loadBackground({ target: 'firefox' });
+    const notificationId = 'rewards-tier-up-4001';
+
+    fire(wep.notifications.onClicked, notificationId);
+
+    expect(wep.notifications.clear).toHaveBeenCalledWith(notificationId);
+    expect(wep.runtime.getURL).toHaveBeenCalledWith('fullpage.html#/rewards');
+    expect(wep.tabs.create).toHaveBeenCalledWith({ url: 'chrome-extension://test-id/fullpage.html#/rewards' });
+  });
+
   it('warns when clearing the notification fails', async () => {
     const wep = loadBackground({ target: 'firefox' });
     const err = new Error('clear failed');
