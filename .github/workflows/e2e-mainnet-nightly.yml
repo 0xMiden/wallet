@@ -920,6 +920,8 @@ jobs:
           FEATURE_ELIGIBILITY_URL: ${{ vars.FEATURE_ELIGIBILITY_URL }}
           MIDEN_NETWORK: mainnet
           MIDEN_E2E_TEST: 'true'
+          # Hosted runners can have different egress locations. Keep this exception on the Markets test build.
+          MIDEN_E2E_SKIP_MARKETS_GEO: 'true'
           MIDEN_E2E_DISABLE_ENDPOINT_OVERRIDES: 'true'
           # The E2E network guard reads the baked network assignment before opening the browser.
           MODE_ENV: e2e
