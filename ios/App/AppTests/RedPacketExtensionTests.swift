@@ -433,6 +433,13 @@ final class RedPacketExtensionTests: XCTestCase {
         XCTAssertEqual(image.scale, 3.0)
     }
 
+    func testPackagedHostRegistersMessengerSchemes() throws {
+        let schemes = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "LSApplicationQueriesSchemes") as? [String])
+        for scheme in ["sms", "tg", "whatsapp"] {
+            XCTAssertTrue(schemes.contains(scheme), "Missing packaged share scheme: \(scheme)")
+        }
+    }
+
     func testSmsFallbackUrlPercentEncodesClaimFragmentAndDelimiters() throws {
         let body = "Bread Red Packet: 3 USDCx\nhttps://bread.miden.xyz/claim#v=1&p=AQID+abc="
         let smsUrl = try XCTUnwrap(MessengerSharePlugin.buildSmsFallbackUrl(body: body))
