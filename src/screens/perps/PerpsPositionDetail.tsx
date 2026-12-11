@@ -61,7 +61,8 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
 
   useRefreshBurnerSnapshot(activeBurner?.index, refreshSnapshot);
 
-  if (!position || !market || !activeBurner) {
+  const sziNum = Number(position?.szi);
+  if (!position || !market || !activeBurner || !Number.isFinite(sziNum) || sziNum === 0) {
     return (
       <SubPageLayout
         data-testid="perps-position"
@@ -76,7 +77,6 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
     );
   }
 
-  const sziNum = Number(position.szi);
   const isLong = sziNum > 0;
   const markPx = mids[coin] ?? market.markPx;
   const pnl = Number(position.unrealizedPnl);
