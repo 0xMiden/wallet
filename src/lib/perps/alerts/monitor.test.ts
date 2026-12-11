@@ -154,6 +154,31 @@ describe('perps privacy-preserving alert monitor', () => {
     expect(fallbackAlert.body).toBe('Open Bread to review margin health.');
   });
 
+  it('waits for a live liquidation quote before notifying', () => {
+    const notify = jest.fn();
+    const monitor = buildPerpsAlertMonitor({ notify });
+    const state = makeClearinghouse('96');
+
+    monitor.evaluateClearinghouse(state, {});
+    expect(notify).not.toHaveBeenCalled();
+
+    monitor.evaluateClearinghouse(state, { BTC: '100' });
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenCalledWith(expect.objectContaining({ kind: 'liquidation-urgent' }));
+  });
+
+  it('keeps the liquidation cooldown when the live quote is missing', () => {
+    const notify = jest.fn();
+    const monitor = buildPerpsAlertMonitor({ notify, getNow: () => 1_000 });
+    const state = makeClearinghouse('96', '120');
+
+    monitor.evaluateClearinghouse(state, { BTC: '100' });
+    monitor.evaluateClearinghouse(state, {});
+    monitor.evaluateClearinghouse(state, { BTC: '100' });
+
+    expect(notify).toHaveBeenCalledTimes(1);
+  });
+
   it('isolates liquidation cooldowns per burnerScope and caps seenFillIds FIFO', () => {
     let now = 2_000_000;
     const notify = jest.fn();
@@ -222,9 +247,19 @@ describe('perps privacy-preserving alert monitor', () => {
         }
       ]
     };
-    monitor.evaluateClearinghouse(twoAssetState, { BTC: '100', ETH: '100' });
+    const quotes = { BTC: '100', ETH: '100' };
+    monitor.evaluateClearinghouse(twoAssetState, quotes);
     expect(notify).toHaveBeenCalledTimes(2);
     expect(notify.mock.calls[0]![0].idOffset).not.toBe(notify.mock.calls[1]![0].idOffset);
+
+    const reversedNotify = jest.fn();
+    buildPerpsAlertMonitor({ notify: reversedNotify }).evaluateClearinghouse(
+      { ...twoAssetState, assetPositions: [...twoAssetState.assetPositions].reverse() },
+      quotes
+    );
+    expect(reversedNotify.mock.calls.map(([alert]) => [alert.route, alert.idOffset])).toEqual(
+      notify.mock.calls.map(([alert]) => [alert.route, alert.idOffset]).reverse()
+    );
   });
 
   it('resolves mixed-case mids keys case-insensitively during clearinghouse checks', () => {

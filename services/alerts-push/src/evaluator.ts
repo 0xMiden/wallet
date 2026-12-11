@@ -252,9 +252,8 @@ async function boundedMarketJson<T>(
   const remainingMs = deadlineMs - Date.now();
   if (remainingMs <= 0) throw new MarketBudgetDeferred();
   const signal = AbortSignal.timeout(Math.max(1, Math.min(MARKET_FETCH_TIMEOUT_MS, remainingMs)));
-  let response: Response | undefined;
   try {
-    response = await fetchImpl(url, { redirect: 'manual', ...init, signal });
+    const response = await fetchImpl(url, { redirect: 'manual', ...init, signal });
     if (response.status >= 500 || response.status === 429) signals.providerFailure = true;
     return { status: response.status, body: response.ok ? await response.json<T>() : undefined };
   } catch (error) {
@@ -265,7 +264,7 @@ async function boundedMarketJson<T>(
     ) {
       throw new MarketBudgetDeferred();
     }
-    if (!response || !(error instanceof SyntaxError)) signals.providerFailure = true;
+    signals.providerFailure = true;
     throw error;
   }
 }
@@ -312,6 +311,12 @@ function recordPriorityTask(
   return true;
 }
 
+function ruleLifecycle(rule: RuleRecord, nowMs: number): 'expired' | 'snoozed' | 'ready' {
+  if (typeof rule.expires_at === 'number' && nowMs >= rule.expires_at) return 'expired';
+  if (typeof rule.snoozed_until === 'number' && nowMs < rule.snoozed_until) return 'snoozed';
+  return 'ready';
+}
+
 async function resolveCronMarketDataInternal(
   rules: RuleRecord[],
   fetchImpl: typeof fetch = fetch,
@@ -340,6 +345,7 @@ async function resolveCronMarketDataInternal(
 
   for (let idx = 0; idx < rules.length; idx += 1) {
     const rule = rules[idx]!;
+    if (ruleLifecycle(rule, nowMs) !== 'ready') continue;
     let p: Record<string, unknown>;
     try {
       p = JSON.parse(rule.params_json) as Record<string, unknown>;
@@ -463,7 +469,7 @@ async function resolveCronMarketDataInternal(
     const signals = createLookupSignals();
     try {
       const { body: ch } = await boundedMarketJson<{
-        assetPositions?: Array<{ position?: { coin?: string; szi?: string; entryPx?: string; liquidationPx?: string | null } }>;
+        assetPositions?: Array<{ position?: { coin?: string; szi?: string; liquidationPx?: string | null } }>;
       }>(
         fetchImpl,
         signals,
@@ -480,15 +486,15 @@ async function resolveCronMarketDataInternal(
       for (const item of ch.assetPositions ?? []) {
         const pos = item.position;
         const coin = pos?.coin?.trim();
-        const upperCoin = coin?.toUpperCase();
+        if (!coin) continue;
         const szi = Number(pos?.szi);
         const liq = Number(pos?.liquidationPx);
-        const refPx = out.perpsMidsByNetwork?.[net]?.[upperCoin ?? ''] ?? Number(pos?.entryPx);
-        if (!coin || !Number.isFinite(szi) || szi === 0 || !Number.isFinite(liq) || liq <= 0 || !Number.isFinite(refPx) || refPx <= 0) {
+        const markPx = out.perpsPricesByNetwork?.[net]?.[coin.toUpperCase()]?.mark;
+        if (markPx === undefined || !Number.isFinite(szi) || szi === 0 || !Number.isFinite(liq) || liq <= 0) {
           continue;
         }
-        const diff = szi > 0 ? refPx - liq : liq - refPx;
-        list.push({ coin, distancePct: Math.max(0, (diff / refPx) * 100) });
+        const diff = szi > 0 ? markPx - liq : liq - markPx;
+        list.push({ coin, distancePct: Math.max(0, (diff / markPx) * 100) });
       }
       out.perpsPositionsByNetwork[net]![burner] = list;
     } catch (error) {
@@ -1438,7 +1444,8 @@ export async function evaluateActiveRules(
       let pageStoppedEarly = false;
       for (let ruleIdx = 0; ruleIdx < rules.length; ruleIdx += 1) {
         const rule = rules[ruleIdx]!;
-        const unresolved = Boolean(leaseToken && resolution.isRuleUnresolved(rule));
+        const lifecycle = ruleLifecycle(rule, nowMs);
+        const unresolved = Boolean(leaseToken && lifecycle === 'ready' && resolution.isRuleUnresolved(rule));
         if (
           leaseToken &&
           (unresolved ||
@@ -1451,7 +1458,7 @@ export async function evaluateActiveRules(
           break;
         }
         try {
-          if (typeof rule.expires_at === 'number' && nowMs >= rule.expires_at) {
+          if (lifecycle === 'expired') {
             if (rule.kind === 'one_click_settlement') {
               if (await writeGuarded('DELETE FROM rules WHERE profile_id = ? AND rule_id = ?', [rule.profile_id, rule.rule_id], rule)) {
                 hardDeleted += 1;
@@ -1462,9 +1469,7 @@ export async function evaluateActiveRules(
             continue;
           }
 
-          if (typeof rule.snoozed_until === 'number' && nowMs < rule.snoozed_until) {
-            continue;
-          }
+          if (lifecycle === 'snoozed') continue;
 
           const params = JSON.parse(rule.params_json) as Record<string, unknown>;
           const insideCooldown =

@@ -415,6 +415,7 @@ export const QuickAlertDrawer: FC<QuickAlertDrawerProps> = ({ open, onOpenChange
           }
         });
       } else {
+        const priceBasis = editingRule?.kind === 'perps_price_target' ? editingRule.params.priceBasis : 'mark';
         commitRule({
           kind: 'perps_price_target',
           category: 'perps',
@@ -425,7 +426,7 @@ export const QuickAlertDrawer: FC<QuickAlertDrawerProps> = ({ open, onOpenChange
             coin: target.coin.trim(),
             direction,
             targetPrice: targetPriceNum.toString(),
-            priceBasis: 'mark',
+            ...(priceBasis === undefined ? {} : { priceBasis }),
             repeat
           }
         });

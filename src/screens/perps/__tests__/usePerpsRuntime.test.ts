@@ -3,9 +3,10 @@ import React from 'react';
 import { act, render, renderHook, waitFor } from '@testing-library/react';
 
 import { PageActiveContext } from 'app/layouts/page-active';
-import { ALERT_FILL_COALESCE_WINDOW_MS } from 'lib/alerts/constants';
+import { ALERT_FILL_COALESCE_WINDOW_MS, ALERTS_STORE_STORAGE_KEY } from 'lib/alerts/constants';
 import { registerPlatformNotificationSink } from 'lib/alerts/dispatcher';
 import { flushAlertsPersistence, useAlertsStore } from 'lib/alerts/store';
+import { inStorageTurn } from 'lib/miden/front/storage';
 import { usePerpsStore } from 'lib/perps/store';
 import { resetFetchUserRoleRateLimiterForTests } from 'lib/perps/use-perps-exposure-bootstrap';
 import type { buildPerpsWsManager, PerpsWsManager } from 'lib/perps/ws-manager';
@@ -270,6 +271,39 @@ describe('usePerpsRuntime', () => {
       unmount();
       mockBuildPerpsWsManager.mockImplementation(() => createMockWsManager());
     }
+  });
+
+  it('publishes a fresh disconnected feed after the last runtime unmounts', async () => {
+    const view = renderHook(() => usePerpsRuntime());
+    await waitFor(() => expect(mockBuildPerpsWsManager).toHaveBeenCalled());
+    const options = mockBuildPerpsWsManager.mock.calls[0]![0];
+    act(() => {
+      options.onStatusChange?.('connected');
+      options.onStaleChange?.(true);
+    });
+    expect(usePerpsStore.getState()).toMatchObject({ wsStatus: 'connected', feedStale: true });
+
+    view.unmount();
+
+    expect(usePerpsStore.getState()).toMatchObject({ wsStatus: 'disconnected', feedStale: false });
+  });
+
+  it('keeps the replacement runtime feed when the older socket reports or unmounts', async () => {
+    const older = renderHook(() => usePerpsRuntime());
+    const newer = renderHook(() => usePerpsRuntime());
+    await waitFor(() => expect(mockBuildPerpsWsManager).toHaveBeenCalledTimes(2));
+    const olderOptions = mockBuildPerpsWsManager.mock.calls[0]![0];
+    const newerOptions = mockBuildPerpsWsManager.mock.calls[1]![0];
+    act(() => {
+      newerOptions.onStatusChange?.('connected');
+      newerOptions.onStaleChange?.(false);
+      olderOptions.onStatusChange?.('disconnected');
+      olderOptions.onStaleChange?.(true);
+    });
+    older.unmount();
+
+    expect(usePerpsStore.getState()).toMatchObject({ wsStatus: 'connected', feedStale: false });
+    newer.unmount();
   });
 
   it('hydrates snapshots for all listed burners after perpsListBurners resolves and refreshes on burner switch', async () => {
@@ -807,7 +841,6 @@ describe('usePerpsRuntime', () => {
         if (transition === 'switches networks') {
           act(() => {
             mockNetwork = 'mainnet';
-            usePerpsStore.getState().resetOnLock();
           });
         }
 
@@ -829,6 +862,68 @@ describe('usePerpsRuntime', () => {
         await flushAlertsPersistence();
         mockNetwork = 'mainnet';
         jest.useRealTimers();
+      }
+    }
+  );
+
+  it.each(['fill', 'liquidation-urgent'])(
+    'drops a Perps %s queued behind storage when the wallet changes network',
+    async kind => {
+      const previousPreferences = useAlertsStore.getState().preferences;
+      const sink = jest.fn(async () => {});
+      registerPlatformNotificationSink(sink);
+      useAlertsStore.getState().setPreferences({
+        enabled: true,
+        categories: { ...previousPreferences.categories, perps: true },
+        quietHours: { ...previousPreferences.quietHours, enabled: false }
+      });
+      mockNetwork = 'testnet';
+      const scope = 'mid1acct:testnet';
+      const body = `Queued ${kind}`;
+      const view = renderHook(() => usePerpsRuntime());
+      let enter!: () => void;
+      let release!: () => void;
+      const entered = new Promise<void>(resolve => {
+        enter = resolve;
+      });
+      const barrier = new Promise<void>(resolve => {
+        release = resolve;
+      });
+      const blocker = inStorageTurn(ALERTS_STORE_STORAGE_KEY, async () => {
+        enter();
+        await barrier;
+      });
+      try {
+        await entered;
+        expect(capturedAlertNotify).toEqual(expect.any(Function));
+        act(() => {
+          capturedAlertNotify!({
+            kind,
+            idOffset: 810,
+            title: 'Queued alert',
+            body,
+            route: '/perps/position/TEST'
+          });
+          mockNetwork = 'mainnet';
+        });
+        release();
+        await blocker;
+        await inStorageTurn(ALERTS_STORE_STORAGE_KEY, async () => undefined);
+        await inStorageTurn(ALERTS_STORE_STORAGE_KEY, async () => undefined);
+
+        expect(useAlertsStore.getState().inboxByScope[scope]?.some(item => item.detailedBody === body) ?? false).toBe(
+          false
+        );
+        expect(sink).not.toHaveBeenCalled();
+      } finally {
+        release();
+        await blocker;
+        view.unmount();
+        usePerpsStore.getState().resetOnLock();
+        registerPlatformNotificationSink(null);
+        useAlertsStore.getState().setPreferences(previousPreferences);
+        await flushAlertsPersistence();
+        mockNetwork = 'mainnet';
       }
     }
   );

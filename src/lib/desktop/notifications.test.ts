@@ -189,6 +189,44 @@ describe('desktop Tauri notifications bridge', () => {
     expect(mockInvoke).toHaveBeenCalledWith('alerts_show_notification', expect.anything());
   });
 
+  it.each(['private', 'rich'] as const)('uses %s copy after the desktop bridge loads', async privacyMode => {
+    await initDesktopAlertsBridge();
+    useAlertsStore.getState().setPreferences({ enabled: true, privacyMode: 'rich' });
+    const item = ingestRemoteInboxItem(
+      {
+        id: 'desktop-privacy-alert',
+        kind: 'price_target',
+        category: 'prices',
+        severity: 'normal',
+        redactedTitle: 'Price alert',
+        redactedBody: 'Open Bread',
+        route: '/alerts'
+      },
+      null,
+      { accountPublicKey: 'pk_desk', network: 'mainnet' }
+    );
+    const detailedTitle = 'MIDEN crossed the threshold';
+    const detailedBody = 'The public market price moved.';
+
+    await notifyIngestedAlertEvent(
+      { ...item, detailedTitle, detailedBody },
+      {
+        isPublicMarketAlert: true,
+        canDeliver: () => {
+          void Promise.resolve().then(() => useAlertsStore.getState().setPreferences({ privacyMode }));
+          return true;
+        }
+      }
+    );
+
+    expect(mockInvoke).toHaveBeenCalledWith('alerts_show_notification', {
+      payload: expect.objectContaining({
+        title: privacyMode === 'private' ? 'Price alert' : detailedTitle,
+        body: privacyMode === 'private' ? 'Open Bread' : detailedBody
+      })
+    });
+  });
+
   it('calls handleDesktopSnoozeEvent safely on missing payload or rule', async () => {
     await expect(handleDesktopSnoozeEvent(undefined)).resolves.toBeUndefined();
     await expect(handleDesktopSnoozeEvent({ alertId: 'missing' })).resolves.toBeUndefined();

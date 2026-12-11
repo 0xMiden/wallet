@@ -1,3 +1,5 @@
+import { gcm } from '@noble/ciphers/aes';
+
 import { encryptAlertPayloadEnvelope, generateAlertsE2eeKeyPair } from './__tests__/e2ee-test-helper';
 import { ALERTS_STORE_STORAGE_KEY } from './constants';
 import * as cryptoModule from './crypto';
@@ -9,6 +11,11 @@ import {
   isValidAlertsE2eeSecretKey,
   toBase64Url
 } from './crypto';
+
+jest.mock('@noble/ciphers/aes', () => {
+  const actual = jest.requireActual<typeof import('@noble/ciphers/aes')>('@noble/ciphers/aes');
+  return { ...actual, gcm: jest.fn(actual.gcm) };
+});
 
 function decodeB64(b64: string): Uint8Array {
   const bin = atob(b64);
@@ -38,6 +45,22 @@ describe('alerts E2EE X25519-HKDF-AES-256-GCM envelope', () => {
     const decrypted = decryptAlertPayloadEnvelope(envelope, priv, ctx);
     expect(decrypted).toEqual(payload);
     expect(ALERTS_STORE_STORAGE_KEY).toBeTruthy();
+  });
+
+  it('decodes valid Unicode and rejects invalid UTF-8 after authentication', () => {
+    const key = generateAlertsE2eeSecretKey();
+    const payload = { detailedTitle: 'Café' };
+    const envelope = encryptAlertPayloadEnvelope(payload, fromBase64Url(alertsE2eePublicKeyFromSecret(key)), ctx);
+    const validPlaintext = new TextEncoder().encode(JSON.stringify(payload));
+    const invalidPlaintext = new TextEncoder().encode('{"detailedTitle":"?"}');
+    invalidPlaintext[invalidPlaintext.indexOf(0x3f)] = 0xff;
+
+    const opened = jest.fn().mockReturnValueOnce(validPlaintext).mockReturnValueOnce(invalidPlaintext);
+    jest.mocked(gcm).mockReturnValueOnce({ encrypt: jest.fn(), decrypt: opened });
+    expect(decryptAlertPayloadEnvelope(envelope, key, ctx)).toEqual(payload);
+    jest.mocked(gcm).mockReturnValueOnce({ encrypt: jest.fn(), decrypt: opened });
+    expect(() => decryptAlertPayloadEnvelope(envelope, key, ctx)).toThrow(/utf-8/i);
+    expect(opened).toHaveBeenCalledTimes(2);
   });
 
   it('fails closed on tampered ciphertext, wrong context AAD, wrong key, malformed envelope, or degenerate keys', () => {

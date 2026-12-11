@@ -339,7 +339,7 @@ describe('alerts API client & triple-gate zero egress', () => {
         text: async () => JSON.stringify({ items: [{ id: 'ev1' }], profileId: 'p1' })
       })
       .mockResolvedValueOnce({ ok: true, status: 200, text: async () => '{}' })
-      .mockResolvedValueOnce({ ok: true, status: 200, text: async () => '{}' });
+      .mockResolvedValueOnce({ ok: true, status: 200, text: async () => '{"deleted":true}' });
 
     const syncRes = await client.syncRules(enabledCtx, [
       {
@@ -927,6 +927,7 @@ describe('alerts API client & triple-gate zero egress', () => {
         }
         return { ok: true, status: 200, text: async () => '{}' };
       }
+      if (method === 'DELETE') return { ok: true, status: 200, text: async () => '{"deleted":true}' };
       return { ok: true, status: 200, text: async () => '{}' };
     });
 
@@ -1078,6 +1079,7 @@ describe('alerts API client & triple-gate zero egress', () => {
       if (method === 'DELETE') {
         delStarted();
         await delPromise;
+        return { ok: true, status: 200, text: async () => '{"deleted":true}' };
       }
       return { ok: true, status: 200, text: async () => '{}' };
     });
@@ -1125,6 +1127,7 @@ describe('alerts API client & triple-gate zero egress', () => {
           return json({ accessToken: 'token-' + suffix, expiresIn: 600, profileId: 'p-' + suffix });
         }
         inboxRequests.push({ endpoint, authorization: new Headers(init?.headers).get('authorization') });
+        if (init?.method === 'DELETE') return json({ deleted: true });
         return json({ items: [{ id: 'event-' + suffix }] });
       };
       const client = new AlertsApiClient({
@@ -1286,16 +1289,19 @@ describe('alerts API client & triple-gate zero egress', () => {
       beforeLoginResponse,
       beforeFirstPutResponse,
       endpointAvailable = () => true,
-      waitForDelete
+      waitForDelete,
+      acknowledgeCleanup = () => true
     }: {
       profileDeleteStatus?: number;
       beforeLoginResponse?: () => void;
       beforeFirstPutResponse?: () => void;
       endpointAvailable?: (endpoint: string) => boolean;
       waitForDelete?: (endpoint: string, signal?: AbortSignal | null) => Promise<void>;
+      acknowledgeCleanup?: () => boolean;
     } = {}) {
       const requests: string[] = [];
       const deletes: Array<{ endpoint: string; path: string; authorization: string | null }> = [];
+      const cleanupRedirectModes: Array<RequestRedirect | undefined> = [];
       const deviceIds: string[] = [];
       let releaseFirstPut: (() => void) | undefined;
       const firstPut = new Promise<void>(resolve => {
@@ -1331,13 +1337,15 @@ describe('alerts API client & triple-gate zero egress', () => {
           return json({ registrationId });
         }
         if (method === 'DELETE') {
+          cleanupRedirectModes.push(init?.redirect);
           deletes.push({
             endpoint: url.origin,
             path: url.pathname,
             authorization: new Headers(init?.headers).get('authorization')
           });
           await waitForDelete?.(url.origin, init?.signal);
-          if (url.pathname === '/v1/profile') return json({}, profileDeleteStatus);
+          const status = url.pathname === '/v1/profile' ? profileDeleteStatus : 200;
+          return json(acknowledgeCleanup() ? { deleted: true } : {}, status);
         }
         return json({});
       };
@@ -1357,6 +1365,7 @@ describe('alerts API client & triple-gate zero egress', () => {
         client,
         requests,
         deletes,
+        cleanupRedirectModes,
         deviceIds,
         firstPutStarted,
         releaseFirstPut: () => releaseFirstPut?.()
@@ -1571,6 +1580,33 @@ describe('alerts API client & triple-gate zero egress', () => {
         { endpoint: endpointA, path: '/v1/devices/dev_a', authorization: 'Bearer token-alerts-a.example' }
       ]);
       expect(useAlertsStore.getState().remoteSyncState.retiredDevices).toEqual([foreign]);
+    });
+
+    it.each(['active profile', 'retired device'])('keeps the %s binding until cleanup is acknowledged', async target => {
+      let acknowledged = false;
+      const { client, cleanupRedirectModes, releaseFirstPut } = setup({ acknowledgeCleanup: () => acknowledged });
+      releaseFirstPut();
+      if (target === 'active profile') {
+        await client.registerDevice(context(endpointA), { privacyMode: 'private', accountPublicKey: 'pk_a' });
+      } else {
+        useAlertsStore.getState().setRemoteSyncState({
+          retiredDevices: [
+            { id: 'retired-a', endpoint: endpointA, deviceId: 'dev_a', vaultPublicKey: 'fixture-public-key' }
+          ]
+        });
+      }
+      const { retiredDevices, ...before } = useAlertsStore.getState().remoteSyncState;
+
+      await expect(client.deleteRemoteProfileBestEffort(makeSnapshot(true, endpointA))).resolves.toBe(false);
+      const current = useAlertsStore.getState().remoteSyncState;
+      expect(current).toMatchObject(before);
+      expect(current.retiredDevices ?? []).toEqual(retiredDevices ?? []);
+
+      acknowledged = true;
+      await expect(client.deleteRemoteProfileBestEffort(makeSnapshot(true, endpointA))).resolves.toBe(true);
+      expect(cleanupRedirectModes).toEqual(['error', 'error']);
+      expect(useAlertsStore.getState().remoteSyncState.registeredEndpoint).toBeUndefined();
+      expect(useAlertsStore.getState().remoteSyncState.retiredDevices ?? []).toEqual([]);
     });
 
     it('cleans up the active Alerts profile before a stalled retired endpoint uses the one reset deadline', async () => {

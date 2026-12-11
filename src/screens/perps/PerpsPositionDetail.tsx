@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 
 import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
 import { Icon, IconName } from 'app/icons/v2';
+import { usePageActive } from 'app/layouts/page-active';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import { Button, ButtonVariant, Card, MetricCard, Notice, Pill, PositionHealthBar } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
@@ -85,6 +86,7 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
   const handleBack = useBackWithFallback('/markets/perps');
   const { t } = useTranslation();
   const { closeOnly, accountPublicKey, exchangeClient, refreshSnapshot } = usePerpsRuntime();
+  const pageActive = usePageActive();
   const command = useFlowPresentation() === 'command';
   const hideBalances = useHideBalances();
 
@@ -166,6 +168,7 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
 
   const sziNum = Number(position?.szi);
   useEffect(() => {
+    if (!pageActive) return;
     const rawRoute = `${location.pathname}${location.search ?? ''}`;
     const parsed = parseAlertDeepLink(rawRoute);
     if (parsed.alertId) {
@@ -250,6 +253,7 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
     market,
     markInboxRead,
     networkName,
+    pageActive,
     position,
     sziNum,
     walletAccountPublicKey
@@ -262,6 +266,7 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
   const drawerBurner = alertMarginLive ? provenBurner : activeBurner;
   const drawerPosition = alertMarginLive ? provenPosition : position;
   const markPx = lookupPerpsMid(mids, resolvedCoin, coin) ?? market?.markPx ?? '0';
+  const alertMarkPrice = Number(market?.markPx);
   const positionDrawers =
     market && drawerBurner && drawerPosition && (!alertMarginProof || alertMarginLive) ? (
       <>
@@ -515,7 +520,7 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
         target={{
           kind: 'perps',
           coin: resolvedCoin,
-          currentPrice: Number.isFinite(Number(markPx)) && Number(markPx) > 0 ? Number(markPx) : undefined
+          currentPrice: Number.isFinite(alertMarkPrice) && alertMarkPrice > 0 ? alertMarkPrice : undefined
         }}
       />
     </SubPageLayout>

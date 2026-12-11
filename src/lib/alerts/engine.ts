@@ -267,14 +267,14 @@ export function evaluateSpotPctRule(
 
 export function evaluatePerpsPriceRule(
   rule: AlertRuleBase<'perps_price_target'>,
-  midPrice: number | undefined,
+  observedPrice: number | undefined,
   quoteUpdatedAtMs: number | undefined,
   armed: boolean,
   nowMs = Date.now()
 ): RuleEvaluationOutput {
   const lifecycle = isRuleInactiveOrSnoozed(rule, nowMs);
   if (lifecycle === 'expired') return { dispatch: null, nextArmed: armed, nextStatus: 'expired' };
-  if (lifecycle === 'skip' || midPrice === undefined || isQuoteStale(quoteUpdatedAtMs, nowMs)) {
+  if (lifecycle === 'skip' || observedPrice === undefined || isQuoteStale(quoteUpdatedAtMs, nowMs)) {
     return { dispatch: null, nextArmed: armed };
   }
 
@@ -285,19 +285,19 @@ export function evaluatePerpsPriceRule(
   const crossing = evaluateThresholdCrossing({
     direction: params.direction,
     target,
-    currentPrice: midPrice,
+    currentPrice: observedPrice,
     armed,
     repeat
   });
 
   if (!crossing.triggered) {
-    return { dispatch: null, nextArmed: crossing.nextArmed, observedPrice: midPrice };
+    return { dispatch: null, nextArmed: crossing.nextArmed, observedPrice };
   }
 
   const route = sanitizeAlertRoute(`/perps/market/${coin}?action=trade&alertId=${rule.id}`);
   const verb = params.direction === 'above' ? 'crossed above' : 'dropped below';
   const formattedTarget = formatAlertPrice(target);
-  const formattedMid = formatAlertPrice(midPrice);
+  const formattedObserved = formatAlertPrice(observedPrice);
   const perpsTitleKey = params.direction === 'above' ? 'alertsEnginePerpsAboveTitle' : 'alertsEnginePerpsBelowTitle';
   const entityKey = `perps_price:${rule.id}`;
 
@@ -317,10 +317,17 @@ export function evaluatePerpsPriceRule(
         coin,
         target: formattedTarget
       }),
-      detailedBody: tAlert('alertsEnginePerpsPriceBody', `${coin}-PERP mark price is ${formattedMid} USD.`, {
-        coin,
-        price: formattedMid
-      }),
+      detailedBody:
+        params.priceBasis === 'mark'
+          ? tAlert('alertsEnginePerpsPriceBody', `${coin}-PERP mark price is ${formattedObserved} USD.`, {
+              coin,
+              price: formattedObserved
+            })
+          : tAlert(
+              'alertsEnginePriceBody',
+              `${coin}-PERP is now ${formattedObserved} (target ${formattedTarget} USD).`,
+              { symbol: `${coin}-PERP`, current: formattedObserved, target: formattedTarget }
+            ),
       route,
       primaryAction: {
         id: 'trade',
@@ -333,7 +340,7 @@ export function evaluatePerpsPriceRule(
     },
     nextArmed: crossing.nextArmed,
     nextStatus: repeat ? 'active' : 'triggered',
-    observedPrice: midPrice
+    observedPrice
   };
 }
 

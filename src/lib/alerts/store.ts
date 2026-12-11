@@ -31,6 +31,7 @@ import type {
 export interface DedupLedgerEntry {
   timestamp: number;
   severity: AlertSeverity;
+  expiresAt?: number;
 }
 
 export interface AlertsDeviceRetirement {
@@ -86,7 +87,7 @@ type AlertsData = Omit<
   pendingMismatchAccount: string | null;
 };
 type AlertsMutation = (state: AlertsData) => Partial<AlertsData> | undefined;
-type ObservedRule = Pick<AlertRule, 'id' | 'clientRevision' | 'armRevision' | 'status'>;
+type ObservedRule = Pick<AlertRule, 'id' | 'clientRevision' | 'armRevision' | 'status' | 'triggerCount'>;
 type InboxSnoozeEvent = Pick<AlertInboxItem, 'ruleId' | 'ruleArmRev' | 'createdAt'>;
 type RuleOutcomePatch = Partial<
   Pick<AlertRule, 'status' | 'triggerCount' | 'lastTriggeredAt' | 'lastEvaluatedAt' | 'lastObservedPrice' | 'updatedAt'>
@@ -164,7 +165,9 @@ export interface AlertsStoreState {
 }
 
 const MAX_DEDUP_ENTRIES = 400;
+const MAX_PENDING_REMOTE_INBOX_NOTIFICATIONS = 400;
 const DEDUP_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+const MAX_SETTLEMENT_DEDUP_MS = 365 * 24 * 60 * 60 * 1000;
 let alertsStorageListenerReady = false;
 const alertsStorageWriterId = `writer_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
 let alertsStorageWriteSeq = 0;
@@ -293,12 +296,44 @@ function pruneRulesList(rules: AlertRule[]): AlertRule[] {
   return [...activeOrPaused, ...terminal].slice(0, MAX_ALERT_RULES_PER_SCOPE);
 }
 
+function isLegacySettlementDedupKey(key: string): boolean {
+  const prefix = 'predictions_settled:';
+  if (key.startsWith(prefix)) return true;
+  if (!key.includes(`","${prefix}`)) return false;
+  try {
+    const decoded: unknown = JSON.parse(key);
+    return (
+      Array.isArray(decoded) &&
+      decoded.length === 2 &&
+      typeof decoded[0] === 'string' &&
+      typeof decoded[1] === 'string' &&
+      decoded[1].startsWith(prefix)
+    );
+  } catch {
+    return false;
+  }
+}
+
 function pruneDedupLedger(ledger: Record<string, DedupLedgerEntry>, now: number): Record<string, DedupLedgerEntry> {
-  const entries = Object.entries(ledger).filter(([, entry]) => {
-    return entry && Number.isFinite(entry.timestamp) && now - entry.timestamp <= DEDUP_RETENTION_MS;
-  });
-  entries.sort((a, b) => b[1].timestamp - a[1].timestamp);
-  return Object.fromEntries(entries.slice(0, MAX_DEDUP_ENTRIES));
+  const regular: [string, DedupLedgerEntry][] = [];
+  const settlements: [string, DedupLedgerEntry][] = [];
+  for (const [key, entry] of Object.entries(ledger)) {
+    if (!entry || !Number.isFinite(entry.timestamp)) continue;
+    const recordedExpiry = entry.expiresAt;
+    const hasExpiry = typeof recordedExpiry === 'number' && Number.isFinite(recordedExpiry);
+    if (hasExpiry || isLegacySettlementDedupKey(key)) {
+      const maxExpiry = entry.timestamp + MAX_SETTLEMENT_DEDUP_MS;
+      const expiresAt = hasExpiry ? Math.min(recordedExpiry, maxExpiry) : maxExpiry;
+      if (expiresAt >= now) settlements.push([key, { ...entry, expiresAt }]);
+    } else if (now - entry.timestamp <= DEDUP_RETENTION_MS) {
+      regular.push([key, entry]);
+    }
+  }
+
+  // Short-lived alert traffic should not evict unexpired settled outcomes.
+  const newest = (entries: [string, DedupLedgerEntry][]) =>
+    entries.sort((a, b) => b[1].timestamp - a[1].timestamp).slice(0, MAX_DEDUP_ENTRIES);
+  return Object.fromEntries([...newest(regular), ...newest(settlements)]);
 }
 
 function localDedupDecision(
@@ -308,7 +343,9 @@ function localDedupDecision(
   bypassCooldown: boolean,
   now: number
 ): { allowed: boolean; escalated: boolean } {
-  const insideCooldown = previous && now - previous.timestamp < Math.max(0, cooldownMs);
+  const insideCooldown =
+    previous &&
+    (previous.expiresAt === undefined ? now - previous.timestamp < Math.max(0, cooldownMs) : now < previous.expiresAt);
   const rankImproved = previous && severityRank(severity) > severityRank(previous.severity);
   if (insideCooldown && !bypassCooldown && !rankImproved) {
     return { allowed: false, escalated: false };
@@ -346,6 +383,90 @@ function replaceInboxItem(state: AlertsData, scope: string, item: AlertInboxItem
   return { inboxByScope: { ...state.inboxByScope, [scope]: nextList } };
 }
 
+export interface RemoteInboxEntry {
+  scope: string;
+  item: AlertInboxItem;
+  decrypted: boolean;
+}
+
+function mergeRemoteInboxEntry(
+  state: AlertsData,
+  { scope, item, decrypted }: RemoteInboxEntry
+): { item: AlertInboxItem; inserted?: boolean; patch?: Partial<AlertsData> } {
+  const existing = state.inboxByScope[scope]?.find(candidate => candidate.id === item.id);
+  const verifiedTimeArrived = existing?.remoteEventTimeUnknown && !item.remoteEventTimeUnknown;
+  if (existing && !decrypted && !verifiedTimeArrived) return { item: existing };
+  const resolved: AlertInboxItem = existing
+    ? {
+        ...(decrypted ? item : existing),
+        createdAt: item.remoteEventTimeUnknown ? existing.createdAt : item.createdAt,
+        ...(typeof existing.readAt === 'number' ? { readAt: existing.readAt } : {})
+      }
+    : item;
+  if (existing && (!item.remoteEventTimeUnknown || !existing.remoteEventTimeUnknown)) {
+    delete resolved.remoteEventTimeUnknown;
+  }
+  if (existing && isEqual(existing, resolved)) return { item: existing };
+
+  const inbox = replaceInboxItem(state, scope, resolved);
+  if (!inbox.inboxByScope[scope]?.some(candidate => candidate.id === resolved.id)) return { item: resolved };
+  const sameRule = !existing?.ruleId || !item.ruleId || existing.ruleId === item.ruleId;
+  const sameArm =
+    existing?.ruleArmRev === undefined || item.ruleArmRev === undefined || existing.ruleArmRev === item.ruleArmRev;
+  const ruleId = item.ruleId ?? existing?.ruleId;
+  const armRevision = item.ruleArmRev ?? existing?.ruleArmRev;
+  const ruleOutcome =
+    (!existing || verifiedTimeArrived) && !item.remoteEventTimeUnknown && sameRule && sameArm
+      ? consumeRemoteOneShotArm(state, scope, ruleId, armRevision, item.createdAt)
+      : undefined;
+  return { item: resolved, inserted: !existing, patch: { ...inbox, ...ruleOutcome } };
+}
+
+function consumeRemoteOneShotArm(
+  state: AlertsData,
+  scope: string,
+  ruleId: string | undefined,
+  armRevision: number | undefined,
+  createdAt: number
+): Partial<AlertsData> | undefined {
+  if (!ruleId) return;
+  const rules = state.rulesByScope[scope] ?? [];
+  const rule = rules.find(candidate => candidate.id === ruleId || candidate.remoteRuleId === ruleId);
+  if (!rule || rule.status !== 'active' || !isThresholdRule(rule) || rule.params?.repeat) return;
+  if (armRevision !== undefined && rule.armRevision !== undefined) {
+    if (armRevision !== rule.armRevision) return;
+  } else if (createdAt <= Math.max(rule.editedAt ?? 0, rule.reactivatedAt ?? 0, rule.lastTriggeredAt ?? 0)) {
+    return;
+  }
+  return {
+    rulesByScope: {
+      ...state.rulesByScope,
+      [scope]: rules.map(candidate =>
+        candidate.id === rule.id
+          ? {
+              ...candidate,
+              status: 'triggered',
+              lastTriggeredAt: createdAt,
+              triggerCount: candidate.triggerCount + 1,
+              updatedAt: Math.max(candidate.updatedAt, createdAt)
+            }
+          : candidate
+      )
+    },
+    rearmState: { ...state.rearmState, [rule.id]: false }
+  };
+}
+
+export function recordRemoteInboxEntry(entry: RemoteInboxEntry): AlertInboxItem {
+  let item = entry.item;
+  mutateAlerts(state => {
+    const merged = mergeRemoteInboxEntry(state, entry);
+    item = merged.item;
+    return merged.patch;
+  });
+  return item;
+}
+
 function snapshotForPersist(state: AlertsData, snapshotRevision: number): PersistedAlertsPayload {
   return {
     ...state,
@@ -358,6 +479,7 @@ function snapshotForPersist(state: AlertsData, snapshotRevision: number): Persis
 }
 
 const pendingMutations: AlertsMutation[] = [];
+const pendingRemoteInboxNotifications = new Set<string>();
 let persistQueued = false;
 let lifecycleEpoch = 0;
 let storageEpoch: string | undefined;
@@ -396,6 +518,7 @@ function readStorageEpoch(raw: unknown): string | undefined {
 function clearPendingMutations(): void {
   lifecycleEpoch += 1;
   pendingMutations.length = 0;
+  pendingRemoteInboxNotifications.clear();
   persistQueued = false;
 }
 
@@ -530,6 +653,14 @@ export async function claimLocalAlertDelivery(
       const rules = state.rulesByScope[scope];
       const activeRule = outcome && rules?.find(rule => matchesObservedRule(rule, outcome.observed));
       if (outcome && (!activeRule || activeRule.status !== 'active')) return undefined;
+      if (
+        activeRule &&
+        isThresholdRule(activeRule) &&
+        activeRule.params?.repeat &&
+        state.rearmState[activeRule.id] === false
+      ) {
+        return undefined;
+      }
 
       if (!state.preferences.enabled || !state.preferences.categories[clean.category]) {
         result.claim = { status: 'suppressed_disabled' };
@@ -550,10 +681,11 @@ export async function claimLocalAlertDelivery(
       const inbox = replaceInboxItem(state, scope, clean);
       if (!inbox.inboxByScope[scope]?.some(candidate => candidate.id === clean.id)) return undefined;
       const timestamp = Math.max(previous?.timestamp ?? clean.createdAt, clean.createdAt);
-      const dedupLedger = pruneDedupLedger(
-        { ...state.dedupLedger, [key]: { timestamp, severity: clean.severity } },
-        clean.createdAt
-      );
+      const entry: DedupLedgerEntry = { timestamp, severity: clean.severity };
+      if (clean.kind === 'prediction_settled' && Number.isFinite(cooldownMs)) {
+        entry.expiresAt = timestamp + Math.min(Math.max(0, cooldownMs), MAX_SETTLEMENT_DEDUP_MS);
+      }
+      const dedupLedger = pruneDedupLedger({ ...state.dedupLedger, [key]: entry }, clean.createdAt);
       if (!dedupLedger[key]) return undefined;
       result.claim = { status: 'claimed', escalated };
       if (!outcome || !activeRule || !rules) return { ...inbox, dedupLedger };
@@ -591,21 +723,75 @@ function inboxAcknowledgementMatches(stored: AlertInboxItem, expected: AlertInbo
   return isEqual({ ...stored, readAt: undefined }, { ...expected, readAt: undefined });
 }
 
+async function readBackAlertsInbox(
+  started: number,
+  entries: readonly InboxAckExpectation[],
+  canCommit?: () => boolean
+): Promise<InboxAckExpectation[]> {
+  return inStorageTurn(ALERTS_STORE_STORAGE_KEY, async () => {
+    const raw = (await getStorageProvider().get([ALERTS_STORE_STORAGE_KEY]))?.[ALERTS_STORE_STORAGE_KEY];
+    if (started !== lifecycleEpoch || readStorageEpoch(raw) !== storageEpoch || canCommit?.() === false) return [];
+    const inboxByScope = normalizePersistedPayload(raw).inboxByScope;
+    return entries.filter(entry => {
+      const stored = inboxByScope[entry.scope]?.find(item => item.id === entry.expected.id);
+      return stored && inboxAcknowledgementMatches(stored, entry.expected);
+    });
+  });
+}
+
 export async function persistAlertsInboxForAcknowledgement(entries: readonly InboxAckExpectation[]): Promise<string[]> {
   const started = lifecycleEpoch;
   try {
     await writeAlertsSnapshot(false);
-    return await inStorageTurn(ALERTS_STORE_STORAGE_KEY, async () => {
-      const raw = (await getStorageProvider().get([ALERTS_STORE_STORAGE_KEY]))?.[ALERTS_STORE_STORAGE_KEY];
-      if (started !== lifecycleEpoch || readStorageEpoch(raw) !== storageEpoch) return [];
-      const inboxByScope = normalizePersistedPayload(raw).inboxByScope;
-      const acknowledged: string[] = [];
+    return (await readBackAlertsInbox(started, entries)).map(({ expected }) => expected.id);
+  } catch {
+    return [];
+  }
+}
+
+export async function persistRemoteInboxEntries(
+  entries: readonly RemoteInboxEntry[],
+  canCommit: () => boolean,
+  showNotifications: boolean
+): Promise<Array<{ scope: string; item: AlertInboxItem; notify: boolean }>> {
+  const started = lifecycleEpoch;
+  const mergedEntries = new Map<string, InboxAckExpectation>();
+  const insertedKeys = new Set<string>();
+  try {
+    const snapshot = await writeAlertsSnapshot(false, state => {
+      if (!canCommit()) return;
+      let next = state;
+      let patch: Partial<AlertsData> | undefined;
       for (const entry of entries) {
-        const stored = (inboxByScope[entry.scope] ?? []).find(item => item.id === entry.expected.id);
-        if (stored && inboxAcknowledgementMatches(stored, entry.expected)) acknowledged.push(entry.expected.id);
+        const merged = mergeRemoteInboxEntry(next, entry);
+        if (merged.patch) {
+          next = { ...next, ...merged.patch };
+          patch = { ...patch, ...merged.patch };
+        }
+        const key = JSON.stringify([entry.scope, merged.item.id]);
+        mergedEntries.set(key, { scope: entry.scope, expected: merged.item });
+        if (merged.inserted) insertedKeys.add(key);
       }
-      return acknowledged;
+      return patch;
     });
+    if (started !== lifecycleEpoch) return [];
+
+    // A storage write can succeed before its readback fails. Keep its first banner eligible for retry.
+    if (snapshot && showNotifications) {
+      for (const key of insertedKeys) {
+        pendingRemoteInboxNotifications.add(key);
+        if (pendingRemoteInboxNotifications.size > MAX_PENDING_REMOTE_INBOX_NOTIFICATIONS) {
+          pendingRemoteInboxNotifications.delete(pendingRemoteInboxNotifications.values().next().value!);
+        }
+      }
+    }
+    const accepted = await readBackAlertsInbox(started, [...mergedEntries.values()], canCommit);
+    if (started !== lifecycleEpoch || !canCommit()) return [];
+    return accepted.map(({ scope, expected }) => ({
+      scope,
+      item: expected,
+      notify: showNotifications && pendingRemoteInboxNotifications.delete(JSON.stringify([scope, expected.id]))
+    }));
   } catch {
     return [];
   }
@@ -769,12 +955,21 @@ function normalizePersistedPayload(raw: unknown): AlertsData {
   };
 }
 
+function isThresholdRule(
+  rule: AlertRule
+): rule is Extract<AlertRule, { kind: 'spot_price_target' | 'perps_price_target' | 'prediction_odds_target' }> {
+  return (
+    rule.kind === 'spot_price_target' || rule.kind === 'perps_price_target' || rule.kind === 'prediction_odds_target'
+  );
+}
+
 function matchesObservedRule(rule: AlertRule, observed: ObservedRule): boolean {
   return (
     rule.id === observed.id &&
     rule.clientRevision === observed.clientRevision &&
     rule.armRevision === observed.armRevision &&
-    rule.status === observed.status
+    rule.status === observed.status &&
+    (!isThresholdRule(rule) || !rule.params?.repeat || rule.triggerCount === observed.triggerCount)
   );
 }
 

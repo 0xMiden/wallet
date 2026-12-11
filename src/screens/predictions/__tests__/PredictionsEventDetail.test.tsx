@@ -202,7 +202,71 @@ describe('PredictionsEventDetail', () => {
     expect(navigate).toHaveBeenNthCalledWith(2, '/predictions/trade/103?side=1&action=buy');
   });
 
-  it.each(['65', '0.65'])('renders saved odds target %s at the same chart price', async targetProbability => {
+  it('waits for a covered Predictions alert page to become active', async () => {
+    const { markets } = usePredictionsStore.getState();
+    usePredictionsStore.setState({ markets: [] });
+    mockAlertRoute = { pathname: '/predictions/event/103', search: '?action=trade&side=1' };
+    const page = (active: boolean) => (
+      <PageActiveContext.Provider value={active}>
+        <PredictionsEventDetail eventId={103} />
+      </PageActiveContext.Provider>
+    );
+
+    const view = render(page(false));
+    await act(async () => usePredictionsStore.setState({ markets }));
+    expect(navigate).not.toHaveBeenCalled();
+    view.rerender(page(true));
+    expect(jest.mocked(navigate).mock.calls).toEqual([
+      ['/predictions/event/103?side=1', 'replace'],
+      ['/predictions/trade/103?side=1&action=buy']
+    ]);
+    view.rerender(page(true));
+    expect(navigate).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['direct', 'onboarding', 'settled'] as const)(
+    'uses the pathname outcome for a Predictions trade alert after selecting a sibling (%s)',
+    async scenario => {
+      const parent = { ...usePredictionsStore.getState().markets[0]!, questionId: 9, settled: scenario === 'settled' };
+      const sibling = { ...parent, outcomeId: 105, title: 'Sibling B', shortLabel: 'Sibling B', settled: false };
+      usePredictionsStore.setState({
+        acceptedTermsVersion: scenario === 'onboarding' ? undefined : '1',
+        markets: [parent, sibling],
+        questionGroups: [
+          {
+            groupKey: 'q:9',
+            questionId: 9,
+            title: 'Grouped Macro',
+            category: 'macro',
+            outcomes: [parent, sibling],
+            totalDayNtlVlm: 500100,
+            settled: false
+          }
+        ]
+      });
+      mockAlertRoute = { pathname: '/predictions/event/103', search: '' };
+      const view = render(<PredictionsEventDetail eventId={103} />);
+      fireEvent.click(screen.getByText('Sibling B'));
+      mockAlertRoute = { pathname: '/predictions/event/103', search: '?action=trade&side=1' };
+      view.rerender(<PredictionsEventDetail eventId={103} />);
+      if (scenario === 'onboarding') {
+        fireEvent.click(await screen.findByTestId('predictions-onboarding-consent'));
+        fireEvent.click(screen.getByTestId('predictions-onboarding-continue'));
+      }
+
+      expect(jest.mocked(navigate).mock.calls).toEqual(
+        scenario === 'settled'
+          ? []
+          : [['/predictions/event/103?side=1', 'replace'], ['/predictions/trade/103?side=1&action=buy']]
+      );
+    }
+  );
+
+  it.each([
+    ['65', 0.65, '↑ 65%'],
+    ['0.65', 0.65, '↑ 65%'],
+    ['0.6543', 0.6543, '↑ 65.43%']
+  ])('renders saved odds target %s with its exact chart label', async (targetProbability, price, title) => {
     const accountPublicKey = useWalletStore.getState().currentAccount?.publicKey;
     useAlertsStore.getState().addRule({
       kind: 'prediction_odds_target',
@@ -228,7 +292,9 @@ describe('PredictionsEventDetail', () => {
     render(<PredictionsEventDetail eventId={103} />);
 
     await waitFor(() =>
-      expect(mockCreatePriceLine).toHaveBeenCalledWith(expect.objectContaining({ price: 0.65, lineStyle: 2 }))
+      expect(mockCreatePriceLine).toHaveBeenCalledWith(
+        expect.objectContaining({ price: expect.closeTo(price, 10), lineStyle: 2, title })
+      )
     );
   });
 

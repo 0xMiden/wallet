@@ -9,6 +9,7 @@ import {
   ALERTS_EXTENSION_POLLER_STATE_KEY,
   ALERTS_STORE_STORAGE_KEY
 } from 'lib/alerts/constants';
+import { dispatchAlertEvent } from 'lib/alerts/dispatcher';
 import { consumePendingAlertDeepLink } from 'lib/alerts/pending-deep-link';
 import { buildAlertScopeKey, useAlertsStore } from 'lib/alerts/store';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
@@ -20,6 +21,7 @@ import {
   getSyncMemoryNotificationTarget,
   handleExtensionAlertsAlarm,
   handleExtensionNotificationButtonClick,
+  registerExtensionAlertsBridge,
   resetExtensionAlertsForTests,
   resolveExtensionAlertClickRoute,
   saveNotificationTarget,
@@ -265,7 +267,11 @@ describe('extension MV3 alerts poller & notification action router', () => {
       const expectedPost = (elapsedMs: number) => ({
         url: `${endpoint}/v1/rules/${ruleId}/snooze`,
         authorization: `Bearer ${sessionToken}`,
-        body: { durationMs: ALERT_DEFAULT_SNOOZE_MS - elapsedMs, expectedArmRevision }
+        body: {
+          durationMs: ALERT_DEFAULT_SNOOZE_MS - elapsedMs,
+          expectedArmRevision,
+          snoozedUntil: tappedAt + ALERT_DEFAULT_SNOOZE_MS
+        }
       });
       const inFlight: Promise<unknown>[] = [];
       try {
@@ -739,35 +745,64 @@ describe('extension MV3 alerts poller & notification action router', () => {
     }
   });
 
-  it('suppresses the OS notification when the inbox row cannot be written durably', async () => {
-    enableRemoteInbox(true);
-    const item = remoteInboxResponse.items[0]!;
-    const fetchSpy = jest.spyOn(sharedAlertsApiClient, 'fetchInbox').mockResolvedValueOnce(remoteInboxResponse);
-    const ackSpy = jest.spyOn(sharedAlertsApiClient, 'ackInbox').mockResolvedValue(true);
-    const originalWrite = mockWriteStorage.getMockImplementation()!;
-    let rejectedWrites = 0;
-    mockWriteStorage.mockImplementation(async items => {
-      const candidate = items[ALERTS_STORE_STORAGE_KEY] as
-        | { inboxByScope?: Record<string, Array<{ id: string }>> }
-        | undefined;
-      if (Object.values(candidate?.inboxByScope ?? {}).some(inbox => inbox.some(row => row.id === item.id))) {
-        rejectedWrites += 1;
-        throw new Error('Alerts inbox write refused');
-      }
-      await originalWrite(items);
-    });
+  it.each(['write', 'readback'] as const)(
+    'shows the first OS notification after a durable inbox %s retry',
+    async failedOperation => {
+      enableRemoteInbox(true);
+      const item = remoteInboxResponse.items[0]!;
+      const fetchSpy = jest.spyOn(sharedAlertsApiClient, 'fetchInbox').mockResolvedValue(remoteInboxResponse);
+      const ackSpy = jest.spyOn(sharedAlertsApiClient, 'ackInbox').mockResolvedValue(true);
+      const originalWrite = mockWriteStorage.getMockImplementation()!;
+      const originalRead = mockReadStorage.getMockImplementation()!;
+      let rejectOperation = true;
+      let wroteInboxRow = false;
+      let rejectedOperations = 0;
+      mockWriteStorage.mockImplementation(async items => {
+        const candidate = items[ALERTS_STORE_STORAGE_KEY] as
+          | { inboxByScope?: Record<string, Array<{ id: string }>> }
+          | undefined;
+        const writesInboxRow = Object.values(candidate?.inboxByScope ?? {}).some(inbox =>
+          inbox.some(row => row.id === item.id)
+        );
+        if (rejectOperation && writesInboxRow && failedOperation === 'write') {
+          rejectedOperations += 1;
+          throw new Error('Alerts inbox write refused');
+        }
+        await originalWrite(items);
+        wroteInboxRow ||= writesInboxRow;
+      });
+      mockReadStorage.mockImplementation(async keys => {
+        if (
+          rejectOperation &&
+          wroteInboxRow &&
+          failedOperation === 'readback' &&
+          keys.includes(ALERTS_STORE_STORAGE_KEY)
+        ) {
+          rejectedOperations += 1;
+          throw new Error('Alerts inbox readback refused');
+        }
+        return originalRead(keys);
+      });
 
-    try {
-      await expect(handleExtensionAlertsAlarm()).resolves.toEqual({ fetched: 0 });
-      expect(rejectedWrites).toBeGreaterThan(0);
-      expect(ackSpy).not.toHaveBeenCalled();
-      expect(mockNotifCreate).not.toHaveBeenCalled();
-    } finally {
-      mockWriteStorage.mockImplementation(originalWrite);
-      ackSpy.mockRestore();
-      fetchSpy.mockRestore();
+      try {
+        await expect(handleExtensionAlertsAlarm()).resolves.toEqual({ fetched: 0 });
+        expect(rejectedOperations).toBeGreaterThan(0);
+        expect(ackSpy).not.toHaveBeenCalled();
+        expect(mockNotifCreate).not.toHaveBeenCalled();
+
+        rejectOperation = false;
+        await expect(handleExtensionAlertsAlarm()).resolves.toEqual({ fetched: 1 });
+        expect(ackSpy).toHaveBeenCalledTimes(1);
+        expect(ackSpy).toHaveBeenLastCalledWith(expect.anything(), [item.id]);
+        expect(mockNotifCreate).toHaveBeenCalledTimes(1);
+      } finally {
+        mockWriteStorage.mockImplementation(originalWrite);
+        mockReadStorage.mockImplementation(originalRead);
+        ackSpy.mockRestore();
+        fetchSpy.mockRestore();
+      }
     }
-  });
+  );
 
   it('acknowledges a durably stored inbox redelivery without showing the notification again', async () => {
     enableRemoteInbox(true);
@@ -1090,6 +1125,34 @@ describe('extension MV3 alerts poller & notification action router', () => {
     expect(
       totalInboxItems.filter(i => i.id.includes('rem_single_1') || i.dedupKey.includes('rem_single_1'))
     ).toHaveLength(1);
+  });
+
+  it('redacts a browser fallback when privacy becomes private while the first post fails', async () => {
+    useAlertsStore.getState().setPreferences({ enabled: true, privacyMode: 'rich' });
+    registerExtensionAlertsBridge();
+    mockNotifCreate.mockImplementationOnce(() => {
+      useAlertsStore.getState().setPreferences({ privacyMode: 'private' });
+      throw new Error('initial notification failed');
+    });
+
+    await dispatchAlertEvent({
+      entityKey: 'extension-privacy',
+      dedupKey: 'extension-privacy',
+      kind: 'price_target',
+      category: 'prices',
+      severity: 'normal',
+      network: getEffectiveNetworkName(),
+      redactedTitle: 'Price alert',
+      redactedBody: 'Open Bread',
+      detailedTitle: 'MIDEN crossed the threshold',
+      detailedBody: 'The public market price moved.',
+      route: '/alerts',
+      isPublicMarketAlert: true
+    });
+
+    expect(mockNotifCreate).toHaveBeenCalledTimes(2);
+    expect(mockNotifCreate.mock.calls[0]?.[1]).toMatchObject({ title: 'MIDEN crossed the threshold' });
+    expect(mockNotifCreate.mock.calls[1]?.[1]).toMatchObject({ title: 'Price alert', message: 'Open Bread' });
   });
 
   it('covers browserAction/99+ badge, browser.notifications fallback, setupPoller, missing targets, and alarm E2EE/errors', async () => {

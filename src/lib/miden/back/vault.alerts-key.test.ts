@@ -4,7 +4,7 @@ import { hexToBytes, utf8ToBytes } from '@noble/hashes/utils';
 import { privateKeyToAccount } from 'viem/accounts';
 
 import { encryptAlertPayloadEnvelope } from 'lib/alerts/__tests__/e2ee-test-helper';
-import { alertsLoginMessage, alertsPublicKeyHex, deriveAlertsSecretKey } from 'lib/alerts/alert-key';
+import { alertsLoginMessage } from 'lib/alerts/alert-key';
 import { ALERTS_STORE_STORAGE_KEY } from 'lib/alerts/constants';
 import { fromBase64Url } from 'lib/alerts/crypto';
 import { inStorageTurn } from 'lib/miden/front/storage';
@@ -17,7 +17,11 @@ const memoryStore: Record<string, unknown> = {};
 
 jest.mock('./safe-storage', () => {
   const actual = jest.requireActual<typeof import('./safe-storage')>('./safe-storage');
-  return { ...actual, isStored: jest.fn(actual.isStored) };
+  return {
+    ...actual,
+    encryptAndSaveMany: jest.fn(actual.encryptAndSaveMany),
+    isStored: jest.fn(actual.isStored)
+  };
 });
 
 jest.mock('lib/platform/storage-adapter', () => ({
@@ -38,6 +42,7 @@ jest.mock('lib/platform/storage-adapter', () => ({
 }));
 
 const TEST_MNEMONIC = 'test test test test test test test test test test test junk';
+const EXPECTED_ALERTS_PUBLIC_KEY = '035d44006f08d7091f5e1acff3b2666880c351a6e3fca3ce73f507ee8c52f57783';
 const TEST_ACC_PUB = 'mtst1qre9z4example0000000000000000000000000000000';
 const TEST_EVM_KEY = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80';
 
@@ -108,13 +113,11 @@ function pauseFirstSlotRead(slot: string) {
 describe('Vault alerts identity key derivation & seedless persistence', () => {
   it('derives deterministic SLIP-0010 alerts key distinct from syncKey, signs login challenges, and survives seed removal', async () => {
     const vault = await makeVault(true);
-    const derived = deriveAlertsSecretKey(TEST_MNEMONIC);
-    const expectedPub = alertsPublicKeyHex(derived);
-    derived.fill(0);
+    expect(await isStored('vault_alertssecretkey')).toBe(false);
 
     const keysBefore = Object.keys(memoryStore).length;
     const pub = await vault.alertsPublicKey();
-    expect(pub).toBe(expectedPub);
+    expect(pub).toBe(EXPECTED_ALERTS_PUBLIC_KEY);
     expect(pub).not.toBe(await vault.syncPublicKey());
     // Both alertssecretkey and syncsecretkey persisted into encrypted storage
     expect(Object.keys(memoryStore).length).toBe(keysBefore + 2);
@@ -129,7 +132,7 @@ describe('Vault alerts identity key derivation & seedless persistence', () => {
     // Remove encrypted mnemonic directly and verify cached alerts key still returns deterministic pubkey
     await removeMany(['vault_mnemonic']);
     expect(await vault.fetchSeedPhraseStatus()).toBe('unavailable');
-    expect(await vault.alertsPublicKey()).toBe(expectedPub);
+    expect(await vault.alertsPublicKey()).toBe(EXPECTED_ALERTS_PUBLIC_KEY);
     expect(await vault.signWithAlertsKey(msg)).toBeTruthy();
   });
 
@@ -219,33 +222,43 @@ describe('Vault alerts identity key derivation & seedless persistence', () => {
   it.each([
     { label: 'E2EE', slot: 'vault_alertse2eesecretkey', getKey: (vault: Vault) => vault.alertsE2eePublicKey() },
     { label: 'identity', slot: 'vault_alertssecretkey', getKey: (vault: Vault) => vault.alertsPublicKey() }
-  ])('prevents an older Vault from writing an $label key after replacement', async ({ slot, getKey }) => {
+  ])('waits for the authenticated $label key write before replacing the vault', async ({ slot, getKey }) => {
     const stale = await makeVault(false);
-    const wipeStarted = signal();
-    const allowWipe = signal();
-    const replacement = inStorageTurn(ALERTS_STORE_STORAGE_KEY, async () => {
-      wipeStarted.resolve();
-      await allowWipe.promise;
+    const reachedWrite = signal();
+    const releaseWrite = signal();
+    const save = jest.mocked(encryptAndSaveMany);
+    const writeStored = jest.requireActual<typeof import('./safe-storage')>('./safe-storage').encryptAndSaveMany;
+    save.mockImplementation(async (entries, key) => {
+      if (entries.some(([name]) => name === slot)) {
+        reachedWrite.resolve();
+        await releaseWrite.promise;
+      }
+      return writeStored(entries, key);
+    });
+    const oldKey = getKey(stale);
+    await reachedWrite.promise;
+
+    const wipeStarted = jest.fn();
+    const replacement = inStorageTurn(ALERTS_STORE_STORAGE_KEY, () => {
+      wipeStarted();
       return makeVault(false);
     });
-    await wipeStarted.promise;
-
-    const read = pauseFirstSlotRead(slot);
     try {
-      const staleResult = Promise.allSettled([getKey(stale)]);
-      if (read.reads() > 0) await read.firstRead.promise;
-      allowWipe.resolve();
-      const current = await replacement;
-      const keysAfterWipe = Object.keys(memoryStore).length;
-      read.release.resolve();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(wipeStarted).not.toHaveBeenCalled();
 
-      await staleResult;
-      expect(Object.keys(memoryStore)).toHaveLength(keysAfterWipe);
+      releaseWrite.resolve();
+      expect(await oldKey).toBeTruthy();
+      const current = await replacement;
+      expect(wipeStarted).toHaveBeenCalledTimes(1);
+      expect(await isStored(slot)).toBe(false);
+      await expect(getKey(stale)).rejects.toThrow();
+      expect(await isStored(slot)).toBe(false);
       expect(await getKey(current)).toBeTruthy();
     } finally {
-      allowWipe.resolve();
-      read.release.resolve();
-      read.restore();
+      releaseWrite.resolve();
+      await Promise.allSettled([oldKey, replacement]);
+      save.mockImplementation(writeStored);
     }
   });
 });

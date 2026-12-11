@@ -1,6 +1,7 @@
 import Dexie from 'dexie';
 
 import { getAccountsWriteQueue } from 'lib/miden/back/accounts-write-queue';
+import type { resetStorageDestructive } from 'lib/miden/reset';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
 import { PLATFORM_CREDENTIALS_STORAGE_KEY, PLATFORM_RESET_STORAGE_KEY } from 'lib/platform-auth/types';
 
@@ -9,7 +10,10 @@ import { authorizeExtensionReset, performAuthorizedExtensionReset, resumeExtensi
 const mockData = new Map<string, unknown>();
 let mockWipeFailure = false;
 const mockSteps: string[] = [];
-const mockWipe = jest.fn(async (_options: { keepEndpointOverride: boolean }) => {
+type ResetOptions = NonNullable<Parameters<typeof resetStorageDestructive>[0]>;
+const mockWipe = jest.fn(async ({ cleanupTimeoutMs, beforeWipe }: ResetOptions) => {
+  await mockRemoteAlertsCleanup(cleanupTimeoutMs);
+  await beforeWipe?.();
   mockSteps.push('wipe');
   if (mockWipeFailure) throw new Error('wipe failed');
   for (const key of mockData.keys()) {
@@ -26,10 +30,12 @@ const mockCarry = jest.fn(async (_code: string) => {
   mockSteps.push('code');
 });
 let mockMarkerRemovalFailure = false;
+let mockMarkerWriteFailure = false;
 jest.mock('lib/platform/storage-adapter', () => ({
   getStorageProvider: () => ({
     get: async (keys: string[]) => Object.fromEntries(keys.map(key => [key, mockData.get(key)])),
     set: async (items: Record<string, unknown>) => {
+      if (mockMarkerWriteFailure && PLATFORM_RESET_STORAGE_KEY in items) throw new Error('marker write failed');
       for (const [key, value] of Object.entries(items)) mockData.set(key, value);
     },
     remove: async (keys: string[]) => {
@@ -43,7 +49,7 @@ const mockRemoteAlertsCleanup = jest.fn(async (timeoutMs?: number) => {
   return false;
 });
 jest.mock('lib/miden/reset', () => ({
-  resetStorageDestructive: (options: { keepEndpointOverride: boolean }) => mockWipe(options),
+  resetStorageDestructive: (options: ResetOptions) => mockWipe(options),
   deleteRegisteredRemoteAlertsProfileBestEffort: (timeoutMs?: number) => mockRemoteAlertsCleanup(timeoutMs)
 }));
 jest.mock('lib/miden/back/actions', () => ({ lockForResetInTurn: () => mockLock() }));
@@ -60,6 +66,7 @@ beforeEach(async () => {
   mockSteps.length = 0;
   mockWipeFailure = false;
   mockMarkerRemovalFailure = false;
+  mockMarkerWriteFailure = false;
   mockWipe.mockClear();
   mockRemoteAlertsCleanup.mockClear();
   mockLock.mockClear();
@@ -87,7 +94,12 @@ it('uses the protected full request rather than altered marker fields', async ()
   await performAuthorizedExtensionReset(nonce, () => {
     mockSteps.push('revoke');
   });
-  expect(mockWipe).toHaveBeenCalledWith({ keepEndpointOverride: true });
+  expect(mockWipe).toHaveBeenCalledWith({
+    keepEndpointOverride: true,
+    cleanupTimeoutMs: 600,
+    beforeWipe: expect.any(Function)
+  });
+  expect(mockRemoteAlertsCleanup).toHaveBeenCalledTimes(1);
   expect(mockSteps).toEqual(['revoke', 'remote-cleanup:600', 'lock', 'wipe', 'network', 'code']);
   expect(mockData.has('vault_key_password')).toBe(false);
   expect(mockData.has(PLATFORM_RESET_STORAGE_KEY)).toBe(false);
@@ -104,7 +116,7 @@ it('recovers the authorized intent even if the page closes before writing its ma
   mockData.delete(PLATFORM_RESET_STORAGE_KEY);
   await resumeExtensionReset();
   expect(mockData.has('vault_key_password')).toBe(false);
-  expect(mockWipe).toHaveBeenCalledWith({ keepEndpointOverride: false });
+  expect(mockWipe).toHaveBeenCalledWith(expect.objectContaining({ keepEndpointOverride: false }));
 });
 it('does not repeat a completed reset after a delayed duplicate request', async () => {
   const nonce = await authorizeExtensionReset({ keepEndpointOverride: true });
@@ -123,6 +135,16 @@ it('keeps failed wipes pending for restart instead of permitting stale startup',
   mockWipeFailure = false;
   await resumeExtensionReset();
   expect(mockData.has('vault_key_password')).toBe(false);
+});
+it('leaves remote Alerts intact when writing the reset marker fails', async () => {
+  const nonce = await authorizeExtensionReset({ keepEndpointOverride: true });
+  mockMarkerWriteFailure = true;
+
+  await expect(performAuthorizedExtensionReset(nonce)).rejects.toThrow('marker write failed');
+
+  expect(mockRemoteAlertsCleanup).not.toHaveBeenCalled();
+  expect(mockLock).not.toHaveBeenCalled();
+  expect(mockWipe).not.toHaveBeenCalled();
 });
 it('retries marker removal without wiping a later wallet', async () => {
   const nonce = await authorizeExtensionReset({ keepEndpointOverride: true });

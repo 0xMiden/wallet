@@ -5,6 +5,7 @@ import { Area, AreaChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YA
 
 import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
 import { Icon, IconName } from 'app/icons/v2';
+import { usePageActive } from 'app/layouts/page-active';
 import { useCommandWorkbenchHeaderSlots, useFlowPresentation } from 'components/flow/FlowPresentation';
 import {
   Button,
@@ -90,6 +91,7 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
   const handleBack = useBackWithFallback('/markets/perps');
   const { t } = useTranslation();
   const { closeOnly, perpsConfig, infoClient, subscribeCandles } = usePerpsRuntime();
+  const pageActive = usePageActive();
   const command = useFlowPresentation() === 'command';
   const hideBalances = useHideBalances();
 
@@ -171,6 +173,7 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
   );
 
   useEffect(() => {
+    if (!pageActive) return;
     const rawRoute = `${location.pathname}${location.search ?? ''}`;
     const parsed = parseAlertDeepLink(rawRoute);
     if (parsed.alertId) {
@@ -182,9 +185,20 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
     const sideQuery = parsed.side === 'short' || parsed.side === 'long' ? `?side=${parsed.side}` : '';
     navigate(parsed.pathname, HistoryAction.Replace);
     openGatedTrade(`/perps/trade/${encodeURIComponent(resolvedCoin)}${sideQuery}`);
-  }, [alertScope, closeOnly, location.pathname, location.search, markInboxRead, market, openGatedTrade, resolvedCoin]);
+  }, [
+    alertScope,
+    closeOnly,
+    location.pathname,
+    location.search,
+    markInboxRead,
+    market,
+    openGatedTrade,
+    pageActive,
+    resolvedCoin
+  ]);
 
   const livePrice = lookupPerpsMid(mids, resolvedCoin, coin) ?? market?.markPx ?? '0';
+  const alertMarkPrice = Number(market?.markPx);
 
   const entryPx = position ? Number(position.entryPx) : null;
   const liqPx = position?.liquidationPx ? Number(position.liquidationPx) : null;
@@ -583,7 +597,7 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
         target={{
           kind: 'perps',
           coin: resolvedCoin,
-          currentPrice: Number.isFinite(Number(livePrice)) && Number(livePrice) > 0 ? Number(livePrice) : undefined
+          currentPrice: Number.isFinite(alertMarkPrice) && alertMarkPrice > 0 ? alertMarkPrice : undefined
         }}
       />
       <Drawer open={onboardingOpen} onOpenChange={setOnboardingOpen} screenKey="perps-onboarding">

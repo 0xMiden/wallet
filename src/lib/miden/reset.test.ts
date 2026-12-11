@@ -1269,4 +1269,30 @@ describe('the Explore catalog version floor', () => {
     mockAlertsHydrate.mockRejectedValueOnce(new Error('hydrate err'));
     await expect(deleteRegisteredRemoteAlertsProfileBestEffort(600)).resolves.toBe(false);
   });
+
+  it('leaves remote Alerts intact when preparing the reset fails', async () => {
+    mockAlertsProfileRegistered = true;
+    const failure = new Error('network choice could not be cleared');
+    mockForgetDeveloperNetworkChoice.mockRejectedValueOnce(failure);
+
+    await expect(resetStorageDestructive()).rejects.toBe(failure);
+
+    expect(mockDeleteRemoteProfile).not.toHaveBeenCalled();
+    expect(mockDbDelete).not.toHaveBeenCalled();
+  });
+
+  it('cleans up remote Alerts once before locking and wiping the wallet', async () => {
+    mockAlertsProfileRegistered = true;
+    const beforeWipe = jest.fn(async () => {
+      expect(mockForgetDeveloperNetworkChoice).toHaveBeenCalledTimes(1);
+      expect(mockDeleteRemoteProfile).toHaveBeenCalledTimes(1);
+      expect(mockDbDelete).not.toHaveBeenCalled();
+    });
+
+    await resetStorageDestructive({ cleanupTimeoutMs: 600, beforeWipe });
+
+    expect(beforeWipe).toHaveBeenCalledTimes(1);
+    expect(mockDeleteRemoteProfile).toHaveBeenCalledWith(expect.anything(), { timeoutMs: 600 });
+    expect(mockDbDelete).toHaveBeenCalledTimes(1);
+  });
 });

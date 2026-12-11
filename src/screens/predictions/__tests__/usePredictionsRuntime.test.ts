@@ -4,9 +4,10 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import browser from 'webextension-polyfill';
 
 import { PageActiveContext } from 'app/layouts/page-active';
+import { ALERT_FILL_COALESCE_WINDOW_MS } from 'lib/alerts/constants';
 import { dispatchAlertEvent, registerPlatformNotificationSink } from 'lib/alerts/dispatcher';
 import { deterministicNotificationId } from 'lib/alerts/engine';
-import { buildAlertScopeKey, useAlertsStore } from 'lib/alerts/store';
+import { buildAlertScopeKey, flushAlertsPersistence, useAlertsStore } from 'lib/alerts/store';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import * as platform from 'lib/platform';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
@@ -589,55 +590,68 @@ describe('usePredictionsRuntime', () => {
   });
 
   it('notifies on held settlements and fresh fills, advancing the cursor without replaying older fills', async () => {
-    mockAccountPublicKey = 'mid1alerts';
-    mockFetchSpot.mockResolvedValue({
-      balances: [
-        { coin: 'USDC', total: '20', hold: '0' },
-        { coin: '+1010', total: '5', hold: '0' }
-      ]
-    });
-    mockFetchSettledOutcomes.mockResolvedValue({
-      101: { outcomeId: 101, settledPxBySide: ['1', '0'], settleFractionSide0: 1, winningSide: 0 }
-    });
-    mockFetchUserFillsByTime.mockRejectedValueOnce(new Error('fill history unavailable'));
+    jest.useFakeTimers();
+    try {
+      mockAccountPublicKey = 'mid1alerts';
+      mockFetchSpot.mockResolvedValue({
+        balances: [
+          { coin: 'USDC', total: '20', hold: '0' },
+          { coin: '+1010', total: '5', hold: '0' }
+        ]
+      });
+      mockFetchSettledOutcomes.mockResolvedValue({
+        101: { outcomeId: 101, settledPxBySide: ['1', '0'], settleFractionSide0: 1, winningSide: 0 }
+      });
+      mockFetchUserFillsByTime.mockRejectedValueOnce(new Error('fill history unavailable'));
 
-    const { result } = renderHook(() => usePredictionsRuntime());
-    await waitFor(() => expect(mockFetchUserFillsByTime).toHaveBeenCalledTimes(1));
-    const [address, cursor] = mockFetchUserFillsByTime.mock.calls[0]! as [string, number];
-    expect(mockShowNotification).toHaveBeenCalledTimes(1);
-    expect(mockShowNotification).toHaveBeenCalledWith(
-      deterministicNotificationId(`predictions_settled:${mockAccountPublicKey}:${getEffectiveNetworkName()}:101`) %
-        1_000_000_000,
-      expect.any(String),
-      expect.any(String),
-      '/predictions/event/101'
-    );
-    expect(usePredictionsStore.getState().settledOutcomes[101]?.outcomeId).toBe(101);
+      const { result } = renderHook(() => usePredictionsRuntime());
+      await waitFor(() => expect(mockFetchUserFillsByTime).toHaveBeenCalledTimes(1));
+      const [address, cursor] = mockFetchUserFillsByTime.mock.calls[0]! as [string, number];
+      expect(mockShowNotification).toHaveBeenCalledTimes(1);
+      expect(mockShowNotification).toHaveBeenCalledWith(
+        deterministicNotificationId(`predictions_settled:${mockAccountPublicKey}:${getEffectiveNetworkName()}:101`) %
+          1_000_000_000,
+        expect.any(String),
+        expect.any(String),
+        '/predictions/event/101'
+      );
+      expect(usePredictionsStore.getState().settledOutcomes[101]?.outcomeId).toBe(101);
 
-    const fill = { coin: '#1010', tid: 22, time: cursor + 1 };
-    mockFetchUserFillsByTime.mockResolvedValue([fill, { ...fill, tid: 23, time: cursor - 1 }]);
-    await act(async () => {
-      await result.current.refreshSnapshot();
-    });
-    expect(mockFetchUserFillsByTime).toHaveBeenLastCalledWith(address, cursor, undefined, expect.any(AbortSignal));
-    expect(mockShowNotification).toHaveBeenCalledTimes(2);
-    expect(mockShowNotification).toHaveBeenLastCalledWith(
-      deterministicNotificationId('predictions:fill:22:101') % 1_000_000_000,
-      expect.any(String),
-      expect.any(String),
-      '/predictions/event/101'
-    );
+      const fill = { coin: '#1010', tid: 22, time: cursor + 1 };
+      mockFetchUserFillsByTime.mockResolvedValue([fill, { ...fill, tid: 23, time: cursor - 1 }]);
+      await act(async () => {
+        await result.current.refreshSnapshot();
+      });
+      expect(mockFetchUserFillsByTime).toHaveBeenLastCalledWith(address, cursor, undefined, expect.any(AbortSignal));
+      expect(mockShowNotification).toHaveBeenCalledTimes(2);
+      expect(mockShowNotification).toHaveBeenLastCalledWith(
+        deterministicNotificationId('predictions:fill:22:101') % 1_000_000_000,
+        expect.any(String),
+        expect.any(String),
+        '/predictions/event/101'
+      );
 
-    await act(async () => {
-      await result.current.refreshSnapshot();
-    });
-    expect(mockFetchUserFillsByTime).toHaveBeenLastCalledWith(
-      address,
-      fill.time + 1,
-      undefined,
-      expect.any(AbortSignal)
-    );
-    expect(mockShowNotification).toHaveBeenCalledTimes(2);
+      await act(async () => {
+        await result.current.refreshSnapshot();
+      });
+      expect(mockFetchUserFillsByTime).toHaveBeenLastCalledWith(
+        address,
+        fill.time + 1,
+        undefined,
+        expect.any(AbortSignal)
+      );
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(ALERT_FILL_COALESCE_WINDOW_MS);
+        await flushAlertsPersistence();
+      });
+
+      expect(mockShowNotification).toHaveBeenCalledTimes(2);
+      const scope = buildAlertScopeKey(mockAccountPublicKey, getEffectiveNetworkName());
+      const fills = (useAlertsStore.getState().inboxByScope[scope] ?? []).filter(item => item.kind === 'prediction_fill');
+      expect(fills).toHaveLength(1);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('hydrates burners, fetches markets & snapshot, and resets WS on unmount', async () => {

@@ -6,11 +6,13 @@ import {
   ingestRemoteInboxItem,
   isOsDeliverySuppressed,
   notifyIngestedAlertEvent,
+  persistRemoteInboxPage,
   registerPlatformNotificationSink,
   registerUnreadBadgeUpdater,
   resolveChannelId,
   selectOsNotificationCopy,
-  setAlertsRuntimeContext
+  setAlertsRuntimeContext,
+  stageRemoteInboxItem
 } from './dispatcher';
 import { clearPendingAlertDeepLink, consumePendingAlertDeepLink } from './pending-deep-link';
 import { buildAlertScopeKey, persistAlertsInboxForAcknowledgement, useAlertsStore } from './store';
@@ -37,6 +39,35 @@ describe('alerts unified dispatcher & lockscreen privacy gate', () => {
     registerUnreadBadgeUpdater(null);
     await clearPendingAlertDeepLink();
     setAlertsRuntimeContext({ accountPublicKey: 'pk_1', network: 'mainnet', locked: false });
+  });
+
+  it('accepts a remote test only when its authenticated Inbox scope matches', async () => {
+    const accountRef = 'a'.repeat(64);
+    const originNetwork = 'mainnet';
+    const scope = buildAlertScopeKey('pk_1', originNetwork);
+    const scopeRefs = new Map([[`${accountRef}:${originNetwork}`, { accountPublicKey: 'pk_1', network: originNetwork }]]);
+    const event = {
+      id: 'remote-test-notification',
+      kind: 'test_push',
+      category: 'wallet',
+      severity: 'normal',
+      redactedTitle: 'Test alert',
+      redactedBody: 'Open Bread',
+      createdAt: 1_000
+    } as const;
+    const scoped = { ...event, accountRef, originNetwork, e2eeEnvelope: 'fixture-envelope' };
+    expect(stageRemoteInboxItem(event, null, scopeRefs)).toBeNull();
+    expect(stageRemoteInboxItem({ ...event, accountRef, originNetwork }, null, scopeRefs)).toBeNull();
+    expect(stageRemoteInboxItem(scoped, { accountRef, originNetwork: 'testnet' }, scopeRefs)).toBeNull();
+    expect(stageRemoteInboxItem(scoped, { originNetwork }, scopeRefs)).toBeNull();
+    expect(stageRemoteInboxItem({ ...event, kind: 'perps_fill', category: 'perps' }, null, scopeRefs)).toBeNull();
+
+    const staged = stageRemoteInboxItem(scoped, { accountRef, originNetwork }, scopeRefs);
+    expect(staged).toMatchObject({ scope, item: { accountPublicKey: 'pk_1', network: originNetwork } });
+    if (!staged) throw new Error('Expected the authenticated test notification');
+    await expect(persistRemoteInboxPage([staged], () => true, false)).resolves.toEqual([event.id]);
+    await expect(persistRemoteInboxPage([staged], () => true, false)).resolves.toEqual([event.id]);
+    expect(useAlertsStore.getState().inboxByScope[scope]).toHaveLength(1);
   });
 
   it('redacts OS notifications in private mode and downgrades accidental financial/address strings even in rich mode', () => {
@@ -566,7 +597,7 @@ describe('alerts unified dispatcher & lockscreen privacy gate', () => {
     expect(secondSpot.triggerCount).toBe(2);
   });
 
-  it('does not reconcile a legacy one-shot fire that predates the latest rule edit', () => {
+  it('reconciles a legacy one-shot only when the same inbox id gains current event time', () => {
     const context = { accountPublicKey: 'pk_legacy_edit', network: 'mainnet' };
     const scope = buildAlertScopeKey(context.accountPublicKey, context.network);
     const now = Date.now();
@@ -597,6 +628,7 @@ describe('alerts unified dispatcher & lockscreen privacy gate', () => {
       redactedBody: 'Open Bread',
       createdAt: now - 1_000
     } as const;
+    ingestRemoteInboxItem({ ...event, createdAt: undefined }, null, context);
     ingestRemoteInboxItem(event, null, context);
     ingestRemoteInboxItem({ ...event, id: 'evt_without_event_time', createdAt: undefined }, null, context);
     const invalidTime = ingestRemoteInboxItem(
@@ -607,8 +639,14 @@ describe('alerts unified dispatcher & lockscreen privacy gate', () => {
     expect(Number.isFinite(invalidTime.createdAt)).toBe(true);
     expect(useAlertsStore.getState().rulesByScope[scope]![0]).toMatchObject({ status: 'active', triggerCount: 0 });
 
-    ingestRemoteInboxItem({ ...event, id: 'evt_post_edit', createdAt: now + 1_000 }, null, context);
+    const corrected = { ...event, id: 'evt_without_event_time', createdAt: now + 1_000 };
+    ingestRemoteInboxItem(corrected, null, context);
     expect(useAlertsStore.getState().rulesByScope[scope]![0]).toMatchObject({ status: 'triggered', triggerCount: 1 });
+    ingestRemoteInboxItem(corrected, null, context);
+    expect(useAlertsStore.getState().rulesByScope[scope]![0]?.triggerCount).toBe(1);
+    expect(useAlertsStore.getState().inboxByScope[scope]?.filter(row => row.id === corrected.id)).toEqual([
+      expect.objectContaining({ createdAt: corrected.createdAt })
+    ]);
   });
 
   it('promotes one decrypted retry in place, keeps readAt, and withholds a mismatched readback', async () => {

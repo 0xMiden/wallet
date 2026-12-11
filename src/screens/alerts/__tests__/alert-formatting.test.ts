@@ -17,6 +17,28 @@ describe('alert-formatting & tAlert', () => {
     expect(formatRulePriceDisplay(0.0045678)).toBe('0.004568');
   });
 
+  it('renders the saved fractional prediction threshold in the rule title', () => {
+    const rule: AlertRule = {
+      id: 'fractional-target',
+      kind: 'prediction_odds_target',
+      category: 'predictions',
+      network: 'testnet',
+      status: 'active',
+      cooldownSec: 0,
+      triggerCount: 0,
+      createdAt: 100,
+      updatedAt: 100,
+      params: {
+        venue: 'hyperliquid-hip4',
+        outcomeId: 42,
+        side: 0,
+        direction: 'above',
+        targetProbability: '0.6543'
+      }
+    };
+    expect(formatAlertRuleTitle(rule, tMock)).toBe('#42 (predictionsYes) alertsDirectionAboveShort 65.43%');
+  });
+
   it('formats all AlertRule kinds and directions', () => {
     const base = {
       id: 'r1',
