@@ -91,9 +91,9 @@ describe('HIP-4 info client', () => {
   });
 
   it.each([
-    { label: 'last', usdc: { coin: '#50', midPx: '0.25' }, expected: [{ outcomeId: 5, yesPx: '0.25' }] },
-    { label: 'the only quote', usdc: {}, expected: [] }
-  ])('C-14 ignores a bare same-base non-USDC quote when it is $label', ({ usdc, expected }) => {
+    { label: 'last', usdc: { coin: '#50', midPx: '0.25' }, yesPx: '0.25', observedYesProbability: 0.25 },
+    { label: 'the only quote', usdc: {}, yesPx: '0.5', observedYesProbability: null }
+  ])('C-14 ignores a bare same-base non-USDC quote when it is $label', ({ usdc, yesPx, observedYesProbability }) => {
     const { outcomes } = normalizeHip4Markets({ outcomes: [{ outcome: 5, name: 'Open market' }] }, [], [
       {
         tokens: [
@@ -108,7 +108,7 @@ describe('HIP-4 info client', () => {
       },
       [usdc, { coin: '#50', midPx: '0.75' }]
     ]);
-    expect(outcomes.map(({ outcomeId, yesPx }) => ({ outcomeId, yesPx }))).toEqual(expected);
+    expect(outcomes).toEqual([expect.objectContaining({ outcomeId: 5, yesPx, observedYesProbability })]);
   });
 
   it.each([

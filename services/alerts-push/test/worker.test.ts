@@ -3020,6 +3020,10 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
       }
     ];
     expect((await req('PUT', '/v1/rules/sync', { deviceId, rules }, auth.accessToken)).status).toBe(200);
+    d1.db.prepare(
+      `INSERT INTO rules (profile_id, rule_id, kind, category, network, status, params_json, expires_at, created_at, updated_at)
+       VALUES (?, 'clipped_budget_0_expired', 'one_click_settlement', 'wallet', 'mainnet', 'active', ?, ?, ?, ?)`
+    ).run(auth.profileId, JSON.stringify({ depositAddress: 'near_clipped_budget' }), nowMs - 1, nowMs, nowMs);
 
     const withEndpoint = { ...env, ONE_CLICK_API_URL: 'https://oneclick.invalid' };
     let wallNow = nowMs;
@@ -3046,14 +3050,14 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
       const first = await evaluateActiveRules(d1, withEndpoint, undefined, nowMs, transports, fetchWithClippedLookup);
       expect(timedOutSignal).toBe(abort.signal);
       expect(abort.signal.aborted).toBe(true);
-      expect(first.triggered).toBe(0);
+      expect(first).toMatchObject({ triggered: 0, hardDeleted: 1, budgetDeferrals: 1 });
       const checkpoint = d1.db.prepare("SELECT cursor_rule_id FROM cron_progress WHERE job_name = 'evaluator'").get();
       wallNow += 60_000;
       const next = await evaluateActiveRules(d1, withEndpoint, undefined, nowMs + 60_000, transports, async () =>
         Response.json({ status: 'SUCCESS' })
       );
 
-      expect(checkpoint).toEqual({ cursor_rule_id: 'clipped_budget_0' });
+      expect(checkpoint).toEqual({ cursor_rule_id: 'clipped_budget_0_expired' });
       expect(next.evaluated).toBe(1);
       expect(next.triggered).toBe(1);
       expect(d1.db.prepare('SELECT rule_id FROM inbox_events').all()).toEqual([{ rule_id: 'clipped_budget_1' }]);
