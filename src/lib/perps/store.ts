@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { subscribeWithSelector } from 'zustand/middleware';
 
+import { isStored } from 'lib/miden/back/safe-storage';
 import { inStorageTurn } from 'lib/miden/front/storage';
 import type { PerpsBurnerMetadata } from 'lib/miden/perps-key/derive';
 import { subscribeEffectiveEndpoints } from 'lib/miden-chain/effective-endpoints';
@@ -322,6 +323,18 @@ function mutateAndPersistPref(
         }
         if (!readSnapshot) {
           restoreInitiatingPref(key, callSeq, enqueuedEpoch, undefined);
+          return;
+        }
+
+        // A different realm can still look Ready when it receives the turn after a storage wipe.
+        const walletStillStored = await isStored('vault_check');
+        if (enqueuedEpoch !== prefsResetEpoch || dirtyPrefKeys.size === 0) return;
+        if (isPerpsWalletScopeDisallowed()) {
+          clearSettledDirtyPrefs(Array.from(dirtyPrefKeys), { ...lastMutatedSeq }, enqueuedEpoch);
+          return;
+        }
+        if (!walletStillStored) {
+          get().resetPrefs();
           return;
         }
 
