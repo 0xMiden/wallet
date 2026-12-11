@@ -17,8 +17,13 @@ import {
   type RegisterDeviceParams,
   type RemoteAlertsEligibilityInput
 } from './api-client';
-import { ALERTS_DEVICE_ID_KEY, ALERTS_PENDING_DEEP_LINK_KEY } from './constants';
-import { dispatchAlertEvent, registerPlatformNotificationSink } from './dispatcher';
+import { ALERT_DEFAULT_SNOOZE_MS, ALERTS_DEVICE_ID_KEY, ALERTS_PENDING_DEEP_LINK_KEY } from './constants';
+import {
+  dispatchAlertEvent,
+  registerPlatformNotificationSink,
+  settlePendingOsSnoozes,
+  waitForOsSnoozeClaims
+} from './dispatcher';
 import { deterministicNotificationId, evaluateSpotPriceRule } from './engine';
 import { clearPendingAlertDeepLink, consumePendingAlertDeepLink, setPendingAlertDeepLink } from './pending-deep-link';
 import { buildAlertScopeKey, flushAlertsPersistence, useAlertsStore } from './store';
@@ -61,6 +66,7 @@ const mockRegisterDevice = jest.fn(async (..._args: unknown[]) => ({ registered:
 const mockUnregisterDevice = jest.fn(async (..._args: unknown[]) => true);
 const mockSyncRules = jest.fn(async (..._args: unknown[]) => ({ synced: 0 }));
 const mockPauseRule = jest.fn(async (..._args: unknown[]) => ({ applied: true }));
+const mockSnoozeRuleOutcome = jest.fn<Promise<'applied'>, unknown[]>();
 const mockFetchInbox = jest.fn<Promise<{ items: unknown[]; profileId?: string }>, unknown[]>(async () => ({
   items: [],
   profileId: 'prof_1'
@@ -218,6 +224,7 @@ jest.mock('./api-client', () => {
       unregisterDevice: (...args: unknown[]) => mockUnregisterDevice(...args),
       syncRules: (...args: unknown[]) => mockSyncRules(...args),
       pauseRule: (...args: unknown[]) => mockPauseRule(...args),
+      snoozeRuleOutcome: (...args: unknown[]) => mockSnoozeRuleOutcome(...args),
       fetchInbox: (...args: unknown[]) => mockFetchInbox(...args),
       ackInbox: (...args: unknown[]) => mockAckInbox(...args),
       clearSession: () => mockClearSession(),
@@ -234,6 +241,7 @@ function CoordinatorHarness() {
 describe('useAlertsCoordinator', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockSnoozeRuleOutcome.mockReset().mockResolvedValue('applied');
     mockUnregisterDevice.mockReset().mockResolvedValue(true);
     mockRegisterDevice.mockReset().mockImplementation(async (rawContext, rawParams) => {
       const context = rawContext as RemoteAlertsEligibilityInput;
@@ -292,25 +300,72 @@ describe('useAlertsCoordinator', () => {
     jest.useFakeTimers();
     mockIsMobile = true;
     useAlertsStore.setState({ hydrated: true });
-    useAlertsStore.getState().setPreferences({ enabled: true, remotePushOptIn: true });
-    const dispatcher = jest.requireActual<typeof import('./dispatcher')>('./dispatcher');
-    const settle = jest.spyOn(dispatcher, 'settlePendingOsSnoozes').mockResolvedValue(undefined);
+    const store = useAlertsStore.getState();
+    store.setPreferences({ enabled: true, remotePushOptIn: true });
+    mockCachedPushToken = 'apns_snooze_fixture';
+    const scope = buildAlertScopeKey('pk_coord', 'mainnet');
+    const eventId = 'watch_snooze_event';
+    const ruleId = 'watch_snooze_rule';
+    const armRevision = 9;
+    let retryAt = 0;
+    mockSnoozeRuleOutcome
+      .mockRejectedValueOnce(new Error('Temporarily unavailable'))
+      .mockImplementationOnce(async () => {
+        retryAt = Date.now();
+        return 'applied';
+      });
     const view = render(<CoordinatorHarness />);
     try {
       await act(async () => {
         await jest.advanceTimersByTimeAsync(400);
       });
       expect(mockFetchInbox).toHaveBeenCalledTimes(1);
-      expect(settle).toHaveBeenCalledTimes(1);
+
+      const tappedAt = Date.now();
+      await act(async () => {
+        store.setRemoteSyncState({ registrationId: 'reg_snooze_fixture' });
+        store.recordInboxItem(scope, {
+          id: eventId,
+          notificationId: 123,
+          dedupKey: eventId,
+          ruleId,
+          ruleArmRev: armRevision,
+          kind: 'perps_fill',
+          category: 'perps',
+          severity: 'normal',
+          accountPublicKey: 'pk_coord',
+          network: 'mainnet',
+          redactedTitle: 'Bread',
+          redactedBody: 'Open Bread',
+          detailedTitle: 'Order filled',
+          detailedBody: 'Order filled',
+          route: '/alerts',
+          createdAt: tappedAt - 1_000
+        });
+        await flushAlertsPersistence();
+        await settlePendingOsSnoozes({ eventId, ruleId, scope, tappedAt });
+        await waitForOsSnoozeClaims();
+      });
+      expect(mockSnoozeRuleOutcome).toHaveBeenCalledTimes(1);
+      expect(useAlertsStore.getState().osSnoozeIntents[eventId]).toMatchObject({ tappedAt });
 
       await act(async () => {
         await jest.advanceTimersByTimeAsync(60_100);
+        await waitForOsSnoozeClaims();
       });
       expect(mockFetchInbox).toHaveBeenCalledTimes(2);
-      expect(settle).toHaveBeenCalledTimes(2);
+      expect(mockSnoozeRuleOutcome).toHaveBeenCalledTimes(2);
+      expect(retryAt).toBeGreaterThan(tappedAt);
+      expect(mockSnoozeRuleOutcome).toHaveBeenLastCalledWith(
+        expect.any(Object),
+        ruleId,
+        ALERT_DEFAULT_SNOOZE_MS - (retryAt - tappedAt),
+        undefined,
+        armRevision
+      );
+      expect(useAlertsStore.getState().osSnoozeIntents[eventId]).toMatchObject({ tappedAt, settled: true });
     } finally {
       view.unmount();
-      settle.mockRestore();
       jest.useRealTimers();
     }
   });
@@ -348,7 +403,6 @@ describe('useAlertsCoordinator', () => {
         clientRevision: paused?.clientRevision
       });
       expect(mockSyncRules).not.toHaveBeenCalled();
-
     } finally {
       view.unmount();
       jest.useRealTimers();
@@ -3422,10 +3476,7 @@ describe('useAlertsCoordinator', () => {
         });
         for (let i = 0; i < 12; i++) await Promise.resolve();
       });
-      expect(sink).toHaveBeenCalledWith(
-        expect.objectContaining({ alertId: 'ev_desk_1' }),
-        expect.any(Function)
-      );
+      expect(sink).toHaveBeenCalledWith(expect.objectContaining({ alertId: 'ev_desk_1' }), expect.any(Function));
 
       // Next 60s poll after resolve must run again (finally resets syncRemote inFlight = false)
       await act(async () => {
