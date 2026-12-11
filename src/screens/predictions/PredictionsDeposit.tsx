@@ -193,7 +193,7 @@ export const PredictionsDeposit: FC = () => {
         burnerIndex: selectedBurnerIndex,
         burnerAddress: selectedBurnerAddress,
         burnerActivated: activated,
-        amountUsd: amountUsd.trim(),
+        amountUsd: quoteAttempt === 0 ? amountUsd.trim() : '18',
         slippageBps
       })
       .then(res => {

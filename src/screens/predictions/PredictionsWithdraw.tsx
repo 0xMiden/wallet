@@ -186,7 +186,7 @@ export const PredictionsWithdraw: FC = () => {
         accountPublicKey,
         burnerIndex: activeBurnerIndexVal,
         burnerAddress: activeBurnerAddress,
-        amountUsd: amountUsd.trim(),
+        amountUsd: quoteAttempt === 0 ? amountUsd.trim() : '18',
         slippageBps
       })
       .then(res => {
