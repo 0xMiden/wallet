@@ -2,7 +2,7 @@
 
 ## 1.19.2 (TBD)
 
-- [FIX][all] Open Perps and Predictions funding forms with a blank amount and let users retry a failed quote without reentering it.
+- [FIX][all] Open Perps and Predictions funding forms with a blank amount, show quote progress, and retry failed quotes without reentering the amount. Keep Predictions order entry neutral until a quantity is entered, show precise order book prices, and hide liquidation estimates for unaffordable Perps orders.
 
 - [FEAT][all] Unify Pulse, Spot, Perps, and Prediction Markets into the Markets tab with shared watchlist persistence, Cmd+K cross-venue search, privacy balance redaction, and remote kill-switch and geo-eligibility gating. Perps charts update live while preserving the viewport.
 - [CHANGE][ci] Cover One Click response handling and Predictions funding recovery edge cases.
