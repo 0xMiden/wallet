@@ -31,6 +31,11 @@ function imageHash(image: Buffer): string {
 }
 
 test('updates live Perps charts without disturbing the Pro viewport', async ({ page }, testInfo) => {
+  page.on('pageerror', error => console.log('pageerror', error.message));
+  page.on('console', message => {
+    if (message.type() === 'error') console.log('browser error', message.text());
+  });
+  page.on('requestfailed', request => console.log('failed request', request.url(), request.failure()?.errorText));
   await page.setViewportSize({ width: 960, height: 840 });
   await page.goto('/?screen=detail-perps&surface=mobile&dark=1');
 
@@ -43,7 +48,15 @@ test('updates live Perps charts without disturbing the Pro viewport', async ({ p
 
   await page.goto('/?screen=detail-perps&surface=mobile&dark=1&perpsPro=1');
   const pro = page.getByTestId('perps-candlestick-chart');
-  await expect(pro.locator('canvas').first()).toBeAttached();
+  try {
+    await expect(pro).toBeVisible();
+    await expect(pro.locator('canvas').first()).toBeAttached();
+  } finally {
+    console.log('Pro fixture', await page.getByTestId('perps-market-pro-toggle').getAttribute('aria-checked'),
+      await pro.count(), await pro.allTextContents(), await page.locator('body canvas').count());
+    await sharp(await page.screenshot()).resize(1800, 1800, { fit: 'inside', withoutEnlargement: true })
+      .toFile(testInfo.outputPath('pro-diagnostic.png'));
+  }
   const host = await pro.elementHandle();
   expect(host).not.toBeNull();
 

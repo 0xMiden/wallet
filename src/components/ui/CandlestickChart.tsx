@@ -210,7 +210,8 @@ export const CandlestickChart: FC<CandlestickChartProps> = ({
           });
         }
       })
-      .catch(() => {
+      .catch(error => {
+        console.error('Pro chart init diagnostic', error);
         if (!cancelled) {
           setReady(false);
           setLoadFailed(true);
