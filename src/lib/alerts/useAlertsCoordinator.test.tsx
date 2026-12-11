@@ -1728,6 +1728,11 @@ describe('useAlertsCoordinator', () => {
         expect.objectContaining({ pushToken: 'apns_tok_rotated' })
       );
       const syntheticWatchRules = mockSyncRules.mock.calls.at(-1)?.[1] as Array<{ id: string; kind: string }>;
+      for (const kind of ['perps_margin_health', 'perps_fill', 'prediction_fill', 'prediction_settlement']) {
+        expect(syntheticWatchRules.find(rule => rule.kind === kind)).toEqual(
+          expect.objectContaining({ accountPublicKey: 'pk_mobile_1', network: 'mainnet' })
+        );
+      }
       expect(syntheticWatchRules.some(r => r.id.startsWith('watch_pm_'))).toBe(true);
       expect(syntheticWatchRules.some(r => r.id.startsWith('watch_nt_'))).toBe(true);
       for (const syncedRule of syntheticWatchRules) {
