@@ -111,8 +111,8 @@ export function resolveActiveSeason(tsMs: number, remoteOverride?: RewardsRemote
 
 /** Deterministically maps any event timestamp to its owning season id (never shifts across rollovers). */
 export function seasonIdForTimestamp(tsMs: number, remoteOverride?: RewardsRemoteSeasonOverride): string {
-  if (tsMs < SEASON_1_START_MS) return 'pre-season-1';
-  return resolveActiveSeason(tsMs, remoteOverride).id;
+  const season = resolveActiveSeason(tsMs, remoteOverride);
+  return tsMs < season.startsAt ? 'pre-season-1' : season.id;
 }
 
 /** Formats remaining milliseconds cleanly (`14d 6h`, `23h 15m`, `12m 08s`). */

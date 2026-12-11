@@ -489,12 +489,7 @@ function createDefaultDeps(getBridge: () => RewardsRuntimeBridge): RewardsEngine
     getPrices: () => undefined,
     readMidenEvents: (accounts, prices) => readSettledMidenTransactions(accounts, prices),
     readPendingActivity: accounts => readPendingMidenActivity(accounts),
-    readPersistedSeasonReceipts: seasonId =>
-      Repo.rewardsReceipts
-        .where('seasonId')
-        .equals(seasonId)
-        .toArray()
-        .catch(() => []),
+    readPersistedSeasonReceipts: seasonId => Repo.rewardsReceipts.where('seasonId').equals(seasonId).toArray(),
     getSecondaryBurners: () => {
       const out: SecondaryBurnerDescriptor[] = [];
       const bridge = getBridge();
@@ -745,7 +740,8 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
     bucket.set(key, [...merged.values()]);
   }
 
-  function mergeHyperCoreEvents(persistedReceipts: readonly IRewardsReceipt[]): RewardsCandidateEvent[] {
+  function mergeHyperCoreEvents(persistedReceipts: readonly IRewardsReceipt[]) {
+    const cachedEvents = new Set<RewardsCandidateEvent>();
     const legacyOutcomeIds = new Set<number>();
     const byId = new Map<string, RewardsCandidateEvent>();
     for (const ev of reconstructHyperCoreEvents(persistedReceipts)) {
@@ -755,13 +751,29 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
     for (const buckets of [polledSecondaryEvents, activeIngestedEvents]) {
       for (const list of buckets.values()) {
         for (const ev of list) {
+          cachedEvents.add(ev);
           // Older wallet totals cannot be split or combined with overlapping live evidence.
           if (ev.kind === 'pred-outcome' && legacyOutcomeIds.has(ev.outcomeId)) continue;
           byId.set(ev.id, ev);
         }
       }
     }
-    return [...byId.values()];
+    return { events: [...byId.values()], cachedEvents };
+  }
+
+  function discardPersistedHyperCoreEvents(
+    cachedEvents: ReadonlySet<RewardsCandidateEvent>,
+    receipts: readonly IRewardsReceipt[]
+  ) {
+    if (cachedEvents.size === 0) return;
+    const persistedIds = new Set(reconstructHyperCoreEvents(receipts).map(event => event.id));
+    for (const bucket of [polledSecondaryEvents, activeIngestedEvents]) {
+      for (const [key, events] of bucket) {
+        const pending = events.filter(event => !cachedEvents.has(event) || !persistedIds.has(event.id));
+        // An empty active bucket still records that the burner is supplying live fills.
+        if (pending.length !== events.length) bucket.set(key, pending);
+      }
+    }
   }
 
   function scheduleRefresh(delayMs = 250): void {
@@ -826,7 +838,8 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
     nowMs: number,
     seasonStartsAt: number,
     existingCursors: RewardsCursorsMap,
-    force: boolean
+    force: boolean,
+    isCurrent: () => boolean
   ): Promise<{ cursors: RewardsCursorsMap; updated: boolean }> {
     const bridgeSnap = deps.getBridgeSnapshot();
     const perpsCfg = selectPerpsConfig(bridgeSnap);
@@ -929,14 +942,14 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
           const jitter = deps.randomJitterMs();
           if (jitter > 0) await deps.waitMs(jitter);
         }
-        if (stopped) break;
+        if (!isCurrent()) break;
         let batch: PerpsUserFill[];
         try {
           batch = await deps.fetchBurnerFills(b.venue, b.apiUrl, b.address, startTime);
         } catch {
           break;
         }
-        if (!Array.isArray(batch) || batch.length === 0) break;
+        if (!isCurrent() || !Array.isArray(batch) || batch.length === 0) break;
         const replayNow = replay;
         const fresh = batch.filter(fill => !fillAlreadyAccepted(replayNow, fill));
         if (fresh.length === 0) break;
@@ -970,6 +983,8 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
         startTime = replay.timeMs;
         page += 1;
       }
+
+      if (!isCurrent()) return { cursors: existingCursors, updated: false };
 
       if (acceptedFills.length > 0 && replay) {
         const events = normalizeHyperCoreFills({
@@ -1044,6 +1059,7 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
         if (committedTxIds.has(txId)) continue;
         madeWasmCall = true;
         const verdict = await deps.verifyChainTxCommitted(txId, currentCheck);
+        if (!isStillCurrent()) return verified;
         if (verdict === true) {
           committedTxIds.add(txId);
         } else {
@@ -1135,7 +1151,8 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
       nowMs,
       season.startsAt,
       existingCursors,
-      forceSecondaryPoll
+      forceSecondaryPoll,
+      isCurrent
     );
     if (!isCurrent()) return;
 
@@ -1173,11 +1190,8 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
       }
     }
 
-    const combinedEvents: RewardsCandidateEvent[] = [
-      ...verifiedMidenEvents,
-      ...mergeHyperCoreEvents([...persistedReceipts, ...priorReceipts]),
-      ...legacyBadgeEvents
-    ];
+    const hyperCore = mergeHyperCoreEvents([...persistedReceipts, ...priorReceipts]);
+    const combinedEvents: RewardsCandidateEvent[] = [...verifiedMidenEvents, ...hyperCore.events, ...legacyBadgeEvents];
 
     let updatedArchives = [...archives];
     if (
@@ -1286,11 +1300,12 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
           Object.keys(finalState.notifiedKeys).length
         ].some(n => n > 0);
       const storageWrites: Array<[string, unknown]> = [];
-      if (hasPersistableState) {
-        storageWrites.push([REWARDS_STATE_STORAGE_KEY, finalState]);
-      }
+      // Save the recap before advancing the state needed to reconstruct it on retry.
       if (updatedArchives.length !== archives.length) {
         storageWrites.push([REWARDS_ARCHIVES_STORAGE_KEY, updatedArchives]);
+      }
+      if (hasPersistableState) {
+        storageWrites.push([REWARDS_STATE_STORAGE_KEY, finalState]);
       }
       if (cursorsUpdated) {
         storageWrites.push([REWARDS_CURSORS_STORAGE_KEY, nextCursors]);
@@ -1303,6 +1318,7 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
     });
 
     if (isCurrent() && committedSnapshot) {
+      discardPersistedHyperCoreEvents(hyperCore.cachedEvents, computed.receipts);
       useRewardsStore.getState().applySnapshot({
         state: finalState,
         receipts: computed.receipts,

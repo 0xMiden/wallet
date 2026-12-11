@@ -593,6 +593,36 @@ describe('rewards/calculator (economics & anti-Sybil proofs)', () => {
     expect(antiWashRes.metrics.activePillarsInSeason).toHaveLength(3); // swap, predictions, bridge-in
   });
 
+  it('spends an earned shield to preserve a two-week streak after a missed week', () => {
+    const firstWeek = S1 + DAY_MS;
+    const nextWeek = firstWeek + 7 * DAY_MS;
+    const returnWeek = nextWeek + 14 * DAY_MS;
+    const events = [firstWeek, nextWeek, returnWeek].map((settledAt, index) => ({
+      kind: 'swap' as const,
+      id: `shield-trade-${index}`,
+      accountId: 'acc1',
+      offeredFaucetId: '0xA',
+      requestedFaucetId: '0xB',
+      notionalUsd: 50,
+      settledAt
+    }));
+    const result = computeSeasonalRewards({
+      events,
+      nowMs: returnWeek + ONE_HOUR,
+      highWaterNowMs: 0,
+      claimedQuestKeys: { 'season-1:q-early': firstWeek - 1_000 },
+      claimedQuestPointsByKey: { 'season-1:q-early': 600 },
+      questPointsInSeason: 0
+    });
+
+    expect(result.state.streak).toMatchObject({
+      currentWeeks: 2,
+      lastActiveWeek: '2026-W43',
+      shieldsHeld: 0,
+      shieldsGrantedTiers: ['season-1:bronze']
+    });
+  });
+
   it('covers remaining vertical caps, unpriced fail-closed guards, FIFO earn tranches, carryover starter, questPointsInSeason fallback, and streak decay paths', () => {
     expect(streakBonusBpsForWeeks(0)).toBe(0);
     expect(streakBonusBpsForWeeks(Number.NaN)).toBe(0);
@@ -1125,7 +1155,7 @@ describe('rewards/calculator (economics & anti-Sybil proofs)', () => {
   });
 
   it('persists resolved seasonNumber, seasonStartsAt, and seasonEndsAt on RewardsPersistedState for custom overrides', () => {
-    const customStart = Date.UTC(2027, 2, 1, 0, 0, 0);
+    const customStart = S1 - 2 * DAY_MS;
     const customEnd = Date.UTC(2027, 4, 1, 0, 0, 0);
     const customRes = computeSeasonalRewards({
       events: [
@@ -1150,5 +1180,8 @@ describe('rewards/calculator (economics & anti-Sybil proofs)', () => {
     expect(customRes.state.seasonNumber).toBe(9);
     expect(customRes.state.seasonStartsAt).toBe(customStart);
     expect(customRes.state.seasonEndsAt).toBe(customEnd);
+    expect(customRes.receipts).toContainEqual(
+      expect.objectContaining({ id: 'sw-custom-9', seasonId: 'season-custom-9', statusReason: 'credited' })
+    );
   });
 });

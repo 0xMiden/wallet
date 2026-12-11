@@ -53,6 +53,18 @@ describe('rewards/seasons', () => {
     expect(resolveActiveSeason(SEASON_1_START_MS, override).id).toBe('season-1');
   });
 
+  it('assigns early activity to a valid remote season before the default start', () => {
+    const startsAt = SEASON_1_START_MS - 2_000;
+    const endsAt = SEASON_1_START_MS - 1_000;
+    const override = { id: 'early-season', number: 1, startsAt, endsAt };
+
+    expect(seasonIdForTimestamp(startsAt - 1, override)).toBe('pre-season-1');
+    expect(seasonIdForTimestamp(startsAt, override)).toBe('early-season');
+    expect(seasonIdForTimestamp(endsAt - 1, override)).toBe('early-season');
+    expect(seasonIdForTimestamp(endsAt, override)).toBe('pre-season-1');
+    expect(seasonIdForTimestamp(startsAt, { ...override, endsAt: startsAt })).toBe('pre-season-1');
+  });
+
   it('computes UTC day keys, ISO weeks across year boundary, and exact week distances', () => {
     expect(toUtcDayKey(Date.UTC(2026, 9, 1, 23, 59, 59))).toBe('2026-10-01');
     expect(toUtcDayKey(-1)).toBe('1970-01-01');
