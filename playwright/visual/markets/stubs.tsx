@@ -12,6 +12,7 @@ import React, {
 
 import BigNumber from 'bignumber.js';
 import { mutate } from 'swr';
+import type { PerpsInfoClient } from '../../../src/lib/perps/info-client';
 import type { Address } from 'viem';
 
 import type { IPredictionsTransfer } from '../../../src/lib/miden/db/types';
@@ -1250,27 +1251,29 @@ export const usePerpsExposureBootstrap = () => undefined;
 export const usePerpsTransferReconciler = () => undefined;
 export const PerpsRuntimeProvider: FC<{ children?: ReactNode }> = ({ children }) => <>{children}</>;
 
-const mockPerpsInfoClient = {
-  fetchCandleSnapshot: async (coin: string) => {
+const mockPerpsInfoClient: Pick<PerpsInfoClient, 'fetchCandleSnapshot' | 'fetchL2Book'> = {
+  fetchCandleSnapshot: async (coin, interval) => {
     const market = FIXTURE_PERPS_MARKETS.find(m => m.coin === coin) ?? FIXTURE_PERPS_MARKETS[0]!;
-    return buildCandlesForMid(Number(market.markPx));
+    return buildCandlesForMid(Number(market.markPx)).map(candle => ({ ...candle, s: coin, i: interval }));
   },
-  fetchL2Book: async (coin: string) => {
+  fetchL2Book: async coin => {
     const market = FIXTURE_PERPS_MARKETS.find(m => m.coin === coin) ?? FIXTURE_PERPS_MARKETS[0]!;
     const px = Number(market.markPx);
     return {
       coin: market.coin,
       time: NOW_MS,
-      bids: Array.from({ length: 6 }, (_, i) => ({
-        px: (px * (1 - (i + 1) * 0.001)).toFixed(2),
-        sz: String(2 + i),
-        n: 1
-      })),
-      asks: Array.from({ length: 6 }, (_, i) => ({
-        px: (px * (1 + (i + 1) * 0.001)).toFixed(2),
-        sz: String(2 + i),
-        n: 1
-      }))
+      levels: [
+        Array.from({ length: 6 }, (_, i) => ({
+          px: (px * (1 - (i + 1) * 0.001)).toFixed(2),
+          sz: String(2 + i),
+          n: 1
+        })),
+        Array.from({ length: 6 }, (_, i) => ({
+          px: (px * (1 + (i + 1) * 0.001)).toFixed(2),
+          sz: String(2 + i),
+          n: 1
+        }))
+      ]
     };
   }
 };
