@@ -281,21 +281,36 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
       updatedAt: nowMs,
       params: { burnerAddress: '0x1111111111111111111111111111111111111111', outcomeIds: [42] }
     };
-    expect((await req('PUT', '/v1/rules/sync', { rules: [rule] }, accessToken)).status).toBe(200);
+    const fillRule = {
+      ...rule,
+      id: 'fixture_prediction_fill',
+      kind: 'prediction_fill',
+      params: { burnerAddress: rule.params.burnerAddress }
+    };
+    expect((await req('PUT', '/v1/rules/sync', { rules: [rule, fillRule] }, accessToken)).status).toBe(200);
     const settled = { settledOutcomes: [42] };
-    expect((await evaluateActiveRules(d1, env, settled, nowMs, transports)).triggered).toBe(1);
+    const first = {
+      ...settled,
+      predictionFills: { [rule.params.burnerAddress]: [{ outcomeId: 42, tid: 1 }] }
+    };
+    expect((await evaluateActiveRules(d1, env, first, nowMs, transports)).triggered).toBe(2);
     const weekMs = 7 * 24 * 60 * 60 * 1000;
-    d1.db
-      .prepare("INSERT INTO deliveries (delivery_key, profile_id, rule_id, severity, delivered_at, expires_at) VALUES ('fixture_ordinary_delivery', ?, NULL, 'normal', ?, ?)")
-      .run(profileId, nowMs, nowMs + weekMs);
+    const settlementExpiry = nowMs + 365 * 24 * 60 * 60 * 1000;
+    const receipts = () =>
+      d1.db.prepare('SELECT rule_id, expires_at FROM deliveries WHERE profile_id = ? ORDER BY rule_id').all(profileId);
+    expect(receipts()).toEqual([
+      { rule_id: rule.id, expires_at: settlementExpiry },
+      { rule_id: fillRule.id, expires_at: nowMs + weekMs }
+    ]);
 
     nowMs += weekMs + 1;
     await evaluateActiveRules(d1, env, { settledOutcomes: [] }, nowMs, transports);
-    expect(
-      d1.db.prepare("SELECT delivery_key FROM deliveries WHERE delivery_key = 'fixture_ordinary_delivery'").get()
-    ).toBeUndefined();
+    expect(receipts()).toEqual([{ rule_id: rule.id, expires_at: settlementExpiry }]);
     expect((await evaluateActiveRules(d1, env, settled, nowMs, transports)).triggered).toBe(0);
-    expect(d1.db.prepare('SELECT rule_id FROM inbox_events WHERE profile_id = ?').all(profileId)).toEqual([{ rule_id: rule.id }]);
+    expect(d1.db.prepare('SELECT rule_id FROM inbox_events WHERE profile_id = ? ORDER BY rule_id').all(profileId)).toEqual([
+      { rule_id: rule.id },
+      { rule_id: fillRule.id }
+    ]);
   });
 
   it.each(['fresh page', 'cursor page'] as const)(

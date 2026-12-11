@@ -211,10 +211,22 @@ export async function routeRequest(
         ).bind(auth.profileId, auth.generation, auth.profileId, dev.deviceId, MAX_DEVICES_PER_PROFILE)
       ];
       if (tokenHash) {
+        const reassignedToken = `push_token_hash = ? AND profile_id != ?
+          AND EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?)`;
+        const retiringDevices = `SELECT profile_id, device_id FROM devices WHERE ${reassignedToken}
+          AND EXISTS (
+            SELECT 1 FROM profiles AS previous
+            WHERE previous.profile_id = devices.profile_id AND previous.generation = devices.profile_generation
+          )`;
+        const binding = [tokenHash, auth.profileId, auth.profileId, auth.generation];
         statements.push(
           env.DB.prepare(
-            'DELETE FROM devices WHERE push_token_hash = ? AND profile_id != ? AND EXISTS (SELECT 1 FROM profiles WHERE profile_id = ? AND generation = ?)'
-          ).bind(tokenHash, auth.profileId, auth.profileId, auth.generation)
+            `DELETE FROM rules WHERE (profile_id, owner_device_id) IN (${retiringDevices})`
+          ).bind(...binding),
+          env.DB.prepare(
+            `DELETE FROM inbox_event_acks WHERE (profile_id, device_id) IN (${retiringDevices})`
+          ).bind(...binding),
+          env.DB.prepare(`DELETE FROM devices WHERE ${reassignedToken}`).bind(...binding)
         );
       }
 
@@ -1006,6 +1018,7 @@ export async function routeRequest(
       const rows = await env.DB.prepare(
         `SELECT e.* FROM inbox_events AS e
          WHERE e.profile_id = ? AND e.created_at > ? AND e.acked_at IS NULL
+           AND (e.expires_at IS NULL OR e.expires_at > ?)
            AND ${INBOX_DEVICE_IS_REGISTERED}
            AND NOT EXISTS (SELECT 1 FROM inbox_event_acks AS a
                            WHERE a.profile_id = e.profile_id AND a.event_id = e.event_id AND a.device_id = ?)
@@ -1015,6 +1028,7 @@ export async function routeRequest(
         .bind(
           auth.profileId,
           since,
+          nowMs,
           auth.generation,
           deviceId,
           registrationId,
