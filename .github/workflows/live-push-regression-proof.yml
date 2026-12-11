@@ -1,0 +1,24 @@
+name: Live push regression proof
+on:
+  push:
+    branches: [ci/wallet-live-push-red-20261211]
+permissions:
+  contents: read
+jobs:
+  release-e2e-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Verify missing real push is a Release E2E regression
+        run: |
+          result=0
+          node --test --test-name-pattern 'requires live mobile' scripts/ci/release-e2e-gate.test.mjs > "$RUNNER_TEMP/push-red.log" 2>&1 || result=$?
+          cat "$RUNNER_TEMP/push-red.log"
+          test "$result" = 1
+          grep -F 'live push proof is required for schedule' "$RUNNER_TEMP/push-red.log"
