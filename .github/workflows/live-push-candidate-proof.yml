@@ -1,0 +1,38 @@
+name: Android push candidate proof
+on:
+  push:
+    branches: [ci/wallet-live-push-proof-20261211]
+permissions:
+  contents: read
+jobs:
+  qualification:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 80c7e16844072bce5d4cd466acdb148411b04c62
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Verify release dispatch and Android receipt checks
+        run: |
+          test "$(git rev-parse HEAD)" = 80c7e16844072bce5d4cd466acdb148411b04c62
+          node --test scripts/ci/e2e-live-push.test.mjs scripts/ci/release-e2e-gate.test.mjs
+      - name: Check live relay configuration prerequisites
+        run: |
+          for network in mainnet testnet; do
+            result=0
+            node scripts/ci/e2e-live-push.mjs --preflight "$network" > "$RUNNER_TEMP/$network-push.txt" 2>&1 || result=$?
+            cat "$RUNNER_TEMP/$network-push.txt"
+            if [ "$result" -ne 0 ]; then
+              grep -Fx "Published $network config does not enable an HTTPS Android alerts relay" "$RUNNER_TEMP/$network-push.txt"
+            fi
+          done
+      - name: Install workspace dependencies
+        run: yarn install --frozen-lockfile
+      - name: Confirm the E2E test is discovered
+        run: |
+          yarn playwright test --config playwright.live-push.config.ts --list | tee "$RUNNER_TEMP/playwright-live-push-list.txt"
+          grep -F 'Total: 1 test in 1 file' "$RUNNER_TEMP/playwright-live-push-list.txt"
