@@ -1,0 +1,85 @@
+name: Wallet R9 desktop Alerts wiring
+run-name: Wallet R9 desktop Alerts wiring 57031d35318d8d8328ef2c493d0f9118ab9eabba
+on:
+  push:
+    branches: [ci/wallet-2592-r9-c24-rust-1-20261211]
+permissions:
+  contents: read
+jobs:
+  desktop-alerts-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      CARGO_BUILD_JOBS: 2
+      TESTED_SHA: 57031d35318d8d8328ef2c493d0f9118ab9eabba
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 57031d35318d8d8328ef2c493d0f9118ab9eabba
+          persist-credentials: false
+      - name: Assert checked out source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$TESTED_SHA"
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: src-tauri
+      - uses: ./.github/actions/apt-drop-unused-repos
+      - name: Install Tauri system dependencies
+        timeout-minutes: 8
+        run: |
+          sudo sed -E -i \
+            's#https?://(azure\.)?archive\.ubuntu\.com/#https://archive.ubuntu.com/#g; s#http://security\.ubuntu\.com/#https://security.ubuntu.com/#g' \
+            /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources \
+            /etc/apt/apt-mirrors.txt 2>/dev/null || true
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 update
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+      - name: Provide inert frontend assets for the Rust unit test
+        run: |
+          mkdir -p dist/desktop
+          printf '%s\n' '<!doctype html><title>Rust notification test</title>' > dist/desktop/index.html
+      - name: Run the actual desktop command wiring test
+        working-directory: src-tauri
+        run: |
+          set -euo pipefail
+          cargo test --locked --lib notifications::tests::alerts_commands_are_wired_in_lib_and_acl_manifest -- --exact | tee "$RUNNER_TEMP/tauri-alerts-green.log"
+          grep -F '1 passed; 0 failed' "$RUNNER_TEMP/tauri-alerts-green.log"
+      - name: Prove sensitivity to commented handler and denied permission
+        working-directory: src-tauri
+        run: |
+          set -euo pipefail
+          cp src/lib.rs "$RUNNER_TEMP/alerts-lib.rs"
+          cp permissions/app.toml "$RUNNER_TEMP/alerts-app.toml"
+          python3 - <<'PY_MUTATE'
+          from pathlib import Path
+          path = Path('src/lib.rs')
+          source = path.read_text()
+          entry = '            notifications::alerts_show_notification,'
+          assert source.count(entry) == 1
+          path.write_text(source.replace(entry, '            // notifications::alerts_show_notification,'))
+          PY_MUTATE
+          if cargo test --locked --lib notifications::tests::alerts_commands_are_wired_in_lib_and_acl_manifest -- --exact > "$RUNNER_TEMP/tauri-alerts-comment.log" 2>&1; then
+            cat "$RUNNER_TEMP/tauri-alerts-comment.log"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/tauri-alerts-comment.log"
+          grep -F 'alerts_show_notification missing from active generate_handler! entries' "$RUNNER_TEMP/tauri-alerts-comment.log"
+          cp "$RUNNER_TEMP/alerts-lib.rs" src/lib.rs
+          python3 - <<'PY_MUTATE'
+          from pathlib import Path
+          path = Path('permissions/app.toml')
+          source = path.read_text()
+          entry = '  "alerts_set_badge",\n'
+          assert source.count(entry) == 1
+          path.write_text(source.replace(entry, '') + '\ncommands.deny = ["alerts_set_badge"]\n')
+          PY_MUTATE
+          if cargo test --locked --lib notifications::tests::alerts_commands_are_wired_in_lib_and_acl_manifest -- --exact > "$RUNNER_TEMP/tauri-alerts-deny.log" 2>&1; then
+            cat "$RUNNER_TEMP/tauri-alerts-deny.log"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/tauri-alerts-deny.log"
+          grep -F 'alerts_set_badge missing from wallet-window allow list' "$RUNNER_TEMP/tauri-alerts-deny.log"
+          cp "$RUNNER_TEMP/alerts-app.toml" permissions/app.toml
