@@ -1,0 +1,61 @@
+name: Alerts mutation proof
+on:
+  push:
+    branches: [ci/alerts-2592-r4-c11-verified-20261211]
+permissions:
+  contents: read
+jobs:
+  mutation:
+    name: Mutation proof (${{ matrix.scope }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - scope: worker-category-permissions
+            sha: 14a3e779c85ffc3edf8075551106f85edee97f9e
+            sources: services/alerts-push/src/evaluator.ts services/alerts-push/src/router.ts services/alerts-push/src/types.ts services/alerts-push/src/validation.ts
+            tests: services/alerts-push/test/worker.test.ts services/alerts-push/test/migrations.test.ts
+          - scope: category-registration
+            sha: 14a3e779c85ffc3edf8075551106f85edee97f9e
+            sources: src/lib/alerts/api-client.ts src/lib/alerts/useAlertsCoordinator.ts src/lib/alerts/store.ts
+            tests: src/lib/alerts/api-client.test.ts src/lib/alerts/useAlertsCoordinator.test.tsx src/lib/alerts/store.test.ts
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ matrix.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - uses: ./.github/actions/yarn-install
+      - name: Revert and test each source hunk
+        env:
+          SOURCE: ${{ matrix.sha }}
+          PATHS: ${{ matrix.sources }}
+          TESTS: ${{ matrix.tests }}
+          SCOPE: ${{ matrix.scope }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          read -ra sources <<< "$PATHS"
+          git restore --source=HEAD^ --staged -- "${sources[@]}"
+          proof_dir="$RUNNER_TEMP/mutation"
+          mkdir -p "$proof_dir"
+          printf 'REV_ROOT=%q\n' "$PWD" > "$proof_dir/scope.env"
+          printf '{"phase":"fix"}\n' > "$proof_dir/state.json"
+          curl --fail --silent --show-error --location -o "$proof_dir/mutate.sh" https://raw.githubusercontent.com/WiktorStarczewski/review-council/08c5012f9e8677fcddcfb49576816d792fceb328/plugins/review-council/scripts/rev-mutate.sh
+          test "$(git hash-object "$proof_dir/mutate.sh")" = 59da0a5ae60eedb8d19f279c332b53df06d47314
+          command="./node_modules/.bin/jest --ci --maxWorkers=2 --runTestsByPath $TESTS"
+          if [ "$SCOPE" = worker-category-permissions ]; then
+            command="./node_modules/.bin/tsc --noEmit -p services/alerts-push/tsconfig.json && ./node_modules/.bin/jest --ci --maxWorkers=2 --runTestsByPath $TESTS"
+          fi
+          REVIEW_COUNCIL_HOST=codex bash "$proof_dir/mutate.sh" "$proof_dir" "$command" | tee "$RUNNER_TEMP/mutation.log"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: mutation-${{ matrix.scope }}
+          path: ${{ runner.temp }}/mutation.log
+          retention-days: 14
