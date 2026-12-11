@@ -58,6 +58,7 @@ export interface UsePerpsFundingQuoteResult<TErrorId extends string> {
   requestKey: string | null;
   quote: PerpsFundingQuote | null;
   error: PerpsFundingQuoteError<TErrorId> | null;
+  retryQuote: () => void;
 }
 
 interface KeyedQuoteState {
@@ -89,6 +90,7 @@ export function usePerpsFundingQuote<TErrorId extends string>({
 }: UsePerpsFundingQuoteParams<TErrorId>): UsePerpsFundingQuoteResult<TErrorId> {
   const [quoteState, setQuoteState] = useState<KeyedQuoteState | null>(null);
   const [errorState, setErrorState] = useState<KeyedQuoteErrorState<TErrorId> | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   const trimmedAmount = amountUsd.trim();
   const numericAmount = Number(trimmedAmount);
@@ -113,7 +115,8 @@ export function usePerpsFundingQuote<TErrorId extends string>({
           Boolean(burner.activated),
           trimmedAmount,
           slippageBps,
-          snapshotKey
+          snapshotKey,
+          attempt
         ])
       : null;
 
@@ -169,5 +172,5 @@ export function usePerpsFundingQuote<TErrorId extends string>({
       ? { errorId: errorState.errorId, message: errorState.message }
       : null;
 
-  return { requestKey, quote, error };
+  return { requestKey, quote, error, retryQuote: () => setAttempt(value => value + 1) };
 }

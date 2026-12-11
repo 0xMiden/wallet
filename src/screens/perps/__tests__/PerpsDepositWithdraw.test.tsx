@@ -226,6 +226,7 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
       expect(input).toHaveValue(amount);
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
       await waitFor(() => expect(submit).toBeEnabled());
+      expect(screen.getByTestId(`perps-${direction}-quote`)).toBeVisible();
       expect(quote).toHaveBeenCalledTimes(2);
       expect(quote).toHaveBeenLastCalledWith(expect.objectContaining({ amountUsd: amount }));
       expect(execute).not.toHaveBeenCalled();
@@ -318,6 +319,7 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
   it('does not quote withdrawal or offer spot transfer without a trading address', () => {
     usePerpsStore.setState({ burners: [], burnerSnapshots: {} });
     render(<PerpsWithdraw />);
+    fireEvent.change(screen.getByTestId('perps-withdraw-amount'), { target: { value: '25' } });
 
     expect(screen.getByTestId('perps-withdraw-submit')).toBeDisabled();
     expect(screen.queryByTestId('perps-transfer-spot-to-perp')).not.toBeInTheDocument();
@@ -328,6 +330,7 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
   it('does not quote a withdrawal while the funding client is unavailable', () => {
     mockInfoAvailable = false;
     render(<PerpsWithdraw />);
+    fireEvent.change(screen.getByTestId('perps-withdraw-amount'), { target: { value: '25' } });
 
     expect(screen.getByTestId('perps-withdraw-submit')).toBeDisabled();
     expect(screen.queryByText('perpsWithdrawNetRow')).not.toBeInTheDocument();
@@ -338,6 +341,7 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
     mockHasHardwareProtector = null;
     usePerpsStore.setState({ activeBurnerIndex: 99 });
     render(<PerpsWithdraw />);
+    fireEvent.change(screen.getByTestId('perps-withdraw-amount'), { target: { value: '25' } });
 
     expect(await screen.findByText('perpsWithdrawNetRow')).toBeInTheDocument();
     expect(mockAdapter.quoteWithdraw).toHaveBeenCalledWith(expect.objectContaining({ burnerIndex: 0 }));
@@ -401,6 +405,7 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
   it('clears a rejected withdrawal credential so retry cannot reuse it', async () => {
     mockAdapter.executeWithdraw.mockRejectedValueOnce(new Error('Withdrawal authorization failed'));
     render(<PerpsWithdraw />);
+    fireEvent.change(screen.getByTestId('perps-withdraw-amount'), { target: { value: '25' } });
     const submit = screen.getByTestId('perps-withdraw-submit');
     await waitFor(() => expect(submit).toBeEnabled());
 
@@ -567,7 +572,7 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
   it('synchronously disables Submit and clears stale quote while PerpsDeposit and PerpsWithdraw re-quotes are pending (C-69)', async () => {
     mockHasHardwareProtector = true;
 
-    // 1) PerpsDeposit: resolve initial $50 quote -> edit amountUsd to '75' with pending quote -> switch burner with pending quote.
+    // Enter a deposit amount, then change the amount and burner while requests are pending.
     let resolveDepQuote2!: (q: Awaited<ReturnType<typeof mockAdapter.quoteDeposit>>) => void;
     let resolveDepQuote3!: (q: Awaited<ReturnType<typeof mockAdapter.quoteDeposit>>) => void;
     mockAdapter.quoteDeposit
@@ -594,6 +599,7 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
       );
 
     const depositView = render(<PerpsDeposit />);
+    fireEvent.change(screen.getByTestId('perps-deposit-amount'), { target: { value: '50' } });
     await waitFor(() => {
       expect(screen.getByTestId('perps-deposit-submit')).not.toBeDisabled();
     });
@@ -712,7 +718,7 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
     await waitFor(() => expect(typeof resolveDepQuote6).toBe('function'));
     depositView.unmount();
 
-    // 2) PerpsWithdraw: resolve initial $25 quote -> edit amountUsd to '50' with pending quote -> Submit disables immediately.
+    // Enter a withdrawal amount, then check that editing it disables submit while the new quote is pending.
     let resolveWdQuote2!: (q: Awaited<ReturnType<typeof mockAdapter.quoteWithdraw>>) => void;
     mockAdapter.quoteWithdraw
       .mockResolvedValueOnce({
@@ -732,6 +738,7 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
       );
 
     render(<PerpsWithdraw />);
+    fireEvent.change(screen.getByTestId('perps-withdraw-amount'), { target: { value: '25' } });
     await waitFor(() => {
       expect(screen.getByTestId('perps-withdraw-submit')).not.toBeDisabled();
     });
@@ -798,7 +805,7 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
     mockAdapter.quoteWithdraw.mockRejectedValueOnce(new Error('wd quote err'));
     fireEvent.change(screen.getByTestId('perps-withdraw-amount'), { target: { value: '30' } });
     await waitFor(() => {
-      expect(screen.getByRole('alert')).toHaveTextContent('perpsWithdrawFailed');
+      expect(screen.getByRole('alert')).toHaveTextContent('perpsFundingQuoteFailed');
     });
     let resolveWdQuote4!: (q: Awaited<ReturnType<typeof mockAdapter.quoteWithdraw>>) => void;
     mockAdapter.quoteWithdraw.mockImplementationOnce(

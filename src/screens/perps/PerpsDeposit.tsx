@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 
 import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
 import { Icon, IconName } from 'app/icons/v2';
-import { Button, ErrorLine, Notice, Pill, Skeleton } from 'components/ui';
+import { Button, ButtonVariant, ErrorLine, Notice, Pill, Skeleton } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { PERPS_HYPERCORE_ACTIVATION_FEE_USD } from 'lib/perps/config';
@@ -40,7 +40,7 @@ export const PerpsDeposit: FC = () => {
   const slippageBps = usePerpsStore(state => state.slippageBps);
 
   const [selectedIndex, setSelectedIndex] = useState(activeBurnerIndex);
-  const [amountUsd, setAmountUsd] = useState('50');
+  const [amountUsd, setAmountUsd] = useState('');
   const [submitError, setSubmitError] = useState<{
     key: string | null;
     errorId: 'perpsFundingSubmitFailed';
@@ -66,7 +66,8 @@ export const PerpsDeposit: FC = () => {
   const {
     requestKey,
     quote,
-    error: quoteError
+    error: quoteError,
+    retryQuote
   } = usePerpsFundingQuote<'perpsFundingQuoteFailed'>({
     adapter: termsAccepted ? adapter : null,
     accountPublicKey,
@@ -219,7 +220,10 @@ export const PerpsDeposit: FC = () => {
       </label>
 
       {quote && (
-        <div className="flex flex-col gap-1.5 rounded-2xl border border-hairline bg-fill p-3 text-body-sm tabular-nums">
+        <div
+          data-testid="perps-deposit-quote"
+          className="flex flex-col gap-1.5 rounded-2xl border border-hairline bg-fill p-3 text-body-sm tabular-nums"
+        >
           <div className="flex items-center justify-between">
             <span className="text-muted">{t('perpsFundingFeeRow')}</span>
             <span className="text-ink">{formatNegativeUsd(quote.feeUsd)}</span>
@@ -238,6 +242,15 @@ export const PerpsDeposit: FC = () => {
       )}
 
       <ErrorLine errorId={errorId}>{errorMsg}</ErrorLine>
+      {quoteError && !activeSubmitError && (
+        <Button
+          size="sm"
+          variant={ButtonVariant.Secondary}
+          title={t('retry')}
+          className="self-start"
+          onClick={retryQuote}
+        />
+      )}
     </SubPageLayout>
   );
 };
