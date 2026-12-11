@@ -600,6 +600,7 @@ describe('RewardsRoot & satellite components', () => {
       archivedAt: 3
     };
     seedStore({
+      state: makeState({ seasonId: 'season-2' }),
       lastSeenRecapSeasonId: olderArchive.seasonId,
       archives: [
         olderArchive,
@@ -611,7 +612,8 @@ describe('RewardsRoot & satellite components', () => {
           endsAt: 4,
           archivedAt: 5,
           estimatedFeesSavedUsd: 8.25
-        }
+        },
+        { ...olderArchive, seasonId: 'season-2', seasonNumber: 2, archivedAt: 7, estimatedFeesSavedUsd: 99 }
       ]
     });
     useRewardsStore.setState({ setPrefs: setPrefsSpy });
