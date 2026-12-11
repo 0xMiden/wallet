@@ -1,5 +1,12 @@
 import type { AuthPurpose } from 'lib/auth/auth-purpose';
 import type { StrictAuthenticationProtectors } from 'lib/auth/strict-action-authentication';
+import type {
+  BuildClaimPacketCreateInput,
+  ClaimPacketCreateOptions,
+  ClaimPacketSecretBundle,
+  IConsumeClaimPacketLink,
+  QueuedClaimPacketCreateResult
+} from 'lib/miden/claim-links/types';
 import type { PerpsBurnerMetadata } from 'lib/miden/perps-key/derive';
 import type { HyperliquidUserActionPayload, HyperliquidWireSignature } from 'lib/miden/perps-key/hyperliquid-digest';
 import type { PredictionsBurnerMetadata } from 'lib/miden/predictions-key/derive';
@@ -139,6 +146,16 @@ export enum WalletMessageType {
   PredictionsSignUserActionResponse = 'PREDICTIONS_SIGN_USER_ACTION_RESPONSE',
   PredictionsSignBurnerEvmOpRequest = 'PREDICTIONS_SIGN_BURNER_EVM_OP_REQUEST',
   PredictionsSignBurnerEvmOpResponse = 'PREDICTIONS_SIGN_BURNER_EVM_OP_RESPONSE',
+  GetClaimPacketSecretRequest = 'GET_CLAIM_PACKET_SECRET_REQUEST',
+  GetClaimPacketSecretResponse = 'GET_CLAIM_PACKET_SECRET_RESPONSE',
+  StageEphemeralClaimSecretRequest = 'STAGE_EPHEMERAL_CLAIM_SECRET_REQUEST',
+  StageEphemeralClaimSecretResponse = 'STAGE_EPHEMERAL_CLAIM_SECRET_RESPONSE',
+  DeleteEphemeralClaimSecretRequest = 'DELETE_EPHEMERAL_CLAIM_SECRET_REQUEST',
+  DeleteEphemeralClaimSecretResponse = 'DELETE_EPHEMERAL_CLAIM_SECRET_RESPONSE',
+  QueueClaimPacketCreateRequest = 'QUEUE_CLAIM_PACKET_CREATE_REQUEST',
+  QueueClaimPacketCreateResponse = 'QUEUE_CLAIM_PACKET_CREATE_RESPONSE',
+  GetClaimPacketSyncHeightRequest = 'GET_CLAIM_PACKET_SYNC_HEIGHT_REQUEST',
+  GetClaimPacketSyncHeightResponse = 'GET_CLAIM_PACKET_SYNC_HEIGHT_RESPONSE',
   PersistNewHotKeyRequest = 'PERSIST_NEW_HOT_KEY_REQUEST',
   PersistNewHotKeyResponse = 'PERSIST_NEW_HOT_KEY_RESPONSE',
   SwapHotKeyRequest = 'SWAP_HOT_KEY_REQUEST',
@@ -1456,6 +1473,46 @@ export interface PredictionsSignBurnerEvmOpResponse extends WalletMessageBase {
   result: RelaySignResult;
 }
 
+export interface StageEphemeralClaimSecretRequest extends WalletMessageBase {
+  type: WalletMessageType.StageEphemeralClaimSecretRequest;
+  txId: string;
+  secretBase64: string;
+  fallbackCandidates?: Array<{ link: IConsumeClaimPacketLink; secretBase64: string }>;
+}
+
+export interface StageEphemeralClaimSecretResponse extends WalletMessageBase {
+  type: WalletMessageType.StageEphemeralClaimSecretResponse;
+}
+
+export interface DeleteEphemeralClaimSecretRequest extends WalletMessageBase {
+  type: WalletMessageType.DeleteEphemeralClaimSecretRequest;
+  txId: string;
+}
+
+export interface DeleteEphemeralClaimSecretResponse extends WalletMessageBase {
+  type: WalletMessageType.DeleteEphemeralClaimSecretResponse;
+}
+
+export interface QueueClaimPacketCreateRequest extends WalletMessageBase {
+  type: WalletMessageType.QueueClaimPacketCreateRequest;
+  input: BuildClaimPacketCreateInput;
+  options?: ClaimPacketCreateOptions;
+}
+
+export interface QueueClaimPacketCreateResponse extends WalletMessageBase {
+  type: WalletMessageType.QueueClaimPacketCreateResponse;
+  result: QueuedClaimPacketCreateResult;
+}
+
+export interface GetClaimPacketSyncHeightRequest extends WalletMessageBase {
+  type: WalletMessageType.GetClaimPacketSyncHeightRequest;
+}
+
+export interface GetClaimPacketSyncHeightResponse extends WalletMessageBase {
+  type: WalletMessageType.GetClaimPacketSyncHeightResponse;
+  syncHeight: number;
+}
+
 export interface PersistNewHotKeyRequest extends WalletMessageBase {
   type: WalletMessageType.PersistNewHotKeyRequest;
   newHotPubKey: string;
@@ -1671,6 +1728,16 @@ export interface GetAuthSecretKeyRequest extends WalletMessageBase {
 export interface GetAuthSecretKeyResponse extends WalletMessageBase {
   type: WalletMessageType.GetAuthSecretKeyResponse;
   key: string;
+}
+
+export interface GetClaimPacketSecretRequest extends WalletMessageBase {
+  type: WalletMessageType.GetClaimPacketSecretRequest;
+  packId: string;
+}
+
+export interface GetClaimPacketSecretResponse extends WalletMessageBase {
+  type: WalletMessageType.GetClaimPacketSecretResponse;
+  bundle: ClaimPacketSecretBundle | null;
 }
 
 export interface ConfirmationRequest extends WalletMessageBase {
@@ -1902,6 +1969,11 @@ export type WalletRequest =
   | PredictionsSignL1ActionRequest
   | PredictionsSignUserActionRequest
   | PredictionsSignBurnerEvmOpRequest
+  | GetClaimPacketSecretRequest
+  | StageEphemeralClaimSecretRequest
+  | DeleteEphemeralClaimSecretRequest
+  | QueueClaimPacketCreateRequest
+  | GetClaimPacketSyncHeightRequest
   | PersistNewHotKeyRequest
   | SwapHotKeyRequest
   | ImportHotKeyPairRequest
@@ -2006,6 +2078,11 @@ export type WalletResponse =
   | PredictionsSignL1ActionResponse
   | PredictionsSignUserActionResponse
   | PredictionsSignBurnerEvmOpResponse
+  | GetClaimPacketSecretResponse
+  | StageEphemeralClaimSecretResponse
+  | DeleteEphemeralClaimSecretResponse
+  | QueueClaimPacketCreateResponse
+  | GetClaimPacketSyncHeightResponse
   | PersistNewHotKeyResponse
   | SwapHotKeyResponse
   | ImportHotKeyPairResponse

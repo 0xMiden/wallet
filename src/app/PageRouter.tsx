@@ -37,6 +37,7 @@ import { type PredictionsAvailability, usePredictionsAvailability } from 'lib/pr
 import { usePredictionsExposureBootstrap } from 'lib/predictions/use-predictions-exposure-bootstrap';
 import { usePredictionsTransferReconciler } from 'lib/predictions/use-predictions-transfer-reconciler';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
+import { selectRedPacketsEnabled } from 'lib/remote-config/values';
 import { hasTelemetryChoice } from 'lib/settings/helpers';
 import { useWalletStore } from 'lib/store';
 import * as Woozie from 'lib/woozie';
@@ -75,6 +76,9 @@ import { PredictionsOrderEntry } from 'screens/predictions/PredictionsOrderEntry
 import { PredictionsPositionDetail } from 'screens/predictions/PredictionsPositionDetail';
 import { PredictionsRecovery } from 'screens/predictions/PredictionsRecovery';
 import { PredictionsWithdraw } from 'screens/predictions/PredictionsWithdraw';
+import { ClaimRedPacketScreen } from 'screens/red-packets/ClaimRedPacketScreen';
+import { CreateRedPacketScreen } from 'screens/red-packets/CreateRedPacketScreen';
+import { RedPacketsScreen } from 'screens/red-packets/RedPacketsScreen';
 import { ReviewTransaction } from 'screens/send-flow/ReviewTransaction';
 import { SendFlow } from 'screens/send-flow/SendManager';
 import { SwapFlow } from 'screens/swap-flow/SwapManager';
@@ -109,6 +113,7 @@ interface RouteContext {
   search: string;
   perps: PerpsAvailabilityState;
   predictions: PredictionsAvailability;
+  redPacketsEnabled: boolean;
 }
 
 type RouteFactory = Woozie.Router.ResolveResult<RouteContext>;
@@ -804,6 +809,9 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
       );
     })
   ],
+  ['/red-packets/create', onlyReady((_params, ctx) => renderRedPacketRoute(ctx, <CreateRedPacketScreen />))],
+  ['/red-packets/claim', onlyReady((_params, ctx) => renderRedPacketRoute(ctx, <ClaimRedPacketScreen />))],
+  ['/red-packets', onlyReady((_params, ctx) => renderRedPacketRoute(ctx, <RedPacketsScreen />))],
   [
     '/perps',
     onlyReady((_params, ctx) => {
@@ -897,6 +905,7 @@ const PageRouter: FC = () => {
   const finishingOnboarding = useOnboardingFinishing();
   const perps = usePerpsAvailability();
   const predictions = usePredictionsAvailability();
+  const redPacketsEnabled = selectRedPacketsEnabled(useBridgeConfigSnapshot({ load: false }));
   const accountId = useWalletStore(state => state.currentAccount?.publicKey);
   usePerpsExposureBootstrap(miden.ready, accountId, perps.snapshot);
   usePerpsTransferReconciler(
@@ -946,7 +955,8 @@ const PageRouter: FC = () => {
       command: commandEnabled,
       search: tradeSearch,
       perps,
-      predictions
+      predictions,
+      redPacketsEnabled
     }),
     [
       appEnv.popup,
@@ -957,7 +967,8 @@ const PageRouter: FC = () => {
       commandEnabled,
       tradeSearch,
       perps,
-      predictions
+      predictions,
+      redPacketsEnabled
     ]
   );
   // Once the hold is on screen its safety clock must run, however long the holder's registration still takes.
@@ -1091,4 +1102,8 @@ function commandOrSlide(ctx: RouteContext, content: React.ReactElement, key?: st
   ) : (
     <FullScreenPage entrance="slide">{content}</FullScreenPage>
   );
+}
+
+function renderRedPacketRoute(ctx: RouteContext, content: React.ReactElement): React.ReactElement {
+  return ctx.redPacketsEnabled ? commandOrSlide(ctx, content) : <Woozie.Redirect to="/" />;
 }

@@ -544,6 +544,36 @@ export async function processInProcessRequest(req: WalletRequest, label: string)
     case WalletMessageType.EstimateUsdcxBurnFeeRequest:
       return Actions.estimateUsdcxBurnFee(req);
 
+    case WalletMessageType.GetClaimPacketSecretRequest:
+      return {
+        type: WalletMessageType.GetClaimPacketSecretResponse,
+        bundle: await Actions.getClaimPacketSecret(req.packId)
+      };
+
+    case WalletMessageType.StageEphemeralClaimSecretRequest:
+      await Actions.stageEphemeralClaimSecret(req.txId, req.secretBase64, req.fallbackCandidates);
+      return {
+        type: WalletMessageType.StageEphemeralClaimSecretResponse
+      };
+
+    case WalletMessageType.DeleteEphemeralClaimSecretRequest:
+      await Actions.deleteEphemeralClaimSecretByTxId(req.txId);
+      return {
+        type: WalletMessageType.DeleteEphemeralClaimSecretResponse
+      };
+
+    case WalletMessageType.QueueClaimPacketCreateRequest:
+      return {
+        type: WalletMessageType.QueueClaimPacketCreateResponse,
+        result: await Actions.buildClaimPacketCreate(req.input, req.options)
+      };
+
+    case WalletMessageType.GetClaimPacketSyncHeightRequest:
+      return {
+        type: WalletMessageType.GetClaimPacketSyncHeightResponse,
+        syncHeight: await Actions.getClaimPacketSyncHeight()
+      };
+
     default:
       console.warn(`${label}: Unknown request type`, req?.type);
   }

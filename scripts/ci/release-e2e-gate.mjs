@@ -20,6 +20,7 @@ export const RELEASE_SUITES = [
   { file: 'e2e-dapp.yml', inputs: { network: 'testnet' } },
   { file: 'e2e-dapp-browser.yml', inputs: {} },
   { file: 'e2e-multi-device.yml', inputs: { long_holds: 'true' } },
+  { file: 'e2e-red-packets.yml', inputs: { network: 'testnet' } },
   { file: 'e2e-resilience.yml', inputs: {}, cronOwned: true },
   { file: 'e2e-stress.yml', inputs: {}, cronOwned: true },
   { file: 'e2e-telemetry.yml', inputs: {} },

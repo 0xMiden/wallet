@@ -13,6 +13,7 @@ const mockPortfolioObservationsClear = jest.fn();
 const mockPositionEventsClear = jest.fn();
 const mockPerpsTransfersClear = jest.fn();
 const mockPredictionsTransfersClear = jest.fn();
+const mockClaimPacketsClear = jest.fn();
 jest.mock('lib/miden/repo', () => ({
   db: {
     delete: () => mockDbDelete(),
@@ -33,6 +34,9 @@ jest.mock('lib/miden/repo', () => ({
   },
   predictionsTransfers: {
     clear: () => mockPredictionsTransfersClear()
+  },
+  claimPackets: {
+    clear: () => mockClaimPacketsClear()
   }
 }));
 
@@ -105,6 +109,14 @@ import { backupStorageEpoch } from 'lib/backup/state';
 import { BADGE_SEEN_STORAGE_KEY, BADGE_STORAGE_KEY } from 'lib/badges/types';
 import { CARRIED_MAINNET_CODE_STORAGE_KEY } from 'lib/carried-mainnet-code';
 import { getAccountsWriteQueue } from 'lib/miden/back/accounts-write-queue';
+import { encodeClaimLinkUrl } from 'lib/miden/claim-links/payload';
+import {
+  __resetPendingClaimLinksForTest,
+  acceptClaimLink,
+  getPendingClaimLink,
+  PENDING_CLAIM_LINK_KEY,
+  PENDING_CLAIM_TAKEN_KEY
+} from 'lib/miden/claim-links/pending-claim';
 import { inStorageTurn, putToStorage } from 'lib/miden/front/storage';
 import { primeNativeAssetId, resetNativeAssetCache } from 'lib/miden-chain/native-asset';
 import { PERPS_PREFS_STORAGE_KEY } from 'lib/perps/config';
@@ -128,6 +140,19 @@ import {
   SETUP_WIPE_KEPT_KEYS
 } from './reset';
 
+const PENDING_CLAIM_URL = encodeClaimLinkUrl({
+  mode: 'individual',
+  network: 'testnet',
+  slotCount: 1,
+  slotIndex: 0,
+  createdAtBlock: 100,
+  reclaimHeight: 500,
+  senderAccountIdHex: '0x112233445566778899001122334455',
+  faucetIdHex: '0x998877665544332211009988776655',
+  amounts: [100n],
+  keyBytes: new Uint8Array(16).fill(0xa5)
+});
+
 beforeEach(() => {
   jest.clearAllMocks();
   mockStorageTurnTails.clear();
@@ -136,6 +161,7 @@ beforeEach(() => {
   mockPutToStorage.mockReset().mockResolvedValue(undefined);
   localStorage.clear();
   sessionStorage.clear();
+  __resetPendingClaimLinksForTest();
   (isMobile as jest.Mock).mockReturnValue(false);
   (isDesktop as jest.Mock).mockReturnValue(false);
   (isExtension as jest.Mock).mockReturnValue(false);
@@ -149,6 +175,7 @@ beforeEach(() => {
     mockPositionEventsClear,
     mockPerpsTransfersClear,
     mockPredictionsTransfersClear,
+    mockClaimPacketsClear,
     mockBrowserStorageRemove,
     mockForgetDeveloperNetworkChoice,
     _g.__resetTest.prefStub.remove
@@ -158,6 +185,37 @@ beforeEach(() => {
   _g.__resetTest.prefStub.keys.mockResolvedValue({ keys: [] });
   mockBrowserStorageGet.mockResolvedValue({});
   mockBrowserStorageSet.mockReset().mockResolvedValue(undefined);
+});
+
+describe('pending claim links across wallet setup and replacement', () => {
+  it.each([
+    ['destructive reset', resetStorageDestructive],
+    ['committed restore', clearClientStorageAfterRestore]
+  ] as const)('clears the pending bearer and suppresses its launch replay after %s', async (_label, wipe) => {
+    expect(acceptClaimLink(PENDING_CLAIM_URL, 1_000, { fromLaunch: true })).toBe(true);
+    expect(getPendingClaimLink()?.url).toBe(PENDING_CLAIM_URL);
+
+    await wipe();
+
+    expect(sessionStorage.getItem(PENDING_CLAIM_LINK_KEY)).toBeNull();
+    expect(getPendingClaimLink()).toBeNull();
+    expect(JSON.parse(sessionStorage.getItem(PENDING_CLAIM_TAKEN_KEY) ?? '[]')).toEqual([
+      expect.stringMatching(/^[0-9a-f]{64}$/)
+    ]);
+
+    __resetPendingClaimLinksForTest();
+    expect(acceptClaimLink(PENDING_CLAIM_URL, 4_000, { fromLaunch: true })).toBe(false);
+    expect(getPendingClaimLink()).toBeNull();
+  });
+
+  it('carries an incoming claim into the wallet during soft setup', async () => {
+    expect(acceptClaimLink(PENDING_CLAIM_URL, 1_000)).toBe(true);
+
+    await clearStorage();
+
+    expect(getPendingClaimLink()?.url).toBe(PENDING_CLAIM_URL);
+    expect(sessionStorage.getItem(PENDING_CLAIM_LINK_KEY)).toBe(PENDING_CLAIM_URL);
+  });
 });
 
 const extensionWipes: Array<[string, () => Promise<void>]> = [
@@ -227,6 +285,7 @@ describe('clearStorage', () => {
     expect(mockPositionEventsClear).toHaveBeenCalledTimes(2);
     expect(mockPerpsTransfersClear).toHaveBeenCalledTimes(1);
     expect(mockPredictionsTransfersClear).toHaveBeenCalledTimes(1);
+    expect(mockClaimPacketsClear).toHaveBeenCalledTimes(1);
   });
   it('clears the transactions table by default and never deletes the DB', async () => {
     await clearStorage();
@@ -237,6 +296,7 @@ describe('clearStorage', () => {
     expect(mockSpendingLimitsClear).toHaveBeenCalled();
     expect(mockPerpsTransfersClear).toHaveBeenCalled();
     expect(mockPredictionsTransfersClear).toHaveBeenCalled();
+    expect(mockClaimPacketsClear).toHaveBeenCalled();
     // db.delete() would force every other open handle closed and leave the
     // page Dexie connection unrecoverable — see commit message.
     expect(mockDbDelete).not.toHaveBeenCalled();
@@ -539,6 +599,7 @@ describe('resetStorageDestructive', () => {
     expect(mockPositionEventsClear).toHaveBeenCalledTimes(1);
     expect(mockPerpsTransfersClear).toHaveBeenCalledTimes(1);
     expect(mockPredictionsTransfersClear).toHaveBeenCalledTimes(1);
+    expect(mockClaimPacketsClear).toHaveBeenCalledTimes(1);
   });
 
   it('still drops the developer network choice, and rejects with the delete error, when the delete rejects', async () => {
@@ -655,6 +716,7 @@ describe('clearClientStorage', () => {
     expect(mockPositionEventsClear).toHaveBeenCalledTimes(1);
     expect(mockPerpsTransfersClear).toHaveBeenCalledTimes(1);
     expect(mockPredictionsTransfersClear).toHaveBeenCalledTimes(1);
+    expect(mockClaimPacketsClear).toHaveBeenCalledTimes(1);
 
     expect(Object.keys(localStorage)).toEqual(['miden_wallet_endpoint_overrides']);
     expect(sessionStorage.getItem('open-link:taken')).toBe(
