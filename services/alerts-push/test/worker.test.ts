@@ -664,6 +664,84 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     });
   });
 
+  it.each([false, true])(
+    'honors a category revocation immediately before committing a one-shot (other device eligible: %s)',
+    async otherEligible => {
+      const { accessToken, profileId } = await loginAs(makeIdentity(52));
+      const deviceId = 'fixture_f51_race_ios';
+      const categories = { prices: true, perps: true, predictions: true, wallet: true };
+      const key = makeDeviceE2eeKeyPair().publicKeyB64Url;
+      const updateIos = (prices: boolean) =>
+        registerWorkerFixtureDevice(accessToken, deviceId, {
+          pushToken: VALID_APNS_TOKEN_A,
+          e2eePublicKey: key,
+          categories: { ...categories, prices }
+        });
+      await updateIos(true);
+      await registerWorkerFixtureDevice(accessToken, 'fixture_f51_race_android', {
+        platform: 'android',
+        pushToken: VALID_FCM_TOKEN,
+        categories: { ...categories, prices: otherEligible }
+      });
+
+      const ruleId = 'f51_category_race';
+      const synced = await req('PUT', '/v1/rules/sync', {
+        deviceId,
+        rules: [{
+          id: ruleId,
+          kind: 'spot_price_target',
+          category: 'prices',
+          network: 'mainnet',
+          params: { symbol: 'BTC', direction: 'above', targetPrice: '90000' },
+          updatedAt: nowMs,
+          clientRevision: 23,
+          armRevision: 17
+        }]
+      }, accessToken);
+      expect(synced.status).toBe(200);
+
+      const batch = d1.batch.bind(d1);
+      let revokedInsideFence = false;
+      const race = jest.spyOn(d1, 'batch').mockImplementation(async statements => {
+        if (!revokedInsideFence) {
+          revokedInsideFence = true;
+          await updateIos(false);
+        }
+        return batch(statements);
+      });
+      try {
+        const result = await evaluateActiveRules(
+          d1, env, { spotPrices: { BTC: { price: 95_000 } } }, nowMs, transports
+        );
+        expect({
+          revokedInsideFence,
+          triggered: result.triggered,
+          apns: apnsCalls.map(call => call.body.ruleId),
+          fcm: fcmCalls.filter(call => call.url.includes('messages:send')).length,
+          rule: d1.db.prepare(
+            'SELECT status, armed, last_fired_at, client_rev, arm_rev FROM rules WHERE profile_id = ? AND rule_id = ?'
+          ).get(profileId, ruleId),
+          inbox: d1.db.prepare('SELECT rule_id FROM inbox_events WHERE profile_id = ?').all(profileId)
+        }).toEqual({
+          revokedInsideFence: true,
+          triggered: Number(otherEligible),
+          apns: [],
+          fcm: Number(otherEligible),
+          rule: {
+            status: otherEligible ? 'triggered' : 'active',
+            armed: otherEligible ? 0 : 1,
+            last_fired_at: otherEligible ? nowMs : null,
+            client_rev: 23,
+            arm_rev: 17
+          },
+          inbox: otherEligible ? [{ rule_id: ruleId }] : []
+        });
+      } finally {
+        race.mockRestore();
+      }
+    }
+  );
+
   it('refuses login when the profile upsert returns no row', async () => {
     const existingIdentity = makeIdentity(4);
     const inserted = await loginAs(existingIdentity);
