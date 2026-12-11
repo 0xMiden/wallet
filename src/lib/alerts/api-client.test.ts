@@ -597,7 +597,7 @@ describe('alerts API client & triple-gate zero egress', () => {
         )
       ).registered
     ).toBe(true);
-    fetchMock.mockResolvedValueOnce({ ok: true, status: 200, text: async () => '{}' });
+    fetchMock.mockResolvedValueOnce({ ok: true, status: 200, text: async () => '{"deleted":true}' });
     expect(
       await freshClient.deleteRemoteProfileBestEffort(makeSnapshot(true), { envOverride: 'http://127.0.0.1:8788' })
     ).toBe(true);
@@ -1284,6 +1284,73 @@ describe('alerts API client & triple-gate zero egress', () => {
       };
     }
 
+    it('requires a relay-confirmed scope and binds the test post, Inbox read, and acknowledgement', async () => {
+      const target = { accountPublicKey: 'pk_scoped_test', network: 'mainnet' };
+      const accountRef = accountRefForPublicKey(target.accountPublicKey);
+      const deviceId = 'dev_scoped_test';
+      const registrationId = 'reg_scoped_test';
+      mockStorage.set(ALERTS_DEVICE_ID_KEY, deviceId);
+      useAlertsStore.getState().setPreferences(preferences);
+      let echoScope = false;
+      const calls: Array<{ url: URL; body?: unknown; redirect?: RequestRedirect }> = [];
+      const client = new AlertsApiClient({
+        signer: {
+          getPublicKey: async () => 'fixture-public-key',
+          signLogin: async () => 'fixture-signature',
+          getE2eePublicKey: async () => 'fixture-e2ee-key',
+          decryptEnvelope: async () => null
+        },
+        fetchImpl: async (input, init) => {
+          const url = new URL(String(input));
+          calls.push({
+            url,
+            body: init?.body === undefined ? undefined : JSON.parse(String(init.body)),
+            redirect: init?.redirect
+          });
+          const replies: Record<string, unknown> = {
+            '/v1/auth/nonce': { nonce: 'fixture-nonce' },
+            '/v1/auth/login': { accessToken: 'fixture-token', expiresIn: 600, profileId: 'fixture-profile' },
+            '/v1/devices': { registrationId, ...(echoScope ? { accountRef, network: target.network } : {}) },
+            '/v1/profile/test-push': { sent: true, delivered: 0 },
+            '/v1/inbox': { items: [] }
+          };
+          return { ok: true, status: 200, text: async () => JSON.stringify(replies[url.pathname] ?? {}) } as Response;
+        }
+      });
+      const live = context(endpointA);
+      const registration = { ...target, privacyMode: 'private' as const };
+      await expect(client.registerDevice(live, registration)).resolves.toMatchObject({ registered: true });
+      await expect(client.sendTestPush(live, target)).resolves.toEqual({ sent: false, delivered: 0 });
+      expect(calls.some(({ url }) => url.pathname === '/v1/profile/test-push')).toBe(false);
+
+      echoScope = true;
+      await expect(client.registerDevice(live, registration)).resolves.toMatchObject({ registered: true });
+      expect(calls.filter(({ url }) => url.pathname === '/v1/devices').at(-1)?.body).toMatchObject({
+        deviceId,
+        accountRef,
+        network: target.network
+      });
+      await expect(client.sendTestPush(live, { ...target, network: 'testnet' })).resolves.toEqual({
+        sent: false,
+        delivered: 0
+      });
+      await expect(client.sendTestPush(live, target)).resolves.toEqual({ sent: true, delivered: 0 });
+      expect(calls.filter(({ url }) => url.pathname === '/v1/profile/test-push').map(({ body }) => body)).toEqual([
+        { deviceId, registrationId, accountRef, network: target.network }
+      ]);
+      await client.fetchInbox(live);
+      expect(calls.find(({ url }) => url.pathname === '/v1/inbox')?.url.searchParams.get('registrationId')).toBe(
+        registrationId
+      );
+      await expect(client.ackInbox(live, ['fixture-test-event'])).resolves.toBe(true);
+      expect(calls.find(({ url }) => url.pathname === '/v1/inbox/ack')?.body).toEqual({
+        deviceId,
+        registrationId,
+        ids: ['fixture-test-event']
+      });
+      expect(calls.every(({ redirect }) => redirect === undefined)).toBe(true);
+    });
+
     function setup({
       profileDeleteStatus = 200,
       beforeLoginResponse,
@@ -1582,32 +1649,38 @@ describe('alerts API client & triple-gate zero egress', () => {
       expect(useAlertsStore.getState().remoteSyncState.retiredDevices).toEqual([foreign]);
     });
 
-    it.each(['active profile', 'retired device'])('keeps the %s binding until cleanup is acknowledged', async target => {
-      let acknowledged = false;
-      const { client, cleanupRedirectModes, releaseFirstPut } = setup({ acknowledgeCleanup: () => acknowledged });
-      releaseFirstPut();
-      if (target === 'active profile') {
-        await client.registerDevice(context(endpointA), { privacyMode: 'private', accountPublicKey: 'pk_a' });
-      } else {
-        useAlertsStore.getState().setRemoteSyncState({
-          retiredDevices: [
-            { id: 'retired-a', endpoint: endpointA, deviceId: 'dev_a', vaultPublicKey: 'fixture-public-key' }
-          ]
-        });
+    it.each(['active profile', 'retired device'])(
+      'keeps the %s binding until cleanup is acknowledged',
+      async target => {
+        let acknowledged = false;
+        const { client, cleanupRedirectModes, releaseFirstPut } = setup({ acknowledgeCleanup: () => acknowledged });
+        releaseFirstPut();
+        if (target === 'active profile') {
+          await client.registerDevice(context(endpointA), { privacyMode: 'private', accountPublicKey: 'pk_a' });
+        } else {
+          useAlertsStore.getState().setRemoteSyncState({
+            retiredDevices: [
+              { id: 'retired-a', endpoint: endpointA, deviceId: 'dev_a', vaultPublicKey: 'fixture-public-key' }
+            ]
+          });
+        }
+        const { retiredDevices, registeredNetwork, registeredScopeConfirmed, ...before } =
+          useAlertsStore.getState().remoteSyncState;
+
+        await expect(client.deleteRemoteProfileBestEffort(makeSnapshot(true, endpointA))).resolves.toBe(false);
+        const current = useAlertsStore.getState().remoteSyncState;
+        expect(current).toMatchObject(before);
+        expect(current.registeredNetwork).toBe(registeredNetwork);
+        expect(Boolean(current.registeredScopeConfirmed)).toBe(Boolean(registeredScopeConfirmed));
+        expect(current.retiredDevices ?? []).toEqual(retiredDevices ?? []);
+
+        acknowledged = true;
+        await expect(client.deleteRemoteProfileBestEffort(makeSnapshot(true, endpointA))).resolves.toBe(true);
+        expect(cleanupRedirectModes).toEqual(['error', 'error']);
+        expect(useAlertsStore.getState().remoteSyncState.registeredEndpoint).toBeUndefined();
+        expect(useAlertsStore.getState().remoteSyncState.retiredDevices ?? []).toEqual([]);
       }
-      const { retiredDevices, ...before } = useAlertsStore.getState().remoteSyncState;
-
-      await expect(client.deleteRemoteProfileBestEffort(makeSnapshot(true, endpointA))).resolves.toBe(false);
-      const current = useAlertsStore.getState().remoteSyncState;
-      expect(current).toMatchObject(before);
-      expect(current.retiredDevices ?? []).toEqual(retiredDevices ?? []);
-
-      acknowledged = true;
-      await expect(client.deleteRemoteProfileBestEffort(makeSnapshot(true, endpointA))).resolves.toBe(true);
-      expect(cleanupRedirectModes).toEqual(['error', 'error']);
-      expect(useAlertsStore.getState().remoteSyncState.registeredEndpoint).toBeUndefined();
-      expect(useAlertsStore.getState().remoteSyncState.retiredDevices ?? []).toEqual([]);
-    });
+    );
 
     it('cleans up the active Alerts profile before a stalled retired endpoint uses the one reset deadline', async () => {
       const { client, deletes, releaseFirstPut } = setup({

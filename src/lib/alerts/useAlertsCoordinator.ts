@@ -1135,6 +1135,7 @@ export function useAlertsCoordinator(): void {
             previous.registrationId === undefined ||
             !sameAlertsEndpoint(previous.registeredEndpoint, liveEndpoint) ||
             previous.registeredAccountPublicKey !== accountPublicKey ||
+            previous.registeredNetwork !== network ||
             previous.lastSyncedPrivacyMode !== currentPreferences.privacyMode ||
             previous.lastSyncedQuietHoursJson !== quietJson ||
             previous.lastSyncedCategoriesJson !== categoryJson ||
@@ -1146,6 +1147,7 @@ export function useAlertsCoordinator(): void {
               quietHours: currentPreferences.quietHours,
               categories: currentPreferences.categories,
               accountPublicKey,
+              network,
               canStart: allowsRequest,
               ...(effectiveToken ? { pushToken: effectiveToken } : {})
             });

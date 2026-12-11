@@ -3,6 +3,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 import { isRemoteAlertsEligible, sharedAlertsApiClient } from 'lib/alerts/api-client';
 import { useAlertsStore } from 'lib/alerts/store';
 import { getDesktopNotificationPermission, requestDesktopNotificationPermission } from 'lib/desktop/notifications';
+import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import {
   type PushAlertsPluginContract,
   registerForMobilePushToken,
@@ -110,6 +111,7 @@ export async function requestAlertNotificationPermission(
               const liveSnapshot = getBridgeConfigSnapshot();
               const freshPrefs = useAlertsStore.getState().preferences;
               const accountPublicKey = useWalletStore.getState().currentAccount?.publicKey;
+              const network = getEffectiveNetworkName();
               if (
                 !accountPublicKey ||
                 !isRemoteAlertsEligible({ remoteConfig: liveSnapshot, preferences: freshPrefs, platform })
@@ -123,14 +125,17 @@ export async function requestAlertNotificationPermission(
                   platform,
                   resolveCurrentPreferences: () => useAlertsStore.getState().preferences,
                   resolveCurrentRemoteConfig: getBridgeConfigSnapshot,
-                  isCurrentWalletScope: () => useWalletStore.getState().currentAccount?.publicKey === accountPublicKey
+                  isCurrentWalletScope: () =>
+                    useWalletStore.getState().currentAccount?.publicKey === accountPublicKey &&
+                    getEffectiveNetworkName() === network
                 },
                 {
                   platform,
                   pushToken: token,
                   privacyMode: freshPrefs.privacyMode,
                   quietHours: freshPrefs.quietHours,
-                  accountPublicKey
+                  accountPublicKey,
+                  network
                 }
               );
             })

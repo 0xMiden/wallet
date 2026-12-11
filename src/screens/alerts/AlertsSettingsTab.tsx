@@ -14,6 +14,7 @@ import { usePerpsStore } from 'lib/perps/store';
 import { usePredictionsStore } from 'lib/predictions/store';
 import { detectPerpsPlatform } from 'lib/remote-config/availability';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
+import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
 
 import {
@@ -186,6 +187,7 @@ export const AlertsSettingsTab: FC = () => {
     setTestFeedback(result.status === 'dispatched' || result.status === 'inbox_only_quiet' ? 'sent' : 'suppressed');
 
     if (
+      accountPublicKey &&
       isRemoteAlertsEligible({
         remoteConfig,
         preferences,
@@ -193,11 +195,23 @@ export const AlertsSettingsTab: FC = () => {
       })
     ) {
       const relay = await sharedAlertsApiClient
-        .sendTestPush({
-          remoteConfig,
-          preferences,
-          resolveCurrentPreferences: () => useAlertsStore.getState().preferences
-        })
+        .sendTestPush(
+          {
+            remoteConfig,
+            preferences,
+            platform,
+            resolveCurrentPreferences: () => useAlertsStore.getState().preferences,
+            isCurrentWalletScope: () => {
+              const wallet = useWalletStore.getState();
+              return (
+                wallet.status === WalletStatus.Ready &&
+                wallet.currentAccount?.publicKey === accountPublicKey &&
+                getEffectiveNetworkName() === network
+              );
+            }
+          },
+          { accountPublicKey, network }
+        )
         .catch(() => null);
       setTestPushFeedback(relay?.sent && relay.delivered > 0 ? 'accepted' : 'failed');
     }

@@ -47,6 +47,8 @@ export const MAX_ALERTS_DEVICE_RETIREMENTS = 16;
 export interface AlertsRemoteSyncState {
   profileRegistered: boolean;
   registeredAccountPublicKey?: string;
+  registeredNetwork?: string;
+  registeredScopeConfirmed?: boolean;
   registeredVaultPublicKey?: string;
   /** Normalized alerts service that produced `deviceId` and `registrationId`. */
   registeredEndpoint?: string;
@@ -894,6 +896,10 @@ function normalizePersistedPayload(raw: unknown): AlertsData {
           ...(typeof data.remoteSyncState.registeredAccountPublicKey === 'string'
             ? { registeredAccountPublicKey: data.remoteSyncState.registeredAccountPublicKey }
             : {}),
+          ...(typeof data.remoteSyncState.registeredNetwork === 'string'
+            ? { registeredNetwork: data.remoteSyncState.registeredNetwork }
+            : {}),
+          ...(data.remoteSyncState.registeredScopeConfirmed === true ? { registeredScopeConfirmed: true } : {}),
           ...(typeof data.remoteSyncState.registeredVaultPublicKey === 'string'
             ? { registeredVaultPublicKey: data.remoteSyncState.registeredVaultPublicKey }
             : {}),

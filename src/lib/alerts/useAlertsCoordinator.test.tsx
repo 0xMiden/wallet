@@ -255,6 +255,7 @@ describe('useAlertsCoordinator', () => {
         deviceId: 'dev_1',
         registrationId: null,
         registeredAccountPublicKey: params.accountPublicKey,
+        registeredNetwork: params.network,
         lastSyncedPrivacyMode: preferences.privacyMode,
         lastSyncedQuietHoursJson: JSON.stringify(preferences.quietHours),
         lastSyncedCategoriesJson: params.categories ? JSON.stringify(params.categories) : undefined
@@ -661,17 +662,12 @@ describe('useAlertsCoordinator', () => {
       });
       expect(mockSyncRules).not.toHaveBeenCalled();
       expect(mockFetchInbox).not.toHaveBeenCalled();
-      if (transition === 'unmount') {
-        expect(requests).not.toContain(`DELETE /v1/devices/${deviceId}`);
-        expect(useAlertsStore.getState().remoteSyncState).toMatchObject({
-          profileRegistered: true,
-          deviceId,
-          registrationId: 'reg_pending'
-        });
-      } else {
-        expect(requests).toContain(`DELETE /v1/devices/${deviceId}`);
-        expect(useAlertsStore.getState().remoteSyncState.profileRegistered).toBe(false);
-      }
+      const optedOut = transition === 'opt out';
+      expect(requests.includes(`DELETE /v1/devices/${deviceId}`)).toBe(optedOut);
+      expect(useAlertsStore.getState().remoteSyncState).toMatchObject({
+        profileRegistered: !optedOut,
+        ...(!optedOut ? { deviceId, registrationId: 'reg_pending' } : {})
+      });
     } finally {
       finishPut();
       view.unmount();
@@ -2465,6 +2461,7 @@ describe('useAlertsCoordinator', () => {
           registeredEndpoint: endpoint,
           registrationId: null,
           registeredAccountPublicKey: 'pk_coord',
+          registeredNetwork: 'mainnet',
           deviceId: 'dev_1',
           lastSyncedPrivacyMode: 'private',
           lastSyncedQuietHoursJson: JSON.stringify(preferences.quietHours),
@@ -3275,6 +3272,7 @@ describe('useAlertsCoordinator', () => {
           deviceId: 'dev_storm',
           registrationId: null,
           registeredAccountPublicKey: 'pk_storm',
+          registeredNetwork: 'mainnet',
           lastSyncedPrivacyMode: prefs.privacyMode,
           lastSyncedQuietHoursJson: JSON.stringify(prefs.quietHours),
           lastSyncedCategoriesJson: JSON.stringify(prefs.categories)
@@ -3757,6 +3755,7 @@ describe('useAlertsCoordinator', () => {
           deviceId: 'dev_reopt_1',
           registrationId: null,
           registeredAccountPublicKey: 'pk_reopt_1',
+          registeredNetwork: 'mainnet',
           lastSyncedPrivacyMode: prefs.privacyMode,
           lastSyncedQuietHoursJson: JSON.stringify(prefs.quietHours),
           lastSyncedCategoriesJson: JSON.stringify(prefs.categories)

@@ -554,6 +554,17 @@ export function stageRemoteInboxItem(
   scopeRefs: ReadonlyMap<string, LocalAccountScope>
 ): StagedRemoteInboxItem | null {
   if (raw.e2eeEnvelope && !decryptedPayload) return null;
+  if (
+    raw.kind === 'test_push' &&
+    (!raw.e2eeEnvelope ||
+      !raw.accountRef ||
+      !raw.originNetwork ||
+      raw.ruleId ||
+      decryptedPayload?.accountRef !== raw.accountRef ||
+      decryptedPayload?.originNetwork !== raw.originNetwork)
+  ) {
+    return null;
+  }
   const rulesByScope = useAlertsStore.getState().rulesByScope;
   const target = resolveRemoteInboxScope(raw, rulesByScope, scopeRefs);
   if (!target) return null;
