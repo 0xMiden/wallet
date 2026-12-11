@@ -13,6 +13,13 @@ import {
 const TARGET_SHA = '1234567890abcdef1234567890abcdef12345678';
 const OTHER_SHA = 'abcdef1234567890abcdef1234567890abcdef12';
 
+test('requires live mobile notifications in Release E2E', () => {
+  for (const event of ['schedule', 'workflow_dispatch', 'release']) {
+    const push = selectSuitesForEvent(event, 'release-e2e 42-1').find(suite => suite.file === 'e2e-live-push.yml');
+    assert.equal(push?.run, true, `live push proof is required for ${event}`);
+  }
+});
+
 test('requires the Falcon rotation journey on Chrome and iOS', () => {
   const suites = selectSuitesForEvent('workflow_dispatch', 'release-e2e 42-1');
   const ios = suites.find(candidate => candidate.file === 'e2e-blockchain.yml');
