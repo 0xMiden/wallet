@@ -6,7 +6,7 @@ const useLocalChrome = !process.env.CI && existsSync(LOCAL_CHROME);
 
 export default defineConfig({
   testDir: './playwright/visual/markets',
-  testMatch: 'visual.spec.ts',
+  testMatch: ['visual.spec.ts', 'perps-live-candles.spec.ts'],
   timeout: 150_000,
   expect: { timeout: 10_000 },
   workers: 1,

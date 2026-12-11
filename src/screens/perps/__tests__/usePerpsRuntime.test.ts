@@ -209,6 +209,51 @@ describe('usePerpsRuntime', () => {
     };
   });
 
+  it('uses the shared mids connection for candles and revokes the previous feed', async () => {
+    const subscriptions: Array<{
+      channel: Parameters<PerpsWsManager['subscribe']>[0];
+      receive: (payload: unknown) => void;
+      unsubscribe: jest.Mock;
+    }> = [];
+    mockBuildPerpsWsManager.mockImplementation(() =>
+      createMockWsManager((channel, receive) => {
+        const unsubscribe = jest.fn();
+        subscriptions.push({ channel, receive, unsubscribe });
+        return unsubscribe;
+      })
+    );
+    const wrapper = ({ children }: React.PropsWithChildren) =>
+      React.createElement(PerpsRuntimeProvider, null, children);
+    const { result, rerender, unmount } = renderHook(() => usePerpsRuntime(), { wrapper });
+    try {
+      await waitFor(() => expect(mockBuildPerpsWsManager).toHaveBeenCalledTimes(1));
+      expect(result.current).toHaveProperty('subscribeCandles', expect.any(Function));
+      const subscribe = Reflect.get(result.current, 'subscribeCandles');
+      const onCandles = jest.fn();
+      const stop = subscribe('BTC', '1h', onCandles);
+      expect(mockBuildPerpsWsManager).toHaveBeenCalledTimes(1);
+      expect(subscriptions.map(({ channel }) => channel)).toEqual([
+        { type: 'allMids' },
+        { type: 'candle', coin: 'BTC', interval: '1h' }
+      ]);
+      const frame = [{ s: 'BTC', i: '1h', t: 1 }];
+      subscriptions[1]!.receive(frame);
+      expect(onCandles).toHaveBeenCalledWith(frame);
+
+      mockAvailabilityValue.snapshot.perps.wsBaseUrl = 'wss://replaced.example/ws';
+      rerender();
+      await waitFor(() => expect(mockBuildPerpsWsManager).toHaveBeenCalledTimes(2));
+      expect(Reflect.get(result.current, 'subscribeCandles')).not.toBe(subscribe);
+      subscriptions[1]!.receive(frame);
+      expect(onCandles).toHaveBeenCalledTimes(1);
+      stop();
+      expect(subscriptions[1]!.unsubscribe).toHaveBeenCalledTimes(1);
+    } finally {
+      unmount();
+      mockBuildPerpsWsManager.mockImplementation(() => createMockWsManager());
+    }
+  });
+
   it('hydrates snapshots for all listed burners after perpsListBurners resolves and refreshes on burner switch', async () => {
     renderHook(() => usePerpsRuntime());
 

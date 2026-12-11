@@ -10,7 +10,7 @@ import { EMPTY_METRIC_DASH } from 'lib/markets/sparkline';
 import { buildWatchlistStorageKey, useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { usePerpsStore } from 'lib/perps/store';
-import type { CandleBar, L2BookSnapshot, PerpsMarket } from 'lib/perps/types';
+import type { CandleBar, CandleInterval, L2BookSnapshot, PerpsMarket } from 'lib/perps/types';
 import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
 import { goBack, HistoryAction, navigate } from 'lib/woozie';
@@ -42,7 +42,11 @@ jest.mock('recharts', () => ({
   ResponsiveContainer: ({ children }: { children: React.ReactNode }) => (
     <div data-testid="recharts-container">{children}</div>
   ),
-  AreaChart: ({ children }: { children: React.ReactNode }) => <svg data-testid="recharts-area-chart">{children}</svg>,
+  AreaChart: ({ children, data }: { children: React.ReactNode; data: { time: number; close: number }[] }) => (
+    <svg data-testid="recharts-area-chart" data-candles={JSON.stringify(data)}>
+      {children}
+    </svg>
+  ),
   Area: () => null,
   Tooltip: () => null,
   XAxis: () => null,
@@ -68,6 +72,10 @@ jest.mock('lib/mobile/haptics', () => ({
 
 const mockFetchCandleSnapshot = jest.fn();
 const mockFetchL2Book = jest.fn();
+const mockUnsubscribeCandles = jest.fn();
+const mockSubscribeCandles = jest.fn(
+  (_coin: string, _interval: CandleInterval, _handler: (payload: unknown) => void) => mockUnsubscribeCandles
+);
 let mockRuntime = {
   closeOnly: false,
   snapshot: { network: 'mainnet', status: 'ready' as const, config: null, derived: null, lastFetch: null },
@@ -85,6 +93,7 @@ let mockRuntime = {
     fetchCandleSnapshot: mockFetchCandleSnapshot,
     fetchL2Book: mockFetchL2Book
   },
+  subscribeCandles: mockSubscribeCandles,
   exchangeClient: {},
   refreshSnapshot: jest.fn().mockResolvedValue(undefined)
 };
@@ -164,6 +173,7 @@ describe('PerpsMarketDetail', () => {
     jest.clearAllMocks();
     setWideViewport(false);
     mockRuntime.closeOnly = false;
+    mockRuntime.subscribeCandles = mockSubscribeCandles;
     mockFetchCandleSnapshot.mockResolvedValue(CANDLES);
     mockFetchL2Book.mockResolvedValue(L2_BOOK);
     usePerpsStore.setState({
@@ -307,6 +317,80 @@ describe('PerpsMarketDetail', () => {
         expect.any(Object)
       );
     });
+  });
+
+  it('merges live candles over delayed history and keeps the same chart during updates', async () => {
+    let finishHistory!: (bars: CandleBar[]) => void;
+    mockFetchCandleSnapshot.mockReturnValueOnce(
+      new Promise<CandleBar[]>(resolve => {
+        finishHistory = resolve;
+      })
+    );
+    render(<PerpsMarketDetail coin="BTC" />);
+
+    await waitFor(() => expect(mockSubscribeCandles).toHaveBeenCalledWith('BTC', '1h', expect.any(Function)));
+    const onCandles = mockSubscribeCandles.mock.calls[0]![2];
+    const first = CANDLES[0]!;
+    const second = CANDLES[1]!;
+    act(() => onCandles([{ ...second, c: 95_200 }]));
+    const chart = screen.getByTestId('recharts-area-chart');
+    const currentCandles = () => JSON.parse(chart.getAttribute('data-candles')!);
+    expect(currentCandles()).toEqual([{ time: second.t, close: 95_200 }]);
+
+    await act(async () => finishHistory(CANDLES));
+    expect(currentCandles()).toEqual([
+      { time: first.t, close: 95_000 },
+      { time: second.t, close: 95_200 }
+    ]);
+
+    const nextTime = second.T + 1;
+    act(() => onCandles({ ...second, t: nextTime, T: nextTime + 3_599_999, c: '95300' }));
+    expect(screen.getByTestId('recharts-area-chart')).toBe(chart);
+    expect(currentCandles()).toEqual([
+      { time: first.t, close: 95_000 },
+      { time: second.t, close: 95_200 },
+      { time: nextTime, close: 95_300 }
+    ]);
+  });
+
+  it('discards obsolete candle frames when the interval or feed changes', async () => {
+    const candle = CANDLES[0]!;
+    mockFetchCandleSnapshot.mockResolvedValue([]);
+    const { rerender, unmount } = render(<PerpsMarketDetail coin="BTC" />);
+    await waitFor(() => expect(mockSubscribeCandles).toHaveBeenCalledWith('BTC', '1h', expect.any(Function)));
+    const oldInterval = mockSubscribeCandles.mock.calls[0]![2];
+    const oldSignal = mockFetchCandleSnapshot.mock.calls[0]![4] as AbortSignal;
+
+    fireEvent.click(screen.getByText('perpsInterval15m'));
+    await waitFor(() => expect(mockSubscribeCandles).toHaveBeenCalledWith('BTC', '15m', expect.any(Function)));
+    expect(oldSignal.aborted).toBe(true);
+    expect(mockUnsubscribeCandles).toHaveBeenCalledTimes(1);
+    const oldFeed = mockSubscribeCandles.mock.calls[1]![2];
+    const replacementUnsubscribe = jest.fn();
+    const replacementSubscribe = jest.fn().mockReturnValue(replacementUnsubscribe);
+    mockRuntime.subscribeCandles = replacementSubscribe;
+    rerender(<PerpsMarketDetail coin="BTC" />);
+
+    await waitFor(() => expect(replacementSubscribe).toHaveBeenCalledWith('BTC', '15m', expect.any(Function)));
+    expect(mockUnsubscribeCandles).toHaveBeenCalledTimes(2);
+    const currentFeed = replacementSubscribe.mock.calls[0]![2];
+    act(() => {
+      oldInterval(candle);
+      oldFeed({ ...candle, i: '15m' });
+      currentFeed([
+        { ...candle, i: '15m', s: 'ETH' },
+        { ...candle, i: '15m', c: 'NaN' }
+      ]);
+    });
+    expect(screen.queryByTestId('recharts-area-chart')).not.toBeInTheDocument();
+
+    act(() => currentFeed({ ...candle, i: '15m', c: '94050' }));
+    expect(screen.getByTestId('recharts-area-chart')).toHaveAttribute(
+      'data-candles',
+      JSON.stringify([{ time: candle.t, close: 94_050 }])
+    );
+    unmount();
+    expect(replacementUnsubscribe).toHaveBeenCalledTimes(1);
   });
 
   it('renders Pro Mode tabbed view below 560px and navigates with pre-filled limit price on order book tap', async () => {
