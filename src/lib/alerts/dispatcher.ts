@@ -5,7 +5,7 @@ import { detectPerpsPlatform } from 'lib/remote-config/availability';
 import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
 
 import { ALERT_DEFAULT_SNOOZE_MS, detectLocalTimezone } from './constants';
-import { sanitizeAlertRoute } from './deep-link';
+import { bindMarginAlertRoute, sanitizeAlertRoute } from './deep-link';
 import { deterministicNotificationId } from './engine';
 import { setPendingAlertDeepLink } from './pending-deep-link';
 import { isWithinQuietHours } from './quiet-hours';
@@ -352,7 +352,7 @@ export async function handleAlertNotificationTap(params: {
   isLocked?: boolean;
   onNavigate?: (route: string) => void;
 }): Promise<{ destination: string; deferredUntilUnlock: boolean }> {
-  const safeRoute = sanitizeAlertRoute(params.route);
+  const safeRoute = bindMarginAlertRoute(params.route, params.alertId);
   const locked = params.isLocked ?? runtimeLocked;
   const scope = buildAlertScopeKey(params.accountPublicKey ?? runtimeAccountPublicKey, runtimeNetwork);
 

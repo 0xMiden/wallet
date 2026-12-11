@@ -735,7 +735,7 @@ describe('native-notifications', () => {
       await initNativeNotifications();
 
       expect(mockPushConsumePendingAction).toHaveBeenCalledTimes(1);
-      expect(navigate).toHaveBeenCalledWith('/perps/position/BTC?action=add-margin');
+      expect(navigate).toHaveBeenCalledWith('/perps/position/BTC?action=add-margin&alertId=cold_1');
 
       const tokenRes = await registerForMobilePushToken();
       expect(tokenRes).toEqual({ token: 'apns_tok_123', supported: true });

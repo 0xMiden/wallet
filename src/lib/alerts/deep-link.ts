@@ -187,6 +187,15 @@ export function parseAlertDeepLink(raw: unknown): ParsedAlertDeepLink {
   return fallback;
 }
 
+export function bindMarginAlertRoute(raw: unknown, alertId: string | undefined): string {
+  const route = parseAlertDeepLink(raw);
+  if (route.action !== 'add-margin' || alertId === undefined) return route.fullRoute;
+  const query = new URLSearchParams(route.search);
+  query.delete('alertId');
+  if (ALERT_ID_RE.test(alertId)) query.set('alertId', alertId);
+  return buildResult(route.pathname, query).fullRoute;
+}
+
 /** Returns only the sanitized internal route+query, defaulting to `'/'` for anything disallowed. */
 export function sanitizeAlertRoute(raw: unknown): string {
   return parseAlertDeepLink(raw).fullRoute;

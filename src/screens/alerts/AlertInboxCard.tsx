@@ -4,7 +4,7 @@ import classNames from 'clsx';
 import { useTranslation } from 'react-i18next';
 
 import { Button, ButtonVariant, Card, Pill, TextAction } from 'components/ui';
-import { sanitizeAlertRoute } from 'lib/alerts/deep-link';
+import { bindMarginAlertRoute } from 'lib/alerts/deep-link';
 import type { AlertInboxItem } from 'lib/alerts/types';
 import { navigate } from 'lib/woozie';
 
@@ -19,7 +19,6 @@ export interface AlertInboxCardProps {
 export const AlertInboxCard: FC<AlertInboxCardProps> = ({ item, onMarkRead, onSnoozeRule }) => {
   const { t } = useTranslation();
   const isUnread = typeof item.readAt !== 'number';
-  const safeRoute = sanitizeAlertRoute(item.route);
 
   const severityTone = item.severity === 'urgent' ? 'negative' : item.severity === 'caution' ? 'warning' : 'neutral';
 
@@ -34,7 +33,7 @@ export const AlertInboxCard: FC<AlertInboxCardProps> = ({ item, onMarkRead, onSn
 
   const handleOpenPrimary = (route: string) => {
     onMarkRead(item.id);
-    navigate(sanitizeAlertRoute(route));
+    navigate(bindMarginAlertRoute(route, item.id));
   };
 
   const primaryLabel = item.primaryAction
@@ -82,7 +81,7 @@ export const AlertInboxCard: FC<AlertInboxCardProps> = ({ item, onMarkRead, onSn
 
       <button
         type="button"
-        onClick={() => handleOpenPrimary(safeRoute)}
+        onClick={() => handleOpenPrimary(item.route)}
         className="flex flex-col gap-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary/40 rounded-lg"
       >
         <div className="text-row-title font-semibold text-ink">{item.detailedTitle}</div>

@@ -783,7 +783,9 @@ describe('extension MV3 alerts poller & notification action router', () => {
     expect(notifId).toBe('miden-alert-alrt_ext_1');
     expect(mockNotifCreate).toHaveBeenCalled();
 
-    expect(await resolveExtensionAlertClickRoute(notifId!)).toBe('/perps/position/BTC?action=add-margin');
+    expect(await resolveExtensionAlertClickRoute(notifId!)).toBe(
+      '/perps/position/BTC?action=add-margin&alertId=alrt_ext_1'
+    );
 
     // Re-create to verify buttonIndex 0 opens primary action & buttonIndex 1 snoozes without opening tab
     const id2 = await showExtensionRichAlertNotification({

@@ -179,7 +179,10 @@ describe('alerts unified dispatcher & lockscreen privacy gate', () => {
     });
     expect(lockedTap.deferredUntilUnlock).toBe(true);
     expect(nav).not.toHaveBeenCalled();
-    expect((await consumePendingAlertDeepLink())?.route).toBe('/perps/position/ETH?action=add-margin');
+    expect(await consumePendingAlertDeepLink()).toMatchObject({
+      route: '/perps/position/ETH?action=add-margin&alertId=rem_1',
+      alertId: 'rem_1'
+    });
     expect(useAlertsStore.getState().inboxByScope[buildAlertScopeKey('pk_1', 'mainnet')]![0]!.readAt).toBeDefined();
 
     const unlockedTap = await handleAlertNotificationTap({
