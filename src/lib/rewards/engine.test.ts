@@ -15,6 +15,8 @@ import {
   advanceRewardsReplayCursor,
   createRewardsEngine,
   HYPERLIQUID_FILL_PAGE_LIMIT,
+  isDispatchedQuestClaimReserved,
+  readRewardsAccountIdentity,
   reconstructHyperCoreEvents,
   rewardsCursorStorageKey
 } from './engine';
@@ -290,12 +292,14 @@ describe('rewards/engine', () => {
       ]
     ]);
     const replaceReceipts = jest.fn(async () => {});
+    let archiveWriteFails = true;
     const putStorage = jest.fn(async (k: string, v: unknown) => {
+      if (archiveWriteFails && k === REWARDS_ARCHIVES_STORAGE_KEY) throw new Error('archive unavailable');
       storage.set(k, v);
     });
     let walletPresent = true;
 
-    const engine = createRewardsEngine({
+    const deps: NonNullable<Parameters<typeof createRewardsEngine>[0]> = {
       now: () => s2Now,
       isMainnet: () => true,
       getAccounts: () => ['acc1'],
@@ -317,9 +321,19 @@ describe('rewards/engine', () => {
       notify: async () => ({}),
       randomJitterMs: () => 0,
       waitMs: async () => {}
-    });
+    };
 
+    const failedEngine = createRewardsEngine(deps);
+    await failedEngine.refresh();
+    expect(useRewardsStore.getState().lastError).toBe('archive unavailable');
+    expect(storage.get(REWARDS_STATE_STORAGE_KEY)).toMatchObject({ seasonId: 'season-1' });
+    expect(storage.has(REWARDS_ARCHIVES_STORAGE_KEY)).toBe(false);
+    failedEngine.stop();
+
+    archiveWriteFails = false;
+    const engine = createRewardsEngine(deps);
     await engine.refresh();
+
     // Season 1 archived cleanly and Season 2 receives Bronze carryover grace!
     const archives = storage.get(REWARDS_ARCHIVES_STORAGE_KEY) as any[];
     expect(archives).toHaveLength(1);
@@ -344,7 +358,8 @@ describe('rewards/engine', () => {
 
   it('reconstructs persisted HyperCore receipts across lock/restart, preserves probe failure streak, and clears off-mainnet', async () => {
     const storage = new Map<string, unknown>();
-    let latestReceipts: any[] = [];
+    let latestReceipts: IRewardsReceipt[] = [];
+    let onReplaceReceipts: (() => void) | undefined;
     const reportWasmVerified = jest.fn();
     let mainnetFlag = true;
 
@@ -379,8 +394,11 @@ describe('rewards/engine', () => {
       },
       inTurn: async <T>(_k: string, op: () => Promise<T>): Promise<T> => op(),
       isWalletStored: async () => true,
-      replaceSeasonReceipts: async (_s: string, r: any[]) => {
-        latestReceipts = r;
+      replaceSeasonReceipts: async (_s: string, receipts: IRewardsReceipt[]) => {
+        latestReceipts = receipts;
+        const onReplace = onReplaceReceipts;
+        onReplaceReceipts = undefined;
+        onReplace?.();
       },
       notify: async () => ({}),
       randomJitterMs: () => 0,
@@ -388,7 +406,7 @@ describe('rewards/engine', () => {
     };
 
     const e1 = createRewardsEngine(deps);
-    e1.ingestPerpsSnapshot({
+    const liveSnapshot: Parameters<typeof e1.ingestPerpsSnapshot>[0] = {
       accountId: 'acc1',
       burnerAddress: '0xb0',
       fills: [
@@ -409,11 +427,24 @@ describe('rewards/engine', () => {
         }
       ],
       isTestnet: false
-    });
+    };
+    e1.ingestPerpsSnapshot(liveSnapshot);
+    onReplaceReceipts = () => {
+      e1.ingestPerpsSnapshot({
+        ...liveSnapshot,
+        fills: [{ ...liveSnapshot.fills[0]!, px: '2500' }]
+      });
+    };
     await e1.refresh();
+    expect(latestReceipts.find(r => r.vertical === 'perps')?.notionalUsd).toBe(6000);
+    await e1.refresh();
+    expect(latestReceipts.find(r => r.vertical === 'perps')?.notionalUsd).toBe(7500);
     expect(reportWasmVerified).not.toHaveBeenCalled();
     expect(latestReceipts.some(r => r.vertical === 'perps')).toBe(true);
     expect(latestReceipts).not.toContainEqual(expect.objectContaining({ id: `send:${'0x' + 'a'.repeat(64)}` }));
+    latestReceipts = latestReceipts.map(r => (r.vertical === 'perps' ? { ...r, notionalUsd: 5000 } : r));
+    await e1.refresh();
+    expect(latestReceipts.find(r => r.vertical === 'perps')?.notionalUsd).toBe(5000);
     const ptsBeforeLock = useRewardsStore.getState().state?.totalPoints ?? 0;
     expect(ptsBeforeLock).toBeGreaterThan(0);
 
@@ -435,6 +466,7 @@ describe('rewards/engine', () => {
     const storage = new Map<string, unknown>();
     let releaseSlowRead!: () => void;
     let blockNextRead = false;
+    let claimTurns = 0;
 
     const engine = createRewardsEngine({
       now: () => SEASON_1_START_MS + 10_000,
@@ -449,7 +481,15 @@ describe('rewards/engine', () => {
             releaseSlowRead = resolve;
           });
         }
-        return [];
+        return [
+          {
+            kind: 'earn-deposit' as const,
+            id: 'earn-1',
+            accountId: 'acc1',
+            notionalUsd: 100,
+            settledAt: SEASON_1_START_MS + 1_000
+          }
+        ];
       },
       readPendingActivity: async () => [],
       readPersistedSeasonReceipts: async () => [],
@@ -462,7 +502,10 @@ describe('rewards/engine', () => {
       putStorage: async (k, v) => {
         storage.set(k, v);
       },
-      inTurn: async (_k, op) => op(),
+      inTurn: async (key, op) => {
+        if (key === BADGE_STORAGE_KEY) claimTurns += 1;
+        return op();
+      },
       isWalletStored: async () => true,
       replaceSeasonReceipts: async () => {},
       notify: async () => ({}),
@@ -498,6 +541,8 @@ describe('rewards/engine', () => {
     const initialPts = useRewardsStore.getState().state?.totalPoints ?? 0;
     expect(useRewardsStore.getState().quests.find(q => q.id === 'pioneer-first-perps')?.completed).toBe(true);
 
+    expect(useRewardsStore.getState().quests.find(q => q.id === 'pioneer-first-earn')?.completed).toBe(true);
+
     // Trigger an in-flight refresh that pauses inside readMidenEvents.
     blockNextRead = true;
     const inflightRefresh = engine.refresh();
@@ -509,13 +554,29 @@ describe('rewards/engine', () => {
       return ok;
     });
     await new Promise(resolve => setTimeout(resolve, 10));
-    expect(claimResolved).toBe(false);
+    const canonicalKey = 'season-1:pioneer-first-perps';
+    const identity = readRewardsAccountIdentity();
+    let independentClaim: Promise<boolean> | undefined;
+    try {
+      expect(claimResolved).toBe(false);
+      expect(isDispatchedQuestClaimReserved(identity, canonicalKey)).toBe(true);
+      const turnsBeforeReplay = claimTurns;
+      await expect(engine.claimQuest(canonicalKey)).resolves.toBe(false);
+      expect(claimTurns).toBe(turnsBeforeReplay);
 
-    releaseSlowRead();
+      independentClaim = engine.claimQuest('pioneer-first-earn');
+      expect(isDispatchedQuestClaimReserved(identity, 'season-1:pioneer-first-earn')).toBe(true);
+      expect(claimTurns).toBe(turnsBeforeReplay + 1);
+    } finally {
+      releaseSlowRead();
+    }
     await inflightRefresh;
     const ok = await claimPromise;
     expect(ok).toBe(true);
-    expect(useRewardsStore.getState().state?.questPoints).toBe(100);
+    await expect(independentClaim).resolves.toBe(true);
+    expect(isDispatchedQuestClaimReserved(identity, canonicalKey)).toBe(false);
+    expect(isDispatchedQuestClaimReserved(identity, 'season-1:pioneer-first-earn')).toBe(false);
+    expect(useRewardsStore.getState().state?.questPoints).toBe(200);
     expect(useRewardsStore.getState().state?.totalPoints).toBeGreaterThan(initialPts);
     engine.stop();
   });
@@ -1403,23 +1464,28 @@ describe('rewards/engine', () => {
         }
       ]
     });
-    await claimEngine.claimQuest('pioneer-first-swap');
-    expect((storage.get(REWARDS_STATE_STORAGE_KEY) as any)?.claimedQuestKeys?.['season-1:pioneer-first-swap']).not.toBe(
-      SEASON_1_START_MS + 80_000
-    );
+    await expect(claimEngine.claimQuest('pioneer-first-swap')).resolves.toBe(false);
+    expect(claimPutSpy).not.toHaveBeenCalled();
 
+    claimPutSpy.mockClear();
     prevStored = null;
-    await claimEngine.claimQuest('pioneer-first-swap');
-    expect(
-      claimPutSpy.mock.calls.some(
-        ([k, v]: any) =>
-          k === REWARDS_STATE_STORAGE_KEY &&
-          v?.claimedQuestKeys?.['season-1:pioneer-first-swap'] === SEASON_1_START_MS + 80_000
-      )
-    ).toBe(false);
+    await expect(claimEngine.claimQuest('pioneer-first-swap')).resolves.toBe(false);
+    expect(claimPutSpy).not.toHaveBeenCalled();
 
+    claimPutSpy.mockClear();
+    prevStored = { version: 1, seasonId: 'season-1', claimedQuestKeys: {} };
     walletStored = false;
-    await claimEngine.claimQuest('pioneer-first-swap');
+    await expect(claimEngine.claimQuest('pioneer-first-swap')).resolves.toBe(false);
+    expect(claimPutSpy).not.toHaveBeenCalled();
+
+    walletStored = true;
+    await expect(claimEngine.claimQuest('pioneer-first-swap')).resolves.toBe(true);
+    expect(claimPutSpy).toHaveBeenCalledWith(
+      REWARDS_STATE_STORAGE_KEY,
+      expect.objectContaining({
+        claimedQuestKeys: { 'season-1:pioneer-first-swap': SEASON_1_START_MS + 80_000 }
+      })
+    );
 
     // Fingerprint mid-refresh check
     expect(getBridgeConfigSnapshot()).toBeDefined();
@@ -1986,6 +2052,23 @@ describe('rewards/engine', () => {
         await new Promise<void>(resolve => {
           releaseBurnerFetch = resolve;
         });
+        return [
+          {
+            coin: 'ETH',
+            px: '2000',
+            sz: '1',
+            side: 'B' as const,
+            time: SEASON_1_START_MS + 9_000,
+            oid: 12,
+            tid: 12,
+            fee: '1',
+            hash: '0xstale',
+            dir: 'Open Long',
+            startPosition: '0',
+            closedPnl: '0',
+            crossed: true
+          }
+        ];
       }
       return [];
     });
@@ -2040,6 +2123,7 @@ describe('rewards/engine', () => {
         }
       }),
       readMidenEvents: async () => {
+        if (!accountsList.includes('acc1')) return [];
         if (rejectNextRead) {
           return await new Promise<any[]>((_resolve, reject) => {
             rejectRead = reject;
@@ -2065,18 +2149,21 @@ describe('rewards/engine', () => {
       },
       readPendingActivity: async () => [],
       readPersistedSeasonReceipts,
-      getSecondaryBurners: () => [
-        {
-          venue: 'perps' as const,
-          accountId: 'acc1',
-          address: '0xburner1',
-          apiUrl: 'https://api.example',
-          activated: true,
-          isTestnet: false,
-          hasEvmKey: true,
-          isActiveBurner: true
-        }
-      ],
+      getSecondaryBurners: () =>
+        accountsList.includes('acc1')
+          ? [
+              {
+                venue: 'perps' as const,
+                accountId: 'acc1',
+                address: '0xburner1',
+                apiUrl: 'https://api.example',
+                activated: true,
+                isTestnet: false,
+                hasEvmKey: true,
+                isActiveBurner: true
+              }
+            ]
+          : [],
       fetchBurnerFills,
       canVerifyWasm: () => true,
       verifyChainTxCommitted,
@@ -2127,6 +2214,7 @@ describe('rewards/engine', () => {
     const pReset = engine.refresh({ forceSecondaryPoll: true });
     await new Promise(r => setTimeout(r, 10));
     engine.resetMemory();
+    accountsList = ['acc2'];
     releaseBurnerFetch();
     await pReset;
     expect(verifyChainTxCommitted).not.toHaveBeenCalled();
@@ -2135,8 +2223,16 @@ describe('rewards/engine', () => {
     expect(putStorage).not.toHaveBeenCalled();
     expect(useRewardsStore.getState().state).toBeNull();
 
-    // 4. Invalidation during verifyChainTxCommitted suppresses reportWasmVerified
     deferBurnerFetch = false;
+    await engine.refresh();
+    expect(replaceSeasonReceipts).not.toHaveBeenCalled();
+    expect(putStorage).not.toHaveBeenCalled();
+    expect(useRewardsStore.getState().receipts).toEqual([]);
+    expect(useRewardsStore.getState().state?.totalPoints ?? 0).toBe(0);
+    useRewardsStore.getState().resetMemory();
+    accountsList = ['acc1'];
+
+    // 4. Invalidation during verifyChainTxCommitted suppresses reportWasmVerified
     deferVerify = true;
     const pVerify = engine.refresh();
     await new Promise(r => setTimeout(r, 10));
@@ -2155,6 +2251,7 @@ describe('rewards/engine', () => {
     invalidateRewardsLifecycle();
     releaseWalletCheck(true);
     await pWalletCheck;
+    expect(verifyChainTxCommitted).toHaveBeenCalledTimes(2);
     expect(notify).not.toHaveBeenCalled();
 
     // 6. Invalidation during deferred notify() cancels writes even after acquiring the turn
