@@ -13,6 +13,7 @@ import {
 import { buildPerpsInfoClient } from 'lib/perps/info-client';
 import { computeDistanceToLiqPct, lookupPerpsMid } from 'lib/perps/margin';
 import { usePerpsStore } from 'lib/perps/store';
+import type { PerpsMarket } from 'lib/perps/types';
 import { fetchBurnerAccountSnapshot } from 'lib/perps/use-perps-exposure-bootstrap';
 import { isDesktop, isExtension, isMobile } from 'lib/platform';
 import { buildWalletPredictionsSigner } from 'lib/predictions/signing';
@@ -304,16 +305,21 @@ export function evaluateActiveSpotRules(scope: string, spotUpdatedAtMs: number, 
   }
 }
 
-export function evaluateActivePerpsMarketRules(scope: string, nowMs = Date.now()): void {
+export function evaluateActivePerpsMarketRules(
+  scope: string,
+  nowMs = Date.now(),
+  percentageMarkets?: PerpsMarket[] | null
+): void {
   const store = useAlertsStore.getState();
   const rules = store.rulesByScope[scope];
   if (!rules || rules.length === 0 || !store.preferences.enabled || !store.preferences.categories.perps) return;
 
   const { mids, markets, lastMidUpdateAt, feedStale } = usePerpsStore.getState();
-  if (feedStale || lastMidUpdateAt === null) return;
+  const observedAt = percentageMarkets ? nowMs : lastMidUpdateAt;
+  if (feedStale || observedAt === null) return;
 
   for (const rule of rules) {
-    if (rule.kind === 'perps_price_target') {
+    if (rule.kind === 'perps_price_target' && !percentageMarkets) {
       const upper = rule.params.coin.toUpperCase();
       const market = markets.find(item => item.coin.toUpperCase() === upper);
       const rawPx = lookupPerpsMid(mids, market?.coin, rule.params.coin) ?? market?.markPx;
@@ -321,15 +327,17 @@ export function evaluateActivePerpsMarketRules(scope: string, nowMs = Date.now()
       const outcome = evaluatePerpsPriceRule(
         rule,
         Number.isFinite(numericPx) && numericPx > 0 ? numericPx : undefined,
-        lastMidUpdateAt,
+        observedAt,
         store.isRuleArmed(rule.id),
         nowMs
       );
       applyRuleEvaluationOutcome(scope, rule, outcome, nowMs);
-    } else if (rule.kind === 'perps_pct_move_24h') {
+    } else if (rule.kind === 'perps_pct_move_24h' && percentageMarkets !== null) {
       const upper = rule.params.coin.toUpperCase();
-      const market = markets.find(item => item.coin.toUpperCase() === upper);
-      const rawPx = lookupPerpsMid(mids, market?.coin, rule.params.coin) ?? market?.markPx;
+      const market = (percentageMarkets ?? markets).find(item => item.coin.toUpperCase() === upper);
+      const rawPx = percentageMarkets
+        ? (market?.midPx ?? market?.markPx)
+        : (lookupPerpsMid(mids, market?.coin, rule.params.coin) ?? market?.markPx);
       const price = rawPx !== undefined ? Number(rawPx) : NaN;
       const prevDayPx = market?.prevDayPx !== undefined ? Number(market.prevDayPx) : NaN;
       const pct24h =
@@ -340,7 +348,7 @@ export function evaluateActivePerpsMarketRules(scope: string, nowMs = Date.now()
         rule,
         Number.isFinite(price) && price > 0 ? price : undefined,
         pct24h,
-        lastMidUpdateAt,
+        observedAt,
         nowMs
       );
       applyRuleEvaluationOutcome(scope, rule, outcome, nowMs);
@@ -471,6 +479,9 @@ export function useAlertsCoordinator(): void {
     () => currentRules.some(r => r.category === 'perps' && r.status === 'active'),
     [currentRules]
   );
+  const hasActivePerpsPctRules = currentRules.some(
+    rule => rule.kind === 'perps_pct_move_24h' && rule.status === 'active'
+  );
   const hasActivePredictionsRules = useMemo(
     () => currentRules.some(r => r.category === 'predictions' && r.status === 'active'),
     [currentRules]
@@ -546,8 +557,9 @@ export function useAlertsCoordinator(): void {
 
   useEffect(() => {
     if (!hydrated || isLocked || perpsLastMidUpdateAt === null) return;
-    evaluateActivePerpsMarketRules(scope);
-  }, [hydrated, isLocked, perpsMids, perpsMarkets, perpsLastMidUpdateAt, scope]);
+    // Off-tab percentage rules use a current and previous-day price from the same response.
+    evaluateActivePerpsMarketRules(scope, undefined, perpsWsStatus === 'disconnected' ? null : undefined);
+  }, [hydrated, isLocked, perpsMids, perpsMarkets, perpsLastMidUpdateAt, perpsWsStatus, scope]);
 
   useEffect(() => {
     if (!hydrated || isLocked || predictionsLastMidUpdateAt === null) return;
@@ -574,8 +586,13 @@ export function useAlertsCoordinator(): void {
       if (cancelled || inFlight || usePerpsStore.getState().feedStale) return;
       inFlight = true;
       try {
-        const mids = await infoClient.fetchAllMids();
+        const [mids, contexts] = await Promise.all([
+          infoClient.fetchAllMids().catch(() => null),
+          hasActivePerpsPctRules ? infoClient.fetchMetaAndAssetCtxs().catch(() => null) : null
+        ]);
         if (cancelled || usePerpsStore.getState().feedStale) return;
+        if (contexts) evaluateActivePerpsMarketRules(scope, Date.now(), contexts.markets);
+        if (!mids) return;
         const perpsStore = usePerpsStore.getState();
         perpsStore.applyMids(mids);
         if (perpsHasExposure && perpsStore.burners.length > 0) {
@@ -629,10 +646,12 @@ export function useAlertsCoordinator(): void {
     isLocked,
     accountPublicKey,
     network,
+    scope,
     preferences.enabled,
     preferences.categories.perps,
     perpsHasExposure,
     hasActivePerpsRules,
+    hasActivePerpsPctRules,
     perpsWsStatus,
     snapshot
   ]);
