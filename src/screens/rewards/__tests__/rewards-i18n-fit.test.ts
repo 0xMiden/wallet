@@ -1,6 +1,8 @@
 import fs from 'fs';
 import path from 'path';
 
+import ts from 'typescript';
+
 import i18n from '../../../i18n';
 
 const ROOT = path.join(__dirname, '../../../..');
@@ -61,33 +63,38 @@ function placeholdersOf(template: string): string[] {
   return [...new Set([...template.matchAll(/\$([a-zA-Z0-9_]+)\$/g)].map(m => m[1]!))].sort();
 }
 
-function parameterizedTranslationCalls(source: string): Array<{ key: string; options: string[] }> {
-  const calls: Array<{ key: string; options: string[] }> = [];
-  const head = /\bt\(\s*['"](rewards[A-Za-z0-9]+)['"]\s*,\s*\{/g;
-  for (const match of source.matchAll(head)) {
-    const key = match[1]!;
-    const startIdx = (match.index ?? 0) + match[0].length;
-    let depth = 1;
-    let endIdx = startIdx;
-    while (endIdx < source.length && depth > 0) {
-      const ch = source[endIdx]!;
-      if (ch === '{') depth += 1;
-      else if (ch === '}') depth -= 1;
-      endIdx += 1;
+function translationInterpolationMismatches(fileName: string, source: string) {
+  const file = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest);
+  const mismatches: Array<{ file: string; line: number; key: string; expected: string[]; received: string[] }> = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isCallExpression(node)) {
+      const callee = ts.isPropertyAccessExpression(node.expression) ? node.expression.name : node.expression;
+      const [key, options] = node.arguments;
+      if (
+        ts.isIdentifier(callee) &&
+        callee.text === 't' &&
+        key &&
+        ts.isStringLiteralLike(key) &&
+        /^rewards[A-Za-z0-9]+$/.test(key.text)
+      ) {
+        const expected = [...(EXPECTED_PARAMETERIZED_TOKENS[key.text] ?? [])].sort();
+        const properties = options && ts.isObjectLiteralExpression(options) ? options.properties : [];
+        const received = properties
+          .map(property => {
+            const name = property.name;
+            return name && (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) ? name.text : property.getText(file);
+          })
+          .sort();
+        if (expected.length !== received.length || expected.some((name, index) => name !== received[index])) {
+          const { line } = file.getLineAndCharacterOfPosition(key.getStart(file));
+          mismatches.push({ file: fileName, line: line + 1, key: key.text, expected, received });
+        }
+      }
     }
-    const body = source.slice(startIdx, Math.max(startIdx, endIdx - 1));
-    const options: string[] = [];
-    let nesting = 0;
-    for (const part of body.split(',')) {
-      const before = nesting;
-      nesting += (part.match(/[{([]/g)?.length ?? 0) - (part.match(/[})\]]/g)?.length ?? 0);
-      if (before !== 0) continue;
-      const name = part.trim().match(/^([a-zA-Z0-9_]+)\s*(:|$)/);
-      if (name) options.push(name[1]!);
-    }
-    calls.push({ key, options: [...new Set(options)].sort() });
-  }
-  return calls;
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return mismatches;
 }
 
 const SOURCE_FILES = [
@@ -107,8 +114,11 @@ const SOURCE_FILES = [
   'src/screens/rewards/SeasonRecapDrawer.tsx',
   'src/screens/rewards/RewardsHomeStrip.tsx',
   'src/screens/rewards/ArcadeQuestStrip.tsx',
+  'src/screens/rewards/QuestCelebration.tsx',
   'src/app/pages/Me.tsx',
-  'src/screens/command/CommandHeader.tsx'
+  'src/screens/command/CommandHeader.tsx',
+  'src/screens/command/CommandPalette.tsx',
+  'src/screens/command/CommandWorkbench.tsx'
 ];
 
 describe('Seasonal Rewards i18n keys & label fit', () => {
@@ -145,6 +155,22 @@ describe('Seasonal Rewards i18n keys & label fit', () => {
     expect(en.rewardsNotifStreakAtRiskBody!).not.toMatch(/\d/);
   });
 
+  it.each([
+    ["t('rewardsTierUpTitle')", []],
+    ["t('rewardsTierUpTitle', { label: tier })", ['label']]
+  ])('reports invalid interpolation in %s', (source, received) => {
+    expect(translationInterpolationMismatches('fixture.tsx', source)).toEqual([
+      { file: 'fixture.tsx', line: 1, key: 'rewardsTierUpTitle', expected: ['tier'], received }
+    ]);
+  });
+
+  it('passes the expected placeholders at each literal Rewards translation call', () => {
+    const mismatches = SOURCE_FILES.flatMap(rel =>
+      translationInterpolationMismatches(rel, fs.readFileSync(path.join(ROOT, rel), 'utf8'))
+    );
+    expect(mismatches).toEqual([]);
+  });
+
   it('preserves named $placeholder$ tokens across all 14 locales and interpolates caller values via i18n', async () => {
     const locales = fs.readdirSync(LOCALES_DIR);
     expect(locales.length).toBeGreaterThanOrEqual(14);
@@ -172,15 +198,6 @@ describe('Seasonal Rewards i18n keys & label fit', () => {
         const flatPath = path.join(LOCALES_DIR, locale, `${locale}.json`);
         const flatJson = JSON.parse(fs.readFileSync(flatPath, 'utf8')) as Record<string, string>;
         expect(placeholdersOf(flatJson[key] ?? '')).toEqual(expectedSorted);
-      }
-    }
-
-    // Every parameterized t('rewards...', {...}) call must pass the exact token names declared by en.json.
-    for (const rel of SOURCE_FILES) {
-      const content = fs.readFileSync(path.join(ROOT, rel), 'utf8');
-      for (const call of parameterizedTranslationCalls(content)) {
-        const expected = [...(EXPECTED_PARAMETERIZED_TOKENS[call.key] ?? [])].sort();
-        expect(call.options).toEqual(expected);
       }
     }
 
