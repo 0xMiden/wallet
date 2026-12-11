@@ -1130,6 +1130,110 @@ describe('useAlertsCoordinator', () => {
     }
   });
 
+  it.each([
+    ['mark', 'connected'],
+    ['mark', 'disconnected'],
+    ['oracle', 'connected'],
+    ['mid', 'connected']
+  ] as const)('waits for an explicit Perps %s price crossing on the %s socket', async (priceBasis, wsStatus) => {
+    jest.useFakeTimers();
+    const previous = usePerpsStore.getState();
+    const asset = { name: 'BTC', szDecimals: 4, maxLeverage: 40 };
+    const readContexts = (observed: string) => {
+      const context = {
+        markPx: priceBasis === 'mark' ? observed : '110',
+        midPx: '110',
+        oraclePx: priceBasis === 'oracle' ? observed : '110',
+        prevDayPx: '100',
+        dayNtlVlm: '1000',
+        openInterest: '10',
+        funding: '0'
+      };
+      return {
+        meta: { universe: [asset] },
+        assetCtxs: [context],
+        markets: [
+          {
+            ...context,
+            assetIndex: 0,
+            coin: asset.name,
+            szDecimals: asset.szDecimals,
+            maxLeverage: asset.maxLeverage,
+            onlyIsolated: false,
+            change24hPct: 0,
+            fundingRate: context.funding,
+            nextFundingTime: Date.now() + 3_600_000
+          }
+        ]
+      };
+    };
+    mockPerpsAvailState = 'available';
+    const scope = buildAlertScopeKey('pk_coord', 'mainnet');
+    const ruleId = 'perps_explicit_basis';
+    const ruleStatus = () => useAlertsStore.getState().rulesByScope[scope]?.find(rule => rule.id === ruleId)?.status;
+    const inbox = () => useAlertsStore.getState().inboxByScope[scope] ?? [];
+    const initial = readContexts('95');
+    const crossed = readContexts('105');
+    useAlertsStore.setState({ hydrated: true });
+    useAlertsStore.getState().setPreferences({ enabled: true, remotePushOptIn: false });
+    useAlertsStore.getState().addRule({
+      id: ruleId,
+      kind: 'perps_price_target',
+      category: 'perps',
+      network: 'mainnet',
+      accountPublicKey: 'pk_coord',
+      params: { coin: 'BTC', direction: 'above', targetPrice: '100', priceBasis }
+    });
+    usePerpsStore.setState({
+      markets: initial.markets,
+      marketsApiUrl: perpsSource.apiUrl,
+      mids: priceBasis === 'mid' ? {} : { BTC: '110' },
+      midsSource: perpsSource,
+      lastMidUpdateAt: Date.now(),
+      feedStale: false,
+      wsStatus,
+      hasAnyExposure: false,
+      burners: [],
+      burnerSnapshots: {}
+    });
+    mockFetchAllMids.mockResolvedValue({ BTC: '110' });
+    mockFetchMetaAndAssetCtxs.mockResolvedValue(initial);
+    const sink = jest.fn();
+    registerPlatformNotificationSink(sink);
+    const view = render(<CoordinatorHarness />);
+    try {
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(30_100);
+        await flushAlertsPersistence();
+      });
+      expect(ruleStatus()).toBe('active');
+      expect(inbox()).toEqual([]);
+      expect(sink).not.toHaveBeenCalled();
+      if (priceBasis === 'mid') {
+        expect(mockFetchMetaAndAssetCtxs).not.toHaveBeenCalled();
+      } else {
+        expect(mockFetchMetaAndAssetCtxs).toHaveBeenCalled();
+      }
+
+      mockFetchMetaAndAssetCtxs.mockResolvedValue(crossed);
+      await act(async () => {
+        if (priceBasis === 'mid') usePerpsStore.getState().applyMids({ BTC: '105' }, perpsSource);
+        await jest.advanceTimersByTimeAsync(30_100);
+        await flushAlertsPersistence();
+      });
+      expect(ruleStatus()).toBe('triggered');
+      expect(inbox()).toEqual([expect.objectContaining({ ruleId, kind: 'price_target' })]);
+      expect(sink).toHaveBeenCalledTimes(1);
+    } finally {
+      view.unmount();
+      registerPlatformNotificationSink(null);
+      usePerpsStore.setState(previous);
+      mockFetchAllMids.mockReset().mockResolvedValue({ BTC: '90000' });
+      mockFetchMetaAndAssetCtxs.mockReset().mockResolvedValue(emptyPerpsMarketContexts);
+      jest.useRealTimers();
+    }
+  });
+
   it('fires an active Perps 24h alert before the Perps tab has loaded market metadata', async () => {
     jest.useFakeTimers();
     try {
@@ -1700,7 +1804,59 @@ describe('useAlertsCoordinator', () => {
     }
   });
 
-  it('discards an off-tab settlement when the network switches before cleanup', async () => {
+  it('discards an old off-tab quote when the Predictions endpoint changes before cleanup', async () => {
+    jest.useFakeTimers();
+    const previous = usePredictionsStore.getState();
+    const previousConfig = mockSnapshot;
+    mockPredOpen = true;
+    useAlertsStore.setState({ hydrated: true });
+    useAlertsStore.getState().addRule({
+      kind: 'prediction_odds_target',
+      category: 'predictions',
+      network: 'mainnet',
+      accountPublicKey: 'pk_coord',
+      params: { venue: 'hyperliquid-hip4', outcomeId: 5, side: 0, direction: 'above', targetProbability: '0.5' }
+    });
+    usePredictionsStore.setState({
+      markets: [],
+      lastMarketSnapshotAt: null,
+      hasAnyExposure: false,
+      burners: [],
+      wsStatus: 'disconnected'
+    });
+    const market = { outcomeId: 5, title: 'Old quote', yesPx: '0.9', observedYesProbability: 0.9 };
+    let resolveMarket!: (value: { outcomes: (typeof market)[]; groups: [] }) => void;
+    mockPredFetchMarkets.mockReturnValueOnce(new Promise(resolve => (resolveMarket = resolve)));
+    const view = render(<CoordinatorHarness />);
+    try {
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(30_100);
+      });
+      expect(mockPredFetchMarkets).toHaveBeenCalledTimes(1);
+      mockSnapshot = {
+        ...previousConfig,
+        config: {
+          ...previousConfig.config,
+          predictions: { ...previousConfig.config.predictions, apiUrl: 'https://pred-new.example' }
+        }
+      };
+      await act(async () => {
+        resolveMarket({ outcomes: [market], groups: [] });
+        await jest.advanceTimersByTimeAsync(0);
+        await flushAlertsPersistence();
+      });
+      expect(usePredictionsStore.getState().markets).toEqual([]);
+      expect(usePredictionsStore.getState().lastMarketSnapshotAt).toBeNull();
+      expect(useAlertsStore.getState().inboxByScope[buildAlertScopeKey('pk_coord', 'mainnet')] ?? []).toEqual([]);
+    } finally {
+      view.unmount();
+      mockSnapshot = previousConfig;
+      usePredictionsStore.setState(previous);
+      jest.useRealTimers();
+    }
+  });
+
+  it.each(['network', 'endpoint'])('discards an off-tab settlement when the %s switches before cleanup', async edge => {
     jest.useFakeTimers();
     const sink = jest.fn();
     mockPredOpen = true;
@@ -1714,6 +1870,7 @@ describe('useAlertsCoordinator', () => {
       wsStatus: 'disconnected'
     });
     const settlement = await mockPredFetchBurner();
+    const previousConfig = mockSnapshot;
     let resolveSettlement!: (result: typeof settlement) => void;
     mockPredFetchBurner.mockReturnValueOnce(
       new Promise(resolve => {
@@ -1726,7 +1883,17 @@ describe('useAlertsCoordinator', () => {
         await jest.advanceTimersByTimeAsync(30_100);
       });
       expect(mockPredFetchBurner).toHaveBeenCalledTimes(2);
-      mockNetwork = 'testnet';
+      if (edge === 'network') {
+        mockNetwork = 'testnet';
+      } else {
+        mockSnapshot = {
+          ...previousConfig,
+          config: {
+            ...previousConfig.config,
+            predictions: { ...previousConfig.config.predictions, apiUrl: 'https://pred-new.example' }
+          }
+        };
+      }
       await act(async () => {
         resolveSettlement(settlement);
         await jest.advanceTimersByTimeAsync(0);
@@ -1738,6 +1905,7 @@ describe('useAlertsCoordinator', () => {
       view.unmount();
       registerPlatformNotificationSink(null);
       mockNetwork = 'mainnet';
+      mockSnapshot = previousConfig;
       mockPredOpen = false;
       jest.useRealTimers();
     }

@@ -14,6 +14,7 @@ import { VAULT_KEY_PASSWORD_STORAGE_KEY } from 'lib/platform-auth/types';
 import { buildPredictionsPrefsStorageKey, usePredictionsStore } from 'lib/predictions/store';
 import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
+import { WalletType } from 'screens/onboarding/types';
 
 import { usePredictionsRuntime } from '../usePredictionsRuntime';
 
@@ -22,6 +23,10 @@ let mockAccountPublicKey = 'mid1acct';
 let mockCanOpenPredictions = true;
 let mockHasPredictionsConfig = true;
 let mockAlertsNetwork: 'mainnet' | 'testnet' | undefined;
+let mockPredictionsApiUrl = 'https://api.example';
+
+const getWalletState = useWalletStore.getState;
+
 jest.mock('lib/miden-chain/effective-endpoints', () => {
   const actual = jest.requireActual<typeof import('lib/miden-chain/effective-endpoints')>(
     'lib/miden-chain/effective-endpoints'
@@ -43,34 +48,42 @@ jest.mock('webextension-polyfill', () => {
   const storage = { ...mock.storage, onChanged: { addListener: jest.fn() } };
   return { ...mock, __esModule: true, default: { ...mock, storage }, storage };
 });
+function mockGetBridgeConfigSnapshot() {
+  const network = mockAlertsNetwork ?? 'testnet';
+  return {
+    status: 'ready',
+    network,
+    config: {
+      network,
+      version: 1,
+      features: { predictions: true },
+      predictions: mockHasPredictionsConfig
+        ? {
+            venue: 'hyperliquid-hip4',
+            apiUrl: mockPredictionsApiUrl,
+            wsBaseUrl: 'wss://ws.example',
+            isTestnet: true,
+            platforms: { ios: true, android: true, extension: true, desktop: true },
+            maxBuilderFeeBps: 0,
+            minOrderNotionalUsd: 1,
+            termsVersion: '1'
+          }
+        : undefined
+    },
+    derived: null,
+    lastFetch: null
+  };
+}
+jest.mock('lib/remote-config/runtime', () => ({
+  ...jest.requireActual('lib/remote-config/runtime'),
+  getBridgeConfigSnapshot: () => mockGetBridgeConfigSnapshot()
+}));
 jest.mock('lib/predictions/use-predictions-availability', () => ({
   usePredictionsAvailability: () => ({
     closeOnly: false,
     tradeAvailable: mockCanOpenPredictions && mockHasPredictionsConfig,
     canOpenPredictions: mockCanOpenPredictions && mockHasPredictionsConfig,
-    snapshot: {
-      status: 'ready',
-      network: mockAlertsNetwork ?? 'testnet',
-      config: {
-        network: mockAlertsNetwork ?? 'testnet',
-        version: 1,
-        features: { predictions: true },
-        predictions: mockHasPredictionsConfig
-          ? {
-              venue: 'hyperliquid-hip4',
-              apiUrl: 'https://api.example',
-              wsBaseUrl: 'wss://ws.example',
-              isTestnet: true,
-              platforms: { ios: true, android: true, extension: true, desktop: true },
-              maxBuilderFeeBps: 0,
-              minOrderNotionalUsd: 1,
-              termsVersion: '1'
-            }
-          : undefined
-      },
-      derived: null,
-      lastFetch: null
-    }
+    snapshot: mockGetBridgeConfigSnapshot()
   })
 }));
 const mockListBurners = jest
@@ -168,6 +181,21 @@ describe('usePredictionsRuntime', () => {
     mockCanOpenPredictions = true;
     mockHasPredictionsConfig = true;
     mockAlertsNetwork = undefined;
+    mockPredictionsApiUrl = 'https://api.example';
+    jest.spyOn(useWalletStore, 'getState').mockImplementation(() => ({
+      ...getWalletState(),
+      status: mockAccountPublicKey ? WalletStatus.Ready : WalletStatus.Locked,
+      currentAccount: mockAccountPublicKey
+        ? {
+            publicKey: mockAccountPublicKey,
+            name: 'Test account',
+            isPublic: true,
+            type: WalletType.OnChain,
+            hdIndex: 0,
+            authScheme: 'ecdsa'
+          }
+        : null
+    }));
     mockFetchSettledOutcomes.mockResolvedValue({});
     mockListBurners.mockResolvedValue([{ index: 0, address: '0x1111111111111111111111111111111111111111' }]);
     mockFetchSpot.mockResolvedValue({ balances: [{ coin: 'USDC', total: '20', hold: '0' }] });
@@ -192,13 +220,15 @@ describe('usePredictionsRuntime', () => {
     });
   });
 
+  afterEach(() => jest.mocked(useWalletStore.getState).mockRestore());
+
   it('refreshes consent after the mounted runtime recovers its storage listener', async () => {
     const extension = jest.spyOn(platform, 'isExtension').mockReturnValue(true);
     const attach = jest.mocked(browser.storage.onChanged.addListener);
     attach.mockImplementationOnce(() => {
       throw new Error('Extension storage listener is temporarily unavailable');
     });
-    const { status, currentAccount } = useWalletStore.getState();
+    const { status, currentAccount } = getWalletState();
     const key = buildPredictionsPrefsStorageKey(mockAccountPublicKey, 'testnet');
     const storage = getStorageProvider();
     await storage.set({ [VAULT_KEY_PASSWORD_STORAGE_KEY]: 'test-vault', [key]: { acceptedTermsVersion: '1' } });
@@ -393,6 +423,36 @@ describe('usePredictionsRuntime', () => {
       finishOldSettlement(settlement);
       mockAlertsNetwork = undefined;
       useAlertsStore.getState().reset();
+    }
+  });
+
+  it('discards a Predictions runtime quote after the endpoint changes before React cleanup', async () => {
+    const snapshot = await mockFetchMarkets();
+    const staleOutcomeId = 202;
+    const staleQuote = { ...snapshot, outcomes: [{ ...snapshot.outcomes[0], outcomeId: staleOutcomeId }] };
+    const writtenOutcomes: number[] = [];
+    const unsubscribe = usePredictionsStore.subscribe(
+      state => state.markets,
+      markets => writtenOutcomes.push(...markets.map(market => market.outcomeId))
+    );
+    mockFetchMarkets.mockClear();
+    let resolveMarkets!: (result: typeof snapshot) => void;
+    mockFetchMarkets.mockReturnValueOnce(new Promise(resolve => (resolveMarkets = resolve)));
+    const view = renderHook(() => usePredictionsRuntime());
+    try {
+      await waitFor(() => expect(mockFetchMarkets).toHaveBeenCalledTimes(1));
+      mockPredictionsApiUrl = 'https://replacement.example';
+      await act(async () => {
+        resolveMarkets(staleQuote);
+      });
+      expect(writtenOutcomes).not.toContain(staleOutcomeId);
+
+      view.rerender();
+      await waitFor(() => expect(usePredictionsStore.getState().markets[0]?.outcomeId).toBe(101));
+      expect(mockFetchMarkets).toHaveBeenCalledTimes(2);
+    } finally {
+      unsubscribe();
+      view.unmount();
     }
   });
 
@@ -1103,6 +1163,46 @@ describe('usePredictionsRuntime', () => {
       );
       hook.unmount();
     } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('does not deliver a buffered Predictions fill after the network changes on the same endpoint', async () => {
+    jest.useFakeTimers();
+    mockAlertsNetwork = 'testnet';
+    const scope = buildAlertScopeKey(mockAccountPublicKey, 'testnet');
+    const sink = jest.fn();
+    useAlertsStore.getState().reset();
+    useAlertsStore.setState({ hydrated: true });
+    registerPlatformNotificationSink(sink);
+    const firstFill = {
+      tid: 10001,
+      coin: '#1010',
+      px: '0.52',
+      sz: '10',
+      side: 'B',
+      time: Date.now() + 100,
+      dir: 'Buy Yes',
+      closedPnl: '0'
+    };
+    mockFetchUserFillsByTime.mockResolvedValueOnce([
+      firstFill,
+      { ...firstFill, tid: 10002, time: firstFill.time + 100 }
+    ]);
+    const view = renderHook(() => usePredictionsRuntime());
+    try {
+      await waitFor(() => expect(sink).toHaveBeenCalledTimes(1));
+      expect(useAlertsStore.getState().inboxByScope[scope]).toHaveLength(1);
+      mockAlertsNetwork = 'mainnet';
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(4_100);
+      });
+      expect(sink).toHaveBeenCalledTimes(1);
+      expect(useAlertsStore.getState().inboxByScope[scope]).toHaveLength(1);
+    } finally {
+      view.unmount();
+      registerPlatformNotificationSink(null);
+      useAlertsStore.getState().reset();
       jest.useRealTimers();
     }
   });

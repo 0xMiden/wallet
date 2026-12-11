@@ -409,6 +409,13 @@ export function evaluatePerpsPctRule(
   };
 }
 
+/** Accepts decimal or legacy percentage targets, expressed as a percentage. */
+export function predictionOddsTargetPercent(targetProbability: string): number | undefined {
+  const rawTarget = Number(targetProbability);
+  const target = Number.isFinite(rawTarget) && rawTarget > 0 && rawTarget <= 1 ? rawTarget * 100 : rawTarget;
+  return Number.isFinite(target) && target > 0 && target < 100 ? target : undefined;
+}
+
 export function evaluatePredictionOddsRule(
   rule: AlertRuleBase<'prediction_odds_target'>,
   yesProbPct: number | undefined,
@@ -431,10 +438,8 @@ export function evaluatePredictionOddsRule(
 
   const params: PredictionOddsTargetParams = rule.params;
   const sideOddsPct = params.side === 0 ? yesProbPct : 100 - yesProbPct;
-  // Support both canonical decimal (`"0.6500"`) saved by UI and `0..100` percentage strings (`"65"`).
-  const rawTarget = Number(params.targetProbability);
-  const target = Number.isFinite(rawTarget) && rawTarget > 0 && rawTarget <= 1 ? rawTarget * 100 : rawTarget;
-  if (!Number.isFinite(target) || target <= 0 || target >= 100) {
+  const target = predictionOddsTargetPercent(params.targetProbability);
+  if (target === undefined) {
     return { dispatch: null, nextArmed: armed };
   }
   const repeat = Boolean(params.repeat);

@@ -240,7 +240,7 @@ describe('CandlestickChart', () => {
     );
   });
 
-  it('draws dashed alertLines alongside entry/liquidation lines', async () => {
+  it('updates alert lines alongside entry and liquidation lines without resetting the viewport', async () => {
     const activeLines = () => {
       const removed = new Set(mockRemovePriceLine.mock.calls.map(([line]) => line));
       return mockCreatePriceLine.mock.results.map(call => call.value).filter(line => !removed.has(line));
@@ -270,6 +270,8 @@ describe('CandlestickChart', () => {
     expect(activeLines().map(line => line.title)).toEqual(['Entry', 'Liq', 'Alert $96k']);
     const alertLine = activeLines().find(line => line.title === 'Alert $96k');
     expect(alertLine).toBeDefined();
+    expect(mockSetData).toHaveBeenCalledTimes(1);
+    expect(mockFitContent).toHaveBeenCalledTimes(1);
 
     rerender(
       <CandlestickChart
@@ -285,5 +287,7 @@ describe('CandlestickChart', () => {
     );
     await waitFor(() => expect(activeLines().map(line => line.title)).toEqual(['Entry', 'Liq']));
     expect(mockRemovePriceLine.mock.calls.some(([line]) => line === alertLine)).toBe(true);
+    expect(mockSetData).toHaveBeenCalledTimes(1);
+    expect(mockFitContent).toHaveBeenCalledTimes(1);
   });
 });
