@@ -1265,6 +1265,7 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
         .sort((a, b) => b.endsAt - a.endsAt)[0] ?? null;
 
     const claimedQuestKeys = prevState?.claimedQuestKeys ?? {};
+    const storedPillarTarget = prevState?.seasonId === season.id ? prevState.claimedSeasonalPillarTarget : undefined;
     const commonComputeFields = {
       events: combinedEvents,
       nowMs,
@@ -1296,7 +1297,8 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
       result: computed,
       eligibility,
       nowMs,
-      claimedQuestKeys
+      claimedQuestKeys,
+      claimedSeasonalPillarTarget: storedPillarTarget
     });
 
     const verifiedStoredPoints = questEval.claimableQuestPointsByKey;
@@ -1341,7 +1343,8 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
         result: computed,
         eligibility,
         nowMs,
-        claimedQuestKeys
+        claimedQuestKeys,
+        claimedSeasonalPillarTarget: storedPillarTarget
       });
     }
 
@@ -1384,6 +1387,7 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
 
       const storedResult = computed;
       const storedQuestEval = questEval;
+      let pillarTarget = storedPillarTarget;
       const claimTime = questClaims.length > 0 ? Math.max(deps.now(), scoringNowMs) : scoringNowMs;
       const claimWeek = getIsoWeekInfo(claimTime).weekKey;
       const claimsToCommit = new Map<string, { claim: (typeof questClaims)[number]; weekly: boolean }>();
@@ -1402,11 +1406,16 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
       if (claimsToCommit.size > 0) {
         const nextClaimKeys = { ...claimedQuestKeys };
         for (const key of claimsToCommit.keys()) nextClaimKeys[key] = claimTime;
+        const pillarKey = `${season.id}:seasonal-pillars`;
+        const newPillarTarget = claimsToCommit.has(pillarKey)
+          ? questEval.quests.find(quest => questClaimKey(quest) === pillarKey)?.target
+          : undefined;
         const candidatePoints = evaluateQuests({
           result: computed,
           eligibility,
           nowMs,
-          claimedQuestKeys: nextClaimKeys
+          claimedQuestKeys: nextClaimKeys,
+          claimedSeasonalPillarTarget: newPillarTarget ?? pillarTarget
         }).claimableQuestPointsByKey;
         const verified = { ...verifiedStoredPoints };
         for (const key of claimsToCommit.keys()) {
@@ -1419,22 +1428,30 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
           }
         }
         if (claimsToCommit.size > 0) {
+          if (claimsToCommit.has(pillarKey)) pillarTarget = newPillarTarget;
           computed = computeSeasonalRewards({
             ...commonComputeFields,
             claimedQuestKeys: nextClaimKeys,
             questPointsInSeason: 0,
             claimedQuestPointsByKey: verified
           });
-          questEval = evaluateQuests({ result: computed, eligibility, nowMs, claimedQuestKeys: nextClaimKeys });
+          questEval = evaluateQuests({
+            result: computed,
+            eligibility,
+            nowMs,
+            claimedQuestKeys: nextClaimKeys,
+            claimedSeasonalPillarTarget: pillarTarget
+          });
         }
       }
-      const walletState = (state: RewardsPersistedState): RewardsPersistedState => ({
+      const walletState = (state: RewardsPersistedState, target = storedPillarTarget): RewardsPersistedState => ({
         ...state,
         ...(seasonOverrideHistory.length > 0 ? { seasonOverrideHistory } : {}),
+        ...(target !== undefined ? { claimedSeasonalPillarTarget: target } : {}),
         notifiedKeys: { ...existingNotified, ...newlyDispatched },
         pendingCount: pendingActivity.length
       });
-      finalState = walletState(computed.state);
+      finalState = walletState(computed.state, pillarTarget);
 
       const hasPersistableState =
         prevState !== null ||
