@@ -2,8 +2,10 @@ import React from 'react';
 
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
+import { buildAlertScopeKey, useAlertsStore } from 'lib/alerts/store';
 import type { PerpsFundingAdapter } from 'lib/perps/funding/adapter';
 import { usePerpsStore } from 'lib/perps/store';
+import { useWalletStore } from 'lib/store';
 
 import { PerpsDeposit } from '../PerpsDeposit';
 import { PerpsWithdraw } from '../PerpsWithdraw';
@@ -13,7 +15,11 @@ jest.mock('react-i18next', () => ({
     t: (key: string, vars?: Record<string, unknown>) => (vars ? `${key}:${JSON.stringify(vars)}` : key)
   })
 }));
-jest.mock('lib/woozie', () => ({ goBack: jest.fn(), navigate: jest.fn() }));
+jest.mock('lib/woozie', () => ({
+  goBack: jest.fn(),
+  navigate: jest.fn(),
+  useLocation: () => ({ state: mockDepositLocationState })
+}));
 jest.mock('lib/mobile/haptics', () => ({
   hapticLight: jest.fn(),
   hapticSelection: jest.fn(),
@@ -40,6 +46,93 @@ let mockCloseOnly = false;
 let mockHasHardwareProtector: boolean | null = false;
 let mockInfoAvailable = true;
 let mockIsTestnet = false;
+let mockAccountPublicKey = 'mid1acct';
+let mockNetwork: 'mainnet' | 'testnet' = 'mainnet';
+let mockDepositLocationState: { alertId: string } | null = null;
+
+const rescueBurnerAddress = '0x2222222222222222222222222222222222222222';
+const rescueAlertId = 'evt_verified_rescue';
+
+function setAccount(publicKey: string) {
+  mockAccountPublicKey = publicKey;
+  useWalletStore.setState({ currentAccount: { publicKey } as never });
+}
+
+function seedRescueAlert() {
+  const current = usePerpsStore.getState().burnerSnapshots[1]!;
+  const marginSummary = { accountValue: '600', totalNtlPos: '980', totalRawUsd: '600', totalMarginUsed: '100' };
+  usePerpsStore.setState({
+    markets: [
+      {
+        assetIndex: 0,
+        coin: 'BTC',
+        szDecimals: 4,
+        maxLeverage: 40,
+        onlyIsolated: false,
+        markPx: '98000',
+        oraclePx: '98000',
+        midPx: '98000',
+        prevDayPx: '95000',
+        change24hPct: 3.15,
+        dayNtlVlm: '1000000',
+        openInterest: '500000',
+        fundingRate: '0.0001',
+        nextFundingTime: 1
+      }
+    ],
+    burnerSnapshots: {
+      ...usePerpsStore.getState().burnerSnapshots,
+      1: {
+        ...current,
+        activated: true,
+        userRole: 'user',
+        clearinghouse: {
+          time: Date.now(),
+          marginSummary,
+          crossMarginSummary: marginSummary,
+          crossMaintenanceMarginUsed: '10',
+          withdrawable: '400',
+          assetPositions: [
+            {
+              type: 'oneWay',
+              position: {
+                coin: 'BTC',
+                szi: '0.01',
+                entryPx: '95000',
+                positionValue: '980',
+                unrealizedPnl: '30',
+                returnOnEquity: '0.3',
+                liquidationPx: '86000',
+                marginUsed: '100',
+                maxLeverage: 40,
+                leverage: { type: 'cross', value: 10 },
+                cumFunding: { allTime: '0', sinceOpen: '0', sinceChange: '0' }
+              }
+            }
+          ]
+        }
+      }
+    }
+  });
+  useAlertsStore.getState().recordInboxItem(buildAlertScopeKey('mid1acct', 'mainnet'), {
+    id: rescueAlertId,
+    notificationId: 500,
+    dedupKey: rescueAlertId,
+    accountPublicKey: 'mid1acct',
+    network: 'mainnet',
+    category: 'perps',
+    kind: 'liquidation_urgent',
+    severity: 'urgent',
+    burnerAddress: rescueBurnerAddress,
+    route: '/perps/position/BTC?action=add-margin',
+    redactedTitle: 'Urgent',
+    redactedBody: 'Open',
+    detailedTitle: 'Margin warning',
+    detailedBody: 'BTC margin low',
+    createdAt: Date.now()
+  });
+  mockDepositLocationState = { alertId: rescueAlertId };
+}
 
 jest.mock('app/hooks/useHardwareProtector', () => ({
   useHardwareProtector: () => ({
@@ -53,7 +146,7 @@ jest.mock('app/hooks/useHardwareProtector', () => ({
 jest.mock('../usePerpsRuntime', () => ({
   usePerpsRuntime: () => ({
     closeOnly: mockCloseOnly,
-    snapshot: { network: 'mainnet', status: 'ready', config: null, derived: null, lastFetch: null },
+    snapshot: { network: mockNetwork, status: 'ready', config: null, derived: null, lastFetch: null },
     perpsConfig: {
       apiUrl: 'https://api.hyperliquid.xyz',
       wsBaseUrl: 'wss://api.hyperliquid.xyz/ws',
@@ -63,7 +156,7 @@ jest.mock('../usePerpsRuntime', () => ({
       maxLeverage: 40,
       termsVersion: 'v1'
     },
-    accountPublicKey: 'mid1acct',
+    accountPublicKey: mockAccountPublicKey,
     infoClient: mockInfoAvailable ? {} : null,
     exchangeClient: { usdClassTransfer: mockUsdClassTransfer },
     refreshSnapshot: mockRefreshSnapshot
@@ -86,6 +179,11 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
     mockHasHardwareProtector = false;
     mockInfoAvailable = true;
     mockIsTestnet = false;
+    mockNetwork = 'mainnet';
+    mockDepositLocationState = null;
+    setAccount('mid1acct');
+    useAlertsStore.getState().reset();
+    useAlertsStore.setState({ hydrated: true });
     mockAdapter.isAvailable.mockReturnValue(true);
     mockAdapter.quoteDeposit.mockResolvedValue({
       rail: 'near-intents',
@@ -198,6 +296,79 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
       expect(mockAdapter.executeDeposit).toHaveBeenCalled();
     });
   });
+
+  it('quotes and submits rescue collateral only for the verified alert burner', async () => {
+    seedRescueAlert();
+    render(<PerpsDeposit />);
+    const target = expect.objectContaining({ burnerIndex: 1, burnerAddress: rescueBurnerAddress });
+    const submit = screen.getByTestId('perps-deposit-submit');
+
+    await waitFor(() => expect(submit).toBeEnabled());
+    await act(async () => {
+      fireEvent.click(submit);
+    });
+
+    expect(mockAdapter.quoteDeposit.mock.calls).toEqual([[target]]);
+    expect(mockAdapter.executeDeposit.mock.calls).toEqual([[target]]);
+    expect(usePerpsStore.getState().activeBurnerIndex).toBe(0);
+  });
+
+  it('does not quote or submit a rescue without its verified inbox item', async () => {
+    mockDepositLocationState = { alertId: rescueAlertId };
+    render(<PerpsDeposit />);
+    const submit = screen.getByTestId('perps-deposit-submit');
+
+    await act(async () => {
+      fireEvent.click(submit);
+    });
+
+    expect(mockAdapter.quoteDeposit).not.toHaveBeenCalled();
+    expect(mockAdapter.executeDeposit).not.toHaveBeenCalled();
+    expect(submit).toBeDisabled();
+  });
+
+  it.each(['account', 'network', 'position', 'burner'] as const)(
+    'cannot quote or submit rescue collateral after the %s changes',
+    async changed => {
+      seedRescueAlert();
+      const { rerender } = render(<PerpsDeposit />);
+      const submit = screen.getByTestId('perps-deposit-submit');
+      await waitFor(() => expect(submit).toBeEnabled());
+      mockAdapter.quoteDeposit.mockClear();
+
+      const { activeBurnerIndex, burners, burnerSnapshots, markets } = usePerpsStore.getState();
+      act(() => {
+        switch (changed) {
+          case 'account':
+            setAccount('mid1replacement');
+            usePerpsStore.setState({ activeBurnerIndex, burners, burnerSnapshots, markets });
+            break;
+          case 'network':
+            mockNetwork = 'testnet';
+            break;
+          case 'position':
+            usePerpsStore.setState({
+              burnerSnapshots: { ...burnerSnapshots, 1: { ...burnerSnapshots[1]!, clearinghouse: null } }
+            });
+            break;
+          case 'burner':
+            usePerpsStore.setState({ burners: burners.filter(burner => burner.index !== 1) });
+            break;
+        }
+        rerender(<PerpsDeposit />);
+      });
+      await act(async () => {
+        fireEvent.change(screen.getByTestId('perps-deposit-amount'), { target: { value: '51' } });
+      });
+      await act(async () => {
+        fireEvent.click(submit);
+      });
+
+      expect(mockAdapter.executeDeposit).not.toHaveBeenCalled();
+      expect(mockAdapter.quoteDeposit).not.toHaveBeenCalled();
+      expect(submit).toBeDisabled();
+    }
+  );
 
   it('PerpsWithdraw enforces $2 min, surfaces $1 fee notice, transfers Spot <-> Perp, and runs in Close-Only mode', async () => {
     mockCloseOnly = true;
