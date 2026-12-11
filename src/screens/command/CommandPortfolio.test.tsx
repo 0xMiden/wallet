@@ -73,6 +73,7 @@ jest.mock('lib/miden-chain/effective-endpoints', () => ({
   getEffectiveRpcUrl: () => 'https://node-a'
 }));
 jest.mock('lib/miden/front/storage', () => ({
+  inStorageTurn: async (_name: string, operation: () => Promise<unknown>) => operation(),
   useStorage: () => {
     if (store.pending)
       throw new Promise<void>(resolve => {
