@@ -2,24 +2,13 @@ import type { Locator, Page } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { parseBridgeConfig } from '../../../../src/lib/remote-config/schema';
+
 import { expect, test } from '../../fixtures/two-wallets';
 import { pendingNoteTotal, vaultBalanceByFaucetId, walletDiscoveredNativeFaucetId } from '../../helpers/balance-truth';
-import {
-  eligibilityFixtureUrl,
-  forgetFixtureConfig,
-  setEligibilityFixtureConfig,
-  setEligibilityFixtureState
-} from '../../helpers/feature-eligibility';
+import { setEligibilityFixtureState } from '../../helpers/feature-eligibility';
 import { readTransactionRows, TxStatus, type TransactionRowSnapshot } from '../../helpers/history';
-import { landedVaultSample } from '../../helpers/mainnet-bridge-plan';
-import { openPlainAccount } from '../../helpers/mainnet-bridge-run';
-import {
-  HYPERCORE_SPOT_USDC_ASSET_ID,
-  HYPERCORE_SPOT_USDC_TOKEN_ID,
-  HYPERLIQUID_MAINNET_API_URL,
-  HYPERLIQUID_MAINNET_WS_URL,
-  MAINNET_NIGHTLY_ONE_CLICK_URL
-} from '../../helpers/mainnet-loop-config';
+import { loadMainnetDocument, openPlainAccount } from '../../helpers/mainnet-bridge-run';
 import {
   assertPredictionsDepositQuoteInBounds,
   computePredictionsMinExpectedReturnBaseUnits,
@@ -51,27 +40,13 @@ test.skip(process.env.E2E_NETWORK !== 'mainnet', 'mainnet predictions loop');
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
-async function waitForWalletShell(page: Page): Promise<void> {
-  const anyNav = page
-    .getByRole('navigation', { name: /wallet actions/i })
-    .or(page.locator('[data-tabbar-footer="true"]'))
-    .first();
-  await expect(anyNav).toBeVisible({ timeout: 30_000 });
+function navButton(page: Page, name: string) {
+  return page.locator('[data-tabbar-footer="true"]').getByRole('button', { name, exact: true });
 }
 
-function navButton(page: Page, name: string | RegExp) {
-  return page.locator('[data-tabbar-footer="true"]').getByRole('button', { name });
-}
-
-async function openPredictionsTab(page: Page): Promise<void> {
-  await waitForWalletShell(page);
-  const marketsBtn = page
-    .getByRole('navigation', { name: /wallet actions/i })
-    .getByRole('button', { name: 'Markets', exact: true })
-    .or(navButton(page, 'Markets'))
-    .first();
-  await expect(marketsBtn).toBeVisible({ timeout: 30_000 });
-  await marketsBtn.click();
+async function openPredictionsTab(page: Page, extensionId: string): Promise<void> {
+  await page.goto(`chrome-extension://${extensionId}/sidepanel.html#/`, { waitUntil: 'domcontentloaded' });
+  await navButton(page, 'Markets').click();
   const predictionsLens = page.getByTestId('markets-lens-predictions');
   await expect(predictionsLens).toBeVisible({ timeout: 30_000 });
   if ((await predictionsLens.getAttribute('aria-checked')) !== 'true') {
@@ -80,52 +55,26 @@ async function openPredictionsTab(page: Page): Promise<void> {
 }
 
 async function clickHeaderBack(page: Page): Promise<void> {
-  const workbench = page.getByTestId('command-workbench');
-  if (await workbench.isVisible().catch(() => false)) {
-    await workbench.getByRole('button', { name: 'Back', exact: true }).click();
-    return;
-  }
-  const byAria = page.getByRole('button', { name: /back/i }).first();
-  if (await byAria.isVisible().catch(() => false)) {
-    await byAria.click();
-    return;
-  }
-  await page.locator('button').first().click();
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
 }
 
 async function goHome(page: Page): Promise<void> {
-  const workbench = page.getByTestId('command-workbench');
-  if (await workbench.isVisible().catch(() => false)) {
-    await workbench.getByRole('button', { name: 'Minimize', exact: true }).click();
-  } else if (
-    !(await page
-      .getByTestId('command-shell')
-      .isVisible()
-      .catch(() => false))
-  ) {
-    await navButton(page, 'Home').click();
-  }
-  const homeTarget = page
-    .getByTestId('command-dashboard')
-    .or(page.locator('[data-tab-pane="home"]').getByTestId('asset-list'))
-    .first();
-  await expect(homeTarget).toBeVisible({ timeout: 15_000 });
+  await navButton(page, 'Home').click();
+  await expect(page.locator('[data-tab-pane="home"]').getByTestId('asset-list')).toBeVisible({ timeout: 15_000 });
 }
 
-async function goActivity(page: Page): Promise<void> {
-  if (
-    await page
-      .getByTestId('command-dashboard')
-      .isVisible()
-      .catch(() => false)
-  ) {
-    await page
-      .getByRole('region', { name: 'Recent actions' })
-      .getByRole('button', { name: 'Activity', exact: true })
-      .click();
-    return;
-  }
-  await navButton(page, 'Activity').click();
+async function fillAndObserveProductionQuote(page: Page, input: Locator, amount: string, quoteUrl: string): Promise<void> {
+  const [response] = await Promise.all([
+    page.waitForResponse(
+      response =>
+        response.url() === quoteUrl &&
+        response.request().method() === 'POST' &&
+        response.request().postDataJSON()?.dry === true,
+      { timeout: 25_000 }
+    ),
+    input.fill(amount)
+  ]);
+  expect(response.ok(), `Published Predictions funding quote returned HTTP ${response.status()}`).toBe(true);
 }
 
 async function confirmSwipe(locator: Locator): Promise<void> {
@@ -267,11 +216,6 @@ function findMatchingConsumeRow(
 
 test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDCx claim', async ({ walletA }, info) => {
   const { page } = walletA;
-  const fixtureOrigin = eligibilityFixtureUrl();
-  const configuredRemote = process.env.MIDEN_REMOTE_CONFIG_URL?.replace(/\/+$/, '');
-  const usesLoopbackEligibilityAsConfig = !configuredRemote || configuredRemote === fixtureOrigin;
-  let savedFixtureConfig: ({ network: string; version: number } & Record<string, unknown>) | undefined;
-
   const summary: PredictionsNightlySummary = {
     burnerAddress: '',
     selectedOutcomeId: null,
@@ -296,92 +240,19 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
   };
 
   try {
-    await setEligibilityFixtureState('allowed', {
-      wallet: true,
-      earn: true,
-      swap: true,
-      perps: true,
-      predictions: true
-    });
-    if (usesLoopbackEligibilityAsConfig) {
-      const configRes = await fetch(`${fixtureOrigin}/mainnet.json`);
-      if (configRes.ok) {
-        const baseConfig = (await configRes.json()) as {
-          network: string;
-          version: number;
-          features?: Record<string, boolean>;
-          predictions?: {
-            funding?: {
-              nearIntents?: { serviceUrl?: string } & Record<string, unknown>;
-            } & Record<string, unknown>;
-          } & Record<string, unknown>;
-        } & Record<string, unknown>;
-        const existingPredictions = baseConfig.predictions;
-        const existingPredictionsNear = existingPredictions?.funding?.nearIntents;
-        if (
-          baseConfig.features?.predictions !== true ||
-          !existingPredictionsNear ||
-          existingPredictionsNear.serviceUrl !== MAINNET_NIGHTLY_ONE_CLICK_URL
-        ) {
-          savedFixtureConfig = baseConfig;
-          const nextPredictions =
-            baseConfig.features?.predictions === true && existingPredictions && existingPredictionsNear
-              ? {
-                  ...existingPredictions,
-                  funding: {
-                    ...existingPredictions.funding,
-                    nearIntents: {
-                      ...existingPredictionsNear,
-                      serviceUrl: MAINNET_NIGHTLY_ONE_CLICK_URL
-                    }
-                  }
-                }
-              : {
-                  venue: 'hyperliquid-hip4',
-                  apiUrl: HYPERLIQUID_MAINNET_API_URL,
-                  wsBaseUrl: HYPERLIQUID_MAINNET_WS_URL,
-                  isTestnet: false,
-                  platforms: { ios: true, android: true, extension: true, desktop: true },
-                  maxBuilderFeeBps: 0,
-                  minOrderNotionalUsd: 10,
-                  termsVersion: '1',
-                  funding: {
-                    nearIntents: {
-                      serviceUrl: MAINNET_NIGHTLY_ONE_CLICK_URL,
-                      spotUsdcTokenId: HYPERCORE_SPOT_USDC_TOKEN_ID,
-                      midenAssets: {
-                        usdcx: {
-                          assetId: `1cs_v1:miden:ft:${MIDEN_USDCX_FAUCET_HEX}`,
-                          faucetId: MIDEN_USDCX_FAUCET_HEX,
-                          decimals: 6
-                        }
-                      },
-                      chains: {
-                        hypercore: {
-                          name: 'HyperCore',
-                          addressKind: 'evm',
-                          tokens: {
-                            USDC: {
-                              assetId: HYPERCORE_SPOT_USDC_ASSET_ID,
-                              decimals: 8,
-                              contractAddress: HYPERCORE_SPOT_USDC_TOKEN_ID,
-                              miden: ['usdcx']
-                            }
-                          }
-                        }
-                      }
-                    }
-                  }
-                };
-          await setEligibilityFixtureConfig({
-            ...baseConfig,
-            version: baseConfig.version + 100,
-            features: { ...(baseConfig.features ?? {}), predictions: true },
-            predictions: nextPredictions
-          });
-        }
-      }
+    const published = parseBridgeConfig(await loadMainnetDocument(), 'mainnet');
+    const predictions = published?.predictions;
+    const funding = predictions?.funding?.nearIntents;
+    if (
+      published?.features.predictions !== true ||
+      predictions?.isTestnet !== false ||
+      predictions.platforms.extension !== true ||
+      !funding
+    ) {
+      throw new Error('Published Wallet mainnet configuration must enable Predictions and its extension funding route');
     }
+    const quoteUrl = `${funding.serviceUrl}/v0/quote`;
+    await setEligibilityFixtureState('allowed');
 
     await openPlainAccount(walletA);
     const nativeFaucetId = await walletDiscoveredNativeFaucetId(page);
@@ -394,9 +265,7 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
     );
     summary.initialMidenUsdcxBaseUnits = initialMidenUsdcx.toString();
 
-    await forgetFixtureConfig(page, 'mainnet');
-    await page.reload({ waitUntil: 'domcontentloaded' });
-    await openPredictionsTab(page);
+    await openPredictionsTab(page, walletA.extensionId);
 
     const predictionsRoot = page.getByTestId('predictions-root');
     await expect(predictionsRoot).toBeVisible({ timeout: 20_000 });
@@ -430,7 +299,8 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
       destinationNetwork: 'Miden'
     });
 
-    if (preHl.totalCombined < PREDICTIONS_MIN_FUNDED_SPOT_USD) {
+    const reusedFunds = preHl.totalCombined >= PREDICTIONS_MIN_FUNDED_SPOT_USD;
+    if (!reusedFunds) {
       const observeDeposit = observeNightly(info, {
         key: 'predictions-deposit',
         kind: 'bridge',
@@ -454,16 +324,13 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
           const depositPage = page.getByTestId('predictions-deposit');
           const depositAmount = page.getByTestId('predictions-deposit-amount');
           await completeSettledMarketConsent(page, 'predictions', depositAmount);
-          await depositAmount.fill(String(PREDICTIONS_DEPOSIT_USD));
+          await fillAndObserveProductionQuote(page, depositAmount, String(PREDICTIONS_DEPOSIT_USD), quoteUrl);
           const submitBtn = page.getByTestId('predictions-deposit-submit');
           await expect(submitBtn).toBeEnabled({ timeout: 25_000 });
-          const quoteSummary = (await depositPage.textContent()) ?? '';
-          if (!/near/i.test(quoteSummary)) {
-            throw new Error(
-              `Expected NEAR Intents funding rail on PredictionsDeposit, got: ${quoteSummary.slice(0, 200)}`
-            );
-          }
-          assertPredictionsDepositQuoteInBounds(quoteSummary);
+          const quote = depositPage.getByTestId('predictions-deposit-quote');
+          await expect(quote).toBeVisible();
+          await expect(quote).toContainText('(NEAR)');
+          assertPredictionsDepositQuoteInBounds((await quote.textContent()) ?? '');
           await confirmSwipe(submitBtn);
           await expect(depositPage).toBeHidden({ timeout: 120_000 });
           await expect(predictionsRoot).toBeVisible({ timeout: 15_000 });
@@ -513,15 +380,13 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
           throw new Error('Timed out waiting for NEAR Intents Predictions deposit to settle on HyperCore Spot USDC');
         }
       );
-      observeDeposit({ outcome: 'bridge_completion_asserted' });
+      if (summary.reconcilerSweptAutomatically) observeDeposit({ outcome: 'bridge_completion_asserted' });
     } else {
       if (
         preHl.spotAvailable < PREDICTIONS_MIN_FUNDED_SPOT_USD &&
         preHl.perpWithdrawable >= PREDICTIONS_MIN_FUNDED_SPOT_USD
       ) {
         await sweepPerpToSpot(page, predictionsRoot);
-      } else {
-        summary.reconcilerSweptAutomatically = true;
       }
     }
 
@@ -617,8 +482,7 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
     await walletA.triggerSync(true);
     if ((await pendingNoteTotal(page, 'USDCX')) > 0n) {
       await walletA.claimAllNotes(180_000);
-      await goHome(page);
-      await openPredictionsTab(page);
+      await openPredictionsTab(page, walletA.extensionId);
     }
     await expect(predictionsRoot).toBeVisible({ timeout: 20_000 });
     const preWithdrawMidenUsdcx = await settledRoundTripBalance(
@@ -647,11 +511,18 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
         await page.getByTestId('predictions-withdraw-btn').click();
         const withdrawPage = page.getByTestId('predictions-withdraw');
         await expect(withdrawPage).toBeVisible({ timeout: 10_000 });
-        await page.getByTestId('predictions-withdraw-amount').fill(withdrawAmountUsd);
+        await fillAndObserveProductionQuote(
+          page,
+          page.getByTestId('predictions-withdraw-amount'),
+          withdrawAmountUsd,
+          quoteUrl
+        );
         const submitBtn = page.getByTestId('predictions-withdraw-submit');
         await expect(submitBtn).toBeEnabled({ timeout: 25_000 });
-        const withdrawQuoteText = (await withdrawPage.textContent()) ?? '';
-        const estimatedReceivedUsd = parsePredictionsWithdrawEstimatedReceived(withdrawQuoteText);
+        const quote = withdrawPage.getByTestId('predictions-withdraw-quote');
+        await expect(quote).toBeVisible();
+        const estimatedReceivedUsd = parsePredictionsWithdrawEstimatedReceived((await quote.textContent()) ?? '');
+        expect(estimatedReceivedUsd ?? 0, 'Expected a visible Predictions withdrawal estimate').toBeGreaterThan(0);
         minExpectedReturnBaseUnits = computePredictionsMinExpectedReturnBaseUnits(
           withdrawAmountUsd,
           estimatedReceivedUsd
@@ -717,21 +588,7 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
         await expect
           .poll(
             async () => {
-              await walletA.triggerSync(true);
-              await page
-                .evaluate(async () => {
-                  const intercom = (
-                    window as unknown as {
-                      __TEST_INTERCOM__?: { request(payload: { type: string }): Promise<unknown> };
-                    }
-                  ).__TEST_INTERCOM__;
-                  await intercom?.request({ type: 'PROCESS_TRANSACTIONS_REQUEST' });
-                })
-                .catch(() => undefined);
-              const vault = await landedVaultSample(
-                () => walletA.refreshBalances(),
-                () => vaultBalanceByFaucetId(page, nativeFaucetId)
-              );
+              const vault = await vaultBalanceByFaucetId(page, nativeFaucetId);
               const pending = await pendingNoteTotal(page, 'USDCX');
               return vault >= preWithdrawMidenUsdcx + minExpectedReturnBaseUnits && pending === 0n;
             },
@@ -743,10 +600,7 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
           )
           .toBe(true);
 
-        const postWithdrawMidenUsdcx = await settledRoundTripBalance(
-          () => walletA.refreshBalancesLanded(60_000),
-          () => vaultBalanceByFaucetId(page, nativeFaucetId)
-        );
+        const postWithdrawMidenUsdcx = await vaultBalanceByFaucetId(page, nativeFaucetId);
         const gainedBaseUnits = postWithdrawMidenUsdcx - preWithdrawMidenUsdcx;
         const pendingAfter = await pendingNoteTotal(page, 'USDCX');
         summary.postWithdrawMidenUsdcxBaseUnits = postWithdrawMidenUsdcx.toString();
@@ -762,11 +616,7 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
         const expectedFloorDisplay = (Number(postWithdrawMidenUsdcx / 10_000n) / 100).toFixed(2);
         const [wholePart = '0', fracPart = '00'] = expectedFloorDisplay.split('.');
         const groupedWhole = wholePart.replace(/\B(?=(\d{3})+(?!\d))/g, '[,\\s]?');
-        const assetContainer = page
-          .getByTestId('command-dashboard')
-          .locator('[aria-label="Assets"]')
-          .or(page.locator('[data-tab-pane="home"]').getByTestId('asset-list'))
-          .first();
+        const assetContainer = page.locator('[data-tab-pane="home"]').getByTestId('asset-list');
         await expect(assetContainer).toBeVisible({ timeout: 20_000 });
         await expect
           .poll(async () => (await assetContainer.textContent()) ?? '', {
@@ -776,11 +626,8 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
           .toMatch(new RegExp(`${groupedWhole}[.,]${fracPart}\\s*USDCX?`, 'i'));
         summary.homeUiVerified = true;
 
-        await goActivity(page);
-        const activityPane = page
-          .locator('[data-tab-pane="activity"]')
-          .or(page.getByRole('dialog', { name: 'Activity' }))
-          .first();
+        await navButton(page, 'Activity').click();
+        const activityPane = page.locator('[data-tab-pane="activity"]');
         await expect(activityPane).toBeVisible({ timeout: 15_000 });
         if (
           await activityPane
@@ -832,11 +679,10 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
     summary.postHlSpotUsd = postHl?.spotAvailable ?? 0;
     const fills = await readHyperliquidPredictionsRecentFills(burnerAddress).catch(() => []);
     summary.fillsCount = fills.length;
-  } finally {
-    if (savedFixtureConfig) {
-      await setEligibilityFixtureConfig(savedFixtureConfig).catch(() => undefined);
+    if (reusedFunds || !summary.reconcilerSweptAutomatically) {
+      throw new Error('Predictions funds returned to Miden, but the fresh deposit flow required recovery');
     }
-    await setEligibilityFixtureState('allowed').catch(() => undefined);
+  } finally {
     mkdirSync('test-results', { recursive: true });
     writeFileSync(SUMMARY_JSON_PATH, `${JSON.stringify(summary, null, 2)}\n`, 'utf8');
     writeFileSync(SUMMARY_MD_PATH, formatPredictionsNightlySummary(summary), 'utf8');
