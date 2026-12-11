@@ -1,0 +1,26 @@
+name: Markets sidebar preview fixtures
+on:
+  push:
+    branches: [ci/bread-markets-funded-preview-fixture]
+permissions:
+  contents: read
+jobs:
+  sidebar-preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - uses: ./.github/actions/yarn-install
+      - uses: ./.github/actions/apt-drop-unused-repos
+      - run: yarn playwright install --with-deps chromium
+      - run: yarn test:markets-visual --grep 'shows valid sidebar order and withdrawal previews'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: sidebar-preview-fixtures
+          path: test-results/markets-visual/sidebar-*-preview.png
+          if-no-files-found: error
