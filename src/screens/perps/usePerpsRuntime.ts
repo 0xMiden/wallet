@@ -11,17 +11,12 @@ import {
   useSyncExternalStore
 } from 'react';
 
-import {
-  dispatchAlertEvent,
-  hasRegisteredPlatformSink,
-  isOsDeliverySuppressed,
-  selectOsNotificationCopy
-} from 'lib/alerts/dispatcher';
-import { buildFillAlertDispatch, sharedFillCoalescer } from 'lib/alerts/engine';
-import { useAlertsStore } from 'lib/alerts/store';
+import { PERPS_ALERT_COOLDOWN_MS } from 'lib/alerts/constants';
+import { dispatchAlertEvent } from 'lib/alerts/dispatcher';
+import { buildFillAlertDispatch, buildMarginHealthDispatchKey, sharedFillCoalescer } from 'lib/alerts/engine';
 import type { AlertDispatchInput } from 'lib/alerts/types';
 import { getEffectiveNetworkName, subscribeEffectiveEndpoints } from 'lib/miden-chain/effective-endpoints';
-import { showPerpsAlertNotification } from 'lib/mobile/native-notifications';
+import { showMobileAlertNotification, showPerpsAlertNotification } from 'lib/mobile/native-notifications';
 import { buildPerpsAlertMonitor, type PerpsAlertMonitor } from 'lib/perps/alerts/monitor';
 import { PERPS_DEFAULT_MAINNET_API_URL, PERPS_DEFAULT_MAINNET_WS_URL } from 'lib/perps/config';
 import { buildPerpsExchangeClient, type PerpsExchangeClient } from 'lib/perps/exchange-client';
@@ -116,16 +111,13 @@ function getOrCreateAlertSession(accountPublicKey: string, network: string): Ale
       }
 
       const actionRoute = `${payload.route}?action=add-margin`;
-      const dedupKey = coin
-        ? `perps_margin:${accountPublicKey || 'anon'}:${network}:${coin}`
-        : `perps_runtime:${payload.kind}:${payload.route}:${payload.idOffset}`;
-      const entityKey = coin
-        ? `perps_margin:${accountPublicKey || 'anon'}:${network}:${coin}`
-        : `perps:${payload.kind}:${payload.idOffset}:${payload.route}`;
+      const marginKey = coin
+        ? buildMarginHealthDispatchKey(accountPublicKey, network, coin, payload.burnerAddress)
+        : null;
 
       const liquidationInput: AlertDispatchInput = {
-        entityKey,
-        dedupKey,
+        entityKey: marginKey ?? `perps:${payload.kind}:${payload.idOffset}:${payload.route}`,
+        dedupKey: marginKey ?? `perps_runtime:${payload.kind}:${payload.route}:${payload.idOffset}`,
         kind: isUrgent ? 'liquidation_urgent' : 'liquidation_caution',
         category: 'perps',
         severity: isUrgent ? 'urgent' : 'caution',
@@ -143,22 +135,17 @@ function getOrCreateAlertSession(accountPublicKey: string, network: string): Ale
           route: actionRoute
         },
         ...(payload.burnerAddress ? { burnerAddress: payload.burnerAddress } : {}),
-        bypassCooldown: true,
+        cooldownMs: PERPS_ALERT_COOLDOWN_MS,
         isPublicMarketAlert: false
       };
 
-      const { preferences } = useAlertsStore.getState();
-      const shouldShowFallback =
-        !hasRegisteredPlatformSink() &&
-        preferences.enabled &&
-        preferences.categories.perps &&
-        !isOsDeliverySuppressed(preferences, isUrgent ? 'urgent' : 'caution', nowMs);
-      if (shouldShowFallback) {
-        const osCopy = selectOsNotificationCopy(liquidationInput, preferences);
-        void showPerpsAlertNotification(payload.idOffset, osCopy.title, osCopy.body, payload.route);
-      }
-
-      void dispatchAlertEvent(liquidationInput, { nowMs });
+      void dispatchAlertEvent(liquidationInput, {
+        nowMs,
+        fallbackSink: (notification, canDeliver) => {
+          if (!isCurrentAlertSession(session) || canDeliver?.() === false) return;
+          return showMobileAlertNotification(notification);
+        }
+      });
     }
   });
   const unregisterReset = registerPerpsWsResetHook(() => {

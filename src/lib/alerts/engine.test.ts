@@ -585,3 +585,27 @@ describe('alerts evaluation engine', () => {
     }
   });
 });
+
+it('uses the same margin identity for one burner across casing and distinct identities for two burners', () => {
+  const input = {
+    coin: 'BTC',
+    distancePct: 4.5,
+    urgent: true,
+    accountPublicKey: 'pk_1',
+    network: 'mainnet'
+  } as const;
+  const burnerAddress = '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+  const first = buildMarginHealthDispatch({ ...input, burnerAddress });
+  const same = buildMarginHealthDispatch({
+    ...input,
+    burnerAddress: '0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+  });
+  const other = buildMarginHealthDispatch({
+    ...input,
+    burnerAddress: '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+  });
+
+  expect(same).toMatchObject({ dedupKey: first.dedupKey, entityKey: first.entityKey });
+  expect(other.dedupKey).not.toBe(first.dedupKey);
+  expect(other.entityKey).not.toBe(first.entityKey);
+});
