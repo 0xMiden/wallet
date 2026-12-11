@@ -46,6 +46,7 @@ export const AlertAssetPickerDrawer: FC<AlertAssetPickerDrawerProps> = ({ open, 
     if (!open) return [];
     const out: PickerEntry[] = [];
     const seenSymbols = new Set<string>();
+    const seenFaucets = new Set<string>();
     const swapTokens = (() => {
       try {
         return getSwapTokens();
@@ -61,22 +62,36 @@ export const AlertAssetPickerDrawer: FC<AlertAssetPickerDrawerProps> = ({ open, 
       if (seenSymbols.has(upper)) continue;
       seenSymbols.add(upper);
 
-      const matchedSwap = swapTokens.find(tok => tok.symbol.toUpperCase() === upper);
-      const tokenId =
-        upper === 'MIDEN' ? 'MIDEN' : matchedSwap?.faucetId ? normalizedFaucetId(matchedSwap.faucetId) : undefined;
-
-      out.push({
-        key: `spot:${upper}`,
-        title: upper,
-        subtitle: `$${formatRulePriceDisplay(priceNum)}`,
-        badge: t('alertsCategoryPrices'),
-        target: {
-          kind: 'spot',
-          symbol: upper,
-          tokenId,
-          currentPrice: priceNum
-        }
-      });
+      const matchingTokens = swapTokens.filter(token => token.priceSymbol?.toUpperCase() === upper);
+      const subtitle = `$${formatRulePriceDisplay(priceNum)}`;
+      const badge = t('alertsCategoryPrices');
+      for (const token of matchingTokens) {
+        const tokenId = normalizedFaucetId(token.faucetId);
+        if (seenFaucets.has(tokenId)) continue;
+        seenFaucets.add(tokenId);
+        const symbol = token.symbol.toUpperCase();
+        out.push({
+          key: `spot:faucet:${tokenId}`,
+          title: symbol,
+          subtitle,
+          badge,
+          target: { kind: 'spot', symbol, tokenId, currentPrice: priceNum }
+        });
+      }
+      if (matchingTokens.length === 0 || upper === 'MIDEN') {
+        out.push({
+          key: `spot:${upper}`,
+          title: upper,
+          subtitle,
+          badge,
+          target: {
+            kind: 'spot',
+            symbol: upper,
+            ...(upper === 'MIDEN' ? { tokenId: 'MIDEN' } : {}),
+            currentPrice: priceNum
+          }
+        });
+      }
     }
 
     if (showPerps) {

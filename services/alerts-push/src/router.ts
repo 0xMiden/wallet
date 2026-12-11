@@ -487,10 +487,35 @@ export async function routeRequest(
         const nextParamsJson = JSON.stringify(r.params);
         const versionedWatch = snapshotRevision !== null && r.id.startsWith('watch_');
         const clientRevision = versionedWatch ? snapshotRevision : (r.clientRevision ?? null);
+        const ownsSpotSnapshot =
+          deviceId &&
+          registrationId &&
+          snapshotRevision !== null &&
+          !versionedWatch &&
+          (r.kind === 'spot_price_target' || r.kind === 'spot_pct_move_24h') &&
+          typeof r.params.tokenId === 'string' &&
+          r.params.tokenId !== 'MIDEN';
+        const keepSpotQuote = ownsSpotSnapshot && r.params.quoteState === 'unknown';
+        // An owned faucet keeps its last accepted quote during a registry outage.
+        const paramsSql = keepSpotQuote
+          ? `COALESCE((
+               SELECT json_patch(?, json_object(
+                 'symbol', json_extract(current.params_json, '$.symbol'),
+                 'quoteState', json_extract(current.params_json, '$.quoteState')
+               ))
+               FROM rules AS current
+               WHERE current.profile_id = ? AND current.rule_id = ? AND current.owner_device_id = ?
+                 AND current.kind = ? AND current.category = ? AND current.network = ?
+                 AND json_extract(current.params_json, '$.tokenId') = ?
+             ), ?)`
+          : '?';
+        const paramsBindings = keepSpotQuote
+          ? [nextParamsJson, auth.profileId, r.id, deviceId, r.kind, r.category, r.network, r.params.tokenId, nextParamsJson]
+          : [nextParamsJson];
         statements.push(
           env.DB.prepare(
             `INSERT INTO rules (profile_id, rule_id, kind, category, network, owner_device_id, status, params_json, cooldown_sec, expires_at, snoozed_until, armed, created_at, updated_at, client_updated_at, client_rev, synced_client_rev, arm_rev, account_ref)
-             SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?
+             SELECT ?, ?, ?, ?, ?, ?, ?, ${paramsSql}, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?
              WHERE ${profileGuardSql}${deviceId ? ` AND ${deviceGuardSql}` : ''}
                AND NOT EXISTS (
                  SELECT 1 FROM rule_delete_revisions WHERE profile_id = ? AND profile_generation = ? AND rule_id = ?
@@ -549,7 +574,7 @@ export async function routeRequest(
             r.network,
             deviceId,
             r.status,
-            nextParamsJson,
+            ...paramsBindings,
             r.cooldownSec,
             r.expiresAt ?? null,
             r.snoozedUntilMs ?? null,
@@ -572,13 +597,58 @@ export async function routeRequest(
             versionedWatch ? 1 : 0
           )
         );
+        if (ownsSpotSnapshot && !keepSpotQuote) {
+          // A quote refresh keeps the saved rule and its runtime state.
+          statements.push(
+            env.DB.prepare(
+              `UPDATE rules SET params_json = ?, updated_at = MAX(updated_at, ?)
+               WHERE profile_id = ? AND rule_id = ? AND owner_device_id = ?
+                 AND kind = ? AND category = ? AND network = ?
+                 AND client_rev IS ? AND synced_client_rev IS ? AND arm_rev IS ?
+                 AND json_extract(params_json, '$.tokenId') = ?
+                 AND (json_extract(params_json, '$.symbol') IS NOT ?
+                   OR json_extract(params_json, '$.quoteState') IS NOT ?)
+                 AND NOT EXISTS (
+                   SELECT key, type, value FROM json_each(params_json) WHERE key NOT IN ('symbol', 'quoteState')
+                   EXCEPT SELECT key, type, value FROM json_each(?) WHERE key NOT IN ('symbol', 'quoteState')
+                 )
+                 AND NOT EXISTS (
+                   SELECT key, type, value FROM json_each(?) WHERE key NOT IN ('symbol', 'quoteState')
+                   EXCEPT SELECT key, type, value FROM json_each(params_json) WHERE key NOT IN ('symbol', 'quoteState')
+                 )
+                 AND ${profileGuardSql} AND ${deviceGuardSql}`
+            ).bind(
+              nextParamsJson,
+              nowMs,
+              auth.profileId,
+              r.id,
+              deviceId,
+              r.kind,
+              r.category,
+              r.network,
+              clientRevision,
+              clientRevision,
+              r.armRevision ?? null,
+              r.params.tokenId,
+              r.params.symbol,
+              r.params.quoteState ?? null,
+              nextParamsJson,
+              nextParamsJson,
+              auth.profileId,
+              auth.generation,
+              auth.profileId,
+              deviceId,
+              auth.generation
+            )
+          );
+        }
         if (r.accountRef && !versionedWatch) {
           // Bind a legacy definition without replaying its armed state or cooldown.
           statements.push(
             env.DB.prepare(
               `UPDATE rules SET account_ref = ?
                WHERE profile_id = ? AND rule_id = ? AND owner_device_id IS ? AND account_ref IS NULL
-                 AND kind = ? AND category = ? AND network = ? AND params_json = ?
+                 AND kind = ? AND category = ? AND network = ? AND params_json = ${paramsSql}
                  AND client_rev IS ? AND arm_rev IS ? AND COALESCE(client_updated_at, updated_at) = ?
                  AND ${profileGuardSql}${deviceId ? ` AND ${deviceGuardSql}` : ''}`
             ).bind(
@@ -589,7 +659,7 @@ export async function routeRequest(
               r.kind,
               r.category,
               r.network,
-              nextParamsJson,
+              ...paramsBindings,
               clientRevision,
               r.armRevision ?? null,
               r.updatedAt,
@@ -610,7 +680,7 @@ export async function routeRequest(
               `UPDATE rules SET status = ?, armed = 0
                WHERE profile_id = ? AND rule_id = ? AND owner_device_id IS ? AND status = 'active'
                  AND client_rev = ? AND synced_client_rev = ? AND arm_rev = ?
-                 AND params_json = ? AND kind = ? AND network = ?
+                 AND params_json = ${paramsSql} AND kind = ? AND network = ?
                  AND ${profileGuardSql}${deviceId ? ` AND ${deviceGuardSql}` : ''}`
             ).bind(
               r.status,
@@ -620,7 +690,7 @@ export async function routeRequest(
               r.clientRevision,
               r.clientRevision,
               r.armRevision,
-              nextParamsJson,
+              ...paramsBindings,
               r.kind,
               r.network,
               auth.profileId,

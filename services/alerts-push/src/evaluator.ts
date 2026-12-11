@@ -69,6 +69,19 @@ interface RegisteredTestPushScope extends AlertsAccountScope {
 const TEST_PUSH_REGISTRATION_SCOPE = 'registration_id = ? AND account_ref = ? AND origin_network = ?';
 const testPushScopeBindings = (scope: RegisteredTestPushScope) => [scope.registrationId, scope.accountRef, scope.network];
 
+function spotMarketSymbol(params: Record<string, unknown>): string {
+  if (params.quoteState === 'unlisted' || params.quoteState === 'unknown') return '';
+  return String(params.symbol ?? '').trim().toUpperCase();
+}
+
+function spotAlertDestination(
+  ruleId: string, tokenId: unknown
+): Pick<DispatchEventCandidate, 'route' | 'primaryAction'> {
+  if (typeof tokenId !== 'string' || !tokenId) return { route: '/alerts?tab=inbox' };
+  const route = `/token-detail/${tokenId}?action=trade&alertId=${ruleId}`;
+  return { route, primaryAction: { id: 'trade', labelKey: 'alertsActionTrade', fallbackLabel: 'Trade', route } };
+}
+
 const HYSTERESIS_RATIO = 0.005;
 const TERMINAL_ONE_CLICK = new Set(['SUCCESS', 'REFUNDED', 'FAILED']);
 const BINANCE_VISION_API = 'https://data-api.binance.vision/api/v3/ticker/24hr';
@@ -363,7 +376,7 @@ async function resolveCronMarketDataInternal(
     }
     const net = rule.network === 'testnet' ? 'testnet' : 'mainnet';
     if (rule.kind === 'spot_price_target' || rule.kind === 'spot_pct_move_24h') {
-      const sym = String(p.symbol ?? '').trim().toUpperCase();
+      const sym = spotMarketSymbol(p);
       if (sym) {
         spotSymbols.add(sym);
         recordPriorityTask(seenKeys, 'spot', idx);
@@ -817,7 +830,7 @@ async function resolveCronMarketDataInternal(
     }
     const net = rule.network === 'testnet' ? 'testnet' : 'mainnet';
     if (rule.kind === 'spot_price_target' || rule.kind === 'spot_pct_move_24h') {
-      const sym = String(p.symbol ?? '').trim().toUpperCase();
+      const sym = spotMarketSymbol(p);
       const quote = out.spotPrices?.[sym];
       const hasQuote = rule.kind === 'spot_price_target' ? quote?.price !== undefined : quote?.pct24h !== undefined;
       return unresolvedSpotSymbols.has(sym) && !hasQuote;
@@ -1583,7 +1596,8 @@ export async function evaluateActiveRules(
           }
 
           if (rule.kind === 'spot_price_target') {
-            const sym = String(params.symbol ?? '').toUpperCase();
+            const sym = spotMarketSymbol(params);
+            if (!sym) continue;
             const quote = marketData.spotPrices?.[sym];
             if (!quote) continue;
             const target = Number(params.targetPrice);
@@ -1596,8 +1610,7 @@ export async function evaluateActiveRules(
               continue;
             }
             if (insideCooldown) continue;
-            const tokenId = typeof params.tokenId === 'string' && params.tokenId ? params.tokenId : sym;
-            const route = `/token-detail/${tokenId}?action=trade&alertId=${rule.rule_id}`;
+            const destination = spotAlertDestination(rule.rule_id, params.tokenId);
             if (
               await commitCronRuleEvent(
                 rule,
@@ -1614,8 +1627,7 @@ export async function evaluateActiveRules(
                   richPublicTitle: `${sym} price alert`,
                   richPublicBody: `${sym} crossed your configured threshold.`,
                   isPublicMarketAlert: true,
-                  route,
-                  primaryAction: { id: 'trade', labelKey: 'alertsActionTrade', fallbackLabel: 'Trade', route }
+                  ...destination
                 },
                 buildRuleTransitionStmt(
                   'UPDATE rules SET status = ?, armed = ?, last_fired_at = ?, updated_at = ? WHERE profile_id = ? AND rule_id = ?',
@@ -1630,12 +1642,12 @@ export async function evaluateActiveRules(
           }
 
           if (rule.kind === 'spot_pct_move_24h') {
-            const sym = String(params.symbol ?? '').toUpperCase();
+            const sym = spotMarketSymbol(params);
+            if (!sym) continue;
             const quote = marketData.spotPrices?.[sym];
             if (!quote || quote.pct24h === undefined || insideCooldown) continue;
             if (!matchesPctThreshold(String(params.direction ?? 'either'), quote.pct24h, Number(params.thresholdPct))) continue;
-            const tokenId = typeof params.tokenId === 'string' && params.tokenId ? params.tokenId : sym;
-            const route = `/token-detail/${tokenId}?action=trade&alertId=${rule.rule_id}`;
+            const destination = spotAlertDestination(rule.rule_id, params.tokenId);
             if (
               await commitCronRuleEvent(
                 rule,
@@ -1652,8 +1664,7 @@ export async function evaluateActiveRules(
                   richPublicTitle: `${sym} 24h move alert`,
                   richPublicBody: `${sym} exceeded your 24h volatility threshold.`,
                   isPublicMarketAlert: true,
-                  route,
-                  primaryAction: { id: 'trade', labelKey: 'alertsActionTrade', fallbackLabel: 'Trade', route }
+                  ...destination
                 },
                 buildRuleTransitionStmt(
                   'UPDATE rules SET last_fired_at = ?, updated_at = ? WHERE profile_id = ? AND rule_id = ?',

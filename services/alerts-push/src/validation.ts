@@ -294,6 +294,22 @@ export function validateRuleId(raw: unknown): string {
   return id;
 }
 
+function validateSpotQuoteParams(params: Record<string, unknown>): void {
+  if (typeof params.symbol !== 'string' || !SYMBOL_RE.test(params.symbol)) {
+    throw new HttpError(400, 'invalid_params', 'Invalid spot symbol');
+  }
+  const { tokenId, quoteState } = params;
+  if (tokenId !== undefined && (typeof tokenId !== 'string' || !TOKEN_ID_RE.test(tokenId))) {
+    throw new HttpError(400, 'invalid_params', 'Invalid spot tokenId');
+  }
+  if (
+    quoteState !== undefined &&
+    (!tokenId || tokenId === 'MIDEN' || (quoteState !== 'unknown' && quoteState !== 'unlisted'))
+  ) {
+    throw new HttpError(400, 'invalid_params', 'Invalid spot quote state');
+  }
+}
+
 export function validateRuleInput(raw: unknown, nowMs = Date.now()): ValidatedRuleInput {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new HttpError(400, 'invalid_rule', 'Invalid rule object');
@@ -322,12 +338,7 @@ export function validateRuleInput(raw: unknown, nowMs = Date.now()): ValidatedRu
 
   switch (kind) {
     case 'spot_price_target': {
-      if (typeof p.symbol !== 'string' || !SYMBOL_RE.test(p.symbol)) {
-        throw new HttpError(400, 'invalid_params', 'Invalid spot symbol');
-      }
-      if (p.tokenId !== undefined && (typeof p.tokenId !== 'string' || !TOKEN_ID_RE.test(p.tokenId))) {
-        throw new HttpError(400, 'invalid_params', 'Invalid spot tokenId');
-      }
+      validateSpotQuoteParams(p);
       if (p.direction !== 'above' && p.direction !== 'below') {
         throw new HttpError(400, 'invalid_params', 'Invalid price direction');
       }
@@ -335,12 +346,7 @@ export function validateRuleInput(raw: unknown, nowMs = Date.now()): ValidatedRu
       break;
     }
     case 'spot_pct_move_24h': {
-      if (typeof p.symbol !== 'string' || !SYMBOL_RE.test(p.symbol)) {
-        throw new HttpError(400, 'invalid_params', 'Invalid spot symbol');
-      }
-      if (p.tokenId !== undefined && (typeof p.tokenId !== 'string' || !TOKEN_ID_RE.test(p.tokenId))) {
-        throw new HttpError(400, 'invalid_params', 'Invalid spot tokenId');
-      }
+      validateSpotQuoteParams(p);
       const pct = Number(p.thresholdPct);
       if (!Number.isFinite(pct) || pct <= 0 || pct > 1000) {
         throw new HttpError(400, 'invalid_params', 'thresholdPct must be in (0, 1000]');
