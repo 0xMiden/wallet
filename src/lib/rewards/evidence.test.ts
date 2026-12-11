@@ -1,5 +1,5 @@
 import { GC_SALES } from 'lib/miden/arcade/gc-sale';
-import { ITransactionStatus } from 'lib/miden/db/types';
+import { type ITransaction, ITransactionStatus } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 import { isSwapPair } from 'lib/miden/swap/tokens';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
@@ -594,6 +594,54 @@ describe('rewards/evidence', () => {
       totalCostUsd: 50,
       netProfitUsd: 50
     });
+  });
+
+  it('does not reread unchanged settled and pending Rewards history', async () => {
+    const oldOwnedName: ITransaction = {
+      id: 'historical-name',
+      accountId: 'acc1',
+      badgeNetwork: 'mainnet',
+      type: 'register-name',
+      transactionId: CHAIN_TX_1,
+      status: ITransactionStatus.Completed,
+      initiatedAt: 1_720_000_000,
+      displayIcon: 'DEFAULT',
+      extraInputs: { phase: 'owned' }
+    };
+    const queuedName: ITransaction = {
+      ...oldOwnedName,
+      id: 'pending-name',
+      transactionId: CHAIN_TX_2,
+      status: ITransactionStatus.Unconfirmed,
+      extraInputs: { phase: 'submitting' }
+    };
+
+    await Repo.transactions.bulkPut([oldOwnedName, queuedName]);
+    const where = jest.spyOn(Repo.transactions, 'where');
+    const perpsScan = jest.spyOn(Repo.perpsTransfers, 'toArray');
+    const predictionsScan = jest.spyOn(Repo.predictionsTransfers, 'toArray');
+    try {
+      const read = async () => ({
+        settled: await readSettledMidenTransactions(['acc1']),
+        pending: await readPendingMidenActivity(['acc1'])
+      });
+      const first = await read();
+      expect(first.settled).toMatchObject([{ id: `miden-name:${CHAIN_TX_1}` }]);
+      expect(first.pending).toMatchObject([{ id: 'pending-name:pending-name' }]);
+      where.mockClear();
+      perpsScan.mockClear();
+      predictionsScan.mockClear();
+
+      await expect(read()).resolves.toEqual(first);
+      expect(where).not.toHaveBeenCalled();
+      expect(perpsScan).not.toHaveBeenCalled();
+      expect(predictionsScan).not.toHaveBeenCalled();
+    } finally {
+      where.mockRestore();
+      perpsScan.mockRestore();
+      predictionsScan.mockRestore();
+      await Repo.transactions.bulkDelete([oldOwnedName.id, queuedName.id]);
+    }
   });
 
   it('uses indexed [badgeNetwork+status+type] queries and extracts pending non-crediting rows', async () => {
