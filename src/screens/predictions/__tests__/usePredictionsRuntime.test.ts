@@ -24,7 +24,7 @@ jest.mock('lib/mobile/native-notifications', () => ({
 }));
 jest.mock('lib/platform', () => {
   const actual = jest.requireActual('lib/platform');
-  return { ...actual, isExtension: jest.fn(actual.isExtension) };
+  return { ...actual, isExtension: jest.fn(() => false) };
 });
 jest.mock('webextension-polyfill', () => {
   const mock = jest.requireActual('../../../../__mocks__/webextension-polyfill').default;
