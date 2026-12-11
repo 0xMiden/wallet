@@ -1,0 +1,43 @@
+name: Markets storage attachment and shared key qualification
+run-name: Markets storage attachment and shared key qualification b4ed22d7f5401fc9f3f764106a1682b0b013af81
+on:
+  push:
+    branches: [ci/markets-w6-storage-companions-green-20261211]
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  storage-privacy:
+    name: storage-privacy
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out frozen Markets source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: b4ed22d7f5401fc9f3f764106a1682b0b013af81
+          persist-credentials: false
+      - name: Verify frozen Markets source
+        run: test "$(git rev-parse HEAD)" = "b4ed22d7f5401fc9f3f764106a1682b0b013af81"
+      - name: Use Node 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Inject linked web-sdk PR
+        uses: ./.github/actions/inject-linked-web-sdk-pr
+      - name: Inject linked guardian PR
+        uses: ./.github/actions/inject-linked-guardian-pr
+      - name: Run Install
+        id: install
+        uses: ./.github/actions/yarn-install
+      - name: Lint the changed source and test paths
+        run: yarn eslint src/lib/explore-config/runtime.test.ts src/lib/markets/hooks.ts src/lib/markets/watchlist-store.test.ts src/lib/markets/watchlist-store.ts src/lib/miden-chain/native-asset.test.ts src/lib/miden/front/balance.test.tsx src/lib/miden/front/provider.tsx src/lib/miden/front/storage.test.ts src/lib/miden/front/storage.ts src/lib/miden/metadata/fetch.test.ts src/lib/miden/types.ts src/screens/command/useCommandPrivacy.ts
+      - name: Type-check the exact storage companion paths
+        run: |
+          cat > tsconfig.storage-companions-proof.json <<'TS_CONFIG'
+          {"extends":"./tsconfig.json","include":["src/*.d.ts","src/lib/explore-config/runtime.test.ts","src/lib/markets/hooks.ts","src/lib/markets/watchlist-store.test.ts","src/lib/markets/watchlist-store.ts","src/lib/miden-chain/native-asset.test.ts","src/lib/miden/front/balance.test.tsx","src/lib/miden/front/provider.tsx","src/lib/miden/front/storage.test.ts","src/lib/miden/front/storage.ts","src/lib/miden/metadata/fetch.test.ts","src/lib/miden/types.ts","src/screens/command/useCommandPrivacy.ts"]}
+          TS_CONFIG
+          yarn tsc --noEmit --project tsconfig.storage-companions-proof.json
+      - name: Run named storage, Markets and Command regression suites
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: yarn jest --ci --maxWorkers=2 --runTestsByPath src/lib/miden/front/storage.test.ts src/lib/miden/front/provider.test.tsx src/lib/miden/front/balance.test.tsx src/lib/miden/front/stored-id-set.test.ts src/lib/miden/metadata/fetch.test.ts src/lib/miden-chain/native-asset.test.ts src/lib/markets/watchlist-store.test.ts src/lib/markets/hooks.test.tsx src/lib/explore-config/runtime.test.ts src/lib/remote-config/runtime.test.ts src/screens/command/CommandAiBar.test.tsx src/screens/command/CommandPortfolio.test.tsx
