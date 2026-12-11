@@ -173,7 +173,12 @@ export const ShareRedPacketSheet: FC<ShareRedPacketSheetProps> = ({
 
   const primaryChannel = availability.imessage ? 'imessage-card' : availability.system ? 'system' : 'copy';
   const channels: { id: RedPacketShareChannel; label: string; visible: boolean; icon: IconName }[] = [
-    { id: 'imessage-card', label: t('redPacketsStageIMessageCard'), visible: availability.imessage, icon: IconName.Share },
+    {
+      id: 'imessage-card',
+      label: t('redPacketsStageIMessageCard'),
+      visible: availability.imessage,
+      icon: IconName.Share
+    },
     { id: 'imessage', label: t('redPacketsSendIMessageLink'), visible: availability.imessage, icon: IconName.Send },
     { id: 'telegram', label: t('redPacketsShareTelegram'), visible: availability.telegram, icon: IconName.Send },
     { id: 'whatsapp', label: t('redPacketsShareWhatsApp'), visible: availability.whatsapp, icon: IconName.Globe },
@@ -270,7 +275,9 @@ export const ShareRedPacketSheet: FC<ShareRedPacketSheetProps> = ({
                 }
               >
                 <Icon name={c.icon} size="xs" />
-                <span className={c.id === primaryChannel || c.id === 'imessage' ? 'min-w-0' : 'truncate'}>{c.label}</span>
+                <span className={c.id === primaryChannel || c.id === 'imessage' ? 'min-w-0' : 'truncate'}>
+                  {c.label}
+                </span>
               </Button>
             ))}
           </div>
@@ -284,7 +291,6 @@ export const ShareRedPacketSheet: FC<ShareRedPacketSheetProps> = ({
               <div className="text-caption text-muted">{t('redPacketsQrHint')}</div>
             </div>
           )}
-
         </div>
       </DrawerContent>
     </Drawer>
