@@ -21,7 +21,7 @@ import {
   rewardsCursorStorageKey
 } from './engine';
 import * as notificationsMod from './notifications';
-import { SEASON_1_START_MS, SEASON_DURATION_MS } from './seasons';
+import { getIsoWeekInfo, SEASON_1_START_MS, SEASON_DURATION_MS } from './seasons';
 import { invalidateRewardsLifecycle, useRewardsStore } from './store';
 import {
   type IRewardsReceipt,
@@ -2583,6 +2583,76 @@ describe('rewards/engine', () => {
         invalidateRewardsLifecycle();
       })
     ).resolves.toEqual(blocked);
+  });
+
+  it.each([
+    { name: 'season rollover', boundary: SEASON_1_START_MS + SEASON_DURATION_MS, weekly: false },
+    { name: 'ISO week rollover', boundary: Date.UTC(2026, 9, 5), weekly: true }
+  ])('rejects a claim queued across $name without writing', async ({ boundary, weekly }) => {
+    let now = boundary - 1;
+    let enterTurn!: () => void;
+    const entered = new Promise<void>(resolve => {
+      enterTurn = resolve;
+    });
+    let releaseTurn!: () => void;
+    const released = new Promise<void>(resolve => {
+      releaseTurn = resolve;
+    });
+    const prevState = { version: 1, seasonId: 'season-1', highWaterNowMs: now, claimedQuestKeys: {} };
+    const putStorage = jest.fn(async () => undefined);
+    const engine = createRewardsEngine({
+      now: () => now,
+      isMainnet: () => true,
+      getAccounts: () => ['acc1'],
+      getAccountMetas: () => [{ publicKey: 'acc1' }],
+      getExposureFlags: () => ({ hasPerpsExposure: false, hasPredictionsExposure: false }),
+      getBridgeSnapshot: () => makeBridgeSnapshot(),
+      readMidenEvents: async () => [],
+      readPendingActivity: async () => [],
+      readPersistedSeasonReceipts: async () => [],
+      getSecondaryBurners: () => [],
+      fetchStorage: async key => (key === REWARDS_STATE_STORAGE_KEY ? prevState : null),
+      putStorage,
+      inTurn: async (_key, op) => {
+        enterTurn();
+        await released;
+        return op();
+      },
+      isWalletStored: async () => true,
+      replaceSeasonReceipts: async () => {},
+      notify: async () => ({})
+    });
+    const questId = weekly ? 'wk-swap-25' : 'pioneer-first-swap';
+    const periodKey = weekly ? `season-1:${getIsoWeekInfo(now).weekKey}` : 'season-1';
+    useRewardsStore.setState({
+      quests: [
+        {
+          id: questId,
+          category: weekly ? 'weekly' : 'pioneer',
+          periodKey,
+          titleKey: 't',
+          descriptionKey: 'd',
+          points: 100,
+          current: 1,
+          target: 1,
+          completed: true,
+          claimed: false,
+          actionTarget: 'swap',
+          actionRoute: '/swap'
+        }
+      ]
+    });
+
+    try {
+      const claim = engine.claimQuest(`${periodKey}:${questId}`);
+      await entered;
+      now = boundary;
+      releaseTurn();
+      expect({ claimed: await claim, writes: putStorage.mock.calls.length }).toEqual({ claimed: false, writes: 0 });
+    } finally {
+      releaseTurn();
+      engine.stop();
+    }
   });
 
   it('reports settlement evidence and rejects stopped, ineligible, or incomplete snapshots', () => {
