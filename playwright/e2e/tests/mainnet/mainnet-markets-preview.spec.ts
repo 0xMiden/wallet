@@ -33,7 +33,7 @@ test('an eligible mainnet customer can find Markets and get live funding quotes 
   walletA
 }) => {
   const config = parseBridgeConfig(await loadMainnetDocument(), 'mainnet');
-  const perpsUrl = config?.perps?.funding.nearIntents?.serviceUrl;
+  const perpsUrl = config?.perps?.funding?.nearIntents?.serviceUrl;
   if (!config?.features.perps || !config.perps?.platforms.extension || !perpsUrl) {
     throw new Error('Published mainnet policy does not enable extension Perps funding');
   }
@@ -54,7 +54,7 @@ test('an eligible mainnet customer can find Markets and get live funding quotes 
   await page.getByRole('button', { name: 'Back', exact: true }).first().click();
 
   await test.step('Predictions is published and quotes from its published endpoint', async () => {
-    const predictionsUrl = config.predictions?.funding.nearIntents?.serviceUrl;
+    const predictionsUrl = config.predictions?.funding?.nearIntents?.serviceUrl;
     if (!config.features.predictions || !config.predictions?.platforms.extension || !predictionsUrl) {
       throw new Error('Published mainnet policy does not enable extension Predictions funding');
     }
