@@ -1,0 +1,39 @@
+name: Predictions screen privacy fixture static qualification
+run-name: Predictions screen privacy fixture static qualification 0fe264daf06e444f0b01e86faacc3fea885e80f8
+on:
+  push:
+    branches: [ci/markets-predictions-screen-privacy-static-20261211]
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  storage-privacy:
+    name: storage-privacy
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out frozen Markets source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 0fe264daf06e444f0b01e86faacc3fea885e80f8
+          persist-credentials: false
+      - name: Verify frozen Markets source
+        run: test "$(git rev-parse HEAD)" = "0fe264daf06e444f0b01e86faacc3fea885e80f8"
+      - name: Use Node 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Inject linked web-sdk PR
+        uses: ./.github/actions/inject-linked-web-sdk-pr
+      - name: Inject linked guardian PR
+        uses: ./.github/actions/inject-linked-guardian-pr
+      - name: Run Install
+        uses: ./.github/actions/yarn-install
+      - name: Lint the exact Predictions screen fixtures
+        run: yarn eslint src/screens/predictions/__tests__/PredictionsDepositWithdraw.test.tsx src/screens/predictions/__tests__/PredictionsEventDetail.test.tsx src/screens/predictions/__tests__/PredictionsHistoryRecovery.test.tsx src/screens/predictions/__tests__/PredictionsHomeStrip.test.tsx src/screens/predictions/__tests__/PredictionsOrderEntry.test.tsx src/screens/predictions/__tests__/PredictionsPositionDetail.test.tsx src/screens/predictions/__tests__/PredictionsRoot.test.tsx src/screens/predictions/__tests__/predictionsScreenStorage.ts
+      - name: Type-check the exact Predictions screen fixtures
+        run: |
+          cat > tsconfig.predictions-fixtures-proof.json <<'CONFIG'
+          {"extends": "./tsconfig.json", "include": ["src/*.d.ts", "src/screens/predictions/__tests__/PredictionsDepositWithdraw.test.tsx", "src/screens/predictions/__tests__/PredictionsEventDetail.test.tsx", "src/screens/predictions/__tests__/PredictionsHistoryRecovery.test.tsx", "src/screens/predictions/__tests__/PredictionsHomeStrip.test.tsx", "src/screens/predictions/__tests__/PredictionsOrderEntry.test.tsx", "src/screens/predictions/__tests__/PredictionsPositionDetail.test.tsx", "src/screens/predictions/__tests__/PredictionsRoot.test.tsx", "src/screens/predictions/__tests__/predictionsScreenStorage.ts"]}
+          CONFIG
+          yarn tsc --noEmit --project tsconfig.predictions-fixtures-proof.json
