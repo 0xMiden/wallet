@@ -144,8 +144,9 @@ test.describe('Bread Links / Red Packets Live Network E2E', () => {
 
       // The sender's vault debit can appear before the recipient's RPC indexes the notes.
       const retryNotice = walletB.page.getByTestId('claim-status-banner').filter({ hasText: 'Try again' });
+      const partialPreview = preview.getByText(`${SLOT_COUNT - 1} of ${SLOT_COUNT} left`, { exact: true });
       await expect(async () => {
-        if (await retryNotice.isVisible()) {
+        if ((await retryNotice.isVisible()) || (await partialPreview.isVisible())) {
           await claimInput.fill('');
           await expect(preview).toBeHidden();
           await claimInput.fill(shareUrl);
