@@ -191,22 +191,36 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
     });
   });
 
-  it('blocks deposit quoting and renders onboarding when terms are not accepted', () => {
-    usePerpsStore.setState({ prefsHydrated: true, acceptedTermsVersion: undefined });
+  it('blocks deposit quoting and renders onboarding when terms are not accepted', async () => {
     render(<PerpsDeposit />);
+    fireEvent.change(screen.getByTestId('perps-deposit-amount'), { target: { value: '50' } });
+    await waitFor(() => expect(mockAdapter.quoteDeposit).toHaveBeenCalledTimes(1));
 
+    act(() => {
+      usePerpsStore.setState({ prefsHydrated: true, acceptedTermsVersion: undefined });
+    });
     expect(screen.getByTestId('perps-onboarding')).toBeInTheDocument();
-    expect(mockAdapter.quoteDeposit).not.toHaveBeenCalled();
+    act(() => {
+      usePerpsStore.setState({ slippageBps: 150 });
+    });
+    expect(mockAdapter.quoteDeposit).toHaveBeenCalledTimes(1);
   });
 
-  it('waits on skeleton without onboarding flash or quoting while prefsHydrated is false', () => {
-    usePerpsStore.setState({ prefsHydrated: false, acceptedTermsVersion: undefined });
+  it('waits on skeleton without onboarding flash or quoting while prefsHydrated is false', async () => {
     render(<PerpsDeposit />);
+    fireEvent.change(screen.getByTestId('perps-deposit-amount'), { target: { value: '50' } });
+    await waitFor(() => expect(mockAdapter.quoteDeposit).toHaveBeenCalledTimes(1));
 
+    act(() => {
+      usePerpsStore.setState({ prefsHydrated: false, acceptedTermsVersion: undefined });
+    });
     expect(screen.getByTestId('perps-deposit').querySelector('[data-slot="skeleton"]')).toBeInTheDocument();
     expect(screen.queryByTestId('perps-onboarding')).not.toBeInTheDocument();
     expect(screen.queryByTestId('perps-deposit-submit')).not.toBeInTheDocument();
-    expect(mockAdapter.quoteDeposit).not.toHaveBeenCalled();
+    act(() => {
+      usePerpsStore.setState({ slippageBps: 150 });
+    });
+    expect(mockAdapter.quoteDeposit).toHaveBeenCalledTimes(1);
   });
 
   describe.each([
