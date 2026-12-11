@@ -562,6 +562,7 @@ export function buildMarginHealthDispatch(params: {
   urgent: boolean;
   accountPublicKey?: string;
   network: string;
+  burnerAddress?: string;
   cautionPct?: number;
   urgentPct?: number;
 }): AlertDispatchInput {
@@ -581,6 +582,7 @@ export function buildMarginHealthDispatch(params: {
     severity: level,
     accountPublicKey: params.accountPublicKey,
     network: params.network,
+    ...(params.burnerAddress ? { burnerAddress: params.burnerAddress } : {}),
     redactedTitle: tAlert(
       level === 'urgent' ? 'alertsEngineUrgentPositionTitle' : 'alertsEngineCautionPositionTitle',
       level === 'urgent' ? 'Urgent position alert' : 'Position health alert'

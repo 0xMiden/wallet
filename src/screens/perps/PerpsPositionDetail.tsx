@@ -10,8 +10,10 @@ import { parseAlertDeepLink } from 'lib/alerts/deep-link';
 import { buildAlertScopeKey, useAlertsStore } from 'lib/alerts/store';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
+import type { PerpsExchangeClient } from 'lib/perps/exchange-client';
 import { classifyPositionHealth, computeDistanceToLiqPct, lookupPerpsMid } from 'lib/perps/margin';
 import { usePerpsStore } from 'lib/perps/store';
+import type { PerpsBurnerAccountSnapshot } from 'lib/perps/types';
 import { useWalletStore } from 'lib/store';
 import { cn } from 'lib/ui/util';
 import { goBack, HistoryAction, navigate } from 'lib/woozie';
@@ -31,6 +33,57 @@ import { useRefreshBurnerSnapshot } from './useRefreshBurnerSnapshot';
 
 export interface PerpsPositionDetailProps {
   coin: string;
+}
+
+interface AlertMarginProof {
+  accountPublicKey: string;
+  network: string;
+  burnerAddress: string;
+}
+
+const ALERT_MARGIN_REVIEW_ROUTE = '/alerts?tab=inbox';
+
+function positionOnSnapshot(snapshot: PerpsBurnerAccountSnapshot | undefined, coin: string) {
+  const positions = snapshot?.clearinghouse?.assetPositions;
+  return (
+    positions?.find(entry => entry.position.coin === coin) ??
+    positions?.find(entry => entry.position.coin.toUpperCase() === coin.toUpperCase())
+  )?.position;
+}
+
+function guardAlertMarginClient(
+  client: PerpsExchangeClient,
+  proof: AlertMarginProof,
+  coin: string,
+  invalidate: () => void
+): PerpsExchangeClient {
+  return {
+    ...client,
+    updateIsolatedMargin: (accountPublicKey, burnerIndex, burnerAddress, asset, isBuy, ntliMicroUsd) => {
+      const liveAccount = useWalletStore.getState().currentAccount?.publicKey ?? null;
+      const liveNetwork = getEffectiveNetworkName();
+      const liveState = usePerpsStore.getState();
+      const liveBurner = liveState.burners.find(
+        burner => burner.address.toLowerCase() === proof.burnerAddress.toLowerCase()
+      );
+      const livePosition = positionOnSnapshot(
+        liveBurner ? liveState.burnerSnapshots[liveBurner.index] : undefined,
+        coin
+      );
+      if (
+        liveAccount !== proof.accountPublicKey ||
+        liveNetwork !== proof.network ||
+        !liveBurner ||
+        !livePosition ||
+        accountPublicKey !== proof.accountPublicKey ||
+        burnerAddress.toLowerCase() !== proof.burnerAddress.toLowerCase()
+      ) {
+        invalidate();
+        return Promise.resolve();
+      }
+      return client.updateIsolatedMargin(accountPublicKey, burnerIndex, burnerAddress, asset, isBuy, ntliMicroUsd);
+    }
+  };
 }
 
 /**
@@ -60,10 +113,13 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
 
   const location = useAlertLocation();
   const walletAccountPublicKey = useWalletStore(s => s.currentAccount?.publicKey ?? null);
-  const alertScope = buildAlertScopeKey(walletAccountPublicKey, getEffectiveNetworkName());
+  const networkName = getEffectiveNetworkName();
+  const alertScope = buildAlertScopeKey(walletAccountPublicKey, networkName);
   const rulesByScope = useAlertsStore(s => s.rulesByScope);
+  const inboxByScope = useAlertsStore(s => s.inboxByScope);
   const markInboxRead = useAlertsStore(s => s.markInboxRead);
   const handledActionRef = useRef<string | null>(null);
+  const [alertMarginProof, setAlertMarginProof] = useState<AlertMarginProof | null>(null);
 
   const activeCoinRules = useMemo(
     () =>
@@ -82,15 +138,27 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
   );
   const activeBurner = burners.find(b => b.index === activeBurnerIndex) ?? burners[0];
   const snapshot = activeBurner ? burnerSnapshots[activeBurner.index] : undefined;
-  const position = useMemo(
-    () =>
-      (
-        snapshot?.clearinghouse?.assetPositions.find(p => p.position.coin === coin) ??
-        snapshot?.clearinghouse?.assetPositions.find(p => p.position.coin.toUpperCase() === coin.toUpperCase())
-      )?.position,
-    [coin, snapshot]
-  );
+  const position = useMemo(() => positionOnSnapshot(snapshot, coin), [coin, snapshot]);
+  const provenBurner = alertMarginProof
+    ? burners.find(burner => burner.address.toLowerCase() === alertMarginProof.burnerAddress.toLowerCase())
+    : undefined;
+  const provenPosition = positionOnSnapshot(provenBurner ? burnerSnapshots[provenBurner.index] : undefined, coin);
+  const alertMarginLive =
+    alertMarginProof !== null &&
+    walletAccountPublicKey === alertMarginProof.accountPublicKey &&
+    networkName === alertMarginProof.network &&
+    provenBurner !== undefined &&
+    provenPosition !== undefined;
   const resolvedCoin = market?.coin ?? position?.coin ?? coin;
+  const invalidateAlertMargin = () => {
+    setAlertMarginProof(null);
+    setMarginOpen(false);
+    setRescueOpen(false);
+  };
+  const marginExchangeClient =
+    exchangeClient && alertMarginProof
+      ? guardAlertMarginClient(exchangeClient, alertMarginProof, coin, invalidateAlertMargin)
+      : exchangeClient;
 
   useRefreshBurnerSnapshot(activeBurner?.index, refreshSnapshot);
 
@@ -100,23 +168,87 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
     if (parsed.alertId) {
       markInboxRead(alertScope, parsed.alertId);
     }
+    if (!parsed.action) {
+      handledActionRef.current = null;
+      return;
+    }
     if (!position || !market || !activeBurner) return;
-    if (!parsed.action || handledActionRef.current === rawRoute) return;
+    if (handledActionRef.current === rawRoute) return;
     handledActionRef.current = rawRoute;
 
     if (parsed.action === 'close') {
       setCloseOpen(true);
-    } else if (parsed.action === 'tpsl') {
+      navigate(location.pathname, HistoryAction.Replace);
+      return;
+    }
+    if (parsed.action === 'tpsl') {
       setTpSlOpen(true);
-    } else if (parsed.action === 'add-margin') {
-      if (position.leverage.type === 'isolated') {
-        setMarginOpen(true);
-      } else {
-        setRescueOpen(true);
-      }
+      navigate(location.pathname, HistoryAction.Replace);
+      return;
+    }
+    if (parsed.action !== 'add-margin') return;
+
+    const item = parsed.alertId
+      ? (inboxByScope[alertScope] ?? []).find(entry => entry.id === parsed.alertId)
+      : undefined;
+    const claimedBurner = item?.burnerAddress?.trim();
+    const matchedBurner = claimedBurner
+      ? burners.find(burner => burner.address.toLowerCase() === claimedBurner.toLowerCase())
+      : undefined;
+    const matchedPosition = positionOnSnapshot(matchedBurner ? burnerSnapshots[matchedBurner.index] : undefined, coin);
+    const accountMatches = Boolean(item && walletAccountPublicKey && item.accountPublicKey === walletAccountPublicKey);
+    const networkMatches = item?.network === networkName;
+    if (
+      !item ||
+      !claimedBurner ||
+      !matchedBurner ||
+      !matchedPosition ||
+      !walletAccountPublicKey ||
+      !accountMatches ||
+      !networkMatches
+    ) {
+      setAlertMarginProof(null);
+      setMarginOpen(false);
+      setRescueOpen(false);
+      navigate(ALERT_MARGIN_REVIEW_ROUTE, HistoryAction.Replace);
+      return;
+    }
+
+    setAlertMarginProof({
+      accountPublicKey: walletAccountPublicKey,
+      network: networkName,
+      burnerAddress: matchedBurner.address
+    });
+    if (matchedPosition.leverage.type === 'isolated') {
+      setMarginOpen(true);
+      setRescueOpen(false);
+    } else {
+      setRescueOpen(true);
+      setMarginOpen(false);
     }
     navigate(location.pathname, HistoryAction.Replace);
-  }, [activeBurner, alertScope, location.pathname, location.search, market, markInboxRead, position]);
+  }, [
+    activeBurner,
+    alertScope,
+    burners,
+    burnerSnapshots,
+    coin,
+    inboxByScope,
+    location.pathname,
+    location.search,
+    market,
+    markInboxRead,
+    networkName,
+    position,
+    walletAccountPublicKey
+  ]);
+
+  useEffect(() => {
+    if (!alertMarginProof || alertMarginLive) return;
+    setAlertMarginProof(null);
+    setMarginOpen(false);
+    setRescueOpen(false);
+  }, [alertMarginLive, alertMarginProof]);
 
   if (!position || !market || !activeBurner) {
     return (
@@ -260,7 +392,10 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
               title={t('perpsAddRemoveMarginCta')}
               data-testid="perps-position-margin-btn"
               className="col-span-2"
-              onClick={() => setMarginOpen(true)}
+              onClick={() => {
+                setAlertMarginProof(null);
+                setMarginOpen(true);
+              }}
             />
           )}
         </div>
@@ -297,15 +432,15 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
       />
 
       <AddRemoveMarginDrawer
-        open={marginOpen}
+        open={marginOpen && (!alertMarginProof || alertMarginLive)}
         onOpenChange={setMarginOpen}
         accountPublicKey={accountPublicKey}
-        burnerIndex={activeBurner.index}
-        burnerAddress={activeBurner.address}
+        burnerIndex={alertMarginLive && provenBurner ? provenBurner.index : activeBurner.index}
+        burnerAddress={alertMarginLive && provenBurner ? provenBurner.address : activeBurner.address}
         market={market}
-        position={position}
-        exchangeClient={exchangeClient}
-        onSuccess={() => refreshSnapshot(activeBurner.index)}
+        position={alertMarginLive && provenPosition ? provenPosition : position}
+        exchangeClient={marginExchangeClient}
+        onSuccess={() => refreshSnapshot(alertMarginLive && provenBurner ? provenBurner.index : activeBurner.index)}
       />
 
       <EditTpSlDrawer
@@ -335,7 +470,7 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
       />
 
       <CrossMarginRescueDrawer
-        open={rescueOpen}
+        open={rescueOpen && (!alertMarginProof || alertMarginLive)}
         onOpenChange={setRescueOpen}
         coin={resolvedCoin}
         onDepositPerps={() => navigate('/perps/deposit')}

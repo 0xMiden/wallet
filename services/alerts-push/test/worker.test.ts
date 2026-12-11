@@ -3326,6 +3326,7 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     const auth = await loginAs(id);
     const dev = makeDeviceE2eeKeyPair();
 
+    const devAndroid = makeDeviceE2eeKeyPair();
     await req(
       'PUT',
       '/v1/devices',
@@ -3335,6 +3336,18 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
         privacyMode: 'private',
         e2eePublicKey: dev.publicKeyB64Url,
         pushToken: VALID_APNS_TOKEN_A
+      },
+      auth.accessToken
+    );
+    await req(
+      'PUT',
+      '/v1/devices',
+      {
+        deviceId: 'dev_kpepe_and',
+        platform: 'android',
+        privacyMode: 'private',
+        e2eePublicKey: devAndroid.publicKeyB64Url,
+        pushToken: VALID_FCM_TOKEN
       },
       auth.accessToken
     );
@@ -3415,6 +3428,28 @@ describe('alerts-push Cloudflare Worker & D1 security/privacy invariants', () =>
     expect(routes.get('r_kpepe_px')).toBe('/perps/market/kPEPE?action=trade&alertId=r_kpepe_px');
     expect(routes.get('r_kpepe_margin')).toBe('/perps/position/kPEPE?action=add-margin');
     expect(routes.get('r_kpepe_fill')).toBe('/perps/market/kPEPE');
+
+    const marginBurner = '0x1111111111111111111111111111111111111111';
+    const marginItem = items.find(item => item.ruleId === 'r_kpepe_margin');
+    expect(marginItem?.route).not.toContain(marginBurner);
+    const marginDetail = decryptAlertPayloadEnvelope(marginItem!.e2eeEnvelope!, dev.privateKeyBytes, {
+      profileId: auth.profileId,
+      deviceId: 'dev_kpepe_1',
+      eventId: marginItem!.id
+    });
+    expect(marginDetail.burnerAddress).toBe(marginBurner);
+    expect(marginDetail.route).toBe('/perps/position/kPEPE?action=add-margin');
+    expect(`${marginDetail.route} ${marginDetail.detailedTitle} ${marginDetail.detailedBody}`).not.toContain(marginBurner);
+
+    const marginApns = apnsCalls.find(call => call.body.ruleId === 'r_kpepe_margin');
+    expect(marginApns).toBeDefined();
+    expect(JSON.stringify(marginApns!.body)).not.toContain(marginBurner);
+    const marginFcm = fcmCalls
+      .filter(call => call.url.includes('messages:send'))
+      .map(call => JSON.parse(call.body!) as { message: { data: Record<string, string> } })
+      .find(message => message.message.data.ruleId === 'r_kpepe_margin');
+    expect(marginFcm).toBeDefined();
+    expect(JSON.stringify(marginFcm!.message.data)).not.toContain(marginBurner);
   });
 
   it('migrates legacy ownerless rules atomically on first device sync and rejects concurrent or stale-timestamp quota/device races', async () => {

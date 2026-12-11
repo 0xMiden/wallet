@@ -41,6 +41,8 @@ export interface DispatchEventCandidate {
   isPublicMarketAlert?: boolean;
   route: string;
   primaryAction?: Record<string, unknown>;
+  /** Copied into the encrypted detail only. Never a route or push-data field. */
+  burnerAddress?: string;
 }
 
 const HYSTERESIS_RATIO = 0.005;
@@ -881,7 +883,8 @@ async function prepareDispatchEnvelopes(
           detailedTitle: candidate.detailedTitle,
           detailedBody: candidate.detailedBody,
           route: safeRoute,
-          ...(candidate.primaryAction ? { primaryAction: candidate.primaryAction } : {})
+          ...(candidate.primaryAction ? { primaryAction: candidate.primaryAction } : {}),
+          ...(candidate.burnerAddress ? { burnerAddress: candidate.burnerAddress } : {})
         },
         device.e2ee_public_key,
         { profileId: candidate.profileId, deviceId: device.device_id, eventId }
@@ -1727,6 +1730,7 @@ export async function evaluateActiveRules(
                     detailedTitle: `${coin} liquidation ${urgent ? 'danger' : 'caution'} (${pos.distancePct.toFixed(1)}% away)`,
                     detailedBody: 'Tap Add Margin to protect your position.',
                     route,
+                    ...(burner ? { burnerAddress: burner } : {}),
                     primaryAction: { id: 'add_margin', labelKey: 'alertsActionAddMargin', fallbackLabel: 'Add Margin', route }
                   },
                   buildDeliveryTransitionStmt(rule, dedupKey, severity, true),

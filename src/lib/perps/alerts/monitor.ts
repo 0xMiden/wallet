@@ -9,6 +9,8 @@ export interface PerpsAlertPayload {
   title: string;
   body: string;
   route: string;
+  /** Trading address for local dedup only. Callers must not copy it onto the route, title, or body. */
+  burnerAddress?: string;
 }
 
 export interface PerpsAlertMonitor {
@@ -74,7 +76,8 @@ export function buildPerpsAlertMonitor(deps: {
               ? resolveAlertCopy(translate, 'perpsAlertUrgentTitle', 'Urgent position alert')
               : resolveAlertCopy(translate, 'perpsAlertCautionTitle', 'Position health warning'),
           body: resolveAlertCopy(translate, 'perpsAlertMarginBody', 'Open Bread to review margin health.'),
-          route: `/perps/position/${pos.coin}`
+          route: `/perps/position/${pos.coin}`,
+          ...(burnerScope !== 'default' ? { burnerAddress: burnerScope } : {})
         });
       }
     },

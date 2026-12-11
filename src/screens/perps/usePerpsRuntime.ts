@@ -134,6 +134,7 @@ function getOrCreateAlertSession(accountPublicKey: string): AlertRuntimeSession 
           fallbackLabel: 'Add Margin',
           route: actionRoute
         },
+        ...(payload.burnerAddress ? { burnerAddress: payload.burnerAddress } : {}),
         bypassCooldown: true,
         bypassQuietHours: isUrgent,
         isPublicMarketAlert: false
