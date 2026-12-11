@@ -160,7 +160,15 @@ describe('desktop Tauri notifications bridge', () => {
   it('checks delivery eligibility again after loading the native notification bridge', async () => {
     await initDesktopAlertsBridge();
     const item = ingestRemoteInboxItem(
-      { id: 'desktop-alert', kind: 'price_target', category: 'prices', severity: 'normal', route: '/alerts' },
+      {
+        id: 'desktop-alert',
+        kind: 'price_target',
+        category: 'prices',
+        severity: 'normal',
+        redactedTitle: 'Price alert',
+        redactedBody: 'Open Wallet',
+        route: '/alerts'
+      },
       null,
       { accountPublicKey: 'pk_desk', network: 'mainnet' }
     );
