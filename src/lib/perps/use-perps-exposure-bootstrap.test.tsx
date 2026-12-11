@@ -57,6 +57,11 @@ jest.mock('lib/perps/info-client', () => ({
   })
 }));
 
+jest.mock('lib/miden/back/safe-storage', () => ({
+  ...jest.requireActual<typeof import('lib/miden/back/safe-storage')>('lib/miden/back/safe-storage'),
+  readVaultMarkerFingerprint: jest.fn().mockResolvedValue('synthetic-exposure-vault-fingerprint')
+}));
+
 jest.mock('lib/platform/storage-adapter', () => ({
   getStorageProvider: () => ({
     get: (...args: unknown[]) => mockStorageGet(...args),
