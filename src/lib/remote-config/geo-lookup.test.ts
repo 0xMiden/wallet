@@ -89,6 +89,7 @@ describe('lookupFeatureEligibility', () => {
   });
 
   it('skips only the Perps and Predictions geography decisions in the mainnet Markets E2E build', async () => {
+    process.env.MODE_ENV = 'e2e';
     process.env.MIDEN_E2E_TEST = 'true';
     process.env.MIDEN_E2E_SKIP_MARKETS_GEO = 'true';
     const denied = { ...answer, network: 'mainnet', allowed: { ...answer.allowed, earn: false } };
@@ -102,11 +103,13 @@ describe('lookupFeatureEligibility', () => {
   });
 
   it.each([
-    ['ordinary builds', 'false', 'true', 'mainnet', false],
-    ['ordinary E2E builds', 'true', 'false', 'mainnet', false],
-    ['other networks', 'true', 'true', 'testnet', false],
-    ['a Wallet denial', 'true', 'true', 'mainnet', true]
-  ])('preserves geography decisions for %s', async (_label, e2e, skipGeo, network, walletDenied) => {
+    ['production builds', 'production', 'true', 'true', 'mainnet', false],
+    ['ordinary builds', 'e2e', 'false', 'true', 'mainnet', false],
+    ['ordinary E2E builds', 'e2e', 'true', 'false', 'mainnet', false],
+    ['other networks', 'e2e', 'true', 'true', 'testnet', false],
+    ['a Wallet denial', 'e2e', 'true', 'true', 'mainnet', true]
+  ])('preserves geography decisions for %s', async (_label, mode, e2e, skipGeo, network, walletDenied) => {
+    process.env.MODE_ENV = mode;
     process.env.MIDEN_E2E_TEST = e2e;
     process.env.MIDEN_E2E_SKIP_MARKETS_GEO = skipGeo;
     const denied = { ...answer, network, allowed: { ...answer.allowed, wallet: !walletDenied } };
@@ -116,6 +119,7 @@ describe('lookupFeatureEligibility', () => {
   });
 
   it('still requires a current, valid Markets eligibility response', async () => {
+    process.env.MODE_ENV = 'e2e';
     process.env.MIDEN_E2E_TEST = 'true';
     process.env.MIDEN_E2E_SKIP_MARKETS_GEO = 'true';
     const legacy = { network: 'mainnet', version: 13, allowed: { wallet: true, earn: false, swap: false } };
