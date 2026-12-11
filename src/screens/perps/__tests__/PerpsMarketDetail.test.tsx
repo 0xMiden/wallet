@@ -382,18 +382,26 @@ describe('PerpsMarketDetail', () => {
     expect(screen.getByTestId('perps-open-short-cta')).toBeDisabled();
   });
 
-  it('navigates directly instead of opening onboarding while prefsHydrated is false, and gates after hydration', () => {
+  it('resumes the pending detail trade only after hydrated onboarding consent', () => {
     usePerpsStore.setState({ prefsHydrated: false, acceptedTermsVersion: undefined });
     render(<PerpsMarketDetail coin="BTC" />);
     fireEvent.click(screen.getByTestId('perps-open-long-cta'));
     expect(screen.queryByTestId('perps-onboarding')).not.toBeInTheDocument();
     expect(navigate).toHaveBeenCalledWith('/perps/trade/BTC?side=long');
+    jest.mocked(navigate).mockClear();
 
     act(() => {
       usePerpsStore.setState({ prefsHydrated: true, acceptedTermsVersion: undefined });
     });
     fireEvent.click(screen.getByTestId('perps-open-short-cta'));
     expect(screen.getByTestId('perps-onboarding')).toBeInTheDocument();
+    expect(navigate).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId('perps-onboarding-consent'));
+    fireEvent.click(screen.getByTestId('perps-onboarding-continue'));
+
+    expect(navigate).toHaveBeenCalledWith('/perps/trade/BTC?side=short');
+    expect(screen.getByTestId('perps-onboarding-drawer')).toHaveAttribute('data-state', 'closed');
   });
 
   it('falls back to /markets/perps on cold-open back', () => {
