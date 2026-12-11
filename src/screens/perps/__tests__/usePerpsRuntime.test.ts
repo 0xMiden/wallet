@@ -2,6 +2,9 @@ import React from 'react';
 
 import { act, render, renderHook, waitFor } from '@testing-library/react';
 
+import { ALERT_FILL_COALESCE_WINDOW_MS } from 'lib/alerts/constants';
+import { registerPlatformNotificationSink } from 'lib/alerts/dispatcher';
+import { useAlertsStore } from 'lib/alerts/store';
 import { usePerpsStore } from 'lib/perps/store';
 import { resetFetchUserRoleRateLimiterForTests } from 'lib/perps/use-perps-exposure-bootstrap';
 import { useWalletStore } from 'lib/store';
@@ -33,6 +36,7 @@ const mockBuildPerpsWsManager = jest.fn(() => ({
   reset: mockWsReset
 }));
 let mockAccountPublicKey: string | null = 'mid1acct';
+let mockNetwork: 'mainnet' | 'testnet' = 'mainnet';
 
 function setMockAccountPublicKey(key: string | null): void {
   mockAccountPublicKey = key;
@@ -46,6 +50,11 @@ jest.mock('lib/miden/front', () => ({
     }
     return { publicKey: mockAccountPublicKey };
   }
+}));
+
+jest.mock('lib/miden-chain/effective-endpoints', () => ({
+  ...jest.requireActual('lib/miden-chain/effective-endpoints'),
+  getEffectiveNetworkName: () => mockNetwork
 }));
 
 let mockAvailabilityValue = {
@@ -688,6 +697,74 @@ describe('usePerpsRuntime', () => {
       jest.useRealTimers();
     }
   });
+
+  it.each(['switches networks', 'stays on the same network'] as const)(
+    'only sends a buffered fill for its live network when the wallet %s',
+    async transition => {
+      jest.useFakeTimers();
+      const previousAlerts = useAlertsStore.getState();
+      const sink = jest.fn(async () => {});
+      registerPlatformNotificationSink(sink);
+      useAlertsStore.setState({
+        inboxByScope: {},
+        dedupLedger: {},
+        preferences: {
+          ...previousAlerts.preferences,
+          enabled: true,
+          categories: { ...previousAlerts.preferences.categories, perps: true },
+          quietHours: { ...previousAlerts.preferences.quietHours, enabled: false }
+        }
+      });
+      mockNetwork = 'testnet';
+      const bufferedBody = `${transition}: buffered fill`;
+      const view = renderHook(() => usePerpsRuntime());
+      try {
+        expect(capturedAlertNotify).toEqual(expect.any(Function));
+        act(() => {
+          const idOffset = transition === 'switches networks' ? 731 : 741;
+          const fill = {
+            kind: 'fill',
+            idOffset,
+            title: 'Test fill',
+            body: 'First fill',
+            route: '/perps/position/BTC'
+          };
+          capturedAlertNotify!(fill);
+          capturedAlertNotify!({ ...fill, idOffset: idOffset + 1, body: bufferedBody });
+        });
+        expect(sink).toHaveBeenCalledTimes(1);
+        sink.mockClear();
+
+        if (transition === 'switches networks') {
+          act(() => {
+            mockNetwork = 'mainnet';
+            usePerpsStore.getState().resetOnLock();
+          });
+        }
+
+        await act(async () => {
+          await jest.advanceTimersByTimeAsync(ALERT_FILL_COALESCE_WINDOW_MS);
+        });
+
+        const inbox = useAlertsStore.getState().inboxByScope['mid1acct:testnet'] ?? [];
+        const buffered = inbox.filter(item => item.detailedBody === bufferedBody);
+        if (transition === 'switches networks') {
+          expect(sink).not.toHaveBeenCalled();
+          expect(buffered).toEqual([]);
+        } else {
+          expect(sink).toHaveBeenCalledTimes(1);
+          expect(buffered).toEqual([expect.objectContaining({ network: 'testnet', kind: 'perps_fill' })]);
+        }
+      } finally {
+        view.unmount();
+        usePerpsStore.getState().resetOnLock();
+        registerPlatformNotificationSink(null);
+        useAlertsStore.setState(previousAlerts);
+        mockNetwork = 'mainnet';
+        jest.useRealTimers();
+      }
+    }
+  );
 
   it('ignores clearinghouse evaluations, fill polls, and late fill responses after alert session is disposed while mounted', async () => {
     let resolveInFlightFills!: (fills: unknown[]) => void;
