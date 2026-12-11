@@ -1,0 +1,23 @@
+name: Predictions standalone visual check
+on:
+  push:
+    branches: [ci/bread-predictions-standalone-visual-20261211]
+permissions:
+  contents: read
+jobs:
+  visual-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 13
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 95905c6c01f9278ab1bbb3faa74dfd031c5f0a21
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = 95905c6c01f9278ab1bbb3faa74dfd031c5f0a21
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - uses: ./.github/actions/yarn-install
+      - uses: ./.github/actions/apt-drop-unused-repos
+      - run: npx playwright install --with-deps chromium
+      - run: yarn playwright test --config playwright.predictions-visual.config.ts
