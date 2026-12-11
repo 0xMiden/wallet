@@ -1,3 +1,4 @@
+import Darwin
 import Messages
 import UIKit
 
@@ -12,6 +13,7 @@ public class MessagesViewController: MSMessagesAppViewController {
     private let store: AppGroupRedPacketStore
     private let resourceBundle = Bundle(for: MessagesViewController.self)
     private var stagedPackets: [StagedRedPacket] = []
+    private var shelfObserver: Int32?
 
     init(store: AppGroupRedPacketStore) {
         self.store = store
@@ -26,6 +28,10 @@ public class MessagesViewController: MSMessagesAppViewController {
     public required init?(coder: NSCoder) {
         store = AppGroupRedPacketStore()
         super.init(coder: coder)
+    }
+
+    deinit {
+        if let shelfObserver { _ = notify_cancel(shelfObserver) }
     }
 
     private static let accentCrimson = UIColor { traits in
@@ -85,7 +91,24 @@ public class MessagesViewController: MSMessagesAppViewController {
 
     public override func willBecomeActive(with conversation: MSConversation) {
         super.willBecomeActive(with: conversation)
+        if shelfObserver == nil {
+            var token: Int32 = 0
+            let status = notify_register_dispatch(AppGroupRedPacketStore.shelfDidChange, &token, .main) { [weak self] token in
+                Task { @MainActor [weak self] in
+                    guard let self, self.shelfObserver == token else { return }
+                    let packets = self.store.listActive()
+                    if packets != self.stagedPackets { self.renderShelf(packets, for: nil) }
+                }
+            }
+            if status == UInt32(NOTIFY_STATUS_OK) { shelfObserver = token }
+        }
         renderShelf(for: conversation)
+    }
+
+    public override func willResignActive(with conversation: MSConversation) {
+        super.willResignActive(with: conversation)
+        if let shelfObserver { _ = notify_cancel(shelfObserver) }
+        shelfObserver = nil
     }
 
     public override func didSelect(_ message: MSMessage, conversation: MSConversation) {
@@ -170,7 +193,11 @@ public class MessagesViewController: MSMessagesAppViewController {
     }
 
     func renderShelf(for conversation: MSConversation? = nil) {
-        stagedPackets = store.listActive()
+        renderShelf(store.listActive(), for: conversation)
+    }
+
+    private func renderShelf(_ packets: [StagedRedPacket], for conversation: MSConversation?) {
+        stagedPackets = packets
         clearStackView()
 
         var hasIncomingCard = false
