@@ -21,3 +21,11 @@ describe('funded Predictions nightly production path', () => {
     expect(receipt).not.toMatch(/__TEST_INTERCOM__|PROCESS_TRANSACTIONS_REQUEST|triggerSync\(/);
   });
 });
+
+describe('funded Markets account entry', () => {
+  it.each(['perps', 'predictions'])('opens %s after normal wallet import and sidebar entry', venue => {
+    const spec = readFileSync(resolve(__dirname, `../tests/mainnet/mainnet-${venue}-loop.spec.ts`), 'utf8');
+    expect(spec).not.toContain('openPlainAccount');
+    expect(spec).toContain('openMainnetMarketsSidebar');
+  });
+});
