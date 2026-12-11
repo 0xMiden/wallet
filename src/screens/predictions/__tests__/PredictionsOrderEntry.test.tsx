@@ -223,6 +223,36 @@ describe('PredictionsOrderEntry', () => {
     });
   });
 
+  it.each(['buy', 'sell'] as const)('starts %s without share quantity warnings until quantity is chosen', async action => {
+    mockOrderSearch = `?side=1&action=${action}`;
+    const snapshot = usePredictionsStore.getState().burnerSnapshots[0]!;
+    act(() =>
+      usePredictionsStore.setState({
+        burnerSnapshots: { 0: { ...snapshot, spotUsdcUsd: '0', spotBalances: [], holdings: [] } }
+      })
+    );
+    render(<PredictionsOrderEntry outcomeId={101} />);
+    await act(async () => {});
+
+    const quantity = screen.getByTestId('predictions-shares-input');
+    const submit = screen.getByTestId('predictions-order-submit');
+    const warnings =
+      action === 'buy'
+        ? ['predictionsBelowMinNotionalError', 'predictionsInsufficientSpotTitle']
+        : ['predictionsInsufficientSharesError'];
+    expect(quantity).toHaveValue(null);
+    warnings.forEach(warning => expect(screen.queryByText(warning)).not.toBeInTheDocument());
+    expect(submit).toBeDisabled();
+
+    fireEvent.change(quantity, { target: { value: '10' } });
+    warnings.forEach(warning => expect(screen.getByText(warning)).toBeInTheDocument());
+    expect(submit).toBeDisabled();
+
+    fireEvent.change(quantity, { target: { value: '' } });
+    warnings.forEach(warning => expect(screen.queryByText(warning)).not.toBeInTheDocument());
+    expect(mockPlaceOrder).not.toHaveBeenCalled();
+  });
+
   it('computes Spot-reservation-accurate Max shares (with slippage cap + builder fee) and submits cleanly', async () => {
     render(<PredictionsOrderEntry outcomeId={101} />);
 
