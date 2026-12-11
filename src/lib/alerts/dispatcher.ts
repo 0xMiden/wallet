@@ -35,6 +35,7 @@ export interface PlatformNotificationPayload {
   title: string;
   body: string;
   route: string;
+  kind?: AlertInboxItem['kind'];
   category: AlertCategory;
   severity: AlertSeverity;
   channelId: string;
@@ -246,6 +247,7 @@ export async function dispatchAlertEvent(
           title: osCopy.title,
           body: osCopy.body,
           route,
+          kind: item.kind,
           category: input.category,
           severity: input.severity,
           channelId: resolveChannelId(input.category, input.severity),
@@ -305,6 +307,7 @@ export async function notifyIngestedAlertEvent(
         title: osCopy.title,
         body: osCopy.body,
         route: sanitizeAlertRoute(item.route),
+        kind: item.kind,
         category: item.category,
         severity: item.severity,
         channelId: resolveChannelId(item.category, item.severity),
