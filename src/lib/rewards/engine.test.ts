@@ -2861,9 +2861,14 @@ describe('rewards/engine', () => {
     }
   });
 
-  it('replays a claimed seasonal streak that needed a shield earned by an earlier claim', async () => {
+  it.each([
+    { name: 'replays a valid seasonal streak claim after an earlier shield grant', claimedDay: 35, verified: true },
+    { name: 'allows retrying a premature seasonal streak claim after it qualifies', claimedDay: 2, verified: false }
+  ])('$name', async ({ claimedDay, verified }) => {
     const day = 86_400_000;
-    const claimAt = SEASON_1_START_MS + 35 * day;
+    const savedClaimAt = SEASON_1_START_MS + claimedDay * day;
+    const now = SEASON_1_START_MS + 35 * day + 1_000;
+    const streakKey = 'season-1:seasonal-streak';
     const storage = new Map<string, unknown>([
       [
         REWARDS_STATE_STORAGE_KEY,
@@ -2872,7 +2877,7 @@ describe('rewards/engine', () => {
           seasonId: 'season-1',
           claimedQuestKeys: {
             'season-1:pioneer-first-swap': SEASON_1_START_MS + day,
-            'season-1:seasonal-streak': claimAt
+            [streakKey]: savedClaimAt
           }
         }
       ]
@@ -2884,7 +2889,7 @@ describe('rewards/engine', () => {
       notionalUsd: index === 0 ? 1_700 : index === 1 ? 1_000 : 50
     }));
     const deps: Partial<Parameters<typeof createRewardsEngine>[0]> = {
-      now: () => claimAt + 1_000,
+      now: () => now,
       isMainnet: () => true,
       getAccounts: () => ['acc1'],
       getAccountMetas: () => [{ publicKey: 'acc1' }],
@@ -2908,9 +2913,20 @@ describe('rewards/engine', () => {
     const engine = createRewardsEngine(deps);
     await engine.refresh();
     expect(useRewardsStore.getState().quests.find(quest => quest.id === 'seasonal-streak')).toMatchObject({
-      claimed: true,
+      claimed: verified,
       completed: true
     });
+    expect(storage.get(REWARDS_STATE_STORAGE_KEY)).toMatchObject({
+      questPoints: verified ? 400 : 100,
+      claimedQuestKeys: { [streakKey]: savedClaimAt }
+    });
+    expect(await engine.claimQuest(streakKey)).toBe(!verified);
+    expect(storage.get(REWARDS_STATE_STORAGE_KEY)).toMatchObject({
+      questPoints: 400,
+      claimedQuestKeys: { [streakKey]: verified ? savedClaimAt : now }
+    });
+    await engine.refresh();
+    expect(useRewardsStore.getState().quests.find(quest => quest.id === 'seasonal-streak')?.claimed).toBe(true);
     expect(storage.get(REWARDS_STATE_STORAGE_KEY)).toMatchObject({ questPoints: 400 });
     engine.stop();
   });
