@@ -10,6 +10,11 @@ import { HistoryAction, navigate } from 'lib/woozie';
 
 import { PredictionsDeposit } from '../PredictionsDeposit';
 import { PredictionsWithdraw } from '../PredictionsWithdraw';
+import { seedPredictionsBalancePrivacy } from './predictionsScreenStorage';
+
+jest.mock('webextension-polyfill', () =>
+  jest.requireActual<typeof import('./predictionsScreenStorage')>('./predictionsScreenStorage').makePredictionsScreenBrowserMock()
+);
 
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -166,8 +171,9 @@ const PREFS_SCOPE = { accountPublicKey: 'mid1acct', networkScope: 'testnet' };
 const PREFS_KEY = buildPredictionsPrefsStorageKey(PREFS_SCOPE.accountPublicKey, PREFS_SCOPE.networkScope);
 
 describe('PredictionsDeposit & PredictionsWithdraw', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     jest.clearAllMocks();
+    await seedPredictionsBalancePrivacy();
     mockHasHardwareProtector = true;
     mockTransferRows = [];
     mockListTransfersImpl = null;

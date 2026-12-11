@@ -13,6 +13,11 @@ import { useWalletStore } from 'lib/store';
 import { HistoryAction, navigate } from 'lib/woozie';
 
 import { PredictionsEventDetail } from '../PredictionsEventDetail';
+import { seedPredictionsBalancePrivacy } from './predictionsScreenStorage';
+
+jest.mock('webextension-polyfill', () =>
+  jest.requireActual<typeof import('./predictionsScreenStorage')>('./predictionsScreenStorage').makePredictionsScreenBrowserMock()
+);
 
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string) => k, i18n: { resolvedLanguage: 'en' } })
@@ -99,8 +104,9 @@ describe('PredictionsEventDetail', () => {
     });
   });
 
-  beforeEach(() => {
+  beforeEach(async () => {
     jest.clearAllMocks();
+    await seedPredictionsBalancePrivacy();
     mockCloseOnly = false;
     useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'mid1acct' } as never });
     mockPresentation = 'mobile';

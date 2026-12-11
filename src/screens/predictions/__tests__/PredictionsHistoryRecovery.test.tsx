@@ -1,9 +1,7 @@
 import React from 'react';
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { mutate } from 'swr';
 
-import { HIDE_BALANCES_STORAGE_KEY } from 'lib/markets/hooks';
 import { scanPredictionsBurners } from 'lib/predictions/recovery/scanner';
 import { buildWalletPredictionsSigner } from 'lib/predictions/signing';
 import { usePredictionsStore } from 'lib/predictions/store';
@@ -11,6 +9,11 @@ import { HistoryAction, navigate } from 'lib/woozie';
 
 import { PredictionsHistory } from '../PredictionsHistory';
 import { PredictionsRecovery } from '../PredictionsRecovery';
+import { seedPredictionsBalancePrivacy } from './predictionsScreenStorage';
+
+jest.mock('webextension-polyfill', () =>
+  jest.requireActual<typeof import('./predictionsScreenStorage')>('./predictionsScreenStorage').makePredictionsScreenBrowserMock()
+);
 
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -102,8 +105,9 @@ jest.mock('lib/predictions/signing', () => ({
 }));
 
 describe('PredictionsHistory & PredictionsRecovery', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     jest.clearAllMocks();
+    await seedPredictionsBalancePrivacy();
     mockAccountPublicKey = 'mid1acct';
     mockTransferRows = defaultTransfers;
     mockTransfersShouldReject = false;
@@ -337,14 +341,14 @@ describe('PredictionsHistory & PredictionsRecovery', () => {
     expect(card.querySelector('[title="$85.987"]')).toBeInTheDocument();
 
     try {
-      await act(() => mutate(HIDE_BALANCES_STORAGE_KEY, true, { revalidate: false }));
+      await act(() => seedPredictionsBalancePrivacy(true));
       expect(card).not.toHaveTextContent('$85.98');
       expect(card).not.toHaveTextContent('predictionsSharesAvailableLabel:7');
       expect(card.querySelector('[title="$85.987"]')).toBeNull();
       expect(card).toHaveTextContent('••••••');
       expect(openBurner).toBeEnabled();
     } finally {
-      await act(() => mutate(HIDE_BALANCES_STORAGE_KEY, false, { revalidate: false }));
+      await act(() => seedPredictionsBalancePrivacy());
     }
   });
 
