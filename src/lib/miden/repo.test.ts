@@ -22,6 +22,7 @@ import {
   hasSentToRecipient,
   importDb,
   prepareRecipientHistory,
+  readRewardsEvidence,
   replaceTransactionHistory,
   spendingLimits,
   transactions,
@@ -36,6 +37,37 @@ import { isOpenRecoveredOrder, isRecoveredReturnOrder, recoveredSwapOrderRef } f
 import { getCompletedTransactionsPage } from './transaction/get';
 import { isRequeueableTransaction } from './transaction/retry';
 import { NoteTypeEnum } from './types';
+
+it('rereads Rewards evidence after a peer recreates the database with the same revision', async () => {
+  await db.delete();
+  await db.open();
+  const row: ITransaction = {
+    id: 'before-recreate',
+    accountId: 'account',
+    type: 'send',
+    status: ITransactionStatus.Pending,
+    initiatedAt: 1_720_000_000,
+    displayIcon: 'SEND'
+  };
+  const read = () => transactions.toCollection().primaryKeys();
+  await transactions.put(row);
+  const before = await readRewardsEvidence(Table.Transactions, undefined, read);
+  expect(before.value).toEqual([row.id]);
+
+  const peer = createSchemaFor(db.name);
+  try {
+    await peer.delete();
+    await peer.open();
+    await peer.table(Table.Transactions).put({ ...row, id: 'after-recreate' });
+
+    const after = await readRewardsEvidence(Table.Transactions, before, read);
+    expect(after.revision).toBe(before.revision);
+    expect(after.value).toEqual(['after-recreate']);
+  } finally {
+    peer.close();
+    if (!db.isOpen()) await db.open();
+  }
+});
 
 describe('miden repo export/import', () => {
   beforeEach(async () => {
