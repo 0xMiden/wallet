@@ -8,6 +8,32 @@ final class RedPacketMessagesControllerTests: XCTestCase {
         "#v=1&p=AT4DAAAAAGQAAAH0ERERERERERERERERERERIiIiIiIiIiIiIiIiIiIiMzMzMzMzMzMzMzMzMzMzAAAAAAAAAMgAAAAAAA9CQEREREREREREREREREREREQGBVVTREN4BEdpZnRtvg"
 
     @MainActor
+    func testActiveShelfReflectsStoredPacketChanges() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = AppGroupRedPacketStore(baseDirectory: directory)
+        let controller = ControllerProbe(store: AppGroupRedPacketStore(baseDirectory: directory))
+        let conversation = MSConversation()
+        controller.loadViewIfNeeded()
+        controller.willBecomeActive(with: conversation)
+        defer { controller.willResignActive(with: conversation) }
+        XCTAssertNil(button("bread-extension-send-0", in: controller.view))
+
+        let packet = try stagePacket("new", in: store)
+        let visible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            self.button("bread-extension-send-0", in: controller.view) != nil
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 2), .completed, "The active shelf should show a new card")
+        guard button("bread-extension-send-0", in: controller.view) != nil else { return }
+
+        try store.remove(id: packet.id)
+        let removed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            self.button("bread-extension-send-0", in: controller.view) == nil
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [removed], timeout: 2), .completed, "The active shelf should remove old cards")
+    }
+
+    @MainActor
     func testShelfButtonsInsertTheSelectedDraftAndSendingRemovesOnlyThatPacket() throws {
         for compact in [true, false] {
             let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
