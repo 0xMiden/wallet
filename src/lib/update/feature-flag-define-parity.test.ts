@@ -50,7 +50,7 @@ describe('update notification build-time flag', () => {
 });
 
 // Every env read in the remote-config and Explore catalog modules except the E2E flag, which is pinned above, must be
-// forwarded as the raw value with an empty default. A config missing one would bake `{}.X`, i.e. undefined, into that
+// forwarded as the raw value with its expected default. A config missing one would bake `{}.X`, i.e. undefined, into that
 // bundle, and its E2E build would read the published repo instead of the served document. A later read with a
 // different default fails here on purpose, until the case is written for it.
 const REMOTE_CONFIG_KEYS = [
@@ -92,11 +92,12 @@ describe('remote config defines', () => {
   });
 
   it.each(CONFIGS.flatMap(config => REMOTE_CONFIG_KEYS.map(key => [config, key])))(
-    '%s forwards %s with an empty default',
+    '%s forwards %s with its expected default',
     (config, key) => {
       const defines = defineSource(readSource(config));
       expect(occurrences(defines, `'process.env.${key}':`)).toBe(1);
-      expect(defines).toMatch(defineEntry(key, `process.env.${key} ?? ''`));
+      const defaultValue = key === 'MODE_ENV' ? 'development' : '';
+      expect(defines).toMatch(defineEntry(key, `process.env.${key} ?? '${defaultValue}'`));
     }
   );
 

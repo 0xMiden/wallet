@@ -5,7 +5,12 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { usePredictionsStore } from 'lib/predictions/store';
 import { navigate } from 'lib/woozie';
 
+import { seedPredictionsBalancePrivacy } from '../../../../test/fixtures/predictions-screen-storage';
 import { PredictionsHomeStrip } from '../PredictionsHomeStrip';
+
+jest.mock('webextension-polyfill', () =>
+  jest.requireActual('../../../../test/fixtures/predictions-screen-storage').makePredictionsScreenBrowserMock()
+);
 
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (k: string) => k }) }));
 jest.mock('lib/woozie', () => ({ navigate: jest.fn() }));
@@ -21,8 +26,9 @@ jest.mock('lib/predictions/use-predictions-availability', () => ({
 }));
 
 describe('PredictionsHomeStrip', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     jest.clearAllMocks();
+    await seedPredictionsBalancePrivacy();
     mockAvail = {
       configResolved: true,
       tradeAvailable: true,

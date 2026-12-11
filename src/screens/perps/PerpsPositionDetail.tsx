@@ -1,18 +1,31 @@
-import React, { FC, useMemo, useState } from 'react';
+import React, { FC, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
+import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
 import { Icon, IconName } from 'app/icons/v2';
+import { usePageActive } from 'app/layouts/page-active';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import { Button, ButtonVariant, Card, MetricCard, Notice, Pill, PositionHealthBar } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
+import { parseAlertDeepLink } from 'lib/alerts/deep-link';
+import { buildAlertScopeKey, useAlertsStore } from 'lib/alerts/store';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
-import { classifyPositionHealth, computeDistanceToLiqPct } from 'lib/perps/margin';
+import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
+import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
+import type { PerpsExchangeClient } from 'lib/perps/exchange-client';
+import { classifyPositionHealth, computeDistanceToLiqPct, lookupPerpsMid } from 'lib/perps/margin';
 import { usePerpsStore } from 'lib/perps/store';
+import { useWalletStore } from 'lib/store';
 import { cn } from 'lib/ui/util';
-import { goBack } from 'lib/woozie';
+import { HistoryAction, navigate } from 'lib/woozie';
+import { AlertBellButton } from 'screens/alerts/AlertBellButton';
+import { CrossMarginRescueDrawer } from 'screens/alerts/CrossMarginRescueDrawer';
+import { QuickAlertDrawer } from 'screens/alerts/QuickAlertDrawer';
+import { useAlertLocation } from 'screens/alerts/useAlertLocation';
 
 import { AddRemoveMarginDrawer } from './AddRemoveMarginDrawer';
+import { matchesAlertMarginItem, positionOnSnapshot, type AlertMarginProof } from './alert-margin-proof';
 import { ClosePositionDrawer } from './ClosePositionDrawer';
 import { EditTpSlDrawer } from './EditTpSlDrawer';
 import { formatLeverageBadge, formatSignedPct, formatSignedUsd } from './formatters';
@@ -25,14 +38,57 @@ export interface PerpsPositionDetailProps {
   coin: string;
 }
 
+const ALERT_MARGIN_REVIEW_ROUTE = '/alerts?tab=inbox';
+
+function guardAlertMarginClient(
+  client: PerpsExchangeClient,
+  proof: AlertMarginProof,
+  coin: string,
+  invalidate: () => void
+): PerpsExchangeClient {
+  const requireCurrentPosition = (accountPublicKey: string, burnerIndex: number, burnerAddress: string) => {
+    const scope = buildAlertScopeKey(proof.accountPublicKey, proof.network);
+    const item = useAlertsStore.getState().inboxByScope[scope]?.find(entry => entry.id === proof.alertId);
+    const { burners, burnerSnapshots } = usePerpsStore.getState();
+    const liveBurner = burners.find(burner => burner.index === burnerIndex);
+    const position = positionOnSnapshot(burnerSnapshots[burnerIndex], coin);
+    if (
+      useWalletStore.getState().currentAccount?.publicKey !== proof.accountPublicKey ||
+      getEffectiveNetworkName() !== proof.network ||
+      accountPublicKey !== proof.accountPublicKey ||
+      burnerAddress.toLowerCase() !== proof.burnerAddress.toLowerCase() ||
+      liveBurner?.address.toLowerCase() !== proof.burnerAddress.toLowerCase() ||
+      !position ||
+      !matchesAlertMarginItem(item, proof, coin)
+    ) {
+      invalidate();
+      throw new Error('Alert position is no longer current');
+    }
+  };
+  return {
+    ...client,
+    async updateIsolatedMargin(accountPublicKey, burnerIndex, burnerAddress, asset, isBuy, ntliMicroUsd) {
+      requireCurrentPosition(accountPublicKey, burnerIndex, burnerAddress);
+      return client.updateIsolatedMargin(accountPublicKey, burnerIndex, burnerAddress, asset, isBuy, ntliMicroUsd);
+    },
+    async placeOrder(input) {
+      requireCurrentPosition(input.accountPublicKey, input.burnerIndex, input.burnerAddress);
+      return client.placeOrder(input);
+    }
+  };
+}
+
 /**
  * Open Perpetuals position cockpit with health telemetry, Close, Reverse, Margin adjustment,
  * TP/SL editing, and privacy-preserving Canvas2D PnL sharing.
  */
 export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
+  const handleBack = useBackWithFallback('/markets/perps');
   const { t } = useTranslation();
   const { closeOnly, accountPublicKey, exchangeClient, refreshSnapshot } = usePerpsRuntime();
+  const pageActive = usePageActive();
   const command = useFlowPresentation() === 'command';
+  const hideBalances = useHideBalances();
 
   const markets = usePerpsStore(state => state.markets);
   const mids = usePerpsStore(state => state.mids);
@@ -41,41 +97,248 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
   const burners = usePerpsStore(state => state.burners);
   const activeBurnerIndex = usePerpsStore(state => state.activeBurnerIndex);
   const burnerSnapshots = usePerpsStore(state => state.burnerSnapshots);
+  const exposureChecking = usePerpsStore(state => state.exposureChecking);
 
   const [closeOpen, setCloseOpen] = useState(false);
   const [reverseOpen, setReverseOpen] = useState(false);
   const [marginOpen, setMarginOpen] = useState(false);
   const [tpSlOpen, setTpSlOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [alertDrawerOpen, setAlertDrawerOpen] = useState(false);
+  const [rescueOpen, setRescueOpen] = useState(false);
 
-  const market = useMemo(() => markets.find(m => m.coin === coin), [coin, markets]);
+  const location = useAlertLocation();
+  const walletAccountPublicKey = useWalletStore(s => s.currentAccount?.publicKey ?? null);
+  const networkName = getEffectiveNetworkName();
+  const alertScope = buildAlertScopeKey(walletAccountPublicKey, networkName);
+  const rulesByScope = useAlertsStore(s => s.rulesByScope);
+  const inboxByScope = useAlertsStore(s => s.inboxByScope);
+  const alertsHydrated = useAlertsStore(s => s.hydrated);
+  const markInboxRead = useAlertsStore(s => s.markInboxRead);
+  const handledActionRef = useRef<string | null>(null);
+  const [alertMarginProof, setAlertMarginProof] = useState<AlertMarginProof | null>(null);
+
+  const activeCoinRules = useMemo(
+    () =>
+      (rulesByScope[alertScope] ?? []).filter(
+        r =>
+          r.status === 'active' &&
+          ((r.kind === 'perps_price_target' && r.params.coin.toUpperCase() === coin.toUpperCase()) ||
+            (r.kind === 'perps_pct_move_24h' && r.params.coin.toUpperCase() === coin.toUpperCase()))
+      ),
+    [alertScope, coin, rulesByScope]
+  );
+
+  const market = useMemo(
+    () => markets.find(m => m.coin === coin) ?? markets.find(m => m.coin.toUpperCase() === coin.toUpperCase()),
+    [coin, markets]
+  );
   const activeBurner = burners.find(b => b.index === activeBurnerIndex) ?? burners[0];
   const snapshot = activeBurner ? burnerSnapshots[activeBurner.index] : undefined;
-  const position = useMemo(
-    () => snapshot?.clearinghouse?.assetPositions.find(p => p.position.coin === coin)?.position,
-    [coin, snapshot]
-  );
+  const position = useMemo(() => positionOnSnapshot(snapshot, coin), [coin, snapshot]);
+  const provenBurner = alertMarginProof
+    ? burners.find(burner => burner.address.toLowerCase() === alertMarginProof.burnerAddress.toLowerCase())
+    : undefined;
+  const provenPosition = positionOnSnapshot(provenBurner ? burnerSnapshots[provenBurner.index] : undefined, coin);
+  const alertMarginLive =
+    alertMarginProof !== null &&
+    walletAccountPublicKey === alertMarginProof.accountPublicKey &&
+    networkName === alertMarginProof.network &&
+    provenBurner !== undefined &&
+    provenPosition !== undefined &&
+    matchesAlertMarginItem(
+      inboxByScope[alertScope]?.find(item => item.id === alertMarginProof.alertId),
+      alertMarginProof,
+      coin
+    );
+  const resolvedCoin = market?.coin ?? position?.coin ?? coin;
+  const invalidateAlertMargin = useCallback(() => {
+    setAlertMarginProof(null);
+    setMarginOpen(false);
+    setRescueOpen(false);
+    setCloseOpen(false);
+    setTpSlOpen(false);
+  }, []);
+  const marginExchangeClient =
+    exchangeClient && alertMarginProof
+      ? guardAlertMarginClient(exchangeClient, alertMarginProof, coin, invalidateAlertMargin)
+      : exchangeClient;
 
   useRefreshBurnerSnapshot(activeBurner?.index, refreshSnapshot);
 
-  if (!position || !market || !activeBurner) {
+  const sziNum = Number(position?.szi);
+  useEffect(() => {
+    if (!pageActive) return;
+    const rawRoute = `${location.pathname}${location.search ?? ''}`;
+    const parsed = parseAlertDeepLink(rawRoute);
+    if (parsed.alertId) {
+      markInboxRead(alertScope, parsed.alertId);
+    }
+    if (!parsed.action) {
+      handledActionRef.current = null;
+      return;
+    }
+    if (
+      !market ||
+      (parsed.action !== 'add-margin' && (!position || !activeBurner || !Number.isFinite(sziNum) || sziNum === 0))
+    )
+      return;
+    if (handledActionRef.current === rawRoute) return;
+    if (parsed.action !== 'add-margin') handledActionRef.current = rawRoute;
+
+    if (parsed.action === 'close') {
+      setAlertMarginProof(null);
+      setCloseOpen(true);
+      navigate(location.pathname, HistoryAction.Replace);
+      return;
+    }
+    if (parsed.action === 'tpsl') {
+      setAlertMarginProof(null);
+      setTpSlOpen(true);
+      navigate(location.pathname, HistoryAction.Replace);
+      return;
+    }
+    if (parsed.action !== 'add-margin' || (parsed.alertId && !alertsHydrated)) return;
+
+    const item = parsed.alertId
+      ? (inboxByScope[alertScope] ?? []).find(entry => entry.id === parsed.alertId)
+      : undefined;
+    const claimedBurner = item?.burnerAddress?.trim();
+    const matchedBurner = claimedBurner
+      ? burners.find(burner => burner.address.toLowerCase() === claimedBurner.toLowerCase())
+      : undefined;
+    const matchedPosition = positionOnSnapshot(matchedBurner ? burnerSnapshots[matchedBurner.index] : undefined, coin);
+    const proof =
+      item && claimedBurner && walletAccountPublicKey
+        ? {
+            alertId: item.id,
+            accountPublicKey: walletAccountPublicKey,
+            network: networkName,
+            burnerAddress: claimedBurner
+          }
+        : undefined;
+    const verifiedAlert = proof && matchesAlertMarginItem(item, proof, coin);
+    if (verifiedAlert && !matchedPosition && exposureChecking) return;
+    handledActionRef.current = rawRoute;
+
+    if (!verifiedAlert || !proof || !matchedPosition) {
+      invalidateAlertMargin();
+      navigate(ALERT_MARGIN_REVIEW_ROUTE, HistoryAction.Replace);
+      return;
+    }
+
+    setAlertMarginProof(proof);
+    setCloseOpen(false);
+    setTpSlOpen(false);
+    if (matchedPosition.leverage.type === 'isolated') {
+      setMarginOpen(true);
+      setRescueOpen(false);
+    } else {
+      setRescueOpen(true);
+      setMarginOpen(false);
+    }
+    navigate(location.pathname, HistoryAction.Replace);
+  }, [
+    activeBurner,
+    alertScope,
+    alertsHydrated,
+    burners,
+    burnerSnapshots,
+    coin,
+    exposureChecking,
+    inboxByScope,
+    invalidateAlertMargin,
+    location.pathname,
+    location.search,
+    market,
+    markInboxRead,
+    networkName,
+    pageActive,
+    position,
+    sziNum,
+    walletAccountPublicKey
+  ]);
+
+  useEffect(() => {
+    if (alertMarginProof && !alertMarginLive) invalidateAlertMargin();
+  }, [alertMarginLive, alertMarginProof, invalidateAlertMargin]);
+
+  const drawerBurner = alertMarginLive ? provenBurner : activeBurner;
+  const drawerPosition = alertMarginLive ? provenPosition : position;
+  const markPx = lookupPerpsMid(mids, resolvedCoin, coin) ?? market?.markPx ?? '0';
+  const alertMarkPrice = Number(market?.markPx);
+  const positionDrawers =
+    market && drawerBurner && drawerPosition && (!alertMarginProof || alertMarginLive) ? (
+      <>
+        <ClosePositionDrawer
+          open={closeOpen}
+          onOpenChange={setCloseOpen}
+          accountPublicKey={accountPublicKey}
+          burnerIndex={drawerBurner.index}
+          burnerAddress={drawerBurner.address}
+          market={market}
+          position={drawerPosition}
+          markPrice={markPx}
+          slippageBps={slippageBps}
+          exchangeClient={marginExchangeClient}
+          onSuccess={() => refreshSnapshot(drawerBurner.index)}
+        />
+        <AddRemoveMarginDrawer
+          open={marginOpen}
+          onOpenChange={setMarginOpen}
+          accountPublicKey={accountPublicKey}
+          burnerIndex={drawerBurner.index}
+          burnerAddress={drawerBurner.address}
+          market={market}
+          position={drawerPosition}
+          exchangeClient={marginExchangeClient}
+          onSuccess={() => refreshSnapshot(drawerBurner.index)}
+        />
+        <EditTpSlDrawer
+          open={tpSlOpen}
+          onOpenChange={setTpSlOpen}
+          accountPublicKey={accountPublicKey}
+          burnerIndex={drawerBurner.index}
+          burnerAddress={drawerBurner.address}
+          market={market}
+          position={drawerPosition}
+          markPrice={markPx}
+          slippageBps={slippageBps}
+          exchangeClient={marginExchangeClient}
+          onSuccess={() => refreshSnapshot(drawerBurner.index)}
+        />
+        <CrossMarginRescueDrawer
+          open={rescueOpen}
+          onOpenChange={setRescueOpen}
+          coin={resolvedCoin}
+          onDepositPerps={() => {
+            if (alertMarginLive) {
+              navigate({ pathname: '/perps/deposit', state: { alertId: alertMarginProof.alertId } });
+            }
+          }}
+          onClosePosition={() => setCloseOpen(true)}
+          onEditTpSl={() => setTpSlOpen(true)}
+        />
+      </>
+    ) : null;
+
+  if (!position || !market || !activeBurner || !Number.isFinite(sziNum) || sziNum === 0) {
     return (
       <SubPageLayout
         data-testid="perps-position"
         data-coin={coin}
         title={t('perpsPositionTitle', { coin })}
-        onBack={goBack}
+        onBack={handleBack}
       >
         <div className="rounded-2xl bg-fill p-6 text-center text-body-sm text-muted">
           {t('perpsPositionNotFound', { coin })}
         </div>
+        {positionDrawers}
       </SubPageLayout>
     );
   }
 
-  const sziNum = Number(position.szi);
   const isLong = sziNum > 0;
-  const markPx = mids[coin] ?? market.markPx;
   const pnl = Number(position.unrealizedPnl);
   const roePct = Number(position.returnOnEquity) * 100;
   const distPct = computeDistanceToLiqPct(markPx, position.liquidationPx, isLong);
@@ -86,6 +349,14 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
   const distLabel = distPct === null ? t('perpsNoLiqRisk') : t('perpsDistanceToLiq', { pct: distPct.toFixed(1) });
   const fundingSinceOpen = formatSignedUsd(position.cumFunding?.sinceOpen ?? 0);
   const absSizeDisplay = String(Math.abs(sziNum));
+
+  const alertBell = (
+    <AlertBellButton
+      activeRuleCount={activeCoinRules.length}
+      onClick={() => setAlertDrawerOpen(true)}
+      testId="perps-position-alert-bell"
+    />
+  );
 
   const shareButton = (
     <Button
@@ -101,10 +372,17 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
   return (
     <SubPageLayout
       data-testid="perps-position"
-      data-coin={coin}
-      title={t('perpsPositionTitle', { coin })}
-      onBack={goBack}
-      headerActions={command ? undefined : shareButton}
+      data-coin={resolvedCoin}
+      title={t('perpsPositionTitle', { coin: resolvedCoin })}
+      onBack={handleBack}
+      headerActions={
+        command ? undefined : (
+          <div className="flex items-center gap-2">
+            {alertBell}
+            {shareButton}
+          </div>
+        )
+      }
     >
       {closeOnly && (
         <Notice
@@ -122,15 +400,23 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
             {sideLevText}
           </Pill>
           <div className="flex items-center gap-2">
-            <span className="text-caption text-muted">{`${t('perpsShareRoiLabel')}: ${roeText}`}</span>
-            {command && shareButton}
+            <span className="text-caption text-muted">{`${t('perpsShareRoiLabel')}: ${formatPrivateAmount(roeText, hideBalances)}`}</span>
+            {command && (
+              <>
+                {alertBell}
+                {shareButton}
+              </>
+            )}
           </div>
         </div>
 
         <div
-          className={cn('text-display tabular-nums', pnl >= 0 ? 'text-positive-tint-ink' : 'text-negative-tint-ink')}
+          className={cn(
+            'text-display tabular-nums',
+            hideBalances ? 'text-muted' : pnl >= 0 ? 'text-positive-tint-ink' : 'text-negative-tint-ink'
+          )}
         >
-          {pnlText}
+          {formatPrivateAmount(pnlText, hideBalances)}
         </div>
 
         <PositionHealthBar
@@ -141,15 +427,18 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
         />
 
         <div className="grid grid-cols-2 gap-2">
-          <MetricCard label={t('perpsPositionSizeLabel')} value={absSizeDisplay} />
-          <MetricCard label={t('perpsMarginLabel')} value={formatUsdDisplay(position.marginUsed)} />
+          <MetricCard label={t('perpsPositionSizeLabel')} value={formatPrivateAmount(absSizeDisplay, hideBalances)} />
+          <MetricCard
+            label={t('perpsMarginLabel')}
+            value={formatPrivateAmount(formatUsdDisplay(position.marginUsed), hideBalances)}
+          />
           <MetricCard label={t('perpsEntryPriceLabel')} value={formatUsdDisplay(position.entryPx)} />
           <MetricCard label={t('perpsMarkPrice')} value={formatUsdDisplay(markPx)} />
           <MetricCard
             label={t('perpsEstLiqPrice')}
             value={position.liquidationPx ? formatUsdDisplay(position.liquidationPx) : t('perpsNoLiqRisk')}
           />
-          <MetricCard label={t('perpsFundingSinceOpen')} value={fundingSinceOpen} />
+          <MetricCard label={t('perpsFundingSinceOpen')} value={formatPrivateAmount(fundingSinceOpen, hideBalances)} />
         </div>
       </Card>
 
@@ -158,7 +447,10 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
           accent="perps"
           title={t('perpsClosePositionCta')}
           data-testid="perps-position-close-btn"
-          onClick={() => setCloseOpen(true)}
+          onClick={() => {
+            setAlertMarginProof(null);
+            setCloseOpen(true);
+          }}
         />
         <div className="grid grid-cols-2 gap-2">
           <Button
@@ -172,7 +464,10 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
             variant={ButtonVariant.Secondary}
             title={t('perpsEditTpSlCta')}
             data-testid="perps-position-tpsl-btn"
-            onClick={() => setTpSlOpen(true)}
+            onClick={() => {
+              setAlertMarginProof(null);
+              setTpSlOpen(true);
+            }}
           />
           {position.leverage.type === 'isolated' && (
             <Button
@@ -180,25 +475,16 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
               title={t('perpsAddRemoveMarginCta')}
               data-testid="perps-position-margin-btn"
               className="col-span-2"
-              onClick={() => setMarginOpen(true)}
+              onClick={() => {
+                setAlertMarginProof(null);
+                setMarginOpen(true);
+              }}
             />
           )}
         </div>
       </div>
 
-      <ClosePositionDrawer
-        open={closeOpen}
-        onOpenChange={setCloseOpen}
-        accountPublicKey={accountPublicKey}
-        burnerIndex={activeBurner.index}
-        burnerAddress={activeBurner.address}
-        market={market}
-        position={position}
-        markPrice={markPx}
-        slippageBps={slippageBps}
-        exchangeClient={exchangeClient}
-        onSuccess={() => refreshSnapshot(activeBurner.index)}
-      />
+      {positionDrawers}
 
       <ReversePositionDrawer
         open={reverseOpen}
@@ -216,42 +502,26 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
         onSuccess={() => refreshSnapshot(activeBurner.index)}
       />
 
-      <AddRemoveMarginDrawer
-        open={marginOpen}
-        onOpenChange={setMarginOpen}
-        accountPublicKey={accountPublicKey}
-        burnerIndex={activeBurner.index}
-        burnerAddress={activeBurner.address}
-        market={market}
-        position={position}
-        exchangeClient={exchangeClient}
-        onSuccess={() => refreshSnapshot(activeBurner.index)}
-      />
-
-      <EditTpSlDrawer
-        open={tpSlOpen}
-        onOpenChange={setTpSlOpen}
-        accountPublicKey={accountPublicKey}
-        burnerIndex={activeBurner.index}
-        burnerAddress={activeBurner.address}
-        market={market}
-        position={position}
-        markPrice={markPx}
-        slippageBps={slippageBps}
-        exchangeClient={exchangeClient}
-        onSuccess={() => refreshSnapshot(activeBurner.index)}
-      />
-
       <PnLShareCard
         open={shareOpen}
         onOpenChange={setShareOpen}
-        coin={coin}
+        coin={resolvedCoin}
         isLong={isLong}
         leverage={position.leverage.value}
         entryPx={position.entryPx}
         markPx={markPx}
         roePct={roePct}
         unrealizedPnlUsd={position.unrealizedPnl}
+      />
+
+      <QuickAlertDrawer
+        open={alertDrawerOpen}
+        onOpenChange={setAlertDrawerOpen}
+        target={{
+          kind: 'perps',
+          coin: resolvedCoin,
+          currentPrice: Number.isFinite(alertMarkPrice) && alertMarkPrice > 0 ? alertMarkPrice : undefined
+        }}
       />
     </SubPageLayout>
   );

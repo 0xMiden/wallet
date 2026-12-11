@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { subscribeWithSelector } from 'zustand/middleware';
 
+import { BADGE_STORAGE_KEY } from 'lib/badges/types';
 import { isStored } from 'lib/miden/back/safe-storage';
 import {
   fetchFromStorage,
@@ -73,6 +74,7 @@ export function sanitizeRewardsState(raw: unknown): RewardsPersistedState | null
   const feeTierId: RewardsTierId = r.feeTierId && VALID_TIER_IDS.has(r.feeTierId) ? r.feeTierId : tierId;
   const carryoverTierId: RewardsTierId | null =
     r.carryoverTierId && VALID_TIER_IDS.has(r.carryoverTierId) ? r.carryoverTierId : null;
+  const { claimedSeasonalPillarTarget } = r;
 
   return {
     version: 1,
@@ -85,6 +87,22 @@ export function sanitizeRewardsState(raw: unknown): RewardsPersistedState | null
       : {}),
     ...(typeof r.seasonEndsAt === 'number' && Number.isFinite(r.seasonEndsAt) && r.seasonEndsAt >= 0
       ? { seasonEndsAt: r.seasonEndsAt }
+      : {}),
+    ...(Array.isArray(r.seasonOverrideHistory)
+      ? {
+          seasonOverrideHistory: r.seasonOverrideHistory.filter(
+            season =>
+              season &&
+              typeof season.id === 'string' &&
+              season.id !== '' &&
+              Number.isSafeInteger(season.number) &&
+              season.number > 0 &&
+              Number.isFinite(season.startsAt) &&
+              season.startsAt >= 0 &&
+              Number.isFinite(season.endsAt) &&
+              season.endsAt > season.startsAt
+          )
+        }
       : {}),
     highWaterNowMs: typeof r.highWaterNowMs === 'number' && Number.isFinite(r.highWaterNowMs) ? r.highWaterNowMs : 0,
     totalPoints: typeof r.totalPoints === 'number' && Number.isFinite(r.totalPoints) ? r.totalPoints : 0,
@@ -118,6 +136,9 @@ export function sanitizeRewardsState(raw: unknown): RewardsPersistedState | null
             weekEndsInMs: 0
           },
     claimedQuestKeys: r.claimedQuestKeys && typeof r.claimedQuestKeys === 'object' ? { ...r.claimedQuestKeys } : {},
+    ...(claimedSeasonalPillarTarget === 1 || claimedSeasonalPillarTarget === 2 || claimedSeasonalPillarTarget === 3
+      ? { claimedSeasonalPillarTarget }
+      : {}),
     shieldGrantedKeys: r.shieldGrantedKeys && typeof r.shieldGrantedKeys === 'object' ? { ...r.shieldGrantedKeys } : {},
     notifiedKeys: r.notifiedKeys && typeof r.notifiedKeys === 'object' ? { ...r.notifiedKeys } : {},
     seasonEarnPeakUsd:
@@ -259,18 +280,21 @@ export const useRewardsStore = create<RewardsStoreState>()(
     },
 
     async setPrefs(patch) {
+      const generation = getRewardsLifecycleGeneration();
+      const isCurrent = () => generation === getRewardsLifecycleGeneration();
       const merged = sanitizeRewardsPrefs({ ...get().prefs, ...patch });
       set({ prefs: merged });
       try {
-        await inStorageTurn(REWARDS_PREFS_STORAGE_KEY, async () => {
-          if (!(await isStored('vault_check'))) return;
+        await inStorageTurn(BADGE_STORAGE_KEY, async () => {
+          if (!isCurrent() || !(await isStored('vault_check'))) return;
           const storedRaw = await fetchFromStorage(REWARDS_PREFS_STORAGE_KEY).catch(() => null);
+          if (!isCurrent()) return;
           const next = sanitizeRewardsPrefs({ ...sanitizeRewardsPrefs(storedRaw), ...patch });
           await putToStorage(REWARDS_PREFS_STORAGE_KEY, next);
-          set({ prefs: next });
+          if (isCurrent()) set({ prefs: next });
         });
       } catch (err) {
-        set({ lastError: err instanceof Error ? err.message : String(err) });
+        if (isCurrent()) set({ lastError: err instanceof Error ? err.message : String(err) });
       }
     },
 

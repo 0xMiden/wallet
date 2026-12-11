@@ -29,3 +29,11 @@ export type { DappWalletRequest, DappWalletRequestEvent } from './dapp-browser';
 export { DesktopDappHandler, useDesktopDappHandler } from './DesktopDappHandler';
 
 export { DesktopDappConfirmationModal } from './DesktopDappConfirmationModal';
+
+export {
+  initDesktopAlertsBridge,
+  getDesktopNotificationPermission,
+  requestDesktopNotificationPermission,
+  showDesktopAlertNotification,
+  setDesktopAlertsBadge
+} from './notifications';

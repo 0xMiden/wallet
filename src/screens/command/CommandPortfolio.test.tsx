@@ -69,26 +69,33 @@ jest.mock('lib/miden/swap/tokens', () => ({
     id === 'priced' || id === 'beta' ? { price: id === 'priced' ? 3 : 2, observedAt: Date.now() } : undefined
 }));
 jest.mock('lib/miden-chain/effective-endpoints', () => ({
+  ...jest.requireActual('lib/miden-chain/effective-endpoints'),
   getEffectiveNetworkName: () => 'testnet',
   getEffectiveRpcUrl: () => 'https://node-a'
 }));
-jest.mock('lib/miden/front/storage', () => ({
-  inStorageTurn: async (_name: string, operation: () => Promise<unknown>) => operation(),
-  useStorage: () => {
-    if (store.pending)
-      throw new Promise<void>(resolve => {
-        resolvePreference = resolve;
-      });
-    const [hidden, setHidden] = jest.requireActual<typeof import('react')>('react').useState(store.hidden);
-    return [
-      hidden,
-      async (value: boolean) => {
-        store.hidden = value;
-        setHidden(value);
-      }
-    ];
-  }
-}));
+jest.mock('lib/miden/front/storage', () => {
+  const actual = jest.requireActual<typeof import('lib/miden/front/storage')>('lib/miden/front/storage');
+  return {
+    ...actual,
+    inStorageTurn: async (_name: string, operation: () => Promise<unknown>) => operation(),
+    useStorage: () => {
+      if (store.pending)
+        throw new Promise<void>(resolve => {
+          resolvePreference = resolve;
+        });
+      const [hidden, setHidden] = jest.requireActual<typeof import('react')>('react').useState(store.hidden);
+      return [
+        hidden,
+        async (value: boolean) => {
+          store.hidden = value;
+          setHidden(value);
+        }
+      ];
+    },
+    useNonSuspendingStorage: (key: string, fallback: unknown) =>
+      key === 'command_hide_balances' ? store.hidden : fallback
+  };
+});
 // The figure's quotes may be remembered ones; a draft converts dollars only at the live feed's.
 const mockLivePrices = { ETH: { price: 3000, change24h: 0, percentageChange24h: 0, kind: 'market' as const } };
 const mockAiBarPrices = jest.fn();

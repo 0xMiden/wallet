@@ -407,20 +407,107 @@ describe('RewardsRoot & satellite components', () => {
     expect(screen.getByTestId('rewards-multiplier-stat')).toHaveTextContent('1.70x');
   });
 
-  it('advances the season countdown without a new trusted activity timestamp', () => {
+  it('advances the season countdown and clears previous-season metrics without a new ledger', () => {
     const seasonEnd = SEASON_1_START_MS + SEASON_DURATION_MS;
     const trustedAt = seasonEnd - 3_600_000;
     jest.useFakeTimers({ now: trustedAt - 3_600_000 });
     try {
-      seedStore({ state: makeState({ highWaterNowMs: trustedAt }) });
-      const { rerender } = render(<RewardsRoot />);
+      seedStore({ state: makeState({ highWaterNowMs: trustedAt, tierId: 'obsidian', totalPoints: 250_000 }) });
+      render(<RewardsRoot />);
       expect(screen.getByTestId('rewards-season-countdown')).toHaveTextContent(
         'rewardsCountdownHoursMins(hours=1,minutes=0)'
       );
+      expect(screen.getByTestId('rewards-hero-tier-pill')).toHaveTextContent('Obsidian');
 
-      jest.setSystemTime(seasonEnd + 3_600_000);
-      rerender(<RewardsRoot />);
+      act(() => {
+        jest.advanceTimersByTime(seasonEnd - Date.now());
+      });
       expect(screen.getByTestId('rewards-season-countdown')).toHaveTextContent('rewardsSeasonNumber(number=2)');
+      expect(screen.getByTestId('rewards-hero-tier-pill')).toHaveTextContent('Starter');
+      expect(screen.getByTestId('rewards-total-points')).toHaveTextContent(/^0$/);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('clears the previous-season quest badge and claim buttons at rollover', () => {
+    const seasonEnd = SEASON_1_START_MS + SEASON_DURATION_MS;
+    jest.useFakeTimers({ now: seasonEnd - 1 });
+    try {
+      seedStore({ quests: claimableQuests() });
+      render(<RewardsRoot initialTab="quests" />);
+
+      expect(screen.getByTestId('segmented-control-badge')).toBeInTheDocument();
+      expect(screen.getByTestId('rewards-claim-quest-wk-send-1')).toBeInTheDocument();
+
+      act(() => {
+        jest.advanceTimersByTime(1);
+      });
+
+      expect(screen.queryByTestId('segmented-control-badge')).toBeNull();
+      expect(screen.queryByTestId('rewards-claim-quest-wk-send-1')).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('clears the previous-season tier, carryover and points at rollover', () => {
+    const seasonEnd = SEASON_1_START_MS + SEASON_DURATION_MS;
+    jest.useFakeTimers({ now: seasonEnd - 1 });
+    try {
+      seedStore();
+      render(<RewardsRoot initialTab="tiers" />);
+
+      expect(screen.getByTestId('rewards-current-tier-pill')).toHaveTextContent('Silver');
+      expect(screen.getByTestId('rewards-carryover-pill')).toBeInTheDocument();
+      expect(screen.getByTestId('rewards-tiers-tab')).toHaveTextContent('rewardsTierTotalPts(pts=2,750)');
+
+      act(() => {
+        jest.advanceTimersByTime(1);
+      });
+
+      expect(screen.getByTestId('rewards-current-tier-pill')).toHaveTextContent('Starter');
+      expect(screen.queryByTestId('rewards-carryover-pill')).toBeNull();
+      expect(screen.getByTestId('rewards-tiers-tab')).toHaveTextContent('rewardsTierTotalPts(pts=0)');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('drops previous-season claim clicks before the rollover timer fires', async () => {
+    const seasonEnd = SEASON_1_START_MS + SEASON_DURATION_MS;
+    jest.useFakeTimers({ now: seasonEnd - 1 });
+    try {
+      seedStore({ quests: claimableQuests() });
+      render(<RewardsRoot initialTab="quests" />);
+
+      const claimButton = screen.getByTestId('rewards-claim-quest-wk-send-1');
+      jest.setSystemTime(seasonEnd);
+      await act(async () => {
+        fireEvent.click(claimButton);
+      });
+
+      expect(mockClaimQuest).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('clears metrics from a previous window with the same season ID', () => {
+    jest.useFakeTimers({ now: SEASON_1_START_MS + 1000 });
+    try {
+      seedStore({
+        state: makeState({
+          seasonEndsAt: SEASON_1_START_MS + SEASON_DURATION_MS - 1000,
+          tierId: 'obsidian',
+          totalPoints: 250_000
+        })
+      });
+      render(<RewardsRoot />);
+
+      expect(screen.getByTestId('rewards-season-countdown')).toHaveTextContent('rewardsSeasonNumber(number=1)');
+      expect(screen.getByTestId('rewards-hero-tier-pill')).toHaveTextContent('Starter');
+      expect(screen.getByTestId('rewards-total-points')).toHaveTextContent(/^0$/);
     } finally {
       jest.useRealTimers();
     }
@@ -600,6 +687,7 @@ describe('RewardsRoot & satellite components', () => {
       archivedAt: 3
     };
     seedStore({
+      state: makeState({ seasonId: 'season-2', highWaterNowMs: 3 }),
       lastSeenRecapSeasonId: olderArchive.seasonId,
       archives: [
         olderArchive,
@@ -611,7 +699,9 @@ describe('RewardsRoot & satellite components', () => {
           endsAt: 4,
           archivedAt: 5,
           estimatedFeesSavedUsd: 8.25
-        }
+        },
+        { ...olderArchive, seasonId: 'season-2', seasonNumber: 2, archivedAt: 7, estimatedFeesSavedUsd: 99 },
+        { ...olderArchive, seasonId: 'season-3', seasonNumber: 3, endsAt: Date.UTC(2026, 9, 16) }
       ]
     });
     useRewardsStore.setState({ setPrefs: setPrefsSpy });

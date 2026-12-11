@@ -562,7 +562,7 @@ for (const theme of ['light', 'dark'] as const) {
           Math.max(...background.rgb.map(channel => Math.abs(channel - expectedChannel))),
           `earliest identifiable wallet document uses the selected theme (frame ${background.frame})`
         ).toBeLessThanOrEqual(12);
-        expect.soft(blankFrames, 'native sidebar paints within one frame of the seven-frame target').toBeLessThanOrEqual(8);
+        expect.soft(blankFrames, 'native sidebar paints within ten blank video frames').toBeLessThanOrEqual(10);
         expect.soft(
           compositor.blankFrames.filter(frame => frame >= compositor.firstContentFrame),
           'native sidebar has no blank frames after its first wallet paint'

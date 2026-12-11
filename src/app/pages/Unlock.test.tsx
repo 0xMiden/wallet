@@ -4,6 +4,8 @@ import { act, fireEvent, render, renderHook, screen, within } from '@testing-lib
 
 import type { PlatformUnlockState } from 'lib/platform-auth/types';
 import { getPlatformCredential } from 'lib/platform-auth/webauthn';
+import { WalletStatus } from 'lib/shared/types';
+import { useWalletStore } from 'lib/store';
 import { reportUserVisibleError } from 'lib/telemetry/user-visible-error';
 
 import { takeHomeReveal } from './home-reveal';
@@ -284,6 +286,7 @@ beforeEach(() => {
   jest.useFakeTimers();
   jest.mocked(reportUserVisibleError).mockClear();
   jest.setSystemTime(BASE);
+  useWalletStore.setState({ status: WalletStatus.Locked });
 
   mockIsExtension = false;
   mockSidePanel = false;

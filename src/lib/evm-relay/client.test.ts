@@ -115,7 +115,9 @@ describe('fetchRelayAccount', () => {
       sequence: 3n,
       feeTokens: [],
       allowedTargets: null,
-      balances: []
+      balances: [],
+      // The body has no `relayerFunded`, as a service that does not have the field sends it.
+      relayerFunded: null
     });
     expect(initBridgeConfig).toHaveBeenCalled();
     expect(calls).toHaveLength(1);
@@ -132,6 +134,16 @@ describe('fetchRelayAccount', () => {
     expect(account.feeRecipient).toBe(FEE_RECIPIENT);
     expect(account.feeTokens).toEqual([NATIVE, USDC]);
     expect(account.allowedTargets).toEqual([TARGET]);
+  });
+
+  it.each([
+    ['true', true, true],
+    ['false', false, false],
+    ['null', null, null]
+  ])('reads relayerFunded %s', async (_name, sent, read) => {
+    const body = { ...accountBody(), relayerFunded: sent };
+    const account = await fetchRelayAccount(QUERY, { fetch: fetchReturning(stubResponse(200, body)) });
+    expect(account.relayerFunded).toBe(read);
   });
 
   it('ignores the fee table of an older service shape', async () => {
@@ -209,7 +221,8 @@ describe('fetchRelayAccount', () => {
     ['an allowed target that is not an address', { allowedTargets: ['0x12'] }],
     ['missing allowed targets', { allowedTargets: undefined }],
     ['balances that is not a list', { balances: {} }],
-    ['balances for a read without tokens', { balances: [{ token: USDC, balance: '1' }] }]
+    ['balances for a read without tokens', { balances: [{ token: USDC, balance: '1' }] }],
+    ['relayerFunded as a string', { relayerFunded: 'false' }]
   ])('refuses %s', async (_name, change) => {
     const body = Array.isArray(change) ? change : { ...accountBody(), ...change };
     const error = await failure(fetchRelayAccount(QUERY, { fetch: fetchReturning(stubResponse(200, body)) }));

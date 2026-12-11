@@ -231,6 +231,10 @@ export interface BridgeConfig {
     perps?: boolean;
     /** Prediction Markets trading enable switch; Close-Only Safe Mode ignores when `predictions` endpoints exist. */
     predictions?: boolean;
+    /** Actionable Remote Push & Price/Position Alerts service switch; absent means off. */
+    alertsPush?: boolean;
+    /** Private claimable Bread Links / Red Packets toggle. */
+    redPackets?: boolean;
   };
   /**
    * Places where a feature must not start. Only the "yes" answers are kept. Absent means no place
@@ -279,10 +283,23 @@ export interface BridgeConfig {
    * `selectRelayConfig` / `getRelayConfig` (`values.ts`).
    */
   relay?: RelayConfig;
+  /**
+   * The Deposit UI that the wallet shows, and whether the user can change it. Only there when the document sets the
+   * section. Read it through `selectDepositModeConfig` / `getDepositModeConfig` (`values.ts`), which give
+   * `DEFAULT_DEPOSIT_MODE_CONFIG` without it.
+   */
+  deposit?: DepositModeConfig;
   perps?: PerpsConfig;
   predictions?: PredictionsConfig;
+  /** Actionable Remote Push service (`services/alerts-push`). Active when `features.alertsPush` is true. */
+  alerts?: AlertsPushConfig;
   updates?: UpdatesConfig;
   rewards?: RewardsRemoteConfig;
+}
+
+export interface AlertsPushConfig {
+  serviceUrl: string;
+  platforms: Record<PerpsPlatform, boolean>;
 }
 
 export type PerpsPlatform = 'ios' | 'android' | 'extension' | 'desktop';
@@ -346,6 +363,27 @@ export interface UpdatesConfig {
    */
   hardBreakpoints: string[];
 }
+
+/**
+ * The two Deposit UIs: `connect-wallet` connects an external EVM wallet, and `deposit-address` shows a relay deposit
+ * address with no wallet connection.
+ */
+export type DepositMode = 'connect-wallet' | 'deposit-address';
+export const DEPOSIT_MODES: readonly DepositMode[] = ['connect-wallet', 'deposit-address'];
+
+/** The `deposit` section of the document. */
+export interface DepositModeConfig {
+  /** The Deposit UI for a user who did not select one. */
+  defaultMode: DepositMode;
+  /** Whether Advanced Settings shows the setting, and whether the user's choice applies. */
+  userSelectable: boolean;
+}
+
+/** The value of a document with no `deposit` section. */
+export const DEFAULT_DEPOSIT_MODE_CONFIG: DepositModeConfig = Object.freeze({
+  defaultMode: 'connect-wallet',
+  userSelectable: false
+});
 
 export interface BackupConfig {
   /** The service's base URL: absolute `https:`, without credentials, query, fragment or trailing slash. */
@@ -603,7 +641,8 @@ function nearIntents(
   const localE2E = network === 'localnet' && allowOneClickLocalE2E;
   if (network !== 'mainnet' && !localE2E) return undefined;
   const config = record(value);
-  const serviceUrl = baseUrl(config.serviceUrl, localE2E && allowLocalHttp);
+  const allowDevelopmentHttp = process.env.MODE_ENV === 'development' && process.env.MIDEN_E2E_TEST === 'true';
+  const serviceUrl = baseUrl(config.serviceUrl, allowLocalHttp && (localE2E || allowDevelopmentHttp));
   if (localE2E && !LOCAL_HTTP_HOSTS.includes(new URL(serviceUrl).hostname)) return invalid();
   // A document that still names `appFees` is accepted and the list is not read: NEAR sets the fees up on the
   // partner key.
@@ -757,6 +796,20 @@ function parseRelayFields(value: unknown): RelayConfig {
   };
 }
 
+function depositMode(value: ConfigValue): DepositMode {
+  return DEPOSIT_MODES.find(mode => mode === value) ?? invalid();
+}
+
+/**
+ * The Deposit UI (`deposit`): optional, and both fields are required when the section is there. `userSelectable` is
+ * a strict boolean. Unknown keys are ignored, as in the other sections. A bad section rejects the document.
+ */
+function readDeposit(value: ConfigValue): DepositModeConfig | undefined {
+  if (value === undefined) return undefined;
+  const deposit = record(value);
+  return { defaultMode: depositMode(deposit.defaultMode), userSelectable: requiredBoolean(deposit.userSelectable) };
+}
+
 function readRelay(value: ConfigValue, enabled: boolean): RelayConfig | undefined {
   if (value === undefined) return enabled ? invalid() : undefined;
   if (!enabled) return invalid();
@@ -771,6 +824,19 @@ function readPerpsPlatforms(value: unknown): Record<PerpsPlatform, boolean> {
     android: input.android === undefined ? true : requiredBoolean(input.android),
     extension: input.extension === undefined ? true : requiredBoolean(input.extension),
     desktop: input.desktop === undefined ? true : requiredBoolean(input.desktop)
+  };
+}
+
+/**
+ * The actionable push-alerts service (`services/alerts-push`): parsed whenever present so ops can flip
+ * `features.alertsPush` off as a kill switch without failing document validation; required when `alertsPush` is true.
+ */
+function readAlerts(value: ConfigValue, enabled: boolean, allowLocalHttp: boolean): AlertsPushConfig | undefined {
+  if (value === undefined) return enabled ? invalid() : undefined;
+  const input = record(value);
+  return {
+    serviceUrl: baseUrl(input.serviceUrl, allowLocalHttp),
+    platforms: readPerpsPlatforms(input.platforms)
   };
 }
 
@@ -1314,6 +1380,7 @@ function readConfig(
   const arcade = readArcade(body.arcade, featureSwitch(features, 'arcadeGcPurchase'));
   const backup = readBackup(body.backup, featureSwitch(features, 'encryptedBackup'));
   const relay = readRelay(body.relay, featureSwitch(features, 'relayDeposit'));
+  const deposit = readDeposit(body.deposit);
   const perpsEnabled = featureSwitch(features, 'perps');
   const perps = readPerps(body.perps, perpsEnabled, network, allowLocalHttp, allowOneClickLocalE2E);
   const predictionsEnabled = featureSwitch(features, 'predictions');
@@ -1324,6 +1391,7 @@ function readConfig(
     allowLocalHttp,
     allowOneClickLocalE2E
   );
+  const alerts = readAlerts(body.alerts, featureSwitch(features, 'alertsPush'), allowLocalHttp);
   const midenName = read(body, 'midenName', value => {
     const input = record(value);
     if (!isSafeIntegerInRange(input.registryCreationBlock, 0, 0xffff_ffff)) return invalid();
@@ -1366,7 +1434,9 @@ function readConfig(
           'relayDeposit',
           'openFullscreen',
           'perps',
-          'predictions'
+          'predictions',
+          'alertsPush',
+          'redPackets'
         ]
           .filter(name => features[name] !== undefined)
           .map(name => [name, featureSwitch(features, name)])
@@ -1381,8 +1451,10 @@ function readConfig(
     ...(arcade === undefined ? {} : { arcade }),
     ...(backup === undefined ? {} : { backup }),
     ...(relay === undefined ? {} : { relay }),
+    ...(deposit === undefined ? {} : { deposit }),
     ...(perps === undefined ? {} : { perps }),
     ...(predictions === undefined ? {} : { predictions }),
+    ...(alerts === undefined ? {} : { alerts }),
     ...(midenName === undefined ? {} : { midenName }),
     ...(geo === undefined ? {} : { geo }),
     ...(updates === undefined ? {} : { updates }),

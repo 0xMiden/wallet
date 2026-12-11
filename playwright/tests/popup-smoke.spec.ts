@@ -1,8 +1,8 @@
 import type { BrowserContext } from '@playwright/test';
 
-import { allocatorHealthResponse, allocatorRecipientResponse } from '../e2e/helpers/fake-epoch-allocator';
-import { passImportConfirmation } from '../e2e/helpers/onboarding-confirmation';
+import { FakeEpochAllocator } from '../e2e/helpers/fake-epoch-allocator';
 import { openImportTypeScreen } from '../e2e/helpers/onboarding-entry';
+import { passImportConfirmation } from '../e2e/helpers/onboarding-confirmation';
 import { dismissTelemetryConsent } from '../e2e/helpers/telemetry-consent';
 import { expect, test } from '../fixtures/extension';
 
@@ -77,66 +77,75 @@ test.describe('Fullpage UI', () => {
   test.skip(({ browserName }) => browserName !== 'chromium', 'Extension UI only runs in Chromium');
 
   test('loads UI without console errors', async ({ extensionContext, extensionId }) => {
-    const fullpageUrl = `chrome-extension://${extensionId}/fullpage.html`;
-    const errors: string[] = [];
-    const missing: string[] = [];
-    const failedResponses: string[] = [];
-    const errorSources: string[] = [];
-    const startedAt = Date.now();
-    expect(safeRequestLocation('https://user:private@untrusted.example/note/private?token=private')).toBe(
-      '[other-origin]/[other-path]'
-    );
-    expect(safeRequestLocation('http://127.0.0.1:8551/v1/eligibility?network=testnet')).toBe(
-      'http://127.0.0.1:8551/v1/eligibility'
-    );
-
-    extensionContext.on('page', page => {
-      page.on('response', response => {
-        const status = response.status();
-        if (status < 400) return;
-        const location = safeRequestLocation(response.url());
-        if (status === 404 && missing.length < 8) missing.push(location);
-        if (failedResponses.length < 8) {
-          const request = response.request();
-          failedResponses.push(
-            `${Date.now() - startedAt}ms ${status} ${request.method()} ${request.resourceType()} ${location}`
-          );
-        }
-      });
-      page.on('console', message => {
-        if (message.type() === 'error' && !isIgnoredConsoleError(message.text())) {
-          errors.push(message.text());
-          if (errorSources.length < 8) {
-            const source = message.location();
-            errorSources.push(`${Date.now() - startedAt}ms ${safeRequestLocation(source.url)}:${source.lineNumber}`);
+    const allocator = new FakeEpochAllocator(0);
+    await allocator.start();
+    try {
+      await extensionContext.route(
+        url =>
+          url.origin === 'https://testnet-dev.epochprotocol.xyz' &&
+          (url.pathname === '/health' || url.pathname === '/miden-recipient'),
+        async route => {
+          if (route.request().method() !== 'GET') {
+            await route.fallback();
+            return;
           }
+          const url = new URL(route.request().url());
+          const response = await route.fetch({ url: allocator.baseUrl + url.pathname });
+          await route.fulfill({ response });
         }
-      });
-    });
-
-    const page = await extensionContext.newPage();
-    // Startup probes Epoch even when the extension uses a mock chain.
-    const epochResponses = {
-      '/health': allocatorHealthResponse(),
-      '/miden-recipient': allocatorRecipientResponse()
-    };
-    for (const [path, json] of Object.entries(epochResponses)) {
-      await page.route(`https://testnet-dev.epochprotocol.xyz${path}`, route =>
-        route.request().method() === 'GET'
-          ? route.fulfill({ json, headers: { 'access-control-allow-origin': '*' } })
-          : route.continue()
       );
+
+      const fullpageUrl = `chrome-extension://${extensionId}/fullpage.html`;
+      const errors: string[] = [];
+      const missing: string[] = [];
+      const failedResponses: string[] = [];
+      const errorSources: string[] = [];
+      const startedAt = Date.now();
+      expect(safeRequestLocation('https://user:private@untrusted.example/note/private?token=private')).toBe(
+        '[other-origin]/[other-path]'
+      );
+      expect(safeRequestLocation('http://127.0.0.1:8551/v1/eligibility?network=testnet')).toBe(
+        'http://127.0.0.1:8551/v1/eligibility'
+      );
+
+      extensionContext.on('page', page => {
+        page.on('response', response => {
+          const status = response.status();
+          if (status < 400) return;
+          const location = safeRequestLocation(response.url());
+          if (status === 404 && missing.length < 8) missing.push(location);
+          if (failedResponses.length < 8) {
+            const request = response.request();
+            failedResponses.push(
+              `${Date.now() - startedAt}ms ${status} ${request.method()} ${request.resourceType()} ${location}`
+            );
+          }
+        });
+        page.on('console', message => {
+          if (message.type() === 'error' && !isIgnoredConsoleError(message.text())) {
+            errors.push(message.text());
+            if (errorSources.length < 8) {
+              const source = message.location();
+              errorSources.push(`${Date.now() - startedAt}ms ${safeRequestLocation(source.url)}:${source.lineNumber}`);
+            }
+          }
+        });
+      });
+
+      const page = await extensionContext.newPage();
+      await page.goto(fullpageUrl, { waitUntil: 'domcontentloaded' });
+
+      await expect(page).toHaveTitle('Miden Wallet');
+      // Wait for React to render content into #root (not just for #root to exist)
+      await page.waitForSelector('#root > *', { timeout: 30000 });
+
+      expect(
+        errors,
+        `Missing request paths: ${JSON.stringify(missing)}; HTTP failures: ${JSON.stringify(failedResponses)}; console sources: ${JSON.stringify(errorSources)}`
+      ).toHaveLength(0);
+    } finally {
+      await allocator.stop();
     }
-    await page.goto(fullpageUrl, { waitUntil: 'domcontentloaded' });
-
-    await expect(page).toHaveTitle('Miden Wallet');
-    // Wait for React to render content into #root (not just for #root to exist)
-    await page.waitForSelector('#root > *', { timeout: 30000 });
-
-    expect(
-      errors,
-      `Missing request paths: ${JSON.stringify(missing)}; HTTP failures: ${JSON.stringify(failedResponses)}; console sources: ${JSON.stringify(errorSources)}`
-    ).toHaveLength(0);
   });
 
   // SKIPPED for the v0 UI: the create flow is now Guardian-mandatory (no "Fully

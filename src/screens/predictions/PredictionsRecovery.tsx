@@ -7,6 +7,7 @@ import type { Address } from 'viem';
 import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
 import { Button, ButtonVariant, Card, ErrorLine, Pill, UsdAmount } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
+import { REDACTED_AMOUNT_TEXT, useHideBalances } from 'lib/markets/hooks';
 import { MAX_PREDICTIONS_BURNER_INDEX } from 'lib/miden/predictions-key/derive';
 import { PREDICTIONS_RECOVERY_BATCH_SIZE } from 'lib/predictions/config';
 import {
@@ -29,6 +30,7 @@ const PREVIEW_BATCH_SIZE = 20;
  */
 export const PredictionsRecovery: FC = () => {
   const { t } = useTranslation();
+  const hideBalances = useHideBalances();
   const handleBack = useBackWithFallback('/settings/advanced');
 
   const { accountPublicKey, venueClient, canOpenPredictions, refreshSnapshot } = usePredictionsRuntime();
@@ -215,8 +217,9 @@ export const PredictionsRecovery: FC = () => {
             const availableCash = (spotBn.isFinite() ? BigNumber.max(0, spotBn) : new BigNumber(0)).plus(
               perpBn.isFinite() ? BigNumber.max(0, perpBn) : new BigNumber(0)
             );
-            const sharesText =
-              item.outcomeSharesCount === 1
+            const sharesText = hideBalances
+              ? REDACTED_AMOUNT_TEXT
+              : item.outcomeSharesCount === 1
                 ? t('predictionsSharesAvailableLabelOne')
                 : t('predictionsSharesAvailableLabel', { count: item.outcomeSharesCount });
 
@@ -242,7 +245,11 @@ export const PredictionsRecovery: FC = () => {
                   <div className="text-caption text-muted tabular-nums">{truncateAddress(item.address, false, 6)}</div>
                   <div className="mt-0.5 flex flex-wrap items-center gap-1 text-caption text-muted tabular-nums">
                     <span>{t('available')}</span>
-                    <UsdAmount amount={availableCash} rounding="down" />
+                    {hideBalances ? (
+                      <span>{REDACTED_AMOUNT_TEXT}</span>
+                    ) : (
+                      <UsdAmount amount={availableCash} rounding="down" />
+                    )}
                     <span aria-hidden="true">{'·'}</span>
                     <span>{sharesText}</span>
                   </div>

@@ -83,6 +83,8 @@ export interface ClaimFeeNote {
   faucetId: string;
   /** The listed asset's amount, in its smallest unit. */
   amount: string;
+  /** Optional additional assets carried inside the same multi-asset note (e.g. bundled fee dust). */
+  extraAssets?: readonly { faucetId: string; amount: string }[];
   /** The note holds fungible assets beyond the listed one. */
   carriesMoreAssets?: boolean;
   /** The note's full asset list is not known. */
@@ -157,7 +159,11 @@ export function claimFeeDecisions(
   if (ahead.some(hasUnknownAssets)) {
     return admitAll('ahead_assets_unknown');
   }
-  if (ahead.some(note => note.faucetId === nativeAssetId)) {
+  if (
+    ahead.some(
+      note => note.faucetId === nativeAssetId || note.extraAssets?.some(asset => asset.faucetId === nativeAssetId)
+    )
+  ) {
     return admitAll('ahead_native');
   }
   // A whole-unit budget is below a fractional fee exactly when it is below its ceiling.
@@ -166,11 +172,22 @@ export function claimFeeDecisions(
     let available = vaultFeeAsset;
     for (const note of notes) {
       if (hasUnknownAssets(note)) return { shortfall: false, admission: 'note_assets_unknown' };
-      if (note.faucetId !== nativeAssetId) continue;
-      try {
-        available += BigInt(note.amount);
-      } catch {
-        return { shortfall: false, admission: 'note_assets_unknown' };
+      if (note.faucetId === nativeAssetId) {
+        try {
+          available += BigInt(note.amount);
+        } catch {
+          return { shortfall: false, admission: 'note_assets_unknown' };
+        }
+      }
+      if (note.extraAssets) {
+        for (const extra of note.extraAssets) {
+          if (extra.faucetId !== nativeAssetId) continue;
+          try {
+            available += BigInt(extra.amount);
+          } catch {
+            return { shortfall: false, admission: 'note_assets_unknown' };
+          }
+        }
       }
     }
     return available < fee ? { shortfall: true } : { shortfall: false, admission: 'known_sufficient' };
@@ -213,6 +230,15 @@ export const CLAIM_COST_FEE_MULTIPLE = FEE_RESERVE_MULTIPLE;
  * activated (#805): one claim and one rotation, each bounded by the reserve above.
  */
 export const ROTATION_FUNDING_MIN_FEE_MULTIPLE = 2 * FEE_RESERVE_MULTIPLE;
+
+/** Recommended native MIDEN fee dust bundled per Red Packet slot so 0-balance recipients self-fund their claim. */
+export function redPacketClaimFeeDustBaseUnits(verificationBaseFee: number | null): bigint {
+  if (verificationBaseFee === null || !Number.isFinite(verificationBaseFee) || verificationBaseFee <= 0) {
+    return 0n;
+  }
+  const dust = verificationBaseFee * CLAIM_COST_FEE_MULTIPLE;
+  return Number.isSafeInteger(Math.ceil(dust)) ? BigInt(Math.ceil(dust)) : 0n;
+}
 
 export function maxSendableNative(balance: number, verificationBaseFee: number | null, decimals: number): number {
   if (verificationBaseFee === null || verificationBaseFee <= 0) {

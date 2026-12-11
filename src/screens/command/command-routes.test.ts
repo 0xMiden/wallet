@@ -4,12 +4,20 @@ it.each([
   ['/', { kind: 'dashboard' }],
   ['/send', { kind: 'flow', action: 'send' }],
   ['/send/review', { kind: 'flow', action: 'send' }],
+  ['/red-packets', { kind: 'flow', action: 'send' }],
+  ['/red-packets/create', { kind: 'flow', action: 'send' }],
+  ['/red-packets/claim', { kind: 'flow', action: 'send' }],
   ['/receive', { kind: 'flow', action: 'receive' }],
   ['/swap', { kind: 'flow', action: 'swap' }],
   ['/earn/positions', { kind: 'flow', action: 'earn' }],
   ['/earn/vaults/v1/deposit/review', { kind: 'flow', action: 'earn' }],
   ['/earn/positions/p1/withdraw/review', { kind: 'flow', action: 'earn' }],
   ['/bridge/deposit', { kind: 'flow', action: 'bridge' }],
+  ['/markets', { kind: 'flow', action: 'markets' }],
+  ['/markets/spot', { kind: 'flow', action: 'markets' }],
+  ['/markets/perps', { kind: 'flow', action: 'markets' }],
+  ['/markets/predictions', { kind: 'flow', action: 'markets' }],
+  ['/token-detail/mid1', { kind: 'flow', action: 'markets' }],
   ['/generating-transaction/tx1', { kind: 'operation', id: 'tx1' }],
   ['/generating-transaction-full/tx2', { kind: 'operation', id: 'tx2' }],
   ['/earn/withdraw-status/tx3', { kind: 'operation', id: 'tx3' }],
@@ -31,7 +39,9 @@ it.each([
   ['/predictions/history', { kind: 'flow', action: 'predictions' }],
   ['/predictions/recovery', { kind: 'flow', action: 'predictions' }],
   ['/history', { kind: 'activity' }],
-  ['/history/prog-1', { kind: 'activity' }]
+  ['/history/prog-1', { kind: 'activity' }],
+  ['/alerts', { kind: 'alerts' }],
+  ['/settings/notifications', { kind: 'alerts' }]
 ])('resolves registered Command route %s', (path, expected) => {
   expect(resolveCommandRoute(path)).toEqual(expected);
 });

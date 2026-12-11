@@ -394,11 +394,20 @@ jobs:
           APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_PROVISIONING_PROFILE_BASE64: ${{ secrets.APPLE_PROVISIONING_PROFILE_BASE64 }}
+          APPLE_MESSAGES_PROVISIONING_PROFILE_BASE64: ${{ secrets.APPLE_MESSAGES_PROVISIONING_PROFILE_BASE64 }}
           APP_STORE_CONNECT_KEY_P8: ${{ secrets.APP_STORE_CONNECT_KEY_P8 }}
           APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
         run: |
           umask 077
+          if [[ -f source/ios/App/BreadMessagesExtension/BreadMessagesExtension.entitlements ]]; then
+            if [[ -z "${APPLE_MESSAGES_PROVISIONING_PROFILE_BASE64:-}" ]]; then
+              echo 'The approved iOS source requires a Messages extension provisioning profile' >&2
+              exit 1
+            fi
+          else
+            unset APPLE_MESSAGES_PROVISIONING_PROFILE_BASE64
+          fi
           export KEYCHAIN_PATH="$RUNNER_TEMP/wallet-store-signing.keychain-db"
           node automation/scripts/store-publishing/create-receipt.mjs apple-signing-files --directory "$RUNNER_TEMP/wallet-store-signing"
           security list-keychains -d user > "$RUNNER_TEMP/wallet-store-signing/original-keychains.txt"
@@ -459,9 +468,14 @@ jobs:
           if grep -Eiq "$xcode_errors" "$RUNNER_TEMP/ios-export.log"; then
             echo 'iOS export log contains errors' >&2; exit 1
           fi
+          verify_args=(--entitlements ios/App/App/App.entitlements)
+          extension_entitlements=ios/App/BreadMessagesExtension/BreadMessagesExtension.entitlements
+          if [[ -f "$extension_entitlements" ]]; then
+            verify_args+=(--extension-entitlements "$extension_entitlements")
+          fi
           python3 ../automation/scripts/store-publishing/apple-profile.py verify-ipa \
             --directory "$RUNNER_TEMP/wallet-store-signing" --ipa-dir "$RUNNER_TEMP/wallet-ipa" \
-            --entitlements ios/App/App/App.entitlements
+            "${verify_args[@]}"
       - name: Remove Apple signing material and restore keychain search list
         if: ${{ always() }}
         run: |

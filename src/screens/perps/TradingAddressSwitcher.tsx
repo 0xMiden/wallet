@@ -4,6 +4,8 @@ import { useTranslation } from 'react-i18next';
 
 import { Icon, IconName } from 'app/icons/v2';
 import { AlertSheet, Button, ButtonVariant, Notice, Pill } from 'components/ui';
+import { formatUsdDisplay } from 'lib/i18n/amount-display';
+import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
 import { PERPS_MAX_CONSECUTIVE_UNFUNDED_BURNERS } from 'lib/perps/config';
 import { usePerpsStore } from 'lib/perps/store';
 import { useWalletStore } from 'lib/store';
@@ -39,6 +41,7 @@ function trailingUnfundedCount(
  */
 export const TradingAddressSwitcher: FC<TradingAddressSwitcherProps> = ({ open, onOpenChange, accountPublicKey }) => {
   const { t } = useTranslation();
+  const hideBalances = useHideBalances();
   const burners = usePerpsStore(state => state.burners);
   const activeBurnerIndex = usePerpsStore(state => state.activeBurnerIndex);
   const burnerSnapshots = usePerpsStore(state => state.burnerSnapshots);
@@ -122,7 +125,9 @@ export const TradingAddressSwitcher: FC<TradingAddressSwitcherProps> = ({ open, 
                     </button>
 
                     <div className="flex shrink-0 items-center gap-2">
-                      <span className="text-value text-ink tabular-nums">{`$${equity.toFixed(2)}`}</span>
+                      <span className="text-value text-ink tabular-nums">
+                        {formatPrivateAmount(formatUsdDisplay(equity), hideBalances)}
+                      </span>
                       <Pill size="xs" tone={activated ? 'positive' : 'warning'}>
                         {activated ? t('perpsActivatedBadge') : t('perpsUnactivatedBadge')}
                       </Pill>

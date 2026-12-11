@@ -1,5 +1,6 @@
+import { BADGE_STORAGE_KEY } from 'lib/badges/types';
 import { isStored } from 'lib/miden/back/safe-storage';
-import { fetchFromStorage, onStorageChanged, putToStorage } from 'lib/miden/front/storage';
+import { fetchFromStorage, inStorageTurn, onStorageChanged, putToStorage } from 'lib/miden/front/storage';
 import * as Repo from 'lib/miden/repo';
 import { onStorageCleared } from 'lib/storage-cleared';
 
@@ -30,6 +31,7 @@ jest.mock('lib/storage-cleared', () => ({
 }));
 
 const initialStorageChangedCalls = [...jest.mocked(onStorageChanged).mock.calls];
+const clearStorage = jest.mocked(onStorageCleared).mock.calls[0]![0];
 
 describe('rewards/store', () => {
   beforeEach(() => {
@@ -136,6 +138,25 @@ describe('rewards/store', () => {
     expect(putToStorage).not.toHaveBeenCalled();
   });
 
+  it('drops a Rewards preference write queued behind a wallet purge', async () => {
+    let releasePurge!: () => void;
+    const purgeCompleted = new Promise<void>(resolve => {
+      releasePurge = resolve;
+    });
+    jest.mocked(inStorageTurn).mockImplementationOnce(async (key, op) => {
+      if (key === BADGE_STORAGE_KEY) await purgeCompleted;
+      return op();
+    });
+
+    const queuedWrite = useRewardsStore.getState().setNotificationsEnabled(false);
+    useRewardsStore.getState().resetMemory();
+    releasePurge();
+    await queuedWrite;
+
+    expect(putToStorage).not.toHaveBeenCalled();
+    expect(useRewardsStore.getState().prefs).toEqual(DEFAULT_REWARDS_PREFS);
+  });
+
   it('handles corrupted fields, Repo.rewardsReceipts errors, storage errors, and reset hooks cleanly', async () => {
     expect(
       sanitizeRewardsState({
@@ -230,13 +251,18 @@ describe('rewards/store', () => {
     jest.mocked(putToStorage).mockRejectedValueOnce(new Error('quota exceeded'));
     await useRewardsStore.getState().setPrefs({ lastViewedSeasonId: 'season-3' });
     expect(useRewardsStore.getState().lastError).toBe('quota exceeded');
+  });
 
-    // Grab module-level listener hooks before clearAllMocks clears call logs? Re-verify via captured calls in module init:
+  it('dispatches registered reset hooks when storage is cleared and stops after unsubscribe', () => {
     const hook = jest.fn();
-    const unsub1 = registerRewardsResetHook(hook);
-    expect(typeof onStorageCleared).toBe('function');
-    expect(typeof onStorageChanged).toBe('function');
-    unsub1();
+    const unsubscribe = registerRewardsResetHook(hook);
+
+    clearStorage();
+    expect(hook).toHaveBeenCalledTimes(1);
+
+    unsubscribe();
+    clearStorage();
+    expect(hook).toHaveBeenCalledTimes(1);
   });
 
   it('discards stale async hydrate writes after resetMemory or a newer hydrate overlaps', async () => {

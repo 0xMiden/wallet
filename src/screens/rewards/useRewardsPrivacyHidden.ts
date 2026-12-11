@@ -51,11 +51,7 @@ export function useRewardsPrivacyHidden(): boolean {
     const attach = async () => {
       try {
         subscription = onStorageChanged<unknown>(COMMAND_HIDE_BALANCES_KEY, value => apply(Boolean(value)));
-        if (subscription.attachedOk) {
-          if (!(await subscription.attachedOk)) throw new Error('Privacy listener did not attach');
-        } else if (subscription.attached) {
-          await subscription.attached;
-        }
+        if (subscription.attached && !(await subscription.attached)) throw new Error('Privacy listener did not attach');
       } catch {
         if (!active) return;
         subscription?.();

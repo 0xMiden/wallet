@@ -1,21 +1,50 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import * as Dialog from '@radix-ui/react-dialog';
 import { useTranslation } from 'react-i18next';
 
 import { Icon, IconName } from 'app/icons/v2';
 import { IconButton } from 'components/ui/IconButton';
+import { useMarketsCatalog, useEnsurePublicMarketQuotes } from 'lib/markets/hooks';
+import { resolvePerpsChange24hPct, selectUnifiedSearchResults } from 'lib/markets/selectors';
+import { deltaTextToneClass, formatCentsOrDash, formatPriceOrDash, formatSignedDeltaPct } from 'lib/markets/sparkline';
 import { hapticSelection } from 'lib/mobile/haptics';
-import { usePerpsAvailability } from 'lib/perps/use-perps-availability';
-import { usePredictionsAvailability } from 'lib/predictions/use-predictions-availability';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
-import { selectRewardsConfig } from 'lib/remote-config/values';
+import { selectRedPacketsEnabled, selectRewardsConfig } from 'lib/remote-config/values';
 import { navigate } from 'lib/woozie';
 
 import type { CommandAction } from './command-routes';
 import { COMMAND_ACTION_ICONS, COMMAND_DESTINATIONS } from './CommandDock';
 
-export function CommandPalette({
+type PaletteAction = CommandAction | 'explore' | 'redPackets' | 'rewards';
+
+const PALETTE_DESTINATIONS: Record<PaletteAction, string> = {
+  ...COMMAND_DESTINATIONS,
+  explore: '/browser',
+  redPackets: '/red-packets',
+  rewards: '/rewards'
+};
+
+type PaletteEntry = {
+  id: string;
+  label: string;
+  priceText?: string;
+  deltaText?: string;
+  deltaTone?: string;
+  icon: IconName;
+  route: string;
+};
+
+export function CommandPalette(props: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  container: HTMLElement | null;
+}): React.ReactElement | null {
+  if (!props.open) return null;
+  return <CommandPaletteContent {...props} />;
+}
+
+function CommandPaletteContent({
   open,
   onOpenChange,
   container
@@ -25,60 +54,126 @@ export function CommandPalette({
   container: HTMLElement | null;
 }): React.ReactElement {
   const { t } = useTranslation();
-  const { canOpenPerps } = usePerpsAvailability();
-  const { canOpenPredictions } = usePredictionsAvailability();
+  const { spotRows, perpsMarkets, predictionMarkets, perpsAvailable, predictionsAvailable } = useMarketsCatalog();
   const bridgeSnapshot = useBridgeConfigSnapshot({ load: false });
   const rewardsEnabled = selectRewardsConfig(bridgeSnapshot)?.enabled !== false;
+  const redPacketsEnabled = selectRedPacketsEnabled(bridgeSnapshot);
+  useEnsurePublicMarketQuotes({ needsPerps: open, needsPredictions: open });
   const [query, setQuery] = useState('');
-  const [selection, setSelection] = useState<'none' | 'cleared' | CommandAction | 'rewards' | 'explore'>('none');
+  const [selectedId, setSelectedId] = useState<string | null | false>(null);
   const input = useRef<HTMLInputElement>(null);
   const activeOption = useRef<HTMLButtonElement>(null);
-  const availableActions: readonly (readonly [CommandAction | 'rewards' | 'explore', IconName])[] = [
-    ...COMMAND_ACTION_ICONS,
-    ...(canOpenPerps ? [['perps', IconName.Perps] as const] : []),
-    ...(canOpenPredictions ? [['predictions', IconName.Predictions] as const] : []),
-    ...(rewardsEnabled ? [['rewards', IconName.ProfileBadge] as const] : []),
-    ['explore', IconName.Explore]
-  ];
-  const labelForAction = (action: CommandAction | 'rewards' | 'explore') => {
-    if (action === 'bridge') return t('commandBridge');
-    if (action === 'predictions') return t('commandPredictions');
-    if (action === 'rewards') return t('rewardsTitle');
-    return t(action);
-  };
-  const matches = availableActions.filter(([action]) => {
-    const q = query.toLowerCase();
-    if (labelForAction(action).toLowerCase().includes(q)) return true;
-    return action === 'predictions' && t('predictions').toLowerCase().includes(q);
-  });
-  const selectedIndex =
-    selection === 'none' || selection === 'cleared' ? -1 : matches.findIndex(([action]) => action === selection);
-  const activeId = selectedIndex >= 0 ? matches[selectedIndex]?.[0] : undefined;
+
+  const entries = useMemo<PaletteEntry[]>(() => {
+    const labelForAction = (action: PaletteAction) => {
+      if (action === 'bridge') return t('commandBridge');
+      if (action === 'predictions') return t('commandPredictions');
+      if (action === 'redPackets') return t('redPacketsTitle');
+      if (action === 'rewards') return t('rewardsTitle');
+      return t(action);
+    };
+    const navActions: readonly (readonly [PaletteAction, IconName])[] = [
+      ...COMMAND_ACTION_ICONS,
+      ...(perpsAvailable ? [['perps', IconName.Perps] as const] : []),
+      ...(predictionsAvailable ? [['predictions', IconName.Predictions] as const] : []),
+      ...(rewardsEnabled ? [['rewards', IconName.ProfileBadge] as const] : []),
+      ...(redPacketsEnabled ? [['redPackets', IconName.Send] as const] : []),
+      ['explore', IconName.Explore]
+    ];
+    const q = query.trim().toLowerCase();
+    const items: PaletteEntry[] = navActions
+      .map(([action, icon]) => ({
+        id: action,
+        label: labelForAction(action),
+        icon,
+        route: PALETTE_DESTINATIONS[action]
+      }))
+      .filter(
+        entry =>
+          entry.label.toLowerCase().includes(q) ||
+          (entry.id === 'predictions' && t('predictions').toLowerCase().includes(q))
+      );
+
+    if (q.length > 0) {
+      items.sort((a, b) => Number(b.label.toLowerCase().startsWith(q)) - Number(a.label.toLowerCase().startsWith(q)));
+      const search = selectUnifiedSearchResults(q, {
+        spot: spotRows,
+        perps: perpsMarkets,
+        predictions: predictionMarkets,
+        perpsAvailable,
+        predictionsAvailable
+      });
+      for (const hit of search.results.slice(0, 6)) {
+        if (hit.kind === 'spot') {
+          const priceStr = formatPriceOrDash(hit.spot.priceUsd);
+          const hasDelta = typeof hit.spot.change24hPct === 'number';
+          const deltaStr = hasDelta ? formatSignedDeltaPct(hit.spot.change24hPct) : undefined;
+          items.push({
+            id: hit.key,
+            label: hit.spot.title,
+            priceText: deltaStr ? priceStr : `${t('marketsVenueSpot')} · ${priceStr}`,
+            deltaText: deltaStr,
+            deltaTone: hasDelta ? deltaTextToneClass(hit.spot.change24hPct) : undefined,
+            icon: IconName.Convert,
+            route: `/token-detail/${encodeURIComponent(hit.spot.tokenId)}?from=markets`
+          });
+        } else if (hit.kind === 'perps') {
+          const priceStr = formatPriceOrDash(hit.perp.markPx);
+          const delta = resolvePerpsChange24hPct(hit.perp);
+          const deltaStr = typeof delta === 'number' ? formatSignedDeltaPct(delta) : undefined;
+          items.push({
+            id: hit.key,
+            label: t('marketsPerpTicker', { coin: hit.perp.coin }),
+            priceText: deltaStr ? priceStr : `${t('perps')} · ${priceStr}`,
+            deltaText: deltaStr,
+            deltaTone: typeof delta === 'number' ? deltaTextToneClass(delta) : undefined,
+            icon: IconName.Perps,
+            route: `/perps/market/${encodeURIComponent(hit.perp.coin)}`
+          });
+        } else {
+          const hasDelta = Number.isFinite(hit.prediction.change24hPct);
+          items.push({
+            id: hit.key,
+            label: hit.prediction.shortLabel || hit.prediction.title,
+            priceText: `${t('marketsVenuePredict')} · ${formatCentsOrDash(hit.prediction.yesPx)}`,
+            deltaText: hasDelta ? formatSignedDeltaPct(hit.prediction.change24hPct, 2) : undefined,
+            deltaTone: hasDelta ? deltaTextToneClass(hit.prediction.change24hPct) : undefined,
+            icon: IconName.Predictions,
+            route: `/predictions/event/${hit.prediction.outcomeId}`
+          });
+        }
+      }
+    }
+
+    return items;
+  }, [
+    perpsAvailable,
+    perpsMarkets,
+    predictionMarkets,
+    predictionsAvailable,
+    query,
+    redPacketsEnabled,
+    rewardsEnabled,
+    spotRows,
+    t
+  ]);
+
+  const selected = entries.findIndex(entry => entry.id === selectedId);
+  const activeId = entries[selected]?.id;
   useLayoutEffect(() => {
     if (open && activeId !== undefined) activeOption.current?.scrollIntoView?.({ block: 'nearest' });
-  }, [open, activeId]);
+  }, [open, activeId, selected]);
+
   useEffect(() => {
-    if (!open) {
-      setQuery('');
-      setSelection('none');
-    }
-  }, [open]);
-  useEffect(() => {
-    if (selection !== 'none' && selection !== 'cleared' && selectedIndex === -1) {
-      setSelection('cleared');
-    }
-  }, [selection, selectedIndex]);
-  const choose = (action: CommandAction | 'rewards' | 'explore') => {
+    if (typeof selectedId === 'string' && selected === -1) setSelectedId(false);
+  }, [selected, selectedId]);
+
+  const choose = (entry: PaletteEntry) => {
     hapticSelection();
     onOpenChange(false);
-    if (action === 'explore') {
-      navigate('/browser');
-    } else if (action === 'rewards') {
-      navigate('/rewards');
-    } else {
-      navigate(COMMAND_DESTINATIONS[action]);
-    }
+    navigate(entry.route);
   };
+
   return (
     <Dialog.Portal container={container ?? undefined}>
       <Dialog.Overlay className="fixed inset-0 z-80 bg-scrim" />
@@ -103,24 +198,23 @@ export function CommandPalette({
             value={query}
             onChange={event => {
               setQuery(event.target.value);
-              setSelection('none');
+              setSelectedId(null);
             }}
             onKeyDown={event => {
-              if (event.key === 'ArrowDown' && matches.length) {
+              if (event.key === 'ArrowDown' && entries.length) {
                 event.preventDefault();
-                const nextIndex = selectedIndex < 0 ? 0 : (selectedIndex + 1) % matches.length;
-                setSelection(matches[nextIndex]![0]);
+                const entry = entries[(selected + 1) % entries.length];
+                if (entry) setSelectedId(entry.id);
               }
-              if (event.key === 'ArrowUp' && matches.length) {
+              if (event.key === 'ArrowUp' && entries.length) {
                 event.preventDefault();
-                const nextIndex = selectedIndex <= 0 ? matches.length - 1 : selectedIndex - 1;
-                setSelection(matches[nextIndex]![0]);
+                const entry = entries[selected > 0 ? selected - 1 : entries.length - 1];
+                if (entry) setSelectedId(entry.id);
               }
-              if (event.key === 'Enter' && matches.length) {
+              if (event.key === 'Enter' && entries.length) {
                 event.preventDefault();
-                const target =
-                  selectedIndex >= 0 ? matches[selectedIndex] : selection === 'none' ? matches[0] : undefined;
-                if (target) choose(target[0]);
+                if (selectedId !== null && selected < 0) return;
+                choose(entries[Math.max(0, selected)]!);
               }
             }}
             placeholder={t('commandSearch')}
@@ -140,25 +234,31 @@ export function CommandPalette({
           aria-label={t('commandActions')}
           className="min-h-0 overflow-y-auto p-2"
         >
-          {matches.map(([action, icon], index) => (
+          {entries.map((entry, index) => (
             <button
-              id={`command-palette-${action}`}
-              ref={index === selectedIndex ? activeOption : undefined}
+              id={`command-palette-${entry.id}`}
+              ref={index === selected ? activeOption : undefined}
               role="option"
-              aria-selected={index === selectedIndex}
-              key={action}
+              aria-selected={index === selected}
+              key={entry.id}
               type="button"
-              onClick={() => choose(action)}
+              onClick={() => choose(entry)}
               className="flex w-full items-center gap-3 rounded-xl p-2.5 text-left text-body text-ink hover:bg-fill aria-selected:bg-accent-tint focus-visible:outline-2 focus-visible:outline-accent-tint-ink dark:focus-visible:outline-accent-primary"
             >
               <span
                 className={`grid size-9 shrink-0 place-items-center rounded-xl border bg-fill text-accent-tint-ink ${
-                  index === selectedIndex ? 'border-accent-tint-ink dark:border-hairline' : 'border-hairline'
+                  index === selected ? 'border-accent-tint-ink dark:border-hairline' : 'border-hairline'
                 }`}
               >
-                <Icon name={icon} size="sm" aria-hidden="true" />
+                <Icon name={entry.icon} size="sm" aria-hidden="true" />
               </span>
-              <span>{labelForAction(action)}</span>
+              <span className="min-w-0 flex-1 truncate">{entry.label}</span>
+              {entry.priceText && (
+                <span className="inline-flex shrink-0 items-center gap-1.5 text-caption text-muted tabular-nums">
+                  <span>{entry.priceText}</span>
+                  {entry.deltaText && <span className={entry.deltaTone}>{entry.deltaText}</span>}
+                </span>
+              )}
             </button>
           ))}
         </div>

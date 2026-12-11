@@ -5,6 +5,7 @@
  * store wrapper then dereferences (the exact drift this module exists to end).
  */
 
+import type { ClaimPacketSecretBundle } from 'lib/miden/claim-links/types';
 import {
   type BackupDeleteProfileRequest,
   type BackupRefreshOutcome,
@@ -113,10 +114,27 @@ const signatureSchemeStatus: GuardianSignatureSchemeStatus = {
 };
 const mockGetGuardianSignatureSchemeStatus = jest.fn(async (_accountPublicKey: string) => signatureSchemeStatus);
 const mockSwitchGuardianSignatureScheme = jest.fn(async (_accountPublicKey: string, _reviewToken: string) => 'tx1');
+const mockGetClaimPacketSyncHeight = jest.fn(async () => 420);
+const mockBuildClaimPacketCreate = jest.fn(async (_input: unknown, _options: unknown) => ({
+  txId: 'queued-packet-1',
+  packetRecord: { packId: 'pack-1' },
+  shareUrls: ['https://bread.miden.xyz/claim#v=1&p=test']
+}));
+const mockGetClaimPacketSecret = jest.fn(async (_packId: string) => null as ClaimPacketSecretBundle | null);
+const mockStageEphemeralClaimSecret = jest.fn(async () => undefined);
+const mockDeleteEphemeralClaimSecretByTxId = jest.fn(async (_txId: string) => undefined);
 const mockProvideRecoverySeed = jest.fn(
   async (_transactionId: string, _mnemonic: string, _action: GuardianRecoveryAction): Promise<void> => undefined
 );
+const mockDecryptAlertEnvelope = jest.fn(async (env: string, _context: unknown) => ({ env }));
+
 jest.mock('lib/miden/back/actions', () => ({
+  getClaimPacketSecret: (packId: string) => mockGetClaimPacketSecret(packId),
+  stageEphemeralClaimSecret: (...args: unknown[]) =>
+    (mockStageEphemeralClaimSecret as (...a: unknown[]) => unknown)(...args),
+  deleteEphemeralClaimSecretByTxId: (txId: string) => mockDeleteEphemeralClaimSecretByTxId(txId),
+  buildClaimPacketCreate: (input: unknown, options: unknown) => mockBuildClaimPacketCreate(input, options),
+  getClaimPacketSyncHeight: () => mockGetClaimPacketSyncHeight(),
   signEvm: (...args: unknown[]) => mockSignEvm(...args),
   signRelay: (accountPublicKey: string, request: RelaySignRequest) => mockSignRelay(accountPublicKey, request),
   estimateUsdcxBurnFee: (req: unknown) => mockEstimateUsdcxBurnFee(req),
@@ -159,7 +177,11 @@ jest.mock('lib/miden/back/actions', () => ({
   predictionsSignUserAction: (...args: unknown[]) =>
     (mockPredictionsSignUserAction as (...a: unknown[]) => unknown)(...args),
   predictionsSignBurnerEvmOp: (...args: unknown[]) =>
-    (mockPredictionsSignBurnerEvmOp as (...a: unknown[]) => unknown)(...args)
+    (mockPredictionsSignBurnerEvmOp as (...a: unknown[]) => unknown)(...args),
+  getAlertsPublicKey: () => Promise.resolve('02alerts_pub_hex'),
+  signAlertsLogin: (message: string) => Promise.resolve(`sig:${message}`),
+  getAlertsE2eePublicKey: () => Promise.resolve('e2ee_pub_b64'),
+  decryptAlertEnvelope: (env: string, context: unknown) => mockDecryptAlertEnvelope(env, context)
 }));
 const mockStartTransactionProcessing = jest.fn(async () => undefined);
 jest.mock('lib/miden/back/transaction-processor', () => ({
@@ -567,6 +589,44 @@ describe('processInProcessRequest', () => {
     expect(mockRefreshBackup).not.toHaveBeenCalled();
   });
 
+  it('routes GetAlertsPublicKeyRequest and SignAlertsLoginRequest through Actions', async () => {
+    const pubRes = await processInProcessRequest({ type: WalletMessageType.GetAlertsPublicKeyRequest }, 'test-adapter');
+    expect(pubRes).toEqual({ type: WalletMessageType.GetAlertsPublicKeyResponse, publicKey: '02alerts_pub_hex' });
+
+    const signRes = await processInProcessRequest(
+      { type: WalletMessageType.SignAlertsLoginRequest, message: 'miden-alerts:login:n:k' },
+      'test-adapter'
+    );
+    expect(signRes).toEqual({
+      type: WalletMessageType.SignAlertsLoginResponse,
+      signatureHex: 'sig:miden-alerts:login:n:k'
+    });
+
+    expect(
+      await processInProcessRequest({ type: WalletMessageType.GetAlertsE2eePublicKeyRequest }, 'test-adapter')
+    ).toEqual({
+      type: WalletMessageType.GetAlertsE2eePublicKeyResponse,
+      publicKeyB64Url: 'e2ee_pub_b64'
+    });
+
+    expect(
+      await processInProcessRequest(
+        {
+          type: WalletMessageType.DecryptAlertEnvelopeRequest,
+          envelopeB64Url: 'env_1',
+          context: { profileId: 'p1', deviceId: 'd1', eventId: 'e1' }
+        },
+        'test-adapter'
+      )
+    ).toEqual({
+      type: WalletMessageType.DecryptAlertEnvelopeResponse,
+      payload: { env: 'env_1' }
+    });
+    expect(mockDecryptAlertEnvelope.mock.calls).toEqual([
+      ['env_1', { profileId: 'p1', deviceId: 'd1', eventId: 'e1' }]
+    ]);
+  });
+
   it('a failed unlock does not kick transaction processing', async () => {
     mockUnlock.mockRejectedValueOnce(new Error('Invalid password'));
     await expect(
@@ -576,5 +636,78 @@ describe('processInProcessRequest', () => {
       )
     ).rejects.toThrow('Invalid password');
     expect(mockStartTransactionProcessing).not.toHaveBeenCalled();
+  });
+
+  it('routes all active Red Packet WalletMessageType requests in-process across mobile and desktop', async () => {
+    const bundle: ClaimPacketSecretBundle = {
+      packId: 'pack-ipc-1',
+      mode: 'group',
+      network: 'testnet',
+      createdAtBlock: 100,
+      reclaimHeight: 200,
+      senderAccountIdHex: '0x11',
+      faucetIdHex: '0x22',
+      amounts: ['100'],
+      slotKeysHex: ['aa'.repeat(16)],
+      createdAt: 1
+    };
+    mockGetClaimPacketSecret.mockResolvedValueOnce(bundle);
+
+    const createRes = await processInProcessRequest(
+      {
+        type: WalletMessageType.QueueClaimPacketCreateRequest,
+        options: { delegateTransaction: false },
+        input: {
+          accountId: '0x11',
+          faucetId: '0x22',
+          totalAmount: '100',
+          slotCount: 1,
+          distribution: 'equal',
+          mode: 'group',
+          network: 'testnet',
+          blocksUntilExpiry: 100
+        }
+      },
+      'MobileIntercomAdapter'
+    );
+    expect(createRes).toEqual({
+      type: WalletMessageType.QueueClaimPacketCreateResponse,
+      result: expect.objectContaining({ txId: 'queued-packet-1' })
+    });
+    expect(mockBuildClaimPacketCreate).toHaveBeenCalledWith(expect.anything(), { delegateTransaction: false });
+    expect('secretBundle' in (createRes as { result: Record<string, unknown> }).result).toBe(false);
+    expect((WalletMessageType as Record<string, unknown>).SaveClaimPacketSecretRequest).toBeUndefined();
+    expect((WalletMessageType as Record<string, unknown>).SaveClaimPacketSecretResponse).toBeUndefined();
+
+    const getRes = await processInProcessRequest(
+      { type: WalletMessageType.GetClaimPacketSecretRequest, packId: 'pack-ipc-1' },
+      'MobileIntercomAdapter'
+    );
+    expect(getRes).toEqual({ type: WalletMessageType.GetClaimPacketSecretResponse, bundle });
+
+    const stageRes = await processInProcessRequest(
+      {
+        type: WalletMessageType.StageEphemeralClaimSecretRequest,
+        txId: 'tx-1',
+        secretBase64: 'AQID',
+        fallbackCandidates: []
+      },
+      'DesktopIntercomAdapter'
+    );
+    expect(stageRes).toEqual({ type: WalletMessageType.StageEphemeralClaimSecretResponse });
+    expect(mockStageEphemeralClaimSecret).toHaveBeenCalledWith('tx-1', 'AQID', []);
+
+    const deleteEphemeralRes = await processInProcessRequest(
+      { type: WalletMessageType.DeleteEphemeralClaimSecretRequest, txId: 'tx-1' },
+      'MobileIntercomAdapter'
+    );
+    expect(deleteEphemeralRes).toEqual({ type: WalletMessageType.DeleteEphemeralClaimSecretResponse });
+    expect(mockDeleteEphemeralClaimSecretByTxId).toHaveBeenCalledWith('tx-1');
+
+    const heightRes = await processInProcessRequest(
+      { type: WalletMessageType.GetClaimPacketSyncHeightRequest },
+      'DesktopIntercomAdapter'
+    );
+    expect(heightRes).toEqual({ type: WalletMessageType.GetClaimPacketSyncHeightResponse, syncHeight: 420 });
   });
 });

@@ -18,8 +18,10 @@ import type { AccountScope } from 'lib/miden-chain/account-scope';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
+import { HomeWatchlistStrip } from 'screens/markets/HomeWatchlistStrip';
 import { PerpsHomeStrip } from 'screens/perps/PerpsHomeStrip';
 import { PredictionsHomeStrip } from 'screens/predictions/PredictionsHomeStrip';
+import { RedPacketsHomeStrip } from 'screens/red-packets/RedPacketsHomeStrip';
 
 import { buildActivityHistoryObservations } from './activity-history';
 import { CommandAiBar } from './CommandAiBar';
@@ -32,7 +34,7 @@ const BUCKET_MS = 15 * 60_000;
 const DAY_MS = 24 * 60 * 60_000;
 const BALANCE_PLACEHOLDER = '---';
 const PORTFOLIO_COLUMN_PADDING = 'px-5 py-6 sm:px-8';
-const PORTFOLIO_HEADER = 'flex min-h-9 flex-wrap items-center justify-between gap-x-3 gap-y-1';
+const PORTFOLIO_HEADER = 'flex min-h-11 flex-wrap items-center justify-between gap-x-3 gap-y-1';
 const PRESET_RANGES = { '1D': 1, '1W': 7, '1M': 30, '3M': 90, '1Y': 365 } as const;
 const ALLOCATION_COLORS = [
   'text-accent-tint-ink dark:text-accent-primary',
@@ -288,7 +290,7 @@ export function CommandPortfolio({
       <CommandAiBar scope={scope} assets={portfolio.actionBalances} tokenPrices={portfolio.livePrices} />
       <div
         data-testid="command-portfolio-surface"
-        className="relative isolate grid min-w-0 overflow-hidden rounded-3xl border border-hairline bg-linear-to-b from-fill/65 to-page lg:col-span-12 lg:grid-cols-12"
+        className="relative isolate grid min-w-0 grid-cols-1 overflow-hidden rounded-3xl border border-hairline bg-linear-to-b from-fill/65 to-page lg:col-span-12 lg:grid-cols-12"
       >
         <div
           aria-hidden="true"
@@ -307,6 +309,7 @@ export function CommandPortfolio({
             <Button
               size="sm"
               variant={ButtonVariant.Secondary}
+              className="min-h-11"
               onClick={() => {
                 void setHidden(!hidden).catch(() => console.warn('[portfolio] privacy preference unavailable'));
               }}
@@ -344,9 +347,13 @@ export function CommandPortfolio({
             </p>
           )}
         </section>
-        <div className="flex flex-col gap-3 border-t border-hairline px-5 py-3.5 empty:hidden sm:px-8 lg:col-span-12 lg:row-start-2">
-          <PerpsHomeStrip />
-          <PredictionsHomeStrip />
+        <div className="hidden flex-col gap-3 border-t border-hairline px-5 py-3.5 sm:px-8 lg:col-span-12 lg:row-start-2 has-[>:not(:empty)]:flex">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 empty:hidden">
+            <PerpsHomeStrip />
+            <PredictionsHomeStrip />
+          </div>
+          <HomeWatchlistStrip />
+          <RedPacketsHomeStrip />
         </div>
         <section
           className="min-w-0 border-t border-hairline bg-page bg-[radial-gradient(ellipse_at_bottom_right,var(--ds-accent-tint),transparent_72%)] px-5 py-5 sm:px-8 lg:col-span-12 lg:row-start-3"
@@ -373,7 +380,8 @@ export function CommandPortfolio({
             </div>
             <SegmentedControl<HistoryRange>
               aria-label={t('commandHistoryRange')}
-              size="sm"
+              size="lg"
+              bubble="tint"
               layout="scroll"
               className="min-w-0 max-w-full px-1"
               value={range}

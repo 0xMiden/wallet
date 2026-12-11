@@ -2,16 +2,26 @@ import React from 'react';
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
+import { HIDE_BALANCES_STORAGE_KEY } from 'lib/markets/hooks';
+import { preloadStorage, putToStorage } from 'lib/miden/front/storage';
 import { usePerpsStore } from 'lib/perps/store';
+import { goBack, HistoryAction, navigate } from 'lib/woozie';
 
 import { PerpsHistory } from '../PerpsHistory';
+
+jest.mock('lib/platform', () => ({ ...jest.requireActual('lib/platform'), isExtension: () => false }));
 
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, vars?: Record<string, unknown>) => (vars ? `${key}:${JSON.stringify(vars)}` : key)
   })
 }));
-jest.mock('lib/woozie', () => ({ goBack: jest.fn() }));
+jest.mock('lib/woozie', () => ({
+  ...jest.requireActual<typeof import('lib/woozie')>('lib/woozie'),
+  createLocationState: () => ({ href: '/', historyPosition: 0 }),
+  goBack: jest.fn(),
+  navigate: jest.fn()
+}));
 jest.mock('lib/mobile/haptics', () => ({ hapticLight: jest.fn(), hapticSelection: jest.fn() }));
 
 const TRANSFER = {
@@ -86,8 +96,10 @@ describe('PerpsHistory', () => {
     Element.prototype.scrollIntoView = jest.fn();
   });
 
-  beforeEach(() => {
+  beforeEach(async () => {
     jest.clearAllMocks();
+    await putToStorage(HIDE_BALANCES_STORAGE_KEY, false);
+    await preloadStorage([HIDE_BALANCES_STORAGE_KEY]);
     mockAccountPublicKey = 'mid1acct';
     mockFetchTransfers.mockResolvedValue([TRANSFER]);
     mockFetchFills.mockResolvedValue([FILL]);
@@ -129,6 +141,13 @@ describe('PerpsHistory', () => {
 
     fireEvent.click(screen.getByText('perpsHistoryTabTransfers'));
     expect(await screen.findByText('$100.00')).toBeInTheDocument();
+  });
+
+  it('falls back to /markets/perps on cold-open back', () => {
+    render(<PerpsHistory />);
+    fireEvent.click(screen.getByTestId('page-back'));
+    expect(navigate).toHaveBeenCalledWith('/markets/perps', HistoryAction.Replace);
+    expect(goBack).not.toHaveBeenCalled();
   });
 
   it('shows short fills and trigger orders, a funding credit, and distinct withdrawal statuses', async () => {

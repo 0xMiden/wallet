@@ -1,52 +1,92 @@
 import React, { StrictMode } from 'react';
 
 import { act, renderHook, waitFor } from '@testing-library/react';
+import browser from 'webextension-polyfill';
 
 import { PageActiveContext } from 'app/layouts/page-active';
-import { usePredictionsStore } from 'lib/predictions/store';
+import { ALERT_FILL_COALESCE_WINDOW_MS } from 'lib/alerts/constants';
+import { dispatchAlertEvent, registerPlatformNotificationSink } from 'lib/alerts/dispatcher';
+import { deterministicNotificationId } from 'lib/alerts/engine';
+import { buildAlertScopeKey, flushAlertsPersistence, useAlertsStore } from 'lib/alerts/store';
+import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
+import * as platform from 'lib/platform';
+import { getStorageProvider } from 'lib/platform/storage-adapter';
+import { VAULT_KEY_PASSWORD_STORAGE_KEY } from 'lib/platform-auth/types';
+import { buildPredictionsPrefsStorageKey, usePredictionsStore } from 'lib/predictions/store';
 import { HYPERLIQUID_FILL_PAGE_LIMIT, rewardsEngine } from 'lib/rewards/engine';
 import { getRewardsLifecycleGeneration, invalidateRewardsLifecycle } from 'lib/rewards/store';
+import { WalletStatus } from 'lib/shared/types';
+import { useWalletStore } from 'lib/store';
+import { WalletType } from 'screens/onboarding/types';
 
 import { usePredictionsRuntime } from '../usePredictionsRuntime';
 
 const mockShowNotification = jest.fn();
 let mockAccountPublicKey = 'mid1acct';
-let mockPredictionsApiUrl = 'https://api.example';
+let mockCanOpenPredictions = true;
 let mockHasPredictionsConfig = true;
+let mockAlertsNetwork: 'mainnet' | 'testnet' | undefined;
+let mockPredictionsApiUrl = 'https://api.example';
+
+const getWalletState = useWalletStore.getState;
+
+jest.mock('lib/miden-chain/effective-endpoints', () => {
+  const actual = jest.requireActual<typeof import('lib/miden-chain/effective-endpoints')>(
+    'lib/miden-chain/effective-endpoints'
+  );
+  return { ...actual, getEffectiveNetworkName: () => mockAlertsNetwork ?? actual.getEffectiveNetworkName() };
+});
 jest.mock('lib/miden/front', () => ({
   useAccount: () => ({ publicKey: mockAccountPublicKey })
 }));
 jest.mock('lib/mobile/native-notifications', () => ({
   showPredictionsAlertNotification: (...args: unknown[]) => mockShowNotification(...args)
 }));
+jest.mock('lib/platform', () => {
+  const actual = jest.requireActual('lib/platform');
+  return { ...actual, isExtension: jest.fn(() => false) };
+});
+jest.mock('webextension-polyfill', () => {
+  const mock = jest.requireActual('../../../../__mocks__/webextension-polyfill').default;
+  const storage = { ...mock.storage, onChanged: { addListener: jest.fn() } };
+  return { ...mock, __esModule: true, default: { ...mock, storage }, storage };
+});
+function mockGetBridgeConfigSnapshot() {
+  const network = mockAlertsNetwork ?? 'testnet';
+  return {
+    status: 'ready',
+    network,
+    config: {
+      network,
+      version: 1,
+      features: { predictions: true },
+      predictions: mockHasPredictionsConfig
+        ? {
+            venue: 'hyperliquid-hip4',
+            apiUrl: mockPredictionsApiUrl,
+            wsBaseUrl: 'wss://ws.example',
+            isTestnet: true,
+            platforms: { ios: true, android: true, extension: true, desktop: true },
+            maxBuilderFeeBps: 0,
+            minOrderNotionalUsd: 1,
+            termsVersion: '1'
+          }
+        : undefined
+    },
+    derived: null,
+    lastFetch: null
+  };
+}
+jest.mock('lib/remote-config/runtime', () => ({
+  ...jest.requireActual('lib/remote-config/runtime'),
+  getBridgeConfigSnapshot: () => mockGetBridgeConfigSnapshot()
+}));
 jest.mock('lib/predictions/use-predictions-availability', () => ({
   usePredictionsAvailability: () => ({
     closeOnly: false,
-    tradeAvailable: mockHasPredictionsConfig,
-    canOpenPredictions: mockHasPredictionsConfig,
-    snapshot: {
-      status: 'ready',
-      network: 'testnet',
-      config: {
-        network: 'testnet',
-        version: 1,
-        features: { predictions: true },
-        predictions: mockHasPredictionsConfig
-          ? {
-              venue: 'hyperliquid-hip4',
-              apiUrl: mockPredictionsApiUrl,
-              wsBaseUrl: 'wss://ws.example',
-              isTestnet: true,
-              platforms: { ios: true, android: true, extension: true, desktop: true },
-              maxBuilderFeeBps: 0,
-              minOrderNotionalUsd: 1,
-              termsVersion: '1'
-            }
-          : undefined
-      },
-      derived: null,
-      lastFetch: null
-    }
+    tradeAvailable: mockCanOpenPredictions && mockHasPredictionsConfig,
+    canOpenPredictions: mockCanOpenPredictions && mockHasPredictionsConfig,
+    snapshot: mockGetBridgeConfigSnapshot()
   })
 }));
 const mockListBurners = jest
@@ -149,8 +189,24 @@ describe('usePredictionsRuntime', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockAccountPublicKey = 'mid1acct';
-    mockPredictionsApiUrl = 'https://api.example';
+    mockCanOpenPredictions = true;
     mockHasPredictionsConfig = true;
+    mockAlertsNetwork = undefined;
+    mockPredictionsApiUrl = 'https://api.example';
+    jest.spyOn(useWalletStore, 'getState').mockImplementation(() => ({
+      ...getWalletState(),
+      status: mockAccountPublicKey ? WalletStatus.Ready : WalletStatus.Locked,
+      currentAccount: mockAccountPublicKey
+        ? {
+            publicKey: mockAccountPublicKey,
+            name: 'Test account',
+            isPublic: true,
+            type: WalletType.OnChain,
+            hdIndex: 0,
+            authScheme: 'ecdsa'
+          }
+        : null
+    }));
     mockListBurners.mockResolvedValue([{ index: 0, address: '0x1111111111111111111111111111111111111111' }]);
     mockFetchSpot.mockResolvedValue({ balances: [{ coin: 'USDC', total: '20', hold: '0' }] });
     mockFetchCh.mockResolvedValue({
@@ -179,6 +235,46 @@ describe('usePredictionsRuntime', () => {
         settledOutcomes: {}
       });
     });
+  });
+
+  afterEach(() => jest.mocked(useWalletStore.getState).mockRestore());
+
+  it('refreshes consent after the mounted runtime recovers its storage listener', async () => {
+    const extension = jest.spyOn(platform, 'isExtension').mockReturnValue(true);
+    const attach = jest.mocked(browser.storage.onChanged.addListener);
+    attach.mockImplementationOnce(() => {
+      throw new Error('Extension storage listener is temporarily unavailable');
+    });
+    const { status, currentAccount } = getWalletState();
+    const key = buildPredictionsPrefsStorageKey(mockAccountPublicKey, 'testnet');
+    const storage = getStorageProvider();
+    await storage.set({ [VAULT_KEY_PASSWORD_STORAGE_KEY]: 'test-vault', [key]: { acceptedTermsVersion: '1' } });
+    usePredictionsStore.getState().resetOnLock();
+    useWalletStore.setState({
+      status: WalletStatus.Ready,
+      currentAccount: { publicKey: mockAccountPublicKey } as never
+    });
+
+    jest.useFakeTimers();
+    const { unmount } = renderHook(() => usePredictionsRuntime({ skipAlerts: true }));
+    try {
+      await act(async () => jest.advanceTimersByTimeAsync(10));
+      expect(usePredictionsStore.getState()).toMatchObject({ prefsHydratedScopeKey: key, acceptedTermsVersion: '1' });
+      expect(attach).toHaveBeenCalledTimes(1);
+
+      await storage.set({ [key]: {} });
+      await act(async () => jest.advanceTimersByTimeAsync(45_000));
+
+      expect(usePredictionsStore.getState().acceptedTermsVersion).toBeUndefined();
+      expect(attach).toHaveBeenCalledTimes(2);
+    } finally {
+      unmount();
+      usePredictionsStore.getState().resetOnLock();
+      useWalletStore.setState({ status, currentAccount });
+      await storage.set({ [key]: undefined, [VAULT_KEY_PASSWORD_STORAGE_KEY]: undefined });
+      jest.useRealTimers();
+      extension.mockRestore();
+    }
   });
 
   it('does not fetch markets or balances with no configured venue', async () => {
@@ -219,7 +315,7 @@ describe('usePredictionsRuntime', () => {
     expect(mockFetchSpot).not.toHaveBeenCalled();
     expect(mockFetchOpenOrders).not.toHaveBeenCalled();
     expect(mockListBurners).not.toHaveBeenCalled();
-    expect(result.current.venueClient).not.toBeNull();
+    expect(result.current.venueClient).toBeNull();
     expect(result.current.marketsError).toBe(false);
   });
 
@@ -254,7 +350,7 @@ describe('usePredictionsRuntime', () => {
   });
 
   it('notifies on held settlements and fresh fills, advancing the cursor without replaying older fills', async () => {
-    mockAccountPublicKey = 'mid1alerts';
+    jest.useFakeTimers();
     const ingestSpy = jest.spyOn(rewardsEngine, 'ingestPredictionsSnapshot').mockImplementation(({ fills }) => ({
       accepted: true,
       acceptedFillPairs: fills.map(({ oid, tid }) => ({ oid, tid })),
@@ -262,39 +358,41 @@ describe('usePredictionsRuntime', () => {
       settlementCandidates: []
     }));
     const started = Date.now();
-    mockFetchSpot.mockResolvedValue({
-      balances: [
-        { coin: 'USDC', total: '20', hold: '0' },
-        { coin: '+1010', total: '5', hold: '0' }
-      ]
-    });
-    mockFetchSettledOutcomes.mockResolvedValue({
-      101: { outcomeId: 101, settledPxBySide: ['1', '0'], settleFractionSide0: 1, winningSide: 0 }
-    });
-    mockFetchUserFillsByTime.mockRejectedValueOnce(new Error('fill history unavailable'));
-
     try {
+      mockAccountPublicKey = 'mid1alerts';
+      mockFetchSpot.mockResolvedValue({
+        balances: [
+          { coin: 'USDC', total: '20', hold: '0' },
+          { coin: '+1010', total: '5', hold: '0' }
+        ]
+      });
+      mockFetchSettledOutcomes.mockResolvedValue({
+        101: { outcomeId: 101, settledPxBySide: ['1', '0'], settleFractionSide0: 1, winningSide: 0 }
+      });
+      mockFetchUserFillsByTime.mockRejectedValueOnce(new Error('fill history unavailable'));
+
       const { result } = renderHook(() => usePredictionsRuntime());
       await waitFor(() => expect(mockFetchUserFillsByTime).toHaveBeenCalledTimes(1));
       const [address] = mockFetchUserFillsByTime.mock.calls[0]! as [string];
       expect(mockShowNotification).toHaveBeenCalledTimes(1);
       expect(mockShowNotification).toHaveBeenCalledWith(
-        301,
+        deterministicNotificationId(`predictions_settled:${mockAccountPublicKey}:${getEffectiveNetworkName()}:101`) %
+          1_000_000_000,
         expect.any(String),
         expect.any(String),
         '/predictions/event/101'
       );
       expect(usePredictionsStore.getState().settledOutcomes[101]?.outcomeId).toBe(101);
 
-      const fill = { coin: '#1010', tid: 22, oid: 32, time: started + 5_000 };
-      mockFetchUserFillsByTime.mockResolvedValue([fill, { ...fill, tid: 23, oid: 33, time: started - 1 }]);
+      const fill = { coin: '#1010', oid: 32, tid: 22, time: started + 5_000 };
+      mockFetchUserFillsByTime.mockResolvedValue([fill, { ...fill, oid: 33, tid: 23, time: started - 1 }]);
       await act(async () => {
         await result.current.refreshSnapshot();
       });
       expect(mockFetchUserFillsByTime).toHaveBeenNthCalledWith(2, address, 0, undefined, expect.any(AbortSignal));
       expect(mockShowNotification).toHaveBeenCalledTimes(2);
       expect(mockShowNotification).toHaveBeenLastCalledWith(
-        32,
+        deterministicNotificationId('predictions:fill:22:101') % 1_000_000_000,
         expect.any(String),
         expect.any(String),
         '/predictions/event/101'
@@ -310,9 +408,20 @@ describe('usePredictionsRuntime', () => {
         undefined,
         expect.any(AbortSignal)
       );
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(ALERT_FILL_COALESCE_WINDOW_MS);
+        await flushAlertsPersistence();
+      });
+
       expect(mockShowNotification).toHaveBeenCalledTimes(2);
+      const scope = buildAlertScopeKey(mockAccountPublicKey, getEffectiveNetworkName());
+      const fills = (useAlertsStore.getState().inboxByScope[scope] ?? []).filter(
+        item => item.kind === 'prediction_fill'
+      );
+      expect(fills).toHaveLength(1);
     } finally {
       ingestSpy.mockRestore();
+      jest.useRealTimers();
     }
   });
 
@@ -326,6 +435,46 @@ describe('usePredictionsRuntime', () => {
     expect(result.current.canOpenPredictions).toBe(true);
     unmount();
     expect(mockResetWs).toHaveBeenCalled();
+  });
+
+  it('can suppress private alert reads without suppressing snapshot refreshes', async () => {
+    mockFetchSpot.mockResolvedValue({
+      balances: [
+        { coin: 'USDC', total: '20', hold: '0' },
+        { coin: '+1010', total: '5', hold: '0', entryNtl: '3' }
+      ]
+    });
+    mockFetchSettledOutcomes.mockResolvedValue({
+      101: {
+        outcomeId: 101,
+        settledPxBySide: ['1', '0'],
+        settleFractionSide0: 1,
+        winningSide: 0,
+        settledAt: 1_700_000_000
+      }
+    });
+
+    const quietRuntime = renderHook(() => usePredictionsRuntime({ skipAlerts: true }));
+    await waitFor(() => {
+      const snapshot = usePredictionsStore.getState().burnerSnapshots[0];
+      expect(snapshot?.activated).toBe(true);
+      expect(snapshot?.spotUsdcUsd).toBe('20');
+      expect(usePredictionsStore.getState().settledOutcomes[101]?.outcomeId).toBe(101);
+    });
+    expect(mockShowNotification).not.toHaveBeenCalled();
+    expect(mockFetchUserFillsByTime).not.toHaveBeenCalled();
+    quietRuntime.unmount();
+
+    mockAccountPublicKey = 'mid1anotheraccount';
+    renderHook(() => usePredictionsRuntime());
+    await waitFor(() => expect(mockFetchUserFillsByTime).toHaveBeenCalledTimes(1));
+    expect(mockShowNotification).toHaveBeenCalledWith(
+      deterministicNotificationId(`predictions_settled:${mockAccountPublicKey}:${getEffectiveNetworkName()}:101`) %
+        1_000_000_000,
+      expect.any(String),
+      expect.any(String),
+      '/predictions/event/101'
+    );
   });
 
   it('prefers client.dispose() on unmount when provided', async () => {
@@ -576,7 +725,8 @@ describe('usePredictionsRuntime', () => {
           new Promise(resolve => {
             resolveBurnersB = resolve;
           })
-      );
+      )
+      .mockResolvedValueOnce([{ index: 0, address: '0x2222222222222222222222222222222222222222' }]);
 
     active = true;
     const switchHook = renderHook(() => usePredictionsRuntime(), {
@@ -809,12 +959,16 @@ describe('usePredictionsRuntime', () => {
 
       // Switching activeBurnerIndex when burnerSnapshots[1] is cleared triggers active-burner snapshot hydration
       mockFetchCh.mockClear();
+      mockReconcilePendingOrders.mockClear();
       act(() => {
         const prev0 = usePredictionsStore.getState().burnerSnapshots[0];
         usePredictionsStore.setState({ burnerSnapshots: prev0 ? { 0: prev0 } : {} });
         usePredictionsStore.getState().setActiveBurner(1);
       });
       await waitFor(() => expect(mockFetchCh).toHaveBeenCalledTimes(1));
+      await waitFor(() =>
+        expect(mockReconcilePendingOrders).toHaveBeenCalledWith('0x3333333333333333333333333333333333333333')
+      );
       hook.unmount();
     } finally {
       jest.useRealTimers();
@@ -1033,6 +1187,54 @@ describe('usePredictionsRuntime', () => {
       hook.unmount();
     } finally {
       ingestSpy.mockRestore();
+      jest.useRealTimers();
+    }
+  });
+
+  it('fetches public markets without accountPublicKey in publicOnly mode while suppressing burner listing, snapshot hydration/polling, and order reconciliation', async () => {
+    jest.useFakeTimers();
+    try {
+      mockAccountPublicKey = '';
+      const hydratePrefsSpy = jest.spyOn(usePredictionsStore.getState(), 'hydratePrefs');
+      const emptyAcctHook = renderHook(() => usePredictionsRuntime({ publicOnly: true }));
+      await waitFor(() => expect(mockFetchMarkets).toHaveBeenCalledTimes(1));
+      expect(hydratePrefsSpy).not.toHaveBeenCalled();
+      hydratePrefsSpy.mockRestore();
+      expect(mockListBurners).not.toHaveBeenCalled();
+      expect(mockFetchCh).not.toHaveBeenCalled();
+      expect(mockReconcilePendingOrders).not.toHaveBeenCalled();
+      emptyAcctHook.unmount();
+
+      jest.clearAllMocks();
+      mockAccountPublicKey = 'mid1acct';
+      act(() => {
+        usePredictionsStore.setState({
+          loaded: true,
+          acceptedTermsVersion: '1',
+          hasAnyExposure: true,
+          hasRestoredBurners: true,
+          burners: [{ index: 0, address: '0x1111111111111111111111111111111111111111', alias: 'Main', createdAt: 1 }],
+          activeBurnerIndex: 0,
+          burnerSnapshots: {}
+        });
+      });
+
+      const optedInPublicHook = renderHook(() => usePredictionsRuntime({ publicOnly: true, skipAlerts: true }));
+      await waitFor(() => expect(mockFetchMarkets).toHaveBeenCalledTimes(1));
+
+      await act(async () => {
+        await optedInPublicHook.result.current.refreshSnapshot(0, undefined, { force: true });
+        jest.advanceTimersByTime(15_000);
+        await Promise.resolve();
+      });
+
+      expect(mockFetchMarkets.mock.calls.length).toBeGreaterThanOrEqual(2);
+      expect(mockListBurners).not.toHaveBeenCalled();
+      expect(mockFetchCh).not.toHaveBeenCalled();
+      expect(mockFetchSpot).not.toHaveBeenCalled();
+      expect(mockReconcilePendingOrders).not.toHaveBeenCalled();
+      optedInPublicHook.unmount();
+    } finally {
       jest.useRealTimers();
     }
   });
@@ -1777,6 +1979,609 @@ describe('usePredictionsRuntime', () => {
     } finally {
       ingestSpy.mockRestore();
       mockPredictionsApiUrl = 'https://api.example';
+    }
+  });
+
+  it('defers predictionsListBurners when PageActiveContext is false across account switches until active', async () => {
+    let isActive = false;
+    const Wrapper = ({ active, children }: { active: boolean; children: React.ReactNode }) =>
+      React.createElement(PageActiveContext.Provider, { value: active }, children);
+
+    const hook = renderHook(() => usePredictionsRuntime(), {
+      wrapper: ({ children }) => React.createElement(Wrapper, { active: isActive, children })
+    });
+    expect(mockListBurners).not.toHaveBeenCalled();
+
+    mockAccountPublicKey = 'mid1other';
+    hook.rerender();
+    expect(mockListBurners).not.toHaveBeenCalled();
+
+    isActive = true;
+    hook.rerender();
+    await waitFor(() => expect(mockListBurners).toHaveBeenCalledWith('mid1other'));
+    hook.unmount();
+  });
+
+  it('skips venueClient and hydratePrefs when inactive or geo-blocked publicOnly and disposes shared client on deactivation', async () => {
+    mockDispose = jest.fn();
+    const hydratePrefsSpy = jest.spyOn(usePredictionsStore.getState(), 'hydratePrefs');
+    try {
+      // 1. Inactive publicOnly runtime (e.g. hidden tab or non-Pulse lens) allocates zero client & runs zero hydratePrefs / setCloseOnly
+      act(() => usePredictionsStore.getState().setCloseOnly(true));
+      const inactiveHook = renderHook(() =>
+        usePredictionsRuntime({ active: false, publicOnly: true, skipAlerts: true })
+      );
+      expect(inactiveHook.result.current.venueClient).toBeNull();
+      expect(mockCreateVenueClient).not.toHaveBeenCalled();
+      expect(hydratePrefsSpy).not.toHaveBeenCalled();
+      expect(usePredictionsStore.getState().closeOnly).toBe(true);
+      inactiveHook.unmount();
+      act(() => usePredictionsStore.getState().setCloseOnly(false));
+
+      // 2. Geo-blocked publicOnly runtime allocates zero client & runs zero hydratePrefs even with active=true
+      mockCanOpenPredictions = false;
+      const geoBlockedPublicHook = renderHook(() =>
+        usePredictionsRuntime({ active: true, publicOnly: true, skipAlerts: true })
+      );
+      expect(geoBlockedPublicHook.result.current.venueClient).toBeNull();
+      expect(mockCreateVenueClient).not.toHaveBeenCalled();
+      expect(hydratePrefsSpy).not.toHaveBeenCalled();
+      geoBlockedPublicHook.unmount();
+
+      // 3. Recovery private runtime (publicOnly=false) keeps venueClient working even when canOpenPredictions is false
+      const recoveryHook = renderHook(() => usePredictionsRuntime());
+      await waitFor(() => expect(mockCreateVenueClient).toHaveBeenCalledTimes(1));
+      expect(recoveryHook.result.current.venueClient).not.toBeNull();
+      recoveryHook.unmount();
+      expect(mockDispose).toHaveBeenCalledTimes(1);
+
+      // 4. Active -> inactive transition disposes the shared client cleanly instead of pinning it forever
+      mockCreateVenueClient.mockClear();
+      mockFetchMarkets.mockClear();
+      mockDispose.mockClear();
+      hydratePrefsSpy.mockClear();
+      mockCanOpenPredictions = true;
+      let isActive = true;
+      const toggleHook = renderHook(() =>
+        usePredictionsRuntime({ active: isActive, publicOnly: true, skipAlerts: true })
+      );
+      await waitFor(() => expect(mockFetchMarkets).toHaveBeenCalledTimes(1));
+      expect(hydratePrefsSpy).not.toHaveBeenCalled();
+      expect(mockCreateVenueClient).toHaveBeenCalledTimes(1);
+
+      isActive = false;
+      toggleHook.rerender();
+      expect(toggleHook.result.current.venueClient).toBeNull();
+      expect(mockDispose).toHaveBeenCalledTimes(1);
+      toggleHook.unmount();
+    } finally {
+      hydratePrefsSpy.mockRestore();
+    }
+  });
+
+  it('does not wipe populated private burner state on account transitions from publicOnly or inactive runtimes', () => {
+    act(() => {
+      usePredictionsStore.setState({
+        loaded: true,
+        burners: [{ index: 0, address: '0x1111111111111111111111111111111111111111', alias: 'Main', createdAt: 1 }],
+        activeBurnerIndex: 0
+      });
+    });
+
+    mockAccountPublicKey = '';
+    const publicHook = renderHook(() => usePredictionsRuntime({ active: true, publicOnly: true, skipAlerts: true }));
+    mockAccountPublicKey = 'mid1acct';
+    publicHook.rerender();
+    expect(usePredictionsStore.getState().loaded).toBe(true);
+    expect(usePredictionsStore.getState().burners).toHaveLength(1);
+    publicHook.unmount();
+
+    const Wrapper = ({ active, children }: { active: boolean; children: React.ReactNode }) =>
+      React.createElement(PageActiveContext.Provider, { value: active }, children);
+    const inactiveHook = renderHook(() => usePredictionsRuntime(), {
+      wrapper: ({ children }) => React.createElement(Wrapper, { active: false, children })
+    });
+    mockAccountPublicKey = 'mid1other';
+    inactiveHook.rerender();
+    expect(usePredictionsStore.getState().loaded).toBe(true);
+    expect(usePredictionsStore.getState().burners).toHaveLength(1);
+    inactiveHook.unmount();
+  });
+
+  it('runs full-runtime initial refreshSnapshot and interval polling even when a publicOnly poller is already active or mounts second', async () => {
+    jest.useFakeTimers();
+    try {
+      act(() => {
+        usePredictionsStore.setState({
+          loaded: true,
+          burners: [{ index: 0, address: '0x1111111111111111111111111111111111111111', alias: 'Main', createdAt: 1 }],
+          activeBurnerIndex: 0,
+          burnerSnapshots: {}
+        });
+      });
+
+      const publicFirst = renderHook(() => usePredictionsRuntime({ active: true, publicOnly: true, skipAlerts: true }));
+      await waitFor(() => expect(mockFetchMarkets).toHaveBeenCalledTimes(1));
+      expect(mockFetchCh).not.toHaveBeenCalled();
+
+      const fullRuntime = renderHook(() => usePredictionsRuntime());
+      await waitFor(() => expect(mockFetchCh).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(usePredictionsStore.getState().burnerSnapshots[0]?.spotUsdcUsd).toBe('20'));
+
+      // Mount another publicOnly hook AFTER fullRuntime so callbacks tail is publicOnly; 15s tick must still poll snapshot!
+      const publicSecond = renderHook(() =>
+        usePredictionsRuntime({ active: true, publicOnly: true, skipAlerts: true })
+      );
+      mockFetchCh.mockClear();
+
+      await act(async () => {
+        jest.advanceTimersByTime(15_000);
+        await Promise.resolve();
+      });
+      expect(mockFetchCh).toHaveBeenCalledTimes(1);
+
+      publicSecond.unmount();
+      fullRuntime.unmount();
+      publicFirst.unmount();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('reuses one shared PredictionVenueClient without WS teardown across parent/child Pulse and Predictions handoffs', async () => {
+    jest.useFakeTimers();
+    const startTimer = jest.spyOn(globalThis, 'setInterval');
+    const clearTimer = jest.spyOn(globalThis, 'clearInterval');
+    mockDispose = jest.fn();
+    const hydratePrefsSpy = jest.spyOn(usePredictionsStore.getState(), 'hydratePrefs');
+    try {
+      const HandoffHarness = ({ showChild }: { showChild: boolean }) => {
+        const parent = usePredictionsRuntime({ active: !showChild, publicOnly: true, skipAlerts: true });
+        const child = usePredictionsRuntime({ active: showChild });
+        return { parent, child };
+      };
+
+      const { rerender, unmount } = renderHook(({ showChild }) => HandoffHarness({ showChild }), {
+        initialProps: { showChild: false }
+      });
+
+      await waitFor(() => expect(mockCreateVenueClient).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(mockFetchMarkets).toHaveBeenCalledTimes(1));
+      expect(mockDispose).not.toHaveBeenCalled();
+      expect(mockResetWs).not.toHaveBeenCalled();
+
+      const initialMarketPoller = startTimer.mock.calls.findIndex(([, delay]) => delay === 15_000);
+      expect(initialMarketPoller).toBeGreaterThanOrEqual(0);
+      const initialTimer = startTimer.mock.results[initialMarketPoller]!.value;
+      rerender({ showChild: true });
+      expect(clearTimer).toHaveBeenCalledWith(initialTimer);
+      await waitFor(() => expect(hydratePrefsSpy).toHaveBeenCalledTimes(1));
+      expect(mockCreateVenueClient).toHaveBeenCalledTimes(1);
+      expect(mockDispose).not.toHaveBeenCalled();
+      expect(mockResetWs).not.toHaveBeenCalled();
+
+      rerender({ showChild: false });
+      await Promise.resolve();
+      expect(mockCreateVenueClient).toHaveBeenCalledTimes(1);
+      expect(mockDispose).not.toHaveBeenCalled();
+      expect(mockResetWs).not.toHaveBeenCalled();
+      expect(hydratePrefsSpy).toHaveBeenCalledTimes(1);
+
+      unmount();
+      await Promise.resolve();
+      expect(mockDispose).toHaveBeenCalledTimes(1);
+    } finally {
+      hydratePrefsSpy.mockRestore();
+      startTimer.mockRestore();
+      clearTimer.mockRestore();
+      jest.useRealTimers();
+    }
+  });
+
+  it('resets the idle Predictions socket before the next account polls during a route handoff', async () => {
+    const { rerender } = renderHook(
+      ({ showChild }: { showChild: boolean }) => {
+        usePredictionsRuntime({ active: !showChild, publicOnly: true, skipAlerts: true });
+        usePredictionsRuntime({ active: showChild });
+      },
+      { initialProps: { showChild: false } }
+    );
+    await waitFor(() => expect(usePredictionsStore.getState().markets).toHaveLength(1));
+    expect(mockResetWs).not.toHaveBeenCalled();
+
+    mockAccountPublicKey = 'mid1nextaccount';
+    rerender({ showChild: true });
+
+    await waitFor(() => expect(mockFetchMarkets).toHaveBeenCalledTimes(2));
+    expect(mockResetWs).toHaveBeenCalledTimes(1);
+    expect(mockResetWs.mock.invocationCallOrder[0]).toBeLessThan(mockFetchMarkets.mock.invocationCallOrder[1]!);
+  });
+
+  it('discards an old settlement across a network switch and alerts once in each network scope', async () => {
+    mockAccountPublicKey = 'mid1samewallet';
+    mockAlertsNetwork = 'testnet';
+    const testnetScope = buildAlertScopeKey(mockAccountPublicKey, 'testnet');
+    const mainnetScope = buildAlertScopeKey(mockAccountPublicKey, 'mainnet');
+    const inbox = (scope: string) => useAlertsStore.getState().inboxByScope[scope] ?? [];
+    const settlement = {
+      101: { outcomeId: 101, settledPxBySide: ['1', '0'], settleFractionSide0: 1, winningSide: 0 }
+    };
+    const route = '/predictions/event/101';
+    useAlertsStore.getState().reset();
+    registerPlatformNotificationSink(null);
+    mockFetchSpot.mockResolvedValue({ balances: [{ coin: '+1010', total: '5', hold: '0' }] });
+    mockFetchSettledOutcomes.mockResolvedValue({});
+    const view = renderHook(() => usePredictionsRuntime());
+    let finishOldSettlement!: (result: typeof settlement) => void;
+    const oldSettlement = new Promise<typeof settlement>(resolve => {
+      finishOldSettlement = resolve;
+    });
+
+    try {
+      await waitFor(() => expect(mockFetchUserFillsByTime).toHaveBeenCalledTimes(1));
+      expect(mockFetchSettledOutcomes).toHaveBeenCalledTimes(1);
+      expect(mockShowNotification).not.toHaveBeenCalled();
+      mockFetchSettledOutcomes.mockReturnValueOnce(oldSettlement);
+      let oldRefresh!: Promise<void>;
+      await act(async () => {
+        oldRefresh = view.result.current.refreshSnapshot(undefined, undefined, { force: true });
+      });
+      await waitFor(() => expect(mockFetchSettledOutcomes).toHaveBeenCalledTimes(2));
+
+      mockAlertsNetwork = 'mainnet';
+      view.rerender();
+      expect(getEffectiveNetworkName()).toBe('mainnet');
+      await act(async () => {
+        finishOldSettlement(settlement);
+        await oldRefresh;
+      });
+      expect(inbox(mainnetScope)).toEqual([]);
+      expect(inbox(testnetScope)).toEqual([]);
+      expect(mockShowNotification).not.toHaveBeenCalled();
+      expect(usePredictionsStore.getState().settledOutcomes[101]).toBeUndefined();
+
+      mockFetchSettledOutcomes.mockResolvedValue(settlement);
+      await act(async () => {
+        await view.result.current.refreshSnapshot(undefined, undefined, { force: true });
+      });
+      await waitFor(() => expect(inbox(mainnetScope)).toHaveLength(1));
+      expect(inbox(testnetScope)).toEqual([]);
+
+      mockAlertsNetwork = 'testnet';
+      view.rerender();
+      expect(getEffectiveNetworkName()).toBe('testnet');
+      await act(async () => {
+        await view.result.current.refreshSnapshot(undefined, undefined, { force: true });
+      });
+      await waitFor(() => expect(inbox(testnetScope)).toHaveLength(1));
+      await act(async () => {
+        await view.result.current.refreshSnapshot(undefined, undefined, { force: true });
+      });
+
+      expect(inbox(mainnetScope)).toEqual([
+        expect.objectContaining({
+          accountPublicKey: mockAccountPublicKey,
+          dedupKey: `predictions_settled:${mockAccountPublicKey}:mainnet:101`,
+          kind: 'prediction_settled',
+          network: 'mainnet',
+          route
+        })
+      ]);
+      expect(inbox(testnetScope)).toEqual([
+        expect.objectContaining({
+          accountPublicKey: mockAccountPublicKey,
+          dedupKey: `predictions_settled:${mockAccountPublicKey}:testnet:101`,
+          kind: 'prediction_settled',
+          network: 'testnet',
+          route
+        })
+      ]);
+      const [mainnetAlert] = inbox(mainnetScope);
+      const [testnetAlert] = inbox(testnetScope);
+      expect(mainnetAlert!.notificationId).not.toBe(testnetAlert!.notificationId);
+      expect(mockShowNotification.mock.calls.map(([notificationId]) => notificationId)).toEqual([
+        mainnetAlert!.notificationId % 1_000_000_000,
+        testnetAlert!.notificationId % 1_000_000_000
+      ]);
+    } finally {
+      view.unmount();
+      finishOldSettlement(settlement);
+      mockAlertsNetwork = undefined;
+      useAlertsStore.getState().reset();
+    }
+  });
+
+  it('discards a Predictions runtime quote after the endpoint changes before React cleanup', async () => {
+    const snapshot = await mockFetchMarkets();
+    const staleOutcomeId = 202;
+    const staleQuote = { ...snapshot, outcomes: [{ ...snapshot.outcomes[0], outcomeId: staleOutcomeId }] };
+    const writtenOutcomes: number[] = [];
+    const unsubscribe = usePredictionsStore.subscribe(
+      state => state.markets,
+      markets => writtenOutcomes.push(...markets.map(market => market.outcomeId))
+    );
+    mockFetchMarkets.mockClear();
+    let resolveMarkets!: (result: typeof snapshot) => void;
+    mockFetchMarkets.mockReturnValueOnce(new Promise(resolve => (resolveMarkets = resolve)));
+    const view = renderHook(() => usePredictionsRuntime());
+    try {
+      await waitFor(() => expect(mockFetchMarkets).toHaveBeenCalledTimes(1));
+      mockPredictionsApiUrl = 'https://replacement.example';
+      await act(async () => {
+        resolveMarkets(staleQuote);
+      });
+      expect(writtenOutcomes).not.toContain(staleOutcomeId);
+
+      view.rerender();
+      await waitFor(() => expect(usePredictionsStore.getState().markets[0]?.outcomeId).toBe(101));
+      expect(mockFetchMarkets).toHaveBeenCalledTimes(2);
+    } finally {
+      unsubscribe();
+      view.unmount();
+    }
+  });
+
+  it('keeps the accepted settlement in its inbox without an OS fallback after a network switch', async () => {
+    mockAccountPublicKey = 'mid1fallbackwallet';
+    mockAlertsNetwork = 'testnet';
+    const testnetScope = buildAlertScopeKey(mockAccountPublicKey, 'testnet');
+    useAlertsStore.getState().reset();
+    registerPlatformNotificationSink(null);
+    mockFetchSpot.mockResolvedValue({ balances: [{ coin: '+1010', total: '5', hold: '0' }] });
+    mockFetchSettledOutcomes.mockResolvedValue({
+      101: { outcomeId: 101, settledPxBySide: ['1', '0'], settleFractionSide0: 1, winningSide: 0 }
+    });
+    const unsubscribe = useAlertsStore.subscribe(state => {
+      if (state.inboxByScope[testnetScope]?.length) mockAlertsNetwork = 'mainnet';
+    });
+    const view = renderHook(() => usePredictionsRuntime());
+    try {
+      await waitFor(() => expect(useAlertsStore.getState().inboxByScope[testnetScope]).toHaveLength(1));
+      expect(getEffectiveNetworkName()).toBe('mainnet');
+      expect(mockShowNotification).not.toHaveBeenCalled();
+    } finally {
+      view.unmount();
+      unsubscribe();
+      mockAlertsNetwork = undefined;
+      useAlertsStore.getState().reset();
+    }
+  });
+
+  it('suppresses the on-tab settlement fallback after off-tab delivery in the same wallet scope', async () => {
+    mockAccountPublicKey = 'mid1settlement';
+    const network = getEffectiveNetworkName();
+    const scope = buildAlertScopeKey(mockAccountPublicKey, network);
+    const outcomeId = 101;
+    const identity = `predictions_settled:${mockAccountPublicKey}:${network}:${outcomeId}`;
+    const route = `/predictions/event/${outcomeId}`;
+    useAlertsStore.getState().reset();
+    registerPlatformNotificationSink(null);
+    mockFetchSpot.mockResolvedValue({ balances: [{ coin: '+1010', total: '5', hold: '0' }] });
+    mockFetchSettledOutcomes.mockResolvedValue({
+      [outcomeId]: { outcomeId, settledPxBySide: ['1', '0'], settleFractionSide0: 1, winningSide: 0 }
+    });
+    const input = {
+      entityKey: identity,
+      dedupKey: identity,
+      kind: 'prediction_settled' as const,
+      category: 'predictions' as const,
+      severity: 'normal' as const,
+      accountPublicKey: mockAccountPublicKey,
+      network,
+      redactedTitle: 'Prediction market settled',
+      redactedBody: 'Open Bread to check the outcome',
+      detailedTitle: 'Outcome settled',
+      detailedBody: 'Review the settlement',
+      route,
+      cooldownMs: 365 * 24 * 60 * 60 * 1000
+    };
+    await expect(dispatchAlertEvent(input)).resolves.toMatchObject({ status: 'dispatched' });
+    const { unmount } = renderHook(() => usePredictionsRuntime());
+
+    try {
+      await waitFor(() => expect(mockFetchUserFillsByTime).toHaveBeenCalled());
+      expect(usePredictionsStore.getState().settledOutcomes[outcomeId]?.outcomeId).toBe(outcomeId);
+      expect(useAlertsStore.getState().inboxByScope[scope]).toHaveLength(1);
+      expect(mockShowNotification).not.toHaveBeenCalled();
+    } finally {
+      unmount();
+      useAlertsStore.getState().reset();
+    }
+  });
+
+  it('alerts the same settled outcome once for each wallet account', async () => {
+    const accountA = 'mid1settleA';
+    const accountB = 'mid1settleB';
+    mockAccountPublicKey = accountA;
+    mockAlertsNetwork = 'testnet';
+    const network = 'testnet';
+    const scopeA = buildAlertScopeKey(accountA, network);
+    const scopeB = buildAlertScopeKey(accountB, network);
+    const settlement = {
+      101: { outcomeId: 101, settledPxBySide: ['1', '0'], settleFractionSide0: 1, winningSide: 0 }
+    };
+    const inbox = (scope: string) => useAlertsStore.getState().inboxByScope[scope] ?? [];
+    useAlertsStore.getState().reset();
+    registerPlatformNotificationSink(null);
+    mockFetchSpot.mockResolvedValue({ balances: [{ coin: '+1010', total: '5', hold: '0' }] });
+    mockFetchSettledOutcomes.mockResolvedValue(settlement);
+    const view = renderHook(() => usePredictionsRuntime());
+
+    try {
+      await waitFor(() => expect(inbox(scopeA)).toHaveLength(1));
+      mockAccountPublicKey = accountB;
+      view.rerender();
+      await waitFor(() => expect(inbox(scopeB)).toHaveLength(1));
+      await act(async () => {
+        await view.result.current.refreshSnapshot(undefined, undefined, { force: true });
+      });
+
+      expect(inbox(scopeA)).toEqual([
+        expect.objectContaining({
+          accountPublicKey: accountA,
+          dedupKey: `predictions_settled:${accountA}:${network}:101`,
+          kind: 'prediction_settled',
+          network,
+          route: '/predictions/event/101'
+        })
+      ]);
+      expect(inbox(scopeB)).toEqual([
+        expect.objectContaining({
+          accountPublicKey: accountB,
+          dedupKey: `predictions_settled:${accountB}:${network}:101`,
+          kind: 'prediction_settled',
+          network,
+          route: '/predictions/event/101'
+        })
+      ]);
+      for (const item of [...inbox(scopeA), ...inbox(scopeB)]) {
+        const copy = `${item.redactedTitle}${item.redactedBody}${item.detailedTitle}${item.detailedBody}`;
+        expect(copy).not.toContain(accountA);
+        expect(copy).not.toContain(accountB);
+      }
+      const [alertA] = inbox(scopeA);
+      const [alertB] = inbox(scopeB);
+      expect(alertA!.notificationId).not.toBe(alertB!.notificationId);
+      expect(mockShowNotification.mock.calls.map(([notificationId]) => notificationId)).toEqual([
+        alertA!.notificationId % 1_000_000_000,
+        alertB!.notificationId % 1_000_000_000
+      ]);
+    } finally {
+      view.unmount();
+      mockAlertsNetwork = undefined;
+      useAlertsStore.getState().reset();
+    }
+  });
+
+  it('does not deliver a buffered Predictions fill after the network changes on the same endpoint', async () => {
+    jest.useFakeTimers();
+    mockAccountPublicKey = 'mid1bufferedfill';
+    mockAlertsNetwork = 'testnet';
+    const scope = buildAlertScopeKey(mockAccountPublicKey, 'testnet');
+    const sink = jest.fn();
+    useAlertsStore.getState().reset();
+    useAlertsStore.setState({ hydrated: true });
+    registerPlatformNotificationSink(sink);
+    const firstFill = {
+      tid: 10001,
+      coin: '#1010',
+      px: '0.52',
+      sz: '10',
+      side: 'B',
+      time: Date.now() + 100,
+      dir: 'Buy Yes',
+      closedPnl: '0'
+    };
+    mockFetchUserFillsByTime.mockResolvedValueOnce([
+      firstFill,
+      { ...firstFill, tid: 10002, time: firstFill.time + 100 }
+    ]);
+    const view = renderHook(() => usePredictionsRuntime());
+    try {
+      await waitFor(() => expect(sink).toHaveBeenCalledTimes(1));
+      expect(useAlertsStore.getState().inboxByScope[scope]).toHaveLength(1);
+      mockAlertsNetwork = 'mainnet';
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(4_100);
+      });
+      expect(sink).toHaveBeenCalledTimes(1);
+      expect(useAlertsStore.getState().inboxByScope[scope]).toHaveLength(1);
+    } finally {
+      view.unmount();
+      registerPlatformNotificationSink(null);
+      useAlertsStore.getState().reset();
+      jest.useRealTimers();
+    }
+  });
+
+  it('coalesces multi-fill prediction alerts inside the 4s coalescing window into a single summary notification', async () => {
+    jest.useFakeTimers();
+    mockAccountPublicKey = 'mid1coalescedfills';
+    const { useAlertsStore } = require('lib/alerts/store');
+    const { registerPlatformNotificationSink } = require('lib/alerts/dispatcher');
+    const sink = jest.fn();
+    registerPlatformNotificationSink(sink);
+    try {
+      useAlertsStore.setState({ hydrated: true });
+      const baseNow = Date.now();
+      mockFetchUserFillsByTime.mockResolvedValueOnce([
+        {
+          tid: 1001,
+          coin: '#1010',
+          px: '0.52',
+          sz: '10',
+          side: 'B',
+          time: baseNow + 100,
+          dir: 'Buy Yes',
+          closedPnl: '0'
+        },
+        {
+          tid: 1002,
+          coin: '#1010',
+          px: '0.54',
+          sz: '15',
+          side: 'B',
+          time: baseNow + 200,
+          dir: 'Buy Yes',
+          closedPnl: '0'
+        },
+        {
+          tid: 1003,
+          coin: '#1010',
+          px: '0.56',
+          sz: '20',
+          side: 'B',
+          time: baseNow + 300,
+          dir: 'Buy Yes',
+          closedPnl: '0'
+        }
+      ]);
+
+      const hook = renderHook(() => usePredictionsRuntime());
+      await waitFor(() => expect(mockFetchUserFillsByTime).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        for (let i = 0; i < 6; i++) await Promise.resolve();
+      });
+
+      // Immediate leading edge fires once; remaining 2 fills batch after the 4s window
+      expect(sink).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        jest.advanceTimersByTime(4_100);
+        for (let i = 0; i < 6; i++) await Promise.resolve();
+      });
+      expect(sink).toHaveBeenCalledTimes(2);
+      registerPlatformNotificationSink(null);
+      mockShowNotification.mockClear();
+      hook.unmount();
+
+      // Verify fallback path redacts OS copy in private mode when no platform sink is registered
+      useAlertsStore.getState().setPreferences({ privacyMode: 'private' });
+      const baseNow2 = Date.now() + 20_000;
+      mockFetchUserFillsByTime.mockResolvedValueOnce([
+        {
+          tid: 1099,
+          coin: '#1010',
+          px: '0.60',
+          sz: '12',
+          side: 'B',
+          time: baseNow2 + 100,
+          dir: 'Buy Yes',
+          closedPnl: '0'
+        }
+      ]);
+      const hook2 = renderHook(() => usePredictionsRuntime());
+      await waitFor(() => expect(mockShowNotification).toHaveBeenCalled());
+      expect(mockShowNotification).toHaveBeenCalledWith(
+        expect.any(Number),
+        'Bread',
+        'An order was filled.',
+        '/predictions/event/101'
+      );
+      hook2.unmount();
+    } finally {
+      registerPlatformNotificationSink(null);
+      jest.useRealTimers();
     }
   });
 });

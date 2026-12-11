@@ -161,6 +161,19 @@ it('withholds the previous identity while the wallet is no longer ready', () => 
   expect(header.outerHTML).not.toContain('Testnet');
 });
 
+it('keeps the Home target large enough and returns to Home', () => {
+  render(
+    <Dialog.Root>
+      <CommandHeader scope={personalScope} />
+    </Dialog.Root>
+  );
+
+  const home = screen.getByRole('button', { name: 'appName' });
+  expect(home).toHaveClass('min-h-11');
+  fireEvent.click(home);
+  expect(navigate).toHaveBeenCalledWith('/');
+});
+
 it('renders the top-right Activity button with unread badge and navigates to /history', () => {
   mockHasUnreadActivity = true;
   render(
@@ -276,4 +289,18 @@ it('hides command-rewards-pill after hydration when rewards are disabled or a cu
     </Dialog.Root>
   );
   expect(screen.queryByTestId('command-rewards-pill')).toBeNull();
+});
+
+it('renders the top-right Alerts bell and navigates to /alerts', () => {
+  render(
+    <Dialog.Root>
+      <CommandHeader scope={personalScope} />
+    </Dialog.Root>
+  );
+
+  const bellBtn = screen.getByTestId('home-alerts-bell');
+  expect(bellBtn).toBeInTheDocument();
+
+  fireEvent.click(bellBtn);
+  expect(navigate).toHaveBeenCalledWith('/alerts', undefined, undefined);
 });

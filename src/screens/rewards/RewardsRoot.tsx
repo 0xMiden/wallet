@@ -56,6 +56,7 @@ import { SeasonRecapDrawer } from './SeasonRecapDrawer';
 import { SeasonShareDrawer } from './SeasonShareCard';
 import { formatRewardsPoints, useRewardsFeeVisibility } from './tier-styles';
 import { useRewardsPrivacyHidden } from './useRewardsPrivacyHidden';
+import { useRewardsSeason } from './useRewardsSeason';
 
 const VALID_TABS = new Set<RewardsTab>(['overview', 'quests', 'tiers', 'badges']);
 const MAX_CONCURRENT_BURSTS = 3;
@@ -112,12 +113,17 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
   const prefs = useRewardsStore(s => s.prefs);
   const effectiveFeeTierId = useRewardsStore(selectEffectiveFeeTierId);
   const rewardsDataVisible = isMainnet && isHydrated;
-  const projectedState = rewardsDataVisible ? state : null;
-  const projectedReceipts = rewardsDataVisible ? receipts : EMPTY_RECEIPTS;
-  const projectedQuests = rewardsDataVisible ? quests : EMPTY_QUESTS;
+  const visibleState = rewardsDataVisible ? state : null;
+  const {
+    projection: { currentState },
+    readCurrent
+  } = useRewardsSeason(visibleState, rewardsDataVisible);
+  const seasonDataVisible = rewardsDataVisible && visibleState === currentState;
+  const projectedReceipts = seasonDataVisible ? receipts : EMPTY_RECEIPTS;
+  const projectedQuests = seasonDataVisible ? quests : EMPTY_QUESTS;
   const projectedPending = rewardsDataVisible ? pending : EMPTY_PENDING;
   const projectedArchives = rewardsDataVisible ? archives : EMPTY_ARCHIVES;
-  const projectedFeeTierId = rewardsDataVisible ? effectiveFeeTierId : 'starter';
+  const projectedFeeTierId = seasonDataVisible ? effectiveFeeTierId : 'starter';
   const setPrefs = useRewardsStore(s => s.setPrefs);
   const setNotificationsEnabled = useRewardsStore(s => s.setNotificationsEnabled);
 
@@ -315,22 +321,25 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
     scheduleTimer('tier-up-dismiss', () => setActiveTierUp(null), TIER_UP_AUTO_DISMISS_MS);
   }, [activeTierUp, tierUpHovered, scheduleTimer, clearTimer]);
 
+  const activeSeasonId = visibleState?.seasonId;
+  const recapNowMs = visibleState && Math.max(visibleState.updatedAt, visibleState.highWaterNowMs);
   const unseenArchive = useMemo(() => {
     if (activeTierUp) return null;
-    const latest = projectedArchives.reduce<SeasonArchive | undefined>(
-      (newest, archive) =>
-        !newest ||
-        archive.seasonNumber > newest.seasonNumber ||
-        (archive.seasonNumber === newest.seasonNumber && archive.archivedAt > newest.archivedAt)
-          ? archive
-          : newest,
-      undefined
-    );
+    const latest = projectedArchives.reduce<SeasonArchive | undefined>((newest, archive) => {
+      if (archive.seasonId === activeSeasonId || (recapNowMs !== null && archive.endsAt > recapNowMs)) {
+        return newest;
+      }
+      return !newest ||
+        archive.endsAt > newest.endsAt ||
+        (archive.endsAt === newest.endsAt && archive.archivedAt > newest.archivedAt)
+        ? archive
+        : newest;
+    }, undefined);
     if (!latest) return null;
     if (prefs.lastSeenRecapSeasonId === latest.seasonId) return null;
     if (dismissedRecapId === latest.seasonId) return null;
     return latest;
-  }, [activeTierUp, projectedArchives, prefs.lastSeenRecapSeasonId, dismissedRecapId]);
+  }, [activeTierUp, activeSeasonId, recapNowMs, projectedArchives, prefs.lastSeenRecapSeasonId, dismissedRecapId]);
 
   const handleTabChange = useCallback(
     (nextTab: RewardsTab) => {
@@ -343,8 +352,9 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
   const runClaimQuest = useCallback(
     async (entry: QueuedQuestClaim) => {
       const { claimKey, origin, token } = entry;
+      const stillCurrent = () => claimCanCommit(entry) && readCurrent().currentState === visibleState;
       try {
-        if (!claimCanCommit(entry)) return;
+        if (!stillCurrent()) return;
         entry.dispatched = true;
         setClaimFeedback(null);
 
@@ -357,7 +367,7 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
           before.quests.find(q => questClaimKey(q) === claimKey) ?? quests.find(q => questClaimKey(q) === claimKey);
 
         const ok = await rewardsEngine.claimQuest(claimKey);
-        if (!claimCanCommit(entry)) return;
+        if (!stillCurrent()) return;
 
         if (!ok) {
           void hapticError();
@@ -449,14 +459,25 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
         const tierLabel = formatRewardsTierLabel(nextTierId, t);
         setLastClaimAnnouncement({ pointsAwarded, tierLabel, upgradedTier });
       } catch {
-        if (!claimCanCommit(entry)) return;
+        if (!stillCurrent()) return;
         void hapticError();
         setClaimFeedback({ tone: 'negative', text: t('rewardsQuestClaimFailed') });
       } finally {
         releaseLocalClaim(claimKey, token);
       }
     },
-    [claimCanCommit, clearTimer, isMainnet, quests, reduceMotion, releaseLocalClaim, scheduleTimer, t]
+    [
+      claimCanCommit,
+      clearTimer,
+      isMainnet,
+      quests,
+      readCurrent,
+      reduceMotion,
+      releaseLocalClaim,
+      scheduleTimer,
+      t,
+      visibleState
+    ]
   );
 
   const handleClaimQuest = useCallback(
@@ -618,7 +639,7 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
       </div>
 
       <TierUpBanner
-        tierUp={activeTierUp}
+        tierUp={seasonDataVisible ? activeTierUp : null}
         isMainnet={isMainnet}
         feeVisibility={feeVisibility}
         onShare={() => setShareOpen(true)}
@@ -645,7 +666,7 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
         <>
           {tab === 'overview' && (
             <RewardsOverviewTab
-              state={projectedState}
+              state={visibleState}
               effectiveFeeTierId={projectedFeeTierId}
               receipts={projectedReceipts}
               quests={projectedQuests}
@@ -666,7 +687,7 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
           {tab === 'quests' && (
             <RewardsQuestsTab
               quests={projectedQuests}
-              weekEndsInMs={projectedState?.streak.weekEndsInMs ?? 0}
+              weekEndsInMs={currentState?.streak.weekEndsInMs ?? 0}
               claimingKeys={visibleClaimingKeys}
               recentlyClaimedKeys={recentlyClaimedKeys}
               onClaimQuest={(claimKey, el) => void handleClaimQuest(claimKey, el)}
@@ -674,10 +695,10 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
           )}
           {tab === 'tiers' && (
             <RewardsTiersTab
-              currentTierId={projectedState?.tierId ?? 'starter'}
+              currentTierId={currentState?.tierId ?? 'starter'}
               effectiveFeeTierId={projectedFeeTierId}
-              carryoverTierId={projectedState?.carryoverTierId ?? null}
-              totalPoints={projectedState?.totalPoints ?? 0}
+              carryoverTierId={currentState?.carryoverTierId ?? null}
+              totalPoints={currentState?.totalPoints ?? 0}
               privacyHidden={privacyHidden}
               isMainnet={isMainnet}
               feeVisibility={feeVisibility}
@@ -688,9 +709,9 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
       )}
 
       <ClaimFeedbackHud
-        visible={claimFeedback?.tone === 'positive' && !activeTierUp}
+        visible={seasonDataVisible && claimFeedback?.tone === 'positive' && !activeTierUp}
         showLedgerCounter={tab === 'quests'}
-        totalPoints={projectedState?.totalPoints ?? null}
+        totalPoints={currentState?.totalPoints ?? null}
         sessionDeltaPoints={sessionDeltaPoints}
         privacyHidden={privacyHidden}
       />
@@ -709,7 +730,7 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
       <SeasonShareDrawer
         open={shareOpen}
         onOpenChange={setShareOpen}
-        state={projectedState}
+        state={visibleState}
         privacyHidden={privacyHidden}
       />
 

@@ -145,6 +145,7 @@ export interface RewardsPersistedState {
   seasonNumber?: number;
   seasonStartsAt?: number;
   seasonEndsAt?: number;
+  seasonOverrideHistory?: RewardsRemoteSeasonOverride[];
   highWaterNowMs: number;
   totalPoints: number;
   receiptPoints: number;
@@ -154,6 +155,7 @@ export interface RewardsPersistedState {
   carryoverTierId: RewardsTierId | null;
   streak: StreakState;
   claimedQuestKeys: Record<string, number>;
+  claimedSeasonalPillarTarget?: number;
   shieldGrantedKeys: Record<string, number>;
   notifiedKeys: Record<string, number>;
   seasonEarnPeakUsd: number;

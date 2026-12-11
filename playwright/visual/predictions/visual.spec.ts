@@ -5,6 +5,21 @@ import sharp from 'sharp';
 
 const OUTPUT_DIR = 'test-results/predictions-visual-fast';
 
+test('standalone Predictions fixture retains outcome 101 in its watchlist', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/?screen=root-mobile&state=unexposed&dark=1');
+  const unsavedMarket = page.getByTestId('predictions-market-card-103');
+  await expect(page.getByTestId('predictions-market-card-101')).toBeVisible();
+  await expect(unsavedMarket).toBeVisible();
+  await expect(page.getByTestId('predictions-watchlist-toggle-101'), 'fixture outcome 101 starts saved').toHaveAttribute(
+    'aria-pressed',
+    'true'
+  );
+  await page.getByTestId('predictions-cat-watchlist').click();
+  await expect(page.getByTestId('predictions-market-card-101')).toBeVisible();
+  await expect(unsavedMarket, 'watchlist excludes unsaved outcome 103').toHaveCount(0);
+});
+
 async function snap(page: Page, filename: string): Promise<void> {
   mkdirSync(OUTPUT_DIR, { recursive: true });
   await page.evaluate(

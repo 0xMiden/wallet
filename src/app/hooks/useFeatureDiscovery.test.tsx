@@ -22,15 +22,15 @@ jest.mock('lib/telemetry/run', () => ({
   touchRun: () => 'run-discovery-test'
 }));
 
-function Probe({ unavailable }: { unavailable?: 'perps' | 'predictions' | readonly ('perps' | 'predictions')[] }) {
+function Probe({ unavailable }: { unavailable?: 'markets' | 'me' | readonly ('markets' | 'me')[] }) {
   const discovery = useFeatureDiscovery<HTMLDivElement>('bottom_nav', true, unavailable);
   return (
     <div ref={discovery.ref} data-testid="probe">
-      <button type="button" onClick={() => discovery.select('perps')}>
-        perps
+      <button type="button" onClick={() => discovery.select('markets')}>
+        markets
       </button>
-      <button type="button" onClick={() => discovery.select('predictions')}>
-        predictions
+      <button type="button" onClick={() => discovery.select('me')}>
+        me
       </button>
       <button type="button" onClick={() => discovery.select('explore')}>
         explore
@@ -68,15 +68,15 @@ describe('useFeatureDiscovery', () => {
       };
     }) as unknown as typeof IntersectionObserver;
 
-    const { getByText, rerender } = render(<Probe unavailable={['perps', 'predictions']} />);
+    const { getByText, rerender } = render(<Probe unavailable={['markets', 'me']} />);
     expect(observeCount).toBe(1);
 
     // Passing a fresh array instance with identical values keeps the observer intact.
-    rerender(<Probe unavailable={['predictions', 'perps']} />);
+    rerender(<Probe unavailable={['me', 'markets']} />);
     expect(disconnect).not.toHaveBeenCalled();
 
-    fireEvent.click(getByText('perps'));
-    fireEvent.click(getByText('predictions'));
+    fireEvent.click(getByText('markets'));
+    fireEvent.click(getByText('me'));
     fireEvent.click(getByText('explore'));
 
     const selected = jest
@@ -101,7 +101,7 @@ describe('useFeatureDiscovery', () => {
         Boolean(ev && ev.phase === 'discovery' && ev.discoveryAction === 'exposed')
       )
       .map(ev => ev.feature);
-    expect(exposed).toEqual(['overview', 'explore', 'me']);
+    expect(exposed).toEqual(['overview', 'explore']);
   });
 
   it('supports single string and undefined unavailable filters', () => {
@@ -111,13 +111,13 @@ describe('useFeatureDiscovery', () => {
       return { observe: jest.fn(), disconnect: jest.fn() };
     }) as unknown as typeof IntersectionObserver;
 
-    const { getByText, rerender } = render(<Probe unavailable="perps" />);
-    fireEvent.click(getByText('perps'));
-    fireEvent.click(getByText('predictions'));
+    const { getByText, rerender } = render(<Probe unavailable="markets" />);
+    fireEvent.click(getByText('markets'));
+    fireEvent.click(getByText('me'));
     expect(jest.mocked(request)).toHaveBeenCalledTimes(1);
 
     rerender(<Probe unavailable={undefined} />);
-    fireEvent.click(getByText('perps'));
+    fireEvent.click(getByText('markets'));
     expect(jest.mocked(request)).toHaveBeenCalledTimes(2);
   });
 });

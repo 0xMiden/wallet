@@ -30,9 +30,11 @@ import React from 'react';
 import { act, cleanup, render, screen } from '@testing-library/react';
 
 import { backgroundLockPending } from 'lib/lock-up/background-lock';
+import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
 import { setMidenNameDeployment } from 'lib/miden/name/deployment';
 import { TESTNET_MIDEN_NAME_DEPLOYMENT } from 'lib/miden/name/test-support/deployment';
 import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
+import * as FeatureAvailability from 'lib/remote-config/use-feature-availability';
 import * as Woozie from 'lib/woozie';
 
 import { ONBOARDING_FINISH_BUDGET_MS, markOnboardingFinishing } from './onboarding-finish';
@@ -111,6 +113,14 @@ jest.mock('./root-view', () => {
     resolveRootView: jest.fn(actual.resolveRootView)
   };
 });
+jest.mock('lib/remote-config/use-feature-availability', () => {
+  const actual = jest.requireActual('lib/remote-config/use-feature-availability');
+  return {
+    __esModule: true,
+    ...actual,
+    useBridgeConfigSnapshot: jest.fn(actual.useBridgeConfigSnapshot)
+  };
+});
 
 // env: `useAppEnv` reads shared state; `OpenInFullPage` is a stub screen.
 jest.mock('app/env', () => ({
@@ -120,7 +130,10 @@ jest.mock('app/env', () => ({
 
 jest.mock('lib/miden/front', () => ({
   useAccount: () => mockAccount,
-  useMidenContext: () => mockMiden
+  useMidenContext: () => mockMiden,
+  useAllTokensBaseMetadata: () => ({}),
+  useAllBalances: () => ({ data: undefined, isLoading: false }),
+  useAllTokensRefresher: () => {}
 }));
 jest.mock('lib/miden/front/claimable-notes', () => ({
   useClaimableNotes: () => ({ data: undefined, isLoading: false })
@@ -150,6 +163,12 @@ jest.mock('app/hooks/useAppLifecycleTelemetry', () => ({
 }));
 jest.mock('app/hooks/useHasUnreadActivity', () => ({
   useHasUnreadActivity: () => false
+}));
+jest.mock('screens/alerts/AlertsRuntimeBridge', () => ({
+  AlertsRuntimeBridge: () => null
+}));
+jest.mock('screens/alerts/AlertsHub', () => ({
+  AlertsHub: () => <div data-testid="alerts-hub" />
 }));
 
 // The loading spinner shown during MV3 cold-start (before hydration), or while the finishing mark holds a new wallet.
@@ -346,6 +365,26 @@ jest.mock('screens/perps/usePerpsRuntime', () => ({
     return <>{children}</>;
   }
 }));
+jest.mock('lib/markets/hooks', () => ({
+  useMarketsCatalog: () => ({
+    spotRows: [],
+    perpsMarkets: [],
+    predictionMarkets: [],
+    perpsAvailable: false,
+    predictionsAvailable: false,
+    isLoading: false,
+    refresh: async () => {}
+  }),
+  useHideBalances: () => false,
+  useMarketsPublicFeeds: () => {},
+  useEnsurePublicMarketQuotes: () => {},
+  formatPrivateAmount: (value: string) => value
+}));
+jest.mock('screens/markets/MarketsRoot', () => ({
+  MarketsRoot: ({ initialLens, routePath }: { initialLens?: string; routePath?: string }) => (
+    <div data-testid="markets-root" data-initial-lens={initialLens ?? 'omitted'} data-route-path={routePath ?? ''} />
+  )
+}));
 jest.mock('screens/perps/PerpsRoot', () => ({ PerpsRoot: () => <div data-testid="perps-root" /> }));
 jest.mock('screens/perps/PerpsMarketDetail', () => ({
   PerpsMarketDetail: ({ coin }: { coin: string }) => <div data-testid="perps-market" data-coin={coin} />
@@ -360,6 +399,15 @@ jest.mock('screens/perps/PerpsDeposit', () => ({ PerpsDeposit: () => <div data-t
 jest.mock('screens/perps/PerpsWithdraw', () => ({ PerpsWithdraw: () => <div data-testid="perps-withdraw" /> }));
 jest.mock('screens/perps/PerpsHistory', () => ({ PerpsHistory: () => <div data-testid="perps-history" /> }));
 jest.mock('screens/perps/PerpsRecovery', () => ({ PerpsRecovery: () => <div data-testid="perps-recovery" /> }));
+jest.mock('screens/red-packets/RedPacketsScreen', () => ({
+  RedPacketsScreen: () => <div data-testid="red-packets-screen" />
+}));
+jest.mock('screens/red-packets/CreateRedPacketScreen', () => ({
+  CreateRedPacketScreen: () => <div data-testid="create-red-packet-screen" />
+}));
+jest.mock('screens/red-packets/ClaimRedPacketScreen', () => ({
+  ClaimRedPacketScreen: () => <div data-testid="claim-red-packet-screen" />
+}));
 jest.mock('lib/predictions/use-predictions-availability', () => ({
   usePredictionsAvailability: () => mockPredictionsAvailability
 }));
@@ -519,6 +567,22 @@ describe('Command routing', () => {
     expect(screen.getByTestId('command-workbench')).toBeInTheDocument();
     expect(screen.queryByTestId('tab-layout')).not.toBeInTheDocument();
     expect(screen.queryByTestId('full-screen-page')).not.toBeInTheDocument();
+  });
+
+  it('opens a pending-deposit link on the Deposit flow, not on the Command bridge', () => {
+    mockExtension.value = true;
+    renderAt('/bridge/deposit?pending=dep-1', { ...ready, fullPage: true });
+    expect(screen.getByTestId('bridge-deposit')).toBeInTheDocument();
+    expect(screen.getByTestId('full-screen-page')).toBeInTheDocument();
+    expect(screen.queryByTestId('command-bridge')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('command-shell')).not.toBeInTheDocument();
+  });
+
+  it('keeps the Command bridge for a deposit link whose query names no pending deposit', () => {
+    mockExtension.value = true;
+    renderAt('/bridge/deposit?source=home', { ...ready, fullPage: true });
+    expect(screen.getByTestId('command-bridge')).toBeInTheDocument();
+    expect(screen.getByTestId('command-shell')).toBeInTheDocument();
   });
 
   it.each([
@@ -1341,6 +1405,49 @@ it('unfinished sidebar onboarding also returns to the full-page surface', () => 
   expect(screen.queryByTestId('welcome')).not.toBeInTheDocument();
 });
 
+describe('app/PageRouter — Red Packet routes', () => {
+  it('renders /red-packets when ready', () => {
+    renderAt('/red-packets', ready);
+    expect(screen.getByTestId('full-screen-page')).toContainElement(screen.getByTestId('red-packets-screen'));
+  });
+
+  it('renders /red-packets/create when ready', () => {
+    renderAt('/red-packets/create', ready);
+    expect(screen.getByTestId('full-screen-page')).toContainElement(screen.getByTestId('create-red-packet-screen'));
+  });
+
+  it('renders /red-packets/claim when ready', () => {
+    renderAt('/red-packets/claim', ready);
+    expect(screen.getByTestId('full-screen-page')).toContainElement(screen.getByTestId('claim-red-packet-screen'));
+  });
+
+  it('redirects /red-packets routes to / when features.redPackets kill-switch is false', () => {
+    const snapshotMock = jest.mocked(FeatureAvailability.useBridgeConfigSnapshot);
+    snapshotMock.mockReturnValue({
+      network: 'testnet',
+      status: 'ready',
+      config: { features: { redPackets: false } } as never,
+      derived: null,
+      lastFetch: null
+    });
+    try {
+      for (const route of ['/red-packets', '/red-packets/create', '/red-packets/claim']) {
+        const { unmount } = renderAt(route, ready);
+        expect(screen.getByTestId('redirect')).toHaveAttribute('data-to', '/');
+        expect(screen.queryByTestId('red-packets-screen')).not.toBeInTheDocument();
+        expect(screen.queryByTestId('create-red-packet-screen')).not.toBeInTheDocument();
+        expect(screen.queryByTestId('claim-red-packet-screen')).not.toBeInTheDocument();
+        unmount();
+      }
+    } finally {
+      snapshotMock.mockImplementation(
+        jest.requireActual<typeof FeatureAvailability>('lib/remote-config/use-feature-availability')
+          .useBridgeConfigSnapshot
+      );
+    }
+  });
+});
+
 describe('app/PageRouter — Perps routes and compliance guards', () => {
   afterEach(() => {
     mockPerpsAvailability.canOpenPerps = false;
@@ -1397,7 +1504,8 @@ describe('app/PageRouter — Perps routes and compliance guards', () => {
     mockPerpsAvailability.recoveryAvailable = true;
 
     const { unmount } = renderAt('/perps', ready);
-    expect(screen.getByTestId('tab-layout')).toContainElement(screen.getByTestId('perps-root'));
+    expect(screen.getByTestId('tab-layout')).toContainElement(screen.getByTestId('markets-root'));
+    expect(screen.getByTestId('markets-root')).toHaveAttribute('data-initial-lens', 'perps');
     unmount();
 
     renderAt('/perps/market/ETH', ready);
@@ -1532,7 +1640,8 @@ describe('app/PageRouter — Predictions routes and compliance guards', () => {
     mockPredictionsAvailability.recoveryAvailable = true;
 
     const { unmount } = renderAt('/predictions', ready);
-    expect(screen.getByTestId('tab-layout')).toContainElement(screen.getByTestId('predictions-root'));
+    expect(screen.getByTestId('tab-layout')).toContainElement(screen.getByTestId('markets-root'));
+    expect(screen.getByTestId('markets-root')).toHaveAttribute('data-initial-lens', 'predictions');
     expect(screen.queryByTestId('full-screen-page')).not.toBeInTheDocument();
     unmount();
 
@@ -1606,7 +1715,7 @@ describe('app/PageRouter — Predictions routes and compliance guards', () => {
     const commandReady = { ...ready, fullPage: true };
     const { unmount: unmountRoot } = renderAt('/predictions', commandReady);
     expect(screen.getByTestId('command-workbench')).toBeInTheDocument();
-    expect(screen.getByTestId('predictions-root')).toBeInTheDocument();
+    expect(screen.getByTestId('markets-root')).toHaveAttribute('data-initial-lens', 'predictions');
     expect(screen.queryByTestId('tab-layout')).not.toBeInTheDocument();
     unmountRoot();
 
@@ -1679,5 +1788,103 @@ describe('app/PageRouter — Predictions routes and compliance guards', () => {
     } finally {
       resolveSpy.mockRestore();
     }
+  });
+});
+
+describe('app/PageRouter - unified /markets routes', () => {
+  beforeEach(() => {
+    mockExtension.value = false;
+    mockPerpsAvailability.canOpenPerps = true;
+    mockPerpsAvailability.configResolved = true;
+    mockPredictionsAvailability.canOpenPredictions = true;
+    mockPredictionsAvailability.configResolved = true;
+    useMarketsWatchlistStore.getState().setRouteLensOverride(null);
+  });
+
+  afterEach(() => {
+    mockExtension.value = false;
+    mockPerpsAvailability.canOpenPerps = false;
+    mockPredictionsAvailability.canOpenPredictions = false;
+    useMarketsWatchlistStore.getState().setRouteLensOverride(null);
+  });
+
+  it.each([
+    ['/markets', 'omitted'],
+    ['/markets/spot', 'spot'],
+    ['/markets/perps', 'perps'],
+    ['/markets/predictions', 'predictions'],
+    ['/perps', 'perps'],
+    ['/predictions', 'predictions']
+  ] as const)('renders %s inside TabLayout and Command mode with initialLens=%s', (path, lens) => {
+    const { unmount } = renderAt(path, ready);
+    expect(screen.getByTestId('tab-layout')).toContainElement(screen.getByTestId('markets-root'));
+    expect(screen.getByTestId('markets-root')).toHaveAttribute('data-initial-lens', lens);
+    expect(screen.getByTestId('markets-root')).toHaveAttribute('data-route-path', path);
+    unmount();
+
+    mockExtension.value = true;
+    renderAt(path, { ...ready, fullPage: true });
+    expect(screen.getByTestId('command-workbench')).toContainElement(screen.getByTestId('markets-root'));
+    expect(screen.getByTestId('markets-root')).toHaveAttribute('data-initial-lens', lens);
+    expect(screen.getByTestId('markets-root')).toHaveAttribute('data-route-path', path);
+  });
+
+  it('redirects /markets/perps and /markets/predictions back to /markets when venue disabled', () => {
+    mockPerpsAvailability.canOpenPerps = false;
+    mockPredictionsAvailability.canOpenPredictions = false;
+
+    const { unmount } = renderAt('/markets/perps', ready);
+    expect(screen.getByTestId('redirect')).toHaveAttribute('data-to', '/markets');
+    unmount();
+
+    renderAt('/markets/predictions', ready);
+    expect(screen.getByTestId('redirect')).toHaveAttribute('data-to', '/markets');
+  });
+
+  it('keeps PerpsRuntimeProvider public on /markets Pulse and activates full runtime on /markets/perps', () => {
+    mockPerpsRuntimeProvider.mockClear();
+    const { unmount } = renderAt('/markets', ready);
+    expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: false, skipTransferReconcile: true });
+    unmount();
+
+    mockPerpsRuntimeProvider.mockClear();
+    renderAt('/markets/perps', ready);
+    expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: true, skipTransferReconcile: true });
+  });
+
+  it('updates PerpsRuntimeProvider when the active Markets route lens override changes', () => {
+    mockPerpsRuntimeProvider.mockClear();
+    const marketsView = renderAt('/markets', ready);
+    expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: false, skipTransferReconcile: true });
+
+    act(() => {
+      useMarketsWatchlistStore.getState().setRouteLensOverride({ pathname: '/markets', lens: 'perps' });
+    });
+    expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: true, skipTransferReconcile: true });
+    marketsView.unmount();
+
+    mockPerpsRuntimeProvider.mockClear();
+    const perpsMarketsView = renderAt('/markets/perps', ready);
+    expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: true, skipTransferReconcile: true });
+
+    act(() => {
+      useMarketsWatchlistStore.getState().setRouteLensOverride({ pathname: '/markets/perps', lens: 'spot' });
+    });
+    expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: false, skipTransferReconcile: true });
+
+    mockLocation.pathname = '/perps/market/BTC';
+    perpsMarketsView.rerender(<PageRouter />);
+    expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: true, skipTransferReconcile: true });
+    perpsMarketsView.unmount();
+
+    mockPerpsRuntimeProvider.mockClear();
+    const perpsAliasView = renderAt('/perps', ready);
+    expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: true, skipTransferReconcile: true });
+
+    act(() => {
+      useMarketsWatchlistStore.getState().setRouteLensOverride({ pathname: '/perps', lens: 'pulse' });
+    });
+    expect(mockPerpsRuntimeProvider).toHaveBeenLastCalledWith({ active: false, skipTransferReconcile: true });
+    perpsAliasView.unmount();
   });
 });

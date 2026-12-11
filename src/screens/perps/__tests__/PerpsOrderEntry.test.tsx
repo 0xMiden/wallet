@@ -4,11 +4,15 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 import { PageActiveContext } from 'app/layouts/page-active';
 import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
+import { putToStorage } from 'lib/miden/front/storage';
+import { PERPS_PREFS_STORAGE_KEY } from 'lib/perps/config';
 import { usePerpsStore } from 'lib/perps/store';
 import type { PerpsMarket, PerpsOrderDraft } from 'lib/perps/types';
 import { useRewardsStore } from 'lib/rewards/store';
+import { WalletStatus } from 'lib/shared/types';
+import { useWalletStore } from 'lib/store';
 import { reportOperation } from 'lib/telemetry/report-operation';
-import { goBack } from 'lib/woozie';
+import { goBack, HistoryAction, navigate } from 'lib/woozie';
 
 import { PerpsOrderEntry } from '../PerpsOrderEntry';
 
@@ -19,9 +23,15 @@ jest.mock('react-i18next', () => ({
 }));
 let mockSearch = '';
 jest.mock('lib/woozie', () => ({
+  ...jest.requireActual<typeof import('lib/woozie')>('lib/woozie'),
+  createLocationState: () => ({ href: '/', historyPosition: 0 }),
   navigate: jest.fn(),
   goBack: jest.fn(),
   useLocation: () => ({ pathname: '/perps/trade/BTC', search: mockSearch })
+}));
+jest.mock('lib/miden/back/safe-storage', () => ({
+  ...jest.requireActual<typeof import('lib/miden/back/safe-storage')>('lib/miden/back/safe-storage'),
+  readVaultMarkerFingerprint: jest.fn().mockResolvedValue('synthetic-order-vault-fingerprint')
 }));
 let mockDraft: PerpsOrderDraft | undefined;
 jest.mock('screens/command/command-drafts', () => ({
@@ -115,12 +125,15 @@ describe('PerpsOrderEntry', () => {
     mockSearch = '';
     mockDraft = undefined;
     mockRuntime.closeOnly = false;
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'mid1acct' } as never });
     mockPlaceOrder.mockResolvedValue({
       ok: true,
       reconciled: false,
       statuses: [{ filled: { totalSz: '0.01', avgPx: '100000', oid: 77 } }]
     });
     usePerpsStore.setState({
+      prefsHydrated: true,
+      acceptedTermsVersion: 'v1',
       proMode: false,
       slippageBps: 50,
       feedStale: false,
@@ -150,6 +163,23 @@ describe('PerpsOrderEntry', () => {
         }
       }
     });
+  });
+
+  it('fails closed with PerpsOnboarding before allowing order entry when terms are unaccepted', () => {
+    usePerpsStore.setState({ prefsHydrated: true, acceptedTermsVersion: undefined });
+    render(<PerpsOrderEntry coin="BTC" />);
+
+    expect(screen.getByTestId('perps-onboarding')).toBeInTheDocument();
+    expect(screen.queryByTestId('perps-order-swipe')).not.toBeInTheDocument();
+  });
+
+  it('renders loading skeleton without onboarding flash while prefsHydrated is false', () => {
+    usePerpsStore.setState({ prefsHydrated: false, acceptedTermsVersion: undefined });
+    render(<PerpsOrderEntry coin="BTC" />);
+
+    expect(screen.getByTestId('perps-trade').querySelector('[data-slot="skeleton"]')).toBeInTheDocument();
+    expect(screen.queryByTestId('perps-onboarding')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('perps-order-swipe')).not.toBeInTheDocument();
   });
 
   it('caps leverage slider, computes One-Way net preview, validates SL vs Liq, and places order via SwipeToConfirm', async () => {
@@ -381,7 +411,8 @@ describe('PerpsOrderEntry', () => {
     };
 
     try {
-      usePerpsStore.setState({ builderFeeConsentedBps: 0, builderFeeConsentedByAddress: {} });
+      await putToStorage(PERPS_PREFS_STORAGE_KEY, { acceptedTermsVersion: 'v1' });
+      await usePerpsStore.getState().hydratePrefs();
       const { unmount } = render(<PerpsOrderEntry coin="BTC" />);
       fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.002' } });
       await act(async () => {
@@ -406,6 +437,7 @@ describe('PerpsOrderEntry', () => {
       );
 
       unmount();
+      await usePerpsStore.getState().hydratePrefs();
       mockPlaceOrder.mockClear();
       mockApproveBuilderFee.mockClear();
 
@@ -1516,5 +1548,19 @@ describe('PerpsOrderEntry', () => {
     expect(goBack).not.toHaveBeenCalled();
     expect(screen.queryByText('perpsOrderSubmitFailed')).not.toBeInTheDocument();
     expect(mockPlaceOrder).toHaveBeenCalledTimes(1);
+  });
+
+  it('falls back to /markets/perps on cold-open back with or without accepted terms', () => {
+    usePerpsStore.setState({ prefsHydrated: true, acceptedTermsVersion: undefined });
+    const first = render(<PerpsOrderEntry coin="BTC" />);
+    fireEvent.click(screen.getByTestId('page-back'));
+    expect(navigate).toHaveBeenLastCalledWith('/markets/perps', HistoryAction.Replace);
+    first.unmount();
+
+    jest.clearAllMocks();
+    act(() => usePerpsStore.setState({ acceptedTermsVersion: 'v1' }));
+    render(<PerpsOrderEntry coin="BTC" />);
+    fireEvent.click(screen.getByTestId('page-back'));
+    expect(navigate).toHaveBeenLastCalledWith('/markets/perps', HistoryAction.Replace);
   });
 });

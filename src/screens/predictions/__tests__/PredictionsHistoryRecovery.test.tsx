@@ -5,10 +5,15 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { scanPredictionsBurners } from 'lib/predictions/recovery/scanner';
 import { buildWalletPredictionsSigner } from 'lib/predictions/signing';
 import { usePredictionsStore } from 'lib/predictions/store';
-import { navigate } from 'lib/woozie';
+import { HistoryAction, navigate } from 'lib/woozie';
 
+import { seedPredictionsBalancePrivacy } from '../../../../test/fixtures/predictions-screen-storage';
 import { PredictionsHistory } from '../PredictionsHistory';
 import { PredictionsRecovery } from '../PredictionsRecovery';
+
+jest.mock('webextension-polyfill', () =>
+  jest.requireActual('../../../../test/fixtures/predictions-screen-storage').makePredictionsScreenBrowserMock()
+);
 
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -16,8 +21,12 @@ jest.mock('react-i18next', () => ({
     i18n: { resolvedLanguage: 'fr' }
   })
 }));
-jest.mock('lib/woozie', () => ({ navigate: jest.fn(), goBack: jest.fn() }));
-jest.mock('app/hooks/useBackWithFallback', () => ({ useBackWithFallback: () => jest.fn() }));
+jest.mock('lib/woozie', () => ({
+  ...jest.requireActual<typeof import('lib/woozie')>('lib/woozie'),
+  createLocationState: () => ({ href: '/', historyPosition: 0 }),
+  navigate: jest.fn(),
+  goBack: jest.fn()
+}));
 jest.mock('components/flow/FlowPresentation', () => ({
   useFlowPresentation: () => 'mobile',
   useRegisterCommandFlowBack: jest.fn(),
@@ -96,8 +105,9 @@ jest.mock('lib/predictions/signing', () => ({
 }));
 
 describe('PredictionsHistory & PredictionsRecovery', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     jest.clearAllMocks();
+    await seedPredictionsBalancePrivacy();
     mockAccountPublicKey = 'mid1acct';
     mockTransferRows = defaultTransfers;
     mockTransfersShouldReject = false;
@@ -299,6 +309,47 @@ describe('PredictionsHistory & PredictionsRecovery', () => {
     fireEvent.click(screen.getByText('predictionsOpenBurnerCta'));
     expect(usePredictionsStore.getState().activeBurnerIndex).toBe(1);
     expect(navigate).toHaveBeenCalledWith('/predictions');
+  });
+
+  it('hides recovered cash and shares while keeping the burner available', async () => {
+    const detail = {
+      index: 0,
+      address: '0x1111111111111111111111111111111111111111' as const,
+      activatedOnHyperCore: true,
+      spotUsdcUsd: '75.987',
+      perpWithdrawableUsd: '10',
+      outcomeSharesCount: 7,
+      hasOpenOrdersOrPositions: false
+    };
+    (buildWalletPredictionsSigner as jest.Mock).mockReturnValue({
+      predictionsListBurners: jest.fn().mockResolvedValue([{ index: 0, address: detail.address }]),
+      predictionsRestoreBurners: jest.fn().mockResolvedValue(undefined)
+    });
+    jest.mocked(scanPredictionsBurners).mockResolvedValueOnce({
+      discovered: [detail],
+      highestScannedIndex: 5,
+      stoppedByGapLimit: true
+    });
+
+    render(<PredictionsRecovery />);
+    fireEvent.click(screen.getByTestId('predictions-recovery-scan'));
+    const card = await screen.findByTestId('predictions-recovered-burner-0');
+    const openBurner = screen.getByRole('button', { name: 'predictionsOpenBurnerCta' });
+    await waitFor(() => expect(openBurner).toBeEnabled());
+    expect(card).toHaveTextContent('$85.98');
+    expect(card).toHaveTextContent('predictionsSharesAvailableLabel:7');
+    expect(card.querySelector('[title="$85.987"]')).toBeInTheDocument();
+
+    try {
+      await act(() => seedPredictionsBalancePrivacy(true));
+      expect(card).not.toHaveTextContent('$85.98');
+      expect(card).not.toHaveTextContent('predictionsSharesAvailableLabel:7');
+      expect(card.querySelector('[title="$85.987"]')).toBeNull();
+      expect(card).toHaveTextContent('••••••');
+      expect(openBurner).toBeEnabled();
+    } finally {
+      await act(() => seedPredictionsBalancePrivacy());
+    }
   });
 
   it('handles empty fills/transfers, next-batch pagination with Perp balance & monotonic progress, active badge, Use button, and scan failure in Recovery', async () => {
@@ -530,5 +581,11 @@ describe('PredictionsHistory & PredictionsRecovery', () => {
       resolveHydrateRefresh();
       await Promise.resolve();
     });
+  });
+
+  it('falls back to /markets/predictions on cold-open back for PredictionsHistory', () => {
+    render(<PredictionsHistory />);
+    fireEvent.click(screen.getByTestId('page-back'));
+    expect(navigate).toHaveBeenCalledWith('/markets/predictions', HistoryAction.Replace);
   });
 });
