@@ -90,7 +90,8 @@ async function fetchFederatedAccessToken(
   const federated = await sts.fetch('https://sts.mtls.googleapis.com/v1/token', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    redirect: 'error',
+    // The deployed Workers runtime requires a compatibility flag for redirect: 'error'.
+    redirect: 'manual',
     body: JSON.stringify({
       audience,
       grant_type: 'urn:ietf:params:oauth:grant-type:token-exchange',
@@ -110,7 +111,7 @@ async function fetchFederatedAccessToken(
     {
       method: 'POST',
       headers: { authorization: `Bearer ${federatedToken}`, 'content-type': 'application/json' },
-      redirect: 'error',
+      redirect: 'manual',
       body: JSON.stringify({ scope: [FIREBASE_MESSAGING_SCOPE] }),
       signal: AbortSignal.timeout(PUSH_FETCH_TIMEOUT_MS)
     }
