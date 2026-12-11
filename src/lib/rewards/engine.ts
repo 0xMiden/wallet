@@ -1355,7 +1355,6 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
         prevState !== null ||
         [
           computed.receipts.length,
-          seasonOverrideHistory.length,
           finalState.totalPoints,
           finalState.pendingCount,
           finalState.legacyBadgesCredited.length,
