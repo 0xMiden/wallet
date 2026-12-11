@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 
 import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
 import { Icon, IconName } from 'app/icons/v2';
-import { Button, ButtonVariant, ErrorLine, Notice, Pill, Skeleton } from 'components/ui';
+import { Button, ButtonVariant, ErrorLine, Notice, Pill, Skeleton, WaveDots } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { PERPS_HYPERCORE_ACTIVATION_FEE_USD } from 'lib/perps/config';
@@ -67,6 +67,7 @@ export const PerpsDeposit: FC = () => {
     requestKey,
     quote,
     error: quoteError,
+    quotePending,
     retryQuote
   } = usePerpsFundingQuote<'perpsFundingQuoteFailed'>({
     adapter: termsAccepted ? adapter : null,
@@ -161,6 +162,7 @@ export const PerpsDeposit: FC = () => {
           accent="perps"
           title={t('perpsDepositConfirmCta')}
           isLoading={submitting}
+          aria-busy={submitting || quotePending || undefined}
           disabled={closeOnly || !adapter || !quote || submitting}
           data-testid="perps-deposit-submit"
           onClick={() => void handleSubmit()}
@@ -219,6 +221,7 @@ export const PerpsDeposit: FC = () => {
         />
       </label>
 
+      {quotePending && <WaveDots label={t('calculatingQuote')} className="px-1 text-muted" />}
       {quote && (
         <div
           data-testid="perps-deposit-quote"

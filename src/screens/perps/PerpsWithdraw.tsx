@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
 import { useHardwareProtector } from 'app/hooks/useHardwareProtector';
 import { Icon, IconName } from 'app/icons/v2';
-import { Button, ButtonVariant, Card, ErrorLine, Notice } from 'components/ui';
+import { Button, ButtonVariant, Card, ErrorLine, Notice, WaveDots } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
@@ -66,6 +66,7 @@ export const PerpsWithdraw: FC = () => {
     requestKey,
     quote,
     error: quoteError,
+    quotePending,
     retryQuote
   } = usePerpsFundingQuote({
     enabled: !belowMin && amountUsd.trim() !== '',
@@ -169,6 +170,7 @@ export const PerpsWithdraw: FC = () => {
           accent="perps"
           title={t('perpsWithdrawConfirmCta', { amount: amountUsd || '0' })}
           isLoading={submitting}
+          aria-busy={submitting || quotePending || undefined}
           disabled={!adapter || !quote || belowMin || submitting || hasHardwareProtector === null}
           data-testid="perps-withdraw-submit"
           onClick={handlePrimaryWithdrawClick}
@@ -202,6 +204,7 @@ export const PerpsWithdraw: FC = () => {
         <ErrorLine errorId="perpsWithdrawFailed">{t('perpsWithdrawMinError', { min: minWithdrawUsd })}</ErrorLine>
       )}
 
+      {quotePending && <WaveDots label={t('calculatingQuote')} className="px-1 text-muted" />}
       {quote && !belowMin && (
         <div
           data-testid="perps-withdraw-quote"

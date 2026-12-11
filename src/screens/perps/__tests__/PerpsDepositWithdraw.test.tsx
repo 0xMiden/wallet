@@ -227,12 +227,14 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
       expect(screen.queryByRole('status')).not.toBeInTheDocument();
       fireEvent.change(screen.getByTestId(`perps-${direction}-amount`), { target: { value: amount } });
 
-      expect(screen.getByRole('status')).toHaveTextContent('loading');
+      expect(screen.getByRole('status', { name: 'calculatingQuote' })).toBeVisible();
+      expect(submit).toHaveAttribute('aria-busy', 'true');
       expect(submit).toBeDisabled();
       await act(async () => finishQuote());
 
       expect(screen.queryByRole('status')).not.toBeInTheDocument();
       expect(screen.getByTestId(`perps-${direction}-quote`)).toBeVisible();
+      expect(submit).not.toHaveAttribute('aria-busy');
       expect(submit).toBeEnabled();
     });
 
