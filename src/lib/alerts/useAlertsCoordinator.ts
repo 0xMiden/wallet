@@ -569,6 +569,7 @@ export function useAlertsCoordinator(): void {
   );
 
   const prevRuleSigRef = useRef<string>('');
+  const pausedRulesRef = useRef<{ binding: string; revisions: Map<string, number> }>();
   const remoteLifecycleChainRef = useRef<Promise<void>>(Promise.resolve());
   const inboxContinuationRef = useRef<{ binding: string; continuation: RemoteInboxContinuation } | undefined>(
     undefined
@@ -1213,11 +1214,40 @@ export function useAlertsCoordinator(): void {
               if (store.remoteSyncState.lastError !== REMOTE_RULE_LIMIT_ERROR) {
                 store.setRemoteSyncState({ lastError: REMOTE_RULE_LIMIT_ERROR });
               }
+              const { deviceId, registrationId } = registration;
+              if (deviceId && registrationId) {
+                const binding = JSON.stringify([registration.registeredEndpoint, deviceId, registrationId]);
+                if (pausedRulesRef.current?.binding !== binding) {
+                  pausedRulesRef.current = { binding, revisions: new Map() };
+                }
+                const { revisions } = pausedRulesRef.current;
+                let remaining = MAX_REMOTE_RULES_PER_PROFILE;
+                for (const rule of capturedRules) {
+                  if (remaining <= 0 || !stillFetchingForRegistration()) break;
+                  const revision = rule.clientRevision;
+                  if (
+                    rule.status !== 'paused' ||
+                    revision === undefined ||
+                    (rule.editedAt ?? rule.updatedAt) < (registration.lastSyncAt ?? 0) ||
+                    revisions.get(rule.id) === revision
+                  ) {
+                    continue;
+                  }
+                  remaining -= 1;
+                  const outcome = await sharedAlertsApiClient.pauseRule(syncContext, rule.id, {
+                    deviceId,
+                    registrationId,
+                    clientRevision: revision
+                  });
+                  if (outcome) revisions.set(rule.id, revision);
+                }
+              }
             } else {
               const sync = await sharedAlertsApiClient.syncRules(syncContext, capturedRules);
               if (!stillFetchingForRegistration() || sync?.skipped === 'stale_registration') return;
               if (!sync?.skipped) {
                 prevRuleSigRef.current = stableRulesSignature(capturedRules, incompleteWatchCategories);
+                pausedRulesRef.current = undefined;
               }
             }
           }

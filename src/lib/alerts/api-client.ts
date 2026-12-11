@@ -1380,6 +1380,39 @@ export class AlertsApiClient {
     }
   }
 
+  async pauseRule(
+    context: RemoteAlertsEligibilityInput,
+    ruleId: string,
+    binding: { deviceId: string; registrationId: string; clientRevision: number }
+  ): Promise<{ applied: boolean } | undefined> {
+    return this.requestWithConsent(
+      context,
+      (baseUrl, checkRequest) => {
+        const checkBinding = () => {
+          const preferences = checkRequest();
+          const registration = useAlertsStore.getState().remoteSyncState;
+          if (
+            registration.deviceId !== binding.deviceId ||
+            registration.registrationId !== binding.registrationId ||
+            registration.registeredEndpoint !== normalizeAlertsEndpoint(baseUrl)
+          ) {
+            throw new AlertsRequestCancelled();
+          }
+          return preferences;
+        };
+        return this.requestAuthed<{ applied: boolean }>(
+          baseUrl,
+          'POST',
+          `/v1/rules/${encodeURIComponent(ruleId)}/pause`,
+          binding,
+          undefined,
+          checkBinding
+        );
+      },
+      true
+    );
+  }
+
   async deleteRule(context: RemoteAlertsEligibilityInput, ruleId: string, clientRevision?: number): Promise<boolean> {
     const result = await this.requestWithConsent(
       context,
