@@ -74,17 +74,25 @@ it('upgrades the published alerts schema without losing existing rules or inbox 
                ('unseen', 'p', 'r', 'spot_price_target', 'prices', 'normal', 'Unseen', 'New event', '/', 25, NULL);
     `);
 
-    for (const migration of readdirSync(migrationDir).filter(file => file.endsWith('.sql')).sort()) {
+    for (const migration of readdirSync(migrationDir)
+      .filter(file => file.endsWith('.sql'))
+      .sort()) {
       if (migration !== initialMigration) db.exec(readFileSync(join(migrationDir, migration), 'utf8'));
     }
 
     const columns = (table: string) =>
-      db.prepare('SELECT name FROM pragma_table_info(?)').all(table).map(row => row.name);
+      db
+        .prepare('SELECT name FROM pragma_table_info(?)')
+        .all(table)
+        .map(row => row.name);
     expect({
       ruleColumns: columns('rules'),
       inboxColumns: columns('inbox_events'),
       lockColumns: columns('cron_locks'),
-      schemaObjects: db.prepare('SELECT name FROM sqlite_schema').all().map(row => row.name)
+      schemaObjects: db
+        .prepare('SELECT name FROM sqlite_schema')
+        .all()
+        .map(row => row.name)
     }).toEqual({
       ruleColumns: expect.arrayContaining([
         'account_ref',
@@ -113,9 +121,19 @@ it('upgrades the published alerts schema without losing existing rules or inbox 
       { profile_id: 'p', event_id: 'seen', device_id: 'one', acked_at: 30 },
       { profile_id: 'p', event_id: 'seen', device_id: 'two', acked_at: 30 }
     ]);
-    const legacyOrigin = db.prepare('SELECT origin_network, account_ref FROM inbox_events WHERE event_id = ?').get('seen');
+    const legacyOrigin = db
+      .prepare('SELECT origin_network, account_ref FROM inbox_events WHERE event_id = ?')
+      .get('seen');
     expect(legacyOrigin).toEqual({ origin_network: null, account_ref: null });
     expect(db.prepare('SELECT account_ref FROM rules WHERE rule_id = ?').get('r')).toEqual({ account_ref: null });
+    expect(columns('devices')).toEqual(expect.arrayContaining(['category_prefs_json']));
+    expect(db.prepare('SELECT device_id, platform, category_prefs_json FROM devices ORDER BY device_id').all()).toEqual(
+      [
+        { device_id: 'one', platform: 'ios', category_prefs_json: null },
+        { device_id: 'three', platform: 'ios', category_prefs_json: null },
+        { device_id: 'two', platform: 'extension', category_prefs_json: null }
+      ]
+    );
     expect(() => db.exec("INSERT INTO batch_assert (code) VALUES ('stale batch')")).toThrow('stale batch');
   } finally {
     db.close();

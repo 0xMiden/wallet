@@ -214,7 +214,8 @@ describe('useAlertsCoordinator', () => {
         registrationId: null,
         registeredAccountPublicKey: params.accountPublicKey,
         lastSyncedPrivacyMode: preferences.privacyMode,
-        lastSyncedQuietHoursJson: JSON.stringify(preferences.quietHours)
+        lastSyncedQuietHoursJson: JSON.stringify(preferences.quietHours),
+        lastSyncedCategoriesJson: params.categories ? JSON.stringify(params.categories) : undefined
       });
       return { registered: true, deviceId: 'dev_1' };
     });
@@ -268,6 +269,44 @@ describe('useAlertsCoordinator', () => {
     } finally {
       jest.useRealTimers();
       delete platform.__mockCoordIsExtension;
+    }
+  });
+
+  it('reconciles saved category permissions on startup for an older device registration', async () => {
+    jest.useFakeTimers();
+    const { preferences } = useAlertsStore.getState();
+    const categories = { ...preferences.categories, prices: false };
+    useAlertsStore.getState().setPreferences({ remotePushOptIn: true, categories });
+    useAlertsStore.setState({ hydrated: true });
+    useAlertsStore.getState().setRemoteSyncState({
+      profileRegistered: true,
+      deviceId: 'dev_1',
+      registrationId: null,
+      registeredAccountPublicKey: 'pk_coord',
+      registeredEndpoint: resolveAlertsApiUrl(mockSnapshot, 'extension') ?? undefined,
+      lastSyncedPrivacyMode: preferences.privacyMode,
+      lastSyncedQuietHoursJson: JSON.stringify(preferences.quietHours)
+    });
+    const view = render(<CoordinatorHarness />);
+    try {
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(400);
+      });
+      expect(mockRegisterDevice).toHaveBeenCalledTimes(1);
+      expect(mockRegisterDevice).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ categories }));
+      view.unmount();
+      const restarted = render(<CoordinatorHarness />);
+      try {
+        await act(async () => {
+          await jest.advanceTimersByTimeAsync(400);
+        });
+        expect(mockRegisterDevice).toHaveBeenCalledTimes(1);
+      } finally {
+        restarted.unmount();
+      }
+    } finally {
+      view.unmount();
+      jest.useRealTimers();
     }
   });
 
@@ -1929,7 +1968,8 @@ describe('useAlertsCoordinator', () => {
           registrationId: null,
           registeredAccountPublicKey: 'pk_storm',
           lastSyncedPrivacyMode: prefs.privacyMode,
-          lastSyncedQuietHoursJson: JSON.stringify(prefs.quietHours)
+          lastSyncedQuietHoursJson: JSON.stringify(prefs.quietHours),
+          lastSyncedCategoriesJson: JSON.stringify(prefs.categories)
         });
         return { registered: true, deviceId: 'dev_storm' };
       });
@@ -2398,7 +2438,8 @@ describe('useAlertsCoordinator', () => {
           registrationId: null,
           registeredAccountPublicKey: 'pk_reopt_1',
           lastSyncedPrivacyMode: prefs.privacyMode,
-          lastSyncedQuietHoursJson: JSON.stringify(prefs.quietHours)
+          lastSyncedQuietHoursJson: JSON.stringify(prefs.quietHours),
+          lastSyncedCategoriesJson: JSON.stringify(prefs.categories)
         });
         return { registered: true, deviceId: 'dev_reopt_1' };
       });

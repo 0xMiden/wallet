@@ -44,6 +44,7 @@ export interface AlertsRemoteSyncState {
   pushTokenHash?: string;
   lastSyncedPrivacyMode?: AlertPrivacyMode;
   lastSyncedQuietHoursJson?: string;
+  lastSyncedCategoriesJson?: string;
   lastSyncAt?: number;
   lastError?: string | null;
 }
@@ -556,6 +557,9 @@ function normalizePersistedPayload(raw: unknown): AlertsData {
             : {}),
           ...(typeof data.remoteSyncState.lastSyncedQuietHoursJson === 'string'
             ? { lastSyncedQuietHoursJson: data.remoteSyncState.lastSyncedQuietHoursJson }
+            : {}),
+          ...(typeof data.remoteSyncState.lastSyncedCategoriesJson === 'string'
+            ? { lastSyncedCategoriesJson: data.remoteSyncState.lastSyncedCategoriesJson }
             : {}),
           ...(typeof data.remoteSyncState.lastSyncAt === 'number'
             ? { lastSyncAt: data.remoteSyncState.lastSyncAt }

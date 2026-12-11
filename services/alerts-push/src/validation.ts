@@ -2,7 +2,15 @@ import { secp256k1 } from '@noble/curves/secp256k1';
 
 import { isValidX25519PublicKeyB64Url } from './crypto';
 import { HttpError } from './errors';
-import type { PlatformKind, PrivacyMode, QuietHoursConfig, RuleKind, RuleStatus, ValidatedRuleInput } from './types';
+import type {
+  DeviceCategoryPrefs,
+  PlatformKind,
+  PrivacyMode,
+  QuietHoursConfig,
+  RuleKind,
+  RuleStatus,
+  ValidatedRuleInput
+} from './types';
 
 export const MAX_RULES_PER_PROFILE = 50;
 export const MAX_DEVICES_PER_PROFILE = 10;
@@ -28,6 +36,7 @@ const VALID_KINDS = new Set<RuleKind>([
   'miden_notetag_wakeup'
 ]);
 const CATEGORIES = new Set(['prices', 'perps', 'predictions', 'wallet']);
+const CATEGORY_PREF_KEYS = ['prices', 'perps', 'predictions', 'wallet'] as const;
 
 const SYMBOL_RE = /^[A-Z0-9_-]{1,24}$/i;
 const COIN_RE = /^[A-Z0-9-]{1,24}$/i;
@@ -38,8 +47,19 @@ const TOKEN_ROUTE_ID_RE = /^[A-Za-z0-9._-]{1,80}$/;
 const ROUTE_COIN_RE = /^[A-Za-z0-9_-]{1,32}$/;
 const ROUTE_UINT_RE = /^(?:0|[1-9][0-9]{0,9})$/;
 const ROUTE_STATIC_PATHS = new Set([
-  '/me', '/receive', '/settings', '/settings/notifications', '/markets', '/markets/spot', '/markets/perps',
-  '/markets/predictions', '/alerts', '/history', '/swap', '/perps', '/predictions'
+  '/me',
+  '/receive',
+  '/settings',
+  '/settings/notifications',
+  '/markets',
+  '/markets/spot',
+  '/markets/perps',
+  '/markets/predictions',
+  '/alerts',
+  '/history',
+  '/swap',
+  '/perps',
+  '/predictions'
 ]);
 const ETH_ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/;
 const ACCOUNT_REF_RE = /^[0-9a-fA-F]{64}$/;
@@ -69,35 +89,66 @@ export function sanitizeServerRoute(raw: unknown): string {
   const rawQuery = qIndex === -1 ? '' : trimmed.slice(qIndex + 1);
   const segs = path.split('/').filter(Boolean);
   if (path !== `/${segs.join('/')}`) return '/alerts';
-  const route = segs.length === 3 && segs[0] === 'receive' && segs[1] === 'near-intents' && NEAR_ID_RE.test(segs[2]!)
-    ? 'near-intent'
-    : segs.length === 2 && segs[0] === 'history-details' && HISTORY_ID_RE.test(segs[1]!)
-      ? 'history-detail'
-      : segs.length === 2 && segs[0] === 'token-detail' && TOKEN_ROUTE_ID_RE.test(segs[1]!)
-        ? 'token-detail'
-        : segs.length === 3 && segs[0] === 'perps' && segs[1] === 'market' && ROUTE_COIN_RE.test(segs[2]!)
-          ? 'perps-market'
-          : segs.length === 3 && segs[0] === 'perps' && segs[1] === 'position' && ROUTE_COIN_RE.test(segs[2]!)
-            ? 'perps-position'
-            : segs.length === 3 && segs[0] === 'predictions' && segs[1] === 'event' && ROUTE_UINT_RE.test(segs[2]!)
-              ? 'prediction-event'
-              : segs.length === 3 && segs[0] === 'predictions' && segs[1] === 'position' && ROUTE_UINT_RE.test(segs[2]!)
-                ? 'prediction-position'
-                : ROUTE_STATIC_PATHS.has(path) ? path : null;
+  const route =
+    segs.length === 3 && segs[0] === 'receive' && segs[1] === 'near-intents' && NEAR_ID_RE.test(segs[2]!)
+      ? 'near-intent'
+      : segs.length === 2 && segs[0] === 'history-details' && HISTORY_ID_RE.test(segs[1]!)
+        ? 'history-detail'
+        : segs.length === 2 && segs[0] === 'token-detail' && TOKEN_ROUTE_ID_RE.test(segs[1]!)
+          ? 'token-detail'
+          : segs.length === 3 && segs[0] === 'perps' && segs[1] === 'market' && ROUTE_COIN_RE.test(segs[2]!)
+            ? 'perps-market'
+            : segs.length === 3 && segs[0] === 'perps' && segs[1] === 'position' && ROUTE_COIN_RE.test(segs[2]!)
+              ? 'perps-position'
+              : segs.length === 3 && segs[0] === 'predictions' && segs[1] === 'event' && ROUTE_UINT_RE.test(segs[2]!)
+                ? 'prediction-event'
+                : segs.length === 3 &&
+                    segs[0] === 'predictions' &&
+                    segs[1] === 'position' &&
+                    ROUTE_UINT_RE.test(segs[2]!)
+                  ? 'prediction-position'
+                  : ROUTE_STATIC_PATHS.has(path)
+                    ? path
+                    : null;
   if (!route) return '/alerts';
 
   const allowedValue = (key: string, value: string): boolean => {
     const alertId = /^[A-Za-z0-9_-]{1,80}$/;
     switch (route) {
-      case '/alerts': return key === 'tab' ? /^(?:inbox|rules|settings)$/.test(value) : key === 'filter' && /^(?:all|urgent|prices|perps|predictions|wallet)$/.test(value);
-      case '/history': return (key === 'filter' && value === 'pending') || (key === 'view' && value === 'list') || (key === 'alertId' && alertId.test(value));
-      case 'token-detail': return (key === 'action' && value === 'trade') || (key === 'alertId' && alertId.test(value));
-      case '/swap': return (key === 'to' && /^[A-Za-z0-9._-]{1,80}$/.test(value)) || (key === 'alertId' && alertId.test(value));
-      case 'perps-market': return (key === 'action' && value === 'trade') || (key === 'side' && /^(?:long|short)$/.test(value)) || (key === 'alertId' && alertId.test(value));
-      case 'perps-position': return (key === 'action' && /^(?:add-margin|close|tpsl)$/.test(value)) || (key === 'alertId' && alertId.test(value));
-      case 'prediction-event': return (key === 'action' && value === 'trade') || (key === 'side' && /^(?:0|1)$/.test(value)) || (key === 'alertId' && alertId.test(value));
-      case 'prediction-position': return key === 'alertId' && alertId.test(value);
-      default: return false;
+      case '/alerts':
+        return key === 'tab'
+          ? /^(?:inbox|rules|settings)$/.test(value)
+          : key === 'filter' && /^(?:all|urgent|prices|perps|predictions|wallet)$/.test(value);
+      case '/history':
+        return (
+          (key === 'filter' && value === 'pending') ||
+          (key === 'view' && value === 'list') ||
+          (key === 'alertId' && alertId.test(value))
+        );
+      case 'token-detail':
+        return (key === 'action' && value === 'trade') || (key === 'alertId' && alertId.test(value));
+      case '/swap':
+        return (key === 'to' && /^[A-Za-z0-9._-]{1,80}$/.test(value)) || (key === 'alertId' && alertId.test(value));
+      case 'perps-market':
+        return (
+          (key === 'action' && value === 'trade') ||
+          (key === 'side' && /^(?:long|short)$/.test(value)) ||
+          (key === 'alertId' && alertId.test(value))
+        );
+      case 'perps-position':
+        return (
+          (key === 'action' && /^(?:add-margin|close|tpsl)$/.test(value)) || (key === 'alertId' && alertId.test(value))
+        );
+      case 'prediction-event':
+        return (
+          (key === 'action' && value === 'trade') ||
+          (key === 'side' && /^(?:0|1)$/.test(value)) ||
+          (key === 'alertId' && alertId.test(value))
+        );
+      case 'prediction-position':
+        return key === 'alertId' && alertId.test(value);
+      default:
+        return false;
     }
   };
   const safeParams: string[] = [];
@@ -163,6 +214,24 @@ function validateQuietHours(raw: unknown): QuietHoursConfig | null {
   };
 }
 
+/** Omitted or null keeps a stored opt-out. A present map records explicit booleans; a missing key stays enabled. */
+function validateCategoryPrefs(raw: unknown): DeviceCategoryPrefs | null {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new HttpError(400, 'invalid_categories', 'categories must be an object');
+  }
+  const obj = raw as Record<string, unknown>;
+  const prefs: DeviceCategoryPrefs = {};
+  for (const key of CATEGORY_PREF_KEYS) {
+    if (obj[key] === undefined) continue;
+    if (typeof obj[key] !== 'boolean') {
+      throw new HttpError(400, 'invalid_categories', 'Category preferences must be booleans');
+    }
+    prefs[key] = obj[key];
+  }
+  return prefs;
+}
+
 export function validateDevicePayload(raw: unknown): {
   deviceId: string;
   platform: PlatformKind;
@@ -171,6 +240,7 @@ export function validateDevicePayload(raw: unknown): {
   e2eePublicKey: string;
   pushToken: string | null;
   quietHours: QuietHoursConfig | null;
+  categories: DeviceCategoryPrefs | null;
 } {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new HttpError(400, 'invalid_body', 'Invalid device payload');
@@ -216,7 +286,8 @@ export function validateDevicePayload(raw: unknown): {
     privacyMode,
     e2eePublicKey,
     pushToken,
-    quietHours: validateQuietHours(obj.quietHours)
+    quietHours: validateQuietHours(obj.quietHours),
+    categories: validateCategoryPrefs(obj.categories)
   };
 }
 
@@ -257,7 +328,8 @@ export function validateRuleInput(raw: unknown, nowMs = Date.now()): ValidatedRu
   if (typeof category !== 'string' || !CATEGORIES.has(category)) {
     throw new HttpError(400, 'invalid_category', 'Invalid alert category');
   }
-  const network = typeof obj.network === 'string' && /^(?:mainnet|testnet|localnet)$/.test(obj.network) ? obj.network : 'mainnet';
+  const network =
+    typeof obj.network === 'string' && /^(?:mainnet|testnet|localnet)$/.test(obj.network) ? obj.network : 'mainnet';
   const status: RuleStatus =
     typeof obj.status === 'string' && STATUSES.has(obj.status as RuleStatus) ? (obj.status as RuleStatus) : 'active';
   const params = obj.params;
@@ -322,7 +394,14 @@ export function validateRuleInput(raw: unknown, nowMs = Date.now()): ValidatedRu
       }
       const caution = Number(p.cautionDistancePct ?? 15);
       const urgent = Number(p.urgentDistancePct ?? 8);
-      if (!Number.isFinite(caution) || caution < 1 || caution > 50 || !Number.isFinite(urgent) || urgent < 0.5 || urgent > caution) {
+      if (
+        !Number.isFinite(caution) ||
+        caution < 1 ||
+        caution > 50 ||
+        !Number.isFinite(urgent) ||
+        urgent < 0.5 ||
+        urgent > caution
+      ) {
         throw new HttpError(400, 'invalid_params', 'Invalid margin distance thresholds');
       }
       break;
@@ -339,7 +418,10 @@ export function validateRuleInput(raw: unknown, nowMs = Date.now()): ValidatedRu
       if (!Number.isInteger(outcomeId) || outcomeId < 0 || outcomeId > POSITIVE_UINT_MAX) {
         throw new HttpError(400, 'invalid_params', 'Invalid prediction outcomeId');
       }
-      if (p.eventId !== undefined && (!Number.isInteger(Number(p.eventId)) || Number(p.eventId) < 0 || Number(p.eventId) > POSITIVE_UINT_MAX)) {
+      if (
+        p.eventId !== undefined &&
+        (!Number.isInteger(Number(p.eventId)) || Number(p.eventId) < 0 || Number(p.eventId) > POSITIVE_UINT_MAX)
+      ) {
         throw new HttpError(400, 'invalid_params', 'Invalid prediction eventId');
       }
       if (p.side !== 0 && p.side !== 1) {

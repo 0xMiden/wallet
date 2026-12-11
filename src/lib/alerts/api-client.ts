@@ -128,6 +128,7 @@ export interface RegisterDeviceParams {
   locale?: string;
   privacyMode: AlertPrivacyMode;
   quietHours?: AlertQuietHours;
+  categories?: AlertPreferences['categories'];
   accountPublicKey?: string;
 }
 
@@ -775,6 +776,7 @@ export class AlertsApiClient {
     let attemptedDeviceId: string | undefined;
     let privacyMode = params.privacyMode;
     let quietHours = params.quietHours;
+    let categories = params.categories;
 
     const switchedEndpoint = () => {
       if (context.isCurrentWalletScope?.() === false) return false;
@@ -809,6 +811,7 @@ export class AlertsApiClient {
           const preferences = context.resolveCurrentPreferences?.();
           privacyMode = preferences?.privacyMode ?? params.privacyMode;
           quietHours = preferences?.quietHours ?? params.quietHours;
+          categories = preferences?.categories ?? params.categories;
           attemptedDeviceId = deviceId;
           this.boundDevice = { deviceId, endpoint };
           return {
@@ -818,7 +821,8 @@ export class AlertsApiClient {
             privacyMode,
             e2eePublicKey,
             ...(effectiveToken ? { pushToken: effectiveToken } : {}),
-            ...(quietHours ? { quietHours } : {})
+            ...(quietHours ? { quietHours } : {}),
+            ...(categories ? { categories } : {})
           };
         },
         undefined,
@@ -838,6 +842,7 @@ export class AlertsApiClient {
         ...(pushTokenHash ? { pushTokenHash } : {}),
         lastSyncedPrivacyMode: privacyMode,
         lastSyncedQuietHoursJson: quietHours ? JSON.stringify(quietHours) : undefined,
+        lastSyncedCategoriesJson: categories ? JSON.stringify(categories) : undefined,
         lastSyncAt: this.now(),
         lastError: null
       });
@@ -900,7 +905,8 @@ export class AlertsApiClient {
       pendingUnregisterDeviceId: undefined,
       pushTokenHash: undefined,
       lastSyncedPrivacyMode: undefined,
-      lastSyncedQuietHoursJson: undefined
+      lastSyncedQuietHoursJson: undefined,
+      lastSyncedCategoriesJson: undefined
     });
   }
 
@@ -1297,6 +1303,7 @@ export class AlertsApiClient {
         pushTokenHash: undefined,
         lastSyncedPrivacyMode: undefined,
         lastSyncedQuietHoursJson: undefined,
+        lastSyncedCategoriesJson: undefined,
         lastError: null
       });
       await getStorageProvider()
