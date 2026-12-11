@@ -1758,9 +1758,17 @@ describe('useAlertsCoordinator', () => {
         currentAccount: { publicKey: 'pk_mobile_1', name: 'Mobile' } as any
       });
       usePerpsStore.setState({
+        loaded: true,
+        burnerLoadError: null,
+        hydratedAccountPublicKey: 'pk_mobile_1',
+        hydratedApiUrl: perpsSource.apiUrl,
         burners: [{ index: 0, address: '0x1111111111111111111111111111111111111111' } as any]
       });
       usePredictionsStore.setState({
+        exposureHydrated: true,
+        burnerLoadError: null,
+        hydratedAccountPublicKey: 'pk_mobile_1',
+        hydratedApiUrl: predictionsApiUrl,
         burners: [{ index: 0, address: '0x2222222222222222222222222222222222222222' } as any],
         burnerSnapshots: {
           0: {
@@ -1898,6 +1906,11 @@ describe('useAlertsCoordinator', () => {
         expect.objectContaining({ pushToken: 'apns_tok_rotated' })
       );
       const syntheticWatchRules = mockSyncRules.mock.calls.at(-1)?.[1] as Array<{ id: string; kind: string }>;
+      for (const kind of ['perps_margin_health', 'perps_fill', 'prediction_fill', 'prediction_settlement']) {
+        expect(syntheticWatchRules.find(rule => rule.kind === kind)).toEqual(
+          expect.objectContaining({ accountPublicKey: 'pk_mobile_1', network: 'mainnet' })
+        );
+      }
       expect(syntheticWatchRules.some(r => r.id.startsWith('watch_pm_'))).toBe(true);
       expect(syntheticWatchRules.some(r => r.id.startsWith('watch_nt_'))).toBe(true);
       for (const syncedRule of syntheticWatchRules) {
@@ -2043,9 +2056,17 @@ describe('useAlertsCoordinator', () => {
         currentAccount: { publicKey: 'pk_burner_cap', name: 'Cap' } as any
       });
       usePerpsStore.setState({
+        loaded: true,
+        burnerLoadError: null,
+        hydratedAccountPublicKey: 'pk_burner_cap',
+        hydratedApiUrl: perpsSource.apiUrl,
         burners: [1, 2, 3, 4].map(i => ({ index: i - 1, address: `0x${String(i).repeat(40)}` })) as any
       });
       usePredictionsStore.setState({
+        exposureHydrated: true,
+        burnerLoadError: null,
+        hydratedAccountPublicKey: 'pk_burner_cap',
+        hydratedApiUrl: predictionsApiUrl,
         burners: [5, 6, 7, 8].map(i => ({ index: i - 5, address: `0x${String(i).repeat(40)}` })) as any
       });
       useAlertsStore.setState({ hydrated: true });
@@ -2475,6 +2496,10 @@ describe('useAlertsCoordinator', () => {
         noteTagWakeupOptIn: true
       });
       usePredictionsStore.setState({
+        exposureHydrated: true,
+        burnerLoadError: null,
+        hydratedAccountPublicKey: 'pk_watch_1',
+        hydratedApiUrl: predictionsApiUrl,
         burners: [{ index: 0, address: '0x2222222222222222222222222222222222222222' } as any],
         burnerSnapshots: {
           0: {

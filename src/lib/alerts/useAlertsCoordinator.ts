@@ -134,7 +134,7 @@ export function buildEffectiveSyncRules(params: {
 
   const safeNet = network.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 12) || 'mainnet';
 
-  if (preferences.burnerWatchOptIn) {
+  if (preferences.burnerWatchOptIn && accountPublicKey) {
     if (preferences.categories.perps) {
       for (const burner of perpsBurners.slice(0, MAX_OFF_TAB_BURNERS)) {
         const addr = burner.address?.trim();
@@ -146,6 +146,7 @@ export function buildEffectiveSyncRules(params: {
           kind: 'perps_margin_health',
           category: 'perps',
           network,
+          accountPublicKey,
           status: 'active',
           params: {
             burnerAddress: addr,
@@ -162,6 +163,7 @@ export function buildEffectiveSyncRules(params: {
           kind: 'perps_fill',
           category: 'perps',
           network,
+          accountPublicKey,
           status: 'active',
           params: { burnerAddress: addr },
           cooldownSec: 60,
@@ -182,6 +184,7 @@ export function buildEffectiveSyncRules(params: {
           kind: 'prediction_fill',
           category: 'predictions',
           network,
+          accountPublicKey,
           status: 'active',
           params: { venue: 'hyperliquid-hip4', burnerAddress: addr },
           cooldownSec: 60,
@@ -203,6 +206,7 @@ export function buildEffectiveSyncRules(params: {
           kind: 'prediction_settlement',
           category: 'predictions',
           network,
+          accountPublicKey,
           status: 'active',
           params: {
             venue: 'hyperliquid-hip4',
@@ -419,6 +423,7 @@ function stableRulesSignature(rules: AlertRule[], incompleteWatchCategories: rea
       kind: r.kind,
       category: r.category,
       network: r.network,
+      accountPublicKey: r.accountPublicKey,
       status: r.status,
       params: r.params,
       cooldownSec: r.cooldownSec,
@@ -431,13 +436,20 @@ function stableRulesSignature(rules: AlertRule[], incompleteWatchCategories: rea
   ]);
 }
 
-/**
- * Wallet-wide alerts runtime coordinator:
- * - Hydrates local persisted rules/inbox/dedup state and clears session on vault lock.
- * - Consumes one pending alert deep-link on an already-Ready startup. Unlock owns Locked-to-Ready navigation.
- * - Evaluates Spot (with real quote observation timestamps), Perps, and Predictions rules off-tab.
- * - Enforces triple-gate remote push sync across all scopes + E2EE inbox hydration + opt-out cleanup.
- */
+function isKnownWatchScope(
+  state: { hydratedAccountPublicKey: string | null; hydratedApiUrl: string | null; burnerLoadError: unknown },
+  accountPublicKey: string | null,
+  apiUrl: string | undefined
+): boolean {
+  return Boolean(
+    accountPublicKey &&
+    apiUrl &&
+    !state.burnerLoadError &&
+    state.hydratedAccountPublicKey === accountPublicKey &&
+    state.hydratedApiUrl === apiUrl
+  );
+}
+
 function sameAlertsEndpoint(left: string | null | undefined, right: string | null | undefined): boolean {
   if (!left || !right) return false;
   try {
@@ -447,6 +459,13 @@ function sameAlertsEndpoint(left: string | null | undefined, right: string | nul
   }
 }
 
+/**
+ * Wallet-wide alerts runtime coordinator:
+ * - Hydrates local persisted rules/inbox/dedup state and clears session on vault lock.
+ * - Consumes one pending alert deep-link on an already-Ready startup. Unlock owns Locked-to-Ready navigation.
+ * - Evaluates Spot (with real quote observation timestamps), Perps, and Predictions rules off-tab.
+ * - Enforces triple-gate remote push sync across all scopes + E2EE inbox hydration + opt-out cleanup.
+ */
 export function useAlertsCoordinator(): void {
   const { ready } = useMidenContext();
   const walletStatus = useWalletStore(s => s.status);
@@ -454,6 +473,9 @@ export function useAlertsCoordinator(): void {
   const tokenPrices = useWalletStore(s => s.tokenPrices);
   const tokenPricesStatus = useWalletStore(s => s.tokenPricesStatus);
 
+  const snapshot = useBridgeConfigSnapshot();
+  const perpsApiUrl = selectPerpsConfig(snapshot)?.apiUrl;
+  const predictionsApiUrl = selectPredictionsConfig(snapshot)?.apiUrl;
   const perpsMids = usePerpsStore(s => s.mids);
   const perpsMarkets = usePerpsStore(s => s.markets);
   const perpsMarketsApiUrl = usePerpsStore(s => s.marketsApiUrl);
@@ -462,9 +484,7 @@ export function useAlertsCoordinator(): void {
   const perpsHasExposure = usePerpsStore(s => s.hasAnyExposure);
   const perpsWsStatus = usePerpsStore(s => s.wsStatus);
   const perpsBurners = usePerpsStore(s => s.burners);
-  const perpsBurnersKnown = usePerpsStore(
-    s => s.loaded && !s.burnerLoadError && s.hydratedAccountPublicKey === accountPublicKey
-  );
+  const perpsBurnersKnown = usePerpsStore(s => s.loaded && isKnownWatchScope(s, accountPublicKey, perpsApiUrl));
 
   const predictionsMarkets = usePredictionsStore(s => s.markets);
   const predictionsMarketsApiUrl = usePredictionsStore(s => s.marketsApiUrl);
@@ -474,10 +494,9 @@ export function useAlertsCoordinator(): void {
   const predictionsBurners = usePredictionsStore(s => s.burners);
   const predictionsBurnerSnapshots = usePredictionsStore(s => s.burnerSnapshots);
   const predictionsBurnersKnown = usePredictionsStore(
-    s => s.exposureHydrated && !s.burnerLoadError && s.hydratedAccountPublicKey === accountPublicKey
+    s => s.exposureHydrated && isKnownWatchScope(s, accountPublicKey, predictionsApiUrl)
   );
 
-  const snapshot = useBridgeConfigSnapshot();
   const hydrated = useAlertsStore(s => s.hydrated);
   const preferences = useAlertsStore(s => s.preferences);
   const rulesByScope = useAlertsStore(s => s.rulesByScope);
@@ -496,11 +515,21 @@ export function useAlertsCoordinator(): void {
         preferences,
         accountPublicKey,
         network,
-        perpsBurners,
-        predictionsBurners,
+        perpsBurners: perpsBurnersKnown ? perpsBurners : [],
+        predictionsBurners: predictionsBurnersKnown ? predictionsBurners : [],
         predictionsBurnerSnapshots
       }),
-    [accountPublicKey, allRules, network, perpsBurners, predictionsBurnerSnapshots, predictionsBurners, preferences]
+    [
+      accountPublicKey,
+      allRules,
+      network,
+      perpsBurners,
+      perpsBurnersKnown,
+      predictionsBurnerSnapshots,
+      predictionsBurners,
+      predictionsBurnersKnown,
+      preferences
+    ]
   );
   const currentRules = useMemo(() => rulesByScope[scope] ?? [], [rulesByScope, scope]);
   const rulesSignature = useMemo(
@@ -1057,12 +1086,16 @@ export function useAlertsCoordinator(): void {
             const durable = await captureDurableAlertsSnapshot();
             const perps = usePerpsStore.getState();
             const predictions = usePredictionsStore.getState();
+            const liveConfig = getBridgeConfigSnapshot();
+            const perpsKnown =
+              perps.loaded && isKnownWatchScope(perps, accountPublicKey, selectPerpsConfig(liveConfig)?.apiUrl);
+            const predictionsKnown =
+              predictions.exposureHydrated &&
+              isKnownWatchScope(predictions, accountPublicKey, selectPredictionsConfig(liveConfig)?.apiUrl);
             const incompleteWatchCategories = getIncompleteWatchCategories(
               durable.preferences,
-              perps.loaded && !perps.burnerLoadError && perps.hydratedAccountPublicKey === accountPublicKey,
-              predictions.exposureHydrated &&
-                !predictions.burnerLoadError &&
-                predictions.hydratedAccountPublicKey === accountPublicKey
+              perpsKnown,
+              predictionsKnown
             );
             const syncContext = {
               ...inboxContext,
@@ -1077,8 +1110,8 @@ export function useAlertsCoordinator(): void {
               preferences: durable.preferences,
               accountPublicKey,
               network,
-              perpsBurners: perps.burners,
-              predictionsBurners: predictions.burners,
+              perpsBurners: perpsKnown ? perps.burners : [],
+              predictionsBurners: predictionsKnown ? predictions.burners : [],
               predictionsBurnerSnapshots: predictions.burnerSnapshots
             });
             const sync = await sharedAlertsApiClient.syncRules(syncContext, capturedRules);
