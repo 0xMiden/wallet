@@ -328,7 +328,7 @@ Prediction Markets outcome orders and market streams connect directly to the con
 
 ### Red Packets
 
-Red Packet claim links carry bearer claim material exclusively inside the URL fragment (`#v=1&p=...`), so browsers and link hosts do not receive the secret in HTTP requests, and telemetry/crash scrubbing replaces any Red Packet URL with `[REDACTED]`. Pending incoming claim secrets live only in memory or session storage until claimed or dismissed. On iOS, staged outgoing summaries shared with the iMessage extension are stored locally inside the App Group container (`group.com.miden.bread`) using `.completeFileProtection`, automatically pruned after 15 minutes, and wiped immediately on wallet lock or reset.
+Red Packet claim links carry bearer claim material exclusively inside the URL fragment (`#v=1&p=...`), so browsers and link hosts do not receive the secret in HTTP requests, and telemetry/crash scrubbing replaces any Red Packet URL with `[REDACTED]`. Pending incoming claim secrets live only in memory or session storage until claimed or dismissed. On iOS, staged outgoing summaries shared with the iMessage extension are stored locally inside the App Group container (`group.com.miden.bread`) using `.completeFileProtection`. Staged packets expire after 15 minutes. An open Messages shelf removes expired cards when they expire. If the shelf is closed or suspended, it prunes expired packets the next time it accesses storage. Wallet lock or reset clears staged packets.
 
 ### Geographic restrictions
 
