@@ -1,7 +1,7 @@
 import { Capacitor, type PluginListenerHandle, registerPlugin } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
-import { InAppBrowser } from '@miden/dapp-browser';
 
+import { InAppBrowser } from '@miden/dapp-browser';
 import { ACTIVITY_PENDING_PATH } from 'app/pages/activity-paths';
 import { ALERT_DEFAULT_SNOOZE_MS } from 'lib/alerts/constants';
 import { sanitizeAlertRoute } from 'lib/alerts/deep-link';
