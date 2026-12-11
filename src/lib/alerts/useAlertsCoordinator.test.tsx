@@ -6,6 +6,7 @@ import type { PerpsInfoClient } from 'lib/perps/info-client';
 import { usePerpsStore } from 'lib/perps/store';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
 import { usePredictionsStore } from 'lib/predictions/store';
+import type { PredictionOutcomeMarket } from 'lib/predictions/types';
 import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
 
@@ -96,13 +97,15 @@ let mockPredOpen = false;
 let mockNetwork: 'mainnet' | 'testnet' = 'mainnet';
 let mockPredIncludeDispose = true;
 const mockPredWsReset = jest.fn();
+const perpsSource = { apiUrl: 'https://perps.example', wsUrl: 'wss://perps.example/ws' };
+const predictionsApiUrl = 'https://pred.example';
 let mockSnapshot: any = {
   status: 'ready',
   network: 'mainnet',
   config: {
     features: { alertsPush: true, perps: true, predictions: true },
-    perps: { apiUrl: 'https://perps.example' },
-    predictions: { venue: 'hyperliquid-hip4', apiUrl: 'https://pred.example' },
+    perps: { apiUrl: perpsSource.apiUrl, wsBaseUrl: perpsSource.wsUrl },
+    predictions: { venue: 'hyperliquid-hip4', apiUrl: predictionsApiUrl },
     alerts: {
       serviceUrl: 'https://alerts.bread.example',
       platforms: { ios: true, android: true, extension: true, desktop: true }
@@ -479,6 +482,8 @@ describe('useAlertsCoordinator', () => {
 
     usePerpsStore.setState({
       mids: { BTC: '110000' },
+      midsSource: perpsSource,
+      marketsApiUrl: perpsSource.apiUrl,
       markets: [{ coin: 'BTC', markPx: '110000', prevDayPx: '100000' } as any],
       lastMidUpdateAt: now,
       feedStale: false,
@@ -489,6 +494,7 @@ describe('useAlertsCoordinator', () => {
     });
     usePredictionsStore.setState({
       markets: [{ outcomeId: 5, title: 'Cut', yesPx: '0.7', observedYesProbability: 0.7 } as any],
+      marketsApiUrl: predictionsApiUrl,
       lastMidUpdateAt: now,
       lastMarketSnapshotAt: now,
       feedStale: false,
@@ -535,7 +541,13 @@ describe('useAlertsCoordinator', () => {
     try {
       const fresh = { lastMarketSnapshotAt: now };
       const stale = { lastMarketSnapshotAt: now - 60 * 60 * 1000 };
-      usePredictionsStore.setState({ markets: [market] as any, lastMidUpdateAt: now, feedStale: false, ...fresh });
+      usePredictionsStore.setState({
+        markets: [market] as any,
+        marketsApiUrl: predictionsApiUrl,
+        lastMidUpdateAt: now,
+        feedStale: false,
+        ...fresh
+      });
       evaluateActivePredictionMarketRules(scope, now);
       expect(readInbox()).toEqual([]);
 
@@ -551,6 +563,84 @@ describe('useAlertsCoordinator', () => {
       ]);
     } finally {
       usePredictionsStore.setState(previous);
+    }
+  });
+
+  it('keeps a one-shot Predictions odds alert armed when a previous endpoint publishes fresh quotes', () => {
+    const previousSnapshot = mockSnapshot;
+    const previousPredictions = usePredictionsStore.getState();
+    const previousNetwork = mockNetwork;
+    const apiA = 'https://predictions-a.example';
+    const apiB = 'https://predictions-b.example';
+    const setSource = (apiUrl: string) => {
+      mockSnapshot = {
+        ...previousSnapshot,
+        config: {
+          ...previousSnapshot.config,
+          predictions: { ...previousSnapshot.config.predictions, apiUrl }
+        }
+      };
+    };
+    const market: PredictionOutcomeMarket = {
+      venue: 'hyperliquid-hip4',
+      outcomeId: 5,
+      title: 'Cut',
+      shortLabel: 'Cut',
+      description: '',
+      category: 'other',
+      sideSpecs: [
+        { side: 0, label: 'Yes', shortLabel: 'Yes', encoding: 50, coin: '#50', balanceCoin: '+50', assetId: 50 },
+        { side: 1, label: 'No', shortLabel: 'No', encoding: 51, coin: '#51', balanceCoin: '+51', assetId: 51 }
+      ],
+      yesPx: '0.75',
+      noPx: '0.25',
+      prevYesPx: '0.5',
+      observedYesProbability: 0.75,
+      change24hPct: 50,
+      dayNtlVlm: '100',
+      midPx: '0.75',
+      markPx: '0.75',
+      settled: false
+    };
+    const scope = buildAlertScopeKey('pk_coord', 'mainnet');
+    const ruleId = 'prediction_odds_feed_owner';
+    const ruleStatus = () => useAlertsStore.getState().rulesByScope[scope]?.find(rule => rule.id === ruleId)?.status;
+    const matchingInbox = () => (useAlertsStore.getState().inboxByScope[scope] ?? []).filter(i => i.ruleId === ruleId);
+    try {
+      mockNetwork = 'mainnet';
+      setSource(apiA);
+      useAlertsStore.setState({ hydrated: true });
+      useAlertsStore.getState().setPreferences({ enabled: true, remotePushOptIn: false });
+      useAlertsStore.getState().addRule({
+        id: ruleId,
+        kind: 'prediction_odds_target',
+        category: 'predictions',
+        network: 'mainnet',
+        accountPublicKey: 'pk_coord',
+        params: { venue: 'hyperliquid-hip4', outcomeId: 5, side: 0, direction: 'above', targetProbability: '0.6' }
+      });
+      usePredictionsStore.getState().setWsStatus('connected');
+      usePredictionsStore.getState().applyMarkets([{ ...market, observedYesProbability: 0.5 }], [], apiA);
+      const view = render(<CoordinatorHarness />);
+      expect(ruleStatus()).toBe('active');
+
+      setSource(apiB);
+      view.rerender(<CoordinatorHarness />);
+      const lateQuoteAt = Date.now();
+      act(() => usePredictionsStore.getState().applyMarkets([market], [], apiA));
+      expect(usePredictionsStore.getState().marketsApiUrl).toBe(apiA);
+      expect(usePredictionsStore.getState().lastMarketSnapshotAt).toBeGreaterThanOrEqual(lateQuoteAt);
+      expect(ruleStatus()).toBe('active');
+      expect(matchingInbox()).toEqual([]);
+
+      act(() => usePredictionsStore.getState().applyMarkets([market], [], apiB));
+      expect(usePredictionsStore.getState().marketsApiUrl).toBe(apiB);
+      expect(ruleStatus()).toBe('triggered');
+      expect(matchingInbox()).toEqual([expect.objectContaining({ ruleId, kind: 'prediction_odds' })]);
+    } finally {
+      mockSnapshot = previousSnapshot;
+      mockNetwork = previousNetwork;
+      act(() => usePredictionsStore.setState(previousPredictions));
     }
   });
 
@@ -683,6 +773,86 @@ describe('useAlertsCoordinator', () => {
     } finally {
       mockFetchMetaAndAssetCtxs.mockReset().mockResolvedValue(emptyPerpsMarketContexts);
       jest.useRealTimers();
+    }
+  });
+
+  it('uses one current feed for both Perps 24h prices', () => {
+    const previousSnapshot = mockSnapshot;
+    const previousPerps = usePerpsStore.getState();
+    const sourceA = { apiUrl: 'https://perps-a.example', wsUrl: 'wss://perps-a.example/ws' };
+    const sourceB = { apiUrl: 'https://perps-b.example', wsUrl: 'wss://perps-b.example/ws' };
+    const setSource = (source: typeof sourceA) => {
+      mockSnapshot = {
+        ...previousSnapshot,
+        config: {
+          ...previousSnapshot.config,
+          perps: { apiUrl: source.apiUrl, wsBaseUrl: source.wsUrl }
+        }
+      };
+    };
+    const market = {
+      assetIndex: 0,
+      coin: 'BTC',
+      szDecimals: 4,
+      maxLeverage: 40,
+      onlyIsolated: false,
+      markPx: '105',
+      midPx: '105',
+      oraclePx: '105',
+      prevDayPx: '100',
+      change24hPct: 5,
+      dayNtlVlm: '1000',
+      openInterest: '10',
+      fundingRate: '0',
+      nextFundingTime: Date.now() + 3_600_000
+    };
+    const scope = buildAlertScopeKey('pk_coord', 'mainnet');
+    const ruleId = 'perps_pct_feed_owner';
+    const ruleStatus = () => useAlertsStore.getState().rulesByScope[scope]?.find(rule => rule.id === ruleId)?.status;
+    const matchingInbox = () => (useAlertsStore.getState().inboxByScope[scope] ?? []).filter(i => i.ruleId === ruleId);
+    try {
+      setSource(sourceA);
+      useAlertsStore.setState({ hydrated: true });
+      useAlertsStore.getState().setPreferences({ enabled: true, remotePushOptIn: false });
+      useAlertsStore.getState().addRule({
+        id: ruleId,
+        kind: 'perps_pct_move_24h',
+        category: 'perps',
+        network: 'mainnet',
+        accountPublicKey: 'pk_coord',
+        params: { coin: 'BTC', direction: 'up', thresholdPct: 20 }
+      });
+      usePerpsStore.getState().applyMarkets([{ ...market, prevDayPx: '125' }], sourceA.apiUrl);
+      usePerpsStore.getState().applyMids({ BTC: '130' }, sourceA);
+      usePerpsStore.getState().setWsStatus('connected');
+      const view = render(<CoordinatorHarness />);
+      expect(ruleStatus()).toBe('active');
+
+      act(() => {
+        setSource(sourceB);
+        usePerpsStore.getState().setWsStatus('connecting');
+        usePerpsStore.getState().applyMarkets([market], sourceB.apiUrl);
+        view.rerender(<CoordinatorHarness />);
+      });
+      expect(usePerpsStore.getState()).toMatchObject({ marketsApiUrl: sourceB.apiUrl, midsSource: sourceA });
+      expect(ruleStatus()).toBe('active');
+      expect(matchingInbox()).toEqual([]);
+
+      act(() => {
+        usePerpsStore.getState().applyMids({ BTC: '105' }, sourceB);
+        usePerpsStore.getState().setWsStatus('connected');
+      });
+      expect(ruleStatus()).toBe('active');
+      expect(matchingInbox()).toEqual([]);
+
+      act(() => {
+        usePerpsStore.getState().applyMids({ BTC: '125' }, sourceB);
+      });
+      expect(ruleStatus()).toBe('active');
+      expect(matchingInbox()).toEqual([expect.objectContaining({ ruleId, kind: 'pct_move' })]);
+    } finally {
+      mockSnapshot = previousSnapshot;
+      act(() => usePerpsStore.setState(previousPerps));
     }
   });
 
@@ -3038,6 +3208,8 @@ describe('useAlertsCoordinator', () => {
       usePerpsStore.setState({
         markets: [{ coin: 'kPEPE', prevDayPx: '0.01', markPx: '0.01' } as any],
         mids: { KPEPE: '0.025', kpepe: '0.010' },
+        midsSource: perpsSource,
+        marketsApiUrl: perpsSource.apiUrl,
         lastMidUpdateAt: Date.now(),
         feedStale: false
       });

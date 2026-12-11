@@ -4,7 +4,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import { buildAlertScopeKey, useAlertsStore } from 'lib/alerts/store';
 import { usePerpsStore } from 'lib/perps/store';
-import { usePredictionsStore } from 'lib/predictions/store';
+import { buildPredictionsPrefsStorageKey, usePredictionsStore } from 'lib/predictions/store';
 import type { PredictionOutcomeMarket } from 'lib/predictions/types';
 import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
@@ -31,6 +31,7 @@ jest.mock('lib/woozie', () => ({
   useLocation: () => mockLocation
 }));
 jest.mock('app/hooks/useBackWithFallback', () => ({ useBackWithFallback: () => jest.fn() }));
+jest.mock('screens/markets/RelatedMarketsSection', () => ({ RelatedMarketsSection: () => null }));
 jest.mock('recharts', () => ({
   ResponsiveContainer: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   AreaChart: ({ children }: { children: React.ReactNode }) => <svg>{children}</svg>,
@@ -40,15 +41,10 @@ jest.mock('recharts', () => ({
   XAxis: () => null,
   YAxis: () => null
 }));
-jest.mock('components/flow/FlowPresentation', () => ({
-  useFlowPresentation: () => 'mobile',
-  useRegisterCommandFlowBack: jest.fn(),
-  useRegisterCommandFlowTitle: jest.fn(),
-  useCommandWorkbenchSlots: (footer: React.ReactNode) => footer
-}));
 jest.mock('lib/miden-chain/effective-endpoints', () => ({
+  ...jest.requireActual<typeof import('lib/miden-chain/effective-endpoints')>('lib/miden-chain/effective-endpoints'),
   getEffectiveNetworkName: () => 'mainnet',
-  getEffectiveRpcUrl: () => 'https://rpc.testnet.miden.io'
+  getEffectiveRpcUrl: () => 'https://rpc.mainnet.miden.io'
 }));
 jest.mock('lib/mobile/haptics', () => ({
   hapticLight: jest.fn(),
@@ -120,7 +116,7 @@ jest.mock('screens/perps/usePerpsRuntime', () => ({
 jest.mock('screens/predictions/usePredictionsRuntime', () => ({
   usePredictionsRuntime: () => ({
     closeOnly: false,
-    predictionsConfig: null,
+    predictionsConfig: { termsVersion: 'v1' },
     venueClient: mockVenueClient
   })
 }));
@@ -225,6 +221,7 @@ describe('Alert Deep-Links & Account Mismatch Banner', () => {
     mockLocation = { pathname: '/', search: '' };
     useAlertsStore.getState().reset();
     useAlertsStore.setState({ hydrated: true });
+    usePerpsStore.setState({ acceptedTermsVersion: 'v1', prefsHydrated: true });
     useWalletStore.setState({
       status: WalletStatus.Ready,
       currentAccount: {
@@ -315,7 +312,13 @@ describe('Alert Deep-Links & Account Mismatch Banner', () => {
       ],
       scalarBounds: undefined
     };
-    usePredictionsStore.setState({ markets: [market] });
+    const prefsScopeKey = buildPredictionsPrefsStorageKey('miden1active', 'mainnet');
+    usePredictionsStore.setState({
+      markets: [market],
+      acceptedTermsVersion: 'v1',
+      prefsScopeKey,
+      prefsHydratedScopeKey: prefsScopeKey
+    });
     mockLocation = { pathname: '/predictions/event/103', search: '?action=trade&side=1' };
 
     render(<PredictionsEventDetail eventId={103} />);

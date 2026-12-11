@@ -321,14 +321,18 @@ export function evaluateActivePerpsMarketRules(
   const rules = store.rulesByScope[scope];
   if (!rules || rules.length === 0 || !store.preferences.enabled || !store.preferences.categories.perps) return;
 
-  const { mids, markets, lastMidUpdateAt, feedStale } = usePerpsStore.getState();
-  const observedAt = percentageMarkets ? nowMs : lastMidUpdateAt;
+  const config = selectPerpsConfig(getBridgeConfigSnapshot());
+  if (!config) return;
+  const { mids, markets, marketsApiUrl, midsSource, lastMidUpdateAt, feedStale } = usePerpsStore.getState();
+  const liveMarkets = marketsApiUrl === config.apiUrl ? markets : [];
+  const liveMids = midsSource?.apiUrl === config.apiUrl && midsSource.wsUrl === config.wsBaseUrl;
+  const observedAt = percentageMarkets ? nowMs : liveMids ? lastMidUpdateAt : null;
   if (feedStale || observedAt === null) return;
 
   for (const rule of rules) {
     if (rule.kind === 'perps_price_target' && !percentageMarkets) {
       const upper = rule.params.coin.toUpperCase();
-      const market = markets.find(item => item.coin.toUpperCase() === upper);
+      const market = liveMarkets.find(item => item.coin.toUpperCase() === upper);
       const rawPx = lookupPerpsMid(mids, market?.coin, rule.params.coin) ?? market?.markPx;
       const numericPx = rawPx !== undefined ? Number(rawPx) : NaN;
       const outcome = evaluatePerpsPriceRule(
@@ -341,7 +345,7 @@ export function evaluateActivePerpsMarketRules(
       applyRuleEvaluationOutcome(scope, rule, outcome, nowMs);
     } else if (rule.kind === 'perps_pct_move_24h' && percentageMarkets !== null) {
       const upper = rule.params.coin.toUpperCase();
-      const market = (percentageMarkets ?? markets).find(item => item.coin.toUpperCase() === upper);
+      const market = (percentageMarkets ?? liveMarkets).find(item => item.coin.toUpperCase() === upper);
       const rawPx = percentageMarkets
         ? (market?.midPx ?? market?.markPx)
         : (lookupPerpsMid(mids, market?.coin, rule.params.coin) ?? market?.markPx);
@@ -368,8 +372,16 @@ export function evaluateActivePredictionMarketRules(scope: string, nowMs = Date.
   const rules = store.rulesByScope[scope];
   if (!rules || rules.length === 0 || !store.preferences.enabled || !store.preferences.categories.predictions) return;
 
-  const { markets, lastMarketSnapshotAt } = usePredictionsStore.getState();
-  if (lastMarketSnapshotAt === null || isQuoteStale(lastMarketSnapshotAt, nowMs)) return;
+  const config = selectPredictionsConfig(getBridgeConfigSnapshot());
+  const { markets, marketsApiUrl, lastMarketSnapshotAt } = usePredictionsStore.getState();
+  if (
+    !config ||
+    marketsApiUrl !== config.apiUrl ||
+    lastMarketSnapshotAt === null ||
+    isQuoteStale(lastMarketSnapshotAt, nowMs)
+  ) {
+    return;
+  }
 
   for (const rule of rules) {
     if (rule.kind !== 'prediction_odds_target') continue;
@@ -444,6 +456,8 @@ export function useAlertsCoordinator(): void {
 
   const perpsMids = usePerpsStore(s => s.mids);
   const perpsMarkets = usePerpsStore(s => s.markets);
+  const perpsMarketsApiUrl = usePerpsStore(s => s.marketsApiUrl);
+  const perpsMidsSource = usePerpsStore(s => s.midsSource);
   const perpsLastMidUpdateAt = usePerpsStore(s => s.lastMidUpdateAt);
   const perpsHasExposure = usePerpsStore(s => s.hasAnyExposure);
   const perpsWsStatus = usePerpsStore(s => s.wsStatus);
@@ -453,6 +467,7 @@ export function useAlertsCoordinator(): void {
   );
 
   const predictionsMarkets = usePredictionsStore(s => s.markets);
+  const predictionsMarketsApiUrl = usePredictionsStore(s => s.marketsApiUrl);
   const predictionsLastMarketSnapshotAt = usePredictionsStore(s => s.lastMarketSnapshotAt);
   const predictionsHasExposure = usePredictionsStore(s => s.hasAnyExposure);
   const predictionsWsStatus = usePredictionsStore(s => s.wsStatus);
@@ -577,12 +592,31 @@ export function useAlertsCoordinator(): void {
     if (!hydrated || isLocked || perpsLastMidUpdateAt === null) return;
     // Off-tab percentage rules use a current and previous-day price from the same response.
     evaluateActivePerpsMarketRules(scope, undefined, perpsWsStatus === 'disconnected' ? null : undefined);
-  }, [hydrated, isLocked, perpsMids, perpsMarkets, perpsLastMidUpdateAt, perpsWsStatus, scope]);
+  }, [
+    hydrated,
+    isLocked,
+    perpsMids,
+    perpsMarkets,
+    perpsMarketsApiUrl,
+    perpsMidsSource,
+    perpsLastMidUpdateAt,
+    perpsWsStatus,
+    scope,
+    snapshot
+  ]);
 
   useEffect(() => {
     if (!hydrated || isLocked || predictionsLastMarketSnapshotAt === null) return;
     evaluateActivePredictionMarketRules(scope);
-  }, [hydrated, isLocked, predictionsMarkets, predictionsLastMarketSnapshotAt, scope]);
+  }, [
+    hydrated,
+    isLocked,
+    predictionsMarkets,
+    predictionsMarketsApiUrl,
+    predictionsLastMarketSnapshotAt,
+    scope,
+    snapshot
+  ]);
 
   // Gated off-tab Perps poll: ZERO network traffic unless feature/geo eligible AND user has exposure or active rules
   useEffect(() => {
@@ -599,29 +633,42 @@ export function useAlertsCoordinator(): void {
     const infoClient = buildPerpsInfoClient({ apiUrl: perpsConfig.apiUrl });
     let cancelled = false;
     let inFlight = false;
+    const isCurrentPoll = () => {
+      const current = selectPerpsConfig(getBridgeConfigSnapshot());
+      const wallet = useWalletStore.getState();
+      return (
+        !cancelled &&
+        current?.apiUrl === perpsConfig.apiUrl &&
+        current.wsBaseUrl === perpsConfig.wsBaseUrl &&
+        wallet.status === WalletStatus.Ready &&
+        (wallet.currentAccount?.publicKey ?? null) === accountPublicKey &&
+        getEffectiveNetworkName() === network
+      );
+    };
 
     const pollOnce = async () => {
-      if (cancelled || inFlight || usePerpsStore.getState().feedStale) return;
+      if (inFlight || !isCurrentPoll() || usePerpsStore.getState().feedStale) return;
       inFlight = true;
       try {
         const [mids, contexts] = await Promise.all([
           infoClient.fetchAllMids().catch(() => null),
           hasActivePerpsPctRules ? infoClient.fetchMetaAndAssetCtxs().catch(() => null) : null
         ]);
-        if (cancelled || usePerpsStore.getState().feedStale) return;
+        if (!isCurrentPoll() || usePerpsStore.getState().feedStale) return;
         if (contexts) evaluateActivePerpsMarketRules(scope, Date.now(), contexts.markets);
         if (!mids) return;
         const perpsStore = usePerpsStore.getState();
         perpsStore.applyMids(mids, { apiUrl: perpsConfig.apiUrl, wsUrl: perpsConfig.wsBaseUrl });
         if (perpsHasExposure && perpsStore.burners.length > 0) {
           for (const burner of perpsStore.burners.slice(0, MAX_OFF_TAB_BURNERS)) {
-            if (cancelled) break;
+            if (!isCurrentPoll()) break;
             const snapRes = await fetchBurnerAccountSnapshot(
               infoClient,
               burner,
               perpsStore.burnerSnapshots[burner.index]
             );
-            if (cancelled || !snapRes.snapshot) continue;
+            if (!isCurrentPoll()) break;
+            if (!snapRes.snapshot) continue;
             perpsStore.applyBurnerSnapshot(snapRes.snapshot);
             const clearinghouse = snapRes.snapshot.clearinghouse;
             if (!clearinghouse) continue;
@@ -699,6 +746,7 @@ export function useAlertsCoordinator(): void {
       const wallet = useWalletStore.getState();
       return (
         !cancelled &&
+        selectPredictionsConfig(getBridgeConfigSnapshot())?.apiUrl === predConfig.apiUrl &&
         wallet.status === WalletStatus.Ready &&
         (wallet.currentAccount?.publicKey ?? null) === accountPublicKey &&
         getEffectiveNetworkName() === network
