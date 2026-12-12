@@ -19,6 +19,10 @@ export interface FcmDispatchMessage {
 
 export type FcmTransport = (url: string, init: RequestInit) => Promise<Response>;
 
+export interface FcmCredentialFlight {
+  pending?: Promise<string>;
+}
+
 const encoder = new TextEncoder();
 const PUSH_FETCH_TIMEOUT_MS = 8_000;
 const FIREBASE_MESSAGING_SCOPE = 'https://www.googleapis.com/auth/firebase.messaging';
@@ -130,7 +134,8 @@ export async function sendFcmPush(
   env: Env,
   msg: FcmDispatchMessage,
   transport: FcmTransport = fetch,
-  canSend?: () => Promise<boolean>
+  canSend?: () => Promise<boolean>,
+  flight?: FcmCredentialFlight
 ): Promise<{ delivered: boolean; status: number; deadToken: boolean }> {
   const safeBanner = assertRedactedPushBanner({ title: msg.title, body: msg.body });
   const {
@@ -145,7 +150,14 @@ export async function sendFcmPush(
     if (!projectId || !sts || !audience || !trustChain || !serviceAccount) {
       return { delivered: false, status: 0, deadToken: false };
     }
-    accessToken = await fetchFederatedAccessToken(sts, audience, trustChain, serviceAccount, transport);
+    if (flight) {
+      flight.pending ??= fetchFederatedAccessToken(sts, audience, trustChain, serviceAccount, transport).finally(() => {
+        delete flight.pending;
+      });
+      accessToken = await flight.pending;
+    } else {
+      accessToken = await fetchFederatedAccessToken(sts, audience, trustChain, serviceAccount, transport);
+    }
   } else {
     if (!env.FCM_SERVICE_ACCOUNT_JSON) return { delivered: false, status: 0, deadToken: false };
     const sa = JSON.parse(env.FCM_SERVICE_ACCOUNT_JSON) as GoogleServiceAccount;

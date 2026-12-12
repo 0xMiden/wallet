@@ -8,7 +8,7 @@ import {
 
 import { encryptEnvelopeForDevice } from './crypto';
 import { sendApnsPush, type ApnsTransport } from './push/apns';
-import { sendFcmPush, type FcmTransport } from './push/fcm';
+import { sendFcmPush, type FcmCredentialFlight, type FcmTransport } from './push/fcm';
 import { assertRedactedPushBanner } from './push/redact';
 import type { AlertSeverity, DeviceRecord, Env, QuietHoursConfig, RuleRecord } from './types';
 import { sanitizeServerRoute, type AlertsAccountScope } from './validation';
@@ -1005,6 +1005,8 @@ async function deliverPreparedPushes(
   let deliveryFailures = 0;
   let quietHoursSuppressed = 0;
   let nextDeviceIndex = 0;
+  // A pending provider request belongs to this dispatch's Worker invocation.
+  const fcmCredentialFlight: FcmCredentialFlight = {};
 
   const dispatchDevice = async (device: DeviceRecord): Promise<void> => {
     let failed = false;
@@ -1087,7 +1089,8 @@ async function deliverPreparedPushes(
               env,
               { ...message, fcmToken: pushToken, channelId: channelFor(candidate.category, candidate.severity) },
               transports?.fcm,
-              canSend
+              canSend,
+              fcmCredentialFlight
             );
       if (res.delivered) deliveredDevices += 1;
       // Status 0 means no provider request was sent.

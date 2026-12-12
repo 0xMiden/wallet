@@ -1,7 +1,7 @@
 /** @jest-environment node */
 import { expect, jest, test } from '@jest/globals';
 
-import { sendFcmPush, type FcmTransport } from '../src/push/fcm';
+import { sendFcmPush, type FcmCredentialFlight, type FcmTransport } from '../src/push/fcm';
 import type { Env } from '../src/types';
 
 const audience = '//iam.googleapis.com/projects/123/locations/global/workloadIdentityPools/relays/providers/cloudflare';
@@ -86,4 +86,51 @@ test('never falls back to a service-account key when workload identity is incomp
   await expect(sendFcmPush(env, message, transport)).resolves.toMatchObject({ delivered: false });
   expect(env.FCM_STS.fetch).not.toHaveBeenCalled();
   expect(transport).not.toHaveBeenCalled();
+});
+
+test.each([
+  { mode: 'one dispatch', shareFlight: true, refreshes: 1 },
+  { mode: 'separate dispatches', shareFlight: false, refreshes: 2 }
+])('federated credential refresh across $mode stays scoped to its dispatch', async ({ shareFlight, refreshes }) => {
+  const env = { ...makeEnv(), FCM_WIF_AUDIENCE: `${audience}-batch-${refreshes}` };
+  let release: () => void = () => {};
+  const barrier = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  env.FCM_STS.fetch.mockImplementation(async () => {
+    await barrier;
+    return Response.json({ access_token: 'federated-token' });
+  });
+  const transport = jest.fn<FcmTransport>(async url =>
+    url.includes('generateAccessToken')
+      ? Response.json({ accessToken: 'firebase-token', expireTime: new Date(Date.now() + 3_600_000).toISOString() })
+      : Response.json({ name: 'message-fixture' })
+  );
+  const flight: FcmCredentialFlight = {};
+  const results = [
+    sendFcmPush(env, message, transport, undefined, flight),
+    sendFcmPush(env, { ...message, fcmToken: 'second-device' }, transport, undefined, shareFlight ? flight : {})
+  ];
+  release();
+  await expect(Promise.all(results)).resolves.toEqual([
+    { delivered: true, status: 200, deadToken: false },
+    { delivered: true, status: 200, deadToken: false }
+  ]);
+  expect(env.FCM_STS.fetch).toHaveBeenCalledTimes(refreshes);
+  expect(transport.mock.calls.filter(([url]) => url.includes('generateAccessToken'))).toHaveLength(refreshes);
+  expect(transport.mock.calls.filter(([url]) => url.includes('messages:send'))).toHaveLength(2);
+});
+
+test('a failed federated exchange can be retried within the same dispatch', async () => {
+  const env = { ...makeEnv(), FCM_WIF_AUDIENCE: `${audience}-retry` };
+  env.FCM_STS.fetch
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(Response.json({ access_token: 'federated-token' }));
+  const transport = jest.fn<FcmTransport>(async () =>
+    Response.json({ accessToken: 'firebase-token', expireTime: new Date(Date.now() + 3_600_000).toISOString() })
+  );
+  const flight: FcmCredentialFlight = {};
+  await expect(sendFcmPush(env, message, transport, undefined, flight)).rejects.toThrow('exchange failed: 503');
+  await expect(sendFcmPush(env, message, transport, undefined, flight)).resolves.toMatchObject({ delivered: true });
+  expect(env.FCM_STS.fetch).toHaveBeenCalledTimes(2);
 });
