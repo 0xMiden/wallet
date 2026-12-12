@@ -13,6 +13,7 @@ import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
 import { navigate } from 'lib/woozie';
 
+import english from '../../../../public/_locales/en/en.json';
 import { seedPredictionsBalancePrivacy } from '../../../../test/fixtures/predictions-screen-storage';
 import { PredictionsOrderEntry } from '../PredictionsOrderEntry';
 
@@ -24,7 +25,13 @@ let mockOrderSearch = '?side=0&action=buy';
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (k: string, vars?: Record<string, unknown>) =>
-      vars && ('needed' in vars || 'available' in vars || 'amount' in vars || 'filled' in vars || 'pct' in vars)
+      vars &&
+      ('needed' in vars ||
+        'available' in vars ||
+        'amount' in vars ||
+        'filled' in vars ||
+        'pct' in vars ||
+        (k === 'predictionsInvalidLimitPrice' && ('min' in vars || 'max' in vars)))
         ? `${k}:${JSON.stringify(vars)}`
         : k,
     i18n: { resolvedLanguage: 'en' }
@@ -257,6 +264,66 @@ describe('PredictionsOrderEntry', () => {
     }
   );
 
+  it('preserves exact book ticks through limit preview, edits, and order submission', async () => {
+    const renderOrder = (action: 'buy' | 'sell', px: string) => {
+      mockOrderSearch = `?side=0&action=${action}&px=${px}`;
+      return render(<PredictionsOrderEntry outcomeId={101} />);
+    };
+    const submitOrder = async (isBuy: boolean, shares: string, price: string, orderCount: number) => {
+      fireEvent.change(screen.getByTestId('predictions-shares-input'), { target: { value: shares } });
+      const submit = screen.getByTestId('predictions-order-submit');
+      expect(submit).toBeEnabled();
+      fireEvent.click(submit, { detail: 0 });
+      await waitFor(() => expect(mockPlaceOrder).toHaveBeenCalledTimes(orderCount));
+      expect(mockPlaceOrder).toHaveBeenLastCalledWith(expect.objectContaining({ isBuy, price, shares, tif: 'Gtc' }));
+      await waitFor(() => expect(navigate).toHaveBeenCalledTimes(orderCount));
+    };
+
+    const buyView = renderOrder('buy', '0.47002');
+    const price = screen.getByTestId('predictions-limit-price-input');
+    expect(price).toHaveValue(47.002);
+    expect(price).toHaveAttribute('min', '0.001');
+    expect(price).toHaveAttribute('max', '99.999');
+    expect(price).toHaveAttribute('step', 'any');
+    expect(screen.getByText('predictionsEstFillPrice').parentElement).toHaveTextContent('47.002¢');
+
+    fireEvent.click(screen.getByTestId('predictions-side-no'));
+    expect(price).toHaveValue(40);
+    fireEvent.click(screen.getByTestId('predictions-side-yes'));
+    expect(price).toHaveValue(47.002);
+    fireEvent.click(screen.getByRole('button', { name: '+1¢' }));
+    expect(price).toHaveValue(48.002);
+    fireEvent.click(screen.getByRole('button', { name: '-1¢' }));
+    expect(price).toHaveValue(47.002);
+
+    fireEvent.change(price, { target: { value: '67' } });
+    fireEvent.click(screen.getByTestId('predictions-side-no'));
+    fireEvent.click(screen.getByTestId('predictions-side-yes'));
+    expect(price).toHaveValue(67);
+    fireEvent.change(price, { target: { value: '47.002' } });
+    await submitOrder(true, '25', '0.47002', 1);
+    buyView.unmount();
+
+    const sellView = renderOrder('sell', '0.47001');
+    expect(screen.getByTestId('predictions-limit-price-input')).toHaveValue(47.001);
+    expect(screen.getByText('predictionsEstFillPrice').parentElement).toHaveTextContent('47.001¢');
+    await submitOrder(false, '1', '0.47001', 2);
+    sellView.unmount();
+
+    const lowView = renderOrder('buy', '0.0001');
+    expect(screen.getByTestId('predictions-limit-price-input')).toHaveValue(0.01);
+    expect(screen.getByText('predictionsEstFillPrice').parentElement).toHaveTextContent('0.01¢');
+    await submitOrder(true, '100000', '0.0001', 3);
+    lowView.unmount();
+
+    renderOrder('sell', '0.9999');
+    expect(screen.getByTestId('predictions-limit-price-input')).toHaveValue(99.99);
+    expect(screen.getByText('predictionsEstFillPrice').parentElement).toHaveTextContent('99.99¢');
+    await submitOrder(false, '1', '0.9999', 4);
+
+    expect(english.predictionsInvalidLimitPrice).toBe('Enter a limit price between $min$ and $max$.');
+  });
+
   it('computes Spot-reservation-accurate Max shares (with slippage cap + builder fee) and submits cleanly', async () => {
     render(<PredictionsOrderEntry outcomeId={101} />);
 
@@ -346,7 +413,7 @@ describe('PredictionsOrderEntry', () => {
     expect(screen.queryByText('predictionsInsufficientSharesError')).not.toBeInTheDocument();
     const price = screen.getByTestId('predictions-limit-price-input');
     fireEvent.change(price, { target: { value: '100' } });
-    expect(screen.getByText('predictionsInvalidLimitPrice')).toBeInTheDocument();
+    expect(screen.getByText('predictionsInvalidLimitPrice:{"min":"0.001¢","max":"99.999¢"}')).toBeInTheDocument();
     expect(submit).toBeDisabled();
     expect(mockPlaceOrder).not.toHaveBeenCalled();
 
@@ -589,18 +656,18 @@ describe('PredictionsOrderEntry', () => {
     expect(screen.getByText('$10.01')).toBeInTheDocument();
   });
 
-  it('clamps extreme initialPx bounds, locks same-tick double submit, isolates post-commit refresh errors, and aborts stale account-switch/unmount writes', async () => {
-    // Low & high sub-cent initialPx clamp cleanly to [1, 99] on initial mount
+  it('preserves extreme initialPx values, locks same-tick double submit, isolates post-commit refresh errors, and aborts stale account-switch/unmount writes', async () => {
+    // Book prices near the venue limits seed their actual cents on mount.
     mockOrderSearch = '?side=0&action=buy&px=0.004';
     const lowView = render(<PredictionsOrderEntry outcomeId={101} />);
-    expect(screen.getByTestId('predictions-limit-price-input')).toHaveValue(1);
-    expect(screen.queryByText('predictionsInvalidLimitPrice')).not.toBeInTheDocument();
+    expect(screen.getByTestId('predictions-limit-price-input')).toHaveValue(0.4);
+    expect(screen.queryByText(/^predictionsInvalidLimitPrice/)).not.toBeInTheDocument();
     lowView.unmount();
 
     mockOrderSearch = '?side=0&action=buy&px=0.996';
     const highView = render(<PredictionsOrderEntry outcomeId={101} />);
-    expect(screen.getByTestId('predictions-limit-price-input')).toHaveValue(99);
-    expect(screen.queryByText('predictionsInvalidLimitPrice')).not.toBeInTheDocument();
+    expect(screen.getByTestId('predictions-limit-price-input')).toHaveValue(99.6);
+    expect(screen.queryByText(/^predictionsInvalidLimitPrice/)).not.toBeInTheDocument();
     highView.unmount();
 
     // Synchronous double detail-0 clicks on SwipeToConfirm submit once + isolate refreshSnapshot rejection

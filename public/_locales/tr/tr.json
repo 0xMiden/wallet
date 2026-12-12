@@ -2971,7 +2971,7 @@
   "predictionsInsufficientSpotBody": "Emir $needed$ gerektiriyor, mevcut Spot USDC $available$.",
   "predictionsInsufficientSpotTitle": "Yetersiz Spot USDC",
   "predictionsInsufficientWalletUsdc": "Exceeds available wallet USDC balance.",
-  "predictionsInvalidLimitPrice": "1¢ ile 99¢ arasında bir limit fiyat girin.",
+  "predictionsInvalidLimitPrice": "$min$ ile $max$ arasında bir limit fiyat girin.",
   "predictionsLimitPriceCents": "Limit fiyat (¢)",
   "predictionsLowDepthBody": "Emir defterinde yalnızca $filled$ pay görünüyor.",
   "predictionsLowDepthTitle": "Düşük derinlik",

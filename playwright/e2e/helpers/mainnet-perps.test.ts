@@ -1,7 +1,9 @@
 /** @jest-environment node */
 import { readFileSync } from 'node:fs';
+import type { Response } from '@playwright/test';
 import { join } from 'node:path';
 
+import { fillPublishedMarketsQuote } from './mainnet-markets-quote';
 import {
   assertPerpsDepositQuoteInBounds,
   computeMinExpectedReturnBaseUnits,
@@ -12,7 +14,70 @@ import {
   PERPS_MIN_RETURN_FLOOR_BASE_UNITS
 } from './mainnet-perps';
 
+jest.mock('@playwright/test', () => ({
+  expect: (actual: unknown) => ({ toBe: (expected: unknown) => expect(actual).toBe(expected) })
+}));
+
 describe('mainnet perps E2E helpers', () => {
+  it('waits for the published dry quote with the selected amount and asset pair', async () => {
+    const endpoint = 'https://quotes.example/v0/quote';
+    const midenAsset = { assetId: 'miden-first', decimals: 6 };
+    const hyperAsset = { assetId: 'hyper-first', decimals: 8 };
+    const funding = {
+      midenAssets: [midenAsset, { assetId: 'miden-other', decimals: 9 }],
+      chains: [
+        { tokens: [hyperAsset, { assetId: 'hyper-other', decimals: 9 }] },
+        { tokens: [{ assetId: 'other-chain', decimals: 9 }] }
+      ]
+    };
+    const deposit = { dry: true, amount: '1234567', originAsset: midenAsset.assetId, destinationAsset: hyperAsset.assetId };
+    const withdraw = { dry: true, amount: '123456789', originAsset: hyperAsset.assetId, destinationAsset: midenAsset.assetId };
+
+    for (const { direction, amount, expected, wrongAmount } of [
+      { direction: 'deposit', amount: '1.234567895', expected: deposit, wrongAmount: '1234568' },
+      { direction: 'withdraw', amount: '2.234567895', expected: withdraw, wrongAmount: '223456789' }
+    ]) {
+      const responses = [
+        { ...expected, dry: false },
+        { ...expected, amount: wrongAmount, quoteRequest: expected },
+        { ...expected, originAsset: expected.destinationAsset, destinationAsset: expected.originAsset },
+        expected
+      ];
+      let selected: unknown;
+      let typed!: () => void;
+      const filled = new Promise<void>(resolve => {
+        typed = resolve;
+      });
+      const input = { fill: jest.fn(async () => typed()) };
+      const page = {
+        waitForResponse: async (matches: (response: Response) => boolean | Promise<boolean>) => {
+          await filled;
+          for (const body of responses) {
+            const response = {
+              url: () => endpoint,
+              request: () => ({ method: () => 'POST', postDataJSON: () => body }),
+              ok: () => true,
+              status: () => 200
+            };
+            if (await matches(response as unknown as Response)) {
+              selected = body;
+              return response;
+            }
+          }
+          throw new Error('No response matched the requested quote');
+        }
+      };
+      // The frozen pre-fix helper uses the first four arguments and ignores the added request identity.
+      await Reflect.apply(fillPublishedMarketsQuote, undefined, [page, input, amount, endpoint, {
+        funding,
+        direction,
+        venue: 'perps'
+      }]);
+      expect(input.fill).toHaveBeenCalledWith(amount);
+      expect(selected).toEqual(expected);
+    }
+  });
+
   it('uses production funding and preferences in the Perps nightly', () => {
     const spec = readFileSync(join(__dirname, '../tests/mainnet/mainnet-perps-loop.spec.ts'), 'utf8');
     expect(spec).not.toMatch(

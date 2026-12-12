@@ -2973,7 +2973,7 @@
   "predictionsInsufficientSpotBody": "下單需要 $needed$，目前現貨 USDC 餘額為 $available$。",
   "predictionsInsufficientSpotTitle": "現貨 USDC 餘額不足",
   "predictionsInsufficientWalletUsdc": "Exceeds available wallet USDC balance.",
-  "predictionsInvalidLimitPrice": "請輸入 1¢ 至 99¢ 之間的限價。",
+  "predictionsInvalidLimitPrice": "請輸入 $min$ 至 $max$ 之間的限價。",
   "predictionsLimitPriceCents": "限價 (美分)",
   "predictionsLowDepthBody": "目前盤口深度僅夠成交 $filled$ 份。",
   "predictionsLowDepthTitle": "盤口深度較薄",

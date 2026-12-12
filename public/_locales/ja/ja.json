@@ -2973,7 +2973,7 @@
   "predictionsInsufficientSpotBody": "必要額は$needed$ですが、Spot USDC残高は$available$です。",
   "predictionsInsufficientSpotTitle": "Spot USDC残高不足",
   "predictionsInsufficientWalletUsdc": "Exceeds available wallet USDC balance.",
-  "predictionsInvalidLimitPrice": "指値価格は 1¢ ～ 99¢ の間で入力してください。",
+  "predictionsInvalidLimitPrice": "指値価格は $min$ ～ $max$ の間で入力してください。",
   "predictionsLimitPriceCents": "指値価格 (¢)",
   "predictionsLowDepthBody": "板の上位気配にある数量は$filled$シェアです。",
   "predictionsLowDepthTitle": "板の流動性が少なめです",

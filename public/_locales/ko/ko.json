@@ -2973,7 +2973,7 @@
   "predictionsInsufficientSpotBody": "주문에 $needed$가 필요하지만 현재 잔액은 $available$입니다.",
   "predictionsInsufficientSpotTitle": "Spot USDC 부족",
   "predictionsInsufficientWalletUsdc": "Exceeds available wallet USDC balance.",
-  "predictionsInvalidLimitPrice": "지정가는 1¢에서 99¢ 사이로 입력하세요.",
+  "predictionsInvalidLimitPrice": "지정가는 $min$에서 $max$ 사이로 입력하세요.",
   "predictionsLimitPriceCents": "지정가 (¢)",
   "predictionsLowDepthBody": "호가창 상단에 $filled$개 지분만 대기 중입니다.",
   "predictionsLowDepthTitle": "호가 유동성 부족",

@@ -2968,7 +2968,7 @@
   "predictionsInsufficientSpotBody": "L’ordre nécessite $needed$, votre solde est de $available$.",
   "predictionsInsufficientSpotTitle": "USDC Spot insuffisant",
   "predictionsInsufficientWalletUsdc": "Exceeds available wallet USDC balance.",
-  "predictionsInvalidLimitPrice": "Saisissez un prix limite entre 1¢ et 99¢.",
+  "predictionsInvalidLimitPrice": "Saisissez un prix limite entre $min$ et $max$.",
   "predictionsLimitPriceCents": "Prix limite (c)",
   "predictionsLowDepthBody": "Seulement $filled$ parts visibles dans le carnet.",
   "predictionsLowDepthTitle": "Profondeur limitée",

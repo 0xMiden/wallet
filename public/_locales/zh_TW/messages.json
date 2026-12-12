@@ -13949,8 +13949,16 @@
     "englishSource": "Exceeds available wallet USDC balance."
   },
   "predictionsInvalidLimitPrice": {
-    "message": "請輸入 1¢ 至 99¢ 之間的限價。",
-    "englishSource": "Enter a limit price between 1¢ and 99¢."
+    "message": "請輸入 $min$ 至 $max$ 之間的限價。",
+    "englishSource": "Enter a limit price between $min$ and $max$.",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      },
+      "max": {
+        "content": "$2"
+      }
+    }
   },
   "predictionsLimitPriceCents": {
     "message": "限價 (美分)",

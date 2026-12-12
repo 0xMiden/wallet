@@ -2971,7 +2971,7 @@
   "predictionsInsufficientSpotBody": "Потрібно $needed$, доступно на споті $available$.",
   "predictionsInsufficientSpotTitle": "Недостатньо Spot USDC",
   "predictionsInsufficientWalletUsdc": "Exceeds available wallet USDC balance.",
-  "predictionsInvalidLimitPrice": "Введіть лімітну ціну від 1¢ до 99¢.",
+  "predictionsInvalidLimitPrice": "Введіть лімітну ціну від $min$ до $max$.",
   "predictionsLimitPriceCents": "Лімітна ціна (¢)",
   "predictionsLowDepthBody": "У книзі ордерів видно лише $filled$ часток.",
   "predictionsLowDepthTitle": "Низька глибина книги",
