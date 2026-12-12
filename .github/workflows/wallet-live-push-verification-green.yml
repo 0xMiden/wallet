@@ -1,0 +1,35 @@
+name: Wallet live push verification corrections
+on:
+  push:
+    branches: [ci/wallet-live-push-verification-green]
+permissions:
+  contents: read
+jobs:
+  qualification:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 5c3a5adead485aa83d53aacf22b8e5015a13decb
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Verify exact qualification source
+        run: test "$(git rev-parse HEAD)" = 5c3a5adead485aa83d53aacf22b8e5015a13decb
+      - name: Verify Firebase and release contracts
+        run: node --test scripts/ci/e2e-live-push.test.mjs scripts/ci/release-e2e-gate.test.mjs scripts/store-publishing/create-receipt.test.mjs services/alerts-push/check-deployment.test.mjs
+      - name: Install dependencies
+        run: yarn install --frozen-lockfile
+      - name: Check e2e and changed-file styles
+        run: |
+          yarn lint:e2e
+          yarn prettier --check src/lib/miden/sdk/e2e-write-policy.ts src/lib/miden/sdk/miden-client-interface.ts src/lib/miden/transaction/index.ts src/lib/miden/transaction/transactions.guardian-offscreen.test.ts services/alerts-push/check-deployment.test.mjs
+      - name: Verify native routing and direct SDK write boundaries
+        run: yarn jest --ci --runInBand --runTestsByPath src/lib/miden/transaction/transactions.guardian-offscreen.test.ts src/lib/miden/sdk/miden-client-interface.watchdog.test.ts
+      - name: Verify Worker delivery and runtime types
+        run: |
+          yarn tsc --noEmit -p services/alerts-push/tsconfig.json
+          yarn tsc --noEmit -p services/alerts-push/tsconfig.test.json
+          yarn jest --ci --runInBand services/alerts-push/test
