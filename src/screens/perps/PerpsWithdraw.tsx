@@ -1,5 +1,6 @@
 import React, { FC, useMemo, useState } from 'react';
 
+import BigNumber from 'bignumber.js';
 import { useTranslation } from 'react-i18next';
 
 import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
@@ -9,7 +10,7 @@ import { Button, ButtonVariant, Card, ErrorLine, Notice, WaveDots } from 'compon
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
-import { PERPS_WITHDRAW3_MIN_USD } from 'lib/perps/config';
+import { PERPS_HYPERCORE_ACTIVATION_FEE_USD, PERPS_WITHDRAW3_MIN_USD } from 'lib/perps/config';
 import { selectPerpsFundingAdapter } from 'lib/perps/funding/adapter';
 import { buildDefaultPerpsFundingAdapters } from 'lib/perps/funding/default-adapters';
 import { usePerpsStore } from 'lib/perps/store';
@@ -97,7 +98,33 @@ export const PerpsWithdraw: FC = () => {
     quoteErrorMessage: t('perpsFundingQuoteFailed')
   });
 
-  const authOpen = authRequestKey !== null && authRequestKey === requestKey && quote !== null;
+  let fundingGate: 'wait' | 'short' | 'ready' = 'wait';
+  if (
+    activeBurner &&
+    burnerSnap?.burnerIndex === activeBurner.index &&
+    burnerSnap.address.toLowerCase() === activeBurner.address.toLowerCase() &&
+    (adapter?.rail === 'near-intents' || adapter?.rail === 'usdcx-cctp')
+  ) {
+    const gross = new BigNumber(amountUsd.trim());
+    const withdrawable = new BigNumber(burnerSnap.withdrawableUsd);
+    const spot = new BigNumber(burnerSnap.spotUsdcUsd);
+    if (gross.isFinite() && withdrawable.isFinite() && spot.isFinite()) {
+      const short =
+        adapter.rail === 'near-intents'
+          ? gross.minus(PERPS_HYPERCORE_ACTIVATION_FEE_USD).gt(withdrawable.plus(BigNumber.max(spot, 0)))
+          : gross.gt(withdrawable);
+      fundingGate = short ? 'short' : 'ready';
+    }
+  }
+
+  const withdrawReady =
+    adapter !== null &&
+    activeBurner !== undefined &&
+    quote !== null &&
+    !belowMin &&
+    hasHardwareProtector !== null &&
+    fundingGate === 'ready';
+  const authOpen = authRequestKey !== null && authRequestKey === requestKey && withdrawReady;
   if (authRequestKey !== null && !authOpen) {
     setAuthRequestKey(null);
     setPassword('');
@@ -106,7 +133,7 @@ export const PerpsWithdraw: FC = () => {
   const activeSubmitError = submitError && submitError.key === requestKey ? submitError.message : null;
 
   const executeWithdrawWithCredential = async (credential?: string) => {
-    if (!adapter || !activeBurner || !quote || belowMin || submitting) return;
+    if (!withdrawReady || submitting) return;
     setSubmitting(true);
     setSubmitError(null);
     try {
@@ -134,7 +161,7 @@ export const PerpsWithdraw: FC = () => {
   };
 
   const handlePrimaryWithdrawClick = () => {
-    if (!adapter || !activeBurner || !quote || belowMin || submitting || hasHardwareProtector === null) return;
+    if (!withdrawReady || submitting) return;
     if (hasHardwareProtector) {
       void executeWithdrawWithCredential(undefined);
       return;
@@ -176,7 +203,7 @@ export const PerpsWithdraw: FC = () => {
           title={t('perpsWithdrawConfirmCta', { amount: amountUsd || '0' })}
           isLoading={submitting}
           aria-busy={submitting || quotePending || undefined}
-          disabled={!adapter || !quote || belowMin || submitting || hasHardwareProtector === null}
+          disabled={!withdrawReady || submitting}
           data-testid="perps-withdraw-submit"
           onClick={handlePrimaryWithdrawClick}
         />
@@ -207,6 +234,12 @@ export const PerpsWithdraw: FC = () => {
 
       {belowMin && (
         <ErrorLine errorId="perpsWithdrawFailed">{t('perpsWithdrawMinError', { min: minWithdrawUsd })}</ErrorLine>
+      )}
+
+      {!belowMin && !activeSubmitError && fundingGate === 'short' && (
+        <ErrorLine errorId={null} role="note">
+          {t('notEnoughFunds')}
+        </ErrorLine>
       )}
 
       {quotePending && <WaveDots label={t('calculatingQuote')} className="px-1 text-muted" />}
