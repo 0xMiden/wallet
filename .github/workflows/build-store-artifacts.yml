@@ -453,6 +453,11 @@ jobs:
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
         run: |
           KEY_PATH="$RUNNER_TEMP/wallet-store-signing/AuthKey_$APP_STORE_CONNECT_KEY_ID.p8"
+          entitlements=ios/App/App/App.entitlements
+          if [[ -f ios/App/App/PushAlertsPlugin.swift ]]; then
+            /usr/libexec/PlistBuddy -c 'Set :aps-environment production' "$entitlements" 2>/dev/null ||
+              /usr/libexec/PlistBuddy -c 'Add :aps-environment string production' "$entitlements"
+          fi
           xcode_errors='^[[:space:]]*(fatal[[:space:]]+)?error:|^.+:[0-9]+(:[0-9]+)?:[[:space:]]*(fatal[[:space:]]+)?error:|^(xcodebuild|clang|swiftc|ld|codesign|ibtool|actool):[[:space:]]*(fatal[[:space:]]+)?error:'
           # The intermediate archive uses ad-hoc signatures; export must use the verified Store identity.
           xcodebuild archive -project ios/App/App.xcodeproj -scheme App -configuration Release \
@@ -473,7 +478,7 @@ jobs:
           if grep -Eiq "$xcode_errors" "$RUNNER_TEMP/ios-export.log"; then
             echo 'iOS export log contains errors' >&2; exit 1
           fi
-          verify_args=(--entitlements ios/App/App/App.entitlements)
+          verify_args=(--entitlements "$entitlements")
           extension_entitlements=ios/App/BreadMessagesExtension/BreadMessagesExtension.entitlements
           if [[ -f "$extension_entitlements" ]]; then
             verify_args+=(--extension-entitlements "$extension_entitlements")
