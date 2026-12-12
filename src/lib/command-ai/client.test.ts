@@ -167,4 +167,120 @@ describe('command-ai client', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ redactedText: 'cancel', helpContext: null });
   });
+
+  it('sends helpContext and snapshot together in one request for clarification follow-ups', async () => {
+    const snapshot = {
+      missingSlot: 'provider',
+      allowedOptionIds: ['option_1'],
+      draft: {
+        action: 'bridge',
+        asset: 'USDC',
+        to_asset: null,
+        from_chain: null,
+        to_chain: 'miden',
+        hasAmount: true,
+        hasRecipient: false,
+        provider: null,
+        note_type: null,
+        earn_op: null
+      }
+    };
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: async () =>
+        JSON.stringify({
+          output: {
+            result: {
+              op: 'patch_slots',
+              patch: {
+                action: null,
+                amount: null,
+                asset: null,
+                to_asset: null,
+                from_chain: null,
+                to_chain: null,
+                recipient_ref: null,
+                provider: 'agglayer',
+                note_type: null,
+                earn_op: null
+              }
+            }
+          }
+        })
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    const out = await compileCommandPrompt({
+      redactedText: 'agglayer',
+      helpContext: null,
+      snapshot,
+      endpoint: 'http://127.0.0.1:8787'
+    });
+
+    expect(out.op).toBe('patch_slots');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+      redactedText: 'agglayer',
+      helpContext: null,
+      snapshot,
+      answers: ['performance']
+    });
+  });
+
+  it('falls back to the legacy two-step flow when an older Worker rejects helpContext with snapshot', async () => {
+    const snapshot = {
+      missingSlot: 'provider',
+      allowedOptionIds: ['option_1'],
+      draft: {
+        action: 'bridge',
+        asset: 'USDC',
+        to_asset: null,
+        from_chain: null,
+        to_chain: 'miden',
+        hasAmount: true,
+        hasRecipient: false,
+        provider: null,
+        note_type: null,
+        earn_op: null
+      }
+    };
+    const fetchMock = jest
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 400,
+        json: async () => ({ error: 'bad_request', message: 'Invalid help context.' })
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ output: { op: 'unsupported', reason: '', suggested_route: null } })
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ output: { op: 'cancel' } })
+      });
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    const out = await compileCommandPrompt({
+      redactedText: 'cancel',
+      helpContext: null,
+      snapshot,
+      endpoint: 'http://127.0.0.1:8787'
+    });
+
+    expect(out).toEqual({ op: 'cancel' });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({
+      redactedText: 'cancel',
+      helpContext: null,
+      answers: ['performance']
+    });
+    expect(JSON.parse(fetchMock.mock.calls[2][1].body)).toEqual({
+      redactedText: 'cancel',
+      snapshot
+    });
+  });
 });
