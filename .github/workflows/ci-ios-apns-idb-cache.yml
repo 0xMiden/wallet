@@ -1,0 +1,27 @@
+name: CI cache for the iOS APNs prompt driver
+
+on:
+  push:
+    branches: [ci/ios-apns-driver-cache-551]
+
+permissions: {}
+
+jobs:
+  download:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Download and verify the public arm64 prompt companion
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          curl --fail --location --silent --show-error --max-time 180 \
+            --output companion.tar.gz https://github.com/facebook/idb/releases/download/v1.7.8/idb-companion.macos-arm64.tar.gz
+          echo '44369a2df0b62e3a1764de61bd09280999c7e9b27ea8f20bff1ea3a9db0302a2  companion.tar.gz' | sha256sum --check
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: idb-companion-macos-arm64-1.7.8
+          path: ${{ runner.temp }}/companion.tar.gz
+          retention-days: 1
+          if-no-files-found: error
+          compression-level: 0
