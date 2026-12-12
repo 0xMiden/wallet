@@ -194,7 +194,10 @@ test.each([
   const transport = jest.fn<FcmTransport>(async (url, init) => {
     if (url === 'https://oauth2.googleapis.com/token') return exchange(url, init);
     if (url.includes('generateAccessToken')) {
-      return Response.json({ accessToken: 'firebase-token', expireTime: new Date(Date.now() + 3_600_000).toISOString() });
+      return Response.json({
+        accessToken: 'firebase-token',
+        expireTime: new Date(Date.now() + 3_600_000).toISOString()
+      });
     }
     return Response.json({ name: 'message-fixture' });
   });

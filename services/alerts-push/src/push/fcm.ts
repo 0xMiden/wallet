@@ -113,7 +113,9 @@ async function fetchFederatedAccessToken(
     }),
     signal: AbortSignal.timeout(PUSH_FETCH_TIMEOUT_MS)
   });
-  if (!federated.ok) throw new FcmCredentialResponseError('Google workload identity exchange failed', federated.status);
+  if (!federated.ok) {
+    throw new FcmCredentialResponseError('Google workload identity exchange failed', federated.status);
+  }
   const { access_token: federatedToken } = await federated.json<{ access_token?: string }>();
   if (typeof federatedToken !== 'string' || !federatedToken) throw new Error('Missing Google workload identity token');
 
