@@ -11,7 +11,6 @@ import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { parseAlertDeepLink } from 'lib/alerts/deep-link';
 import { buildAlertScopeKey, useAlertsStore } from 'lib/alerts/store';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
-import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import type { PerpsExchangeClient } from 'lib/perps/exchange-client';
 import { classifyPositionHealth, computeDistanceToLiqPct, lookupPerpsMid } from 'lib/perps/margin';
@@ -88,7 +87,6 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
   const { closeOnly, accountPublicKey, exchangeClient, refreshSnapshot } = usePerpsRuntime();
   const pageActive = usePageActive();
   const command = useFlowPresentation() === 'command';
-  const hideBalances = useHideBalances();
 
   const markets = usePerpsStore(state => state.markets);
   const mids = usePerpsStore(state => state.mids);
@@ -400,7 +398,7 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
             {sideLevText}
           </Pill>
           <div className="flex items-center gap-2">
-            <span className="text-caption text-muted">{`${t('perpsShareRoiLabel')}: ${formatPrivateAmount(roeText, hideBalances)}`}</span>
+            <span className="text-caption text-muted">{`${t('perpsShareRoiLabel')}: ${roeText}`}</span>
             {command && (
               <>
                 {alertBell}
@@ -411,12 +409,9 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
         </div>
 
         <div
-          className={cn(
-            'text-display tabular-nums',
-            hideBalances ? 'text-muted' : pnl >= 0 ? 'text-positive-tint-ink' : 'text-negative-tint-ink'
-          )}
+          className={cn('text-display tabular-nums', pnl >= 0 ? 'text-positive-tint-ink' : 'text-negative-tint-ink')}
         >
-          {formatPrivateAmount(pnlText, hideBalances)}
+          {pnlText}
         </div>
 
         <PositionHealthBar
@@ -427,18 +422,15 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
         />
 
         <div className="grid grid-cols-2 gap-2">
-          <MetricCard label={t('perpsPositionSizeLabel')} value={formatPrivateAmount(absSizeDisplay, hideBalances)} />
-          <MetricCard
-            label={t('perpsMarginLabel')}
-            value={formatPrivateAmount(formatUsdDisplay(position.marginUsed), hideBalances)}
-          />
+          <MetricCard label={t('perpsPositionSizeLabel')} value={absSizeDisplay} />
+          <MetricCard label={t('perpsMarginLabel')} value={formatUsdDisplay(position.marginUsed)} />
           <MetricCard label={t('perpsEntryPriceLabel')} value={formatUsdDisplay(position.entryPx)} />
           <MetricCard label={t('perpsMarkPrice')} value={formatUsdDisplay(markPx)} />
           <MetricCard
             label={t('perpsEstLiqPrice')}
             value={position.liquidationPx ? formatUsdDisplay(position.liquidationPx) : t('perpsNoLiqRisk')}
           />
-          <MetricCard label={t('perpsFundingSinceOpen')} value={formatPrivateAmount(fundingSinceOpen, hideBalances)} />
+          <MetricCard label={t('perpsFundingSinceOpen')} value={fundingSinceOpen} />
         </div>
       </Card>
 

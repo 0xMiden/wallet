@@ -14,7 +14,6 @@ import { useWalletStore } from 'lib/store';
 import { navigate } from 'lib/woozie';
 
 import english from '../../../../public/_locales/en/en.json';
-import { seedPredictionsBalancePrivacy } from '../../../../test/fixtures/predictions-screen-storage';
 import { PredictionsOrderEntry } from '../PredictionsOrderEntry';
 
 jest.mock('webextension-polyfill', () =>
@@ -126,9 +125,8 @@ async function hydrateUnacceptedTerms(builderFeeConsentedByAddress: Record<strin
 }
 
 describe('PredictionsOrderEntry', () => {
-  beforeEach(async () => {
+  beforeEach(() => {
     jest.clearAllMocks();
-    await seedPredictionsBalancePrivacy();
     mockOrderSearch = '?side=0&action=buy';
     useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'mid1acct' } as never });
     mockRuntime = {

@@ -3,7 +3,6 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { ReactComponent as ChevronRightIcon } from 'app/icons/v2/chevron-right-lucide.svg';
-import { formatPrivateAmount } from 'lib/i18n/amount-display';
 import { hapticLight } from 'lib/mobile/haptics';
 import { cn } from 'lib/ui/util';
 
@@ -19,7 +18,6 @@ export interface PendingDepositRowProps {
   /** The reviewed amount, in source-token units. */
   amount: DepositAmountValue;
   symbol: string;
-  maskMonetaryValues?: boolean;
   /** The source network's name. */
   networkName: string;
   /** Goes back to the deposit address screen. */
@@ -35,7 +33,6 @@ export const PendingDepositRow: React.FC<PendingDepositRowProps> = ({
   state,
   amount,
   symbol,
-  maskMonetaryValues = false,
   networkName,
   onClick,
   className
@@ -58,7 +55,7 @@ export const PendingDepositRow: React.FC<PendingDepositRowProps> = ({
         <b className={s.PEND_TITLE}>{title}</b>
         <small className={s.PEND_SMALL}>
           {t('depositFlowPendingFrom', {
-            amount: `${formatPrivateAmount(depositAmountText(amount, 'exact'), maskMonetaryValues)} ${symbol}`,
+            amount: `${depositAmountText(amount, 'exact')} ${symbol}`,
             network: networkName
           })}
         </small>

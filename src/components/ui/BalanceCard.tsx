@@ -83,7 +83,7 @@ export interface BalanceCardProps {
   };
   onMore?: () => void;
   balanceAction?: ReactNode;
-  state?: 'default' | 'loading' | 'zero' | 'hidden';
+  state?: 'default' | 'loading' | 'zero';
   className?: string;
 }
 
@@ -148,7 +148,6 @@ export const BalanceCard: FC<BalanceCardProps> = ({
 }) => {
   const { t } = useTranslation();
   const isLoading = state === 'loading';
-  const isHidden = state === 'hidden';
   const isZero = state === 'zero';
   const cardColor = useCardColor();
   const { rowRef, textRef, fontSizeRem } = useFitFontSize(AMOUNT_MAX_REM, AMOUNT_MIN_REM, !isLoading);
@@ -223,8 +222,8 @@ export const BalanceCard: FC<BalanceCardProps> = ({
                 style={{ fontSize: `${fontSizeRem}rem` }}
                 className="text-display leading-none whitespace-nowrap"
               >
-                {/* eslint-disable-next-line i18next/no-literal-string -- balance-mask glyphs / pre-formatted zero value, not translatable copy */}
-                {isHidden ? '••••••' : isZero ? '0.00' : amount}
+                {/* eslint-disable-next-line i18next/no-literal-string -- pre-formatted zero value, not translatable copy */}
+                {isZero ? '0.00' : amount}
               </span>
               {/* The entry pattern's unit: 22px beside the amount, on its baseline. */}
               <span data-testid="balance-card-currency" className="shrink-0 text-entry-unit leading-none">
@@ -235,7 +234,7 @@ export const BalanceCard: FC<BalanceCardProps> = ({
         </div>
 
         {/* 2px plus the ~10px the 56px amount's line box keeps under its digits: a 12px visible gap. */}
-        {delta && !isLoading && !isHidden && (
+        {delta && !isLoading && (
           <div className="mt-0.5 flex">
             <Pill
               tone="inverse"

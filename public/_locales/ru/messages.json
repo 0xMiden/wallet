@@ -4084,18 +4084,6 @@
       }
     }
   },
-  "commandHideBalances": {
-    "message": "Скрыть остатки",
-    "englishSource": "Hide balances"
-  },
-  "commandShowBalances": {
-    "message": "Показать балансы",
-    "englishSource": "Show balances"
-  },
-  "commandMaskedBalance": {
-    "message": "Скрыто",
-    "englishSource": "Hidden"
-  },
   "commandBalanceUnavailable": {
     "message": "Баланс недоступен",
     "englishSource": "Balance unavailable"
@@ -17243,10 +17231,6 @@
     "message": "Bread Wallet · Проверено на устройстве",
     "englishSource": "Bread Wallet · On-device verified activity"
   },
-  "rewardsSharePrivacyWarning": {
-    "message": "Включён режим конфиденциальности — сумма баллов на карточке скрыта.",
-    "englishSource": "Privacy mode is active — point totals are masked on the exported card."
-  },
   "rewardsShareSeasonSubtitle": {
     "message": "Сезон $number$ · ост. $days$д",
     "englishSource": "Season $number$ · $days$d remaining",
@@ -17262,21 +17246,6 @@
   "rewardsShareSubtitle": {
     "message": "Показывает ваш уровень и сезонную серию без балансов и адресов кошелька.",
     "englishSource": "Shares your tier and seasonal streak without wallet balances or addresses."
-  },
-  "rewardsShareSummaryMasked": {
-    "message": "Bread Wallet · Сезон $season$ · Уровень «$tier$» ($mask$ б.)",
-    "englishSource": "Bread Wallet Season $season$ · $tier$ tier ($mask$ pts)",
-    "placeholders": {
-      "season": {
-        "content": "$1"
-      },
-      "tier": {
-        "content": "$2"
-      },
-      "mask": {
-        "content": "$3"
-      }
-    }
   },
   "rewardsShareSummaryText": {
     "message": "Bread Wallet · Сезон $season$ · Уровень «$tier$» · $points$ б. · серия $weeks$ нед.",
@@ -17484,15 +17453,6 @@
       }
     }
   },
-  "rewardsTierTotalPtsMasked": {
-    "message": "Подтверждено сезонных баллов: $mask$",
-    "englishSource": "$mask$ verified seasonal points",
-    "placeholders": {
-      "mask": {
-        "content": "$1"
-      }
-    }
-  },
   "rewardsTierUpAnnouncement": {
     "message": "Награда за квест получена. Плюс $pts$ б. Открыт уровень «$tier$».",
     "englishSource": "Quest claimed. Plus $pts$ points. $tier$ Tier unlocked.",
@@ -17502,15 +17462,6 @@
       },
       "tier": {
         "content": "$2"
-      }
-    }
-  },
-  "rewardsTierUpAnnouncementMasked": {
-    "message": "Награда за квест получена. Открыт уровень «$tier$».",
-    "englishSource": "Quest claimed. $tier$ Tier unlocked.",
-    "placeholders": {
-      "tier": {
-        "content": "$1"
       }
     }
   },

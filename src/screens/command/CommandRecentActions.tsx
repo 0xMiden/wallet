@@ -13,8 +13,6 @@ import type { ScopedClaimableNotesRead } from 'lib/miden/front/claimable-notes';
 import type { AccountScope } from 'lib/miden-chain/account-scope';
 import { navigate } from 'lib/woozie';
 
-import { useCommandPrivacy } from './useCommandPrivacy';
-
 const RECENT_ACTION_COUNT = 5;
 
 export function CommandRecentActions({
@@ -27,21 +25,16 @@ export function CommandRecentActions({
   scopeCurrent?: boolean;
 }): React.ReactElement {
   const { t } = useTranslation();
-  const [hidden] = useCommandPrivacy();
 
   return (
     <section className="w-full pb-8" aria-label={t('commandRecentActions')}>
       <SectionHeader
         size="xl"
-        action={
-          !hidden && scopeCurrent && <TextAction onClick={() => navigate('/history')}>{t('activity')}</TextAction>
-        }
+        action={scopeCurrent && <TextAction onClick={() => navigate('/history')}>{t('activity')}</TextAction>}
       >
         {t('commandRecentActions')}
       </SectionHeader>
-      {hidden ? (
-        <EmptyState icon={IconName.ArrowUpDown} size="compact" title={t('commandMaskedBalance')} />
-      ) : !scopeCurrent ? (
+      {!scopeCurrent ? (
         <ClaimsLoadingBar loading label={t('activityFetchingHistoryAndNotes')} />
       ) : (
         <RecentActionsList scope={scope} sharedRead={sharedRead} />

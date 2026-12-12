@@ -14,7 +14,6 @@ import { cn } from 'lib/ui/util';
 import { navigate } from 'lib/woozie';
 
 import { TIER_VISUAL_STYLES, formatRewardsPoints } from './tier-styles';
-import { useRewardsPrivacyHidden } from './useRewardsPrivacyHidden';
 
 export interface RewardsHomeStripProps {
   reveal?: boolean;
@@ -26,7 +25,6 @@ export interface RewardsHomeStripProps {
  */
 export const RewardsHomeStrip: React.FC<RewardsHomeStripProps> = ({ reveal }) => {
   const { t } = useTranslation();
-  const privacyHidden = useRewardsPrivacyHidden();
   const network = useNetwork();
   const isHydrated = useRewardsStore(s => s.isHydrated);
   const state = useRewardsStore(s => s.state);
@@ -84,7 +82,7 @@ export const RewardsHomeStrip: React.FC<RewardsHomeStripProps> = ({ reveal }) =>
         </div>
         <div className="flex shrink-0 items-center gap-2 tabular-nums">
           <span className="text-value text-ink">
-            {t('rewardsReceiptPtsCount', { pts: formatRewardsPoints(points, privacyHidden) })}
+            {t('rewardsReceiptPtsCount', { pts: formatRewardsPoints(points) })}
           </span>
           <Icon name={IconName.ChevronRightLucide} size="sm" aria-hidden="true" className="stroke-muted" />
         </div>

@@ -392,7 +392,7 @@ test.afterAll(async () => {
   if (fakeHl) await fakeHl.stop();
 });
 
-test('seasonal rewards lifecycle across Desktop, Popup, Mobile, 0-bps silence, 5-bps fee tier, privacy, and reset purge', async ({
+test('seasonal rewards lifecycle across Desktop, Popup, Mobile, 0-bps silence, 5-bps fee tier, a legacy preference, and reset purge', async ({
   extensionContext,
   extensionId
 }) => {
@@ -414,6 +414,7 @@ test('seasonal rewards lifecycle across Desktop, Popup, Mobile, 0-bps silence, 5
   await switchToMainnet(testnetPage);
   await seedVerifiedMainnetReceipts(testnetPage);
   await forgetFixtureConfig(testnetPage, 'mainnet');
+  await testnetPage.evaluate(() => chrome.storage.local.set({ command_hide_balances: true }));
   await testnetPage.close();
 
   const page = await openFullpage(extensionContext, extensionId, '/', { width: 1280, height: 800 });
@@ -543,19 +544,6 @@ test('seasonal rewards lifecycle across Desktop, Popup, Mobile, 0-bps silence, 5
   expect(download.suggestedFilename()).toMatch(/\.png$/i);
   await expect(page.getByTestId('rewards-share-status')).toBeVisible({ timeout: 10_000 });
   await page.keyboard.press('Escape');
-
-  // Toggle Privacy Mode -> points/stats mask as •••• across Rewards, /me, and ShareCard
-  await page.evaluate(async () => {
-    await chrome.storage.local.set({ command_hide_balances: true });
-  });
-  await expect(page.getByTestId('rewards-total-points')).toContainText('••••', { timeout: 10_000 });
-  await page.getByTestId('rewards-share-trigger').click();
-  await expect(page.getByTestId('rewards-share-privacy-notice')).toBeVisible({ timeout: 10_000 });
-  await page.keyboard.press('Escape');
-  await page.evaluate(async () => {
-    await chrome.storage.local.set({ command_hide_balances: false });
-  });
-  await expect(page.getByTestId('rewards-total-points')).not.toContainText('••••', { timeout: 10_000 });
 
   // Verify Extension Popup (360x600) & Mobile Sidepanel (390x844) Home Strip + /rewards tabs + live burst no-overflow + /me/badges invariance
   const popup = await openPopup(extensionContext, extensionId, '/');

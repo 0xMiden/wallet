@@ -46,20 +46,17 @@ const mockCatalog = {
   perpsMarkets: [],
   predictionMarkets: [],
   perpsAvailable: true,
-  predictionsAvailable: true,
-  hideBalances: false
+  predictionsAvailable: true
 };
 
 jest.mock('lib/markets/hooks', () => ({
   useMarketsCatalog: jest.fn(() => mockCatalog),
-  useEnsurePublicMarketQuotes: jest.fn(),
-  formatPrivateAmount: (v: string, hidden: boolean) => (hidden ? '••••••' : v)
+  useEnsurePublicMarketQuotes: jest.fn()
 }));
 
 describe('HomeWatchlistStrip', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    mockCatalog.hideBalances = false;
   });
 
   it('renders cold-start items from persisted snapshots before live venue quotes arrive and calls public refresh', () => {
@@ -153,21 +150,6 @@ describe('HomeWatchlistStrip', () => {
     } finally {
       useMarketsWatchlistStore.setState({ updateSnapshots: store.updateSnapshots });
     }
-  });
-
-  it('redacts held balances when hideBalances is enabled', () => {
-    mockCatalog.hideBalances = true;
-    (useMarketsCatalog as jest.Mock).mockReturnValue({ ...mockCatalog, hideBalances: true });
-    useMarketsWatchlistStore.setState({
-      hydrated: true,
-      storageKey: 'markets_watchlist_v1:acct-home-1',
-      activeLens: 'pulse',
-      recentSearches: [],
-      items: [{ key: 'spot:faucet-miden', kind: 'spot', id: 'faucet-miden', addedAt: 1000 }]
-    });
-
-    render(<HomeWatchlistStrip />);
-    expect(screen.getByTestId('home-watchlist-card-spot:faucet-miden')).toHaveTextContent('••••••');
   });
 
   it('hydrates scoped watchlist only when wallet is Ready with currentAccount and renders nothing while empty', () => {

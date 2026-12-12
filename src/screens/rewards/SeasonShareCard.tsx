@@ -12,7 +12,7 @@ import { formatRewardsTierLabel } from 'lib/rewards/tiers';
 import type { RewardsPersistedState, RewardsTierId } from 'lib/rewards/types';
 import { Drawer, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle } from 'lib/ui/drawer';
 
-import { PRIVACY_MASK, TIER_VISUAL_STYLES, formatPointsMultiplier, formatRewardsPoints } from './tier-styles';
+import { TIER_VISUAL_STYLES, formatPointsMultiplier, formatRewardsPoints } from './tier-styles';
 import { useRewardsSeason } from './useRewardsSeason';
 
 export interface SeasonShareCardRenderData {
@@ -123,10 +123,9 @@ export interface SeasonShareDrawerProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   state: RewardsPersistedState | null;
-  privacyHidden: boolean;
 }
 
-export const SeasonShareDrawer: React.FC<SeasonShareDrawerProps> = ({ open, onOpenChange, state, privacyHidden }) => {
+export const SeasonShareDrawer: React.FC<SeasonShareDrawerProps> = ({ open, onOpenChange, state }) => {
   const { t } = useTranslation();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [canvasEl, setCanvasEl] = useState<HTMLCanvasElement | null>(null);
@@ -149,17 +148,15 @@ export const SeasonShareDrawer: React.FC<SeasonShareDrawerProps> = ({ open, onOp
         tierLabel: formatRewardsTierLabel(tierId, t),
         tierId,
         pointsLabel: t('rewardsSeasonPointsLabel'),
-        pointsValue: formatRewardsPoints(seasonState?.totalPoints ?? 0, privacyHidden),
+        pointsValue: formatRewardsPoints(seasonState?.totalPoints ?? 0),
         streakLabel: t('rewardsStreakLabel'),
-        streakValue: privacyHidden
-          ? PRIVACY_MASK
-          : t('rewardsWeeksShort', { count: seasonState?.streak.currentWeeks ?? 0 }),
+        streakValue: t('rewardsWeeksShort', { count: seasonState?.streak.currentWeeks ?? 0 }),
         multiplierLabel: t('rewardsMultiplierLabel'),
-        multiplierValue: privacyHidden ? PRIVACY_MASK : formatPointsMultiplier(seasonState?.streak.multiplierBps),
+        multiplierValue: formatPointsMultiplier(seasonState?.streak.multiplierBps),
         footerLabel: t('rewardsShareFooter')
       };
     },
-    [privacyHidden, t]
+    [t]
   );
   const renderData = useMemo(
     () => buildRenderData(season.number, countdown.days, currentState),
@@ -224,18 +221,12 @@ export const SeasonShareDrawer: React.FC<SeasonShareDrawerProps> = ({ open, onOp
   const handleCopySummary = async () => {
     const current = readCurrent();
     const tier = formatRewardsTierLabel(current.currentState?.tierId ?? 'starter', t);
-    const summaryText = privacyHidden
-      ? t('rewardsShareSummaryMasked', {
-          season: current.season.number,
-          tier,
-          mask: PRIVACY_MASK
-        })
-      : t('rewardsShareSummaryText', {
-          season: current.season.number,
-          tier,
-          points: formatRewardsPoints(current.currentState?.totalPoints ?? 0),
-          weeks: current.currentState?.streak.currentWeeks ?? 0
-        });
+    const summaryText = t('rewardsShareSummaryText', {
+      season: current.season.number,
+      tier,
+      points: formatRewardsPoints(current.currentState?.totalPoints ?? 0),
+      weeks: current.currentState?.streak.currentWeeks ?? 0
+    });
     if (typeof navigator.clipboard?.writeText !== 'function') {
       setStatus({ tone: 'negative', text: t('rewardsShareActionFailed') });
       return;
@@ -258,7 +249,6 @@ export const SeasonShareDrawer: React.FC<SeasonShareDrawerProps> = ({ open, onOp
         <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pb-6">
           <Card surface="fill" padding="none" className="overflow-hidden">
             <canvas
-              key={privacyHidden ? 'masked' : 'visible'}
               ref={handleCanvasRef}
               width={720}
               height={420}
@@ -267,12 +257,6 @@ export const SeasonShareDrawer: React.FC<SeasonShareDrawerProps> = ({ open, onOp
               className="block h-auto w-full"
             />
           </Card>
-
-          {privacyHidden && (
-            <Notice variant="inline" tone="caution" data-testid="rewards-share-privacy-notice">
-              {t('rewardsSharePrivacyWarning')}
-            </Notice>
-          )}
 
           {status && (
             <Notice

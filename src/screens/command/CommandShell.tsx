@@ -16,7 +16,6 @@ import type { CommandRoute } from './command-routes';
 import { CommandDock } from './CommandDock';
 import { CommandHeader } from './CommandHeader';
 import { CommandHomePrompts } from './CommandHomePrompts';
-import { CommandOperation } from './CommandOperation';
 import { CommandPalette } from './CommandPalette';
 import { CommandPortfolio } from './CommandPortfolio';
 import { CommandRecentActions } from './CommandRecentActions';
@@ -144,7 +143,7 @@ export function CommandShell({
                     <CommandWorkbench route={route} container={portalHost}>
                       {route.kind === 'operation' ? (
                         <Suspense key={route.id} fallback={null}>
-                          <CommandOperation>{children}</CommandOperation>
+                          {children}
                         </Suspense>
                       ) : (
                         <React.Fragment key={route.kind === 'flow' ? route.action : route.kind}>

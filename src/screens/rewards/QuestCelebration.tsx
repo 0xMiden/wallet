@@ -17,7 +17,6 @@ import { cn } from 'lib/ui/util';
 import {
   formatRewardsPoints,
   formatTierBonusAddon,
-  PRIVACY_MASK,
   TIER_VISUAL_STYLES,
   type RewardsFeeVisibility
 } from './tier-styles';
@@ -115,10 +114,9 @@ function particleColorClass(slot: 0 | 1 | 2 | 3, tierId: RewardsTierId, kind: 's
 
 export interface QuestCelebrationPortalProps {
   bursts: readonly QuestCelebrationBurst[];
-  privacyHidden: boolean;
 }
 
-export const QuestCelebrationPortal: React.FC<QuestCelebrationPortalProps> = ({ bursts, privacyHidden }) => {
+export const QuestCelebrationPortal: React.FC<QuestCelebrationPortalProps> = ({ bursts }) => {
   const { t } = useTranslation();
   const reduceMotion = useReducedMotion();
 
@@ -142,9 +140,7 @@ export const QuestCelebrationPortal: React.FC<QuestCelebrationPortalProps> = ({ 
         const floatX = clampNumber(burst.origin.x, 80, vw - 80);
         const floatY = clampNumber(burst.origin.y - 10, 64, vh - 48);
         const particles = burst.upgradedTier ? [...QUEST_BURST_PARTICLES, ...TIER_CROWN_EXTRAS] : QUEST_BURST_PARTICLES;
-        const floatLabel = privacyHidden
-          ? t('rewardsQuestClaimed')
-          : t('rewardsReceiptPlusPts', { pts: formatRewardsPoints(burst.points) });
+        const floatLabel = t('rewardsReceiptPlusPts', { pts: formatRewardsPoints(burst.points) });
 
         return (
           <div
@@ -514,22 +510,18 @@ export const TierUpBanner: React.FC<TierUpBannerProps> = ({
   );
 };
 
-const formatLedgerPoints = (v: number) => formatRewardsPoints(v, false);
-
 export interface ClaimFeedbackHudProps {
   visible: boolean;
   showLedgerCounter: boolean;
   totalPoints: number | null;
   sessionDeltaPoints: number;
-  privacyHidden: boolean;
 }
 
 export const ClaimFeedbackHud: React.FC<ClaimFeedbackHudProps> = ({
   visible,
   showLedgerCounter,
   totalPoints,
-  sessionDeltaPoints,
-  privacyHidden
+  sessionDeltaPoints
 }) => {
   const { t } = useTranslation();
   const pop = usePreset('pop');
@@ -556,17 +548,16 @@ export const ClaimFeedbackHud: React.FC<ClaimFeedbackHudProps> = ({
 
             <span className="truncate text-badge font-semibold text-ink">{t('rewardsQuestClaimSuccess')}</span>
 
-            {showLedgerCounter && (
+            {showLedgerCounter && totalPoints !== null && (
               <span className="flex shrink-0 items-center gap-1 border-l border-hairline pl-2 tabular-nums">
                 <AnimatedNumber
-                  value={privacyHidden || totalPoints === null ? null : totalPoints}
-                  format={formatLedgerPoints}
-                  placeholder={PRIVACY_MASK}
+                  value={totalPoints}
+                  format={formatRewardsPoints}
                   animateFromZero
                   className="text-badge font-extrabold text-ink"
                   data-testid="rewards-hud-total-points"
                 />
-                {!privacyHidden && sessionDeltaPoints > 0 && (
+                {sessionDeltaPoints > 0 && (
                   <span className="text-badge font-extrabold text-positive-ink">
                     {t('rewardsReceiptPlusPts', { pts: formatRewardsPoints(sessionDeltaPoints) })}
                   </span>

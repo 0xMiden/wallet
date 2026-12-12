@@ -4083,18 +4083,6 @@
       }
     }
   },
-  "commandHideBalances": {
-    "message": "Guthaben ausblenden",
-    "englishSource": "Hide balances"
-  },
-  "commandShowBalances": {
-    "message": "Guthaben anzeigen",
-    "englishSource": "Show balances"
-  },
-  "commandMaskedBalance": {
-    "message": "Versteckt",
-    "englishSource": "Hidden"
-  },
   "commandBalanceUnavailable": {
     "message": "Guthaben nicht verfügbar",
     "englishSource": "Balance unavailable"
@@ -17247,10 +17235,6 @@
     "message": "Bread Wallet · Lokal verifizierte Aktivität",
     "englishSource": "Bread Wallet · On-device verified activity"
   },
-  "rewardsSharePrivacyWarning": {
-    "message": "Datenschutzmodus ist aktiv — Gesamtpunkte sind auf der exportierten Karte ausgeblendet.",
-    "englishSource": "Privacy mode is active — point totals are masked on the exported card."
-  },
   "rewardsShareSeasonSubtitle": {
     "message": "Saison $number$ · noch $days$T",
     "englishSource": "Season $number$ · $days$d remaining",
@@ -17266,21 +17250,6 @@
   "rewardsShareSubtitle": {
     "message": "Teilt Ihre Stufe und Saisonserie ohne Wallet-Guthaben oder Adressen.",
     "englishSource": "Shares your tier and seasonal streak without wallet balances or addresses."
-  },
-  "rewardsShareSummaryMasked": {
-    "message": "Bread Wallet Saison $season$ · Stufe $tier$ ($mask$ Pkt.)",
-    "englishSource": "Bread Wallet Season $season$ · $tier$ tier ($mask$ pts)",
-    "placeholders": {
-      "season": {
-        "content": "$1"
-      },
-      "tier": {
-        "content": "$2"
-      },
-      "mask": {
-        "content": "$3"
-      }
-    }
   },
   "rewardsShareSummaryText": {
     "message": "Bread Wallet Saison $season$ · Stufe $tier$ · $points$ Pkt. · $weeks$W-Serie",
@@ -17488,15 +17457,6 @@
       }
     }
   },
-  "rewardsTierTotalPtsMasked": {
-    "message": "$mask$ verifizierte Saisonpunkte",
-    "englishSource": "$mask$ verified seasonal points",
-    "placeholders": {
-      "mask": {
-        "content": "$1"
-      }
-    }
-  },
   "rewardsTierUpAnnouncement": {
     "message": "Quest eingelöst. Plus $pts$ Punkte. Stufe $tier$ freigeschaltet.",
     "englishSource": "Quest claimed. Plus $pts$ points. $tier$ Tier unlocked.",
@@ -17506,15 +17466,6 @@
       },
       "tier": {
         "content": "$2"
-      }
-    }
-  },
-  "rewardsTierUpAnnouncementMasked": {
-    "message": "Quest eingelöst. Stufe $tier$ freigeschaltet.",
-    "englishSource": "Quest claimed. $tier$ Tier unlocked.",
-    "placeholders": {
-      "tier": {
-        "content": "$1"
       }
     }
   },

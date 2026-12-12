@@ -4082,18 +4082,6 @@
       }
     }
   },
-  "commandHideBalances": {
-    "message": "잔액 숨기기",
-    "englishSource": "Hide balances"
-  },
-  "commandShowBalances": {
-    "message": "잔액 표시",
-    "englishSource": "Show balances"
-  },
-  "commandMaskedBalance": {
-    "message": "숨김",
-    "englishSource": "Hidden"
-  },
   "commandBalanceUnavailable": {
     "message": "잔액 조회 불가",
     "englishSource": "Balance unavailable"
@@ -17237,10 +17225,6 @@
     "message": "Bread Wallet · 기기 내 검증된 활동",
     "englishSource": "Bread Wallet · On-device verified activity"
   },
-  "rewardsSharePrivacyWarning": {
-    "message": "프라이버시 모드가 활성화되어 내보낸 카드에서 총 포인트가 가려집니다.",
-    "englishSource": "Privacy mode is active — point totals are masked on the exported card."
-  },
   "rewardsShareSeasonSubtitle": {
     "message": "시즌 $number$ · $days$일 남음",
     "englishSource": "Season $number$ · $days$d remaining",
@@ -17256,21 +17240,6 @@
   "rewardsShareSubtitle": {
     "message": "지갑 잔액이나 주소 없이 등급과 시즌 연속 기록만 공유합니다.",
     "englishSource": "Shares your tier and seasonal streak without wallet balances or addresses."
-  },
-  "rewardsShareSummaryMasked": {
-    "message": "Bread Wallet 시즌 $season$ · $tier$ 등급 ($mask$ pts)",
-    "englishSource": "Bread Wallet Season $season$ · $tier$ tier ($mask$ pts)",
-    "placeholders": {
-      "season": {
-        "content": "$1"
-      },
-      "tier": {
-        "content": "$2"
-      },
-      "mask": {
-        "content": "$3"
-      }
-    }
   },
   "rewardsShareSummaryText": {
     "message": "Bread Wallet 시즌 $season$ · $tier$ 등급 · $points$ pts · $weeks$주 연속",
@@ -17478,15 +17447,6 @@
       }
     }
   },
-  "rewardsTierTotalPtsMasked": {
-    "message": "검증된 시즌 포인트 $mask$",
-    "englishSource": "$mask$ verified seasonal points",
-    "placeholders": {
-      "mask": {
-        "content": "$1"
-      }
-    }
-  },
   "rewardsTierUpAnnouncement": {
     "message": "퀘스트 보상을 수령했습니다. $pts$ 포인트 추가. $tier$ 등급이 잠금 해제되었습니다.",
     "englishSource": "Quest claimed. Plus $pts$ points. $tier$ Tier unlocked.",
@@ -17496,15 +17456,6 @@
       },
       "tier": {
         "content": "$2"
-      }
-    }
-  },
-  "rewardsTierUpAnnouncementMasked": {
-    "message": "퀘스트 보상을 수령했습니다. $tier$ 등급이 잠금 해제되었습니다.",
-    "englishSource": "Quest claimed. $tier$ Tier unlocked.",
-    "placeholders": {
-      "tier": {
-        "content": "$1"
       }
     }
   },

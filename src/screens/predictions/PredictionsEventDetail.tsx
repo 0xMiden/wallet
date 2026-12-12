@@ -22,7 +22,6 @@ import { parseAlertDeepLink } from 'lib/alerts/deep-link';
 import { predictionOddsTargetPercent } from 'lib/alerts/engine';
 import { buildAlertScopeKey, useAlertsStore } from 'lib/alerts/store';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
-import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
 import { buildCanonicalWatchlistSnapshot } from 'lib/markets/selectors';
 import { classifyMarketDelta } from 'lib/markets/sparkline';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
@@ -99,7 +98,6 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
   const acceptedTermsVersion = usePredictionsStore(s => s.acceptedTermsVersion);
   const prefsScopeKey = usePredictionsStore(s => s.prefsScopeKey);
   const prefsHydratedScopeKey = usePredictionsStore(s => s.prefsHydratedScopeKey);
-  const hideBalances = useHideBalances();
 
   const [selectedOutcomeId, setSelectedOutcomeId] = useState(eventId);
   const [activeSide, setActiveSide] = useState<PredictionSideIndex>(0);
@@ -527,12 +525,12 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
                 <div className="min-w-0">
                   <div className="text-row-title font-semibold text-accent-predictions-ink">
                     {t('predictionsHoldingBannerTitle', {
-                      shares: formatPrivateAmount(formatSharesCount(h.shares), hideBalances),
+                      shares: formatSharesCount(h.shares),
                       side: h.side === 0 ? outcome.sideSpecs[0]?.shortLabel : outcome.sideSpecs[1]?.shortLabel
                     })}
                   </div>
                   <div className="text-caption text-muted tabular-nums">
-                    {`${formatPrivateAmount(marketValueText, hideBalances)} · ${formatOutcomeCents(h.markPx, locale)}`}
+                    {`${marketValueText} · ${formatOutcomeCents(h.markPx, locale)}`}
                   </div>
                 </div>
                 <Icon name={IconName.ChevronRight} size="sm" className="shrink-0 text-accent-predictions-ink" />

@@ -19,7 +19,6 @@ import {
 } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
-import { formatPrivateAmount, REDACTED_AMOUNT_TEXT, useHideBalances } from 'lib/markets/hooks';
 import { PREDICTIONS_MIN_ORDER_NOTIONAL_USD } from 'lib/predictions/config';
 import { classifyPredictionsError } from 'lib/predictions/errors';
 import {
@@ -78,7 +77,6 @@ export interface PredictionsOrderEntryProps {
  */
 export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeId }) => {
   const { t, i18n } = useTranslation();
-  const hideBalances = useHideBalances();
   const locale = i18n.resolvedLanguage ?? 'en';
   const handleBack = useBackWithFallback(`/predictions/event/${outcomeId}`);
   const pageActive = usePageActive();
@@ -508,10 +506,9 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
     action === 'buy'
       ? t('predictionsSwipeToBuy', { side: activeSideLabel })
       : t('predictionsSwipeToSell', { side: activeSideLabel });
-  const cashAvailableText = formatPrivateAmount(formatUsdDisplay(spotUsdcBalance, { rounding: 'down' }), hideBalances);
-  const availableSharesText = hideBalances
-    ? REDACTED_AMOUNT_TEXT
-    : availableShares === 1
+  const cashAvailableText = formatUsdDisplay(spotUsdcBalance, { rounding: 'down' });
+  const availableSharesText =
+    availableShares === 1
       ? t('predictionsSharesAvailableLabelOne')
       : t('predictionsSharesAvailableLabel', { count: availableShares });
   const availableCaption =
@@ -762,8 +759,8 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
           }
         >
           {t('predictionsInsufficientSpotBody', {
-            needed: formatPrivateAmount(formatUsdDisplay(reservationUsd, { rounding: 'up' }), hideBalances),
-            available: formatPrivateAmount(formatUsdDisplay(spotUsdcBalance, { rounding: 'down' }), hideBalances)
+            needed: formatUsdDisplay(reservationUsd, { rounding: 'up' }),
+            available: formatUsdDisplay(spotUsdcBalance, { rounding: 'down' })
           })}
         </Notice>
       )}

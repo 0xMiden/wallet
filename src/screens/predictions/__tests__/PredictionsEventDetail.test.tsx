@@ -13,7 +13,6 @@ import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
 import { HistoryAction, navigate } from 'lib/woozie';
 
-import { seedPredictionsBalancePrivacy } from '../../../../test/fixtures/predictions-screen-storage';
 import { PredictionsEventDetail } from '../PredictionsEventDetail';
 
 jest.mock('webextension-polyfill', () =>
@@ -108,9 +107,8 @@ describe('PredictionsEventDetail', () => {
     });
   });
 
-  beforeEach(async () => {
+  beforeEach(() => {
     jest.clearAllMocks();
-    await seedPredictionsBalancePrivacy();
     useAlertsStore.getState().reset();
     mockAlertRoute = { pathname: '', search: '' };
     mockCloseOnly = false;

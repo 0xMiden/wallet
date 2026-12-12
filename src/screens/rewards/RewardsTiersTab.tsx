@@ -12,7 +12,6 @@ import type { RewardsTierId } from 'lib/rewards/types';
 import { cn } from 'lib/ui/util';
 
 import {
-  PRIVACY_MASK,
   TIER_VISUAL_STYLES,
   formatRewardsPoints,
   formatTierBonusAddon,
@@ -24,7 +23,6 @@ export interface RewardsTiersTabProps {
   effectiveFeeTierId: RewardsTierId;
   carryoverTierId: RewardsTierId | null;
   totalPoints: number;
-  privacyHidden: boolean;
   isMainnet: boolean;
   feeVisibility: RewardsFeeVisibility;
 }
@@ -34,7 +32,6 @@ export const RewardsTiersTab: React.FC<RewardsTiersTabProps> = ({
   effectiveFeeTierId,
   carryoverTierId,
   totalPoints,
-  privacyHidden,
   isMainnet,
   feeVisibility
 }) => {
@@ -75,11 +72,7 @@ export const RewardsTiersTab: React.FC<RewardsTiersTabProps> = ({
             {formatRewardsTierLabel(currentTierId, t)}
           </span>
         </div>
-        <p className="text-body-sm text-muted">
-          {privacyHidden
-            ? t('rewardsTierTotalPtsMasked', { mask: PRIVACY_MASK })
-            : t('rewardsTierTotalPts', { pts: formatRewardsPoints(totalPoints) })}
-        </p>
+        <p className="text-body-sm text-muted">{t('rewardsTierTotalPts', { pts: formatRewardsPoints(totalPoints) })}</p>
         {showCarryover && (
           <Pill size="sm" tone="selected" className="self-start" data-testid="rewards-carryover-pill">
             {t('rewardsCarryoverGraceActive', { tier: formatRewardsTierLabel(effectiveFeeTierId, t) })}

@@ -266,9 +266,12 @@ async function exerciseMarkets({
   await expect(depositGate.getByTestId('perps-deposit-submit')).toHaveCount(0);
   await depositGate.close();
 
-  // Privacy toggle redacts portfolio ("Hidden") + Markets Perps equity ("••••••") and safely renders Spot
-  await command.getByRole('button', { name: 'Hide balances' }).click();
-  await expect(command.getByTestId('command-portfolio-surface')).toContainText('Hidden');
+  // An old Command preference must not hide balances in Command or the side panel.
+  await command.evaluate(async () => {
+    await chrome.storage.local.set({ command_hide_balances: true });
+  });
+  await expect(command.getByTestId('command-live-balance')).toBeVisible();
+  await expect(command.getByRole('button', { name: /^(Hide|Show) balances$/ })).toHaveCount(0);
   await dock.getByRole('button', { name: 'Markets', exact: true }).click();
   await command.getByTestId('markets-lens-spot').click();
   await expect(command.getByTestId('markets-spot-view')).toBeVisible({ timeout: 15_000 });
@@ -278,13 +281,7 @@ async function exerciseMarkets({
   await expect(command.getByTestId('perps-onboarding-drawer')).toBeVisible({ timeout: 15_000 });
   await command.getByTestId('perps-onboarding-consent').click();
   await command.getByTestId('perps-onboarding-continue').click();
-  await expect(command.getByTestId('perps-equity-value')).toHaveText('••••••', { timeout: 20_000 });
-  await command.getByTestId('command-workbench').getByRole('button', { name: 'Minimize' }).click();
-  await command.getByRole('button', { name: 'Show balances' }).click();
-  await expect(command.getByTestId('command-portfolio-surface')).not.toContainText('Hidden');
-  await dock.getByRole('button', { name: 'Markets', exact: true }).click();
-  await command.getByTestId('markets-lens-perps').click();
-  await expect(command.getByTestId('perps-equity-value')).not.toHaveText('••••••', { timeout: 15_000 });
+  await expect(command.getByTestId('perps-equity-value')).toHaveText('$0.00', { timeout: 20_000 });
   await command.close();
 
   // 2. Mobile Sidepanel (390x844): 4 BottomNav tabs + cross-venue detail drilldown
@@ -305,6 +302,8 @@ async function exerciseMarkets({
     await mobileMarkets.getByTestId(`markets-lens-${lens}`).click();
     await expect(mobileMarkets.getByTestId(`markets-lens-${lens}`)).toHaveAttribute('aria-checked', 'true');
   }
+
+  await expect(mobileMarkets.getByTestId('perps-equity-value')).toHaveText('$0.00', { timeout: 20_000 });
 
   await sidepanel.getByTestId('perps-market-row-BTC').click();
   const perpsDetailLayer = await waitForMobileLayer(sidepanel, '/perps/market/BTC');

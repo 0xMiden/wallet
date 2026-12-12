@@ -124,7 +124,7 @@ describe('SeasonShareDrawer', () => {
       updatedAt: Date.UTC(2026, 11, 9, 12, 0, 0)
     };
 
-    render(<SeasonShareDrawer open onOpenChange={jest.fn()} privacyHidden={false} state={stateFixture} />);
+    render(<SeasonShareDrawer open onOpenChange={jest.fn()} state={stateFixture} />);
 
     expect(fillRect).not.toHaveBeenCalled();
 
@@ -137,27 +137,9 @@ describe('SeasonShareDrawer', () => {
     expect(canvas.height).toBe(420);
     expect(fillRect).toHaveBeenCalled();
     expect(fillText).toHaveBeenCalled();
-    expect(screen.queryByTestId('rewards-share-privacy-notice')).toBeNull();
   });
 
-  it('masks card text and renders privacy notice when privacyHidden is enabled', () => {
-    const fillText = jest.fn();
-    const mockCtx = createMockCanvasContext(jest.fn(), fillText);
-
-    jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(mockCtx);
-
-    render(<SeasonShareDrawer open onOpenChange={jest.fn()} privacyHidden state={null} />);
-
-    act(() => {
-      jest.advanceTimersByTime(0);
-    });
-
-    expect(screen.getByTestId('rewards-share-privacy-notice')).toBeTruthy();
-    const renderedTexts = fillText.mock.calls.map(c => String(c[0]));
-    expect(renderedTexts).toContain('••••');
-  });
-
-  it('masks populated share exports without exposing wallet, USD, or fee data', async () => {
+  it('exports the current season without exposing wallet, USD, or fee data', async () => {
     const fillText = jest.fn();
     const mockCtx = createMockCanvasContext(jest.fn(), fillText);
     jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(mockCtx);
@@ -203,9 +185,7 @@ describe('SeasonShareDrawer', () => {
     Object.assign(navigator, { clipboard: { writeText } });
 
     try {
-      const { rerender } = render(
-        <SeasonShareDrawer open onOpenChange={jest.fn()} state={populatedState} privacyHidden={false} />
-      );
+      render(<SeasonShareDrawer open onOpenChange={jest.fn()} state={populatedState} />);
       act(() => {
         jest.advanceTimersByTime(0);
       });
@@ -245,29 +225,6 @@ describe('SeasonShareDrawer', () => {
       expect(rolloverCanvasText).not.toContain('123,456');
       expect(rolloverCanvasText).not.toContain('1.70x');
 
-      writeText.mockClear();
-      fillText.mockClear();
-      rerender(<SeasonShareDrawer open onOpenChange={jest.fn()} state={populatedState} privacyHidden />);
-
-      await act(async () => {
-        fireEvent.click(screen.getByTestId('rewards-share-copy-btn'));
-      });
-      expect(writeText).toHaveBeenCalledTimes(1);
-      const maskedSummary = writeText.mock.calls[0]?.[0] ?? '';
-      const maskedCanvasText = fillText.mock.calls.map(([text]) => String(text)).join(' ');
-      expect(maskedSummary).toContain('season=2');
-      expect(maskedSummary).toContain('mask=••••');
-      expect(maskedSummary).not.toContain('123,456');
-      expect(maskedSummary).not.toContain('weeks=7');
-      expect(maskedCanvasText).toContain('••••');
-      expect(maskedCanvasText).not.toContain('123,456');
-      expect(maskedCanvasText).not.toContain('rewardsWeeksShort');
-      expect(maskedCanvasText).not.toMatch(/\d+\.\d{2}x/);
-      for (const sensitiveValue of [privateAddress, privateUsd, privateFee]) {
-        expect(maskedSummary).not.toContain(sensitiveValue);
-        expect(maskedCanvasText).not.toContain(sensitiveValue);
-      }
-
       fillText.mockClear();
       const clickSpy = jest.fn();
       const anchorClick = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
@@ -289,9 +246,8 @@ describe('SeasonShareDrawer', () => {
       expect(clickSpy).toHaveBeenCalledWith('bread-season-2-rewards.png');
       const downloadCanvasText = fillText.mock.calls.map(([text]) => String(text)).join(' ');
       expect(downloadCanvasText).toContain('rewardsShareSeasonSubtitle(number=2,days=89)');
-      expect(downloadCanvasText).toContain('••••');
+      expect(downloadCanvasText).toContain('rewardsWeeksShort(count=0)');
       expect(downloadCanvasText).not.toContain('123,456');
-      expect(downloadCanvasText).not.toContain('rewardsWeeksShort');
       for (const sensitiveValue of [privateAddress, privateUsd, privateFee]) {
         expect(downloadCanvasText).not.toContain(sensitiveValue);
       }
@@ -312,7 +268,7 @@ describe('SeasonShareDrawer', () => {
     jest.setSystemTime(seasonEnd - 1);
 
     try {
-      render(<SeasonShareDrawer open onOpenChange={jest.fn()} state={null} privacyHidden={false} />);
+      render(<SeasonShareDrawer open onOpenChange={jest.fn()} state={null} />);
       act(() => {
         jest.advanceTimersByTime(0);
       });
@@ -342,7 +298,7 @@ describe('SeasonShareDrawer', () => {
     Object.assign(navigator, { clipboard: { writeText } });
     const clickSpy = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
 
-    render(<SeasonShareDrawer open onOpenChange={jest.fn()} privacyHidden={false} state={null} />);
+    render(<SeasonShareDrawer open onOpenChange={jest.fn()} state={null} />);
     act(() => {
       jest.advanceTimersByTime(0);
     });
@@ -369,56 +325,6 @@ describe('SeasonShareDrawer', () => {
 
     clickSpy.mockRestore();
     toDataUrlSpy.mockRestore();
-  });
-
-  it('replaces the unmasked canvas element immediately when privacyHidden becomes true', () => {
-    const fillText = jest.fn();
-    const ctx = createMockCanvasContext(jest.fn(), fillText);
-    jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx);
-    const populatedState = {
-      seasonId: 'season-1',
-      totalPoints: 4250,
-      tierId: 'gold',
-      feeTierId: 'gold',
-      carryoverTierId: null,
-      highWaterNowMs: Date.UTC(2026, 11, 9, 12, 0, 0),
-      streak: {
-        currentWeeks: 3,
-        longestWeeks: 3,
-        lastActiveWeek: '2026-W50',
-        shieldsHeld: 2,
-        shieldsGrantedTiers: ['bronze', 'silver'],
-        activeDaysThisWeek: ['2026-12-08'],
-        multiplierBps: 11_000,
-        atRisk: false,
-        weekEndsInMs: 2 * 86_400_000
-      },
-      claimedQuestKeys: {},
-      shieldGrantedKeys: {},
-      notifiedKeys: {},
-      seasonEarnPeakUsd: 0,
-      legacyBadgesCredited: [],
-      pendingCount: 0,
-      updatedAt: Date.UTC(2026, 11, 9, 12, 0, 0)
-    } as any;
-
-    const { rerender } = render(
-      <SeasonShareDrawer open onOpenChange={jest.fn()} state={populatedState} privacyHidden={false} />
-    );
-    act(() => {
-      jest.advanceTimersByTime(0);
-    });
-    const canvasBefore = screen.getByTestId('rewards-share-canvas');
-    expect(fillText).toHaveBeenCalledWith(
-      expect.stringContaining('4,250'),
-      expect.any(Number),
-      expect.any(Number),
-      expect.any(Number)
-    );
-
-    rerender(<SeasonShareDrawer open onOpenChange={jest.fn()} state={populatedState} privacyHidden={true} />);
-    const canvasAfter = screen.getByTestId('rewards-share-canvas');
-    expect(canvasAfter).not.toBe(canvasBefore);
   });
 
   it('handles missing roundRect, fonts.ready redraw, clipboard write failure, and mobile empty-base64 failure', async () => {
@@ -449,9 +355,7 @@ describe('SeasonShareDrawer', () => {
 
     mockMobilePlatform = true;
     try {
-      const { rerender } = render(
-        <SeasonShareDrawer open onOpenChange={jest.fn()} privacyHidden={false} state={null} />
-      );
+      const { rerender } = render(<SeasonShareDrawer open onOpenChange={jest.fn()} state={null} />);
       act(() => {
         jest.advanceTimersByTime(0);
       });
@@ -474,8 +378,8 @@ describe('SeasonShareDrawer', () => {
       expect(Share.share).not.toHaveBeenCalled();
 
       // Reopen drawer so status clears before asserting clipboard failure independently
-      rerender(<SeasonShareDrawer open={false} onOpenChange={jest.fn()} privacyHidden={false} state={null} />);
-      rerender(<SeasonShareDrawer open onOpenChange={jest.fn()} privacyHidden={false} state={null} />);
+      rerender(<SeasonShareDrawer open={false} onOpenChange={jest.fn()} state={null} />);
+      rerender(<SeasonShareDrawer open onOpenChange={jest.fn()} state={null} />);
       act(() => {
         jest.advanceTimersByTime(0);
       });

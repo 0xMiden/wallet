@@ -24,7 +24,6 @@ jest.mock('app/templates/HomePrompts', () => ({
     claimableNotes,
     fundingNotes,
     tokenPrices,
-    maskMonetaryValues,
     requireReadableHiddenNotes
   }: {
     account: { publicKey: string };
@@ -33,7 +32,6 @@ jest.mock('app/templates/HomePrompts', () => ({
     claimableNotes: unknown[];
     fundingNotes?: unknown[];
     tokenPrices: unknown;
-    maskMonetaryValues: boolean;
     requireReadableHiddenNotes: boolean;
   }) => (
     <div
@@ -44,7 +42,6 @@ jest.mock('app/templates/HomePrompts', () => ({
       data-attention={claimableNotes === mockManualNotes ? 'filtered' : 'wrong'}
       data-funding={fundingNotes === undefined ? 'unloaded' : fundingNotes === mockRawNotes ? 'unfiltered' : 'wrong'}
       data-prices={tokenPrices === mockPrices ? 'current' : 'wrong'}
-      data-masked={String(maskMonetaryValues)}
       data-require-readable-hidden-notes={String(requireReadableHiddenNotes)}
     />
   )
@@ -61,7 +58,6 @@ jest.mock('lib/miden/front/auto-managed-notes', () => ({
   excludeAutoManagedNotes: (...args: [unknown, string, boolean, number]) => mockExcludeAutoManagedNotes(...args)
 }));
 jest.mock('lib/settings/helpers', () => ({ isAutoConsumeEnabled: () => true }));
-jest.mock('./useCommandPrivacy', () => ({ useCommandPrivacy: () => [true, jest.fn()] }));
 jest.mock('lib/store', () => ({
   useWalletStore: (pick: (state: { tokenPrices: typeof mockPrices }) => unknown) => pick({ tokenPrices: mockPrices })
 }));
@@ -80,7 +76,6 @@ it('hands the existing notice controller current account, balances, prices and d
   expect(prompts).toHaveAttribute('data-attention', 'filtered');
   expect(prompts).toHaveAttribute('data-funding', 'unfiltered');
   expect(prompts).toHaveAttribute('data-prices', 'current');
-  expect(prompts).toHaveAttribute('data-masked', 'true');
   expect(prompts).toHaveAttribute('data-require-readable-hidden-notes', 'true');
   expect(mockExcludeAutoManagedNotes).toHaveBeenCalledWith(mockRawNotes, 'native-fee-token', true, 5);
   mockCached = true;

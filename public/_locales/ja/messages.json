@@ -4082,18 +4082,6 @@
       }
     }
   },
-  "commandHideBalances": {
-    "message": "残高を非表示にする",
-    "englishSource": "Hide balances"
-  },
-  "commandShowBalances": {
-    "message": "残高を表示する",
-    "englishSource": "Show balances"
-  },
-  "commandMaskedBalance": {
-    "message": "非表示",
-    "englishSource": "Hidden"
-  },
   "commandBalanceUnavailable": {
     "message": "残高利用不可",
     "englishSource": "Balance unavailable"
@@ -17237,10 +17225,6 @@
     "message": "Bread Wallet · 端末内検証済みアクティビティ",
     "englishSource": "Bread Wallet · On-device verified activity"
   },
-  "rewardsSharePrivacyWarning": {
-    "message": "プライバシーモードが有効です — エクスポートされるカード上の合計ポイントは非表示になります。",
-    "englishSource": "Privacy mode is active — point totals are masked on the exported card."
-  },
   "rewardsShareSeasonSubtitle": {
     "message": "シーズン $number$ · 残り $days$ 日",
     "englishSource": "Season $number$ · $days$d remaining",
@@ -17256,21 +17240,6 @@
   "rewardsShareSubtitle": {
     "message": "ウォレット残高やアドレスを含めず、ティアとシーズン連続記録を共有します。",
     "englishSource": "Shares your tier and seasonal streak without wallet balances or addresses."
-  },
-  "rewardsShareSummaryMasked": {
-    "message": "Bread Wallet シーズン $season$ · $tier$ティア ($mask$ pt)",
-    "englishSource": "Bread Wallet Season $season$ · $tier$ tier ($mask$ pts)",
-    "placeholders": {
-      "season": {
-        "content": "$1"
-      },
-      "tier": {
-        "content": "$2"
-      },
-      "mask": {
-        "content": "$3"
-      }
-    }
   },
   "rewardsShareSummaryText": {
     "message": "Bread Wallet シーズン $season$ · $tier$ティア · $points$ pt · $weeks$週連続",
@@ -17478,15 +17447,6 @@
       }
     }
   },
-  "rewardsTierTotalPtsMasked": {
-    "message": "$mask$ 検証済みシーズンポイント",
-    "englishSource": "$mask$ verified seasonal points",
-    "placeholders": {
-      "mask": {
-        "content": "$1"
-      }
-    }
-  },
   "rewardsTierUpAnnouncement": {
     "message": "クエストを受け取りました。$pts$ ポイント獲得。$tier$ティアを解放しました。",
     "englishSource": "Quest claimed. Plus $pts$ points. $tier$ Tier unlocked.",
@@ -17496,15 +17456,6 @@
       },
       "tier": {
         "content": "$2"
-      }
-    }
-  },
-  "rewardsTierUpAnnouncementMasked": {
-    "message": "クエストを受け取りました。$tier$ティアを解放しました。",
-    "englishSource": "Quest claimed. $tier$ Tier unlocked.",
-    "placeholders": {
-      "tier": {
-        "content": "$1"
       }
     }
   },

@@ -4083,18 +4083,6 @@
       }
     }
   },
-  "commandHideBalances": {
-    "message": "Masquer les soldes",
-    "englishSource": "Hide balances"
-  },
-  "commandShowBalances": {
-    "message": "Afficher les soldes",
-    "englishSource": "Show balances"
-  },
-  "commandMaskedBalance": {
-    "message": "Caché",
-    "englishSource": "Hidden"
-  },
   "commandBalanceUnavailable": {
     "message": "Solde indisponible",
     "englishSource": "Balance unavailable"
@@ -17242,10 +17230,6 @@
     "message": "Bread Wallet · Activité vérifiée sur l’appareil",
     "englishSource": "Bread Wallet · On-device verified activity"
   },
-  "rewardsSharePrivacyWarning": {
-    "message": "Le mode confidentialité est actif — les totaux de points sont masqués sur la carte exportée.",
-    "englishSource": "Privacy mode is active — point totals are masked on the exported card."
-  },
   "rewardsShareSeasonSubtitle": {
     "message": "Saison $number$ · $days$ j restants",
     "englishSource": "Season $number$ · $days$d remaining",
@@ -17261,21 +17245,6 @@
   "rewardsShareSubtitle": {
     "message": "Partage votre palier et votre série saisonnière sans soldes ni adresses de portefeuille.",
     "englishSource": "Shares your tier and seasonal streak without wallet balances or addresses."
-  },
-  "rewardsShareSummaryMasked": {
-    "message": "Bread Wallet Saison $season$ · Palier $tier$ ($mask$ pts)",
-    "englishSource": "Bread Wallet Season $season$ · $tier$ tier ($mask$ pts)",
-    "placeholders": {
-      "season": {
-        "content": "$1"
-      },
-      "tier": {
-        "content": "$2"
-      },
-      "mask": {
-        "content": "$3"
-      }
-    }
   },
   "rewardsShareSummaryText": {
     "message": "Bread Wallet Saison $season$ · Palier $tier$ · $points$ pts · série $weeks$ sem.",
@@ -17483,15 +17452,6 @@
       }
     }
   },
-  "rewardsTierTotalPtsMasked": {
-    "message": "$mask$ points saisonniers vérifiés",
-    "englishSource": "$mask$ verified seasonal points",
-    "placeholders": {
-      "mask": {
-        "content": "$1"
-      }
-    }
-  },
   "rewardsTierUpAnnouncement": {
     "message": "Quête réclamée. Plus $pts$ points. Palier $tier$ débloqué.",
     "englishSource": "Quest claimed. Plus $pts$ points. $tier$ Tier unlocked.",
@@ -17501,15 +17461,6 @@
       },
       "tier": {
         "content": "$2"
-      }
-    }
-  },
-  "rewardsTierUpAnnouncementMasked": {
-    "message": "Quête réclamée. Palier $tier$ débloqué.",
-    "englishSource": "Quest claimed. $tier$ Tier unlocked.",
-    "placeholders": {
-      "tier": {
-        "content": "$1"
       }
     }
   },

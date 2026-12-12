@@ -7,7 +7,6 @@ import { buildWalletPredictionsSigner } from 'lib/predictions/signing';
 import { usePredictionsStore } from 'lib/predictions/store';
 import { HistoryAction, navigate } from 'lib/woozie';
 
-import { seedPredictionsBalancePrivacy } from '../../../../test/fixtures/predictions-screen-storage';
 import { PredictionsHistory } from '../PredictionsHistory';
 import { PredictionsRecovery } from '../PredictionsRecovery';
 
@@ -105,9 +104,8 @@ jest.mock('lib/predictions/signing', () => ({
 }));
 
 describe('PredictionsHistory & PredictionsRecovery', () => {
-  beforeEach(async () => {
+  beforeEach(() => {
     jest.clearAllMocks();
-    await seedPredictionsBalancePrivacy();
     mockAccountPublicKey = 'mid1acct';
     mockTransferRows = defaultTransfers;
     mockTransfersShouldReject = false;
@@ -311,7 +309,7 @@ describe('PredictionsHistory & PredictionsRecovery', () => {
     expect(navigate).toHaveBeenCalledWith('/predictions');
   });
 
-  it('hides recovered cash and shares while keeping the burner available', async () => {
+  it('shows recovered cash and shares while keeping the burner available', async () => {
     const detail = {
       index: 0,
       address: '0x1111111111111111111111111111111111111111' as const,
@@ -339,17 +337,6 @@ describe('PredictionsHistory & PredictionsRecovery', () => {
     expect(card).toHaveTextContent('$85.98');
     expect(card).toHaveTextContent('predictionsSharesAvailableLabel:7');
     expect(card.querySelector('[title="$85.987"]')).toBeInTheDocument();
-
-    try {
-      await act(() => seedPredictionsBalancePrivacy(true));
-      expect(card).not.toHaveTextContent('$85.98');
-      expect(card).not.toHaveTextContent('predictionsSharesAvailableLabel:7');
-      expect(card.querySelector('[title="$85.987"]')).toBeNull();
-      expect(card).toHaveTextContent('••••••');
-      expect(openBurner).toBeEnabled();
-    } finally {
-      await act(() => seedPredictionsBalancePrivacy());
-    }
   });
 
   it('handles empty fills/transfers, next-batch pagination with Perp balance & monotonic progress, active badge, Use button, and scan failure in Recovery', async () => {

@@ -914,7 +914,7 @@ describe('HomePrompts', () => {
     mockVerifiedPriceAssets.set(NATIVE_FAUCET_ID, 'MIDEN');
     try {
       mockUseWalletPromptStorage.mockReturnValue(makePromptState());
-      const renderWith = (notes: PendingNoteValue[], maskMonetaryValues = false) => (
+      const renderWith = (notes: PendingNoteValue[]) => (
         <HomePrompts
           account={account}
           balances={zeroBalance}
@@ -922,7 +922,6 @@ describe('HomePrompts', () => {
           claimableNotes={notes}
           fundingNotes={notes}
           tokenPrices={tokenPrices}
-          maskMonetaryValues={maskMonetaryValues}
         />
       );
 
@@ -937,9 +936,6 @@ describe('HomePrompts', () => {
       rerender(renderWith(pendingNotes));
       await waitFor(() => expect(faucetCard).toHaveAttribute('data-hero', 'faucetPromptFunded'));
       expect(faucetCard).toHaveAttribute('data-hero-sub', 'faucetPromptFundedSub:$2.50');
-
-      rerender(renderWith(pendingNotes, true));
-      expect(faucetCard).toHaveAttribute('data-hero-sub', 'faucetPromptFundedSubGeneric');
     } finally {
       _setSwapTokensForTest(undefined);
     }
@@ -3908,34 +3904,6 @@ describe('HomePrompts', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'pendingNotesPromptTitle' }));
     expect(jest.requireMock('lib/woozie').navigate).toHaveBeenCalledWith('/history?filter=pending&view=list');
-  });
-
-  it('keeps the pending-notes notice but hides its monetary body in Command privacy mode', async () => {
-    mockVerifiedPriceAssets.set(TEST_TOKEN_IETH.faucetId, 'ETH');
-    mockUseWalletPromptStorage.mockReturnValue(makePromptState());
-    const notes: PendingNoteValue[] = [
-      {
-        id: 'pending-price',
-        amount: '125000000',
-        faucetId: TEST_TOKEN_IETH.faucetId,
-        metadata: { symbol: TEST_TOKEN_IETH.symbol, name: 'Ether', decimals: TEST_TOKEN_IETH.decimals }
-      }
-    ];
-    render(
-      <HomePrompts
-        account={account}
-        balances={fundedBalance}
-        balancesLoading={false}
-        claimableNotes={notes}
-        fundingNotes={notes}
-        tokenPrices={{ ETH: { price: 2, change24h: 0, percentageChange24h: 0, kind: 'market' as const } }}
-        maskMonetaryValues
-      />
-    );
-    await act(async () => {});
-    expect(screen.getByText('pendingNotesPromptTitle')).toBeInTheDocument();
-    expect(screen.getByTestId('prompt-card-value')).toHaveTextContent('commandMaskedBalance');
-    expect(screen.queryByText('$2.50')).not.toBeInTheDocument();
   });
 
   it('revalues stable pending notes on verified price asset changes and removes an unavailable total', async () => {

@@ -264,12 +264,6 @@ jest.mock('lib/woozie', () => ({
   })
 }));
 
-let mockHideBalances = false;
-jest.mock('lib/markets/hooks', () => ({
-  ...jest.requireActual<typeof import('lib/markets/hooks')>('lib/markets/hooks'),
-  useHideBalances: () => mockHideBalances
-}));
-
 const mockHapticSelection = jest.fn();
 const mockHapticLight = jest.fn();
 const mockHapticMedium = jest.fn();
@@ -596,7 +590,6 @@ const pendingItem = (
 beforeEach(() => {
   jest.clearAllMocks();
   mockHistoryPosition = 1;
-  mockHideBalances = false;
   mockSwapEnabledOverride = true;
   mockActivityItems = [];
   mockActivityLoading = false;
@@ -638,21 +631,6 @@ describe('TokenDetail', () => {
       expect(screen.getByTestId('token-detail-pending-claim')).toHaveTextContent('tokenDetailToClaim_2.00');
       expect(screen.getByTestId('token-detail-pending-claiming')).toHaveTextContent('tokenDetailClaiming_0.25');
       expect(within(screen.getByTestId('token-detail-hero')).getByText('12.50')).toBeInTheDocument();
-    });
-
-    it('redacts available and pending quantities when balances are hidden', () => {
-      mockHideBalances = true;
-      mockActivityItems = [
-        pendingItem('a', TOKEN_ID, 'pending', '2000000'),
-        pendingItem('c', TOKEN_ID, 'claiming', '250000')
-      ];
-      renderPage();
-
-      const hero = within(screen.getByTestId('token-detail-hero'));
-      expect(hero.queryByText('12.50')).not.toBeInTheDocument();
-      expect(hero.getAllByText('••••••').length).toBeGreaterThan(0);
-      expect(screen.getByTestId('token-detail-pending-claim')).toHaveTextContent('tokenDetailToClaim_••••••');
-      expect(screen.getByTestId('token-detail-pending-claiming')).toHaveTextContent('tokenDetailClaiming_••••••');
     });
 
     it('draws no pending line when no authoritative claim exists', () => {
@@ -2756,8 +2734,8 @@ describe('position profit and loss', () => {
     expect(mockUseTrackedPosition).toHaveBeenCalledWith('pk-123', 'mainnet', normalizedFaucetId(TOKEN_ID), true);
   });
 
-  it('redacts the tracked position when Token Detail hides balances', () => {
-    const view = renderPage({ network: MIDEN_NETWORK_NAME.MAINNET, ...held('2000000') });
+  it('shows tracked position amounts and exact-value titles', () => {
+    renderPage({ network: MIDEN_NETWORK_NAME.MAINNET, ...held('2000000') });
     const values = [
       ['token-detail-pnl-value', '+$1,000.00'],
       ['token-detail-pnl-cost', '$3,000.00'],
@@ -2766,19 +2744,6 @@ describe('position profit and loss', () => {
     for (const [testId, value] of values) expect(screen.getByTestId(testId)).toHaveTextContent(value);
     expect(screen.getByTestId('token-detail-pnl-value').querySelector('[title="$1,000"]')).toBeInTheDocument();
     expect(screen.getByTestId('token-detail-pnl-cost').querySelector('[title="$3,000"]')).toBeInTheDocument();
-
-    try {
-      mockHideBalances = true;
-      view.rerender(<TokenDetail tokenId={TOKEN_ID} />);
-      for (const [testId, value] of values) {
-        const row = screen.getByTestId(testId);
-        expect(row).toHaveTextContent('••••••');
-        expect(row).not.toHaveTextContent(value);
-        expect(row.querySelector('[title]')).toBeNull();
-      }
-    } finally {
-      mockHideBalances = false;
-    }
   });
 
   it('shows nothing off mainnet, with nothing held, or without an exact balance', () => {
@@ -2928,9 +2893,8 @@ describe('TokenDetail market discovery (?from=markets)', () => {
     expect(marketPrice).not.toHaveAttribute('title');
   });
 
-  it('masks recent activity when hideBalances is active, gates Swap with isSwapEnabled, preserves warning notices, and falls back to /markets', () => {
+  it('shows recent activity, gates Swap with isSwapEnabled, preserves warning notices, and falls back to /markets', () => {
     mockHistoryPosition = 0;
-    mockHideBalances = true;
     mockSwapEnabledOverride = false;
     const unlistedTokenId = 'mtst1unlisted-from-markets';
     mockLocation = { pathname: `/token-detail/${unlistedTokenId}`, search: '?from=markets' };
@@ -2943,9 +2907,8 @@ describe('TokenDetail market discovery (?from=markets)', () => {
       unlistedTokenId
     );
 
-    expect(screen.getByTestId('token-detail-activity')).toHaveTextContent('commandMaskedBalance');
-    expect(screen.queryByTestId('token-detail-see-all')).toBeNull();
-    expect(screen.queryByTestId('history')).toBeNull();
+    expect(screen.getByTestId('token-detail-see-all')).toBeInTheDocument();
+    expect(screen.getByTestId('history')).toBeInTheDocument();
     expect(screen.queryByTestId('token-detail-swap')).toBeNull();
     expect(screen.getByTestId('token-detail-quote-context')).toHaveTextContent('tokenDetailQuoteUnavailableTitle');
 

@@ -30,7 +30,6 @@ import { navigate } from 'lib/woozie';
 
 import { QuestCardSheen, QuestClaimAction, type TierUpCelebration } from './QuestCelebration';
 import {
-  PRIVACY_MASK,
   TIER_VISUAL_STYLES,
   formatPointsMultiplier,
   formatRewardsPoints,
@@ -47,7 +46,6 @@ export interface RewardsOverviewTabProps {
   receipts: readonly IRewardsReceipt[];
   quests: readonly RewardsQuestProgress[];
   pending: readonly PendingRewardsActivity[];
-  privacyHidden: boolean;
   isMainnet: boolean;
   claimingKeys: ReadonlySet<string>;
   recentlyClaimedKeys: ReadonlySet<string>;
@@ -61,7 +59,6 @@ export interface RewardsOverviewTabProps {
 }
 
 const INITIAL_RECEIPT_LIMIT = 6;
-const formatHeroPoints = (v: number) => formatRewardsPoints(v, false);
 
 export const RewardsOverviewTab: React.FC<RewardsOverviewTabProps> = ({
   state,
@@ -69,7 +66,6 @@ export const RewardsOverviewTab: React.FC<RewardsOverviewTabProps> = ({
   receipts: seasonReceipts,
   quests,
   pending,
-  privacyHidden,
   isMainnet,
   claimingKeys,
   recentlyClaimedKeys,
@@ -202,35 +198,33 @@ export const RewardsOverviewTab: React.FC<RewardsOverviewTabProps> = ({
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <div className="flex items-baseline gap-2">
               <AnimatedNumber
-                value={privacyHidden || !currentState ? null : totalPoints}
-                format={formatHeroPoints}
-                placeholder={privacyHidden ? PRIVACY_MASK : formatRewardsPoints(0)}
+                value={currentState ? totalPoints : null}
+                format={formatRewardsPoints}
+                placeholder={formatRewardsPoints(0)}
                 animateFromZero
                 className="text-hero-value text-ink"
                 data-testid="rewards-total-points"
               />
-              {!privacyHidden && (
-                <AnimatePresence>
-                  {!stale && sessionDeltaPoints > 0 && (
-                    <motion.span
-                      key={sessionDeltaPoints}
-                      initial={pop.initial}
-                      animate={pop.animate}
-                      exit={pop.exit}
-                      transition={pop.transition}
-                      className="inline-flex items-center rounded-full bg-positive-tint px-2 py-0.5 text-badge font-extrabold tabular-nums text-positive-tint-ink"
-                      data-testid="rewards-points-delta"
-                    >
-                      {t('rewardsReceiptPlusPts', { pts: formatRewardsPoints(sessionDeltaPoints) })}
-                    </motion.span>
-                  )}
-                </AnimatePresence>
-              )}
+              <AnimatePresence>
+                {!stale && sessionDeltaPoints > 0 && (
+                  <motion.span
+                    key={sessionDeltaPoints}
+                    initial={pop.initial}
+                    animate={pop.animate}
+                    exit={pop.exit}
+                    transition={pop.transition}
+                    className="inline-flex items-center rounded-full bg-positive-tint px-2 py-0.5 text-badge font-extrabold tabular-nums text-positive-tint-ink"
+                    data-testid="rewards-points-delta"
+                  >
+                    {t('rewardsReceiptPlusPts', { pts: formatRewardsPoints(sessionDeltaPoints) })}
+                  </motion.span>
+                )}
+              </AnimatePresence>
             </div>
             <span className="text-right text-caption text-muted tabular-nums">
               {nextTier
                 ? t('rewardsNextTierHint', {
-                    points: privacyHidden ? PRIVACY_MASK : formatRewardsPoints(pointsToNext),
+                    points: formatRewardsPoints(pointsToNext),
                     tier: formatRewardsTierLabel(nextTier.id, t)
                   })
                 : t('rewardsMaxTierReached')}
@@ -238,18 +232,14 @@ export const RewardsOverviewTab: React.FC<RewardsOverviewTabProps> = ({
           </div>
         </div>
 
-        {privacyHidden ? (
-          <div data-testid="rewards-tier-progress" className="h-2 w-full overflow-hidden rounded-full bg-fill" />
-        ) : (
-          <ProgressMeter
-            value={meterVal}
-            max={meterMax}
-            instant={meterStage === 'reset'}
-            barClassName={meterStage === 'ceiling' ? 'bg-status-positive' : undefined}
-            aria-label={t('rewardsTierProgressAria')}
-            data-testid="rewards-tier-progress"
-          />
-        )}
+        <ProgressMeter
+          value={meterVal}
+          max={meterMax}
+          instant={meterStage === 'reset'}
+          barClassName={meterStage === 'ceiling' ? 'bg-status-positive' : undefined}
+          aria-label={t('rewardsTierProgressAria')}
+          data-testid="rewards-tier-progress"
+        />
 
         <div className="grid grid-cols-2 gap-2 pt-1 sm:grid-cols-3">
           <Card surface="fill" padding="row" className="min-w-0 px-3" data-testid="rewards-multiplier-stat">
@@ -291,11 +281,9 @@ export const RewardsOverviewTab: React.FC<RewardsOverviewTabProps> = ({
               </span>
             </div>
             <span className="text-row-title font-bold tabular-nums text-positive-ink">
-              {privacyHidden
-                ? PRIVACY_MASK
-                : formatUsdDisplay(currentState.estimatedFeesSavedUsd, {
-                    separators: { group: numberSymbols.group, decimal: numberSymbols.decimal }
-                  })}
+              {formatUsdDisplay(currentState.estimatedFeesSavedUsd, {
+                separators: { group: numberSymbols.group, decimal: numberSymbols.decimal }
+              })}
             </span>
           </Card>
         )}
@@ -507,11 +495,9 @@ export const RewardsOverviewTab: React.FC<RewardsOverviewTabProps> = ({
                   title={t(verticalTitleKey(receipt.vertical))}
                   subtitle={dateText}
                   value={
-                    privacyHidden
-                      ? PRIVACY_MASK
-                      : receipt.creditedPoints > 0
-                        ? t('rewardsReceiptPlusPts', { pts: formatRewardsPoints(receipt.creditedPoints) })
-                        : t('rewardsReceiptZeroPts')
+                    receipt.creditedPoints > 0
+                      ? t('rewardsReceiptPlusPts', { pts: formatRewardsPoints(receipt.creditedPoints) })
+                      : t('rewardsReceiptZeroPts')
                   }
                   onClick={() => onSelectReceipt(receipt)}
                   aria-haspopup="dialog"
