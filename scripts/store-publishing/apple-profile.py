@@ -16,7 +16,6 @@ import uuid
 TEAM = 'LHU7B7J5WL'
 BUNDLE = 'com.miden.bread'
 MESSAGES_EXTENSION_BUNDLE = 'com.miden.bread.messages'
-PROFILE_NAME = 'iOS Team Store Provisioning Profile: ' + BUNDLE
 LIMIT = 1024 * 1024
 
 
@@ -48,13 +47,12 @@ def validate_profile(profile, identities, now=None, bundle=BUNDLE):
     if not isinstance(profile, dict):
         raise ValueError('Invalid profile')
     identifier = str(uuid.UUID(profile.get('UUID', '')))
-    expected_profile_name = 'iOS Team Store Provisioning Profile: ' + bundle
     entitlements = profile.get('Entitlements')
-    if (profile.get('Name') != expected_profile_name or profile.get('TeamIdentifier') != [TEAM]
+    if (profile.get('TeamIdentifier') != [TEAM] or not isinstance(profile.get('IsXcodeManaged'), bool)
             or not isinstance(profile.get('Platform'), list) or 'iOS' not in profile['Platform'] or not isinstance(entitlements, dict)
             or entitlements.get('application-identifier') != TEAM + '.' + bundle
             or entitlements.get('com.apple.developer.team-identifier') != TEAM
-            or entitlements.get('get-task-allow') is not False
+            or entitlements.get('get-task-allow') is not False or entitlements.get('beta-reports-active') is not True
             or 'ProvisionedDevices' in profile or profile.get('ProvisionsAllDevices', False) is not False
             or not utc(profile.get('CreationDate')) <= now < utc(profile.get('ExpirationDate'))):
         raise ValueError('An active matching App Store profile is required')
@@ -90,12 +88,26 @@ def install_profile(payload, decoded, identities, directory, profiles, now=None,
     target = profiles / (identifier + '.mobileprovision')
     write_private(target, payload)
     try:
-        record = {'uuid': identifier, 'sha256': hashlib.sha256(payload).hexdigest()}
+        record = {'uuid': identifier, 'sha256': hashlib.sha256(payload).hexdigest(),
+                  'xcodeManaged': decoded['IsXcodeManaged']}
         write_private(directory / record_name, json.dumps(record).encode())
     except Exception:
         target.unlink()
         raise
     return target
+
+
+def export_options(directory):
+    records = {BUNDLE: json.loads(private_bytes(directory / 'profile-install.json'))}
+    extension_record = directory / 'extension-profile-install.json'
+    if extension_record.exists():
+        records[MESSAGES_EXTENSION_BUNDLE] = json.loads(private_bytes(extension_record))
+    options = {'method': 'app-store-connect', 'destination': 'export', 'teamID': TEAM,
+               'signingStyle': 'automatic', 'manageAppVersionAndBuildNumber': False}
+    if any(not record['xcodeManaged'] for record in records.values()):
+        options.update(signingStyle='manual', signingCertificate='Apple Distribution',
+                       provisioningProfiles={bundle: record['uuid'] for bundle, record in records.items()})
+    return options
 
 
 def remove_profile(directory, profiles, record_name='profile-install.json'):
@@ -224,7 +236,7 @@ def verify_ipa(ipa_dir, directory, entitlements_path, identities, extension_enti
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('mode', choices=['install', 'remove', 'verify-ipa'])
+    parser.add_argument('mode', choices=['install', 'remove', 'export-options', 'verify-ipa'])
     parser.add_argument('--directory', type=Path, required=True)
     parser.add_argument('--profiles-directory', type=Path)
     parser.add_argument('--ipa-dir', type=Path)
@@ -234,6 +246,9 @@ def main():
     if args.mode == 'verify-ipa':
         if args.ipa_dir is None or args.entitlements is None:
             parser.error('verify-ipa requires --ipa-dir and --entitlements')
+    elif args.mode == 'export-options':
+        plistlib.dump(export_options(args.directory), sys.stdout.buffer)
+        return
     elif args.profiles_directory is None:
         parser.error('install and remove require --profiles-directory')
     if args.mode == 'remove':
