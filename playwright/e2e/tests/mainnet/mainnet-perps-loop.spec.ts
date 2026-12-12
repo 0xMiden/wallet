@@ -341,7 +341,7 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
     }
 
     const nominalFunding = summary.depositExecuted && summary.reconcilerSweptAutomatically;
-    if (nominalFunding) {
+    if (nominalFunding || summary.depositExecuted) {
       // ETH market detail -> Simple chart -> Pro chart + Order Book -> ETH 5x Long -> TP/SL -> Close 100%
       await observedStage(
         observeTrade,
