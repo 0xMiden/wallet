@@ -62,8 +62,9 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
 #if DEBUG && targetEnvironment(simulator)
 private enum LiveAPNsProbe {
     private static let enabled = ProcessInfo.processInfo.environment["BREAD_LIVE_APNS_SANDBOX"] == "1"
-    private static let directory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
-        .appendingPathComponent("BreadLiveAPNS", isDirectory: true)
+    private static let directory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first.map {
+        $0.appendingPathComponent("BreadLiveAPNS", isDirectory: true)
+    }
 
     static func start() {
         guard enabled else { return }
