@@ -1,8 +1,13 @@
-import type { Page } from '@playwright/test';
+import type { BrowserContext, Page } from '@playwright/test';
 
+import { importWallet } from './import-wallet';
 import { openImportTypeScreen } from './onboarding-entry';
 
-jest.mock('@playwright/test', () => ({ expect: jest.fn() }));
+jest.mock('@playwright/test', () => ({
+  expect: () => ({ toHaveURL: async () => {}, toBeVisible: async () => {} })
+}));
+jest.mock('./onboarding-confirmation', () => ({ passImportConfirmation: jest.fn() }));
+jest.mock('./telemetry-consent', () => ({ dismissTelemetryConsent: jest.fn() }));
 
 type Welcome = 'invite-only' | 'test-network' | 'invite-only before 1.17.10';
 
@@ -38,7 +43,7 @@ function fakePage(welcome: Welcome) {
     };
     return self;
   }
-  return { clicks, page: { getByTestId: locator, locator } as unknown as Page };
+  return { clicks, visible, page: { getByTestId: locator, locator } as unknown as Page };
 }
 
 it('opens recovery from invite-only Welcome without a network notice', async () => {
@@ -57,4 +62,64 @@ it('recovers through the no-code sheet on a release whose Welcome shows only the
   const { clicks, page } = fakePage('invite-only before 1.17.10');
   await openImportTypeScreen(page);
   expect(clicks).toEqual(['onboarding-no-code', 'no-code-sheet-recover']);
+});
+
+
+function importPage(close: jest.Mock, fill: jest.Mock) {
+  const { page, visible } = fakePage('invite-only');
+  visible.add('import-type-seed-phrase');
+  visible.add('import-seed-phrase');
+  visible.add('import-recovery-method');
+  visible.add('reused-phrase-acknowledge');
+  const paste = jest.fn().mockResolvedValue(undefined);
+  const phrase = { waitFor: jest.fn(), evaluate: paste };
+  const password = { first: () => ({ fill }) };
+  const baseLocator = page.locator;
+  const contextClose = jest.fn();
+  const otherPage = { close: jest.fn() };
+  Object.assign(page, {
+    goto: jest.fn(),
+    locator: (selector: string) =>
+      selector === '#seed-phrase-input-0' ? phrase : selector.startsWith('input[placeholder') ? password : baseLocator(selector),
+    getByRole: () => ({ click: jest.fn() }),
+    getByText: () => ({ click: jest.fn() }),
+    close
+  });
+  return {
+    context: {
+      newPage: jest.fn().mockResolvedValue(page),
+      pages: () => [otherPage, page],
+      close: contextClose
+    } as unknown as BrowserContext,
+    paste,
+    contextClose,
+    otherPage
+  };
+}
+
+it('closes only the import page when recovery fails after paste', async () => {
+  const importError = new Error('import-step-failed');
+  const cleanupError = new Error('close-failed');
+  const dummy = ['dummy-word-one', 'dummy-word-two'];
+
+  for (const close of [jest.fn().mockResolvedValue(undefined), jest.fn().mockRejectedValue(cleanupError)]) {
+    const fill = jest.fn().mockRejectedValue(importError);
+    const { context, paste, contextClose, otherPage } = importPage(close, fill);
+
+    await expect(importWallet(context, 'test-extension', dummy)).rejects.toBe(importError);
+    expect(paste).toHaveBeenCalledWith(expect.any(Function), dummy.join(' '));
+    expect(fill).not.toHaveBeenCalledWith(dummy.join(' '));
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(contextClose).not.toHaveBeenCalled();
+    expect(otherPage.close).not.toHaveBeenCalled();
+  }
+});
+
+it('reports an import page close failure after onboarding succeeds', async () => {
+  const cleanupError = new Error('close-failed');
+  const close = jest.fn().mockRejectedValue(cleanupError);
+  const { context } = importPage(close, jest.fn().mockResolvedValue(undefined));
+
+  await expect(importWallet(context, 'test-extension', ['dummy-word'])).rejects.toBe(cleanupError);
+  expect(close).toHaveBeenCalledTimes(1);
 });
