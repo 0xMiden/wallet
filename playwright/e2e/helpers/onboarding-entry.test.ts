@@ -1,6 +1,6 @@
 import type { BrowserContext, Page } from '@playwright/test';
 
-import { importWallet } from './import-wallet';
+import { IMPORTED_WALLET_PASSWORD, importWallet } from './import-wallet';
 import { openImportTypeScreen } from './onboarding-entry';
 
 jest.mock('@playwright/test', () => ({
@@ -71,18 +71,25 @@ function importPage(close: jest.Mock, fill: jest.Mock) {
   visible.add('import-recovery-method');
   visible.add('reused-phrase-acknowledge');
   const paste = jest.fn().mockResolvedValue(undefined);
-  const phrase = { waitFor: jest.fn(), evaluate: paste };
-  const password = { first: () => ({ fill }) };
+  const fills: [selector: string, value: string][] = [];
+  const fillFor = (selector: string) => (value: string) => {
+    fills.push([selector, value]);
+    return fill(value);
+  };
   const baseLocator = page.locator;
   const contextClose = jest.fn();
   const otherPage = { close: jest.fn() };
   Object.assign(page, {
     goto: jest.fn(),
     locator: (selector: string) =>
-      selector === '#seed-phrase-input-0'
-        ? phrase
+      selector.startsWith('#seed-phrase-input-')
+        ? {
+            waitFor: jest.fn(),
+            evaluate: (callback: unknown, value: string) => paste(selector, callback, value),
+            fill: fillFor(selector)
+          }
         : selector.startsWith('input[placeholder')
-          ? password
+          ? { first: () => ({ fill: fillFor(selector) }) }
           : baseLocator(selector),
     getByRole: () => ({ click: jest.fn() }),
     getByText: () => ({ click: jest.fn() }),
@@ -95,6 +102,7 @@ function importPage(close: jest.Mock, fill: jest.Mock) {
       close: contextClose
     } as unknown as BrowserContext,
     paste,
+    fills,
     contextClose,
     otherPage
   };
@@ -110,12 +118,26 @@ it('closes only the import page when recovery fails after paste', async () => {
     const { context, paste, contextClose, otherPage } = importPage(close, fill);
 
     await expect(importWallet(context, 'test-extension', dummy)).rejects.toBe(importError);
-    expect(paste).toHaveBeenCalledWith(expect.any(Function), dummy.join(' '));
-    expect(fill).not.toHaveBeenCalledWith(dummy.join(' '));
+    expect(paste).toHaveBeenCalledWith('#seed-phrase-input-0', expect.any(Function), dummy.join(' '));
+    expect(fill.mock.calls).toEqual([[IMPORTED_WALLET_PASSWORD]]);
     expect(close).toHaveBeenCalledTimes(1);
     expect(contextClose).not.toHaveBeenCalled();
     expect(otherPage.close).not.toHaveBeenCalled();
   }
+});
+
+it('pastes all recovery words in order and fills only the password fields', async () => {
+  const dummy = Array.from({ length: 12 }, (_, index) => `dummyword${index + 1}`);
+  const { context, fills, paste } = importPage(jest.fn(), jest.fn().mockResolvedValue(undefined));
+
+  await importWallet(context, 'test-extension', dummy);
+
+  expect(fills).toEqual([
+    ['input[placeholder="Enter password"]', IMPORTED_WALLET_PASSWORD],
+    ['input[placeholder="Enter password again"]', IMPORTED_WALLET_PASSWORD]
+  ]);
+  expect(paste).toHaveBeenCalledTimes(1);
+  expect(paste).toHaveBeenCalledWith('#seed-phrase-input-0', expect.any(Function), dummy.join(' '));
 });
 
 it('reports an import page close failure after onboarding succeeds', async () => {
