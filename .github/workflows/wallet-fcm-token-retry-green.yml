@@ -11,13 +11,13 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 95c1ba288f28d7b389c028a2e23aca571e4c5130
+          ref: 06ba2273f403c9b21f1344b09de62022c0705f18
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
       - name: Verify exact qualification source
-        run: test "$(git rev-parse HEAD)" = 95c1ba288f28d7b389c028a2e23aca571e4c5130
+        run: test "$(git rev-parse HEAD)" = 06ba2273f403c9b21f1344b09de62022c0705f18
       - name: Install dependencies
         run: yarn install --frozen-lockfile
       - name: Check Worker types and format
