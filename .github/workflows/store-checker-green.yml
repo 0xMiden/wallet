@@ -1,0 +1,46 @@
+name: Store eligibility checker qualification
+on:
+  push:
+    branches: [ci/wallet-store-checker-green-20261212]
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 4d12388ea3479af264e52cc59e4029e8f1323b2f
+          path: automation
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 8551bf292468b9c3095a9da8c8dc2d7932e1d819
+          path: source
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Qualify v1.19.1 build origin against the current eligibility service
+        working-directory: source
+        env:
+          FEATURE_ELIGIBILITY_URL: https://miden-wallet-feature-eligibility.wiktor-s-e3d.workers.dev/v1/eligibility
+          FEATURE_ELIGIBILITY_ALLOWED_ORIGINS: '["capacitor://localhost"]'
+          FEATURE_ELIGIBILITY_NETWORKS: '["testnet"]'
+        run: |
+          test "$(git rev-parse HEAD)" = 8551bf292468b9c3095a9da8c8dc2d7932e1d819
+          test "$(git -C ../automation rev-parse HEAD)" = 4d12388ea3479af264e52cc59e4029e8f1323b2f
+          result=0
+          node services/feature-eligibility/check-deployment.mjs > "$RUNNER_TEMP/old-checker.log" 2>&1 || result=$?
+          test "$result" -eq 1
+          grep -Fx 'testnet eligibility did not match the current private decision contract' "$RUNNER_TEMP/old-checker.log"
+          node ../automation/services/feature-eligibility/check-deployment.mjs
+      - name: Verify store request and publishing contracts
+        working-directory: automation
+        run: node --test scripts/store-publishing/create-receipt.test.mjs scripts/store-publishing/publish-plan.test.mjs
+      - working-directory: automation
+        run: yarn install --frozen-lockfile
+      - name: Verify immutable store source and linked dependency boundaries
+        working-directory: automation
+        run: yarn jest --runInBand --runTestsByPath playwright/e2e/harness/linked-pr-injection.test.ts
