@@ -22,13 +22,13 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: 37214d1590ec389bb7b55d570ab0264b87bc8430
+          ref: 2a8c15dac3514e45b777fa39fada00e078081107
           fetch-depth: 0
           persist-credentials: false
       - name: Verify exact source and sandbox relay
         shell: bash
         env:
-          SOURCE_SHA: 37214d1590ec389bb7b55d570ab0264b87bc8430
+          SOURCE_SHA: 2a8c15dac3514e45b777fa39fada00e078081107
         run: |
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
@@ -66,8 +66,17 @@ jobs:
           yarn test:e2e:mobile:build
           app=ios/App/build/Build/Products/Debug-iphonesimulator/App.app
           test -s "$app/Info.plist"
-          codesign -d --entitlements - "$app" > "$RUNNER_TEMP/aps-entitlements.plist"
+          codesign --display --entitlements - --xml "$app" > "$RUNNER_TEMP/aps-entitlements.plist"
           test "$(/usr/libexec/PlistBuddy -c 'Print :aps-environment' "$RUNNER_TEMP/aps-entitlements.plist")" = development
+      - name: Preserve the exact simulator build
+        run: ditto -c -k --keepParent ios/App/build/Build/Products/Debug-iphonesimulator/App.app "$RUNNER_TEMP/ios-apns-sandbox-app.zip"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ios-apns-sandbox-app
+          path: ${{ runner.temp }}/ios-apns-sandbox-app.zip
+          retention-days: 1
+          if-no-files-found: error
+          compression-level: 0
       - name: Verify relay acceptance and actual iOS Notification Center receipt
         run: yarn playwright test --config playwright.ios.live-apns.config.ts
       - name: Stop test simulator
