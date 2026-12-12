@@ -27,6 +27,7 @@ import {
   RANGE_BOUND,
   yieldToEventLoop
 } from './db/index-query';
+import { rewardsNeutralRows } from './db/rewards-neutral-writes';
 import {
   canSupplyRecipientEvidence,
   IPerpsTransfer,
@@ -48,7 +49,27 @@ export enum Table {
   PerpsTransfers = 'perpsTransfers',
   PredictionsTransfers = 'predictionsTransfers',
   ClaimPackets = 'claimPackets',
-  RewardsReceipts = 'rewardsReceipts'
+  RewardsReceipts = 'rewardsReceipts',
+  RewardsTransactionRevision = 'rewardsTransactionRevision',
+  RewardsPerpsTransferRevision = 'rewardsPerpsTransferRevision',
+  RewardsPredictionTransferRevision = 'rewardsPredictionTransferRevision'
+}
+
+type RewardsEvidenceSource = Table.Transactions | Table.PerpsTransfers | Table.PredictionsTransfers;
+const rewardsNeutralRequests = new WeakSet<object>();
+
+interface RewardsEvidenceRevision {
+  revision: number;
+}
+
+const rewardsEvidenceStores = {
+  [Table.Transactions]: Table.RewardsTransactionRevision,
+  [Table.PerpsTransfers]: Table.RewardsPerpsTransferRevision,
+  [Table.PredictionsTransfers]: Table.RewardsPredictionTransferRevision
+};
+
+function isRewardsEvidenceSource(name: string): name is RewardsEvidenceSource {
+  return Object.prototype.hasOwnProperty.call(rewardsEvidenceStores, name);
 }
 
 /**
@@ -194,12 +215,18 @@ const reviseTransactionPut = (
 ): Promise<DBCoreMutateResponse> => {
   const write = (values: readonly ITransaction[], updates: typeof req.updates) => {
     const changeSpec = req.changeSpec && withoutSharedDerivedChanges(req.changeSpec);
-    return coreTable.mutate({
+    const request = {
       ...req,
       values: values.map(withPendingRecipientEvidence),
       ...(updates && { updates }),
       ...(changeSpec && { changeSpec })
-    });
+    };
+    // A rewritten request can contain changes from a hook, so it must invalidate Rewards.
+    if (req.values.length > 0 && req.values.every(row => rewardsNeutralRows.has(row))) {
+      req.values.forEach(row => rewardsNeutralRows.delete(row));
+      rewardsNeutralRequests.add(request);
+    }
+    return coreTable.mutate(request);
   };
   const perKey = req.updates;
   if (!perKey) {
@@ -529,7 +556,14 @@ function defineSchema(target: Dexie): void {
     [Table.ClaimPackets]: CLAIM_PACKETS_V4_STORE,
     [Table.RewardsReceipts]: REWARDS_RECEIPTS_V4_STORE
   });
+  target.version(4.1).stores({
+    [Table.RewardsTransactionRevision]: '++revision',
+    [Table.RewardsPerpsTransferRevision]: '++revision',
+    [Table.RewardsPredictionTransferRevision]: '++revision'
+  });
   target.version(5).stores({});
+  // Reapply the revision stores to databases already on main version 5.
+  target.version(5.1).stores({});
 
   // Every new transaction row is inserted with add or bulkAdd, so the placeable-`initiatedAt` check
   // (#1007) sits on `add` alone. It is a middleware, not a `creating` hook, because any hook routes
@@ -578,8 +612,65 @@ function defineSchema(target: Dexie): void {
 function buildTridentDb(name: string): Dexie {
   const target = new Dexie(name, { modifyChunkSize: 25 });
   defineSchema(target);
+  installRewardsEvidenceRevisions(target);
   installWalletStorageDiagnostics(target);
   return target;
+}
+
+function installRewardsEvidenceRevisions(target: Dexie): void {
+  const writes = new WeakMap<DBCoreTransaction, Map<RewardsEvidenceSource, Promise<void>>>();
+  target.use({
+    stack: 'dbcore',
+    name: 'RewardsEvidenceRevisions',
+    // Run below Dexie's level 2 hooks so a rejected hook never schedules a revision write.
+    level: 1,
+    create: down => ({
+      ...down,
+      transaction(stores, mode, options) {
+        const revisions = stores.filter(isRewardsEvidenceSource).map(source => rewardsEvidenceStores[source]);
+        if (mode !== 'readwrite' || revisions.length === 0) {
+          return down.transaction(stores, mode, options);
+        }
+        const trans = down.transaction([...new Set([...stores, ...revisions])], mode, options);
+        writes.set(trans, new Map());
+        return trans;
+      },
+      table(name) {
+        const table = down.table(name);
+        if (!isRewardsEvidenceSource(name)) return table;
+        return {
+          ...table,
+          mutate(req) {
+            // Upgrade transactions start before this schema exists and cannot have a live Rewards reader.
+            const revisions = writes.get(req.trans);
+            if (!revisions || recipientProjectionWrites.has(req.trans) || rewardsNeutralRequests.has(req)) {
+              return table.mutate(req);
+            }
+            let revision = revisions.get(name);
+            if (!revision) {
+              const sidecar = down.table(rewardsEvidenceStores[name]);
+              // Clearing the row leaves IndexedDB's key generator intact across views.
+              revision = sidecar
+                .mutate({
+                  type: 'deleteRange',
+                  trans: req.trans,
+                  range: { type: RANGE_ANY, lower: undefined, upper: undefined }
+                })
+                .then(result => {
+                  if (result.numFailures > 0) throw result.failures[0];
+                  return sidecar.mutate({ type: 'add', trans: req.trans, values: [{}] });
+                })
+                .then(result => {
+                  if (result.numFailures > 0) throw result.failures[0];
+                });
+              revisions.set(name, revision);
+            }
+            return revision.then(() => table.mutate(req));
+          }
+        };
+      }
+    })
+  });
 }
 
 function walletTableOwner(name: string): StorageOwner | undefined {
@@ -689,6 +780,27 @@ function installWalletStorageDiagnostics(target: Dexie): void {
 export const db = buildTridentDb('TridentMain');
 
 export const transactions = db.table<ITransaction, string>(Table.Transactions);
+
+export interface RewardsEvidenceSnapshot<T> {
+  database: IDBDatabase;
+  revision?: number;
+  value: T;
+}
+
+export function readRewardsEvidence<T>(
+  source: RewardsEvidenceSource,
+  previous: RewardsEvidenceSnapshot<T> | undefined,
+  read: () => Promise<T>
+): Promise<RewardsEvidenceSnapshot<T>> {
+  const revisions = db.table<RewardsEvidenceRevision, number>(rewardsEvidenceStores[source]);
+  return db.transaction('r', [db.table(source), revisions], async tx => {
+    // A deleted database starts a new key generator when a wallet view reopens it.
+    const database = tx.idbtrans.db;
+    const revision = (await revisions.toCollection().last())?.revision;
+    if (previous?.database === database && previous.revision === revision) return previous;
+    return { database, revision, value: await read() };
+  });
+}
 
 interface RecipientHistoryProgress {
   id: 'history';
