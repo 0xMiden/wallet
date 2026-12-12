@@ -107,7 +107,8 @@ jest.mock('lib/store', () => ({
 
 jest.mock('lib/platform', () => ({
   isMobile: () => mockIsMobile,
-  isExtension: () => mockIsExtension
+  isExtension: () => mockIsExtension,
+  isIOS: () => false
 }));
 
 jest.mock('lib/mobile/haptics', () => ({

@@ -49,6 +49,7 @@ const AddressBook: React.FC = () => {
     );
   }, [refreshBackup]);
   const [searchQuery, setSearchQuery] = useState('');
+  const [searching, setSearching] = useState(false);
   const query = searchQuery.trim().toLowerCase();
 
   const { contacts, accounts } = useMemo(() => {
@@ -64,23 +65,28 @@ const AddressBook: React.FC = () => {
   return (
     <SubPageLayout
       data-testid="address-book"
+      // While the search has focus the keyboard is up: New contact stays behind it, as iOS's own
+      // search screens do, instead of riding the keyboard and cutting the results in half.
       footer={
-        <Button
-          title={t('newContact')}
-          variant={ButtonVariant.Secondary}
-          onClick={() => navigate(NEW_CONTACT_PATH)}
-          data-testid="address-book-new-contact"
-          className="flex-1 max-w-none"
-        />
+        searching ? undefined : (
+          <Button
+            title={t('newContact')}
+            variant={ButtonVariant.Secondary}
+            onClick={() => navigate(NEW_CONTACT_PATH)}
+            data-testid="address-book-new-contact"
+            className="flex-1 max-w-none"
+          />
+        )
       }
     >
-      <SearchInput
-        value={searchQuery}
-        onChange={setSearchQuery}
-        placeholder={t('searchContacts')}
-        data-testid="address-book-search"
-        className="shrink-0"
-      />
+      <div className="shrink-0" onFocus={() => setSearching(true)} onBlur={() => setSearching(false)}>
+        <SearchInput
+          value={searchQuery}
+          onChange={setSearchQuery}
+          placeholder={t('searchContacts')}
+          data-testid="address-book-search"
+        />
+      </div>
 
       {nothingFound ? (
         <EmptyState icon={IconName.ContactsBook} title={t('noContactsFound')} data-testid="address-book-no-results" />

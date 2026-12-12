@@ -5,6 +5,7 @@ import classNames from 'clsx';
 import { Icon, IconName } from 'app/icons/v2';
 
 import { ClearFieldButton } from './ClearFieldButton';
+import { outlineSurfaceClassName } from './surfaces';
 
 export interface SearchInputProps {
   value: string;
@@ -58,9 +59,12 @@ export const SearchInput: FC<SearchInputProps> = ({
   return (
     <div
       className={classNames(
-        // Direction B: the shared `fill`, no border; an accent ring while typing.
-        'relative flex w-full items-center rounded-full bg-fill',
-        focusRing && 'focus-within:ring-[1.5px] focus-within:ring-accent-primary',
+        // No fill: the page under a grey hairline edge; an accent ring while typing.
+        'relative flex w-full items-center rounded-full',
+        outlineSurfaceClassName,
+        // Typing turns the edge accent, drawn inside: a ring outside was clipped where the field opens a scrolling body.
+        focusRing &&
+          'focus-within:border-accent-primary focus-within:ring-[0.5px] focus-within:ring-inset focus-within:ring-accent-primary',
         size === 'sm' ? 'h-9' : 'h-11',
         className
       )}

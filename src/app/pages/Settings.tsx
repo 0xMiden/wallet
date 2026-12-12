@@ -41,6 +41,7 @@ import { isMidenNameSupported } from 'lib/miden/name/config';
 import { subscribeMidenNameScope } from 'lib/miden/name/scope';
 import { isEndpointOverrideActive } from 'lib/miden-chain/effective-endpoints';
 import { openExternalUrl } from 'lib/mobile/external-browser';
+import { useEdgeSwipeBack } from 'lib/mobile/useEdgeSwipeBack';
 import { useHideDappBubblesWhileOpen } from 'lib/mobile/useHideDappBubblesWhileOpen';
 import { isExtension } from 'lib/platform';
 import { useWalletStore } from 'lib/store';
@@ -529,6 +530,8 @@ const Settings: FC<SettingsProps> = ({ tabSlug }) => {
     [allTabs, tabSlug]
   );
   const handleSubPageBack = useBackWithFallback('/me');
+  // iOS edge swipe goes back the same way the header chevron does, as on the other pushed pages.
+  useEdgeSwipeBack(() => handleSubPageBack('edge_swipe'), Boolean(activeTab));
   const languageLabel = getCurrentLanguageLabel();
   const waitingForPlatform = tabSlug === 'passkey-unlock' && platformLoading;
   const invalidTab = Boolean(tabSlug) && !activeTab && !waitingForPlatform;

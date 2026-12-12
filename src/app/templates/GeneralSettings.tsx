@@ -114,7 +114,9 @@ const GeneralSettings: FC = () => {
 
   return (
     <SubPageLayout data-testid="general-settings">
-      <ListGroup surface="plain">
+      {/* The first row's own 12px top padding stands in for the gap under the header rule, so its
+          title sits where other pages' first line does instead of 12px lower. */}
+      <ListGroup surface="plain" className="-mt-3">
         <SettingChoice
           title={t('theme')}
           value={themeLabel}
