@@ -183,8 +183,12 @@ export const NearIntentsDepositPage: React.FC<NearIntentsDepositPageProps> = ({ 
         )
       )}
 
-      <DetailCard surface="fill">
-        <DetailRow label={t('nearIntentsYouReceive')} data-testid="near-intents-fact-receive">
+      <DetailCard>
+        <DetailRow
+          label={t('nearIntentsYouReceive')}
+          token={{ faucetId: tracking.destinationAsset.faucetId }}
+          data-testid="near-intents-fact-receive"
+        >
           {t('nearIntentsReceiveValue', {
             amount: tracking.quote.quote.amountOutFormatted,
             symbol: tracking.destinationAsset.symbol

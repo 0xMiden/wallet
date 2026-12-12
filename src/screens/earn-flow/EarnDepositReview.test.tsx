@@ -1016,10 +1016,11 @@ describe('EarnDepositReview', () => {
 
       const projection = screen.getByTestId('chart-container').closest<HTMLElement>('.rounded-2xl');
       const details = screen.getByText('earnCollateralLabel').closest<HTMLElement>('.divide-y');
-      for (const card of [projection, details]) {
-        expect(card).toHaveClass('bg-page', 'border', 'border-hairline');
-        expect(card).not.toHaveClass('bg-fill');
-      }
+      expect(projection).toHaveClass('bg-page', 'border', 'border-hairline');
+      expect(projection).not.toHaveClass('bg-fill');
+      // The details are flat rows under the rule, no card.
+      expect(details).toHaveClass('divide-y', 'divide-hairline');
+      expect(details).not.toHaveClass('rounded-2xl', 'bg-fill');
       const wrapper = projection?.parentElement;
       expect(wrapper).toHaveClass('face-heading');
       expect(wrapper).toContainElement(details);

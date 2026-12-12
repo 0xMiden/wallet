@@ -50,9 +50,11 @@ export const SendSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, 
         noteIds,
         feeText,
         txHash,
-        onViewExplorer
+        onViewExplorer,
+        amountFaucetId: transaction?.faucetId,
+        feeFaucetId: transaction?.feeFaucetId
       }),
-    [amountText, destinationAddress, feeText, isConsume, noteIds, onViewExplorer, t, txHash]
+    [amountText, destinationAddress, feeText, isConsume, noteIds, onViewExplorer, t, transaction, txHash]
   );
 
   // "Payment Sent!" reads wrong for claim/guardian ops that fall through here.
@@ -82,7 +84,7 @@ export const SendSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, 
         // faucet's dusty rose when the note was minted by the faucet.
         fillForArrow={isConsume ? claimAccentColor(transaction, nativeFaucetId) : undefined}
       />
-      <ReceiptRows rows={rows} surface="outline" className="mt-6" />
+      <ReceiptRows rows={rows} className="mt-6" />
     </TransactionSuccessLayout>
   );
 };

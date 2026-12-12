@@ -49,7 +49,7 @@ export function TabRootHeader<T extends string = string>({ title, actions, searc
       {/* Ahmad's rule: 4px on `fill`, inset to the page margin, the full width of the content
           under it. Flush under the title row — the 60px budget leaves nothing above it — with 8px
           under it, so the pills (or the page's first row) do not sit on the bar. */}
-      <HeaderRule className="mx-4 mb-2" />
+      <HeaderRule className="mx-4 mb-3" />
       {filter && (
         <SegmentedControl
           items={filter.items}

@@ -198,10 +198,10 @@ describe('EarnSuccess', () => {
     }
   });
 
-  it('draws its receipt on the outline surface, like the rest of the earn flow', () => {
+  it('draws its receipt as the shared flat rows, asking for no card', () => {
     render(<EarnSuccess transaction={earnDeposit()} txHash="0xabc" onDoneClick={() => {}} />);
 
-    expect(screen.getByTestId('rows')).toHaveAttribute('data-surface', 'outline');
+    expect(screen.getByTestId('rows')).not.toHaveAttribute('data-surface');
   });
 
   it('omits the fee row on a chain that charges nothing', () => {

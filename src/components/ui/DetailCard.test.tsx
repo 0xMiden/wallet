@@ -23,8 +23,14 @@ jest.mock('framer-motion', () => {
   };
 });
 
+jest.mock('components/TokenLogo', () => ({
+  TokenLogo: ({ faucetId }: { faucetId: string | undefined }) => (
+    <span data-testid="token-logo" data-faucet-id={faucetId} />
+  )
+}));
+
 describe('DetailCard', () => {
-  it('renders a fill card with 16px radius and hairline dividers between rows', () => {
+  it('lays rows flat on the page by default, under the header rule, with hairlines between them', () => {
     const { container } = render(
       <DetailCard>
         <DetailRow label="A">1</DetailRow>
@@ -33,7 +39,42 @@ describe('DetailCard', () => {
     );
 
     const wrapper = container.firstChild as HTMLElement;
-    expect(wrapper).toHaveClass('bg-fill', 'rounded-2xl', 'divide-y', 'divide-hairline');
+    const [rule, list] = Array.from(wrapper.children);
+    expect(rule).toHaveClass('h-1', 'rounded-full', 'bg-fill');
+    expect(list).toHaveClass('divide-y', 'divide-hairline');
+    expect(list).not.toHaveClass('bg-fill', 'rounded-2xl');
+  });
+
+  it('draws no rule for a list that sits under a rule of its own', () => {
+    const { container } = render(
+      <DetailCard rule={false} className="mt-6">
+        <DetailRow label="A">1</DetailRow>
+      </DetailCard>
+    );
+
+    expect(container.firstChild as HTMLElement).toHaveClass('divide-y', 'mt-6');
+  });
+
+  it('keeps the fill card for a caller that asks for it', () => {
+    const { container } = render(
+      <DetailCard surface="fill">
+        <DetailRow label="A">1</DetailRow>
+      </DetailCard>
+    );
+
+    expect(container.firstChild as HTMLElement).toHaveClass('bg-fill', 'rounded-2xl', 'divide-y');
+  });
+
+  it('draws the token logo before an amount', () => {
+    render(
+      <DetailCard>
+        <DetailRow label="Fee" token={{ faucetId: 'faucet-a' }}>
+          1 USDCx
+        </DetailRow>
+      </DetailCard>
+    );
+
+    expect(screen.getByTestId('token-logo')).toHaveAttribute('data-faucet-id', 'faucet-a');
   });
 
   it('draws a badge on the label line, after the label', () => {
@@ -73,7 +114,7 @@ describe('DetailCard', () => {
     );
 
     expect(screen.getByText('Rate')).toHaveClass('text-body-sm', 'font-semibold');
-    expect(container.firstChild as HTMLElement).toHaveClass('face-heading');
+    expect(container.querySelector('.divide-y')).toHaveClass('face-heading');
   });
 
   it('keeps the default card in the sans face with regular labels', () => {

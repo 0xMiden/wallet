@@ -42,13 +42,15 @@ export const MidenNameSuccess: FC<TransactionSuccessProps> = ({ transaction, txH
       amountLabel: t('totalPaid', { defaultValue: 'Total Paid' }),
       feeText,
       txHash,
-      onViewExplorer
+      onViewExplorer,
+      amountFaucetId: transaction?.faucetId,
+      feeFaucetId: transaction?.feeFaucetId
     });
     if (name) {
       receiptRows.unshift({ label: t('midenNameReceiptName'), value: name });
     }
     return receiptRows;
-  }, [feeText, name, onViewExplorer, priceText, t, txHash]);
+  }, [feeText, name, onViewExplorer, priceText, t, transaction, txHash]);
 
   return (
     <TransactionSuccessLayout

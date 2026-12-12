@@ -29,6 +29,10 @@ interface BuildReceiptRowsArgs {
   route?: string;
   /** Optional sub-line under the "Route" value (e.g. "Via Epoch"). */
   routeSub?: string;
+  /** The faucet the amount is in, for its logo; omitted draws no logo. */
+  amountFaucetId?: string;
+  /** The faucet the fee was paid in (the native asset when the row names none). */
+  feeFaucetId?: string;
 }
 
 /**
@@ -49,7 +53,9 @@ export const buildReceiptRows = (
     txHash,
     onViewExplorer,
     route,
-    routeSub
+    routeSub,
+    amountFaucetId,
+    feeFaucetId
   }: BuildReceiptRowsArgs
 ): ReceiptRow[] => {
   const rows: ReceiptRow[] = [];
@@ -75,7 +81,8 @@ export const buildReceiptRows = (
   if (amountText) {
     rows.push({
       label: amountLabel ?? t('totalPaid', { defaultValue: 'Total Paid' }),
-      value: amountText
+      value: amountText,
+      token: amountFaucetId !== undefined ? { faucetId: amountFaucetId } : undefined
     });
   }
 
@@ -85,7 +92,8 @@ export const buildReceiptRows = (
   if (feeText) {
     rows.push({
       label: t('networkFee'),
-      value: feeText
+      value: feeText,
+      token: { faucetId: feeFaucetId }
     });
   }
 

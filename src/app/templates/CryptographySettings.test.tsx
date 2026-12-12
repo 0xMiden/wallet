@@ -43,6 +43,7 @@ jest.mock('lib/miden-chain/effective-endpoints', () => ({
   getEffectiveRpcUrl: () => 'https://testnet.example.test',
   subscribeEffectiveEndpoints: () => () => undefined
 }));
+jest.mock('app/hooks/useNativeFeeFaucetId', () => ({ __esModule: true, default: () => 'fee-faucet' }));
 jest.mock('lib/mobile/haptics', () => ({ hapticLight: jest.fn() }));
 jest.mock('lib/platform', () => ({ isExtension: () => true, isMobile: () => false }));
 jest.mock('lib/store', () => ({
@@ -70,7 +71,7 @@ it('offers an illustrated choice and forwards the reviewed fee token through the
   render(<CryptographySettings />);
   await openPicker();
 
-  expect(screen.getByRole('heading', { name: 'signatureSchemeSwitch' })).toHaveFocus();
+  expect(screen.getByRole('heading', { name: 'signatureSchemeLabel' })).toHaveFocus();
   expect(screen.getByRole('radio', { name: 'ECDSA' })).toBeChecked();
   expect(screen.getByRole('radio', { name: 'SPHINCS+ signatureSchemeComingSoon' })).toBeDisabled();
   expect(screen.getByTestId('signature-scheme-review-button')).toBeDisabled();

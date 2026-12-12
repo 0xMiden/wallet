@@ -42,7 +42,7 @@ it('is a 60px title band — 56px row plus the 4px rule — over the filter row'
   // Ahmad's rule, drawn by the header rather than by any page: 4px on `fill`, at the page
   // margin, with the shared 8px of air under it so nothing sits on the bar.
   const rule = header.nextElementSibling!;
-  expect(rule).toHaveClass('mx-4', 'mb-2', 'h-1', 'rounded-full', 'bg-fill');
+  expect(rule).toHaveClass('mx-4', 'mb-3', 'h-1', 'rounded-full', 'bg-fill');
   expect(rule).toHaveAttribute('aria-hidden', 'true');
 
   const row = screen.getByRole('radiogroup', { name: 'Activity filters' });
@@ -120,5 +120,5 @@ it('renders the title row and the rule, and no filter row, on a tab root that do
   expect(header).toHaveClass('h-14');
   // Settings gets the same rule, and the same 8px under it, as Activity and Explore — that is
   // the point of the shared band; its body adds no top padding of its own.
-  expect(header.nextElementSibling).toHaveClass('mx-4', 'mb-2', 'h-1', 'bg-fill');
+  expect(header.nextElementSibling).toHaveClass('mx-4', 'mb-3', 'h-1', 'bg-fill');
 });

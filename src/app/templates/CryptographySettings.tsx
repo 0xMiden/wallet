@@ -3,6 +3,7 @@ import React, { useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useGuardianSignatureSchemeStatus } from 'app/hooks/useGuardianSignatureSchemeStatus';
+import useNativeFeeFaucetId from 'app/hooks/useNativeFeeFaucetId';
 import ecdsaArt from 'app/illustrations/ecdsa.webp';
 import falconArt from 'app/illustrations/falcon.webp';
 import { usePageActive } from 'app/layouts/page-active';
@@ -208,6 +209,8 @@ function CryptographyFlow({ account }: { account: WalletAccount | null }) {
   const [choosing, setChoosing] = useState(false);
   const [choice, choose] = useState<Scheme | null>(null);
   const [review, setReview] = useState<{ token: string; fee: string; scheme: Scheme }>();
+  // The switch pays its fee in the network's native fee token.
+  const feeFaucetId = useNativeFeeFaucetId();
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(false);
   const submittingRef = useRef(false);
@@ -286,17 +289,21 @@ function CryptographyFlow({ account }: { account: WalletAccount | null }) {
           </Button>
         }
       >
-        <p className="text-body text-muted">
+        <p className="text-title-page font-semibold tracking-[-0.01em] text-muted">
           {t(review.scheme === 'ecdsa' ? 'signatureSchemeReviewEcdsaDescription' : 'signatureSchemeReviewDescription')}
         </p>
-        <DetailCard face="heading" surface="outline">
+        <DetailCard face="heading" className="-mt-2">
           <DetailRow label={t('signatureSchemeEverydayKey')}>{schemeLabel[review.scheme]}</DetailRow>
           <DetailRow label={t('signatureSchemeRecoveryKey')}>{schemeLabel[review.scheme]}</DetailRow>
           <DetailRow label={t('signatureSchemeGuardianAcknowledgement')}>{schemeLabel.ecdsa}</DetailRow>
           <DetailRow label={t('address')} stacked>
             <span className="break-all select-text">{account?.publicKey}</span>
           </DetailRow>
-          <DetailRow label={t('signatureSchemeFeeMaximum')} data-testid="signature-scheme-fee-maximum">
+          <DetailRow
+            label={t('signatureSchemeFeeMaximum')}
+            token={{ faucetId: feeFaucetId ?? undefined }}
+            data-testid="signature-scheme-fee-maximum"
+          >
             {review.fee}
           </DetailRow>
         </DetailCard>
@@ -312,7 +319,7 @@ function CryptographyFlow({ account }: { account: WalletAccount | null }) {
   if (choosing) {
     return (
       <SubPageLayout
-        title={t('signatureSchemeSwitch')}
+        title={t('signatureSchemeLabel')}
         key="picker"
         focusTitleOnMount
         onBack={cancel}
@@ -332,8 +339,10 @@ function CryptographyFlow({ account }: { account: WalletAccount | null }) {
           </>
         }
       >
-        <p className="text-body text-muted">{t('signatureSchemePickerDescription')}</p>
-        <fieldset className="grid min-w-0 grid-rows-[1fr_1fr_auto] gap-2.5">
+        <p className="text-title-page font-semibold tracking-[-0.01em] text-muted">
+          {t('signatureSchemePickerDescription')}
+        </p>
+        <fieldset className="-mt-2 grid min-w-0 grid-rows-[1fr_1fr_auto] gap-2.5">
           <legend className="sr-only">{t('signatureSchemeLabel')}</legend>
           <SchemeRadio
             value="falcon"

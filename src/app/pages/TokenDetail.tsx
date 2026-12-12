@@ -864,7 +864,7 @@ const TokenInfo: FC<TokenInfoProps> = ({ tokenId, address, metadata }) => {
       >
         {t('tokenInfo')}
       </SectionHeader>
-      <DetailCard surface="outline">
+      <DetailCard>
         {metadata?.name && metadata.name !== metadata.symbol && (
           <DetailRow label={t('tokenNameLabel')} stacked data-testid="token-detail-name">
             <span className="break-normal wrap-break-word">{metadata.name}</span>

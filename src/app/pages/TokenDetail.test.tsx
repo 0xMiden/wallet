@@ -1556,14 +1556,9 @@ describe('TokenDetail', () => {
 
       const info = screen.getByTestId('token-detail-info');
       const contract = within(info).getByTestId('token-detail-contract');
-      // The shared DetailCard: `fill`, 16px radius, hairlines between rows.
-      expect(contract.parentElement).toHaveClass(
-        'bg-page',
-        'border',
-        'border-hairline',
-        'rounded-2xl',
-        'divide-hairline'
-      );
+      // The shared DetailCard: flat rows on the page with hairlines between them.
+      expect(contract.parentElement).toHaveClass('divide-y', 'divide-hairline');
+      expect(contract.parentElement).not.toHaveClass('rounded-2xl');
       // One name for one thing: "Faucet ID", as the transaction detail page says it.
       expect(within(contract).getByText('faucetId')).toBeInTheDocument();
 

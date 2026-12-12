@@ -60,6 +60,8 @@ export interface ReceiptRow {
   actionLabel?: string;
   /** Type override for the value, for one that must be set smaller than the row's `text-value`. */
   valueClassName?: string;
+  /** The token an amount row is in: its logo is drawn before the value (`DetailRow`'s `token`). */
+  token?: { faucetId: string | undefined };
 }
 
 /**
@@ -163,30 +165,23 @@ export const SuccessSummaryPill: FC<{
   <TransactionSummaryBadge lhs={lhs} rhs={rhs} separator={separator} fillForArrow={fillForArrow} className="mt-1" />
 );
 
-/** Key/value receipt rows, as the shared compact details card. Renders nothing when there are no rows.
- *  `surface="outline"` draws it on the page with a hairline edge, set in Nunito (the earn flow's). */
 /**
- * A receipt's rows: an outlined card with every row stacked, its label above its value on the left
+ * A receipt's rows, flat on the page with a hairline under each, every row stacked, its label above its value on the left
  * edge, so a full address and a short amount line up the same way. Labels are Nunito semibold and
  * values extrabold.
  */
 export const ReceiptRows: FC<{
   rows: ReceiptRow[];
-  surface?: 'fill' | 'outline';
   /** `heading` sets the labels in Nunito semibold, as the review card before it does. */
   face?: 'sans' | 'heading';
   className?: string;
-}> = ({ rows, surface = 'outline', face = 'heading', className }) => {
+}> = ({ rows, face = 'heading', className }) => {
   if (rows.length === 0) return null;
 
   return (
-    <DetailCard
-      surface={surface}
-      face={face}
-      className={classNames('tx-stage-list w-full', surface === 'outline' && 'face-heading', className)}
-    >
+    <DetailCard face={face} className={classNames('w-full face-heading', className)} listClassName="tx-stage-list">
       {rows.map(row => (
-        <DetailRow key={row.label} label={row.label} sub={row.subValue} stacked>
+        <DetailRow key={row.label} label={row.label} sub={row.subValue} token={row.token} stacked>
           {row.onClick ? (
             <button
               type="button"

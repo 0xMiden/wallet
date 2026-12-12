@@ -68,9 +68,11 @@ export const BridgeSuccess: FC<BridgeSuccessProps> = ({
         txHash,
         onViewExplorer,
         route: isUsdcx ? t('usdcxRouteLabel') : bridgeSpeedLabel(t, bridgedInputs.provider),
-        routeSub: isUsdcx ? undefined : bridgeRouteValue(t, bridgedInputs.provider)
+        routeSub: isUsdcx ? undefined : bridgeRouteValue(t, bridgedInputs.provider),
+        amountFaucetId: transaction?.faucetId,
+        feeFaucetId: transaction?.feeFaucetId
       }),
-    [amountText, bridgedInputs.provider, destinationAddress, feeText, isUsdcx, onViewExplorer, t, txHash]
+    [amountText, bridgedInputs.provider, destinationAddress, feeText, isUsdcx, onViewExplorer, t, transaction, txHash]
   );
 
   return (
@@ -91,7 +93,7 @@ export const BridgeSuccess: FC<BridgeSuccessProps> = ({
           Send flow's colour, which is the flow the user came through; the arrow is the one mark
           that names the transaction, and the badge's default names a plain send. */}
       <SuccessSummaryPill lhs={amountText} rhs={recipient} fillForArrow={TRANSACTION_COLORS.bridge} />
-      <ReceiptRows rows={rows} surface="outline" className="mt-6" />
+      <ReceiptRows rows={rows} className="mt-6" />
       {isUsdcx && (
         <p className="mt-4 text-caption text-muted">
           {t(payoutFailed ? 'usdcxPayoutFailed' : 'usdcxCircleWithdrawalNotice')}

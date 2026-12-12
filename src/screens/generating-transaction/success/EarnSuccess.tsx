@@ -69,13 +69,15 @@ export const EarnSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, 
       amountLabel: t('earnTotalDeposited', { defaultValue: 'Total Deposited' }),
       feeText,
       txHash,
-      onViewExplorer
+      onViewExplorer,
+      amountFaucetId: transaction?.faucetId,
+      feeFaucetId: transaction?.feeFaucetId
     });
     if (market) {
       receiptRows.unshift({ label: t('earnMarketLabel', { defaultValue: 'Market' }), value: market });
     }
     return receiptRows;
-  }, [amountText, feeText, market, onViewExplorer, t, txHash]);
+  }, [amountText, feeText, market, onViewExplorer, t, transaction, txHash]);
 
   return (
     <TransactionSuccessLayout
@@ -91,7 +93,7 @@ export const EarnSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, 
       onClose={onDoneClick}
     >
       <SuccessSummaryPill lhs={amountText} rhs={market} separator={<EarnDepositArrowGlyph />} />
-      <ReceiptRows rows={rows} surface="outline" className="mt-6" />
+      <ReceiptRows rows={rows} className="mt-6" />
     </TransactionSuccessLayout>
   );
 };
