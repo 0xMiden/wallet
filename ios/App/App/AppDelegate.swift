@@ -60,6 +60,23 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
 }
 
 #if DEBUG && targetEnvironment(simulator)
+enum LiveAPNsObservation {
+    static let budgetSeconds: TimeInterval = 480
+
+    static func deadline(existing: TimeInterval?, now: TimeInterval) -> TimeInterval {
+        existing ?? now + budgetSeconds
+    }
+
+    static func isActive(now: TimeInterval, deadline: TimeInterval) -> Bool {
+        now < deadline
+    }
+
+    static func finishPoll(now: TimeInterval, deadline: TimeInterval, schedule: () -> Void) {
+        guard isActive(now: now, deadline: deadline) else { return }
+        schedule()
+    }
+}
+
 private enum LiveAPNsProbe {
     private static let enabled = ProcessInfo.processInfo.environment["BREAD_LIVE_APNS_SANDBOX"] == "1"
     private static let directory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first.map {
@@ -88,7 +105,12 @@ private enum LiveAPNsProbe {
         }
     }
 
-    private static func observeDeliveredNotifications(_ center: UNUserNotificationCenter) {
+    private static func observeDeliveredNotifications(
+        _ center: UNUserNotificationCenter, deadline existingDeadline: TimeInterval? = nil
+    ) {
+        let now = ProcessInfo.processInfo.systemUptime
+        let deadline = LiveAPNsObservation.deadline(existing: existingDeadline, now: now)
+        guard LiveAPNsObservation.isActive(now: now, deadline: deadline) else { return }
         center.getDeliveredNotifications { notifications in
             let receipts = notifications.compactMap { notification -> [String: String]? in
                 let request = notification.request
@@ -99,8 +121,10 @@ private enum LiveAPNsProbe {
             if !receipts.isEmpty {
                 write(receipts, to: "delivered.json")
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-                observeDeliveredNotifications(center)
+            LiveAPNsObservation.finishPoll(now: ProcessInfo.processInfo.systemUptime, deadline: deadline) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                    observeDeliveredNotifications(center, deadline: deadline)
+                }
             }
         }
     }
