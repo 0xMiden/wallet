@@ -1,0 +1,30 @@
+name: Wallet live push policy qualification
+on:
+  push:
+    branches: [ci/wallet-live-push-verification-policy-green]
+permissions:
+  contents: read
+jobs:
+  qualification:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 6b0d9b953151ba87ff7a0df861e6bdc9e62802bf
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Verify exact qualification source
+        run: test "$(git rev-parse HEAD)" = 6b0d9b953151ba87ff7a0df861e6bdc9e62802bf
+      - name: Install dependencies
+        run: yarn install --frozen-lockfile
+      - name: Verify source-policy and release workflow tests
+        run: yarn jest --ci --runInBand --runTestsByPath playwright/e2e/harness/linked-pr-injection.test.ts playwright/e2e/harness/release-e2e-workflow.test.ts
+      - name: Check the changed test format
+        run: |
+          if ! yarn prettier --check playwright/e2e/harness/linked-pr-injection.test.ts; then
+            yarn prettier --write playwright/e2e/harness/linked-pr-injection.test.ts
+            git diff --exit-code -- playwright/e2e/harness/linked-pr-injection.test.ts
+          fi
