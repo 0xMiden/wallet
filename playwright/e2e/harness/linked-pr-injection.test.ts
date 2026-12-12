@@ -465,16 +465,22 @@ const immutableLivePushWorkflow = (file: string, text: string): boolean => {
   const preflight = all.find(job => job.id === 'preflight');
   const receive = all.find(job => job.id === 'receive-push');
   if (all.length !== 2 || !preflight || !receive) return false;
-  const sourceProof = preflight.steps.find(step => keyOf(step, 'name') === 'Verify the release source')?.lines ?? [];
+  const sourceProof = preflight.steps.find(step => keyOf(step, 'name') === 'Verify the release source');
+  if (!sourceProof) return false;
   const checkouts = receive.steps.filter(step => actionOf(step) === 'actions/checkout');
   const installsFrozen = receive.steps.filter(installs);
   return (
     !preflight.steps.some(installs) &&
-    sourceProof.includes('test "$GITHUB_REPOSITORY" = 0xMiden/wallet') &&
-    sourceProof.includes('test "$GITHUB_REF" = refs/heads/main') &&
-    sourceProof.includes('test "$(git rev-parse --verify "$ref^{commit}")" = "$SOURCE_SHA"') &&
-    sourceProof.includes('git merge-base --is-ancestor "$SOURCE_SHA" refs/remotes/origin/main') &&
+    preflight.keys.if === undefined &&
+    preflight.keys['continue-on-error'] === undefined &&
+    keyOf(sourceProof, 'if') === undefined &&
+    keyOf(sourceProof, 'continue-on-error') === undefined &&
+    sourceProof.lines.includes('test "$GITHUB_REPOSITORY" = 0xMiden/wallet') &&
+    sourceProof.lines.includes('test "$GITHUB_REF" = refs/heads/main') &&
+    sourceProof.lines.includes('test "$(git rev-parse --verify "$ref^{commit}")" = "$SOURCE_SHA"') &&
+    sourceProof.lines.includes('git merge-base --is-ancestor "$SOURCE_SHA" refs/remotes/origin/main') &&
     receive.keys.needs === 'preflight' &&
+    receive.keys.if === undefined &&
     receive.keys.environment === 'wallet-live-push' &&
     checkouts.length === 1 &&
     keyOf(checkouts[0]!, 'ref') === '${{ inputs.source_sha }}' &&
