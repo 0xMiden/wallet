@@ -89,6 +89,7 @@ import { COMMIT_WAIT_POLL_INTERVAL_MS, NoteExportType } from './constants';
 import { type ConsumableNoteDto, isStandardPayment, reduceConsumableNoteRecords } from './consumable-notes';
 import { DELEGATED_PROVE_TIMEOUT_MS } from './delegated-prove-timeout';
 import { deriveGuardianColdKey, type DeriveGuardianColdSeed } from './derive-seed';
+import { assertE2eTransactionsAllowed } from './e2e-write-policy';
 import { buildGcSaleRequest } from './gc-sale-request';
 import { decodeGuardianSummary, guardianResultCommitment } from './guardian-history';
 import { NoGuardianAccountsFoundError } from './guardian-recovery-errors';
@@ -3366,6 +3367,7 @@ export async function proveWithFallback<T>(
   delegateTransaction: boolean | undefined,
   liveness: ClientLiveness
 ): Promise<T> {
+  assertE2eTransactionsAllowed();
   recordProveTiming(`withProverFallback entered delegateTransaction=${delegateTransaction}`);
   const shouldDelegate = delegateTransaction === true;
 

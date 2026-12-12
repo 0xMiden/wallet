@@ -279,9 +279,12 @@ const protectsCanaryDispatch = (file: string, text: string, job: Job): boolean =
       'test "$(git rev-parse HEAD)" = "$GITHUB_SHA"\nnode scripts/mainnet-wallet-canary-dispatch.mjs verify' &&
     job.steps
       .filter(step => [WEB_SDK, GUARDIAN].includes(usesOf(step) ?? '') || installs(step))
-      .every(step =>
-        step.line > verification.line &&
-        (installs(step) ? [INJECTED, NOT_INJECTED].includes(keyOf(step, 'if') ?? '') : keyOf(step, 'if') === undefined)
+      .every(
+        step =>
+          step.line > verification.line &&
+          (installs(step)
+            ? [INJECTED, NOT_INJECTED].includes(keyOf(step, 'if') ?? '')
+            : keyOf(step, 'if') === undefined)
       )
   );
 };
@@ -385,7 +388,7 @@ const immutableStoreWorkflow = (file: string, text: string): boolean => {
     !lines.includes('--manifest-file source/public/manifest.json') ||
     !lines.some(line => line.includes('--checkout-sha "$CHECKED_OUT_SHA" --package-file source/package.json')) ||
     !lines.some(line => line.includes('--release-file "$RUNNER_TEMP/wallet-release.json" --tag-sha "$TAG_SHA"')) ||
-    !lines.includes('node services/feature-eligibility/check-deployment.mjs')
+    !lines.includes('node ../automation/services/feature-eligibility/check-deployment.mjs')
   )
     return false;
   return builders
@@ -456,8 +459,43 @@ const technicalScreenshotWorkflow = (file: string, text: string): boolean => {
   );
 };
 
+const immutableLivePushWorkflow = (file: string, text: string): boolean => {
+  if (file !== 'e2e-live-push.yml' || triggers(file, text).join(',') !== 'workflow_dispatch') return false;
+  const all = jobs(file, text);
+  const preflight = all.find(job => job.id === 'preflight');
+  const receive = all.find(job => job.id === 'receive-push');
+  if (all.length !== 2 || !preflight || !receive) return false;
+  const sourceProof = preflight.steps.find(step => keyOf(step, 'name') === 'Verify the release source');
+  if (!sourceProof) return false;
+  const checkouts = receive.steps.filter(step => actionOf(step) === 'actions/checkout');
+  const installsFrozen = receive.steps.filter(installs);
+  return (
+    !preflight.steps.some(installs) &&
+    preflight.keys.if === undefined &&
+    preflight.keys['continue-on-error'] === undefined &&
+    keyOf(sourceProof, 'if') === undefined &&
+    keyOf(sourceProof, 'continue-on-error') === undefined &&
+    sourceProof.lines.includes('test "$GITHUB_REPOSITORY" = 0xMiden/wallet') &&
+    sourceProof.lines.includes('test "$GITHUB_REF" = refs/heads/main') &&
+    sourceProof.lines.includes('test "$(git rev-parse --verify "$ref^{commit}")" = "$SOURCE_SHA"') &&
+    sourceProof.lines.includes('git merge-base --is-ancestor "$SOURCE_SHA" refs/remotes/origin/main') &&
+    receive.keys.needs === 'preflight' &&
+    receive.keys.if === undefined &&
+    receive.keys.environment === 'wallet-live-push' &&
+    checkouts.length === 1 &&
+    keyOf(checkouts[0]!, 'ref') === '${{ inputs.source_sha }}' &&
+    keyOf(checkouts[0]!, 'persist-credentials') === 'false' &&
+    installsFrozen.length === 1 &&
+    keyOf(installsFrozen[0]!, 'run') === 'yarn install --frozen-lockfile' &&
+    !all.flatMap(job => job.steps).some(step => [WEB_SDK, PORTABLE_WEB_SDK, GUARDIAN].includes(usesOf(step) ?? ''))
+  );
+};
+
 const workflowViolations = (file: string, text: string): string[] =>
-  guarded(file, text) && !immutableStoreWorkflow(file, text) && !technicalScreenshotWorkflow(file, text)
+  guarded(file, text) &&
+  !immutableStoreWorkflow(file, text) &&
+  !technicalScreenshotWorkflow(file, text) &&
+  !immutableLivePushWorkflow(file, text)
     ? jobs(file, text).flatMap(job => {
         if (linkedRuntimeExemptJobs.has(`${file} ${job.id}`)) return [];
         const why = violation(job, file === COMPILE_SURFACES ? PORTABLE_WEB_SDK : WEB_SDK);
@@ -492,7 +530,8 @@ const source = (file: string): string => readFileSync(resolve(workflowsDir, file
 const guardedJobs = workflowFiles.flatMap(file =>
   guarded(file, source(file)) &&
   !immutableStoreWorkflow(file, source(file)) &&
-  !technicalScreenshotWorkflow(file, source(file))
+  !technicalScreenshotWorkflow(file, source(file)) &&
+  !immutableLivePushWorkflow(file, source(file))
     ? jobs(file, source(file))
         .filter(job => job.steps.some(installs) && !linkedRuntimeExemptJobs.has(`${file} ${job.id}`))
         .map(job => ({ file, job }))
@@ -537,7 +576,10 @@ describe('every install a push or a dispatch can run injects the linked PRs firs
         'name: Verify the protected dispatch',
         'name: Verify the protected dispatch\n        continue-on-error: true'
       ),
-      candidate.replace('name: Verify the protected dispatch', 'name: Verify the protected dispatch\n        if: false'),
+      candidate.replace(
+        'name: Verify the protected dispatch',
+        'name: Verify the protected dispatch\n        if: false'
+      ),
       candidate.replace('js verify', 'js check-slot'),
       candidate.replace('name: Inject linked web-sdk PR', 'name: Inject linked web-sdk PR\n        if: always()')
     ];
@@ -545,6 +587,58 @@ describe('every install a push or a dispatch can run injects the linked PRs firs
       expect(mutation).not.toBe(candidate);
       expect(failure(mutation)).toContain('gives a dispatch no more than a push');
     }
+  });
+
+  it('uses published dependencies only after binding the live push build to verified release source', () => {
+    const file = 'e2e-live-push.yml';
+    const text = source(file);
+    expect(immutableLivePushWorkflow(file, text)).toBe(true);
+    expect(guardedNames).not.toContain(`${file} receive-push`);
+    expect(workflowViolations(file, text)).toEqual([]);
+    for (const altered of [
+      text.replace('needs: preflight', 'needs: other-job'),
+      text.replace('ref: ${{ inputs.source_sha }}', 'ref: ${{ github.sha }}'),
+      text.replace('git merge-base --is-ancestor "$SOURCE_SHA" refs/remotes/origin/main', 'true')
+    ]) {
+      expect(altered).not.toBe(text);
+      expect(workflowViolations(file, altered)).toEqual(
+        expect.arrayContaining([expect.stringContaining(`${file} receive-push: installs`)])
+      );
+    }
+  });
+
+  it.each([
+    ['conditional verification', 'name: Verify the release source', '        if: false'],
+    ['ignored verification failure', 'name: Verify the release source', '        continue-on-error: true'],
+    ['overridden job dependency', 'needs: preflight', '    if: always()']
+  ])('rejects a live push exemption with %s', (_condition, after, extra) => {
+    const fixture = [
+      'on:',
+      '  workflow_dispatch:',
+      'jobs:',
+      '  preflight:',
+      '    runs-on: ubuntu-latest',
+      '    steps:',
+      '      - name: Verify the release source',
+      '        run: |',
+      '          test "$GITHUB_REPOSITORY" = 0xMiden/wallet',
+      '          test "$GITHUB_REF" = refs/heads/main',
+      '          test "$(git rev-parse --verify "$ref^{commit}")" = "$SOURCE_SHA"',
+      '          git merge-base --is-ancestor "$SOURCE_SHA" refs/remotes/origin/main',
+      '  receive-push:',
+      '    needs: preflight',
+      '    environment: wallet-live-push',
+      '    runs-on: ubuntu-latest',
+      '    steps:',
+      '      - uses: actions/checkout@fixture',
+      '        with:',
+      '          ref: ${{ inputs.source_sha }}',
+      '          persist-credentials: false',
+      '      - run: yarn install --frozen-lockfile'
+    ].join('\n');
+    const file = 'e2e-live-push.yml';
+    expect(immutableLivePushWorkflow(file, fixture)).toBe(true);
+    expect(immutableLivePushWorkflow(file, fixture.replace(after, `${after}\n${extra}`))).toBe(false);
   });
 
   it('keeps Worker service installs outside the linked wallet runtime injection rule', () => {

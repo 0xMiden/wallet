@@ -202,6 +202,12 @@ export default defineConfig({
     'process.env.MIDEN_NOTE_TRANSPORT_URL': JSON.stringify(process.env.MIDEN_NOTE_TRANSPORT_URL ?? ''),
     'process.env.MIDEN_E2E_TEST': JSON.stringify(process.env.MIDEN_E2E_TEST ?? 'false'),
     'process.env.MIDEN_E2E_SKIP_MARKETS_GEO': JSON.stringify('false'),
+    'process.env.MIDEN_E2E_NO_TRANSACTIONS': JSON.stringify(
+      process.env.MIDEN_E2E_TEST === 'true' && process.env.MIDEN_E2E_NO_TRANSACTIONS === 'true' ? 'true' : 'false'
+    ),
+    'process.env.MIDEN_E2E_PIN_TESTNET': JSON.stringify(
+      process.env.MIDEN_E2E_TEST === 'true' && process.env.MIDEN_E2E_PIN_TESTNET === 'true' ? 'true' : 'false'
+    ),
     'process.env.MIDEN_E2E_FALCON_GUARDIAN_URL': JSON.stringify(process.env.MIDEN_E2E_FALCON_GUARDIAN_URL ?? ''),
     'process.env.MIDEN_E2E_ONE_CLICK_TESTNET': JSON.stringify(process.env.MIDEN_E2E_ONE_CLICK_TESTNET ?? 'false'),
     'process.env.MIDEN_E2E_ONE_CLICK_MANAGER_PUBLIC_KEY': JSON.stringify(
