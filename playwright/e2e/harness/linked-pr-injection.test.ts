@@ -491,11 +491,53 @@ const immutableLivePushWorkflow = (file: string, text: string): boolean => {
   );
 };
 
+const immutableLiveApnsWorkflow = (file: string, text: string): boolean => {
+  if (file !== 'e2e-live-apns.yml' || triggers(file, text).join(',') !== 'workflow_dispatch') return false;
+  const all = jobs(file, text);
+  const prepare = all.find(job => job.id === 'prepare-driver');
+  const job = all.find(job => job.id === 'live-apns');
+  if (all.length !== 2 || !prepare || !job || job.keys.needs !== 'prepare-driver' || prepare.steps.some(installs))
+    return false;
+  const [checkout, ...otherCheckouts] = job.steps.filter(step => actionOf(step) === 'actions/checkout');
+  const proof = job.steps.find(step => keyOf(step, 'name') === 'Verify exact source and sandbox relay');
+  const [install, ...otherInstalls] = job.steps.filter(installs);
+  return (
+    !!checkout &&
+    !!proof &&
+    !!install &&
+    otherCheckouts.length === 0 &&
+    otherInstalls.length === 0 &&
+    job.keys.if === undefined &&
+    job.keys['continue-on-error'] === undefined &&
+    checkout.line < proof.line &&
+    proof.line < install.line &&
+    keyOf(checkout, 'ref') === undefined &&
+    keyOf(checkout, 'if') === undefined &&
+    keyOf(checkout, 'continue-on-error') === undefined &&
+    keyOf(checkout, 'persist-credentials') === 'false' &&
+    keyOf(proof, 'if') === undefined &&
+    keyOf(proof, 'continue-on-error') === undefined &&
+    keyOf(proof, 'shell') === 'bash' &&
+    keyOf(proof, 'SOURCE_REF') === '${{ inputs.source_ref }}' &&
+    keyOf(proof, 'SOURCE_SHA') === '${{ inputs.source_sha }}' &&
+    proof.lines.includes('[[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]') &&
+    proof.lines.includes('test "$GITHUB_REPOSITORY" = 0xMiden/wallet') &&
+    proof.lines.includes('test "$GITHUB_REF" = refs/heads/main') &&
+    proof.lines.includes('test "$(git rev-parse --verify "refs/tags/$SOURCE_REF^{commit}")" = "$SOURCE_SHA"') &&
+    proof.lines.includes('git merge-base --is-ancestor "$SOURCE_SHA" refs/remotes/origin/main') &&
+    proof.lines.includes('git switch --detach "$SOURCE_SHA"') &&
+    keyOf(install, 'if') === undefined &&
+    keyOf(install, 'run') === 'yarn install --frozen-lockfile' &&
+    !job.steps.some(step => [WEB_SDK, PORTABLE_WEB_SDK, GUARDIAN].includes(usesOf(step) ?? ''))
+  );
+};
+
 const workflowViolations = (file: string, text: string): string[] =>
   guarded(file, text) &&
   !immutableStoreWorkflow(file, text) &&
   !technicalScreenshotWorkflow(file, text) &&
-  !immutableLivePushWorkflow(file, text)
+  !immutableLivePushWorkflow(file, text) &&
+  !immutableLiveApnsWorkflow(file, text)
     ? jobs(file, text).flatMap(job => {
         if (linkedRuntimeExemptJobs.has(`${file} ${job.id}`)) return [];
         const why = violation(job, file === COMPILE_SURFACES ? PORTABLE_WEB_SDK : WEB_SDK);
@@ -531,7 +573,8 @@ const guardedJobs = workflowFiles.flatMap(file =>
   guarded(file, source(file)) &&
   !immutableStoreWorkflow(file, source(file)) &&
   !technicalScreenshotWorkflow(file, source(file)) &&
-  !immutableLivePushWorkflow(file, source(file))
+  !immutableLivePushWorkflow(file, source(file)) &&
+  !immutableLiveApnsWorkflow(file, source(file))
     ? jobs(file, source(file))
         .filter(job => job.steps.some(installs) && !linkedRuntimeExemptJobs.has(`${file} ${job.id}`))
         .map(job => ({ file, job }))
@@ -639,6 +682,32 @@ describe('every install a push or a dispatch can run injects the linked PRs firs
     const file = 'e2e-live-push.yml';
     expect(immutableLivePushWorkflow(file, fixture)).toBe(true);
     expect(immutableLivePushWorkflow(file, fixture.replace(after, `${after}\n${extra}`))).toBe(false);
+  });
+
+  it('requires the exact main or release tag source before installing iOS APNs dependencies', () => {
+    const file = 'e2e-live-apns.yml';
+    const text = source(file);
+    expect(immutableLiveApnsWorkflow(file, text)).toBe(true);
+    expect(guardedNames).not.toContain(`${file} live-apns`);
+    for (const altered of [
+      text.replace(
+        'name: Verify exact source and sandbox relay',
+        'name: Verify exact source and sandbox relay\n        if: false'
+      ),
+      text.replace('git merge-base --is-ancestor "$SOURCE_SHA" refs/remotes/origin/main', 'true'),
+      text.replace('git switch --detach "$SOURCE_SHA"', 'git switch --detach HEAD'),
+      text.replace('needs: prepare-driver', 'needs: something-else'),
+      text.replace('needs: prepare-driver', 'needs: prepare-driver\n    if: always()'),
+      text.replace(
+        'name: Verify exact source and sandbox relay',
+        'name: Verify exact source and sandbox relay\n        continue-on-error: true'
+      )
+    ]) {
+      expect(altered).not.toBe(text);
+      expect(workflowViolations(file, altered)).toEqual(
+        expect.arrayContaining([expect.stringContaining(`${file} live-apns: installs`)])
+      );
+    }
   });
 
   it('keeps Worker service installs outside the linked wallet runtime injection rule', () => {
