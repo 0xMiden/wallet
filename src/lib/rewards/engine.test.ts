@@ -1,6 +1,8 @@
+import type { Table, Transaction } from 'dexie';
+
 import { BADGE_STORAGE_KEY } from 'lib/badges/types';
 import { midenClientProxy } from 'lib/miden/back/miden-client-proxy';
-import { ITransactionStatus } from 'lib/miden/db/types';
+import { type ITransaction, ITransactionStatus } from 'lib/miden/db/types';
 import * as storageMod from 'lib/miden/front/storage';
 import * as syncFuseMod from 'lib/miden/front/sync-fuse';
 import * as Repo from 'lib/miden/repo';
@@ -1055,28 +1057,26 @@ describe('rewards/engine', () => {
     jest.mocked(syncFuseMod.noteProbeFailure).mockClear();
     jest.mocked(notificationsMod.dispatchRewardsNotifications).mockResolvedValue({ 'streak-at-risk': Date.now() });
 
+    let nameRow: ITransaction = {
+      id: 'rn-1',
+      type: 'register-name',
+      accountId: 'acc1',
+      status: ITransactionStatus.Completed,
+      badgeNetwork: 'mainnet',
+      initiatedAt: SEASON_1_START_MS + 1000,
+      completedAt: SEASON_1_START_MS + 2000,
+      transactionId: txHash,
+      displayIcon: 'DEFAULT',
+      extraInputs: { phase: 'owned' }
+    };
     jest.spyOn(Repo.transactions, 'where').mockImplementation((() => ({
       anyOf: (keys: readonly unknown[]) => ({
-        toArray: async () =>
-          Array.isArray(keys) && keys.some(k => Array.isArray(k) && k[1] === ITransactionStatus.Completed)
-            ? [
-                {
-                  id: 'rn-1',
-                  type: 'register-name',
-                  accountId: 'acc1',
-                  status: ITransactionStatus.Completed,
-                  badgeNetwork: 'mainnet',
-                  initiatedAt: SEASON_1_START_MS + 1000,
-                  completedAt: SEASON_1_START_MS + 2000,
-                  transactionId: txHash,
-                  extraInputs: { phase: 'owned' }
-                }
-              ]
-            : []
+        each: async (visit: (row: ITransaction) => void) => {
+          if (keys.some(key => Array.isArray(key) && key[1] === ITransactionStatus.Completed)) visit(nameRow);
+        }
       })
     })) as any);
-    jest.spyOn(Repo.perpsTransfers, 'toArray').mockResolvedValue([]);
-    jest.spyOn(Repo.predictionsTransfers, 'toArray').mockResolvedValue([]);
+    const revisions = Repo.db.table(Repo.Table.RewardsTransactionRevision);
     jest.spyOn(Repo.rewardsReceipts, 'where').mockImplementation((() => ({
       equals: () => ({
         toArray: async () => {
@@ -1087,9 +1087,17 @@ describe('rewards/engine', () => {
       })
     })) as any);
     jest.spyOn(Repo.rewardsReceipts, 'bulkPut').mockImplementation(bulkPut as any);
-    jest
-      .spyOn(Repo.db, 'transaction')
-      .mockImplementation((async (_mode: any, _table: any, cb: () => Promise<unknown>) => cb()) as any);
+    const realTransaction = Repo.db.transaction.bind(Repo.db);
+    let beforeReceiptWrite: (() => void) | undefined;
+    jest.spyOn(Repo.db, 'transaction').mockImplementation((async (
+      mode: 'r' | 'rw',
+      tables: Table | Table[],
+      cb: (tx?: Transaction) => Promise<unknown>
+    ) => {
+      if (mode === 'r') return realTransaction(mode, Array.isArray(tables) ? tables : [tables], cb);
+      beforeReceiptWrite?.();
+      return cb();
+    }) as any);
 
     const perpsFetch = jest.fn(async () => []);
     const predFetch = jest.fn(async () => []);
@@ -1147,27 +1155,14 @@ describe('rewards/engine', () => {
       await pureEngine.refresh();
 
       // WASM probe rejection -> noteProbeFailure branch; syncFuse=true -> canVerifyWasm()===false
-      const txHash2 = '0x' + 'd'.repeat(64);
-      jest.spyOn(Repo.transactions, 'where').mockImplementation((() => ({
-        anyOf: (keys: readonly unknown[]) => ({
-          toArray: async () =>
-            Array.isArray(keys) && keys.some(k => Array.isArray(k) && k[1] === ITransactionStatus.Completed)
-              ? [
-                  {
-                    id: 'rn-2',
-                    type: 'register-name',
-                    accountId: 'acc1',
-                    status: ITransactionStatus.Completed,
-                    badgeNetwork: 'mainnet',
-                    initiatedAt: SEASON_1_START_MS + 3000,
-                    completedAt: SEASON_1_START_MS + 4000,
-                    transactionId: txHash2,
-                    extraInputs: { phase: 'owned' }
-                  }
-                ]
-              : []
-        })
-      })) as any);
+      nameRow = {
+        ...nameRow,
+        id: 'rn-2',
+        transactionId: '0x' + 'd'.repeat(64),
+        initiatedAt: SEASON_1_START_MS + 3000,
+        completedAt: SEASON_1_START_MS + 4000
+      };
+      await revisions.add({});
       jest.mocked(midenClientProxy.getTransactionCommitState).mockRejectedValueOnce(new Error('wasm dead'));
       await pureEngine.refresh();
       expect(syncFuseMod.noteProbeFailure).toHaveBeenCalledWith('rewards-verdict', expect.any(Error));
@@ -1191,17 +1186,16 @@ describe('rewards/engine', () => {
 
       // Pre-delete invalidation inside Dexie rw tx handler also skips delete and bulkPut
       del.mockClear();
-      const origTxImpl = jest.mocked(Repo.db.transaction).getMockImplementation();
-      jest.mocked(Repo.db.transaction).mockImplementationOnce((async (_m: any, _t: any, cb: () => Promise<unknown>) => {
+      let reachedReceiptWrite = false;
+      beforeReceiptWrite = () => {
+        reachedReceiptWrite = true;
         pureEngine.resetMemory();
-        return cb();
-      }) as any);
+      };
       await pureEngine.refresh();
+      expect(reachedReceiptWrite).toBe(true);
       expect(del).not.toHaveBeenCalled();
       expect(bulkPut).not.toHaveBeenCalled();
-      if (origTxImpl) {
-        jest.mocked(Repo.db.transaction).mockImplementation(origTxImpl as any);
-      }
+      beforeReceiptWrite = undefined;
 
       // Stopped engine ignores ingest/claim
       pureEngine.stop();
@@ -1222,6 +1216,7 @@ describe('rewards/engine', () => {
       if (origDispatch) {
         jest.mocked(notificationsMod.dispatchRewardsNotifications).mockImplementation(origDispatch);
       }
+      await revisions.clear();
       jest.restoreAllMocks();
     }
   });
