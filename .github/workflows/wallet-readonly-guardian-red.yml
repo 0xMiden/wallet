@@ -1,0 +1,24 @@
+name: Wallet read-only Guardian expected failure
+on:
+  push:
+    branches: [ci/wallet-live-push-guardian-write-red]
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 0e1a16c279834ce48b43a19a0ba3c1b9ce8b7ee5
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Verify expected-source regression
+        run: test "$(git rev-parse HEAD)" = 0e1a16c279834ce48b43a19a0ba3c1b9ce8b7ee5
+      - name: Install dependencies
+        run: yarn install --frozen-lockfile
+      - name: Expected failure for read-only Guardian writes
+        run: yarn jest --ci --runInBand --runTestsByPath src/lib/miden/transaction/transactions.guardian-offscreen.test.ts -t 'blocks Guardian writes in a read-only E2E build'
