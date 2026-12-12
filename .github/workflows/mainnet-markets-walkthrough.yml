@@ -1,0 +1,141 @@
+name: Bread Markets sidebar mainnet walkthrough
+on:
+  push:
+    branches: [ci/bread-markets-sidebar-final-20261211]
+permissions:
+  contents: read
+concurrency:
+  group: e2e-mainnet-nightly
+  cancel-in-progress: false
+jobs:
+  walkthrough:
+    if: github.ref_name == 'ci/bread-markets-sidebar-final-20261211'
+    runs-on: warp-ubuntu-latest-x64-8x
+    timeout-minutes: 25
+    env:
+      E2E_NETWORK: mainnet
+      E2E_HEADLESS: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify the merged wallet source
+        run: |
+          merged=6362f07db1d5f3e64edc5b744fc424daf881b25c
+          git merge-base --is-ancestor "$merged" HEAD
+          git diff --exit-code "$merged" HEAD -- . \
+            ':(exclude).github/workflows/mainnet-markets-walkthrough.yml' \
+            ':(exclude)playwright/e2e/tests/mainnet/mainnet-markets-walkthrough.spec.ts'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Check published Markets eligibility before installing dependencies
+        env:
+          FEATURE_ELIGIBILITY_URL: ${{ vars.FEATURE_ELIGIBILITY_URL }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { validateEndpoint } from './services/feature-eligibility/check-deployment.mjs';
+          const endpoint = validateEndpoint(process.env.FEATURE_ELIGIBILITY_URL);
+          endpoint.searchParams.set('network', 'mainnet');
+          const origin = 'chrome-extension://dfkbipcpggpmndndboecmjgjdgcncbhl';
+          const response = await fetch(endpoint, { headers: { Origin: origin }, signal: AbortSignal.timeout(12000) });
+          if (!response.ok || response.headers.get('Access-Control-Allow-Origin') !== origin) {
+            throw new Error('Published Wallet eligibility is unavailable to this recording runner');
+          }
+          const { allowed } = await response.json();
+          if (allowed?.wallet !== true || allowed.perps !== true || allowed.predictions !== true) {
+            throw new Error('Published eligibility denies Markets on this recording runner');
+          }
+          NODE
+      - uses: ./.github/actions/yarn-install
+      - name: Build the mainnet extension with published policy
+        env:
+          MIDEN_E2E_MAINNET_NIGHTLY: 'true'
+          WALLETCONNECT_PROJECT_ID: ${{ secrets.WALLETCONNECT_ONE_CLICK_E2E_PROJECT_ID }}
+          FEATURE_ELIGIBILITY_URL: ${{ vars.FEATURE_ELIGIBILITY_URL }}
+          MIDEN_NETWORK: mainnet
+          MIDEN_E2E_TEST: 'true'
+          MIDEN_E2E_DISABLE_ENDPOINT_OVERRIDES: 'true'
+          MODE_ENV: production
+          NODE_ENV: production
+        run: |
+          env -u MIDEN_REMOTE_CONFIG_URL -u MIDEN_E2E_DISABLE_SIDEPANEL yarn build:chrome
+          test -s dist/chrome_unpacked/manifest.json
+      - uses: ./.github/actions/apt-drop-unused-repos
+      - name: Install the headless browser and encoder
+        run: |
+          yarn playwright install --with-deps chromium
+          command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+          command -v openssl
+      - name: Walk through the Markets screens
+        env:
+          E2E_MAINNET_PLAIN_SEED: ${{ secrets.E2E_MAINNET_PLAIN_SEED }}
+          MARKETS_WALKTHROUGH_FRAMES: ${{ runner.temp }}/markets-recording/frames
+          MARKETS_WALKTHROUGH_PROGRESS: ${{ runner.temp }}/markets-recording/progress
+          E2E_PLAYWRIGHT_OUTPUT_DIR: ${{ runner.temp }}/markets-recording/test-results
+        run: |
+          umask 077
+          mkdir -p "$RUNNER_TEMP/markets-recording"
+          if ! yarn test:e2e:mainnet:run --workers=1 --reporter=dot mainnet-markets-walkthrough.spec.ts \
+              > "$RUNNER_TEMP/markets-recording/playwright.private.log" 2>&1; then
+            stage=$(cat "$MARKETS_WALKTHROUGH_PROGRESS" 2>/dev/null || true)
+            case "$stage" in
+              '1Click quote admission'|'wallet setup'|'mainnet Markets entry'|'Pulse and search'|'Spot and watchlist'|\
+              'Perps markets and pro chart'|'Perps order form'|'Perps positions, funding, and history'|\
+              'Prediction markets and event detail'|'Predictions order form'|\
+              'Predictions positions, funding, and history'|'return to Pulse'|'recording complete')
+                echo "Walkthrough stopped at $stage";;
+              *) echo "Walkthrough stopped during runner setup";;
+            esac
+            grep -Eo 'mainnet-markets-walkthrough\.spec\.ts:[0-9]+:[0-9]+' \
+              "$RUNNER_TEMP/markets-recording/playwright.private.log" | sort -u || true
+            exit 1
+          fi
+      - name: Encode and encrypt the recording
+        run: |
+          umask 077
+          capture="$RUNNER_TEMP/markets-recording"
+          ffmpeg -hide_banner -loglevel error -framerate 24 -i "$capture/frames/%05d.jpg" \
+            -c:v libx264 -pix_fmt yuv420p -movflags +faststart "$capture/bread-markets-sidebar-mainnet.mp4"
+          ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height,duration -of json \
+            "$capture/bread-markets-sidebar-mainnet.mp4" | jq -e '.streams | length == 1 and all(.[];
+              .codec_name == "h264" and .width == 400 and .height == 900 and (.duration | tonumber) >= 60)'
+          cat > "$capture/recording-certificate.pem" <<'CERTIFICATE'
+          -----BEGIN CERTIFICATE-----
+          MIIDwDCCAigCCQDF3BFZF0Rf0TANBgkqhkiG9w0BAQsFADAiMSAwHgYDVQQDDBdC
+          cmVhZCBNYXJrZXRzIHJlY29yZGluZzAeFw0yNjEyMTAyMzQwMjlaFw0yNjEyMjQy
+          MzQwMjlaMCIxIDAeBgNVBAMMF0JyZWFkIE1hcmtldHMgcmVjb3JkaW5nMIIBojAN
+          BgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA/gaC2E1nmLpOM1AHHAPLagMXkppt
+          myRV3bzYZ85uod1HVxr09JRDb7qZBWS82zFFs7F673C4GsHFA2URcM6GBPnA9Weu
+          /Kw2zMEdq5c4YfCCY+ObK/2rb5Gt5lPuaKX4HbSQtG+1DI+ecEksKWR2MfZM2WFO
+          em1UZbhx95CXeay54+iJUlqbXpPikiCsYmp8YpaZqffAjxHtfAhgxBySmT8sN3dA
+          jJAVEaPVqmkllPx1t2xO0ZUveZBryqocdBIspJ3P1AWk+QRh1/C8jgcMs4/xdiam
+          XWAi/YwAKlbVB+7tq4+lSu+2bB7k8ReAkFReq7a7StBYpUPFJaH70vUw6W16Zwye
+          PDaEenfaaXertJbQ+7+LIBjBklmKVmPDKhAw5R0ULvNogMEr4Lcoc9LfJlEZfICB
+          mcjmfZMKvlI2raQkV7A2tI8yGy7ypHGnO8cA6VvWSMebRvtqhnsHeaGvdlQOkoFU
+          I0pxMUiSwFZoRY7j5Qt/I5kPnBZmvz0ZosVpAgMBAAEwDQYJKoZIhvcNAQELBQAD
+          ggGBADxAGWh+w1Ickx8U0Px9mHktFN8yJzqxngOn0cK2kwRBBzkLrk1xCeC5qu87
+          FYhDRQLPD3HK+zPkFV4go1QDDF+LloQmeMMp4axI/r2a6/WvpTusnmBpJufk8Smw
+          NMffFKVL6DS654rKEOnniyzeds8dYftT4FzbGCue5yzc+IAXNPtlT9yFFIeiKWYh
+          MSkO93aG+fNoP7d/XMkwkkT0CIHTjcEqgzCSIA/8N88BYRqNDn4yRZ+f6wDqKwIe
+          jiZMDZChXl1xHV7O3WQ39k25ZQZGR96pZr8Spt1vBLpdI7mKxbRmnvFp/KTmTIDL
+          p7b5CzJ6ofN12aSUj9FiBb8JT8Q4SPu6E61+3BzZeVw4KesboN77EK8FBwB4D53a
+          GH+HV3R1jLbfPkWeMuYtTo2X6DI4b7wwrj+Q93HBOy8SnYrb+GPP7a6GKidlzKvD
+          CiAKls/uFI8MufMQ6rNr5pUH6Ofz0+cJjFX6qaTDIiKGupGDrYDL3yIHb7GTA9wy
+          dZTZ1g==
+          -----END CERTIFICATE-----
+          CERTIFICATE
+          openssl cms -encrypt -binary -aes256 -outform DER -in "$capture/bread-markets-sidebar-mainnet.mp4" \
+            -out "$capture/bread-markets-sidebar-mainnet.mp4.cms" "$capture/recording-certificate.pem"
+          test -s "$capture/bread-markets-sidebar-mainnet.mp4.cms"
+      - name: Upload the encrypted walkthrough
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: bread-markets-sidebar-mainnet-encrypted
+          path: ${{ runner.temp }}/markets-recording/bread-markets-sidebar-mainnet.mp4.cms
+          if-no-files-found: error
+          retention-days: 7
+      - name: Remove the private recording workspace
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/markets-recording"
