@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import { PageActiveContext } from 'app/layouts/page-active';
 import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
@@ -290,6 +290,37 @@ describe('PerpsOrderEntry', () => {
     const fundBtn = screen.getByTestId('perps-open-quick-fund');
     fireEvent.click(fundBtn);
     expect(screen.getByTestId('mock-funding-drawer')).toBeInTheDocument();
+  });
+
+  it('reports an unavailable liquidation estimate and distance on an affordable cross order', () => {
+    render(<PerpsOrderEntry coin="BTC" />);
+    fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.001' } });
+
+    expect(screen.getByTestId('perps-order-swipe')).toBeEnabled();
+    const risk = within(screen.getByTestId('perps-risk-ribbon'));
+    expect(risk.getByText('unavailable')).toBeInTheDocument();
+    expect(risk.queryByText('perpsHealthAriaLabel: unavailable')).not.toBeInTheDocument();
+    expect(risk.queryByRole('progressbar')).not.toBeInTheDocument();
+    expect(risk.queryByText('perpsNoLiqRisk')).not.toBeInTheDocument();
+  });
+
+  it.each([false, true])('hides liquidation for an unaffordable order (compact: %s)', keyboardOpen => {
+    mockKeyboardOpen = keyboardOpen;
+    render(<PerpsOrderEntry coin="BTC" />);
+
+    const size = screen.getByTestId('perps-size-input');
+    const risk = screen.getByTestId('perps-risk-ribbon');
+    fireEvent.change(size, { target: { value: '1' } });
+
+    expect(screen.getByText('perpsInsufficientMarginTitle')).toBeInTheDocument();
+    expect(screen.getByTestId('perps-order-swipe')).toBeDisabled();
+    expect(risk).toHaveTextContent('unavailable');
+    expect(within(risk).queryByRole('progressbar')).not.toBeInTheDocument();
+
+    fireEvent.change(size, { target: { value: '0.01' } });
+
+    expect(risk).not.toHaveTextContent('unavailable');
+    expect(within(risk).getByRole('progressbar')).toBeInTheDocument();
   });
 
   it('locks margin mode to isolated when market.onlyIsolated is true', () => {

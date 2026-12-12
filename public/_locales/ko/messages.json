@@ -12649,8 +12649,8 @@
     }
   },
   "perpsActivatedBadge": {
-    "message": "활성 · $0 수수료",
-    "englishSource": "Activated · $0 fee"
+    "message": "활성",
+    "englishSource": "Activated"
   },
   "perpsUnactivatedBadge": {
     "message": "신규 · $1 초기비",
@@ -13949,8 +13949,16 @@
     "englishSource": "Exceeds available wallet USDC balance."
   },
   "predictionsInvalidLimitPrice": {
-    "message": "지정가는 1¢에서 99¢ 사이로 입력하세요.",
-    "englishSource": "Enter a limit price between 1¢ and 99¢."
+    "message": "지정가는 $min$에서 $max$ 사이로 입력하세요.",
+    "englishSource": "Enter a limit price between $min$ and $max$.",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      },
+      "max": {
+        "content": "$2"
+      }
+    }
   },
   "predictionsLimitPriceCents": {
     "message": "지정가 (¢)",

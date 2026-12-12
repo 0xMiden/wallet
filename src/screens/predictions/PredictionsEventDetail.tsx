@@ -43,6 +43,7 @@ import { getPredictionCategoryLabel } from './category-label';
 import {
   formatCompactVolume,
   formatExpiryCountdown,
+  formatOutcomeBookCents,
   formatOutcomeCents,
   formatProbabilityPct,
   formatScalarValue,
@@ -410,11 +411,14 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
       </div>
     );
 
+  const shortTitle = outcome.shortLabel?.trim();
+  const headerTitle = shortTitle && shortTitle !== outcome.title.trim() ? shortTitle : t('predictionsEventDetailTitle');
+
   return (
     <SubPageLayout
       data-testid="predictions-event-detail"
-      title={outcome.shortLabel || outcome.title}
-      commandTitle={outcome.shortLabel || outcome.title}
+      title={headerTitle}
+      commandTitle={headerTitle}
       onBack={handleBack}
       headerActions={!command ? headerWatchAction : undefined}
       footer={footer}
@@ -662,8 +666,8 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
               sizeLabel={t('predictionsBookShares')}
               spreadLabel={t('predictionsBookSpread')}
               emptyLabel={t('predictionsBookEmpty')}
-              formatPrice={px => formatOutcomeCents(px, locale)}
-              formatSpread={spread => `${(spread * 100).toFixed(1)}¢`}
+              formatPrice={px => formatOutcomeBookCents(px, locale)}
+              formatSpread={spread => formatOutcomeBookCents(spread, locale)}
               onSelectPrice={closeOnly ? undefined : px => goTrade(activeSide, px)}
               data-testid="predictions-order-book"
             />

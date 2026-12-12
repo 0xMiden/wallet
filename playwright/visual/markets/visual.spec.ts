@@ -18,6 +18,30 @@ async function snap(page: Page, filename: string): Promise<void> {
   await sharp(buffer).resize(1800, 1800, { fit: 'inside', withoutEnlargement: true }).toFile(outPath);
 }
 
+test('shows valid sidebar order and withdrawal previews with funded fixtures', async ({ page }) => {
+  await page.setViewportSize({ width: 400, height: 900 });
+  mkdirSync(OUTPUT_DIR, { recursive: true });
+
+  await page.goto('/?screen=preview-perps&surface=extension');
+  await page.getByTestId('perps-size-input').fill('0.001');
+  await expect(page.getByTestId('perps-order-swipe')).toBeEnabled();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await snap(page, 'sidebar-perps-order-preview.png');
+
+  await page.goto('/?screen=preview-predict&surface=extension');
+  await page.getByTestId('predictions-shares-input').fill('40');
+  await expect(page.getByTestId('predictions-order-submit')).toBeEnabled();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await snap(page, 'sidebar-predictions-order-preview.png');
+
+  await page.goto('/?screen=preview-predict-withdraw&surface=extension');
+  await page.getByTestId('predictions-withdraw-amount').fill('25');
+  await expect(page.getByTestId('predictions-withdraw-quote')).toBeVisible();
+  await expect(page.getByTestId('predictions-withdraw-submit')).toBeEnabled();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await snap(page, 'sidebar-predictions-withdraw-preview.png');
+});
+
 test('renders cached ETH candles in the desktop Spot trend column', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/?screen=markets-desktop&lens=spot&surface=command&dark=1');

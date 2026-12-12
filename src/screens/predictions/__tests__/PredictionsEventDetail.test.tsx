@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import { PageActiveContext } from 'app/layouts/page-active';
 import { useAlertsStore } from 'lib/alerts/store';
@@ -172,6 +172,41 @@ describe('PredictionsEventDetail', () => {
         storageKey: buildWatchlistStorageKey('mid1acct', getEffectiveNetworkName())
       });
     });
+  });
+
+  it('shows an identical short label and event title only once', async () => {
+    const market = usePredictionsStore.getState().markets[0]!;
+    act(() => usePredictionsStore.setState({ markets: [{ ...market, shortLabel: market.title }] }));
+    render(<PredictionsEventDetail eventId={103} />);
+    await screen.findByText('45¢');
+
+    expect(screen.getAllByText(market.title)).toHaveLength(1);
+    expect(screen.getByRole('heading', { name: market.title })).toBeInTheDocument();
+  });
+
+  it('renders distinct book ticks without rounding away the spread or changing order prices', async () => {
+    mockVenueClient.fetchMergedOrderBook.mockResolvedValueOnce({
+      outcomeId: 103,
+      yesCoin: '#1030',
+      time: 1,
+      yesBids: [{ px: '0.46999', sz: '20', n: 1 }],
+      yesAsks: [
+        { px: '0.47001', sz: '25', n: 1 },
+        { px: '0.47002', sz: '30', n: 1 }
+      ],
+      noBids: [],
+      noAsks: []
+    });
+    render(<PredictionsEventDetail eventId={103} />);
+    const book = within(screen.getByTestId('predictions-order-book'));
+
+    expect(await book.findByText('47.001¢')).toBeInTheDocument();
+    expect(book.getByText('47.002¢')).toBeInTheDocument();
+    expect(book.getByText('46.999¢')).toBeInTheDocument();
+    expect(book.getByText('0.002¢')).toBeInTheDocument();
+    expect(screen.getByTestId('predictions-detail-buy-yes')).toHaveTextContent('46¢');
+    fireEvent.click(book.getByRole('button', { name: '47.002¢ 30' }));
+    expect(navigate).toHaveBeenCalledWith('/predictions/trade/103?side=0&action=buy&px=0.47002');
   });
 
   it('keeps a starred event in Watchlist when the live catalog is absent', () => {

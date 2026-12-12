@@ -1,15 +1,16 @@
 import React, { FC, useMemo, useState } from 'react';
 
+import BigNumber from 'bignumber.js';
 import { useTranslation } from 'react-i18next';
 
 import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
 import { useHardwareProtector } from 'app/hooks/useHardwareProtector';
 import { Icon, IconName } from 'app/icons/v2';
-import { Button, ButtonVariant, Card, ErrorLine, Notice } from 'components/ui';
+import { Button, ButtonVariant, Card, ErrorLine, Notice, WaveDots } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
-import { PERPS_WITHDRAW3_MIN_USD } from 'lib/perps/config';
+import { PERPS_HYPERCORE_ACTIVATION_FEE_USD, PERPS_WITHDRAW3_MIN_USD } from 'lib/perps/config';
 import { selectPerpsFundingAdapter } from 'lib/perps/funding/adapter';
 import { buildDefaultPerpsFundingAdapters } from 'lib/perps/funding/default-adapters';
 import { usePerpsStore } from 'lib/perps/store';
@@ -45,11 +46,11 @@ export const PerpsWithdraw: FC = () => {
 
   useRefreshBurnerSnapshot(activeBurner?.index, refreshSnapshot);
 
-  const [amountUsd, setAmountUsd] = useState('25');
+  const [amountUsd, setAmountUsd] = useState('');
   const [submitError, setSubmitError] = useState<{ key: string | null; message: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [transferringSpot, setTransferringSpot] = useState(false);
-  const [authOpen, setAuthOpen] = useState(false);
+  const [authRequestKey, setAuthRequestKey] = useState<string | null>(null);
   const [password, setPassword] = useState('');
 
   const adapters = useMemo(
@@ -65,8 +66,10 @@ export const PerpsWithdraw: FC = () => {
   const {
     requestKey,
     quote,
-    error: quoteError
-  } = usePerpsFundingQuote<'perpsWithdrawFailed'>({
+    error: quoteError,
+    quotePending,
+    retryQuote
+  } = usePerpsFundingQuote({
     enabled: !belowMin && amountUsd.trim() !== '',
     adapter,
     accountPublicKey,
@@ -92,15 +95,45 @@ export const PerpsWithdraw: FC = () => {
         slippageBps
       });
     },
-    quoteErrorId: 'perpsWithdrawFailed',
-    quoteErrorMessage: t('perpsWithdrawFailed')
+    quoteErrorMessage: t('perpsFundingQuoteFailed')
   });
 
-  const errorMsg =
-    (submitError && submitError.key === requestKey ? submitError.message : null) ?? quoteError?.message ?? null;
+  let fundingGate: 'wait' | 'short' | 'ready' = 'wait';
+  if (
+    activeBurner &&
+    burnerSnap?.burnerIndex === activeBurner.index &&
+    burnerSnap.address.toLowerCase() === activeBurner.address.toLowerCase() &&
+    (adapter?.rail === 'near-intents' || adapter?.rail === 'usdcx-cctp')
+  ) {
+    const gross = new BigNumber(amountUsd.trim());
+    const withdrawable = new BigNumber(burnerSnap.withdrawableUsd);
+    const spot = new BigNumber(burnerSnap.spotUsdcUsd);
+    if (gross.isFinite() && withdrawable.isFinite() && spot.isFinite()) {
+      const short =
+        adapter.rail === 'near-intents'
+          ? gross.minus(PERPS_HYPERCORE_ACTIVATION_FEE_USD).gt(withdrawable.plus(BigNumber.max(spot, 0)))
+          : gross.gt(withdrawable);
+      fundingGate = short ? 'short' : 'ready';
+    }
+  }
+
+  const withdrawReady =
+    adapter !== null &&
+    activeBurner !== undefined &&
+    quote !== null &&
+    !belowMin &&
+    hasHardwareProtector !== null &&
+    fundingGate === 'ready';
+  const authOpen = authRequestKey !== null && authRequestKey === requestKey && withdrawReady;
+  if (authRequestKey !== null && !authOpen) {
+    setAuthRequestKey(null);
+    setPassword('');
+  }
+
+  const activeSubmitError = submitError && submitError.key === requestKey ? submitError.message : null;
 
   const executeWithdrawWithCredential = async (credential?: string) => {
-    if (!adapter || !activeBurner || !quote || belowMin || submitting) return;
+    if (!withdrawReady || submitting) return;
     setSubmitting(true);
     setSubmitError(null);
     try {
@@ -116,7 +149,7 @@ export const PerpsWithdraw: FC = () => {
         })
       );
       setPassword('');
-      setAuthOpen(false);
+      setAuthRequestKey(null);
       await refreshSnapshot(activeBurner.index);
       goBack();
     } catch {
@@ -128,13 +161,13 @@ export const PerpsWithdraw: FC = () => {
   };
 
   const handlePrimaryWithdrawClick = () => {
-    if (!adapter || !activeBurner || !quote || belowMin || submitting || hasHardwareProtector === null) return;
+    if (!withdrawReady || submitting) return;
     if (hasHardwareProtector) {
       void executeWithdrawWithCredential(undefined);
       return;
     }
     setSubmitError(null);
-    setAuthOpen(true);
+    setAuthRequestKey(requestKey);
   };
 
   const handleSpotToPerp = async () => {
@@ -169,7 +202,8 @@ export const PerpsWithdraw: FC = () => {
           accent="perps"
           title={t('perpsWithdrawConfirmCta', { amount: amountUsd || '0' })}
           isLoading={submitting}
-          disabled={!adapter || !quote || belowMin || submitting || hasHardwareProtector === null}
+          aria-busy={submitting || quotePending || undefined}
+          disabled={!withdrawReady || submitting}
           data-testid="perps-withdraw-submit"
           onClick={handlePrimaryWithdrawClick}
         />
@@ -202,8 +236,18 @@ export const PerpsWithdraw: FC = () => {
         <ErrorLine errorId="perpsWithdrawFailed">{t('perpsWithdrawMinError', { min: minWithdrawUsd })}</ErrorLine>
       )}
 
+      {!belowMin && !activeSubmitError && fundingGate === 'short' && (
+        <ErrorLine errorId={null} role="note">
+          {t('notEnoughFunds')}
+        </ErrorLine>
+      )}
+
+      {quotePending && <WaveDots label={t('calculatingQuote')} className="px-1 text-muted" />}
       {quote && !belowMin && (
-        <div className="flex flex-col gap-1.5 rounded-2xl border border-hairline bg-fill p-3 text-body-sm tabular-nums">
+        <div
+          data-testid="perps-withdraw-quote"
+          className="flex flex-col gap-1.5 rounded-2xl border border-hairline bg-fill p-3 text-body-sm tabular-nums"
+        >
           <div className="flex items-center justify-between">
             <span className="text-muted">{t('perpsFundingFeeRow')}</span>
             <span className="text-ink">{formatNegativeUsd(quote.feeUsd)}</span>
@@ -232,13 +276,28 @@ export const PerpsWithdraw: FC = () => {
         </Card>
       )}
 
-      {!belowMin && <ErrorLine errorId="perpsWithdrawFailed">{errorMsg}</ErrorLine>}
+      {!belowMin && (
+        <ErrorLine errorId={activeSubmitError ? 'perpsWithdrawFailed' : quoteError?.errorId}>
+          {activeSubmitError ?? quoteError?.message}
+        </ErrorLine>
+      )}
+      {quoteError && !activeSubmitError && (
+        <Button
+          size="sm"
+          variant={ButtonVariant.Secondary}
+          title={t('retry')}
+          className="self-start"
+          onClick={retryQuote}
+        />
+      )}
 
       <Drawer
         open={authOpen}
         onOpenChange={next => {
-          setAuthOpen(next);
-          if (!next) setPassword('');
+          if (!next) {
+            setAuthRequestKey(null);
+            setPassword('');
+          }
         }}
         screenKey="perps-withdraw-auth"
       >
@@ -250,7 +309,7 @@ export const PerpsWithdraw: FC = () => {
             className="flex flex-col gap-3 px-4 pb-6"
             onSubmit={e => {
               e.preventDefault();
-              if (password.length > 0 && !submitting) {
+              if (authOpen && password.length > 0 && !submitting) {
                 void executeWithdrawWithCredential(password);
               }
             }}
@@ -267,13 +326,13 @@ export const PerpsWithdraw: FC = () => {
               data-testid="perps-withdraw-password"
               className="h-11 rounded-xl border border-hairline bg-fill px-3 text-body text-ink outline-none focus-visible:ring-2 focus-visible:ring-accent-perps"
             />
-            <ErrorLine errorId="perpsWithdrawFailed">{errorMsg}</ErrorLine>
+            <ErrorLine errorId="perpsWithdrawFailed">{activeSubmitError}</ErrorLine>
             <Button
               type="submit"
               accent="perps"
               title={t('continue')}
               isLoading={submitting}
-              disabled={password.length === 0 || submitting}
+              disabled={!authOpen || password.length === 0 || submitting}
               data-testid="perps-withdraw-auth-confirm"
             />
           </form>

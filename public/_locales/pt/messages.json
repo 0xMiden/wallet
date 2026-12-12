@@ -12657,8 +12657,8 @@
     }
   },
   "perpsActivatedBadge": {
-    "message": "Ativo · 0 $ taxa",
-    "englishSource": "Activated · $0 fee"
+    "message": "Ativo",
+    "englishSource": "Activated"
   },
   "perpsUnactivatedBadge": {
     "message": "Novo · 1 $ init",
@@ -13957,8 +13957,16 @@
     "englishSource": "Exceeds available wallet USDC balance."
   },
   "predictionsInvalidLimitPrice": {
-    "message": "Insira um preço limite entre 1¢ e 99¢.",
-    "englishSource": "Enter a limit price between 1¢ and 99¢."
+    "message": "Insira um preço limite entre $min$ e $max$.",
+    "englishSource": "Enter a limit price between $min$ and $max$.",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      },
+      "max": {
+        "content": "$2"
+      }
+    }
   },
   "predictionsLimitPriceCents": {
     "message": "Preço limite (¢)",

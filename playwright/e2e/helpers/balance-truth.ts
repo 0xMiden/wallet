@@ -26,6 +26,7 @@ import type { Page } from '@playwright/test';
 
 import type { TokenBalanceData } from 'lib/miden/front/balance';
 import type { AssetMetadata } from 'lib/miden/metadata';
+import type { SyncData } from 'lib/shared/types';
 
 import { readTransactionRows } from './history';
 import { NATIVE_ASSET_FEE_CACHE, NATIVE_ASSET_ID_CACHE } from '../../../src/lib/miden-chain/native-asset-cache-keys';
@@ -493,6 +494,38 @@ export async function vaultReadingOfCurrentAccount(page: Page, faucetIds?: reado
             )
           }
   };
+}
+
+/** Sync time for a complete publication of the current account with no pending notes from this faucet. */
+export async function readSettledCurrentAccountSyncMs(page: Page, faucetId: string): Promise<number | null> {
+  return page.evaluate(async wantedFaucetId => {
+    const { miden_sync_data: sync } = (await chrome.storage.local.get('miden_sync_data')) as {
+      miden_sync_data?: SyncData;
+    };
+    const store: { getState?: () => { currentAccount?: { publicKey?: string } | null } } | undefined = Reflect.get(
+      window,
+      '__TEST_STORE__'
+    );
+    const account = store?.getState?.().currentAccount?.publicKey;
+    const stamp = sync?.syncedAt;
+    if (
+      !account ||
+      sync?.accountPublicKey !== account ||
+      typeof stamp !== 'number' ||
+      !Number.isFinite(stamp) ||
+      !Array.isArray(sync.vaultAssets) ||
+      !Array.isArray(sync.notes)
+    ) {
+      return null;
+    }
+
+    if (
+      sync.notes.some(note => typeof note?.faucetId !== 'string' || !note.faucetId || note.faucetId === wantedFaucetId)
+    ) {
+      return null;
+    }
+    return stamp < 1e12 ? stamp * 1000 : stamp;
+  }, faucetId);
 }
 
 /** Re-read `read` every 2s until it equals `expected`, or throw with both amounts and `diagnose`'s lines. */
