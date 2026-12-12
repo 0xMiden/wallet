@@ -67,6 +67,7 @@ const EXPECTED_RELEASE_SUITES = [
   'e2e-dapp.yml',
   'e2e-dapp-browser.yml',
   'e2e-deposit-address.yml',
+  'e2e-live-push.yml',
   'e2e-multi-device.yml',
   'e2e-red-packets.yml',
   'e2e-resilience.yml',
@@ -98,7 +99,7 @@ describe('Release E2E', () => {
     expect(RELEASE).toContain("REF: ${{ github.event.release.tag_name || inputs.ref || 'main' }}");
   });
 
-  it('dispatches and gates on all twenty-one release suites via release-e2e-gate.mjs', () => {
+  it('dispatches and gates on every release suite via release-e2e-gate.mjs', () => {
     expect(RELEASE_SUITES.map(suite => suite.file)).toEqual(EXPECTED_RELEASE_SUITES);
     expect(RELEASE).toContain('run: node scripts/ci/release-e2e-gate.mjs');
     expect(RELEASE).toContain('REQUEST: release-e2e ${{ github.run_id }}-${{ github.run_attempt }}');
@@ -290,7 +291,7 @@ describe('Release E2E gate on nightly-e2e and all active suites', () => {
   it('polls dispatched run IDs, checks their SHAs, and fails unless all active suites succeed', () => {
     expect(GATE_SCRIPT).toContain('?.workflow_run_id');
     expect(GATE_SCRIPT).toContain('String(entry.run.databaseId)');
-    expect(GATE_SCRIPT).toContain('entry.shaMismatch = headSha !== targetSha;');
+    expect(GATE_SCRIPT).toContain('entry.shaMismatch = testedSha !== targetSha;');
     expect(GATE_SCRIPT).toContain("entry.run.status !== 'completed'");
     expect(GATE_SCRIPT).toContain("entry.run.conclusion !== 'success'");
     expect(GATE_SCRIPT).toContain('if (!result.passed) {');

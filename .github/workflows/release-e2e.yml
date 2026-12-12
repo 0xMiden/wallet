@@ -1,6 +1,7 @@
 name: Release E2E
 
-# Dispatches and gates on the release E2E suites: the testnet E2E suites (#1714),
+# Dispatches and gates on real Android FCM delivery for mainnet and testnet,
+# plus the testnet E2E suites (#1714),
 # e2e-stress (localnet balance conservation), e2e-upgrade, which updates a mainnet
 # wallet from the previous full release to the ref and checks its balances (#2086),
 # e2e-multi-device (two devices of one Guardian account and encrypted backup, with
@@ -26,7 +27,7 @@ name: Release E2E
 # 02:13 UTC nightly schedule, the four suites that run on their own nightly crons
 # (nightly-e2e at 02:00, e2e-usdcx-live at 03:17, e2e-stress at 04:00, and
 # e2e-resilience at 05:00 UTC) are skipped; on workflow_dispatch and full
-# releases, all 22 suites are dispatched and gated. next's suite has its own
+# releases, all suites are dispatched and gated. next's suite has its own
 # nightly, next-e2e-devnet.yml.
 
 on:

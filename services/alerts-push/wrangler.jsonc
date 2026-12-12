@@ -30,6 +30,6 @@
     "ALERTS_ALLOW_LOCALHOST_CORS": "false",
     "APNS_USE_SANDBOX": "false",
     "APNS_BUNDLE_ID": "com.miden.bread",
-    "FCM_PROJECT_ID": "miden-wallet"
+    "FCM_PROJECT_ID": "miden-wallet-push"
   }
 }

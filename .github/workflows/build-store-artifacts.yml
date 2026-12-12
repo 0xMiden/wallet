@@ -159,7 +159,7 @@ jobs:
             --release-file "$RUNNER_TEMP/wallet-release.json" --tag-sha "$TAG_SHA" \
             --checkout-sha "$CHECKED_OUT_SHA" --package-file source/package.json \
             --manifest-file source/public/manifest.json
-      - name: Check exact source eligibility endpoint for every target origin
+      - name: Check current eligibility for every verified source origin
         id: eligibility
         working-directory: source
         env:
@@ -175,7 +175,7 @@ jobs:
           NODE
           while IFS= read -r wallet_origin; do
             FEATURE_ELIGIBILITY_ALLOWED_ORIGINS=$(node -e 'console.log(JSON.stringify([process.argv[1]]))' "$wallet_origin") \
-              node services/feature-eligibility/check-deployment.mjs
+              node ../automation/services/feature-eligibility/check-deployment.mjs
           done < "$RUNNER_TEMP/wallet-required-origins.txt"
 
   chrome:
@@ -307,6 +307,19 @@ jobs:
         run: |
           node automation/scripts/store-publishing/create-receipt.mjs android-signing \
             --android-dir source/android --key-file "$RUNNER_TEMP/wallet-upload.keystore"
+      - name: Configure Firebase for Android push
+        env:
+          ANDROID_FIREBASE_CONFIG_BASE64: ${{ secrets.ANDROID_FIREBASE_CONFIG_BASE64 }}
+        shell: bash
+        run: |
+          if [[ -d source/android/app/src/fcm ]]; then
+            : "${ANDROID_FIREBASE_CONFIG_BASE64:?Configure the Android Firebase client settings}"
+            firebase=source/android/app/google-services.json
+            test ! -e "$firebase"
+            umask 077
+            printf '%s' "$ANDROID_FIREBASE_CONFIG_BASE64" | base64 --decode > "$firebase"
+            jq -e '.project_info.project_id == "miden-wallet-push" and any(.client[]; .client_info.android_client_info.package_name == "com.miden.wallet")' "$firebase" >/dev/null
+          fi
       - name: Build signed production Android bundle
         working-directory: source/android
         run: |
@@ -319,7 +332,7 @@ jobs:
           grep -q 'jar verified\.' "$RUNNER_TEMP/android-signature.log"
       - name: Remove Android signing material
         if: ${{ always() }}
-        run: rm -f source/android/keystore.properties "$RUNNER_TEMP/wallet-upload.keystore"
+        run: rm -f source/android/keystore.properties "$RUNNER_TEMP/wallet-upload.keystore" source/android/app/google-services.json
       - name: Package and verify Android artifact receipt
         run: |
           mkdir release-output
@@ -430,6 +443,8 @@ jobs:
           python3 automation/scripts/store-publishing/apple-profile.py install \
             --directory "$RUNNER_TEMP/wallet-store-signing" \
             --profiles-directory "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
+          python3 automation/scripts/store-publishing/apple-profile.py export-options \
+            --directory "$RUNNER_TEMP/wallet-store-signing" > "$RUNNER_TEMP/wallet-store-export.plist"
       - name: Archive and export a signed device IPA without store upload
         working-directory: source
         shell: bash
@@ -450,16 +465,6 @@ jobs:
             echo 'iOS archive log contains errors' >&2; exit 1
           fi
           test -s "$RUNNER_TEMP/Wallet.xcarchive/Info.plist"
-          python3 <<'PY'
-          import os, plistlib
-          from pathlib import Path
-          # The installed Store profile is Xcode-managed and must use automatic export signing.
-          options = {'method': 'app-store-connect', 'destination': 'export', 'teamID': 'LHU7B7J5WL',
-                     'signingStyle': 'automatic',
-                     'manageAppVersionAndBuildNumber': False}
-          with Path(os.environ['RUNNER_TEMP'], 'wallet-store-export.plist').open('wb') as target:
-              plistlib.dump(options, target)
-          PY
           xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Wallet.xcarchive" \
             -exportOptionsPlist "$RUNNER_TEMP/wallet-store-export.plist" -exportPath "$RUNNER_TEMP/wallet-ipa" \
             -allowProvisioningUpdates -authenticationKeyPath "$KEY_PATH" \

@@ -1590,6 +1590,7 @@ export const isWalletReadyNow = (): boolean => selectIsReady(useWalletStore.getS
 // service worker context where window is undefined.
 if (process.env.MIDEN_E2E_TEST === 'true') {
   Reflect.set(globalThis, '__TEST_BALANCE_READ_STATE__', balanceReadStateForTest);
+  Reflect.set(globalThis, '__TEST_NO_TRANSACTIONS__', process.env.MIDEN_E2E_NO_TRANSACTIONS === 'true');
   (globalThis as any).__TEST_STORE__ = useWalletStore;
   (globalThis as any).__TEST_INTERCOM__ = getIntercom();
   installSwapTestHooks();

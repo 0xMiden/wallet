@@ -184,7 +184,7 @@ test('workflow is manual, default-branch-only and validates the release before s
   assert.match(source, /gh release view "\$RELEASE_TAG"/);
   assert.match(source, /refs\/tags\/\$RELEASE_TAG\^\{commit\}/);
   assert.match(source, /validate-source/);
-  assert.match(source, /node services\/feature-eligibility\/check-deployment\.mjs/);
+  assert.match(source, /node \.\.\/automation\/services\/feature-eligibility\/check-deployment\.mjs/);
   assert.match(source, /FEATURE_ELIGIBILITY_NETWORKS: \$\{\{ format\('\["\{0\}"\]', inputs\.network\) \}\}/);
   assert.equal((source.match(/needs: prepare/g) ?? []).length, 3);
   assert.doesNotMatch(source, /inject-linked-|release upload|upload_to_app_store|upload_to_play_store|altool|destination.*upload/);
@@ -203,8 +203,9 @@ test('workflow keeps automation and source checkouts pinned and signing out of a
   assert.match(iosJob, /inspect-artifact\.py ios "\$ARTIFACT" --minimum-ios-sdk-major 27 > /);
   assert.match(source, /java-version: '21'/);
   assert.match(source, /bundleRelease -PandroidBuildNumber="\$BUILD_NUMBER"/);
-  assert.match(source, /'destination': 'export'/);
-  assert.match(source, /'manageAppVersionAndBuildNumber': False/);
+  assert.match(iosJob, /python3 automation\/scripts\/store-publishing\/apple-profile\.py export-options/);
+  assert.match(iosJob, /--directory "\$RUNNER_TEMP\/wallet-store-signing" > "\$RUNNER_TEMP\/wallet-store-export\.plist"/);
+  assert.match(iosJob, /-exportOptionsPlist "\$RUNNER_TEMP\/wallet-store-export\.plist"/);
   assert.doesNotMatch(source, /ios\/App\/ExportOptions\.plist/);
   assert.match(source, /MARKETING_VERSION="\$VERSION"/);
   assert.match(source, /CURRENT_PROJECT_VERSION="\$BUILD_NUMBER"/);
@@ -212,6 +213,22 @@ test('workflow keeps automation and source checkouts pinned and signing out of a
   assert.equal((source.match(/if: \$\{\{ always\(\) \}\}/g) ?? []).length, 2);
   assert.equal((source.match(/if-no-files-found: error/g) ?? []).length, 3);
   assert.equal((source.match(/path: release-output\//g) ?? []).length, 3);
+});
+
+test('Android store builds load Firebase client config only for source with native FCM support', () => {
+  const source = readFileSync(new URL('../../.github/workflows/build-store-artifacts.yml', import.meta.url), 'utf8');
+  const androidJob = source.match(/\n  android:\n([\s\S]*?)(?=\n  ios:\n)/)?.[1];
+  assert.ok(androidJob);
+  assert.match(androidJob, /ANDROID_FIREBASE_CONFIG_BASE64: \$\{\{ secrets\.ANDROID_FIREBASE_CONFIG_BASE64 \}\}/);
+  assert.match(androidJob, /if \[\[ -d source\/android\/app\/src\/fcm \]\]; then[\s\S]*base64 --decode > "\$firebase"/);
+  assert.match(androidJob, /firebase=source\/android\/app\/google-services\.json/);
+  const firebaseCheck =
+    /\.project_info\.project_id == "miden-wallet-push" and any\(\.client\[\]; \.client_info\.android_client_info\.package_name == "com\.miden\.wallet"\)/;
+  assert.match(androidJob, firebaseCheck);
+  const livePush = readFileSync(new URL('../../.github/workflows/e2e-live-push.yml', import.meta.url), 'utf8');
+  assert.match(livePush, firebaseCheck);
+  assert.ok(androidJob.indexOf('base64 --decode') < androidJob.indexOf('bundleRelease'));
+  assert.match(androidJob, /rm -f[^\n]*source\/android\/app\/google-services\.json/);
 });
 
 test('Xcode archive and export log checks distinguish warnings from errors', () => {
