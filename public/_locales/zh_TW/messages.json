@@ -14864,8 +14864,8 @@
     "englishSource": "https://bread.miden.xyz/claim#v=1&p=..."
   },
   "redPacketsClaimQueuedBody": {
-    "message": "正在您的裝置上於本機產生領取證明。",
-    "englishSource": "Your claim proof is being generated locally on your device."
+    "message": "Bread 將在此裝置上產生你的領取證明。",
+    "englishSource": "Bread will generate your claim proof on this device."
   },
   "redPacketsClaimQueuedTitle": {
     "message": "已加入本機領取佇列",
@@ -14930,8 +14930,8 @@
     }
   },
   "redPacketsExpiryLabel": {
-    "message": "自動收回時間",
-    "englishSource": "Auto-reclaim after"
+    "message": "在此之後可收回",
+    "englishSource": "Reclaim available after"
   },
   "redPacketsFeeDustHint": {
     "message": "附帶少量原生 MIDEN 手續費，讓零餘額收款人也能順利領取",
@@ -15010,12 +15010,12 @@
     }
   },
   "redPacketsModeGroup": {
-    "message": "群組連結",
-    "englishSource": "Group Link"
+    "message": "一個共用連結",
+    "englishSource": "One shared link"
   },
   "redPacketsModeIndividual": {
-    "message": "獨立連結包",
-    "englishSource": "Individual Links Pack"
+    "message": "每份禮物各有一個連結",
+    "englishSource": "One link per gift"
   },
   "redPacketsNetworkMismatch": {
     "message": "此連結適用於 $network$。領取前請先切換網路。",
@@ -15106,6 +15106,50 @@
     "message": "選擇要分享的收款人連結",
     "englishSource": "Choose a recipient link to share"
   },
+  "redPacketsCopyFailed": {
+    "message": "無法複製領取連結。",
+    "englishSource": "Could not copy the claim link."
+  },
+  "redPacketsCreateFunding": {
+    "message": "正在為紅包注入資金",
+    "englishSource": "Funding Red Packet"
+  },
+  "redPacketsCreateFundingUnverified": {
+    "message": "Bread 無法確認禮物是否已可分享。",
+    "englishSource": "Bread could not verify that the gifts are ready to share."
+  },
+  "redPacketsPacketTotal": {
+    "message": "紅包總額",
+    "englishSource": "Packet total"
+  },
+  "redPacketsPreviewGift": {
+    "message": "禮物詳細資料",
+    "englishSource": "Gift details"
+  },
+  "redPacketsShareUnavailable": {
+    "message": "Bread 無法確認有可分享的禮物。請重試。",
+    "englishSource": "Bread could not verify a gift to share. Try again."
+  },
+  "redPacketsViewClaim": {
+    "message": "查看領取狀態",
+    "englishSource": "View claim status"
+  },
+  "redPacketsStageIMessageCard": {
+    "message": "準備 iMessage 卡片",
+    "englishSource": "Prepare iMessage Card"
+  },
+  "redPacketsSendIMessageLink": {
+    "message": "在訊息中傳送連結",
+    "englishSource": "Send Link in Messages"
+  },
+  "redPacketsIMessageCardReady": {
+    "message": "卡片已準備好。在訊息中開啟對話，點一下 +，再選擇 Bread Red Packet。選取禮物即可加入草稿。",
+    "englishSource": "Card prepared. In Messages, open a conversation, tap +, then Bread Red Packet. Pick the gift to add it to the draft."
+  },
+  "redPacketsIMessageCardFailed": {
+    "message": "無法準備卡片。你仍可分享領取連結。",
+    "englishSource": "Could not prepare the card. You can still share the claim link."
+  },
   "redPacketsSelectTokenError": {
     "message": "請先選擇代幣",
     "englishSource": "Select a token first"
@@ -15125,6 +15169,10 @@
   "redPacketsShareIMessage": {
     "message": "iMessage",
     "englishSource": "iMessage"
+  },
+  "redPacketsMessengerOpened": {
+    "message": "已開啟訊息分享",
+    "englishSource": "Messaging opened"
   },
   "redPacketsShareOpened": {
     "message": "已開啟分享選單",

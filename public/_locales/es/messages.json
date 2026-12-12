@@ -14872,8 +14872,8 @@
     "englishSource": "https://bread.miden.xyz/claim#v=1&p=..."
   },
   "redPacketsClaimQueuedBody": {
-    "message": "La prueba de reclamo se está generando localmente en tu dispositivo.",
-    "englishSource": "Your claim proof is being generated locally on your device."
+    "message": "Bread generará la prueba de canje en este dispositivo.",
+    "englishSource": "Bread will generate your claim proof on this device."
   },
   "redPacketsClaimQueuedTitle": {
     "message": "Reclamo en cola local",
@@ -14938,8 +14938,8 @@
     }
   },
   "redPacketsExpiryLabel": {
-    "message": "Recuperar automáticamente después de",
-    "englishSource": "Auto-reclaim after"
+    "message": "Recuperación disponible a partir de",
+    "englishSource": "Reclaim available after"
   },
   "redPacketsFeeDustHint": {
     "message": "Incluye un pequeño saldo de MIDEN nativo para comisiones para que destinatarios sin saldo puedan reclamar",
@@ -15018,12 +15018,12 @@
     }
   },
   "redPacketsModeGroup": {
-    "message": "Enlace grupal",
-    "englishSource": "Group Link"
+    "message": "Un enlace compartido",
+    "englishSource": "One shared link"
   },
   "redPacketsModeIndividual": {
-    "message": "Paquete de enlaces individuales",
-    "englishSource": "Individual Links Pack"
+    "message": "Un enlace por regalo",
+    "englishSource": "One link per gift"
   },
   "redPacketsNetworkMismatch": {
     "message": "Este enlace es para $network$. Cambia de red antes de reclamar.",
@@ -15114,6 +15114,50 @@
     "message": "Elige un enlace de destinatario para compartir",
     "englishSource": "Choose a recipient link to share"
   },
+  "redPacketsCopyFailed": {
+    "message": "No se pudo copiar el enlace de canje.",
+    "englishSource": "Could not copy the claim link."
+  },
+  "redPacketsCreateFunding": {
+    "message": "Financiando el sobre rojo",
+    "englishSource": "Funding Red Packet"
+  },
+  "redPacketsCreateFundingUnverified": {
+    "message": "Bread no pudo verificar que los regalos estén listos para compartir.",
+    "englishSource": "Bread could not verify that the gifts are ready to share."
+  },
+  "redPacketsPacketTotal": {
+    "message": "Total del sobre",
+    "englishSource": "Packet total"
+  },
+  "redPacketsPreviewGift": {
+    "message": "Detalles del regalo",
+    "englishSource": "Gift details"
+  },
+  "redPacketsShareUnavailable": {
+    "message": "Bread no pudo verificar ningún regalo para compartir. Inténtalo de nuevo.",
+    "englishSource": "Bread could not verify a gift to share. Try again."
+  },
+  "redPacketsViewClaim": {
+    "message": "Ver estado del canje",
+    "englishSource": "View claim status"
+  },
+  "redPacketsStageIMessageCard": {
+    "message": "Preparar tarjeta de iMessage",
+    "englishSource": "Prepare iMessage Card"
+  },
+  "redPacketsSendIMessageLink": {
+    "message": "Enviar enlace en Mensajes",
+    "englishSource": "Send Link in Messages"
+  },
+  "redPacketsIMessageCardReady": {
+    "message": "Tarjeta preparada. Abre una conversación en Mensajes, pulsa + y elige Bread Red Packet. Selecciona el regalo para añadirlo al borrador.",
+    "englishSource": "Card prepared. In Messages, open a conversation, tap +, then Bread Red Packet. Pick the gift to add it to the draft."
+  },
+  "redPacketsIMessageCardFailed": {
+    "message": "No se pudo preparar la tarjeta. Aún puedes compartir el enlace de canje.",
+    "englishSource": "Could not prepare the card. You can still share the claim link."
+  },
   "redPacketsSelectTokenError": {
     "message": "Selecciona un token primero",
     "englishSource": "Select a token first"
@@ -15133,6 +15177,10 @@
   "redPacketsShareIMessage": {
     "message": "iMessage",
     "englishSource": "iMessage"
+  },
+  "redPacketsMessengerOpened": {
+    "message": "Se abrió la mensajería",
+    "englishSource": "Messaging opened"
   },
   "redPacketsShareOpened": {
     "message": "Hoja para compartir abierta",

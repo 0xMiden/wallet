@@ -14869,8 +14869,8 @@
     "englishSource": "https://bread.miden.xyz/claim#v=1&p=..."
   },
   "redPacketsClaimQueuedBody": {
-    "message": "Dowód odbioru jest generowany lokalnie na Twoim urządzeniu.",
-    "englishSource": "Your claim proof is being generated locally on your device."
+    "message": "Bread wygeneruje dowód odbioru na tym urządzeniu.",
+    "englishSource": "Bread will generate your claim proof on this device."
   },
   "redPacketsClaimQueuedTitle": {
     "message": "Odbiór dodany lokalnie do kolejki",
@@ -14935,8 +14935,8 @@
     }
   },
   "redPacketsExpiryLabel": {
-    "message": "Automatyczne odzyskanie po",
-    "englishSource": "Auto-reclaim after"
+    "message": "Zwrot dostępny po",
+    "englishSource": "Reclaim available after"
   },
   "redPacketsFeeDustHint": {
     "message": "Dołącz niewielką ilość natywnego MIDEN na opłatę, aby odbiorcy z zerowym saldem mogli odebrać",
@@ -15015,12 +15015,12 @@
     }
   },
   "redPacketsModeGroup": {
-    "message": "Link grupowy",
-    "englishSource": "Group Link"
+    "message": "Jeden wspólny link",
+    "englishSource": "One shared link"
   },
   "redPacketsModeIndividual": {
-    "message": "Pakiet indywidualnych linków",
-    "englishSource": "Individual Links Pack"
+    "message": "Jeden link na prezent",
+    "englishSource": "One link per gift"
   },
   "redPacketsNetworkMismatch": {
     "message": "Ten link dotyczy sieci $network$. Przełącz sieć przed odbiorem.",
@@ -15111,6 +15111,50 @@
     "message": "Wybierz link odbiorcy do udostępnienia",
     "englishSource": "Choose a recipient link to share"
   },
+  "redPacketsCopyFailed": {
+    "message": "Nie udało się skopiować linku do odbioru.",
+    "englishSource": "Could not copy the claim link."
+  },
+  "redPacketsCreateFunding": {
+    "message": "Zasilanie czerwonej koperty",
+    "englishSource": "Funding Red Packet"
+  },
+  "redPacketsCreateFundingUnverified": {
+    "message": "Bread nie mógł potwierdzić, że prezenty są gotowe do udostępnienia.",
+    "englishSource": "Bread could not verify that the gifts are ready to share."
+  },
+  "redPacketsPacketTotal": {
+    "message": "Łączna kwota w kopercie",
+    "englishSource": "Packet total"
+  },
+  "redPacketsPreviewGift": {
+    "message": "Szczegóły prezentu",
+    "englishSource": "Gift details"
+  },
+  "redPacketsShareUnavailable": {
+    "message": "Bread nie mógł potwierdzić prezentu do udostępnienia. Spróbuj ponownie.",
+    "englishSource": "Bread could not verify a gift to share. Try again."
+  },
+  "redPacketsViewClaim": {
+    "message": "Sprawdź stan odbioru",
+    "englishSource": "View claim status"
+  },
+  "redPacketsStageIMessageCard": {
+    "message": "Przygotuj kartę iMessage",
+    "englishSource": "Prepare iMessage Card"
+  },
+  "redPacketsSendIMessageLink": {
+    "message": "Wyślij link w Wiadomościach",
+    "englishSource": "Send Link in Messages"
+  },
+  "redPacketsIMessageCardReady": {
+    "message": "Karta jest gotowa. W Wiadomościach otwórz rozmowę, stuknij + i wybierz Bread Red Packet. Wybierz prezent, aby dodać go do wersji roboczej.",
+    "englishSource": "Card prepared. In Messages, open a conversation, tap +, then Bread Red Packet. Pick the gift to add it to the draft."
+  },
+  "redPacketsIMessageCardFailed": {
+    "message": "Nie udało się przygotować karty. Nadal możesz udostępnić link do odbioru.",
+    "englishSource": "Could not prepare the card. You can still share the claim link."
+  },
   "redPacketsSelectTokenError": {
     "message": "Najpierw wybierz token",
     "englishSource": "Select a token first"
@@ -15130,6 +15174,10 @@
   "redPacketsShareIMessage": {
     "message": "iMessage",
     "englishSource": "iMessage"
+  },
+  "redPacketsMessengerOpened": {
+    "message": "Otwarto udostępnianie wiadomości",
+    "englishSource": "Messaging opened"
   },
   "redPacketsShareOpened": {
     "message": "Otwarto arkusz udostępniania",
