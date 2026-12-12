@@ -9,7 +9,11 @@ import { CdpBridge } from '../android/helpers/cdp-bridge';
 import { EmulatorControl } from '../android/helpers/emulator-control';
 
 import { dismissTelemetryConsent } from '../helpers/telemetry-consent';
-import { checkLivePushRelay, hasNewRelayNotification } from '../../../scripts/ci/e2e-live-push.mjs';
+import {
+  checkLivePushRelay,
+  hasNewRelayNotification,
+  livePushDeleteAcknowledged
+} from '../../../scripts/ci/e2e-live-push.mjs';
 import { AUTO_CONSUME_STORAGE_KEY } from '../../../src/lib/settings/constants';
 
 const PACKAGE = 'com.miden.wallet';
@@ -82,6 +86,7 @@ test('receives a real FCM test notification in the Android notification center',
       await wallet.evalJs(`
         const endpoint = ${JSON.stringify(endpoint)};
         const network = ${JSON.stringify(network)};
+        const deleteAcknowledged = ${livePushDeleteAcknowledged.toString()};
         const originalFetch = window.fetch;
         const proof = { registrationId: '', deviceId: '', accepted: false, unregistered: false };
         window.livePushProof = proof;
@@ -90,7 +95,9 @@ test('receives a real FCM test notification in the Android notification center',
           if (!response.ok || response.url !== input) return response;
           if (proof.deviceId && input === endpoint + '/v1/devices/' + encodeURIComponent(proof.deviceId) &&
               options?.method === 'DELETE') {
-            proof.unregistered = true;
+            void response.clone().json().then(reply => {
+              if (deleteAcknowledged(reply)) proof.unregistered = true;
+            }).catch(() => {});
             return response;
           }
           if (typeof options?.body !== 'string') return response;

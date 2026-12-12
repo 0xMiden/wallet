@@ -55,6 +55,10 @@ export function hasNewRelayNotification(before, delivered) {
   );
 }
 
+export function livePushDeleteAcknowledged(body) {
+  return body !== null && typeof body === 'object' && body.deleted === true;
+}
+
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const [, , mode, network] = process.argv;
   const run =

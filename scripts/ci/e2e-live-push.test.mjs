@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { checkLivePushRelay, hasNewRelayNotification } from './e2e-live-push.mjs';
+import { checkLivePushRelay, hasNewRelayNotification, livePushDeleteAcknowledged } from './e2e-live-push.mjs';
 
 test('the release preflight keeps the pinned main revision when main advances', () => {
   const cwd = mkdtempSync(join(tmpdir(), 'live-push-release-'));
@@ -92,4 +92,11 @@ test('acceptance needs a new OS notification with the relay banner', () => {
   assert.equal(hasNewRelayNotification([], [local]), false);
   assert.equal(hasNewRelayNotification([relay], [relay]), false);
   assert.equal(hasNewRelayNotification([relay], [relay, { ...relay, id: 6003 }]), true);
+});
+
+test('relay cleanup needs an explicit deletion acknowledgement', () => {
+  assert.equal(livePushDeleteAcknowledged({ deleted: true }), true);
+  for (const body of [{ deleted: false }, { deleted: 'true' }, {}, null, 'not an object']) {
+    assert.equal(livePushDeleteAcknowledged(body), false);
+  }
 });
