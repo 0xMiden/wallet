@@ -23,13 +23,13 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: 710a5f6b76abcf3d4837a714626182c2b2e9101f
+          ref: 8bd1e8f30335d4e375080559bdc54d23df5f7206
           fetch-depth: 0
           persist-credentials: false
       - name: Verify exact source and sandbox relay
         shell: bash
         env:
-          SOURCE_SHA: 710a5f6b76abcf3d4837a714626182c2b2e9101f
+          SOURCE_SHA: 8bd1e8f30335d4e375080559bdc54d23df5f7206
         run: |
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
