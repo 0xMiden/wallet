@@ -2,6 +2,7 @@
 
 ## 1.19.2 (TBD)
 
+- [FIX][ios] Sign App Store builds with the production push entitlement and verify it in the exported app.
 - [FIX][all] Open Perps and Predictions funding forms with a blank amount, show quote progress, and retry failed quotes without reentering the amount. Keep Predictions order entry neutral until a quantity is entered, show precise order book prices, and hide liquidation estimates for unaffordable Perps orders.
 
 - [CHANGE][all] Reuse unchanged transaction and transfer history when refreshing Seasonal Rewards.
