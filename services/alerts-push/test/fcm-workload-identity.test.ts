@@ -34,6 +34,18 @@ function makeEnv() {
   };
 }
 
+function makeLegacyEnv(clientEmail: string) {
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  return {
+    DB: {} as Env['DB'],
+    FCM_SERVICE_ACCOUNT_JSON: JSON.stringify({
+      client_email: clientEmail,
+      private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }),
+      project_id: 'wallet-push'
+    })
+  };
+}
+
 test('exchanges the relay certificate for a cached Firebase-scoped token', async () => {
   const env = makeEnv();
   env.FCM_STS.fetch.mockResolvedValueOnce(new Response(JSON.stringify({ access_token: 'federated-token' })));
@@ -127,26 +139,20 @@ test('a failed federated exchange can be retried within the same dispatch', asyn
   const env = { ...makeEnv(), FCM_WIF_AUDIENCE: `${audience}-retry` };
   env.FCM_STS.fetch
     .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
     .mockResolvedValueOnce(Response.json({ access_token: 'federated-token' }));
   const transport = jest.fn<FcmTransport>(async () =>
     Response.json({ accessToken: 'firebase-token', expireTime: new Date(Date.now() + 3_600_000).toISOString() })
   );
   const flight: FcmCredentialFlight = {};
   await expect(sendFcmPush(env, message, transport, undefined, flight)).rejects.toThrow('exchange failed: 503');
-  await expect(sendFcmPush(env, message, transport, undefined, flight)).resolves.toMatchObject({ delivered: true });
   expect(env.FCM_STS.fetch).toHaveBeenCalledTimes(2);
+  await expect(sendFcmPush(env, message, transport, undefined, flight)).resolves.toMatchObject({ delivered: true });
+  expect(env.FCM_STS.fetch).toHaveBeenCalledTimes(3);
 });
 
 test('legacy credential refresh is shared by concurrent devices in one dispatch', async () => {
-  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
-  const env = {
-    DB: {} as Env['DB'],
-    FCM_SERVICE_ACCOUNT_JSON: JSON.stringify({
-      client_email: 'legacy-sender@example.test',
-      private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }),
-      project_id: 'wallet-push'
-    })
-  };
+  const env = makeLegacyEnv('legacy-sender@example.test');
   const oauthUrl = 'https://oauth2.googleapis.com/token';
   const transport = jest.fn<FcmTransport>(async url =>
     url === oauthUrl ? Response.json({ access_token: 'legacy-token' }) : Response.json({ name: 'message-fixture' })
@@ -164,4 +170,57 @@ test('legacy credential refresh is shared by concurrent devices in one dispatch'
     { delivered: true, status: 200, deadToken: false }
   ]);
   expect(transport.mock.calls.filter(([url]) => url.includes('messages:send'))).toHaveLength(2);
+});
+
+test.each([
+  { mode: 'federated', failure: 'unavailable' },
+  { mode: 'legacy', failure: 'unavailable' },
+  { mode: 'federated', failure: 'timeout' }
+])('retries one transient credential refresh for $mode ($failure)', async ({ mode, failure }) => {
+  const env =
+    mode === 'federated'
+      ? { ...makeEnv(), FCM_WIF_AUDIENCE: `${audience}-transient-${failure}` }
+      : makeLegacyEnv('legacy-retry@example.test');
+  const exchange = jest.fn<FcmTransport>();
+  if (failure === 'timeout') {
+    exchange.mockRejectedValueOnce(new DOMException('Credential request timed out', 'TimeoutError'));
+  } else {
+    exchange.mockResolvedValueOnce(new Response(null, { status: 503 }));
+  }
+  exchange.mockResolvedValueOnce(Response.json({ access_token: 'refresh-token' }));
+  if ('FCM_STS' in env && env.FCM_STS) {
+    env.FCM_STS.fetch.mockImplementation((url, init) => exchange(String(url), init ?? {}));
+  }
+  const transport = jest.fn<FcmTransport>(async (url, init) => {
+    if (url === 'https://oauth2.googleapis.com/token') return exchange(url, init);
+    if (url.includes('generateAccessToken')) {
+      return Response.json({ accessToken: 'firebase-token', expireTime: new Date(Date.now() + 3_600_000).toISOString() });
+    }
+    return Response.json({ name: 'message-fixture' });
+  });
+  const flight: FcmCredentialFlight = {};
+
+  await expect(
+    Promise.all([
+      sendFcmPush(env, message, transport, undefined, flight),
+      sendFcmPush(env, { ...message, fcmToken: 'second-device' }, transport, undefined, flight)
+    ])
+  ).resolves.toEqual([
+    { delivered: true, status: 200, deadToken: false },
+    { delivered: true, status: 200, deadToken: false }
+  ]);
+
+  expect(exchange).toHaveBeenCalledTimes(2);
+  expect(transport.mock.calls.filter(([url]) => url.includes('messages:send'))).toHaveLength(2);
+});
+
+test('does not retry a rejected federated credential', async () => {
+  const env = { ...makeEnv(), FCM_WIF_AUDIENCE: `${audience}-invalid` };
+  env.FCM_STS.fetch.mockResolvedValueOnce(new Response(null, { status: 401 }));
+  const transport = jest.fn<FcmTransport>();
+
+  await expect(sendFcmPush(env, message, transport, undefined, {})).rejects.toThrow('exchange failed: 401');
+
+  expect(env.FCM_STS.fetch).toHaveBeenCalledTimes(1);
+  expect(transport).not.toHaveBeenCalled();
 });
