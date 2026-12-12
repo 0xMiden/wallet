@@ -10,6 +10,27 @@ final class PushAlertsLogicTests: XCTestCase {
         PushAlertsPendingStore.shared.clear()
     }
 
+#if DEBUG && targetEnvironment(simulator)
+    func testExpiredCallbackSchedulesNoFurtherPollWhileActiveObservationRearms() {
+        let start: TimeInterval = 1_000
+        XCTAssertEqual(LiveAPNsObservation.budgetSeconds, 480)
+        let deadline = LiveAPNsObservation.deadline(existing: nil, now: start)
+        XCTAssertEqual(deadline, 1_480)
+        XCTAssertEqual(
+            LiveAPNsObservation.deadline(existing: deadline, now: 1_100), deadline,
+            "observation deadline was refreshed"
+        )
+
+        var expiredPolls = 0
+        LiveAPNsObservation.finishPoll(now: deadline, deadline: deadline) { expiredPolls += 1 }
+        XCTAssertEqual(expiredPolls, 0, "expired callback scheduled another poll")
+
+        var activePolls = 0
+        LiveAPNsObservation.finishPoll(now: start, deadline: deadline) { activePolls += 1 }
+        XCTAssertEqual(activePolls, 1, "active observation did not re-arm")
+    }
+#endif
+
     func testWalletResetClearsBufferedAlertsButPreservesLegacyNote() async throws {
         let plugin = PushAlertsPlugin()
         let store = PushAlertsPendingStore.shared

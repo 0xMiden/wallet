@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { validateBuildRequest } from './create-receipt.mjs';
 
 const root = new URL('../../', import.meta.url);
@@ -43,10 +43,51 @@ test('iOS release signing requires the extension profile and exported bundle onl
   assert.match(workflow, /apple-profile\.py verify-ipa[\s\S]*?"\$\{verify_args\[@\]\}"/);
 });
 
-test('iOS release producer requests and verifies production APNs only for push-capable source', () => {
+test('Xcode selects the production APNs plist for the Wallet Release target only', () => {
+  const project = readFileSync(new URL('ios/App/App.xcodeproj/project.pbxproj', root), 'utf8');
+  assert.deepEqual([...project.matchAll(/CODE_SIGN_ENTITLEMENTS = (.+);/g)].map(match => match[1]), [
+    'App/App.entitlements',
+    'App/AppStore.entitlements',
+    'BreadMessagesExtension/BreadMessagesExtension.entitlements',
+    'BreadMessagesExtension/BreadMessagesExtension.entitlements'
+  ]);
+});
+
+test('the Wallet Release plist adds only the production push entitlement', () => {
+  const debug = readFileSync(new URL('ios/App/App/App.entitlements', root), 'utf8');
+  const releasePath = new URL('ios/App/App/AppStore.entitlements', root);
+  const release = existsSync(releasePath) ? readFileSync(releasePath, 'utf8') : '';
+  const productionApns = /<key>aps-environment<\/key>\s*<string>production<\/string>/;
+  const normalize = text => text.replace(/>\s+</g, '><').trim();
+  assert.match(release, productionApns, 'Release plist does not request production APNs');
+  assert.doesNotMatch(debug, /<key>aps-environment<\/key>/);
+  assert.equal(normalize(release.replace(productionApns, '')), normalize(debug));
+});
+
+test('the protected export verifies the native Release plist with fallback for older source', () => {
   const workflow = readFileSync(new URL('.github/workflows/build-store-artifacts.yml', root), 'utf8');
-  assert.match(workflow, /if \[\[ -f ios\/App\/App\/PushAlertsPlugin\.swift \]\]; then[\s\S]*?PlistBuddy -c 'Add :aps-environment string production' "\$entitlements"[\s\S]*?fi[\s\S]*?xcodebuild archive/);
-  assert.match(workflow, /verify_args=\(--entitlements "\$entitlements"\)/);
+  const signing = workflow.split('- name: Archive and export a signed device IPA without store upload')[1];
+  assert.match(signing, /entitlements=ios\/App\/App\/App\.entitlements/);
+  assert.match(
+    signing,
+    /if \[\[ -f ios\/App\/App\/PushAlertsPlugin\.swift && -f ios\/App\/App\/AppStore\.entitlements \]\]; then\s+entitlements=ios\/App\/App\/AppStore\.entitlements\s+elif /,
+    'protected export does not verify the Release plist'
+  );
+  assert.match(
+    signing,
+    /elif \[\[ -f ios\/App\/App\/PushAlertsPlugin\.swift \]\]; then[\s\S]*?PlistBuddy -c 'Add :aps-environment string production' "\$entitlements"[\s\S]*?fi[\s\S]*?xcodebuild archive/,
+    'historical push source does not inject production APNs'
+  );
+  assert.match(signing, /verify_args=\(--entitlements "\$entitlements"\)/);
+  const scripts = JSON.parse(readFileSync(new URL('package.json', root), 'utf8')).scripts;
+  assert.match(scripts['mobile:ios:release'], /-configuration Release/);
+  assert.match(scripts['mobile:ios:export'], /-exportOptionsPlist ios\/App\/ExportOptions\.plist/);
+  const localExport = readFileSync(new URL('ios/App/ExportOptions.plist', root), 'utf8');
+  assert.match(localExport, /<key>destination<\/key>\s*<string>upload<\/string>/);
+  assert.doesNotMatch(localExport, /<key>aps-environment<\/key>/);
+  const readme = readFileSync(new URL('README.md', root), 'utf8');
+  assert.match(readme, /\(scripts\/store-publishing\/README\.md\)/);
+  assert.doesNotMatch(readme, /Export IPA for App Store/);
 });
 
 test('publication remains the exact individual proof workflow and exposes optional request correlation', () => {
