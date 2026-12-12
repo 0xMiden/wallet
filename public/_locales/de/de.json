@@ -940,6 +940,7 @@
   "signatureSchemeSwitch": "Wechsel des Signaturschemas",
   "signatureSchemeViewProgress": "Fortschritt der Umschaltung anzeigen",
   "signatureSchemeSettingsDescription": "Verwalten Sie, wie Ihre Wallet-Schlüssel Miden-Transaktionen signieren.",
+  "signatureSchemeExplainer": "Ein Signaturverfahren ist die Mathematik, mit der deine Wallet-Schlüssel Transaktionen signieren. Es beweist, dass eine Transaktion von dir stammt und niemand sie verändert hat.",
   "signatureSchemePickerDescription": "Wählen Sie aus, wie Ihre Wallet-Schlüssel Miden-Transaktionen signieren.",
   "signatureSchemePostQuantum": "Post-Quanten-Signatur",
   "signatureSchemeFalconDescription": "Entwickelt, um Angriffen durch Quantencomputer standzuhalten.",

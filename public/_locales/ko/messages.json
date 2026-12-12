@@ -4370,6 +4370,10 @@
     "message": "지갑 키가 Miden 거래를 서명하는 방식을 관리하십시오.",
     "englishSource": "Manage how your Wallet keys sign Miden transactions."
   },
+  "signatureSchemeExplainer": {
+    "message": "서명 방식은 Wallet 키가 거래에 서명할 때 쓰는 수학적 방법입니다. 거래가 본인에게서 왔고 누구도 변경하지 않았음을 증명합니다.",
+    "englishSource": "A signature scheme is the math your Wallet keys use to sign transactions. It proves a transaction came from you and that no one changed it."
+  },
   "signatureSchemePickerDescription": {
     "message": "지갑 키가 Miden 거래를 서명하는 방식을 선택하십시오.",
     "englishSource": "Choose how your Wallet keys sign Miden transactions."

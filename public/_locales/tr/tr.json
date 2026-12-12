@@ -941,6 +941,7 @@
   "signatureSchemeSwitch": "İmza şemasını değiştirme",
   "signatureSchemeViewProgress": "Anahtar geçiş sürecini görüntüle",
   "signatureSchemeSettingsDescription": "Cüzdan anahtarlarınızın Miden işlemlerini nasıl imzaladığını yönetin.",
+  "signatureSchemeExplainer": "İmza şeması, Wallet anahtarlarınızın işlemleri imzalamak için kullandığı matematiktir. Bir işlemin sizden geldiğini ve kimsenin onu değiştirmediğini kanıtlar.",
   "signatureSchemePickerDescription": "Cüzdan anahtarlarınızın Miden işlemlerini nasıl imzalayacağını seçin.",
   "signatureSchemePostQuantum": "Kuantum sonrası imzalama",
   "signatureSchemeFalconDescription": "Kuantum bilgisayarların saldırılarına karşı dayanıklı olacak şekilde tasarlanmıştır.",

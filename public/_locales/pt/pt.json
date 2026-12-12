@@ -941,6 +941,7 @@
   "signatureSchemeSwitch": "Mudança do esquema de assinatura",
   "signatureSchemeViewProgress": "Ver o andamento da troca",
   "signatureSchemeSettingsDescription": "Gerencie como as chaves da sua carteira assinam as transações Miden.",
+  "signatureSchemeExplainer": "Um esquema de assinatura é a matemática que as chaves da sua Wallet usam para assinar transações. Ele prova que uma transação veio de você e que ninguém a alterou.",
   "signatureSchemePickerDescription": "Escolha como as chaves da sua carteira assinam as transações Miden.",
   "signatureSchemePostQuantum": "Assinatura pós-quântica",
   "signatureSchemeFalconDescription": "Projetado para resistir a ataques de computadores quânticos.",

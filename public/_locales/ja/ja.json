@@ -941,6 +941,7 @@
   "signatureSchemeSwitch": "署名方式の切り替え",
   "signatureSchemeViewProgress": "スイッチの進捗状況を確認する",
   "signatureSchemeSettingsDescription": "ウォレットの鍵がMidenトランザクションにどのように署名するかを管理してください。",
+  "signatureSchemeExplainer": "署名方式とは、Walletのキーが取引に署名するために使う数学の仕組みです。取引があなたからのものであり、誰にも改ざんされていないことを証明します。",
   "signatureSchemePickerDescription": "ウォレットの鍵がMidenトランザクションにどのように署名するかを選択してください。",
   "signatureSchemePostQuantum": "ポスト量子署名",
   "signatureSchemeFalconDescription": "量子コンピュータからの攻撃に耐えるよう設計されています。",

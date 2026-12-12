@@ -129,6 +129,7 @@ export default {
         'primary-orange-darker': brand('#3A4857', 'primary-orange-darker'),
         'primary-gray': '#656565',
         'title-ink': 'var(--ds-title-ink)',
+        'scheme-wash-ink': 'var(--scheme-wash-ink)',
         'border-card': 'var(--color-border)',
         'border-faint': '#BABABA33',
         'chip-bg': 'var(--color-chip-bg)',

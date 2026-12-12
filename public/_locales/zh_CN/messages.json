@@ -4370,6 +4370,10 @@
     "message": "管理您的钱包密钥如何对 Miden 交易进行签名。",
     "englishSource": "Manage how your Wallet keys sign Miden transactions."
   },
+  "signatureSchemeExplainer": {
+    "message": "签名方案是您的 Wallet 密钥用来签署交易的数学方法。它能证明交易来自您本人，且未被任何人篡改。",
+    "englishSource": "A signature scheme is the math your Wallet keys use to sign transactions. It proves a transaction came from you and that no one changed it."
+  },
   "signatureSchemePickerDescription": {
     "message": "选择您的钱包密钥如何对 Miden 交易进行签名。",
     "englishSource": "Choose how your Wallet keys sign Miden transactions."

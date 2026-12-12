@@ -941,6 +941,7 @@
   "signatureSchemeSwitch": "Cambiar el esquema de firma",
   "signatureSchemeViewProgress": "Ver el progreso del cambio",
   "signatureSchemeSettingsDescription": "Gestiona cómo las claves de tu monedero firman las transacciones de Miden.",
+  "signatureSchemeExplainer": "Un esquema de firma es la matemática que usan las claves de tu Wallet para firmar transacciones. Demuestra que una transacción viene de ti y que nadie la ha modificado.",
   "signatureSchemePickerDescription": "Elige cómo firman las claves de tu monedero las transacciones de Miden.",
   "signatureSchemePostQuantum": "Firma poscuántica",
   "signatureSchemeFalconDescription": "Diseñado para resistir ataques de ordenadores cuánticos.",

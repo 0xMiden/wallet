@@ -941,6 +941,7 @@
   "signatureSchemeSwitch": "Switch signature scheme",
   "signatureSchemeViewProgress": "View switch progress",
   "signatureSchemeSettingsDescription": "Manage how your Wallet keys sign Miden transactions.",
+  "signatureSchemeExplainer": "A signature scheme is the math your Wallet keys use to sign transactions. It proves a transaction came from you and that no one changed it.",
   "signatureSchemePickerDescription": "Choose how your Wallet keys sign Miden transactions.",
   "signatureSchemePostQuantum": "Post-quantum signing",
   "signatureSchemeFalconDescription": "Designed to resist attacks from quantum computers.",

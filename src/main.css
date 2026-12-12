@@ -1005,6 +1005,20 @@ body[data-home-band]::before {
     /* The brand CTA as a chunky key: an orange ring, a darker orange edge it stands on and a warm drop.
      * The accent is the same in both themes, so dark mode keeps these. */
     --ds-title-ink: #5c5c5c;
+    /* The Falcon card in the signature-scheme picker: a watercolour wash in one of the three pastel
+     * card colours (picked at random each time the picker opens), each as its base, a lighter pool and
+     * a deeper pool, under ink text. The same on both themes: the card is a painted object, not a
+     * surface, and white text falls under 3:1 on every pastel. */
+    --scheme-wash-blue: #91acc1;
+    --scheme-wash-blue-light: #b6c9d6;
+    --scheme-wash-blue-deep: #7593aa;
+    --scheme-wash-purple: #beacd2;
+    --scheme-wash-purple-light: #d6cae3;
+    --scheme-wash-purple-deep: #a491bd;
+    --scheme-wash-green: #a8bba3;
+    --scheme-wash-green-light: #c4d2c0;
+    --scheme-wash-green-deep: #8ea288;
+    --scheme-wash-ink: #3f3f3f;
     --ds-shadow-chunky-accent: 0 0 0 1.5px #d0662d, 0 2px 0 1.5px #b85a26, 0 8px 14px 1.5px rgba(184, 90, 38, 0.25);
     --ds-shadow-chunky-accent-pressed: 0 0 0 1.5px #d0662d, 0 0 0 1.5px #b85a26, 0 3px 6px rgba(184, 90, 38, 0.2);
     /* Status badge tones, drawn from the activity icon family (sage #99ac94 for received): opaque

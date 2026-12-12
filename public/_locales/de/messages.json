@@ -4371,6 +4371,10 @@
     "message": "Verwalten Sie, wie Ihre Wallet-Schlüssel Miden-Transaktionen signieren.",
     "englishSource": "Manage how your Wallet keys sign Miden transactions."
   },
+  "signatureSchemeExplainer": {
+    "message": "Ein Signaturverfahren ist die Mathematik, mit der deine Wallet-Schlüssel Transaktionen signieren. Es beweist, dass eine Transaktion von dir stammt und niemand sie verändert hat.",
+    "englishSource": "A signature scheme is the math your Wallet keys use to sign transactions. It proves a transaction came from you and that no one changed it."
+  },
   "signatureSchemePickerDescription": {
     "message": "Wählen Sie aus, wie Ihre Wallet-Schlüssel Miden-Transaktionen signieren.",
     "englishSource": "Choose how your Wallet keys sign Miden transactions."

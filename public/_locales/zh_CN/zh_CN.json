@@ -941,6 +941,7 @@
   "signatureSchemeSwitch": "切换签名方案",
   "signatureSchemeViewProgress": "查看切换进度",
   "signatureSchemeSettingsDescription": "管理您的钱包密钥如何对 Miden 交易进行签名。",
+  "signatureSchemeExplainer": "签名方案是您的 Wallet 密钥用来签署交易的数学方法。它能证明交易来自您本人，且未被任何人篡改。",
   "signatureSchemePickerDescription": "选择您的钱包密钥如何对 Miden 交易进行签名。",
   "signatureSchemePostQuantum": "后量子签名",
   "signatureSchemeFalconDescription": "旨在抵御量子计算机的攻击。",

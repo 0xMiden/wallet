@@ -4370,6 +4370,10 @@
     "message": "Gerencie como as chaves da sua carteira assinam as transações Miden.",
     "englishSource": "Manage how your Wallet keys sign Miden transactions."
   },
+  "signatureSchemeExplainer": {
+    "message": "Um esquema de assinatura é a matemática que as chaves da sua Wallet usam para assinar transações. Ele prova que uma transação veio de você e que ninguém a alterou.",
+    "englishSource": "A signature scheme is the math your Wallet keys use to sign transactions. It proves a transaction came from you and that no one changed it."
+  },
   "signatureSchemePickerDescription": {
     "message": "Escolha como as chaves da sua carteira assinam as transações Miden.",
     "englishSource": "Choose how your Wallet keys sign Miden transactions."

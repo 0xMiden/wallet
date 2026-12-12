@@ -4371,6 +4371,10 @@
     "message": "Gérez la manière dont les clés de votre portefeuille signent les transactions Miden.",
     "englishSource": "Manage how your Wallet keys sign Miden transactions."
   },
+  "signatureSchemeExplainer": {
+    "message": "Un schéma de signature est la méthode mathématique que les clés de votre Wallet utilisent pour signer les transactions. Il prouve qu’une transaction vient de vous et que personne ne l’a modifiée.",
+    "englishSource": "A signature scheme is the math your Wallet keys use to sign transactions. It proves a transaction came from you and that no one changed it."
+  },
   "signatureSchemePickerDescription": {
     "message": "Choisissez la manière dont les clés de votre portefeuille signent les transactions Miden.",
     "englishSource": "Choose how your Wallet keys sign Miden transactions."

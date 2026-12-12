@@ -4370,6 +4370,10 @@
     "message": "ウォレットの鍵がMidenトランザクションにどのように署名するかを管理してください。",
     "englishSource": "Manage how your Wallet keys sign Miden transactions."
   },
+  "signatureSchemeExplainer": {
+    "message": "署名方式とは、Walletのキーが取引に署名するために使う数学の仕組みです。取引があなたからのものであり、誰にも改ざんされていないことを証明します。",
+    "englishSource": "A signature scheme is the math your Wallet keys use to sign transactions. It proves a transaction came from you and that no one changed it."
+  },
   "signatureSchemePickerDescription": {
     "message": "ウォレットの鍵がMidenトランザクションにどのように署名するかを選択してください。",
     "englishSource": "Choose how your Wallet keys sign Miden transactions."

@@ -90,7 +90,7 @@ it('offers an illustrated choice and forwards the reviewed fee token through the
   expect(mockStartProcessor).toHaveBeenCalledTimes(1);
 });
 
-it('gives both available schemes the same card layout and uses theme ink for ECDSA', async () => {
+it('gives both available schemes the same card layout, theme ink for ECDSA and a pastel wash for Falcon', async () => {
   render(<CryptographySettings />);
   await openPicker();
 
@@ -111,7 +111,18 @@ it('gives both available schemes the same card layout and uses theme ink for ECD
     'min-[390px]:w-[62%]'
   ];
   expect(ecdsa?.querySelector('img')).toHaveClass(...artworkLayout);
-  expect(falcon?.querySelector('img')).toHaveClass(...artworkLayout);
+  // The painted falcon sits centred on the right, over a watercolour wash in one of three pastels.
+  expect(falcon?.querySelector('img')).toHaveClass(
+    'absolute',
+    'top-1/2',
+    'right-0',
+    'h-[86%]',
+    'w-1/2',
+    'object-contain'
+  );
+  expect(falcon).toHaveClass('text-scheme-wash-ink');
+  const wash = falcon?.querySelector('svg');
+  expect(wash?.getAttribute('style')).toMatch(/background-color: var\(--scheme-wash-(blue|purple|green)\)/);
   expect(card('SPHINCS+ signatureSchemeComingSoon')).toHaveClass('min-h-16', 'bg-fill', 'text-muted');
 });
 
@@ -139,7 +150,7 @@ it('shows Try Again for a failed Falcon quote and requests a fresh quote on retr
   render(<CryptographySettings />);
 
   const retry = await screen.findByRole('button', { name: 'tryAgain' });
-  expect(screen.getByTestId('signature-scheme-open')).toHaveTextContent('Falcon');
+  expect(screen.getByTestId('signature-scheme-current')).toHaveTextContent('Falcon');
   expect(screen.queryByText('signatureSchemeUnavailable')).not.toBeInTheDocument();
   expect(screen.queryByText('signatureSchemeAccountNotReady')).not.toBeInTheDocument();
   expect(mockSwitch).not.toHaveBeenCalled();
@@ -215,4 +226,16 @@ it('keeps the post-quantum badge when a Falcon quote fails', async () => {
   render(<WalletPostQuantumBadge account={guardianAccount} />);
 
   expect(await screen.findByTestId('wallet-pq-badge')).toBeVisible();
+});
+
+it('shows the current scheme large in the middle and explains a signature scheme behind the info button', async () => {
+  render(<CryptographySettings />);
+
+  expect(await screen.findByTestId('signature-scheme-current')).toHaveTextContent('ECDSA');
+  expect(screen.getByText('signatureSchemeEcdsaDescription')).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'signatureSchemeLabel' })).toBeInTheDocument();
+  expect(screen.queryByText('signatureSchemeSettingsDescription')).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: 'moreInfoAbout' }));
+  expect(await screen.findByText('signatureSchemeExplainer')).toBeInTheDocument();
 });

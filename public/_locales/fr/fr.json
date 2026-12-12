@@ -940,6 +940,7 @@
   "signatureSchemeSwitch": "Changer de schéma de signature",
   "signatureSchemeViewProgress": "Afficher la progression du changement de réseau",
   "signatureSchemeSettingsDescription": "Gérez la manière dont les clés de votre portefeuille signent les transactions Miden.",
+  "signatureSchemeExplainer": "Un schéma de signature est la méthode mathématique que les clés de votre Wallet utilisent pour signer les transactions. Il prouve qu’une transaction vient de vous et que personne ne l’a modifiée.",
   "signatureSchemePickerDescription": "Choisissez la manière dont les clés de votre portefeuille signent les transactions Miden.",
   "signatureSchemePostQuantum": "Signature post-quantique",
   "signatureSchemeFalconDescription": "Conçu pour résister aux attaques des ordinateurs quantiques.",

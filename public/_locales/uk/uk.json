@@ -941,6 +941,7 @@
   "signatureSchemeSwitch": "Зміна схеми підпису",
   "signatureSchemeViewProgress": "Переглянути хід перемикання",
   "signatureSchemeSettingsDescription": "Керуйте тим, як ключі вашого гаманця підписують транзакції Miden.",
+  "signatureSchemeExplainer": "Схема підпису — це математика, за допомогою якої ключі вашого Wallet підписують транзакції. Вона доводить, що транзакцію надіслали ви і ніхто її не змінив.",
   "signatureSchemePickerDescription": "Виберіть, як ключі вашого гаманця підписують транзакції Miden.",
   "signatureSchemePostQuantum": "Постквантове підписання",
   "signatureSchemeFalconDescription": "Розроблено для захисту від атак квантових комп’ютерів.",

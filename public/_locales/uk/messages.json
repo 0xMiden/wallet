@@ -4370,6 +4370,10 @@
     "message": "Керуйте тим, як ключі вашого гаманця підписують транзакції Miden.",
     "englishSource": "Manage how your Wallet keys sign Miden transactions."
   },
+  "signatureSchemeExplainer": {
+    "message": "Схема підпису — це математика, за допомогою якої ключі вашого Wallet підписують транзакції. Вона доводить, що транзакцію надіслали ви і ніхто її не змінив.",
+    "englishSource": "A signature scheme is the math your Wallet keys use to sign transactions. It proves a transaction came from you and that no one changed it."
+  },
   "signatureSchemePickerDescription": {
     "message": "Виберіть, як ключі вашого гаманця підписують транзакції Miden.",
     "englishSource": "Choose how your Wallet keys sign Miden transactions."

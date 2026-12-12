@@ -940,6 +940,7 @@
   "signatureSchemeSwitch": "Zmiana schematu podpisu",
   "signatureSchemeViewProgress": "Wyświetl postęp zmiany",
   "signatureSchemeSettingsDescription": "Zarządzaj sposobem, w jaki klucze Twojego portfela podpisują transakcje Miden.",
+  "signatureSchemeExplainer": "Schemat podpisu to matematyka, której klucze Twojego Walletu używają do podpisywania transakcji. Dowodzi, że transakcja pochodzi od Ciebie i nikt jej nie zmienił.",
   "signatureSchemePickerDescription": "Wybierz, w jaki sposób klucze Twojego portfela mają podpisywać transakcje Miden.",
   "signatureSchemePostQuantum": "Podpisywanie postkwantowe",
   "signatureSchemeFalconDescription": "Zaprojektowany tak, by wytrzymać ataki komputerów kwantowych.",

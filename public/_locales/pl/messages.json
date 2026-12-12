@@ -4371,6 +4371,10 @@
     "message": "Zarządzaj sposobem, w jaki klucze Twojego portfela podpisują transakcje Miden.",
     "englishSource": "Manage how your Wallet keys sign Miden transactions."
   },
+  "signatureSchemeExplainer": {
+    "message": "Schemat podpisu to matematyka, której klucze Twojego Walletu używają do podpisywania transakcji. Dowodzi, że transakcja pochodzi od Ciebie i nikt jej nie zmienił.",
+    "englishSource": "A signature scheme is the math your Wallet keys use to sign transactions. It proves a transaction came from you and that no one changed it."
+  },
   "signatureSchemePickerDescription": {
     "message": "Wybierz, w jaki sposób klucze Twojego portfela mają podpisywać transakcje Miden.",
     "englishSource": "Choose how your Wallet keys sign Miden transactions."
