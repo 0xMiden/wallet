@@ -36,7 +36,10 @@ interface GoogleServiceAccount {
 }
 
 class FcmCredentialResponseError extends Error {
-  constructor(description: string, readonly status: number) {
+  constructor(
+    description: string,
+    readonly status: number
+  ) {
     super(`${description}: ${status}`);
   }
 }
