@@ -2941,7 +2941,7 @@
   "predictionsInsufficientSpotBody": "Zlecenie wymaga $needed$, dostępne $available$.",
   "predictionsInsufficientSpotTitle": "Za mało Spot USDC",
   "predictionsInsufficientWalletUsdc": "Exceeds available wallet USDC balance.",
-  "predictionsInvalidLimitPrice": "Podaj cenę limit od 1¢ do 99¢.",
+  "predictionsInvalidLimitPrice": "Podaj cenę limit od $min$ do $max$.",
   "predictionsLimitPriceCents": "Cena limit (¢)",
   "predictionsLowDepthBody": "Tylko $filled$ udziałów widocznych w księdze.",
   "predictionsLowDepthTitle": "Niska głębokość księgi",

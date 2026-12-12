@@ -2940,7 +2940,7 @@
   "predictionsInsufficientSpotBody": "Требуется $needed$, доступно на споте $available$.",
   "predictionsInsufficientSpotTitle": "Недостаточно Spot USDC",
   "predictionsInsufficientWalletUsdc": "Exceeds available wallet USDC balance.",
-  "predictionsInvalidLimitPrice": "Введите лимитную цену от 1¢ до 99¢.",
+  "predictionsInvalidLimitPrice": "Введите лимитную цену от $min$ до $max$.",
   "predictionsLimitPriceCents": "Лимит цены (¢)",
   "predictionsLowDepthBody": "В стакане видно только $filled$ долей.",
   "predictionsLowDepthTitle": "Низкая глубина стакана",

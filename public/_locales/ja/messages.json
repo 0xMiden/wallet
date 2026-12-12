@@ -13820,8 +13820,16 @@
     "englishSource": "Exceeds available wallet USDC balance."
   },
   "predictionsInvalidLimitPrice": {
-    "message": "指値価格は 1¢ ～ 99¢ の間で入力してください。",
-    "englishSource": "Enter a limit price between 1¢ and 99¢."
+    "message": "指値価格は $min$ ～ $max$ の間で入力してください。",
+    "englishSource": "Enter a limit price between $min$ and $max$.",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      },
+      "max": {
+        "content": "$2"
+      }
+    }
   },
   "predictionsLimitPriceCents": {
     "message": "指値価格 (¢)",

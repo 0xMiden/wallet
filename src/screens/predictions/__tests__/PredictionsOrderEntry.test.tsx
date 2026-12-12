@@ -30,8 +30,7 @@ jest.mock('react-i18next', () => ({
         'amount' in vars ||
         'filled' in vars ||
         'pct' in vars ||
-        'min' in vars ||
-        'max' in vars)
+        (k === 'predictionsInvalidLimitPrice' && ('min' in vars || 'max' in vars)))
         ? `${k}:${JSON.stringify(vars)}`
         : k,
     i18n: { resolvedLanguage: 'en' }

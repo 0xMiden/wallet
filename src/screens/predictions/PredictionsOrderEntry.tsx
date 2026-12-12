@@ -30,7 +30,7 @@ import {
   computeOutcomeMarketLimitCap,
   estimateBookDepthFill
 } from 'lib/predictions/math';
-import { quantizeOutcomePrice } from 'lib/predictions/precision';
+import { formatPredictionsDecimal, quantizeOutcomePrice } from 'lib/predictions/precision';
 import { usePredictionsStore } from 'lib/predictions/store';
 import type { PredictionOrderTif, PredictionSideIndex } from 'lib/predictions/types';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error-contract';
@@ -39,6 +39,7 @@ import { navigate, useLocation } from 'lib/woozie';
 
 import {
   formatCentStep,
+  formatOutcomeBookCents,
   formatOutcomeCents,
   formatProbabilityPct,
   formatScalarValue,
@@ -50,9 +51,17 @@ import { usePredictionsRuntime } from './usePredictionsRuntime';
 type OrderAction = 'buy' | 'sell';
 type OrderTypeMode = 'market' | 'limit';
 
-function pxToClampedCents(px: number): string {
-  return String(Math.min(99, Math.max(1, Math.round(px * 100))));
+const MIN_LIMIT_PRICE = '0.00001';
+const MAX_LIMIT_PRICE = '0.99999';
+
+function priceToCents(px: string | null): string | null {
+  if (!px) return null;
+  const price = new BigNumber(px);
+  return price.isFinite() && price.gt(0) && price.lt(1) ? formatPredictionsDecimal(price.times(100)) : null;
 }
+
+const MIN_LIMIT_CENTS = formatPredictionsDecimal(new BigNumber(MIN_LIMIT_PRICE).times(100));
+const MAX_LIMIT_CENTS = formatPredictionsDecimal(new BigNumber(MAX_LIMIT_PRICE).times(100));
 
 export interface PredictionsOrderEntryProps {
   outcomeId: number;
@@ -103,13 +112,7 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
   const [action, setAction] = useState<OrderAction>(initialAction);
   const [side, setSide] = useState<PredictionSideIndex>(initialSide);
   const [orderType, setOrderType] = useState<OrderTypeMode>(initialPx ? 'limit' : 'market');
-  const [limitCentsInput, setLimitCentsInput] = useState(() => {
-    const parsed = Number(initialPx);
-    if (initialPx && Number.isFinite(parsed) && parsed > 0 && parsed < 1) {
-      return pxToClampedCents(parsed);
-    }
-    return '50';
-  });
+  const [limitCentsInput, setLimitCentsInput] = useState(() => priceToCents(initialPx) ?? '50');
   const [sharesInput, setSharesInput] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [errorId, setErrorId] = useState<UserErrorId | null>(null);
@@ -172,17 +175,17 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
     const hadSeededBefore = seededLimitKeyRef.current !== null;
     if (initialPx && side === initialSide) {
       seededLimitKeyRef.current = seedKey;
-      const parsed = Number(initialPx);
-      if (hadSeededBefore && Number.isFinite(parsed) && parsed > 0 && parsed < 1) {
-        setLimitCentsInput(pxToClampedCents(parsed));
+      const cents = priceToCents(initialPx);
+      if (hadSeededBefore && cents !== null) {
+        setLimitCentsInput(cents);
       }
       return;
     }
     if (!outcome) return;
-    const refPx = side === 0 ? Number(outcome.yesPx) : Number(outcome.noPx);
-    if (Number.isFinite(refPx) && refPx > 0 && refPx < 1) {
+    const cents = priceToCents(side === 0 ? outcome.yesPx : outcome.noPx);
+    if (cents !== null) {
       seededLimitKeyRef.current = seedKey;
-      setLimitCentsInput(pxToClampedCents(refPx));
+      setLimitCentsInput(cents);
     }
   }, [initialPx, initialSide, outcome, seedKey, side]);
 
@@ -217,15 +220,17 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
     return Number.isFinite(num) && num > 0 && num < 1 ? raw! : '0.5';
   }, [outcome, side]);
 
-  const limitCentsNum = Number(limitCentsInput);
-  const invalidLimitPrice =
-    orderType === 'limit' && (!Number.isFinite(limitCentsNum) || limitCentsNum < 1 || limitCentsNum > 99);
-
-  const parsedLimitPx = useMemo(() => {
-    const cents = Number(limitCentsInput);
-    if (!Number.isFinite(cents) || cents <= 0 || cents >= 100) return '0.5';
-    return quantizeOutcomePrice(cents / 100, action === 'buy' ? 'up' : 'down');
+  const exactLimitPx = useMemo(() => {
+    const cents = new BigNumber(limitCentsInput);
+    if (!cents.isFinite()) return null;
+    const price = cents.div(100);
+    const up = quantizeOutcomePrice(price, 'up');
+    const down = quantizeOutcomePrice(price, 'down');
+    if (up !== down || !new BigNumber(up).times(100).eq(cents)) return null;
+    return action === 'buy' ? up : down;
   }, [action, limitCentsInput]);
+  const invalidLimitPrice = orderType === 'limit' && exactLimitPx === null;
+  const parsedLimitPx = exactLimitPx ?? '0.5';
 
   // Market cap for IOC orders includes slippage cushion; limit uses exact limit price
   const marketBestRef = relevantLevels[0]?.px ?? refMidPx;
@@ -306,8 +311,9 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
   };
 
   const handleStepCents = (delta: number) => {
-    const cur = Number(limitCentsInput) || 50;
-    const next = String(Math.min(99, Math.max(1, cur + delta)));
+    const current = new BigNumber(limitCentsInput);
+    const stepped = (current.isFinite() ? current : new BigNumber(50)).plus(delta);
+    const next = formatPredictionsDecimal(BigNumber.min(MAX_LIMIT_CENTS, BigNumber.max(MIN_LIMIT_CENTS, stepped)));
     editedLimitByKeyRef.current.set(seedKey, next);
     setLimitCentsInput(next);
   };
@@ -547,9 +553,9 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
             />
             <input
               type="number"
-              min={1}
-              max={99}
-              step={1}
+              min={MIN_LIMIT_CENTS}
+              max={MAX_LIMIT_CENTS}
+              step="any"
               value={limitCentsInput}
               onChange={e => {
                 editedLimitByKeyRef.current.set(seedKey, e.target.value);
@@ -633,7 +639,12 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
       </Card>
 
       {invalidLimitPrice && (
-        <ErrorLine errorId="predictionsOrderValidationError">{t('predictionsInvalidLimitPrice')}</ErrorLine>
+        <ErrorLine errorId="predictionsOrderValidationError">
+          {t('predictionsInvalidLimitPrice', {
+            min: formatOutcomeBookCents(MIN_LIMIT_PRICE, locale),
+            max: formatOutcomeBookCents(MAX_LIMIT_PRICE, locale)
+          })}
+        </ErrorLine>
       )}
       {!invalidLimitPrice && insufficientShares && (
         <ErrorLine errorId="predictionsOrderValidationError">{t('predictionsInsufficientSharesError')}</ErrorLine>
@@ -693,7 +704,7 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
       >
         <div className="flex items-center justify-between">
           <span className="text-muted">{t('predictionsEstFillPrice')}</span>
-          <span className="font-semibold text-ink">{formatOutcomeCents(execPxStr, locale)}</span>
+          <span className="font-semibold text-ink">{formatOutcomeBookCents(execPxStr, locale)}</span>
         </div>
 
         <div className="flex items-center justify-between">

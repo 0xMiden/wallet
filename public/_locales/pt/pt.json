@@ -2938,7 +2938,7 @@
   "predictionsInsufficientSpotBody": "A ordem requer $needed$, saldo disponível é $available$.",
   "predictionsInsufficientSpotTitle": "USDC Spot insuficiente",
   "predictionsInsufficientWalletUsdc": "Exceeds available wallet USDC balance.",
-  "predictionsInvalidLimitPrice": "Insira um preço limite entre 1¢ e 99¢.",
+  "predictionsInvalidLimitPrice": "Insira um preço limite entre $min$ e $max$.",
   "predictionsLimitPriceCents": "Preço limite (¢)",
   "predictionsLowDepthBody": "Apenas $filled$ cotas visíveis no livro.",
   "predictionsLowDepthTitle": "Baixa profundidade",

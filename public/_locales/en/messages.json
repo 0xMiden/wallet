@@ -13820,8 +13820,16 @@
     "englishSource": "Exceeds available wallet USDC balance."
   },
   "predictionsInvalidLimitPrice": {
-    "message": "Enter a limit price between 1¢ and 99¢.",
-    "englishSource": "Enter a limit price between 1¢ and 99¢."
+    "message": "Enter a limit price between $min$ and $max$.",
+    "englishSource": "Enter a limit price between $min$ and $max$.",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      },
+      "max": {
+        "content": "$2"
+      }
+    }
   },
   "predictionsLimitPriceCents": {
     "message": "Limit price (cents)",
