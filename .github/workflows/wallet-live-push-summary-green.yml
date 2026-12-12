@@ -1,0 +1,40 @@
+name: Wallet release push summary qualification
+on:
+  push:
+    branches: [ci/wallet-live-push-summary-green]
+permissions:
+  contents: read
+jobs:
+  qualification:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 999236bb98afd2ed674ccef080adc79c169c6e73
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Verify exact qualification source
+        run: test "$(git rev-parse HEAD)" = 999236bb98afd2ed674ccef080adc79c169c6e73
+      - name: Verify the release workflow and receipt summary suite
+        run: node --test scripts/ci/release-e2e-gate.test.mjs scripts/ci/e2e-live-push.test.mjs
+      - name: Verify the summary assertion detects the wrong SHA field
+        run: |
+          fixture_dir=$(mktemp -d "$RUNNER_TEMP/push-summary.XXXXXX")
+          cp scripts/ci/release-e2e-gate.mjs scripts/ci/release-e2e-gate.test.mjs "$fixture_dir/"
+          node --input-type=module - "$fixture_dir/release-e2e-gate.mjs" <<'NODE'
+          import assert from 'node:assert/strict';
+          import fs from 'node:fs';
+          const path = process.argv[2];
+          const source = fs.readFileSync(path, 'utf8');
+          const expected = 'const observedSha = entry.run.testedSha ?? entry.run.headSha;';
+          assert.equal(source.split(expected).length, 2);
+          fs.writeFileSync(path, source.replace(expected, 'const observedSha = entry.run.headSha;'));
+          NODE
+          result=0
+          node --test --test-name-pattern 'dispatches a release tag' "$fixture_dir/release-e2e-gate.test.mjs" > "$RUNNER_TEMP/summary-mutation.log" 2>&1 || result=$?
+          cat "$RUNNER_TEMP/summary-mutation.log"
+          test "$result" -eq 1
+          test "$(grep -Fc 'live push summary must show tested source' "$RUNNER_TEMP/summary-mutation.log")" -eq 3
