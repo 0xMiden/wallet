@@ -1,32 +1,15 @@
-import {
-  Dispatch,
-  SetStateAction,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore
-} from 'react';
+import { Dispatch, SetStateAction, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import isEqual from 'fast-deep-equal';
 import { mutate as mutateCache, useSWRConfig } from 'swr';
 
-import { createListenerSet } from 'lib/listener-set';
 import { isExtension } from 'lib/platform';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
 import { onStorageCleared } from 'lib/storage-cleared';
 import { useRetryableSWR } from 'lib/swr';
 
-/** What `useStorage`'s setter committed: the value written and the sequence captured when that write was issued. */
-export type StorageCommit<T> = { sequence: number; value: T };
-
 /** The setter rejects when the write fails, so a caller that does not await it must catch. */
-export function useStorage<T = any>(
-  key: string,
-  fallback?: T,
-  onCommit?: (commit: StorageCommit<T>) => void
-): [T, (val: SetStateAction<T>) => Promise<void>] {
+export function useStorage<T = any>(key: string, fallback?: T): [T, (val: SetStateAction<T>) => Promise<void>] {
   const { data } = useRetryableSWR<T | null>(key, readThrough<T>, {
     suspense: true,
     revalidateOnFocus: false,
@@ -41,33 +24,12 @@ export function useStorage<T = any>(
       // The base is the cache, which holds the newest value that landed from any writer; the rendered value can lag it.
       const current: T = cache.get(key)?.data ?? fallback;
       const next = isUpdater(val) ? val(current) : val;
-      const sequence = await writeToStorage(key, next);
-      onCommit?.({ sequence, value: next });
+      await putToStorage(key, next);
     },
-    [cache, key, fallback, onCommit]
+    [cache, key, fallback]
   );
 
   return useMemo(() => [value, setValue], [value, setValue]);
-}
-
-/**
- * Non-suspending reactive reader sharing the same numbered cache (`readThrough` / `putToStorage` / `onStorageChanged`)
- * as `useStorage`, safe for surfaces without a Suspense boundary or where suspending would hide UI. On the extension,
- * passing `unresolvedFallback` keeps it until a settled value is numbered after the change listener attaches, and
- * while the newest read failed. A confirmed absence is `fallback`.
- */
-export function useNonSuspendingStorage<T = any>(key: string, fallback: T, unresolvedFallback?: T): T {
-  const observe = unresolvedFallback !== undefined && isExtension();
-  const snapshot = () => storageSnapshot(key, observe);
-  const state = useSyncExternalStore(subscribeStorageState, snapshot, snapshot);
-  const awaiting = state === 'needs-observation';
-  const options = { suspense: false, revalidateOnFocus: false, revalidateOnReconnect: false };
-  // The confirming read is on a separate SWR key so a raw suspending reader cannot consume its retry.
-  const { data } = useRetryableSWR<T | null>(key, awaiting ? null : readThrough<T>, options);
-  const observationKey: ObservedStorageKey | null = awaiting ? [OBSERVED_STORAGE_READ, key] : null;
-  useRetryableSWR<T | null, unknown, typeof observationKey>(observationKey, readAttached<T>, options);
-  if (state !== 'ready' || data === undefined) return unresolvedFallback ?? fallback;
-  return data ?? fallback;
 }
 
 // A stored value is never a function, so a function is SetStateAction's updater form.
@@ -175,44 +137,11 @@ export async function fetchFromStorage<T = unknown>(key: string): Promise<T | nu
   }
 }
 
-// Every storage operation on a key takes a number when this page issues or receives it (a read, a wipe's re-read
-// included, a putToStorage write, a change event), and the cache keeps the value of the highest-numbered one that
-// succeeded. A failed read does not erase the cached value, and an older success still settles.
-// `useNonSuspendingStorage` withholds a failed read until a newer success settles. On the extension, a caller that
-// passed `unresolvedFallback` also withholds every value numbered at or before the change listener installed.
-// Issue order is storage order, since each backend runs a page's calls in call order.
-// The install records `lastSeq` as `attachmentBoundary`, which starts unreachable, so attaching confirms nothing
-// already issued. A later read, observed change or write settles through the same highest-number rule and, the
-// first time a key crosses that boundary, notifies the same store a cleared failure notifies.
+// The cache holds the highest-numbered successful operation. Failure leaves the existing value in place.
 let lastSeq = 0;
-// Unreachable until the extension change listener installs. A confirming sequence is strictly newer than this.
-let attachmentBoundary = Number.POSITIVE_INFINITY;
-// Per key, the number of the operation whose value the cache entry holds.
 const appliedSeq = new Map<string, number>();
-// Per key, the number of the newest operation issued, settled or not. A clear reread and a privacy read apply only
-// while theirs is still this number.
+// Track writes separately so a clear reread ignores a write issued after it starts.
 const issuedSeq = new Map<string, number>();
-// Per key, the number of the newest read that failed. A newer success deletes it.
-const failedSeq = new Map<string, number>();
-const { subscribe: subscribeStorageState, notify: notifyStorageState } = createListenerSet();
-
-const readFailed = (key: string): boolean => (failedSeq.get(key) ?? 0) > (appliedSeq.get(key) ?? 0);
-const isPastAttachment = (key: string): boolean => (appliedSeq.get(key) ?? 0) > attachmentBoundary;
-
-type StorageSnapshot = 'needs-observation' | 'read-failed' | 'ready';
-
-function storageSnapshot(key: string, observe: boolean): StorageSnapshot {
-  if (observe && !isPastAttachment(key)) return 'needs-observation';
-  if (readFailed(key)) return 'read-failed';
-  return 'ready';
-}
-
-// Recorded only when this read is newer than the cached value and any failure already recorded.
-function recordReadFailure(key: string, seq: number) {
-  if (seq <= (appliedSeq.get(key) ?? 0) || seq <= (failedSeq.get(key) ?? 0)) return;
-  failedSeq.set(key, seq);
-  notifyStorageState();
-}
 
 // The keys a storage hook or a preload has read, each marked when its read is issued. The cache holds only these: an
 // operation on any other key takes a number and settles nothing, so a realm with no reader never touches SWR.
@@ -241,14 +170,9 @@ export function storageSequenceCurrent(key: string, sequence: number): boolean {
 // uncached one, which suspends every reader of the key.
 function settle(key: string, seq: number, value: unknown) {
   if (!cachedKeys.has(key) || seq <= (appliedSeq.get(key) ?? 0)) return;
-  const crossed = seq > attachmentBoundary && !isPastAttachment(key);
   appliedSeq.set(key, seq);
   const next = value ?? null;
   void mutateCache(key, (cached: unknown) => (isEqual(cached, next) ? cached : next), { revalidate: false });
-  const recorded = failedSeq.get(key);
-  const cleared = recorded !== undefined && seq > recorded;
-  if (cleared) failedSeq.delete(key);
-  if (crossed || cleared) notifyStorageState();
 }
 
 const ignoreFailedWrite = () => {};
@@ -266,8 +190,6 @@ function listenForChanges(): Promise<void> | undefined {
         if (areaName !== 'local') return;
         for (const [key, change] of Object.entries(changes)) settle(key, begin(), change.newValue);
       });
-      // Operations already numbered sit on this boundary or below it, so the install confirms none of them.
-      attachmentBoundary = lastSeq;
       changeListener = 'attached';
     })
     .catch(error => {
@@ -277,23 +199,8 @@ function listenForChanges(): Promise<void> | undefined {
   return changeListener;
 }
 
-// One SWR key per storage key, distinct from the raw key `useStorage` reads, so the two never dedupe.
-const OBSERVED_STORAGE_READ = 'storage-observed';
-type ObservedStorageKey = readonly [typeof OBSERVED_STORAGE_READ, string];
-
-// The strict reader's bounded retry. After the shared attach attempt, no listener rejects and SWR retries; an
-// attached listener runs the numbered read, which settles the raw cache. A sequence above the boundary confirms it
-// and the hook drops this fetcher for ordinary raw-key revalidation.
-async function readAttached<T>([, key]: ObservedStorageKey): Promise<T | null> {
-  const attaching = listenForChanges();
-  if (attaching) await attaching;
-  if (changeListener !== 'attached') throw new Error('storage listener is not attached');
-  return readThrough<T>(key);
-}
-
 // SWR keeps a fetch result only when no mutate touched the key after the fetch began. Here one always did: this
 // read's own settle, or the newer operation that outnumbered it, so the cache only ever takes settle's value.
-// A strict reader treats this settle as confirmation only when `seq` is above the attachment boundary.
 async function readThrough<T>(key: string): Promise<T | null> {
   // Marked before the read is issued, so a write that lands while the read is in flight settles too.
   cachedKeys.add(key);
@@ -305,14 +212,9 @@ async function readThrough<T>(key: string): Promise<T | null> {
   const attaching = listenForChanges();
   if (attaching) await attaching;
   const seq = begin();
-  try {
-    const value = await fetchFromStorage<T>(key);
-    settle(key, seq, value);
-    return value;
-  } catch (error) {
-    recordReadFailure(key, seq);
-    throw error;
-  }
+  const value = await fetchFromStorage<T>(key);
+  settle(key, seq, value);
+  return value;
 }
 
 /**
@@ -357,9 +259,7 @@ export function registerStorageReread(reread: () => Promise<void>): void {
 /**
  * After a wipe of the key-value store: re-reads every key a storage hook or a preload has read, through the numbered
  * read path, so each reader mounted afterwards renders what storage holds now, and awaits every registered re-read.
- * A failed re-read keeps the cached value, logs, and never rejects, and `useNonSuspendingStorage` withholds it for a
- * reader already mounted or mounted afterward until a newer success. An extension reader that passed
- * `unresolvedFallback` also withholds a value numbered at or before the listener attached.
+ * A failed re-read keeps the cached value, logs, and never rejects.
  */
 export async function rereadStorageCache(): Promise<void> {
   const logFailure = (error: unknown) => console.warn('[storage] re-read after a wipe failed:', error);
@@ -375,14 +275,9 @@ export async function rereadStorageCache(): Promise<void> {
  * bypasses the cache, which then stays stale on mobile and desktop, where no change event reaches it.
  */
 export async function putToStorage<T = any>(key: string, value: T): Promise<void> {
-  await writeToStorage(key, value);
-}
-
-async function writeToStorage<T>(key: string, value: T): Promise<number> {
   const seq = issueStorageSequence(key);
   await getStorageProvider().set({ [key]: value });
   settle(key, seq, value);
-  return seq;
 }
 
 // Each turn name's chain in this realm, used only without Web Locks (iOS before 15.4, older macOS web views), where

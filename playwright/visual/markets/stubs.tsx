@@ -892,11 +892,8 @@ export const putToStorage = async <T,>(key: string, value: T): Promise<void> => 
   memStorage.set(key, value);
 };
 export const inStorageTurn = async <T,>(_key: string, fn: () => Promise<T>): Promise<T> => fn();
-export const storageSequenceCurrent = (_key: string, sequence: number): boolean => sequence === 0;
 export const onStorageChanged = () => () => undefined;
 export const registerStorageReread = () => undefined;
-export const useNonSuspendingStorage = <T,>(key: string, fallback: T): T =>
-  (memStorage.get(key) as T | undefined) ?? fallback;
 
 // --- Miden Front, Balances, Swap Tokens, Prices, TokenList ---
 export const useAccount = () => ({ publicKey: ACCOUNT_PUB, name: 'Main Wallet' });
@@ -1039,7 +1036,7 @@ export const useSetNetworkId = () => () => undefined;
 export const useAllAccounts = () => [{ publicKey: ACCOUNT_PUB, name: 'Main Wallet' }];
 export const request = async () => ({});
 export const useStorage = <T,>(key: string, fallback: T) =>
-  [useNonSuspendingStorage(key, fallback), async () => undefined] as const;
+  [(memStorage.get(key) as T | undefined) ?? fallback, async () => undefined] as const;
 export const useLocalStorage = <T,>(_k: string, fallback: T) => [fallback, () => undefined] as const;
 export const readLocalStorage = () => null;
 export const writeLocalStorage = () => undefined;

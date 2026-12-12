@@ -351,7 +351,6 @@ jest.mock('lib/miden/front/storage', () => ({
   ...jest.requireActual('lib/miden/front/storage'),
   fetchFromStorage: jest.fn(),
   putToStorage: jest.fn(),
-  useNonSuspendingStorage: jest.fn((_key: string, fallback: unknown) => fallback),
   onStorageChanged: jest.fn(() => () => {}),
   registerStorageReread: jest.fn()
 }));

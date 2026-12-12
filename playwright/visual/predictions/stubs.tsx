@@ -568,7 +568,6 @@ export const putToStorage = async () => undefined;
 export const onStorageChanged = () => () => undefined;
 export const registerStorageReread = () => undefined;
 export const inStorageTurn = async <T,>(_key: string, fn: () => Promise<T>): Promise<T> => fn();
-export const useNonSuspendingStorage = <T,>(_key: string, fallback: T): T => fallback;
 
 export const getStorageProvider = () => ({
   get: async () => ({}),
