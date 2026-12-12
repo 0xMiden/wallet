@@ -30,11 +30,11 @@ const SOURCE_OF_TRUTH = path.join(ROOT, 'public/_locales/en/en.json');
 const KNOWN_MISSING = new Set<string>();
 
 /**
- * A `t('someKey')` call with a literal key. Dynamic keys (`t(variable)`,
- * `t(`x${y}`)`) are out of reach of a static check and are simply not matched;
- * this is a floor on coverage, not a ceiling.
+ * A `t('someKey')` or `getMessage('someKey')` call with a literal key. Dynamic keys
+ * (`t(variable)`, `t(`x${y}`)`) are out of reach of a static check and are simply
+ * not matched; this is a floor on coverage, not a ceiling.
  */
-const LITERAL_T_CALL = /\bt\(\s*['"`]([A-Za-z][A-Za-z0-9_]*)['"`]/g;
+const LITERAL_T_CALL = /\b(?:t|getMessage)\(\s*['"`]([A-Za-z][A-Za-z0-9_]*)['"`]/g;
 
 /**
  * A key handed over as data for a later `t(key)`: a `titleKey` / `bodyKey` string
@@ -74,6 +74,12 @@ describe('translation keys used by the UI exist in en.json', () => {
   // while checking nothing at all.
   it('finds the keys the UI asks for', () => {
     expect(requestedKeys.size).toBeGreaterThan(200);
+  });
+
+  it('finds the keys asked for through getMessage, not only t', () => {
+    // The extension Options page reads its strings with `getMessage`; a key it asked for was
+    // missing from en.json and rendered an empty heading while this check matched `t(` only.
+    expect(requestedKeys.get('resetExtension')).toContain('src/options.tsx');
   });
 
   it('finds the keys passed as data, in both syntaxes', () => {
