@@ -34,6 +34,24 @@ class ProfileTests(unittest.TestCase):
     def test_valid_store_profile_binds_installed_distribution_certificate(self):
         self.assertEqual(PROFILE.validate_profile(valid(), IDENTITIES, NOW), valid()['UUID'])
 
+    def test_manually_created_app_store_profile_is_accepted_for_pinned_export(self):
+        profile = {**valid(), 'Name': 'Bread Wallet App Store Push', 'IsXcodeManaged': False}
+        profile['Entitlements']['beta-reports-active'] = True
+        self.assertEqual(PROFILE.validate_profile(profile, IDENTITIES, NOW), profile['UUID'])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            PROFILE.install_profile(b'approved-cms', profile, IDENTITIES, directory, directory / 'profiles', NOW)
+            options = PROFILE.export_options(directory)
+            self.assertEqual(options['signingStyle'], 'manual')
+            self.assertEqual(options['provisioningProfiles'], {PROFILE.BUNDLE: profile['UUID']})
+            self.assertEqual(options['destination'], 'export')
+
+        for store_entitlement in (False, 1, None):
+            profile['Entitlements']['beta-reports-active'] = store_entitlement
+            with self.subTest(store_entitlement=store_entitlement), self.assertRaises(ValueError):
+                PROFILE.validate_profile(profile, IDENTITIES, NOW)
+
     def test_exported_signing_requires_the_installed_profile_record_certificate_and_capabilities(self):
         profile = valid()
         expected = {'com.apple.developer.associated-domains': ['applinks:fixture.example'],
