@@ -4,7 +4,7 @@ import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 const mockNavigate = jest.fn();
-jest.mock('lib/woozie', () => ({ navigate: (to: string) => mockNavigate(to) }));
+jest.mock('lib/woozie', () => ({ navigate: (to: string) => mockNavigate(to), useLocation: () => ({ search: '' }) }));
 
 const mockIntercomRequest = jest.fn();
 jest.mock('lib/store', () => ({
@@ -12,8 +12,10 @@ jest.mock('lib/store', () => ({
 }));
 
 const mockCreateClaimHistorySpentLookup = jest.fn();
+const mockListClaimablePacketSlotIndices = jest.fn(async (..._args: unknown[]) => [1]);
 jest.mock('lib/miden/claim-links/transport', () => ({
-  createClaimHistorySpentLookup: (network: string) => mockCreateClaimHistorySpentLookup(network)
+  createClaimHistorySpentLookup: (network: string) => mockCreateClaimHistorySpentLookup(network),
+  listClaimablePacketSlotIndices: (...args: unknown[]) => mockListClaimablePacketSlotIndices(...args)
 }));
 
 const mockUnstageIMessagePacket = jest.fn<Promise<boolean>, [string]>(async () => true);
@@ -53,12 +55,14 @@ jest.mock('./ShareRedPacketSheet', () => ({
   ShareRedPacketSheet: ({
     open,
     shareUrls,
+    availableSlotIndices,
     amount,
     decimals,
     symbol
   }: {
     open: boolean;
     shareUrls: string[];
+    availableSlotIndices?: readonly number[];
     amount?: bigint;
     decimals?: number;
     symbol?: string;
@@ -66,6 +70,7 @@ jest.mock('./ShareRedPacketSheet', () => ({
     open ? (
       <div
         data-testid="mock-share-sheet"
+        data-available-gifts={availableSlotIndices?.join(',')}
         data-amount={amount?.toString() ?? ''}
         data-decimals={decimals === undefined ? '' : String(decimals)}
         data-symbol={symbol ?? ''}
@@ -188,6 +193,26 @@ describe('RedPacketsScreen', () => {
     mockSyncClaimPacketStatuses.mockResolvedValue(PACKETS);
   });
 
+  it('shows a pending received claim without presenting its tentative gift amount', async () => {
+    const packet = PACKETS[1]!;
+    const pendingPacket: IClaimPacketRecord = {
+      ...packet,
+      mode: 'group',
+      slotCount: 3,
+      totalAmount: '7000000',
+      slots: [{ ...packet.slots[0]!, amount: '7000000', status: 'pending', txId: 'tx-pending-claim' }]
+    };
+    mockReconcileStoredClaimPackets.mockResolvedValue([pendingPacket]);
+    mockSyncClaimPacketStatuses.mockResolvedValue([pendingPacket]);
+
+    render(<RedPacketsScreen />);
+    fireEvent.click(screen.getByTestId('red-packets-tab-received'));
+
+    const card = await screen.findByTestId('packet-card-pack-rx-1');
+    expect(card).toHaveTextContent('pending:');
+    expect(card).not.toHaveTextContent(/7\s*MIDEN/);
+  });
+
   it('refreshes reclaim availability while the screen is open', async () => {
     jest.useFakeTimers();
     try {
@@ -201,7 +226,7 @@ describe('RedPacketsScreen', () => {
         jest.advanceTimersByTime(30_000);
       });
       expect(screen.queryByTestId('reclaim-packet-pack-sent-1')).toBeInTheDocument();
-      expect(mockUnstageIMessagePacket).toHaveBeenCalledTimes(1);
+      expect(mockUnstageIMessagePacket).not.toHaveBeenCalled();
     } finally {
       jest.useRealTimers();
     }
@@ -266,7 +291,7 @@ describe('RedPacketsScreen', () => {
         finishChain(PACKETS);
       });
     }
-    expect(mockUnstageIMessagePacket).toHaveBeenCalledWith('pack-sent-1');
+    expect(mockUnstageIMessagePacket).not.toHaveBeenCalled();
   });
 
   it('lists sent & received packets, loads Vault secret for Share, and submits permissionless Reclaim', async () => {
@@ -307,6 +332,33 @@ describe('RedPacketsScreen', () => {
     expect(mockNavigate).toHaveBeenCalledWith('/red-packets/claim');
   });
 
+  it('offers only the original indices of gifts without a pending claim', async () => {
+    const stored = PACKETS[0]!;
+    const available = { ...stored.slots[1]!, status: 'unclaimed' } satisfies IClaimPacketRecord['slots'][number];
+    const packet: IClaimPacketRecord = {
+      ...stored,
+      mode: 'individual',
+      slots: [{ ...stored.slots[0]!, status: 'pending', txId: 'tx-queued-claim' }, available]
+    };
+    mockListClaimablePacketSlotIndices.mockResolvedValueOnce([0, 1]);
+    mockReconcileStoredClaimPackets.mockResolvedValueOnce([packet]);
+    mockSyncClaimPacketStatuses.mockResolvedValueOnce([packet]);
+    mockBuildShareUrls.mockReturnValueOnce([
+      'https://bread.miden.xyz/claim#v=1&p=first',
+      'https://bread.miden.xyz/claim#v=1&p=second'
+    ]);
+    mockIntercomRequest.mockResolvedValueOnce({
+      type: WalletMessageType.GetClaimPacketSecretResponse,
+      bundle: { packId: packet.packId, mode: 'individual', amounts: ['2500000', '2500000'] }
+    });
+
+    render(<RedPacketsScreen />);
+    fireEvent.click(await screen.findByTestId('share-packet-pack-sent-1'));
+
+    expect(await screen.findByTestId('mock-share-sheet')).toHaveAttribute('data-available-gifts', '1');
+    expect(mockListClaimablePacketSlotIndices).toHaveBeenCalledWith({ ...packet, slots: [available] });
+  });
+
   it('keeps reclaim disabled while the packet has a pending reclaim', async () => {
     render(<RedPacketsScreen />);
     const button = await screen.findByTestId('reclaim-packet-pack-sent-1');
@@ -321,7 +373,7 @@ describe('RedPacketsScreen', () => {
     expect(button).toBeEnabled();
   });
 
-  it('removes sharing from a fully spent packet and closes its open share sheet', async () => {
+  it('keeps a reclaimable gift staged until it is spent', async () => {
     render(<RedPacketsScreen />);
     const share = await screen.findByTestId('share-packet-pack-sent-1');
     mockIntercomRequest.mockResolvedValueOnce({
@@ -330,6 +382,7 @@ describe('RedPacketsScreen', () => {
     });
     fireEvent.click(share);
     await screen.findByTestId('mock-share-sheet');
+    expect(mockUnstageIMessagePacket).not.toHaveBeenCalled();
 
     const packet = PACKETS[0]!;
     const reclaimed: IClaimPacketRecord = {
@@ -345,6 +398,8 @@ describe('RedPacketsScreen', () => {
     expect(screen.getByTestId('packet-card-pack-sent-1')).toBeInTheDocument();
     expect(screen.queryByTestId('share-packet-pack-sent-1')).not.toBeInTheDocument();
     expect(screen.queryByTestId('mock-share-sheet')).not.toBeInTheDocument();
+    expect(mockUnstageIMessagePacket).toHaveBeenCalledTimes(1);
+    expect(mockUnstageIMessagePacket).toHaveBeenCalledWith('pack-sent-1');
   });
 
   it('handles missing Vault secrets, offline SDK, reclaim/load errors gracefully', async () => {
@@ -355,7 +410,7 @@ describe('RedPacketsScreen', () => {
     await waitFor(() => expect(screen.getByTestId('share-packet-pack-sent-1')).toBeInTheDocument());
     expect(screen.queryByTestId('reclaim-packet-pack-sent-1')).not.toBeInTheDocument();
     expect(screen.getByTestId('reclaim-locked-pack-sent-1')).toHaveTextContent('redPacketsReclaimLockedUntil');
-    expect(mockUnstageIMessagePacket).toHaveBeenCalledWith('pack-sent-1');
+    expect(mockUnstageIMessagePacket).not.toHaveBeenCalled();
     offlineView.unmount();
 
     const online = render(<RedPacketsScreen />);

@@ -110,6 +110,17 @@ describe('QRCode', () => {
       expect(ctorOptions().data).toBe(`miden:${ADDRESS}`);
     });
 
+    it('keeps a sensitive plain payload out of the QR wrapper while encoding it for scanning', () => {
+      const claimUrl = 'https://example.invalid/claim#synthetic-claim-fixture';
+      const sensitive = { sensitive: true };
+      const { getByTestId } = render(
+        <QRCode address={claimUrl} size={184} palette="orange" payload="plain" {...sensitive} />
+      );
+
+      expect(ctorOptions().data).toBe(claimUrl);
+      expect(getByTestId('qr-code')).not.toHaveAttribute('data-qr-payload');
+    });
+
     it('encodes the text as it is for a plain payload, such as an address on another chain', () => {
       const evmAddress = '0x7a3f09d1000000000000000000000000c91e2b4a';
       render(<QRCode palette="green" address={evmAddress} size={200} payload="plain" />);

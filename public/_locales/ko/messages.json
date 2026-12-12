@@ -14864,8 +14864,8 @@
     "englishSource": "https://bread.miden.xyz/claim#v=1&p=..."
   },
   "redPacketsClaimQueuedBody": {
-    "message": "기기에서 로컬로 수령 증명을 생성하고 있습니다.",
-    "englishSource": "Your claim proof is being generated locally on your device."
+    "message": "Bread에서 이 기기로 받기 증명을 생성합니다.",
+    "englishSource": "Bread will generate your claim proof on this device."
   },
   "redPacketsClaimQueuedTitle": {
     "message": "수령 요청이 로컬 대기열에 추가됨",
@@ -14930,8 +14930,8 @@
     }
   },
   "redPacketsExpiryLabel": {
-    "message": "자동 회수 기간",
-    "englishSource": "Auto-reclaim after"
+    "message": "다음 시점 이후 회수 가능",
+    "englishSource": "Reclaim available after"
   },
   "redPacketsFeeDustHint": {
     "message": "잔액이 0인 수령인도 받을 수 있도록 소량의 네이티브 MIDEN 수수료 더스트 포함",
@@ -15010,12 +15010,12 @@
     }
   },
   "redPacketsModeGroup": {
-    "message": "그룹 링크",
-    "englishSource": "Group Link"
+    "message": "공유 링크 하나",
+    "englishSource": "One shared link"
   },
   "redPacketsModeIndividual": {
-    "message": "개별 링크 팩",
-    "englishSource": "Individual Links Pack"
+    "message": "선물마다 링크 하나",
+    "englishSource": "One link per gift"
   },
   "redPacketsNetworkMismatch": {
     "message": "이 링크는 $network$용입니다. 수령하기 전에 네트워크를 전환하세요.",
@@ -15106,6 +15106,50 @@
     "message": "공유할 수령인 링크를 선택하세요",
     "englishSource": "Choose a recipient link to share"
   },
+  "redPacketsCopyFailed": {
+    "message": "받기 링크를 복사하지 못했습니다.",
+    "englishSource": "Could not copy the claim link."
+  },
+  "redPacketsCreateFunding": {
+    "message": "레드 패킷에 자금을 넣는 중",
+    "englishSource": "Funding Red Packet"
+  },
+  "redPacketsCreateFundingUnverified": {
+    "message": "Bread에서 선물을 공유할 준비가 되었는지 확인하지 못했습니다.",
+    "englishSource": "Bread could not verify that the gifts are ready to share."
+  },
+  "redPacketsPacketTotal": {
+    "message": "패킷의 총액",
+    "englishSource": "Packet total"
+  },
+  "redPacketsPreviewGift": {
+    "message": "선물 상세 정보",
+    "englishSource": "Gift details"
+  },
+  "redPacketsShareUnavailable": {
+    "message": "Bread에서 공유할 선물을 확인하지 못했습니다. 다시 시도해 주세요.",
+    "englishSource": "Bread could not verify a gift to share. Try again."
+  },
+  "redPacketsViewClaim": {
+    "message": "받기 상태 보기",
+    "englishSource": "View claim status"
+  },
+  "redPacketsStageIMessageCard": {
+    "message": "iMessage 카드 준비",
+    "englishSource": "Prepare iMessage Card"
+  },
+  "redPacketsSendIMessageLink": {
+    "message": "메시지에서 링크 보내기",
+    "englishSource": "Send Link in Messages"
+  },
+  "redPacketsIMessageCardReady": {
+    "message": "카드가 준비되었습니다. 메시지에서 대화를 열고 +를 누른 다음 Bread Red Packet을 선택하세요. 선물을 골라 초안에 추가하세요.",
+    "englishSource": "Card prepared. In Messages, open a conversation, tap +, then Bread Red Packet. Pick the gift to add it to the draft."
+  },
+  "redPacketsIMessageCardFailed": {
+    "message": "카드를 준비하지 못했습니다. 받기 링크는 계속 공유할 수 있습니다.",
+    "englishSource": "Could not prepare the card. You can still share the claim link."
+  },
   "redPacketsSelectTokenError": {
     "message": "먼저 토큰을 선택하세요",
     "englishSource": "Select a token first"
@@ -15125,6 +15169,10 @@
   "redPacketsShareIMessage": {
     "message": "iMessage",
     "englishSource": "iMessage"
+  },
+  "redPacketsMessengerOpened": {
+    "message": "메시지 공유 화면을 열었습니다",
+    "englishSource": "Messaging opened"
   },
   "redPacketsShareOpened": {
     "message": "공유 시트가 열렸습니다",

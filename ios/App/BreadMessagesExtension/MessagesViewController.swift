@@ -16,6 +16,19 @@ public class MessagesViewController: MSMessagesAppViewController {
     private var shelfObserver: Int32?
     private var shelfIsActive = false
     private var shelfExpiryTimer: Timer?
+    private var latestDraftAttempt: (id: UUID, packetId: String)?
+    private var draftFeedbackNeedsAnnouncement = false
+
+    private lazy var draftFeedback: UILabel = {
+        let label = UILabel()
+        label.font = scaledFont(.caption1, weight: .regular, size: 12)
+        label.adjustsFontForContentSizeCategory = true
+        label.textColor = .label
+        label.numberOfLines = 0
+        label.isAccessibilityElement = true
+        label.isHidden = true
+        return label
+    }()
 
     init(store: AppGroupRedPacketStore) {
         self.store = store
@@ -207,6 +220,11 @@ public class MessagesViewController: MSMessagesAppViewController {
         stagedPackets = packets
         scheduleShelfExpiry()
         clearStackView()
+        if let attempt = latestDraftAttempt, !packets.contains(where: { $0.id == attempt.packetId }) {
+            latestDraftAttempt = nil
+            clearDraftFeedback()
+        }
+        defer { announceDraftFeedbackIfVisible() }
 
         var hasIncomingCard = false
         if let incomingUrl = incomingSelectionURL(for: conversation),
@@ -221,7 +239,11 @@ public class MessagesViewController: MSMessagesAppViewController {
         }
 
         if showsCompactShelf() {
-            rebuildCompactShelf()
+            if stagedPackets.isEmpty {
+                stackView.addArrangedSubview(makeEmptyStateView(copyCreateLinkOnFailure: true))
+            } else {
+                rebuildCompactShelf()
+            }
             return
         }
 
@@ -237,6 +259,7 @@ public class MessagesViewController: MSMessagesAppViewController {
             return
         }
 
+        stackView.addArrangedSubview(draftFeedback)
         for (idx, packet) in stagedPackets.enumerated() {
             stackView.addArrangedSubview(makeStagedPacketButton(packet: packet, index: idx))
         }
@@ -291,11 +314,7 @@ public class MessagesViewController: MSMessagesAppViewController {
         titleRow.addArrangedSubview(newBtn)
         stackView.addArrangedSubview(titleRow)
         stackView.addArrangedSubview(feedbackStack)
-
-        if stagedPackets.isEmpty {
-            stackView.addArrangedSubview(makeEmptyStateView())
-            return
-        }
+        stackView.addArrangedSubview(draftFeedback)
 
         let horizontalScroll = UIScrollView()
         horizontalScroll.showsHorizontalScrollIndicator = false
@@ -343,13 +362,14 @@ public class MessagesViewController: MSMessagesAppViewController {
         subLbl.adjustsFontForContentSizeCategory = true
         subLbl.textColor = Self.goldBadgeColor
 
-        var sendConfig = UIButton.Configuration.filled()
-        sendConfig.title = String(format: localized("red_packets_send_cta"), headline)
-        sendConfig.baseBackgroundColor = Self.accentCrimson
-        sendConfig.cornerStyle = .capsule
-        sendConfig.buttonSize = .small
+        var addConfig = UIButton.Configuration.filled()
+        addConfig.title = localized("red_packets_add_to_message")
+        addConfig.baseBackgroundColor = Self.accentCrimson
+        addConfig.cornerStyle = .capsule
+        addConfig.buttonSize = .small
 
-        let sendBtn = UIButton(configuration: sendConfig, primaryAction: UIAction { [weak self] _ in
+        let addButton = UIButton(configuration: addConfig, primaryAction: UIAction { [weak self] _ in
+            guard let self else { return }
             let image = RedPacketCardRenderer.renderCardImage(
                 headline: headline,
                 slotSummary: slotsLabel,
@@ -357,12 +377,15 @@ public class MessagesViewController: MSMessagesAppViewController {
                 network: packet.network,
                 hasFeeDust: packet.hasFeeDust
             )
-            self?.insertRedPacketMessage(packet: packet, image: image, headline: headline, slotsLabel: slotsLabel)
+            self.insertRedPacketMessage(
+                packet: packet, image: image, headline: headline, slotsLabel: slotsLabel
+            )
         })
-        sendBtn.accessibilityIdentifier = "bread-extension-send-\(index)"
-        sendBtn.titleLabel?.adjustsFontForContentSizeCategory = true
+        addButton.accessibilityIdentifier = "bread-extension-send-\(index)"
+        addButton.accessibilityLabel = String(format: localized("red_packets_add_gift_to_message"), headline)
+        addButton.titleLabel?.adjustsFontForContentSizeCategory = true
 
-        let inner = UIStackView(arrangedSubviews: [titleLbl, subLbl, sendBtn])
+        let inner = UIStackView(arrangedSubviews: [titleLbl, subLbl, addButton])
         inner.axis = .vertical
         inner.spacing = 4
         inner.translatesAutoresizingMaskIntoConstraints = false
@@ -517,17 +540,21 @@ public class MessagesViewController: MSMessagesAppViewController {
         preview.heightAnchor.constraint(equalToConstant: 140).isActive = true
 
         var config = UIButton.Configuration.filled()
-        config.title = String(format: localized("red_packets_send_full_cta"), headline)
+        config.title = localized("red_packets_add_to_message")
         config.baseBackgroundColor = Self.accentCrimson
         config.cornerStyle = .capsule
 
-        let sendBtn = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
-            self?.insertRedPacketMessage(packet: packet, image: image, headline: headline, slotsLabel: slotsLabel)
+        let addButton = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
+            guard let self else { return }
+            self.insertRedPacketMessage(
+                packet: packet, image: image, headline: headline, slotsLabel: slotsLabel
+            )
         })
-        sendBtn.accessibilityIdentifier = "bread-extension-send-\(index)"
-        sendBtn.titleLabel?.adjustsFontForContentSizeCategory = true
+        addButton.accessibilityIdentifier = "bread-extension-send-\(index)"
+        addButton.accessibilityLabel = String(format: localized("red_packets_add_gift_to_message"), headline)
+        addButton.titleLabel?.adjustsFontForContentSizeCategory = true
 
-        let stack = UIStackView(arrangedSubviews: [preview, sendBtn])
+        let stack = UIStackView(arrangedSubviews: [preview, addButton])
         stack.axis = .vertical
         stack.spacing = 10
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -547,9 +574,19 @@ public class MessagesViewController: MSMessagesAppViewController {
         headline: String,
         slotsLabel: String
     ) {
-        guard let insertDraft = makeDraftInserter() else { return }
+        let attempt = UUID()
+        latestDraftAttempt = (attempt, stagedPacket.id)
+        clearDraftFeedback()
+
+        guard let insertDraft = makeDraftInserter() else {
+            showDraftFeedback("red_packets_add_no_conversation")
+            return
+        }
         let authorized = store.withPacketForInsertion(stagedPacket) { packet, completion in
-            guard let shareUrl = URL(string: packet.shareUrl) else { return }
+            guard let shareUrl = URL(string: packet.shareUrl) else {
+                showDraftFeedback("red_packets_add_failed")
+                return
+            }
 
             let layout = MSMessageTemplateLayout()
             layout.image = image
@@ -562,7 +599,14 @@ public class MessagesViewController: MSMessagesAppViewController {
                 summary: String(format: localized("red_packets_summary_prefix"), headline)
             )
 
-            insertDraft(message, completion)
+            insertDraft(message) { [weak self] error in
+                completion(error)
+                guard error != nil else { return }
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.latestDraftAttempt?.id == attempt else { return }
+                    self.showDraftFeedback("red_packets_add_failed")
+                }
+            }
         } didInsert: { [weak self] _ in
             DispatchQueue.main.async {
                 self?.requestPresentationStyle(.compact)
@@ -573,7 +617,28 @@ public class MessagesViewController: MSMessagesAppViewController {
         }
     }
 
-    private func makeEmptyStateView() -> UIView {
+    private func clearDraftFeedback() {
+        draftFeedback.text = nil
+        draftFeedback.accessibilityIdentifier = nil
+        draftFeedback.isHidden = true
+        draftFeedbackNeedsAnnouncement = false
+    }
+
+    private func showDraftFeedback(_ key: String) {
+        draftFeedback.text = localized(key)
+        draftFeedback.accessibilityIdentifier = "bread-extension-add-feedback"
+        draftFeedback.isHidden = false
+        draftFeedbackNeedsAnnouncement = true
+        announceDraftFeedbackIfVisible()
+    }
+
+    private func announceDraftFeedbackIfVisible() {
+        guard shelfIsActive, draftFeedbackNeedsAnnouncement, draftFeedback.isDescendant(of: stackView) else { return }
+        draftFeedbackNeedsAnnouncement = false
+        UIAccessibility.post(notification: .announcement, argument: draftFeedback.text)
+    }
+
+    private func makeEmptyStateView(copyCreateLinkOnFailure: Bool = false) -> UIView {
         let box = UIView()
         box.backgroundColor = UIColor.secondarySystemBackground
         box.layer.cornerRadius = 16
@@ -596,7 +661,11 @@ public class MessagesViewController: MSMessagesAppViewController {
 
         let createBtn = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
             guard let url = URL(string: "com.miden.wallet://red-packets/new?source=imessage") else { return }
-            self?.openHostApp(urls: [url], fallbackCopyText: nil, feedbackStack: feedbackStack)
+            self?.openHostApp(
+                urls: [url],
+                fallbackCopyText: copyCreateLinkOnFailure ? url.absoluteString : nil,
+                feedbackStack: feedbackStack
+            )
         })
         createBtn.accessibilityIdentifier = "bread-extension-create-cta"
         createBtn.titleLabel?.adjustsFontForContentSizeCategory = true

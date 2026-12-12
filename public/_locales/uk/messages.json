@@ -14866,8 +14866,8 @@
     "englishSource": "https://bread.miden.xyz/claim#v=1&p=..."
   },
   "redPacketsClaimQueuedBody": {
-    "message": "Доказ отримання генерується локально на вашому пристрої.",
-    "englishSource": "Your claim proof is being generated locally on your device."
+    "message": "Bread створить доказ отримання на цьому пристрої.",
+    "englishSource": "Bread will generate your claim proof on this device."
   },
   "redPacketsClaimQueuedTitle": {
     "message": "Отримання в локальній черзі",
@@ -14932,8 +14932,8 @@
     }
   },
   "redPacketsExpiryLabel": {
-    "message": "Автоповернення через",
-    "englishSource": "Auto-reclaim after"
+    "message": "Повернення доступне після",
+    "englishSource": "Reclaim available after"
   },
   "redPacketsFeeDustHint": {
     "message": "Додати трохи нативного MIDEN на комісію, щоб отримувачі з нульовим балансом могли забрати подарунок",
@@ -15012,12 +15012,12 @@
     }
   },
   "redPacketsModeGroup": {
-    "message": "Групове посилання",
-    "englishSource": "Group Link"
+    "message": "Одне спільне посилання",
+    "englishSource": "One shared link"
   },
   "redPacketsModeIndividual": {
-    "message": "Набір окремих посилань",
-    "englishSource": "Individual Links Pack"
+    "message": "Окреме посилання для кожного подарунка",
+    "englishSource": "One link per gift"
   },
   "redPacketsNetworkMismatch": {
     "message": "Це посилання для мережі $network$. Перемкніть мережу перед отриманням.",
@@ -15108,6 +15108,50 @@
     "message": "Виберіть посилання отримувача для поширення",
     "englishSource": "Choose a recipient link to share"
   },
+  "redPacketsCopyFailed": {
+    "message": "Не вдалося скопіювати посилання для отримання.",
+    "englishSource": "Could not copy the claim link."
+  },
+  "redPacketsCreateFunding": {
+    "message": "Поповнення червоного конверта",
+    "englishSource": "Funding Red Packet"
+  },
+  "redPacketsCreateFundingUnverified": {
+    "message": "Bread не вдалося перевірити, чи готові подарунки до надсилання.",
+    "englishSource": "Bread could not verify that the gifts are ready to share."
+  },
+  "redPacketsPacketTotal": {
+    "message": "Загальна сума в конверті",
+    "englishSource": "Packet total"
+  },
+  "redPacketsPreviewGift": {
+    "message": "Деталі подарунка",
+    "englishSource": "Gift details"
+  },
+  "redPacketsShareUnavailable": {
+    "message": "Bread не вдалося перевірити подарунок для надсилання. Спробуйте ще раз.",
+    "englishSource": "Bread could not verify a gift to share. Try again."
+  },
+  "redPacketsViewClaim": {
+    "message": "Переглянути стан отримання",
+    "englishSource": "View claim status"
+  },
+  "redPacketsStageIMessageCard": {
+    "message": "Підготувати картку iMessage",
+    "englishSource": "Prepare iMessage Card"
+  },
+  "redPacketsSendIMessageLink": {
+    "message": "Надіслати посилання в Повідомленнях",
+    "englishSource": "Send Link in Messages"
+  },
+  "redPacketsIMessageCardReady": {
+    "message": "Картка готова. Відкрийте розмову в Повідомленнях, торкніться +, а потім Bread Red Packet. Виберіть подарунок, щоб додати його до чернетки.",
+    "englishSource": "Card prepared. In Messages, open a conversation, tap +, then Bread Red Packet. Pick the gift to add it to the draft."
+  },
+  "redPacketsIMessageCardFailed": {
+    "message": "Не вдалося підготувати картку. Ви все ще можете поділитися посиланням для отримання.",
+    "englishSource": "Could not prepare the card. You can still share the claim link."
+  },
   "redPacketsSelectTokenError": {
     "message": "Спочатку виберіть токен",
     "englishSource": "Select a token first"
@@ -15127,6 +15171,10 @@
   "redPacketsShareIMessage": {
     "message": "iMessage",
     "englishSource": "iMessage"
+  },
+  "redPacketsMessengerOpened": {
+    "message": "Відкрито надсилання повідомлення",
+    "englishSource": "Messaging opened"
   },
   "redPacketsShareOpened": {
     "message": "Меню поширення відкрито",
