@@ -2,10 +2,9 @@ import React, { FC, useCallback, useMemo, useRef, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
-import { ReactComponent as GroupPreferencesIcon } from 'app/icons/settings/group-preferences.svg';
-import { Icon, IconName } from 'app/icons/v2';
+import { InfoHint } from 'components/ui/InfoHint';
 import { ListGroup } from 'components/ui/ListGroup';
-import { ListRow } from 'components/ui/ListRow';
+import { SectionHeader } from 'components/ui/SectionHeader';
 import { SegmentedControl, SegmentedControlItem } from 'components/ui/SegmentedControl';
 import { SubPageLayout, SubPageSection } from 'components/ui/SubPageLayout';
 import { BACKGROUND_LOCK_DELAYS, backgroundLockDelay, type BackgroundLockDelay } from 'lib/lock-up';
@@ -28,6 +27,7 @@ import { setTheme } from 'lib/settings/theme';
 import { dropQueue } from 'lib/telemetry/sink';
 
 import { GeneralSettingsSelectors } from './GeneralSettings.selectors';
+import SettingChoice from './SettingChoice';
 import SettingToggle from './SettingToggle';
 
 const GeneralSettings: FC = () => {
@@ -104,62 +104,73 @@ const GeneralSettings: FC = () => {
     await setTelemetrySetting(nextEnabled);
   }, []);
 
+  const [openChoice, setOpenChoice] = useState<'theme' | 'autoLock' | null>(null);
+  const choiceOpenChange = (choice: 'theme' | 'autoLock') => (open: boolean) => setOpenChoice(open ? choice : null);
+  const info = (title: string, text: string) => (
+    <InfoHint label={t('moreInfoAbout', { label: title })}>{text}</InfoHint>
+  );
+  const themeLabel = themeItems.find(item => item.id === themeSetting)?.label;
+  const autoLockLabel = autoLockItems.find(item => item.id === autoLockDelay)?.label;
+
   return (
     <SubPageLayout data-testid="general-settings">
-      <SubPageSection title={t('preferences')} icon={<GroupPreferencesIcon />} iconClassName="bg-tx-sent">
-        <ListGroup surface="plain">
-          <ListRow
-            title={t('theme')}
-            trailing={
-              <SegmentedControl
-                items={themeItems}
-                value={themeSetting}
-                onChange={handleThemeChange}
-                size="sm"
-                // A settings choice is a fill row (design-system): three equal segments, and a row
-                // that never scrolls cannot ask an ancestor to scroll for it.
-                layout="fill"
-                aria-label={t('theme')}
-                className="shrink-0"
-              />
-            }
-            data-testid={GeneralSettingsSelectors.ThemeSelector}
-          />
-          {mobile && (
-            <SettingToggle
-              checked={hapticEnabled}
-              onChange={handleHapticChange}
-              name="hapticFeedbackEnabled"
-              testID={GeneralSettingsSelectors.HapticFeedbackToggle}
-              title={t('hapticFeedback')}
-            />
-          )}
-        </ListGroup>
-      </SubPageSection>
-
-      {showAutoLock && (
-        <SubPageSection
-          title={t('autoLock')}
-          icon={<Icon name={IconName.Lock} fill="currentColor" />}
-          footnote={t('autoLockDescription')}
+      <ListGroup surface="plain">
+        <SettingChoice
+          title={t('theme')}
+          value={themeLabel}
+          open={openChoice === 'theme'}
+          onOpenChange={choiceOpenChange('theme')}
+          testID={GeneralSettingsSelectors.ThemeSelector}
         >
           <SegmentedControl
-            items={autoLockItems}
-            value={autoLockDelay}
-            onChange={backgroundLockDelay.set}
+            items={themeItems}
+            value={themeSetting}
+            onChange={next => {
+              handleThemeChange(next);
+              setOpenChoice(null);
+            }}
             size="sm"
+            // A settings choice is a fill row (design-system): three equal segments, and a row
+            // that never scrolls cannot ask an ancestor to scroll for it.
             layout="fill"
-            aria-label={t('autoLock')}
-            data-testid={GeneralSettingsSelectors.AutoLockSelector}
+            aria-label={t('theme')}
           />
-        </SubPageSection>
-      )}
+        </SettingChoice>
+        {mobile && (
+          <SettingToggle
+            checked={hapticEnabled}
+            onChange={handleHapticChange}
+            name="hapticFeedbackEnabled"
+            testID={GeneralSettingsSelectors.HapticFeedbackToggle}
+            title={t('hapticFeedback')}
+          />
+        )}
+        {showAutoLock && (
+          <SettingChoice
+            title={t('autoLock')}
+            value={autoLockLabel}
+            info={info(t('autoLock'), t('autoLockDescription'))}
+            open={openChoice === 'autoLock'}
+            onOpenChange={choiceOpenChange('autoLock')}
+          >
+            <SegmentedControl
+              items={autoLockItems}
+              value={autoLockDelay}
+              onChange={next => {
+                backgroundLockDelay.set(next);
+                setOpenChoice(null);
+              }}
+              size="sm"
+              layout="fill"
+              aria-label={t('autoLock')}
+              data-testid={GeneralSettingsSelectors.AutoLockSelector}
+            />
+          </SettingChoice>
+        )}
+      </ListGroup>
 
-      <SubPageSection
-        title={t('assets')}
-        icon={<Icon name={IconName.Coins} fill="currentColor" />}
-        footnote={t('hideDustTokensDescription')}
-      >
+      <SubPageSection>
+        <SectionHeader className="px-0">{t('assetsAndTransfers')}</SectionHeader>
         <ListGroup surface="plain">
           <SettingToggle
             checked={hideDustEnabled}
@@ -167,15 +178,21 @@ const GeneralSettings: FC = () => {
             name="hideDustTokensEnabled"
             testID={GeneralSettingsSelectors.HideDustToggle}
             title={t('hideDustTokens')}
+            info={info(t('hideDustTokens'), t('hideDustTokensDescription'))}
+          />
+          <SettingToggle
+            checked={consumeEnabled}
+            onChange={handleAutoConsumeChange}
+            name="autoConsumeEnabled"
+            testID={GeneralSettingsSelectors.AutoConsumeToggle}
+            title={t('autoConsumeSettings')}
+            info={info(t('autoConsumeSettings'), t('autoConsumeSettingsDescription'))}
           />
         </ListGroup>
       </SubPageSection>
 
-      <SubPageSection
-        title={t('advanced')}
-        icon={<Icon name={IconName.Hammer} fill="currentColor" />}
-        footnote={t('delegateProofSettingsDescription')}
-      >
+      <SubPageSection>
+        <SectionHeader className="px-0">{t('advanced')}</SectionHeader>
         <ListGroup surface="plain">
           <SettingToggle
             checked={delegateEnabled}
@@ -183,34 +200,15 @@ const GeneralSettings: FC = () => {
             name="delegateEnabled"
             testID={GeneralSettingsSelectors.DelegateToggle}
             title={t('delegateProofSettings')}
+            info={info(t('delegateProofSettings'), t('delegateProofSettingsDescription'))}
           />
-        </ListGroup>
-      </SubPageSection>
-
-      <SubPageSection
-        title={t('transfersSection')}
-        icon={<Icon name={IconName.PendingNotes} fill="currentColor" />}
-        footnote={t('autoConsumeSettingsDescription')}
-      >
-        <ListGroup surface="plain">
-          <SettingToggle
-            checked={consumeEnabled}
-            onChange={handleAutoConsumeChange}
-            name="autoConsumeEnabled"
-            testID={GeneralSettingsSelectors.AutoConsumeToggle}
-            title={t('autoConsumeSettings')}
-          />
-        </ListGroup>
-      </SubPageSection>
-
-      <SubPageSection footnote={t('helpImproveWalletDescription')}>
-        <ListGroup surface="plain">
           <SettingToggle
             checked={telemetryEnabled}
             onChange={handleTelemetryChange}
             name="telemetryEnabled"
             testID={GeneralSettingsSelectors.TelemetryToggle}
             title={t('helpImproveWallet')}
+            info={info(t('helpImproveWallet'), t('helpImproveWalletDescription'))}
           />
         </ListGroup>
       </SubPageSection>

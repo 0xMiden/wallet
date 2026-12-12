@@ -2643,6 +2643,10 @@
     "message": "Assets",
     "englishSource": "Assets"
   },
+  "assetsAndTransfers": {
+    "message": "Assets & transfers",
+    "englishSource": "Assets & transfers"
+  },
   "tokens": {
     "message": "Explore tokens",
     "englishSource": "Explore tokens"
