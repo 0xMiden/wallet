@@ -318,7 +318,7 @@ jobs:
             test ! -e "$firebase"
             umask 077
             printf '%s' "$ANDROID_FIREBASE_CONFIG_BASE64" | base64 --decode > "$firebase"
-            jq -e 'any(.client[]; .client_info.android_client_info.package_name == "com.miden.wallet")' "$firebase" >/dev/null
+            jq -e '.project_info.project_id == "miden-wallet-push" and any(.client[]; .client_info.android_client_info.package_name == "com.miden.wallet")' "$firebase" >/dev/null
           fi
       - name: Build signed production Android bundle
         working-directory: source/android

@@ -221,7 +221,11 @@ test('Android store builds load Firebase client config only for source with nati
   assert.match(androidJob, /ANDROID_FIREBASE_CONFIG_BASE64: \$\{\{ secrets\.ANDROID_FIREBASE_CONFIG_BASE64 \}\}/);
   assert.match(androidJob, /if \[\[ -d source\/android\/app\/src\/fcm \]\]; then[\s\S]*base64 --decode > "\$firebase"/);
   assert.match(androidJob, /firebase=source\/android\/app\/google-services\.json/);
-  assert.match(androidJob, /android_client_info\.package_name == "com\.miden\.wallet"/);
+  const firebaseCheck =
+    /\.project_info\.project_id == "miden-wallet-push" and any\(\.client\[\]; \.client_info\.android_client_info\.package_name == "com\.miden\.wallet"\)/;
+  assert.match(androidJob, firebaseCheck);
+  const livePush = readFileSync(new URL('../../.github/workflows/e2e-live-push.yml', import.meta.url), 'utf8');
+  assert.match(livePush, firebaseCheck);
   assert.ok(androidJob.indexOf('base64 --decode') < androidJob.indexOf('bundleRelease'));
   assert.match(androidJob, /rm -f[^\n]*source\/android\/app\/google-services\.json/);
 });
