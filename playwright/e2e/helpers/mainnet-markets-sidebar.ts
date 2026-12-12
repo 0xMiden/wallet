@@ -1,7 +1,6 @@
 import { expect, type Page } from '@playwright/test';
 
-import { pendingNoteTotal, vaultReadingOfCurrentAccount, walletDiscoveredNativeFaucetId } from './balance-truth';
-import { syncedSince } from './dapp-gates';
+import { readSettledCurrentAccountSyncMs, walletDiscoveredNativeFaucetId } from './balance-truth';
 import { importWallet } from './import-wallet';
 
 export async function openMainnetMarketsSidebar(page: Page, extensionId: string): Promise<void> {
@@ -17,10 +16,12 @@ export async function waitForMarketsFundingAccount(page: Page, restoredAfter: nu
   await expect
     .poll(
       async () => {
-        const reading = await vaultReadingOfCurrentAccount(page, []);
-        if (!syncedSince(reading, restoredAfter) || (await pendingNoteTotal(page, 'USDCX')) !== 0n) return false;
-        nativeFaucetId = (await walletDiscoveredNativeFaucetId(page)) ?? '';
-        return Boolean(nativeFaucetId);
+        const faucetId = await walletDiscoveredNativeFaucetId(page);
+        if (!faucetId) return false;
+        const syncedAtMs = await readSettledCurrentAccountSyncMs(page, faucetId);
+        if (syncedAtMs === null || syncedAtMs <= restoredAfter) return false;
+        nativeFaucetId = faucetId;
+        return true;
       },
       {
         timeout: 90_000,
