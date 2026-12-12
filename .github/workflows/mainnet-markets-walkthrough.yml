@@ -10,7 +10,7 @@ concurrency:
 jobs:
   walkthrough:
     if: github.ref_name == 'ci/bread-markets-sidebar-final-20261211'
-    runs-on: warp-ubuntu-latest-x64-8x
+    runs-on: warp-ubuntu-2404-x64-16x
     timeout-minutes: 25
     env:
       E2E_NETWORK: mainnet
