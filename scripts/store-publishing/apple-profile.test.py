@@ -239,6 +239,7 @@ class ProfileTests(unittest.TestCase):
             **app_profile,
             'Name': f'iOS Team Store Provisioning Profile: {ext_bundle}',
             'Entitlements': {
+                'beta-reports-active': True,
                 'application-identifier': f'LHU7B7J5WL.{ext_bundle}',
                 'com.apple.developer.team-identifier': 'LHU7B7J5WL',
                 'get-task-allow': False,
