@@ -1,4 +1,6 @@
 /** @jest-environment node */
+import { generateKeyPairSync } from 'node:crypto';
+
 import { expect, jest, test } from '@jest/globals';
 
 import { sendFcmPush, type FcmCredentialFlight, type FcmTransport } from '../src/push/fcm';
@@ -133,4 +135,33 @@ test('a failed federated exchange can be retried within the same dispatch', asyn
   await expect(sendFcmPush(env, message, transport, undefined, flight)).rejects.toThrow('exchange failed: 503');
   await expect(sendFcmPush(env, message, transport, undefined, flight)).resolves.toMatchObject({ delivered: true });
   expect(env.FCM_STS.fetch).toHaveBeenCalledTimes(2);
+});
+
+test('legacy credential refresh is shared by concurrent devices in one dispatch', async () => {
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const env = {
+    DB: {} as Env['DB'],
+    FCM_SERVICE_ACCOUNT_JSON: JSON.stringify({
+      client_email: 'legacy-sender@example.test',
+      private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }),
+      project_id: 'wallet-push'
+    })
+  };
+  const oauthUrl = 'https://oauth2.googleapis.com/token';
+  const transport = jest.fn<FcmTransport>(async url =>
+    url === oauthUrl ? Response.json({ access_token: 'legacy-token' }) : Response.json({ name: 'message-fixture' })
+  );
+  const flight: FcmCredentialFlight = {};
+
+  const results = await Promise.all([
+    sendFcmPush(env, message, transport, undefined, flight),
+    sendFcmPush(env, { ...message, fcmToken: 'second-device' }, transport, undefined, flight)
+  ]);
+
+  expect(transport.mock.calls.filter(([url]) => url === oauthUrl)).toHaveLength(1);
+  expect(results).toEqual([
+    { delivered: true, status: 200, deadToken: false },
+    { delivered: true, status: 200, deadToken: false }
+  ]);
+  expect(transport.mock.calls.filter(([url]) => url.includes('messages:send'))).toHaveLength(2);
 });

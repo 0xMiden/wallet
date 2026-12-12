@@ -145,25 +145,27 @@ export async function sendFcmPush(
     FCM_WIF_SERVICE_ACCOUNT: serviceAccount
   } = env;
   let projectId = env.FCM_PROJECT_ID;
-  let accessToken: string;
+  let fetchAccessToken: () => Promise<string>;
   if (sts || audience || trustChain || serviceAccount) {
     if (!projectId || !sts || !audience || !trustChain || !serviceAccount) {
       return { delivered: false, status: 0, deadToken: false };
     }
-    if (flight) {
-      flight.pending ??= fetchFederatedAccessToken(sts, audience, trustChain, serviceAccount, transport).finally(() => {
-        delete flight.pending;
-      });
-      accessToken = await flight.pending;
-    } else {
-      accessToken = await fetchFederatedAccessToken(sts, audience, trustChain, serviceAccount, transport);
-    }
+    fetchAccessToken = () => fetchFederatedAccessToken(sts, audience, trustChain, serviceAccount, transport);
   } else {
     if (!env.FCM_SERVICE_ACCOUNT_JSON) return { delivered: false, status: 0, deadToken: false };
     const sa = JSON.parse(env.FCM_SERVICE_ACCOUNT_JSON) as GoogleServiceAccount;
     projectId = projectId || sa.project_id;
     if (!projectId || !sa.client_email || !sa.private_key) return { delivered: false, status: 0, deadToken: false };
-    accessToken = await fetchGoogleAccessToken(sa, transport);
+    fetchAccessToken = () => fetchGoogleAccessToken(sa, transport);
+  }
+  let accessToken: string;
+  if (flight) {
+    flight.pending ??= fetchAccessToken().finally(() => {
+      delete flight.pending;
+    });
+    accessToken = await flight.pending;
+  } else {
+    accessToken = await fetchAccessToken();
   }
   const isSilent = msg.severity === 'silent';
 
