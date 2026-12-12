@@ -177,6 +177,9 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
   // The scanner's own key, already localised everywhere, rather than a second English literal:
   // sentence case, as the design system asks of a label.
   const scanQrCodeLabel = t('scanQrTitle');
+  // The badge of a recent recipient: how many sends went to the address before.
+  const sendCountLabel = (count: number): string =>
+    count === 1 ? t('recentRecipientSendCountOne') : t('recentRecipientSendCountPlural', { sends: String(count) });
   // The second line of a recent recipient with no saved name: the network of the address.
   const recentNetworkLabel = (recipient: RecentRecipient): string => {
     switch (recipient.chain) {
@@ -431,9 +434,17 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
                       name={recipient.name}
                       network={recentAvatarNetwork(recipient.chain)}
                     />
-                    <span className="flex min-w-0 flex-col gap-0.5">
-                      <span className="truncate text-row-title text-ink">
-                        {recipient.name ?? truncateAddress(recipient.address)}
+                    <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        <span className="truncate text-row-title text-ink">
+                          {recipient.name ?? truncateAddress(recipient.address)}
+                        </span>
+                        {/* The list is newest first, so the first row is the last address sent to. */}
+                        {index === 0 && (
+                          <Pill size="tag" tone="selected" className="shrink-0" data-testid="send-recent-last-sent">
+                            {t('recentRecipientLastSent')}
+                          </Pill>
+                        )}
                       </span>
                       {/* The address once: with no saved name the line above already shows it, so
                           this line names the network instead. */}
@@ -441,6 +452,11 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
                         {recipient.name ? truncateAddress(recipient.address) : recentNetworkLabel(recipient)}
                       </span>
                     </span>
+                    {recipient.sendCount > 0 && (
+                      <Pill size="xs" tone="muted" className="shrink-0" data-testid="send-recent-send-count">
+                        {sendCountLabel(recipient.sendCount)}
+                      </Pill>
+                    )}
                   </button>
                 </li>
               ))}

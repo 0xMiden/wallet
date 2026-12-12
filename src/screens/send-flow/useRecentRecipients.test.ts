@@ -51,7 +51,7 @@ describe('selectRecentRecipients', () => {
     const solana = bridgedRow({}, 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v');
 
     expect(selectRecentRecipients([solana], ACCOUNT)).toEqual([
-      { address: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', chain: 'solana', networkName: 'Solana' }
+      { address: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', chain: 'solana', networkName: 'Solana', sendCount: 1 }
     ]);
   });
 
@@ -100,6 +100,31 @@ describe('selectRecentRecipients', () => {
     expect(selectRecentRecipients(rows, ACCOUNT).map(r => r.address)).toEqual(['mtst1aprepeat', 'mtst1apother']);
   });
 
+  it('counts every send to an address, case-insensitively, but not a failed one', () => {
+    const rows = [
+      sendRow({ secondaryAccountId: 'mtst1aprepeat', completedAt: 10, status: ITransactionStatus.Completed }),
+      sendRow({ secondaryAccountId: 'MTST1APREPEAT', completedAt: 20, status: ITransactionStatus.Completed }),
+      sendRow({ secondaryAccountId: 'mtst1aprepeat', completedAt: 30, status: ITransactionStatus.Queued }),
+      sendRow({ secondaryAccountId: 'mtst1aprepeat', completedAt: 40, status: ITransactionStatus.Failed }),
+      sendRow({ secondaryAccountId: 'mtst1aponlyfailed', completedAt: 5, status: ITransactionStatus.Failed })
+    ];
+
+    expect(selectRecentRecipients(rows, ACCOUNT).map(r => [r.address, r.sendCount])).toEqual([
+      ['mtst1aprepeat', 3],
+      ['mtst1aponlyfailed', 0]
+    ]);
+  });
+
+  it('counts sends to an address beyond the rows the list shows', () => {
+    const rows = [
+      sendRow({ secondaryAccountId: 'mtst1apold', completedAt: 1 }),
+      ...Array.from({ length: 5 }, (_, i) => sendRow({ secondaryAccountId: `mtst1apaddr${i}`, completedAt: 10 + i })),
+      sendRow({ secondaryAccountId: 'mtst1apaddr4', completedAt: 2 })
+    ];
+
+    expect(selectRecentRecipients(rows, ACCOUNT)[0]).toMatchObject({ address: 'mtst1apaddr4', sendCount: 2 });
+  });
+
   it('caps the list at five recipients', () => {
     const rows = Array.from({ length: 8 }, (_, i) =>
       sendRow({ secondaryAccountId: `mtst1apaddr${i}`, completedAt: i })
@@ -134,7 +159,8 @@ describe('selectRecentRecipients', () => {
       {
         address: '0x1111111111111111111111111111111111111111',
         chain: 'ethereum',
-        networkName: 'Sepolia'
+        networkName: 'Sepolia',
+        sendCount: 1
       }
     ]);
   });
@@ -206,13 +232,13 @@ describe('selectRecentRecipients', () => {
 
     it('takes the real recipient of a legacy send row, never its deposit address', () => {
       expect(selectRecentRecipients([legacySendRow(EVM_RECIPIENT, 'eth')], ACCOUNT)).toEqual([
-        { address: EVM_RECIPIENT, chain: 'ethereum', networkName: 'Ethereum' }
+        { address: EVM_RECIPIENT, chain: 'ethereum', networkName: 'Ethereum', sendCount: 1 }
       ]);
     });
 
     it('takes the real recipient of a NEAR Intents bridged-send row with its chain', () => {
       expect(selectRecentRecipients([nearIntentsRow(SOLANA_RECIPIENT, 'sol')], ACCOUNT)).toEqual([
-        { address: SOLANA_RECIPIENT, chain: 'solana', networkName: 'Solana' }
+        { address: SOLANA_RECIPIENT, chain: 'solana', networkName: 'Solana', sendCount: 1 }
       ]);
     });
 
@@ -225,7 +251,13 @@ describe('selectRecentRecipients', () => {
 
       expect(recents.map(r => r.address)).toEqual([EVM_RECIPIENT, 'mtst1applainrecipient']);
       expect(recents.some(r => r.address === DEPOSIT)).toBe(false);
-      expect(recents[1]).toEqual({ address: 'mtst1applainrecipient', chain: 'miden', networkName: undefined });
+      expect(recents[0]?.sendCount).toBe(2);
+      expect(recents[1]).toEqual({
+        address: 'mtst1applainrecipient',
+        chain: 'miden',
+        networkName: undefined,
+        sendCount: 1
+      });
     });
 
     it('gives no entry when the row and its quote name two recipients', () => {
@@ -267,12 +299,14 @@ describe('selectRecentRecipients', () => {
         {
           address: '9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM',
           chain: 'solana',
-          networkName: 'Solana'
+          networkName: 'Solana',
+          sendCount: 1
         },
         {
           address: '0x3333333333333333333333333333333333333333',
           chain: 'ethereum',
-          networkName: 'Mystery EVM'
+          networkName: 'Mystery EVM',
+          sendCount: 1
         }
       ]);
       expect(recipientOf(solanaRow)).toEqual({
@@ -311,12 +345,14 @@ describe('selectRecentRecipients', () => {
         {
           address: 'bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq',
           chain: 'bitcoin',
-          networkName: undefined
+          networkName: undefined,
+          sendCount: 1
         },
         {
           address: '0x4444444444444444444444444444444444444444',
           chain: 'ethereum',
-          networkName: 'Polygon'
+          networkName: 'Polygon',
+          sendCount: 1
         }
       ]);
     });
@@ -343,7 +379,8 @@ describe('selectRecentRecipients', () => {
         {
           address: 'mm1.near',
           chain: 'near',
-          networkName: undefined
+          networkName: undefined,
+          sendCount: 1
         }
       ]);
     });
