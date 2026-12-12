@@ -12,9 +12,9 @@ jest.mock('@playwright/test', () => ({
   expect: {
     poll: (probe: () => Promise<boolean>) => ({
       toBe: async (expected: boolean) => {
-        if ((await probe()) !== expected) {
-          expect(await probe()).toBe(expected);
-        }
+        const first = await probe();
+        const observed = first === expected ? first : await probe();
+        expect(observed).toBe(expected);
       }
     })
   }
