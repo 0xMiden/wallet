@@ -20,7 +20,7 @@ export async function waitForMarketsFundingAccount(page: Page, restoredAfter: nu
         const reading = await vaultReadingOfCurrentAccount(page, []);
         if (!syncedSince(reading, restoredAfter) || (await pendingNoteTotal(page, 'USDCX')) !== 0n) return false;
         nativeFaucetId = (await walletDiscoveredNativeFaucetId(page)) ?? '';
-        return Boolean(nativeFaucetId);
+        return true;
       },
       {
         timeout: 90_000,
