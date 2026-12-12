@@ -46,6 +46,7 @@ class ProfileTests(unittest.TestCase):
             self.assertEqual(options['signingStyle'], 'manual')
             self.assertEqual(options['provisioningProfiles'], {PROFILE.BUNDLE: profile['UUID']})
             self.assertEqual(options['destination'], 'export')
+            self.assertIs(options['manageAppVersionAndBuildNumber'], False)
             extension_uuid = '87654321-4321-4321-4321-abcdef123456'
             extension = {**profile, 'UUID': extension_uuid, 'Entitlements': {
                 **profile['Entitlements'], 'application-identifier': f'{PROFILE.TEAM}.{PROFILE.MESSAGES_EXTENSION_BUNDLE}'
@@ -134,6 +135,8 @@ class ProfileTests(unittest.TestCase):
             self.assertEqual(target.stat().st_mode & 0o777, 0o600)
             options = PROFILE.export_options(signing)
             self.assertEqual(options['signingStyle'], 'automatic')
+            self.assertEqual(options['destination'], 'export')
+            self.assertIs(options['manageAppVersionAndBuildNumber'], False)
             self.assertNotIn('provisioningProfiles', options)
             with self.assertRaises(FileExistsError):
                 PROFILE.install_profile(b'approved-cms', valid(), IDENTITIES, signing, profiles, NOW)

@@ -203,8 +203,9 @@ test('workflow keeps automation and source checkouts pinned and signing out of a
   assert.match(iosJob, /inspect-artifact\.py ios "\$ARTIFACT" --minimum-ios-sdk-major 27 > /);
   assert.match(source, /java-version: '21'/);
   assert.match(source, /bundleRelease -PandroidBuildNumber="\$BUILD_NUMBER"/);
-  assert.match(source, /'destination': 'export'/);
-  assert.match(source, /'manageAppVersionAndBuildNumber': False/);
+  assert.match(iosJob, /python3 automation\/scripts\/store-publishing\/apple-profile\.py export-options/);
+  assert.match(iosJob, /--directory "\$RUNNER_TEMP\/wallet-store-signing" > "\$RUNNER_TEMP\/wallet-store-export\.plist"/);
+  assert.match(iosJob, /-exportOptionsPlist "\$RUNNER_TEMP\/wallet-store-export\.plist"/);
   assert.doesNotMatch(source, /ios\/App\/ExportOptions\.plist/);
   assert.match(source, /MARKETING_VERSION="\$VERSION"/);
   assert.match(source, /CURRENT_PROJECT_VERSION="\$BUILD_NUMBER"/);
