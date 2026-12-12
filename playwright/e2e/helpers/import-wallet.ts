@@ -14,6 +14,9 @@ export async function openCreatePasswordForImport(page: Page, seed = SEED): Prom
   await page.getByTestId('import-seed-phrase').waitFor({ timeout: 15_000 });
   const firstWord = page.locator('#seed-phrase-input-0');
   await firstWord.waitFor({ state: 'visible', timeout: 15_000 });
+  for (const [slot, word] of seed.entries()) {
+    await page.locator(`#seed-phrase-input-${slot}`).fill(word);
+  }
   // Fill logs its argument on failure. Keep the recovery phrase inside the paste event.
   await firstWord.evaluate((input, phrase) => {
     const clipboardData = new DataTransfer();
