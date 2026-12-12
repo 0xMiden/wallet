@@ -139,14 +139,16 @@ test('a failed federated exchange can be retried within the same dispatch', asyn
   const env = { ...makeEnv(), FCM_WIF_AUDIENCE: `${audience}-retry` };
   env.FCM_STS.fetch
     .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
     .mockResolvedValueOnce(Response.json({ access_token: 'federated-token' }));
   const transport = jest.fn<FcmTransport>(async () =>
     Response.json({ accessToken: 'firebase-token', expireTime: new Date(Date.now() + 3_600_000).toISOString() })
   );
   const flight: FcmCredentialFlight = {};
   await expect(sendFcmPush(env, message, transport, undefined, flight)).rejects.toThrow('exchange failed: 503');
-  await expect(sendFcmPush(env, message, transport, undefined, flight)).resolves.toMatchObject({ delivered: true });
   expect(env.FCM_STS.fetch).toHaveBeenCalledTimes(2);
+  await expect(sendFcmPush(env, message, transport, undefined, flight)).resolves.toMatchObject({ delivered: true });
+  expect(env.FCM_STS.fetch).toHaveBeenCalledTimes(3);
 });
 
 test('legacy credential refresh is shared by concurrent devices in one dispatch', async () => {
