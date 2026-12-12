@@ -69,12 +69,13 @@ jobs:
       - name: Build the sandbox-signed Wallet simulator app
         shell: bash
         run: |
-          /usr/libexec/PlistBuddy -c 'Add :aps-environment string development' ios/App/App/App.entitlements
-          yarn test:e2e:mobile:build
-          app=ios/App/build/Build/Products/Debug-iphonesimulator/App.app
-          test -s "$app/Info.plist"
-          codesign --display --entitlements - --xml "$app" > "$RUNNER_TEMP/aps-entitlements.plist"
-          test "$(/usr/libexec/PlistBuddy -c 'Print :aps-environment' "$RUNNER_TEMP/aps-entitlements.plist")" = development
+          entitlements=ios/App/App/App.entitlements
+          /usr/libexec/PlistBuddy -c 'Set :aps-environment development' "$entitlements" 2>/dev/null ||
+            /usr/libexec/PlistBuddy -c 'Add :aps-environment string development' "$entitlements"
+          yarn test:e2e:mobile:build ARCHS=arm64
+          test -s ios/App/build/Build/Products/Debug-iphonesimulator/App.app/Info.plist
+      - name: Verify the executable's Apple sandbox entitlement
+        run: bash scripts/ci/verify-ios-simulator-apns.sh ios/App/build/Build/Products/Debug-iphonesimulator/App.app
       - name: Verify relay acceptance and actual iOS Notification Center receipt
         run: yarn playwright test --config playwright.ios.live-apns.config.ts
       - name: Stop test simulator
