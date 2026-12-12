@@ -123,6 +123,9 @@ def validate_exported_signing(profile, profile_hash, record, leaf, identities, s
             or signed.get('com.apple.developer.team-identifier') != TEAM
             or signed.get('get-task-allow') is not False):
         raise ValueError('Invalid signed app identity or production entitlements')
+    if 'aps-environment' in expected and (
+            signed.get('aps-environment') != 'production' or profile['Entitlements'].get('aps-environment') != 'production'):
+        raise ValueError('Store profile and exported app must both contain production APNs entitlements')
     required_keys = ('com.apple.developer.associated-domains', 'keychain-access-groups') if bundle == BUNDLE else ()
     for key in required_keys:
         values = expected.get(key)
