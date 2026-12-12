@@ -1,0 +1,150 @@
+name: Live iOS APNs sandbox
+run-name: Live iOS APNs sandbox ${{ inputs.source_sha }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: Main or the release tag to test
+        required: true
+        type: string
+      source_sha:
+        description: Exact Wallet commit on main
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wallet-live-apns-sandbox
+  cancel-in-progress: false
+
+jobs:
+  prepare-driver:
+    if: github.repository == '0xMiden/wallet' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Download and verify the public arm64 prompt companion
+        shell: bash
+        run: |
+          test "$GITHUB_REPOSITORY" = 0xMiden/wallet
+          test "$GITHUB_REF" = refs/heads/main
+          cd "$RUNNER_TEMP"
+          curl --fail --location --silent --show-error --max-time 180 \
+            --output companion.tar.gz https://github.com/facebook/idb/releases/download/v1.7.8/idb-companion.macos-arm64.tar.gz
+          echo '44369a2df0b62e3a1764de61bd09280999c7e9b27ea8f20bff1ea3a9db0302a2  companion.tar.gz' | sha256sum --check
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: idb-companion-macos-arm64-1.7.8
+          path: ${{ runner.temp }}/companion.tar.gz
+          retention-days: 1
+          if-no-files-found: error
+          compression-level: 0
+
+  live-apns:
+    needs: prepare-driver
+    # Limit this runner group to 0xMiden/wallet/.github/workflows/e2e-live-apns.yml@refs/heads/main.
+    runs-on:
+      group: wallet-ios-apns-bare-metal
+      labels: [self-hosted, macOS, ARM64, wallet-ios-apns-bare-metal]
+    timeout-minutes: 45
+    env:
+      E2E_NETWORK: testnet
+      E2E_APNS_SANDBOX_RELAY_URL: https://miden-alerts-apns-sandbox.wiktor-s-e3d.workers.dev
+      FEATURE_ELIGIBILITY_URL: ${{ vars.FEATURE_ELIGIBILITY_URL }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact source and sandbox relay
+        shell: bash
+        env:
+          SOURCE_REF: ${{ inputs.source_ref }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          test "$GITHUB_REPOSITORY" = 0xMiden/wallet
+          test "$GITHUB_REF" = refs/heads/main
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          if [[ "$SOURCE_REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
+            test "$(git rev-parse --verify "refs/tags/$SOURCE_REF^{commit}")" = "$SOURCE_SHA"
+          elif [[ "$SOURCE_REF" != main ]]; then
+            echo "::error::Use main or a release tag whose commit is on main."
+            exit 1
+          fi
+          git merge-base --is-ancestor "$SOURCE_SHA" refs/remotes/origin/main
+          git switch --detach "$SOURCE_SHA"
+          test "$(uname -m)" = arm64
+          if [[ "$(sysctl -n kern.hv_vmm_present)" != 0 ]]; then
+            echo '::error::Real simulator APNs requires a physical Apple Silicon Mac.'
+            exit 1
+          fi
+          curl --fail --silent --show-error --max-time 15 "$E2E_APNS_SANDBOX_RELAY_URL/healthz" |
+            jq -e '.ok == true and .service == "alerts-push"' >/dev/null
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+          cache: yarn
+      - run: yarn install --frozen-lockfile
+      - name: Build Wallet with the Apple sandbox entitlement
+        shell: bash
+        run: |
+          entitlements=ios/App/App/App.entitlements
+          /usr/libexec/PlistBuddy -c 'Set :aps-environment development' "$entitlements" 2>/dev/null ||
+            /usr/libexec/PlistBuddy -c 'Add :aps-environment string development' "$entitlements"
+          yarn test:e2e:mobile:build ARCHS=arm64
+          test -s ios/App/build/Build/Products/Debug-iphonesimulator/App.app/Info.plist
+      - name: Verify the executable's Apple sandbox entitlement
+        run: bash scripts/ci/verify-ios-simulator-apns.sh ios/App/build/Build/Products/Debug-iphonesimulator/App.app
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.11'
+      - name: Fetch the verified Apple Silicon prompt driver
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: idb-companion-macos-arm64-1.7.8
+          path: ${{ runner.temp }}/idb-companion
+      - name: Install notification prompt driver
+        run: |
+          companion="$RUNNER_TEMP/idb-companion"
+          mkdir -p "$companion"
+          cd "$companion"
+          echo '44369a2df0b62e3a1764de61bd09280999c7e9b27ea8f20bff1ea3a9db0302a2  companion.tar.gz' | shasum -a 256 --check
+          tar -xzf companion.tar.gz
+          test -x idb_companion
+          echo "$companion" >> "$GITHUB_PATH"
+          python3 -m venv "$companion/venv"
+          "$companion/venv/bin/python" -m pip install fb-idb==1.1.7
+          echo "$companion/venv/bin" >> "$GITHUB_PATH"
+      - name: Wait until the disposable iPhone is ready
+        shell: bash
+        timeout-minutes: 8
+        run: |
+          device_type=$(xcrun simctl list devicetypes -j | jq -er '
+            .devicetypes[] | select(.name == "iPhone 17 Pro") | .identifier')
+          runtime=$(xcrun simctl list runtimes -j | jq -er '
+            [.runtimes[] | select(.isAvailable and (.identifier | contains("SimRuntime.iOS-26-")))]
+            | last | .identifier')
+          udid=$(xcrun simctl create 'Wallet APNs sandbox' "$device_type" "$runtime")
+          [[ "$udid" =~ ^[0-9a-fA-F-]{36}$ ]]
+          printf '::add-mask::%s\n' "$udid"
+          printf 'E2E_APNS_SIMULATOR_UDID=%s\n' "$udid" >> "$GITHUB_ENV"
+          open -ga Simulator
+          boot_ready() {
+            xcrun simctl boot "$udid"
+            python3 -c 'import subprocess, sys; subprocess.run(["xcrun", "simctl", "bootstatus", sys.argv[1], "-b"], check=True, timeout=180)' "$udid"
+          }
+          if ! boot_ready; then
+            xcrun simctl shutdown "$udid" || true
+            boot_ready
+          fi
+      - name: Verify relay acceptance and actual iOS Notification Center receipt
+        run: yarn playwright test --config playwright.ios.live-apns.config.ts
+      - name: Remove the disposable test simulator
+        if: always() && env.E2E_APNS_SIMULATOR_UDID != ''
+        timeout-minutes: 2
+        run: |
+          xcrun simctl shutdown "$E2E_APNS_SIMULATOR_UDID" || true
+          xcrun simctl delete "$E2E_APNS_SIMULATOR_UDID"

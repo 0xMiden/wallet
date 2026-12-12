@@ -101,6 +101,34 @@ class ProfileTests(unittest.TestCase):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 PROFILE.validate_exported_signing(**(args | changes))
 
+    def test_push_source_requires_production_apns_in_the_store_profile_and_signed_app(self):
+        profile = valid()
+        profile['Entitlements']['aps-environment'] = 'production'
+        expected = {'com.apple.developer.associated-domains': ['applinks:fixture.example'],
+                    'keychain-access-groups': ['$(AppIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)']}
+        signed = {**profile['Entitlements'],
+                  'com.apple.developer.associated-domains': ['applinks:fixture.example'],
+                  'keychain-access-groups': ['LHU7B7J5WL.com.miden.bread']}
+        profile_hash = 'a' * 64
+        record = {'uuid': profile['UUID'], 'sha256': profile_hash}
+        args = dict(profile=profile, profile_hash=profile_hash, record=record, leaf=next(iter(IDENTITIES)),
+                    identities=IDENTITIES, signed=signed, expected=expected, now=NOW)
+        without_apns = {key: value for key, value in signed.items() if key != 'aps-environment'}
+        PROFILE.validate_exported_signing(**(args | {'signed': without_apns}))
+
+        args['expected'] = {**expected, 'aps-environment': 'development'}
+        PROFILE.validate_exported_signing(**args)
+        profile_without_apns = {**profile, 'Entitlements': valid()['Entitlements']}
+        profile_sandbox = {**profile, 'Entitlements': {**profile['Entitlements'], 'aps-environment': 'development'}}
+        for changes in [
+            {'profile': profile_without_apns},
+            {'profile': profile_sandbox},
+            {'signed': without_apns},
+            {'signed': {**signed, 'aps-environment': 'development'}},
+        ]:
+            with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, 'production APNs'):
+                PROFILE.validate_exported_signing(**(args | changes))
+
     def test_invalid_profiles_are_rejected(self):
         cases = [
             {'TeamIdentifier': ['OTHERTEAM0']}, {'IsXcodeManaged': 'unknown'}, {'Platform': ['OSX']}, {'Platform': 'iOS'},
