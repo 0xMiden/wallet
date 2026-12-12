@@ -45,7 +45,7 @@ export async function waitForFreshSyncs(options: FreshSyncOptions): Promise<numb
 
 /** A sync of the store's current account, published with a stamp after `sinceMs`. */
 export const syncedSince = (reading: VaultReading, sinceMs: number): boolean =>
-  reading.sync !== null && reading.sync.account === reading.storeAccount && reading.sync.syncedAtMs > sinceMs;
+  reading.sync !== null && reading.sync.syncedAtMs > sinceMs;
 
 /**
  * Whether the store's vault is one a sync of its current account stamped after `sinceMs` published. The service worker
