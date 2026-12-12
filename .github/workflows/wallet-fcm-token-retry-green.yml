@@ -1,0 +1,31 @@
+name: Wallet FCM transient credential qualification
+on:
+  push:
+    branches: [ci/wallet-live-push-token-retry-green]
+permissions:
+  contents: read
+jobs:
+  qualification:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 548e442a3be60d667c8662d9905fa2ae1201f963
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Verify exact qualification source
+        run: test "$(git rev-parse HEAD)" = 548e442a3be60d667c8662d9905fa2ae1201f963
+      - name: Install dependencies
+        run: yarn install --frozen-lockfile
+      - name: Check Worker types and format
+        run: |
+          yarn tsc --noEmit -p services/alerts-push/tsconfig.json
+          yarn tsc --noEmit -p services/alerts-push/tsconfig.test.json
+          yarn prettier --check services/alerts-push/src/push/fcm.ts services/alerts-push/test/fcm-workload-identity.test.ts
+      - name: Verify bounded credential recovery and unchanged delivery
+        run: yarn jest --ci --runInBand --runTestsByPath services/alerts-push/test/fcm-workload-identity.test.ts
+      - name: Verify Worker delivery suite
+        run: yarn jest --ci --runInBand services/alerts-push/test
