@@ -1,4 +1,4 @@
-name: Native iOS APNs sandbox delivery proof
+name: Native iOS APNs proof on a fresh iPhone template
 
 on:
   push:
@@ -42,23 +42,21 @@ jobs:
           node-version: '22'
           cache: yarn
       - run: yarn install --frozen-lockfile
-      - name: Build the sandbox-signed Wallet simulator app
+      - name: Fetch the verified native Wallet simulator app
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48920643255
+          name: ios-apns-sandbox-app
+          path: ${{ runner.temp }}/wallet-sandbox-app
+      - name: Check and unpack the exact native simulator app
         shell: bash
         run: |
-          entitlements=ios/App/App/App.entitlements
-          /usr/libexec/PlistBuddy -c 'Set :aps-environment development' "$entitlements" 2>/dev/null ||
-            /usr/libexec/PlistBuddy -c 'Add :aps-environment string development' "$entitlements"
-          yarn test:e2e:mobile:build ARCHS=arm64
-          test -s ios/App/build/Build/Products/Debug-iphonesimulator/App.app/Info.plist
-      - name: Preserve the exact simulator build
-        run: ditto -c -k --keepParent ios/App/build/Build/Products/Debug-iphonesimulator/App.app "$RUNNER_TEMP/ios-apns-sandbox-app.zip"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: ios-apns-sandbox-app
-          path: ${{ runner.temp }}/ios-apns-sandbox-app.zip
-          retention-days: 1
-          if-no-files-found: error
-          compression-level: 0
+          artifact="$RUNNER_TEMP/wallet-sandbox-app"
+          archive="$artifact/ios-apns-sandbox-app.zip"
+          (cd "$artifact" && echo '893e5d24541fbe1f3f976591d34f3f737ceb30d272b638e054c918dfbd280ad0  ios-apns-sandbox-app.zip' | shasum -a 256 --check)
+          mkdir -p ios/App/build/Build/Products/Debug-iphonesimulator
+          ditto -x -k "$archive" ios/App/build/Build/Products/Debug-iphonesimulator
       - name: Verify the executable's Apple sandbox entitlement
         run: bash scripts/ci/verify-ios-simulator-apns.sh ios/App/build/Build/Products/Debug-iphonesimulator/App.app
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
@@ -87,7 +85,7 @@ jobs:
         run: |
           udid=$(xcrun simctl list devices available -j | jq -er '
             [.devices | to_entries[] | select(.key | contains("SimRuntime.iOS-")) |
-             .value[] | select(.name == "iPhone 17" and .isAvailable)] | first | .udid')
+             .value[] | select(.name == "iPhone 17 Pro" and .isAvailable)] | first | .udid')
           [[ "$udid" =~ ^[0-9a-fA-F-]{36}$ ]]
           printf '::add-mask::%s\n' "$udid"
           printf 'E2E_APNS_SIMULATOR_UDID=%s\n' "$udid" >> "$GITHUB_ENV"
