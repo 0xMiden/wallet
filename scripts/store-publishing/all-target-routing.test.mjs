@@ -43,6 +43,12 @@ test('iOS release signing requires the extension profile and exported bundle onl
   assert.match(workflow, /apple-profile\.py verify-ipa[\s\S]*?"\$\{verify_args\[@\]\}"/);
 });
 
+test('iOS release producer requests and verifies production APNs only for push-capable source', () => {
+  const workflow = readFileSync(new URL('.github/workflows/build-store-artifacts.yml', root), 'utf8');
+  assert.match(workflow, /if \[\[ -f ios\/App\/App\/PushAlertsPlugin\.swift \]\]; then[\s\S]*?PlistBuddy -c 'Add :aps-environment string production' "\$entitlements"[\s\S]*?fi[\s\S]*?xcodebuild archive/);
+  assert.match(workflow, /verify_args=\(--entitlements "\$entitlements"\)/);
+});
+
 test('publication remains the exact individual proof workflow and exposes optional request correlation', () => {
   const workflow = readFileSync(new URL('.github/workflows/publish-stores.yml', root), 'utf8');
   assert.match(workflow, /request_token:/);
