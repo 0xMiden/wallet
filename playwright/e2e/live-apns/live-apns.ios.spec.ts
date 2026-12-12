@@ -68,7 +68,12 @@ async function readNativeProbe<T>(directory: string, file: string): Promise<T | 
   try {
     const { mode } = await stat(path);
     if ((mode & 0o777) !== 0o600) throw new Error('Native push proof files must be private');
-    return JSON.parse(await readFile(path, 'utf8')) as T;
+    const data = await readFile(path, 'utf8');
+    try {
+      return JSON.parse(data) as T;
+    } catch {
+      throw new Error('Native push proof file has invalid JSON');
+    }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
     throw error;
