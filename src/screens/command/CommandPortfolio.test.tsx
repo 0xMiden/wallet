@@ -514,6 +514,13 @@ it('shows the proven quantities beside the figure once the read is past the reco
   expect(within(holdings).queryByText('commandBalanceUnavailable')).not.toBeInTheDocument();
 });
 
+it('shows loaded balances even when the old hide-balances preference was saved', () => {
+  render(<CommandPortfolio scope={scope} />);
+
+  expect(within(screen.getByLabelText('assets')).getByText('2.00 ETH')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'commandShowBalances' })).not.toBeInTheDocument();
+});
+
 it('hands Bread Command AI the live quotes, never the remembered ones the figure may use', () => {
   render(<CommandPortfolio scope={scope} />);
   expect(mockAiBarPrices).toHaveBeenLastCalledWith(mockLivePrices);
