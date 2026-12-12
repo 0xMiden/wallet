@@ -1,0 +1,24 @@
+name: Wallet FCM transient credential expected failure
+on:
+  push:
+    branches: [ci/wallet-live-push-token-retry-red]
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: e99338fb2ace4032866d9c86377f902891e5d27a
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Verify expected-source regression
+        run: test "$(git rev-parse HEAD)" = e99338fb2ace4032866d9c86377f902891e5d27a
+      - name: Install dependencies
+        run: yarn install --frozen-lockfile
+      - name: Expected failure for transient credential recovery
+        run: yarn jest --ci --runInBand --runTestsByPath services/alerts-push/test/fcm-workload-identity.test.ts -t 'retries one transient credential refresh'
