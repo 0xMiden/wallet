@@ -1,0 +1,26 @@
+name: Store eligibility checker expected regression failure
+on:
+  push:
+    branches: [ci/wallet-store-checker-red-20261212]
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 4293c210492ef3fbe084782c23d982e5877f7cef
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Confirm the workflow still runs the incompatible checker from the release tag
+        run: |
+          test "$(git rev-parse HEAD)" = 4293c210492ef3fbe084782c23d982e5877f7cef
+          result=0
+          node --test --test-name-pattern='workflow is manual, default-branch-only' scripts/store-publishing/create-receipt.test.mjs > "$RUNNER_TEMP/store-checker-red.log" 2>&1 || result=$?
+          test "$result" -eq 1
+          grep -F 'not ok 1 - workflow is manual, default-branch-only' "$RUNNER_TEMP/store-checker-red.log"
+          grep -F 'ERR_ASSERTION' "$RUNNER_TEMP/store-checker-red.log"
+          grep -F 'node services/feature-eligibility/check-deployment.mjs' "$RUNNER_TEMP/store-checker-red.log" | head -1
