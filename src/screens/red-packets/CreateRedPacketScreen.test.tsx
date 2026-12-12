@@ -1,9 +1,11 @@
 /* eslint-disable import/first */
 import React from 'react';
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
+import { PageActiveContext } from 'app/layouts/page-active';
 import type { SpendingLimitChallengeProps } from 'components/SpendingLimitChallenge';
+import { ITransactionStatus } from 'lib/miden/db/types';
 import { createSpendingLimitAuthorization } from 'lib/miden/spending-limits/authorization';
 import { SpendingLimitAuthorizationRequiredError } from 'lib/miden/spending-limits/types';
 
@@ -20,8 +22,9 @@ let mockBalances: Array<{
   change24h: number;
 }> = [];
 let mockNetworkId = 'testnet';
+let mockAccountId = '0x112233445566778899001122334455';
 jest.mock('lib/miden/front', () => ({
-  useAccount: () => ({ publicKey: '0x112233445566778899001122334455' }),
+  useAccount: () => ({ publicKey: mockAccountId }),
   useNetwork: () => ({ id: mockNetworkId, name: mockNetworkId }),
   useAllTokensBaseMetadata: () => ({
     '0xusdcx': { symbol: 'USDCx', decimals: 6, name: 'USDCx' },
@@ -40,6 +43,27 @@ jest.mock('app/hooks/useVerificationBaseFee', () => () => mockVerificationBaseFe
 const mockQueueCreate = jest.fn();
 jest.mock('lib/miden/claim-links/queue', () => ({
   queueCreateRedPacketTransaction: (...args: unknown[]) => mockQueueCreate(...args)
+}));
+
+const mockListClaimablePacketSlotIndices = jest.fn();
+jest.mock('lib/miden/claim-links/transport', () => ({
+  listClaimablePacketSlotIndices: (...args: unknown[]) => mockListClaimablePacketSlotIndices(...args)
+}));
+
+let mockTransactionStatus = ITransactionStatus.Completed;
+jest.mock('screens/generating-transaction/useTransactionRow', () => ({
+  useTransactionRow: (id: string) => ({
+    row: id
+      ? {
+          id,
+          type: 'send',
+          accountId: mockAccountId,
+          status: mockTransactionStatus,
+          extraInputs: { claimPacket: { packId: 'pack-1' } }
+        }
+      : undefined,
+    loaded: true
+  })
 }));
 
 jest.mock('components/SpendingLimitChallenge', () => ({
@@ -118,12 +142,21 @@ jest.mock('react-i18next', () => ({
 
 import { CreateRedPacketScreen } from './CreateRedPacketScreen';
 
+const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
+
 describe('CreateRedPacketScreen', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    HTMLElement.prototype.scrollIntoView = jest.fn();
     mockNativeFeeFaucetId = '0xmiden';
     mockVerificationBaseFee = null;
     mockNetworkId = 'testnet';
+    mockAccountId = '0x112233445566778899001122334455';
+    mockTransactionStatus = ITransactionStatus.Completed;
+    mockListClaimablePacketSlotIndices.mockReset();
+    mockListClaimablePacketSlotIndices.mockImplementation(async ({ slots }: { slots: { index: number }[] }) =>
+      slots.map(slot => slot.index)
+    );
     mockBalances = [
       {
         tokenId: '0xusdcx',
@@ -144,9 +177,168 @@ describe('CreateRedPacketScreen', () => {
     ];
     mockQueueCreate.mockResolvedValue({
       txId: 'tx-1',
-      packetRecord: { packId: 'pack-1', slots: [{ index: 0, amount: '1000000' }] },
+      packetRecord: {
+        packId: 'pack-1',
+        createdAtBlock: 100,
+        slots: [{ index: 0, noteId: 'note-1', nullifier: 'nullifier-1', amount: '1000000' }]
+      },
       shareUrls: ['https://bread.miden.xyz/claim#v=1&p=created']
     });
+  });
+
+  afterEach(() => {
+    HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
+  });
+
+  it('queues the exact amount entered with a decimal comma', async () => {
+    render(<CreateRedPacketScreen />);
+    fireEvent.change(screen.getByTestId('red-packet-amount-input'), { target: { value: '1,25' } });
+    fireEvent.click(screen.getByTestId('create-red-packet-submit'));
+
+    await waitFor(() => {
+      expect(mockQueueCreate).toHaveBeenCalledWith(expect.objectContaining({ totalAmount: 1_250_000n }));
+    });
+  });
+
+  it('does not submit an existing amount for a different asset or account after an account switch', () => {
+    const { rerender } = render(<CreateRedPacketScreen />);
+    fireEvent.change(screen.getByTestId('red-packet-token-select'), { target: { value: '0xmiden' } });
+    fireEvent.change(screen.getByTestId('red-packet-amount-input'), { target: { value: '3' } });
+
+    mockAccountId = '0x221133445566778899001122334455';
+    mockBalances = [mockBalances[0]!];
+    rerender(<CreateRedPacketScreen />);
+    fireEvent.submit(screen.getByTestId('red-packet-amount-input').closest('form')!);
+
+    expect(mockQueueCreate).not.toHaveBeenCalled();
+  });
+
+  it('does not substitute a different asset when the selected balance disappears', () => {
+    const { rerender } = render(<CreateRedPacketScreen />);
+    fireEvent.change(screen.getByTestId('red-packet-token-select'), { target: { value: '0xmiden' } });
+    fireEvent.change(screen.getByTestId('red-packet-amount-input'), { target: { value: '3' } });
+
+    mockBalances = [mockBalances[0]!];
+    rerender(<CreateRedPacketScreen />);
+    fireEvent.submit(screen.getByTestId('red-packet-amount-input').closest('form')!);
+
+    expect(mockQueueCreate).not.toHaveBeenCalled();
+  });
+
+  it('offers manual recheck when funding is confirmed but share availability stays unknown', async () => {
+    jest.useFakeTimers();
+    try {
+      mockTransactionStatus = ITransactionStatus.Queued;
+      mockListClaimablePacketSlotIndices.mockResolvedValue(undefined);
+      const { rerender } = render(<CreateRedPacketScreen />);
+      fireEvent.change(screen.getByTestId('red-packet-amount-input'), { target: { value: '3' } });
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('create-red-packet-submit'));
+      });
+
+      expect(screen.queryByTestId('create-share-sheet')).not.toBeInTheDocument();
+      expect(mockListClaimablePacketSlotIndices).not.toHaveBeenCalled();
+
+      mockTransactionStatus = ITransactionStatus.Completed;
+      rerender(<CreateRedPacketScreen />);
+      await act(async () => jest.advanceTimersByTimeAsync(60_000));
+      expect(mockListClaimablePacketSlotIndices).toHaveBeenCalled();
+      expect(screen.queryByTestId('create-share-sheet')).not.toBeInTheDocument();
+
+      mockListClaimablePacketSlotIndices.mockResolvedValueOnce([0]);
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: /^tryAgain:/ }));
+      });
+      expect(screen.getByTestId('create-share-sheet')).toBeVisible();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('automatically opens sharing once all gift slots become available after funding', async () => {
+    jest.useFakeTimers();
+    try {
+      let verifyRemainingSlots: (indices: number[]) => void = () => {};
+      const finalRead = new Promise<number[]>(resolve => {
+        verifyRemainingSlots = resolve;
+      });
+      mockListClaimablePacketSlotIndices
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([0])
+        .mockReturnValue(finalRead);
+      mockQueueCreate.mockResolvedValueOnce({
+        txId: 'tx-1',
+        packetRecord: {
+          packId: 'pack-1',
+          createdAtBlock: 100,
+          slots: [0, 1].map(index => ({
+            index,
+            noteId: `note-${index}`,
+            nullifier: `nullifier-${index}`,
+            amount: '1500000'
+          }))
+        },
+        shareUrls: ['https://bread.miden.xyz/claim#v=1&p=created']
+      });
+
+      render(<CreateRedPacketScreen />);
+      fireEvent.change(screen.getByTestId('red-packet-slots-input'), { target: { value: '2' } });
+      fireEvent.change(screen.getByTestId('red-packet-amount-input'), { target: { value: '3' } });
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('create-red-packet-submit'));
+      });
+      expect(mockListClaimablePacketSlotIndices).toHaveBeenCalledTimes(1);
+      expect(screen.queryByTestId('create-share-sheet')).not.toBeInTheDocument();
+
+      await act(async () => jest.advanceTimersByTimeAsync(60_000));
+      expect(mockListClaimablePacketSlotIndices).toHaveBeenCalledTimes(3);
+      expect(screen.queryByTestId('create-share-sheet')).not.toBeInTheDocument();
+
+      await act(async () => verifyRemainingSlots([0, 1]));
+      expect(screen.getByTestId('create-share-sheet')).toBeVisible();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('waits until Create is visible again before opening sharing', async () => {
+    let resolveCoveredRead: (indices: number[]) => void = () => {};
+    mockListClaimablePacketSlotIndices.mockReturnValueOnce(
+      new Promise<number[]>(resolve => {
+        resolveCoveredRead = resolve;
+      })
+    );
+    const page = (active: boolean) => (
+      <PageActiveContext.Provider value={active}>
+        <CreateRedPacketScreen />
+      </PageActiveContext.Provider>
+    );
+    const { rerender } = render(page(true));
+    fireEvent.change(screen.getByTestId('red-packet-amount-input'), { target: { value: '3' } });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('create-red-packet-submit'));
+    });
+    expect(mockListClaimablePacketSlotIndices).toHaveBeenCalledTimes(1);
+
+    rerender(page(false));
+    await act(async () => resolveCoveredRead([0]));
+    expect(screen.queryByTestId('create-share-sheet')).not.toBeInTheDocument();
+
+    rerender(page(true));
+    expect(await screen.findByTestId('create-share-sheet')).toBeVisible();
+    expect(mockListClaimablePacketSlotIndices).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the draft editable when funding fails without exposing share links', async () => {
+    mockTransactionStatus = ITransactionStatus.Failed;
+    render(<CreateRedPacketScreen />);
+    fireEvent.change(screen.getByTestId('red-packet-amount-input'), { target: { value: '3' } });
+    fireEvent.click(screen.getByTestId('create-red-packet-submit'));
+
+    expect(await screen.findByTestId('create-red-packet-error')).toHaveTextContent('redPacketsCreateFailed');
+    expect(screen.queryByTestId('create-share-sheet')).not.toBeInTheDocument();
+    expect(screen.getByTestId('red-packet-amount-input')).toHaveValue('3');
+    expect(screen.getByTestId('create-red-packet-submit')).toBeEnabled();
   });
 
   it('validates amount/memo/slots and queues non-native Red Packet with native MIDEN fee dust then opens Share sheet', async () => {
@@ -178,7 +370,13 @@ describe('CreateRedPacketScreen', () => {
       txId: 'tx-1',
       packetRecord: {
         packId: 'pack-1',
-        slots: [1_000_000, 2_000_000, 3_000_000, 4_000_000].map((amount, index) => ({ index, amount: String(amount) }))
+        createdAtBlock: 100,
+        slots: [1_000_000, 2_000_000, 3_000_000, 4_000_000].map((amount, index) => ({
+          index,
+          noteId: `note-${index}`,
+          nullifier: `nullifier-${index}`,
+          amount: String(amount)
+        }))
       },
       shareUrls: ['created', 'second', 'third', 'fourth'].map(suffix => `https://bread.miden.xyz/claim#v=1&p=${suffix}`)
     });
@@ -295,7 +493,11 @@ describe('CreateRedPacketScreen', () => {
           finish = () =>
             resolve({
               txId: 'tx-1',
-              packetRecord: { packId: 'pack-1', slots: [{ index: 0, amount: '1000000' }] },
+              packetRecord: {
+                packId: 'pack-1',
+                createdAtBlock: 100,
+                slots: [{ index: 0, noteId: 'note-1', nullifier: 'nullifier-1', amount: '1000000' }]
+              },
               shareUrls: ['https://example.invalid/claim#synthetic']
             });
         })

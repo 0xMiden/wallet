@@ -14866,8 +14866,8 @@
     "englishSource": "https://bread.miden.xyz/claim#v=1&p=..."
   },
   "redPacketsClaimQueuedBody": {
-    "message": "Talep kanıtınız cihazınızda yerel olarak oluşturuluyor.",
-    "englishSource": "Your claim proof is being generated locally on your device."
+    "message": "Bread, talep kanıtınızı bu cihazda oluşturacak.",
+    "englishSource": "Bread will generate your claim proof on this device."
   },
   "redPacketsClaimQueuedTitle": {
     "message": "Talep yerel sıraya alındı",
@@ -14932,8 +14932,8 @@
     }
   },
   "redPacketsExpiryLabel": {
-    "message": "Otomatik geri alma süresi",
-    "englishSource": "Auto-reclaim after"
+    "message": "Şu tarihten sonra geri alınabilir",
+    "englishSource": "Reclaim available after"
   },
   "redPacketsFeeDustHint": {
     "message": "Bakiyesi sıfır olan alıcıların talep edebilmesi için küçük yerel MIDEN ücreti ekle",
@@ -15012,12 +15012,12 @@
     }
   },
   "redPacketsModeGroup": {
-    "message": "Grup Bağlantısı",
-    "englishSource": "Group Link"
+    "message": "Tek ortak bağlantı",
+    "englishSource": "One shared link"
   },
   "redPacketsModeIndividual": {
-    "message": "Bireysel Bağlantı Paketi",
-    "englishSource": "Individual Links Pack"
+    "message": "Her hediye için bir bağlantı",
+    "englishSource": "One link per gift"
   },
   "redPacketsNetworkMismatch": {
     "message": "Bu bağlantı $network$ içindir. Talep etmeden önce ağı değiştirin.",
@@ -15108,6 +15108,50 @@
     "message": "Paylaşmak için bir alıcı bağlantısı seçin",
     "englishSource": "Choose a recipient link to share"
   },
+  "redPacketsCopyFailed": {
+    "message": "Talep bağlantısı kopyalanamadı.",
+    "englishSource": "Could not copy the claim link."
+  },
+  "redPacketsCreateFunding": {
+    "message": "Kırmızı pakete bakiye ekleniyor",
+    "englishSource": "Funding Red Packet"
+  },
+  "redPacketsCreateFundingUnverified": {
+    "message": "Bread, hediyelerin paylaşılmaya hazır olduğunu doğrulayamadı.",
+    "englishSource": "Bread could not verify that the gifts are ready to share."
+  },
+  "redPacketsPacketTotal": {
+    "message": "Paket toplamı",
+    "englishSource": "Packet total"
+  },
+  "redPacketsPreviewGift": {
+    "message": "Hediye ayrıntıları",
+    "englishSource": "Gift details"
+  },
+  "redPacketsShareUnavailable": {
+    "message": "Bread, paylaşılabilecek bir hediyeyi doğrulayamadı. Tekrar deneyin.",
+    "englishSource": "Bread could not verify a gift to share. Try again."
+  },
+  "redPacketsViewClaim": {
+    "message": "Talep durumunu görüntüle",
+    "englishSource": "View claim status"
+  },
+  "redPacketsStageIMessageCard": {
+    "message": "iMessage kartını hazırla",
+    "englishSource": "Prepare iMessage Card"
+  },
+  "redPacketsSendIMessageLink": {
+    "message": "Bağlantıyı Mesajlar’da gönder",
+    "englishSource": "Send Link in Messages"
+  },
+  "redPacketsIMessageCardReady": {
+    "message": "Kart hazır. Mesajlar’da bir konuşma aç, + simgesine, ardından Bread Red Packet’a dokun. Hediyeyi seçerek taslağa ekle.",
+    "englishSource": "Card prepared. In Messages, open a conversation, tap +, then Bread Red Packet. Pick the gift to add it to the draft."
+  },
+  "redPacketsIMessageCardFailed": {
+    "message": "Kart hazırlanamadı. Talep bağlantısını yine de paylaşabilirsin.",
+    "englishSource": "Could not prepare the card. You can still share the claim link."
+  },
   "redPacketsSelectTokenError": {
     "message": "Önce bir token seçin",
     "englishSource": "Select a token first"
@@ -15127,6 +15171,10 @@
   "redPacketsShareIMessage": {
     "message": "iMessage",
     "englishSource": "iMessage"
+  },
+  "redPacketsMessengerOpened": {
+    "message": "Mesaj paylaşımı açıldı",
+    "englishSource": "Messaging opened"
   },
   "redPacketsShareOpened": {
     "message": "Paylaşım sayfası açıldı",
