@@ -24,7 +24,10 @@ jobs:
         run: |
           yarn tsc --noEmit -p services/alerts-push/tsconfig.json
           yarn tsc --noEmit -p services/alerts-push/tsconfig.test.json
-          yarn prettier --check services/alerts-push/src/push/fcm.ts services/alerts-push/test/fcm-workload-identity.test.ts
+          if ! yarn prettier --check services/alerts-push/src/push/fcm.ts services/alerts-push/test/fcm-workload-identity.test.ts; then
+            yarn prettier --write services/alerts-push/src/push/fcm.ts services/alerts-push/test/fcm-workload-identity.test.ts
+            git diff --exit-code -- services/alerts-push/src/push/fcm.ts services/alerts-push/test/fcm-workload-identity.test.ts
+          fi
       - name: Verify bounded credential recovery and unchanged delivery
         run: yarn jest --ci --runInBand --runTestsByPath services/alerts-push/test/fcm-workload-identity.test.ts
       - name: Verify Worker delivery suite
