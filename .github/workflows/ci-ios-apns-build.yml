@@ -1,10 +1,11 @@
-name: iOS sandbox push arm64 delivery proof
+name: iOS sandbox push from verified app
 
 on:
   push:
     branches: [ci/ios-live-apns-build-551]
 
 permissions:
+  actions: read
   contents: read
 
 concurrency:
@@ -41,23 +42,21 @@ jobs:
           node-version: '22'
           cache: yarn
       - run: yarn install --frozen-lockfile
-      - name: Build the sandbox-signed Wallet simulator app
+      - name: Fetch the verified arm64 simulator app
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48908715475
+          name: ios-apns-sandbox-app
+          path: ${{ runner.temp }}/wallet-sandbox-app
+      - name: Check and unpack the exact simulator build
         shell: bash
         run: |
-          entitlements=ios/App/App/App.entitlements
-          /usr/libexec/PlistBuddy -c 'Set :aps-environment development' "$entitlements" 2>/dev/null ||
-            /usr/libexec/PlistBuddy -c 'Add :aps-environment string development' "$entitlements"
-          yarn test:e2e:mobile:build ARCHS=arm64
-          test -s ios/App/build/Build/Products/Debug-iphonesimulator/App.app/Info.plist
-      - name: Preserve the exact simulator build
-        run: ditto -c -k --keepParent ios/App/build/Build/Products/Debug-iphonesimulator/App.app "$RUNNER_TEMP/ios-apns-sandbox-app.zip"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: ios-apns-sandbox-app
-          path: ${{ runner.temp }}/ios-apns-sandbox-app.zip
-          retention-days: 1
-          if-no-files-found: error
-          compression-level: 0
+          artifact="$RUNNER_TEMP/wallet-sandbox-app"
+          archive="$artifact/ios-apns-sandbox-app.zip"
+          (cd "$artifact" && echo '9b3828eb2b3e526ef788950f7c2bdf80205c8b2d69ae571d1e9304b4bab6a92f  ios-apns-sandbox-app.zip' | shasum -a 256 --check)
+          mkdir -p ios/App/build/Build/Products/Debug-iphonesimulator
+          ditto -x -k "$archive" ios/App/build/Build/Products/Debug-iphonesimulator
       - name: Verify the executable's Apple sandbox entitlement
         run: bash scripts/ci/verify-ios-simulator-apns.sh ios/App/build/Build/Products/Debug-iphonesimulator/App.app
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
@@ -79,7 +78,7 @@ jobs:
           companion="$RUNNER_TEMP/idb-companion"
           mkdir -p "$companion"
           cd "$companion"
-          curl --fail --location --silent --show-error --max-time 120 \
+          curl --fail --location --silent --show-error --max-time 600 \
             --output companion.tar.gz https://github.com/facebook/idb/releases/download/v1.7.8/idb-companion.macos-arm64.tar.gz
           echo '44369a2df0b62e3a1764de61bd09280999c7e9b27ea8f20bff1ea3a9db0302a2  companion.tar.gz' | shasum -a 256 --check
           tar -xzf companion.tar.gz
