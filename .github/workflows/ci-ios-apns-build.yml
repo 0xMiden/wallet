@@ -7,10 +7,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: wallet-live-apns-sandbox
-  cancel-in-progress: false
-
 jobs:
   live-apns:
     runs-on: macos-26
@@ -22,13 +18,13 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: 2a8c15dac3514e45b777fa39fada00e078081107
+          ref: 67558830781d4f75cd36a03fa8c267e53f10d2b7
           fetch-depth: 0
           persist-credentials: false
       - name: Verify exact source and sandbox relay
         shell: bash
         env:
-          SOURCE_SHA: 2a8c15dac3514e45b777fa39fada00e078081107
+          SOURCE_SHA: 67558830781d4f75cd36a03fa8c267e53f10d2b7
         run: |
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
