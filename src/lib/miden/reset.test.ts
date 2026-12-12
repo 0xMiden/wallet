@@ -118,6 +118,7 @@ import {
   PENDING_CLAIM_TAKEN_KEY
 } from 'lib/miden/claim-links/pending-claim';
 import { inStorageTurn, putToStorage } from 'lib/miden/front/storage';
+import { TEST_CONSUME_AUTHORIZATION_KEY } from 'lib/miden/sdk/test-consume-authorization';
 import { primeNativeAssetId, resetNativeAssetCache } from 'lib/miden-chain/native-asset';
 import { PERPS_PREFS_STORAGE_KEY } from 'lib/perps/config';
 import { isDesktop, isExtension, isMobile } from 'lib/platform';
@@ -127,7 +128,7 @@ import {
   PLATFORM_RESET_STORAGE_KEY,
   PLATFORM_UNLOCK_STORAGE_KEY
 } from 'lib/platform-auth/types';
-import { ACTIVITY_READ_STORAGE_KEY } from 'lib/settings/constants';
+import { ACTIVITY_READ_STORAGE_KEY, AUTO_CONSUME_STORAGE_KEY } from 'lib/settings/constants';
 import { onStorageCleared } from 'lib/storage-cleared';
 
 import {
@@ -404,6 +405,87 @@ describe('clearStorage', () => {
     await clearStorage(true, SETUP_WIPE_KEPT_KEYS);
 
     expect(mockBrowserStorageRemove.mock.calls).toEqual([[[CARRIED_MAINNET_CODE_STORAGE_KEY]]]);
+  });
+
+  const consumeRequiredKey = `${TEST_CONSUME_AUTHORIZATION_KEY}_required`;
+
+  it('retains the blocked quote-only consume guard during E2E wallet setup', async () => {
+    const env = jest.replaceProperty(process, 'env', { ...process.env, MIDEN_E2E_TEST: 'true' });
+    try {
+      jest.mocked(isExtension).mockReturnValue(true);
+      mockBrowserStorageGet.mockResolvedValue({
+        endpoint_overrides: OVERRIDE,
+        [PENDING_ADMISSION_STORAGE_KEY]: [],
+        [PLATFORM_CREDENTIALS_STORAGE_KEY]: { token: 'dummy-platform-credential' },
+        [consumeRequiredKey]: { status: 'blocked' },
+        [AUTO_CONSUME_STORAGE_KEY]: false,
+        vault_key: 'v'
+      });
+
+      await clearStorage(true, SETUP_WIPE_KEPT_KEYS);
+      await clearStorage(false, SETUP_WIPE_KEPT_KEYS);
+
+      expect(mockBrowserStorageGet).toHaveBeenCalledWith(null);
+      expect(mockBrowserStorageRemove.mock.calls).toEqual([[['vault_key']], [['vault_key']]]);
+      expect(mockBrowserStorageSet).not.toHaveBeenCalled();
+      expect(mockBrowserStorageClear).not.toHaveBeenCalled();
+    } finally {
+      env.restore();
+    }
+  });
+
+  it.each(['armed', 'waiting', 'released', 'spent'])(
+    'does not preserve a %s consume authorization or its account-bound guard during E2E setup',
+    async status => {
+      const env = jest.replaceProperty(process, 'env', { ...process.env, MIDEN_E2E_TEST: 'true' });
+      try {
+        jest.mocked(isExtension).mockReturnValue(true);
+        mockBrowserStorageGet.mockResolvedValue({
+          [TEST_CONSUME_AUTHORIZATION_KEY]: { status, accountId: 'dummy-account', nonce: 'dummy-request' },
+          [consumeRequiredKey]: { accountId: 'dummy-account', nonce: 'dummy-request' },
+          [AUTO_CONSUME_STORAGE_KEY]: false
+        });
+
+        await clearStorage(true, SETUP_WIPE_KEPT_KEYS);
+
+        expect(mockBrowserStorageRemove).toHaveBeenCalledWith([
+          TEST_CONSUME_AUTHORIZATION_KEY,
+          consumeRequiredKey,
+          AUTO_CONSUME_STORAGE_KEY
+        ]);
+      } finally {
+        env.restore();
+      }
+    }
+  );
+
+  it.each([
+    { mode: 'false', keep: SETUP_WIPE_KEPT_KEYS, marker: { status: 'blocked' }, mirror: false, keepBlock: false },
+    { mode: 'true', keep: PRESERVED_STORAGE_KEYS, marker: { status: 'blocked' }, mirror: false, keepBlock: false },
+    { mode: 'true', keep: SETUP_WIPE_KEPT_KEYS, marker: { status: 'blocked', nonce: 'dummy' }, mirror: false, keepBlock: false },
+    { mode: 'true', keep: SETUP_WIPE_KEPT_KEYS, marker: { status: 'blocked' }, mirror: true, keepBlock: true },
+    { mode: 'true', keep: SETUP_WIPE_KEPT_KEYS, marker: { status: 'blocked' }, mirror: 'false', keepBlock: true },
+    { mode: 'true', keep: SETUP_WIPE_KEPT_KEYS, marker: undefined, mirror: false, keepBlock: false }
+  ])('does not keep unrelated or invalid E2E quote guard storage (%#)', async ({ mode, keep, marker, mirror, keepBlock }) => {
+    const env = jest.replaceProperty(process, 'env', { ...process.env, MIDEN_E2E_TEST: mode });
+    try {
+      jest.mocked(isExtension).mockReturnValue(true);
+      mockBrowserStorageGet.mockResolvedValue({
+        ...(marker ? { [consumeRequiredKey]: marker } : {}),
+        [AUTO_CONSUME_STORAGE_KEY]: mirror,
+        vault_key: 'v'
+      });
+
+      await clearStorage(false, keep);
+
+      expect(mockBrowserStorageRemove).toHaveBeenCalledWith([
+        ...(marker && !keepBlock ? [consumeRequiredKey] : []),
+        AUTO_CONSUME_STORAGE_KEY,
+        'vault_key'
+      ]);
+    } finally {
+      env.restore();
+    }
   });
 
   it('keeps only the list its caller passes', async () => {
