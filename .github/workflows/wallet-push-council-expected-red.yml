@@ -1,0 +1,32 @@
+name: Wallet push Council expected failures
+on:
+  push:
+    branches: [ci/wallet-push-council-assertions-20261212]
+permissions:
+  contents: read
+jobs:
+  expected-red:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 90a92f8b341f09f6b4a0f6b4d510a6681560a437
+          path: reference
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Prove exact original behavior for cleanup and project binding
+        run: |
+          test "$(git -C reference rev-parse HEAD)" = 90a92f8b341f09f6b4a0f6b4d510a6681560a437
+          result=0
+          node --test .github/probes/cleanup-observer.test.mjs .github/probes/firebase-project.test.mjs > "$RUNNER_TEMP/push-red.log" 2>&1 || result=$?
+          cat "$RUNNER_TEMP/push-red.log"
+          test "$result" -eq 1
+          test "$(grep -c 'correct package with the wrong project must exit 1' "$RUNNER_TEMP/push-red.log")" -eq 2
+          grep -F '2xx with deleted:false must not prove cleanup' "$RUNNER_TEMP/push-red.log"
+          grep -Fx '# fail 3' "$RUNNER_TEMP/push-red.log"
