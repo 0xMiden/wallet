@@ -17,6 +17,7 @@ jest.mock('./import-wallet', () => ({ importWallet: jest.fn() }));
 
 const page = {} as Page;
 const restoredAfter = 2_000;
+const freshSync = restoredAfter + 1;
 const nativeFaucet = 'test-native-faucet';
 const readVault = jest.mocked(vaultReadingOfCurrentAccount);
 const readPendingNotes = jest.mocked(pendingNoteTotal);
@@ -28,15 +29,15 @@ function reading(syncedAtMs: number): VaultReading {
 
 describe('funded Markets account readiness', () => {
   beforeEach(() => {
-    readVault.mockReset().mockResolvedValue(reading(restoredAfter));
+    readVault.mockReset().mockResolvedValue(reading(freshSync));
     readPendingNotes.mockReset().mockResolvedValue(0n);
     readNativeFaucet.mockReset().mockResolvedValue(nativeFaucet);
   });
 
   it.each([
-    { blockedBy: 'a stale sync', syncedAtMs: restoredAfter - 1, pending: 0n, faucet: nativeFaucet },
-    { blockedBy: 'pending USDCx', syncedAtMs: restoredAfter, pending: 1n, faucet: nativeFaucet },
-    { blockedBy: 'an undiscovered native faucet', syncedAtMs: restoredAfter, pending: 0n, faucet: null }
+    { blockedBy: 'a stale sync', syncedAtMs: restoredAfter, pending: 0n, faucet: nativeFaucet },
+    { blockedBy: 'pending USDCx', syncedAtMs: freshSync, pending: 1n, faucet: nativeFaucet },
+    { blockedBy: 'an undiscovered native faucet', syncedAtMs: freshSync, pending: 0n, faucet: null }
   ])('waits when blocked by $blockedBy', async ({ syncedAtMs, pending, faucet }) => {
     readVault.mockResolvedValueOnce(reading(syncedAtMs));
     readPendingNotes.mockResolvedValueOnce(pending);
