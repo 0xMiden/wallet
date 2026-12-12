@@ -27,7 +27,7 @@ jest.mock('lib/mobile/haptics', () => ({
 }));
 
 const mockAdapter = {
-  rail: 'near-intents' as const,
+  rail: 'near-intents' as PerpsFundingAdapter['rail'],
   isAvailable: jest.fn(() => true),
   quoteDeposit: jest.fn(),
   executeDeposit: jest.fn(),
@@ -96,6 +96,7 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
     mockUsdClassTransfer.mockReset();
     mockUsdClassTransfer.mockResolvedValue({});
     delete (mockAdapter as PerpsFundingAdapter).getMinWithdrawUsd;
+    mockAdapter.rail = 'near-intents';
     mockCloseOnly = false;
     mockHasHardwareProtector = false;
     mockInfoAvailable = true;
@@ -496,6 +497,109 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
     fireEvent.click(submit);
     expect(await screen.findByTestId('perps-withdraw-password')).toHaveValue('');
     expect(screen.getByTestId('perps-withdraw-auth-confirm')).toBeDisabled();
+  });
+
+  it("keeps a withdrawal quote visible while gating authorization on the selected burner's available balance", async () => {
+    const snapshot = usePerpsStore.getState().burnerSnapshots[0]!;
+    const setBalance = (withdrawableUsd: string, spotUsdcUsd: string, address = snapshot.address) => {
+      act(() => {
+        usePerpsStore.setState(state => ({
+          burnerSnapshots: {
+            ...state.burnerSnapshots,
+            0: { ...snapshot, address, withdrawableUsd, spotUsdcUsd }
+          }
+        }));
+      });
+    };
+
+    setBalance('20', '0');
+    const { rerender } = render(<PerpsWithdraw />);
+    const submit = screen.getByTestId('perps-withdraw-submit');
+    fireEvent.change(screen.getByTestId('perps-withdraw-amount'), { target: { value: '25' } });
+
+    expect(await screen.findByTestId('perps-withdraw-quote')).toBeInTheDocument();
+    expect(mockAdapter.quoteWithdraw).toHaveBeenCalledWith(expect.objectContaining({ amountUsd: '25', burnerIndex: 0 }));
+    expect(screen.getByText('notEnoughFunds')).toBeInTheDocument();
+    expect(screen.getByText('notEnoughFunds')).toHaveAttribute('role', 'note');
+    expect(submit).toBeDisabled();
+    fireEvent.click(submit);
+    expect(screen.queryByTestId('perps-withdraw-password')).not.toBeInTheDocument();
+    expect(mockAdapter.executeWithdraw).not.toHaveBeenCalled();
+
+    mockHasHardwareProtector = true;
+    rerender(<PerpsWithdraw />);
+    fireEvent.click(submit);
+    expect(submit).toBeDisabled();
+    expect(mockAdapter.executeWithdraw).not.toHaveBeenCalled();
+    mockHasHardwareProtector = false;
+    rerender(<PerpsWithdraw />);
+
+    setBalance('20', '3.99');
+    expect(screen.getByText('notEnoughFunds')).toBeInTheDocument();
+    expect(submit).toBeDisabled();
+
+    setBalance('20', '4');
+    expect(screen.queryByText('notEnoughFunds')).not.toBeInTheDocument();
+    expect(submit).toBeEnabled();
+    fireEvent.click(submit);
+    const password = await screen.findByTestId('perps-withdraw-password');
+    const drawer = screen.getByRole('dialog');
+    fireEvent.change(password, { target: { value: 'test withdrawal password' } });
+
+    setBalance('20', '0');
+    expect(drawer).toHaveAttribute('data-state', 'closed');
+    expect(password).toHaveValue('');
+    expect(screen.getByTestId('perps-withdraw-quote')).toBeInTheDocument();
+    expect(mockAdapter.quoteWithdraw).toHaveBeenCalledTimes(1);
+    expect(mockAdapter.executeWithdraw).not.toHaveBeenCalled();
+
+    setBalance('24', '-8');
+    expect(submit).toBeEnabled();
+
+    act(() => usePerpsStore.setState({ burnerSnapshots: {} }));
+    expect(screen.getByTestId('perps-withdraw-quote')).toBeInTheDocument();
+    expect(screen.queryByText('notEnoughFunds')).not.toBeInTheDocument();
+    expect(submit).toBeDisabled();
+    expect(mockRefreshSnapshot).toHaveBeenCalledWith(0);
+
+    setBalance('0', '0', '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
+    expect(screen.getByTestId('perps-withdraw-quote')).toBeInTheDocument();
+    expect(screen.queryByText('notEnoughFunds')).not.toBeInTheDocument();
+    expect(submit).toBeDisabled();
+    fireEvent.click(submit);
+    expect(drawer).toHaveAttribute('data-state', 'closed');
+
+    mockAdapter.rail = 'usdcx-cctp';
+    mockAdapter.quoteWithdraw.mockResolvedValueOnce({
+      rail: 'usdcx-cctp',
+      direction: 'withdraw',
+      inputAmountUsd: '25',
+      feeUsd: '0.50',
+      activationFeeUsd: '0',
+      estimatedNetUsd: '24.50',
+      estimatedSeconds: 240
+    });
+    setBalance('24.99', '1000');
+    expect(await screen.findByTestId('perps-withdraw-quote')).toHaveTextContent('$24.50');
+    expect(mockAdapter.quoteWithdraw).toHaveBeenCalledTimes(2);
+    expect(screen.getByText('notEnoughFunds')).toBeInTheDocument();
+    expect(submit).toBeDisabled();
+    fireEvent.click(submit);
+    expect(mockAdapter.executeWithdraw).not.toHaveBeenCalled();
+
+    setBalance('25', '0');
+    expect(screen.queryByText('notEnoughFunds')).not.toBeInTheDocument();
+    expect(submit).toBeEnabled();
+    fireEvent.click(submit);
+    fireEvent.change(await screen.findByTestId('perps-withdraw-password'), {
+      target: { value: 'test withdrawal password' }
+    });
+    const confirm = screen.getByTestId('perps-withdraw-auth-confirm');
+    mockAdapter.executeWithdraw.mockRejectedValueOnce(new Error('Withdrawal authorization failed'));
+    await act(async () => fireEvent.click(confirm));
+
+    expect(within(confirm.closest('form')!).getByRole('alert')).toHaveTextContent('perpsWithdrawFailed');
+    expect(screen.queryByText('notEnoughFunds')).not.toBeInTheDocument();
   });
 
   it('clears a rejected withdrawal credential so retry cannot reuse it', async () => {
