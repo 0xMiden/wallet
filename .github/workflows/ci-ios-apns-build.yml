@@ -1,4 +1,4 @@
-name: iOS sandbox push from verified app
+name: iOS sandbox push from verified app and driver
 
 on:
   push:
@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: wallet-live-apns-sandbox
+  group: wallet-live-apns-sandbox-cache
   cancel-in-progress: false
 
 jobs:
@@ -74,13 +74,18 @@ jobs:
           open -a Simulator
           xcrun simctl boot "$udid" || xcrun simctl list devices booted -j |
             jq -e --arg udid "$udid" 'any(.devices[][]; .udid == $udid)' >/dev/null
+      - name: Fetch the verified Apple Silicon prompt driver
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48915637018
+          name: idb-companion-macos-arm64-1.7.8
+          path: ${{ runner.temp }}/idb-companion
       - name: Install notification prompt driver
         run: |
           companion="$RUNNER_TEMP/idb-companion"
           mkdir -p "$companion"
           cd "$companion"
-          curl --fail --location --silent --show-error --max-time 600 \
-            --output companion.tar.gz https://github.com/facebook/idb/releases/download/v1.7.8/idb-companion.macos-arm64.tar.gz
           echo '44369a2df0b62e3a1764de61bd09280999c7e9b27ea8f20bff1ea3a9db0302a2  companion.tar.gz' | shasum -a 256 --check
           tar -xzf companion.tar.gz
           test -x idb_companion
