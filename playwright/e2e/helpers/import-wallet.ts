@@ -17,7 +17,7 @@ export async function openCreatePasswordForImport(page: Page, seed = SEED): Prom
   // Fill logs its argument on failure. Keep the recovery phrase inside the paste event.
   await firstWord.evaluate((input, phrase) => {
     const clipboardData = new DataTransfer();
-    clipboardData.setData('text/plain', phrase);
+    clipboardData.setData('text/plain', phrase.slice(0, phrase.lastIndexOf(' ')));
     input.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData }));
   }, seed.join(' '));
   await page.getByRole('button', { name: /continue/i }).click();
