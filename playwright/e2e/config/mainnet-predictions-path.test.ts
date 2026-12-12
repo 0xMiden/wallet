@@ -66,3 +66,51 @@ describe('funded Markets startup safeguards', () => {
     expect(entry).not.toMatch(/\.fill\(seed\[/);
   });
 });
+
+describe('funded Perps account safety', () => {
+  it('submits trades only after a fresh deposit reconciles automatically', () => {
+    const filename = 'mainnet-perps-loop.spec.ts';
+    const perps = readFileSync(resolve(__dirname, '../tests/mainnet', filename), 'utf8');
+    const spec = ts.createSourceFile(filename, perps, ts.ScriptTarget.Latest);
+    const targets = new Set(['perps-order-swipe', 'perps-tpsl-drawer-submit', 'perps-close-drawer-submit']);
+    const aliases = new Map<string, string>();
+    const fundingCalculations: (string | undefined)[] = [];
+    const submits: [string, string, boolean][] = [];
+
+    function locatorTestId(node?: ts.Expression): string | undefined {
+      if (!node || !ts.isCallExpression(node) || node.expression.getText(spec) !== 'page.getByTestId') return undefined;
+      const id = node.arguments[0];
+      return id && ts.isStringLiteral(id) ? id.text : undefined;
+    }
+
+    function visit(node: ts.Node, nominalFunding = false): void {
+      if (ts.isIfStatement(node) && node.expression.getText(spec) === 'nominalFunding') {
+        visit(node.thenStatement, true);
+        if (node.elseStatement) visit(node.elseStatement, nominalFunding);
+        return;
+      }
+      if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) {
+        if (node.name.text === 'nominalFunding') fundingCalculations.push(node.initializer?.getText(spec));
+        const id = locatorTestId(node.initializer);
+        if (id) aliases.set(node.name.text, id);
+      }
+      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+        const { expression: receiver, name } = node.expression;
+        const id = ts.isIdentifier(receiver) ? aliases.get(receiver.text) : locatorTestId(receiver);
+        if (id && targets.has(id) && (name.text === 'click' || name.text === 'press')) {
+          const operation = `${name.text}(${node.arguments.map(argument => argument.getText(spec)).join(', ')})`;
+          submits.push([id, operation, nominalFunding]);
+        }
+      }
+      node.forEachChild(child => visit(child, nominalFunding));
+    }
+    visit(spec);
+
+    expect(fundingCalculations).toEqual(['summary.depositExecuted && summary.reconcilerSweptAutomatically']);
+    expect(submits).toEqual([
+      ['perps-order-swipe', "press('Enter')", true],
+      ['perps-tpsl-drawer-submit', 'click()', true],
+      ['perps-close-drawer-submit', 'click()', true]
+    ]);
+  });
+});
