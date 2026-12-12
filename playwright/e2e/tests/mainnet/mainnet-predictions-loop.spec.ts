@@ -530,10 +530,12 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
         );
         summary.minExpectedReturnBaseUnits = minExpectedReturnBaseUnits.toString();
 
-        await confirmSwipe(submitBtn);
-        await expect(page.getByTestId('predictions-withdraw-password')).toBeVisible({ timeout: 5_000 });
-        await page.getByTestId('predictions-withdraw-password').fill(IMPORTED_WALLET_PASSWORD);
-        await page.getByTestId('predictions-withdraw-auth-confirm').click();
+        if (nominalFunding) {
+          await confirmSwipe(submitBtn);
+          await expect(page.getByTestId('predictions-withdraw-password')).toBeVisible({ timeout: 5_000 });
+          await page.getByTestId('predictions-withdraw-password').fill(IMPORTED_WALLET_PASSWORD);
+          await page.getByTestId('predictions-withdraw-auth-confirm').click();
+        }
 
         await expect(withdrawPage).toBeHidden({ timeout: 60_000 });
         await expect(predictionsRoot).toBeVisible({ timeout: 15_000 });
