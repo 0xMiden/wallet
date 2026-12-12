@@ -454,7 +454,9 @@ jobs:
         run: |
           KEY_PATH="$RUNNER_TEMP/wallet-store-signing/AuthKey_$APP_STORE_CONNECT_KEY_ID.p8"
           entitlements=ios/App/App/App.entitlements
-          if [[ -f ios/App/App/PushAlertsPlugin.swift ]]; then
+          if [[ -f ios/App/App/PushAlertsPlugin.swift && -f ios/App/App/AppStore.entitlements ]]; then
+            entitlements=ios/App/App/AppStore.entitlements
+          elif [[ -f ios/App/App/PushAlertsPlugin.swift ]]; then
             /usr/libexec/PlistBuddy -c 'Set :aps-environment production' "$entitlements" 2>/dev/null ||
               /usr/libexec/PlistBuddy -c 'Add :aps-environment string production' "$entitlements"
           fi

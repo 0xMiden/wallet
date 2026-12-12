@@ -11,7 +11,7 @@ Bread Wallet ships with privacy-first local and E2EE alerts enabled across Chrom
 ## iOS Release Push Setup (APNs)
 
 1. Enable Push Notifications on the Apple Developer App ID `com.miden.bread` and regenerate its App Store profile.
-2. The store build adds `aps-environment = production` to the temporary signing plist when the native push plugin is present. It verifies the exported app and its embedded profile both carry the production entitlement.
+2. The wallet Release target requests production APNs in `ios/App/App/AppStore.entitlements`. The protected store build verifies the exported app and embedded profile against that plist. For older source with the native push plugin and no Release plist, the build adds the production entitlement to the signing plist in its temporary checkout.
 3. Configure each production relay with a production APNs key scoped to `com.miden.bread`, using `APNS_KEY_ID`, `APNS_TEAM_ID`, and `APNS_PRIVATE_KEY_PEM`. Set `APNS_BUNDLE_ID=com.miden.bread` and `APNS_USE_SANDBOX=false`.
 4. The Time Sensitive Notifications entitlement is optional. Without it, iOS delivers time-sensitive margin and liquidation alerts as standard active interruptions.
 

@@ -122,7 +122,7 @@ yarn mobile:android:release:apk  # Build APK for direct install
 
 # iOS
 yarn mobile:ios:release          # Build release archive
-yarn mobile:ios:export           # Export IPA for App Store
+yarn mobile:ios:export           # Upload the local Release archive to App Store Connect
 ```
 
 ## Architecture
