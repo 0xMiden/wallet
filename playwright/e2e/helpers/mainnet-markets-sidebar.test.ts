@@ -8,6 +8,17 @@ import {
 } from './balance-truth';
 import { waitForMarketsFundingAccount } from './mainnet-markets-sidebar';
 
+jest.mock('@playwright/test', () => ({
+  expect: {
+    poll: (probe: () => Promise<boolean>) => ({
+      toBe: async (expected: boolean) => {
+        if ((await probe()) !== expected) {
+          expect(await probe()).toBe(expected);
+        }
+      }
+    })
+  }
+}));
 jest.mock('./balance-truth', () => ({
   pendingNoteTotal: jest.fn(),
   vaultReadingOfCurrentAccount: jest.fn(),
