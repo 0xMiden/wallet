@@ -205,8 +205,9 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
   try {
     const published = parseBridgeConfig(await loadMainnetDocument(), 'mainnet');
     const perps = published?.perps;
-    const serviceUrl = perps?.funding?.nearIntents?.serviceUrl;
-    if (published?.features.perps !== true || perps?.isTestnet !== false || !perps.platforms.extension || !serviceUrl) {
+    const funding = perps?.funding?.nearIntents;
+    const serviceUrl = funding?.serviceUrl;
+    if (published?.features.perps !== true || perps?.isTestnet !== false || !perps.platforms.extension || !funding || !serviceUrl) {
       throw new Error('The published mainnet configuration does not enable the Perps NEAR funding path');
     }
     const quoteUrl = `${serviceUrl.replace(/\/+$/, '')}/v0/quote`;
@@ -279,7 +280,11 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
           const amountInput = page.getByTestId('perps-deposit-amount');
           await completeSettledMarketConsent(page, 'perps', amountInput);
           await expect(depositPage).toBeVisible({ timeout: 15_000 });
-          await fillPublishedMarketsQuote(page, amountInput, String(PERPS_DEPOSIT_USD), quoteUrl);
+          await fillPublishedMarketsQuote(page, amountInput, String(PERPS_DEPOSIT_USD), quoteUrl, {
+            funding,
+            direction: 'deposit',
+            venue: 'perps'
+          });
           const depositQuote = depositPage.getByTestId('perps-deposit-quote');
           await expect(depositQuote).toBeVisible({ timeout: 25_000 });
           assertPerpsDepositQuoteInBounds((await depositQuote.textContent()) ?? '');
@@ -500,7 +505,8 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
           page,
           withdrawPage.getByTestId('perps-withdraw-amount'),
           withdrawAmountUsd,
-          quoteUrl
+          quoteUrl,
+          { funding, direction: 'withdraw', venue: 'perps' }
         );
         const withdrawQuote = withdrawPage.getByTestId('perps-withdraw-quote');
         await expect(withdrawQuote).toBeVisible({ timeout: 25_000 });

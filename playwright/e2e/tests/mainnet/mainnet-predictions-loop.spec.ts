@@ -306,7 +306,11 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
           const depositPage = page.getByTestId('predictions-deposit');
           const depositAmount = page.getByTestId('predictions-deposit-amount');
           await completeSettledMarketConsent(page, 'predictions', depositAmount);
-          await fillPublishedMarketsQuote(page, depositAmount, String(PREDICTIONS_DEPOSIT_USD), quoteUrl);
+          await fillPublishedMarketsQuote(page, depositAmount, String(PREDICTIONS_DEPOSIT_USD), quoteUrl, {
+            funding,
+            direction: 'deposit',
+            venue: 'predictions'
+          });
           const submitBtn = page.getByTestId('predictions-deposit-submit');
           await expect(submitBtn).toBeEnabled({ timeout: 25_000 });
           const quote = depositPage.getByTestId('predictions-deposit-quote');
@@ -509,7 +513,8 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
           page,
           page.getByTestId('predictions-withdraw-amount'),
           withdrawAmountUsd,
-          quoteUrl
+          quoteUrl,
+          { funding, direction: 'withdraw', venue: 'predictions' }
         );
         const submitBtn = page.getByTestId('predictions-withdraw-submit');
         await expect(submitBtn).toBeEnabled({ timeout: 25_000 });
