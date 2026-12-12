@@ -61,7 +61,7 @@ test('receives a real FCM test notification in the Android notification center',
             .then(() => window.Capacitor.nativePromise('Preferences', 'get', { key }))
             .then(({ value }) => done(value === 'false' && localStorage.getItem(key) === 'false'), () => done(false));
         `);
-      if (mainnet) expect(await disableAutoConsume()).toBe(true);
+      expect(await disableAutoConsume()).toBe(true);
       // Seed the fixture on the build's network without running the onboarding mainnet migration.
       // The production Wallet registration still checks that the mainnet fixture is already admitted.
       const ready = await cdp.evalAsync<boolean>(
@@ -74,7 +74,7 @@ test('receives a real FCM test notification in the Android notification center',
       );
       if (!ready) throw new Error(`The ${network} E2E wallet could not be prepared`);
       // Import clears the platform preferences mirror.
-      if (mainnet) expect(await disableAutoConsume()).toBe(true);
+      expect(await disableAutoConsume()).toBe(true);
       await wallet.navigateHome();
       await dismissTelemetryConsent(wallet, { nextSurface: '[data-testid="explore-page"]', timeoutMs: 60_000 });
       await wallet.navigateTo('/settings/notifications');
