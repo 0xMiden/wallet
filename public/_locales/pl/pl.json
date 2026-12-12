@@ -2702,7 +2702,7 @@
   "perpsTradingAddressTitle": "Adresy handlowe",
   "perpsSwitchAddressLabel": "Zmień adres handlowy",
   "perpsDefaultAddressName": "Adres handlowy #$num$",
-  "perpsActivatedBadge": "Aktywny · 0 $",
+  "perpsActivatedBadge": "Aktywny",
   "perpsUnactivatedBadge": "Nowy · 1 $",
   "perpsRenameAddress": "Zmień nazwę",
   "perpsSaveAlias": "Zapisz",

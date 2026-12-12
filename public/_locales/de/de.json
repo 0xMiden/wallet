@@ -2697,7 +2697,7 @@
   "perpsTradingAddressTitle": "Handelsadressen",
   "perpsSwitchAddressLabel": "Handelsadresse wechseln",
   "perpsDefaultAddressName": "Handelsadresse #$num$",
-  "perpsActivatedBadge": "Aktiv · 0 $ Gebühr",
+  "perpsActivatedBadge": "Aktiv",
   "perpsUnactivatedBadge": "Neu · 1 $ Init",
   "perpsRenameAddress": "Umbenennen",
   "perpsSaveAlias": "Speichern",

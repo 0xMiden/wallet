@@ -2707,7 +2707,7 @@
   "perpsTradingAddressTitle": "交易地址",
   "perpsSwitchAddressLabel": "切换交易地址",
   "perpsDefaultAddressName": "交易地址 #$num$",
-  "perpsActivatedBadge": "已激活 · $0",
+  "perpsActivatedBadge": "已激活",
   "perpsUnactivatedBadge": "新地址 · $1",
   "perpsRenameAddress": "重命名",
   "perpsSaveAlias": "保存",

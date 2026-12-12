@@ -2707,7 +2707,7 @@
   "perpsTradingAddressTitle": "Trading Addresses",
   "perpsSwitchAddressLabel": "Switch trading address",
   "perpsDefaultAddressName": "Trading Address #$num$",
-  "perpsActivatedBadge": "Activated · $0 fee",
+  "perpsActivatedBadge": "Activated",
   "perpsUnactivatedBadge": "New · $1 init fee",
   "perpsRenameAddress": "Rename",
   "perpsSaveAlias": "Save",

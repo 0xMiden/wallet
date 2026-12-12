@@ -2699,7 +2699,7 @@
   "perpsTradingAddressTitle": "Endereços de trade",
   "perpsSwitchAddressLabel": "Trocar endereço de trade",
   "perpsDefaultAddressName": "Endereço de trade #$num$",
-  "perpsActivatedBadge": "Ativo · 0 $ taxa",
+  "perpsActivatedBadge": "Ativo",
   "perpsUnactivatedBadge": "Novo · 1 $ init",
   "perpsRenameAddress": "Renomear",
   "perpsSaveAlias": "Salvar",

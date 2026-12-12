@@ -12649,8 +12649,8 @@
     }
   },
   "perpsActivatedBadge": {
-    "message": "활성 · $0 수수료",
-    "englishSource": "Activated · $0 fee"
+    "message": "활성",
+    "englishSource": "Activated"
   },
   "perpsUnactivatedBadge": {
     "message": "신규 · $1 초기비",

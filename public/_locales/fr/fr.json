@@ -2702,7 +2702,7 @@
   "perpsTradingAddressTitle": "Adresses de trading",
   "perpsSwitchAddressLabel": "Changer d'adresse de trading",
   "perpsDefaultAddressName": "Adresse de trading #$num$",
-  "perpsActivatedBadge": "Active · 0 $ frais",
+  "perpsActivatedBadge": "Active",
   "perpsUnactivatedBadge": "Nouv. · 1 $ init",
   "perpsRenameAddress": "Renommer",
   "perpsSaveAlias": "Enregistrer",

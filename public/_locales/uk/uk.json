@@ -2705,7 +2705,7 @@
   "perpsTradingAddressTitle": "Торгові адреси",
   "perpsSwitchAddressLabel": "Змінити торгову адресу",
   "perpsDefaultAddressName": "Торгова адреса #$num$",
-  "perpsActivatedBadge": "Активна · 0 $",
+  "perpsActivatedBadge": "Активна",
   "perpsUnactivatedBadge": "Нова · 1 $",
   "perpsRenameAddress": "Переймен.",
   "perpsSaveAlias": "Зберегти",

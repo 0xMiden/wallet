@@ -12651,8 +12651,8 @@
     }
   },
   "perpsActivatedBadge": {
-    "message": "Aktif · 0 $",
-    "englishSource": "Activated · $0 fee"
+    "message": "Aktif",
+    "englishSource": "Activated"
   },
   "perpsUnactivatedBadge": {
     "message": "Yeni · 1 $",

@@ -12657,8 +12657,8 @@
     }
   },
   "perpsActivatedBadge": {
-    "message": "Ativo · 0 $ taxa",
-    "englishSource": "Activated · $0 fee"
+    "message": "Ativo",
+    "englishSource": "Activated"
   },
   "perpsUnactivatedBadge": {
     "message": "Novo · 1 $ init",

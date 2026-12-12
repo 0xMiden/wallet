@@ -2705,7 +2705,7 @@
   "perpsTradingAddressTitle": "İşlem Adresleri",
   "perpsSwitchAddressLabel": "İşlem adresini değiştir",
   "perpsDefaultAddressName": "İşlem Adresi #$num$",
-  "perpsActivatedBadge": "Aktif · 0 $",
+  "perpsActivatedBadge": "Aktif",
   "perpsUnactivatedBadge": "Yeni · 1 $",
   "perpsRenameAddress": "Adlandır",
   "perpsSaveAlias": "Kaydet",

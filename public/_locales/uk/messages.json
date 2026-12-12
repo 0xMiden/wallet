@@ -12651,8 +12651,8 @@
     }
   },
   "perpsActivatedBadge": {
-    "message": "Активна · 0 $",
-    "englishSource": "Activated · $0 fee"
+    "message": "Активна",
+    "englishSource": "Activated"
   },
   "perpsUnactivatedBadge": {
     "message": "Нова · 1 $",

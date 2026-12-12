@@ -12649,8 +12649,8 @@
     }
   },
   "perpsActivatedBadge": {
-    "message": "Activated · $0 fee",
-    "englishSource": "Activated · $0 fee"
+    "message": "Activated",
+    "englishSource": "Activated"
   },
   "perpsUnactivatedBadge": {
     "message": "New · $1 init fee",

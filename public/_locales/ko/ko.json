@@ -2707,7 +2707,7 @@
   "perpsTradingAddressTitle": "거래 주소",
   "perpsSwitchAddressLabel": "거래 주소 전환",
   "perpsDefaultAddressName": "거래 주소 #$num$",
-  "perpsActivatedBadge": "활성 · $0 수수료",
+  "perpsActivatedBadge": "활성",
   "perpsUnactivatedBadge": "신규 · $1 초기비",
   "perpsRenameAddress": "이름 변경",
   "perpsSaveAlias": "저장",
