@@ -78,9 +78,9 @@ describe('funded Perps account safety', () => {
     const submits: [string, string, boolean][] = [];
 
     function locatorTestId(node?: ts.Expression): string | undefined {
-      if (!node || !ts.isCallExpression(node) || node.expression.getText(spec) !== 'page.getByTestId') return;
+      if (!node || !ts.isCallExpression(node) || node.expression.getText(spec) !== 'page.getByTestId') return undefined;
       const id = node.arguments[0];
-      if (id && ts.isStringLiteral(id)) return id.text;
+      return id && ts.isStringLiteral(id) ? id.text : undefined;
     }
 
     function visit(node: ts.Node, nominalFunding = false): void {
