@@ -21,14 +21,26 @@ test('requires live mobile notifications in Release E2E', () => {
 });
 
 test('manual feature branch builds keep existing suites without protected push credentials', () => {
-  const selectPush = (ref, isTag) =>
-    selectSuitesForEvent('workflow_dispatch', 'release-e2e 42-1', RELEASE_SUITES, { ref, isTag }).find(
-      suite => suite.file === 'e2e-live-push.yml'
+  const files = [...RELEASE_SUITES, NIGHTLY_SUITE].map(suite => suite.file);
+  for (const [ref, isTag] of [
+    ['feature/push', false],
+    ['v1.20.0', false],
+    ['v1.20.0-rc.1', false],
+    ['v1.20.0', true],
+    ['v1.20.0-rc.1', true]
+  ]) {
+    const selection = selectSuitesForEvent('workflow_dispatch', 'release-e2e 42-1', RELEASE_SUITES, { ref, isTag });
+    const expected = files.map(file =>
+      !isTag && file === 'e2e-live-push.yml'
+        ? { file, run: false, skippedReason: 'requires main or a Wallet release tag' }
+        : { file, run: true, skippedReason: undefined }
     );
-  assert.equal(selectPush('feature/push', false)?.skippedReason, 'requires main or a Wallet release tag');
-  assert.equal(selectPush('v1.20.0', false)?.run, false);
-  assert.equal(selectPush('v1.20.0', true)?.run, true);
-  assert.equal(selectPush('v1.20.0-rc.1', true)?.run, true);
+    assert.deepEqual(
+      selection.map(({ file, run, skippedReason }) => ({ file, run, skippedReason })),
+      expected,
+      ref
+    );
+  }
 });
 
 test('dispatches a release tag to the protected main workflow and binds its receipt to the tag commit', async t => {
