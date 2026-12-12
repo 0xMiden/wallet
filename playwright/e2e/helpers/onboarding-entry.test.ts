@@ -130,7 +130,48 @@ it('pastes all recovery words in order and fills only the password fields', asyn
   const dummy = Array.from({ length: 12 }, (_, index) => `dummyword${index + 1}`);
   const { context, fills, paste } = importPage(jest.fn(), jest.fn().mockResolvedValue(undefined));
 
-  await importWallet(context, 'test-extension', dummy);
+  const firstInput = document.createElement('input');
+  firstInput.id = 'seed-phrase-input-0';
+  const onPaste = jest.fn<void, [ClipboardEvent]>();
+  firstInput.addEventListener('paste', onPaste);
+  paste.mockImplementationOnce((_selector, callback: (input: HTMLInputElement, phrase: string) => void, phrase) =>
+    callback(firstInput, phrase)
+  );
+
+  const clipboardGlobals = {
+    DataTransfer: class {
+      private readonly data = new Map<string, string>();
+
+      get types() {
+        return Array.from(this.data.keys());
+      }
+
+      setData(type: string, value: string) {
+        this.data.set(type, value);
+      }
+
+      getData(type: string) {
+        return this.data.get(type) ?? '';
+      }
+    },
+    ClipboardEvent: class extends Event {
+      readonly clipboardData: ClipboardEventInit['clipboardData'];
+
+      constructor(type: string, init: ClipboardEventInit) {
+        super(type, init);
+        this.clipboardData = init.clipboardData;
+      }
+    }
+  };
+  const installed = Object.entries(clipboardGlobals).filter(([name]) => !Reflect.has(globalThis, name));
+  for (const [name, value] of installed) {
+    Object.defineProperty(globalThis, name, { configurable: true, value });
+  }
+  try {
+    await importWallet(context, 'test-extension', dummy);
+  } finally {
+    for (const [name] of installed) Reflect.deleteProperty(globalThis, name);
+  }
 
   expect(fills).toEqual([
     ['input[placeholder="Enter password"]', IMPORTED_WALLET_PASSWORD],
@@ -138,6 +179,11 @@ it('pastes all recovery words in order and fills only the password fields', asyn
   ]);
   expect(paste).toHaveBeenCalledTimes(1);
   expect(paste).toHaveBeenCalledWith('#seed-phrase-input-0', expect.any(Function), dummy.join(' '));
+  expect(onPaste).toHaveBeenCalledTimes(1);
+  const event = onPaste.mock.calls[0]?.[0];
+  expect(event?.target).toBe(firstInput);
+  expect(Array.from(event?.clipboardData?.types ?? [])).toEqual(['text/plain']);
+  expect(event?.clipboardData?.getData('text/plain')).toBe(dummy.join(' '));
 });
 
 it('reports an import page close failure after onboarding succeeds', async () => {
