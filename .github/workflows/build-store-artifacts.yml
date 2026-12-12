@@ -443,6 +443,8 @@ jobs:
           python3 automation/scripts/store-publishing/apple-profile.py install \
             --directory "$RUNNER_TEMP/wallet-store-signing" \
             --profiles-directory "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
+          python3 automation/scripts/store-publishing/apple-profile.py export-options \
+            --directory "$RUNNER_TEMP/wallet-store-signing" > "$RUNNER_TEMP/wallet-store-export.plist"
       - name: Archive and export a signed device IPA without store upload
         working-directory: source
         shell: bash
@@ -463,8 +465,6 @@ jobs:
             echo 'iOS archive log contains errors' >&2; exit 1
           fi
           test -s "$RUNNER_TEMP/Wallet.xcarchive/Info.plist"
-          python3 ../automation/scripts/store-publishing/apple-profile.py export-options \
-            --directory "$RUNNER_TEMP/wallet-store-signing" > "$RUNNER_TEMP/wallet-store-export.plist"
           xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Wallet.xcarchive" \
             -exportOptionsPlist "$RUNNER_TEMP/wallet-store-export.plist" -exportPath "$RUNNER_TEMP/wallet-ipa" \
             -allowProvisioningUpdates -authenticationKeyPath "$KEY_PATH" \
