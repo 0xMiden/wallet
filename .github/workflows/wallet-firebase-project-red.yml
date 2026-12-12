@@ -1,0 +1,22 @@
+name: Wallet relay Firebase project expected failure
+on:
+  push:
+    branches: [ci/wallet-live-push-firebase-project-red]
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 58634998bae824e97e5548f11dd0d3c25a9227ec
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Verify expected-source regression
+        run: test "$(git rev-parse HEAD)" = 58634998bae824e97e5548f11dd0d3c25a9227ec
+      - name: Expected failure for official relay project default
+        run: node --test --test-name-pattern 'the relay template uses the official Android Firebase project' services/alerts-push/check-deployment.test.mjs
