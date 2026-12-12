@@ -104,7 +104,10 @@ def export_options(directory):
         records[MESSAGES_EXTENSION_BUNDLE] = json.loads(private_bytes(extension_record))
     options = {'method': 'app-store-connect', 'destination': 'export', 'teamID': TEAM,
                'signingStyle': 'automatic', 'manageAppVersionAndBuildNumber': False}
-    if any(not record['xcodeManaged'] for record in records.values()):
+    management_modes = {record['xcodeManaged'] for record in records.values()}
+    if len(management_modes) != 1:
+        raise ValueError('The app and Messages Store profiles must have the same profile management mode')
+    if management_modes == {False}:
         options.update(signingStyle='manual', signingCertificate='Apple Distribution',
                        provisioningProfiles={bundle: record['uuid'] for bundle, record in records.items()})
     return options
@@ -247,7 +250,11 @@ def main():
         if args.ipa_dir is None or args.entitlements is None:
             parser.error('verify-ipa requires --ipa-dir and --entitlements')
     elif args.mode == 'export-options':
-        plistlib.dump(export_options(args.directory), sys.stdout.buffer)
+        try:
+            options = export_options(args.directory)
+        except ValueError as error:
+            parser.error(str(error))
+        plistlib.dump(options, sys.stdout.buffer)
         return
     elif args.profiles_directory is None:
         parser.error('install and remove require --profiles-directory')
