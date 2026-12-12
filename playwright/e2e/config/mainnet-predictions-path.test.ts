@@ -68,14 +68,22 @@ describe('funded Markets startup safeguards', () => {
 });
 
 describe('funded Perps account safety', () => {
-  it('submits trades only after a fresh deposit reconciles automatically', () => {
+  it('requires fresh reconciled funding for trades and keeps recovery withdrawals available', () => {
     const filename = 'mainnet-perps-loop.spec.ts';
     const perps = readFileSync(resolve(__dirname, '../tests/mainnet', filename), 'utf8');
     const spec = ts.createSourceFile(filename, perps, ts.ScriptTarget.Latest);
-    const targets = new Set(['perps-order-swipe', 'perps-tpsl-drawer-submit', 'perps-close-drawer-submit']);
+    const targets = new Set([
+      'perps-order-swipe',
+      'perps-tpsl-drawer-submit',
+      'perps-close-drawer-submit',
+      'perps-withdraw-submit',
+      'perps-withdraw-password',
+      'perps-withdraw-auth-confirm'
+    ]);
     const aliases = new Map<string, string>();
     const fundingCalculations: (string | undefined)[] = [];
-    const submits: [string, string, boolean][] = [];
+    type FundingArm = 'then' | 'else' | 'outside';
+    const submits: [string, string, FundingArm][] = [];
 
     function locatorTestId(node?: ts.Expression): string | undefined {
       if (!node || !ts.isCallExpression(node) || node.expression.getText(spec) !== 'page.getByTestId') return undefined;
@@ -83,10 +91,10 @@ describe('funded Perps account safety', () => {
       return id && ts.isStringLiteral(id) ? id.text : undefined;
     }
 
-    function visit(node: ts.Node, nominalFunding = false): void {
+    function visit(node: ts.Node, fundingArm: FundingArm = 'outside'): void {
       if (ts.isIfStatement(node) && node.expression.getText(spec) === 'nominalFunding') {
-        visit(node.thenStatement, true);
-        if (node.elseStatement) visit(node.elseStatement, nominalFunding);
+        visit(node.thenStatement, fundingArm === 'else' ? 'else' : 'then');
+        if (node.elseStatement) visit(node.elseStatement, 'else');
         return;
       }
       if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) {
@@ -97,20 +105,23 @@ describe('funded Perps account safety', () => {
       if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
         const { expression: receiver, name } = node.expression;
         const id = ts.isIdentifier(receiver) ? aliases.get(receiver.text) : locatorTestId(receiver);
-        if (id && targets.has(id) && (name.text === 'click' || name.text === 'press')) {
+        if (id && targets.has(id) && (name.text === 'click' || name.text === 'press' || name.text === 'fill')) {
           const operation = `${name.text}(${node.arguments.map(argument => argument.getText(spec)).join(', ')})`;
-          submits.push([id, operation, nominalFunding]);
+          submits.push([id, operation, fundingArm]);
         }
       }
-      node.forEachChild(child => visit(child, nominalFunding));
+      node.forEachChild(child => visit(child, fundingArm));
     }
     visit(spec);
 
     expect(fundingCalculations).toEqual(['summary.depositExecuted && summary.reconcilerSweptAutomatically']);
     expect(submits).toEqual([
-      ['perps-order-swipe', "press('Enter')", true],
-      ['perps-tpsl-drawer-submit', 'click()', true],
-      ['perps-close-drawer-submit', 'click()', true]
+      ['perps-order-swipe', "press('Enter')", 'then'],
+      ['perps-tpsl-drawer-submit', 'click()', 'then'],
+      ['perps-close-drawer-submit', 'click()', 'then'],
+      ['perps-withdraw-submit', 'click()', 'outside'],
+      ['perps-withdraw-password', 'fill(IMPORTED_WALLET_PASSWORD)', 'outside'],
+      ['perps-withdraw-auth-confirm', 'click()', 'outside']
     ]);
   });
 });
