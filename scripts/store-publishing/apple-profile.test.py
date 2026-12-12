@@ -60,6 +60,17 @@ class ProfileTests(unittest.TestCase):
             with self.subTest(store_entitlement=store_entitlement), self.assertRaises(ValueError):
                 PROFILE.validate_profile(profile, IDENTITIES, NOW)
 
+    def test_app_and_extension_require_same_profile_management_mode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            PROFILE.write_private(directory / 'profile-install.json',
+                                  json.dumps({'uuid': valid()['UUID'], 'xcodeManaged': False}).encode())
+            PROFILE.write_private(directory / 'extension-profile-install.json',
+                                  json.dumps({'uuid': '87654321-4321-4321-4321-abcdef123456',
+                                              'xcodeManaged': True}).encode())
+            with self.assertRaisesRegex(ValueError, 'same profile management mode'):
+                PROFILE.export_options(directory)
+
     def test_exported_signing_requires_the_installed_profile_record_certificate_and_capabilities(self):
         profile = valid()
         expected = {'com.apple.developer.associated-domains': ['applinks:fixture.example'],
