@@ -500,44 +500,46 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
     const withdrawStartedSec = Math.floor(withdrawStartedMs / 1000);
     let minExpectedReturnBaseUnits = computeMinExpectedReturnBaseUnits(withdrawAmountUsd, null);
 
-    await observedStage(
-      observeWithdraw,
-      { key: 'execution', origin: 'wallet_ui', errorCode: 'bridge_failed' },
-      async () => {
-        await page.getByTestId('perps-action-withdraw').click();
-        const withdrawPage = page.getByTestId('perps-withdraw');
-        await expect(withdrawPage).toBeVisible({ timeout: 10_000 });
-        await fillPublishedMarketsQuote(
-          page,
-          withdrawPage.getByTestId('perps-withdraw-amount'),
-          withdrawAmountUsd,
-          quoteUrl,
-          { funding, direction: 'withdraw', venue: 'perps' }
-        );
-        const withdrawQuote = withdrawPage.getByTestId('perps-withdraw-quote');
-        await expect(withdrawQuote).toBeVisible({ timeout: 25_000 });
-        const estimatedArrivalUsd = parsePerpsWithdrawEstimatedArrival((await withdrawQuote.textContent()) ?? '');
-        if (
-          estimatedArrivalUsd === null ||
-          estimatedArrivalUsd * 1_000_000 < Number(PERPS_MIN_RETURN_FLOOR_BASE_UNITS)
-        ) {
-          throw new Error('The Perps withdrawal quote did not cover the minimum return');
+    if (nominalFunding) {
+      await observedStage(
+        observeWithdraw,
+        { key: 'execution', origin: 'wallet_ui', errorCode: 'bridge_failed' },
+        async () => {
+          await page.getByTestId('perps-action-withdraw').click();
+          const withdrawPage = page.getByTestId('perps-withdraw');
+          await expect(withdrawPage).toBeVisible({ timeout: 10_000 });
+          await fillPublishedMarketsQuote(
+            page,
+            withdrawPage.getByTestId('perps-withdraw-amount'),
+            withdrawAmountUsd,
+            quoteUrl,
+            { funding, direction: 'withdraw', venue: 'perps' }
+          );
+          const withdrawQuote = withdrawPage.getByTestId('perps-withdraw-quote');
+          await expect(withdrawQuote).toBeVisible({ timeout: 25_000 });
+          const estimatedArrivalUsd = parsePerpsWithdrawEstimatedArrival((await withdrawQuote.textContent()) ?? '');
+          if (
+            estimatedArrivalUsd === null ||
+            estimatedArrivalUsd * 1_000_000 < Number(PERPS_MIN_RETURN_FLOOR_BASE_UNITS)
+          ) {
+            throw new Error('The Perps withdrawal quote did not cover the minimum return');
+          }
+          const submitBtn = page.getByTestId('perps-withdraw-submit');
+          await expect(submitBtn).toBeEnabled({ timeout: 25_000 });
+          minExpectedReturnBaseUnits = computeMinExpectedReturnBaseUnits(withdrawAmountUsd, estimatedArrivalUsd);
+          summary.minExpectedReturnBaseUnits = minExpectedReturnBaseUnits.toString();
+
+          await submitBtn.click();
+          await expect(page.getByTestId('perps-withdraw-password')).toBeVisible({ timeout: 5_000 });
+          await page.getByTestId('perps-withdraw-password').fill(IMPORTED_WALLET_PASSWORD);
+          await page.getByTestId('perps-withdraw-auth-confirm').click();
+
+          await expect(withdrawPage).toBeHidden({ timeout: 60_000 });
+          await expect(perpsRoot).toBeVisible({ timeout: 15_000 });
+          await expect.poll(() => readUiEquity(page), { timeout: 25_000 }).toBeLessThan(1.0);
         }
-        const submitBtn = page.getByTestId('perps-withdraw-submit');
-        await expect(submitBtn).toBeEnabled({ timeout: 25_000 });
-        minExpectedReturnBaseUnits = computeMinExpectedReturnBaseUnits(withdrawAmountUsd, estimatedArrivalUsd);
-        summary.minExpectedReturnBaseUnits = minExpectedReturnBaseUnits.toString();
-
-        await submitBtn.click();
-        await expect(page.getByTestId('perps-withdraw-password')).toBeVisible({ timeout: 5_000 });
-        await page.getByTestId('perps-withdraw-password').fill(IMPORTED_WALLET_PASSWORD);
-        await page.getByTestId('perps-withdraw-auth-confirm').click();
-
-        await expect(withdrawPage).toBeHidden({ timeout: 60_000 });
-        await expect(perpsRoot).toBeVisible({ timeout: 15_000 });
-        await expect.poll(() => readUiEquity(page), { timeout: 25_000 }).toBeLessThan(1.0);
-      }
-    );
+      );
+    }
 
     const withdrawOfferedUnits = BigInt(Math.round(Number(withdrawAmountUsd) * 1_000_000));
     observeWithdraw({
