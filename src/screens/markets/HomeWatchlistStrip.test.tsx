@@ -3,7 +3,7 @@ import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 
 import { PageActiveContext } from 'app/layouts/page-active';
-import { useEnsurePublicMarketQuotes, useMarketsCatalog } from 'lib/markets/hooks';
+import { useEnsurePublicMarketQuotes } from 'lib/markets/hooks';
 import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
 import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';

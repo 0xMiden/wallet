@@ -1,8 +1,8 @@
 import React from 'react';
 
+import { generateMnemonic } from '@miden/hd-key';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
-import { generateMnemonic } from '@miden/hd-key';
 import type { BridgeRoute } from 'lib/bridge/core/routes';
 import { CommandAiClientError, compileCommandPrompt } from 'lib/command-ai/client';
 import { containsCommandSecret } from 'lib/command-ai/help';

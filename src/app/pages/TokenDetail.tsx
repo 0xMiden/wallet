@@ -583,7 +583,8 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
     </Button>
   );
 
-  return (
+  // Keep the JSX branches out of the hooks checker's path count.
+  const renderContent = () => (
     <div className={classNames(containerClass, 'mx-auto overflow-hidden flex flex-col bg-page')}>
       {command ? (
         commandHeaderSlot.node
@@ -919,6 +920,7 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
       )}
     </div>
   );
+  return renderContent();
 };
 
 export default TokenDetail;

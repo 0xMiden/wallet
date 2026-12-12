@@ -140,7 +140,7 @@ export async function fetchFromStorage<T = unknown>(key: string): Promise<T | nu
 // The cache holds the highest-numbered successful operation. Failure leaves the existing value in place.
 let lastSeq = 0;
 const appliedSeq = new Map<string, number>();
-// Track writes separately so a clear reread ignores a write issued after it starts.
+// A write issued after a clear reread supersedes that reread.
 const issuedSeq = new Map<string, number>();
 
 // The keys a storage hook or a preload has read, each marked when its read is issued. The cache holds only these: an
