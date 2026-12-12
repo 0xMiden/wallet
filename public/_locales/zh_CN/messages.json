@@ -14864,8 +14864,8 @@
     "englishSource": "https://bread.miden.xyz/claim#v=1&p=..."
   },
   "redPacketsClaimQueuedBody": {
-    "message": "正在您的设备上本地生成领取证明。",
-    "englishSource": "Your claim proof is being generated locally on your device."
+    "message": "Bread 将在此设备上生成你的领取证明。",
+    "englishSource": "Bread will generate your claim proof on this device."
   },
   "redPacketsClaimQueuedTitle": {
     "message": "已加入本地领取队列",
@@ -14930,8 +14930,8 @@
     }
   },
   "redPacketsExpiryLabel": {
-    "message": "自动收回时间",
-    "englishSource": "Auto-reclaim after"
+    "message": "在此之后可收回",
+    "englishSource": "Reclaim available after"
   },
   "redPacketsFeeDustHint": {
     "message": "附带少量原生 MIDEN 手续费，让零余额接收者也能顺利领取",
@@ -15010,12 +15010,12 @@
     }
   },
   "redPacketsModeGroup": {
-    "message": "群链接",
-    "englishSource": "Group Link"
+    "message": "一个共享链接",
+    "englishSource": "One shared link"
   },
   "redPacketsModeIndividual": {
-    "message": "独立链接包",
-    "englishSource": "Individual Links Pack"
+    "message": "每份礼物各有一个链接",
+    "englishSource": "One link per gift"
   },
   "redPacketsNetworkMismatch": {
     "message": "此链接适用于 $network$。领取前请切换网络。",
@@ -15106,6 +15106,50 @@
     "message": "选择要分享的接收者链接",
     "englishSource": "Choose a recipient link to share"
   },
+  "redPacketsCopyFailed": {
+    "message": "无法复制领取链接。",
+    "englishSource": "Could not copy the claim link."
+  },
+  "redPacketsCreateFunding": {
+    "message": "正在为红包注入资金",
+    "englishSource": "Funding Red Packet"
+  },
+  "redPacketsCreateFundingUnverified": {
+    "message": "Bread 无法确认礼物是否已可分享。",
+    "englishSource": "Bread could not verify that the gifts are ready to share."
+  },
+  "redPacketsPacketTotal": {
+    "message": "红包总额",
+    "englishSource": "Packet total"
+  },
+  "redPacketsPreviewGift": {
+    "message": "礼物详情",
+    "englishSource": "Gift details"
+  },
+  "redPacketsShareUnavailable": {
+    "message": "Bread 无法确认有可分享的礼物。请重试。",
+    "englishSource": "Bread could not verify a gift to share. Try again."
+  },
+  "redPacketsViewClaim": {
+    "message": "查看领取状态",
+    "englishSource": "View claim status"
+  },
+  "redPacketsStageIMessageCard": {
+    "message": "准备 iMessage 卡片",
+    "englishSource": "Prepare iMessage Card"
+  },
+  "redPacketsSendIMessageLink": {
+    "message": "在信息中发送链接",
+    "englishSource": "Send Link in Messages"
+  },
+  "redPacketsIMessageCardReady": {
+    "message": "卡片已准备好。在信息中打开对话，轻点 +，再选择 Bread Red Packet。选中礼物即可添加到草稿。",
+    "englishSource": "Card prepared. In Messages, open a conversation, tap +, then Bread Red Packet. Pick the gift to add it to the draft."
+  },
+  "redPacketsIMessageCardFailed": {
+    "message": "无法准备卡片。你仍可分享领取链接。",
+    "englishSource": "Could not prepare the card. You can still share the claim link."
+  },
   "redPacketsSelectTokenError": {
     "message": "请先选择代币",
     "englishSource": "Select a token first"
@@ -15125,6 +15169,10 @@
   "redPacketsShareIMessage": {
     "message": "iMessage",
     "englishSource": "iMessage"
+  },
+  "redPacketsMessengerOpened": {
+    "message": "已打开消息分享",
+    "englishSource": "Messaging opened"
   },
   "redPacketsShareOpened": {
     "message": "已打开分享面板",

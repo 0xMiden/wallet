@@ -21,11 +21,12 @@ def valid():
         'UUID': '12345678-1234-1234-1234-123456789abc',
         'Name': 'iOS Team Store Provisioning Profile: com.miden.bread',
         'TeamIdentifier': ['LHU7B7J5WL'],
+        'IsXcodeManaged': True,
         'Platform': ['iOS'],
         'CreationDate': NOW - dt.timedelta(days=10),
         'ExpirationDate': NOW + dt.timedelta(days=10),
         'DeveloperCertificates': [CERT],
-        'Entitlements': {'application-identifier': 'LHU7B7J5WL.com.miden.bread',
+        'Entitlements': {'beta-reports-active': True, 'application-identifier': 'LHU7B7J5WL.com.miden.bread',
                          'com.apple.developer.team-identifier': 'LHU7B7J5WL', 'get-task-allow': False}
     }
 
@@ -33,6 +34,43 @@ def valid():
 class ProfileTests(unittest.TestCase):
     def test_valid_store_profile_binds_installed_distribution_certificate(self):
         self.assertEqual(PROFILE.validate_profile(valid(), IDENTITIES, NOW), valid()['UUID'])
+
+    def test_manually_created_app_store_profile_is_accepted_for_pinned_export(self):
+        profile = {**valid(), 'Name': 'Bread Wallet App Store Push', 'IsXcodeManaged': False}
+        self.assertEqual(PROFILE.validate_profile(profile, IDENTITIES, NOW), profile['UUID'])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            PROFILE.install_profile(b'approved-cms', profile, IDENTITIES, directory, directory / 'profiles', NOW)
+            options = PROFILE.export_options(directory)
+            self.assertEqual(options['signingStyle'], 'manual')
+            self.assertEqual(options['provisioningProfiles'], {PROFILE.BUNDLE: profile['UUID']})
+            self.assertEqual(options['destination'], 'export')
+            self.assertIs(options['manageAppVersionAndBuildNumber'], False)
+            extension_uuid = '87654321-4321-4321-4321-abcdef123456'
+            extension = {**profile, 'UUID': extension_uuid, 'Entitlements': {
+                **profile['Entitlements'], 'application-identifier': f'{PROFILE.TEAM}.{PROFILE.MESSAGES_EXTENSION_BUNDLE}'
+            }}
+            PROFILE.install_profile(b'extension-cms', extension, IDENTITIES, directory, directory / 'profiles', NOW,
+                                    bundle=PROFILE.MESSAGES_EXTENSION_BUNDLE, record_name='extension-profile-install.json')
+            self.assertEqual(PROFILE.export_options(directory)['provisioningProfiles'],
+                             {PROFILE.BUNDLE: profile['UUID'], PROFILE.MESSAGES_EXTENSION_BUNDLE: extension_uuid})
+
+        for store_entitlement in (False, 1, None):
+            profile['Entitlements']['beta-reports-active'] = store_entitlement
+            with self.subTest(store_entitlement=store_entitlement), self.assertRaises(ValueError):
+                PROFILE.validate_profile(profile, IDENTITIES, NOW)
+
+    def test_app_and_extension_require_same_profile_management_mode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            PROFILE.write_private(directory / 'profile-install.json',
+                                  json.dumps({'uuid': valid()['UUID'], 'xcodeManaged': False}).encode())
+            PROFILE.write_private(directory / 'extension-profile-install.json',
+                                  json.dumps({'uuid': '87654321-4321-4321-4321-abcdef123456',
+                                              'xcodeManaged': True}).encode())
+            with self.assertRaisesRegex(ValueError, 'same profile management mode'):
+                PROFILE.export_options(directory)
 
     def test_exported_signing_requires_the_installed_profile_record_certificate_and_capabilities(self):
         profile = valid()
@@ -93,7 +131,7 @@ class ProfileTests(unittest.TestCase):
 
     def test_invalid_profiles_are_rejected(self):
         cases = [
-            {'TeamIdentifier': ['OTHERTEAM0']}, {'Name': 'development'}, {'Platform': ['OSX']}, {'Platform': 'iOS'},
+            {'TeamIdentifier': ['OTHERTEAM0']}, {'IsXcodeManaged': 'unknown'}, {'Platform': ['OSX']}, {'Platform': 'iOS'},
             {'UUID': '../escape'}, {'ExpirationDate': NOW}, {'CreationDate': NOW + dt.timedelta(days=1)},
             {'DeveloperCertificates': [b'unrelated-certificate']}, {'DeveloperCertificates': []},
             {'ProvisionedDevices': []}, {'ProvisionsAllDevices': True}, {'ExpirationDate': 'tomorrow'}
@@ -123,6 +161,11 @@ class ProfileTests(unittest.TestCase):
             target = PROFILE.install_profile(b'approved-cms', valid(), IDENTITIES, signing, profiles, NOW)
             self.assertEqual(target.read_bytes(), b'approved-cms')
             self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+            options = PROFILE.export_options(signing)
+            self.assertEqual(options['signingStyle'], 'automatic')
+            self.assertEqual(options['destination'], 'export')
+            self.assertIs(options['manageAppVersionAndBuildNumber'], False)
+            self.assertNotIn('provisioningProfiles', options)
             with self.assertRaises(FileExistsError):
                 PROFILE.install_profile(b'approved-cms', valid(), IDENTITIES, signing, profiles, NOW)
             target.write_bytes(b'replacement')
@@ -185,6 +228,7 @@ class ProfileTests(unittest.TestCase):
             **base_profile,
             'Name': f'iOS Team Store Provisioning Profile: {ext_bundle}',
             'Entitlements': {
+                'beta-reports-active': True,
                 'application-identifier': f'LHU7B7J5WL.{ext_bundle}',
                 'com.apple.developer.team-identifier': 'LHU7B7J5WL',
                 'get-task-allow': False,
@@ -237,6 +281,7 @@ class ProfileTests(unittest.TestCase):
             **app_profile,
             'Name': f'iOS Team Store Provisioning Profile: {ext_bundle}',
             'Entitlements': {
+                'beta-reports-active': True,
                 'application-identifier': f'LHU7B7J5WL.{ext_bundle}',
                 'com.apple.developer.team-identifier': 'LHU7B7J5WL',
                 'get-task-allow': False,

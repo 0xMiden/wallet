@@ -76,11 +76,11 @@ test.describe('Bread Links / Red Packets Live Network E2E', () => {
       await walletA.page.getByTestId('red-packet-memo-input').fill('Bread Link E2E');
       await walletA.page.getByTestId('create-red-packet-submit').click();
 
-      // Verify Share Sheet channels (Telegram, WhatsApp, Signal, Copy, QR) and zero Discord
-      await expect(walletA.page.getByTestId('share-channel-copy')).toBeVisible({ timeout: 60_000 });
-      await expect(walletA.page.getByTestId('share-channel-telegram')).toBeVisible();
-      await expect(walletA.page.getByTestId('share-channel-whatsapp')).toBeVisible();
-      await expect(walletA.page.getByTestId('share-channel-signal')).toBeVisible();
+      // Wait for on-chain share readiness, then verify the desktop actions.
+      await expect(walletA.page.getByTestId('share-channel-copy')).toBeVisible({ timeout: 240_000 });
+      for (const channel of ['telegram', 'whatsapp', 'signal']) {
+        await expect(walletA.page.getByTestId(`share-channel-${channel}`)).toHaveCount(0);
+      }
       await expect(walletA.page.getByTestId('share-channel-qr')).toBeVisible();
       expect(await walletA.page.getByTestId('share-channel-discord').count()).toBe(0);
       expect(await walletA.page.getByText(/discord/i).count()).toBe(0);
@@ -92,31 +92,6 @@ test.describe('Bread Links / Red Packets Live Network E2E', () => {
       await expect(walletA.page.getByTestId('share-feedback')).toBeVisible();
       shareUrl = await walletA.page.evaluate(() => navigator.clipboard.readText());
       expect(/^https:\/\/bread\.miden\.xyz\/claim#v=1&p=[A-Za-z0-9_-]+$/.test(shareUrl)).toBe(true);
-
-      await walletA.page.evaluate(() => {
-        Object.defineProperty(navigator, 'share', { configurable: true, value: undefined });
-      });
-      const context = walletA.page.context();
-      const initialTabCount = context.pages().length;
-      let messengerRequests = 0;
-      await context.route(/^https?:\/\/(?:t\.me|(?:[a-z]+\.)?whatsapp\.com|wa\.me)\//, route => {
-        messengerRequests++;
-        return route.abort();
-      });
-
-      for (const channel of ['telegram', 'whatsapp']) {
-        await walletA.page.evaluate(() => navigator.clipboard.writeText(''));
-        await walletA.page.getByTestId(`share-channel-${channel}`).click();
-        await expect(walletA.page.getByTestId('share-feedback')).toBeVisible();
-        await expect
-          .poll(async () => {
-            const copiedMessage = await walletA.page.evaluate(() => navigator.clipboard.readText());
-            return copiedMessage.includes(shareUrl) && copiedMessage.includes('Bread Link E2E');
-          })
-          .toBe(true);
-        expect(messengerRequests).toBe(0);
-        expect(context.pages().length).toBe(initialTabCount);
-      }
 
       // Wait for Wallet A's local proof & submission to debit sender vault
       await waitForVaultDebit(walletA.page, TOKEN, vaultABeforeCreate, PACKET_BASE_UNITS, {
@@ -165,7 +140,7 @@ test.describe('Bread Links / Red Packets Live Network E2E', () => {
       });
 
       // Double-claim attempt by the same recipient must fail cleanly with already-claimed protection
-      await walletB.page.getByTestId('claim-red-packet-success').getByRole('button').click();
+      await walletB.page.getByRole('button', { name: 'Received', exact: true }).click();
       await expect(walletB.page.getByTestId('red-packets-screen')).toBeVisible({ timeout: 15_000 });
       await walletB.page.getByTestId('claim-red-packet-btn').click();
       await expect(walletB.page.getByTestId('claim-red-packet-screen')).toBeVisible({ timeout: 15_000 });

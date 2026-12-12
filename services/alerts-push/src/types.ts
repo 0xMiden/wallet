@@ -30,6 +30,10 @@ export interface Env {
   APNS_PRIVATE_KEY_PEM?: string;
   FCM_PROJECT_ID?: string;
   FCM_SERVICE_ACCOUNT_JSON?: string;
+  FCM_STS?: Pick<Fetcher, 'fetch'>;
+  FCM_WIF_AUDIENCE?: string;
+  FCM_WIF_TRUST_CHAIN?: string;
+  FCM_WIF_SERVICE_ACCOUNT?: string;
   ONE_CLICK_API_URL?: string;
   MIDEN_NOTE_TAG_API_URL?: string;
   ALLOWED_ORIGINS?: string;

@@ -76,17 +76,27 @@ for (const theme of ['light', 'dark'] as const) {
       writeFileSync(path, JSON.stringify(value, null, 2));
       await testInfo.attach(name, { path, contentType: 'application/json' });
     };
-    const activate = async () => {
+    const activate = async (browserWindow: string) => {
+      execFileSync('xdotool', ['windowfocus', '--sync', browserWindow], { timeout: 6000 });
       let coordinates: [number, number] | undefined;
-      await expect.poll(() => {
-        const result = spawnSync('/usr/bin/python3', [resolve('playwright/toolbar/native-bread-button.py')], {
-          encoding: 'utf8',
-          timeout: 6000
-        });
-        if (result.status !== 0) return false;
-        coordinates = JSON.parse(result.stdout);
-        return true;
-      }, { message: 'native toolbar button is visible to accessibility' }).toBe(true);
+      await expect
+        .poll(
+          () => {
+            const result = spawnSync(
+              '/usr/bin/python3',
+              [resolve('playwright/toolbar/native-bread-button.py'), browserWindow],
+              {
+                encoding: 'utf8',
+                timeout: 6000
+              }
+            );
+            if (result.status !== 0) return false;
+            coordinates = JSON.parse(result.stdout);
+            return true;
+          },
+          { message: 'native toolbar button is visible to accessibility' }
+        )
+        .toBe(true);
       if (!coordinates) throw new Error('Native toolbar coordinates unavailable');
       const [x, y] = coordinates;
       execFileSync('xdotool', ['mousemove', String(x), String(y), 'click', '1']);
@@ -102,7 +112,12 @@ for (const theme of ['light', 'dark'] as const) {
       writeFileSync(preferencesPath, JSON.stringify(preferences));
       context = await launch();
       const control = context.pages()[0] ?? (await context.newPage());
-      await control.setContent('<body style="background:#e0e0e0"><h1>Control tab</h1></body>');
+      const controlTitle = 'Bread static toolbar control';
+      await control.goto(
+        `data:text/html,${encodeURIComponent(
+          `<!doctype html><title>${controlTitle}</title><body style="background:#e0e0e0"><h1>Control tab</h1></body>`
+        )}`
+      );
       worker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
       await worker.evaluate(async () => {
         await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
@@ -114,7 +129,15 @@ for (const theme of ['light', 'dark'] as const) {
       const panelCount = () => worker.evaluate(() => (Reflect.get(globalThis, 'sidePanelShown') ? 1 : 0));
       await persistDiagnostic('browser', { version: context.browser()?.version(), userAgent: await control.evaluate(() => navigator.userAgent) });
       await control.bringToFront();
-      await activate();
+      const browserWindow = execFileSync(
+        'xdotool',
+        ['search', '--sync', '--onlyvisible', '--limit', '1', '--name', `^${controlTitle}`],
+        {
+          encoding: 'utf8',
+          timeout: 6000
+        }
+      ).trim();
+      await activate(browserWindow);
       await expect.poll(panelCount).toBe(1);
       await new Promise(resolve => setTimeout(resolve, 500));
       await test.step('record the warm native sidebar close and reopen', async () => {
@@ -167,7 +190,7 @@ for (const theme of ['light', 'dark'] as const) {
           });
           await expect.poll(panelCount).toBe(0);
           await new Promise(resolve => setTimeout(resolve, 500));
-          await activate();
+          await activate(browserWindow);
           await expect.poll(panelCount).toBe(1);
         } finally {
           if (recorder.exitCode === null && recorder.signalCode === null) {

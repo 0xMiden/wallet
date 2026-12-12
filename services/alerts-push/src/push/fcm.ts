@@ -19,14 +19,29 @@ export interface FcmDispatchMessage {
 
 export type FcmTransport = (url: string, init: RequestInit) => Promise<Response>;
 
+export interface FcmCredentialFlight {
+  pending?: Promise<string>;
+}
+
 const encoder = new TextEncoder();
 const PUSH_FETCH_TIMEOUT_MS = 8_000;
+const FIREBASE_MESSAGING_SCOPE = 'https://www.googleapis.com/auth/firebase.messaging';
+const TRANSIENT_CREDENTIAL_STATUSES = [408, 500, 502, 503, 504];
 let cachedOAuthToken: { cacheKey: string; token: string; expiresAtSec: number } | null = null;
 
 interface GoogleServiceAccount {
   client_email: string;
   private_key: string;
   project_id?: string;
+}
+
+class FcmCredentialResponseError extends Error {
+  constructor(
+    description: string,
+    readonly status: number
+  ) {
+    super(`${description}: ${status}`);
+  }
 }
 
 async function fetchGoogleAccessToken(sa: GoogleServiceAccount, transport: FcmTransport): Promise<string> {
@@ -41,7 +56,7 @@ async function fetchGoogleAccessToken(sa: GoogleServiceAccount, transport: FcmTr
     encoder.encode(
       JSON.stringify({
         iss: sa.client_email,
-        scope: 'https://www.googleapis.com/auth/firebase.messaging',
+        scope: FIREBASE_MESSAGING_SCOPE,
         aud: 'https://oauth2.googleapis.com/token',
         iat: nowSec,
         exp: nowSec + 3600
@@ -65,7 +80,7 @@ async function fetchGoogleAccessToken(sa: GoogleServiceAccount, transport: FcmTr
     body: `grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=${encodeURIComponent(assertion)}`,
     signal: AbortSignal.timeout(PUSH_FETCH_TIMEOUT_MS)
   });
-  if (!tokenRes.ok) throw new Error(`Google OAuth token exchange failed: ${tokenRes.status}`);
+  if (!tokenRes.ok) throw new FcmCredentialResponseError('Google OAuth token exchange failed', tokenRes.status);
   const tokenJson = (await tokenRes.json()) as { access_token?: string; expires_in?: number };
   if (!tokenJson.access_token) throw new Error('Missing access_token from Google OAuth');
   const ttlSec = Math.max(60, (tokenJson.expires_in ?? 3600) - 300);
@@ -73,23 +88,105 @@ async function fetchGoogleAccessToken(sa: GoogleServiceAccount, transport: FcmTr
   return tokenJson.access_token;
 }
 
+async function fetchFederatedAccessToken(
+  sts: NonNullable<Env['FCM_STS']>,
+  audience: string,
+  trustChain: string,
+  serviceAccount: string,
+  transport: FcmTransport
+): Promise<string> {
+  const cacheKey = JSON.stringify([audience, trustChain, serviceAccount]);
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (cachedOAuthToken && cachedOAuthToken.cacheKey === cacheKey && nowSec < cachedOAuthToken.expiresAtSec) {
+    return cachedOAuthToken.token;
+  }
+
+  const federated = await sts.fetch('https://sts.mtls.googleapis.com/v1/token', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    // The deployed Workers runtime requires a compatibility flag for redirect: 'error'.
+    redirect: 'manual',
+    body: JSON.stringify({
+      audience,
+      grant_type: 'urn:ietf:params:oauth:grant-type:token-exchange',
+      requested_token_type: 'urn:ietf:params:oauth:token-type:access_token',
+      scope: 'https://www.googleapis.com/auth/cloud-platform',
+      subject_token_type: 'urn:ietf:params:oauth:token-type:mtls',
+      subject_token: trustChain
+    }),
+    signal: AbortSignal.timeout(PUSH_FETCH_TIMEOUT_MS)
+  });
+  if (!federated.ok) {
+    throw new FcmCredentialResponseError('Google workload identity exchange failed', federated.status);
+  }
+  const { access_token: federatedToken } = await federated.json<{ access_token?: string }>();
+  if (typeof federatedToken !== 'string' || !federatedToken) throw new Error('Missing Google workload identity token');
+
+  const credential = await transport(
+    `https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/${encodeURIComponent(serviceAccount)}:generateAccessToken`,
+    {
+      method: 'POST',
+      headers: { authorization: `Bearer ${federatedToken}`, 'content-type': 'application/json' },
+      redirect: 'manual',
+      body: JSON.stringify({ scope: [FIREBASE_MESSAGING_SCOPE] }),
+      signal: AbortSignal.timeout(PUSH_FETCH_TIMEOUT_MS)
+    }
+  );
+  if (!credential.ok) throw new FcmCredentialResponseError('Google FCM credential request failed', credential.status);
+  const { accessToken, expireTime } = await credential.json<{ accessToken?: string; expireTime?: string }>();
+  const expiry = Date.parse(expireTime ?? '');
+  if (typeof accessToken !== 'string' || !accessToken || !Number.isFinite(expiry) || expiry <= Date.now()) {
+    throw new Error('Missing or expired Google FCM credential');
+  }
+  cachedOAuthToken = { cacheKey, token: accessToken, expiresAtSec: Math.floor(expiry / 1000) - 300 };
+  return accessToken;
+}
+
 export async function sendFcmPush(
   env: Env,
   msg: FcmDispatchMessage,
   transport: FcmTransport = fetch,
-  canSend?: () => Promise<boolean>
+  canSend?: () => Promise<boolean>,
+  flight?: FcmCredentialFlight
 ): Promise<{ delivered: boolean; status: number; deadToken: boolean }> {
   const safeBanner = assertRedactedPushBanner({ title: msg.title, body: msg.body });
-  if (!env.FCM_SERVICE_ACCOUNT_JSON) {
-    return { delivered: false, status: 0, deadToken: false };
+  const {
+    FCM_STS: sts,
+    FCM_WIF_AUDIENCE: audience,
+    FCM_WIF_TRUST_CHAIN: trustChain,
+    FCM_WIF_SERVICE_ACCOUNT: serviceAccount
+  } = env;
+  let projectId = env.FCM_PROJECT_ID;
+  let fetchAccessToken: () => Promise<string>;
+  if (sts || audience || trustChain || serviceAccount) {
+    if (!projectId || !sts || !audience || !trustChain || !serviceAccount) {
+      return { delivered: false, status: 0, deadToken: false };
+    }
+    fetchAccessToken = () => fetchFederatedAccessToken(sts, audience, trustChain, serviceAccount, transport);
+  } else {
+    if (!env.FCM_SERVICE_ACCOUNT_JSON) return { delivered: false, status: 0, deadToken: false };
+    const sa = JSON.parse(env.FCM_SERVICE_ACCOUNT_JSON) as GoogleServiceAccount;
+    projectId = projectId || sa.project_id;
+    if (!projectId || !sa.client_email || !sa.private_key) return { delivered: false, status: 0, deadToken: false };
+    fetchAccessToken = () => fetchGoogleAccessToken(sa, transport);
   }
-  const sa = JSON.parse(env.FCM_SERVICE_ACCOUNT_JSON) as GoogleServiceAccount;
-  const projectId = env.FCM_PROJECT_ID || sa.project_id;
-  if (!projectId || !sa.client_email || !sa.private_key) {
-    return { delivered: false, status: 0, deadToken: false };
+  let accessToken: string;
+  if (flight) {
+    flight.pending ??= fetchAccessToken()
+      .catch((error: unknown) => {
+        const transient =
+          (error instanceof FcmCredentialResponseError && TRANSIENT_CREDENTIAL_STATUSES.includes(error.status)) ||
+          (error instanceof DOMException && error.name === 'TimeoutError');
+        if (!transient) throw error;
+        return fetchAccessToken();
+      })
+      .finally(() => {
+        delete flight.pending;
+      });
+    accessToken = await flight.pending;
+  } else {
+    accessToken = await fetchAccessToken();
   }
-
-  const accessToken = await fetchGoogleAccessToken(sa, transport);
   const isSilent = msg.severity === 'silent';
 
   const messagePayload: Record<string, unknown> = {

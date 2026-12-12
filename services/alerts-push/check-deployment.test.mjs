@@ -56,6 +56,12 @@ test('checkAlertsDeployment rejects a different healthy service', async () => {
   );
 });
 
+test('the relay template uses the official Android Firebase project', () => {
+  const config = fs.readFileSync(new URL('./wrangler.jsonc', import.meta.url), 'utf8');
+  const projectId = /^\s*"FCM_PROJECT_ID"\s*:\s*"([^"]+)"/m.exec(config)?.[1];
+  assert.equal(projectId, 'miden-wallet-push');
+});
+
 test('docs/alerts-push-release.md documents exact Worker Env secret names', () => {
   const doc = fs.readFileSync(path.join(ROOT_DIR, 'docs/alerts-push-release.md'), 'utf8');
   const types = fs.readFileSync(path.join(ROOT_DIR, 'services/alerts-push/src/types.ts'), 'utf8');

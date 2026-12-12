@@ -14864,8 +14864,8 @@
     "englishSource": "https://bread.miden.xyz/claim#v=1&p=..."
   },
   "redPacketsClaimQueuedBody": {
-    "message": "受け取り証明をお使いの端末上でローカル生成しています。",
-    "englishSource": "Your claim proof is being generated locally on your device."
+    "message": "Bread はこのデバイス上で受け取り証明を生成します。",
+    "englishSource": "Bread will generate your claim proof on this device."
   },
   "redPacketsClaimQueuedTitle": {
     "message": "受け取りをローカルでキューに登録しました",
@@ -14930,8 +14930,8 @@
     }
   },
   "redPacketsExpiryLabel": {
-    "message": "自動回収までの時間",
-    "englishSource": "Auto-reclaim after"
+    "message": "返金可能になる時点",
+    "englishSource": "Reclaim available after"
   },
   "redPacketsFeeDustHint": {
     "message": "残高ゼロの受取人でも受け取れるよう、少額のネイティブMIDEN手数料ダストを含める",
@@ -15010,12 +15010,12 @@
     }
   },
   "redPacketsModeGroup": {
-    "message": "グループリンク",
-    "englishSource": "Group Link"
+    "message": "共通リンク1件",
+    "englishSource": "One shared link"
   },
   "redPacketsModeIndividual": {
-    "message": "個別リンクパック",
-    "englishSource": "Individual Links Pack"
+    "message": "ギフトごとにリンク1件",
+    "englishSource": "One link per gift"
   },
   "redPacketsNetworkMismatch": {
     "message": "このリンクは $network$ 用です。受け取る前にネットワークを切り替えてください。",
@@ -15106,6 +15106,50 @@
     "message": "共有する受取人リンクを選択してください",
     "englishSource": "Choose a recipient link to share"
   },
+  "redPacketsCopyFailed": {
+    "message": "受け取りリンクをコピーできませんでした。",
+    "englishSource": "Could not copy the claim link."
+  },
+  "redPacketsCreateFunding": {
+    "message": "レッドパケットに資金を入れています",
+    "englishSource": "Funding Red Packet"
+  },
+  "redPacketsCreateFundingUnverified": {
+    "message": "ギフトを共有できる状態か、Bread で確認できませんでした。",
+    "englishSource": "Bread could not verify that the gifts are ready to share."
+  },
+  "redPacketsPacketTotal": {
+    "message": "パケットの合計額",
+    "englishSource": "Packet total"
+  },
+  "redPacketsPreviewGift": {
+    "message": "ギフトの詳細",
+    "englishSource": "Gift details"
+  },
+  "redPacketsShareUnavailable": {
+    "message": "共有できるギフトを Bread で確認できませんでした。もう一度お試しください。",
+    "englishSource": "Bread could not verify a gift to share. Try again."
+  },
+  "redPacketsViewClaim": {
+    "message": "受け取り状況を確認",
+    "englishSource": "View claim status"
+  },
+  "redPacketsStageIMessageCard": {
+    "message": "iMessageカードを準備",
+    "englishSource": "Prepare iMessage Card"
+  },
+  "redPacketsSendIMessageLink": {
+    "message": "メッセージでリンクを送信",
+    "englishSource": "Send Link in Messages"
+  },
+  "redPacketsIMessageCardReady": {
+    "message": "カードを準備しました。メッセージで会話を開き、＋、Bread Red Packet の順にタップします。ギフトを選んで下書きに追加してください。",
+    "englishSource": "Card prepared. In Messages, open a conversation, tap +, then Bread Red Packet. Pick the gift to add it to the draft."
+  },
+  "redPacketsIMessageCardFailed": {
+    "message": "カードを準備できませんでした。受け取りリンクは引き続き共有できます。",
+    "englishSource": "Could not prepare the card. You can still share the claim link."
+  },
   "redPacketsSelectTokenError": {
     "message": "先にトークンを選択してください",
     "englishSource": "Select a token first"
@@ -15125,6 +15169,10 @@
   "redPacketsShareIMessage": {
     "message": "iMessage",
     "englishSource": "iMessage"
+  },
+  "redPacketsMessengerOpened": {
+    "message": "メッセージの共有画面を開きました",
+    "englishSource": "Messaging opened"
   },
   "redPacketsShareOpened": {
     "message": "共有シートを開きました",
