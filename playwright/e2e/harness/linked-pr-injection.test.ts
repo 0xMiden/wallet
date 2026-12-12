@@ -388,7 +388,7 @@ const immutableStoreWorkflow = (file: string, text: string): boolean => {
     !lines.includes('--manifest-file source/public/manifest.json') ||
     !lines.some(line => line.includes('--checkout-sha "$CHECKED_OUT_SHA" --package-file source/package.json')) ||
     !lines.some(line => line.includes('--release-file "$RUNNER_TEMP/wallet-release.json" --tag-sha "$TAG_SHA"')) ||
-    !lines.includes('node services/feature-eligibility/check-deployment.mjs')
+    !lines.includes('node ../automation/services/feature-eligibility/check-deployment.mjs')
   )
     return false;
   return builders

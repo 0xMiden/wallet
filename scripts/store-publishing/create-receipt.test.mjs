@@ -184,7 +184,7 @@ test('workflow is manual, default-branch-only and validates the release before s
   assert.match(source, /gh release view "\$RELEASE_TAG"/);
   assert.match(source, /refs\/tags\/\$RELEASE_TAG\^\{commit\}/);
   assert.match(source, /validate-source/);
-  assert.match(source, /node services\/feature-eligibility\/check-deployment\.mjs/);
+  assert.match(source, /node \.\.\/automation\/services\/feature-eligibility\/check-deployment\.mjs/);
   assert.match(source, /FEATURE_ELIGIBILITY_NETWORKS: \$\{\{ format\('\["\{0\}"\]', inputs\.network\) \}\}/);
   assert.equal((source.match(/needs: prepare/g) ?? []).length, 3);
   assert.doesNotMatch(source, /inject-linked-|release upload|upload_to_app_store|upload_to_play_store|altool|destination.*upload/);
