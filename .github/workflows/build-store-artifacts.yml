@@ -159,7 +159,7 @@ jobs:
             --release-file "$RUNNER_TEMP/wallet-release.json" --tag-sha "$TAG_SHA" \
             --checkout-sha "$CHECKED_OUT_SHA" --package-file source/package.json \
             --manifest-file source/public/manifest.json
-      - name: Check exact source eligibility endpoint for every target origin
+      - name: Check current eligibility for every verified source origin
         id: eligibility
         working-directory: source
         env:
@@ -175,7 +175,7 @@ jobs:
           NODE
           while IFS= read -r wallet_origin; do
             FEATURE_ELIGIBILITY_ALLOWED_ORIGINS=$(node -e 'console.log(JSON.stringify([process.argv[1]]))' "$wallet_origin") \
-              node services/feature-eligibility/check-deployment.mjs
+              node ../automation/services/feature-eligibility/check-deployment.mjs
           done < "$RUNNER_TEMP/wallet-required-origins.txt"
 
   chrome:
