@@ -488,6 +488,38 @@ describe('clearStorage', () => {
     }
   });
 
+  it.each([
+    {
+      scenario: 'setup finds an existing consume authorization',
+      reset: () => clearStorage(true, SETUP_WIPE_KEPT_KEYS),
+      hasPolicy: true
+    },
+    { scenario: 'an explicit destructive reset runs', reset: resetStorageDestructive, hasPolicy: false }
+  ])('removes a blocked quote guard when $scenario', async ({ reset, hasPolicy }) => {
+    const env = jest.replaceProperty(process, 'env', { ...process.env, MIDEN_E2E_TEST: 'true' });
+    try {
+      jest.mocked(isExtension).mockReturnValue(true);
+      mockBrowserStorageGet.mockResolvedValue({
+        [consumeRequiredKey]: { status: 'blocked' },
+        [AUTO_CONSUME_STORAGE_KEY]: false,
+        ...(hasPolicy ? { [TEST_CONSUME_AUTHORIZATION_KEY]: { status: 'spent' } } : {}),
+        vault_key: 'v'
+      });
+
+      await reset();
+
+      expect(mockBrowserStorageRemove).toHaveBeenCalledWith([
+        consumeRequiredKey,
+        AUTO_CONSUME_STORAGE_KEY,
+        ...(hasPolicy ? [TEST_CONSUME_AUTHORIZATION_KEY] : []),
+        'vault_key'
+      ]);
+      expect(mockBrowserStorageSet).not.toHaveBeenCalled();
+    } finally {
+      env.restore();
+    }
+  });
+
   it('keeps only the list its caller passes', async () => {
     jest.mocked(isExtension).mockReturnValue(true);
     mockBrowserStorageGet.mockResolvedValue({ endpoint_overrides: OVERRIDE, vault_key: 'v' });
