@@ -30,8 +30,18 @@ describe('mainnet perps E2E helpers', () => {
         { tokens: [{ assetId: 'other-chain', decimals: 9 }] }
       ]
     };
-    const deposit = { dry: true, amount: '1234567', originAsset: midenAsset.assetId, destinationAsset: hyperAsset.assetId };
-    const withdraw = { dry: true, amount: '123456789', originAsset: hyperAsset.assetId, destinationAsset: midenAsset.assetId };
+    const deposit = {
+      dry: true,
+      amount: '1234567',
+      originAsset: midenAsset.assetId,
+      destinationAsset: hyperAsset.assetId
+    };
+    const withdraw = {
+      dry: true,
+      amount: '123456789',
+      originAsset: hyperAsset.assetId,
+      destinationAsset: midenAsset.assetId
+    };
 
     for (const { direction, amount, expected, wrongAmount } of [
       { direction: 'deposit', amount: '1.234567895', expected: deposit, wrongAmount: '1234568' },
@@ -68,11 +78,17 @@ describe('mainnet perps E2E helpers', () => {
         }
       };
       // The frozen pre-fix helper uses the first four arguments and ignores the added request identity.
-      await Reflect.apply(fillPublishedMarketsQuote, undefined, [page, input, amount, endpoint, {
-        funding,
-        direction,
-        venue: 'perps'
-      }]);
+      await Reflect.apply(fillPublishedMarketsQuote, undefined, [
+        page,
+        input,
+        amount,
+        endpoint,
+        {
+          funding,
+          direction,
+          venue: 'perps'
+        }
+      ]);
       expect(input.fill).toHaveBeenCalledWith(amount);
       expect(selected).toEqual(expected);
     }

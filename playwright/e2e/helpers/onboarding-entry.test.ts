@@ -64,7 +64,6 @@ it('recovers through the no-code sheet on a release whose Welcome shows only the
   expect(clicks).toEqual(['onboarding-no-code', 'no-code-sheet-recover']);
 });
 
-
 function importPage(close: jest.Mock, fill: jest.Mock) {
   const { page, visible } = fakePage('invite-only');
   visible.add('import-type-seed-phrase');
@@ -80,7 +79,11 @@ function importPage(close: jest.Mock, fill: jest.Mock) {
   Object.assign(page, {
     goto: jest.fn(),
     locator: (selector: string) =>
-      selector === '#seed-phrase-input-0' ? phrase : selector.startsWith('input[placeholder') ? password : baseLocator(selector),
+      selector === '#seed-phrase-input-0'
+        ? phrase
+        : selector.startsWith('input[placeholder')
+          ? password
+          : baseLocator(selector),
     getByRole: () => ({ click: jest.fn() }),
     getByText: () => ({ click: jest.fn() }),
     close

@@ -101,8 +101,10 @@ async function clearPlatformKeyValueStorage(keep: readonly string[]): Promise<vo
         const doomed = Object.keys(stored).filter(
           key =>
             !keep.includes(key) &&
-            !(keepQuoteGuard &&
-              (key === E2E_CONSUME_REQUIRED_KEY || (key === AUTO_CONSUME_STORAGE_KEY && stored[key] === false)))
+            !(
+              keepQuoteGuard &&
+              (key === E2E_CONSUME_REQUIRED_KEY || (key === AUTO_CONSUME_STORAGE_KEY && stored[key] === false))
+            )
         );
         if (doomed.length > 0) await browser.default.storage.local.remove(doomed);
       }
