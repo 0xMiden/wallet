@@ -1,7 +1,9 @@
 import type { Page } from '@playwright/test';
 
+import { TEST_CONSUME_AUTHORIZATION_KEY } from '../../../../src/lib/miden/sdk/test-consume-authorization';
 import type { NearIntentsConfig } from '../../../../src/lib/one-click/types';
 import { parseBridgeConfig } from '../../../../src/lib/remote-config/schema';
+import { AUTO_CONSUME_STORAGE_KEY } from '../../../../src/lib/settings/constants';
 import { expect, test } from '../../fixtures/two-wallets';
 import { loadMainnetDocument } from '../../helpers/mainnet-bridge-read';
 import { blockMainnetConsumeAuthorization } from '../../helpers/mainnet-consume-authorization';
@@ -35,9 +37,7 @@ async function expectFundingQuote(
   await expect(deposit.getByRole('alert')).toHaveCount(0);
 }
 
-test('an eligible mainnet customer can find Markets and get live funding quotes in the sidebar', async ({
-  walletA
-}) => {
+test('a Chrome mainnet wallet finds Markets and gets live funding quotes in the sidebar', async ({ walletA }) => {
   const config = parseBridgeConfig(await loadMainnetDocument(), 'mainnet');
   const perpsFunding = config?.perps?.funding?.nearIntents;
   if (!config?.features.perps || !config.perps?.platforms.extension || !perpsFunding?.serviceUrl) {
@@ -48,8 +48,34 @@ test('an eligible mainnet customer can find Markets and get live funding quotes 
   await setAutoConsume(walletA, false);
   const page = walletA.page;
   await openMainnetMarketsSidebar(page, walletA.extensionId);
+  const consumeGuard = await page.evaluate(
+    async ({ policyKey, autoConsumeKey }) => {
+      const requiredKey = `${policyKey}_required`;
+      const stored = await chrome.storage.local.get([policyKey, requiredKey, autoConsumeKey]);
+      const required = stored[requiredKey];
+      return {
+        blocked:
+          required !== null &&
+          typeof required === 'object' &&
+          !Array.isArray(required) &&
+          Object.keys(required).length === 1 &&
+          required.status === 'blocked',
+        authorizationAbsent: stored[policyKey] === undefined,
+        autoConsumeDisabled: stored[autoConsumeKey] === false
+      };
+    },
+    { policyKey: TEST_CONSUME_AUTHORIZATION_KEY, autoConsumeKey: AUTO_CONSUME_STORAGE_KEY }
+  );
+  expect(consumeGuard, 'Quote-only setup must keep both write guards through seed recovery').toEqual({
+    blocked: true,
+    authorizationAbsent: true,
+    autoConsumeDisabled: true
+  });
   const markets = page.locator('[data-tabbar-footer="true"]').getByRole('button', { name: 'Markets', exact: true });
-  await expect(markets, 'Markets must be available to the runner under the published eligibility policy').toBeVisible();
+  await expect(
+    markets,
+    'The Chrome nightly quote preview needs Markets under the published configuration and its test geography exception'
+  ).toBeVisible();
   await markets.click();
   await expect(page.getByTestId('markets-pulse-view')).toBeVisible();
   await page.getByTestId('markets-lens-spot').click();
