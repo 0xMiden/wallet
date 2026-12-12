@@ -1,7 +1,7 @@
 name: Published Markets mainnet preview with E2E geography exception
 on:
   push:
-    branches: [ci/markets-published-mainnet-preview-geo-integrated-20261211]
+    branches: [ci/bread-markets-main-36787-live-preview-20261212]
 permissions:
   contents: read
 concurrency:
@@ -18,9 +18,9 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 43eed8b5b3f8dbfc3d41d029cd176d90dbb490d9
+          ref: e92a7cf1b73f2cb45e2787dd391c85b52da1756a
           persist-credentials: false
-      - run: test "$(git rev-parse HEAD)" = 43eed8b5b3f8dbfc3d41d029cd176d90dbb490d9
+      - run: test "$(git rev-parse HEAD)" = e92a7cf1b73f2cb45e2787dd391c85b52da1756a
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
