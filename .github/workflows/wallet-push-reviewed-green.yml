@@ -1,0 +1,70 @@
+name: Wallet push Council qualification
+on:
+  push:
+    branches: [ci/wallet-push-reviewed-green-20261212]
+permissions:
+  contents: read
+jobs:
+  qualification:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 8a2de9276d566ebd25cc4c011e6802c714a1f0b1
+          path: reference
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Verify the actual cleanup wrapper and both workflow validators
+        run: |
+          test "$(git -C reference rev-parse HEAD)" = 8a2de9276d566ebd25cc4c011e6802c714a1f0b1
+          node --test .github/probes/fcm-observer-green.test.mjs
+      - name: Verify reviewed store and release behavior
+        working-directory: reference
+        run: |
+          node --test scripts/ci/e2e-live-push.test.mjs scripts/ci/release-e2e-gate.test.mjs scripts/store-publishing/create-receipt.test.mjs services/alerts-push/check-deployment.test.mjs
+      - name: Qualify pinned release selection assertion against a mutant
+        working-directory: reference
+        run: |
+          mkdir "$RUNNER_TEMP/selection"
+          cp scripts/ci/release-e2e-gate{,.test}.mjs "$RUNNER_TEMP/selection/"
+          node --input-type=module -e '
+            import fs from "node:fs";
+            const file = process.argv[1];
+            const source = fs.readFileSync(file, "utf8");
+            const anchor = "  return all.map(suite => {";
+            if (!source.includes(anchor)) process.exit(2);
+            const testMutation = "if (ref === \"feature/push\" && suite.file === \"e2e-android.yml\") return {...suite, run:false};";
+            fs.writeFileSync(file, source.replace(anchor, anchor + testMutation));
+          ' "$RUNNER_TEMP/selection/release-e2e-gate.mjs"
+          result=0
+          node --test --test-name-pattern 'manual feature branch builds keep existing suites' "$RUNNER_TEMP/selection/release-e2e-gate.test.mjs" > "$RUNNER_TEMP/mutation-selection.log" 2>&1 || result=$?
+          cat "$RUNNER_TEMP/mutation-selection.log"
+          test "$result" -eq 1
+          grep -Fx '# fail 1' "$RUNNER_TEMP/mutation-selection.log"
+          grep -F 'e2e-android.yml' "$RUNNER_TEMP/mutation-selection.log"
+      - name: Install dependencies
+        working-directory: reference
+        run: yarn install --frozen-lockfile
+      - name: Verify reviewed relay and runtime safety tests
+        working-directory: reference
+        run: |
+          yarn tsc --noEmit -p services/alerts-push/tsconfig.json
+          yarn tsc --noEmit -p services/alerts-push/tsconfig.test.json
+          yarn jest --runInBand services/alerts-push/test playwright/e2e/harness/release-e2e-workflow.test.ts playwright/e2e/harness/linked-pr-injection.test.ts src/lib/miden/sdk/miden-client-interface.watchdog.test.ts
+      - name: Verify duplicate refresh regression rejects a mutant
+        working-directory: reference
+        run: |
+          git diff c6aced1f562d0bc0acdcf143db45ce8cbcbc4668^ c6aced1f562d0bc0acdcf143db45ce8cbcbc4668 -- services/alerts-push/src/push/fcm.ts | git apply --reverse
+          result=0
+          yarn jest --runInBand --runTestsByPath services/alerts-push/test/fcm-workload-identity.test.ts -t 'federated credential refresh across one dispatch' > "$RUNNER_TEMP/mutation-fcm.log" 2>&1 || result=$?
+          cat "$RUNNER_TEMP/mutation-fcm.log"
+          test "$result" -eq 1
+          grep -F 'Expected number of calls: 1' "$RUNNER_TEMP/mutation-fcm.log"
+          grep -F 'Received number of calls: 2' "$RUNNER_TEMP/mutation-fcm.log"
