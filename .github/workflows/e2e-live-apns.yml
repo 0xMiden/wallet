@@ -73,7 +73,7 @@ jobs:
           yarn test:e2e:mobile:build
           app=ios/App/build/Build/Products/Debug-iphonesimulator/App.app
           test -s "$app/Info.plist"
-          codesign -d --entitlements - "$app" > "$RUNNER_TEMP/aps-entitlements.plist"
+          codesign --display --entitlements - --xml "$app" > "$RUNNER_TEMP/aps-entitlements.plist"
           test "$(/usr/libexec/PlistBuddy -c 'Print :aps-environment' "$RUNNER_TEMP/aps-entitlements.plist")" = development
       - name: Verify relay acceptance and actual iOS Notification Center receipt
         run: yarn playwright test --config playwright.ios.live-apns.config.ts

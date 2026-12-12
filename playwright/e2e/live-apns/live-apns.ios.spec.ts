@@ -117,64 +117,66 @@ test('iOS receives the real APNs sandbox notification from the relay', async () 
     try {
       const deviceId = randomUUID();
       const accountRef = bytesToHex(sha256(utf8ToBytes(publicKey)));
-      const network = 'testnet';
       const e2eePublicKey = generateKeyPairSync('x25519')
         .publicKey.export({ format: 'der', type: 'spki' })
         .subarray(-32)
         .toString('base64url');
-      const registration = await relayRequest(
-        origin,
-        '/v1/devices',
-        'PUT',
-        {
-          deviceId,
-          accountRef,
-          network,
-          platform: 'ios',
-          privacyMode: 'private',
-          e2eePublicKey,
-          pushToken
-        },
-        accessToken
-      );
-      expect(registration.network).toBe(network);
-      const { registrationId } = registration;
-      if (typeof registrationId !== 'string' || !registrationId) throw new Error('Relay did not confirm registration');
-      const { sent, delivered, eventId } = await relayRequest(
-        origin,
-        '/v1/profile/test-push',
-        'POST',
-        {
-          deviceId,
-          registrationId,
-          accountRef,
-          network
-        },
-        accessToken
-      );
-      expect(sent).toBe(true);
-      expect(delivered, 'Apple accepted exactly one sandbox push').toBe(1);
-      if (typeof eventId !== 'string' || !eventId) throw new Error('Relay did not return an event ID');
-      const probe = `
-        window.Capacitor.nativePromise('LocalNotifications', 'getDeliveredNotifications', {})
-          .then(({ notifications }) => {
-            const found = notifications.some(notification =>
-              notification.extra?.eventId === ${JSON.stringify(eventId)} &&
-              notification.title === ${JSON.stringify(TITLE)} && notification.body === ${JSON.stringify(BODY)}
-            );
-            if (found) window.liveApnsReceipt = ${JSON.stringify(eventId)};
-          });
-        return true;
-      `;
-      await expect
-        .poll(
-          async () => {
-            await cdp.eval(probe);
-            return hasDeliveredEvent(cdp, eventId);
+      for (const network of ['testnet', 'mainnet'] as const) {
+        const registration = await relayRequest(
+          origin,
+          '/v1/devices',
+          'PUT',
+          {
+            deviceId,
+            accountRef,
+            network,
+            platform: 'ios',
+            privacyMode: 'private',
+            e2eePublicKey,
+            pushToken
           },
-          { timeout: 90_000, message: 'iOS Notification Center contains the exact relay event' }
-        )
-        .toBe(true);
+          accessToken
+        );
+        expect(registration.network).toBe(network);
+        const { registrationId } = registration;
+        if (typeof registrationId !== 'string' || !registrationId)
+          throw new Error('Relay did not confirm registration');
+        const { sent, delivered, eventId } = await relayRequest(
+          origin,
+          '/v1/profile/test-push',
+          'POST',
+          {
+            deviceId,
+            registrationId,
+            accountRef,
+            network
+          },
+          accessToken
+        );
+        expect(sent).toBe(true);
+        expect(delivered, `Apple accepted exactly one ${network} sandbox push`).toBe(1);
+        if (typeof eventId !== 'string' || !eventId) throw new Error('Relay did not return an event ID');
+        const probe = `
+          window.Capacitor.nativePromise('LocalNotifications', 'getDeliveredNotifications', {})
+            .then(({ notifications }) => {
+              const found = notifications.some(notification =>
+                notification.extra?.eventId === ${JSON.stringify(eventId)} &&
+                notification.title === ${JSON.stringify(TITLE)} && notification.body === ${JSON.stringify(BODY)}
+              );
+              if (found) window.liveApnsReceipt = ${JSON.stringify(eventId)};
+            });
+          return true;
+        `;
+        await expect
+          .poll(
+            async () => {
+              await cdp.eval(probe);
+              return hasDeliveredEvent(cdp, eventId);
+            },
+            { timeout: 90_000, message: `iOS Notification Center contains the exact ${network} relay event` }
+          )
+          .toBe(true);
+      }
     } finally {
       const result = await relayRequest(origin, '/v1/profile', 'DELETE', undefined, accessToken);
       expect(result.deleted, 'The isolated relay profile was deleted').toBe(true);
