@@ -46,6 +46,7 @@ test('manual feature branch builds keep existing suites without protected push c
 test('dispatches a release tag to the protected main workflow and binds its receipt to the tag commit', async t => {
   const suite = RELEASE_SUITES.find(candidate => candidate.file === 'e2e-live-push.yml');
   assert.ok(suite);
+  const workflowSha = 'e'.repeat(40);
   for (const [headBranch, testedSha, passed] of [
     ['main', TARGET_SHA, true],
     ['main', OTHER_SHA, false],
@@ -80,13 +81,17 @@ test('dispatches a release tag to the protected main workflow and binds its rece
               status: 'completed',
               conclusion: 'success',
               ...(args[2] === '301'
-                ? { headBranch, displayTitle: `Live Android push ${testedSha}`, headSha: OTHER_SHA }
+                ? { headBranch, displayTitle: `Live Android push ${testedSha}`, headSha: workflowSha }
                 : { headSha: TARGET_SHA })
             })
           };
         }
       });
       assert.equal(result.passed, passed);
+      const testedCommit = headBranch === 'main' ? `\`${testedSha.slice(0, 9)}\`` : '-';
+      const commitCell = passed ? testedCommit : `${testedCommit} (expected \`${TARGET_SHA.slice(0, 9)}\`)`;
+      const pushRow = result.summary.split('\n').find(line => line.startsWith('| [e2e-live-push.yml]'));
+      assert.ok(pushRow?.includes(`| ${commitCell} |`), `live push summary must show tested source ${commitCell}`);
     });
   }
 });
