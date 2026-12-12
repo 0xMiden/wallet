@@ -95,14 +95,7 @@ test('walks through Markets on a nightly wallet using actual mainnet market data
     const walletHome = `chrome-extension://${extensionId}/sidepanel.html`;
 
     await blockMainnetConsumeAuthorization(serviceWorker);
-    await serviceWorker.evaluate(async () => {
-      await chrome.storage.local.set({ auto_consume_setting: false, command_hide_balances: true });
-      const settings = await chrome.storage.local.get(['auto_consume_setting', 'command_hide_balances']);
-      if (settings.auto_consume_setting !== false || settings.command_hide_balances !== true) {
-        throw new Error('Isolated recording preferences were not applied');
-      }
-    });
-
+    await serviceWorker.evaluate(() => chrome.storage.local.set({ auto_consume_setting: false }));
     await context.addInitScript(() => {
       localStorage.setItem('auto_consume_setting', JSON.stringify(false));
     });
@@ -122,6 +115,13 @@ test('walks through Markets on a nightly wallet using actual mainnet market data
       );
     }, TEST_CONSUME_AUTHORIZATION_KEY);
     expect(writeGuardRetained, 'Recovered mainnet recorder must remain quote only').toBe(true);
+
+    // Recovery wipes the privacy preference. Reapply it before opening any recorded screen.
+    const balancesHidden = await serviceWorker.evaluate(async () => {
+      await chrome.storage.local.set({ command_hide_balances: true });
+      return (await chrome.storage.local.get('command_hide_balances')).command_hide_balances === true;
+    });
+    expect(balancesHidden, 'Recording must start with balances hidden').toBe(true);
 
     const page = await context.newPage();
     await stage('mainnet Markets entry');
