@@ -1,13 +1,11 @@
 /** @jest-environment node */
-import {
-  canonicalMainnetLoopFaucet,
-  HYPERCORE_SPOT_USDC_ASSET_ID,
-  HYPERCORE_SPOT_USDC_TOKEN_ID,
-  HYPERLIQUID_MAINNET_API_URL,
-  HYPERLIQUID_MAINNET_WS_URL,
-  qualifyMainnetLoopConfig
-} from '../playwright/e2e/helpers/mainnet-loop-config';
+import { canonicalMainnetLoopFaucet, qualifyMainnetLoopConfig } from '../playwright/e2e/helpers/mainnet-loop-config';
 import { parseBridgeConfig } from '../src/lib/remote-config/schema';
+
+const HYPERCORE_SPOT_USDC_TOKEN_ID = '0x6d1e7cde53ba9467b783cb7c530ce054';
+const HYPERCORE_SPOT_USDC_ASSET_ID = `1cs_v1:hypercore:hip1:${HYPERCORE_SPOT_USDC_TOKEN_ID}`;
+const HYPERLIQUID_MAINNET_API_URL = 'https://api.hyperliquid.xyz';
+const HYPERLIQUID_MAINNET_WS_URL = 'wss://api.hyperliquid.xyz/ws';
 
 const native = 'mm1arnfum9xuwwlrvgvrefejwvlavn3vk24';
 const hex = '0xe69e6ca6e39df1b10c1e5399399feb';
@@ -207,117 +205,49 @@ describe('nightly-only mainnet NEAR configuration', () => {
       qualifyMainnetLoopConfig(document(), [catalog()[0], { ...catalog()[1], decimals: 18 }], tokens())
     ).toThrow();
   });
-  it('enables production-parseable Perps + direct HyperCore NEAR Intents overlay when catalog lists HyperCore USDC', () => {
-    const original = document();
-    const before = structuredClone(original);
-    const liveWithHypercore = [
-      ...catalog(),
-      {
-        assetId: HYPERCORE_SPOT_USDC_ASSET_ID,
-        blockchain: 'hypercore',
-        symbol: 'USDC',
-        decimals: 8,
-        contractAddress: HYPERCORE_SPOT_USDC_TOKEN_ID
-      }
-    ];
-    const snapshot = qualifyMainnetLoopConfig(original, liveWithHypercore, tokens());
-    expect(original).toEqual(before);
-    const parsed = parseBridgeConfig(snapshot, 'mainnet');
-    expect(parsed?.features.perps).toBe(true);
-    expect(parsed?.features.predictions).toBe(true);
-    expect(parsed?.perps).toMatchObject({
-      apiUrl: HYPERLIQUID_MAINNET_API_URL,
-      wsBaseUrl: HYPERLIQUID_MAINNET_WS_URL,
-      isTestnet: false,
-      maxBuilderFeeBps: 0,
-      maxLeverage: 40,
-      termsVersion: '1',
-      funding: {
-        nearIntents: {
-          serviceUrl: 'https://1click.chaindefuser.com',
-          spotUsdcTokenId: HYPERCORE_SPOT_USDC_TOKEN_ID,
-          midenAssets: [{ id: 'usdcx', assetId: nativeAsset, faucetId: hex, decimals: 6 }],
-          chains: [
-            {
-              id: 'hypercore',
-              name: 'HyperCore',
-              addressKind: 'evm',
-              tokens: [
-                {
-                  symbol: 'USDC',
-                  assetId: HYPERCORE_SPOT_USDC_ASSET_ID,
-                  decimals: 8,
-                  contractAddress: HYPERCORE_SPOT_USDC_TOKEN_ID,
-                  miden: ['usdcx']
-                }
-              ]
-            }
-          ]
-        }
-      }
-    });
-    expect(parsed?.predictions).toMatchObject({
-      venue: 'hyperliquid-hip4',
-      apiUrl: HYPERLIQUID_MAINNET_API_URL,
-      wsBaseUrl: HYPERLIQUID_MAINNET_WS_URL,
-      isTestnet: false,
-      maxBuilderFeeBps: 0,
-      minOrderNotionalUsd: 10,
-      termsVersion: '1',
-      funding: {
-        nearIntents: {
-          serviceUrl: 'https://1click.chaindefuser.com',
-          spotUsdcTokenId: HYPERCORE_SPOT_USDC_TOKEN_ID,
-          midenAssets: [{ id: 'usdcx', assetId: nativeAsset, faucetId: hex, decimals: 6 }]
-        }
-      }
-    });
-  });
-  it('rejects mismatched HyperCore catalog metadata or insecure published perps or predictions URLs', () => {
-    const goodHypercore = {
+  const hyperCoreCatalog = () => [
+    ...catalog(),
+    {
       assetId: HYPERCORE_SPOT_USDC_ASSET_ID,
       blockchain: 'hypercore',
       symbol: 'USDC',
       decimals: 8,
       contractAddress: HYPERCORE_SPOT_USDC_TOKEN_ID
+    }
+  ];
+
+  it('preserves published Markets routes and policy in the nightly snapshot', () => {
+    const funding = {
+      nearIntents: { serviceUrl: 'https://published-proxy.example', spotUsdcTokenId: HYPERCORE_SPOT_USDC_TOKEN_ID }
     };
-    expect(() =>
-      qualifyMainnetLoopConfig(document(), [...catalog(), { ...goodHypercore, decimals: 6 }], tokens())
-    ).toThrow();
-    expect(() =>
-      qualifyMainnetLoopConfig(
-        document(),
-        [...catalog(), { ...goodHypercore, contractAddress: `0x${'2'.repeat(40)}` }],
-        tokens()
-      )
-    ).toThrow();
-    expect(() =>
-      qualifyMainnetLoopConfig(
-        { ...document(), perps: { apiUrl: 'http://insecure.example', wsBaseUrl: HYPERLIQUID_MAINNET_WS_URL } },
-        [...catalog(), goodHypercore],
-        tokens()
-      )
-    ).toThrow();
-    expect(() =>
-      qualifyMainnetLoopConfig(
-        { ...document(), perps: { apiUrl: HYPERLIQUID_MAINNET_API_URL, wsBaseUrl: 'ws://insecure.example' } },
-        [...catalog(), goodHypercore],
-        tokens()
-      )
-    ).toThrow();
-    expect(() =>
-      qualifyMainnetLoopConfig(
-        { ...document(), predictions: { apiUrl: 'http://insecure.example', wsBaseUrl: HYPERLIQUID_MAINNET_WS_URL } },
-        [...catalog(), goodHypercore],
-        tokens()
-      )
-    ).toThrow();
-    expect(() =>
-      qualifyMainnetLoopConfig(
-        { ...document(), predictions: { apiUrl: HYPERLIQUID_MAINNET_API_URL, wsBaseUrl: 'ws://insecure.example' } },
-        [...catalog(), goodHypercore],
-        tokens()
-      )
-    ).toThrow();
+    const venue = {
+      apiUrl: HYPERLIQUID_MAINNET_API_URL,
+      wsBaseUrl: HYPERLIQUID_MAINNET_WS_URL,
+      isTestnet: false,
+      platforms: { extension: true, ios: false },
+      termsVersion: '7',
+      funding
+    };
+    const published = {
+      ...document(),
+      features: { bridgeIn: true, perps: true, predictions: false },
+      perps: { ...venue, maxLeverage: 25 },
+      predictions: { ...venue, venue: 'hyperliquid-hip4', minOrderNotionalUsd: 11 },
+      geo: { perps: { restrictedCountries: ['US'] }, predictions: { restrictedCountries: ['CA'] } }
+    };
+    const snapshot = qualifyMainnetLoopConfig(published, hyperCoreCatalog(), tokens());
+    expect(snapshot).toEqual({
+      ...published,
+      features: { ...published.features, nearIntents: true },
+      nearIntents: expect.anything()
+    });
+  });
+
+  it('preserves published Markets omissions even with HyperCore USDC in the catalog', () => {
+    const snapshot = qualifyMainnetLoopConfig(document(), hyperCoreCatalog(), tokens());
+    expect(snapshot).not.toHaveProperty('perps');
+    expect(snapshot).not.toHaveProperty('predictions');
+    expect(snapshot).not.toHaveProperty('features.perps');
+    expect(snapshot).not.toHaveProperty('features.predictions');
   });
 });

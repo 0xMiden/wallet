@@ -23,7 +23,9 @@ import { PLATFORM_CREDENTIALS_STORAGE_KEY, PLATFORM_RESET_STORAGE_KEY } from 'li
 import { bridgeConfigDerivedKey } from 'lib/remote-config/derived-snapshot';
 import { BRIDGE_CONFIG_FLOOR_KEY, bridgeConfigCacheKey } from 'lib/remote-config/source';
 import { REWARDS_ALL_KV_KEYS } from 'lib/rewards/types';
+import { AUTO_CONSUME_STORAGE_KEY } from 'lib/settings/constants';
 import { storageCleared } from 'lib/storage-cleared';
+import { isRecord } from 'lib/update/guards';
 
 const BRIDGE_CONFIG_DOCUMENT_KEYS: readonly string[] = Object.values(MIDEN_NETWORK_NAME).flatMap(network => [
   bridgeConfigCacheKey(network),
@@ -55,6 +57,9 @@ export const PENDING_ADMISSION_STORAGE_KEY = 'pending_mainnet_admission';
 // A setup spawn's wipe, which runs after the setup wrote its marker: a realm that stops inside the spawn leaves the
 // marker for init. Every other wipe removes it.
 export const SETUP_WIPE_KEPT_KEYS: readonly string[] = [...PRESERVED_STORAGE_KEYS, PENDING_ADMISSION_STORAGE_KEY];
+
+const E2E_CONSUME_AUTHORIZATION_KEY = 'e2e_mainnet_consume_authorization';
+const E2E_CONSUME_REQUIRED_KEY = `${E2E_CONSUME_AUTHORIZATION_KEY}_required`;
 
 // Developer Settings' reset. A derivation was read from the override's node, so it goes with the override, and its
 // document with it: the wallet re-derives against the default node, and a stored document that differs from the
@@ -107,7 +112,24 @@ async function clearPlatformKeyValueStorage(keep: readonly string[]): Promise<vo
           }
           if (isDesktop()) return () => removeLocalStorageExcept(kept);
           const browser = await import('webextension-polyfill');
-          const doomed = Object.keys(await browser.default.storage.local.get(null)).filter(key => !kept.includes(key));
+          const stored = await browser.default.storage.local.get(null);
+          const required = stored[E2E_CONSUME_REQUIRED_KEY];
+          // A quote-only recovery keeps its block in place without carrying a previous wallet's authorization.
+          const keepQuoteGuard =
+            process.env.MIDEN_E2E_TEST === 'true' &&
+            keep === SETUP_WIPE_KEPT_KEYS &&
+            stored[E2E_CONSUME_AUTHORIZATION_KEY] === undefined &&
+            isRecord(required) &&
+            Object.keys(required).length === 1 &&
+            required.status === 'blocked';
+          const doomed = Object.keys(stored).filter(
+            key =>
+              !kept.includes(key) &&
+              !(
+                keepQuoteGuard &&
+                (key === E2E_CONSUME_REQUIRED_KEY || (key === AUTO_CONSUME_STORAGE_KEY && stored[key] === false))
+              )
+          );
           return async () => {
             if (doomed.length > 0) await browser.default.storage.local.remove(doomed);
           };

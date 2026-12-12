@@ -50,6 +50,24 @@ describe('Slider', () => {
     expect(onChange).toHaveBeenCalledWith(20);
   });
 
+  it('exposes which leverage preset is selected as the slider value changes', () => {
+    const props = { min: 1, max: 40, presets: [2, 5, 10, 20, 40], onChange: jest.fn(), 'aria-label': 'Leverage' };
+    const { rerender } = render(<Slider {...props} value={10} />);
+    const preset10 = screen.getByRole('button', { name: '10' });
+    const preset20 = screen.getByRole('button', { name: '20' });
+
+    expect(preset10).toHaveAttribute('aria-pressed', 'true');
+    expect(preset20).toHaveAttribute('aria-pressed', 'false');
+
+    rerender(<Slider {...props} value={20} />);
+    expect(preset10).toHaveAttribute('aria-pressed', 'false');
+    expect(preset20).toHaveAttribute('aria-pressed', 'true');
+
+    rerender(<Slider {...props} value={15} />);
+    expect(preset10).toHaveAttribute('aria-pressed', 'false');
+    expect(preset20).toHaveAttribute('aria-pressed', 'false');
+  });
+
   it('disables slider and preset buttons when disabled', () => {
     const onChange = jest.fn();
     render(

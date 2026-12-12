@@ -12651,8 +12651,8 @@
     }
   },
   "perpsActivatedBadge": {
-    "message": "Активна · 0 $",
-    "englishSource": "Activated · $0 fee"
+    "message": "Активна",
+    "englishSource": "Activated"
   },
   "perpsUnactivatedBadge": {
     "message": "Нова · 1 $",
@@ -13951,8 +13951,16 @@
     "englishSource": "Exceeds available wallet USDC balance."
   },
   "predictionsInvalidLimitPrice": {
-    "message": "Введіть лімітну ціну від 1¢ до 99¢.",
-    "englishSource": "Enter a limit price between 1¢ and 99¢."
+    "message": "Введіть лімітну ціну від $min$ до $max$.",
+    "englishSource": "Enter a limit price between $min$ and $max$.",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      },
+      "max": {
+        "content": "$2"
+      }
+    }
   },
   "predictionsLimitPriceCents": {
     "message": "Лімітна ціна (¢)",
