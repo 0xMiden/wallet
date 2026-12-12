@@ -69,6 +69,7 @@ jobs:
             [.devices | to_entries[] | select(.key | contains("SimRuntime.iOS-")) |
              .value[] | select(.name == "iPhone 17" and .isAvailable)] | first | .udid')
           [[ "$udid" =~ ^[0-9a-fA-F-]{36}$ ]]
+          printf '::add-mask::%s\n' "$udid"
           printf 'E2E_APNS_SIMULATOR_UDID=%s\n' "$udid" >> "$GITHUB_ENV"
           open -a Simulator
           xcrun simctl boot "$udid" || xcrun simctl list devices booted -j |
