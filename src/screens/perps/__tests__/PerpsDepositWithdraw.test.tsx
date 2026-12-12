@@ -698,7 +698,9 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
     fireEvent.change(screen.getByTestId('perps-withdraw-amount'), { target: { value: '25' } });
 
     expect(await screen.findByTestId('perps-withdraw-quote')).toBeInTheDocument();
-    expect(mockAdapter.quoteWithdraw).toHaveBeenCalledWith(expect.objectContaining({ amountUsd: '25', burnerIndex: 0 }));
+    expect(mockAdapter.quoteWithdraw).toHaveBeenCalledWith(
+      expect.objectContaining({ amountUsd: '25', burnerIndex: 0 })
+    );
     expect(screen.getByText('notEnoughFunds')).toBeInTheDocument();
     expect(screen.getByText('notEnoughFunds')).toHaveAttribute('role', 'note');
     expect(submit).toBeDisabled();

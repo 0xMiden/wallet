@@ -207,7 +207,13 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
     const perps = published?.perps;
     const funding = perps?.funding?.nearIntents;
     const serviceUrl = funding?.serviceUrl;
-    if (published?.features.perps !== true || perps?.isTestnet !== false || !perps.platforms.extension || !funding || !serviceUrl) {
+    if (
+      published?.features.perps !== true ||
+      perps?.isTestnet !== false ||
+      !perps.platforms.extension ||
+      !funding ||
+      !serviceUrl
+    ) {
       throw new Error('The published mainnet configuration does not enable the Perps NEAR funding path');
     }
     const quoteUrl = `${serviceUrl.replace(/\/+$/, '')}/v0/quote`;

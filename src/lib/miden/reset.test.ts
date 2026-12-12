@@ -590,31 +590,40 @@ describe('clearStorage', () => {
   it.each([
     { mode: 'false', keep: SETUP_WIPE_KEPT_KEYS, marker: { status: 'blocked' }, mirror: false, keepBlock: false },
     { mode: 'true', keep: PRESERVED_STORAGE_KEYS, marker: { status: 'blocked' }, mirror: false, keepBlock: false },
-    { mode: 'true', keep: SETUP_WIPE_KEPT_KEYS, marker: { status: 'blocked', nonce: 'dummy' }, mirror: false, keepBlock: false },
+    {
+      mode: 'true',
+      keep: SETUP_WIPE_KEPT_KEYS,
+      marker: { status: 'blocked', nonce: 'dummy' },
+      mirror: false,
+      keepBlock: false
+    },
     { mode: 'true', keep: SETUP_WIPE_KEPT_KEYS, marker: { status: 'blocked' }, mirror: true, keepBlock: true },
     { mode: 'true', keep: SETUP_WIPE_KEPT_KEYS, marker: { status: 'blocked' }, mirror: 'false', keepBlock: true },
     { mode: 'true', keep: SETUP_WIPE_KEPT_KEYS, marker: undefined, mirror: false, keepBlock: false }
-  ])('does not keep unrelated or invalid E2E quote guard storage (%#)', async ({ mode, keep, marker, mirror, keepBlock }) => {
-    const env = jest.replaceProperty(process, 'env', { ...process.env, MIDEN_E2E_TEST: mode });
-    try {
-      jest.mocked(isExtension).mockReturnValue(true);
-      mockBrowserStorageGet.mockResolvedValue({
-        ...(marker ? { [consumeRequiredKey]: marker } : {}),
-        [AUTO_CONSUME_STORAGE_KEY]: mirror,
-        vault_key: 'v'
-      });
+  ])(
+    'does not keep unrelated or invalid E2E quote guard storage (%#)',
+    async ({ mode, keep, marker, mirror, keepBlock }) => {
+      const env = jest.replaceProperty(process, 'env', { ...process.env, MIDEN_E2E_TEST: mode });
+      try {
+        jest.mocked(isExtension).mockReturnValue(true);
+        mockBrowserStorageGet.mockResolvedValue({
+          ...(marker ? { [consumeRequiredKey]: marker } : {}),
+          [AUTO_CONSUME_STORAGE_KEY]: mirror,
+          vault_key: 'v'
+        });
 
-      await clearStorage(false, keep);
+        await clearStorage(false, keep);
 
-      expect(mockBrowserStorageRemove).toHaveBeenCalledWith([
-        ...(marker && !keepBlock ? [consumeRequiredKey] : []),
-        AUTO_CONSUME_STORAGE_KEY,
-        'vault_key'
-      ]);
-    } finally {
-      env.restore();
+        expect(mockBrowserStorageRemove).toHaveBeenCalledWith([
+          ...(marker && !keepBlock ? [consumeRequiredKey] : []),
+          AUTO_CONSUME_STORAGE_KEY,
+          'vault_key'
+        ]);
+      } finally {
+        env.restore();
+      }
     }
-  });
+  );
 
   it.each([
     {
