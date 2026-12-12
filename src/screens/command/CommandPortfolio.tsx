@@ -301,7 +301,9 @@ export function CommandPortfolio({
           className={`min-w-0 lg:row-start-1 ${PORTFOLIO_COLUMN_PADDING} lg:col-span-8`}
           aria-label={t('commandPortfolio')}
         >
-          <SectionHeader size="xl">{t('commandPortfolio')}</SectionHeader>
+          <div className={PORTFOLIO_HEADER}>
+            <SectionHeader size="xl">{t('commandPortfolio')}</SectionHeader>
+          </div>
           <p className="mt-7 text-label text-muted">{t('commandWalletBalance')}</p>
           <p className="my-2 break-words text-display tracking-tight text-ink tabular-nums sm:text-6xl xl:text-8xl">
             {value === null ? (

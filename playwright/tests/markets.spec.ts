@@ -9,6 +9,7 @@ import {
   setEligibilityFixtureState
 } from '../e2e/helpers/feature-eligibility';
 import { IMPORTED_WALLET_PASSWORD, importWallet } from '../e2e/helpers/import-wallet';
+import { prepareMarketHubConsent } from '../e2e/helpers/onboarding-entry';
 import { expect, test } from '../fixtures/extension';
 
 test.describe.configure({ mode: 'serial' });
@@ -303,6 +304,7 @@ async function exerciseMarkets({
     await expect(mobileMarkets.getByTestId(`markets-lens-${lens}`)).toHaveAttribute('aria-checked', 'true');
   }
 
+  await prepareMarketHubConsent(sidepanel, 'perps');
   await expect(mobileMarkets.getByTestId('perps-equity-value')).toHaveText('$0.00', { timeout: 20_000 });
 
   await sidepanel.getByTestId('perps-market-row-BTC').click();
