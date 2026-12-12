@@ -1,4 +1,4 @@
-name: iOS sandbox push from verified app and driver
+name: Expected red for the native iOS sandbox receipt seam
 
 on:
   push:
@@ -23,13 +23,13 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: 8bd1e8f30335d4e375080559bdc54d23df5f7206
+          ref: 6066fd48d266d19696754ac8211a6bc9461cabfa
           fetch-depth: 0
           persist-credentials: false
       - name: Verify exact source and sandbox relay
         shell: bash
         env:
-          SOURCE_SHA: 8bd1e8f30335d4e375080559bdc54d23df5f7206
+          SOURCE_SHA: 6066fd48d266d19696754ac8211a6bc9461cabfa
         run: |
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
@@ -93,6 +93,9 @@ jobs:
           python3 -m pip install fb-idb==1.1.7
       - name: Verify relay acceptance and actual iOS Notification Center receipt
         run: yarn playwright test --config playwright.ios.live-apns.config.ts
-      - name: Stop test simulator
+      - name: Remove the disposable test simulator
         if: always() && env.E2E_APNS_SIMULATOR_UDID != ''
-        run: xcrun simctl shutdown "$E2E_APNS_SIMULATOR_UDID"
+        timeout-minutes: 2
+        run: |
+          xcrun simctl shutdown "$E2E_APNS_SIMULATOR_UDID" || true
+          xcrun simctl delete "$E2E_APNS_SIMULATOR_UDID"
