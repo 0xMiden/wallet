@@ -373,6 +373,7 @@ export function parseAndroidKeyboardLayout(
 }
 
 const IOS_KEY_READS = 4;
+const IOS_KEY_READS_AFTER_MODE_TAP = 10;
 const IOS_KEY_SETTLE_MS = 300;
 const MISSED_NODE_HINT = /edit|text|webview|keyboard|input/i;
 const MISSED_TREE_NODES = 25;
@@ -646,9 +647,12 @@ export function iosDevice(
         let editing = false;
         let tree = '';
         const keyMisses: Array<ReturnType<typeof iosKeyMiss> & { modeTapped: boolean; modeAvailable: boolean }> = [];
-        // After a tap the keyboard can lag a read behind (still upper case after a capital, or still switching), so
-        // a layout switch is tapped only when two reads in a row miss the key, and a miss is re-read before it fails.
-        for (let attempt = 0; attempt < IOS_KEY_READS && key === null; attempt += 1) {
+        // AX can still expose the old keys after the new layout is visible on screen.
+        for (
+          let attempt = 0;
+          key === null && attempt < (modeTapped ? IOS_KEY_READS_AFTER_MODE_TAP : IOS_KEY_READS);
+          attempt += 1
+        ) {
           if (attempt > 0) await new Promise<void>(resolve => setTimeout(resolve, IOS_KEY_SETTLE_MS));
           tree = await treeFor(udid);
           const { nodes, keyboard } = readIosScreen(tree);
