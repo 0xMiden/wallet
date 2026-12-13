@@ -90,7 +90,15 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
           <span className="flex-1" />
         )}
         {actions}
-        {onClose && <IconButton icon={IconName.Close} label={t('close')} onClick={onClose} data-testid={closeTestId} />}
+        {onClose && (
+          <IconButton
+            icon={IconName.Close}
+            appearance="bare"
+            label={t('close')}
+            onClick={onClose}
+            data-testid={closeTestId}
+          />
+        )}
       </header>
       {/*
         The 12px under the rule is the header's, not the page's: it is the same rule `TabRootHeader`
