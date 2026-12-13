@@ -1000,20 +1000,20 @@ jobs:
           test -s dist/chrome_unpacked/manifest.json
       - name: Verify real Markets navigation and quotes on mainnet
         id: markets-preview
-        if: ${{ !cancelled() && !inputs.swaps_only && !inputs.bridges_only && !inputs.loops_only && steps.recovery-barrier.outputs.recovery_only != 'true' && steps.recovery-barrier.outputs.recovery_cleared == 'true' && steps.legacy-barrier.outputs.legacy_cleared == 'true' && (steps.native-roundtrip.outcome == 'success' || (inputs.record_private_markets && steps.private-markets.outputs.directory != '')) && steps.markets-build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.markets-build.outcome == 'success' }}
         env:
           E2E_HEADLESS: '1'
           E2E_PLAYWRIGHT_OUTPUT_DIR: test-results/mainnet-markets-preview
         run: env -u MIDEN_REMOTE_CONFIG_URL -u FEATURE_ELIGIBILITY_URL yarn playwright test mainnet-markets-preview.spec.ts --config playwright.mainnet.config.ts --retries=0
       - name: Run perps mainnet round trip
         id: wallet-observe-perps-round-trip
-        if: ${{ !cancelled() && !inputs.swaps_only && !inputs.bridges_only && !inputs.loops_only && steps.recovery-barrier.outputs.recovery_only != 'true' && steps.recovery-barrier.outputs.recovery_cleared == 'true' && steps.legacy-barrier.outputs.legacy_cleared == 'true' && (steps.native-roundtrip.outcome == 'success' || (inputs.record_private_markets && steps.private-markets.outputs.directory != '')) && (!inputs.record_private_markets || steps.markets-preview.outcome == 'success') && steps.markets-build.outcome == 'success' }}
+        if: ${{ !cancelled() && (!inputs.record_private_markets || steps.markets-preview.outcome == 'success') && steps.markets-build.outcome == 'success' }}
         env:
           MARKETS_PRIVATE_RECORDING_DIR: ${{ steps.private-markets.outputs.directory }}
         run: env -u MIDEN_REMOTE_CONFIG_URL -u FEATURE_ELIGIBILITY_URL E2E_PLAYWRIGHT_OUTPUT_DIR=test-results/mainnet-perps-loop bash scripts/wallet-e2e/run.sh perps-round-trip xvfb-run -a yarn playwright test mainnet-perps-loop.spec.ts --config playwright.mainnet.config.ts --retries=0
       - name: Run predictions mainnet round trip
         id: wallet-observe-predictions-round-trip
-        if: ${{ !cancelled() && !inputs.swaps_only && !inputs.bridges_only && !inputs.loops_only && steps.recovery-barrier.outputs.recovery_only != 'true' && steps.recovery-barrier.outputs.recovery_cleared == 'true' && steps.legacy-barrier.outputs.legacy_cleared == 'true' && (steps.native-roundtrip.outcome == 'success' || (inputs.record_private_markets && steps.private-markets.outputs.directory != '')) && (!inputs.record_private_markets || (steps.markets-preview.outcome == 'success' && steps.wallet-observe-perps-round-trip.outcome == 'success')) && steps.markets-build.outcome == 'success' }}
+        if: ${{ !cancelled() && (!inputs.record_private_markets || (steps.markets-preview.outcome == 'success' && steps.wallet-observe-perps-round-trip.outcome == 'success')) && steps.markets-build.outcome == 'success' }}
         env:
           MARKETS_PRIVATE_RECORDING_DIR: ${{ steps.private-markets.outputs.directory }}
         run: env -u MIDEN_REMOTE_CONFIG_URL -u FEATURE_ELIGIBILITY_URL E2E_PLAYWRIGHT_OUTPUT_DIR=test-results/mainnet-predictions-loop bash scripts/wallet-e2e/run.sh predictions-round-trip xvfb-run -a yarn playwright test mainnet-predictions-loop.spec.ts --config playwright.mainnet.config.ts --retries=0
@@ -1032,6 +1032,7 @@ jobs:
           python3 scripts/encode-private-markets-recording.py \
             "$MARKETS_PRIVATE_RECORDING_DIR" playwright/e2e/config/markets-recording-recipient.pem
       - name: Upload private Markets recording
+        id: private-markets-upload
         if: ${{ !cancelled() && steps.private-markets-encode.outcome == 'success' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -1039,6 +1040,15 @@ jobs:
           path: ${{ steps.private-markets.outputs.directory }}/bread-markets-sidebar-mainnet-funded.mp4.cms
           retention-days: 7
           if-no-files-found: error
+      - name: Verify private Markets recording uploaded
+        if: ${{ !cancelled() && inputs.record_private_markets }}
+        env:
+          RECORDING_UPLOAD_OUTCOME: ${{ steps.private-markets-upload.outcome }}
+        run: |
+          if [ "$RECORDING_UPLOAD_OUTCOME" != success ]; then
+            echo '::error::The requested private Markets recording did not upload.'
+            exit 1
+          fi
       - name: Clean up private Markets frames
         if: ${{ always() && steps.private-markets.outputs.directory != '' }}
         run: python3 -c 'import os, pathlib, shutil; shutil.rmtree(pathlib.Path(os.environ["RUNNER_TEMP"]) / ("private-markets-" + os.environ["GITHUB_RUN_ID"]))'
