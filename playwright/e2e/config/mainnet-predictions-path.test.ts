@@ -144,6 +144,7 @@ describe('funded Perps account safety', () => {
       ['perps-order-swipe', "press('Enter')", 'then'],
       ['perps-tpsl-drawer-submit', 'click()', 'then'],
       ['perps-close-drawer-submit', 'click()', 'then'],
+      ['perps-close-drawer-submit', 'click()', 'else'],
       ['perps-withdraw-submit', 'click()', 'outside'],
       ['perps-withdraw-password', 'fill(IMPORTED_WALLET_PASSWORD)', 'outside'],
       ['perps-withdraw-auth-confirm', 'click()', 'outside']

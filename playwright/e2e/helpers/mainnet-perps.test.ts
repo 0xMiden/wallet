@@ -131,8 +131,7 @@ describe('mainnet perps E2E helpers', () => {
     const spec = readFileSync(join(__dirname, '../tests/mainnet/mainnet-perps-loop.spec.ts'), 'utf8');
     expect(spec).toContain("const directEthRow = page.getByTestId('perps-market-row-ETH')");
     expect(spec).toContain('await closeMarketsSearchIfOpen(page)');
-    expect(spec).toContain('let recoveredPriorPosition = false;');
-    expect(spec).toContain('if (!recoveredPriorPosition && currentHl.totalCombined < 4.5)');
+    expect(spec).toContain('if (preHl.activePositions.length === 0 && preHl.totalCombined < 4.5)');
   });
 
   it('parses deposit quote fee and estimated trading margin across minus formats', () => {

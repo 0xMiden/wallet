@@ -64,7 +64,9 @@ async function closeMarketsSearchIfOpen(page: Page): Promise<void> {
   const marketsRoot = page.getByTestId('markets-root');
   if ((await marketsRoot.getAttribute('data-markets-search-active').catch(() => null)) === 'true') {
     await page.getByTestId('markets-search-toggle').click();
-    await expect(marketsRoot).not.toHaveAttribute('data-markets-search-active', 'true', { timeout: 5_000 });
+    await page
+      .locator('[data-testid="markets-root"]:not([data-markets-search-active="true"])')
+      .waitFor({ state: 'visible', timeout: 5_000 });
   }
 }
 
@@ -250,31 +252,6 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
 
     const preHl = await readHyperliquidBurnerState(burnerAddress);
     summary.preHlEquityUsd = preHl.perpEquity;
-    let recoveredPriorPosition = false;
-    let currentHl = preHl;
-    if (preHl.activePositions.length > 0) {
-      recoveredPriorPosition = true;
-      for (const entry of preHl.activePositions) {
-        const posRow = page.getByTestId(`perps-position-row-${entry.position.coin}`);
-        await expect(posRow).toBeVisible({ timeout: 20_000 });
-        await posRow.click();
-        await expect(page.getByTestId('perps-position')).toBeVisible({ timeout: 10_000 });
-        await page.getByTestId('perps-position-close-btn').click();
-        const closeSubmit = page.getByTestId('perps-close-drawer-submit');
-        await expect(closeSubmit).toBeVisible({ timeout: 5_000 });
-        await closeSubmit.click();
-        await expect(closeSubmit).toBeHidden({ timeout: 25_000 });
-        await clickHeaderBack(page);
-        await expect(perpsRoot).toBeVisible({ timeout: 15_000 });
-      }
-      await expect
-        .poll(() => readHyperliquidBurnerState(burnerAddress).then(state => state.activePositions.length), {
-          timeout: 25_000
-        })
-        .toBe(0);
-      currentHl = await readHyperliquidBurnerState(burnerAddress);
-      summary.preHlEquityUsd = currentHl.perpEquity;
-    }
 
     const observeTrade = observeNightly(info, {
       key: 'perps-trade',
@@ -293,7 +270,7 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
       destinationNetwork: 'Miden'
     });
 
-    if (!recoveredPriorPosition && currentHl.totalCombined < 4.5) {
+    if (preHl.activePositions.length === 0 && preHl.totalCombined < 4.5) {
       const observeDeposit = observeNightly(info, {
         key: 'perps-deposit',
         kind: 'bridge',
@@ -398,13 +375,13 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
                 await searchToggle.click();
               }
             }
-            await expect(searchInput).toBeVisible({ timeout: 10_000 });
+            await searchInput.waitFor({ state: 'visible', timeout: 10_000 });
             await searchInput.fill('ETH');
             const ethRow = page
               .getByTestId('search-result-perps-ETH')
               .or(page.getByTestId('perps-market-row-ETH'))
               .first();
-            await expect(ethRow).toBeVisible({ timeout: 15_000 });
+            await ethRow.waitFor({ state: 'visible', timeout: 15_000 });
             await ethRow.click();
           }
           await expect(page.getByTestId('perps-market')).toBeVisible({ timeout: 15_000 });
@@ -506,7 +483,6 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
           await expect(closeSubmit).toBeHidden({ timeout: 25_000 });
 
           await clickHeaderBack(page);
-          await closeMarketsSearchIfOpen(page);
           await expect(perpsRoot).toBeVisible({ timeout: 15_000 });
           await expect(page.getByTestId('perps-position-row-ETH')).toHaveCount(0, { timeout: 25_000 });
           await expect
@@ -519,9 +495,36 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
       );
       observeTrade({ outcome: 'executed' });
     } else {
+      if (preHl.activePositions.length > 0) {
+        for (const entry of preHl.activePositions) {
+          const posRow = page.getByTestId(`perps-position-row-${entry.position.coin}`);
+          await posRow.waitFor({ state: 'visible', timeout: 20_000 });
+          await posRow.click();
+          await page.getByTestId('perps-position').waitFor({ state: 'visible', timeout: 10_000 });
+          await page.getByTestId('perps-position-close-btn').click();
+          const closeSubmit = page.getByTestId('perps-close-drawer-submit');
+          await closeSubmit.waitFor({ state: 'visible', timeout: 5_000 });
+          await closeSubmit.click();
+          await closeSubmit.waitFor({ state: 'hidden', timeout: 25_000 });
+          await clickHeaderBack(page);
+          await perpsRoot.waitFor({ state: 'visible', timeout: 15_000 });
+        }
+        const closeDeadline = Date.now() + 25_000;
+        while ((await readHyperliquidBurnerState(burnerAddress)).activePositions.length > 0) {
+          if (Date.now() >= closeDeadline) {
+            throw new Error('Prior Hyperliquid position did not close within 25s');
+          }
+          await sleep(2_000);
+        }
+      }
       info.annotations.push({
         type: 'perps-recovery',
-        description: summary.depositExecuted ? 'Manual Spot sweep' : 'Prior HyperCore principal'
+        description:
+          preHl.activePositions.length > 0
+            ? 'Prior HyperCore position'
+            : summary.depositExecuted
+              ? 'Manual Spot sweep'
+              : 'Prior HyperCore principal'
       });
     }
 
