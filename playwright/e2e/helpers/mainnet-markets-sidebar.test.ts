@@ -15,7 +15,7 @@ jest.mock('@playwright/test', () => ({
     })
   }
 }));
-jest.mock('./import-wallet', () => ({ importWallet: jest.fn() }));
+jest.mock('./wallet-page', () => ({ PASSWORD: 'Test1234!Wallet' }));
 
 const restoredAfter = 1_800_000_000_000;
 const freshSync = restoredAfter + 1;
