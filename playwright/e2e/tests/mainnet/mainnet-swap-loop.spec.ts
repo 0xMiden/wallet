@@ -1270,7 +1270,7 @@ test(testTitle, async ({ walletB }) => {
     if (await closeHeldDust(walletB, state, runId)) return;
     if (process.env.MAINNET_SWAP_PRIOR_FORWARD_UNSPENT === 'true') {
       if (
-        !['45118679621', '48937151251'].includes(state.sourceRunId) ||
+        !['45118679621', '48937151251', '49134684242'].includes(state.sourceRunId) ||
         state.authorizationRunId !== state.sourceRunId ||
         state.phase !== 'forward-authorized' ||
         state.paidFees !== '0' ||

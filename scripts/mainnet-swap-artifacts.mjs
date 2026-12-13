@@ -402,18 +402,41 @@ function stepAttempted(jobs, names) {
   );
 }
 
+const INTERRUPTED_SWAP_AUDITS = {
+  48937151251: {
+    digest: '67982ddfbe34a08e5ffaf46e33530efb9b3fc8d06d52148b74152d3ca0bc0775',
+    event: 'schedule',
+    head: '36787b498c9ab83dc7b585ad502ea4cb46ea1cf8',
+    job: 150513123937,
+    audit: 49041024143,
+    auditWorkflow: 451620432,
+    auditBranch: 'audit/swap-custody-stable-48937151251',
+    auditHead: '89d57347ae33184a001fbb88f9baf1dcf7f6711b'
+  },
+  49134684242: {
+    digest: '6b83ed8cdefa6175150aac9332eeec528fa0a9f34307190c0b19b23bca708cbd',
+    event: 'workflow_dispatch',
+    head: '36555f5db41ca2594b8c89e4942a1e5fb5718ee9',
+    job: 151145598672,
+    audit: 49136942572,
+    auditWorkflow: 452484227,
+    auditBranch: 'audit/swap-custody-extended2-49134684242',
+    auditHead: 'c71b06c5ca1d71079504034be7a36174541ff1d4'
+  }
+};
+
 export function knownUnspentScheduledSwap(digest, run, jobs, audit) {
-  const interrupted = run?.id === 48937151251;
+  const interrupted = INTERRUPTED_SWAP_AUDITS[run?.id];
   const step = (name, conclusion) => jobs?.jobs?.some(job =>
-    (!interrupted || (job.id === 150513123937 && job.name === 'Chrome mainnet round trip' && job.conclusion === 'failure')) &&
+    (!interrupted || (job.id === interrupted.job && job.name === 'Chrome mainnet round trip' && job.conclusion === 'failure')) &&
     job.steps?.some(item => item.name === name && item.status === 'completed' && item.conclusion === conclusion)
   );
   if (interrupted) {
     return Boolean(
-      digest === '67982ddfbe34a08e5ffaf46e33530efb9b3fc8d06d52148b74152d3ca0bc0775' &&
+      digest === interrupted.digest &&
       run.workflow_id === 391951744 && run.repository?.id === 853430876 &&
-      run.event === 'schedule' && run.head_branch === 'main' &&
-      run.head_sha === '36787b498c9ab83dc7b585ad502ea4cb46ea1cf8' &&
+      run.event === interrupted.event && run.head_branch === 'main' &&
+      run.head_sha === interrupted.head &&
       run.run_attempt === 1 && run.status === 'completed' && run.conclusion === 'failure' &&
       step('Upload mainnet swap forward authorization', 'success') &&
       step('Run mainnet swap forward', 'success') &&
@@ -421,9 +444,9 @@ export function knownUnspentScheduledSwap(digest, run, jobs, audit) {
       step('Upload swap SDK forward claim authority', 'skipped') &&
       step('Wait for mainnet swap forward', 'skipped') &&
       step('Retain mainnet swap checkpoint', 'success') &&
-      audit?.id === 49041024143 && audit.workflow_id === 451620432 && audit.repository?.id === 853430876 &&
-      audit.event === 'push' && audit.head_branch === 'audit/swap-custody-stable-48937151251' &&
-      audit.head_sha === '89d57347ae33184a001fbb88f9baf1dcf7f6711b' &&
+      audit?.id === interrupted.audit && audit.workflow_id === interrupted.auditWorkflow && audit.repository?.id === 853430876 &&
+      audit.event === 'push' && audit.head_branch === interrupted.auditBranch &&
+      audit.head_sha === interrupted.auditHead &&
       audit.run_attempt === 1 && audit.status === 'completed' && audit.conclusion === 'success'
     );
   }
@@ -743,7 +766,7 @@ async function main() {
       const jobs = await github(`actions/runs/${id}/attempts/1/jobs?per_page=100`);
       output(`${leg}_attempted`, swapStepAttempted(jobs, leg, provider));
       if (provider === 'swap' && leg === 'forward') {
-        const auditRunId = { 45118679621: '45119437266', 48937151251: '49041024143' }[id];
+        const auditRunId = INTERRUPTED_SWAP_AUDITS[id]?.audit ?? (id === '45118679621' ? 45119437266 : undefined);
         const verified = Boolean(auditRunId) && knownUnspentScheduledSwap(
           createHash('sha256').update(checkpoint).digest('hex'), run, jobs, await github(`actions/runs/${auditRunId}`)
         );
