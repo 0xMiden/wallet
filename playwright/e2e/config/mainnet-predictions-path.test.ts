@@ -78,6 +78,10 @@ describe('funded Predictions nightly production path', () => {
     expect(receipt).toContain("message: 'Activity list did not render the Received +USDCX row'");
     expect(receipt).not.toMatch(/__TEST_INTERCOM__|PROCESS_TRANSACTIONS_REQUEST|triggerSync\(/);
   });
+  it('reveals Predictions position rows on both compact and desktop viewports', () => {
+    expect(source).toContain('revealPredictionsPositionRow');
+    expect(source).not.toMatch(/getByTestId\('predictions-positions-compact-toggle'\)\s*\.or\(/);
+  });
 });
 
 describe('funded Markets account entry', () => {
