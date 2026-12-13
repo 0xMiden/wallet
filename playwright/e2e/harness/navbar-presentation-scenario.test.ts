@@ -19,7 +19,13 @@ jest.mock('@playwright/test', () => ({
   })
 }));
 
-function fixture({ failBack = false, failRestore = false, failRoute = false, ignoreSwipe = false } = {}) {
+function fixture({
+  failBack = false,
+  failRestore = false,
+  failRoute = false,
+  ignoreSwipe = false,
+  missedSwipes = 0
+} = {}) {
   document.body.innerHTML = `
     <div data-page-layer="/browser"><div data-testid="explore-launcher"><button data-testid="dapp-grid-card"></button></div></div>
     <div data-page-layer="/me"><button data-testid="Settings/GeneralButton"></button></div>
@@ -53,8 +59,12 @@ function fixture({ failBack = false, failRestore = false, failRoute = false, ign
     activate(label === 'Explore' ? '/browser' : '/me');
   });
   type Callback = (error: Error | null, stdout: string, stderr: string) => void;
+  let remainingMisses = missedSwipes;
   jest.mocked(execFile).mockImplementation(((_file: string, args: string[], _options: object, callback: Callback) => {
-    if (!ignoreSwipe) scrollTop = Number(args[5]) > Number(args[7]) ? 116 : 0;
+    if (!ignoreSwipe) {
+      if (remainingMisses > 0) remainingMisses -= 1;
+      else scrollTop = Number(args[5]) > Number(args[7]) ? 116 : 0;
+    }
     callback(null, '', '');
   }) as typeof execFile);
 
@@ -164,4 +174,13 @@ it('captures the last frame and device screenshot before cleaning up a missed sw
   expect(scenario.screenshot.mock.invocationCallOrder.at(-1)).toBeLessThan(
     scenario.navigateTo.mock.invocationCallOrder[0]!
   );
+});
+
+it('retries one missed iOS swipe when scrollTop stays unchanged', async () => {
+  jest.mocked(execFile).mockClear();
+  const scenario = fixture({ missedSwipes: 1 });
+
+  await expect(scenario.run()).resolves.toBeUndefined();
+
+  expect(execFile).toHaveBeenCalledTimes(5);
 });

@@ -100,6 +100,36 @@ describe('native dApp keyboard journey', () => {
     );
   });
 
+  it('waits for the field frame to settle before a final iOS reactivation when the keyboard stays on the adjacent field', async () => {
+    const moving: NativeKeyboardLayout = {
+      ...visible,
+      fieldFrame: { x: 20, y: 420, width: 340, height: 48 }
+    };
+    const settled: NativeKeyboardLayout = {
+      ...visible,
+      fieldFrame: { x: 20, y: 210, width: 340, height: 48 }
+    };
+    const beforeDismiss = [moving, settled, settled, settled, settled, settled];
+    const context = setup([]);
+    context.device.keyboardLayout.mockImplementation(async () =>
+      context.device.dismissKeyboard.mock.calls.length > 0 ? hidden : (beforeDismiss.shift() ?? settled)
+    );
+    context.page.send.mockImplementation(async () =>
+      context.device.tapAccessibilityLabel.mock.calls.length < 3 && context.device.typeText.mock.calls.length === 0
+        ? pageAnswer('', 'Keyboard notes')
+        : pageAnswer('Native typing 1837')
+    );
+
+    await runNativeKeyboardJourney({ surface: 'ios', ...context });
+
+    expect(context.device.tapAccessibilityLabel).toHaveBeenCalledTimes(3);
+    expect(context.device.keyboardLayout).toHaveBeenCalledTimes(7);
+    expect(context.device.typeText).toHaveBeenCalledTimes(1);
+    expect(context.device.tapAccessibilityLabel.mock.invocationCallOrder[2]).toBeLessThan(
+      context.device.typeText.mock.invocationCallOrder[0]!
+    );
+  });
+
   it.each<[string | null, string]>([
     ['Keyboard input', 'visible'],
     [null, 'hidden']
