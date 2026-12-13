@@ -12,7 +12,8 @@ jest.mock('@playwright/test', () => ({
   expect: Object.assign((value: unknown) => expect(value), {
     poll: (read: () => Promise<unknown>) => ({
       toBe: async (value: unknown) => {
-        if ((await read()) !== value) expect(await read()).toBe(value);
+        await read();
+        expect(await read()).toBe(value);
       }
     })
   })
