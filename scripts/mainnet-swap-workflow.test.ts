@@ -901,9 +901,40 @@ function evaluateWorkflowCondition(entry: Record<string, unknown>, context: Reco
     .replace(
       /\b(steps|needs)\.([\w-]+)(?=\.)/g,
       (_match, scope: string, id: string) => `${scope}[${JSON.stringify(id)}]`
-    );
+    )
+    .replace(/\.outputs\.(\w+(?:-\w+)+)\b/g, (_match, key: string) => `.outputs[${JSON.stringify(key)}]`);
   return runInNewContext(expression, context) === true;
 }
+
+it.each([false, true])('gates unrelated funded steps when private recording is %s', recording => {
+  const recovered = { recovery_only: 'false', recovery_cleared: 'true' };
+  const legacyCleared = { legacy_cleared: 'true' };
+  const context = {
+    cancelled: () => false,
+    inputs: { record_private_markets: recording, swaps_only: false, loops_only: false, bridges_only: false },
+    steps: {
+      'native-roundtrip': { outcome: 'success' },
+      'recovery-barrier': { outputs: recovered },
+      'legacy-barrier': { outputs: legacyCleared },
+      'epoch-evm1': { outputs: { 'envelope-kind': 'approval' } },
+      'epoch-evm2': { outputs: { 'envelope-kind': 'approval' } },
+      'wallet-wait-near-forward': { outputs: { skipped: 'false' } }
+    },
+    needs: { 'mainnet-nightly': { outputs: { started: 'true', ...recovered, ...legacyCleared } } }
+  };
+  const unrelated = [
+    ...steps.slice(index('Prepare mainnet Epoch loop'), index('Verify no new provider principal remains unresolved')),
+    step('Run native mainnet round trip'),
+    step('Run USDCx bridge loops'),
+    { ...object(jobs['mainnet-agglayer']), name: 'AggLayer job' }
+  ];
+  for (const entry of unrelated) {
+    expect({ name: entry.name, enabled: evaluateWorkflowCondition(entry, context) }).toEqual({
+      name: entry.name,
+      enabled: !recording
+    });
+  }
+});
 
 it.each<{
   name: string;
@@ -914,10 +945,8 @@ it.each<{
   legacyCleared?: string;
   directory?: string;
   failStep?: string;
-  breakRecordingChoice?: boolean;
 }>([
   { name: 'qualified recording with native skipped', expected: '1111' },
-  { name: 'recording gate with its OR broken', expected: '0000', breakRecordingChoice: true },
   { name: 'recovery not cleared', expected: '0000', recoveryCleared: 'false' },
   { name: 'provider principal unresolved', expected: '0000', legacyCleared: 'false' },
   { name: 'recording preparation skipped', expected: '0000', directory: '' },
@@ -935,8 +964,7 @@ it.each<{
     recoveryCleared = 'true',
     legacyCleared = 'true',
     directory = '/recording',
-    failStep,
-    breakRecordingChoice
+    failStep
   }) => {
     const simulatedSteps: Record<string, Record<string, unknown>> = {
       'native-roundtrip': { outcome: recording ? 'skipped' : 'success' },
@@ -947,24 +975,8 @@ it.each<{
     const context = {
       cancelled: () => cancelled,
       inputs: { record_private_markets: recording, swaps_only: false, loops_only: false, bridges_only: false },
-      steps: simulatedSteps,
-      needs: {
-        'mainnet-nightly': {
-          outputs: {
-            started: 'true',
-            recovery_only: 'false',
-            recovery_cleared: recoveryCleared,
-            legacy_cleared: legacyCleared
-          }
-        }
-      }
+      steps: simulatedSteps
     };
-    if (recording) {
-      for (const name of ['Run native mainnet round trip', 'Run USDCx bridge loops']) {
-        expect(evaluateWorkflowCondition(step(name), context)).toBe(false);
-      }
-      expect(evaluateWorkflowCondition(object(jobs['mainnet-agglayer']), context)).toBe(false);
-    }
 
     const selected = [
       'Build Markets with the published Wallet configuration',
@@ -974,17 +986,7 @@ it.each<{
     ].map(name => {
       const entry = step(name);
       const id = String(entry.id);
-      const condition =
-        breakRecordingChoice && id === 'markets-build'
-          ? {
-              ...entry,
-              if: String(entry.if).replace(
-                "steps.native-roundtrip.outcome == 'success' ||",
-                "steps.native-roundtrip.outcome == 'success' &&"
-              )
-            }
-          : entry;
-      const runs = evaluateWorkflowCondition(condition, context);
+      const runs = evaluateWorkflowCondition(entry, context);
       simulatedSteps[id] = { outcome: !runs ? 'skipped' : id === failStep ? 'failure' : 'success' };
       return runs ? '1' : '0';
     });
