@@ -81,37 +81,44 @@ async function waitForExposedField(
 ): Promise<NativeKeyboardLayout> {
   let latest: NativeKeyboardLayout | undefined;
   let mayReactivate = surface === 'ios' && hiddenReason === undefined;
+  let activeField: unknown;
   for (let attempt = 0; attempt < KEYBOARD_WAIT_ATTEMPTS; attempt += 1) {
     latest = await device.keyboardLayout('A', INPUT_LABEL);
     if (!latest.keyboardVisible && hiddenReason !== undefined) {
       throw new HarnessFault(`${hiddenReason}: ${JSON.stringify(latest)}`);
     }
-    if (latest.keyboardVisible) {
-      mayReactivate = false;
-      if (latest.fieldFrame !== null) {
-        assertFieldAboveKeyboard(latest);
-        return latest;
-      }
-    } else if (
-      mayReactivate &&
-      attempt > 0 &&
-      attempt < KEYBOARD_WAIT_ATTEMPTS - 1 &&
+    if (latest.keyboardVisible && latest.fieldFrame !== null) {
+      assertFieldAboveKeyboard(latest);
+      if (surface === 'android') return latest;
+    }
+    if (
+      surface === 'ios' &&
       hasArea(latest.fieldFrame) &&
       hasArea(latest.webViewFrame) &&
-      fieldInsideWebView(latest.fieldFrame, latest.webViewFrame)
+      fieldInsideWebView(latest.fieldFrame, latest.webViewFrame) &&
+      (latest.keyboardVisible || (mayReactivate && attempt > 0 && attempt < KEYBOARD_WAIT_ATTEMPTS - 1))
     ) {
-      mayReactivate = false;
-      // idb can acknowledge a tap without WebKit focusing the field.
       const state = await page.send('A', 'one', '__state', {}, PAGE_STATE_TIMEOUT_MS);
       if (state.status === 'ok') {
-        const { activeField, visibility } = formState(state);
-        if (activeField === null && visibility === 'visible') await device.tapAccessibilityLabel('A', INPUT_LABEL);
+        const form = formState(state);
+        activeField = form.activeField;
+        if (form.visibility === 'visible' && activeField === INPUT_LABEL && latest.keyboardVisible) return latest;
+        if (mayReactivate && activeField !== INPUT_LABEL && form.visibility === 'visible') {
+          // A native tap can land on the adjacent field before WebKit settles the viewport.
+          await device.tapAccessibilityLabel('A', INPUT_LABEL);
+        }
       }
+      mayReactivate = false;
     }
     await sleep(250);
   }
   if (latest?.fieldFrame === null) {
     throw new HarnessFault(`native accessibility did not expose the ${INPUT_LABEL} field: ${JSON.stringify(latest)}`);
+  }
+  if (latest?.keyboardVisible) {
+    throw new HarnessFault(
+      `the dApp input did not own keyboard focus: ${JSON.stringify({ activeField, expectedField: INPUT_LABEL })}`
+    );
   }
   throw new HarnessFault(`the keyboard did not become visible: ${JSON.stringify(latest)}`);
 }

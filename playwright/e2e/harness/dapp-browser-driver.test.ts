@@ -306,14 +306,19 @@ describe('DappBrowserDriver Explore ownership', () => {
         <div data-tab-pane="explore" aria-hidden="true" inert>
           <button data-testid="explore-search-toggle">Search</button>
         </div>
+        <footer data-tabbar-footer="true"><nav>
+          <button aria-label="Explore" aria-current="page">Explore</button>
+        </nav></footer>
       </div>
       <div id="cover"></div>
     `);
     const { document } = dom.window;
     const pane = document.querySelector('[data-tab-pane]')!;
-    const toggle = document.querySelector('button')!;
+    const toggle = document.querySelector('[data-testid="explore-search-toggle"]')!;
+    const explore = document.querySelector('[aria-label="Explore"]')!;
     let hit = document.getElementById('cover');
-    Object.defineProperty(document, 'elementFromPoint', { value: () => hit });
+    Object.defineProperty(document, 'elementFromPoint', { value: (x: number) => (x > 50 ? explore : hit) });
+    jest.spyOn(explore, 'getBoundingClientRect').mockReturnValue(new dom.window.DOMRect(50, 0, 48, 48));
     jest.spyOn(toggle, 'getBoundingClientRect').mockReturnValue(new dom.window.DOMRect(0, 0, 48, 48));
     jest.spyOn(target, 'evalJs').mockImplementation(async js => new Function('document', js)(document));
     const delay = target.delay;
