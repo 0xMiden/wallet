@@ -69,7 +69,9 @@ describe('mainnet nightly workflow', () => {
 
     const agglayer = jobText('mainnet-agglayer');
     expect(agglayer).toContain('    needs: mainnet-nightly');
-    expect(agglayer).toContain("!cancelled() && !inputs.swaps_only && needs.mainnet-nightly.outputs.started == 'true'");
+    expect(agglayer).toContain('!cancelled()');
+    expect(agglayer).toContain('!inputs.record_private_markets');
+    expect(agglayer).toContain("!inputs.swaps_only && needs.mainnet-nightly.outputs.started == 'true'");
     expect(agglayer).toContain("needs.mainnet-nightly.outputs.recovery_only != 'true'");
     expect(agglayer).toContain('    runs-on: ubuntu-latest');
     expect(agglayer).toContain("    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 230 || 185 }}");
@@ -95,6 +97,24 @@ describe('mainnet nightly workflow', () => {
     expect(body).toContain('cat test-results/mainnet-usdcx-payouts.md >> "$GITHUB_STEP_SUMMARY"');
   });
 
+  it('checks Markets custody and selection before building the extension', () => {
+    const main = jobText('mainnet-nightly');
+    const start = main.indexOf('      - name: Build Markets with the published Wallet configuration\n');
+    expect(start).toBeGreaterThan(-1);
+    const buildStep = main.slice(start, main.indexOf('\n      - name:', start + 1));
+    for (const guard of [
+      '!inputs.swaps_only',
+      '!inputs.bridges_only',
+      '!inputs.loops_only',
+      "recovery_only != 'true'",
+      "recovery_cleared == 'true'",
+      "legacy_cleared == 'true'",
+      "native-roundtrip.outcome == 'success'"
+    ]) {
+      expect(buildStep).toContain(guard);
+    }
+  });
+
   it('runs the live Perps mainnet loop after USDCx bridges and publishes its sanitized summary', () => {
     const main = jobText('mainnet-nightly');
     const usdcx = main.indexOf('yarn playwright test mainnet-bridge-loop.spec.ts');
@@ -109,17 +129,7 @@ describe('mainnet nightly workflow', () => {
       main.indexOf('      - name: Run perps mainnet round trip\n'),
       main.indexOf('\n      - name:', main.indexOf('      - name: Run perps mainnet round trip\n') + 1)
     );
-    for (const guard of [
-      '!inputs.swaps_only',
-      '!inputs.bridges_only',
-      '!inputs.loops_only',
-      "recovery_only != 'true'",
-      "recovery_cleared == 'true'",
-      "legacy_cleared == 'true'",
-      "native-roundtrip.outcome == 'success'"
-    ]) {
-      expect(runStep).toContain(guard);
-    }
+    expect(runStep).toContain("steps.markets-build.outcome == 'success'");
     const publishBody = main.slice(summaryStep, main.indexOf('\n      - name:', summaryStep + 1));
     expect(publishBody).toMatch(/\n {8}if: always\(\)\n/);
     expect(publishBody).toContain('test-results/mainnet-perps-summary.md');
@@ -141,17 +151,7 @@ describe('mainnet nightly workflow', () => {
       main.indexOf('      - name: Run predictions mainnet round trip\n'),
       main.indexOf('\n      - name:', main.indexOf('      - name: Run predictions mainnet round trip\n') + 1)
     );
-    for (const guard of [
-      '!inputs.swaps_only',
-      '!inputs.bridges_only',
-      '!inputs.loops_only',
-      "recovery_only != 'true'",
-      "recovery_cleared == 'true'",
-      "legacy_cleared == 'true'",
-      "native-roundtrip.outcome == 'success'"
-    ]) {
-      expect(runStep).toContain(guard);
-    }
+    expect(runStep).toContain("steps.markets-build.outcome == 'success'");
     const publishBody = main.slice(summaryStep, main.indexOf('\n      - name:', summaryStep + 1));
     expect(publishBody).toMatch(/\n {8}if: always\(\)\n/);
     expect(publishBody).toContain('test-results/mainnet-predictions-summary.md');
