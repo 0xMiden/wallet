@@ -326,14 +326,29 @@ jobs:
           }
           node --input-type=module <<'NODE'
           import { validateEndpoint } from './services/feature-eligibility/check-deployment.mjs';
+          import { CONFIG_BASE, readPolicy } from './services/feature-eligibility/worker.mjs';
           const endpoint = validateEndpoint(process.env.FEATURE_ELIGIBILITY_URL);
           endpoint.searchParams.set('network', 'mainnet');
+          const options = { redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(12000) };
           // Match the Chrome service worker's originless eligibility request.
-          const response = await fetch(endpoint, { redirect: 'error', signal: AbortSignal.timeout(12000) });
+          const [response, policyResponse] = await Promise.all([
+            fetch(endpoint, options),
+            fetch(`${CONFIG_BASE}/mainnet.json`, options)
+          ]);
           if (!response.ok) {
             throw new Error('Published Wallet eligibility is unavailable to this runner');
           }
-          const { network, allowed } = await response.json();
+          if (!policyResponse.ok) {
+            throw new Error('Published Markets policy is unavailable to this runner');
+          }
+          const { network, version, allowed } = await response.json();
+          const policy = readPolicy(await policyResponse.json(), 'mainnet');
+          if (version !== policy.version) {
+            throw new Error('Published eligibility policy version does not match the Markets policy');
+          }
+          if (!policy.enabled.perps || !policy.enabled.predictions) {
+            throw new Error('Published Markets policy does not enable both venues');
+          }
           if (network !== 'mainnet' || allowed?.wallet !== true) {
             throw new Error('Published eligibility denies mainnet Wallet access on this runner');
           }
