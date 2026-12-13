@@ -22,7 +22,7 @@ export interface NativeKeyboardLayout {
 
 export interface NativeKeyboardControls {
   tapAccessibilityLabel(device: MobileWalletKey, label: string): Promise<void>;
-  typeText(device: MobileWalletKey, value: string): Promise<void>;
+  typeText(device: MobileWalletKey, value: string, confirmKey?: (prefix: string) => Promise<void>): Promise<void>;
   keyboardLayout(device: MobileWalletKey, label: string): Promise<NativeKeyboardLayout>;
   dismissKeyboard(device: MobileWalletKey): Promise<void>;
 }
@@ -630,7 +630,7 @@ export function iosDevice(
       }
       throw missedLabelFault('iOS', label, [iosMissedSummary(found.tree)]);
     },
-    typeText: async (device, value) => {
+    typeText: async (device, value, confirmKey) => {
       const udid = udidFor(device);
       // idb `ui text` sends hardware keyboard events, and iOS answers them by moving the software keyboard off
       // screen. A user taps the on-screen keys, so the harness taps them too, each from a fresh read.
@@ -638,7 +638,8 @@ export function iosDevice(
         const { x, y } = point(key.frame);
         await run(udid, ['ui', 'tap', '--udid', udid, String(x), String(y)]);
       };
-      for (const character of Array.from(value)) {
+      let prefix = '';
+      for (const character of value) {
         let key: IosKey | null = null;
         let modeTapped = false;
         let confirmed = false;
@@ -678,6 +679,8 @@ export function iosDevice(
           throw new HarnessFault(`iOS native key not found: ${character} keyMisses=${JSON.stringify(keyMisses)}`);
         }
         await tapKey(key);
+        prefix += character;
+        await confirmKey?.(prefix);
       }
     },
     keyboardLayout: async (device, label) => {

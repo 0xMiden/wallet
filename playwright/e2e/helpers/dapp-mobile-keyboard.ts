@@ -10,6 +10,7 @@ const KEYBOARD_STABILITY_MS = 1_000;
 const KEYBOARD_WAIT_ATTEMPTS = 12;
 const PAGE_STATE_TIMEOUT_MS = 15_000;
 const TYPED_VALUE_WAIT_MS = 30_000;
+const IOS_KEY_DELIVERY_WAIT_MS = 4_000;
 const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 
 type NativeKeyboardDevice = NativeKeyboardControls;
@@ -123,15 +124,19 @@ async function waitForExposedField(
   throw new HarnessFault(`the keyboard did not become visible: ${JSON.stringify(latest)}`);
 }
 
-/** Android delivers `input text` key events after the command returns, so the page can still be mid-string. */
-async function waitForTypedValue(page: PageCommandSender): Promise<void> {
-  const deadline = Date.now() + TYPED_VALUE_WAIT_MS;
+async function waitForTypedValue(
+  page: PageCommandSender,
+  expectedValue = INPUT_VALUE,
+  timeoutMs = TYPED_VALUE_WAIT_MS
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
   for (;;) {
-    const state = formState(await page.send('A', 'one', '__state', {}, PAGE_STATE_TIMEOUT_MS));
-    if (state.activeField === INPUT_LABEL && state.inputValue === INPUT_VALUE) return;
+    const commandTimeout = Math.min(PAGE_STATE_TIMEOUT_MS, Math.max(1, deadline - Date.now()));
+    const state = formState(await page.send('A', 'one', '__state', {}, commandTimeout));
+    if (state.activeField === INPUT_LABEL && state.inputValue === expectedValue) return;
     if (Date.now() >= deadline) {
       throw new HarnessFault(
-        `native typing did not reach the focused dApp input: ${JSON.stringify({ ...state, expectedValue: INPUT_VALUE })}`
+        `native typing did not reach the focused dApp input: ${JSON.stringify({ ...state, expectedValue })}`
       );
     }
     await sleep(500);
@@ -176,7 +181,14 @@ export async function runNativeKeyboardJourney(input: NativeKeyboardJourneyInput
     await sleep(KEYBOARD_STABILITY_MS);
     latest = await waitForExposedField(input, 'the keyboard did not remain visible during the stability wait');
 
-    await input.device.typeText('A', INPUT_VALUE);
+    if (input.surface === 'ios') {
+      // The HID command can return before WebKit delivers the key to the field.
+      await input.device.typeText('A', INPUT_VALUE, prefix =>
+        waitForTypedValue(input.page, prefix, IOS_KEY_DELIVERY_WAIT_MS)
+      );
+    } else {
+      await input.device.typeText('A', INPUT_VALUE);
+    }
     await waitForTypedValue(input.page);
     latest = await waitForExposedField(input, 'the keyboard became hidden while typing');
 
