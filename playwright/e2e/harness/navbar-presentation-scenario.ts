@@ -84,11 +84,13 @@ async function readFrame(target: DappDriverTarget, surface: Surface): Promise<Fr
 }
 
 async function setTheme(target: DappDriverTarget, theme: Theme): Promise<void> {
-  await selectWalletTab(target, PROFILE.tab);
-  const entry = `${ACTIVE_WALLET_LAYER} [data-testid="${SettingsSelectors.GeneralButton}"]`;
-  await target.waitFor(entry);
-  await target.click(entry);
   const settings = `${ACTIVE_WALLET_LAYER} [data-testid="general-settings"]`;
+  if (!(await target.evalJs<boolean>(`return Boolean(document.querySelector(${JSON.stringify(settings)}));`))) {
+    await selectWalletTab(target, PROFILE.tab);
+    const entry = `${ACTIVE_WALLET_LAYER} [data-testid="${SettingsSelectors.GeneralButton}"]`;
+    await target.waitFor(entry);
+    await target.click(entry);
+  }
   const option = `${settings} [data-testid="theme-${theme}"]`;
   await target.waitFor(option);
   await target.click(option);
@@ -165,6 +167,7 @@ export async function runNavbarPresentationScenario({ target, device, steps }: O
     const originalRoute = await target.evalJs<string>(`return window.location.hash.slice(1) || '/';`);
     const initialTheme = await target.evalJs<string>(READ_THEME);
     const originalTheme = initialTheme === 'light' || initialTheme === 'dark' ? initialTheme : 'system';
+    let completed = false;
 
     try {
       await selectWalletTab(target, LAUNCHER.tab);
@@ -204,11 +207,23 @@ export async function runNavbarPresentationScenario({ target, device, steps }: O
         await swipe(device, condensed, 'down');
         expect((await settledFrame(target, surface, 'expanded')).scrollTop).toBeLessThan(condensed.scrollTop);
       }
+      completed = true;
     } finally {
+      const cleanupErrors: unknown[] = [];
       try {
         if ((await target.evalJs<string>(READ_THEME)) !== initialTheme) await setTheme(target, originalTheme);
-      } finally {
+      } catch (error) {
+        cleanupErrors.push(error);
+      }
+      try {
         await target.navigateTo(originalRoute);
+      } catch (error) {
+        cleanupErrors.push(error);
+      }
+      if (completed && cleanupErrors.length > 0) {
+        throw cleanupErrors.length === 1
+          ? cleanupErrors[0]
+          : new AggregateError(cleanupErrors, 'Navbar cleanup failed');
       }
     }
   });
