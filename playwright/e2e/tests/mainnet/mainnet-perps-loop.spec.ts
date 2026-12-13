@@ -9,6 +9,7 @@ import { readTransactionRows, TxStatus, type TransactionRowSnapshot } from '../.
 import { IMPORTED_WALLET_PASSWORD } from '../../helpers/import-wallet';
 import { loadMainnetDocument } from '../../helpers/mainnet-bridge-read';
 import { fillPublishedMarketsQuote } from '../../helpers/mainnet-markets-quote';
+import { createPrivateMarketsRecording } from '../../helpers/mainnet-markets-recording';
 import { openMainnetMarketsSidebar, waitForMarketsFundingAccount } from '../../helpers/mainnet-markets-sidebar';
 import {
   assertPerpsDepositQuoteInBounds,
@@ -181,6 +182,7 @@ function findMatchingConsumeRow(
 test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx claim', async ({ walletA }, info) => {
   const { page } = walletA;
   const sidebarHomeUrl = `chrome-extension://${walletA.extensionId}/sidepanel.html#/`;
+  let finishRecording: (() => Promise<void>) | undefined;
   const summary: PerpsNightlySummary = {
     burnerAddress: '',
     initialMidenUsdcxBaseUnits: '0',
@@ -220,6 +222,8 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
 
     const restoredAfter = Date.now();
     await openMainnetMarketsSidebar(page, walletA.extensionId);
+    const recording = await createPrivateMarketsRecording(page, walletA.extensionId, 'perps');
+    finishRecording = recording.finish;
     const nativeFaucetId = await waitForMarketsFundingAccount(page, restoredAfter);
     const initialMidenUsdcx = await settledRoundTripBalance(
       () => walletA.refreshBalancesLanded(60_000),
@@ -353,6 +357,7 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
 
           const fundedHl = await readHyperliquidBurnerState(burnerAddress);
           expect(fundedHl.perpEquity, 'HyperCore Perp equity before trade').toBeGreaterThanOrEqual(4.5);
+          await recording.shot('01-funded', 'perps-equity-value');
 
           const searchInput = page.getByTestId('markets-search-input');
           if (!(await searchInput.isVisible().catch(() => false))) {
@@ -382,12 +387,14 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
           }
           await expect(page.getByTestId('perps-simple-chart')).toBeVisible({ timeout: 15_000 });
 
-          await page.getByTestId('perps-market-pro-toggle').click();
-          await expect(page.getByTestId('perps-pro-split').or(page.getByTestId('perps-pro-tabs')).first()).toBeVisible({
-            timeout: 15_000
-          });
-          await expect(page.getByTestId('perps-candlestick-chart').locator('canvas').first()).toBeVisible({
-            timeout: 15_000
+          await recording.motion('02-market', ['perps-market'], async () => {
+            await page.getByTestId('perps-market-pro-toggle').click();
+            await expect(page.getByTestId('perps-pro-split').or(page.getByTestId('perps-pro-tabs')).first()).toBeVisible({
+              timeout: 15_000
+            });
+            await expect(page.getByTestId('perps-candlestick-chart').locator('canvas').first()).toBeVisible({
+              timeout: 15_000
+            });
           });
           if (
             await page
@@ -398,6 +405,7 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
             await page.getByRole('radio', { name: /book/i }).click();
           }
           await expect(page.getByTestId('perps-order-book')).toBeVisible({ timeout: 15_000 });
+          await recording.shot('02-market', 'perps-order-book');
 
           await page.getByTestId('perps-open-long-cta').click();
           const tradePage = page.getByTestId('perps-trade');
@@ -418,9 +426,12 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
           const swipe = page.getByTestId('perps-order-swipe');
           await expect(swipe).toBeEnabled({ timeout: 20_000 });
           await swipe.focus();
-          await swipe.press('Enter');
-          await expect(tradePage).toBeHidden({ timeout: 30_000 });
-          await expect(page.getByTestId('perps-market')).toBeVisible({ timeout: 15_000 });
+          await recording.shot('03-order', 'perps-order-swipe');
+          await recording.motion('04-position', ['perps-trade', 'perps-market'], async () => {
+            await swipe.press('Enter');
+            await expect(tradePage).toBeHidden({ timeout: 30_000 });
+            await expect(page.getByTestId('perps-market')).toBeVisible({ timeout: 15_000 });
+          });
 
           await clickHeaderBack(page);
           await expect(perpsRoot).toBeVisible({ timeout: 15_000 });
@@ -432,6 +443,7 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
 
           await page.getByTestId('perps-position-row-ETH').click();
           await expect(page.getByTestId('perps-position')).toBeVisible({ timeout: 10_000 });
+          await recording.shot('04-position', 'perps-position');
 
           const latestEthMid = await readHyperliquidEthMid();
           const entryNum = Number(ethPosition!.entryPx);
@@ -465,6 +477,7 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
               timeout: 25_000
             })
             .toBe(0);
+          await recording.shot('05-closed', 'perps-root');
         }
       );
       observeTrade({ outcome: 'executed' });
@@ -576,6 +589,7 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
         .getByText(/completed/i)
         .first()
     ).toBeVisible({ timeout: 15_000 });
+    await recording.shot('06-withdrawal', 'perps-history');
     await clickHeaderBack(page);
     await expect(perpsRoot).toBeVisible({ timeout: 10_000 });
 
@@ -687,4 +701,5 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
     writeFileSync(SUMMARY_JSON_PATH, `${JSON.stringify(summary, null, 2)}\n`, 'utf8');
     writeFileSync(SUMMARY_MD_PATH, formatPerpsNightlySummary(summary), 'utf8');
   }
+  await finishRecording?.();
 });

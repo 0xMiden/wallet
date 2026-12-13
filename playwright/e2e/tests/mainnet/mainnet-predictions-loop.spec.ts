@@ -9,6 +9,7 @@ import { readTransactionRows, TxStatus, type TransactionRowSnapshot } from '../.
 import { IMPORTED_WALLET_PASSWORD } from '../../helpers/import-wallet';
 import { loadMainnetDocument } from '../../helpers/mainnet-bridge-read';
 import { fillPublishedMarketsQuote } from '../../helpers/mainnet-markets-quote';
+import { createPrivateMarketsRecording } from '../../helpers/mainnet-markets-recording';
 import { openMainnetMarketsSidebar, waitForMarketsFundingAccount } from '../../helpers/mainnet-markets-sidebar';
 import {
   assertPredictionsDepositQuoteInBounds,
@@ -201,6 +202,7 @@ function findMatchingConsumeRow(
 
 test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDCx claim', async ({ walletA }, info) => {
   const { page } = walletA;
+  let finishRecording: (() => Promise<void>) | undefined;
   const summary: PredictionsNightlySummary = {
     burnerAddress: '',
     selectedOutcomeId: null,
@@ -240,6 +242,8 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
 
     const restoredAfter = Date.now();
     await openMainnetMarketsSidebar(page, walletA.extensionId);
+    const recording = await createPrivateMarketsRecording(page, walletA.extensionId, 'predictions');
+    finishRecording = recording.finish;
     const nativeFaucetId = await waitForMarketsFundingAccount(page, restoredAfter);
     const initialMidenUsdcx = await settledRoundTripBalance(
       () => walletA.refreshBalancesLanded(60_000),
@@ -400,6 +404,7 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
           expect(fundedHl.spotAvailable, 'HyperCore Spot USDC before trade').toBeGreaterThanOrEqual(
             PREDICTIONS_MIN_FUNDED_SPOT_USD
           );
+          await recording.shot('01-funded', 'predictions-portfolio-equity');
 
           const selected = await selectLiquidHip4Outcome({
             maxBuyNotionalUsd: Math.min(13.0, Math.max(10.8, fundedHl.spotAvailable * 0.96))
@@ -411,10 +416,11 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
           const marketCard = page.getByTestId(`predictions-market-card-${selected.outcomeId}`);
           await expect(marketCard).toBeVisible({ timeout: 25_000 });
           await marketCard.scrollIntoViewIfNeeded();
-          await marketCard.locator('button').first().click();
-
           const detailPage = page.getByTestId('predictions-event-detail');
-          await expect(detailPage).toBeVisible({ timeout: 15_000 });
+          await recording.motion('02-market', ['predictions-root', 'predictions-event-detail'], async () => {
+            await marketCard.locator('button').first().click();
+            await expect(detailPage).toBeVisible({ timeout: 15_000 });
+          });
           await expect(
             page
               .getByTestId('predictions-detail-probability')
@@ -422,15 +428,19 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
               .first()
           ).toBeVisible({ timeout: 15_000 });
           await expect(page.getByTestId('predictions-order-book')).toBeVisible({ timeout: 15_000 });
+          await recording.shot('02-market', 'predictions-order-book');
 
           await page.getByTestId('predictions-detail-buy-yes').click();
           const orderEntry = page.getByTestId('predictions-order-entry');
           await completeSettledMarketConsent(page, 'predictions', page.getByTestId('predictions-shares-input'));
 
           await page.getByTestId('predictions-shares-input').fill(String(selected.sharesToBuy));
-          await confirmSwipe(page.getByTestId('predictions-order-submit'));
-          await expect(orderEntry).toBeHidden({ timeout: 30_000 });
-          await expect(predictionsRoot).toBeVisible({ timeout: 15_000 });
+          await recording.shot('03-order', 'predictions-order-submit');
+          await recording.motion('04-position', ['predictions-order-entry', 'predictions-root'], async () => {
+            await confirmSwipe(page.getByTestId('predictions-order-submit'));
+            await expect(orderEntry).toBeHidden({ timeout: 30_000 });
+            await expect(predictionsRoot).toBeVisible({ timeout: 15_000 });
+          });
 
           const positionRow = page.getByTestId(`predictions-position-row-${selected.yesEncoding}`);
           await expect(positionRow).toBeVisible({ timeout: 25_000 });
@@ -447,13 +457,16 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
 
           await positionRow.click();
           await expect(page.getByTestId('predictions-position-detail')).toBeVisible({ timeout: 10_000 });
+          await recording.shot('04-position', 'predictions-position-detail');
           await page.getByTestId('predictions-position-sell-btn').click();
           await expect(orderEntry).toBeVisible({ timeout: 10_000 });
           await completeSettledMarketConsent(page, 'predictions', page.getByTestId('predictions-shares-input'));
           await page.getByTestId('predictions-max-shares-btn').click();
-          await confirmSwipe(page.getByTestId('predictions-order-submit'));
-          await expect(orderEntry).toBeHidden({ timeout: 30_000 });
-          await expect(predictionsRoot).toBeVisible({ timeout: 15_000 });
+          await recording.motion('05-closed', ['predictions-order-entry', 'predictions-root'], async () => {
+            await confirmSwipe(page.getByTestId('predictions-order-submit'));
+            await expect(orderEntry).toBeHidden({ timeout: 30_000 });
+            await expect(predictionsRoot).toBeVisible({ timeout: 15_000 });
+          });
 
           await expect(positionRow).toHaveCount(0, { timeout: 25_000 });
           await expect
@@ -465,6 +478,7 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
               }
             )
             .toBe(0);
+          await recording.shot('05-closed', 'predictions-root');
         }
       );
       observeTrade({ outcome: 'executed' });
@@ -574,6 +588,7 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
     await expect(historyPage).toBeVisible({ timeout: 10_000 });
     await page.getByRole('radio', { name: /transfers/i }).click();
     await expect(historyPage.getByText(/completed/i).first()).toBeVisible({ timeout: 15_000 });
+    await recording.shot('06-withdrawal', 'predictions-history');
     if (nominalFunding) {
       await test.step('Verify trade history after the fresh round trip', async () => {
         await page.getByRole('radio', { name: /trades/i }).click();
@@ -692,4 +707,5 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
     writeFileSync(SUMMARY_JSON_PATH, `${JSON.stringify(summary, null, 2)}\n`, 'utf8');
     writeFileSync(SUMMARY_MD_PATH, formatPredictionsNightlySummary(summary), 'utf8');
   }
+  await finishRecording?.();
 });
