@@ -106,6 +106,26 @@ describe('Sparkline', () => {
     expect(segments[2]!.trim().endsWith('98.00,2.00')).toBe(true);
   });
 
+  it('fills the area beneath an opted-in sparkline with its own fading gradient', () => {
+    const { container, rerender } = render(<Sparkline points={[0, 10]} color="green" areaOpacity={0.1} />);
+
+    const gradient = container.querySelector('linearGradient');
+    expect(gradient?.id).toBeTruthy();
+    const stops = gradient?.querySelectorAll('stop');
+    expect(stops?.[0]).toHaveAttribute('stop-color', 'green');
+    expect(stops?.[0]).toHaveAttribute('stop-opacity', '0.1');
+    expect(stops?.[1]).toHaveAttribute('stop-opacity', '0');
+    const paths = [...container.querySelectorAll('path')];
+    expect(paths).toHaveLength(2);
+    expect(paths[0]).toHaveAttribute('fill', `url(#${gradient?.id})`);
+    expect(paths[0]).toHaveAttribute('d', 'M2.00,30.00 L118.00,2.00 L118.00,30.00 L2.00,30.00 Z');
+    expect(paths[1]).toHaveAttribute('fill', 'none');
+
+    rerender(<Sparkline points={[0, 10]} />);
+    expect(container.querySelector('linearGradient')).not.toBeInTheDocument();
+    expect(container.querySelectorAll('path')).toHaveLength(1);
+  });
+
   it('exposes the same component as the default and named export', () => {
     expect(Sparkline).toBe(NamedSparkline);
   });

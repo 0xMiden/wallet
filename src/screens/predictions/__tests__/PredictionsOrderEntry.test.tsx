@@ -3,17 +3,36 @@ import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import { PageActiveContext } from 'app/layouts/page-active';
+import { durations } from 'lib/animation';
+import { getStorageProvider } from 'lib/platform/storage-adapter';
+import { VAULT_KEY_PASSWORD_STORAGE_KEY } from 'lib/platform-auth/types';
 import { computeMaxBuyShares, computeOrderReservationUsd, computeOutcomeMarketLimitCap } from 'lib/predictions/math';
-import { usePredictionsStore } from 'lib/predictions/store';
+import { buildPredictionsPrefsStorageKey, usePredictionsStore } from 'lib/predictions/store';
+import { useRewardsStore } from 'lib/rewards/store';
+import { WalletStatus } from 'lib/shared/types';
+import { useWalletStore } from 'lib/store';
 import { navigate } from 'lib/woozie';
 
+import english from '../../../../public/_locales/en/en.json';
 import { PredictionsOrderEntry } from '../PredictionsOrderEntry';
+
+jest.mock('webextension-polyfill', () =>
+  jest.requireActual('../../../../test/fixtures/predictions-screen-storage').makePredictionsScreenBrowserMock()
+);
 
 let mockOrderSearch = '?side=0&action=buy';
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (k: string, vars?: Record<string, unknown>) =>
-      vars && ('needed' in vars || 'available' in vars || 'amount' in vars) ? `${k}:${JSON.stringify(vars)}` : k,
+      vars &&
+      ('needed' in vars ||
+        'available' in vars ||
+        'amount' in vars ||
+        'filled' in vars ||
+        'pct' in vars ||
+        (k === 'predictionsInvalidLimitPrice' && ('min' in vars || 'max' in vars)))
+        ? `${k}:${JSON.stringify(vars)}`
+        : k,
     i18n: { resolvedLanguage: 'en' }
   })
 }));
@@ -80,7 +99,7 @@ const BASE_RUNTIME_CONFIG = {
   termsVersion: '1'
 };
 
-let mockRuntime = {
+let mockRuntime: any = {
   closeOnly: false,
   predictionsConfig: BASE_RUNTIME_CONFIG,
   accountPublicKey: 'mid1acct',
@@ -91,10 +110,25 @@ jest.mock('../usePredictionsRuntime', () => ({
   usePredictionsRuntime: () => mockRuntime
 }));
 
+const TEST_PREFS_SCOPE = { accountPublicKey: 'mid1acct', networkScope: 'testnet' };
+const TEST_PREFS_SCOPE_KEY = buildPredictionsPrefsStorageKey(
+  TEST_PREFS_SCOPE.accountPublicKey,
+  TEST_PREFS_SCOPE.networkScope
+);
+
+async function hydrateUnacceptedTerms(builderFeeConsentedByAddress: Record<string, number> = {}) {
+  await getStorageProvider().set({
+    [TEST_PREFS_SCOPE_KEY]: { slippageBps: 500, builderFeeConsentedBps: 10, builderFeeConsentedByAddress },
+    [VAULT_KEY_PASSWORD_STORAGE_KEY]: 'fixture-vault-binding'
+  });
+  await usePredictionsStore.getState().hydratePrefs(TEST_PREFS_SCOPE);
+}
+
 describe('PredictionsOrderEntry', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockOrderSearch = '?side=0&action=buy';
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'mid1acct' } as never });
     mockRuntime = {
       closeOnly: false,
       predictionsConfig: BASE_RUNTIME_CONFIG,
@@ -114,8 +148,11 @@ describe('PredictionsOrderEntry', () => {
     act(() => {
       usePredictionsStore.setState({
         acceptedTermsVersion: '1',
+        prefsScopeKey: TEST_PREFS_SCOPE_KEY,
+        prefsHydratedScopeKey: TEST_PREFS_SCOPE_KEY,
         slippageBps: 500,
         builderFeeConsentedBps: 10,
+        builderFeeConsentedByAddress: {},
         burners: [{ index: 0, address: '0x1111111111111111111111111111111111111111', alias: 'Main', createdAt: 1 }],
         activeBurnerIndex: 0,
         burnerSnapshots: {
@@ -192,6 +229,99 @@ describe('PredictionsOrderEntry', () => {
     });
   });
 
+  it.each(['buy', 'sell'] as const)(
+    'starts %s without share quantity warnings until quantity is chosen',
+    async action => {
+      mockOrderSearch = `?side=1&action=${action}`;
+      const snapshot = usePredictionsStore.getState().burnerSnapshots[0]!;
+      act(() =>
+        usePredictionsStore.setState({
+          burnerSnapshots: { 0: { ...snapshot, spotUsdcUsd: '0', spotBalances: [], holdings: [] } }
+        })
+      );
+      render(<PredictionsOrderEntry outcomeId={101} />);
+      await act(async () => {});
+
+      const quantity = screen.getByTestId('predictions-shares-input');
+      const submit = screen.getByTestId('predictions-order-submit');
+      const warnings =
+        action === 'buy'
+          ? ['predictionsBelowMinNotionalError', 'predictionsInsufficientSpotTitle']
+          : ['predictionsInsufficientSharesError'];
+      expect(quantity).toHaveValue(null);
+      warnings.forEach(warning => expect(screen.queryByText(warning)).not.toBeInTheDocument());
+      expect(submit).toBeDisabled();
+
+      fireEvent.change(quantity, { target: { value: '10' } });
+      warnings.forEach(warning => expect(screen.getByText(warning)).toBeInTheDocument());
+      expect(submit).toBeDisabled();
+
+      fireEvent.change(quantity, { target: { value: '' } });
+      warnings.forEach(warning => expect(screen.queryByText(warning)).not.toBeInTheDocument());
+      expect(mockPlaceOrder).not.toHaveBeenCalled();
+    }
+  );
+
+  it('preserves exact book ticks through limit preview, edits, and order submission', async () => {
+    const renderOrder = (action: 'buy' | 'sell', px: string) => {
+      mockOrderSearch = `?side=0&action=${action}&px=${px}`;
+      return render(<PredictionsOrderEntry outcomeId={101} />);
+    };
+    const submitOrder = async (isBuy: boolean, shares: string, price: string, orderCount: number) => {
+      fireEvent.change(screen.getByTestId('predictions-shares-input'), { target: { value: shares } });
+      const submit = screen.getByTestId('predictions-order-submit');
+      expect(submit).toBeEnabled();
+      fireEvent.click(submit, { detail: 0 });
+      await waitFor(() => expect(mockPlaceOrder).toHaveBeenCalledTimes(orderCount));
+      expect(mockPlaceOrder).toHaveBeenLastCalledWith(expect.objectContaining({ isBuy, price, shares, tif: 'Gtc' }));
+      await waitFor(() => expect(navigate).toHaveBeenCalledTimes(orderCount));
+    };
+
+    const buyView = renderOrder('buy', '0.47002');
+    const price = screen.getByTestId('predictions-limit-price-input');
+    expect(price).toHaveValue(47.002);
+    expect(price).toHaveAttribute('min', '0.001');
+    expect(price).toHaveAttribute('max', '99.999');
+    expect(price).toHaveAttribute('step', 'any');
+    expect(screen.getByText('predictionsEstFillPrice').parentElement).toHaveTextContent('47.002¢');
+
+    fireEvent.click(screen.getByTestId('predictions-side-no'));
+    expect(price).toHaveValue(40);
+    fireEvent.click(screen.getByTestId('predictions-side-yes'));
+    expect(price).toHaveValue(47.002);
+    fireEvent.click(screen.getByRole('button', { name: '+1¢' }));
+    expect(price).toHaveValue(48.002);
+    fireEvent.click(screen.getByRole('button', { name: '-1¢' }));
+    expect(price).toHaveValue(47.002);
+
+    fireEvent.change(price, { target: { value: '67' } });
+    fireEvent.click(screen.getByTestId('predictions-side-no'));
+    fireEvent.click(screen.getByTestId('predictions-side-yes'));
+    expect(price).toHaveValue(67);
+    fireEvent.change(price, { target: { value: '47.002' } });
+    await submitOrder(true, '25', '0.47002', 1);
+    buyView.unmount();
+
+    const sellView = renderOrder('sell', '0.47001');
+    expect(screen.getByTestId('predictions-limit-price-input')).toHaveValue(47.001);
+    expect(screen.getByText('predictionsEstFillPrice').parentElement).toHaveTextContent('47.001¢');
+    await submitOrder(false, '1', '0.47001', 2);
+    sellView.unmount();
+
+    const lowView = renderOrder('buy', '0.0001');
+    expect(screen.getByTestId('predictions-limit-price-input')).toHaveValue(0.01);
+    expect(screen.getByText('predictionsEstFillPrice').parentElement).toHaveTextContent('0.01¢');
+    await submitOrder(true, '100000', '0.0001', 3);
+    lowView.unmount();
+
+    renderOrder('sell', '0.9999');
+    expect(screen.getByTestId('predictions-limit-price-input')).toHaveValue(99.99);
+    expect(screen.getByText('predictionsEstFillPrice').parentElement).toHaveTextContent('99.99¢');
+    await submitOrder(false, '1', '0.9999', 4);
+
+    expect(english.predictionsInvalidLimitPrice).toBe('Enter a limit price between $min$ and $max$.');
+  });
+
   it('computes Spot-reservation-accurate Max shares (with slippage cap + builder fee) and submits cleanly', async () => {
     render(<PredictionsOrderEntry outcomeId={101} />);
 
@@ -240,6 +370,134 @@ describe('PredictionsOrderEntry', () => {
     );
   });
 
+  it('validates No sell quantity and limit price before submitting the selected holding', async () => {
+    mockOrderSearch = '?side=1&action=sell&px=0.4';
+    const { burnerSnapshots, markets } = usePredictionsStore.getState();
+    const snapshot = burnerSnapshots[0]!;
+    const holding = snapshot.holdings[0]!;
+    act(() => {
+      usePredictionsStore.setState({
+        markets: [{ ...markets[0]!, scalarBounds: { isScalar: true, low: 80_000, high: 120_000, unit: 'USD' } }],
+        burnerSnapshots: {
+          0: {
+            ...snapshot,
+            holdings: [
+              holding,
+              {
+                ...holding,
+                side: 1,
+                encoding: 1011,
+                coin: '#1011',
+                balanceCoin: '+1011',
+                assetId: 100_001_011,
+                shares: '5',
+                availableShares: '5'
+              }
+            ]
+          }
+        }
+      });
+    });
+
+    render(<PredictionsOrderEntry outcomeId={101} />);
+    const submit = screen.getByTestId('predictions-order-submit');
+    const quantity = screen.getByTestId('predictions-shares-input');
+    fireEvent.change(quantity, { target: { value: '6' } });
+    expect(screen.getByText('predictionsInsufficientSharesError')).toBeInTheDocument();
+    expect(submit).toBeDisabled();
+
+    fireEvent.click(screen.getByText('50%'));
+    expect(quantity).toHaveValue(2);
+    expect(screen.queryByText('predictionsInsufficientSharesError')).not.toBeInTheDocument();
+    const price = screen.getByTestId('predictions-limit-price-input');
+    fireEvent.change(price, { target: { value: '100' } });
+    expect(screen.getByText('predictionsInvalidLimitPrice:{"min":"0.001¢","max":"99.999¢"}')).toBeInTheDocument();
+    expect(submit).toBeDisabled();
+    expect(mockPlaceOrder).not.toHaveBeenCalled();
+
+    fireEvent.change(price, { target: { value: '40' } });
+    expect(screen.getByText('predictionsScalarBreakeven')).toBeInTheDocument();
+    expect(screen.getByText('$104,000')).toBeInTheDocument();
+    expect(submit).toBeEnabled();
+    fireEvent.click(submit, { detail: 0 });
+    await waitFor(() =>
+      expect(mockPlaceOrder).toHaveBeenCalledWith(
+        expect.objectContaining({
+          side: 1,
+          isBuy: false,
+          tif: 'Gtc',
+          price: '0.4',
+          shares: '2',
+          closeOnly: false,
+          builder: null
+        })
+      )
+    );
+    expect(mockApproveBuilderFee).not.toHaveBeenCalled();
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/predictions'));
+  });
+
+  it('reviews terms and obtains builder fee consent for the active trading address before buying', async () => {
+    const { burners, burnerSnapshots } = usePredictionsStore.getState();
+    const second = { ...burners[0]!, index: 1, address: '0x3333333333333333333333333333333333333333' as const };
+    act(() => {
+      usePredictionsStore.setState({
+        acceptedTermsVersion: undefined,
+        prefsHydratedScopeKey: null,
+        burners: [...burners, second],
+        activeBurnerIndex: second.index,
+        burnerSnapshots: {
+          0: burnerSnapshots[0]!,
+          1: { ...burnerSnapshots[0]!, burnerIndex: second.index, address: second.address }
+        },
+        builderFeeConsentedByAddress: { [burners[0]!.address]: 10 }
+      });
+    });
+
+    await act(() => hydrateUnacceptedTerms({ [burners[0]!.address]: 10 }));
+    render(<PredictionsOrderEntry outcomeId={101} />);
+    expect(screen.queryByTestId('predictions-order-submit')).not.toBeInTheDocument();
+
+    jest.useFakeTimers();
+    try {
+      expect(screen.getByTestId('predictions-onboarding')).toBeInTheDocument();
+      expect(mockApproveBuilderFee).not.toHaveBeenCalled();
+      expect(mockPlaceOrder).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByTestId('predictions-onboarding-consent'));
+      fireEvent.click(screen.getByTestId('predictions-onboarding-continue'));
+      expect(mockPlaceOrder).not.toHaveBeenCalled();
+
+      act(() => jest.advanceTimersByTime(durations.page * 1000));
+    } finally {
+      jest.useRealTimers();
+    }
+    fireEvent.change(await screen.findByTestId('predictions-shares-input'), { target: { value: '25' } });
+    const submit = screen.getByTestId('predictions-order-submit');
+    await waitFor(() => expect(submit).toBeEnabled());
+    fireEvent.click(submit, { detail: 0 });
+    await waitFor(() =>
+      expect(mockApproveBuilderFee).toHaveBeenCalledWith(
+        'testnet',
+        'mid1acct',
+        second.index,
+        second.address,
+        BASE_RUNTIME_CONFIG.builderAddress,
+        10
+      )
+    );
+    await waitFor(() =>
+      expect(mockPlaceOrder).toHaveBeenCalledWith(
+        expect.objectContaining({
+          burnerIndex: second.index,
+          burnerAddress: second.address,
+          builder: { address: BASE_RUNTIME_CONFIG.builderAddress, feeBps: 10 }
+        })
+      )
+    );
+    expect(usePredictionsStore.getState().builderFeeConsentedByAddress?.[second.address]).toBe(10);
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/predictions'));
+  });
+
   it('enforces $10 min notional on buys, restores initialPx across side toggles, approves builder fee, and localizes errors', async () => {
     mockOrderSearch = '?side=0&action=buy&px=0.64';
     act(() => {
@@ -247,7 +505,8 @@ describe('PredictionsOrderEntry', () => {
     });
     render(<PredictionsOrderEntry outcomeId={101} />);
 
-    // 10 * $0.60 = $6 < $10 -> blocks buy with min notional error
+    // The 10-share preset stays blocked below the $10 minimum.
+    fireEvent.click(screen.getByText('10 predictionsSharesUnit'));
     expect(screen.getByText('predictionsBelowMinNotionalError')).toBeInTheDocument();
     expect(screen.getByTestId('predictions-order-submit')).toBeDisabled();
 
@@ -293,6 +552,82 @@ describe('PredictionsOrderEntry', () => {
     expect(screen.getByTestId('predictions-order-submit')).toBeDisabled();
   });
 
+  it('distinguishes an order larger than visible depth from one with a high estimated price drift', async () => {
+    mockFetchMergedOrderBook.mockResolvedValueOnce({
+      outcomeId: 101,
+      yesCoin: '#1010',
+      time: 1,
+      yesBids: [],
+      yesAsks: [
+        { px: '0.5', sz: '12', n: 1 },
+        { px: '0.6', sz: '10', n: 1 }
+      ],
+      noBids: [],
+      noAsks: []
+    });
+    render(<PredictionsOrderEntry outcomeId={101} />);
+    const shares = screen.getByTestId('predictions-shares-input');
+    fireEvent.change(shares, { target: { value: '30' } });
+    await screen.findByText('predictionsLowDepthTitle');
+    expect(screen.getByText(/predictionsLowDepthBody:.*"filled":"22"/)).toBeInTheDocument();
+    expect(screen.queryByText('predictionsHighSlippageTitle')).not.toBeInTheDocument();
+
+    fireEvent.change(shares, { target: { value: '22' } });
+    expect(screen.queryByText('predictionsLowDepthTitle')).not.toBeInTheDocument();
+    expect(screen.getByText('predictionsHighSlippageTitle')).toBeInTheDocument();
+    expect(screen.getByText(/predictionsHighSlippageBody:.*"pct":"9\.1"/)).toBeInTheDocument();
+    expect(mockPlaceOrder).not.toHaveBeenCalled();
+  });
+
+  it('uses cached Spot cash when the balance list has no USDC row and offers the deposit route for a shortfall', async () => {
+    mockOrderSearch = '?side=0&action=buy&px=0.50';
+    const snapshot = usePredictionsStore.getState().burnerSnapshots[0]!;
+    act(() =>
+      usePredictionsStore.setState({
+        burnerSnapshots: {
+          0: { ...snapshot, spotUsdcUsd: '10', spotBalances: [{ coin: 'OTHER', token: 1, total: '500', hold: '20' }] }
+        }
+      })
+    );
+    render(<PredictionsOrderEntry outcomeId={101} />);
+    fireEvent.change(screen.getByTestId('predictions-shares-input'), { target: { value: '30' } });
+    await screen.findByText('predictionsInsufficientSpotTitle');
+    expect(screen.getByText(/"available":"\$10\.00"/)).toBeInTheDocument();
+    expect(screen.getByTestId('predictions-order-submit')).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'predictionsDeposit' }));
+    expect(navigate).toHaveBeenCalledWith('/predictions/deposit');
+    expect(mockPlaceOrder).not.toHaveBeenCalled();
+  });
+
+  it('restores a sell link from the hash and caps Max at the one unreserved share', async () => {
+    const previousUrl = window.location.href;
+    mockOrderSearch = '';
+    window.history.replaceState(null, '', '#/predictions/trade/101?side=0&action=sell&px=0.6');
+    try {
+      const snapshot = usePredictionsStore.getState().burnerSnapshots[0]!;
+      act(() =>
+        usePredictionsStore.setState({
+          activeBurnerIndex: 99,
+          burnerSnapshots: {
+            0: { ...snapshot, holdings: [{ ...snapshot.holdings[0]!, holdShares: '29', availableShares: '1' }] }
+          }
+        })
+      );
+      render(<PredictionsOrderEntry outcomeId={101} />);
+      expect(screen.getByTestId('predictions-limit-price-input')).toHaveValue(60);
+      expect(screen.getByText('predictionsSharesAvailableLabelOne')).toBeInTheDocument();
+      fireEvent.change(screen.getByTestId('predictions-shares-input'), { target: { value: '2' } });
+      expect(screen.getByText('predictionsInsufficientSharesError')).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('predictions-max-shares-btn'));
+      expect(screen.getByTestId('predictions-shares-input')).toHaveValue(1);
+      expect(screen.getByTestId('predictions-order-submit')).toBeEnabled();
+      expect(mockPlaceOrder).not.toHaveBeenCalled();
+      await waitFor(() => expect(mockFetchMergedOrderBook).toHaveBeenCalled());
+    } finally {
+      window.history.replaceState(null, '', previousUrl);
+    }
+  });
+
   it('rounds needed reservation UP and available cash DOWN across sub-cent insufficient-balance boundaries', async () => {
     mockOrderSearch = '?side=0&action=buy&px=0.50';
     mockRuntime = {
@@ -319,18 +654,18 @@ describe('PredictionsOrderEntry', () => {
     expect(screen.getByText('$10.01')).toBeInTheDocument();
   });
 
-  it('clamps extreme initialPx bounds, locks same-tick double submit, isolates post-commit refresh errors, and aborts stale account-switch/unmount writes', async () => {
-    // Low & high sub-cent initialPx clamp cleanly to [1, 99] on initial mount
+  it('preserves extreme initialPx values, locks same-tick double submit, isolates post-commit refresh errors, and aborts stale account-switch/unmount writes', async () => {
+    // Book prices near the venue limits seed their actual cents on mount.
     mockOrderSearch = '?side=0&action=buy&px=0.004';
     const lowView = render(<PredictionsOrderEntry outcomeId={101} />);
-    expect(screen.getByTestId('predictions-limit-price-input')).toHaveValue(1);
-    expect(screen.queryByText('predictionsInvalidLimitPrice')).not.toBeInTheDocument();
+    expect(screen.getByTestId('predictions-limit-price-input')).toHaveValue(0.4);
+    expect(screen.queryByText(/^predictionsInvalidLimitPrice/)).not.toBeInTheDocument();
     lowView.unmount();
 
     mockOrderSearch = '?side=0&action=buy&px=0.996';
     const highView = render(<PredictionsOrderEntry outcomeId={101} />);
-    expect(screen.getByTestId('predictions-limit-price-input')).toHaveValue(99);
-    expect(screen.queryByText('predictionsInvalidLimitPrice')).not.toBeInTheDocument();
+    expect(screen.getByTestId('predictions-limit-price-input')).toHaveValue(99.6);
+    expect(screen.queryByText(/^predictionsInvalidLimitPrice/)).not.toBeInTheDocument();
     highView.unmount();
 
     // Synchronous double detail-0 clicks on SwipeToConfirm submit once + isolate refreshSnapshot rejection
@@ -416,6 +751,179 @@ describe('PredictionsOrderEntry', () => {
     });
     expect(mockRefreshSnapshot).not.toHaveBeenCalled();
     expect(navigate).not.toHaveBeenCalled();
+
+    // Switching activeBurner while approveBuilderFee is pending blocks builder consent, placeOrder, refreshSnapshot, and navigate
+    jest.clearAllMocks();
+    act(() => {
+      usePredictionsStore.setState(prev => ({
+        ...prev,
+        burners: [
+          { index: 0, address: '0x1111111111111111111111111111111111111111', alias: 'Main', createdAt: 1 },
+          { index: 1, address: '0x3333333333333333333333333333333333333333', alias: 'Alt', createdAt: 2 }
+        ],
+        activeBurnerIndex: 0,
+        burnerSnapshots: {
+          ...prev.burnerSnapshots,
+          1: {
+            ...prev.burnerSnapshots[0]!,
+            burnerIndex: 1,
+            address: '0x3333333333333333333333333333333333333333'
+          }
+        },
+        builderFeeConsentedBps: 0,
+        builderFeeConsentedByAddress: {}
+      }));
+    });
+    let resolveBurnerApprove!: () => void;
+    mockApproveBuilderFee.mockImplementationOnce(
+      () =>
+        new Promise<void>(resolve => {
+          resolveBurnerApprove = resolve;
+        })
+    );
+    const burnerApproveView = render(<PredictionsOrderEntry outcomeId={101} />);
+    fireEvent.change(screen.getByTestId('predictions-shares-input'), { target: { value: '20' } });
+    const submit4 = screen.getByTestId('predictions-order-submit');
+    await waitFor(() => expect(submit4).toBeEnabled());
+    fireEvent.click(submit4, { detail: 0 });
+    await waitFor(() => expect(mockApproveBuilderFee).toHaveBeenCalledTimes(1));
+
+    act(() => {
+      usePredictionsStore.setState({ activeBurnerIndex: 1 });
+    });
+    await act(async () => {
+      resolveBurnerApprove();
+      await Promise.resolve();
+    });
+    expect(usePredictionsStore.getState().builderFeeConsentedByAddress).toEqual({});
+    expect(mockPlaceOrder).not.toHaveBeenCalled();
+    expect(mockRefreshSnapshot).not.toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
+    burnerApproveView.unmount();
+
+    // Switching activeBurner while placeOrder is pending skips refreshSnapshot and navigate
+    jest.clearAllMocks();
+    act(() => {
+      usePredictionsStore.setState({ activeBurnerIndex: 0, builderFeeConsentedBps: 10 });
+    });
+    let resolveBurnerPlace!: (res: { status: string }) => void;
+    mockPlaceOrder.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolveBurnerPlace = resolve;
+        })
+    );
+    const burnerPlaceView = render(<PredictionsOrderEntry outcomeId={101} />);
+    fireEvent.change(screen.getByTestId('predictions-shares-input'), { target: { value: '20' } });
+    const submit5 = screen.getByTestId('predictions-order-submit');
+    await waitFor(() => expect(submit5).toBeEnabled());
+    fireEvent.click(submit5, { detail: 0 });
+    await waitFor(() => expect(mockPlaceOrder).toHaveBeenCalledTimes(1));
+    act(() => {
+      usePredictionsStore.setState({ activeBurnerIndex: 1 });
+    });
+    await act(async () => {
+      resolveBurnerPlace({ status: 'ok' });
+      await Promise.resolve();
+    });
+    expect(mockRefreshSnapshot).not.toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
+    burnerPlaceView.unmount();
+
+    // Switching activeBurner while refreshSnapshot is pending suppresses navigate, and rejection while stale suppresses error UI
+    jest.clearAllMocks();
+    act(() => {
+      usePredictionsStore.setState({ activeBurnerIndex: 0, builderFeeConsentedBps: 10 });
+    });
+    let resolveBurnerRefresh!: () => void;
+    mockRefreshSnapshot.mockImplementationOnce(
+      () =>
+        new Promise<void>(resolve => {
+          resolveBurnerRefresh = resolve;
+        })
+    );
+    const burnerRefreshView = render(<PredictionsOrderEntry outcomeId={101} />);
+    fireEvent.change(screen.getByTestId('predictions-shares-input'), { target: { value: '20' } });
+    const submit6 = screen.getByTestId('predictions-order-submit');
+    await waitFor(() => expect(submit6).toBeEnabled());
+    fireEvent.click(submit6, { detail: 0 });
+    await waitFor(() => expect(mockRefreshSnapshot).toHaveBeenCalledTimes(1));
+    act(() => {
+      usePredictionsStore.setState({ activeBurnerIndex: 1 });
+    });
+    await act(async () => {
+      resolveBurnerRefresh();
+      await Promise.resolve();
+    });
+    expect(navigate).not.toHaveBeenCalled();
+    burnerRefreshView.unmount();
+
+    jest.clearAllMocks();
+    act(() => {
+      usePredictionsStore.setState({
+        activeBurnerIndex: 0,
+        builderFeeConsentedBps: 0,
+        builderFeeConsentedByAddress: {}
+      });
+    });
+    let rejectBurnerApprove!: (err: Error) => void;
+    mockApproveBuilderFee.mockImplementationOnce(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          rejectBurnerApprove = reject;
+        })
+    );
+    const burnerErrView = render(<PredictionsOrderEntry outcomeId={101} />);
+    fireEvent.change(screen.getByTestId('predictions-shares-input'), { target: { value: '20' } });
+    const submit7 = screen.getByTestId('predictions-order-submit');
+    await waitFor(() => expect(submit7).toBeEnabled());
+    fireEvent.click(submit7, { detail: 0 });
+    await waitFor(() => expect(mockApproveBuilderFee).toHaveBeenCalledTimes(1));
+    act(() => {
+      usePredictionsStore.setState({ activeBurnerIndex: 1 });
+    });
+    await act(async () => {
+      rejectBurnerApprove(new Error('network blip'));
+      await Promise.resolve();
+    });
+    expect(screen.queryByText('predictionsOrderSubmitFailed')).toBeNull();
+    burnerErrView.unmount();
+  });
+
+  it.each([false, true])('invalidates pending builder approval on deactivation (resumed: %s)', async resume => {
+    act(() => {
+      usePredictionsStore.setState({ builderFeeConsentedBps: 0, builderFeeConsentedByAddress: {} });
+    });
+    mockOrderSearch = '?side=0&action=buy&px=0.60';
+    let resolveApprove!: () => void;
+    mockApproveBuilderFee.mockImplementationOnce(
+      () =>
+        new Promise<void>(resolve => {
+          resolveApprove = resolve;
+        })
+    );
+    const page = (active: boolean) => (
+      <PageActiveContext.Provider value={active}>
+        <PredictionsOrderEntry outcomeId={101} />
+      </PageActiveContext.Provider>
+    );
+    const { rerender } = render(page(true));
+    fireEvent.change(screen.getByTestId('predictions-shares-input'), { target: { value: '20' } });
+    const submit = screen.getByTestId('predictions-order-submit');
+    await waitFor(() => expect(submit).toBeEnabled());
+    fireEvent.click(submit, { detail: 0 });
+    await waitFor(() => expect(mockApproveBuilderFee).toHaveBeenCalledTimes(1));
+
+    rerender(page(false));
+    if (resume) rerender(page(true));
+    await act(async () => {
+      resolveApprove();
+    });
+
+    expect(usePredictionsStore.getState().builderFeeConsentedByAddress).toEqual({});
+    expect(mockPlaceOrder).not.toHaveBeenCalled();
+    expect(mockRefreshSnapshot).not.toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
   });
 
   it('unsubscribes L2 orderBook WS on pageActive=false and re-fetches plus re-subscribes on resume (F33)', async () => {
@@ -444,5 +952,343 @@ describe('PredictionsOrderEntry', () => {
     await waitFor(() => expect(mockFetchMergedOrderBook).toHaveBeenCalledTimes(2));
     expect(mockSubscribeOutcomeBook).toHaveBeenCalledTimes(2);
     unmount();
+  });
+
+  it('approves ceiling fee while passing seasonal discounted fee on buy, hides pill on sell & maxBuilderFeeBps=0', async () => {
+    const prevConfig = mockRuntime.predictionsConfig;
+    mockOrderSearch = '?side=0&action=buy&px=0.60';
+    try {
+      // 1. maxBuilderFeeBps = 0 hides fee pill completely
+      mockRuntime = { ...mockRuntime, predictionsConfig: { ...BASE_RUNTIME_CONFIG, maxBuilderFeeBps: 0 } };
+      act(() => {
+        useRewardsStore.setState({
+          state: { feeTierId: 'gold', tierId: 'gold' } as any,
+          eligibility: { isMainnet: true } as any
+        });
+      });
+      const vZero = render(<PredictionsOrderEntry outcomeId={101} />);
+      expect(screen.queryByTestId('predictions-fee-tier-pill')).not.toBeInTheDocument();
+      vZero.unmount();
+
+      // 1b. maxBuilderFeeBps > 0 WITHOUT builderAddress hides fee pill & omits builder
+      mockRuntime = {
+        ...mockRuntime,
+        predictionsConfig: { ...BASE_RUNTIME_CONFIG, maxBuilderFeeBps: 5, builderAddress: undefined }
+      };
+      act(() => {
+        usePredictionsStore.setState({ builderFeeConsentedBps: 0, builderFeeConsentedByAddress: {} });
+      });
+      mockApproveBuilderFee.mockClear();
+      mockPlaceOrder.mockClear();
+      (navigate as jest.Mock).mockClear();
+
+      const vNoAddr = render(<PredictionsOrderEntry outcomeId={101} />);
+      expect(screen.queryByTestId('predictions-fee-tier-pill')).not.toBeInTheDocument();
+      fireEvent.change(screen.getByTestId('predictions-shares-input'), { target: { value: '25' } });
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('predictions-order-submit'), { detail: 0 });
+      });
+      await waitFor(() => expect(navigate).toHaveBeenCalledWith('/predictions'));
+      expect(mockPlaceOrder).toHaveBeenCalledWith(
+        expect.objectContaining({
+          isBuy: true,
+          builder: null
+        })
+      );
+      expect(mockApproveBuilderFee).not.toHaveBeenCalled();
+      vNoAddr.unmount();
+
+      // 2. maxBuilderFeeBps = 10 + Gold (-60%) -> approves ceiling 10 bps, submits effective 4 bps, shows pill
+      mockRuntime = { ...mockRuntime, predictionsConfig: { ...BASE_RUNTIME_CONFIG, maxBuilderFeeBps: 10 } };
+      act(() => {
+        usePredictionsStore.setState({ builderFeeConsentedBps: 0, builderFeeConsentedByAddress: {} });
+      });
+      mockApproveBuilderFee.mockClear();
+      mockPlaceOrder.mockClear();
+
+      const vGold = render(<PredictionsOrderEntry outcomeId={101} />);
+      expect(screen.getByTestId('predictions-fee-tier-pill')).toHaveTextContent('-60%');
+      fireEvent.change(screen.getByTestId('predictions-shares-input'), { target: { value: '25' } });
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('predictions-order-submit'), { detail: 0 });
+      });
+      await waitFor(() =>
+        expect(mockApproveBuilderFee).toHaveBeenCalledWith(
+          'testnet',
+          'mid1acct',
+          0,
+          expect.any(String),
+          BASE_RUNTIME_CONFIG.builderAddress,
+          10
+        )
+      );
+      await waitFor(() =>
+        expect(mockPlaceOrder).toHaveBeenCalledWith(
+          expect.objectContaining({
+            isBuy: true,
+            builder: { address: BASE_RUNTIME_CONFIG.builderAddress, feeBps: 4 }
+          })
+        )
+      );
+      vGold.unmount();
+
+      // 3. action === 'sell' hides fee pill and omits builder cleanly
+      mockOrderSearch = '?side=0&action=sell&px=0.60';
+      act(() => {
+        usePredictionsStore.setState({ builderFeeConsentedBps: 0, builderFeeConsentedByAddress: {} });
+      });
+      mockApproveBuilderFee.mockClear();
+      mockPlaceOrder.mockClear();
+      (navigate as jest.Mock).mockClear();
+
+      const vSell = render(<PredictionsOrderEntry outcomeId={101} />);
+      expect(screen.queryByTestId('predictions-fee-tier-pill')).not.toBeInTheDocument();
+      fireEvent.change(screen.getByTestId('predictions-shares-input'), { target: { value: '25' } });
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('predictions-order-submit'), { detail: 0 });
+      });
+      await waitFor(() => expect(navigate).toHaveBeenCalledWith('/predictions'));
+      expect(mockPlaceOrder).toHaveBeenCalledWith(
+        expect.objectContaining({
+          isBuy: false,
+          closeOnly: false,
+          builder: null
+        })
+      );
+      expect(mockApproveBuilderFee).not.toHaveBeenCalled();
+      vSell.unmount();
+
+      // 4. Obsidian with obsidianOmitsBuilder omits builder AND skips approveBuilderFee on unconsented burner
+      mockOrderSearch = '?side=0&action=buy';
+      mockRuntime.snapshot = { config: { rewards: { enabled: true, obsidianOmitsBuilder: true } } };
+      act(() => {
+        usePredictionsStore.setState({ builderFeeConsentedBps: 0, builderFeeConsentedByAddress: {} });
+        useRewardsStore.setState({
+          state: { feeTierId: 'obsidian', tierId: 'obsidian' } as any,
+          eligibility: { isMainnet: true } as any
+        });
+      });
+      mockApproveBuilderFee.mockClear();
+      mockPlaceOrder.mockClear();
+
+      const vObs = render(<PredictionsOrderEntry outcomeId={101} />);
+      fireEvent.change(screen.getByTestId('predictions-shares-input'), { target: { value: '25' } });
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('predictions-order-submit'), { detail: 0 });
+      });
+      await waitFor(() =>
+        expect(mockPlaceOrder).toHaveBeenCalledWith(
+          expect.objectContaining({
+            isBuy: true,
+            builder: null
+          })
+        )
+      );
+      expect(mockApproveBuilderFee).not.toHaveBeenCalled();
+      vObs.unmount();
+    } finally {
+      delete mockRuntime.snapshot;
+      mockRuntime = { ...mockRuntime, predictionsConfig: prevConfig };
+      useRewardsStore.getState().resetMemory();
+    }
+  });
+
+  const renderPredictionsPage = (active: boolean) => (
+    <PageActiveContext.Provider value={active}>
+      <PredictionsOrderEntry outcomeId={101} />
+    </PageActiveContext.Provider>
+  );
+
+  const armPredictionShares = async () => {
+    fireEvent.change(screen.getByTestId('predictions-shares-input'), { target: { value: '20' } });
+    await waitFor(() => expect(screen.getByTestId('predictions-order-submit')).toBeEnabled());
+  };
+
+  it('dispatches no approval or order when the page is already inactive', async () => {
+    mockOrderSearch = '?side=0&action=buy&px=0.60';
+    render(renderPredictionsPage(false));
+    await armPredictionShares();
+    fireEvent.click(screen.getByTestId('predictions-order-submit'), { detail: 0 });
+    expect(mockApproveBuilderFee).not.toHaveBeenCalled();
+    expect(mockPlaceOrder).not.toHaveBeenCalled();
+    expect(mockRefreshSnapshot).not.toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('passes the submission signal to the forced post-order refresh', async () => {
+    mockOrderSearch = '?side=0&action=buy&px=0.60';
+    render(<PredictionsOrderEntry outcomeId={101} />);
+    await armPredictionShares();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('predictions-order-submit'), { detail: 0 });
+    });
+    await waitFor(() => expect(mockRefreshSnapshot).toHaveBeenCalledWith(0, expect.any(AbortSignal), { force: true }));
+    expect(mockRefreshSnapshot.mock.calls.at(-1)?.[1].aborted).toBe(false);
+    expect(navigate).toHaveBeenCalledWith('/predictions');
+  });
+
+  it('stops consent, placement, refresh, navigation, and errors when approval is invalidated by page inactivity', async () => {
+    mockOrderSearch = '?side=0&action=buy&px=0.60';
+    act(() => {
+      usePredictionsStore.setState({ builderFeeConsentedBps: 0, builderFeeConsentedByAddress: {} });
+    });
+    let resolveApprove!: () => void;
+    mockApproveBuilderFee.mockImplementationOnce(
+      () =>
+        new Promise<void>(resolve => {
+          resolveApprove = resolve;
+        })
+    );
+    const { rerender } = render(renderPredictionsPage(true));
+    await armPredictionShares();
+    fireEvent.click(screen.getByTestId('predictions-order-submit'), { detail: 0 });
+    await waitFor(() => expect(mockApproveBuilderFee).toHaveBeenCalledTimes(1));
+    rerender(renderPredictionsPage(false));
+    rerender(renderPredictionsPage(true));
+    await act(async () => {
+      resolveApprove();
+      await Promise.resolve();
+    });
+    expect(usePredictionsStore.getState().builderFeeConsentedByAddress).toEqual({});
+    expect(mockPlaceOrder).not.toHaveBeenCalled();
+    expect(mockRefreshSnapshot).not.toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
+    expect(screen.queryByText('predictionsOrderSubmitFailed')).not.toBeInTheDocument();
+  });
+
+  it('keeps the next pre-placeOrder submission locked when an older approval settles', async () => {
+    mockOrderSearch = '?side=0&action=buy&px=0.60';
+    act(() => {
+      usePredictionsStore.setState({ builderFeeConsentedBps: 0, builderFeeConsentedByAddress: {} });
+    });
+    let resolveFirst!: () => void;
+    let resolveSecond!: () => void;
+    mockApproveBuilderFee
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>(resolve => {
+            resolveFirst = resolve;
+          })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>(resolve => {
+            resolveSecond = resolve;
+          })
+      );
+    const { rerender } = render(renderPredictionsPage(true));
+    await armPredictionShares();
+    fireEvent.click(screen.getByTestId('predictions-order-submit'), { detail: 0 });
+    await waitFor(() => expect(mockApproveBuilderFee).toHaveBeenCalledTimes(1));
+
+    rerender(renderPredictionsPage(false));
+    rerender(renderPredictionsPage(true));
+    fireEvent.click(screen.getByTestId('predictions-order-submit'), { detail: 0 });
+    await waitFor(() => expect(mockApproveBuilderFee).toHaveBeenCalledTimes(2));
+
+    await act(async () => {
+      resolveFirst();
+      await Promise.resolve();
+    });
+    expect(usePredictionsStore.getState().builderFeeConsentedByAddress).toEqual({});
+    expect(mockPlaceOrder).not.toHaveBeenCalled();
+    expect(mockRefreshSnapshot).not.toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
+    expect(screen.queryByText('predictionsOrderSubmitFailed')).not.toBeInTheDocument();
+    expect(screen.getByTestId('flow-spinner')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('predictions-order-submit'), { detail: 0 });
+    expect(mockApproveBuilderFee).toHaveBeenCalledTimes(2);
+    expect(mockPlaceOrder).not.toHaveBeenCalled();
+
+    await act(async () => {
+      resolveSecond();
+    });
+    await waitFor(() => expect(mockPlaceOrder).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByTestId('flow-spinner')).not.toBeInTheDocument());
+  });
+
+  it('holds a dispatched order across deactivation and lets the next owner submit after the venue responds', async () => {
+    mockOrderSearch = '?side=0&action=buy&px=0.60';
+    let resolvePlace!: (value: { status: string }) => void;
+    mockPlaceOrder.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolvePlace = resolve;
+        })
+    );
+    const { rerender } = render(renderPredictionsPage(true));
+    await armPredictionShares();
+    fireEvent.click(screen.getByTestId('predictions-order-submit'), { detail: 0 });
+    await waitFor(() => expect(mockPlaceOrder).toHaveBeenCalledTimes(1));
+
+    rerender(renderPredictionsPage(false));
+    rerender(renderPredictionsPage(true));
+    fireEvent.click(screen.getByTestId('predictions-order-submit'), { detail: 0 });
+    expect(mockPlaceOrder).toHaveBeenCalledTimes(1);
+    expect(mockRefreshSnapshot).not.toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
+    expect(screen.getByTestId('flow-spinner')).toBeInTheDocument();
+
+    await act(async () => {
+      resolvePlace({ status: 'ok' });
+      await Promise.resolve();
+    });
+    expect(mockPlaceOrder).toHaveBeenCalledTimes(1);
+    expect(mockRefreshSnapshot).not.toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
+    expect(screen.queryByText('predictionsOrderSubmitFailed')).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByTestId('flow-spinner')).not.toBeInTheDocument());
+
+    let resolveNext!: (value: { status: string }) => void;
+    mockPlaceOrder.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolveNext = resolve;
+        })
+    );
+    fireEvent.click(screen.getByTestId('predictions-order-submit'), { detail: 0 });
+    await waitFor(() => expect(mockPlaceOrder).toHaveBeenCalledTimes(2));
+    expect(screen.getByTestId('flow-spinner')).toBeInTheDocument();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    fireEvent.click(screen.getByTestId('predictions-order-submit'), { detail: 0 });
+    expect(mockPlaceOrder).toHaveBeenCalledTimes(2);
+    expect(mockApproveBuilderFee).not.toHaveBeenCalled();
+    expect(screen.getByTestId('flow-spinner')).toBeInTheDocument();
+
+    await act(async () => {
+      resolveNext({ status: 'ok' });
+    });
+    await waitFor(() => expect(mockRefreshSnapshot).toHaveBeenCalledWith(0, expect.any(AbortSignal), { force: true }));
+    expect(navigate).toHaveBeenCalledWith('/predictions');
+    await waitFor(() => expect(screen.queryByTestId('flow-spinner')).not.toBeInTheDocument());
+  });
+
+  it('shows Skeleton while prefs hydrate and enforces fail-closed onboarding on Buy when terms are unaccepted', async () => {
+    act(() => {
+      usePredictionsStore.setState({
+        acceptedTermsVersion: undefined,
+        prefsScopeKey: TEST_PREFS_SCOPE_KEY,
+        prefsHydratedScopeKey: null
+      });
+    });
+
+    render(<PredictionsOrderEntry outcomeId={101} />);
+    expect(screen.getByTestId('predictions-order-loading')).toBeInTheDocument();
+    expect(screen.queryByTestId('predictions-onboarding')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('predictions-order-submit')).not.toBeInTheDocument();
+
+    await act(() => hydrateUnacceptedTerms());
+
+    expect(screen.getByTestId('predictions-onboarding')).toBeInTheDocument();
+    expect(screen.queryByTestId('predictions-order-submit')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('predictions-onboarding-consent'));
+    expect(screen.queryByTestId('predictions-order-submit')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('predictions-onboarding-continue'));
+    expect(screen.queryByTestId('predictions-onboarding')).not.toBeInTheDocument();
+    expect(screen.getByTestId('predictions-order-submit')).toBeInTheDocument();
   });
 });

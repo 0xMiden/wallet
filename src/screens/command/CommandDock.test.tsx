@@ -38,15 +38,18 @@ test('moves a single decorative selection pill without replacing dock buttons', 
   expect(screen.queryByTestId('command-dock-highlight')).not.toBeInTheDocument();
 });
 
-test('the five Command shortcuts show decorative icons and retain their original routes', () => {
+test('the six Command shortcuts including Markets keep max-w-[38rem] and retain their routes', () => {
   render(<CommandDock />);
-  const dock = within(screen.getByRole('navigation', { name: 'commandActions' }));
-  expect(dock.getAllByRole('button')).toHaveLength(5);
+  const nav = screen.getByRole('navigation', { name: 'commandActions' });
+  expect(nav).toHaveClass('max-w-[38rem]');
+  const dock = within(nav);
+  expect(dock.getAllByRole('button')).toHaveLength(6);
   for (const [name, path] of [
     ['send', '/send'],
     ['receive', '/receive'],
     ['swap', '/swap'],
     ['earn', '/earn'],
+    ['markets', '/markets'],
     ['commandBridge', '/bridge/deposit']
   ]) {
     const button = dock.getByRole('button', { name });
@@ -56,31 +59,12 @@ test('the five Command shortcuts show decorative icons and retain their original
   }
 });
 
-test('shows the Perps shortcut as the 6th dock button with max-w-[34rem] when Perps is enabled', () => {
-  mockCanOpenPerps = true;
-  render(<CommandDock activeAction="perps" />);
-  const nav = screen.getByRole('navigation', { name: 'commandActions' });
-  expect(nav).toHaveClass('max-w-[34rem]');
-  const dock = within(nav);
-  expect(dock.getAllByRole('button')).toHaveLength(6);
-
-  const perpsButton = dock.getByRole('button', { name: 'perps' });
-  expect(perpsButton).toHaveAttribute('aria-current', 'page');
-  fireEvent.click(perpsButton);
-  expect(navigate).toHaveBeenLastCalledWith('/perps');
-});
-
-test('widens Command dock to max-w-[44rem] only when all 7 actions including Predictions are shown', () => {
-  mockCanOpenPerps = true;
-  mockCanOpenPredictions = true;
-  render(<CommandDock activeAction="predictions" />);
-  const nav = screen.getByRole('navigation', { name: 'commandActions' });
-  expect(nav).toHaveClass('max-w-[44rem]');
-  const dock = within(nav);
-  expect(dock.getAllByRole('button')).toHaveLength(7);
-
-  const predButton = dock.getByRole('button', { name: 'commandPredictions' });
-  expect(predButton).toHaveAttribute('aria-current', 'page');
-  fireEvent.click(predButton);
-  expect(navigate).toHaveBeenLastCalledWith('/predictions');
-});
+test.each(['markets', 'perps', 'predictions'] as const)(
+  'highlights the Markets dock button when activeAction is %s',
+  activeAction => {
+    render(<CommandDock activeAction={activeAction} />);
+    const dock = within(screen.getByRole('navigation', { name: 'commandActions' }));
+    const marketsButton = dock.getByRole('button', { name: 'markets' });
+    expect(marketsButton).toHaveAttribute('aria-current', 'page');
+  }
+);

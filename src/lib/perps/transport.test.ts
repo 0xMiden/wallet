@@ -77,6 +77,36 @@ describe('perps transport', () => {
     await expect(p).rejects.toThrow(PerpsError);
   });
 
+  it('retries a read after a network failure or HTTP timeout and accepts an empty response', async () => {
+    const fetchImpl = jest
+      .fn<Promise<Response>, Parameters<typeof fetch>>()
+      .mockRejectedValueOnce(new Error('Failed to fetch'))
+      .mockResolvedValueOnce(jsonRes('', 408))
+      .mockResolvedValueOnce(jsonRes('', 204));
+
+    await expect(
+      postPerpsJson('https://hl.test/info', { type: 'allMids' }, { retryable: true, fetchImpl, baseBackoffMs: 1 })
+    ).resolves.toBeNull();
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+  });
+
+  it('does not make another request after an abort received while reading a retryable response', async () => {
+    const abort = new AbortController();
+    const response = {
+      ...jsonRes('rate limit', 429),
+      text: async () => {
+        abort.abort();
+        return 'rate limit';
+      }
+    };
+    const fetchImpl = jest.fn(async () => response);
+
+    await expect(
+      postPerpsJson('https://hl.test/info', {}, { retryable: true, fetchImpl, signal: abort.signal })
+    ).rejects.toThrow('Request aborted');
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
   it('invokes onBeforeFetch immediately before fetchImpl and skips it when preflight fails or aborted', async () => {
     const events: string[] = [];
     const onBeforeFetch = jest.fn(() => events.push('beforeFetch'));

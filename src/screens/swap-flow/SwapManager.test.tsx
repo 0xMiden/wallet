@@ -2,8 +2,10 @@ import React from 'react';
 
 import { render, screen, fireEvent, act, cleanup, waitFor } from '@testing-library/react';
 
+import { PageActiveContext } from 'app/layouts/page-active';
 import { CommandFlowBackProvider, FlowPresentationProvider } from 'components/flow/FlowPresentation';
 import { SpendingLimitChallengeProps } from 'components/SpendingLimitChallenge';
+import { resolveSwapQueryPair } from 'lib/markets/swap-query';
 import { probeHardwareProtector } from 'lib/miden/back/protector-probe';
 import { applyOverrideFor } from 'lib/miden/metadata/overrides';
 import { SpendingLimitAuthorization } from 'lib/miden/spending-limits/types';
@@ -31,6 +33,8 @@ const mockTokenC = { symbol: 'CCC', faucetId: 'faucet-C', decimals: 8 };
 // Mutable module-level state driven per test (all `mock`-prefixed for hoisting).
 let mockRenderedRoutes: Array<{ name: string }>;
 let mockPathname = '/swap';
+let mockSearch = '';
+let mockHistoryPosition = 1;
 let mockNav: { navigateTo: jest.Mock; goBack: jest.Mock; cardStack: Array<{ name: string }> };
 let mockBackHandler: (() => boolean) | null;
 let mockWalletState: {
@@ -97,6 +101,18 @@ const mockConfirmSensitive = jest.fn().mockResolvedValue(true);
 const mockFormatBigInt = jest.fn((amount: bigint, _decimals: number) => amount.toString());
 const mockStringToBigInt = jest.fn((str: string, _decimals: number) => BigInt(Math.trunc(Number(str) || 0)));
 const mockInitiateSwap = jest.fn().mockResolvedValue('tx-1');
+/** The arguments of the usual 10 AAA for 5 BBB order, public since private swap orders are off by default. */
+const PUBLIC_SWAP_ARGS = ['pk-1', 'faucet-A', 10n, 'faucet-B', 5n, false, 120, true, 5, undefined, 'public'] as const;
+// Private swap orders are off unless a test turns them on; the solver's gate is open unless a test closes it.
+const mockPrivateOrdersEnabled = jest.fn(() => false);
+jest.mock('lib/remote-config/values', () => ({
+  ...jest.requireActual('lib/remote-config/values'),
+  getPrivateSwapOrdersEnabled: () => mockPrivateOrdersEnabled()
+}));
+const mockFetchOrdersOpen = jest.fn();
+jest.mock('lib/miden/swap/solver-orders', () => ({
+  fetchOrdersOpen: () => mockFetchOrdersOpen()
+}));
 const mockVaultPreflight = jest.fn().mockResolvedValue(undefined);
 jest.mock('lib/miden/swap/balance', () => ({
   assertSwapVaultBalance: (...args: unknown[]) => mockVaultPreflight(...args)
@@ -134,14 +150,21 @@ jest.mock('react-i18next', () => ({
 
 // Most controller tests expose both steps via a lightweight navigator; review Back uses the real stack.
 let mockRealNavigator = false;
+let mockImmediateNavigationView = false;
 jest.mock('components/Navigator', () => {
   const actual = jest.requireActual<typeof import('components/Navigator')>('components/Navigator');
+  const ImmediateNavigationView = ({ renderRoute }: React.ComponentProps<typeof actual.Navigator>) => {
+    const { activeRoute, activeIndex } = actual.useNavigator();
+    return activeRoute ? renderRoute(activeRoute, activeIndex) : null;
+  };
   return {
     useNavigator: () => (mockRealNavigator ? actual.useNavigator() : mockNav),
     NavigatorProvider: (props: React.ComponentProps<typeof actual.NavigatorProvider>) =>
       mockRealNavigator ? <actual.NavigatorProvider {...props} /> : <>{props.children}</>,
     Navigator: (props: React.ComponentProps<typeof actual.Navigator>) =>
-      mockRealNavigator ? (
+      mockImmediateNavigationView ? (
+        <ImmediateNavigationView {...props} />
+      ) : mockRealNavigator ? (
         <actual.Navigator {...props} />
       ) : (
         mockRenderedRoutes.map((route, index) => (
@@ -158,11 +181,16 @@ jest.mock('components/Navigator', () => {
 let mockRealSwapDisplays = false;
 let mockRealSwapAmounts = false;
 let mockLastSwapOfferChange: ((amount: string) => void) | undefined;
+const mockCommittedSwapAmounts = jest.fn();
 jest.mock('./SwapAmounts', () => {
   const { AmountInput } = jest.requireActual<typeof import('components/AmountInput')>('components/AmountInput');
   return {
     SwapAmounts: (props: import('./SwapAmounts').SwapAmountsProps) => {
       mockLastSwapOfferChange = props.onOfferAmountChange;
+      const { offerAmount, requestAmount, requestToken } = props;
+      React.useLayoutEffect(() => {
+        mockCommittedSwapAmounts(requestToken.symbol, offerAmount, requestAmount);
+      }, [offerAmount, requestAmount, requestToken.symbol]);
       return (
         <div data-testid="swap-amounts">
           {mockRealSwapAmounts &&
@@ -172,6 +200,7 @@ jest.mock('./SwapAmounts', () => {
           <span data-testid="sa-offer-balance">{String(props.offerBalance)}</span>
           <span data-testid="sa-offer-amount">{props.offerAmount}</span>
           <span data-testid="sa-request-amount">{props.requestAmount}</span>
+          <span data-testid="sa-request-edited">{String(Boolean(props.requestEdited))}</span>
           <span data-testid="sa-can-proceed">{String(props.canProceed)}</span>
           <span data-testid="sa-status">{props.statusMessage ?? ''}</span>
           <span data-testid="sa-status-error">{String(props.statusIsError)}</span>
@@ -221,6 +250,9 @@ jest.mock('./ReviewSwap', () => ({
         />
         <button data-testid="rs-auto-consume" onClick={() => props.onAutoConsumeChange(!props.autoConsume)}>
           {String(props.autoConsume)}
+        </button>
+        <button data-testid="rs-order-type-public" onClick={() => props.onOrderTypeChange('public')}>
+          {props.orderType}
         </button>
         <span data-testid="rs-submit-error">{props.submitError ?? ''}</span>
         <button data-testid="rs-go-back" onClick={props.onGoBack} />
@@ -431,11 +463,16 @@ jest.mock('lib/store', () => ({
   )
 }));
 
+jest.mock('lib/markets/swap-query', () => {
+  const actual = jest.requireActual<typeof import('lib/markets/swap-query')>('lib/markets/swap-query');
+  return { ...actual, resolveSwapQueryPair: jest.fn(actual.resolveSwapQueryPair) };
+});
+
 jest.mock('lib/woozie', () => ({
   navigate: (...args: unknown[]) => mockNavigate(...args),
   // The swap flow only reports while its route is showing, because the home
   // carousel keeps this screen mounted the whole time the wallet is open.
-  useLocation: () => ({ pathname: mockPathname }),
+  useLocation: () => ({ pathname: mockPathname, search: mockSearch, historyPosition: mockHistoryPosition }),
   HistoryAction: { Push: 'push', Replace: 'replace' }
 }));
 
@@ -496,10 +533,13 @@ const quoteAt = (
 beforeEach(() => {
   mockRealSwapRegistry = false;
   mockRealNavigator = false;
+  mockImmediateNavigationView = false;
   mockLastSwapOfferChange = undefined;
   jest.requireActual<typeof import('lib/miden/swap/tokens')>('lib/miden/swap/tokens')._setSwapTokensForTest(undefined);
   jest.clearAllMocks();
   mockVaultPreflight.mockReset().mockResolvedValue(undefined);
+  mockPrivateOrdersEnabled.mockReturnValue(false);
+  mockFetchOrdersOpen.mockReset().mockResolvedValue({ open: true });
   _resetNormalizedFaucetIdsForTest();
 
   mockNetworkScope = 'testnet|rpc';
@@ -507,6 +547,8 @@ beforeEach(() => {
   mockNativeFaucetId = 'MIDEN-ID';
   mockRenderedRoutes = [{ name: 'SwapAmounts' }, { name: 'ReviewSwap' }];
   mockPathname = '/swap';
+  mockSearch = '';
+  mockHistoryPosition = 1;
   swapFlowHandles.length = 0;
   mockBeginFlow.mockClear();
   mockNav = { navigateTo: jest.fn(), goBack: jest.fn(), cardStack: [{ name: 'SwapAmounts' }] };
@@ -634,6 +676,25 @@ const breachAssessment = (overrides: Record<string, unknown> = {}) => ({
 });
 
 describe('SwapFlow / SwapManager', () => {
+  it('selects a paired receive token when the mounted Swap flow opens an alert route', () => {
+    mockPathname = '/';
+    const { rerender } = render(<SwapFlow />);
+    expect(screen.getByTestId('sa-request-token')).toHaveTextContent('BBB');
+    mockPathname = '/swap';
+    mockSearch = '?to=faucet-C';
+    rerender(<SwapFlow />);
+    expect(screen.getByTestId('sa-offer-token')).toHaveTextContent('AAA');
+    expect(screen.getByTestId('sa-request-token')).toHaveTextContent('CCC');
+  });
+
+  it('keeps an in-progress swap when an alert requests another receive token', () => {
+    const { rerender } = render(<SwapFlow />);
+    setOffer('10');
+    mockSearch = '?to=faucet-C';
+    rerender(<SwapFlow />);
+    expect(screen.getByTestId('sa-request-token')).toHaveTextContent('BBB');
+  });
+
   it('opens the Command token picker without installing a changing Back handler', () => {
     render(
       <CommandFlowBackProvider>
@@ -665,7 +726,19 @@ describe('SwapFlow / SwapManager', () => {
     expect(screen.getByTestId('rs-request-amount')).toHaveTextContent('9');
     expect(mockVaultPreflight).not.toHaveBeenCalled();
     await act(async () => fireEvent.click(screen.getByTestId('rs-submit')));
-    expect(mockInitiateSwap).toHaveBeenCalledWith('pk-1', 'faucet-A', 10n, 'faucet-B', 9n, false, 120, true, 5);
+    expect(mockInitiateSwap).toHaveBeenCalledWith(
+      'pk-1',
+      'faucet-A',
+      10n,
+      'faucet-B',
+      9n,
+      false,
+      120,
+      true,
+      5,
+      undefined,
+      'public'
+    );
   });
 
   it('requires a second review activation when fresh solver terms differ from the Command review', async () => {
@@ -1969,7 +2042,19 @@ describe('SwapFlow / SwapManager', () => {
       expect(mockWalletState.assessSpendingLimit).toHaveBeenCalledTimes(1);
       await act(async () => confirm(true));
       expect(mockInitiateSwap).toHaveBeenCalledTimes(1);
-      expect(mockInitiateSwap).toHaveBeenCalledWith('pk-1', 'faucet-C', 10n, 'faucet-B', 5n, false, 120, true, 5);
+      expect(mockInitiateSwap).toHaveBeenCalledWith(
+        'pk-1',
+        'faucet-C',
+        10n,
+        'faucet-B',
+        5n,
+        false,
+        120,
+        true,
+        5,
+        undefined,
+        'public'
+      );
       expect(swapFlow().complete).toHaveBeenCalledTimes(1);
       expect(swapFlow().cancel).not.toHaveBeenCalled();
       expect(screen.getByTestId('sa-offer-token')).toHaveTextContent('AAA');
@@ -2072,7 +2157,8 @@ describe('SwapFlow / SwapManager', () => {
         120,
         true,
         5,
-        expect.objectContaining({ id: 'authorization-1' })
+        expect.objectContaining({ id: 'authorization-1' }),
+        'public'
       );
       expect(screen.getByTestId('review-swap')).toHaveAttribute('data-submitting', 'true');
       expect(swapFlow().cancel).not.toHaveBeenCalled();
@@ -2157,7 +2243,9 @@ describe('SwapFlow / SwapManager', () => {
         false,
         120,
         true,
-        undefined
+        undefined,
+        undefined,
+        'public'
       );
     });
 
@@ -2183,7 +2271,9 @@ describe('SwapFlow / SwapManager', () => {
         false,
         120,
         true,
-        undefined
+        undefined,
+        undefined,
+        'public'
       );
     });
   });
@@ -2356,7 +2446,9 @@ describe('SwapFlow / SwapManager', () => {
     renderFlow();
     setOffer('10');
     fireEvent.click(screen.getByTestId('sa-confirm'));
-    expect(mockNav.navigateTo).toHaveBeenCalledWith('ReviewSwap');
+    expect(mockNav.navigateTo).toHaveBeenCalledTimes(1);
+    expect(mockNav.navigateTo).toHaveBeenCalledWith('ReviewSwap', expect.any(Function));
+    expect(mockNav.navigateTo.mock.calls[0][1]()).toBe(true);
   });
 
   it('goes back from the review step', () => {
@@ -2376,7 +2468,19 @@ describe('SwapFlow / SwapManager', () => {
         fireEvent.click(screen.getByTestId('rs-submit'));
       });
 
-      expect(mockInitiateSwap).toHaveBeenCalledWith('pk-1', 'faucet-A', 10n, 'faucet-B', 5n, false, 300, false, 5);
+      expect(mockInitiateSwap).toHaveBeenCalledWith(
+        'pk-1',
+        'faucet-A',
+        10n,
+        'faucet-B',
+        5n,
+        false,
+        300,
+        false,
+        5,
+        undefined,
+        'public'
+      );
       expect(mockWalletState.assessSpendingLimit).toHaveBeenCalledWith('pk-1', [{ faucetId: 'faucet-A', amount: 10n }]);
     });
 
@@ -2409,7 +2513,7 @@ describe('SwapFlow / SwapManager', () => {
       expect(screen.getByTestId('rs-request-amount')).toHaveTextContent('5');
 
       await act(async () => settle(undefined));
-      expect(mockInitiateSwap).toHaveBeenCalledWith('pk-1', 'faucet-A', 10n, 'faucet-B', 5n, false, 120, true, 5);
+      expect(mockInitiateSwap).toHaveBeenCalledWith(...PUBLIC_SWAP_ARGS);
     });
 
     it('holds the rate and fill time with the amount while a press is in flight, then follows the quote', async () => {
@@ -2497,7 +2601,8 @@ describe('SwapFlow / SwapManager', () => {
           id: 'authorization-1',
           accountId: 'pk-1',
           revision: 'revision-1'
-        })
+        }),
+        'public'
       );
       expect(mockConfirmSensitive).not.toHaveBeenCalled();
     });
@@ -2872,7 +2977,19 @@ describe('SwapFlow / SwapManager', () => {
       });
 
       expect(mockWalletState.setLastCompletedTxHash).toHaveBeenCalledWith(null);
-      expect(mockInitiateSwap).toHaveBeenCalledWith('pk-1', 'faucet-A', 10n, 'faucet-B', 5n, true, 120, true, 5);
+      expect(mockInitiateSwap).toHaveBeenCalledWith(
+        'pk-1',
+        'faucet-A',
+        10n,
+        'faucet-B',
+        5n,
+        true,
+        120,
+        true,
+        5,
+        undefined,
+        'public'
+      );
       expect(mockRequestSWProcessing).toHaveBeenCalled();
       expect(mockNavigate).toHaveBeenCalledWith('/generating-transaction/tx%20123', 'replace');
       expect(screen.getByTestId('rs-submit-error')).toHaveTextContent('');
@@ -3182,7 +3299,8 @@ describe('SwapFlow / SwapManager', () => {
         120,
         true,
         5,
-        expect.objectContaining({ revision: 'revision-1' })
+        expect.objectContaining({ revision: 'revision-1' }),
+        'public'
       );
     });
 
@@ -3220,7 +3338,8 @@ describe('SwapFlow / SwapManager', () => {
         120,
         true,
         5,
-        expect.objectContaining({ revision: 'revision-2' })
+        expect.objectContaining({ revision: 'revision-2' }),
+        'public'
       );
     });
 
@@ -3263,6 +3382,94 @@ describe('SwapFlow / SwapManager', () => {
     });
   });
 
+  describe('private swap orders', () => {
+    const submit = async () => {
+      renderFlow();
+      setOffer('10');
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('rs-submit'));
+      });
+    };
+
+    it('places a public order and reads no solver gate while the feature is off', async () => {
+      await submit();
+      expect(mockFetchOrdersOpen).not.toHaveBeenCalled();
+      expect(mockInitiateSwap).toHaveBeenCalledWith(...PUBLIC_SWAP_ARGS);
+    });
+
+    it('places a private order by default once the gate answers open just before the queue', async () => {
+      mockPrivateOrdersEnabled.mockReturnValue(true);
+      await submit();
+      expect(mockFetchOrdersOpen).toHaveBeenCalledTimes(1);
+      expect(mockFetchOrdersOpen.mock.invocationCallOrder[0]).toBeLessThan(
+        mockInitiateSwap.mock.invocationCallOrder[0]!
+      );
+      expect(mockInitiateSwap).toHaveBeenCalledWith(...PUBLIC_SWAP_ARGS.slice(0, 10), 'private');
+    });
+
+    it('places a public order when the user picks Public', async () => {
+      mockPrivateOrdersEnabled.mockReturnValue(true);
+      renderFlow();
+      setOffer('10');
+      expect(screen.getByTestId('rs-order-type-public')).toHaveTextContent('private');
+      fireEvent.click(screen.getByTestId('rs-order-type-public'));
+      expect(screen.getByTestId('rs-order-type-public')).toHaveTextContent('public');
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('rs-submit'));
+      });
+      expect(mockInitiateSwap).toHaveBeenCalledWith(...PUBLIC_SWAP_ARGS);
+    });
+
+    it('places a public order and reads no gate while the gate is closed', async () => {
+      mockPrivateOrdersEnabled.mockReturnValue(true);
+      mockFetchOrdersOpen.mockResolvedValue({ open: false, reason: 'maintenance' });
+      renderFlow();
+      setOffer('10');
+      fireEvent.click(screen.getByTestId('rs-order-type-public'));
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('rs-submit'));
+      });
+      expect(mockFetchOrdersOpen).not.toHaveBeenCalled();
+      expect(mockInitiateSwap).toHaveBeenCalledWith(...PUBLIC_SWAP_ARGS);
+    });
+
+    it('re-checks the pair after the gate read', async () => {
+      mockPrivateOrdersEnabled.mockReturnValue(true);
+      let answer: (value: { open: boolean }) => void = () => undefined;
+      mockFetchOrdersOpen.mockReturnValue(new Promise<{ open: boolean }>(resolve => (answer = resolve)));
+      const { rerender } = renderFlow();
+      setOffer('10');
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('rs-submit'));
+      });
+      expect(mockFetchOrdersOpen).toHaveBeenCalledTimes(1);
+      // The solver drops the pair while the gate read is open. Both tokens stay listed, so the review stays.
+      mockSolverPairs = [['faucet-A', 'faucet-C']];
+      rerender(<SwapFlow />);
+      await act(async () => answer({ open: true }));
+      expect(mockInitiateSwap).not.toHaveBeenCalled();
+      expect(screen.getByTestId('rs-submit-error')).toHaveTextContent('swapPairNotListed');
+      expect(screen.getByTestId('review-swap')).toHaveAttribute('data-submitting', 'false');
+    });
+
+    it('queues nothing and says swaps are paused when the gate closed before the confirm', async () => {
+      mockPrivateOrdersEnabled.mockReturnValue(true);
+      mockFetchOrdersOpen.mockResolvedValue({ open: false, reason: 'maintenance' });
+      await submit();
+      expect(mockInitiateSwap).not.toHaveBeenCalled();
+      expect(screen.getByTestId('rs-submit-error')).toHaveTextContent('swapsPaused');
+      expect(screen.getByTestId('review-swap')).toHaveAttribute('data-submitting', 'false');
+    });
+
+    it('treats a failed gate read as closed', async () => {
+      mockPrivateOrdersEnabled.mockReturnValue(true);
+      mockFetchOrdersOpen.mockRejectedValue(new Error('offline'));
+      await submit();
+      expect(mockInitiateSwap).not.toHaveBeenCalled();
+      expect(screen.getByTestId('rs-submit-error')).toHaveTextContent('swapsPaused');
+    });
+  });
+
   describe('pre-submit check', () => {
     // As the real hook does, a `quoteNow` answer lands in the hook's state as well as in the caller's hands.
     const quoteNowAnswers = (quote: NonNullable<typeof mockSwapQuoteResult.quote>) =>
@@ -3283,7 +3490,7 @@ describe('SwapFlow / SwapManager', () => {
       expect(mockQuoteNow.mock.invocationCallOrder[0]).toBeLessThan(
         mockWalletState.assessSpendingLimit.mock.invocationCallOrder[0]!
       );
-      expect(mockInitiateSwap).toHaveBeenCalledWith('pk-1', 'faucet-A', 10n, 'faucet-B', 5n, false, 120, true, 5);
+      expect(mockInitiateSwap).toHaveBeenCalledWith(...PUBLIC_SWAP_ARGS);
     });
 
     it('requires renewed Command review when a partial fill becomes settlement-delayed at the same price', async () => {
@@ -3317,7 +3524,7 @@ describe('SwapFlow / SwapManager', () => {
       await act(async () => fireEvent.click(screen.getByTestId('rs-submit')));
       expect(mockVaultPreflight).toHaveBeenCalledTimes(1);
       expect(mockInitiateSwap).toHaveBeenCalledTimes(1);
-      expect(mockInitiateSwap).toHaveBeenCalledWith('pk-1', 'faucet-A', 10n, 'faucet-B', 5n, false, 120, true, 5);
+      expect(mockInitiateSwap).toHaveBeenCalledWith(...PUBLIC_SWAP_ARGS);
     });
 
     it('keeps a Command partial review valid when only invisible solver quantities and timestamps change', async () => {
@@ -3571,7 +3778,19 @@ describe('SwapFlow / SwapManager', () => {
         fireEvent.click(screen.getByTestId('rs-submit'));
       });
     const expectTheBuiltAskSent = () =>
-      expect(mockInitiateSwap).toHaveBeenLastCalledWith('pk-1', 'faucet-A', 10n, 'faucet-B', 5n, false, 120, true, 5);
+      expect(mockInitiateSwap).toHaveBeenLastCalledWith(
+        'pk-1',
+        'faucet-A',
+        10n,
+        'faucet-B',
+        5n,
+        false,
+        120,
+        true,
+        5,
+        undefined,
+        'public'
+      );
 
     it('after a cancelled biometric, and a second press sends it', async () => {
       await reviewTheBuiltAsk();
@@ -3834,11 +4053,97 @@ it.each(['account', 'network'])('refuses a changed %s while authorization is ope
   expect(screen.getByTestId('rs-submit-error')).toHaveTextContent('swapBalanceUnavailable');
 });
 
+function createAutoReviewDraftView() {
+  const scope = { accountId: 'pk-1', network: 'testnet', rpcUrl: 'rpc' };
+  function SeedAndSwap() {
+    const drafts = useCommandDrafts();
+    const [seeded, setSeeded] = React.useState(false);
+    if (seeded) return <SwapFlow />;
+    return (
+      <button
+        type="button"
+        onClick={() => {
+          drafts.writeDraft('swap', {
+            engine: 'swap',
+            payTokenId: 'faucet-A',
+            receiveTokenId: 'faucet-B',
+            payAmount: '10',
+            expirySeconds: '120',
+            slippageBps: 50,
+            autoAccept: true,
+            autoReview: true
+          });
+          setSeeded(true);
+        }}
+      >
+        Seed
+      </button>
+    );
+  }
+  return () => (
+    <CommandDraftProvider scope={scope}>
+      <FlowPresentationProvider value="command">
+        <SeedAndSwap />
+      </FlowPresentationProvider>
+    </CommandDraftProvider>
+  );
+}
+
 it('auto-advances once to ReviewSwap when seeded with an AI autoReview swap draft, and stays on form after back', async () => {
   mockRealNavigator = true;
   mockSwapQuoteResult = { loading: false, quote: quoteAt('2', 5n, {}, { slippageBps: 50 }) };
+  const view = createAutoReviewDraftView();
+  render(view());
+  fireEvent.click(screen.getByRole('button', { name: 'Seed' }));
+  await screen.findByTestId('rs-back');
+  fireEvent.click(screen.getByTestId('rs-back'));
+  await waitFor(() => expect(screen.queryByTestId('rs-back')).not.toBeInTheDocument());
+  expect(screen.getByTestId('sa-offer-amount')).toHaveTextContent('10');
+});
+
+it('cancels pending draft auto-review when a Markets link replaces the pair', () => {
+  mockRealNavigator = true;
+  mockImmediateNavigationView = true;
+  mockSwapQuoteResult = { loading: false, quote: quoteAt('2', 5n, {}, { slippageBps: 50 }) };
+  const view = createAutoReviewDraftView();
+
+  jest.useFakeTimers();
+  try {
+    const { rerender } = render(view());
+    fireEvent.click(screen.getByRole('button', { name: 'Seed' }));
+    expect(screen.queryByTestId('rs-back')).not.toBeInTheDocument();
+
+    mockSearch = '?to=faucet-C';
+    mockHistoryPosition = 2;
+    rerender(view());
+    expect(screen.getByTestId('sa-request-token')).toHaveTextContent('CCC');
+
+    act(() => jest.advanceTimersByTime(1));
+    expect(screen.queryByTestId('rs-back')).not.toBeInTheDocument();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('resolves a later Markets swap link only once', () => {
+  const { rerender } = render(<SwapFlow />);
+  jest.mocked(resolveSwapQueryPair).mockClear();
+
+  mockSearch = '?to=faucet-C';
+  mockHistoryPosition = 2;
+  rerender(<SwapFlow />);
+
+  expect(screen.getByTestId('sa-request-token')).toHaveTextContent('CCC');
+  expect(resolveSwapQueryPair).toHaveBeenCalledTimes(1);
+});
+
+it('ignores saved Command payAmount and autoReview when mounted on /swap?to=<token>', async () => {
+  mockRealNavigator = true;
+  mockSearch = '?to=faucet-C';
+  mockSwapQuoteResult = { loading: false, quote: quoteAt('2', 5n, {}, { slippageBps: 50 }) };
   const scope = { accountId: 'pk-1', network: 'testnet', rpcUrl: 'rpc' };
-  function SeedAndSwap() {
+
+  function SeededQuerySwap() {
     const drafts = useCommandDrafts();
     const [seeded, setSeeded] = React.useState(false);
     if (!seeded) {
@@ -3865,16 +4170,263 @@ it('auto-advances once to ReviewSwap when seeded with an AI autoReview swap draf
     }
     return <SwapFlow />;
   }
+
   render(
     <CommandDraftProvider scope={scope}>
       <FlowPresentationProvider value="command">
-        <SeedAndSwap />
+        <SeededQuerySwap />
       </FlowPresentationProvider>
     </CommandDraftProvider>
   );
+
+  fireEvent.click(screen.getByRole('button', { name: 'Seed' }));
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, 20));
+  });
+  expect(screen.getByTestId('sa-request-token')).toHaveTextContent('CCC');
+  expect(screen.getByTestId('sa-offer-amount')).toBeEmptyDOMElement();
+  expect(screen.queryByTestId('rs-back')).not.toBeInTheDocument();
+});
+
+it('keeps both amounts blank when a deferred Markets swap link opens after cancelling a limit challenge', async () => {
+  mockRealNavigator = true;
+  mockWalletState.assessSpendingLimit.mockResolvedValue(breachAssessment());
+  const { rerender } = render(<SwapFlow />);
+
+  setRequest('5');
+  fireEvent.click(screen.getByTestId('sa-confirm'));
+  await screen.findByTestId('rs-back');
+  expect(screen.getByTestId('rs-offer-amount')).toHaveTextContent(/^10$/);
+
+  await act(async () => fireEvent.click(screen.getByTestId('rs-submit')));
+  expect(screen.getByTestId('spending-limit-challenge')).toBeInTheDocument();
+
+  mockSearch = '?to=faucet-C';
+  mockHistoryPosition = 2;
+  rerender(<SwapFlow />);
+  expect(screen.getByTestId('rs-offer-amount')).toHaveTextContent(/^10$/);
+
+  fireEvent.click(screen.getByRole('button', { name: 'cancel-limit' }));
+  await waitFor(() => expect(screen.queryByTestId('rs-back')).not.toBeInTheDocument());
+
+  expect(screen.getByTestId('sa-request-token')).toHaveTextContent('CCC');
+  expect(screen.getByTestId('sa-offer-amount')).toBeEmptyDOMElement();
+  expect(screen.getByTestId('sa-request-amount')).toBeEmptyDOMElement();
+  expect(mockInitiateSwap).not.toHaveBeenCalled();
+});
+
+it('cancels a queued Swap Review when a Markets link replaces its pair', () => {
+  mockRealNavigator = true;
+  mockImmediateNavigationView = true;
+  quoteFollowsOffer();
+  jest.useFakeTimers();
+  try {
+    const { rerender } = render(<SwapFlow />);
+    setOffer('10');
+    expect(screen.getByTestId('sa-can-proceed')).toHaveTextContent('true');
+
+    fireEvent.click(screen.getByTestId('sa-confirm'));
+    expect(screen.queryByTestId('rs-back')).not.toBeInTheDocument();
+
+    mockSearch = '?to=faucet-C';
+    mockHistoryPosition = 2;
+    rerender(<SwapFlow />);
+    expect(screen.getByTestId('sa-request-token')).toHaveTextContent('CCC');
+    expect(screen.getByTestId('sa-offer-amount')).toBeEmptyDOMElement();
+
+    act(() => jest.advanceTimersByTime(1));
+    expect(screen.queryByTestId('rs-back')).not.toBeInTheDocument();
+
+    setOffer('12');
+    expect(screen.getByTestId('sa-offer-amount')).toHaveTextContent('12');
+    expect(screen.getByTestId('sa-can-proceed')).toHaveTextContent('true');
+    fireEvent.click(screen.getByTestId('sa-confirm'));
+    act(() => jest.advanceTimersByTime(1));
+    expect(screen.getByTestId('rs-back')).toBeInTheDocument();
+    expect(screen.getByTestId('rs-request-token')).toHaveTextContent('CCC');
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('drops a queued Review after leaving retained Swap and accepts a fresh review on return', () => {
+  mockRealNavigator = true;
+  mockImmediateNavigationView = true;
+  quoteFollowsOffer();
+  const flow = (active: boolean) => (
+    <PageActiveContext.Provider value={active}>
+      <SwapFlow />
+    </PageActiveContext.Provider>
+  );
+  jest.useFakeTimers();
+  try {
+    const { rerender } = render(flow(true));
+    setOffer('10');
+    expect(screen.getByTestId('sa-can-proceed')).toHaveTextContent('true');
+    fireEvent.click(screen.getByTestId('sa-confirm'));
+    expect(screen.queryByTestId('rs-back')).not.toBeInTheDocument();
+
+    mockPathname = '/earn';
+    mockHistoryPosition = 2;
+    rerender(flow(false));
+    mockPathname = '/swap';
+    mockHistoryPosition = 1;
+    rerender(flow(true));
+    act(() => jest.advanceTimersByTime(1));
+
+    expect(screen.queryByTestId('rs-back')).not.toBeInTheDocument();
+    expect(screen.getByTestId('sa-offer-amount')).toHaveTextContent('10');
+    fireEvent.click(screen.getByTestId('sa-confirm'));
+    act(() => jest.advanceTimersByTime(1));
+    expect(screen.getByTestId('rs-back')).toBeInTheDocument();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('keeps the receive amount blank when a deferred Markets link follows pay entry', async () => {
+  mockRealNavigator = true;
+  mockImmediateNavigationView = true;
+  mockWalletState.assessSpendingLimit.mockResolvedValue(breachAssessment());
+  const { rerender } = render(<SwapFlow />);
+
+  setOffer('10');
+  fireEvent.click(screen.getByTestId('sa-confirm'));
+  await screen.findByTestId('rs-back');
+  expect(screen.getByTestId('rs-request-amount')).toHaveTextContent(/^5$/);
+  await act(async () => fireEvent.click(screen.getByTestId('rs-submit')));
+  expect(screen.getByTestId('spending-limit-challenge')).toBeInTheDocument();
+
+  mockSearch = '?to=faucet-C';
+  mockHistoryPosition = 2;
+  rerender(<SwapFlow />);
+  expect(screen.getByTestId('rs-request-amount')).toHaveTextContent(/^5$/);
+  mockCommittedSwapAmounts.mockClear();
+
+  fireEvent.click(screen.getByRole('button', { name: 'cancel-limit' }));
+  await waitFor(() => expect(screen.queryByTestId('rs-back')).not.toBeInTheDocument());
+  expect(screen.getByTestId('sa-request-token')).toHaveTextContent('CCC');
+  expect(mockCommittedSwapAmounts).not.toHaveBeenCalledWith('CCC', '', '5');
+  expect(screen.getByTestId('sa-request-amount')).toBeEmptyDOMElement();
+});
+
+it('pops ReviewSwap, switches to the query pair, and clears both amounts and quote-edit mode when /swap?to=<token> arrives while mounted', async () => {
+  mockRealNavigator = true;
+  const usdQuote = { price: 1, change24h: 0, percentageChange24h: 0, observedAt: Date.now(), kind: 'market' as const };
+  mockQuotesBySymbol = { AAA: usdQuote, BBB: usdQuote, CCC: usdQuote };
+  mockInitiateSwap.mockRejectedValueOnce(new Error('old error'));
+
+  const view = (searchKey: string) => (
+    <FlowPresentationProvider value="command">
+      <SwapFlow key={searchKey} />
+    </FlowPresentationProvider>
+  );
+  const { rerender } = render(view('stable'));
+
+  fireEvent.change(screen.getByTestId('sa-request-input'), { target: { value: '10' } });
+  fireEvent.click(screen.getByTestId('sa-confirm'));
+  await screen.findByTestId('rs-back');
+  expect(screen.getByTestId('rs-request-edited')).toHaveTextContent('true');
+
+  await act(async () => {
+    fireEvent.click(screen.getByTestId('rs-submit'));
+  });
+  expect(screen.getByTestId('rs-submit-error')).not.toBeEmptyDOMElement();
+
+  mockSearch = '?to=faucet-C';
+  mockHistoryPosition = 2;
+  rerender(view('stable'));
+
+  await waitFor(() => expect(screen.queryByTestId('rs-back')).not.toBeInTheDocument());
+  expect(screen.getByTestId('sa-request-edited')).toHaveTextContent('false');
+  expect(screen.getByTestId('sa-offer-amount')).toBeEmptyDOMElement();
+  expect(screen.getByTestId('sa-request-amount')).toBeEmptyDOMElement();
+  expect(screen.getByTestId('sa-request-token')).toHaveTextContent('CCC');
+});
+
+it('clears lastQueryKeyRef when leaving /swap so returning to the same query at a reused historyPosition resets stale state', async () => {
+  mockRealNavigator = true;
+  const usdQuote = { price: 1, change24h: 0, percentageChange24h: 0, observedAt: Date.now(), kind: 'market' as const };
+  mockQuotesBySymbol = { AAA: usdQuote, BBB: usdQuote, CCC: usdQuote };
+  mockSearch = '?to=faucet-C';
+  mockHistoryPosition = 1;
+
+  const view = () => (
+    <FlowPresentationProvider value="command">
+      <SwapFlow />
+    </FlowPresentationProvider>
+  );
+  const { rerender } = render(view());
+
+  expect(screen.getByTestId('sa-request-token')).toHaveTextContent('CCC');
+  fireEvent.change(screen.getByTestId('sa-request-input'), { target: { value: '10' } });
+  fireEvent.click(screen.getByTestId('sa-confirm'));
+  await screen.findByTestId('rs-back');
+  expect(screen.getByTestId('rs-request-edited')).toHaveTextContent('true');
+
+  mockPathname = '/token-detail/faucet-C';
+  mockSearch = '';
+  mockHistoryPosition = 0;
+  rerender(view());
+
+  mockPathname = '/swap';
+  mockSearch = '?to=faucet-C';
+  mockHistoryPosition = 1;
+  rerender(view());
+
+  await waitFor(() => expect(screen.queryByTestId('rs-back')).not.toBeInTheDocument());
+  expect(screen.getByTestId('sa-request-token')).toHaveTextContent('CCC');
+  expect(screen.getByTestId('sa-offer-amount')).toBeEmptyDOMElement();
+  expect(screen.getByTestId('sa-request-amount')).toBeEmptyDOMElement();
+});
+
+it('preserves saved Command swap draft when mounted off /swap even if location.search has swap query params', async () => {
+  mockRealNavigator = true;
+  mockPathname = '/markets';
+  mockSearch = '?to=faucet-C';
+  mockSwapQuoteResult = { loading: false, quote: quoteAt('2', 5n, {}, { slippageBps: 50 }) };
+  const scope = { accountId: 'pk-1', network: 'testnet', rpcUrl: 'rpc' };
+
+  function SeededOffSwapMount() {
+    const drafts = useCommandDrafts();
+    const [seeded, setSeeded] = React.useState(false);
+    if (!seeded) {
+      return (
+        <button
+          type="button"
+          onClick={() => {
+            drafts.writeDraft('swap', {
+              engine: 'swap',
+              payTokenId: 'faucet-A',
+              receiveTokenId: 'faucet-B',
+              payAmount: '10',
+              expirySeconds: '120',
+              slippageBps: 50,
+              autoAccept: true,
+              autoReview: true
+            });
+            setSeeded(true);
+          }}
+        >
+          Seed
+        </button>
+      );
+    }
+    return <SwapFlow />;
+  }
+
+  render(
+    <CommandDraftProvider scope={scope}>
+      <FlowPresentationProvider value="command">
+        <SeededOffSwapMount />
+      </FlowPresentationProvider>
+    </CommandDraftProvider>
+  );
+
   fireEvent.click(screen.getByRole('button', { name: 'Seed' }));
   await screen.findByTestId('rs-back');
   fireEvent.click(screen.getByTestId('rs-back'));
   await waitFor(() => expect(screen.queryByTestId('rs-back')).not.toBeInTheDocument());
+  expect(screen.getByTestId('sa-request-token')).toHaveTextContent('BBB');
   expect(screen.getByTestId('sa-offer-amount')).toHaveTextContent('10');
 });

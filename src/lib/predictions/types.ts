@@ -50,6 +50,8 @@ export interface PredictionOutcomeMarket {
   sideSpecs: [PredictionSideSpec, PredictionSideSpec];
   scalarBounds?: PredictionScalarBounds;
   yesPx: string;
+  /** Unit-interval Yes quote for alerts. Null when the provider value is missing or invalid. */
+  observedYesProbability?: number | null;
   noPx: string;
   prevYesPx: string;
   change24hPct: number;

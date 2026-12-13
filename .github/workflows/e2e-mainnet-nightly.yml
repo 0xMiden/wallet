@@ -913,14 +913,41 @@ jobs:
         id: wallet-observe-usdcx-round-trip
         if: ${{ !cancelled() && !inputs.swaps_only && !inputs.loops_only && steps.recovery-barrier.outputs.recovery_only != 'true' && steps.recovery-barrier.outputs.recovery_cleared == 'true' && steps.legacy-barrier.outputs.legacy_cleared == 'true' && steps.native-roundtrip.outcome == 'success' }}
         run: E2E_PLAYWRIGHT_OUTPUT_DIR=test-results/mainnet-bridge-loop bash scripts/wallet-e2e/run.sh usdcx-round-trip xvfb-run -a yarn playwright test mainnet-bridge-loop.spec.ts --config playwright.mainnet.config.ts
+      - name: Build Markets with the published Wallet configuration
+        id: markets-build
+        if: ${{ !cancelled() && !inputs.swaps_only && !inputs.bridges_only && !inputs.loops_only && steps.recovery-barrier.outputs.recovery_only != 'true' && steps.recovery-barrier.outputs.recovery_cleared == 'true' && steps.legacy-barrier.outputs.legacy_cleared == 'true' && steps.native-roundtrip.outcome == 'success' }}
+        env:
+          FEATURE_ELIGIBILITY_URL: ${{ vars.FEATURE_ELIGIBILITY_URL }}
+          MIDEN_NETWORK: mainnet
+          MIDEN_E2E_TEST: 'true'
+          # Hosted runners can have different egress locations. Keep this exception on the Markets test build.
+          MIDEN_E2E_SKIP_MARKETS_GEO: 'true'
+          MIDEN_E2E_DISABLE_ENDPOINT_OVERRIDES: 'true'
+          # The E2E network guard reads the baked network assignment before opening the browser.
+          MODE_ENV: e2e
+          NODE_ENV: production
+        run: |
+          node --input-type=module <<'NODE'
+          import { validateEndpoint } from './services/feature-eligibility/check-deployment.mjs';
+          validateEndpoint(process.env.FEATURE_ELIGIBILITY_URL);
+          NODE
+          env -u MIDEN_REMOTE_CONFIG_URL -u MIDEN_E2E_DISABLE_SIDEPANEL yarn build:chrome
+          test -s dist/chrome_unpacked/manifest.json
+      - name: Verify real Markets navigation and quotes on mainnet
+        id: markets-preview
+        if: ${{ !cancelled() && !inputs.swaps_only && !inputs.bridges_only && !inputs.loops_only && steps.recovery-barrier.outputs.recovery_only != 'true' && steps.recovery-barrier.outputs.recovery_cleared == 'true' && steps.legacy-barrier.outputs.legacy_cleared == 'true' && steps.native-roundtrip.outcome == 'success' && steps.markets-build.outcome == 'success' }}
+        env:
+          E2E_HEADLESS: '1'
+          E2E_PLAYWRIGHT_OUTPUT_DIR: test-results/mainnet-markets-preview
+        run: env -u MIDEN_REMOTE_CONFIG_URL -u FEATURE_ELIGIBILITY_URL yarn playwright test mainnet-markets-preview.spec.ts --config playwright.mainnet.config.ts --retries=0
       - name: Run perps mainnet round trip
         id: wallet-observe-perps-round-trip
-        if: ${{ !cancelled() && !inputs.swaps_only && !inputs.bridges_only && !inputs.loops_only && steps.recovery-barrier.outputs.recovery_only != 'true' && steps.recovery-barrier.outputs.recovery_cleared == 'true' && steps.legacy-barrier.outputs.legacy_cleared == 'true' && steps.native-roundtrip.outcome == 'success' }}
-        run: E2E_PLAYWRIGHT_OUTPUT_DIR=test-results/mainnet-perps-loop bash scripts/wallet-e2e/run.sh perps-round-trip xvfb-run -a yarn playwright test mainnet-perps-loop.spec.ts --config playwright.mainnet.config.ts --retries=0
+        if: ${{ !cancelled() && !inputs.swaps_only && !inputs.bridges_only && !inputs.loops_only && steps.recovery-barrier.outputs.recovery_only != 'true' && steps.recovery-barrier.outputs.recovery_cleared == 'true' && steps.legacy-barrier.outputs.legacy_cleared == 'true' && steps.native-roundtrip.outcome == 'success' && steps.markets-build.outcome == 'success' }}
+        run: env -u MIDEN_REMOTE_CONFIG_URL -u FEATURE_ELIGIBILITY_URL E2E_PLAYWRIGHT_OUTPUT_DIR=test-results/mainnet-perps-loop bash scripts/wallet-e2e/run.sh perps-round-trip xvfb-run -a yarn playwright test mainnet-perps-loop.spec.ts --config playwright.mainnet.config.ts --retries=0
       - name: Run predictions mainnet round trip
         id: wallet-observe-predictions-round-trip
-        if: ${{ !cancelled() && !inputs.swaps_only && !inputs.bridges_only && !inputs.loops_only && steps.recovery-barrier.outputs.recovery_only != 'true' && steps.recovery-barrier.outputs.recovery_cleared == 'true' && steps.legacy-barrier.outputs.legacy_cleared == 'true' && steps.native-roundtrip.outcome == 'success' }}
-        run: E2E_PLAYWRIGHT_OUTPUT_DIR=test-results/mainnet-predictions-loop bash scripts/wallet-e2e/run.sh predictions-round-trip xvfb-run -a yarn playwright test mainnet-predictions-loop.spec.ts --config playwright.mainnet.config.ts --retries=0
+        if: ${{ !cancelled() && !inputs.swaps_only && !inputs.bridges_only && !inputs.loops_only && steps.recovery-barrier.outputs.recovery_only != 'true' && steps.recovery-barrier.outputs.recovery_cleared == 'true' && steps.legacy-barrier.outputs.legacy_cleared == 'true' && steps.native-roundtrip.outcome == 'success' && steps.markets-build.outcome == 'success' }}
+        run: env -u MIDEN_REMOTE_CONFIG_URL -u FEATURE_ELIGIBILITY_URL E2E_PLAYWRIGHT_OUTPUT_DIR=test-results/mainnet-predictions-loop bash scripts/wallet-e2e/run.sh predictions-round-trip xvfb-run -a yarn playwright test mainnet-predictions-loop.spec.ts --config playwright.mainnet.config.ts --retries=0
       - name: Retain mainnet swap checkpoint
         if: always() && hashFiles('test-results/mainnet-swap-state/roundtrip.json') != ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

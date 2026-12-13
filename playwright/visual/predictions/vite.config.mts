@@ -44,6 +44,8 @@ export default defineConfig({
         'lib/mobile/useHideNavbarWhileOpen',
         'lib/telemetry',
         'lib/telemetry/use-user-visible-error',
+        'lib/markets/hooks',
+        'lib/miden/front/storage',
         'lib/miden/repo',
         'lib/store',
         'lib/platform',

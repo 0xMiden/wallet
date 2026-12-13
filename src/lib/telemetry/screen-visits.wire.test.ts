@@ -146,7 +146,7 @@ describe('screen visit on the wire', () => {
     } as unknown as Parameters<typeof sendEvent>[0];
     await sendEvent(discovery, context);
     await sendEvent(
-      { ...discovery, feature: 'predictions', entryPoint: 'bottom_nav' } as Parameters<typeof sendEvent>[0],
+      { ...discovery, feature: 'markets', entryPoint: 'bottom_nav' } as Parameters<typeof sendEvent>[0],
       context
     );
     await sendEvent(
@@ -183,7 +183,7 @@ describe('screen visit on the wire', () => {
         eventName: 'feature_discovery',
         props: {
           network: 'mainnet',
-          feature: 'predictions',
+          feature: 'markets',
           entryPoint: 'bottom_nav',
           discoveryAction: 'exposed',
           surface: 'popup'

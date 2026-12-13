@@ -58,6 +58,64 @@ describe('cancelled schedule reconciliation', () => {
   });
 });
 
+describe('interrupted scheduled Swap reconciliation', () => {
+  const digest = '67982ddfbe34a08e5ffaf46e33530efb9b3fc8d06d52148b74152d3ca0bc0775';
+  const source = {
+    id: 48937151251,
+    workflow_id: 391951744,
+    event: 'schedule',
+    head_branch: 'main',
+    head_sha: '36787b498c9ab83dc7b585ad502ea4cb46ea1cf8',
+    run_attempt: 1,
+    status: 'completed',
+    conclusion: 'failure',
+    repository: { id: 853430876 }
+  };
+  const audit = {
+    id: 49041024143,
+    workflow_id: 451620432,
+    event: 'push',
+    head_branch: 'audit/swap-custody-stable-48937151251',
+    head_sha: '89d57347ae33184a001fbb88f9baf1dcf7f6711b',
+    run_attempt: 1,
+    status: 'completed',
+    conclusion: 'success',
+    repository: { id: 853430876 }
+  };
+  const jobs = {
+    jobs: [{
+      id: 150513123937,
+      name: 'Chrome mainnet round trip',
+      conclusion: 'failure',
+      steps: [
+        ...steps('Upload mainnet swap forward authorization').jobs[0].steps,
+        ...steps('Run mainnet swap forward').jobs[0].steps,
+        ...steps('Upload swap SDK forward authority', 'failure').jobs[0].steps,
+        ...steps('Upload swap SDK forward claim authority', 'skipped').jobs[0].steps,
+        ...steps('Wait for mainnet swap forward', 'skipped').jobs[0].steps,
+        ...steps('Retain mainnet swap checkpoint').jobs[0].steps
+      ]
+    }]
+  };
+
+  it('accepts the exact interrupted checkpoint and successful custody audit', () => {
+    expect(knownUnspentScheduledSwap(digest, source, jobs, audit)).toBe(true);
+  });
+
+  it('rejects altered checkpoint bytes, an attempt with SDK authority, and an unqualified audit', () => {
+    const withAuthority = {
+      jobs: [{ ...jobs.jobs[0], steps: jobs.jobs[0].steps.map(step =>
+        step.name === 'Upload swap SDK forward authority' ? { ...step, conclusion: 'success' } : step
+      ) }]
+    };
+    expect(knownUnspentScheduledSwap('0'.repeat(64), source, jobs, audit)).toBe(false);
+    expect(knownUnspentScheduledSwap(digest, { ...source, run_attempt: 2 }, jobs, audit)).toBe(false);
+    expect(knownUnspentScheduledSwap(digest, source, withAuthority, audit)).toBe(false);
+    expect(knownUnspentScheduledSwap(digest, source, jobs, { ...audit, conclusion: 'failure' })).toBe(false);
+    expect(knownUnspentScheduledSwap(digest, source, jobs, { ...audit, head_sha: source.head_sha })).toBe(false);
+  });
+});
+
 describe('mainnet swap recovery artifact discovery', () => {
   const readOnlyLegacyRun = {
     id: 43562192705,

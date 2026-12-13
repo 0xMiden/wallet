@@ -7,6 +7,10 @@ import { navigate } from 'lib/woozie';
 
 import { PredictionsHomeStrip } from '../PredictionsHomeStrip';
 
+jest.mock('webextension-polyfill', () =>
+  jest.requireActual('../../../../test/fixtures/predictions-screen-storage').makePredictionsScreenBrowserMock()
+);
+
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (k: string) => k }) }));
 jest.mock('lib/woozie', () => ({ navigate: jest.fn() }));
 

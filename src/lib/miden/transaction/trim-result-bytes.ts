@@ -1,3 +1,4 @@
+import { rewardsNeutralRows } from 'lib/miden/db/rewards-neutral-writes';
 import { ITransactionStatus } from 'lib/miden/db/types';
 import type { ITransaction } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
@@ -223,6 +224,7 @@ const runTrimPass = async (now: number): Promise<TrimPassResult> => {
       // one that was never stored. The db suite asserts both.
       delete ref.value.resultBytes;
       ref.value.resultReleasedAt = releasedAt;
+      rewardsNeutralRows.add(ref.value);
       trimmed++;
       return undefined;
     });

@@ -226,6 +226,9 @@ function noteIdsOf(tx: ITransaction): string[] | undefined {
 
 /** Project one local row. Seconds become unix ms. */
 export function projectTransaction(tx: ITransaction): HistoryRow {
+  const claim = tx.type === 'consume' ? tx.extraInputs?.claimPacketClaim : undefined;
+  const extraInputs =
+    claim && !claim.isReclaim ? { ...tx.extraInputs, claimPacketClaimedPackId: claim.packId } : tx.extraInputs;
   return {
     v: 1,
     id: tx.id,
@@ -245,7 +248,7 @@ export function projectTransaction(tx: ITransaction): HistoryRow {
     u: readsAsNotConfirmed(tx) || undefined,
     ni: tx.inputNoteIds,
     no: tx.outputNoteIds,
-    r: isRecord(tx.extraInputs) ? readReceiptExtra(tx.type, tx.extraInputs) : undefined,
+    r: isRecord(extraInputs) ? readReceiptExtra(tx.type, extraInputs) : undefined,
     tx: tx.transactionId,
     fc: tx.finalAccountCommitment || undefined,
     n: noteIdsOf(tx),
@@ -673,7 +676,7 @@ export async function applyHistoryRows(rows: readonly HistoryRow[]): Promise<num
             duplicate.recovered &&
             restored.type === 'consume' &&
             restored.status === ITransactionStatus.Completed &&
-            restored.extraInputs?.bridgeIn &&
+            (restored.extraInputs?.bridgeIn || restored.extraInputs?.claimPacketClaimedPackId) &&
             hasSameClaimNotes(duplicate, restored)
           ) {
             restored.recovery = duplicate.recovery;

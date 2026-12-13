@@ -66,7 +66,7 @@ export const OpenOrdersDrawer: FC<OpenOrdersDrawerProps> = ({ open, onOpenChange
                     )}
                   </div>
                   <div className="mt-0.5 text-caption text-muted tabular-nums">
-                    {`${order.sz} @ ${order.triggerPx ?? order.limitPx}`}
+                    {`${String(order.sz)} @ ${order.triggerPx ?? order.limitPx}`}
                   </div>
                 </div>
                 <Button

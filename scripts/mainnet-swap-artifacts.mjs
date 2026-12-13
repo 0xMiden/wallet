@@ -403,9 +403,30 @@ function stepAttempted(jobs, names) {
 }
 
 export function knownUnspentScheduledSwap(digest, run, jobs, audit) {
+  const interrupted = run?.id === 48937151251;
   const step = (name, conclusion) => jobs?.jobs?.some(job =>
+    (!interrupted || (job.id === 150513123937 && job.name === 'Chrome mainnet round trip' && job.conclusion === 'failure')) &&
     job.steps?.some(item => item.name === name && item.status === 'completed' && item.conclusion === conclusion)
   );
+  if (interrupted) {
+    return Boolean(
+      digest === '67982ddfbe34a08e5ffaf46e33530efb9b3fc8d06d52148b74152d3ca0bc0775' &&
+      run.workflow_id === 391951744 && run.repository?.id === 853430876 &&
+      run.event === 'schedule' && run.head_branch === 'main' &&
+      run.head_sha === '36787b498c9ab83dc7b585ad502ea4cb46ea1cf8' &&
+      run.run_attempt === 1 && run.status === 'completed' && run.conclusion === 'failure' &&
+      step('Upload mainnet swap forward authorization', 'success') &&
+      step('Run mainnet swap forward', 'success') &&
+      step('Upload swap SDK forward authority', 'failure') &&
+      step('Upload swap SDK forward claim authority', 'skipped') &&
+      step('Wait for mainnet swap forward', 'skipped') &&
+      step('Retain mainnet swap checkpoint', 'success') &&
+      audit?.id === 49041024143 && audit.workflow_id === 451620432 && audit.repository?.id === 853430876 &&
+      audit.event === 'push' && audit.head_branch === 'audit/swap-custody-stable-48937151251' &&
+      audit.head_sha === '89d57347ae33184a001fbb88f9baf1dcf7f6711b' &&
+      audit.run_attempt === 1 && audit.status === 'completed' && audit.conclusion === 'success'
+    );
+  }
   return Boolean(
     digest === '0c865198fefc4e4146bb026195f60f1758ceaf63752eda34513bacf31d47d8c3' &&
     run?.id === 45118679621 && run.workflow_id === 391951744 && run.repository?.id === 853430876 &&
@@ -722,8 +743,9 @@ async function main() {
       const jobs = await github(`actions/runs/${id}/attempts/1/jobs?per_page=100`);
       output(`${leg}_attempted`, swapStepAttempted(jobs, leg, provider));
       if (provider === 'swap' && leg === 'forward') {
-        const verified = id === '45118679621' && knownUnspentScheduledSwap(
-          createHash('sha256').update(checkpoint).digest('hex'), run, jobs, await github('actions/runs/45119437266')
+        const auditRunId = { 45118679621: '45119437266', 48937151251: '49041024143' }[id];
+        const verified = Boolean(auditRunId) && knownUnspentScheduledSwap(
+          createHash('sha256').update(checkpoint).digest('hex'), run, jobs, await github(`actions/runs/${auditRunId}`)
         );
         output('forward_pre_authority_unspent', verified);
       }

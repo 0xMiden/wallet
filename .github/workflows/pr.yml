@@ -345,6 +345,19 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+      - name: Check Markets visual & mechanical audit
+        timeout-minutes: 5
+        run: yarn test:markets-visual
+
+      - name: Upload Markets visual screenshots
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: markets-visual
+          path: test-results/markets-visual/
+          retention-days: 7
+          if-no-files-found: error
+
       - name: Run Playwright E2E
         run: xvfb-run -a yarn test:e2e
 
@@ -511,6 +524,51 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  markets-visual:
+    name: markets-visual
+    needs: translations
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check Out Code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name }}
+          ref: ${{ github.head_ref }}
+
+      - name: Use Node 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+
+      - name: Inject linked web-sdk PR
+        uses: ./.github/actions/inject-linked-web-sdk-pr
+      - name: Inject linked guardian PR
+        uses: ./.github/actions/inject-linked-guardian-pr
+
+      - name: Run Install
+        uses: ./.github/actions/yarn-install
+
+      - name: Drop apt repositories this repo never installs from
+        uses: ./.github/actions/apt-drop-unused-repos
+
+      - name: Install Playwright Browsers
+        timeout-minutes: 12
+        run: npx playwright install --with-deps chromium
+
+      - name: Check Markets visual & mechanical audit
+        timeout-minutes: 5
+        run: yarn test:markets-visual
+
+      - name: Upload Markets visual screenshots
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: markets-visual
+          path: test-results/markets-visual/
+          retention-days: 7
+          if-no-files-found: error
+
   # Runs on pull requests, dispatches, and nightly-e2e calls; native-toolbar.yml separates
   # PR head checkouts from non-PR checkouts so CodeQL sees no untrusted ref on dispatch/schedule.
   native-toolbar:
@@ -524,7 +582,7 @@ jobs:
   # which a pull request skips.
   ci:
     name: Test
-    needs: [unit, mock-e2e, native-toolbar]
+    needs: [unit, mock-e2e, markets-visual, native-toolbar]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-slim
     steps:
@@ -532,12 +590,18 @@ jobs:
           if [ "${{ needs.unit.result }}" != "success" ]; then
             echo "unit ${{ needs.unit.result }}"; exit 1; fi
           mock_expected=success
-          if [ "${{ github.event_name }}" = pull_request ]; then mock_expected=skipped; fi
+          markets_visual_expected=skipped
+          if [ "${{ github.event_name }}" = pull_request ]; then
+            mock_expected=skipped
+            markets_visual_expected=success
+          fi
           if [ "${{ needs.mock-e2e.result }}" != "$mock_expected" ]; then
             echo "mock-e2e ${{ needs.mock-e2e.result }}, expected $mock_expected"; exit 1; fi
+          if [ "${{ needs.markets-visual.result }}" != "$markets_visual_expected" ]; then
+            echo "markets-visual ${{ needs.markets-visual.result }}, expected $markets_visual_expected"; exit 1; fi
           if [ "${{ needs.native-toolbar.result }}" != "success" ]; then
             echo "native-toolbar ${{ needs.native-toolbar.result }}, expected success"; exit 1; fi
-          echo "unit, mock-e2e and native-toolbar ok"
+          echo "unit, mock-e2e, markets-visual and native-toolbar ok"
 
   # Run the unit suite under coverage in independent processes and merge their maps.
   # The required-check name stays on the merge gate, which a pull request skips.

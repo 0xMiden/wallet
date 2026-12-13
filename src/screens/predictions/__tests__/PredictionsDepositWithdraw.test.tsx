@@ -2,11 +2,18 @@ import React from 'react';
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
-import { usePredictionsStore } from 'lib/predictions/store';
-import { navigate } from 'lib/woozie';
+import { getStorageProvider } from 'lib/platform/storage-adapter';
+import { VAULT_KEY_PASSWORD_STORAGE_KEY } from 'lib/platform-auth/types';
+import { buildPredictionsPrefsStorageKey, usePredictionsStore } from 'lib/predictions/store';
+import { WalletStatus } from 'lib/shared/types';
+import { HistoryAction, navigate } from 'lib/woozie';
 
 import { PredictionsDeposit } from '../PredictionsDeposit';
 import { PredictionsWithdraw } from '../PredictionsWithdraw';
+
+jest.mock('webextension-polyfill', () =>
+  jest.requireActual('../../../../test/fixtures/predictions-screen-storage').makePredictionsScreenBrowserMock()
+);
 
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -18,8 +25,12 @@ let mockNativeAssetId: string | null = null;
 jest.mock('lib/miden-chain/native-asset', () => ({
   getNativeAssetIdSync: () => mockNativeAssetId
 }));
-jest.mock('lib/woozie', () => ({ navigate: jest.fn(), goBack: jest.fn() }));
-jest.mock('app/hooks/useBackWithFallback', () => ({ useBackWithFallback: () => jest.fn() }));
+jest.mock('lib/woozie', () => ({
+  ...jest.requireActual<typeof import('lib/woozie')>('lib/woozie'),
+  createLocationState: () => ({ href: '/', historyPosition: 0 }),
+  navigate: jest.fn(),
+  goBack: jest.fn()
+}));
 jest.mock('components/flow/FlowPresentation', () => ({
   useFlowPresentation: () => 'mobile',
   useRegisterCommandFlowBack: jest.fn(),
@@ -50,25 +61,25 @@ jest.mock('lib/miden/repo', () => ({
   }
 }));
 
+const mockReadyWalletStatus = WalletStatus.Ready;
 let mockWalletBalances: Array<{ tokenId: string; balance: number; metadata?: { symbol?: string } }> | undefined;
 let mockWalletBalancesByAccount:
   | Record<string, Array<{ tokenId: string; balance: number; metadata?: { symbol?: string } }> | undefined>
   | undefined;
-jest.mock('lib/store', () => ({
-  useWalletStore: (
-    selector: (s: {
-      balances?: Record<
-        string,
-        Array<{ tokenId: string; balance: number; metadata?: { symbol?: string } }> | undefined
-      >;
-    }) => unknown
-  ) =>
-    selector({
-      balances:
-        mockWalletBalancesByAccount ??
-        (mockWalletBalances !== undefined ? { [mockAccountPublicKey || 'mid1acct']: mockWalletBalances } : undefined)
+jest.mock('lib/store', () => {
+  const getState = () => ({
+    status: mockReadyWalletStatus,
+    currentAccount: { publicKey: mockAccountPublicKey },
+    balances:
+      mockWalletBalancesByAccount ??
+      (mockWalletBalances !== undefined ? { [mockAccountPublicKey || 'mid1acct']: mockWalletBalances } : undefined)
+  });
+  return {
+    useWalletStore: Object.assign((selector: (state: ReturnType<typeof getState>) => unknown) => selector(getState()), {
+      getState
     })
-}));
+  };
+});
 
 jest.mock('lib/ui/drawer', () => ({
   Drawer: ({
@@ -133,7 +144,12 @@ const mockAdapter = {
 
 const mockUsdClassTransfer = jest.fn().mockResolvedValue(undefined);
 const mockRefreshSnapshot = jest.fn().mockResolvedValue(undefined);
-let mockAdapters: Array<Omit<typeof mockAdapter, 'rail'> & { rail: 'near-intents' | 'usdcx-cctp' }> = [mockAdapter];
+let mockAdapters: Array<
+  Omit<typeof mockAdapter, 'rail' | 'getMinWithdrawUsd'> & {
+    rail: 'near-intents' | 'usdcx-cctp';
+    getMinWithdrawUsd?: () => number;
+  }
+> = [mockAdapter];
 let mockCloseOnly = false;
 let mockAccountPublicKey = 'mid1acct';
 let mockPredictionsConfig: { termsVersion: string; isTestnet: boolean } | null = { termsVersion: '1', isTestnet: true };
@@ -149,6 +165,9 @@ jest.mock('../usePredictionsRuntime', () => ({
     refreshSnapshot: mockRefreshSnapshot
   })
 }));
+
+const PREFS_SCOPE = { accountPublicKey: 'mid1acct', networkScope: 'testnet' };
+const PREFS_KEY = buildPredictionsPrefsStorageKey(PREFS_SCOPE.accountPublicKey, PREFS_SCOPE.networkScope);
 
 describe('PredictionsDeposit & PredictionsWithdraw', () => {
   beforeEach(() => {
@@ -173,8 +192,8 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
       usePredictionsStore.setState({
         sessionEpoch: 0,
         acceptedTermsVersion: '1',
-        prefsScopeKey: null,
-        prefsHydratedScopeKey: null,
+        prefsScopeKey: PREFS_KEY,
+        prefsHydratedScopeKey: PREFS_KEY,
         slippageBps: 500,
         burners: [{ index: 0, address: '0x1111111111111111111111111111111111111111', alias: 'Main', createdAt: 1 }],
         activeBurnerIndex: 0,
@@ -199,11 +218,305 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
     });
   });
 
+  it.each([
+    ['deposit', PredictionsDeposit, mockQuoteDeposit, mockExecuteDeposit],
+    ['withdraw', PredictionsWithdraw, mockQuoteWithdraw, mockExecuteWithdraw]
+  ] as const)(
+    'opens %s without initiating a quote for a prefilled amount',
+    async (direction, Screen, quote, execute) => {
+      render(<Screen />);
+      await act(async () => {});
+
+      expect(screen.getByTestId(`predictions-${direction}-amount`)).toHaveValue('');
+      expect(screen.getByTestId(`predictions-${direction}-submit`)).toBeDisabled();
+      expect(quote).not.toHaveBeenCalled();
+      expect(execute).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([
+    ['deposit', PredictionsDeposit, mockQuoteDeposit, mockExecuteDeposit, '$49.75'],
+    ['withdraw', PredictionsWithdraw, mockQuoteWithdraw, mockExecuteWithdraw, '$24.90']
+  ] as const)('retries a failed %s quote with the entered amount', async (direction, Screen, quote, execute, net) => {
+    render(<Screen />);
+    await act(async () => {});
+    quote.mockClear();
+    quote.mockRejectedValueOnce(new Error('quote unavailable'));
+    const amount = screen.getByTestId(`predictions-${direction}-amount`);
+    fireEvent.change(amount, { target: { value: '17' } });
+    await waitFor(() => expect(quote).toHaveBeenLastCalledWith(expect.objectContaining({ amountUsd: '17' })));
+    await screen.findByText('predictionsFundingQuoteFailed');
+    fireEvent.click(screen.getByRole('button', { name: 'retry' }));
+    expect(amount).toHaveValue('17');
+    await screen.findByText(net);
+    expect(screen.getByTestId(`predictions-${direction}-quote`)).toHaveTextContent(net);
+    expect(quote).toHaveBeenCalledTimes(2);
+    expect(quote).toHaveBeenLastCalledWith(expect.objectContaining({ amountUsd: '17' }));
+    expect(screen.queryByText('predictionsFundingQuoteFailed')).not.toBeInTheDocument();
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['deposit', PredictionsDeposit, mockQuoteDeposit],
+    ['withdraw', PredictionsWithdraw, mockQuoteWithdraw]
+  ] as const)(
+    'shows pending %s quote progress until error, retry, or clearing the amount',
+    async (direction, Screen, quote) => {
+      let rejectQuote!: (error: Error) => void;
+      let resolveRetry!: (value: { rail: string; feeUsd: string; estimatedNetUsd: string }) => void;
+      quote.mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            rejectQuote = reject;
+          })
+      );
+      quote.mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            resolveRetry = resolve;
+          })
+      );
+      render(<Screen />);
+      const amount = screen.getByTestId(`predictions-${direction}-amount`);
+      const progress = () => screen.queryByRole('status', { name: 'calculatingQuote' });
+      expect(progress()).not.toBeInTheDocument();
+
+      fireEvent.change(amount, { target: { value: '20' } });
+      expect(progress()).toBeInTheDocument();
+      await act(async () => rejectQuote(new Error('quote unavailable')));
+      expect(progress()).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: 'retry' }));
+      expect(amount).toHaveValue('20');
+      expect(progress()).toBeInTheDocument();
+
+      fireEvent.change(amount, { target: { value: '' } });
+      expect(progress()).not.toBeInTheDocument();
+      await act(async () => resolveRetry({ rail: 'near-intents', feeUsd: '0.1', estimatedNetUsd: '19.90' }));
+      expect(screen.queryByTestId(`predictions-${direction}-quote`)).not.toBeInTheDocument();
+    }
+  );
+
+  it.each([
+    ['deposit', PredictionsDeposit, mockQuoteDeposit, mockExecuteDeposit, 'predictionsFundingQuoteFailed'],
+    ['withdraw', PredictionsWithdraw, mockQuoteWithdraw, mockExecuteWithdraw, 'predictionsFundingQuoteFailed']
+  ] as const)(
+    'ignores a stale %s quote after the current amount fails to quote',
+    async (direction, Screen, quote, execute, error) => {
+      let resolveStale!: (value: {
+        rail: string;
+        feeUsd: string;
+        activationFeeUsd: string;
+        estimatedNetUsd: string;
+      }) => void;
+      quote.mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            resolveStale = resolve;
+          })
+      );
+      quote.mockRejectedValueOnce(new Error('quote unavailable'));
+      quote.mockResolvedValueOnce({
+        rail: 'near-intents',
+        feeUsd: '0.25',
+        activationFeeUsd: '0',
+        estimatedNetUsd: '34.75'
+      });
+
+      render(<Screen />);
+      const amount = screen.getByTestId(`predictions-${direction}-amount`);
+      const submit = screen.getByTestId(`predictions-${direction}-submit`);
+      fireEvent.change(amount, { target: { value: '20' } });
+      await waitFor(() => expect(quote).toHaveBeenCalledTimes(1));
+      fireEvent.change(amount, { target: { value: '30' } });
+      await screen.findByText(error);
+      expect(quote).toHaveBeenLastCalledWith(expect.objectContaining({ amountUsd: '30' }));
+      expect(submit).toBeDisabled();
+
+      await act(async () => {
+        resolveStale({ rail: 'near-intents', feeUsd: '0.25', activationFeeUsd: '1', estimatedNetUsd: '19.75' });
+      });
+      expect(screen.queryByText('$19.75')).not.toBeInTheDocument();
+      expect(submit).toBeDisabled();
+      fireEvent.click(submit, { detail: 0 });
+      expect(execute).not.toHaveBeenCalled();
+
+      fireEvent.change(amount, { target: { value: '35' } });
+      await screen.findByText('$34.75');
+      expect(screen.queryByText(error)).not.toBeInTheDocument();
+      expect(submit).toBeEnabled();
+    }
+  );
+
+  describe.each([
+    ['deposit', PredictionsDeposit, mockQuoteDeposit],
+    ['withdraw', PredictionsWithdraw, mockQuoteWithdraw]
+  ] as const)('%s funding prerequisites', (flow, Screen, quote) => {
+    it('stays disabled without an active account even with a burner and adapter', async () => {
+      mockAccountPublicKey = '';
+      const listTransfers = jest.fn().mockResolvedValue([]);
+      mockListTransfersImpl = listTransfers;
+
+      render(<Screen />);
+      const amount = screen.getByTestId(`predictions-${flow}-amount`);
+      await act(async () => {
+        fireEvent.change(amount, { target: { value: '20' } });
+      });
+
+      expect(amount).toHaveValue('20');
+      expect(screen.getByTestId(`predictions-${flow}-submit`)).toBeDisabled();
+      expect(listTransfers).not.toHaveBeenCalled();
+      expect(quote).not.toHaveBeenCalled();
+    });
+
+    it('stays disabled without a funding route even with an active account and burner', async () => {
+      mockAdapters = [];
+      const listTransfers = jest.fn().mockResolvedValue([]);
+      mockListTransfersImpl = listTransfers;
+
+      render(<Screen />);
+      const amount = screen.getByTestId(`predictions-${flow}-amount`);
+      await act(async () => {
+        fireEvent.change(amount, { target: { value: '20' } });
+      });
+
+      expect(amount).toHaveValue('20');
+      expect(listTransfers).toHaveBeenCalled();
+      expect(quote).not.toHaveBeenCalled();
+      expect(screen.getByTestId(`predictions-${flow}-submit`)).toBeDisabled();
+    });
+  });
+
+  it.each([
+    ['deposit with a valid amount', 'deposit', PredictionsDeposit, mockQuoteDeposit, 0],
+    ['withdrawal with zero available funds', 'withdraw', PredictionsWithdraw, mockQuoteWithdraw, 1]
+  ] as const)('keeps %s disabled without a burner', async (_case, flow, Screen, quote, insufficientFundsMessages) => {
+    const listTransfers = jest.fn().mockResolvedValue([]);
+    mockListTransfersImpl = listTransfers;
+    act(() => {
+      usePredictionsStore.setState({ burners: [], burnerSnapshots: {} });
+    });
+
+    render(<Screen />);
+    const amount = screen.getByTestId(`predictions-${flow}-amount`);
+    await act(async () => {
+      fireEvent.change(amount, { target: { value: '20' } });
+    });
+
+    expect(amount).toHaveValue('20');
+    expect(screen.getByTestId(`predictions-${flow}-submit`)).toBeDisabled();
+    expect(listTransfers).toHaveBeenCalled();
+    expect(quote).not.toHaveBeenCalled();
+    expect(screen.queryAllByText('predictionsInsufficientSpotTitle')).toHaveLength(insufficientFundsMessages);
+  });
+
+  it('uses the available CCTP deposit route and fallback burner when the default choices are absent', async () => {
+    const quoteDeposit = jest.fn().mockResolvedValue({
+      rail: 'usdcx-cctp',
+      direction: 'deposit',
+      inputAmountUsd: '50',
+      feeUsd: '0.2',
+      activationFeeUsd: '0',
+      estimatedNetUsd: '49.8',
+      estimatedSeconds: 90
+    });
+    mockAdapters = [{ ...mockAdapter, rail: 'usdcx-cctp', quoteDeposit }];
+    mockPredictionsConfig = null;
+    mockNativeAssetId = 'cctp-faucet';
+    mockWalletBalances = [{ tokenId: 'cctp-faucet', balance: 80 }];
+    act(() => {
+      usePredictionsStore.setState({ activeBurnerIndex: 9, acceptedTermsVersion: 'v1' });
+    });
+
+    const view = render(<PredictionsDeposit />);
+    fireEvent.change(screen.getByTestId('predictions-deposit-amount'), { target: { value: '50' } });
+    expect(screen.getByTestId('predictions-deposit-available')).toHaveTextContent('$80.00');
+    await waitFor(() =>
+      expect(quoteDeposit).toHaveBeenCalledWith(
+        expect.objectContaining({ burnerIndex: 0, amountUsd: '50', burnerActivated: true })
+      )
+    );
+    expect(await screen.findByText('$49.80')).toBeInTheDocument();
+    expect(screen.getByTestId('predictions-deposit-submit')).toBeEnabled();
+    expect(screen.queryByTestId('predictions-onboarding')).not.toBeInTheDocument();
+    expect(mockQuoteDeposit).not.toHaveBeenCalled();
+
+    mockWalletBalances = [{ tokenId: 'cctp-faucet', balance: Number.NaN }];
+    view.rerender(<PredictionsDeposit />);
+    expect(screen.queryByTestId('predictions-deposit-max')).not.toBeInTheDocument();
+    expect(mockExecuteDeposit).not.toHaveBeenCalled();
+  });
+
+  it('shows submitted and settling deposits with an awaiting-sweep label only where applicable', async () => {
+    const row = { direction: 'deposit', rail: 'near-intents', burnerIndex: 0, createdAt: 1, updatedAt: 1 };
+    mockTransferRows = [
+      { ...row, id: 'd-submitted', status: 'submitted', amountUsd: '31' },
+      {
+        ...row,
+        id: 'd-settling',
+        status: 'settling',
+        amountUsd: '22',
+        substage: 'awaiting-hypercore-sweep'
+      },
+      { ...row, id: 'd-completed', status: 'completed', amountUsd: '19' },
+      { ...row, id: 'w-settling', direction: 'withdraw', status: 'settling', amountUsd: '13' },
+      { ...row, id: 'd-restored', status: 'pending', amountUsd: '11', restoredFromBackup: true }
+    ];
+
+    render(<PredictionsDeposit />);
+    expect(await screen.findByText('predictionsPendingTransfers')).toBeInTheDocument();
+    expect(screen.getByText('$31.00 · predictionsFundingRailNear')).toBeInTheDocument();
+    expect(screen.getByText('$22.00 · predictionsFundingRailNear')).toBeInTheDocument();
+    expect(screen.getAllByText('predictionsAwaitingSweep')).toHaveLength(1);
+    expect(screen.queryByText('$19.00 · predictionsFundingRailNear')).not.toBeInTheDocument();
+    expect(screen.queryByText('$13.00 · predictionsFundingRailNear')).not.toBeInTheDocument();
+    expect(screen.queryByText('$11.00 · predictionsFundingRailNear')).not.toBeInTheDocument();
+  });
+
+  it('uses unreserved Spot funds and re-quotes on the chosen withdrawal rail', async () => {
+    const quoteWithdraw = jest.fn().mockResolvedValue({
+      rail: 'usdcx-cctp',
+      direction: 'withdraw',
+      inputAmountUsd: '13.42',
+      feeUsd: '0.05',
+      activationFeeUsd: '0',
+      estimatedNetUsd: '13.37',
+      estimatedSeconds: 45
+    });
+    mockAdapters = [mockAdapter, { ...mockAdapter, rail: 'usdcx-cctp', getMinWithdrawUsd: undefined, quoteWithdraw }];
+    const state = usePredictionsStore.getState();
+    act(() => {
+      usePredictionsStore.setState({
+        activeBurnerIndex: 9,
+        burnerSnapshots: {
+          0: { ...state.burnerSnapshots[0]!, spotUsdcAvailableUsd: '13.429', perpWithdrawableUsd: 'NaN' }
+        }
+      });
+    });
+
+    render(<PredictionsWithdraw />);
+    fireEvent.change(screen.getByTestId('predictions-withdraw-amount'), { target: { value: '25' } });
+    expect(screen.getByText('predictionsCashAvailableWithAmount:$13.42')).toBeInTheDocument();
+    expect(screen.getByText('predictionsInsufficientSpotTitle')).toBeInTheDocument();
+    expect(mockQuoteWithdraw).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByText('predictionsFundingRailCctp'));
+    fireEvent.click(screen.getByTestId('predictions-withdraw-max'));
+    expect(screen.getByTestId('predictions-withdraw-amount')).toHaveValue('13.42');
+    await waitFor(() =>
+      expect(quoteWithdraw).toHaveBeenCalledWith(expect.objectContaining({ burnerIndex: 0, amountUsd: '13.42' }))
+    );
+    expect(await screen.findByText('$13.37')).toBeInTheDocument();
+    expect(screen.getByTestId('predictions-withdraw-submit')).toBeEnabled();
+    expect(mockExecuteWithdraw).not.toHaveBeenCalled();
+  });
+
   it('quotes and executes Spot-first deposit via SwipeToConfirm', async () => {
     act(() => {
       usePredictionsStore.setState({ sessionEpoch: 7 });
     });
     render(<PredictionsDeposit />);
+    fireEvent.change(screen.getByTestId('predictions-deposit-amount'), { target: { value: '50' } });
 
     await waitFor(() => expect(mockQuoteDeposit).toHaveBeenCalled());
     expect(screen.getByText('$49.75')).toBeInTheDocument();
@@ -251,27 +564,43 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
     expect(navigate).toHaveBeenCalledWith('/predictions');
   });
 
-  it('keeps deposit slider interactive after dismissing terms and reopens onboarding on swipe', async () => {
-    act(() => {
-      usePredictionsStore.setState({
-        acceptedTermsVersion: undefined,
-        prefsScopeKey: 'mid1acct:testnet',
-        prefsHydratedScopeKey: 'mid1acct:testnet'
-      });
-    });
+  it('enforces fail-closed onboarding without firing quoteDeposit until terms are accepted, and renders Skeleton while prefs hydrate', async () => {
     render(<PredictionsDeposit />);
+    fireEvent.change(screen.getByTestId('predictions-deposit-amount'), { target: { value: '50' } });
+    await screen.findByTestId('predictions-deposit-quote');
+    expect(mockQuoteDeposit).toHaveBeenCalledWith(expect.objectContaining({ amountUsd: '50' }));
+    mockQuoteDeposit.mockClear();
+
+    act(() => {
+      usePredictionsStore.setState({ prefsHydratedScopeKey: null });
+    });
+    expect(screen.getByTestId('predictions-deposit-loading')).toBeInTheDocument();
+    expect(screen.queryByTestId('predictions-onboarding')).not.toBeInTheDocument();
+    expect(mockQuoteDeposit).not.toHaveBeenCalled();
+
+    mockPredictionsConfig = { termsVersion: '2', isTestnet: true };
+    await act(async () => {
+      await getStorageProvider().set({
+        [PREFS_KEY]: {},
+        [VAULT_KEY_PASSWORD_STORAGE_KEY]: 'fixture-vault-binding'
+      });
+      await usePredictionsStore.getState().hydratePrefs(PREFS_SCOPE);
+    });
 
     expect(screen.getByTestId('predictions-onboarding')).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId('drawer-dismiss-trigger'));
+    expect(screen.queryByTestId('predictions-deposit-submit')).not.toBeInTheDocument();
+    expect(mockQuoteDeposit).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId('predictions-onboarding-consent'));
+    expect(screen.queryByTestId('predictions-deposit-submit')).not.toBeInTheDocument();
+    expect(mockQuoteDeposit).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId('predictions-onboarding-continue'));
+
     await waitFor(() => expect(screen.queryByTestId('predictions-onboarding')).not.toBeInTheDocument());
-
-    await waitFor(() => expect(mockQuoteDeposit).toHaveBeenCalled());
-    const submit = screen.getByTestId('predictions-deposit-submit');
-    await waitFor(() => expect(submit).toBeEnabled());
-    fireEvent.click(submit, { detail: 0 });
-
-    expect(screen.getByTestId('predictions-onboarding')).toBeInTheDocument();
-    expect(mockExecuteDeposit).not.toHaveBeenCalled();
+    expect(screen.getByTestId('predictions-deposit-amount')).toHaveValue('50');
+    await waitFor(() => expect(mockQuoteDeposit).toHaveBeenCalledWith(expect.objectContaining({ amountUsd: '50' })));
+    expect(usePredictionsStore.getState().acceptedTermsVersion).toBe('2');
+    expect(screen.getByTestId('predictions-deposit-submit')).toBeInTheDocument();
   });
 
   it('caps deposit against Miden USDC balance including empty-match 0 balance and supports Max + rail switch', async () => {
@@ -288,9 +617,10 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
     };
     mockWalletBalances = [{ tokenId: 'miden-native', balance: 100, metadata: { symbol: 'MIDEN' } }];
     const { rerender } = render(<PredictionsDeposit />);
+    fireEvent.change(screen.getByTestId('predictions-deposit-amount'), { target: { value: '50' } });
     expect(screen.getByTestId('predictions-deposit-available')).toBeInTheDocument();
     expect(screen.getByText('predictionsInsufficientWalletUsdc')).toBeInTheDocument();
-    await waitFor(() => expect(mockQuoteDeposit).toHaveBeenCalled());
+    expect(mockQuoteDeposit).not.toHaveBeenCalled();
     expect(screen.getByTestId('predictions-deposit-submit')).toBeDisabled();
 
     // Update to $75.439 USDCx and test Max button + alternate rail pill
@@ -319,6 +649,186 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
     await waitFor(() => expect(mockCctpAdapter.quoteDeposit).toHaveBeenCalled());
     await waitFor(() => expect(screen.getByText('-$0.03')).toBeInTheDocument());
     expect(screen.getByText('$74.40')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['deposit', PredictionsDeposit, mockQuoteDeposit, mockExecuteDeposit],
+    ['withdraw', PredictionsWithdraw, mockQuoteWithdraw, mockExecuteWithdraw]
+  ] as const)(
+    'invalidates the %s quote on a same-network config replacement',
+    async (direction, Screen, quote, execute) => {
+      mockHasHardwareProtector = false;
+      const config = (version: number) => ({
+        version,
+        predictions: { funding: { nearIntents: { serviceUrl: `https://funding-${version}.example` } } }
+      });
+      mockRemoteConfig = config(1);
+      const { rerender } = render(<Screen />);
+      const amount = screen.getByTestId(`predictions-${direction}-amount`);
+      const submit = screen.getByTestId(`predictions-${direction}-submit`);
+      const estimate = () => screen.queryByTestId(`predictions-${direction}-quote`);
+      const password = () => screen.queryByTestId('predictions-withdraw-password');
+
+      fireEvent.change(amount, { target: { value: '25' } });
+      await waitFor(() => expect(submit).toBeEnabled());
+      expect(estimate()).toBeInTheDocument();
+      if (direction === 'withdraw') {
+        fireEvent.click(submit, { detail: 0 });
+        fireEvent.change(screen.getByTestId('predictions-withdraw-password'), { target: { value: 'old-password' } });
+      }
+      expect(screen.queryByTestId('predictions-withdraw-auth-confirm')?.hasAttribute('disabled')).toBe(
+        direction === 'withdraw' ? false : undefined
+      );
+
+      let resolveQuote!: (value: { rail: string; feeUsd: string; estimatedNetUsd: string }) => void;
+      mockRemoteConfig = config(2);
+      quote.withImplementation(
+        () =>
+          new Promise(resolve => {
+            resolveQuote = resolve;
+          }),
+        () => rerender(<Screen />)
+      );
+
+      expect(password()).not.toBeInTheDocument();
+      expect(estimate()).not.toBeInTheDocument();
+      expect(amount).toHaveValue('25');
+      expect(submit).toBeDisabled();
+      fireEvent.click(submit, { detail: 0 });
+      expect(execute).not.toHaveBeenCalled();
+      expect(quote).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          amountUsd: '25',
+          snapshot: expect.objectContaining({ config: mockRemoteConfig, network: 'testnet' })
+        })
+      );
+
+      await act(async () => resolveQuote({ rail: 'near-intents', feeUsd: '1', estimatedNetUsd: '24' }));
+      expect(estimate()).toHaveTextContent('$24.00');
+      expect(submit).toBeEnabled();
+      expect(password()).not.toBeInTheDocument();
+      await waitFor(() => expect(screen.queryByTestId('flow-spinner')).not.toBeInTheDocument());
+      if (direction === 'withdraw') fireEvent.click(submit, { detail: 0 });
+      expect(password()?.getAttribute('value')).toBe(direction === 'withdraw' ? '' : undefined);
+      expect(execute).not.toHaveBeenCalled();
+    }
+  );
+
+  it('invalidates the deposit quote at render when the same burner activates', async () => {
+    const burner = usePredictionsStore.getState().burnerSnapshots[0];
+    if (!burner) throw new Error('The activation test requires a burner snapshot');
+    act(() => usePredictionsStore.setState({ burnerSnapshots: { 0: { ...burner, activated: false } } }));
+    const estimate = () => screen.queryByTestId('predictions-deposit-quote');
+    const visibleDuringRefresh: boolean[] = [];
+    let captureRefresh = false;
+    render(
+      <React.Profiler
+        id="deposit"
+        onRender={() => {
+          if (captureRefresh) visibleDuringRefresh.push(Boolean(estimate()));
+        }}
+      >
+        <PredictionsDeposit />
+      </React.Profiler>
+    );
+    const amount = screen.getByTestId('predictions-deposit-amount');
+    const submit = screen.getByTestId('predictions-deposit-submit');
+    fireEvent.change(amount, { target: { value: '50' } });
+    await waitFor(() => expect(submit).toBeEnabled());
+    expect(estimate()).toBeInTheDocument();
+    expect(mockQuoteDeposit).toHaveBeenLastCalledWith(expect.objectContaining({ burnerActivated: false }));
+
+    let resolveQuote!: (value: { rail: string; feeUsd: string; estimatedNetUsd: string }) => void;
+    mockQuoteDeposit.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolveQuote = resolve;
+        })
+    );
+    captureRefresh = true;
+    act(() => usePredictionsStore.setState({ burnerSnapshots: { 0: { ...burner, activated: true } } }));
+
+    expect(visibleDuringRefresh[0]).toBe(false);
+    expect(estimate()).not.toBeInTheDocument();
+    expect(submit).toBeDisabled();
+    expect(amount).toHaveValue('50');
+    expect(mockQuoteDeposit).toHaveBeenLastCalledWith(
+      expect.objectContaining({ burnerActivated: true, burnerIndex: 0 })
+    );
+    await act(async () => resolveQuote({ rail: 'near-intents', feeUsd: '1', estimatedNetUsd: '49' }));
+    expect(estimate()).toHaveTextContent('$49.00');
+    expect(submit).toBeEnabled();
+    expect(mockExecuteDeposit).not.toHaveBeenCalled();
+  });
+
+  it('shows a withdrawal failure on the page after its authorization closes', async () => {
+    mockHasHardwareProtector = false;
+    mockRemoteConfig = { version: 1 };
+    const { rerender } = render(<PredictionsWithdraw />);
+    const amount = screen.getByTestId('predictions-withdraw-amount');
+    const submit = screen.getByTestId('predictions-withdraw-submit');
+    fireEvent.change(amount, { target: { value: '25' } });
+    await waitFor(() => expect(submit).toBeEnabled());
+
+    let rejectWithdraw!: (error: Error) => void;
+    mockExecuteWithdraw.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectWithdraw = reject;
+        })
+    );
+    fireEvent.click(submit, { detail: 0 });
+    fireEvent.change(screen.getByTestId('predictions-withdraw-password'), { target: { value: 'old-password' } });
+    fireEvent.click(screen.getByTestId('predictions-withdraw-auth-confirm'));
+    expect(mockExecuteWithdraw).toHaveBeenCalledTimes(1);
+
+    mockRemoteConfig = { version: 2 };
+    rerender(<PredictionsWithdraw />);
+    expect(screen.queryByTestId('predictions-withdraw-password')).not.toBeInTheDocument();
+    expect(screen.getByTestId('flow-spinner')).toBeVisible();
+    fireEvent.click(submit, { detail: 0 });
+    expect(mockExecuteWithdraw).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('predictions-withdraw-password')).not.toBeInTheDocument();
+    await act(async () => rejectWithdraw(new Error('Invalid password')));
+
+    await waitFor(() => expect(screen.getByText('predictionsWithdrawFailed')).toBeVisible());
+    expect(amount).toHaveValue('25');
+    expect(submit).toBeEnabled();
+    await waitFor(() => expect(screen.queryByTestId('flow-spinner')).not.toBeInTheDocument());
+    fireEvent.click(submit, { detail: 0 });
+    expect(screen.getByTestId('predictions-withdraw-password')).toHaveValue('');
+    expect(screen.queryByText('predictionsWithdrawFailed')).not.toBeInTheDocument();
+    expect(mockExecuteWithdraw).toHaveBeenCalledTimes(1);
+  });
+
+  it('dismisses withdrawal authorization when a replacement quote fails and clears the credential', async () => {
+    mockHasHardwareProtector = false;
+    render(<PredictionsWithdraw />);
+    const amount = screen.getByTestId('predictions-withdraw-amount');
+    const submit = screen.getByTestId('predictions-withdraw-submit');
+
+    fireEvent.change(amount, { target: { value: '25' } });
+    await waitFor(() => expect(submit).toBeEnabled());
+    fireEvent.click(submit, { detail: 0 });
+    fireEvent.change(screen.getByTestId('predictions-withdraw-password'), { target: { value: 'stale-password' } });
+    expect(screen.getByTestId('predictions-withdraw-auth-confirm')).toBeEnabled();
+
+    mockQuoteWithdraw.mockRejectedValueOnce(new Error('quote unavailable'));
+    act(() => usePredictionsStore.setState({ slippageBps: 600 }));
+
+    await screen.findByText('predictionsFundingQuoteFailed');
+    expect(screen.queryByTestId('predictions-withdraw-password')).not.toBeInTheDocument();
+    expect(amount).toHaveValue('25');
+    expect(submit).toBeDisabled();
+    expect(mockExecuteWithdraw).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'retry' }));
+    await waitFor(() => expect(submit).toBeEnabled());
+    await waitFor(() => expect(screen.queryByTestId('flow-spinner')).not.toBeInTheDocument());
+    fireEvent.click(submit, { detail: 0 });
+    expect(screen.getByTestId('predictions-withdraw-password')).toHaveValue('');
+    expect(screen.getByTestId('predictions-withdraw-auth-confirm')).toBeDisabled();
+    expect(mockExecuteWithdraw).not.toHaveBeenCalled();
   });
 
   it('handles software password withdrawal drawer, failure clearing, Perp sweep, and 429 transfer sync recovery', async () => {
@@ -538,7 +1048,6 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
     mockListTransfersImpl = null;
     mockAccountPublicKey = 'mid1other';
     secondView.rerender(<PredictionsWithdraw />);
-    await waitFor(() => expect(screen.getByTestId('predictions-withdraw-submit')).toBeEnabled());
 
     // Now test Drawer onOpenChange(false) clearing BOTH wrong-password error AND typed password on reopen
     fireEvent.change(screen.getByTestId('predictions-withdraw-amount'), { target: { value: '25' } });
@@ -722,7 +1231,7 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
     expect(screen.queryByTestId('predictions-onboarding')).not.toBeInTheDocument();
 
     act(() => {
-      usePredictionsStore.setState({ prefsScopeKey: 'mid1acct:testnet', prefsHydratedScopeKey: null });
+      usePredictionsStore.setState({ prefsScopeKey: PREFS_KEY, prefsHydratedScopeKey: null });
     });
     expect(screen.queryByTestId('predictions-onboarding')).not.toBeInTheDocument();
 
@@ -730,7 +1239,7 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
       usePredictionsStore.setState({
         sessionEpoch: 0,
         acceptedTermsVersion: '1',
-        prefsHydratedScopeKey: 'mid1acct:testnet'
+        prefsHydratedScopeKey: PREFS_KEY
       });
     });
     expect(screen.queryByTestId('predictions-onboarding')).not.toBeInTheDocument();
@@ -739,8 +1248,8 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
     act(() => {
       usePredictionsStore.setState({
         acceptedTermsVersion: undefined,
-        prefsScopeKey: 'mid1acct:testnet',
-        prefsHydratedScopeKey: 'mid1acct:testnet'
+        prefsScopeKey: PREFS_KEY,
+        prefsHydratedScopeKey: PREFS_KEY
       });
     });
     await waitFor(() => expect(screen.getByTestId('predictions-onboarding')).toBeInTheDocument());
@@ -786,6 +1295,7 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
     ];
 
     const view = render(<PredictionsDeposit />);
+    fireEvent.change(screen.getByTestId('predictions-deposit-amount'), { target: { value: '50' } });
     expect(screen.getByTestId('predictions-deposit-available')).toHaveTextContent('$12.34');
 
     fireEvent.click(screen.getByText('predictionsFundingRailCctp'));
@@ -889,6 +1399,7 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
     let resolveOtherDepTransfers!: (rows: Array<Record<string, unknown>>) => void;
     mockListTransfersImpl = null;
     const depView = render(<PredictionsDeposit />);
+    fireEvent.change(screen.getByTestId('predictions-deposit-amount'), { target: { value: '20' } });
     await waitFor(() => expect(screen.getByText('predictionsPendingTransfers')).toBeInTheDocument());
     expect(screen.getByTestId('predictions-deposit-available')).toHaveTextContent('$100.00');
     fireEvent.click(screen.getByText('0x2222222222222222222222222222222222222222'));
@@ -1009,6 +1520,7 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
         })
     );
     const depNetSwitchUnmount = render(<PredictionsDeposit />);
+    fireEvent.change(depNetSwitchUnmount.getByTestId('predictions-deposit-amount'), { target: { value: '20' } });
     await waitFor(() => expect(depNetSwitchUnmount.getByTestId('predictions-deposit-submit')).toBeEnabled());
     fireEvent.click(depNetSwitchUnmount.getByTestId('predictions-deposit-submit'), { detail: 0 });
     mockAccountPublicKey = 'mid1other';
@@ -1034,6 +1546,7 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
         })
     );
     const sameUnmountDepView = render(<PredictionsDeposit />);
+    fireEvent.change(sameUnmountDepView.getByTestId('predictions-deposit-amount'), { target: { value: '20' } });
     await waitFor(() => expect(sameUnmountDepView.getByTestId('predictions-deposit-submit')).toBeEnabled());
     fireEvent.click(sameUnmountDepView.getByTestId('predictions-deposit-submit'), { detail: 0 });
     sameUnmountDepView.unmount();
@@ -1112,5 +1625,17 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
       await Promise.resolve();
     });
     expect(mockSyncTransfers).toHaveBeenCalledWith('mid1acct', 29);
+  });
+
+  it('falls back to /markets/predictions on cold-open back for PredictionsDeposit and PredictionsWithdraw', () => {
+    const { unmount } = render(<PredictionsDeposit />);
+    fireEvent.click(screen.getByTestId('page-back'));
+    expect(navigate).toHaveBeenLastCalledWith('/markets/predictions', HistoryAction.Replace);
+    unmount();
+
+    jest.clearAllMocks();
+    render(<PredictionsWithdraw />);
+    fireEvent.click(screen.getByTestId('page-back'));
+    expect(navigate).toHaveBeenLastCalledWith('/markets/predictions', HistoryAction.Replace);
   });
 });

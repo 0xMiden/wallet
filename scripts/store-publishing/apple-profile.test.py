@@ -1,8 +1,12 @@
 import datetime as dt
+import hashlib
 import importlib.util
+import json
 from pathlib import Path
+import plistlib
 import tempfile
 import unittest
+from unittest import mock
 
 SPEC = importlib.util.spec_from_file_location('apple_profile', Path(__file__).with_name('apple-profile.py'))
 PROFILE = importlib.util.module_from_spec(SPEC)
@@ -17,11 +21,12 @@ def valid():
         'UUID': '12345678-1234-1234-1234-123456789abc',
         'Name': 'iOS Team Store Provisioning Profile: com.miden.bread',
         'TeamIdentifier': ['LHU7B7J5WL'],
+        'IsXcodeManaged': True,
         'Platform': ['iOS'],
         'CreationDate': NOW - dt.timedelta(days=10),
         'ExpirationDate': NOW + dt.timedelta(days=10),
         'DeveloperCertificates': [CERT],
-        'Entitlements': {'application-identifier': 'LHU7B7J5WL.com.miden.bread',
+        'Entitlements': {'beta-reports-active': True, 'application-identifier': 'LHU7B7J5WL.com.miden.bread',
                          'com.apple.developer.team-identifier': 'LHU7B7J5WL', 'get-task-allow': False}
     }
 
@@ -29,6 +34,43 @@ def valid():
 class ProfileTests(unittest.TestCase):
     def test_valid_store_profile_binds_installed_distribution_certificate(self):
         self.assertEqual(PROFILE.validate_profile(valid(), IDENTITIES, NOW), valid()['UUID'])
+
+    def test_manually_created_app_store_profile_is_accepted_for_pinned_export(self):
+        profile = {**valid(), 'Name': 'Bread Wallet App Store Push', 'IsXcodeManaged': False}
+        self.assertEqual(PROFILE.validate_profile(profile, IDENTITIES, NOW), profile['UUID'])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            PROFILE.install_profile(b'approved-cms', profile, IDENTITIES, directory, directory / 'profiles', NOW)
+            options = PROFILE.export_options(directory)
+            self.assertEqual(options['signingStyle'], 'manual')
+            self.assertEqual(options['provisioningProfiles'], {PROFILE.BUNDLE: profile['UUID']})
+            self.assertEqual(options['destination'], 'export')
+            self.assertIs(options['manageAppVersionAndBuildNumber'], False)
+            extension_uuid = '87654321-4321-4321-4321-abcdef123456'
+            extension = {**profile, 'UUID': extension_uuid, 'Entitlements': {
+                **profile['Entitlements'], 'application-identifier': f'{PROFILE.TEAM}.{PROFILE.MESSAGES_EXTENSION_BUNDLE}'
+            }}
+            PROFILE.install_profile(b'extension-cms', extension, IDENTITIES, directory, directory / 'profiles', NOW,
+                                    bundle=PROFILE.MESSAGES_EXTENSION_BUNDLE, record_name='extension-profile-install.json')
+            self.assertEqual(PROFILE.export_options(directory)['provisioningProfiles'],
+                             {PROFILE.BUNDLE: profile['UUID'], PROFILE.MESSAGES_EXTENSION_BUNDLE: extension_uuid})
+
+        for store_entitlement in (False, 1, None):
+            profile['Entitlements']['beta-reports-active'] = store_entitlement
+            with self.subTest(store_entitlement=store_entitlement), self.assertRaises(ValueError):
+                PROFILE.validate_profile(profile, IDENTITIES, NOW)
+
+    def test_app_and_extension_require_same_profile_management_mode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            PROFILE.write_private(directory / 'profile-install.json',
+                                  json.dumps({'uuid': valid()['UUID'], 'xcodeManaged': False}).encode())
+            PROFILE.write_private(directory / 'extension-profile-install.json',
+                                  json.dumps({'uuid': '87654321-4321-4321-4321-abcdef123456',
+                                              'xcodeManaged': True}).encode())
+            with self.assertRaisesRegex(ValueError, 'same profile management mode'):
+                PROFILE.export_options(directory)
 
     def test_exported_signing_requires_the_installed_profile_record_certificate_and_capabilities(self):
         profile = valid()
@@ -59,9 +101,37 @@ class ProfileTests(unittest.TestCase):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 PROFILE.validate_exported_signing(**(args | changes))
 
+    def test_push_source_requires_production_apns_in_the_store_profile_and_signed_app(self):
+        profile = valid()
+        profile['Entitlements']['aps-environment'] = 'production'
+        expected = {'com.apple.developer.associated-domains': ['applinks:fixture.example'],
+                    'keychain-access-groups': ['$(AppIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)']}
+        signed = {**profile['Entitlements'],
+                  'com.apple.developer.associated-domains': ['applinks:fixture.example'],
+                  'keychain-access-groups': ['LHU7B7J5WL.com.miden.bread']}
+        profile_hash = 'a' * 64
+        record = {'uuid': profile['UUID'], 'sha256': profile_hash}
+        args = dict(profile=profile, profile_hash=profile_hash, record=record, leaf=next(iter(IDENTITIES)),
+                    identities=IDENTITIES, signed=signed, expected=expected, now=NOW)
+        without_apns = {key: value for key, value in signed.items() if key != 'aps-environment'}
+        PROFILE.validate_exported_signing(**(args | {'signed': without_apns}))
+
+        args['expected'] = {**expected, 'aps-environment': 'development'}
+        PROFILE.validate_exported_signing(**args)
+        profile_without_apns = {**profile, 'Entitlements': valid()['Entitlements']}
+        profile_sandbox = {**profile, 'Entitlements': {**profile['Entitlements'], 'aps-environment': 'development'}}
+        for changes in [
+            {'profile': profile_without_apns},
+            {'profile': profile_sandbox},
+            {'signed': without_apns},
+            {'signed': {**signed, 'aps-environment': 'development'}},
+        ]:
+            with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, 'production APNs'):
+                PROFILE.validate_exported_signing(**(args | changes))
+
     def test_invalid_profiles_are_rejected(self):
         cases = [
-            {'TeamIdentifier': ['OTHERTEAM0']}, {'Name': 'development'}, {'Platform': ['OSX']}, {'Platform': 'iOS'},
+            {'TeamIdentifier': ['OTHERTEAM0']}, {'IsXcodeManaged': 'unknown'}, {'Platform': ['OSX']}, {'Platform': 'iOS'},
             {'UUID': '../escape'}, {'ExpirationDate': NOW}, {'CreationDate': NOW + dt.timedelta(days=1)},
             {'DeveloperCertificates': [b'unrelated-certificate']}, {'DeveloperCertificates': []},
             {'ProvisionedDevices': []}, {'ProvisionsAllDevices': True}, {'ExpirationDate': 'tomorrow'}
@@ -91,6 +161,11 @@ class ProfileTests(unittest.TestCase):
             target = PROFILE.install_profile(b'approved-cms', valid(), IDENTITIES, signing, profiles, NOW)
             self.assertEqual(target.read_bytes(), b'approved-cms')
             self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+            options = PROFILE.export_options(signing)
+            self.assertEqual(options['signingStyle'], 'automatic')
+            self.assertEqual(options['destination'], 'export')
+            self.assertIs(options['manageAppVersionAndBuildNumber'], False)
+            self.assertNotIn('provisioningProfiles', options)
             with self.assertRaises(FileExistsError):
                 PROFILE.install_profile(b'approved-cms', valid(), IDENTITIES, signing, profiles, NOW)
             target.write_bytes(b'replacement')
@@ -145,6 +220,172 @@ class ProfileTests(unittest.TestCase):
         allowed = PROFILE.distribution_identities(good, records)
         with self.assertRaises(ValueError):
             PROFILE.validate_profile(valid(), allowed, NOW)
+
+    def test_extension_profile_and_app_group_entitlements_validation(self):
+        ext_bundle = PROFILE.MESSAGES_EXTENSION_BUNDLE
+        base_profile = valid()
+        ext_profile = {
+            **base_profile,
+            'Name': f'iOS Team Store Provisioning Profile: {ext_bundle}',
+            'Entitlements': {
+                'beta-reports-active': True,
+                'application-identifier': f'LHU7B7J5WL.{ext_bundle}',
+                'com.apple.developer.team-identifier': 'LHU7B7J5WL',
+                'get-task-allow': False,
+            },
+        }
+        profile_uuid = base_profile['UUID']
+        leaf = next(iter(IDENTITIES))
+        self.assertEqual(PROFILE.validate_profile(ext_profile, IDENTITIES, NOW, bundle=ext_bundle), profile_uuid)
+
+        ext_signed = {
+            'application-identifier': f'LHU7B7J5WL.{ext_bundle}',
+            'com.apple.developer.team-identifier': 'LHU7B7J5WL',
+            'get-task-allow': False,
+            'com.apple.security.application-groups': ['group.com.miden.bread'],
+        }
+        ext_expected = {'com.apple.security.application-groups': ['group.com.miden.bread']}
+        ext_hash = 'b' * 64
+        ext_record = {'uuid': profile_uuid, 'sha256': ext_hash}
+        PROFILE.validate_exported_signing(
+            ext_profile, ext_hash, ext_record, leaf,
+            IDENTITIES, ext_signed, ext_expected, NOW, bundle=ext_bundle
+        )
+        with self.assertRaises(ValueError):
+            PROFILE.validate_exported_signing(
+                ext_profile, ext_hash, ext_record, leaf,
+                IDENTITIES, {**ext_signed, 'com.apple.security.application-groups': ['group.wrong']},
+                ext_expected, NOW, bundle=ext_bundle
+            )
+
+        PROFILE.validate_extension_bundle_versions(
+            {'CFBundleShortVersionString': '1.19.1', 'CFBundleVersion': '27'},
+            {'CFBundleShortVersionString': '1.19.1', 'CFBundleVersion': '27'}
+        )
+        with self.assertRaises(ValueError):
+            PROFILE.validate_extension_bundle_versions(
+                {'CFBundleShortVersionString': '1.19.1', 'CFBundleVersion': '27'},
+                {'CFBundleShortVersionString': '1.19.0', 'CFBundleVersion': '27'}
+            )
+        with self.assertRaises(ValueError):
+            PROFILE.validate_extension_bundle_versions(
+                {'CFBundleShortVersionString': '1.19.1', 'CFBundleVersion': '28'},
+                {'CFBundleShortVersionString': '1.19.1', 'CFBundleVersion': '27'}
+            )
+
+    def test_verify_ipa_checks_extension_leaf_certificate_and_requires_expected_extension(self):
+        ext_bundle = PROFILE.MESSAGES_EXTENSION_BUNDLE
+        future = dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=30)
+        app_profile = {**valid(), 'ExpirationDate': future}
+        ext_profile = {
+            **app_profile,
+            'Name': f'iOS Team Store Provisioning Profile: {ext_bundle}',
+            'Entitlements': {
+                'beta-reports-active': True,
+                'application-identifier': f'LHU7B7J5WL.{ext_bundle}',
+                'com.apple.developer.team-identifier': 'LHU7B7J5WL',
+                'get-task-allow': False,
+                'com.apple.security.application-groups': ['group.com.miden.bread'],
+            },
+        }
+        app_payload = plistlib.dumps(app_profile)
+        ext_payload = plistlib.dumps(ext_profile)
+        app_signed = {
+            'application-identifier': 'LHU7B7J5WL.com.miden.bread',
+            'com.apple.developer.team-identifier': 'LHU7B7J5WL',
+            'get-task-allow': False,
+            'com.apple.developer.associated-domains': ['applinks:fixture.example'],
+            'keychain-access-groups': ['LHU7B7J5WL.com.miden.bread'],
+            'com.apple.security.application-groups': ['group.com.miden.bread'],
+        }
+        app_expected = {
+            'com.apple.developer.associated-domains': ['applinks:fixture.example'],
+            'keychain-access-groups': ['LHU7B7J5WL.com.miden.bread'],
+            'com.apple.security.application-groups': ['group.com.miden.bread'],
+        }
+        ext_signed = {
+            'application-identifier': f'LHU7B7J5WL.{ext_bundle}',
+            'com.apple.developer.team-identifier': 'LHU7B7J5WL',
+            'get-task-allow': False,
+            'com.apple.security.application-groups': ['group.com.miden.bread'],
+        }
+        ext_expected = {'com.apple.security.application-groups': ['group.com.miden.bread']}
+
+        def run_verify(ext_cert=CERT, include_ext=True, pass_ext_entitlements=True, write_ext_record=True):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                signing_dir = root / 'signing'
+                signing_dir.mkdir()
+                ipa_dir = root / 'ipa'
+                ipa_dir.mkdir()
+                (ipa_dir / 'Bread.ipa').write_bytes(b'ipa')
+                ent_path = root / 'App.entitlements'
+                ent_path.write_bytes(plistlib.dumps(app_expected))
+                ext_ent_path = root / 'Ext.entitlements'
+                ext_ent_path.write_bytes(plistlib.dumps(ext_expected))
+
+                PROFILE.write_private(
+                    signing_dir / 'profile-install.json',
+                    json.dumps({'uuid': app_profile['UUID'], 'sha256': hashlib.sha256(app_payload).hexdigest()}).encode(),
+                )
+                if write_ext_record:
+                    PROFILE.write_private(
+                        signing_dir / 'extension-profile-install.json',
+                        json.dumps({'uuid': ext_profile['UUID'], 'sha256': hashlib.sha256(ext_payload).hexdigest()}).encode(),
+                    )
+
+                def fake_run(cmd, input=None, **_kwargs):
+                    res = mock.Mock()
+                    if cmd[0] == '/usr/bin/ditto':
+                        scratch = Path(cmd[-1])
+                        app_dir = scratch / 'Payload' / 'App.app'
+                        app_dir.mkdir(parents=True)
+                        (app_dir / 'Info.plist').write_bytes(
+                            plistlib.dumps({'CFBundleIdentifier': PROFILE.BUNDLE, 'CFBundleShortVersionString': '1.0', 'CFBundleVersion': '1'})
+                        )
+                        (app_dir / 'embedded.mobileprovision').write_bytes(app_payload)
+                        if include_ext:
+                            ext_dir = app_dir / 'PlugIns' / 'BreadMessagesExtension.appex'
+                            ext_dir.mkdir(parents=True)
+                            (ext_dir / 'Info.plist').write_bytes(
+                                plistlib.dumps({'CFBundleIdentifier': ext_bundle, 'CFBundleShortVersionString': '1.0', 'CFBundleVersion': '1'})
+                            )
+                            (ext_dir / 'embedded.mobileprovision').write_bytes(ext_payload)
+                        return res
+                    if cmd[0] == '/usr/bin/security':
+                        res.stdout = input
+                        return res
+                    if cmd[0] == '/usr/bin/codesign':
+                        if '--verify' in cmd:
+                            return res
+                        target_bundle = Path(cmd[-1])
+                        is_ext = target_bundle.name.endswith('.appex')
+                        extract_arg = next((arg for arg in cmd if arg.startswith('--extract-certificates=')), None)
+                        if extract_arg is not None:
+                            prefix = Path(extract_arg.split('=', 1)[1])
+                            (prefix.parent / (prefix.name + '0')).write_bytes(ext_cert if is_ext else CERT)
+                            return res
+                        if '--entitlements' in cmd:
+                            res.stdout = plistlib.dumps(ext_signed if is_ext else app_signed)
+                            return res
+                    raise AssertionError(f'Unexpected command: {cmd}')
+
+                with mock.patch.object(PROFILE.subprocess, 'run', side_effect=fake_run):
+                    PROFILE.verify_ipa(
+                        ipa_dir,
+                        signing_dir,
+                        ent_path,
+                        IDENTITIES,
+                        extension_entitlements_path=ext_ent_path if pass_ext_entitlements else None,
+                    )
+
+        run_verify(ext_cert=CERT, include_ext=True)
+        with self.assertRaises(ValueError):
+            run_verify(ext_cert=b'wrong-extension-certificate', include_ext=True)
+        with self.assertRaises(ValueError):
+            run_verify(include_ext=False, pass_ext_entitlements=True, write_ext_record=False)
+        with self.assertRaises(ValueError):
+            run_verify(include_ext=False, pass_ext_entitlements=False, write_ext_record=True)
 
 
 if __name__ == '__main__':

@@ -160,7 +160,9 @@ export async function startFakeHyperliquidServer(
       try {
         const parsed = JSON.parse(String(raw)) as { method?: string; subscription?: { type?: string; coin?: string } };
         if (parsed.method === 'ping') {
-          ws.send(JSON.stringify({ channel: 'pong' }));
+          if (!staleMode) {
+            ws.send(JSON.stringify({ channel: 'pong' }));
+          }
           return;
         }
         if (parsed.method === 'subscribe' && parsed.subscription?.type) {
