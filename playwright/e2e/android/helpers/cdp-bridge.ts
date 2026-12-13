@@ -183,7 +183,7 @@ export class CdpSession {
     this.consoleListeners.push(cb);
     if (!this.consoleEnabled) {
       this.consoleEnabled = true;
-      void this.send('Runtime.enable', {});
+      void this.send('Runtime.enable', {}).catch(() => {});
       const list = this.pendingByMethod.get('Runtime.consoleAPICalled') ?? [];
       list.push(params => {
         const p = params as RuntimeConsoleAPICalled;
