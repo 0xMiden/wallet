@@ -10,11 +10,23 @@ Bread Wallet ships with privacy-first local and E2EE alerts enabled across Chrom
 
 ## iOS Release Push Setup (APNs)
 
-1. Do **not** commit `aps-environment` into `ios/App/App/App.entitlements` — CI's `apple-profile.py verify-ipa` checks that checked-in entitlements match the signing profile cleanly.
-2. In Apple Developer Portal, enable the **Push Notifications** capability on the release App ID (`com.miden.bread`) and regenerate your App Store / Ad-Hoc provisioning profiles.
-3. For Time Sensitive margin/liquidation alerts on iOS 15+, also request/enable the **Time Sensitive Notifications** entitlement (`com.apple.developer.usernotifications.time-sensitive`) on the release profile; otherwise iOS silently delivers `.timeSensitive` as standard active interruptions.
-4. Configure Xcode Cloud / Fastlane release signing with `CODE_SIGN_ENTITLEMENTS` or profile-injected `aps-environment = production`.
-5. Provision an APNs `.p8` Auth Key (`APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_PRIVATE_KEY_PEM`, `APNS_BUNDLE_ID=com.miden.bread`) as Wrangler secrets for `services/alerts-push`.
+1. Enable Push Notifications on the Apple Developer App ID `com.miden.bread` and regenerate its App Store profile.
+2. The wallet Release target requests production APNs in `ios/App/App/AppStore.entitlements`. The protected store build verifies the exported app and embedded profile against that plist. For older source with the native push plugin and no Release plist, the build adds the production entitlement to the signing plist in its temporary checkout.
+3. Configure each production relay with a production APNs key scoped to `com.miden.bread`, using `APNS_KEY_ID`, `APNS_TEAM_ID`, and `APNS_PRIVATE_KEY_PEM`. Set `APNS_BUNDLE_ID=com.miden.bread` and `APNS_USE_SANDBOX=false`.
+4. The Time Sensitive Notifications entitlement is optional. Without it, iOS delivers time-sensitive margin and liquidation alerts as standard active interruptions.
+
+### Local iOS sandbox delivery check
+
+Use a simulator on a physical Apple Silicon Mac, a separate sandbox relay, and a disposable simulator. The test removes and reinstalls Wallet on that simulator. In an isolated checkout, set `aps-environment = development` in `ios/App/App/App.entitlements` and run the following with the existing iOS build dependencies and `idb` simulator permission driver available.
+
+```sh
+yarn test:e2e:mobile:build ARCHS=arm64
+bash scripts/ci/verify-ios-simulator-apns.sh ios/App/build/Build/Products/Debug-iphonesimulator/App.app
+E2E_APNS_SIMULATOR_UDID="$SIMULATOR_UDID" E2E_APNS_SANDBOX_RELAY_URL="$SANDBOX_RELAY_URL" \
+  yarn playwright test --config playwright.ios.live-apns.config.ts
+```
+
+The check requires that both sandbox relay scopes deliver a matching notification to Notification Center. The released app excludes the Debug-only probe.
 
 ## Android Release Push Setup (FCM)
 

@@ -791,7 +791,7 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
     expect(screen.queryByTestId('predictions-withdraw-password')).not.toBeInTheDocument();
     await act(async () => rejectWithdraw(new Error('Invalid password')));
 
-    expect(await screen.findByText('predictionsWithdrawFailed')).toBeVisible();
+    await waitFor(() => expect(screen.getByText('predictionsWithdrawFailed')).toBeVisible());
     expect(amount).toHaveValue('25');
     expect(submit).toBeEnabled();
     await waitFor(() => expect(screen.queryByTestId('flow-spinner')).not.toBeInTheDocument());

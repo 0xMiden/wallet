@@ -2,6 +2,7 @@
 
 ## 1.19.2 (TBD)
 
+- [FIX][ios] Sign App Store builds with the production push entitlement and verify it in the exported app.
 - [FIX][ci] Recognize the audited interrupted mainnet Swap checkpoint after rechecking live custody.
 
 - [CHANGE][all] Always show available balances across Bread and remove the Hide balances setting.
