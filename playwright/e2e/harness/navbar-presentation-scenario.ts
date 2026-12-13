@@ -166,6 +166,26 @@ async function settledFrame(
   return frame;
 }
 
+async function swipeAndSettle(
+  target: DappDriverTarget,
+  device: Device,
+  surface: Surface,
+  fromFrame: Frame,
+  direction: 'up' | 'down',
+  presentation: 'expanded' | 'condensed'
+): Promise<Frame> {
+  await swipe(device, fromFrame, direction);
+  if ('udid' in device) {
+    // An initial iOS HID swipe can leave scrollTop unchanged; re-read once before retrying.
+    await target.delay(500);
+    const after = await readFrame(target, surface);
+    if (after && after.scrollTop === fromFrame.scrollTop) {
+      await swipe(device, fromFrame, direction);
+    }
+  }
+  return settledFrame(target, surface, presentation);
+}
+
 export async function runNavbarPresentationScenario({ target, device, steps }: Options): Promise<void> {
   await steps.step('wallet_navbar_tracks_native_scroll', async () => {
     const originalRoute = await target.evalJs<string>(`return window.location.hash.slice(1) || '/';`);
@@ -196,8 +216,7 @@ export async function runNavbarPresentationScenario({ target, device, steps }: O
         const name = `navbar-${surface.route.slice(1)}-${theme}`;
         await target.screenshot({ path: path.join(steps.outputDir, 'screens', `${name}-expanded.png`) });
 
-        await swipe(device, expanded, 'up');
-        const condensed = await settledFrame(target, surface, 'condensed');
+        const condensed = await swipeAndSettle(target, device, surface, expanded, 'up', 'condensed');
         expect(condensed.scrollTop).toBeGreaterThan(expanded.scrollTop);
         expect(condensed.footerTop).toBeCloseTo(expanded.footerTop, 1);
         expect(condensed.footerHeight).toBeCloseTo(expanded.footerHeight, 1);
@@ -208,8 +227,9 @@ export async function runNavbarPresentationScenario({ target, device, steps }: O
         expectUsableTabs(condensed);
         await target.screenshot({ path: path.join(steps.outputDir, 'screens', `${name}-condensed.png`) });
 
-        await swipe(device, condensed, 'down');
-        expect((await settledFrame(target, surface, 'expanded')).scrollTop).toBeLessThan(condensed.scrollTop);
+        expect((await swipeAndSettle(target, device, surface, condensed, 'down', 'expanded')).scrollTop).toBeLessThan(
+          condensed.scrollTop
+        );
       }
       completed = true;
     } catch (error) {

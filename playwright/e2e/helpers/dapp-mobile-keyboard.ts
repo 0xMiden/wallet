@@ -28,6 +28,9 @@ export interface NativeKeyboardJourneyInput {
 const hasArea = (frame: NativeRect | null): frame is NativeRect =>
   frame !== null && frame.width > 0 && frame.height > 0;
 
+const sameRect = (a: NativeRect | null, b: NativeRect | null): boolean =>
+  a !== null && b !== null && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+
 function fieldInsideWebView(field: NativeRect, webView: NativeRect): boolean {
   return (
     field.x >= webView.x &&
@@ -81,7 +84,9 @@ async function waitForExposedField(
   hiddenReason?: string
 ): Promise<NativeKeyboardLayout> {
   let latest: NativeKeyboardLayout | undefined;
-  let mayReactivate = surface === 'ios' && hiddenReason === undefined;
+  let hiddenReactivationAvailable = surface === 'ios' && hiddenReason === undefined;
+  let visibleReactivationsRemaining = surface === 'ios' && hiddenReason === undefined ? 2 : 0;
+  let previousFieldFrame: NativeRect | null = null;
   let activeField: unknown;
   for (let attempt = 0; attempt < KEYBOARD_WAIT_ATTEMPTS; attempt += 1) {
     latest = await device.keyboardLayout('A', INPUT_LABEL);
@@ -97,20 +102,33 @@ async function waitForExposedField(
       hasArea(latest.fieldFrame) &&
       hasArea(latest.webViewFrame) &&
       fieldInsideWebView(latest.fieldFrame, latest.webViewFrame) &&
-      (latest.keyboardVisible || (mayReactivate && attempt > 0 && attempt < KEYBOARD_WAIT_ATTEMPTS - 1))
+      (latest.keyboardVisible || (hiddenReactivationAvailable && attempt > 0 && attempt < KEYBOARD_WAIT_ATTEMPTS - 1))
     ) {
       const state = await page.send('A', 'one', '__state', {}, PAGE_STATE_TIMEOUT_MS);
       if (state.status === 'ok') {
         const form = formState(state);
         activeField = form.activeField;
         if (form.visibility === 'visible' && activeField === INPUT_LABEL && latest.keyboardVisible) return latest;
-        if (mayReactivate && activeField !== INPUT_LABEL && form.visibility === 'visible') {
-          // A native tap can land on the adjacent field before WebKit settles the viewport.
-          await device.tapAccessibilityLabel('A', INPUT_LABEL);
+        if (activeField !== INPUT_LABEL && form.visibility === 'visible') {
+          if (!latest.keyboardVisible && hiddenReactivationAvailable) {
+            // A native tap can land on the adjacent field before WebKit settles the viewport.
+            hiddenReactivationAvailable = false;
+            await device.tapAccessibilityLabel('A', INPUT_LABEL);
+          } else if (
+            latest.keyboardVisible &&
+            visibleReactivationsRemaining > 0 &&
+            attempt < KEYBOARD_WAIT_ATTEMPTS - 1 &&
+            (visibleReactivationsRemaining === 2 ||
+              (attempt >= 2 && (sameRect(latest.fieldFrame, previousFieldFrame) || attempt >= 4)))
+          ) {
+            visibleReactivationsRemaining -= 1;
+            await device.tapAccessibilityLabel('A', INPUT_LABEL);
+          }
         }
       }
-      mayReactivate = false;
+      if (!latest.keyboardVisible) hiddenReactivationAvailable = false;
     }
+    previousFieldFrame = latest.fieldFrame;
     await sleep(250);
   }
   if (latest?.fieldFrame === null) {
