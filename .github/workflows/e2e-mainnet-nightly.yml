@@ -1030,6 +1030,7 @@ jobs:
         if: ${{ !cancelled() && (!inputs.record_private_markets || (steps.markets-preview.outcome == 'success' && steps.wallet-observe-perps-round-trip.outcome == 'success')) && steps.markets-build.outcome == 'success' }}
         env:
           MARKETS_PRIVATE_RECORDING_DIR: ${{ steps.private-markets.outputs.directory }}
+          MAINNET_PREDICTIONS_RECOVERY_ONLY: ${{ inputs.recover_predictions && 'true' || 'false' }}
         run: env -u MIDEN_REMOTE_CONFIG_URL -u FEATURE_ELIGIBILITY_URL E2E_PLAYWRIGHT_OUTPUT_DIR=test-results/mainnet-predictions-loop bash scripts/wallet-e2e/run.sh predictions-round-trip xvfb-run -a yarn playwright test mainnet-predictions-loop.spec.ts --config playwright.mainnet.config.ts --retries=0
       - name: Encode private Markets recording
         id: private-markets-encode

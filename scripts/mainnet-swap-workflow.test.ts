@@ -371,6 +371,55 @@ globalThis.fetch = async url => {
       })
     ).not.toThrow();
   });
+  it('accepts unambiguous predictions recovery selection before wallet restoration', () => {
+    expect(() =>
+      execFileSync('bash', ['-c', String(step('Require an original, unambiguous run').run)], {
+        env: {
+          ...process.env,
+          GITHUB_RUN_ATTEMPT: '1',
+          RECOVER_PREDICTIONS: 'true',
+          RECORD_PRIVATE_MARKETS: 'false',
+          SWAPS_ONLY: 'false',
+          BRIDGES_ONLY: 'false',
+          LOOPS_ONLY: 'false',
+          MAINNET_SWAP_RECOVERY_RETURN_APPROVED: 'false',
+          MAINNET_SWAP_RETURN_REPLACEMENT_APPROVED: 'false',
+          MAINNET_NEAR_REPLACEMENT_APPROVED: 'false',
+          MAINNET_LOOP_LOSS_BUDGET_USD_MICROS: '1953919'
+        },
+        stdio: 'pipe'
+      })
+    ).not.toThrow();
+  });
+  it.each([
+    { RECORD_PRIVATE_MARKETS: 'true' },
+    { SWAPS_ONLY: 'true' },
+    { BRIDGES_ONLY: 'true' },
+    { LOOPS_ONLY: 'true' },
+    { MAINNET_SWAP_RECOVERY_RETURN_APPROVED: 'true' },
+    { MAINNET_SWAP_RETURN_REPLACEMENT_APPROVED: 'true' },
+    { MAINNET_NEAR_REPLACEMENT_APPROVED: 'true' }
+  ])('rejects predictions recovery combined with %j', conflictingEnv => {
+    expect(() =>
+      execFileSync('bash', ['-c', String(step('Require an original, unambiguous run').run)], {
+        env: {
+          ...process.env,
+          GITHUB_RUN_ATTEMPT: '1',
+          RECOVER_PREDICTIONS: 'true',
+          RECORD_PRIVATE_MARKETS: 'false',
+          SWAPS_ONLY: 'false',
+          BRIDGES_ONLY: 'false',
+          LOOPS_ONLY: 'false',
+          MAINNET_SWAP_RECOVERY_RETURN_APPROVED: 'false',
+          MAINNET_SWAP_RETURN_REPLACEMENT_APPROVED: 'false',
+          MAINNET_NEAR_REPLACEMENT_APPROVED: 'false',
+          MAINNET_LOOP_LOSS_BUDGET_USD_MICROS: '1953919',
+          ...conflictingEnv
+        },
+        stdio: 'pipe'
+      })
+    ).toThrow();
+  });
   it('retains the fixed sanitized Epoch readiness sidecar without uploading private worker logs', () => {
     const summaries = step('Upload public summaries');
     expect(summaries.if).toBe('always()');
@@ -1063,6 +1112,9 @@ it('runs only Predictions and skips unrelated funded steps in recover_prediction
     simulatedSteps[id] = { outcome: runs ? 'success' : 'skipped' };
     return runs ? '1' : '0';
   });
+  expect(object(step('Run predictions mainnet round trip').env).MAINNET_PREDICTIONS_RECOVERY_ONLY).toBe(
+    "${{ inputs.recover_predictions && 'true' || 'false' }}"
+  );
   expect(marketsSelected.join('')).toBe('1001');
 });
 

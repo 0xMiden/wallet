@@ -291,6 +291,9 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
     });
 
     const reusedFunds = preHl.activeHoldings.length > 0 || preHl.totalCombined >= PREDICTIONS_MIN_FUNDED_SPOT_USD;
+    if (!reusedFunds && process.env.MAINNET_PREDICTIONS_RECOVERY_ONLY === 'true') {
+      throw new Error('Predictions recovery requested, but burner has no open holding or Spot USDC to recover');
+    }
     if (!reusedFunds) {
       const observeDeposit = observeNightly(info, {
         key: 'predictions-deposit',
