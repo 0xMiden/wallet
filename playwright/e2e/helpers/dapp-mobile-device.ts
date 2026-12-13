@@ -1,7 +1,6 @@
 import { execFile } from 'node:child_process';
 
 import { HarnessFault } from './dapp-cells';
-import type { PromptSettlement } from '../ios/helpers/system-alerts';
 
 /** What a mobile leg's platform adds around the journey. */
 export type MobileSurface = 'ios' | 'android';
@@ -23,7 +22,7 @@ export interface NativeKeyboardLayout {
 
 export interface NativeKeyboardControls {
   tapAccessibilityLabel(device: MobileWalletKey, label: string): Promise<void>;
-  typeText(device: MobileWalletKey, value: string): Promise<void>;
+  typeText(device: MobileWalletKey, value: string, confirmKey?: (prefix: string) => Promise<void>): Promise<void>;
   keyboardLayout(device: MobileWalletKey, label: string): Promise<NativeKeyboardLayout>;
   dismissKeyboard(device: MobileWalletKey): Promise<void>;
 }
@@ -32,8 +31,6 @@ export interface MobileDevice {
   readonly surface: MobileSurface;
   /** Makes `<host>:<port>` on every device the harness's listener for both page origins, and says how. */
   forwardPagePort(port: number): Promise<string>;
-  /** Runs once both wallets exist: answers what the platform raises outside the webview. */
-  afterCreate(): Promise<void>;
 }
 
 export type AdbRun = (serial: string, args: readonly string[]) => Promise<string>;
@@ -242,6 +239,32 @@ function iosModeKeyFor(keys: readonly IosKey[], character: string): IosKey | nul
   return shift;
 }
 
+function iosKeyMiss(
+  nodes: readonly Record<string, unknown>[],
+  keyboard: NativeRect,
+  keys: readonly IosKey[],
+  character: string
+) {
+  const oppositeCase = /^[a-z]$/.test(character) ? character.toUpperCase() : character.toLowerCase();
+  const shifts = nodes.flatMap(node => {
+    const label = iosRawLabel(node);
+    const frame = iosFrame(node.frame);
+    const traits = iosTraits(node);
+    const key = iosIs(node, 'Key');
+    const keyboardKey = traits.includes('KeyboardKey');
+    const inKeyboard = positive(frame) && contains(keyboard, frame);
+    if (!/\b(?:shift|caps lock)\b/i.test(label) || (!key && !keyboardKey && !inKeyboard)) return [];
+    return [{ exactLabel: label === 'shift', key, keyboardKey, inKeyboard, selected: traits.includes('Selected') }];
+  });
+  return {
+    matchingKeys: keys.filter(key => key.label === character).length,
+    oppositeCaseKeys: keys.filter(key => oppositeCase !== character && key.label === oppositeCase).length,
+    upperKeys: keys.filter(key => /^[A-Z]$/.test(key.label)).length,
+    lowerKeys: keys.filter(key => /^[a-z]$/.test(key.label)).length,
+    shifts: shifts.slice(0, 4)
+  };
+}
+
 function xmlAttributes(tag: string): Record<string, string> {
   const attributes: Record<string, string> = {};
   for (const match of tag.matchAll(/([\w:-]+)="([^"]*)"/g)) {
@@ -350,6 +373,7 @@ export function parseAndroidKeyboardLayout(
 }
 
 const IOS_KEY_READS = 4;
+const IOS_KEY_READS_AFTER_MODE_TAP = 10;
 const IOS_KEY_SETTLE_MS = 300;
 const MISSED_NODE_HINT = /edit|text|webview|keyboard|input/i;
 const MISSED_TREE_NODES = 25;
@@ -560,14 +584,13 @@ export function androidDevice(serials: readonly string[], run: AdbRun = adb): Mo
       // One emulator at a time: parallel adb calls against two emulators race on the shared adb server.
       for (const serial of serials) rules.push(`${serial}: ${await reversePagePort(serial, port, run)}`);
       return rules.join('; ');
-    },
-    afterCreate: async () => undefined
+    }
   };
 }
 
-/** The simulators share the host's loopback, so nothing is forwarded; each wallet's notification prompt is answered. */
+/** The simulators share the host's loopback, so nothing is forwarded. */
 export function iosDevice(
-  wallets: ReadonlyArray<{ udid: string; settleNotificationPrompt(): Promise<PromptSettlement> }>,
+  wallets: ReadonlyArray<{ udid: string }>,
   run: IdbRun = idb
 ): MobileDevice & NativeKeyboardControls {
   const udidFor = (device: MobileWalletKey): string => {
@@ -608,7 +631,7 @@ export function iosDevice(
       }
       throw missedLabelFault('iOS', label, [iosMissedSummary(found.tree)]);
     },
-    typeText: async (device, value) => {
+    typeText: async (device, value, confirmKey) => {
       const udid = udidFor(device);
       // idb `ui text` sends hardware keyboard events, and iOS answers them by moving the software keyboard off
       // screen. A user taps the on-screen keys, so the harness taps them too, each from a fresh read.
@@ -616,15 +639,20 @@ export function iosDevice(
         const { x, y } = point(key.frame);
         await run(udid, ['ui', 'tap', '--udid', udid, String(x), String(y)]);
       };
-      for (const character of Array.from(value)) {
+      let prefix = '';
+      for (const character of value) {
         let key: IosKey | null = null;
         let modeTapped = false;
         let confirmed = false;
         let editing = false;
         let tree = '';
-        // After a tap the keyboard can lag a read behind (still upper case after a capital, or still switching), so
-        // a layout switch is tapped only when two reads in a row miss the key, and a miss is re-read before it fails.
-        for (let attempt = 0; attempt < IOS_KEY_READS && key === null; attempt += 1) {
+        const keyMisses: Array<ReturnType<typeof iosKeyMiss> & { modeTapped: boolean; modeAvailable: boolean }> = [];
+        // AX can still expose the old keys after the new layout is visible on screen.
+        for (
+          let attempt = 0;
+          key === null && attempt < (modeTapped ? IOS_KEY_READS_AFTER_MODE_TAP : IOS_KEY_READS);
+          attempt += 1
+        ) {
           if (attempt > 0) await new Promise<void>(resolve => setTimeout(resolve, IOS_KEY_SETTLE_MS));
           tree = await treeFor(udid);
           const { nodes, keyboard } = readIosScreen(tree);
@@ -638,8 +666,9 @@ export function iosDevice(
           }
           const keys = iosKeyboardKeys(nodes, keyboard);
           key = iosKeyFor(keys, character);
-          if (key !== null || modeTapped) continue;
-          const mode = iosModeKeyFor(keys, character);
+          if (key !== null) continue;
+          const mode = modeTapped ? null : iosModeKeyFor(keys, character);
+          keyMisses.push({ ...iosKeyMiss(nodes, keyboard, keys, character), modeTapped, modeAvailable: mode !== null });
           if (mode === null) continue;
           if (!confirmed) {
             confirmed = true;
@@ -650,8 +679,12 @@ export function iosDevice(
           attempt -= 1;
         }
         if (!editing) throw new HarnessFault(`iOS keyboard has no unique editing field ${iosMissedSummary(tree)}`);
-        if (key === null) throw new HarnessFault(`iOS native key not found: ${character} ${iosMissedSummary(tree)}`);
+        if (key === null) {
+          throw new HarnessFault(`iOS native key not found: ${character} keyMisses=${JSON.stringify(keyMisses)}`);
+        }
         await tapKey(key);
+        prefix += character;
+        await confirmKey?.(prefix);
       }
     },
     keyboardLayout: async (device, label) => {
@@ -676,16 +709,6 @@ export function iosDevice(
       const { x, y } = point(frame);
       await run(udid, ['ui', 'tap', '--udid', udid, String(x), String(y)]);
     },
-    forwardPagePort: async port => `shared loopback on ${port}`,
-    afterCreate: async () => {
-      for (const [index, wallet] of wallets.entries()) {
-        const prompt = await wallet.settleNotificationPrompt();
-        if (!prompt.answered) {
-          throw new Error(
-            `wallet ${index === 0 ? 'A' : 'B'}: the notification permission prompt was not settled (${prompt.reason}): ${prompt.detail}`
-          );
-        }
-      }
-    }
+    forwardPagePort: async port => `shared loopback on ${port}`
   };
 }

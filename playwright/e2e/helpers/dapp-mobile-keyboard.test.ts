@@ -28,7 +28,9 @@ const pageAnswer = (
 function setup(layouts: NativeKeyboardLayout[]) {
   const device = {
     tapAccessibilityLabel: jest.fn(async () => undefined),
-    typeText: jest.fn(async () => undefined),
+    typeText: jest.fn(
+      async (_device: string, _value: string, _confirmKey?: (prefix: string) => Promise<void>) => undefined
+    ),
     keyboardLayout: jest.fn(async () => layouts.shift() ?? hidden),
     dismissKeyboard: jest.fn(async () => undefined)
   };
@@ -44,12 +46,24 @@ function setup(layouts: NativeKeyboardLayout[]) {
 describe('native dApp keyboard journey', () => {
   it('uses native touch and typing, confirms stable visible geometry, reads the value, and dismisses', async () => {
     const context = setup([visible, visible, visible, hidden]);
+    context.device.typeText.mockImplementation(async (_device, _value, confirmKey) => {
+      await confirmKey?.('N');
+      await confirmKey?.('Na');
+      return undefined;
+    });
+    context.page.send
+      .mockResolvedValueOnce(pageAnswer(''))
+      .mockResolvedValueOnce(pageAnswer(''))
+      .mockResolvedValueOnce(pageAnswer('N'))
+      .mockResolvedValueOnce(pageAnswer('Na'));
+
     await runNativeKeyboardJourney({ surface: 'ios', ...context });
 
     expect(context.device.tapAccessibilityLabel).toHaveBeenCalledWith('A', 'Keyboard input');
     expect(context.device.keyboardLayout).toHaveBeenCalledTimes(4);
-    expect(context.device.typeText).toHaveBeenCalledWith('A', 'Native typing 1837');
+    expect(context.device.typeText).toHaveBeenCalledWith('A', 'Native typing 1837', expect.any(Function));
     expect(context.page.send).toHaveBeenCalledWith('A', 'one', '__state', {}, expect.any(Number));
+    expect(context.page.send).toHaveBeenCalledTimes(6);
     expect(context.device.dismissKeyboard).toHaveBeenCalledWith('A');
   });
 
@@ -66,7 +80,54 @@ describe('native dApp keyboard journey', () => {
     expect(context.device.tapAccessibilityLabel).toHaveBeenCalledTimes(2);
     expect(context.device.tapAccessibilityLabel).toHaveBeenNthCalledWith(2, 'A', 'Keyboard input');
     expect(context.device.typeText).toHaveBeenCalledTimes(1);
-    expect(context.device.typeText).toHaveBeenCalledWith('A', 'Native typing 1837');
+    expect(context.device.typeText).toHaveBeenCalledWith('A', 'Native typing 1837', expect.any(Function));
+  });
+
+  it('retaps the intended input before typing when the iOS keyboard opened for the adjacent field', async () => {
+    const context = setup([visible, visible, visible, visible, hidden]);
+    context.page.send.mockImplementation(async () =>
+      context.device.tapAccessibilityLabel.mock.calls.length === 1 && context.device.typeText.mock.calls.length === 0
+        ? pageAnswer('', 'Keyboard notes')
+        : pageAnswer('Native typing 1837')
+    );
+
+    await runNativeKeyboardJourney({ surface: 'ios', ...context });
+
+    expect(context.device.tapAccessibilityLabel).toHaveBeenCalledTimes(2);
+    expect(context.device.typeText).toHaveBeenCalledTimes(1);
+    expect(context.device.tapAccessibilityLabel.mock.invocationCallOrder[1]).toBeLessThan(
+      context.device.typeText.mock.invocationCallOrder[0]!
+    );
+  });
+
+  it('waits for the field frame to settle before a final iOS reactivation when the keyboard stays on the adjacent field', async () => {
+    const moving: NativeKeyboardLayout = {
+      ...visible,
+      fieldFrame: { x: 20, y: 420, width: 340, height: 48 }
+    };
+    const settled: NativeKeyboardLayout = {
+      ...visible,
+      fieldFrame: { x: 20, y: 210, width: 340, height: 48 }
+    };
+    const beforeDismiss = [moving, settled, settled, settled, settled, settled];
+    const context = setup([]);
+    context.device.keyboardLayout.mockImplementation(async () =>
+      context.device.dismissKeyboard.mock.calls.length > 0 ? hidden : (beforeDismiss.shift() ?? settled)
+    );
+    context.page.send.mockImplementation(async () =>
+      context.device.tapAccessibilityLabel.mock.calls.length < 3 && context.device.typeText.mock.calls.length === 0
+        ? pageAnswer('', 'Keyboard notes')
+        : pageAnswer('Native typing 1837')
+    );
+
+    await runNativeKeyboardJourney({ surface: 'ios', ...context });
+
+    expect(context.device.tapAccessibilityLabel).toHaveBeenCalledTimes(3);
+    expect(context.device.keyboardLayout).toHaveBeenCalledTimes(7);
+    expect(context.device.typeText).toHaveBeenCalledTimes(1);
+    expect(context.device.tapAccessibilityLabel.mock.invocationCallOrder[2]).toBeLessThan(
+      context.device.typeText.mock.invocationCallOrder[0]!
+    );
   });
 
   it.each<[string | null, string]>([
@@ -101,7 +162,7 @@ describe('native dApp keyboard journey', () => {
     await runNativeKeyboardJourney({ surface: 'ios', ...context });
 
     expect(context.device.tapAccessibilityLabel).toHaveBeenCalledTimes(1);
-    expect(context.device.typeText).toHaveBeenCalledWith('A', 'Native typing 1837');
+    expect(context.device.typeText).toHaveBeenCalledWith('A', 'Native typing 1837', expect.any(Function));
   });
 
   it('does not tap again when only the last read exposes the iOS input', async () => {

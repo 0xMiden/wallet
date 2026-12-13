@@ -98,34 +98,38 @@ public class AuthTabCertificateSetupTest {
     }
 
     private static void confirmPinIfAsked(UiDevice device, String devicePin, String... nextLabels) throws Exception {
+        BySelector settingsEntry = By.res("com.android.settings", "password_entry");
+        BySelector systemEntry = By.res("com.android.systemui", "lockPassword");
+        BySelector pinPrompt = By.text(Pattern.compile("(?i)Re-enter your PIN|Enter your device PIN to continue"));
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(UI_TIMEOUT_MS);
         while (System.nanoTime() < deadline) {
-            UiObject2 pin = device.findObject(By.res("com.android.settings", "password_entry"));
+            BySelector entry = settingsEntry;
+            UiObject2 pin = device.findObject(entry);
+            if (pin == null) {
+                entry = systemEntry;
+                pin = device.findObject(entry);
+            }
+            // The prompt title can appear before its editable credential field is ready.
             if (pin != null) {
+                pin.click();
                 pin.setText(devicePin);
                 UiObject2 next = device.findObject(By.res("com.android.settings", "next_button"));
                 if (next != null && next.isEnabled()) next.click();
                 else device.pressEnter();
                 assertTrue("device PIN confirmation still showing",
-                    device.wait(Until.gone(By.res("com.android.settings", "password_entry")), UI_TIMEOUT_MS));
+                    device.wait(Until.gone(entry), UI_TIMEOUT_MS));
                 device.waitForIdle();
                 return;
             }
-            // Android 14 confirms the credential with the system UI keypad, not a Settings field.
-            if (device.findObject(label("Re-enter your PIN")) != null
-                || device.findObject(label("Enter your device PIN to continue")) != null) {
-                device.executeShellCommand("input text " + devicePin);
-                device.executeShellCommand("input keyevent KEYCODE_ENTER");
-                assertTrue("device PIN confirmation still showing",
-                    device.wait(Until.gone(label("Re-enter your PIN")), UI_TIMEOUT_MS));
-                device.waitForIdle();
-                return;
-            }
-            for (String label : nextLabels) {
-                if (device.findObject(label(label)) != null) return;
+            if (!device.hasObject(pinPrompt)) {
+                for (String label : nextLabels) {
+                    if (device.hasObject(label(label))) return;
+                }
             }
             device.waitForWindowUpdate(null, 500);
         }
+        assertTrue("device PIN prompt had no editable credential field; package=" + device.getCurrentPackageName(),
+            !device.hasObject(pinPrompt));
     }
 
     // Settings redraws its lists after navigating, so a found row can go stale before the click lands.
