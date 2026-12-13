@@ -3,6 +3,8 @@
 ## 1.19.2 (TBD)
 
 - [FIX][ci] Keep dApp journeys independent of notification permission during setup and retry a crashed Android hierarchy read once.
+- [FIX][ci] Limit private Markets recordings to the funded Perps and Predictions round trips after custody checks.
+
 - [FIX][ci] Distinguish the backup and relay URLs in Multi-device E2E and use the active Home layout in the Guardian funding test.
 - [FIX][ci] Use the nightly Markets test build when capturing a private sidebar recording.
 
