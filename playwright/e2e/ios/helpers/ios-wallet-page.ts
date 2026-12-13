@@ -83,6 +83,26 @@ const UNLOCKED_CONDITION_JS =
   `var st = s.getState(); ` +
   `return (st.status === 2 || st.status === 'Ready') && !!st.currentAccount;`;
 
+// Ready can render the wallet before Unlock finishes resolving its destination. Woozie emits
+// a push or replace even when unlock returns to the same hash already set by navigateHome.
+const WATCH_UNLOCK_ROUTE_JS = `
+  const store = window.__TEST_STORE__;
+  const status = store?.getState().status;
+  if (status !== 1 && status !== 'Locked') return false;
+  const route = { committed: false, observer: new AbortController() };
+  window.__E2E_UNLOCK_ROUTE__ = route;
+  const onRoute = event => {
+    const status = store.getState().status;
+    if (event.detail || (status !== 2 && status !== 'Ready')) return;
+    route.committed = true;
+    route.observer.abort();
+  };
+  for (const event of ['pushstate', 'replacestate']) {
+    window.addEventListener(event, onRoute, { signal: route.observer.signal });
+  }
+  return true;
+`;
+
 /** The chain's native (fee) asset as the wallet discovered it; the mobile dApp harness reads it the same way. */
 export type IosNativeAsset = MobileNativeAsset;
 
@@ -1271,39 +1291,45 @@ export class IosWalletPage implements WalletPage {
    * be validated by a later simulator run. The fallback keeps the method robust
    * either way.
    *
-   * Post-condition (both branches): `UNLOCKED_CONDITION_JS`. The fallback branch
+   * Post-condition (both branches): `UNLOCKED_CONDITION_JS`, plus the route
+   * transaction for an observed Locked-to-Ready unlock. The fallback branch
    * used to be two tolerant `.catch(() => {})`s and a fixed 3s sleep, so a run
    * where neither the numpad nor the text form was ever found returned "unlocked"
    * with the wallet still on the lock screen — and the spec failed later, on a
    * missing home surface or an empty balance, pointing anywhere but here.
    */
   async unlockWallet(password: string = DEFAULT_PASSWORD): Promise<void> {
-    await this.navigateHome();
+    const watchRoute = await this.cdp.eval<boolean>(WATCH_UNLOCK_ROUTE_JS);
+    try {
+      await this.navigateHome();
 
-    // Primary path: 6-digit numpad. Poll briefly — if biometric auto-unlock
-    // took over there may be no numpad to drive.
-    const numpadReady = await this.pollForSelector('[data-testid="unlock-passcode"]', 10_000)
-      .then(() => true)
-      .catch(() => false);
+      // Biometric auto-unlock may take over before the numpad appears.
+      const numpadReady = await this.pollForSelector('[data-testid="unlock-passcode"]', 10_000)
+        .then(() => true)
+        .catch(() => false);
 
-    if (numpadReady) {
-      for (const ch of password) {
-        await this.click(`[data-testid="numpad-${ch}"]`);
-        await sleep(150);
+      if (numpadReady) {
+        for (const ch of password) {
+          await this.click(`[data-testid="numpad-${ch}"]`);
+          await sleep(150);
+        }
+      } else {
+        // The Ready check also covers auto-unlock, where there is no form to fill.
+        await this.fillInputAny(['input[type="password"]', 'input'], password).catch(() => {});
+        await this.clickByText('button', /unlock|continue|submit/i).catch(() => {});
       }
-      // Entering the final digit auto-submits; wait for the unlocked state.
-      await this.assertUnlocked('numpad', 30_000);
-      return;
-    }
 
-    // Fallback: legacy text-input unlock (or biometric already unlocked us, in
-    // which case there's nothing to do and the fill/click no-op safely). The
-    // tolerant catches stay — they cannot distinguish "already unlocked" from
-    // "no unlock form found", which is exactly why the assertion below is the
-    // thing that decides whether this method succeeded.
-    await this.fillInputAny(['input[type="password"]', 'input'], password).catch(() => {});
-    await this.clickByText('button', /unlock|continue|submit/i).catch(() => {});
-    await this.assertUnlocked('text-input fallback', 30_000);
+      await this.assertUnlocked(numpadReady ? 'numpad' : 'text-input fallback', 30_000);
+      if (watchRoute) {
+        await this.pollForCondition('return window.__E2E_UNLOCK_ROUTE__?.committed === true;', 30_000);
+      }
+    } finally {
+      if (watchRoute) {
+        await this.cdp
+          .eval('window.__E2E_UNLOCK_ROUTE__?.observer.abort(); delete window.__E2E_UNLOCK_ROUTE__; return null;')
+          .catch(() => {});
+      }
+    }
   }
 
   /** Poll `UNLOCKED_CONDITION_JS`, reporting what is on screen if it never holds. */
