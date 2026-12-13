@@ -12,7 +12,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 
-OWNER_RECIPIENT_SHA256 = '896e4ca136a5a2c01890b341565defd9d9f4430645814fa2cd807798dc5d2fc4'
+OWNER_RECIPIENT_SHA256 = 'a1b81f3384c0548fee271711a7b20e17dc1ab7bb9e9a3b67e43930cf3b4f0359'
 CLIPS = ('01-funded', '02-market', '03-order', '04-position', '05-closed', '06-withdrawal')
 OUTPUT_NAME = 'bread-markets-sidebar-mainnet-funded.mp4.cms'
 FPS = 24
