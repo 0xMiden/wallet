@@ -239,6 +239,32 @@ function iosModeKeyFor(keys: readonly IosKey[], character: string): IosKey | nul
   return shift;
 }
 
+function iosKeyMiss(
+  nodes: readonly Record<string, unknown>[],
+  keyboard: NativeRect,
+  keys: readonly IosKey[],
+  character: string
+) {
+  const oppositeCase = /^[a-z]$/.test(character) ? character.toUpperCase() : character.toLowerCase();
+  const shifts = nodes.flatMap(node => {
+    const label = iosRawLabel(node);
+    const frame = iosFrame(node.frame);
+    const traits = iosTraits(node);
+    const key = iosIs(node, 'Key');
+    const keyboardKey = traits.includes('KeyboardKey');
+    const inKeyboard = positive(frame) && contains(keyboard, frame);
+    if (!/\b(?:shift|caps lock)\b/i.test(label) || (!key && !keyboardKey && !inKeyboard)) return [];
+    return [{ exactLabel: label === 'shift', key, keyboardKey, inKeyboard, selected: traits.includes('Selected') }];
+  });
+  return {
+    matchingKeys: keys.filter(key => key.label === character).length,
+    oppositeCaseKeys: keys.filter(key => oppositeCase !== character && key.label === oppositeCase).length,
+    upperKeys: keys.filter(key => /^[A-Z]$/.test(key.label)).length,
+    lowerKeys: keys.filter(key => /^[a-z]$/.test(key.label)).length,
+    shifts: shifts.slice(0, 4)
+  };
+}
+
 function xmlAttributes(tag: string): Record<string, string> {
   const attributes: Record<string, string> = {};
   for (const match of tag.matchAll(/([\w:-]+)="([^"]*)"/g)) {
@@ -618,6 +644,7 @@ export function iosDevice(
         let confirmed = false;
         let editing = false;
         let tree = '';
+        const keyMisses: Array<ReturnType<typeof iosKeyMiss> & { modeTapped: boolean; modeAvailable: boolean }> = [];
         // After a tap the keyboard can lag a read behind (still upper case after a capital, or still switching), so
         // a layout switch is tapped only when two reads in a row miss the key, and a miss is re-read before it fails.
         for (let attempt = 0; attempt < IOS_KEY_READS && key === null; attempt += 1) {
@@ -634,8 +661,9 @@ export function iosDevice(
           }
           const keys = iosKeyboardKeys(nodes, keyboard);
           key = iosKeyFor(keys, character);
-          if (key !== null || modeTapped) continue;
-          const mode = iosModeKeyFor(keys, character);
+          if (key !== null) continue;
+          const mode = modeTapped ? null : iosModeKeyFor(keys, character);
+          keyMisses.push({ ...iosKeyMiss(nodes, keyboard, keys, character), modeTapped, modeAvailable: mode !== null });
           if (mode === null) continue;
           if (!confirmed) {
             confirmed = true;
@@ -646,7 +674,9 @@ export function iosDevice(
           attempt -= 1;
         }
         if (!editing) throw new HarnessFault(`iOS keyboard has no unique editing field ${iosMissedSummary(tree)}`);
-        if (key === null) throw new HarnessFault(`iOS native key not found: ${character} ${iosMissedSummary(tree)}`);
+        if (key === null) {
+          throw new HarnessFault(`iOS native key not found: ${character} keyMisses=${JSON.stringify(keyMisses)}`);
+        }
         await tapKey(key);
       }
     },
