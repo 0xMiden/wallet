@@ -184,11 +184,8 @@ async function launchSimWalletInstanceOnce(
     });
   }
 
-  // Dismiss the native notification-permission alert before every screenshot of this wallet (see
-  // system-alerts.ts): initNativeNotifications() raises it when the authenticated shell mounts mid-test,
-  // a SpringBoard alert outside the WebView that CDP can't tap. Gating the page's own screenshot covers
-  // every capture path, the screen poll and DappBrowserDriver's paint assertions alike, so no frame is
-  // shot while it's up. Best-effort; no-op without idb.
+  // If a test requests notification permission, the SpringBoard alert can cover screenshots while CDP cannot tap it.
+  // Keep the screenshot gate best-effort when idb is unavailable.
   const alertGate = createNotificationAlertGate(udid, {
     onLog: message => timeline.emit({ category: 'test_lifecycle', severity: 'info', wallet: label, message }),
     confirmGranted: async () => {
@@ -209,8 +206,7 @@ async function launchSimWalletInstanceOnce(
     sim,
     udid,
     bundleId: BUNDLE_ID,
-    beforeCapture: () => alertGate.beforeCapture(),
-    settleNotificationPrompt: () => alertGate.settlePrompt(60_000)
+    beforeCapture: () => alertGate.beforeCapture()
   });
 
   // Connect idb's companion now, before the screen poll starts, so the first

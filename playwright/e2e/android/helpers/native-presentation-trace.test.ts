@@ -1,9 +1,32 @@
+import { execFile } from 'child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+
 import { cssRectCenterToScreen, parseWebViewScreenBounds } from './native-presentation-coordinates';
-import { buildFrameTimelineConfig } from './native-presentation-trace';
+import { buildFrameTimelineConfig, readWebViewScreenBounds } from './native-presentation-trace';
+
+jest.mock('child_process', () => ({ execFile: jest.fn(), spawn: jest.fn() }));
 
 describe('native presentation trace helpers', () => {
+  it.each([false, true])('retries one crashed Android hierarchy read (also fails on retry: %s)', async failAgain => {
+    const error = new Error('UiAutomation: Bad file descriptor');
+    const xml = '<node package="com.miden.wallet" class="android.webkit.WebView" bounds="[8,96][1072,2304]" />';
+    let dumpCalls = 0;
+    const run = jest.mocked(execFile);
+    type Callback = (error: Error | null, output: { stdout: string; stderr: string }) => void;
+    run.mockImplementation(((_file: string, args: string[], _options: object, callback: Callback) => {
+      if (args.includes('dump') && (++dumpCalls === 1 || failAgain)) {
+        callback(error, { stdout: '', stderr: '' });
+        return;
+      }
+      callback(null, { stdout: args.includes('cat') ? xml : '', stderr: '' });
+    }) as unknown as typeof execFile);
+
+    const result = await readWebViewScreenBounds('emulator-5554', 'com.miden.wallet').catch((failure: unknown) => failure);
+    expect(result).toEqual(failAgain ? error : { left: 8, top: 96, right: 1072, bottom: 2304 });
+    expect(dumpCalls).toBe(2);
+  });
+
   it('uses the Perfetto Android main log buffer enum', () => {
     expect(buildFrameTimelineConfig()).toContain('log_ids: LID_DEFAULT');
   });

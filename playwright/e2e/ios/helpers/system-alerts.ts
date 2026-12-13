@@ -9,9 +9,8 @@ const execFileAsync = promisify(execFile);
  * Dismiss the native iOS notification-permission alert during E2E screenshot
  * runs.
  *
- * When the authenticated app shell mounts (`NoteToastProvider` →
- * `initNativeNotifications()` → `LocalNotifications.requestPermissions()`), iOS
- * raises a SpringBoard alert — `"<App>" Would Like to Send You Notifications`.
+ * A notification permission request can raise the SpringBoard alert
+ * `"<App>" Would Like to Send You Notifications`.
  * That alert lives OUTSIDE the WebView, so the CDP-driven harness can neither
  * see nor tap it, and it persists over every screen until answered. Left up, it
  * covers the centre of every composited `simctl io screenshot`.

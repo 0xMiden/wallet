@@ -3,7 +3,6 @@ import path from 'path';
 
 import type { CdpSession } from './cdp-bridge';
 import type { SimulatorControl } from './simulator-control';
-import type { PromptSettlement } from './system-alerts';
 import { ACTIVITY_PENDING_PATH } from '../../../../src/app/pages/activity-paths';
 import type { TimelineRecorder } from '../../harness/timeline-recorder';
 import { buildBalanceTotalScript } from '../../helpers/balance-script';
@@ -212,11 +211,6 @@ interface IosWalletPageOpts {
    * capture path shoots a frame while the SpringBoard permission alert is up.
    */
   beforeCapture?: () => Promise<void>;
-  /**
-   * Waits until the app has asked for notification permission and the prompt is answered, tapping Allow the way
-   * the capture gate does. Resolves how that ended, and why when the prompt was not answered.
-   */
-  settleNotificationPrompt?: () => Promise<PromptSettlement>;
 }
 
 /**
@@ -243,7 +237,6 @@ export class IosWalletPage implements WalletPage {
   private cdp: CdpSession;
   private sim: SimulatorControl;
   private beforeCapture?: () => Promise<void>;
-  private settlePrompt?: () => Promise<PromptSettlement>;
   private pollStats: PollStats = { pollCount: 0, pollIterations: 0, pollMs: 0, pollSleepMs: 0 };
 
   constructor(opts: IosWalletPageOpts) {
@@ -252,7 +245,6 @@ export class IosWalletPage implements WalletPage {
     this.udid = opts.udid;
     this.bundleId = opts.bundleId;
     this.beforeCapture = opts.beforeCapture;
-    this.settlePrompt = opts.settleNotificationPrompt;
   }
 
   /** Read poll stats snapshot. Includes CdpSession totals too. */
@@ -265,17 +257,6 @@ export class IosWalletPage implements WalletPage {
   async screenshot(opts: { path: string }): Promise<void> {
     await this.beforeCapture?.();
     await this.sim.screenshot(this.udid, opts.path);
-  }
-
-  /** Whether the app asked for notification permission and the prompt was answered, and why not when it was not. */
-  async settleNotificationPrompt(): Promise<PromptSettlement> {
-    return (
-      (await this.settlePrompt?.()) ?? {
-        answered: false,
-        reason: 'no-gate',
-        detail: 'no notification alert gate is wired to this wallet page'
-      }
-    );
   }
 
   async evaluate<T = unknown>(fn: () => T | Promise<T>): Promise<T> {

@@ -1,7 +1,6 @@
 import { execFile } from 'node:child_process';
 
 import { HarnessFault } from './dapp-cells';
-import type { PromptSettlement } from '../ios/helpers/system-alerts';
 
 /** What a mobile leg's platform adds around the journey. */
 export type MobileSurface = 'ios' | 'android';
@@ -32,8 +31,6 @@ export interface MobileDevice {
   readonly surface: MobileSurface;
   /** Makes `<host>:<port>` on every device the harness's listener for both page origins, and says how. */
   forwardPagePort(port: number): Promise<string>;
-  /** Runs once both wallets exist: answers what the platform raises outside the webview. */
-  afterCreate(): Promise<void>;
 }
 
 export type AdbRun = (serial: string, args: readonly string[]) => Promise<string>;
@@ -560,14 +557,13 @@ export function androidDevice(serials: readonly string[], run: AdbRun = adb): Mo
       // One emulator at a time: parallel adb calls against two emulators race on the shared adb server.
       for (const serial of serials) rules.push(`${serial}: ${await reversePagePort(serial, port, run)}`);
       return rules.join('; ');
-    },
-    afterCreate: async () => undefined
+    }
   };
 }
 
-/** The simulators share the host's loopback, so nothing is forwarded; each wallet's notification prompt is answered. */
+/** The simulators share the host's loopback, so nothing is forwarded. */
 export function iosDevice(
-  wallets: ReadonlyArray<{ udid: string; settleNotificationPrompt(): Promise<PromptSettlement> }>,
+  wallets: ReadonlyArray<{ udid: string }>,
   run: IdbRun = idb
 ): MobileDevice & NativeKeyboardControls {
   const udidFor = (device: MobileWalletKey): string => {
@@ -676,16 +672,6 @@ export function iosDevice(
       const { x, y } = point(frame);
       await run(udid, ['ui', 'tap', '--udid', udid, String(x), String(y)]);
     },
-    forwardPagePort: async port => `shared loopback on ${port}`,
-    afterCreate: async () => {
-      for (const [index, wallet] of wallets.entries()) {
-        const prompt = await wallet.settleNotificationPrompt();
-        if (!prompt.answered) {
-          throw new Error(
-            `wallet ${index === 0 ? 'A' : 'B'}: the notification permission prompt was not settled (${prompt.reason}): ${prompt.detail}`
-          );
-        }
-      }
-    }
+    forwardPagePort: async port => `shared loopback on ${port}`
   };
 }
