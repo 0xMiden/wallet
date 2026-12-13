@@ -108,12 +108,9 @@ function wallet(payLoading = false) {
           getByTestId: (choice: string) => ({
             click: async () => {
               expect(orderTypeOpen).toBe(true);
-              if (choice === 'transfer-type-public') {
-                publicOrder = true;
-              } else {
-                expect(choice).toBe('transfer-type-done');
-                orderTypeOpen = false;
-              }
+              expect(['transfer-type-public', 'transfer-type-done']).toContain(choice);
+              publicOrder ||= choice === 'transfer-type-public';
+              orderTypeOpen = choice !== 'transfer-type-done';
             }
           })
         };
