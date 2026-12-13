@@ -769,3 +769,24 @@ globalThis.fetch = async url => {
     expect(object(jobs['mainnet-agglayer']).if).toContain('recovery_only');
   });
 });
+
+it('exports only the encrypted recording from one scheduled mainnet attempt after both Markets loops pass', () => {
+  const capture = step('Prepare private Markets recording');
+  expect(capture.if).toEqual(expect.stringContaining("github.event_name == 'schedule'"));
+  expect(capture.if).toEqual(expect.stringContaining('github.run_attempt == 1'));
+  expect(capture.run).toEqual(expect.stringContaining('2026-12-14T05:30:00Z'));
+  expect(index('Prepare private Markets recording')).toBeLessThan(index('Build Markets with the published Wallet configuration'));
+  for (const venue of ['perps', 'predictions']) {
+    expect(object(step(`Run ${venue} mainnet round trip`).env).MARKETS_PRIVATE_RECORDING_DIR).toBe(
+      '${{ steps.private-markets.outputs.directory }}'
+    );
+  }
+  const encode = step('Encode private Markets recording');
+  expect(encode.if).toEqual(expect.stringContaining("steps.wallet-observe-perps-round-trip.outcome == 'success'"));
+  expect(encode.if).toEqual(expect.stringContaining("steps.wallet-observe-predictions-round-trip.outcome == 'success'"));
+  const upload = step('Upload private Markets recording');
+  expect(upload.if).toEqual(expect.stringContaining("steps.private-markets-encode.outcome == 'success'"));
+  expect(object(upload.with).path).toBe(
+    '${{ steps.private-markets.outputs.directory }}/bread-markets-sidebar-mainnet-funded.mp4.cms'
+  );
+});
