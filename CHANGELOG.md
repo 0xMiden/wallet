@@ -2,6 +2,8 @@
 
 ## 1.19.2 (TBD)
 
+- [FIX][ci] Limit private Markets recordings to the funded Perps and Predictions round trips after custody checks.
+
 - [FIX][ci] Use the nightly Markets test build when capturing a private sidebar recording.
 
 - [CHORE][ci] Capture a private Markets sidebar walkthrough during an explicitly requested mainnet nightly.
