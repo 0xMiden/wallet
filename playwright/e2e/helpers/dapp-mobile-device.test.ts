@@ -382,6 +382,20 @@ describe('iOS native typing', () => {
     });
   });
 
+  it('waits for the fixture to receive each iOS key before tapping the next one', async () => {
+    const keyboard = simulatedKeyboard();
+    const observed: string[] = [];
+    const typeText: (device: 'A', value: string, confirm: (prefix: string) => Promise<void>) => Promise<void> =
+      keyboard.device.typeText;
+
+    await typeText('A', 'Na', async prefix => {
+      await new Promise<void>(resolve => setImmediate(resolve));
+      observed.push(`${prefix}=${keyboard.typed()}`);
+    });
+
+    expect(observed).toEqual(['N=N', 'Na=Na']);
+  });
+
   it('retries a timed-out iOS accessibility read before tapping the fresh key', async () => {
     const calls: string[][] = [];
     const run: IdbRun = async (udid, args) => {
