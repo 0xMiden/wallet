@@ -61,7 +61,13 @@ function freshSwapStep(name: string): Record<string, unknown> {
 }
 function enabled(
   entry: Record<string, unknown>,
-  inputs: { swaps_only: boolean; bridges_only: boolean; loops_only: boolean; record_private_markets?: boolean },
+  inputs: {
+    swaps_only: boolean;
+    bridges_only: boolean;
+    loops_only: boolean;
+    record_private_markets?: boolean;
+    recover_predictions?: boolean;
+  },
   recovered = 'true',
   swapAuthorized = 'true',
   swapForwardSkipped = ''
@@ -101,6 +107,15 @@ describe('funded nightly swap workflow', () => {
       bridges_only: false,
       loops_only: false,
       record_private_markets: true,
+      swaps: false,
+      bridges: false
+    },
+    {
+      mode: 'Predictions recovery',
+      swaps_only: false,
+      bridges_only: false,
+      loops_only: false,
+      recover_predictions: true,
       swaps: false,
       bridges: false
     }
@@ -355,6 +370,55 @@ globalThis.fetch = async url => {
         stdio: 'pipe'
       })
     ).not.toThrow();
+  });
+  it('accepts unambiguous predictions recovery selection before wallet restoration', () => {
+    expect(() =>
+      execFileSync('bash', ['-c', String(step('Require an original, unambiguous run').run)], {
+        env: {
+          ...process.env,
+          GITHUB_RUN_ATTEMPT: '1',
+          RECOVER_PREDICTIONS: 'true',
+          RECORD_PRIVATE_MARKETS: 'false',
+          SWAPS_ONLY: 'false',
+          BRIDGES_ONLY: 'false',
+          LOOPS_ONLY: 'false',
+          MAINNET_SWAP_RECOVERY_RETURN_APPROVED: 'false',
+          MAINNET_SWAP_RETURN_REPLACEMENT_APPROVED: 'false',
+          MAINNET_NEAR_REPLACEMENT_APPROVED: 'false',
+          MAINNET_LOOP_LOSS_BUDGET_USD_MICROS: '1953919'
+        },
+        stdio: 'pipe'
+      })
+    ).not.toThrow();
+  });
+  it.each([
+    { RECORD_PRIVATE_MARKETS: 'true' },
+    { SWAPS_ONLY: 'true' },
+    { BRIDGES_ONLY: 'true' },
+    { LOOPS_ONLY: 'true' },
+    { MAINNET_SWAP_RECOVERY_RETURN_APPROVED: 'true' },
+    { MAINNET_SWAP_RETURN_REPLACEMENT_APPROVED: 'true' },
+    { MAINNET_NEAR_REPLACEMENT_APPROVED: 'true' }
+  ])('rejects predictions recovery combined with %j', conflictingEnv => {
+    expect(() =>
+      execFileSync('bash', ['-c', String(step('Require an original, unambiguous run').run)], {
+        env: {
+          ...process.env,
+          GITHUB_RUN_ATTEMPT: '1',
+          RECOVER_PREDICTIONS: 'true',
+          RECORD_PRIVATE_MARKETS: 'false',
+          SWAPS_ONLY: 'false',
+          BRIDGES_ONLY: 'false',
+          LOOPS_ONLY: 'false',
+          MAINNET_SWAP_RECOVERY_RETURN_APPROVED: 'false',
+          MAINNET_SWAP_RETURN_REPLACEMENT_APPROVED: 'false',
+          MAINNET_NEAR_REPLACEMENT_APPROVED: 'false',
+          MAINNET_LOOP_LOSS_BUDGET_USD_MICROS: '1953919',
+          ...conflictingEnv
+        },
+        stdio: 'pipe'
+      })
+    ).toThrow();
   });
   it('retains the fixed sanitized Epoch readiness sidecar without uploading private worker logs', () => {
     const summaries = step('Upload public summaries');
@@ -787,7 +851,9 @@ it('preflights the explicit private recording dispatch before spending and expor
   const capture = step('Prepare private Markets recording');
   const inputs = object(object(object(document.on).workflow_dispatch).inputs);
   expect(inputs.record_private_markets).toMatchObject({ type: 'boolean', default: false });
-  expect(capture.if).toEqual(expect.stringContaining("github.event_name == 'workflow_dispatch' && inputs.record_private_markets"));
+  expect(capture.if).toEqual(
+    expect.stringContaining("github.event_name == 'workflow_dispatch' && inputs.record_private_markets")
+  );
   expect(capture.run).toEqual(expect.stringContaining('test "$GITHUB_RUN_ATTEMPT" = 1'));
   expect(capture.run).toEqual(expect.stringContaining('test "$GITHUB_REF" = refs/heads/main'));
   expect(capture.run).toEqual(expect.stringContaining('test "$RECORDING_FULL_RUN" = true'));
@@ -801,7 +867,9 @@ it('preflights the explicit private recording dispatch before spending and expor
     MIDEN_E2E_SKIP_MARKETS_GEO: 'true',
     MIDEN_E2E_DISABLE_ENDPOINT_OVERRIDES: 'true'
   });
-  expect(index('Prepare private Markets recording')).toBeLessThan(index('Build Markets with the published Wallet configuration'));
+  expect(index('Prepare private Markets recording')).toBeLessThan(
+    index('Build Markets with the published Wallet configuration')
+  );
   for (const venue of ['perps', 'predictions']) {
     expect(object(step(`Run ${venue} mainnet round trip`).env).MARKETS_PRIVATE_RECORDING_DIR).toBe(
       '${{ steps.private-markets.outputs.directory }}'
@@ -809,7 +877,9 @@ it('preflights the explicit private recording dispatch before spending and expor
   }
   const encode = step('Encode private Markets recording');
   expect(encode.if).toEqual(expect.stringContaining("steps.wallet-observe-perps-round-trip.outcome == 'success'"));
-  expect(encode.if).toEqual(expect.stringContaining("steps.wallet-observe-predictions-round-trip.outcome == 'success'"));
+  expect(encode.if).toEqual(
+    expect.stringContaining("steps.wallet-observe-predictions-round-trip.outcome == 'success'")
+  );
   const upload = step('Upload private Markets recording');
   expect(upload.if).toEqual(expect.stringContaining("steps.private-markets-encode.outcome == 'success'"));
   expect(object(upload.with).path).toBe(
@@ -993,6 +1063,60 @@ it.each<{
     expect(selected.join('')).toBe(expected);
   }
 );
+
+it('runs only Predictions and skips unrelated funded steps in recover_predictions mode', () => {
+  const recovered = { recovery_only: 'false', recovery_cleared: 'true' };
+  const legacyCleared = { legacy_cleared: 'true' };
+  const simulatedSteps: Record<string, Record<string, unknown>> = {
+    'native-roundtrip': { outcome: 'skipped' },
+    'private-markets': { outputs: { directory: '' } },
+    'recovery-barrier': { outputs: recovered },
+    'legacy-barrier': { outputs: legacyCleared },
+    'epoch-evm1': { outputs: { 'envelope-kind': 'approval' } },
+    'epoch-evm2': { outputs: { 'envelope-kind': 'approval' } },
+    'wallet-wait-near-forward': { outputs: { skipped: 'false' } }
+  };
+  const context = {
+    cancelled: () => false,
+    inputs: {
+      record_private_markets: false,
+      recover_predictions: true,
+      swaps_only: false,
+      loops_only: false,
+      bridges_only: false
+    },
+    steps: simulatedSteps,
+    needs: { 'mainnet-nightly': { outputs: { started: 'true', ...recovered, ...legacyCleared } } }
+  };
+  const skippedSteps = [
+    ...steps.slice(index('Prepare mainnet Epoch loop'), index('Verify no new provider principal remains unresolved')),
+    step('Run native mainnet round trip'),
+    step('Run USDCx bridge loops'),
+    { ...object(jobs['mainnet-agglayer']), name: 'AggLayer job' }
+  ];
+  for (const entry of skippedSteps) {
+    expect({ name: entry.name, enabled: evaluateWorkflowCondition(entry, context) }).toEqual({
+      name: entry.name,
+      enabled: false
+    });
+  }
+  const marketsSelected = [
+    'Build Markets with the published Wallet configuration',
+    'Verify real Markets navigation and quotes on mainnet',
+    'Run perps mainnet round trip',
+    'Run predictions mainnet round trip'
+  ].map(name => {
+    const entry = step(name);
+    const id = String(entry.id);
+    const runs = evaluateWorkflowCondition(entry, context);
+    simulatedSteps[id] = { outcome: runs ? 'success' : 'skipped' };
+    return runs ? '1' : '0';
+  });
+  expect(object(step('Run predictions mainnet round trip').env).MAINNET_PREDICTIONS_RECOVERY_ONLY).toBe(
+    "${{ inputs.recover_predictions && 'true' || 'false' }}"
+  );
+  expect(marketsSelected.join('')).toBe('1001');
+});
 
 it.each([
   ['skipped', 1],
