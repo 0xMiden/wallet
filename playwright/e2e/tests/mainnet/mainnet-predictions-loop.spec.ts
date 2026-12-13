@@ -63,6 +63,16 @@ async function goHome(page: Page): Promise<void> {
   await expect(page.locator('[data-tab-pane="home"]').getByTestId('asset-list')).toBeVisible({ timeout: 15_000 });
 }
 
+async function expandPredictionsPositionsIfCollapsed(page: Page): Promise<void> {
+  const toggle = page.getByTestId('predictions-positions-compact-toggle');
+  if (await toggle.isVisible().catch(() => false)) {
+    if ((await toggle.getAttribute('aria-expanded').catch(() => null)) !== 'true') {
+      await toggle.click();
+      await page.getByTestId('predictions-positions-section').waitFor({ state: 'visible', timeout: 5_000 });
+    }
+  }
+}
+
 async function confirmSwipe(locator: Locator): Promise<void> {
   await expect(locator).toBeEnabled({ timeout: 25_000 });
   await locator.focus();
@@ -262,11 +272,6 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
 
     const preHl = await readHyperliquidPredictionsBurnerState(burnerAddress);
     summary.preHlSpotUsd = preHl.spotAvailable;
-    if (preHl.activeHoldings.length > 0) {
-      throw new Error(
-        `Refusing fresh Predictions run while burner ${burnerAddress} already holds ${preHl.activeHoldings.length} outcome holdings`
-      );
-    }
 
     const observeTrade = observeNightly(info, {
       key: 'predictions-trade',
@@ -285,7 +290,7 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
       destinationNetwork: 'Miden'
     });
 
-    const reusedFunds = preHl.totalCombined >= PREDICTIONS_MIN_FUNDED_SPOT_USD;
+    const reusedFunds = preHl.activeHoldings.length > 0 || preHl.totalCombined >= PREDICTIONS_MIN_FUNDED_SPOT_USD;
     if (!reusedFunds) {
       const observeDeposit = observeNightly(info, {
         key: 'predictions-deposit',
@@ -443,6 +448,12 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
           });
 
           const positionRow = page.getByTestId(`predictions-position-row-${selected.yesEncoding}`);
+          await page
+            .getByTestId('predictions-positions-compact-toggle')
+            .or(positionRow)
+            .first()
+            .waitFor({ state: 'visible', timeout: 25_000 });
+          await expandPredictionsPositionsIfCollapsed(page);
           await expect(positionRow).toBeVisible({ timeout: 25_000 });
 
           await expect
@@ -483,9 +494,43 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
       );
       observeTrade({ outcome: 'executed' });
     } else {
+      if (preHl.activeHoldings.length > 0) {
+        const orderEntry = page.getByTestId('predictions-order-entry');
+        for (const holding of preHl.activeHoldings) {
+          const row = page.getByTestId(`predictions-position-row-${holding.encoding}`);
+          await page
+            .getByTestId('predictions-positions-compact-toggle')
+            .or(row)
+            .first()
+            .waitFor({ state: 'visible', timeout: 25_000 });
+          await expandPredictionsPositionsIfCollapsed(page);
+          await row.waitFor({ state: 'visible', timeout: 25_000 });
+          await row.click();
+          await page.getByTestId('predictions-position-detail').waitFor({ state: 'visible', timeout: 10_000 });
+          await page.getByTestId('predictions-position-sell-btn').click();
+          await orderEntry.waitFor({ state: 'visible', timeout: 10_000 });
+          await completeSettledMarketConsent(page, 'predictions', page.getByTestId('predictions-shares-input'));
+          await page.getByTestId('predictions-max-shares-btn').click();
+          await confirmSwipe(page.getByTestId('predictions-order-submit'));
+          await orderEntry.waitFor({ state: 'hidden', timeout: 30_000 });
+          await predictionsRoot.waitFor({ state: 'visible', timeout: 15_000 });
+        }
+        const sellDeadline = Date.now() + 25_000;
+        while ((await readHyperliquidPredictionsBurnerState(burnerAddress)).activeHoldings.length > 0) {
+          if (Date.now() >= sellDeadline) {
+            throw new Error('Prior HIP-4 outcome holding did not clear within 25s');
+          }
+          await sleep(2_000);
+        }
+      }
       info.annotations.push({
         type: 'predictions-recovery',
-        description: summary.depositExecuted ? 'Manual Perps-to-Spot sweep' : 'Prior HyperCore principal'
+        description:
+          preHl.activeHoldings.length > 0
+            ? 'Prior HyperCore holding'
+            : summary.depositExecuted
+              ? 'Manual Perps-to-Spot sweep'
+              : 'Prior HyperCore principal'
       });
     }
 

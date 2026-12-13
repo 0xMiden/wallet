@@ -64,6 +64,7 @@ describe('funded Predictions nightly production path', () => {
     expect(submits).toEqual([
       ['predictions-order-submit', 'confirmSwipe', 'then'],
       ['predictions-order-submit', 'confirmSwipe', 'then'],
+      ['predictions-order-submit', 'confirmSwipe', 'else'],
       ['predictions-withdraw-submit', 'confirmSwipe', 'outside'],
       ['predictions-withdraw-password', 'fill(IMPORTED_WALLET_PASSWORD)', 'outside'],
       ['predictions-withdraw-auth-confirm', 'click()', 'outside']
