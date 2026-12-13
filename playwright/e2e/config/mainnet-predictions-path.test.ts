@@ -66,7 +66,7 @@ describe('funded Predictions nightly production path', () => {
       ['predictions-order-submit', 'confirmSwipe', 'then'],
       ['predictions-order-submit', 'confirmSwipe', 'else'],
       ['predictions-withdraw-submit', 'confirmSwipe', 'outside'],
-      ['predictions-withdraw-password', 'fill(IMPORTED_WALLET_PASSWORD)', 'outside'],
+      ['predictions-withdraw-password', 'fill(MARKETS_WALLET_PASSWORD)', 'outside'],
       ['predictions-withdraw-auth-confirm', 'click()', 'outside']
     ]);
     expect(source).toContain('const nominalFunding = summary.depositExecuted && summary.reconcilerSweptAutomatically;');
@@ -89,6 +89,13 @@ describe('funded Markets account entry', () => {
     const spec = readFileSync(resolve(__dirname, `../tests/mainnet/mainnet-${venue}-loop.spec.ts`), 'utf8');
     expect(spec).not.toContain('openPlainAccount');
     expect(spec).toContain('openMainnetMarketsSidebar');
+  });
+
+  it('uses the Guardian key pair instead of the Plain seed', () => {
+    const helper = readFileSync(resolve(__dirname, '../helpers/mainnet-markets-sidebar.ts'), 'utf8');
+    expect(helper).toContain('E2E_MAINNET_GUARDIAN_KEY_PAIR');
+    expect(helper).toContain('recoverGuardianFromHotKey');
+    expect(helper).not.toContain('E2E_MAINNET_PLAIN_SEED');
   });
 });
 
@@ -151,7 +158,7 @@ describe('funded Perps account safety', () => {
       ['perps-close-drawer-submit', 'click()', 'then'],
       ['perps-close-drawer-submit', 'click()', 'else'],
       ['perps-withdraw-submit', 'click()', 'outside'],
-      ['perps-withdraw-password', 'fill(IMPORTED_WALLET_PASSWORD)', 'outside'],
+      ['perps-withdraw-password', 'fill(MARKETS_WALLET_PASSWORD)', 'outside'],
       ['perps-withdraw-auth-confirm', 'click()', 'outside']
     ]);
   });

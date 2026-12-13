@@ -6,11 +6,14 @@ import { parseBridgeConfig } from '../../../../src/lib/remote-config/schema';
 import { expect, test } from '../../fixtures/two-wallets';
 import { pendingNoteTotal, vaultBalanceByFaucetId } from '../../helpers/balance-truth';
 import { readTransactionRows, TxStatus, type TransactionRowSnapshot } from '../../helpers/history';
-import { IMPORTED_WALLET_PASSWORD } from '../../helpers/import-wallet';
 import { loadMainnetDocument } from '../../helpers/mainnet-bridge-read';
 import { fillPublishedMarketsQuote } from '../../helpers/mainnet-markets-quote';
 import { createPrivateMarketsRecording } from '../../helpers/mainnet-markets-recording';
-import { openMainnetMarketsSidebar, waitForMarketsFundingAccount } from '../../helpers/mainnet-markets-sidebar';
+import {
+  MARKETS_WALLET_PASSWORD,
+  openMainnetMarketsSidebar,
+  waitForMarketsFundingAccount
+} from '../../helpers/mainnet-markets-sidebar';
 import {
   assertPerpsDepositQuoteInBounds,
   computeMinExpectedReturnBaseUnits,
@@ -231,7 +234,7 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
     const quoteUrl = `${serviceUrl.replace(/\/+$/, '')}/v0/quote`;
 
     const restoredAfter = Date.now();
-    await openMainnetMarketsSidebar(page, walletA.extensionId);
+    await openMainnetMarketsSidebar(walletA);
     const recording = await createPrivateMarketsRecording(page, walletA.extensionId, 'perps');
     finishRecording = recording.finish;
     const nativeFaucetId = await waitForMarketsFundingAccount(page, restoredAfter);
@@ -281,7 +284,7 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
       });
       if (initialMidenUsdcx < PERPS_MIN_DEPOSIT_RESERVE_BASE_UNITS) {
         throw new Error(
-          `Plain Miden USDCx balance ${initialMidenUsdcx} is below required reserve ${PERPS_MIN_DEPOSIT_RESERVE_BASE_UNITS}`
+          `Guardian Miden USDCx balance ${initialMidenUsdcx} is below required reserve ${PERPS_MIN_DEPOSIT_RESERVE_BASE_UNITS}`
         );
       }
 
@@ -583,7 +586,7 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
 
         await submitBtn.click();
         await expect(page.getByTestId('perps-withdraw-password')).toBeVisible({ timeout: 5_000 });
-        await page.getByTestId('perps-withdraw-password').fill(IMPORTED_WALLET_PASSWORD);
+        await page.getByTestId('perps-withdraw-password').fill(MARKETS_WALLET_PASSWORD);
         await page.getByTestId('perps-withdraw-auth-confirm').click();
 
         await expect(withdrawPage).toBeHidden({ timeout: 60_000 });

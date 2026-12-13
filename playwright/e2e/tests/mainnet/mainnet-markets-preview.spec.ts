@@ -47,7 +47,7 @@ test('a Chrome mainnet wallet finds Markets and gets live funding quotes in the 
   await blockMainnetConsumeAuthorization(walletA.page);
   await setAutoConsume(walletA, false);
   const page = walletA.page;
-  await openMainnetMarketsSidebar(page, walletA.extensionId);
+  await openMainnetMarketsSidebar(walletA);
   const consumeGuard = await page.evaluate(
     async ({ policyKey, autoConsumeKey }) => {
       const requiredKey = `${policyKey}_required`;

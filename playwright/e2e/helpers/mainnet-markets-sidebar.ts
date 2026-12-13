@@ -1,14 +1,22 @@
 import { expect, type Page } from '@playwright/test';
 
 import { readSettledCurrentAccountSyncMs, walletDiscoveredNativeFaucetId } from './balance-truth';
-import { importWallet } from './import-wallet';
+import { PASSWORD, type ChromeWalletPageApi } from './wallet-page';
 
-export async function openMainnetMarketsSidebar(page: Page, extensionId: string): Promise<void> {
-  const seed = process.env.E2E_MAINNET_PLAIN_SEED?.trim();
-  if (process.env.E2E_NETWORK !== 'mainnet' || !seed) throw new Error('The mainnet Markets account is required');
-  await importWallet(page.context(), extensionId, seed.split(/\s+/));
-  await page.goto(`chrome-extension://${extensionId}/sidepanel.html#/`, { waitUntil: 'domcontentloaded' });
-  await expect(page.locator('html')).toHaveAttribute('data-network', 'mainnet');
+export const MARKETS_WALLET_PASSWORD = PASSWORD;
+
+export async function openMainnetMarketsSidebar(
+  wallet: Pick<ChromeWalletPageApi, 'page' | 'extensionId' | 'recoverGuardianFromHotKey'>
+): Promise<void> {
+  const keyPair = process.env.E2E_MAINNET_GUARDIAN_KEY_PAIR?.trim();
+  if (process.env.E2E_NETWORK !== 'mainnet' || !keyPair) {
+    throw new Error('The mainnet Guardian Markets account is required');
+  }
+  await wallet.recoverGuardianFromHotKey(keyPair);
+  await wallet.page.goto(`chrome-extension://${wallet.extensionId}/sidepanel.html#/`, {
+    waitUntil: 'domcontentloaded'
+  });
+  await expect(wallet.page.locator('html')).toHaveAttribute('data-network', 'mainnet');
 }
 
 export async function waitForMarketsFundingAccount(page: Page, restoredAfter: number): Promise<string> {
