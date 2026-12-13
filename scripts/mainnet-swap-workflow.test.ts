@@ -774,11 +774,16 @@ globalThis.fetch = async url => {
   });
 });
 
-it('exports only the encrypted recording from one scheduled mainnet attempt after both Markets loops pass', () => {
+it('preflights the explicit private recording dispatch before spending and exports only a completed encrypted recording', () => {
   const capture = step('Prepare private Markets recording');
-  expect(capture.if).toEqual(expect.stringContaining("github.event_name == 'schedule'"));
-  expect(capture.if).toEqual(expect.stringContaining('github.run_attempt == 1'));
-  expect(capture.run).toEqual(expect.stringContaining('2026-12-14T05:30:00Z'));
+  const inputs = object(object(object(document.on).workflow_dispatch).inputs);
+  expect(inputs.record_private_markets).toMatchObject({ type: 'boolean', default: false });
+  expect(capture.if).toEqual(expect.stringContaining("github.event_name == 'workflow_dispatch' && inputs.record_private_markets"));
+  expect(capture.run).toEqual(expect.stringContaining('test "$GITHUB_RUN_ATTEMPT" = 1'));
+  expect(capture.run).toEqual(expect.stringContaining('test "$GITHUB_REF" = refs/heads/main'));
+  expect(capture.run).toEqual(expect.stringContaining('test "$RECORDING_FULL_RUN" = true'));
+  expect(capture['continue-on-error']).toBeUndefined();
+  expect(index('Prepare private Markets recording')).toBeLessThan(index('Recover prior mainnet swap'));
   expect(capture.run).not.toMatch(/Access-Control-Allow-Origin|headers:.*Origin/);
   expect(index('Prepare private Markets recording')).toBeLessThan(index('Build Markets with the published Wallet configuration'));
   for (const venue of ['perps', 'predictions']) {
