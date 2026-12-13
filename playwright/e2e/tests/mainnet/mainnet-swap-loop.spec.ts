@@ -1270,7 +1270,7 @@ test(testTitle, async ({ walletB }) => {
     if (await closeHeldDust(walletB, state, runId)) return;
     if (process.env.MAINNET_SWAP_PRIOR_FORWARD_UNSPENT === 'true') {
       if (
-        state.sourceRunId !== '45118679621' ||
+        !['45118679621', '48937151251'].includes(state.sourceRunId) ||
         state.authorizationRunId !== state.sourceRunId ||
         state.phase !== 'forward-authorized' ||
         state.paidFees !== '0' ||
@@ -1279,14 +1279,14 @@ test(testTitle, async ({ walletB }) => {
         state.forwardOrderId ||
         state.reverseOrderId
       )
-        throw new Error('Audited cancelled Swap checkpoint no longer matches');
+        throw new Error('Audited Swap checkpoint no longer matches');
       const live = await balances(walletB, state);
       if (
         live.offer !== BigInt(state.offer.balance) ||
         live.request !== BigInt(state.request.balance) ||
         live.native !== BigInt(state.native.balance)
       )
-        throw new Error('Audited cancelled Swap custody changed');
+        throw new Error('Audited Swap custody changed');
       state.phase = 'unspent';
       persist(state);
       return;
