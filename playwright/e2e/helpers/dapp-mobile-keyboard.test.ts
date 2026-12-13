@@ -69,6 +69,22 @@ describe('native dApp keyboard journey', () => {
     expect(context.device.typeText).toHaveBeenCalledWith('A', 'Native typing 1837');
   });
 
+  it('retaps the intended input before typing when the iOS keyboard opened for the adjacent field', async () => {
+    const context = setup([visible, visible, visible, visible, hidden]);
+    context.page.send.mockImplementation(async () =>
+      context.device.tapAccessibilityLabel.mock.calls.length === 1 && context.device.typeText.mock.calls.length === 0
+        ? pageAnswer('', 'Keyboard notes')
+        : pageAnswer('Native typing 1837')
+    );
+
+    await runNativeKeyboardJourney({ surface: 'ios', ...context });
+
+    expect(context.device.tapAccessibilityLabel).toHaveBeenCalledTimes(2);
+    expect(context.device.tapAccessibilityLabel.mock.invocationCallOrder[1]).toBeLessThan(
+      context.device.typeText.mock.invocationCallOrder[0]
+    );
+  });
+
   it.each<[string | null, string]>([
     ['Keyboard input', 'visible'],
     [null, 'hidden']
