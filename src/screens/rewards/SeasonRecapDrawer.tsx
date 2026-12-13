@@ -10,13 +10,12 @@ import { formatRewardsTierLabel } from 'lib/rewards/tiers';
 import type { SeasonArchive } from 'lib/rewards/types';
 import { Drawer, DrawerContent, DrawerDescription, DrawerFooter, DrawerHeader, DrawerTitle } from 'lib/ui/drawer';
 
-import { PRIVACY_MASK, formatRewardsPoints, type RewardsFeeVisibility } from './tier-styles';
+import { formatRewardsPoints, type RewardsFeeVisibility } from './tier-styles';
 
 export interface SeasonRecapDrawerProps {
   archive: SeasonArchive | null;
   open: boolean;
   onDismiss: () => void;
-  privacyHidden: boolean;
   isMainnet: boolean;
   feeVisibility: RewardsFeeVisibility;
 }
@@ -25,7 +24,6 @@ export const SeasonRecapDrawer: React.FC<SeasonRecapDrawerProps> = ({
   archive,
   open,
   onDismiss,
-  privacyHidden,
   isMainnet,
   feeVisibility
 }) => {
@@ -65,7 +63,7 @@ export const SeasonRecapDrawer: React.FC<SeasonRecapDrawerProps> = ({
                 {formatRewardsTierLabel(activeArchive.peakTierId, t)}
               </DetailRow>
               <DetailRow label={t('rewardsRecapTotalPoints')}>
-                <span className="tabular-nums">{formatRewardsPoints(activeArchive.totalPoints, privacyHidden)}</span>
+                <span className="tabular-nums">{formatRewardsPoints(activeArchive.totalPoints)}</span>
               </DetailRow>
               <DetailRow label={t('rewardsRecapLongestStreak')}>
                 {t('rewardsWeeksShort', { count: activeArchive.longestStreakWeeks })}
@@ -73,11 +71,9 @@ export const SeasonRecapDrawer: React.FC<SeasonRecapDrawerProps> = ({
               {showSavedFees && (
                 <DetailRow label={t('rewardsEstFeesSavedLabel')} data-testid="rewards-recap-fees-saved">
                   <span className="tabular-nums">
-                    {privacyHidden
-                      ? PRIVACY_MASK
-                      : formatUsdDisplay(activeArchive.estimatedFeesSavedUsd, {
-                          separators: { group: numberSymbols.group, decimal: numberSymbols.decimal }
-                        })}
+                    {formatUsdDisplay(activeArchive.estimatedFeesSavedUsd, {
+                      separators: { group: numberSymbols.group, decimal: numberSymbols.decimal }
+                    })}
                   </span>
                 </DetailRow>
               )}

@@ -6,7 +6,6 @@ import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
 import { Icon, IconName } from 'app/icons/v2';
 import { Button, ButtonVariant, Card, ErrorLine, Notice, Pill, UsdAmount } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
-import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
 import { usePredictionsStore } from 'lib/predictions/store';
 import { decodeOutcome, outcomeCoin } from 'lib/predictions/venues/hyperliquid-hip4/encoding';
 import { cn } from 'lib/ui/util';
@@ -33,7 +32,6 @@ export const PredictionsPositionDetail: FC<PredictionsPositionDetailProps> = ({ 
   const { t, i18n } = useTranslation();
   const locale = i18n.resolvedLanguage ?? 'en';
   const handleBack = useBackWithFallback('/markets/predictions');
-  const hideBalances = useHideBalances();
 
   const { closeOnly, accountPublicKey, venueClient, refreshSnapshot } = usePredictionsRuntime();
   const decoded = useMemo(() => decodeOutcome(encoding), [encoding]);
@@ -287,28 +285,18 @@ export const PredictionsPositionDetail: FC<PredictionsPositionDetailProps> = ({ 
             <div className="grid grid-cols-2 gap-3 border-t border-hairline pt-3 text-body-sm tabular-nums">
               <div className="flex flex-col">
                 <span className="text-caption text-muted">{t('predictionsSettledSharesLabel')}</span>
-                <span className="font-semibold text-ink">
-                  {formatPrivateAmount(formatSharesCount(receiptShares), hideBalances)}
-                </span>
+                <span className="font-semibold text-ink">{formatSharesCount(receiptShares)}</span>
               </div>
               {receiptCostBasisUsd !== null && (
                 <div className="flex flex-col">
                   <span className="text-caption text-muted">{t('predictionsCostBasisLabel')}</span>
-                  {hideBalances ? (
-                    <span className="font-semibold text-ink">{formatPrivateAmount('', true)}</span>
-                  ) : (
-                    <UsdAmount amount={receiptCostBasisUsd} rounding="up" className="font-semibold text-ink" />
-                  )}
+                  <UsdAmount amount={receiptCostBasisUsd} rounding="up" className="font-semibold text-ink" />
                 </div>
               )}
               {payoutUsd !== null && (
                 <div className="flex flex-col">
                   <span className="text-caption text-muted">{t('predictionsSettledPayoutLabel')}</span>
-                  {hideBalances ? (
-                    <span className="font-bold text-ink">{formatPrivateAmount('', true)}</span>
-                  ) : (
-                    <UsdAmount amount={payoutUsd} rounding="down" className="font-bold text-ink" />
-                  )}
+                  <UsdAmount amount={payoutUsd} rounding="down" className="font-bold text-ink" />
                 </div>
               )}
               {netPnlUsd !== null && (
@@ -317,16 +305,10 @@ export const PredictionsPositionDetail: FC<PredictionsPositionDetailProps> = ({ 
                   <span
                     className={cn(
                       'font-bold',
-                      hideBalances
-                        ? 'text-muted'
-                        : netPnlUsd > 0
-                          ? 'text-positive-tint-ink'
-                          : netPnlUsd < 0
-                            ? 'text-negative-tint-ink'
-                            : 'text-muted'
+                      netPnlUsd > 0 ? 'text-positive-tint-ink' : netPnlUsd < 0 ? 'text-negative-tint-ink' : 'text-muted'
                     )}
                   >
-                    {formatPrivateAmount(formatSignedUsd(netPnlUsd), hideBalances)}
+                    {formatSignedUsd(netPnlUsd)}
                   </span>
                 </div>
               )}
@@ -441,17 +423,11 @@ export const PredictionsPositionDetail: FC<PredictionsPositionDetailProps> = ({ 
         <div className="grid grid-cols-2 gap-3 border-t border-hairline pt-3 tabular-nums">
           <div className="flex flex-col">
             <span className="text-caption text-muted">{t('predictionsSharesLabel')}</span>
-            <span className="text-value font-bold text-ink">
-              {formatPrivateAmount(formatSharesCount(holding.shares), hideBalances)}
-            </span>
+            <span className="text-value font-bold text-ink">{formatSharesCount(holding.shares)}</span>
           </div>
           <div className="flex flex-col">
             <span className="text-caption text-muted">{t('predictionsCurrentValue')}</span>
-            {hideBalances ? (
-              <span className="text-value font-bold text-ink">{formatPrivateAmount('', true)}</span>
-            ) : (
-              <UsdAmount amount={valNum} rounding="down" className="text-value font-bold text-ink" />
-            )}
+            <UsdAmount amount={valNum} rounding="down" className="text-value font-bold text-ink" />
           </div>
           <div className="flex flex-col">
             <span className="text-caption text-muted">{t('predictionsMarkPrice')}</span>
@@ -459,11 +435,7 @@ export const PredictionsPositionDetail: FC<PredictionsPositionDetailProps> = ({ 
           </div>
           <div className="flex flex-col">
             <span className="text-caption text-muted">{t('predictionsMaxPayout')}</span>
-            {hideBalances ? (
-              <span className="text-body-sm font-semibold text-ink">{formatPrivateAmount('', true)}</span>
-            ) : (
-              <UsdAmount amount={sharesNum} rounding="down" className="text-body-sm font-semibold text-ink" />
-            )}
+            <UsdAmount amount={sharesNum} rounding="down" className="text-body-sm font-semibold text-ink" />
           </div>
           {avgEntryPx !== null && (
             <>
@@ -476,21 +448,16 @@ export const PredictionsPositionDetail: FC<PredictionsPositionDetailProps> = ({ 
                 <span
                   className={cn(
                     'text-body-sm font-bold',
-                    hideBalances
-                      ? 'text-muted'
-                      : unrealizedPnl > 0
-                        ? 'text-positive-tint-ink'
-                        : unrealizedPnl < 0
-                          ? 'text-negative-tint-ink'
-                          : 'text-muted'
+                    unrealizedPnl > 0
+                      ? 'text-positive-tint-ink'
+                      : unrealizedPnl < 0
+                        ? 'text-negative-tint-ink'
+                        : 'text-muted'
                   )}
                 >
-                  {formatPrivateAmount(
-                    roiPct !== null && unrealizedPnl !== 0
-                      ? `${formatSignedUsd(unrealizedPnl)} (${formatSignedPct(roiPct)})`
-                      : formatSignedUsd(unrealizedPnl),
-                    hideBalances
-                  )}
+                  {roiPct !== null && unrealizedPnl !== 0
+                    ? `${formatSignedUsd(unrealizedPnl)} (${formatSignedPct(roiPct)})`
+                    : formatSignedUsd(unrealizedPnl)}
                 </span>
               </div>
             </>
@@ -518,7 +485,7 @@ export const PredictionsPositionDetail: FC<PredictionsPositionDetailProps> = ({ 
               className="flex items-center justify-between gap-2 border border-hairline"
             >
               <div className="min-w-0 text-body-sm text-ink tabular-nums">
-                {`${order.side === 'B' ? t('predictionsBuy') : t('predictionsSell')} ${formatPrivateAmount(String(order.sz), hideBalances)} @ ${formatOutcomeCents(order.limitPx, locale)}`}
+                {`${order.side === 'B' ? t('predictionsBuy') : t('predictionsSell')} ${String(order.sz)} @ ${formatOutcomeCents(order.limitPx, locale)}`}
               </div>
               <Button
                 variant={ButtonVariant.Destructive}

@@ -16,8 +16,6 @@ import { useCommandDrafts } from './command-drafts';
 import { CommandShell } from './CommandShell';
 import { useCommandWorkbenchSlots } from './CommandWorkbench';
 
-let mockHidden = false;
-let mockPrivacyRead: Promise<void> | undefined;
 let mockBackdropRead: Promise<unknown> | Error | undefined;
 let mockRecentEntries: IHistoryEntry[] = [];
 let mockHistoryInputs: { address: string; numItems?: number; pendingItems?: unknown[] } | undefined;
@@ -114,12 +112,6 @@ jest.mock('lib/miden-chain/effective-endpoints', () => ({
   getEffectiveNetworkName: () => 'testnet',
   getEffectiveRpcUrl: () => 'https://rpc.test'
 }));
-jest.mock('./useCommandPrivacy', () => ({
-  useCommandPrivacy: () => {
-    if (mockPrivacyRead) throw mockPrivacyRead;
-    return [mockHidden, jest.fn()];
-  }
-}));
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 jest.mock('components/NetworkModeSheet', () => ({ NetworkModeSheet: () => null }));
 jest.mock('./CommandHomePrompts', () => ({
@@ -150,8 +142,6 @@ const scope = { accountId: 'account-a', network: 'testnet', rpcUrl: 'https://rpc
 
 beforeEach(() => {
   jest.clearAllMocks();
-  mockHidden = false;
-  mockPrivacyRead = undefined;
   mockBackdropRead = undefined;
   mockRecentEntries = [];
   mockHistoryInputs = undefined;
@@ -338,30 +328,6 @@ it('keeps dated history before same-time claim cards and leaves unknown-dated cl
   );
   const panel = screen.getByRole('heading', { name: 'commandRecentActions' }).closest('section');
   expect(panel?.textContent).toMatch(/newer.*tie.*older.*unknown/s);
-});
-
-it('does not put recent amounts or claim metadata in the DOM while Command privacy is on', () => {
-  mockHidden = true;
-  mockRecentEntries = [
-    {
-      key: 'private',
-      txId: 'private-row',
-      address: 'account-a',
-      timestamp: 100,
-      type: HistoryEntryType.CompletedTransaction,
-      txType: 'send',
-      message: 'private account',
-      amount: '1234.56'
-    }
-  ];
-  mockClaimItems = [{ note: { id: 'secret-note', receivedAt: 101 }, status: 'pending' }];
-  render(
-    <CommandShell scope={scope} route={{ kind: 'dashboard' }}>
-      {null}
-    </CommandShell>
-  );
-  expect(screen.queryByText(/1234.56|private account|secret-note/)).not.toBeInTheDocument();
-  expect(screen.getByRole('heading', { name: 'commandRecentActions' })).toBeInTheDocument();
 });
 
 it('places the active Send review footer in the workbench footer and clears it on route replacement', () => {
@@ -680,17 +646,21 @@ it('reopens the same persisted operation by ID after a cold Command shell mount'
   expect(navigate).not.toHaveBeenCalled();
 });
 
-it.each([false, true])('keeps the cold operation portal mounted while reading privacy (hidden: %s)', async hidden => {
+it('keeps the cold operation portal mounted while reading its receipt', async () => {
   let finishRead!: () => void;
-  mockPrivacyRead = new Promise<void>(resolve => {
+  let reading = true;
+  const receiptRead = new Promise<void>(resolve => {
     finishRead = resolve;
   });
-  mockHidden = hidden;
+  function Receipt() {
+    if (reading) throw receiptRead;
+    return <button>Retry original</button>;
+  }
 
   render(
     <Suspense fallback={<p>Waiting for the wallet</p>}>
       <CommandShell scope={scope} route={{ kind: 'operation', id: 'original' }}>
-        <button>Retry original</button>
+        <Receipt />
       </CommandShell>
     </Suspense>
   );
@@ -701,34 +671,12 @@ it.each([false, true])('keeps the cold operation portal mounted while reading pr
   expect(screen.queryByText('Retry original')).not.toBeInTheDocument();
 
   await act(async () => {
-    mockPrivacyRead = undefined;
+    reading = false;
     finishRead();
   });
 
   expect(screen.getByRole('dialog', { name: 'commandOperation' })).toBe(workbench);
-  expect(hidden ? within(workbench).getByText('commandMaskedBalance') : workbench).toBeVisible();
-  expect(screen.queryAllByText('Retry original')).toHaveLength(hidden ? 0 : 1);
-  expect(
-    screen.queryAllByRole<HTMLButtonElement>('button', { name: 'Retry original' }).map(button => button.disabled)
-  ).toEqual(hidden ? [] : [false]);
-});
-
-it('withholds an existing operation and all of its actions while Command privacy is on, then restores the original view', () => {
-  mockHidden = true;
-  const view = render(
-    <CommandShell scope={scope} route={{ kind: 'operation', id: 'original' }}>
-      <button aria-label="Secret 1,234.56 USD">Retry original</button>
-    </CommandShell>
-  );
-  expect(screen.queryByText('Retry original')).not.toBeInTheDocument();
-  expect(screen.queryByLabelText('Secret 1,234.56 USD')).not.toBeInTheDocument();
-  mockHidden = false;
-  view.rerender(
-    <CommandShell scope={scope} route={{ kind: 'operation', id: 'original' }}>
-      <button aria-label="Secret 1,234.56 USD">Retry original</button>
-    </CommandShell>
-  );
-  expect(screen.getByRole('button', { name: 'Secret 1,234.56 USD' })).toBeInTheDocument();
+  expect(within(workbench).getByRole('button', { name: 'Retry original' })).toBeEnabled();
 });
 
 it('minimizes only the active workbench when Escape has no higher dialog', () => {

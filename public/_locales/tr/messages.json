@@ -4082,18 +4082,6 @@
       }
     }
   },
-  "commandHideBalances": {
-    "message": "Bakiyeleri gizle",
-    "englishSource": "Hide balances"
-  },
-  "commandShowBalances": {
-    "message": "Bakiyeleri göster",
-    "englishSource": "Show balances"
-  },
-  "commandMaskedBalance": {
-    "message": "Gizli",
-    "englishSource": "Hidden"
-  },
   "commandBalanceUnavailable": {
     "message": "Bakiye mevcut değil",
     "englishSource": "Balance unavailable"
@@ -17239,10 +17227,6 @@
     "message": "Bread Wallet · Cihazda doğrulanan etkinlik",
     "englishSource": "Bread Wallet · On-device verified activity"
   },
-  "rewardsSharePrivacyWarning": {
-    "message": "Gizlilik modu etkin — dışa aktarılan kartta puan toplamları gizlenir.",
-    "englishSource": "Privacy mode is active — point totals are masked on the exported card."
-  },
   "rewardsShareSeasonSubtitle": {
     "message": "Sezon $number$ · $days$g kaldı",
     "englishSource": "Season $number$ · $days$d remaining",
@@ -17258,21 +17242,6 @@
   "rewardsShareSubtitle": {
     "message": "Cüzdan bakiyeleri veya adresleri olmadan kademenizi ve sezonluk serinizi paylaşır.",
     "englishSource": "Shares your tier and seasonal streak without wallet balances or addresses."
-  },
-  "rewardsShareSummaryMasked": {
-    "message": "Bread Wallet Sezon $season$ · $tier$ kademesi ($mask$ puan)",
-    "englishSource": "Bread Wallet Season $season$ · $tier$ tier ($mask$ pts)",
-    "placeholders": {
-      "season": {
-        "content": "$1"
-      },
-      "tier": {
-        "content": "$2"
-      },
-      "mask": {
-        "content": "$3"
-      }
-    }
   },
   "rewardsShareSummaryText": {
     "message": "Bread Wallet Sezon $season$ · $tier$ kademesi · $points$ puan · $weeks$ hafta seri",
@@ -17480,15 +17449,6 @@
       }
     }
   },
-  "rewardsTierTotalPtsMasked": {
-    "message": "$mask$ doğrulanmış sezonluk puan",
-    "englishSource": "$mask$ verified seasonal points",
-    "placeholders": {
-      "mask": {
-        "content": "$1"
-      }
-    }
-  },
   "rewardsTierUpAnnouncement": {
     "message": "Görev talep edildi. Artı $pts$ puan. $tier$ Kademesi açıldı.",
     "englishSource": "Quest claimed. Plus $pts$ points. $tier$ Tier unlocked.",
@@ -17498,15 +17458,6 @@
       },
       "tier": {
         "content": "$2"
-      }
-    }
-  },
-  "rewardsTierUpAnnouncementMasked": {
-    "message": "Görev talep edildi. $tier$ Kademesi açıldı.",
-    "englishSource": "Quest claimed. $tier$ Tier unlocked.",
-    "placeholders": {
-      "tier": {
-        "content": "$1"
       }
     }
   },

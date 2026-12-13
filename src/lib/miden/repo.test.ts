@@ -1,3 +1,5 @@
+import { Suspense } from 'react';
+
 import { act, renderHook, waitFor } from '@testing-library/react';
 import Dexie, { DBCore, DBCoreCursor, DBCoreMutateResponse, DBCoreTable, Middleware } from 'dexie';
 import { IDBDatabase, IDBObjectStore } from 'fake-indexeddb';
@@ -1149,7 +1151,7 @@ describe('miden repo export/import', () => {
   it('reconciles mounted Rewards readers after a partial backup purge and reports the original error', async () => {
     const extensionId = jest.replaceProperty(chrome.runtime, 'id', '');
     const { getStorageProvider } = await import('lib/platform/storage-adapter');
-    const { useNonSuspendingStorage } = await import('./front/storage');
+    const { useStorage } = await import('./front/storage');
     const storage = getStorageProvider();
     const remove = storage.remove.bind(storage);
     const purgeError = new Error('Rewards archive removal failed');
@@ -1164,9 +1166,9 @@ describe('miden repo export/import', () => {
     const unsubscribe = onStorageCleared(onClear);
 
     try {
-      const { result } = renderHook(() =>
-        useNonSuspendingStorage<typeof state | null>(REWARDS_STATE_STORAGE_KEY, null)
-      );
+      const { result } = renderHook(() => useStorage<typeof state | null>(REWARDS_STATE_STORAGE_KEY, null)[0], {
+        wrapper: Suspense
+      });
       await waitFor(() => expect(result.current).toEqual(state));
 
       await act(async () => {

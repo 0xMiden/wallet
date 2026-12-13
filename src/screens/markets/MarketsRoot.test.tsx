@@ -78,14 +78,12 @@ const mockCatalog = {
   ],
   predictionMarkets: [],
   perpsAvailable: true,
-  predictionsAvailable: true,
-  hideBalances: false
+  predictionsAvailable: true
 };
 
 jest.mock('lib/markets/hooks', () => ({
   useMarketsCatalog: () => mockCatalog,
-  useMarketsPublicFeeds: jest.fn(),
-  formatPrivateAmount: (v: string, hidden: boolean) => (hidden ? '••••••' : v)
+  useMarketsPublicFeeds: jest.fn()
 }));
 
 jest.mock('lib/markets/kline-cache-read', () => ({

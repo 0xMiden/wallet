@@ -18,7 +18,6 @@ import {
 } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
-import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
 import type { IPredictionsTransfer } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 import { sameWalletAccountId } from 'lib/miden/sdk/helpers';
@@ -45,7 +44,6 @@ const DEPOSIT_PRESETS = ['10', '25', '50', '100'] as const;
  */
 export const PredictionsDeposit: FC = () => {
   const { t } = useTranslation();
-  const hideBalances = useHideBalances();
   const handleBack = useBackWithFallback('/markets/predictions');
 
   const { closeOnly, snapshot, predictionsConfig, accountPublicKey, fundingAdapters, refreshSnapshot } =
@@ -397,7 +395,7 @@ export const PredictionsDeposit: FC = () => {
           {walletUsdcBalance !== null && (
             <span data-testid="predictions-deposit-available" className="tabular-nums">
               {t('predictionsCashAvailableWithAmount', {
-                amount: formatPrivateAmount(formatUsdDisplay(walletUsdcBalance, { rounding: 'down' }), hideBalances)
+                amount: formatUsdDisplay(walletUsdcBalance, { rounding: 'down' })
               })}
             </span>
           )}
@@ -486,7 +484,7 @@ export const PredictionsDeposit: FC = () => {
             >
               <div className="min-w-0">
                 <div className="text-row-title font-semibold text-ink tabular-nums">
-                  {`${formatPrivateAmount(formatUsdDisplay(row.amountUsd), hideBalances)} · ${railLabelFor(row.rail)}`}
+                  {`${formatUsdDisplay(row.amountUsd)} · ${railLabelFor(row.rail)}`}
                 </div>
                 {row.substage === 'awaiting-hypercore-sweep' && (
                   <div className="text-caption text-pending-ink">{t('predictionsAwaitingSweep')}</div>

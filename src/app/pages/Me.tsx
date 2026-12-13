@@ -24,8 +24,7 @@ import { REWARDS_TIER_BY_ID, formatRewardsTierLabel, nextTierFor, tierForPoints 
 import { cn } from 'lib/ui/util';
 import { navigate } from 'lib/woozie';
 import { BADGE_CATALOG } from 'screens/badges/catalog';
-import { PRIVACY_MASK, TIER_VISUAL_STYLES, formatRewardsPoints } from 'screens/rewards/tier-styles';
-import { useRewardsPrivacyHidden } from 'screens/rewards/useRewardsPrivacyHidden';
+import { TIER_VISUAL_STYLES, formatRewardsPoints } from 'screens/rewards/tier-styles';
 import { truncateAddress } from 'utils/string';
 
 import Settings from './Settings';
@@ -36,7 +35,6 @@ const Me: React.FC = () => {
   const network = useNetwork();
   const earned = useWalletBadges();
   const hasUnreadBadges = useHasUnreadBadges();
-  const privacyHidden = useRewardsPrivacyHidden();
   const rewardsHydrated = useRewardsStore(s => s.isHydrated);
   const rewardsState = useRewardsStore(s => s.state);
   const rewardsQuests = useRewardsStore(s => s.quests);
@@ -56,11 +54,9 @@ const Me: React.FC = () => {
   const rewardsMeterMax = rewardsNextTier
     ? Math.max(1, rewardsNextTier.minPoints - rewardsCurrentTierDef.minPoints)
     : 1;
-  const rewardsMeterValue = privacyHidden
-    ? 0
-    : rewardsNextTier
-      ? Math.max(0, Math.min(rewardsMeterMax, rewardsPoints - rewardsCurrentTierDef.minPoints))
-      : 1;
+  const rewardsMeterValue = rewardsNextTier
+    ? Math.max(0, Math.min(rewardsMeterMax, rewardsPoints - rewardsCurrentTierDef.minPoints))
+    : 1;
 
   useEffect(() => {
     if (!isMobile()) return;
@@ -121,9 +117,7 @@ const Me: React.FC = () => {
                   </span>
                 </span>
                 <span className="shrink-0 text-value text-muted tabular-nums" data-testid="me-rewards-points">
-                  {privacyHidden
-                    ? PRIVACY_MASK
-                    : t('rewardsReceiptPtsCount', { pts: formatRewardsPoints(rewardsPoints) })}
+                  {t('rewardsReceiptPtsCount', { pts: formatRewardsPoints(rewardsPoints) })}
                 </span>
               </span>
               <ProgressMeter value={rewardsMeterValue} max={rewardsMeterMax} aria-label={t('rewardsTitle')} />

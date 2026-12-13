@@ -4,7 +4,6 @@ import { useTranslation } from 'react-i18next';
 
 import { Icon, IconName } from 'app/icons/v2';
 import { UsdAmount } from 'components/ui';
-import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
 import { usePerpsStore } from 'lib/perps/store';
 import { cn } from 'lib/ui/util';
 import { navigate } from 'lib/woozie';
@@ -21,7 +20,6 @@ export interface PerpsHomeStripProps {
  */
 export const PerpsHomeStrip: FC<PerpsHomeStripProps> = ({ reveal }) => {
   const { t } = useTranslation();
-  const hideBalances = useHideBalances();
   const loaded = usePerpsStore(state => state.loaded);
   const hasAnyExposure = usePerpsStore(state => state.hasAnyExposure);
   const totalExposureUsd = usePerpsStore(state => state.totalExposureUsd);
@@ -44,7 +42,6 @@ export const PerpsHomeStrip: FC<PerpsHomeStripProps> = ({ reveal }) => {
   }
 
   const pnlPositive = totalUnrealizedPnl >= 0;
-  const hiddenAmountText = formatPrivateAmount('', true);
 
   return (
     <div data-home-reveal={reveal ? '' : undefined}>
@@ -64,22 +61,14 @@ export const PerpsHomeStrip: FC<PerpsHomeStripProps> = ({ reveal }) => {
           </div>
         </div>
         <div className="flex shrink-0 flex-col items-end gap-0.5 tabular-nums">
-          {hideBalances ? (
-            <span className="text-value text-ink">{hiddenAmountText}</span>
-          ) : (
-            <UsdAmount className="text-value text-ink" amount={totalExposureUsd} />
-          )}
+          <UsdAmount className="text-value text-ink" amount={totalExposureUsd} />
           <span
             className={cn(
               'rounded-full px-1.5 py-0.5 text-badge font-semibold',
-              hideBalances
-                ? 'bg-fill text-muted'
-                : pnlPositive
-                  ? 'bg-positive-tint text-positive-tint-ink'
-                  : 'bg-negative-tint text-negative-tint-ink'
+              pnlPositive ? 'bg-positive-tint text-positive-tint-ink' : 'bg-negative-tint text-negative-tint-ink'
             )}
           >
-            {hideBalances ? hiddenAmountText : formatGroupedSignedUsd(totalUnrealizedPnl)}
+            {formatGroupedSignedUsd(totalUnrealizedPnl)}
           </span>
         </div>
       </button>

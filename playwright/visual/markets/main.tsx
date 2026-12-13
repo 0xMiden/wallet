@@ -1,6 +1,6 @@
 import '../../../src/main.css';
 
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 
 import { MotionConfig } from 'framer-motion';
 import { createRoot } from 'react-dom/client';
@@ -117,19 +117,14 @@ function MarketsMobileHarness({ initialLens }: { initialLens: MarketLensId }) {
 }
 
 function HomeMobileHarness() {
-  const [hiddenState, setHiddenState] = useState(getVisualFixtureMode() === 'hidden-balances');
-  useEffect(() => {
-    setHiddenState(getVisualFixtureMode() === 'hidden-balances');
-  }, []);
-
   return (
     <div data-tab-layout="floating" className="relative flex h-full w-full flex-col overflow-hidden bg-app-bg text-ink">
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pt-4 pb-24">
         <div className="rounded-3xl bg-card-slate p-5 text-pure-white dark:bg-card-slate/50">
           <div className="text-caption opacity-80">Main Wallet · Balance</div>
-          <div className="mt-1 text-display font-extrabold tabular-nums">{hiddenState ? '••••••' : '$5,460.00'}</div>
+          <div className="mt-1 text-display font-extrabold tabular-nums">$5,460.00</div>
           <div className="mt-2 inline-flex rounded-full bg-pure-white/15 px-2.5 py-0.5 text-badge font-semibold tabular-nums">
-            {hiddenState ? '••••' : '+$218.50 (+4.17%)'}
+            +$218.50 (+4.17%)
           </div>
         </div>
         <HomeWatchlistStrip />

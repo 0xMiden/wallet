@@ -6,7 +6,6 @@ import { Icon, IconName } from 'app/icons/v2';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import { Button, ButtonVariant, Card, ErrorLine, Notice, Pill, Skeleton, UsdAmount } from 'components/ui';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
-import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
 import { buildCanonicalWatchlistSnapshot } from 'lib/markets/selectors';
 import { compareFiniteValues, parseFiniteNumber } from 'lib/markets/sparkline';
 import { useHydrateMarketsWatchlist } from 'lib/markets/use-hydrate-watchlist';
@@ -51,7 +50,6 @@ export const PredictionsRoot: FC = () => {
   const { t, i18n } = useTranslation();
   const locale = i18n.resolvedLanguage ?? 'en';
   const command = useFlowPresentation() === 'command';
-  const hideBalances = useHideBalances();
 
   const runtime = usePredictionsRuntime();
   const {
@@ -472,13 +470,8 @@ export const PredictionsRoot: FC = () => {
       </div>
     );
   };
-
-  const hiddenAmountText = formatPrivateAmount('', true);
   const cashAvailableDisplay = t('predictionsCashAvailableWithAmount', {
-    amount: formatPrivateAmount(
-      formatUsdDisplay(Number.isFinite(spotUsdcAvailableUsd) ? spotUsdcAvailableUsd : 0, USD_ROUNDING_DOWN),
-      hideBalances
-    )
+    amount: formatUsdDisplay(Number.isFinite(spotUsdcAvailableUsd) ? spotUsdcAvailableUsd : 0, USD_ROUNDING_DOWN)
   });
 
   const positionsSummaryCountText =
@@ -499,10 +492,7 @@ export const PredictionsRoot: FC = () => {
     const valNum = Number.isFinite(computedVal) ? computedVal : Number(h.marketValueUsd);
     return sum + (Number.isFinite(valNum) ? valNum : 0);
   }, 0);
-  const compactExposureDisplay = formatPrivateAmount(
-    formatUsdDisplay(totalPositionsExposure, USD_ROUNDING_DOWN),
-    hideBalances
-  );
+  const compactExposureDisplay = formatUsdDisplay(totalPositionsExposure, USD_ROUNDING_DOWN);
   const compactToggleLabel = `${positionsSummaryCountText} · ${compactExposureDisplay}`;
 
   const bodyContent = (
@@ -573,13 +563,6 @@ export const PredictionsRoot: FC = () => {
                   <span className="whitespace-nowrap text-caption text-muted">{t('predictionsPortfolioValue')}</span>
                   {!snapshotReady ? (
                     <Skeleton className="mt-1 h-7 w-28 rounded-lg" />
-                  ) : hideBalances ? (
-                    <span
-                      data-testid="predictions-portfolio-equity"
-                      className="text-title-tab font-bold text-ink tabular-nums"
-                    >
-                      {hiddenAmountText}
-                    </span>
                   ) : (
                     <UsdAmount
                       data-testid="predictions-portfolio-equity"
@@ -710,13 +693,7 @@ export const PredictionsRoot: FC = () => {
                 const hasPnl = Number.isFinite(valNum) && Number.isFinite(entryNum) && entryNum > 0;
                 const pnl = hasPnl ? valNum - entryNum : 0;
                 const sidePillClass = h.side === 0 ? PREDICTIONS_YES_PILL_CLASS : PREDICTIONS_NO_PILL_CLASS;
-                const pnlClass = hideBalances
-                  ? PNL_MUTED_CLASS
-                  : pnl > 0
-                    ? PNL_POSITIVE_CLASS
-                    : pnl < 0
-                      ? PNL_NEGATIVE_CLASS
-                      : PNL_MUTED_CLASS;
+                const pnlClass = pnl > 0 ? PNL_POSITIVE_CLASS : pnl < 0 ? PNL_NEGATIVE_CLASS : PNL_MUTED_CLASS;
 
                 return (
                   <button
@@ -741,19 +718,13 @@ export const PredictionsRoot: FC = () => {
                         {market?.title ?? t('predictionsOutcomeFallbackTitle', { id: h.outcomeId })}
                       </div>
                       <div className="mt-0.5 text-caption text-muted tabular-nums">
-                        {`${formatPrivateAmount(formatSharesCount(h.shares), hideBalances)} ${t('predictionsSharesUnit')} · ${formatOutcomeCents(markPxStr, locale)}`}
+                        {`${formatSharesCount(h.shares)} ${t('predictionsSharesUnit')} · ${formatOutcomeCents(markPxStr, locale)}`}
                       </div>
                     </div>
                     <div className="flex shrink-0 flex-col items-end gap-0.5 tabular-nums">
-                      {hideBalances ? (
-                        <span className="text-value font-bold text-ink">{hiddenAmountText}</span>
-                      ) : (
-                        <UsdAmount className="text-value font-bold text-ink" amount={valNum} rounding="down" />
-                      )}
+                      <UsdAmount className="text-value font-bold text-ink" amount={valNum} rounding="down" />
                       {hasPnl && (
-                        <span className={cn('text-badge font-semibold', pnlClass)}>
-                          {formatPrivateAmount(formatSignedUsd(pnl), hideBalances)}
-                        </span>
+                        <span className={cn('text-badge font-semibold', pnlClass)}>{formatSignedUsd(pnl)}</span>
                       )}
                     </div>
                   </button>
@@ -895,7 +866,7 @@ export const PredictionsRoot: FC = () => {
                 const sideLabel =
                   market?.sideSpecs[parsed?.side ?? 0]?.shortLabel ||
                   (parsed?.side === 0 ? t('predictionsYes') : t('predictionsNo'));
-                const orderMetaText = `${order.side === 'B' ? t('predictionsBuy') : t('predictionsSell')} ${sideLabel} · ${formatPrivateAmount(String(order.sz), hideBalances)} @ ${formatOutcomeCents(order.limitPx, locale)}`;
+                const orderMetaText = `${order.side === 'B' ? t('predictionsBuy') : t('predictionsSell')} ${sideLabel} · ${String(order.sz)} @ ${formatOutcomeCents(order.limitPx, locale)}`;
                 return (
                   <Card
                     key={order.oid}

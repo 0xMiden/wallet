@@ -6,7 +6,6 @@ import {
   formatPointsMultiplier,
   formatRewardsPoints,
   formatTierBonusAddon,
-  PRIVACY_MASK,
   questActionCtaKey,
   receiptReasonKey,
   TIER_VISUAL_STYLES,
@@ -31,10 +30,9 @@ jest.mock('lib/remote-config/runtime', () => ({
 
 describe('screens/rewards/tier-styles', () => {
   it('formats points, multipliers, and add-ons defensively', () => {
-    expect(formatRewardsPoints(1234.6, false)).toBe((1235).toLocaleString());
-    expect(formatRewardsPoints(-50, false)).toBe('0');
-    expect(formatRewardsPoints(Number.NaN, false)).toBe('0');
-    expect(formatRewardsPoints(999, true)).toBe(PRIVACY_MASK);
+    expect(formatRewardsPoints(1234.6)).toBe((1235).toLocaleString());
+    expect(formatRewardsPoints(-50)).toBe('0');
+    expect(formatRewardsPoints(Number.NaN)).toBe('0');
 
     expect(formatPointsMultiplier(13_500)).toBe('1.35x');
     expect(formatPointsMultiplier(Number.NaN)).toBe('1.00x');

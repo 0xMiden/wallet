@@ -2,9 +2,7 @@ import { useEffect, useMemo } from 'react';
 
 import { usePageActive } from 'app/layouts/page-active';
 import { useAccount, useAllBalances, useAllTokensBaseMetadata } from 'lib/miden/front';
-import { useNonSuspendingStorage } from 'lib/miden/front/storage';
 import { useSwapTokens } from 'lib/miden/swap/use-swap-tokens';
-import { MidenSharedStorageKey } from 'lib/miden/types';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { PERPS_DEFAULT_MAINNET_API_URL, PERPS_DEFAULT_MAINNET_WS_URL } from 'lib/perps/config';
 import { buildPerpsInfoClient } from 'lib/perps/info-client';
@@ -41,19 +39,6 @@ import { usePredictionsRuntime } from 'screens/predictions/usePredictionsRuntime
 import type { SpotTokenListSnapshot } from './metadata-fallback';
 import { buildSpotCatalog } from './spot-catalog';
 import type { MarketLensId, PerpsCatalogMarket } from './types';
-
-export { formatPrivateAmount, REDACTED_AMOUNT_TEXT } from 'lib/i18n/amount-display';
-
-export const HIDE_BALANCES_STORAGE_KEY = MidenSharedStorageKey.HideBalances;
-
-/**
- * Non-suspending privacy toggle reader safe for Mobile, Sidepanel, and Desktop Command screens.
- * Shares the same SWR cache key written by `useCommandPrivacy`.
- * Fails closed (`true`) while unresolved or on read error until storage settles.
- */
-export function useHideBalances(): boolean {
-  return useNonSuspendingStorage<boolean>(HIDE_BALANCES_STORAGE_KEY, false, true);
-}
 
 /**
  * Activates public catalog feeds for Perps & Predictions when Pulse or global Search needs them,
@@ -335,7 +320,6 @@ export function useMarketsCatalog() {
   const predictionMarkets = usePredictionsStore(s =>
     predictionsApiUrl && s.marketsApiUrl === predictionsApiUrl ? s.markets : EMPTY_PREDICTION_MARKETS
   );
-  const hideBalances = useHideBalances();
 
   const spotRows = useMemo(
     () =>
@@ -361,7 +345,6 @@ export function useMarketsCatalog() {
     perpsMarkets,
     predictionMarkets,
     perpsAvailable: canOpenPerps,
-    predictionsAvailable: canOpenPredictions,
-    hideBalances
+    predictionsAvailable: canOpenPredictions
   };
 }

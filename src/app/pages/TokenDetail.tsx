@@ -29,7 +29,6 @@ import { AnimatedNumber } from 'components/ui/AnimatedNumber';
 import { Button, ButtonVariant } from 'components/ui/Button';
 import { CopyButton } from 'components/ui/CopyButton';
 import { DetailCard, DetailDisclosure, DetailRow } from 'components/ui/DetailCard';
-import { EmptyState } from 'components/ui/EmptyState';
 import { ErrorLine } from 'components/ui/ErrorLine';
 import { Hero } from 'components/ui/Hero';
 import { Notice } from 'components/ui/Notice';
@@ -44,7 +43,6 @@ import { parseAlertDeepLink } from 'lib/alerts/deep-link';
 import { buildAlertScopeKey, useAlertsStore } from 'lib/alerts/store';
 import { isSwapEnabled } from 'lib/feature-flags';
 import { formatAmountDisplay } from 'lib/i18n/amount-display';
-import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
 import { findMetadataByFaucetId, resolveSpotTokenMetadata } from 'lib/markets/metadata-fallback';
 import { buildCanonicalWatchlistSnapshot } from 'lib/markets/selectors';
 import { classifyMarketDelta, EMPTY_METRIC_DASH, formatSignedDeltaPct } from 'lib/markets/sparkline';
@@ -290,7 +288,6 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
   const scrollParentRef = useRef<HTMLDivElement>(null);
   const sendReasonId = useId();
   const command = useFlowPresentation() === 'command';
-  const hideBalances = useHideBalances();
   const allTokensMetadata = useAllTokensBaseMetadata();
   const swapTokens = useSwapTokens();
   const {
@@ -500,7 +497,6 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
   const marketDeltaTone: PillTone =
     marketDeltaClass === 'positive' ? 'positive' : marketDeltaClass === 'negative' ? 'negative' : 'neutral';
   const marketDeltaText = change24hPct !== null ? formatSignedDeltaPct(change24hPct, 2) : null;
-  const hiddenAmountText = formatPrivateAmount('', true);
   const watchRow = spotRows.find(row => row.canonicalTokenId === canonicalTokenId);
   const watchVenue = t('marketsVenueSpot');
   const watchSnapshot = watchRow
@@ -587,7 +583,8 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
     </Button>
   );
 
-  return (
+  // Keep the JSX branches out of the hooks checker's path count.
+  const renderContent = () => (
     <div className={classNames(containerClass, 'mx-auto overflow-hidden flex flex-col bg-page')}>
       {command ? (
         commandHeaderSlot.node
@@ -637,16 +634,12 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
               ) : (
                 <div className="flex flex-col items-center gap-1">
                   <span className="text-caption font-normal text-muted">{t('available')}</span>
-                  {hideBalances ? (
-                    <span>{hiddenAmountText}</span>
-                  ) : (
-                    <TokenAmount
-                      amount={scaleIsKnown ? balance : null}
-                      animated
-                      rounding="down"
-                      trimTrailingZeros={false}
-                    />
-                  )}
+                  <TokenAmount
+                    amount={scaleIsKnown ? balance : null}
+                    animated
+                    rounding="down"
+                    trimTrailingZeros={false}
+                  />
                 </div>
               )
             }
@@ -658,11 +651,7 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
                   </Pill>
                 ) : undefined
               ) : scaleIsKnown && (quoteVisible || displayQuoteState === 'loading') ? (
-                hideBalances ? (
-                  <span className="text-body-sm text-muted">{hiddenAmountText}</span>
-                ) : (
-                  <UsdAmount amount={fiatValue} animated grouping={false} />
-                )
+                <UsdAmount amount={fiatValue} animated grouping={false} />
               ) : undefined
             }
           />
@@ -673,7 +662,7 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
               {toClaim && (
                 <p data-testid="token-detail-pending-claim">
                   {t('tokenDetailToClaim', {
-                    amount: formatPrivateAmount(toClaim.amount, hideBalances),
+                    amount: toClaim.amount,
                     symbol: toClaim.symbol
                   })}
                 </p>
@@ -681,7 +670,7 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
               {claiming && (
                 <p data-testid="token-detail-pending-claiming">
                   {t('tokenDetailClaiming', {
-                    amount: formatPrivateAmount(claiming.amount, hideBalances),
+                    amount: claiming.amount,
                     symbol: claiming.symbol
                   })}
                 </p>
@@ -817,7 +806,6 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
                     decimals={metadata.decimals}
                     symbol={metadata.symbol}
                     quote={liveQuote?.kind === 'nominal' ? undefined : liveQuote}
-                    hideBalances={hideBalances}
                   />
                   <SectionDivider />
                 </>
@@ -850,32 +838,26 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
                   tone="muted"
                   className="px-0 pb-3"
                   action={
-                    !hideBalances && (
-                      <TextAction onClick={() => navigate('/history')} data-testid="token-detail-see-all">
-                        {t('seeAll')}
-                      </TextAction>
-                    )
+                    <TextAction onClick={() => navigate('/history')} data-testid="token-detail-see-all">
+                      {t('seeAll')}
+                    </TextAction>
                   }
                 >
                   {t('recentActivity')}
                 </SectionHeader>
-                {hideBalances ? (
-                  <EmptyState icon={IconName.ArrowUpDown} size="compact" title={t('commandMaskedBalance')} />
-                ) : (
-                  <History
-                    address={account.publicKey}
-                    tokenId={tokenId}
-                    fullHistory={true}
-                    numItems={RECENT_ACTIVITY_COUNT}
-                    // The section's heading names the list; each day is a quiet caption under it.
-                    dateStyle="caption"
-                    scrollParentRef={scrollParentRef}
-                    pendingItems={representedItems}
-                    drawnPendingItems={drawnTokenPendingItems}
-                    renderPendingItem={renderPendingItem}
-                    externalLoading={isLoadingNotes}
-                  />
-                )}
+                <History
+                  address={account.publicKey}
+                  tokenId={tokenId}
+                  fullHistory={true}
+                  numItems={RECENT_ACTIVITY_COUNT}
+                  // The section's heading names the list; each day is a quiet caption under it.
+                  dateStyle="caption"
+                  scrollParentRef={scrollParentRef}
+                  pendingItems={representedItems}
+                  drawnPendingItems={drawnTokenPendingItems}
+                  renderPendingItem={renderPendingItem}
+                  externalLoading={isLoadingNotes}
+                />
               </section>
             );
 
@@ -938,6 +920,7 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
       )}
     </div>
   );
+  return renderContent();
 };
 
 export default TokenDetail;

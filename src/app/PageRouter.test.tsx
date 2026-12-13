@@ -215,9 +215,6 @@ jest.mock('screens/command/CommandRecentActions', () => ({
     <div data-testid="command-recent-actions" data-account-id={scope.accountId} />
   )
 }));
-jest.mock('screens/command/CommandOperation', () => ({
-  CommandOperation: ({ children }: { children: React.ReactNode }) => <>{children}</>
-}));
 jest.mock('screens/command/bridge/CommandBridge', () => ({
   CommandBridge: () => <div data-testid="command-bridge" />
 }));
@@ -375,10 +372,8 @@ jest.mock('lib/markets/hooks', () => ({
     isLoading: false,
     refresh: async () => {}
   }),
-  useHideBalances: () => false,
   useMarketsPublicFeeds: () => {},
-  useEnsurePublicMarketQuotes: () => {},
-  formatPrivateAmount: (value: string) => value
+  useEnsurePublicMarketQuotes: () => {}
 }));
 jest.mock('screens/markets/MarketsRoot', () => ({
   MarketsRoot: ({ initialLens, routePath }: { initialLens?: string; routePath?: string }) => (

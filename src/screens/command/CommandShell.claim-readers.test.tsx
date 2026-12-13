@@ -80,8 +80,6 @@ jest.mock('lib/settings/helpers', () => ({
   isAutoConsumeEnabled: () => false,
   isDelegateProofEnabled: () => false
 }));
-let mockHidden = false;
-jest.mock('./useCommandPrivacy', () => ({ useCommandPrivacy: () => [mockHidden, jest.fn()] }));
 jest.mock('lib/remote-config/use-feature-availability', () => ({ useBridgeConfigSnapshot: () => undefined }));
 jest.mock('lib/ui/dialog', () => ({ useConfirm: () => jest.fn() }));
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
@@ -131,7 +129,6 @@ afterEach(() => {
   cleanup();
   mockAccount.publicKey = 'account-a';
   mockWalletState.extensionClaimableNotes = mockEmptyNotes;
-  mockHidden = false;
   mockEffectiveNetwork = 'devnet';
   mockEffectiveRpc = 'https://rpc-a';
   jest.useRealTimers();
@@ -211,37 +208,6 @@ it('keeps a cached manual claim visible without using it for funding, then shows
   });
   expect(screen.getByTestId('manual-notes')).toHaveTextContent('1');
   expect(screen.getByTestId('funding-notes')).toHaveTextContent('1');
-  expect(mockStorageGet).toHaveBeenCalledTimes(2);
-  expect(mockReadHoldingTransactions).toHaveBeenCalledTimes(2);
-});
-
-it('keeps the Home reader while masked Recent Actions mounts no claim-card reader', async () => {
-  jest.useFakeTimers();
-  mockHidden = true;
-  Object.defineProperty(globalThis, 'chrome', {
-    configurable: true,
-    value: {
-      runtime: {},
-      storage: {
-        local: {
-          get: mockStorageGet.mockImplementation((_key: string, receive: (result: object) => void) => receive({}))
-        }
-      }
-    }
-  });
-  render(
-    <CommandShell scope={scope} route={{ kind: 'dashboard' }}>
-      {null}
-    </CommandShell>
-  );
-  await act(async () => Promise.resolve());
-  expect(screen.getByTestId('funding-notes')).toHaveTextContent('unverified');
-  expect(mockStorageGet).toHaveBeenCalledTimes(1);
-  expect(mockReadHoldingTransactions).toHaveBeenCalledTimes(1);
-  await act(async () => {
-    jest.advanceTimersByTime(3_000);
-    await Promise.resolve();
-  });
   expect(mockStorageGet).toHaveBeenCalledTimes(2);
   expect(mockReadHoldingTransactions).toHaveBeenCalledTimes(2);
 });

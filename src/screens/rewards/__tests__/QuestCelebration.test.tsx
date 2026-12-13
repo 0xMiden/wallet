@@ -84,7 +84,7 @@ describe('QuestCelebration primitives', () => {
   it('computes safe fallback origin for empty DOMRect and renders burst + floating +pts in portal', () => {
     expect(computeSafeBurstOrigin(null).x).toBeGreaterThan(0);
 
-    render(<QuestCelebrationPortal bursts={[SAMPLE_BURST]} privacyHidden={false} />);
+    render(<QuestCelebrationPortal bursts={[SAMPLE_BURST]} />);
 
     expect(screen.getByTestId('rewards-celebration-portal')).toBeInTheDocument();
     expect(screen.getByTestId('rewards-quest-burst-pioneer-first-swap')).toBeInTheDocument();
@@ -93,13 +93,12 @@ describe('QuestCelebration primitives', () => {
     );
   });
 
-  it('redacts floating +pts under privacyHidden and unmounts portal completely under reduced motion', () => {
-    const { rerender } = render(<QuestCelebrationPortal bursts={[SAMPLE_BURST]} privacyHidden />);
-    expect(screen.getByTestId('rewards-float-pts-pioneer-first-swap')).toHaveTextContent('rewardsQuestClaimed');
-    expect(screen.getByTestId('rewards-float-pts-pioneer-first-swap').textContent).not.toMatch(/\d/);
+  it('unmounts the active portal under reduced motion', () => {
+    const { rerender } = render(<QuestCelebrationPortal bursts={[SAMPLE_BURST]} />);
+    expect(screen.getByTestId('rewards-celebration-portal')).toBeInTheDocument();
 
     mockReduceMotion = true;
-    rerender(<QuestCelebrationPortal bursts={[SAMPLE_BURST]} privacyHidden={false} />);
+    rerender(<QuestCelebrationPortal bursts={[SAMPLE_BURST]} />);
     expect(screen.queryByTestId('rewards-celebration-portal')).toBeNull();
   });
 
@@ -197,14 +196,14 @@ describe('QuestCelebration primitives', () => {
       expect(midOrigin.x).toBeCloseTo(180);
       expect(midOrigin.y).toBeCloseTo(245);
 
-      const { rerender } = render(<QuestCelebrationPortal bursts={[SAMPLE_BURST]} privacyHidden={false} />);
+      const { rerender } = render(<QuestCelebrationPortal bursts={[SAMPLE_BURST]} />);
       expect(screen.getByTestId('rewards-celebration-portal')).toBeInTheDocument();
 
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: 0 });
       Object.defineProperty(window, 'innerHeight', { configurable: true, value: 0 });
       expect(computeSafeBurstOrigin(null)).toEqual({ x: 195, y: 295.4 });
-      rerender(<QuestCelebrationPortal bursts={[{ ...SAMPLE_BURST, upgradedTier: true }]} privacyHidden />);
-      expect(screen.getByTestId('rewards-celebration-portal')).toHaveTextContent('rewardsQuestClaimed');
+      rerender(<QuestCelebrationPortal bursts={[{ ...SAMPLE_BURST, upgradedTier: true }]} />);
+      expect(screen.getByTestId('rewards-celebration-portal')).toHaveTextContent('rewardsReceiptPlusPts(pts=100)');
     } finally {
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: origInnerWidth });
       Object.defineProperty(window, 'innerHeight', { configurable: true, value: origInnerHeight });
@@ -265,10 +264,10 @@ describe('QuestCelebration primitives', () => {
     expect(screen.queryByTestId('rewards-go-quest-q-rm')).toBeNull();
   });
 
-  it('handles QuestClaimAction transitions and ClaimFeedbackHud privacy masking', () => {
+  it('handles QuestClaimAction transitions and shows the claim total and delta', () => {
     const onClaim = jest.fn();
     const onNavigate = jest.fn();
-    render(
+    const { rerender } = render(
       <>
         <QuestClaimAction
           questId="q1"
@@ -283,7 +282,7 @@ describe('QuestCelebration primitives', () => {
           onClaim={onClaim}
           onNavigateAction={onNavigate}
         />
-        <ClaimFeedbackHud visible showLedgerCounter totalPoints={2525} sessionDeltaPoints={100} privacyHidden />
+        <ClaimFeedbackHud visible showLedgerCounter totalPoints={2525} sessionDeltaPoints={100} />
       </>
     );
 
@@ -291,7 +290,11 @@ describe('QuestCelebration primitives', () => {
       fireEvent.click(screen.getByTestId('rewards-claim-quest-q1'));
     });
     expect(onClaim).toHaveBeenCalledTimes(1);
-    expect(screen.getByTestId('rewards-hud-total-points')).toHaveTextContent('••••');
-    expect(screen.getByTestId('rewards-claim-feedback').textContent).not.toContain('100');
+    expect(screen.getByTestId('rewards-hud-total-points')).toHaveTextContent('2,525');
+    expect(screen.getByTestId('rewards-claim-feedback')).toHaveTextContent('rewardsReceiptPlusPts(pts=100)');
+
+    rerender(<ClaimFeedbackHud visible showLedgerCounter totalPoints={null} sessionDeltaPoints={0} />);
+    expect(screen.getByTestId('rewards-claim-feedback')).toBeInTheDocument();
+    expect(screen.queryByTestId('rewards-hud-total-points')).not.toBeInTheDocument();
   });
 });

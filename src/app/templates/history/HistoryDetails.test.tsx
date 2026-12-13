@@ -41,7 +41,6 @@ import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { formatAmount } from 'lib/shared/format';
 import { findUsdcxDestinationTransaction } from 'lib/usdcx/destination-transaction';
 import { NO_EXPLORER_CHAIN } from 'lib/walletconnect/testing/chains';
-import { CommandOperation } from 'screens/command/CommandOperation';
 import { CommandWorkbench } from 'screens/command/CommandWorkbench';
 
 // Imported after the mocks so the module graph is wired to the stubs.
@@ -86,7 +85,6 @@ let mockMaxNetworkFee: string | undefined;
 let mockRow: Tx | undefined;
 let mockRowLoaded = true;
 let mockRowReadFailed = false;
-let mockCommandPrivacyHidden = false;
 const mockRowSubscriptionStart = jest.fn();
 let mockSettlementNotes: {
   settled: string[];
@@ -264,9 +262,6 @@ jest.mock('screens/generating-transaction/useTransactionRow', () => ({
     }, [id]);
     return { row: mockRow, loaded: mockRowLoaded, readFailed: mockRowReadFailed };
   }
-}));
-jest.mock('screens/command/useCommandPrivacy', () => ({
-  useCommandPrivacy: () => [mockCommandPrivacyHidden, jest.fn()]
 }));
 
 let mockPaybackState: { stuck: boolean; failedClaimId?: string; reason?: string } | null = null;
@@ -579,7 +574,6 @@ beforeEach(() => {
   mockRow = undefined;
   mockRowLoaded = true;
   mockRowReadFailed = false;
-  mockCommandPrivacyHidden = false;
   mockPaybackState = null;
   setMockSettlementNotes(settlementNotes([]));
   trackingStore().useSwapOrderTrackingStore.setState({ entries: {} });
@@ -980,22 +974,15 @@ describe('HistoryDetails', () => {
     expect(screen.getByTestId('status-pill')).toHaveAttribute('data-status', String(STATUS_COMPLETED));
   });
 
-  it('opens an original Command receipt with exactly one row subscription after privacy reveal', async () => {
+  it('opens an original Command receipt with exactly one row subscription', async () => {
     setMockRow(baseSendTx);
-    mockCommandPrivacyHidden = true;
-    const commandReceipt = () => (
+    render(
       <FlowPresentationProvider value="command">
         <CommandWorkbench route={{ kind: 'operation', id: 'tx-1' }} container={document.body}>
-          <CommandOperation>
-            <HistoryDetails transactionId="tx-1" />
-          </CommandOperation>
+          <HistoryDetails transactionId="tx-1" />
         </CommandWorkbench>
       </FlowPresentationProvider>
     );
-    const view = render(commandReceipt());
-    expect(mockRowSubscriptionStart).not.toHaveBeenCalled();
-    mockCommandPrivacyHidden = false;
-    view.rerender(commandReceipt());
     await flush();
     expect(screen.getByTestId('status-pill')).toHaveAttribute('data-status', String(STATUS_COMPLETED));
     expect(mockRowSubscriptionStart).toHaveBeenCalledTimes(1);
@@ -1007,9 +994,7 @@ describe('HistoryDetails', () => {
     render(
       <FlowPresentationProvider value="command">
         <CommandWorkbench route={{ kind: 'operation', id: 'missing-id' }} container={document.body}>
-          <CommandOperation>
-            <HistoryDetails transactionId="missing-id" />
-          </CommandOperation>
+          <HistoryDetails transactionId="missing-id" />
         </CommandWorkbench>
       </FlowPresentationProvider>
     );

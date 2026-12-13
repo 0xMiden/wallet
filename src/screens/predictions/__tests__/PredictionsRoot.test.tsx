@@ -8,7 +8,6 @@ import type { PredictionOutcomeMarket } from 'lib/predictions/types';
 import type { PredictionsConfig } from 'lib/remote-config/schema';
 import { navigate } from 'lib/woozie';
 
-import { seedPredictionsBalancePrivacy } from '../../../../test/fixtures/predictions-screen-storage';
 import { PredictionsRoot } from '../PredictionsRoot';
 
 jest.mock('webextension-polyfill', () =>
@@ -186,9 +185,8 @@ describe('PredictionsRoot', () => {
     });
   });
 
-  beforeEach(async () => {
+  beforeEach(() => {
     jest.clearAllMocks();
-    await seedPredictionsBalancePrivacy();
     jest.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
     mockPresentation = 'mobile';
     mockRuntime = mockDefaultRuntime;
@@ -252,7 +250,7 @@ describe('PredictionsRoot', () => {
     expect(navigate).toHaveBeenCalledWith('/predictions/trade/101?side=0&action=buy');
   });
 
-  it('shows exact equity only while balances are visible', async () => {
+  it('shows exact equity on demand', () => {
     const snapshot = usePredictionsStore.getState().burnerSnapshots[0]!;
     usePredictionsStore.setState({ burnerSnapshots: { 0: { ...snapshot, spotUsdcUsd: '100.125' } } });
 
@@ -260,14 +258,6 @@ describe('PredictionsRoot', () => {
     const equity = screen.getByTestId('predictions-portfolio-equity');
     expect(equity).toHaveTextContent('$100.12');
     expect(equity).toHaveAttribute('title', '$100.125');
-
-    await act(async () => {
-      await seedPredictionsBalancePrivacy(true);
-    });
-
-    expect(screen.getByTestId('predictions-portfolio-equity')).not.toHaveAttribute('title');
-    expect(screen.queryByTitle('$100.125')).not.toBeInTheDocument();
-    expect(screen.getByTestId('predictions-portfolio-equity')).not.toHaveTextContent('$100.12');
   });
 
   it('stays on Markets when enabling Predictions after dismissing a quick trade', () => {
@@ -651,12 +641,6 @@ describe('PredictionsRoot', () => {
 
     fireEvent.click(screen.getByTestId('predictions-burner-address'));
     expect(screen.getByTestId('predictions-trading-address-switcher')).toHaveTextContent('$158.00');
-
-    await act(async () => {
-      await seedPredictionsBalancePrivacy(true);
-    });
-    expect(position).not.toHaveTextContent('$32.00');
-    expect(position.querySelector('[title="$32.009"]')).not.toBeInTheDocument();
   });
 
   it('sorts grouped markets, finds individual outcomes, and navigates without entering trades in close-only mode', async () => {

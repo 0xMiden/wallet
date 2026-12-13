@@ -49,8 +49,7 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens, routePath }) =>
     perpsMarkets,
     predictionMarkets,
     perpsAvailable,
-    predictionsAvailable,
-    hideBalances
+    predictionsAvailable
   } = catalog;
 
   const hydrated = useMarketsWatchlistStore(s => s.hydrated);
@@ -334,7 +333,7 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens, routePath }) =>
       },
       {
         id: 'spot',
-        render: () => <MarketsSpotView rows={spotRows} displayPrices={displayPrices} hideBalances={hideBalances} />
+        render: () => <MarketsSpotView rows={spotRows} displayPrices={displayPrices} />
       }
     ];
     if (perpsAvailable) {
@@ -351,7 +350,6 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens, routePath }) =>
   }, [
     awaitingPerpsProviderSync,
     displayPrices,
-    hideBalances,
     perpsAvailable,
     perpsMarkets,
     perpsPane,
