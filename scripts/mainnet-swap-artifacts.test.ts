@@ -58,25 +58,50 @@ describe('cancelled schedule reconciliation', () => {
   });
 });
 
-describe('interrupted scheduled Swap reconciliation', () => {
-  const digest = '67982ddfbe34a08e5ffaf46e33530efb9b3fc8d06d52148b74152d3ca0bc0775';
-  const source = {
-    id: 48937151251,
-    workflow_id: 391951744,
+describe.each([
+  {
+    label: 'scheduled nightly',
+    digest: '67982ddfbe34a08e5ffaf46e33530efb9b3fc8d06d52148b74152d3ca0bc0775',
+    runId: 48937151251,
     event: 'schedule',
+    head: '36787b498c9ab83dc7b585ad502ea4cb46ea1cf8',
+    jobId: 150513123937,
+    auditId: 49041024143,
+    auditWorkflowId: 451620432,
+    auditBranch: 'audit/swap-custody-stable-48937151251',
+    auditHead: '89d57347ae33184a001fbb88f9baf1dcf7f6711b'
+  },
+  {
+    label: 'private recording',
+    digest: '6b83ed8cdefa6175150aac9332eeec528fa0a9f34307190c0b19b23bca708cbd',
+    runId: 49134684242,
+    event: 'workflow_dispatch',
+    head: '36555f5db41ca2594b8c89e4942a1e5fb5718ee9',
+    jobId: 151145598672,
+    auditId: 49136942572,
+    auditWorkflowId: 452484227,
+    auditBranch: 'audit/swap-custody-extended2-49134684242',
+    auditHead: 'c71b06c5ca1d71079504034be7a36174541ff1d4'
+  }
+])('interrupted Swap reconciliation for $label', proof => {
+  const { digest } = proof;
+  const source = {
+    id: proof.runId,
+    workflow_id: 391951744,
+    event: proof.event,
     head_branch: 'main',
-    head_sha: '36787b498c9ab83dc7b585ad502ea4cb46ea1cf8',
+    head_sha: proof.head,
     run_attempt: 1,
     status: 'completed',
     conclusion: 'failure',
     repository: { id: 853430876 }
   };
   const audit = {
-    id: 49041024143,
-    workflow_id: 451620432,
+    id: proof.auditId,
+    workflow_id: proof.auditWorkflowId,
     event: 'push',
-    head_branch: 'audit/swap-custody-stable-48937151251',
-    head_sha: '89d57347ae33184a001fbb88f9baf1dcf7f6711b',
+    head_branch: proof.auditBranch,
+    head_sha: proof.auditHead,
     run_attempt: 1,
     status: 'completed',
     conclusion: 'success',
@@ -84,7 +109,7 @@ describe('interrupted scheduled Swap reconciliation', () => {
   };
   const jobs = {
     jobs: [{
-      id: 150513123937,
+      id: proof.jobId,
       name: 'Chrome mainnet round trip',
       conclusion: 'failure',
       steps: [
@@ -112,6 +137,8 @@ describe('interrupted scheduled Swap reconciliation', () => {
     expect(knownUnspentScheduledSwap(digest, { ...source, run_attempt: 2 }, jobs, audit)).toBe(false);
     expect(knownUnspentScheduledSwap(digest, source, withAuthority, audit)).toBe(false);
     expect(knownUnspentScheduledSwap(digest, source, jobs, { ...audit, conclusion: 'failure' })).toBe(false);
+    expect(knownUnspentScheduledSwap(digest, { ...source, event: 'push' }, jobs, audit)).toBe(false);
+    expect(knownUnspentScheduledSwap(digest, source, jobs, { ...audit, id: proof.auditId + 1 })).toBe(false);
     expect(knownUnspentScheduledSwap(digest, source, jobs, { ...audit, head_sha: source.head_sha })).toBe(false);
   });
 });
