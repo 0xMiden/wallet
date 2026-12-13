@@ -254,7 +254,9 @@ export async function createSwapOrder(
     freshDocumentPair ? [freshDocumentPair.offer, freshDocumentPair.request] : undefined
   );
   const workbench = page.getByTestId('command-shell').getByTestId('command-workbench');
-  await expect(workbench.getByTestId('swap-flow').getByTestId('command-swap-composer')).toBeVisible({ timeout: 30_000 });
+  await expect(workbench.getByTestId('swap-flow').getByTestId('command-swap-composer')).toBeVisible({
+    timeout: 30_000
+  });
   await expect(workbench.getByTestId('command-footer').getByTestId('swap-review-submit')).toBeVisible();
 
   await workbench.getByTestId('command-swap-composer').getByTestId('send-token-selector').click();
@@ -269,6 +271,11 @@ export async function createSwapOrder(
   await expect(receive.getByText(opts.receiveAmount, { exact: true })).toHaveCount(1);
 
   await workbench.getByTestId('command-footer').getByTestId('swap-review-submit').click();
+  // These scenarios discover and settle public orders directly on chain.
+  await workbench.getByTestId('swap-order-type-row').click();
+  const orderType = page.getByTestId('transfer-type-drawer');
+  await orderType.getByTestId('transfer-type-public').click();
+  await orderType.getByTestId('transfer-type-done').click();
   const headline = `Swap ${opts.payAmount} ${opts.offerSymbol} for about ${opts.receiveAmount} ${opts.requestSymbol}`;
   await expect(workbench.getByText(headline, { exact: true })).toHaveCount(1);
   await workbench.getByTestId('command-footer').getByTestId('swap-submit').click();
