@@ -35,6 +35,7 @@ import {
 import { GuardianHoldRetryError } from 'lib/miden/transaction/retry-refusal';
 import { GUARDIAN_PENDING_HOLD_SEC } from 'lib/miden/transaction/verdict-rules';
 import { initMobileBackHandler, registerMobileBackHandler } from 'lib/mobile/back-handler';
+import { _resetEdgeSwipeOwnershipForTest } from 'lib/mobile/useEdgeSwipeBack';
 import { paymentTracking } from 'lib/one-click/testing/payment-tracking';
 import { isMobile } from 'lib/platform';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
@@ -2643,6 +2644,7 @@ describe('HistoryDetails', () => {
     });
 
     beforeEach(() => {
+      _resetEdgeSwipeOwnershipForTest();
       jest.mocked(isMobile).mockReturnValue(true);
       mockIOS = true;
       setMockRow({ ...baseSendTx });

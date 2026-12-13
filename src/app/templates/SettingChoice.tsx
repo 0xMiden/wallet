@@ -53,7 +53,7 @@ const SettingChoice: FC<SettingChoiceProps> = ({ title, value, info, open, onOpe
             'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary focus-visible:ring-inset'
           )}
         />
-        <span className="pointer-events-none relative flex min-w-0 flex-1 items-center gap-1.5">
+        <span className="pointer-events-none relative flex min-w-0 flex-1 items-center gap-0.5">
           <span id={titleId} className="truncate text-row-title text-ink">
             {title}
           </span>

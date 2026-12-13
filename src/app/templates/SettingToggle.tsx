@@ -25,7 +25,7 @@ const SettingToggle: FC<SettingToggleProps> = ({ checked, onChange, name, testID
   <ListRow
     title={
       info ? (
-        <span className="flex min-w-0 items-center gap-1.5">
+        <span className="flex min-w-0 items-center gap-0.5">
           <span className="truncate">{title}</span>
           {info}
         </span>

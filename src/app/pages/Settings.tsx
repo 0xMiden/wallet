@@ -41,10 +41,11 @@ import { isMidenNameSupported } from 'lib/miden/name/config';
 import { subscribeMidenNameScope } from 'lib/miden/name/scope';
 import { isEndpointOverrideActive } from 'lib/miden-chain/effective-endpoints';
 import { openExternalUrl } from 'lib/mobile/external-browser';
-import { useEdgeSwipeBack } from 'lib/mobile/useEdgeSwipeBack';
+import { edgeSwipeOwnsGesture, useEdgeSwipeBack } from 'lib/mobile/useEdgeSwipeBack';
 import { useHideDappBubblesWhileOpen } from 'lib/mobile/useHideDappBubblesWhileOpen';
+import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
 import { isExtension } from 'lib/platform';
-import { useWalletStore } from 'lib/store';
+import { selectIsLocked, useWalletStore } from 'lib/store';
 import { HistoryAction, navigate } from 'lib/woozie';
 import { EncryptedFileFlow } from 'screens/encrypted-file-flow/EncryptedFileManager';
 import { WalletType } from 'screens/onboarding/types';
@@ -532,6 +533,18 @@ const Settings: FC<SettingsProps> = ({ tabSlug }) => {
   const handleSubPageBack = useBackWithFallback('/me');
   // iOS edge swipe goes back the same way the header chevron does, as on the other pushed pages.
   useEdgeSwipeBack(() => handleSubPageBack('edge_swipe'), Boolean(activeTab));
+  // iOS's own edge recognizer sends a back too, as the finger lifts. Taken as the same swipe back, so
+  // the page carries on from under the finger instead of the default back's jump (as Activity does).
+  useMobileBackHandler(
+    source => {
+      if (source !== 'edge_swipe' || !activeTab || selectIsLocked(useWalletStore.getState())) return false;
+      // The drag already under the finger goes back itself; this late back must not jump the page.
+      if (edgeSwipeOwnsGesture()) return true;
+      handleSubPageBack(source);
+      return true;
+    },
+    [activeTab, handleSubPageBack]
+  );
   const languageLabel = getCurrentLanguageLabel();
   const waitingForPlatform = tabSlug === 'passkey-unlock' && platformLoading;
   const invalidTab = Boolean(tabSlug) && !activeTab && !waitingForPlatform;

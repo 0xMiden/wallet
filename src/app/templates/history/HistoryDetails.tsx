@@ -61,7 +61,7 @@ import { readsAsNotConfirmed, shownSubmissionFeedback } from 'lib/miden/transact
 import { getExplorerAccountUrl, getExplorerTxUrl } from 'lib/miden-chain/constants';
 import { getNativeAssetIdSync } from 'lib/miden-chain/native-asset';
 import { hapticLight } from 'lib/mobile/haptics';
-import { useEdgeSwipeBack } from 'lib/mobile/useEdgeSwipeBack';
+import { edgeSwipeOwnsGesture, useEdgeSwipeBack } from 'lib/mobile/useEdgeSwipeBack';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
 import { isNearIntentsDepositShownExpired, nearIntentsDepositHasKnownPayment } from 'lib/one-click/expiry';
 import type { TokenPrices } from 'lib/prices';
@@ -650,6 +650,8 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
   useMobileBackHandler(
     source => {
       if (source !== 'edge_swipe' || command || selectIsLocked(useWalletStore.getState())) return false;
+      // The drag already under the finger goes back itself; this late back must not jump the page.
+      if (edgeSwipeOwnsGesture()) return true;
       handleBack(source);
       return true;
     },
