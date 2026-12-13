@@ -1,5 +1,5 @@
 const NETWORKS = new Set(['mainnet', 'testnet', 'devnet']);
-const CONFIG_BASE = 'https://raw.githubusercontent.com/0xMiden/wallet-config/main';
+export const CONFIG_BASE = 'https://raw.githubusercontent.com/0xMiden/wallet-config/main';
 const MAXMIND_BASE = 'https://geoip.maxmind.com/geoip/v2.1/city';
 const POLICY_TTL = 60_000;
 const DECISION_TTL = 300_000;
@@ -134,7 +134,7 @@ function hypercoreFeatureEnabled(value) {
   }
 }
 
-function readPolicy(body, network) {
+export function readPolicy(body, network) {
   if (!record(body) || body.network !== network || !Number.isSafeInteger(body.version) || body.version <= 0) {
     throw new Error('Invalid policy');
   }
