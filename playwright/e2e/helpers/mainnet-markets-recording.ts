@@ -152,6 +152,7 @@ export async function createPrivateMarketsRecording(
                 firstSnap.some((prev, idx) => {
                   const next = secondSnap[idx];
                   return (
+                    !next ||
                     prev.el !== next.el ||
                     prev.t !== next.t ||
                     Math.abs(prev.left - next.left) > 0.5 ||
