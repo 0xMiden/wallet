@@ -27,6 +27,23 @@ import { expect, test } from '../fixtures/two-simulators';
 const run = promisify(execFile);
 const NAVBAR_LABELS = ['Home', 'Markets', 'Explore', 'Profile'];
 const CONSENT_LABELS = ['Help improve Wallet', 'Share usage data', 'Not now'];
+const TRACE_UNLOCK_ROUTE = `
+  const events = [];
+  window.__E2E_BROWSER_UNLOCK_ROUTES__ = events;
+  for (const kind of ['pushstate', 'replacestate', 'hashchange']) {
+    window.addEventListener(kind, event => {
+      if (events.length >= 12) return;
+      const route = location.hash.slice(1).split('?')[0] || '/';
+      events.push({
+        kind,
+        route: route === '/' || route === '/browser' ? route : 'other',
+        bottomNav: event.detail === 'bottom_nav',
+        at: Date.now()
+      });
+    });
+  }
+  return null;
+`;
 
 async function observeNativeNavbar(udid: string, stage: string, name: string): Promise<void> {
   const startedAt = new Date().toISOString();
@@ -105,6 +122,7 @@ test.describe('dApp Browser (iOS)', () => {
       body: JSON.stringify(eligibilityOrigin),
       contentType: 'application/json'
     });
+    await walletA.evalJs(TRACE_UNLOCK_ROUTE);
     await walletA.unlockWallet();
 
     const driver = new DappBrowserDriver({
@@ -114,7 +132,19 @@ test.describe('dApp Browser (iOS)', () => {
       label: 'ios'
     });
 
-    await runDappBrowserJourney({ driver, server, steps });
+    const beforeExplore = observeNativeNavbar(walletA.udid, 'before-open', 'Explore');
+    try {
+      await runDappBrowserJourney({ driver, server, steps });
+    } finally {
+      await beforeExplore;
+      await observeNativeNavbar(walletA.udid, 'after-journey', 'Explore');
+      try {
+        const routes = await walletA.evalJs('return window.__E2E_BROWSER_UNLOCK_ROUTES__ ?? [];');
+        console.log('[browser unlock route observation]', JSON.stringify(routes));
+      } catch {
+        console.log('[browser unlock route observation] Unavailable');
+      }
+    }
   });
 
   test('wallet navbar follows native scroll gestures', async ({ walletA, steps }) => {
