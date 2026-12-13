@@ -180,7 +180,7 @@ describe('mainnet nightly workflow', () => {
       expect(steps.filter(step => step.includes('continue-on-error')).map(step => step.split('\n')[0])).toEqual([
         'Initialize Wallet E2E report',
         'Capture Wallet E2E build identity',
-        ...(job === 'mainnet-nightly' ? ['Prepare private Markets recording', 'Encode private Markets recording'] : []),
+        ...(job === 'mainnet-nightly' ? ['Encode private Markets recording'] : []),
         'Assemble Wallet E2E report',
         'Upload Wallet E2E report'
       ]);
