@@ -61,7 +61,7 @@ function freshSwapStep(name: string): Record<string, unknown> {
 }
 function enabled(
   entry: Record<string, unknown>,
-  inputs: { swaps_only: boolean; bridges_only: boolean; loops_only: boolean },
+  inputs: { swaps_only: boolean; bridges_only: boolean; loops_only: boolean; record_private_markets?: boolean },
   recovered = 'true',
   swapAuthorized = 'true',
   swapForwardSkipped = ''
@@ -94,7 +94,16 @@ describe('funded nightly swap workflow', () => {
     { mode: 'nightly', swaps_only: false, bridges_only: false, loops_only: false, swaps: true, bridges: true },
     { mode: 'swaps', swaps_only: true, bridges_only: false, loops_only: false, swaps: true, bridges: false },
     { mode: 'bridges', swaps_only: false, bridges_only: true, loops_only: false, swaps: false, bridges: true },
-    { mode: 'bridge loops', swaps_only: false, bridges_only: true, loops_only: true, swaps: false, bridges: true }
+    { mode: 'bridge loops', swaps_only: false, bridges_only: true, loops_only: true, swaps: false, bridges: true },
+    {
+      mode: 'private Markets recording',
+      swaps_only: false,
+      bridges_only: false,
+      loops_only: false,
+      record_private_markets: true,
+      swaps: false,
+      bridges: false
+    }
   ])('selects only the requested fresh groups for $mode', inputs => {
     for (const name of freshSwapSteps)
       expect({ name, enabled: enabled(freshSwapStep(name), inputs) }).toEqual({ name, enabled: inputs.swaps });
@@ -884,4 +893,24 @@ describe('private Markets recording policy preflight', () => {
       expect(result.status).toBe(0);
     }
   });
+});
+
+it('records only the two Markets round trips after the existing custody barriers', () => {
+  for (const name of ['Run native mainnet round trip', 'Run USDCx bridge loops']) {
+    expect(step(name).if).toEqual(expect.stringContaining('!inputs.record_private_markets'));
+  }
+  expect(object(jobs['mainnet-agglayer']).if).toEqual(expect.stringContaining('!inputs.record_private_markets'));
+  for (const name of [
+    'Build Markets with the published Wallet configuration',
+    'Verify real Markets navigation and quotes on mainnet',
+    'Run perps mainnet round trip',
+    'Run predictions mainnet round trip'
+  ]) {
+    expect(step(name).if).toEqual(expect.stringContaining("steps.recovery-barrier.outputs.recovery_cleared == 'true'"));
+    expect(step(name).if).toEqual(expect.stringContaining("steps.legacy-barrier.outputs.legacy_cleared == 'true'"));
+    expect(step(name).if).toEqual(expect.stringContaining("steps.private-markets.outputs.directory != ''"));
+  }
+  expect(step('Run predictions mainnet round trip').if).toEqual(
+    expect.stringContaining("steps.wallet-observe-perps-round-trip.outcome == 'success'")
+  );
 });
