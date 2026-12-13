@@ -707,6 +707,10 @@ globalThis.fetch = async url => {
         uploads++;
         const paths = object(entry.with).path;
         expect(typeof paths).toBe('string');
+        if (paths === '${{ steps.private-markets.outputs.directory }}/bread-markets-sidebar-mainnet-funded.mp4.cms') {
+          expect(entry.name).toBe('Upload private Markets recording');
+          continue;
+        }
         for (const path of String(paths).trim().split(/\s+/)) {
           expect(path).toMatch(/\.(json|md)$/);
           expect(path).not.toMatch(/profile|trace|note[-.]file|process[-.]log|results\.json/);
@@ -768,4 +772,31 @@ globalThis.fetch = async url => {
     expect(object(jobs['mainnet-agglayer']).if).toContain('swaps_only');
     expect(object(jobs['mainnet-agglayer']).if).toContain('recovery_only');
   });
+});
+
+it('preflights the explicit private recording dispatch before spending and exports only a completed encrypted recording', () => {
+  const capture = step('Prepare private Markets recording');
+  const inputs = object(object(object(document.on).workflow_dispatch).inputs);
+  expect(inputs.record_private_markets).toMatchObject({ type: 'boolean', default: false });
+  expect(capture.if).toEqual(expect.stringContaining("github.event_name == 'workflow_dispatch' && inputs.record_private_markets"));
+  expect(capture.run).toEqual(expect.stringContaining('test "$GITHUB_RUN_ATTEMPT" = 1'));
+  expect(capture.run).toEqual(expect.stringContaining('test "$GITHUB_REF" = refs/heads/main'));
+  expect(capture.run).toEqual(expect.stringContaining('test "$RECORDING_FULL_RUN" = true'));
+  expect(capture['continue-on-error']).toBeUndefined();
+  expect(index('Prepare private Markets recording')).toBeLessThan(index('Recover prior mainnet swap'));
+  expect(capture.run).not.toMatch(/Access-Control-Allow-Origin|headers:.*Origin/);
+  expect(index('Prepare private Markets recording')).toBeLessThan(index('Build Markets with the published Wallet configuration'));
+  for (const venue of ['perps', 'predictions']) {
+    expect(object(step(`Run ${venue} mainnet round trip`).env).MARKETS_PRIVATE_RECORDING_DIR).toBe(
+      '${{ steps.private-markets.outputs.directory }}'
+    );
+  }
+  const encode = step('Encode private Markets recording');
+  expect(encode.if).toEqual(expect.stringContaining("steps.wallet-observe-perps-round-trip.outcome == 'success'"));
+  expect(encode.if).toEqual(expect.stringContaining("steps.wallet-observe-predictions-round-trip.outcome == 'success'"));
+  const upload = step('Upload private Markets recording');
+  expect(upload.if).toEqual(expect.stringContaining("steps.private-markets-encode.outcome == 'success'"));
+  expect(object(upload.with).path).toBe(
+    '${{ steps.private-markets.outputs.directory }}/bread-markets-sidebar-mainnet-funded.mp4.cms'
+  );
 });

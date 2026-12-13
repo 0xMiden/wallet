@@ -1,0 +1,208 @@
+import type { Page } from '@playwright/test';
+import { lstat, mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
+import { isAbsolute, join } from 'node:path';
+
+const viewport = { width: 400, height: 900 };
+const fps = 24;
+const motionWindowMs = 2_500;
+const clipNames = ['01-funded', '02-market', '03-order', '04-position', '05-closed', '06-withdrawal'] as const;
+const sensitive = [
+  'input[type="password"]',
+  'form:has(input[type="password"])',
+  '[aria-modal="true"]',
+  '[role="dialog"]',
+  '[role="alertdialog"]',
+  '[data-testid$="-onboarding"]',
+  '[data-testid*="seed-phrase"]',
+  '[data-testid*="private-key"]',
+  '[data-testid="unlock-password"]',
+  '[data-testid="unlock-passcode"]',
+  '[data-testid="passcode-entry"]',
+  '[data-testid="perps-withdraw"]',
+  '[data-testid="predictions-withdraw"]'
+].join(',');
+type Clip = (typeof clipNames)[number];
+type Venue = 'perps' | 'predictions';
+
+type PrivateRecording = {
+  shot: (clip: Clip, view: string) => Promise<void>;
+  motion: (clip: Clip, views: readonly [string, ...string[]], run: () => Promise<void>) => Promise<void>;
+  finish: () => Promise<void>;
+};
+
+const off: PrivateRecording = {
+  shot: async () => {},
+  motion: (_clip, _views, run) => run(),
+  finish: async () => {}
+};
+
+export async function createPrivateMarketsRecording(
+  page: Page,
+  extensionId: string,
+  venue: Venue,
+  env: NodeJS.ProcessEnv = process.env
+): Promise<PrivateRecording> {
+  const directory = env.MARKETS_PRIVATE_RECORDING_DIR;
+  if (env.E2E_NETWORK !== 'mainnet' || !directory || !isAbsolute(directory)) return off;
+
+  const sidebar = `chrome-extension://${extensionId}/sidepanel.html`;
+  const onSidebar = () => !page.isClosed() && page.url().split('#', 1)[0] === sidebar;
+  try {
+    const entry = await lstat(directory);
+    if (!entry.isDirectory() || (entry.mode & 0o777) !== 0o700 || entry.uid !== process.getuid?.() || !onSidebar()) {
+      return off;
+    }
+    await page.setViewportSize(viewport);
+  } catch {
+    return off;
+  }
+
+  const frames = new Map<Clip, Buffer[]>();
+  const orderButton = venue === 'perps' ? 'perps-order-swipe' : 'predictions-order-submit';
+  let incomplete = false;
+  let recordedOrderSubmission = false;
+  const safe = async (views: readonly string[]) => {
+    if (!onSidebar()) return 'blocked';
+    let timeout: NodeJS.Timeout | undefined;
+    try {
+      return await Promise.race([
+        page.evaluate(
+          ({ approvedViews, width, height, sensitive, submissionSpinner }) => {
+            const visible = (element: Element) => {
+              const box = element.getBoundingClientRect();
+              return (
+                box.width > 0 &&
+                box.height > 0 &&
+                box.right > 0 &&
+                box.bottom > 0 &&
+                box.left < innerWidth &&
+                box.top < innerHeight &&
+                getComputedStyle(element).visibility === 'visible'
+              );
+            };
+            if (
+              document.visibilityState !== 'visible' ||
+              !document.hasFocus() ||
+              document.documentElement.dataset.network !== 'mainnet' ||
+              innerWidth !== width ||
+              innerHeight !== height ||
+              Array.from(document.querySelectorAll(sensitive)).some(visible)
+            )
+              return 'blocked';
+            const ready = approvedViews.some(view =>
+              Array.from(document.querySelectorAll(`[data-testid="${view}"]`)).some(visible)
+            );
+            if (!ready) return 'transition';
+            return Array.from(document.querySelectorAll(submissionSpinner)).some(visible) ? 'submitting' : 'safe';
+          },
+          {
+            approvedViews: views,
+            ...viewport,
+            sensitive,
+            submissionSpinner: `[data-testid="${orderButton}"] [data-testid="flow-spinner"]`
+          }
+        ),
+        new Promise<'blocked'>(done => {
+          timeout = setTimeout(() => done('blocked'), 250);
+        })
+      ]);
+    } finally {
+      if (timeout) clearTimeout(timeout);
+    }
+  };
+
+  const add = async (clip: Clip, views: readonly string[]) => {
+    if (incomplete) return undefined;
+    try {
+      const before = await safe(views);
+      if (before === 'blocked') incomplete = true;
+      if (before === 'transition' || incomplete) return undefined;
+      // During capture the rule also applies to auth UI inserted after the first DOM check.
+      const frame = await page.screenshot({
+        type: 'jpeg',
+        quality: 85,
+        scale: 'css',
+        timeout: 500,
+        style: `${sensitive} { display: none !important; }`
+      });
+      const after = await safe(views);
+      if (after === 'blocked') incomplete = true;
+      if (after === 'transition' || incomplete) return undefined;
+      const clipFrames = frames.get(clip) ?? [];
+      clipFrames.push(frame);
+      frames.set(clip, clipFrames);
+      return { frame, submitting: before === 'submitting' && after === 'submitting' };
+    } catch {
+      incomplete = true;
+      return undefined;
+    }
+  };
+
+  return {
+    async shot(clip, view) {
+      if (!(await add(clip, [view]))) incomplete = true;
+    },
+    async motion(clip, views, run) {
+      const first = await add(clip, [views[0]]);
+      if (!first) {
+        incomplete = true;
+        return run();
+      }
+      let done = false;
+      const deadline = Date.now() + motionWindowMs;
+      let sampling: Promise<void> | undefined;
+      try {
+        const action = run();
+        const settled = action.then(
+          () => {},
+          () => {}
+        );
+        sampling = (async () => {
+          while (!done && !incomplete && Date.now() < deadline) {
+            const sample = await add(clip, views);
+            if (!done && clip === '04-position' && sample?.submitting && !sample.frame.equals(first.frame)) {
+              recordedOrderSubmission = true;
+            }
+            await Promise.race([settled, new Promise(done => setTimeout(done, 1000 / fps))]);
+          }
+        })();
+        await action;
+      } catch (error) {
+        incomplete = true;
+        throw error;
+      } finally {
+        done = true;
+        await sampling;
+      }
+      if (!(await add(clip, [views.at(-1)!]))) incomplete = true;
+    },
+    async finish() {
+      if (incomplete || !recordedOrderSubmission || !clipNames.every(name => frames.get(name)?.length)) return;
+      let staging: string | undefined;
+      try {
+        staging = await mkdtemp(join(directory, `.${venue}-`));
+        for (const name of clipNames) {
+          const clip = join(staging, name);
+          await mkdir(clip, { mode: 0o700 });
+          const images = frames.get(name)!;
+          for (const [index, frame] of images.entries()) {
+            await writeFile(join(clip, `${String(index).padStart(5, '0')}.jpg`), frame, { mode: 0o600 });
+          }
+        }
+        const clips = clipNames.map(name => ({ name, frames: frames.get(name)!.length }));
+        await writeFile(
+          join(staging, 'complete.json'),
+          JSON.stringify({ version: 1, venue, fps, ...viewport, clips }),
+          {
+            mode: 0o600
+          }
+        );
+        await rename(staging, join(directory, venue));
+      } catch {
+        if (staging) await rm(staging, { recursive: true, force: true }).catch(() => {});
+      } finally {
+        frames.clear();
+      }
+    }
+  };
+}

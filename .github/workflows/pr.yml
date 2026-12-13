@@ -217,6 +217,7 @@ jobs:
             node --test scripts/mainnet-swap-claim.test.mjs
           } | tee "$RUNNER_TEMP/wallet-swap-claim.tap"
           grep -Eq '^# tests [1-9][0-9]*$' "$RUNNER_TEMP/wallet-swap-claim.tap"
+          node --experimental-strip-types --test playwright/e2e/helpers/mainnet-markets-recording.test.mjs
           yarn lint:e2e
           E2E_NETWORK=mainnet yarn playwright test --config playwright.mainnet.config.ts --list --reporter list
 
