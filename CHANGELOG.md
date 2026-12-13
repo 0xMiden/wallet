@@ -2,6 +2,8 @@
 
 ## 1.19.2 (TBD)
 
+- [FIX][ci] Use the nightly Markets test build when capturing a private sidebar recording.
+
 - [CHORE][ci] Capture a private Markets sidebar walkthrough during an explicitly requested mainnet nightly.
 
 - [FIX][ios] Sign App Store builds with the production push entitlement and verify it in the exported app.

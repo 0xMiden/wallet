@@ -331,11 +331,14 @@ jobs:
           // Match the Chrome service worker's originless eligibility request.
           const response = await fetch(endpoint, { redirect: 'error', signal: AbortSignal.timeout(12000) });
           if (!response.ok) {
-            throw new Error('Published Markets eligibility is unavailable to this runner');
+            throw new Error('Published Wallet eligibility is unavailable to this runner');
           }
           const { network, allowed } = await response.json();
-          if (network !== 'mainnet' || allowed?.wallet !== true || allowed.perps !== true || allowed.predictions !== true) {
-            throw new Error('Published eligibility denies Markets on this runner');
+          if (network !== 'mainnet' || allowed?.wallet !== true) {
+            throw new Error('Published eligibility denies mainnet Wallet access on this runner');
+          }
+          if (typeof allowed.perps !== 'boolean' || typeof allowed.predictions !== 'boolean') {
+            throw new Error('Published eligibility is missing Markets decisions');
           }
           NODE
           certificate=playwright/e2e/config/markets-recording-recipient.pem
@@ -967,7 +970,7 @@ jobs:
           MIDEN_NETWORK: mainnet
           MIDEN_E2E_TEST: 'true'
           # Hosted runners can have different egress locations. Keep this exception on the Markets test build.
-          MIDEN_E2E_SKIP_MARKETS_GEO: ${{ steps.private-markets.outputs.directory == '' && 'true' || 'false' }}
+          MIDEN_E2E_SKIP_MARKETS_GEO: 'true'
           MIDEN_E2E_DISABLE_ENDPOINT_OVERRIDES: 'true'
           # The E2E network guard reads the baked network assignment before opening the browser.
           MODE_ENV: e2e
