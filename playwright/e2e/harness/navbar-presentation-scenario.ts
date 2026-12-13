@@ -157,7 +157,11 @@ async function settledFrame(
       },
       { message: `wallet navbar should settle ${presentation} at ${surface.route}` }
     )
-    .toBe(true);
+    .toBe(true)
+    .catch((error: unknown) => {
+      if (error instanceof Error) error.message += `\nLast navbar frame: ${JSON.stringify(frame)}`;
+      throw error;
+    });
   if (!frame) throw new Error(`wallet navbar is missing on ${surface.route}`);
   return frame;
 }
@@ -208,6 +212,11 @@ export async function runNavbarPresentationScenario({ target, device, steps }: O
         expect((await settledFrame(target, surface, 'expanded')).scrollTop).toBeLessThan(condensed.scrollTop);
       }
       completed = true;
+    } catch (error) {
+      await target
+        .screenshot({ path: path.join(steps.outputDir, 'screens', 'navbar-failure.png') })
+        .catch(() => undefined);
+      throw error;
     } finally {
       const cleanupErrors: unknown[] = [];
       try {

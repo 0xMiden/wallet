@@ -19,7 +19,7 @@ jest.mock('@playwright/test', () => ({
   })
 }));
 
-function fixture({ failBack = false, failRestore = false, failRoute = false } = {}) {
+function fixture({ failBack = false, failRestore = false, failRoute = false, ignoreSwipe = false } = {}) {
   document.body.innerHTML = `
     <div data-page-layer="/browser"><div data-testid="explore-launcher"><button data-testid="dapp-grid-card"></button></div></div>
     <div data-page-layer="/me"><button data-testid="Settings/GeneralButton"></button></div>
@@ -54,7 +54,7 @@ function fixture({ failBack = false, failRestore = false, failRoute = false } = 
   });
   type Callback = (error: Error | null, stdout: string, stderr: string) => void;
   jest.mocked(execFile).mockImplementation(((_file: string, args: string[], _options: object, callback: Callback) => {
-    scrollTop = Number(args[5]) > Number(args[7]) ? 116 : 0;
+    if (!ignoreSwipe) scrollTop = Number(args[5]) > Number(args[7]) ? 116 : 0;
     callback(null, '', '');
   }) as typeof execFile);
 
@@ -75,11 +75,12 @@ function fixture({ failBack = false, failRestore = false, failRoute = false } = 
     if (failRoute) throw route;
     activate('/');
   });
+  const screenshot = jest.fn(async (_options: { path: string }) => undefined);
   const target: DappDriverTarget = {
     click,
     navigateTo,
     waitFor: async selector => expect(document.querySelector(selector)).not.toBeNull(),
-    screenshot: async () => undefined,
+    screenshot,
     delay: async () => undefined,
     evalJs: async <T>(js: string): Promise<T> => {
       if (js.includes('window.location.hash')) return '/' as T;
@@ -120,6 +121,7 @@ function fixture({ failBack = false, failRestore = false, failRoute = false } = 
     restore,
     route,
     navigateTo,
+    screenshot,
     restoredTheme: () => theme,
     click
   };
@@ -151,4 +153,15 @@ it('surfaces a cleanup failure after a successful gesture journey and still rest
   await expect(scenario.run()).rejects.toBe(scenario.restore);
 
   expect(scenario.navigateTo).toHaveBeenCalledWith('/');
+});
+
+it('captures the last frame and device screenshot before cleaning up a missed swipe', async () => {
+  const scenario = fixture({ ignoreSwipe: true });
+
+  await expect(scenario.run()).rejects.toThrow(/Last navbar frame:.*"presentation":"expanded","scrollTop":0/);
+
+  expect(scenario.screenshot).toHaveBeenLastCalledWith({ path: '/tmp/screens/navbar-failure.png' });
+  expect(scenario.screenshot.mock.invocationCallOrder.at(-1)).toBeLessThan(
+    scenario.navigateTo.mock.invocationCallOrder[0]!
+  );
 });
