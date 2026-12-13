@@ -297,7 +297,8 @@ const onLoad = (): void => {
   report('load', {
     pageStartedAt,
     loadedAt: startupValue('loadedAt'),
-    providerAtLoad: startupValue('atLoad')
+    providerAtLoad: startupValue('atLoad'),
+    injectionTrace: Reflect.get(window, '__dappProviderInjectionTrace')
   });
   void probePresentation();
 };
@@ -317,7 +318,8 @@ watch(
       atBoot: providerAtBoot,
       atModuleStart,
       beforeLoad: providerAtLoad === null || typeof providerAtLoad === 'boolean' ? providerAtLoad !== false : undefined,
-      providerAtLoad
+      providerAtLoad,
+      injectionTrace: Reflect.get(window, '__dappProviderInjectionTrace')
     };
   }
 );

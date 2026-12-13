@@ -389,6 +389,49 @@ async function sendResponseToInstance(
 /** Only iOS reports the phone's top inset to the faucet under our header (`faucet-top-inset.ts`). */
 const needsFaucetTopInset = (origin: string): boolean => isIOS() && isFaucetOrigin(origin);
 
+interface BrowserLoadTrace {
+  id?: string;
+  traceNavigation?: number;
+  traceNavigationStartedAt?: number;
+  traceNavigationCommittedAt?: number;
+  traceNavigationFinishedAt?: number;
+  traceFinishedActiveNavigation?: boolean;
+}
+
+function tracedBridgeInjection(
+  source: 'browserPageLoaded' | 'warmForeground',
+  wasLoading: boolean,
+  event?: BrowserLoadTrace
+) {
+  if (process.env.MIDEN_E2E_TEST !== 'true') return INJECTION_SCRIPT;
+  const trace = {
+    source,
+    wasLoading,
+    navigation: event?.traceNavigation,
+    nativeStartedAt: event?.traceNavigationStartedAt,
+    nativeCommittedAt: event?.traceNavigationCommittedAt,
+    nativeFinishedAt: event?.traceNavigationFinishedAt,
+    finishedActiveNavigation: event?.traceFinishedActiveNavigation
+  };
+  return `
+    (function() {
+      var providerBefore = typeof window.midenWallet !== 'undefined';
+      ${INJECTION_SCRIPT}
+      var startup = window.__dappProviderStartup;
+      var navigationTiming = performance.getEntriesByType('navigation')[0];
+      var traces = window.__dappProviderInjectionTrace || (window.__dappProviderInjectionTrace = []);
+      if (traces.length < 12) traces.push(Object.assign(${JSON.stringify(trace)}, {
+        pageStartedAt: startup && startup.pageStartedAt,
+        observedPageLoad: startup && startup.loadedAt,
+        executedAt: Date.now(),
+        readyState: document.readyState,
+        loadEventStart: navigationTiming && navigationTiming.loadEventStart,
+        providerBefore: providerBefore,
+        providerAfter: typeof window.midenWallet !== 'undefined'
+      }));
+    })();`;
+}
+
 /**
  * The provider — mounted at the TabLayout level (above the route switcher).
  */
@@ -977,14 +1020,15 @@ export const DappBrowserProvider: FC<PropsWithChildren> = ({ children }) => {
       listenerRemovers.push(() => messageL.remove());
 
       const loadL = await InAppBrowser.addListener('browserPageLoaded', async event => {
-        const id = (event as { id?: string })?.id ?? 'default';
+        const loadEvent = event as BrowserLoadTrace;
+        const id = loadEvent?.id ?? 'default';
         const state = getSessionStateById(id);
         if (!state?.instance) return;
         // PR-6: clear any error state on successful load.
         updateSession(id, s => ({ ...s, isLoading: false, error: null }));
         // Inject the bridge + fetch the document title.
         try {
-          await state.instance.executeScript(INJECTION_SCRIPT);
+          await state.instance.executeScript(tracedBridgeInjection('browserPageLoaded', state.isLoading, loadEvent));
         } catch (e) {
           console.error('[DappBrowserProvider] Error injecting bridge:', e);
         }
@@ -2446,7 +2490,7 @@ export const DappBrowserProvider: FC<PropsWithChildren> = ({ children }) => {
     if (!foregroundId || !foregroundInstance || foregroundExpanding) return;
     if (getSessionStateById(foregroundId)?.isLoading !== false) return;
     void foregroundInstance
-      .executeScript(INJECTION_SCRIPT)
+      .executeScript(tracedBridgeInjection('warmForeground', false))
       .catch(e => console.warn('[DappBrowserProvider] executeScript failed:', e));
   }, [foregroundExpanding, foregroundId, foregroundInstance, getSessionStateById]);
 

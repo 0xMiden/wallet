@@ -137,6 +137,7 @@ beforeEach(() => {
   Reflect.deleteProperty(window, 'bread');
   Reflect.deleteProperty(window, 'midenWallet');
   Reflect.deleteProperty(window, '__dappProviderStartup');
+  Reflect.deleteProperty(window, '__dappProviderInjectionTrace');
 });
 
 // A test's loop keeps its timers on that test's clock; the next useFakeTimers() installs a fresh one, so they never fire.
@@ -160,11 +161,13 @@ test('reports the first parser observation when the provider appears before a de
   startInlineProbe();
   window.dispatchEvent(new Event('load'));
   Object.defineProperty(window, 'midenWallet', { value: {}, configurable: true });
+  const injectionTrace = [{ source: 'browserPageLoaded', executedAt: 123, providerBefore: false, providerAfter: true }];
+  Reflect.set(window, '__dappProviderInjectionTrace', injectionTrace);
   startLoop();
 
   expect(eventsOf('provider')).toEqual([
     expect.objectContaining({
-      data: expect.objectContaining({ atBoot: false, atModuleStart: true, beforeLoad: false })
+      data: expect.objectContaining({ atBoot: false, atModuleStart: true, beforeLoad: false, injectionTrace })
     })
   ]);
 });

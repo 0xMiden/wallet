@@ -135,6 +135,11 @@ open class WKWebViewController: UIViewController, WKScriptMessageHandler {
     var breadPresentation: BreadPresentationController?
     var breadAuth: BreadAuthController?
     private var breadNavigation: WKNavigation?
+    #if DEBUG
+    private var traceNavigation = 0
+    private var traceNavigationStartedAt = 0
+    private var traceNavigationCommittedAt = 0
+    #endif
 
     override open var prefersStatusBarHidden: Bool { breadPresentation?.hidesSystemUI ?? super.prefersStatusBarHidden }
     override open var prefersHomeIndicatorAutoHidden: Bool { breadPresentation?.hidesSystemUI ?? super.prefersHomeIndicatorAutoHidden }
@@ -1948,6 +1953,11 @@ extension WKWebViewController: WKNavigationDelegate {
 
     public func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         breadNavigation = navigation
+        #if DEBUG
+        traceNavigation += 1
+        traceNavigationStartedAt = Int(Date().timeIntervalSince1970 * 1000)
+        traceNavigationCommittedAt = 0
+        #endif
         breadPresentation?.beginNavigation()
         updateBarButtonItems()
         self.progressView?.progress = 0
@@ -1957,6 +1967,9 @@ extension WKWebViewController: WKNavigationDelegate {
         }
     }
     public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        #if DEBUG
+        if breadNavigation === navigation { traceNavigationCommittedAt = Int(Date().timeIntervalSince1970 * 1000) }
+        #endif
         if breadNavigation === navigation { breadPresentation?.committed() }
     }
 
@@ -2000,7 +2013,15 @@ extension WKWebViewController: WKNavigationDelegate {
             delegate?.webViewController?(self, didFinish: url)
         }
         self.injectJavaScriptInterface()
-        self.capBrowserPlugin?.notifyListeners("browserPageLoaded", data: ["id": self.instanceId])
+        var event: [String: Any] = ["id": self.instanceId]
+        #if DEBUG
+        event["traceNavigation"] = traceNavigation
+        event["traceNavigationStartedAt"] = traceNavigationStartedAt
+        event["traceNavigationCommittedAt"] = traceNavigationCommittedAt
+        event["traceNavigationFinishedAt"] = Int(Date().timeIntervalSince1970 * 1000)
+        event["traceFinishedActiveNavigation"] = breadNavigation === navigation
+        #endif
+        self.capBrowserPlugin?.notifyListeners("browserPageLoaded", data: event)
     }
 
     public func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
