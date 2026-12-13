@@ -63,14 +63,21 @@ async function goHome(page: Page): Promise<void> {
   await expect(page.locator('[data-tab-pane="home"]').getByTestId('asset-list')).toBeVisible({ timeout: 15_000 });
 }
 
-async function expandPredictionsPositionsIfCollapsed(page: Page): Promise<void> {
+async function revealPredictionsPositionRow(page: Page, row: Locator): Promise<void> {
   const toggle = page.getByTestId('predictions-positions-compact-toggle');
+  await expect
+    .poll(async () => (await row.isVisible().catch(() => false)) || (await toggle.isVisible().catch(() => false)), {
+      timeout: 25_000,
+      message: 'Predictions position row or compact toggle did not become visible'
+    })
+    .toBe(true);
   if (await toggle.isVisible().catch(() => false)) {
     if ((await toggle.getAttribute('aria-expanded').catch(() => null)) !== 'true') {
       await toggle.click();
       await page.getByTestId('predictions-positions-section').waitFor({ state: 'visible', timeout: 5_000 });
     }
   }
+  await row.waitFor({ state: 'visible', timeout: 25_000 });
 }
 
 async function confirmSwipe(locator: Locator): Promise<void> {
@@ -451,13 +458,7 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
           });
 
           const positionRow = page.getByTestId(`predictions-position-row-${selected.yesEncoding}`);
-          await page
-            .getByTestId('predictions-positions-compact-toggle')
-            .or(positionRow)
-            .first()
-            .waitFor({ state: 'visible', timeout: 25_000 });
-          await expandPredictionsPositionsIfCollapsed(page);
-          await expect(positionRow).toBeVisible({ timeout: 25_000 });
+          await revealPredictionsPositionRow(page, positionRow);
 
           await expect
             .poll(
@@ -501,13 +502,7 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
         const orderEntry = page.getByTestId('predictions-order-entry');
         for (const holding of preHl.activeHoldings) {
           const row = page.getByTestId(`predictions-position-row-${holding.encoding}`);
-          await page
-            .getByTestId('predictions-positions-compact-toggle')
-            .or(row)
-            .first()
-            .waitFor({ state: 'visible', timeout: 25_000 });
-          await expandPredictionsPositionsIfCollapsed(page);
-          await row.waitFor({ state: 'visible', timeout: 25_000 });
+          await revealPredictionsPositionRow(page, row);
           await row.click();
           await page.getByTestId('predictions-position-detail').waitFor({ state: 'visible', timeout: 10_000 });
           await page.getByTestId('predictions-position-sell-btn').click();
