@@ -42,7 +42,7 @@ test.skip(process.env.E2E_NETWORK !== 'mainnet', 'mainnet predictions loop');
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 function navButton(page: Page, name: string) {
-  return page.locator('[data-tabbar-footer="true"]').getByRole('button', { name, exact: true });
+  return page.locator('[data-tabbar-footer="true"]').getByRole('button', { name: new RegExp(`^${name}(?:,|$)`) });
 }
 
 async function openPredictionsTab(page: Page): Promise<void> {
@@ -646,8 +646,8 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
           .toMatch(new RegExp(`${groupedWhole}[.,]${fracPart}\\s*USDCX?`, 'i'));
         summary.homeUiVerified = true;
 
-        await navButton(page, 'Activity').click();
-        const activityPane = page.locator('[data-tab-pane="activity"]');
+        await page.getByTestId('topbar-activity-button').click();
+        const activityPane = page.getByTestId('activity-page');
         await expect(activityPane).toBeVisible({ timeout: 15_000 });
         if (
           await activityPane
