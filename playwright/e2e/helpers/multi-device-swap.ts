@@ -556,7 +556,16 @@ export async function placeSwapOrder(
 
   await footer.getByTestId('swap-review-submit').click();
   const headline = `Swap ${options.payAmount} ${pair.offer.symbol} for about ${options.receiveAmount} ${pair.request.symbol}`;
-  await expect(workbench.getByText(headline, { exact: true })).toHaveCount(1);
+  const publicHeadline = workbench.getByText(headline, { exact: true });
+  const orderType = workbench.getByTestId('swap-order-type-row');
+  await expect(orderType.or(publicHeadline).first()).toBeVisible();
+  if (await orderType.isVisible()) {
+    await orderType.click();
+    const drawer = page.getByTestId('transfer-type-drawer');
+    await drawer.getByTestId('transfer-type-public').click();
+    await drawer.getByTestId('transfer-type-done').click();
+  }
+  await expect(publicHeadline).toHaveCount(1);
   // The expiry row is collapsed: its presets exist only once it is open.
   await page.getByTestId('swap-expiry-row').locator('button[aria-expanded]').click();
   const preset = page.getByTestId(`swap-expiry-preset-${options.expiry}`);
