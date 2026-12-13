@@ -467,7 +467,9 @@ describe('iOS native typing', () => {
   it('fails closed when shift does not reveal the lowercase key', async () => {
     const keyboard = simulatedKeyboard(mode => mode);
 
-    await expect(keyboard.device.typeText('A', 'Na')).rejects.toThrow('iOS native key not found: a');
+    await expect(keyboard.device.typeText('A', 'Na')).rejects.toThrow(
+      /iOS native key not found: a keyMisses=.*"oppositeCaseKeys":1.*"selected":true.*"modeTapped":true/
+    );
 
     expect(keyboard.calls.filter(call => call[2] === 'tap').map(call => call.slice(5))).toEqual([
       ['281', '725'],
