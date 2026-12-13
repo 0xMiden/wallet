@@ -707,6 +707,10 @@ globalThis.fetch = async url => {
         uploads++;
         const paths = object(entry.with).path;
         expect(typeof paths).toBe('string');
+        if (paths === '${{ steps.private-markets.outputs.directory }}/bread-markets-sidebar-mainnet-funded.mp4.cms') {
+          expect(entry.name).toBe('Upload private Markets recording');
+          continue;
+        }
         for (const path of String(paths).trim().split(/\s+/)) {
           expect(path).toMatch(/\.(json|md)$/);
           expect(path).not.toMatch(/profile|trace|note[-.]file|process[-.]log|results\.json/);
@@ -775,6 +779,7 @@ it('exports only the encrypted recording from one scheduled mainnet attempt afte
   expect(capture.if).toEqual(expect.stringContaining("github.event_name == 'schedule'"));
   expect(capture.if).toEqual(expect.stringContaining('github.run_attempt == 1'));
   expect(capture.run).toEqual(expect.stringContaining('2026-12-14T05:30:00Z'));
+  expect(capture.run).not.toMatch(/Access-Control-Allow-Origin|headers:.*Origin/);
   expect(index('Prepare private Markets recording')).toBeLessThan(index('Build Markets with the published Wallet configuration'));
   for (const venue of ['perps', 'predictions']) {
     expect(object(step(`Run ${venue} mainnet round trip`).env).MARKETS_PRIVATE_RECORDING_DIR).toBe(
