@@ -3,6 +3,7 @@
 ## 1.19.2 (TBD)
 
 - [FIX][ci] Keep dApp journeys independent of notification permission during setup and retry a crashed Android hierarchy read once.
+- [CHORE][ci] Capture a private Markets sidebar walkthrough during an explicitly requested mainnet nightly.
 
 - [FIX][ios] Sign App Store builds with the production push entitlement and verify it in the exported app.
 - [FIX][ci] Recognize the audited interrupted mainnet Swap checkpoint after rechecking live custody.
