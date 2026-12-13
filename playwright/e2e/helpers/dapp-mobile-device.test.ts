@@ -478,6 +478,27 @@ describe('iOS native typing', () => {
     ]);
   });
 
+  it('waits for the numeric keys when accessibility still reports letters after the mode tap', async () => {
+    const taps: string[][] = [];
+    let readsAfterSwitch = 0;
+    const run: IdbRun = async (_udid, args) => {
+      if (args.includes('describe-all')) {
+        if (taps.length > 0) readsAfterSwitch += 1;
+        return iosTypingTree(readsAfterSwitch > 4 ? 'digits' : 'lower');
+      }
+      taps.push(args.slice(4));
+      return '';
+    };
+    const device = iosDevice([{ udid: 'sim-a' }], run);
+
+    await device.typeText('A', '1');
+
+    expect(taps).toEqual([
+      center(iosKeys('lower').find(key => key.AXLabel === 'numbers')?.frame),
+      center(iosKeys('digits').find(key => key.AXLabel === '1')?.frame)
+    ]);
+  });
+
   it('fails closed when shift does not reveal the lowercase key', async () => {
     const keyboard = simulatedKeyboard(mode => mode);
 
