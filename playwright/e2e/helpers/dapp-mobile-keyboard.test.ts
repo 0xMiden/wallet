@@ -80,8 +80,9 @@ describe('native dApp keyboard journey', () => {
     await runNativeKeyboardJourney({ surface: 'ios', ...context });
 
     expect(context.device.tapAccessibilityLabel).toHaveBeenCalledTimes(2);
+    expect(context.device.typeText).toHaveBeenCalledTimes(1);
     expect(context.device.tapAccessibilityLabel.mock.invocationCallOrder[1]).toBeLessThan(
-      context.device.typeText.mock.invocationCallOrder[0]
+      context.device.typeText.mock.invocationCallOrder[0]!
     );
   });
 
