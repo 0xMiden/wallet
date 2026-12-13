@@ -405,10 +405,10 @@ describe('iOS native typing', () => {
       if (prefix === 'Na' && !droppedOnce) {
         droppedOnce = true;
         observed.push(`drop:${prefix}`);
-        return false as unknown as void;
+        return false;
       }
       observed.push(`ok:${prefix}`);
-      return true as unknown as void;
+      return true;
     });
 
     expect(observed).toEqual(['ok:N', 'drop:Na', 'ok:Na']);
@@ -417,7 +417,7 @@ describe('iOS native typing', () => {
 
   it('faults when an iOS key tap is still not delivered after retrying once', async () => {
     const keyboard = simulatedKeyboard();
-    const confirm = jest.fn(async () => false as unknown as void);
+    const confirm = jest.fn(async () => false);
 
     await expect(keyboard.device.typeText('A', 'N', confirm)).rejects.toThrow(/iOS native key tap did not deliver/);
     expect(confirm).toHaveBeenCalledTimes(2);

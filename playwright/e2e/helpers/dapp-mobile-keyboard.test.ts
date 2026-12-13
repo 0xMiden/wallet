@@ -29,12 +29,22 @@ function setup(layouts: NativeKeyboardLayout[]) {
   const device = {
     tapAccessibilityLabel: jest.fn(async () => undefined),
     typeText: jest.fn(
-      async (_device: string, _value: string, _confirmKey?: (prefix: string) => Promise<void>) => undefined
+      async (_device: string, _value: string, _confirmKey?: (prefix: string) => Promise<boolean | void>) => undefined
     ),
     keyboardLayout: jest.fn(async () => layouts.shift() ?? hidden),
     dismissKeyboard: jest.fn(async () => undefined)
   };
-  const page = { send: jest.fn(async () => pageAnswer('Native typing 1837')) };
+  const page = {
+    send: jest.fn(
+      async (
+        _device: string,
+        _origin: string,
+        _command: string,
+        _input?: unknown,
+        _timeoutMs?: number
+      ): Promise<CommandResult> => pageAnswer('Native typing 1837')
+    )
+  };
   const wallet = { screenshot: jest.fn(async () => undefined) };
   const testInfo = {
     outputPath: jest.fn(() => '/tmp/native-keyboard-failure.png'),
@@ -297,7 +307,7 @@ describe('native dApp keyboard journey', () => {
     expect(await outcome).toMatchObject({
       message: expect.stringMatching(/native typing did not reach the focused dApp input/)
     });
-    expect(context.page.send.mock.calls.every(call => (call[4] as number) >= 15_000)).toBe(true);
+    expect(context.page.send.mock.calls.every(call => (call[4] ?? 0) >= 15_000)).toBe(true);
   });
 
   it('returns false from iOS confirmKey when focus stays on Keyboard input without advancing inputValue', async () => {

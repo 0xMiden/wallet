@@ -22,7 +22,11 @@ export interface NativeKeyboardLayout {
 
 export interface NativeKeyboardControls {
   tapAccessibilityLabel(device: MobileWalletKey, label: string): Promise<void>;
-  typeText(device: MobileWalletKey, value: string, confirmKey?: (prefix: string) => Promise<void>): Promise<void>;
+  typeText(
+    device: MobileWalletKey,
+    value: string,
+    confirmKey?: (prefix: string) => Promise<boolean | void>
+  ): Promise<void>;
   keyboardLayout(device: MobileWalletKey, label: string): Promise<NativeKeyboardLayout>;
   dismissKeyboard(device: MobileWalletKey): Promise<void>;
 }
@@ -684,7 +688,14 @@ export function iosDevice(
         }
         await tapKey(key);
         prefix += character;
-        await confirmKey?.(prefix);
+        if (confirmKey && (await confirmKey(prefix)) === false) {
+          await tapKey(key);
+          if ((await confirmKey(prefix)) === false) {
+            throw new HarnessFault(
+              `iOS native key tap did not deliver ${JSON.stringify(character)} for ${JSON.stringify(prefix)}`
+            );
+          }
+        }
       }
     },
     keyboardLayout: async (device, label) => {
