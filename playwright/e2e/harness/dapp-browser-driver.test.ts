@@ -316,7 +316,7 @@ describe('DappBrowserDriver Explore ownership', () => {
     const pane = document.querySelector('[data-tab-pane]')!;
     const toggle = document.querySelector('[data-testid="explore-search-toggle"]')!;
     const explore = document.querySelector('[aria-label="Explore"]')!;
-    let hit = document.getElementById('cover');
+    let hit: Element | null = document.getElementById('cover');
     Object.defineProperty(document, 'elementFromPoint', { value: (x: number) => (x > 50 ? explore : hit) });
     jest.spyOn(explore, 'getBoundingClientRect').mockReturnValue(new dom.window.DOMRect(50, 0, 48, 48));
     jest.spyOn(toggle, 'getBoundingClientRect').mockReturnValue(new dom.window.DOMRect(0, 0, 48, 48));
