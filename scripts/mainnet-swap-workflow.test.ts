@@ -785,6 +785,13 @@ it('preflights the explicit private recording dispatch before spending and expor
   expect(capture['continue-on-error']).toBeUndefined();
   expect(index('Prepare private Markets recording')).toBeLessThan(index('Recover prior mainnet swap'));
   expect(capture.run).not.toMatch(/Access-Control-Allow-Origin|headers:.*Origin/);
+  expect(capture.run).toContain('allowed?.wallet !== true');
+  expect(capture.run).not.toMatch(/allowed\??\.(perps|predictions) !== true/);
+  expect(object(step('Build Markets with the published Wallet configuration').env)).toMatchObject({
+    MIDEN_E2E_TEST: 'true',
+    MIDEN_E2E_SKIP_MARKETS_GEO: 'true',
+    MIDEN_E2E_DISABLE_ENDPOINT_OVERRIDES: 'true'
+  });
   expect(index('Prepare private Markets recording')).toBeLessThan(index('Build Markets with the published Wallet configuration'));
   for (const venue of ['perps', 'predictions']) {
     expect(object(step(`Run ${venue} mainnet round trip`).env).MARKETS_PRIVATE_RECORDING_DIR).toBe(
@@ -799,4 +806,82 @@ it('preflights the explicit private recording dispatch before spending and expor
   expect(object(upload.with).path).toBe(
     '${{ steps.private-markets.outputs.directory }}/bread-markets-sidebar-mainnet-funded.mp4.cms'
   );
+});
+
+describe('private Markets recording policy preflight', () => {
+  const market = { apiUrl: 'https://market.example', wsBaseUrl: 'wss://market.example/ws' };
+  const enabled = { perps: true, predictions: true };
+  const policy = {
+    network: 'mainnet',
+    version: 29,
+    features: enabled,
+    perps: market,
+    predictions: market,
+    geo: { wallet: {} }
+  };
+  const allowed = { wallet: true, perps: false, predictions: false };
+  const decision = { network: 'mainnet', version: 29, allowed };
+
+  it.each([
+    ['accepts geo denials for enabled venues', policy, decision, ''],
+    [
+      'rejects disabled Perps',
+      { ...policy, features: { ...enabled, perps: false } },
+      decision,
+      'Published Markets policy'
+    ],
+    [
+      'rejects disabled Predictions',
+      { ...policy, features: { ...enabled, predictions: false } },
+      decision,
+      'Published Markets policy'
+    ],
+    [
+      'rejects an invalid endpoint',
+      { ...policy, predictions: { ...market, apiUrl: 'http://market.example' } },
+      decision,
+      'Published Markets policy'
+    ],
+    ['rejects a stale policy decision', policy, { ...decision, version: 28 }, 'Published eligibility policy version'],
+    [
+      'rejects a Wallet denial',
+      policy,
+      { ...decision, allowed: { ...allowed, wallet: false } },
+      'denies mainnet Wallet'
+    ],
+    [
+      'rejects a missing Markets decision',
+      policy,
+      { ...decision, allowed: { wallet: true, perps: false } },
+      'missing Markets decisions'
+    ],
+    [
+      'rejects a malformed Markets decision',
+      policy,
+      { ...decision, allowed: { ...allowed, perps: 'false' } },
+      'missing Markets decisions'
+    ]
+  ])('%s', (_scenario, publishedPolicy, response, error) => {
+    const run = step('Prepare private Markets recording').run;
+    const script = typeof run === 'string' && run.match(/node --input-type=module <<'NODE'\n([\s\S]+?)\nNODE/)?.[1];
+    if (!script) throw new Error('Missing private Markets policy preflight');
+    const stub = `globalThis.fetch = async (target) => Response.json(
+      new URL(target).origin === 'https://raw.githubusercontent.com'
+        ? ${JSON.stringify(publishedPolicy)}
+        : ${JSON.stringify(response)}
+    );`;
+    const result = spawnSync(process.execPath, ['--input-type=module', '-e', `${stub}\n${script}`], {
+      cwd: resolve(__dirname, '..'),
+      encoding: 'utf8',
+      env: { ...process.env, FEATURE_ELIGIBILITY_URL: 'https://eligibility.example/v1/eligibility' },
+      timeout: 5000
+    });
+    if (error) {
+      expect(result.stderr).toContain(error);
+      expect(result.status).toBe(1);
+    } else {
+      expect(result.stderr).toBe('');
+      expect(result.status).toBe(0);
+    }
+  });
 });
