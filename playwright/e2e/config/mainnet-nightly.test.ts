@@ -173,13 +173,14 @@ describe('mainnet nightly workflow', () => {
   });
 
   it('keeps the run one verdict: a failure in either job fails the run', () => {
-    // Only the four dedicated reporting steps are best effort. Job-level and all existing step failures retain their verdict.
+    // Reporting and private capture are best effort. Funded steps and job-level failures retain their verdict.
     for (const job of ['mainnet-nightly', 'mainnet-agglayer']) {
       const [jobSettings, ...steps] = jobText(job).split(/^      - name: /m);
       expect(jobSettings).not.toContain('continue-on-error');
       expect(steps.filter(step => step.includes('continue-on-error')).map(step => step.split('\n')[0])).toEqual([
         'Initialize Wallet E2E report',
         'Capture Wallet E2E build identity',
+        ...(job === 'mainnet-nightly' ? ['Prepare private Markets recording', 'Encode private Markets recording'] : []),
         'Assemble Wallet E2E report',
         'Upload Wallet E2E report'
       ]);
