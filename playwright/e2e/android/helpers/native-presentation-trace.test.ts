@@ -22,7 +22,8 @@ describe('native presentation trace helpers', () => {
       callback(null, { stdout: args.includes('cat') ? xml : '', stderr: '' });
     }) as unknown as typeof execFile);
 
-    const result = await readWebViewScreenBounds('emulator-5554', 'com.miden.wallet').catch((failure: unknown) => failure);
+    const bounds = readWebViewScreenBounds('emulator-5554', 'com.miden.wallet');
+    const result = await bounds.catch((failure: unknown) => failure);
     expect(result).toEqual(failAgain ? error : { left: 8, top: 96, right: 1072, bottom: 2304 });
     expect(dumpCalls).toBe(2);
   });

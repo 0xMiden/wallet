@@ -30,8 +30,7 @@ const execFileAsync = promisify(execFile);
  * Captures are best-effort: if `idb` is not installed (local dev without it) or
  * its companion stays unavailable after one reconnect, the gate gives up, logs
  * idb's last error and the run proceeds; the alert simply reappears in
- * screenshots. A spec that needs the prompt answered asks `settlePrompt`, which
- * says why it was not.
+ * screenshots.
  */
 
 // idb binary — overridable for environments where it isn't on PATH.
@@ -165,14 +164,6 @@ export async function reconnectIdb(udid: string): Promise<void> {
   await execFileAsync(IDB_BIN, ['connect', udid], { timeout: CONNECT_TIMEOUT_MS });
 }
 
-/**
- * How `settlePrompt` ended. The reason separates the app (it never asked) from the harness (idb failed, or the
- * alert was never answered), which one boolean could not: a failing idb read as "the wallet did not ask".
- */
-export type PromptSettlement =
-  | { answered: true }
-  | { answered: false; reason: 'not-asked' | 'idb-unavailable' | 'not-answered' | 'no-gate'; detail: string };
-
 interface GateOptions {
   /** Consecutive idb failures after which idb counts as broken: it is reconnected, then given up on. */
   maxConsecutiveErrors?: number;
@@ -184,8 +175,6 @@ interface GateOptions {
   settleMs?: number;
   /** The describe-and-tap step; injectable for tests. Defaults to dismissNotificationPermissionAlert. */
   dismiss?: (udid: string) => Promise<boolean>;
-  /** Reads whether iOS has granted the permission after an Allow tap whose result log was missed. */
-  confirmGranted?: () => Promise<boolean>;
   /** Optional log sink (defaults to console). */
   onLog?: (message: string) => void;
   /** How long a capture waits, while the app's permission request is open, for the alert to be tapped. */
@@ -216,8 +205,7 @@ interface GateOptions {
  * can drop a tap, leaving the alert up after a logged tap (dApp Browser iOS failed
  * its paint check both ways). So the gate also reads the wallet's bridge log
  * (`observeConsole`): while the app's permission request is open a capture keeps
- * looking, and tapping again, until the request has been answered. `settlePrompt`
- * does the same on demand, so a spec can answer the prompt before a journey.
+ * looking, and tapping again, until the request has been answered.
  * Never rejects.
  */
 export function createNotificationAlertGate(
@@ -226,7 +214,6 @@ export function createNotificationAlertGate(
 ): {
   beforeCapture(): Promise<void>;
   observeConsole(text: string): void;
-  settlePrompt(timeoutMs: number): Promise<PromptSettlement>;
 } {
   const {
     maxConsecutiveErrors = 5,
@@ -238,20 +225,16 @@ export function createNotificationAlertGate(
     retapAfterMs = 2_500,
     sleep: pause = sleep,
     dismiss = dismissNotificationPermissionAlert,
-    confirmGranted,
     // eslint-disable-next-line no-console
     onLog = (message: string): void => console.log(message)
   } = options;
 
   // With no request known to be open, one tap ends the gate's work: the app asks once per install.
   let dismissed = false;
-  let asked = false;
   let answered = false;
-  let taps = 0;
   let lastTapAt = 0;
   let consecutiveErrors = 0;
   let reconnectsLeft = maxReconnects;
-  let lastIdbError: string | null = null;
   let inflight: Promise<void> | null = null;
   const openPrompts = new Set<string>();
 
@@ -263,16 +246,15 @@ export function createNotificationAlertGate(
       const tapped = await dismiss(udid);
       consecutiveErrors = 0;
       if (tapped) {
-        taps += 1;
         lastTapAt = Date.now();
         onLog(`[system-alerts] tapped Allow on the notification permission alert on ${udid}`);
       }
       return tapped;
     } catch (err) {
       consecutiveErrors += 1;
-      lastIdbError = describeIdbError(err);
+      const lastIdbError = describeIdbError(err);
       // A call killed at its timeout means the companion has stopped answering. Waiting for a streak of those would
-      // spend a settlePrompt's whole budget on timeouts before the reconnect, so one is the streak.
+      // spend the capture's whole budget on timeouts before the reconnect, so one is the streak.
       if (killedAtTimeout(err)) consecutiveErrors = Math.max(consecutiveErrors, maxConsecutiveErrors);
       if (consecutiveErrors === 1) onLog(`[system-alerts] idb failed on ${udid}: ${lastIdbError}`);
       if (idbUsable()) return false;
@@ -281,8 +263,7 @@ export function createNotificationAlertGate(
       if (reconnectsLeft > 0) {
         reconnectsLeft -= 1;
         onLog(`[system-alerts] idb failed ${consecutiveErrors} times in a row on ${udid}; reconnecting it`);
-        // Usable again before the reconnect runs, not after: a settlePrompt that looks in the meantime has to wait
-        // for the new connection, not report idb as gone while it is being restored.
+        // Reset before reconnecting so an overlapping capture joins the look in flight.
         consecutiveErrors = 0;
         try {
           await reconnect(udid);
@@ -344,47 +325,10 @@ export function createNotificationAlertGate(
       const id = call?.[2];
       if (!call || !id) return;
       if (call[1] === 'native') {
-        asked = true;
         openPrompts.add(id);
       } else if (openPrompts.delete(id)) {
         answered = true;
       }
-    },
-    async settlePrompt(timeoutMs: number): Promise<PromptSettlement> {
-      const giveUpAt = Date.now() + timeoutMs;
-      while (!answered && idbUsable() && Date.now() < giveUpAt) {
-        if (openPrompts.size > 0) await beforeCapture();
-        else await pause(promptPollMs);
-      }
-      if (answered) return { answered: true };
-      if (!idbUsable()) {
-        return {
-          answered: false,
-          reason: 'idb-unavailable',
-          detail: `idb kept failing on ${udid}, reconnected ${maxReconnects - reconnectsLeft} time(s); last error: ${lastIdbError}`
-        };
-      }
-      if (!asked) {
-        return {
-          answered: false,
-          reason: 'not-asked',
-          detail: `the app did not call LocalNotifications.requestPermissions within ${timeoutMs}ms`
-        };
-      }
-      if (taps > 0 && confirmGranted && (await confirmGranted().catch(() => false))) {
-        openPrompts.clear();
-        answered = true;
-        onLog('[system-alerts] confirmed notification permission granted through the native permission read');
-        return { answered: true };
-      }
-      if (answered) return { answered: true };
-      return {
-        answered: false,
-        reason: 'not-answered',
-        detail:
-          `the app asked, but no answer came within ${timeoutMs}ms after ${taps} tap(s) on Allow` +
-          (lastIdbError ? `; last idb error: ${lastIdbError}` : '')
-      };
     }
   };
 }
