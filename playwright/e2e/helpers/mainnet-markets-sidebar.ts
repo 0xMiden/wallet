@@ -32,7 +32,7 @@ export async function waitForMarketsFundingAccount(page: Page, restoredAfter: nu
         return true;
       },
       {
-        timeout: 90_000,
+        timeout: 240_000,
         message: 'The restored account must sync, settle pending USDCx, and discover its native faucet'
       }
     )

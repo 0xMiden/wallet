@@ -502,14 +502,15 @@ export async function readSettledCurrentAccountSyncMs(page: Page, faucetId: stri
     const { miden_sync_data: sync } = (await chrome.storage.local.get('miden_sync_data')) as {
       miden_sync_data?: SyncData;
     };
-    const store: { getState?: () => { currentAccount?: { publicKey?: string } | null } } | undefined = Reflect.get(
-      window,
-      '__TEST_STORE__'
-    );
-    const account = store?.getState?.().currentAccount?.publicKey;
+    const store:
+      | { getState?: () => { currentAccount?: { publicKey?: string; guardianNoteRecoveryPending?: boolean } | null } }
+      | undefined = Reflect.get(window, '__TEST_STORE__');
+    const currentAccount = store?.getState?.().currentAccount;
+    const account = currentAccount?.publicKey;
     const stamp = sync?.syncedAt;
     if (
       !account ||
+      currentAccount?.guardianNoteRecoveryPending === true ||
       sync?.accountPublicKey !== account ||
       typeof stamp !== 'number' ||
       !Number.isFinite(stamp) ||
