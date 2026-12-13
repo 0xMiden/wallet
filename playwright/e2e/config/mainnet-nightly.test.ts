@@ -69,6 +69,7 @@ describe('mainnet nightly workflow', () => {
 
     const agglayer = jobText('mainnet-agglayer');
     expect(agglayer).toContain('    needs: mainnet-nightly');
+    expect(agglayer).toContain('!cancelled()');
     expect(agglayer).toContain('!inputs.record_private_markets');
     expect(agglayer).toContain("!inputs.swaps_only && needs.mainnet-nightly.outputs.started == 'true'");
     expect(agglayer).toContain("needs.mainnet-nightly.outputs.recovery_only != 'true'");
