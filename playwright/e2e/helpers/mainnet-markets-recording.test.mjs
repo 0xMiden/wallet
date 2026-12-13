@@ -16,6 +16,7 @@ async function fixture(t) {
     state: 'safe',
     frames: [],
     screenshotStyles: [],
+    requireSettledCalls: [],
     url() {
       return this.address;
     },
@@ -23,6 +24,7 @@ async function fixture(t) {
     async evaluate(_guard, args) {
       this.sensitive = args.sensitive;
       this.submissionSpinner = args.submissionSpinner;
+      this.requireSettledCalls.push(Boolean(args.requireSettled));
       return this.state;
     },
     async screenshot(options) {
@@ -152,4 +154,54 @@ test('an unsafe or failed live action has no complete recording and leaves actio
   for (const clip of clips) await recorder.shot(clip, 'perps-root');
   await recorder.finish();
   assert.deepEqual(await readdir(directory), []);
+});
+
+test('shot and motion wait for view settle before freezing final frames', async t => {
+  const { directory, browser, env } = await fixture(t);
+  const originalEvaluate = browser.evaluate.bind(browser);
+  let shotPolls = 0;
+  let endPolls = 0;
+  let checkEndView = false;
+  browser.evaluate = async (guard, args) => {
+    if (args.requireSettled && browser.state === 'transition') {
+      if (!checkEndView) {
+        shotPolls += 1;
+        if (shotPolls >= 3) browser.state = 'safe';
+      } else if (args.approvedViews.length === 1 && args.approvedViews[0] === 'predictions-root') {
+        endPolls += 1;
+        if (endPolls >= 3) browser.state = 'safe';
+      }
+    }
+    return originalEvaluate(guard, args);
+  };
+
+  const recorder = await createPrivateMarketsRecording(browser, extension, 'predictions', env);
+  browser.state = 'transition';
+  await recorder.shot('01-funded', 'predictions-root');
+  assert.equal(shotPolls, 3);
+  assert.equal(browser.frames.length, 1);
+
+  await recorder.shot('02-market', 'predictions-order-book');
+  await recorder.shot('03-order', 'predictions-order-submit');
+
+  await recorder.motion('04-position', ['predictions-order-entry', 'predictions-root'], async () => {
+    browser.state = 'submitting';
+    await new Promise(done => setTimeout(done, 80));
+    checkEndView = true;
+    browser.state = 'transition';
+  });
+  assert.equal(endPolls, 3);
+
+  await recorder.shot('05-closed', 'predictions-root');
+  await recorder.shot('06-withdrawal', 'predictions-history');
+  await recorder.finish();
+
+  assert.ok(browser.requireSettledCalls.some(Boolean));
+  const positionFrames = await Promise.all(
+    (await readdir(join(directory, 'predictions', '04-position')))
+      .sort()
+      .map(file => readFile(join(directory, 'predictions', '04-position', file), 'utf8'))
+  );
+  assert.ok(positionFrames.slice(1, -1).some(frame => frame.endsWith('submitting')));
+  assert.ok(positionFrames.at(-1)?.endsWith('safe'));
 });

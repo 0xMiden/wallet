@@ -4,7 +4,8 @@ import { isAbsolute, join } from 'node:path';
 
 const viewport = { width: 400, height: 900 };
 const fps = 24;
-const motionWindowMs = 2_500;
+const motionWindowMs = 4_000;
+const settleWindowMs = 1_500;
 const clipNames = ['01-funded', '02-market', '03-order', '04-position', '05-closed', '06-withdrawal'] as const;
 const sensitive = [
   'input[type="password"]',
@@ -61,13 +62,13 @@ export async function createPrivateMarketsRecording(
   const orderButton = venue === 'perps' ? 'perps-order-swipe' : 'predictions-order-submit';
   let incomplete = false;
   let recordedOrderSubmission = false;
-  const safe = async (views: readonly string[]) => {
+  const safe = async (views: readonly string[], requireSettled = false) => {
     if (!onSidebar()) return 'blocked';
     let timeout: NodeJS.Timeout | undefined;
     try {
       return await Promise.race([
         page.evaluate(
-          ({ approvedViews, width, height, sensitive, submissionSpinner }) => {
+          async ({ approvedViews, width, height, sensitive, submissionSpinner, requireSettled }) => {
             const visible = (element: Element) => {
               const box = element.getBoundingClientRect();
               return (
@@ -93,21 +94,106 @@ export async function createPrivateMarketsRecording(
               Array.from(document.querySelectorAll(`[data-testid="${view}"]`)).some(visible)
             );
             if (!ready) return 'transition';
+            if (requireSettled) {
+              const withinViewport = approvedViews.some(view =>
+                Array.from(document.querySelectorAll(`[data-testid="${view}"]`)).some(element => {
+                  if (!visible(element)) return false;
+                  const box = element.getBoundingClientRect();
+                  return box.left >= -1 && box.right <= width + 1;
+                })
+              );
+              if (!withinViewport) return 'transition';
+              const animations = typeof document.getAnimations === 'function' ? document.getAnimations() : [];
+              const infiniteTargets = new Set<Element>();
+              for (const animation of animations) {
+                const infinite = animation.effect?.getComputedTiming?.().iterations === Infinity;
+                const target = (animation.effect as KeyframeEffect | null)?.target;
+                if (infinite && target instanceof Element) {
+                  infiniteTargets.add(target);
+                } else if (!infinite && animation.playState === 'running') {
+                  return 'transition';
+                }
+              }
+              const snapshot = () => {
+                const items: Array<{ el: Element; left: number; top: number; w: number; h: number; t: string }> = [];
+                const seen = new Set<Element>();
+                const push = (element: Element) => {
+                  if (
+                    seen.has(element) ||
+                    infiniteTargets.has(element) ||
+                    element.closest('[data-testid="flow-spinner"]')
+                  ) {
+                    return;
+                  }
+                  seen.add(element);
+                  const rect = element.getBoundingClientRect();
+                  items.push({
+                    el: element,
+                    left: rect.left,
+                    top: rect.top,
+                    w: rect.width,
+                    h: rect.height,
+                    t: getComputedStyle(element).transform
+                  });
+                };
+                for (const view of approvedViews) {
+                  document.querySelectorAll(`[data-testid="${view}"]`).forEach(push);
+                }
+                document.querySelectorAll('*').forEach(element => {
+                  if (!seen.has(element) && getComputedStyle(element).transform !== 'none') push(element);
+                });
+                return items;
+              };
+              const firstSnap = snapshot();
+              await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+              const secondSnap = snapshot();
+              if (
+                firstSnap.length !== secondSnap.length ||
+                firstSnap.some((prev, idx) => {
+                  const next = secondSnap[idx];
+                  return (
+                    prev.el !== next.el ||
+                    prev.t !== next.t ||
+                    Math.abs(prev.left - next.left) > 0.5 ||
+                    Math.abs(prev.top - next.top) > 0.5 ||
+                    Math.abs(prev.w - next.w) > 0.5 ||
+                    Math.abs(prev.h - next.h) > 0.5
+                  );
+                })
+              ) {
+                return 'transition';
+              }
+            }
             return Array.from(document.querySelectorAll(submissionSpinner)).some(visible) ? 'submitting' : 'safe';
           },
           {
             approvedViews: views,
             ...viewport,
             sensitive,
-            submissionSpinner: `[data-testid="${orderButton}"] [data-testid="flow-spinner"]`
+            submissionSpinner: `[data-testid="${orderButton}"] [data-testid="flow-spinner"]`,
+            requireSettled
           }
         ),
         new Promise<'blocked'>(done => {
-          timeout = setTimeout(() => done('blocked'), 250);
+          timeout = setTimeout(() => done('blocked'), requireSettled ? 600 : 250);
         })
       ]);
     } finally {
       if (timeout) clearTimeout(timeout);
+    }
+  };
+
+  const waitSettled = async (views: readonly string[], onTransition?: () => Promise<unknown>, intervalMs = 50) => {
+    const deadline = Date.now() + settleWindowMs;
+    while (!incomplete && Date.now() < deadline) {
+      const state = await safe(views, true);
+      if (state === 'blocked') {
+        incomplete = true;
+        return;
+      }
+      if (state === 'safe' || state === 'submitting') return;
+      if (onTransition) await onTransition();
+      if (!incomplete) await new Promise(done => setTimeout(done, intervalMs));
     }
   };
 
@@ -140,9 +226,11 @@ export async function createPrivateMarketsRecording(
 
   return {
     async shot(clip, view) {
+      await waitSettled([view]);
       if (!(await add(clip, [view]))) incomplete = true;
     },
     async motion(clip, views, run) {
+      await waitSettled([views[0]]);
       const first = await add(clip, [views[0]]);
       if (!first) {
         incomplete = true;
@@ -174,6 +262,7 @@ export async function createPrivateMarketsRecording(
         done = true;
         await sampling;
       }
+      await waitSettled([views.at(-1)!], () => add(clip, views), 1000 / fps);
       if (!(await add(clip, [views.at(-1)!]))) incomplete = true;
     },
     async finish() {
