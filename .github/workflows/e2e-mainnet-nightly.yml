@@ -14,6 +14,10 @@ on:
         options:
           - ubuntu-latest
           - warp-ubuntu-latest-x64-8x
+      record_private_markets:
+        description: Record both funded Markets round trips and export an encrypted sidebar MP4.
+        type: boolean
+        default: false
       swaps_only:
         description: Validate only the solver round trip, without fresh bridge or send fees.
         type: boolean
@@ -301,6 +305,48 @@ jobs:
         continue-on-error: true
         timeout-minutes: 1
         run: node scripts/wallet-e2e/job.cjs capture-build
+      - name: Prepare private Markets recording
+        id: private-markets
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.record_private_markets }}
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FEATURE_ELIGIBILITY_URL: ${{ vars.FEATURE_ELIGIBILITY_URL }}
+          RECORDING_FULL_RUN: ${{ !inputs.swaps_only && !inputs.bridges_only && !inputs.loops_only && !inputs.authorize_swap_recovery_return && !inputs.replace_unsubmitted_swap_return && !inputs.replace_unsubmitted_near_return }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = 0xMiden/wallet
+          test "$GITHUB_REF" = refs/heads/main
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$RECORDING_FULL_RUN" = true
+          created=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)
+          [[ ! "$created" < '2026-12-13T00:00:00Z' && "$created" < '2026-12-14T05:30:00Z' ]] || {
+            echo 'The private recording window is closed.' >&2
+            exit 1
+          }
+          node --input-type=module <<'NODE'
+          import { validateEndpoint } from './services/feature-eligibility/check-deployment.mjs';
+          const endpoint = validateEndpoint(process.env.FEATURE_ELIGIBILITY_URL);
+          endpoint.searchParams.set('network', 'mainnet');
+          // Match the Chrome service worker's originless eligibility request.
+          const response = await fetch(endpoint, { redirect: 'error', signal: AbortSignal.timeout(12000) });
+          if (!response.ok) {
+            throw new Error('Published Markets eligibility is unavailable to this runner');
+          }
+          const { network, allowed } = await response.json();
+          if (network !== 'mainnet' || allowed?.wallet !== true || allowed.perps !== true || allowed.predictions !== true) {
+            throw new Error('Published eligibility denies Markets on this runner');
+          }
+          NODE
+          certificate=playwright/e2e/config/markets-recording-recipient.pem
+          openssl x509 -in "$certificate" -noout -checkend 14400
+          command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null || {
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          }
+          directory="$RUNNER_TEMP/private-markets-$GITHUB_RUN_ID"
+          mkdir -m 700 "$directory"
+          printf 'directory=%s\n' "$directory" >> "$GITHUB_OUTPUT"
       - name: Prepare explicitly approved first swap recovery return
         id: wallet-observe-swap-recovery-grant
         if: github.event_name == 'workflow_dispatch' && (inputs.authorize_swap_recovery_return || inputs.replace_unsubmitted_swap_return)
@@ -921,7 +967,7 @@ jobs:
           MIDEN_NETWORK: mainnet
           MIDEN_E2E_TEST: 'true'
           # Hosted runners can have different egress locations. Keep this exception on the Markets test build.
-          MIDEN_E2E_SKIP_MARKETS_GEO: 'true'
+          MIDEN_E2E_SKIP_MARKETS_GEO: ${{ steps.private-markets.outputs.directory == '' && 'true' || 'false' }}
           MIDEN_E2E_DISABLE_ENDPOINT_OVERRIDES: 'true'
           # The E2E network guard reads the baked network assignment before opening the browser.
           MODE_ENV: e2e
@@ -943,11 +989,40 @@ jobs:
       - name: Run perps mainnet round trip
         id: wallet-observe-perps-round-trip
         if: ${{ !cancelled() && !inputs.swaps_only && !inputs.bridges_only && !inputs.loops_only && steps.recovery-barrier.outputs.recovery_only != 'true' && steps.recovery-barrier.outputs.recovery_cleared == 'true' && steps.legacy-barrier.outputs.legacy_cleared == 'true' && steps.native-roundtrip.outcome == 'success' && steps.markets-build.outcome == 'success' }}
+        env:
+          MARKETS_PRIVATE_RECORDING_DIR: ${{ steps.private-markets.outputs.directory }}
         run: env -u MIDEN_REMOTE_CONFIG_URL -u FEATURE_ELIGIBILITY_URL E2E_PLAYWRIGHT_OUTPUT_DIR=test-results/mainnet-perps-loop bash scripts/wallet-e2e/run.sh perps-round-trip xvfb-run -a yarn playwright test mainnet-perps-loop.spec.ts --config playwright.mainnet.config.ts --retries=0
       - name: Run predictions mainnet round trip
         id: wallet-observe-predictions-round-trip
         if: ${{ !cancelled() && !inputs.swaps_only && !inputs.bridges_only && !inputs.loops_only && steps.recovery-barrier.outputs.recovery_only != 'true' && steps.recovery-barrier.outputs.recovery_cleared == 'true' && steps.legacy-barrier.outputs.legacy_cleared == 'true' && steps.native-roundtrip.outcome == 'success' && steps.markets-build.outcome == 'success' }}
+        env:
+          MARKETS_PRIVATE_RECORDING_DIR: ${{ steps.private-markets.outputs.directory }}
         run: env -u MIDEN_REMOTE_CONFIG_URL -u FEATURE_ELIGIBILITY_URL E2E_PLAYWRIGHT_OUTPUT_DIR=test-results/mainnet-predictions-loop bash scripts/wallet-e2e/run.sh predictions-round-trip xvfb-run -a yarn playwright test mainnet-predictions-loop.spec.ts --config playwright.mainnet.config.ts --retries=0
+      - name: Encode private Markets recording
+        id: private-markets-encode
+        if: ${{ !cancelled() && steps.private-markets.outputs.directory != '' && steps.wallet-observe-perps-round-trip.outcome == 'success' && steps.wallet-observe-predictions-round-trip.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          MARKETS_PRIVATE_RECORDING_DIR: ${{ steps.private-markets.outputs.directory }}
+        run: |
+          for venue in perps predictions; do
+            jq -e '.depositExecuted and .withdrawCompleted and .homeUiVerified and .activityUiVerified' \
+              "test-results/mainnet-$venue-summary.json" >/dev/null
+          done
+          python3 scripts/encode-private-markets-recording.py \
+            "$MARKETS_PRIVATE_RECORDING_DIR" playwright/e2e/config/markets-recording-recipient.pem
+      - name: Upload private Markets recording
+        if: ${{ !cancelled() && steps.private-markets-encode.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: bread-markets-sidebar-mainnet-funded-${{ github.run_id }}
+          path: ${{ steps.private-markets.outputs.directory }}/bread-markets-sidebar-mainnet-funded.mp4.cms
+          retention-days: 7
+          if-no-files-found: error
+      - name: Clean up private Markets frames
+        if: ${{ always() && steps.private-markets.outputs.directory != '' }}
+        run: python3 -c 'import os, pathlib, shutil; shutil.rmtree(pathlib.Path(os.environ["RUNNER_TEMP"]) / ("private-markets-" + os.environ["GITHUB_RUN_ID"]))'
       - name: Retain mainnet swap checkpoint
         if: always() && hashFiles('test-results/mainnet-swap-state/roundtrip.json') != ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
