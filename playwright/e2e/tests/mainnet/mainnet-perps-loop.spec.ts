@@ -60,6 +60,14 @@ async function clickHeaderBack(page: Page): Promise<void> {
   await page.getByTestId('page-back').click();
 }
 
+async function closeMarketsSearchIfOpen(page: Page): Promise<void> {
+  const marketsRoot = page.getByTestId('markets-root');
+  if ((await marketsRoot.getAttribute('data-markets-search-active').catch(() => null)) === 'true') {
+    await page.getByTestId('markets-search-toggle').click();
+    await expect(marketsRoot).not.toHaveAttribute('data-markets-search-active', 'true', { timeout: 5_000 });
+  }
+}
+
 async function goHome(page: Page): Promise<void> {
   await navButton(page, 'Home').click();
   await expect(page.locator('[data-tab-pane="home"]').getByTestId('asset-list')).toBeVisible({ timeout: 15_000 });
@@ -242,10 +250,30 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
 
     const preHl = await readHyperliquidBurnerState(burnerAddress);
     summary.preHlEquityUsd = preHl.perpEquity;
+    let recoveredPriorPosition = false;
+    let currentHl = preHl;
     if (preHl.activePositions.length > 0) {
-      throw new Error(
-        `Refusing fresh Perps run while burner ${burnerAddress} already holds ${preHl.activePositions.length} open positions`
-      );
+      recoveredPriorPosition = true;
+      for (const entry of preHl.activePositions) {
+        const posRow = page.getByTestId(`perps-position-row-${entry.position.coin}`);
+        await expect(posRow).toBeVisible({ timeout: 20_000 });
+        await posRow.click();
+        await expect(page.getByTestId('perps-position')).toBeVisible({ timeout: 10_000 });
+        await page.getByTestId('perps-position-close-btn').click();
+        const closeSubmit = page.getByTestId('perps-close-drawer-submit');
+        await expect(closeSubmit).toBeVisible({ timeout: 5_000 });
+        await closeSubmit.click();
+        await expect(closeSubmit).toBeHidden({ timeout: 25_000 });
+        await clickHeaderBack(page);
+        await expect(perpsRoot).toBeVisible({ timeout: 15_000 });
+      }
+      await expect
+        .poll(() => readHyperliquidBurnerState(burnerAddress).then(state => state.activePositions.length), {
+          timeout: 25_000
+        })
+        .toBe(0);
+      currentHl = await readHyperliquidBurnerState(burnerAddress);
+      summary.preHlEquityUsd = currentHl.perpEquity;
     }
 
     const observeTrade = observeNightly(info, {
@@ -265,7 +293,7 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
       destinationNetwork: 'Miden'
     });
 
-    if (preHl.totalCombined < 4.5) {
+    if (!recoveredPriorPosition && currentHl.totalCombined < 4.5) {
       const observeDeposit = observeNightly(info, {
         key: 'perps-deposit',
         kind: 'bridge',
@@ -359,21 +387,26 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
           expect(fundedHl.perpEquity, 'HyperCore Perp equity before trade').toBeGreaterThanOrEqual(4.5);
           await recording.shot('01-funded', 'perps-equity-value');
 
-          const searchInput = page.getByTestId('markets-search-input');
-          if (!(await searchInput.isVisible().catch(() => false))) {
-            const searchToggle = page.getByTestId('markets-search-toggle');
-            if (await searchToggle.isVisible().catch(() => false)) {
-              await searchToggle.click();
+          const directEthRow = page.getByTestId('perps-market-row-ETH');
+          if (await directEthRow.isVisible().catch(() => false)) {
+            await directEthRow.click();
+          } else {
+            const searchInput = page.getByTestId('markets-search-input');
+            if (!(await searchInput.isVisible().catch(() => false))) {
+              const searchToggle = page.getByTestId('markets-search-toggle');
+              if (await searchToggle.isVisible().catch(() => false)) {
+                await searchToggle.click();
+              }
             }
+            await expect(searchInput).toBeVisible({ timeout: 10_000 });
+            await searchInput.fill('ETH');
+            const ethRow = page
+              .getByTestId('search-result-perps-ETH')
+              .or(page.getByTestId('perps-market-row-ETH'))
+              .first();
+            await expect(ethRow).toBeVisible({ timeout: 15_000 });
+            await ethRow.click();
           }
-          await expect(searchInput).toBeVisible({ timeout: 10_000 });
-          await searchInput.fill('ETH');
-          const ethRow = page
-            .getByTestId('search-result-perps-ETH')
-            .or(page.getByTestId('perps-market-row-ETH'))
-            .first();
-          await expect(ethRow).toBeVisible({ timeout: 15_000 });
-          await ethRow.click();
           await expect(page.getByTestId('perps-market')).toBeVisible({ timeout: 15_000 });
           if (
             await page
@@ -389,7 +422,9 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
 
           await recording.motion('02-market', ['perps-market'], async () => {
             await page.getByTestId('perps-market-pro-toggle').click();
-            await expect(page.getByTestId('perps-pro-split').or(page.getByTestId('perps-pro-tabs')).first()).toBeVisible({
+            await expect(
+              page.getByTestId('perps-pro-split').or(page.getByTestId('perps-pro-tabs')).first()
+            ).toBeVisible({
               timeout: 15_000
             });
             await expect(page.getByTestId('perps-candlestick-chart').locator('canvas').first()).toBeVisible({
@@ -434,6 +469,7 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
           });
 
           await clickHeaderBack(page);
+          await closeMarketsSearchIfOpen(page);
           await expect(perpsRoot).toBeVisible({ timeout: 15_000 });
           await expect(page.getByTestId('perps-position-row-ETH')).toBeVisible({ timeout: 25_000 });
 
@@ -470,6 +506,7 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
           await expect(closeSubmit).toBeHidden({ timeout: 25_000 });
 
           await clickHeaderBack(page);
+          await closeMarketsSearchIfOpen(page);
           await expect(perpsRoot).toBeVisible({ timeout: 15_000 });
           await expect(page.getByTestId('perps-position-row-ETH')).toHaveCount(0, { timeout: 25_000 });
           await expect

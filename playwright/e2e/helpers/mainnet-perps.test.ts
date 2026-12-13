@@ -127,6 +127,14 @@ describe('mainnet perps E2E helpers', () => {
     expect(receipt).toContain('Activity list did not render the Received +USDCX row');
   });
 
+  it('prefers direct ETH selection, clears active search on back, and recovers prior open positions without depositing', () => {
+    const spec = readFileSync(join(__dirname, '../tests/mainnet/mainnet-perps-loop.spec.ts'), 'utf8');
+    expect(spec).toContain("const directEthRow = page.getByTestId('perps-market-row-ETH')");
+    expect(spec).toContain('await closeMarketsSearchIfOpen(page)');
+    expect(spec).toContain('let recoveredPriorPosition = false;');
+    expect(spec).toContain('if (!recoveredPriorPosition && currentHl.totalCombined < 4.5)');
+  });
+
   it('parses deposit quote fee and estimated trading margin across minus formats', () => {
     expect(parsePerpsDepositQuote('Bridge fee -$0.33 Estimated trading margin $6.67')).toEqual({
       feeUsd: 0.33,
