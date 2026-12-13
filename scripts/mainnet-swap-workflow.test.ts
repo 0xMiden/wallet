@@ -785,6 +785,13 @@ it('preflights the explicit private recording dispatch before spending and expor
   expect(capture['continue-on-error']).toBeUndefined();
   expect(index('Prepare private Markets recording')).toBeLessThan(index('Recover prior mainnet swap'));
   expect(capture.run).not.toMatch(/Access-Control-Allow-Origin|headers:.*Origin/);
+  expect(capture.run).toContain('allowed?.wallet !== true');
+  expect(capture.run).not.toMatch(/allowed\??\.(perps|predictions) !== true/);
+  expect(object(step('Build Markets with the published Wallet configuration').env)).toMatchObject({
+    MIDEN_E2E_TEST: 'true',
+    MIDEN_E2E_SKIP_MARKETS_GEO: 'true',
+    MIDEN_E2E_DISABLE_ENDPOINT_OVERRIDES: 'true'
+  });
   expect(index('Prepare private Markets recording')).toBeLessThan(index('Build Markets with the published Wallet configuration'));
   for (const venue of ['perps', 'predictions']) {
     expect(object(step(`Run ${venue} mainnet round trip`).env).MARKETS_PRIVATE_RECORDING_DIR).toBe(
