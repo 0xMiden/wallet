@@ -44,6 +44,8 @@ function setup(layouts: NativeKeyboardLayout[]) {
 }
 
 describe('native dApp keyboard journey', () => {
+  afterEach(() => jest.useRealTimers());
+
   it('uses native touch and typing, confirms stable visible geometry, reads the value, and dismisses', async () => {
     const context = setup([visible, visible, visible, hidden]);
     context.device.typeText.mockImplementation(async (_device, _value, confirmKey) => {
@@ -271,5 +273,62 @@ describe('native dApp keyboard journey', () => {
 
     expect(context.device.typeText).not.toHaveBeenCalled();
     expect(context.wallet.screenshot).toHaveBeenCalled();
+  });
+
+  it('keeps the full __state timeout near the deadline so slow polls report missing text instead of 1ms timeout', async () => {
+    jest.useFakeTimers();
+    const context = setup([visible, visible, visible, hidden]);
+    let calls = 0;
+    context.page.send.mockImplementation(async (_d, _p, _cmd, _args, timeoutMs) => {
+      calls += 1;
+      if (timeoutMs !== undefined && timeoutMs < 15_000) {
+        return { status: 'timeout', enqueuedAt: 1, deliveredAt: null } as CommandResult;
+      }
+      if (calls === 1) jest.setSystemTime(Date.now() + 29_999);
+      return pageAnswer('Native typing');
+    });
+
+    const outcome = runNativeKeyboardJourney({ surface: 'android', ...context }).then(
+      () => new Error('expected failure'),
+      error => error
+    );
+    await jest.runAllTimersAsync();
+
+    expect(await outcome).toMatchObject({
+      message: expect.stringMatching(/native typing did not reach the focused dApp input/)
+    });
+    expect(context.page.send.mock.calls.every(call => (call[4] as number) >= 15_000)).toBe(true);
+  });
+
+  it('returns false from iOS confirmKey when focus stays on Keyboard input without advancing inputValue', async () => {
+    jest.useFakeTimers();
+    const context = setup([visible, visible, visible, hidden]);
+    const confirmResults: Array<boolean | void> = [];
+    let delivered = '';
+    context.device.typeText.mockImplementation(async (_device, _value, confirmKey) => {
+      const first = await confirmKey?.('N');
+      confirmResults.push(first);
+      const second = await confirmKey?.('Na');
+      confirmResults.push(second);
+      if (second === false) {
+        delivered = 'Na';
+        confirmResults.push(await confirmKey?.('Na'));
+      }
+      delivered = 'Native typing 1837';
+    });
+    context.page.send.mockImplementation(async () => {
+      if (context.device.typeText.mock.calls.length === 0) return pageAnswer('');
+      if (confirmResults.length === 0) {
+        delivered = 'N';
+        return pageAnswer('N');
+      }
+      return pageAnswer(delivered);
+    });
+
+    const journey = runNativeKeyboardJourney({ surface: 'ios', ...context });
+    await jest.runAllTimersAsync();
+    await journey;
+
+    expect(confirmResults).toEqual([true, false, true]);
   });
 });
