@@ -106,16 +106,6 @@ jest.mock('components/TokenLogo', () => ({
     <span aria-hidden="true" data-testid="token-logo" data-faucet={faucetId} />
   )
 }));
-let mockHidden = true;
-jest.mock('lib/miden/front/storage', () => {
-  const actual = jest.requireActual<typeof import('lib/miden/front/storage')>('lib/miden/front/storage');
-  return {
-    ...actual,
-    useStorage: () => [mockHidden, jest.fn()],
-    useNonSuspendingStorage: (key: string, fallback: unknown) =>
-      key === 'command_hide_balances' ? mockHidden : fallback
-  };
-});
 jest.mock('lib/command-ai/performance', () => {
   const actual = jest.requireActual<typeof import('lib/command-ai/performance')>('lib/command-ai/performance');
   return { ...actual, loadPerformance: jest.fn() };
@@ -199,7 +189,6 @@ jest.mock('utils/miden', () => {
 });
 
 beforeEach(() => {
-  mockHidden = true;
   mockPortfolioAssets = [];
   mockWalletDataBalances.length = 0;
   jest.clearAllMocks();
@@ -1541,7 +1530,6 @@ describe('CommandAiBar portfolio performance', () => {
   }
 
   it('answers how the portfolio performed with figures computed on the device', async () => {
-    mockHidden = false;
     jest.mocked(compileCommandPrompt).mockResolvedValueOnce(question);
     jest.mocked(loadPerformance).mockResolvedValueOnce(performance());
     renderBar();
@@ -1567,42 +1555,17 @@ describe('CommandAiBar portfolio performance', () => {
     expect(executeLocalLedgerQuery).not.toHaveBeenCalled();
   });
 
-  it('masks every figure and the chart while balances are hidden', async () => {
-    jest.mocked(compileCommandPrompt).mockResolvedValueOnce(question);
-    jest.mocked(loadPerformance).mockResolvedValueOnce(performance());
-    renderBar();
-    ask('how did my portfolio perform last month');
-    const card = await screen.findByTestId('command-ai-performance-result');
-    expect(within(card).getByTestId('command-ai-performance-change')).toHaveTextContent('commandMaskedBalance');
-    expect(card).not.toHaveTextContent('124.50');
-    expect(card).not.toHaveTextContent('510.00');
-    expect(card).not.toHaveTextContent('12.00');
-    expect(within(card).queryByTestId('command-ai-performance-chart')).not.toBeInTheDocument();
-  });
-
-  it('masks the thread summary when balances are hidden after the answer, and shows it again', async () => {
-    mockHidden = false;
+  it('keeps the performance result in the conversation summary', async () => {
     jest.mocked(compileCommandPrompt).mockResolvedValueOnce(question);
     jest.mocked(loadPerformance).mockResolvedValueOnce(performance());
     renderBar();
     ask('how did my portfolio perform last month');
     await screen.findByTestId('command-ai-performance-result');
     if (!screen.queryByTestId('command-ai-thread')) fireEvent.click(screen.getByTestId('command-ai-morph-toggle'));
-    const input = screen.getByTestId('command-ai-input');
-    expect(screen.getByTestId('command-ai-thread')).toHaveTextContent('124.50');
-
-    mockHidden = true;
-    fireEvent.change(input, { target: { value: 'a' } });
-    expect(screen.getByTestId('command-ai-thread')).toHaveTextContent('commandMaskedBalance');
-    expect(screen.getByTestId('command-ai-thread')).not.toHaveTextContent('124.50');
-
-    mockHidden = false;
-    fireEvent.change(input, { target: { value: 'b' } });
     expect(screen.getByTestId('command-ai-thread')).toHaveTextContent('124.50');
   });
 
   it('shows token amounts when no token has a USD price, and an empty state with nothing held', async () => {
-    mockHidden = false;
     jest.mocked(compileCommandPrompt).mockResolvedValueOnce(question).mockResolvedValueOnce(question);
     jest
       .mocked(loadPerformance)
@@ -1632,7 +1595,6 @@ describe('CommandAiBar portfolio performance', () => {
   });
 
   it('does not claim a priced token has no USD price when only its history is missing', async () => {
-    mockHidden = false;
     jest.mocked(compileCommandPrompt).mockResolvedValueOnce(question);
     jest.mocked(loadPerformance).mockResolvedValueOnce(
       performance({

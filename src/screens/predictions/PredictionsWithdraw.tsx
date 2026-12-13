@@ -19,7 +19,6 @@ import {
 } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
-import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
 import type { IPredictionsTransfer } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 import { PREDICTIONS_WITHDRAW3_MIN_USD } from 'lib/predictions/config';
@@ -44,7 +43,6 @@ const isActiveWithdrawTransfer = (r: IPredictionsTransfer): boolean =>
  */
 export const PredictionsWithdraw: FC = () => {
   const { t } = useTranslation();
-  const hideBalances = useHideBalances();
   const handleBack = useBackWithFallback('/markets/predictions');
 
   const { snapshot, predictionsConfig, accountPublicKey, venueClient, fundingAdapters, refreshSnapshot } =
@@ -456,7 +454,7 @@ export const PredictionsWithdraw: FC = () => {
           <span>{t('predictionsWithdrawAmountLabel')}</span>
           <span className="tabular-nums">
             {t('predictionsCashAvailableWithAmount', {
-              amount: formatPrivateAmount(formatUsdDisplay(combinedUsd, { rounding: 'down' }), hideBalances)
+              amount: formatUsdDisplay(combinedUsd, { rounding: 'down' })
             })}
           </span>
         </div>
@@ -511,7 +509,7 @@ export const PredictionsWithdraw: FC = () => {
           <div className="text-row-title font-semibold text-ink">{t('predictionsSweepPerpTitle')}</div>
           <div className="text-caption text-muted tabular-nums">
             {t('predictionsSweepPerpBody', {
-              amount: formatPrivateAmount(formatUsdDisplay(perpWithdrawableStr, { rounding: 'down' }), hideBalances)
+              amount: formatUsdDisplay(perpWithdrawableStr, { rounding: 'down' })
             })}
           </div>
           <Button

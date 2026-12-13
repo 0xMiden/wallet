@@ -4082,18 +4082,6 @@
       }
     }
   },
-  "commandHideBalances": {
-    "message": "隱藏餘額",
-    "englishSource": "Hide balances"
-  },
-  "commandShowBalances": {
-    "message": "顯示餘額",
-    "englishSource": "Show balances"
-  },
-  "commandMaskedBalance": {
-    "message": "隱藏",
-    "englishSource": "Hidden"
-  },
   "commandBalanceUnavailable": {
     "message": "餘額不可用",
     "englishSource": "Balance unavailable"
@@ -17237,10 +17225,6 @@
     "message": "Bread Wallet · 裝置本機已驗證活動",
     "englishSource": "Bread Wallet · On-device verified activity"
   },
-  "rewardsSharePrivacyWarning": {
-    "message": "隱私模式已開啟 — 匯出的卡片上將隱藏總積分。",
-    "englishSource": "Privacy mode is active — point totals are masked on the exported card."
-  },
   "rewardsShareSeasonSubtitle": {
     "message": "第 $number$ 賽季 · 剩餘 $days$ 天",
     "englishSource": "Season $number$ · $days$d remaining",
@@ -17256,21 +17240,6 @@
   "rewardsShareSubtitle": {
     "message": "僅分享您的等級與賽季連續紀錄，不包含錢包餘額或地址。",
     "englishSource": "Shares your tier and seasonal streak without wallet balances or addresses."
-  },
-  "rewardsShareSummaryMasked": {
-    "message": "Bread Wallet 第 $season$ 賽季 · $tier$等級 ($mask$ 積分)",
-    "englishSource": "Bread Wallet Season $season$ · $tier$ tier ($mask$ pts)",
-    "placeholders": {
-      "season": {
-        "content": "$1"
-      },
-      "tier": {
-        "content": "$2"
-      },
-      "mask": {
-        "content": "$3"
-      }
-    }
   },
   "rewardsShareSummaryText": {
     "message": "Bread Wallet 第 $season$ 賽季 · $tier$等級 · $points$ 積分 · 連續 $weeks$ 週",
@@ -17478,15 +17447,6 @@
       }
     }
   },
-  "rewardsTierTotalPtsMasked": {
-    "message": "$mask$ 已驗證賽季積分",
-    "englishSource": "$mask$ verified seasonal points",
-    "placeholders": {
-      "mask": {
-        "content": "$1"
-      }
-    }
-  },
   "rewardsTierUpAnnouncement": {
     "message": "已領取任務，增加 $pts$ 積分，已解鎖$tier$等級。",
     "englishSource": "Quest claimed. Plus $pts$ points. $tier$ Tier unlocked.",
@@ -17496,15 +17456,6 @@
       },
       "tier": {
         "content": "$2"
-      }
-    }
-  },
-  "rewardsTierUpAnnouncementMasked": {
-    "message": "已領取任務，已解鎖$tier$等級。",
-    "englishSource": "Quest claimed. $tier$ Tier unlocked.",
-    "placeholders": {
-      "tier": {
-        "content": "$1"
       }
     }
   },

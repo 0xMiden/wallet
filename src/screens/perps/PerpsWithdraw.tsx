@@ -9,7 +9,6 @@ import { Icon, IconName } from 'app/icons/v2';
 import { Button, ButtonVariant, Card, ErrorLine, Notice, WaveDots } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
-import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
 import { PERPS_HYPERCORE_ACTIVATION_FEE_USD, PERPS_WITHDRAW3_MIN_USD } from 'lib/perps/config';
 import { selectPerpsFundingAdapter } from 'lib/perps/funding/adapter';
 import { buildDefaultPerpsFundingAdapters } from 'lib/perps/funding/default-adapters';
@@ -30,7 +29,6 @@ import { useRefreshBurnerSnapshot } from './useRefreshBurnerSnapshot';
 export const PerpsWithdraw: FC = () => {
   const handleBack = useBackWithFallback('/markets/perps');
   const { t } = useTranslation();
-  const hideBalances = useHideBalances();
   const { snapshot, perpsConfig, accountPublicKey, exchangeClient, infoClient, refreshSnapshot } = usePerpsRuntime();
   const { hasHardwareProtector } = useHardwareProtector();
 
@@ -218,7 +216,7 @@ export const PerpsWithdraw: FC = () => {
           <span>{t('perpsWithdrawAmountLabel')}</span>
           <span className="tabular-nums">
             {t('perpsAvailableMargin', {
-              amount: formatPrivateAmount(formatUsdDisplay(withdrawableStr), hideBalances)
+              amount: formatUsdDisplay(withdrawableStr)
             })}
           </span>
         </div>
@@ -263,12 +261,12 @@ export const PerpsWithdraw: FC = () => {
         <Card surface="fill" padding="tile" className="flex flex-col gap-2">
           <div className="text-label text-ink">{t('perpsTransferPerpSpotTitle')}</div>
           <div className="text-caption text-muted tabular-nums">
-            {t('perpsSpotAvailableLabel', { amount: formatPrivateAmount(formatUsdDisplay(spotUsdcStr), hideBalances) })}
+            {t('perpsSpotAvailableLabel', { amount: formatUsdDisplay(spotUsdcStr) })}
           </div>
           <Button
             size="sm"
             variant={ButtonVariant.Secondary}
-            title={t('perpsTransferToPerpCta', { amount: formatPrivateAmount(spotUsdcStr, hideBalances) })}
+            title={t('perpsTransferToPerpCta', { amount: spotUsdcStr })}
             isLoading={transferringSpot}
             data-testid="perps-transfer-spot-to-perp"
             onClick={() => void handleSpotToPerp()}

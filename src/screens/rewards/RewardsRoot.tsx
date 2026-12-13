@@ -55,7 +55,6 @@ import { RewardsTiersTab } from './RewardsTiersTab';
 import { SeasonRecapDrawer } from './SeasonRecapDrawer';
 import { SeasonShareDrawer } from './SeasonShareCard';
 import { formatRewardsPoints, useRewardsFeeVisibility } from './tier-styles';
-import { useRewardsPrivacyHidden } from './useRewardsPrivacyHidden';
 import { useRewardsSeason } from './useRewardsSeason';
 
 const VALID_TABS = new Set<RewardsTab>(['overview', 'quests', 'tiers', 'badges']);
@@ -101,7 +100,6 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
     network.id === MIDEN_NETWORK_NAME.MAINNET &&
     !hasCustomEndpointOverride(getActiveOverride()) &&
     rewardsConfig?.enabled !== false;
-  const privacyHidden = useRewardsPrivacyHidden();
   const feeVisibility = useRewardsFeeVisibility();
 
   const isHydrated = useRewardsStore(s => s.isHydrated);
@@ -161,16 +159,12 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
   const queuedClaimsRef = useRef<Map<number, QueuedQuestClaim>>(new Map());
   const timersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const liveAnnouncement = lastClaimAnnouncement
-    ? privacyHidden
-      ? lastClaimAnnouncement.upgradedTier
-        ? t('rewardsTierUpAnnouncementMasked', { tier: lastClaimAnnouncement.tierLabel })
-        : t('rewardsQuestClaimSuccess')
-      : lastClaimAnnouncement.upgradedTier
-        ? t('rewardsTierUpAnnouncement', {
-            pts: formatRewardsPoints(lastClaimAnnouncement.pointsAwarded),
-            tier: lastClaimAnnouncement.tierLabel
-          })
-        : t('rewardsQuestClaimAnnouncement', { pts: formatRewardsPoints(lastClaimAnnouncement.pointsAwarded) })
+    ? lastClaimAnnouncement.upgradedTier
+      ? t('rewardsTierUpAnnouncement', {
+          pts: formatRewardsPoints(lastClaimAnnouncement.pointsAwarded),
+          tier: lastClaimAnnouncement.tierLabel
+        })
+      : t('rewardsQuestClaimAnnouncement', { pts: formatRewardsPoints(lastClaimAnnouncement.pointsAwarded) })
     : '';
 
   const clearTimer = useCallback((key: string) => {
@@ -671,7 +665,6 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
               receipts={projectedReceipts}
               quests={projectedQuests}
               pending={projectedPending}
-              privacyHidden={privacyHidden}
               isMainnet={isMainnet}
               claimingKeys={visibleClaimingKeys}
               recentlyClaimedKeys={recentlyClaimedKeys}
@@ -699,7 +692,6 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
               effectiveFeeTierId={projectedFeeTierId}
               carryoverTierId={currentState?.carryoverTierId ?? null}
               totalPoints={currentState?.totalPoints ?? 0}
-              privacyHidden={privacyHidden}
               isMainnet={isMainnet}
               feeVisibility={feeVisibility}
             />
@@ -713,10 +705,9 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
         showLedgerCounter={tab === 'quests'}
         totalPoints={currentState?.totalPoints ?? null}
         sessionDeltaPoints={sessionDeltaPoints}
-        privacyHidden={privacyHidden}
       />
 
-      <QuestCelebrationPortal bursts={bursts} privacyHidden={privacyHidden} />
+      <QuestCelebrationPortal bursts={bursts} />
 
       <RewardsRulesDrawer
         open={rulesOpen}
@@ -727,24 +718,14 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
         eligible={isMainnet}
       />
 
-      <SeasonShareDrawer
-        open={shareOpen}
-        onOpenChange={setShareOpen}
-        state={visibleState}
-        privacyHidden={privacyHidden}
-      />
+      <SeasonShareDrawer open={shareOpen} onOpenChange={setShareOpen} state={visibleState} />
 
-      <PointsReceiptDrawer
-        receipt={selectedReceipt}
-        onClose={() => setSelectedReceipt(null)}
-        privacyHidden={privacyHidden}
-      />
+      <PointsReceiptDrawer receipt={selectedReceipt} onClose={() => setSelectedReceipt(null)} />
 
       <SeasonRecapDrawer
         archive={unseenArchive}
         open={Boolean(unseenArchive)}
         onDismiss={handleDismissRecap}
-        privacyHidden={privacyHidden}
         isMainnet={isMainnet}
         feeVisibility={feeVisibility}
       />

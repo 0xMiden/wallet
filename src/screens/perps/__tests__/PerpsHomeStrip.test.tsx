@@ -1,9 +1,7 @@
 import React from 'react';
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 
-import { HIDE_BALANCES_STORAGE_KEY } from 'lib/markets/hooks';
-import { preloadStorage, putToStorage } from 'lib/miden/front/storage';
 import { usePerpsStore } from 'lib/perps/store';
 import type { PerpsBurnerAccountSnapshot } from 'lib/perps/types';
 import { navigate } from 'lib/woozie';
@@ -54,10 +52,8 @@ const SNAP: PerpsBurnerAccountSnapshot = {
 };
 
 describe('PerpsHomeStrip', () => {
-  beforeEach(async () => {
+  beforeEach(() => {
     jest.clearAllMocks();
-    await putToStorage(HIDE_BALANCES_STORAGE_KEY, false);
-    await preloadStorage([HIDE_BALANCES_STORAGE_KEY]);
     usePerpsStore.setState({ loaded: false, hasAnyExposure: false, totalExposureUsd: 0, burnerSnapshots: {} });
   });
 
@@ -90,7 +86,7 @@ describe('PerpsHomeStrip', () => {
     expect(navigate).toHaveBeenCalledWith('/perps');
   });
 
-  it('groups signed PnL while visible and removes amounts and sign styling while hidden', async () => {
+  it('groups signed PnL', () => {
     const clearinghouse = SNAP.clearinghouse!;
     const row = clearinghouse.assetPositions[0]!;
     usePerpsStore.setState({
@@ -112,12 +108,6 @@ describe('PerpsHomeStrip', () => {
     const strip = screen.getByTestId('perps-home-strip');
     expect(strip).toHaveTextContent('$1,540.25');
     expect(strip).toHaveTextContent('+$1,030.50');
-
-    await act(() => putToStorage(HIDE_BALANCES_STORAGE_KEY, true));
-
-    expect(strip).not.toHaveTextContent('$1,540.25');
-    expect(strip).not.toHaveTextContent('+$1,030.50');
-    expect(strip.querySelector('[title], .text-positive-tint-ink, .text-negative-tint-ink')).toBeNull();
   });
 
   it.each([

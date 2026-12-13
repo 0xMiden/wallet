@@ -4082,18 +4082,6 @@
       }
     }
   },
-  "commandHideBalances": {
-    "message": "Приховати залишки",
-    "englishSource": "Hide balances"
-  },
-  "commandShowBalances": {
-    "message": "Показати залишки",
-    "englishSource": "Show balances"
-  },
-  "commandMaskedBalance": {
-    "message": "Приховано",
-    "englishSource": "Hidden"
-  },
   "commandBalanceUnavailable": {
     "message": "Баланс недоступний",
     "englishSource": "Balance unavailable"
@@ -17239,10 +17227,6 @@
     "message": "Bread Wallet · Перевірено на пристрої",
     "englishSource": "Bread Wallet · On-device verified activity"
   },
-  "rewardsSharePrivacyWarning": {
-    "message": "Увімкнено режим конфіденційності — сума балів на експортованій картці прихована.",
-    "englishSource": "Privacy mode is active — point totals are masked on the exported card."
-  },
   "rewardsShareSeasonSubtitle": {
     "message": "Сезон $number$ · залиш. $days$д",
     "englishSource": "Season $number$ · $days$d remaining",
@@ -17258,21 +17242,6 @@
   "rewardsShareSubtitle": {
     "message": "Показує ваш рівень і сезонну серію без балансів та адрес гаманця.",
     "englishSource": "Shares your tier and seasonal streak without wallet balances or addresses."
-  },
-  "rewardsShareSummaryMasked": {
-    "message": "Bread Wallet · Сезон $season$ · Рівень «$tier$» ($mask$ б.)",
-    "englishSource": "Bread Wallet Season $season$ · $tier$ tier ($mask$ pts)",
-    "placeholders": {
-      "season": {
-        "content": "$1"
-      },
-      "tier": {
-        "content": "$2"
-      },
-      "mask": {
-        "content": "$3"
-      }
-    }
   },
   "rewardsShareSummaryText": {
     "message": "Bread Wallet · Сезон $season$ · Рівень «$tier$» · $points$ б. · серія $weeks$ тиж.",
@@ -17480,15 +17449,6 @@
       }
     }
   },
-  "rewardsTierTotalPtsMasked": {
-    "message": "Підтверджено сезонних балів: $mask$",
-    "englishSource": "$mask$ verified seasonal points",
-    "placeholders": {
-      "mask": {
-        "content": "$1"
-      }
-    }
-  },
   "rewardsTierUpAnnouncement": {
     "message": "Винагороду за квест отримано. Плюс $pts$ б. Відкрито рівень «$tier$».",
     "englishSource": "Quest claimed. Plus $pts$ points. $tier$ Tier unlocked.",
@@ -17498,15 +17458,6 @@
       },
       "tier": {
         "content": "$2"
-      }
-    }
-  },
-  "rewardsTierUpAnnouncementMasked": {
-    "message": "Винагороду за квест отримано. Відкрито рівень «$tier$».",
-    "englishSource": "Quest claimed. $tier$ Tier unlocked.",
-    "placeholders": {
-      "tier": {
-        "content": "$1"
       }
     }
   },

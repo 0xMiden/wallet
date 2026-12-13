@@ -4083,18 +4083,6 @@
       }
     }
   },
-  "commandHideBalances": {
-    "message": "Ukryj salda",
-    "englishSource": "Hide balances"
-  },
-  "commandShowBalances": {
-    "message": "Pokaż salda",
-    "englishSource": "Show balances"
-  },
-  "commandMaskedBalance": {
-    "message": "Ukryte",
-    "englishSource": "Hidden"
-  },
   "commandBalanceUnavailable": {
     "message": "Saldo niedostępne",
     "englishSource": "Balance unavailable"
@@ -17242,10 +17230,6 @@
     "message": "Bread Wallet · Aktywność zweryfikowana na urządzeniu",
     "englishSource": "Bread Wallet · On-device verified activity"
   },
-  "rewardsSharePrivacyWarning": {
-    "message": "Tryb prywatności jest aktywny — łączna liczba punktów na eksportowanej karcie jest ukryta.",
-    "englishSource": "Privacy mode is active — point totals are masked on the exported card."
-  },
   "rewardsShareSeasonSubtitle": {
     "message": "Sezon $number$ · pozostało $days$ d.",
     "englishSource": "Season $number$ · $days$d remaining",
@@ -17261,21 +17245,6 @@
   "rewardsShareSubtitle": {
     "message": "Udostępnia Twój poziom i serię sezonową bez ujawniania sald ani adresów portfela.",
     "englishSource": "Shares your tier and seasonal streak without wallet balances or addresses."
-  },
-  "rewardsShareSummaryMasked": {
-    "message": "Bread Wallet Sezon $season$ · Poziom $tier$ ($mask$ pkt)",
-    "englishSource": "Bread Wallet Season $season$ · $tier$ tier ($mask$ pts)",
-    "placeholders": {
-      "season": {
-        "content": "$1"
-      },
-      "tier": {
-        "content": "$2"
-      },
-      "mask": {
-        "content": "$3"
-      }
-    }
   },
   "rewardsShareSummaryText": {
     "message": "Bread Wallet Sezon $season$ · Poziom $tier$ · $points$ pkt · seria $weeks$ tyg.",
@@ -17483,15 +17452,6 @@
       }
     }
   },
-  "rewardsTierTotalPtsMasked": {
-    "message": "Zweryfikowane punkty sezonowe: $mask$",
-    "englishSource": "$mask$ verified seasonal points",
-    "placeholders": {
-      "mask": {
-        "content": "$1"
-      }
-    }
-  },
   "rewardsTierUpAnnouncement": {
     "message": "Zadanie odebrane. Plus $pts$ pkt. Odblokowano poziom $tier$.",
     "englishSource": "Quest claimed. Plus $pts$ points. $tier$ Tier unlocked.",
@@ -17501,15 +17461,6 @@
       },
       "tier": {
         "content": "$2"
-      }
-    }
-  },
-  "rewardsTierUpAnnouncementMasked": {
-    "message": "Zadanie odebrane. Odblokowano poziom $tier$.",
-    "englishSource": "Quest claimed. $tier$ Tier unlocked.",
-    "placeholders": {
-      "tier": {
-        "content": "$1"
       }
     }
   },

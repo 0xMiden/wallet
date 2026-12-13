@@ -39,7 +39,6 @@ function mockRewardsAccountIdentity(accounts: readonly string[]): string {
 
 let mockNetworkId = 'mainnet';
 let mockCommandMode = false;
-let mockPrivacyHidden = false;
 let mockPerpsMaxBps = 0;
 let mockPredictionsMaxBps = 0;
 let mockObsidianOmitsBuilder = false;
@@ -92,10 +91,6 @@ jest.mock('components/flow/FlowPresentation', () => ({
   useCommandWorkbenchSlots: () => null,
   useRegisterCommandFlowBack: jest.fn(),
   useRegisterCommandFlowTitle: jest.fn()
-}));
-
-jest.mock('../useRewardsPrivacyHidden', () => ({
-  useRewardsPrivacyHidden: () => mockPrivacyHidden
 }));
 
 jest.mock('app/pages/MyBadges', () => ({
@@ -382,7 +377,6 @@ function seedStore(
 beforeEach(() => {
   mockNetworkId = 'mainnet';
   mockCommandMode = false;
-  mockPrivacyHidden = false;
   mockMobilePlatform = false;
   mockPerpsMaxBps = 0;
   mockPredictionsMaxBps = 0;
@@ -585,7 +579,7 @@ describe('RewardsRoot & satellite components', () => {
     expect(feeSection).toHaveTextContent('rewardsRulesFeePredictionsLine(bps=3.0)');
   });
 
-  it('claims quests, navigates deep links, toggles notifications, inspects receipts, and masks privacy', async () => {
+  it('claims quests, navigates deep links, toggles notifications, inspects receipts', async () => {
     seedStore({ receipts: makeReceipts(8) });
     mockCommandMode = true;
     render(<RewardsRoot />);
@@ -622,20 +616,18 @@ describe('RewardsRoot & satellite components', () => {
     expect(setNotifSpy).toHaveBeenCalledWith(false);
   });
 
-  it('shows non-mainnet notice and respects privacy masking on hero & ShareCard Canvas2D', async () => {
+  it('shows the non-mainnet notice and handles ShareCard actions', async () => {
     mockNetworkId = 'testnet';
-    mockPrivacyHidden = true;
     mockPerpsMaxBps = 5;
     mockPredictionsMaxBps = 3;
     seedStore();
     render(<RewardsRoot />);
 
     expect(screen.getByTestId('rewards-mainnet-notice')).toBeInTheDocument();
-    expect(screen.getByTestId('rewards-total-points')).toHaveTextContent('••••');
+    expect(screen.getByTestId('rewards-total-points')).toHaveTextContent(/^0$/);
 
     fireEvent.click(screen.getByTestId('rewards-share-trigger'));
     expect(screen.getByTestId('rewards-share-drawer')).toBeInTheDocument();
-    expect(screen.getByTestId('rewards-share-privacy-notice')).toBeInTheDocument();
 
     // Missing clipboard on non-supporting environment surfaces negative notice (no fake success)
     Object.assign(navigator, { clipboard: undefined });
@@ -1222,7 +1214,7 @@ describe('RewardsRoot & satellite components', () => {
     expect(banner.textContent).not.toContain('rewardsTierUpShieldPlural');
   });
 
-  it('celebrates quest claim with hold-in-place, portal burst, tier-up banner (0 bps silent), privacy redaction, and clean unmount timers', async () => {
+  it('celebrates quest claim with hold-in-place, portal burst, tier-up banner (0 bps silent), and clean unmount timers', async () => {
     jest.useFakeTimers();
     const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
     const setTimeoutSpy = jest.spyOn(globalThis, 'setTimeout');
@@ -1334,37 +1326,7 @@ describe('RewardsRoot & satellite components', () => {
     }
   });
 
-  it('keeps privacy masking intact across live announcement & Share under privacyHidden', async () => {
-    mockPrivacyHidden = true;
-    seedStore({
-      state: makeState({ totalPoints: 2425, tierId: 'bronze', feeTierId: 'bronze', carryoverTierId: null })
-    });
-    mockClaimQuest.mockImplementationOnce(async () => {
-      useRewardsStore.setState(prev => ({
-        ...prev,
-        state: prev.state ? { ...prev.state, totalPoints: 2525, tierId: 'silver', feeTierId: 'silver' } : null,
-        quests: prev.quests.map(q => (q.id === 'pioneer-first-swap' ? { ...q, claimed: true } : q))
-      }));
-      return true;
-    });
-
-    render(<RewardsRoot />);
-    await act(async () => {
-      fireEvent.click(screen.getByTestId('rewards-claim-quest-pioneer-first-swap'));
-    });
-
-    expect(screen.getByTestId('rewards-total-points')).toHaveTextContent('••••');
-    expect(screen.getByTestId('rewards-tier-progress')).not.toHaveAttribute('aria-valuenow');
-    expect(screen.getByTestId('rewards-tier-progress')).not.toHaveAttribute('role', 'progressbar');
-    expect(screen.getByTestId('rewards-tier-progress')).not.toHaveAttribute('data-percent');
-    expect(screen.getByTestId('rewards-float-pts-pioneer-first-swap')).toHaveTextContent('rewardsQuestClaimed');
-    expect(screen.getByTestId('rewards-celebration-live')).toHaveTextContent(
-      'rewardsTierUpAnnouncementMasked(tier=Silver)'
-    );
-    expect(screen.getByTestId('rewards-celebration-live').textContent).not.toContain('100');
-  });
-
-  it('exports populated Rewards data according to the current privacy setting', async () => {
+  it('exports Rewards stats without wallet, USD, or fee data', async () => {
     const privateAddress = '0xabcdef0123456789abcdef0123456789abcdef01';
     const privateUsd = '9876.54';
     const privateFee = '4321.09';
@@ -1404,7 +1366,7 @@ describe('RewardsRoot & satellite components', () => {
     Object.assign(navigator, { clipboard: { writeText } });
 
     try {
-      const { rerender } = render(<RewardsRoot />);
+      render(<RewardsRoot />);
       fireEvent.click(screen.getByTestId('rewards-share-trigger'));
       await act(async () => {
         fireEvent.click(screen.getByTestId('rewards-share-copy-btn'));
@@ -1419,63 +1381,10 @@ describe('RewardsRoot & satellite components', () => {
         expect(visibleSummary).not.toContain(sensitiveValue);
         expect(visibleCanvasText).not.toContain(sensitiveValue);
       }
-
-      writeText.mockClear();
-      fillText.mockClear();
-      mockPrivacyHidden = true;
-      rerender(<RewardsRoot />);
-      await act(async () => {
-        fireEvent.click(screen.getByTestId('rewards-share-copy-btn'));
-      });
-
-      expect(writeText).toHaveBeenCalledTimes(1);
-      const maskedSummary = writeText.mock.calls[0]?.[0] ?? '';
-      const maskedCanvasText = fillText.mock.calls.map(([text]) => String(text)).join(' ');
-      expect(maskedSummary).toContain('mask=••••');
-      expect(maskedSummary).not.toContain('123,456');
-      expect(maskedCanvasText).toContain('••••');
-      expect(maskedCanvasText).not.toContain('123,456');
-      for (const sensitiveValue of [privateAddress, privateUsd, privateFee]) {
-        expect(maskedSummary).not.toContain(sensitiveValue);
-        expect(maskedCanvasText).not.toContain(sensitiveValue);
-      }
     } finally {
-      mockPrivacyHidden = false;
       Object.assign(navigator, { clipboard: previousClipboard });
       getContextSpy.mockRestore();
     }
-  });
-
-  it('re-masks live announcement and removes visible delta immediately when privacy turns on', async () => {
-    mockPrivacyHidden = false;
-    seedStore({
-      state: makeState({ totalPoints: 2425, tierId: 'bronze', feeTierId: 'bronze', carryoverTierId: null })
-    });
-    mockClaimQuest.mockImplementationOnce(async () => {
-      useRewardsStore.setState(prev => ({
-        ...prev,
-        state: prev.state ? { ...prev.state, totalPoints: 2525, tierId: 'silver', feeTierId: 'silver' } : null,
-        quests: prev.quests.map(q => (q.id === 'pioneer-first-swap' ? { ...q, claimed: true } : q))
-      }));
-      return true;
-    });
-
-    const { rerender } = render(<RewardsRoot />);
-    await act(async () => {
-      fireEvent.click(screen.getByTestId('rewards-claim-quest-pioneer-first-swap'));
-    });
-
-    expect(screen.getByTestId('rewards-points-delta')).toHaveTextContent('rewardsReceiptPlusPts(pts=100)');
-    expect(screen.getByTestId('rewards-celebration-live').textContent).toContain('100');
-
-    mockPrivacyHidden = true;
-    rerender(<RewardsRoot />);
-
-    expect(screen.queryByTestId('rewards-points-delta')).not.toBeInTheDocument();
-    expect(screen.getByTestId('rewards-celebration-live')).toHaveTextContent(
-      'rewardsTierUpAnnouncementMasked(tier=Silver)'
-    );
-    expect(screen.getByTestId('rewards-celebration-live').textContent).not.toContain('100');
   });
 
   it('exercises claim failure, non-tier-up claim, receipt expand, pending list, empty quests, recap dismiss, and home/arcade strips', async () => {
@@ -1757,18 +1666,17 @@ describe('RewardsRoot & satellite components', () => {
       const recapCloseButtons = screen.getAllByTestId('mock-drawer-close');
       fireEvent.click(recapCloseButtons[recapCloseButtons.length - 1]!);
 
-      // Open wash-penalty receipt -> verify drawer + close via onOpenChange(false) -> open miden-name under privacyHidden
+      // Open and close the wash-penalty and Miden Name receipts.
       fireEvent.click(screen.getByTestId('rewards-receipt-row-wash-1'));
       expect(screen.getByTestId('rewards-receipt-drawer')).toBeInTheDocument();
       expect(screen.getByTestId('rewards-receipt-drawer')).toHaveTextContent('rewardsReasonWashPenalty');
       fireEvent.click(screen.getAllByTestId('mock-drawer-close')[0]!);
       expect(screen.queryByTestId('rewards-receipt-drawer')).toBeNull();
 
-      mockPrivacyHidden = true;
       rerender(<RewardsRoot initialTab="overview" />);
-      expect(screen.getByTestId('rewards-fees-saved-card')).toHaveTextContent('••••');
+      expect(screen.getByTestId('rewards-fees-saved-card')).toHaveTextContent('$25.00');
       fireEvent.click(screen.getByTestId('rewards-receipt-row-mname-1'));
-      expect(screen.getByTestId('rewards-receipt-drawer')).toHaveTextContent('••••');
+      expect(screen.getByTestId('rewards-receipt-credited')).toHaveTextContent('50');
       fireEvent.click(screen.getAllByTestId('mock-drawer-close')[0]!);
 
       // Tier-up banner accumulation, ceiling-reset stage animation, hover pause, dismiss, and reduced-motion branch
@@ -1937,7 +1845,7 @@ describe('RewardsRoot & satellite components', () => {
       expect(screen.getByTestId('rewards-quests-tab').querySelector('[data-celebrating="true"]')).toBeNull();
       expect(screen.getByTestId('rewards-claim-feedback')).toHaveTextContent('rewardsQuestClaimSuccess');
 
-      // HomeStrip null state, plural claimable, privacyHidden, streak-active & ArcadeQuestStrip unhydrated branches
+      // HomeStrip null state, plural claimable, streak-active & ArcadeQuestStrip unhydrated branches
       act(() => {
         seedStore({ state: null, quests: [] });
       });
@@ -1962,7 +1870,6 @@ describe('RewardsRoot & satellite components', () => {
       rerender(<RewardsHomeStrip />);
       expect(screen.getByTestId('rewards-home-strip')).toHaveTextContent('rewardsHomeStripClaimablePlural');
 
-      mockPrivacyHidden = false;
       act(() => {
         seedStore({
           state: makeState({ streak: { ...makeState().streak, currentWeeks: 4 } }),
@@ -1976,7 +1883,6 @@ describe('RewardsRoot & satellite components', () => {
     } finally {
       mockReduceMotion = false;
       mockDesktopPlatform = false;
-      mockPrivacyHidden = false;
       mockPerpsMaxBps = 0;
       mockPredictionsMaxBps = 0;
       HTMLCanvasElement.prototype.getContext = origGetContext;

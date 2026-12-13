@@ -8,7 +8,6 @@ import { buildPredictionsPrefsStorageKey, usePredictionsStore } from 'lib/predic
 import { WalletStatus } from 'lib/shared/types';
 import { HistoryAction, navigate } from 'lib/woozie';
 
-import { seedPredictionsBalancePrivacy } from '../../../../test/fixtures/predictions-screen-storage';
 import { PredictionsDeposit } from '../PredictionsDeposit';
 import { PredictionsWithdraw } from '../PredictionsWithdraw';
 
@@ -171,9 +170,8 @@ const PREFS_SCOPE = { accountPublicKey: 'mid1acct', networkScope: 'testnet' };
 const PREFS_KEY = buildPredictionsPrefsStorageKey(PREFS_SCOPE.accountPublicKey, PREFS_SCOPE.networkScope);
 
 describe('PredictionsDeposit & PredictionsWithdraw', () => {
-  beforeEach(async () => {
+  beforeEach(() => {
     jest.clearAllMocks();
-    await seedPredictionsBalancePrivacy();
     mockHasHardwareProtector = true;
     mockTransferRows = [];
     mockListTransfersImpl = null;

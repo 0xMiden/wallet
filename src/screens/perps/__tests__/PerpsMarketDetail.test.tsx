@@ -3,12 +3,10 @@ import React from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
-import { HIDE_BALANCES_STORAGE_KEY } from 'lib/markets/hooks';
 import { resolveWatchlistEntries } from 'lib/markets/selectors';
 import { EMPTY_METRIC_DASH } from 'lib/markets/sparkline';
 import { buildWatchlistStorageKey, useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
 import { encryptAndSaveMany } from 'lib/miden/back/safe-storage';
-import { preloadStorage, putToStorage } from 'lib/miden/front/storage';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { usePerpsStore } from 'lib/perps/store';
 import type { CandleBar, CandleInterval, L2BookSnapshot, PerpsMarket } from 'lib/perps/types';
@@ -220,10 +218,8 @@ describe('PerpsMarketDetail', () => {
     await encryptAndSaveMany([['vault_check', true]], key);
   });
 
-  beforeEach(async () => {
+  beforeEach(() => {
     jest.clearAllMocks();
-    await putToStorage(HIDE_BALANCES_STORAGE_KEY, false);
-    await preloadStorage([HIDE_BALANCES_STORAGE_KEY]);
     mockAlertRoute = { pathname: '', search: '' };
     setWideViewport(false);
     mockRuntime.closeOnly = false;
@@ -286,21 +282,12 @@ describe('PerpsMarketDetail', () => {
     }
   });
 
-  it('groups position PnL and masks the position amounts when balances are hidden', async () => {
+  it('groups position PnL and displays position amounts', () => {
     setOpenPosition('0.016');
     render(<PerpsMarketDetail coin="BTC" />);
     const position = within(screen.getByTestId('perps-market-open-position-card'));
     expect(position.getByText('$1,540.25')).toBeVisible();
     expect(position.getByText('+$1,030.50')).toBeVisible();
-
-    try {
-      await act(() => putToStorage(HIDE_BALANCES_STORAGE_KEY, true));
-      expect(position.getAllByText('••••••')).toHaveLength(2);
-      expect(position.queryByText('$1,540.25')).not.toBeInTheDocument();
-      expect(position.queryByText('+$1,030.50')).not.toBeInTheDocument();
-    } finally {
-      await act(() => putToStorage(HIDE_BALANCES_STORAGE_KEY, false));
-    }
   });
 
   it.each(['NaN', 'Infinity', '0'])('omits the market position banner for invalid size %s', async szi => {

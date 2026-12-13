@@ -6,15 +6,14 @@ import { DetailCard, DetailRow } from 'components/ui/DetailCard';
 import type { IRewardsReceipt } from 'lib/rewards/types';
 import { Drawer, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle } from 'lib/ui/drawer';
 
-import { PRIVACY_MASK, formatRewardsPoints, receiptReasonKey, verticalTitleKey } from './tier-styles';
+import { formatRewardsPoints, receiptReasonKey, verticalTitleKey } from './tier-styles';
 
 export interface PointsReceiptDrawerProps {
   receipt: IRewardsReceipt | null;
   onClose: () => void;
-  privacyHidden: boolean;
 }
 
-export const PointsReceiptDrawer: React.FC<PointsReceiptDrawerProps> = ({ receipt, onClose, privacyHidden }) => {
+export const PointsReceiptDrawer: React.FC<PointsReceiptDrawerProps> = ({ receipt, onClose }) => {
   const { t } = useTranslation();
 
   return (
@@ -35,16 +34,12 @@ export const PointsReceiptDrawer: React.FC<PointsReceiptDrawerProps> = ({ receip
             <DetailCard>
               <DetailRow label={t('rewardsReceiptCreditedLabel')}>
                 <span className="tabular-nums text-positive-ink" data-testid="rewards-receipt-credited">
-                  {privacyHidden
-                    ? PRIVACY_MASK
-                    : t('rewardsReceiptPlusPts', { pts: formatRewardsPoints(receipt.creditedPoints) })}
+                  {t('rewardsReceiptPlusPts', { pts: formatRewardsPoints(receipt.creditedPoints) })}
                 </span>
               </DetailRow>
               <DetailRow label={t('rewardsReceiptBaseLabel')}>
                 <span className="tabular-nums">
-                  {privacyHidden
-                    ? PRIVACY_MASK
-                    : t('rewardsReceiptPtsCount', { pts: formatRewardsPoints(receipt.rawPoints) })}
+                  {t('rewardsReceiptPtsCount', { pts: formatRewardsPoints(receipt.rawPoints) })}
                 </span>
               </DetailRow>
               <DetailRow label={t('rewardsReceiptDateLabel')}>{receipt.utcDay}</DetailRow>

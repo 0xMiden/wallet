@@ -23,7 +23,6 @@ import {
 } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
-import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
 import { useKeyboardOpen } from 'lib/mobile/keyboard-inset';
 import type { HyperliquidOrderGrouping, HyperliquidWireOrderType } from 'lib/perps/canonicalize';
 import { PERPS_MIN_ORDER_NOTIONAL_USD } from 'lib/perps/config';
@@ -108,7 +107,6 @@ export interface PerpsOrderEntryProps {
 export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
   const handleBack = useBackWithFallback('/markets/perps');
   const { t } = useTranslation();
-  const hideBalances = useHideBalances();
   const location = useLocation();
   const commandDrafts = useOptionalCommandDrafts();
   const perpsDraft = commandDrafts?.readDraft('perps');
@@ -887,7 +885,7 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
           <span>{t('perpsSizeLabel', { coin })}</span>
           <span className="tabular-nums">
             {t('perpsAvailableMargin', {
-              amount: formatPrivateAmount(formatUsdDisplay(availableMarginNum), hideBalances)
+              amount: formatUsdDisplay(availableMarginNum)
             })}
           </span>
         </div>

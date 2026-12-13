@@ -22,7 +22,6 @@ jest.mock('react-i18next', () => ({
 let mockEarned: string[] = [];
 let mockUnreadBadges = false;
 let mockPublicKey = '0x1234567890123456789012345678901234567890';
-let mockPrivacyHidden = false;
 let mockNetworkId = 'testnet';
 let mockMeCustomOverride = false;
 let mockMeRewardsEnabled: boolean | null = null;
@@ -60,9 +59,6 @@ jest.mock('lib/badges/useWalletBadges', () => ({
   useWalletBadges: () => mockEarned,
   useHasUnreadBadges: () => mockUnreadBadges
 }));
-jest.mock('screens/rewards/useRewardsPrivacyHidden', () => ({
-  useRewardsPrivacyHidden: () => mockPrivacyHidden
-}));
 jest.mock('./Settings', () => ({
   __esModule: true,
   default: () => <div data-testid="original-settings" />
@@ -85,7 +81,6 @@ jest.mock('lib/woozie', () => ({
 afterEach(() => {
   mockEarned = [];
   mockUnreadBadges = false;
-  mockPrivacyHidden = false;
   mockNetworkId = 'testnet';
   mockMeCustomOverride = false;
   mockMeRewardsEnabled = null;
@@ -102,7 +97,7 @@ it('shows a standard Profile tab header and keeps the account identity without a
   expect(screen.queryByRole('button', { name: 'close' })).not.toBeInTheDocument();
 });
 
-it('hides Seasonal Rewards while unhydrated or ineligible, puts it before My badges when eligible, and masks privacy', () => {
+it('hides Seasonal Rewards while unhydrated or ineligible, puts it before My badges when eligible', () => {
   mockNetworkId = 'mainnet';
   const { rerender } = render(<Me />);
   expect(screen.queryByTestId('me-rewards-preview')).toBeNull();
@@ -126,12 +121,6 @@ it('hides Seasonal Rewards while unhydrated or ineligible, puts it before My bad
   expect(rewards.compareDocumentPosition(badges) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(badges.compareDocumentPosition(settings) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
-  mockPrivacyHidden = true;
-  rerender(<Me />);
-  expect(screen.getByTestId('me-rewards-points')).toHaveTextContent('••••');
-  expect(screen.getByRole('progressbar', { name: 'rewardsTitle' })).toHaveAttribute('aria-valuenow', '0');
-
-  mockPrivacyHidden = false;
   mockNetworkId = 'testnet';
   rerender(<Me />);
   expect(screen.queryByTestId('me-rewards-preview')).toBeNull();

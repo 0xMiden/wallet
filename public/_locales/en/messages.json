@@ -4082,18 +4082,6 @@
       }
     }
   },
-  "commandHideBalances": {
-    "message": "Hide balances",
-    "englishSource": "Hide balances"
-  },
-  "commandShowBalances": {
-    "message": "Show balances",
-    "englishSource": "Show balances"
-  },
-  "commandMaskedBalance": {
-    "message": "Hidden",
-    "englishSource": "Hidden"
-  },
   "commandBalanceUnavailable": {
     "message": "Balance unavailable",
     "englishSource": "Balance unavailable"
@@ -17237,10 +17225,6 @@
     "message": "Bread Wallet · On-device verified activity",
     "englishSource": "Bread Wallet · On-device verified activity"
   },
-  "rewardsSharePrivacyWarning": {
-    "message": "Privacy mode is active — point totals are masked on the exported card.",
-    "englishSource": "Privacy mode is active — point totals are masked on the exported card."
-  },
   "rewardsShareSeasonSubtitle": {
     "message": "Season $number$ · $days$d remaining",
     "englishSource": "Season $number$ · $days$d remaining",
@@ -17256,21 +17240,6 @@
   "rewardsShareSubtitle": {
     "message": "Shares your tier and seasonal streak without wallet balances or addresses.",
     "englishSource": "Shares your tier and seasonal streak without wallet balances or addresses."
-  },
-  "rewardsShareSummaryMasked": {
-    "message": "Bread Wallet Season $season$ · $tier$ tier ($mask$ pts)",
-    "englishSource": "Bread Wallet Season $season$ · $tier$ tier ($mask$ pts)",
-    "placeholders": {
-      "season": {
-        "content": "$1"
-      },
-      "tier": {
-        "content": "$2"
-      },
-      "mask": {
-        "content": "$3"
-      }
-    }
   },
   "rewardsShareSummaryText": {
     "message": "Bread Wallet Season $season$ · $tier$ tier · $points$ pts · $weeks$w streak",
@@ -17478,15 +17447,6 @@
       }
     }
   },
-  "rewardsTierTotalPtsMasked": {
-    "message": "$mask$ verified seasonal points",
-    "englishSource": "$mask$ verified seasonal points",
-    "placeholders": {
-      "mask": {
-        "content": "$1"
-      }
-    }
-  },
   "rewardsTierUpAnnouncement": {
     "message": "Quest claimed. Plus $pts$ points. $tier$ Tier unlocked.",
     "englishSource": "Quest claimed. Plus $pts$ points. $tier$ Tier unlocked.",
@@ -17496,15 +17456,6 @@
       },
       "tier": {
         "content": "$2"
-      }
-    }
-  },
-  "rewardsTierUpAnnouncementMasked": {
-    "message": "Quest claimed. $tier$ Tier unlocked.",
-    "englishSource": "Quest claimed. $tier$ Tier unlocked.",
-    "placeholders": {
-      "tier": {
-        "content": "$1"
       }
     }
   },

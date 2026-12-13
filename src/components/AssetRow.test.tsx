@@ -479,19 +479,6 @@ describe('AssetRow', () => {
     render(<AssetRowDefault asset={makeAsset()} tokenPrices={tokenPrices} data-testid="default-row" />);
     expect(screen.getByTestId('default-row')).toBeInTheDocument();
   });
-  it('redacts known token and fiat amounts until balances are revealed', () => {
-    const asset = makeAsset();
-    const { rerender } = render(<AssetRow asset={asset} tokenPrices={tokenPrices} hideBalances />);
-
-    expect(screen.getByTestId('row-amount').textContent).toBe('••••••');
-    expect(screen.getByTestId('row-price').textContent).toBe('••••••');
-
-    rerender(<AssetRow asset={asset} tokenPrices={tokenPrices} hideBalances={false} />);
-
-    expect(screen.getByTestId('row-amount')).toHaveTextContent('2.00 BTC');
-    expect(screen.getByTestId('row-price')).toHaveTextContent('$200.00');
-  });
-
   // An unresolved faucet's `decimals` are the placeholder's guess, so `balance`
   // was divided by the wrong power of ten before it ever reached this row. The
   // token is still named; the number and the dollar figure derived from it are
@@ -518,9 +505,9 @@ describe('AssetRow', () => {
       expect(screen.getByTestId('row-amount').textContent).toBe(asset.metadata.symbol);
     });
 
-    it.each([false, true])('omits the fiat value at unknown scale when hideBalances=%s', hideBalances => {
+    it('omits the fiat value at unknown scale', () => {
       const asset = unknownAsset();
-      render(<AssetRow asset={asset} tokenPrices={tokenPrices} data-testid="row" hideBalances={hideBalances} />);
+      render(<AssetRow asset={asset} tokenPrices={tokenPrices} data-testid="row" />);
       expect(screen.getByTestId('row-amount').textContent).toBe(asset.metadata.symbol);
 
       // The beforeEach BTC quote is what makes the row quoted, so the unknown scale is the only

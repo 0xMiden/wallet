@@ -4,8 +4,6 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
 import { buildAlertScopeKey, useAlertsStore } from 'lib/alerts/store';
-import { HIDE_BALANCES_STORAGE_KEY } from 'lib/markets/hooks';
-import { preloadStorage, putToStorage } from 'lib/miden/front/storage';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
 import { usePerpsStore } from 'lib/perps/store';
@@ -110,11 +108,9 @@ describe('PerpsPositionDetail', () => {
     Element.prototype.scrollIntoView = jest.fn();
   });
 
-  beforeEach(async () => {
+  beforeEach(() => {
     jest.clearAllMocks();
     mockCloseOnly = false;
-    await putToStorage(HIDE_BALANCES_STORAGE_KEY, false);
-    await preloadStorage([HIDE_BALANCES_STORAGE_KEY]);
     mockAlertLocation = { pathname: '', search: '' };
     usePerpsStore.setState({
       markets: [BTC_MARKET],

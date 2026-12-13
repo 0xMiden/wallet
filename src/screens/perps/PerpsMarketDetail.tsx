@@ -24,7 +24,6 @@ import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { parseAlertDeepLink } from 'lib/alerts/deep-link';
 import { buildAlertScopeKey, useAlertsStore } from 'lib/alerts/store';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
-import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
 import {
   buildCanonicalWatchlistSnapshot,
   computePerpsOpenInterestUsd,
@@ -93,7 +92,6 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
   const { closeOnly, perpsConfig, infoClient, subscribeCandles } = usePerpsRuntime();
   const pageActive = usePageActive();
   const command = useFlowPresentation() === 'command';
-  const hideBalances = useHideBalances();
 
   const acceptedTermsVersion = usePerpsStore(state => state.acceptedTermsVersion);
   const prefsHydrated = usePerpsStore(state => state.prefsHydrated);
@@ -443,10 +441,9 @@ export const PerpsMarketDetail: FC<PerpsMarketDetailProps> = ({ coin }) => {
         const pnl = Number(position.unrealizedPnl);
         const pnlPositive = pnl >= 0;
         const sideLevLabel = `${isLong ? t('perpsLong') : t('perpsShort')} ${position.leverage.value}x`;
-        const hiddenAmountText = formatPrivateAmount('', true);
-        const valText = hideBalances ? hiddenAmountText : formatUsdDisplay(position.positionValue);
-        const pnlText = hideBalances ? hiddenAmountText : formatGroupedSignedUsd(pnl);
-        const pnlClass = hideBalances ? 'text-muted' : pnlPositive ? 'text-positive-ink' : 'text-negative-ink';
+        const valText = formatUsdDisplay(position.positionValue);
+        const pnlText = formatGroupedSignedUsd(pnl);
+        const pnlClass = pnlPositive ? 'text-positive-ink' : 'text-negative-ink';
         return (
           <CardButton
             surface="fill"

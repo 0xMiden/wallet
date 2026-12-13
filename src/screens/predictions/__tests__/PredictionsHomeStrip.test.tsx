@@ -5,7 +5,6 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { usePredictionsStore } from 'lib/predictions/store';
 import { navigate } from 'lib/woozie';
 
-import { seedPredictionsBalancePrivacy } from '../../../../test/fixtures/predictions-screen-storage';
 import { PredictionsHomeStrip } from '../PredictionsHomeStrip';
 
 jest.mock('webextension-polyfill', () =>
@@ -26,9 +25,8 @@ jest.mock('lib/predictions/use-predictions-availability', () => ({
 }));
 
 describe('PredictionsHomeStrip', () => {
-  beforeEach(async () => {
+  beforeEach(() => {
     jest.clearAllMocks();
-    await seedPredictionsBalancePrivacy();
     mockAvail = {
       configResolved: true,
       tradeAvailable: true,

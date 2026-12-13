@@ -125,10 +125,7 @@ export function useRewardsFeeVisibility(): RewardsFeeVisibility {
   };
 }
 
-export const PRIVACY_MASK = '••••';
-
-export function formatRewardsPoints(points: number, masked = false): string {
-  if (masked) return PRIVACY_MASK;
+export function formatRewardsPoints(points: number): string {
   const safe = Number.isFinite(points) ? Math.max(0, Math.round(points)) : 0;
   return safe.toLocaleString();
 }
