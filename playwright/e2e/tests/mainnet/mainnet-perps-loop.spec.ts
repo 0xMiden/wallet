@@ -60,6 +60,16 @@ async function clickHeaderBack(page: Page): Promise<void> {
   await page.getByTestId('page-back').click();
 }
 
+async function closeMarketsSearchIfOpen(page: Page): Promise<void> {
+  const marketsRoot = page.getByTestId('markets-root');
+  if ((await marketsRoot.getAttribute('data-markets-search-active').catch(() => null)) === 'true') {
+    await page.getByTestId('markets-search-toggle').click();
+    await page
+      .locator('[data-testid="markets-root"]:not([data-markets-search-active="true"])')
+      .waitFor({ state: 'visible', timeout: 5_000 });
+  }
+}
+
 async function goHome(page: Page): Promise<void> {
   await navButton(page, 'Home').click();
   await expect(page.locator('[data-tab-pane="home"]').getByTestId('asset-list')).toBeVisible({ timeout: 15_000 });
@@ -242,11 +252,6 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
 
     const preHl = await readHyperliquidBurnerState(burnerAddress);
     summary.preHlEquityUsd = preHl.perpEquity;
-    if (preHl.activePositions.length > 0) {
-      throw new Error(
-        `Refusing fresh Perps run while burner ${burnerAddress} already holds ${preHl.activePositions.length} open positions`
-      );
-    }
 
     const observeTrade = observeNightly(info, {
       key: 'perps-trade',
@@ -265,7 +270,7 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
       destinationNetwork: 'Miden'
     });
 
-    if (preHl.totalCombined < 4.5) {
+    if (preHl.activePositions.length === 0 && preHl.totalCombined < 4.5) {
       const observeDeposit = observeNightly(info, {
         key: 'perps-deposit',
         kind: 'bridge',
@@ -359,21 +364,26 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
           expect(fundedHl.perpEquity, 'HyperCore Perp equity before trade').toBeGreaterThanOrEqual(4.5);
           await recording.shot('01-funded', 'perps-equity-value');
 
-          const searchInput = page.getByTestId('markets-search-input');
-          if (!(await searchInput.isVisible().catch(() => false))) {
-            const searchToggle = page.getByTestId('markets-search-toggle');
-            if (await searchToggle.isVisible().catch(() => false)) {
-              await searchToggle.click();
+          const directEthRow = page.getByTestId('perps-market-row-ETH');
+          if (await directEthRow.isVisible().catch(() => false)) {
+            await directEthRow.click();
+          } else {
+            const searchInput = page.getByTestId('markets-search-input');
+            if (!(await searchInput.isVisible().catch(() => false))) {
+              const searchToggle = page.getByTestId('markets-search-toggle');
+              if (await searchToggle.isVisible().catch(() => false)) {
+                await searchToggle.click();
+              }
             }
+            await searchInput.waitFor({ state: 'visible', timeout: 10_000 });
+            await searchInput.fill('ETH');
+            const ethRow = page
+              .getByTestId('search-result-perps-ETH')
+              .or(page.getByTestId('perps-market-row-ETH'))
+              .first();
+            await ethRow.waitFor({ state: 'visible', timeout: 15_000 });
+            await ethRow.click();
           }
-          await expect(searchInput).toBeVisible({ timeout: 10_000 });
-          await searchInput.fill('ETH');
-          const ethRow = page
-            .getByTestId('search-result-perps-ETH')
-            .or(page.getByTestId('perps-market-row-ETH'))
-            .first();
-          await expect(ethRow).toBeVisible({ timeout: 15_000 });
-          await ethRow.click();
           await expect(page.getByTestId('perps-market')).toBeVisible({ timeout: 15_000 });
           if (
             await page
@@ -389,7 +399,9 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
 
           await recording.motion('02-market', ['perps-market'], async () => {
             await page.getByTestId('perps-market-pro-toggle').click();
-            await expect(page.getByTestId('perps-pro-split').or(page.getByTestId('perps-pro-tabs')).first()).toBeVisible({
+            await expect(
+              page.getByTestId('perps-pro-split').or(page.getByTestId('perps-pro-tabs')).first()
+            ).toBeVisible({
               timeout: 15_000
             });
             await expect(page.getByTestId('perps-candlestick-chart').locator('canvas').first()).toBeVisible({
@@ -434,6 +446,7 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
           });
 
           await clickHeaderBack(page);
+          await closeMarketsSearchIfOpen(page);
           await expect(perpsRoot).toBeVisible({ timeout: 15_000 });
           await expect(page.getByTestId('perps-position-row-ETH')).toBeVisible({ timeout: 25_000 });
 
@@ -482,9 +495,36 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
       );
       observeTrade({ outcome: 'executed' });
     } else {
+      if (preHl.activePositions.length > 0) {
+        for (const entry of preHl.activePositions) {
+          const posRow = page.getByTestId(`perps-position-row-${entry.position.coin}`);
+          await posRow.waitFor({ state: 'visible', timeout: 20_000 });
+          await posRow.click();
+          await page.getByTestId('perps-position').waitFor({ state: 'visible', timeout: 10_000 });
+          await page.getByTestId('perps-position-close-btn').click();
+          const closeSubmit = page.getByTestId('perps-close-drawer-submit');
+          await closeSubmit.waitFor({ state: 'visible', timeout: 5_000 });
+          await closeSubmit.click();
+          await closeSubmit.waitFor({ state: 'hidden', timeout: 25_000 });
+          await clickHeaderBack(page);
+          await perpsRoot.waitFor({ state: 'visible', timeout: 15_000 });
+        }
+        const closeDeadline = Date.now() + 25_000;
+        while ((await readHyperliquidBurnerState(burnerAddress)).activePositions.length > 0) {
+          if (Date.now() >= closeDeadline) {
+            throw new Error('Prior Hyperliquid position did not close within 25s');
+          }
+          await sleep(2_000);
+        }
+      }
       info.annotations.push({
         type: 'perps-recovery',
-        description: summary.depositExecuted ? 'Manual Spot sweep' : 'Prior HyperCore principal'
+        description:
+          preHl.activePositions.length > 0
+            ? 'Prior HyperCore position'
+            : summary.depositExecuted
+              ? 'Manual Spot sweep'
+              : 'Prior HyperCore principal'
       });
     }
 
