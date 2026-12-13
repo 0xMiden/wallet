@@ -23,6 +23,7 @@ interface Options {
   target: DappDriverTarget;
   device: Device;
   steps: StepRunner;
+  observeSwipe?: (stage: 'before' | 'after' | 'failed', name: string) => Promise<void>;
 }
 
 interface Frame {
@@ -162,7 +163,7 @@ async function settledFrame(
   return frame;
 }
 
-export async function runNavbarPresentationScenario({ target, device, steps }: Options): Promise<void> {
+export async function runNavbarPresentationScenario({ target, device, steps, observeSwipe }: Options): Promise<void> {
   await steps.step('wallet_navbar_tracks_native_scroll', async () => {
     const originalRoute = await target.evalJs<string>(`return window.location.hash.slice(1) || '/';`);
     const initialTheme = await target.evalJs<string>(READ_THEME);
@@ -192,8 +193,17 @@ export async function runNavbarPresentationScenario({ target, device, steps }: O
         const name = `navbar-${surface.route.slice(1)}-${theme}`;
         await target.screenshot({ path: path.join(steps.outputDir, 'screens', `${name}-expanded.png`) });
 
-        await swipe(device, expanded, 'up');
-        const condensed = await settledFrame(target, surface, 'condensed');
+        await observeSwipe?.('before', name);
+        const condensed = await (async () => {
+          try {
+            await swipe(device, expanded, 'up');
+            await observeSwipe?.('after', name);
+            return await settledFrame(target, surface, 'condensed');
+          } catch (error) {
+            await observeSwipe?.('failed', name);
+            throw error;
+          }
+        })();
         expect(condensed.scrollTop).toBeGreaterThan(expanded.scrollTop);
         expect(condensed.footerTop).toBeCloseTo(expanded.footerTop, 1);
         expect(condensed.footerHeight).toBeCloseTo(expanded.footerHeight, 1);

@@ -12,14 +12,67 @@
  * device is this machine.
  */
 
-import * as path from 'path';
+import { execFile } from 'node:child_process';
+import * as path from 'node:path';
+import { promisify } from 'node:util';
 
 import { getEligibilityFixtureOrigin, resetEligibilityFixtureOrigin } from '../../helpers/feature-eligibility';
 import { DappBrowserDriver } from '../../harness/dapp-browser-driver';
 import { runDappBrowserJourney } from '../../harness/dapp-browser-scenario';
 import { startDappFixtureServer, type DappFixtureServer } from '../../harness/dapp-fixture-server';
 import { runNavbarPresentationScenario } from '../../harness/navbar-presentation-scenario';
+import type { AxElement } from '../helpers/system-alerts';
 import { expect, test } from '../fixtures/two-simulators';
+
+const run = promisify(execFile);
+const NAVBAR_LABELS = ['Home', 'Markets', 'Explore', 'Profile'];
+const CONSENT_LABELS = ['Help improve Wallet', 'Share usage data', 'Not now'];
+
+async function observeNativeNavbar(udid: string, stage: string, name: string): Promise<void> {
+  const startedAt = new Date().toISOString();
+  try {
+    const { stdout } = await run('idb', ['ui', 'describe-all', '--udid', udid], {
+      timeout: 5_000,
+      maxBuffer: 8 * 1024 * 1024
+    });
+    const nodes = JSON.parse(stdout) as (AxElement & { traits?: string[] })[];
+    const marks = nodes.flatMap(node => {
+      const label = node.AXLabel ?? '';
+      const tab = NAVBAR_LABELS.find(candidate => label === candidate || label.startsWith(`${candidate}, `));
+      const marker = CONSENT_LABELS.find(candidate => label === candidate) ?? tab;
+      if (!marker && node.type !== 'WebView') return [];
+      const { x, y, width, height } = node.frame ?? {};
+      return [
+        {
+          marker: marker ?? 'WebView',
+          selected: node.traits?.includes('Selected') === true,
+          frame: { x, y, width, height }
+        }
+      ];
+    });
+    console.log(
+      '[navbar native observation]',
+      JSON.stringify({
+        name,
+        stage,
+        startedAt,
+        finishedAt: new Date().toISOString(),
+        marks
+      })
+    );
+  } catch {
+    console.log(
+      '[navbar native observation]',
+      JSON.stringify({
+        name,
+        stage,
+        startedAt,
+        finishedAt: new Date().toISOString(),
+        unavailable: true
+      })
+    );
+  }
+}
 
 test.describe('dApp Browser (iOS)', () => {
   test.describe.configure({ mode: 'serial' });
@@ -65,6 +118,20 @@ test.describe('dApp Browser (iOS)', () => {
   });
 
   test('wallet navbar follows native scroll gestures', async ({ walletA, steps }) => {
-    await runNavbarPresentationScenario({ target: walletA, device: { udid: walletA.udid }, steps });
+    await runNavbarPresentationScenario({
+      target: walletA,
+      device: { udid: walletA.udid },
+      steps,
+      observeSwipe: async (stage, name) => {
+        await observeNativeNavbar(walletA.udid, stage, name);
+        if (stage === 'failed') {
+          try {
+            await walletA.screenshot({ path: path.join(steps.outputDir, 'screens', `${name}-native-miss.png`) });
+          } catch {
+            console.log('[navbar native observation] Failure screenshot unavailable');
+          }
+        }
+      }
+    });
   });
 });
