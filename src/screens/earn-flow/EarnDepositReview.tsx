@@ -403,119 +403,146 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
     return true;
   };
 
-  const runOpenPosition = async (snapshot: ReviewSnapshot, authorization?: SpendingLimitAuthorization) => {
-    if (!mountedRef.current) return;
-    const live = liveContextRef.current;
-    if (authorization !== undefined && authorization.accountId !== live.account.publicKey) {
-      setSpendingLimitChallenge(undefined);
+  const handleAttemptError = async (
+    error: unknown,
+    snapshot: ReviewSnapshot,
+    attempt: ReviewAttempt,
+    origin: 'preflight' | 'open_position'
+  ): Promise<void> => {
+    if (!isAttemptActive(attempt)) return;
+    if (!matchesLiveIdentityAndTarget(snapshot)) {
+      if (origin === 'open_position') {
+        settleRouteFlow('earn', flow => flow.fail(classifyError(error)));
+      }
       return;
     }
-    if (!live.account.evmAddress) {
-      setSpendingLimitChallenge(undefined);
-      setSubmitError({ message: t('earnNoEvmAddress'), id: 'earnNoEvmAddress' });
-      return;
-    }
-    if (abortIfSnapshotStale(snapshot)) {
-      setSpendingLimitChallenge(undefined);
-      return;
-    }
-    const attempt = beginAttempt();
-    // A previous attempt that failed settled its flow errored and the user is
-    // still on this screen, so a retry needs a flow of its own. Otherwise the
-    // second attempt reports nothing at all and a deposit that failed once and
-    // then succeeded is recorded only as the failure. Same contract as
-    // `enterSendFlow` and the swap retry path.
-    enterRouteFlow('earn');
-    reportRouteFlowStep('earn', 'submitting');
+    // `openUnpricedChallenge` reads spending-limit config and can itself throw. The outer
+    // `finally` already releases `isSubmitting` either way, but without this it does so
+    // silently, with no error shown for what actually failed.
     try {
-      await openEarnPosition({
-        amount: snapshot.amountBaseUnits,
-        collateral: snapshot.collateral,
-        market: snapshot.market,
-        protocol: snapshot.protocol,
-        evmAddress: snapshot.evmAddress,
-        senderPublicKey: snapshot.senderPublicKey,
-        deps: { signTransaction, guardianProvider: zustandProvider },
-        beforeCommit: () => {
-          if (!isAttemptActive(attempt)) {
-            throwIfAborted(attempt.controller.signal);
-            throw new EarnDepositReviewChangedError();
-          }
-          if (!matchesLiveIdentityAndTarget(snapshot)) {
-            throw new EarnDepositReviewChangedError();
-          }
-        },
-        onRowCommitting: () => {
-          if (activeAttemptRef.current === attempt && !attempt.controller.signal.aborted) {
-            attempt.rowCommitting = true;
-          }
-        },
-        onRowCreated: txId => {
-          if (activeAttemptRef.current !== attempt || attempt.controller.signal.aborted) return;
-          attempt.rowCommitted = true;
-          attempt.rowCommitting = false;
-          // A position row exists, which is what "the user deposited" means
-          // here. Settled before navigating, since that unmounts this screen.
-          settleRouteFlow('earn', flow => flow.complete());
-          if (mountedRef.current) {
-            navigate(`/generating-transaction-full/${encodeURIComponent(txId)}`);
-          }
-        },
-        spendingLimitAuthorization: authorization,
-        review: snapshot.reviewedQuote,
-        signal: attempt.controller.signal
-      });
-    } catch (e) {
-      if (!isAttemptActive(attempt)) return;
-      if (e instanceof EarnDepositReviewChangedError) {
-        // Nothing was submitted. A new quote replaces the one the user reviewed, and they confirm again.
-        settleRouteFlow('earn', flow => flow.fail(classifyError(e)));
-        if (matchesLiveIdentityAndTarget(snapshot)) {
-          setSubmitError({ message: t('earnDepositRefresh'), id: 'earnDepositRefresh' });
-          setQuoteRefresh(n => n + 1);
-        }
+      if (isSpendingLimitPriceUnavailable(error) && (await openUnpricedChallenge(snapshot, attempt))) {
         return;
       }
-      if (!matchesLiveIdentityAndTarget(snapshot)) {
-        settleRouteFlow('earn', flow => flow.fail(classifyError(e)));
+    } catch (challengeError) {
+      console.error(challengeError);
+    }
+    if (!isAttemptActive(attempt)) return;
+    if (origin === 'open_position') {
+      settleRouteFlow('earn', flow => flow.fail(classifyError(error)));
+    }
+    if (!matchesLiveIdentityAndTarget(snapshot)) return;
+    setSubmitError(
+      error instanceof Error
+        ? { message: error.message, id: 'raw_earn_deposit_submit_failed', origin }
+        : { message: t('earnFailedToOpenPosition'), id: 'earnFailedToOpenPosition' }
+    );
+  };
+
+  const runOpenPosition = async (
+    snapshot: ReviewSnapshot,
+    authorization?: SpendingLimitAuthorization,
+    existingAttempt?: ReviewAttempt
+  ) => {
+    let attempt: ReviewAttempt | undefined = existingAttempt;
+    try {
+      if (!mountedRef.current || (attempt !== undefined && !isAttemptActive(attempt))) return;
+      const live = liveContextRef.current;
+      if (authorization !== undefined && authorization.accountId !== live.account.publicKey) {
+        setSpendingLimitChallenge(undefined);
         return;
       }
-      const assessment = spendingLimitAssessmentFromError(e);
-      if (assessment !== undefined) {
-        // An assessment for another account can never authorize this deposit.
-        if (assessment.accountId === snapshot.senderPublicKey && matchesLiveSnapshot(snapshot)) {
-          setSpendingLimitChallenge({
-            assessment,
-            spends: [{ faucetId: snapshot.faucetId, amount: snapshot.amountBaseUnits }],
-            snapshot
-          });
-        }
+      if (!live.account.evmAddress) {
+        setSpendingLimitChallenge(undefined);
+        setSubmitError({ message: t('earnNoEvmAddress'), id: 'earnNoEvmAddress' });
         return;
       }
-      // `openUnpricedChallenge` reads spending-limit config and can itself throw. The outer
-      // `finally` already releases `isSubmitting` either way, but without this it does so
-      // silently, with no error shown for what actually failed.
+      if (abortIfSnapshotStale(snapshot)) {
+        setSpendingLimitChallenge(undefined);
+        return;
+      }
+      const activeAttempt = attempt ?? beginAttempt();
+      attempt = activeAttempt;
+      // A previous attempt that failed settled its flow errored and the user is
+      // still on this screen, so a retry needs a flow of its own. Otherwise the
+      // second attempt reports nothing at all and a deposit that failed once and
+      // then succeeded is recorded only as the failure. Same contract as
+      // `enterSendFlow` and the swap retry path.
+      enterRouteFlow('earn');
+      reportRouteFlowStep('earn', 'submitting');
       try {
-        if (isSpendingLimitPriceUnavailable(e) && (await openUnpricedChallenge(snapshot, attempt))) {
+        await openEarnPosition({
+          amount: snapshot.amountBaseUnits,
+          collateral: snapshot.collateral,
+          market: snapshot.market,
+          protocol: snapshot.protocol,
+          evmAddress: snapshot.evmAddress,
+          senderPublicKey: snapshot.senderPublicKey,
+          deps: { signTransaction, guardianProvider: zustandProvider },
+          beforeCommit: () => {
+            if (!isAttemptActive(activeAttempt)) {
+              throwIfAborted(activeAttempt.controller.signal);
+              throw new EarnDepositReviewChangedError();
+            }
+            if (!matchesLiveIdentityAndTarget(snapshot)) {
+              throw new EarnDepositReviewChangedError();
+            }
+          },
+          onRowCommitting: () => {
+            if (activeAttemptRef.current === activeAttempt && !activeAttempt.controller.signal.aborted) {
+              activeAttempt.rowCommitting = true;
+            }
+          },
+          onRowCreated: txId => {
+            if (activeAttemptRef.current !== activeAttempt || activeAttempt.controller.signal.aborted) return;
+            activeAttempt.rowCommitted = true;
+            activeAttempt.rowCommitting = false;
+            // A position row exists, which is what "the user deposited" means
+            // here. Settled before navigating, since that unmounts this screen.
+            settleRouteFlow('earn', flow => flow.complete());
+            if (mountedRef.current) {
+              navigate(`/generating-transaction-full/${encodeURIComponent(txId)}`);
+            }
+          },
+          spendingLimitAuthorization: authorization,
+          review: snapshot.reviewedQuote,
+          signal: activeAttempt.controller.signal
+        });
+      } catch (e) {
+        if (!isAttemptActive(activeAttempt)) return;
+        if (e instanceof EarnDepositReviewChangedError) {
+          // Nothing was submitted. A new quote replaces the one the user reviewed, and they confirm again.
+          settleRouteFlow('earn', flow => flow.fail(classifyError(e)));
+          if (matchesLiveIdentityAndTarget(snapshot)) {
+            setSubmitError({ message: t('earnDepositRefresh'), id: 'earnDepositRefresh' });
+            setQuoteRefresh(n => n + 1);
+          }
           return;
         }
-      } catch (challengeError) {
-        console.error(challengeError);
+        if (matchesLiveIdentityAndTarget(snapshot)) {
+          const assessment = spendingLimitAssessmentFromError(e);
+          if (assessment !== undefined) {
+            // An assessment for another account can never authorize this deposit.
+            if (assessment.accountId === snapshot.senderPublicKey && matchesLiveSnapshot(snapshot)) {
+              setSpendingLimitChallenge({
+                assessment,
+                spends: [{ faucetId: snapshot.faucetId, amount: snapshot.amountBaseUnits }],
+                snapshot
+              });
+            }
+            return;
+          }
+        }
+        await handleAttemptError(e, snapshot, activeAttempt, 'open_position');
+      } finally {
+        activeAttempt.rowCommitting = false;
+        if (activeAttemptRef.current === activeAttempt && !mountedRef.current && !activeAttempt.rowCommitted) {
+          settleRouteFlow('earn', flow => flow.cancel());
+        }
       }
-      if (!isAttemptActive(attempt)) return;
-      settleRouteFlow('earn', flow => flow.fail(classifyError(e)));
-      if (!matchesLiveIdentityAndTarget(snapshot)) return;
-      setSubmitError(
-        e instanceof Error
-          ? { message: e.message, id: 'raw_earn_deposit_submit_failed', origin: 'open_position' }
-          : { message: t('earnFailedToOpenPosition'), id: 'earnFailedToOpenPosition' }
-      );
     } finally {
-      attempt.rowCommitting = false;
-      if (activeAttemptRef.current === attempt && !mountedRef.current && !attempt.rowCommitted) {
-        settleRouteFlow('earn', flow => flow.cancel());
+      if (attempt !== undefined) {
+        finishAttempt(attempt);
       }
-      finishAttempt(attempt);
     }
   };
   const runOpenPositionRef = useRef(runOpenPosition);
@@ -566,6 +593,7 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
       targetKey
     };
     const attempt = beginAttempt();
+    let handedOff = false;
     try {
       const spends = [{ faucetId: snapshot.faucetId, amount: snapshot.amountBaseUnits }];
       const assessment = await assessSpendingLimit(snapshot.senderPublicKey, spends);
@@ -582,25 +610,14 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
         return;
       }
       if (abortIfSnapshotStale(snapshot)) return;
-      await runOpenPositionRef.current(snapshot);
+      handedOff = true;
+      await runOpenPositionRef.current(snapshot, undefined, attempt);
     } catch (error) {
-      if (!isAttemptActive(attempt) || !matchesLiveIdentityAndTarget(snapshot)) return;
-      // See `runOpenPosition`: guard against `openUnpricedChallenge` itself throwing, or a
-      // storage read failure here leaves the CTA disabled forever with no visible error.
-      let opened = false;
-      try {
-        opened = isSpendingLimitPriceUnavailable(error) && (await openUnpricedChallenge(snapshot, attempt));
-      } catch (challengeError) {
-        console.error(challengeError);
-      }
-      if (opened || !isAttemptActive(attempt) || !matchesLiveIdentityAndTarget(snapshot)) return;
-      setSubmitError(
-        error instanceof Error
-          ? { message: error.message, id: 'raw_earn_deposit_submit_failed', origin: 'preflight' }
-          : { message: t('earnFailedToOpenPosition'), id: 'earnFailedToOpenPosition' }
-      );
+      await handleAttemptError(error, snapshot, attempt, 'preflight');
     } finally {
-      finishAttempt(attempt);
+      if (!handedOff) {
+        finishAttempt(attempt);
+      }
     }
   };
 

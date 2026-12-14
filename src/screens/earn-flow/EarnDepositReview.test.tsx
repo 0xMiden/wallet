@@ -1989,6 +1989,30 @@ describe('EarnDepositReview', () => {
         mockAccount.evmAddress = '0xdeadbeef';
       }
     });
+
+    it('reuses the single preflight ReviewAttempt across handoff to openEarnPosition', async () => {
+      let capturedSignal: AbortSignal | undefined;
+      mockOpenEarnPosition.mockImplementationOnce(args => {
+        capturedSignal = args.signal;
+        return new Promise<void>(() => {});
+      });
+
+      const view = await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+      const RealAbortController = globalThis.AbortController;
+      const abortControllerSpy = jest
+        .spyOn(globalThis, 'AbortController')
+        .mockImplementation(() => new RealAbortController());
+      try {
+        fireEvent.click(screen.getByTestId('open-position-btn'));
+        await waitFor(() => expect(mockOpenEarnPosition).toHaveBeenCalledTimes(1));
+
+        expect(abortControllerSpy).toHaveBeenCalledTimes(1);
+        expect(capturedSignal).toBe(abortControllerSpy.mock.results[0]?.value.signal);
+      } finally {
+        abortControllerSpy.mockRestore();
+        view.unmount();
+      }
+    });
   });
 
   describe('the pinned footer', () => {
