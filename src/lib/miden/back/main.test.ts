@@ -3631,6 +3631,136 @@ describe('sidebar canRead storage cache', () => {
       const pubA = await h.connectPublisher('["fresh-hidden"]');
       pubA.publish({ ...h.model, vaultKey: h.vaultKey, visibilityKey: '["fresh-hidden"]' });
       expect(await h.connectReader()).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+
+      // Case 3: A -> B -> onChanged(hiddenKeyA) -> B -> A while pre-switch fetchBatch for A is still in flight.
+      h.emitChanges({}, 'local');
+      _g.__mainTest.sidebarStoreState = {
+        status: WalletStatus.Ready,
+        vault: {},
+        currentAccount: { publicKey: h.accountId }
+      };
+      storeWatcher?.();
+      h.backingStore[h.hiddenKey] = ['old-hidden'];
+
+      let resolveRoundTripA!: (value: Record<string, unknown>) => void;
+      h.getSpy.mockImplementationOnce(
+        () =>
+          new Promise<Record<string, unknown>>(resolve => {
+            resolveRoundTripA = resolve;
+          })
+      );
+      await connect({
+        sender: { id: 'wallet', url: 'chrome-extension://wallet/sidepanel.html' },
+        onDisconnect: { addListener: jest.fn() },
+        name: 'sidebar-home',
+        postMessage: jest.fn(),
+        onMessage: { addListener: jest.fn() }
+      });
+      await flushStorage();
+
+      _g.__mainTest.sidebarStoreState = {
+        status: WalletStatus.Ready,
+        vault: {},
+        currentAccount: { publicKey: accountB }
+      };
+      storeWatcher?.();
+      h.setStorage({ [h.hiddenKey]: ['fresh-hidden'] });
+
+      _g.__mainTest.sidebarStoreState = {
+        status: WalletStatus.Ready,
+        vault: {},
+        currentAccount: { publicKey: h.accountId }
+      };
+      storeWatcher?.();
+
+      resolveRoundTripA({
+        [WALLET_LAST_PAGE_CLOSURE_KEY]: Date.now().toString(),
+        [SIDEBAR_SYNC_VAULT_KEY]: h.backingStore[SIDEBAR_SYNC_VAULT_KEY],
+        [h.hiddenKey]: ['old-hidden']
+      });
+      await flushStorage();
+
+      const pubRoundTrip = await h.connectPublisher('["fresh-hidden"]');
+      pubRoundTrip.publish({ ...h.model, vaultKey: h.vaultKey, visibilityKey: '["fresh-hidden"]' });
+      expect(await h.connectReader()).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+
+      // Case 4: Pre-clear batch settling while a post-clear batch is in flight preserves inFlightCounts for A -> B -> A.
+      h.emitChanges({}, 'local');
+      _g.__mainTest.sidebarStoreState = {
+        status: WalletStatus.Ready,
+        vault: {},
+        currentAccount: { publicKey: h.accountId }
+      };
+      storeWatcher?.();
+      h.backingStore[h.hiddenKey] = ['old-hidden'];
+
+      let resolvePreClear!: (value: Record<string, unknown>) => void;
+      let resolvePostClear!: (value: Record<string, unknown>) => void;
+      h.getSpy
+        .mockImplementationOnce(
+          () =>
+            new Promise<Record<string, unknown>>(resolve => {
+              resolvePreClear = resolve;
+            })
+        )
+        .mockImplementationOnce(
+          () =>
+            new Promise<Record<string, unknown>>(resolve => {
+              resolvePostClear = resolve;
+            })
+        );
+
+      await connect({
+        sender: { id: 'wallet', url: 'chrome-extension://wallet/sidepanel.html' },
+        onDisconnect: { addListener: jest.fn() },
+        name: 'sidebar-home',
+        postMessage: jest.fn(),
+        onMessage: { addListener: jest.fn() }
+      });
+      await flushStorage();
+
+      h.emitChanges({}, 'local');
+      await connect({
+        sender: { id: 'wallet', url: 'chrome-extension://wallet/sidepanel.html' },
+        onDisconnect: { addListener: jest.fn() },
+        name: 'sidebar-home',
+        postMessage: jest.fn(),
+        onMessage: { addListener: jest.fn() }
+      });
+      await flushStorage();
+
+      resolvePreClear({
+        [WALLET_LAST_PAGE_CLOSURE_KEY]: Date.now().toString(),
+        [SIDEBAR_SYNC_VAULT_KEY]: h.backingStore[SIDEBAR_SYNC_VAULT_KEY],
+        [h.hiddenKey]: ['old-hidden']
+      });
+      await flushStorage();
+
+      _g.__mainTest.sidebarStoreState = {
+        status: WalletStatus.Ready,
+        vault: {},
+        currentAccount: { publicKey: accountB }
+      };
+      storeWatcher?.();
+      h.setStorage({ [h.hiddenKey]: ['newer-hidden'] });
+
+      _g.__mainTest.sidebarStoreState = {
+        status: WalletStatus.Ready,
+        vault: {},
+        currentAccount: { publicKey: h.accountId }
+      };
+      storeWatcher?.();
+
+      resolvePostClear({
+        [WALLET_LAST_PAGE_CLOSURE_KEY]: Date.now().toString(),
+        [SIDEBAR_SYNC_VAULT_KEY]: h.backingStore[SIDEBAR_SYNC_VAULT_KEY],
+        [h.hiddenKey]: ['old-hidden']
+      });
+      await flushStorage();
+
+      const pubCase4 = await h.connectPublisher('["newer-hidden"]');
+      pubCase4.publish({ ...h.model, vaultKey: h.vaultKey, visibilityKey: '["newer-hidden"]' });
+      expect(await h.connectReader()).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
     } finally {
       h.cleanup();
     }

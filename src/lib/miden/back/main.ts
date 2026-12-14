@@ -138,6 +138,8 @@ function createSidebarCanReadStorage(
   const trackedKeys = new Set<string>(BASE_TRACKED_KEYS);
   const cache = new Map<string, unknown>();
   const pending = new Map<string, Promise<BatchOutcome>>();
+  const keyVersions = new Map<string, number>();
+  const inFlightCounts = new Map<string, number>();
   let cacheVersion = 0;
   let clearVersion = 0;
 
@@ -202,6 +204,9 @@ function createSidebarCanReadStorage(
       let hiddenChanged = false;
       for (const key of changedKeys) {
         if (key === activeHiddenKey) hiddenChanged = true;
+        if (inFlightCounts.has(key)) {
+          keyVersions.set(key, (keyVersions.get(key) ?? 0) + 1);
+        }
         if (trackedKeys.has(key) || cache.has(key) || key === activeHiddenKey) {
           trackedKeys.add(key);
           cacheVersion++;
@@ -250,6 +255,11 @@ function createSidebarCanReadStorage(
 
   const fetchBatch = (keys: string[], batchClearVersion: number): Promise<BatchOutcome> => {
     const batchVersion = cacheVersion;
+    const batchKeyVersions = new Map<string, number>();
+    for (const key of keys) {
+      batchKeyVersions.set(key, keyVersions.get(key) ?? 0);
+      inFlightCounts.set(key, (inFlightCounts.get(key) ?? 0) + 1);
+    }
     let promise!: Promise<BatchOutcome>;
     let settled = false;
     promise = (async () => {
@@ -257,7 +267,12 @@ function createSidebarCanReadStorage(
         const picked = pickRawKeys(await chrome.storage.local.get(keys), keys);
         if (!picked) return 'error';
         if (clearVersion !== batchClearVersion) return 'cleared';
-        if (cacheVersion !== batchVersion) return 'raced';
+        if (
+          cacheVersion !== batchVersion ||
+          keys.some(key => (keyVersions.get(key) ?? 0) !== batchKeyVersions.get(key))
+        ) {
+          return 'raced';
+        }
         for (const key of keys) {
           if (shouldSkipCaching(key)) {
             trackedKeys.delete(key);
@@ -272,6 +287,13 @@ function createSidebarCanReadStorage(
       } finally {
         settled = true;
         for (const key of keys) {
+          const remaining = (inFlightCounts.get(key) ?? 1) - 1;
+          if (remaining > 0) {
+            inFlightCounts.set(key, remaining);
+          } else {
+            inFlightCounts.delete(key);
+            keyVersions.delete(key);
+          }
           if (pending.get(key) === promise) {
             pending.delete(key);
           }
