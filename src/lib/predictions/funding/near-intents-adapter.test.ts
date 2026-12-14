@@ -505,6 +505,24 @@ describe('Predictions NEAR Intents funding adapter (Spot-first)', () => {
       updatedAt: nowMs - 10_000
     };
 
+    // Settling 1Click poll checks only Perp withdrawable sweep and never hits HyperCore Spot ledger.
+    fetchStatus.mockResolvedValueOnce({
+      correlationId: 'c-lag',
+      status: 'PROCESSING' as const,
+      updatedAt: '2026-12-08T00:00:00Z',
+      quoteResponse: { correlationId: 'c-lag', quote: { depositAddress: DEPOSIT_ADDR } },
+      swapDetails: {
+        originChainTxHashes: [],
+        destinationChainTxHashes: [],
+        intentHashes: [],
+        nearTxHashes: []
+      }
+    });
+    await expect(adapter.pollTransferStatus(row, SNAPSHOT)).resolves.toMatchObject({
+      status: 'settling'
+    });
+    expect(fetchUserNonFundingLedgerUpdates).not.toHaveBeenCalled();
+
     // Only a Perp-side deposit entry does not count as Spot arrival
     fetchUserNonFundingLedgerUpdates.mockResolvedValueOnce([
       { time: nowMs, hash: '0xperpdep', delta: { type: 'deposit', usdc: '25' } }

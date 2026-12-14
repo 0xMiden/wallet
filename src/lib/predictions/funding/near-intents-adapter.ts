@@ -93,7 +93,8 @@ export function buildNearIntentsPredictionsFundingAdapter(
   async function trySweepLandedPerpToSpot(
     row: IPredictionsTransfer,
     snapshot: BridgeConfigSnapshot,
-    opts?: PredictionsFundingPollOptions
+    opts?: PredictionsFundingPollOptions,
+    checkSpotArrival = false
   ): Promise<boolean> {
     const outerSignal = opts?.signal;
     throwIfAborted(outerSignal);
@@ -123,7 +124,7 @@ export function buildNearIntentsPredictionsFundingAdapter(
               return;
             }
 
-            if (typeof deps.venueClient.fetchUserNonFundingLedgerUpdates === 'function') {
+            if (checkSpotArrival && typeof deps.venueClient.fetchUserNonFundingLedgerUpdates === 'function') {
               const startMs = resolveHyperCoreLedgerStartMs(row);
               const updates = await deps.venueClient.fetchUserNonFundingLedgerUpdates(
                 burnerAddr,
@@ -158,7 +159,7 @@ export function buildNearIntentsPredictionsFundingAdapter(
     snapshot: BridgeConfigSnapshot,
     opts?: PredictionsFundingPollOptions
   ): Promise<PredictionsFundingPollResult> {
-    if (await trySweepLandedPerpToSpot(row, snapshot, opts)) {
+    if (await trySweepLandedPerpToSpot(row, snapshot, opts, true)) {
       return { status: 'completed', clearSubstage: true };
     }
     return {
