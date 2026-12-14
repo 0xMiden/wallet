@@ -394,7 +394,7 @@ describe('shared Predictions transfer reconciler coordination', () => {
       expect(fetchMock).not.toHaveBeenCalled();
 
       // Epoch change mid-refresh also deletes stale pending entry.
-      let releaseFetch!: (v: unknown) => void;
+      let releaseFetch!: (v: Awaited<ReturnType<typeof fetchPredictionBurnerAccountSnapshot>>) => void;
       fetchMock.mockImplementationOnce(
         () =>
           new Promise(resolve => {

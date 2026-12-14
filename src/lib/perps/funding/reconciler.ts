@@ -61,11 +61,9 @@ export function reconcilePerpsTransfers(deps: {
         poll.status === 'completed';
 
       const nextStatus = needsNearIntentsSweep ? 'settling' : poll.status;
-      const { nextSubstage, nextSweepPendingSince } = resolveReconciledSubstageMeta<IPerpsTransfer['substage']>(
-        nextStatus,
-        row,
-        poll
-      );
+      const { nextSubstage, nextSweepPendingSince } = resolveReconciledSubstageMeta<
+        NonNullable<IPerpsTransfer['substage']>
+      >(nextStatus, row, poll);
 
       const nextExternalId = poll.externalId || undefined;
       const nextTxHash = poll.txHash || undefined;

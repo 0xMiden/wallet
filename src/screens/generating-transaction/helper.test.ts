@@ -897,10 +897,14 @@ describe('NEAR Intents delivery', () => {
     });
 
     it('formats exact market-deposit USDCx summary pill text with active locale separators', () => {
-      jest.mocked(getNumberSymbols).mockReturnValue({ decimal: '.', group: ',' } as ReturnType<typeof getNumberSymbols>);
+      jest
+        .mocked(getNumberSymbols)
+        .mockReturnValue({ decimal: '.', group: ',' } as ReturnType<typeof getNumberSymbols>);
       expect(formatMarketDepositUsdcx('1000.5')).toBe('1,000.5 USDCx');
 
-      jest.mocked(getNumberSymbols).mockReturnValue({ decimal: ',', group: '.' } as ReturnType<typeof getNumberSymbols>);
+      jest
+        .mocked(getNumberSymbols)
+        .mockReturnValue({ decimal: ',', group: '.' } as ReturnType<typeof getNumberSymbols>);
       expect(formatMarketDepositUsdcx('1000.5')).toBe('1.000,5 USDCx');
     });
   });

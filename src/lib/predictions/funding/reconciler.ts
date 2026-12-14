@@ -37,7 +37,7 @@ export function reconcilePredictionsTransfers(deps: {
     clearSubstageOnMidenFailure: true,
     applyPollResult: async ({ row, poll, signal, store, now }) => {
       const { nextSubstage, nextSweepPendingSince: nextSweepSince } = resolveReconciledSubstageMeta<
-        IPredictionsTransfer['substage']
+        NonNullable<IPredictionsTransfer['substage']>
       >(poll.status, row, poll);
 
       const nextExternalId = poll.externalId || undefined;
