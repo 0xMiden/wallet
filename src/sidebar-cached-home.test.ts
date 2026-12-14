@@ -316,6 +316,27 @@ describe('sidebar cached-home critical CSS', () => {
       }
     }
 
+    const cachedThemeTokens = new Set<string>();
+    for (const prop of cachedRuleDecls.get(':root')?.keys() ?? []) {
+      if (prop.startsWith('--')) cachedThemeTokens.add(prop);
+    }
+    cachedRoot.walkDecls(decl => {
+      for (const match of decl.value.matchAll(/var\((--[a-zA-Z0-9_-]+)/g)) {
+        cachedThemeTokens.add(match[1]!);
+      }
+    });
+    expect(cachedThemeTokens.size).toBeGreaterThan(0);
+
+    for (const selector of ['.dark', ':root[data-network="testnet"]', '.dark[data-network="testnet"]'] as const) {
+      const mainVars = mainRuleDecls.get(selector)!;
+      const cachedVars = cachedRuleDecls.get(selector)!;
+      const expectedOverrides = [...cachedThemeTokens].filter(prop => mainVars.has(prop));
+      expect(expectedOverrides.length).toBeGreaterThan(0);
+      for (const prop of expectedOverrides) {
+        expect([selector, prop, cachedVars.get(prop)]).toEqual([selector, prop, mainVars.get(prop)]);
+      }
+    }
+
     const mainFontTokens = new Map<string, string>();
     mainRoot.walkAtRules('theme', atRule => {
       atRule.walkDecls(decl => {
