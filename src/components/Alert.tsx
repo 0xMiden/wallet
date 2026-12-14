@@ -62,8 +62,8 @@ export const Alert: React.FC<AlertProps> = ({
       </div>
 
       {canDismiss && (
-        <button type="button" className="absolute -top-1 -right-3 bg-fill rounded-full shadow">
-          <Icon name={IconName.Close} fill={colors.grey[800]} style={{ color: colors.grey[800] }} size="sm" />
+        <button type="button" className="absolute -top-1 -right-3 bg-fill text-ink rounded-full shadow">
+          <Icon name={IconName.Close} fill="currentColor" size="sm" />
         </button>
       )}
     </div>
