@@ -10,8 +10,9 @@
  * out, so the next build tries it again. Needs GH_TOKEN with actions: read.
  */
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 
 /** The workflows whose jobs take CI funds snapshots (.github/actions/ci-funds-snapshot). */
@@ -25,8 +26,10 @@ export const SPENDING_WORKFLOWS = [
 ];
 /** Runs listed per workflow and build. Builds run every few hours, so this covers several days of runs. */
 const RUNS_PER_WORKFLOW = 40;
-/** Downloads per build, so one build after a long gap cannot take an hour. */
-const MAX_DOWNLOADS = 60;
+/** Actual artifact downloads per build, so one build after a long gap cannot take an hour. */
+export const MAX_DOWNLOADS = 60;
+/** Probe cap across all workflows, covering a full initial sweep without starving instrumented workflows. */
+export const MAX_PROBES = SPENDING_WORKFLOWS.length * RUNS_PER_WORKFLOW;
 
 /**
  * @param {string[]} args
@@ -42,6 +45,95 @@ function gh(args) {
  */
 export function needsRead(run, processed) {
   return run?.status === 'completed' && !processed.has(`${run.databaseId}/${run.attempt}`);
+}
+
+/**
+ * @param {{
+ *   repo: string,
+ *   dir: string,
+ *   processed: Set<string>,
+ *   ghExec?: (args: string[]) => string,
+ *   workflows?: string[],
+ *   maxDownloads?: number,
+ *   maxProbes?: number,
+ *   log?: (message: string) => void
+ * }} options
+ * @returns {string[]}
+ */
+export function collectRuns({
+  repo,
+  dir,
+  processed,
+  ghExec = gh,
+  workflows = SPENDING_WORKFLOWS,
+  maxDownloads = MAX_DOWNLOADS,
+  maxProbes = MAX_PROBES,
+  log = console.log
+}) {
+  /** @type {string[]} */
+  const read = [];
+  let downloads = 0;
+  let probes = 0;
+  outer: for (const workflow of workflows) {
+    let runs = [];
+    try {
+      runs = JSON.parse(
+        ghExec([
+          'run',
+          'list',
+          '--repo',
+          repo,
+          '--workflow',
+          workflow,
+          '--limit',
+          String(RUNS_PER_WORKFLOW),
+          '--json',
+          'databaseId,attempt,status'
+        ])
+      );
+    } catch {
+      // A workflow that is not on the default branch yet has no runs to list.
+      log(`${workflow}: no runs listed`);
+      continue;
+    }
+    for (const run of runs) {
+      if (!needsRead(run, processed)) continue;
+      if (downloads >= maxDownloads || probes >= maxProbes) break outer;
+      probes++;
+      const key = `${run.databaseId}/${run.attempt}`;
+      const target = join(dir, `${run.databaseId}-${run.attempt}`);
+      mkdirSync(target, { recursive: true });
+      try {
+        ghExec([
+          'run',
+          'download',
+          String(run.databaseId),
+          '--repo',
+          repo,
+          '--pattern',
+          'ci-funds-run-*',
+          '--dir',
+          target
+        ]);
+        downloads++;
+        read.push(key);
+        log(`${workflow}: read run ${key}`);
+      } catch (error) {
+        const stderr = String(error?.stderr ?? '');
+        try {
+          if (readdirSync(target).length === 0) rmSync(target, { recursive: true, force: true });
+        } catch {
+          // Ignore cleanup errors.
+        }
+        if (/no (valid )?artifacts? (found|matches)/i.test(stderr)) {
+          read.push(key);
+        } else {
+          log(`${workflow}: run ${key} not read (${stderr.split('\n')[0] || 'download failed'}); next build retries`);
+        }
+      }
+    }
+  }
+  return read;
 }
 
 function main() {
@@ -62,65 +154,9 @@ function main() {
     // No page yet, or it does not parse: read every listed run.
   }
 
-  const read = [];
-  let downloads = 0;
-  for (const workflow of SPENDING_WORKFLOWS) {
-    let runs = [];
-    try {
-      runs = JSON.parse(
-        gh([
-          'run',
-          'list',
-          '--repo',
-          values.repo,
-          '--workflow',
-          workflow,
-          '--limit',
-          String(RUNS_PER_WORKFLOW),
-          '--json',
-          'databaseId,attempt,status'
-        ])
-      );
-    } catch {
-      // A workflow that is not on the default branch yet has no runs to list.
-      console.log(`${workflow}: no runs listed`);
-      continue;
-    }
-    for (const run of runs) {
-      if (!needsRead(run, processed)) continue;
-      if (downloads >= MAX_DOWNLOADS) break;
-      downloads++;
-      const key = `${run.databaseId}/${run.attempt}`;
-      const target = join(values.dir, `${run.databaseId}-${run.attempt}`);
-      mkdirSync(target, { recursive: true });
-      try {
-        gh([
-          'run',
-          'download',
-          String(run.databaseId),
-          '--repo',
-          values.repo,
-          '--pattern',
-          'ci-funds-run-*',
-          '--dir',
-          target
-        ]);
-        read.push(key);
-        console.log(`${workflow}: read run ${key}`);
-      } catch (error) {
-        const stderr = String(error?.stderr ?? '');
-        if (/no (valid )?artifacts? (found|matches)/i.test(stderr)) {
-          read.push(key);
-        } else {
-          console.log(
-            `${workflow}: run ${key} not read (${stderr.split('\n')[0] || 'download failed'}); next build retries`
-          );
-        }
-      }
-    }
-  }
+  const read = collectRuns({ repo: values.repo, dir: values.dir, processed });
   writeFileSync(values['processed-out'], `${JSON.stringify(read)}\n`);
   console.log(`Read ${read.length} new runs.`);
 }
 
-if (process.argv[1] && import.meta.url === `file://${process.argv[1]}`) main();
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) main();

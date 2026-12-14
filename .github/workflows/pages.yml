@@ -116,8 +116,19 @@ jobs:
       - name: Read the published data
         run: |
           mkdir -p _ci_funds
-          curl -fsSL --max-time 30 https://0xmiden.github.io/wallet/ci-funds/data.json -o _ci_funds/previous.json ||
+          code=$(curl -sS -L --retry 3 --max-time 30 -o _ci_funds/previous.json.tmp -w '%{http_code}' \
+            https://0xmiden.github.io/wallet/ci-funds/data.json)
+          if [ "$code" = "200" ]; then
+            node -e 'JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"))' _ci_funds/previous.json.tmp
+            mv _ci_funds/previous.json.tmp _ci_funds/previous.json
+          elif [ "$code" = "404" ]; then
+            rm -f _ci_funds/previous.json.tmp
             echo 'No published CI funds data yet.'
+          else
+            rm -f _ci_funds/previous.json.tmp
+            echo "::error::Could not read published CI funds data (HTTP $code); refusing to overwrite history."
+            exit 1
+          fi
 
       - name: Collect the spending runs' snapshots
         env:
@@ -245,6 +256,19 @@ jobs:
         with:
           name: ci-funds-site
           path: ./_site/ci-funds
+
+      - name: Keep the published CI funds data when ci-funds did not run
+        if: needs.ci-funds.result != 'success'
+        run: |
+          mkdir -p _site/ci-funds
+          cp -R tools/ci-funds/static/. _site/ci-funds/
+          code=$(curl -sS -L --retry 3 --max-time 30 -o _site/ci-funds/data.json.tmp -w '%{http_code}' \
+            https://0xmiden.github.io/wallet/ci-funds/data.json || true)
+          if [ "$code" = "200" ] && node -e 'JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"))' _site/ci-funds/data.json.tmp 2>/dev/null; then
+            mv _site/ci-funds/data.json.tmp _site/ci-funds/data.json
+          else
+            rm -f _site/ci-funds/data.json.tmp
+          fi
 
       - name: Build E2E gallery into /e2e
         run: |

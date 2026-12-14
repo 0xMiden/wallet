@@ -8,6 +8,7 @@ const RUNS_LEFT_WINDOW = 10;
 // A balance with fewer runs left than this is low.
 const LOW_RUNS_LEFT = 5;
 const ETH_PRICE_URL = 'https://api.coinbase.com/v2/prices/ETH-USD/spot';
+const FETCH_TIMEOUT_MS = 15_000;
 
 const state = {
   data: undefined,
@@ -118,7 +119,7 @@ function meanSpend(key) {
     if (spends.length === RUNS_LEFT_WINDOW) break;
   }
   if (spends.length === 0) return undefined;
-  return { mean: spends.reduce((sum, spend) => sum + spend, 0n) / BigInt(spends.length), runs: spends.length };
+  return { total: spends.reduce((sum, spend) => sum + spend, 0n), runs: spends.length };
 }
 
 /**
@@ -128,8 +129,8 @@ function meanSpend(key) {
 function runsLeft(account, balance) {
   const spend = meanSpend(balanceKey(account.source, balance.chainId, balance.asset));
   if (!spend) return { runs: null, sample: 0 };
-  if (spend.mean === 0n) return { runs: Infinity, sample: spend.runs };
-  return { runs: Number(BigInt(balance.amount) / spend.mean), sample: spend.runs };
+  if (spend.total === 0n) return { runs: Infinity, sample: spend.runs };
+  return { runs: Number((BigInt(balance.amount) * BigInt(spend.runs)) / spend.total), sample: spend.runs };
 }
 
 function formatRunsLeft(left) {
@@ -256,7 +257,10 @@ function runNetUsd(run) {
     total += usd;
     priced = true;
   }
-  return priced ? total : null;
+  if (priced) return total;
+  const networkChanges = run.changes.filter(change => change.network === state.network);
+  if (networkChanges.length === 0 && (run.read?.length ?? 0) > 0 && (run.unread?.length ?? 0) === 0) return 0;
+  return null;
 }
 
 function renderWorkflowFilter() {
@@ -281,12 +285,13 @@ function renderTotals(runs) {
   ];
   const cards = windows.map(({ label, days }) => {
     const inWindow = runs.filter(run => now - new Date(run.endedAt).getTime() <= days * 86400000);
-    const total = inWindow.reduce((sum, run) => sum + (runNetUsd(run) ?? 0), 0);
+    const windowUsd = inWindow.map(runNetUsd).filter(value => value !== null);
+    const total = windowUsd.length ? windowUsd.reduce((sum, value) => sum + value, 0) : null;
     return el(
       'div',
       { class: 'card' },
       el('div', { class: 'muted small' }, `${label} · ${inWindow.length} runs`),
-      el('div', { class: `value ${total < 0 ? 'neg' : ''}` }, formatUsd(total, true))
+      el('div', { class: `value ${total !== null && total < 0 ? 'neg' : ''}` }, formatUsd(total, true))
     );
   });
   const measured = runs.map(runNetUsd).filter(value => value !== null);
@@ -375,14 +380,24 @@ function render() {
   renderRuns();
 }
 
+function timeoutSignal() {
+  return typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+    ? AbortSignal.timeout(FETCH_TIMEOUT_MS)
+    : undefined;
+}
+
 async function rpc(url, method, params) {
   const response = await fetch(url, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params })
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+    signal: timeoutSignal()
   });
+  if (!response.ok) throw new Error(`RPC HTTP ${response.status}`);
   const body = await response.json();
-  if (body.error || typeof body.result !== 'string') throw new Error(body.error?.message ?? 'no result');
+  if (body.error || typeof body.result !== 'string' || body.result === '0x') {
+    throw new Error(body.error?.message ?? 'no result');
+  }
   return BigInt(body.result).toString();
 }
 
@@ -391,39 +406,50 @@ async function refreshLive() {
   const button = document.getElementById('refresh');
   button.disabled = true;
   button.textContent = 'Refreshing…';
-  const reads = [];
-  for (const account of state.data.inventory.accounts) {
-    if (account.kind !== 'evm' || !account.address) continue;
-    const owner = account.address.toLowerCase().replace(/^0x/, '');
-    const results = account.balances.map(async balance => {
-      const chain = chainOf(account.network, balance.chainId);
-      if (!chain) return false;
-      balance.amount =
-        balance.asset === 'native'
-          ? await rpc(chain.rpc, 'eth_getBalance', [account.address, 'latest'])
-          : await rpc(chain.rpc, 'eth_call', [
-              { to: balance.asset, data: `0x70a08231${owner.padStart(64, '0')}` },
-              'latest'
-            ]);
-      return true;
-    });
-    reads.push(
-      Promise.allSettled(results).then(settled => {
-        if (settled.length && settled.every(result => result.status === 'fulfilled' && result.value)) {
-          state.live.add(account.source);
-        }
-      })
-    );
+  try {
+    const reads = [];
+    for (const account of state.data.inventory.accounts) {
+      if (account.kind !== 'evm' || !account.address) continue;
+      const owner = account.address.toLowerCase().replace(/^0x/, '');
+      const results = account.balances.map(async balance => {
+        const chain = chainOf(account.network, balance.chainId);
+        if (!chain) return null;
+        const amount =
+          balance.asset === 'native'
+            ? await rpc(chain.rpc, 'eth_getBalance', [account.address, 'latest'])
+            : await rpc(chain.rpc, 'eth_call', [
+                { to: balance.asset, data: `0x70a08231${owner.padStart(64, '0')}` },
+                'latest'
+              ]);
+        return { balance, amount };
+      });
+      reads.push(
+        Promise.allSettled(results).then(settled => {
+          if (settled.length && settled.every(result => result.status === 'fulfilled' && result.value !== null)) {
+            for (const result of settled) result.value.balance.amount = result.value.amount;
+            state.live.add(account.source);
+          } else {
+            state.live.delete(account.source);
+          }
+        })
+      );
+    }
+    await Promise.all(reads);
+  } finally {
+    button.disabled = false;
+    button.textContent = 'Refresh live balances';
+    render();
   }
-  await Promise.all(reads);
-  button.disabled = false;
-  button.textContent = 'Refresh live balances';
-  render();
 }
 
 async function loadEthPrice() {
   try {
-    const body = await (await fetch(ETH_PRICE_URL)).json();
+    const response = await fetch(ETH_PRICE_URL, { signal: timeoutSignal() });
+    if (!response.ok) {
+      state.ethUsd = null;
+      return;
+    }
+    const body = await response.json();
     const amount = Number(body?.data?.amount);
     state.ethUsd = Number.isFinite(amount) && amount > 0 ? amount : null;
   } catch {
@@ -432,14 +458,22 @@ async function loadEthPrice() {
 }
 
 async function main() {
-  const [response] = await Promise.all([fetch('data.json', { cache: 'no-cache' }), loadEthPrice()]);
-  if (!response.ok) {
-    document
-      .querySelector('main')
-      .replaceChildren(el('p', { class: 'empty' }, 'The CI funds data is not published yet.'));
+  try {
+    const [response] = await Promise.all([
+      fetch('data.json', { cache: 'no-cache', signal: timeoutSignal() }),
+      loadEthPrice()
+    ]);
+    if (!response.ok) {
+      document
+        .querySelector('main')
+        .replaceChildren(el('p', { class: 'empty' }, 'The CI funds data is not published yet.'));
+      return;
+    }
+    state.data = await response.json();
+  } catch {
+    document.querySelector('main').replaceChildren(el('p', { class: 'empty' }, 'Could not load CI funds data.'));
     return;
   }
-  state.data = await response.json();
 
   for (const tab of document.querySelectorAll('.tabs button')) {
     tab.addEventListener('click', () => {

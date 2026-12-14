@@ -8,12 +8,11 @@
  * imports, which a bundler reads and Node does not. Every other package stays external and loads from node_modules,
  * so the bundle goes under node_modules/.cache, where Node finds them.
  */
+import { build } from 'esbuild';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-
-import { build } from 'esbuild';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const outfile = join(root, 'node_modules', '.cache', 'ci-funds', 'snapshot.mjs');

@@ -10,8 +10,9 @@
  * A run's cost is its end balances less its start balances, per account, chain and token. A top-up during the run
  * shows as a gain, and a balance that one of the two snapshots could not read gives no row for that token.
  */
-import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 
 import { EVM_CHAINS, MIDEN_NETWORKS } from './catalog.mjs';
@@ -59,43 +60,72 @@ export function runRow(start, end) {
   const same = ['runId', 'runAttempt', 'job', 'jobLabel'].every(field => start.run[field] === end.run[field]);
   if (!same) return undefined;
 
+  /** @type {Map<string, any>} */
+  const startAccounts = new Map();
   /** @type {Map<string, { account: any, balance: any }>} */
   const before = new Map();
   for (const account of start.accounts) {
+    startAccounts.set(account.source, account);
     for (const balance of account.balances) before.set(balanceKey(account, balance), { account, balance });
   }
+  /** @type {Map<string, any>} */
+  const endAccounts = new Map();
+  for (const account of end.accounts) endAccounts.set(account.source, account);
+
+  /** @param {any} account @param {any} balance @param {bigint} delta */
+  const toChange = (account, balance, delta) => ({
+    source: account.source,
+    label: account.label,
+    network: account.network,
+    address: account.address,
+    chain: balance.chain,
+    chainId: balance.chainId,
+    symbol: balance.symbol,
+    asset: balance.asset,
+    decimals: balance.decimals,
+    usd: balance.usd,
+    delta: delta.toString()
+  });
 
   const changes = [];
   /** Every balance both snapshots read, changed or not: a run that spent none of a token still counts toward the
    * page's runs-left estimate for it. */
   const read = [];
+  const seenInEnd = new Set();
   const unread = new Set();
   for (const account of end.accounts) {
     for (const error of account.errors) unread.add(`${account.label}: ${error}`);
+    const priorAccount = startAccounts.get(account.source);
+    // Miden vaults list non-zero assets only; when both snapshots read the account cleanly, an absent asset is 0.
+    const canZeroFillMiden =
+      account.kind === 'miden' &&
+      Boolean(priorAccount) &&
+      priorAccount.errors.length === 0 &&
+      account.errors.length === 0;
     for (const balance of account.balances) {
       const key = balanceKey(account, balance);
+      seenInEnd.add(key);
       const prior = before.get(key);
-      if (!prior) continue;
+      if (!prior && !canZeroFillMiden) continue;
       read.push(key);
-      const delta = BigInt(balance.amount) - BigInt(prior.balance.amount);
+      const delta = BigInt(balance.amount) - BigInt(prior ? prior.balance.amount : '0');
       if (delta === 0n) continue;
-      changes.push({
-        source: account.source,
-        label: account.label,
-        network: account.network,
-        address: account.address,
-        chain: balance.chain,
-        chainId: balance.chainId,
-        symbol: balance.symbol,
-        asset: balance.asset,
-        decimals: balance.decimals,
-        usd: balance.usd,
-        delta: delta.toString()
-      });
+      changes.push(toChange(account, balance, delta));
     }
   }
   for (const account of start.accounts) {
     for (const error of account.errors) unread.add(`${account.label}: ${error}`);
+    const nextAccount = endAccounts.get(account.source);
+    if (account.kind !== 'miden' || !nextAccount || account.errors.length > 0 || nextAccount.errors.length > 0)
+      continue;
+    for (const balance of account.balances) {
+      const key = balanceKey(account, balance);
+      if (seenInEnd.has(key)) continue;
+      read.push(key);
+      const delta = -BigInt(balance.amount);
+      if (delta === 0n) continue;
+      changes.push(toChange(account, balance, delta));
+    }
   }
 
   const run = end.run;
@@ -194,4 +224,4 @@ function main() {
   );
 }
 
-if (process.argv[1] && import.meta.url === `file://${process.argv[1]}`) main();
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) main();

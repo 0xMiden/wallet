@@ -194,17 +194,14 @@ jobs:
         uses: ./.github/actions/yarn-install
 
       # The balances before the spec, for this job's cost row on the CI funds page. By public address: the step gets no
-      # secret. The Arc job runs alone, so it reads every chain and the relayer account; each executor job runs beside
-      # the others, so it reads only its own source chain of the deposit key.
+      # secret. The Arc job runs alone, so it reads every chain and the relayer account.
       - name: Record the CI funds at the start
         continue-on-error: true
         timeout-minutes: 10
         uses: ./.github/actions/ci-funds-snapshot
         with:
           phase: start
-          sources: ${{ matrix.source && 'testnet-usdcx-live-evm' || 'testnet-usdcx-live-evm,testnet-usdcx-relayer' }}
-          chains: ${{ matrix.source == 'base-sepolia' && '84532' || matrix.source == 'arbitrum-sepolia' && '421614' || matrix.source == 'sepolia' && '11155111' || '' }}
-          label: ${{ matrix.source }}
+          sources: ${{ vars.USDCX_RELAYER_ACCOUNT_ID != '' && 'testnet-usdcx-live-evm,testnet-usdcx-relayer' || 'testnet-usdcx-live-evm' }}
 
       # The two-simulator fixture sets up the CLI for every spec, this one included.
       - name: Install miden-client-cli
@@ -358,9 +355,7 @@ jobs:
         uses: ./.github/actions/ci-funds-snapshot
         with:
           phase: end
-          sources: ${{ matrix.source && 'testnet-usdcx-live-evm' || 'testnet-usdcx-live-evm,testnet-usdcx-relayer' }}
-          chains: ${{ matrix.source == 'base-sepolia' && '84532' || matrix.source == 'arbitrum-sepolia' && '421614' || matrix.source == 'sepolia' && '11155111' || '' }}
-          label: ${{ matrix.source }}
+          sources: ${{ vars.USDCX_RELAYER_ACCOUNT_ID != '' && 'testnet-usdcx-live-evm,testnet-usdcx-relayer' || 'testnet-usdcx-live-evm' }}
           job-status: ${{ job.status }}
 
   # After the Arc job, red or green, never in a cancelled run: every job spends from one key, and a forwarded burn
@@ -431,15 +426,14 @@ jobs:
         uses: ./.github/actions/yarn-install
 
       # The balances before the spec, for this job's cost row on the CI funds page. By public address: the step gets no
-      # secret. The Arc job runs alone, so it reads every chain and the relayer account; each executor job runs beside
-      # the others, so it reads only its own source chain of the deposit key.
+      # secret. Each executor job runs beside the others, so it reads only its own source chain of the deposit key.
       - name: Record the CI funds at the start
         continue-on-error: true
         timeout-minutes: 10
         uses: ./.github/actions/ci-funds-snapshot
         with:
           phase: start
-          sources: ${{ matrix.source && 'testnet-usdcx-live-evm' || 'testnet-usdcx-live-evm,testnet-usdcx-relayer' }}
+          sources: testnet-usdcx-live-evm
           chains: ${{ matrix.source == 'base-sepolia' && '84532' || matrix.source == 'arbitrum-sepolia' && '421614' || matrix.source == 'sepolia' && '11155111' || '' }}
           label: ${{ matrix.source }}
 
@@ -594,7 +588,7 @@ jobs:
         uses: ./.github/actions/ci-funds-snapshot
         with:
           phase: end
-          sources: ${{ matrix.source && 'testnet-usdcx-live-evm' || 'testnet-usdcx-live-evm,testnet-usdcx-relayer' }}
+          sources: testnet-usdcx-live-evm
           chains: ${{ matrix.source == 'base-sepolia' && '84532' || matrix.source == 'arbitrum-sepolia' && '421614' || matrix.source == 'sepolia' && '11155111' || '' }}
           label: ${{ matrix.source }}
           job-status: ${{ job.status }}

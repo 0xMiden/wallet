@@ -137,3 +137,59 @@ test('site data keeps at most MAX_RUN_ROWS rows, newest first', () => {
   assert.equal(data.runs.length, MAX_RUN_ROWS);
   assert.equal(data.runs[0].key, `${MAX_RUN_ROWS + 4}/1/job`);
 });
+
+/** @param {'start' | 'end'} phase @param {Array<{ asset: string, amount: string }>} assets @param {string[]} [errors] */
+function midenSnapshot(phase, assets, errors = []) {
+  return {
+    schema: 'ci-funds-snapshot/v1',
+    phase,
+    takenAt: phase === 'start' ? '2026-12-11T10:00:00Z' : '2026-12-11T10:30:00Z',
+    run: { ...run, jobStatus: phase === 'end' ? 'success' : null },
+    accounts: [
+      {
+        source: 'testnet-usdcx-relayer',
+        network: 'testnet',
+        label: 'USDCx relayer account',
+        kind: 'miden',
+        address: 'mtst1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq',
+        errors,
+        balances: assets.map(({ asset, amount }) => ({
+          chainId: null,
+          chain: 'Miden Testnet',
+          symbol: 'USDCX',
+          asset,
+          decimals: 6,
+          amount,
+          usd: 'stable'
+        }))
+      }
+    ]
+  };
+}
+
+test('a clean Miden vault records assets that started at 0 or drained to 0', () => {
+  const row = runRow(
+    midenSnapshot('start', [{ asset: '0xspent', amount: '500' }]),
+    midenSnapshot('end', [{ asset: '0xgained', amount: '250' }])
+  );
+  assert.ok(row);
+  assert.deepEqual(
+    row.changes.map(change => [change.asset, change.delta]),
+    [
+      ['0xgained', '250'],
+      ['0xspent', '-500']
+    ]
+  );
+  assert.deepEqual(row.read, ['testnet-usdcx-relayer|miden|0xgained', 'testnet-usdcx-relayer|miden|0xspent']);
+});
+
+test('a Miden account with read errors does not assume missing assets are 0', () => {
+  const row = runRow(
+    midenSnapshot('start', [{ asset: '0xspent', amount: '500' }]),
+    midenSnapshot('end', [], ['Miden account: timeout'])
+  );
+  assert.ok(row);
+  assert.deepEqual(row.changes, []);
+  assert.deepEqual(row.read, []);
+  assert.deepEqual(row.unread, ['USDCx relayer account: Miden account: timeout']);
+});

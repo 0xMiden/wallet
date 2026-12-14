@@ -16,11 +16,8 @@
  * an error message names the source, never the value: a library error about a key can quote the key, so every step
  * that touches a secret replaces its error with a fixed text.
  */
-import { writeFile } from 'node:fs/promises';
-import { parseArgs } from 'node:util';
-
-import { deriveMidenAccountSeed, mnemonicToSeed, validateMnemonic } from '@miden/hd-key';
 import {
+  Account,
   AccountId,
   Address,
   AuthSecretKey,
@@ -28,13 +25,16 @@ import {
   Endpoint,
   MidenClient,
   NetworkId,
-  RpcClient,
-  Account
+  RpcClient
 } from '@miden-sdk/miden-sdk';
 import { GuardianHttpClient } from '@openzeppelin/guardian-client';
 import { EcdsaSigner, FalconSigner } from '@openzeppelin/miden-multisig-client';
+import { writeFile } from 'node:fs/promises';
+import { parseArgs } from 'node:util';
 import { createPublicClient, erc20Abi, http } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
+
+import { deriveMidenAccountSeed, mnemonicToSeed, validateMnemonic } from '@miden/hd-key';
 
 import { EVM_CHAINS, MIDEN_NETWORKS, SOURCES } from './catalog.mjs';
 
@@ -56,7 +56,7 @@ function bareHex(value) {
  * @param {string} env
  * @returns {`0x${string}`}
  */
-function evmAddressFromKey(value, env) {
+export function evmAddressFromKey(value, env) {
   const hex = bareHex(value);
   if (!/^[0-9a-f]{64}$/.test(hex)) throw new SafeError(`${env}: the EVM key is not 64 hex characters`);
   try {
@@ -73,7 +73,7 @@ function evmAddressFromKey(value, env) {
  * @param {string} value
  * @param {string} env
  */
-function splitKeyPair(value, env) {
+export function splitKeyPair(value, env) {
   const fields = value.trim().split(':');
   if (fields.length !== 2) throw new SafeError(`${env}: the key pair is not <hot>:<evm>`);
   return { hot: fields[0], evm: fields[1] };
@@ -170,7 +170,7 @@ async function accountIdFromPhrase(phrase, env) {
 }
 
 /** @param {string} value */
-function accountIdFromText(value) {
+export function accountIdFromText(value) {
   const text = value.trim().split('_')[0];
   return /^0x[0-9a-f]+$/i.test(text) ? AccountId.fromHex(text) : Address.fromBech32(text).accountId();
 }
@@ -200,7 +200,7 @@ async function withTimeout(call, what) {
 }
 
 /** @param {unknown} error */
-function publicMessage(error) {
+export function publicMessage(error) {
   if (error instanceof SafeError) return error.message;
   const text = error instanceof Error ? error.message : String(error);
   return text.split('\n')[0].slice(0, 300);
@@ -273,10 +273,12 @@ const faucetMetadata = new Map();
 /**
  * @param {RpcClient} rpc
  * @param {AccountId} faucetId
+ * @param {'testnet' | 'mainnet'} network
  */
-function readFaucetMetadata(rpc, faucetId) {
+function readFaucetMetadata(rpc, faucetId, network) {
   const key = faucetId.toString();
-  const cached = faucetMetadata.get(key);
+  const cacheKey = `${network}:${key}`;
+  const cached = faucetMetadata.get(cacheKey);
   if (cached) return cached;
   const read = withTimeout(async () => {
     const account = (await rpc.getAccountDetails(faucetId)).account();
@@ -284,7 +286,7 @@ function readFaucetMetadata(rpc, faucetId) {
     const faucet = BasicFungibleFaucetComponent.fromAccountStorage(account.storage());
     return { symbol: faucet.symbol().toString(), decimals: faucet.decimals() };
   }, `faucet ${key}`).catch(() => ({ symbol: key, decimals: null }));
-  faucetMetadata.set(key, read);
+  faucetMetadata.set(cacheKey, read);
   return read;
 }
 
@@ -303,7 +305,7 @@ async function midenVaultBalances(account, network) {
       .map(async asset => {
         const faucetId = asset.faucetId();
         const hex = faucetId.toString();
-        const metadata = await readFaucetMetadata(rpc, faucetId);
+        const metadata = await readFaucetMetadata(rpc, faucetId, network);
         return {
           chainId: null,
           chain: network === 'mainnet' ? 'Miden' : 'Miden Testnet',
@@ -353,7 +355,12 @@ async function guardianEndpoints(url) {
 async function guardianAccount(hot, env, network, errors) {
   const { key, scheme } = hotSecretKey(hot, env);
   try {
-    const signer = scheme === 'falcon' ? new FalconSigner(key) : new EcdsaSigner(key);
+    let signer;
+    try {
+      signer = scheme === 'falcon' ? new FalconSigner(key) : new EcdsaSigner(key);
+    } catch {
+      throw new SafeError(`${env}: the SDK cannot sign with the hot key`);
+    }
     /** @type {{ account: Account, nonce: bigint, endpoint: string } | undefined} */
     let best;
     for (const endpoint of await guardianEndpoints(MIDEN_NETWORKS[network].config)) {
@@ -442,6 +449,8 @@ async function snapshotSource(source, value) {
         entry.balances = await midenVaultBalances(found.account, source.network);
         break;
       }
+      default:
+        throw new SafeError(`${source.id}: unknown source kind`);
     }
   } catch (error) {
     entry.errors.push(publicMessage(error));
@@ -528,6 +537,8 @@ async function snapshotAddress(source, address, onlyChains) {
         break;
       case 'miden-guardian':
         throw new SafeError('the account is private; only the Pages workflow reads it, with the hot key');
+      default:
+        throw new SafeError(`${source.id}: unknown source kind`);
     }
   } catch (error) {
     entry.errors.push(publicMessage(error));
