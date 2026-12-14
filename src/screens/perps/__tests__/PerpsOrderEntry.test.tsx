@@ -8,6 +8,7 @@ import { putToStorage } from 'lib/miden/front/storage';
 import { PERPS_PREFS_STORAGE_KEY } from 'lib/perps/config';
 import { usePerpsStore } from 'lib/perps/store';
 import type { PerpsMarket, PerpsOrderDraft } from 'lib/perps/types';
+import { isMobile } from 'lib/platform';
 import { useRewardsStore } from 'lib/rewards/store';
 import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
@@ -48,6 +49,10 @@ jest.mock('lib/telemetry/report-operation', () => ({
 }));
 jest.mock('lib/telemetry', () => ({
   classifyError: jest.fn(() => 'unknown')
+}));
+jest.mock('lib/platform', () => ({
+  ...jest.requireActual<typeof import('lib/platform')>('lib/platform'),
+  isMobile: jest.fn(() => false)
 }));
 
 let mockKeyboardOpen = false;
@@ -121,6 +126,7 @@ describe('PerpsOrderEntry', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    jest.mocked(isMobile).mockReturnValue(false);
     mockKeyboardOpen = false;
     mockSearch = '';
     mockDraft = undefined;
@@ -1477,7 +1483,7 @@ describe('PerpsOrderEntry', () => {
     expect(goBack).not.toHaveBeenCalled();
     expect(screen.queryByText('perpsOrderSubmitFailed')).not.toBeInTheDocument();
     expect(reportOperation).not.toHaveBeenCalled();
-    expect(screen.getByTestId('flow-spinner')).toBeInTheDocument();
+    expect(screen.getByTestId('perps-order-swipe')).toHaveAttribute('aria-busy', 'true');
 
     fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
     expect(mockEnsureAgentApproved).toHaveBeenCalledTimes(2);
@@ -1487,7 +1493,7 @@ describe('PerpsOrderEntry', () => {
       resolveSecond('0xagent');
     });
     await waitFor(() => expect(mockPlaceOrder).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(screen.queryByTestId('flow-spinner')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId('perps-order-swipe')).not.toHaveAttribute('aria-busy', 'true'));
   });
 
   it('holds the dispatched order across deactivation and lets the next owner submit after the venue responds', async () => {
@@ -1510,7 +1516,7 @@ describe('PerpsOrderEntry', () => {
     expect(mockPlaceOrder).toHaveBeenCalledTimes(1);
     expect(mockUpdateLeverage).toHaveBeenCalledTimes(leverageCalls);
     expect(mockRefreshSnapshot).not.toHaveBeenCalled();
-    expect(screen.getByTestId('flow-spinner')).toBeInTheDocument();
+    expect(screen.getByTestId('perps-order-swipe')).toHaveAttribute('aria-busy', 'true');
 
     await act(async () => {
       resolvePlace({ ok: true, statuses: [{ filled: { totalSz: '0.01', avgPx: '100000', oid: 91 } }] });
@@ -1524,7 +1530,7 @@ describe('PerpsOrderEntry', () => {
     expect(mockRefreshSnapshot).not.toHaveBeenCalled();
     expect(goBack).not.toHaveBeenCalled();
     expect(screen.queryByText('perpsOrderSubmitFailed')).not.toBeInTheDocument();
-    await waitFor(() => expect(screen.queryByTestId('flow-spinner')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId('perps-order-swipe')).not.toHaveAttribute('aria-busy', 'true'));
 
     let resolveNext!: (value: { ok: boolean; statuses: Array<Record<string, unknown>> }) => void;
     mockPlaceOrder.mockImplementationOnce(
@@ -1535,19 +1541,19 @@ describe('PerpsOrderEntry', () => {
     );
     fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
     await waitFor(() => expect(mockPlaceOrder).toHaveBeenCalledTimes(2));
-    expect(screen.getByTestId('flow-spinner')).toBeInTheDocument();
+    expect(screen.getByTestId('perps-order-swipe')).toHaveAttribute('aria-busy', 'true');
     await act(async () => {
       await Promise.resolve();
     });
     fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
     expect(mockPlaceOrder).toHaveBeenCalledTimes(2);
-    expect(screen.getByTestId('flow-spinner')).toBeInTheDocument();
+    expect(screen.getByTestId('perps-order-swipe')).toHaveAttribute('aria-busy', 'true');
 
     await act(async () => {
       resolveNext({ ok: true, statuses: [{ filled: { totalSz: '0.01', avgPx: '100000', oid: 92 } }] });
     });
     await waitFor(() => expect(mockRefreshSnapshot).toHaveBeenCalledWith(0, expect.any(AbortSignal)));
-    await waitFor(() => expect(screen.queryByTestId('flow-spinner')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId('perps-order-swipe')).not.toHaveAttribute('aria-busy', 'true'));
   });
 
   it('records a venue partial error after deactivation without publishing, navigating, or showing an error', async () => {
@@ -1595,6 +1601,63 @@ describe('PerpsOrderEntry', () => {
     expect(navigate).toHaveBeenLastCalledWith('/markets/perps', HistoryAction.Replace);
   });
 
+  it('renders a normal confirmation button on Chrome/desktop and submits on pointer click', async () => {
+    let resolvePlace!: (value: { ok: boolean; statuses: Array<Record<string, unknown>> }) => void;
+    mockPlaceOrder.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolvePlace = resolve;
+        })
+    );
+    render(<PerpsOrderEntry coin="BTC" />);
+    const submit = screen.getByTestId('perps-order-swipe');
+    expect(submit).toHaveAccessibleName('perpsOpenLongCta:{"coin":"BTC"}');
+    fireEvent.click(screen.getByText('perpsShort'));
+    expect(submit).toHaveAccessibleName('perpsOpenShortCta:{"coin":"BTC"}');
+
+    fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.01' } });
+    expect(submit).toBeEnabled();
+    fireEvent.click(submit, { detail: 1 });
+    await waitFor(() => expect(mockPlaceOrder).toHaveBeenCalledTimes(1));
+    expect(submit).toHaveAttribute('aria-busy', 'true');
+    expect(screen.queryByTestId('flow-spinner')).not.toBeInTheDocument();
+
+    await act(async () => {
+      resolvePlace({ ok: true, statuses: [{ filled: { totalSz: '0.01', avgPx: '100000', oid: 99 } }] });
+    });
+    await waitFor(() => expect(mockRefreshSnapshot).toHaveBeenCalled());
+  });
+
+  it('keeps SwipeToConfirm on mobile, ignores taps, and confirms on keyboard submit', async () => {
+    jest.mocked(isMobile).mockReturnValue(true);
+    let resolvePlace!: (value: { ok: boolean; statuses: Array<Record<string, unknown>> }) => void;
+    mockPlaceOrder.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolvePlace = resolve;
+        })
+    );
+    render(<PerpsOrderEntry coin="BTC" />);
+    const submit = screen.getByTestId('perps-order-swipe');
+    expect(submit).toHaveAccessibleName('perpsSwipeLong');
+    fireEvent.click(screen.getByText('perpsShort'));
+    expect(submit).toHaveAccessibleName('perpsSwipeShort');
+
+    fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.01' } });
+    fireEvent.click(submit, { detail: 1 });
+    expect(mockPlaceOrder).not.toHaveBeenCalled();
+
+    fireEvent.click(submit, { detail: 0 });
+    await waitFor(() => expect(mockPlaceOrder).toHaveBeenCalledTimes(1));
+    expect(submit).toHaveAccessibleName('perpsSwipeSubmitting');
+    expect(screen.getByTestId('flow-spinner')).toBeInTheDocument();
+
+    await act(async () => {
+      resolvePlace({ ok: true, statuses: [{ filled: { totalSz: '0.01', avgPx: '100000', oid: 100 } }] });
+    });
+    await waitFor(() => expect(screen.queryByTestId('flow-spinner')).not.toBeInTheDocument());
+  });
+
   it('suppresses post-submit margin warning and keeps liquidation telemetry intact while refreshing and exiting', async () => {
     let resolveRefresh!: () => void;
     mockRefreshSnapshot.mockImplementationOnce(
@@ -1637,7 +1700,7 @@ describe('PerpsOrderEntry', () => {
     fireEvent.click(submit, { detail: 0 });
     await waitFor(() => expect(mockRefreshSnapshot).toHaveBeenCalledTimes(1));
 
-    expect(screen.getByTestId('flow-spinner')).toBeInTheDocument();
+    expect(submit).toHaveAttribute('aria-busy', 'true');
     expect(screen.queryByText('perpsInsufficientMarginTitle')).not.toBeInTheDocument();
     expect(risk.getByRole('progressbar')).toBeInTheDocument();
     expect(risk.queryByText('unavailable')).not.toBeInTheDocument();
@@ -1646,7 +1709,7 @@ describe('PerpsOrderEntry', () => {
       resolveRefresh();
     });
     await waitFor(() => expect(goBack).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(screen.queryByTestId('flow-spinner')).not.toBeInTheDocument());
+    await waitFor(() => expect(submit).not.toHaveAttribute('aria-busy', 'true'));
     expect(screen.queryByText('perpsInsufficientMarginTitle')).not.toBeInTheDocument();
     expect(risk.getByRole('progressbar')).toBeInTheDocument();
     expect(risk.queryByText('unavailable')).not.toBeInTheDocument();

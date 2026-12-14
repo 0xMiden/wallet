@@ -11531,6 +11531,10 @@
       }
     }
   },
+  "depositFlowShowAddress": {
+    "message": "入金アドレスを表示",
+    "englishSource": "Show deposit address"
+  },
   "depositFlowSlideToShowAddress": {
     "message": "スライドして入金アドレスを表示",
     "englishSource": "Slide to show deposit address"
@@ -13631,6 +13635,15 @@
     "message": "追加購入",
     "englishSource": "Buy more"
   },
+  "predictionsBuySide": {
+    "message": "$side$ 購入",
+    "englishSource": "Buy $side$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      }
+    }
+  },
   "predictionsCancelOrder": {
     "message": "取消",
     "englishSource": "Cancel"
@@ -14327,6 +14340,15 @@
   "predictionsSellCloseCta": {
     "message": "ポジション売却",
     "englishSource": "Sell position"
+  },
+  "predictionsSellSide": {
+    "message": "$side$ 売却",
+    "englishSource": "Sell $side$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      }
+    }
   },
   "predictionsSettledAtLabel": {
     "message": "決済日時",

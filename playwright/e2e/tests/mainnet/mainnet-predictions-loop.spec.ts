@@ -83,10 +83,9 @@ async function revealPredictionsPositionRow(page: Page, row: Locator): Promise<v
   await row.waitFor({ state: 'visible', timeout: 25_000 });
 }
 
-async function confirmSwipe(locator: Locator): Promise<void> {
+async function confirmSubmit(locator: Locator): Promise<void> {
   await expect(locator).toBeEnabled({ timeout: 25_000 });
-  await locator.focus();
-  await locator.press('Enter');
+  await locator.click();
 }
 
 async function sweepPerpToSpot(page: Page, predictionsRoot: Locator): Promise<void> {
@@ -339,7 +338,7 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
           await expect(quote).toBeVisible();
           await expect(quote).toContainText('(NEAR)');
           assertPredictionsDepositQuoteInBounds((await quote.textContent()) ?? '');
-          await confirmSwipe(submitBtn);
+          await confirmSubmit(submitBtn);
           await expect(depositPage).toBeHidden({ timeout: 120_000 });
           await expect(predictionsRoot).toBeVisible({ timeout: 15_000 });
           summary.depositExecuted = true;
@@ -455,7 +454,7 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
           await page.getByTestId('predictions-shares-input').fill(String(selected.sharesToBuy));
           await recording.shot('03-order', 'predictions-order-submit');
           await recording.motion('04-position', ['predictions-order-entry', 'predictions-root'], async () => {
-            await confirmSwipe(page.getByTestId('predictions-order-submit'));
+            await confirmSubmit(page.getByTestId('predictions-order-submit'));
             await expect(orderEntry).toBeHidden({ timeout: 30_000 });
             await expect(predictionsRoot).toBeVisible({ timeout: 15_000 });
           });
@@ -481,7 +480,7 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
           await completeSettledMarketConsent(page, 'predictions', page.getByTestId('predictions-shares-input'));
           await page.getByTestId('predictions-max-shares-btn').click();
           await recording.motion('05-closed', ['predictions-order-entry', 'predictions-root'], async () => {
-            await confirmSwipe(page.getByTestId('predictions-order-submit'));
+            await confirmSubmit(page.getByTestId('predictions-order-submit'));
             await expect(orderEntry).toBeHidden({ timeout: 30_000 });
             await expect(predictionsRoot).toBeVisible({ timeout: 15_000 });
           });
@@ -512,7 +511,7 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
           await orderEntry.waitFor({ state: 'visible', timeout: 10_000 });
           await completeSettledMarketConsent(page, 'predictions', page.getByTestId('predictions-shares-input'));
           await page.getByTestId('predictions-max-shares-btn').click();
-          await confirmSwipe(page.getByTestId('predictions-order-submit'));
+          await confirmSubmit(page.getByTestId('predictions-order-submit'));
           await orderEntry.waitFor({ state: 'hidden', timeout: 30_000 });
           await predictionsRoot.waitFor({ state: 'visible', timeout: 15_000 });
         }
@@ -590,7 +589,7 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
         );
         summary.minExpectedReturnBaseUnits = minExpectedReturnBaseUnits.toString();
 
-        await confirmSwipe(submitBtn);
+        await confirmSubmit(submitBtn);
         await expect(page.getByTestId('predictions-withdraw-password')).toBeVisible({ timeout: 5_000 });
         await page.getByTestId('predictions-withdraw-password').fill(MARKETS_WALLET_PASSWORD);
         await page.getByTestId('predictions-withdraw-auth-confirm').click();
