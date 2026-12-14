@@ -182,3 +182,47 @@ it('cancels an old account retry when the recipient account changes or clears', 
   });
   expect(result.current).toEqual([]);
 });
+
+it('retains loaded recent recipients through a transient read failure until retry recovers', async () => {
+  await transactions.add(row());
+  const { result } = renderHook(() => useRecentRecipients(ACCOUNT));
+  await waitFor(() => expect(result.current.map(recipient => recipient.address)).toEqual([RECIPIENT]));
+  const loadedRef = result.current;
+
+  failuresRemaining = 1;
+  await act(async () => {
+    await transactions.add(row({ id: 'second-send', secondaryAccountId: '0x2222', completedAt: 300 }));
+  });
+  await waitFor(() => expect(failedReads).toBe(1));
+  await waitFor(() => expect(console.warn).toHaveBeenCalledTimes(1));
+  expect(result.current).toBe(loadedRef);
+  expect(result.current.map(recipient => recipient.address)).toEqual([RECIPIENT]);
+
+  await waitFor(() => expect(result.current.map(recipient => recipient.address)).toEqual(['0x2222', RECIPIENT]), {
+    timeout: 2500
+  });
+});
+
+it('clears previous account recents synchronously on account switches and clears', async () => {
+  await transactions.bulkAdd([row(), row({ id: 'second', accountId: 'second-account', secondaryAccountId: '0x2222' })]);
+  const observed: string[][] = [];
+  const initialProps: { accountId: string | undefined } = { accountId: ACCOUNT };
+  const { result, rerender } = renderHook(
+    ({ accountId }) => {
+      const recents = useRecentRecipients(accountId);
+      observed.push(recents.map(recipient => recipient.address));
+      return recents;
+    },
+    { initialProps }
+  );
+  await waitFor(() => expect(result.current.map(recipient => recipient.address)).toEqual([RECIPIENT]));
+
+  observed.length = 0;
+  rerender({ accountId: 'second-account' });
+  expect(observed[0]).toEqual([]);
+  await waitFor(() => expect(result.current.map(recipient => recipient.address)).toEqual(['0x2222']));
+
+  observed.length = 0;
+  rerender({ accountId: undefined });
+  expect(observed[0]).toEqual([]);
+});

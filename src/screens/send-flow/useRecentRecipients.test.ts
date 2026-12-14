@@ -563,6 +563,51 @@ describe('useRecentRecipients liveQuery integration', () => {
     }
   });
 
+  it('drops previous account recents synchronously across A -> B and A -> B -> A switches before liveQuery settles', async () => {
+    const accountA = ACCOUNT;
+    const accountB = 'mtst1apaccountbbbbbbbbbbbbbbbbbbbbbb';
+    const addrA = 'mtst1ap2autzy2mgkuqt6hx3qscrkd5hsxefv';
+    const addrB = 'mtst1aprecipientbbbbbbbbbbbbbbbbbbbb';
+    await Repo.transactions.bulkAdd([
+      {
+        ...sendRow({ id: 'switch-a', accountId: accountA, secondaryAccountId: addrA, completedAt: 100 }),
+        status: ITransactionStatus.Completed,
+        displayIcon: 'SEND'
+      } as ITransaction,
+      {
+        ...sendRow({ id: 'switch-b', accountId: accountB, secondaryAccountId: addrB, completedAt: 200 }),
+        status: ITransactionStatus.Completed,
+        displayIcon: 'SEND'
+      } as ITransaction
+    ]);
+
+    const observed: Array<readonly string[]> = [];
+    const initialProps: { id: string | null | undefined } = { id: accountA };
+    const { result, rerender, unmount } = renderHook(
+      ({ id }: { id: string | null | undefined }) => {
+        const recents = useRecentRecipients(id);
+        observed.push(recents.map(r => r.address));
+        return recents;
+      },
+      { initialProps }
+    );
+    await waitFor(() => expect(result.current.map(r => r.address)).toEqual([addrA]));
+
+    observed.length = 0;
+    rerender({ id: accountB });
+    expect(observed[0]).toEqual([]);
+
+    observed.length = 0;
+    rerender({ id: accountA });
+    expect(observed[0]).toEqual([]);
+    await waitFor(() => expect(result.current.map(r => r.address)).toEqual([addrA]));
+
+    observed.length = 0;
+    rerender({ id: null });
+    expect(observed[0]).toEqual([]);
+    unmount();
+  });
+
   it('falls back to Repo.transactions.filter when schema lacks the type index', async () => {
     const fallbackRows: ITransaction[] = [
       {

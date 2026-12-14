@@ -221,13 +221,14 @@ export const selectRecentRecipients = (rows: ITransaction[], accountId: string):
  * ids may carry a note-tag suffix.
  */
 export const useRecentRecipients = (accountId: string | null | undefined): RecentRecipient[] => {
-  const [recents, setRecents] = useState<RecentRecipient[]>(EMPTY_RECENTS);
+  const [state, setState] = useState<{ accountId: string; recents: RecentRecipient[] } | undefined>(undefined);
 
   useEffect(() => {
     if (!accountId) {
-      setRecents(EMPTY_RECENTS);
+      setState(undefined);
       return;
     }
+    setState(current => (current?.accountId === accountId ? current : undefined));
 
     return subscribeToLiveQuery(
       () => {
@@ -249,17 +250,22 @@ export const useRecentRecipients = (accountId: string | null | undefined): Recen
       {
         next: rows => {
           const next = selectRecentRecipients(rows, accountId);
-          setRecents(prev => (sameRecentRecipients(prev, next) ? prev : next));
+          setState(current =>
+            current?.accountId === accountId && sameRecentRecipients(current.recents, next)
+              ? current
+              : { accountId, recents: next.length === 0 ? EMPTY_RECENTS : next }
+          );
         },
         error: err => {
           // Losing the suggestions is cosmetic, but a silently-empty "Recent"
           // list is indistinguishable from "you've never sent to anyone".
           console.warn('[useRecentRecipients] recent-recipient query failed', err);
-          setRecents(EMPTY_RECENTS);
+          // Retain loaded same-account recents across transient retry backoff.
+          setState(current => (current?.accountId === accountId ? current : undefined));
         }
       }
     );
   }, [accountId]);
 
-  return recents;
+  return accountId && state?.accountId === accountId ? state.recents : EMPTY_RECENTS;
 };
