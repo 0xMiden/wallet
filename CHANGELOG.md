@@ -2,6 +2,7 @@
 
 ## 1.19.2 (TBD)
 
+- [CHANGE][all] Use standard confirmation buttons on Chrome and desktop for Deposit review, Perps order entry, and Predictions deposit, order, and withdrawal, while keeping slide/swipe-to-confirm on mobile.
 - [FIX][ci] Keep dApp journeys independent of notification permission during setup and retry a crashed Android hierarchy read once.
 - [FIX][ci] Limit private Markets recordings to the funded Perps and Predictions round trips after custody checks.
 

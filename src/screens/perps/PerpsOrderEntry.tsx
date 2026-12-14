@@ -43,6 +43,7 @@ import {
 } from 'lib/perps/precision';
 import { usePerpsStore } from 'lib/perps/store';
 import type { PerpsOrderType, PerpsTif } from 'lib/perps/types';
+import { isMobile } from 'lib/platform';
 import { selectRewardsConfig } from 'lib/remote-config/values';
 import { computeEffectiveBuilderFee } from 'lib/rewards/fee-tier';
 import { selectEffectiveFeeTierId, useRewardsStore } from 'lib/rewards/store';
@@ -741,14 +742,26 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
 
       <ErrorLine errorId="perpsOrderSubmitFailed">{submitError}</ErrorLine>
 
-      <SwipeToConfirm
-        accent="perps"
-        label={swipeLabel}
-        disabled={!canSubmit}
-        loading={submitting}
-        data-testid="perps-order-swipe"
-        onConfirm={() => void handleSubmit()}
-      />
+      {isMobile() ? (
+        <SwipeToConfirm
+          accent="perps"
+          label={swipeLabel}
+          disabled={!canSubmit}
+          loading={submitting}
+          data-testid="perps-order-swipe"
+          onConfirm={() => void handleSubmit()}
+        />
+      ) : (
+        <Button
+          accent="perps"
+          title={side === 'long' ? t('perpsOpenLongCta', { coin }) : t('perpsOpenShortCta', { coin })}
+          isLoading={submitting}
+          disabled={!canSubmit}
+          className="w-full max-w-none"
+          data-testid="perps-order-swipe"
+          onClick={() => void handleSubmit()}
+        />
+      )}
     </div>
   );
 

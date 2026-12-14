@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 import { PageActiveContext } from 'app/layouts/page-active';
 import { durations } from 'lib/animation';
+import { isMobile } from 'lib/platform';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
 import { VAULT_KEY_PASSWORD_STORAGE_KEY } from 'lib/platform-auth/types';
 import { computeMaxBuyShares, computeOrderReservationUsd, computeOutcomeMarketLimitCap } from 'lib/predictions/math';
@@ -52,6 +53,10 @@ jest.mock('lib/mobile/haptics', () => ({
   hapticLight: jest.fn(),
   hapticMedium: jest.fn(),
   hapticSelection: jest.fn()
+}));
+jest.mock('lib/platform', () => ({
+  ...jest.requireActual<typeof import('lib/platform')>('lib/platform'),
+  isMobile: jest.fn(() => false)
 }));
 jest.mock('lib/ui/drawer', () => ({
   Drawer: ({ open, children }: { open: boolean; children: React.ReactNode }) => (open ? <div>{children}</div> : null),
@@ -127,6 +132,7 @@ async function hydrateUnacceptedTerms(builderFeeConsentedByAddress: Record<strin
 describe('PredictionsOrderEntry', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    jest.mocked(isMobile).mockReturnValue(false);
     mockOrderSearch = '?side=0&action=buy';
     useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'mid1acct' } as never });
     mockRuntime = {
@@ -1195,7 +1201,7 @@ describe('PredictionsOrderEntry', () => {
     expect(mockRefreshSnapshot).not.toHaveBeenCalled();
     expect(navigate).not.toHaveBeenCalled();
     expect(screen.queryByText('predictionsOrderSubmitFailed')).not.toBeInTheDocument();
-    expect(screen.getByTestId('flow-spinner')).toBeInTheDocument();
+    expect(screen.getByTestId('predictions-order-submit')).toHaveAttribute('aria-busy', 'true');
 
     fireEvent.click(screen.getByTestId('predictions-order-submit'), { detail: 0 });
     expect(mockApproveBuilderFee).toHaveBeenCalledTimes(2);
@@ -1205,7 +1211,9 @@ describe('PredictionsOrderEntry', () => {
       resolveSecond();
     });
     await waitFor(() => expect(mockPlaceOrder).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(screen.queryByTestId('flow-spinner')).not.toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByTestId('predictions-order-submit')).not.toHaveAttribute('aria-busy', 'true')
+    );
   });
 
   it('holds a dispatched order across deactivation and lets the next owner submit after the venue responds', async () => {
@@ -1228,7 +1236,7 @@ describe('PredictionsOrderEntry', () => {
     expect(mockPlaceOrder).toHaveBeenCalledTimes(1);
     expect(mockRefreshSnapshot).not.toHaveBeenCalled();
     expect(navigate).not.toHaveBeenCalled();
-    expect(screen.getByTestId('flow-spinner')).toBeInTheDocument();
+    expect(screen.getByTestId('predictions-order-submit')).toHaveAttribute('aria-busy', 'true');
 
     await act(async () => {
       resolvePlace({ status: 'ok' });
@@ -1238,7 +1246,9 @@ describe('PredictionsOrderEntry', () => {
     expect(mockRefreshSnapshot).not.toHaveBeenCalled();
     expect(navigate).not.toHaveBeenCalled();
     expect(screen.queryByText('predictionsOrderSubmitFailed')).not.toBeInTheDocument();
-    await waitFor(() => expect(screen.queryByTestId('flow-spinner')).not.toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByTestId('predictions-order-submit')).not.toHaveAttribute('aria-busy', 'true')
+    );
 
     let resolveNext!: (value: { status: string }) => void;
     mockPlaceOrder.mockImplementationOnce(
@@ -1249,21 +1259,23 @@ describe('PredictionsOrderEntry', () => {
     );
     fireEvent.click(screen.getByTestId('predictions-order-submit'), { detail: 0 });
     await waitFor(() => expect(mockPlaceOrder).toHaveBeenCalledTimes(2));
-    expect(screen.getByTestId('flow-spinner')).toBeInTheDocument();
+    expect(screen.getByTestId('predictions-order-submit')).toHaveAttribute('aria-busy', 'true');
     await act(async () => {
       await Promise.resolve();
     });
     fireEvent.click(screen.getByTestId('predictions-order-submit'), { detail: 0 });
     expect(mockPlaceOrder).toHaveBeenCalledTimes(2);
     expect(mockApproveBuilderFee).not.toHaveBeenCalled();
-    expect(screen.getByTestId('flow-spinner')).toBeInTheDocument();
+    expect(screen.getByTestId('predictions-order-submit')).toHaveAttribute('aria-busy', 'true');
 
     await act(async () => {
       resolveNext({ status: 'ok' });
     });
     await waitFor(() => expect(mockRefreshSnapshot).toHaveBeenCalledWith(0, expect.any(AbortSignal), { force: true }));
     expect(navigate).toHaveBeenCalledWith('/predictions');
-    await waitFor(() => expect(screen.queryByTestId('flow-spinner')).not.toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByTestId('predictions-order-submit')).not.toHaveAttribute('aria-busy', 'true')
+    );
   });
 
   it('shows Skeleton while prefs hydrate and enforces fail-closed onboarding on Buy when terms are unaccepted', async () => {
@@ -1290,5 +1302,70 @@ describe('PredictionsOrderEntry', () => {
     fireEvent.click(screen.getByTestId('predictions-onboarding-continue'));
     expect(screen.queryByTestId('predictions-onboarding')).not.toBeInTheDocument();
     expect(screen.getByTestId('predictions-order-submit')).toBeInTheDocument();
+  });
+
+  it('renders a clickable Buy/Sell button on Chrome/desktop and keeps SwipeToConfirm on mobile', async () => {
+    expect((english as Record<string, string>).predictionsBuySide).toBe('Buy $side$');
+    expect((english as Record<string, string>).predictionsSellSide).toBe('Sell $side$');
+
+    let resolvePlace!: (value: { status: string }) => void;
+    mockPlaceOrder.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolvePlace = resolve;
+        })
+    );
+
+    const desktopView = render(<PredictionsOrderEntry outcomeId={101} />);
+    await act(async () => {});
+    const desktopSubmit = screen.getByTestId('predictions-order-submit');
+    expect(desktopSubmit).toHaveAccessibleName('predictionsBuySide');
+    fireEvent.click(screen.getByRole('button', { name: 'predictionsSell' }));
+    expect(desktopSubmit).toHaveAccessibleName('predictionsSellSide');
+    fireEvent.click(screen.getByRole('button', { name: 'predictionsBuy' }));
+
+    fireEvent.change(screen.getByTestId('predictions-shares-input'), { target: { value: '20' } });
+    await waitFor(() => expect(desktopSubmit).toBeEnabled());
+    fireEvent.click(desktopSubmit, { detail: 1 });
+    await waitFor(() => expect(mockPlaceOrder).toHaveBeenCalledTimes(1));
+    expect(desktopSubmit).toHaveAttribute('aria-busy', 'true');
+    expect(screen.queryByTestId('flow-spinner')).not.toBeInTheDocument();
+
+    await act(async () => {
+      resolvePlace({ status: 'ok' });
+    });
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/predictions'));
+    desktopView.unmount();
+
+    jest.clearAllMocks();
+    jest.mocked(isMobile).mockReturnValue(true);
+    let resolveMobilePlace!: (value: { status: string }) => void;
+    mockPlaceOrder.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolveMobilePlace = resolve;
+        })
+    );
+    render(<PredictionsOrderEntry outcomeId={101} />);
+    await act(async () => {});
+    const mobileSubmit = screen.getByTestId('predictions-order-submit');
+    expect(mobileSubmit).toHaveAccessibleName('predictionsSwipeToBuy');
+    fireEvent.click(screen.getByRole('button', { name: 'predictionsSell' }));
+    expect(mobileSubmit).toHaveAccessibleName('predictionsSwipeToSell');
+    fireEvent.click(screen.getByRole('button', { name: 'predictionsBuy' }));
+
+    fireEvent.change(screen.getByTestId('predictions-shares-input'), { target: { value: '20' } });
+    await waitFor(() => expect(mobileSubmit).toBeEnabled());
+    fireEvent.click(mobileSubmit, { detail: 1 });
+    expect(mockPlaceOrder).not.toHaveBeenCalled();
+
+    fireEvent.click(mobileSubmit, { detail: 0 });
+    await waitFor(() => expect(mockPlaceOrder).toHaveBeenCalledTimes(1));
+    expect(screen.getByTestId('flow-spinner')).toBeInTheDocument();
+
+    await act(async () => {
+      resolveMobilePlace({ status: 'ok' });
+    });
+    await waitFor(() => expect(screen.queryByTestId('flow-spinner')).not.toBeInTheDocument());
   });
 });
