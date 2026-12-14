@@ -349,6 +349,55 @@ describe('epoch id encoding (ifHextoBech32)', () => {
         deps
       })
     ).resolves.toEqual({ success: false });
+
+    const priceUnavailableErr = { code: 'SPENDING_LIMIT_PRICE_UNAVAILABLE', symbol: 'USDC' };
+    mockInitiateEarnDepositTransaction.mockRejectedValueOnce(priceUnavailableErr);
+    await expect(
+      createEarnP2IDENote({
+        senderAccountId: 'mlcl1sender',
+        faucetId: '0xfaucet',
+        amount: '250',
+        allocatorId: '0xallocator',
+        recallBlocks: 5_000,
+        bindingAttachmentFelts: [1n, 2n],
+        evmRecipient: '0xevm',
+        marketUid: 'AAVE:11155111:USDC',
+        deps
+      })
+    ).rejects.toBe(priceUnavailableErr);
+
+    const reviewChangedErr = Object.assign(new Error('earnDepositRefresh'), {
+      name: 'EarnDepositReviewChangedError'
+    });
+    mockInitiateEarnDepositTransaction.mockRejectedValueOnce(reviewChangedErr);
+    await expect(
+      createEarnP2IDENote({
+        senderAccountId: 'mlcl1sender',
+        faucetId: '0xfaucet',
+        amount: '250',
+        allocatorId: '0xallocator',
+        recallBlocks: 5_000,
+        bindingAttachmentFelts: [1n, 2n],
+        evmRecipient: '0xevm',
+        marketUid: 'AAVE:11155111:USDC',
+        deps
+      })
+    ).rejects.toBe(reviewChangedErr);
+
+    (waitForTransactionCompletion as jest.Mock).mockRejectedValueOnce(priceUnavailableErr);
+    await expect(
+      createEarnP2IDENote({
+        senderAccountId: 'mlcl1sender',
+        faucetId: '0xfaucet',
+        amount: '250',
+        allocatorId: '0xallocator',
+        recallBlocks: 5_000,
+        bindingAttachmentFelts: [1n, 2n],
+        evmRecipient: '0xevm',
+        marketUid: 'AAVE:11155111:USDC',
+        deps
+      })
+    ).resolves.toEqual({ success: false });
   });
 
   it('aborts pre-row Earn note creation without initiating a row, but completes once onRowCreated fires', async () => {

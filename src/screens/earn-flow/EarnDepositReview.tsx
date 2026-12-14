@@ -441,9 +441,12 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
         senderPublicKey: snapshot.senderPublicKey,
         deps: { signTransaction, guardianProvider: zustandProvider },
         beforeCommit: () => {
-          if (!isAttemptActive(attempt) || !matchesLiveIdentityAndTarget(snapshot)) {
-            attempt.controller.abort();
+          if (!isAttemptActive(attempt)) {
             throwIfAborted(attempt.controller.signal);
+            throw new EarnDepositReviewChangedError();
+          }
+          if (!matchesLiveIdentityAndTarget(snapshot)) {
+            throw new EarnDepositReviewChangedError();
           }
         },
         onRowCommitting: () => {

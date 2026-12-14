@@ -1817,12 +1817,15 @@ describe('EarnDepositReview', () => {
       }
     });
 
-    it('aborts and rejects synchronously in beforeCommit when identity drifts before effect flush', async () => {
+    it('throws EarnDepositReviewChangedError without self-aborting in beforeCommit when identity drifts before effect flush', async () => {
       try {
         let capturedArgs: { signal?: AbortSignal; beforeCommit?: () => void } | undefined;
+        let rejectPending: (err: unknown) => void = () => {};
         mockOpenEarnPosition.mockImplementationOnce(args => {
           capturedArgs = args;
-          return new Promise<void>(() => {});
+          return new Promise<void>((_resolve, reject) => {
+            rejectPending = reject;
+          });
         });
 
         await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
@@ -1830,8 +1833,27 @@ describe('EarnDepositReview', () => {
         await waitFor(() => expect(mockOpenEarnPosition).toHaveBeenCalledTimes(1));
 
         mockAccount.evmAddress = '0x9999999999999999999999999999999999999999';
-        expect(() => capturedArgs?.beforeCommit?.()).toThrow(/abort/i);
-        expect(capturedArgs?.signal?.aborted).toBe(true);
+        let thrown: unknown;
+        try {
+          capturedArgs?.beforeCommit?.();
+        } catch (err) {
+          thrown = err;
+        }
+        expect(thrown).toBeInstanceOf(EarnDepositReviewChangedError);
+        expect(capturedArgs?.signal?.aborted).toBe(false);
+
+        const quoteCallsBefore = jest.mocked(quoteEarnDeposit).mock.calls.length;
+        await act(async () => {
+          rejectPending(thrown);
+        });
+        expect(hasOpenRouteFlow('earn')).toBe(false);
+        expect(screen.queryByTestId('earn-deposit-review-error')).not.toBeInTheDocument();
+        const postDriftQuoteAddresses = jest
+          .mocked(quoteEarnDeposit)
+          .mock.calls.slice(quoteCallsBefore)
+          .map(([target]) => target.evmAddress);
+        expect(postDriftQuoteAddresses).toEqual(['0x9999999999999999999999999999999999999999']);
+        expect(screen.getByTestId('open-position-btn')).not.toBeDisabled();
       } finally {
         mockAccount.publicKey = 'mm1testaccount';
         mockAccount.evmAddress = '0xdeadbeef';

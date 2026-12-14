@@ -5,7 +5,11 @@ import {
   waitForTransactionCompletion
 } from 'lib/miden/activity';
 import * as Repo from 'lib/miden/repo';
-import { type SpendingLimitAuthorization, spendingLimitAssessmentFromError } from 'lib/miden/spending-limits/types';
+import {
+  isSpendingLimitPriceUnavailable,
+  type SpendingLimitAuthorization,
+  spendingLimitAssessmentFromError
+} from 'lib/miden/spending-limits/types';
 import { NoteTypeEnum } from 'lib/miden/types';
 import { isExtension } from 'lib/platform';
 import { awaitWithAbort, isAbortError, throwIfAborted } from 'lib/shared/abort';
@@ -153,6 +157,12 @@ export async function createEarnP2IDENote(
     if (!rowCreated) throwIfAborted(signal);
     if (!rowCreated && isAbortError(err)) throw err;
     if (spendingLimitAssessmentFromError(err) !== undefined) throw err;
+    if (
+      !rowCreated &&
+      (isSpendingLimitPriceUnavailable(err) || (err instanceof Error && err.name === 'EarnDepositReviewChangedError'))
+    ) {
+      throw err;
+    }
     console.error('[epoch] createEarnP2IDENote threw', err);
     return { success: false };
   }
