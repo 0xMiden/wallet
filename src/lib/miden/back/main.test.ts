@@ -3155,4 +3155,58 @@ describe('sidebar canRead storage cache', () => {
       h.cleanup();
     }
   });
+
+  it('recovers after chrome.storage.local.get throws synchronously without poisoning pending', async () => {
+    const h = await setupSidebarHarness();
+    try {
+      h.getSpy.mockRejectedValueOnce(new Error('priming offline')).mockImplementationOnce(() => {
+        throw new Error('sync storage failure');
+      });
+
+      await h.connectPublisher();
+      expect(await h.connectReader()).toHaveBeenCalledWith(null);
+      expect(await h.connectReader()).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+      expect(h.getSpy).toHaveBeenCalledTimes(3);
+    } finally {
+      h.cleanup();
+    }
+  });
+
+  it('ignores miden_sync_data changes while SIDEBAR_SYNC_VAULT_KEY is tracked without racing in-flight reads', async () => {
+    const h = await setupSidebarHarness();
+    try {
+      let resolveDelayed!: (value: Record<string, unknown>) => void;
+      h.getSpy.mockImplementationOnce(
+        () =>
+          new Promise<Record<string, unknown>>(resolve => {
+            resolveDelayed = resolve;
+          })
+      );
+
+      await h.connectPublisher();
+      h.setStorage({
+        miden_sync_data: {
+          accountPublicKey: h.accountId,
+          balanceSnapshot: { rpcUrl: 'rpc', effectiveNetwork: 'devnet', network: 'devnet' },
+          vaultAssets: [{ faucetId: 'faucet', amountBaseUnits: '999' }]
+        }
+      });
+
+      resolveDelayed({
+        [WALLET_LAST_PAGE_CLOSURE_KEY]: Date.now().toString(),
+        [SIDEBAR_SYNC_VAULT_KEY]: {
+          accountId: h.accountId,
+          rpcUrl: 'rpc',
+          effectiveNetwork: 'devnet',
+          vaultKey: h.vaultKey
+        }
+      });
+      await flushStorage();
+
+      expect(await h.connectReader()).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+      expect(h.getSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      h.cleanup();
+    }
+  });
 });

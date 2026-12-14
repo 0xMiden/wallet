@@ -137,8 +137,7 @@ function createSidebarCanReadStorage(
   const trackedKeys = new Set<string>([
     WALLET_LAST_PAGE_CLOSURE_KEY,
     SIDEBAR_SYNC_VAULT_KEY,
-    PLATFORM_RESET_STORAGE_KEY,
-    'miden_sync_data'
+    PLATFORM_RESET_STORAGE_KEY
   ]);
   const cache = new Map<string, unknown>();
   const pending = new Map<string, Promise<BatchOutcome>>();
@@ -206,6 +205,7 @@ function createSidebarCanReadStorage(
   const fetchBatch = (keys: string[], batchClearVersion: number): Promise<BatchOutcome> => {
     const batchVersion = cacheVersion;
     let promise!: Promise<BatchOutcome>;
+    let settled = false;
     promise = (async () => {
       try {
         const picked = pickRawKeys(await chrome.storage.local.get(keys), keys);
@@ -219,6 +219,7 @@ function createSidebarCanReadStorage(
       } catch {
         return 'error';
       } finally {
+        settled = true;
         for (const key of keys) {
           if (pending.get(key) === promise) {
             pending.delete(key);
@@ -226,8 +227,10 @@ function createSidebarCanReadStorage(
         }
       }
     })();
-    for (const key of keys) {
-      pending.set(key, promise);
+    if (!settled && clearVersion === batchClearVersion) {
+      for (const key of keys) {
+        pending.set(key, promise);
+      }
     }
     return promise;
   };
