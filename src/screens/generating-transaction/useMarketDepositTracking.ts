@@ -10,9 +10,9 @@ import {
 } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 import { isDefinitiveMidenFailure } from 'lib/perps/funding/reconciler-core';
+import { isWalletAccountScopeCompatible } from 'lib/perps/transfer-reconciler-core';
 import { perpsTradeAvailability, predictionsTradeAvailability } from 'lib/remote-config/availability';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
-import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
 
 import { marketDepositOf } from './helper';
@@ -43,18 +43,6 @@ function hasMatchingBurnerSnapshot(
 ): boolean {
   if (burnerIndex === undefined || !burnerAddress) return false;
   return burnerSnapshots[burnerIndex]?.address.toLowerCase() === burnerAddress.toLowerCase();
-}
-
-function isWalletScopeCompatible(
-  accountId: string,
-  status?: WalletStatus,
-  currentAccountPublicKey?: string | null
-): boolean {
-  if (status === WalletStatus.Locked) return false;
-  if (status === WalletStatus.Ready && currentAccountPublicKey !== accountId) {
-    return false;
-  }
-  return true;
 }
 
 function ensureHydratedAccountKey(
@@ -161,24 +149,29 @@ interface ReconcilePassValidation<TSnapshot extends { address: string }> {
     exposureHydrated: boolean;
     burnerSnapshots: Record<number, TSnapshot>;
   };
+  onValidatorReady?: (isResultStillValid: () => boolean) => void;
 }
 
 async function didReconcilePassHydrateCompletedTarget<TSnapshot extends { address: string }>(
   opts: ReconcilePassValidation<TSnapshot>
 ): Promise<boolean> {
+  const { burnerIndex, burnerAddress } = opts.burnerTarget;
+  const hasFreshPostPassSnapshot = () => {
+    const post = opts.isPostPassValid();
+    if (!post.valid) return false;
+    if (opts.wasExposureHydrated && !post.exposureHydrated) return false;
+    if (!hasMatchingBurnerSnapshot(post.burnerSnapshots, burnerIndex, burnerAddress)) return false;
+    const latestSnap = burnerIndex !== undefined ? post.burnerSnapshots[burnerIndex] : undefined;
+    return Boolean(latestSnap && latestSnap !== opts.prevSnapshot);
+  };
+  opts.onValidatorReady?.(hasFreshPostPassSnapshot);
   const snap = opts.getSnapshot();
   const avail = opts.getAvailability(snap);
   const closeOnly = avail.state === 'unavailable' && avail.reason !== 'pending';
   const result = await opts.runReconcile(snap, closeOnly);
   if (result.updated <= 0) return false;
-  const post = opts.isPostPassValid();
-  if (!post.valid) return false;
-  if (opts.wasExposureHydrated && !post.exposureHydrated) return false;
-  const { burnerIndex, burnerAddress } = opts.burnerTarget;
-  if (!hasMatchingBurnerSnapshot(post.burnerSnapshots, burnerIndex, burnerAddress)) return false;
-  const latestSnap = burnerIndex !== undefined ? post.burnerSnapshots[burnerIndex] : undefined;
-  if (!latestSnap || latestSnap === opts.prevSnapshot) return false;
-  return isMarketDepositRowCompleted(opts.venue, opts.transferId, opts.getLiveRow());
+  const completed = await isMarketDepositRowCompleted(opts.venue, opts.transferId, opts.getLiveRow());
+  return completed && hasFreshPostPassSnapshot();
 }
 
 export type MarketDepositTransferRow = IPerpsTransfer | IPredictionsTransfer;
@@ -210,7 +203,9 @@ export function useMarketDepositTracking(tx?: ITransaction): MarketDepositTracki
   const accountId = tx?.accountId;
   const walletStatus = useWalletStore(s => s.status);
   const activeWalletAccountId = useWalletStore(s => s.currentAccount?.publicKey ?? null);
-  const walletScopeActive = accountId ? isWalletScopeCompatible(accountId, walletStatus, activeWalletAccountId) : false;
+  const walletScopeActive = accountId
+    ? isWalletAccountScopeCompatible(accountId, walletStatus, activeWalletAccountId)
+    : false;
   const [scopeVersion, bumpScopeVersion] = useReducer((n: number) => n + 1, 0);
 
   useEffect(() => {
@@ -256,11 +251,7 @@ export function useMarketDepositTracking(tx?: ITransaction): MarketDepositTracki
         if (!active) return;
         attachStoreSubscription(usePredictionsStore, s => {
           const apiUrl = selectPredictionsConfig(bridgeSnapshotRef.current)?.apiUrl ?? null;
-          const walletState = typeof useWalletStore?.getState === 'function' ? useWalletStore.getState() : undefined;
-          const walletActive = walletState
-            ? isWalletScopeCompatible(accountId, walletState.status, walletState.currentAccount?.publicKey)
-            : true;
-          const inScope = walletActive && hasValidPredictionsScope(accountId, s.sessionEpoch, apiUrl, s);
+          const inScope = hasValidPredictionsScope(accountId, s.sessionEpoch, apiUrl, s);
           return `${inScope}:${s.sessionEpoch}`;
         });
       }
@@ -280,7 +271,9 @@ export function useMarketDepositTracking(tx?: ITransaction): MarketDepositTracki
     transferId: string;
     venue: 'perps' | 'predictions';
     accountId: string;
+    scopeVersion: number;
     promise: Promise<boolean>;
+    isResultStillValid: () => boolean;
   } | null>(null);
 
   const [transferState, setTransferState] = useState<{
@@ -333,7 +326,8 @@ export function useMarketDepositTracking(tx?: ITransaction): MarketDepositTracki
   const activePass = latestReconcilePassRef.current;
   if (
     activePass &&
-    (activePass.transferId !== transferId ||
+    (activePass.scopeVersion !== scopeVersion ||
+      activePass.transferId !== transferId ||
       activePass.venue !== venue ||
       activePass.accountId !== accountId ||
       txStatus !== ITransactionStatus.Completed ||
@@ -378,14 +372,19 @@ export function useMarketDepositTracking(tx?: ITransaction): MarketDepositTracki
         const { reconcileOneClickSwaps } = await import('lib/one-click/tracking');
         if (cancelled) return;
 
-        const runTrackedPass = (runVenueReconcile: () => Promise<boolean>): Promise<void> => {
+        const runTrackedPass = (
+          runVenueReconcile: (setValidator: (fn: () => boolean) => void) => Promise<boolean>
+        ): Promise<void> => {
           if (cancelled || inFlightPromise) return Promise.resolve();
+          let isResultStillValid = () => false;
           const run = async (): Promise<boolean> => {
             if (rail === 'near-intents') {
               await reconcileOneClickSwaps().catch(() => undefined);
             }
             if (cancelled) return false;
-            return runVenueReconcile().catch(() => false);
+            return runVenueReconcile(fn => {
+              isResultStillValid = fn;
+            }).catch(() => false);
           };
           const passPromise = run().finally(() => {
             if (inFlightPromise === passPromise) {
@@ -397,7 +396,9 @@ export function useMarketDepositTracking(tx?: ITransaction): MarketDepositTracki
             transferId,
             venue,
             accountId,
-            promise: passPromise
+            scopeVersion,
+            promise: passPromise,
+            isResultStillValid: () => isResultStillValid()
           };
           return passPromise.then(() => undefined);
         };
@@ -436,7 +437,7 @@ export function useMarketDepositTracking(tx?: ITransaction): MarketDepositTracki
           const network = perpsCfg.isTestnet ? 'testnet' : 'mainnet';
 
           triggerPass = () =>
-            runTrackedPass(() => {
+            runTrackedPass(onValidatorReady => {
               const lockEpoch = getPerpsLockEpoch();
               const target = burnerTargetRef.current;
               const initialStore = usePerpsStore.getState();
@@ -472,7 +473,8 @@ export function useMarketDepositTracking(tx?: ITransaction): MarketDepositTracki
                     exposureHydrated: latest.exposureHydrated,
                     burnerSnapshots: latest.burnerSnapshots
                   };
-                }
+                },
+                onValidatorReady
               });
             });
         } else {
@@ -504,7 +506,7 @@ export function useMarketDepositTracking(tx?: ITransaction): MarketDepositTracki
           const adapters = buildDefaultPredictionsFundingAdapters({ venueClient });
 
           triggerPass = () =>
-            runTrackedPass(() => {
+            runTrackedPass(onValidatorReady => {
               const target = burnerTargetRef.current;
               const initialStore = usePredictionsStore.getState();
               const lockEpoch = initialStore.sessionEpoch;
@@ -537,7 +539,8 @@ export function useMarketDepositTracking(tx?: ITransaction): MarketDepositTracki
                     exposureHydrated: latest.exposureHydrated,
                     burnerSnapshots: latest.burnerSnapshots
                   };
-                }
+                },
+                onValidatorReady
               });
             });
         }
@@ -621,7 +624,7 @@ export function useMarketDepositTracking(tx?: ITransaction): MarketDepositTracki
         ) {
           const cleanPass = await activePass.promise.catch(() => false);
           if (cancelled) return;
-          if (cleanPass) {
+          if (cleanPass && activePass.isResultStillValid()) {
             setSyncedTransferId(transferId);
             return;
           }

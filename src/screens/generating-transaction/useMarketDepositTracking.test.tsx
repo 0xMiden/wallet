@@ -1355,4 +1355,490 @@ describe('useMarketDepositTracking', () => {
     expect(unlockRes.current.balanceSynced).toBe(true);
     unlockUnmount();
   });
+
+  it('invalidates cached latestReconcilePassRef across wallet lock, resetOnLock, and account switches and re-checks scope after Repo awaits', async () => {
+    // 1. Perps: pre-lock pass resolved true during 'submitted' must NOT bypass post-lock snapshot hydration once 'completed' arrives.
+    usePerpsStore.getState().setHydratedAccountPublicKey('acc-1', 'https://api.hyperliquid.xyz');
+    usePerpsStore.getState().hydrateBurners([{ index: 0, address: BURNER, alias: 'Main', createdAt: 1 }]);
+    mockRunSharedPerpsTransferReconcile.mockImplementationOnce(async () => {
+      usePerpsStore.getState().applyBurnerSnapshot({
+        burnerIndex: 0,
+        address: BURNER,
+        userRole: 'user',
+        activated: true,
+        accountValueUsd: '35',
+        withdrawableUsd: '35',
+        spotUsdcUsd: '0',
+        clearinghouse: null,
+        openOrders: [],
+        updatedAt: 41
+      });
+      return { checked: 1, updated: 1 };
+    });
+    let perpsGetCalled!: () => void;
+    const perpsGetDone = new Promise<void>(resolve => {
+      perpsGetCalled = resolve;
+    });
+    mockGetPerpsTransfer.mockImplementationOnce((async () => {
+      perpsGetCalled();
+      return makePerpsRow('completed');
+    }) as never);
+
+    const { result: perpsRes, unmount: perpsUnmount } = renderHook(() =>
+      useMarketDepositTracking(makeMarketDepositTx('perps', ITransactionStatus.Completed))
+    );
+    await act(async () => {
+      mockMdtObservers[mockMdtObservers.length - 1]!.next(makePerpsRow('submitted'));
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await perpsGetDone;
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    });
+
+    await act(async () => {
+      useWalletStore.setState({ status: WalletStatus.Locked, currentAccount: { publicKey: 'acc-1' } as never });
+      usePerpsStore.getState().resetOnLock();
+      mockMdtObservers[mockMdtObservers.length - 1]!.next(makePerpsRow('completed'));
+      await Promise.resolve();
+    });
+
+    let resolvePerpsFetch!: (v: unknown) => void;
+    mockFetchPerpsBurnerSnapshot.mockClear();
+    mockFetchPerpsBurnerSnapshot.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolvePerpsFetch = resolve;
+        })
+    );
+    await act(async () => {
+      useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acc-1' } as never });
+      usePerpsStore.getState().setHydratedAccountPublicKey('acc-1', 'https://api.hyperliquid.xyz');
+      usePerpsStore.getState().hydrateBurners([{ index: 0, address: BURNER, alias: 'Main', createdAt: 1 }]);
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    });
+    expect(mockFetchPerpsBurnerSnapshot).toHaveBeenCalledTimes(1);
+    expect(perpsRes.current.balanceSynced).toBe(false);
+
+    await act(async () => {
+      resolvePerpsFetch({
+        ok: true,
+        snapshot: {
+          burnerIndex: 0,
+          address: BURNER,
+          userRole: 'user',
+          activated: true,
+          accountValueUsd: '35',
+          withdrawableUsd: '35',
+          spotUsdcUsd: '0',
+          clearinghouse: null,
+          openOrders: [],
+          updatedAt: 42
+        }
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(perpsRes.current.balanceSynced).toBe(true);
+    perpsUnmount();
+
+    // 2. Perps: resetOnLock while didReconcilePassHydrateCompletedTarget awaits Repo.perpsTransfers.get prevents false pass completion.
+    usePerpsStore.getState().resetOnLock();
+    usePerpsStore.getState().setHydratedAccountPublicKey('acc-1', 'https://api.hyperliquid.xyz');
+    usePerpsStore.getState().hydrateBurners([{ index: 0, address: BURNER, alias: 'Main', createdAt: 1 }]);
+    let resolvePerpsGet!: (v: unknown) => void;
+    let perpsGetStarted!: () => void;
+    const waitPerpsGetStarted = new Promise<void>(resolve => {
+      perpsGetStarted = resolve;
+    });
+    mockGetPerpsTransfer.mockImplementationOnce(
+      (() =>
+        new Promise(resolve => {
+          resolvePerpsGet = resolve;
+          perpsGetStarted();
+        })) as never
+    );
+    mockRunSharedPerpsTransferReconcile.mockImplementationOnce(async () => {
+      usePerpsStore.getState().applyBurnerSnapshot({
+        burnerIndex: 0,
+        address: BURNER,
+        userRole: 'user',
+        activated: true,
+        accountValueUsd: '45',
+        withdrawableUsd: '45',
+        spotUsdcUsd: '0',
+        clearinghouse: null,
+        openOrders: [],
+        updatedAt: 43
+      });
+      return { checked: 1, updated: 1 };
+    });
+
+    const { result: awaitRaceRes, unmount: awaitRaceUnmount } = renderHook(() =>
+      useMarketDepositTracking(makeMarketDepositTx('perps', ITransactionStatus.Completed))
+    );
+    await act(async () => {
+      mockMdtObservers[mockMdtObservers.length - 1]!.next(makePerpsRow('submitted'));
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await waitPerpsGetStarted;
+    });
+    await act(async () => {
+      useWalletStore.setState({ status: WalletStatus.Locked, currentAccount: { publicKey: 'acc-1' } as never });
+      usePerpsStore.getState().resetOnLock();
+      resolvePerpsGet(makePerpsRow('completed'));
+      mockMdtObservers[mockMdtObservers.length - 1]!.next(makePerpsRow('completed'));
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    });
+
+    let resolvePerpsRaceFetch!: (v: unknown) => void;
+    mockFetchPerpsBurnerSnapshot.mockClear();
+    mockFetchPerpsBurnerSnapshot.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolvePerpsRaceFetch = resolve;
+        })
+    );
+    await act(async () => {
+      useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acc-1' } as never });
+      usePerpsStore.getState().setHydratedAccountPublicKey('acc-1', 'https://api.hyperliquid.xyz');
+      usePerpsStore.getState().hydrateBurners([{ index: 0, address: BURNER, alias: 'Main', createdAt: 1 }]);
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    });
+    expect(mockFetchPerpsBurnerSnapshot).toHaveBeenCalledTimes(1);
+    expect(awaitRaceRes.current.balanceSynced).toBe(false);
+    await act(async () => {
+      resolvePerpsRaceFetch({
+        ok: true,
+        snapshot: {
+          burnerIndex: 0,
+          address: BURNER,
+          userRole: 'user',
+          activated: true,
+          accountValueUsd: '45',
+          withdrawableUsd: '45',
+          spotUsdcUsd: '0',
+          clearinghouse: null,
+          openOrders: [],
+          updatedAt: 44
+        }
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(awaitRaceRes.current.balanceSynced).toBe(true);
+    awaitRaceUnmount();
+
+    // 3. Predictions: pre-lock/switch pass cached in latestReconcilePassRef is invalidated when switching acc-1 -> acc-2 -> acc-1.
+    usePredictionsStore.getState().resetOnLock();
+    usePredictionsStore.getState().setHydratedAccountPublicKey('acc-1', 'https://api.hyperliquid.xyz');
+    usePredictionsStore.getState().hydrateBurners([{ index: 0, address: BURNER, alias: 'Main', createdAt: 1 }]);
+    mockRunSharedPredictionsTransferReconcile.mockImplementationOnce(async () => {
+      usePredictionsStore.getState().applyBurnerSnapshot({
+        burnerIndex: 0,
+        address: BURNER,
+        userRole: 'user',
+        activated: true,
+        spotUsdcUsd: '50',
+        perpWithdrawableUsd: '0',
+        perpAccountValueUsd: '0',
+        outcomeSharesValueUsd: '0',
+        clearinghouse: null,
+        spotBalances: [],
+        holdings: [],
+        openOrders: [],
+        updatedAt: 45
+      });
+      return { checked: 1, updated: 1 };
+    });
+    let predGetCalled!: () => void;
+    const predGetDone = new Promise<void>(resolve => {
+      predGetCalled = resolve;
+    });
+    mockGetPredictionsTransfer.mockImplementationOnce((async () => {
+      predGetCalled();
+      return makePredictionsRow('completed');
+    }) as never);
+
+    const { result: predSwitchRes, unmount: predSwitchUnmount } = renderHook(() =>
+      useMarketDepositTracking(makeMarketDepositTx('predictions', ITransactionStatus.Completed))
+    );
+    await act(async () => {
+      mockMdtObservers[mockMdtObservers.length - 1]!.next(makePredictionsRow('submitted'));
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await predGetDone;
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    });
+
+    await act(async () => {
+      useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acc-2' } as never });
+      mockMdtObservers[mockMdtObservers.length - 1]!.next(makePredictionsRow('completed'));
+      await Promise.resolve();
+    });
+
+    let resolvePredFetch!: (v: unknown) => void;
+    mockFetchPredictionsBurnerSnapshot.mockClear();
+    mockFetchPredictionsBurnerSnapshot.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolvePredFetch = resolve;
+        })
+    );
+    await act(async () => {
+      useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acc-1' } as never });
+      usePredictionsStore.getState().resetOnLock();
+      usePredictionsStore.getState().setHydratedAccountPublicKey('acc-1', 'https://api.hyperliquid.xyz');
+      usePredictionsStore.getState().hydrateBurners([{ index: 0, address: BURNER, alias: 'Main', createdAt: 1 }]);
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    });
+    expect(mockFetchPredictionsBurnerSnapshot).toHaveBeenCalledTimes(1);
+    expect(predSwitchRes.current.balanceSynced).toBe(false);
+    await act(async () => {
+      resolvePredFetch({
+        ok: true,
+        snapshot: {
+          burnerIndex: 0,
+          address: BURNER,
+          userRole: 'user',
+          activated: true,
+          spotUsdcUsd: '50',
+          perpWithdrawableUsd: '0',
+          perpAccountValueUsd: '0',
+          outcomeSharesValueUsd: '0',
+          clearinghouse: null,
+          spotBalances: [],
+          holdings: [],
+          openOrders: [],
+          updatedAt: 46
+        },
+        settledOutcomes: {}
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(predSwitchRes.current.balanceSynced).toBe(true);
+    predSwitchUnmount();
+
+    // 4. Perps account switch acc-1 -> acc-2 -> acc-1 WITHOUT resetOnLock clears latestReconcilePassRef via !walletScopeActive.
+    usePerpsStore.getState().resetOnLock();
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acc-1' } as never });
+    usePerpsStore.getState().setHydratedAccountPublicKey('acc-1', 'https://api.hyperliquid.xyz');
+    usePerpsStore.getState().hydrateBurners([{ index: 0, address: BURNER, alias: 'Main', createdAt: 1 }]);
+    mockRunSharedPerpsTransferReconcile.mockImplementationOnce(async () => {
+      usePerpsStore.getState().applyBurnerSnapshot({
+        burnerIndex: 0,
+        address: BURNER,
+        userRole: 'user',
+        activated: true,
+        accountValueUsd: '52',
+        withdrawableUsd: '52',
+        spotUsdcUsd: '0',
+        clearinghouse: null,
+        openOrders: [],
+        updatedAt: 50
+      });
+      return { checked: 1, updated: 1 };
+    });
+    let switchGetCalled!: () => void;
+    const switchGetDone = new Promise<void>(resolve => {
+      switchGetCalled = resolve;
+    });
+    mockGetPerpsTransfer.mockImplementationOnce((async () => {
+      switchGetCalled();
+      return makePerpsRow('completed');
+    }) as never);
+
+    const { result: switchOnlyRes, unmount: switchOnlyUnmount } = renderHook(() =>
+      useMarketDepositTracking(makeMarketDepositTx('perps', ITransactionStatus.Completed))
+    );
+    await act(async () => {
+      mockMdtObservers[mockMdtObservers.length - 1]!.next(makePerpsRow('submitted'));
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await switchGetDone;
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    });
+
+    await act(async () => {
+      useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acc-2' } as never });
+      mockMdtObservers[mockMdtObservers.length - 1]!.next(makePerpsRow('completed'));
+      await Promise.resolve();
+    });
+    let resolveSwitchFetch!: (v: unknown) => void;
+    mockFetchPerpsBurnerSnapshot.mockClear();
+    mockFetchPerpsBurnerSnapshot.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolveSwitchFetch = resolve;
+        })
+    );
+    await act(async () => {
+      useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acc-1' } as never });
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    });
+    expect(mockFetchPerpsBurnerSnapshot).toHaveBeenCalledTimes(1);
+    expect(switchOnlyRes.current.balanceSynced).toBe(false);
+    await act(async () => {
+      resolveSwitchFetch({
+        ok: true,
+        snapshot: {
+          burnerIndex: 0,
+          address: BURNER,
+          userRole: 'user',
+          activated: true,
+          accountValueUsd: '52',
+          withdrawableUsd: '52',
+          spotUsdcUsd: '0',
+          clearinghouse: null,
+          openOrders: [],
+          updatedAt: 51
+        }
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(switchOnlyRes.current.balanceSynced).toBe(true);
+    switchOnlyUnmount();
+
+    // 5. ResetOnLock synchronously in the microtask between activePass.promise resolving true and Effect 2 continuing
+    // rejects cleanPass via activePass.isResultStillValid() instead of calling setSyncedTransferId.
+    usePerpsStore.getState().resetOnLock();
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acc-1' } as never });
+    usePerpsStore.getState().setHydratedAccountPublicKey('acc-1', 'https://api.hyperliquid.xyz');
+    usePerpsStore.getState().hydrateBurners([{ index: 0, address: BURNER, alias: 'Main', createdAt: 1 }]);
+    let releaseRaceReconcile!: (v: { checked: number; updated: number }) => void;
+    let raceReconcileStarted!: () => void;
+    const waitRaceReconcile = new Promise<void>(resolve => {
+      raceReconcileStarted = resolve;
+    });
+    mockRunSharedPerpsTransferReconcile.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          releaseRaceReconcile = resolve;
+          raceReconcileStarted();
+        })
+    );
+    let resolveRaceFetch!: (v: unknown) => void;
+    mockFetchPerpsBurnerSnapshot.mockClear();
+    mockFetchPerpsBurnerSnapshot.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolveRaceFetch = resolve;
+        })
+    );
+    const { result: microRaceRes, unmount: microRaceUnmount } = renderHook(() =>
+      useMarketDepositTracking(makeMarketDepositTx('perps', ITransactionStatus.Completed))
+    );
+    await act(async () => {
+      mockMdtObservers[mockMdtObservers.length - 1]!.next(makePerpsRow('submitted'));
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await waitRaceReconcile;
+    });
+    await act(async () => {
+      mockMdtObservers[mockMdtObservers.length - 1]!.next(makePerpsRow('completed'));
+      await Promise.resolve();
+    });
+    usePerpsStore.getState().applyBurnerSnapshot({
+      burnerIndex: 0,
+      address: BURNER,
+      userRole: 'user',
+      activated: true,
+      accountValueUsd: '60',
+      withdrawableUsd: '60',
+      spotUsdcUsd: '0',
+      clearinghouse: null,
+      openOrders: [],
+      updatedAt: 52
+    });
+    await act(async () => {
+      releaseRaceReconcile({ checked: 1, updated: 1 });
+      await Promise.resolve();
+      await Promise.resolve();
+      usePerpsStore.getState().resetOnLock();
+      usePerpsStore.getState().setHydratedAccountPublicKey('acc-1', 'https://api.hyperliquid.xyz');
+      usePerpsStore.getState().hydrateBurners([{ index: 0, address: BURNER, alias: 'Main', createdAt: 1 }]);
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    });
+    expect(mockFetchPerpsBurnerSnapshot).toHaveBeenCalledTimes(1);
+    expect(microRaceRes.current.balanceSynced).toBe(false);
+    await act(async () => {
+      resolveRaceFetch({
+        ok: true,
+        snapshot: {
+          burnerIndex: 0,
+          address: BURNER,
+          userRole: 'user',
+          activated: true,
+          accountValueUsd: '60',
+          withdrawableUsd: '60',
+          spotUsdcUsd: '0',
+          clearinghouse: null,
+          openOrders: [],
+          updatedAt: 53
+        }
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(microRaceRes.current.balanceSynced).toBe(true);
+    microRaceUnmount();
+
+    // 6. Pending pre-reset pass is invalidated immediately by scopeVersion change so Effect 2 does not hang awaiting it.
+    usePerpsStore.getState().resetOnLock();
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acc-1' } as never });
+    usePerpsStore.getState().setHydratedAccountPublicKey('acc-1', 'https://api.hyperliquid.xyz');
+    usePerpsStore.getState().hydrateBurners([{ index: 0, address: BURNER, alias: 'Main', createdAt: 1 }]);
+    let pendingReconcileStarted!: () => void;
+    const waitPendingReconcile = new Promise<void>(resolve => {
+      pendingReconcileStarted = resolve;
+    });
+    mockRunSharedPerpsTransferReconcile.mockImplementationOnce(
+      () =>
+        new Promise(() => {
+          pendingReconcileStarted();
+        })
+    );
+    mockFetchPerpsBurnerSnapshot.mockClear();
+    mockFetchPerpsBurnerSnapshot.mockResolvedValueOnce({
+      ok: true,
+      snapshot: {
+        burnerIndex: 0,
+        address: BURNER,
+        userRole: 'user',
+        activated: true,
+        accountValueUsd: '70',
+        withdrawableUsd: '70',
+        spotUsdcUsd: '0',
+        clearinghouse: null,
+        openOrders: [],
+        updatedAt: 54
+      }
+    });
+    const { result: hungPassRes, unmount: hungPassUnmount } = renderHook(() =>
+      useMarketDepositTracking(makeMarketDepositTx('perps', ITransactionStatus.Completed))
+    );
+    await act(async () => {
+      mockMdtObservers[mockMdtObservers.length - 1]!.next(makePerpsRow('submitted'));
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await waitPendingReconcile;
+    });
+    await act(async () => {
+      usePerpsStore.getState().resetOnLock();
+      usePerpsStore.getState().setHydratedAccountPublicKey('acc-1', 'https://api.hyperliquid.xyz');
+      usePerpsStore.getState().hydrateBurners([{ index: 0, address: BURNER, alias: 'Main', createdAt: 1 }]);
+      mockMdtObservers[mockMdtObservers.length - 1]!.next(makePerpsRow('completed'));
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    });
+    expect(mockFetchPerpsBurnerSnapshot).toHaveBeenCalledTimes(1);
+    expect(hungPassRes.current.balanceSynced).toBe(true);
+    hungPassUnmount();
+  });
 });
