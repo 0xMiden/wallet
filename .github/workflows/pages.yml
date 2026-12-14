@@ -125,7 +125,7 @@ jobs:
       - name: Build the page
         run: |
           mkdir -p _ci_funds/site
-          cp -R tools/ci-funds/static/. _ci_funds/site/
+          cp tools/ci-funds/static/index.html tools/ci-funds/static/app.js tools/ci-funds/static/style.css _ci_funds/site/
           node scripts/ci-funds/build-data.mjs --previous _ci_funds/previous.json --inventory _ci_funds/inventory.json \
             --runs _ci_funds/runs --processed _ci_funds/processed.json --out _ci_funds/site/data.json
 
@@ -139,7 +139,7 @@ jobs:
   build-and-deploy:
     needs: ci-funds
     # For workflow_run triggers, only act on main-branch runs. Only main may deploy (the github-pages environment's
-    # branch policy). A failed ci-funds job keeps the rest of the site deploying, with no /ci-funds/ this time.
+    # branch policy). When ci-funds does not succeed, build-and-deploy keeps previously published /ci-funds/ data if available.
     if: ${{ always() && github.repository == '0xMiden/wallet' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || (github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.event != 'pull_request' && github.event.workflow_run.event != 'pull_request_target')) }}
     runs-on: ubuntu-latest
     environment:
@@ -231,11 +231,16 @@ jobs:
       - name: Keep the published CI funds data when ci-funds did not run
         if: needs.ci-funds.result != 'success'
         run: |
-          mkdir -p _site/ci-funds
-          cp -R tools/ci-funds/static/. _site/ci-funds/
+          rm -rf _ci_funds_published
           node scripts/ci-funds/fetch-published.mjs \
             --url https://0xmiden.github.io/wallet/ci-funds/data.json \
-            --out _site/ci-funds/data.json
+            --out _ci_funds_published/data.json
+          if [ -f _ci_funds_published/data.json ]; then
+            mkdir -p _site/ci-funds
+            cp tools/ci-funds/static/index.html tools/ci-funds/static/app.js tools/ci-funds/static/style.css _site/ci-funds/
+            mv _ci_funds_published/data.json _site/ci-funds/data.json
+          fi
+          rm -rf _ci_funds_published
 
       - name: Build E2E gallery into /e2e
         run: |
