@@ -145,19 +145,23 @@ async function waitForExposedField(
 async function waitForTypedValue(
   page: PageCommandSender,
   expectedValue = INPUT_VALUE,
-  timeoutMs = TYPED_VALUE_WAIT_MS
-): Promise<void> {
+  timeoutMs = TYPED_VALUE_WAIT_MS,
+  previousValue?: string
+): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
-    const commandTimeout = Math.min(PAGE_STATE_TIMEOUT_MS, Math.max(1, deadline - Date.now()));
-    const state = formState(await page.send('A', 'one', '__state', {}, commandTimeout));
-    if (state.activeField === INPUT_LABEL && state.inputValue === expectedValue) return;
-    if (Date.now() >= deadline) {
+    const state = formState(await page.send('A', 'one', '__state', {}, PAGE_STATE_TIMEOUT_MS));
+    if (state.activeField === INPUT_LABEL && state.inputValue === expectedValue) return true;
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) {
+      if (previousValue !== undefined && state.activeField === INPUT_LABEL && state.inputValue === previousValue) {
+        return false;
+      }
       throw new HarnessFault(
         `native typing did not reach the focused dApp input: ${JSON.stringify({ ...state, expectedValue })}`
       );
     }
-    await sleep(500);
+    await sleep(Math.min(500, remainingMs));
   }
 }
 
@@ -201,9 +205,12 @@ export async function runNativeKeyboardJourney(input: NativeKeyboardJourneyInput
 
     if (input.surface === 'ios') {
       // The HID command can return before WebKit delivers the key to the field.
-      await input.device.typeText('A', INPUT_VALUE, prefix =>
-        waitForTypedValue(input.page, prefix, IOS_KEY_DELIVERY_WAIT_MS)
-      );
+      let deliveredPrefix = '';
+      await input.device.typeText('A', INPUT_VALUE, async prefix => {
+        const delivered = await waitForTypedValue(input.page, prefix, IOS_KEY_DELIVERY_WAIT_MS, deliveredPrefix);
+        if (delivered) deliveredPrefix = prefix;
+        return delivered;
+      });
     } else {
       await input.device.typeText('A', INPUT_VALUE);
     }
