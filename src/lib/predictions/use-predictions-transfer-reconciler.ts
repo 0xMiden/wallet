@@ -162,6 +162,13 @@ async function refreshReconciledPredictionsSnapshots(
   }
 }
 
+export function hasPendingPredictionsSnapshotRefresh(
+  accountId: string,
+  lockEpoch = usePredictionsStore.getState().sessionEpoch
+): boolean {
+  return pendingSnapshotRefreshAccounts.has(accountId, lockEpoch);
+}
+
 /**
  * Serializes per-account Predictions transfer reconciliation across router root and `/predictions*`
  * screens and refreshes `hasActiveTransfers` after each pass.

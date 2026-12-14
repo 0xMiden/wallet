@@ -149,6 +149,10 @@ async function finalizeSharedPerpsTransferReconcile(opts: {
   }
   applyActivePerpsTransfers(opts.accountId, nextActive, opts.lockEpoch);
 }
+export function hasPendingPerpsSnapshotRefresh(accountId: string, lockEpoch = getPerpsLockEpoch()): boolean {
+  return pendingSnapshotRefreshAccounts.has(accountId, lockEpoch);
+}
+
 /**
  * Serializes per-account Perps transfer reconciliation across router root and `/perps*`
  * screens and refreshes `hasActiveTransfers` after each pass.

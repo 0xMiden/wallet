@@ -7,6 +7,7 @@ import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import type { PredictionsFundingAdapter } from './funding/adapter';
 import { fetchPredictionBurnerAccountSnapshot } from './use-predictions-exposure-bootstrap';
 import {
+  hasPendingPredictionsSnapshotRefresh,
   runSharedPredictionsTransferReconcile,
   usePredictionsTransferReconciler
 } from './use-predictions-transfer-reconciler';
@@ -429,6 +430,68 @@ describe('shared Predictions transfer reconciler coordination', () => {
         venueClient: { fetchClearinghouseState: jest.fn(), dispose: jest.fn() } as never
       });
       expect(fetchMock).not.toHaveBeenCalled();
+
+      // Partial-failure refresh (ok: false) + concurrent applyMarkets keeps hasPendingPredictionsSnapshotRefresh armed.
+      usePredictionsStore.getState().resetOnLock();
+      usePredictionsStore.getState().setHydratedAccountPublicKey('acc-pending-flag', 'https://hl.example');
+      usePredictionsStore.getState().hydrateBurners([burner]);
+      fetchMock.mockResolvedValueOnce({
+        ok: false,
+        snapshot: {
+          burnerIndex: 0,
+          address: burner.address,
+          userRole: 'user',
+          activated: true,
+          spotUsdcUsd: '10',
+          perpWithdrawableUsd: '0',
+          perpAccountValueUsd: '0',
+          outcomeSharesValueUsd: '0',
+          clearinghouse: null,
+          spotBalances: [],
+          holdings: [],
+          openOrders: [],
+          updatedAt: 50
+        },
+        settledOutcomes: {}
+      });
+      mockReconcile.mockResolvedValueOnce({ checked: 1, updated: 1 });
+      await runSharedPredictionsTransferReconcile({
+        accountId: 'acc-pending-flag',
+        closeOnly: false,
+        adapters: [],
+        snapshot,
+        venueClient: { fetchClearinghouseState: jest.fn(), dispose: jest.fn() } as never
+      });
+      expect(hasPendingPredictionsSnapshotRefresh('acc-pending-flag')).toBe(true);
+
+      fetchMock.mockResolvedValueOnce({
+        ok: true,
+        snapshot: {
+          burnerIndex: 0,
+          address: burner.address,
+          userRole: 'user',
+          activated: true,
+          spotUsdcUsd: '35',
+          perpWithdrawableUsd: '0',
+          perpAccountValueUsd: '0',
+          outcomeSharesValueUsd: '0',
+          clearinghouse: null,
+          spotBalances: [],
+          holdings: [],
+          openOrders: [],
+          updatedAt: 51
+        },
+        settledOutcomes: {}
+      });
+      mockReconcile.mockResolvedValueOnce({ checked: 0, updated: 0 });
+      await runSharedPredictionsTransferReconcile({
+        accountId: 'acc-pending-flag',
+        closeOnly: false,
+        adapters: [],
+        snapshot,
+        venueClient: { fetchClearinghouseState: jest.fn(), dispose: jest.fn() } as never
+      });
+      expect(hasPendingPredictionsSnapshotRefresh('acc-pending-flag')).toBe(false);
     } finally {
       jest.useRealTimers();
     }

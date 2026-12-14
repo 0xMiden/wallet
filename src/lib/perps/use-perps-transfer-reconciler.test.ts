@@ -9,7 +9,11 @@ import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
 
-import { runSharedPerpsTransferReconcile, usePerpsTransferReconciler } from './use-perps-transfer-reconciler';
+import {
+  hasPendingPerpsSnapshotRefresh,
+  runSharedPerpsTransferReconcile,
+  usePerpsTransferReconciler
+} from './use-perps-transfer-reconciler';
 
 let mockDexieRows: Array<Record<string, unknown>> = [];
 let dexieDelay: (() => Promise<void>) | null = null;
@@ -1088,6 +1092,7 @@ describe('usePerpsTransferReconciler', () => {
         exchangeClient: {} as PerpsExchangeClient,
         snapshot: readySnapshot()
       });
+      expect(hasPendingPerpsSnapshotRefresh('acc-unaccepted-retry')).toBe(true);
 
       (infoClient.fetchClearinghouseState as jest.Mock).mockClear();
       (infoClient.fetchClearinghouseState as jest.Mock).mockResolvedValueOnce(chZero);
@@ -1099,6 +1104,7 @@ describe('usePerpsTransferReconciler', () => {
       );
       try {
         await waitFor(() => expect(infoClient.fetchClearinghouseState).toHaveBeenCalledTimes(1));
+        await waitFor(() => expect(hasPendingPerpsSnapshotRefresh('acc-unaccepted-retry')).toBe(false));
       } finally {
         unacceptedHook.unmount();
         mockHookInfoClient = prevHookInfoClient;
