@@ -9,7 +9,13 @@ import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
 
-import { buildDexiePerpsTransferStore, wakePerpsMidenTransactionProcessor } from './adapter';
+import {
+  buildDexiePerpsTransferStore,
+  markPerpsTransferFailedBestEffort,
+  selectPerpsFundingAdapter,
+  type PerpsFundingAdapter,
+  wakePerpsMidenTransactionProcessor
+} from './adapter';
 import { buildDefaultPerpsFundingAdapters } from './default-adapters';
 
 jest.mock('lib/platform', () => ({
@@ -169,6 +175,74 @@ describe('buildDexiePerpsTransferStore', () => {
     );
     expect(fetchUserNonFundingLedgerUpdates).toHaveBeenCalledTimes(1);
     expect(res.status).toBe('submitted');
+  });
+});
+
+describe('selectPerpsFundingAdapter', () => {
+  const snapshot: BridgeConfigSnapshot = {
+    status: 'loading',
+    network: 'testnet',
+    config: null,
+    derived: null,
+    lastFetch: null
+  };
+
+  const adapter = (rail: PerpsFundingAdapter['rail'], available: boolean): PerpsFundingAdapter => ({
+    rail,
+    isAvailable: jest.fn(() => available),
+    quoteDeposit: jest.fn(),
+    executeDeposit: jest.fn(),
+    quoteWithdraw: jest.fn(),
+    executeWithdraw: jest.fn(),
+    pollTransferStatus: jest.fn()
+  });
+
+  it('prefers USDCx CCTP on testnet regardless of adapter order', () => {
+    const near = adapter('near-intents', true);
+    const cctp = adapter('usdcx-cctp', true);
+
+    expect(selectPerpsFundingAdapter([near, cctp], snapshot, 'withdraw')).toBe(cctp);
+    expect(cctp.isAvailable).toHaveBeenCalledWith(snapshot, 'withdraw');
+    expect(near.isAvailable).not.toHaveBeenCalled();
+  });
+
+  it('returns no adapter when neither rail is available for the requested direction', () => {
+    const near = adapter('near-intents', false);
+    const cctp = adapter('usdcx-cctp', false);
+
+    expect(selectPerpsFundingAdapter([near, cctp], snapshot, 'deposit')).toBeNull();
+    expect(near.isAvailable).toHaveBeenCalledWith(snapshot, 'deposit');
+    expect(cctp.isAvailable).toHaveBeenCalledWith(snapshot, 'deposit');
+  });
+});
+
+describe('markPerpsTransferFailedBestEffort', () => {
+  it('persists a rejection reason even when the transport rejected with a string', async () => {
+    const update = jest.fn<Promise<void>, [string, Partial<IPerpsTransfer>]>().mockResolvedValue(undefined);
+    const store = { add: jest.fn(), update };
+
+    await markPerpsTransferFailedBestEffort(store, 'transfer-1', 'request rejected', 42);
+
+    expect(update).toHaveBeenCalledWith('transfer-1', {
+      status: 'failed',
+      errorMessage: 'request rejected',
+      updatedAt: 42
+    });
+  });
+
+  it('does not mask the transfer error when persisting the failed state also rejects', async () => {
+    const update = jest
+      .fn<Promise<void>, [string, Partial<IPerpsTransfer>]>()
+      .mockRejectedValue(new Error('store unavailable'));
+
+    await expect(
+      markPerpsTransferFailedBestEffort({ add: jest.fn(), update }, 'transfer-1', new Error('request rejected'), 42)
+    ).resolves.toBeUndefined();
+    expect(update).toHaveBeenCalledWith('transfer-1', {
+      status: 'failed',
+      errorMessage: 'request rejected',
+      updatedAt: 42
+    });
   });
 });
 

@@ -28,7 +28,7 @@ describe('Toggle', () => {
 
     rerender(<Toggle checked={true} onCheckedChange={onCheckedChange} accent="perps" aria-label="Reduce-only" />);
     expect(screen.getByRole('switch', { name: 'Reduce-only' })).toHaveAttribute('aria-checked', 'true');
-    expect(screen.getByRole('switch', { name: 'Reduce-only' })).toHaveClass('bg-accent-perps');
+    expect(screen.getByRole('switch', { name: 'Reduce-only' }).firstElementChild).toHaveClass('bg-accent-perps');
   });
 
   it('does not toggle when disabled', () => {

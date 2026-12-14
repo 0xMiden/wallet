@@ -224,19 +224,23 @@ function readSwapOrder<Id>(result: SubmittedResult<Id>): Pick<LandedTransaction,
 /**
  * The PSWAP order `userNotes` open. The order note is the unique user note whose recipient script root is
  * `NoteScript.pswap().root()`. A result note is read through `intoFull()?.recipient().script()` and a saved-request
- * note through `recipient().script()`. Only a public note is opened, so a private note's serial is not read. Returns
- * felt 1 of that note's serial as decimal text and the note id from `id().toString()`, or undefined when no public
- * user note, or more than one, has that root, or when felt 1 is missing. The id text is the raw id. This is exact
- * whether or not the fee note was set aside.
+ * note through `recipient().script()`. Only a public note is opened, so a private note's serial is not read, unless
+ * the caller sets `includePrivate`: only a reader of a swap row whose own order is private sets it. Returns felt 1 of
+ * that note's serial as decimal text and the note id from `id().toString()`, or undefined when no opened user note,
+ * or more than one, has that root, or when felt 1 is missing. The id text is the raw id. This is exact whether or not
+ * the fee note was set aside.
  */
-export function swapOrderOf(split: {
-  feeNote: OutputNote | undefined;
-  userNotes: readonly (OutputNote | Note)[];
-}): { orderId: string; orderNoteId: string } | undefined {
+export function swapOrderOf(
+  split: {
+    feeNote: OutputNote | undefined;
+    userNotes: readonly (OutputNote | Note)[];
+  },
+  { includePrivate = false }: SwapOrderReadOptions = {}
+): { orderId: string; orderNoteId: string } | undefined {
   const root = NoteScript.pswap().root().toHex();
   const matches = split.userNotes.filter(
     note =>
-      toNoteTypeString(note.metadata().noteType()) === NoteTypeEnum.Public &&
+      (includePrivate || toNoteTypeString(note.metadata().noteType()) === NoteTypeEnum.Public) &&
       orderRecipient(note)?.script().root().toHex() === root
   );
   const note = matches.length === 1 ? matches[0] : undefined;
@@ -248,6 +252,11 @@ export function swapOrderOf(split: {
 /** A result note's recipient lives behind `intoFull`; a saved-request note carries `recipient` itself. */
 function orderRecipient(note: OutputNote | Note) {
   return 'intoFull' in note ? note.intoFull()?.recipient() : note.recipient();
+}
+
+export interface SwapOrderReadOptions {
+  /** Also open a private order note. Set only for a swap row whose order note is private. */
+  includePrivate?: boolean;
 }
 
 /** A swap order fixed when its request was built, in the landed facts' shape. */
@@ -269,13 +278,41 @@ function wholeOrder(facts: Pick<LandedTransaction, 'orderId' | 'orderNoteId'>): 
  * only a well-formed pair is kept. `readNotes` runs inside the catch: a trap or a kill leaves as itself, for the hold's
  * lock to retire, and any other failure records no order, so the landed writers decode or go without as before.
  */
-export function requestOrderOf(readNotes: () => readonly Note[]): RequestOrder | undefined {
+export function requestOrderOf(
+  readNotes: () => readonly Note[],
+  options: SwapOrderReadOptions = {}
+): RequestOrder | undefined {
   try {
-    const order = swapOrderOf({ feeNote: undefined, userNotes: readNotes() });
+    const order = swapOrderOf({ feeNote: undefined, userNotes: readNotes() }, options);
     return order && wholeOrder(landedOrderFacts(order.orderId, order.orderNoteId));
   } catch (error) {
     rethrowTrapOrKill(error);
     console.warn('[swap] could not read the order the request names', error);
+    return undefined;
+  }
+}
+
+/** The part of a request's own output `Note` that {@link orderNoteBytesOf} reads. */
+export interface OrderNoteCandidate {
+  recipient(): { script(): { root(): { toHex(): string } } };
+  serialize(): Uint8Array;
+}
+
+/**
+ * The standard serialization of the one PSWAP order note a swap request names, of either note type, read off the
+ * request before its submit. The wallet keeps it on the row (`extraInputs.orderNoteBytes`): the solver gets a private
+ * order only from these bytes, and a cancel can rebuild the note from them. Undefined when the request names no
+ * PSWAP note, or more than one. A trap or a kill leaves as itself; any other failure records no bytes.
+ */
+export function orderNoteBytesOf(readNotes: () => readonly OrderNoteCandidate[]): Uint8Array | undefined {
+  try {
+    const root = NoteScript.pswap().root().toHex();
+    const matches = readNotes().filter(note => note.recipient().script().root().toHex() === root);
+    const [note] = matches;
+    return matches.length === 1 && note !== undefined ? note.serialize() : undefined;
+  } catch (error) {
+    rethrowTrapOrKill(error);
+    console.warn('[swap] could not read the order note the request names', error);
     return undefined;
   }
 }

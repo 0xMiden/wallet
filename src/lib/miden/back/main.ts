@@ -21,7 +21,7 @@ import {
 } from 'lib/miden/activity/connectivity-state';
 import * as Actions from 'lib/miden/back/actions';
 import { APPROVAL_CONFIRMATION_TYPES } from 'lib/miden/back/approval-confirmation';
-import { intercom } from 'lib/miden/back/defaults';
+import { intercom, PublicError } from 'lib/miden/back/defaults';
 import {
   handleOffscreenSignRequest,
   handleOffscreenStageEvent,
@@ -1181,6 +1181,54 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
       return {
         type: WalletMessageType.GetAuthSecretKeyResponse,
         key
+      };
+    case WalletMessageType.GetAlertsPublicKeyRequest:
+      return {
+        type: WalletMessageType.GetAlertsPublicKeyResponse,
+        publicKey: await Actions.getAlertsPublicKey()
+      };
+    case WalletMessageType.SignAlertsLoginRequest:
+      return {
+        type: WalletMessageType.SignAlertsLoginResponse,
+        signatureHex: await Actions.signAlertsLogin(req.message)
+      };
+    case WalletMessageType.GetAlertsE2eePublicKeyRequest:
+      return {
+        type: WalletMessageType.GetAlertsE2eePublicKeyResponse,
+        publicKeyB64Url: await Actions.getAlertsE2eePublicKey()
+      };
+    case WalletMessageType.DecryptAlertEnvelopeRequest:
+      return {
+        type: WalletMessageType.DecryptAlertEnvelopeResponse,
+        payload: await Actions.decryptAlertEnvelope(req.envelopeB64Url, req.context)
+      };
+    case WalletMessageType.GetClaimPacketSecretRequest:
+      return {
+        type: WalletMessageType.GetClaimPacketSecretResponse,
+        bundle: await Actions.getClaimPacketSecret(req.packId)
+      };
+    case WalletMessageType.StageEphemeralClaimSecretRequest:
+      await Actions.stageEphemeralClaimSecret(req.txId, req.secretBase64, req.fallbackCandidates);
+      return {
+        type: WalletMessageType.StageEphemeralClaimSecretResponse
+      };
+    case WalletMessageType.DeleteEphemeralClaimSecretRequest:
+      await Actions.deleteEphemeralClaimSecretByTxId(req.txId);
+      return {
+        type: WalletMessageType.DeleteEphemeralClaimSecretResponse
+      };
+    case WalletMessageType.QueueClaimPacketCreateRequest:
+      return {
+        type: WalletMessageType.QueueClaimPacketCreateResponse,
+        result: await Actions.buildClaimPacketCreate(req.input, req.options, () => {
+          if (!intercom.isConnected(_port))
+            throw new PublicError('Wallet connection closed before the packet was queued');
+        })
+      };
+    case WalletMessageType.GetClaimPacketSyncHeightRequest:
+      return {
+        type: WalletMessageType.GetClaimPacketSyncHeightResponse,
+        syncHeight: await Actions.getClaimPacketSyncHeight()
       };
     case MidenMessageType.DAppGetAllSessionsRequest:
       const allSessions = await Actions.getAllDAppSessions();

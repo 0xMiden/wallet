@@ -499,5 +499,51 @@ describe('validatePredictionsUserAction & tenths-of-bps precision', () => {
         { network: 'mainnet', closeOnly: false, burnerAddress: BURNER, maxBuilderFeeBps: 1 }
       ).ok
     ).toBe(false);
+
+    // Zero or discounted builder tenths: f: 0 must be omitted rather than accepted.
+    expect(
+      validatePredictionsL1Action(
+        {
+          type: 'order',
+          orders: [
+            {
+              a: 100_000_050,
+              b: true,
+              p: '0.5',
+              s: '10',
+              r: false,
+              t: { limit: { tif: 'Gtc' } },
+              c: `0x${'ab'.repeat(16)}`
+            }
+          ],
+          grouping: 'na',
+          builder: { b: BUILDER, f: 0 }
+        },
+        { closeOnly: false, allowedBuilder: BUILDER, maxBuilderFeeBps: 5 }
+      ).ok
+    ).toBe(false);
+
+    // Non-finite or negative maxBuilderFeeBps fails closed on approveBuilderFee.
+    for (const badCap of [NaN, -1, undefined]) {
+      expect(
+        validatePredictionsUserAction(
+          {
+            type: 'approveBuilderFee',
+            hyperliquidChain: 'Mainnet',
+            signatureChainId: '0x66eee',
+            builder: BUILDER,
+            maxFeeRate: '0.01%',
+            nonce: 1
+          },
+          {
+            network: 'mainnet',
+            closeOnly: false,
+            burnerAddress: BURNER,
+            allowedBuilder: BUILDER,
+            maxBuilderFeeBps: badCap as unknown as number
+          }
+        ).ok
+      ).toBe(false);
+    }
   });
 });

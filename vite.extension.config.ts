@@ -274,6 +274,9 @@ const sharedDefine = {
   'process.env.MIDEN_NETWORK': JSON.stringify(process.env.MIDEN_NETWORK ?? ''),
   'process.env.MIDEN_NOTE_TRANSPORT_URL': JSON.stringify(process.env.MIDEN_NOTE_TRANSPORT_URL ?? ''),
   'process.env.MIDEN_E2E_TEST': JSON.stringify(process.env.MIDEN_E2E_TEST ?? 'false'),
+  'process.env.MIDEN_E2E_SKIP_MARKETS_GEO': JSON.stringify(
+    TARGET_BROWSER === 'chrome' ? (process.env.MIDEN_E2E_SKIP_MARKETS_GEO ?? 'false') : 'false'
+  ),
   'process.env.MIDEN_E2E_FALCON_GUARDIAN_URL': 'undefined',
   'process.env.MIDEN_E2E_ONE_CLICK_TESTNET': JSON.stringify(process.env.MIDEN_E2E_ONE_CLICK_TESTNET ?? 'false'),
   'process.env.MIDEN_E2E_ONE_CLICK_MANAGER_PUBLIC_KEY': JSON.stringify(
@@ -290,6 +293,8 @@ const sharedDefine = {
   // http://localhost or http://127.0.0.1 URL of a local Worker goes before the wallet-config document's
   // backup.baseUrl; any other value is ignored. Empty by default, so every other build reads the document.
   'process.env.MIDEN_WALLET_API_URL': JSON.stringify(process.env.MIDEN_WALLET_API_URL ?? ''),
+  // Loopback-only development override of the actionable alerts push base URL (lib/alerts/api-client.ts).
+  'process.env.MIDEN_ALERTS_API_URL': JSON.stringify(process.env.MIDEN_ALERTS_API_URL ?? ''),
   // Loopback-only development override of the deposit relay base URL (lib/evm-relay/base-url.ts): an
   // http://localhost or http://127.0.0.1 URL of a local Worker goes before the wallet-config document's
   // relay.baseUrl; any other value is ignored. Empty by default, so every other build reads the document.

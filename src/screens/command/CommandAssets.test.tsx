@@ -32,10 +32,10 @@ beforeEach(() => {
 
 it('values each row by the headline rule: an hour-old quote shows while prices load, fail or land', () => {
   quote.observedAt = Date.now() - 60 * 60_000;
-  const view = render(<CommandAssets assets={[asset]} prices={{}} hidden={false} current />);
+  const view = render(<CommandAssets assets={[asset]} prices={{}} current />);
   for (const status of ['loading', 'error', 'ready'] as const) {
     useWalletStore.setState({ tokenPricesStatus: status });
-    view.rerender(<CommandAssets assets={[asset]} prices={{}} hidden={false} current />);
+    view.rerender(<CommandAssets assets={[asset]} prices={{}} current />);
     expect(screen.getByText('2.00 COIN')).toBeInTheDocument();
     expect(screen.getByText('6.00 USD')).toBeInTheDocument();
   }
@@ -48,7 +48,6 @@ it('formats a priced asset amount and its USD value without floating-point tails
     <CommandAssets
       assets={[{ ...asset, balance: 0.30000000000000004, balanceBaseUnits: '300000' }]}
       prices={{}}
-      hidden={false}
       current
     />
   );
@@ -60,12 +59,7 @@ it('uses the wallet number formatter for grouped token quantities and fiat', () 
   quote.price = 0.1;
   quote.observedAt = Date.now();
   render(
-    <CommandAssets
-      assets={[{ ...asset, balance: 1234.567, balanceBaseUnits: '1234567000' }]}
-      prices={{}}
-      hidden={false}
-      current
-    />
+    <CommandAssets assets={[{ ...asset, balance: 1234.567, balanceBaseUnits: '1234567000' }]} prices={{}} current />
   );
   expect(screen.getByText('1,234.56 COIN')).toBeInTheDocument();
   expect(screen.getByText('123.46 USD')).toBeInTheDocument();
@@ -73,27 +67,20 @@ it('uses the wallet number formatter for grouped token quantities and fiat', () 
 
 it('uses base units instead of a rounded balance for the available quantity, but keeps fiat estimated', () => {
   quote.observedAt = Date.now();
-  render(
-    <CommandAssets
-      assets={[{ ...asset, balance: 1.24, balanceBaseUnits: '1234567' }]}
-      prices={{}}
-      hidden={false}
-      current
-    />
-  );
+  render(<CommandAssets assets={[{ ...asset, balance: 1.24, balanceBaseUnits: '1234567' }]} prices={{}} current />);
   expect(screen.getByText('1.23 COIN')).toBeInTheDocument();
   expect(screen.queryByText('1.24 COIN')).not.toBeInTheDocument();
   expect(screen.getByText('3.72 USD')).toBeInTheDocument();
 });
 
 it.each([undefined, 'not-an-amount'])('withholds an unavailable exact quantity (%s)', balanceBaseUnits => {
-  render(<CommandAssets assets={[{ ...asset, balanceBaseUnits }]} prices={{}} hidden={false} current />);
+  render(<CommandAssets assets={[{ ...asset, balanceBaseUnits }]} prices={{}} current />);
   expect(screen.getByText('commandBalanceUnavailable')).toBeInTheDocument();
   expect(screen.queryByText('2.00 COIN')).not.toBeInTheDocument();
 });
 
 it('does not display a quote older than a day as a USD value', () => {
-  render(<CommandAssets assets={[asset]} prices={{}} hidden={false} current />);
+  render(<CommandAssets assets={[asset]} prices={{}} current />);
   expect(screen.getByText('2.00 COIN')).toBeInTheDocument();
   expect(screen.getByText('commandPriceUnavailable')).toBeInTheDocument();
   expect(screen.queryByText('6.00 USD')).not.toBeInTheDocument();

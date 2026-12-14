@@ -3,16 +3,16 @@ import { execFile } from 'node:child_process';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
-import type { DappDriverTarget } from './dapp-browser-driver';
+import { ACTIVE_WALLET_LAYER, selectWalletTab, type DappDriverTarget } from './dapp-browser-driver';
 import type { StepRunner } from './dapp-browser-scenario';
+import { SettingsSelectors } from '../../../src/app/pages/Settings.selectors';
 
 const run = promisify(execFile);
 const THEMES = ['light', 'dark'] as const;
-const THEME_ROUTE = '/settings/general-settings';
 const THEME_KEY = 'theme_setting';
 const READ_THEME = `return localStorage.getItem(${JSON.stringify(THEME_KEY)}) || 'system';`;
-const LAUNCHER = { route: '/browser', scroller: '[data-testid="explore-launcher"]' };
-const PROFILE = { route: '/me', scroller: '[data-testid="profile-scroll"]' };
+const LAUNCHER = { route: '/browser', tab: 'Explore', scroller: '[data-testid="explore-launcher"]' } as const;
+const PROFILE = { route: '/me', tab: 'Profile', scroller: '[data-testid="profile-scroll"]' } as const;
 const MIN_SCROLL_TRAVEL = 48;
 
 type Theme = (typeof THEMES)[number] | 'system';
@@ -39,17 +39,23 @@ interface Frame {
 
 async function readFrame(target: DappDriverTarget, surface: Surface): Promise<Frame | null> {
   return target.evalJs<Frame | null>(`
-    const pane = document.querySelector('[data-tab-pane]:not([aria-hidden="true"])');
+    const layer = document.querySelector(${JSON.stringify(`${ACTIVE_WALLET_LAYER}[data-page-layer="${surface.route}"]`)});
+    const pane = layer?.querySelector('[data-tab-pane]:not([aria-hidden="true"]):not([inert])');
     const scroller = pane?.querySelector(${JSON.stringify(surface.scroller)});
-    const footer = document.querySelector('[data-tabbar-footer="true"]');
+    const footer = layer?.querySelector('[data-tabbar-footer="true"]');
     const wrapper = footer?.querySelector('[data-navbar-presentation]');
     const nav = wrapper?.querySelector('nav');
     if (!scroller || !footer || !wrapper || !nav || document.body.hasAttribute('data-hide-navbar')) return null;
+    const selected = nav.querySelector('button[aria-current="page"]')?.getAttribute('aria-label')?.split(', ')[0];
+    if (selected !== ${JSON.stringify(surface.tab)}) return null;
     const rect = scroller.getBoundingClientRect();
     const footerRect = footer.getBoundingClientRect();
     if (!rect.width || !rect.height || !footerRect.height) return null;
     const top = Math.max(0, rect.top);
     const bottom = Math.min(footerRect.top, rect.bottom);
+    const swipe = [rect.left + rect.width / 2, top + (bottom - top) * 0.75, top + (bottom - top) * 0.25];
+    if (!scroller.contains(document.elementFromPoint(swipe[0], swipe[1])) ||
+        !scroller.contains(document.elementFromPoint(swipe[0], swipe[2]))) return null;
     const tabs = Array.from(nav.querySelectorAll('button'), button => {
       const bounds = button.getBoundingClientRect();
       const label = button.querySelector(':scope > span[aria-hidden="true"]');
@@ -71,15 +77,21 @@ async function readFrame(target: DappDriverTarget, surface: Surface): Promise<Fr
       footerHeight: footerRect.height,
       pillHeight: nav.getBoundingClientRect().height,
       pixelRatio: window.devicePixelRatio,
-      swipe: [rect.left + rect.width / 2, top + (bottom - top) * 0.75, top + (bottom - top) * 0.25],
+      swipe,
       tabs
     };
   `);
 }
 
 async function setTheme(target: DappDriverTarget, theme: Theme): Promise<void> {
-  await target.navigateTo(THEME_ROUTE);
-  const option = `[data-testid="theme-${theme}"]`;
+  const settings = `${ACTIVE_WALLET_LAYER} [data-testid="general-settings"]`;
+  if (!(await target.evalJs<boolean>(`return Boolean(document.querySelector(${JSON.stringify(settings)}));`))) {
+    await selectWalletTab(target, PROFILE.tab);
+    const entry = `${ACTIVE_WALLET_LAYER} [data-testid="${SettingsSelectors.GeneralButton}"]`;
+    await target.waitFor(entry);
+    await target.click(entry);
+  }
+  const option = `${settings} [data-testid="theme-${theme}"]`;
   await target.waitFor(option);
   await target.click(option);
   await expect.poll(() => target.evalJs<string>(READ_THEME)).toBe(theme);
@@ -93,6 +105,7 @@ async function setTheme(target: DappDriverTarget, theme: Theme): Promise<void> {
       `)
     )
     .toBe(true);
+  await target.click(`${settings} [data-testid="page-back"]`);
 }
 
 async function swipe(device: Device, frame: Frame, direction: 'up' | 'down'): Promise<void> {
@@ -144,9 +157,33 @@ async function settledFrame(
       },
       { message: `wallet navbar should settle ${presentation} at ${surface.route}` }
     )
-    .toBe(true);
+    .toBe(true)
+    .catch((error: unknown) => {
+      if (error instanceof Error) error.message += `\nLast navbar frame: ${JSON.stringify(frame)}`;
+      throw error;
+    });
   if (!frame) throw new Error(`wallet navbar is missing on ${surface.route}`);
   return frame;
+}
+
+async function swipeAndSettle(
+  target: DappDriverTarget,
+  device: Device,
+  surface: Surface,
+  fromFrame: Frame,
+  direction: 'up' | 'down',
+  presentation: 'expanded' | 'condensed'
+): Promise<Frame> {
+  await swipe(device, fromFrame, direction);
+  if ('udid' in device) {
+    // An initial iOS HID swipe can leave scrollTop unchanged; re-read once before retrying.
+    await target.delay(500);
+    const after = await readFrame(target, surface);
+    if (after && after.scrollTop === fromFrame.scrollTop) {
+      await swipe(device, fromFrame, direction);
+    }
+  }
+  return settledFrame(target, surface, presentation);
 }
 
 export async function runNavbarPresentationScenario({ target, device, steps }: Options): Promise<void> {
@@ -154,17 +191,18 @@ export async function runNavbarPresentationScenario({ target, device, steps }: O
     const originalRoute = await target.evalJs<string>(`return window.location.hash.slice(1) || '/';`);
     const initialTheme = await target.evalJs<string>(READ_THEME);
     const originalTheme = initialTheme === 'light' || initialTheme === 'dark' ? initialTheme : 'system';
+    let completed = false;
 
     try {
-      await target.navigateTo(LAUNCHER.route);
-      await target.waitFor('[data-testid="dapp-grid-card"]');
+      await selectWalletTab(target, LAUNCHER.tab);
+      await target.waitFor(`${ACTIVE_WALLET_LAYER} ${LAUNCHER.scroller} [data-testid="dapp-grid-card"]`);
       // The bundled catalog can fit on a tall device. Use the real Profile list when it does.
       const launcher = await settledFrame(target, LAUNCHER, 'expanded');
       const surface = launcher.scrollRange >= MIN_SCROLL_TRAVEL ? LAUNCHER : PROFILE;
 
       for (const theme of THEMES) {
         await setTheme(target, theme);
-        await target.navigateTo(surface.route);
+        await selectWalletTab(target, surface.tab);
         let expanded = await settledFrame(target, surface, 'expanded');
         expect(expanded.scrollRange, `${surface.route} needs enough real content to scroll`).toBeGreaterThanOrEqual(
           MIN_SCROLL_TRAVEL
@@ -178,8 +216,7 @@ export async function runNavbarPresentationScenario({ target, device, steps }: O
         const name = `navbar-${surface.route.slice(1)}-${theme}`;
         await target.screenshot({ path: path.join(steps.outputDir, 'screens', `${name}-expanded.png`) });
 
-        await swipe(device, expanded, 'up');
-        const condensed = await settledFrame(target, surface, 'condensed');
+        const condensed = await swipeAndSettle(target, device, surface, expanded, 'up', 'condensed');
         expect(condensed.scrollTop).toBeGreaterThan(expanded.scrollTop);
         expect(condensed.footerTop).toBeCloseTo(expanded.footerTop, 1);
         expect(condensed.footerHeight).toBeCloseTo(expanded.footerHeight, 1);
@@ -190,14 +227,32 @@ export async function runNavbarPresentationScenario({ target, device, steps }: O
         expectUsableTabs(condensed);
         await target.screenshot({ path: path.join(steps.outputDir, 'screens', `${name}-condensed.png`) });
 
-        await swipe(device, condensed, 'down');
-        expect((await settledFrame(target, surface, 'expanded')).scrollTop).toBeLessThan(condensed.scrollTop);
+        expect((await swipeAndSettle(target, device, surface, condensed, 'down', 'expanded')).scrollTop).toBeLessThan(
+          condensed.scrollTop
+        );
       }
+      completed = true;
+    } catch (error) {
+      await target
+        .screenshot({ path: path.join(steps.outputDir, 'screens', 'navbar-failure.png') })
+        .catch(() => undefined);
+      throw error;
     } finally {
+      const cleanupErrors: unknown[] = [];
       try {
         if ((await target.evalJs<string>(READ_THEME)) !== initialTheme) await setTheme(target, originalTheme);
-      } finally {
+      } catch (error) {
+        cleanupErrors.push(error);
+      }
+      try {
         await target.navigateTo(originalRoute);
+      } catch (error) {
+        cleanupErrors.push(error);
+      }
+      if (completed && cleanupErrors.length > 0) {
+        throw cleanupErrors.length === 1
+          ? cleanupErrors[0]
+          : new AggregateError(cleanupErrors, 'Navbar cleanup failed');
       }
     }
   });

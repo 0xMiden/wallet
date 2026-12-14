@@ -15,7 +15,7 @@ import { MobileBackBridge } from './MobileBackBridge';
 // router + history stack. (`mock*` prefix lets the jest hoister let the factory
 // close over it.)
 // ---------------------------------------------------------------------------
-const mockLocation = { pathname: '/', historyPosition: 0 };
+const mockLocation = { pathname: '/', search: '', historyPosition: 0 };
 const mockWallet = { locked: false };
 let mockIOS = false;
 
@@ -45,6 +45,7 @@ jest.mock('lib/woozie', () => ({
   HistoryAction: { Push: 'push', Replace: 'replace' },
   useLocation: () => ({
     pathname: mockLocation.pathname,
+    search: mockLocation.search,
     historyPosition: mockLocation.historyPosition
   })
 }));
@@ -64,8 +65,9 @@ const goBackMock = goBack as jest.Mock;
  * matching inHome / isSettingsSubpage / isTabPage values, then hand back the
  * captured back handler for the test to invoke.
  */
-const renderAt = (pathname: string, historyPosition = 0) => {
+const renderAt = (pathname: string, historyPosition = 0, search = '') => {
   mockLocation.pathname = pathname;
+  mockLocation.search = search;
   mockLocation.historyPosition = historyPosition;
   const utils = render(<MobileBackBridge />);
   return { ...utils, handler: mockBack.handler! };
@@ -153,12 +155,43 @@ describe('MobileBackBridge', () => {
     expect(goBackMock).not.toHaveBeenCalled();
   });
 
-  it.each(['/perps', '/predictions'])('on root tab %s: replaces to home even with history', tabPath => {
+  it.each(['/markets', '/perps', '/predictions'])('on root tab %s: replaces to home even with history', tabPath => {
     const { handler } = renderAt(tabPath, 3);
 
     expect(handler()).toBe(true);
     expect(navigateMock).toHaveBeenCalledWith('/', HistoryAction.Replace);
     expect(goBackMock).not.toHaveBeenCalled();
+  });
+
+  it('on a cold-opened /markets subpage (/markets/spot): replaces to /markets', () => {
+    const { handler } = renderAt('/markets/spot', 0);
+
+    expect(handler()).toBe(true);
+    expect(navigateMock).toHaveBeenCalledWith('/markets', HistoryAction.Replace);
+    expect(goBackMock).not.toHaveBeenCalled();
+  });
+
+  it('returns to Markets from a cold-opened Markets token detail', () => {
+    const { handler } = renderAt('/token-detail/faucet-eth', 0, '?from=markets');
+
+    expect(handler()).toBe(true);
+    expect(navigateMock).toHaveBeenCalledWith('/markets', HistoryAction.Replace);
+    expect(goBackMock).not.toHaveBeenCalled();
+  });
+
+  it('returns Home from a cold-opened token detail without a source', () => {
+    const { handler } = renderAt('/token-detail/faucet-eth');
+
+    expect(handler()).toBe(true);
+    expect(navigateMock).toHaveBeenCalledWith('/', HistoryAction.Replace);
+  });
+
+  it('pops history from a pushed Markets token detail', () => {
+    const { handler } = renderAt('/token-detail/faucet-eth', 2, '?from=markets');
+
+    expect(handler()).toBe(true);
+    expect(goBackMock).toHaveBeenCalledTimes(1);
+    expect(navigateMock).not.toHaveBeenCalled();
   });
 
   it('on a pushed predictions subpage (/predictions/event/101) with history: calls goBack', () => {
@@ -169,11 +202,11 @@ describe('MobileBackBridge', () => {
     expect(navigateMock).not.toHaveBeenCalled();
   });
 
-  it('on a cold-opened predictions subpage (/predictions/event/101): replaces to /predictions', () => {
+  it('on a cold-opened predictions subpage (/predictions/event/101): replaces to /markets/predictions', () => {
     const { handler } = renderAt('/predictions/event/101', 0);
 
     expect(handler()).toBe(true);
-    expect(navigateMock).toHaveBeenCalledWith('/predictions', HistoryAction.Replace);
+    expect(navigateMock).toHaveBeenCalledWith('/markets/predictions', HistoryAction.Replace);
     expect(goBackMock).not.toHaveBeenCalled();
   });
 
@@ -183,6 +216,22 @@ describe('MobileBackBridge', () => {
     expect(handler()).toBe(true);
     expect(navigateMock).toHaveBeenCalledWith('/settings/advanced', HistoryAction.Replace);
     expect(goBackMock).not.toHaveBeenCalled();
+  });
+
+  it('on a cold-opened /perps/recovery: replaces to /settings/advanced', () => {
+    const { handler } = renderAt('/perps/recovery', 0);
+
+    expect(handler()).toBe(true);
+    expect(navigateMock).toHaveBeenCalledWith('/settings/advanced', HistoryAction.Replace);
+    expect(goBackMock).not.toHaveBeenCalled();
+  });
+
+  it('on a pushed /perps/recovery with history: calls goBack', () => {
+    const { handler } = renderAt('/perps/recovery', 2);
+
+    expect(handler()).toBe(true);
+    expect(goBackMock).toHaveBeenCalledTimes(1);
+    expect(navigateMock).not.toHaveBeenCalled();
   });
 
   it('on a pushed /predictions/recovery with history: calls goBack', () => {

@@ -31,15 +31,13 @@ export function performanceTitle(result: PerformanceResult, t: TFunction): strin
 }
 
 /** The one line the conversation keeps, which stays on the device like every turn. */
-export function performanceSummary(result: PerformanceResult, t: TFunction, hidden: boolean): string {
+export function performanceSummary(result: PerformanceResult, t: TFunction): string {
   const figure =
     result.mode === 'empty'
       ? t('commandAiPerformanceEmpty')
-      : hidden
-        ? t('commandMaskedBalance')
-        : result.mode === 'amounts'
-          ? t('commandAiPerformanceNoteAmounts')
-          : performanceHeadline(result);
+      : result.mode === 'amounts'
+        ? t('commandAiPerformanceNoteAmounts')
+        : performanceHeadline(result);
   return `${performanceTitle(result, t)}: ${figure}`;
 }
 
@@ -72,16 +70,9 @@ function FactRow({ label, children }: { label: string; children: React.ReactNode
   );
 }
 
-/** The figures of a performance answer, all computed on the device. Hidden balances mask every figure and the chart. */
-export function PerformanceAnswer({
-  result,
-  hidden
-}: {
-  result: PerformanceResult;
-  hidden: boolean;
-}): React.ReactElement {
+/** The figures of a performance answer, all computed on the device. */
+export function PerformanceAnswer({ result }: { result: PerformanceResult }): React.ReactElement {
   const { t } = useTranslation();
-  const masked = t('commandMaskedBalance');
   // A calendar period ends at the next one's start, so its last day is the one before.
   const period = t('commandAiPerformancePeriod', {
     start: formatDate(result.startMs),
@@ -121,17 +112,17 @@ export function PerformanceAnswer({
         {result.mode !== 'amounts' && (
           <p
             data-testid="command-ai-performance-change"
-            className={`text-2xl font-semibold tabular-nums ${hidden ? 'text-ink' : up ? 'text-accent-receive-ink' : 'text-negative-tint-ink'}`}
+            className={`text-2xl font-semibold tabular-nums ${up ? 'text-accent-receive-ink' : 'text-negative-tint-ink'}`}
           >
-            {hidden ? masked : performanceHeadline(result)}
+            {performanceHeadline(result)}
           </p>
         )}
-        {!hidden && result.mode === 'value' && result.deposits < 0.005 && result.withdrawals < 0.005 && (
+        {result.mode === 'value' && result.deposits < 0.005 && result.withdrawals < 0.005 && (
           <p className="text-body-sm text-muted">{t('commandAiPerformanceNoFlows')}</p>
         )}
       </div>
 
-      {!hidden && values.length >= 3 && (
+      {values.length >= 3 && (
         <figure
           data-testid="command-ai-performance-chart"
           aria-label={t('commandAiPerformanceChart')}
@@ -153,36 +144,34 @@ export function PerformanceAnswer({
         {result.mode !== 'amounts' && (
           <>
             <FactRow label={t('commandAiPerformanceStartValue')}>
-              {hidden ? masked : <UsdAmount amount={result.startValue} />}
+              <UsdAmount amount={result.startValue} />
             </FactRow>
             <FactRow label={t('commandAiPerformanceEndValue')}>
-              {hidden ? masked : <UsdAmount amount={result.endValue} />}
+              <UsdAmount amount={result.endValue} />
             </FactRow>
           </>
         )}
         {result.deposits >= 0.005 && (
           <FactRow label={t('commandAiPerformanceDeposits')}>
-            {hidden ? masked : <UsdAmount amount={result.deposits} />}
+            <UsdAmount amount={result.deposits} />
           </FactRow>
         )}
         {result.withdrawals >= 0.005 && (
           <FactRow label={t('commandAiPerformanceWithdrawals')}>
-            {hidden ? masked : <UsdAmount amount={result.withdrawals} />}
+            <UsdAmount amount={result.withdrawals} />
           </FactRow>
         )}
         {result.fees >= 0.005 && (
           <FactRow label={t('commandAiPerformanceFees')}>
-            {hidden ? masked : <UsdAmount amount={result.fees} />}
+            <UsdAmount amount={result.fees} />
           </FactRow>
         )}
         {result.amounts.map(amount => (
           <FactRow key={amount.symbol} label={amount.symbol}>
-            {hidden
-              ? masked
-              : t('commandAiPerformanceAmount', {
-                  start: formatAmountDisplay(amount.start, { decimals: amount.decimals, grouping: true }),
-                  end: formatAmountDisplay(amount.end, { decimals: amount.decimals, grouping: true })
-                })}
+            {t('commandAiPerformanceAmount', {
+              start: formatAmountDisplay(amount.start, { decimals: amount.decimals, grouping: true }),
+              end: formatAmountDisplay(amount.end, { decimals: amount.decimals, grouping: true })
+            })}
           </FactRow>
         ))}
       </ul>
@@ -197,9 +186,8 @@ export function PerformanceAnswer({
               <li key={mover.symbol} className={ROW}>
                 <span className="truncate font-medium text-ink">{mover.symbol}</span>
                 <span className="shrink-0 text-caption text-muted tabular-nums">
-                  {hidden ? masked : signedUsd(mover.change)}
-                  {!hidden &&
-                    mover.pricePct !== null &&
+                  {signedUsd(mover.change)}
+                  {mover.pricePct !== null &&
                     ` · ${t('commandAiPerformancePriceMove', { change: signedPct(mover.pricePct) })}`}
                 </span>
               </li>

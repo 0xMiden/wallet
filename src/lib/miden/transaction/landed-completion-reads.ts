@@ -25,6 +25,7 @@ import { isPrivateNoteType, toNoteTypeString } from '../helpers';
 import { swapOrderOf } from '../sdk/apply-after-submit';
 import { getBech32AddressFromAccountId } from '../sdk/helpers';
 import { retireLandedTrap } from '../sdk/landed-trap-retirement';
+import { isPrivateSwapOrder } from '../swap/order-note-type';
 import { NoteTypeEnum } from '../types';
 
 /**
@@ -182,6 +183,19 @@ const readSend = (tx: SendTransaction, result: TransactionResult): LandedRead<Se
   readOnce(
     () => {
       const executedTx = result.executedTransaction();
+      if (tx.extraInputs?.claimPacket) {
+        const { userNotes } = splitLandedOutputNotes(result, tx.id);
+        const outputNoteIds = userNotes.map(noteItem => noteItem.id().toString());
+        const landed = readLandedResultFields(result, tx.id);
+        return {
+          executedTx,
+          note: undefined,
+          noteId: outputNoteIds[0],
+          outputNoteIds,
+          isPrivateSend: false,
+          landed
+        };
+      }
       const note = extractFullNote(result, tx.id);
       const noteId = note?.id().toString();
       const outputNoteIds = noteId ? [noteId] : [];
@@ -385,7 +399,8 @@ const readSwap = (tx: SwapTransaction, result: TransactionResult): LandedRead<Sw
       if (split.userNotes.length === 0) {
         throw new Error('Swap Transaction Failed');
       }
-      const fromResult = swapOrderOf(split);
+      // A private order opens from its private PSWAP note; this row's own type selects that, never the note's.
+      const fromResult = swapOrderOf(split, { includePrivate: isPrivateSwapOrder(tx) });
       // Read before the decode the completion may wait for: it waits on the WASM lock and can retire the client, so
       // the write stores the values read here, not reads of a result whose handles may no longer answer.
       const feeFields = feeFieldsFromResult(result, tx.id, tx);

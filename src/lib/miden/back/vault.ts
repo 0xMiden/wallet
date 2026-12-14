@@ -24,6 +24,20 @@ import type { PrivateKeyAccount } from 'viem/accounts';
 
 import { generateMnemonic, validateMnemonic } from '@miden/hd-key';
 import { MidenDAppErrorType } from 'lib/adapter/types';
+import {
+  alertsPublicKeyHex,
+  deriveAlertsSecretKey,
+  generateRandomAlertsSecretKey,
+  isValidAlertsSecretKey,
+  signAlertsMessage
+} from 'lib/alerts/alert-key';
+import { ALERTS_STORE_STORAGE_KEY } from 'lib/alerts/constants';
+import {
+  alertsE2eePublicKeyFromSecret,
+  decryptAlertPayloadEnvelope,
+  generateAlertsE2eeSecretKey,
+  isValidAlertsE2eeSecretKey
+} from 'lib/alerts/crypto';
 import { type AuthPurpose, authPromptReason } from 'lib/auth/auth-purpose';
 import type { BackupMergeRecords } from 'lib/backup/state';
 import { deriveSyncSecretKey, isValidSyncSecretKey, signSyncMessage, syncPublicKeyHex } from 'lib/backup/sync-key';
@@ -43,10 +57,12 @@ import {
   savePlain,
   STORAGE_ITEM_NOT_FOUND
 } from 'lib/miden/back/safe-storage';
+import type { ClaimPacketSecretBundle } from 'lib/miden/claim-links/types';
 import { signableArbitraryElements } from 'lib/miden/dapp-sign-inputs';
 import { DAPP_SIGN_RULE } from 'lib/miden/dapp-sign-rule';
 import { readTransactionIndexChunks, statusIndexSpecs } from 'lib/miden/db/index-query';
 import { isCurrentRotationRequest, ITransaction, ITransactionStatus } from 'lib/miden/db/types';
+import { inStorageTurn } from 'lib/miden/front/storage';
 import { encodePrivateKeyPair, parsePrivateKeyPair } from 'lib/miden/guardian/private-key-pair';
 import { deriveLoginKeyScalar } from 'lib/miden/login-key/derive';
 import * as Passworder from 'lib/miden/passworder';
@@ -285,7 +301,10 @@ enum StorageEntity {
   PerpsNonceHwm = 'perpsnoncehwm',
   PredictionsBurners = 'predictionsburners',
   PredictionsAgentSecretKey = 'predictionsagentsecretkey',
-  PredictionsNonceHwm = 'predictionsnoncehwm'
+  PredictionsNonceHwm = 'predictionsnoncehwm',
+  AlertsSecretKey = 'alertssecretkey',
+  AlertsE2eeSecretKey = 'alertse2eesecretkey',
+  ClaimPacketSecret = 'claimpacketsecret'
 }
 
 const checkStrgKey = createStorageKey(StorageEntity.Check);
@@ -313,6 +332,8 @@ const ownMnemonicStrgKey = createStorageKey(StorageEntity.OwnMnemonic);
 // The encrypted-backup sync key (lib/backup/sync-key.ts), derived from the phrase on first use and kept under the
 // vault key, so the backup goes on after the phrase is removed from the device.
 const syncSecretKeyStrgKey = createStorageKey(StorageEntity.SyncSecretKey);
+const alertsSecretKeyStrgKey = createStorageKey(StorageEntity.AlertsSecretKey);
+const alertsE2eeSecretKeyStrgKey = createStorageKey(StorageEntity.AlertsE2eeSecretKey);
 // The backup's plaintext merge records (lib/backup/state.ts): account names and the contacts base. They
 // name the user's contacts, so they live under the vault key like the settings they describe.
 const backupMergeStrgKey = createStorageKey(StorageEntity.BackupMerge);
@@ -322,6 +343,7 @@ const perpsNonceHwmStrgKey = createDynamicStorageKey(StorageEntity.PerpsNonceHwm
 const predictionsBurnersStrgKey = createDynamicStorageKey(StorageEntity.PredictionsBurners);
 const predictionsAgentSecretKeyStrgKey = createDynamicStorageKey(StorageEntity.PredictionsAgentSecretKey);
 const predictionsNonceHwmStrgKey = createDynamicStorageKey(StorageEntity.PredictionsNonceHwm);
+const claimPacketSecretStrgKey = createDynamicStorageKey(StorageEntity.ClaimPacketSecret);
 
 interface StoredHyperCoreAgentKey {
   privateKey: Hex;
@@ -599,6 +621,7 @@ export class Vault {
         // The backup sync key is derived from the phrase. Store it before the phrase
         // leaves this device, so the backup continues to work after the removal.
         await this.withSyncSecretKey(() => undefined);
+        await this.withAlertsSecretKey(() => undefined);
         record = { status: 'removing', recoveryPublicKeys };
         await encryptAndSaveMany([[seedRemovalStrgKey, record]], this.vaultKey);
         onStarted?.();
@@ -3230,6 +3253,35 @@ export class Vault {
     return this.withSyncSecretKey(secret => signSyncMessage(secret, message));
   }
 
+  /**
+   * Compressed secp256k1 public key hex of the alerts push identity key.
+   * Available both for phrase-backed wallets (SLIP-0010 `'miden alerts'`) and seedless hot-key wallets.
+   */
+  async alertsPublicKey(): Promise<string | null> {
+    return this.withAlertsSecretKey(alertsPublicKeyHex);
+  }
+
+  /**
+   * Sign a challenge string with the dedicated alerts identity key (compact secp256k1 over SHA-256).
+   * Returns lowercase hex string or null when unavailable.
+   */
+  async signWithAlertsKey(message: string): Promise<string | null> {
+    return this.withAlertsSecretKey(secret => bytesToHex(signAlertsMessage(secret, message)));
+  }
+
+  /** Base64url X25519 device encryption public key; private scalar stays encrypted under vaultKey. */
+  async alertsE2eePublicKey(): Promise<string | null> {
+    return this.withAlertsE2eeSecretKey(alertsE2eePublicKeyFromSecret);
+  }
+
+  /** Decrypts a server push E2EE envelope inside Vault without exposing the X25519 private scalar. */
+  async decryptAlertEnvelope(
+    envelopeB64Url: string,
+    context: { profileId: string; deviceId: string; eventId: string }
+  ): Promise<Record<string, unknown> | null> {
+    return this.withAlertsE2eeSecretKey(secret => decryptAlertPayloadEnvelope(envelopeB64Url, secret, context));
+  }
+
   /** The stored backup merge records, as stored (the caller parses them), or undefined when there are none. */
   async fetchBackupMergeRecords(): Promise<unknown> {
     return withError('Failed to fetch the backup merge records', async () => {
@@ -4019,6 +4071,49 @@ export class Vault {
     }
   }
 
+  private readOrCreateAlertsKey(
+    slot: string,
+    generate: () => Uint8Array | Promise<Uint8Array>
+  ): Promise<string | null> {
+    return inStorageTurn(ALERTS_STORE_STORAGE_KEY, async () => {
+      if (await isStored(slot)) {
+        return fetchAndDecryptOne<string | null>(slot, this.vaultKey);
+      }
+      // Authenticate the current vault before recreating a key slot the reset turn may have wiped.
+      await fetchAndDecryptOne<string>(checkStrgKey, this.vaultKey);
+      const secret = await generate();
+      const hex = bytesToHex(secret);
+      secret.fill(0);
+      await encryptAndSaveMany([[slot, hex]], this.vaultKey);
+      return hex;
+    });
+  }
+
+  private async withAlertsSecretKey<T>(use: (secret: Uint8Array) => T): Promise<T | null> {
+    const secretHex = await this.readOrCreateAlertsKey(alertsSecretKeyStrgKey, async () => {
+      if ((await this.fetchSeedPhraseStatus()) !== 'stored') return generateRandomAlertsSecretKey();
+      return deriveAlertsSecretKey(await fetchAndDecryptOne<string>(mnemonicStrgKey, this.vaultKey));
+    });
+    if (secretHex === null || !/^[0-9a-f]{64}$/.test(secretHex)) return null;
+    const secret = new Uint8Array(Buffer.from(secretHex, 'hex'));
+    try {
+      return isValidAlertsSecretKey(secret) ? use(secret) : null;
+    } finally {
+      secret.fill(0);
+    }
+  }
+
+  private async withAlertsE2eeSecretKey<T>(use: (secret: Uint8Array) => T): Promise<T | null> {
+    const secretHex = await this.readOrCreateAlertsKey(alertsE2eeSecretKeyStrgKey, generateAlertsE2eeSecretKey);
+    if (secretHex === null || !/^[0-9a-f]{64}$/.test(secretHex)) return null;
+    const secret = new Uint8Array(Buffer.from(secretHex, 'hex'));
+    try {
+      return isValidAlertsE2eeSecretKey(secret) ? use(secret) : null;
+    } finally {
+      secret.fill(0);
+    }
+  }
+
   async getPublicKeyForCommitment(pkc: string): Promise<string> {
     try {
       const sk = await fetchAndDecryptOne<string>(accAuthSecretKeyStrgKey(pkc), this.vaultKey);
@@ -4280,6 +4375,26 @@ export class Vault {
       throw new PublicError('Accounts not found');
     }
     return accounts;
+  }
+
+  async saveClaimPacketSecret(bundle: ClaimPacketSecretBundle): Promise<void> {
+    return withError('Failed to save claim packet secret', async () => {
+      const key = claimPacketSecretStrgKey(bundle.packId);
+      if (await isStored(key)) throw new PublicError('A Red Packet bundle already exists');
+      await encryptAndSaveMany([[key, bundle]], this.vaultKey);
+    });
+  }
+
+  discardUnqueuedClaimPacketSecret(packId: string): Promise<void> {
+    return removeMany([claimPacketSecretStrgKey(packId)]);
+  }
+
+  async getClaimPacketSecret(packId: string): Promise<ClaimPacketSecretBundle | null> {
+    return withError('Failed to read claim packet secret', async () => {
+      const key = claimPacketSecretStrgKey(packId);
+      if (!(await isStored(key))) return null;
+      return await fetchAndDecryptOne<ClaimPacketSecretBundle>(key, this.vaultKey);
+    });
   }
 }
 

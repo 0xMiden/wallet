@@ -51,6 +51,30 @@ beforeEach(async () => {
 afterEach(() => jest.restoreAllMocks());
 
 describe('runTrimTick', () => {
+  it('keeps the Rewards evidence checkpoint after trimming a batch of result bytes', async () => {
+    const rows = [row(1, { badgeNetwork: 'mainnet' }), row(2, { badgeNetwork: 'mainnet' })];
+    const ids = rows.map(tx => tx.id);
+    await Repo.transactions.bulkPut(rows);
+
+    const read = jest.fn(() => Repo.transactions.toCollection().primaryKeys());
+    const before = await Repo.readRewardsEvidence(Repo.Table.Transactions, undefined, read);
+    expect(before.value).toEqual(ids);
+
+    const now = Date.now();
+    expect(await runTrimTick(() => now)).toBe(2);
+    const trimmed = await Repo.transactions.bulkGet(ids);
+    for (const tx of trimmed) {
+      expect(tx).toBeDefined();
+      expect(tx).not.toHaveProperty('resultBytes');
+      expect(tx?.resultReleasedAt).toBe(Math.floor(now / 1000));
+    }
+
+    const after = await Repo.readRewardsEvidence(Repo.Table.Transactions, before, read);
+    expect(after.revision).toBe(before.revision);
+    expect(after === before).toBe(true);
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
   it('drains every eligible row across successive passes', async () => {
     // Fails without the select's `.filter()`: a bare `.limit()` re-selects the same oldest
     // TRIM_BATCH_SIZE rows, which are already trimmed after pass 1, so the last 50 blobs survive.

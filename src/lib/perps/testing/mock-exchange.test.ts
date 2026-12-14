@@ -7,7 +7,7 @@ import {
   signPerpsUserActionTypedData,
   signatureToHyperliquidWire
 } from 'lib/miden/perps-key/hyperliquid-digest';
-import type { HyperliquidWireSignature } from 'lib/miden/perps-key/hyperliquid-digest';
+import type { HyperliquidUserActionPayload, HyperliquidWireSignature } from 'lib/miden/perps-key/hyperliquid-digest';
 import {
   buildApproveBuilderFeeAction,
   buildCancelAction,
@@ -31,7 +31,275 @@ const ROOT_KEY: Hex = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7
 const AGENT_KEY: Hex = '0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d';
 const RELAY_DEST = '0x9999999999999999999999999999999999999999' as const;
 
+function fundedExchange(balance: number, onBroadcast?: (channel: string, data: unknown) => void) {
+  const exchange = new MockHyperliquidExchange('mainnet', onBroadcast);
+  const account = privateKeyToAccount(ROOT_KEY);
+  const user = account.address;
+  exchange.creditPerpBalance(user, balance);
+
+  let nonce = 100;
+  const submit = async (action: Record<string, unknown>, requestNonce = ++nonce) => {
+    const { typedData } = hashPerpsL1Action(exchange.network, action, requestNonce);
+    const signature = signatureToHyperliquidWire(await account.signTypedData(typedData));
+    return exchange.handleExchange({ action, nonce: requestNonce, signature });
+  };
+  const place = (orders: unknown[]) => submit({ type: 'order', orders, grouping: 'na' });
+
+  return { exchange, user, submit, place };
+}
+
 describe('MockHyperliquidExchange', () => {
+  it('charges the activation fee once and restores the initial state on reset', () => {
+    const exchange = new MockHyperliquidExchange();
+    const { address } = privateKeyToAccount(ROOT_KEY);
+
+    expect(() => exchange.creditSpotDeposit(address, 0)).toThrow('Deposit must be positive');
+    expect(exchange.getUserRole(address)).toBe('missing');
+    expect(exchange.creditSpotDeposit(address, 10)).toEqual({ feeCharged: '1', credited: '9' });
+    expect(exchange.creditSpotDeposit(address, 5)).toEqual({ feeCharged: '0', credited: '5' });
+    expect(exchange.getSpotBalance(address)).toBe('14');
+
+    exchange.setMarkPrice('BTC', '96000');
+    exchange.reset();
+
+    expect(exchange.getUserRole(address)).toBe('missing');
+    expect(exchange.getSpotBalance(address)).toBe('0');
+    expect(exchange.marks.get('BTC')).toBe('95000');
+  });
+
+  it('publishes matching midpoint and book data, and exposes candles for the same market', async () => {
+    const broadcast = jest.fn();
+    const exchange = new MockHyperliquidExchange('testnet', broadcast);
+
+    exchange.setMarkPrice('BTC', '100');
+
+    expect(broadcast).toHaveBeenNthCalledWith(1, 'allMids', {
+      mids: expect.objectContaining({ BTC: '100' })
+    });
+    expect(broadcast).toHaveBeenNthCalledWith(
+      2,
+      'l2Book',
+      expect.objectContaining({
+        coin: 'BTC',
+        levels: [
+          expect.arrayContaining([expect.objectContaining({ px: '99.95' })]),
+          expect.arrayContaining([expect.objectContaining({ px: '100.05' })])
+        ]
+      })
+    );
+    await expect(exchange.handleInfo({ type: 'allMids' })).resolves.toMatchObject({ BTC: '100' });
+    await expect(exchange.handleInfo({ type: 'metaAndAssetCtxs' })).resolves.toEqual([
+      { universe: expect.arrayContaining([expect.objectContaining({ name: 'BTC' })]) },
+      expect.arrayContaining([expect.objectContaining({ markPx: '100', prevDayPx: '92000' })])
+    ]);
+    await expect(exchange.handleInfo({ type: 'l2Book', coin: 'BTC' })).resolves.toMatchObject({ coin: 'BTC' });
+    const candles = await exchange.handleInfo({
+      type: 'candleSnapshot',
+      req: { coin: 'BTC', interval: '1m', startTime: 0, endTime: 2_000_000 }
+    });
+    expect(candles).toHaveLength(24);
+    expect(candles).toEqual(expect.arrayContaining([expect.objectContaining({ s: 'BTC', i: '1m', t: 560_000 })]));
+  });
+
+  it('exposes account-scoped balances and default market data before a wallet trades', async () => {
+    const exchange = new MockHyperliquidExchange();
+    const { address } = privateKeyToAccount(ROOT_KEY);
+    const user = address.toLowerCase();
+    exchange.creditSpotDeposit(address, 11);
+
+    await expect(exchange.handleInfo({ type: 'spotClearinghouseState', user })).resolves.toEqual({
+      balances: [{ coin: 'USDC', token: 0, total: '10', hold: '0' }]
+    });
+    await expect(exchange.handleInfo({ type: 'userRole', user })).resolves.toEqual({ role: 'user' });
+    await expect(exchange.handleInfo({ type: 'extraAgents', user })).resolves.toEqual([]);
+    await expect(exchange.handleInfo({ type: 'frontendOpenOrders', user })).resolves.toEqual([]);
+    await expect(exchange.handleInfo({ type: 'userFunding', user })).resolves.toEqual([]);
+    await expect(exchange.handleInfo({ type: 'maxBuilderFee', user, builder: RELAY_DEST })).resolves.toBe(0);
+    await expect(exchange.handleInfo({ type: 'activeAssetData', user, coin: 'BTC' })).resolves.toMatchObject({
+      user,
+      coin: 'BTC',
+      leverage: { type: 'cross', value: 10 },
+      availableToTrade: ['0', '0']
+    });
+    await expect(exchange.handleInfo({ type: 'unrecognized' })).resolves.toEqual({});
+  });
+
+  it('keeps resting and trigger orders visible, cancels them, and reports rejected orders', async () => {
+    const { exchange, user, submit, place } = fundedExchange(40);
+    const buy = { a: 0, b: true, p: '94000', s: '0.001', r: false };
+    const cloid: Hex = '0x00000000000000000000000000000001';
+
+    exchange.setFaults({ rejectNextWith: 'Exchange unavailable' });
+    const order = { ...buy, c: cloid, t: { limit: { tif: 'Gtc' } } };
+    await expect(place([order])).resolves.toEqual({ status: 'err', response: 'Exchange unavailable' });
+    await expect(place([order])).resolves.toEqual({
+      status: 'ok',
+      response: { type: 'order', data: { statuses: [{ resting: { oid: 1000, cloid } }] } }
+    });
+
+    await expect(
+      place([{ ...buy, t: { trigger: { isMarket: true, triggerPx: '98000', tpsl: 'tp' } } }])
+    ).resolves.toMatchObject({ status: 'ok' });
+    await expect(exchange.handleInfo({ type: 'frontendOpenOrders', user })).resolves.toMatchObject([
+      { oid: 1000, cloid, orderType: 'Limit' },
+      { oid: 1001, isTrigger: true, triggerPx: '98000', orderType: 'Take Profit Market' }
+    ]);
+
+    await expect(submit({ type: 'cancelByCloid', cancels: [{ asset: 0, cloid }] })).resolves.toEqual({
+      status: 'ok',
+      response: { type: 'cancel', data: { statuses: ['success'] } }
+    });
+    await expect(exchange.handleInfo({ type: 'frontendOpenOrders', user })).resolves.toMatchObject([{ oid: 1001 }]);
+    await expect(
+      submit({
+        type: 'cancel',
+        cancels: [
+          { a: 0, o: 1000 },
+          { a: 0, o: 1001 }
+        ]
+      })
+    ).resolves.toEqual({
+      status: 'ok',
+      response: {
+        type: 'cancel',
+        data: { statuses: [{ error: 'Order was never placed, already canceled, or filled' }, 'success'] }
+      }
+    });
+    await expect(exchange.handleInfo({ type: 'frontendOpenOrders', user })).resolves.toEqual([]);
+
+    await expect(
+      place([
+        { ...buy, p: '96000', t: { limit: { tif: 'Alo' } } },
+        { ...buy, b: false, r: true, t: { limit: { tif: 'Ioc' } } },
+        { ...buy, p: '96000', s: '0.02', t: { limit: { tif: 'Ioc' } } }
+      ])
+    ).resolves.toMatchObject({
+      response: {
+        data: {
+          statuses: [
+            { error: 'Order would immediately match (Post only)' },
+            { error: 'Reduce only order would increase position.' },
+            { error: 'Insufficient margin to open order' }
+          ]
+        }
+      }
+    });
+    await expect(exchange.handleInfo({ type: 'userFillsByTime', user })).resolves.toEqual([]);
+  });
+
+  it('averages a growing short and records realized PnL on reduction and reversal', async () => {
+    const broadcast = jest.fn();
+    const { exchange, user, place } = fundedExchange(500, broadcast);
+    const sell = { a: 0, b: false, p: '90000', s: '0.002', r: false, t: { limit: { tif: 'Ioc' } } };
+    const buy = { ...sell, b: true, p: '95000', s: '0.001' };
+    const cloid: Hex = '0x00000000000000000000000000000002';
+
+    await expect(place([{ ...sell, c: cloid }])).resolves.toMatchObject({
+      response: { data: { statuses: [{ filled: { totalSz: '0.002', avgPx: '95000', cloid } }] } }
+    });
+    exchange.setMarkPrice('BTC', '93000');
+    await expect(place([sell])).resolves.toMatchObject({ status: 'ok' });
+    await expect(exchange.handleInfo({ type: 'clearinghouseState', user })).resolves.toMatchObject({
+      assetPositions: [{ position: { szi: '-0.004', entryPx: '94000' } }]
+    });
+
+    exchange.setMarkPrice('BTC', '92000');
+    await expect(place([{ ...buy, r: true }])).resolves.toMatchObject({ status: 'ok' });
+    await expect(exchange.handleInfo({ type: 'clearinghouseState', user })).resolves.toMatchObject({
+      marginSummary: { totalRawUsd: '502' },
+      assetPositions: [{ position: { szi: '-0.003', entryPx: '94000' } }]
+    });
+
+    exchange.setMarkPrice('BTC', '91500');
+    await expect(place([{ ...buy, s: '0.004' }])).resolves.toMatchObject({ status: 'ok' });
+    expect(broadcast).toHaveBeenLastCalledWith('webData2', {
+      clearinghouseState: expect.objectContaining({
+        marginSummary: expect.objectContaining({ totalRawUsd: '509.5' }),
+        assetPositions: [
+          expect.objectContaining({ position: expect.objectContaining({ szi: '0.001', entryPx: '91500' }) })
+        ]
+      }),
+      openOrders: []
+    });
+
+    await expect(exchange.handleInfo({ type: 'userFillsByTime', user })).resolves.toMatchObject([
+      { closedPnl: '7.5', sz: '0.004' },
+      { closedPnl: '2', sz: '0.001' },
+      { closedPnl: '0', sz: '0.002' },
+      { closedPnl: '0', sz: '0.002', cloid }
+    ]);
+    await expect(exchange.handleInfo({ type: 'userFillsByTime', user, endTime: 0 })).resolves.toEqual([]);
+  });
+
+  it('adjusts isolated margin only for an existing position with available funds', async () => {
+    const { exchange, user, submit, place } = fundedExchange(100);
+    const adjust = (ntli: number) => submit({ type: 'updateIsolatedMargin', asset: 0, isBuy: true, ntli });
+
+    await expect(adjust(1_000_000)).resolves.toEqual({ status: 'err', response: 'No position to adjust margin' });
+    await expect(submit({ type: 'updateLeverage', asset: 0, isCross: false, leverage: 10 })).resolves.toMatchObject({
+      status: 'ok'
+    });
+    await expect(
+      place([{ a: 0, b: true, p: '95000', s: '0.001', r: false, t: { limit: { tif: 'Ioc' } } }])
+    ).resolves.toMatchObject({ status: 'ok' });
+    await expect(adjust(100_000_000)).resolves.toEqual({ status: 'err', response: 'Insufficient margin to add' });
+    await expect(adjust(5_000_000)).resolves.toMatchObject({ status: 'ok' });
+    await expect(adjust(-2_000_000)).resolves.toMatchObject({ status: 'ok' });
+
+    await expect(exchange.handleInfo({ type: 'clearinghouseState', user })).resolves.toMatchObject({
+      marginSummary: { totalRawUsd: '97' },
+      assetPositions: [{ position: { leverage: { type: 'isolated', rawUsd: '12.5' } } }]
+    });
+  });
+
+  it('rejects a duplicate request without recording a second fill', async () => {
+    const { exchange, user, submit } = fundedExchange(40);
+    const action = {
+      type: 'order',
+      orders: [{ a: 0, b: true, p: '95000', s: '0.001', r: false, t: { limit: { tif: 'Ioc' } } }],
+      grouping: 'na'
+    };
+
+    await expect(submit(action, 101)).resolves.toMatchObject({ status: 'ok' });
+    await expect(submit(action, 101)).resolves.toMatchObject({
+      status: 'err',
+      response: expect.stringContaining('stale nonce')
+    });
+    await expect(exchange.handleInfo({ type: 'userFillsByTime', user })).resolves.toHaveLength(1);
+  });
+
+  it('records spot transfers and builder fee approvals for the signing account', async () => {
+    const exchange = new MockHyperliquidExchange();
+    const account = privateKeyToAccount(ROOT_KEY);
+    const user = account.address.toLowerCase();
+    exchange.creditSpotDeposit(account.address, 11);
+
+    const submit = async (action: HyperliquidUserActionPayload) => {
+      const signature = signatureToHyperliquidWire(
+        await signPerpsUserActionTypedData(account, exchange.network, action)
+      );
+      return exchange.handleExchange({ action, nonce: 'time' in action ? action.time : action.nonce, signature });
+    };
+    const transfer = { type: 'spotSend', destination: RELAY_DEST, token: 'USDC', amount: '4', time: 101 } as const;
+
+    await expect(submit(transfer)).resolves.toEqual({ status: 'ok', response: { type: 'default' } });
+    expect(exchange.getSpotBalance(account.address)).toBe('6');
+    expect(exchange.getSpotBalance(RELAY_DEST)).toBe('4');
+    expect(exchange.spotSends).toEqual([{ user, destination: RELAY_DEST, token: 'USDC', amount: '4', time: 101 }]);
+
+    await expect(submit({ ...transfer, amount: '7', time: 102 })).resolves.toEqual({
+      status: 'err',
+      response: 'Insufficient spot balance'
+    });
+    expect(exchange.getSpotBalance(account.address)).toBe('6');
+    expect(exchange.spotSends).toHaveLength(1);
+
+    await expect(
+      submit({ type: 'approveBuilderFee', builder: RELAY_DEST, maxFeeRate: '0.025%', nonce: 103 })
+    ).resolves.toEqual({ status: 'ok', response: { type: 'default' } });
+    await expect(exchange.handleInfo({ type: 'maxBuilderFee', user, builder: RELAY_DEST })).resolves.toBe(25);
+  });
+
   it('verifies cryptographic approveAgent, L1 orders, One-Way positions, usdClassTransfer, and $1 activation + withdraw3 rules', async () => {
     const exchange = new MockHyperliquidExchange('mainnet');
     const burner0 = derivePerpsBurnerKey(ROOT_KEY, 0);
@@ -159,6 +427,11 @@ describe('MockHyperliquidExchange', () => {
       ]
     });
     expect(openRes.statuses[0]?.filled).toBeDefined();
+    expect(exchange.getUserRole(agentAcc.address)).toBe('agent');
+    await expect(infoClient.fetchExtraAgents(burner0.address)).resolves.toMatchObject([
+      { address: agentAcc.address.toLowerCase(), name: 'Bread' }
+    ]);
+    await expect(infoClient.fetchExtraAgents(burner1.address)).resolves.toEqual([]);
 
     // Verify One-Way BTC position + unrealized PnL update when price rises to 96000
     exchange.setMarkPrice('BTC', '96000');
@@ -268,6 +541,10 @@ describe('MockHyperliquidExchange', () => {
 
     // Move $5 Spot -> Arbitrum via withdraw3 ($1 fee)
     await expect(exchangeClient.withdraw3('mainnet', 'acc', 0, burner0.address, RELAY_DEST, '1.5')).rejects.toThrow();
+    await expect(exchangeClient.withdraw3('mainnet', 'acc', 0, burner0.address, RELAY_DEST, '100')).rejects.toThrow(
+      'Insufficient withdrawable balance'
+    );
+    expect(exchange.withdrawals).toHaveLength(0);
     await exchangeClient.usdClassTransfer('mainnet', 'acc', 0, burner0.address, '5', false);
     // withdraw3 pulls from Perp margin on Hyperliquid! Move back to perp and withdraw $5
     await exchangeClient.usdClassTransfer('mainnet', 'acc', 0, burner0.address, '5', true);
@@ -285,6 +562,11 @@ describe('MockHyperliquidExchange', () => {
         delta: expect.objectContaining({ type: 'withdraw', usdc: '5', fee: '1' })
       })
     ]);
+    const withdrawalTime = exchange.withdrawals[0]!.time;
+    await expect(infoClient.fetchUserNonFundingLedgerUpdates(burner0.address, withdrawalTime + 1)).resolves.toEqual([]);
+    await expect(infoClient.fetchUserNonFundingLedgerUpdates(burner0.address, 0, withdrawalTime - 1)).resolves.toEqual(
+      []
+    );
   });
 
   it('exercises remaining info routes, leverage, isolated margin, spotSend, builder fee, order/cancel variants, and faults', async () => {

@@ -25,6 +25,7 @@ export interface CommandDrafts {
     autoReview?: boolean;
   };
   earn: { mode: 'deposit' | 'withdraw'; subjectId: string; amount: string };
+  markets: Record<string, never>;
   bridge: { direction: 'in' | 'out'; route: string; amount: string; externalAccountId: string; autoReview?: boolean };
   perps: PerpsOrderDraft;
   predictions: { outcomeId?: number; side?: 0 | 1; shares?: string };
