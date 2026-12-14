@@ -429,10 +429,14 @@ describe('Predictions funding transfer reconciler', () => {
     const txSpy = jest
       .spyOn(transactions, 'get')
       .mockResolvedValueOnce({ status: ITransactionStatus.Failed } as never)
+      .mockResolvedValueOnce({ status: ITransactionStatus.Failed, mayHaveSubmitted: true } as never)
       .mockResolvedValueOnce(undefined);
     try {
       const dexieStore = buildDexiePredictionsTransferStore();
       await expect(dexieStore.getTransactionStatus?.('tx-pred-failed')).resolves.toBe(ITransactionStatus.Failed);
+      await expect(dexieStore.getTransactionStatus?.('tx-pred-may-submit')).resolves.toBe(
+        ITransactionStatus.Unconfirmed
+      );
       await expect(dexieStore.getTransactionStatus?.('tx-pred-missing')).resolves.toBeUndefined();
     } finally {
       txSpy.mockRestore();

@@ -118,9 +118,11 @@ describe('buildDexiePerpsTransferStore', () => {
     const afterUpdate = await store.listNonTerminalByBurner!('acc-1', '0xaabbccddeeff0011223344556677889900112233');
     expect(afterUpdate.map(r => r.id)).toEqual(['active-exact']);
 
-    const txs = (Repo as unknown as { __txs: Map<string, { status: ITransactionStatus }> }).__txs;
+    const txs = (Repo as unknown as { __txs: Map<string, Record<string, unknown>> }).__txs;
     txs.set('tx-failed', { status: ITransactionStatus.Failed });
     await expect(store.getTransactionStatus?.('tx-failed')).resolves.toBe(ITransactionStatus.Failed);
+    txs.set('tx-may-submit', { status: ITransactionStatus.Failed, mayHaveSubmitted: true });
+    await expect(store.getTransactionStatus?.('tx-may-submit')).resolves.toBe(ITransactionStatus.Unconfirmed);
     await expect(store.getTransactionStatus?.('tx-missing')).resolves.toBeUndefined();
   });
 

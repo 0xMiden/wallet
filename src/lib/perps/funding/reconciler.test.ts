@@ -10,7 +10,7 @@ import { buildDexieReconcileStore, reconcilePerpsTransfers } from './reconciler'
 import { buildUsdcxCctpArbitrumAdapter } from './usdcx-cctp-arbitrum-adapter';
 
 const mockDexieTransfers: IPerpsTransfer[] = [];
-const mockDexieTransactions: Array<{ id: string; status: ITransactionStatus }> = [];
+const mockDexieTransactions: Array<{ id: string; status: ITransactionStatus } & Record<string, unknown>> = [];
 jest.mock('lib/miden/repo', () => ({
   perpsTransfers: {
     get: jest.fn(async (id: string) => mockDexieTransfers.find(row => row.id === id)),
@@ -508,8 +508,36 @@ describe('perps funding reconciler', () => {
     expect(scopedRows.map(r => r.id)).toEqual(['acct-a-open']);
     await expect(dexieStore.getById?.('acct-a-open')).resolves.toMatchObject({ id: 'acct-a-open' });
     mockDexieTransactions.length = 0;
-    mockDexieTransactions.push({ id: 'tx-dead', status: ITransactionStatus.Failed });
+    mockDexieTransactions.push(
+      { id: 'tx-dead', status: ITransactionStatus.Failed },
+      { id: 'tx-ambiguous-submit', status: ITransactionStatus.Failed, mayHaveSubmitted: true },
+      {
+        id: 'tx-awaiting-verdict',
+        status: ITransactionStatus.Failed,
+        type: 'bridged-send',
+        extraInputs: { provider: 'usdcx' },
+        submitEvidence: [
+          {
+            attemptId: 'att-1',
+            transactionId: '0xmiden',
+            initialCommitment: '0x1',
+            finalCommitment: '0x2',
+            initialNonce: '1',
+            outputNoteIds: ['0xn1'],
+            nullifiers: ['0xnull'],
+            refBlock: 10,
+            refBlockCommitment: '0xref'
+          }
+        ]
+      }
+    );
     await expect(dexieStore.getTransactionStatus?.('tx-dead')).resolves.toBe(ITransactionStatus.Failed);
+    await expect(dexieStore.getTransactionStatus?.('tx-ambiguous-submit')).resolves.toBe(
+      ITransactionStatus.Unconfirmed
+    );
+    await expect(dexieStore.getTransactionStatus?.('tx-awaiting-verdict')).resolves.toBe(
+      ITransactionStatus.Unconfirmed
+    );
 
     // Default store omitted + unscoped custom store both filter to deps.accountId only.
     const defaultPoll = jest.fn(async (_row: IPerpsTransfer) => ({ status: 'submitted' as const }));

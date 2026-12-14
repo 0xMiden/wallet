@@ -1,7 +1,9 @@
 import type { Table } from 'dexie';
 
-import { ITransactionStatus } from 'lib/miden/db/types';
+import { type ITransaction, ITransactionStatus } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
+import { readsAsNotConfirmed } from 'lib/miden/transaction/submission-feedback';
+import { awaitingVerdict } from 'lib/miden/transaction/verdict-rules';
 import { throwIfAborted, withPerpsMutex } from 'lib/perps/lock';
 import { getBridgeConfigSnapshot, type BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 
@@ -9,8 +11,18 @@ export const TERMINAL_TRANSFER_STATUSES = new Set(['completed', 'failed', 'refun
 export const DEFAULT_RECONCILE_MUTEX_TIMEOUT_MS = 65_000;
 const HYPERCORE_SUBSTAGES = new Set(['awaiting-hypercore-credit', 'awaiting-hypercore-sweep']);
 
+/** True only when a failed Miden tx cannot still commit on chain (excludes unconfirmed or verdict-pending rows). */
+export function isDefinitiveMidenFailure(tx?: ITransaction): boolean {
+  return Boolean(tx && tx.status === ITransactionStatus.Failed && !readsAsNotConfirmed(tx) && !awaitingVerdict(tx));
+}
+
 export async function readMidenTransactionStatus(id: string): Promise<ITransactionStatus | undefined> {
-  return (await Repo.transactions?.get(id))?.status;
+  const tx = await Repo.transactions?.get(id);
+  if (!tx) return undefined;
+  if (tx.status === ITransactionStatus.Failed && !isDefinitiveMidenFailure(tx)) {
+    return ITransactionStatus.Unconfirmed;
+  }
+  return tx.status;
 }
 
 /** Heals a non-restored pre-txHash deposit whose paired Miden burn failed, returning true when updated. */
@@ -125,9 +137,7 @@ export function buildDexieTransferReconcileStore<TRow extends ReconcilableTransf
     getById(id) {
       return table.get(id);
     },
-    async getTransactionStatus(id) {
-      return (await Repo.transactions?.get(id))?.status;
-    },
+    getTransactionStatus: readMidenTransactionStatus,
     async update(id, patch) {
       await table.update(id, patch);
     }

@@ -9,6 +9,7 @@ import {
   ITransactionStatus
 } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
+import { isDefinitiveMidenFailure } from 'lib/perps/funding/reconciler-core';
 import { perpsTradeAvailability, predictionsTradeAvailability } from 'lib/remote-config/availability';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 
@@ -274,7 +275,7 @@ export function useMarketDepositTracking(tx?: ITransaction): MarketDepositTracki
     bridgeSnapshot.status === 'ready'
   );
   const shouldPollTransfer = hasNonTerminalTransfer && txStatus === ITransactionStatus.Completed;
-  const shouldReconcileFailedMiden = hasNonTerminalTransfer && txStatus === ITransactionStatus.Failed;
+  const shouldReconcileFailedMiden = hasNonTerminalTransfer && isDefinitiveMidenFailure(tx);
 
   useEffect(() => {
     if ((!shouldPollTransfer && !shouldReconcileFailedMiden) || !venue || !transferId || !accountId) {

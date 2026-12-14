@@ -1121,4 +1121,55 @@ describe('useMarketDepositTracking', () => {
     expect(resetPassRes.current.balanceSynced).toBe(true);
     resetPassUnmount();
   });
+
+  it('skips Miden-failed reconciliation for ambiguous Failed rows with mayHaveSubmitted or awaitingVerdict', async () => {
+    const ambiguousSubmittedTx = makeMarketDepositTx('perps', ITransactionStatus.Failed, 'usdcx-cctp', {
+      mayHaveSubmitted: true
+    });
+    renderHook(() => useMarketDepositTracking(ambiguousSubmittedTx));
+
+    await act(async () => {
+      mockMdtObservers[mockMdtObservers.length - 1]!.next(makePerpsRow('submitted'));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(mockRunSharedPerpsTransferReconcile).not.toHaveBeenCalled();
+
+    const verdictPendingTx = makeMarketDepositTx('predictions', ITransactionStatus.Failed, 'near-intents', {
+      extraInputs: {
+        provider: 'near-intents',
+        marketDeposit: {
+          venue: 'predictions',
+          rail: 'near-intents',
+          transferId: 'transfer-predictions-1',
+          burnerIndex: 0,
+          burnerAddress: BURNER,
+          amountUsd: '25'
+        }
+      } as ITransaction['extraInputs'],
+      submitEvidence: [
+        {
+          attemptId: 'att-verdict',
+          capturedAt: 1,
+          source: 'end',
+          transactionId: '0xtx',
+          initialCommitment: '0x1',
+          finalCommitment: '0x2',
+          initialNonce: '1',
+          outputNoteIds: ['0xn'],
+          nullifiers: ['0xnu'],
+          refBlock: 1,
+          refBlockCommitment: '0xrb'
+        }
+      ]
+    });
+    renderHook(() => useMarketDepositTracking(verdictPendingTx));
+
+    await act(async () => {
+      mockMdtObservers[mockMdtObservers.length - 1]!.next(makePredictionsRow('submitted', { rail: 'near-intents' }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(mockRunSharedPredictionsTransferReconcile).not.toHaveBeenCalled();
+  });
 });
