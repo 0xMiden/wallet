@@ -12,6 +12,7 @@ import { reconcilePerpsTransfers } from './funding/reconciler';
 import { buildPerpsInfoClient, type PerpsInfoClient } from './info-client';
 import { buildWalletPerpsSigner } from './signing';
 import { getPerpsLockEpoch, usePerpsStore } from './store';
+import { createPendingSnapshotRefreshTracker } from './transfer-reconciler-core';
 import {
   applyActivePerpsTransfers,
   isPerpsAccountScopeActive,
@@ -23,7 +24,7 @@ import {
 const PERPS_RECONCILE_INTERVAL_MS = 15_000;
 
 const inFlightReconcileByAccount = new Map<string, Promise<{ checked: number; updated: number }>>();
-const pendingSnapshotRefreshAccounts = new Set<string>();
+const pendingSnapshotRefreshAccounts = createPendingSnapshotRefreshTracker(getPerpsLockEpoch);
 export interface SharedPerpsTransferReconcileInput {
   accountId: string;
   network: HyperliquidNetwork;
@@ -112,7 +113,11 @@ async function finalizeSharedPerpsTransferReconcile(opts: {
   if (!isPerpsAccountScopeActive(opts.accountId, opts.lockEpoch)) {
     return;
   }
-  if (!opts.reconciledUpdated && !opts.hadActiveTransfers && !pendingSnapshotRefreshAccounts.has(opts.accountId)) {
+  if (
+    !opts.reconciledUpdated &&
+    !opts.hadActiveTransfers &&
+    !pendingSnapshotRefreshAccounts.has(opts.accountId, opts.lockEpoch)
+  ) {
     await syncActivePerpsTransfers(opts.accountId, opts.lockEpoch);
     return;
   }
@@ -121,8 +126,12 @@ async function finalizeSharedPerpsTransferReconcile(opts: {
     return;
   }
   const clearedActive = opts.hadActiveTransfers && nextActive === false;
-  if (opts.reconciledUpdated > 0 || clearedActive || pendingSnapshotRefreshAccounts.has(opts.accountId)) {
-    pendingSnapshotRefreshAccounts.add(opts.accountId);
+  if (
+    opts.reconciledUpdated > 0 ||
+    clearedActive ||
+    pendingSnapshotRefreshAccounts.has(opts.accountId, opts.lockEpoch)
+  ) {
+    pendingSnapshotRefreshAccounts.mark(opts.accountId, opts.lockEpoch);
     // Refresh settled HyperCore balances before clearing hasActiveTransfers so hasAnyExposure/canOpenPerps never drop to false.
     const refreshOk = await refreshReconciledAccountSnapshots({
       accountId: opts.accountId,
@@ -132,7 +141,7 @@ async function finalizeSharedPerpsTransferReconcile(opts: {
     });
     if (isPerpsAccountScopeActive(opts.accountId, opts.lockEpoch)) {
       if (refreshOk) {
-        pendingSnapshotRefreshAccounts.delete(opts.accountId);
+        pendingSnapshotRefreshAccounts.clear(opts.accountId, opts.lockEpoch);
       } else {
         usePerpsStore.getState().setExposureHydrated(false);
       }
@@ -140,6 +149,10 @@ async function finalizeSharedPerpsTransferReconcile(opts: {
   }
   applyActivePerpsTransfers(opts.accountId, nextActive, opts.lockEpoch);
 }
+export function hasPendingPerpsSnapshotRefresh(accountId: string, lockEpoch = getPerpsLockEpoch()): boolean {
+  return pendingSnapshotRefreshAccounts.has(accountId, lockEpoch);
+}
+
 /**
  * Serializes per-account Perps transfer reconciliation across router root and `/perps*`
  * screens and refreshes `hasActiveTransfers` after each pass.
@@ -262,7 +275,7 @@ export function usePerpsTransferReconciler(
         !hasAcceptedTerms &&
         !activeTransfers &&
         !hadActiveTransfers &&
-        !pendingSnapshotRefreshAccounts.has(accountPublicKey)
+        !pendingSnapshotRefreshAccounts.has(accountPublicKey, lockEpoch)
       ) {
         await syncActivePerpsTransfers(accountPublicKey, lockEpoch, () => cancelled);
         return;

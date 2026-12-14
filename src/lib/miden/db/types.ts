@@ -633,6 +633,24 @@ export interface IUsdcxBurn {
   lastError?: string;
 }
 
+export type MarketDepositVenue = 'perps' | 'predictions';
+
+/**
+ * Metadata attached to a `BridgedSendTransaction` (`bridged-send`) that funds a Perps or
+ * Predictions Hyperliquid burner account, letting the transaction progress screen track the
+ * full proving -> bridging -> HyperCore credit lifecycle and return cleanly.
+ */
+export interface IMarketDepositExtraInputs {
+  venue: MarketDepositVenue;
+  transferId: string;
+  burnerIndex: number;
+  burnerAddress: string;
+  rail: 'near-intents' | 'usdcx-cctp';
+  amountUsd: string;
+  expectedNetUsd?: string;
+  returnPath?: string;
+}
+
 /** `extraInputs` shape for a `BridgedSendTransaction`. */
 export interface IBridgedSendExtraInputs {
   epochReviewedOutput?: EpochReviewedOutput;
@@ -643,6 +661,7 @@ export interface IBridgedSendExtraInputs {
   epochAllocatorUrl?: string;
   provider: IBridgeProvider;
   usdcxBurn?: IUsdcxBurn;
+  marketDeposit?: IMarketDepositExtraInputs;
   /**
    * The recipient on the destination chain. A 0x EVM address on the agglayer, epoch and usdcx routes. On the
    * near-intents route it is the address that the user typed on any configured chain (EVM, Solana, Bitcoin or NEAR),
@@ -2631,6 +2650,8 @@ export type PerpsTransferStatus =
   | 'refunded'
   | 'restored';
 
+export type PerpsTransferSubstage = 'awaiting-hypercore-credit';
+
 export interface IPerpsTransfer {
   id: string;
   accountId: string;
@@ -2639,6 +2660,8 @@ export interface IPerpsTransfer {
   direction: PerpsTransferDirection;
   rail: PerpsTransferRail;
   status: PerpsTransferStatus;
+  substage?: PerpsTransferSubstage;
+  sweepPendingSince?: number;
   amountUsd: string;
   feeUsd?: string;
   expectedNetUsd?: string;

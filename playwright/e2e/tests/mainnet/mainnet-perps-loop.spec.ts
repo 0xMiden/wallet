@@ -310,7 +310,18 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
           await expect(submitBtn).toBeEnabled({ timeout: 25_000 });
           await submitBtn.click();
           await expect(depositPage).toBeHidden({ timeout: 120_000 });
-          await expect(perpsRoot).toBeVisible({ timeout: 15_000 });
+          await expect
+            .poll(() => page.url(), {
+              timeout: 15_000,
+              message: 'Perps deposit did not route to /generating-transaction'
+            })
+            .toContain('#/generating-transaction/');
+          await expect(
+            page
+              .getByRole('heading', { name: 'Depositing to Perps' })
+              .or(page.getByTestId('market-deposit-success'))
+              .first()
+          ).toBeVisible({ timeout: 15_000 });
           summary.depositExecuted = true;
         }
       );
@@ -326,27 +337,58 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
         async () => {
           const deadline = Date.now() + 420_000;
           let spotLandedAt: number | null = null;
+          let sawReceipt = false;
           while (Date.now() < deadline) {
+            if (
+              await page
+                .getByTestId('market-deposit-success')
+                .isVisible()
+                .catch(() => false)
+            ) {
+              sawReceipt = true;
+              break;
+            }
             const hlState = await readHyperliquidBurnerState(burnerAddress);
-            const uiEquity = await readUiEquity(page);
             const txDiag = await readDepositDiagnostics(page);
             if (txDiag?.status === TxStatus.Failed) {
               throw new Error(`Perps deposit transaction failed: ${txDiag.error ?? 'unknown'}`);
             }
-            if (hlState.perpEquity >= 4.5 && uiEquity >= 4.5) {
-              summary.reconcilerSweptAutomatically = true;
-              return;
-            }
             if (hlState.spotAvailable >= 4.5 && hlState.perpEquity < 4.5) {
               if (spotLandedAt === null) spotLandedAt = Date.now();
-              if (Date.now() - spotLandedAt > 45_000) {
+              if (Date.now() - spotLandedAt > 60_000) {
+                const closeBtn = page.getByTestId('flow-close');
+                if (await closeBtn.isVisible().catch(() => false)) {
+                  await closeBtn.click();
+                } else {
+                  await page.goto(`chrome-extension://${walletA.extensionId}/sidepanel.html#/perps`, {
+                    waitUntil: 'domcontentloaded'
+                  });
+                }
+                await perpsRoot.waitFor({ state: 'visible', timeout: 15_000 });
                 await sweepSpotToPerp(page, perpsRoot);
                 return;
               }
             }
-            await sleep(5_000);
+            await sleep(3_000);
           }
-          throw new Error('Timed out waiting for NEAR Intents Perps deposit to settle on HyperCore Perp margin');
+          if (!sawReceipt) {
+            throw new Error(
+              'Timed out waiting for NEAR Intents Perps deposit receipt and HyperCore Perp margin credit'
+            );
+          }
+          const doneBtn = page.getByTestId('market-deposit-done');
+          await expect(doneBtn).toBeVisible({ timeout: 10_000 });
+          await doneBtn.click();
+          await expect(perpsRoot).toBeVisible({ timeout: 15_000 });
+          const hlState = await readHyperliquidBurnerState(burnerAddress);
+          expect(hlState.perpEquity, 'HyperCore Perp equity right after closing receipt').toBeGreaterThanOrEqual(4.5);
+          await expect
+            .poll(() => readUiEquity(page), {
+              timeout: 15_000,
+              message: 'UI equity did not reflect funded HL burner immediately after closing receipt'
+            })
+            .toBeGreaterThanOrEqual(4.5);
+          summary.reconcilerSweptAutomatically = true;
         }
       );
       observeDeposit({ outcome: 'bridge_completion_asserted' });

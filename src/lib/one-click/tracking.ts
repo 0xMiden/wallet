@@ -1,6 +1,7 @@
 import {
   ITransactionStatus,
   BridgedReceiveTransaction,
+  type IMarketDepositExtraInputs,
   type IOneClickPhase,
   type IOneClickTrackingData,
   type ITransaction
@@ -64,6 +65,7 @@ interface OneClickTrackingInput {
 interface OneClickMidenDepositDetails extends OneClickTrackingInput {
   accountId: string;
   accountAddress: string;
+  marketDeposit?: IMarketDepositExtraInputs;
 }
 
 function oneClickOf(transaction: ITransaction): IOneClickTrackingData | undefined {
@@ -188,6 +190,9 @@ export async function initiateOneClickMidenDeposit(
     faucetId: input.faucetId,
     amount: BigInt(tracking.amount)
   };
+  if (input.marketDeposit !== undefined) {
+    return initiateNearIntentsSendTransaction(send, tracking, authorization, delegateTransaction, input.marketDeposit);
+  }
   return delegateTransaction !== undefined
     ? initiateNearIntentsSendTransaction(send, tracking, authorization, delegateTransaction)
     : initiateNearIntentsSendTransaction(send, tracking, authorization);
