@@ -39,11 +39,11 @@ describe('funded Predictions nightly production path', () => {
         if (id) aliases.set(node.name.text, id);
       }
       if (ts.isCallExpression(node)) {
-        if (node.expression.getText(spec) === 'confirmSwipe') {
+        if (node.expression.getText(spec) === 'confirmSubmit') {
           const target = node.arguments[0];
           const id = target && ts.isIdentifier(target) ? aliases.get(target.text) : locatorTestId(spec, target);
           if (id === 'predictions-order-submit' || id === 'predictions-withdraw-submit') {
-            submits.push([id, 'confirmSwipe', fundingArm]);
+            submits.push([id, 'confirmSubmit', fundingArm]);
           }
         } else if (ts.isPropertyAccessExpression(node.expression)) {
           const id = locatorTestId(spec, node.expression.expression);
@@ -62,10 +62,10 @@ describe('funded Predictions nightly production path', () => {
     visit(spec);
 
     expect(submits).toEqual([
-      ['predictions-order-submit', 'confirmSwipe', 'then'],
-      ['predictions-order-submit', 'confirmSwipe', 'then'],
-      ['predictions-order-submit', 'confirmSwipe', 'else'],
-      ['predictions-withdraw-submit', 'confirmSwipe', 'outside'],
+      ['predictions-order-submit', 'confirmSubmit', 'then'],
+      ['predictions-order-submit', 'confirmSubmit', 'then'],
+      ['predictions-order-submit', 'confirmSubmit', 'else'],
+      ['predictions-withdraw-submit', 'confirmSubmit', 'outside'],
       ['predictions-withdraw-password', 'fill(MARKETS_WALLET_PASSWORD)', 'outside'],
       ['predictions-withdraw-auth-confirm', 'click()', 'outside']
     ]);
@@ -153,7 +153,7 @@ describe('funded Perps account safety', () => {
 
     expect(fundingCalculations).toEqual(['summary.depositExecuted && summary.reconcilerSweptAutomatically']);
     expect(submits).toEqual([
-      ['perps-order-swipe', "press('Enter')", 'then'],
+      ['perps-order-swipe', 'click()', 'then'],
       ['perps-tpsl-drawer-submit', 'click()', 'then'],
       ['perps-close-drawer-submit', 'click()', 'then'],
       ['perps-close-drawer-submit', 'click()', 'else'],

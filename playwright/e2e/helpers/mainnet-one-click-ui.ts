@@ -62,7 +62,7 @@ export async function selectMainnetNearIntentsDeposit(page: Page, route: Mainnet
 }
 
 /**
- * Slide to show the deposit address and return the wet quote that the wallet requested. The response listener is
+ * Confirm to show the deposit address and return the wet quote that the wallet requested. The response listener is
  * registered before anything is selected, so the quote cannot be missed, and it matches only a wet request that
  * names the exact amount, assets, refund account and recipient.
  */
@@ -98,10 +98,10 @@ export async function captureMainnetNearIntentsQuote(
   const review = form.getByTestId('deposit-amount-review');
   await expect(review).toBeEnabled({ timeout: 120_000 });
   await review.click();
-  // The review asks for the deposit address with its slide; the keyboard confirms the slide.
-  const slide = form.getByTestId('deposit-review-slide-knob');
-  await expect(slide).toBeEnabled({ timeout: 120_000 });
-  await slide.press('Enter');
+  // The review shows the primary confirmation button on desktop/extension.
+  const confirm = form.getByTestId('deposit-review-confirm');
+  await expect(confirm).toBeEnabled({ timeout: 120_000 });
+  await confirm.click();
   const quote = parseOneClickQuoteResponse(await (await response).json());
   await expect(wallet.page.getByTestId('near-intents-deposit-page')).toBeVisible({ timeout: 30_000 });
   return quote;

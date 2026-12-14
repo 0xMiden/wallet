@@ -109,7 +109,7 @@ describe('Deposit page NEAR Intents selection', () => {
     const ui = depositPage();
     await selectMainnetNearIntentsDeposit(ui.page, route);
     expect(ui.actions).not.toContain('form:deposit-amount-review');
-    expect(ui.actions).not.toContain('form:deposit-review-slide-knob:Enter');
+    expect(ui.actions).not.toContain('form:deposit-review-confirm');
   });
 });
 
@@ -179,19 +179,13 @@ function predicateOf(page: Page): (response: Response) => boolean {
 }
 
 describe('wet quote capture', () => {
-  it('registers the listener, then reviews and slides only after the preview enabled each control', async () => {
+  it('registers the listener, then reviews and confirms only after the preview enabled each control', async () => {
     const response = new Promise<Response>(() => {});
     const { wallet, page, actions } = quoteWallet(response);
     void captureMainnetNearIntentsQuote(wallet, route, expected, true);
     await new Promise(resolve => setImmediate(resolve));
     expect(page.waitForResponse).toHaveBeenCalledTimes(1);
-    expect(actions).toEqual([
-      'listener',
-      'enabled',
-      'deposit-amount-review',
-      'enabled',
-      'deposit-review-slide-knob:Enter'
-    ]);
+    expect(actions).toEqual(['listener', 'enabled', 'deposit-amount-review', 'enabled', 'deposit-review-confirm']);
   });
 
   it('accepts only the exact wet request', async () => {
