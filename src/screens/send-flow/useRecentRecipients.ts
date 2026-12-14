@@ -11,6 +11,7 @@ import {
   storedSendRecipientAddress
 } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
+import { recipientKey } from 'lib/miden/transaction/recipient';
 import { type AddressChain, detectAddressChain } from 'utils/miden';
 
 import { BRIDGE_NETWORKS, getSendNetwork } from './bridge-networks';
@@ -67,63 +68,148 @@ const recentNetworkName = (chain: AddressChain, rowNetworkName: string | undefin
   }
 };
 
-/** Newest first; a queued row has no `completedAt` yet, so fall back to `initiatedAt`. */
-const orderingTime = (row: ITransaction): number => row.completedAt ?? row.initiatedAt;
+/** Newest first; a queued or un-stamped row (`completedAt` absent or 0) falls back to `initiatedAt`. */
+const orderingTime = (row: ITransaction): number => {
+  if (typeof row.completedAt === 'number' && Number.isFinite(row.completedAt) && row.completedAt > 0) {
+    return row.completedAt;
+  }
+  return typeof row.initiatedAt === 'number' && Number.isFinite(row.initiatedAt) ? row.initiatedAt : 0;
+};
+
+const orderingSeq = (row: ITransaction): number =>
+  typeof row.queuedSeq === 'number' && Number.isFinite(row.queuedSeq) ? row.queuedSeq : 0;
+
+const isNewerOrder = (time: number, seq: number, prevTime: number, prevSeq: number): boolean =>
+  time > prevTime || (time === prevTime && seq > prevSeq);
+
+const recentRecipientKey = (address: string, chain: AddressChain): string => {
+  const trimmed = address.trim();
+  // Base58 chains (Solana and legacy Bitcoin) are case-sensitive; Miden canonicalizes bare and tagged forms.
+  return recipientKey(chain === 'miden' ? trimmed.toLowerCase() : trimmed);
+};
+
+interface RecipientSnapshot {
+  time: number;
+  seq: number;
+  address: string;
+  chain: AddressChain;
+  networkName?: string;
+}
+
+interface RecipientAggregate {
+  sendCount: number;
+  latestSent?: RecipientSnapshot;
+  latestAttempt: RecipientSnapshot;
+}
+
+const sameRecentRecipients = (a: RecentRecipient[], b: RecentRecipient[]): boolean =>
+  a.length === b.length &&
+  a.every((item, i) => {
+    const other = b[i];
+    return (
+      other !== undefined &&
+      item.address === other.address &&
+      item.chain === other.chain &&
+      item.networkName === other.networkName &&
+      item.sendCount === other.sendCount
+    );
+  });
 
 export const selectRecentRecipients = (rows: ITransaction[], accountId: string): RecentRecipient[] => {
-  const ordered = rows
+  const accountIdLower = accountId.trim().toLowerCase();
+  const senderMatches = new Map<string, boolean>();
+  const resolvedAddresses = new Map<string, { chain: AddressChain; key: string; isSelf: boolean }>();
+  const grouped = new Map<string, RecipientAggregate>();
+
+  for (const row of rows) {
     // Guarded here as well as in the query: "addresses you have sent to before"
     // is a trust signal, and a restored row is not evidence of that - it is
     // whatever the backup's author wrote. Five rows in a dump would otherwise
     // own the whole list, and the wallet would vouch for the attacker's address
     // at the exact moment the user is choosing where to send.
-    .filter(row => !row.restoredFromBackup && compareAccountIds(row.accountId, accountId))
-    .sort((a, b) => orderingTime(b) - orderingTime(a));
+    if (row.restoredFromBackup) continue;
 
-  const candidates: { key: string; row: ITransaction; address: string; chain: AddressChain; networkName?: string }[] =
-    [];
-  for (const row of ordered) {
+    let isOwnSender = senderMatches.get(row.accountId);
+    if (isOwnSender === undefined) {
+      isOwnSender = compareAccountIds(row.accountId, accountId);
+      senderMatches.set(row.accountId, isOwnSender);
+    }
+    if (!isOwnSender) continue;
+
     const recipient = recipientOf(row);
     if (!recipient) continue;
 
-    const chain = detectAddressChain(recipient.address);
+    let resolved = resolvedAddresses.get(recipient.address);
+    if (!resolved) {
+      const chain = detectAddressChain(recipient.address);
+      const key = recentRecipientKey(recipient.address, chain);
+      // Sending to yourself is blocked at entry, but a legacy row shouldn't
+      // resurface the account's own address as a suggestion.
+      const isSelf =
+        compareAccountIds(recipient.address, accountId) || recipient.address.trim().toLowerCase() === accountIdLower;
+      resolved = { chain, key, isSelf };
+      resolvedAddresses.set(recipient.address, resolved);
+    }
+
     const isCrossChain = row.type === 'bridged-send' || nearIntentsSendTrackingOf(row) !== undefined;
     // A cross-chain recipient must never be mislabelled as Miden if its address fails external-chain detection.
-    if (isCrossChain && chain === 'miden') continue;
+    if (isCrossChain && resolved.chain === 'miden') continue;
+    if (resolved.isSelf) continue;
 
-    const key = recipient.address.toLowerCase();
-    // Sending to yourself is blocked at entry, but a legacy row shouldn't
-    // resurface the account's own address as a suggestion.
-    if (compareAccountIds(recipient.address, accountId) || key === accountId.toLowerCase()) continue;
+    const snapshot: RecipientSnapshot = {
+      time: orderingTime(row),
+      seq: orderingSeq(row),
+      address: recipient.address,
+      chain: resolved.chain,
+      networkName: recipient.networkName
+    };
+    const failed = row.status === ITransactionStatus.Failed;
 
-    candidates.push({ key, row, address: recipient.address, chain, networkName: recipient.networkName });
+    const existing = grouped.get(resolved.key);
+    if (!existing) {
+      grouped.set(resolved.key, {
+        sendCount: failed ? 0 : 1,
+        latestSent: failed ? undefined : snapshot,
+        latestAttempt: snapshot
+      });
+      continue;
+    }
+
+    if (isNewerOrder(snapshot.time, snapshot.seq, existing.latestAttempt.time, existing.latestAttempt.seq)) {
+      existing.latestAttempt = snapshot;
+    }
+    if (!failed) {
+      existing.sendCount += 1;
+      if (
+        !existing.latestSent ||
+        isNewerOrder(snapshot.time, snapshot.seq, existing.latestSent.time, existing.latestSent.seq)
+      ) {
+        existing.latestSent = snapshot;
+      }
+    }
   }
 
-  // Count every send to the address, not only the newest. A failed send sent nothing, so it does not count.
-  const sendCounts = new Map<string, number>();
-  for (const candidate of candidates) {
-    if (candidate.row.status === ITransactionStatus.Failed) continue;
-    sendCounts.set(candidate.key, (sendCounts.get(candidate.key) ?? 0) + 1);
-  }
+  const primarySnapshot = (entry: RecipientAggregate): RecipientSnapshot => entry.latestSent ?? entry.latestAttempt;
 
-  const seen = new Set<string>();
-  const recents: RecentRecipient[] = [];
-
-  for (const candidate of candidates) {
-    if (seen.has(candidate.key)) continue;
-
-    seen.add(candidate.key);
-    recents.push({
-      address: candidate.address,
-      chain: candidate.chain,
-      networkName: recentNetworkName(candidate.chain, candidate.networkName),
-      sendCount: sendCounts.get(candidate.key) ?? 0
+  return Array.from(grouped.values())
+    .sort((a, b) => {
+      const aHasSent = a.sendCount > 0 ? 1 : 0;
+      const bHasSent = b.sendCount > 0 ? 1 : 0;
+      if (bHasSent !== aHasSent) return bHasSent - aHasSent;
+      const aSnap = primarySnapshot(a);
+      const bSnap = primarySnapshot(b);
+      return bSnap.time - aSnap.time || bSnap.seq - aSnap.seq;
+    })
+    .slice(0, MAX_RECENT_RECIPIENTS)
+    .map(entry => {
+      const winner = primarySnapshot(entry);
+      return {
+        address: winner.address,
+        chain: winner.chain,
+        networkName: recentNetworkName(winner.chain, winner.networkName),
+        sendCount: entry.sendCount
+      };
     });
-
-    if (recents.length === MAX_RECENT_RECIPIENTS) break;
-  }
-
-  return recents;
 };
 
 /**
@@ -161,7 +247,10 @@ export const useRecentRecipients = (accountId: string | null | undefined): Recen
               .toArray();
       },
       {
-        next: rows => setRecents(selectRecentRecipients(rows, accountId)),
+        next: rows => {
+          const next = selectRecentRecipients(rows, accountId);
+          setRecents(prev => (sameRecentRecipients(prev, next) ? prev : next));
+        },
         error: err => {
           // Losing the suggestions is cosmetic, but a silently-empty "Recent"
           // list is indistinguishable from "you've never sent to anyone".

@@ -1628,6 +1628,19 @@ describe('recent recipients', () => {
     expect(screen.getByTestId('sr-address')).toHaveTextContent('0xAlice');
   });
 
+  it('keeps Solana contact matching case-sensitive', () => {
+    useFilteredContactsMock.mockReturnValue({
+      contacts: [{ address: '9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM', name: 'Treasury' }]
+    });
+    useRecentRecipientsMock.mockReturnValue([
+      { address: '9wzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM', chain: 'solana', networkName: 'Solana', sendCount: 1 }
+    ]);
+    renderFlow();
+
+    const recents = JSON.parse(screen.getByTestId('sr-recents').textContent!);
+    expect(recents[0].name).toBeUndefined();
+  });
+
   it('queries recents for the active account', () => {
     renderFlow();
     expect(useRecentRecipientsMock).toHaveBeenCalledWith('me-pk');

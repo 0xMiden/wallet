@@ -38,6 +38,11 @@ function recentAvatarNetwork(chain: AddressChain): 'miden' | 'ethereum' | undefi
   }
 }
 
+/** Accessible label summarizing a recent recipient row without repeating avatar initials. */
+function recentRecipientAriaLabel(parts: Array<string | undefined>): string {
+  return parts.filter(Boolean).join(', ');
+}
+
 // One easing for everything that reacts to the address changing, so the field
 // growing, the pills swapping and the chips arriving read as one movement.
 const EASE = [0.32, 0.72, 0, 1] as const;
@@ -180,6 +185,8 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
   // The badge of a recent recipient: how many sends went to the address before.
   const sendCountLabel = (count: number): string =>
     count === 1 ? t('recentRecipientSendCountOne') : t('recentRecipientSendCountPlural', { sends: String(count) });
+  // Only a recipient with at least one non-failed send can be marked "Last sent".
+  const lastSentIndex = recentRecipients.findIndex(recipient => recipient.sendCount > 0);
   // The second line of a recent recipient with no saved name: the network of the address.
   const recentNetworkLabel = (recipient: RecentRecipient): string => {
     switch (recipient.chain) {
@@ -415,51 +422,70 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
           >
             <h2 className="text-title-section text-ink">{t('recent')}</h2>
             <ul className="mt-2 flex flex-col overflow-hidden rounded-2xl bg-fill">
-              {recentRecipients.map((recipient, index) => (
-                <li key={recipient.address}>
-                  <button
-                    type="button"
-                    data-testid="send-recent-recipient"
-                    onClick={() => {
-                      hapticLight();
-                      onSelectRecent?.(recipient);
-                    }}
-                    className={clsx(
-                      'flex w-full items-center gap-3 px-4 py-3.5 text-left transition-colors active:bg-fill-pressed',
-                      index > 0 && 'border-t border-hairline'
-                    )}
-                  >
-                    <ContactAvatar
-                      address={recipient.address}
-                      name={recipient.name}
-                      network={recentAvatarNetwork(recipient.chain)}
-                    />
-                    <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                      <span className="flex min-w-0 items-center gap-1.5">
-                        <span className="truncate text-row-title text-ink">
-                          {recipient.name ?? truncateAddress(recipient.address)}
+              {recentRecipients.map((recipient, index) => {
+                const isLastSent = index === lastSentIndex;
+                const primaryLabel = recipient.name ?? truncateAddress(recipient.address);
+                const secondaryLabel = recipient.name
+                  ? truncateAddress(recipient.address)
+                  : recentNetworkLabel(recipient);
+                const sendCountText = recipient.sendCount > 0 ? sendCountLabel(recipient.sendCount) : undefined;
+                const accessibleLabel = recentRecipientAriaLabel([
+                  primaryLabel,
+                  isLastSent ? t('recentRecipientLastSent') : undefined,
+                  secondaryLabel,
+                  sendCountText
+                ]);
+
+                return (
+                  <li key={recipient.address}>
+                    <button
+                      type="button"
+                      data-testid="send-recent-recipient"
+                      aria-label={accessibleLabel}
+                      onClick={() => {
+                        hapticLight();
+                        onSelectRecent?.(recipient);
+                      }}
+                      className={clsx(
+                        'flex w-full items-center gap-3 px-4 py-3.5 text-left transition-colors active:bg-fill-pressed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-send focus-visible:ring-inset',
+                        index > 0 && 'border-t border-hairline'
+                      )}
+                    >
+                      <ContactAvatar
+                        address={recipient.address}
+                        name={recipient.name}
+                        network={recentAvatarNetwork(recipient.chain)}
+                      />
+                      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <span className="truncate text-row-title text-ink">{primaryLabel}</span>
+                          {/* Only the newest recipient with a counted send gets the "Last sent" tag. */}
+                          {isLastSent && (
+                            <Pill size="tag" tone="selected" className="shrink-0" data-testid="send-recent-last-sent">
+                              {t('recentRecipientLastSent')}
+                            </Pill>
+                          )}
                         </span>
-                        {/* The list is newest first, so the first row is the last address sent to. */}
-                        {index === 0 && (
-                          <Pill size="tag" tone="selected" className="shrink-0" data-testid="send-recent-last-sent">
-                            {t('recentRecipientLastSent')}
-                          </Pill>
-                        )}
+                        {/* The address once: with no saved name the line above already shows it, so
+                            this line names the network instead. */}
+                        <span className="flex min-w-0 items-center justify-between gap-2">
+                          <span className="truncate text-caption text-muted">{secondaryLabel}</span>
+                          {sendCountText && (
+                            <Pill
+                              size="xs"
+                              tone="page"
+                              className="ml-auto shrink-0 border-hairline text-muted"
+                              data-testid="send-recent-send-count"
+                            >
+                              {sendCountText}
+                            </Pill>
+                          )}
+                        </span>
                       </span>
-                      {/* The address once: with no saved name the line above already shows it, so
-                          this line names the network instead. */}
-                      <span className="truncate text-caption text-muted">
-                        {recipient.name ? truncateAddress(recipient.address) : recentNetworkLabel(recipient)}
-                      </span>
-                    </span>
-                    {recipient.sendCount > 0 && (
-                      <Pill size="xs" tone="muted" className="shrink-0" data-testid="send-recent-send-count">
-                        {sendCountLabel(recipient.sendCount)}
-                      </Pill>
-                    )}
-                  </button>
-                </li>
-              ))}
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           </motion.section>
         )}

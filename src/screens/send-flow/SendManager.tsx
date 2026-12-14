@@ -184,6 +184,22 @@ interface RecipientValidationContext {
   resolvedMidenNameInput?: string;
 }
 
+function matchesRecentContact(contactId: string, recipient: RecentRecipient): boolean {
+  const candidate = contactId.trim();
+  const target = recipient.address.trim();
+  switch (recipient.chain) {
+    case 'miden':
+      return candidate.toLowerCase() === target.toLowerCase() || sameWalletAccountId(candidate, target);
+    case 'ethereum':
+      return candidate.toLowerCase() === target.toLowerCase();
+    case 'bitcoin':
+      return normalizeNearIntentsAddress('bitcoin', candidate) === normalizeNearIntentsAddress('bitcoin', target);
+    case 'solana':
+    case 'near':
+      return candidate === target;
+  }
+}
+
 /** True when the value is the Miden Name input that resolved to an address. */
 function isResolvedMidenNameInput(value: string | undefined, context: RecipientValidationContext | undefined) {
   const input = context?.resolvedMidenNameInput;
@@ -615,7 +631,7 @@ export const SendManager: React.FC<SendManagerProps> = ({
     () =>
       recentSendRecipients.map(recipient => ({
         ...recipient,
-        name: allContactsList.find(contact => contact.id.trim().toLowerCase() === recipient.address.toLowerCase())?.name
+        name: allContactsList.find(contact => matchesRecentContact(contact.id, recipient))?.name
       })),
     [recentSendRecipients, allContactsList]
   );

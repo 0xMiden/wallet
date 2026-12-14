@@ -3145,6 +3145,23 @@
     "message": "近期",
     "englishSource": "Recent"
   },
+  "recentRecipientLastSent": {
+    "message": "Last sent",
+    "englishSource": "(untranslated)"
+  },
+  "recentRecipientSendCountOne": {
+    "message": "1 previous send",
+    "englishSource": "(untranslated)"
+  },
+  "recentRecipientSendCountPlural": {
+    "message": "$sends$ previous sends",
+    "englishSource": "(untranslated)",
+    "placeholders": {
+      "sends": {
+        "content": "$1"
+      }
+    }
+  },
   "contactWithTheSameAddressAlreadyExists": {
     "message": "已存在与该地址相同的联系人",
     "englishSource": "Contact with the same address already exists"

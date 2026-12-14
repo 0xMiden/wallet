@@ -115,6 +115,78 @@ describe('selectRecentRecipients', () => {
     ]);
   });
 
+  it('groups bare and tagged Miden addresses as one recipient while keeping Solana addresses case-sensitive', () => {
+    const bare = 'mtst1ap2autzy2mgkuqt6hx3qscrkd5hsxefv';
+    const tagged = `${bare}_qr7qqq9wr6w`;
+    const solUpper = '9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM';
+    const solLower = '9wzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM';
+    const rows = [
+      sendRow({ secondaryAccountId: bare, completedAt: 10, status: ITransactionStatus.Completed }),
+      sendRow({ secondaryAccountId: tagged, completedAt: 20, status: ITransactionStatus.Completed }),
+      bridgedRow(
+        {
+          completedAt: 30,
+          status: ITransactionStatus.Completed,
+          extraInputs: {
+            provider: 'near-intents',
+            destinationAddress: solUpper,
+            destinationNetwork: NEAR_INTENTS_NO_EVM_CHAIN_ID,
+            destinationChain: { id: 'sol', name: 'Solana' }
+          }
+        },
+        solUpper
+      ),
+      bridgedRow(
+        {
+          completedAt: 40,
+          status: ITransactionStatus.Completed,
+          extraInputs: {
+            provider: 'near-intents',
+            destinationAddress: solLower,
+            destinationNetwork: NEAR_INTENTS_NO_EVM_CHAIN_ID,
+            destinationChain: { id: 'sol', name: 'Solana' }
+          }
+        },
+        solLower
+      )
+    ];
+
+    expect(selectRecentRecipients(rows, ACCOUNT)).toEqual([
+      { address: solLower, chain: 'solana', networkName: 'Solana', sendCount: 1 },
+      { address: solUpper, chain: 'solana', networkName: 'Solana', sendCount: 1 },
+      { address: tagged, chain: 'miden', networkName: undefined, sendCount: 2 }
+    ]);
+  });
+
+  it('ranks non-failed sends ahead of a newer failed retry or failed-only recipient', () => {
+    const rows = [
+      sendRow({ secondaryAccountId: 'mtst1apalice', completedAt: 10, status: ITransactionStatus.Completed }),
+      sendRow({ secondaryAccountId: 'mtst1apbob', completedAt: 20, status: ITransactionStatus.Completed }),
+      sendRow({ secondaryAccountId: 'mtst1apalice', completedAt: 30, status: ITransactionStatus.Failed }),
+      sendRow({ secondaryAccountId: 'mtst1aponlyfailed', completedAt: 40, status: ITransactionStatus.Failed })
+    ];
+
+    expect(selectRecentRecipients(rows, ACCOUNT).map(r => [r.address, r.sendCount])).toEqual([
+      ['mtst1apbob', 1],
+      ['mtst1apalice', 1],
+      ['mtst1aponlyfailed', 0]
+    ]);
+  });
+
+  it('falls back to initiatedAt when completedAt is 0 and breaks same-second ties with queuedSeq', () => {
+    const rows = [
+      sendRow({ secondaryAccountId: 'mtst1apfirst', completedAt: 0, initiatedAt: 100, queuedSeq: 10 }),
+      sendRow({ secondaryAccountId: 'mtst1apsecond', completedAt: 0, initiatedAt: 100, queuedSeq: 20 }),
+      sendRow({ secondaryAccountId: 'mtst1apolder', completedAt: 50, initiatedAt: 50, queuedSeq: 30 })
+    ];
+
+    expect(selectRecentRecipients(rows, ACCOUNT).map(r => r.address)).toEqual([
+      'mtst1apsecond',
+      'mtst1apfirst',
+      'mtst1apolder'
+    ]);
+  });
+
   it('counts sends to an address beyond the rows the list shows', () => {
     const rows = [
       sendRow({ secondaryAccountId: 'mtst1apold', completedAt: 1 }),
@@ -447,6 +519,22 @@ describe('useRecentRecipients liveQuery integration', () => {
           firstAddr
         ])
       );
+      const stableRef = result.current;
+      const queriesBefore = whereSpy.mock.calls.length;
+      await act(async () => {
+        await Repo.transactions.add({
+          ...sendRow({
+            id: 'live-consume-2',
+            type: 'consume',
+            secondaryAccountId: 'mtst1apignored2',
+            completedAt: 600
+          }),
+          status: ITransactionStatus.Completed,
+          displayIcon: 'RECEIVE'
+        } as ITransaction);
+      });
+      await waitFor(() => expect(whereSpy.mock.calls.length).toBeGreaterThan(queriesBefore));
+      expect(result.current).toBe(stableRef);
       unmount();
     } finally {
       whereSpy.mockRestore();

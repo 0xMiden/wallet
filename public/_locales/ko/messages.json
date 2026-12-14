@@ -3145,6 +3145,23 @@
     "message": "최근",
     "englishSource": "Recent"
   },
+  "recentRecipientLastSent": {
+    "message": "Last sent",
+    "englishSource": "(untranslated)"
+  },
+  "recentRecipientSendCountOne": {
+    "message": "1 previous send",
+    "englishSource": "(untranslated)"
+  },
+  "recentRecipientSendCountPlural": {
+    "message": "$sends$ previous sends",
+    "englishSource": "(untranslated)",
+    "placeholders": {
+      "sends": {
+        "content": "$1"
+      }
+    }
+  },
   "contactWithTheSameAddressAlreadyExists": {
     "message": "동일한 주소의 연락처가 이미 존재합니다.",
     "englishSource": "Contact with the same address already exists"

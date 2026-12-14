@@ -3145,6 +3145,23 @@
     "message": "Son",
     "englishSource": "Recent"
   },
+  "recentRecipientLastSent": {
+    "message": "Last sent",
+    "englishSource": "(untranslated)"
+  },
+  "recentRecipientSendCountOne": {
+    "message": "1 previous send",
+    "englishSource": "(untranslated)"
+  },
+  "recentRecipientSendCountPlural": {
+    "message": "$sends$ previous sends",
+    "englishSource": "(untranslated)",
+    "placeholders": {
+      "sends": {
+        "content": "$1"
+      }
+    }
+  },
   "contactWithTheSameAddressAlreadyExists": {
     "message": "Aynı adresle zaten bir kayıt mevcut",
     "englishSource": "Contact with the same address already exists"
