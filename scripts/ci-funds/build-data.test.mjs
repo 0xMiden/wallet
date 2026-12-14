@@ -272,3 +272,35 @@ test('buildSiteData preserves prior per-token and whole-account balances on erro
     []
   );
 });
+
+test('buildSiteData preserves prior faucet metadata when fresh Miden inventory has metadata error and runRow falls back to prior decimals', () => {
+  const cleanInv = midenSnapshot('inventory', [{ asset: '0xusdcx', amount: '700' }]);
+  const prior = buildSiteData(undefined, cleanInv, [], [], '2026-12-11T10:01:00Z');
+
+  const metadataFailed = midenSnapshot(
+    'inventory',
+    [{ asset: '0xusdcx', amount: '650' }],
+    ['faucet 0xusdcx: RPC timeout']
+  );
+  metadataFailed.accounts[0].balances[0].symbol = '0xusdcx';
+  metadataFailed.accounts[0].balances[0].decimals = null;
+
+  const merged = buildSiteData(prior, metadataFailed, [], [], '2026-12-11T11:01:00Z');
+  const mergedMiden = merged.inventory.accounts[0];
+  assert.equal(mergedMiden.balances[0].symbol, 'USDCX');
+  assert.equal(mergedMiden.balances[0].decimals, 6);
+  assert.equal(mergedMiden.balances[0].amount, '650');
+  assert.deepEqual(mergedMiden.errors, ['faucet 0xusdcx: RPC timeout']);
+
+  const start = midenSnapshot('start', [{ asset: '0xusdcx', amount: '700' }]);
+  const end = midenSnapshot('end', [{ asset: '0xusdcx', amount: '650' }], ['faucet 0xusdcx: RPC timeout']);
+  end.accounts[0].balances[0].symbol = '0xusdcx';
+  end.accounts[0].balances[0].decimals = null;
+  const row = runRow(start, end);
+  assert.ok(row);
+  assert.equal(row.changes.length, 1);
+  assert.equal(row.changes[0].symbol, 'USDCX');
+  assert.equal(row.changes[0].decimals, 6);
+  assert.equal(row.changes[0].delta, '-50');
+  assert.deepEqual(row.unread, ['USDCx relayer account: faucet 0xusdcx: RPC timeout']);
+});

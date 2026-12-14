@@ -333,10 +333,13 @@ function readFaucetMetadata(rpc, faucetId, network) {
   if (cached) return cached;
   const read = withTimeout(async () => {
     const account = (await rpc.getAccountDetails(faucetId)).account();
-    if (!account) return { symbol: key, decimals: null };
+    if (!account) throw new SafeError('the node returned no faucet account state');
     const faucet = BasicFungibleFaucetComponent.fromAccountStorage(account.storage());
     return { symbol: faucet.symbol().toString(), decimals: faucet.decimals() };
-  }, `faucet ${key}`).catch(() => ({ symbol: key, decimals: null }));
+  }, `faucet ${key}`).catch(error => {
+    if (faucetMetadata.get(cacheKey) === read) faucetMetadata.delete(cacheKey);
+    throw error;
+  });
   faucetMetadata.set(cacheKey, read);
   return read;
 }
@@ -344,10 +347,12 @@ function readFaucetMetadata(rpc, faucetId, network) {
 /**
  * @param {Account} account
  * @param {'testnet' | 'mainnet'} network
+ * @param {string[]} [errors]
+ * @param {RpcClient} [rpcClient]
  * @returns {Promise<Balance[]>}
  */
-async function midenVaultBalances(account, network) {
-  const rpc = new RpcClient(new Endpoint(MIDEN_NETWORKS[network].rpc));
+export async function midenVaultBalances(account, network, errors = [], rpcClient) {
+  const rpc = rpcClient ?? new RpcClient(new Endpoint(MIDEN_NETWORKS[network].rpc));
   const priced = MIDEN_NETWORKS[network].pricedFaucets;
   return Promise.all(
     account
@@ -356,7 +361,13 @@ async function midenVaultBalances(account, network) {
       .map(async asset => {
         const faucetId = asset.faucetId();
         const hex = faucetId.toString();
-        const metadata = await readFaucetMetadata(rpc, faucetId, network);
+        let metadata;
+        try {
+          metadata = await readFaucetMetadata(rpc, faucetId, network);
+        } catch (error) {
+          errors.push(`faucet ${hex}: ${publicMessage(error)}`);
+          metadata = { symbol: hex, decimals: null };
+        }
         return {
           chainId: null,
           chain: network === 'mainnet' ? 'Miden' : 'Miden Testnet',
@@ -373,14 +384,16 @@ async function midenVaultBalances(account, network) {
 /**
  * @param {AccountId} id
  * @param {'testnet' | 'mainnet'} network
+ * @param {string[]} [errors]
+ * @param {RpcClient} [rpcClient]
  */
-async function publicMidenBalances(id, network) {
-  const rpc = new RpcClient(new Endpoint(MIDEN_NETWORKS[network].rpc));
+export async function publicMidenBalances(id, network, errors = [], rpcClient) {
+  const rpc = rpcClient ?? new RpcClient(new Endpoint(MIDEN_NETWORKS[network].rpc));
   const fetched = await withTimeout(() => rpc.getAccountDetails(id), 'Miden account');
   if (fetched.isPrivate()) throw new SafeError('the account is private, so the node holds no balance for it');
   const account = fetched.account();
   if (!account) throw new SafeError('the node returned no account state');
-  return midenVaultBalances(account, network);
+  return midenVaultBalances(account, network, errors, rpc);
 }
 
 /** @param {string} url */
@@ -489,20 +502,20 @@ async function snapshotSource(source, value) {
       case 'miden-seed': {
         const id = await accountIdFromPhrase(value, source.env);
         entry.address = bech32(id, source.network);
-        entry.balances = await publicMidenBalances(id, source.network);
+        entry.balances = await publicMidenBalances(id, source.network, entry.errors);
         break;
       }
       case 'miden-account-id': {
         const id = accountIdFromText(value);
         entry.address = bech32(id, source.network);
-        entry.balances = await publicMidenBalances(id, source.network);
+        entry.balances = await publicMidenBalances(id, source.network, entry.errors);
         break;
       }
       case 'miden-guardian': {
         const { hot } = splitKeyPair(value, source.env);
         const found = await guardianAccount(hot, source.env, source.network, entry.errors);
         entry.address = bech32(found.account.id(), source.network);
-        entry.balances = await midenVaultBalances(found.account, source.network);
+        entry.balances = await midenVaultBalances(found.account, source.network, entry.errors);
         break;
       }
       default:
@@ -594,7 +607,7 @@ async function snapshotAddress(source, address, onlyChains) {
         break;
       case 'miden-seed':
       case 'miden-account-id':
-        entry.balances = await publicMidenBalances(accountIdFromText(address), source.network);
+        entry.balances = await publicMidenBalances(accountIdFromText(address), source.network, entry.errors);
         break;
       case 'miden-guardian':
         throw new SafeError('the account is private; only the Pages workflow reads it, with the hot key');

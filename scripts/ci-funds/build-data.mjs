@@ -82,16 +82,22 @@ function mergeInventory(inventory, priorInventory) {
   const accounts = inventory.accounts.map(account => {
     const prev = priorBySource.get(account.source);
     if (!prev || !Array.isArray(account.errors) || account.errors.length === 0) return account;
+    const priorBalances = new Map((prev.balances ?? []).map(balance => [accountBalanceKey(balance), balance]));
     const seen = new Set((account.balances ?? []).map(accountBalanceKey));
     const fallbackBalances =
       account.balances.length === 0 || account.kind === 'evm'
         ? (prev.balances ?? []).filter(balance => !seen.has(accountBalanceKey(balance)))
         : [];
+    const balances = account.balances.map(balance => {
+      const priorBalance = priorBalances.get(accountBalanceKey(balance));
+      if (balance.decimals !== null || priorBalance?.decimals == null) return balance;
+      return { ...balance, symbol: priorBalance.symbol, decimals: priorBalance.decimals };
+    });
     return {
       ...account,
       address: account.address ?? prev.address ?? null,
       explorer: account.explorer ?? prev.explorer ?? null,
-      balances: [...account.balances, ...fallbackBalances]
+      balances: [...balances, ...fallbackBalances]
     };
   });
   return { takenAt: inventory.takenAt, accounts };
@@ -158,7 +164,11 @@ export function runRow(start, end) {
       read.push(key);
       const delta = BigInt(balance.amount) - BigInt(prior ? prior.balance.amount : '0');
       if (delta === 0n) continue;
-      changes.push(toChange(account, balance, delta));
+      let changeBalance = balance;
+      if (balance.decimals == null && prior?.balance.decimals != null) {
+        changeBalance = { ...balance, symbol: prior.balance.symbol, decimals: prior.balance.decimals };
+      }
+      changes.push(toChange(account, changeBalance, delta));
     }
   }
   for (const account of start.accounts) {

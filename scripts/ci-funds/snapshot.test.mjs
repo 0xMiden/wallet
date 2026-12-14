@@ -1,3 +1,4 @@
+import { FaucetType, MidenClient } from '@miden-sdk/miden-sdk';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -142,4 +143,105 @@ test('run.mjs parses runner timeout and kills hung child processes cleanly', asy
     timeoutMs: 5000
   });
   assert.deepEqual(fast, { status: 0, timedOut: false });
+});
+
+test('midenVaultBalances records faucet metadata errors and evicts transient RPC failures from cache', async () => {
+  const mock = await MidenClient.createMock();
+  try {
+    const faucet = await mock.accounts.create({
+      type: FaucetType.FungibleFaucet,
+      symbol: 'TST',
+      decimals: 6,
+      maxSupply: 1000000n,
+      storage: 'public',
+      auth: 'ecdsa'
+    });
+    const faucetId = faucet.id();
+    const hex = faucetId.toString();
+    const accountStub = {
+      vault: () => ({
+        fungibleAssets: () => [{ faucetId: () => faucetId, amount: () => 500n }]
+      })
+    };
+    let attempt = 0;
+    const rpc = {
+      async getAccountDetails() {
+        attempt += 1;
+        if (attempt === 1) throw new Error('faucet rpc offline');
+        if (attempt === 2) return { account: () => undefined };
+        return { account: () => faucet };
+      }
+    };
+
+    const errors1 = [];
+    const bal1 = await snapshot.midenVaultBalances(accountStub, 'testnet', errors1, rpc);
+    assert.equal(errors1.length, 1);
+    assert.match(errors1[0], new RegExp(`^faucet ${hex}: faucet rpc offline`));
+    assert.equal(bal1[0].symbol, hex);
+    assert.equal(bal1[0].decimals, null);
+    assert.equal(bal1[0].amount, '500');
+
+    const errors2 = [];
+    const bal2 = await snapshot.midenVaultBalances(accountStub, 'testnet', errors2, rpc);
+    assert.equal(errors2.length, 1);
+    assert.match(errors2[0], new RegExp(`^faucet ${hex}: the node returned no faucet account state`));
+    assert.equal(bal2[0].decimals, null);
+
+    const errors3 = [];
+    const bal3 = await snapshot.midenVaultBalances(accountStub, 'testnet', errors3, rpc);
+    assert.deepEqual(errors3, []);
+    assert.equal(bal3[0].symbol, 'TST');
+    assert.equal(bal3[0].decimals, 6);
+    assert.equal(bal3[0].amount, '500');
+
+    const accountId = snapshot.accountIdFromText('0x916e2fe7d4345ed10a9976cf32bb5f');
+    const pubErrors = [];
+    const pubBalances = await snapshot.publicMidenBalances(accountId, 'testnet', pubErrors, {
+      async getAccountDetails(id) {
+        if (id.toString() === accountId.toString()) {
+          return { isPrivate: () => false, account: () => accountStub };
+        }
+        throw new Error('pub faucet down');
+      }
+    });
+    assert.equal(pubBalances[0].symbol, 'TST');
+    assert.deepEqual(pubErrors, []);
+
+    const missErrors = [];
+    const missingRpc = {
+      async getAccountDetails(id) {
+        if (id.toString() === accountId.toString()) {
+          return { isPrivate: () => false, account: () => accountStub };
+        }
+        throw new Error('faucet still down');
+      }
+    };
+    const faucet2 = await mock.accounts.create({
+      type: FaucetType.FungibleFaucet,
+      symbol: 'ERR',
+      decimals: 6,
+      maxSupply: 1000000n,
+      storage: 'public',
+      auth: 'ecdsa'
+    });
+    const otherFaucetId = faucet2.id();
+    const missAccountStub = {
+      vault: () => ({
+        fungibleAssets: () => [{ faucetId: () => otherFaucetId, amount: () => 10n }]
+      })
+    };
+    const missBalances = await snapshot.publicMidenBalances(accountId, 'testnet', missErrors, {
+      async getAccountDetails(id) {
+        if (id.toString() === accountId.toString()) {
+          return { isPrivate: () => false, account: () => missAccountStub };
+        }
+        return missingRpc.getAccountDetails(id);
+      }
+    });
+    assert.equal(missBalances[0].decimals, null);
+    assert.equal(missErrors.length, 1);
+    assert.match(missErrors[0], /faucet still down/);
+  } finally {
+    mock.terminate();
+  }
 });
