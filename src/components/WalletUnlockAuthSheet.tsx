@@ -115,20 +115,21 @@ export const WalletUnlockAuthSheet: FC<WalletUnlockAuthSheetProps> = ({
       return;
     }
     let cancelled = false;
-    void Promise.all([getPlatformUnlockSupport(), platformUnlock({ action: 'state' })])
-      .then(([supported, result]) => {
-        if (cancelled || !mountedRef.current) return;
-        if (!supported || result.action !== 'state') {
-          setPlatformState(EMPTY_PLATFORM_STATE);
+    void (async () => {
+      try {
+        if (!(await getPlatformUnlockSupport())) {
+          if (!cancelled && mountedRef.current) setPlatformState(EMPTY_PLATFORM_STATE);
           return;
         }
-        setPlatformState(result.state);
-      })
-      .catch(() => {
+        const result = await platformUnlock({ action: 'state' });
+        if (cancelled || !mountedRef.current) return;
+        setPlatformState(result.action === 'state' ? result.state : EMPTY_PLATFORM_STATE);
+      } catch {
         if (!cancelled && mountedRef.current) {
           setPlatformState(EMPTY_PLATFORM_STATE);
         }
-      });
+      }
+    })();
     return () => {
       cancelled = true;
     };
