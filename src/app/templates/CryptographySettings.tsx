@@ -50,7 +50,7 @@ function WatercolourWash({ wash }: { wash: Wash }) {
   return (
     <svg
       aria-hidden="true"
-      className="pointer-events-none absolute inset-0 -z-10 size-full"
+      className="pointer-events-none absolute inset-0 z-0 size-full"
       viewBox="0 0 340 176"
       preserveAspectRatio="none"
       style={{ backgroundColor: color('') }}
@@ -119,7 +119,8 @@ function SchemeRadio({ value, label, description, name, art, current, checked, d
         illustrated
           ? cn('min-h-44 items-start rounded-3xl px-4 py-5', featured ? 'text-scheme-wash-ink' : 'bg-page text-ink')
           : 'min-h-16 bg-fill px-3 py-3 text-muted',
-        checked && 'ring-2 ring-inset ring-accent-primary'
+        checked &&
+          'after:pointer-events-none after:absolute after:inset-0 after:z-20 after:rounded-[inherit] after:ring-2 after:ring-inset after:ring-accent-primary'
       )}
     >
       <input
@@ -137,7 +138,7 @@ function SchemeRadio({ value, label, description, name, art, current, checked, d
       {art && (
         <img
           className={cn(
-            'pointer-events-none absolute object-contain',
+            'pointer-events-none absolute z-0 object-contain',
             featured
               ? 'top-1/2 right-0 h-[86%] w-1/2 -translate-y-1/2'
               : '-right-2 -bottom-1.5 h-[101%] w-[57%] object-right-bottom min-[390px]:w-[62%]'
@@ -189,7 +190,7 @@ function SchemeRadio({ value, label, description, name, art, current, checked, d
         aria-hidden="true"
         className={cn(
           'grid size-5 shrink-0 place-items-center rounded-full border',
-          illustrated ? 'absolute top-3.5 right-3.5' : 'ml-auto',
+          illustrated ? 'absolute top-3.5 right-3.5 z-10' : 'ml-auto',
           featured ? 'border-scheme-wash-ink' : 'border-muted',
           disabled && !checked && 'opacity-55'
         )}

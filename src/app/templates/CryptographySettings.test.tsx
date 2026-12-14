@@ -240,3 +240,20 @@ it('shows the current scheme large in the middle and explains a signature scheme
   fireEvent.click(screen.getByRole('button', { name: 'moreInfoAbout' }));
   expect(await screen.findByText('signatureSchemeExplainer')).toBeInTheDocument();
 });
+
+it('paints the checked Falcon selection ring above WatercolourWash instead of behind a -z-10 SVG', async () => {
+  render(<CryptographySettings />);
+  await openPicker();
+
+  const falconRadio = screen.getByRole('radio', { name: 'Falcon' });
+  fireEvent.click(falconRadio);
+  const falconCard = falconRadio.closest('label');
+  const wash = falconCard?.querySelector('svg');
+
+  expect(wash).toHaveClass('z-0');
+  expect(wash).not.toHaveClass('-z-10');
+  expect(falconCard?.querySelector('img')).toHaveClass('z-0');
+  expect(falconCard?.lastElementChild).toHaveClass('z-10');
+  expect(falconCard).toHaveClass('after:z-20', 'after:ring-2', 'after:ring-inset', 'after:ring-accent-primary');
+  expect(falconCard).not.toHaveClass('ring-2');
+});
