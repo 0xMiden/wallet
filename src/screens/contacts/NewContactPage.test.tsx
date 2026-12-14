@@ -1,7 +1,7 @@
 import React from 'react';
 
 import { Clipboard } from '@capacitor/clipboard';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import {
   CommandFlowBackProvider,
@@ -371,6 +371,50 @@ it('saves a uniform-uppercase Miden contact normalized to lowercase while reject
   expect(addContactMock).toHaveBeenCalledWith(
     expect.objectContaining({ address: validUpper.toLowerCase(), name: 'Bob' })
   );
+});
+
+it('re-evaluates duplicate contact detection once SDK WASM finishes initializing', async () => {
+  const sdk = require('@miden-sdk/miden-sdk/lazy');
+  const { _resetCanonicalWalletAccountIdsForTest } = require('lib/miden/sdk/helpers');
+  const storedAddr = 'mtst1goodalice';
+  const aliasAddr = 'mtst1goodalias';
+  const canonicalHex = '0x000000000000000000000000000001';
+
+  let wasmReady = false;
+  let resolveReady: (() => void) | undefined;
+  const readyPromise = new Promise<void>(resolve => {
+    resolveReady = resolve;
+  });
+  const origFromBech32 = sdk.Address.fromBech32.getMockImplementation();
+  const fromBech32Spy = jest.spyOn(sdk.Address, 'fromBech32').mockImplementation(((address: string) => {
+    if (!wasmReady) throw new Error('WASM not ready');
+    if (address === storedAddr || address === aliasAddr) return { accountId: () => ({ toString: () => canonicalHex }) };
+    throw new Error(`unexpected bech32: ${address}`);
+  }) as never);
+  const readySpy = jest.spyOn(sdk.MidenClient, 'ready').mockImplementation(() => readyPromise);
+
+  contactsMock.mockReturnValue([{ name: 'Alice', address: storedAddr }]);
+  try {
+    _resetCanonicalWalletAccountIdsForTest();
+    render(<NewContactPage />);
+    typeAddress(aliasAddr);
+    expect(screen.queryByTestId('contact-address-error')).not.toBeInTheDocument();
+
+    await act(async () => {
+      wasmReady = true;
+      resolveReady!();
+      await readyPromise;
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId('contact-address-error')).toHaveTextContent('contactAlreadySaved:{"name":"Alice"}')
+    );
+  } finally {
+    fromBech32Spy.mockRestore();
+    if (origFromBech32) sdk.Address.fromBech32.mockImplementation(origFromBech32);
+    readySpy.mockRestore();
+    _resetCanonicalWalletAccountIdsForTest();
+  }
 });
 
 it('says so when a paste finds nothing on the clipboard', async () => {

@@ -18,12 +18,12 @@ import { EmptyState } from 'components/ui/EmptyState';
 import { TextAction } from 'components/ui/TextAction';
 import { UnreadDot } from 'components/ui/UnreadDot';
 import { useFilteredContacts } from 'lib/miden/front/use-filtered-contacts.hook';
+import { useSdkWasmReady } from 'lib/miden/front/use-sdk-wasm-ready';
 import { isUnconfirmedRotation } from 'lib/miden/guardian/rotation-verdict';
-import { recipientKey } from 'lib/miden/transaction/recipient';
+import { buildContactKeyMap, lookupContactByAddress } from 'lib/miden/transaction/recipient';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { markActivityRead, useActivityReadState } from 'lib/settings/activity-read';
-import type { WalletContact } from 'lib/shared/types';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import { navigate } from 'lib/woozie';
 
@@ -554,15 +554,11 @@ const HistoryView = memo<HistoryViewProps>(
   }) => {
     const { t } = useTranslation();
     const { allContacts } = useFilteredContacts();
+    const wasmReady = useSdkWasmReady();
     const contactByKey = useMemo(() => {
-      const map = new Map<string, WalletContact>();
-      for (const contact of allContacts) {
-        if (!contact.address.trim()) continue;
-        const key = recipientKey(contact.address);
-        if (key && !map.has(key)) map.set(key, contact);
-      }
-      return map;
-    }, [allContacts]);
+      void wasmReady;
+      return buildContactKeyMap(allContacts, contact => contact.address);
+    }, [allContacts, wasmReady]);
     // Same transition as the rows, so a date group and the rows inside it move
     // together when a filter empties part of the list.
     const layoutTransition = useSettleLayoutTransition();
@@ -732,8 +728,7 @@ const HistoryView = memo<HistoryViewProps>(
                     </motion.div>
                   );
                 }
-                const secondaryKey = entry.secondaryAddress?.trim() ? recipientKey(entry.secondaryAddress) : '';
-                const contact = secondaryKey ? contactByKey.get(secondaryKey) : undefined;
+                const contact = lookupContactByAddress(contactByKey, entry.secondaryAddress);
                 const props = buildRowProps(
                   bridgeConfig,
                   { ...entry, recipientName: entry.recipientName || contact?.name },

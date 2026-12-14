@@ -2,21 +2,26 @@ import { useCallback } from 'react';
 
 import { getMessage } from 'lib/i18n';
 import { useMidenContext } from 'lib/miden/front';
-import { recipientKey } from 'lib/miden/transaction/recipient';
+import { findContactByAddress, recipientKey } from 'lib/miden/transaction/recipient';
+import { ensureSdkWasmReady } from 'lib/miden-chain/constants';
 import { WalletContact } from 'lib/shared/types';
 
 import { useFilteredContacts } from './use-filtered-contacts.hook';
+import { useSdkWasmReady } from './use-sdk-wasm-ready';
 
 export function useContacts() {
   const { updateSettings } = useMidenContext();
   const { contacts, allContacts } = useFilteredContacts();
+  const wasmReady = useSdkWasmReady();
 
   const addContact = useCallback(
     async (cToAdd: WalletContact) => {
-      const addressKey = cToAdd.address.trim() ? recipientKey(cToAdd.address) : '';
+      await Promise.resolve(ensureSdkWasmReady?.()).catch(() => undefined);
+      const addressKey = recipientKey(cToAdd.address);
+      const trimmedAddress = cToAdd.address.trim();
       const isDuplicate = addressKey
-        ? allContacts.some(c => (c.address.trim() ? recipientKey(c.address) === addressKey : false))
-        : allContacts.some(c => c.address.trim() === cToAdd.address.trim());
+        ? findContactByAddress(allContacts, cToAdd.address, c => c.address) !== undefined
+        : allContacts.some(c => c.address.trim() === trimmedAddress);
       if (isDuplicate) {
         throw new Error(getMessage('contactWithTheSameAddressAlreadyExists'));
       }
@@ -46,14 +51,10 @@ export function useContacts() {
 
   const getContact = useCallback(
     (address: string) => {
-      const addressKey = address.trim() ? recipientKey(address) : '';
-      return (
-        (addressKey
-          ? allContacts.find(c => (c.address.trim() ? recipientKey(c.address) === addressKey : false))
-          : undefined) ?? null
-      );
+      void wasmReady;
+      return findContactByAddress(allContacts, address, c => c.address) ?? null;
     },
-    [allContacts]
+    [allContacts, wasmReady]
   );
 
   return {

@@ -19,6 +19,7 @@ import { amountExceedsTokenDecimals, stringToBigInt, typedAmountExceedsBalance }
 import { hasNoFeeAsset, maxSendableNative } from 'lib/miden/fees/spendable';
 import { useAccount, useAllAccounts, useAllBalances, useAllTokensBaseMetadata } from 'lib/miden/front';
 import { useFilteredContacts } from 'lib/miden/front/use-filtered-contacts.hook';
+import { useSdkWasmReady } from 'lib/miden/front/use-sdk-wasm-ready';
 import { resolveDisplayMetadata } from 'lib/miden/metadata/resolve';
 import { hasKnownScale } from 'lib/miden/metadata/scale';
 import { isMidenNameSupported } from 'lib/miden/name/config';
@@ -27,7 +28,7 @@ import { isMidenNameAbortedError } from 'lib/miden/name/errors';
 import { resolveMidenName } from 'lib/miden/name/resolver';
 import { getMidenNameScope, subscribeMidenNameScope } from 'lib/miden/name/scope';
 import { sameWalletAccountId } from 'lib/miden/sdk/helpers';
-import { normalizeMidenAddress, recipientKey } from 'lib/miden/transaction/recipient';
+import { buildContactKeyMap, lookupContactByAddress, normalizeMidenAddress } from 'lib/miden/transaction/recipient';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { useHideNavbarWhileOpen } from 'lib/mobile/useHideNavbarWhileOpen';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
@@ -296,7 +297,9 @@ export const SendManager: React.FC<SendManagerProps> = ({
   useHideNavbarWhileOpen(pastRecipientStep);
   useHideHomeActionsWhileOpen(pastRecipientStep);
 
+  const wasmReady = useSdkWasmReady();
   const allContactsList: Contact[] = useMemo(() => {
+    void wasmReady;
     const walletContacts: Contact[] = allAccounts
       .filter(c => !publicKey || !sameWalletAccountId(c.publicKey, publicKey))
       .map(contact => ({
@@ -322,7 +325,7 @@ export const SendManager: React.FC<SendManagerProps> = ({
       }));
 
     return [...walletContacts, ...externalContacts];
-  }, [allAccounts, addressBookContacts, publicKey]);
+  }, [allAccounts, addressBookContacts, publicKey, wasmReady]);
 
   const onClose = useCallback(() => {
     transitionSendStep('close');
@@ -577,19 +580,13 @@ export const SendManager: React.FC<SendManagerProps> = ({
   const bridgeChainId = selectedNetwork?.bridge ? selectedNetwork.chainId : undefined;
   const destinationChainId = bridgeChainId;
   const contactByKey = useMemo(() => {
-    const map = new Map<string, Contact>();
-    for (const contact of allContactsList) {
-      if (!contact.id.trim()) continue;
-      const key = recipientKey(contact.id);
-      if (key && !map.has(key)) map.set(key, contact);
-    }
-    return map;
-  }, [allContactsList]);
-  const selectedContact = useMemo(() => {
-    const trimmedAddress = effectiveRecipientAddress?.trim();
-    if (!trimmedAddress) return undefined;
-    return contactByKey.get(recipientKey(trimmedAddress));
-  }, [contactByKey, effectiveRecipientAddress]);
+    void wasmReady;
+    return buildContactKeyMap(allContactsList, contact => contact.id);
+  }, [allContactsList, wasmReady]);
+  const selectedContact = useMemo(
+    () => lookupContactByAddress(contactByKey, effectiveRecipientAddress),
+    [contactByKey, effectiveRecipientAddress]
+  );
   const recipientName = resolvedMidenName ? formatMidenName(resolvedMidenName.label) : selectedContact?.name;
 
   // A Solana, Bitcoin or NEAR address needs NEAR Intents for its chain. Derived on each render, so the message
@@ -629,7 +626,7 @@ export const SendManager: React.FC<SendManagerProps> = ({
     () =>
       recentSendRecipients.map(recipient => ({
         ...recipient,
-        name: recipient.address.trim() ? contactByKey.get(recipientKey(recipient.address))?.name : undefined
+        name: lookupContactByAddress(contactByKey, recipient.address)?.name
       })),
     [recentSendRecipients, contactByKey]
   );

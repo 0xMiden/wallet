@@ -1166,4 +1166,62 @@ describe('useRecentRecipients liveQuery integration', () => {
     );
     unmount();
   });
+
+  it('waits for SDK WASM readiness on cold mount before matching hex and bech32 sender and recipient rows', async () => {
+    const sdk = require('@miden-sdk/miden-sdk/lazy');
+    const { _resetCanonicalWalletAccountIdsForTest } = require('lib/miden/sdk/helpers');
+    const senderBech32 = 'mtst1apfjwvs5f8mey5f6a6s5llnhp533fe5p';
+    const senderHex = '0x000000000000000000000000000001';
+    const recipBech32 = 'mtst1ap2autzy2mgkuqt6hx3qscrkd5hsxefv';
+    const recipBech32Alias = 'mtst1ap2autzy2mgkuqt6hx3qscrkd5hsxefv_other';
+    const recipHex = '0x000000000000000000000000000002';
+
+    let wasmReady = false;
+    let resolveReady: (() => void) | undefined;
+    const readyPromise = new Promise<void>(resolve => {
+      resolveReady = resolve;
+    });
+
+    const fromBech32Spy = jest.spyOn(sdk.Address, 'fromBech32').mockImplementation(((address: string) => {
+      if (!wasmReady) throw new Error('WASM not ready');
+      if (address === senderBech32) return { accountId: () => ({ toString: () => senderHex }) };
+      if (address === recipBech32) return { accountId: () => ({ toString: () => recipHex }) };
+      throw new Error(`unexpected bech32: ${address}`);
+    }) as never);
+    const readySpy = jest.spyOn(sdk.MidenClient, 'ready').mockImplementation(() => readyPromise);
+
+    try {
+      await Repo.transactions.clear();
+      await Repo.transactions.bulkAdd([
+        sendRow({ id: 'cold-hex', accountId: senderHex, secondaryAccountId: recipBech32Alias, completedAt: 100 }),
+        sendRow({ id: 'cold-bech32', accountId: senderBech32, secondaryAccountId: recipBech32, completedAt: 200 }),
+        sendRow({ id: 'cold-self', accountId: senderBech32, secondaryAccountId: senderHex, completedAt: 300 })
+      ]);
+      _resetCanonicalWalletAccountIdsForTest();
+
+      const { result, unmount } = renderHook(() => useRecentRecipients(senderBech32));
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 25));
+      });
+
+      wasmReady = true;
+      resolveReady!();
+
+      await waitFor(() =>
+        expect(result.current).toEqual([
+          {
+            address: recipBech32,
+            chain: 'miden',
+            sendCount: 2
+          }
+        ])
+      );
+      expect(readySpy).toHaveBeenCalled();
+      unmount();
+    } finally {
+      fromBech32Spy.mockRestore();
+      readySpy.mockRestore();
+      _resetCanonicalWalletAccountIdsForTest();
+    }
+  });
 });

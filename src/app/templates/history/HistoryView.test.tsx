@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { format } from 'date-fns';
 
 import { PageActiveContext, TabActiveContext } from 'app/layouts/page-active';
@@ -535,6 +535,58 @@ describe('HistoryView full-history rows (buildRowProps branches)', () => {
     expect(rowByTitle('Exact Solana')).toHaveAttribute('data-subtitle', 'to: SolTreasury');
     expect(rowByTitle('Mismatched Solana')).toHaveAttribute('data-subtitle', `to: ${shortAddr(solLower)}`);
     expect(rowByTitle('Lower EVM')).toHaveAttribute('data-subtitle', 'to: EvmAlice');
+  });
+
+  it('recomputes contactByKey after SDK WASM readiness so post-WASM recipientKey lookups match contacts', async () => {
+    const sdk = require('@miden-sdk/miden-sdk/lazy');
+    const { _resetCanonicalWalletAccountIdsForTest } = require('lib/miden/sdk/helpers');
+    const bech32 = 'mtst1alice';
+    const canonicalHex = '0x000000000000000000000000000001';
+
+    let wasmReady = false;
+    let resolveReady: (() => void) | undefined;
+    const readyPromise = new Promise<void>(resolve => {
+      resolveReady = resolve;
+    });
+    const fromBech32Spy = jest.spyOn(sdk.Address, 'fromBech32').mockImplementation(((address: string) => {
+      if (!wasmReady) throw new Error('WASM not ready');
+      if (address === bech32) return { accountId: () => ({ toString: () => canonicalHex }) };
+      throw new Error(`unexpected bech32: ${address}`);
+    }) as never);
+    const readySpy = jest.spyOn(sdk.MidenClient, 'ready').mockImplementation(() => readyPromise);
+
+    mockAllContacts = [{ address: bech32, name: 'Alice' }];
+    try {
+      _resetCanonicalWalletAccountIdsForTest();
+      const { rerender } = render(
+        <HistoryView
+          {...baseProps}
+          fullHistory
+          entries={[makeEntry({ secondaryAddress: bech32, message: 'Named send' })]}
+        />
+      );
+      expect(rowByTitle('Named send')).toHaveAttribute('data-subtitle', 'to: Alice');
+
+      await act(async () => {
+        wasmReady = true;
+        resolveReady!();
+        await readyPromise;
+      });
+
+      // Simulate unrelated re-render after WASM init while contact array reference stays unchanged.
+      rerender(
+        <HistoryView
+          {...baseProps}
+          fullHistory
+          entries={[makeEntry({ key: 'row-2', secondaryAddress: bech32, message: 'Named send' })]}
+        />
+      );
+      await waitFor(() => expect(rowByTitle('Named send')).toHaveAttribute('data-subtitle', 'to: Alice'));
+    } finally {
+      fromBech32Spy.mockRestore();
+      readySpy.mockRestore();
+      _resetCanonicalWalletAccountIdsForTest();
+    }
   });
 
   it('greys an expired bridge row: nothing failed', () => {

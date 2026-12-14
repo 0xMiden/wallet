@@ -10,6 +10,7 @@ import {
   nearIntentsSendTrackingOf,
   storedSendRecipientAddress
 } from 'lib/miden/db/types';
+import { useSdkWasmReady } from 'lib/miden/front/use-sdk-wasm-ready';
 import * as Repo from 'lib/miden/repo';
 import { normalizeMidenAddress, recipientKey } from 'lib/miden/transaction/recipient';
 import { type AddressChain, detectAddressChain } from 'utils/miden';
@@ -217,6 +218,7 @@ export const selectRecentRecipients = (rows: ITransaction[], accountId: string):
  */
 export const useRecentRecipients = (accountId: string | null | undefined): RecentRecipient[] => {
   const [state, setState] = useState<{ accountId: string; recents: RecentRecipient[] } | undefined>(undefined);
+  const wasmReady = useSdkWasmReady();
 
   useEffect(() => {
     if (!accountId) {
@@ -224,6 +226,7 @@ export const useRecentRecipients = (accountId: string | null | undefined): Recen
       return;
     }
     setState(current => (current?.accountId === accountId ? current : undefined));
+    if (!wasmReady) return;
 
     return subscribeToLiveQuery(
       async () => {
@@ -265,7 +268,7 @@ export const useRecentRecipients = (accountId: string | null | undefined): Recen
         }
       }
     );
-  }, [accountId]);
+  }, [accountId, wasmReady]);
 
   return accountId && state?.accountId === accountId ? state.recents : EMPTY_RECENTS;
 };

@@ -17,11 +17,12 @@ import { TextField } from 'components/ui/TextField';
 import { usePreset } from 'lib/animation';
 import { useContacts } from 'lib/miden/front';
 import { useFilteredContacts } from 'lib/miden/front/use-filtered-contacts.hook';
+import { useSdkWasmReady } from 'lib/miden/front/use-sdk-wasm-ready';
 import { isMidenNameSupported } from 'lib/miden/name/config';
 import { formatMidenName, looksLikeMidenName, normalizeMidenNameInput } from 'lib/miden/name/encoding';
 import { resolveMidenName } from 'lib/miden/name/resolver';
 import { getMidenNameScope, subscribeMidenNameScope } from 'lib/miden/name/scope';
-import { normalizeMidenAddress, recipientKey } from 'lib/miden/transaction/recipient';
+import { findContactByAddress, normalizeMidenAddress } from 'lib/miden/transaction/recipient';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
 import { isMobile } from 'lib/platform';
 import { isScanAvailable, scanQRCode } from 'lib/qr';
@@ -46,6 +47,7 @@ export const NewContactPage: React.FC = () => {
   const reveal = usePreset('reveal');
   const { addContact } = useContacts();
   const { allContacts } = useFilteredContacts();
+  useSdkWasmReady();
   const back = useBackWithFallback(ADDRESS_BOOK_PATH);
   const isMounted = useIsMounted();
 
@@ -82,10 +84,7 @@ export const NewContactPage: React.FC = () => {
   // A Solana, Bitcoin or NEAR address is a send recipient, but not a contact.
   const isValid = isValidRecipientAddress(resolvedAddress) && isContactAddressChain(addressChain);
   const isEvm = addressChain === 'ethereum';
-  const resolvedKey = isValid ? recipientKey(resolvedAddress) : '';
-  const existing = resolvedKey
-    ? allContacts.find(c => (c.address.trim() ? recipientKey(c.address) === resolvedKey : false))
-    : undefined;
+  const existing = isValid ? findContactByAddress(allContacts, resolvedAddress, c => c.address) : undefined;
 
   useEffect(() => {
     if (!isMidenName || !nameSupported) return;

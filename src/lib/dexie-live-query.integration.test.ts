@@ -11,7 +11,11 @@ jest.mock('lib/miden/activity', () =>
 );
 jest.mock('lib/miden/back/miden-client-proxy', () => ({ midenClientProxy: {} }));
 jest.mock('lib/miden/sdk/miden-client', () => ({}));
-jest.mock('@miden-sdk/miden-sdk/lazy', () => ({ PswapLineageState: {}, InputNoteState: {} }));
+jest.mock('@miden-sdk/miden-sdk/lazy', () => ({
+  PswapLineageState: {},
+  InputNoteState: {},
+  MidenClient: { ready: () => Promise.resolve() }
+}));
 
 let failuresRemaining = 0;
 let failedReads = 0;

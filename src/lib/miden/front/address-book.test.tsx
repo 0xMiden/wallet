@@ -1,6 +1,6 @@
 /* eslint-disable import/first */
 
-import { act, renderHook } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 
 const mockUpdateSettings = jest.fn();
 
@@ -147,5 +147,50 @@ describe('useContacts', () => {
       await result.current.addContact({ name: 'TagOnly', address: ' _tag1' } as any);
     });
     expect(mockUpdateSettings).toHaveBeenCalledTimes(2);
+  });
+
+  it('awaits SDK WASM readiness in addContact and refreshes getContact when WASM initializes', async () => {
+    const sdk = require('@miden-sdk/miden-sdk/lazy');
+    const { _resetCanonicalWalletAccountIdsForTest } = require('lib/miden/sdk/helpers');
+    const bech32 = 'mtst1apfjwvs5f8mey5f6a6s5llnhp533fe5p';
+    const bech32Alias = 'mtst1apfjwvs5f8mey5f6a6s5llnhp533fe5q';
+    const canonicalHex = '0x000000000000000000000000000001';
+    const stored = { name: 'Alice', address: bech32 };
+
+    let wasmReady = false;
+    let resolveReady: (() => void) | undefined;
+    const readyPromise = new Promise<void>(resolve => {
+      resolveReady = resolve;
+    });
+    const fromBech32Spy = jest.spyOn(sdk.Address, 'fromBech32').mockImplementation(((address: string) => {
+      if (!wasmReady) throw new Error('WASM not ready');
+      if (address === bech32 || address === bech32Alias) return { accountId: () => ({ toString: () => canonicalHex }) };
+      throw new Error(`unexpected bech32: ${address}`);
+    }) as never);
+    const readySpy = jest.spyOn(sdk.MidenClient, 'ready').mockImplementation(() => readyPromise);
+
+    mockUseFilteredContacts.mockReturnValue({ contacts: [stored], allContacts: [stored] });
+    try {
+      _resetCanonicalWalletAccountIdsForTest();
+      const { result } = renderHook(() => useContacts());
+      expect(result.current.getContact(bech32Alias)).toBeNull();
+
+      await act(async () => {
+        wasmReady = true;
+        resolveReady!();
+        await readyPromise;
+      });
+      await waitFor(() => expect(result.current.getContact(bech32Alias)).toEqual(stored));
+
+      await expect(result.current.addContact({ name: 'DupAlias', address: bech32Alias } as any)).rejects.toThrow(
+        'contactWithTheSameAddressAlreadyExists'
+      );
+      expect(readySpy).toHaveBeenCalled();
+      expect(mockUpdateSettings).not.toHaveBeenCalled();
+    } finally {
+      fromBech32Spy.mockRestore();
+      readySpy.mockRestore();
+      _resetCanonicalWalletAccountIdsForTest();
+    }
   });
 });

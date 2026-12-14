@@ -1,6 +1,6 @@
 /* eslint-disable import/first */
 
-import { renderHook } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 
 const mockUpdateSettings = jest.fn();
 const mockUseSettings = jest.fn();
@@ -79,5 +79,50 @@ describe('useFilteredContacts', () => {
     expect(mockUpdateSettings).toHaveBeenCalledWith({
       contacts: [{ name: 'External', address: '0xext' }]
     });
+  });
+
+  it('recomputes hex vs bech32 owned-account deduplication once SDK WASM becomes ready', async () => {
+    const sdk = require('@miden-sdk/miden-sdk/lazy');
+    const { _resetCanonicalWalletAccountIdsForTest } = require('lib/miden/sdk/helpers');
+    const ownedBech32 = 'mtst1apfjwvs5f8mey5f6a6s5llnhp533fe5p_qr7';
+    const ownedBase = 'mtst1apfjwvs5f8mey5f6a6s5llnhp533fe5p';
+    const ownedHex = '0x000000000000000000000000000001';
+
+    let wasmReady = false;
+    let resolveReady: (() => void) | undefined;
+    const readyPromise = new Promise<void>(resolve => {
+      resolveReady = resolve;
+    });
+
+    const fromBech32Spy = jest.spyOn(sdk.Address, 'fromBech32').mockImplementation(((address: string) => {
+      if (!wasmReady) throw new Error('WASM not ready');
+      if (address === ownedBase) return { accountId: () => ({ toString: () => ownedHex }) };
+      throw new Error(`unexpected bech32: ${address}`);
+    }) as never);
+    const readySpy = jest.spyOn(sdk.MidenClient, 'ready').mockImplementation(() => readyPromise);
+
+    try {
+      _resetCanonicalWalletAccountIdsForTest();
+      mockUseSettings.mockReturnValue({
+        contacts: [{ name: 'Owned Hex', address: ownedHex }]
+      });
+      mockUseAllAccounts.mockReturnValue([{ publicKey: ownedBech32, name: 'Account 1', isPublic: true }]);
+
+      const { result } = renderHook(() => useFilteredContacts());
+      expect(result.current.contacts).toEqual([{ name: 'Owned Hex', address: ownedHex }]);
+
+      await act(async () => {
+        wasmReady = true;
+        resolveReady!();
+        await readyPromise;
+      });
+
+      await waitFor(() => expect(result.current.contacts).toEqual([]));
+      expect(mockUpdateSettings).toHaveBeenCalledWith({ contacts: [] });
+    } finally {
+      fromBech32Spy.mockRestore();
+      readySpy.mockRestore();
+      _resetCanonicalWalletAccountIdsForTest();
+    }
   });
 });
