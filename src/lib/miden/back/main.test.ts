@@ -242,7 +242,35 @@ jest.mock('lib/miden/back/actions', () => ({
   estimateUsdcxBurnFee: jest.fn(),
   retryDeadletteredNotes: jest.fn(async () => ({ requeued: 2 })),
   refreshBackup: jest.fn(),
-  deleteBackup: jest.fn()
+  deleteBackup: jest.fn(),
+  perpsListBurners: jest.fn(),
+  perpsCreateBurner: jest.fn(),
+  perpsRenameBurner: jest.fn(),
+  perpsRestoreBurners: jest.fn(),
+  perpsPreviewBurnerAddresses: jest.fn(),
+  perpsEnsureAgent: jest.fn(),
+  perpsMarkAgentApproved: jest.fn(),
+  perpsSignL1Action: jest.fn(),
+  perpsSignUserAction: jest.fn(),
+  perpsSignBurnerEvmOp: jest.fn(),
+  predictionsListBurners: jest.fn(),
+  predictionsCreateBurner: jest.fn(),
+  predictionsRenameBurner: jest.fn(),
+  predictionsRestoreBurners: jest.fn(),
+  predictionsPreviewBurnerAddresses: jest.fn(),
+  predictionsEnsureAgent: jest.fn(),
+  predictionsMarkAgentApproved: jest.fn(),
+  predictionsSignL1Action: jest.fn(),
+  predictionsSignUserAction: jest.fn(),
+  predictionsSignBurnerEvmOp: jest.fn(),
+  getAlertsPublicKey: jest.fn(),
+  signAlertsLogin: jest.fn(),
+  getAlertsE2eePublicKey: jest.fn(),
+  decryptAlertEnvelope: jest.fn(),
+  stageEphemeralClaimSecret: jest.fn(),
+  deleteEphemeralClaimSecretByTxId: jest.fn(),
+  buildClaimPacketCreate: jest.fn(),
+  getClaimPacketSyncHeight: jest.fn()
 }));
 const Actions: any = jest.requireMock('lib/miden/back/actions');
 
@@ -1243,12 +1271,337 @@ describe('processRequest', () => {
     expect(Actions.signEvm.mock.calls[0]).toEqual(['pk', operation]);
   });
 
+  it('dispatches all Perps requests to Actions and strips unexpected keys', async () => {
+    const burner = { index: 0, address: '0x1111111111111111111111111111111111111111', alias: 'Main', createdAt: 1 };
+    Actions.perpsListBurners.mockResolvedValueOnce([burner]);
+    expect(await dispatch({ type: WalletMessageType.PerpsListBurnersRequest, accountPublicKey: 'pk' })).toEqual({
+      type: WalletMessageType.PerpsListBurnersResponse,
+      burners: [burner]
+    });
+
+    Actions.perpsCreateBurner.mockResolvedValueOnce(burner);
+    expect(
+      await dispatch({ type: WalletMessageType.PerpsCreateBurnerRequest, accountPublicKey: 'pk', alias: 'Alt' })
+    ).toEqual({
+      type: WalletMessageType.PerpsCreateBurnerResponse,
+      burner
+    });
+
+    const l1Res = {
+      signature: { r: `0x${'11'.repeat(32)}`, s: `0x${'22'.repeat(32)}`, v: 27 },
+      nonce: 1,
+      rawHex: '0x01',
+      agentAddress: burner.address
+    };
+    Actions.perpsSignL1Action.mockResolvedValueOnce(l1Res);
+    const l1Action = { type: 'order', orders: [] };
+    expect(
+      await dispatch({
+        type: WalletMessageType.PerpsSignL1ActionRequest,
+        accountPublicKey: 'pk',
+        burnerIndex: 0,
+        action: l1Action,
+        closeOnly: false
+      })
+    ).toEqual({ type: WalletMessageType.PerpsSignL1ActionResponse, result: l1Res });
+    expect(Actions.perpsSignL1Action).toHaveBeenCalledWith('pk', 0, l1Action, {
+      vaultAddress: undefined,
+      expiresAfter: undefined
+    });
+
+    Actions.perpsRenameBurner.mockResolvedValueOnce([burner]);
+    expect(
+      await dispatch({
+        type: WalletMessageType.PerpsRenameBurnerRequest,
+        accountPublicKey: 'pk',
+        burnerIndex: 0,
+        alias: 'X'
+      })
+    ).toEqual({ type: WalletMessageType.PerpsRenameBurnerResponse, burners: [burner] });
+
+    const discovered = [{ index: 0, activatedOnHyperCore: true }];
+    Actions.perpsRestoreBurners.mockResolvedValueOnce([burner]);
+    expect(
+      await dispatch({ type: WalletMessageType.PerpsRestoreBurnersRequest, accountPublicKey: 'pk', discovered })
+    ).toEqual({ type: WalletMessageType.PerpsRestoreBurnersResponse, burners: [burner] });
+
+    const previewed = [{ index: 0, address: burner.address }];
+    Actions.perpsPreviewBurnerAddresses.mockResolvedValueOnce(previewed);
+    expect(
+      await dispatch({
+        type: WalletMessageType.PerpsPreviewBurnerAddressesRequest,
+        accountPublicKey: 'pk',
+        startIndex: 0,
+        count: 1
+      })
+    ).toEqual({ type: WalletMessageType.PerpsPreviewBurnerAddressesResponse, addresses: previewed });
+
+    const ensureRes = { agentAddress: burner.address, alreadyApproved: true };
+    Actions.perpsEnsureAgent.mockResolvedValueOnce(ensureRes);
+    expect(
+      await dispatch({
+        type: WalletMessageType.PerpsEnsureAgentRequest,
+        accountPublicKey: 'pk',
+        burnerIndex: 0,
+        forceRotate: true
+      })
+    ).toEqual({ type: WalletMessageType.PerpsEnsureAgentResponse, result: ensureRes });
+    expect(Actions.perpsEnsureAgent).toHaveBeenCalledWith('pk', 0, { forceRotate: true });
+
+    Actions.perpsMarkAgentApproved.mockResolvedValueOnce(undefined);
+    expect(
+      await dispatch({
+        type: WalletMessageType.PerpsMarkAgentApprovedRequest,
+        accountPublicKey: 'pk',
+        burnerIndex: 0,
+        agentAddress: burner.address
+      })
+    ).toEqual({ type: WalletMessageType.PerpsMarkAgentApprovedResponse });
+    expect(Actions.perpsMarkAgentApproved).toHaveBeenCalledWith('pk', 0, burner.address);
+
+    const userAction = { type: 'withdraw3', destination: burner.address, amount: '5', time: 1 };
+    Actions.perpsSignUserAction.mockResolvedValueOnce({ signature: l1Res.signature });
+    expect(
+      await dispatch({
+        type: WalletMessageType.PerpsSignUserActionRequest,
+        accountPublicKey: 'pk',
+        burnerIndex: 0,
+        action: userAction,
+        credential: 'pw',
+        authPurpose: 'perps-withdraw'
+      })
+    ).toEqual({ type: WalletMessageType.PerpsSignUserActionResponse, result: { signature: l1Res.signature } });
+    expect(Actions.perpsSignUserAction).toHaveBeenCalledWith('pk', 0, userAction, {
+      credential: 'pw',
+      authPurpose: 'perps-withdraw'
+    });
+
+    const evmReq = { op: 'authorization', chainId: 42161, nonce: 0 };
+    Actions.perpsSignBurnerEvmOp.mockResolvedValueOnce({ op: 'authorization', signature: '0x01' });
+    expect(
+      await dispatch({
+        type: WalletMessageType.PerpsSignBurnerEvmOpRequest,
+        accountPublicKey: 'pk',
+        burnerIndex: 0,
+        request: evmReq
+      })
+    ).toEqual({
+      type: WalletMessageType.PerpsSignBurnerEvmOpResponse,
+      result: { op: 'authorization', signature: '0x01' }
+    });
+  });
+
+  it('dispatches all Predictions requests to Actions', async () => {
+    const burner = { index: 0, address: '0x1111111111111111111111111111111111111111', alias: 'Main', createdAt: 1 };
+    const ensureRes = { agentAddress: burner.address, alreadyApproved: true };
+    const l1Res = {
+      signature: { r: `0x${'11'.repeat(32)}`, s: `0x${'22'.repeat(32)}`, v: 27 },
+      nonce: 1,
+      rawHex: '0x01',
+      agentAddress: burner.address
+    };
+    const l1Action = { type: 'order', orders: [] };
+    const userAction = { type: 'withdraw3', destination: burner.address, amount: '5', time: 1 };
+    const evmReq = { op: 'authorization', chainId: 42161, nonce: 0 };
+    const discovered = [{ index: 0, activatedOnHyperCore: true }];
+    const previewed = [{ index: 0, address: burner.address }];
+
+    Actions.predictionsListBurners.mockResolvedValueOnce([burner]);
+    expect(await dispatch({ type: WalletMessageType.PredictionsListBurnersRequest, accountPublicKey: 'pk' })).toEqual({
+      type: WalletMessageType.PredictionsListBurnersResponse,
+      burners: [burner]
+    });
+
+    Actions.predictionsCreateBurner.mockResolvedValueOnce(burner);
+    expect(
+      await dispatch({ type: WalletMessageType.PredictionsCreateBurnerRequest, accountPublicKey: 'pk', alias: 'Main' })
+    ).toEqual({
+      type: WalletMessageType.PredictionsCreateBurnerResponse,
+      burner
+    });
+
+    Actions.predictionsRenameBurner.mockResolvedValueOnce([burner]);
+    expect(
+      await dispatch({
+        type: WalletMessageType.PredictionsRenameBurnerRequest,
+        accountPublicKey: 'pk',
+        burnerIndex: 0,
+        alias: 'Renamed'
+      })
+    ).toEqual({
+      type: WalletMessageType.PredictionsRenameBurnerResponse,
+      burners: [burner]
+    });
+
+    Actions.predictionsRestoreBurners.mockResolvedValueOnce([burner]);
+    expect(
+      await dispatch({ type: WalletMessageType.PredictionsRestoreBurnersRequest, accountPublicKey: 'pk', discovered })
+    ).toEqual({
+      type: WalletMessageType.PredictionsRestoreBurnersResponse,
+      burners: [burner]
+    });
+
+    Actions.predictionsPreviewBurnerAddresses.mockResolvedValueOnce(previewed);
+    expect(
+      await dispatch({
+        type: WalletMessageType.PredictionsPreviewBurnerAddressesRequest,
+        accountPublicKey: 'pk',
+        startIndex: 0,
+        count: 1
+      })
+    ).toEqual({
+      type: WalletMessageType.PredictionsPreviewBurnerAddressesResponse,
+      addresses: previewed
+    });
+
+    Actions.predictionsEnsureAgent.mockResolvedValueOnce(ensureRes);
+    expect(
+      await dispatch({
+        type: WalletMessageType.PredictionsEnsureAgentRequest,
+        accountPublicKey: 'pk',
+        burnerIndex: 0,
+        forceRotate: false
+      })
+    ).toEqual({
+      type: WalletMessageType.PredictionsEnsureAgentResponse,
+      result: ensureRes
+    });
+    expect(Actions.predictionsEnsureAgent).toHaveBeenCalledWith('pk', 0, { forceRotate: false });
+
+    Actions.predictionsMarkAgentApproved.mockResolvedValueOnce(undefined);
+    expect(
+      await dispatch({
+        type: WalletMessageType.PredictionsMarkAgentApprovedRequest,
+        accountPublicKey: 'pk',
+        burnerIndex: 0,
+        agentAddress: burner.address
+      })
+    ).toEqual({
+      type: WalletMessageType.PredictionsMarkAgentApprovedResponse
+    });
+    expect(Actions.predictionsMarkAgentApproved).toHaveBeenCalledWith('pk', 0, burner.address);
+
+    Actions.predictionsSignL1Action.mockResolvedValueOnce(l1Res);
+    expect(
+      await dispatch({
+        type: WalletMessageType.PredictionsSignL1ActionRequest,
+        accountPublicKey: 'pk',
+        burnerIndex: 0,
+        action: l1Action,
+        expiresAfter: 123
+      })
+    ).toEqual({
+      type: WalletMessageType.PredictionsSignL1ActionResponse,
+      result: l1Res
+    });
+    expect(Actions.predictionsSignL1Action).toHaveBeenCalledWith('pk', 0, l1Action, {
+      vaultAddress: undefined,
+      expiresAfter: 123
+    });
+
+    Actions.predictionsSignUserAction.mockResolvedValueOnce({ signature: l1Res.signature });
+    expect(
+      await dispatch({
+        type: WalletMessageType.PredictionsSignUserActionRequest,
+        accountPublicKey: 'pk',
+        burnerIndex: 0,
+        action: userAction,
+        credential: 'pw'
+      })
+    ).toEqual({
+      type: WalletMessageType.PredictionsSignUserActionResponse,
+      result: { signature: l1Res.signature }
+    });
+    expect(Actions.predictionsSignUserAction).toHaveBeenCalledWith('pk', 0, userAction, { credential: 'pw' });
+
+    Actions.predictionsSignBurnerEvmOp.mockResolvedValueOnce({ op: 'authorization', signature: '0x02' });
+    expect(
+      await dispatch({
+        type: WalletMessageType.PredictionsSignBurnerEvmOpRequest,
+        accountPublicKey: 'pk',
+        burnerIndex: 0,
+        request: evmReq
+      })
+    ).toEqual({
+      type: WalletMessageType.PredictionsSignBurnerEvmOpResponse,
+      result: { op: 'authorization', signature: '0x02' }
+    });
+  });
+
   it('GetAuthSecretKeyRequest returns the key from Actions', async () => {
     const res = await dispatch({
       type: WalletMessageType.GetAuthSecretKeyRequest,
       key: 'pk'
     });
     expect(res.key).toBe('secret-key');
+  });
+
+  it('forwards Red Packet secret staging, build create, and sync height requests to Actions', async () => {
+    const fb = [
+      {
+        link: {
+          packId: 'p1',
+          slotIndex: 1,
+          noteId: '0xn1',
+          faucetId: '0xf1',
+          amount: '10',
+          senderAccountId: '0xs1',
+          serialHex: '0x01',
+          digestHex: '0x02',
+          tag: 1,
+          createdAtBlock: 10,
+          reclaimHeight: 100
+        },
+        secretBase64: Buffer.alloc(32, 2).toString('base64')
+      }
+    ];
+    const stageRes = await dispatch({
+      type: WalletMessageType.StageEphemeralClaimSecretRequest,
+      txId: 'tx-1',
+      secretBase64: Buffer.alloc(32, 1).toString('base64'),
+      fallbackCandidates: fb
+    });
+    expect(Actions.stageEphemeralClaimSecret).toHaveBeenCalledWith('tx-1', Buffer.alloc(32, 1).toString('base64'), fb);
+    expect(stageRes.type).toBe(WalletMessageType.StageEphemeralClaimSecretResponse);
+
+    const mockCreated = {
+      txId: 'queued-packet-1',
+      packetRecord: { packId: 'p1' },
+      shareUrls: ['https://bread.miden.xyz/claim#v=1&p=test']
+    };
+    Actions.buildClaimPacketCreate.mockResolvedValueOnce(mockCreated);
+    const buildRes = await dispatch({
+      type: WalletMessageType.QueueClaimPacketCreateRequest,
+      options: { delegateTransaction: false },
+      input: {
+        accountId: 'acc',
+        faucetId: '0xf1',
+        totalAmount: '100',
+        slotCount: 1,
+        distribution: 'equal',
+        mode: 'group',
+        network: 'testnet',
+        blocksUntilExpiry: 0
+      }
+    });
+    expect(buildRes).toEqual({
+      type: WalletMessageType.QueueClaimPacketCreateResponse,
+      result: mockCreated
+    });
+    expect(Actions.buildClaimPacketCreate).toHaveBeenCalledWith(
+      expect.anything(),
+      { delegateTransaction: false },
+      expect.any(Function)
+    );
+
+    Actions.getClaimPacketSyncHeight.mockResolvedValueOnce(777);
+    const heightRes = await dispatch({
+      type: WalletMessageType.GetClaimPacketSyncHeightRequest
+    });
+    expect(heightRes).toEqual({
+      type: WalletMessageType.GetClaimPacketSyncHeightResponse,
+      syncHeight: 777
+    });
   });
 
   it('SetGuardianOperatorCommitmentRequest forwards to Actions', async () => {
@@ -1339,6 +1692,43 @@ describe('processRequest', () => {
     expect(Actions.deleteBackup).toHaveBeenCalledTimes(1);
     expect(Actions.refreshBackup).not.toHaveBeenCalled();
     expect(res).toEqual({ type: WalletMessageType.BackupDeleteProfileResponse, outcome: 'disabled' });
+  });
+
+  it('GetAlertsPublicKeyRequest returns the alerts identity public key', async () => {
+    Actions.getAlertsPublicKey.mockResolvedValueOnce('02deadbeef');
+    const res = await dispatch({ type: WalletMessageType.GetAlertsPublicKeyRequest });
+    expect(Actions.getAlertsPublicKey).toHaveBeenCalledTimes(1);
+    expect(res).toEqual({ type: WalletMessageType.GetAlertsPublicKeyResponse, publicKey: '02deadbeef' });
+  });
+
+  it('SignAlertsLoginRequest forwards challenge message to signAlertsLogin', async () => {
+    Actions.signAlertsLogin.mockResolvedValueOnce('sig_hex');
+    const res = await dispatch({
+      type: WalletMessageType.SignAlertsLoginRequest,
+      message: 'miden-alerts:login:n1:pk1'
+    });
+    expect(Actions.signAlertsLogin).toHaveBeenCalledWith('miden-alerts:login:n1:pk1');
+    expect(res).toEqual({ type: WalletMessageType.SignAlertsLoginResponse, signatureHex: 'sig_hex' });
+  });
+
+  it('routes GetAlertsE2eePublicKeyRequest and DecryptAlertEnvelopeRequest through Actions', async () => {
+    Actions.getAlertsE2eePublicKey.mockResolvedValueOnce('e2ee_pub_1');
+    expect(await dispatch({ type: WalletMessageType.GetAlertsE2eePublicKeyRequest })).toEqual({
+      type: WalletMessageType.GetAlertsE2eePublicKeyResponse,
+      publicKeyB64Url: 'e2ee_pub_1'
+    });
+
+    Actions.decryptAlertEnvelope.mockResolvedValueOnce({ route: '/perps/position/BTC?action=add-margin' });
+    const ctx = { profileId: 'p1', deviceId: 'd1', eventId: 'e1' };
+    expect(
+      await dispatch({ type: WalletMessageType.DecryptAlertEnvelopeRequest, envelopeB64Url: 'env', context: ctx })
+    ).toEqual({
+      type: WalletMessageType.DecryptAlertEnvelopeResponse,
+      payload: { route: '/perps/position/BTC?action=add-margin' }
+    });
+    expect(Actions.decryptAlertEnvelope.mock.calls).toEqual([
+      ['env', { profileId: 'p1', deviceId: 'd1', eventId: 'e1' }]
+    ]);
   });
 
   it('DAppGetAllSessionsRequest returns the sessions map', async () => {

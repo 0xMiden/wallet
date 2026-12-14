@@ -88,6 +88,23 @@ describe('miden-client-interface watchdog pauses', () => {
     }));
   };
 
+  it('blocks transaction execution in a read-only E2E build', async () => {
+    installSdkMocks(jest.fn());
+    const { proveWithFallback } = await import('./miden-client-interface');
+    const execute = jest.fn(async () => 'unexpected transaction');
+    jest.replaceProperty(process, 'env', {
+      ...process.env,
+      MIDEN_E2E_TEST: 'true',
+      MIDEN_E2E_NO_TRANSACTIONS: 'true'
+    });
+
+    await expect(proveWithFallback(execute, true, live)).rejects.toThrow('Transactions are disabled in this E2E build');
+    expect(execute).not.toHaveBeenCalled();
+    process.env.MIDEN_E2E_TEST = 'false';
+    await expect(proveWithFallback(execute, true, live)).resolves.toBe('unexpected transaction');
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
+
   it('pauses the watchdog for the duration of a keystore sign round-trip', async () => {
     const fakeClient = { terminate: jest.fn() };
     // Typed parameter so the assertion below can reach the wired keystore

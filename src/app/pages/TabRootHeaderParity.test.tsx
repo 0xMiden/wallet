@@ -51,8 +51,12 @@ jest.mock('lib/miden-chain/effective-endpoints', () => ({
   getEffectiveNetworkName: () => 'testnet'
 }));
 jest.mock('lib/woozie', () => ({
+  HistoryAction: { Push: 'pushstate', Replace: 'replacestate' },
+  goBack: jest.fn(),
+  listen: () => () => undefined,
+  createLocationState: () => ({ historyPosition: 0, href: '/history' }),
   navigate: jest.fn(),
-  useLocation: () => ({ pathname: '/history', hash: '', search: '' })
+  useLocation: () => ({ pathname: '/history', hash: '', search: '', historyPosition: 0 })
 }));
 
 const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;

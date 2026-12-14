@@ -24,7 +24,7 @@ const VisualCheck = () => {
         title={performanceTitle(result, t)}
         onDismiss={() => undefined}
       >
-        <PerformanceAnswer result={result} hidden={params.has('hidden')} />
+        <PerformanceAnswer result={result} />
       </AnswerCardShell>
     </main>
   );

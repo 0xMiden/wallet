@@ -44,6 +44,7 @@ import {
 } from './guards';
 import { reportOpenRelayJob } from './open-jobs';
 import { lowerAddress, lowerHash, sameHex } from './parse';
+import { createRelayRetrySeries, type RelayRetrySeries } from './retry';
 import type { RelayAccount, RelayJob, RelayJobRef, RelayResult, RelaySubmission } from './types';
 
 export type { RelayJobRef, RelayResult } from './types';
@@ -68,6 +69,11 @@ export const RELAY_RESUME_GRACE_SECONDS = 120;
  * caller that knows the earliest time of the POST does not trust `not-submitted` from then plus this time.
  */
 export const RELAY_FINAL_JOB_RETENTION_SECONDS = 24 * 60 * 60;
+/**
+ * An attempt after a wait or a retry asks for a new fee (`renewFee`) when the quote of the reviewed fee ends in less
+ * than this time. The relay refuses a quote after its end.
+ */
+export const RELAY_FEE_RENEW_MARGIN_SECONDS = 30;
 
 const EVEN_HEX = /^0x(?:[0-9a-fA-F]{2})*$/;
 const UINT256_LIMIT = 1n << 256n;
@@ -89,6 +95,14 @@ export interface RelaySubmitOptions {
    * submitter signs exactly this fee, on each attempt and each retry, and never a higher one by itself.
    */
   fee?: RelayReviewedFee;
+  /**
+   * `deduct` mode only: gives a new reviewed fee for the same calls. Before any attempt after a wait or retry, the
+   * submitter calls it when the quote of the current fee ends within `RELAY_FEE_RENEW_MARGIN_SECONDS` or names another
+   * sequence. The new fee replaces the current reviewed fee for the next attempt. A failure that can pass with time
+   * waits in the same retry series, and the account is read again before the next call; any other failure ends the
+   * submit.
+   */
+  renewFee?: () => Promise<RelayReviewedFee>;
 }
 
 export interface RelaySubmitterOptions {
@@ -297,15 +311,50 @@ export function createRelaySubmitter(options: RelaySubmitterOptions): RelaySubmi
     }
   }
 
-  /** After a POST that did not prove a refusal: read the job. Found: follow it. Else the outcome is not known. */
-  async function followUnknown(ref: RelayJobRef, cause: unknown): Promise<RelayResult> {
-    let job: RelayJob;
+  /** The job, or null when the read fails. */
+  async function readJobOrNull(ref: RelayJobRef): Promise<RelayJob | null> {
     try {
-      job = await readJob(ref);
+      return await readJob(ref);
     } catch {
-      throw new RelayUnknownOutcomeError(ref, cause);
+      return null;
     }
-    return followJob(ref, job);
+  }
+
+  /**
+   * POSTs a signed batch and follows its job. Only a refusal of the FIRST POST proves that the relay did not store the
+   * job: it throws `RefusedPost`. After a POST that did not prove a refusal, the submitter reads the job and follows it
+   * when it is found. Else, after a passing failure, it waits (`series`) and POSTs the SAME signed batch again. The
+   * relay answers a batch id that it knows with its job, and the batch has one Calibur nonce, so the batch can never
+   * execute two times. The submitter never signs again after such a POST. Any answer of a later POST that is not a job
+   * proves nothing either (the relay checks the deadline, the rate limit and the signature before it looks for a known
+   * id). When the series ends, the outcome is not known: `RelayUnknownOutcomeError`.
+   */
+  async function postAndFollow(
+    ref: RelayJobRef,
+    submission: RelaySubmission,
+    series: RelayRetrySeries
+  ): Promise<RelayResult> {
+    let first = true;
+    for (;;) {
+      let job: RelayJob;
+      try {
+        job = await postRelay(submission);
+        assertRelayJobMatches(job, ref.id);
+      } catch (error) {
+        if (first && relaySubmitFailure(error) === 'refused') {
+          if (error instanceof RelayApiError) throw new RefusedPost(error);
+          throw error;
+        }
+        first = false;
+        const found = await readJobOrNull(ref);
+        if (found !== null) return followJob(ref, found);
+        const delay = series.next(error);
+        if (delay === null) throw new RelayUnknownOutcomeError(ref, error);
+        await sleep(delay);
+        continue;
+      }
+      return followJob(ref, job);
+    }
   }
 
   /**
@@ -315,7 +364,8 @@ export function createRelaySubmitter(options: RelaySubmitterOptions): RelaySubmi
   async function attempt(
     calls: BatchCall[],
     account: RelayAccount,
-    submitOptions: RelaySubmitOptions
+    submitOptions: RelaySubmitOptions,
+    series: RelayRetrySeries
   ): Promise<RelayResult> {
     assertRelayAccountMatches(account, chain, address);
     const { fee } = submitOptions;
@@ -363,17 +413,8 @@ export function createRelaySubmitter(options: RelaySubmitterOptions): RelaySubmi
     };
     if (authorization !== undefined) submission.authorization = authorization;
     if (fee !== undefined) submission.quote = fee.quote;
-    let job: RelayJob;
-    try {
-      job = await postRelay(submission);
-      assertRelayJobMatches(job, digest);
-    } catch (error) {
-      // Only a refusal proves that the relay did not store the job. Else read it; never sign again.
-      if (relaySubmitFailure(error) === 'unknown') return followUnknown(ref, error);
-      if (error instanceof RelayApiError) throw new RefusedPost(error);
-      throw error;
-    }
-    return followJob(ref, job);
+    // Only a refusal proves that the relay did not store the job. Else read it; never sign again.
+    return postAndFollow(ref, submission, series);
   }
 
   /** A fresh account read for the `simulation_failed` check, or null when the read fails. */
@@ -385,26 +426,87 @@ export function createRelaySubmitter(options: RelaySubmitterOptions): RelaySubmi
     }
   }
 
-  /**
-   * One relay with its bounded retries. Each retry reads the account, runs the guards and `beforeSign`, and signs a
-   * new batch: after `stale_request`, after `simulation_failed` when the sequence changed, and once after `busy` when
-   * the open job is final.
-   */
-  async function relay(calls: BatchCall[], submitOptions: RelaySubmitOptions): Promise<RelayResult> {
-    let resignRetries = 0;
-    let busyWaited = false;
-    let account = await fetchAccount({ chainId, address });
+  /** `GET /v1/account`. After a passing failure it waits (`series`) and reads again. */
+  async function readAccount(series: RelayRetrySeries, onWait?: () => void): Promise<RelayAccount> {
     for (;;) {
       try {
-        return await attempt(calls, account, submitOptions);
+        return await fetchAccount({ chainId, address });
+      } catch (error) {
+        const delay = series.next(error);
+        if (delay === null) throw error;
+        onWait?.();
+        await sleep(delay);
+      }
+    }
+  }
+
+  /** True while the reviewed fee can pay a batch of `account`: its quote is for that sequence and does not end soon. */
+  function feeHolds(fee: RelayReviewedFee, account: RelayAccount): boolean {
+    return (
+      fee.quote.sequence === account.sequence && fee.quote.validUntil - RELAY_FEE_RENEW_MARGIN_SECONDS > now() / 1000
+    );
+  }
+
+  /**
+   * The options and the account of an attempt after a wait or retry. In `deduct` mode the reviewed fee is renewed
+   * (`renewFee`) when it no longer holds for `account`. A passing renewal failure waits in the same series, reads the
+   * account again (another batch of the address can land during the wait, and the next quote is for the sequence of
+   * that time) and checks the fee against it before it asks again. Without `renewFee` the attempt refuses an expired
+   * fee as before (`quote-expired`).
+   */
+  async function renewedOptions(
+    options: RelaySubmitOptions,
+    account: RelayAccount,
+    series: RelayRetrySeries
+  ): Promise<{ options: RelaySubmitOptions; account: RelayAccount }> {
+    const { fee, renewFee } = options;
+    let current = account;
+    for (;;) {
+      if (fee === undefined || renewFee === undefined || feeHolds(fee, current)) return { options, account: current };
+      try {
+        const renewed = await renewFee();
+        return { options: { ...options, fee: { ...renewed, token: relayFeeToken(renewed.token) } }, account: current };
+      } catch (error) {
+        const delay = series.next(error);
+        if (delay === null) throw error;
+        await sleep(delay);
+        current = await readAccount(series);
+      }
+    }
+  }
+
+  /**
+   * One relay with its bounded retries. Each retry reads the account, runs the guards and `beforeSign`, and signs a
+   * new batch: after `stale_request`, after `simulation_failed` when the sequence changed, once after `busy` when the
+   * open job is final, and after a passing refusal (`series`, with its backoff). A passing failure of an account read
+   * also waits and reads again. Before each retry, and before a first attempt whose account read waited, the fee is
+   * checked and renewed when it no longer holds (`renewedOptions`). All these waits, the ones of a renewal included,
+   * share one series of `RELAY_RETRY_ATTEMPTS` tries.
+   */
+  async function relay(calls: BatchCall[], submitOptions: RelaySubmitOptions): Promise<RelayResult> {
+    const series = createRelayRetrySeries();
+    let options = submitOptions;
+    let resignRetries = 0;
+    let busyWaited = false;
+    // The fee is checked before every attempt but a first one that no wait precedes: that one signs the reviewed fee.
+    let checkFee = false;
+    let account = await readAccount(series, () => {
+      checkFee = true;
+    });
+    for (;;) {
+      try {
+        if (checkFee) ({ options, account } = await renewedOptions(options, account, series));
+        return await attempt(calls, account, options, series);
       } catch (error) {
         if (!(error instanceof RefusedPost)) throw error;
+        // Every arm below that does not throw goes on to a retry with a new signature.
+        checkFee = true;
         const refusal = error.refusal;
         switch (refusal.code) {
           case 'stale_request':
             if (resignRetries >= MAX_STALE_RETRIES) throw refusal;
             resignRetries += 1;
-            account = await fetchAccount({ chainId, address });
+            account = await readAccount(series);
             break;
           case 'simulation_failed': {
             if (resignRetries >= MAX_STALE_RETRIES) throw refusal;
@@ -416,16 +518,31 @@ export function createRelaySubmitter(options: RelaySubmitterOptions): RelaySubmi
             break;
           }
           case 'busy':
-            if (busyWaited || refusal.id === undefined) throw refusal;
-            busyWaited = true;
-            await waitForOpenJob(refusal.id, refusal);
-            account = await fetchAccount({ chainId, address });
+            if (!busyWaited && refusal.id !== undefined) {
+              busyWaited = true;
+              await waitForOpenJob(refusal.id, refusal);
+              account = await readAccount(series);
+              break;
+            }
+            account = await afterPassingRefusal(refusal, series);
             break;
           default:
-            throw refusal;
+            account = await afterPassingRefusal(refusal, series);
+            break;
         }
       }
     }
+  }
+
+  /**
+   * The wait after a refusal of the relay (no job was stored) and a fresh account read. A refusal that cannot pass with
+   * time, or the end of the series, gives the refusal to the caller.
+   */
+  async function afterPassingRefusal(refusal: RelayApiError, series: RelayRetrySeries): Promise<RelayAccount> {
+    const delay = series.next(refusal);
+    if (delay === null) throw refusal;
+    await sleep(delay);
+    return readAccount(series);
   }
 
   // One relay at a time per submitter: two batches of one address would read the same sequence.

@@ -91,10 +91,3 @@ test('draws token amounts when no token has a USD price', async ({ page }, info)
   await expect(card).toContainText('These tokens have no USD price, so amounts are shown instead.');
   await capture(page, info, 'testnet');
 });
-
-test('masks every figure and the chart while balances are hidden', async ({ page }, info) => {
-  const card = await open(page, 'case=prev_month&hidden');
-  await expect(card).not.toContainText('$');
-  await expect(page.getByTestId('command-ai-performance-chart')).toHaveCount(0);
-  await capture(page, info, 'prev_month-hidden');
-});

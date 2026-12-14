@@ -19,12 +19,10 @@ import { DISPLAY_QUOTE_MAX_AGE_MS } from 'lib/prices/display-feed';
 export function CommandAssets({
   assets,
   prices,
-  hidden,
   current
 }: {
   assets: readonly TokenBalanceData[];
   prices: TokenPrices;
-  hidden: boolean;
   current: boolean;
 }): React.ReactElement {
   const { t } = useTranslation();
@@ -69,7 +67,7 @@ export function CommandAssets({
           {matchingAssets.map(asset => {
             const quote = tokenQuote(prices, asset.tokenId, asset.metadata.symbol);
             const known = hasKnownScale(asset.metadata);
-            const baseUnits = !hidden && current && known ? asset.balanceBaseUnits : undefined;
+            const baseUnits = current && known ? asset.balanceBaseUnits : undefined;
             const quantity =
               typeof baseUnits === 'string' && baseUnits.length > 0 && !/[^0-9]/.test(baseUnits)
                 ? BigInt(baseUnits)
@@ -91,28 +89,24 @@ export function CommandAssets({
                 avatar={<TokenLogo faucetId={asset.tokenId} size="lg" />}
                 title={asset.metadata.name || asset.metadata.symbol}
                 subtitle={
-                  hidden
-                    ? t('commandMaskedBalance')
-                    : !current
-                      ? t('commandBalanceUnavailable')
-                      : !known
-                        ? t('assetValueUnknownScale')
-                        : quantity === undefined
-                          ? t('commandBalanceUnavailable')
-                          : `${formatAmountDisplay(quantity, {
-                              ...displayOptions,
-                              decimals: asset.metadata.decimals,
-                              rounding: 'down'
-                            })} ${asset.metadata.symbol}`
+                  !current
+                    ? t('commandBalanceUnavailable')
+                    : !known
+                      ? t('assetValueUnknownScale')
+                      : quantity === undefined
+                        ? t('commandBalanceUnavailable')
+                        : `${formatAmountDisplay(quantity, {
+                            ...displayOptions,
+                            decimals: asset.metadata.decimals,
+                            rounding: 'down'
+                          })} ${asset.metadata.symbol}`
                 }
                 value={
-                  hidden
-                    ? t('commandMaskedBalance')
-                    : !current
-                      ? t('commandBalanceUnavailable')
-                      : available
-                        ? `${formatAmountDisplay(asset.balance * quote.price, displayOptions)} USD`
-                        : t('commandPriceUnavailable')
+                  !current
+                    ? t('commandBalanceUnavailable')
+                    : available
+                      ? `${formatAmountDisplay(asset.balance * quote.price, displayOptions)} USD`
+                      : t('commandPriceUnavailable')
                 }
               />
             );

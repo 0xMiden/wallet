@@ -485,7 +485,7 @@ export async function fundSwapDevices(options: {
 /** The card of `noteId` on the Pending list (`PendingActivityCard`). */
 export function pendingCard(wallet: GuardianAwareWalletPage, noteId: string): Locator {
   const row = wallet.page.locator(`[data-testid="pending-activity-row"][data-entry-key="${noteId}"]`);
-  return wallet.page.locator('article').filter({ has: row });
+  return wallet.page.getByTestId('activity-page').locator('article').filter({ has: row });
 }
 
 /** Press Accept on the card of `noteId`: the user accepts the transfer by hand. */
@@ -556,7 +556,16 @@ export async function placeSwapOrder(
 
   await footer.getByTestId('swap-review-submit').click();
   const headline = `Swap ${options.payAmount} ${pair.offer.symbol} for about ${options.receiveAmount} ${pair.request.symbol}`;
-  await expect(workbench.getByText(headline, { exact: true })).toHaveCount(1);
+  const publicHeadline = workbench.getByText(headline, { exact: true });
+  const orderType = workbench.getByTestId('swap-order-type-row');
+  await expect(orderType.or(publicHeadline).first()).toBeVisible();
+  if (await orderType.isVisible()) {
+    await orderType.click();
+    const drawer = page.getByTestId('transfer-type-drawer');
+    await drawer.getByTestId('transfer-type-public').click();
+    await drawer.getByTestId('transfer-type-done').click();
+  }
+  await expect(publicHeadline).toHaveCount(1);
   // The expiry row is collapsed: its presets exist only once it is open.
   await page.getByTestId('swap-expiry-row').locator('button[aria-expanded]').click();
   const preset = page.getByTestId(`swap-expiry-preset-${options.expiry}`);
@@ -836,10 +845,11 @@ export class PeerPaybackWatch {
     const { notes } = await readSyncNotes(this.wallet);
     const seen = await readSeenNoteIds(this.wallet);
     const ledger = await readSwapLedger(this.wallet);
+    const activity = page.getByTestId('activity-page');
     const listLive = pendingListRendered({
       url: page.url(),
-      viewButtons: await page.getByTestId('activity-view-button').count(),
-      loadingBars: await page.locator(PENDING_LOADING_BAR).count()
+      viewButtons: await activity.getByTestId('activity-view-button').count(),
+      loadingBars: await activity.locator(PENDING_LOADING_BAR).count()
     });
     const nowSeconds = Math.floor(Date.now() / 1000);
     this.samples += 1;
@@ -848,7 +858,7 @@ export class PeerPaybackWatch {
       if (!this.observed.has(note.id)) this.observed.set(note.id, note);
       const listed =
         listLive &&
-        (await page.locator(`[data-testid="pending-activity-row"][data-entry-key="${note.id}"]`).count()) > 0;
+        (await activity.locator(`[data-testid="pending-activity-row"][data-entry-key="${note.id}"]`).count()) > 0;
       if (listed && this.firstListedAt[note.id] === undefined) this.firstListedAt[note.id] = nowSeconds;
       const verdict = judgePaybackSample({
         note,

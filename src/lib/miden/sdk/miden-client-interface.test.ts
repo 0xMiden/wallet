@@ -1696,6 +1696,89 @@ describe('MidenClientInterface', () => {
     expect(buildPswapCreateRequest.mock.calls[0][4]).toBe(600);
   });
 
+  it.each([
+    ['a private order', 'private', 0],
+    ['a public order', 'public', 1],
+    ['a row without a type', undefined, 1]
+  ])('builds %s note with a public payback', async (_label, noteType, orderType) => {
+    const staged = stagedExecuteRequest();
+    // The built request names one readable PSWAP note: a private order is refused before its execute without one.
+    const readableOrderNote = {
+      recipient: () => ({ script: () => ({ root: () => ({ toHex: () => 'pswap-root' }) }) }),
+      serialize: () => new Uint8Array([1, 2, 3])
+    };
+    mockStagedSdk(
+      { NoteScript: { pswap: () => ({ root: () => ({ toHex: () => 'pswap-root' }) }) } },
+      {
+        buildPswapCreateRequest: jest.fn(() => ({
+          kind: 'pswap',
+          serialize: () => new Uint8Array([4]),
+          expectedOutputOwnNotes: () => [readableOrderNote]
+        }))
+      }
+    );
+    const { MidenClientInterface } = await import('./miden-client-interface');
+    const newPswapCreateTransactionRequest = jest.fn(() => ({ serialize: () => new Uint8Array([3]) }));
+    const client = MidenClientInterface.fromClient(
+      buildFakeMidenClient({
+        transactions: { executeRequest: staged.executeRequest },
+        __inner: { newPswapCreateTransactionRequest }
+      }) as any,
+      'testnet'
+    );
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+    try {
+      await client.swapTransaction({
+        accountId: 'acc-id',
+        faucetId: 'offered-faucet',
+        amount: 10n,
+        type: 'swap',
+        ...(noteType === undefined ? {} : { noteType }),
+        extraInputs: { requestedFaucetId: 'wanted-faucet', requestedAmount: 20n }
+      } as any);
+    } finally {
+      warn.mockRestore();
+    }
+
+    expect(newPswapCreateTransactionRequest).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      10n,
+      expect.anything(),
+      20n,
+      orderType,
+      1
+    );
+  });
+
+  it('refuses a swap row whose note type it cannot read, before any request exists', async () => {
+    const staged = stagedExecuteRequest();
+    mockStagedSdk();
+    const { MidenClientInterface } = await import('./miden-client-interface');
+    const newPswapCreateTransactionRequest = jest.fn();
+    const client = MidenClientInterface.fromClient(
+      buildFakeMidenClient({
+        transactions: { executeRequest: staged.executeRequest },
+        __inner: { newPswapCreateTransactionRequest }
+      }) as any,
+      'testnet'
+    );
+
+    await expect(
+      client.swapTransaction({
+        accountId: 'acc-id',
+        faucetId: 'offered-faucet',
+        amount: 10n,
+        type: 'swap',
+        noteType: 'secret',
+        extraInputs: { requestedFaucetId: 'wanted-faucet', requestedAmount: 20n }
+      } as any)
+    ).rejects.toThrow();
+    expect(newPswapCreateTransactionRequest).not.toHaveBeenCalled();
+    expect(staged.executeRequest).not.toHaveBeenCalled();
+  });
+
   // `newTransaction` (dApp custom transactions + the Agglayer bridged-send) is
   // staged for the same reason the send path is: so a failure at or after submit
   // cannot be retried into a second broadcast of the same request.
@@ -4564,6 +4647,81 @@ describe('MidenClientInterface', () => {
       expect(staged.submit).not.toHaveBeenCalled();
     });
 
+    // The solver gets a private order only from its note bytes, so a private order whose bytes cannot be read, or can
+    // never be posted, is refused before the execute.
+    const unreadableOrderNote = () => ({
+      ...builtOrderNote(),
+      serialize: () => {
+        throw new Error('note cannot serialize');
+      }
+    });
+    const orderNoteOfSize = (size: number) => ({ ...builtOrderNote(), serialize: () => new Uint8Array(size) });
+
+    it.each([
+      ['whose order note cannot be read', unreadableOrderNote],
+      ['whose order note is longer than the solver accepts', () => orderNoteOfSize(4097)]
+    ])('a private swap %s is refused before the execute', async (_label, orderNote) => {
+      const staged = stagedExecuteRequest();
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      const client = await swapClientWithBuiltRequest(
+        staged.executeRequest,
+        jest.fn(() => [orderNote()])
+      );
+      const { hasErrorBeforeSubmit } = await import('./sdk-error-code');
+
+      let rejection: unknown;
+      try {
+        rejection = await client
+          .swapTransaction({ ...swapTx, noteType: 'private' } as any)
+          .catch((caught: unknown) => caught);
+      } finally {
+        warn.mockRestore();
+      }
+      expect(staged.executeRequest).not.toHaveBeenCalled();
+      expect(staged.submit).not.toHaveBeenCalled();
+      expect(rejection).toBeInstanceOf(Error);
+      expect(hasErrorBeforeSubmit(rejection)).toBe(true);
+    });
+
+    // The refusal recurs on every build, so a delegated attempt must not fall back to a local prover and build again.
+    it('a delegated private swap whose order note cannot be read builds once and does not fall back', async () => {
+      const staged = stagedExecuteRequest();
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      const ownNotes = jest.fn(() => [unreadableOrderNote()]);
+      const client = await swapClientWithBuiltRequest(staged.executeRequest, ownNotes);
+      const { hasErrorBeforeSubmit } = await import('./sdk-error-code');
+
+      let rejection: unknown;
+      try {
+        rejection = await client
+          .swapTransaction({ ...swapTx, noteType: 'private', delegateTransaction: true } as any)
+          .catch((caught: unknown) => caught);
+      } finally {
+        warn.mockRestore();
+      }
+      expect(ownNotes).toHaveBeenCalledTimes(1);
+      expect(staged.executeRequest).not.toHaveBeenCalled();
+      expect(hasErrorBeforeSubmit(rejection)).toBe(true);
+    });
+
+    it('a public swap whose order note cannot be read still executes', async () => {
+      const staged = stagedExecuteRequest();
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      const client = await swapClientWithBuiltRequest(
+        staged.executeRequest,
+        jest.fn(() => [unreadableOrderNote()])
+      );
+
+      try {
+        await client.swapTransaction({ ...swapTx, noteType: 'public' } as any);
+      } finally {
+        warn.mockRestore();
+      }
+
+      expect(staged.executeRequest).toHaveBeenCalledTimes(1);
+      expect(staged.submit).toHaveBeenCalledTimes(1);
+    });
+
     // A single-key swap saves no request, so the attempt's stamp is where a landing without the result finds its order.
     it('a swap stamps submitting with the order its built request names, before it submits', async () => {
       const staged = stagedExecuteRequest();
@@ -4578,7 +4736,8 @@ describe('MidenClientInterface', () => {
       jest.dontMock('./miden-client');
       const client = await swapClientWithBuiltRequest(
         staged.executeRequest,
-        jest.fn(() => [builtOrderNote()])
+        // A single-key order's note reaches the row only through this stamp, and the solver post reads only the row.
+        jest.fn(() => [{ ...builtOrderNote(), serialize: () => new Uint8Array([1, 2, 3]) }])
       );
       const { withWasmClientLock } = await import('./miden-client');
 
@@ -4588,7 +4747,8 @@ describe('MidenClientInterface', () => {
         evidence: expect.objectContaining({
           transactionId: 'tx-hex',
           orderId: '42',
-          orderNoteId: BUILT_ORDER_NOTE.toLowerCase()
+          orderNoteId: BUILT_ORDER_NOTE.toLowerCase(),
+          orderNoteB64: 'AQID'
         })
       });
       expect(calls.indexOf('stamp:submitting')).toBeLessThan(calls.indexOf('submit'));
@@ -6223,6 +6383,160 @@ describe('MidenClientInterface', () => {
     expect(jest.isMockFunction(performance.now)).toBe(false);
     expect(jest.isMockFunction(Math.random)).toBe(false);
     expect(jest.isMockFunction(console.warn)).toBe(false);
+  });
+
+  it('buildClaimPacketCreateRequest reads sync height and delegates to buildCreateRedPacketRequest', async () => {
+    const buildCreate = jest.fn(async (params: any) => ({
+      requestBytes: new Uint8Array([9, 8, 7]),
+      approvedOutputNoteIds: ['0xn0'],
+      packetRecord: {
+        packId: 'pack-iface',
+        createdAtBlock: params.createdAtBlock,
+        reclaimHeight: params.reclaimHeight
+      },
+      secretBundle: { packId: 'pack-iface' },
+      shareUrls: ['https://bread.miden.xyz/claim#v=1&p=iface']
+    }));
+
+    await jest.isolateModulesAsync(async () => {
+      jest.doMock('lib/miden/claim-links/lifecycle', () => ({
+        buildConsumeClaimRequestFromLink: jest.fn(),
+        buildCreateRedPacketRequest: buildCreate
+      }));
+      const { MidenClientInterface } = await import('./miden-client-interface');
+      const fake = buildFakeMidenClient({ getSyncHeight: jest.fn(async () => 400) });
+      const client = await MidenClientInterface.fromClient(fake as any, 'testnet');
+      const res = await client.buildClaimPacketCreateRequest({
+        accountId: 'acc-1',
+        faucetId: '0xf1',
+        totalAmount: '500',
+        feeDustFaucetId: '0xdust',
+        feeDustPerSlot: '250',
+        slotCount: 2,
+        distribution: 'equal',
+        mode: 'group',
+        network: 'testnet',
+        blocksUntilExpiry: 120
+      });
+      expect(res.requestBytes).toEqual(new Uint8Array([9, 8, 7]));
+      expect(buildCreate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          createdAtBlock: 400,
+          reclaimHeight: 520,
+          totalAmount: 500n,
+          feeDustPerSlot: 250n
+        })
+      );
+      expect(buildCreate.mock.calls[0]?.[0]).not.toHaveProperty('baseUrl');
+    });
+  });
+
+  it('buildClaimPacketConsumeRequest frees temporary RpcClient on failure and rethrows WASM traps from notes.get', async () => {
+    const freeRpc = jest.fn();
+    await jest.isolateModulesAsync(async () => {
+      jest.doMock('@miden-sdk/miden-sdk/lazy', () => ({
+        ...jest.requireActual('@miden-sdk/miden-sdk/lazy'),
+        RpcClient: jest.fn(() => ({ free: freeRpc })),
+        Endpoint: jest.fn((url: string) => ({ url }))
+      }));
+      jest.doMock('lib/miden/claim-links/transport', () => ({
+        reconstructPacketSlotForReclaim: jest.fn(async () => ({ noteId: '0xn0' })),
+        importReconstructedPacketNote: jest.fn(async () => {
+          throw new Error('rpc import failed');
+        })
+      }));
+      jest.doMock('lib/miden/claim-links/lifecycle', () => ({
+        buildConsumeClaimRequestFromLink: jest.fn(),
+        buildCreateRedPacketRequest: jest.fn()
+      }));
+
+      const { MidenClientInterface } = await import('./miden-client-interface');
+      const fake = buildFakeMidenClient({
+        notes: { get: jest.fn(async () => null) }
+      });
+      const client = await MidenClientInterface.fromClient(fake as any, 'testnet');
+      await expect(
+        client.buildClaimPacketConsumeRequest(
+          'acc-1',
+          [
+            {
+              packId: 'p1',
+              slotIndex: 0,
+              noteId: '0xn0',
+              faucetId: '0xf1',
+              amount: '10',
+              senderAccountId: '0xs1',
+              serialHex: '0x01',
+              digestHex: '0x02',
+              tag: 1,
+              createdAtBlock: 10,
+              reclaimHeight: 100
+            }
+          ],
+          new Uint8Array(32).fill(1)
+        )
+      ).rejects.toThrow('rpc import failed');
+      expect(freeRpc).toHaveBeenCalledTimes(1);
+
+      const trapClient = await MidenClientInterface.fromClient(
+        buildFakeMidenClient({
+          notes: {
+            get: jest.fn(async () => {
+              throw new WebAssembly.RuntimeError('unreachable');
+            })
+          }
+        }) as any,
+        'testnet'
+      );
+      await expect(
+        trapClient.buildClaimPacketConsumeRequest(
+          'acc-1',
+          [
+            {
+              packId: 'p1',
+              slotIndex: 0,
+              noteId: '0xn0',
+              faucetId: '0xf1',
+              amount: '10',
+              senderAccountId: '0xs1',
+              serialHex: '0x01',
+              digestHex: '0x02',
+              tag: 1,
+              createdAtBlock: 10,
+              reclaimHeight: 100
+            }
+          ],
+          new Uint8Array(32).fill(1)
+        )
+      ).rejects.toThrow(WebAssembly.RuntimeError);
+      expect(freeRpc).toHaveBeenCalledTimes(2);
+
+      freeRpc.mockImplementationOnce(() => {
+        throw new Error('rpc free trap');
+      });
+      await expect(
+        trapClient.buildClaimPacketConsumeRequest(
+          'acc-1',
+          [
+            {
+              packId: 'p1',
+              slotIndex: 0,
+              noteId: '0xn0',
+              faucetId: '0xf1',
+              amount: '10',
+              senderAccountId: '0xs1',
+              serialHex: '0x01',
+              digestHex: '0x02',
+              tag: 1,
+              createdAtBlock: 10,
+              reclaimHeight: 100
+            }
+          ],
+          new Uint8Array(32).fill(1)
+        )
+      ).rejects.toThrow(WebAssembly.RuntimeError);
+      expect(freeRpc).toHaveBeenCalledTimes(3);
+    });
   });
 });
 

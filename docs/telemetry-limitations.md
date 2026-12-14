@@ -578,7 +578,7 @@ Added for #1969. Read before drawing a conclusion from `*_visit` events.
 | 1 | overview | initial | 6.2 s | First destination after the wallet became usable |
 | 2 | send | home_actions | 14.8 s | Reached through a Home action |
 | 3 | overview | back | 2.1 s | Revisit counted as a new visit |
-| 4 | activity | bottom_nav | 9.0 s | Opened Activity from the bottom navigation |
+| 4 | activity | home_actions | 9.0 s | Opened Activity from the Home topbar action |
 
 The report orders and times screens only. It says nothing about whether a send was completed.
 
@@ -588,9 +588,9 @@ The bottom navigation, Home actions and Receive funding tile report exposure whe
 
 ## Send and Funding step progression
 
-Added for #1969 (Slice 3). `send_step` and `fund_step` trace closed steps inside Send (`select_recipient`, `select_amount`, `select_route`, `review`, `submitting`) and Funding (`connect_wallet`, `select_amount`, `select_route`, `review`, `submitting`, `status`):
+Added for #1969 (Slice 3). `send_step` and `fund_step` trace closed steps inside Send (`select_recipient`, `select_amount`, `select_route`, `review`, `submitting`) and Funding (`select_amount`, `select_route`, `review`, `submitting`, `status`):
 
 - **Dwell pauses while hidden.** `durationMs` counts active foreground time only (`document.visibilityState !== 'hidden'`), not background idle intervals.
 - **Abrupt closes are incomplete or missing.** A non-persisted `pagehide` teardown emits the active step with `stepAction: 'leave'` and `complete: false`, while a persisted BFCache suspend pauses dwell without ending the step, and a hard process kill before listeners flush loses the in-flight step.
 - **Repeated blocked presses start at two and cap per visit.** `recordActionWithoutProgress()` ignores the first non-progressing trigger on a step visit, emits `repeat` from the second onward without resetting visible dwell time, and caps repeats at 3 per step visit (and 40 total step events per attempt). Disabled native HTML buttons prevent DOM click dispatch unless keyboard submit or validation guards are reached.
-- **Retries and follow-up attempts isolate `flowId`.** Cancelling or failing one attempt ends that `flowId`; retrying submission or starting another attempt mints a fresh `flowId` while sharing the run's ephemeral `runId`. For a completed Funding deposit, `fund_ended` records deposit acceptance while the optional post-acceptance `status` screen stays paired to that completed `flowId` until closed.
+- **Retries and follow-up attempts isolate `flowId`.** Cancelling or failing one attempt ends that `flowId`; retrying submission or starting another attempt mints a fresh `flowId` while sharing the run's ephemeral `runId`. For a relay deposit, `fund_ended` records transfer acceptance while the optional `status` screen stays paired to the completed `flowId` until closed. For a NEAR Intents deposit, it records that the wallet saved the deposit address and its tracking row.

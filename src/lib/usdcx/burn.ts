@@ -37,6 +37,7 @@ import { initiateBridgedSendTransaction } from 'lib/miden/transaction/initiate';
 import { getNativeAssetId } from 'lib/miden-chain/native-asset';
 import { withRpcTimeout } from 'lib/miden-chain/rpc-timeout';
 import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
+import { awaitWithAbort, throwIfAborted } from 'lib/shared/abort';
 
 import {
   getUsdcxDestination,
@@ -116,9 +117,18 @@ export async function initiateUsdcxBurn(args: {
   spendingLimitAuthorization?: SpendingLimitAuthorization;
   operation?: BridgeOperationInput;
   checks?: Pick<SubmissionChecks, 'readCurrent' | 'now'>;
+  signal?: AbortSignal;
 }): Promise<string> {
-  const { senderPublicKey, faucetId, amount, destinationAddress, destinationChainId, spendingLimitAuthorization } =
-    args;
+  const {
+    senderPublicKey,
+    faucetId,
+    amount,
+    destinationAddress,
+    destinationChainId,
+    spendingLimitAuthorization,
+    signal
+  } = args;
+  throwIfAborted(signal);
   const reviewed = args.networkFeeBudget;
   const networkFeeBudget = reviewed && {
     faucetId: reviewed.faucetId,
@@ -128,13 +138,13 @@ export async function initiateUsdcxBurn(args: {
   const operation = args.operation && structuredClone(args.operation);
   const originalScope = captureBridgeWalletScope();
   if (operation) {
-    const existing = await findAdmittedBridgeOperation(operation);
+    const existing = await awaitWithAbort(findAdmittedBridgeOperation(operation), signal);
     if (existing) return existing.id;
   }
   const assertCurrent = async () => {
     if (!operation) return;
     if (!args.checks) throw new Error('Circle live review unavailable');
-    const live = await args.checks.readCurrent();
+    const live = await awaitWithAbort(args.checks.readCurrent(), signal);
     const { route } = operation.review;
     const current = getBridgeConfigSnapshot();
     const chain = route.recovery.config.supportedEvmChains[route.destination.network];
@@ -159,28 +169,36 @@ export async function initiateUsdcxBurn(args: {
   await assertCurrent();
   const destination = getUsdcxDestination(destinationChainId);
   // Resolve the native asset so the checks below read a known faucet id.
-  await getNativeAssetId();
+  await awaitWithAbort(getNativeAssetId(), signal);
   if (!isCurrentUsdcxFeeBudget(networkFeeBudget)) throw new UsdcxBurnError('usdcxBurnFeeUnavailable');
   const { domain } = destination;
   const smallBurn = amount < USDCX_BURN_CHECK_THRESHOLD;
-  const minimum = await readUsdcxMinimumBurn({ requireProof: smallBurn });
+  const minimum = await awaitWithAbort(readUsdcxMinimumBurn({ requireProof: smallBurn }), signal);
   validateUsdcxWithdrawal(faucetId, destinationChainId, amount, minimum);
   await assertCurrent();
   if (operation) {
     const { review } = operation;
-    const fresh = await quoteXReserveWithdrawal({ route: review.route, amount: review.amount, ...review.accounts });
+    const fresh = await awaitWithAbort(
+      quoteXReserveWithdrawal({ route: review.route, amount: review.amount, ...review.accounts }),
+      signal
+    );
     if (!review.quote || fresh.received !== review.quote.received || fresh.fee !== review.quote.fee)
       throw new Error('Circle withdrawal estimate changed');
   } else if (smallBurn && (domain === ARBITRUM_CIRCLE_DOMAIN || domain === BASE_CIRCLE_DOMAIN)) {
     try {
-      await readXReserveWithdrawalQuote({
-        amount,
-        faucetId,
-        midenAccount: senderPublicKey,
-        evmAddress: destinationAddress,
-        destination
-      });
-    } catch {
+      await awaitWithAbort(
+        readXReserveWithdrawalQuote({
+          amount,
+          faucetId,
+          midenAccount: senderPublicKey,
+          evmAddress: destinationAddress,
+          destination
+        }),
+        signal
+      );
+    } catch (err) {
+      throwIfAborted(signal);
+      if (err instanceof Error && err.name === 'AbortError') throw err;
       throw new UsdcxBurnError('usdcxPayoutQuoteUnavailable');
     }
     const current = getUsdcxDestination(destinationChainId);
@@ -191,6 +209,7 @@ export async function initiateUsdcxBurn(args: {
   if (!isCurrentUsdcxFeeBudget(networkFeeBudget)) throw new UsdcxBurnError('usdcxBurnFeeUnavailable');
   const built = buildUsdcxBurnRequest(senderPublicKey, amount, destinationAddress, domain);
   const faucetBech32 = getBech32AddressFromAccountId(accountRefToSdk(requireUsdcxFaucetId()));
+  throwIfAborted(signal);
   return initiateBridgedSendTransaction(
     senderPublicKey,
     amount,
