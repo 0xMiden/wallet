@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.19.3 (TBD)
+
+- [FEAT][all] Show the number of previous sends and a "Last sent" badge on Send's recent recipients.
+
 ## 1.19.2 (TBD)
 
 - [FEAT][all] Route Perps and Predictions deposits through the standard transaction progress and confirmation screen until funds credit on Hyperliquid and refresh the wallet balance.
@@ -41,7 +45,6 @@
 - [CHANGE][ci] Cover One Click response handling and Predictions funding recovery edge cases.
 - [FEAT][all] Add native Hyperliquid HIP-4 prediction markets trading with deterministic multi-burner addresses, binary/multi-outcome/scalar markets, Simple/Pro order book and charts, NEAR Intents and CCTP funding rails, Close-Only Safe Mode, and remote kill-switch/geo-gating.
 - [FEAT][all] Add native Hyperliquid perpetual futures trading with deterministic multi-burner addresses, Simple/Pro charts, funding rails, and Close-Only Safe Mode.
-- [FEAT][all] Show the number of previous sends and a "Last sent" badge on Send's recent recipients.
 - [FIX][all] Retry the startup eligibility check once after reconnecting so Swap and Earn can recover from an offline launch.
 - [FIX][all] Fix gas estimates for relay authorizations with leading zeros in their signatures.
 - [CHANGE][all] Distinguish the recorded xReserve and CCTP routes in USDCx deposit failure diagnostics.

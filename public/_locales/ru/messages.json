@@ -3148,16 +3148,16 @@
     "englishSource": "Recent"
   },
   "recentRecipientLastSent": {
-    "message": "Last sent",
-    "englishSource": "(untranslated)"
+    "message": "Последняя отправка",
+    "englishSource": "Last sent"
   },
   "recentRecipientSendCountOne": {
-    "message": "1 previous send",
-    "englishSource": "(untranslated)"
+    "message": "1 предыдущая отправка",
+    "englishSource": "1 previous send"
   },
   "recentRecipientSendCountPlural": {
-    "message": "$sends$ previous sends",
-    "englishSource": "(untranslated)",
+    "message": "Предыдущих отправок: $sends$",
+    "englishSource": "$sends$ previous sends",
     "placeholders": {
       "sends": {
         "content": "$1"
