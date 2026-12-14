@@ -990,6 +990,8 @@ describe('transactions utilities', () => {
       expect(mockQueueOutgoingTransaction).not.toHaveBeenCalled();
 
       const liveController = new AbortController();
+      const onRowCommitting = jest.fn();
+      const beforeCommit = jest.fn();
       await initiateEarnDepositTransaction(
         'account-a',
         10n,
@@ -1004,12 +1006,41 @@ describe('transactions utilities', () => {
         undefined,
         undefined,
         undefined,
-        liveController.signal
+        liveController.signal,
+        onRowCommitting,
+        beforeCommit
       );
-      const beforeInsert = mockQueueOutgoingTransaction.mock.calls.at(-1)?.[4];
-      expect(typeof beforeInsert).toBe('function');
-      liveController.abort();
-      await expect(beforeInsert?.()).rejects.toMatchObject({ name: 'AbortError' });
+      const lastCall = mockQueueOutgoingTransaction.mock.calls.at(-1);
+      expect(lastCall?.[4]).toBeUndefined();
+      expect(lastCall?.[5]).toEqual({
+        signal: liveController.signal,
+        beforeCommit,
+        onRowCommitting
+      });
+
+      const queueAbortController = new AbortController();
+      mockQueueOutgoingTransaction.mockImplementationOnce(async () => {
+        queueAbortController.abort();
+        throw new Error('commit failed');
+      });
+      await expect(
+        initiateEarnDepositTransaction(
+          'account-a',
+          10n,
+          '0xrecipient',
+          'market-a',
+          'faucet-a',
+          { recipientId: 'account-b', noteType: NoteTypeEnum.Public, recallBlocks: 10 },
+          true,
+          new Uint8Array([1, 2, 3]),
+          '0xbuilt',
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          queueAbortController.signal
+        )
+      ).rejects.toMatchObject({ name: 'AbortError' });
     });
   });
 

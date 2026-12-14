@@ -435,5 +435,71 @@ describe('epoch id encoding (ifHextoBech32)', () => {
         onRowCreated: jest.fn()
       })
     ).resolves.toEqual({ success: false });
+
+    // Forwards onRowCommitting and beforeCommit into initiateEarnDepositTransaction.
+    const onRowCommitting = jest.fn();
+    const beforeCommit = jest.fn();
+    await expect(
+      createEarnP2IDENote({
+        senderAccountId: 'mlcl1sender',
+        faucetId: '0xfaucet',
+        amount: '250',
+        allocatorId: '0xallocator',
+        recallBlocks: 5_000,
+        bindingAttachmentFelts: [1n, 2n],
+        evmRecipient: '0xevm',
+        marketUid: 'AAVE:11155111:USDC',
+        deps,
+        onRowCommitting,
+        beforeCommit,
+        onRowCreated: jest.fn()
+      })
+    ).resolves.toEqual({ success: true, noteId: 'note-1', txId: 'tx-earn' });
+    expect(mockInitiateEarnDepositTransaction.mock.calls.at(-1)?.[14]).toBe(onRowCommitting);
+    expect(mockInitiateEarnDepositTransaction.mock.calls.at(-1)?.[15]).toBe(beforeCommit);
+
+    // Microtask abort arriving as buildEpochCollateralRequestBytes resolves stops before initiateEarnDepositTransaction.
+    mockInitiateEarnDepositTransaction.mockClear();
+    const microResolveAbort = new AbortController();
+    buildEpochCollateralRequestBytes.mockImplementationOnce(async () => {
+      void Promise.resolve().then(() => Promise.resolve().then(() => microResolveAbort.abort()));
+      return { requestBytes: new Uint8Array([1, 2, 3]), reclaimHeight: 6000, noteId: 'note-stamped' };
+    });
+    await expect(
+      createEarnP2IDENote({
+        senderAccountId: 'mlcl1sender',
+        faucetId: '0xfaucet',
+        amount: '250',
+        allocatorId: '0xallocator',
+        recallBlocks: 5_000,
+        bindingAttachmentFelts: [1n, 2n],
+        evmRecipient: '0xevm',
+        marketUid: 'AAVE:11155111:USDC',
+        deps,
+        signal: microResolveAbort.signal
+      })
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(mockInitiateEarnDepositTransaction).not.toHaveBeenCalled();
+
+    // Microtask abort arriving as buildEpochCollateralRequestBytes rejects with non-abort error rejects AbortError pre-row.
+    const microRejectAbort = new AbortController();
+    buildEpochCollateralRequestBytes.mockImplementationOnce(async () => {
+      void Promise.resolve().then(() => Promise.resolve().then(() => microRejectAbort.abort()));
+      throw new Error('rpc failed during build');
+    });
+    await expect(
+      createEarnP2IDENote({
+        senderAccountId: 'mlcl1sender',
+        faucetId: '0xfaucet',
+        amount: '250',
+        allocatorId: '0xallocator',
+        recallBlocks: 5_000,
+        bindingAttachmentFelts: [1n, 2n],
+        evmRecipient: '0xevm',
+        marketUid: 'AAVE:11155111:USDC',
+        deps,
+        signal: microRejectAbort.signal
+      })
+    ).rejects.toMatchObject({ name: 'AbortError' });
   });
 });

@@ -1758,6 +1758,199 @@ describe('EarnDepositReview', () => {
 
       expect(mockOpenEarnPosition).not.toHaveBeenCalled();
     });
+
+    it('cancels uncommitted openEarnPosition and settles new quote cleanly when account identity or target drifts', async () => {
+      try {
+        let capturedArgs:
+          | {
+              signal?: AbortSignal;
+              beforeCommit?: () => void;
+              onRowCreated?: (txId: string) => void;
+            }
+          | undefined;
+        mockOpenEarnPosition.mockImplementationOnce(args => {
+          capturedArgs = args;
+          return new Promise<void>(() => {});
+        });
+
+        const view = await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+        fireEvent.click(screen.getByTestId('open-position-btn'));
+        await waitFor(() => expect(mockOpenEarnPosition).toHaveBeenCalledTimes(1));
+        expect(capturedArgs?.signal?.aborted).toBe(false);
+
+        // Mutate account identity and rerender while openEarnPosition is pending pre-commit.
+        mockAccount.publicKey = 'mm1driftedaccount';
+        view.rerender(<EarnDepositReview vaultId={AAVE_VAULT.id} />);
+        await act(async () => {});
+
+        expect(capturedArgs?.signal?.aborted).toBe(true);
+        capturedArgs?.onRowCreated?.('tx-stale');
+        expect(mockNavigate).not.toHaveBeenCalled();
+        expect(screen.getByTestId('open-position-btn')).not.toBeDisabled();
+
+        // Target drift (amount change) also cancels uncommitted pending openEarnPosition.
+        let secondArgs: { signal?: AbortSignal } | undefined;
+        mockOpenEarnPosition.mockImplementationOnce(args => {
+          secondArgs = args;
+          return new Promise<void>(() => {});
+        });
+        fireEvent.click(screen.getByTestId('open-position-btn'));
+        await waitFor(() => expect(mockOpenEarnPosition).toHaveBeenCalledTimes(2));
+        expect(secondArgs?.signal?.aborted).toBe(false);
+
+        mockLocation.search = `?amount=500&collateral=${encodeURIComponent(USDC.faucetId)}`;
+        view.rerender(<EarnDepositReview vaultId={AAVE_VAULT.id} />);
+        await act(async () => {});
+        expect(secondArgs?.signal?.aborted).toBe(true);
+      } finally {
+        mockAccount.publicKey = 'mm1testaccount';
+        mockAccount.evmAddress = '0xdeadbeef';
+      }
+    });
+
+    it('aborts and rejects synchronously in beforeCommit when identity drifts before effect flush', async () => {
+      try {
+        let capturedArgs: { signal?: AbortSignal; beforeCommit?: () => void } | undefined;
+        mockOpenEarnPosition.mockImplementationOnce(args => {
+          capturedArgs = args;
+          return new Promise<void>(() => {});
+        });
+
+        await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+        fireEvent.click(screen.getByTestId('open-position-btn'));
+        await waitFor(() => expect(mockOpenEarnPosition).toHaveBeenCalledTimes(1));
+
+        mockAccount.evmAddress = '0x9999999999999999999999999999999999999999';
+        expect(() => capturedArgs?.beforeCommit?.()).toThrow(/abort/i);
+        expect(capturedArgs?.signal?.aborted).toBe(true);
+      } finally {
+        mockAccount.publicKey = 'mm1testaccount';
+        mockAccount.evmAddress = '0xdeadbeef';
+      }
+    });
+
+    it('honors onRowCreated when Back unmounts or identity drifts during onRowCommitting and completes deferred goBack once on commit failure', async () => {
+      try {
+        let capturedArgs:
+          | {
+              signal?: AbortSignal;
+              onRowCommitting?: () => void;
+              onRowCommitFailed?: () => void;
+              onRowCreated?: (txId: string) => void;
+            }
+          | undefined;
+        let rejectPending: (err: unknown) => void = () => {};
+        const goBackMock = jest.requireMock<{ goBack: jest.Mock }>('lib/woozie').goBack;
+
+        // 1. Back clicked while rowCommitting (mocking goBack to unmount if called): goBack is deferred and onRowCreated still settles & navigates.
+        let view!: ReturnType<typeof renderReview>;
+        goBackMock.mockImplementationOnce(() => view.unmount());
+        mockOpenEarnPosition.mockImplementationOnce(args => {
+          capturedArgs = args;
+          return new Promise<void>((_resolve, reject) => {
+            rejectPending = reject;
+          });
+        });
+
+        view = await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+        fireEvent.click(screen.getByTestId('open-position-btn'));
+        await waitFor(() => expect(mockOpenEarnPosition).toHaveBeenCalledTimes(1));
+
+        capturedArgs?.onRowCommitting?.();
+        fireEvent.click(screen.getByRole('button', { name: 'back' }));
+        expect(goBackMock).not.toHaveBeenCalled();
+        expect(capturedArgs?.signal?.aborted).toBe(false);
+
+        // Drift after onRowCommitting AND external unmount still honor onRowCreated.
+        mockAccount.publicKey = 'mm1driftedaftercommit';
+        view.rerender(<EarnDepositReview vaultId={AAVE_VAULT.id} />);
+        expect(capturedArgs?.signal?.aborted).toBe(false);
+        view.unmount();
+        expect(hasOpenRouteFlow('earn')).toBe(true);
+
+        capturedArgs?.onRowCreated?.('tx-committed-during-back');
+        expect(hasOpenRouteFlow('earn')).toBe(false);
+        expect(mockNavigate).toHaveBeenCalledWith('/generating-transaction-full/tx-committed-during-back');
+        await act(async () => {
+          rejectPending(new Error('late ignore'));
+        });
+
+        // 2. Back clicked during rowCommitting followed by DB commit failure invokes deferred goBack once and aborts without error banner.
+        mockAccount.publicKey = 'mm1testaccount';
+        mockNavigate.mockClear();
+        goBackMock.mockClear();
+        let argsFail!: NonNullable<typeof capturedArgs>;
+        let rejectFailCommit!: (err: unknown) => void;
+        mockOpenEarnPosition.mockImplementationOnce(args => {
+          argsFail = args;
+          return new Promise<void>((_resolve, reject) => {
+            rejectFailCommit = reject;
+          });
+        });
+        const viewFail = await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+        fireEvent.click(screen.getByTestId('open-position-btn'));
+        await waitFor(() => expect(mockOpenEarnPosition).toHaveBeenCalledTimes(2));
+
+        argsFail.onRowCommitting?.();
+        fireEvent.click(screen.getByRole('button', { name: 'back' }));
+        expect(goBackMock).not.toHaveBeenCalled();
+        await act(async () => {
+          argsFail.onRowCommitFailed?.();
+          argsFail.onRowCommitFailed?.();
+          rejectFailCommit(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+        });
+        expect(goBackMock).toHaveBeenCalledTimes(1);
+        expect(screen.queryByTestId('earn-deposit-review-error')).not.toBeInTheDocument();
+        viewFail.unmount();
+
+        // 3. Pre-commit Back with non-unmounting goBack mock + subsequent failure still calls goBack at most once.
+        goBackMock.mockClear();
+        let argsPreCommit!: NonNullable<typeof capturedArgs>;
+        let rejectPreCommit!: (err: unknown) => void;
+        mockOpenEarnPosition.mockImplementationOnce(args => {
+          argsPreCommit = args;
+          return new Promise<void>((_resolve, reject) => {
+            rejectPreCommit = reject;
+          });
+        });
+        const viewPre = await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+        fireEvent.click(screen.getByTestId('open-position-btn'));
+        await waitFor(() => expect(mockOpenEarnPosition).toHaveBeenCalledTimes(3));
+        fireEvent.click(screen.getByRole('button', { name: 'back' }));
+        expect(goBackMock).toHaveBeenCalledTimes(1);
+        await act(async () => {
+          argsPreCommit.onRowCommitFailed?.();
+          rejectPreCommit(new Error('failed'));
+        });
+        expect(goBackMock).toHaveBeenCalledTimes(1);
+        viewPre.unmount();
+
+        // 4. Clearing rowCommitting inside onRowCreated keeps handleBack unblocked if clicked before unmount.
+        goBackMock.mockClear();
+        let argsPostCreate!: NonNullable<typeof capturedArgs>;
+        let resolvePostCreate!: () => void;
+        mockOpenEarnPosition.mockImplementationOnce(args => {
+          argsPostCreate = args;
+          return new Promise<void>(resolve => {
+            resolvePostCreate = resolve;
+          });
+        });
+        const viewPost = await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+        fireEvent.click(screen.getByTestId('open-position-btn'));
+        await waitFor(() => expect(mockOpenEarnPosition).toHaveBeenCalledTimes(4));
+        argsPostCreate.onRowCommitting?.();
+        argsPostCreate.onRowCreated?.('tx-clear-committing');
+        fireEvent.click(screen.getByRole('button', { name: 'back' }));
+        expect(goBackMock).toHaveBeenCalledTimes(1);
+        await act(async () => {
+          resolvePostCreate();
+        });
+        viewPost.unmount();
+      } finally {
+        mockAccount.publicKey = 'mm1testaccount';
+        mockAccount.evmAddress = '0xdeadbeef';
+      }
+    });
   });
 
   describe('the pinned footer', () => {

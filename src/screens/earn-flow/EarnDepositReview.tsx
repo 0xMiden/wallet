@@ -38,6 +38,7 @@ import {
   spendingLimitAssessmentFromError
 } from 'lib/miden/spending-limits/types';
 import { normalizedFaucetId } from 'lib/miden/swap/faucet-ids';
+import { throwIfAborted } from 'lib/shared/abort';
 import { useWalletStore } from 'lib/store';
 import { classifyError } from 'lib/telemetry';
 import { enterRouteFlow, reportRouteFlowStep, settleRouteFlow } from 'lib/telemetry/route-flow';
@@ -203,6 +204,14 @@ interface ReviewSnapshot {
   targetKey: string;
 }
 
+interface ReviewAttempt {
+  controller: AbortController;
+  rowCommitting: boolean;
+  rowCommitted: boolean;
+  cancelPending: boolean;
+  backPending: boolean;
+}
+
 type ChallengeState = Pick<SpendingLimitChallengeProps, 'assessment' | 'spends' | 'unpriced'> & {
   snapshot: ReviewSnapshot;
 };
@@ -223,7 +232,7 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const submittingRef = useRef(false);
   const mountedRef = useRef(false);
-  const activeAttemptRef = useRef<{ controller: AbortController; rowCommitted: boolean } | null>(null);
+  const activeAttemptRef = useRef<ReviewAttempt | null>(null);
   const [submitError, setSubmitError] = useState<{
     message: string;
     id: UserErrorId;
@@ -292,11 +301,13 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
 
   const cancelActiveAttempt = useCallback(() => {
     const active = activeAttemptRef.current;
-    if (!active) return;
-    activeAttemptRef.current = null;
-    if (!active.rowCommitted) {
-      active.controller.abort();
+    if (!active || active.rowCommitted) return;
+    if (active.rowCommitting) {
+      active.cancelPending = true;
+      return;
     }
+    activeAttemptRef.current = null;
+    active.controller.abort();
     submittingRef.current = false;
     if (mountedRef.current) {
       setIsSubmitting(false);
@@ -306,8 +317,14 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
   const isAttemptActive = (attempt: { controller: AbortController; rowCommitted: boolean }): boolean =>
     mountedRef.current && activeAttemptRef.current === attempt && !attempt.controller.signal.aborted;
 
-  const beginAttempt = () => {
-    const attempt = { controller: new AbortController(), rowCommitted: false };
+  const beginAttempt = (): ReviewAttempt => {
+    const attempt: ReviewAttempt = {
+      controller: new AbortController(),
+      rowCommitting: false,
+      rowCommitted: false,
+      cancelPending: false,
+      backPending: false
+    };
     activeAttemptRef.current = attempt;
     submittingRef.current = true;
     setIsSubmitting(true);
@@ -334,8 +351,11 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
     reportRouteFlowStep('earn', 'review');
     return () => {
       mountedRef.current = false;
+      const rowCommitting = activeAttemptRef.current?.rowCommitting ?? false;
       cancelActiveAttempt();
-      settleRouteFlow('earn', flow => flow.cancel());
+      if (!rowCommitting) {
+        settleRouteFlow('earn', flow => flow.cancel());
+      }
     };
   }, [cancelActiveAttempt]);
 
@@ -420,9 +440,36 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
         evmAddress: snapshot.evmAddress,
         senderPublicKey: snapshot.senderPublicKey,
         deps: { signTransaction, guardianProvider: zustandProvider },
+        beforeCommit: () => {
+          if (!isAttemptActive(attempt) || !matchesLiveIdentityAndTarget(snapshot)) {
+            attempt.controller.abort();
+            throwIfAborted(attempt.controller.signal);
+          }
+        },
+        onRowCommitting: () => {
+          if (activeAttemptRef.current === attempt && !attempt.controller.signal.aborted) {
+            attempt.rowCommitting = true;
+          }
+        },
+        onRowCommitFailed: () => {
+          if (activeAttemptRef.current !== attempt || !attempt.rowCommitting) return;
+          const { cancelPending, backPending } = attempt;
+          attempt.rowCommitting = false;
+          attempt.backPending = false;
+          if (cancelPending || !matchesLiveIdentityAndTarget(snapshot)) {
+            cancelActiveAttempt();
+          }
+          if (!mountedRef.current) {
+            settleRouteFlow('earn', flow => flow.cancel());
+          } else if (backPending) {
+            setSpendingLimitChallenge(undefined);
+            goBack();
+          }
+        },
         onRowCreated: txId => {
-          if (!isAttemptActive(attempt)) return;
+          if (activeAttemptRef.current !== attempt || attempt.controller.signal.aborted) return;
           attempt.rowCommitted = true;
+          attempt.rowCommitting = false;
           // A position row exists, which is what "the user deposited" means
           // here. Settled before navigating, since that unmounts this screen.
           settleRouteFlow('earn', flow => flow.complete());
@@ -485,6 +532,12 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
   runOpenPositionRef.current = runOpenPosition;
 
   const handleBack = useCallback(() => {
+    const active = activeAttemptRef.current;
+    if (active?.rowCommitting) {
+      active.backPending = true;
+      cancelActiveAttempt();
+      return;
+    }
     cancelActiveAttempt();
     setSpendingLimitChallenge(undefined);
     goBack();
@@ -559,6 +612,25 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
       finishAttempt(attempt);
     }
   };
+
+  // Cancel uncommitted attempts whenever live identity or deposit target drifts.
+  const liveVaultTakesDeposits = found?.info !== undefined && earnVaultTakesDeposits(found.info);
+  const liveProtocol = found?.info?.listing.protocol;
+  useEffect(() => {
+    const active = activeAttemptRef.current;
+    if (active && !active.rowCommitted) {
+      cancelActiveAttempt();
+    }
+  }, [
+    account.publicKey,
+    account.evmAddress,
+    targetKey,
+    collateralMatches,
+    amountBaseUnits,
+    liveVaultTakesDeposits,
+    liveProtocol,
+    cancelActiveAttempt
+  ]);
 
   // Close the drawer if the active account, EVM address, deposit target, or reviewed quote changes.
   useEffect(() => {

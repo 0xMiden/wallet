@@ -445,5 +445,57 @@ describe('the rest of the allocator contract is unchanged', () => {
       })
     ).rejects.toMatchObject({ name: 'AbortError' });
     expect(feeAwareBuilder.withOwnOutputNotes).not.toHaveBeenCalled();
+
+    // Microtask abort after getCurrentMidenBlock resolves never enters withWasmClientLock.
+    const scheduleMicrotaskAbort = (c: AbortController) => {
+      void Promise.resolve().then(() => Promise.resolve().then(() => c.abort()));
+    };
+    const lockSpy = jest.spyOn(midenClientMod, 'withWasmClientLock');
+    lockSpy.mockClear();
+    const blockResolveAbort = new AbortController();
+    getCurrentMidenBlock.mockImplementationOnce(async () => {
+      scheduleMicrotaskAbort(blockResolveAbort);
+      return 1000;
+    });
+    await expect(build({ signal: blockResolveAbort.signal })).rejects.toMatchObject({ name: 'AbortError' });
+    expect(lockSpy).not.toHaveBeenCalled();
+    lockSpy.mockRestore();
+
+    // Microtask abort after getMidenClient resolves inside withWasmClientLock skips feeAwareTransactionRequestBuilder.
+    const clientAbort = new AbortController();
+    mockGetAccount.mockResolvedValueOnce(accountHolding(vaultAsset(FAUCET_HEX, 500n, 'enabled')));
+    const clientSpy = jest
+      .spyOn(midenClientMod as unknown as { getMidenClient: () => Promise<unknown> }, 'getMidenClient')
+      .mockImplementationOnce(async () => {
+        scheduleMicrotaskAbort(clientAbort);
+        return { client: { feeAwareTransactionRequestBuilder: mockFeeAwareTransactionRequestBuilder } };
+      });
+    mockFeeAwareTransactionRequestBuilder.mockClear();
+    await expect(build({ amount: 500n, signal: clientAbort.signal })).rejects.toMatchObject({ name: 'AbortError' });
+    expect(mockFeeAwareTransactionRequestBuilder).not.toHaveBeenCalled();
+    clientSpy.mockRestore();
+
+    // Generic non-abort rejections on getCurrentMidenBlock, getAccount, and feeAwareTransactionRequestBuilder surface AbortError when microtask-aborted.
+    const blockErrAbort = new AbortController();
+    getCurrentMidenBlock.mockImplementationOnce(async () => {
+      scheduleMicrotaskAbort(blockErrAbort);
+      throw new Error('block rpc down');
+    });
+    await expect(build({ signal: blockErrAbort.signal })).rejects.toMatchObject({ name: 'AbortError' });
+
+    const accountErrAbort = new AbortController();
+    mockGetAccount.mockImplementationOnce(async () => {
+      scheduleMicrotaskAbort(accountErrAbort);
+      throw new Error('account read failed');
+    });
+    await expect(build({ signal: accountErrAbort.signal })).rejects.toMatchObject({ name: 'AbortError' });
+
+    const builderErrAbort = new AbortController();
+    mockGetAccount.mockResolvedValueOnce(accountHolding(vaultAsset(FAUCET_HEX, 500n, 'enabled')));
+    mockFeeAwareTransactionRequestBuilder.mockImplementationOnce(async () => {
+      scheduleMicrotaskAbort(builderErrAbort);
+      throw new Error('builder failed');
+    });
+    await expect(build({ amount: 500n, signal: builderErrAbort.signal })).rejects.toMatchObject({ name: 'AbortError' });
   });
 });

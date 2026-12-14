@@ -1389,7 +1389,9 @@ export const initiateEarnDepositTransaction = async (
   epochAllocatorUrl?: string,
   protocol?: '1delta' | 'dummy-lending',
   chainId?: number,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  onRowCommitting?: () => void,
+  beforeCommit?: () => void
 ): Promise<string> => {
   throwIfAborted(signal);
   if (!requestBytes?.length) throw new Error(EARN_DEPOSIT_MISSING_REQUEST_ERROR);
@@ -1408,18 +1410,26 @@ export const initiateEarnDepositTransaction = async (
   dbTransaction.extraInputs.epochAllocatorUrl = epochAllocatorUrl;
   dbTransaction.approvedOutputNoteIds = [ownNoteId];
   (dbTransaction as ITransaction).badgeNetwork = provenBadgeNetwork();
-  if (signal) {
-    await queueOutgoingTransaction(
-      dbTransaction,
-      spendsOf(dbTransaction),
-      spendingLimitAuthorization,
-      undefined,
-      async () => {
-        throwIfAborted(signal);
-      }
-    );
-  } else {
-    await queueOutgoingTransaction(dbTransaction, spendsOf(dbTransaction), spendingLimitAuthorization);
+  try {
+    if ([signal, beforeCommit, onRowCommitting].some(Boolean)) {
+      await queueOutgoingTransaction(
+        dbTransaction,
+        spendsOf(dbTransaction),
+        spendingLimitAuthorization,
+        undefined,
+        undefined,
+        {
+          signal,
+          beforeCommit,
+          onRowCommitting
+        }
+      );
+    } else {
+      await queueOutgoingTransaction(dbTransaction, spendsOf(dbTransaction), spendingLimitAuthorization);
+    }
+  } catch (err) {
+    throwIfAborted(signal);
+    throw err;
   }
   return dbTransaction.id;
 };

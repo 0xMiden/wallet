@@ -1,4 +1,5 @@
 import { MidenDAppErrorType } from 'lib/adapter/types';
+import { throwIfAborted } from 'lib/shared/abort';
 
 import { canonicalSpendingLimitIdentity, sameSpendingLimitIdentity } from './identity';
 import { assessSpendingLimit, MAX_WINDOW_SECONDS } from './policy';
@@ -197,6 +198,17 @@ export const admitOutgoingTransaction = async <T extends ITransaction>(
   return { ...stamped, spendingLimitAuthorizationId: authorization!.id };
 };
 
+export interface QueueCommitGuards {
+  signal?: AbortSignal;
+  beforeCommit?: () => void;
+  onRowCommitting?: () => void;
+}
+
+const assertQueueCommitAllowed = (commitGuards?: QueueCommitGuards): void => {
+  throwIfAborted(commitGuards?.signal);
+  commitGuards?.beforeCommit?.();
+};
+
 /**
  * Values the spend before locking, then rechecks policy, assesses, and inserts under one Dexie
  * write lock. `spends` is what the row moves, per faucet: one for ordinary outgoing transactions,
@@ -207,28 +219,47 @@ export const queueOutgoingTransaction = async (
   spends: readonly IConsumedAssetTotal[],
   authorization?: SpendingLimitAuthorization,
   now: number = Math.floor(Date.now() / 1000),
-  beforeInsert?: () => Promise<void>
+  beforeInsert?: () => Promise<void>,
+  commitGuards?: QueueCommitGuards
 ): Promise<void> => {
-  // An account with no cap must pay for neither a price lookup nor a window scan - but the insert
-  // itself still has to happen inside a write lock, or a saveSpendingLimit committing between this
-  // probe and the add admits a row that is never assessed and never stamped with spentUsd.
-  if ((await readPolicy(transaction.accountId)) === undefined) {
-    const inserted = await Repo.db.transaction('rw', Repo.spendingLimits, Repo.transactions, async () => {
-      if ((await readPolicy(transaction.accountId)) !== undefined) return false;
-      await beforeInsert?.();
-      await Repo.transactions.add(transaction);
-      return true;
-    });
-    if (inserted) return;
-    // A cap was created between the probe and the lock. Fall through to the full path, which
-    // resolves the price outside the lock and assesses under it.
-  }
+  try {
+    assertQueueCommitAllowed(commitGuards);
+    // An account with no cap must pay for neither a price lookup nor a window scan - but the insert
+    // itself still has to happen inside a write lock, or a saveSpendingLimit committing between this
+    // probe and the add admits a row that is never assessed and never stamped with spentUsd.
+    if ((await readPolicy(transaction.accountId)) === undefined) {
+      const inserted = await Repo.db.transaction('rw', Repo.spendingLimits, Repo.transactions, async () => {
+        if ((await readPolicy(transaction.accountId)) !== undefined) return false;
+        assertQueueCommitAllowed(commitGuards);
+        await beforeInsert?.();
+        assertQueueCommitAllowed(commitGuards);
+        await Repo.transactions.add(transaction);
+        assertQueueCommitAllowed(commitGuards);
+        commitGuards?.onRowCommitting?.();
+        return true;
+      });
+      if (inserted) return;
+      // A cap was created between the probe and the lock. Fall through to the full path, which
+      // resolves the price outside the lock and assesses under it.
+    }
 
-  const price = await resolveOutgoingSpendUsd(spends, now);
-  await Repo.db.transaction('rw', Repo.spendingLimits, Repo.transactions, async () => {
-    await beforeInsert?.();
-    await Repo.transactions.add(await admitOutgoingTransaction(transaction, spends, price, authorization, now));
-  });
+    assertQueueCommitAllowed(commitGuards);
+    const price = await resolveOutgoingSpendUsd(spends, now);
+    assertQueueCommitAllowed(commitGuards);
+    await Repo.db.transaction('rw', Repo.spendingLimits, Repo.transactions, async () => {
+      assertQueueCommitAllowed(commitGuards);
+      await beforeInsert?.();
+      assertQueueCommitAllowed(commitGuards);
+      const admitted = await admitOutgoingTransaction(transaction, spends, price, authorization, now);
+      assertQueueCommitAllowed(commitGuards);
+      await Repo.transactions.add(admitted);
+      assertQueueCommitAllowed(commitGuards);
+      commitGuards?.onRowCommitting?.();
+    });
+  } catch (err) {
+    throwIfAborted(commitGuards?.signal);
+    throw err;
+  }
 };
 
 /**

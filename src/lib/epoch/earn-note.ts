@@ -29,6 +29,10 @@ export interface CreateEarnP2IDENoteArgs {
   /** Epoch market identifier (`PROTOCOL:chainId:token`) - recorded on the row. */
   marketUid: string;
   deps: BridgeNoteDeps;
+  /** Runs synchronously before Dexie row commit when live context/signal validation applies. */
+  beforeCommit?: () => void;
+  /** Runs synchronously after `Repo.transactions.add` inside Dexie `'rw'` to lock pre-row abort. */
+  onRowCommitting?: () => void;
   /** Fired the instant the `earn-deposit` row is created (before proving/submit). */
   onRowCreated?: (txId: string) => void;
   spendingLimitAuthorization?: SpendingLimitAuthorization;
@@ -73,6 +77,8 @@ export async function createEarnP2IDENote(
     evmRecipient,
     marketUid,
     deps,
+    beforeCommit,
+    onRowCommitting,
     onRowCreated,
     spendingLimitAuthorization,
     signal
@@ -93,6 +99,7 @@ export async function createEarnP2IDENote(
       }),
       signal
     );
+    throwIfAborted(signal);
     const txId = await initiateEarnDepositTransaction(
       ifHextoBech32(senderAccountId),
       BigInt(amount),
@@ -113,7 +120,9 @@ export async function createEarnP2IDENote(
       args.allocatorUrl,
       args.protocol,
       args.chainId,
-      signal
+      signal,
+      onRowCommitting,
+      beforeCommit
     );
 
     // Row exists now (Queued) - disarm pre-row cancellation and let the caller navigate before proving.
@@ -141,6 +150,7 @@ export async function createEarnP2IDENote(
     console.log('[epoch] earn note created', { noteId, txHash: result.txHash });
     return { success: true, noteId, txId };
   } catch (err) {
+    if (!rowCreated) throwIfAborted(signal);
     if (!rowCreated && isAbortError(err)) throw err;
     if (spendingLimitAssessmentFromError(err) !== undefined) throw err;
     console.error('[epoch] createEarnP2IDENote threw', err);

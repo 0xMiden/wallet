@@ -129,22 +129,29 @@ export async function getEarnQuote(
 ): Promise<EarnQuote> {
   throwIfAborted(signal);
   const taskDataParams = buildEarnTaskDataParams(params);
-  const { taskTypeString, intentData } = await awaitWithAbort(sdk.getTaskData(taskDataParams), signal);
+  try {
+    const { taskTypeString, intentData } = await awaitWithAbort(sdk.getTaskData(taskDataParams), signal);
+    throwIfAborted(signal);
 
-  const quoteResult = await awaitWithAbort(
-    sdk.getIntentQuote({
-      sponsorAddress,
-      taskTypeString,
-      intentData,
-      isNative: false
-    }),
-    signal
-  );
-  if (!quoteResult.success) {
-    throw new Error(quoteResult.error ?? 'Quote failed');
+    const quoteResult = await awaitWithAbort(
+      sdk.getIntentQuote({
+        sponsorAddress,
+        taskTypeString,
+        intentData,
+        isNative: false
+      }),
+      signal
+    );
+    throwIfAborted(signal);
+    if (!quoteResult.success) {
+      throw new Error(quoteResult.error ?? 'Quote failed');
+    }
+
+    return { taskTypeString, intentData, quoteResult, params };
+  } catch (err) {
+    throwIfAborted(signal);
+    throw err;
   }
-
-  return { taskTypeString, intentData, quoteResult, params };
 }
 
 /** The floor below the quoted credit that a deposit accepts: 1%, the same as Epoch's own withdraw helper. */
@@ -211,23 +218,30 @@ async function prepareEarnDeposit(target: EarnDepositTarget, minTokenOut: string
     throw new BridgeConfigUnavailableError('epoch.allocatorUrl');
   }
   const evmRecipient = target.evmAddress;
-  const sdk = await awaitWithAbort(getEpochReadOnlySdk(evmRecipient, allocator.allocatorUrl), signal);
-  const currentBlock = await awaitWithAbort(getCurrentMidenBlock(), signal);
-  const params: EarnIntentParams = {
-    midenSourceAccount: target.senderPublicKey,
-    midenFaucetId: target.collateral.faucetId,
-    depositAmount: target.amount.toString(),
-    evmRecipient,
-    // Mandate-only estimate (hashed into the witness, echoed back by the
-    // allocator). The NOTE's actual reclaim height is NOT derived from this —
-    // it uses the SDK-supplied `recallBlocks` from the mint callback (allocator
-    // minimum + SDK buffer); the allocator validates the note's REMAINING
-    // window against its own chain head, not this exact height.
-    midenReclaimHeight: currentBlock + MIDEN_MIN_RECLAIM_BLOCKS + MIDEN_RECLAIM_BUFFER_BLOCKS,
-    market: target.market,
-    minTokenOut
-  };
-  return { allocator, sdk, params, evmRecipient };
+  try {
+    const sdk = await awaitWithAbort(getEpochReadOnlySdk(evmRecipient, allocator.allocatorUrl), signal);
+    throwIfAborted(signal);
+    const currentBlock = await awaitWithAbort(getCurrentMidenBlock(), signal);
+    throwIfAborted(signal);
+    const params: EarnIntentParams = {
+      midenSourceAccount: target.senderPublicKey,
+      midenFaucetId: target.collateral.faucetId,
+      depositAmount: target.amount.toString(),
+      evmRecipient,
+      // Mandate-only estimate (hashed into the witness, echoed back by the
+      // allocator). The NOTE's actual reclaim height is NOT derived from this —
+      // it uses the SDK-supplied `recallBlocks` from the mint callback (allocator
+      // minimum + SDK buffer); the allocator validates the note's REMAINING
+      // window against its own chain head, not this exact height.
+      midenReclaimHeight: currentBlock + MIDEN_MIN_RECLAIM_BLOCKS + MIDEN_RECLAIM_BUFFER_BLOCKS,
+      market: target.market,
+      minTokenOut
+    };
+    return { allocator, sdk, params, evmRecipient };
+  } catch (err) {
+    throwIfAborted(signal);
+    throw err;
+  }
 }
 
 /**
@@ -290,7 +304,13 @@ export async function buildEarnIntent(
     ({ taskTypeString, intentData, quoteResult } = params.preFetchedQuote);
   } else {
     const taskDataParams = buildEarnTaskDataParams(params);
-    ({ taskTypeString, intentData } = await awaitWithAbort(sdk.getTaskData(taskDataParams), params.signal));
+    try {
+      ({ taskTypeString, intentData } = await awaitWithAbort(sdk.getTaskData(taskDataParams), params.signal));
+      throwIfAborted(params.signal);
+    } catch (err) {
+      throwIfAborted(params.signal);
+      throw err;
+    }
   }
 
   try {
@@ -308,6 +328,7 @@ export async function buildEarnIntent(
       }),
       params.signal
     );
+    throwIfAborted(params.signal);
     // The nonce lands on one of several fields depending on the solve path.
     const nonce =
       solveResult?.nonce ?? solveResult?.submittedIntentData?.nonce ?? solveResult?.allocationResponse?.nonce;
@@ -323,6 +344,7 @@ export async function buildEarnIntent(
     }
     return { taskTypeString, intentData, solveResult, intentNonce };
   } catch (err) {
+    throwIfAborted(params.signal);
     if (isAbortError(err)) throw err;
     console.error('[epoch] earn solveIntent failed:', err);
     return {
@@ -479,6 +501,12 @@ export interface OpenEarnPositionArgs {
   /** Sender's Miden account (bech32). */
   senderPublicKey: string;
   deps: BridgeNoteDeps;
+  /** Pre-commit live validation run inside queueOutgoingTransaction Dexie transaction. */
+  beforeCommit?: () => void;
+  /** Fired once Dexie `Repo.transactions.add` finishes before transaction completion settles. */
+  onRowCommitting?: () => void;
+  /** Fired once if `onRowCommitting` locked a commit that later failed before `onRowCreated`. */
+  onRowCommitFailed?: () => void;
   /** Fired once the `earn-deposit` row is created (mid-solve, before it proves + submits). */
   onRowCreated?: (txId: string) => void;
   spendingLimitAuthorization?: SpendingLimitAuthorization;
@@ -514,6 +542,7 @@ export async function openEarnPosition(args: OpenEarnPositionArgs): Promise<{ tx
   }
 
   const { allocator, sdk, params, evmRecipient } = await prepareEarnDeposit(args, review.minimumAtomic, signal);
+  throwIfAborted(signal);
   const { allocatorUrl, accountId } = allocator;
   if (allocatorUrl !== review.allocatorUrl) throw new EarnDepositReviewChangedError();
 
@@ -532,25 +561,39 @@ export async function openEarnPosition(args: OpenEarnPositionArgs): Promise<{ tx
         return undefined;
       }
     );
+    throwIfAborted(signal);
     if (probe !== undefined) {
       const liveOutput = quotedOutputBaseUnits(probe.quoteResult, review.outputDecimals);
       if (liveOutput === null || liveOutput < minimum) throw new EarnDepositReviewChangedError();
     }
     throw quoteError;
   }
+  throwIfAborted(signal);
   // Refuse before the collateral note exists: a credit below the reviewed floor moves no funds.
   const output = quotedOutputBaseUnits(quote.quoteResult, review.outputDecimals);
   if (output === null || output < minimum) throw new EarnDepositReviewChangedError();
   // Forward `signal` only until the collateral row is committed (`onRowCreated`),
   // so a navigation-triggered abort cannot interrupt post-row completion, nonce
   // persistence, or status polling.
+  let preRowLocked = false;
   const preRowController = signal ? new AbortController() : undefined;
   const preRowSignal = preRowController?.signal;
   const onParentAbort = () => {
-    preRowController?.abort(signal?.reason);
+    if (!preRowLocked) {
+      preRowController?.abort(signal?.reason);
+    }
   };
   const disarmPreRowAbort = () => {
     signal?.removeEventListener('abort', onParentAbort);
+  };
+  const unlockFailedCommit = () => {
+    if (preRowLocked) {
+      preRowLocked = false;
+      args.onRowCommitFailed?.();
+    }
+    if (signal?.aborted) {
+      preRowController?.abort(signal.reason);
+    }
   };
   signal?.addEventListener('abort', onParentAbort, { once: true });
   const intent = await buildEarnIntent(sdk, {
@@ -600,6 +643,18 @@ export async function openEarnPosition(args: OpenEarnPositionArgs): Promise<{ tx
           chainId: market.chainId,
           allocatorUrl,
           deps: args.deps,
+          beforeCommit: () => {
+            preRowLocked = false;
+            if (signal?.aborted) {
+              preRowController?.abort(signal.reason);
+              throwIfAborted(preRowSignal);
+            }
+            args.beforeCommit?.();
+          },
+          onRowCommitting: () => {
+            preRowLocked = true;
+            args.onRowCommitting?.();
+          },
           onRowCreated: txId => {
             earnTxId = txId;
             disarmPreRowAbort();
@@ -614,9 +669,20 @@ export async function openEarnPosition(args: OpenEarnPositionArgs): Promise<{ tx
       } catch (error) {
         noteError = error;
         return { success: false };
+      } finally {
+        if (!earnTxId) {
+          unlockFailedCommit();
+          if (signal?.aborted) {
+            noteError = toAbortError(preRowSignal);
+          }
+        }
       }
     }
   }).finally(disarmPreRowAbort);
+
+  if (!earnTxId) {
+    throwIfAborted(signal);
+  }
 
   if (noteError !== undefined) throw noteError;
 
