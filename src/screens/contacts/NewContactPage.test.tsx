@@ -666,3 +666,39 @@ it('disables header back and Command back while saving a contact and re-enables 
   });
   expect(screen.getByTestId('command-back')).toBeEnabled();
 });
+
+it('guards same-tick double submit, page-back, and mobile back with synchronous savingRef', async () => {
+  let rejectSave!: (err: Error) => void;
+  addContactMock
+    .mockImplementationOnce(
+      () =>
+        new Promise<void>((_, reject) => {
+          rejectSave = reject;
+        })
+    )
+    .mockResolvedValueOnce(undefined);
+
+  render(<NewContactPage />);
+  typeAddress(EVM);
+  fireEvent.change(screen.getByTestId('address-book-name-input'), { target: { value: 'Bob' } });
+
+  act(() => {
+    fireEvent.click(screen.getByTestId('address-book-add-contact'));
+    fireEvent.click(screen.getByTestId('address-book-add-contact'));
+    fireEvent.click(screen.getByTestId('page-back'));
+    expect(capturedMobileBack!()).toBe(true);
+  });
+  expect(addContactMock).toHaveBeenCalledTimes(1);
+  expect(backMock).not.toHaveBeenCalled();
+
+  await act(async () => {
+    rejectSave(new Error('disk full'));
+  });
+  expect(screen.getByText('disk full')).toBeInTheDocument();
+
+  await act(async () => {
+    fireEvent.click(screen.getByTestId('address-book-add-contact'));
+  });
+  expect(addContactMock).toHaveBeenCalledTimes(2);
+  expect(backMock).toHaveBeenCalledTimes(1);
+});

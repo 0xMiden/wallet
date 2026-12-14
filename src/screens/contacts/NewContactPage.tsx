@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import { Clipboard } from '@capacitor/clipboard';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -61,10 +61,11 @@ export const NewContactPage: React.FC = () => {
   const [pasteError, setPasteError] = useState<string>();
   const [saveError, setSaveError] = useState<string>();
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const [showScanDrawer, setShowScanDrawer] = useState(false);
 
   // Same rule as the contact detail page: the gated header back is not the only exit on mobile.
-  useMobileBackHandler(() => saving, [saving]);
+  useMobileBackHandler(() => savingRef.current || saving, [saving]);
 
   const trimmedAddress = address.trim();
   const isMidenName = looksLikeMidenName(trimmedAddress);
@@ -174,7 +175,8 @@ export const NewContactPage: React.FC = () => {
   };
 
   const save = async () => {
-    if (!canSave || (isMidenName && scope !== getMidenNameScope())) return;
+    if (!canSave || savingRef.current || (isMidenName && scope !== getMidenNameScope())) return;
+    savingRef.current = true;
     setSaving(true);
     setSaveError(undefined);
     try {
@@ -189,6 +191,7 @@ export const NewContactPage: React.FC = () => {
       if (isMounted()) back();
     } catch (err: unknown) {
       setSaveError(err instanceof Error ? err.message : String(err));
+      savingRef.current = false;
       setSaving(false);
     }
   };
@@ -205,7 +208,7 @@ export const NewContactPage: React.FC = () => {
         // the claim - so the save's own `back()` then fires a second time and overshoots by a
         // screen. The save navigates on completion regardless, so ignore the tap while it runs.
         onBack={() => {
-          if (!saving) back();
+          if (!savingRef.current && !saving) back();
         }}
         backDisabled={saving}
         onSubmit={event => {

@@ -1671,4 +1671,130 @@ describe('RevealSeedPhrase', () => {
     });
     expect(mockSetSecret).toHaveBeenCalledWith(null);
   });
+
+  it('guards same-tick double reveals, clears loading state immediately on leave, and isolates stale finally', async () => {
+    mockHasHardwareProtector.mockResolvedValue(true);
+    let resolveFirst!: (phrase: string) => void;
+    let resolveSecond!: (phrase: string) => void;
+    mockRevealMnemonic
+      .mockImplementationOnce(
+        () =>
+          new Promise<string>(resolve => {
+            resolveFirst = resolve;
+          })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<string>(resolve => {
+            resolveSecond = resolve;
+          })
+      );
+
+    function PauseHost() {
+      const { paused, EdgeSwipePauseProvider } = useEdgeSwipePauseHost();
+      return (
+        <div data-testid="pause-host" data-paused={String(paused)}>
+          <EdgeSwipePauseProvider>
+            <RevealSeedPhrase />
+          </EdgeSwipePauseProvider>
+        </div>
+      );
+    }
+
+    testContainer = document.createElement('div');
+    testRoot = createRoot(testContainer);
+    await act(async () => {
+      testRoot!.render(<PauseHost />);
+    });
+    await flush();
+
+    // Same-tick double click before React commits isRevealing triggers revealMnemonic only once.
+    await act(async () => {
+      const viewButton = buttonWithText(testContainer!, 'view')!;
+      viewButton.click();
+      viewButton.click();
+    });
+    expect(mockRevealMnemonic).toHaveBeenCalledTimes(1);
+    expect(testContainer.querySelector('[data-testid="pause-host"]')!.getAttribute('data-paused')).toBe('true');
+    expect(buttonWithText(testContainer, 'view')!.disabled).toBe(true);
+
+    // Leaving clears pending reveal state synchronously so swipe pause and View disabled reset right away.
+    await act(async () => {
+      (testContainer!.querySelector('[data-testid="nh-back"]') as HTMLButtonElement).click();
+    });
+    expect(testContainer.querySelector('[data-testid="pause-host"]')!.getAttribute('data-paused')).toBe('false');
+    expect(buttonWithText(testContainer, 'view')!.disabled).toBe(false);
+
+    // Start a fresh reveal while the first abandoned request is still in-flight; settling the stale one
+    // must not clear the fresh reveal's pending state.
+    await clickView(testContainer);
+    expect(mockRevealMnemonic).toHaveBeenCalledTimes(2);
+    expect(buttonWithText(testContainer, 'view')!.disabled).toBe(true);
+    expect(testContainer.querySelector('[data-testid="pause-host"]')!.getAttribute('data-paused')).toBe('true');
+
+    await act(async () => {
+      resolveFirst('stale phrase');
+      await Promise.resolve();
+    });
+    expect(buttonWithText(testContainer, 'view')!.disabled).toBe(true);
+    expect(testContainer.querySelector('[data-testid="pause-host"]')!.getAttribute('data-paused')).toBe('true');
+
+    await act(async () => {
+      resolveSecond('alpha beta gamma delta');
+      await Promise.resolve();
+    });
+    expect(mockSetSecret).toHaveBeenCalledWith('alpha beta gamma delta');
+  });
+
+  it('guards same-tick double passcode submits via pendingRevealRef and isolates stale finally', async () => {
+    mockIsMobile = true;
+    mockHasHardwareProtector.mockResolvedValue(false);
+    let resolveFirst!: (phrase: string) => void;
+    let resolveSecond!: (phrase: string) => void;
+    mockRevealMnemonic
+      .mockImplementationOnce(
+        () =>
+          new Promise<string>(resolve => {
+            resolveFirst = resolve;
+          })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<string>(resolve => {
+            resolveSecond = resolve;
+          })
+      );
+    const container = await renderAndView();
+
+    await act(async () => {
+      const submitBtn = container.querySelector('[data-testid="passcode-submit"]') as HTMLButtonElement;
+      submitBtn.click();
+      submitBtn.click();
+    });
+    expect(mockRevealMnemonic).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('[data-testid="passcode-submitting"]')!.textContent).toBe('true');
+
+    // Leave, re-open drawer, and start a fresh passcode reveal while the stale request is still pending.
+    await act(async () => {
+      (container.querySelector('[data-testid="drawer-close"]') as HTMLButtonElement).click();
+    });
+    await clickView(container);
+    await act(async () => {
+      (container.querySelector('[data-testid="passcode-submit"]') as HTMLButtonElement).click();
+    });
+    expect(mockRevealMnemonic).toHaveBeenCalledTimes(2);
+    expect(container.querySelector('[data-testid="passcode-submitting"]')!.textContent).toBe('true');
+
+    await act(async () => {
+      resolveFirst('stale phrase');
+      await Promise.resolve();
+    });
+    expect(container.querySelector('[data-testid="passcode-submitting"]')!.textContent).toBe('true');
+
+    await act(async () => {
+      resolveSecond('alpha beta gamma delta');
+      await Promise.resolve();
+    });
+    expect(mockSetSecret).toHaveBeenCalledWith('alpha beta gamma delta');
+  });
 });

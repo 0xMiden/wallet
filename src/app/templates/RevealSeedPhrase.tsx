@@ -70,6 +70,7 @@ const RevealSeedPhrase: FC = () => {
   // at each call site: there are many, and a list is one edit away from missing one.
   const leave = useCallback(() => {
     secretGeneration.current += 1;
+    setPendingRevealGeneration(null);
     setSecret(null);
     // An exited instance must never rest on the empty auth branch (a reused layer
     // showed it until Back, #1122).
@@ -81,7 +82,9 @@ const RevealSeedPhrase: FC = () => {
   // probe is at most two local storage reads.
   const { hasHardwareProtector, probeFailed, retrying, retry } = useHardwareProtector();
   const [showPasswordDrawer, setShowPasswordDrawer] = useState(false);
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [pendingRevealGeneration, setPendingRevealGeneration] = useState<number | null>(null);
+  const pendingRevealRef = useRef<number | null>(null);
+  const isRevealing = pendingRevealGeneration !== null && pendingRevealGeneration === secretGeneration.current;
   const [authError, setAuthError] = useState<string | null>(null);
   const [authErrorId, setAuthErrorId] = useState<UserErrorId | null>(null);
 
@@ -108,7 +111,8 @@ const RevealSeedPhrase: FC = () => {
 
   // No haptic here: Button fires one on every click.
   const handleView = useCallback(() => {
-    if (hasHardwareProtector === null || isSubmitting) return;
+    const generation = secretGeneration.current;
+    if (hasHardwareProtector === null || pendingRevealRef.current === generation) return;
     if (!hasHardwareProtector) {
       // Password-backed: the page moves on to the password drawer.
       setStep('reveal');
@@ -117,8 +121,8 @@ const RevealSeedPhrase: FC = () => {
     }
     // Hardware-backed: the biometric prompt runs over the warning, which stays
     // on screen (View spinning) until the words or the error are ready.
-    const generation = secretGeneration.current;
-    setIsSubmitting(true);
+    pendingRevealRef.current = generation;
+    setPendingRevealGeneration(generation);
     revealMnemonic(undefined)
       .then(mnemonic => {
         if (generation !== secretGeneration.current) return;
@@ -138,8 +142,13 @@ const RevealSeedPhrase: FC = () => {
         setAuthErrorId('raw_seed_reveal_failed');
         setStep('reveal');
       })
-      .finally(() => setIsSubmitting(false));
-  }, [hasHardwareProtector, isSubmitting, revealMnemonic, setSecret]);
+      .finally(() => {
+        if (pendingRevealRef.current === generation) {
+          pendingRevealRef.current = null;
+        }
+        setPendingRevealGeneration(prev => (prev === generation ? null : prev));
+      });
+  }, [hasHardwareProtector, revealMnemonic, setSecret]);
 
   useEffect(() => {
     return () => setSecret(null);
@@ -149,7 +158,7 @@ const RevealSeedPhrase: FC = () => {
   // where no secret has been asked for yet.
   useEffect(() => {
     // `authError === null` is load-bearing, not defensive: the catch above leaves
-    // exactly this state once `finally` clears isSubmitting, so without it this
+    // exactly this state once `finally` clears isRevealing, so without it this
     // effect simply becomes the caller that navigates away from the error view and
     // the user is bounced with no explanation - the same outcome by another route.
     if (
@@ -157,22 +166,23 @@ const RevealSeedPhrase: FC = () => {
       authError === null &&
       secret === null &&
       hasHardwareProtector !== null &&
-      !isSubmitting &&
+      !isRevealing &&
       !showPasswordDrawer
     ) {
       leave();
     }
-  }, [step, authError, secret, hasHardwareProtector, isSubmitting, showPasswordDrawer, leave]);
+  }, [step, authError, secret, hasHardwareProtector, isRevealing, showPasswordDrawer, leave]);
 
   const words = secret ? secret.split(' ') : [];
 
   const onPasswordSubmit = useCallback(
     async (data: FormData) => {
-      if (isSubmitting) return;
-      setIsSubmitting(true);
+      const generation = secretGeneration.current;
+      if (pendingRevealRef.current === generation) return;
+      pendingRevealRef.current = generation;
+      setPendingRevealGeneration(generation);
       clearErrors();
       setAuthError(null);
-      const generation = secretGeneration.current;
       try {
         const mnemonic = await revealMnemonic(data.password);
         if (generation !== secretGeneration.current) return;
@@ -186,10 +196,13 @@ const RevealSeedPhrase: FC = () => {
         setPasswordErrorId('raw_seed_reveal_failed');
         setError('password', { type: 'submit-error', message: err.message });
       } finally {
-        setIsSubmitting(false);
+        if (pendingRevealRef.current === generation) {
+          pendingRevealRef.current = null;
+        }
+        setPendingRevealGeneration(prev => (prev === generation ? null : prev));
       }
     },
-    [isSubmitting, clearErrors, revealMnemonic, setSecret, setError]
+    [clearErrors, revealMnemonic, setSecret, setError]
   );
 
   const handleHide = useCallback(() => {
@@ -227,7 +240,7 @@ const RevealSeedPhrase: FC = () => {
               onChange={() => clearErrors()}
               errorId={errors.password?.type === 'submit-error' ? passwordErrorId : 'required'}
               error={errors.password?.message ?? null}
-              isSubmitting={isSubmitting}
+              isSubmitting={isRevealing}
             />
           </div>
         ) : (
@@ -251,8 +264,8 @@ const RevealSeedPhrase: FC = () => {
               className="w-full justify-center"
               variant={ButtonVariant.Primary}
               title={t('continue')}
-              disabled={isSubmitting || !passwordValue}
-              isLoading={isSubmitting}
+              disabled={isRevealing || !passwordValue}
+              isLoading={isRevealing}
               onClick={handleSubmit(onPasswordSubmit)}
             />
           </form>
@@ -261,17 +274,17 @@ const RevealSeedPhrase: FC = () => {
     </Drawer>
   );
 
-  usePauseParentEdgeSwipe(Boolean(secret) || showPasswordDrawer || isSubmitting);
+  usePauseParentEdgeSwipe(Boolean(secret) || showPasswordDrawer || isRevealing);
 
   // Hardware back runs the header callback for the screen showing (#1042), so it also goes through
   // `leave` and abandons an in-flight reveal. A phrase is held only on the words screen.
   useMobileBackHandler(
     source => {
-      if (source === 'edge_swipe' && !secret && !showPasswordDrawer && !isSubmitting) return false;
+      if (source === 'edge_swipe' && !secret && !showPasswordDrawer && !isRevealing) return false;
       (secret ? handleHide : leave)();
       return true;
     },
-    [secret, showPasswordDrawer, isSubmitting, handleHide, leave]
+    [secret, showPasswordDrawer, isRevealing, handleHide, leave]
   );
 
   if (seedStatus && seedStatus !== 'stored')
@@ -322,8 +335,8 @@ const RevealSeedPhrase: FC = () => {
                 variant={ButtonVariant.Primary}
                 title={t('view')}
                 onClick={handleView}
-                disabled={hasHardwareProtector === null || isSubmitting}
-                isLoading={isSubmitting}
+                disabled={hasHardwareProtector === null || isRevealing}
+                isLoading={isRevealing}
               />
             </>
           }
@@ -409,8 +422,8 @@ const RevealSeedPhrase: FC = () => {
               variant={ButtonVariant.Primary}
               title={t('retry')}
               onClick={handleView}
-              disabled={isSubmitting}
-              isLoading={isSubmitting}
+              disabled={isRevealing}
+              isLoading={isRevealing}
             />
           </>
         }
