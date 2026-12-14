@@ -24,11 +24,19 @@ const nativeFaucet = 'test-native-faucet';
 const settledSync = { accountPublicKey: currentAccount, syncedAt: freshSync, vaultAssets: [], notes: [] };
 const pendingNativeNote = { faucetId: nativeFaucet, amountBaseUnits: '1' };
 
-function fundingPage(publications: readonly unknown[], faucets: readonly (string | null)[] = [nativeFaucet]) {
+function fundingPage(
+  publications: readonly unknown[],
+  faucets: readonly (string | null)[] = [nativeFaucet],
+  recoveryPendingStates: readonly boolean[] = [false]
+) {
   let syncRead = 0;
   let faucetRead = 0;
+  let recoveryRead = 0;
   const readSync = jest.fn(() => publications[Math.min(syncRead++, publications.length - 1)]);
   const readNativeFaucet = jest.fn(() => faucets[Math.min(faucetRead++, faucets.length - 1)]);
+  const readRecoveryPending = jest.fn(
+    () => recoveryPendingStates[Math.min(recoveryRead++, recoveryPendingStates.length - 1)] ?? false
+  );
   const page = {
     evaluate: async <Arg>(fn: (arg: Arg) => unknown, arg: Arg) => {
       const chrome = Reflect.get(globalThis, 'chrome');
@@ -47,7 +55,11 @@ function fundingPage(publications: readonly unknown[], faucets: readonly (string
           }
         }
       });
-      Reflect.set(window, '__TEST_STORE__', { getState: () => ({ currentAccount: { publicKey: currentAccount } }) });
+      Reflect.set(window, '__TEST_STORE__', {
+        getState: () => ({
+          currentAccount: { publicKey: currentAccount, guardianNoteRecoveryPending: readRecoveryPending() }
+        })
+      });
       try {
         return await fn(arg);
       } finally {
@@ -101,5 +113,11 @@ describe('funded Markets account readiness', () => {
     ]);
     await expect(waitForMarketsFundingAccount(page, restoredAfter)).resolves.toBe(nativeFaucet);
     expect(readSync).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits until Guardian pending-note recovery clears before settling', async () => {
+    const { page, readSync } = fundingPage([settledSync], [nativeFaucet], [true, true, false]);
+    await expect(waitForMarketsFundingAccount(page, restoredAfter)).resolves.toBe(nativeFaucet);
+    expect(readSync).toHaveBeenCalledTimes(3);
   });
 });
