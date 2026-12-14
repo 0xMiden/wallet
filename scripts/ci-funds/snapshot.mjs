@@ -413,6 +413,31 @@ async function guardianEndpoints(url) {
 }
 
 /**
+ * Reads and caches the normalized on-chain commitment for an accountId, returning undefined when undeployed.
+ *
+ * @param {RpcClient} rpc
+ * @param {AccountId} id
+ * @param {Map<string, string | undefined>} tipCommitments
+ * @returns {Promise<string | undefined>}
+ */
+async function readTipCommitment(rpc, id, tipCommitments) {
+  const idKey = id.toString();
+  if (tipCommitments.has(idKey)) return tipCommitments.get(idKey);
+  const proof = await withTimeout(() => rpc.getAccountProof(id, null, null), `Miden proof ${idKey}`);
+  const commitmentWord = proof?.accountCommitment?.();
+  try {
+    const rawHex = commitmentWord ? bareHex(commitmentWord.toHex()) : '';
+    if (!rawHex) throw new SafeError('the node returned no account commitment');
+    const tipCommitment = /^0+$/.test(rawHex) ? undefined : rawHex;
+    tipCommitments.set(idKey, tipCommitment);
+    return tipCommitment;
+  } finally {
+    commitmentWord?.free?.();
+    proof?.free?.();
+  }
+}
+
+/**
  * The Guardian account of a hot key. Its state is private, so the balance comes from the operator's signed state read.
  * With several operators holding the account, the state with the highest nonce wins, as discovery's selectBest picks.
  *
@@ -421,7 +446,7 @@ async function guardianEndpoints(url) {
  * @param {'testnet' | 'mainnet'} network
  * @param {string[]} errors
  */
-async function guardianAccount(hot, env, network, errors) {
+export async function guardianAccount(hot, env, network, errors, options = {}) {
   const { key, scheme } = hotSecretKey(hot, env);
   try {
     let signer;
@@ -430,25 +455,55 @@ async function guardianAccount(hot, env, network, errors) {
     } catch {
       throw new SafeError(`${env}: the SDK cannot sign with the hot key`);
     }
+    const rpc = options.rpcClient ?? new RpcClient(new Endpoint(MIDEN_NETWORKS[network].rpc));
+    const endpoints = options.endpoints ?? (await guardianEndpoints(MIDEN_NETWORKS[network].config));
+    const createClient = options.createGuardianClient ?? (endpoint => new GuardianHttpClient(endpoint));
+    const deserialize = options.deserializeAccount ?? (bytes => Account.deserialize(bytes));
+    /** @type {Map<string, string | undefined>} */
+    const tipCommitments = new Map();
     /** @type {{ account: Account, nonce: bigint, endpoint: string } | undefined} */
     let best;
-    for (const endpoint of await guardianEndpoints(MIDEN_NETWORKS[network].config)) {
+    for (const endpoint of endpoints) {
       const host = new URL(endpoint).host;
       try {
-        const client = new GuardianHttpClient(endpoint);
+        const client = createClient(endpoint);
         client.setSigner(signer);
         const lookup = await withTimeout(() => client.lookupAccountByKeyCommitment(signer.commitment), host);
         for (const { accountId } of lookup.accounts) {
           const state = await withTimeout(() => client.getState(accountId), host);
-          const account = Account.deserialize(new Uint8Array(Buffer.from(state.stateJson.data, 'base64')));
-          const nonce = account.nonce().asInt();
-          if (!best || nonce > best.nonce) best = { account, nonce, endpoint: host };
+          const account = deserialize(new Uint8Array(Buffer.from(state.stateJson.data, 'base64')));
+          let kept = false;
+          try {
+            // Verify against the Miden chain tip (or undeployed all-zero) so stale operator state fails closed.
+            let tipCommitment;
+            try {
+              tipCommitment = await readTipCommitment(rpc, account.id(), tipCommitments);
+            } catch (error) {
+              errors.push(`Miden proof (${host}): ${publicMessage(error)}`);
+              continue;
+            }
+            const accountWord = account.to_commitment();
+            const candidateCommitment = bareHex(accountWord.toHex());
+            accountWord?.free?.();
+            if (tipCommitment !== undefined && candidateCommitment !== tipCommitment) {
+              errors.push(`Guardian ${host}: state commitment does not match chain tip`);
+              continue;
+            }
+            const nonce = account.nonce().asInt();
+            if (!best || nonce > best.nonce) {
+              best?.account?.free?.();
+              best = { account, nonce, endpoint: host };
+              kept = true;
+            }
+          } finally {
+            if (!kept) account.free?.();
+          }
         }
       } catch (error) {
         errors.push(`Guardian ${host}: ${publicMessage(error)}`);
       }
     }
-    if (!best) throw new SafeError('no Guardian operator holds an account for this hot key');
+    if (!best) throw new SafeError('no Guardian operator holds the current on-chain account state');
     return best;
   } finally {
     key.free?.();

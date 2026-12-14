@@ -245,3 +245,168 @@ test('midenVaultBalances records faucet metadata errors and evicts transient RPC
     mock.terminate();
   }
 });
+
+test('guardianAccount verifies state commitments against chain tip and fails closed on stale or proof errors', async () => {
+  const mock = await MidenClient.createMock();
+  try {
+    const wallet = await mock.accounts.create({ storage: 'private', auth: 'ecdsa' });
+    const walletBase64 = Buffer.from(wallet.serialize()).toString('base64');
+    const walletCommitment = wallet.to_commitment().toHex();
+    const accountId = wallet.id();
+    const accountIdHex = accountId.toString();
+    const otherTipHex = `0x${'ab'.repeat(32)}`;
+    assert.notEqual(walletCommitment.toLowerCase(), otherTipHex);
+
+    const hotKey = `0x${'01'.repeat(32)}`;
+    const makeClientMap = handlers => endpoint => {
+      const host = new URL(endpoint).host;
+      return {
+        setSigner() {},
+        async lookupAccountByKeyCommitment() {
+          return handlers[host].lookup();
+        },
+        async getState(id) {
+          return handlers[host].getState(id);
+        }
+      };
+    };
+
+    const makeFakeAccount = (tag, nonceValue, commitmentHex, freedTags) => ({
+      id: () => accountId,
+      nonce: () => ({ asInt: () => nonceValue }),
+      to_commitment: () => ({ toHex: () => commitmentHex }),
+      free() {
+        freedTags.push(tag);
+      }
+    });
+
+    // 1. Real Account.deserialize path: active operator outage + superseded former operator fails closed.
+    const staleErrors = [];
+    await assert.rejects(
+      () =>
+        snapshot.guardianAccount(hotKey, 'TEST_GUARDIAN_KEY_PAIR', 'testnet', staleErrors, {
+          endpoints: ['https://active.example', 'https://former.example'],
+          createGuardianClient: makeClientMap({
+            'active.example': {
+              lookup() {
+                throw new Error('operator offline');
+              }
+            },
+            'former.example': {
+              lookup: () => ({ accounts: [{ accountId: accountIdHex }] }),
+              getState: () => ({ stateJson: { data: walletBase64 } })
+            }
+          }),
+          rpcClient: {
+            async getAccountProof() {
+              return { accountCommitment: () => ({ toHex: () => otherTipHex }) };
+            }
+          }
+        }),
+      /no Guardian operator holds the current on-chain account state/
+    );
+    assert.ok(staleErrors.some(line => line.includes('active.example: operator offline')));
+
+    // 2. Tip-matching lower-nonce operator beats stale higher-nonce operator, caches tip, and frees rejected handle.
+    let proofCalls = 0;
+    const mixedErrors = [];
+    const mixedFreed = [];
+    const currentTipHex = `0x${'cd'.repeat(32)}`;
+    const staleHighHex = `0x${'ef'.repeat(32)}`;
+    const bestMatch = await snapshot.guardianAccount(hotKey, 'TEST_GUARDIAN_KEY_PAIR', 'testnet', mixedErrors, {
+      endpoints: ['https://stale-high.example', 'https://current.example'],
+      createGuardianClient: makeClientMap({
+        'stale-high.example': {
+          lookup: () => ({ accounts: [{ accountId: accountIdHex }] }),
+          getState: () => ({ stateJson: { data: Buffer.from('stale').toString('base64') } })
+        },
+        'current.example': {
+          lookup: () => ({ accounts: [{ accountId: accountIdHex }] }),
+          getState: () => ({ stateJson: { data: Buffer.from('current').toString('base64') } })
+        }
+      }),
+      deserializeAccount: bytes => {
+        const tag = Buffer.from(bytes).toString('utf8');
+        return tag === 'stale'
+          ? makeFakeAccount('stale', 2n, staleHighHex, mixedFreed)
+          : makeFakeAccount('current', 1n, currentTipHex, mixedFreed);
+      },
+      rpcClient: {
+        async getAccountProof() {
+          proofCalls += 1;
+          return { accountCommitment: () => ({ toHex: () => currentTipHex.toUpperCase() }) };
+        }
+      }
+    });
+    assert.equal(bestMatch.endpoint, 'current.example');
+    assert.equal(bestMatch.nonce, 1n);
+    assert.equal(bestMatch.account.to_commitment().toHex(), currentTipHex);
+    assert.equal(proofCalls, 1);
+    assert.deepEqual(mixedFreed, ['stale']);
+
+    // 3. Undeployed all-zero chain commitment allows highest nonce to win and frees replaced candidate handle.
+    const undeployedErrors = [];
+    const undeployedFreed = [];
+    const zeroTip = `0x${'00'.repeat(32)}`;
+    const undeployedBest = await snapshot.guardianAccount(
+      hotKey,
+      'TEST_GUARDIAN_KEY_PAIR',
+      'testnet',
+      undeployedErrors,
+      {
+        endpoints: ['https://op1.example', 'https://op2.example'],
+        createGuardianClient: makeClientMap({
+          'op1.example': {
+            lookup: () => ({ accounts: [{ accountId: accountIdHex }] }),
+            getState: () => ({ stateJson: { data: Buffer.from('n1').toString('base64') } })
+          },
+          'op2.example': {
+            lookup: () => ({ accounts: [{ accountId: accountIdHex }] }),
+            getState: () => ({ stateJson: { data: Buffer.from('n2').toString('base64') } })
+          }
+        }),
+        deserializeAccount: bytes => {
+          const tag = Buffer.from(bytes).toString('utf8');
+          return tag === 'n1'
+            ? makeFakeAccount('n1', 1n, staleHighHex, undeployedFreed)
+            : makeFakeAccount('n2', 2n, currentTipHex, undeployedFreed);
+        },
+        rpcClient: {
+          async getAccountProof() {
+            return { accountCommitment: () => ({ toHex: () => zeroTip }) };
+          }
+        }
+      }
+    );
+    assert.equal(undeployedBest.endpoint, 'op2.example');
+    assert.equal(undeployedBest.nonce, 2n);
+    assert.deepEqual(undeployedFreed, ['n1']);
+
+    // 4. getAccountProof failure fails closed rather than accepting unverified operator state, and frees candidate.
+    const rpcFailErrors = [];
+    const rpcFailFreed = [];
+    await assert.rejects(
+      () =>
+        snapshot.guardianAccount(hotKey, 'TEST_GUARDIAN_KEY_PAIR', 'testnet', rpcFailErrors, {
+          endpoints: ['https://op1.example'],
+          createGuardianClient: makeClientMap({
+            'op1.example': {
+              lookup: () => ({ accounts: [{ accountId: accountIdHex }] }),
+              getState: () => ({ stateJson: { data: Buffer.from('unverified').toString('base64') } })
+            }
+          }),
+          deserializeAccount: () => makeFakeAccount('unverified', 5n, currentTipHex, rpcFailFreed),
+          rpcClient: {
+            async getAccountProof() {
+              throw new Error('proof rpc unavailable');
+            }
+          }
+        }),
+      /no Guardian operator holds the current on-chain account state/
+    );
+    assert.ok(rpcFailErrors.some(line => line.includes('proof rpc unavailable')));
+    assert.deepEqual(rpcFailFreed, ['unverified']);
+  } finally {
+    mock.terminate();
+  }
+});
