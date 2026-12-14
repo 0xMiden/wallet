@@ -7,6 +7,28 @@ import { getBridgeConfigSnapshot, type BridgeConfigSnapshot } from 'lib/remote-c
 
 export const TERMINAL_TRANSFER_STATUSES = new Set(['completed', 'failed', 'refunded']);
 export const DEFAULT_RECONCILE_MUTEX_TIMEOUT_MS = 65_000;
+const HYPERCORE_SUBSTAGES = new Set(['awaiting-hypercore-credit', 'awaiting-hypercore-sweep']);
+
+export function isHyperCoreSubstage(substage?: string): boolean {
+  return substage !== undefined && HYPERCORE_SUBSTAGES.has(substage);
+}
+
+/** Resolves next `substage` / `sweepPendingSince`, preserving HyperCore substages on failure or refund for step attribution. */
+export function resolveReconciledSubstageMeta<TSubstage extends string = string>(
+  nextStatus: string,
+  row: Pick<ReconcilableTransferRow, 'substage' | 'sweepPendingSince'>,
+  poll: Pick<TransferPollResult, 'substage' | 'sweepPendingSince' | 'clearSubstage'>
+): { nextSubstage: TSubstage | undefined; nextSweepPendingSince: number | undefined } {
+  const clearMeta = poll.clearSubstage || TERMINAL_TRANSFER_STATUSES.has(nextStatus);
+  const candidateSubstage = poll.substage ?? row.substage;
+  const preserveHyperCoreSubstage =
+    (nextStatus === 'failed' || nextStatus === 'refunded') && isHyperCoreSubstage(candidateSubstage);
+  const nextSubstage = (
+    poll.clearSubstage || (clearMeta && !preserveHyperCoreSubstage) ? undefined : candidateSubstage
+  ) as TSubstage | undefined;
+  const nextSweepPendingSince = clearMeta ? undefined : (poll.sweepPendingSince ?? row.sweepPendingSince);
+  return { nextSubstage, nextSweepPendingSince };
+}
 
 export interface ReconcilableTransferRow {
   id: string;

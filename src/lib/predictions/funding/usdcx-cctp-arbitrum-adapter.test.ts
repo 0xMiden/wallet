@@ -262,12 +262,14 @@ describe('Predictions Arbitrum CCTP adapter (deadlock-free Hop 3 & Spot-first)',
     });
     expect(usdClassTransfer).not.toHaveBeenCalled();
 
-    // Hop 3 when perpWithdrawable <= DUST & > 30m with no ledger update -> fails terminally!
+    // Hop 3 when perpWithdrawable <= DUST & > 30m with no ledger update -> fails terminally while preserving substage!
     now = 2_000_000 + 30 * 60_000 + 1;
-    expect(await adapter.pollTransferStatus(hop3Row, SNAPSHOT)).toMatchObject({
+    const timedOutHop3 = await adapter.pollTransferStatus(hop3Row, SNAPSHOT);
+    expect(timedOutHop3).toMatchObject({
       status: 'failed',
-      clearSubstage: true
+      substage: 'awaiting-hypercore-sweep'
     });
+    expect(timedOutHop3.clearSubstage).toBeUndefined();
   });
 
   it('acquires 90_000ms dual lock timeout when credential is undefined and rolls back with unlinked signal on withdraw3 error', async () => {
@@ -429,6 +431,14 @@ describe('Predictions Arbitrum CCTP adapter (deadlock-free Hop 3 & Spot-first)',
       status: 'failed',
       clearSubstage: true
     });
+
+    fetchRelayJobFn.mockResolvedValueOnce({ id: JOB_ID, state: 'failed' } as never);
+    const restoredFailedSweep = await adapter.pollTransferStatus(
+      makeDepositRow({ status: 'restored', restoredFromBackup: true, substage: 'awaiting-hypercore-sweep' }),
+      SNAPSHOT
+    );
+    expect(restoredFailedSweep.status).toBe('failed');
+    expect(restoredFailedSweep.clearSubstage).toBeUndefined();
 
     // isAvailable, quoteDeposit, quoteWithdraw validation & success paths
     expect(adapter.isAvailable(SNAPSHOT, 'deposit')).toBe(true);

@@ -1789,5 +1789,94 @@ describe('perps funding reconciler', () => {
     expect(mockDexieTransfers[0]!.status).toBe('failed');
     expect(mockDexieTransfers[0]!.substage).toBeUndefined();
     expect(mockDexieTransfers[0]!.sweepPendingSince).toBeUndefined();
+
+    // HyperCore timeout/refund preserves awaiting-hypercore-credit substage while clearing sweepPendingSince
+    mockDexieTransfers.length = 0;
+    mockDexieTransfers.push(
+      {
+        id: 'dep-hc-fail',
+        accountId: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        direction: 'deposit',
+        rail: 'usdcx-cctp',
+        status: 'settling',
+        substage: 'awaiting-hypercore-credit',
+        sweepPendingSince: 100,
+        amountUsd: '50',
+        createdAt: 100,
+        updatedAt: 100
+      },
+      {
+        id: 'dep-hc-refund',
+        accountId: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        direction: 'deposit',
+        rail: 'usdcx-cctp',
+        status: 'settling',
+        substage: 'awaiting-hypercore-credit',
+        sweepPendingSince: 100,
+        amountUsd: '50',
+        createdAt: 100,
+        updatedAt: 100
+      },
+      {
+        id: 'dep-hc-explicit-clear',
+        accountId: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        direction: 'deposit',
+        rail: 'usdcx-cctp',
+        status: 'settling',
+        substage: 'awaiting-hypercore-credit',
+        sweepPendingSince: 100,
+        amountUsd: '50',
+        createdAt: 100,
+        updatedAt: 100
+      }
+    );
+    const hypercoreFailAdapter: PerpsFundingAdapter = {
+      rail: 'usdcx-cctp',
+      isAvailable: () => true,
+      quoteDeposit: jest.fn(),
+      executeDeposit: jest.fn(),
+      quoteWithdraw: jest.fn(),
+      executeWithdraw: jest.fn(),
+      pollTransferStatus: jest
+        .fn()
+        .mockResolvedValueOnce({
+          status: 'failed' as const,
+          substage: 'awaiting-hypercore-credit',
+          errorMessage: 'HyperCore credit timed out after 30 minutes'
+        })
+        .mockResolvedValueOnce({ status: 'refunded' as const })
+        .mockResolvedValueOnce({ status: 'failed' as const, clearSubstage: true })
+    };
+    await reconcilePerpsTransfers({
+      accountId: MIDEN_ACC,
+      network: 'mainnet',
+      closeOnly: false,
+      adapters: [hypercoreFailAdapter],
+      infoClient,
+      exchangeClient,
+      store,
+      getNow: () => nowMs
+    });
+    expect(mockDexieTransfers[0]).toMatchObject({
+      status: 'failed',
+      substage: 'awaiting-hypercore-credit',
+      sweepPendingSince: undefined
+    });
+    expect(mockDexieTransfers[1]).toMatchObject({
+      status: 'refunded',
+      substage: 'awaiting-hypercore-credit',
+      sweepPendingSince: undefined
+    });
+    expect(mockDexieTransfers[2]).toMatchObject({
+      status: 'failed',
+      substage: undefined,
+      sweepPendingSince: undefined
+    });
   });
 });

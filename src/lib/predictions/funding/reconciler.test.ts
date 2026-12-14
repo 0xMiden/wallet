@@ -301,4 +301,129 @@ describe('Predictions funding transfer reconciler', () => {
     expect(patches.get('completed-note-1')).toMatchObject({ status: 'completed', errorMessage: undefined });
     expect(rowMap.get('completed-note-1')?.errorMessage).toBeUndefined();
   });
+
+  it('preserves awaiting-hypercore-sweep substage on failed/refunded while clearing sweepPendingSince', async () => {
+    const rowMap = new Map<string, IPredictionsTransfer>([
+      [
+        'hc-timeout-1',
+        {
+          id: 'hc-timeout-1',
+          accountId: 'acc1',
+          burnerIndex: 0,
+          burnerAddress: BURNER,
+          direction: 'deposit',
+          rail: 'usdcx-cctp',
+          status: 'settling',
+          substage: 'awaiting-hypercore-sweep',
+          sweepPendingSince: 500,
+          amountUsd: '40',
+          createdAt: 100,
+          updatedAt: 500
+        }
+      ],
+      [
+        'hc-refund-1',
+        {
+          id: 'hc-refund-1',
+          accountId: 'acc1',
+          burnerIndex: 0,
+          burnerAddress: BURNER,
+          direction: 'deposit',
+          rail: 'usdcx-cctp',
+          status: 'settling',
+          substage: 'awaiting-hypercore-sweep',
+          sweepPendingSince: 600,
+          amountUsd: '40',
+          createdAt: 100,
+          updatedAt: 600
+        }
+      ],
+      [
+        'hc-done-1',
+        {
+          id: 'hc-done-1',
+          accountId: 'acc1',
+          burnerIndex: 0,
+          burnerAddress: BURNER,
+          direction: 'deposit',
+          rail: 'usdcx-cctp',
+          status: 'settling',
+          substage: 'awaiting-hypercore-sweep',
+          sweepPendingSince: 700,
+          amountUsd: '40',
+          createdAt: 100,
+          updatedAt: 700
+        }
+      ],
+      [
+        'hc-explicit-clear-1',
+        {
+          id: 'hc-explicit-clear-1',
+          accountId: 'acc1',
+          burnerIndex: 0,
+          burnerAddress: BURNER,
+          direction: 'deposit',
+          rail: 'usdcx-cctp',
+          status: 'settling',
+          substage: 'awaiting-hypercore-sweep',
+          sweepPendingSince: 800,
+          amountUsd: '40',
+          createdAt: 100,
+          updatedAt: 800
+        }
+      ]
+    ]);
+    const customStore: PredictionsReconcileStore = {
+      listNonTerminal: async () => [...rowMap.values()],
+      getById: async id => rowMap.get(id),
+      getTransactionStatus: async () => ITransactionStatus.Completed,
+      update: async (id, patch) => {
+        const cur = rowMap.get(id);
+        if (cur) rowMap.set(id, { ...cur, ...patch });
+      }
+    };
+    const cctpAdapter = {
+      rail: 'usdcx-cctp',
+      pollTransferStatus: jest
+        .fn()
+        .mockResolvedValueOnce({
+          status: 'failed' as const,
+          substage: 'awaiting-hypercore-sweep',
+          errorMessage: 'HyperCore Spot sweep timed out after 30 minutes'
+        })
+        .mockResolvedValueOnce({ status: 'refunded' as const })
+        .mockResolvedValueOnce({ status: 'completed' as const })
+        .mockResolvedValueOnce({ status: 'failed' as const, clearSubstage: true })
+    } as unknown as PredictionsFundingAdapter;
+
+    await reconcilePredictionsTransfers({
+      accountId: 'acc1',
+      closeOnly: false,
+      adapters: [cctpAdapter],
+      snapshot: SNAPSHOT,
+      store: customStore,
+      getNow: () => 999
+    });
+
+    expect(rowMap.get('hc-timeout-1')).toMatchObject({
+      status: 'failed',
+      substage: 'awaiting-hypercore-sweep',
+      sweepPendingSince: undefined
+    });
+    expect(rowMap.get('hc-refund-1')).toMatchObject({
+      status: 'refunded',
+      substage: 'awaiting-hypercore-sweep',
+      sweepPendingSince: undefined
+    });
+    expect(rowMap.get('hc-done-1')).toMatchObject({
+      status: 'completed',
+      substage: undefined,
+      sweepPendingSince: undefined
+    });
+    expect(rowMap.get('hc-explicit-clear-1')).toMatchObject({
+      status: 'failed',
+      substage: undefined,
+      sweepPendingSince: undefined
+    });
+  });
 });

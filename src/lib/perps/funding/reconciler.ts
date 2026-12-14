@@ -17,6 +17,7 @@ import {
   buildDexieTransferReconcileStore,
   DEFAULT_RECONCILE_MUTEX_TIMEOUT_MS,
   reconcileTransfersCore,
+  resolveReconciledSubstageMeta,
   TERMINAL_TRANSFER_STATUSES,
   type TransferReconcileStore
 } from './reconciler-core';
@@ -60,9 +61,11 @@ export function reconcilePerpsTransfers(deps: {
         poll.status === 'completed';
 
       const nextStatus = needsNearIntentsSweep ? 'settling' : poll.status;
-      const clearMeta = poll.clearSubstage || TERMINAL_TRANSFER_STATUSES.has(nextStatus);
-      const nextSubstage = clearMeta ? undefined : (poll.substage ?? row.substage);
-      const nextSweepPendingSince = clearMeta ? undefined : (poll.sweepPendingSince ?? row.sweepPendingSince);
+      const { nextSubstage, nextSweepPendingSince } = resolveReconciledSubstageMeta<IPerpsTransfer['substage']>(
+        nextStatus,
+        row,
+        poll
+      );
 
       const nextExternalId = poll.externalId || undefined;
       const nextTxHash = poll.txHash || undefined;

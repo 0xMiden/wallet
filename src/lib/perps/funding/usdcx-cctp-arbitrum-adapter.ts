@@ -113,7 +113,7 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
               if (getNow() - creditSince >= HOP3_CREDIT_TIMEOUT_MS) {
                 return {
                   status: 'failed',
-                  clearSubstage: true,
+                  substage: 'awaiting-hypercore-credit',
                   errorMessage: 'HyperCore credit timed out after 30 minutes'
                 };
               }

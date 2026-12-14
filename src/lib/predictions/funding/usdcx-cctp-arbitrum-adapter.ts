@@ -192,7 +192,7 @@ export function buildUsdcxCctpPredictionsArbitrumAdapter(
                 if (getNow() - sweepSince >= HOP3_SWEEP_TIMEOUT_MS) {
                   return {
                     status: 'failed',
-                    clearSubstage: true,
+                    substage: 'awaiting-hypercore-sweep',
                     errorMessage: 'HyperCore Spot sweep timed out after 30 minutes'
                   };
                 }

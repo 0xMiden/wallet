@@ -3456,6 +3456,49 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
     expect(readOnlyRefund.status).toBe('refunded');
     expect(readOnlyRefund.clearSubstage).toBe(true);
 
+    // Active HyperCore substages are preserved on failed/refunded read-only polls and cleared on completed
+    jobState = 'reverted';
+    const readOnlyFailWithHyperCore = await core.pollTransferStatus(
+      {
+        ...baseRow,
+        status: 'restored',
+        restoredFromBackup: true,
+        substage: 'awaiting-hypercore-credit',
+        externalId: `0x${'88'.repeat(32)}` as Hex
+      },
+      baseSnap
+    );
+    expect(readOnlyFailWithHyperCore.status).toBe('failed');
+    expect(readOnlyFailWithHyperCore.clearSubstage).toBeUndefined();
+
+    jobState = 'succeeded';
+    const readOnlyRefundWithHyperCore = await core.pollTransferStatus(
+      {
+        ...baseRow,
+        status: 'restored',
+        restoredFromBackup: true,
+        substage: 'awaiting-hypercore-credit',
+        externalId: `0x${'88'.repeat(32)}` as Hex,
+        errorMessage: CCTP_CLOSE_ONLY_REFUND_NOTE
+      },
+      baseSnap
+    );
+    expect(readOnlyRefundWithHyperCore.status).toBe('refunded');
+    expect(readOnlyRefundWithHyperCore.clearSubstage).toBeUndefined();
+
+    const readOnlyCompleteWithHyperCore = await core.pollTransferStatus(
+      {
+        ...baseRow,
+        status: 'restored',
+        restoredFromBackup: true,
+        substage: 'awaiting-hypercore-credit',
+        externalId: `0x${'88'.repeat(32)}` as Hex
+      },
+      baseSnap
+    );
+    expect(readOnlyCompleteWithHyperCore.status).toBe('completed');
+    expect(readOnlyCompleteWithHyperCore.clearSubstage).toBe(true);
+
     // 5. Omitting emitClearSubstage keeps clearSubstage unset
     const disabledCore = buildCore(false);
     relayBalance = parseUnits('50.02', 6);
@@ -3563,13 +3606,13 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
       clearSubstage: true
     });
 
-    // 30m timeout fails and clears substage
+    // 30m timeout fails while preserving HyperCore substage for UI attribution
     nowMs += 30 * 60_000;
     updates.mockResolvedValueOnce([]);
     const timedOut = await adapter.pollTransferStatus(creditingRow, snap);
     expect(timedOut).toEqual({
       status: 'failed',
-      clearSubstage: true,
+      substage: 'awaiting-hypercore-credit',
       errorMessage: 'HyperCore credit timed out after 30 minutes'
     });
   });
