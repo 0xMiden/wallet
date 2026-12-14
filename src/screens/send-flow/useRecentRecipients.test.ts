@@ -134,6 +134,33 @@ describe('selectRecentRecipients', () => {
     ]);
   });
 
+  it('lowercases uniform-uppercase Miden winners while keeping mixed-case Miden and uppercase Solana casing intact', () => {
+    const solUpper = '9WZDXWBBMKG8ZTBNMQUXVQRAYRZZDSGYDLVL9ZYTAWWM';
+    const rows = [
+      sendRow({ secondaryAccountId: 'MTST1APREPEAT', completedAt: 30, status: ITransactionStatus.Completed }),
+      sendRow({ secondaryAccountId: 'Mtst1ApMixed', completedAt: 20, status: ITransactionStatus.Completed }),
+      bridgedRow(
+        {
+          completedAt: 10,
+          status: ITransactionStatus.Completed,
+          extraInputs: {
+            provider: 'near-intents',
+            destinationAddress: solUpper,
+            destinationNetwork: NEAR_INTENTS_NO_EVM_CHAIN_ID,
+            destinationChain: { id: 'sol', name: 'Solana' }
+          }
+        },
+        solUpper
+      )
+    ];
+
+    expect(selectRecentRecipients(rows, ACCOUNT).map(r => [r.address, r.chain])).toEqual([
+      ['mtst1aprepeat', 'miden'],
+      ['Mtst1ApMixed', 'miden'],
+      [solUpper, 'solana']
+    ]);
+  });
+
   it('groups bare and tagged Miden addresses as one recipient while keeping Solana addresses case-sensitive', () => {
     const bare = 'mtst1ap2autzy2mgkuqt6hx3qscrkd5hsxefv';
     const tagged = `${bare}_qr7qqq9wr6w`;

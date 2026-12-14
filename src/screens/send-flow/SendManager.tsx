@@ -1703,7 +1703,11 @@ export const SendManager: React.FC<SendManagerProps> = ({
   // A "Recent" row fills the recipient exactly like picking a contact does.
   const onSelectRecent = useCallback(
     (recipient: RecentRecipient) => {
-      setRecipientAddress(recipient.address);
+      // Normalize uniform-uppercase Bech32 Miden recents to lowercase before strict validation.
+      const trimmed = recipient.address.trim();
+      const address =
+        recipient.chain === 'miden' && trimmed === trimmed.toUpperCase() ? trimmed.toLowerCase() : recipient.address;
+      setRecipientAddress(address);
     },
     [setRecipientAddress]
   );

@@ -203,8 +203,11 @@ export const selectRecentRecipients = (rows: ITransaction[], accountId: string):
     .slice(0, MAX_RECENT_RECIPIENTS)
     .map(entry => {
       const winner = primarySnapshot(entry);
+      const trimmed = winner.address.trim();
+      const address =
+        winner.chain === 'miden' && trimmed === trimmed.toUpperCase() ? trimmed.toLowerCase() : winner.address;
       return {
-        address: winner.address,
+        address,
         chain: winner.chain,
         networkName: recentNetworkName(winner.chain, winner.networkName),
         sendCount: entry.sendCount

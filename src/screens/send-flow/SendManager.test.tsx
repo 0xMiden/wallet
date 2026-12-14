@@ -1642,7 +1642,7 @@ describe('recent recipients', () => {
   });
 
   it('keeps the matched contact name and suppresses add-to-contacts when tapping a bare Miden recent for a tagged contact', () => {
-    isValidMidenAddressMock.mockImplementation((addr: string) => addr.toLowerCase().startsWith('mtst1'));
+    isValidMidenAddressMock.mockImplementation((addr: string) => addr.startsWith('mtst1'));
     useFilteredContactsMock.mockReturnValue({
       contacts: [{ address: 'mtst1alice_0', name: 'Alice' }]
     });
@@ -1664,8 +1664,8 @@ describe('recent recipients', () => {
     expect(screen.getByTestId('sr-canadd')).toHaveTextContent('false');
   });
 
-  it('matches uppercase bare Miden recents against tagged wallet accounts in both recents and selection state', () => {
-    isValidMidenAddressMock.mockImplementation((addr: string) => addr.toLowerCase().startsWith('mtst1'));
+  it('matches uppercase bare Miden recents against tagged wallet accounts and normalizes on select', () => {
+    isValidMidenAddressMock.mockImplementation((addr: string) => addr.startsWith('mtst1'));
     useAllAccountsMock.mockReturnValue([
       { publicKey: 'mtst1alice_0', name: 'Alice Account', isPublic: true, type: 'standard' },
       { publicKey: 'me-pk', name: 'Me', isPublic: true, type: 'standard' }
@@ -1680,10 +1680,35 @@ describe('recent recipients', () => {
       fireEvent.click(screen.getByTestId('sr-selectrecent'));
     });
 
-    expect(screen.getByTestId('sr-address')).toHaveTextContent('MTST1ALICE');
+    expect(screen.getByTestId('sr-address')).toHaveTextContent('mtst1alice');
     expect(screen.getByTestId('sr-valid')).toHaveTextContent('true');
     expect(screen.getByTestId('sr-name')).toHaveTextContent('Alice Account');
     expect(screen.getByTestId('sr-canadd')).toHaveTextContent('false');
+  });
+
+  it('does not coerce mixed-case Miden recents to lowercase on select', () => {
+    isValidMidenAddressMock.mockImplementation((addr: string) => addr.startsWith('mtst1'));
+    useRecentRecipientsMock.mockReturnValue([{ address: 'Mtst1Alice', chain: 'miden', sendCount: 1 }]);
+    renderFlow();
+
+    act(() => {
+      fireEvent.click(screen.getByTestId('sr-selectrecent'));
+    });
+
+    expect(screen.getByTestId('sr-address')).toHaveTextContent('Mtst1Alice');
+    expect(screen.getByTestId('sr-valid')).toHaveTextContent('false');
+  });
+
+  it('preserves uppercase casing when selecting a non-Miden recent', () => {
+    const solUpper = '9WZDXWBBMKG8ZTBNMQUXVQRAYRZZDSGYDLVL9ZYTAWWM';
+    useRecentRecipientsMock.mockReturnValue([{ address: solUpper, chain: 'solana', sendCount: 1 }]);
+    renderFlow();
+
+    act(() => {
+      fireEvent.click(screen.getByTestId('sr-selectrecent'));
+    });
+
+    expect(screen.getByTestId('sr-address')).toHaveTextContent(solUpper);
   });
 
   it('queries recents for the active account', () => {
