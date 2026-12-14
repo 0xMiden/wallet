@@ -238,6 +238,141 @@ export async function processInProcessRequest(req: WalletRequest, label: string)
       };
     }
 
+    case WalletMessageType.PerpsListBurnersRequest:
+      return {
+        type: WalletMessageType.PerpsListBurnersResponse,
+        burners: await Actions.perpsListBurners(req.accountPublicKey)
+      };
+
+    case WalletMessageType.PerpsCreateBurnerRequest:
+      return {
+        type: WalletMessageType.PerpsCreateBurnerResponse,
+        burner: await Actions.perpsCreateBurner(req.accountPublicKey, req.alias)
+      };
+
+    case WalletMessageType.PerpsRenameBurnerRequest:
+      return {
+        type: WalletMessageType.PerpsRenameBurnerResponse,
+        burners: await Actions.perpsRenameBurner(req.accountPublicKey, req.burnerIndex, req.alias)
+      };
+
+    case WalletMessageType.PerpsRestoreBurnersRequest:
+      return {
+        type: WalletMessageType.PerpsRestoreBurnersResponse,
+        burners: await Actions.perpsRestoreBurners(req.accountPublicKey, req.discovered)
+      };
+
+    case WalletMessageType.PerpsPreviewBurnerAddressesRequest:
+      return {
+        type: WalletMessageType.PerpsPreviewBurnerAddressesResponse,
+        addresses: await Actions.perpsPreviewBurnerAddresses(req.accountPublicKey, req.startIndex, req.count)
+      };
+
+    case WalletMessageType.PerpsEnsureAgentRequest:
+      return {
+        type: WalletMessageType.PerpsEnsureAgentResponse,
+        result: await Actions.perpsEnsureAgent(req.accountPublicKey, req.burnerIndex, {
+          forceRotate: req.forceRotate
+        })
+      };
+
+    case WalletMessageType.PerpsMarkAgentApprovedRequest:
+      await Actions.perpsMarkAgentApproved(req.accountPublicKey, req.burnerIndex, req.agentAddress);
+      return {
+        type: WalletMessageType.PerpsMarkAgentApprovedResponse
+      };
+
+    case WalletMessageType.PerpsSignL1ActionRequest:
+      return {
+        type: WalletMessageType.PerpsSignL1ActionResponse,
+        result: await Actions.perpsSignL1Action(req.accountPublicKey, req.burnerIndex, req.action, {
+          vaultAddress: req.vaultAddress,
+          expiresAfter: req.expiresAfter
+        })
+      };
+
+    case WalletMessageType.PerpsSignUserActionRequest:
+      return {
+        type: WalletMessageType.PerpsSignUserActionResponse,
+        result: await Actions.perpsSignUserAction(req.accountPublicKey, req.burnerIndex, req.action, {
+          credential: req.credential,
+          authPurpose: req.authPurpose
+        })
+      };
+
+    case WalletMessageType.PerpsSignBurnerEvmOpRequest:
+      return {
+        type: WalletMessageType.PerpsSignBurnerEvmOpResponse,
+        result: await Actions.perpsSignBurnerEvmOp(req.accountPublicKey, req.burnerIndex, req.request)
+      };
+
+    case WalletMessageType.PredictionsListBurnersRequest:
+      return {
+        type: WalletMessageType.PredictionsListBurnersResponse,
+        burners: await Actions.predictionsListBurners(req.accountPublicKey)
+      };
+
+    case WalletMessageType.PredictionsCreateBurnerRequest:
+      return {
+        type: WalletMessageType.PredictionsCreateBurnerResponse,
+        burner: await Actions.predictionsCreateBurner(req.accountPublicKey, req.alias)
+      };
+
+    case WalletMessageType.PredictionsRenameBurnerRequest:
+      return {
+        type: WalletMessageType.PredictionsRenameBurnerResponse,
+        burners: await Actions.predictionsRenameBurner(req.accountPublicKey, req.burnerIndex, req.alias)
+      };
+
+    case WalletMessageType.PredictionsRestoreBurnersRequest:
+      return {
+        type: WalletMessageType.PredictionsRestoreBurnersResponse,
+        burners: await Actions.predictionsRestoreBurners(req.accountPublicKey, req.discovered)
+      };
+
+    case WalletMessageType.PredictionsPreviewBurnerAddressesRequest:
+      return {
+        type: WalletMessageType.PredictionsPreviewBurnerAddressesResponse,
+        addresses: await Actions.predictionsPreviewBurnerAddresses(req.accountPublicKey, req.startIndex, req.count)
+      };
+
+    case WalletMessageType.PredictionsEnsureAgentRequest:
+      return {
+        type: WalletMessageType.PredictionsEnsureAgentResponse,
+        result: await Actions.predictionsEnsureAgent(req.accountPublicKey, req.burnerIndex, {
+          forceRotate: req.forceRotate
+        })
+      };
+
+    case WalletMessageType.PredictionsMarkAgentApprovedRequest:
+      await Actions.predictionsMarkAgentApproved(req.accountPublicKey, req.burnerIndex, req.agentAddress);
+      return {
+        type: WalletMessageType.PredictionsMarkAgentApprovedResponse
+      };
+
+    case WalletMessageType.PredictionsSignL1ActionRequest:
+      return {
+        type: WalletMessageType.PredictionsSignL1ActionResponse,
+        result: await Actions.predictionsSignL1Action(req.accountPublicKey, req.burnerIndex, req.action, {
+          vaultAddress: req.vaultAddress,
+          expiresAfter: req.expiresAfter
+        })
+      };
+
+    case WalletMessageType.PredictionsSignUserActionRequest:
+      return {
+        type: WalletMessageType.PredictionsSignUserActionResponse,
+        result: await Actions.predictionsSignUserAction(req.accountPublicKey, req.burnerIndex, req.action, {
+          credential: req.credential
+        })
+      };
+
+    case WalletMessageType.PredictionsSignBurnerEvmOpRequest:
+      return {
+        type: WalletMessageType.PredictionsSignBurnerEvmOpResponse,
+        result: await Actions.predictionsSignBurnerEvmOp(req.accountPublicKey, req.burnerIndex, req.request)
+      };
+
     case WalletMessageType.PersistNewHotKeyRequest: {
       await Actions.persistNewHotKey(req.newHotPubKey, req.newHotCiphertext);
       return {
@@ -357,6 +492,30 @@ export async function processInProcessRequest(req: WalletRequest, label: string)
       };
     }
 
+    case WalletMessageType.GetAlertsPublicKeyRequest:
+      return {
+        type: WalletMessageType.GetAlertsPublicKeyResponse,
+        publicKey: await Actions.getAlertsPublicKey()
+      };
+
+    case WalletMessageType.SignAlertsLoginRequest:
+      return {
+        type: WalletMessageType.SignAlertsLoginResponse,
+        signatureHex: await Actions.signAlertsLogin(req.message)
+      };
+
+    case WalletMessageType.GetAlertsE2eePublicKeyRequest:
+      return {
+        type: WalletMessageType.GetAlertsE2eePublicKeyResponse,
+        publicKeyB64Url: await Actions.getAlertsE2eePublicKey()
+      };
+
+    case WalletMessageType.DecryptAlertEnvelopeRequest:
+      return {
+        type: WalletMessageType.DecryptAlertEnvelopeResponse,
+        payload: await Actions.decryptAlertEnvelope(req.envelopeB64Url, req.context)
+      };
+
     case MidenMessageType.DAppGetAllSessionsRequest: {
       const allSessions = await Actions.getAllDAppSessions();
       return {
@@ -408,6 +567,36 @@ export async function processInProcessRequest(req: WalletRequest, label: string)
 
     case WalletMessageType.EstimateUsdcxBurnFeeRequest:
       return Actions.estimateUsdcxBurnFee(req);
+
+    case WalletMessageType.GetClaimPacketSecretRequest:
+      return {
+        type: WalletMessageType.GetClaimPacketSecretResponse,
+        bundle: await Actions.getClaimPacketSecret(req.packId)
+      };
+
+    case WalletMessageType.StageEphemeralClaimSecretRequest:
+      await Actions.stageEphemeralClaimSecret(req.txId, req.secretBase64, req.fallbackCandidates);
+      return {
+        type: WalletMessageType.StageEphemeralClaimSecretResponse
+      };
+
+    case WalletMessageType.DeleteEphemeralClaimSecretRequest:
+      await Actions.deleteEphemeralClaimSecretByTxId(req.txId);
+      return {
+        type: WalletMessageType.DeleteEphemeralClaimSecretResponse
+      };
+
+    case WalletMessageType.QueueClaimPacketCreateRequest:
+      return {
+        type: WalletMessageType.QueueClaimPacketCreateResponse,
+        result: await Actions.buildClaimPacketCreate(req.input, req.options)
+      };
+
+    case WalletMessageType.GetClaimPacketSyncHeightRequest:
+      return {
+        type: WalletMessageType.GetClaimPacketSyncHeightResponse,
+        syncHeight: await Actions.getClaimPacketSyncHeight()
+      };
 
     default:
       console.warn(`${label}: Unknown request type`, req?.type);

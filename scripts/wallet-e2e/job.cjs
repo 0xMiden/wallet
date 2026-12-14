@@ -91,6 +91,7 @@ function initialize(root, identity, env) {
     swapsOnly: env.REPORT_SWAPS_ONLY === 'true',
     bridgesOnly: env.REPORT_BRIDGES_ONLY === 'true',
     loopsOnly: env.REPORT_LOOPS_ONLY === 'true',
+    marketsOnly: env.REPORT_MARKETS_ONLY === 'true',
     approvalsOnly: env.REPORT_EXPLICIT_RECOVERY_ONLY === 'true'
   });
 }
@@ -340,8 +341,8 @@ function assemble(root, identity, env) {
   const coverage = {
     swap: agglayer
       ? { selection: 'not_selected', status: 'not_started', reason: 'outside_job' }
-      : coverageFor(!job.bridgesOnly && !job.approvalsOnly, swapExpected, dispositions, observations.blocked),
-    bridge: coverageFor(!job.swapsOnly && !job.approvalsOnly, bridges, dispositions, observations.blocked),
+      : coverageFor(!job.bridgesOnly && !job.approvalsOnly && !job.marketsOnly, swapExpected, dispositions, observations.blocked),
+    bridge: coverageFor(!job.swapsOnly && !job.approvalsOnly && !job.marketsOnly, bridges, dispositions, observations.blocked),
     freshSwapsStarted: agglayer ? unknown('not_applicable') : verifiedForwardSkip ? known(0) : freshSwapsStarted
   };
   const now = utcNow();

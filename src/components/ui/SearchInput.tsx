@@ -23,6 +23,8 @@ export interface SearchInputProps {
   size?: 'md' | 'sm';
   /** The accent ring while typing. Off for a tab header's field, whose search button already shows it is open. */
   focusRing?: boolean;
+  /** Optional external ref forwarded to the underlying input element. */
+  inputRef?: { readonly current: HTMLInputElement | null };
   'data-testid'?: string;
 }
 
@@ -37,15 +39,21 @@ export const SearchInput: FC<SearchInputProps> = ({
   inputMode,
   size = 'md',
   focusRing = true,
+  inputRef: externalInputRef,
   'data-testid': dataTestId
 }) => {
-  const inputRef = useRef<HTMLInputElement>(null);
+  const internalRef = useRef<HTMLInputElement>(null);
+
+  const inputRef = externalInputRef ?? internalRef;
 
   const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.nativeEvent.keyCode === 229) return;
     if (e.key === 'Enter' && onSubmit) {
       e.preventDefault();
       onSubmit();
     } else if (e.key === 'Escape' && onEscape) {
+      e.stopPropagation();
+      if (e.nativeEvent.isComposing) return;
       e.preventDefault();
       onEscape();
     }
@@ -80,6 +88,7 @@ export const SearchInput: FC<SearchInputProps> = ({
         ref={inputRef}
         type="text"
         data-testid={dataTestId}
+        data-command-escape-handled={onEscape ? 'true' : undefined}
         value={value}
         onChange={(e: ChangeEvent<HTMLInputElement>) => onChange(e.target.value)}
         onKeyDown={onSubmit || onEscape ? handleKeyDown : undefined}

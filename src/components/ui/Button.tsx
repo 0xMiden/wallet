@@ -48,6 +48,8 @@ export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElemen
    * pressed, like the chunky cards (Home's Deposit and Withdraw).
    */
   chunky?: boolean;
+  /** Stacks button contents vertically with automatic height for multi-line CTAs. */
+  multiline?: boolean;
   /** Optional E2E hook, forwarded to the root <button>. Set by specific callers. */
   'data-testid'?: string;
 }
@@ -108,6 +110,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function 
     className,
     isLoading,
     chunky = false,
+    multiline = false,
     children,
     ...props
   },
@@ -150,12 +153,19 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function 
   return (
     <motion.button
       ref={ref}
+      data-slot="button"
       className={cn(
         buttonVariants({ variant, size }),
         variant === ButtonVariant.Primary && ACCENT_CLASSES[accent].cta,
         variant === ButtonVariant.Launcher && 'max-w-none',
         chunky &&
           'shadow-chunky-accent transition-[translate,box-shadow] duration-150 ease-hover enabled:active:translate-y-0.5 enabled:active:shadow-chunky-accent-pressed disabled:shadow-none',
+        multiline &&
+          (size === 'sm'
+            ? 'h-auto min-h-9 flex-col gap-y-0.5 py-1.5 text-center'
+            : size === 'lg'
+              ? 'h-auto min-h-12 flex-col gap-y-0.5 py-2 text-center'
+              : 'flex-col gap-y-0.5 text-center'),
         isLoading && 'pointer-events-none',
         className
       )}
@@ -171,7 +181,9 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function 
         <>
           {/* The label stays laid out but transparent, so the button holds its width and keeps
               its accessible name (`invisible` would drop it from the accessibility tree). */}
-          <span className="flex items-center justify-center gap-x-2 opacity-0">{content}</span>
+          <span className={cn('flex items-center justify-center gap-x-2 opacity-0', multiline && 'flex-col gap-y-0.5')}>
+            {content}
+          </span>
           <span aria-hidden="true" className="absolute inset-0 flex items-center justify-center">
             <Loader color="currentColor" />
           </span>

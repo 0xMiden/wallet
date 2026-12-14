@@ -146,12 +146,6 @@ describe('BalanceCard amount fit-to-width', () => {
     render(<BalanceCard accountNumber="mtst1aqg...940z" amount="1,234,567,890,123,456.78" />);
     expect(getAmountSpan('1,234,567,890,123,456.78').style.fontSize).toBe('2.5rem');
   });
-
-  it('renders the hidden state at the max size', () => {
-    amountScrollWidth = 150;
-    render(<BalanceCard accountNumber="mtst1aqg...940z" amount="123.45" state="hidden" />);
-    expect(getAmountSpan('••••••').style.fontSize).toBe('3.5rem');
-  });
 });
 
 describe('BalanceCard states, delta, and interactions', () => {

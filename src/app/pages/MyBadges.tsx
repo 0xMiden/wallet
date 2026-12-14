@@ -55,20 +55,23 @@ const BadgeStat: React.FC<{
   </Card>
 );
 
-const MyBadges: React.FC = () => {
+export interface BadgesGridContentProps {
+  showMainnetNotice?: boolean;
+}
+
+export const BadgesGridContent: React.FC<BadgesGridContentProps> = ({ showMainnetNotice = true }) => {
   const { t } = useTranslation();
   const network = useNetwork();
   const earned = useWalletBadges();
   useBadgeBackfill(network.id);
   useMarkWalletBadgesViewed(earned);
-  const back = useBackWithFallback('/me');
   const isMainnet = network.id === MIDEN_NETWORK_NAME.MAINNET;
   const unearned = BADGE_CATALOG.filter(badge => !earned.includes(badge.id));
   const lockedCount = unearned.filter(badge => badge.available).length;
   const comingSoonCount = unearned.length - lockedCount;
 
   return (
-    <SubPageLayout title={t('myBadges')} onBack={back} focusTitleOnMount data-testid="my-badges-page">
+    <>
       {/* Earned, earnable and not-yet-available, as three tiles: the counts tell the honest story of the set. */}
       <div className="grid grid-cols-3 gap-2 pt-3" data-testid="badges-stats">
         <BadgeStat
@@ -113,7 +116,7 @@ const MyBadges: React.FC = () => {
         </div>
       </section>
 
-      {!isMainnet && (
+      {showMainnetNotice && !isMainnet && (
         <Notice
           variant="inline"
           icon={<Icon name={IconName.Lock} className="[&_path]:fill-current" />}
@@ -122,6 +125,17 @@ const MyBadges: React.FC = () => {
           <span className="text-caption-heading">{t('badgesMainnetNoticeDescription')}</span>
         </Notice>
       )}
+    </>
+  );
+};
+
+const MyBadges: React.FC = () => {
+  const { t } = useTranslation();
+  const back = useBackWithFallback('/me');
+
+  return (
+    <SubPageLayout title={t('myBadges')} onBack={back} focusTitleOnMount data-testid="my-badges-page">
+      <BadgesGridContent />
     </SubPageLayout>
   );
 };

@@ -47,6 +47,7 @@ import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
 import { isExtension } from 'lib/platform';
 import { selectIsLocked, useWalletStore } from 'lib/store';
 import { HistoryAction, navigate } from 'lib/woozie';
+import { AlertsSettingsSubPage } from 'screens/alerts/AlertsSettingsTab';
 import { EncryptedFileFlow } from 'screens/encrypted-file-flow/EncryptedFileManager';
 import { WalletType } from 'screens/onboarding/types';
 
@@ -183,6 +184,12 @@ const TAB_GROUPS: TabGroup[] = [
         titleI18nKey: 'generalSettings',
         Component: GeneralSettings,
         testID: SettingsSelectors.GeneralButton
+      },
+      {
+        slug: 'notifications',
+        titleI18nKey: 'alertsSettingsTitle',
+        Component: AlertsSettingsSubPage,
+        testID: SettingsSelectors.NotificationsButton
       },
       {
         slug: 'address-book',

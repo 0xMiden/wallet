@@ -18,7 +18,9 @@ const DEFINITIONS = [
   ['near-reverse', 'reverse', 'near', '1click-loop', 21],
   ['native-round-trip', 'round_trip', 'native', 'round-trip'],
   ['usdcx-round-trip', 'round_trip', 'usdcx', 'bridge-loop'],
-  ['agglayer-round-trip', 'round_trip', 'agglayer', 'agglayer-loop']
+  ['agglayer-round-trip', 'round_trip', 'agglayer', 'agglayer-loop'],
+  ['perps-round-trip', 'round_trip', 'perps', 'perps-loop'],
+  ['predictions-round-trip', 'round_trip', 'predictions', 'predictions-loop']
 ];
 
 const INVOCATIONS = new Map(
@@ -44,7 +46,9 @@ const TITLES = new Map([
     ['register the two long-lived mainnet accounts', 'plain and guardian exchange one base unit of the native asset']
   ],
   ['usdcx', ['loops the minimum on every mainnet USDCx route']],
-  ['agglayer', ['loops ETH from Ethereum to Miden and back over AggLayer']]
+  ['agglayer', ['loops ETH from Ethereum to Miden and back over AggLayer']],
+  ['perps', ['loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx claim']],
+  ['predictions', ['loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDCx claim']]
 ]);
 
 const STATUS = new Map([

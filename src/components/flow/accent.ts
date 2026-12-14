@@ -5,7 +5,7 @@ import type { ITransactionType } from 'lib/miden/db/types';
  * its own flow (tokens in src/main.css); `brand` is the orange for everything else.
  * A flow owns its CTA too, so every page of a flow reads as one colour.
  */
-export type FlowAccent = 'brand' | 'send' | 'receive' | 'earn' | 'swap';
+export type FlowAccent = 'brand' | 'send' | 'receive' | 'earn' | 'swap' | 'perps' | 'predictions';
 
 interface AccentClasses {
   /** The brand action colour, for glyphs (the spinner, a chevron): 3:1 is all a glyph needs. */
@@ -101,6 +101,30 @@ export const ACCENT_CLASSES: Record<FlowAccent, AccentClasses> = {
     stroke: 'stroke-accent-swap',
     rule: 'before:bg-accent-swap/25',
     cta: 'text-accent-swap-on bg-accent-swap hover:bg-accent-swap/90 disabled:bg-accent-swap/40'
+  },
+  perps: {
+    text: 'text-accent-perps',
+    ink: 'text-accent-perps-ink',
+    bg: 'bg-accent-perps',
+    on: 'text-accent-perps-on',
+    onFill: 'fill-accent-perps-on',
+    border: 'border-accent-perps',
+    tint: 'bg-accent-perps-tint',
+    stroke: 'stroke-accent-perps',
+    rule: 'before:bg-accent-perps/25',
+    cta: 'text-accent-perps-on bg-accent-perps hover:bg-accent-perps/90 disabled:bg-accent-perps/40'
+  },
+  predictions: {
+    text: 'text-accent-predictions',
+    ink: 'text-accent-predictions-ink',
+    bg: 'bg-accent-predictions',
+    on: 'text-accent-predictions-on',
+    onFill: 'fill-accent-predictions-on',
+    border: 'border-accent-predictions',
+    tint: 'bg-accent-predictions-tint',
+    stroke: 'stroke-accent-predictions',
+    rule: 'before:bg-accent-predictions/25',
+    cta: 'text-accent-predictions-on bg-accent-predictions hover:bg-accent-predictions/90 disabled:bg-accent-predictions/40'
   }
 };
 
