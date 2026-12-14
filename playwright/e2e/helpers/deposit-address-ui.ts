@@ -149,7 +149,7 @@ async function typeAmountUntilReviewOpens(page: Page, amount: string, attempts: 
 }
 
 /**
- * Type `amount`, open the review, and slide to show the address. Ends on the address step, waiting for funds.
+ * Type `amount`, open the review, and click the confirmation button to show the address. Ends on the address step, waiting for funds.
  * `quoteAttempts` is how many times the amount is typed before a missing quote fails the test (the default is 1).
  */
 export async function reviewAndShowAddress(page: Page, amount: string, quoteAttempts = 1): Promise<void> {
@@ -160,11 +160,9 @@ export async function reviewAndShowAddress(page: Page, amount: string, quoteAtte
   await expect(page.getByTestId(/^deposit-review-relay-fee(-estimate)?$/).first()).toBeVisible({
     timeout: STEP_TIMEOUT_MS
   });
-  const knob = page.getByTestId('deposit-review-slide-knob');
-  await expect(knob).toBeEnabled({ timeout: STEP_TIMEOUT_MS });
-  // Enter on the knob is the keyboard path of `SlideToConfirm`: it confirms as a full slide does.
-  await knob.focus();
-  await knob.press('Enter');
+  const confirm = page.getByTestId('deposit-review-confirm');
+  await expect(confirm).toBeEnabled({ timeout: STEP_TIMEOUT_MS });
+  await confirm.click();
   await expect(page.getByTestId('deposit-address-waiting')).toBeVisible({ timeout: STEP_TIMEOUT_MS });
 }
 

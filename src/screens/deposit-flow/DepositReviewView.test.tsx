@@ -2,6 +2,8 @@ import React from 'react';
 
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 
+import { isMobile } from 'lib/platform';
+
 import { DepositReviewView, type DepositReviewViewProps } from './DepositReviewView';
 import type { DepositFee } from './types';
 
@@ -14,6 +16,10 @@ jest.mock('react-i18next', () => ({
   )
 }));
 jest.mock('lib/mobile/haptics', () => ({ hapticLight: jest.fn(), hapticSuccess: jest.fn() }));
+jest.mock('lib/platform', () => ({
+  ...jest.requireActual<typeof import('lib/platform')>('lib/platform'),
+  isMobile: jest.fn(() => false)
+}));
 jest.mock('components/TokenLogo', () => ({
   TokenLogo: ({ faucetId, size }: { faucetId: string | undefined; size?: string }) => (
     <span data-testid={`logo-${faucetId}-${size}`} />
@@ -39,6 +45,7 @@ function props(overrides: Partial<DepositReviewViewProps> = {}): DepositReviewVi
 afterEach(() => {
   cleanup();
   jest.clearAllMocks();
+  jest.mocked(isMobile).mockReturnValue(false);
 });
 
 describe('DepositReviewView', () => {
@@ -118,11 +125,41 @@ describe('DepositReviewView', () => {
     expect(screen.getByTestId('deposit-review-high-fee')).toHaveTextContent('depositFlowHighFeeBody');
   });
 
-  it('confirms through the slide and blocks it while disabled', () => {
+  it('confirms through a normal button on Chrome and desktop, prevents double clicks, and resets with the key', () => {
+    const onConfirm = jest.fn();
+    const { rerender } = render(
+      <DepositReviewView {...props({ onConfirm, confirmDisabled: true, confirmResetKey: 1 })} />
+    );
+    const button = screen.getByTestId('deposit-review-confirm');
+    expect(button).toHaveAccessibleName('depositFlowShowAddress');
+    expect(button).toBeDisabled();
+    expect(screen.queryByTestId('deposit-review-slide-knob')).not.toBeInTheDocument();
+
+    fireEvent.click(button, { detail: 1 });
+    expect(onConfirm).not.toHaveBeenCalled();
+
+    rerender(<DepositReviewView {...props({ onConfirm, confirmResetKey: 1 })} />);
+    expect(button).toBeEnabled();
+    fireEvent.click(button, { detail: 1 });
+    fireEvent.click(button, { detail: 1 });
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute('aria-busy', 'true');
+
+    rerender(<DepositReviewView {...props({ onConfirm, confirmResetKey: 2 })} />);
+    expect(button).toBeEnabled();
+    expect(button).not.toHaveAttribute('aria-busy', 'true');
+    fireEvent.click(button, { detail: 1 });
+    expect(onConfirm).toHaveBeenCalledTimes(2);
+  });
+
+  it('confirms through the slide on mobile and blocks it while disabled', () => {
+    jest.mocked(isMobile).mockReturnValue(true);
     const onConfirm = jest.fn();
     const { rerender } = render(<DepositReviewView {...props({ onConfirm, confirmDisabled: true })} />);
     const knob = screen.getByTestId('deposit-review-slide-knob');
     expect(knob).toHaveAccessibleName('depositFlowSlideToShowAddress');
+    expect(screen.queryByTestId('deposit-review-confirm')).not.toBeInTheDocument();
     fireEvent.keyDown(knob, { key: 'Enter' });
     expect(onConfirm).not.toHaveBeenCalled();
     rerender(<DepositReviewView {...props({ onConfirm })} />);
