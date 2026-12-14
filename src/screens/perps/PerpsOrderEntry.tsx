@@ -204,6 +204,7 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
   const [slStr, setSlStr] = useState(() => initialDraft?.stopLoss ?? '');
   const [fundingOpen, setFundingOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [orderSubmitted, setOrderSubmitted] = useState(false);
   const [partialSubmitted, setPartialSubmitted] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const submittingRef = useRef(false);
@@ -251,6 +252,7 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
   }, [pageActive]);
 
   useEffect(() => {
+    setOrderSubmitted(false);
     setPartialSubmitted(false);
   }, [coin, accountPublicKey, activeBurner?.index]);
 
@@ -378,6 +380,8 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
     !isAboveMinNotional(effectivePriceNum, sizeNum);
 
   const insufficientMargin = !reduceOnly && hasValidSize && requiredMarginBn.gt(availableMarginNum);
+  const hidePostSubmitValidation = submitting || orderSubmitted;
+  const showInsufficientMargin = !hidePostSubmitValidation && insufficientMargin;
   const staleBlocked = feedStale && !reduceOnly;
   const triggerMissing = usesTriggerPrice && parsedTriggerPrice === null;
   const limitMissing = usesLimitPrice && parsedLimitPrice === null;
@@ -641,7 +645,10 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
       });
       if (!isSubmissionCurrent()) return;
       await refreshSnapshot(activeBurner.index, signal);
-      if (isSubmissionCurrent()) goBack();
+      if (isSubmissionCurrent()) {
+        setOrderSubmitted(true);
+        goBack();
+      }
     } catch (error) {
       if (placed || isSubmissionCurrent()) {
         reportOperation({
@@ -676,7 +683,7 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
     }
   }, [coin, oneWayPreview, t]);
 
-  const liqPriceDisplay = !insufficientMargin && estLiqBn ? formatUsdDisplay(estLiqBn) : t('unavailable');
+  const liqPriceDisplay = !showInsufficientMargin && estLiqBn ? formatUsdDisplay(estLiqBn) : t('unavailable');
   const hasDistance = distToLiqPct !== null && Number.isFinite(distToLiqPct);
   const swipeLabel = submitting
     ? t('perpsSwipeSubmitting')
@@ -690,7 +697,7 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
       data-compact={keyboardOpen ? 'true' : 'false'}
       className="flex w-full flex-col gap-2"
     >
-      {!insufficientMargin && hasDistance && (
+      {!showInsufficientMargin && hasDistance && (
         <PositionHealthBar
           health={classifyPositionHealth(distToLiqPct)}
           distanceToLiqPct={distToLiqPct}
@@ -967,7 +974,7 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
         </label>
       </div>
 
-      {!tpSlValidation.valid && (tpSlValidation.tpError || tpSlValidation.slError) && (
+      {!hidePostSubmitValidation && !tpSlValidation.valid && (tpSlValidation.tpError || tpSlValidation.slError) && (
         <Notice tone="warning" icon={<Icon name={IconName.WarningFill} size="xs" fill="currentColor" />}>
           {t((tpSlValidation.slError ?? tpSlValidation.tpError) as string)}
         </Notice>
@@ -979,7 +986,7 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
         </ErrorLine>
       )}
 
-      {insufficientMargin && (
+      {showInsufficientMargin && (
         <Notice
           tone="warning"
           title={t('perpsInsufficientMarginTitle')}
