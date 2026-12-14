@@ -9,7 +9,6 @@ import useNativeFeeFaucetId from 'app/hooks/useNativeFeeFaucetId';
 import { useClaimFloorBaseFee } from 'app/hooks/useVerificationBaseFee';
 import { Icon, IconName } from 'app/icons/v2';
 import { takeHomeReveal } from 'app/pages/home-reveal';
-import { ArcadeBanner } from 'app/templates/ArcadeBanner';
 import Balance from 'app/templates/Balance';
 import { HomeMoveActions } from 'app/templates/HomeMoveActions';
 import HomePrompts from 'app/templates/HomePrompts';
@@ -21,6 +20,13 @@ import { AccountsDrawer, AssetListItemSkeleton, BalanceCard, ErrorLine, TextActi
 import { TokenAmount } from 'components/ui/TokenAmount';
 import { playHomeReveal, springs, useMotion, usePreset } from 'lib/animation';
 import { SIDEBAR_HOME_PORT, SIDEBAR_HOME_REFRESH, sidebarVaultKey } from 'lib/extension/sidebar-home-cache';
+import type { SidebarHomeStrips } from 'lib/extension/sidebar-home-cache';
+import {
+  readWarmSidebarPerpsStrip,
+  readWarmSidebarPredictionsStrip,
+  summarizePerpsBurnerSnapshots,
+  summarizePredictionsBurnerSnapshots
+} from 'lib/extension/sidebar-home-strips';
 import { captureSidebarVisual } from 'lib/extension/sidebar-home-visual';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { getNumberSymbols } from 'lib/i18n/core';
@@ -46,9 +52,13 @@ import { chunkAutoConsumeBatch } from 'lib/miden/transaction/constants';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { hapticLight } from 'lib/mobile/haptics';
 import { clearNoteReceivedNotification } from 'lib/mobile/native-notifications';
+import { usePerpsStore } from 'lib/perps/store';
 import { isExtension, isMobile } from 'lib/platform';
+import { usePredictionsStore } from 'lib/predictions/store';
 import type { TokenPrices } from 'lib/prices';
 import { selectDisplayQuotes, useCachedDisplayQuotes } from 'lib/prices/display-cache';
+import { resolvePredictionsAvailability } from 'lib/remote-config/availability';
+import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { midenTokenLabel } from 'lib/remote-config/token-labels';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { useHideDustTokens } from 'lib/settings/dust';
@@ -488,13 +498,45 @@ function SidebarHomePublisher({
         layer?.getAttribute('data-page-layer') !== '/' ||
         layer.getAttribute('aria-hidden') === 'true' ||
         layer.hasAttribute('inert') ||
-        !layer.querySelector('[data-sidebar-home-prompts-ready]')
+        !layer.querySelector('[data-sidebar-home-prompts-ready]') ||
+        layer.querySelector('[data-sidebar-home-card-pending]')
       ) {
         return;
       }
       const visual = captureSidebarVisual(view, chrome.runtime.getURL(''));
       if (visual) {
-        port.postMessage({ accountId, visual, vaultKey, visibilityKey });
+        const networkName = getEffectiveNetworkName();
+        const perpsState = typeof usePerpsStore?.getState === 'function' ? usePerpsStore.getState() : undefined;
+        const predState =
+          typeof usePredictionsStore?.getState === 'function' ? usePredictionsStore.getState() : undefined;
+        const perpsStrip =
+          perpsState &&
+          perpsState.loaded &&
+          perpsState.hasAnyExposure &&
+          Object.keys(perpsState.burnerSnapshots).length > 0
+            ? summarizePerpsBurnerSnapshots(perpsState.burnerSnapshots, perpsState.totalExposureUsd)
+            : readWarmSidebarPerpsStrip(accountId, networkName);
+        const predStrip =
+          predState && predState.loaded && predState.hasAnyExposure && Object.keys(predState.burnerSnapshots).length > 0
+            ? summarizePredictionsBurnerSnapshots(
+                predState.burnerSnapshots,
+                predState.totalExposureUsd,
+                resolvePredictionsAvailability(getBridgeConfigSnapshot(), {
+                  hasAnyExposure: true,
+                  exposureChecking: predState.exposureChecking,
+                  accountMismatch: false,
+                  apiUrlMismatch: false
+                }).closeOnly
+              )
+            : readWarmSidebarPredictionsStrip(accountId, networkName);
+        const strips: SidebarHomeStrips | undefined =
+          perpsStrip || predStrip
+            ? {
+                ...(perpsStrip ? { perps: perpsStrip } : {}),
+                ...(predStrip ? { predictions: predStrip } : {})
+              }
+            : undefined;
+        port.postMessage({ accountId, visual, vaultKey, visibilityKey, ...(strips ? { strips } : {}) });
         published = true;
       }
     };
@@ -657,10 +699,11 @@ const HomeOverview: FC<HomeOverviewProps> = ({
       </div>
 
       {/* `empty:hidden`: a piece that renders nothing must not leave a gap in the column. */}
-      <div data-home-reveal="" className="flex flex-col gap-2 empty:hidden">
+      <div data-home-reveal="" className="empty:hidden">
         <HomeMoveActions />
-        <RedPacketsHomeStrip />
       </div>
+      <RedPacketsHomeStrip reveal={reveal} />
+      <RewardsHomeStrip reveal={reveal} />
 
       {/* A deposit the user left, under the Deposit and Withdraw tiles (mock-up `.pend`). */}
       <PendingDepositHomeRow accountPublicKey={address} />
@@ -677,10 +720,6 @@ const HomeOverview: FC<HomeOverviewProps> = ({
         fundingNotes={fundingNotes}
         tokenPrices={tokenPrices}
       />
-
-      <div data-home-reveal="" className="empty:hidden">
-        <ArcadeBanner />
-      </div>
 
       <div data-home-reveal="" className="-mb-1.5 flex items-center justify-between pt-2">
         <span id={assetsHeadingId} className="font-heading text-2xl font-extrabold text-text-primary-token">
@@ -728,7 +767,6 @@ const HomeOverview: FC<HomeOverviewProps> = ({
       )}
       <HomeWatchlistStrip reveal={reveal} />
       <WalletPostQuantumBadge account={account} />
-      <RewardsHomeStrip reveal={reveal} />
     </>
   );
 };

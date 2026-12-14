@@ -378,3 +378,38 @@ it('does not reuse a pending cache approval after the publisher changes visibili
   await reader.ready;
   expect(reader.postMessage).toHaveBeenCalledWith(null);
 });
+
+it('preserves valid warm Perps/Predictions strip snapshots and drops malformed ones or clears on invalidation', async () => {
+  const publisher = fixture.port(`${origin}/sidepanel.html`);
+  const validStrips = {
+    perps: { totalExposureUsd: 4.65, positionCount: 0, totalUnrealizedPnl: 0 },
+    predictions: {
+      totalExposureUsd: 142.5,
+      positionCount: 2,
+      totalUnrealizedPnl: -12.25,
+      hasCostBasis: true,
+      closeOnly: false
+    }
+  };
+  await publisher.send({ ...model, strips: validStrips });
+
+  const initial = read();
+  await initial.ready;
+  expect(initial.postMessage).toHaveBeenCalledWith({ ...model, strips: validStrips });
+
+  await publisher.send({
+    ...model,
+    strips: {
+      perps: { totalExposureUsd: -5, positionCount: 1, totalUnrealizedPnl: 0 },
+      predictions: { totalExposureUsd: 'bad' }
+    }
+  });
+  const sanitized = read();
+  await sanitized.ready;
+  expect(sanitized.postMessage).toHaveBeenCalledWith(model);
+
+  fixture.invalidate(true);
+  const invalidated = read();
+  await invalidated.ready;
+  expect(invalidated.postMessage).toHaveBeenCalledWith(null);
+});

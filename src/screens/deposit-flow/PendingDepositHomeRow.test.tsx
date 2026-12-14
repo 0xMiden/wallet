@@ -33,7 +33,14 @@ jest.mock('lib/evm-relay/pending-deposit', () => ({
 jest.mock('lib/evm-relay/use-deposit-arrival', () => ({
   useDepositArrival: (deposit: PendingRelayDeposit | null) => mockUseDepositArrival(deposit)
 }));
-jest.mock('lib/remote-config/use-feature-availability', () => ({ useBridgeConfigSnapshot: () => ({}) }));
+let mockBridgeReady: boolean | undefined;
+jest.mock('lib/remote-config/use-feature-availability', () => ({
+  useBridgeConfigSnapshot: () => ({
+    ...(mockBridgeReady !== undefined
+      ? { hydrated: mockBridgeReady, status: mockBridgeReady ? 'ready' : 'loading' }
+      : {})
+  })
+}));
 jest.mock('lib/remote-config/values', () => ({
   selectRelayChain: (_snapshot: unknown, chainId: number) => (mockServedChains.has(chainId) ? { chainId } : null)
 }));
@@ -41,12 +48,17 @@ jest.mock('screens/send-flow/bridge-networks', () => ({
   getBridgeNetworkByChainId: (chainId: number) => (chainId === 8453 ? { name: 'Base' } : undefined)
 }));
 let mockNearDeposits: NearDepositRecord[] = [];
+let mockNearLoaded = true;
 const mockUseNearDeposits = jest.fn();
 jest.mock('./near-pending-deposits', () => ({
   ...jest.requireActual('./near-pending-deposits'),
   useNearDeposits: (accountPublicKey: string, enabled: boolean) => {
     mockUseNearDeposits(accountPublicKey, enabled);
     return mockNearDeposits;
+  },
+  useNearDepositsWithStatus: (accountPublicKey: string, enabled: boolean) => {
+    mockUseNearDeposits(accountPublicKey, enabled);
+    return { deposits: mockNearDeposits, loaded: mockNearLoaded };
   }
 }));
 
@@ -90,6 +102,8 @@ const arrival = (state: DepositArrivalState['state']): DepositArrivalState => {
 beforeEach(() => {
   mockDeposits = [];
   mockNearDeposits = [];
+  mockNearLoaded = true;
+  mockBridgeReady = undefined;
   mockServedChains = new Set([8453]);
   mockUseDepositArrival.mockReturnValue(arrival('waiting'));
 });
@@ -241,5 +255,24 @@ describe('PendingDepositHomeRow with NEAR Intents deposits', () => {
       </PageActiveContext.Provider>
     );
     expect(mockUseNearDeposits).toHaveBeenLastCalledWith('mtst1account', false);
+  });
+
+  it('marks pending during cached Home until NEAR query and bridge config settle', () => {
+    const cachedHome = document.createElement('main');
+    cachedHome.dataset.sidebarCachedHome = '';
+    document.body.appendChild(cachedHome);
+    mockNearLoaded = false;
+    mockBridgeReady = false;
+    try {
+      const { container, rerender } = render(<PendingDepositHomeRow accountPublicKey="mtst1account" />);
+      expect(container.querySelector('[data-sidebar-home-card-pending="pending-deposit"]')).not.toBeNull();
+
+      mockNearLoaded = true;
+      mockBridgeReady = true;
+      rerender(<PendingDepositHomeRow accountPublicKey="mtst1account" />);
+      expect(container.querySelector('[data-sidebar-home-card-pending="pending-deposit"]')).toBeNull();
+    } finally {
+      cachedHome.remove();
+    }
   });
 });

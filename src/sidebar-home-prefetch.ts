@@ -1,4 +1,4 @@
-import { readSidebarHomeModel, type SidebarHomeModel } from 'lib/extension/sidebar-home-cache';
+import { readSidebarHomeModel, type SidebarHomeModel, type SidebarHomeStrips } from 'lib/extension/sidebar-home-cache';
 import { renderSidebarVisual } from 'lib/extension/sidebar-home-visual';
 import { markSidebarStartup } from 'lib/telemetry/sidebar-startup';
 
@@ -13,6 +13,14 @@ function paintCachedHome(root: HTMLElement, model: SidebarHomeModel, port: chrom
   if (!visual) {
     port.disconnect();
     return;
+  }
+
+  if (model.strips) {
+    window.sidebarWarmStrips = {
+      accountId: model.accountId,
+      networkName: model.networkName,
+      strips: model.strips
+    };
   }
 
   const page = document.createElement('main');
@@ -38,11 +46,15 @@ function paintCachedHome(root: HTMLElement, model: SidebarHomeModel, port: chrom
         '[data-testid="force-update-gate"], [role="alertdialog"]'
     );
     const promptsReady = root.querySelector('[data-sidebar-home-prompts-ready]');
-    if (blocked || (balance && promptsReady)) remove();
+    const cardsPending = root.querySelector('[data-sidebar-home-card-pending]');
+    if (blocked || (balance && promptsReady && !cardsPending)) remove();
   });
   observer.observe(root, { childList: true, subtree: true });
   port.onMessage.addListener(message => {
-    if (message === null) remove();
+    if (message === null) {
+      delete window.sidebarWarmStrips;
+      remove();
+    }
   });
   port.onDisconnect.addListener(remove);
 
@@ -59,6 +71,11 @@ declare global {
   interface Window {
     sidebarHomeRequest?: Promise<{ port: chrome.runtime.Port; model: unknown }>;
     sidebarHomeReady?: Promise<void>;
+    sidebarWarmStrips?: {
+      accountId: string;
+      networkName?: string;
+      strips: SidebarHomeStrips;
+    };
   }
 }
 

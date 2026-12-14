@@ -1,11 +1,18 @@
-import React, { FC } from 'react';
+import React, { FC, useEffect } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
 import { Icon, IconName } from 'app/icons/v2';
 import { Pill, Skeleton, UsdAmount } from 'components/ui';
+import {
+  clearWarmSidebarStrips,
+  readWarmSidebarPredictionsStrip,
+  summarizePredictionsBurnerSnapshots
+} from 'lib/extension/sidebar-home-strips';
+import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { usePredictionsStore } from 'lib/predictions/store';
 import { usePredictionsAvailability } from 'lib/predictions/use-predictions-availability';
+import { useWalletStore } from 'lib/store';
 import { cn } from 'lib/ui/util';
 import { navigate } from 'lib/woozie';
 
@@ -17,7 +24,7 @@ export interface PredictionsHomeStripProps {
 
 /**
  * Compact Predictions portfolio strip for Home overview (`Explore` and `CommandPortfolio`).
- * Uses a `<Skeleton>` before initial exposure snapshot completes so `$0.00` never flashes on startup.
+ * Uses RAM-only warm sidebar strip data across reopen hydration and `<Skeleton>` for un-cached exposure loads.
  */
 export const PredictionsHomeStrip: FC<PredictionsHomeStripProps> = ({ reveal }) => {
   const { t } = useTranslation();
@@ -29,54 +36,62 @@ export const PredictionsHomeStrip: FC<PredictionsHomeStripProps> = ({ reveal }) 
   const hasActiveTransfers = usePredictionsStore(state => state.hasActiveTransfers);
   const totalExposureUsd = usePredictionsStore(state => state.totalExposureUsd);
   const burnerSnapshots = usePredictionsStore(state => state.burnerSnapshots);
+  const accountPublicKey = useWalletStore(state => state?.currentAccount?.publicKey ?? null);
+  const networkName = getEffectiveNetworkName();
 
-  // Never flash `$0.00` while initial exposure check is in flight
-  if (!canOpenPredictions && !hasAnyExposure && !hasActiveTransfers) {
-    return null;
-  }
+  const hasLiveSnapshots = Object.keys(burnerSnapshots).length > 0;
+  const settledLive = !exposureChecking || hasLiveSnapshots || hasAnyExposure;
+  const warm = settledLive ? null : readWarmSidebarPredictionsStrip(accountPublicKey, networkName);
 
-  if (!loaded && (exposureChecking || hasAnyExposure || hasActiveTransfers)) {
-    if (!hasAnyExposure && !hasActiveTransfers) return null;
-    return (
-      <div data-home-reveal={reveal ? '' : undefined} data-testid="predictions-home-strip-skeleton">
-        <div className="flex w-full items-center justify-between gap-3 rounded-2xl border border-hairline bg-accent-predictions-tint px-4 py-3">
-          <div className="flex items-center gap-2.5">
-            <Skeleton className="size-8 rounded-full" />
-            <div className="flex flex-col gap-1.5">
-              <Skeleton className="h-4 w-24 rounded" />
-              <Skeleton className="h-3 w-32 rounded" />
+  useEffect(() => {
+    if (settledLive) {
+      clearWarmSidebarStrips('predictions');
+    }
+  }, [settledLive]);
+
+  const summary = warm
+    ? warm
+    : loaded && hasAnyExposure
+      ? summarizePredictionsBurnerSnapshots(burnerSnapshots, totalExposureUsd, closeOnly)
+      : null;
+
+  if (!summary) {
+    // Never flash `$0.00` while initial exposure check is in flight
+    if (!canOpenPredictions && !hasAnyExposure && !hasActiveTransfers) {
+      return null;
+    }
+
+    if (!loaded && (exposureChecking || hasAnyExposure || hasActiveTransfers)) {
+      if (!hasAnyExposure && !hasActiveTransfers) return null;
+      return (
+        <div data-home-reveal={reveal ? '' : undefined} data-testid="predictions-home-strip-skeleton">
+          <div className="flex w-full items-center justify-between gap-3 rounded-2xl border border-hairline bg-accent-predictions-tint px-4 py-3">
+            <div className="flex items-center gap-2.5">
+              <Skeleton className="size-8 rounded-full" />
+              <div className="flex flex-col gap-1.5">
+                <Skeleton className="h-4 w-24 rounded" />
+                <Skeleton className="h-3 w-32 rounded" />
+              </div>
+            </div>
+            <div className="flex flex-col items-end gap-1.5">
+              <Skeleton className="h-4 w-16 rounded" />
+              <Skeleton className="h-3 w-12 rounded" />
             </div>
           </div>
-          <div className="flex flex-col items-end gap-1.5">
-            <Skeleton className="h-4 w-16 rounded" />
-            <Skeleton className="h-3 w-12 rounded" />
-          </div>
         </div>
-      </div>
-    );
-  }
+      );
+    }
 
-  if (!loaded || !hasAnyExposure) {
     return null;
   }
 
-  let positionCount = 0;
-  let totalUnrealizedPnl = 0;
-  let hasCostBasis = false;
-  for (const snap of Object.values(burnerSnapshots)) {
-    for (const h of snap.holdings) {
-      const sharesNum = Number(h.shares);
-      if (!Number.isFinite(sharesNum) || sharesNum <= 0) continue;
-      positionCount += 1;
-      const val = Number(h.marketValueUsd);
-      const entry = h.entryNtlUsd !== undefined ? Number(h.entryNtlUsd) : NaN;
-      if (Number.isFinite(val) && Number.isFinite(entry) && entry > 0) {
-        hasCostBasis = true;
-        totalUnrealizedPnl += val - entry;
-      }
-    }
-  }
-
+  const {
+    totalExposureUsd: displayExposureUsd,
+    positionCount,
+    totalUnrealizedPnl,
+    hasCostBasis,
+    closeOnly: effectiveCloseOnly
+  } = summary;
   const pnlPositive = totalUnrealizedPnl >= 0;
 
   return (
@@ -94,7 +109,7 @@ export const PredictionsHomeStrip: FC<PredictionsHomeStripProps> = ({ reveal }) 
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
               <span className="text-row-title font-semibold text-accent-predictions-ink">{t('predictions')}</span>
-              {closeOnly && (
+              {effectiveCloseOnly && (
                 <Pill size="xs" tone="warning">
                   {t('predictionsCloseOnlyBadge')}
                 </Pill>
@@ -110,7 +125,7 @@ export const PredictionsHomeStrip: FC<PredictionsHomeStripProps> = ({ reveal }) 
           </div>
         </div>
         <div className="flex shrink-0 flex-col items-end gap-0.5 tabular-nums">
-          <UsdAmount amount={totalExposureUsd} rounding="down" className="text-value text-ink" />
+          <UsdAmount amount={displayExposureUsd} rounding="down" className="text-value text-ink" />
           {hasCostBasis && (
             <span
               className={cn(

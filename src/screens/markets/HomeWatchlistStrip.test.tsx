@@ -102,6 +102,12 @@ describe('HomeWatchlistStrip', () => {
     render(<HomeWatchlistStrip />);
 
     expect(useEnsurePublicMarketQuotes).toHaveBeenCalledWith({ needsPerps: true, needsPredictions: true });
+    expect(screen.getByRole('heading', { level: 2, name: 'marketsWatchlistTitle' })).toHaveClass(
+      'font-heading',
+      'text-2xl',
+      'font-extrabold',
+      'text-text-primary-token'
+    );
     expect(screen.getByTestId('home-watchlist-card-perps:BTC')).toHaveTextContent('$98,420.00');
     expect(screen.getByTestId('home-watchlist-card-predictions:101')).toHaveTextContent('64¢');
 
@@ -182,5 +188,40 @@ describe('HomeWatchlistStrip', () => {
       accountPublicKey: 'acct-strip-empty',
       networkScope: expect.any(String)
     });
+  });
+
+  it('marks pending during cached Home until scoped watchlist finishes hydrating', () => {
+    const cachedHome = document.createElement('main');
+    cachedHome.dataset.sidebarCachedHome = '';
+    document.body.appendChild(cachedHome);
+    const acct = {
+      publicKey: 'acct-strip-cached',
+      name: 'Account',
+      type: WalletType.OnChain,
+      isPublic: true,
+      hdIndex: 0,
+      authScheme: 'falcon'
+    };
+    const hydrateSpy = jest.fn().mockResolvedValue(undefined);
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: acct as never });
+    useMarketsWatchlistStore.setState({
+      hydrated: false,
+      items: [],
+      hydrate: hydrateSpy
+    });
+    try {
+      const { container, rerender } = render(<HomeWatchlistStrip />);
+      expect(container.querySelector('[data-sidebar-home-card-pending="watchlist"]')).not.toBeNull();
+
+      useMarketsWatchlistStore.setState({
+        hydrated: true,
+        storageKey: 'markets_watchlist_v1:acct-strip-cached:testnet',
+        items: []
+      });
+      rerender(<HomeWatchlistStrip />);
+      expect(container.querySelector('[data-sidebar-home-card-pending="watchlist"]')).toBeNull();
+    } finally {
+      cachedHome.remove();
+    }
   });
 });

@@ -15,12 +15,14 @@ import { tagBalanceSnapshot } from 'lib/miden/balance-snapshot';
 import { fetchFromStorage, putToStorage } from 'lib/miden/front/storage';
 import { TEST_SWAP_TOKENS, TEST_TOKEN_IBTC, TEST_TOKEN_IETH, TEST_TOKEN_IUSDT } from 'lib/miden/swap/testing/registry';
 import { _setSwapTokensForTest } from 'lib/miden/swap/tokens';
+import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/constants';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { hapticLight } from 'lib/mobile/haptics';
 import type { TokenPrices } from 'lib/prices';
 import { _resetDisplayFeedForTest, readDisplayFeed, writeDisplayFeed } from 'lib/prices/display-feed';
 import { hasUnquotedDefaultPrice } from 'lib/prices/unquoted-default';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
+import { useRewardsStore } from 'lib/rewards/store';
 import { HIDE_DUST_TOKENS_STORAGE_KEY } from 'lib/settings/constants';
 import { setHideDustTokensSetting } from 'lib/settings/dust';
 
@@ -315,12 +317,15 @@ jest.mock('lib/epoch', () => ({
   reconcileEarnWithdrawals: jest.fn().mockResolvedValue(undefined)
 }));
 
+let mockNetworkId: string | undefined;
 jest.mock('lib/miden/front', () => ({
   useAccount: () => mockAccount,
   useAllBalances: () => ({ data: mockAllBalances, mutate: mockMutateBalances, isLoading: mockBalancesLoading }),
   useAllTokensBaseMetadata: () => ({}),
   useMidenContext: () => ({ signTransaction: mockSignTransaction }),
-  useNetwork: () => ({ id: jest.requireActual('lib/miden-chain/effective-endpoints').getEffectiveNetworkName() })
+  useNetwork: () => ({
+    id: mockNetworkId ?? jest.requireActual('lib/miden-chain/effective-endpoints').getEffectiveNetworkName()
+  })
 }));
 
 jest.mock('lib/miden/front/claimable-notes', () => ({
@@ -425,6 +430,7 @@ describe('Explore', () => {
     document.documentElement.classList.remove('dark');
     mockFaucetId = 'faucet-native';
     mockAccount = { publicKey: 'mtst1account' };
+    mockNetworkId = undefined;
     mockOwnedMidenName = undefined;
     mockAllBalances = [];
     mockPortfolioTotal = new BigNumber(0);
@@ -717,6 +723,7 @@ describe('Explore', () => {
 
       expect(screen.getByTestId('explore-page')).toBeInTheDocument();
       expect(screen.getByTestId('connectivity-banner')).toBeInTheDocument();
+      expect(screen.queryByTestId('home-arcade-banner')).not.toBeInTheDocument();
       expect(screen.getByTestId('balance-card')).toBeInTheDocument();
       // amount is `toLocalFormat(balance)` with no symbol (the card's unit says USD), and account
       // fields flow through.
@@ -758,6 +765,37 @@ describe('Explore', () => {
       expect(row.compareDocumentPosition(assets) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
         Node.DOCUMENT_POSITION_FOLLOWING
       );
+    });
+
+    it('places Red Packets and Rewards right below Deposit/Withdraw with uniform column spacing', async () => {
+      const prevRewards = useRewardsStore.getState();
+      mockNetworkId = MIDEN_NETWORK_NAME.MAINNET;
+      useRewardsStore.setState({ isHydrated: true });
+      try {
+        await renderExplore();
+
+        const moveActions = screen.getByTestId('home-move-actions');
+        const redPackets = screen.getByTestId('red-packets-home-strip');
+        const rewards = screen.getByTestId('rewards-home-strip');
+        const pendingDeposit = screen.getByTestId('pending-deposit-home-row');
+
+        expect(moveActions).not.toHaveClass('pb-1.5');
+        expect(moveActions.parentElement).not.toHaveClass('gap-2');
+        expect(moveActions.parentElement).not.toContainElement(redPackets);
+        expect(redPackets.compareDocumentPosition(rewards) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+          Node.DOCUMENT_POSITION_FOLLOWING
+        );
+        expect(rewards.compareDocumentPosition(pendingDeposit) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+          Node.DOCUMENT_POSITION_FOLLOWING
+        );
+      } finally {
+        mockNetworkId = undefined;
+        useRewardsStore.setState({
+          isHydrated: prevRewards.isHydrated,
+          state: prevRewards.state,
+          quests: prevRewards.quests
+        });
+      }
     });
 
     it("formats the balance card with the active locale's number symbols", async () => {

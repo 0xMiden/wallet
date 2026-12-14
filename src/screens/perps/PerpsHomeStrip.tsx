@@ -1,10 +1,17 @@
-import React, { FC } from 'react';
+import React, { FC, useEffect } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
 import { Icon, IconName } from 'app/icons/v2';
 import { UsdAmount } from 'components/ui';
+import {
+  clearWarmSidebarStrips,
+  readWarmSidebarPerpsStrip,
+  summarizePerpsBurnerSnapshots
+} from 'lib/extension/sidebar-home-strips';
+import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { usePerpsStore } from 'lib/perps/store';
+import { useWalletStore } from 'lib/store';
 import { cn } from 'lib/ui/util';
 import { navigate } from 'lib/woozie';
 
@@ -16,31 +23,37 @@ export interface PerpsHomeStripProps {
 
 /**
  * Compact active-positions strip displayed on Home overview when any burner holds exposure.
- * Never renders before `loaded` resolves so `$0.00` never flashes on startup.
+ * Uses RAM-only warm sidebar strip data across reopen hydration so Perps does not flicker away.
  */
 export const PerpsHomeStrip: FC<PerpsHomeStripProps> = ({ reveal }) => {
   const { t } = useTranslation();
   const loaded = usePerpsStore(state => state.loaded);
+  const exposureChecking = usePerpsStore(state => state.exposureChecking);
   const hasAnyExposure = usePerpsStore(state => state.hasAnyExposure);
   const totalExposureUsd = usePerpsStore(state => state.totalExposureUsd);
   const burnerSnapshots = usePerpsStore(state => state.burnerSnapshots);
+  const accountPublicKey = useWalletStore(state => state?.currentAccount?.publicKey ?? null);
+  const networkName = getEffectiveNetworkName();
 
-  if (!loaded || !hasAnyExposure) return null;
+  const hasLiveSnapshots = Object.keys(burnerSnapshots).length > 0;
+  const settledLive = !exposureChecking || hasLiveSnapshots || hasAnyExposure;
+  const warm = settledLive ? null : readWarmSidebarPerpsStrip(accountPublicKey, networkName);
 
-  let positionCount = 0;
-  let totalUnrealizedPnl = 0;
-  for (const snap of Object.values(burnerSnapshots)) {
-    const positions = snap.clearinghouse?.assetPositions ?? [];
-    for (const item of positions) {
-      const szi = Number(item.position.szi);
-      if (Number.isFinite(szi) && Math.abs(szi) > 0) {
-        positionCount += 1;
-        const pnl = Number(item.position.unrealizedPnl);
-        if (Number.isFinite(pnl)) totalUnrealizedPnl += pnl;
-      }
+  useEffect(() => {
+    if (settledLive) {
+      clearWarmSidebarStrips('perps');
     }
-  }
+  }, [settledLive]);
 
+  const summary = warm
+    ? warm
+    : loaded && hasAnyExposure
+      ? summarizePerpsBurnerSnapshots(burnerSnapshots, totalExposureUsd)
+      : null;
+
+  if (!summary) return null;
+
+  const { totalExposureUsd: displayExposureUsd, positionCount, totalUnrealizedPnl } = summary;
   const pnlPositive = totalUnrealizedPnl >= 0;
 
   return (
@@ -61,7 +74,7 @@ export const PerpsHomeStrip: FC<PerpsHomeStripProps> = ({ reveal }) => {
           </div>
         </div>
         <div className="flex shrink-0 flex-col items-end gap-0.5 tabular-nums">
-          <UsdAmount className="text-value text-ink" amount={totalExposureUsd} />
+          <UsdAmount className="text-value text-ink" amount={displayExposureUsd} />
           <span
             className={cn(
               'rounded-full px-1.5 py-0.5 text-badge font-semibold',

@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 
 import { Icon, IconName } from 'app/icons/v2';
 import { subscribeToLiveQuery } from 'lib/dexie-live-query';
+import { hasSidebarCachedHome } from 'lib/extension/sidebar-home-strips';
 import * as Repo from 'lib/miden/repo';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { selectRedPacketsEnabled } from 'lib/remote-config/values';
@@ -19,24 +20,44 @@ export interface RedPacketsHomeStripProps {
  */
 export const RedPacketsHomeStrip: FC<RedPacketsHomeStripProps> = ({ reveal }) => {
   const { t } = useTranslation();
-  const redPacketsEnabled = selectRedPacketsEnabled(useBridgeConfigSnapshot({ load: false }));
+  const bridgeSnapshot = useBridgeConfigSnapshot({ load: false });
+  const redPacketsEnabled = selectRedPacketsEnabled(bridgeSnapshot);
+  const configReady = bridgeSnapshot.hydrated === true || bridgeSnapshot.status === 'ready';
   const [activeCount, setActiveCount] = useState(0);
+  const [countLoaded, setCountLoaded] = useState(false);
 
   useEffect(() => {
-    if (!redPacketsEnabled) return;
+    if (!redPacketsEnabled) {
+      setCountLoaded(false);
+      return;
+    }
+    setCountLoaded(false);
     return subscribeToLiveQuery(
       async () =>
         (await Repo.claimPackets.toArray()).filter(
           p => p.role === 'sent' && p.slots.some(s => s.status === 'pending' || s.status === 'unclaimed')
         ).length,
-      { next: setActiveCount, error: () => {} }
+      {
+        next: count => {
+          setActiveCount(count);
+          setCountLoaded(true);
+        },
+        error: () => {
+          setCountLoaded(true);
+        }
+      }
     );
   }, [redPacketsEnabled]);
 
-  if (!redPacketsEnabled) return null;
+  const sidebarPending = hasSidebarCachedHome() && (!configReady || (redPacketsEnabled && !countLoaded));
+
+  if (!redPacketsEnabled) {
+    return sidebarPending ? <span hidden data-sidebar-home-card-pending="red-packets" /> : null;
+  }
 
   return (
     <div data-home-reveal={reveal ? '' : undefined}>
+      {sidebarPending && <span hidden data-sidebar-home-card-pending="red-packets" />}
       <button
         type="button"
         data-testid="red-packets-home-strip"

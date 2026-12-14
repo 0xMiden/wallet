@@ -3,6 +3,8 @@ import React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import { usePredictionsStore } from 'lib/predictions/store';
+import { WalletStatus } from 'lib/shared/types';
+import { useWalletStore } from 'lib/store';
 import { navigate } from 'lib/woozie';
 
 import { PredictionsHomeStrip } from '../PredictionsHomeStrip';
@@ -107,6 +109,75 @@ describe('PredictionsHomeStrip', () => {
     expect(strip).toHaveTextContent('+$22.50');
     fireEvent.click(strip);
     expect(navigate).toHaveBeenCalledWith('/predictions');
+  });
+
+  afterEach(() => {
+    delete window.sidebarWarmStrips;
+  });
+
+  it('keeps Predictions visible from warm sidebar snapshot on reopen without skeleton or flash', () => {
+    const prevWallet = useWalletStore.getState();
+    useWalletStore.setState({
+      status: WalletStatus.Ready,
+      currentAccount: { publicKey: 'acct-warm-pred' } as never
+    });
+    window.sidebarWarmStrips = {
+      accountId: 'acct-warm-pred',
+      networkName: 'testnet',
+      strips: {
+        predictions: {
+          totalExposureUsd: 75.5,
+          positionCount: 1,
+          totalUnrealizedPnl: 10.5,
+          hasCostBasis: true,
+          closeOnly: false
+        }
+      }
+    };
+    act(() => {
+      usePredictionsStore.setState({
+        loaded: false,
+        exposureChecking: true,
+        hasAnyExposure: false,
+        hasActiveTransfers: false,
+        totalExposureUsd: 0,
+        burnerSnapshots: {}
+      });
+    });
+
+    try {
+      const { rerender, unmount } = render(<PredictionsHomeStrip reveal />);
+      expect(screen.getByTestId('predictions-home-strip')).toHaveTextContent('$75.50');
+      expect(screen.queryByTestId('predictions-home-strip-skeleton')).not.toBeInTheDocument();
+
+      act(() => {
+        usePredictionsStore.setState({
+          loaded: true,
+          exposureChecking: true,
+          hasAnyExposure: false,
+          burnerSnapshots: {}
+        });
+      });
+      rerender(<PredictionsHomeStrip reveal />);
+      expect(screen.getByTestId('predictions-home-strip')).toHaveTextContent('$75.50');
+
+      act(() => {
+        usePredictionsStore.setState({
+          loaded: true,
+          exposureChecking: false,
+          hasAnyExposure: false,
+          burnerSnapshots: {}
+        });
+      });
+      rerender(<PredictionsHomeStrip reveal />);
+      expect(screen.queryByTestId('predictions-home-strip')).not.toBeInTheDocument();
+      expect(window.sidebarWarmStrips).toBeUndefined();
+      unmount();
+    } finally {
+      act(() => {
+        useWalletStore.setState({ status: prevWallet.status, currentAccount: prevWallet.currentAccount });
+      });
+    }
   });
 
   it('handles closeOnly badge, plural positions, zero positions, negative PnL, and active transfers before load', () => {

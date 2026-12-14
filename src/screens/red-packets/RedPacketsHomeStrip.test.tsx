@@ -122,4 +122,45 @@ describe('RedPacketsHomeStrip', () => {
       );
     }
   });
+
+  it('marks pending during cached Home until bridge config and Dexie count query settle', async () => {
+    const cachedHome = document.createElement('main');
+    cachedHome.dataset.sidebarCachedHome = '';
+    document.body.appendChild(cachedHome);
+    const snapshotMock = jest.mocked(FeatureAvailability.useBridgeConfigSnapshot);
+    snapshotMock.mockReturnValue({
+      network: 'testnet',
+      status: 'loading',
+      hydrated: false,
+      config: { features: { redPackets: true } } as never,
+      derived: null,
+      lastFetch: null
+    });
+    let unmount: (() => void) | undefined;
+    try {
+      const view = render(<RedPacketsHomeStrip />);
+      unmount = view.unmount;
+      expect(view.container.querySelector('[data-sidebar-home-card-pending="red-packets"]')).not.toBeNull();
+
+      snapshotMock.mockReturnValue({
+        network: 'testnet',
+        status: 'ready',
+        hydrated: true,
+        config: { features: { redPackets: true } } as never,
+        derived: null,
+        lastFetch: null
+      });
+      view.rerender(<RedPacketsHomeStrip />);
+      await waitFor(() => {
+        expect(view.container.querySelector('[data-sidebar-home-card-pending="red-packets"]')).toBeNull();
+      });
+    } finally {
+      unmount?.();
+      cachedHome.remove();
+      snapshotMock.mockImplementation(
+        jest.requireActual<typeof FeatureAvailability>('lib/remote-config/use-feature-availability')
+          .useBridgeConfigSnapshot
+      );
+    }
+  });
 });
