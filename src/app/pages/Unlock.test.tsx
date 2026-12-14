@@ -332,7 +332,10 @@ describe('Unlock — extension password form', () => {
     const { container } = await renderUnlock();
 
     expect(screen.getByTestId('unlock-password')).toBeInTheDocument();
-    expect(screen.getByText('unlockWelcomeBack')).toBeInTheDocument();
+    const welcomeHeading = screen.getByRole('heading', { name: 'unlockWelcomeBack' });
+    expect(welcomeHeading).toBeInTheDocument();
+    expect(welcomeHeading).not.toHaveClass('whitespace-nowrap');
+    expect(welcomeHeading).toHaveClass('max-w-full', 'text-balance', 'break-words');
     // Hardware unlock helpers must never be touched in the extension path.
     expect(mockBioHasKey).not.toHaveBeenCalled();
     expect(mockDesktopHasKey).not.toHaveBeenCalled();

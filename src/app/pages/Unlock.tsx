@@ -671,7 +671,7 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
         <div className="min-h-full flex flex-col items-center px-6 pt-7 pb-8">
           <div className="flex flex-col items-center w-full shrink-0">
             <img src={unlockArt} alt="" draggable={false} className="w-63 h-auto select-none" />
-            <h1 className="mt-1 text-center text-hero-value text-[40px] leading-11 font-bold tracking-[-0.8px] whitespace-nowrap text-title-ink">
+            <h1 className="mt-1 max-w-full text-center text-hero-value text-[40px] leading-11 font-bold tracking-[-0.8px] text-balance break-words text-title-ink">
               {t('unlockWelcomeBack')}
             </h1>
           </div>
