@@ -39,7 +39,21 @@ jest.mock('lib/store', () => ({
     selector({ platformUnlock: mockPlatformUnlock })
 }));
 jest.mock('lib/ui/drawer', () => ({
-  Drawer: ({ open, children }: { open: boolean; children: React.ReactNode }) => (open ? <div>{children}</div> : null),
+  Drawer: ({
+    open,
+    onOpenChange,
+    children
+  }: {
+    open: boolean;
+    onOpenChange?: (next: boolean) => void;
+    children: React.ReactNode;
+  }) =>
+    open ? (
+      <div>
+        <button type="button" data-testid="drawer-dismiss" onClick={() => onOpenChange?.(false)} />
+        {children}
+      </div>
+    ) : null,
   DrawerContent: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   DrawerHeader: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   DrawerTitle: ({ children }: { children: React.ReactNode }) => <h2>{children}</h2>
@@ -163,5 +177,112 @@ describe('WalletUnlockAuthSheet', () => {
       fireEvent.click(screen.getByRole('button', { name: digit }));
     }
     await waitFor(() => expect(onConfirm).toHaveBeenCalledWith({ credential: '123456' }));
+  });
+
+  it('ignores aborted passkey rejection after close/reopen and does not block a new attempt', async () => {
+    let rejectFirst!: (reason?: unknown) => void;
+    let firstSignal!: AbortSignal;
+    mockGet.mockImplementationOnce((_id, _salt, signal) => {
+      firstSignal = signal!;
+      return new Promise((_resolve, reject) => {
+        rejectFirst = reject;
+      });
+    });
+
+    const onConfirm = jest.fn().mockResolvedValue(undefined);
+    const props = {
+      onOpenChange: jest.fn(),
+      title: 'Withdraw USDC',
+      subtitle: 'Confirm withdrawal',
+      onConfirm,
+      passwordTestId: 'auth-password',
+      confirmTestId: 'auth-confirm',
+      passkeyTestId: 'auth-passkey'
+    };
+
+    const { rerender } = render(<WalletUnlockAuthSheet open {...props} />);
+    const passkeyBtn = await screen.findByTestId('auth-passkey');
+    fireEvent.click(passkeyBtn);
+    await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(1));
+
+    // Closing while ceremony is pending aborts signal; late AbortError after close must not leak onto reopen.
+    rerender(<WalletUnlockAuthSheet open={false} {...props} />);
+    expect(firstSignal.aborted).toBe(true);
+
+    // Reopen quickly BEFORE the stale aborted promise settles, and start a fresh passkey ceremony.
+    let resolveSecond!: (value: { credentialId: string; prfSecret: string }) => void;
+    mockGet.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolveSecond = resolve;
+        })
+    );
+    rerender(<WalletUnlockAuthSheet open {...props} />);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    const reopenedPasskeyBtn = await screen.findByTestId('auth-passkey');
+    fireEvent.click(reopenedPasskeyBtn);
+    expect(mockGet).toHaveBeenCalledTimes(2);
+
+    // Late rejection of the first aborted ceremony must not write passkeyCanceled or break the live attempt.
+    await act(async () => {
+      rejectFirst(new DOMException('Aborted', 'AbortError'));
+    });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    // Completing the second ceremony succeeds cleanly.
+    await act(async () => {
+      resolveSecond({ credentialId: 'AQIDBA', prfSecret: 'C'.repeat(43) });
+    });
+    expect(onConfirm).toHaveBeenCalledWith({
+      platformCredential: { credentialId: 'AQIDBA', prfSecret: 'C'.repeat(43) }
+    });
+
+    // Also verify rejecting after close followed by later reopen never surfaces passkeyCanceled.
+    let rejectThird!: (reason?: unknown) => void;
+    mockGet.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectThird = reject;
+        })
+    );
+    fireEvent.click(await screen.findByTestId('auth-passkey'));
+    await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(3));
+    rerender(<WalletUnlockAuthSheet open={false} {...props} />);
+    await act(async () => {
+      rejectThird(new DOMException('Aborted', 'AbortError'));
+    });
+    rerender(<WalletUnlockAuthSheet open {...props} />);
+    await waitFor(() => expect(screen.getByTestId('auth-password')).toBeInTheDocument());
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    // Dismissing via Drawer onOpenChange(false) while passkey + password visibility are active resets both synchronously.
+    let rejectFourth!: (reason?: unknown) => void;
+    let fourthSignal!: AbortSignal;
+    mockGet.mockImplementationOnce((_id, _salt, signal) => {
+      fourthSignal = signal!;
+      return new Promise((_resolve, reject) => {
+        rejectFourth = reject;
+      });
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'show' }));
+    expect((screen.getByTestId('auth-password') as HTMLInputElement).type).toBe('text');
+    fireEvent.click(await screen.findByTestId('auth-passkey'));
+    await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(4));
+    expect(screen.getByTestId('auth-passkey')).toBeDisabled();
+
+    fireEvent.click(screen.getByTestId('drawer-dismiss'));
+    expect(props.onOpenChange).toHaveBeenCalledWith(false);
+    expect(fourthSignal.aborted).toBe(true);
+    // Even before parent updates open={false}, busy & visibility reset and a new passkey tap works immediately.
+    expect((screen.getByTestId('auth-password') as HTMLInputElement).type).toBe('password');
+    expect(screen.getByTestId('auth-passkey')).toBeEnabled();
+    mockGet.mockImplementationOnce(() => new Promise(() => {}));
+    fireEvent.click(screen.getByTestId('auth-passkey'));
+    expect(mockGet).toHaveBeenCalledTimes(5);
+    await act(async () => {
+      rejectFourth(new DOMException('Aborted', 'AbortError'));
+    });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 });

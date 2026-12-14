@@ -79,8 +79,24 @@ export const WalletUnlockAuthSheet: FC<WalletUnlockAuthSheetProps> = ({
   const [platformState, setPlatformState] = useState<PlatformUnlockState>(EMPTY_PLATFORM_STATE);
 
   const mountedRef = useRef(true);
-  const flightRef = useRef(false);
+  const openRef = useRef(open);
+  openRef.current = open;
+  const attemptRef = useRef(0);
+  const flightAttemptRef = useRef<number | null>(null);
+  const passkeyFlightAttemptRef = useRef<number | null>(null);
   const passkeyControllerRef = useRef<AbortController | null>(null);
+
+  const abortPasskeyCeremony = () => {
+    attemptRef.current += 1;
+    passkeyControllerRef.current?.abort();
+    passkeyControllerRef.current = null;
+    if (passkeyFlightAttemptRef.current !== null) {
+      if (flightAttemptRef.current === passkeyFlightAttemptRef.current) {
+        flightAttemptRef.current = null;
+      }
+      passkeyFlightAttemptRef.current = null;
+    }
+  };
 
   const mobile = isMobile();
   const extension = isExtension();
@@ -106,8 +122,7 @@ export const WalletUnlockAuthSheet: FC<WalletUnlockAuthSheetProps> = ({
       setPasswordVisible(false);
       setPasskeyBusy(false);
       setPasskeyError(null);
-      passkeyControllerRef.current?.abort();
-      passkeyControllerRef.current = null;
+      abortPasskeyCeremony();
       return;
     }
     if (!platformSurfaceEligible || typeof platformUnlock !== 'function') {
@@ -139,24 +154,50 @@ export const WalletUnlockAuthSheet: FC<WalletUnlockAuthSheetProps> = ({
   const displayError = passkeyError ? t(passkeyError) : error;
   const displayErrorId = passkeyError === 'passkeyCanceled' ? null : passkeyError ? 'passkeyUnlockFailed' : errorId;
 
-  const submitCredential = async (auth: WalletUnlockAuthResult) => {
-    if (!open || flightRef.current || submitting) return;
-    flightRef.current = true;
+  const runConfirm = async (auth: WalletUnlockAuthResult) => {
+    if (!openRef.current || !mountedRef.current || flightAttemptRef.current !== null || submitting) return;
+    const attempt = ++attemptRef.current;
+    flightAttemptRef.current = attempt;
     setPasskeyError(null);
     try {
       await onConfirm(auth);
     } finally {
-      flightRef.current = false;
+      if (flightAttemptRef.current === attempt) {
+        flightAttemptRef.current = null;
+      }
       if (mountedRef.current) {
         setPassword('');
       }
     }
   };
 
+  const releasePasskeyCeremony = (attempt: number, controller: AbortController) => {
+    if (passkeyControllerRef.current === controller) {
+      passkeyControllerRef.current = null;
+    }
+    if (passkeyFlightAttemptRef.current === attempt) {
+      passkeyFlightAttemptRef.current = null;
+    }
+    if (flightAttemptRef.current === attempt) {
+      flightAttemptRef.current = null;
+    }
+  };
+
   const handlePasskeyConfirm = async () => {
     const credential = platformState.credential;
-    if (!canUsePlatform || !credential || flightRef.current || busy) return;
-    flightRef.current = true;
+    if (
+      !openRef.current ||
+      !mountedRef.current ||
+      !canUsePlatform ||
+      !credential ||
+      flightAttemptRef.current !== null ||
+      busy
+    ) {
+      return;
+    }
+    const attempt = ++attemptRef.current;
+    passkeyFlightAttemptRef.current = attempt;
+    flightAttemptRef.current = attempt;
     const controller = new AbortController();
     passkeyControllerRef.current = controller;
     setPasskeyBusy(true);
@@ -165,33 +206,20 @@ export const WalletUnlockAuthSheet: FC<WalletUnlockAuthSheetProps> = ({
     try {
       assertion = await getPlatformCredential(credential.credentialId, credential.prfSalt, controller.signal);
     } catch (err) {
-      if (passkeyControllerRef.current === controller) {
-        passkeyControllerRef.current = null;
+      releasePasskeyCeremony(attempt, controller);
+      if (controller.signal.aborted || !mountedRef.current || !openRef.current || attemptRef.current !== attempt) {
+        return;
       }
-      flightRef.current = false;
-      if (mountedRef.current) {
-        setPasskeyBusy(false);
-        setPasskeyError(isCanceledPasskeyError(err) ? 'passkeyCanceled' : 'passkeyUnlockFailed');
-      }
+      setPasskeyBusy(false);
+      setPasskeyError(isCanceledPasskeyError(err) ? 'passkeyCanceled' : 'passkeyUnlockFailed');
       return;
     }
-    if (passkeyControllerRef.current === controller) {
-      passkeyControllerRef.current = null;
-    }
-    if (controller.signal.aborted || !mountedRef.current) {
-      flightRef.current = false;
-      if (mountedRef.current) setPasskeyBusy(false);
+    releasePasskeyCeremony(attempt, controller);
+    if (controller.signal.aborted || !mountedRef.current || !openRef.current || attemptRef.current !== attempt) {
       return;
     }
     setPasskeyBusy(false);
-    try {
-      await onConfirm({ platformCredential: assertion });
-    } finally {
-      flightRef.current = false;
-      if (mountedRef.current) {
-        setPassword('');
-      }
-    }
+    await runConfirm({ platformCredential: assertion });
   };
 
   return (
@@ -199,9 +227,10 @@ export const WalletUnlockAuthSheet: FC<WalletUnlockAuthSheetProps> = ({
       open={open}
       onOpenChange={next => {
         if (!next) {
-          passkeyControllerRef.current?.abort();
-          passkeyControllerRef.current = null;
+          abortPasskeyCeremony();
           setPassword('');
+          setPasswordVisible(false);
+          setPasskeyBusy(false);
           setPasskeyError(null);
         }
         onOpenChange(next);
@@ -227,7 +256,7 @@ export const WalletUnlockAuthSheet: FC<WalletUnlockAuthSheetProps> = ({
               disabled={busy}
               isSubmitting={submitting}
               onChange={() => setPasskeyError(null)}
-              onSubmit={code => void submitCredential({ credential: code })}
+              onSubmit={code => void runConfirm({ credential: code })}
             />
           ) : (
             <form
@@ -235,7 +264,7 @@ export const WalletUnlockAuthSheet: FC<WalletUnlockAuthSheetProps> = ({
               onSubmit={event => {
                 event.preventDefault();
                 if (open && password.length > 0 && !busy) {
-                  void submitCredential({ credential: password });
+                  void runConfirm({ credential: password });
                 }
               }}
             >
