@@ -889,6 +889,27 @@ describe('isRequeueableTransaction', () => {
     }
   });
 
+  it('excludes a market deposit bridged-send row, Failed or Unconfirmed, even on USDCx CCTP', () => {
+    const marketDeposit = {
+      venue: 'perps' as const,
+      transferId: 'perps-cctp-dep-1',
+      burnerIndex: 0,
+      burnerAddress: '0x1111111111111111111111111111111111111111',
+      rail: 'usdcx-cctp' as const,
+      amountUsd: '50'
+    };
+    for (const status of [ITransactionStatus.Failed, ITransactionStatus.Unconfirmed]) {
+      expect(
+        isRequeueableTransaction({
+          status,
+          type: 'bridged-send',
+          bridgeProvider: 'usdcx',
+          extraInputs: { provider: 'usdcx', marketDeposit }
+        })
+      ).toBe(false);
+    }
+  });
+
   it('keeps an Agglayer (Slow) bridged-send retryable', () => {
     // Agglayer rows carry a pre-built, self-contained B2AGG `requestBytes`, so a
     // replay re-runs the same request and is meaningful.

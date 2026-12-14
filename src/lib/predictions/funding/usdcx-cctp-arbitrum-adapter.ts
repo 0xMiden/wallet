@@ -9,6 +9,10 @@ import {
   normalizeValidatedCctpConfig,
   type CctpSharedNetworkDeps
 } from 'lib/perps/funding/cctp-arbitrum-core';
+import {
+  hasMatchingHyperCoreDepositLedgerUpdate,
+  resolveHyperCoreLedgerStartMs
+} from 'lib/perps/funding/hypercore-ledger';
 import { throwIfAborted, withLinkedSignal, withPerpsMutex } from 'lib/perps/lock';
 import { getStorageProvider, type StorageProvider } from 'lib/platform/storage-adapter';
 import {
@@ -169,20 +173,17 @@ export function buildUsdcxCctpPredictionsArbitrumAdapter(
                   return { status: 'completed', clearSubstage: true };
                 }
 
-                const sweepFloorMs = Math.max(row.createdAt, sweepSince - 5_000);
+                const startMs = resolveHyperCoreLedgerStartMs(row);
                 const updates = await deps.venueClient.fetchUserNonFundingLedgerUpdates(
                   burnerAddr,
-                  sweepFloorMs,
+                  startMs,
                   undefined,
                   signal
                 );
                 throwIfAborted(signal);
-                const alreadySwept = updates.some(entry => {
-                  if (entry.delta?.type !== 'usdClassTransfer' || entry.delta.toPerp !== false) return false;
-                  if (entry.time < sweepFloorMs) return false;
-                  const deltaNum = entry.delta.usdc !== undefined ? Number(entry.delta.usdc) : NaN;
-                  if (Number.isFinite(deltaNum) && deltaNum <= PREDICTIONS_DUST_EXPOSURE_USD) return false;
-                  return true;
+                const alreadySwept = hasMatchingHyperCoreDepositLedgerUpdate(updates, row, {
+                  mode: 'spot-sweep',
+                  dustUsd: PREDICTIONS_DUST_EXPOSURE_USD
                 });
                 if (alreadySwept) {
                   return { status: 'completed', clearSubstage: true };
@@ -191,7 +192,7 @@ export function buildUsdcxCctpPredictionsArbitrumAdapter(
                 if (getNow() - sweepSince >= HOP3_SWEEP_TIMEOUT_MS) {
                   return {
                     status: 'failed',
-                    clearSubstage: true,
+                    substage: 'awaiting-hypercore-sweep',
                     errorMessage: 'HyperCore Spot sweep timed out after 30 minutes'
                   };
                 }

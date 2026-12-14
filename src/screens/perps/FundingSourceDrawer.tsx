@@ -14,7 +14,7 @@ import type { PerpsInfoClient } from 'lib/perps/info-client';
 import { runTrackedPerpsTransfer } from 'lib/perps/use-perps-exposure-bootstrap';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from 'lib/ui/drawer';
-import { navigate } from 'lib/woozie';
+import { navigate, useLocation } from 'lib/woozie';
 
 import { formatNegativeUsd } from './formatters';
 import { usePerpsFundingQuote } from './usePerpsFundingQuote';
@@ -52,6 +52,8 @@ export const FundingSourceDrawer: FC<FundingSourceDrawerProps> = ({
   onFunded
 }) => {
   const { t } = useTranslation();
+  const { pathname } = useLocation();
+  const returnPath = pathname.startsWith('/perps/') && pathname !== '/perps/deposit' ? pathname : undefined;
   const [amountUsd, setAmountUsd] = useState(initialAmountUsd);
   const [prevOpen, setPrevOpen] = useState(open);
   const [prevInitialAmountUsd, setPrevInitialAmountUsd] = useState(initialAmountUsd);
@@ -122,7 +124,7 @@ export const FundingSourceDrawer: FC<FundingSourceDrawerProps> = ({
     setSubmitting(true);
     setSubmitError(null);
     try {
-      await runTrackedPerpsTransfer(accountPublicKey, () =>
+      const result = await runTrackedPerpsTransfer(accountPublicKey, () =>
         adapter.executeDeposit({
           snapshot,
           accountPublicKey,
@@ -130,11 +132,15 @@ export const FundingSourceDrawer: FC<FundingSourceDrawerProps> = ({
           burnerAddress,
           burnerActivated,
           amountUsd: amountUsd.trim(),
-          slippageBps
+          slippageBps,
+          returnPath
         })
       );
       onFunded?.();
       onOpenChange(false);
+      if (result?.transfer?.midenTxId) {
+        navigate(`/generating-transaction/${encodeURIComponent(result.transfer.midenTxId)}`);
+      }
     } catch {
       setSubmitError({
         key: requestKey,

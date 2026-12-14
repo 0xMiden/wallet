@@ -1,12 +1,83 @@
 import type { Table } from 'dexie';
 
-import { ITransactionStatus } from 'lib/miden/db/types';
+import { type ITransaction, ITransactionStatus } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
+import { readsAsNotConfirmed } from 'lib/miden/transaction/submission-feedback';
+import { awaitingVerdict } from 'lib/miden/transaction/verdict-rules';
 import { throwIfAborted, withPerpsMutex } from 'lib/perps/lock';
 import { getBridgeConfigSnapshot, type BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 
 export const TERMINAL_TRANSFER_STATUSES = new Set(['completed', 'failed', 'refunded']);
 export const DEFAULT_RECONCILE_MUTEX_TIMEOUT_MS = 65_000;
+const HYPERCORE_SUBSTAGES = new Set(['awaiting-hypercore-credit', 'awaiting-hypercore-sweep']);
+
+/** True only when a failed Miden tx cannot still commit on chain (excludes unconfirmed or verdict-pending rows). */
+export function isDefinitiveMidenFailure(tx?: ITransaction): boolean {
+  return Boolean(tx && tx.status === ITransactionStatus.Failed && !readsAsNotConfirmed(tx) && !awaitingVerdict(tx));
+}
+
+export async function readMidenTransactionStatus(id: string): Promise<ITransactionStatus | undefined> {
+  const tx = await Repo.transactions?.get(id);
+  if (!tx) return undefined;
+  if (tx.status === ITransactionStatus.Failed && !isDefinitiveMidenFailure(tx)) {
+    return ITransactionStatus.Unconfirmed;
+  }
+  return tx.status;
+}
+
+/** Heals a non-restored pre-txHash deposit whose paired Miden burn failed, returning true when updated. */
+export async function healMidenFailedDepositRow<TRow extends ReconcilableTransferRow>(opts: {
+  row: TRow;
+  getTransactionStatus?: (id: string) => Promise<ITransactionStatus | undefined>;
+  update: (id: string, patch: Partial<TRow>) => Promise<unknown>;
+  now: number;
+  clearSubstage?: boolean;
+  signal?: AbortSignal;
+}): Promise<boolean> {
+  const isRestored = opts.row.restoredFromBackup === true || opts.row.status === 'restored';
+  if (
+    isRestored ||
+    opts.row.direction !== 'deposit' ||
+    !opts.row.midenTxId ||
+    (opts.row.status !== 'pending' && opts.row.status !== 'submitted') ||
+    opts.row.txHash
+  ) {
+    return false;
+  }
+  const txStatus = await opts.getTransactionStatus?.(opts.row.midenTxId);
+  if (txStatus !== ITransactionStatus.Failed) {
+    return false;
+  }
+  throwIfAborted(opts.signal);
+  await opts.update(opts.row.id, {
+    status: 'failed',
+    errorMessage: 'Miden funding transaction failed',
+    ...(opts.clearSubstage ? { substage: undefined, sweepPendingSince: undefined } : {}),
+    updatedAt: opts.now
+  } as Partial<TRow>);
+  return true;
+}
+
+export function isHyperCoreSubstage(substage?: string): boolean {
+  return substage !== undefined && HYPERCORE_SUBSTAGES.has(substage);
+}
+
+/** Resolves next `substage` / `sweepPendingSince`, preserving HyperCore substages on failure or refund for step attribution. */
+export function resolveReconciledSubstageMeta<TSubstage extends string = string>(
+  nextStatus: string,
+  row: Pick<ReconcilableTransferRow, 'substage' | 'sweepPendingSince'>,
+  poll: Pick<TransferPollResult, 'substage' | 'sweepPendingSince' | 'clearSubstage'>
+): { nextSubstage: TSubstage | undefined; nextSweepPendingSince: number | undefined } {
+  const clearMeta = poll.clearSubstage || TERMINAL_TRANSFER_STATUSES.has(nextStatus);
+  const candidateSubstage = poll.substage ?? row.substage;
+  const preserveHyperCoreSubstage =
+    (nextStatus === 'failed' || nextStatus === 'refunded') && isHyperCoreSubstage(candidateSubstage);
+  const nextSubstage = (
+    poll.clearSubstage || (clearMeta && !preserveHyperCoreSubstage) ? undefined : candidateSubstage
+  ) as TSubstage | undefined;
+  const nextSweepPendingSince = clearMeta ? undefined : (poll.sweepPendingSince ?? row.sweepPendingSince);
+  return { nextSubstage, nextSweepPendingSince };
+}
 
 export interface ReconcilableTransferRow {
   id: string;
@@ -66,9 +137,7 @@ export function buildDexieTransferReconcileStore<TRow extends ReconcilableTransf
     getById(id) {
       return table.get(id);
     },
-    async getTransactionStatus(id) {
-      return (await Repo.transactions?.get(id))?.status;
-    },
+    getTransactionStatus: readMidenTransactionStatus,
     async update(id, patch) {
       await table.update(id, patch);
     }
