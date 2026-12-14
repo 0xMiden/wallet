@@ -34,7 +34,8 @@ jest.mock('app/hooks/useMidenFaucetId', () => ({
 jest.mock('app/hooks/useNativeFeeFaucetId', () => ({ __esModule: true, default: () => 'MIDEN-ID' }));
 jest.mock('app/hooks/useBackWithFallback', () => ({ useBackWithFallback: () => jest.fn() }));
 jest.mock('lib/woozie', () => ({
-  navigate: jest.fn()
+  navigate: jest.fn(),
+  useLocation: () => ({ pathname: '/earn/vaults/vault/deposit' })
 }));
 
 // i18n: assert on keys, not English copy.

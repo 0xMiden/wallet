@@ -266,8 +266,6 @@ interface HomePromptsProps {
   // mint land and left arrival to the balance alone.
   fundingNotes: readonly PendingNoteValue[] | undefined;
   tokenPrices: TokenPrices;
-  /** Command-only display mask; calculation and prompt lifecycle still use the unmasked values. */
-  maskMonetaryValues?: boolean;
   requireReadableHiddenNotes?: boolean;
 }
 
@@ -278,7 +276,6 @@ export const HomePrompts: FC<HomePromptsProps> = ({
   claimableNotes,
   fundingNotes,
   tokenPrices,
-  maskMonetaryValues = false,
   requireReadableHiddenNotes = false
 }) => {
   const { t } = useTranslation();
@@ -1112,10 +1109,9 @@ export const HomePrompts: FC<HomePromptsProps> = ({
                 ? {
                     icon: IconName.Checkmark,
                     label: t('faucetPromptFunded'),
-                    subLabel:
-                      formattedFundedMintUsdTotal && !maskMonetaryValues
-                        ? t('faucetPromptFundedSub', { amount: formattedFundedMintUsdTotal })
-                        : t('faucetPromptFundedSubGeneric'),
+                    subLabel: formattedFundedMintUsdTotal
+                      ? t('faucetPromptFundedSub', { amount: formattedFundedMintUsdTotal })
+                      : t('faucetPromptFundedSubGeneric'),
                     tone: 'positive' as const
                   }
                 : undefined
@@ -1132,10 +1128,7 @@ export const HomePrompts: FC<HomePromptsProps> = ({
             // The count carries the fact; the money is the `bodyValue`, so it is read rather
             // than scanned past in the middle of a sentence.
             body: t(WALLET_PROMPT_DEFINITIONS[type].bodyKey, { count: pendingNoteIds.length }),
-            bodyValue:
-              formattedPendingNotesUsdTotal && maskMonetaryValues
-                ? t('commandMaskedBalance')
-                : formattedPendingNotesUsdTotal
+            bodyValue: formattedPendingNotesUsdTotal
           };
         case WalletPromptType.HotKeyHardwareUnavailable:
           return {
@@ -1172,7 +1165,6 @@ export const HomePrompts: FC<HomePromptsProps> = ({
       faucetStatusIndicator,
       formattedFundedMintUsdTotal,
       formattedPendingNotesUsdTotal,
-      maskMonetaryValues,
       fundingReady,
       fundWallet,
       rearmedWhileMintClaimable,

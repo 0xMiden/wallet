@@ -116,13 +116,13 @@ In `sponsor` mode a chain without `allowedTargets` (also a served chain without 
 
 `/healthz` answers `200 {"ok":true,"revision":"<DEPLOYMENT_REVISION>"}` when the variables parse, both rate limit bindings and the `RELAY_SENDER` binding are present, `RELAYER_PRIVATE_KEY` is a valid key and the `RPC_URL_<chainId>` of each served chain is an HTTP(S) URL. Else it answers `503` with `ok: false`. It never puts a variable or a secret in its body.
 
-The Worker writes logs, with invocation logs off. `GET /v1/account` writes one line when the chain does not hold the pinned Calibur code or the signing domain is not the expected one; the line has no request data. `POST /v1/quote` and `POST /v1/estimate` write one fixed line when a fee token does not answer `decimals()` (or answers more than 36), when the calibration batch fails in simulation (`evm-relay: The quote calibration batch fails in simulation.`), and when the chain RPC fails (`evm-relay: <quote|estimate> RPC failed on chain <chainId>: <sanitized message>`). The price source writes `evm-relay: the price source <binance|kraken> failed.`, `evm-relay: the price source <source> does not know the symbol <symbol>.` (a config error: fix the symbol), `evm-relay: the price source <source> gave a price that is not valid for <symbol>.` and `evm-relay: no price for <symbols>.`; these lines name a source and symbols only, never a URL or the error text of a source. `POST /v1/relay` writes `evm-relay: the relayer account cannot pay the gas on chain <chainId>.` when it answers `relayer_unfunded`. The Sender timer writes `evm-relay: replaced the fee of nonce <nonce> on chain <chainId>, attempt <n>.` for each fee replacement, `evm-relay: cancelled nonce <nonce> on chain <chainId> after its deadline, attempt <n>.` for each cancel transaction, and `evm-relay: a Sender tick failed on chain <chainId>.` when a tick fails. The Worker never logs a request body, a signature, an authorization, signed transaction bytes or an RPC URL.
+The Worker writes logs, with invocation logs off. `GET /v1/account` writes one line when the chain does not hold the pinned Calibur code or the signing domain is not the expected one; the line has no request data. `POST /v1/quote` and `POST /v1/estimate` write one fixed line when a fee token does not answer `decimals()` (or answers more than 36), when the calibration batch fails in simulation (`evm-relay: The quote calibration batch fails in simulation.`), and when the chain RPC fails (`evm-relay: <quote|estimate> RPC failed on chain <chainId>: <sanitized message>`). The price source writes `evm-relay: the price source <binance|kraken> failed.`, `evm-relay: the price source <source> does not know the symbol <symbol>.` (a config error: fix the symbol), `evm-relay: the price source <source> gave a price that is not valid for <symbol>.` and `evm-relay: no price for <symbols>.`; these lines name a source and symbols only, never a URL or the error text of a source. `POST /v1/relay` writes `evm-relay: the relayer account cannot pay the gas on chain <chainId>.` when it answers `relayer_unfunded`. In `sponsor` mode `GET /v1/account` writes `evm-relay: the relayer balance is below the sponsor reserve on chain <chainId>.` when it answers `relayerFunded: false`, at most one time in 5 minutes for each chain and isolate, because the wallet polls the route. The Sender timer writes `evm-relay: replaced the fee of nonce <nonce> on chain <chainId>, attempt <n>.` for each fee replacement, `evm-relay: cancelled nonce <nonce> on chain <chainId> after its deadline, attempt <n>.` for each cancel transaction, and `evm-relay: a Sender tick failed on chain <chainId>.` when a tick fails. The Worker never logs a request body, a signature, an authorization, signed transaction bytes or an RPC URL.
 
 ## Account read
 
 `GET /v1/account` charges the caller IP, checks the query, then charges the address. Then it reads the chain in two JSON-RPC batches, with one time budget of 8 seconds for both:
 
-1. The code of the address, its pending transaction count, the balance of each token of the `tokens` query (`eth_getBalance` for the native coin, `balanceOf` for an ERC-20) and, when the memory cache has none, the code at the Calibur address. The Worker checks that the keccak256 of the Calibur code is `runtimeHash`, and keeps the verified code in isolate memory for 5 minutes per chain.
+1. The code of the address, its pending transaction count, the balance of each token of the `tokens` query (`eth_getBalance` for the native coin, `balanceOf` for an ERC-20) and, when the memory cache has none, the code at the Calibur address. In `sponsor` mode the batch ends with three more calls for `relayerFunded`: the native balance of the relayer, `eth_feeHistory` and `eth_maxPriorityFeePerGas`. The Worker checks that the keccak256 of the Calibur code is `runtimeHash`, and keeps the verified code in isolate memory for 5 minutes per chain.
 2. `getSeq(RELAY_NONCE_KEY)` and `eip712Domain()`, both on the address. When the address does not delegate to the pinned Calibur, both calls send a state override that puts the Calibur code on the address, because the storage of an earlier delegation stays. The Worker checks that the domain has the configured name and version, the chain id, the address as verifying contract, and the Calibur address in the last 20 bytes of the salt.
 
 One call thus makes two HTTP requests to the RPC, cold or warm. A failed request, an RPC error in the batch or a time-out gives `502 rpc_unavailable`. A wrong Calibur code or domain gives `503 service_unavailable`.
@@ -167,9 +167,9 @@ A price is accepted only as plain decimal text above 0 (at most 30 integer digit
 1. `eth_getCode` of the address (does it delegate?), `eth_feeHistory` and `eth_maxPriorityFeePerGas`.
 2. The estimate of the batch as the address itself (below).
 3. Three estimates of the calibration batch (below).
-4. The next Calibur relay sequence and `decimals()` for an ERC-20 fee token whose decimals are absent from the cache.
+4. The next Calibur relay sequence, the native balance of the relayer, and `decimals()` for an ERC-20 fee token whose decimals are absent from the cache.
 
-A revert of the batch estimate gives `409 simulation_failed`. Any RPC error, also a node that refuses a state override in `eth_estimateGas`, gives `502 rpc_unavailable`. A revert of the calibration batch gives `503 service_unavailable` and a log line. Then the route prices the quote gas (Fee rule, Prices) and answers. The Worker signs the quote. The wallet includes the signature when it submits the batch.
+A relayer balance below the signed calibration estimate × `maxFeePerGas` (twice the base fee plus the priority fee, as in the relay) gives `503 relayer_unfunded` and the log line of the relay route when the batch estimate reverts; this estimate is a lower bound for any batch, so the failed simulation cannot obscure an unfunded relayer. If the relayer can pay that lower bound, a revert gives `409 simulation_failed`. When the batch estimate succeeds, the exact `quote gas × maxFeePerGas` check gives `503 relayer_unfunded` as before, before any price read. The wallet then knows that the relay cannot run before the user sends funds to the deposit address. The relay route keeps its own check with the gas limit of the relay itself. Any RPC error, also a node that refuses a state override in `eth_estimateGas`, gives `502 rpc_unavailable`. A revert of the calibration batch gives `503 service_unavailable` and a log line. Then the route prices the quote gas (Fee rule, Prices) and answers. The Worker signs the quote. The wallet includes the signature when it submits the batch.
 
 ### Estimate
 
@@ -229,7 +229,7 @@ The tests in `quote.test.ts` submit the quoted fee after a gas price increase. T
 
 | Request | RPC HTTP requests | Price HTTP requests |
 | --- | --- | --- |
-| `POST /v1/quote` | 1 (one JSON-RPC batch of 8 or 9 calls) | 0 when the prices are young or not needed, 1 (Binance), 2 when Binance fails (Kraken) |
+| `POST /v1/quote` | 1 (one JSON-RPC batch of 9 or 10 calls) | 0 when the prices are young or not needed, 1 (Binance), 2 when Binance fails (Kraken) |
 | `POST /v1/estimate` | 1 (the same batch as a quote) | The same as a quote |
 | `POST /v1/relay` | 2 (the read batch and the broadcast) | 0 |
 
@@ -392,13 +392,15 @@ All amounts are decimal strings in token base units. Addresses and hashes are lo
       sequence: "<decimal; getSeq(RELAY_NONCE_KEY) of the address>",
       feeTokens: [ <address; the zero address first> ],
       allowedTargets: [ <address> ] | null,
-      balances: [ { token, balance } ] }
+      balances: [ { token, balance } ],
+      relayerFunded: <boolean> | null }
 ```
 
 - The wallet signs with `batchNonce = batchNonceOf(sequence)`.
 - `feeTokens` lists the tokens that the chain takes a fee in, in `deduct` mode: the zero address (the native coin) first, then the `feeTokens` of the config in config order. The fee itself comes from `POST /v1/quote`. In `sponsor` mode `feeTokens` is `[]` and `feeRecipient` is `null`, whatever the config holds.
 - `allowedTargets` is the chain's list, or `null` when a call can go to any address. The wallet can check its calls against it before it signs.
 - `balances` has one entry for each token of the `tokens` query, in query order, and is `[]` without `tokens`. The tokens need not be fee tokens.
+- `relayerFunded` is `false` in `sponsor` mode when the relayer balance is below the sponsor reserve: 1,000,000 gas (`SPONSOR_RESERVE_GAS`, the gas of about four deposit batches) at the relay's `maxFeePerGas` (twice the base fee plus the priority fee). The wallet then starts no new deposit, so the user sends no funds to a deposit address that the relay cannot serve. The answer stays `200` with every other field, because a deposit whose funds are at the address can still try `POST /v1/relay`, which keeps its own exact check. In `deduct` mode the field is `null`: there `POST /v1/estimate` and `POST /v1/quote` answer `relayer_unfunded`.
 - Errors: `invalid_request` for a bad `chainId` or `address`, for the relayer's own address, and for a bad `tokens` value: an empty value, a value that is not an address, a token that occurs two times (in any case), more than 16 tokens, or a second `tokens` parameter. `unsupported_chain` for a chain that the Worker does not serve (it has no `RPC_URL_<chainId>`).
 
 `POST /v1/quote` (`deduct` mode) gives the fee of a batch before the wallet signs it:
@@ -419,7 +421,7 @@ All amounts are decimal strings in token base units. Addresses and hashes are lo
 - Submit the quote's `gas`, `validUntil` and `signature` with the batch. Use `batchNonceOf(sequence)` for the batch nonce.
 - The response has `Cache-Control: private, no-store`.
 - The caller IP is charged on `read:<CF-Connecting-IP>` and the address on `read-address:<evmAddress>`, as `GET /v1/account`.
-- Errors: `400 fee_not_needed` in `sponsor` mode (for any body, before the body is read); `invalid_request` for a malformed body, an unknown field, 0 or more than 7 calls, a non-boolean `authorization` or the relayer as `evmAddress`; `unsupported_chain`; `target_not_allowed` for a call of the request outside `allowedTargets` (the fee call is not checked); `fee_token_not_accepted`; `409 simulation_failed` when the calls revert; `503 price_unavailable`; `502 rpc_unavailable`; `rate_limited`, `origin_not_allowed`, `method_not_allowed` (`Allow: POST`), `payload_too_large` and `service_unavailable`.
+- Errors: `400 fee_not_needed` in `sponsor` mode (for any body, before the body is read); `invalid_request` for a malformed body, an unknown field, 0 or more than 7 calls, a non-boolean `authorization` or the relayer as `evmAddress`; `unsupported_chain`; `target_not_allowed` for a call of the request outside `allowedTargets` (the fee call is not checked); `fee_token_not_accepted`; `409 simulation_failed` when the calls revert and the relayer can pay the signed calibration estimate at the relay's `maxFeePerGas`; `503 relayer_unfunded` when the relayer balance is below that lower bound after a failed simulation or below the quote gas after a successful simulation; `503 price_unavailable`; `502 rpc_unavailable`; `rate_limited`, `origin_not_allowed`, `method_not_allowed` (`Allow: POST`), `payload_too_large` and `service_unavailable`.
 
 `POST /v1/estimate` (`deduct` mode) gives the fee of a batch before the funds are at the deposit address (see Estimate):
 
@@ -590,10 +592,18 @@ Perps burner EOAs use the same Uniswap Calibur EIP-7702 delegate + Arbitrum `ded
 
 ### Read the `relayer_unfunded` log
 
-`POST /v1/relay` answers `503 relayer_unfunded` when the relayer balance is below `gasLimit × maxFeePerGas` of the relay. Then the Worker writes one line to the Workers logs (Cloudflare dashboard, the Worker, Observability or Logs):
+`POST /v1/relay` answers `503 relayer_unfunded` when the relayer balance is below `gasLimit × maxFeePerGas` of the relay. `POST /v1/quote` and `POST /v1/estimate` answer it when the batch estimate succeeds and the balance is below the quote gas at that `maxFeePerGas`, or when the batch estimate fails and the balance is below the signed calibration estimate at that `maxFeePerGas`. Then the Worker writes one line to the Workers logs (Cloudflare dashboard, the Worker, Observability or Logs):
 
 ```
 evm-relay: the relayer account cannot pay the gas on chain <chainId>.
 ```
 
 The line names only the chain. Fund the relayer address on that chain. No deploy is necessary: the next relay reads the balance again.
+
+In `sponsor` mode an earlier line shows that the balance is low, before a relay fails:
+
+```
+evm-relay: the relayer balance is below the sponsor reserve on chain <chainId>.
+```
+
+`GET /v1/account` writes it when the balance is below 1,000,000 gas at the relay's `maxFeePerGas`, and answers `relayerFunded: false`. The wallet then offers no new deposit on that chain until the relayer has funds again.

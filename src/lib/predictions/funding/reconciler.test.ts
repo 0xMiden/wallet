@@ -1,6 +1,7 @@
 import type { Address } from 'viem';
 
 import { ITransactionStatus, type IPredictionsTransfer } from 'lib/miden/db/types';
+import { predictionsTransfers } from 'lib/miden/repo';
 import { CCTP_CLOSE_ONLY_REFUND_NOTE } from 'lib/perps/funding/cctp-arbitrum-core';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 
@@ -11,6 +12,64 @@ const BURNER: Address = '0x1111111111111111111111111111111111111111';
 const SNAPSHOT = { status: 'ready', network: 'mainnet' } as unknown as BridgeConfigSnapshot;
 
 describe('Predictions funding transfer reconciler', () => {
+  it('persists changed 1Click metadata without a status transition and skips unchanged rows', async () => {
+    const base: IPredictionsTransfer = {
+      id: 'unchanged',
+      accountId: 'acc1',
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      direction: 'deposit',
+      rail: 'near-intents',
+      status: 'submitted',
+      amountUsd: '30',
+      externalId: 'deposit-address',
+      txHash: '0xoriginal',
+      errorMessage: 'Awaiting settlement',
+      createdAt: 1,
+      updatedAt: 1
+    };
+    const changes = [
+      { id: 'new-hash', txHash: '0xsettlement' },
+      { id: 'new-note', errorMessage: 'Settlement delayed' },
+      { id: 'new-deposit', externalId: 'new-deposit-address' }
+    ];
+    const ignored = [
+      { ...base, id: 'other-account', accountId: 'acc2' },
+      { ...base, id: 'completed', status: 'completed' }
+    ] satisfies IPredictionsTransfer[];
+    await predictionsTransfers.bulkAdd([base, ...changes.map(({ id }) => ({ ...base, id })), ...ignored]);
+
+    const adapter: PredictionsFundingAdapter = {
+      rail: 'near-intents',
+      isAvailable: () => true,
+      quoteDeposit: jest.fn(),
+      executeDeposit: jest.fn(),
+      quoteWithdraw: jest.fn(),
+      executeWithdraw: jest.fn(),
+      pollTransferStatus: jest.fn(async (row: IPredictionsTransfer) => ({
+        status: row.status,
+        txHash: row.txHash,
+        errorMessage: row.errorMessage,
+        externalId: row.externalId,
+        ...changes.find(change => change.id === row.id)
+      }))
+    };
+    const deps = {
+      accountId: base.accountId,
+      closeOnly: false,
+      adapters: [adapter],
+      snapshot: SNAPSHOT,
+      getNow: () => 25
+    };
+
+    await expect(reconcilePredictionsTransfers(deps)).resolves.toEqual({ checked: 4, updated: 3 });
+    expect(await predictionsTransfers.bulkGet(['unchanged', ...changes.map(change => change.id)])).toMatchObject([
+      base,
+      ...changes.map(change => ({ ...base, ...change, updatedAt: 25 }))
+    ]);
+    await expect(reconcilePredictionsTransfers(deps)).resolves.toEqual({ checked: 4, updated: 0 });
+  });
+
   it('completes NEAR Intents deposits directly and persists Hop 3 substage updates', async () => {
     const rows = new Map<string, IPredictionsTransfer>([
       [

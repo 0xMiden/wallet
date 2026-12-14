@@ -17,7 +17,7 @@ export type Route = {
 
 type NavigatorContextType = {
   navigate: (route: Route) => void;
-  navigateTo: (routeName: Route['name']) => void;
+  navigateTo: (routeName: Route['name'], canCommit?: () => boolean) => void;
   goBack: () => void;
   routes: Route[];
   cardStack: Route[];
@@ -57,7 +57,7 @@ export const NavigatorProvider: React.FC<{
   const [navigationDirection, setNavigationDirection] = useState<AnimationDirection>('forward');
 
   const navigate = useCallback(
-    (route: Route) => {
+    (route: Route, canCommit?: () => boolean) => {
       if (cardStack.length === 0) {
         setCardStack([route]);
         return;
@@ -71,16 +71,18 @@ export const NavigatorProvider: React.FC<{
         setNavigationDirection('forward');
       }
 
-      setTimeout(() => setCardStack([...cardStack, route]), 0);
+      setTimeout(() => {
+        if (canCommit?.() !== false) setCardStack([...cardStack, route]);
+      }, 0);
     },
     [cardStack]
   );
 
   const navigateTo = useCallback(
-    (routeName: Route['name']) => {
+    (routeName: Route['name'], canCommit?: () => boolean) => {
       const route = routes.find(r => r.name === routeName);
       if (route) {
-        navigate(route);
+        navigate(route, canCommit);
       }
     },
     [navigate, routes]

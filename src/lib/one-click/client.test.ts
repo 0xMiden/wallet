@@ -448,6 +448,105 @@ describe('1Click client', () => {
     expect(hashOneClickQuote(status.quoteResponse)).toBe(hashOneClickQuote(pinnedWetQuote));
   });
 
+  it('retains amounts, refund details, and transaction links in a refunded status', async () => {
+    const swapDetails = {
+      intentHashes: ['intent-hash'],
+      nearTxHashes: ['near-hash'],
+      originChainTxHashes: [{ hash: submitTransactionHash, explorerUrl: 'https://explorer.example/deposit' }],
+      destinationChainTxHashes: [{ hash: 'refund-hash', explorerUrl: 'https://explorer.example/refund' }],
+      depositedAmount: '1000000',
+      amountIn: '900000',
+      amountOut: '0',
+      refundedAmount: '900000',
+      refundReason: 'DEADLINE_EXPIRED'
+    };
+    fetchMock.mockResolvedValue(Response.json({ ...statusResponse(pinnedWetQuote), status: 'REFUNDED', swapDetails }));
+
+    await expect(
+      fetchOneClickStatus(fixtureConfig(), wetDepositAddress, undefined, pinnedWetQuote)
+    ).resolves.toMatchObject({ status: 'REFUNDED', swapDetails });
+  });
+
+  it.each([
+    ['an unknown status', { status: 'SETTLED' }, 'Invalid 1Click status response'],
+    ['a null details object', { swapDetails: null }, 'Invalid 1Click status response'],
+    [
+      'a non-string intent hash',
+      { swapDetails: { ...statusResponse(pinnedWetQuote).swapDetails, intentHashes: [17] } },
+      'Invalid 1Click status details'
+    ],
+    [
+      'a destination transaction without an explorer URL',
+      { swapDetails: { ...statusResponse(pinnedWetQuote).swapDetails, destinationChainTxHashes: [{ hash: 'tx' }] } },
+      'Invalid 1Click transaction details'
+    ]
+  ])('rejects tracking data with %s', async (_label, override, error) => {
+    fetchMock.mockResolvedValue(Response.json({ ...statusResponse(pinnedWetQuote), ...override }));
+
+    await expect(fetchOneClickStatus(fixtureConfig(), wetDepositAddress)).rejects.toThrow(error);
+  });
+
+  it('rejects invalid deposit references before sending a status or submission request', async () => {
+    const statusConfig = fixtureConfig();
+    await expect(fetchOneClickStatus(statusConfig, '')).rejects.toThrow('Invalid deposit reference');
+    await expect(fetchOneClickStatus(statusConfig, wetDepositAddress, 'm'.repeat(257))).rejects.toThrow(
+      'Invalid deposit reference'
+    );
+    await expect(submitOneClickDeposit(statusConfig, wetDepositAddress, '0x1234')).rejects.toThrow(
+      'Invalid deposit submission'
+    );
+    await expect(
+      submitOneClickDeposit(statusConfig, wetDepositAddress, submitTransactionHash, 'm'.repeat(257))
+    ).rejects.toThrow('Invalid deposit submission');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('rejects a signed status for a different deposit memo even when the address matches', async () => {
+    fetchMock.mockResolvedValue(Response.json(statusResponse(pinnedWetQuote)));
+    const requestedMemo = 'memo + /';
+
+    await expect(fetchOneClickStatus(fixtureConfig(), wetDepositAddress, requestedMemo)).rejects.toThrow(
+      '1Click status belongs to a different deposit'
+    );
+    expect(new URL(String(fetchMock.mock.calls[0]?.[0])).searchParams.get('depositMemo')).toBe(requestedMemo);
+  });
+
+  it('rejects a signed submission response belonging to a different deposit address', async () => {
+    fetchMock.mockResolvedValue(Response.json(statusResponse(pinnedWetQuote)));
+
+    await expect(
+      submitOneClickDeposit(fixtureConfig(), '0x2222222222222222222222222222222222222222', submitTransactionHash)
+    ).rejects.toThrow('1Click submit response belongs to a different deposit');
+  });
+
+  it('preserves optional route and settlement fields when parsing a quote', () => {
+    const route = {
+      virtualChainRecipient: 'destination-account',
+      virtualChainRefundRecipient: 'refund-account',
+      customRecipientMsg: 'order-reference'
+    };
+    const requestFields = { ...route, quoteWaitingTimeMs: 100, referral: 'partner' };
+    const quoteFields = { ...route, depositMemo: 'deposit-reference' };
+    const parsed = parseOneClickQuoteResponse({
+      ...pinnedWetQuote,
+      quoteRequest: { ...pinnedWetQuote.quoteRequest, ...requestFields },
+      quote: { ...pinnedWetQuote.quote, ...quoteFields }
+    });
+
+    expect(parsed.quoteRequest).toMatchObject(requestFields);
+    expect(parsed.quote).toMatchObject(quoteFields);
+  });
+
+  it.each([
+    [{ amount: '0' }, 'Invalid 1Click amount'],
+    [{ deadline: '2026-02-30T11:15:08.000Z' }, 'Invalid 1Click deadline'],
+    [{ refundType: 'DESTINATION_CHAIN' }, 'Invalid 1Click quote request fields']
+  ])('rejects a quote whose signed request contains %j', (override, error) => {
+    expect(() =>
+      parseOneClickQuoteResponse({ ...pinnedWetQuote, quoteRequest: { ...pinnedWetQuote.quoteRequest, ...override } })
+    ).toThrow(error);
+  });
+
   it('caps response bodies by UTF-8 byte length rather than decoded string length', async () => {
     fetchMock.mockResolvedValue(new Response('€'.repeat(400_000)));
     await expect(fetchOneClickStatus(config, wetDepositAddress)).rejects.toThrow('too large');

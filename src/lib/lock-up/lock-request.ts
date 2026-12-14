@@ -1,3 +1,4 @@
+import { clearStagedIMessagePackets } from 'lib/miden/claim-links/share';
 import { assertResponse, request } from 'lib/miden/front/client';
 import { WalletMessageType } from 'lib/shared/types';
 
@@ -5,4 +6,5 @@ import { WalletMessageType } from 'lib/shared/types';
 export async function requestLock(): Promise<void> {
   const res = await request({ type: WalletMessageType.LockRequest }, { rejectOnDisconnect: true });
   assertResponse(res.type === WalletMessageType.LockResponse);
+  await clearStagedIMessagePackets();
 }

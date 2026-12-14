@@ -8,6 +8,8 @@ import { navigate } from 'lib/woozie';
 
 import { PerpsHomeStrip } from '../PerpsHomeStrip';
 
+jest.mock('lib/platform', () => ({ ...jest.requireActual('lib/platform'), isExtension: () => false }));
+
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string, vars?: Record<string, unknown>) => `${key}:${JSON.stringify(vars ?? {})}` })
 }));
@@ -82,5 +84,54 @@ describe('PerpsHomeStrip', () => {
 
     fireEvent.click(btn);
     expect(navigate).toHaveBeenCalledWith('/perps');
+  });
+
+  it('groups signed PnL', () => {
+    const clearinghouse = SNAP.clearinghouse!;
+    const row = clearinghouse.assetPositions[0]!;
+    usePerpsStore.setState({
+      loaded: true,
+      hasAnyExposure: true,
+      totalExposureUsd: 1540.25,
+      burnerSnapshots: {
+        0: {
+          ...SNAP,
+          clearinghouse: {
+            ...clearinghouse,
+            assetPositions: [{ ...row, position: { ...row.position, unrealizedPnl: '1030.5' } }]
+          }
+        }
+      }
+    });
+
+    render(<PerpsHomeStrip />);
+    const strip = screen.getByTestId('perps-home-strip');
+    expect(strip).toHaveTextContent('$1,540.25');
+    expect(strip).toHaveTextContent('+$1,030.50');
+  });
+
+  it.each([
+    ['0', '+$0.00'],
+    ['0.001', '+$0.00'],
+    ['-0.001', '-$0.00']
+  ])('preserves two decimals for small displayed PnL %s', (pnl, expected) => {
+    const clearinghouse = SNAP.clearinghouse!;
+    const row = clearinghouse.assetPositions[0]!;
+    usePerpsStore.setState({
+      loaded: true,
+      hasAnyExposure: true,
+      burnerSnapshots: {
+        0: {
+          ...SNAP,
+          clearinghouse: {
+            ...clearinghouse,
+            assetPositions: [{ ...row, position: { ...row.position, unrealizedPnl: pnl } }]
+          }
+        }
+      }
+    });
+
+    render(<PerpsHomeStrip />);
+    expect(screen.getByTestId('perps-home-strip')).toHaveTextContent(expected);
   });
 });

@@ -35,11 +35,11 @@ function nativeParser<T>(name: string): T {
 }
 
 function iosDeviceWithControls(
-  wallets: ReadonlyArray<{ udid: string; settleNotificationPrompt(): Promise<{ answered: boolean }> }>,
+  wallets: ReadonlyArray<{ udid: string }>,
   run: IdbRun
 ): ReturnType<typeof iosDevice> & NativeControls {
   const create = iosDevice as unknown as (
-    wallets: ReadonlyArray<{ udid: string; settleNotificationPrompt(): Promise<{ answered: boolean }> }>,
+    wallets: ReadonlyArray<{ udid: string }>,
     run: IdbRun
   ) => ReturnType<typeof iosDevice> & NativeControls;
   return create(wallets, run);
@@ -164,22 +164,6 @@ describe('adb reverse for the page port', () => {
 });
 
 describe('the iOS device', () => {
-  it('answers each wallet notification prompt, and names the wallet whose prompt stayed', async () => {
-    const answered = { udid: 'sim-a', settleNotificationPrompt: jest.fn(async () => ({ answered: true as const })) };
-    const stuck = {
-      udid: 'sim-b',
-      settleNotificationPrompt: jest.fn(async () => ({
-        answered: false as const,
-        reason: 'idb-unavailable' as const,
-        detail: 'no companion'
-      }))
-    };
-    await expect(iosDevice([answered, answered]).afterCreate()).resolves.toBeUndefined();
-    await expect(iosDevice([answered, stuck]).afterCreate()).rejects.toThrow(
-      'wallet B: the notification permission prompt was not settled (idb-unavailable): no companion'
-    );
-  });
-
   it('uses native IDB commands to tap, type, inspect and dismiss the keyboard', async () => {
     const calls: string[][] = [];
     const field = iosEditing('dApp input', { x: 20, y: 200, width: 350, height: 44 });
@@ -196,10 +180,7 @@ describe('the iOS device', () => {
       calls.push([udid, ...args]);
       return tree;
     };
-    const device = iosDeviceWithControls(
-      [{ udid: 'sim-a', settleNotificationPrompt: async () => ({ answered: true }) }],
-      run
-    );
+    const device = iosDeviceWithControls([{ udid: 'sim-a' }], run);
 
     expect(typeof device.tapAccessibilityLabel).toBe('function');
     expect(typeof device.typeText).toBe('function');
@@ -265,10 +246,7 @@ describe('the iOS device', () => {
   it('reports a missing input or software keyboard instead of guessing coordinates', async () => {
     const run: IdbRun = async () =>
       JSON.stringify([{ type: 'WebView', frame: { x: 0, y: 100, width: 390, height: 700 } }]);
-    const device = iosDeviceWithControls(
-      [{ udid: 'sim-a', settleNotificationPrompt: async () => ({ answered: true }) }],
-      run
-    );
+    const device = iosDeviceWithControls([{ udid: 'sim-a' }], run);
 
     expect(typeof device.keyboardLayout).toBe('function');
     expect(typeof device.tapAccessibilityLabel).toBe('function');
@@ -315,10 +293,7 @@ describe('the iOS device', () => {
       fieldFrame: { x: 16, y: 302, width: 370, height: 33 },
       webViewFrame: { x: 0, y: 166, width: 402, height: 708 }
     });
-    await iosDevice(
-      [{ udid: 'sim-a', settleNotificationPrompt: async () => ({ answered: true }) }],
-      run
-    ).tapAccessibilityLabel('A', 'Keyboard input');
+    await iosDevice([{ udid: 'sim-a' }], run).tapAccessibilityLabel('A', 'Keyboard input');
     expect(calls).toEqual([
       ['sim-a', 'ui', 'describe-all', '--udid', 'sim-a', '--api', 'axbridge'],
       ['sim-a', 'ui', 'tap', '--udid', 'sim-a', '201', '319']
@@ -384,7 +359,7 @@ describe('iOS native typing', () => {
       else typed += label;
       return '';
     };
-    const device = iosDevice([{ udid: 'sim-a', settleNotificationPrompt: async () => ({ answered: true }) }], run);
+    const device = iosDevice([{ udid: 'sim-a' }], run);
     return { calls, device, typed: () => typed };
   }
 
@@ -407,6 +382,47 @@ describe('iOS native typing', () => {
     });
   });
 
+  it('waits for the fixture to receive each iOS key before tapping the next one', async () => {
+    const keyboard = simulatedKeyboard();
+    const observed: string[] = [];
+    const typeText: (device: 'A', value: string, confirm: (prefix: string) => Promise<void>) => Promise<void> =
+      keyboard.device.typeText;
+
+    await typeText('A', 'Na', async prefix => {
+      await new Promise<void>(resolve => setImmediate(resolve));
+      observed.push(`${prefix}=${keyboard.typed()}`);
+    });
+
+    expect(observed).toEqual(['N=N', 'Na=Na']);
+  });
+
+  it('retries an iOS key tap once when confirmKey reports the tap was dropped', async () => {
+    const keyboard = simulatedKeyboard();
+    let droppedOnce = false;
+    const observed: string[] = [];
+
+    await keyboard.device.typeText('A', 'Na', async prefix => {
+      if (prefix === 'Na' && !droppedOnce) {
+        droppedOnce = true;
+        observed.push(`drop:${prefix}`);
+        return false;
+      }
+      observed.push(`ok:${prefix}`);
+      return true;
+    });
+
+    expect(observed).toEqual(['ok:N', 'drop:Na', 'ok:Na']);
+    expect(keyboard.typed()).toBe('Naa');
+  });
+
+  it('faults when an iOS key tap is still not delivered after retrying once', async () => {
+    const keyboard = simulatedKeyboard();
+    const confirm = jest.fn(async () => false);
+
+    await expect(keyboard.device.typeText('A', 'N', confirm)).rejects.toThrow(/iOS native key tap did not deliver/);
+    expect(confirm).toHaveBeenCalledTimes(2);
+  });
+
   it('retries a timed-out iOS accessibility read before tapping the fresh key', async () => {
     const calls: string[][] = [];
     const run: IdbRun = async (udid, args) => {
@@ -414,7 +430,7 @@ describe('iOS native typing', () => {
       if (calls.length === 1) throw new Error(axTimeout);
       return iosTypingTree('upper');
     };
-    const device = iosDevice([{ udid: 'sim-a', settleNotificationPrompt: async () => ({ answered: true }) }], run);
+    const device = iosDevice([{ udid: 'sim-a' }], run);
 
     await expect(device.typeText('A', 'N')).resolves.toBeUndefined();
 
@@ -430,7 +446,7 @@ describe('iOS native typing', () => {
       calls.push([udid, ...args]);
       throw new Error(message);
     };
-    const device = iosDevice([{ udid: 'sim-a', settleNotificationPrompt: async () => ({ answered: true }) }], run);
+    const device = iosDevice([{ udid: 'sim-a' }], run);
 
     await expect(device.typeText('A', 'N')).rejects.toThrow(message);
     expect(calls).toEqual(expectedCalls);
@@ -457,7 +473,7 @@ describe('iOS native typing', () => {
       ]);
       return tree;
     };
-    const device = iosDevice([{ udid: 'sim-a', settleNotificationPrompt: async () => ({ answered: true }) }], run);
+    const device = iosDevice([{ udid: 'sim-a' }], run);
 
     await expect(device.typeText('A', 'Na')).resolves.toBeUndefined();
 
@@ -478,7 +494,7 @@ describe('iOS native typing', () => {
       // Read 2 is stale: the keyboard has not yet dropped to lowercase after the first capital.
       return iosTypingTree(reads <= 2 ? 'upper' : 'lower');
     };
-    const device = iosDevice([{ udid: 'sim-a', settleNotificationPrompt: async () => ({ answered: true }) }], run);
+    const device = iosDevice([{ udid: 'sim-a' }], run);
 
     await expect(device.typeText('A', 'Na')).resolves.toBeUndefined();
 
@@ -489,10 +505,33 @@ describe('iOS native typing', () => {
     ]);
   });
 
+  it('waits for the numeric keys when accessibility still reports letters after the mode tap', async () => {
+    const taps: string[][] = [];
+    let readsAfterSwitch = 0;
+    const run: IdbRun = async (_udid, args) => {
+      if (args.includes('describe-all')) {
+        if (taps.length > 0) readsAfterSwitch += 1;
+        return iosTypingTree(readsAfterSwitch > 4 ? 'digits' : 'lower');
+      }
+      taps.push(args.slice(4));
+      return '';
+    };
+    const device = iosDevice([{ udid: 'sim-a' }], run);
+
+    await device.typeText('A', '1');
+
+    expect(taps).toEqual([
+      center(iosKeys('lower').find(key => key.AXLabel === 'numbers')?.frame),
+      center(iosKeys('digits').find(key => key.AXLabel === '1')?.frame)
+    ]);
+  });
+
   it('fails closed when shift does not reveal the lowercase key', async () => {
     const keyboard = simulatedKeyboard(mode => mode);
 
-    await expect(keyboard.device.typeText('A', 'Na')).rejects.toThrow('iOS native key not found: a');
+    await expect(keyboard.device.typeText('A', 'Na')).rejects.toThrow(
+      /iOS native key not found: a keyMisses=.*"oppositeCaseKeys":1.*"selected":true.*"modeTapped":true/
+    );
 
     expect(keyboard.calls.filter(call => call[2] === 'tap').map(call => call.slice(5))).toEqual([
       ['281', '725'],
@@ -513,7 +552,7 @@ describe('iOS native typing', () => {
       calls.push([udid, ...args]);
       return args.includes('describe-all') ? (snapshots.shift() ?? '') : '';
     };
-    const device = iosDevice([{ udid: 'sim-a', settleNotificationPrompt: async () => ({ answered: true }) }], run);
+    const device = iosDevice([{ udid: 'sim-a' }], run);
 
     await expect(device.typeText('A', 'Na')).resolves.toBeUndefined();
 
@@ -537,7 +576,7 @@ describe('iOS native typing', () => {
       calls.push([udid, ...args]);
       return JSON.stringify([IOS_SCREEN, ...fields, IOS_HOST, IOS_DONE, IOS_KEYBOARD, ...iosKeys('upper')]);
     };
-    const device = iosDevice([{ udid: 'sim-a', settleNotificationPrompt: async () => ({ answered: true }) }], run);
+    const device = iosDevice([{ udid: 'sim-a' }], run);
 
     await expect(device.typeText('A', 'N')).rejects.toThrow('iOS keyboard has no unique editing field');
     expect(calls).toEqual([describe_, describe_, describe_, describe_]);
@@ -555,7 +594,7 @@ describe('iOS native typing', () => {
         iosKey('N', 261, 1067)
       ]);
     };
-    const device = iosDevice([{ udid: 'sim-a', settleNotificationPrompt: async () => ({ answered: true }) }], run);
+    const device = iosDevice([{ udid: 'sim-a' }], run);
 
     await expect(device.typeText('A', 'N')).rejects.toThrow('iOS software keyboard is not on screen');
     expect(calls).toEqual([describe_]);
@@ -1027,7 +1066,7 @@ describe('iOS native keyboard field lookup', () => {
             { type: 'TextField', AXLabel: 'dApp input', frame: { x: 20, y: 200, width: 350, height: 44 } }
           ]);
     };
-    const device = iosDevice([{ udid: 'sim-a', settleNotificationPrompt: async () => ({ answered: true }) }], run);
+    const device = iosDevice([{ udid: 'sim-a' }], run);
 
     await expect(device.tapAccessibilityLabel('A', 'dApp input')).rejects.toThrow(/nodes=1.*Bread.*bounds=0,0,402,874/);
 
@@ -1048,7 +1087,7 @@ describe('iOS native keyboard field lookup', () => {
         }
       ]);
     };
-    const device = iosDevice([{ udid: 'sim-a', settleNotificationPrompt: async () => ({ answered: true }) }], run);
+    const device = iosDevice([{ udid: 'sim-a' }], run);
 
     await expect(device.tapAccessibilityLabel('A', 'dApp input')).rejects.toThrow('iOS accessibility label not found');
     expect(calls.some(call => call.includes('tap'))).toBe(false);
@@ -1060,7 +1099,7 @@ describe('iOS native keyboard field lookup', () => {
       calls.push([udid, ...args]);
       return JSON.stringify([{ type: 'WebView', frame: { x: 0, y: 100, width: 390, height: 700 } }]);
     };
-    const device = iosDevice([{ udid: 'sim-a', settleNotificationPrompt: async () => ({ answered: true }) }], run);
+    const device = iosDevice([{ udid: 'sim-a' }], run);
 
     await expect(device.tapAccessibilityLabel('A', 'dApp input')).rejects.toThrow(
       /iOS accessibility label not found.*nodes=/
@@ -1083,7 +1122,7 @@ describe('iOS native keyboard dismissal', () => {
         IOS_DONE
       ]);
     };
-    const device = iosDevice([{ udid: 'sim-a', settleNotificationPrompt: async () => ({ answered: true }) }], run);
+    const device = iosDevice([{ udid: 'sim-a' }], run);
 
     await device.dismissKeyboard('A');
 
@@ -1107,7 +1146,7 @@ describe('iOS native keyboard dismissal', () => {
         { ...IOS_DONE, frame: { x: 16, y: 140, width: 40, height: 38 } }
       ]);
     };
-    const device = iosDevice([{ udid: 'sim-a', settleNotificationPrompt: async () => ({ answered: true }) }], run);
+    const device = iosDevice([{ udid: 'sim-a' }], run);
 
     await expect(device.dismissKeyboard('A')).rejects.toThrow('iOS keyboard dismiss found no safe Done button');
     expect(calls).toEqual([['sim-a', 'ui', 'describe-all', '--udid', 'sim-a', '--api', 'axbridge']]);

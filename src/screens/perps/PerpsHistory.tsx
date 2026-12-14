@@ -2,6 +2,7 @@ import React, { FC, useEffect, useMemo, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
+import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
 import { Card, Pill, SegmentedControl, StatusBadge, type Status } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
@@ -10,7 +11,6 @@ import * as Repo from 'lib/miden/repo';
 import { usePerpsStore } from 'lib/perps/store';
 import type { PerpsFundingPayment, PerpsUserFill } from 'lib/perps/types';
 import { cn } from 'lib/ui/util';
-import { goBack } from 'lib/woozie';
 
 import { formatSignedUsd } from './formatters';
 import { usePerpsRuntime } from './usePerpsRuntime';
@@ -35,6 +35,7 @@ function formatPriceAt(price: string): string {
 }
 
 export const PerpsHistory: FC = () => {
+  const handleBack = useBackWithFallback('/markets/perps');
   const { t } = useTranslation();
   const { accountPublicKey, infoClient } = usePerpsRuntime();
 
@@ -95,7 +96,7 @@ export const PerpsHistory: FC = () => {
   );
 
   return (
-    <SubPageLayout data-testid="perps-history" title={t('perpsHistoryTitle')} onBack={goBack}>
+    <SubPageLayout data-testid="perps-history" title={t('perpsHistoryTitle')} onBack={handleBack}>
       <SegmentedControl
         items={tabItems}
         value={tab}
@@ -125,12 +126,16 @@ export const PerpsHistory: FC = () => {
                       {fill.side === 'B' ? t('perpsLong') : t('perpsShort')}
                     </Pill>
                   </div>
-                  <div className="text-caption text-muted tabular-nums">{`${fill.sz} · ${formatPriceAt(fill.px)}`}</div>
+                  <div className="text-caption text-muted tabular-nums">
+                    {`${String(fill.sz)} · ${formatPriceAt(fill.px)}`}
+                  </div>
                 </div>
                 <div className="flex shrink-0 flex-col items-end text-caption tabular-nums">
                   <span className="text-ink">{t('perpsHistoryFillFee', { fee: formatUsdDisplay(fill.fee) })}</span>
                   <span className="text-muted">
-                    {t('perpsHistoryClosedPnl', { pnl: formatSignedUsd(fill.closedPnl) })}
+                    {t('perpsHistoryClosedPnl', {
+                      pnl: formatSignedUsd(fill.closedPnl)
+                    })}
                   </span>
                 </div>
               </Card>
@@ -181,7 +186,7 @@ export const PerpsHistory: FC = () => {
                   </Pill>
                 </div>
                 <span className="text-body-sm text-ink tabular-nums">
-                  {`${order.sz} · ${formatPriceAt(order.triggerPx ?? order.limitPx)}`}
+                  {`${String(order.sz)} · ${formatPriceAt(order.triggerPx ?? order.limitPx)}`}
                 </span>
               </Card>
             ))}
