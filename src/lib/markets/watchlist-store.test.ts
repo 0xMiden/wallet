@@ -1314,7 +1314,8 @@ describe('markets watchlist store', () => {
       jest.doMock('lib/miden/front/storage', () => ({
         fetchFromStorage: fetchMock,
         inStorageTurn: async (_key: string, fn: () => Promise<void>) => fn(),
-        onStorageChanged: onChangedMock,
+        onStorageChanged: (key: string) =>
+          key.startsWith(`${MARKETS_WATCHLIST_STORAGE_KEY}:`) ? onChangedMock() : () => undefined,
         putToStorage: jest.fn(async () => undefined),
         registerStorageReread: jest.fn()
       }));
@@ -1476,6 +1477,13 @@ describe('markets watchlist store', () => {
     let holdNextTurn = false;
     const attachOutcomes: boolean[] = [false, true];
     const disk: Record<string, unknown> = {};
+    const attachWatchlist = jest.fn((key: string, cb: (val: unknown) => void) => {
+      extListener = (changes, area) => {
+        if (area === 'local' && key in changes) cb(changes[key]!.newValue);
+      };
+      const outcome = attachOutcomes.shift() ?? true;
+      return Object.assign(() => undefined, { attached: Promise.resolve(outcome) });
+    });
 
     await jest.isolateModulesAsync(async () => {
       jest.doMock('lib/miden/front/storage', () => ({
@@ -1489,13 +1497,8 @@ describe('markets watchlist store', () => {
           }
           await fn();
         }),
-        onStorageChanged: jest.fn((_key: string, cb: (val: unknown) => void) => {
-          extListener = (changes, area) => {
-            if (area === 'local' && _key in changes) cb(changes[_key]!.newValue);
-          };
-          const outcome = attachOutcomes.length > 0 ? attachOutcomes.shift()! : true;
-          return Object.assign(() => undefined, { attached: Promise.resolve(outcome) });
-        }),
+        onStorageChanged: (key: string, cb: (val: unknown) => void) =>
+          key.startsWith(`${MARKETS_WATCHLIST_STORAGE_KEY}:`) ? attachWatchlist(key, cb) : () => undefined,
         putToStorage: jest.fn(async (key: string, val: unknown) => {
           disk[key] = val;
         }),
@@ -1508,7 +1511,7 @@ describe('markets watchlist store', () => {
       const frontStorage = await import('lib/miden/front/storage');
       const fetchMock = frontStorage.fetchFromStorage as jest.Mock;
       const putMock = frontStorage.putToStorage as jest.Mock;
-      const onChangedMock = frontStorage.onStorageChanged as jest.Mock;
+      const onChangedMock = attachWatchlist;
       const net = getEffectiveNetworkName();
 
       // 1. Failed attach allows next hydrate to re-subscribe even while hydrated remains true.

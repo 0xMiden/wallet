@@ -52,6 +52,7 @@ const JOB_LABELS = [
   ['dapp-browser-android', 'dApp Browser (Android)'],
   ['swap-e2e', 'Swap (Chrome)'],
   ['earn-e2e', 'Earn (Chrome)'],
+  ['deposit-address-e2e', 'Deposit Address (Chrome)'],
   ['guardian-lifecycle-e2e', 'Guardian Lifecycle (Chrome)'],
   ['bridge-guardian-e2e', 'Guardian Bridge-Out (Chrome)'],
   ['bridge-e2e', 'Bridge-Out (Chrome)'],

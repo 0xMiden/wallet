@@ -42,7 +42,17 @@ jest.mock('@capacitor/app', () => ({
 }));
 
 jest.mock('components/ui/SubPageLayout', () => ({
-  SubPageLayout: ({ children, title, onBack }: { children: React.ReactNode; title: string; onBack?: () => void }) => (
+  SubPageLayout: ({
+    children,
+    footer,
+    title,
+    onBack
+  }: {
+    children: React.ReactNode;
+    footer?: React.ReactNode;
+    title: string;
+    onBack?: () => void;
+  }) => (
     <div>
       {onBack && (
         <button type="button" onClick={onBack}>
@@ -51,6 +61,7 @@ jest.mock('components/ui/SubPageLayout', () => ({
       )}
       <h1>{title}</h1>
       {children}
+      {footer}
     </div>
   )
 }));
@@ -155,8 +166,42 @@ describe('ClaimRedPacketScreen', () => {
       expect(screen.getByTestId('claim-red-packet-success')).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByText('redPacketsBackToList:{}'));
-    expect(mockNavigate).toHaveBeenCalledWith('/red-packets');
+    fireEvent.click(screen.getByText('redPacketsTabReceived:{}'));
+    expect(mockNavigate).toHaveBeenCalledWith('/red-packets?tab=received');
+  });
+
+  it('opens the decorative envelope only after the current claim has queued locally', async () => {
+    acceptClaimLink(LINK);
+    render(<ClaimRedPacketScreen />);
+    const envelope = screen.getByTestId('red-packet-opening');
+    const submit = screen.getByTestId('claim-red-packet-submit');
+
+    expect(envelope).toHaveAttribute('aria-hidden', 'true');
+    expect(envelope).toHaveAttribute('data-open', 'false');
+    fireEvent.click(screen.getByTestId('claim-gift-details'));
+    expect(mockQueueClaim).not.toHaveBeenCalled();
+    expect(envelope).toHaveAttribute('data-open', 'false');
+
+    let completeClaim!: (result: { txId: string; packId: string }) => void;
+    mockQueueClaim.mockReturnValueOnce(
+      new Promise(resolve => {
+        completeClaim = resolve;
+      })
+    );
+
+    fireEvent.click(submit);
+    fireEvent.click(submit);
+    expect(mockQueueClaim).toHaveBeenCalledTimes(1);
+    expect(envelope).toHaveAttribute('data-busy', 'true');
+    expect(envelope).toHaveAttribute('data-open', 'false');
+    expect(screen.queryByTestId('claim-red-packet-success')).not.toBeInTheDocument();
+
+    await act(async () => {
+      completeClaim({ txId: 'claim-tx-1', packId: 'pack-1' });
+    });
+
+    expect(envelope).toHaveAttribute('data-open', 'true');
+    expect(screen.getByTestId('claim-red-packet-success')).toHaveTextContent('redPacketsClaimQueuedTitle');
   });
 
   it('redacts claim URLs on generic errors and enforces valid link before submission', async () => {
@@ -191,6 +236,7 @@ describe('ClaimRedPacketScreen', () => {
       expect(acceptClaimLink(incomingLink, 3_001)).toBe(true);
     });
     const nextPending = getPendingClaimLink();
+    expect(screen.getByTestId('red-packet-opening')).toHaveAttribute('data-busy', String(incomingLink === LINK));
     expect(nextPending?.url).toBe(incomingLink);
     expect(nextPending).not.toBe(original);
 
@@ -258,8 +304,8 @@ describe('ClaimRedPacketScreen', () => {
     fireEvent.click(screen.getByTestId('claim-red-packet-submit'));
     await screen.findByTestId('claim-red-packet-success');
     expect(mockQueueClaim).toHaveBeenCalledWith(expect.objectContaining({ displaySymbol: 'TST', displayDecimals: 5 }));
-    fireEvent.click(screen.getByText('redPacketsBackToList:{}'));
-    expect(mockNavigate).toHaveBeenCalledWith('/red-packets');
+    fireEvent.click(screen.getByText('redPacketsTabReceived:{}'));
+    expect(mockNavigate).toHaveBeenCalledWith('/red-packets?tab=received');
     expect(getPendingClaimLink()).toBe(pending);
   });
 
@@ -419,9 +465,9 @@ describe('ClaimRedPacketScreen', () => {
     expect(preview).toHaveAttribute('data-unwrapped', 'false');
     await waitFor(() => expect(preview).toHaveTextContent('redPacketsSlotsRemaining'));
 
-    fireEvent.click(screen.getByTestId('claim-envelope-unwrap'));
-    expect(preview).toHaveAttribute('data-unwrapped', 'true');
-    expect(preview).toHaveTextContent('redPacketsUnwrappedBadge');
+    fireEvent.click(screen.getByTestId('claim-gift-details'));
+    expect(preview).toHaveAttribute('data-unwrapped', 'false');
+    expect(screen.getByTestId('claim-gift-details')).toHaveAttribute('aria-expanded', 'true');
     view.unmount();
 
     for (const [state, expectedId] of [

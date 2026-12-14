@@ -4,6 +4,8 @@ export type CommandRoute =
   | { kind: 'dashboard' }
   | { kind: 'flow'; action: CommandAction }
   | { kind: 'activity' }
+  | { kind: 'rewards' }
+  | { kind: 'alerts' }
   | { kind: 'operation'; id: string };
 
 const actionRoutes: Record<string, CommandAction> = {
@@ -45,6 +47,7 @@ const operationRoutes = [
 ];
 
 const activityRoute = /^\/history(?:\/[^/]+)?$/;
+const rewardsRoute = /^\/rewards(?:\/[^/]+)?$/;
 
 export function resolveCommandRoute(pathname: string): CommandRoute | null {
   if (pathname === '/') return { kind: 'dashboard' };
@@ -55,6 +58,8 @@ export function resolveCommandRoute(pathname: string): CommandRoute | null {
   if (perpsRoutes.some(route => route.test(pathname))) return { kind: 'flow', action: 'perps' };
   if (predictionsRoutes.some(route => route.test(pathname))) return { kind: 'flow', action: 'predictions' };
   if (activityRoute.test(pathname)) return { kind: 'activity' };
+  if (rewardsRoute.test(pathname)) return { kind: 'rewards' };
+  if (pathname === '/alerts' || pathname === '/settings/notifications') return { kind: 'alerts' };
   for (const route of operationRoutes) {
     const match = route.exec(pathname);
     if (match?.[1]) return { kind: 'operation', id: match[1] };

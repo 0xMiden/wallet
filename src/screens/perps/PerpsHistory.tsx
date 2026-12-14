@@ -6,7 +6,6 @@ import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
 import { Card, Pill, SegmentedControl, StatusBadge, type Status } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
-import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
 import type { IPerpsTransfer, PerpsTransferStatus } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 import { usePerpsStore } from 'lib/perps/store';
@@ -38,7 +37,6 @@ function formatPriceAt(price: string): string {
 export const PerpsHistory: FC = () => {
   const handleBack = useBackWithFallback('/markets/perps');
   const { t } = useTranslation();
-  const hideBalances = useHideBalances();
   const { accountPublicKey, infoClient } = usePerpsRuntime();
 
   const burners = usePerpsStore(state => state.burners);
@@ -129,16 +127,14 @@ export const PerpsHistory: FC = () => {
                     </Pill>
                   </div>
                   <div className="text-caption text-muted tabular-nums">
-                    {`${formatPrivateAmount(String(fill.sz), hideBalances)} · ${formatPriceAt(fill.px)}`}
+                    {`${String(fill.sz)} · ${formatPriceAt(fill.px)}`}
                   </div>
                 </div>
                 <div className="flex shrink-0 flex-col items-end text-caption tabular-nums">
-                  <span className="text-ink">
-                    {t('perpsHistoryFillFee', { fee: formatPrivateAmount(formatUsdDisplay(fill.fee), hideBalances) })}
-                  </span>
+                  <span className="text-ink">{t('perpsHistoryFillFee', { fee: formatUsdDisplay(fill.fee) })}</span>
                   <span className="text-muted">
                     {t('perpsHistoryClosedPnl', {
-                      pnl: formatPrivateAmount(formatSignedUsd(fill.closedPnl), hideBalances)
+                      pnl: formatSignedUsd(fill.closedPnl)
                     })}
                   </span>
                 </div>
@@ -165,10 +161,10 @@ export const PerpsHistory: FC = () => {
                   <span
                     className={cn(
                       'text-value tabular-nums',
-                      hideBalances ? 'text-muted' : positive ? 'text-positive-tint-ink' : 'text-negative-tint-ink'
+                      positive ? 'text-positive-tint-ink' : 'text-negative-tint-ink'
                     )}
                   >
-                    {formatPrivateAmount(formatSignedUsd(entry.delta.usdc), hideBalances)}
+                    {formatSignedUsd(entry.delta.usdc)}
                   </span>
                 </Card>
               );
@@ -190,7 +186,7 @@ export const PerpsHistory: FC = () => {
                   </Pill>
                 </div>
                 <span className="text-body-sm text-ink tabular-nums">
-                  {`${formatPrivateAmount(String(order.sz), hideBalances)} · ${formatPriceAt(order.triggerPx ?? order.limitPx)}`}
+                  {`${String(order.sz)} · ${formatPriceAt(order.triggerPx ?? order.limitPx)}`}
                 </span>
               </Card>
             ))}
@@ -211,9 +207,7 @@ export const PerpsHistory: FC = () => {
                   <div className="text-caption text-muted">{row.rail}</div>
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
-                  <span className="text-value text-ink tabular-nums">
-                    {formatPrivateAmount(formatUsdDisplay(row.amountUsd), hideBalances)}
-                  </span>
+                  <span className="text-value text-ink tabular-nums">{formatUsdDisplay(row.amountUsd)}</span>
                   <StatusBadge status={transferStatusBadge(row.status)} size="sm" />
                 </div>
               </Card>

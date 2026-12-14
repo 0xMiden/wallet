@@ -7,7 +7,6 @@ import { usePageActive } from 'app/layouts/page-active';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import { Button, ButtonVariant, Card, Notice, Pill, Skeleton, UsdAmount } from 'components/ui';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
-import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
 import {
   buildCanonicalWatchlistSnapshot,
   computePerpsOpenInterestUsd,
@@ -56,16 +55,12 @@ type PerpsAssetPosition = NonNullable<
   PerpsBurnerAccountSnapshot['clearinghouse']
 >['assetPositions'][number]['position'];
 
-const PerpsPositionRow = memo<{ position: PerpsAssetPosition; hideBalances: boolean }>(function PerpsPositionRow({
-  position,
-  hideBalances
-}) {
+const PerpsPositionRow = memo<{ position: PerpsAssetPosition }>(function PerpsPositionRow({ position }) {
   const { t } = useTranslation();
   const szi = Number(position.szi);
   const isLong = szi > 0;
   const unrealizedPnl = Number(position.unrealizedPnl);
   const pnlPositive = unrealizedPnl >= 0;
-  const hiddenAmountText = formatPrivateAmount('', true);
   const markPx = usePerpsStore(state => state.mids[position.coin]) ?? '0';
   const markNum = Number(markPx);
   const liqNum = position.liquidationPx ? Number(position.liquidationPx) : null;
@@ -87,22 +82,13 @@ const PerpsPositionRow = memo<{ position: PerpsAssetPosition; hideBalances: bool
           </Pill>
         </div>
         <div className="mt-0.5 text-caption text-muted tabular-nums">
-          {`${formatPrivateAmount(String(Math.abs(szi)), hideBalances)} @ ${formatUsdDisplay(position.entryPx)}`}
+          {`${String(Math.abs(szi))} @ ${formatUsdDisplay(position.entryPx)}`}
         </div>
       </div>
       <div className="flex shrink-0 flex-col items-end gap-0.5 tabular-nums">
-        {hideBalances ? (
-          <span className="text-value font-semibold text-ink">{hiddenAmountText}</span>
-        ) : (
-          <UsdAmount className="text-value font-semibold text-ink" amount={position.positionValue} />
-        )}
-        <span
-          className={cn(
-            'text-badge font-semibold',
-            hideBalances ? 'text-muted' : pnlPositive ? 'text-positive-ink' : 'text-negative-ink'
-          )}
-        >
-          {hideBalances ? hiddenAmountText : formatGroupedSignedUsd(unrealizedPnl)}
+        <UsdAmount className="text-value font-semibold text-ink" amount={position.positionValue} />
+        <span className={cn('text-badge font-semibold', pnlPositive ? 'text-positive-ink' : 'text-negative-ink')}>
+          {formatGroupedSignedUsd(unrealizedPnl)}
         </span>
         {distPct !== null && (
           <span
@@ -225,7 +211,6 @@ export const PerpsRoot: FC = () => {
   const { t } = useTranslation();
   const pageActive = usePageActive();
   const command = useFlowPresentation() === 'command';
-  const hideBalances = useHideBalances();
   const runtime = usePerpsRuntime({ active: pageActive });
   const {
     closeOnly,
@@ -398,12 +383,10 @@ export const PerpsRoot: FC = () => {
   const marginUsedNum = snapshot ? Number(snapshot.clearinghouse?.marginSummary.totalMarginUsed) : null;
   const withdrawableNum = snapshot ? Number(snapshot.withdrawableUsd) : null;
   const marginDisplay =
-    marginUsedNum !== null && Number.isFinite(marginUsedNum)
-      ? formatPrivateAmount(formatUsdDisplay(marginUsedNum), hideBalances)
-      : EMPTY_METRIC_DASH;
+    marginUsedNum !== null && Number.isFinite(marginUsedNum) ? formatUsdDisplay(marginUsedNum) : EMPTY_METRIC_DASH;
   const withdrawableDisplay =
     withdrawableNum !== null && Number.isFinite(withdrawableNum)
-      ? formatPrivateAmount(formatUsdDisplay(withdrawableNum), hideBalances)
+      ? formatUsdDisplay(withdrawableNum)
       : EMPTY_METRIC_DASH;
   const bodyScrollClass = command ? 'px-0 pt-0 pb-4' : 'px-4 pt-1 pb-28';
   const activeBurnerLabel =
@@ -489,7 +472,7 @@ export const PerpsRoot: FC = () => {
                         data-testid="perps-equity-value"
                         className="text-title-tab font-extrabold text-ink tabular-nums"
                       >
-                        {formatPrivateAmount(formatUsdDisplay(equityNum), hideBalances)}
+                        {formatUsdDisplay(equityNum)}
                       </div>
                     )}
                   </div>
@@ -592,7 +575,7 @@ export const PerpsRoot: FC = () => {
               <section className="flex flex-col gap-2" aria-label={t('perpsOpenPositions')}>
                 <h2 className="text-caption-heading text-muted">{t('perpsOpenPositions')}</h2>
                 {positions.map(({ position }) => (
-                  <PerpsPositionRow key={position.coin} position={position} hideBalances={hideBalances} />
+                  <PerpsPositionRow key={position.coin} position={position} />
                 ))}
               </section>
             )}

@@ -1,10 +1,9 @@
 import React from 'react';
 
 import { act, render, renderHook, waitFor } from '@testing-library/react';
-import { mutate, SWRConfig } from 'swr';
 
 import { PageActiveContext } from 'app/layouts/page-active';
-import { putToStorage, rereadStorageCache } from 'lib/miden/front/storage';
+import { rereadStorageCache } from 'lib/miden/front/storage';
 import { PERPS_DEFAULT_MAINNET_WS_URL } from 'lib/perps/config';
 import { usePerpsStore } from 'lib/perps/store';
 import { usePredictionsStore } from 'lib/predictions/store';
@@ -15,11 +14,7 @@ import { usePerpsRuntime } from 'screens/perps/usePerpsRuntime';
 import { usePredictionsRuntime } from 'screens/predictions/usePredictionsRuntime';
 
 import {
-  HIDE_BALANCES_STORAGE_KEY,
-  REDACTED_AMOUNT_TEXT,
-  formatPrivateAmount,
   useEnsurePublicMarketQuotes,
-  useHideBalances,
   useMarketsCatalog,
   useMarketsPublicFeeds,
   usePublicMarketsCatalog
@@ -172,7 +167,7 @@ jest.mock('lib/remote-config/values', () => ({
   }))
 }));
 
-describe('markets privacy & public quote hooks', () => {
+describe('markets public quote hooks', () => {
   beforeEach(async () => {
     jest.clearAllMocks();
     const { selectPerpsConfig, selectPredictionsConfig } = jest.requireMock('lib/remote-config/values') as {
@@ -214,20 +209,6 @@ describe('markets privacy & public quote hooks', () => {
       hydratedApiUrl: null
     });
     await rereadStorageCache();
-  });
-
-  it('reads command_hide_balances without suspending and updates reactively', async () => {
-    await putToStorage(HIDE_BALANCES_STORAGE_KEY, true);
-    const { result } = renderHook(() => useHideBalances());
-
-    await waitFor(() => expect(result.current).toBe(true));
-    expect(formatPrivateAmount('$1,234.56', result.current)).toBe(REDACTED_AMOUNT_TEXT);
-
-    await act(async () => {
-      await putToStorage(HIDE_BALANCES_STORAGE_KEY, false);
-    });
-    await waitFor(() => expect(result.current).toBe(false));
-    expect(formatPrivateAmount('$1,234.56', result.current)).toBe('$1,234.56');
   });
 
   it('refreshes Perps & Predictions public quotes via one-shot REST without opening runtimes', async () => {
@@ -358,41 +339,6 @@ describe('markets privacy & public quote hooks', () => {
     await Promise.resolve();
     expect(usePredictionsStore.getState().markets).toEqual([]);
     expect(selectPerpsConfig).toHaveBeenCalled();
-  });
-
-  it('fails closed to redacted (true) while command_hide_balances is pending or rejects', async () => {
-    await mutate(HIDE_BALANCES_STORAGE_KEY, undefined, { revalidate: false });
-    let resolvePending!: (v: Record<string, unknown>) => void;
-    mockStorageGet.mockImplementationOnce(
-      () =>
-        new Promise(resolve => {
-          resolvePending = resolve;
-        })
-    );
-
-    const makeWrapper = () => {
-      const cache = new Map();
-      return ({ children }: { children: React.ReactNode }) => (
-        <SWRConfig value={{ provider: () => cache, dedupingInterval: 0 }}>{children}</SWRConfig>
-      );
-    };
-    const { result, unmount } = renderHook(() => useHideBalances(), { wrapper: makeWrapper() });
-    expect(result.current).toBe(true);
-
-    await act(async () => {
-      resolvePending({});
-      await Promise.resolve();
-    });
-    await waitFor(() => expect(result.current).toBe(false));
-    unmount();
-
-    mockStorageGet.mockRejectedValueOnce(new Error('storage offline'));
-    const failed = renderHook(() => useHideBalances(), { wrapper: makeWrapper() });
-    expect(failed.result.current).toBe(true);
-    await act(async () => {
-      await Promise.resolve();
-    });
-    expect(failed.result.current).toBe(true);
   });
 
   it('gates useMarketsPublicFeeds on PageActiveContext so inactive tabs pause public runtimes', () => {

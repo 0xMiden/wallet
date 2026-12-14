@@ -3,7 +3,6 @@ import React, { FC, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button, ButtonVariant, ErrorLine, Pill } from 'components/ui';
-import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
 import type { PerpsMarket, PerpsOpenOrder } from 'lib/perps/types';
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from 'lib/ui/drawer';
 
@@ -20,7 +19,6 @@ export interface OpenOrdersDrawerProps {
  */
 export const OpenOrdersDrawer: FC<OpenOrdersDrawerProps> = ({ open, onOpenChange, orders, markets, onCancelOrder }) => {
   const { t } = useTranslation();
-  const hideBalances = useHideBalances();
   const [cancellingOid, setCancellingOid] = useState<number | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -68,7 +66,7 @@ export const OpenOrdersDrawer: FC<OpenOrdersDrawerProps> = ({ open, onOpenChange
                     )}
                   </div>
                   <div className="mt-0.5 text-caption text-muted tabular-nums">
-                    {`${formatPrivateAmount(String(order.sz), hideBalances)} @ ${order.triggerPx ?? order.limitPx}`}
+                    {`${String(order.sz)} @ ${order.triggerPx ?? order.limitPx}`}
                   </div>
                 </div>
                 <Button

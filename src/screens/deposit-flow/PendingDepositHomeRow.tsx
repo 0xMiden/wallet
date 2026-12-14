@@ -24,7 +24,6 @@ import { PendingDepositRow } from './PendingDepositRow';
 
 export interface PendingDepositHomeRowProps {
   accountPublicKey: string;
-  maskMonetaryValues?: boolean;
   className?: string;
 }
 
@@ -47,7 +46,7 @@ type WaitingDeposit =
   | { kind: 'relay'; startedAt: number; deposit: PendingRelayDeposit }
   | { kind: 'near'; startedAt: number; record: NearDepositRecord; received: boolean };
 
-const NewestPendingDeposit: FC<PendingDepositHomeRowProps> = ({ accountPublicKey, maskMonetaryValues, className }) => {
+const NewestPendingDeposit: FC<PendingDepositHomeRowProps> = ({ accountPublicKey, className }) => {
   const deposits = usePendingRelayDeposits(accountPublicKey);
   const snapshot = useBridgeConfigSnapshot({ load: false });
   // The NEAR rows are read only while Home is the page on screen.
@@ -70,27 +69,13 @@ const NewestPendingDeposit: FC<PendingDepositHomeRowProps> = ({ accountPublicKey
   switch (newest.kind) {
     case 'relay':
       // Keyed by the deposit, so a new deposit does not show the arrival state of the one before it.
-      return (
-        <PendingDepositRowContainer
-          key={newest.deposit.id}
-          deposit={newest.deposit}
-          maskMonetaryValues={maskMonetaryValues}
-          className={className}
-        />
-      );
+      return <PendingDepositRowContainer key={newest.deposit.id} deposit={newest.deposit} className={className} />;
     case 'near':
-      return (
-        <NearDepositRow
-          record={newest.record}
-          received={newest.received}
-          maskMonetaryValues={maskMonetaryValues}
-          className={className}
-        />
-      );
+      return <NearDepositRow record={newest.record} received={newest.received} className={className} />;
   }
 };
 
-type PendingDepositRowPresentation = Pick<PendingDepositHomeRowProps, 'maskMonetaryValues' | 'className'>;
+type PendingDepositRowPresentation = Pick<PendingDepositHomeRowProps, 'className'>;
 
 const PendingDepositRowContainer: FC<{ deposit: PendingRelayDeposit } & PendingDepositRowPresentation> = ({
   deposit,

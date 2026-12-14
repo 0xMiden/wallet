@@ -72,6 +72,9 @@ test('Deposit gives a NEAR Intents deposit address and follows the row to delive
   // The Home tabs stay mounted under the Deposit page, so the form is read in its own layer. The token sheet is a
   // portal on the body.
   const form = page.locator(BRIDGE_DEPOSIT_LAYER);
+  // The document has no relay, so the deposit mode is `connect-wallet`: the page shows the connect walkthrough, and its
+  // second action opens NEAR Intents, which needs no wallet.
+  await form.getByTestId('bridge-connect-other-chain').click({ timeout: 120_000 });
   // The token sheet lists the tokens of one network at a time; its network chip picks the chain. The chip of the 1Click
   // chain `sol` is `solana` (`chainLogoNetwork`).
   await form.getByTestId('deposit-token-selector').click({ timeout: 120_000 });

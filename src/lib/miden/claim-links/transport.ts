@@ -32,7 +32,7 @@ import { readWithOwnRpcClient } from 'lib/usdcx/rpc-client';
 import { deriveSlotMaterial, normalizeAccountHex15 } from './crypto';
 import { ClaimPacketStatusUnavailableError } from './errors';
 import { loadClaimPacketScript } from './script';
-import type { ClaimPacketNetwork, IClaimPacketSlotRecord, ParsedClaimLinkPayload } from './types';
+import type { ClaimPacketNetwork, IClaimPacketRecord, IClaimPacketSlotRecord, ParsedClaimLinkPayload } from './types';
 
 export interface ReconstructedPacketSlot {
   slotIndex: number;
@@ -341,6 +341,49 @@ export async function checkPacketSlotStatuses(params: {
   }
 
   return results;
+}
+
+const activeShareReadEndpoints = new Set<string>();
+
+export async function listClaimablePacketSlotIndices(
+  packet: Pick<IClaimPacketRecord, 'network' | 'createdAtBlock' | 'slots'>
+): Promise<number[] | undefined> {
+  const networkName = packet.network === 'local' ? 'localnet' : packet.network;
+  if (getEffectiveNetworkName() !== networkName) return undefined;
+
+  const slots = packet.slots.filter(slot => slot.status !== 'claimed' && slot.status !== 'reclaimed');
+  if (slots.length === 0) return [];
+  if (process.env.MIDEN_USE_MOCK_CLIENT === 'true') return slots.map(slot => slot.index);
+
+  const endpoint = getEffectiveRpcUrl();
+  if (activeShareReadEndpoints.has(endpoint)) return undefined;
+  activeShareReadEndpoints.add(endpoint);
+
+  // Keep one native read in flight per endpoint, including after the UI timeout.
+  const isCurrentEndpoint = () => getEffectiveNetworkName() === networkName && getEffectiveRpcUrl() === endpoint;
+  const read = withClaimRpcClient(rpcClient => {
+    if (!isCurrentEndpoint()) throw new ClaimPacketStatusUnavailableError();
+    return checkPacketSlotStatuses({
+      rpcClient,
+      slots: slots.map(slot => ({ noteId: slot.noteId, nullifierHex: slot.nullifier })),
+      createdAtBlock: packet.createdAtBlock,
+      requireNullifierStatus: true
+    });
+  }).finally(() => activeShareReadEndpoints.delete(endpoint));
+
+  try {
+    const statuses = await withRpcTimeout(() => read, 'red packet share availability', { retries: 0 });
+    if (!isCurrentEndpoint() || !slots.every(slot => statuses.has(slot.noteId.toLowerCase()))) {
+      return undefined;
+    }
+
+    return slots.flatMap(slot => {
+      const status = statuses.get(slot.noteId.toLowerCase());
+      return status?.isCommitted && !status.isSpent ? [slot.index] : [];
+    });
+  } catch {
+    return undefined;
+  }
 }
 
 function spentNullifierHeights(

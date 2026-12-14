@@ -1,12 +1,21 @@
 import BigNumber from 'bignumber.js';
 
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
+import { PREDICTIONS_MAX_PRICE_DECIMALS } from 'lib/predictions/config';
 import { formatOutcomePrice } from 'lib/predictions/precision';
 
 /** Formats an outcome price (`0..1`) in localized cents (`64¢` or `64.5¢`). */
 export function formatOutcomeCents(px: string | number | undefined, locale?: string): string {
   if (px === undefined || px === null || px === '') return '—';
   return formatOutcomePrice(px, { mode: 'cents', locale });
+}
+
+/** Keeps the venue's full tick precision for order-book prices and spreads. */
+export function formatOutcomeBookCents(px: string | number, locale?: string): string {
+  const price = new BigNumber(px).decimalPlaces(PREDICTIONS_MAX_PRICE_DECIMALS);
+  const decimals = Math.max(0, (price.decimalPlaces() ?? 0) - 2);
+  const cents = formatOutcomePrice(price.abs(), { mode: 'cents', decimals, locale });
+  return price.lt(0) ? `-${cents}` : cents;
 }
 
 /** Formats an outcome price (`0..1`) as a rounded percentage string (`64%`). */

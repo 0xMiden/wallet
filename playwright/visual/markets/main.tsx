@@ -1,6 +1,6 @@
 import '../../../src/main.css';
 
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 
 import { MotionConfig } from 'framer-motion';
 import { createRoot } from 'react-dom/client';
@@ -21,10 +21,13 @@ import { HomeWatchlistStrip } from '../../../src/screens/markets/HomeWatchlistSt
 import { MarketsRoot } from '../../../src/screens/markets/MarketsRoot';
 import { PerpsHomeStrip } from '../../../src/screens/perps/PerpsHomeStrip';
 import { PerpsMarketDetail } from '../../../src/screens/perps/PerpsMarketDetail';
+import { PerpsOrderEntry } from '../../../src/screens/perps/PerpsOrderEntry';
 import { PerpsRoot } from '../../../src/screens/perps/PerpsRoot';
 import { PredictionsEventDetail } from '../../../src/screens/predictions/PredictionsEventDetail';
 import { PredictionsHomeStrip } from '../../../src/screens/predictions/PredictionsHomeStrip';
+import { PredictionsOrderEntry } from '../../../src/screens/predictions/PredictionsOrderEntry';
 import { PredictionsRoot } from '../../../src/screens/predictions/PredictionsRoot';
+import { PredictionsWithdraw } from '../../../src/screens/predictions/PredictionsWithdraw';
 
 const params = new URLSearchParams(window.location.search);
 if (params.has('dark')) {
@@ -114,19 +117,14 @@ function MarketsMobileHarness({ initialLens }: { initialLens: MarketLensId }) {
 }
 
 function HomeMobileHarness() {
-  const [hiddenState, setHiddenState] = useState(getVisualFixtureMode() === 'hidden-balances');
-  useEffect(() => {
-    setHiddenState(getVisualFixtureMode() === 'hidden-balances');
-  }, []);
-
   return (
     <div data-tab-layout="floating" className="relative flex h-full w-full flex-col overflow-hidden bg-app-bg text-ink">
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pt-4 pb-24">
         <div className="rounded-3xl bg-card-slate p-5 text-pure-white dark:bg-card-slate/50">
           <div className="text-caption opacity-80">Main Wallet · Balance</div>
-          <div className="mt-1 text-display font-extrabold tabular-nums">{hiddenState ? '••••••' : '$5,460.00'}</div>
+          <div className="mt-1 text-display font-extrabold tabular-nums">$5,460.00</div>
           <div className="mt-2 inline-flex rounded-full bg-pure-white/15 px-2.5 py-0.5 text-badge font-semibold tabular-nums">
-            {hiddenState ? '••••' : '+$218.50 (+4.17%)'}
+            +$218.50 (+4.17%)
           </div>
         </div>
         <HomeWatchlistStrip />
@@ -234,6 +232,20 @@ function VisualApp() {
         <div className="flex h-full min-h-0 w-full flex-col bg-page text-ink">
           <PredictionsEventDetail eventId={101} />
         </div>
+      </FlowPresentationProvider>
+    );
+  }
+
+  const previews = [
+    { screen: 'preview-perps', content: <PerpsOrderEntry coin="BTC" /> },
+    { screen: 'preview-predict', content: <PredictionsOrderEntry outcomeId={101} /> },
+    { screen: 'preview-predict-withdraw', content: <PredictionsWithdraw /> }
+  ];
+  const preview = previews.find(entry => entry.screen === screen)?.content;
+  if (preview) {
+    return (
+      <FlowPresentationProvider value="compact">
+        <div className="flex h-full min-h-0 w-full flex-col bg-page text-ink">{preview}</div>
       </FlowPresentationProvider>
     );
   }

@@ -137,8 +137,17 @@ describe('claim-links Level-1 messenger share engine', () => {
     const desktop = detectAvailableShareChannels();
     expect(desktop instanceof Promise).toBe(false);
     expect(desktop.imessage).toBe(false);
-    expect(desktop.telegram).toBe(true);
-    expect(desktop.whatsapp).toBe(true);
+    expect(desktop.telegram).toBe(false);
+    expect(desktop.whatsapp).toBe(false);
+    expect(desktop.signal).toBe(false);
+    expect(desktop.system).toBe(false);
+    Object.defineProperty(navigator, 'share', { configurable: true, value: jest.fn() });
+    expect(detectAvailableShareChannels()).toMatchObject({
+      system: true,
+      telegram: false,
+      whatsapp: false,
+      signal: false
+    });
     expect(desktop.copy).toBe(true);
     expect(desktop.qr).toBe(true);
     expect('installedApps' in desktop).toBe(false);
@@ -180,7 +189,7 @@ describe('claim-links Level-1 messenger share engine', () => {
     const webClipboard = jest.mocked(navigator.clipboard.writeText);
     const copiedBeforeCancel = webClipboard.mock.calls.length;
     navShare.mockRejectedValueOnce(Object.assign(new Error('The operation was aborted'), { name: 'AbortError' }));
-    expect(await shareRedPacket('signal', { url: LINK })).toEqual({ shared: false, method: 'signal' });
+    expect(await shareRedPacket('signal', { url: LINK })).toEqual({ shared: false, method: 'signal', cancelled: true });
     expect(webClipboard).toHaveBeenCalledTimes(copiedBeforeCancel);
     expect(mockClipboardWrite).not.toHaveBeenCalled();
 
@@ -208,7 +217,7 @@ describe('claim-links Level-1 messenger share engine', () => {
     });
 
     mockShareToMessenger.mockClear();
-    expect(await shareRedPacket('signal', { url: LINK })).toEqual({ shared: true, method: 'signal' });
+    expect(await shareRedPacket('signal', { url: LINK })).toEqual({ shared: true, method: 'system-fallback' });
     expect(mockShareToMessenger).not.toHaveBeenCalled();
     expect(mockSharePlugin).toHaveBeenCalledTimes(1);
 
@@ -217,7 +226,7 @@ describe('claim-links Level-1 messenger share engine', () => {
     const writeTextSpy = jest.fn(async () => undefined);
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: writeTextSpy } });
     mockSharePlugin.mockRejectedValueOnce(new Error('Share canceled'));
-    expect(await shareRedPacket('signal', { url: LINK })).toEqual({ shared: false, method: 'signal' });
+    expect(await shareRedPacket('signal', { url: LINK })).toEqual({ shared: false, method: 'signal', cancelled: true });
     expect(navShare).not.toHaveBeenCalled();
     expect(writeTextSpy).not.toHaveBeenCalled();
 
@@ -238,12 +247,51 @@ describe('claim-links Level-1 messenger share engine', () => {
 
     expect(await shareRedPacket('system', { url: LINK })).toEqual({ shared: true, method: 'system' });
     mockSharePlugin.mockRejectedValueOnce(new Error('Share canceled'));
-    expect(await shareRedPacket('system', { url: LINK })).toEqual({ shared: false, method: 'system' });
+    expect(await shareRedPacket('system', { url: LINK })).toEqual({ shared: false, method: 'system', cancelled: true });
     expect(writeTextSpy).not.toHaveBeenCalled();
     mockSharePlugin.mockRejectedValue(new Error(`share fail ${LINK}`));
     await shareRedPacket('system', { url: LINK });
     warnSpy.mockRestore();
     openSpy.mockRestore();
+  });
+
+  it.each([true, false])('reports the native card stage result %s without opening or sending a link', async staged => {
+    mockIsMobile.mockReturnValue(true);
+    mockIsIOS.mockReturnValue(true);
+    mockStagePacket.mockResolvedValueOnce({ staged, id: 'pack:2' });
+    const payload = { url: LINK, packId: 'pack', slotIndex: 2, amountDisplay: '3', symbol: 'USDCx' };
+
+    await expect(shareRedPacket('imessage-card', payload)).resolves.toEqual({ method: 'imessage-card', staged });
+    expect(mockStagePacket).toHaveBeenCalledWith({
+      packId: 'pack',
+      shareUrl: LINK,
+      slotIndex: 2,
+      amountDisplay: '3',
+      symbol: 'USDCx',
+      memo: undefined
+    });
+    expect(mockShareToMessenger).not.toHaveBeenCalled();
+    expect(mockSharePlugin).not.toHaveBeenCalled();
+    expect(mockWriteSecretToClipboard).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])('keeps the Messages composer local if it stops (cancelled=%s)', async cancelled => {
+    mockIsMobile.mockReturnValue(true);
+    mockIsIOS.mockReturnValue(true);
+    mockShareToMessenger.mockResolvedValueOnce({ opened: false, cancelled });
+    const webShare = jest.fn(async () => undefined);
+    Object.defineProperty(navigator, 'share', { configurable: true, value: webShare });
+
+    await expect(shareRedPacket('imessage', { url: LINK })).resolves.toEqual({
+      shared: false,
+      method: 'imessage',
+      ...(cancelled ? { cancelled: true } : {})
+    });
+    expect(mockShareToMessenger).toHaveBeenCalledWith({ channel: 'imessage', url: LINK, text: expect.any(String) });
+    expect(mockStagePacket).not.toHaveBeenCalled();
+    expect(mockSharePlugin).not.toHaveBeenCalled();
+    expect(webShare).not.toHaveBeenCalled();
+    expect(mockWriteSecretToClipboard).not.toHaveBeenCalled();
   });
 
   it('leaves the Messages shelf empty after pending stages settle', async () => {
@@ -277,14 +325,14 @@ describe('claim-links Level-1 messenger share engine', () => {
       return { cleared: true };
     });
 
-    const share = shareRedPacket('imessage', { url: LINK });
-    const secondShare = shareRedPacket('imessage', { url: LINK });
+    const stage = stagePacketForIMessage({ url: LINK });
+    const secondStage = stagePacketForIMessage({ url: LINK });
     const clear = clearStagedIMessagePackets();
     const blockedStage = await stagePacketForIMessage({ url: LINK });
     finishStaging();
-    await expect(share).resolves.toEqual({ shared: false, method: 'imessage' });
+    await expect(stage).resolves.toBe(false);
     loseStageReply();
-    await expect(secondShare).resolves.toEqual({ shared: false, method: 'imessage' });
+    await expect(secondStage).resolves.toBe(false);
     await expect(clear).resolves.toBeUndefined();
 
     expect(shelf.size).toBe(0);
@@ -295,7 +343,7 @@ describe('claim-links Level-1 messenger share engine', () => {
     expect(mockWriteSecretToClipboard).not.toHaveBeenCalled();
   });
 
-  it('blocks Messages shares during a coalesced shelf clear and lets a failed clear be retried', async () => {
+  it('blocks staging during a coalesced shelf clear and lets a failed clear be retried', async () => {
     mockIsMobile.mockReturnValue(true);
     mockIsIOS.mockReturnValue(true);
     let finishClear!: (result: { cleared: boolean }) => void;
@@ -308,7 +356,7 @@ describe('claim-links Level-1 messenger share engine', () => {
     const firstClear = clearStagedIMessagePackets();
     const secondClear = clearStagedIMessagePackets();
     const clearResults = Promise.allSettled([firstClear, secondClear]);
-    await expect(shareRedPacket('imessage', { url: LINK })).resolves.toEqual({ shared: false, method: 'imessage' });
+    await expect(stagePacketForIMessage({ url: LINK })).resolves.toBe(false);
     expect(mockStagePacket).not.toHaveBeenCalled();
     expect(mockShareToMessenger).not.toHaveBeenCalled();
     expect(mockClearStagedPackets).toHaveBeenCalledTimes(1);
@@ -331,7 +379,7 @@ describe('claim-links Level-1 messenger share engine', () => {
 
     expect(await shareRedPacket('system', { url: LINK })).toEqual({ shared: true, method: 'system' });
     expect(webShare).toHaveBeenCalledWith(expect.objectContaining({ url: LINK }));
-    expect(await shareRedPacket('system', { url: LINK })).toEqual({ shared: false, method: 'system' });
+    expect(await shareRedPacket('system', { url: LINK })).toEqual({ shared: false, method: 'system', cancelled: true });
     expect(navigator.clipboard.writeText).not.toHaveBeenCalled();
 
     expect(await shareRedPacket('system', { url: LINK })).toEqual({ shared: true, method: 'copy-fallback' });
@@ -410,7 +458,7 @@ describe('claim-links Level-1 messenger share engine', () => {
     expect(result).toEqual({ shared: true, method: 'system-fallback' });
 
     mockSharePlugin.mockRejectedValueOnce(new Error('Share canceled'));
-    expect(await shareRedPacket(channel, { url })).toEqual({ shared: false, method: channel });
+    expect(await shareRedPacket(channel, { url })).toEqual({ shared: false, method: channel, cancelled: true });
     expect(mockClipboardWrite).not.toHaveBeenCalled();
     expect(navigator.clipboard.writeText).not.toHaveBeenCalled();
   });
@@ -453,23 +501,6 @@ describe('claim-links Level-1 messenger share engine', () => {
     expect(webShare).not.toHaveBeenCalled();
     expect(mockWriteSecretToClipboard).not.toHaveBeenCalled();
     expect(navigator.clipboard.writeText).not.toHaveBeenCalled();
-  });
-
-  it('does not fall back when the iMessage composer is cancelled', async () => {
-    mockIsMobile.mockReturnValue(true);
-    mockIsIOS.mockReturnValue(true);
-    mockShareToMessenger.mockResolvedValue({ opened: false, cancelled: true });
-    const webShare = jest.fn(async () => undefined);
-    Object.defineProperty(navigator, 'share', { configurable: true, value: webShare });
-
-    await expect(shareRedPacket('imessage', { url: LINK })).resolves.toEqual({
-      shared: false,
-      method: 'imessage',
-      cancelled: true
-    });
-    expect(mockSharePlugin).not.toHaveBeenCalled();
-    expect(webShare).not.toHaveBeenCalled();
-    expect(mockWriteSecretToClipboard).not.toHaveBeenCalled();
   });
 
   it('covers message fallbacks, clipboard errors, and missing window.open', async () => {

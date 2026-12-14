@@ -18,6 +18,30 @@ async function snap(page: Page, filename: string): Promise<void> {
   await sharp(buffer).resize(1800, 1800, { fit: 'inside', withoutEnlargement: true }).toFile(outPath);
 }
 
+test('shows valid sidebar order and withdrawal previews with funded fixtures', async ({ page }) => {
+  await page.setViewportSize({ width: 400, height: 900 });
+  mkdirSync(OUTPUT_DIR, { recursive: true });
+
+  await page.goto('/?screen=preview-perps&surface=extension');
+  await page.getByTestId('perps-size-input').fill('0.001');
+  await expect(page.getByTestId('perps-order-swipe')).toBeEnabled();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await snap(page, 'sidebar-perps-order-preview.png');
+
+  await page.goto('/?screen=preview-predict&surface=extension');
+  await page.getByTestId('predictions-shares-input').fill('40');
+  await expect(page.getByTestId('predictions-order-submit')).toBeEnabled();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await snap(page, 'sidebar-predictions-order-preview.png');
+
+  await page.goto('/?screen=preview-predict-withdraw&surface=extension');
+  await page.getByTestId('predictions-withdraw-amount').fill('25');
+  await expect(page.getByTestId('predictions-withdraw-quote')).toBeVisible();
+  await expect(page.getByTestId('predictions-withdraw-submit')).toBeEnabled();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await snap(page, 'sidebar-predictions-withdraw-preview.png');
+});
+
 test('renders cached ETH candles in the desktop Spot trend column', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/?screen=markets-desktop&lens=spot&surface=command&dark=1');
@@ -204,10 +228,7 @@ async function reachPendingBurnerSnapshot(page: Page, venue: LoadingVenue, state
   await page.evaluate(
     () => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
   );
-  await expect(
-    page.getByTestId(skeletonId),
-    'fixture remains loading without a test-triggered advance'
-  ).toBeVisible();
+  await expect(page.getByTestId(skeletonId), 'fixture remains loading without a test-triggered advance').toBeVisible();
   await expect(banner).toHaveCount(0);
   await expect(root).not.toContainText('$0.00');
 
@@ -278,7 +299,10 @@ test('detects contrast against the painted active lens', async ({ page }) => {
       viewport: { width, height },
       theme: 'dark'
     });
-    expect(report.compositedContrastFailures.some(row => row.text === 'Pulse'), variant + ' label contrast').toBe(true);
+    expect(
+      report.compositedContrastFailures.some(row => row.text === 'Pulse'),
+      variant + ' label contrast'
+    ).toBe(true);
   }
 });
 
@@ -296,7 +320,10 @@ test('detects contrast loss under a translucent cover', async ({ page }) => {
     viewport: { width: 375, height: 812 },
     theme: 'light'
   });
-  expect(report.compositedContrastFailures.some(row => row.text === 'Covered label'), 'covered label contrast').toBe(true);
+  expect(
+    report.compositedContrastFailures.some(row => row.text === 'Covered label'),
+    'covered label contrast'
+  ).toBe(true);
 });
 
 test('samples glyphs around whitespace and skips clipped or covered text', async ({ page }) => {
@@ -454,18 +481,19 @@ test('captures unified Markets visual matrix and runs Grader v2.0 mechanical aud
     await expect(headerRule).toBeVisible();
     const rule = await headerRule.boundingBox();
     expect(rule).not.toBeNull();
-    const pills = await page.getByTestId('markets-lens-rail').getByRole('radio').evaluateAll(elements =>
-      elements.map(element => {
-        const { left, width, height } = element.getBoundingClientRect();
-        return { id: element.getAttribute('data-testid'), left, width, height };
-      })
-    );
-    expect(pills.map(({ id }) => id), 'lens radio identities').toEqual([
-      'markets-lens-pulse',
-      'markets-lens-spot',
-      'markets-lens-perps',
-      'markets-lens-predictions'
-    ]);
+    const pills = await page
+      .getByTestId('markets-lens-rail')
+      .getByRole('radio')
+      .evaluateAll(elements =>
+        elements.map(element => {
+          const { left, width, height } = element.getBoundingClientRect();
+          return { id: element.getAttribute('data-testid'), left, width, height };
+        })
+      );
+    expect(
+      pills.map(({ id }) => id),
+      'lens radio identities'
+    ).toEqual(['markets-lens-pulse', 'markets-lens-spot', 'markets-lens-perps', 'markets-lens-predictions']);
     return { ruleY: rule!.y, pills };
   };
   const baseRailGeometry = await readRailGeometry();
@@ -739,7 +767,7 @@ test('captures unified Markets visual matrix and runs Grader v2.0 mechanical aud
     theme: 'dark'
   });
 
-  // Compare each balance branch against its visible fixture value.
+  // Check fixture balances across mobile and desktop.
   for (const { viewport, url, balances } of [
     {
       viewport: { width: 375, height: 812 },
@@ -758,30 +786,14 @@ test('captures unified Markets visual matrix and runs Grader v2.0 mechanical aud
       const row = page.getByTestId(`markets-spot-row-${symbol}`);
       await expect(row).toContainText(balance, { useInnerText: true });
     }
-    await page.goto(`${url}&state=hidden-balances`);
-    for (const [symbol, balance] of Object.entries(balances)) {
-      const row = page.getByTestId(`markets-spot-row-${symbol}`);
-      await expect(row).toContainText('••••••', { useInnerText: true });
-      await expect(row).not.toContainText(balance, { useInnerText: true });
-    }
   }
 
   await page.goto('/?screen=home-desktop&surface=command&dark=1');
   await expect(page.getByTestId('command-live-balance')).toContainText('5,460', { useInnerText: true });
-  await page.goto('/?screen=home-desktop&state=hidden-balances&surface=command&dark=1');
-  const desktopHome = page.getByTestId('command-portfolio-surface');
-  await expect(desktopHome).toContainText('Hidden', { useInnerText: true });
-  await expect(desktopHome).not.toContainText('5,460', { useInnerText: true });
-  await expect(page.getByTestId('command-live-balance')).toHaveCount(0);
-
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto('/?screen=home-mobile&surface=mobile&dark=1');
   const mobileHome = page.getByText('Main Wallet · Balance', { exact: true }).locator('..');
   await expect(mobileHome).toContainText('$5,460.00', { useInnerText: true });
-  await page.goto('/?screen=home-mobile&state=hidden-balances&surface=mobile&dark=1');
-  await expect(mobileHome).toContainText('••••••', { useInnerText: true });
-  await expect(mobileHome).not.toContainText('$5,460.00', { useInnerText: true });
-
   // Check the separate browse-first Predictions onboarding fixture.
   await page.goto('/?screen=markets-mobile&lens=predictions&state=onboarding&surface=mobile&dark=1');
   await expect(page.getByTestId('predictions-enable-banner')).toBeVisible();

@@ -1,4 +1,4 @@
-import React, { FC, useEffect, useMemo, useState } from 'react';
+import React, { FC, useEffect, useMemo, useRef, useState } from 'react';
 
 import BigNumber from 'bignumber.js';
 import { useTranslation } from 'react-i18next';
@@ -6,6 +6,7 @@ import type { Address } from 'viem';
 
 import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
 import { Icon, IconName } from 'app/icons/v2';
+import { usePageActive } from 'app/layouts/page-active';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import {
   Button,
@@ -22,7 +23,6 @@ import {
 } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
-import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
 import { useKeyboardOpen } from 'lib/mobile/keyboard-inset';
 import type { HyperliquidOrderGrouping, HyperliquidWireOrderType } from 'lib/perps/canonicalize';
 import { PERPS_MIN_ORDER_NOTIONAL_USD } from 'lib/perps/config';
@@ -43,6 +43,10 @@ import {
 } from 'lib/perps/precision';
 import { usePerpsStore } from 'lib/perps/store';
 import type { PerpsOrderType, PerpsTif } from 'lib/perps/types';
+import { selectRewardsConfig } from 'lib/remote-config/values';
+import { computeEffectiveBuilderFee } from 'lib/rewards/fee-tier';
+import { selectEffectiveFeeTierId, useRewardsStore } from 'lib/rewards/store';
+import { formatRewardsTierLabel } from 'lib/rewards/tiers';
 import { classifyError } from 'lib/telemetry';
 import { reportOperation } from 'lib/telemetry/report-operation';
 import { cn } from 'lib/ui/util';
@@ -103,7 +107,6 @@ export interface PerpsOrderEntryProps {
 export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
   const handleBack = useBackWithFallback('/markets/perps');
   const { t } = useTranslation();
-  const hideBalances = useHideBalances();
   const location = useLocation();
   const commandDrafts = useOptionalCommandDrafts();
   const perpsDraft = commandDrafts?.readDraft('perps');
@@ -126,6 +129,10 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
   const proMode = usePerpsStore(state => state.proMode);
   const slippageBps = usePerpsStore(state => state.slippageBps);
   const builderFeeConsentedBps = usePerpsStore(state => state.builderFeeConsentedBps);
+  const builderFeeConsentedByAddress = usePerpsStore(state => state.builderFeeConsentedByAddress);
+  const setBuilderFeeConsent = usePerpsStore(state => state.setBuilderFeeConsent);
+  const feeTierId = useRewardsStore(selectEffectiveFeeTierId);
+  const rewardsConfig = selectRewardsConfig(configSnapshot);
   const feedStale = usePerpsStore(state => state.feedStale);
   const markets = usePerpsStore(state => state.markets);
   const mids = usePerpsStore(state => state.mids);
@@ -138,6 +145,23 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
 
   const market = useMemo(() => markets.find(m => m.coin === coin), [coin, markets]);
   const activeBurner = burners.find(b => b.index === activeBurnerIndex) ?? burners[0];
+  const ceilingBuilderFeeBps = Math.max(0, perpsConfig?.maxBuilderFeeBps ?? 0);
+  const feeSummary = useMemo(
+    () =>
+      computeEffectiveBuilderFee('perps', feeTierId, ceilingBuilderFeeBps, {
+        obsidianOmitsBuilder: rewardsConfig?.obsidianOmitsBuilder === true
+      }),
+    [ceilingBuilderFeeBps, feeTierId, rewardsConfig?.obsidianOmitsBuilder]
+  );
+  const addressKey = activeBurner?.address?.toLowerCase() ?? '';
+  const addrConsent = addressKey ? builderFeeConsentedByAddress?.[addressKey] : undefined;
+  const hasPerAddressConsents = Object.keys(builderFeeConsentedByAddress ?? {}).length > 0;
+  const consentedForBurner =
+    addrConsent !== undefined
+      ? addrConsent
+      : !hasPerAddressConsents && burners.length <= 1
+        ? builderFeeConsentedBps
+        : 0;
   const burnerSnapshot = activeBurner ? burnerSnapshots[activeBurner.index] : undefined;
   const existingPosition = useMemo(
     () => burnerSnapshot?.clearinghouse?.assetPositions.find(p => p.position.coin === coin)?.position ?? null,
@@ -180,10 +204,55 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
   const [slStr, setSlStr] = useState(() => initialDraft?.stopLoss ?? '');
   const [fundingOpen, setFundingOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [orderSubmitted, setOrderSubmitted] = useState(false);
   const [partialSubmitted, setPartialSubmitted] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const submittingRef = useRef(false);
+  const mountedRef = useRef(true);
+  const accountPublicKeyRef = useRef(accountPublicKey);
+  accountPublicKeyRef.current = accountPublicKey;
+  const activeBurnerAddressRef = useRef(activeBurner?.address);
+  activeBurnerAddressRef.current = activeBurner?.address;
+  const pageActive = usePageActive();
+  const pageActiveRef = useRef(pageActive);
+  pageActiveRef.current = pageActive;
+  const submissionTokenRef = useRef(0);
+  const lockTokenRef = useRef(0);
+  const submissionAbortRef = useRef<AbortController | null>(null);
+  const orderInFlightRef = useRef<{
+    token: number;
+    accountPublicKey: string;
+    burnerAddress: string;
+  } | null>(null);
+  const releaseLockRef = useRef<(token: number) => void>(() => {});
+  releaseLockRef.current = (token: number) => {
+    if (token === 0 || lockTokenRef.current !== token) return;
+    lockTokenRef.current = 0;
+    submittingRef.current = false;
+    if (mountedRef.current) setSubmitting(false);
+  };
 
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      submissionAbortRef.current?.abort();
+      if (!orderInFlightRef.current) {
+        releaseLockRef.current(lockTokenRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (pageActive) return;
+    submissionAbortRef.current?.abort();
+    if (!orderInFlightRef.current) {
+      releaseLockRef.current(lockTokenRef.current);
+    }
+  }, [pageActive]);
+
+  useEffect(() => {
+    setOrderSubmitted(false);
     setPartialSubmitted(false);
   }, [coin, accountPublicKey, activeBurner?.index]);
 
@@ -225,12 +294,22 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
     return estimateInitialMargin(notional, leverage);
   }, [effectivePriceNum, leverage, reduceOnly, sizeNum]);
 
+  const hasTpslInput = !reduceOnly && (tpStr.trim() !== '' || slStr.trim() !== '');
+  const builderEligible =
+    feeSummary.builderEnabled &&
+    !reduceOnly &&
+    !hasTpslInput &&
+    !closeOnly &&
+    ceilingBuilderFeeBps > 0 &&
+    Boolean(perpsConfig?.builderAddress);
+
   const estFeeBn = useMemo(() => {
     if (!Number.isFinite(sizeNum) || sizeNum <= 0 || !Number.isFinite(effectivePriceNum) || effectivePriceNum <= 0) {
       return new BigNumber(0);
     }
-    return new BigNumber(sizeNum).times(effectivePriceNum).times(0.00035);
-  }, [effectivePriceNum, sizeNum]);
+    const builderRate = builderEligible ? feeSummary.effectiveFeeBps / 10_000 : 0;
+    return new BigNumber(sizeNum).times(effectivePriceNum).times(0.00035 + builderRate);
+  }, [builderEligible, effectivePriceNum, feeSummary.effectiveFeeBps, sizeNum]);
 
   const estLiqBn = useMemo(() => {
     if (
@@ -257,8 +336,6 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
     () => (markPxNum > 0 ? computeDistanceToLiqPct(markPxNum, estLiqBn, side === 'long') : null),
     [estLiqBn, markPxNum, side]
   );
-
-  const health = classifyPositionHealth(distToLiqPct);
 
   const oneWayPreview = useMemo(() => {
     if (
@@ -303,6 +380,8 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
     !isAboveMinNotional(effectivePriceNum, sizeNum);
 
   const insufficientMargin = !reduceOnly && hasValidSize && requiredMarginBn.gt(availableMarginNum);
+  const hidePostSubmitValidation = submitting || orderSubmitted;
+  const showInsufficientMargin = !hidePostSubmitValidation && insufficientMargin;
   const staleBlocked = feedStale && !reduceOnly;
   const triggerMissing = usesTriggerPrice && parsedTriggerPrice === null;
   const limitMissing = usesLimitPrice && parsedLimitPrice === null;
@@ -369,15 +448,53 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
   };
 
   const handleSubmit = async () => {
-    if (!termsAccepted || !canSubmit || !market || !exchangeClient || !activeBurner || !accountPublicKey) return;
+    if (!pageActiveRef.current) return;
+    const inFlightOrder = orderInFlightRef.current;
+    if (
+      inFlightOrder &&
+      inFlightOrder.accountPublicKey === accountPublicKey &&
+      inFlightOrder.burnerAddress === activeBurner?.address
+    ) {
+      return;
+    }
+    if (
+      !termsAccepted ||
+      !canSubmit ||
+      !market ||
+      !exchangeClient ||
+      !activeBurner ||
+      !accountPublicKey ||
+      submittingRef.current
+    ) {
+      return;
+    }
+    const token = ++submissionTokenRef.current;
+    submissionAbortRef.current?.abort();
+    const controller = new AbortController();
+    submissionAbortRef.current = controller;
+    const signal = controller.signal;
+    lockTokenRef.current = token;
+    submittingRef.current = true;
+    const capturedAccountKey = accountPublicKey;
+    const capturedBurnerAddress = activeBurner.address;
+    const isSubmissionCurrent = () =>
+      mountedRef.current &&
+      pageActiveRef.current &&
+      !signal.aborted &&
+      lockTokenRef.current === token &&
+      accountPublicKeyRef.current === capturedAccountKey &&
+      activeBurnerAddressRef.current === capturedBurnerAddress;
+
     setSubmitting(true);
     setSubmitError(null);
     const startedAt = performance.now();
     const isBuy = side === 'long';
     const szDecimals = market.szDecimals;
+    let placed = false;
 
     try {
       await exchangeClient.ensureAgentApproved(accountPublicKey, activeBurner.index);
+      if (!isSubmissionCurrent()) return;
       const matchesExistingLeverage =
         positionLeverage !== undefined && positionLeverage.type === marginMode && positionLeverage.value === leverage;
       if (!reduceOnly && !matchesExistingLeverage) {
@@ -389,6 +506,7 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
           marginMode === 'cross',
           leverage
         );
+        if (!isSubmissionCurrent()) return;
       }
 
       const quantizedSize = quantizePerpsSize(sizeStr, szDecimals);
@@ -452,22 +570,59 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
       }
 
       const grouping: HyperliquidOrderGrouping = hasTpsl ? 'normalTpsl' : 'na';
+      const needsBuilderApproval =
+        feeSummary.builderEnabled &&
+        ceilingBuilderFeeBps > 0 &&
+        Boolean(perpsConfig?.builderAddress) &&
+        !reduceOnly &&
+        !hasTpsl &&
+        !closeOnly &&
+        consentedForBurner < ceilingBuilderFeeBps;
+      if (needsBuilderApproval && perpsConfig?.builderAddress) {
+        await exchangeClient.approveBuilderFee(
+          perpsConfig.isTestnet ? 'testnet' : 'mainnet',
+          accountPublicKey,
+          activeBurner.index,
+          activeBurner.address,
+          perpsConfig.builderAddress as Address,
+          ceilingBuilderFeeBps
+        );
+        if (!isSubmissionCurrent()) return;
+        setBuilderFeeConsent(ceilingBuilderFeeBps, activeBurner.address);
+      }
+
       const builder =
-        perpsConfig?.maxBuilderFeeBps &&
-        perpsConfig.maxBuilderFeeBps > 0 &&
-        perpsConfig.builderAddress &&
-        builderFeeConsentedBps >= perpsConfig.maxBuilderFeeBps
-          ? { address: perpsConfig.builderAddress as Address, feeBps: perpsConfig.maxBuilderFeeBps }
+        feeSummary.builderEnabled &&
+        !reduceOnly &&
+        !hasTpsl &&
+        !closeOnly &&
+        ceilingBuilderFeeBps > 0 &&
+        perpsConfig?.builderAddress
+          ? { address: perpsConfig.builderAddress as Address, feeBps: feeSummary.effectiveFeeBps }
           : null;
 
-      const res = await exchangeClient.placeOrder({
-        accountPublicKey,
-        burnerIndex: activeBurner.index,
-        burnerAddress: activeBurner.address,
-        orders,
-        grouping,
-        builder
-      });
+      if (!isSubmissionCurrent()) return;
+      placed = true;
+      orderInFlightRef.current = {
+        token,
+        accountPublicKey: capturedAccountKey,
+        burnerAddress: capturedBurnerAddress
+      };
+      let res;
+      try {
+        res = await exchangeClient.placeOrder({
+          accountPublicKey,
+          burnerIndex: activeBurner.index,
+          burnerAddress: activeBurner.address,
+          orders,
+          grouping,
+          builder
+        });
+      } finally {
+        if (orderInFlightRef.current?.token === token) {
+          orderInFlightRef.current = null;
+        }
+      }
 
       if (res?.partialErrors?.length) {
         reportOperation({
@@ -476,9 +631,10 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
           errorKind: classifyError(res.partialErrors[0]?.error),
           durationMs: Math.round(performance.now() - startedAt)
         });
+        if (!isSubmissionCurrent()) return;
         setPartialSubmitted(true);
         setSubmitError(t('perpsOrderSubmitFailed'));
-        await refreshSnapshot(activeBurner.index);
+        await refreshSnapshot(activeBurner.index, signal);
         return;
       }
 
@@ -487,18 +643,26 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
         result: 'completed',
         durationMs: Math.round(performance.now() - startedAt)
       });
-      await refreshSnapshot(activeBurner.index);
-      goBack();
+      if (!isSubmissionCurrent()) return;
+      await refreshSnapshot(activeBurner.index, signal);
+      if (isSubmissionCurrent()) {
+        setOrderSubmitted(true);
+        goBack();
+      }
     } catch (error) {
-      reportOperation({
-        operation: 'perps_order',
-        result: 'errored',
-        errorKind: classifyError(error),
-        durationMs: Math.round(performance.now() - startedAt)
-      });
-      setSubmitError(t('perpsOrderSubmitFailed'));
+      if (placed || isSubmissionCurrent()) {
+        reportOperation({
+          operation: 'perps_order',
+          result: 'errored',
+          errorKind: classifyError(error),
+          durationMs: Math.round(performance.now() - startedAt)
+        });
+      }
+      if (isSubmissionCurrent()) {
+        setSubmitError(t('perpsOrderSubmitFailed'));
+      }
     } finally {
-      setSubmitting(false);
+      releaseLockRef.current(token);
     }
   };
 
@@ -519,9 +683,8 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
     }
   }, [coin, oneWayPreview, t]);
 
-  const liqPriceDisplay = estLiqBn ? formatUsdDisplay(estLiqBn) : t('perpsNoLiqRisk');
-  const distLabel =
-    distToLiqPct === null ? t('perpsNoLiqRisk') : t('perpsDistanceToLiq', { pct: distToLiqPct.toFixed(1) });
+  const liqPriceDisplay = !showInsufficientMargin && estLiqBn ? formatUsdDisplay(estLiqBn) : t('unavailable');
+  const hasDistance = distToLiqPct !== null && Number.isFinite(distToLiqPct);
   const swipeLabel = submitting
     ? t('perpsSwipeSubmitting')
     : side === 'long'
@@ -534,13 +697,15 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
       data-compact={keyboardOpen ? 'true' : 'false'}
       className="flex w-full flex-col gap-2"
     >
-      <PositionHealthBar
-        health={health}
-        distanceToLiqPct={distToLiqPct}
-        compact={keyboardOpen}
-        label={distLabel}
-        aria-label={t('perpsHealthAriaLabel')}
-      />
+      {!showInsufficientMargin && hasDistance && (
+        <PositionHealthBar
+          health={classifyPositionHealth(distToLiqPct)}
+          distanceToLiqPct={distToLiqPct}
+          compact={keyboardOpen}
+          label={t('perpsDistanceToLiq', { pct: distToLiqPct.toFixed(1) })}
+          aria-label={t('perpsHealthAriaLabel')}
+        />
+      )}
 
       {keyboardOpen ? (
         <div className="flex items-center justify-between text-caption tabular-nums text-muted">
@@ -567,6 +732,19 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
           </div>
         </div>
       )}
+
+      {feeSummary.maxTenths > 0 &&
+        feeSummary.discountActive &&
+        Boolean(perpsConfig?.builderAddress) &&
+        !reduceOnly &&
+        !hasTpslInput &&
+        !closeOnly && (
+          <div className="flex justify-end">
+            <Pill size="sm" tone="positive" data-testid="perps-fee-tier-pill">
+              {`${formatRewardsTierLabel(feeTierId, t)} · -${Math.round(feeSummary.discountBps / 100)}%`}
+            </Pill>
+          </div>
+        )}
 
       <ErrorLine errorId="perpsOrderSubmitFailed">{submitError}</ErrorLine>
 
@@ -714,7 +892,7 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
           <span>{t('perpsSizeLabel', { coin })}</span>
           <span className="tabular-nums">
             {t('perpsAvailableMargin', {
-              amount: formatPrivateAmount(formatUsdDisplay(availableMarginNum), hideBalances)
+              amount: formatUsdDisplay(availableMarginNum)
             })}
           </span>
         </div>
@@ -796,7 +974,7 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
         </label>
       </div>
 
-      {!tpSlValidation.valid && (tpSlValidation.tpError || tpSlValidation.slError) && (
+      {!hidePostSubmitValidation && !tpSlValidation.valid && (tpSlValidation.tpError || tpSlValidation.slError) && (
         <Notice tone="warning" icon={<Icon name={IconName.WarningFill} size="xs" fill="currentColor" />}>
           {t((tpSlValidation.slError ?? tpSlValidation.tpError) as string)}
         </Notice>
@@ -808,7 +986,7 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
         </ErrorLine>
       )}
 
-      {insufficientMargin && (
+      {showInsufficientMargin && (
         <Notice
           tone="warning"
           title={t('perpsInsufficientMarginTitle')}

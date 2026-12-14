@@ -1,5 +1,6 @@
 export enum SettingsSelectors {
   GeneralButton = 'Settings/GeneralButton',
+  NotificationsButton = 'Settings/NotificationsButton',
   LanguageButton = 'Settings/LanguageButton',
   SynchronizationButton = 'Settings/SynchronizationButton',
   AddressBookButton = 'Settings/AddressBookButton',

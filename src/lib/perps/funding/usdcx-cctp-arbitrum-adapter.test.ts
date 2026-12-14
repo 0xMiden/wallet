@@ -276,6 +276,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
         sequence: 0n,
         feeTokens: [ARB_USDC],
         allowedTargets: null,
+        relayerFunded: null,
         balances: [{ token: ARB_USDC, balance: parseUnits('50', 6) }]
       })),
       fetchRelayQuote: jest.fn(async () => ({
@@ -476,6 +477,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
         sequence: 0n,
         feeTokens: relayMode === 'deduct' ? [ARB_USDC] : [],
         allowedTargets: null,
+        relayerFunded: null,
         balances: [{ token: ARB_USDC, balance: parseUnits('50', 6) }]
       })),
       fetchRelayQuote: jest.fn(async (_chain, _addr, _tok, calls) => {
@@ -603,6 +605,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
         sequence: 0n,
         feeTokens: relayMode === 'deduct' ? [ARB_USDC] : [],
         allowedTargets: null,
+        relayerFunded: null,
         balances: [{ token: ARB_USDC, balance }]
       })),
       fetchRelayQuote: jest.fn(async (_chain, _addr, _tok, calls) => {
@@ -734,6 +737,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
         sequence: 0n,
         feeTokens: relayMode === 'deduct' ? [ARB_USDC] : [],
         allowedTargets: null,
+        relayerFunded: null,
         balances: [{ token: ARB_USDC, balance }]
       })),
       fetchRelayQuote,
@@ -1177,6 +1181,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
               sequence: 0n,
               feeTokens: [],
               allowedTargets: null,
+              relayerFunded: null,
               balances: [{ token: ARB_USDC, balance: parseUnits('50', 6) }]
             });
         });
@@ -1247,6 +1252,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
           sequence: 0n,
           feeTokens: [ARB_USDC],
           allowedTargets: null,
+          relayerFunded: null,
           balances: [{ token: ARB_USDC, balance: parseUnits('60', 6) }]
         })) as never,
         fetchRelayQuote: jest.fn((_c, _a, _f, _calls, _r, signal?: AbortSignal) => {
@@ -1298,6 +1304,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
           sequence: 0n,
           feeTokens: [ARB_USDC],
           allowedTargets: null,
+          relayerFunded: null,
           balances: [{ token: ARB_USDC, balance: parseUnits('50', 6) }]
         })) as never,
         fetchRelayQuote: jest.fn((_c, _a, _f, _calls, _r, signal?: AbortSignal) => {
@@ -1369,6 +1376,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
           sequence: 0n,
           feeTokens: [],
           allowedTargets: null,
+          relayerFunded: null,
           balances: [{ token: ARB_USDC, balance: parseUnits('50', 6) }]
         })) as never,
         submitRelayFn: relayBatchSignalSpy as never,
@@ -1688,6 +1696,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
           sequence: 0n,
           feeTokens: [],
           allowedTargets: null,
+          relayerFunded: null,
           balances: [{ token: ARB_USDC, balance: parseUnits('50', 6) }]
         };
       });
@@ -1784,6 +1793,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
         sequence: 0n,
         feeTokens: [],
         allowedTargets: null,
+        relayerFunded: null,
         // 49.95 USDC landed on Arbitrum (within 50bps tolerance of $50 deposit).
         balances: [{ token: ARB_USDC, balance: parseUnits('49.95', 6) }]
       })
@@ -1798,6 +1808,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
         sequence: 0n,
         feeTokens: [],
         allowedTargets: null,
+        relayerFunded: null,
         // 50.02 USDC on Arbitrum exceeds requested $50 deposit so availableUnits preserves fee headroom without clamping.
         balances: [{ token: ARB_USDC, balance: parseUnits('50.02', 6) }]
       });
@@ -1950,6 +1961,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
       sequence: 0n,
       feeTokens: [],
       allowedTargets: null,
+      relayerFunded: null,
       balances: []
     }));
     const fetchUserNonFundingLedgerUpdates = jest.fn();
@@ -2125,6 +2137,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
         sequence: 0n,
         feeTokens: [],
         allowedTargets: null,
+        relayerFunded: null,
         balances: [{ token: ARB_USDC, balance }]
       })),
       submitRelayFn: submitRelayFn as never,
@@ -2347,6 +2360,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
         sequence: 0n,
         feeTokens: [],
         allowedTargets: null,
+        relayerFunded: null,
         balances: balance === undefined ? [] : [{ token: ARB_USDC, balance }]
       })),
       submitRelayFn: submitRelayFn as never,
@@ -2477,6 +2491,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
         sequence: 0n,
         feeTokens: relayMode === 'deduct' ? [ARB_USDC] : [],
         allowedTargets: null,
+        relayerFunded: null,
         balances: [{ token: ARB_USDC, balance: 0n }]
       })),
       fetchRelayQuote,
@@ -2607,6 +2622,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
         sequence: 0n,
         feeTokens: [],
         allowedTargets: null,
+        relayerFunded: null,
         balances: [{ token: ARB_USDC, balance: balanceOverride ?? parseUnits('10', 6) }]
       }))
     });
@@ -2680,6 +2696,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
         sequence: 0n,
         feeTokens: [],
         allowedTargets: null,
+        relayerFunded: null,
         balances: [{ token: ARB_USDC, balance: parseUnits('50', 6) }]
       })),
       transferStore: {
@@ -2741,6 +2758,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
             sequence: 0n,
             feeTokens: [],
             allowedTargets: null,
+            relayerFunded: null,
             balances: [{ token: ARB_USDC, balance: parseUnits('50', 6) }]
           };
         }),
@@ -2780,6 +2798,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
           sequence: 0n,
           feeTokens: [],
           allowedTargets: null,
+          relayerFunded: null,
           balances: [{ token: ARB_USDC, balance: parseUnits('50', 6) }]
         })),
         transferStore: {
@@ -2888,6 +2907,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
         sequence: 0n,
         feeTokens: [],
         allowedTargets: null,
+        relayerFunded: null,
         balances: [{ token: ARB_USDC, balance }]
       })) as never,
       submitRelayFn: submitRelayFn as never,
@@ -3004,6 +3024,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
         sequence: 0n,
         feeTokens: [ARB_USDC],
         allowedTargets: null,
+        relayerFunded: null,
         balances: [{ token: ARB_USDC, balance: 0n }]
       })),
       fetchRelayQuote,
@@ -3339,6 +3360,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
           sequence: 0n,
           feeTokens: [],
           allowedTargets: null,
+          relayerFunded: null,
           balances: [{ token: ARB_USDC, balance: relayBalance }]
         })),
         submitRelayFn: jest.fn(async () => ({

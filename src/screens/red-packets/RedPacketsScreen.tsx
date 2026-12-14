@@ -8,6 +8,7 @@ import { usePageActive } from 'app/layouts/page-active';
 import { Button, ButtonVariant } from 'components/ui/Button';
 import { Card } from 'components/ui/Card';
 import { Notice } from 'components/ui/Notice';
+import { SegmentedControl } from 'components/ui/SegmentedControl';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { TokenAmount } from 'components/ui/TokenAmount';
 import { subscribeToLiveQuery } from 'lib/dexie-live-query';
@@ -20,13 +21,13 @@ import {
 } from 'lib/miden/claim-links/queue';
 import { reconcileStoredClaimPackets, syncClaimPacketStatuses } from 'lib/miden/claim-links/recovery';
 import { unstageIMessagePacket } from 'lib/miden/claim-links/share';
-import { createClaimHistorySpentLookup } from 'lib/miden/claim-links/transport';
-import type { ClaimPacketNetwork, IClaimPacketRecord } from 'lib/miden/claim-links/types';
+import { createClaimHistorySpentLookup, listClaimablePacketSlotIndices } from 'lib/miden/claim-links/transport';
+import type { ClaimPacketNetwork, IClaimPacketRecord, IClaimPacketSlotRecord } from 'lib/miden/claim-links/types';
 import { useAllTokensBaseMetadata, useNetwork } from 'lib/miden/front';
 import { WalletMessageType } from 'lib/shared/types';
 import { getIntercom } from 'lib/store';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error';
-import { navigate } from 'lib/woozie';
+import { navigate, useLocation } from 'lib/woozie';
 
 import {
   formatBlocksDuration,
@@ -40,8 +41,8 @@ type PacketTab = 'sent' | 'received';
 const PACKET_TABS: readonly PacketTab[] = ['sent', 'received'];
 const PACKET_REFRESH_MS = 30_000;
 
-function hasShareableSlots(packet: IClaimPacketRecord): boolean {
-  return packet.slots.some(slot => slot.status !== 'claimed' && slot.status !== 'reclaimed');
+function isShareableSlot(slot: IClaimPacketSlotRecord): boolean {
+  return slot.status === 'unclaimed' || slot.status === 'expired';
 }
 
 export const RedPacketsScreen: FC = () => {
@@ -49,7 +50,10 @@ export const RedPacketsScreen: FC = () => {
   const pageActive = usePageActive();
   const tRef = useRef(t);
   tRef.current = t;
-  const [tab, setTab] = useState<PacketTab>('sent');
+  const { search } = useLocation();
+  const requestedTab = new URLSearchParams(search).get('tab') === 'received' ? 'received' : 'sent';
+  const [tab, setTab] = useState<PacketTab>(requestedTab);
+  useEffect(() => setTab(requestedTab), [requestedTab]);
   const allTokensMetadata = useAllTokensBaseMetadata();
   const nativeFeeFaucetId = useNativeFeeFaucetId() ?? null;
   const network = normalizeClaimPacketNetwork(useNetwork().id) ?? undefined;
@@ -62,15 +66,18 @@ export const RedPacketsScreen: FC = () => {
   const [knownHeight, setKnownHeight] = useState<{ network: ClaimPacketNetwork; block: number }>();
   const currentBlock = knownHeight?.network === network ? (knownHeight?.block ?? 0) : 0;
   const [loading, setLoading] = useState(true);
-  const [errorState, setErrorState] = useState<{ id: UserErrorId; message: string } | null>(null);
+  const [errorState, setErrorState] = useState<{ id?: UserErrorId; message: string } | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [reclaimingId, setReclaimingId] = useState<string | null>(null);
   const [pendingReclaimIds, setPendingReclaimIds] = useState(() => new Set<string>());
+  const sharingPacket = useRef<string>();
+  const [sharingId, setSharingId] = useState<string>();
   const [shareModal, setShareModal] = useState<{
     open: boolean;
     urls: string[];
     packId: string | null;
     slotAmounts?: readonly bigint[];
+    availableSlotIndices?: readonly number[];
   }>({ open: false, urls: [], packId: null });
 
   const refreshPackets = useCallback(() => {
@@ -112,7 +119,7 @@ export const RedPacketsScreen: FC = () => {
             packet.role === 'sent' &&
             !unstagedPacketIds.current.has(packet.packId) &&
             packet.slots.length > 0 &&
-            packet.slots.every(s => s.status === 'claimed' || s.status === 'expired' || s.status === 'reclaimed')
+            packet.slots.every(s => s.status === 'claimed' || s.status === 'reclaimed')
           ) {
             unstagedPacketIds.current.add(packet.packId);
             void unstageIMessagePacket(packet.packId).then(unstaged => {
@@ -164,13 +171,28 @@ export const RedPacketsScreen: FC = () => {
   );
 
   const handleSharePacket = async (packet: IClaimPacketRecord) => {
+    if (sharingPacket.current || packet.network !== activeNetwork.current) return;
+    sharingPacket.current = packet.packId;
+    setSharingId(packet.packId);
+    const stillCurrent = () => refreshActive.current && activeNetwork.current === packet.network;
     setErrorState(null);
     setStatusMsg(null);
     try {
+      const availableSlotIndices = await listClaimablePacketSlotIndices({
+        ...packet,
+        slots: packet.slots.filter(isShareableSlot)
+      });
+      if (!stillCurrent()) return;
+      if (!availableSlotIndices?.length) {
+        setErrorState({ message: t('redPacketsShareUnavailable') });
+        return;
+      }
+
       const response = await getIntercom().request({
         type: WalletMessageType.GetClaimPacketSecretRequest,
         packId: packet.packId
       });
+      if (!stillCurrent()) return;
       if (response.type !== WalletMessageType.GetClaimPacketSecretResponse || !response.bundle) {
         setErrorState({ id: 'redPacketsSecretUnavailable', message: t('redPacketsSecretUnavailable') });
         return;
@@ -180,12 +202,17 @@ export const RedPacketsScreen: FC = () => {
         response.bundle.mode === 'individual'
           ? response.bundle.amounts.map((amount: string) => BigInt(amount))
           : undefined;
-      setShareModal({ open: true, urls, packId: packet.packId, slotAmounts });
+      setShareModal({ open: true, urls, packId: packet.packId, slotAmounts, availableSlotIndices });
     } catch (error) {
-      setErrorState({
-        id: 'redPacketsSecretUnavailable',
-        message: redactClaimUrl(error instanceof Error ? error.message : t('redPacketsSecretUnavailable'))
-      });
+      if (stillCurrent()) {
+        setErrorState({
+          id: 'redPacketsSecretUnavailable',
+          message: redactClaimUrl(error instanceof Error ? error.message : t('redPacketsSecretUnavailable'))
+        });
+      }
+    } finally {
+      sharingPacket.current = undefined;
+      setSharingId(undefined);
     }
   };
 
@@ -212,7 +239,7 @@ export const RedPacketsScreen: FC = () => {
   };
 
   const visiblePackets = packets.filter(p => p.role === (tab === 'sent' ? 'sent' : 'claimed'));
-  const sharePacket = packets.find(packet => packet.packId === shareModal.packId && hasShareableSlots(packet));
+  const sharePacket = packets.find(packet => packet.packId === shareModal.packId && packet.slots.some(isShareableSlot));
   const shareSheetData = sharePacket
     ? {
         packet: sharePacket,
@@ -252,23 +279,17 @@ export const RedPacketsScreen: FC = () => {
         </Button>
       </div>
 
-      <div role="tablist" className="grid grid-cols-2 gap-1 rounded-2xl bg-fill p-1">
-        {PACKET_TABS.map(item => (
-          <button
-            key={item}
-            type="button"
-            role="tab"
-            aria-selected={tab === item}
-            data-testid={`red-packets-tab-${item}`}
-            onClick={() => setTab(item)}
-            className={`rounded-xl py-2 text-body-sm font-semibold transition-colors ${
-              tab === item ? 'bg-page text-ink shadow-xs' : 'text-muted hover:text-ink'
-            }`}
-          >
-            {t(item === 'sent' ? 'redPacketsTabSent' : 'redPacketsTabReceived')}
-          </button>
-        ))}
-      </div>
+      <SegmentedControl
+        aria-label={t('redPacketsTitle')}
+        layout="fill"
+        value={tab}
+        onChange={setTab}
+        items={PACKET_TABS.map(item => ({
+          id: item,
+          label: t(item === 'sent' ? 'redPacketsTabSent' : 'redPacketsTabReceived'),
+          'data-testid': `red-packets-tab-${item}`
+        }))}
+      />
 
       {errorState && (
         <Notice errorId={errorState.id} tone="negative" role="alert" data-testid="red-packets-error">
@@ -298,7 +319,8 @@ export const RedPacketsScreen: FC = () => {
             const symbol = resolvedDisplay.symbol ?? t('redPacketsUnknownToken');
             const safeMemo = sanitizeClaimMemo(packet.memo);
             const hasRemaining = summary.unclaimed + summary.pending + summary.expired > 0;
-            const canShare = packet.role === 'sent' && hasShareableSlots(packet);
+            const claimPending = packet.role === 'claimed' && summary.claimed === 0;
+            const canShare = packet.role === 'sent' && packet.network === network && packet.slots.some(isShareableSlot);
             const reclaimMatchesNetwork = packet.role === 'sent' && packet.network === network;
             const canReclaim =
               reclaimMatchesNetwork && hasRemaining && packet.reclaimHeight > 0 && currentBlock >= packet.reclaimHeight;
@@ -316,7 +338,9 @@ export const RedPacketsScreen: FC = () => {
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <div className="font-heading text-lg font-extrabold text-ink">
-                      {resolvedDisplay.decimals !== undefined ? (
+                      {claimPending ? (
+                        t('pending')
+                      ) : resolvedDisplay.decimals !== undefined ? (
                         <TokenAmount
                           amount={resolvedDisplay.amount}
                           decimals={resolvedDisplay.decimals}
@@ -326,9 +350,15 @@ export const RedPacketsScreen: FC = () => {
                         symbol
                       )}
                     </div>
-                    <div className="text-caption text-muted">
-                      {t('redPacketsProgressSummary', { claimed: summary.claimed, total: summary.total })}
-                    </div>
+                    {!claimPending && (
+                      <div className="text-caption text-muted">
+                        {packet.role === 'claimed'
+                          ? t('received')
+                          : summary.pending > 0
+                            ? t('pending')
+                            : t('redPacketsProgressSummary', { claimed: summary.claimed, total: summary.total })}
+                      </div>
+                    )}
                   </div>
                   <span className="rounded-full bg-fill px-2.5 py-0.5 text-caption font-medium text-muted">
                     {t(packet.mode === 'individual' ? 'redPacketsModeIndividual' : 'redPacketsModeGroup')}
@@ -350,13 +380,14 @@ export const RedPacketsScreen: FC = () => {
                 )}
 
                 {(canShare || canReclaim) && (
-                  <div className="flex gap-2 pt-1">
+                  <div className="flex flex-wrap gap-2 pt-1">
                     {canShare && (
                       <Button
                         type="button"
                         size="sm"
                         variant={ButtonVariant.Secondary}
                         className="flex-1"
+                        isLoading={sharingId === packet.packId}
                         data-testid={`share-packet-${packet.packId}`}
                         onClick={() => void handleSharePacket(packet)}
                       >
@@ -390,6 +421,13 @@ export const RedPacketsScreen: FC = () => {
           onOpenChange={open => setShareModal(prev => ({ ...prev, open }))}
           packId={shareSheetData.packet.packId}
           shareUrls={shareModal.urls}
+          availableSlotIndices={
+            shareSheetData.packet.mode === 'individual'
+              ? shareModal.availableSlotIndices?.filter(index =>
+                  shareSheetData.packet.slots.some(slot => slot.index === index && isShareableSlot(slot))
+                )
+              : undefined
+          }
           mode={shareSheetData.packet.mode}
           amount={shareSheetData.decimals !== undefined ? shareSheetData.amount : undefined}
           slotAmounts={shareModal.slotAmounts}

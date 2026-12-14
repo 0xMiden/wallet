@@ -5,7 +5,6 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { usePredictionsStore } from 'lib/predictions/store';
 import { HistoryAction, navigate } from 'lib/woozie';
 
-import { seedPredictionsBalancePrivacy } from '../../../../test/fixtures/predictions-screen-storage';
 import { PredictionsPositionDetail } from '../PredictionsPositionDetail';
 
 jest.mock('webextension-polyfill', () =>
@@ -58,9 +57,8 @@ jest.mock('../usePredictionsRuntime', () => ({
 }));
 
 describe('PredictionsPositionDetail', () => {
-  beforeEach(async () => {
+  beforeEach(() => {
     jest.clearAllMocks();
-    await seedPredictionsBalancePrivacy();
     mockAccountPublicKey = 'mid1acct';
     mockRefreshSnapshot.mockResolvedValue(undefined);
     mockFetchSettledOutcome.mockImplementation(async (outcomeId: number) =>

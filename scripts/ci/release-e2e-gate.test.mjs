@@ -13,6 +13,108 @@ import {
 const TARGET_SHA = '1234567890abcdef1234567890abcdef12345678';
 const OTHER_SHA = 'abcdef1234567890abcdef1234567890abcdef12';
 
+test('requires live mobile notifications in Release E2E', () => {
+  for (const event of ['schedule', 'workflow_dispatch', 'release']) {
+    const push = selectSuitesForEvent(event, 'release-e2e 42-1').find(suite => suite.file === 'e2e-live-push.yml');
+    assert.equal(push?.run, true, `live push proof is required for ${event}`);
+  }
+});
+
+test('manual feature branch builds keep existing suites without protected push credentials', () => {
+  const files = [...RELEASE_SUITES, NIGHTLY_SUITE].map(suite => suite.file);
+  for (const [ref, isTag] of [
+    ['feature/push', false],
+    ['v1.20.0', false],
+    ['v1.20.0-rc.1', false],
+    ['v1.20.0', true],
+    ['v1.20.0-rc.1', true]
+  ]) {
+    const selection = selectSuitesForEvent('workflow_dispatch', 'release-e2e 42-1', RELEASE_SUITES, { ref, isTag });
+    const expected = files.map(file =>
+      !isTag && file === 'e2e-live-push.yml'
+        ? { file, run: false, skippedReason: 'requires main or a Wallet release tag' }
+        : { file, run: true, skippedReason: undefined }
+    );
+    assert.deepEqual(
+      selection.map(({ file, run, skippedReason }) => ({ file, run, skippedReason })),
+      expected,
+      ref
+    );
+  }
+});
+
+test('dispatches a release tag to the protected main workflow and binds its receipt to the tag commit', async t => {
+  const suite = RELEASE_SUITES.find(candidate => candidate.file === 'e2e-live-push.yml');
+  assert.ok(suite);
+  const workflowSha = 'e'.repeat(40);
+  for (const [headBranch, testedSha, passed] of [
+    ['main', TARGET_SHA, true],
+    ['main', OTHER_SHA, false],
+    ['feature/push', TARGET_SHA, false]
+  ]) {
+    await t.test(`${headBranch}: ${passed ? 'matching receipt' : 'rejected receipt'}`, async () => {
+      const result = await runReleaseE2eGate({
+        repo: '0xMiden/wallet',
+        ref: 'v1.20.0',
+        event: 'release',
+        request: 'release-e2e 42-1',
+        suites: [suite],
+        dispatchDelayMs: 0,
+        pollIntervalMs: 0,
+        warn: () => {},
+        log: () => {},
+        gh: async args => {
+          if (args[1]?.includes('/commits/')) return { stdout: TARGET_SHA };
+          if (args[1]?.includes('/git/ref/tags/')) throw new Error('HTTP 502');
+          if (args[1]?.includes('/e2e-live-push.yml/dispatches')) {
+            assert.ok(args.includes('ref=main'));
+            assert.ok(args.includes('inputs[source_ref]=v1.20.0'));
+            assert.ok(args.includes(`inputs[source_sha]=${TARGET_SHA}`));
+            return { stdout: '{"workflow_run_id":301}' };
+          }
+          if (args[1]?.includes('/nightly-e2e.yml/dispatches')) {
+            return { stdout: '{"workflow_run_id":302}' };
+          }
+          assert.equal(args[0], 'run');
+          return {
+            stdout: JSON.stringify({
+              status: 'completed',
+              conclusion: 'success',
+              ...(args[2] === '301'
+                ? { headBranch, displayTitle: `Live Android push ${testedSha}`, headSha: workflowSha }
+                : { headSha: TARGET_SHA })
+            })
+          };
+        }
+      });
+      assert.equal(result.passed, passed);
+      const testedCommit = headBranch === 'main' ? `\`${testedSha.slice(0, 9)}\`` : '-';
+      const commitCell = passed ? testedCommit : `${testedCommit} (expected \`${TARGET_SHA.slice(0, 9)}\`)`;
+      const pushRow = result.summary.split('\n').find(line => line.startsWith('| [e2e-live-push.yml]'));
+      assert.ok(pushRow?.includes(`| ${commitCell} |`), `live push summary must show tested source ${commitCell}`);
+    });
+  }
+});
+
+test('does not skip live push when a manual release tag lookup fails ambiguously', async () => {
+  await assert.rejects(
+    runReleaseE2eGate({
+      repo: '0xMiden/wallet',
+      ref: 'v1.20.0',
+      event: 'workflow_dispatch',
+      request: 'release-e2e 42-1',
+      log: () => {},
+      warn: () => {},
+      gh: async args => {
+        if (args[1]?.includes('/commits/')) return { stdout: TARGET_SHA };
+        assert.match(args[1], /\/git\/ref\/tags\//);
+        throw new Error('HTTP 502');
+      }
+    }),
+    /could not verify the Wallet release tag/
+  );
+});
+
 test('requires the Falcon rotation journey on Chrome and iOS', () => {
   const suites = selectSuitesForEvent('workflow_dispatch', 'release-e2e 42-1');
   const ios = suites.find(candidate => candidate.file === 'e2e-blockchain.yml');
@@ -28,7 +130,7 @@ test('requires the Falcon rotation journey on Chrome and iOS', () => {
   assert.equal(suites.find(candidate => candidate.file === 'pr-e2e-guardian-lifecycle.yml')?.run, true);
 });
 
-test('selectSuitesForEvent skips cron-owned suites only on schedule and includes all 22 on dispatch/release', () => {
+test('selectSuitesForEvent skips cron-owned suites only on schedule and includes every suite on dispatch/release', () => {
   const scheduled = selectSuitesForEvent('schedule', 'release-e2e 1-1');
   const skippedFiles = scheduled.filter(item => !item.run).map(item => item.file);
   assert.deepEqual(skippedFiles, ['e2e-resilience.yml', 'e2e-stress.yml', 'e2e-usdcx-live.yml', 'nightly-e2e.yml']);
