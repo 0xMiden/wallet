@@ -3,6 +3,7 @@
 ## 1.19.2 (TBD)
 
 - [CHANGE][ci] Publish a CI funds page at /ci-funds/ on GitHub Pages: the balances of the testnet and mainnet CI addresses, derived from the repository secrets by the Pages workflow, and the balance change of each run of the USDCx workflows.
+- [FIX][all] Send wallet feedback through the Miden Support contact form (#2594).
 - [FIX][ci] Keep unused Hyperliquid requests from interrupting the Perps and Predictions nightlies.
 - [CHANGE][all] Use standard confirmation buttons on Chrome and desktop for Deposit review, Perps order entry, and Predictions deposit, order, and withdrawal, while keeping slide/swipe-to-confirm on mobile.
 - [FIX][all] Suppress post-submit balance, share, and margin warnings while a filled Perps or Predictions order refreshes and closes.
