@@ -636,3 +636,35 @@ test('Apple does not replace a reservation that completes before the recovery de
   assert.ok(c.calls.slice(before).every(call => call.method === 'GET'));
   assert.equal((await syncScreenshots(c.client, options())).changed, false);
 });
+
+test('Apple inventory and verification accept unmanaged IMESSAGE_APP screenshot groups', async () => {
+  const c = appleClient();
+  const baseRequest = c.client.request;
+  const wrappedClient = {
+    async request(method, path, options) {
+      if (method === 'GET' && path.includes('/locale/appScreenshotSets')) {
+        return {
+          data: [
+            { type: 'appScreenshotSets', id: 'set', attributes: { screenshotDisplayType: 'APP_IPHONE_65' } },
+            {
+              type: 'appScreenshotSets',
+              id: 'imessage-set',
+              attributes: { screenshotDisplayType: 'IMESSAGE_APP_IPHONE_67' }
+            }
+          ]
+        };
+      }
+      if (method === 'GET' && path.includes('/imessage-set/appScreenshots')) {
+        return { data: [remote('imessage-shot')] };
+      }
+      return baseRequest(method, path, options);
+    }
+  };
+  const inv = await inventoryScreenshots(wrappedClient, ios());
+  assert.deepEqual(
+    inv.sets.map(set => set.displayType),
+    ['APP_IPHONE_65', 'IMESSAGE_APP_IPHONE_67']
+  );
+  const ver = await verifyScreenshots(wrappedClient, ios());
+  assert.equal(ver.matches, true);
+});
