@@ -194,6 +194,14 @@ describe('the mobile legs of the dApp E2E workflow', () => {
     expect(workflow.match(/--retries=0/g)).toHaveLength(3);
   });
 
+  it('requires working idb before the iOS dApp journey', () => {
+    const setup = ios.slice(ios.indexOf('- name: Set up Python for idb'), ios.indexOf('- name: Pin test pair'));
+    expect(setup).not.toContain('continue-on-error');
+    expect(setup).toContain('brew install facebook/fb/idb-companion');
+    expect(setup).toContain('command -v idb_companion');
+    expect(setup).toContain('idb ui tap --help');
+  });
+
   it('lets a dispatch pick the surfaces, and runs every surface by default', () => {
     expect(workflow).toMatch(
       /surface:\n\s+description: Which surfaces run\n\s+type: choice\n\s+options: \[all, extension, mobile\]\n\s+default: all/

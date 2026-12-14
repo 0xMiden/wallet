@@ -15,7 +15,12 @@ import {
 } from './lifecycle';
 import { encodeClaimLinkUrl, parseClaimLinkUrl } from './payload';
 import * as transportModule from './transport';
-import { checkPacketSlotStatuses, createClaimHistorySpentLookup, importReconstructedPacketNote } from './transport';
+import {
+  checkPacketSlotStatuses,
+  createClaimHistorySpentLookup,
+  importReconstructedPacketNote,
+  listClaimablePacketSlotIndices
+} from './transport';
 
 const mockRpcFree = jest.fn();
 const mockRpcClientCtor = jest.fn((..._args: unknown[]) => ({ free: mockRpcFree }));
@@ -710,6 +715,68 @@ describe('claim-links lifecycle & transport', () => {
     expect(mockBuilderChain.withExpirationDelta).toHaveBeenCalledWith(180);
     expect(mockBuilderChain.ignoreInvalidInputNotes).toHaveBeenCalledTimes(1);
     expect(linkReclaimBytes.length).toBeGreaterThan(0);
+  });
+
+  it('lists only committed unspent gifts for sharing and waits for in-flight RPC reads to settle', async () => {
+    const previousMockMode = process.env.MIDEN_USE_MOCK_CLIENT;
+    delete process.env.MIDEN_USE_MOCK_CLIENT;
+    const currentNetwork = getEffectiveNetworkName();
+    const network = currentNetwork === 'localnet' ? 'local' : currentNetwork;
+    const { packetRecord } = await buildCreateRedPacketRequest({
+      client: fakeClient,
+      senderAccountId: SENDER,
+      faucetId: FAUCET,
+      totalAmount: 200n,
+      slotCount: 2,
+      distribution: 'equal',
+      mode: 'individual',
+      network,
+      createdAtBlock: 10,
+      reclaimHeight: 50
+    });
+    const [spent, claimable] = packetRecord.slots;
+    if (!spent || !claimable) throw new Error('The fixture must have two gifts');
+
+    const spentUpdates = [{ nullifier: () => ({ toHex: () => spent.nullifier }), blockNum: () => 40 }];
+    let finishRead = (_updates: typeof spentUpdates) => {};
+    const pendingRead = new Promise<typeof spentUpdates>(resolve => {
+      finishRead = resolve;
+    });
+    const rpc = {
+      free: jest.fn(),
+      getNullifierCommitHeights: jest.fn(() => pendingRead),
+      getNotesById: jest.fn(async () => [{ noteId: { toString: () => claimable.noteId } }])
+    };
+    mockRpcClientCtor.mockReturnValueOnce(rpc);
+
+    try {
+      await expect(listClaimablePacketSlotIndices({ ...packetRecord, slots: [] })).resolves.toEqual([]);
+      const otherNetwork = network === 'mainnet' ? 'testnet' : 'mainnet';
+      await expect(listClaimablePacketSlotIndices({ ...packetRecord, network: otherNetwork })).resolves.toBeUndefined();
+
+      const first = listClaimablePacketSlotIndices(packetRecord);
+      await expect(listClaimablePacketSlotIndices(packetRecord)).resolves.toBeUndefined();
+      finishRead(spentUpdates);
+      await expect(first).resolves.toEqual([claimable.index]);
+      expect(rpc.free).toHaveBeenCalledTimes(1);
+
+      const unavailableRpc = {
+        ...rpc,
+        getNullifierCommitHeights: jest.fn(async () => {
+          throw new Error('Nullifier status unavailable');
+        })
+      };
+      mockRpcClientCtor.mockReturnValueOnce(unavailableRpc);
+      await expect(listClaimablePacketSlotIndices(packetRecord)).resolves.toBeUndefined();
+
+      process.env.MIDEN_USE_MOCK_CLIENT = 'true';
+      await expect(listClaimablePacketSlotIndices(packetRecord)).resolves.toEqual([spent.index, claimable.index]);
+    } finally {
+      finishRead(spentUpdates);
+      mockRpcClientCtor.mockReset().mockReturnValue({ free: mockRpcFree });
+      if (previousMockMode === undefined) delete process.env.MIDEN_USE_MOCK_CLIENT;
+      else process.env.MIDEN_USE_MOCK_CLIENT = previousMockMode;
+    }
   });
 
   it('retries a history nullifier read with fresh SDK handles', async () => {

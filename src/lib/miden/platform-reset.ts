@@ -88,10 +88,9 @@ async function finishResetInTurn(expectedNonce?: string, beforePendingReset?: ()
     const provider = getStorageProvider();
     await provider.set({ [PLATFORM_RESET_STORAGE_KEY]: { nonce } });
     const { lockForResetInTurn } = await import('lib/miden/back/actions');
-    await lockForResetInTurn();
     const { resetStorageDestructive } = await import('lib/miden/reset');
     const { keepEndpointOverride, targetNetwork, accessCode } = authorization.options;
-    await resetStorageDestructive({ keepEndpointOverride });
+    await resetStorageDestructive({ keepEndpointOverride, cleanupTimeoutMs: 600, beforeWipe: lockForResetInTurn });
     if (targetNetwork) {
       const { applyEndpointOverride, buildNetworkChoiceOverride } = await import('lib/miden-chain/effective-endpoints');
       await applyEndpointOverride(buildNetworkChoiceOverride(targetNetwork));

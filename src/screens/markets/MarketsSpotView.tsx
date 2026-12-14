@@ -7,7 +7,6 @@ import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import { TokenLogo } from 'components/TokenLogo';
 import { Button, ButtonVariant, Card, Pill, Sparkline } from 'components/ui';
 import { formatAmountDisplay, formatUsdDisplay } from 'lib/i18n/amount-display';
-import { formatPrivateAmount } from 'lib/markets/hooks';
 import { useCachedSpotSparklines } from 'lib/markets/kline-cache-read';
 import { buildCanonicalWatchlistSnapshot } from 'lib/markets/selectors';
 import {
@@ -31,7 +30,6 @@ import { WatchlistStarButton } from './WatchlistStarButton';
 export interface MarketsSpotViewProps {
   rows: readonly SpotMarketRow[];
   displayPrices?: TokenPrices;
-  hideBalances?: boolean;
 }
 
 type SpotSortColumn = 'default' | 'asset' | 'price' | 'change24h' | 'balance';
@@ -64,7 +62,7 @@ function renderSortArrow(active: boolean, sortAsc: boolean) {
   return <Icon name={iconName} size="xs" fill="currentColor" className={active ? 'text-ink' : 'opacity-50'} />;
 }
 
-export const MarketsSpotView: FC<MarketsSpotViewProps> = ({ rows, displayPrices, hideBalances = false }) => {
+export const MarketsSpotView: FC<MarketsSpotViewProps> = ({ rows, displayPrices }) => {
   const { t } = useTranslation();
   const isCommand = useFlowPresentation() === 'command';
   const [filter, setFilter] = useState<SpotFilter>('all');
@@ -280,12 +278,9 @@ export const MarketsSpotView: FC<MarketsSpotViewProps> = ({ rows, displayPrices,
               row.scaleKnown === false
                 ? EMPTY_METRIC_DASH
                 : hasHeld
-                  ? formatPrivateAmount(
-                      typeof row.balanceUsd === 'number' && row.balanceUsd > 0
-                        ? formatUsdDisplay(row.balanceUsd)
-                        : `${heldTokenText} ${row.symbol}`,
-                      hideBalances
-                    )
+                  ? typeof row.balanceUsd === 'number' && row.balanceUsd > 0
+                    ? formatUsdDisplay(row.balanceUsd)
+                    : `${heldTokenText} ${row.symbol}`
                   : EMPTY_METRIC_DASH;
             const mobileSubtitle =
               row.scaleKnown === false
@@ -293,7 +288,7 @@ export const MarketsSpotView: FC<MarketsSpotViewProps> = ({ rows, displayPrices,
                 : hasHeld
                   ? duplicateSymbol
                     ? heldDesktopText
-                    : `${row.symbol} • ${formatPrivateAmount(heldTokenText, hideBalances)}`
+                    : `${row.symbol} • ${heldTokenText}`
                   : duplicateSymbol
                     ? spotVenueLabel
                     : row.symbol;

@@ -31,13 +31,7 @@ import type { KlineSeries, TokenPriceInfo, TokenPrices } from '../../../src/lib/
 import type { BridgeConfigSnapshot } from '../../../src/lib/remote-config/runtime';
 import type { PerpsConfig, PredictionsConfig } from '../../../src/lib/remote-config/schema';
 
-export type VisualFixtureMode =
-  | 'active'
-  | 'onboarding'
-  | 'loading'
-  | 'predictions-loading'
-  | 'closeOnly'
-  | 'hidden-balances';
+export type VisualFixtureMode = 'active' | 'onboarding' | 'loading' | 'predictions-loading' | 'closeOnly';
 export type VisualGeoMode = 'full' | 'spot-only' | 'perps-only';
 
 export const NOW_MS = Date.now() - 30_000;
@@ -52,7 +46,6 @@ export function getVisualFixtureMode(): VisualFixtureMode {
     mode === 'loading' ||
     mode === 'predictions-loading' ||
     mode === 'closeOnly' ||
-    mode === 'hidden-balances' ||
     mode === 'active'
   ) {
     return mode;
@@ -901,12 +894,6 @@ export const putToStorage = async <T,>(key: string, value: T): Promise<void> => 
 export const inStorageTurn = async <T,>(_key: string, fn: () => Promise<T>): Promise<T> => fn();
 export const onStorageChanged = () => () => undefined;
 export const registerStorageReread = () => undefined;
-export const useNonSuspendingStorage = <T,>(key: string, fallback: T): T => {
-  if (key === 'command_hide_balances' && getVisualFixtureMode() === 'hidden-balances') {
-    return true as unknown as T;
-  }
-  return (memStorage.get(key) as T | undefined) ?? fallback;
-};
 
 // --- Miden Front, Balances, Swap Tokens, Prices, TokenList ---
 export const useAccount = () => ({ publicKey: ACCOUNT_PUB, name: 'Main Wallet' });
@@ -992,7 +979,13 @@ const cachedKlines = Object.fromEntries(
     const quote = FIXTURE_TOKEN_PRICES[symbol];
     const provider = quote?.kind === 'market' ? quote.provider : undefined;
     const key = provider ? `${symbol}:1D:${provider}` : `${symbol}:1D`;
-    return [key, { fetchedAt: NOW_MS, series: { points: makeSparkPoints(info.price, info.percentageChange24h, symbol), stepMs: 3_600_000 } }];
+    return [
+      key,
+      {
+        fetchedAt: NOW_MS,
+        series: { points: makeSparkPoints(info.price, info.percentageChange24h, symbol), stepMs: 3_600_000 }
+      }
+    ];
   })
 );
 memStorage.set('display_klines_v1', cachedKlines);
@@ -1043,7 +1036,7 @@ export const useSetNetworkId = () => () => undefined;
 export const useAllAccounts = () => [{ publicKey: ACCOUNT_PUB, name: 'Main Wallet' }];
 export const request = async () => ({});
 export const useStorage = <T,>(key: string, fallback: T) =>
-  [useNonSuspendingStorage(key, fallback), async () => undefined] as const;
+  [(memStorage.get(key) as T | undefined) ?? fallback, async () => undefined] as const;
 export const useLocalStorage = <T,>(_k: string, fallback: T) => [fallback, () => undefined] as const;
 export const readLocalStorage = () => null;
 export const writeLocalStorage = () => undefined;

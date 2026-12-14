@@ -6,7 +6,7 @@ import { usePageActive } from 'app/layouts/page-active';
 import { TokenLogo } from 'components/TokenLogo';
 import { CardButton, SectionHeader } from 'components/ui';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
-import { formatPrivateAmount, useEnsurePublicMarketQuotes, useMarketsCatalog } from 'lib/markets/hooks';
+import { useEnsurePublicMarketQuotes, useMarketsCatalog } from 'lib/markets/hooks';
 import { resolveWatchlistEntries } from 'lib/markets/selectors';
 import { deltaTextToneClass, formatSignedDeltaPct, venueDotClass } from 'lib/markets/sparkline';
 import { useHydrateMarketsWatchlist } from 'lib/markets/use-hydrate-watchlist';
@@ -17,8 +17,7 @@ import { navigate } from 'lib/woozie';
 const HomeWatchlistStripContent: FC<{ className?: string; reveal?: boolean }> = ({ className, reveal }) => {
   const { t } = useTranslation();
   const pageActive = usePageActive();
-  const { spotRows, perpsMarkets, predictionMarkets, perpsAvailable, predictionsAvailable, hideBalances } =
-    useMarketsCatalog();
+  const { spotRows, perpsMarkets, predictionMarkets, perpsAvailable, predictionsAvailable } = useMarketsCatalog();
   const items = useMarketsWatchlistStore(s => s.items);
   const updateSnapshots = useMarketsWatchlistStore(s => s.updateSnapshots);
 
@@ -44,13 +43,11 @@ const HomeWatchlistStripContent: FC<{ className?: string; reveal?: boolean }> = 
         formatPerpLeverage: leverage => t('marketsMaxLeverageBadge', { leverage }),
         spotTitleMode: 'symbol',
         formatSpotHeldSubtitle: s =>
-          typeof s.balanceUsd === 'number' && s.balanceUsd > 0
-            ? formatPrivateAmount(formatUsdDisplay(s.balanceUsd), hideBalances)
-            : undefined,
+          typeof s.balanceUsd === 'number' && s.balanceUsd > 0 ? formatUsdDisplay(s.balanceUsd) : undefined,
         includePerpsVenueInSubtitle: true,
         limit: 4
       }),
-    [hideBalances, items, perpsAvailable, perpsMarkets, predictionMarkets, predictionsAvailable, spotRows, t]
+    [items, perpsAvailable, perpsMarkets, predictionMarkets, predictionsAvailable, spotRows, t]
   );
 
   useEffect(() => {

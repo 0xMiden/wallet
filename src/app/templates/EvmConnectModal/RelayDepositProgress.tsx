@@ -117,6 +117,23 @@ export interface RelayDepositProgressProps {
   slow: boolean;
   onDone: () => void;
   onDepositAgain: () => void;
+  /**
+   * Starts the relay of the deposit again. The failure shows the "Relay again" button only for a row that recorded no
+   * source effect (`canRelayAgain`): the funds of such a row did not leave the relay address by this row.
+   */
+  onRelayAgain?: () => void;
+}
+
+/**
+ * True for a failed row whose funds did not leave the relay address by this row. It recorded none of the marks of a
+ * source effect: a deposit hash (`evmTxHash`), a deposit that is in The Compact with no allocation
+ * (`epochLockedDeposit`, which a row can hold with no hash; the lock has its own recovery), or an allocated Epoch
+ * deposit (`intentNonce`).
+ */
+export function canRelayAgain(
+  inputs: Pick<IBridgedReceiveExtraInputs, 'phase' | 'evmTxHash' | 'epochLockedDeposit' | 'intentNonce'> | undefined
+): boolean {
+  return inputs?.phase === 'failed' && !inputs.evmTxHash && !inputs.epochLockedDeposit && !inputs.intentNonce;
 }
 
 /**
@@ -132,7 +149,8 @@ export const RelayDepositProgress: React.FC<RelayDepositProgressProps> = ({
   onSettled,
   slow,
   onDone,
-  onDepositAgain
+  onDepositAgain,
+  onRelayAgain
 }) => {
   const { t } = useTranslation();
   const { row } = useTransactionRow(txId);
@@ -190,6 +208,7 @@ export const RelayDepositProgress: React.FC<RelayDepositProgressProps> = ({
                 message: inputs?.error || t('transactionErrorDescription'),
                 errorId: failureIdOf(inputs)
               }}
+              onRelayAgain={canRelayAgain(inputs) ? onRelayAgain : undefined}
             />
           ) : (
             <DepositProcessingView sent={sent} received={trackedReceived} activeStep={progress.step} slow={slow} />

@@ -1,3 +1,4 @@
+import { ALERTS_STORE_STORAGE_KEY } from 'lib/alerts/constants';
 import { onBackupStorageCleared } from 'lib/backup/state';
 import { BADGE_STORAGE_KEY } from 'lib/badges/types';
 import { BREAD_CONNECT_QUEUE_KEY, BREAD_CONNECT_SESSION_KEYS } from 'lib/bread-connect/keys';
@@ -17,11 +18,14 @@ import { primeNativeAssetId, resetNativeAssetCache } from 'lib/miden-chain/nativ
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
 import { PERPS_PREFS_STORAGE_KEY } from 'lib/perps/config';
 import { isDesktop, isExtension, isMobile } from 'lib/platform';
-import { DESKTOP_STORAGE_PREFIX } from 'lib/platform/storage-adapter';
+import { DESKTOP_STORAGE_PREFIX, getStorageProvider } from 'lib/platform/storage-adapter';
 import { PLATFORM_CREDENTIALS_STORAGE_KEY, PLATFORM_RESET_STORAGE_KEY } from 'lib/platform-auth/types';
 import { bridgeConfigDerivedKey } from 'lib/remote-config/derived-snapshot';
 import { BRIDGE_CONFIG_FLOOR_KEY, bridgeConfigCacheKey } from 'lib/remote-config/source';
+import { REWARDS_ALL_KV_KEYS } from 'lib/rewards/types';
+import { AUTO_CONSUME_STORAGE_KEY } from 'lib/settings/constants';
 import { storageCleared } from 'lib/storage-cleared';
+import { isRecord } from 'lib/update/guards';
 
 const BRIDGE_CONFIG_DOCUMENT_KEYS: readonly string[] = Object.values(MIDEN_NETWORK_NAME).flatMap(network => [
   bridgeConfigCacheKey(network),
@@ -54,12 +58,35 @@ export const PENDING_ADMISSION_STORAGE_KEY = 'pending_mainnet_admission';
 // marker for init. Every other wipe removes it.
 export const SETUP_WIPE_KEPT_KEYS: readonly string[] = [...PRESERVED_STORAGE_KEYS, PENDING_ADMISSION_STORAGE_KEY];
 
+const E2E_CONSUME_AUTHORIZATION_KEY = 'e2e_mainnet_consume_authorization';
+const E2E_CONSUME_REQUIRED_KEY = `${E2E_CONSUME_AUTHORIZATION_KEY}_required`;
+
 // Developer Settings' reset. A derivation was read from the override's node, so it goes with the override, and its
 // document with it: the wallet re-derives against the default node, and a stored document that differs from the
 // published one at its version can be replaced. The floors stay.
 const DEVELOPER_RESET_KEPT_KEYS: readonly string[] = PRESERVED_STORAGE_KEYS.filter(
   key => key !== ENDPOINT_OVERRIDE_STORAGE_KEY && !BRIDGE_CONFIG_DOCUMENT_KEYS.includes(key)
 );
+
+async function withAlertsResetFence(
+  keep: readonly string[],
+  prepareWipe: (kept: readonly string[]) => Promise<() => void | Promise<void>>
+) {
+  await inStorageTurn(ALERTS_STORE_STORAGE_KEY, async () => {
+    const keepsAlerts = keep.includes(ALERTS_STORE_STORAGE_KEY);
+    const wipe = await prepareWipe(keepsAlerts ? keep : [...keep, ALERTS_STORE_STORAGE_KEY]);
+    if (!keepsAlerts) {
+      const storageEpoch = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte =>
+        byte.toString(16).padStart(2, '0')
+      ).join('');
+      // Fence old writers after preflight succeeds, before any Wallet keys are removed.
+      await getStorageProvider().set({
+        [ALERTS_STORE_STORAGE_KEY]: { version: 1, storageEpoch, pendingMismatchAccount: null }
+      });
+    }
+    await wipe();
+  });
+}
 
 function inWalletStorageWipeTurn(wipe: () => Promise<void>, clearsPerpsPreferences = true): Promise<void> {
   return inStorageTurn(BADGE_STORAGE_KEY, () =>
@@ -73,18 +100,40 @@ async function clearPlatformKeyValueStorage(keep: readonly string[]): Promise<vo
   await inWalletStorageWipeTurn(async () => {
     try {
       if (isExtension()) await preparePlatformCredentialWipeInTurn();
-      if (isMobile()) {
-        const { Preferences } = await import('@capacitor/preferences');
-        const { keys } = await Preferences.keys();
-        for (const key of keys) {
-          if (!keep.includes(key)) await Preferences.remove({ key });
-        }
-      } else if (isDesktop()) {
-        removeLocalStorageExcept(keep);
-      } else if (isExtension()) {
-        const browser = await import('webextension-polyfill');
-        const doomed = Object.keys(await browser.default.storage.local.get(null)).filter(key => !keep.includes(key));
-        if (doomed.length > 0) await browser.default.storage.local.remove(doomed);
+      if (isMobile() || isDesktop() || isExtension()) {
+        await withAlertsResetFence(keep, async kept => {
+          if (isMobile()) {
+            const { Preferences } = await import('@capacitor/preferences');
+            const { keys } = await Preferences.keys();
+            const doomed = keys.filter(key => !kept.includes(key));
+            return async () => {
+              for (const key of doomed) await Preferences.remove({ key });
+            };
+          }
+          if (isDesktop()) return () => removeLocalStorageExcept(kept);
+          const browser = await import('webextension-polyfill');
+          const stored = await browser.default.storage.local.get(null);
+          const required = stored[E2E_CONSUME_REQUIRED_KEY];
+          // A quote-only recovery keeps its block in place without carrying a previous wallet's authorization.
+          const keepQuoteGuard =
+            process.env.MIDEN_E2E_TEST === 'true' &&
+            keep === SETUP_WIPE_KEPT_KEYS &&
+            stored[E2E_CONSUME_AUTHORIZATION_KEY] === undefined &&
+            isRecord(required) &&
+            Object.keys(required).length === 1 &&
+            required.status === 'blocked';
+          const doomed = Object.keys(stored).filter(
+            key =>
+              !kept.includes(key) &&
+              !(
+                keepQuoteGuard &&
+                (key === E2E_CONSUME_REQUIRED_KEY || (key === AUTO_CONSUME_STORAGE_KEY && stored[key] === false))
+              )
+          );
+          return async () => {
+            if (doomed.length > 0) await browser.default.storage.local.remove(doomed);
+          };
+        });
       }
     } finally {
       // A reader mounted after the wipe would otherwise render the previous wallet's value, and a wipe that
@@ -137,11 +186,14 @@ function removeSessionStorageExcept(keep: readonly string[]): void {
  * from other tabs/contexts" semantic, call `resetStorageDestructive` below.
  */
 export async function clearStorage(clearDb: boolean = true, keep: readonly string[] = PRESERVED_STORAGE_KEYS) {
+  const { invalidateRewardsLifecycle } = await import('lib/rewards/store');
+  invalidateRewardsLifecycle();
   await clearStagedIMessagePackets();
   await clearPlatformKeyValueStorage(keep);
   clearEphemeralClaimSecrets();
   await Repo.portfolioObservations.clear();
   await Repo.positionEvents.clear();
+  await Repo.rewardsReceipts?.clear();
   if (clearDb) {
     await Repo.replaceTransactionHistory();
     // The spend history and the caps computed from it go together. Recovery from the same mnemonic
@@ -184,19 +236,56 @@ export async function clearStorage(clearDb: boolean = true, keep: readonly strin
  * spending limits, each step best effort, then rethrows the original error. A caller's re-entry guard stays set
  * through its report until the reload has been attempted.
  */
+export async function deleteRegisteredRemoteAlertsProfileBestEffort(timeoutMs = 800): Promise<boolean> {
+  try {
+    const { useAlertsStore } = await import('lib/alerts/store');
+    if (!useAlertsStore.getState().hydrated) {
+      await useAlertsStore.getState().hydrate();
+    }
+    const store = useAlertsStore.getState();
+    const sync = store.remoteSyncState;
+    if (!sync.profileRegistered && !sync.registeredEndpoint && !sync.retiredDevices?.length) {
+      return false;
+    }
+    const [{ sharedAlertsApiClient }, { getBridgeConfigSnapshot }] = await Promise.all([
+      import('lib/alerts/api-client'),
+      import('lib/remote-config/runtime')
+    ]);
+    return await sharedAlertsApiClient
+      .deleteRemoteProfileBestEffort(getBridgeConfigSnapshot(), { timeoutMs })
+      .catch(() => false);
+  } catch {
+    return false;
+  }
+}
+
 export async function resetStorageDestructive({
-  keepEndpointOverride = true
-}: { keepEndpointOverride?: boolean } = {}) {
+  keepEndpointOverride = true,
+  cleanupTimeoutMs = 800,
+  beforeWipe
+}: { keepEndpointOverride?: boolean; cleanupTimeoutMs?: number; beforeWipe?: () => Promise<void> } = {}) {
   // A reset wallet must not stay on the developer's network choice, so the kept override loses it before anything
   // is wiped: a failure here leaves the wallet as it was, and no later failure can leave the choice behind.
   await clearStagedIMessagePackets();
   if (keepEndpointOverride) await forgetDeveloperNetworkChoice();
+  await deleteRegisteredRemoteAlertsProfileBestEffort(cleanupTimeoutMs);
+  if (beforeWipe) await beforeWipe();
+  const { invalidateRewardsLifecycle } = await import('lib/rewards/store');
+  invalidateRewardsLifecycle();
   // The reload after it would hold again the request links Bread held for the wallet it removes. On desktop the
   // key-value clear empties localStorage, and the extension's service worker has none.
   if (isMobile()) localStorage.removeItem(BREAD_CONNECT_QUEUE_KEY);
   discardPendingClaimLinksForWalletReplacement();
   clearEphemeralClaimSecrets();
   await clearPlatformKeyValueStorage(keepEndpointOverride ? PRESERVED_STORAGE_KEYS : DEVELOPER_RESET_KEPT_KEYS);
+  if (isMobile()) {
+    const alertsCleared = await import('lib/mobile/native-notifications')
+      .then(({ clearMobileAlertsForWalletReset }) => clearMobileAlertsForWalletReset())
+      .catch(() => false);
+    if (!alertsCleared) {
+      console.warn('[WalletReset] Native wallet alert cleanup did not complete');
+    }
+  }
   try {
     await Repo.db.delete();
     await Repo.db.open();
@@ -209,6 +298,7 @@ export async function resetStorageDestructive({
     await Repo.claimPackets.clear().catch(() => {});
     await Repo.portfolioObservations.clear().catch(() => {});
     await Repo.positionEvents.clear().catch(() => {});
+    await Repo.rewardsReceipts?.clear().catch(() => {});
     throw err;
   }
   await resetNativeAssetCache();
@@ -221,9 +311,37 @@ export async function resetStorageDestructive({
 // link for the rest of the app session. Only Desktop cleanup that removes platform keys needs the Perps preference turn.
 async function runClientStorageCleanup(preserveDesktopKeys: boolean, clearBackupCache: boolean): Promise<void> {
   discardPendingClaimLinksForWalletReplacement();
+  const rewardsRemovalErrors: unknown[] = [];
+  const recordRewardsRemovalError = (error: unknown) => {
+    rewardsRemovalErrors.push(error);
+  };
   const wipe = async () => {
     try {
-      removeLocalStorageExcept(PRESERVED_STORAGE_KEYS, preserveDesktopKeys);
+      if (isDesktop() && !preserveDesktopKeys) {
+        await withAlertsResetFence(PRESERVED_STORAGE_KEYS, async kept => () => removeLocalStorageExcept(kept));
+      } else {
+        removeLocalStorageExcept(PRESERVED_STORAGE_KEYS, preserveDesktopKeys);
+      }
+      if (preserveDesktopKeys) {
+        for (const key of REWARDS_ALL_KV_KEYS) {
+          try {
+            localStorage.removeItem(DESKTOP_STORAGE_PREFIX + key);
+          } catch (error) {
+            recordRewardsRemovalError(error);
+          }
+        }
+      } else {
+        if (isMobile()) {
+          const { Preferences } = await import('@capacitor/preferences');
+          for (const key of REWARDS_ALL_KV_KEYS) {
+            await Preferences.remove({ key }).catch(recordRewardsRemovalError);
+          }
+        } else if (isExtension()) {
+          const browser = await import('webextension-polyfill');
+          await browser.default.storage.local.remove([...REWARDS_ALL_KV_KEYS]).catch(recordRewardsRemovalError);
+        }
+      }
+      await Repo.rewardsReceipts?.clear().catch(recordRewardsRemovalError);
       removeSessionStorageExcept([...OPEN_LINK_SESSION_KEYS, ...BREAD_CONNECT_SESSION_KEYS, PENDING_CLAIM_TAKEN_KEY]);
     } finally {
       if (clearBackupCache) {
@@ -234,9 +352,13 @@ async function runClientStorageCleanup(preserveDesktopKeys: boolean, clearBackup
       storageCleared();
     }
   };
-  await inWalletStorageWipeTurn(wipe, isDesktop() && !preserveDesktopKeys);
-  await Repo.portfolioObservations.clear();
-  await Repo.positionEvents.clear();
+  try {
+    await inWalletStorageWipeTurn(wipe, isDesktop() && !preserveDesktopKeys);
+    await Repo.portfolioObservations.clear();
+    await Repo.positionEvents.clear();
+  } finally {
+    if (rewardsRemovalErrors.length > 0) throw rewardsRemovalErrors[0];
+  }
 }
 
 export async function clearClientStorage(): Promise<void> {

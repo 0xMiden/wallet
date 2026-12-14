@@ -40,6 +40,8 @@ export interface QRCodeProps {
    * external wallet must read without a Miden prefix.
    */
   payload?: 'miden' | 'plain';
+  /** Omit the payload attribute for a bearer link or other secret. */
+  sensitive?: boolean;
 }
 
 /** The QR's colour treatments: one per account-card colour, painted solid in that colour. */
@@ -116,7 +118,7 @@ const isUsableDraw = (data: unknown) =>
  * encoding the address in miden:<address> format via qr-code-styling.
  */
 export const QRCode = forwardRef<QRCodeHandle, QRCodeProps>(
-  ({ address, size, caption, palette, onPaletteCommitted, recolourAttempt, payload = 'miden' }, ref) => {
+  ({ address, size, caption, palette, onPaletteCommitted, recolourAttempt, payload = 'miden', sensitive }, ref) => {
     const qrValue = payload === 'plain' ? address : encodeAddress(address);
     // Two slots: the painted code stays on screen while a new colour is drawn into the other one.
     const slotA = useRef<HTMLDivElement>(null);
@@ -254,15 +256,15 @@ export const QRCode = forwardRef<QRCodeHandle, QRCodeProps>(
       //
       // The attribute exists because the rendered SVG carries no trace of its own
       // payload and the repo has no QR *decoder* (qr-code-styling is an encoder;
-      // qrcode/qrcode-generator are transitive-only). It exposes nothing new — the
-      // same address already renders in `receive-address-full` and the copy button.
+      // qrcode/qrcode-generator are transitive-only). This is for public addresses
+      // already shown in the UI. Sensitive codes omit the payload attribute.
       // Always fills its parent as a square: the layout sizes the QR, and `size` is only the resolution
       // it renders and exports at. The caption is painted into the EXPORTED image only - the page names
       // the network itself, so an on-screen copy of it had no caller.
       <div
         className="flex w-full flex-col items-center bg-pure-white rounded-2xl p-2"
         data-testid="qr-code"
-        data-qr-payload={paintedValue || undefined}
+        data-qr-payload={sensitive ? undefined : paintedValue || undefined}
         data-qr-palette={shownPalette}
       >
         {([slotA, slotB] as const).map((slotRef, slot) => (

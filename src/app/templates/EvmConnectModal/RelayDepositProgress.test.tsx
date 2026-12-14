@@ -6,7 +6,13 @@ import type { RelayJobRef } from 'lib/evm-relay/types';
 import type { ITransaction } from 'lib/miden/db/types';
 import type { AssetMetadata } from 'lib/miden/metadata/types';
 
-import { hasOpenRelayJob, RelayDepositProgress, relayDepositProgressOf, useOpenRelayJob } from './RelayDepositProgress';
+import {
+  canRelayAgain,
+  hasOpenRelayJob,
+  RelayDepositProgress,
+  relayDepositProgressOf,
+  useOpenRelayJob
+} from './RelayDepositProgress';
 
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key })
@@ -66,6 +72,34 @@ describe('hasOpenRelayJob', () => {
     expect(hasOpenRelayJob({ phase: 'failed', relayJob: JOB })).toBe(false);
     expect(hasOpenRelayJob({ phase: 'received', relayJob: JOB })).toBe(false);
     expect(hasOpenRelayJob({ phase: 'submitting' })).toBe(false);
+  });
+});
+
+describe('canRelayAgain', () => {
+  it('is true only for a failed row that recorded no deposit transaction', () => {
+    expect(canRelayAgain({ phase: 'failed' })).toBe(true);
+    expect(canRelayAgain({ phase: 'failed', evmTxHash: `0x${'cd'.repeat(32)}` })).toBe(false);
+    expect(canRelayAgain({ phase: 'submitting' })).toBe(false);
+    expect(canRelayAgain({ phase: 'received' })).toBe(false);
+    expect(canRelayAgain(undefined)).toBe(false);
+  });
+
+  it('is false for a failed row whose funds left the relay address without a deposit hash', () => {
+    // Epoch took the deposit into The Compact and refused the allocation: the row fails with the lock and no hash.
+    const epochLockedDeposit = {
+      sponsorAddress: `0x${'ab'.repeat(20)}`,
+      chainId: 42161,
+      lockId: '7',
+      tokenAddress: `0x${'00'.repeat(20)}`,
+      isNative: true,
+      amount: '1000',
+      taskTypeString: 'task',
+      intentData: {},
+      lockedAt: 1_700_000_000
+    };
+    expect(canRelayAgain({ phase: 'failed', epochLockedDeposit })).toBe(false);
+    // An allocated deposit has its intent nonce: the funds are with Epoch.
+    expect(canRelayAgain({ phase: 'failed', intentNonce: '12' })).toBe(false);
   });
 });
 

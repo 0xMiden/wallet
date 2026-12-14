@@ -112,7 +112,7 @@ export function fixtureDapp(id: string): FixtureDapp {
  * track the VISUAL viewport exactly, so a stale layout shows up as a
  * wrong-sized colour block rather than being masked by the body stretching.
  */
-function pageHtml(dapp: FixtureDapp, fullscreen: boolean): string {
+function pageHtml(dapp: FixtureDapp, fullscreen: boolean, documentGeneration: number): string {
   const [r, g, b] = dapp.rgb;
   return `<!doctype html>
 <html lang="en">
@@ -150,6 +150,7 @@ ${fullscreen ? '<meta name="bread-display" content="fullscreen">\n' : ''}<title>
 <script>
 (function () {
   var id = ${JSON.stringify(dapp.id)};
+  var documentGeneration = ${documentGeneration};
   var seq = 0;
   var GEN = ${JSON.stringify(GENERATION_COLORS)};
   function paint(w, h) {
@@ -174,7 +175,7 @@ ${fullscreen ? '<meta name="bread-display" content="fullscreen">\n' : ''}<title>
         body: JSON.stringify({
           id: id, width: w, height: h,
           devicePixelRatio: window.devicePixelRatio || 1,
-          seq: seq, reason: reason
+          documentGeneration: documentGeneration, seq: seq, reason: reason
         }),
         keepalive: true
       }).catch(function () {});
@@ -224,7 +225,7 @@ export interface DappFixtureServer {
   readonly port: number;
   /** URL a device should load for `id`, using the host that device can reach. */
   urlFor(id: string): string;
-  /** Latest report for `id`, or undefined if the page never reported. */
+  /** Highest-sequence report from the current document for `id`. */
   lastReport(id: string): DappViewportReport | undefined;
   /** Every report seen for `id`, oldest first. Useful for asserting a resize happened. */
   reports(id: string): DappViewportReport[];
@@ -250,7 +251,9 @@ export interface StartFixtureServerOpts {
 
 export async function startDappFixtureServer(opts: StartFixtureServerOpts): Promise<DappFixtureServer> {
   const reportsById = new Map<string, DappViewportReport[]>();
-  const loadsById = new Map<string, number>();
+  const documentsById = new Map<string, { generation: number; loads: number; latest?: DappViewportReport }>();
+  // Keep the generation monotonic across reset so late posts cannot belong to a new test's page.
+  let documentGeneration = 0;
 
   const handle = (req: IncomingMessage, res: ServerResponse): void => {
     const url = new URL(req.url ?? '/', 'http://fixture.local');
@@ -262,10 +265,20 @@ export async function startDappFixtureServer(opts: StartFixtureServerOpts): Prom
       });
       req.on('end', () => {
         try {
-          const parsed = JSON.parse(body) as Omit<DappViewportReport, 'at'>;
+          const parsed = JSON.parse(body) as Omit<DappViewportReport, 'at'> & { documentGeneration: number };
+          const report = { ...parsed, at: Date.now() };
           const list = reportsById.get(parsed.id) ?? [];
-          list.push({ ...parsed, at: Date.now() });
+          list.push(report);
           reportsById.set(parsed.id, list);
+          const document = documentsById.get(parsed.id);
+          if (
+            document !== undefined &&
+            document.generation === parsed.documentGeneration &&
+            Number.isSafeInteger(parsed.seq) &&
+            parsed.seq > (document.latest?.seq ?? 0)
+          ) {
+            document.latest = report;
+          }
         } catch {
           // A malformed report is a fixture bug, not a product signal — drop it
           // rather than failing the request and perturbing the page under test.
@@ -297,13 +310,15 @@ export async function startDappFixtureServer(opts: StartFixtureServerOpts): Prom
         res.end('unknown fixture dApp');
         return;
       }
-      loadsById.set(id, (loadsById.get(id) ?? 0) + 1);
+      const loads = (documentsById.get(id)?.loads ?? 0) + 1;
+      const generation = ++documentGeneration;
+      documentsById.set(id, { generation, loads });
       res.writeHead(200, {
         'content-type': 'text/html; charset=utf-8',
         // Every open must be a real load, not a cache replay — the suite counts loads.
         'cache-control': 'no-store, no-cache, must-revalidate'
       });
-      res.end(pageHtml(dapp, opts.fullscreen === true));
+      res.end(pageHtml(dapp, opts.fullscreen === true, generation));
       return;
     }
 
@@ -325,18 +340,17 @@ export async function startDappFixtureServer(opts: StartFixtureServerOpts): Prom
       return `http://${opts.deviceHost}:${port}/dapp/${id}`;
     },
     lastReport(id: string): DappViewportReport | undefined {
-      const list = reportsById.get(id);
-      return list && list.length > 0 ? list[list.length - 1] : undefined;
+      return documentsById.get(id)?.latest;
     },
     reports(id: string): DappViewportReport[] {
       return [...(reportsById.get(id) ?? [])];
     },
     reset(): void {
       reportsById.clear();
-      loadsById.clear();
+      documentsById.clear();
     },
     loadCount(id: string): number {
-      return loadsById.get(id) ?? 0;
+      return documentsById.get(id)?.loads ?? 0;
     },
     async stop(): Promise<void> {
       await new Promise<void>(resolve => server.close(() => resolve()));

@@ -158,19 +158,27 @@ describe('Predictions Zustand store', () => {
         const reading = new Promise<void>(resolve => {
           started = resolve;
         });
-        const storage = { get: jest.fn(read), set: jest.fn() };
-        if (event !== 'read failure') {
-          storage.get.mockImplementationOnce(async keys => {
+        const readPrefs = jest.fn(read);
+        if (event === 'read failure') {
+          readPrefs.mockRejectedValueOnce(new Error('temporary cold preference read failure'));
+        } else {
+          readPrefs.mockImplementationOnce(async keys => {
             const captured = await read(keys);
             started();
             await held;
             return captured;
           });
         }
+        const storage = {
+          get: (keys: string[]) => (keys.includes(key) ? readPrefs(keys) : read(keys)),
+          set: jest.fn()
+        };
         const addListener = jest.fn<
           unknown,
           [(changes: Record<string, { oldValue?: unknown; newValue?: unknown }>, areaName: string) => void]
         >();
+        const notify = (changedKey: string, change: { oldValue?: unknown; newValue?: unknown }) =>
+          addListener.mock.calls.forEach(([listener]) => listener({ [changedKey]: change }, 'local'));
         jest.doMock('lib/platform', () => ({ ...jest.requireActual('lib/platform'), isExtension: () => true }));
         jest.doMock('lib/platform/storage-adapter', () => ({ getStorageProvider: () => storage }));
         jest.doMock('webextension-polyfill', () => ({
@@ -189,22 +197,19 @@ describe('Predictions Zustand store', () => {
           const verified = event === 'preference update';
           try {
             if (event === 'read failure') {
-              storage.get.mockRejectedValueOnce(new Error('temporary cold preference read failure'));
               await store.getState().hydratePrefs(scope);
             } else {
               const hydration = store.getState().hydratePrefs(scope);
               await reading;
-              const [notify] = addListener.mock.calls[0]!;
               if (event === 'vault deletion') {
                 delete disk[VAULT_KEY_PASSWORD_STORAGE_KEY];
                 delete disk[key];
-                notify(
-                  { [VAULT_KEY_PASSWORD_STORAGE_KEY]: { oldValue: fixtureProtector[VAULT_KEY_PASSWORD_STORAGE_KEY] } },
-                  'local'
-                );
+                notify(VAULT_KEY_PASSWORD_STORAGE_KEY, {
+                  oldValue: fixtureProtector[VAULT_KEY_PASSWORD_STORAGE_KEY]
+                });
               } else {
                 disk[key] = { acceptedTermsVersion: 'v-current' };
-                notify({ [key]: { newValue: disk[key] } }, 'local');
+                notify(key, { newValue: disk[key] });
               }
               release();
               await hydration;
@@ -258,6 +263,7 @@ describe('Predictions Zustand store', () => {
         const key = buildPredictionsPrefsStorageKey(accountPublicKey, 'mainnet');
         wallet.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: accountPublicKey } as never });
         await store.getState().hydratePrefs({ accountPublicKey, networkScope: 'mainnet' });
+        const listenerCount = addListener.mock.calls.length;
 
         const showExposure = () => {
           store.getState().applyBurnerSnapshot({
@@ -304,11 +310,12 @@ describe('Predictions Zustand store', () => {
         disk[key] = { acceptedTermsVersion: 'v-current-wallet' };
         await store.getState().hydratePrefs({ accountPublicKey, networkScope: 'mainnet' });
         expect(store.getState().acceptedTermsVersion).toBe('v-current-wallet');
-        expect(addListener).toHaveBeenCalledTimes(1);
+        expect(addListener).toHaveBeenCalledTimes(listenerCount);
         showExposure();
         delete disk[VAULT_KEY_PASSWORD_STORAGE_KEY];
-        const [notify] = addListener.mock.calls[0]!;
-        notify({ [VAULT_KEY_PASSWORD_STORAGE_KEY]: { oldValue: 'vault-c' } }, 'local');
+        for (const [notify] of addListener.mock.calls) {
+          notify({ [VAULT_KEY_PASSWORD_STORAGE_KEY]: { oldValue: 'vault-c' } }, 'local');
+        }
         expect(store.getState().acceptedTermsVersion).toBeUndefined();
         expect(store.getState().prefsScopeKey).toBeNull();
         expectExposureCleared();
@@ -415,6 +422,19 @@ describe('Predictions Zustand store', () => {
     ).toBe(10);
   });
 
+  it('times a cold market snapshot without refreshing the stale order book', () => {
+    const store = usePredictionsStore.getState();
+    store.setFeedStale(true);
+    const startedAt = Date.now();
+
+    store.applyMarkets([], undefined, 'https://api.example');
+
+    expect(usePredictionsStore.getState().lastMarketSnapshotAt).toBeGreaterThanOrEqual(startedAt);
+    expect(usePredictionsStore.getState()).toMatchObject({ feedStale: true, lastMidUpdateAt: null });
+    store.resetOnLock();
+    expect(usePredictionsStore.getState().lastMarketSnapshotAt).toBeNull();
+  });
+
   it.each([
     ['Yes', 0, '0.75', '7.5000', 17.5],
     ['No', 1, '0.25', '2.5000', 12.5]
@@ -460,6 +480,7 @@ describe('Predictions Zustand store', () => {
         updatedAt: 100
       });
 
+      const snapshotStartedAt = Date.now();
       usePredictionsStore.getState().applyMarkets(
         [
           {
@@ -504,6 +525,8 @@ describe('Predictions Zustand store', () => {
       );
 
       expect(usePredictionsStore.getState().marketsApiUrl).toBe('https://api.example');
+      expect(usePredictionsStore.getState().lastMarketSnapshotAt).toBeGreaterThanOrEqual(snapshotStartedAt);
+      expect(usePredictionsStore.getState().lastMidUpdateAt).toBeNull();
       const updatedSnap = usePredictionsStore.getState().burnerSnapshots[0]!;
       expect(updatedSnap.holdings[0]!.markPx).toBe(px);
       expect(updatedSnap.holdings[0]!.marketValueUsd).toBe(value);

@@ -542,10 +542,6 @@ export const platform = {
   getPlatform
 };
 
-export const HIDE_BALANCES_STORAGE_KEY = 'command_hide_balances';
-export const REDACTED_AMOUNT_TEXT = '••••••';
-export const useHideBalances = () => false;
-export const formatPrivateAmount = (value: string, hidden?: boolean) => (hidden ? REDACTED_AMOUNT_TEXT : value);
 export const useMarketsPublicFeeds = () => undefined;
 export const useEnsurePublicMarketQuotes = () => undefined;
 export const usePublicMarketsCatalog = () => ({
@@ -564,8 +560,7 @@ export const useMarketsCatalog = () => ({
   perpsMarkets: [],
   predictionMarkets: FIXTURE_MARKETS,
   perpsAvailable: true,
-  predictionsAvailable: true,
-  hideBalances: false
+  predictionsAvailable: true
 });
 
 export const fetchFromStorage = async () => null;
@@ -573,7 +568,6 @@ export const putToStorage = async () => undefined;
 export const onStorageChanged = () => () => undefined;
 export const registerStorageReread = () => undefined;
 export const inStorageTurn = async <T,>(_key: string, fn: () => Promise<T>): Promise<T> => fn();
-export const useNonSuspendingStorage = <T,>(_key: string, fallback: T): T => fallback;
 
 export const getStorageProvider = () => ({
   get: async () => ({}),

@@ -85,6 +85,7 @@ jest.mock('lib/explore-config/runtime', () => ({
   },
   initExploreConfig: (network: string) => mockInit(network)
 }));
+jest.mock('lib/miden/front', () => ({ useNetwork: () => ({ id: 'testnet' }) }));
 jest.mock('lib/miden-chain/effective-endpoints', () => ({ getEffectiveNetworkName: () => 'testnet' }));
 
 let mockBackHandler: (() => boolean | void) | null = null;

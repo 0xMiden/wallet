@@ -8,7 +8,8 @@ import { CandlestickChart } from './CandlestickChart';
 
 const mockSetData = jest.fn();
 const mockUpdate = jest.fn();
-const mockCreatePriceLine = jest.fn();
+const mockCreatePriceLine = jest.fn((options: { title: string }) => ({ id: 'line', title: options.title }));
+const mockRemovePriceLine = jest.fn();
 const mockRemove = jest.fn();
 const mockApplyOptions = jest.fn();
 const mockFitContent = jest.fn();
@@ -18,7 +19,7 @@ const mockAddSeries = jest.fn(() => ({
   update: mockUpdate,
   applyOptions: mockSeriesApplyOptions,
   createPriceLine: mockCreatePriceLine,
-  removePriceLine: jest.fn()
+  removePriceLine: mockRemovePriceLine
 }));
 const mockCreateChart = jest.fn(() => ({
   addSeries: mockAddSeries,
@@ -237,5 +238,56 @@ describe('CandlestickChart', () => {
         loadingLabel="Loading chart"
       />
     );
+  });
+
+  it('updates alert lines alongside entry and liquidation lines without resetting the viewport', async () => {
+    const activeLines = () => {
+      const removed = new Set(mockRemovePriceLine.mock.calls.map(([line]) => line));
+      return mockCreatePriceLine.mock.results.map(call => call.value).filter(line => !removed.has(line));
+    };
+    const { rerender } = render(
+      <CandlestickChart
+        candles={SAMPLE_CANDLES}
+        entryPx={95100}
+        liquidationPx={88000}
+        entryLabel="Entry"
+        liquidationLabel="Liq"
+        alertLines={[{ id: 'a1', price: 96000, label: 'Alert $96k' }]}
+        emptyLabel="No chart data"
+        loadingLabel="Loading chart"
+      />
+    );
+
+    await waitFor(() =>
+      expect(mockCreatePriceLine).toHaveBeenCalledWith(
+        expect.objectContaining({
+          price: 96000,
+          lineStyle: 2,
+          title: 'Alert $96k'
+        })
+      )
+    );
+    expect(activeLines().map(line => line.title)).toEqual(['Entry', 'Liq', 'Alert $96k']);
+    const alertLine = activeLines().find(line => line.title === 'Alert $96k');
+    expect(alertLine).toBeDefined();
+    expect(mockSetData).toHaveBeenCalledTimes(1);
+    expect(mockFitContent).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <CandlestickChart
+        candles={SAMPLE_CANDLES}
+        entryPx={95100}
+        liquidationPx={88000}
+        entryLabel="Entry"
+        liquidationLabel="Liq"
+        alertLines={[]}
+        emptyLabel="No chart data"
+        loadingLabel="Loading chart"
+      />
+    );
+    await waitFor(() => expect(activeLines().map(line => line.title)).toEqual(['Entry', 'Liq']));
+    expect(mockRemovePriceLine.mock.calls.some(([line]) => line === alertLine)).toBe(true);
+    expect(mockSetData).toHaveBeenCalledTimes(1);
+    expect(mockFitContent).toHaveBeenCalledTimes(1);
   });
 });

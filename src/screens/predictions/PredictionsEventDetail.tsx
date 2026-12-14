@@ -1,4 +1,4 @@
-import React, { FC, useEffect, useMemo, useState } from 'react';
+import React, { FC, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
@@ -18,15 +18,23 @@ import {
   Skeleton
 } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
+import { parseAlertDeepLink } from 'lib/alerts/deep-link';
+import { predictionOddsTargetPercent } from 'lib/alerts/engine';
+import { buildAlertScopeKey, useAlertsStore } from 'lib/alerts/store';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
-import { formatPrivateAmount, useHideBalances } from 'lib/markets/hooks';
 import { buildCanonicalWatchlistSnapshot } from 'lib/markets/selectors';
 import { classifyMarketDelta } from 'lib/markets/sparkline';
+import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { computeImpliedScalarValue } from 'lib/predictions/math';
 import { usePredictionsStore } from 'lib/predictions/store';
 import type { CandleInterval, L2BookSnapshot, PredictionSideIndex } from 'lib/predictions/types';
+import { useWalletStore } from 'lib/store';
 import { cn } from 'lib/ui/util';
-import { navigate } from 'lib/woozie';
+import { HistoryAction, navigate } from 'lib/woozie';
+import { formatPredictionThresholdPercent } from 'screens/alerts/alert-formatting';
+import { AlertBellButton } from 'screens/alerts/AlertBellButton';
+import { QuickAlertDrawer } from 'screens/alerts/QuickAlertDrawer';
+import { useAlertLocation } from 'screens/alerts/useAlertLocation';
 import { RelatedMarketsSection } from 'screens/markets/RelatedMarketsSection';
 import { WatchlistStarButton } from 'screens/markets/WatchlistStarButton';
 
@@ -34,6 +42,7 @@ import { getPredictionCategoryLabel } from './category-label';
 import {
   formatCompactVolume,
   formatExpiryCountdown,
+  formatOutcomeBookCents,
   formatOutcomeCents,
   formatProbabilityPct,
   formatScalarValue,
@@ -89,13 +98,20 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
   const acceptedTermsVersion = usePredictionsStore(s => s.acceptedTermsVersion);
   const prefsScopeKey = usePredictionsStore(s => s.prefsScopeKey);
   const prefsHydratedScopeKey = usePredictionsStore(s => s.prefsHydratedScopeKey);
-  const hideBalances = useHideBalances();
 
   const [selectedOutcomeId, setSelectedOutcomeId] = useState(eventId);
   const [activeSide, setActiveSide] = useState<PredictionSideIndex>(0);
   const [interval, setInterval] = useState<'1h' | '4h' | '1d'>('1h');
   const [detailTab, setDetailTab] = useState<DetailTab>('book');
   const [pendingTradeRoute, setPendingTradeRoute] = useState<string | null>(null);
+  const [alertDrawerOpen, setAlertDrawerOpen] = useState(false);
+  const handledDeepLinkRef = useRef<string | null>(null);
+  const location = useAlertLocation();
+
+  const accountPublicKey = useWalletStore(s => s.currentAccount?.publicKey ?? null);
+  const alertScope = buildAlertScopeKey(accountPublicKey, getEffectiveNetworkName());
+  const rulesByScope = useAlertsStore(s => s.rulesByScope);
+  const markInboxRead = useAlertsStore(s => s.markInboxRead);
 
   useEffect(() => {
     setSelectedOutcomeId(eventId);
@@ -217,6 +233,73 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
   const noPriceStr = outcome?.noPx ?? '0.5';
   const displayedPxStr = activeSide === 0 ? yesPriceStr : noPriceStr;
 
+  const activeOutcomeRules = useMemo(
+    () =>
+      (rulesByScope[alertScope] ?? []).filter(
+        r =>
+          r.status === 'active' &&
+          r.kind === 'prediction_odds_target' &&
+          r.params.outcomeId === currentOutcomeId &&
+          r.params.side === activeSide
+      ),
+    [activeSide, alertScope, currentOutcomeId, rulesByScope]
+  );
+
+  const predictionAlertLines = useMemo(
+    () =>
+      activeOutcomeRules.flatMap(r => {
+        if (r.kind !== 'prediction_odds_target') return [];
+        const target = predictionOddsTargetPercent(r.params.targetProbability);
+        if (target === undefined) return [];
+        const arrow = r.params.direction === 'above' ? '↑' : '↓';
+        return [{ id: r.id, price: target / 100, label: `${arrow} ${formatPredictionThresholdPercent(target)}` }];
+      }),
+    [activeOutcomeRules]
+  );
+
+  useEffect(() => {
+    if (!pageActive) return;
+    const rawRoute = `${location.pathname}${location.search ?? ''}`;
+    const parsed = parseAlertDeepLink(rawRoute);
+    if (parsed.alertId) {
+      markInboxRead(alertScope, parsed.alertId);
+    }
+    if (handledDeepLinkRef.current === rawRoute || (!parsed.action && !parsed.side)) return;
+    const pathOutcomeId = /^\/predictions\/event\/(\d+)$/.exec(parsed.pathname)?.[1];
+    const linkedOutcome = markets.find(market => market.outcomeId === Number(pathOutcomeId));
+    if (!linkedOutcome) return;
+    handledDeepLinkRef.current = rawRoute;
+    setSelectedOutcomeId(linkedOutcome.outcomeId);
+
+    const resolvedSide: PredictionSideIndex = parsed.side === '1' ? 1 : parsed.side === '0' ? 0 : activeSide;
+    if (parsed.side === '0' || parsed.side === '1') {
+      setActiveSide(resolvedSide);
+    }
+
+    if (parsed.action === 'trade' && !closeOnly && !linkedOutcome.settled) {
+      const source = parsed.side ? `${parsed.pathname}?side=${parsed.side}` : parsed.pathname;
+      navigate(source, HistoryAction.Replace);
+      const query = new URLSearchParams({ side: String(resolvedSide), action: 'buy' });
+      const route = `/predictions/trade/${linkedOutcome.outcomeId}?${query.toString()}`;
+      if (needsOnboarding && termsVersion) {
+        setPendingTradeRoute(route);
+      } else {
+        navigate(route);
+      }
+    }
+  }, [
+    activeSide,
+    alertScope,
+    closeOnly,
+    location.pathname,
+    location.search,
+    markInboxRead,
+    markets,
+    needsOnboarding,
+    pageActive,
+    termsVersion
+  ]);
+
   const impliedScalar = outcome?.scalarBounds?.isScalar
     ? computeImpliedScalarValue(Number(outcome.yesPx), outcome.scalarBounds.low, outcome.scalarBounds.high)
     : null;
@@ -243,21 +326,28 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
   );
 
   const headerWatchAction = (
-    <WatchlistStarButton
-      kind="predictions"
-      id={String(currentOutcomeId)}
-      label={outcome?.shortLabel || outcome?.title || t('predictionsEventDetailTitle')}
-      snapshot={
-        outcome
-          ? buildCanonicalWatchlistSnapshot({
-              kind: 'predictions',
-              market: outcome,
-              venueLabel: t('marketsVenuePredict')
-            })
-          : undefined
-      }
-      data-testid="predictions-detail-watchlist-btn"
-    />
+    <div className="flex items-center gap-1.5 shrink-0">
+      <AlertBellButton
+        activeRuleCount={activeOutcomeRules.length}
+        onClick={() => setAlertDrawerOpen(true)}
+        testId="predictions-detail-alert-bell"
+      />
+      <WatchlistStarButton
+        kind="predictions"
+        id={String(currentOutcomeId)}
+        label={outcome?.shortLabel || outcome?.title || t('predictionsEventDetailTitle')}
+        snapshot={
+          outcome
+            ? buildCanonicalWatchlistSnapshot({
+                kind: 'predictions',
+                market: outcome,
+                venueLabel: t('marketsVenuePredict')
+              })
+            : undefined
+        }
+        data-testid="predictions-detail-watchlist-btn"
+      />
+    </div>
   );
   const headerSlots = useCommandWorkbenchHeaderSlots(null, command ? headerWatchAction : null);
 
@@ -319,11 +409,14 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
       </div>
     );
 
+  const shortTitle = outcome.shortLabel?.trim();
+  const headerTitle = shortTitle && shortTitle !== outcome.title.trim() ? shortTitle : t('predictionsEventDetailTitle');
+
   return (
     <SubPageLayout
       data-testid="predictions-event-detail"
-      title={outcome.shortLabel || outcome.title}
-      commandTitle={outcome.shortLabel || outcome.title}
+      title={headerTitle}
+      commandTitle={headerTitle}
       onBack={handleBack}
       headerActions={!command ? headerWatchAction : undefined}
       footer={footer}
@@ -432,12 +525,12 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
                 <div className="min-w-0">
                   <div className="text-row-title font-semibold text-accent-predictions-ink">
                     {t('predictionsHoldingBannerTitle', {
-                      shares: formatPrivateAmount(formatSharesCount(h.shares), hideBalances),
+                      shares: formatSharesCount(h.shares),
                       side: h.side === 0 ? outcome.sideSpecs[0]?.shortLabel : outcome.sideSpecs[1]?.shortLabel
                     })}
                   </div>
                   <div className="text-caption text-muted tabular-nums">
-                    {`${formatPrivateAmount(marketValueText, hideBalances)} · ${formatOutcomeCents(h.markPx, locale)}`}
+                    {`${marketValueText} · ${formatOutcomeCents(h.markPx, locale)}`}
                   </div>
                 </div>
                 <Icon name={IconName.ChevronRight} size="sm" className="shrink-0 text-accent-predictions-ink" />
@@ -507,6 +600,7 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
               <CandlestickChart
                 candles={candles}
                 seriesKey={candleKey}
+                alertLines={predictionAlertLines}
                 height={command ? 210 : outcome.scalarBounds?.isScalar ? 148 : 184}
                 priceFormat={CANDLE_PRICE_FORMAT}
                 emptyLabel={t('predictionsChartEmpty')}
@@ -570,8 +664,8 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
               sizeLabel={t('predictionsBookShares')}
               spreadLabel={t('predictionsBookSpread')}
               emptyLabel={t('predictionsBookEmpty')}
-              formatPrice={px => formatOutcomeCents(px, locale)}
-              formatSpread={spread => `${(spread * 100).toFixed(1)}¢`}
+              formatPrice={px => formatOutcomeBookCents(px, locale)}
+              formatSpread={spread => formatOutcomeBookCents(spread, locale)}
               onSelectPrice={closeOnly ? undefined : px => goTrade(activeSide, px)}
               data-testid="predictions-order-book"
             />
@@ -609,6 +703,23 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
           }}
         />
       )}
+
+      <QuickAlertDrawer
+        open={alertDrawerOpen}
+        onOpenChange={setAlertDrawerOpen}
+        target={{
+          kind: 'prediction',
+          outcomeId: outcome.outcomeId,
+          eventId: outcome.outcomeId,
+          title: outcome.title,
+          side: activeSide,
+          sideLabel:
+            activeSide === 0
+              ? outcome.sideSpecs[0]?.shortLabel || t('predictionsYes')
+              : outcome.sideSpecs[1]?.shortLabel || t('predictionsNo'),
+          currentProbability: Number.isFinite(Number(displayedPxStr)) ? Number(displayedPxStr) : undefined
+        }}
+      />
     </SubPageLayout>
   );
 };

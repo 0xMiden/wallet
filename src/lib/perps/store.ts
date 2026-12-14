@@ -18,6 +18,7 @@ export interface PerpsPersistedPrefs {
   proMode: boolean;
   slippageBps: number;
   builderFeeConsentedBps: number;
+  builderFeeConsentedByAddress?: Record<string, number>;
   acceptedTermsVersion?: string;
   hasRestoredBurners?: boolean;
 }
@@ -79,6 +80,7 @@ interface PerpsPrefsSnapshot {
   proMode: boolean;
   slippageBps: number;
   builderFeeConsentedBps: number;
+  builderFeeConsentedByAddress: Record<string, number>;
   acceptedTermsVersion: string | undefined;
   hasRestoredBurners: boolean;
 }
@@ -87,6 +89,7 @@ const DEFAULT_PERPS_PREFS: PerpsPrefsSnapshot = {
   proMode: false,
   slippageBps: PERPS_SLIPPAGE_DEFAULT_BPS,
   builderFeeConsentedBps: 0,
+  builderFeeConsentedByAddress: {},
   acceptedTermsVersion: undefined,
   hasRestoredBurners: false
 };
@@ -97,6 +100,7 @@ const PERPS_PREF_KEYS: readonly PerpsPrefKey[] = [
   'proMode',
   'slippageBps',
   'builderFeeConsentedBps',
+  'builderFeeConsentedByAddress',
   'acceptedTermsVersion',
   'hasRestoredBurners'
 ];
@@ -128,6 +132,7 @@ const lastMutatedSeq: Record<PerpsPrefKey, number> = {
   proMode: 0,
   slippageBps: 0,
   builderFeeConsentedBps: 0,
+  builderFeeConsentedByAddress: 0,
   acceptedTermsVersion: 0,
   hasRestoredBurners: 0
 };
@@ -199,6 +204,7 @@ function extractPrefsFromState(state: PerpsStoreState): PerpsPrefsSnapshot {
     proMode: state.proMode,
     slippageBps: state.slippageBps,
     builderFeeConsentedBps: state.builderFeeConsentedBps,
+    builderFeeConsentedByAddress: state.builderFeeConsentedByAddress,
     acceptedTermsVersion: state.acceptedTermsVersion,
     hasRestoredBurners: state.hasRestoredBurners
   };
@@ -206,9 +212,17 @@ function extractPrefsFromState(state: PerpsStoreState): PerpsPrefsSnapshot {
 
 function normalizeStoredPrefs(raw: unknown): PerpsPrefsSnapshot {
   if (!raw || typeof raw !== 'object') {
-    return { ...DEFAULT_PERPS_PREFS };
+    return { ...DEFAULT_PERPS_PREFS, builderFeeConsentedByAddress: {} };
   }
   const prefs = raw as Partial<PerpsPersistedPrefs>;
+  const byAddress: Record<string, number> = {};
+  if (prefs.builderFeeConsentedByAddress && typeof prefs.builderFeeConsentedByAddress === 'object') {
+    for (const [k, v] of Object.entries(prefs.builderFeeConsentedByAddress)) {
+      if (typeof v === 'number' && Number.isFinite(v) && v >= 0) {
+        byAddress[k.toLowerCase()] = v;
+      }
+    }
+  }
   return {
     proMode: typeof prefs.proMode === 'boolean' ? prefs.proMode : DEFAULT_PERPS_PREFS.proMode,
     slippageBps: typeof prefs.slippageBps === 'number' ? prefs.slippageBps : DEFAULT_PERPS_PREFS.slippageBps,
@@ -216,6 +230,7 @@ function normalizeStoredPrefs(raw: unknown): PerpsPrefsSnapshot {
       typeof prefs.builderFeeConsentedBps === 'number'
         ? prefs.builderFeeConsentedBps
         : DEFAULT_PERPS_PREFS.builderFeeConsentedBps,
+    builderFeeConsentedByAddress: byAddress,
     acceptedTermsVersion:
       typeof prefs.acceptedTermsVersion === 'string'
         ? prefs.acceptedTermsVersion
@@ -235,6 +250,9 @@ function assignPrefField(target: Partial<PerpsPrefsSnapshot>, source: PerpsPrefs
       break;
     case 'builderFeeConsentedBps':
       target.builderFeeConsentedBps = source.builderFeeConsentedBps;
+      break;
+    case 'builderFeeConsentedByAddress':
+      target.builderFeeConsentedByAddress = { ...source.builderFeeConsentedByAddress };
       break;
     case 'acceptedTermsVersion':
       target.acceptedTermsVersion = source.acceptedTermsVersion;
@@ -419,6 +437,7 @@ export interface PerpsStoreState {
   proMode: boolean;
   slippageBps: number;
   builderFeeConsentedBps: number;
+  builderFeeConsentedByAddress: Record<string, number>;
   acceptedTermsVersion?: string;
   hasRestoredBurners: boolean;
   wsStatus: 'disconnected' | 'connecting' | 'connected';
@@ -440,7 +459,7 @@ export interface PerpsStoreState {
   applyCandles: (key: string, bars: CandleBar[]) => void;
   setProMode: (proMode: boolean) => void;
   setSlippageBps: (slippageBps: number) => void;
-  setBuilderFeeConsent: (bps: number) => void;
+  setBuilderFeeConsent: (bps: number, burnerAddress?: string) => void;
   acceptTerms: (version: string) => void;
   setHasRestoredBurners: (hasRestoredBurners: boolean) => void;
   setWsStatus: (status: 'disconnected' | 'connecting' | 'connected') => void;
@@ -475,6 +494,7 @@ export const usePerpsStore = create<PerpsStoreState>()(
     proMode: false,
     slippageBps: PERPS_SLIPPAGE_DEFAULT_BPS,
     builderFeeConsentedBps: 0,
+    builderFeeConsentedByAddress: {},
     acceptedTermsVersion: undefined,
     hasRestoredBurners: false,
     wsStatus: 'disconnected',
@@ -634,7 +654,21 @@ export const usePerpsStore = create<PerpsStoreState>()(
       mutateAndPersistPref('slippageBps', { slippageBps }, set, get);
     },
 
-    setBuilderFeeConsent(builderFeeConsentedBps) {
+    setBuilderFeeConsent(builderFeeConsentedBps, burnerAddress) {
+      if (burnerAddress) {
+        const nextMap = {
+          ...get().builderFeeConsentedByAddress,
+          [burnerAddress.toLowerCase()]: builderFeeConsentedBps
+        };
+        mutateAndPersistPref('builderFeeConsentedBps', { builderFeeConsentedBps }, set, get);
+        mutateAndPersistPref(
+          'builderFeeConsentedByAddress',
+          { builderFeeConsentedBps, builderFeeConsentedByAddress: nextMap },
+          set,
+          get
+        );
+        return;
+      }
       mutateAndPersistPref('builderFeeConsentedBps', { builderFeeConsentedBps }, set, get);
     },
 

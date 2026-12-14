@@ -2,9 +2,7 @@ import React from 'react';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
-import { HIDE_BALANCES_STORAGE_KEY } from 'lib/markets/hooks';
 import { makeWatchlistKey, useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
-import { preloadStorage, putToStorage } from 'lib/miden/front/storage';
 import { hapticSelection } from 'lib/mobile/haptics';
 import { usePerpsStore } from 'lib/perps/store';
 import type { PerpsBurnerAccountSnapshot } from 'lib/perps/types';
@@ -75,10 +73,8 @@ jest.mock('lib/ui/drawer', () => ({
 }));
 
 describe('PerpsRoot', () => {
-  beforeEach(async () => {
+  beforeEach(() => {
     jest.clearAllMocks();
-    await putToStorage(HIDE_BALANCES_STORAGE_KEY, false);
-    await preloadStorage([HIDE_BALANCES_STORAGE_KEY]);
     mockRuntimeState.closeOnly = false;
     usePerpsStore.setState({
       loaded: true,

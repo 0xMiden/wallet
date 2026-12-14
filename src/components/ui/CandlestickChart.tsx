@@ -12,6 +12,13 @@ export type CandlestickPriceFormat =
   | { type: 'percent'; precision?: number; minMove?: number }
   | { type: 'custom'; minMove?: number; formatter: (price: number) => string };
 
+export interface CandlestickAlertLine {
+  id: string;
+  price: number;
+  label: string;
+  color?: string;
+}
+
 export interface CandlestickChartProps {
   candles: readonly CandleBar[];
   seriesKey?: string;
@@ -19,6 +26,7 @@ export interface CandlestickChartProps {
   liquidationPx?: number | null;
   entryLabel?: string;
   liquidationLabel?: string;
+  alertLines?: readonly CandlestickAlertLine[];
   priceFormat?: CandlestickPriceFormat;
   emptyMessage?: string;
   emptyLabel: string;
@@ -100,6 +108,7 @@ export const CandlestickChart: FC<CandlestickChartProps> = ({
   liquidationPx,
   entryLabel,
   liquidationLabel,
+  alertLines,
   priceFormat,
   emptyMessage,
   emptyLabel,
@@ -112,6 +121,7 @@ export const CandlestickChart: FC<CandlestickChartProps> = ({
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
   const priceLinesRef = useRef<IPriceLine[]>([]);
+  const alertColorMetaRef = useRef<Map<IPriceLine, string | undefined>>(new Map());
   const renderedDataRef = useRef<{ key: string | undefined; data: CandlePoint[] } | null>(null);
   const [ready, setReady] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -129,6 +139,7 @@ export const CandlestickChart: FC<CandlestickChartProps> = ({
     let cancelled = false;
     let observer: ResizeObserver | null = null;
     let themeObserver: MutationObserver | null = null;
+    const alertColorMeta = alertColorMetaRef.current;
 
     void import('lightweight-charts')
       .then(lc => {
@@ -203,6 +214,23 @@ export const CandlestickChart: FC<CandlestickChartProps> = ({
                 wickDownColor: next.downColor
               });
             }
+            const nextPendingColor = readThemeVar(
+              typeof window !== 'undefined' && typeof window.getComputedStyle === 'function'
+                ? window.getComputedStyle(document.documentElement)
+                : null,
+              '--ds-pending-ink',
+              'rgba(184, 69, 26, 1)'
+            );
+            for (const [priceLine, customColor] of alertColorMetaRef.current.entries()) {
+              if (
+                !customColor &&
+                typeof (priceLine as { applyOptions?: (opts: { color: string }) => void }).applyOptions === 'function'
+              ) {
+                (priceLine as { applyOptions: (opts: { color: string }) => void }).applyOptions({
+                  color: nextPendingColor
+                });
+              }
+            }
           });
           themeObserver.observe(document.documentElement, {
             attributes: true,
@@ -222,6 +250,7 @@ export const CandlestickChart: FC<CandlestickChartProps> = ({
       observer?.disconnect();
       themeObserver?.disconnect();
       priceLinesRef.current = [];
+      alertColorMeta.clear();
       renderedDataRef.current = null;
       seriesRef.current = null;
       chartRef.current?.remove();
@@ -270,6 +299,7 @@ export const CandlestickChart: FC<CandlestickChartProps> = ({
       series.removePriceLine(line);
     }
     priceLinesRef.current = [];
+    alertColorMetaRef.current.clear();
 
     const style =
       typeof window !== 'undefined' && typeof window.getComputedStyle === 'function'
@@ -299,7 +329,24 @@ export const CandlestickChart: FC<CandlestickChartProps> = ({
         })
       );
     }
-  }, [ready, entryPx, liquidationPx, entryLabel, liquidationLabel]);
+
+    if (alertLines?.length) {
+      const defaultAlertColor = readThemeVar(style, '--ds-pending-ink', 'rgba(184, 69, 26, 1)');
+      for (const line of alertLines) {
+        if (!Number.isFinite(line.price) || line.price <= 0) continue;
+        const created = series.createPriceLine({
+          price: line.price,
+          color: line.color ?? defaultAlertColor,
+          lineWidth: 1,
+          lineStyle: 2,
+          axisLabelVisible: true,
+          title: line.label
+        });
+        priceLinesRef.current.push(created);
+        alertColorMetaRef.current.set(created, line.color);
+      }
+    }
+  }, [ready, entryPx, liquidationPx, entryLabel, liquidationLabel, alertLines]);
 
   if (!hasCandles || loadFailed) {
     return (

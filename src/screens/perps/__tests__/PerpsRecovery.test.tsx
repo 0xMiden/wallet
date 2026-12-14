@@ -2,8 +2,6 @@ import React from 'react';
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
-import { HIDE_BALANCES_STORAGE_KEY } from 'lib/markets/hooks';
-import { preloadStorage, putToStorage } from 'lib/miden/front/storage';
 import { scanNextPerpsBurnerBatch, scanPerpsBurners } from 'lib/perps/recovery/scanner';
 import { usePerpsStore } from 'lib/perps/store';
 import { WalletStatus } from 'lib/shared/types';
@@ -69,10 +67,8 @@ jest.mock('../usePerpsRuntime', () => ({
 }));
 
 describe('PerpsRecovery', () => {
-  beforeEach(async () => {
+  beforeEach(() => {
     jest.clearAllMocks();
-    await putToStorage(HIDE_BALANCES_STORAGE_KEY, false);
-    await preloadStorage([HIDE_BALANCES_STORAGE_KEY]);
     mockHistoryPosition = 1;
     mockAccountPublicKey = 'mid1acct';
     useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'mid1acct' } as never });
@@ -171,20 +167,13 @@ describe('PerpsRecovery', () => {
     expect(usePerpsStore.getState().burners.map(b => b.index)).toEqual([0, 2, 9, 12]);
   });
 
-  it('masks the recovered account value while leaving the recovered burner in the list', async () => {
+  it('shows the recovered account value and allows another scan', async () => {
     render(<PerpsRecovery />);
     fireEvent.click(screen.getByTestId('perps-recovery-run-scan'));
     expect(await screen.findByText('$42.50')).toBeVisible();
 
-    try {
-      await act(() => putToStorage(HIDE_BALANCES_STORAGE_KEY, true));
-      expect(screen.queryByText('$42.50')).not.toBeInTheDocument();
-      expect(screen.getByText('••••••')).toBeVisible();
-      expect(screen.getByText('perpsRecoveryFoundCount:{"count":1}')).toBeVisible();
-      expect(screen.getByTestId('perps-recovery-scan-next')).toBeEnabled();
-    } finally {
-      await act(() => putToStorage(HIDE_BALANCES_STORAGE_KEY, false));
-    }
+    expect(screen.getByText('perpsRecoveryFoundCount:{"count":1}')).toBeVisible();
+    expect(screen.getByTestId('perps-recovery-scan-next')).toBeEnabled();
   });
 
   it('clears addressCacheRef and local recovery state when accountPublicKey switches', async () => {

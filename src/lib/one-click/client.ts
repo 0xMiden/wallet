@@ -138,12 +138,12 @@ function validateConfig(config: NearIntentsConfig): string {
   if (!config || typeof config.serviceUrl !== 'string' || config.serviceUrl.length > 512)
     throw new Error('1Click is not configured');
   const url = new URL(config.serviceUrl);
-  const localTestService =
-    isOneClickLocalE2EEnabled() &&
-    ['http:', 'https:'].includes(url.protocol) &&
-    ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
-  if (isOneClickLocalE2EEnabled() && !localTestService) throw new Error('Invalid 1Click test service URL');
-  if ((url.protocol !== 'https:' && !localTestService) || url.username || url.password || url.search || url.hash) {
+  const localE2E = isOneClickLocalE2EEnabled();
+  const localService = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+  const allowDevelopmentHttp = process.env.MODE_ENV === 'development' && process.env.MIDEN_E2E_TEST === 'true';
+  const allowHttp = url.protocol === 'http:' && localService && (localE2E || allowDevelopmentHttp);
+  if (localE2E && !localService) throw new Error('Invalid 1Click test service URL');
+  if ((url.protocol !== 'https:' && !allowHttp) || url.username || url.password || url.search || url.hash) {
     throw new Error('Invalid 1Click service URL');
   }
   if (!Array.isArray(config.midenAssets) || config.midenAssets.length > MAX_NEAR_INTENTS_MIDEN_ASSETS)

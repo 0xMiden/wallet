@@ -37,7 +37,8 @@ const ACCOUNT: RelayAccount = {
   sequence: 0n,
   feeTokens: [],
   allowedTargets: null,
-  balances: []
+  balances: [],
+  relayerFunded: true
 };
 
 // The batch that the submitter builds at NOW_SECONDS for CALLS.

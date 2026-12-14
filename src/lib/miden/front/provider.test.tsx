@@ -272,8 +272,7 @@ describe('MidenProvider', () => {
         'wallet_badges:v1:mainnet',
         'wallet_badges_seen:v1:mainnet',
         'seed_backup_required_v1',
-        'wallet_prompts_v1',
-        'command_hide_balances'
+        'wallet_prompts_v1'
       ],
       expect.objectContaining({ onSettled: expect.any(Function) })
     );
@@ -300,7 +299,7 @@ describe('MidenProvider', () => {
       await act(() => jest.advanceTimersByTimeAsync(STORAGE_PRELOAD_BUDGET_MS - 1));
       expect(ensureSdkWasmReady).toHaveBeenCalledTimes(1);
       expect(mockPreloadStorage).toHaveBeenCalledWith(
-        expect.arrayContaining(['command_hide_balances']),
+        expect.arrayContaining(['wallet_prompts_v1']),
         expect.any(Object)
       );
       expect(queryByText('x')).toBeNull();

@@ -43,6 +43,7 @@ import { ISubmitEvidence, ITransaction, ITransactionStatus } from '../db/types';
 import { submittedSwapOrder } from '../sdk/apply-after-submit';
 import { sameWalletAccountId } from '../sdk/helpers';
 import { normalizeHex, privateOutputNoteIdsOf } from '../sdk/submit-evidence';
+import { isPrivateSwapOrder } from '../swap/order-note-type';
 
 export { judgeSubmitEvidence } from './reconcile-judge';
 
@@ -404,7 +405,10 @@ const NO_SAVED_ORDER: SavedRequestOrder = {};
 async function savedRequestOrder(rowId: string): Promise<SavedRequestOrder> {
   const preview = await Repo.transactions.where({ id: rowId }).first();
   if (preview === undefined || preview.type !== 'swap' || !swapOpensOrderFromRead(preview)) return NO_SAVED_ORDER;
-  return { decodedBytes: preview.requestBytes, savedOrder: await orderFromSavedRequest(preview.requestBytes) };
+  return {
+    decodedBytes: preview.requestBytes,
+    savedOrder: await orderFromSavedRequest(preview.requestBytes, { includePrivate: isPrivateSwapOrder(preview) })
+  };
 }
 
 /**

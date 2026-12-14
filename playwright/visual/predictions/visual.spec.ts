@@ -270,13 +270,15 @@ test('captures redesigned navigation + full predictions visual matrix locally un
 
   await page.goto('/?screen=deposit&state=active');
   await expect(page.getByTestId('predictions-deposit')).toBeVisible();
-  await expect(page.getByTestId('predictions-deposit')).toContainText('$49.75');
+  await page.getByTestId('predictions-deposit-amount').fill('50');
+  await expect(page.getByTestId('predictions-deposit-quote')).toContainText('$49.75');
   await assertNoHorizontalOverflow(page);
   await snap(page, '15-deposit-mobile.png');
 
   await page.goto('/?screen=withdraw&state=active');
   await expect(page.getByTestId('predictions-withdraw')).toBeVisible();
-  await expect(page.getByTestId('predictions-withdraw')).toContainText('$24.00');
+  await page.getByTestId('predictions-withdraw-amount').fill('25');
+  await expect(page.getByTestId('predictions-withdraw-quote')).toContainText('$24.00');
   await assertNoHorizontalOverflow(page);
   await snap(page, '16-withdraw-mobile.png');
 });

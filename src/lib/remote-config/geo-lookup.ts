@@ -27,10 +27,22 @@ function readEligibility(
     (predictions !== undefined && typeof predictions !== 'boolean')
   )
     return fail('response_invalid');
+  const skipMarketsGeo =
+    wallet &&
+    network === 'mainnet' &&
+    process.env.MODE_ENV === 'e2e' &&
+    process.env.MIDEN_E2E_TEST === 'true' &&
+    process.env.MIDEN_E2E_SKIP_MARKETS_GEO === 'true';
   return {
     network,
     version,
-    allowed: { wallet, earn, swap, perps: perps ?? false, predictions: predictions ?? false }
+    allowed: {
+      wallet,
+      earn,
+      swap,
+      perps: perps === true || (skipMarketsGeo && perps === false),
+      predictions: predictions === true || (skipMarketsGeo && predictions === false)
+    }
   };
 }
 
