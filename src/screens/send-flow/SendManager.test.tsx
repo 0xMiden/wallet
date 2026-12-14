@@ -638,23 +638,23 @@ jest.mock('lib/woozie', () => ({
   useLocation: () => ({ pathname: mockPathname, search: mockSearch })
 }));
 jest.mock('utils/miden', () => {
-  class MidenAddressError extends Error {
-    reason: 'invalid' | 'wrong-network';
-
-    constructor(reason: 'invalid' | 'wrong-network') {
-      super(reason);
-      this.reason = reason;
-    }
-  }
+  const actual = jest.requireActual<typeof import('utils/miden')>('utils/miden');
   return {
-    MidenAddressError,
+    MidenAddressError: actual.MidenAddressError,
     isValidMidenAddress: (a: string) => {
-      if (!isValidMidenAddressMock(a)) throw new MidenAddressError('invalid');
+      if (!isValidMidenAddressMock(a)) throw new actual.MidenAddressError('invalid');
       return true;
     },
     isValidEthereumAddress: (a: string) => a.startsWith('0x') && a.length > 2,
     // A Solana address passes by its format alone, as the real check does.
-    isValidRecipientAddress: (a: string) => a.trim() === MOCK_SOLANA_ADDRESS || isValidMidenAddressMock(a),
+    isValidRecipientAddress: (a: string) => {
+      if (a.trim() === MOCK_SOLANA_ADDRESS) return true;
+      try {
+        return Boolean(isValidMidenAddressMock(a));
+      } catch {
+        return false;
+      }
+    },
     detectAddressChain: (a: string) => {
       const trimmed = a.trim();
       if (a.startsWith('0x')) return 'ethereum';
@@ -1973,6 +1973,67 @@ describe('recipient address entry', () => {
     stopTyping();
 
     expect(screen.getByTestId('sr-error')).toHaveTextContent('invalidEthereumAddress');
+  });
+
+  it('validates uniform-uppercase Miden addresses with canonical contact lookup while rejecting mixed-case and wrong-network', () => {
+    const actualUtilsMiden = jest.requireActual<typeof import('utils/miden')>('utils/miden');
+    const bare = 'mtst1ap2autzy2mgkuqt6hx3qscrkd5hsxefv';
+    const tagged = `${bare}_qr7qqq9wr6w`;
+    isValidMidenAddressMock.mockImplementation(address => actualUtilsMiden.isValidMidenAddress(address));
+    useFilteredContactsMock.mockReturnValue({
+      contacts: [{ address: tagged, name: 'Alice' }]
+    });
+    renderFlow();
+
+    type(bare.toUpperCase());
+    stopTyping();
+    expect(screen.getByTestId('sr-valid')).toHaveTextContent('true');
+    expect(screen.getByTestId('sr-error')).toHaveTextContent('');
+    expect(screen.getByTestId('sr-name')).toHaveTextContent('Alice');
+
+    type(tagged.toUpperCase());
+    stopTyping();
+    expect(screen.getByTestId('sr-valid')).toHaveTextContent('true');
+    expect(screen.getByTestId('sr-error')).toHaveTextContent('');
+    expect(screen.getByTestId('sr-name')).toHaveTextContent('Alice');
+
+    type('Mtst1ap2autzy2mgkuqt6hx3qscrkd5hsxefv');
+    stopTyping();
+    expect(screen.getByTestId('sr-valid')).toHaveTextContent('false');
+    expect(screen.getByTestId('sr-error')).toHaveTextContent('invalidMidenAccountId');
+    expect(screen.getByTestId('sr-name')).toHaveTextContent('');
+
+    type('MM1QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L');
+    stopTyping();
+    expect(screen.getByTestId('sr-valid')).toHaveTextContent('false');
+    expect(screen.getByTestId('sr-error')).toHaveTextContent('midenAddressWrongNetwork');
+  });
+
+  it('normalizes a valid uniform-uppercase Miden address when handing off to review', () => {
+    const actualUtilsMiden = jest.requireActual<typeof import('utils/miden')>('utils/miden');
+    const upperAddress = 'MTST1APLQZWH6S4GVCYZSVX726Y6XVSGT5QV5QRUQQYPUYPH';
+    isValidMidenAddressMock.mockImplementation(address => actualUtilsMiden.isValidMidenAddress(address));
+    mockSelectedToken = { id: 'T1', name: 'TKN', decimals: 2, balance: 1e9, fiatPrice: 1 };
+    const view = renderFlow();
+
+    type(upperAddress);
+    stopTyping();
+    expect(screen.getByTestId('sr-valid')).toHaveTextContent('true');
+
+    mockCardStack = [{ name: SendFlowStep.SelectRecipient }, { name: SendFlowStep.SelectAmount }];
+    view.rerender(<SendFlow isLoading={false} />);
+    act(() => {
+      fireEvent.click(screen.getByTestId('td-select'));
+      fireEvent.change(screen.getByTestId('sa-input'), { target: { value: '5' } });
+    });
+    act(() => {
+      fireEvent.click(screen.getByTestId('sa-confirm'));
+    });
+
+    expect(navigateMock).toHaveBeenCalledTimes(1);
+    const url = String(navigateMock.mock.calls[0][0]);
+    const params = new URLSearchParams(url.slice(url.indexOf('?') + 1));
+    expect(params.get('to')).toBe(upperAddress.toLowerCase());
   });
 
   it('advances to the amount step when confirming the recipient', () => {

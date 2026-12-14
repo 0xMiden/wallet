@@ -21,7 +21,7 @@ import { isMidenNameSupported } from 'lib/miden/name/config';
 import { formatMidenName, looksLikeMidenName, normalizeMidenNameInput } from 'lib/miden/name/encoding';
 import { resolveMidenName } from 'lib/miden/name/resolver';
 import { getMidenNameScope, subscribeMidenNameScope } from 'lib/miden/name/scope';
-import { recipientKey } from 'lib/miden/transaction/recipient';
+import { normalizeMidenAddress, recipientKey } from 'lib/miden/transaction/recipient';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
 import { isMobile } from 'lib/platform';
 import { isScanAvailable, scanQRCode } from 'lib/qr';
@@ -181,7 +181,7 @@ export const NewContactPage: React.FC = () => {
     setSaveError(undefined);
     try {
       await addContact({
-        address: resolvedAddress,
+        address: isEvm ? resolvedAddress : normalizeMidenAddress(resolvedAddress),
         name: trimmedName,
         addedAt: Date.now(),
         ...(isEvm ? { network: selectedNetwork } : {})

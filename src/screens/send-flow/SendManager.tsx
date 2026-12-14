@@ -27,7 +27,7 @@ import { isMidenNameAbortedError } from 'lib/miden/name/errors';
 import { resolveMidenName } from 'lib/miden/name/resolver';
 import { getMidenNameScope, subscribeMidenNameScope } from 'lib/miden/name/scope';
 import { sameWalletAccountId } from 'lib/miden/sdk/helpers';
-import { recipientKey } from 'lib/miden/transaction/recipient';
+import { normalizeMidenAddress, recipientKey } from 'lib/miden/transaction/recipient';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { useHideNavbarWhileOpen } from 'lib/mobile/useHideNavbarWhileOpen';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
@@ -1271,7 +1271,8 @@ export const SendManager: React.FC<SendManagerProps> = ({
     }
     // A route the user confirmed is theirs: a later Epoch recovery no longer moves it, as for a restored draft.
     routeMovedOffEpochRef.current = false;
-    const resolvedTo = resolvedMidenName?.address ?? recipientAddress;
+    const rawResolvedTo = resolvedMidenName?.address ?? recipientAddress;
+    const resolvedTo = isBridge ? rawResolvedTo : normalizeMidenAddress(rawResolvedTo);
     const reviewDraft = {
       amount,
       recipientAddress,
