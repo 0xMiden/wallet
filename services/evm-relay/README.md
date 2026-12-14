@@ -28,6 +28,7 @@ The service contains the config parse, the router, CORS, the error bodies, the r
 | `src/config.ts` | Strict parse of `GAS_MODE`, `ALLOWED_ORIGINS` and `RELAY_CONFIG` into `RelayConfig`, and the served chains from the `RPC_URL_<chainId>` keys |
 | `src/parse.ts` | The strict parse helpers of the config and the request bodies |
 | `src/call-rules.ts` | The call rules of a chain (`allowedCalls`): their parse, and the byte comparison of a call with a rule |
+| `src/default-call-rules.json` | The default call rules of each known chain: the bridge-in calls to Miden (see The default call rules) |
 | `src/rate-limit.ts` | The read and relay rate limits per caller IP and per address |
 | `src/secrets.ts` | The relayer address from `RELAYER_PRIVATE_KEY`, and the `RPC_URL_<chainId>` of a chain |
 | `src/chain.ts` | The chain reader (the account reads, the quote read and the relay read, in JSON-RPC batches, and the cache of token decimals), the receipt and fee reads of the Sender, and the broadcast |
@@ -108,7 +109,7 @@ The parse is strict. It refuses an unknown field and a missing field, and it low
 - A price symbol is `usd` or a 5 to 20 character `A-Z0-9` market symbol ending in `USDT` or `USDC`. `usd` is a USD stablecoin, priced at 1 USD with no price request (for example USDC, or the native coin of Arc). Any other symbol is a USD market symbol of the price sources in the Binance form: `ETHUSDT`, `POLUSDT`, `BTCUSDC` (see Prices).
 - `nativePrice` is the price symbol of the chain's native coin. It is optional for a chain of the Worker's default table, `DEFAULT_NATIVE_PRICES` in `src/config.ts`: `ETHUSDT` for Ethereum (1), Optimism (10), Robinhood (4663), Base (8453), Arbitrum One (42161), Base Sepolia (84532), Arbitrum Sepolia (421614) and Sepolia (11155111); `POLUSDT` for Polygon (137); `usd` for Arc (5042) and Arc Testnet (5042002). A testnet takes the symbol of its mainnet coin. A `nativePrice` in the entry replaces the value of the table. For a new chain, add a line to the table, or set `nativePrice` in its entry.
 - `feeTokens` maps an ERC-20 token to its price symbol. A token occurs one time only, in any case. The zero address is refused: the native coin is always a fee token in `deduct` mode, and needs no price. No `feeTokens` is the same as `{}`. The Worker has a default table, `DEFAULT_FEE_TOKENS` in `src/config.ts`: the ERC-20 tokens that the wallet can bridge from each chain (the `supportedEvmChains` of the wallet config documents), each with its Binance price symbol. So a deposit pays its fee in the token that it bridges, with no `feeTokens` in the config. The fee tokens of a chain are the tokens of the table, then the tokens of the entry in config order; an entry that names a token of the table replaces its symbol. A chain that is not in the table, without `feeTokens`, takes the fee in the native coin only. For a new token, add a line to the table, or name it in `feeTokens`.
-- `allowedTargets` is a non-empty list of distinct addresses that are not the zero address. Without it, and without `allowedCalls`, a call can go to any address.
+- `allowedTargets` is a non-empty list of distinct addresses that are not the zero address. It replaces the default call rules of the chain. Without it, and without `allowedCalls`, the chain takes its default call rules (see The default call rules), and a chain with no default rules relays no call (fail closed).
 - `allowedCalls` is a non-empty list of call rules (see Call rules). A rule has `targets` (a non-empty list of distinct addresses that are not the zero address), `selector` (4 bytes of hex) and the optional `bytes` (a non-empty list). An entry of `bytes` has `at` (an integer of at least 4: a byte offset in the calldata) and `oneOf` (a non-empty list of distinct hex values of 1 to 1024 bytes, all of one length). An entry with `allowedTargets` and `allowedCalls` together is refused.
 - When `GAS_MODE` is `deduct`, a config without `feeRecipient` pays the fee to the relayer (the address of `RELAYER_PRIVATE_KEY`, the `executor` of the API), and every served chain needs a native price: a chain that is not in the default table needs an entry with `nativePrice`. So for the chains and tokens of the default tables, `deduct` mode needs only `GAS_MODE`. In `sponsor` mode the parse checks `nativePrice` and `feeTokens` when they are present, and the Worker does not use them.
 - The parse checks the entry of a chain without an RPC URL, but the Worker does not serve that chain. The release check refuses such an entry (see Release check).
@@ -118,11 +119,11 @@ The parse is strict. It refuses an unknown field and a missing field, and it low
 
 The Worker does not know a bridge. A bridge flow in the wallet gives the transactions that it must send (`to`, `value`, `data`). The wallet puts them in a batch as calls, signs the batch and sends the calls in the relay request. The Worker relays the calls as the request sends them, in the same order, and never builds a call of a relay. (The quote adds a fee call of 1 base unit to the calls for its simulation only.) It checks only rules that do not depend on a bridge: the signature, the nonce key, the deadline, the fee call in `deduct` mode, and `allowedTargets` or `allowedCalls` when the chain has one. A new bridge thus needs no change to the Worker; if the chain has `allowedTargets` or `allowedCalls`, add the contracts or the calls of the bridge to the config.
 
-In `sponsor` mode a chain without `allowedTargets` and without `allowedCalls` (also a served chain without a `chains` entry) pays the gas of any batch that a relay address signs, whatever its calls do. The rate limits are then the only bound on that cost. `allowedTargets` limits the gas to the calls of known contracts, but it does not read the calldata: a deposit batch approves its token, so the token is a target, and a batch can then also send `transfer` on that token to any address. `allowedCalls` closes this.
+No served chain relays any call: a chain without `allowedTargets` and without `allowedCalls` (also a served chain without a `chains` entry) takes its default call rules, and a chain that has none relays no call (`target_not_allowed`, and `GET /v1/account` answers an empty `allowedTargets`). `allowedTargets` limits the gas to the calls of known contracts, but it does not read the calldata: a deposit batch approves its token, so the token is a target, and a batch can then also send `transfer` on that token to any address. `allowedCalls` closes this.
 
 ### Call rules
 
-`allowedCalls` makes a chain relay only the calls that its config names. Use it to relay only a bridge-in to Miden. The Worker has no caller authentication, so the rules do not say who can use the relay: each key whose batch has only allowed calls can use it.
+`allowedCalls` makes a chain relay only the calls that its config names. The relay is for a bridge-in to Miden only: the default rules name no call of another feature, for example the Hyperliquid CCTP funding of Perps and Predictions (see Hyperliquid funding is not relayed). The Worker has no caller authentication, so the rules do not say who can use the relay: each key whose batch has only allowed calls can use it.
 
 Every call of a batch must match one rule or more (`target_not_allowed`). In `deduct` mode the fee call, which the fee rule checks, is not in this rule. A call matches a rule when:
 
@@ -164,9 +165,9 @@ For example, the rules of an Agglayer bridge-in of one token, with the network i
 ]
 ```
 
-#### The committed call rules
+#### The default call rules
 
-The `RELAY_CONFIG` of the committed `wrangler.jsonc` has `allowedCalls` for each chain of the testnet and mainnet wallet-config documents (`0xMiden/wallet-config`), for each route with `depositEnabled`. Change them when a document changes a bridge, a token or a route. Their values come from these sources:
+`src/default-call-rules.json` (chain id to a list of rules, in the shape of `allowedCalls`) has the rules of each chain of the testnet and mainnet wallet-config documents (`0xMiden/wallet-config`), for each route with `depositEnabled`. They are in the Worker source because a Cloudflare variable can have 5 KB at most, and the rules have more than 20 KB (4.5 KB for Ethereum alone). The Worker parses them when it loads, with the parse of `allowedCalls`. An `allowedCalls` or `allowedTargets` entry of `RELAY_CONFIG` replaces the rules of its chain, so `RELAY_CONFIG` holds overrides only. Change the file when a document changes a bridge, a token or a route, and deploy. Their values come from these sources:
 
 | Value | Source |
 | --- | --- |
@@ -177,7 +178,7 @@ The `RELAY_CONFIG` of the committed `wrangler.jsonc` has `allowedCalls` for each
 
 Each chain has the three recovery calls of a locked Epoch deposit and `register` (see Known limits). An Agglayer rule names the tokens of the document and the native coin only, so a chain whose document has a `tokenApiUrl` does not relay a deposit of another token.
 
-A Cloudflare variable can have 5 KB at most, and the committed value has about 21 KB (about 13 KB for the mainnet chains, and 4.5 KB for Ethereum alone). `wrangler dev` does not apply the limit. A deploy does, so the `EVM_RELAY_CONFIG` of a deployment cannot hold these rules for more than one or two chains.
+The release check (`prepare-deployment.mjs`) refuses a variable of more than 5 KB, and a served chain that has no default rules and no `allowedCalls` or `allowedTargets` entry. `wrangler dev` does not apply the 5 KB limit; a deploy does.
 
 Known limits:
 
@@ -469,7 +470,7 @@ All amounts are decimal strings in token base units. Addresses and hashes are lo
 
 - The wallet signs with `batchNonce = batchNonceOf(sequence)`.
 - `feeTokens` lists the tokens that the chain takes a fee in, in `deduct` mode: the zero address (the native coin) first, then the `feeTokens` of the config in config order. The fee itself comes from `POST /v1/quote`. In `sponsor` mode `feeTokens` is `[]` and `feeRecipient` is `null`, whatever the config holds.
-- `allowedTargets` is the chain's list, else the distinct targets of its `allowedCalls` in rule order, or `null` when a call can go to any address. The wallet can check its calls against it before it signs. The answer does not have the call rules: `POST /v1/relay` and `POST /v1/quote` apply them.
+- `allowedTargets` is the chain's list, else the distinct targets of its call rules (its `allowedCalls`, else its default rules) in rule order. It is empty for a chain with no rules, which relays no call. `null` is kept in the shape for older Workers, which relayed any call on a chain without a list. The wallet can check its calls against it before it signs. The answer does not have the call rules: `POST /v1/relay` and `POST /v1/quote` apply them.
 - `balances` has one entry for each token of the `tokens` query, in query order, and is `[]` without `tokens`. The tokens need not be fee tokens.
 - Errors: `invalid_request` for a bad `chainId` or `address`, for the relayer's own address, and for a bad `tokens` value: an empty value, a value that is not an address, a token that occurs two times (in any case), more than 16 tokens, or a second `tokens` parameter. `unsupported_chain` for a chain that the Worker does not serve (it has no `RPC_URL_<chainId>`).
 
@@ -609,6 +610,8 @@ The workflow sets `DEPLOYMENT_REVISION` to the deployed commit. The RPC URLs are
 - `EVM_RELAY_URL` is `https:` with no credentials, query, fragment or trailing slash;
 - `EVM_RELAY_RPC_URLS` is a JSON object that names at least one chain, each key a decimal chain id and each value an `https:` URL;
 - `EVM_RELAY_CONFIG` is a JSON object, and the Worker's own `parseConfig` (`src/config.ts`) accepts it with the gas mode, the origins and the `RPC_URL_<chainId>` keys of `EVM_RELAY_RPC_URLS`. esbuild bundles that parse in memory, so the deploy refuses a config that the live Worker would refuse, for example a `deduct` config without `nativePrice` for a chain of `EVM_RELAY_RPC_URLS`, a config that still has the old `fees` table, a price symbol that is neither `usd` nor a 5 to 20 character `A-Z0-9` market symbol ending in `USDT` or `USDC`, or the zero address in `feeTokens`. The check cannot know whether a price source knows a symbol: the Worker logs an unknown symbol at the first fee that needs it;
+- no Worker variable has more than 5 KB (5120 bytes), the limit of Cloudflare;
+- each chain of `EVM_RELAY_RPC_URLS` has call rules (default rules in `src/default-call-rules.json`, or an `allowedCalls` entry) or an `allowedTargets` entry. The Worker would serve a chain without them and relay no call there;
 - each key of the `chains` of `EVM_RELAY_CONFIG` is a chain of `EVM_RELAY_RPC_URLS`. The Worker would ignore an entry for a chain that it does not serve, but such a key is often a mistake, and then the chain that the entry is for gets no price, no fee token and no target list;
 - `wrangler.jsonc` has the two rate limit bindings (60 and 10 per 60 seconds, two namespaces) and binds `RELAY_SENDER` to `RelaySenderObject` with its SQLite migration.
 
@@ -653,12 +656,9 @@ Each Sender stores the address of the relayer key with `next_nonce`. When a subm
 
 A batch that a wallet signed for the old executor is refused after the change, because the batch names its executor. The wallet reads the account again and signs for the new executor.
 
-### Perps Burner CCTP Targets (Arbitrum)
+### Hyperliquid funding is not relayed
 
-Perps burner EOAs use the same Uniswap Calibur EIP-7702 delegate + Arbitrum `deduct` mode as deposit addresses, with zero Arbitrum ETH or HYPE required. When configuring `allowedTargets` for Arbitrum (`chainId` `42161` mainnet or `421614` Arbitrum Sepolia), include:
-
-- Arbitrum USDC (mainnet `0xaf88d065e77c8cc2239327c5edb3a432268e5831`, or Hyperliquid Testnet `USDC2` `0x1baabb04529d43a73232b713c0fe471f7c7334d5` on `421614`) for ERC-20 `approve`.
-- Circle `TokenMessengerWithFees` for `depositForBurnWithHookAndFees` forwarding either to Hyperliquid's Arbitrum CCTP forwarder (deposits) or to Miden `xReserve` via the configured executor (Close-Only safe withdrawals).
+The relay is for a bridge-in to Miden only. The default call rules of Arbitrum (`42161` and `421614`) allow the Circle CCTP burn to Miden through the executor, and do not allow the Hyperliquid funding of the Perps and Predictions burner addresses: `depositForBurnWithHookAndFees` to Hyperliquid's Arbitrum CCTP forwarder with the `hypercore-deposit` hook, and the `USDC2` token of Hyperliquid Testnet on `421614`. The relay refuses these calls with `target_not_allowed`. Do not add rules for them to `src/default-call-rules.json`. To relay them on a deployment that needs them, give that chain an `allowedTargets` entry in `EVM_RELAY_CONFIG`, which replaces its call rules with a target list and so removes the calldata checks of that chain.
 
 ### Read the `relayer_unfunded` log
 

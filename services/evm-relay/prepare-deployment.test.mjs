@@ -5,6 +5,7 @@ import { before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import {
+  MAX_VARIABLE_BYTES,
   REQUIRED_SETTINGS,
   checkGasMode,
   configChainIds,
@@ -206,6 +207,33 @@ test('refuses the old fixed fee table and a bad price symbol of a deduct config'
   }
 });
 
+test('refuses a Worker variable of more than 5 KB, which Cloudflare refuses at deploy', () => {
+  // 128 target addresses of 42 characters make the config more than 5 KB.
+  const targets = Array.from({ length: 128 }, (_, index) => `0x${(index + 1).toString(16).padStart(40, '0')}`);
+  const large = relayConfig({ 8453: chain({ allowedTargets: targets }) });
+  assert.ok(Buffer.byteLength(large) > MAX_VARIABLE_BYTES);
+  refuses(
+    { EVM_RELAY_CONFIG: large },
+    /^The Worker variable RELAY_CONFIG has \d+ bytes; Cloudflare takes at most 5120$/
+  );
+});
+
+test('passes a served chain with no entry when the Worker has default call rules for it', () => {
+  const release = validateRelease(env({ EVM_RELAY_CONFIG: JSON.stringify({ calibur: CALIBUR }) }), worker);
+  assert.deepEqual(release.chainIds, ['8453']);
+});
+
+test('refuses a served chain with no call rules and no target list: the Worker would relay no call there', () => {
+  // 10 (Optimism) is not in src/default-call-rules.json.
+  refuses(
+    {
+      EVM_RELAY_RPC_URLS: JSON.stringify({ 8453: RPC_URL, 10: RPC_URL }),
+      EVM_RELAY_CONFIG: relayConfig({ 8453: chain() })
+    },
+    /^Chain 10 has no call rules: add them to src\/default-call-rules\.json, or give the chain allowedCalls or allowedTargets in EVM_RELAY_CONFIG$/
+  );
+});
+
 test('turns the RPC URL object into one RPC_URL secret per served chain', () => {
   assert.deepEqual(rpcSecrets(JSON.stringify({ 1: 'https://one.example', 8453: 'https://base.example/key' })), {
     secrets: { RPC_URL_8453: 'https://base.example/key', RPC_URL_1: 'https://one.example' },
@@ -266,22 +294,17 @@ test('renders the committed config with an absolute entry and the release variab
   assert.deepEqual(rendered.durable_objects, committed.durable_objects);
   assert.deepEqual(rendered.migrations, committed.migrations);
   assert.equal(rendered.name, committed.name);
-  // The committed object keeps its defaults: the one Calibur pin, with the hash of the Uniswap Calibur runtime code,
-  // and the call rules of each chain. It has no fee recipient, no price and no target list.
-  const relayConfig = JSON.parse(committed.vars.RELAY_CONFIG);
-  assert.deepEqual(Object.keys(relayConfig), ['calibur', 'chains']);
-  assert.deepEqual(relayConfig.calibur, {
-    address: '0x000000009b1d0af20d8c6d0a44e162d11f9b8f00',
-    runtimeHash: '0x7fa1bd2edb51499cb83a324acd9d0f35b31774cf8894e26fc13ac0474f4f57a4',
-    domainName: 'Calibur',
-    domainVersion: '1.0.0'
+  // The committed object keeps its defaults: the one Calibur pin, with the hash of the Uniswap Calibur runtime code.
+  // The call rules are in the Worker source (src/default-call-rules.json), so the variable stays under 5 KB.
+  assert.deepEqual(JSON.parse(committed.vars.RELAY_CONFIG), {
+    calibur: {
+      address: '0x000000009b1d0af20d8c6d0a44e162d11f9b8f00',
+      runtimeHash: '0x7fa1bd2edb51499cb83a324acd9d0f35b31774cf8894e26fc13ac0474f4f57a4',
+      domainName: 'Calibur',
+      domainVersion: '1.0.0'
+    }
   });
-  const entries = Object.values(relayConfig.chains);
-  assert.ok(entries.length > 0);
-  for (const entry of entries) {
-    assert.deepEqual(Object.keys(entry), ['allowedCalls']);
-    assert.ok(entry.allowedCalls.length > 0);
-  }
+  for (const value of Object.values(committed.vars)) assert.ok(Buffer.byteLength(value) <= MAX_VARIABLE_BYTES);
   assert.doesNotThrow(() =>
     worker.parseConfig({
       GAS_MODE: committed.vars.GAS_MODE,

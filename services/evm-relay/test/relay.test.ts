@@ -68,7 +68,7 @@ const OTHER_TOKEN: Hex = `0x${'bb'.repeat(20)}`;
 
 /** The chains that the tests serve: each one has an RPC URL. */
 const CHAINS = [8453, 1];
-/** Chain 8453 allows any target. */
+/** Chain 8453 allows the test targets (`TEST_TARGETS` of the harness): the bridge target and USDC. */
 const OPEN_CONFIG = relayConfigOf({ '8453': chainEntry(), '1': chainEntry() });
 /** Chain 8453 allows only the bridge target and USDC. */
 const TARGETED_CONFIG = relayConfigOf({ '8453': chainEntry({ allowedTargets: [TARGET, USDC] }), '1': chainEntry() });
@@ -315,7 +315,12 @@ describe('POST /v1/relay', () => {
     const { body } = await signed({
       calls: [BRIDGE_CALL, buildFeeCall({ ...NATIVE_FEE_VALUES, recipient: STRANGER })]
     });
-    expect((await post(harnessFor(), body)).status).toBe(200);
+    // The fee-shaped call goes to STRANGER: the target list must allow it, because sponsor mode does not exempt it.
+    const config = relayConfigOf({
+      '8453': chainEntry({ allowedTargets: [TARGET, USDC, STRANGER] }),
+      '1': chainEntry()
+    });
+    expect((await post(harnessFor('sponsor', config), body)).status).toBe(200);
   });
 
   it('refuses a batch that carries a quote in sponsor mode with fee_not_needed before the chain read', async () => {
@@ -559,6 +564,34 @@ describe('POST /v1/relay allowed targets', () => {
   ])('refuses in deduct mode %s to another target', async (_name, calls) => {
     const harness = harnessFor('deduct', TARGETED_CONFIG);
     expect(await outcomeOf(harness, (await signed({ calls })).body)).toEqual(refused(400, 'target_not_allowed'));
+  });
+});
+
+describe('POST /v1/relay fail closed', () => {
+  it('refuses every batch on a served chain with no entry and no default call rule', async () => {
+    // 10 (Optimism) is not in default-call-rules.json.
+    const harness = createHarness({ relayConfig: relayConfigOf(), chains: [10] });
+    // The call check comes before the signature check, so the signature of chain 8453 does not matter here.
+    const { body } = await signed();
+    const response = await post(harness, { ...body, chainId: 10 });
+    expect(response.status).toBe(400);
+    expect(await bodyOf(response)).toMatchObject({
+      error: 'target_not_allowed',
+      message: 'The chain has no allowed call.'
+    });
+    expect(harness.reader.relayCalls).toHaveLength(0);
+  });
+
+  it('applies the default call rules to a served chain with no entry', async () => {
+    // 8453 (Base) has default rules, and they do not allow the test bridge.
+    const harness = createHarness({ relayConfig: relayConfigOf(), chains: [8453] });
+    const response = await post(harness, (await signed()).body);
+    expect(response.status).toBe(400);
+    expect(await bodyOf(response)).toMatchObject({
+      error: 'target_not_allowed',
+      message: 'A call is not an allowed call of the chain.'
+    });
+    expect(harness.reader.relayCalls).toHaveLength(0);
   });
 });
 

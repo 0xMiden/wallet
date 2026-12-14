@@ -3,7 +3,7 @@
  */
 import { describe, expect, it } from '@jest/globals';
 
-import { ConfigError, DEFAULT_FEE_TOKENS, DEFAULT_NATIVE_PRICES, parseConfig } from '../src/config';
+import { ConfigError, DEFAULT_CALL_RULES, DEFAULT_FEE_TOKENS, DEFAULT_NATIVE_PRICES, parseConfig } from '../src/config';
 import { relayerAddress } from '../src/secrets';
 import type { Env } from '../src/types';
 
@@ -103,7 +103,28 @@ describe('parseConfig', () => {
         bytes: [{ at: 4, length: 32, oneOf: [`0x${'00'.repeat(31)}4d`] }]
       }
     ]);
+    // The entry of chain 1 replaces its default rules. Chain 8453 has no entry, so it takes its default rules.
+    expect(parsed.chains.get(8453)?.allowedCalls).toEqual(DEFAULT_CALL_RULES.get(8453));
+  });
+
+  it('gives a chain whose entry has allowedTargets no call rule, also when the chain has default rules', () => {
+    const parsed = parseConfig(env({ '8453': entry({ allowedTargets: [TARGET] }) }, 'sponsor', ['8453']));
+    expect(parsed.chains.get(8453)?.allowedTargets).toEqual([`0x${'2a'.repeat(20)}`]);
     expect(parsed.chains.get(8453)?.allowedCalls).toBeNull();
+  });
+
+  it('fails closed: a served chain with no entry and no default rule gets an empty rule list', () => {
+    const parsed = parseConfig(env({ '10': entry() }, 'sponsor', ['10', '999']));
+    expect(parsed.chains.get(10)?.allowedTargets).toBeNull();
+    expect(parsed.chains.get(10)?.allowedCalls).toEqual([]);
+    expect(parsed.chains.get(999)?.allowedCalls).toEqual([]);
+  });
+
+  it('has default call rules for each chain of the wallet-config documents', () => {
+    expect([...DEFAULT_CALL_RULES.keys()].sort((left, right) => left - right)).toEqual([
+      1, 137, 4663, 5042, 8453, 42161, 84532, 421614, 5042002, 11155111
+    ]);
+    for (const rules of DEFAULT_CALL_RULES.values()) expect(rules.length).toBeGreaterThan(0);
   });
 
   it('serves exactly the chains with an RPC_URL_ secret, in chain id order', () => {

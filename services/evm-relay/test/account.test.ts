@@ -8,6 +8,7 @@ import {
   NATIVE,
   TARGET,
   TEST_EXECUTOR,
+  TEST_TARGETS,
   USDC,
   bodyOf,
   chainEntry,
@@ -17,7 +18,9 @@ import {
   send,
   type Harness
 } from './harness';
+import { targetsOf } from '../src/call-rules';
 import { ChainIntegrityError, RpcUnavailableError } from '../src/chain';
+import { DEFAULT_CALL_RULES } from '../src/config';
 
 const ADDRESS = `0x${'12'.repeat(20)}`;
 const MIXED_CASE_ADDRESS = `0x${'1A'.repeat(20)}`;
@@ -64,7 +67,7 @@ describe('GET /v1/account', () => {
       salt: SALT,
       sequence: '9',
       feeTokens: [],
-      allowedTargets: null,
+      allowedTargets: [...TEST_TARGETS],
       balances: [
         { token: USDC, balance: '2500000' },
         { token: NATIVE, balance: '100' }
@@ -126,13 +129,20 @@ describe('GET /v1/account', () => {
     expect(body).not.toHaveProperty('allowedCalls');
   });
 
-  it('serves a chain that has an RPC URL and no chains entry, with no target list and no fee', async () => {
+  it('answers the targets of the default call rules for a chain with no chains entry', async () => {
+    const harness = createHarness({ relayConfig: relayConfigOf(), chains: [8453] });
+    const body = await bodyOf(await send(harness, accountPath('8453', ADDRESS)));
+    expect(body.allowedTargets).toEqual(targetsOf(DEFAULT_CALL_RULES.get(8453) ?? []));
+  });
+
+  it('serves a chain that has an RPC URL, no chains entry and no default rule, with no target and no fee', async () => {
+    // 10 is not in default-call-rules.json: the chain relays no call, so the wallet can refuse each batch before it signs.
     const harness = createHarness({ relayConfig: relayConfigOf(), chains: [10] });
     const response = await send(harness, accountPath('10', ADDRESS));
     expect(response.status).toBe(200);
     const body = await bodyOf(response);
     expect(body.chainId).toBe(10);
-    expect(body.allowedTargets).toBeNull();
+    expect(body.allowedTargets).toEqual([]);
     expect(body.feeTokens).toEqual([]);
     expect(harness.reader.calls).toEqual([{ chainId: 10, address: ADDRESS, tokens: [] }]);
   });

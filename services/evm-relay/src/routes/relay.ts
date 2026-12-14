@@ -209,10 +209,14 @@ async function checkQuote(relayer: Hex, request: RelayRequest, fee: RelayFee | n
 
 /**
  * The target rule and the call rule of the chain. When the chain has `allowedTargets`, every call must go to one of
- * them. When it has `allowedCalls`, every call must match one of its rules. POST /v1/quote uses it too.
+ * them. When it has `allowedCalls`, every call must match one of its rules. A chain with an empty rule list refuses
+ * every batch (fail closed). POST /v1/quote uses it too.
  */
 export function checkAllowedCalls(chain: ChainConfig, calls: readonly BatchCall[]): void {
   const { allowedTargets, allowedCalls } = chain;
+  if (allowedCalls !== null && allowedCalls.length === 0) {
+    throw new ApiError(400, 'target_not_allowed', 'The chain has no allowed call.');
+  }
   if (allowedTargets !== null && calls.some(call => !allowedTargets.includes(`0x${call.to.slice(2).toLowerCase()}`))) {
     throw new ApiError(400, 'target_not_allowed', 'A call goes to an address that the chain does not allow.');
   }
