@@ -3089,20 +3089,142 @@ describe('recipient history evidence', () => {
       })
     );
 
-    await expect(checkpoints.get('history')).resolves.toEqual({ id: 'history', complete: true });
+    await expect(checkpoints.get('history')).resolves.toEqual({ id: 'history', complete: true, version: 2 });
   });
 
   it('cleans a finished checkpoint without reading an empty page', async () => {
     const checkpoints = db.table(Table.RecipientHistory);
-    await checkpoints.put({ id: 'history', complete: true, lastId: 'previous-history-row' });
+    await checkpoints.put({ id: 'history', complete: true, version: 2, lastId: 'previous-history-row' });
     const bulkGet = jest.spyOn(transactions, 'bulkGet');
     try {
       await prepareRecipientHistory();
-      await expect(checkpoints.get('history')).resolves.toEqual({ id: 'history', complete: true });
+      await expect(checkpoints.get('history')).resolves.toEqual({ id: 'history', complete: true, version: 2 });
       expect(bulkGet).not.toHaveBeenCalled();
     } finally {
       bulkGet.mockRestore();
       await checkpoints.delete('history');
+    }
+  });
+
+  it('re-scans pre-upgrade rows when an unversioned complete checkpoint lacks the current version', async () => {
+    const checkpoints = db.table(Table.RecipientHistory);
+    const refundedDest = '0x0000000000000000000000000000000000000098';
+    await transactions.clear();
+    await db.open();
+    await checkpoints.put({ id: 'history', complete: true });
+
+    const putRawRow = (row: Record<string, unknown>) =>
+      new Promise<void>((resolve, reject) => {
+        const tx = db.backendDB().transaction(Table.Transactions, 'readwrite');
+        tx.objectStore(Table.Transactions).put(row);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+
+    try {
+      await putRawRow({
+        id: 'stale-refunded-1click',
+        accountId: sender,
+        type: 'bridged-send',
+        displayIcon: 'SEND',
+        secondaryAccountId: 'mm1deposit',
+        initiatedAt: 1,
+        completedAt: 2,
+        status: ITransactionStatus.Completed,
+        recipientEvidence: [sender, refundedDest],
+        extraInputs: {
+          provider: 'near-intents',
+          destinationAddress: refundedDest,
+          destinationNetwork: 1,
+          oneClick: {
+            direction: 'miden-to-evm',
+            phase: 'refunded',
+            providerStatus: 'REFUNDED',
+            request: { recipient: refundedDest }
+          }
+        }
+      });
+      await putRawRow({
+        id: 'stale-uppercase-miden',
+        accountId: 'MTST1UPPERCASE',
+        type: 'send',
+        displayIcon: 'SEND',
+        secondaryAccountId: 'MTST1UPPERRECIP',
+        initiatedAt: 3,
+        completedAt: 4,
+        status: ITransactionStatus.Completed,
+        recipientEvidence: ['MTST1UPPERCASE', 'MTST1UPPERRECIP']
+      });
+
+      await expect(hasSentToRecipient(sender, refundedDest)).resolves.toBe(false);
+      await expect(hasSentToRecipient('mtst1uppercase', 'mtst1upperrecip')).resolves.toBe(true);
+      expect((await transactions.get('stale-refunded-1click'))?.recipientEvidence).toBeUndefined();
+      expect((await transactions.get('stale-uppercase-miden'))?.recipientEvidence).toEqual([
+        'mtst1uppercase',
+        'mtst1upperrecip'
+      ]);
+      await expect(checkpoints.get('history')).resolves.toEqual({ id: 'history', complete: true, version: 2 });
+    } finally {
+      await checkpoints.delete('history');
+      await transactions.clear();
+    }
+  });
+
+  it('ignores an older-version lastId, upgrades empty unversioned history, and preserves concurrent replacement during rescan', async () => {
+    const checkpoints = db.table(Table.RecipientHistory);
+    await transactions.clear();
+    await db.open();
+
+    try {
+      // Empty unversioned complete checkpoint still advances to version 2.
+      await checkpoints.put({ id: 'history', complete: true });
+      await prepareRecipientHistory();
+      await expect(checkpoints.get('history')).resolves.toEqual({ id: 'history', complete: true, version: 2 });
+
+      // Partial unversioned checkpoint ignores prior lastId so earlier rows are scanned.
+      await transactions.add({
+        id: '0-early-row',
+        accountId: sender,
+        type: 'send',
+        displayIcon: 'SEND',
+        secondaryAccountId: '0x0000000000000000000000000000000000000007',
+        initiatedAt: 1,
+        status: ITransactionStatus.Completed
+      });
+      await checkpoints.put({ id: 'history', complete: false, lastId: 'z-later-id' });
+      await expect(hasSentToRecipient(sender, '0x0000000000000000000000000000000000000007')).resolves.toBe(true);
+
+      // Concurrent replaceTransactionHistory during an unversioned rescan (complete stays true, version changes) wins.
+      await transactions.clear();
+      await transactions.add({
+        id: 'rescan-row',
+        accountId: sender,
+        type: 'consume',
+        displayIcon: 'RECEIVE',
+        initiatedAt: 2,
+        status: ITransactionStatus.Completed
+      });
+      await checkpoints.put({ id: 'history', complete: true });
+      const origTx = db.transaction.bind(db);
+      let replaced = false;
+      const spy = jest.spyOn(db, 'transaction').mockImplementation((mode, ...args) => {
+        if (mode !== 'rw' || replaced) return Reflect.apply(origTx, db, [mode, ...args]);
+        replaced = true;
+        return Dexie.Promise.resolve(replaceTransactionHistory()).then(() =>
+          Reflect.apply(origTx, db, [mode, ...args])
+        );
+      });
+      try {
+        await prepareRecipientHistory();
+        expect(replaced).toBe(true);
+        await expect(transactions.count()).resolves.toBe(0);
+        await expect(checkpoints.get('history')).resolves.toEqual({ id: 'history', complete: true, version: 2 });
+      } finally {
+        spy.mockRestore();
+      }
+    } finally {
+      await checkpoints.delete('history');
+      await transactions.clear();
     }
   });
 
@@ -3178,9 +3300,9 @@ describe('recipient history evidence', () => {
     try {
       await prepareRecipientHistory();
       expect(replaced).toBe(true);
-      await expect(checkpoints.get('history')).resolves.toEqual({ id: 'history', complete: true });
+      await expect(checkpoints.get('history')).resolves.toEqual({ id: 'history', complete: true, version: 2 });
       await expect(transactions.count()).resolves.toBe(0);
-      expect(put.mock.calls.map(([row]) => row)).toEqual([{ id: 'history', complete: true }]);
+      expect(put.mock.calls.map(([row]) => row)).toEqual([{ id: 'history', complete: true, version: 2 }]);
     } finally {
       spy.mockRestore();
       put.mockRestore();

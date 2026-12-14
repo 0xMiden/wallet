@@ -352,7 +352,7 @@ describe('transactions upgrades', () => {
 
       await expect(repo!.hasSentToRecipient(sender, recipient)).resolves.toBe(true);
       const progress = await repo!.db.table(repo!.Table.RecipientHistory).get('history');
-      expect(progress).toEqual({ id: 'history', complete: true });
+      expect(progress).toEqual({ id: 'history', complete: true, version: 2 });
     } finally {
       spy.mockRestore();
       legacy.close();
@@ -405,5 +405,70 @@ describe('transactions upgrades', () => {
 
     repo!.db.close();
     await Dexie.delete(DB_NAME);
+  });
+
+  it('re-indexes stale recipientEvidence from an unversioned checkpoint on upgrade without rewriting blobs in db.open()', async () => {
+    await Dexie.delete(DB_NAME);
+    let repo: typeof import('./repo');
+    jest.isolateModules(() => {
+      repo = require('./repo');
+    });
+
+    const refundedDest = '0x0000000000000000000000000000000000000098';
+    const legacy = new Dexie(DB_NAME);
+    legacy.version(3.9).stores({
+      transactions:
+        'id,accountId,transactionId,initiatedAt,completedAt,noteId,*noteIds,noteDelivery,extraInputs.destinationAddress,extraInputs.swapOrderTxId,spendingLimitAuthorizationId,type,[badgeNetwork+status+type],[badgeNetwork+status+type+badgeEvidenceRevision],[recoveredBadgeNetwork+status+type+badgeEvidenceRevision],status,[status+type],[status+completedAt],*heldNoteIds,recipientEvidence,recipientEvidencePending',
+      spendingLimits: 'accountId,revision',
+      portfolioObservations:
+        '[accountId+network+rpcUrl+currency+bucket],[accountId+network+rpcUrl+currency+capturedAt]',
+      positionEvents: '++seq,&key,txId,[accountId+network+faucetId+seq],[accountId+network+eventAt]',
+      recipientHistory: 'id',
+      perpsTransfers: repo!.PERPS_TRANSFERS_V3_8_STORE,
+      predictionsTransfers: repo!.PREDICTIONS_TRANSFERS_V3_9_STORE
+    });
+    await legacy.open();
+    await legacy.table('recipientHistory').put({ id: 'history', complete: true });
+    await legacy.table('transactions').put({
+      ...bigRow('stale-v51', 'bridged-send'),
+      accountId: 'mtst1sender',
+      secondaryAccountId: 'mm1deposit',
+      status: 2,
+      recipientEvidence: ['mtst1sender', refundedDest],
+      extraInputs: {
+        provider: 'near-intents',
+        destinationAddress: refundedDest,
+        destinationNetwork: 1,
+        oneClick: {
+          direction: 'miden-to-evm',
+          phase: 'refunded',
+          providerStatus: 'REFUNDED',
+          request: { recipient: refundedDest }
+        }
+      }
+    });
+    legacy.close();
+
+    const writtenDuringOpen: string[] = [];
+    repo!.transactions.hook('updating', (_mods, primKey) => {
+      writtenDuringOpen.push(String(primKey));
+    });
+    try {
+      await repo!.db.open();
+      expect(repo!.db.verno).toBe(5.1);
+      expect(writtenDuringOpen).toEqual([]);
+
+      await expect(repo!.hasSentToRecipient('mtst1sender', refundedDest)).resolves.toBe(false);
+      expect((await repo!.transactions.get('stale-v51'))?.recipientEvidence).toBeUndefined();
+      expect(await repo!.db.table(repo!.Table.RecipientHistory).get('history')).toEqual({
+        id: 'history',
+        complete: true,
+        version: 2
+      });
+    } finally {
+      legacy.close();
+      repo!.db.close();
+      await Dexie.delete(DB_NAME);
+    }
   });
 });
