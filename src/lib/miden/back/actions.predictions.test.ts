@@ -303,6 +303,25 @@ describe('Actions Predictions policy & lock integration', () => {
       }
     );
 
+    const platformCredential = { credentialId: 'AQIDBA', prfSecret: 'B'.repeat(43) };
+    mockVault.signPredictionsUserAction.mockResolvedValueOnce(userRes);
+    await Actions.predictionsSignUserAction(TEST_ACC_PUB, 0, userAction, {
+      platformCredential
+    });
+    expect(mockVault.signPredictionsUserAction).toHaveBeenLastCalledWith(
+      TEST_ACC_PUB,
+      0,
+      'mainnet',
+      expect.objectContaining({ type: 'spotSend' }),
+      {
+        closeOnly: false,
+        spotUsdcTokenId: TEST_SPOT_USDC_ID,
+        allowedBuilder: TEST_BUILDER,
+        maxBuilderFeeBps: 5,
+        platformCredential
+      }
+    );
+
     mockEligibilityResult = { allowed: false, reason: 'geo' };
     try {
       await expect(Actions.predictionsCreateBurner(TEST_ACC_PUB, 'New')).rejects.toThrow(

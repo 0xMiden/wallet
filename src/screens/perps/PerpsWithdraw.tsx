@@ -6,15 +6,16 @@ import { useTranslation } from 'react-i18next';
 import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
 import { useHardwareProtector } from 'app/hooks/useHardwareProtector';
 import { Icon, IconName } from 'app/icons/v2';
+import { AmountInput } from 'components/AmountInput';
 import { Button, ButtonVariant, Card, ErrorLine, Notice, WaveDots } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
+import { WalletUnlockAuthSheet, type WalletUnlockAuthResult } from 'components/WalletUnlockAuthSheet';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { PERPS_HYPERCORE_ACTIVATION_FEE_USD, PERPS_WITHDRAW3_MIN_USD } from 'lib/perps/config';
 import { selectPerpsFundingAdapter } from 'lib/perps/funding/adapter';
 import { buildDefaultPerpsFundingAdapters } from 'lib/perps/funding/default-adapters';
 import { usePerpsStore } from 'lib/perps/store';
 import { runTrackedPerpsTransfer } from 'lib/perps/use-perps-exposure-bootstrap';
-import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from 'lib/ui/drawer';
 import { goBack } from 'lib/woozie';
 
 import { formatNegativeUsd } from './formatters';
@@ -49,7 +50,6 @@ export const PerpsWithdraw: FC = () => {
   const [submitting, setSubmitting] = useState(false);
   const [transferringSpot, setTransferringSpot] = useState(false);
   const [authRequestKey, setAuthRequestKey] = useState<string | null>(null);
-  const [password, setPassword] = useState('');
 
   const adapters = useMemo(
     () => (exchangeClient && infoClient ? buildDefaultPerpsFundingAdapters({ exchangeClient, infoClient }) : []),
@@ -125,12 +125,11 @@ export const PerpsWithdraw: FC = () => {
   const authOpen = authRequestKey !== null && authRequestKey === requestKey && withdrawReady;
   if (authRequestKey !== null && !authOpen) {
     setAuthRequestKey(null);
-    setPassword('');
   }
 
   const activeSubmitError = submitError && submitError.key === requestKey ? submitError.message : null;
 
-  const executeWithdrawWithCredential = async (credential?: string) => {
+  const executeWithdrawWithAuth = async (auth: WalletUnlockAuthResult = {}) => {
     if (!withdrawReady || submitting) return;
     setSubmitting(true);
     setSubmitError(null);
@@ -143,15 +142,14 @@ export const PerpsWithdraw: FC = () => {
           burnerAddress: activeBurner.address,
           amountUsd: amountUsd.trim(),
           slippageBps,
-          credential
+          credential: auth.credential,
+          ...(auth.platformCredential !== undefined ? { platformCredential: auth.platformCredential } : {})
         })
       );
-      setPassword('');
       setAuthRequestKey(null);
       await refreshSnapshot(activeBurner.index);
       goBack();
     } catch {
-      setPassword('');
       setSubmitError({ key: requestKey, message: t('perpsWithdrawFailed') });
     } finally {
       setSubmitting(false);
@@ -161,7 +159,7 @@ export const PerpsWithdraw: FC = () => {
   const handlePrimaryWithdrawClick = () => {
     if (!withdrawReady || submitting) return;
     if (hasHardwareProtector) {
-      void executeWithdrawWithCredential(undefined);
+      void executeWithdrawWithAuth();
       return;
     }
     setSubmitError(null);
@@ -211,24 +209,28 @@ export const PerpsWithdraw: FC = () => {
         {t('perpsWithdrawFeeNotice')}
       </Notice>
 
-      <label className="flex flex-col gap-1">
-        <div className="flex items-center justify-between text-caption text-muted">
-          <span>{t('perpsWithdrawAmountLabel')}</span>
-          <span className="tabular-nums">
-            {t('perpsAvailableMargin', {
-              amount: formatUsdDisplay(withdrawableStr)
-            })}
-          </span>
-        </div>
-        <input
-          type="text"
-          inputMode="decimal"
+      <Card surface="fill" padding="tile" className="border border-hairline">
+        <AmountInput
           value={amountUsd}
+          preservePrecision
+          decimalsLimit={6}
+          prefix="$"
+          accent="perps"
+          label={
+            <div className="flex items-center justify-between text-caption text-muted">
+              <span>{t('perpsWithdrawAmountLabel')}</span>
+              <span className="tabular-nums">
+                {t('perpsAvailableMargin', {
+                  amount: formatUsdDisplay(withdrawableStr)
+                })}
+              </span>
+            </div>
+          }
+          aria-label={t('perpsWithdrawAmountLabel')}
           data-testid="perps-withdraw-amount"
-          onChange={e => setAmountUsd(e.target.value)}
-          className="h-11 rounded-xl border border-hairline bg-fill px-3 text-value text-ink tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-accent-perps"
+          onValueChange={value => setAmountUsd(value ?? '')}
         />
-      </label>
+      </Card>
 
       {belowMin && (
         <ErrorLine errorId="perpsWithdrawFailed">{t('perpsWithdrawMinError', { min: minWithdrawUsd })}</ErrorLine>
@@ -289,53 +291,25 @@ export const PerpsWithdraw: FC = () => {
         />
       )}
 
-      <Drawer
+      <WalletUnlockAuthSheet
         open={authOpen}
         onOpenChange={next => {
           if (!next) {
             setAuthRequestKey(null);
-            setPassword('');
           }
         }}
+        title={t('perpsWithdrawTitle')}
+        subtitle={t('authReasonPerpsWithdraw')}
+        accent="perps"
+        submitting={submitting}
+        error={activeSubmitError}
+        errorId="perpsWithdrawFailed"
+        onConfirm={executeWithdrawWithAuth}
+        passwordTestId="perps-withdraw-password"
+        confirmTestId="perps-withdraw-auth-confirm"
+        passkeyTestId="perps-withdraw-passkey-confirm"
         screenKey="perps-withdraw-auth"
-      >
-        <DrawerContent>
-          <DrawerHeader>
-            <DrawerTitle>{t('perpsWithdrawTitle')}</DrawerTitle>
-          </DrawerHeader>
-          <form
-            className="flex flex-col gap-3 px-4 pb-6"
-            onSubmit={e => {
-              e.preventDefault();
-              if (authOpen && password.length > 0 && !submitting) {
-                void executeWithdrawWithCredential(password);
-              }
-            }}
-          >
-            <p className="text-body-sm text-muted">{t('authReasonPerpsWithdraw')}</p>
-            <input
-              type="password"
-              autoComplete="current-password"
-              aria-label={t('password')}
-              placeholder={t('password')}
-              value={password}
-              disabled={submitting}
-              onChange={e => setPassword(e.target.value)}
-              data-testid="perps-withdraw-password"
-              className="h-11 rounded-xl border border-hairline bg-fill px-3 text-body text-ink outline-none focus-visible:ring-2 focus-visible:ring-accent-perps"
-            />
-            <ErrorLine errorId="perpsWithdrawFailed">{activeSubmitError}</ErrorLine>
-            <Button
-              type="submit"
-              accent="perps"
-              title={t('continue')}
-              isLoading={submitting}
-              disabled={!authOpen || password.length === 0 || submitting}
-              data-testid="perps-withdraw-auth-confirm"
-            />
-          </form>
-        </DrawerContent>
-      </Drawer>
+      />
     </SubPageLayout>
   );
 };

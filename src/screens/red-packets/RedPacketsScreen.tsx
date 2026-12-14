@@ -5,10 +5,14 @@ import { useTranslation } from 'react-i18next';
 import useNativeFeeFaucetId from 'app/hooks/useNativeFeeFaucetId';
 import { Icon, IconName } from 'app/icons/v2';
 import { usePageActive } from 'app/layouts/page-active';
+import { TokenLogo } from 'components/TokenLogo';
 import { Button, ButtonVariant } from 'components/ui/Button';
 import { Card } from 'components/ui/Card';
+import { EmptyState } from 'components/ui/EmptyState';
 import { Notice } from 'components/ui/Notice';
-import { SegmentedControl } from 'components/ui/SegmentedControl';
+import { Pill, type PillTone } from 'components/ui/Pill';
+import { ProgressMeter } from 'components/ui/ProgressMeter';
+import { Skeleton } from 'components/ui/Skeleton';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { TokenAmount } from 'components/ui/TokenAmount';
 import { subscribeToLiveQuery } from 'lib/dexie-live-query';
@@ -35,7 +39,30 @@ import {
   resolvePacketRecordAmountDisplay,
   summarizePacketProgress
 } from './format';
+import { RedPacketOpening } from './RedPacketOpening';
 import { ShareRedPacketSheet } from './ShareRedPacketSheet';
+
+function packetActionRank(
+  packet: IClaimPacketRecord,
+  network: ClaimPacketNetwork | undefined,
+  currentBlock: number
+): number {
+  const summary = summarizePacketProgress(packet.slots);
+  const hasRemaining = summary.unclaimed + summary.pending + summary.expired > 0;
+  if (packet.role === 'sent') {
+    const matchesNet = packet.network === network;
+    if (matchesNet && hasRemaining && packet.reclaimHeight > 0 && currentBlock >= packet.reclaimHeight) return 0;
+    if (matchesNet && packet.slots.some(isShareableSlot)) return 1;
+    if (hasRemaining) return 2;
+    return 3;
+  }
+  return summary.claimed === 0 ? 0 : 1;
+}
+
+function packetStatusTone(canReclaim: boolean, isPending: boolean, isCompleted: boolean): PillTone {
+  if (canReclaim || isPending) return 'warning';
+  return isCompleted ? 'positive' : 'inactive';
+}
 
 type PacketTab = 'sent' | 'received';
 const PACKET_TABS: readonly PacketTab[] = ['sent', 'received'];
@@ -238,7 +265,11 @@ export const RedPacketsScreen: FC = () => {
     }
   };
 
-  const visiblePackets = packets.filter(p => p.role === (tab === 'sent' ? 'sent' : 'claimed'));
+  const sentCount = packets.filter(p => p.role === 'sent').length;
+  const receivedCount = packets.filter(p => p.role === 'claimed').length;
+  const visiblePackets = [...packets]
+    .filter(p => p.role === (tab === 'sent' ? 'sent' : 'claimed'))
+    .sort((a, b) => packetActionRank(a, network, currentBlock) - packetActionRank(b, network, currentBlock));
   const sharePacket = packets.find(packet => packet.packId === shareModal.packId && packet.slots.some(isShareableSlot));
   const shareSheetData = sharePacket
     ? {
@@ -254,42 +285,79 @@ export const RedPacketsScreen: FC = () => {
       onBack={() => navigate('/')}
       data-testid="red-packets-screen"
     >
-      <div className="flex gap-2">
-        <Button
-          type="button"
-          size="lg"
-          variant={ButtonVariant.Primary}
-          className="flex-1"
-          data-testid="create-red-packet-btn"
-          onClick={() => navigate('/red-packets/create')}
-        >
-          <Icon name={IconName.Add} size="xs" fill="currentColor" aria-hidden="true" />
-          <span>{t('redPacketsCreateCta')}</span>
-        </Button>
-        <Button
-          type="button"
-          size="lg"
-          variant={ButtonVariant.Secondary}
-          className="flex-1"
-          data-testid="claim-red-packet-btn"
-          onClick={() => navigate('/red-packets/claim')}
-        >
-          <Icon name={IconName.Download} size="xs" fill="currentColor" aria-hidden="true" />
-          <span>{t('redPacketsClaimCta')}</span>
-        </Button>
-      </div>
+      <section className="red-packet-paper relative overflow-hidden rounded-2xl border border-pure-white/25 p-4 text-pure-white shadow-sm">
+        <div className="flex items-center gap-3">
+          <RedPacketOpening open={false} busy={false} compact />
+          <div className="min-w-0 flex-1">
+            <div className="text-title-section font-extrabold text-pure-white">{t('redPacketsTitle')}</div>
+            <p className="mt-0.5 text-caption text-pure-white/85">{t('redPacketsHomeHint')}</p>
+          </div>
+        </div>
+        <div className="mt-3.5 grid grid-cols-2 gap-2">
+          <Button
+            type="button"
+            size="sm"
+            multiline
+            variant={ButtonVariant.Ghost}
+            className="min-h-11 border-transparent bg-pure-white text-[#8f2018] hover:bg-pure-white/90 focus-visible:ring-pure-white"
+            data-testid="create-red-packet-btn"
+            onClick={() => navigate('/red-packets/create')}
+          >
+            <Icon name={IconName.Add} size="xs" fill="currentColor" aria-hidden="true" />
+            <span>{t('redPacketsCreateCta')}</span>
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            multiline
+            variant={ButtonVariant.Ghost}
+            className="min-h-11 border-pure-white/25 bg-pure-black/25 text-pure-white hover:bg-pure-white/15 focus-visible:ring-pure-white"
+            data-testid="claim-red-packet-btn"
+            onClick={() => navigate('/red-packets/claim')}
+          >
+            <Icon name={IconName.Download} size="xs" fill="currentColor" aria-hidden="true" />
+            <span>{t('redPacketsClaimCta')}</span>
+          </Button>
+        </div>
+      </section>
 
-      <SegmentedControl
+      <div
+        role="tablist"
         aria-label={t('redPacketsTitle')}
-        layout="fill"
-        value={tab}
-        onChange={setTab}
-        items={PACKET_TABS.map(item => ({
-          id: item,
-          label: t(item === 'sent' ? 'redPacketsTabSent' : 'redPacketsTabReceived'),
-          'data-testid': `red-packets-tab-${item}`
-        }))}
-      />
+        className="grid grid-cols-2 gap-1 rounded-2xl bg-well p-1 shadow-well"
+      >
+        {PACKET_TABS.map(item => {
+          const selected = tab === item;
+          const count = item === 'sent' ? sentCount : receivedCount;
+          return (
+            <button
+              key={item}
+              type="button"
+              role="tab"
+              aria-selected={selected}
+              data-testid={`red-packets-tab-${item}`}
+              onClick={() => setTab(item)}
+              className={
+                selected
+                  ? 'relative flex min-h-11 items-center justify-center gap-1.5 overflow-hidden rounded-xl bg-lens-raised px-3 text-cta-sm font-semibold text-accent-packet-ink shadow-lens ring-1 ring-accent-packet/25 outline-none focus-visible:ring-2 focus-visible:ring-accent-packet'
+                  : 'relative flex min-h-11 items-center justify-center gap-1.5 rounded-xl px-3 text-cta-sm font-semibold text-lens-muted transition-colors hover:text-ink outline-none focus-visible:ring-2 focus-visible:ring-accent-packet'
+              }
+            >
+              {selected && (
+                <span aria-hidden="true" className="lens-sheen-packet pointer-events-none absolute inset-0" />
+              )}
+              <span className="relative z-10">
+                {t(item === 'sent' ? 'redPacketsTabSent' : 'redPacketsTabReceived')}
+              </span>
+              {count > 0 && (
+                <span className="relative z-10 rounded-full bg-fill-pressed px-1.5 py-0.5 text-badge font-semibold text-ink tabular-nums">
+                  {count}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
 
       {errorState && (
         <Notice errorId={errorState.id} tone="negative" role="alert" data-testid="red-packets-error">
@@ -303,14 +371,29 @@ export const RedPacketsScreen: FC = () => {
       )}
 
       {loading && packets.length === 0 ? (
-        <div className="py-8 text-center text-body-sm text-muted">{t('loading')}</div>
+        <div className="flex flex-col gap-3" aria-busy="true">
+          <span className="sr-only">{t('loading')}</span>
+          {[0, 1].map(idx => (
+            <Card key={idx} surface="fill" padding="tile" className="flex items-center gap-3 border border-hairline">
+              <Skeleton tone="onFill" className="size-9 shrink-0 rounded-full" />
+              <div className="flex min-w-0 flex-1 flex-col gap-2">
+                <Skeleton tone="onFill" className="h-4 w-28 rounded-md" />
+                <Skeleton tone="onFill" className="h-3 w-40 rounded-md" />
+              </div>
+            </Card>
+          ))}
+        </div>
       ) : visiblePackets.length === 0 ? (
-        <Card surface="outline" padding="tile" className="text-center" data-testid="red-packets-empty">
-          <div className="text-body-sm font-semibold text-ink">
-            {t(tab === 'sent' ? 'redPacketsEmptySent' : 'redPacketsEmptyReceived')}
-          </div>
-          <div className="mt-1 text-caption text-muted">{t('redPacketsHomeHint')}</div>
-        </Card>
+        <EmptyState
+          data-testid="red-packets-empty"
+          icon={tab === 'sent' ? IconName.Add : IconName.Download}
+          title={t(tab === 'sent' ? 'redPacketsEmptySent' : 'redPacketsEmptyReceived')}
+          description={t('redPacketsHomeHint')}
+          secondaryAction={{
+            label: t(tab === 'sent' ? 'redPacketsCreateCta' : 'redPacketsClaimCta'),
+            onClick: () => navigate(tab === 'sent' ? '/red-packets/create' : '/red-packets/claim')
+          }}
+        />
       ) : (
         <div className="flex flex-col gap-3">
           {visiblePackets.map(packet => {
@@ -326,85 +409,113 @@ export const RedPacketsScreen: FC = () => {
               reclaimMatchesNetwork && hasRemaining && packet.reclaimHeight > 0 && currentBlock >= packet.reclaimHeight;
             const isReclaimLocked =
               reclaimMatchesNetwork && hasRemaining && packet.reclaimHeight > 0 && currentBlock < packet.reclaimHeight;
+            const subtitle = claimPending
+              ? t('pending')
+              : packet.role === 'claimed'
+                ? t('received')
+                : summary.pending > 0
+                  ? t('pending')
+                  : t('redPacketsProgressSummary', { claimed: summary.claimed, total: summary.total });
+            const statusTone = packetStatusTone(
+              canReclaim,
+              claimPending || summary.pending > 0,
+              summary.claimed === summary.total
+            );
 
             return (
               <Card
                 key={packet.packId}
-                surface="outline"
+                surface="fill"
                 padding="tile"
                 data-testid={`packet-card-${packet.packId}`}
-                className="flex flex-col gap-2.5"
+                className="flex flex-col gap-3 border border-hairline"
               >
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="font-heading text-lg font-extrabold text-ink">
-                      {claimPending ? (
-                        t('pending')
-                      ) : resolvedDisplay.decimals !== undefined ? (
-                        <TokenAmount
-                          amount={resolvedDisplay.amount}
-                          decimals={resolvedDisplay.decimals}
-                          symbol={symbol}
-                        />
-                      ) : (
-                        symbol
-                      )}
-                    </div>
-                    {!claimPending && (
-                      <div className="text-caption text-muted">
-                        {packet.role === 'claimed'
-                          ? t('received')
-                          : summary.pending > 0
-                            ? t('pending')
-                            : t('redPacketsProgressSummary', { claimed: summary.claimed, total: summary.total })}
+                <div className="flex items-start justify-between gap-2.5">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <TokenLogo faucetId={packet.faucetId} size="md" />
+                    <div className="min-w-0">
+                      <div className="truncate text-title-section font-extrabold text-ink tabular-nums">
+                        {claimPending ? (
+                          t('pending')
+                        ) : resolvedDisplay.decimals !== undefined ? (
+                          <TokenAmount
+                            amount={resolvedDisplay.amount}
+                            decimals={resolvedDisplay.decimals}
+                            symbol={symbol}
+                          />
+                        ) : (
+                          symbol
+                        )}
                       </div>
-                    )}
+                      <div className="text-caption text-muted tabular-nums">{subtitle}</div>
+                    </div>
                   </div>
-                  <span className="rounded-full bg-fill px-2.5 py-0.5 text-caption font-medium text-muted">
-                    {t(packet.mode === 'individual' ? 'redPacketsModeIndividual' : 'redPacketsModeGroup')}
-                  </span>
+                  <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
+                    <Pill size="xs" tone={statusTone}>
+                      {t(packet.mode === 'individual' ? 'redPacketsModeIndividual' : 'redPacketsModeGroup')}
+                    </Pill>
+                  </div>
                 </div>
 
-                {safeMemo && <div className="text-caption italic text-ink">{`"${safeMemo}"`}</div>}
+                {packet.role === 'sent' && !claimPending && summary.total > 0 && (
+                  <ProgressMeter
+                    value={summary.claimed}
+                    max={summary.total}
+                    aria-label={subtitle}
+                    barClassName="bg-accent-packet"
+                  />
+                )}
+
+                {safeMemo && (
+                  <div className="border-l-2 border-accent-packet/40 pl-2.5 text-caption italic text-ink">
+                    {`"${safeMemo}"`}
+                  </div>
+                )}
 
                 {isReclaimLocked && (
                   <div
                     data-testid={`reclaim-locked-${packet.packId}`}
-                    className="rounded-xl bg-fill px-2.5 py-1.5 text-caption font-medium text-muted"
+                    className="flex items-center gap-1.5 rounded-xl bg-page px-2.5 py-2 text-caption font-medium text-muted tabular-nums"
                   >
-                    {t('redPacketsReclaimLockedUntil', {
-                      block: packet.reclaimHeight,
-                      duration: formatBlocksDuration(Math.max(1, packet.reclaimHeight - currentBlock))
-                    })}
+                    <Icon name={IconName.Lock} size="xs" fill="currentColor" aria-hidden="true" />
+                    <span>
+                      {t('redPacketsReclaimLockedUntil', {
+                        block: packet.reclaimHeight,
+                        duration: formatBlocksDuration(Math.max(1, packet.reclaimHeight - currentBlock))
+                      })}
+                    </span>
                   </div>
                 )}
 
                 {(canShare || canReclaim) && (
-                  <div className="flex flex-wrap gap-2 pt-1">
+                  <div className="flex flex-wrap gap-2 pt-0.5">
                     {canShare && (
                       <Button
                         type="button"
                         size="sm"
-                        variant={ButtonVariant.Secondary}
-                        className="flex-1"
+                        accent="packet"
+                        variant={ButtonVariant.Primary}
+                        className="min-h-11 flex-1"
                         isLoading={sharingId === packet.packId}
                         data-testid={`share-packet-${packet.packId}`}
                         onClick={() => void handleSharePacket(packet)}
                       >
-                        {t('redPacketsShareButton')}
+                        <Icon name={IconName.Share} size="xs" fill="currentColor" aria-hidden="true" />
+                        <span>{t('redPacketsShareButton')}</span>
                       </Button>
                     )}
                     {canReclaim && (
                       <Button
                         type="button"
                         size="sm"
-                        variant={ButtonVariant.Primary}
-                        className="flex-1"
+                        accent={canShare ? undefined : 'packet'}
+                        variant={canShare ? ButtonVariant.Secondary : ButtonVariant.Primary}
+                        className="min-h-11 flex-1"
                         disabled={reclaimingId === packet.packId || pendingReclaimIds.has(packet.packId)}
                         data-testid={`reclaim-packet-${packet.packId}`}
                         onClick={() => void handleReclaim(packet)}
                       >
-                        {t('redPacketsReclaimButton')}
+                        <span>{t('redPacketsReclaimButton')}</span>
                       </Button>
                     )}
                   </div>

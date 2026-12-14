@@ -84,8 +84,10 @@ export function buildNearIntentsPredictionsFundingAdapter(
           : undefined,
       usdClassTransfer: (network, acct, idx, addr, amount, toPerp, signal) =>
         deps.venueClient.usdClassTransfer(network, acct, idx, addr, amount, toPerp, signal),
-      spotSend: (network, acct, idx, addr, dest, token, amount, cred, signal) =>
-        deps.venueClient.spotSend(network, acct, idx, addr, dest, token, amount, cred, signal),
+      spotSend: (network, acct, idx, addr, dest, token, amount, cred, signal, platformCredential) =>
+        platformCredential !== undefined
+          ? deps.venueClient.spotSend(network, acct, idx, addr, dest, token, amount, cred, signal, platformCredential)
+          : deps.venueClient.spotSend(network, acct, idx, addr, dest, token, amount, cred, signal),
       sumAvailableFundingUsd: (addr, signal) => sumAvailableFundingUsd(deps.venueClient, addr, signal)
     }
   });

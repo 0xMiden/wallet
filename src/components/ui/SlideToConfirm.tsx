@@ -30,7 +30,8 @@ const KNOB_GLYPH: Record<FlowAccent, string> = {
   earn: 'text-[var(--qr-slate)]',
   swap: 'text-[var(--qr-purple)]',
   perps: 'text-[#477c82]',
-  predictions: 'text-[#5b5bd6]'
+  predictions: 'text-[#5b5bd6]',
+  packet: 'text-[#b53528]'
 };
 
 export interface SlideToConfirmProps {

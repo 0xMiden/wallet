@@ -17,7 +17,7 @@ import type {
 } from 'lib/miden/spending-limits/types';
 import { MidenMessageType, MidenRequest, MidenResponse } from 'lib/miden/types';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/constants';
-import type { PlatformUnlockCommand, PlatformUnlockResult } from 'lib/platform-auth/types';
+import type { PlatformAuthCredential, PlatformUnlockCommand, PlatformUnlockResult } from 'lib/platform-auth/types';
 import { TelemetryEvent } from 'lib/telemetry/types';
 import type { BurnFeeFailure } from 'lib/usdcx/burn-fee-failure';
 import { WalletType } from 'screens/onboarding/types';
@@ -1339,6 +1339,7 @@ export interface PerpsSignUserActionRequest extends WalletMessageBase {
   burnerIndex: number;
   action: HyperliquidUserActionPayload;
   credential?: string;
+  platformCredential?: PlatformAuthCredential;
   authPurpose?: AuthPurpose;
 }
 
@@ -1463,6 +1464,7 @@ export interface PredictionsSignUserActionRequest extends WalletMessageBase {
   burnerIndex: number;
   action: HyperliquidUserActionPayload;
   credential?: string;
+  platformCredential?: PlatformAuthCredential;
 }
 
 export interface PredictionsSignUserActionResponse extends WalletMessageBase {

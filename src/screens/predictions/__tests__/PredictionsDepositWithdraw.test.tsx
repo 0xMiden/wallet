@@ -2,9 +2,12 @@ import React from 'react';
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
-import { isMobile } from 'lib/platform';
+import { AppEnvProvider, WindowType } from 'app/env';
+import { isExtension, isMobile } from 'lib/platform';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
+import { getPlatformUnlockSupport } from 'lib/platform-auth/capabilities';
 import { VAULT_KEY_PASSWORD_STORAGE_KEY } from 'lib/platform-auth/types';
+import { getPlatformCredential } from 'lib/platform-auth/webauthn';
 import { buildPredictionsPrefsStorageKey, usePredictionsStore } from 'lib/predictions/store';
 import { WalletStatus } from 'lib/shared/types';
 import { HistoryAction, navigate } from 'lib/woozie';
@@ -43,9 +46,19 @@ jest.mock('lib/mobile/haptics', () => ({
   hapticMedium: jest.fn(),
   hapticSelection: jest.fn()
 }));
-jest.mock('lib/platform', () => ({
-  ...jest.requireActual<typeof import('lib/platform')>('lib/platform'),
-  isMobile: jest.fn(() => false)
+jest.mock('lib/platform', () => {
+  const actual = jest.requireActual<typeof import('lib/platform')>('lib/platform');
+  return {
+    ...actual,
+    isMobile: jest.fn(() => false),
+    isExtension: jest.fn(() => actual.isExtension())
+  };
+});
+jest.mock('lib/platform-auth/capabilities', () => ({
+  getPlatformUnlockSupport: jest.fn(async () => false)
+}));
+jest.mock('lib/platform-auth/webauthn', () => ({
+  getPlatformCredential: jest.fn()
 }));
 let mockHasHardwareProtector: boolean | null = true;
 jest.mock('app/hooks/useHardwareProtector', () => ({
@@ -67,6 +80,7 @@ jest.mock('lib/miden/repo', () => ({
 }));
 
 const mockReadyWalletStatus = WalletStatus.Ready;
+let mockPlatformUnlock: jest.Mock | undefined;
 let mockWalletBalances: Array<{ tokenId: string; balance: number; metadata?: { symbol?: string } }> | undefined;
 let mockWalletBalancesByAccount:
   | Record<string, Array<{ tokenId: string; balance: number; metadata?: { symbol?: string } }> | undefined>
@@ -75,6 +89,7 @@ jest.mock('lib/store', () => {
   const getState = () => ({
     status: mockReadyWalletStatus,
     currentAccount: { publicKey: mockAccountPublicKey },
+    ...(mockPlatformUnlock ? { platformUnlock: mockPlatformUnlock } : {}),
     balances:
       mockWalletBalancesByAccount ??
       (mockWalletBalances !== undefined ? { [mockAccountPublicKey || 'mid1acct']: mockWalletBalances } : undefined)
@@ -177,6 +192,11 @@ const PREFS_KEY = buildPredictionsPrefsStorageKey(PREFS_SCOPE.accountPublicKey, 
 describe('PredictionsDeposit & PredictionsWithdraw', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    const actualPlatform = jest.requireActual<typeof import('lib/platform')>('lib/platform');
+    jest.mocked(isExtension).mockImplementation(() => actualPlatform.isExtension());
+    jest.mocked(getPlatformUnlockSupport).mockResolvedValue(false);
+    jest.mocked(getPlatformCredential).mockReset();
+    mockPlatformUnlock = undefined;
     jest.mocked(isMobile).mockReturnValue(false);
     mockHasHardwareProtector = true;
     mockTransferRows = [];
@@ -1769,5 +1789,44 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
       expect(navigate).toHaveBeenCalledWith('/generating-transaction/pred-tx%2F99', HistoryAction.Replace);
     });
     expect(mockRefreshSnapshot).not.toHaveBeenCalled();
+  });
+
+  it('submits PredictionsWithdraw with passkey platformCredential in extension sidePanel', async () => {
+    const platformCredential = { credentialId: 'AQIDBA', prfSecret: 'B'.repeat(43) };
+    mockHasHardwareProtector = false;
+    jest.mocked(isExtension).mockReturnValue(true);
+    jest.mocked(getPlatformUnlockSupport).mockResolvedValue(true);
+    jest.mocked(getPlatformCredential).mockResolvedValue(platformCredential);
+    mockPlatformUnlock = jest.fn(async () => ({
+      action: 'state',
+      state: {
+        available: true,
+        hasPassword: true,
+        credential: { credentialId: 'AQIDBA', prfSalt: 'A'.repeat(43), backupEligible: true }
+      }
+    }));
+    render(
+      <AppEnvProvider windowType={WindowType.SidePanel}>
+        <PredictionsWithdraw />
+      </AppEnvProvider>
+    );
+    fireEvent.change(screen.getByTestId('predictions-withdraw-amount'), { target: { value: '25' } });
+    const submit = screen.getByTestId('predictions-withdraw-submit');
+    await waitFor(() => expect(submit).toBeEnabled());
+    fireEvent.click(submit, { detail: 0 });
+
+    const passkeyBtn = await screen.findByTestId('predictions-withdraw-passkey-confirm');
+    await act(async () => {
+      fireEvent.click(passkeyBtn);
+    });
+    expect(getPlatformCredential).toHaveBeenCalledWith('AQIDBA', 'A'.repeat(43), expect.any(AbortSignal));
+    await waitFor(() =>
+      expect(mockExecuteWithdraw).toHaveBeenCalledWith(
+        expect.objectContaining({
+          amountUsd: '25',
+          platformCredential
+        })
+      )
+    );
   });
 });

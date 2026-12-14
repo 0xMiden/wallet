@@ -2,9 +2,13 @@ import React from 'react';
 
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
+import { AppEnvProvider, WindowType } from 'app/env';
 import { buildAlertScopeKey, useAlertsStore } from 'lib/alerts/store';
 import type { PerpsFundingAdapter } from 'lib/perps/funding/adapter';
 import { usePerpsStore } from 'lib/perps/store';
+import { isExtension } from 'lib/platform';
+import { getPlatformUnlockSupport } from 'lib/platform-auth/capabilities';
+import { getPlatformCredential } from 'lib/platform-auth/webauthn';
 import { useWalletStore } from 'lib/store';
 import { goBack, HistoryAction, navigate } from 'lib/woozie';
 
@@ -27,6 +31,19 @@ jest.mock('lib/mobile/haptics', () => ({
   hapticLight: jest.fn(),
   hapticSelection: jest.fn(),
   hapticMedium: jest.fn()
+}));
+jest.mock('lib/platform', () => {
+  const actual = jest.requireActual<typeof import('lib/platform')>('lib/platform');
+  return {
+    ...actual,
+    isExtension: jest.fn(() => actual.isExtension())
+  };
+});
+jest.mock('lib/platform-auth/capabilities', () => ({
+  getPlatformUnlockSupport: jest.fn(async () => false)
+}));
+jest.mock('lib/platform-auth/webauthn', () => ({
+  getPlatformCredential: jest.fn()
 }));
 
 const mockAdapter = {
@@ -186,6 +203,10 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    const actualPlatform = jest.requireActual<typeof import('lib/platform')>('lib/platform');
+    jest.mocked(isExtension).mockImplementation(() => actualPlatform.isExtension());
+    jest.mocked(getPlatformUnlockSupport).mockResolvedValue(false);
+    jest.mocked(getPlatformCredential).mockReset();
     mockRefreshSnapshot.mockReset();
     mockRefreshSnapshot.mockResolvedValue(undefined);
     mockUsdClassTransfer.mockReset();
@@ -803,6 +824,51 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
     expect(password).toHaveValue('');
     expect(confirm).toBeDisabled();
     expect(mockAdapter.executeWithdraw).toHaveBeenCalledTimes(1);
+  });
+
+  it('submits PerpsWithdraw with passkey platformCredential in extension sidePanel', async () => {
+    const platformCredential = { credentialId: 'AQIDBA', prfSecret: 'B'.repeat(43) };
+    const prevPlatformUnlock = useWalletStore.getState().platformUnlock;
+    jest.mocked(isExtension).mockReturnValue(true);
+    jest.mocked(getPlatformUnlockSupport).mockResolvedValue(true);
+    jest.mocked(getPlatformCredential).mockResolvedValue(platformCredential);
+    useWalletStore.setState({
+      platformUnlock: jest.fn(async () => ({
+        action: 'state',
+        state: {
+          available: true,
+          hasPassword: true,
+          credential: { credentialId: 'AQIDBA', prfSalt: 'A'.repeat(43), backupEligible: true }
+        }
+      }))
+    } as never);
+    try {
+      render(
+        <AppEnvProvider windowType={WindowType.SidePanel}>
+          <PerpsWithdraw />
+        </AppEnvProvider>
+      );
+      fireEvent.change(screen.getByTestId('perps-withdraw-amount'), { target: { value: '25' } });
+      const submit = screen.getByTestId('perps-withdraw-submit');
+      await waitFor(() => expect(submit).toBeEnabled());
+      fireEvent.click(submit);
+
+      const passkeyBtn = await screen.findByTestId('perps-withdraw-passkey-confirm');
+      await act(async () => {
+        fireEvent.click(passkeyBtn);
+      });
+      expect(getPlatformCredential).toHaveBeenCalledWith('AQIDBA', 'A'.repeat(43), expect.any(AbortSignal));
+      await waitFor(() =>
+        expect(mockAdapter.executeWithdraw).toHaveBeenCalledWith(
+          expect.objectContaining({
+            amountUsd: '25',
+            platformCredential
+          })
+        )
+      );
+    } finally {
+      useWalletStore.setState({ platformUnlock: prevPlatformUnlock } as never);
+    }
   });
 
   it('uses the testnet exchange for Spot transfers and surfaces a transfer failure', async () => {

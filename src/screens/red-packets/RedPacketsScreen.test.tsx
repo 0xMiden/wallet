@@ -91,7 +91,7 @@ jest.mock('components/ui/SubPageLayout', () => ({
 
 jest.mock('app/icons/v2', () => ({
   Icon: ({ name, fill }: { name: string; fill?: string }) => <span data-icon={name} data-fill={fill} />,
-  IconName: { Add: 'add', Download: 'download' }
+  IconName: { Add: 'add', Download: 'download', Lock: 'lock', Send: 'send', Share: 'share', Time: 'time' }
 }));
 
 jest.mock('react-i18next', () => ({

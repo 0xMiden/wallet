@@ -4,7 +4,8 @@ import { useTranslation } from 'react-i18next';
 import type { Address } from 'viem';
 
 import { Icon, IconName } from 'app/icons/v2';
-import { Button, ButtonVariant, ErrorLine, Notice, Pill, WaveDots } from 'components/ui';
+import { AmountInput } from 'components/AmountInput';
+import { Button, ButtonVariant, Card, ErrorLine, Notice, Pill, WaveDots } from 'components/ui';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { PERPS_HYPERCORE_ACTIVATION_FEE_USD } from 'lib/perps/config';
 import type { PerpsExchangeClient } from 'lib/perps/exchange-client';
@@ -178,17 +179,20 @@ export const FundingSourceDrawer: FC<FundingSourceDrawerProps> = ({
             </Notice>
           )}
 
-          <label className="flex flex-col gap-1">
-            <span className="text-label text-muted">{t('perpsFundingAmountLabel')}</span>
-            <input
-              type="text"
-              inputMode="decimal"
+          <Card surface="fill" padding="tile" className="border border-hairline">
+            <AmountInput
               value={amountUsd}
+              preservePrecision
+              decimalsLimit={6}
+              size="compact"
+              prefix="$"
+              accent="perps"
+              label={t('perpsFundingAmountLabel')}
+              aria-label={t('perpsFundingAmountLabel')}
               data-testid="perps-quick-fund-amount"
-              onChange={e => setAmountUsd(e.target.value)}
-              className="h-11 rounded-xl border border-hairline bg-fill px-3 text-value text-ink tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-accent-perps"
+              onValueChange={value => setAmountUsd(value ?? '')}
             />
-          </label>
+          </Card>
 
           {quotePending && <WaveDots label={t('calculatingQuote')} className="px-1 text-muted" />}
           {quote && (

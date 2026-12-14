@@ -369,6 +369,22 @@ const PREDICTIONS_THEME_COLORS = {
     noOn: '#191919'
   }
 } as const;
+const PACKET_THEME_COLORS = {
+  ':root': {
+    packet: '#b53528',
+    tint: '#f6e7e5',
+    ink: '#9c2b20',
+    on: '#ffffff',
+    tx: '#b53528'
+  },
+  '.dark': {
+    packet: '#f08a78',
+    tint: '#332724',
+    ink: '#f08a78',
+    on: '#191919',
+    tx: '#c94436'
+  }
+} as const;
 
 describe('action colours', () => {
   const root = themeVars(':root');
@@ -855,5 +871,59 @@ describe('seasonal rewards tier & streak tokens', () => {
     expect(contrast(streakInk, streakTint)).toBeGreaterThanOrEqual(4.5);
     expect(contrast(streakInk, page)).toBeGreaterThanOrEqual(4.5);
     expect(contrast(streakInk, fill)).toBeGreaterThanOrEqual(4.5);
+  });
+});
+
+describe('packet flow colours', () => {
+  const root = themeVars(':root');
+  const dark = themeVars('.dark');
+
+  it('wires action-packet, accent-packet, and tx-packet CSS vars and Tailwind tokens', () => {
+    for (const token of [
+      'action-packet',
+      'action-packet-tint',
+      'action-packet-ink',
+      'accent-packet',
+      'accent-packet-tint',
+      'accent-packet-ink',
+      'accent-packet-on',
+      'tx-packet'
+    ]) {
+      expect(config).toContain(`'${token}': 'var(--${token})'`);
+    }
+
+    expect(root['accent-packet']).toBe('var(--action-packet)');
+    expect(root['accent-packet-tint']).toBe('var(--action-packet-tint)');
+    expect(root['accent-packet-ink']).toBe('var(--action-packet-ink)');
+    expect(root['tx-packet']).toBe('var(--action-packet)');
+
+    expect(dark['accent-packet']).toBeUndefined();
+    expect(dark['accent-packet-tint']).toBeUndefined();
+    expect(dark['accent-packet-ink']).toBeUndefined();
+    expect(dark['action-packet-ink']).toBe('var(--action-packet)');
+    expect(dark['tx-packet']).toMatch(/^#[0-9a-f]{6}$/);
+  });
+
+  it.each([':root', '.dark'] as const)('holds exact Packet palette and WCAG AA contrast in %s', selector => {
+    const value = (name: string) => resolved(selector, name);
+    const expected = PACKET_THEME_COLORS[selector];
+
+    expect(value('action-packet').toLowerCase()).toBe(expected.packet);
+    expect(value('action-packet-ink').toLowerCase()).toBe(expected.ink);
+    expect(value('accent-packet-on').toLowerCase()).toBe(expected.on);
+    expect(value('tx-packet').toLowerCase()).toBe(expected.tx);
+
+    const [r, g, b] = rgba(value('action-packet'));
+    expect(value('action-packet-tint')).toBe(over(`rgba(${r}, ${g}, ${b}, 0.12)`, value('ds-page')));
+
+    for (const surface of ['ds-page', 'ds-raised', 'ds-action-bar', 'ds-fill', 'action-packet-tint']) {
+      expect(contrast(value('action-packet'), value(surface))).toBeGreaterThanOrEqual(3);
+    }
+
+    for (const surface of ['ds-page', 'ds-fill', 'action-packet-tint']) {
+      expect(contrast(value('action-packet-ink'), value(surface))).toBeGreaterThanOrEqual(4.5);
+    }
+
+    expect(contrast('#FFFFFF', value('tx-packet'))).toBeGreaterThanOrEqual(3);
   });
 });
