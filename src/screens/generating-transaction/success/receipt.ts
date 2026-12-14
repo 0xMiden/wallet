@@ -93,7 +93,7 @@ export const buildReceiptRows = (
     rows.push({
       label: t('networkFee'),
       value: feeText,
-      token: { faucetId: feeFaucetId }
+      token: feeFaucetId !== undefined ? { faucetId: feeFaucetId } : undefined
     });
   }
 

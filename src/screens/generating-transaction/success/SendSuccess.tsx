@@ -52,9 +52,20 @@ export const SendSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, 
         txHash,
         onViewExplorer,
         amountFaucetId: transaction?.faucetId,
-        feeFaucetId: transaction?.feeFaucetId
+        feeFaucetId: transaction?.feeFaucetId ?? nativeFaucetId ?? undefined
       }),
-    [amountText, destinationAddress, feeText, isConsume, noteIds, onViewExplorer, t, transaction, txHash]
+    [
+      amountText,
+      destinationAddress,
+      feeText,
+      isConsume,
+      nativeFaucetId,
+      noteIds,
+      onViewExplorer,
+      t,
+      transaction,
+      txHash
+    ]
   );
 
   // "Payment Sent!" reads wrong for claim/guardian ops that fall through here.

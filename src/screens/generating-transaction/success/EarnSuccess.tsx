@@ -2,6 +2,7 @@ import React, { FC, useMemo } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
+import useMidenFaucetId from 'app/hooks/useMidenFaucetId';
 import { ButtonVariant } from 'components/Button';
 import { accentForTransactionType } from 'components/flow/accent';
 import { TokenAmount } from 'components/ui/TokenAmount';
@@ -62,6 +63,7 @@ export const EarnSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, 
   // Resolved on its own rather than through `useReceiptAmount`, whose amount is
   // native-denominated and wrong for a USDC deposit.
   const feeText = useReceiptFeeText(transaction);
+  const nativeFaucetId = useMidenFaucetId();
 
   const rows = useMemo(() => {
     const receiptRows = buildReceiptRows(t, {
@@ -71,13 +73,13 @@ export const EarnSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, 
       txHash,
       onViewExplorer,
       amountFaucetId: transaction?.faucetId,
-      feeFaucetId: transaction?.feeFaucetId
+      feeFaucetId: transaction?.feeFaucetId ?? nativeFaucetId ?? undefined
     });
     if (market) {
       receiptRows.unshift({ label: t('earnMarketLabel', { defaultValue: 'Market' }), value: market });
     }
     return receiptRows;
-  }, [amountText, feeText, market, onViewExplorer, t, transaction, txHash]);
+  }, [amountText, feeText, market, nativeFaucetId, onViewExplorer, t, transaction, txHash]);
 
   return (
     <TransactionSuccessLayout

@@ -92,6 +92,12 @@ jest.mock('app/icons/v2', () => ({
   Icon: ({ name }: { name: string }) => <span data-testid="v2-icon" data-name={name} />
 }));
 
+jest.mock('components/TokenLogo', () => ({
+  TokenLogo: ({ faucetId }: { faucetId: string | undefined }) => (
+    <span data-testid="receipt-token-logo" data-faucet-id={faucetId ?? ''} />
+  )
+}));
+
 jest.mock('lib/store', () => ({
   useWalletStore: (selector?: (state: typeof mockState) => unknown) => (selector ? selector(mockState) : mockState)
 }));
@@ -834,4 +840,71 @@ describe('TransactionSuccess', () => {
 
     act(() => root.unmount());
   });
+
+  const feeLogoReceiptCases: [string, ITransaction][] = [
+    ['send', baseTransaction({ type: 'send', amount: 3n, faucetId: 'faucet-send', feeAmount: 100n })],
+    [
+      'bridged-send',
+      baseTransaction({
+        type: 'bridged-send',
+        amount: 3n,
+        faucetId: 'faucet-bridge',
+        feeAmount: 100n,
+        extraInputs: { destinationAddress: '0xethdest1234', destinationNetwork: 1, provider: 'epoch' }
+      })
+    ],
+    [
+      'register-name',
+      baseTransaction({
+        id: 'reg-fee',
+        type: 'register-name',
+        amount: 20000000n,
+        faucetId: 'faucet-miden',
+        feeAmount: 100n,
+        extraInputs: { label: 'alice', phase: 'submitted' }
+      })
+    ]
+  ];
+
+  it.each(feeLogoReceiptCases)(
+    'falls back to nativeFaucetId on %s networkFee logo when feeFaucetId is absent',
+    async (_label, tx) => {
+      mockNativeAssetId = 'faucet-native';
+      const { container, root } = await renderInto(<TransactionSuccess transaction={tx} onDoneClick={() => {}} />);
+
+      const logos = Array.from(container.querySelectorAll('[data-testid="receipt-token-logo"]')).map(el =>
+        el.getAttribute('data-faucet-id')
+      );
+      expect(logos).toContain('faucet-native');
+      expect(logos).not.toContain('');
+      act(() => root.unmount());
+    }
+  );
+
+  it.each(feeLogoReceiptCases)(
+    'omits the networkFee logo on %s when unresolved and populates it once nativeFaucetId resolves',
+    async (_label, tx) => {
+      mockNativeAssetId = null;
+      mockState.assetsMetadata = { '': { symbol: 'MIDEN', decimals: 6 } };
+      const { container, root } = await renderInto(<TransactionSuccess transaction={tx} onDoneClick={() => {}} />);
+
+      expect(container.textContent).toContain('networkFee');
+      expect(container.textContent).toContain('0.0001 MIDEN');
+      const unresolvedLogos = Array.from(container.querySelectorAll('[data-testid="receipt-token-logo"]')).map(el =>
+        el.getAttribute('data-faucet-id')
+      );
+      expect(unresolvedLogos).not.toContain('');
+      expect(unresolvedLogos).not.toContain('faucet-native');
+
+      mockNativeAssetId = 'faucet-native';
+      await act(async () => {
+        root.render(<TransactionSuccess transaction={tx} onDoneClick={() => {}} />);
+      });
+      const resolvedLogos = Array.from(container.querySelectorAll('[data-testid="receipt-token-logo"]')).map(el =>
+        el.getAttribute('data-faucet-id')
+      );
+      expect(resolvedLogos).toContain('faucet-native');
+      act(() => root.unmount());
+    }
+  );
 });
