@@ -72,3 +72,44 @@ export function createSharedTransferReconciler<
     return task;
   };
 }
+
+/** Epoch-scoped set tracking accounts needing a background burner snapshot refresh retry. */
+export function createPendingSnapshotRefreshTracker(getCurrentEpoch: () => number) {
+  const accounts = new Set<string>();
+  const listeners = new Set<() => void>();
+  let trackedEpoch: number | undefined;
+
+  const notify = () => {
+    for (const listener of listeners) {
+      listener();
+    }
+  };
+
+  return {
+    has(accountId: string, expectedEpoch: number): boolean {
+      return trackedEpoch === expectedEpoch && accounts.has(accountId);
+    },
+    mark(accountId: string, expectedEpoch: number): void {
+      if (getCurrentEpoch() !== expectedEpoch) return;
+      if (trackedEpoch !== expectedEpoch) {
+        accounts.clear();
+        trackedEpoch = expectedEpoch;
+      }
+      if (!accounts.has(accountId)) {
+        accounts.add(accountId);
+        notify();
+      }
+    },
+    clear(accountId: string, expectedEpoch: number): void {
+      if (trackedEpoch === expectedEpoch && accounts.delete(accountId)) {
+        notify();
+      }
+    },
+    subscribe(listener: () => void): () => void {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    }
+  };
+}
