@@ -467,7 +467,7 @@ describe('Predictions NEAR Intents funding adapter (Spot-first)', () => {
     let nowMs = 500_000;
     const fetchStatus = jest.fn(async () => ({
       correlationId: 'c-lag',
-      status: 'SUCCESS' as const,
+      status: 'SUCCESS' as 'PROCESSING' | 'SUCCESS',
       updatedAt: '2026-12-08T00:00:00Z',
       quoteResponse: { correlationId: 'c-lag', quote: { depositAddress: DEPOSIT_ADDR } },
       swapDetails: {
