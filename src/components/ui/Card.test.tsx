@@ -238,7 +238,7 @@ describe('Card surfaces', () => {
     expect(screen.getByRole('button')).toHaveClass('active:bg-fill-pressed', 'focus-visible:ring-2');
   });
 
-  it('keeps the chunky shadow and scale transition on pressable chunky cards', () => {
+  it('keeps the chunky shadow and box-shadow/background transition on pressable chunky cards', () => {
     render(
       <CardButton surface="chunky" onClick={() => undefined}>
         go
@@ -246,7 +246,37 @@ describe('Card surfaces', () => {
     );
 
     const button = screen.getByRole('button');
-    expect(button).toHaveClass('shadow-chunky', 'transition-[scale,box-shadow,background-color]');
+    expect(button).toHaveClass(
+      'shadow-chunky',
+      'transition-[box-shadow,background-color]',
+      'hover:bg-page',
+      'active:bg-page'
+    );
     expect(button).not.toHaveClass('transition-colors');
+  });
+
+  it('avoids CSS active:scale-98 compounding and fill hover/active overrides on chunky buttons', () => {
+    render(
+      <CardButton surface="chunky" disabled onClick={() => undefined}>
+        deposit
+      </CardButton>
+    );
+
+    const button = screen.getByRole('button');
+    expect(button).not.toHaveClass(
+      'active:scale-98',
+      'disabled:active:scale-100',
+      'hover:bg-fill-pressed',
+      'active:bg-fill-pressed',
+      'disabled:hover:bg-fill',
+      'disabled:active:bg-fill'
+    );
+    expect(button).toHaveClass(
+      'bg-page',
+      'shadow-chunky',
+      'disabled:active:shadow-chunky',
+      'disabled:hover:bg-page',
+      'disabled:active:bg-page'
+    );
   });
 });

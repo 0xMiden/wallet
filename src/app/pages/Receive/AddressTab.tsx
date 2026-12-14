@@ -14,7 +14,7 @@ import { ACCENT_CLASSES } from 'components/flow/accent';
 import type { FlowPresentation } from 'components/flow/FlowPresentation';
 import { NetworkChip } from 'components/NetworkChip';
 import { QRCode, type QRCodeHandle, type QRPalette } from 'components/QRCode';
-import { Card } from 'components/ui/Card';
+import { CardButton } from 'components/ui/Card';
 import { CopyButton } from 'components/ui/CopyButton';
 import { IconCircle } from 'components/ui/FactRow';
 import { Notice } from 'components/ui/Notice';
@@ -100,37 +100,29 @@ const ReceiveActionTile: React.FC<ReceiveActionTileProps> = ({
 }) => {
   const tone = ACCENT_CLASSES.receive;
   return (
-    <Card
-      asChild
+    <CardButton
+      ref={buttonRef}
       surface="chunky"
-      pressable
-      className="flex min-w-0 flex-1 flex-col items-center gap-2.5 text-center disabled:cursor-default disabled:opacity-50"
+      padding="tile"
+      disabled={disabled}
+      onClick={onClick}
+      className="flex min-w-0 flex-1 flex-col items-center gap-2.5 text-center"
+      data-testid={dataTestId}
     >
-      <button
-        ref={buttonRef}
-        type="button"
-        disabled={disabled}
-        onClick={() => {
-          hapticLight();
-          onClick();
-        }}
-        data-testid={dataTestId}
-      >
-        <IconCircle size="lg" className={cn(tone.tint, tone.text)}>
-          <Icon name={icon} size={iconSize} />
-        </IconCircle>
-        <span className="flex min-w-0 max-w-full flex-col items-center gap-0.5">
-          <span data-slot="title" className="truncate text-row-title text-ink">
-            {title}
-          </span>
-          {caption !== undefined && (
-            <span data-slot="caption" className="truncate text-caption font-semibold text-muted">
-              {caption}
-            </span>
-          )}
+      <IconCircle size="lg" className={cn(tone.tint, tone.text)}>
+        <Icon name={icon} size={iconSize} />
+      </IconCircle>
+      <span className="flex min-w-0 max-w-full flex-col items-center gap-0.5">
+        <span data-slot="title" className="truncate text-row-title text-ink">
+          {title}
         </span>
-      </button>
-    </Card>
+        {caption !== undefined && (
+          <span data-slot="caption" className="truncate text-caption font-semibold text-muted">
+            {caption}
+          </span>
+        )}
+      </span>
+    </CardButton>
   );
 };
 

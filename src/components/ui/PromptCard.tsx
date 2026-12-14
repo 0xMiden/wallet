@@ -344,7 +344,10 @@ export const PromptCard: FC<PromptCardProps> = ({
           'relative overflow-hidden w-full h-[72px]',
           'flex items-center gap-3 px-4',
           // Tappable cards press in like the app's buttons do.
-          onClick && 'transition-transform active:scale-[0.98]',
+          onClick &&
+            (reduceMotion
+              ? 'transition-[box-shadow,background-color] duration-150 ease-hover'
+              : 'transition-[scale,box-shadow,background-color] duration-150 ease-hover active:scale-[0.98]'),
           className
         )}
       >

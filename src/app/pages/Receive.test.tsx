@@ -609,7 +609,15 @@ describe('Receive - Address', () => {
     expect(share.tagName).toBe('BUTTON');
     expect(crossChain.tagName).toBe('BUTTON');
     for (const tile of [share, crossChain]) {
-      expect(tile).toHaveClass('flex-1', 'flex-col', 'items-center', 'text-center', 'shadow-chunky');
+      expect(tile).toHaveClass(
+        'flex-1',
+        'flex-col',
+        'items-center',
+        'text-center',
+        'shadow-chunky',
+        'focus-visible:ring-2',
+        'disabled:hover:bg-page'
+      );
       expect(tile).not.toHaveClass('bg-fill');
     }
     expect(share.querySelector('[data-slot="title"]')?.textContent).toBe('share');
