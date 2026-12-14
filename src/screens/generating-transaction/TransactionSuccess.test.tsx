@@ -907,4 +907,101 @@ describe('TransactionSuccess', () => {
       act(() => root.unmount());
     }
   );
+
+  it.each(['perps', 'predictions'] as const)(
+    'routes %s market deposit transactions to MarketDepositSuccess with receipt rows and venue navigation',
+    async venue => {
+      mockNavigate.mockClear();
+      mockOpenExternalUrl.mockClear();
+      const onDoneClick = jest.fn();
+      const onViewExplorer = jest.fn();
+      const { container, root } = await renderInto(
+        <TransactionSuccess
+          transaction={baseTransaction({
+            id: `mkt-${venue}`,
+            type: 'bridged-send',
+            status: ITransactionStatus.Completed,
+            amount: 50_000_000n,
+            extraInputs: {
+              provider: venue === 'perps' ? 'near-intents' : 'usdcx',
+              marketDeposit: {
+                venue,
+                transferId: `tr-${venue}`,
+                burnerIndex: 0,
+                burnerAddress: '0x1111111111111111111111111111111111111111',
+                rail: venue === 'perps' ? 'near-intents' : 'usdcx-cctp',
+                amountUsd: '50',
+                expectedNetUsd: '48.75'
+              }
+            }
+          })}
+          marketDepositTransfer={{
+            status: 'completed',
+            expectedNetUsd: '49.10'
+          }}
+          txHash="0xabcdef1234567890"
+          onDoneClick={onDoneClick}
+          onViewExplorer={onViewExplorer}
+        />
+      );
+
+      expect(container.textContent).toContain('Deposit Complete!');
+      expect(container.textContent).toContain('Your funds are now available on Hyperliquid.');
+      expect(container.textContent).toContain('50 USDCx');
+      expect(container.textContent).toContain(venue === 'perps' ? 'Perps' : 'Predictions');
+      expect(container.textContent).toContain(venue === 'perps' ? 'bridgeRouteNearIntents' : 'usdcxRouteLabel');
+      expect(container.textContent).toContain('$50.00');
+      expect(container.textContent).toContain('$49.10');
+      expect(container.textContent).toContain('Transaction ID');
+
+      const buttons = Array.from(container.querySelectorAll('[data-testid="done-button"]'));
+      const doneBtn = buttons.find(btn => btn.getAttribute('data-title') === 'done');
+      const activityBtn = buttons.find(btn => btn.getAttribute('data-title') === 'viewInActivities');
+      expect(doneBtn).toHaveAttribute('data-accent', venue);
+      expect(activityBtn).toBeDefined();
+
+      act(() => {
+        doneBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      });
+      expect(onDoneClick).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        activityBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      });
+      expect(mockNavigate).toHaveBeenCalledWith(venue === 'perps' ? '/perps/history' : '/predictions/history');
+
+      act(() => root.unmount());
+    }
+  );
+
+  it('formats grouped exact USDCx amounts on the MarketDepositSuccess summary pill', async () => {
+    const { container, root } = await renderInto(
+      <TransactionSuccess
+        transaction={baseTransaction({
+          id: 'mkt-grouped',
+          type: 'bridged-send',
+          status: ITransactionStatus.Completed,
+          amount: 1_000_500_000n,
+          extraInputs: {
+            provider: 'near-intents',
+            marketDeposit: {
+              venue: 'perps',
+              transferId: 'tr-grouped',
+              burnerIndex: 0,
+              burnerAddress: '0x1111111111111111111111111111111111111111',
+              rail: 'near-intents',
+              amountUsd: '1000.5',
+              expectedNetUsd: '999.25'
+            }
+          }
+        })}
+        marketDepositTransfer={{ status: 'completed', expectedNetUsd: '999.25' }}
+        txHash="0xabcdef1234567890"
+        onDoneClick={jest.fn()}
+        onViewExplorer={jest.fn()}
+      />
+    );
+    expect(container.textContent).toContain('1,000.5 USDCx');
+    act(() => root.unmount());
+  });
 });

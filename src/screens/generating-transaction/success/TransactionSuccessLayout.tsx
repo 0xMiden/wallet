@@ -20,6 +20,7 @@ import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availabil
 import { useWalletStore } from 'lib/store';
 
 import { TransactionHeroIcon } from '../components';
+import type { MarketDepositTransferLike } from '../helper';
 import { ArrowFill, formatConsumeAssetParts, TransactionSummaryBadge } from '../TransactionSummaryBadge';
 
 /**
@@ -40,6 +41,7 @@ export interface TransactionSuccessProps {
   txHash?: string | null;
   onDoneClick: () => void;
   onViewExplorer?: () => void;
+  marketDepositTransfer?: MarketDepositTransferLike;
 }
 
 export interface SuccessAction {
@@ -47,6 +49,7 @@ export interface SuccessAction {
   onClick: () => void;
   /** Defaults to `Primary`. */
   variant?: ButtonVariant;
+  testId?: string;
 }
 
 export interface ReceiptRow {
@@ -211,11 +214,14 @@ const FooterAction: FC<{ action: SuccessAction; accent: FlowAccent }> = ({ actio
     accent={accent}
     title={action.label}
     onClick={action.onClick}
+    data-testid={action.testId}
     className="w-full max-w-none"
   />
 );
 
 export interface TransactionSuccessLayoutProps {
+  /** Optional `data-testid` on the outer layout container. */
+  testId?: string;
   /** Header-bar title (e.g. "Success!"). */
   headerTitle: string;
   /** Large centered title (e.g. "Transaction Complete!"). */
@@ -244,6 +250,7 @@ export interface TransactionSuccessLayoutProps {
 }
 
 export const TransactionSuccessLayout: FC<TransactionSuccessLayoutProps> = ({
+  testId,
   headerTitle,
   title,
   hero,
@@ -284,7 +291,7 @@ export const TransactionSuccessLayout: FC<TransactionSuccessLayoutProps> = ({
   const actions = ordered.map(action => <FooterAction key={action.label} action={action} accent={accent} />);
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-app-bg text-ink">
+    <div data-testid={testId} className="flex min-h-0 flex-1 flex-col overflow-hidden bg-app-bg text-ink">
       {/* The receipt replaces Processing in place, so it keeps the same frame: close top right, a
           title where Processing's was, the hero and heading below, the CTAs pinned to the bottom.
           Only the body scrolls on a short popup, so the CTAs stay reachable (#463). */}

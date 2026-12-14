@@ -3699,5 +3699,18 @@
   "rewardsViewAllQuests": "Tümünü gör",
   "rewardsWeekResetIn": "Sıfırlanma: $time$",
   "rewardsWeeklyStreakHeading": "Haftalık seri",
-  "rewardsWeeksShort": "$count$ hafta"
+  "rewardsWeeksShort": "$count$ hafta",
+  "transactionTitlePerpsDeposit": "Perps’e yatırılıyor",
+  "transactionTitlePredictionsDeposit": "Predictions’a yatırılıyor",
+  "transactionStepMarketDepositBridging": "Hyperliquid’e köprüleniyor",
+  "transactionStepMarketDepositCrediting": "Hyperliquid bakiyesi işleniyor",
+  "transactionStageMarketDepositBridgingDescription": "Yatırımınız Hyperliquid’e aktarılıyor.",
+  "transactionStageMarketDepositCreditingDescription": "Hyperliquid bakiyenize aktarılıyor.",
+  "marketDepositSuccessTitle": "Yatırma Tamamlandı!",
+  "marketDepositAvailableDescription": "Fonlarınız artık Hyperliquid’de kullanılabilir.",
+  "marketDepositFailedTitle": "Yatırma Başarısız",
+  "marketDepositStartNew": "Yeni bir yatırma başlat",
+  "marketDepositDestinationLabel": "Hedef",
+  "marketDepositDepositedLabel": "Yatırılan",
+  "marketDepositEstimatedCreditLabel": "Hyperliquid’e aktarılan"
 }

@@ -3701,5 +3701,18 @@
   "rewardsViewAllQuests": "查看全部",
   "rewardsWeekResetIn": "$time$后重置",
   "rewardsWeeklyStreakHeading": "每周连续记录",
-  "rewardsWeeksShort": "$count$周"
+  "rewardsWeeksShort": "$count$周",
+  "transactionTitlePerpsDeposit": "正在充值至 Perps",
+  "transactionTitlePredictionsDeposit": "正在充值至 Predictions",
+  "transactionStepMarketDepositBridging": "正在跨链至 Hyperliquid",
+  "transactionStepMarketDepositCrediting": "正在计入 Hyperliquid 余额",
+  "transactionStageMarketDepositBridgingDescription": "正在将您的充值跨链至 Hyperliquid。",
+  "transactionStageMarketDepositCreditingDescription": "正在将资金计入您的 Hyperliquid 余额。",
+  "marketDepositSuccessTitle": "充值完成！",
+  "marketDepositAvailableDescription": "您的资金现已在 Hyperliquid 上可用。",
+  "marketDepositFailedTitle": "充值失败",
+  "marketDepositStartNew": "发起新的充值",
+  "marketDepositDestinationLabel": "目标",
+  "marketDepositDepositedLabel": "已充值",
+  "marketDepositEstimatedCreditLabel": "已计入 Hyperliquid"
 }

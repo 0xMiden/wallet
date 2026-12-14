@@ -1,7 +1,7 @@
 import { padHex, decodeFunctionData, encodeFunctionData, erc20Abi, parseUnits, type Address, type Hex } from 'viem';
 
 import { RelayApiError } from 'lib/evm-relay/errors';
-import type { IPerpsTransfer } from 'lib/miden/db/types';
+import { ITransactionStatus, type IPerpsTransfer } from 'lib/miden/db/types';
 import { planPerpsBurnerEvmSignature } from 'lib/miden/perps-key/sign-rules';
 import { PerpsError } from 'lib/perps/errors';
 import type { PerpsExchangeClient } from 'lib/perps/exchange-client';
@@ -3456,6 +3456,49 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
     expect(readOnlyRefund.status).toBe('refunded');
     expect(readOnlyRefund.clearSubstage).toBe(true);
 
+    // Active HyperCore substages are preserved on failed/refunded read-only polls and cleared on completed
+    jobState = 'reverted';
+    const readOnlyFailWithHyperCore = await core.pollTransferStatus(
+      {
+        ...baseRow,
+        status: 'restored',
+        restoredFromBackup: true,
+        substage: 'awaiting-hypercore-credit',
+        externalId: `0x${'88'.repeat(32)}` as Hex
+      },
+      baseSnap
+    );
+    expect(readOnlyFailWithHyperCore.status).toBe('failed');
+    expect(readOnlyFailWithHyperCore.clearSubstage).toBeUndefined();
+
+    jobState = 'succeeded';
+    const readOnlyRefundWithHyperCore = await core.pollTransferStatus(
+      {
+        ...baseRow,
+        status: 'restored',
+        restoredFromBackup: true,
+        substage: 'awaiting-hypercore-credit',
+        externalId: `0x${'88'.repeat(32)}` as Hex,
+        errorMessage: CCTP_CLOSE_ONLY_REFUND_NOTE
+      },
+      baseSnap
+    );
+    expect(readOnlyRefundWithHyperCore.status).toBe('refunded');
+    expect(readOnlyRefundWithHyperCore.clearSubstage).toBeUndefined();
+
+    const readOnlyCompleteWithHyperCore = await core.pollTransferStatus(
+      {
+        ...baseRow,
+        status: 'restored',
+        restoredFromBackup: true,
+        substage: 'awaiting-hypercore-credit',
+        externalId: `0x${'88'.repeat(32)}` as Hex
+      },
+      baseSnap
+    );
+    expect(readOnlyCompleteWithHyperCore.status).toBe('completed');
+    expect(readOnlyCompleteWithHyperCore.clearSubstage).toBe(true);
+
     // 5. Omitting emitClearSubstage keeps clearSubstage unset
     const disabledCore = buildCore(false);
     relayBalance = parseUnits('50.02', 6);
@@ -3463,5 +3506,228 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
     const disabledCompleted = await disabledCore.pollTransferStatus(baseRow, baseSnap);
     expect(disabledCompleted.status).toBe('completed');
     expect(disabledCompleted.clearSubstage).toBeUndefined();
+  });
+
+  it('transitions succeeded deposit relay to awaiting-hypercore-credit, ignores pre-deposit and spotTransfer entries, completes on Perp deposit, and times out after 30m', async () => {
+    let nowMs = 1_000_000;
+    const jobId = `0x${'99'.repeat(32)}` as Hex;
+    mockFetchRelayJob.mockResolvedValue({ id: jobId, state: 'succeeded', txHash: `0x${'aa'.repeat(32)}` });
+    const updates = jest.fn<Promise<Array<{ time: number; hash: string; delta: Record<string, unknown> }>>, []>(
+      async () => []
+    );
+    const infoClient = {
+      fetchSpotClearinghouseState: jest.fn(async () => ({ balances: [], time: nowMs })),
+      fetchUserNonFundingLedgerUpdates: updates
+    } as unknown as PerpsInfoClient;
+
+    const adapter = buildUsdcxCctpArbitrumAdapter({
+      exchangeClient: {} as unknown as PerpsExchangeClient,
+      infoClient,
+      signer: {} as PerpsSignerPort,
+      transferStore: {
+        listNonTerminalByBurner: jest.fn(async () => []),
+        add: jest.fn(),
+        update: jest.fn()
+      },
+      getNow: () => nowMs
+    });
+
+    const snap = makeSnapshot({ isTestnet: false, relayDeposit: false });
+    const row: IPerpsTransfer = {
+      id: 'perps-cctp-dep-1',
+      accountId: MIDEN_ACC,
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      direction: 'deposit',
+      rail: 'usdcx-cctp',
+      status: 'settling',
+      externalId: jobId,
+      amountUsd: '50',
+      createdAt: nowMs - 30_000,
+      updatedAt: nowMs - 5_000
+    };
+
+    const afterRelay = await adapter.pollTransferStatus(row, snap);
+    expect(afterRelay).toEqual({
+      status: 'settling',
+      substage: 'awaiting-hypercore-credit',
+      sweepPendingSince: nowMs,
+      externalId: jobId,
+      txHash: `0x${'aa'.repeat(32)}`
+    });
+
+    const creditingRow: IPerpsTransfer = {
+      ...row,
+      substage: 'awaiting-hypercore-credit',
+      sweepPendingSince: nowMs
+    };
+    const minWindow = creditingRow.createdAt;
+
+    // Pre-deposit, missing-delta, spotTransfer-only, dust, and sub-expected entries do not complete crediting
+    updates.mockResolvedValueOnce([
+      { time: minWindow - 1, hash: '0xold', delta: { type: 'deposit', usdc: '50' } },
+      { time: nowMs + 50, hash: '0xnodelta' } as never,
+      { time: nowMs + 100, hash: '0xspot', delta: { type: 'spotTransfer', token: 'USDC', amount: '50' } },
+      { time: nowMs + 200, hash: '0xdust', delta: { type: 'deposit', usdc: '0.001' } },
+      { time: nowMs + 250, hash: '0xsmall', delta: { type: 'cDeposit', usdc: '1' } }
+    ]);
+    const stillCrediting = await adapter.pollTransferStatus(creditingRow, snap);
+    expect(updates).toHaveBeenCalledWith(BURNER.toLowerCase(), minWindow, undefined, undefined);
+    expect(stillCrediting).toEqual({
+      status: 'settling',
+      substage: 'awaiting-hypercore-credit',
+      sweepPendingSince: nowMs
+    });
+
+    // Delayed observation (>60s after HyperCore deposit) still detects credit anchored at createdAt
+    const delayedRow: IPerpsTransfer = {
+      ...row,
+      createdAt: nowMs - 180_000,
+      substage: 'awaiting-hypercore-credit',
+      sweepPendingSince: nowMs
+    };
+    updates.mockResolvedValueOnce([
+      { time: nowMs - 120_000, hash: '0xdep-early', delta: { type: 'deposit', usdc: '49.9' } }
+    ]);
+    await expect(adapter.pollTransferStatus(delayedRow, snap)).resolves.toEqual({
+      status: 'completed',
+      clearSubstage: true
+    });
+
+    // Real Perp deposit above dust completes and clears substage
+    updates.mockResolvedValueOnce([{ time: nowMs + 500, hash: '0xdep', delta: { type: 'deposit', usdc: '49.9' } }]);
+    const completed = await adapter.pollTransferStatus(creditingRow, snap);
+    expect(completed).toEqual({ status: 'completed', clearSubstage: true });
+
+    // Legacy row without parseable expected/amount falls back to dust threshold
+    updates.mockResolvedValueOnce([{ time: nowMs + 600, hash: '0xcdep', delta: { type: 'cDeposit', usdc: '0.5' } }]);
+    await expect(adapter.pollTransferStatus({ ...creditingRow, amountUsd: '' }, snap)).resolves.toEqual({
+      status: 'completed',
+      clearSubstage: true
+    });
+
+    // 30m timeout fails while preserving HyperCore substage for UI attribution
+    nowMs += 30 * 60_000;
+    updates.mockResolvedValueOnce([]);
+    const timedOut = await adapter.pollTransferStatus(creditingRow, snap);
+    expect(timedOut).toEqual({
+      status: 'failed',
+      substage: 'awaiting-hypercore-credit',
+      errorMessage: 'HyperCore credit timed out after 30 minutes'
+    });
+  });
+
+  it('heals stale failed-Miden submitted deposit rows under burner mutex before executeDeposit or executeWithdraw while still blocking live transfers', async () => {
+    const staleFailedRow: IPerpsTransfer = {
+      id: 'perps-stale-failed-miden',
+      accountId: MIDEN_ACC,
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      direction: 'deposit',
+      rail: 'usdcx-cctp',
+      status: 'submitted',
+      amountUsd: '20',
+      midenTxId: 'miden-tx-failed',
+      substage: 'awaiting-hypercore-credit',
+      sweepPendingSince: 1_000,
+      createdAt: 1_000,
+      updatedAt: 1_000
+    };
+    const update = jest.fn(async () => undefined);
+    const add = jest.fn(async () => undefined);
+    let currentRows: IPerpsTransfer[] = [staleFailedRow];
+    const listNonTerminalByBurner = jest.fn(async () => currentRows);
+    const getTransactionStatus = jest.fn(async (id: string) =>
+      id === 'miden-tx-failed' ? ITransactionStatus.Failed : ITransactionStatus.Queued
+    );
+
+    const adapter = buildUsdcxCctpArbitrumAdapter({
+      exchangeClient: { withdraw3: jest.fn(async () => ({ status: 'ok' })) } as unknown as PerpsExchangeClient,
+      signer: {} as PerpsSignerPort,
+      estimateBurnFee: jest.fn(async () => ({
+        outcome: 'measured' as const,
+        reserve: 150_000n,
+        faucetId: FAUCET_ID,
+        scope: 'mainnet'
+      })),
+      initiateBurn: jest.fn(async () => 'miden-new-burn-1'),
+      getUsdcxFaucetId: () => FAUCET_ID,
+      fetchCctpQuote: jest.fn(async () => ({ signedQuote: '0x1234' as Hex, feeTotalAmount: 20_000n })),
+      fetchRelayQuote: jest.fn(async () => ({
+        chainId: 42161,
+        token: ARB_USDC,
+        recipient: EXECUTOR,
+        fee: 25_000n,
+        gas: 120_000n,
+        sequence: 0n,
+        validUntil: 1_900_000_000,
+        signature: '0x55' as Hex
+      })),
+      getNow: () => 5_000_000,
+      transferStore: { add, update, listNonTerminalByBurner, getTransactionStatus }
+    });
+
+    const dep = await adapter.executeDeposit({
+      snapshot: makeSnapshot(),
+      accountPublicKey: MIDEN_ACC,
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      burnerActivated: true,
+      amountUsd: '25',
+      slippageBps: 50
+    });
+    expect(dep.transfer.midenTxId).toBe('miden-new-burn-1');
+    expect(update).toHaveBeenCalledWith('perps-stale-failed-miden', {
+      status: 'failed',
+      errorMessage: 'Miden funding transaction failed',
+      substage: undefined,
+      sweepPendingSince: undefined,
+      updatedAt: 5_000_000
+    });
+
+    // Rows that already have txHash, are restored, or whose Miden tx is still queued remain blocking.
+    for (const liveRow of [
+      { ...staleFailedRow, id: 'live-queued', midenTxId: 'miden-tx-queued' },
+      { ...staleFailedRow, id: 'has-txhash', txHash: '0xabc' },
+      { ...staleFailedRow, id: 'restored-flag', restoredFromBackup: true }
+    ]) {
+      update.mockClear();
+      currentRows = [liveRow];
+      await expect(
+        adapter.executeDeposit({
+          snapshot: makeSnapshot(),
+          accountPublicKey: MIDEN_ACC,
+          burnerIndex: 0,
+          burnerAddress: BURNER,
+          burnerActivated: true,
+          amountUsd: '25',
+          slippageBps: 50
+        })
+      ).rejects.toThrow(/Another Arbitrum CCTP transfer is already active/);
+      expect(update).not.toHaveBeenCalled();
+    }
+
+    // executeWithdraw also heals a stale failed-Miden deposit row before checking exclusivity.
+    currentRows = [staleFailedRow];
+    await expect(
+      adapter.executeWithdraw({
+        snapshot: {
+          ...makeSnapshot(),
+          config: { ...makeSnapshot().config!, supportedEvmChains: {} }
+        } as BridgeConfigSnapshot,
+        accountPublicKey: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        amountUsd: '10',
+        slippageBps: 50
+      })
+    ).rejects.toThrow(/executor|Missing Arbitrum xReserve/i);
+    expect(update).toHaveBeenCalledWith('perps-stale-failed-miden', {
+      status: 'failed',
+      errorMessage: 'Miden funding transaction failed',
+      substage: undefined,
+      sweepPendingSince: undefined,
+      updatedAt: 5_000_000
+    });
   });
 });
