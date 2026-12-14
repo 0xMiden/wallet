@@ -1,4 +1,31 @@
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
+import { WalletStatus } from 'lib/shared/types';
+import { useWalletStore } from 'lib/store';
+
+/**
+ * Returns true when wallet lock status and active account public key are compatible
+ * with running or applying scoped venue state for `accountId`.
+ */
+export function isWalletAccountScopeCompatible(
+  accountId: string,
+  status?: WalletStatus,
+  currentAccountPublicKey?: string | null
+): boolean {
+  if (status === WalletStatus.Locked) return false;
+  if (status === WalletStatus.Ready && currentAccountPublicKey !== accountId) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Reads `useWalletStore` when available and checks whether `accountId` is active.
+ */
+export function isCurrentWalletAccountScopeActive(accountId: string): boolean {
+  const walletState = typeof useWalletStore?.getState === 'function' ? useWalletStore.getState() : undefined;
+  if (!walletState) return true;
+  return isWalletAccountScopeCompatible(accountId, walletState.status, walletState.currentAccount?.publicKey);
+}
 
 export function hasCompleteAvailabilityConfig(
   snapshot: BridgeConfigSnapshot | undefined,
@@ -13,6 +40,11 @@ export function hasCompleteAvailabilityConfig(
   );
 }
 
+export interface SharedTransferReconcileContext {
+  lockEpoch: number;
+  hadActiveTransfers: boolean;
+}
+
 /**
  * Creates a per-account serialized reconciler runner that prevents concurrent
  * close-only/open passes for the same account from interleaving and always
@@ -23,25 +55,37 @@ export function createSharedTransferReconciler<
 >(deps: {
   featureSection: 'perps' | 'predictions';
   isCloseOnlyFromSnapshot: (snapshot: BridgeConfigSnapshot) => boolean;
+  getEpoch: () => number;
+  isScopeActive: (input: TInput, lockEpoch: number) => boolean;
+  getHadActiveTransfers?: () => boolean;
   reconcile: (input: TInput) => Promise<{ checked: number; updated: number }>;
-  beforeSyncActive?: (input: TInput, result?: { checked: number; updated: number }) => Promise<void>;
-  syncActiveTransfers: (accountId: string) => Promise<unknown>;
+  beforeSyncActive?: (
+    input: TInput,
+    result: { checked: number; updated: number } | undefined,
+    context: SharedTransferReconcileContext
+  ) => Promise<void>;
+  syncActiveTransfers: (accountId: string, lockEpoch: number) => Promise<unknown>;
 }): (input: TInput) => Promise<{ checked: number; updated: number }> {
   const inFlightReconcileByAccount = new Map<string, Promise<{ checked: number; updated: number }>>();
 
   return (input: TInput) => {
+    const lockEpoch = deps.getEpoch();
+    if (!deps.isScopeActive(input, lockEpoch)) {
+      return Promise.resolve({ checked: 0, updated: 0 });
+    }
     const effectiveCloseOnly =
       input.closeOnly ||
       (hasCompleteAvailabilityConfig(input.snapshot, deps.featureSection) &&
         deps.isCloseOnlyFromSnapshot(input.snapshot));
-    const key = `${input.accountId}:${effectiveCloseOnly ? 'closeOnly' : 'open'}`;
-    const oppositeKey = `${input.accountId}:${effectiveCloseOnly ? 'open' : 'closeOnly'}`;
+    const key = `${lockEpoch}:${input.accountId}:${effectiveCloseOnly ? 'closeOnly' : 'open'}`;
+    const oppositeKey = `${lockEpoch}:${input.accountId}:${effectiveCloseOnly ? 'open' : 'closeOnly'}`;
     const existing = inFlightReconcileByAccount.get(key);
     if (existing) return existing;
 
     const oppositeInFlight = inFlightReconcileByAccount.get(oppositeKey);
     const effectiveInput =
       effectiveCloseOnly === input.closeOnly ? input : ({ ...input, closeOnly: effectiveCloseOnly } as TInput);
+    const hadActiveTransfers = deps.getHadActiveTransfers?.() ?? false;
 
     let result: { checked: number; updated: number } | undefined;
     let task!: Promise<{ checked: number; updated: number }>;
@@ -49,17 +93,20 @@ export function createSharedTransferReconciler<
       try {
         if (oppositeInFlight) {
           await oppositeInFlight.catch(() => undefined);
+          if (!deps.isScopeActive(effectiveInput, lockEpoch)) {
+            return { checked: 0, updated: 0 };
+          }
         }
         result = await deps.reconcile(effectiveInput);
         return result;
       } finally {
         try {
-          await deps.beforeSyncActive?.(effectiveInput, result);
+          await deps.beforeSyncActive?.(effectiveInput, result, { lockEpoch, hadActiveTransfers });
         } catch {
           // Best-effort post-reconcile refresh before updating active transfer flags.
         }
         try {
-          await deps.syncActiveTransfers(input.accountId);
+          await deps.syncActiveTransfers(input.accountId, lockEpoch);
         } finally {
           if (inFlightReconcileByAccount.get(key) === task) {
             inFlightReconcileByAccount.delete(key);

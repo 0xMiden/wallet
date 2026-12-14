@@ -4,11 +4,16 @@ import type { PredictionsTransferStatus } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 import {
   createPendingSnapshotRefreshTracker,
-  createSharedTransferReconciler
+  createSharedTransferReconciler,
+  isCurrentWalletAccountScopeActive,
+  isWalletAccountScopeCompatible,
+  type SharedTransferReconcileContext
 } from 'lib/perps/transfer-reconciler-core';
 import { predictionsTradeAvailability } from 'lib/remote-config/availability';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { selectPredictionsConfig } from 'lib/remote-config/values';
+import type { WalletStatus } from 'lib/shared/types';
+import { useWalletStore } from 'lib/store';
 
 import type { PredictionsFundingAdapter } from './funding/adapter';
 import { buildDefaultPredictionsFundingAdapters } from './funding/default-adapters';
@@ -36,8 +41,16 @@ export function hasValidPredictionsScope(
     sessionEpoch: number;
     hydratedAccountPublicKey: string | null;
     hydratedApiUrl: string | null;
-  } = usePredictionsStore.getState()
+  } = usePredictionsStore.getState(),
+  walletScope?: { status?: WalletStatus; currentAccountPublicKey?: string | null }
 ): boolean {
+  if (walletScope) {
+    if (!isWalletAccountScopeCompatible(accountId, walletScope.status, walletScope.currentAccountPublicKey)) {
+      return false;
+    }
+  } else if (!isCurrentWalletAccountScopeActive(accountId)) {
+    return false;
+  }
   if (state.sessionEpoch !== lockEpoch) return false;
   if (state.hydratedAccountPublicKey && state.hydratedAccountPublicKey !== accountId) return false;
   if (apiUrl && state.hydratedApiUrl && state.hydratedApiUrl !== apiUrl) return false;
@@ -67,13 +80,11 @@ async function queryActivePredictionsTransfers(accountPublicKey: string): Promis
 
 async function refreshReconciledPredictionsSnapshots(
   input: SharedPredictionsTransferReconcileInput,
-  result?: { checked: number; updated: number }
+  result: { checked: number; updated: number } | undefined,
+  { lockEpoch, hadActiveTransfers }: SharedTransferReconcileContext
 ): Promise<void> {
-  const store = usePredictionsStore.getState();
-  const lockEpoch = store.sessionEpoch;
-  const hadActive = store.hasActiveTransfers;
   const nextActive = await queryActivePredictionsTransfers(input.accountId);
-  const clearedActive = hadActive && nextActive === false;
+  const clearedActive = hadActiveTransfers && nextActive === false;
   const hasUpdated = Boolean(result && result.updated > 0);
   if (!hasUpdated && !clearedActive && !pendingSnapshotRefreshAccounts.has(input.accountId, lockEpoch)) return;
   const latestAfterQuery = usePredictionsStore.getState();
@@ -93,8 +104,7 @@ async function refreshReconciledPredictionsSnapshots(
     if (typeof signer.predictionsListBurners !== 'function') return;
     burners = await signer.predictionsListBurners(input.accountId).catch(() => []);
     const latest = usePredictionsStore.getState();
-    if (latest.sessionEpoch !== lockEpoch) return;
-    if (latest.hydratedAccountPublicKey && latest.hydratedAccountPublicKey !== input.accountId) return;
+    if (!hasValidPredictionsScope(input.accountId, lockEpoch, apiUrl, latest)) return;
     if (burners.length > 0) {
       if (!latest.hydratedAccountPublicKey) {
         latest.setHydratedAccountPublicKey(input.accountId, apiUrl);
@@ -138,9 +148,7 @@ async function refreshReconciledPredictionsSnapshots(
           prevSnapshot && prevSnapshot.address.toLowerCase() === burner.address.toLowerCase() ? prevSnapshot : undefined
         );
         const latest = usePredictionsStore.getState();
-        if (latest.sessionEpoch !== lockEpoch) return false;
-        if (latest.hydratedAccountPublicKey && latest.hydratedAccountPublicKey !== input.accountId) return false;
-        if (apiUrl && latest.hydratedApiUrl && latest.hydratedApiUrl !== apiUrl) return false;
+        if (!hasValidPredictionsScope(input.accountId, lockEpoch, apiUrl, latest)) return false;
         if (res.snapshot) {
           latest.applyBurnerSnapshot(res.snapshot);
         }
@@ -180,6 +188,9 @@ export const runSharedPredictionsTransferReconcile =
       const availability = predictionsTradeAvailability(snapshot);
       return availability.state === 'unavailable' && availability.reason !== 'pending';
     },
+    getEpoch: () => usePredictionsStore.getState().sessionEpoch,
+    isScopeActive: (input, lockEpoch) => hasValidPredictionsScope(input.accountId, lockEpoch, null),
+    getHadActiveTransfers: () => usePredictionsStore.getState().hasActiveTransfers,
     reconcile: reconcilePredictionsTransfers,
     beforeSyncActive: refreshReconciledPredictionsSnapshots,
     syncActiveTransfers: syncActivePredictionsTransfers
@@ -223,16 +234,26 @@ export function usePredictionsTransferReconciler(
   const sessionEpoch = usePredictionsStore(s => s.sessionEpoch);
   const hydratedAccountPublicKey = usePredictionsStore(s => s.hydratedAccountPublicKey);
   const hydratedApiUrl = usePredictionsStore(s => s.hydratedApiUrl);
+  const walletStatus = useWalletStore(s => (s as { status?: WalletStatus } | undefined)?.status);
+  const activeWalletAccountId = useWalletStore(
+    s => (s as { currentAccount?: { publicKey?: string } | null } | undefined)?.currentAccount?.publicKey ?? null
+  );
   const hasPendingSnapshotRefresh = useSyncExternalStore(pendingSnapshotRefreshAccounts.subscribe, () =>
     Boolean(accountPublicKey && pendingSnapshotRefreshAccounts.has(accountPublicKey, sessionEpoch))
   );
   const inScopeForPendingRefresh = Boolean(
     accountPublicKey &&
-    hasValidPredictionsScope(accountPublicKey, sessionEpoch, apiUrl ?? null, {
+    hasValidPredictionsScope(
+      accountPublicKey,
       sessionEpoch,
-      hydratedAccountPublicKey,
-      hydratedApiUrl
-    })
+      apiUrl ?? null,
+      {
+        sessionEpoch,
+        hydratedAccountPublicKey,
+        hydratedApiUrl
+      },
+      { status: walletStatus, currentAccountPublicKey: activeWalletAccountId }
+    )
   );
   const shouldPoll = hasActiveTransfers || (hasPendingSnapshotRefresh && inScopeForPendingRefresh);
 
