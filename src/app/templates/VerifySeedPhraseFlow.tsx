@@ -182,11 +182,12 @@ const VerifySeedPhraseFlow: FC<{ remove?: boolean; required?: boolean }> = ({ re
   // The back action for the screen showing, used by every header and by hardware back (#1042), so
   // the two cannot disagree. It follows the render branches below.
   const back = useCallback(() => {
+    if (isSubmitting && step !== 'auth') return;
     if (seedStatus && seedStatus !== 'stored') onExit();
     else if (step === 'auth') backToWarning();
     else if (step === 'quiz') setStep('review');
     else onExit();
-  }, [seedStatus, step, backToWarning, onExit]);
+  }, [isSubmitting, seedStatus, step, backToWarning, onExit]);
 
   usePauseParentEdgeSwipe(step !== 'warning' || required || isSubmitting);
 
@@ -231,6 +232,7 @@ const VerifySeedPhraseFlow: FC<{ remove?: boolean; required?: boolean }> = ({ re
       <SubPageLayout
         title={t('recoveryPhrase')}
         onBack={back}
+        backDisabled={isSubmitting}
         data-testid="verify-seed-state"
         footer={<Button className={actionButton} title={t('close')} onClick={onExit} />}
       >
@@ -261,10 +263,17 @@ const VerifySeedPhraseFlow: FC<{ remove?: boolean; required?: boolean }> = ({ re
       <SubPageLayout
         title={t('removeSeedPhrase')}
         onBack={back}
+        backDisabled={isSubmitting}
         data-testid="remove-seed-confirm"
         footer={
           <>
-            <Button className={actionButton} title={t('cancel')} variant={ButtonVariant.Secondary} onClick={onExit} />
+            <Button
+              className={actionButton}
+              title={t('cancel')}
+              variant={ButtonVariant.Secondary}
+              disabled={isSubmitting}
+              onClick={onExit}
+            />
             {/* Destructive: after this the wallet keeps no copy of the phrase. */}
             <Button
               className={actionButton}
@@ -289,6 +298,7 @@ const VerifySeedPhraseFlow: FC<{ remove?: boolean; required?: boolean }> = ({ re
       <SubPageLayout
         title={t('verifySeedPhrase')}
         onBack={required ? undefined : back}
+        backDisabled={isSubmitting}
         focusTitleOnMount={required}
         data-testid="verify-seed-warning"
         footer={

@@ -42,6 +42,8 @@ export const SubPageHeaderProvider: React.FC<{ value: SubPageHeaderConfig; child
 interface SubPageLayoutBaseProps extends SubPageHeaderConfig {
   /** A close button at the header's right, for a page that is dismissed rather than popped. */
   onClose?: () => void;
+  /** Disable the back action (header button and Command slot) while an action cannot be abandoned. */
+  backDisabled?: boolean;
   /** Optional title registered into CommandWorkbench's header when rendered inside Command mode. */
   commandTitle?: React.ReactNode;
   /** The page's sections, 20px apart. Optional: a page can be its header alone. */
@@ -114,6 +116,7 @@ export const SubPageLayout: React.FC<SubPageLayoutProps> = ({
   formId,
   formRef,
   onClose,
+  backDisabled = false,
   bodyClassName,
   'data-testid': dataTestId,
   ...header
@@ -122,8 +125,8 @@ export const SubPageLayout: React.FC<SubPageLayoutProps> = ({
   const command = useFlowPresentation() === 'command';
   const title = header.title ?? inherited.title;
   const subtitle = header.subtitle ?? inherited.subtitle;
-  const onBack = header.onBack ?? inherited.onBack;
-  useRegisterCommandFlowBack(onBack);
+  const resolvedOnBack = header.onBack ?? inherited.onBack;
+  useRegisterCommandFlowBack(backDisabled ? undefined : resolvedOnBack);
   useRegisterCommandFlowTitle(commandTitle);
   const pinnedFooter = useCommandWorkbenchSlots(
     command && footer ? (
@@ -152,12 +155,13 @@ export const SubPageLayout: React.FC<SubPageLayoutProps> = ({
       data-testid={dataTestId}
       className={cn('flex min-h-0 min-w-0 flex-1 flex-col', command ? 'bg-transparent' : 'bg-app-bg')}
     >
-      {!command && (title !== undefined || onBack || onClose) && (
+      {!command && (title !== undefined || resolvedOnBack || onClose) && (
         <PageHeader
           className="px-4"
           title={title}
           subtitle={subtitle}
-          onBack={onBack}
+          onBack={resolvedOnBack}
+          backDisabled={backDisabled}
           onClose={onClose}
           actions={headerActions}
           focusTitleOnMount={focusTitleOnMount}

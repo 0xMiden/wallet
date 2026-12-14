@@ -2,6 +2,7 @@ import React from 'react';
 
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
+import { SubPageHeaderProvider } from 'components/ui/SubPageLayout';
 import { usePauseParentEdgeSwipe } from 'lib/mobile/useEdgeSwipeBack';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
 
@@ -144,4 +145,33 @@ it('pauses parent edge swipe and guards back while busy or authenticating', asyn
   });
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Authenticate' })).not.toBeInTheDocument());
   expect(mockUsePause).toHaveBeenLastCalledWith(false);
+});
+
+it('disables the inherited header back button while confirmation is pending', async () => {
+  let resolveConfirm!: (accepted: boolean) => void;
+  mockConfirm.mockImplementation(
+    () =>
+      new Promise<boolean>(resolve => {
+        resolveConfirm = resolve;
+      })
+  );
+  const parentBack = jest.fn();
+
+  render(
+    <SubPageHeaderProvider value={{ title: 'devices', onBack: parentBack }}>
+      <DeviceSettings />
+    </SubPageHeaderProvider>
+  );
+
+  fireEvent.click(screen.getByRole('button', { name: 'revokeDevice' }));
+  expect(screen.getByTestId('page-back')).toBeDisabled();
+  fireEvent.click(screen.getByTestId('page-back'));
+  expect(parentBack).not.toHaveBeenCalled();
+
+  await act(async () => {
+    resolveConfirm(false);
+  });
+  await waitFor(() => expect(screen.getByTestId('page-back')).toBeEnabled());
+  fireEvent.click(screen.getByTestId('page-back'));
+  expect(parentBack).toHaveBeenCalledTimes(1);
 });

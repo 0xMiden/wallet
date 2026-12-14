@@ -2,6 +2,11 @@ import React from 'react';
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
+import {
+  CommandFlowBackProvider,
+  FlowPresentationProvider,
+  useCommandFlowBack
+} from 'components/flow/FlowPresentation';
 import { useEdgeSwipePauseHost } from 'lib/mobile/useEdgeSwipeBack';
 import type { WalletAccount } from 'lib/shared/types';
 import { WalletType } from 'screens/onboarding/types';
@@ -299,6 +304,18 @@ it('pauses parent edge swipe and handles back while choosing or submitting, but 
       })
   );
 
+  function CommandProbe({ children }: { children: React.ReactNode }) {
+    const commandBack = useCommandFlowBack()?.activeBack;
+    return (
+      <>
+        <button type="button" data-testid="command-back" disabled={!commandBack} onClick={commandBack}>
+          command-back
+        </button>
+        {children}
+      </>
+    );
+  }
+
   function Host() {
     const { paused, EdgeSwipePauseProvider } = useEdgeSwipePauseHost();
     return (
@@ -321,9 +338,11 @@ it('pauses parent edge swipe and handles back while choosing or submitting, but 
   fireEvent.click(screen.getByRole('radio', { name: 'Falcon' }));
   fireEvent.click(screen.getByTestId('signature-scheme-review-button'));
   expect(screen.getByTestId('signature-scheme-review')).toBeInTheDocument();
+  expect(screen.getByTestId('page-back')).toBeEnabled();
 
   fireEvent.click(screen.getByTestId('signature-scheme-confirm'));
   expect(screen.getByTestId('pause-host')).toHaveAttribute('data-paused', 'true');
+  expect(screen.getByTestId('page-back')).toBeDisabled();
   // While submitting, back is consumed without dismissing the review step.
   expect(mockRegisteredHandlers.at(-1)?.('edge_swipe')).toBe(true);
   expect(screen.getByTestId('signature-scheme-review')).toBeInTheDocument();
@@ -332,4 +351,31 @@ it('pauses parent edge swipe and handles back while choosing or submitting, but 
     resolveSwitch('rot-1');
   });
   await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/generating-transaction-full/rot-1'));
+
+  mockSwitch.mockImplementation(
+    () =>
+      new Promise<string>(resolve => {
+        resolveSwitch = resolve;
+      })
+  );
+  const { unmount } = render(
+    <FlowPresentationProvider value="command">
+      <CommandFlowBackProvider>
+        <CommandProbe>
+          <CryptographySettings />
+        </CommandProbe>
+      </CommandFlowBackProvider>
+    </FlowPresentationProvider>
+  );
+  await waitFor(() => expect(screen.getAllByTestId('signature-scheme-open').at(-1)).toBeEnabled());
+  fireEvent.click(screen.getAllByTestId('signature-scheme-open').at(-1)!);
+  fireEvent.click(screen.getAllByRole('radio', { name: 'Falcon' }).at(-1)!);
+  fireEvent.click(screen.getAllByTestId('signature-scheme-review-button').at(-1)!);
+  expect(screen.getByTestId('command-back')).toBeEnabled();
+  fireEvent.click(screen.getAllByTestId('signature-scheme-confirm').at(-1)!);
+  expect(screen.getByTestId('command-back')).toBeDisabled();
+  await act(async () => {
+    resolveSwitch('rot-2');
+  });
+  unmount();
 });

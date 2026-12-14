@@ -4,6 +4,12 @@ import { App } from '@capacitor/app';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import { PROTECTOR_PROBE_DEADLINE_MS } from 'app/hooks/useHardwareProtector';
+import {
+  CommandFlowBackProvider,
+  FlowPresentationProvider,
+  useCommandFlowBack
+} from 'components/flow/FlowPresentation';
+import { SubPageHeaderProvider } from 'components/ui/SubPageLayout';
 import { SECRET_REVEAL_MS } from 'components/ui/TextField';
 import { initMobileBackHandler } from 'lib/mobile/back-handler';
 import { useEdgeSwipePauseHost } from 'lib/mobile/useEdgeSwipeBack';
@@ -86,11 +92,21 @@ jest.mock('components/Button', () => ({
 }));
 
 jest.mock('components/PageHeader', () => ({
-  PageHeader: ({ title, onBack, className }: { title: string; onBack?: () => void; className?: string }) => (
+  PageHeader: ({
+    title,
+    onBack,
+    backDisabled,
+    className
+  }: {
+    title: string;
+    onBack?: () => void;
+    backDisabled?: boolean;
+    className?: string;
+  }) => (
     <div data-testid="nav-header" className={className}>
       <span data-testid="nav-title">{title}</span>
       {onBack ? (
-        <button data-testid="nav-back" onClick={onBack}>
+        <button data-testid="nav-back" disabled={backDisabled} onClick={backDisabled ? undefined : onBack}>
           back
         </button>
       ) : null}
@@ -1186,6 +1202,140 @@ describe('seed removal', () => {
       expect(screen.getByRole('status').textContent).toBe(expected);
       // The flow itself must not start: there is nothing here to verify.
       expect(mockRemoveSeedPhrase).not.toHaveBeenCalled();
+    } finally {
+      mockSeedState.seedPhraseStatus = undefined;
+    }
+  });
+
+  it('disables header back, Command back, and cancel while seed removal is in-flight', async () => {
+    mockSeedState.seedPhraseStatus = 'stored';
+    mockIsMobile = true;
+    mockHasHardwareProtector.mockResolvedValue(true);
+    mockRevealMnemonic.mockResolvedValue(TWELVE);
+    let resolveRemove!: (outcome: 'pending') => void;
+    mockRemoveSeedPhrase.mockImplementation(
+      () =>
+        new Promise<'pending'>(resolve => {
+          resolveRemove = resolve;
+        })
+    );
+    const parentBack = jest.fn();
+
+    try {
+      const view = render(
+        <SubPageHeaderProvider value={{ title: 'recoveryPhrase', onBack: parentBack }}>
+          <VerifySeedPhraseFlow remove />
+        </SubPageHeaderProvider>
+      );
+      await waitFor(() => expect(screen.getByText('continue')).not.toBeDisabled());
+      fireEvent.click(screen.getByText('continue'));
+      await screen.findByText('removeSeedPhraseWriteDown');
+      fireEvent.click(screen.getByText('continue'));
+      fireEvent.click(screen.getByTestId('quiz-submit'));
+      await screen.findByText('removeSeedPhraseConfirmation');
+
+      expect(screen.getByTestId('nav-back')).toBeEnabled();
+      expect(screen.getByText('cancel')).toBeEnabled();
+
+      fireEvent.click(screen.getByText('removeSeedPhraseConfirm'));
+      expect(screen.getByTestId('nav-back')).toBeDisabled();
+      expect(screen.getByText('cancel')).toBeDisabled();
+      fireEvent.click(screen.getByTestId('nav-back'));
+      expect(mockGoBack).not.toHaveBeenCalled();
+      expect(parentBack).not.toHaveBeenCalled();
+      act(() => {
+        mockBackButton?.();
+      });
+      expect(mockGoBack).not.toHaveBeenCalled();
+
+      // If seedPhraseStatus flips to 'removing' while removal is still in-flight, header back stays disabled.
+      mockSeedState.seedPhraseStatus = 'removing';
+      view.rerender(
+        <SubPageHeaderProvider value={{ title: 'recoveryPhrase', onBack: parentBack }}>
+          <VerifySeedPhraseFlow remove />
+        </SubPageHeaderProvider>
+      );
+      expect(screen.getByTestId('verify-seed-state')).toBeInTheDocument();
+      expect(screen.getByTestId('nav-back')).toBeDisabled();
+
+      await act(async () => {
+        resolveRemove('pending');
+      });
+      await waitFor(() => expect(screen.getByTestId('nav-back')).toBeEnabled());
+      view.unmount();
+      mockSeedState.seedPhraseStatus = 'stored';
+
+      // While a hardware-protector reveal is pending on warning, header back is disabled cleanly.
+      let resolveReveal!: (phrase: string) => void;
+      mockRevealMnemonic.mockImplementation(
+        () =>
+          new Promise<string>(resolve => {
+            resolveReveal = resolve;
+          })
+      );
+      const warningView = render(
+        <SubPageHeaderProvider value={{ title: 'recoveryPhrase', onBack: parentBack }}>
+          <VerifySeedPhraseFlow />
+        </SubPageHeaderProvider>
+      );
+      await waitFor(() => expect(screen.getByText('continue')).not.toBeDisabled());
+      expect(screen.getByTestId('nav-back')).toBeEnabled();
+      fireEvent.click(screen.getByText('continue'));
+      await flush();
+      expect(screen.getByTestId('nav-back')).toBeDisabled();
+      await act(async () => {
+        resolveReveal(TWELVE);
+      });
+      await screen.findByTestId('verify-seed-review');
+      warningView.unmount();
+
+      mockRevealMnemonic.mockResolvedValue(TWELVE);
+      mockSeedState.seedPhraseStatus = 'stored';
+
+      let resolveRemoveCommand!: (outcome: 'pending') => void;
+      mockRemoveSeedPhrase.mockImplementation(
+        () =>
+          new Promise<'pending'>(resolve => {
+            resolveRemoveCommand = resolve;
+          })
+      );
+      function CommandProbe({ children }: { children: React.ReactNode }) {
+        const commandBack = useCommandFlowBack()?.activeBack;
+        return (
+          <>
+            <button type="button" data-testid="command-back" disabled={!commandBack} onClick={commandBack}>
+              command-back
+            </button>
+            {children}
+          </>
+        );
+      }
+
+      render(
+        <FlowPresentationProvider value="command">
+          <CommandFlowBackProvider>
+            <CommandProbe>
+              <VerifySeedPhraseFlow remove />
+            </CommandProbe>
+          </CommandFlowBackProvider>
+        </FlowPresentationProvider>
+      );
+      await waitFor(() => expect(screen.getByText('continue')).not.toBeDisabled());
+      fireEvent.click(screen.getByText('continue'));
+      await screen.findByText('removeSeedPhraseWriteDown');
+      fireEvent.click(screen.getByText('continue'));
+      fireEvent.click(screen.getByTestId('quiz-submit'));
+      await screen.findByText('removeSeedPhraseConfirmation');
+
+      expect(screen.getByTestId('command-back')).toBeEnabled();
+      fireEvent.click(screen.getByText('removeSeedPhraseConfirm'));
+      expect(screen.getByTestId('command-back')).toBeDisabled();
+
+      await act(async () => {
+        resolveRemoveCommand('pending');
+      });
+      await screen.findByTestId('verify-seed-state');
+      expect(screen.getByTestId('command-back')).toBeEnabled();
     } finally {
       mockSeedState.seedPhraseStatus = undefined;
     }

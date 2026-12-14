@@ -14,6 +14,8 @@ export interface PageHeaderProps {
   subtitle?: React.ReactNode;
   /** Back button, left. */
   onBack?: () => void;
+  /** Disable the back button while an action on the page cannot be abandoned. */
+  backDisabled?: boolean;
   /** Close button, right. */
   onClose?: () => void;
   /** Right side before Close, e.g. an Edit pill or a network chip. */
@@ -41,6 +43,7 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
   title,
   subtitle,
   onBack,
+  backDisabled = false,
   onClose,
   actions,
   focusTitleOnMount = false,
@@ -64,7 +67,8 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
             icon={IconName.ArrowLeft}
             appearance="back"
             label={t('back')}
-            onClick={onBack}
+            disabled={backDisabled}
+            onClick={backDisabled ? undefined : onBack}
             data-testid={backTestId}
           />
         )}

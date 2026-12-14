@@ -152,6 +152,7 @@ const DeviceSettings: React.FC = () => {
   return (
     <SubPageLayout
       data-testid="device-settings"
+      backDisabled={busy}
       headerActions={
         <IconButton
           icon={IconName.Refresh}

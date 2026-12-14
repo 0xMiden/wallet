@@ -280,6 +280,7 @@ function CryptographyFlow({ account }: { account: WalletAccount | null }) {
         key="review"
         focusTitleOnMount
         onBack={closeReview}
+        backDisabled={submitting}
         data-testid="signature-scheme-review"
         footer={
           <Button
