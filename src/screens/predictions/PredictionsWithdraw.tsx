@@ -21,6 +21,7 @@ import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import type { IPredictionsTransfer } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
+import { isMobile } from 'lib/platform';
 import { PREDICTIONS_WITHDRAW3_MIN_USD } from 'lib/predictions/config';
 import { classifyPredictionsError, PredictionsError } from 'lib/predictions/errors';
 import { type PredictionsFundingAdapter, type PredictionsFundingQuote } from 'lib/predictions/funding/adapter';
@@ -413,14 +414,26 @@ export const PredictionsWithdraw: FC = () => {
       commandTitle={t('predictionsWithdrawTitle')}
       onBack={handleBack}
       footer={
-        <SwipeToConfirm
-          accent="predictions"
-          label={t('predictionsSwipeToWithdraw')}
-          disabled={!canSubmit}
-          loading={submitting}
-          onConfirm={handleConfirmWithdraw}
-          data-testid="predictions-withdraw-submit"
-        />
+        isMobile() ? (
+          <SwipeToConfirm
+            accent="predictions"
+            label={t('predictionsSwipeToWithdraw')}
+            disabled={!canSubmit}
+            loading={submitting}
+            onConfirm={handleConfirmWithdraw}
+            data-testid="predictions-withdraw-submit"
+          />
+        ) : (
+          <Button
+            accent="predictions"
+            title={t('predictionsWithdraw')}
+            isLoading={submitting}
+            disabled={!canSubmit}
+            className="w-full max-w-none"
+            data-testid="predictions-withdraw-submit"
+            onClick={handleConfirmWithdraw}
+          />
+        )
       }
     >
       <Notice tone="neutral" icon={<Icon name={IconName.Information} size="xs" fill="currentColor" />}>

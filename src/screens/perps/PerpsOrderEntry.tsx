@@ -43,6 +43,7 @@ import {
 } from 'lib/perps/precision';
 import { usePerpsStore } from 'lib/perps/store';
 import type { PerpsOrderType, PerpsTif } from 'lib/perps/types';
+import { isMobile } from 'lib/platform';
 import { selectRewardsConfig } from 'lib/remote-config/values';
 import { computeEffectiveBuilderFee } from 'lib/rewards/fee-tier';
 import { selectEffectiveFeeTierId, useRewardsStore } from 'lib/rewards/store';
@@ -99,6 +100,50 @@ function parsePositiveDecimal(raw: string): number | null {
 export interface PerpsOrderEntryProps {
   coin: string;
 }
+
+interface PerpsOrderConfirmButtonProps {
+  side: 'long' | 'short';
+  coin: string;
+  submitting: boolean;
+  canSubmit: boolean;
+  onConfirm: () => void;
+}
+
+const PerpsOrderConfirmButton: FC<PerpsOrderConfirmButtonProps> = ({
+  side,
+  coin,
+  submitting,
+  canSubmit,
+  onConfirm
+}) => {
+  const { t } = useTranslation();
+
+  if (isMobile()) {
+    const label = submitting ? t('perpsSwipeSubmitting') : side === 'long' ? t('perpsSwipeLong') : t('perpsSwipeShort');
+    return (
+      <SwipeToConfirm
+        accent="perps"
+        label={label}
+        disabled={!canSubmit}
+        loading={submitting}
+        data-testid="perps-order-swipe"
+        onConfirm={onConfirm}
+      />
+    );
+  }
+
+  return (
+    <Button
+      accent="perps"
+      title={side === 'long' ? t('perpsOpenLongCta', { coin }) : t('perpsOpenShortCta', { coin })}
+      isLoading={submitting}
+      disabled={!canSubmit}
+      className="w-full max-w-none"
+      data-testid="perps-order-swipe"
+      onClick={onConfirm}
+    />
+  );
+};
 
 /**
  * Consolidated Perpetuals order entry supporting Simple & Pro controls, One-Way netting preview,
@@ -685,11 +730,6 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
 
   const liqPriceDisplay = !showInsufficientMargin && estLiqBn ? formatUsdDisplay(estLiqBn) : t('unavailable');
   const hasDistance = distToLiqPct !== null && Number.isFinite(distToLiqPct);
-  const swipeLabel = submitting
-    ? t('perpsSwipeSubmitting')
-    : side === 'long'
-      ? t('perpsSwipeLong')
-      : t('perpsSwipeShort');
 
   const riskRibbonFooter = (
     <div
@@ -748,12 +788,11 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
 
       <ErrorLine errorId="perpsOrderSubmitFailed">{submitError}</ErrorLine>
 
-      <SwipeToConfirm
-        accent="perps"
-        label={swipeLabel}
-        disabled={!canSubmit}
-        loading={submitting}
-        data-testid="perps-order-swipe"
+      <PerpsOrderConfirmButton
+        side={side}
+        coin={coin}
+        submitting={submitting}
+        canSubmit={canSubmit}
         onConfirm={() => void handleSubmit()}
       />
     </div>

@@ -115,10 +115,9 @@ export async function reviewDepositAddressLeg(page: Page, leg: DepositAddressLeg
   const review = page.getByTestId('deposit-amount-review');
   await expect(review).toBeEnabled({ timeout: STEP_MS });
   await review.click();
-  const knob = page.getByTestId('deposit-review-slide-knob');
-  await expect(knob).toBeVisible({ timeout: STEP_MS });
-  await knob.focus();
-  await knob.press('Enter');
+  const confirm = page.getByTestId('deposit-review-confirm');
+  await expect(confirm).toBeEnabled({ timeout: STEP_MS });
+  await confirm.click();
   await expect(page.getByTestId('deposit-address-lines')).toBeVisible({ timeout: STEP_MS });
 }
 

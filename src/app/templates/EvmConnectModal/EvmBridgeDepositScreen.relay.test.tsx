@@ -572,7 +572,7 @@ const pickUsdc = async () => {
 const toAddress = async () => {
   fireEvent.click(screen.getByTestId('deposit-amount-review'));
   await settle();
-  fireEvent.keyDown(screen.getByTestId('deposit-review-slide-knob'), { key: 'Enter' });
+  fireEvent.click(screen.getByTestId('deposit-review-confirm'));
   await settle();
 };
 const sentCalls = (): BatchCall[] => mockRelaySendCalls.mock.calls[0]?.[0] ?? [];
@@ -745,7 +745,7 @@ describe('EvmBridgeDepositScreen from a relay source: amount, review and address
     fireEvent.click(screen.getByTestId('page-back'));
     await settle();
     expect(mockPending).toEqual([]);
-    expect(screen.getByTestId('deposit-review-slide-knob')).toBeInTheDocument();
+    expect(screen.getByTestId('deposit-review-confirm')).toBeInTheDocument();
   });
 
   it('goes back one step on the hardware back', async () => {
@@ -786,7 +786,7 @@ describe('EvmBridgeDepositScreen from a relay source: amount, review and address
     await typeAmount('1.505');
     fireEvent.click(screen.getByTestId('deposit-amount-review'));
     await settle();
-    expect(screen.getByTestId('deposit-review-slide-knob')).toBeInTheDocument();
+    expect(screen.getByTestId('deposit-review-confirm')).toBeInTheDocument();
 
     expect(mockArrivalReads.length).toBeGreaterThan(0);
     expect(mockArrivalReads.every(deposit => deposit === null)).toBe(true);
@@ -794,7 +794,7 @@ describe('EvmBridgeDepositScreen from a relay source: amount, review and address
     // No direct RPC read of the address's token balances either.
     expect(global.fetch).not.toHaveBeenCalled();
 
-    fireEvent.keyDown(screen.getByTestId('deposit-review-slide-knob'), { key: 'Enter' });
+    fireEvent.click(screen.getByTestId('deposit-review-confirm'));
     await settle();
     expect(mockArrivalReads[mockArrivalReads.length - 1]).toEqual(expect.objectContaining({ address: RELAY }));
   });

@@ -438,12 +438,11 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
           await page.getByTestId('perps-size-input').fill(orderSize);
           await expect(page.getByTestId('perps-risk-ribbon')).toBeVisible({ timeout: 10_000 });
 
-          const swipe = page.getByTestId('perps-order-swipe');
-          await expect(swipe).toBeEnabled({ timeout: 20_000 });
-          await swipe.focus();
+          const submit = page.getByTestId('perps-order-swipe');
+          await expect(submit).toBeEnabled({ timeout: 20_000 });
           await recording.shot('03-order', 'perps-order-swipe');
           await recording.motion('04-position', ['perps-trade', 'perps-market'], async () => {
-            await swipe.press('Enter');
+            await submit.click();
             await expect(tradePage).toBeHidden({ timeout: 30_000 });
             await expect(page.getByTestId('perps-market')).toBeVisible({ timeout: 15_000 });
           });

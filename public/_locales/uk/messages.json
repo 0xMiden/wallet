@@ -11533,6 +11533,10 @@
       }
     }
   },
+  "depositFlowShowAddress": {
+    "message": "Показати адресу для депозиту",
+    "englishSource": "Show deposit address"
+  },
   "depositFlowSlideToShowAddress": {
     "message": "Проведіть пальцем, щоб показати адресу для депозиту",
     "englishSource": "Slide to show deposit address"
@@ -13633,6 +13637,15 @@
     "message": "Докупити",
     "englishSource": "Buy more"
   },
+  "predictionsBuySide": {
+    "message": "Купити $side$",
+    "englishSource": "Buy $side$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      }
+    }
+  },
   "predictionsCancelOrder": {
     "message": "Скасувати",
     "englishSource": "Cancel"
@@ -14329,6 +14342,15 @@
   "predictionsSellCloseCta": {
     "message": "Продати позицію",
     "englishSource": "Sell position"
+  },
+  "predictionsSellSide": {
+    "message": "Продати $side$",
+    "englishSource": "Sell $side$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      }
+    }
   },
   "predictionsSettledAtLabel": {
     "message": "Розраховано",
