@@ -2,6 +2,7 @@
 
 ## 1.19.4 (TBD)
 
+- [FIX][all] Sync the notification badge when alerts are read, marked all read, or cleared in the inbox.
 - [FIX][ios] Set BreadMessagesExtension productType to com.apple.product-type.app-extension.messages so Xcode compiles all required iMessage App Icon assets into the App Store IPA.
 - [FIX][chrome] Speed up warm side-panel reopens by caching the background sidebar home storage read check and painting cached Home with dedicated critical CSS (#2583).
 

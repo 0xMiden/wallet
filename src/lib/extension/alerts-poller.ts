@@ -321,6 +321,7 @@ export function installExtensionBackgroundAlertsSigner(): void {
 export async function setupExtensionAlertsPoller(): Promise<void> {
   installExtensionBackgroundAlertsSigner();
   registerExtensionAlertsBridge();
+  ensureAlertsStorageListener();
   await syncExtensionBadgeFromStore();
   try {
     const existing = await browser.alarms?.get?.(EXTENSION_ALERTS_ALARM_NAME);
