@@ -904,12 +904,22 @@ export function prepareRecipientHistory(): Promise<void> {
 
 export async function hasSentToRecipient(sender: string, recipient: string): Promise<boolean> {
   if (!sender || !recipient) return false;
+  const { ensureSdkWasmReady } = await import('lib/miden-chain/constants');
+  const { canonicalWalletAccountId } = await import('./sdk/helpers');
+  const { recipientKey } = await import('./transaction/recipient');
+  await ensureSdkWasmReady();
+  const canonicalSender = canonicalWalletAccountId(sender);
+  const canonicalRecipient = recipientKey(recipient);
+  if (!canonicalSender || !canonicalRecipient) return false;
   while (true) {
     const known = await db.transaction('r', [transactions, recipientHistory], async () => {
       // Old wallet builds accepted local-looking fields in backup JSON. Trust the
       // derived index only after every legacy row has been checked.
       if (!(await recipientHistory.get('history'))?.complete) return undefined;
-      const match = await transactions.where(recipientEvidenceIndex).equals([sender, recipient]).firstKey();
+      const match = await transactions
+        .where(recipientEvidenceIndex)
+        .equals([canonicalSender, canonicalRecipient])
+        .firstKey();
       if (match !== undefined) return true;
       const pending = await transactions.where(recipientEvidencePendingIndex).equals(1).firstKey();
       return pending === undefined ? false : undefined;

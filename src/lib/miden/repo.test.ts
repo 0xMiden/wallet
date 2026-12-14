@@ -1,10 +1,12 @@
 import { Suspense } from 'react';
 
+import { Address, MidenClient } from '@miden-sdk/miden-sdk/lazy';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import Dexie, { DBCore, DBCoreCursor, DBCoreMutateResponse, DBCoreTable, Middleware } from 'dexie';
 import { IDBDatabase, IDBObjectStore } from 'fake-indexeddb';
 
 import { deriveSwapReceipt } from 'app/templates/history/swapReceipt';
+import { _resetCanonicalWalletAccountIdsForTest } from 'lib/miden/sdk/helpers';
 import { onStorageCleared } from 'lib/storage-cleared';
 import {
   annotateCrash,
@@ -451,6 +453,48 @@ describe('miden repo export/import', () => {
       await expect(checkpoints.get('history')).resolves.toEqual(previous);
     } finally {
       await checkpoints.delete('history');
+    }
+  });
+
+  it('awaits SDK WASM readiness in hasSentToRecipient before canonicalizing sender and recipient', async () => {
+    const senderBech32 = 'mtst1ap2autzy2mgkuqt6hx3qscrkd5hsxefv';
+    const recipBech32 = 'mtst1aplqzwh6s4gvcyzsvx726y6xvsgt5qv5qruqqypuyph';
+    const senderHex = '0x000000000000000000000000000001';
+    const recipHex = '0x000000000000000000000000000002';
+
+    let wasmReady = true;
+    const fromBech32Spy = jest.spyOn(Address, 'fromBech32').mockImplementation(((address: string) => {
+      if (!wasmReady) throw new Error('WASM not ready');
+      if (address === senderBech32) return { accountId: () => ({ toString: () => senderHex }) } as any;
+      if (address === recipBech32) return { accountId: () => ({ toString: () => recipHex }) } as any;
+      throw new Error(`unexpected bech32: ${address}`);
+    }) as typeof Address.fromBech32);
+
+    const readySpy = jest.spyOn(MidenClient, 'ready').mockImplementation(async () => {
+      wasmReady = true;
+    });
+
+    try {
+      await transactions.add({
+        id: 'wasm-ready-evidence',
+        accountId: `${senderBech32}_qr7qqq9wr6w`,
+        type: 'send',
+        displayIcon: 'SEND',
+        secondaryAccountId: recipBech32,
+        initiatedAt: 1,
+        status: ITransactionStatus.Completed
+      });
+      await prepareRecipientHistory();
+
+      wasmReady = false;
+      _resetCanonicalWalletAccountIdsForTest();
+
+      await expect(hasSentToRecipient(`${senderBech32}_qr7qqq9wr6w`, recipBech32)).resolves.toBe(true);
+      expect(readySpy).toHaveBeenCalled();
+    } finally {
+      fromBech32Spy.mockRestore();
+      readySpy.mockRestore();
+      _resetCanonicalWalletAccountIdsForTest();
     }
   });
 
@@ -2999,6 +3043,48 @@ describe('recipient history evidence', () => {
     } finally {
       bulkGet.mockRestore();
       await checkpoints.delete('history');
+    }
+  });
+
+  it('awaits SDK WASM readiness in hasSentToRecipient before canonicalizing sender and recipient', async () => {
+    const senderBech32 = 'mtst1ap2autzy2mgkuqt6hx3qscrkd5hsxefv';
+    const recipBech32 = 'mtst1aplqzwh6s4gvcyzsvx726y6xvsgt5qv5qruqqypuyph';
+    const senderHex = '0x000000000000000000000000000001';
+    const recipHex = '0x000000000000000000000000000002';
+
+    let wasmReady = true;
+    const fromBech32Spy = jest.spyOn(Address, 'fromBech32').mockImplementation(((address: string) => {
+      if (!wasmReady) throw new Error('WASM not ready');
+      if (address === senderBech32) return { accountId: () => ({ toString: () => senderHex }) } as any;
+      if (address === recipBech32) return { accountId: () => ({ toString: () => recipHex }) } as any;
+      throw new Error(`unexpected bech32: ${address}`);
+    }) as typeof Address.fromBech32);
+
+    const readySpy = jest.spyOn(MidenClient, 'ready').mockImplementation(async () => {
+      wasmReady = true;
+    });
+
+    try {
+      await transactions.add({
+        id: 'wasm-ready-evidence',
+        accountId: `${senderBech32}_qr7qqq9wr6w`,
+        type: 'send',
+        displayIcon: 'SEND',
+        secondaryAccountId: recipBech32,
+        initiatedAt: 1,
+        status: ITransactionStatus.Completed
+      });
+      await prepareRecipientHistory();
+
+      wasmReady = false;
+      _resetCanonicalWalletAccountIdsForTest();
+
+      await expect(hasSentToRecipient(`${senderBech32}_qr7qqq9wr6w`, recipBech32)).resolves.toBe(true);
+      expect(readySpy).toHaveBeenCalled();
+    } finally {
+      fromBech32Spy.mockRestore();
+      readySpy.mockRestore();
+      _resetCanonicalWalletAccountIdsForTest();
     }
   });
 
