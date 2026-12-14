@@ -107,19 +107,20 @@ export function useMarketDepositTracking(tx?: ITransaction): MarketDepositTracki
   }, [transferId, venue]);
 
   const transferStatus = transfer?.status;
-  const shouldPollTransfer = Boolean(
+  const hasNonTerminalTransfer = Boolean(
     venue &&
     transferId &&
     accountId &&
-    txStatus === ITransactionStatus.Completed &&
     transferLoaded &&
     transferStatus !== undefined &&
     !TERMINAL_TRANSFER_STATUSES.has(transferStatus) &&
     bridgeSnapshot.status === 'ready'
   );
+  const shouldPollTransfer = hasNonTerminalTransfer && txStatus === ITransactionStatus.Completed;
+  const shouldReconcileFailedMiden = hasNonTerminalTransfer && txStatus === ITransactionStatus.Failed;
 
   useEffect(() => {
-    if (!shouldPollTransfer || !venue || !accountId) {
+    if ((!shouldPollTransfer && !shouldReconcileFailedMiden) || !venue || !accountId) {
       return undefined;
     }
 
@@ -241,7 +242,7 @@ export function useMarketDepositTracking(tx?: ITransaction): MarketDepositTracki
 
         if (cancelled || !triggerPass) return;
         await triggerPass();
-        if (!cancelled) {
+        if (!cancelled && shouldPollTransfer) {
           timer = setInterval(() => {
             void triggerPass?.();
           }, MARKET_DEPOSIT_POLL_INTERVAL_MS);
@@ -258,7 +259,7 @@ export function useMarketDepositTracking(tx?: ITransaction): MarketDepositTracki
       if (timer !== undefined) clearInterval(timer);
       disposeClient?.();
     };
-  }, [accountId, rail, shouldPollTransfer, transferId, venue]);
+  }, [accountId, rail, shouldPollTransfer, shouldReconcileFailedMiden, transferId, venue]);
 
   const transferCompleted =
     txStatus === ITransactionStatus.Completed && transferLoaded && transferStatus === 'completed';

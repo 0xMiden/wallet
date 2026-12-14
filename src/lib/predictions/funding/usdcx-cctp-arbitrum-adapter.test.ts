@@ -1,6 +1,6 @@
 import type { Address, Hex } from 'viem';
 
-import type { IPredictionsTransfer } from 'lib/miden/db/types';
+import { ITransactionStatus, type IPredictionsTransfer } from 'lib/miden/db/types';
 import { CCTP_CLOSE_ONLY_REFUND_NOTE } from 'lib/perps/funding/cctp-arbitrum-core';
 import * as LockModule from 'lib/perps/lock';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
@@ -1019,5 +1019,109 @@ describe('Predictions Arbitrum CCTP adapter (deadlock-free Hop 3 & Spot-first)',
     } finally {
       warnSpy.mockRestore();
     }
+  });
+
+  it('heals stale failed-Miden submitted deposit rows under burner mutex in executeDeposit and executeWithdraw', async () => {
+    const staleFailedRow: IPredictionsTransfer = {
+      id: 'pred-stale-failed-miden',
+      accountId: 'acc1',
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      direction: 'deposit',
+      rail: 'usdcx-cctp',
+      status: 'submitted',
+      amountUsd: '20',
+      midenTxId: 'miden-pred-failed',
+      substage: 'awaiting-hypercore-sweep',
+      sweepPendingSince: 2_000,
+      createdAt: 2_000,
+      updatedAt: 2_000
+    };
+    const update = jest.fn(async () => undefined);
+    let currentRows: IPredictionsTransfer[] = [staleFailedRow];
+    const adapter = buildUsdcxCctpPredictionsArbitrumAdapter({
+      venueClient: {
+        fetchSpotClearinghouseState: jest.fn(),
+        fetchClearinghouseState: jest.fn(),
+        fetchUserNonFundingLedgerUpdates: jest.fn(),
+        usdClassTransfer: jest.fn(),
+        withdraw3: jest.fn()
+      },
+      signer: {} as PredictionsSignerPort,
+      estimateBurnFee: jest.fn(async () => ({
+        outcome: 'measured' as const,
+        reserve: 0n,
+        faucetId: '0xfaucet',
+        scope: 'single' as const
+      })) as never,
+      initiateBurn: jest.fn(async () => 'miden-pred-retry-1') as never,
+      getUsdcxFaucetId: () => '0xfaucet',
+      fetchCctpQuote: mockFetchCctpQuote(),
+      fetchRelayAccount: mockFetchRelayAccount(),
+      fetchRelayQuote: mockFetchRelayQuote(),
+      getRemoteRecipientHex: mockGetRemoteRecipientHex,
+      wakeTransactionProcessor: jest.fn(async () => undefined),
+      getNow: () => 7_000_000,
+      transferStore: {
+        add: jest.fn(async () => undefined),
+        update,
+        listNonTerminalByBurner: async () => currentRows,
+        getTransactionStatus: async (id: string) =>
+          id === 'miden-pred-failed' ? ITransactionStatus.Failed : ITransactionStatus.Queued
+      }
+    });
+
+    const dep = await adapter.executeDeposit({
+      snapshot: SNAPSHOT,
+      accountPublicKey: 'acc1',
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      burnerActivated: true,
+      amountUsd: '25',
+      slippageBps: 50
+    });
+    expect(dep.transfer.midenTxId).toBe('miden-pred-retry-1');
+    expect(update).toHaveBeenCalledWith('pred-stale-failed-miden', {
+      status: 'failed',
+      errorMessage: 'Miden funding transaction failed',
+      substage: undefined,
+      sweepPendingSince: undefined,
+      updatedAt: 7_000_000
+    });
+
+    update.mockClear();
+    currentRows = [staleFailedRow];
+    await expect(
+      adapter.executeWithdraw({
+        snapshot: { ...SNAPSHOT, config: { ...SNAPSHOT.config, supportedEvmChains: {} } } as BridgeConfigSnapshot,
+        accountPublicKey: 'acc1',
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        amountUsd: '10',
+        slippageBps: 50,
+        credential: {} as never
+      })
+    ).rejects.toThrow(/Missing Arbitrum xReserve executor/i);
+    expect(update).toHaveBeenCalledWith('pred-stale-failed-miden', {
+      status: 'failed',
+      errorMessage: 'Miden funding transaction failed',
+      substage: undefined,
+      sweepPendingSince: undefined,
+      updatedAt: 7_000_000
+    });
+
+    // Queued Miden tx or row with txHash remains blocking.
+    currentRows = [{ ...staleFailedRow, id: 'live-queued', midenTxId: 'miden-pred-queued' }];
+    await expect(
+      adapter.executeDeposit({
+        snapshot: SNAPSHOT,
+        accountPublicKey: 'acc1',
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        burnerActivated: true,
+        amountUsd: '25',
+        slippageBps: 50
+      })
+    ).rejects.toThrow(/Another Arbitrum CCTP transfer is already active/);
   });
 });

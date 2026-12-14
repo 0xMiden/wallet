@@ -19,7 +19,7 @@ import { batchNonceOf, buildFeeCall, type BatchCall } from 'lib/evm-relay/batch'
 import { fetchRelayAccount, fetchRelayJob, fetchRelayQuote, submitRelay } from 'lib/evm-relay/client';
 import { RelayApiError } from 'lib/evm-relay/errors';
 import type { RelayAuthorization } from 'lib/evm-relay/types';
-import type { MarketDepositVenue } from 'lib/miden/db/types';
+import type { ITransactionStatus, MarketDepositVenue } from 'lib/miden/db/types';
 import { awaitWithAbort, throwIfAborted, withLinkedSignal, withPerpsMutex } from 'lib/perps/lock';
 import type { PerpsNonFundingLedgerUpdate } from 'lib/perps/types';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
@@ -34,7 +34,7 @@ import { ERC20_APPROVE_ABI, TOKEN_MESSENGER_WITH_FEES_ABI } from 'lib/usdcx/prot
 import { midenAccountHexToXReserveRecipient, midenAccountRefToXReserveRecipient } from 'lib/usdcx/recipient';
 import { requireUsdcxFaucetId } from 'lib/usdcx/withdrawal';
 
-import { isHyperCoreSubstage } from './reconciler-core';
+import { healMidenFailedDepositRow, isHyperCoreSubstage } from './reconciler-core';
 
 export const HYPERLIQUID_TESTNET_ARBITRUM_SEPOLIA_USDC2_CORE: Address = '0x1baAbB04529D43a73232B713C0FE471f7c7334d5';
 export const CIRCLE_ARBITRUM_SEPOLIA_USDC_CORE: Address = '0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d';
@@ -375,6 +375,7 @@ export interface BuildCctpArbitrumCoreOptions<
   ) => Promise<PerpsNonFundingLedgerUpdate[]>;
   transferStore: {
     listNonTerminalByBurner?: (accountId: string, burnerAddress: string) => Promise<TRow[]>;
+    getTransactionStatus?: (id: string) => Promise<ITransactionStatus | undefined>;
     add: (row: TRow) => Promise<void>;
     update: (id: string, patch: Partial<TRow>) => Promise<void>;
   };
@@ -500,7 +501,24 @@ export function buildCctpArbitrumAdapterCore<TRow extends CctpTransferRowBase, T
       signal
     );
     throwIfAborted(signal);
-    return rows;
+    const remaining: TRow[] = [];
+    for (const row of rows) {
+      const healed = await awaitWithAbort(
+        healMidenFailedDepositRow({
+          row,
+          getTransactionStatus: deps.transferStore.getTransactionStatus,
+          update: deps.transferStore.update,
+          now: getNow(),
+          clearSubstage: true,
+          signal
+        }),
+        signal
+      );
+      if (!healed) {
+        remaining.push(row);
+      }
+    }
+    return remaining;
   };
 
   const readRelayJob = (query: Parameters<typeof fetchRelayJob>[0], relay: RelayConfig, signal?: AbortSignal) => {

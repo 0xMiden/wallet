@@ -1,7 +1,7 @@
 import { padHex, decodeFunctionData, encodeFunctionData, erc20Abi, parseUnits, type Address, type Hex } from 'viem';
 
 import { RelayApiError } from 'lib/evm-relay/errors';
-import type { IPerpsTransfer } from 'lib/miden/db/types';
+import { ITransactionStatus, type IPerpsTransfer } from 'lib/miden/db/types';
 import { planPerpsBurnerEvmSignature } from 'lib/miden/perps-key/sign-rules';
 import { PerpsError } from 'lib/perps/errors';
 import type { PerpsExchangeClient } from 'lib/perps/exchange-client';
@@ -3614,6 +3614,120 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
       status: 'failed',
       substage: 'awaiting-hypercore-credit',
       errorMessage: 'HyperCore credit timed out after 30 minutes'
+    });
+  });
+
+  it('heals stale failed-Miden submitted deposit rows under burner mutex before executeDeposit or executeWithdraw while still blocking live transfers', async () => {
+    const staleFailedRow: IPerpsTransfer = {
+      id: 'perps-stale-failed-miden',
+      accountId: MIDEN_ACC,
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      direction: 'deposit',
+      rail: 'usdcx-cctp',
+      status: 'submitted',
+      amountUsd: '20',
+      midenTxId: 'miden-tx-failed',
+      substage: 'awaiting-hypercore-credit',
+      sweepPendingSince: 1_000,
+      createdAt: 1_000,
+      updatedAt: 1_000
+    };
+    const update = jest.fn(async () => undefined);
+    const add = jest.fn(async () => undefined);
+    let currentRows: IPerpsTransfer[] = [staleFailedRow];
+    const listNonTerminalByBurner = jest.fn(async () => currentRows);
+    const getTransactionStatus = jest.fn(async (id: string) =>
+      id === 'miden-tx-failed' ? ITransactionStatus.Failed : ITransactionStatus.Queued
+    );
+
+    const adapter = buildUsdcxCctpArbitrumAdapter({
+      exchangeClient: { withdraw3: jest.fn(async () => ({ status: 'ok' })) } as unknown as PerpsExchangeClient,
+      signer: {} as PerpsSignerPort,
+      estimateBurnFee: jest.fn(async () => ({
+        outcome: 'measured' as const,
+        reserve: 150_000n,
+        faucetId: FAUCET_ID,
+        scope: 'mainnet'
+      })),
+      initiateBurn: jest.fn(async () => 'miden-new-burn-1'),
+      getUsdcxFaucetId: () => FAUCET_ID,
+      fetchCctpQuote: jest.fn(async () => ({ signedQuote: '0x1234' as Hex, feeTotalAmount: 20_000n })),
+      fetchRelayQuote: jest.fn(async () => ({
+        chainId: 42161,
+        token: ARB_USDC,
+        recipient: EXECUTOR,
+        fee: 25_000n,
+        gas: 120_000n,
+        sequence: 0n,
+        validUntil: 1_900_000_000,
+        signature: '0x55' as Hex
+      })),
+      getNow: () => 5_000_000,
+      transferStore: { add, update, listNonTerminalByBurner, getTransactionStatus }
+    });
+
+    const dep = await adapter.executeDeposit({
+      snapshot: makeSnapshot(),
+      accountPublicKey: MIDEN_ACC,
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      burnerActivated: true,
+      amountUsd: '25',
+      slippageBps: 50
+    });
+    expect(dep.transfer.midenTxId).toBe('miden-new-burn-1');
+    expect(update).toHaveBeenCalledWith('perps-stale-failed-miden', {
+      status: 'failed',
+      errorMessage: 'Miden funding transaction failed',
+      substage: undefined,
+      sweepPendingSince: undefined,
+      updatedAt: 5_000_000
+    });
+
+    // Rows that already have txHash, are restored, or whose Miden tx is still queued remain blocking.
+    for (const liveRow of [
+      { ...staleFailedRow, id: 'live-queued', midenTxId: 'miden-tx-queued' },
+      { ...staleFailedRow, id: 'has-txhash', txHash: '0xabc' },
+      { ...staleFailedRow, id: 'restored-flag', restoredFromBackup: true }
+    ]) {
+      update.mockClear();
+      currentRows = [liveRow];
+      await expect(
+        adapter.executeDeposit({
+          snapshot: makeSnapshot(),
+          accountPublicKey: MIDEN_ACC,
+          burnerIndex: 0,
+          burnerAddress: BURNER,
+          burnerActivated: true,
+          amountUsd: '25',
+          slippageBps: 50
+        })
+      ).rejects.toThrow(/Another Arbitrum CCTP transfer is already active/);
+      expect(update).not.toHaveBeenCalled();
+    }
+
+    // executeWithdraw also heals a stale failed-Miden deposit row before checking exclusivity.
+    currentRows = [staleFailedRow];
+    await expect(
+      adapter.executeWithdraw({
+        snapshot: {
+          ...makeSnapshot(),
+          config: { ...makeSnapshot().config!, supportedEvmChains: {} }
+        } as BridgeConfigSnapshot,
+        accountPublicKey: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        amountUsd: '10',
+        slippageBps: 50
+      })
+    ).rejects.toThrow(/executor|Missing Arbitrum xReserve/i);
+    expect(update).toHaveBeenCalledWith('perps-stale-failed-miden', {
+      status: 'failed',
+      errorMessage: 'Miden funding transaction failed',
+      substage: undefined,
+      sweepPendingSince: undefined,
+      updatedAt: 5_000_000
     });
   });
 });

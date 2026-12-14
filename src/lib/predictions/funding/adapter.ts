@@ -3,6 +3,7 @@ import type { Address } from 'viem';
 
 import type {
   IPredictionsTransfer,
+  ITransactionStatus,
   PredictionsTransferDirection,
   PredictionsTransferRail,
   PredictionsTransferStatus,
@@ -10,6 +11,7 @@ import type {
 } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 import { isAmbiguousHyperliquidError as isAmbiguousPerpsHyperliquidError } from 'lib/perps/funding/adapter';
+import { readMidenTransactionStatus } from 'lib/perps/funding/reconciler-core';
 import { classifyPredictionsError, PredictionsError } from 'lib/predictions/errors';
 import type { PredictionVenueClient } from 'lib/predictions/venue';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
@@ -79,6 +81,7 @@ export interface PredictionsTransferStore {
   add: (row: IPredictionsTransfer) => Promise<void>;
   update: (id: string, patch: Partial<IPredictionsTransfer>) => Promise<void>;
   listNonTerminalByBurner?: (accountId: string, burnerAddress: string) => Promise<IPredictionsTransfer[]>;
+  getTransactionStatus?: (id: string) => Promise<ITransactionStatus | undefined>;
 }
 
 export function buildDexiePredictionsTransferStore(): PredictionsTransferStore {
@@ -101,7 +104,8 @@ export function buildDexiePredictionsTransferStore(): PredictionsTransferStore {
             row.restoredFromBackup !== true
         )
         .toArray();
-    }
+    },
+    getTransactionStatus: readMidenTransactionStatus
   };
 }
 

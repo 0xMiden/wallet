@@ -9,6 +9,43 @@ export const TERMINAL_TRANSFER_STATUSES = new Set(['completed', 'failed', 'refun
 export const DEFAULT_RECONCILE_MUTEX_TIMEOUT_MS = 65_000;
 const HYPERCORE_SUBSTAGES = new Set(['awaiting-hypercore-credit', 'awaiting-hypercore-sweep']);
 
+export async function readMidenTransactionStatus(id: string): Promise<ITransactionStatus | undefined> {
+  return (await Repo.transactions?.get(id))?.status;
+}
+
+/** Heals a non-restored pre-txHash deposit whose paired Miden burn failed, returning true when updated. */
+export async function healMidenFailedDepositRow<TRow extends ReconcilableTransferRow>(opts: {
+  row: TRow;
+  getTransactionStatus?: (id: string) => Promise<ITransactionStatus | undefined>;
+  update: (id: string, patch: Partial<TRow>) => Promise<unknown>;
+  now: number;
+  clearSubstage?: boolean;
+  signal?: AbortSignal;
+}): Promise<boolean> {
+  const isRestored = opts.row.restoredFromBackup === true || opts.row.status === 'restored';
+  if (
+    isRestored ||
+    opts.row.direction !== 'deposit' ||
+    !opts.row.midenTxId ||
+    (opts.row.status !== 'pending' && opts.row.status !== 'submitted') ||
+    opts.row.txHash
+  ) {
+    return false;
+  }
+  const txStatus = await opts.getTransactionStatus?.(opts.row.midenTxId);
+  if (txStatus !== ITransactionStatus.Failed) {
+    return false;
+  }
+  throwIfAborted(opts.signal);
+  await opts.update(opts.row.id, {
+    status: 'failed',
+    errorMessage: 'Miden funding transaction failed',
+    ...(opts.clearSubstage ? { substage: undefined, sweepPendingSince: undefined } : {}),
+    updatedAt: opts.now
+  } as Partial<TRow>);
+  return true;
+}
+
 export function isHyperCoreSubstage(substage?: string): boolean {
   return substage !== undefined && HYPERCORE_SUBSTAGES.has(substage);
 }

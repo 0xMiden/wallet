@@ -1,11 +1,11 @@
 import type { Address } from 'viem';
 
 import { ITransactionStatus, type IPredictionsTransfer } from 'lib/miden/db/types';
-import { predictionsTransfers } from 'lib/miden/repo';
+import { predictionsTransfers, transactions } from 'lib/miden/repo';
 import { CCTP_CLOSE_ONLY_REFUND_NOTE } from 'lib/perps/funding/cctp-arbitrum-core';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 
-import type { PredictionsFundingAdapter } from './adapter';
+import { buildDexiePredictionsTransferStore, type PredictionsFundingAdapter } from './adapter';
 import { reconcilePredictionsTransfers, type PredictionsReconcileStore } from './reconciler';
 
 const BURNER: Address = '0x1111111111111111111111111111111111111111';
@@ -425,5 +425,17 @@ describe('Predictions funding transfer reconciler', () => {
       substage: undefined,
       sweepPendingSince: undefined
     });
+
+    const txSpy = jest
+      .spyOn(transactions, 'get')
+      .mockResolvedValueOnce({ status: ITransactionStatus.Failed } as never)
+      .mockResolvedValueOnce(undefined);
+    try {
+      const dexieStore = buildDexiePredictionsTransferStore();
+      await expect(dexieStore.getTransactionStatus?.('tx-pred-failed')).resolves.toBe(ITransactionStatus.Failed);
+      await expect(dexieStore.getTransactionStatus?.('tx-pred-missing')).resolves.toBeUndefined();
+    } finally {
+      txSpy.mockRestore();
+    }
   });
 });
