@@ -173,7 +173,7 @@ function sumKnownUsd(items, amountOf, onAllZero) {
     if (nonZero) hasNonZero = true;
     const usd = usdOf(raw, item.decimals, item.usd);
     if (usd === null) {
-      if (item.usd === 'ETH' && nonZero) return null;
+      if (item.usd && nonZero) return null;
       continue;
     }
     total += usd;

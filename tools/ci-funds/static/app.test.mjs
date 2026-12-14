@@ -595,4 +595,102 @@ describe('ci-funds app.js', () => {
       assert.equal(runNetUsd(mixedRun), -8);
     });
   });
+
+  it('returns null instead of an understated subtotal when a non-zero stable asset has null decimals', async () => {
+    await withMockEnv(mock => {
+      state.network = 'mainnet';
+      state.ethUsd = 3000;
+      const mixedBalances = [
+        {
+          chainId: 1,
+          chain: 'Ethereum',
+          symbol: 'USDC',
+          asset: '0xusdc',
+          decimals: null,
+          amount: '5000000',
+          usd: 'stable'
+        },
+        {
+          chainId: 1,
+          chain: 'Ethereum',
+          symbol: 'ETH',
+          asset: 'native',
+          decimals: 18,
+          amount: '1000000000000000000',
+          usd: 'ETH'
+        }
+      ];
+      assert.equal(accountTotalUsd({ errors: [] }, mixedBalances), null);
+      assert.equal(accountTotalUsd({ errors: [] }, [{ ...mixedBalances[0], amount: '0' }, mixedBalances[1]]), 3000);
+
+      const mixedRun = {
+        key: '11/1/job',
+        workflow: 'E2E Mainnet Nightly',
+        job: 'mainnet-nightly',
+        jobLabel: null,
+        runId: '11',
+        runNumber: '11',
+        url: 'https://github.com/0xMiden/wallet/actions/runs/11',
+        status: 'success',
+        startedAt: '2026-12-11T09:00:00Z',
+        endedAt: '2026-12-11T09:30:00Z',
+        networks: ['mainnet'],
+        changes: [
+          {
+            network: 'mainnet',
+            chain: 'Ethereum',
+            label: 'Mainnet EVM',
+            symbol: 'USDC',
+            decimals: null,
+            delta: '-5000000',
+            usd: 'stable'
+          },
+          {
+            network: 'mainnet',
+            chain: 'Ethereum',
+            label: 'Mainnet EVM',
+            symbol: 'ETH',
+            decimals: 18,
+            delta: '-1000000000000000',
+            usd: 'ETH'
+          }
+        ],
+        read: [],
+        unread: []
+      };
+      assert.equal(runNetUsd(mixedRun), null);
+
+      state.data = {
+        schema: 'ci-funds-site/v1',
+        generatedAt: '2026-12-11T10:00:00Z',
+        chains: {
+          mainnet: [{ chainId: 1, name: 'Ethereum', explorer: 'https://etherscan.io', rpc: 'https://rpc.example' }]
+        },
+        inventory: {
+          takenAt: '2026-12-11T10:00:00Z',
+          accounts: [
+            {
+              source: 'mixed-eth-unscaled-stable',
+              env: 'E2E_MAINNET_EVM_KEY',
+              network: 'mainnet',
+              label: 'Mixed ETH + Unscaled USDC',
+              kind: 'evm',
+              address: '0x0000000000000000000000000000000000000001',
+              explorer: null,
+              workflows: [],
+              balances: mixedBalances,
+              errors: []
+            }
+          ]
+        },
+        runs: [mixedRun]
+      };
+      renderAccounts();
+      renderRuns();
+      const cardTotal = findAll(mock.elements.get('accounts').children[0], n => n.attrs.class === 'total')[0]
+        ?.textContent;
+      assert.equal(cardTotal, '\u2013');
+      assert.equal(mock.runsTbody.children[0].children.at(-1).textContent, '\u2013');
+    });
+  });
 });
