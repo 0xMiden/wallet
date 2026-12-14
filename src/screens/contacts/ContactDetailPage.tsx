@@ -191,6 +191,7 @@ const ContactView: React.FC<ContactViewProps> = ({ contact, onBack, onRetain, on
         onBack={() => {
           if (!busy) leaveEdit();
         }}
+        backDisabled={busy}
         onSubmit={event => {
           event.preventDefault();
           void save();

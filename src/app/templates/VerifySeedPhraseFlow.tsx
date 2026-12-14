@@ -58,7 +58,11 @@ const VerifySeedPhraseFlow: FC<{ remove?: boolean; required?: boolean }> = ({ re
   const [step, setStep] = useState<Step>('warning');
   const [mnemonic, setMnemonic] = useState<string | null>(null);
   const { hasHardwareProtector, probeFailed, retrying, retry } = useHardwareProtector();
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [pendingRevealGeneration, setPendingRevealGeneration] = useState<number | null>(null);
+  const pendingRevealRef = useRef<number | null>(null);
+  const [isRemoving, setIsRemoving] = useState(false);
+  const isRemovingRef = useRef(false);
+  const isRevealing = pendingRevealGeneration !== null && pendingRevealGeneration === secretGeneration.current;
   const [authError, setAuthError] = useState<string | null>(null);
   const [authErrorId, setAuthErrorId] = useState<UserErrorId | null>(null);
   const { copy, copied } = useClipboardCopy(mnemonic ?? '', { secret: true });
@@ -91,11 +95,12 @@ const VerifySeedPhraseFlow: FC<{ remove?: boolean; required?: boolean }> = ({ re
 
   const revealPhrase = useCallback(
     async (password?: string) => {
-      if (isSubmitting) return;
-      setIsSubmitting(true);
+      const generation = secretGeneration.current;
+      if (pendingRevealRef.current === generation) return;
+      pendingRevealRef.current = generation;
+      setPendingRevealGeneration(generation);
       setAuthError(null);
       clearErrors();
-      const generation = secretGeneration.current;
       try {
         const phrase = await revealMnemonic(password);
         if (generation !== secretGeneration.current) return;
@@ -117,11 +122,13 @@ const VerifySeedPhraseFlow: FC<{ remove?: boolean; required?: boolean }> = ({ re
           setError('password', { type: 'submit-error', message });
         }
       } finally {
-        // Unguarded: isSubmitting allows one reveal at a time, so this always resets it.
-        setIsSubmitting(false);
+        if (pendingRevealRef.current === generation) {
+          pendingRevealRef.current = null;
+        }
+        setPendingRevealGeneration(prev => (prev === generation ? null : prev));
       }
     },
-    [clearErrors, isSubmitting, revealMnemonic, setError, remove]
+    [clearErrors, revealMnemonic, setError, remove]
   );
 
   const onWarningContinue = useCallback(() => {
@@ -159,6 +166,7 @@ const VerifySeedPhraseFlow: FC<{ remove?: boolean; required?: boolean }> = ({ re
   // cannot move the flow on or leave an error or password behind for the next attempt.
   const abandonReveal = useCallback(() => {
     secretGeneration.current += 1;
+    setPendingRevealGeneration(null);
   }, []);
 
   const backToWarning = useCallback(() => {
@@ -168,6 +176,7 @@ const VerifySeedPhraseFlow: FC<{ remove?: boolean; required?: boolean }> = ({ re
   }, [abandonReveal, reset]);
 
   const onExit = useCallback(() => {
+    if (isRemovingRef.current) return;
     abandonReveal();
     hapticLight();
     setMnemonic(null);
@@ -182,23 +191,23 @@ const VerifySeedPhraseFlow: FC<{ remove?: boolean; required?: boolean }> = ({ re
   // The back action for the screen showing, used by every header and by hardware back (#1042), so
   // the two cannot disagree. It follows the render branches below.
   const back = useCallback(() => {
-    if (isSubmitting && step !== 'auth') return;
+    if (isRemovingRef.current) return;
     if (seedStatus && seedStatus !== 'stored') onExit();
     else if (step === 'auth') backToWarning();
     else if (step === 'quiz') setStep('review');
     else onExit();
-  }, [isSubmitting, seedStatus, step, backToWarning, onExit]);
+  }, [seedStatus, step, backToWarning, onExit]);
 
-  usePauseParentEdgeSwipe(step !== 'warning' || required || isSubmitting);
+  usePauseParentEdgeSwipe(step !== 'warning' || required || isRevealing || isRemoving);
 
   useMobileBackHandler(
     source => {
-      if (isSubmitting && step !== 'auth') return true;
-      if (source === 'edge_swipe' && step === 'warning' && !required && !isSubmitting) return false;
+      if (isRemovingRef.current || isRemoving) return true;
+      if (source === 'edge_swipe' && step === 'warning' && !required && !isRevealing) return false;
       back();
       return true;
     },
-    [back, isSubmitting, required, step]
+    [back, isRemoving, isRevealing, required, step]
   );
 
   useEffect(() => {
@@ -209,8 +218,9 @@ const VerifySeedPhraseFlow: FC<{ remove?: boolean; required?: boolean }> = ({ re
   }, [seedStatus]);
 
   const onRemove = async () => {
-    if (isSubmitting) return;
-    setIsSubmitting(true);
+    if (isRemovingRef.current) return;
+    isRemovingRef.current = true;
+    setIsRemoving(true);
     setAuthError(null);
     try {
       const outcome = await removeSeedPhrase(credential);
@@ -221,7 +231,8 @@ const VerifySeedPhraseFlow: FC<{ remove?: boolean; required?: boolean }> = ({ re
       setAuthError(error instanceof Error ? error.message : t('seedRemovalFailed'));
       setAuthErrorId(error instanceof Error ? 'raw_seed_remove_failed' : 'seedRemovalFailed');
     } finally {
-      setIsSubmitting(false);
+      isRemovingRef.current = false;
+      setIsRemoving(false);
     }
   };
 
@@ -232,9 +243,9 @@ const VerifySeedPhraseFlow: FC<{ remove?: boolean; required?: boolean }> = ({ re
       <SubPageLayout
         title={t('recoveryPhrase')}
         onBack={back}
-        backDisabled={isSubmitting}
+        backDisabled={isRemoving}
         data-testid="verify-seed-state"
-        footer={<Button className={actionButton} title={t('close')} onClick={onExit} />}
+        footer={<Button className={actionButton} title={t('close')} disabled={isRemoving} onClick={onExit} />}
       >
         <SubPageSection description={<p role="status">{t(SEED_STATE_NOTICE[seedStatus])}</p>}>
           <ErrorLine errorId={authErrorId}>{authError}</ErrorLine>
@@ -263,7 +274,7 @@ const VerifySeedPhraseFlow: FC<{ remove?: boolean; required?: boolean }> = ({ re
       <SubPageLayout
         title={t('removeSeedPhrase')}
         onBack={back}
-        backDisabled={isSubmitting}
+        backDisabled={isRemoving}
         data-testid="remove-seed-confirm"
         footer={
           <>
@@ -271,7 +282,7 @@ const VerifySeedPhraseFlow: FC<{ remove?: boolean; required?: boolean }> = ({ re
               className={actionButton}
               title={t('cancel')}
               variant={ButtonVariant.Secondary}
-              disabled={isSubmitting}
+              disabled={isRemoving}
               onClick={onExit}
             />
             {/* Destructive: after this the wallet keeps no copy of the phrase. */}
@@ -280,8 +291,8 @@ const VerifySeedPhraseFlow: FC<{ remove?: boolean; required?: boolean }> = ({ re
               title={t('removeSeedPhraseConfirm')}
               variant={ButtonVariant.Destructive}
               onClick={onRemove}
-              disabled={isSubmitting}
-              isLoading={isSubmitting}
+              disabled={isRemoving}
+              isLoading={isRemoving}
             />
           </>
         }
@@ -298,7 +309,6 @@ const VerifySeedPhraseFlow: FC<{ remove?: boolean; required?: boolean }> = ({ re
       <SubPageLayout
         title={t('verifySeedPhrase')}
         onBack={required ? undefined : back}
-        backDisabled={isSubmitting}
         focusTitleOnMount={required}
         data-testid="verify-seed-warning"
         footer={
@@ -311,8 +321,8 @@ const VerifySeedPhraseFlow: FC<{ remove?: boolean; required?: boolean }> = ({ re
               variant={ButtonVariant.Primary}
               title={t('continue')}
               onClick={onWarningContinue}
-              disabled={hasHardwareProtector === null || isSubmitting}
-              isLoading={isSubmitting}
+              disabled={hasHardwareProtector === null || isRevealing}
+              isLoading={isRevealing}
             />
           </>
         }
@@ -353,7 +363,7 @@ const VerifySeedPhraseFlow: FC<{ remove?: boolean; required?: boolean }> = ({ re
             onChange={() => clearErrors()}
             errorId={errors.password?.type === 'submit-error' ? passwordErrorId : 'required'}
             error={errors.password?.message ?? null}
-            isSubmitting={isSubmitting}
+            isSubmitting={isRevealing}
             className="mt-auto pb-2"
           />
         </SubPageLayout>
@@ -370,8 +380,8 @@ const VerifySeedPhraseFlow: FC<{ remove?: boolean; required?: boolean }> = ({ re
             className={actionButton}
             variant={ButtonVariant.Primary}
             title={t('continue')}
-            disabled={isSubmitting || !passwordValue}
-            isLoading={isSubmitting}
+            disabled={isRevealing || !passwordValue}
+            isLoading={isRevealing}
             onClick={handleSubmit(onPasswordSubmit)}
           />
         }

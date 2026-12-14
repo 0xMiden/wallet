@@ -1248,7 +1248,7 @@ describe('seed removal', () => {
       });
       expect(mockGoBack).not.toHaveBeenCalled();
 
-      // If seedPhraseStatus flips to 'removing' while removal is still in-flight, header back stays disabled.
+      // If seedPhraseStatus flips to 'removing' while removal is still in-flight, header back and Close stay disabled.
       mockSeedState.seedPhraseStatus = 'removing';
       view.rerender(
         <SubPageHeaderProvider value={{ title: 'recoveryPhrase', onBack: parentBack }}>
@@ -1257,20 +1257,111 @@ describe('seed removal', () => {
       );
       expect(screen.getByTestId('verify-seed-state')).toBeInTheDocument();
       expect(screen.getByTestId('nav-back')).toBeDisabled();
+      expect(screen.getByText('close')).toBeDisabled();
+      fireEvent.click(screen.getByText('close'));
+      expect(mockGoBack).not.toHaveBeenCalled();
 
       await act(async () => {
         resolveRemove('pending');
       });
       await waitFor(() => expect(screen.getByTestId('nav-back')).toBeEnabled());
+      expect(screen.getByText('close')).toBeEnabled();
       view.unmount();
       mockSeedState.seedPhraseStatus = 'stored';
 
-      // While a hardware-protector reveal is pending on warning, header back is disabled cleanly.
-      let resolveReveal!: (phrase: string) => void;
+      // Same-tick double-tap race on confirm: clicking Cancel before React flushes disabled={isRemoving} still blocks onExit.
+      let resolveRaceRemove!: (outcome: 'pending') => void;
+      mockRemoveSeedPhrase.mockImplementation(
+        () =>
+          new Promise<'pending'>(resolve => {
+            resolveRaceRemove = resolve;
+          })
+      );
+      const raceView = render(<VerifySeedPhraseFlow remove />);
+      await waitFor(() => expect(screen.getByText('continue')).not.toBeDisabled());
+      fireEvent.click(screen.getByText('continue'));
+      await screen.findByText('removeSeedPhraseWriteDown');
+      fireEvent.click(screen.getByText('continue'));
+      fireEvent.click(screen.getByTestId('quiz-submit'));
+      await screen.findByText('removeSeedPhraseConfirmation');
+      mockGoBack.mockClear();
+      act(() => {
+        fireEvent.click(screen.getByText('removeSeedPhraseConfirm'));
+        fireEvent.click(screen.getByText('cancel'));
+      });
+      expect(mockGoBack).not.toHaveBeenCalled();
+      await act(async () => {
+        resolveRaceRemove('pending');
+      });
+      await screen.findByTestId('verify-seed-state');
+      raceView.unmount();
+
+      // Backing out of auth mid-reveal leaves warning immediately interactive, and warning hardware unlock stays abandonable.
+      mockIsMobile = false;
+      mockHasHardwareProtector.mockResolvedValue(false);
+      mockRevealMnemonic.mockClear();
+      let resolveStaleAuth!: (phrase: string) => void;
+      let resolveFreshAuth!: (phrase: string) => void;
+      mockRevealMnemonic
+        .mockImplementationOnce(
+          () =>
+            new Promise<string>(resolve => {
+              resolveStaleAuth = resolve;
+            })
+        )
+        .mockImplementationOnce(
+          () =>
+            new Promise<string>(resolve => {
+              resolveFreshAuth = resolve;
+            })
+        );
+      function AuthPauseHost() {
+        const { paused, EdgeSwipePauseProvider } = useEdgeSwipePauseHost();
+        return (
+          <div data-testid="pause-host" data-paused={String(paused)}>
+            <EdgeSwipePauseProvider>
+              <SubPageHeaderProvider value={{ title: 'recoveryPhrase', onBack: parentBack }}>
+                <VerifySeedPhraseFlow />
+              </SubPageHeaderProvider>
+            </EdgeSwipePauseProvider>
+          </div>
+        );
+      }
+      const authBackView = render(<AuthPauseHost />);
+      await waitFor(() => expect(screen.getByText('continue')).not.toBeDisabled());
+      clickText('continue');
+      fireEvent.change(screen.getByPlaceholderText('********'), { target: { value: 'pw-1' } });
+      fireEvent.click(screen.getByText('continue'));
+      await flush();
+
+      fireEvent.click(screen.getByTestId('nav-back'));
+      expect(screen.getByTestId('verify-seed-warning')).toBeInTheDocument();
+      expect(screen.getByTestId('pause-host')).toHaveAttribute('data-paused', 'false');
+      expect(screen.getByTestId('nav-back')).toBeEnabled();
+      expect(screen.getByText('close')).toBeEnabled();
+      expect(screen.getByText('continue')).toBeEnabled();
+      expect(screen.getByText('continue')).toHaveAttribute('data-loading', 'false');
+
+      clickText('continue');
+      fireEvent.change(screen.getByPlaceholderText('********'), { target: { value: 'pw-2' } });
+      fireEvent.click(screen.getByText('continue'));
+      await flush();
+      expect(mockRevealMnemonic).toHaveBeenCalledTimes(2);
+      await act(async () => {
+        resolveFreshAuth(TWELVE);
+        resolveStaleAuth('other');
+      });
+      await screen.findByTestId('verify-seed-review');
+      authBackView.unmount();
+
+      // Hardware-protector reveal on warning remains abandonable via both header back and footer close.
+      mockIsMobile = true;
+      mockHasHardwareProtector.mockResolvedValue(true);
+      let rejectWarningReveal!: (err: Error) => void;
       mockRevealMnemonic.mockImplementation(
         () =>
-          new Promise<string>(resolve => {
-            resolveReveal = resolve;
+          new Promise<string>((_res, reject) => {
+            rejectWarningReveal = reject;
           })
       );
       const warningView = render(
@@ -1279,15 +1370,43 @@ describe('seed removal', () => {
         </SubPageHeaderProvider>
       );
       await waitFor(() => expect(screen.getByText('continue')).not.toBeDisabled());
-      expect(screen.getByTestId('nav-back')).toBeEnabled();
       fireEvent.click(screen.getByText('continue'));
       await flush();
-      expect(screen.getByTestId('nav-back')).toBeDisabled();
+      expect(screen.getByText('continue')).toBeDisabled();
+      expect(screen.getByText('continue')).toHaveAttribute('data-loading', 'true');
+      expect(screen.getByTestId('nav-back')).toBeEnabled();
+      expect(screen.getByText('close')).toBeEnabled();
+      fireEvent.click(screen.getByTestId('nav-back'));
+      expect(mockGoBack).toHaveBeenCalledTimes(1);
       await act(async () => {
-        resolveReveal(TWELVE);
+        rejectWarningReveal(new Error('late error'));
+        await Promise.resolve();
       });
-      await screen.findByTestId('verify-seed-review');
       warningView.unmount();
+      mockGoBack.mockClear();
+
+      // In required mode, abandoning a hardware reveal keeps step === 'warning' and immediately clears loading state.
+      let resolveRequiredReveal!: (phrase: string) => void;
+      mockRevealMnemonic.mockImplementation(
+        () =>
+          new Promise<string>(resolve => {
+            resolveRequiredReveal = resolve;
+          })
+      );
+      const requiredView = render(<VerifySeedPhraseFlow required />);
+      await waitFor(() => expect(screen.getByText('continue')).not.toBeDisabled());
+      fireEvent.click(screen.getByText('continue'));
+      await flush();
+      expect(screen.getByText('continue')).toBeDisabled();
+      act(() => {
+        mockBackButton?.();
+      });
+      expect(screen.getByText('continue')).toBeEnabled();
+      expect(screen.getByText('continue')).toHaveAttribute('data-loading', 'false');
+      await act(async () => {
+        resolveRequiredReveal(TWELVE);
+      });
+      requiredView.unmount();
 
       mockRevealMnemonic.mockResolvedValue(TWELVE);
       mockSeedState.seedPhraseStatus = 'stored';

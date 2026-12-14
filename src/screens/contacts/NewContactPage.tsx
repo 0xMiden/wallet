@@ -207,6 +207,7 @@ export const NewContactPage: React.FC = () => {
         onBack={() => {
           if (!saving) back();
         }}
+        backDisabled={saving}
         onSubmit={event => {
           event.preventDefault();
           void save();

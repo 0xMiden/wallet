@@ -52,9 +52,14 @@ jest.mock('lib/i18n/core', () => ({ getCurrentLocale: () => 'en_US' }));
 jest.mock('app/hooks/useBackWithFallback', () => ({ useBackWithFallback: () => backMock }));
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 jest.mock('components/ui/SubPageLayout', () => ({
-  SubPageLayout: ({ title, headerActions, onBack, onSubmit, children, footer, ...rest }: any) => (
+  SubPageLayout: ({ title, headerActions, onBack, backDisabled, onSubmit, children, footer, ...rest }: any) => (
     <div data-testid={rest['data-testid']} data-body-class={rest.bodyClassName}>
-      <button type="button" onClick={onBack} data-testid="page-back" />
+      <button
+        type="button"
+        disabled={backDisabled}
+        onClick={backDisabled ? undefined : onBack}
+        data-testid="page-back"
+      />
       <h1>{title}</h1>
       {headerActions}
       <form onSubmit={onSubmit}>{children}</form>
@@ -335,12 +340,14 @@ it('will not leave edit mode while a write is in flight, so the error still has 
 
   // The role="alert" node lives only in the editing branch, so leaving edit mode mid-write would
   // destroy the only thing that can report the failure below.
+  expect(screen.getByTestId('page-back')).toBeDisabled();
   fireEvent.click(screen.getByTestId('page-back'));
   expect(screen.getByTestId('contact-save')).toBeInTheDocument();
 
   await act(async () => {
     reject(new Error('contact store unavailable'));
   });
+  expect(screen.getByTestId('page-back')).toBeEnabled();
   expect(screen.getByRole('alert')).toHaveTextContent('contact store unavailable');
 });
 
