@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 
 import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
 import { usePageActive } from 'app/layouts/page-active';
+import { AmountInput } from 'components/AmountInput';
 import {
   Button,
   ButtonVariant,
@@ -643,87 +644,90 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
 
       {/* Limit Price Control */}
       {orderType === 'limit' && (
-        <Card
-          surface="fill"
-          padding="none"
-          className="flex items-center justify-between gap-2 border border-hairline p-3.5"
-        >
-          <div className="flex flex-col">
+        <Card surface="fill" padding="none" className="flex flex-col gap-2 border border-hairline p-3.5">
+          <div className="flex items-center justify-between gap-2">
             <span className="text-caption text-muted">{t('predictionsLimitPriceCents')}</span>
             <span className="text-badge text-muted tabular-nums">{formatProbabilityPct(parsedLimitPx)}</span>
           </div>
-          <div className="flex items-center gap-1.5">
-            <Button
-              size="sm"
-              variant={ButtonVariant.Secondary}
-              title={formatCentStep(-1)}
-              onClick={() => handleStepCents(-1)}
-            />
-            <input
-              type="number"
-              min={MIN_LIMIT_CENTS}
-              max={MAX_LIMIT_CENTS}
-              step="any"
-              value={limitCentsInput}
-              onChange={e => {
-                editedLimitByKeyRef.current.set(seedKey, e.target.value);
-                setLimitCentsInput(e.target.value);
-              }}
-              data-testid="predictions-limit-price-input"
-              className="w-16 rounded-xl border border-hairline bg-page px-2 py-1.5 text-center text-value font-bold text-ink tabular-nums outline-none focus:border-accent-predictions [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-            />
-            <Button
-              size="sm"
-              variant={ButtonVariant.Secondary}
-              title={formatCentStep(1)}
-              onClick={() => handleStepCents(1)}
-            />
-          </div>
+          <AmountInput
+            value={limitCentsInput}
+            preservePrecision
+            decimalsLimit={4}
+            size="compact"
+            showDivider={false}
+            accent="predictions"
+            placeholder="50"
+            aria-label={t('predictionsLimitPriceCents')}
+            data-testid="predictions-limit-price-input"
+            unitControl={
+              <div className="flex items-center gap-1.5">
+                <span className="text-caption font-semibold text-muted">¢</span>
+                <Button
+                  size="sm"
+                  variant={ButtonVariant.Secondary}
+                  title={formatCentStep(-1)}
+                  onClick={() => handleStepCents(-1)}
+                />
+                <Button
+                  size="sm"
+                  variant={ButtonVariant.Secondary}
+                  title={formatCentStep(1)}
+                  onClick={() => handleStepCents(1)}
+                />
+              </div>
+            }
+            onValueChange={value => {
+              const next = value ?? '';
+              editedLimitByKeyRef.current.set(seedKey, next);
+              setLimitCentsInput(next);
+            }}
+          />
         </Card>
       )}
 
       {/* Shares Quantity & Presets */}
       <Card surface="fill" padding="none" className="flex flex-col gap-3 border border-hairline p-4">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-baseline gap-2">
-            <span className="text-caption text-muted">{t('predictionsSharesLabel')}</span>
-            {sharesInt > 0 && (
-              <span className="text-badge text-muted tabular-nums">
-                {t('predictionsEstUsdValue', {
-                  amount: formatUsdDisplay(payoutSummary.costUsd, { rounding: action === 'buy' ? 'up' : 'down' })
-                })}
-              </span>
-            )}
-          </div>
-          <span className="text-caption text-muted tabular-nums">{availableCaption}</span>
-        </div>
-
-        <div className="flex items-center justify-between gap-2">
-          <input
-            type="number"
-            min={1}
-            step={1}
-            inputMode="numeric"
-            value={sharesInput}
-            onChange={e => {
-              setSharesInput(e.target.value.replace(/[^\d]/g, ''));
-              setErrorMsg(null);
-            }}
-            data-testid="predictions-shares-input"
-            className="w-full min-w-0 flex-1 rounded-xl border border-hairline bg-page px-3 py-2 text-hero-value font-bold text-ink tabular-nums outline-none focus:border-accent-predictions [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-          />
-          <Button
-            size="sm"
-            variant={ButtonVariant.Secondary}
-            className="border border-hairline bg-page hover:bg-fill-pressed"
-            data-testid="predictions-max-shares-btn"
-            title={t('max')}
-            onClick={() => {
-              setSharesInput(String(action === 'buy' ? maxBuyShares : availableShares));
-              setErrorMsg(null);
-            }}
-          />
-        </div>
+        <AmountInput
+          value={sharesInput}
+          preservePrecision
+          decimalsLimit={0}
+          placeholder="0"
+          accent="predictions"
+          label={
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-baseline gap-2">
+                <span className="text-caption text-muted">{t('predictionsSharesLabel')}</span>
+                {sharesInt > 0 && (
+                  <span className="text-badge text-muted tabular-nums">
+                    {t('predictionsEstUsdValue', {
+                      amount: formatUsdDisplay(payoutSummary.costUsd, { rounding: action === 'buy' ? 'up' : 'down' })
+                    })}
+                  </span>
+                )}
+              </div>
+              <span className="text-caption text-muted tabular-nums">{availableCaption}</span>
+            </div>
+          }
+          aria-label={t('predictionsSharesLabel')}
+          data-testid="predictions-shares-input"
+          unitControl={
+            <Button
+              size="sm"
+              variant={ButtonVariant.Secondary}
+              className="border border-hairline bg-page hover:bg-fill-pressed"
+              data-testid="predictions-max-shares-btn"
+              title={t('max')}
+              onClick={() => {
+                setSharesInput(String(action === 'buy' ? maxBuyShares : availableShares));
+                setErrorMsg(null);
+              }}
+            />
+          }
+          onValueChange={value => {
+            setSharesInput((value ?? '').replace(/[^\d]/g, ''));
+            setErrorMsg(null);
+          }}
+        />
 
         <div className="flex flex-wrap gap-1.5">
           {action === 'buy'

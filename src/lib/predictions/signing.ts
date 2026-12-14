@@ -2,6 +2,7 @@ import type { Address } from 'viem';
 
 import type { HyperliquidUserActionPayload } from 'lib/miden/perps-key/hyperliquid-digest';
 import type { PredictionsBurnerMetadata } from 'lib/miden/predictions-key/derive';
+import type { PlatformAuthCredential } from 'lib/platform-auth/types';
 import type {
   PredictionsDiscoveredBurnerInput,
   PredictionsEnsureAgentResult,
@@ -45,7 +46,7 @@ export interface PredictionsSignerPort {
     accountPublicKey: string,
     burnerIndex: number,
     action: HyperliquidUserActionPayload,
-    opts?: { credential?: string }
+    opts?: { credential?: string; platformCredential?: PlatformAuthCredential }
   ) => Promise<PredictionsSignUserActionResult>;
   predictionsSignBurnerEvmOp: (
     accountPublicKey: string,

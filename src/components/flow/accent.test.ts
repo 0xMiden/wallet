@@ -45,3 +45,20 @@ describe('ACCENT_CLASSES.perps', () => {
     });
   });
 });
+
+describe('ACCENT_CLASSES.packet', () => {
+  it('exposes the packet flow utility classes', () => {
+    expect(ACCENT_CLASSES.packet).toEqual({
+      text: 'text-accent-packet',
+      ink: 'text-accent-packet-ink',
+      bg: 'bg-accent-packet',
+      on: 'text-accent-packet-on',
+      onFill: 'fill-accent-packet-on',
+      border: 'border-accent-packet',
+      tint: 'bg-accent-packet-tint',
+      stroke: 'stroke-accent-packet',
+      rule: 'before:bg-accent-packet/25',
+      cta: 'text-accent-packet-on bg-accent-packet hover:bg-accent-packet/90 disabled:bg-accent-packet/40'
+    });
+  });
+});

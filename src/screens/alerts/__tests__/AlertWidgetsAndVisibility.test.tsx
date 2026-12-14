@@ -285,10 +285,34 @@ describe('Alert widgets & venue visibility', () => {
       expect(onMarkRead).toHaveBeenCalledWith('card-1');
       expect(mockNavigate).toHaveBeenLastCalledWith('/perps/position/ETH?action=add-margin&alertId=card-1');
 
-      fireEvent.click(screen.getByTestId('alert-inbox-action-card-1'));
+      onMarkRead.mockClear();
+      mockNavigate.mockClear();
+      fireEvent.click(screen.getByTestId('alert-inbox-card-card-1'));
+      expect(onMarkRead).toHaveBeenCalledTimes(1);
+      expect(onMarkRead).toHaveBeenCalledWith('card-1');
+      expect(mockNavigate).toHaveBeenCalledTimes(1);
       expect(mockNavigate).toHaveBeenLastCalledWith('/perps/position/ETH?action=add-margin&alertId=card-1');
+
+      onMarkRead.mockClear();
+      mockNavigate.mockClear();
+      fireEvent.click(screen.getByText('alertsCategoryWallet'));
+      expect(onMarkRead).toHaveBeenCalledTimes(1);
+      expect(mockNavigate).toHaveBeenCalledTimes(1);
+      expect(mockNavigate).toHaveBeenLastCalledWith('/perps/position/ETH?action=add-margin&alertId=card-1');
+
+      onMarkRead.mockClear();
+      mockNavigate.mockClear();
+      fireEvent.click(screen.getByTestId('alert-inbox-action-card-1'));
+      expect(onMarkRead).toHaveBeenCalledTimes(1);
+      expect(mockNavigate).toHaveBeenCalledTimes(1);
+      expect(mockNavigate).toHaveBeenLastCalledWith('/perps/position/ETH?action=add-margin&alertId=card-1');
+
+      onMarkRead.mockClear();
+      mockNavigate.mockClear();
       fireEvent.click(screen.getByTestId('alert-inbox-snooze-card-1'));
+      expect(onMarkRead).toHaveBeenCalledWith('card-1');
       expect(onSnoozeRule).toHaveBeenCalledWith('rule-7', undefined);
+      expect(mockNavigate).not.toHaveBeenCalled();
 
       rerender(
         <AlertInboxCard

@@ -1,5 +1,6 @@
 import type { HyperliquidNetwork } from 'lib/miden/perps-key/hyperliquid-digest';
 import type { ExchangeOrderResult, ExchangeOrderStatusItem } from 'lib/perps/exchange-client';
+import type { PlatformAuthCredential } from 'lib/platform-auth/types';
 
 import type {
   Address,
@@ -129,7 +130,8 @@ export interface PredictionVenueClient {
     burnerAddress: Address,
     amount: string,
     credential?: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    platformCredential?: PlatformAuthCredential
   ) => Promise<void>;
   spotSend: (
     network: HyperliquidNetwork,
@@ -140,7 +142,8 @@ export interface PredictionVenueClient {
     token: string,
     amount: string,
     credential?: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    platformCredential?: PlatformAuthCredential
   ) => Promise<void>;
   approveBuilderFee: (
     network: HyperliquidNetwork,

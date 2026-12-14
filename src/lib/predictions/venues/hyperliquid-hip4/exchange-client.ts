@@ -17,6 +17,7 @@ import type { ExchangeOrderResult, ExchangeOrderStatusItem, PendingCloidEntry } 
 import { throwIfAborted, withLinkedSignal, withPerpsMutex } from 'lib/perps/lock';
 import { postPerpsJson } from 'lib/perps/transport';
 import { getStorageProvider, type StorageProvider } from 'lib/platform/storage-adapter';
+import type { PlatformAuthCredential } from 'lib/platform-auth/types';
 import { PREDICTIONS_PENDING_CLOIDS_STORAGE_KEY, PREDICTIONS_PENDING_CLOID_TTL_MS } from 'lib/predictions/config';
 import { classifyPredictionsError, PredictionsError } from 'lib/predictions/errors';
 import { isAmbiguousHyperliquidError } from 'lib/predictions/funding/adapter';
@@ -142,7 +143,8 @@ export interface Hip4ExchangeClient {
     burnerAddress: Address,
     amount: string,
     credential?: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    platformCredential?: PlatformAuthCredential
   ) => Promise<void>;
   spotSend: (
     network: HyperliquidNetwork,
@@ -153,7 +155,8 @@ export interface Hip4ExchangeClient {
     token: string,
     amount: string,
     credential?: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    platformCredential?: PlatformAuthCredential
   ) => Promise<void>;
   approveBuilderFee: (
     network: HyperliquidNetwork,
@@ -382,12 +385,12 @@ export function buildHip4ExchangeClient(opts: {
     draftAction: Parameters<PredictionsSignerPort['predictionsSignUserAction']>[2],
     credential: string | undefined,
     fallbackErrKey: 'predictionsPositionActionFailed' | 'predictionsWithdrawFailed' | 'predictionsOrderSubmitFailed',
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    platformCredential?: PlatformAuthCredential
   ): Promise<void> {
+    const hasImmediateCred = credential !== undefined || platformCredential !== undefined;
     const lockTimeoutMs =
-      credential === undefined && (draftAction.type === 'withdraw3' || draftAction.type === 'spotSend')
-        ? 90_000
-        : 15_000;
+      !hasImmediateCred && (draftAction.type === 'withdraw3' || draftAction.type === 'spotSend') ? 90_000 : 15_000;
     const preDispatchAbort = (msg: string) => new PredictionsError('UNKNOWN', fallbackErrKey, msg, false, msg);
     let dispatched = false;
     try {
@@ -397,7 +400,8 @@ export function buildHip4ExchangeClient(opts: {
           await withLinkedSignal(signal, lockSignal, async effSignal => {
             throwIfAborted(effSignal, preDispatchAbort);
             const signed = await opts.signer.predictionsSignUserAction(accountPublicKey, burnerIndex, draftAction, {
-              credential
+              credential,
+              ...(platformCredential !== undefined ? { platformCredential } : {})
             });
             throwIfAborted(effSignal, preDispatchAbort);
             const env = await postExchange(
@@ -561,7 +565,7 @@ export function buildHip4ExchangeClient(opts: {
       );
     },
 
-    withdraw3(network, accountPublicKey, burnerIndex, burnerAddress, amount, credential, signal) {
+    withdraw3(network, accountPublicKey, burnerIndex, burnerAddress, amount, credential, signal, platformCredential) {
       const draft = buildWithdraw3Action(network, burnerAddress, amount, getNow());
       return runLockedUserAction(
         accountPublicKey,
@@ -570,11 +574,23 @@ export function buildHip4ExchangeClient(opts: {
         draft,
         credential,
         'predictionsWithdrawFailed',
-        signal
+        signal,
+        platformCredential
       );
     },
 
-    spotSend(network, accountPublicKey, burnerIndex, burnerAddress, destination, token, amount, credential, signal) {
+    spotSend(
+      network,
+      accountPublicKey,
+      burnerIndex,
+      burnerAddress,
+      destination,
+      token,
+      amount,
+      credential,
+      signal,
+      platformCredential
+    ) {
       const draft = buildSpotSendAction(network, destination, token, amount, getNow());
       return runLockedUserAction(
         accountPublicKey,
@@ -583,7 +599,8 @@ export function buildHip4ExchangeClient(opts: {
         draft,
         credential,
         'predictionsWithdrawFailed',
-        signal
+        signal,
+        platformCredential
       );
     },
 

@@ -602,16 +602,18 @@ describe('PerpsOrderEntry', () => {
 
     fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.01' } });
     fireEvent.click(screen.getByText('perpsOrderTypeLimit'));
-    for (const invalidPrice of ['.', '95,000', 'Infinity']) {
+    for (const invalidPrice of ['.', 'Infinity', '0']) {
       fireEvent.change(screen.getByTestId('perps-limit-price-input'), { target: { value: invalidPrice } });
       expect(screen.getByTestId('perps-order-swipe')).toBeDisabled();
     }
+    expect(screen.getByTestId('perps-limit-price-input')).toHaveValue('0');
 
     fireEvent.click(screen.getByText('perpsOrderTypeStopMarket'));
-    for (const invalidPrice of ['.', '95,000', 'Infinity']) {
+    for (const invalidPrice of ['.', 'Infinity', '0']) {
       fireEvent.change(screen.getByTestId('perps-trigger-price-input'), { target: { value: invalidPrice } });
       expect(screen.getByTestId('perps-order-swipe')).toBeDisabled();
     }
+    expect(screen.getByTestId('perps-trigger-price-input')).toHaveValue('0');
 
     // Back to market order: reduceOnly with raw 0.005 rounds to '0' at szDecimals=2 -> disabled.
     fireEvent.click(screen.getByText('perpsOrderTypeMarket'));

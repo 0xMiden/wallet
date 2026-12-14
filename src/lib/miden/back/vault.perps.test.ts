@@ -453,6 +453,23 @@ describe('Vault Perps key management and structured signing', () => {
     expect(mockVerifyProtector).toHaveBeenCalledTimes(2);
     expect(mockVerifyProtector).toHaveBeenLastCalledWith(TEST_PASSWORD, 'perps-spot-send');
     expect(spotSigned.burnerAddress).toBe(burner0);
+
+    const platformCredential = { credentialId: 'AQIDBA', prfSecret: 'B'.repeat(43) };
+    const passkeySigned = await vault.signPerpsUserAction(
+      TEST_ACC_PUB,
+      0,
+      'testnet',
+      {
+        type: 'withdraw3',
+        destination: FORWARDER,
+        amount: '25',
+        time: 124
+      } as HyperliquidUserActionPayload,
+      { closeOnly: true, maxBuilderFeeBps: 0, platformCredential, authPurpose: 'perps-withdraw' }
+    );
+    expect(mockVerifyProtector).toHaveBeenCalledTimes(3);
+    expect(mockVerifyProtector).toHaveBeenLastCalledWith(undefined, 'perps-withdraw', platformCredential);
+    expect(passkeySigned.action.type).toBe('withdraw3');
   });
 
   it('signs validated Arbitrum Calibur CCTP batch under burner key', async () => {
