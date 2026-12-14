@@ -52,9 +52,14 @@ jest.mock('lib/i18n/core', () => ({ getCurrentLocale: () => 'en_US' }));
 jest.mock('app/hooks/useBackWithFallback', () => ({ useBackWithFallback: () => backMock }));
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 jest.mock('components/ui/SubPageLayout', () => ({
-  SubPageLayout: ({ title, headerActions, onBack, onSubmit, children, footer, ...rest }: any) => (
+  SubPageLayout: ({ title, headerActions, onBack, backDisabled, onSubmit, children, footer, ...rest }: any) => (
     <div data-testid={rest['data-testid']} data-body-class={rest.bodyClassName}>
-      <button type="button" onClick={onBack} data-testid="page-back" />
+      <button
+        type="button"
+        disabled={backDisabled}
+        onClick={backDisabled ? undefined : onBack}
+        data-testid="page-back"
+      />
       <h1>{title}</h1>
       {headerActions}
       <form onSubmit={onSubmit}>{children}</form>
@@ -335,12 +340,14 @@ it('will not leave edit mode while a write is in flight, so the error still has 
 
   // The role="alert" node lives only in the editing branch, so leaving edit mode mid-write would
   // destroy the only thing that can report the failure below.
+  expect(screen.getByTestId('page-back')).toBeDisabled();
   fireEvent.click(screen.getByTestId('page-back'));
   expect(screen.getByTestId('contact-save')).toBeInTheDocument();
 
   await act(async () => {
     reject(new Error('contact store unavailable'));
   });
+  expect(screen.getByTestId('page-back')).toBeEnabled();
   expect(screen.getByRole('alert')).toHaveTextContent('contact store unavailable');
 });
 
@@ -639,4 +646,87 @@ it('edits a Mainnet contact with production choices and preserves a stored test 
   fireEvent.change(screen.getByTestId('address-book-name-input'), { target: { value: 'Renamed' } });
   await act(async () => fireEvent.click(screen.getByTestId('contact-save')));
   expect(updateContactMock).toHaveBeenCalledWith('0xpaul', { name: 'Renamed', network: 'sepolia' });
+});
+
+it('guards same-tick save, double-tap, back, and post-confirm delete with synchronous busyRef', async () => {
+  let rejectSave!: (err: Error) => void;
+  updateContactMock.mockImplementation(
+    () =>
+      new Promise<void>((_, reject) => {
+        rejectSave = reject;
+      })
+  );
+
+  render(<ContactDetailPage address="0xpaul" />);
+  fireEvent.click(screen.getByTestId('contact-edit'));
+  fireEvent.change(screen.getByTestId('address-book-name-input'), { target: { value: 'Paulina' } });
+
+  // Same-tick race before React commits busy=true: double save, page-back click, and mobile back all see busyRef.current.
+  act(() => {
+    fireEvent.click(screen.getByTestId('contact-save'));
+    fireEvent.click(screen.getByTestId('contact-save'));
+    fireEvent.click(screen.getByTestId('page-back'));
+    expect(capturedMobileBack!()).toBe(true);
+  });
+  expect(updateContactMock).toHaveBeenCalledTimes(1);
+  expect(screen.getByTestId('contact-save')).toBeInTheDocument();
+
+  await act(async () => {
+    rejectSave(new Error('save failed'));
+  });
+  expect(screen.getByRole('alert')).toHaveTextContent('save failed');
+
+  // While delete confirmation dialog is unresolved, concurrent save or second confirm cannot start.
+  let resolveConfirm!: (accepted: boolean) => void;
+  confirmMock.mockImplementation(
+    () =>
+      new Promise<boolean>(resolve => {
+        resolveConfirm = resolve;
+      })
+  );
+  updateContactMock.mockClear();
+
+  act(() => {
+    fireEvent.click(screen.getByTestId('contact-delete'));
+    fireEvent.click(screen.getByTestId('contact-delete'));
+    fireEvent.click(screen.getByTestId('contact-save'));
+    fireEvent.click(screen.getByTestId('page-back'));
+    expect(capturedMobileBack!()).toBe(true);
+  });
+  expect(confirmMock).toHaveBeenCalledTimes(1);
+  expect(updateContactMock).not.toHaveBeenCalled();
+  expect(screen.getByTestId('contact-save')).toBeInTheDocument();
+
+  await act(async () => {
+    resolveConfirm(false);
+  });
+  expect(removeContactMock).not.toHaveBeenCalled();
+
+  // Cancelling confirm clears busyRef so retrying confirm + delete succeeds.
+  let resolveSecondConfirm!: (accepted: boolean) => void;
+  let rejectDelete!: (err: Error) => void;
+  confirmMock.mockImplementationOnce(
+    () =>
+      new Promise<boolean>(resolve => {
+        resolveSecondConfirm = resolve;
+      })
+  );
+  removeContactMock.mockImplementationOnce(
+    () =>
+      new Promise<void>((_, reject) => {
+        rejectDelete = reject;
+      })
+  );
+  fireEvent.click(screen.getByTestId('contact-delete'));
+  await act(async () => {
+    resolveSecondConfirm(true);
+  });
+  await act(async () => {
+    rejectDelete(new Error('delete failed'));
+  });
+  expect(screen.getByRole('alert')).toHaveTextContent('delete failed');
+  act(() => {
+    fireEvent.click(screen.getByTestId('contact-save'));
+  });
+  expect(updateContactMock).toHaveBeenCalledTimes(1);
 });

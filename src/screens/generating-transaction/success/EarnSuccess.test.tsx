@@ -22,10 +22,9 @@ import type { ReceiptRow, TransactionSuccessLayoutProps } from './TransactionSuc
  * the sibling `TransactionSuccess.test.tsx`.
  */
 
+const mockT = (key: string, opts?: { defaultValue?: string }) => opts?.defaultValue ?? key;
 jest.mock('react-i18next', () => ({
-  useTranslation: () => ({
-    t: (key: string, opts?: { defaultValue?: string }) => opts?.defaultValue ?? key
-  })
+  useTranslation: () => ({ t: mockT })
 }));
 
 // EarnSuccess only needs the `ButtonVariant` enum from this module. Provide the
@@ -41,6 +40,9 @@ jest.mock('lib/woozie', () => ({ navigate: (...args: unknown[]) => mockNavigate(
 jest.mock('lib/miden/metadata', () => ({
   MIDEN_METADATA: { symbol: 'MIDEN', decimals: 6 }
 }));
+
+let mockMidenFaucetId: string | null = 'faucet-native';
+jest.mock('app/hooks/useMidenFaucetId', () => ({ __esModule: true, default: () => mockMidenFaucetId }));
 
 // The wallet store only supplies `assetsMetadata`; empty → the USDC fallbacks.
 let mockAssetsMetadata:
@@ -184,6 +186,28 @@ describe('EarnSuccess', () => {
     expect(mockLastRows?.[0]?.value).toBe('Dummy Lending');
     expect(screen.getByTestId('rows')).toHaveTextContent('10 USDC');
     expect(mockLastRows?.[2]?.value).toBe('0.17 MIDEN');
+    expect(mockLastRows?.[2]?.token).toEqual({ faucetId: 'faucet-native' });
+
+    mockMidenFaucetId = null;
+    try {
+      const deposit = earnDeposit();
+      const onDoneClick = jest.fn();
+      const { rerender } = render(<EarnSuccess transaction={deposit} onDoneClick={onDoneClick} />);
+      const unresolvedFee = (mockLastRows ?? []).find(row => row.label === 'networkFee');
+      expect(unresolvedFee?.token).toBeUndefined();
+
+      mockMidenFaucetId = 'faucet-native';
+      rerender(<EarnSuccess transaction={deposit} onDoneClick={onDoneClick} />);
+      const resolvedFee = (mockLastRows ?? []).find(row => row.label === 'networkFee');
+      expect(resolvedFee?.token).toEqual({ faucetId: 'faucet-native' });
+
+      const withExplicitFee = Object.assign(earnDeposit(), { feeFaucetId: 'faucet-explicit' });
+      render(<EarnSuccess transaction={withExplicitFee} onDoneClick={onDoneClick} />);
+      const explicitFee = (mockLastRows ?? []).find(row => row.label === 'networkFee');
+      expect(explicitFee?.token).toEqual({ faucetId: 'faucet-explicit' });
+    } finally {
+      mockMidenFaucetId = 'faucet-native';
+    }
   });
 
   it('names the market as the document lists its vault, when it lists one', () => {
@@ -198,10 +222,10 @@ describe('EarnSuccess', () => {
     }
   });
 
-  it('draws its receipt on the outline surface, like the rest of the earn flow', () => {
+  it('draws its receipt as the shared flat rows, asking for no card', () => {
     render(<EarnSuccess transaction={earnDeposit()} txHash="0xabc" onDoneClick={() => {}} />);
 
-    expect(screen.getByTestId('rows')).toHaveAttribute('data-surface', 'outline');
+    expect(screen.getByTestId('rows')).not.toHaveAttribute('data-surface');
   });
 
   it('omits the fee row on a chain that charges nothing', () => {

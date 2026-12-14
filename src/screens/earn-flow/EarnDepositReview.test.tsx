@@ -119,8 +119,16 @@ let mockCollateralWait: 'loading' | 'unavailable' = 'loading';
 beforeEach(() => {
   mockCollateralWait = 'loading';
 });
+let mockNetworkFeeDetails: ReturnType<typeof import('app/hooks/useNetworkFeeEstimate').useNetworkFeeEstimateDetails>;
+jest.mock('app/hooks/useNetworkFeeEstimate', () => ({
+  ...jest.requireActual<typeof import('app/hooks/useNetworkFeeEstimate')>('app/hooks/useNetworkFeeEstimate'),
+  useNetworkFeeEstimateDetails: () => mockNetworkFeeDetails
+}));
 jest.mock('lib/remote-config/use-feature-availability', () => ({ useBridgeConfigSnapshot: () => ({}) }));
-jest.mock('lib/remote-config/values', () => ({ selectMidenUsdc: () => mockCollateral }));
+jest.mock('lib/remote-config/values', () => ({
+  ...jest.requireActual<typeof import('lib/remote-config/values')>('lib/remote-config/values'),
+  selectMidenUsdc: () => mockCollateral
+}));
 
 const mockWalletStoreState = {
   assessSpendingLimit: jest.fn(),
@@ -416,6 +424,7 @@ describe('EarnDepositReview', () => {
   });
   beforeEach(() => {
     jest.clearAllMocks();
+    mockNetworkFeeDetails = undefined;
     mockAuthorizationAccountOverride = undefined;
     mockLocation.search = '';
     mockAccount.evmAddress = '0xdeadbeef';
@@ -1016,10 +1025,11 @@ describe('EarnDepositReview', () => {
 
       const projection = screen.getByTestId('chart-container').closest<HTMLElement>('.rounded-2xl');
       const details = screen.getByText('earnCollateralLabel').closest<HTMLElement>('.divide-y');
-      for (const card of [projection, details]) {
-        expect(card).toHaveClass('bg-page', 'border', 'border-hairline');
-        expect(card).not.toHaveClass('bg-fill');
-      }
+      expect(projection).toHaveClass('bg-page', 'border', 'border-hairline');
+      expect(projection).not.toHaveClass('bg-fill');
+      // The details are flat rows under the rule, no card.
+      expect(details).toHaveClass('divide-y', 'divide-hairline');
+      expect(details).not.toHaveClass('rounded-2xl', 'bg-fill');
       const wrapper = projection?.parentElement;
       expect(wrapper).toHaveClass('face-heading');
       expect(wrapper).toContainElement(details);
@@ -1223,6 +1233,28 @@ describe('native USDCx funding', () => {
     fireEvent.click(screen.getByTestId('open-position-btn'));
     await waitFor(() => expect(mockOpenEarnPosition).toHaveBeenCalledTimes(1));
     expect(mockOpenEarnPosition.mock.calls[0]![0]).toMatchObject({ amount: 1_250_000n, collateral: mockCollateral });
+  });
+
+  it('omits TokenLogo on the networkFeeMax row when networkFeeDetails.faucetId is unresolved', () => {
+    mockNetworkFeeDetails = {
+      amount: 1230n,
+      decimals: 6,
+      faucetId: null as unknown as string,
+      symbol: 'MIDEN'
+    };
+    const view = renderReview(AAVE_VAULT.id, '?amount=1.25');
+    const feeRow = screen.getByText('networkFeeMax').closest('.divide-y > div') as HTMLElement;
+    expect(feeRow).toHaveTextContent('0.0013 MIDEN');
+    expect(within(feeRow).queryByTestId('token-logo')).toBeNull();
+
+    mockNetworkFeeDetails = {
+      amount: 1230n,
+      decimals: 6,
+      faucetId: 'fee-faucet',
+      symbol: 'MIDEN'
+    };
+    view.rerender(<EarnDepositReview vaultId={AAVE_VAULT.id} />);
+    expect(within(feeRow).getByTestId('token-logo')).toHaveAttribute('data-faucet-id', 'fee-faucet');
   });
 });
 

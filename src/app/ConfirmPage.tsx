@@ -219,7 +219,7 @@ const CustomTransactionContent: React.FC<{
 
   // Every state of the window names the site that asks, as the verified view's request card does.
   const requestCard = (
-    <DetailCard surface="outline" face="heading">
+    <DetailCard face="heading">
       <RequestRows origin={payload.origin} />
     </DetailCard>
   );

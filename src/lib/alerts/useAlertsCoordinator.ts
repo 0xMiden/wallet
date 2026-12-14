@@ -62,6 +62,7 @@ import {
   setAlertsRuntimeContext,
   settlePendingOsSnoozes,
   stageRemoteInboxItem,
+  syncUnreadBadge,
   type StagedRemoteInboxItem
 } from './dispatcher';
 import {
@@ -75,7 +76,14 @@ import {
 } from './engine';
 import { consumePendingAlertDeepLink } from './pending-deep-link';
 import { spotRuleQuote, withSpotQuoteProjection } from './spot-quotes';
-import { buildAlertScopeKey, captureDurableAlertsSnapshot, ensureAlertsStorageListener, useAlertsStore } from './store';
+import {
+  buildAlertScopeKey,
+  captureDurableAlertsSnapshot,
+  ensureAlertsStorageListener,
+  selectUnreadAlertCount,
+  selectUrgentUnreadCount,
+  useAlertsStore
+} from './store';
 import type { AlertPreferences, AlertRule, PendingAlertDeepLink } from './types';
 
 const EVM_ADDR_RE = /^0x[0-9a-fA-F]{40}$/;
@@ -545,6 +553,8 @@ export function useAlertsCoordinator(): void {
 
   const network = getEffectiveNetworkName();
   const scope = useMemo(() => buildAlertScopeKey(accountPublicKey, network), [accountPublicKey, network]);
+  const unreadCount = useAlertsStore(s => selectUnreadAlertCount(s, scope));
+  const hasUrgentUnread = useAlertsStore(s => selectUrgentUnreadCount(s, scope) > 0);
   const allRules = useMemo(() => Object.values(rulesByScope).flat(), [rulesByScope]);
   const effectiveSyncRules = useMemo(
     () =>
@@ -639,6 +649,11 @@ export function useAlertsCoordinator(): void {
       sharedAlertsApiClient.clearSession();
     }
   }, [accountPublicKey, network, isLocked]);
+
+  useEffect(() => {
+    if (!hydrated || isLocked || !accountPublicKey) return;
+    syncUnreadBadge(scope);
+  }, [hydrated, isLocked, accountPublicKey, scope, unreadCount, hasUrgentUnread]);
 
   // Unlock owns Locked-to-Ready transitions. An extension fullpage already has
   // its destination in the URL, so it only settles a matching handoff below.

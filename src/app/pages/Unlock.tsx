@@ -7,11 +7,12 @@ import { usePlatformUnlock } from 'app/hooks/usePlatformUnlock';
 import { ReactComponent as BreadLogo } from 'app/icons/brand/new-bread.svg';
 import { Icon, IconName } from 'app/icons/v2';
 import SimplePageLayout from 'app/layouts/SimplePageLayout';
+import unlockArt from 'app/misc/unlock-art.webp';
 import { armHomeReveal } from 'app/pages/home-reveal';
 import { Button, ButtonVariant } from 'components/Button';
-import { Input } from 'components/Input';
 import { PasscodeScreen } from 'components/PasscodeScreen';
 import { ErrorLine } from 'components/ui/ErrorLine';
+import { TextField, type TextFieldElement } from 'components/ui/TextField';
 import { consumePendingAlertDeepLink } from 'lib/alerts/pending-deep-link';
 import type { BiometricAvailability } from 'lib/biometric';
 import { readLocalStorage, useLocalStorage, useMidenContext, writeLocalStorage } from 'lib/miden/front';
@@ -493,7 +494,7 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
   );
 
   const onPasswordChange = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
+    (e: React.ChangeEvent<TextFieldElement>) => {
       if (isError) setIsError(false);
       setPassword(e.target.value);
     },
@@ -667,41 +668,50 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
 
     return (
       <div className="bg-app-bg h-full overflow-y-auto" data-testid="unlock-password">
-        <div className="min-h-full flex flex-col items-center px-6 pb-8">
-          <div className="flex flex-col items-center w-full mt-10 shrink-0">
-            <BrandIcon />
-            <h1 className="text-3xl font-semibold font-heading text-ink text-center leading-[100%] tracking-tight mt-8">
-              {t('enterYourPassword')}
+        <div className="min-h-full flex flex-col items-center px-6 pt-7 pb-8">
+          <div className="flex flex-col items-center w-full shrink-0">
+            <img src={unlockArt} alt="" draggable={false} className="w-63 h-auto select-none" />
+            <h1 className="mt-1 max-w-full text-center text-hero-value text-[40px] leading-11 font-bold tracking-[-0.8px] text-balance break-words text-title-ink">
+              {t('unlockWelcomeBack')}
             </h1>
-            <p
-              data-testid="unlock-error"
-              className={`h-6 text-base text-center mt-3 ${passwordSubtitle ? 'text-red-500' : ''}`}
-            >
-              {passwordSubtitle}
-            </p>
           </div>
 
-          <form className="w-full max-w-92.5 flex flex-col gap-6 mt-4" onSubmit={onPasswordSubmit}>
-            <Input
+          <form className="w-full max-w-92.5 flex flex-col gap-5 mt-8" onSubmit={onPasswordSubmit}>
+            <TextField
               id="unlock-password"
               enterKeyHint="go"
               type={isPasswordVisible ? 'text' : 'password'}
-              label={t('password')}
+              aria-label={t('password')}
               value={password}
               placeholder={t('enterPassword')}
               autoFocus
               disabled={isDisabled}
-              icon={
-                <button type="button" className="flex-1" onClick={() => setIsPasswordVisible(prev => !prev)}>
+              className="font-heading font-bold"
+              containerClassName="[&>div:focus-within]:bg-surface-solid [&>div]:pl-5 [&>div]:pr-3.5 [&>div:focus-within]:ring-[1.5px] [&>div:focus-within]:[--tw-ring-color:var(--color-border)]!"
+              trailing={
+                <button
+                  type="button"
+                  aria-label={t(isPasswordVisible ? 'hidePassword' : 'showPassword')}
+                  className="flex size-9 items-center justify-center text-muted"
+                  onClick={() => setIsPasswordVisible(prev => !prev)}
+                >
                   <Icon name={isPasswordVisible ? IconName.EyeOff : IconName.Eye} fill="currentColor" />
                 </button>
               }
               onChange={onPasswordChange}
             />
+            <p
+              data-testid="unlock-error"
+              aria-live="polite"
+              className="-mt-3 min-h-0 text-caption text-negative-ink empty:hidden"
+            >
+              {passwordSubtitle}
+            </p>
             <Button
               type="submit"
               title={t('unlock')}
-              className="self-center"
+              chunky
+              className="w-full max-w-none"
               isLoading={isSubmitting}
               disabled={!password || isDisabled || isSubmitting}
             />
@@ -724,7 +734,7 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
             id="forgot-password"
             type="button"
             onClick={onForgotPasswordClick}
-            className="mt-6 text-ink text-base font-medium"
+            className="mt-7 font-heading text-base font-semibold text-muted"
           >
             {t('forgotPassword')}
           </button>

@@ -18,13 +18,13 @@ import { SegmentedControl, SegmentedControlItem } from 'components/ui/SegmentedC
 import { useAccount } from 'lib/miden/front';
 import { useMidenContext } from 'lib/miden/front/client';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
-import { useEdgeSwipeBack } from 'lib/mobile/useEdgeSwipeBack';
-import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
+import { useEdgeSwipePageBack } from 'lib/mobile/useEdgeSwipeBack';
 import { setActivityView, useActivityView } from 'lib/settings/activity-view';
 import type { ActivityView } from 'lib/settings/constants';
-import { selectIsLocked, useWalletStore } from 'lib/store';
 import { beginFlow, FlowHandle } from 'lib/telemetry';
 import { HistoryAction, navigate, useLocation } from 'lib/woozie';
+
+import { SHOW_VIEW_SWITCHER } from './activity-view-switcher';
 
 type AllHistoryProps = {
   programId?: string | null;
@@ -50,9 +50,17 @@ const AllHistory: FC<AllHistoryProps> = ({ programId }) => {
   const command = useFlowPresentation() === 'command';
   const handleBack = useBackWithFallback('/');
   const [searchOpen, setSearchOpen] = useState(false);
-  useEdgeSwipeBack(() => handleBack('edge_swipe'), !searchOpen && !command);
   const account = useAccount();
   const [search, setSearch] = useState('');
+  useEdgeSwipePageBack(handleBack, {
+    enabled: !searchOpen && !command,
+    beforeEdgeSwipe: () => {
+      if (command || !searchOpen) return false;
+      setSearch('');
+      setSearchOpen(false);
+      return true;
+    }
+  });
   const { search: locationSearch } = useLocation();
 
   /**
@@ -145,7 +153,8 @@ const AllHistory: FC<AllHistoryProps> = ({ programId }) => {
   const savedView = useActivityView();
   // A link's request shows the List for that visit without changing the saved view. Opening
   // `/history` from the Home topbar passes no search params.
-  const view: ActivityView = listAsked ? 'list' : savedView;
+  // While the view switcher is hidden, the feed is the only view: a saved Groups view would have no way out.
+  const view: ActivityView = !SHOW_VIEW_SWITCHER || listAsked ? 'list' : savedView;
   // The filter on screen: the one the location names, read directly so a link's first frame already
   // shows it (the effect above lands a render later); the kept choice otherwise.
   const shownFilter = linkedFilter ?? filter;
@@ -172,22 +181,6 @@ const AllHistory: FC<AllHistoryProps> = ({ programId }) => {
     });
   };
 
-  useMobileBackHandler(
-    source => {
-      if (searchOpen) {
-        setSearch('');
-        setSearchOpen(false);
-        return true;
-      }
-      if (source === 'edge_swipe' && !command && !selectIsLocked(useWalletStore.getState())) {
-        handleBack(source);
-        return true;
-      }
-      return false;
-    },
-    [searchOpen, command, handleBack]
-  );
-
   const closeSearch = () => {
     setSearch('');
     setSearchOpen(false);
@@ -196,14 +189,16 @@ const AllHistory: FC<AllHistoryProps> = ({ programId }) => {
   const actionButtons = (
     <>
       <TabHeaderAction label={t('activitySearch')} icon={IconName.Search} active={searchOpen} onClick={toggleSearch} />
-      <TabHeaderAction
-        ref={menuAnchorRef}
-        label={t('activityViewOptions')}
-        icon={IconName.List}
-        active={menuOpen}
-        onClick={() => setMenuOpen(open => !open)}
-        data-testid="activity-view-button"
-      />
+      {SHOW_VIEW_SWITCHER && (
+        <TabHeaderAction
+          ref={menuAnchorRef}
+          label={t('activityViewOptions')}
+          icon={IconName.List}
+          active={menuOpen}
+          onClick={() => setMenuOpen(open => !open)}
+          data-testid="activity-view-button"
+        />
+      )}
     </>
   );
 

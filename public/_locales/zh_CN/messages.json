@@ -1643,6 +1643,30 @@
     "message": "卡片颜色",
     "englishSource": "Card Color"
   },
+  "cardDesign": {
+    "message": "卡片设计",
+    "englishSource": "Card Design"
+  },
+  "cardDesignBlank": {
+    "message": "纯色",
+    "englishSource": "Blank"
+  },
+  "cardDesignEtched": {
+    "message": "蚀刻",
+    "englishSource": "Etched"
+  },
+  "cardDesignBrushed": {
+    "message": "拉丝",
+    "englishSource": "Brushed"
+  },
+  "cardDesignFrosted": {
+    "message": "磨砂",
+    "englishSource": "Frosted"
+  },
+  "cardDesignLogo": {
+    "message": "标志",
+    "englishSource": "Logo"
+  },
   "lock": {
     "message": "锁",
     "englishSource": "Lock"
@@ -2619,6 +2643,10 @@
     "message": "资产",
     "englishSource": "Assets"
   },
+  "assetsAndTransfers": {
+    "message": "资产与转账",
+    "englishSource": "Assets & transfers"
+  },
   "tokens": {
     "message": "探索代币",
     "englishSource": "Explore tokens"
@@ -3505,6 +3533,18 @@
     "message": "输入密码",
     "englishSource": "Enter your password"
   },
+  "unlockWelcomeBack": {
+    "message": "欢迎回来！",
+    "englishSource": "Welcome back!"
+  },
+  "showPassword": {
+    "message": "显示密码",
+    "englishSource": "Show password"
+  },
+  "hidePassword": {
+    "message": "隐藏密码",
+    "englishSource": "Hide password"
+  },
   "incorrectPassword": {
     "message": "密码错误。请重试。",
     "englishSource": "Incorrect password. Try again."
@@ -4365,6 +4405,10 @@
   "signatureSchemeSettingsDescription": {
     "message": "管理您的钱包密钥如何对 Miden 交易进行签名。",
     "englishSource": "Manage how your Wallet keys sign Miden transactions."
+  },
+  "signatureSchemeExplainer": {
+    "message": "签名方案是您的 Wallet 密钥用来签署交易的数学方法。它能证明交易来自您本人，且未被任何人篡改。",
+    "englishSource": "A signature scheme is the math your Wallet keys use to sign transactions. It proves a transaction came from you and that no one changed it."
   },
   "signatureSchemePickerDescription": {
     "message": "选择您的钱包密钥如何对 Miden 交易进行签名。",

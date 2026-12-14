@@ -338,6 +338,7 @@ jest.mock('components/ui/DetailCard', () => ({
   DetailRow: ({
     label,
     children,
+    token,
     action,
     sub,
     badge,
@@ -350,6 +351,7 @@ jest.mock('components/ui/DetailCard', () => ({
       <span data-testid="row-label">{label}</span>
       {badge !== undefined && <span data-testid="row-badge">{badge}</span>}
       {children !== undefined && <span data-testid="row-children">{children}</span>}
+      {token !== undefined && <span data-testid="row-token-logo" data-faucet-id={token.faucetId} />}
       {action && (
         <button
           type="button"
@@ -490,9 +492,25 @@ jest.mock('lib/miden/sdk/helpers', () => ({
 
 // USDCx is the chain's native asset, so the faucet the review accepts is the discovered one.
 const USDCX_FAUCET_ID_BECH32 = 'mtst1usdcxnative';
+let mockNativeAssetSyncId: string | null = USDCX_FAUCET_ID_BECH32;
+let mockNetworkFeeDetailsOverride:
+  | ReturnType<typeof import('app/hooks/useNetworkFeeEstimate').useNetworkFeeEstimateDetails>
+  | undefined;
+jest.mock('app/hooks/useNetworkFeeEstimate', () => {
+  const actual = jest.requireActual<typeof import('app/hooks/useNetworkFeeEstimate')>(
+    'app/hooks/useNetworkFeeEstimate'
+  );
+  return {
+    ...actual,
+    useNetworkFeeEstimateDetails: () =>
+      mockNetworkFeeDetailsOverride !== undefined
+        ? mockNetworkFeeDetailsOverride
+        : actual.useNetworkFeeEstimateDetails()
+  };
+});
 jest.mock('lib/miden-chain/native-asset', () => ({
   ...jest.requireActual<typeof import('lib/miden-chain/native-asset')>('lib/miden-chain/native-asset'),
-  getNativeAssetIdSync: () => 'mtst1usdcxnative',
+  getNativeAssetIdSync: () => mockNativeAssetSyncId,
   getSdkSyncedNativeAssetIdSync: () => (mockNativeVerified ? 'mtst1usdcxnative' : null),
   cacheScope: () => 'rpc-a|testnet',
   getNativeAssetMetadataSync: () => mockNativeMetadata
@@ -876,6 +894,8 @@ beforeEach(() => {
   mockEpochQuoteArgs = {};
   mockNativeMetadata = null;
   mockNameSupported = false;
+  mockNativeAssetSyncId = USDCX_FAUCET_ID_BECH32;
+  mockNetworkFeeDetailsOverride = undefined;
   mockNativeVerified = true;
   mockBurnFeeReserve = { ...REVIEWED_BURN_FEE };
   jest.mocked(useBurnFeeReserve).mockImplementation(() => mockBurnFeeReserve);
@@ -5571,5 +5591,32 @@ describe('ReviewTransaction — NEAR Intents', () => {
       expect(screen.getByTestId('redirect')).toHaveTextContent('/generating-transaction-full/near-admitted-tx')
     );
     expect(navigateMock).not.toHaveBeenCalled();
+  });
+
+  it('omits TokenLogo on standard networkFeeMax row until fee faucet ID resolves', async () => {
+    mockNativeAssetSyncId = null;
+    mockNetworkFeeDetailsOverride = {
+      amount: 1230n,
+      decimals: 6,
+      faucetId: null as unknown as string,
+      symbol: 'MIDEN'
+    };
+    setValidRoute();
+    const { rerender } = render(<ReviewTransaction />);
+    await flush();
+
+    const feeRow = screen.getByText('networkFeeMax').closest('[data-testid="review-row"]') as HTMLElement;
+    expect(feeRow).toHaveTextContent('0.0013 MIDEN');
+    expect(within(feeRow).queryByTestId('row-token-logo')).toBeNull();
+
+    mockNativeAssetSyncId = 'fee-faucet';
+    mockNetworkFeeDetailsOverride = {
+      amount: 1230n,
+      decimals: 6,
+      faucetId: 'fee-faucet',
+      symbol: 'MIDEN'
+    };
+    rerender(<ReviewTransaction />);
+    expect(within(feeRow).getByTestId('row-token-logo')).toHaveAttribute('data-faucet-id', 'fee-faucet');
   });
 });

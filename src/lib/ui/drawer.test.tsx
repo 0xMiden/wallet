@@ -276,7 +276,7 @@ describe('Drawer', () => {
     expect(overlay?.style.pointerEvents).toBe('none');
   });
 
-  it('draws a 44px circular close target on fill in the header', () => {
+  it('draws the header close as a bare ink X with a 44px hit area, no circle', () => {
     render(
       <Drawer open>
         <DrawerContent>
@@ -288,9 +288,8 @@ describe('Drawer', () => {
     );
 
     const close = screen.getByLabelText('close');
-    expect(close).toHaveClass('size-11', 'rounded-full');
-    expect(close.className).toContain('bg-fill');
-    expect(close.className).toContain('text-muted');
+    expect(close).toHaveClass('h-11', 'w-11', 'text-ink');
+    expect(close.className).not.toContain('bg-fill');
   });
 
   it('sizes a title in the header at the tab title and ends the header with the rule', () => {

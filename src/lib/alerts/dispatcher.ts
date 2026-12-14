@@ -156,7 +156,7 @@ export function isOsDeliverySuppressed(preferences: AlertPreferences, severity: 
   );
 }
 
-function syncUnreadBadge(scope: string): void {
+export function syncUnreadBadge(scope: string): void {
   if (!unreadBadgeUpdater) return;
   const list = useAlertsStore.getState().inboxByScope[scope] ?? [];
   let unread = 0;

@@ -1903,7 +1903,7 @@ export const ReviewTransaction: React.FC = () => {
             }
           />
 
-          <DetailCard surface="outline" face="heading" className="tx-stage-list mt-6">
+          <DetailCard face="heading" className="mt-6" listClassName="tx-stage-list">
             {/* The full address, never truncated: this is the last look before funds move. Right-aligned
               like the other rows, small enough to sit on one line; the short label drops the label column's
               minimum width to leave it room, and it wraps rather than overflow. A first-time recipient
@@ -1949,6 +1949,13 @@ export const ReviewTransaction: React.FC = () => {
               // "Max" in the label already says the fee is an upper bound; the receipt shows what was paid.
               <DetailRow
                 label={t('networkFeeMax')}
+                token={
+                  networkFeeDetails?.faucetId
+                    ? { faucetId: networkFeeDetails.faucetId }
+                    : nativeFaucetId
+                      ? { faucetId: nativeFaucetId }
+                      : undefined
+                }
                 sub={
                   networkFeeDetails && (
                     <TokenUsdValue {...networkFeeDetails} faucetId={networkFeeDetails.faucetId ?? undefined} />
@@ -1966,6 +1973,7 @@ export const ReviewTransaction: React.FC = () => {
                   <>
                     <DetailRow
                       label={t('usdcxMinimumBurn')}
+                      token={{ faucetId: tokenId }}
                       sub={
                         token?.scaleIsKnown && (
                           <TokenUsdValue
@@ -1979,7 +1987,13 @@ export const ReviewTransaction: React.FC = () => {
                     >
                       <TokenAmount amount={burnMinimum} decimals={USDCX_DECIMALS} symbol="USDCx" formatting="exact" />
                     </DetailRow>
-                    <DetailRow label={t('networkFeeMax')} sub={t('usdcxSponsorshipFee', { symbol: nativeSymbol })}>
+                    <DetailRow
+                      label={t('networkFeeMax')}
+                      token={
+                        burnFeeReady && burnNetworkFeeBudget ? { faucetId: nativeFaucetId ?? undefined } : undefined
+                      }
+                      sub={t('usdcxSponsorshipFee', { symbol: nativeSymbol })}
+                    >
                       {burnFeeReady && burnNetworkFeeBudget ? (
                         <TokenAmount
                           amount={BigInt(burnNetworkFeeBudget.maxAmount)}
@@ -2007,6 +2021,8 @@ export const ReviewTransaction: React.FC = () => {
                   <>
                     <DetailRow
                       label={t('youReceive')}
+                      // NEAR Intents delivers another chain's token, which has no Miden faucet to draw.
+                      token={youReceiveLoading || isNearIntents ? undefined : { faucetId: tokenId }}
                       data-testid="review-row-you-receive"
                       sub={
                         !youReceiveLoading && route === 'agglayer' && token?.scaleIsKnown ? (

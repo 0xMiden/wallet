@@ -5,10 +5,19 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { PageActiveContext } from 'app/layouts/page-active';
 import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
 import { hapticLight, hapticSelection } from 'lib/mobile/haptics';
+import { _resetEdgeSwipeOwnershipForTest } from 'lib/mobile/useEdgeSwipeBack';
 import type { BackupRefreshOutcome, BackupRefreshReason } from 'lib/shared/types';
 import { goBack, navigate } from 'lib/woozie';
 
 import AllHistory from './AllHistory';
+
+// The switcher is hidden in the app for now; these tests keep its behaviour covered for when it returns.
+const mockViewSwitcher = { show: true };
+jest.mock('./activity-view-switcher', () => ({
+  get SHOW_VIEW_SWITCHER() {
+    return mockViewSwitcher.show;
+  }
+}));
 
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key })
@@ -204,6 +213,12 @@ jest.mock('lib/store', () => ({
   useWalletStore: { getState: () => ({}) }
 }));
 
+const mockIsIOS = { value: true };
+jest.mock('lib/platform', () => ({
+  ...jest.requireActual('lib/platform'),
+  isIOS: () => mockIsIOS.value
+}));
+
 const mockBackHandler = { fn: undefined as ((source?: 'edge_swipe') => boolean | void) | undefined };
 jest.mock('lib/mobile/useMobileBackHandler', () => ({
   useMobileBackHandler: (
@@ -215,10 +230,20 @@ jest.mock('lib/mobile/useMobileBackHandler', () => ({
   }
 }));
 
-const mockEdgeSwipeBack = jest.fn<void, [() => void, boolean?]>();
-jest.mock('lib/mobile/useEdgeSwipeBack', () => ({
-  useEdgeSwipeBack: (...args: [() => void, boolean?]) => mockEdgeSwipeBack(...args)
-}));
+const mockEdgeSwipePageBack = jest.fn();
+jest.mock('lib/mobile/useEdgeSwipeBack', () => {
+  const actual = jest.requireActual<typeof import('lib/mobile/useEdgeSwipeBack')>('lib/mobile/useEdgeSwipeBack');
+  return {
+    ...actual,
+    useEdgeSwipePageBack: (
+      onBack: (source?: 'edge_swipe') => void,
+      options?: import('lib/mobile/useEdgeSwipeBack').UseEdgeSwipePageBackOptions
+    ) => {
+      mockEdgeSwipePageBack(onBack, options);
+      return actual.useEdgeSwipePageBack(onBack, options);
+    }
+  };
+});
 
 const mockHistoryPosition = { value: 0 };
 const mockLocationSearch = { value: '' };
@@ -292,6 +317,8 @@ describe('AllHistory', () => {
     mockPendingFilterRenders.length = 0;
     mockFilterRowRenders.length = 0;
     mockReducedMotion.value = false;
+    _resetEdgeSwipeOwnershipForTest();
+    mockIsIOS.value = true;
     mockWalletLocked.value = false;
     mockHistoryPosition.value = 0;
     mockLocationSearch.value = '';
@@ -1050,7 +1077,10 @@ describe('AllHistory — opened at a filter', () => {
   it('wires header Back navigation, focuses title on mount, and keeps ViewMenu mounted while searching', () => {
     render(<AllHistory />);
     expect(screen.getByRole('heading', { name: 'activity' })).toHaveAttribute('tabindex', '-1');
-    expect(mockEdgeSwipeBack).toHaveBeenLastCalledWith(expect.any(Function), true);
+    expect(mockEdgeSwipePageBack).toHaveBeenLastCalledWith(
+      expect.any(Function),
+      expect.objectContaining({ enabled: true })
+    );
     fireEvent.click(screen.getByTestId('page-back'));
     expect(navigate).toHaveBeenCalledWith('/', 'replacestate');
 
@@ -1058,7 +1088,10 @@ describe('AllHistory — opened at a filter', () => {
     expect(mockBackHandler.fn?.()).toBe(false);
 
     fireEvent.click(screen.getByRole('button', { name: 'activitySearch' }));
-    expect(mockEdgeSwipeBack).toHaveBeenLastCalledWith(expect.any(Function), false);
+    expect(mockEdgeSwipePageBack).toHaveBeenLastCalledWith(
+      expect.any(Function),
+      expect.objectContaining({ enabled: false })
+    );
     expect(screen.getByTestId('activity-view-button')).toBeInTheDocument();
     const input = screen.getByPlaceholderText('searchByNameOrSymbol');
     fireEvent.change(input, { target: { value: 'USDC' } });
@@ -1069,16 +1102,25 @@ describe('AllHistory — opened at a filter', () => {
       handled = mockBackHandler.fn?.();
     });
     expect(handled).toBe(true);
-    expect(mockEdgeSwipeBack).toHaveBeenLastCalledWith(expect.any(Function), true);
+    expect(mockEdgeSwipePageBack).toHaveBeenLastCalledWith(
+      expect.any(Function),
+      expect.objectContaining({ enabled: true })
+    );
     expect(screen.queryByPlaceholderText('searchByNameOrSymbol')).not.toBeInTheDocument();
     expect(getHistory()).toHaveAttribute('data-search-query', '');
 
     fireEvent.click(screen.getByRole('button', { name: 'activitySearch' }));
-    expect(mockEdgeSwipeBack).toHaveBeenLastCalledWith(expect.any(Function), false);
+    expect(mockEdgeSwipePageBack).toHaveBeenLastCalledWith(
+      expect.any(Function),
+      expect.objectContaining({ enabled: false })
+    );
     const reopened = screen.getByPlaceholderText('searchByNameOrSymbol');
     fireEvent.change(reopened, { target: { value: 'MIDEN' } });
     fireEvent.keyDown(reopened, { key: 'Escape' });
-    expect(mockEdgeSwipeBack).toHaveBeenLastCalledWith(expect.any(Function), true);
+    expect(mockEdgeSwipePageBack).toHaveBeenLastCalledWith(
+      expect.any(Function),
+      expect.objectContaining({ enabled: true })
+    );
     expect(screen.queryByPlaceholderText('searchByNameOrSymbol')).not.toBeInTheDocument();
     expect(getHistory()).toHaveAttribute('data-search-query', '');
     expect(screen.getByTestId('activity-view-button')).toBeInTheDocument();
@@ -1091,7 +1133,10 @@ describe('AllHistory — opened at a filter', () => {
       </FlowPresentationProvider>
     );
     expect(screen.queryByRole('heading', { name: 'activity' })).not.toBeInTheDocument();
-    expect(mockEdgeSwipeBack).toHaveBeenLastCalledWith(expect.any(Function), false);
+    expect(mockEdgeSwipePageBack).toHaveBeenLastCalledWith(
+      expect.any(Function),
+      expect.objectContaining({ enabled: false })
+    );
     expect(screen.getByRole('radio', { name: 'all' })).toBeChecked();
     expect(screen.getByTestId('activity-view-button')).toBeInTheDocument();
 
@@ -1104,24 +1149,37 @@ describe('AllHistory — opened at a filter', () => {
   });
 
   it('attributes JS and native edge-swipe back with edge_swipe while preserving search, lock, and Command guards', () => {
-    const { unmount: unmountCold } = render(<AllHistory />);
+    const swipePage = (target: HTMLElement) => {
+      fireEvent.touchStart(target, { touches: [{ identifier: 1, clientX: 5, clientY: 100 }] });
+      fireEvent.touchMove(target, { touches: [{ identifier: 1, clientX: 100, clientY: 100 }] });
+      fireEvent.touchEnd(target, { changedTouches: [{ identifier: 1, clientX: 100, clientY: 100 }] });
+    };
 
-    const [onEdgeSwipe] = mockEdgeSwipeBack.mock.calls.at(-1)!;
-    onEdgeSwipe();
+    const { unmount: unmountCold } = render(
+      <div data-page-layer>
+        <AllHistory />
+      </div>
+    );
+    swipePage(screen.getByTestId('activity-page'));
     expect(navigate).toHaveBeenCalledWith('/', 'replacestate', 'edge_swipe');
     expect(goBack).not.toHaveBeenCalled();
     unmountCold();
 
     jest.clearAllMocks();
+    _resetEdgeSwipeOwnershipForTest();
     mockHistoryPosition.value = 2;
-    const { unmount: unmountPushedSwipe } = render(<AllHistory />);
-    const [onPushedEdgeSwipe] = mockEdgeSwipeBack.mock.calls.at(-1)!;
-    onPushedEdgeSwipe();
+    const { unmount: unmountPushedSwipe } = render(
+      <div data-page-layer>
+        <AllHistory />
+      </div>
+    );
+    swipePage(screen.getByTestId('activity-page'));
     expect(goBack).toHaveBeenCalledWith('edge_swipe');
     expect(navigate).not.toHaveBeenCalled();
     unmountPushedSwipe();
 
     jest.clearAllMocks();
+    _resetEdgeSwipeOwnershipForTest();
     mockHistoryPosition.value = 0;
     const { unmount: unmountNativeCold } = render(<AllHistory />);
     expect(mockBackHandler.fn?.()).toBe(false);
@@ -1130,8 +1188,21 @@ describe('AllHistory — opened at a filter', () => {
     unmountNativeCold();
 
     jest.clearAllMocks();
+    _resetEdgeSwipeOwnershipForTest();
     mockHistoryPosition.value = 1;
-    const { unmount: unmountNativePushed } = render(<AllHistory />);
+    const { unmount: unmountNativePushed } = render(
+      <div data-page-layer>
+        <AllHistory />
+      </div>
+    );
+    const page = screen.getByTestId('activity-page');
+    fireEvent.touchStart(page, { touches: [{ identifier: 1, clientX: 5, clientY: 100 }] });
+    fireEvent.touchMove(page, { touches: [{ identifier: 1, clientX: 30, clientY: 100 }] });
+    expect(mockBackHandler.fn?.('edge_swipe')).toBe(true);
+    expect(goBack).not.toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
+    fireEvent.touchCancel(page, { changedTouches: [{ identifier: 1, clientX: 30, clientY: 100 }] });
+    _resetEdgeSwipeOwnershipForTest();
     expect(mockBackHandler.fn?.('edge_swipe')).toBe(true);
     expect(goBack).toHaveBeenCalledWith('edge_swipe');
 
@@ -1154,13 +1225,81 @@ describe('AllHistory — opened at a filter', () => {
     unmountNativePushed();
 
     jest.clearAllMocks();
-    render(
+    const { unmount: unmountCommand } = render(
       <FlowPresentationProvider value="command">
         <AllHistory />
       </FlowPresentationProvider>
     );
     expect(mockBackHandler.fn?.('edge_swipe')).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'activitySearch' }));
+    expect(mockBackHandler.fn?.('edge_swipe')).toBe(false);
+    expect(mockBackHandler.fn?.()).toBe(false);
+    expect(screen.getByPlaceholderText('searchByNameOrSymbol')).toBeInTheDocument();
     expect(goBack).not.toHaveBeenCalled();
     expect(navigate).not.toHaveBeenCalled();
+    unmountCommand();
+
+    // Covered page (PageActiveContext false) and locked wallet must not clear open search.
+    const { unmount: unmountCovered } = render(
+      <PageActiveContext.Provider value={false}>
+        <AllHistory />
+      </PageActiveContext.Provider>
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'activitySearch' }));
+    expect(mockBackHandler.fn?.('edge_swipe')).toBe(false);
+    expect(mockBackHandler.fn?.()).toBe(false);
+    expect(screen.getByPlaceholderText('searchByNameOrSymbol')).toBeInTheDocument();
+    unmountCovered();
+
+    const { unmount: unmountLockedSearch } = render(<AllHistory />);
+    fireEvent.click(screen.getByRole('button', { name: 'activitySearch' }));
+    mockWalletLocked.value = true;
+    expect(mockBackHandler.fn?.('edge_swipe')).toBe(false);
+    expect(mockBackHandler.fn?.()).toBe(false);
+    expect(screen.getByPlaceholderText('searchByNameOrSymbol')).toBeInTheDocument();
+    unmountLockedSearch();
+  });
+});
+
+describe('AllHistory - shipped SHOW_VIEW_SWITCHER = false', () => {
+  const originalScroll = HTMLElement.prototype.scrollIntoView;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockViewSwitcher.show = false;
+    localStorage.clear();
+    mockLocationSearch.value = '';
+    mockWalletLocked.value = false;
+    _resetEdgeSwipeOwnershipForTest();
+    HTMLElement.prototype.scrollIntoView = jest.fn();
+  });
+
+  afterEach(() => {
+    mockViewSwitcher.show = true;
+    mockLocationSearch.value = '';
+    HTMLElement.prototype.scrollIntoView = originalScroll;
+  });
+
+  it('ships SHOW_VIEW_SWITCHER as false in the actual module', () => {
+    const actual = jest.requireActual<typeof import('./activity-view-switcher')>('./activity-view-switcher');
+    expect(actual.SHOW_VIEW_SWITCHER).toBe(false);
+  });
+
+  it.each<[string, string | null]>([
+    ['saved preference is groups', 'groups'],
+    ['no view preference is stored', null]
+  ])('forces list view with filter radios and omits activity-view-button when %s', (_label, storedView) => {
+    if (storedView === null) {
+      localStorage.removeItem('activity_view_setting');
+    } else {
+      localStorage.setItem('activity_view_setting', storedView);
+    }
+
+    render(<AllHistory />);
+
+    expect(screen.getByTestId('history')).toBeInTheDocument();
+    expect(screen.queryByTestId('grouped-history')).not.toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'all' })).toBeChecked();
+    expect(screen.queryByTestId('activity-view-button')).not.toBeInTheDocument();
   });
 });

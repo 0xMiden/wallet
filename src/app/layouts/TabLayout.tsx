@@ -28,7 +28,6 @@ import {
 } from 'app/layouts/page-active';
 import { announceFooterMounted } from 'app/pages/Browser/peek-footer';
 import { BottomNav, BottomNavItem, SegmentedActionBar } from 'components/ui';
-import { HeaderRule } from 'components/ui/HeaderRule';
 import { UnreadDot } from 'components/ui/UnreadDot';
 import { usePreset, useTabBarMotion } from 'lib/animation';
 import { useHasUnreadBadges } from 'lib/badges/useWalletBadges';
@@ -443,7 +442,6 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
             />
           </motion.button>
         </div>
-        <HeaderRule className="mx-4" />
       </div>
       <div className="flex-1 min-h-0 flex flex-col">
         <HomePanes />

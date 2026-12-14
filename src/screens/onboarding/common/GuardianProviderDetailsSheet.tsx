@@ -37,7 +37,7 @@ export const GuardianProviderDetailsSheet: React.FC<GuardianProviderDetailsSheet
       title={option.name}
       description={operatorText(option).about}
     >
-      <DetailCard surface="outline" className="mx-4 mt-2">
+      <DetailCard className="mx-4 mt-2">
         <DetailRow label={t('guardianProvider')}>{option.operatedBy}</DetailRow>
         <DetailRow label={t('guardianRegion')}>{option.location}</DetailRow>
         <DetailRow label={t('guardianEndpointLabel')} stacked>

@@ -525,7 +525,7 @@ const DepositProjection: FC<{ vault: EarnVault; amount: number }> = ({ vault, am
       </Card>
 
       {/* The shared detail card on its outline surface, matching the projection above it. */}
-      <DetailCard surface="outline">
+      <DetailCard>
         <DetailRow label={t('earnCollateralLabel')}>{t('earnCollateralValue')}</DetailRow>
         <DetailRow label={t('route')}>
           {t('earnDepositRoute', { protocol: vault.protocol, network: vault.network })}
@@ -536,6 +536,7 @@ const DepositProjection: FC<{ vault: EarnVault; amount: number }> = ({ vault, am
         {networkFee && (
           <DetailRow
             label={t('networkFeeMax')}
+            token={networkFeeDetails?.faucetId ? { faucetId: networkFeeDetails.faucetId } : undefined}
             sub={
               networkFeeDetails && (
                 <TokenUsdValue {...networkFeeDetails} faucetId={networkFeeDetails.faucetId ?? undefined} />

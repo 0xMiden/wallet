@@ -1643,6 +1643,30 @@
     "message": "카드 색상",
     "englishSource": "Card Color"
   },
+  "cardDesign": {
+    "message": "카드 디자인",
+    "englishSource": "Card Design"
+  },
+  "cardDesignBlank": {
+    "message": "기본",
+    "englishSource": "Blank"
+  },
+  "cardDesignEtched": {
+    "message": "에칭",
+    "englishSource": "Etched"
+  },
+  "cardDesignBrushed": {
+    "message": "브러시드",
+    "englishSource": "Brushed"
+  },
+  "cardDesignFrosted": {
+    "message": "프로스트",
+    "englishSource": "Frosted"
+  },
+  "cardDesignLogo": {
+    "message": "로고",
+    "englishSource": "Logo"
+  },
   "lock": {
     "message": "잠금",
     "englishSource": "Lock"
@@ -2619,6 +2643,10 @@
     "message": "자산",
     "englishSource": "Assets"
   },
+  "assetsAndTransfers": {
+    "message": "자산 및 이체",
+    "englishSource": "Assets & transfers"
+  },
   "tokens": {
     "message": "토큰 살펴보기",
     "englishSource": "Explore tokens"
@@ -3505,6 +3533,18 @@
     "message": "비밀번호를 입력하세요",
     "englishSource": "Enter your password"
   },
+  "unlockWelcomeBack": {
+    "message": "다시 오신 것을 환영합니다!",
+    "englishSource": "Welcome back!"
+  },
+  "showPassword": {
+    "message": "비밀번호 표시",
+    "englishSource": "Show password"
+  },
+  "hidePassword": {
+    "message": "비밀번호 숨기기",
+    "englishSource": "Hide password"
+  },
   "incorrectPassword": {
     "message": "비밀번호가 잘못되었습니다. 다시 입력해 주세요.",
     "englishSource": "Incorrect password. Try again."
@@ -4365,6 +4405,10 @@
   "signatureSchemeSettingsDescription": {
     "message": "지갑 키가 Miden 거래를 서명하는 방식을 관리하십시오.",
     "englishSource": "Manage how your Wallet keys sign Miden transactions."
+  },
+  "signatureSchemeExplainer": {
+    "message": "서명 방식은 Wallet 키가 거래에 서명할 때 쓰는 수학적 방법입니다. 거래가 본인에게서 왔고 누구도 변경하지 않았음을 증명합니다.",
+    "englishSource": "A signature scheme is the math your Wallet keys use to sign transactions. It proves a transaction came from you and that no one changed it."
   },
   "signatureSchemePickerDescription": {
     "message": "지갑 키가 Miden 거래를 서명하는 방식을 선택하십시오.",

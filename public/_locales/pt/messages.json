@@ -1643,6 +1643,30 @@
     "message": "Cor do cartão",
     "englishSource": "Card Color"
   },
+  "cardDesign": {
+    "message": "Design do cartão",
+    "englishSource": "Card Design"
+  },
+  "cardDesignBlank": {
+    "message": "Liso",
+    "englishSource": "Blank"
+  },
+  "cardDesignEtched": {
+    "message": "Gravado",
+    "englishSource": "Etched"
+  },
+  "cardDesignBrushed": {
+    "message": "Escovado",
+    "englishSource": "Brushed"
+  },
+  "cardDesignFrosted": {
+    "message": "Fosco",
+    "englishSource": "Frosted"
+  },
+  "cardDesignLogo": {
+    "message": "Logo",
+    "englishSource": "Logo"
+  },
   "lock": {
     "message": "Trava",
     "englishSource": "Lock"
@@ -2619,6 +2643,10 @@
     "message": "Ativos",
     "englishSource": "Assets"
   },
+  "assetsAndTransfers": {
+    "message": "Ativos e transferências",
+    "englishSource": "Assets & transfers"
+  },
   "tokens": {
     "message": "Explore os tokens",
     "englishSource": "Explore tokens"
@@ -3505,6 +3533,18 @@
     "message": "Digite sua senha",
     "englishSource": "Enter your password"
   },
+  "unlockWelcomeBack": {
+    "message": "Bem-vindo de volta!",
+    "englishSource": "Welcome back!"
+  },
+  "showPassword": {
+    "message": "Mostrar senha",
+    "englishSource": "Show password"
+  },
+  "hidePassword": {
+    "message": "Ocultar senha",
+    "englishSource": "Hide password"
+  },
   "incorrectPassword": {
     "message": "Senha incorreta. Tente novamente.",
     "englishSource": "Incorrect password. Try again."
@@ -4365,6 +4405,10 @@
   "signatureSchemeSettingsDescription": {
     "message": "Gerencie como as chaves da sua carteira assinam as transações Miden.",
     "englishSource": "Manage how your Wallet keys sign Miden transactions."
+  },
+  "signatureSchemeExplainer": {
+    "message": "Um esquema de assinatura é a matemática que as chaves da sua Wallet usam para assinar transações. Ele prova que uma transação veio de você e que ninguém a alterou.",
+    "englishSource": "A signature scheme is the math your Wallet keys use to sign transactions. It proves a transaction came from you and that no one changed it."
   },
   "signatureSchemePickerDescription": {
     "message": "Escolha como as chaves da sua carteira assinam as transações Miden.",

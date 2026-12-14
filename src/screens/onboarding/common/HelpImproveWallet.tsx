@@ -41,7 +41,7 @@ export const HelpImproveWalletScreen: React.FC<HelpImproveWalletScreenProps> = (
   return (
     <div className="bg-app-bg h-full overflow-y-auto" data-testid="onboarding-help-improve-wallet">
       <div className="min-h-full flex flex-col items-center px-6">
-        <div className="flex-1 flex flex-col items-center justify-center w-full gap-5 pt-20 py-8">
+        <div className="flex-1 flex flex-col items-center justify-center w-full gap-5 pt-4 py-8">
           <Hero
             nameAs="h1"
             nameSize="lg"

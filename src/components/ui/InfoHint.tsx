@@ -45,7 +45,7 @@ export interface InfoHintTriggerProps extends Omit<
  * caller whose explanation needs a sheet renders it too and opens the sheet, so the two (i)s match.
  */
 export const InfoHintTrigger = React.forwardRef<HTMLButtonElement, InfoHintTriggerProps>(function InfoHintTrigger(
-  { label, className, ...props },
+  { label, className, onClick, ...props },
   ref
 ) {
   return (
@@ -61,6 +61,10 @@ export const InfoHintTrigger = React.forwardRef<HTMLButtonElement, InfoHintTrigg
         className
       )}
       {...props}
+      onClick={event => {
+        event.stopPropagation();
+        onClick?.(event);
+      }}
     >
       <Icon name={IconName.Information} size="xs" fill="currentColor" aria-hidden="true" />
     </button>
