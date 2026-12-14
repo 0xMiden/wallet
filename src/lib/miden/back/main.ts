@@ -134,11 +134,8 @@ function createSidebarCanReadStorage(
   onStorageCleared: () => void
 ) {
   type BatchOutcome = 'ok' | 'raced' | 'cleared' | 'error';
-  const trackedKeys = new Set<string>([
-    WALLET_LAST_PAGE_CLOSURE_KEY,
-    SIDEBAR_SYNC_VAULT_KEY,
-    PLATFORM_RESET_STORAGE_KEY
-  ]);
+  const BASE_TRACKED_KEYS = [WALLET_LAST_PAGE_CLOSURE_KEY, SIDEBAR_SYNC_VAULT_KEY, PLATFORM_RESET_STORAGE_KEY] as const;
+  const trackedKeys = new Set<string>(BASE_TRACKED_KEYS);
   const cache = new Map<string, unknown>();
   const pending = new Map<string, Promise<BatchOutcome>>();
   let cacheVersion = 0;
@@ -149,9 +146,33 @@ function createSidebarCanReadStorage(
     typeof chrome.storage?.onChanged?.addListener === 'function' &&
     typeof chrome.storage?.local?.get === 'function';
 
+  const evictMidenSyncData = () => {
+    trackedKeys.delete('miden_sync_data');
+    cache.delete('miden_sync_data');
+  };
+
+  const pruneStaleHiddenKeys = (activeHiddenKey: string | null) => {
+    for (const key of trackedKeys) {
+      if (key.startsWith('hidden-tokens:v1:') && key !== activeHiddenKey) {
+        trackedKeys.delete(key);
+      }
+    }
+    for (const key of cache.keys()) {
+      if (key.startsWith('hidden-tokens:v1:') && key !== activeHiddenKey) {
+        cache.delete(key);
+      }
+    }
+  };
+
+  const shouldSkipCaching = (key: string) =>
+    (key === 'miden_sync_data' && cache.get(SIDEBAR_SYNC_VAULT_KEY) !== undefined) ||
+    (key.startsWith('hidden-tokens:v1:') && key !== getActiveHiddenKey());
+
   const clear = () => {
     cache.clear();
     pending.clear();
+    trackedKeys.clear();
+    for (const key of BASE_TRACKED_KEYS) trackedKeys.add(key);
     cacheVersion++;
     clearVersion++;
   };
@@ -165,7 +186,19 @@ function createSidebarCanReadStorage(
         onStorageCleared();
         return;
       }
+      const vaultChange = Object.prototype.hasOwnProperty.call(changes, SIDEBAR_SYNC_VAULT_KEY)
+        ? Reflect.get(changes, SIDEBAR_SYNC_VAULT_KEY)
+        : undefined;
+      if (
+        vaultChange &&
+        typeof vaultChange === 'object' &&
+        'newValue' in vaultChange &&
+        Reflect.get(vaultChange, 'newValue') !== undefined
+      ) {
+        evictMidenSyncData();
+      }
       const activeHiddenKey = getActiveHiddenKey();
+      pruneStaleHiddenKeys(activeHiddenKey);
       let hiddenChanged = false;
       for (const key of changedKeys) {
         if (key === activeHiddenKey) hiddenChanged = true;
@@ -202,6 +235,19 @@ function createSidebarCanReadStorage(
     return out;
   };
 
+  const readUncachedDirect = async (
+    directKeys: readonly string[],
+    startClearVersion: number
+  ): Promise<Record<string, unknown> | null> => {
+    try {
+      const picked = pickRawKeys(await chrome.storage.local.get([...directKeys]), directKeys);
+      if (!picked || clearVersion !== startClearVersion) return null;
+      return picked;
+    } catch {
+      return null;
+    }
+  };
+
   const fetchBatch = (keys: string[], batchClearVersion: number): Promise<BatchOutcome> => {
     const batchVersion = cacheVersion;
     let promise!: Promise<BatchOutcome>;
@@ -213,6 +259,11 @@ function createSidebarCanReadStorage(
         if (clearVersion !== batchClearVersion) return 'cleared';
         if (cacheVersion !== batchVersion) return 'raced';
         for (const key of keys) {
+          if (shouldSkipCaching(key)) {
+            trackedKeys.delete(key);
+            cache.delete(key);
+            continue;
+          }
           cache.set(key, picked[key]);
         }
         return 'ok';
@@ -236,7 +287,6 @@ function createSidebarCanReadStorage(
   };
 
   const read = async (keys: readonly string[]): Promise<Record<string, unknown> | null> => {
-    for (const key of keys) trackedKeys.add(key);
     if (!canCache) {
       if (typeof chrome === 'undefined' || typeof chrome.storage?.local?.get !== 'function') return null;
       try {
@@ -248,8 +298,16 @@ function createSidebarCanReadStorage(
 
     const startClearVersion = clearVersion;
     for (let attempt = 0; attempt < 2; attempt++) {
-      const waitBatches = new Set<Promise<BatchOutcome>>();
+      const cacheableKeys: string[] = [];
       for (const key of keys) {
+        if (!shouldSkipCaching(key)) {
+          trackedKeys.add(key);
+          cacheableKeys.push(key);
+        }
+      }
+
+      const waitBatches = new Set<Promise<BatchOutcome>>();
+      for (const key of cacheableKeys) {
         if (!cache.has(key)) {
           const inflight = pending.get(key);
           if (inflight) waitBatches.add(inflight);
@@ -262,19 +320,33 @@ function createSidebarCanReadStorage(
         }
       }
 
-      const missing = keys.filter(key => !cache.has(key));
-      if (missing.length === 0) {
-        return readFromCache(keys);
+      const missing: string[] = [];
+      for (const key of keys) {
+        if (shouldSkipCaching(key)) {
+          trackedKeys.delete(key);
+        } else if (!cache.has(key)) {
+          missing.push(key);
+        }
+      }
+      if (missing.length > 0) {
+        const outcome = await fetchBatch(missing, startClearVersion);
+        if (clearVersion !== startClearVersion || outcome === 'cleared' || outcome === 'error') {
+          return null;
+        }
+        if (outcome === 'raced') {
+          continue;
+        }
       }
 
-      const outcome = await fetchBatch(missing, startClearVersion);
-      if (clearVersion !== startClearVersion || outcome === 'cleared' || outcome === 'error') {
-        return null;
+      const cachedKeys = keys.filter(key => cache.has(key));
+      const uncachedKeys = keys.filter(key => !cache.has(key));
+      const result = readFromCache(cachedKeys);
+      if (uncachedKeys.length > 0) {
+        const direct = await readUncachedDirect(uncachedKeys, startClearVersion);
+        if (!direct) return null;
+        Object.assign(result, direct);
       }
-      if (outcome === 'ok') {
-        return readFromCache(keys);
-      }
-      // outcome === 'raced': onChanged updated at least one key mid-read; retry once.
+      return result;
     }
     return null;
   };
