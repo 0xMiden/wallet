@@ -684,6 +684,43 @@ function listOf(text) {
 }
 
 /**
+ * Parses and validates CI_FUNDS_CHAINS against selected EVM sources so invalid filters fail fast instead of returning
+ * silently empty EVM balances.
+ *
+ * @param {string | undefined} text
+ * @param {import('./catalog.mjs').FundsSource[]} selectedSources
+ * @returns {Set<number> | null}
+ */
+function parseOnlyChains(text, selectedSources) {
+  const tokens = listOf(text);
+  if (tokens.length === 0) return null;
+  const evmSources = selectedSources.filter(source => source.kind.startsWith('evm'));
+  if (evmSources.length === 0) {
+    throw new SafeError('CI_FUNDS_CHAINS requires at least one EVM source in CI_FUNDS_SOURCES');
+  }
+  const onlyChains = new Set();
+  for (const token of tokens) {
+    if (!/^[1-9][0-9]*$/.test(token)) throw new SafeError(`invalid CI_FUNDS_CHAINS chain id: ${token}`);
+    const chainId = Number(token);
+    if (!Number.isSafeInteger(chainId)) throw new SafeError(`invalid CI_FUNDS_CHAINS chain id: ${token}`);
+    onlyChains.add(chainId);
+  }
+  const allowedBySource = evmSources.map(source => new Set(EVM_CHAINS[source.network].map(chain => chain.chainId)));
+  const allAllowed = new Set(allowedBySource.flatMap(set => [...set]));
+  const unexpected = [...onlyChains].filter(chainId => !allAllowed.has(chainId));
+  if (unexpected.length) {
+    throw new SafeError(`unknown or mismatched CI_FUNDS_CHAINS chain id(s): ${unexpected.join(', ')}`);
+  }
+  for (let i = 0; i < evmSources.length; i++) {
+    const hasMatch = [...onlyChains].some(chainId => allowedBySource[i].has(chainId));
+    if (!hasMatch) {
+      throw new SafeError(`CI_FUNDS_CHAINS selects no chains for selected EVM source ${evmSources[i].id}`);
+    }
+  }
+  return onlyChains;
+}
+
+/**
  * @param {NodeJS.ProcessEnv} env
  * @param {'inventory' | 'start' | 'end'} phase
  */
@@ -697,8 +734,10 @@ export async function takeSnapshot(env, phase) {
     const ids = listOf(env.CI_FUNDS_SOURCES);
     const unknown = ids.filter(id => !SOURCES.some(source => source.id === id));
     if (unknown.length) throw new SafeError(`unknown CI funds sources: ${unknown.join(', ')}`);
-    const chains = listOf(env.CI_FUNDS_CHAINS).map(Number);
-    const onlyChains = chains.length ? new Set(chains) : null;
+    const onlyChains = parseOnlyChains(
+      env.CI_FUNDS_CHAINS,
+      SOURCES.filter(entry => ids.includes(entry.id))
+    );
     const addresses = await publishedAddresses(env.CI_FUNDS_ADDRESSES_URL || PUBLISHED_DATA_URL);
     for (const source of SOURCES.filter(entry => ids.includes(entry.id))) {
       accounts.push(await snapshotAddress(source, addresses.get(source.id), onlyChains));

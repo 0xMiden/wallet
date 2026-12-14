@@ -1,5 +1,6 @@
 import { FaucetType, MidenClient } from '@miden-sdk/miden-sdk';
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
 import test from 'node:test';
 
 import { parseRunnerArgs, spawnWithTimeout } from './run.mjs';
@@ -408,5 +409,79 @@ test('guardianAccount verifies state commitments against chain tip and fails clo
     assert.deepEqual(rpcFailFreed, ['unverified']);
   } finally {
     mock.terminate();
+  }
+});
+
+test('takeSnapshot start phase validates CI_FUNDS_CHAINS before reading published addresses', async () => {
+  let addressReads = 0;
+  const server = createServer((_req, res) => {
+    addressReads += 1;
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ inventory: { accounts: [] } }));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const address = server.address();
+    const port = typeof address === 'object' && address ? address.port : 0;
+    const addressesUrl = `http://127.0.0.1:${port}/data.json`;
+
+    const invalidCases = [
+      { sources: 'testnet-usdcx-harness-evm', chains: 'abc' },
+      { sources: 'testnet-usdcx-harness-evm', chains: '1.5' },
+      { sources: 'testnet-usdcx-harness-evm', chains: '0' },
+      { sources: 'testnet-usdcx-harness-evm', chains: '-1' },
+      { sources: 'testnet-usdcx-harness-evm', chains: '0x1' },
+      { sources: 'testnet-usdcx-harness-evm', chains: '9007199254740992' },
+      { sources: 'testnet-usdcx-harness-evm', chains: '999999' },
+      { sources: 'testnet-usdcx-harness-evm', chains: '1' },
+      { sources: 'testnet-usdcx-live-evm,mainnet-evm', chains: '5042002' },
+      { sources: 'testnet-usdcx-relayer', chains: '5042002' }
+    ];
+
+    for (const { sources, chains } of invalidCases) {
+      await assert.rejects(
+        () =>
+          snapshot.takeSnapshot(
+            { CI_FUNDS_SOURCES: sources, CI_FUNDS_CHAINS: chains, CI_FUNDS_ADDRESSES_URL: addressesUrl },
+            'start'
+          ),
+        /CI_FUNDS_CHAINS/,
+        `expected SafeError naming CI_FUNDS_CHAINS for sources=${sources} chains=${chains}`
+      );
+    }
+    assert.equal(addressReads, 0);
+
+    const validSingle = await snapshot.takeSnapshot(
+      {
+        CI_FUNDS_SOURCES: 'testnet-usdcx-live-evm,testnet-usdcx-relayer',
+        CI_FUNDS_CHAINS: '5042002',
+        CI_FUNDS_ADDRESSES_URL: addressesUrl
+      },
+      'start'
+    );
+    assert.equal(validSingle.accounts.length, 2);
+
+    const validMixed = await snapshot.takeSnapshot(
+      {
+        CI_FUNDS_SOURCES: 'testnet-usdcx-live-evm,mainnet-evm',
+        CI_FUNDS_CHAINS: '5042002, 1',
+        CI_FUNDS_ADDRESSES_URL: addressesUrl
+      },
+      'start'
+    );
+    assert.equal(validMixed.accounts.length, 2);
+
+    const validEmpty = await snapshot.takeSnapshot(
+      {
+        CI_FUNDS_SOURCES: 'testnet-usdcx-relayer',
+        CI_FUNDS_CHAINS: '   ',
+        CI_FUNDS_ADDRESSES_URL: addressesUrl
+      },
+      'start'
+    );
+    assert.equal(validEmpty.accounts.length, 1);
+    assert.equal(addressReads, 3);
+  } finally {
+    await new Promise(resolve => server.close(resolve));
   }
 });
