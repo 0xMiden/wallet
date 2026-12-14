@@ -15,9 +15,10 @@ import { nodePolyfills } from 'vite-plugin-node-polyfills';
 // vite-plugin-svgr doesn't work with Vite 8's Rolldown -- use custom plugin
 import wasm from 'vite-plugin-wasm';
 
-import { readWalletBuildIdentity } from './src/lib/build-assets/crash-build-identity';
-import { devEligibilityOpen } from './src/lib/remote-config/dev-eligibility-open';
 import { walletCrashArtifactRegistry } from './src/lib/build-assets/crash-artifact-registry';
+import { readWalletBuildIdentity } from './src/lib/build-assets/crash-build-identity';
+import { transformChromeSidepanelHtml } from './src/lib/extension/sidepanel-html';
+import { devEligibilityOpen } from './src/lib/remote-config/dev-eligibility-open';
 
 const walletBuildIdentity = readWalletBuildIdentity(__dirname);
 
@@ -79,6 +80,20 @@ async function bundleSidebarPainter(outDir: string): Promise<void> {
   const painter = bundled && 'output' in bundled && bundled.output[0];
   if (!painter || painter.type !== 'chunk') throw new Error('Sidebar painter bundle missing');
   appendFileSync(join(outDir, 'globals.js'), `\n${painter.code}\n`);
+
+  const mainCssPath = join(outDir, 'static', 'styles', 'main.css');
+  const cachedCssPath = join(outDir, 'sidebar-cached-home.css');
+  if (existsSync(mainCssPath) && existsSync(cachedCssPath)) {
+    const fontFaces = readFileSync(mainCssPath, 'utf8').match(/@font-face\s*\{[^}]*\}/g);
+    if (fontFaces?.length) {
+      const existing = readFileSync(cachedCssPath, 'utf8');
+      const declaration = existing.match(/^@layer\s+cached-base\s*,\s*cached-utilities\s*;/);
+      const injected = declaration
+        ? `${declaration[0]}\n${fontFaces.join('\n')}\n${existing.slice(declaration[0].length)}`
+        : `${fontFaces.join('\n')}\n${existing}`;
+      writeFileSync(cachedCssPath, injected);
+    }
+  }
 }
 
 function copyPublicAssets(outDir: string, prepareSidebar?: (directory: string) => Promise<void>): Plugin {
@@ -110,6 +125,7 @@ function copyPublicAssets(outDir: string, prepareSidebar?: (directory: string) =
         if (entry.endsWith('.html')) continue;
         if (entry === 'manifest.v2.json') continue;
         if (entry === 'sidebar-cache-start.js' && TARGET_BROWSER !== 'chrome') continue;
+        if (entry === 'sidebar-cached-home.css' && TARGET_BROWSER !== 'chrome') continue;
         // sw.js IS needed -- it registers onInstalled before importing background.js
         if (entry === '_locales') {
           // Only copy EN locale
@@ -409,17 +425,7 @@ export default defineConfig({
       transformIndexHtml(html, { path }) {
         let out = html.replace(/ crossorigin/g, '');
         if (TARGET_BROWSER === 'chrome' && path.endsWith('/sidepanel.html')) {
-          const entry = /<script type="module" src="([^"]+)"><\/script>/;
-          if (!entry.test(out)) throw new Error('Chrome sidebar entry script missing');
-          out = out
-            .replace(
-              '<head>',
-              '<head>\n    <link rel="preload" href="/static/styles/main.css" as="style">' +
-                '\n    <link rel="preload" href="/sidebar-cache-start.js" as="script">' +
-                '\n    <link rel="preload" href="/globals.js" as="script">' +
-                '\n    <script src="/sidebar-cache-start.js"></script>'
-            )
-            .replace(entry, '<script src="/globals.js" data-sidebar-entry="$1"></script>');
+          out = transformChromeSidepanelHtml(out);
         } else {
           // Inject process global via external script (inline scripts blocked by CSP)
           out = out.replace('<script type="module"', '<script src="/globals.js"></script>\n    <script type="module"');
