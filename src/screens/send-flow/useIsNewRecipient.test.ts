@@ -103,6 +103,11 @@ describe('isNewRecipient', () => {
     expect(mockCanonical).not.toHaveBeenCalled();
   });
 
+  it('normalizes uniform-uppercase Miden addresses in recipientKey while leaving mixed-case intact', () => {
+    expect(recipientKey('MTST1SENT')).toBe('acct-sent');
+    expect(recipientKey('Mtst1Sent')).toBe('Mtst1Sent');
+  });
+
   it('does not count a row restored from a backup file', () => {
     expect(check('mtst1sent', [sendRow({ restoredFromBackup: true })])).toBe(true);
   });

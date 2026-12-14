@@ -15,7 +15,8 @@ export function recipientKey(address: string): string {
     case 'near':
       return trimmed;
     case 'miden':
-      return canonicalWalletAccountId(trimmed);
+      // Bech32 Miden addresses are single-case; normalize uniform-uppercase forms before SDK/fallback keying.
+      return canonicalWalletAccountId(trimmed === trimmed.toUpperCase() ? trimmed.toLowerCase() : trimmed);
   }
 }
 

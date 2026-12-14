@@ -8,6 +8,7 @@ import {
   TEST_MIDEN_USDC_FAUCET as MIDEN_USDC_FAUCET,
   publishMockBridgeSnapshot
 } from 'lib/epoch/testing/bridge-config';
+import { type ITransaction, ITransactionStatus } from 'lib/miden/db/types';
 import { TEST_SWAP_TOKENS, TEST_TOKEN_IBTC, TEST_TOKEN_IETH } from 'lib/miden/swap/testing/registry';
 import { _setSwapTokensForTest } from 'lib/miden/swap/tokens';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
@@ -611,6 +612,7 @@ jest.mock('lib/miden/front/use-filtered-contacts.hook', () => ({
 }));
 jest.mock('lib/miden/sdk/helpers', () => ({
   accountIdStringToSdk: (id: string) => ({ toString: () => id }),
+  canonicalWalletAccountId: (id: string) => id.split('_')[0] ?? id,
   sameWalletAccountId: (a: string, b: string) => (a.split('_')[0] ?? a) === (b.split('_')[0] ?? b)
 }));
 jest.mock('lib/mobile/useHideNavbarWhileOpen', () => ({
@@ -654,8 +656,19 @@ jest.mock('utils/miden', () => {
     isValidEthereumAddress: (a: string) => a.startsWith('0x') && a.length > 2,
     // A Solana address passes by its format alone, as the real check does.
     isValidRecipientAddress: (a: string) => a.trim() === MOCK_SOLANA_ADDRESS || isValidMidenAddressMock(a),
-    detectAddressChain: (a: string) =>
-      a.startsWith('0x') ? 'ethereum' : a.trim() === MOCK_SOLANA_ADDRESS ? 'solana' : 'miden'
+    detectAddressChain: (a: string) => {
+      const trimmed = a.trim();
+      if (a.startsWith('0x')) return 'ethereum';
+      if (
+        trimmed === MOCK_SOLANA_ADDRESS ||
+        jest
+          .requireActual<typeof import('lib/one-click/address')>('lib/one-click/address')
+          .detectNearIntentsAddressKind(trimmed) === 'solana'
+      ) {
+        return 'solana';
+      }
+      return 'miden';
+    }
   };
 });
 const MOCK_SOLANA_ADDRESS = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
@@ -1633,12 +1646,14 @@ describe('recent recipients', () => {
       contacts: [{ address: '9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM', name: 'Treasury' }]
     });
     useRecentRecipientsMock.mockReturnValue([
+      { address: '9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM', chain: 'solana', networkName: 'Solana', sendCount: 2 },
       { address: '9wzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM', chain: 'solana', networkName: 'Solana', sendCount: 1 }
     ]);
     renderFlow();
 
     const recents = JSON.parse(screen.getByTestId('sr-recents').textContent!);
-    expect(recents[0].name).toBeUndefined();
+    expect(recents[0].name).toBe('Treasury');
+    expect(recents[1].name).toBeUndefined();
   });
 
   it('keeps the matched contact name and suppresses add-to-contacts when tapping a bare Miden recent for a tagged contact', () => {
@@ -1664,16 +1679,29 @@ describe('recent recipients', () => {
     expect(screen.getByTestId('sr-canadd')).toHaveTextContent('false');
   });
 
-  it('matches uppercase bare Miden recents against tagged wallet accounts and normalizes on select', () => {
+  it('normalizes uppercase bare Miden recents via selectRecentRecipients, matches tagged wallet accounts, and selects', () => {
     isValidMidenAddressMock.mockImplementation((addr: string) => addr.startsWith('mtst1'));
     useAllAccountsMock.mockReturnValue([
       { publicKey: 'mtst1alice_0', name: 'Alice Account', isPublic: true, type: 'standard' },
       { publicKey: 'me-pk', name: 'Me', isPublic: true, type: 'standard' }
     ]);
-    useRecentRecipientsMock.mockReturnValue([{ address: 'MTST1ALICE', chain: 'miden', sendCount: 1 }]);
+    const { selectRecentRecipients } =
+      jest.requireActual<typeof import('./useRecentRecipients')>('./useRecentRecipients');
+    const uppercaseSend: ITransaction = {
+      id: 'tx-uppercase-miden',
+      type: 'send',
+      accountId: 'me-pk',
+      secondaryAccountId: 'MTST1ALICE',
+      initiatedAt: 100,
+      completedAt: 200,
+      status: ITransactionStatus.Completed,
+      displayIcon: 'SEND'
+    };
+    useRecentRecipientsMock.mockReturnValue(selectRecentRecipients([uppercaseSend], 'me-pk'));
     renderFlow();
 
     const recents = JSON.parse(screen.getByTestId('sr-recents').textContent!);
+    expect(recents[0].address).toBe('mtst1alice');
     expect(recents[0].name).toBe('Alice Account');
 
     act(() => {
@@ -1684,6 +1712,11 @@ describe('recent recipients', () => {
     expect(screen.getByTestId('sr-valid')).toHaveTextContent('true');
     expect(screen.getByTestId('sr-name')).toHaveTextContent('Alice Account');
     expect(screen.getByTestId('sr-canadd')).toHaveTextContent('false');
+
+    act(() => {
+      fireEvent.change(screen.getByTestId('sr-input'), { target: { value: 'MTST1ALICE' } });
+    });
+    expect(screen.getByTestId('sr-name')).toHaveTextContent('Alice Account');
   });
 
   it('does not coerce mixed-case Miden recents to lowercase on select', () => {

@@ -82,12 +82,6 @@ const orderingSeq = (row: ITransaction): number =>
 const isNewerOrder = (time: number, seq: number, prevTime: number, prevSeq: number): boolean =>
   time > prevTime || (time === prevTime && seq > prevSeq);
 
-const recentRecipientKey = (address: string, chain: AddressChain): string => {
-  const trimmed = address.trim();
-  // Base58 chains (Solana and legacy Bitcoin) are case-sensitive; Miden canonicalizes bare and tagged forms.
-  return recipientKey(chain === 'miden' ? trimmed.toLowerCase() : trimmed);
-};
-
 interface RecipientSnapshot {
   time: number;
   seq: number;
@@ -142,7 +136,7 @@ export const selectRecentRecipients = (rows: ITransaction[], accountId: string):
     let resolved = resolvedAddresses.get(recipient.address);
     if (!resolved) {
       const chain = detectAddressChain(recipient.address);
-      const key = recentRecipientKey(recipient.address, chain);
+      const key = recipientKey(recipient.address);
       // Sending to yourself is blocked at entry, but a legacy row shouldn't
       // resurface the account's own address as a suggestion.
       const isSelf =

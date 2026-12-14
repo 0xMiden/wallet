@@ -27,6 +27,7 @@ import { isMidenNameAbortedError } from 'lib/miden/name/errors';
 import { resolveMidenName } from 'lib/miden/name/resolver';
 import { getMidenNameScope, subscribeMidenNameScope } from 'lib/miden/name/scope';
 import { sameWalletAccountId } from 'lib/miden/sdk/helpers';
+import { recipientKey } from 'lib/miden/transaction/recipient';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { useHideNavbarWhileOpen } from 'lib/mobile/useHideNavbarWhileOpen';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
@@ -54,7 +55,6 @@ import { navigate, useLocation } from 'lib/woozie';
 import { useOptionalCommandDrafts, type CommandDrafts } from 'screens/command/command-drafts';
 import { isContactAddressChain } from 'screens/contacts/contact-network';
 import {
-  type AddressChain,
   detectAddressChain,
   isValidEthereumAddress,
   isValidMidenAddress,
@@ -183,26 +183,6 @@ function isSelfNameResolution(
 interface RecipientValidationContext {
   /** The trimmed input of a Miden Name that resolved to an address. */
   resolvedMidenNameInput?: string;
-}
-
-function matchesContactAddress(contactId: string, targetAddress: string, chain: AddressChain): boolean {
-  const candidate = contactId.trim();
-  const target = targetAddress.trim();
-  if (!candidate || !target) return false;
-  switch (chain) {
-    case 'miden': {
-      const candidateLower = candidate.toLowerCase();
-      const targetLower = target.toLowerCase();
-      return candidateLower === targetLower || sameWalletAccountId(candidateLower, targetLower);
-    }
-    case 'ethereum':
-      return candidate.toLowerCase() === target.toLowerCase();
-    case 'bitcoin':
-      return normalizeNearIntentsAddress('bitcoin', candidate) === normalizeNearIntentsAddress('bitcoin', target);
-    case 'solana':
-    case 'near':
-      return candidate === target;
-  }
 }
 
 /** True when the value is the Miden Name input that resolved to an address. */
@@ -592,12 +572,20 @@ export const SendManager: React.FC<SendManagerProps> = ({
   // Epoch, Agglayer and USDCx serve only a network with a bridge and an EVM chain id.
   const bridgeChainId = selectedNetwork?.bridge ? selectedNetwork.chainId : undefined;
   const destinationChainId = bridgeChainId;
+  const contactByKey = useMemo(() => {
+    const map = new Map<string, Contact>();
+    for (const contact of allContactsList) {
+      if (!contact.id.trim()) continue;
+      const key = recipientKey(contact.id);
+      if (!map.has(key)) map.set(key, contact);
+    }
+    return map;
+  }, [allContactsList]);
   const selectedContact = useMemo(() => {
     const trimmedAddress = effectiveRecipientAddress?.trim();
     if (!trimmedAddress) return undefined;
-    const recipientChain = resolvedMidenName ? 'miden' : chain;
-    return allContactsList.find(contact => matchesContactAddress(contact.id, trimmedAddress, recipientChain));
-  }, [allContactsList, effectiveRecipientAddress, chain, resolvedMidenName]);
+    return contactByKey.get(recipientKey(trimmedAddress));
+  }, [contactByKey, effectiveRecipientAddress]);
   const recipientName = resolvedMidenName ? formatMidenName(resolvedMidenName.label) : selectedContact?.name;
 
   // A Solana, Bitcoin or NEAR address needs NEAR Intents for its chain. Derived on each render, so the message
@@ -637,10 +625,9 @@ export const SendManager: React.FC<SendManagerProps> = ({
     () =>
       recentSendRecipients.map(recipient => ({
         ...recipient,
-        name: allContactsList.find(contact => matchesContactAddress(contact.id, recipient.address, recipient.chain))
-          ?.name
+        name: recipient.address.trim() ? contactByKey.get(recipientKey(recipient.address))?.name : undefined
       })),
-    [recentSendRecipients, allContactsList]
+    [recentSendRecipients, contactByKey]
   );
 
   // Keep the choice through partial input and route availability changes.
@@ -1700,14 +1687,11 @@ export const SendManager: React.FC<SendManagerProps> = ({
     if (next) onSelectNetwork(next.id);
   }, [isBridge, isValidRecipient, selectedNetwork, networkKind, offeredNetworks, onSelectNetwork]);
 
-  // A "Recent" row fills the recipient exactly like picking a contact does.
+  // A "Recent" row fills the recipient exactly like picking a contact does;
+  // `useRecentRecipients` already normalizes uniform-uppercase Miden addresses.
   const onSelectRecent = useCallback(
     (recipient: RecentRecipient) => {
-      // Normalize uniform-uppercase Bech32 Miden recents to lowercase before strict validation.
-      const trimmed = recipient.address.trim();
-      const address =
-        recipient.chain === 'miden' && trimmed === trimmed.toUpperCase() ? trimmed.toLowerCase() : recipient.address;
-      setRecipientAddress(address);
+      setRecipientAddress(recipient.address);
     },
     [setRecipientAddress]
   );
