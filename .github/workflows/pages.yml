@@ -71,7 +71,7 @@ jobs:
   ci-funds:
     name: CI funds page
     # Secrets are exposed only to the upstream main branch, including workflow_run invocations.
-    if: ${{ github.repository == '0xMiden/wallet' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || github.event.workflow_run.head_branch == 'main') }}
+    if: ${{ github.repository == '0xMiden/wallet' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || (github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.event != 'pull_request' && github.event.workflow_run.event != 'pull_request_target')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # Reads run artifacts only; the deploy job publishes.
@@ -140,7 +140,7 @@ jobs:
     needs: ci-funds
     # For workflow_run triggers, only act on main-branch runs. Only main may deploy (the github-pages environment's
     # branch policy). A failed ci-funds job keeps the rest of the site deploying, with no /ci-funds/ this time.
-    if: ${{ always() && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || github.event.workflow_run.head_branch == 'main') }}
+    if: ${{ always() && github.repository == '0xMiden/wallet' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || (github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.event != 'pull_request' && github.event.workflow_run.event != 'pull_request_target')) }}
     runs-on: ubuntu-latest
     environment:
       name: github-pages
@@ -191,8 +191,8 @@ jobs:
             # `if: always()`). Each job's artifact is self-contained: a job that
             # passed contributes a full filmstrip; a job that failed contributes
             # however far it got (which is the useful, current state anyway).
-            rid=$(gh run list --workflow "$wf" --branch main --limit 20 --json databaseId,conclusion \
-              --jq 'map(select(.conclusion=="success" or .conclusion=="failure"))[0].databaseId // empty' 2>/dev/null || true)
+            rid=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$wf/runs?branch=main&per_page=20" \
+              --jq '.workflow_runs | map(select(.status == "completed" and (.conclusion == "success" or .conclusion == "failure") and .head_branch == "main" and .head_repository.full_name == env.GITHUB_REPOSITORY and .event != "pull_request" and .event != "pull_request_target"))[0].id // empty' 2>/dev/null || true)
             if [ -z "$rid" ]; then echo "no completed main run for $wf"; continue; fi
             echo "::group::$wf (run $rid)"
             tmp="_e2e_stage/_tmp"

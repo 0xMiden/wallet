@@ -23,6 +23,7 @@ const RUNS_PER_WORKFLOW = 40;
 export const MAX_DOWNLOADS = 60;
 /** Only collect snapshot artifacts from runs targeting this branch. */
 export const DEFAULT_BRANCH = 'main';
+const DEFAULT_REPO = '0xMiden/wallet';
 
 /**
  * @param {string[]} args
@@ -36,12 +37,22 @@ function gh(args) {
  * @param {any} run
  * @param {Set<string>} processed
  * @param {string} [branch]
+ * @param {string} [repo]
  */
-export function needsRead(run, processed, branch = DEFAULT_BRANCH) {
+export function needsRead(run, processed, branch = DEFAULT_BRANCH, repo = DEFAULT_REPO) {
+  const id = run?.id ?? run?.databaseId;
+  const attempt = run?.run_attempt ?? run?.attempt;
+  const headBranch = run?.head_branch ?? run?.headBranch;
   return (
     run?.status === 'completed' &&
-    (!branch || run?.headBranch === branch) &&
-    !processed.has(`${run.databaseId}/${run.attempt}`)
+    (!branch || headBranch === branch) &&
+    (!repo || run?.head_repository?.full_name === repo) &&
+    typeof run?.event === 'string' &&
+    run.event !== 'pull_request' &&
+    run.event !== 'pull_request_target' &&
+    id != null &&
+    attempt != null &&
+    !processed.has(`${id}/${attempt}`)
   );
 }
 
@@ -74,33 +85,24 @@ export function collectRuns({
   outer: for (const workflow of workflows) {
     let runs = [];
     try {
-      const listArgs = ['run', 'list', '--repo', repo, '--workflow', workflow];
-      if (branch) listArgs.push('--branch', branch);
-      listArgs.push('--limit', String(RUNS_PER_WORKFLOW), '--json', 'databaseId,attempt,status,headBranch');
-      runs = JSON.parse(ghExec(listArgs));
+      const branchQuery = branch ? `?branch=${encodeURIComponent(branch)}&` : '?';
+      const path = `repos/${repo}/actions/workflows/${encodeURIComponent(workflow)}/runs${branchQuery}per_page=${RUNS_PER_WORKFLOW}`;
+      runs = JSON.parse(ghExec(['api', path])).workflow_runs ?? [];
     } catch {
       // A workflow that is not on the default branch yet has no runs to list.
       log(`${workflow}: no runs listed`);
       continue;
     }
     for (const run of runs) {
-      if (!needsRead(run, processed, branch)) continue;
+      if (!needsRead(run, processed, branch, repo)) continue;
       if (downloads >= maxDownloads) break outer;
-      const key = `${run.databaseId}/${run.attempt}`;
-      const target = join(dir, `${run.databaseId}-${run.attempt}`);
+      const id = run.id ?? run.databaseId;
+      const attempt = run.run_attempt ?? run.attempt;
+      const key = `${id}/${attempt}`;
+      const target = join(dir, `${id}-${attempt}`);
       mkdirSync(target, { recursive: true });
       try {
-        ghExec([
-          'run',
-          'download',
-          String(run.databaseId),
-          '--repo',
-          repo,
-          '--pattern',
-          'ci-funds-run-*',
-          '--dir',
-          target
-        ]);
+        ghExec(['run', 'download', String(id), '--repo', repo, '--pattern', 'ci-funds-run-*', '--dir', target]);
         downloads++;
         read.push(key);
         log(`${workflow}: read run ${key}`);

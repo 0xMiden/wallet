@@ -491,8 +491,12 @@ const immutableLivePushWorkflow = (file: string, text: string): boolean => {
   );
 };
 
-const PAGES_CI_FUNDS_IF =
-  "${{ github.repository == '0xMiden/wallet' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || github.event.workflow_run.head_branch == 'main') }}";
+const PAGES_WORKFLOW_RUN_GUARD =
+  "github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.event != 'pull_request' && github.event.workflow_run.event != 'pull_request_target'";
+
+const PAGES_CI_FUNDS_IF = `\${{ github.repository == '0xMiden/wallet' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || (${PAGES_WORKFLOW_RUN_GUARD})) }}`;
+
+const PAGES_DEPLOY_IF = `\${{ always() && github.repository == '0xMiden/wallet' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || (${PAGES_WORKFLOW_RUN_GUARD})) }}`;
 
 const immutablePagesCiFundsWorkflow = (file: string, text: string): boolean => {
   if (file !== 'pages.yml') return false;
@@ -504,7 +508,8 @@ const immutablePagesCiFundsWorkflow = (file: string, text: string): boolean => {
   }
   const all = jobs(file, text);
   const ciFunds = all.find(job => job.id === 'ci-funds');
-  if (!ciFunds) return false;
+  const deploy = all.find(job => job.id === 'build-and-deploy');
+  if (!ciFunds || !deploy) return false;
   if (all.some(job => job.id !== 'ci-funds' && job.steps.some(installs))) return false;
   const perms = parsed?.jobs?.['ci-funds']?.permissions;
   if (!perms || typeof perms !== 'object' || Array.isArray(perms)) return false;
@@ -512,8 +517,11 @@ const immutablePagesCiFundsWorkflow = (file: string, text: string): boolean => {
   if (perms.actions !== 'read' || perms.contents !== 'read') return false;
   const checkouts = ciFunds.steps.filter(step => actionOf(step) === 'actions/checkout');
   const installsFrozen = ciFunds.steps.filter(installs);
+  const gatherRun = deploy.steps.find(step => keyOf(step, 'name')?.startsWith('Gather E2E screenshot artifacts'));
+  const gatherScript = gatherRun?.lines.join('\n') ?? '';
   return (
     ciFunds.keys.if === PAGES_CI_FUNDS_IF &&
+    deploy.keys.if === PAGES_DEPLOY_IF &&
     ciFunds.keys['timeout-minutes'] === '30' &&
     checkouts.length === 1 &&
     keyOf(checkouts[0]!, 'persist-credentials') === 'false' &&
@@ -522,6 +530,11 @@ const immutablePagesCiFundsWorkflow = (file: string, text: string): boolean => {
     usesOf(installsFrozen[0]!) !== './.github/actions/yarn-install' &&
     keyOf(installsFrozen[0]!, 'if') === undefined &&
     keyOf(installsFrozen[0]!, 'run') === 'yarn install --frozen-lockfile' &&
+    Boolean(gatherRun) &&
+    !gatherScript.includes('gh run list') &&
+    gatherScript.includes('.head_repository.full_name == env.GITHUB_REPOSITORY') &&
+    gatherScript.includes('.event != "pull_request"') &&
+    gatherScript.includes('.event != "pull_request_target"') &&
     !all.flatMap(job => job.steps).some(step => [WEB_SDK, PORTABLE_WEB_SDK, GUARDIAN].includes(usesOf(step) ?? ''))
   );
 };
@@ -694,6 +707,31 @@ describe('every install a push or a dispatch can run injects the linked PRs firs
       (fixture: string) => fixture.replace("github.event.workflow_run.head_branch == 'main'", 'true')
     ],
     [
+      'missing workflow_run head_repository check',
+      (fixture: string) =>
+        fixture.replace(' && github.event.workflow_run.head_repository.full_name == github.repository', '')
+    ],
+    [
+      'missing workflow_run non-pull_request check',
+      (fixture: string) => fixture.replace(" && github.event.workflow_run.event != 'pull_request'", '')
+    ],
+    [
+      'missing workflow_run non-pull_request_target check',
+      (fixture: string) => fixture.replace(" && github.event.workflow_run.event != 'pull_request_target'", '')
+    ],
+    [
+      'missing build-and-deploy repository check',
+      (fixture: string) => fixture.replace("always() && github.repository == '0xMiden/wallet' && ", 'always() && ')
+    ],
+    [
+      'missing build-and-deploy workflow_run head_repository check',
+      (fixture: string) =>
+        fixture.replace(
+          PAGES_DEPLOY_IF,
+          PAGES_DEPLOY_IF.replace(' && github.event.workflow_run.head_repository.full_name == github.repository', '')
+        )
+    ],
+    [
       'restored pull-requests permission',
       (fixture: string) => fixture.replace('      actions: read', '      actions: read\n      pull-requests: read')
     ],
@@ -753,6 +791,15 @@ describe('every install a push or a dispatch can run injects the linked PRs firs
           '      - run: echo deploy',
           '      - run: yarn install --frozen-lockfile\n      - run: echo deploy'
         )
+    ],
+    ['screenshot gather reverted to gh run list', (fixture: string) => fixture.replace('gh api ', 'gh run list ')],
+    [
+      'screenshot gather missing head_repository filter',
+      (fixture: string) => fixture.replace(' and .head_repository.full_name == env.GITHUB_REPOSITORY', '')
+    ],
+    [
+      'screenshot gather missing event pull_request filter',
+      (fixture: string) => fixture.replace(' and .event != "pull_request"', '')
     ]
   ])('rejects a pages.yml ci-funds mutation with %s', (_label, mutate) => {
     const fixture = [
@@ -773,8 +820,11 @@ describe('every install a push or a dispatch can run injects the linked PRs firs
       '          persist-credentials: false',
       '      - run: yarn install --frozen-lockfile',
       '  build-and-deploy:',
+      `    if: ${PAGES_DEPLOY_IF}`,
       '    runs-on: ubuntu-latest',
       '    steps:',
+      '      - name: Gather E2E screenshot artifacts (latest COMPLETED main run per workflow)',
+      '        run: gh api repos/$GITHUB_REPOSITORY/actions/workflows/$wf/runs --jq \'.workflow_runs | map(select(.head_branch == "main" and .head_repository.full_name == env.GITHUB_REPOSITORY and .event != "pull_request" and .event != "pull_request_target"))[0].id\'',
       '      - run: echo deploy'
     ].join('\n');
     const file = 'pages.yml';
