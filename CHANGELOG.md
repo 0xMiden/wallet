@@ -1,8 +1,11 @@
 # Changelog
 
-## 1.19.2 (TBD)
+## 1.19.3 (TBD)
 
 - [FIX][chrome] Speed up warm side-panel reopens by caching the background sidebar home storage read check and painting cached Home with dedicated critical CSS (#2583).
+
+## 1.19.2 (TBD)
+
 - [FEAT][all] Route Perps and Predictions deposits through the standard transaction progress and confirmation screen until funds credit on Hyperliquid and refresh the wallet balance.
 - [FIX][all] Send wallet feedback through the Miden Support contact form (#2594).
 - [FIX][ci] Keep unused Hyperliquid requests from interrupting the Perps and Predictions nightlies.
