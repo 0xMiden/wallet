@@ -881,7 +881,8 @@ describe('openEarnPosition guards', () => {
       ['another amount', review => ({ ...review, amountAtomic: '2000000' })],
       ['another collateral', review => ({ ...review, collateralFaucetId: '0xother' })],
       ['another market', review => ({ ...review, marketUid: 'AAVE_V3:1:0xother' })],
-      ['a zero floor', review => ({ ...review, minimumAtomic: '0' })]
+      ['a zero floor', review => ({ ...review, minimumAtomic: '0' })],
+      ['a non-integer floor', review => ({ ...review, minimumAtomic: 'abc' })]
     ])('refuses a review quoted for %s before any SDK work', async (_label, change) => {
       const args = baseArgs();
 

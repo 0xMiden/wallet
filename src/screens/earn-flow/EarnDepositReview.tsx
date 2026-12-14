@@ -98,11 +98,15 @@ function useEarnDepositQuote(args: {
   evmAddress: string | undefined;
   senderPublicKey: string;
   refresh: number;
+  onQuoteError?: () => void;
 }) {
-  const { amount, collateral, collateralMatches, vault, evmAddress, senderPublicKey, refresh } = args;
+  const { amount, collateral, collateralMatches, vault, evmAddress, senderPublicKey, refresh, onQuoteError } = args;
   const vaultInfo = vault?.info;
-  const [quote, setQuote] = useState<EarnDepositQuote>();
-  const [quoteError, setQuoteError] = useState<UserErrorId>();
+  const [quoteState, setQuoteState] = useState<{
+    key: string;
+    quote?: EarnDepositQuote;
+    error?: UserErrorId;
+  }>();
   const [expired, setExpired] = useState(0);
   const target =
     amount !== undefined &&
@@ -135,36 +139,40 @@ function useEarnDepositQuote(args: {
     ]);
   const targetRef = useRef(target);
   targetRef.current = target;
+  const onQuoteErrorRef = useRef(onQuoteError);
+  onQuoteErrorRef.current = onQuoteError;
   const canQuote = targetKey !== undefined;
-  const quotedFor = useRef<string>();
+  // A quote that only expired keeps the same requestKey, so it stays on screen until its successor lands.
+  const requestKey = `${targetKey}|${refresh}`;
   useEffect(() => {
     let active = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    // A quote that only expired stays on the screen until its successor lands, so a confirm in progress keeps it.
-    const requestKey = `${targetKey}|${refresh}`;
-    if (quotedFor.current !== requestKey) setQuote(undefined);
-    quotedFor.current = requestKey;
-    setQuoteError(undefined);
     const current = targetRef.current;
-    if (!current) return;
+    if (!current) {
+      setQuoteState(undefined);
+      return;
+    }
     quoteEarnDeposit(current)
       .then(next => {
         if (!active) return;
-        setQuote(next);
+        setQuoteState({ key: requestKey, quote: next });
         // An old quote is asked again, so the credit on the screen is always a current one.
         timer = setTimeout(() => setExpired(n => n + 1), Math.max(0, next.expiresAt - Date.now()));
       })
       .catch((error: unknown) => {
         console.warn('[earn] deposit quote failed', error);
         if (!active) return;
-        setQuote(undefined);
-        setQuoteError('earnDepositQuoteUnavailable');
+        setQuoteState({ key: requestKey, error: 'earnDepositQuoteUnavailable' });
+        onQuoteErrorRef.current?.();
       });
     return () => {
       active = false;
       clearTimeout(timer);
     };
-  }, [targetKey, refresh, expired]);
+  }, [requestKey, expired]);
+  const current = quoteState?.key === requestKey ? quoteState : undefined;
+  const quote = current?.quote;
+  const quoteError = current?.error;
   return { quote, quoteError, quotePending: canQuote && !quote && !quoteError, canQuote };
 }
 
@@ -228,7 +236,8 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
     vault: found,
     evmAddress: account.evmAddress,
     senderPublicKey: account.publicKey,
-    refresh: quoteRefresh
+    refresh: quoteRefresh,
+    onQuoteError: () => setSubmitError(null)
   });
 
   // Reaching review, and owning the terminal outcome. The amount screen began
@@ -310,7 +319,7 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
       if (e instanceof EarnDepositReviewChangedError) {
         // Nothing was submitted. A new quote replaces the one the user reviewed, and they confirm again.
         settleRouteFlow('earn', flow => flow.fail(classifyError(e)));
-        setSubmitError({ message: t('earnDepositRefresh'), id: 'earnDepositRefresh', origin: 'open_position' });
+        setSubmitError({ message: t('earnDepositRefresh'), id: 'earnDepositRefresh' });
         setQuoteRefresh(n => n + 1);
         return;
       }
@@ -547,7 +556,10 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
                   title={t('earnWithdrawRefreshQuote')}
                   variant={ButtonVariant.Secondary}
                   disabled={isSubmitting}
-                  onClick={() => setQuoteRefresh(n => n + 1)}
+                  onClick={() => {
+                    setSubmitError(null);
+                    setQuoteRefresh(n => n + 1);
+                  }}
                 />
               </>
             )}

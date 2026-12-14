@@ -1053,15 +1053,98 @@ describe('EarnDepositReview', () => {
     });
 
     it('asks for a new quote when the deposit refuses a changed one', async () => {
+      let resolveRefresh: (value: unknown) => void = () => {};
+      mockQuote.mockResolvedValueOnce({
+        amountAtomic: '1000000000',
+        collateralFaucetId: '0xcollateral',
+        marketUid: AAVE_VAULT.info!.marketUid,
+        allocatorUrl: 'https://allocator.test',
+        outputDecimals: 6,
+        expectedAtomic: '991700000',
+        minimumAtomic: '981783000',
+        expiresAt: Date.now() + 60_000
+      });
+      mockQuote.mockImplementationOnce(() => new Promise(resolve => (resolveRefresh = resolve)));
       mockOpenEarnPosition.mockRejectedValueOnce(new EarnDepositReviewChangedError());
       await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
 
-      fireEvent.click(screen.getByTestId('open-position-btn'));
+      const cta = screen.getByRole('button', { name: 'earnOpenPosition' });
+      fireEvent.click(cta);
 
       await waitFor(() =>
         expect(screen.getByTestId('earn-deposit-review-error')).toHaveTextContent('earnDepositRefresh')
       );
-      await waitFor(() => expect(mockQuote).toHaveBeenCalledTimes(2));
+      expect(cta).toBeDisabled();
+      expect(mockQuote).toHaveBeenCalledTimes(2);
+
+      await act(async () =>
+        resolveRefresh({
+          amountAtomic: '1000000000',
+          collateralFaucetId: '0xcollateral',
+          marketUid: AAVE_VAULT.info!.marketUid,
+          allocatorUrl: 'https://allocator.test',
+          outputDecimals: 6,
+          expectedAtomic: '990000000',
+          minimumAtomic: '980100000',
+          expiresAt: Date.now() + 60_000
+        })
+      );
+      expect(cta).toBeEnabled();
+      expect(screen.getByTestId('earn-deposit-receipt')).toHaveTextContent('990');
+    });
+
+    it('drops the refresh notice if the replacement quote is unavailable', async () => {
+      mockOpenEarnPosition.mockRejectedValueOnce(new EarnDepositReviewChangedError());
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+      mockQuote.mockRejectedValueOnce(new Error('earnDepositQuoteUnavailable'));
+
+      fireEvent.click(screen.getByRole('button', { name: 'earnOpenPosition' }));
+
+      await waitFor(() =>
+        expect(screen.getByTestId('earn-deposit-quote-error')).toHaveTextContent('earnDepositQuoteUnavailable')
+      );
+      expect(screen.queryByTestId('earn-deposit-review-error')).toBeNull();
+      expect(screen.getByRole('button', { name: 'earnOpenPosition' })).toBeDisabled();
+    });
+
+    it('refreshes an expired quote automatically while keeping the review active until it lands', async () => {
+      jest.useFakeTimers();
+      let resolveExpiry: (value: unknown) => void = () => {};
+      mockQuote
+        .mockResolvedValueOnce({
+          amountAtomic: '1000000000',
+          collateralFaucetId: '0xcollateral',
+          marketUid: AAVE_VAULT.info!.marketUid,
+          allocatorUrl: 'https://allocator.test',
+          outputDecimals: 6,
+          expectedAtomic: '991700000',
+          minimumAtomic: '981783000',
+          expiresAt: Date.now() + 60_000
+        })
+        .mockImplementationOnce(() => new Promise(resolve => (resolveExpiry = resolve)));
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+
+      await act(async () => {
+        jest.advanceTimersByTime(60_000);
+      });
+
+      expect(mockQuote).toHaveBeenCalledTimes(2);
+      expect(screen.getByTestId('earn-deposit-receipt')).toHaveTextContent('991.7');
+      expect(screen.getByRole('button', { name: 'earnOpenPosition' })).toBeEnabled();
+
+      await act(async () =>
+        resolveExpiry({
+          amountAtomic: '1000000000',
+          collateralFaucetId: '0xcollateral',
+          marketUid: AAVE_VAULT.info!.marketUid,
+          allocatorUrl: 'https://allocator.test',
+          outputDecimals: 6,
+          expectedAtomic: '995000000',
+          minimumAtomic: '985050000',
+          expiresAt: Date.now() + 60_000
+        })
+      );
+      expect(screen.getByTestId('earn-deposit-receipt')).toHaveTextContent('995');
     });
 
     it('names no fee amount when the collateral and the market token cannot be compared', async () => {

@@ -177,6 +177,7 @@ export class EarnDepositReviewChangedError extends Error {
 
 /** The quoted credit in base units. Epoch can give it as base units or as a decimal amount. */
 function quotedOutputBaseUnits(quote: IntentQuoteResult, decimals: number): bigint | null {
+  if (!Number.isInteger(decimals) || decimals < 0 || decimals > 255) return null;
   const output = quote.tokenOut;
   if (!quote.success || typeof output !== 'string' || !/^(0|[1-9]\d*)(?:\.\d+)?$/.test(output)) return null;
   if (!output.includes('.')) return BigInt(output);
@@ -488,7 +489,7 @@ export interface OpenEarnPositionArgs {
  */
 export async function openEarnPosition(args: OpenEarnPositionArgs): Promise<{ txId?: string }> {
   const { review, market } = args;
-  const minimum = BigInt(review.minimumAtomic);
+  const minimum = /^[1-9]\d*$/.test(review.minimumAtomic) ? BigInt(review.minimumAtomic) : 0n;
   // The floor applies only to the deposit it was quoted for.
   if (
     minimum <= 0n ||
