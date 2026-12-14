@@ -903,6 +903,84 @@ describe('openEarnPosition guards', () => {
 
       expect(sdk.getIntentQuote).not.toHaveBeenCalled();
     });
+
+    it.each<[string, () => Promise<unknown>, unknown]>([
+      [
+        'quote success: false with sub-floor zero fallback',
+        () => Promise.resolve({ success: false, error: 'insufficient output' }),
+        { success: true, tokenOut: '981782' }
+      ],
+      [
+        'rejected quote promise with missing zero fallback tokenOut',
+        () => Promise.reject(new Error('floor refused')),
+        { success: true }
+      ]
+    ])('refuses with EarnDepositReviewChangedError on %s', async (_label, onFloored, onZero) => {
+      const sdk = {
+        getTaskData: jest.fn(async (params: { intentData: { minTokenOut: string } }) => ({
+          taskTypeString: 'task',
+          intentData: { minTokenOut: params.intentData.minTokenOut }
+        })),
+        getIntentQuote: jest.fn((req: { intentData: { minTokenOut: string } }) =>
+          req.intentData.minTokenOut === '0' ? Promise.resolve(onZero) : onFloored()
+        ),
+        solveIntent: jest.fn()
+      };
+      mockGetSdk.mockResolvedValue(sdk as never);
+
+      await expect(openEarnPosition(baseArgs())).rejects.toBeInstanceOf(EarnDepositReviewChangedError);
+
+      expect(sdk.getTaskData).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({ intentData: expect.objectContaining({ minTokenOut: '981783' }) })
+      );
+      expect(sdk.getTaskData).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({ intentData: expect.objectContaining({ minTokenOut: '0' }) })
+      );
+      expect(sdk.solveIntent).not.toHaveBeenCalled();
+      expect(mockCreateEarnP2IDENote).not.toHaveBeenCalled();
+    });
+
+    it('propagates the original quote error when the zero-floor probe also fails', async () => {
+      const sdk = {
+        getTaskData: jest.fn(async (params: { intentData: { minTokenOut: string } }) => ({
+          taskTypeString: 'task',
+          intentData: { minTokenOut: params.intentData.minTokenOut }
+        })),
+        getIntentQuote: jest.fn((req: { intentData: { minTokenOut: string } }) =>
+          req.intentData.minTokenOut === '0'
+            ? Promise.reject(new Error('probe outage'))
+            : Promise.resolve({ success: false, error: 'allocator unreachable' })
+        ),
+        solveIntent: jest.fn()
+      };
+      mockGetSdk.mockResolvedValue(sdk as never);
+
+      await expect(openEarnPosition(baseArgs())).rejects.toThrow('allocator unreachable');
+      expect(sdk.solveIntent).not.toHaveBeenCalled();
+      expect(mockCreateEarnP2IDENote).not.toHaveBeenCalled();
+    });
+
+    it('propagates the original quote error without solving when zero-floor probe still meets minimum', async () => {
+      const sdk = {
+        getTaskData: jest.fn(async (params: { intentData: { minTokenOut: string } }) => ({
+          taskTypeString: 'task',
+          intentData: { minTokenOut: params.intentData.minTokenOut }
+        })),
+        getIntentQuote: jest.fn((req: { intentData: { minTokenOut: string } }) =>
+          req.intentData.minTokenOut === '0'
+            ? Promise.resolve({ success: true, tokenOut: '991700' })
+            : Promise.reject(new Error('floor check rejected'))
+        ),
+        solveIntent: jest.fn()
+      };
+      mockGetSdk.mockResolvedValue(sdk as never);
+
+      await expect(openEarnPosition(baseArgs())).rejects.toThrow('floor check rejected');
+      expect(sdk.solveIntent).not.toHaveBeenCalled();
+      expect(mockCreateEarnP2IDENote).not.toHaveBeenCalled();
+    });
   });
 });
 

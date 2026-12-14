@@ -505,7 +505,19 @@ export async function openEarnPosition(args: OpenEarnPositionArgs): Promise<{ tx
 
   let earnTxId: string | undefined;
   let noteError: unknown;
-  const quote = await getEarnQuote(sdk, params, evmRecipient);
+  let quote: EarnQuote;
+  try {
+    quote = await getEarnQuote(sdk, params, evmRecipient);
+  } catch (quoteError) {
+    // Epoch refuses a minTokenOut floor it can no longer meet; probe with '0' to distinguish
+    // a moved floor from a genuine allocator outage before asking for a new review.
+    const probe = await getEarnQuote(sdk, { ...params, minTokenOut: '0' }, evmRecipient).catch(() => undefined);
+    if (probe !== undefined) {
+      const liveOutput = quotedOutputBaseUnits(probe.quoteResult, review.outputDecimals);
+      if (liveOutput === null || liveOutput < minimum) throw new EarnDepositReviewChangedError();
+    }
+    throw quoteError;
+  }
   // Refuse before the collateral note exists: a credit below the reviewed floor moves no funds.
   const output = quotedOutputBaseUnits(quote.quoteResult, review.outputDecimals);
   if (output === null || output < minimum) throw new EarnDepositReviewChangedError();
