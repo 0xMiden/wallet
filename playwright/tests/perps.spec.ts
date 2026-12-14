@@ -131,10 +131,9 @@ async function openExtensionPage(
 }
 
 async function swipeOrderConfirm(page: Page): Promise<void> {
-  const track = page.getByTestId('perps-order-swipe');
-  await expect(track).toBeEnabled({ timeout: 10_000 });
-  await track.focus();
-  await track.press('Enter');
+  const submit = page.getByTestId('perps-order-swipe');
+  await expect(submit).toBeEnabled({ timeout: 10_000 });
+  await submit.click();
 }
 
 test.beforeAll(async () => {
@@ -384,5 +383,124 @@ test('recovery gap-limit scan discovers deterministic Burner #2 on freshly resto
   await expect(page.getByTestId('perps-recovery')).toContainText('$75.00', { timeout: 10_000 });
   await expect(page.getByTestId('perps-recovery-scan-next')).toBeVisible();
 
+  await page.close();
+});
+
+test('perps deposit progress waits on /generating-transaction/:txId until Hyperliquid credits and shows funded balance after Done', async ({
+  extensionContext,
+  extensionId
+}) => {
+  test.setTimeout(180_000);
+
+  await postControl('/_control/reset', {});
+  await setEligibilityFixtureState('allowed', { wallet: true, earn: true, swap: true, perps: true });
+
+  await importWallet(extensionContext, extensionId);
+  const page = await openExtensionPage(extensionContext, extensionId, '/perps');
+  await expect(page.getByTestId('perps-enable-trigger')).toBeVisible({ timeout: 15_000 });
+  await page.getByTestId('perps-enable-trigger').click();
+  await expect(page.getByTestId('perps-onboarding-drawer')).toBeVisible({ timeout: 15_000 });
+  await page.getByTestId('perps-onboarding-consent').click();
+  await page.getByTestId('perps-onboarding-continue').click();
+
+  const perpsRoot = page.getByTestId('perps-root');
+  await expect(perpsRoot).toHaveAttribute('data-address', /^0x[0-9a-fA-F]{40}$/, { timeout: 15_000 });
+  const burner0Address = (await perpsRoot.getAttribute('data-address'))!;
+
+  await page.goto(`chrome-extension://${extensionId}/fullpage.html#/receive`, { waitUntil: 'domcontentloaded' });
+  const accountEl = page.getByTestId('receive-address-full');
+  await expect(accountEl).toBeVisible({ timeout: 15_000 });
+  const accountId = (await accountEl.textContent())?.trim();
+  if (!accountId) throw new Error('Mock wallet account address missing on /receive');
+
+  const txId = 'mock-perps-deposit-tx-1';
+  const transferId = 'perps-cctp-dep-e2e-1';
+  const nowMs = Date.now();
+  await page.evaluate(
+    async ({ accountId: acct, burnerAddress, txId: midenId, transferId: trId, now }) => {
+      await new Promise<void>((resolve, reject) => {
+        const open = indexedDB.open('TridentMain');
+        open.onupgradeneeded = () => open.transaction?.abort();
+        open.onerror = () => reject(new Error('Could not open TridentMain IndexedDB'));
+        open.onsuccess = () => {
+          const db = open.result;
+          try {
+            const tx = db.transaction(['transactions', 'perpsTransfers'], 'readwrite');
+            tx.oncomplete = () => {
+              db.close();
+              resolve();
+            };
+            tx.onabort = () => {
+              db.close();
+              reject(new Error('Failed to seed Perps deposit rows'));
+            };
+            tx.objectStore('transactions').add({
+              id: midenId,
+              type: 'bridged-send',
+              accountId: acct,
+              amount: 50_000_000n,
+              status: 2,
+              stage: 'complete',
+              initiatedAt: Math.floor(now / 1000) - 5,
+              completedAt: Math.floor(now / 1000),
+              displayIcon: 'SEND',
+              extraInputs: {
+                provider: 'usdcx',
+                destinationAddress: burnerAddress,
+                destinationNetwork: 421614,
+                marketDeposit: {
+                  venue: 'perps',
+                  transferId: trId,
+                  burnerIndex: 0,
+                  burnerAddress,
+                  rail: 'usdcx-cctp',
+                  amountUsd: '50',
+                  expectedNetUsd: '50',
+                  returnPath: '/perps'
+                }
+              }
+            });
+            tx.objectStore('perpsTransfers').add({
+              id: trId,
+              accountId: acct,
+              burnerIndex: 0,
+              burnerAddress,
+              direction: 'deposit',
+              rail: 'usdcx-cctp',
+              status: 'settling',
+              substage: 'awaiting-hypercore-credit',
+              sweepPendingSince: now,
+              amountUsd: '50',
+              expectedNetUsd: '50',
+              midenTxId: midenId,
+              createdAt: now - 5_000,
+              updatedAt: now
+            });
+          } catch (err) {
+            db.close();
+            reject(err);
+          }
+        };
+      });
+    },
+    { accountId, burnerAddress: burner0Address, txId, transferId, now: nowMs }
+  );
+
+  await page.goto(`chrome-extension://${extensionId}/fullpage.html#/generating-transaction/${txId}`, {
+    waitUntil: 'domcontentloaded'
+  });
+  await expect(page.getByText('50 USDCx')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText('Bridging to Hyperliquid')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText('Crediting Hyperliquid balance').first()).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId('market-deposit-success')).toHaveCount(0);
+
+  await postControl('/_control/credit', { address: burner0Address, amount: '50', target: 'perp' });
+
+  await expect(page.getByTestId('market-deposit-success')).toBeVisible({ timeout: 25_000 });
+  await expect(page.getByText('Your funds are now available on Hyperliquid.')).toBeVisible();
+  await page.getByTestId('market-deposit-done').click();
+
+  await expect(perpsRoot).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId('perps-equity-value')).toContainText('$50.00', { timeout: 15_000 });
   await page.close();
 });

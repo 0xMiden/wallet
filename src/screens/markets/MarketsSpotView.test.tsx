@@ -80,11 +80,6 @@ describe('MarketsSpotView', () => {
     expect(row).toHaveTextContent('0.000001 MIDEN');
   });
 
-  it('redacts balance when hideBalances is enabled', () => {
-    render(<MarketsSpotView rows={ROWS} hideBalances />);
-    expect(screen.getAllByText(/••••••/).length).toBeGreaterThanOrEqual(1);
-  });
-
   it('supports desktop sorting, Unverified/NAV badges, unknown-scale dash, honest sparklines, watchlist filter, and quick Swap pill', async () => {
     (useCachedSpotSparklines as jest.Mock).mockReturnValue(
       new Map([

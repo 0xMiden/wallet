@@ -20,11 +20,6 @@ jest.mock('lib/miden/front', () => ({
   useAllTokensBaseMetadata: () => ({})
 }));
 
-jest.mock('lib/miden/front/storage', () => ({
-  ...jest.requireActual('lib/miden/front/storage'),
-  useNonSuspendingStorage: () => false
-}));
-
 jest.mock('lib/miden/swap/use-swap-tokens', () => ({ useSwapTokens: () => [] }));
 jest.mock('lib/markets/kline-cache-read', () => ({ useCachedSpotSparklines: () => undefined }));
 jest.mock('lib/token-list/useLoadedList', () => ({ useLoadedList: () => undefined }));

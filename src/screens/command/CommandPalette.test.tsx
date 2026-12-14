@@ -4,6 +4,7 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 
 import { useMarketsCatalog, useEnsurePublicMarketQuotes } from 'lib/markets/hooks';
+import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { navigate } from 'lib/woozie';
 
 import { CommandPalette } from './CommandPalette';
@@ -11,14 +12,24 @@ import { CommandPalette } from './CommandPalette';
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (k: string) => k }) }));
 jest.mock('lib/mobile/haptics', () => ({ hapticSelection: jest.fn() }));
 jest.mock('lib/woozie', () => ({ navigate: jest.fn() }));
+jest.mock('lib/remote-config/use-feature-availability', () => ({ useBridgeConfigSnapshot: jest.fn() }));
 jest.mock('lib/markets/hooks', () => ({
   useMarketsCatalog: jest.fn(),
   useEnsurePublicMarketQuotes: jest.fn()
 }));
 
 describe('CommandPalette', () => {
+  const bridgeSnapshot = {
+    network: 'testnet',
+    status: 'ready',
+    config: null,
+    derived: null,
+    lastFetch: null
+  } as const;
+
   beforeEach(() => {
     jest.clearAllMocks();
+    jest.mocked(useBridgeConfigSnapshot).mockReturnValue(bridgeSnapshot);
     (useMarketsCatalog as jest.Mock).mockReturnValue({
       spotRows: [
         {
@@ -77,6 +88,36 @@ describe('CommandPalette', () => {
       perpsAvailable: true,
       predictionsAvailable: true
     });
+  });
+
+  it('finds Red Packets by query and navigates from the palette', () => {
+    const onOpenChange = jest.fn();
+    render(
+      <Dialog.Root open onOpenChange={onOpenChange}>
+        <CommandPalette open onOpenChange={onOpenChange} container={document.body} />
+      </Dialog.Root>
+    );
+
+    expect(screen.getByRole('option', { name: 'redPacketsTitle' })).toBeInTheDocument();
+    const input = screen.getByRole('combobox');
+    fireEvent.change(input, { target: { value: 'Red' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(navigate).toHaveBeenCalledWith('/red-packets');
+  });
+
+  it('omits Red Packets while the feature is disabled', () => {
+    jest.mocked(useBridgeConfigSnapshot).mockReturnValue({
+      ...bridgeSnapshot,
+      config: { features: { redPackets: false } } as never
+    });
+    render(
+      <Dialog.Root open>
+        <CommandPalette open onOpenChange={jest.fn()} container={document.body} />
+      </Dialog.Root>
+    );
+
+    expect(screen.queryByRole('option', { name: 'redPacketsTitle' })).not.toBeInTheDocument();
   });
 
   it('mounts nothing when closed and surfaces market hits with price and delta when querying', () => {

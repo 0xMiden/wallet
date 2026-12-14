@@ -25,6 +25,7 @@ export interface RawHip4OutcomeTemplate {
   question?: string;
   description?: string;
   category?: string;
+  keywords?: unknown;
   role?: {
     standaloneOutcome?: {
       sideNames?: [string, string];
@@ -56,6 +57,17 @@ export interface CachedOutcomeTitleEntry {
 const RAW_PIPE_SEGMENT_REGEX = /^[a-z][a-zA-Z0-9_]*:(?!\s*\/\/)\S*.*$/;
 const RAW_TEMPLATE_TOKEN_REGEX = /\btemplate:[a-zA-Z0-9_-]+/gi;
 const RAW_COIN_TOKEN_REGEX = /(?:^|\s)[#+]\d+\b/g;
+const HIP4_DATE_TIME = /^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})$/;
+const TITLE_DATE_TIME_FORMAT = new Intl.DateTimeFormat('en-US', {
+  year: 'numeric',
+  month: 'short',
+  day: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+  timeZone: 'UTC',
+  timeZoneName: 'short'
+});
 
 /** Parses pipe-delimited `k:v|...` HIP-4 description strings into a lookup map. */
 export function parsePipeVariables(description: string | undefined): Map<string, string> {
@@ -106,6 +118,22 @@ function interpolateTemplateVars(text: string, vars: Map<string, string>): strin
     const replacement = vars.get(key);
     return replacement !== undefined && replacement.length > 0 ? replacement : match;
   });
+}
+
+function titleVariables(vars: Map<string, string>, keywords: unknown): Map<string, string> {
+  if (!Array.isArray(keywords)) return vars;
+  const displayVars = new Map(vars);
+  for (const field of keywords) {
+    if (!Array.isArray(field) || typeof field[0] !== 'string' || field[1] !== 'dateTime') continue;
+    const match = vars.get(field[0])?.match(HIP4_DATE_TIME);
+    if (!match) continue;
+    const [, year, month, day, hour, minute] = match;
+    const iso = `${year}-${month}-${day}T${hour}:${minute}:00.000Z`;
+    const date = new Date(iso);
+    if (!Number.isFinite(date.getTime()) || date.toISOString() !== iso) continue;
+    displayVars.set(field[0], TITLE_DATE_TIME_FORMAT.format(date));
+  }
+  return displayVars;
 }
 
 function normalizeSingleSideSpec(specName: string | undefined, fallback: string, vars: Map<string, string>): string {
@@ -168,6 +196,7 @@ interface ResolvedTemplateTitleParts {
   templateName?: string;
   matchedTemplate?: RawHip4OutcomeTemplate;
   title?: string;
+  rawTitle?: string;
 }
 
 function resolveTemplateTitleParts(
@@ -184,10 +213,10 @@ function resolveTemplateTitleParts(
     ? templates.find(t => t.id?.toLowerCase() === templateLc || t.name?.toLowerCase() === templateLc)
     : undefined;
 
+  const templateTitle =
+    matchedTemplate?.title || matchedTemplate?.question || (matchedTemplate?.id && matchedTemplate.name);
   const rawCandidate =
-    (matchedTemplate?.title && interpolateTemplateVars(matchedTemplate.title, vars)) ||
-    (matchedTemplate?.question && interpolateTemplateVars(matchedTemplate.question, vars)) ||
-    (matchedTemplate?.id && matchedTemplate?.name && interpolateTemplateVars(matchedTemplate.name, vars)) ||
+    (templateTitle && interpolateTemplateVars(templateTitle, vars)) ||
     vars.get('question') ||
     vars.get('title') ||
     interpolateTemplateVars(safeName, vars);
@@ -197,13 +226,21 @@ function resolveTemplateTitleParts(
     /^template:/i.test(rawCandidate) ||
     /^#\d+$/.test(rawCandidate.trim()) ||
     Boolean(templateName && rawCandidate.trim().toLowerCase() === templateName.toLowerCase());
-  const sanitized = rawLooksOpaque ? '' : sanitizePredictionDisplayText(rawCandidate, '');
+  const rawTitle = rawLooksOpaque ? undefined : sanitizePredictionDisplayText(rawCandidate, '') || undefined;
+  const title =
+    rawTitle && templateTitle
+      ? sanitizePredictionDisplayText(
+          interpolateTemplateVars(templateTitle, titleVariables(vars, matchedTemplate?.keywords)),
+          rawTitle
+        )
+      : rawTitle;
 
   return {
     vars,
     templateName,
     matchedTemplate,
-    title: sanitized.length > 0 ? sanitized : undefined
+    title,
+    rawTitle
   };
 }
 
@@ -227,7 +264,8 @@ export function resolveHip4OutcomeCopy(
     vars,
     templateName,
     matchedTemplate,
-    title: resolvedTitle
+    title: resolvedTitle,
+    rawTitle
   } = resolveTemplateTitleParts(raw.name, raw.description, templates);
 
   const fallbackTitle = `Market #${raw.outcome}`;
@@ -243,16 +281,17 @@ export function resolveHip4OutcomeCopy(
     (/^template:/i.test(raw.name) || (templateName && raw.name.trim().toLowerCase() === templateName.toLowerCase())
       ? undefined
       : raw.name);
+  const fallbackShortLabel = cached && cached.shortLabel !== cached.title ? cached.shortLabel : title;
   const shortLabel = shortCandidate
-    ? sanitizePredictionDisplayText(shortCandidate, cached?.shortLabel ?? title)
-    : (cached?.shortLabel ?? title);
+    ? sanitizePredictionDisplayText(shortCandidate, fallbackShortLabel)
+    : fallbackShortLabel;
 
   const rawDesc =
     (matchedTemplate?.description && interpolateTemplateVars(matchedTemplate.description, vars)) ||
     vars.get('summary') ||
     vars.get('details') ||
     raw.description;
-  const description = sanitizePredictionDisplayText(rawDesc, title);
+  const description = sanitizePredictionDisplayText(rawDesc, rawTitle ?? cached?.title ?? fallbackTitle);
 
   const sideA = normalizeSingleSideSpec(
     raw.sideSpecs?.[0]?.name ?? matchedTemplate?.role?.standaloneOutcome?.sideNames?.[0],

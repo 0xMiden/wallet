@@ -98,7 +98,33 @@ export interface DappDriverOpts {
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const POLL_INTERVAL_MS = 250;
-const ACTIVE_EXPLORE = '[data-page-layer="/browser"] [data-tab-pane="explore"]:not([aria-hidden="true"])';
+export const ACTIVE_WALLET_LAYER = '[data-page-layer]:not([aria-hidden="true"]):not([inert])';
+const ACTIVE_EXPLORE = `${ACTIVE_WALLET_LAYER}[data-page-layer="/browser"] [data-tab-pane="explore"]:not([aria-hidden="true"])`;
+
+export async function selectWalletTab(target: DappDriverTarget, label: 'Explore' | 'Profile'): Promise<void> {
+  const selector = `${ACTIVE_WALLET_LAYER} [data-tabbar-footer="true"] nav button:is([aria-label="${label}"], [aria-label^="${label}, "])`;
+  const deadline = Date.now() + DEFAULT_TIMEOUT_MS;
+  let clicked = false;
+  let state: string;
+  do {
+    state = await target.evalJs<string>(`
+      const el = document.querySelector(${JSON.stringify(selector)});
+      if (!el || el.disabled || el.closest('[hidden], [inert], [aria-hidden="true"]')) return 'unavailable';
+      const { left, top, width, height } = el.getBoundingClientRect();
+      if (!width || !height || !el.contains(document.elementFromPoint(left + width / 2, top + height / 2))) {
+        return 'covered';
+      }
+      if (el.getAttribute('aria-current') === 'page') return 'selected';
+      if (${clicked}) return 'unselected';
+      el.click();
+      return 'clicked';
+    `);
+    if (state === 'selected') return;
+    clicked ||= state === 'clicked';
+    await target.delay(POLL_INTERVAL_MS);
+  } while (Date.now() < deadline);
+  throw new Error(`[dapp-driver] timed out waiting for the visible ${label} tab to be selected. Last state: ${state}`);
+}
 const EXPLORE_SEARCH_TOGGLE = '[data-testid="explore-search-toggle"]';
 const EXPLORE_URL_INPUT = '[data-testid="dapp-hero-search"]';
 const DAPP_CAPSULE = '[data-testid="dapp-capsule"]';
@@ -226,7 +252,7 @@ export class DappBrowserDriver {
 
   /** Go to the browser tab and wait for the launcher to be interactive. */
   async gotoBrowserTab(): Promise<void> {
-    await this.target.navigateTo('/browser');
+    await selectWalletTab(this.target, 'Explore');
     await this.waitForExploreControl(`${EXPLORE_SEARCH_TOGGLE}, ${DAPP_CAPSULE}`, 'a usable active Explore tab');
   }
 

@@ -3,6 +3,7 @@ import * as Repo from 'lib/miden/repo';
 import {
   buildDexieTransferReconcileStore,
   reconcileTransfersCore,
+  resolveReconciledSubstageMeta,
   TERMINAL_TRANSFER_STATUSES,
   type TransferReconcileStore
 } from 'lib/perps/funding/reconciler-core';
@@ -35,13 +36,9 @@ export function reconcilePredictionsTransfers(deps: {
     getNow: deps.getNow,
     clearSubstageOnMidenFailure: true,
     applyPollResult: async ({ row, poll, signal, store, now }) => {
-      const nextSubstage = (
-        poll.clearSubstage || TERMINAL_TRANSFER_STATUSES.has(poll.status) ? undefined : (poll.substage ?? row.substage)
-      ) as IPredictionsTransfer['substage'];
-      const nextSweepSince =
-        poll.clearSubstage || TERMINAL_TRANSFER_STATUSES.has(poll.status)
-          ? undefined
-          : (poll.sweepPendingSince ?? row.sweepPendingSince);
+      const { nextSubstage, nextSweepPendingSince: nextSweepSince } = resolveReconciledSubstageMeta<
+        NonNullable<IPredictionsTransfer['substage']>
+      >(poll.status, row, poll);
 
       const nextExternalId = poll.externalId || undefined;
       const nextTxHash = poll.txHash || undefined;

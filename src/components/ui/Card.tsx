@@ -23,7 +23,14 @@ const cardVariants = cva('rounded-2xl text-left', {
     surface: {
       fill: 'bg-fill',
       // On `page` with a hairline edge: Activity's rows and pending transfers.
-      outline: outlineSurfaceClassName
+      outline: outlineSurfaceClassName,
+      // On `page`, glossy with an outline and a soft drop, shrinking a little when pressed: Home's Deposit
+      // and Withdraw.
+      chunky: [
+        'bg-page bg-[image:var(--ds-chunky-gloss)] shadow-chunky transition-[box-shadow,background-color] duration-150 ease-hover',
+        'active:shadow-chunky-pressed',
+        'disabled:active:shadow-chunky'
+      ]
     },
     padding: {
       none: '',
@@ -43,6 +50,13 @@ const cardVariants = cva('rounded-2xl text-left', {
       false: ''
     }
   },
+  compoundVariants: [
+    {
+      surface: 'chunky',
+      pressable: true,
+      class: 'transition-[box-shadow,background-color] duration-150 ease-hover hover:bg-page active:bg-page'
+    }
+  ],
   defaultVariants: { surface: 'fill', padding: 'tile', pressable: false }
 });
 
@@ -122,7 +136,10 @@ export interface CardButtonProps extends Omit<
   React.ButtonHTMLAttributes<HTMLButtonElement>,
   FramerConflictingHandlers
 > {
-  /** `fill` (default), or `outline`: a hairline edge on `page` (Earn's position cards and vault rows). */
+  /**
+   * `fill` (default), `outline`: a hairline edge on `page` (Earn's position cards and vault rows), or
+   * `chunky`: a key that stands on a solid edge and sinks onto it when pressed (Home's Deposit and Withdraw).
+   */
   surface?: CardSurface;
   padding?: CardPadding;
   /** Layout only (margins, width, flex). */
@@ -147,7 +164,12 @@ export const CardButton = React.forwardRef<HTMLButtonElement, CardButtonProps>(f
       disabled={disabled}
       whileTap={disabled ? undefined : press.whileTap}
       transition={press.transition}
-      className={cn(cardVariants({ surface, padding, pressable: true }), FOCUSABLE_CLASSES, className)}
+      className={cn(
+        cardVariants({ surface, padding, pressable: true }),
+        FOCUSABLE_CLASSES,
+        surface === 'chunky' && 'disabled:hover:bg-page disabled:active:bg-page',
+        className
+      )}
       {...props}
       onClick={e => {
         hapticLight();

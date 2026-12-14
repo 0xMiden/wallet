@@ -3,6 +3,15 @@
 Webfonts shipped inside the wallet bundle. Nothing here is fetched at runtime
 from a third party — that is the point of the directory.
 
+## Allo
+
+The heading face (`--font-heading`), declared in `src/main.css`. One file,
+`Allo/webfonts/AlloVariableFriendly.woff2`: the variable font (wght 100..900,
+opsz 9..32) with roundness fixed at Friendly, from the Allo 1.2.4 release ZIP
+at https://allo.joshpuckett.me/ (source: github.com/joshpuckett/allo). It has
+no Cyrillic or Greek, so Nunito follows it in the heading stacks. SIL Open Font
+License 1.1, reproduced in `Allo/OFL.txt`.
+
 ## Inter, Nunito
 
 Declared in `src/main.css`, which is where the `@font-face` rules and the

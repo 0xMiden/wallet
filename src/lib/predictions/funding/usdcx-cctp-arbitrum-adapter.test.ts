@@ -1,6 +1,6 @@
 import type { Address, Hex } from 'viem';
 
-import type { IPredictionsTransfer } from 'lib/miden/db/types';
+import { ITransactionStatus, type IPredictionsTransfer } from 'lib/miden/db/types';
 import { CCTP_CLOSE_ONLY_REFUND_NOTE } from 'lib/perps/funding/cctp-arbitrum-core';
 import * as LockModule from 'lib/perps/lock';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
@@ -51,6 +51,7 @@ const mockFetchRelayAccount = () =>
     sequence: 0n,
     feeTokens: [USDC],
     allowedTargets: null,
+    relayerFunded: null,
     balances: [{ token: USDC, balance: 0n }]
   }));
 const mockFetchRelayQuote = () =>
@@ -217,8 +218,43 @@ describe('Predictions Arbitrum CCTP adapter (deadlock-free Hop 3 & Spot-first)',
     };
     Reflect.deleteProperty(emptyClearinghouse, 'withdrawable');
     fetchClearinghouseState.mockResolvedValue(emptyClearinghouse);
+    // Pre-creation, dust, missing-amount, or sub-expected entries keep settling
     fetchUserNonFundingLedgerUpdates.mockResolvedValueOnce([
-      { time: 2_001_000, hash: '0x1', delta: { type: 'usdClassTransfer', toPerp: false } }
+      {
+        time: hop3Row.createdAt - 1_000,
+        hash: '0xold',
+        delta: { type: 'usdClassTransfer', toPerp: false, usdc: '49' }
+      },
+      { time: 2_001_000, hash: '0xdust', delta: { type: 'usdClassTransfer', toPerp: false, usdc: '0.005' } },
+      { time: 2_001_000, hash: '0xnoamt', delta: { type: 'usdClassTransfer', toPerp: false } },
+      { time: 2_001_000, hash: '0xempty', delta: { type: 'usdClassTransfer', toPerp: false, usdc: '' } },
+      { time: 2_001_000, hash: '0xsmall', delta: { type: 'usdClassTransfer', toPerp: false, usdc: '1' } }
+    ] as never);
+    expect(await adapter.pollTransferStatus(hop3Row, SNAPSHOT)).toEqual({
+      status: 'settling',
+      substage: 'awaiting-hypercore-sweep',
+      sweepPendingSince: 2_000_000
+    });
+
+    // Late observation (>5s after sweep executed at createdAt + 1_000) still finds the ledger entry
+    fetchUserNonFundingLedgerUpdates.mockResolvedValueOnce([
+      { time: hop3Row.createdAt + 1_000, hash: '0x1', delta: { type: 'usdClassTransfer', toPerp: false, usdc: '49' } }
+    ] as never);
+    expect(await adapter.pollTransferStatus(hop3Row, SNAPSHOT)).toEqual({
+      status: 'completed',
+      clearSubstage: true
+    });
+    expect(fetchUserNonFundingLedgerUpdates).toHaveBeenLastCalledWith(
+      BURNER.toLowerCase(),
+      hop3Row.createdAt,
+      undefined,
+      expect.any(AbortSignal)
+    );
+    expect(usdClassTransfer).not.toHaveBeenCalled();
+
+    // Hop 3 when perpWithdrawable <= DUST & ledger shows completed sweep -> completed!
+    fetchUserNonFundingLedgerUpdates.mockResolvedValueOnce([
+      { time: 2_001_000, hash: '0x1', delta: { type: 'usdClassTransfer', toPerp: false, usdc: '49' } }
     ] as never);
     expect(await adapter.pollTransferStatus({ ...hop3Row, sweepPendingSince: undefined }, SNAPSHOT)).toEqual({
       status: 'completed',
@@ -226,12 +262,14 @@ describe('Predictions Arbitrum CCTP adapter (deadlock-free Hop 3 & Spot-first)',
     });
     expect(usdClassTransfer).not.toHaveBeenCalled();
 
-    // Hop 3 when perpWithdrawable <= DUST & > 30m with no ledger update -> fails terminally!
+    // Hop 3 when perpWithdrawable <= DUST & > 30m with no ledger update -> fails terminally while preserving substage!
     now = 2_000_000 + 30 * 60_000 + 1;
-    expect(await adapter.pollTransferStatus(hop3Row, SNAPSHOT)).toMatchObject({
+    const timedOutHop3 = await adapter.pollTransferStatus(hop3Row, SNAPSHOT);
+    expect(timedOutHop3).toMatchObject({
       status: 'failed',
-      clearSubstage: true
+      substage: 'awaiting-hypercore-sweep'
     });
+    expect(timedOutHop3.clearSubstage).toBeUndefined();
   });
 
   it('acquires 90_000ms dual lock timeout when credential is undefined and rolls back with unlinked signal on withdraw3 error', async () => {
@@ -323,7 +361,7 @@ describe('Predictions Arbitrum CCTP adapter (deadlock-free Hop 3 & Spot-first)',
       balances: [{ coin: 'USDC', token: 0, total: '10', hold: '0' }]
     }));
     const fetchUserNonFundingLedgerUpdates = jest.fn(async () => [
-      { time: 1_990_000, hash: '0x0', delta: { type: 'usdClassTransfer', usdc: '49', toPerp: false } }, // too old
+      { time: 990_000, hash: '0x0', delta: { type: 'usdClassTransfer', usdc: '49', toPerp: false } }, // too old (< createdAt)
       { time: 2_001_000, hash: '0x1', delta: { type: 'usdClassTransfer', usdc: '49', toPerp: true } }, // wrong dir
       { time: 2_001_000, hash: '0x2', delta: { type: 'usdClassTransfer', usdc: '0.001', toPerp: false } } // dust
     ]);
@@ -393,6 +431,14 @@ describe('Predictions Arbitrum CCTP adapter (deadlock-free Hop 3 & Spot-first)',
       status: 'failed',
       clearSubstage: true
     });
+
+    fetchRelayJobFn.mockResolvedValueOnce({ id: JOB_ID, state: 'failed' } as never);
+    const restoredFailedSweep = await adapter.pollTransferStatus(
+      makeDepositRow({ status: 'restored', restoredFromBackup: true, substage: 'awaiting-hypercore-sweep' }),
+      SNAPSHOT
+    );
+    expect(restoredFailedSweep.status).toBe('failed');
+    expect(restoredFailedSweep.clearSubstage).toBeUndefined();
 
     // isAvailable, quoteDeposit, quoteWithdraw validation & success paths
     expect(adapter.isAvailable(SNAPSHOT, 'deposit')).toBe(true);
@@ -973,5 +1019,109 @@ describe('Predictions Arbitrum CCTP adapter (deadlock-free Hop 3 & Spot-first)',
     } finally {
       warnSpy.mockRestore();
     }
+  });
+
+  it('heals stale failed-Miden submitted deposit rows under burner mutex in executeDeposit and executeWithdraw', async () => {
+    const staleFailedRow: IPredictionsTransfer = {
+      id: 'pred-stale-failed-miden',
+      accountId: 'acc1',
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      direction: 'deposit',
+      rail: 'usdcx-cctp',
+      status: 'submitted',
+      amountUsd: '20',
+      midenTxId: 'miden-pred-failed',
+      substage: 'awaiting-hypercore-sweep',
+      sweepPendingSince: 2_000,
+      createdAt: 2_000,
+      updatedAt: 2_000
+    };
+    const update = jest.fn(async () => undefined);
+    let currentRows: IPredictionsTransfer[] = [staleFailedRow];
+    const adapter = buildUsdcxCctpPredictionsArbitrumAdapter({
+      venueClient: {
+        fetchSpotClearinghouseState: jest.fn(),
+        fetchClearinghouseState: jest.fn(),
+        fetchUserNonFundingLedgerUpdates: jest.fn(),
+        usdClassTransfer: jest.fn(),
+        withdraw3: jest.fn()
+      },
+      signer: {} as PredictionsSignerPort,
+      estimateBurnFee: jest.fn(async () => ({
+        outcome: 'measured' as const,
+        reserve: 0n,
+        faucetId: '0xfaucet',
+        scope: 'single' as const
+      })) as never,
+      initiateBurn: jest.fn(async () => 'miden-pred-retry-1') as never,
+      getUsdcxFaucetId: () => '0xfaucet',
+      fetchCctpQuote: mockFetchCctpQuote(),
+      fetchRelayAccount: mockFetchRelayAccount(),
+      fetchRelayQuote: mockFetchRelayQuote(),
+      getRemoteRecipientHex: mockGetRemoteRecipientHex,
+      wakeTransactionProcessor: jest.fn(async () => undefined),
+      getNow: () => 7_000_000,
+      transferStore: {
+        add: jest.fn(async () => undefined),
+        update,
+        listNonTerminalByBurner: async () => currentRows,
+        getTransactionStatus: async (id: string) =>
+          id === 'miden-pred-failed' ? ITransactionStatus.Failed : ITransactionStatus.Queued
+      }
+    });
+
+    const dep = await adapter.executeDeposit({
+      snapshot: SNAPSHOT,
+      accountPublicKey: 'acc1',
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      burnerActivated: true,
+      amountUsd: '25',
+      slippageBps: 50
+    });
+    expect(dep.transfer.midenTxId).toBe('miden-pred-retry-1');
+    expect(update).toHaveBeenCalledWith('pred-stale-failed-miden', {
+      status: 'failed',
+      errorMessage: 'Miden funding transaction failed',
+      substage: undefined,
+      sweepPendingSince: undefined,
+      updatedAt: 7_000_000
+    });
+
+    update.mockClear();
+    currentRows = [staleFailedRow];
+    await expect(
+      adapter.executeWithdraw({
+        snapshot: { ...SNAPSHOT, config: { ...SNAPSHOT.config, supportedEvmChains: {} } } as BridgeConfigSnapshot,
+        accountPublicKey: 'acc1',
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        amountUsd: '10',
+        slippageBps: 50,
+        credential: {} as never
+      })
+    ).rejects.toThrow(/Missing Arbitrum xReserve executor/i);
+    expect(update).toHaveBeenCalledWith('pred-stale-failed-miden', {
+      status: 'failed',
+      errorMessage: 'Miden funding transaction failed',
+      substage: undefined,
+      sweepPendingSince: undefined,
+      updatedAt: 7_000_000
+    });
+
+    // Queued Miden tx or row with txHash remains blocking.
+    currentRows = [{ ...staleFailedRow, id: 'live-queued', midenTxId: 'miden-pred-queued' }];
+    await expect(
+      adapter.executeDeposit({
+        snapshot: SNAPSHOT,
+        accountPublicKey: 'acc1',
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        burnerActivated: true,
+        amountUsd: '25',
+        slippageBps: 50
+      })
+    ).rejects.toThrow(/Another Arbitrum CCTP transfer is already active/);
   });
 });

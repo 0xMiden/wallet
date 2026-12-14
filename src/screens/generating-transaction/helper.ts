@@ -1,8 +1,14 @@
+import { formatAmountDisplay } from 'lib/i18n/amount-display';
+import { getNumberSymbols } from 'lib/i18n/core';
 import { toLocalFormat } from 'lib/i18n/numbers';
 import {
+  type IMarketDepositExtraInputs,
   type IOneClickPhase,
   type IOneClickTrackingData,
+  type IPerpsTransfer,
+  type IPredictionsTransfer,
   type ITransaction,
+  ITransactionStatus,
   type ITransactionStage,
   type ITransactionType,
   nearIntentsSendTrackingOf
@@ -130,6 +136,94 @@ export const waitsToDeliverNote = (tx: ITransaction | undefined): boolean => {
   if (tx.noteDelivery === 'pending' || tx.noteDelivery === 'relayed') return true;
   if (OWN_COMMIT_WAIT_TYPES.has(tx.type)) return false;
   return DELIVERY_STAGES.some(stage => tx.stage === stage || tx.stageTimestamps?.[stage] !== undefined);
+};
+
+/** Minimal transfer row shape needed to render Perps / Predictions deposit progress steps. */
+export type MarketDepositTransferLike = Pick<
+  IPerpsTransfer | IPredictionsTransfer,
+  'status' | 'errorMessage' | 'txHash' | 'expectedNetUsd'
+> & {
+  substage?: string;
+};
+
+/**
+ * Market deposit metadata attached to a `bridged-send` row for a Perps or Predictions deposit.
+ * Restored backup rows stay inert and never return market-deposit tracking.
+ */
+export const marketDepositOf = (tx: ITransaction | undefined): IMarketDepositExtraInputs | undefined => {
+  if (!tx || tx.type !== 'bridged-send' || tx.restoredFromBackup) return undefined;
+  const inputs: { marketDeposit?: unknown } | undefined = tx.extraInputs;
+  const candidate = inputs?.marketDeposit as Partial<IMarketDepositExtraInputs> | undefined;
+  if (
+    !candidate ||
+    (candidate.venue !== 'perps' && candidate.venue !== 'predictions') ||
+    typeof candidate.transferId !== 'string' ||
+    candidate.transferId.length === 0 ||
+    typeof candidate.burnerIndex !== 'number' ||
+    !Number.isInteger(candidate.burnerIndex) ||
+    candidate.burnerIndex < 0 ||
+    typeof candidate.burnerAddress !== 'string' ||
+    candidate.burnerAddress.length === 0 ||
+    typeof candidate.amountUsd !== 'string' ||
+    (candidate.rail !== 'near-intents' && candidate.rail !== 'usdcx-cctp')
+  ) {
+    return undefined;
+  }
+  return candidate as IMarketDepositExtraInputs;
+};
+
+/** Formats a market-deposit USD/USDCx amount with exact precision and locale separators for summary pills. */
+export const formatMarketDepositUsdcx = (amountUsd: string): string =>
+  `${formatAmountDisplay(amountUsd, { formatting: 'exact', grouping: true, separators: getNumberSymbols() })} USDCx`;
+
+/** Safe in-app return route when dismissing a Perps or Predictions deposit progress/receipt screen. */
+export const resolveMarketDepositReturnPath = (
+  marketDeposit: Pick<IMarketDepositExtraInputs, 'venue' | 'returnPath'>
+): string => {
+  const fallback = marketDeposit.venue === 'perps' ? '/perps' : '/predictions';
+  const raw = marketDeposit.returnPath;
+  if (!raw || typeof raw !== 'string') return fallback;
+  const safePattern = new RegExp(`^/${marketDeposit.venue}(?:/[^?#]+)?$`);
+  if (!safePattern.test(raw) || raw === `/${marketDeposit.venue}/deposit`) {
+    return fallback;
+  }
+  return raw;
+};
+
+/** Computes the Bridging + Crediting step states after (or while) the Miden leg finishes. */
+export const getMarketDepositStepStates = (
+  midenStatus: ITransactionStatus | undefined,
+  transfer: Pick<MarketDepositTransferLike, 'status' | 'substage'> | undefined,
+  balanceSynced: boolean,
+  oneClickPhase?: IOneClickPhase
+): { bridgingState: TransactionStepState; creditingState: TransactionStepState } => {
+  if (midenStatus !== ITransactionStatus.Completed) {
+    return { bridgingState: 'pending', creditingState: 'pending' };
+  }
+  if (!transfer) {
+    return balanceSynced
+      ? { bridgingState: 'complete', creditingState: 'complete' }
+      : { bridgingState: 'active', creditingState: 'pending' };
+  }
+  if (transfer.status === 'completed' || transfer.status === 'restored') {
+    return {
+      bridgingState: 'complete',
+      creditingState: balanceSynced ? 'complete' : 'active'
+    };
+  }
+  const atHypercorePhase =
+    transfer.substage === 'awaiting-hypercore-sweep' ||
+    transfer.substage === 'awaiting-hypercore-credit' ||
+    oneClickPhase === 'arriving' ||
+    oneClickPhase === 'delivered';
+  if (transfer.status === 'failed' || transfer.status === 'refunded') {
+    return atHypercorePhase
+      ? { bridgingState: 'complete', creditingState: 'failed' }
+      : { bridgingState: 'failed', creditingState: 'pending' };
+  }
+  return atHypercorePhase
+    ? { bridgingState: 'complete', creditingState: 'active' }
+    : { bridgingState: 'active', creditingState: 'pending' };
 };
 
 /**
@@ -318,6 +412,12 @@ export const getStageDescriptionKey = (stage?: ITransactionStage): string => {
  * payment to a recipient, so it reads as a send whatever its row type.
  */
 export const getProcessingTitleKey = (type?: ITransactionType, tx?: ITransaction): string => {
+  const marketDeposit = marketDepositOf(tx);
+  if (marketDeposit) {
+    return marketDeposit.venue === 'predictions'
+      ? 'transactionTitlePredictionsDeposit'
+      : 'transactionTitlePerpsDeposit';
+  }
   if (nearIntentsSendTracking(tx) !== undefined) return 'transactionTitleSend';
   if (type === 'send') return 'transactionTitleSend';
   if (type === 'swap') return 'transactionTitleSwap';

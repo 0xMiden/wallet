@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 import { useAccount } from 'lib/miden/front';
 import { hapticLight } from 'lib/mobile/haptics';
+import { DEPOSIT_MODE_STORAGE_KEY } from 'lib/settings/deposit-mode';
 import { isNominalUnquotedPriceEnabled, setNominalUnquotedPriceSetting } from 'lib/settings/nominal-price';
 import { navigate } from 'lib/woozie';
 
@@ -12,11 +13,25 @@ import AdvancedSettings from './AdvancedSettings';
 let mockExtension = true;
 jest.mock('lib/platform', () => ({ ...jest.requireActual('lib/platform'), isExtension: () => mockExtension }));
 
+// The deposit section of the accepted document; undefined means the document has none.
+let mockDepositConfig: { defaultMode: string; userSelectable: boolean } | undefined;
+jest.mock('lib/remote-config/use-feature-availability', () => ({
+  useBridgeConfigSnapshot: () => ({
+    network: 'testnet',
+    status: 'ready',
+    config: mockDepositConfig === undefined ? null : { deposit: mockDepositConfig },
+    derived: null,
+    lastFetch: null
+  })
+}));
+
 // The nominal-price switch persists in localStorage, which jsdom keeps across tests.
 afterEach(() => {
   setNominalUnquotedPriceSetting(false);
   localStorage.removeItem('show_fullscreen_button_setting');
+  localStorage.removeItem(DEPOSIT_MODE_STORAGE_KEY);
   mockExtension = true;
+  mockDepositConfig = undefined;
 });
 
 // `t` is never `init()`-ed in the unit env; echo the key back so rendered copy
@@ -150,6 +165,49 @@ describe('AdvancedSettings (page)', () => {
     expect(screen.queryByRole('button', { name: 'devShowFullscreenButton' })).toBeNull();
   });
 
+  it('hides the deposit mode row while the document does not make it selectable', async () => {
+    await renderWithResolvedKey();
+    expect(screen.queryByTestId('advanced-deposit-without-wallet')).toBeNull();
+  });
+
+  it('hides the deposit mode row while userSelectable is false', async () => {
+    mockDepositConfig = { defaultMode: 'deposit-address', userSelectable: false };
+    await renderWithResolvedKey();
+    expect(screen.queryByTestId('advanced-deposit-without-wallet')).toBeNull();
+  });
+
+  it('toggles the deposit mode and stores the mode', async () => {
+    mockDepositConfig = { defaultMode: 'connect-wallet', userSelectable: true };
+    await renderWithResolvedKey();
+    const row = screen.getByTestId('advanced-deposit-without-wallet');
+    const indicator = () => row.querySelector('[data-slot="checkbox-indicator"]');
+    expect(row).toHaveTextContent('depositWithoutConnectingWallet');
+    expect(row).toHaveTextContent('depositWithoutConnectingWalletDescription');
+    expect(row).toHaveAttribute('aria-pressed', 'false');
+    expect(indicator()).toHaveAttribute('data-state', 'unchecked');
+    expect(localStorage.getItem(DEPOSIT_MODE_STORAGE_KEY)).toBeNull();
+
+    fireEvent.click(row);
+    expect(row).toHaveAttribute('aria-pressed', 'true');
+    expect(indicator()).toHaveAttribute('data-state', 'checked');
+    expect(localStorage.getItem(DEPOSIT_MODE_STORAGE_KEY)).toBe('deposit-address');
+
+    fireEvent.click(row);
+    expect(row).toHaveAttribute('aria-pressed', 'false');
+    expect(localStorage.getItem(DEPOSIT_MODE_STORAGE_KEY)).toBe('connect-wallet');
+  });
+
+  it("checks the deposit mode row when the document's default is deposit-address", async () => {
+    mockDepositConfig = { defaultMode: 'deposit-address', userSelectable: true };
+    await renderWithResolvedKey();
+    const row = screen.getByTestId('advanced-deposit-without-wallet');
+    expect(row).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.click(row);
+    expect(row).toHaveAttribute('aria-pressed', 'false');
+    expect(localStorage.getItem(DEPOSIT_MODE_STORAGE_KEY)).toBe('connect-wallet');
+  });
+
   // The indicator is aria-hidden, so the row itself has to carry the state.
   it('reports the nominal unquoted price state on the row', async () => {
     await renderWithResolvedKey();
@@ -187,14 +245,13 @@ describe('AdvancedSettings (page)', () => {
     const page = screen.getByTestId('advanced-settings');
     expect(page.querySelector('[data-slot="body"]')).toHaveClass('px-4', 'gap-5');
     const keyRow = screen.getByTestId('advanced-public-key');
-    expect(keyRow.parentElement).toHaveClass('bg-fill', 'rounded-2xl', 'divide-y');
+    expect(keyRow.parentElement).toHaveClass('divide-y');
+    expect(keyRow.parentElement).not.toHaveClass('bg-fill', 'rounded-2xl');
     expect(keyRow).toContainElement(queryCopyAction());
     const faucetRow = screen.getByTestId('advanced-edit-faucet-id');
     expect(faucetRow.querySelector('[data-slot="chevron"]')).not.toBeNull();
     expect(faucetRow.parentElement).toHaveClass('[&>*]:px-0', '[&>*]:before:left-0');
     expect(faucetRow.parentElement).not.toHaveClass('bg-fill');
-    // The detail card keeps `fill`: it is a block of data, not a page-wide list.
-    expect(keyRow.parentElement).toHaveClass('bg-fill');
   });
 
   it('triggers haptics and copies when the copy action is pressed', async () => {

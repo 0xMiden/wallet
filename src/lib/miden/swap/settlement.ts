@@ -40,6 +40,7 @@ import {
   recoveredSwapOrderRef
 } from './recovered-order';
 import { trackRecoveredSwapOrders } from './recovered-order-tracking';
+import { startSolverOrderPosts } from './solver-order-posts';
 
 export { classifySwapOrderNotes } from './classification';
 
@@ -226,7 +227,8 @@ export async function classifySwapSettlementSnapshot(
         accountId,
         tipNoteId,
         step => assertWasmHoldCurrent(hold, 'inside the zero-fill PSWAP cancel-request build', step),
-        { allowNodeNote: recovered }
+        // The saved order note is the fallback when the output-note store has no record of a private order.
+        { allowNodeNote: recovered, orderNoteBytes: order.extraInputs.orderNoteBytes }
       );
       assertWasmHoldCurrent(hold, 'after the zero-fill PSWAP cancel-request build');
     } catch (error) {
@@ -583,6 +585,10 @@ export async function settleSwapOrders(
   if (orders.length === 0) {
     return { queuedTransactionIds: [], managedNoteIds: new Set() };
   }
+
+  // The order posts to the solver are plain HTTP with no WASM lock, so they run before the fuse gate below and the
+  // tick does not wait for them.
+  startSolverOrderPosts(orders);
 
   // Fused and bounded like every other unattended probe (#777). This runs on a 3s
   // frontend interval and rebuilds the client whenever the slot is empty — which after

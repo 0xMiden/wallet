@@ -19,6 +19,7 @@ import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import { GuardianChangeSummary } from 'components/GuardianChangeSummary';
 import { GuardianHoldNotice } from 'components/GuardianHoldNotice';
 import { PageHeader } from 'components/PageHeader';
+import { swapOrderTypeOf } from 'components/SwapOrderTypeTag';
 import { TokenLogo } from 'components/TokenLogo';
 import { TokenValue } from 'components/TokenValue';
 import { DetailRow } from 'components/ui/DetailCard';
@@ -61,8 +62,7 @@ import { readsAsNotConfirmed, shownSubmissionFeedback } from 'lib/miden/transact
 import { getExplorerAccountUrl, getExplorerTxUrl } from 'lib/miden-chain/constants';
 import { getNativeAssetIdSync } from 'lib/miden-chain/native-asset';
 import { hapticLight } from 'lib/mobile/haptics';
-import { useEdgeSwipeBack } from 'lib/mobile/useEdgeSwipeBack';
-import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
+import { useEdgeSwipePageBack } from 'lib/mobile/useEdgeSwipeBack';
 import { isNearIntentsDepositShownExpired, nearIntentsDepositHasKnownPayment } from 'lib/one-click/expiry';
 import type { TokenPrices } from 'lib/prices';
 import { midenTokenLabel } from 'lib/remote-config/token-labels';
@@ -70,7 +70,7 @@ import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availabil
 import { selectMidenUsdc } from 'lib/remote-config/values';
 import { formatAmount } from 'lib/shared/format';
 import { WalletAccount } from 'lib/shared/types';
-import { selectIsLocked, useWalletStore } from 'lib/store';
+import { useWalletStore } from 'lib/store';
 import type { UiEvidenceInput } from 'lib/telemetry/ui-producer-diagnostics';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error';
@@ -100,6 +100,7 @@ import { guardianHistoryIcon, guardianRecoveredActionKey } from './guardianHisto
 import { HistoryEntryType, IHistoryEntry, midenNameActivityOf, midenNameLabelOf } from './IHistoryEntry';
 import { SwapDetail } from './SwapDetail';
 import { deriveSwapReceipt } from './swapReceipt';
+import { swapSolverRefusalReturnsFunds } from './swapSolverPost';
 import { TransactionFailureCard } from './TransactionFailureCard';
 import TransactionIcon, { isGuardianOp } from './TransactionIcon';
 import { ExternalLinkValue, StatusPill } from './TransactionStatus';
@@ -332,7 +333,8 @@ const receiveSectionPolicy = (entry: IHistoryEntry): HistoryDetailsSectionPolicy
     inboundBridge: isInboundBridge,
     oneClick: hasOneClick,
     from: isInboundBridge || isNearIntents ? 'none' : 'secondary',
-    to: 'account'
+    // A receive always lands in the account the details are open on, so a To row only repeats it.
+    to: 'none'
   };
 };
 
@@ -645,15 +647,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
   // exit left on extension and desktop.
   const handleBack = useBackWithFallback('/history');
   // iOS edge swipe goes back the same way the header chevron does. A command-bar view has no page to leave.
-  useEdgeSwipeBack(() => handleBack('edge_swipe'), !command);
-  useMobileBackHandler(
-    source => {
-      if (source !== 'edge_swipe' || command || selectIsLocked(useWalletStore.getState())) return false;
-      handleBack(source);
-      return true;
-    },
-    [command, handleBack]
-  );
+  useEdgeSwipePageBack(handleBack, { enabled: !command });
   const maxNetworkFee = useNetworkFeeEstimate();
   const allAccounts = useAllAccounts();
   const account = useAccount();
@@ -700,6 +694,11 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
   const [swapAutoConsume, setSwapAutoConsume] = useState(true);
   const [swapSlippageBps, setSwapSlippageBps] = useState<number | undefined>(undefined);
   const [swapExpiresAt, setSwapExpiresAt] = useState<number | null>(null);
+  // The order type and the solver post of a swap row, read off the row on each render, so a solver answer that the
+  // settlement loop writes shows at once.
+  const swapRow = transaction?.type === 'swap' ? transaction : undefined;
+  const swapRowExtra: Partial<ISwapExtraInputs> | undefined = swapRow?.extraInputs;
+  const swapOrderType = swapRow === undefined ? undefined : swapOrderTypeOf(swapRow);
   // Smart Withdraw metadata (market, position owner, intent nonce, phase) for the details card.
   const [earnWithdraw, setEarnWithdraw] = useState<IEarnWithdrawExtraInputs | null>(null);
   // Smart Deposit (open-position) metadata for the details card.
@@ -1280,6 +1279,9 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
             paybackRetryErrorId={actions.paybackRetryErrorId}
             paybackRetryErrorDiagnostics={actions.paybackRetryErrorDiagnostics}
             onRetryPayback={actions.onRetryPayback}
+            orderType={swapOrderType}
+            solverPost={swapRowExtra?.solverPost}
+            solverRefusalReturnsFunds={swapRow !== undefined && swapSolverRefusalReturnsFunds(swapRow)}
           />
         ) : (
           <div className={cn('flex-1 flex min-w-0 flex-col', !command && 'overflow-y-auto overflow-x-hidden')}>

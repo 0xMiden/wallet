@@ -7,7 +7,6 @@ import { DetailCard, DetailRow } from 'components/ui/DetailCard';
 import { SectionHeader } from 'components/ui/SectionHeader';
 import { UsdAmount } from 'components/ui/TokenAmount';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
-import { formatPrivateAmount } from 'lib/markets/hooks';
 import { useTrackedPosition } from 'lib/miden/front/use-tracked-position';
 import { provenBadgeNetwork } from 'lib/miden-chain/effective-endpoints';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
@@ -27,7 +26,6 @@ type TokenDetailPositionProps = {
   decimals: number;
   symbol: string;
   quote: TokenPriceInfo | undefined;
-  hideBalances?: boolean;
 };
 
 /** Since-arrival profit and loss of the held amount, shown as a number only when this device's records explain it. */
@@ -38,8 +36,7 @@ export const TokenDetailPosition: FC<TokenDetailPositionProps> = ({
   held,
   decimals,
   symbol,
-  quote,
-  hideBalances = false
+  quote
 }) => {
   const { t } = useTranslation();
   const isBasket = quote?.kind === 'basket';
@@ -62,52 +59,40 @@ export const TokenDetailPosition: FC<TokenDetailPositionProps> = ({
       <SectionHeader size="2xl" tone="muted" className="px-0 pb-3">
         {t('tokenDetailPnlTitle')}
       </SectionHeader>
-      <DetailCard surface="outline">
+      <DetailCard>
         {pnl?.status === 'known' ? (
           <>
             <DetailRow label={t('tokenDetailPnlUnrealized')} data-testid="token-detail-pnl">
               <span
                 data-testid="token-detail-pnl-value"
                 className={classNames(
-                  hideBalances
-                    ? 'text-muted'
-                    : pnl.pnlMicro > 0n
-                      ? 'text-positive-tint-ink'
-                      : pnl.pnlMicro < 0n
-                        ? 'text-negative-tint-ink'
-                        : undefined
+                  pnl.pnlMicro > 0n
+                    ? 'text-positive-tint-ink'
+                    : pnl.pnlMicro < 0n
+                      ? 'text-negative-tint-ink'
+                      : undefined
                 )}
               >
-                {hideBalances ? (
-                  formatPrivateAmount('', true)
-                ) : (
-                  <>
-                    <UsdAmount
-                      amount={pnl.pnlMicro}
-                      decimals={MICRO_DECIMALS}
-                      renderText={text => (pnl.pnlMicro > 0n ? `+${text}` : text)}
-                    />
-                    {pnl.pnlBps !== undefined &&
-                      ` (${t('tokenDetailPnlPercent', { percent: signedPercent(pnl.pnlBps) })})`}
-                  </>
-                )}
+                <>
+                  <UsdAmount
+                    amount={pnl.pnlMicro}
+                    decimals={MICRO_DECIMALS}
+                    renderText={text => (pnl.pnlMicro > 0n ? `+${text}` : text)}
+                  />
+                  {pnl.pnlBps !== undefined &&
+                    ` (${t('tokenDetailPnlPercent', { percent: signedPercent(pnl.pnlBps) })})`}
+                </>
               </span>
             </DetailRow>
             <DetailRow label={t('tokenDetailPnlCost')} data-testid="token-detail-pnl-cost">
-              {hideBalances ? (
-                formatPrivateAmount('', true)
-              ) : (
-                <UsdAmount amount={pnl.costMicro} decimals={MICRO_DECIMALS} />
-              )}
+              <UsdAmount amount={pnl.costMicro} decimals={MICRO_DECIMALS} />
             </DetailRow>
             {pnl.averageCostMicro !== undefined && (
               <DetailRow label={t('tokenDetailPnlAverageCost')} data-testid="token-detail-pnl-average">
-                {hideBalances
-                  ? formatPrivateAmount('', true)
-                  : t('tokenDetailPnlAverageCostValue', {
-                      amount: formatUsdDisplay(pnl.averageCostMicro, { decimals: MICRO_DECIMALS }),
-                      symbol
-                    })}
+                {t('tokenDetailPnlAverageCostValue', {
+                  amount: formatUsdDisplay(pnl.averageCostMicro, { decimals: MICRO_DECIMALS }),
+                  symbol
+                })}
               </DetailRow>
             )}
           </>

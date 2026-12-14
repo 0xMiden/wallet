@@ -3787,10 +3787,11 @@ describe('generateTransaction - Guardian routing', () => {
         .mocked(captureDiagnosticLog)
         .mock.calls.map(([event, attributes]) => [event, attributes.step, attributes.outcome]);
 
-    const arrangeSwap = (apply?: Parameters<typeof makeClientApi>[1]) => {
+    const arrangeSwap = (apply?: Parameters<typeof makeClientApi>[1], noteType?: 'private' | 'public') => {
       const transaction = Object.assign(new Transaction('mtst1creator_qruqqypuyph', new Uint8Array()), {
         id: 'guardian-swap-diagnostics',
         type: 'swap',
+        ...(noteType === undefined ? {} : { noteType }),
         amount: 1000n,
         faucetId: '0xoffer',
         requestBytes: undefined,
@@ -3989,6 +3990,44 @@ describe('generateTransaction - Guardian routing', () => {
       expect(txStore[0]?.status).toBe(ITransactionStatus.Failed);
       expect(snapshotCrashDiagnostics(error)).toEqual({ proposalStep: 'swap_request_build' });
       expect(multisigService.createRebasedCustomProposal).not.toHaveBeenCalled();
+    });
+
+    // The solver gets a private order only from its note bytes, so a private order whose bytes cannot be read, or can
+    // never be posted, makes no proposal.
+    const swapOrderNoteOfSize = (size: number) => ({
+      recipient: () => ({ script: () => ({ root: () => NoteScript.pswap().root() }) }),
+      serialize: () => new Uint8Array(size)
+    });
+
+    it.each<[string, () => unknown[]]>([
+      ['has no readable order note', () => []],
+      ['has an order note longer than the solver accepts', () => [swapOrderNoteOfSize(4097)]]
+    ])('a Guardian private swap whose request %s creates no proposal', async (_label, notes) => {
+      const { run, multisigService } = arrangeSwap(undefined, 'private');
+      const built = { serialize: () => new Uint8Array([11, 12, 13]), expectedOutputOwnNotes: notes };
+      mockBuildPswapCreateRequest.mockReturnValue(built);
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        await run();
+      } finally {
+        warn.mockRestore();
+      }
+      expect(txStore[0]?.status).toBe(ITransactionStatus.Failed);
+      expect(multisigService.createRebasedCustomProposal).not.toHaveBeenCalled();
+      expect(multisigService.createCustomProposal).not.toHaveBeenCalled();
+      expect(txStore[0]?.requestBytes).toBeUndefined();
+    });
+
+    it('a Guardian public swap whose request has no readable order note still creates its proposal', async () => {
+      const { run, multisigService } = arrangeSwap(undefined, 'public');
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        await run();
+      } finally {
+        warn.mockRestore();
+      }
+      expect(multisigService.createRebasedCustomProposal).toHaveBeenCalledTimes(1);
+      expect(txStore[0]?.requestBytes).toBeDefined();
     });
 
     it('names a failed fee salt of a new swap request as the swap request build', async () => {

@@ -1,0 +1,65 @@
+use miden::core::sys
+use miden::core::crypto::hashes::poseidon2
+use miden::protocol::active_account
+use miden::protocol::active_note
+use miden::protocol::account_id
+use miden::protocol::tx
+use miden::standards::wallets::basic as basic_wallet
+
+const STORAGE_ADDR = 0
+const RECLAIM_HEIGHT_ADDR = 4
+const ARG_ADDR = 8
+
+#! Claimable Red Packet note script.
+#!
+#! Note storage layout (5 felts at STORAGE_ADDR..STORAGE_ADDR+5):
+#! - [0..3]: CLAIM_DIGEST = poseidon2::hash_elements(secret_word)
+#! - [4]:    reclaim_height (0 disables sender reclaim; > 0 allows sender reclaim when ref_block >= reclaim_height)
+#!
+#! Paths:
+#! 1. Sender reclaim: reclaim_height > 0 && ref_block >= reclaim_height && active_account::get_id == active_note::get_sender
+#! 2. Secret claim:   poseidon2::hash_elements(NOTE_ARG) == CLAIM_DIGEST
+#!
+#! Inputs:  [NOTE_ARG]
+#! Outputs: []
+@note_script
+pub proc main
+    # Save NOTE_ARG word at ARG_ADDR in LE element order [arg0, arg1, arg2, arg3].
+    mem_storew_le.ARG_ADDR dropw
+
+    # Load note storage into mem[STORAGE_ADDR..STORAGE_ADDR+5].
+    push.STORAGE_ADDR
+    exec.active_note::get_storage
+    # Stack: [num_items, dest_ptr]
+    push.5 assert_eq
+    drop
+
+    # Evaluate sender reclaim condition -> 1 if authorized, 0 otherwise.
+    mem_load.RECLAIM_HEIGHT_ADDR
+    dup neq.0
+    if.true
+        # Stack: [reclaim_height]
+        exec.tx::get_reference_block_number
+        # Stack: [ref_block, reclaim_height] -> swap -> [reclaim_height, ref_block] -> gte checks ref_block >= reclaim_height
+        swap gte
+        if.true
+            exec.active_account::get_id
+            exec.active_note::get_sender
+            exec.account_id::eq
+        else
+            push.0
+        end
+    end
+
+    # When not authorized for sender reclaim, verify poseidon2(NOTE_ARG) == storage[0..3].
+    eq.0
+    if.true
+        push.4 push.ARG_ADDR
+        exec.poseidon2::hash_elements
+        padw mem_loadw_le.STORAGE_ADDR
+        assert_eqw
+    end
+
+    exec.basic_wallet::move_note_assets_to_account
+    exec.sys::truncate_stack
+end

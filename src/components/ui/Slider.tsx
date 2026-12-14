@@ -76,7 +76,7 @@ export const Slider: FC<SliderProps> = ({
       </SliderPrimitive.Root>
 
       {presets && presets.length > 0 && (
-        <div className="flex items-center justify-between gap-1.5">
+        <div role="group" aria-label={ariaLabel} className="flex flex-wrap gap-1.5 border-t border-hairline pt-2">
           {presets.map(preset => {
             const bounded = Math.min(Math.max(preset, min), max);
             const active = clamped === bounded;
@@ -85,15 +85,18 @@ export const Slider: FC<SliderProps> = ({
                 key={preset}
                 type="button"
                 disabled={disabled}
+                aria-pressed={active}
                 onClick={() => {
                   if (disabled) return;
                   void hapticLight();
                   onChange(bounded);
                 }}
                 className={cn(
-                  'min-w-0 flex-1 rounded-full py-1 text-center text-badge tabular-nums outline-none transition-colors',
+                  'min-w-8 rounded-full border px-2 py-1 text-center text-badge tabular-nums outline-none transition-colors',
                   'focus-visible:ring-2 focus-visible:ring-accent-primary',
-                  active ? cn(accentClasses.tint, accentClasses.ink) : 'bg-fill text-muted hover:bg-fill-pressed'
+                  active
+                    ? cn(accentClasses.border, accentClasses.tint, accentClasses.ink)
+                    : 'border-hairline bg-page text-ink hover:bg-fill-pressed'
                 )}
               >
                 {formatPreset(preset)}

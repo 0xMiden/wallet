@@ -19,6 +19,12 @@ import { Account, getWasmOrThrow, Note, TransactionResult, type NoteQuery } from
 import { Buffer } from 'buffer';
 import { z } from 'zod';
 
+import type { BuiltCreateRedPacketResult } from 'lib/miden/claim-links/lifecycle';
+import type {
+  BuildClaimPacketCreateInput,
+  BuiltClaimPacketCreateWireResult,
+  IConsumeClaimPacketLink
+} from 'lib/miden/claim-links/types';
 import { TRANSACTION_STAGES } from 'lib/miden/db/types';
 import { ProofFreshnessUnknownError, StaleProofError } from 'lib/miden/guardian/proof-freshness';
 import { CalendarRecallReviewRequiredError } from 'lib/miden/helpers';
@@ -115,6 +121,7 @@ import {
 } from '../guardian/history-errors';
 import { guardianSummarySchema } from '../sdk/guardian-history';
 import { buildSignCallbackError, type SignCallbackReason } from '../transaction/sign-callback';
+import type { NoteType } from '../types';
 
 /**
  * Feature flag: route proxied methods through the offscreen document.
@@ -1104,6 +1111,8 @@ type OffscreenSwapDto = {
   faucetId: string;
   amount: string;
   delegateTransaction?: boolean;
+  /** The order note's type as the row keeps it; absent means public. */
+  noteType?: NoteType;
   extraInputs: { requestedFaucetId: string; requestedAmount: string; balanceScope?: string };
   swapFeeContext: OffscreenSwapFeeContextDto;
 };
@@ -1604,12 +1613,21 @@ export const midenClientProxy = {
     accountId: string,
     noteId: string,
     assertLive?: AssertLive,
-    { allowNodeNote = false }: PswapCancelRequestOptions = {}
+    { allowNodeNote = false, orderNoteBytes }: PswapCancelRequestOptions = {}
   ): Promise<Uint8Array> {
     if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) {
-      return (await getMidenClient()).buildPswapCancelRequest(accountId, noteId, assertLive, { allowNodeNote });
+      return (await getMidenClient()).buildPswapCancelRequest(accountId, noteId, assertLive, {
+        allowNodeNote,
+        ...(orderNoteBytes === undefined ? {} : { orderNoteBytes })
+      });
     }
-    const resultB64 = await this.call('buildPswapCancelRequest', [accountId, noteId, allowNodeNote], {
+    // The order note crosses as base64, like the request bytes that come back. A call without it keeps three
+    // arguments, so the message is the same as before private orders.
+    const args =
+      orderNoteBytes === undefined
+        ? [accountId, noteId, allowNodeNote]
+        : [accountId, noteId, allowNodeNote, bytesToB64(orderNoteBytes)];
+    const resultB64 = await this.call('buildPswapCancelRequest', args, {
       deadlineMs: allowNodeNote ? NODE_NOTE_CANCEL_DEADLINE_MS : READ_DEADLINE_MS
     });
     if (resultB64 == null) {
@@ -1641,6 +1659,47 @@ export const midenClientProxy = {
       throw new Error('buildPswapConsumeRequest: offscreen document returned no request bytes');
     }
     return b64ToBytes(resultB64);
+  },
+
+  async buildClaimPacketConsumeRequest(
+    accountId: string,
+    slots: readonly IConsumeClaimPacketLink[],
+    secretWordBytes32?: Uint8Array,
+    assertLive?: AssertLive
+  ): Promise<Uint8Array> {
+    if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) {
+      return (await getMidenClient()).buildClaimPacketConsumeRequest(accountId, slots, secretWordBytes32, assertLive);
+    }
+    const resultB64 = await this.call(
+      'buildClaimPacketConsumeRequest',
+      [accountId, JSON.stringify(slots), secretWordBytes32 ? bytesToB64(secretWordBytes32) : ''],
+      { deadlineMs: NODE_NOTE_CANCEL_DEADLINE_MS }
+    );
+    if (resultB64 == null) {
+      throw new Error('buildClaimPacketConsumeRequest: offscreen document returned no request bytes');
+    }
+    return b64ToBytes(resultB64);
+  },
+
+  async buildClaimPacketCreateRequest(
+    input: BuildClaimPacketCreateInput,
+    assertLive?: AssertLive
+  ): Promise<BuiltCreateRedPacketResult> {
+    if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) {
+      return (await getMidenClient()).buildClaimPacketCreateRequest(input, assertLive);
+    }
+    const resultB64 = await this.call('buildClaimPacketCreateRequest', [JSON.stringify(input)], {
+      deadlineMs: NODE_NOTE_CANCEL_DEADLINE_MS
+    });
+    if (resultB64 == null) {
+      throw new Error('buildClaimPacketCreateRequest: offscreen document returned no payload');
+    }
+    const wire = JSON.parse(new TextDecoder().decode(b64ToBytes(resultB64))) as BuiltClaimPacketCreateWireResult;
+    const { requestBytesB64, ...rest } = wire;
+    return {
+      ...rest,
+      requestBytes: b64ToBytes(requestBytesB64)
+    };
   },
 
   /**
@@ -2059,6 +2118,8 @@ export const midenClientProxy = {
       faucetId: transaction.faucetId,
       amount: transaction.amount.toString(),
       delegateTransaction: transaction.delegateTransaction,
+      // The ORDER note's type; the leaf refuses a value that is not a note type before it builds anything.
+      ...(transaction.noteType === undefined ? {} : { noteType: transaction.noteType }),
       extraInputs: {
         requestedFaucetId: transaction.extraInputs.requestedFaucetId,
         requestedAmount: transaction.extraInputs.requestedAmount.toString(),

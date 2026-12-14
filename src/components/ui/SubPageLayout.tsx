@@ -42,6 +42,8 @@ export const SubPageHeaderProvider: React.FC<{ value: SubPageHeaderConfig; child
 interface SubPageLayoutBaseProps extends SubPageHeaderConfig {
   /** A close button at the header's right, for a page that is dismissed rather than popped. */
   onClose?: () => void;
+  /** Disable the back action (header button and Command slot) while an action cannot be abandoned. */
+  backDisabled?: boolean;
   /** Optional title registered into CommandWorkbench's header when rendered inside Command mode. */
   commandTitle?: React.ReactNode;
   /** The page's sections, 20px apart. Optional: a page can be its header alone. */
@@ -114,6 +116,7 @@ export const SubPageLayout: React.FC<SubPageLayoutProps> = ({
   formId,
   formRef,
   onClose,
+  backDisabled = false,
   bodyClassName,
   'data-testid': dataTestId,
   ...header
@@ -122,8 +125,8 @@ export const SubPageLayout: React.FC<SubPageLayoutProps> = ({
   const command = useFlowPresentation() === 'command';
   const title = header.title ?? inherited.title;
   const subtitle = header.subtitle ?? inherited.subtitle;
-  const onBack = header.onBack ?? inherited.onBack;
-  useRegisterCommandFlowBack(onBack);
+  const resolvedOnBack = header.onBack ?? inherited.onBack;
+  useRegisterCommandFlowBack(backDisabled ? undefined : resolvedOnBack);
   useRegisterCommandFlowTitle(commandTitle);
   const pinnedFooter = useCommandWorkbenchSlots(
     command && footer ? (
@@ -152,12 +155,13 @@ export const SubPageLayout: React.FC<SubPageLayoutProps> = ({
       data-testid={dataTestId}
       className={cn('flex min-h-0 min-w-0 flex-1 flex-col', command ? 'bg-transparent' : 'bg-app-bg')}
     >
-      {!command && (title !== undefined || onBack || onClose) && (
+      {!command && (title !== undefined || resolvedOnBack || onClose) && (
         <PageHeader
           className="px-4"
           title={title}
           subtitle={subtitle}
-          onBack={onBack}
+          onBack={resolvedOnBack}
+          backDisabled={backDisabled}
           onClose={onClose}
           actions={headerActions}
           focusTitleOnMount={focusTitleOnMount}
@@ -209,6 +213,8 @@ export interface SubPageSectionProps {
    * off for a section whose content carries its own surface — that label stays the 13px one.
    */
   icon?: React.ReactNode;
+  /** Colours of the glyph's circle (`SectionHeader`'s `iconClassName`). */
+  iconClassName?: string;
   /** A `muted` paragraph under the label, above the section's content (`text-body`). */
   description?: React.ReactNode;
   /** `muted` secondary copy under the content, such as what a toggle above it does (`text-body-sm`). */
@@ -232,6 +238,7 @@ export const SubPageSection: React.FC<SubPageSectionProps> = ({
   titleAs,
   titleSize,
   icon,
+  iconClassName,
   description,
   footnote,
   children,
@@ -244,7 +251,13 @@ export const SubPageSection: React.FC<SubPageSectionProps> = ({
   return (
     <section data-testid={dataTestId} className={cn('flex flex-col', className)}>
       {title && (
-        <SectionHeader as={titleAs} size={icon ? 'lg' : titleSize} icon={icon} className={inset}>
+        <SectionHeader
+          as={titleAs}
+          size={icon ? 'lg' : titleSize}
+          icon={icon}
+          iconClassName={iconClassName}
+          className={inset}
+        >
           {title}
         </SectionHeader>
       )}

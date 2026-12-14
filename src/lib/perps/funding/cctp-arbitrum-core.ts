@@ -19,6 +19,7 @@ import { batchNonceOf, buildFeeCall, type BatchCall } from 'lib/evm-relay/batch'
 import { fetchRelayAccount, fetchRelayJob, fetchRelayQuote, submitRelay } from 'lib/evm-relay/client';
 import { RelayApiError } from 'lib/evm-relay/errors';
 import type { RelayAuthorization } from 'lib/evm-relay/types';
+import type { ITransactionStatus, MarketDepositVenue } from 'lib/miden/db/types';
 import { awaitWithAbort, throwIfAborted, withLinkedSignal, withPerpsMutex } from 'lib/perps/lock';
 import type { PerpsNonFundingLedgerUpdate } from 'lib/perps/types';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
@@ -32,6 +33,8 @@ import { buildDepositForBurnWithHookAndFeesArgs, buildExecutorBurnIntent, encode
 import { ERC20_APPROVE_ABI, TOKEN_MESSENGER_WITH_FEES_ABI } from 'lib/usdcx/protocol';
 import { midenAccountHexToXReserveRecipient, midenAccountRefToXReserveRecipient } from 'lib/usdcx/recipient';
 import { requireUsdcxFaucetId } from 'lib/usdcx/withdrawal';
+
+import { healMidenFailedDepositRow, isHyperCoreSubstage } from './reconciler-core';
 
 export const HYPERLIQUID_TESTNET_ARBITRUM_SEPOLIA_USDC2_CORE: Address = '0x1baAbB04529D43a73232B713C0FE471f7c7334d5';
 export const CIRCLE_ARBITRUM_SEPOLIA_USDC_CORE: Address = '0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d';
@@ -372,6 +375,7 @@ export interface BuildCctpArbitrumCoreOptions<
   ) => Promise<PerpsNonFundingLedgerUpdate[]>;
   transferStore: {
     listNonTerminalByBurner?: (accountId: string, burnerAddress: string) => Promise<TRow[]>;
+    getTransactionStatus?: (id: string) => Promise<ITransactionStatus | undefined>;
     add: (row: TRow) => Promise<void>;
     update: (id: string, patch: Partial<TRow>) => Promise<void>;
   };
@@ -497,7 +501,24 @@ export function buildCctpArbitrumAdapterCore<TRow extends CctpTransferRowBase, T
       signal
     );
     throwIfAborted(signal);
-    return rows;
+    const remaining: TRow[] = [];
+    for (const row of rows) {
+      const healed = await awaitWithAbort(
+        healMidenFailedDepositRow({
+          row,
+          getTransactionStatus: deps.transferStore.getTransactionStatus,
+          update: deps.transferStore.update,
+          now: getNow(),
+          clearSubstage: true,
+          signal
+        }),
+        signal
+      );
+      if (!healed) {
+        remaining.push(row);
+      }
+    }
+    return remaining;
   };
 
   const readRelayJob = (query: Parameters<typeof fetchRelayJob>[0], relay: RelayConfig, signal?: AbortSignal) => {
@@ -1096,8 +1117,10 @@ export function buildCctpArbitrumAdapterCore<TRow extends CctpTransferRowBase, T
       burnerAddress: Address;
       burnerActivated: boolean;
       amountUsd: string;
+      returnPath?: string;
     }) {
       const { cctp } = deps.assertValidConfig(input.snapshot);
+      const venue: MarketDepositVenue = deps.label === 'Predictions' ? 'predictions' : 'perps';
       const gross = new BigNumber(input.amountUsd);
       if (!gross.isFinite() || gross.lt(deps.minDepositUsd)) {
         throw new RangeError(`Minimum Arbitrum deposit is $${deps.minDepositUsd}`);
@@ -1121,6 +1144,9 @@ export function buildCctpArbitrumAdapterCore<TRow extends CctpTransferRowBase, T
           const totalFeeUsd = bridgeFeeUsd.plus(ARBITRUM_RELAY_ESTIMATE_FEE_USD);
           const now = getNow();
           const activationFee = input.burnerActivated ? 0 : deps.activationFeeUsd;
+          const expectedNetUsd = deps.formatDecimal(
+            BigNumber.max(0, new BigNumber(input.amountUsd).minus(totalFeeUsd).minus(activationFee))
+          );
           const suffix = Math.random().toString(36).slice(2, 8);
           const transferId = `${deps.depositIdPrefix}-${input.burnerIndex}-${now}-${suffix}`;
           const pendingRow = {
@@ -1133,9 +1159,7 @@ export function buildCctpArbitrumAdapterCore<TRow extends CctpTransferRowBase, T
             status: 'pending',
             amountUsd: deps.formatDecimal(input.amountUsd),
             feeUsd: deps.formatDecimal(totalFeeUsd),
-            expectedNetUsd: deps.formatDecimal(
-              BigNumber.max(0, new BigNumber(input.amountUsd).minus(totalFeeUsd).minus(activationFee))
-            ),
+            expectedNetUsd,
             createdAt: now,
             updatedAt: now
           } as TRow;
@@ -1155,7 +1179,17 @@ export function buildCctpArbitrumAdapterCore<TRow extends CctpTransferRowBase, T
                 maxAmount: feeEst.reserve.toString(),
                 scope: feeEst.scope
               },
-              signal
+              signal,
+              marketDeposit: {
+                venue,
+                transferId,
+                burnerIndex: input.burnerIndex,
+                burnerAddress: input.burnerAddress,
+                rail: 'usdcx-cctp',
+                amountUsd: deps.formatDecimal(input.amountUsd),
+                expectedNetUsd,
+                ...(input.returnPath ? { returnPath: input.returnPath } : {})
+              }
             });
           } catch (err) {
             await deps.markFailedBestEffort(transferId, err, getNow());
@@ -1245,53 +1279,65 @@ export function buildCctpArbitrumAdapterCore<TRow extends CctpTransferRowBase, T
     ) {
       const signal = opts?.signal;
       throwIfAborted(signal);
-      if (row.restoredFromBackup === true || row.status === 'restored') {
-        if (!isValidRelayJobId(row.externalId)) {
-          return { status: 'restored' } as TPoll;
+      const resolveNonCustomPoll = async (): Promise<TPoll> => {
+        if (row.restoredFromBackup === true || row.status === 'restored') {
+          if (!isValidRelayJobId(row.externalId)) {
+            return { status: 'restored' } as TPoll;
+          }
+          return pollRelayJobReadOnly(row.externalId, row, snapshot, 'restored', signal);
         }
-        return pollRelayJobReadOnly(row.externalId, row, snapshot, 'restored', signal);
-      }
-      const customSubstage = await deps.pollCustomSubstage?.(row, snapshot, opts);
-      if (customSubstage) {
-        return customSubstage;
-      }
-      const isRefund = row.direction === 'deposit' && row.errorMessage === CCTP_CLOSE_ONLY_REFUND_NOTE;
-      const successStatus = isRefund ? 'refunded' : 'completed';
-      if (isValidRelayJobId(row.externalId)) {
-        try {
-          const recovered = await pollRelayJobReadOnly(
-            row.externalId,
-            row,
-            snapshot,
-            'settling',
-            signal,
-            successStatus,
-            isRefund
-          );
-          if (recovered.status !== 'failed') {
-            return recovered;
-          }
-          const { cctp, relay, relayChain } = deps.assertValidConfig(snapshot);
-          const account = await readRelayAccount(
-            relayChain,
-            row.burnerAddress.toLowerCase() as Address,
-            [cctp.usdc],
-            relay,
-            signal
-          );
-          if ((account.balances[0]?.balance ?? 0n) < MIN_CCTP_BURN_UNITS) {
-            return recovered;
-          }
-        } catch (err) {
-          throwIfAborted(signal);
-          if (!isRelayNotFoundError(err)) {
-            throw err;
+        const customSubstage = await deps.pollCustomSubstage?.(row, snapshot, opts);
+        if (customSubstage) {
+          return customSubstage;
+        }
+        const isRefund = row.direction === 'deposit' && row.errorMessage === CCTP_CLOSE_ONLY_REFUND_NOTE;
+        const successStatus = isRefund ? 'refunded' : 'completed';
+        if (isValidRelayJobId(row.externalId)) {
+          try {
+            const recovered = await pollRelayJobReadOnly(
+              row.externalId,
+              row,
+              snapshot,
+              'settling',
+              signal,
+              successStatus,
+              isRefund
+            );
+            if (recovered.status !== 'failed') {
+              return recovered;
+            }
+            const { cctp, relay, relayChain } = deps.assertValidConfig(snapshot);
+            const account = await readRelayAccount(
+              relayChain,
+              row.burnerAddress.toLowerCase() as Address,
+              [cctp.usdc],
+              relay,
+              signal
+            );
+            if ((account.balances[0]?.balance ?? 0n) < MIN_CCTP_BURN_UNITS) {
+              return recovered;
+            }
+          } catch (err) {
+            throwIfAborted(signal);
+            if (!isRelayNotFoundError(err)) {
+              throw err;
+            }
           }
         }
+        const closeOnlyRefund = isRefund || (opts?.closeOnly === true && row.direction === 'deposit');
+        const mode = closeOnlyRefund ? 'withdraw' : row.direction;
+        return relayArbitrumBatch(row, snapshot, mode, closeOnlyRefund, signal);
+      };
+      const rawPoll = await resolveNonCustomPoll();
+      if (
+        rawPoll.clearSubstage &&
+        (rawPoll.status === 'failed' || rawPoll.status === 'refunded') &&
+        isHyperCoreSubstage(row.substage)
+      ) {
+        const { clearSubstage: _omit, ...rest } = rawPoll;
+        return rest as TPoll;
       }
-      const closeOnlyRefund = isRefund || (opts?.closeOnly === true && row.direction === 'deposit');
-      const mode = closeOnlyRefund ? 'withdraw' : row.direction;
-      return relayArbitrumBatch(row, snapshot, mode, closeOnlyRefund, signal);
+      return rawPoll;
     }
   };
 }

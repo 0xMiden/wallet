@@ -116,7 +116,6 @@ jest.mock('lib/remote-config/token-labels', () => ({
 jest.mock('lib/remote-config/use-feature-availability', () => ({ useBridgeConfigSnapshot: () => ({ config: null }) }));
 jest.mock('lib/ui/dialog', () => ({ useConfirm: () => jest.fn() }));
 jest.mock('lib/woozie', () => ({ navigate: jest.fn() }));
-jest.mock('./useCommandPrivacy', () => ({ useCommandPrivacy: () => [false, jest.fn()] }));
 
 beforeEach(() => {
   resetActivityHiddenNotes();

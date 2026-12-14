@@ -24,7 +24,7 @@ import { configKey } from 'lib/bridge/core/routes';
 import type { SubmissionChecks } from 'lib/bridge/core/submission';
 import { captureBridgeWalletScope, findAdmittedBridgeOperation, type BridgeOperationInput } from 'lib/bridge/operation';
 import { quoteXReserveWithdrawal, readXReserveWithdrawalQuote } from 'lib/bridge/providers/xreserve/withdrawal-quote';
-import type { IUsdcxNetworkFeeBudget } from 'lib/miden/db/types';
+import type { IMarketDepositExtraInputs, IUsdcxNetworkFeeBudget } from 'lib/miden/db/types';
 import {
   accountRefToSdk,
   getBech32AddressFromAccountId,
@@ -118,6 +118,7 @@ export async function initiateUsdcxBurn(args: {
   operation?: BridgeOperationInput;
   checks?: Pick<SubmissionChecks, 'readCurrent' | 'now'>;
   signal?: AbortSignal;
+  marketDeposit?: IMarketDepositExtraInputs;
 }): Promise<string> {
   const {
     senderPublicKey,
@@ -210,7 +211,7 @@ export async function initiateUsdcxBurn(args: {
   const built = buildUsdcxBurnRequest(senderPublicKey, amount, destinationAddress, domain);
   const faucetBech32 = getBech32AddressFromAccountId(accountRefToSdk(requireUsdcxFaucetId()));
   throwIfAborted(signal);
-  return initiateBridgedSendTransaction(
+  const argsToInitiate = [
     senderPublicKey,
     amount,
     faucetBech32,
@@ -226,12 +227,16 @@ export async function initiateUsdcxBurn(args: {
     {
       noteId: built.burnNoteId,
       destinationDomain: domain,
-      phase: 'pending',
+      phase: 'pending' as const,
       networkFeeBudget,
       sourceNetwork: originalScope.network
     },
     undefined,
     undefined,
     operation
-  );
+  ] as const;
+  if (args.marketDeposit !== undefined) {
+    return initiateBridgedSendTransaction(...argsToInitiate, undefined, args.marketDeposit);
+  }
+  return initiateBridgedSendTransaction(...argsToInitiate);
 }

@@ -5,7 +5,6 @@ import { useTranslation } from 'react-i18next';
 import { TokenLogo } from 'components/TokenLogo';
 import { AnimatedNumber, AssetListItem, Pill, Sparkline } from 'components/ui';
 import { TokenAmount, UsdAmount } from 'components/ui/TokenAmount';
-import { REDACTED_AMOUNT_TEXT } from 'lib/i18n/amount-display';
 import type { TokenBalanceData } from 'lib/miden/front';
 import { hasKnownScale } from 'lib/miden/metadata/scale';
 import { priceSymbolFor } from 'lib/miden/swap/tokens';
@@ -25,8 +24,6 @@ export interface AssetRowProps {
   onClick?: () => void;
   /** Draws the 1D sparkline (the default). Off, the row fetches none and gives its width to the name. */
   sparkline?: boolean;
-  /** Masks wallet-held quantities and fiat value under shared privacy mode while leaving market delta visible. */
-  hideBalances?: boolean;
   'data-testid'?: string;
 }
 
@@ -69,7 +66,6 @@ export const AssetRow: FC<AssetRowProps> = ({
   liveTokenPrices,
   onClick,
   sparkline = true,
-  hideBalances = false,
   'data-testid': dataTestId
 }) => {
   const { t } = useTranslation();
@@ -156,18 +152,14 @@ export const AssetRow: FC<AssetRowProps> = ({
       name={name}
       amount={
         scaleIsKnown ? (
-          hideBalances ? (
-            REDACTED_AMOUNT_TEXT
-          ) : (
-            <TokenAmount
-              amount={balance}
-              symbol={unit}
-              animated
-              rounding="down"
-              trimTrailingZeros={false}
-              minimumFractionDigits={2}
-            />
-          )
+          <TokenAmount
+            amount={balance}
+            symbol={unit}
+            animated
+            rounding="down"
+            trimTrailingZeros={false}
+            minimumFractionDigits={2}
+          />
         ) : (
           unit
         )
@@ -187,15 +179,7 @@ export const AssetRow: FC<AssetRowProps> = ({
           />
         ) : undefined
       }
-      price={
-        fiatValue !== undefined ? (
-          hideBalances ? (
-            REDACTED_AMOUNT_TEXT
-          ) : (
-            <UsdAmount amount={fiatValue} animated grouping={false} />
-          )
-        ) : undefined
-      }
+      price={fiatValue !== undefined ? <UsdAmount amount={fiatValue} animated grouping={false} /> : undefined}
       priceStatus={priceStatus}
       delta={
         move !== undefined && direction

@@ -15,6 +15,7 @@ export const ArcadeBanner: React.FC = () => {
       body={t('arcadeHomeDescription')}
       icon={IconName.Arcade}
       solidIcon
+      surface="chunky"
       actionLabel={t('arcadeExplore')}
       onClick={() => navigate(ARCADE_PATH)}
       data-testid="home-arcade-banner"

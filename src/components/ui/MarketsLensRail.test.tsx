@@ -190,6 +190,16 @@ describe('MarketsLensRail', () => {
 
       act(() => notifyResize());
       expect(cancel).not.toHaveBeenCalled();
+
+      // Sub-pixel center drift (0.75px, below the 1px slide scale threshold) must still re-center the slot.
+      bounds.mockImplementation(function (this: HTMLElement) {
+        if (this.getAttribute('data-testid') === 'markets-lens-spot') return new DOMRect(80.75, 0, 80, 44);
+        return new DOMRect(0, 0, 80, 44);
+      });
+      act(() => notifyResize());
+      const slot = screen.getByTestId('markets-lens-rail').querySelector('[aria-hidden="true"]') as HTMLElement;
+      expect(parseFloat(slot.style.left)).toBeCloseTo(80.75, 2);
+      expect(cancel).toHaveBeenCalled();
     } finally {
       width.mockRestore();
       height.mockRestore();

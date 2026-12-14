@@ -40,7 +40,7 @@ jobs:
         with:
           node-version: 22
       - name: Verify CLI kernel pin preparation
-        run: node --test scripts/install-pinned-miden-cli.test.cjs packages/native-prover/scripts/build-scripts.test.mjs packages/native-prover/scripts/verify-release-lock.test.mjs
+        run: node --test scripts/install-pinned-miden-cli.test.cjs packages/native-prover/scripts/build-scripts.test.mjs packages/native-prover/scripts/verify-release-lock.test.mjs scripts/ci-funds/build-data.test.mjs scripts/ci-funds/collect-runs.test.mjs scripts/ci-funds/fetch-published.test.mjs tools/ci-funds/static/app.test.mjs
       - name: Check native-prover miden-client pin
         run: |
           node scripts/check-native-prover-pin.mjs --self-test
@@ -217,6 +217,8 @@ jobs:
             node --test scripts/mainnet-swap-claim.test.mjs
           } | tee "$RUNNER_TEMP/wallet-swap-claim.tap"
           grep -Eq '^# tests [1-9][0-9]*$' "$RUNNER_TEMP/wallet-swap-claim.tap"
+          node --experimental-strip-types --test playwright/e2e/helpers/mainnet-markets-recording.test.mjs
+          node --test scripts/ci-funds/snapshot.test.mjs
           yarn lint:e2e
           E2E_NETWORK=mainnet yarn playwright test --config playwright.mainnet.config.ts --list --reporter list
 

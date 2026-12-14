@@ -43,6 +43,11 @@ export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElemen
   iconLeft?: React.ReactNode | IconName;
   iconRight?: React.ReactNode | IconName;
   isLoading?: boolean;
+  /**
+   * The brand `primary` as a chunky key: it stands on a darker orange edge and sinks onto it when
+   * pressed, like the chunky cards (Home's Deposit and Withdraw).
+   */
+  chunky?: boolean;
   /** Stacks button contents vertically with automatic height for multi-line CTAs. */
   multiline?: boolean;
   /** Optional E2E hook, forwarded to the root <button>. Set by specific callers. */
@@ -104,6 +109,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function 
     disabled,
     className,
     isLoading,
+    chunky = false,
     multiline = false,
     children,
     ...props
@@ -152,6 +158,8 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function 
         buttonVariants({ variant, size }),
         variant === ButtonVariant.Primary && ACCENT_CLASSES[accent].cta,
         variant === ButtonVariant.Launcher && 'max-w-none',
+        chunky &&
+          'shadow-chunky-accent transition-[translate,box-shadow] duration-150 ease-hover enabled:active:translate-y-0.5 enabled:active:shadow-chunky-accent-pressed disabled:shadow-none',
         multiline &&
           (size === 'sm'
             ? 'h-auto min-h-9 flex-col gap-y-0.5 py-1.5 text-center'

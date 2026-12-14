@@ -106,6 +106,14 @@ const DEFAULT_MIDEN_RECIPIENT = '0x537c15a622074e91188aa894456c52';
 /** Default reclaim minimum the allocator advertises (`midenMinReclaimBlocks`). */
 const DEFAULT_MIN_RECLAIM_BLOCKS = 100;
 
+export function allocatorRecipientResponse(midenRecipient = DEFAULT_MIDEN_RECIPIENT) {
+  return {
+    success: true,
+    midenP2IDRecipientAccountId: midenRecipient,
+    midenMinReclaimBlocks: DEFAULT_MIN_RECLAIM_BLOCKS
+  };
+}
+
 export interface AllocatorRequestLog {
   method: string;
   path: string;
@@ -411,11 +419,7 @@ export class FakeEpochAllocator {
       // the SDK's `getMidenCollateralConfig` reads: `midenP2IDRecipientAccountId`
       // (required — throws if absent) and `midenMinReclaimBlocks` (optional).
       if (method === 'GET' && path === '/miden-recipient') {
-        this.send(res, 200, {
-          success: true,
-          midenP2IDRecipientAccountId: this.midenRecipient,
-          midenMinReclaimBlocks: DEFAULT_MIN_RECLAIM_BLOCKS
-        });
+        this.send(res, 200, allocatorRecipientResponse(this.midenRecipient));
         return;
       }
 

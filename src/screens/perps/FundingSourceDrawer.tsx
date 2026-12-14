@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import type { Address } from 'viem';
 
 import { Icon, IconName } from 'app/icons/v2';
-import { Button, ButtonVariant, ErrorLine, Notice, Pill } from 'components/ui';
+import { Button, ButtonVariant, ErrorLine, Notice, Pill, WaveDots } from 'components/ui';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { PERPS_HYPERCORE_ACTIVATION_FEE_USD } from 'lib/perps/config';
 import type { PerpsExchangeClient } from 'lib/perps/exchange-client';
@@ -14,7 +14,7 @@ import type { PerpsInfoClient } from 'lib/perps/info-client';
 import { runTrackedPerpsTransfer } from 'lib/perps/use-perps-exposure-bootstrap';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from 'lib/ui/drawer';
-import { navigate } from 'lib/woozie';
+import { navigate, useLocation } from 'lib/woozie';
 
 import { formatNegativeUsd } from './formatters';
 import { usePerpsFundingQuote } from './usePerpsFundingQuote';
@@ -52,6 +52,8 @@ export const FundingSourceDrawer: FC<FundingSourceDrawerProps> = ({
   onFunded
 }) => {
   const { t } = useTranslation();
+  const { pathname } = useLocation();
+  const returnPath = pathname.startsWith('/perps/') && pathname !== '/perps/deposit' ? pathname : undefined;
   const [amountUsd, setAmountUsd] = useState(initialAmountUsd);
   const [prevOpen, setPrevOpen] = useState(open);
   const [prevInitialAmountUsd, setPrevInitialAmountUsd] = useState(initialAmountUsd);
@@ -81,8 +83,10 @@ export const FundingSourceDrawer: FC<FundingSourceDrawerProps> = ({
   const {
     requestKey,
     quote,
-    error: quoteError
-  } = usePerpsFundingQuote<'perpsFundingQuoteFailed'>({
+    error: quoteError,
+    quotePending,
+    retryQuote
+  } = usePerpsFundingQuote({
     enabled: open,
     adapter,
     accountPublicKey,
@@ -108,7 +112,6 @@ export const FundingSourceDrawer: FC<FundingSourceDrawerProps> = ({
         slippageBps
       });
     },
-    quoteErrorId: 'perpsFundingQuoteFailed',
     quoteErrorMessage: t('perpsFundingQuoteFailed')
   });
 
@@ -121,7 +124,7 @@ export const FundingSourceDrawer: FC<FundingSourceDrawerProps> = ({
     setSubmitting(true);
     setSubmitError(null);
     try {
-      await runTrackedPerpsTransfer(accountPublicKey, () =>
+      const result = await runTrackedPerpsTransfer(accountPublicKey, () =>
         adapter.executeDeposit({
           snapshot,
           accountPublicKey,
@@ -129,11 +132,15 @@ export const FundingSourceDrawer: FC<FundingSourceDrawerProps> = ({
           burnerAddress,
           burnerActivated,
           amountUsd: amountUsd.trim(),
-          slippageBps
+          slippageBps,
+          returnPath
         })
       );
       onFunded?.();
       onOpenChange(false);
+      if (result?.transfer?.midenTxId) {
+        navigate(`/generating-transaction/${encodeURIComponent(result.transfer.midenTxId)}`);
+      }
     } catch {
       setSubmitError({
         key: requestKey,
@@ -183,6 +190,7 @@ export const FundingSourceDrawer: FC<FundingSourceDrawerProps> = ({
             />
           </label>
 
+          {quotePending && <WaveDots label={t('calculatingQuote')} className="px-1 text-muted" />}
           {quote && (
             <div className="flex flex-col gap-1.5 rounded-2xl border border-hairline bg-fill p-3 text-body-sm tabular-nums">
               <div className="flex items-center justify-between">
@@ -207,11 +215,21 @@ export const FundingSourceDrawer: FC<FundingSourceDrawerProps> = ({
           )}
 
           <ErrorLine errorId={errorId}>{errorMsg}</ErrorLine>
+          {quoteError && !activeSubmitError && (
+            <Button
+              size="sm"
+              variant={ButtonVariant.Secondary}
+              title={t('retry')}
+              className="self-start"
+              onClick={retryQuote}
+            />
+          )}
 
           <Button
             accent="perps"
             title={t('perpsFundingConfirmCta', { amount: amountUsd || '0' })}
             isLoading={submitting}
+            aria-busy={submitting || quotePending || undefined}
             disabled={!adapter || !quote || submitting}
             data-testid="perps-quick-fund-submit"
             onClick={() => void handleDeposit()}

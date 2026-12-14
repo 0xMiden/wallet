@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import * as Dialog from '@radix-ui/react-dialog';
 import { useTranslation } from 'react-i18next';
@@ -9,10 +9,21 @@ import { useMarketsCatalog, useEnsurePublicMarketQuotes } from 'lib/markets/hook
 import { resolvePerpsChange24hPct, selectUnifiedSearchResults } from 'lib/markets/selectors';
 import { deltaTextToneClass, formatCentsOrDash, formatPriceOrDash, formatSignedDeltaPct } from 'lib/markets/sparkline';
 import { hapticSelection } from 'lib/mobile/haptics';
+import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
+import { selectRedPacketsEnabled, selectRewardsConfig } from 'lib/remote-config/values';
 import { navigate } from 'lib/woozie';
 
 import type { CommandAction } from './command-routes';
 import { COMMAND_ACTION_ICONS, COMMAND_DESTINATIONS } from './CommandDock';
+
+type PaletteAction = CommandAction | 'explore' | 'redPackets' | 'rewards';
+
+const PALETTE_DESTINATIONS: Record<PaletteAction, string> = {
+  ...COMMAND_DESTINATIONS,
+  explore: '/browser',
+  redPackets: '/red-packets',
+  rewards: '/rewards'
+};
 
 type PaletteEntry = {
   id: string;
@@ -44,34 +55,47 @@ function CommandPaletteContent({
 }): React.ReactElement {
   const { t } = useTranslation();
   const { spotRows, perpsMarkets, predictionMarkets, perpsAvailable, predictionsAvailable } = useMarketsCatalog();
+  const bridgeSnapshot = useBridgeConfigSnapshot({ load: false });
+  const rewardsEnabled = selectRewardsConfig(bridgeSnapshot)?.enabled !== false;
+  const redPacketsEnabled = selectRedPacketsEnabled(bridgeSnapshot);
   useEnsurePublicMarketQuotes({ needsPerps: open, needsPredictions: open });
   const [query, setQuery] = useState('');
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null | false>(null);
   const input = useRef<HTMLInputElement>(null);
   const activeOption = useRef<HTMLButtonElement>(null);
 
-  const labelForAction = (action: CommandAction | 'explore') => {
-    if (action === 'bridge') return t('commandBridge');
-    return t(action);
-  };
-
-  const navActions: readonly (readonly [CommandAction | 'explore', IconName])[] = useMemo(
-    () => [...COMMAND_ACTION_ICONS, ['explore', IconName.Explore] as const],
-    []
-  );
-
   const entries = useMemo<PaletteEntry[]>(() => {
+    const labelForAction = (action: PaletteAction) => {
+      if (action === 'bridge') return t('commandBridge');
+      if (action === 'predictions') return t('commandPredictions');
+      if (action === 'redPackets') return t('redPacketsTitle');
+      if (action === 'rewards') return t('rewardsTitle');
+      return t(action);
+    };
+    const navActions: readonly (readonly [PaletteAction, IconName])[] = [
+      ...COMMAND_ACTION_ICONS,
+      ...(perpsAvailable ? [['perps', IconName.Perps] as const] : []),
+      ...(predictionsAvailable ? [['predictions', IconName.Predictions] as const] : []),
+      ...(rewardsEnabled ? [['rewards', IconName.ProfileBadge] as const] : []),
+      ...(redPacketsEnabled ? [['redPackets', IconName.Send] as const] : []),
+      ['explore', IconName.Explore]
+    ];
     const q = query.trim().toLowerCase();
     const items: PaletteEntry[] = navActions
-      .filter(([action]) => labelForAction(action).toLowerCase().includes(q))
       .map(([action, icon]) => ({
         id: action,
         label: labelForAction(action),
         icon,
-        route: action === 'explore' ? '/browser' : COMMAND_DESTINATIONS[action]
-      }));
+        route: PALETTE_DESTINATIONS[action]
+      }))
+      .filter(
+        entry =>
+          entry.label.toLowerCase().includes(q) ||
+          (entry.id === 'predictions' && t('predictions').toLowerCase().includes(q))
+      );
 
     if (q.length > 0) {
+      items.sort((a, b) => Number(b.label.toLowerCase().startsWith(q)) - Number(a.label.toLowerCase().startsWith(q)));
       const search = selectUnifiedSearchResults(q, {
         spot: spotRows,
         perps: perpsMarkets,
@@ -122,14 +146,27 @@ function CommandPaletteContent({
     }
 
     return items;
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- labelForAction depends cleanly on t
-  }, [navActions, perpsAvailable, perpsMarkets, predictionMarkets, predictionsAvailable, query, spotRows, t]);
+  }, [
+    perpsAvailable,
+    perpsMarkets,
+    predictionMarkets,
+    predictionsAvailable,
+    query,
+    redPacketsEnabled,
+    rewardsEnabled,
+    spotRows,
+    t
+  ]);
 
   const selected = entries.findIndex(entry => entry.id === selectedId);
   const activeId = entries[selected]?.id;
   useLayoutEffect(() => {
     if (open && activeId !== undefined) activeOption.current?.scrollIntoView?.({ block: 'nearest' });
   }, [open, activeId, selected]);
+
+  useEffect(() => {
+    if (typeof selectedId === 'string' && selected === -1) setSelectedId(false);
+  }, [selected, selectedId]);
 
   const choose = (entry: PaletteEntry) => {
     hapticSelection();

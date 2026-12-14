@@ -35,13 +35,13 @@ import {
 import { GuardianHoldRetryError } from 'lib/miden/transaction/retry-refusal';
 import { GUARDIAN_PENDING_HOLD_SEC } from 'lib/miden/transaction/verdict-rules';
 import { initMobileBackHandler, registerMobileBackHandler } from 'lib/mobile/back-handler';
+import { _resetEdgeSwipeOwnershipForTest } from 'lib/mobile/useEdgeSwipeBack';
 import { paymentTracking } from 'lib/one-click/testing/payment-tracking';
 import { isMobile } from 'lib/platform';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { formatAmount } from 'lib/shared/format';
 import { findUsdcxDestinationTransaction } from 'lib/usdcx/destination-transaction';
 import { NO_EXPLORER_CHAIN } from 'lib/walletconnect/testing/chains';
-import { CommandOperation } from 'screens/command/CommandOperation';
 import { CommandWorkbench } from 'screens/command/CommandWorkbench';
 
 // Imported after the mocks so the module graph is wired to the stubs.
@@ -86,7 +86,6 @@ let mockMaxNetworkFee: string | undefined;
 let mockRow: Tx | undefined;
 let mockRowLoaded = true;
 let mockRowReadFailed = false;
-let mockCommandPrivacyHidden = false;
 const mockRowSubscriptionStart = jest.fn();
 let mockSettlementNotes: {
   settled: string[];
@@ -264,9 +263,6 @@ jest.mock('screens/generating-transaction/useTransactionRow', () => ({
     }, [id]);
     return { row: mockRow, loaded: mockRowLoaded, readFailed: mockRowReadFailed };
   }
-}));
-jest.mock('screens/command/useCommandPrivacy', () => ({
-  useCommandPrivacy: () => [mockCommandPrivacyHidden, jest.fn()]
 }));
 
 let mockPaybackState: { stuck: boolean; failedClaimId?: string; reason?: string } | null = null;
@@ -579,7 +575,6 @@ beforeEach(() => {
   mockRow = undefined;
   mockRowLoaded = true;
   mockRowReadFailed = false;
-  mockCommandPrivacyHidden = false;
   mockPaybackState = null;
   setMockSettlementNotes(settlementNotes([]));
   trackingStore().useSwapOrderTrackingStore.setState({ entries: {} });
@@ -721,38 +716,38 @@ describe('HistoryDetails', () => {
     {
       label: 'consume (plain receive)',
       type: 'consume',
-      expected: { bridgeClaim: false, inboundBridge: false, oneClick: false, from: 'secondary', to: 'account' }
+      expected: { bridgeClaim: false, inboundBridge: false, oneClick: false, from: 'secondary', to: 'none' }
     },
     {
       label: 'consume (epoch)',
       type: 'consume',
       bridgeInProvider: 'epoch',
-      expected: { bridgeClaim: false, inboundBridge: true, oneClick: false, from: 'none', to: 'account' }
+      expected: { bridgeClaim: false, inboundBridge: true, oneClick: false, from: 'none', to: 'none' }
     },
     {
       label: 'consume (agglayer)',
       type: 'consume',
       bridgeInProvider: 'agglayer',
-      expected: { bridgeClaim: false, inboundBridge: true, oneClick: false, from: 'none', to: 'account' }
+      expected: { bridgeClaim: false, inboundBridge: true, oneClick: false, from: 'none', to: 'none' }
     },
     {
       label: 'consume (usdcx)',
       type: 'consume',
       bridgeInProvider: 'usdcx',
-      expected: { bridgeClaim: false, inboundBridge: true, oneClick: false, from: 'none', to: 'account' }
+      expected: { bridgeClaim: false, inboundBridge: true, oneClick: false, from: 'none', to: 'none' }
     },
     {
       label: 'consume (near-intents with 1Click)',
       type: 'consume',
       bridgeInProvider: 'near-intents',
       hasOneClick: true,
-      expected: { bridgeClaim: false, inboundBridge: false, oneClick: true, from: 'none', to: 'account' }
+      expected: { bridgeClaim: false, inboundBridge: false, oneClick: true, from: 'none', to: 'none' }
     },
     {
       label: 'consume (near-intents without 1Click)',
       type: 'consume',
       bridgeInProvider: 'near-intents',
-      expected: { bridgeClaim: false, inboundBridge: false, oneClick: false, from: 'none', to: 'account' }
+      expected: { bridgeClaim: false, inboundBridge: false, oneClick: false, from: 'none', to: 'none' }
     },
     {
       label: 'execute',
@@ -800,38 +795,38 @@ describe('HistoryDetails', () => {
     {
       label: 'bridged-receive (legacy undefined provider)',
       type: 'bridged-receive',
-      expected: { bridgeClaim: false, inboundBridge: true, oneClick: false, from: 'none', to: 'account' }
+      expected: { bridgeClaim: false, inboundBridge: true, oneClick: false, from: 'none', to: 'none' }
     },
     {
       label: 'bridged-receive (epoch)',
       type: 'bridged-receive',
       bridgeInProvider: 'epoch',
-      expected: { bridgeClaim: false, inboundBridge: true, oneClick: false, from: 'none', to: 'account' }
+      expected: { bridgeClaim: false, inboundBridge: true, oneClick: false, from: 'none', to: 'none' }
     },
     {
       label: 'bridged-receive (agglayer)',
       type: 'bridged-receive',
       bridgeInProvider: 'agglayer',
-      expected: { bridgeClaim: false, inboundBridge: true, oneClick: false, from: 'none', to: 'account' }
+      expected: { bridgeClaim: false, inboundBridge: true, oneClick: false, from: 'none', to: 'none' }
     },
     {
       label: 'bridged-receive (usdcx)',
       type: 'bridged-receive',
       bridgeInProvider: 'usdcx',
-      expected: { bridgeClaim: false, inboundBridge: true, oneClick: false, from: 'none', to: 'account' }
+      expected: { bridgeClaim: false, inboundBridge: true, oneClick: false, from: 'none', to: 'none' }
     },
     {
       label: 'bridged-receive (near-intents with 1Click)',
       type: 'bridged-receive',
       bridgeInProvider: 'near-intents',
       hasOneClick: true,
-      expected: { bridgeClaim: false, inboundBridge: false, oneClick: true, from: 'none', to: 'account' }
+      expected: { bridgeClaim: false, inboundBridge: false, oneClick: true, from: 'none', to: 'none' }
     },
     {
       label: 'bridged-receive (near-intents without 1Click)',
       type: 'bridged-receive',
       bridgeInProvider: 'near-intents',
-      expected: { bridgeClaim: false, inboundBridge: false, oneClick: false, from: 'none', to: 'account' }
+      expected: { bridgeClaim: false, inboundBridge: false, oneClick: false, from: 'none', to: 'none' }
     },
     {
       label: 'earn-deposit',
@@ -980,22 +975,15 @@ describe('HistoryDetails', () => {
     expect(screen.getByTestId('status-pill')).toHaveAttribute('data-status', String(STATUS_COMPLETED));
   });
 
-  it('opens an original Command receipt with exactly one row subscription after privacy reveal', async () => {
+  it('opens an original Command receipt with exactly one row subscription', async () => {
     setMockRow(baseSendTx);
-    mockCommandPrivacyHidden = true;
-    const commandReceipt = () => (
+    render(
       <FlowPresentationProvider value="command">
         <CommandWorkbench route={{ kind: 'operation', id: 'tx-1' }} container={document.body}>
-          <CommandOperation>
-            <HistoryDetails transactionId="tx-1" />
-          </CommandOperation>
+          <HistoryDetails transactionId="tx-1" />
         </CommandWorkbench>
       </FlowPresentationProvider>
     );
-    const view = render(commandReceipt());
-    expect(mockRowSubscriptionStart).not.toHaveBeenCalled();
-    mockCommandPrivacyHidden = false;
-    view.rerender(commandReceipt());
     await flush();
     expect(screen.getByTestId('status-pill')).toHaveAttribute('data-status', String(STATUS_COMPLETED));
     expect(mockRowSubscriptionStart).toHaveBeenCalledTimes(1);
@@ -1007,9 +995,7 @@ describe('HistoryDetails', () => {
     render(
       <FlowPresentationProvider value="command">
         <CommandWorkbench route={{ kind: 'operation', id: 'missing-id' }} container={document.body}>
-          <CommandOperation>
-            <HistoryDetails transactionId="missing-id" />
-          </CommandOperation>
+          <HistoryDetails transactionId="missing-id" />
         </CommandWorkbench>
       </FlowPresentationProvider>
     );
@@ -2732,6 +2718,7 @@ describe('HistoryDetails', () => {
     });
 
     beforeEach(() => {
+      _resetEdgeSwipeOwnershipForTest();
       jest.mocked(isMobile).mockReturnValue(true);
       mockIOS = true;
       setMockRow({ ...baseSendTx });
@@ -2988,7 +2975,8 @@ describe('HistoryDetails', () => {
         'data-address',
         'acct-B'
       );
-      expect(rowByLabel('to')!.querySelector('[data-testid="address-chip"]')).toHaveAttribute('data-address', 'acct-A');
+      // A receive lands in the open account, so it shows no To row.
+      expect(rowByLabel('to')).toBeUndefined();
 
       // No external tx id row.
       expect(rowByLabel('txIdLabel')).toBeUndefined();
@@ -5464,7 +5452,7 @@ describe('HistoryDetails', () => {
       // From = the EVM source address (Sepolia link), to = our Miden account.
       const fromRow = rowByLabel('from');
       expect(fromRow?.textContent).toContain('0xffffffffffffffffffffffffffffffffffffffff');
-      expect(rowByLabel('to')?.textContent).toContain('you (Mine)');
+      expect(rowByLabel('to')).toBeUndefined();
 
       // Inbound bridge details card: Fast route, EVM tx hash, note still pending.
       expect(screen.getByText('fastRouteLabel')).toBeInTheDocument();
@@ -5726,7 +5714,7 @@ describe('HistoryDetails', () => {
         'href',
         'https://sepolia.etherscan.io/address/0xold-owner'
       );
-      expect(rowByLabel('to')?.textContent).toBe('you (Mine)');
+      expect(rowByLabel('to')).toBeUndefined();
       expect(rowByLabel('route')?.textContent).toBe('fastRouteLabel');
       expect(screen.getByText('0xold-evm-hash').closest('a')).toHaveAttribute(
         'href',

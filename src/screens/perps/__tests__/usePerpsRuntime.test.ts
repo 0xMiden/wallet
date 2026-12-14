@@ -3,9 +3,15 @@ import React from 'react';
 import { act, render, renderHook, waitFor } from '@testing-library/react';
 
 import { PageActiveContext } from 'app/layouts/page-active';
+import { ALERT_FILL_COALESCE_WINDOW_MS, ALERTS_STORE_STORAGE_KEY } from 'lib/alerts/constants';
+import { registerPlatformNotificationSink } from 'lib/alerts/dispatcher';
+import { flushAlertsPersistence, useAlertsStore } from 'lib/alerts/store';
+import { inStorageTurn } from 'lib/miden/front/storage';
 import { usePerpsStore } from 'lib/perps/store';
 import { resetFetchUserRoleRateLimiterForTests } from 'lib/perps/use-perps-exposure-bootstrap';
 import type { buildPerpsWsManager, PerpsWsManager } from 'lib/perps/ws-manager';
+import { HYPERLIQUID_FILL_PAGE_LIMIT, rewardsEngine } from 'lib/rewards/engine';
+import { invalidateRewardsLifecycle } from 'lib/rewards/store';
 import { storageCleared } from 'lib/storage-cleared';
 import { useWalletStore } from 'lib/store';
 
@@ -26,9 +32,18 @@ const mockBuildDefaultPerpsFundingAdapters = jest.fn();
 const mockEvaluateClearinghouse = jest.fn();
 const mockEvaluateFills = jest.fn();
 const mockMonitorReset = jest.fn();
-let capturedAlertNotify: ((payload: { idOffset: number; title: string; body: string; route: string }) => void) | null =
-  null;
+let capturedAlertNotify:
+  | ((payload: {
+      idOffset: number;
+      kind?: string;
+      title: string;
+      body: string;
+      route: string;
+      burnerAddress?: string;
+    }) => void)
+  | null = null;
 const mockShowPerpsAlertNotification = jest.fn();
+const mockShowMobileAlertNotification = jest.fn();
 const mockWsReset = jest.fn();
 type WsOptions = Parameters<typeof buildPerpsWsManager>[0];
 function createMockWsManager(subscribe: PerpsWsManager['subscribe'] = () => jest.fn()): PerpsWsManager {
@@ -44,6 +59,7 @@ function createMockWsManager(subscribe: PerpsWsManager['subscribe'] = () => jest
 }
 const mockBuildPerpsWsManager = jest.fn((_options: WsOptions) => createMockWsManager());
 let mockAccountPublicKey: string | null = 'mid1acct';
+let mockNetwork: 'mainnet' | 'testnet' = 'mainnet';
 
 function setMockAccountPublicKey(key: string | null): void {
   mockAccountPublicKey = key;
@@ -57,6 +73,11 @@ jest.mock('lib/miden/front', () => ({
     }
     return { publicKey: mockAccountPublicKey };
   }
+}));
+
+jest.mock('lib/miden-chain/effective-endpoints', () => ({
+  ...jest.requireActual('lib/miden-chain/effective-endpoints'),
+  getEffectiveNetworkName: () => mockNetwork
 }));
 
 let mockAvailabilityValue = {
@@ -118,9 +139,7 @@ jest.mock('lib/perps/funding/reconciler', () => ({
 }));
 
 jest.mock('lib/perps/alerts/monitor', () => ({
-  buildPerpsAlertMonitor: (deps: {
-    notify: (payload: { idOffset: number; title: string; body: string; route: string }) => void;
-  }) => {
+  buildPerpsAlertMonitor: (deps: { notify: NonNullable<typeof capturedAlertNotify> }) => {
     capturedAlertNotify = deps.notify;
     return {
       evaluateClearinghouse: mockEvaluateClearinghouse,
@@ -131,6 +150,7 @@ jest.mock('lib/perps/alerts/monitor', () => ({
 }));
 
 jest.mock('lib/mobile/native-notifications', () => ({
+  showMobileAlertNotification: (...args: unknown[]) => mockShowMobileAlertNotification(...args),
   showPerpsAlertNotification: (...args: unknown[]) => mockShowPerpsAlertNotification(...args)
 }));
 
@@ -187,6 +207,7 @@ describe('usePerpsRuntime', () => {
     mockReconcilePerpsTransfers.mockResolvedValue({ checked: 0, updated: 0 });
     mockBuildDefaultPerpsFundingAdapters.mockReturnValue([]);
     mockShowPerpsAlertNotification.mockResolvedValue(undefined);
+    mockShowMobileAlertNotification.mockResolvedValue(undefined);
     capturedAlertNotify = null;
     setMockAccountPublicKey('mid1acct');
     mockAvailabilityValue = {
@@ -254,6 +275,39 @@ describe('usePerpsRuntime', () => {
     }
   });
 
+  it('publishes a fresh disconnected feed after the last runtime unmounts', async () => {
+    const view = renderHook(() => usePerpsRuntime());
+    await waitFor(() => expect(mockBuildPerpsWsManager).toHaveBeenCalled());
+    const options = mockBuildPerpsWsManager.mock.calls[0]![0];
+    act(() => {
+      options.onStatusChange?.('connected');
+      options.onStaleChange?.(true);
+    });
+    expect(usePerpsStore.getState()).toMatchObject({ wsStatus: 'connected', feedStale: true });
+
+    view.unmount();
+
+    expect(usePerpsStore.getState()).toMatchObject({ wsStatus: 'disconnected', feedStale: false });
+  });
+
+  it('keeps the replacement runtime feed when the older socket reports or unmounts', async () => {
+    const older = renderHook(() => usePerpsRuntime());
+    const newer = renderHook(() => usePerpsRuntime());
+    await waitFor(() => expect(mockBuildPerpsWsManager).toHaveBeenCalledTimes(2));
+    const olderOptions = mockBuildPerpsWsManager.mock.calls[0]![0];
+    const newerOptions = mockBuildPerpsWsManager.mock.calls[1]![0];
+    act(() => {
+      newerOptions.onStatusChange?.('connected');
+      newerOptions.onStaleChange?.(false);
+      olderOptions.onStatusChange?.('disconnected');
+      olderOptions.onStaleChange?.(true);
+    });
+    older.unmount();
+
+    expect(usePerpsStore.getState()).toMatchObject({ wsStatus: 'connected', feedStale: false });
+    newer.unmount();
+  });
+
   it('hydrates snapshots for all listed burners after perpsListBurners resolves and refreshes on burner switch', async () => {
     renderHook(() => usePerpsRuntime());
 
@@ -296,15 +350,20 @@ describe('usePerpsRuntime', () => {
     expect(capturedAlertNotify).not.toBeNull();
     capturedAlertNotify!({
       idOffset: 101,
+      kind: 'liquidation-caution',
       title: 'Position health warning',
       body: 'Open Miden Wallet to review margin health.',
       route: '/perps'
     });
-    expect(mockShowPerpsAlertNotification).toHaveBeenCalledWith(
-      101,
-      'Position health warning',
-      'Open Miden Wallet to review margin health.',
-      '/perps'
+    await waitFor(() =>
+      expect(mockShowMobileAlertNotification).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: 'Position health warning',
+          body: 'Open Miden Wallet to review margin health.',
+          route: '/perps'
+        }),
+        expect.any(Function)
+      )
     );
   });
 
@@ -749,6 +808,128 @@ describe('usePerpsRuntime', () => {
     }
   });
 
+  it.each(['switches networks', 'stays on the same network'] as const)(
+    'only sends a buffered fill for its live network when the wallet %s',
+    async transition => {
+      jest.useFakeTimers();
+      const previousPreferences = useAlertsStore.getState().preferences;
+      const sink = jest.fn(async () => {});
+      registerPlatformNotificationSink(sink);
+      useAlertsStore.getState().setPreferences({
+        enabled: true,
+        categories: { ...previousPreferences.categories, perps: true },
+        quietHours: { ...previousPreferences.quietHours, enabled: false }
+      });
+      mockNetwork = 'testnet';
+      const bufferedBody = `${transition}: buffered fill`;
+      const view = renderHook(() => usePerpsRuntime());
+      try {
+        expect(capturedAlertNotify).toEqual(expect.any(Function));
+        act(() => {
+          const idOffset = transition === 'switches networks' ? 731 : 741;
+          const fill = {
+            kind: 'fill',
+            idOffset,
+            title: 'Test fill',
+            body: 'First fill',
+            route: '/perps/position/BTC'
+          };
+          capturedAlertNotify!(fill);
+          capturedAlertNotify!({ ...fill, idOffset: idOffset + 1, body: bufferedBody });
+        });
+        await waitFor(() => expect(sink).toHaveBeenCalledTimes(1));
+        sink.mockClear();
+
+        if (transition === 'switches networks') {
+          act(() => {
+            mockNetwork = 'mainnet';
+          });
+        }
+
+        await act(async () => {
+          await jest.advanceTimersByTimeAsync(ALERT_FILL_COALESCE_WINDOW_MS);
+        });
+
+        const shouldDeliver = transition === 'stays on the same network';
+        await waitFor(() => expect(sink).toHaveBeenCalledTimes(shouldDeliver ? 1 : 0));
+        const inbox = useAlertsStore.getState().inboxByScope['mid1acct:testnet'] ?? [];
+        const buffered = inbox.filter(item => item.detailedBody === bufferedBody);
+        const expected = shouldDeliver ? [['testnet', 'perps_fill']] : [];
+        expect(buffered.map(item => [item.network, item.kind])).toEqual(expected);
+      } finally {
+        view.unmount();
+        usePerpsStore.getState().resetOnLock();
+        registerPlatformNotificationSink(null);
+        useAlertsStore.getState().setPreferences(previousPreferences);
+        await flushAlertsPersistence();
+        mockNetwork = 'mainnet';
+        jest.useRealTimers();
+      }
+    }
+  );
+
+  it.each(['fill', 'liquidation-urgent'])(
+    'drops a Perps %s queued behind storage when the wallet changes network',
+    async kind => {
+      const previousPreferences = useAlertsStore.getState().preferences;
+      const sink = jest.fn(async () => {});
+      registerPlatformNotificationSink(sink);
+      useAlertsStore.getState().setPreferences({
+        enabled: true,
+        categories: { ...previousPreferences.categories, perps: true },
+        quietHours: { ...previousPreferences.quietHours, enabled: false }
+      });
+      mockNetwork = 'testnet';
+      const scope = 'mid1acct:testnet';
+      const body = `Queued ${kind}`;
+      const view = renderHook(() => usePerpsRuntime());
+      let enter!: () => void;
+      let release!: () => void;
+      const entered = new Promise<void>(resolve => {
+        enter = resolve;
+      });
+      const barrier = new Promise<void>(resolve => {
+        release = resolve;
+      });
+      const blocker = inStorageTurn(ALERTS_STORE_STORAGE_KEY, async () => {
+        enter();
+        await barrier;
+      });
+      try {
+        await entered;
+        expect(capturedAlertNotify).toEqual(expect.any(Function));
+        act(() => {
+          capturedAlertNotify!({
+            kind,
+            idOffset: 810,
+            title: 'Queued alert',
+            body,
+            route: '/perps/position/TEST'
+          });
+          mockNetwork = 'mainnet';
+        });
+        release();
+        await blocker;
+        await inStorageTurn(ALERTS_STORE_STORAGE_KEY, async () => undefined);
+        await inStorageTurn(ALERTS_STORE_STORAGE_KEY, async () => undefined);
+
+        expect(useAlertsStore.getState().inboxByScope[scope]?.some(item => item.detailedBody === body) ?? false).toBe(
+          false
+        );
+        expect(sink).not.toHaveBeenCalled();
+      } finally {
+        release();
+        await blocker;
+        view.unmount();
+        usePerpsStore.getState().resetOnLock();
+        registerPlatformNotificationSink(null);
+        useAlertsStore.getState().setPreferences(previousPreferences);
+        await flushAlertsPersistence();
+        mockNetwork = 'mainnet';
+      }
+    }
+  );
+
   it('ignores clearinghouse evaluations, fill polls, and late fill responses after alert session is disposed while mounted', async () => {
     let resolveInFlightFills!: (fills: unknown[]) => void;
     mockFetchUserFillsByTime.mockImplementationOnce(
@@ -1063,6 +1244,187 @@ describe('usePerpsRuntime', () => {
       expect(mockPerpsListBurners).toHaveBeenCalledWith('mid1acct');
     });
     unmount();
+  });
+
+  it('delivers each margin burner independently and suppresses another tick for the same burner', async () => {
+    const { inCurrentAlertsStorageTurn, useAlertsStore } = require('lib/alerts/store');
+    const { registerPlatformNotificationSink } = require('lib/alerts/dispatcher');
+    const sink = jest.fn();
+    registerPlatformNotificationSink(sink);
+    useAlertsStore.getState().reset();
+    useAlertsStore.setState({ hydrated: true });
+    const firstAddress = '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const otherAddress = '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+    const payload = {
+      kind: 'liquidation-urgent',
+      title: 'BTC margin warning',
+      body: 'Open the position',
+      route: '/perps/position/BTC'
+    };
+    try {
+      render(
+        React.createElement(
+          PerpsRuntimeProvider,
+          { active: true, skipTransferReconcile: true },
+          React.createElement('div', null)
+        )
+      );
+      await act(async () => {
+        capturedAlertNotify!({ ...payload, idOffset: 311, burnerAddress: firstAddress });
+        capturedAlertNotify!({ ...payload, idOffset: 312, burnerAddress: otherAddress });
+      });
+      await waitFor(() => expect(sink).toHaveBeenCalledTimes(2));
+      const deliveries = sink.mock.calls.map(([notification]) => notification);
+      expect(new Set(deliveries.map(notification => notification.notificationId)).size).toBe(2);
+      const dedupKeys = Object.keys(useAlertsStore.getState().dedupLedger);
+      expect(dedupKeys.filter(key => key.includes(firstAddress) || key.includes(otherAddress))).toHaveLength(2);
+      for (const notification of deliveries) {
+        const osPayload = JSON.stringify(notification).toLowerCase();
+        expect(osPayload).not.toContain(firstAddress);
+        expect(osPayload).not.toContain(otherAddress);
+      }
+
+      await act(async () => {
+        capturedAlertNotify!({
+          ...payload,
+          idOffset: 313,
+          burnerAddress: '0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+        });
+        await inCurrentAlertsStorageTurn(async () => undefined);
+      });
+      expect(sink).toHaveBeenCalledTimes(2);
+    } finally {
+      registerPlatformNotificationSink(null);
+      useAlertsStore.getState().reset();
+    }
+  });
+
+  it('shows the native margin fallback only for an accepted event when no platform sink is registered', async () => {
+    const { inCurrentAlertsStorageTurn, useAlertsStore } = require('lib/alerts/store');
+    const { registerPlatformNotificationSink } = require('lib/alerts/dispatcher');
+    registerPlatformNotificationSink(null);
+    useAlertsStore.getState().reset();
+    useAlertsStore.setState({ hydrated: true });
+    const payload = {
+      kind: 'liquidation-urgent',
+      title: 'ETH margin warning',
+      body: 'Open the position',
+      route: '/perps/position/ETH',
+      burnerAddress: '0xcccccccccccccccccccccccccccccccccccccccc'
+    };
+    try {
+      renderHook(() => usePerpsRuntime());
+      await act(async () => {
+        capturedAlertNotify!({ ...payload, idOffset: 321 });
+        capturedAlertNotify!({ ...payload, idOffset: 322 });
+        await inCurrentAlertsStorageTurn(async () => undefined);
+      });
+
+      await waitFor(() =>
+        expect(
+          mockShowMobileAlertNotification.mock.calls.length + mockShowPerpsAlertNotification.mock.calls.length
+        ).toBe(1)
+      );
+      expect(mockShowMobileAlertNotification).toHaveBeenCalledWith(
+        expect.objectContaining({
+          route: '/perps/position/ETH?action=add-margin',
+          alertId: expect.stringMatching(/^alrt_/)
+        }),
+        expect.any(Function)
+      );
+      expect(JSON.stringify(mockShowMobileAlertNotification.mock.calls).toLowerCase()).not.toContain(
+        payload.burnerAddress
+      );
+    } finally {
+      useAlertsStore.getState().reset();
+    }
+  });
+
+  it('coalesces multi-fill perps alerts inside the 4s coalescing window into a single summary notification', async () => {
+    jest.useFakeTimers();
+    try {
+      const { useAlertsStore } = require('lib/alerts/store');
+      const { registerPlatformNotificationSink } = require('lib/alerts/dispatcher');
+      const sink = jest.fn();
+      registerPlatformNotificationSink(sink);
+      useAlertsStore.setState({ hydrated: true });
+
+      const { unmount } = render(
+        React.createElement(
+          PerpsRuntimeProvider,
+          { active: true, skipTransferReconcile: true },
+          React.createElement('div', null)
+        )
+      );
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(capturedAlertNotify).not.toBeNull();
+
+      act(() => {
+        (capturedAlertNotify as any)({
+          idOffset: 1,
+          kind: 'fill',
+          title: 'BTC filled',
+          body: 'Bought 0.1 BTC',
+          route: '/perps/market/BTC'
+        });
+        (capturedAlertNotify as any)({
+          idOffset: 2,
+          kind: 'fill',
+          title: 'ETH filled',
+          body: 'Bought 1.0 ETH',
+          route: '/perps/market/ETH'
+        });
+        (capturedAlertNotify as any)({
+          idOffset: 3,
+          kind: 'fill',
+          title: 'SOL filled',
+          body: 'Bought 5.0 SOL',
+          route: '/perps/market/SOL'
+        });
+      });
+
+      // A leading fill, followed by one batched notification after the coalescing window.
+      await waitFor(() => expect(sink).toHaveBeenCalledTimes(1));
+
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(ALERT_FILL_COALESCE_WINDOW_MS);
+      });
+      await waitFor(() => expect(sink).toHaveBeenCalledTimes(2));
+      expect(sink.mock.calls[1]?.[0]?.body).toBe('Multiple orders filled.');
+      const inboxItems = Object.values(useAlertsStore.getState().inboxByScope).flat() as Array<{
+        detailedBody: string;
+      }>;
+      expect(inboxItems.some(item => item.detailedBody.includes('Bought 1.0 ETH'))).toBe(true);
+
+      registerPlatformNotificationSink(null);
+      mockShowPerpsAlertNotification.mockClear();
+      act(() => {
+        useAlertsStore.getState().setPreferences({ privacyMode: 'private' });
+        (capturedAlertNotify as any)({
+          idOffset: 4,
+          kind: 'fill',
+          title: 'BTC filled',
+          body: 'Bought 0.5 BTC',
+          route: '/perps/market/BTC'
+        });
+      });
+      await waitFor(() =>
+        expect(mockShowPerpsAlertNotification).toHaveBeenCalledWith(
+          4,
+          'Bread',
+          'An order was filled.',
+          '/perps/market/BTC'
+        )
+      );
+      expect(mockShowPerpsAlertNotification).toHaveBeenCalledTimes(1);
+      expect(sink).toHaveBeenCalledTimes(2);
+      unmount();
+    } finally {
+      registerPlatformNotificationSink(null);
+      jest.useRealTimers();
+    }
   });
 
   it('suppresses burner listing and reconcile timers in publicOnly mode and falls back when provider is inactive', async () => {
@@ -1775,6 +2137,281 @@ describe('usePerpsRuntime', () => {
       mockAvailabilityValue = prevAvailability;
       hydrateSpy.mockRestore();
       setCloseOnlySpy.mockRestore();
+    }
+  });
+
+  it('skips aborted snapshot requests and drops an in-flight result after abort', async () => {
+    const { result } = renderHook(() => usePerpsRuntime());
+    await waitFor(() => {
+      expect(usePerpsStore.getState().burnerSnapshots[0]?.accountValueUsd).toBe('250.00');
+    });
+
+    const releases: Array<(value: unknown) => void> = [];
+    mockFetchClearinghouseState.mockImplementation(
+      () =>
+        new Promise(resolve => {
+          releases.push(resolve);
+        })
+    );
+    const clearinghouse = (accountValue: string) => ({
+      marginSummary: { accountValue, totalNtlPos: '0', totalRawUsd: '0', totalMarginUsed: '0' },
+      crossMarginSummary: { accountValue: '0', totalNtlPos: '0', totalRawUsd: '0', totalMarginUsed: '0' },
+      crossMaintenanceMarginUsed: '0',
+      withdrawable: accountValue,
+      assetPositions: []
+    });
+
+    const oldSignal = new AbortController();
+    const oldRefresh = result.current.refreshSnapshot(0, oldSignal.signal);
+    await waitFor(() => expect(releases).toHaveLength(1));
+    oldSignal.abort();
+    releases[0]!(clearinghouse('999'));
+    await oldRefresh;
+    expect(usePerpsStore.getState().burnerSnapshots[0]?.accountValueUsd).toBe('250.00');
+
+    const skippedRefresh = result.current.refreshSnapshot(0, oldSignal.signal);
+    expect(releases).toHaveLength(1);
+    await skippedRefresh;
+  });
+
+  it('replays stopped perps fills once per venue and does not advance rewards on an empty poll', async () => {
+    jest.useFakeTimers();
+    const address = '0x1111111111111111111111111111111111111111';
+    const at = Date.now() + 20_000;
+    const fill = (tid: number, time = at) => ({
+      coin: 'BTC',
+      px: '1',
+      sz: '1',
+      side: 'B' as const,
+      time,
+      startPosition: '0',
+      dir: 'Open Long',
+      closedPnl: '0',
+      hash: `0x${tid}`,
+      oid: tid,
+      crossed: true,
+      fee: '0',
+      tid
+    });
+    let accept = false;
+    const accepted: string[] = [];
+    const ingestSpy = jest.spyOn(rewardsEngine, 'ingestPerpsSnapshot').mockImplementation(input => {
+      const pairs = input.fills.map(item => ({ tid: item.tid, oid: item.oid }));
+      if (!accept) {
+        return { accepted: false, acceptedFillPairs: [], unacceptedFillPairs: pairs, settlementCandidates: [] };
+      }
+      accepted.push(...pairs.map(pair => `${pair.tid}:${pair.oid}`));
+      return { accepted: true, acceptedFillPairs: pairs, unacceptedFillPairs: [], settlementCandidates: [] };
+    });
+    let round = 0;
+    mockFetchUserFillsByTime.mockImplementation(async () => {
+      round += 1;
+      if (round === 1) return [fill(1)];
+      if (round === 2) return [fill(2)];
+      return [];
+    });
+    try {
+      renderHook(() => usePerpsRuntime());
+      await waitFor(() => expect(ingestSpy).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(15_000);
+      });
+      await waitFor(() => expect(ingestSpy).toHaveBeenCalledTimes(2));
+      accept = true;
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(15_000);
+      });
+      await waitFor(() => expect(accepted).toEqual(['1:1', '2:2']));
+      const callsAfterAccept = ingestSpy.mock.calls.length;
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(15_000);
+      });
+      expect(ingestSpy).toHaveBeenCalledTimes(callsAfterAccept);
+      const rewardsStarts = mockFetchUserFillsByTime.mock.calls.map(call => call[1]);
+      expect(rewardsStarts.at(-1)).toBe(at);
+
+      invalidateRewardsLifecycle();
+      accepted.length = 0;
+      mockFetchUserFillsByTime.mockImplementation(async (_address, start) => (start === 0 ? [fill(1), fill(2)] : []));
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(15_000);
+      });
+      expect(mockFetchUserFillsByTime).toHaveBeenLastCalledWith(address, 0);
+      expect(accepted).toEqual(['1:1', '2:2']);
+
+      const overflow = Array.from({ length: HYPERLIQUID_FILL_PAGE_LIMIT + 1 }, (_, index) =>
+        fill(index + 20, at + index + 1)
+      );
+      const retained = overflow.slice(0, HYPERLIQUID_FILL_PAGE_LIMIT);
+      const callsBeforeOverflow = ingestSpy.mock.calls.length;
+      accept = false;
+      accepted.length = 0;
+      mockFetchUserFillsByTime.mockImplementation(async (_address, start) => (start === at ? overflow : []));
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(15_000);
+      });
+      expect(mockFetchUserFillsByTime).toHaveBeenLastCalledWith(address, at);
+      expect(ingestSpy).toHaveBeenCalledTimes(callsBeforeOverflow + 1);
+      expect(ingestSpy).toHaveBeenLastCalledWith(expect.objectContaining({ fills: retained }));
+      expect(accepted).toEqual([]);
+
+      accept = true;
+      mockFetchUserFillsByTime.mockResolvedValue([]);
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(15_000);
+      });
+      expect(mockFetchUserFillsByTime).toHaveBeenLastCalledWith(address, retained[0]!.time);
+      expect(ingestSpy).toHaveBeenCalledTimes(callsBeforeOverflow + 2);
+      expect(ingestSpy).toHaveBeenLastCalledWith(expect.objectContaining({ fills: retained }));
+      expect(accepted).toEqual(retained.map(({ tid, oid }) => `${tid}:${oid}`));
+
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(15_000);
+      });
+      expect(mockFetchUserFillsByTime).toHaveBeenLastCalledWith(address, retained.at(-1)!.time);
+      expect(ingestSpy).toHaveBeenCalledTimes(callsBeforeOverflow + 2);
+    } finally {
+      ingestSpy.mockRestore();
+      jest.useRealTimers();
+    }
+  });
+
+  it('does not ingest the previous venue fills or reuse its rewards cursor after an endpoint switch', async () => {
+    jest.useFakeTimers();
+    const at = Date.now() + 30_000;
+    const oldFill = {
+      coin: 'BTC',
+      px: '1',
+      sz: '1',
+      side: 'B' as const,
+      time: at,
+      startPosition: '0',
+      dir: 'Open Long',
+      closedPnl: '0',
+      hash: '0xold',
+      oid: 1,
+      crossed: true,
+      fee: '0',
+      tid: 1
+    };
+    const older = { ...oldFill, time: 25, hash: '0xolder', tid: 8, oid: 8 };
+    const ingestSpy = jest.spyOn(rewardsEngine, 'ingestPerpsSnapshot').mockImplementation(input => ({
+      accepted: true,
+      acceptedFillPairs: input.fills.map(item => ({ tid: item.tid, oid: item.oid })),
+      unacceptedFillPairs: [],
+      settlementCandidates: []
+    }));
+    const releases: Array<{ start: number; resolve: (fills: unknown) => void }> = [];
+    mockFetchUserFillsByTime.mockResolvedValueOnce([oldFill]);
+    try {
+      const hook = renderHook(() => usePerpsRuntime());
+      await waitFor(() => expect(ingestSpy).toHaveBeenCalledTimes(1));
+      mockFetchUserFillsByTime.mockImplementation(
+        (_address: string, start: number) =>
+          new Promise(resolve => {
+            releases.push({ start, resolve });
+          })
+      );
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(15_000);
+      });
+      await waitFor(() => expect(releases.length).toBeGreaterThan(0));
+      const callsBeforeSwitch = mockFetchUserFillsByTime.mock.calls.length;
+      const releasesBeforeSwitch = releases.length;
+      mockAvailabilityValue = {
+        ...mockAvailabilityValue,
+        snapshot: {
+          ...mockAvailabilityValue.snapshot,
+          perps: { ...mockAvailabilityValue.snapshot.perps, apiUrl: 'https://api.other' }
+        }
+      };
+      hook.rerender();
+      await waitFor(() => expect(releases.length).toBeGreaterThan(releasesBeforeSwitch));
+      expect(mockFetchUserFillsByTime.mock.calls.slice(callsBeforeSwitch).some(call => call[1] === at)).toBe(false);
+      await act(async () => {
+        releases[releasesBeforeSwitch]?.resolve([]);
+        await Promise.resolve();
+      });
+      await waitFor(() => expect(releases.some(entry => entry.start === 0)).toBe(true));
+      const ingestsBeforeOld = ingestSpy.mock.calls.length;
+      await act(async () => {
+        releases[0]?.resolve([oldFill]);
+        await Promise.resolve();
+      });
+      expect(ingestSpy).toHaveBeenCalledTimes(ingestsBeforeOld);
+      const backfill = releases.find(entry => entry.start === 0);
+      await act(async () => {
+        backfill?.resolve([older]);
+        await Promise.resolve();
+      });
+      await waitFor(() =>
+        expect(ingestSpy.mock.calls.some(call => call[0].fills.some(fill => fill.tid === 8))).toBe(true)
+      );
+      expect(ingestSpy.mock.calls.filter(call => call[0].fills.some(fill => fill.hash === '0xold'))).toHaveLength(1);
+      hook.unmount();
+    } finally {
+      ingestSpy.mockRestore();
+      jest.useRealTimers();
+    }
+  });
+
+  it('credits one shared timestamp per tid and oid and still advances the alert cursor', async () => {
+    jest.useFakeTimers();
+    const address = '0x1111111111111111111111111111111111111111';
+    const at = Date.now() + 40_000;
+    const fill = (tid: number) => ({
+      coin: 'BTC',
+      px: '1',
+      sz: '1',
+      side: 'B' as const,
+      time: at,
+      startPosition: '0',
+      dir: 'Open Long',
+      closedPnl: '0',
+      hash: `0x${tid}`,
+      oid: tid + 3,
+      crossed: true,
+      fee: '0',
+      tid
+    });
+    const ingestSpy = jest.spyOn(rewardsEngine, 'ingestPerpsSnapshot').mockImplementation(input => ({
+      accepted: !input.fills.some(item => item.tid === 3),
+      acceptedFillPairs: input.fills.filter(item => item.tid !== 3).map(item => ({ tid: item.tid, oid: item.oid })),
+      unacceptedFillPairs: input.fills.filter(item => item.tid === 3).map(item => ({ tid: item.tid, oid: item.oid })),
+      settlementCandidates: []
+    }));
+    mockFetchUserFillsByTime.mockImplementation(async (_address: string, start: number) => {
+      if (start > at) return [];
+      if (start === at) return [fill(1), fill(2)];
+      return [fill(1)];
+    });
+    try {
+      renderHook(() => usePerpsRuntime());
+      await waitFor(() => expect(ingestSpy).toHaveBeenCalledTimes(1));
+      expect(ingestSpy.mock.calls[0]?.[0].fills.map(item => item.tid)).toEqual([1]);
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(15_000);
+      });
+      await waitFor(() =>
+        expect(ingestSpy.mock.calls.some(call => call[0].fills.some(item => item.tid === 2))).toBe(true)
+      );
+      expect(mockFetchUserFillsByTime).toHaveBeenCalledWith(address, at + 1);
+      expect(mockFetchUserFillsByTime).toHaveBeenCalledWith(address, at);
+      const creditedTwice = ingestSpy.mock.calls.filter(call => call[0].fills.some(item => item.tid === 2));
+      expect(creditedTwice).toHaveLength(1);
+
+      mockFetchUserFillsByTime.mockImplementation(async (_address: string, start: number) =>
+        start === at ? [fill(3)] : []
+      );
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(15_000);
+      });
+      await waitFor(() => expect(ingestSpy.mock.calls.at(-1)?.[0].fills.some(item => item.tid === 3)).toBe(true));
+      const starts = mockFetchUserFillsByTime.mock.calls.map(call => call[1]);
+      expect(starts.at(-1)).toBe(at);
+    } finally {
+      ingestSpy.mockRestore();
+      jest.useRealTimers();
     }
   });
 });

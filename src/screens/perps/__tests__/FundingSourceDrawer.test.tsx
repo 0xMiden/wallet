@@ -13,7 +13,11 @@ jest.mock('react-i18next', () => ({
     t: (key: string, vars?: Record<string, unknown>) => (vars ? `${key}:${JSON.stringify(vars)}` : key)
   })
 }));
-jest.mock('lib/woozie', () => ({ navigate: jest.fn() }));
+let mockPathname = '/perps/market/BTC';
+jest.mock('lib/woozie', () => ({
+  navigate: jest.fn(),
+  useLocation: () => ({ pathname: mockPathname })
+}));
 jest.mock('lib/ui/drawer', () => ({
   Drawer: ({ open, children }: { open?: boolean; children: React.ReactNode }) => (open ? <div>{children}</div> : null),
   DrawerContent: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
@@ -58,6 +62,7 @@ const baseRuntimeProps = {
 describe('FundingSourceDrawer', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockPathname = '/perps/market/BTC';
     mockAdapter.isAvailable.mockReturnValue(true);
     mockAdapter.quoteDeposit.mockResolvedValue({
       rail: 'near-intents',
@@ -119,13 +124,40 @@ describe('FundingSourceDrawer', () => {
     expect(activeWhenOnFundedCalled).toBe(true);
   });
 
-  it('displays quote failures via ErrorLine', async () => {
-    mockAdapter.quoteDeposit.mockRejectedValueOnce(new Error('quote timeout'));
+  it('retries a failed quick-fund quote without changing the amount or submitting a deposit', async () => {
     render(<FundingSourceDrawer {...baseRuntimeProps} />);
+    const amount = screen.getByTestId('perps-quick-fund-amount');
+    const submit = screen.getByTestId('perps-quick-fund-submit');
+    await waitFor(() => expect(submit).toBeEnabled());
+    mockAdapter.quoteDeposit.mockClear();
 
-    await waitFor(() => {
-      expect(screen.getByRole('alert')).toHaveTextContent('perpsFundingQuoteFailed');
+    const fetchQuote = mockAdapter.quoteDeposit.getMockImplementation()!;
+    let finishQuote!: () => void;
+    mockAdapter.quoteDeposit.mockRejectedValueOnce(new Error('quote timeout')).mockImplementationOnce(async () => {
+      await new Promise<void>(resolve => {
+        finishQuote = resolve;
+      });
+      return fetchQuote();
     });
+    fireEvent.change(amount, { target: { value: '37' } });
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('perpsFundingQuoteFailed');
+    expect(submit).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'retry' }));
+
+    expect(amount).toHaveValue('37');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByRole('status', { name: 'calculatingQuote' })).toBeVisible();
+    expect(submit).toBeDisabled();
+    expect(submit).toHaveAttribute('aria-busy', 'true');
+    await act(async () => finishQuote());
+
+    expect(screen.queryByRole('status', { name: 'calculatingQuote' })).not.toBeInTheDocument();
+    expect(submit).toBeEnabled();
+    expect(submit).not.toHaveAttribute('aria-busy');
+    expect(mockAdapter.quoteDeposit).toHaveBeenCalledTimes(2);
+    expect(mockAdapter.quoteDeposit).toHaveBeenLastCalledWith(expect.objectContaining({ amountUsd: '37' }));
+    expect(mockAdapter.executeDeposit).not.toHaveBeenCalled();
   });
 
   it('synchronously disables Submit while re-quoting after amount/burner/snapshot edits and avoids re-quoting unchanged snapshot wrappers (C-69)', async () => {
@@ -305,5 +337,72 @@ describe('FundingSourceDrawer', () => {
     fireEvent.change(screen.getByTestId('perps-quick-fund-amount'), { target: { value: '65' } });
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     await waitFor(() => expect(typeof resolveQuote6).toBe('function'));
+  });
+
+  it('navigates to /generating-transaction/:txId with safe returnPath when executeDeposit returns midenTxId', async () => {
+    const { navigate } = jest.requireMock('lib/woozie') as { navigate: jest.Mock };
+    mockAdapter.executeDeposit.mockResolvedValueOnce({
+      transfer: {
+        id: 'tx-nav-1',
+        accountId: 'mid1acct',
+        burnerIndex: 0,
+        burnerAddress: '0x1111111111111111111111111111111111111111',
+        direction: 'deposit',
+        rail: 'near-intents',
+        status: 'submitted',
+        amountUsd: '50',
+        feeUsd: '0.25',
+        expectedNetUsd: '48.75',
+        midenTxId: 'miden/tx-1',
+        createdAt: 1,
+        updatedAt: 1
+      }
+    });
+
+    const onOpenChange = jest.fn();
+    const first = render(<FundingSourceDrawer {...baseRuntimeProps} onOpenChange={onOpenChange} />);
+    await waitFor(() => expect(screen.getByTestId('perps-quick-fund-submit')).toBeEnabled());
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('perps-quick-fund-submit'));
+    });
+
+    await waitFor(() => {
+      expect(mockAdapter.executeDeposit).toHaveBeenCalledWith(
+        expect.objectContaining({ returnPath: '/perps/market/BTC' })
+      );
+      expect(onOpenChange).toHaveBeenCalledWith(false);
+      expect(navigate).toHaveBeenCalledWith('/generating-transaction/miden%2Ftx-1');
+    });
+    first.unmount();
+
+    jest.clearAllMocks();
+    mockPathname = '/perps/deposit';
+    mockAdapter.executeDeposit.mockResolvedValueOnce({
+      transfer: {
+        id: 'tx-nav-2',
+        accountId: 'mid1acct',
+        burnerIndex: 0,
+        burnerAddress: '0x1111111111111111111111111111111111111111',
+        direction: 'deposit',
+        rail: 'near-intents',
+        status: 'submitted',
+        amountUsd: '50',
+        feeUsd: '0.25',
+        expectedNetUsd: '48.75',
+        midenTxId: 'miden-tx-2',
+        createdAt: 1,
+        updatedAt: 1
+      }
+    });
+    const second = render(<FundingSourceDrawer {...baseRuntimeProps} onOpenChange={onOpenChange} />);
+    await waitFor(() => expect(second.getByTestId('perps-quick-fund-submit')).toBeEnabled());
+    await act(async () => {
+      fireEvent.click(second.getByTestId('perps-quick-fund-submit'));
+    });
+    await waitFor(() => {
+      expect(mockAdapter.executeDeposit).toHaveBeenCalledWith(expect.objectContaining({ returnPath: undefined }));
+      expect(navigate).toHaveBeenCalledWith('/generating-transaction/miden-tx-2');
+    });
   });
 });

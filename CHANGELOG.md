@@ -1,14 +1,66 @@
 # Changelog
 
-## 1.19.2 (TBD)
+## 1.19.5 (TBD)
 
-- [FEAT][all] Unify Pulse, Spot, Perps, and Prediction Markets into the Markets tab with shared watchlist persistence, Cmd+K cross-venue search, privacy balance redaction, and remote kill-switch and geo-eligibility gating. Perps charts update live while preserving the viewport.
+- [FEAT][all] The deposit relay service relays only the bridge-in calls to Miden: call rules (the targets, the function selector and fixed bytes of the calldata) for each chain of the testnet and mainnet wallet-config documents are in the Worker source, the optional `allowedCalls` of `RELAY_CONFIG` replaces them, and a served chain without rules relays no call.
+- [CHANGE][all] December polish: headings in Allo; the balance card lit from the top-left, with its footer in the card's own type; glossy white outlined cards for Home's Deposit and Withdraw, the Arcade banner, Receive's Share and Cross-chain, and the Arcade featured game (art card, one Details row, glossy quick actions); Settings group and Deposit/Withdraw icons as white glyphs on tinted circles; the extension unlock screen opens on the welcome illustration with "Welcome back!", a pill password field that turns white with a grey outline when selected, and an Unlock with a thin edge that sits flat while disabled; bottom sheets open without overshoot and close on an ease-out, and a selected choice row is a rounded tile with room around its content; the Cryptography page centres the current signature scheme under its art, with an (i) beside "Signature scheme" that explains what one is, and the scheme picker's Falcon card is the painted falcon on a watercolour wash in a pastel picked at random each time it opens; the Accounts sheet adds a Card Design picker (Blank, Etched, Brushed, Frosted, Logo; Etched by default) under Card Color, both picked by a ring, with the colours at an even gap and each design named; the bottom nav drops its labels, Profile its title bar, Home the rule under its actions, Activity its view switcher (hidden behind a flag), and received transactions their To row; detail lists (reviews, receipts, token and settings details) lay their rows flat on the page under the header rule instead of on a card, with the token's logo beside every amount; pages start their content 12px under the header rule; the ECDSA art is the painted ring; General settings drops its icon headings for small grey labels (Assets & transfers, Advanced), shows Theme and Auto-lock as one row each with the current choice and a chevron that opens the pills, and puts every explanation behind an (i); search bars have no fill, a grey outline that turns orange while typing, and Address Book hides New contact while searching; settings pages go back with an iOS edge swipe; the close X is thicker and rounder with no circle behind it, the Accounts sheet drops its X, and dragging a sheet no longer pulls the page behind it; settings and Activity detail pages keep the page's own swipe-back drag under the finger on iOS (the native edge recognizer no longer cancels it), and General's (i) buttons sit right next to their setting names.
+- [CHANGE][ci] Publish a CI funds page at /ci-funds/ on GitHub Pages: the balances of the testnet and mainnet CI addresses, derived from the repository secrets by the Pages workflow, and the balance change of each run of the USDCx workflows.
+
+## 1.19.4 (2026-12-14)
+
+- [FIX][all] Sync the notification badge when alerts are read, marked all read, or cleared in the inbox.
+- [FIX][ios] Set BreadMessagesExtension productType to com.apple.product-type.app-extension.messages so Xcode compiles all required iMessage App Icon assets into the App Store IPA.
+- [FIX][chrome] Speed up warm side-panel reopens by caching the background sidebar home storage read check and painting cached Home with dedicated critical CSS (#2583).
+
+## 1.19.3 (2026-12-14)
+
+- [FIX][all] Keep the active Markets lens pane hidden when switching away from the Markets tab (#2637).
+- [FIX][all] Render Red Packets action button and sheet icons with currentColor so button labels stay centered (#2636).
+
+## 1.19.2 (2026-12-14)
+
+- [FEAT][all] Route Perps and Predictions deposits through the standard transaction progress and confirmation screen until funds credit on Hyperliquid and refresh the wallet balance.
+- [FIX][all] Send wallet feedback through the Miden Support contact form (#2594).
+- [FIX][ci] Keep unused Hyperliquid requests from interrupting the Perps and Predictions nightlies.
+- [CHANGE][all] Use standard confirmation buttons on Chrome and desktop for Deposit review, Perps order entry, and Predictions deposit, order, and withdrawal, while keeping slide/swipe-to-confirm on mobile.
+- [FIX][all] Suppress post-submit balance, share, and margin warnings while a filled Perps or Predictions order refreshes and closes.
+- [FIX][ci] Keep dApp journeys independent of notification permission during setup and retry a crashed Android hierarchy read once.
+- [FIX][ci] Limit private Markets recordings to the funded Perps and Predictions round trips after custody checks.
+
+- [FIX][ci] Distinguish the backup and relay URLs in Multi-device E2E and use the active Home layout in the Guardian funding test.
+- [FIX][ci] Use the nightly Markets test build when capturing a private sidebar recording.
+
+- [CHORE][ci] Capture a private Markets sidebar walkthrough during an explicitly requested mainnet nightly.
+
+- [FIX][ios] Sign App Store builds with the production push entitlement and verify it in the exported app.
+- [FIX][ci] Recognize the audited interrupted mainnet Swap checkpoint after rechecking live custody.
+
+- [CHANGE][all] Always show available balances across Bread and remove the Hide balances setting.
+
+- [FIX][all] Open Perps and Predictions funding forms with a blank amount, show quote progress, and retry failed quotes without reentering the amount. Keep Predictions order entry neutral until a quantity is entered, show precise order book prices, and hide liquidation estimates for unaffordable Perps orders.
+
+- [CHANGE][all] Reuse unchanged transaction and transfer history when refreshing Seasonal Rewards.
+- [FEAT][all] Swap orders are private by default and go to the solver through its Wallet Orders API; the wallet sends each order note to the solver (public orders too, so they fill sooner), checks its state until it is filled, and takes the funds back when the solver refuses a private order. It is on wherever the remote config names the solver (`swap.etaUrl`).
+- [FIX][ci] Choose Public in the localnet Swap tests that fill and reclaim on-chain orders.
+- [FEAT][all] Add local-first Seasonal Points, Quests, Weekly Streaks, Streak Shields, Seasonal Tiers, offline Canvas2D share card, and remote-config-aware fee-tier integration across mobile, Chrome extension, and desktop Command.
+- [FEAT][all] Add an Alerts Inbox and configurable price, perpetual futures, and prediction market alerts, with quiet hours and opt-in push notifications (#2592).
+- [FIX][all] A deposit to a deposit address now tries a failed relay again, up to 10 times with a longer wait each time, before it shows a failure, and the failure has a "Try again" action.
+- [FIX][all] The Deposit amount step now stops a deposit to an address, with a message, before it shows the address, when the relayer cannot pay the gas or the deposit service does not match the wallet configuration. This applies to both gas modes of the deposit service: when the service pays the gas itself, its account answer says if the relayer holds enough for new deposits.
+- [FIX][all] A new deposit to a deposit address no longer starts from the balance that an earlier deposit read, and an address that holds too little now says so and no longer shows a relay fee message.
+- [FIX][all] A deposit from a deposit address through Epoch now deposits the full amount at the address less the relay fee, so no small rest stays at the deposit address.
+- [CHORE][ci] Add a testnet Deposit address E2E suite (Epoch and AggLayer through a local relay Worker on Sepolia) to Release E2E.
+- [FEAT][all] The Deposit page now has both of its forms: deposit from a connected EVM wallet, or send funds to a deposit address with no wallet connection. The wallet configuration names the default form and whether Settings > Advanced shows the "Deposit without connecting a wallet" switch. NEAR Intents is available in both forms, and a pending deposit to a deposit address always opens.
+- [FEAT][all] Deposit through NEAR Intents from the Deposit flow: it is a route beside the deposit-address routes, with the same amount, review, address and progress screens, and no longer a tab of Receive. Home shows the newest pending deposit, and a one-time notice says when its funds arrive. The connect-wallet page is removed: when the deposit relay is off, Deposit offers NEAR Intents alone, or says why it is not available.
+- [FIX][all] Open NEAR Intents Deposit as soon as its token catalog is ready, even if the deposit relay is slow or unavailable.
+- [FEAT][all] Add Private Claimable Payment Links (Bread Links) & Multi-Claim Red Packets across Chrome Extension, Desktop, iOS (with native iMessage App Extension), and Android with Level-1 sharing via Telegram, WhatsApp, Signal, system share sheet, copy link, and QR code (#2596).
+- [FEAT][all] Refine the Red Packet journey from funding and sharing to the recipient’s animated opening and claim status.
+- [FEAT][all] Unify Pulse, Spot, Perps, and Prediction Markets into the Markets tab with shared watchlist persistence, Cmd+K cross-venue search, and remote kill-switch and geo-eligibility gating. Perps charts update live while preserving the viewport.
 - [CHANGE][ci] Cover One Click response handling and Predictions funding recovery edge cases.
 - [FEAT][all] Add native Hyperliquid HIP-4 prediction markets trading with deterministic multi-burner addresses, binary/multi-outcome/scalar markets, Simple/Pro order book and charts, NEAR Intents and CCTP funding rails, Close-Only Safe Mode, and remote kill-switch/geo-gating.
 - [FEAT][all] Add native Hyperliquid perpetual futures trading with deterministic multi-burner addresses, Simple/Pro charts, funding rails, and Close-Only Safe Mode.
 - [FIX][all] Retry the startup eligibility check once after reconnecting so Swap and Earn can recover from an offline launch.
-- [FEAT][all] The deposit relay service can now relay only the calls that its configuration names: the optional `allowedCalls` of a chain lists call rules (the targets, the function selector and fixed bytes of the calldata), so a chain can relay only a bridge-in to Miden and refuse, for example, a token transfer to another address. The committed `RELAY_CONFIG` has these rules for each chain of the testnet and mainnet wallet-config documents.
 - [FIX][all] Fix gas estimates for relay authorizations with leading zeros in their signatures.
+- [CHANGE][all] Distinguish the recorded xReserve and CCTP routes in USDCx deposit failure diagnostics.
 - [FEAT][all] Deposit Circle USDC with a deposit address: the relay sends the Circle deposit (an xReserve deposit, or a forwarded burn on Circle's executor route) from the account's own EVM address, with no connected wallet. In `deduct` mode the review keeps a relay fee reserve from the relay's estimate of the fee and shows it beside the Circle fee, and when the funds arrive the wallet sizes the deposit or the burn from the signed relay fee. For Circle USDC, the relay shows Circle and also Epoch when it supports the same token contract.
 - [FEAT][all] Deposit from another chain with a deposit address, on Agglayer and Epoch: the Deposit flow shows the account's own EVM address, the user sends tokens to it from any wallet or exchange, and Bread bridges them to Miden through the relay with no connected wallet and no EVM gas from the user. When the relay is in `deduct` mode, the review keeps a relay fee reserve out of the typed amount and shows it in its own "Relay fee" row, beside the "Bridge fee" row of the route (twice the relay's estimate of the fee when the relay can give one, never above the fee limit; else the highest relay fee that the wallet accepts). When the funds arrive, the wallet gets the exact relay fee (a signed quote) and bridges the typed amount less that fee, so the user receives at least what the review showed, and it signs nothing when the fee is above the reviewed reserve. An Epoch deposit sends its approval and its deposit as one relayed transaction with one fee, and the wallet signs it only when every call goes to the Compact address that the wallet knows. The connect-wallet flow stays available while the relay is off.
 - [FEAT][all] The deposit relay can take its gas cost from the deposit in place of a sponsored relay: in `deduct` mode the relay service quotes the fee of a batch from its simulated gas cost, priced in the fee token, and checks the signed fee again before it relays. The wallet library asks for the quote and signs only the reviewed fee.

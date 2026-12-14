@@ -151,7 +151,7 @@ export const EvmBridgeDepositForm: React.FC<EvmBridgeDepositFormProps> = ({
         className="text-accent-receive-ink"
       />
 
-      <DetailCard surface="outline" face="heading" className="mt-8">
+      <DetailCard face="heading" className="mt-8">
         <ListRow
           title={tokenLabel}
           avatar={<TokenLogo faucetId={logoFaucetId} size="md" />}

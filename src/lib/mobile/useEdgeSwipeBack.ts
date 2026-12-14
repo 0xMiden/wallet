@@ -1,4 +1,15 @@
-import { useEffect, useRef } from 'react';
+import {
+  createContext,
+  createElement,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FC,
+  type ReactNode
+} from 'react';
 
 import { useReducedMotion } from 'framer-motion';
 
@@ -6,6 +17,16 @@ import { usePageActive } from 'app/layouts/page-active';
 import { handOffSwipeBack } from 'app/layouts/swipe-back-handoff';
 import { durations, easings, pageSlideDim } from 'lib/animation';
 import { isIOS } from 'lib/platform';
+import { selectIsLocked, useWalletStore } from 'lib/store';
+
+import {
+  _resetEdgeSwipeOwnershipForTest,
+  edgeSwipeOwnsGesture,
+  holdEdgeSwipe,
+  releaseEdgeSwipe,
+  type BackHandlerTier
+} from './back-handler';
+import { useMobileBackHandler } from './useMobileBackHandler';
 
 /** How far from the left edge a touch may start and still count as a back swipe. */
 export const EDGE_SWIPE_START_PX = 24;
@@ -23,6 +44,8 @@ const FALLBACK_BACK_PX = 60;
 const VELOCITY_WINDOW_MS = 100;
 
 const sheetCurve = `cubic-bezier(${easings.sheet.join(',')})`;
+
+export { _resetEdgeSwipeOwnershipForTest, edgeSwipeOwnsGesture };
 
 interface Layers {
   page: HTMLElement;
@@ -132,7 +155,7 @@ export function useEdgeSwipeBack(onBack: () => void, enabled = true): void {
         settling.length > 0
       ) {
         // A second finger mid-drag would make the page jump to it: keep following the first.
-        if (!layers) reset();
+        if (axis !== 'x') reset();
         return;
       }
       start = { id: touch.identifier, x: touch.clientX, y: touch.clientY, target: event.target };
@@ -152,6 +175,7 @@ export function useEdgeSwipeBack(onBack: () => void, enabled = true): void {
           return;
         }
         layers = reduce ? null : findLayers(start.target);
+        holdEdgeSwipe();
       }
       // Sideways now: the page, not the scroller, owns this touch.
       if (event.cancelable) event.preventDefault();
@@ -171,7 +195,9 @@ export function useEdgeSwipeBack(onBack: () => void, enabled = true): void {
       const active = layers;
       if (!active) {
         const fallbackBack = start !== null && axis === 'x' && x >= FALLBACK_BACK_PX && event.type !== 'touchcancel';
+        const held = axis === 'x';
         reset();
+        if (held) releaseEdgeSwipe();
         if (fallbackBack) onBackRef.current();
         return;
       }
@@ -219,6 +245,7 @@ export function useEdgeSwipeBack(onBack: () => void, enabled = true): void {
             settlingLayers = null;
             handOffSwipeBack({ leavingX: active.width, leavingEndX: active.width, coveredX: 0, dim: 0, duration: 0 });
             onBackRef.current();
+            releaseEdgeSwipe();
           });
         return;
       }
@@ -243,6 +270,7 @@ export function useEdgeSwipeBack(onBack: () => void, enabled = true): void {
           if (disposed) return;
           settling = [];
           settlingLayers = null;
+          releaseEdgeSwipe();
         });
     };
 
@@ -252,6 +280,7 @@ export function useEdgeSwipeBack(onBack: () => void, enabled = true): void {
     document.addEventListener('touchcancel', onTouchEnd, { passive: true });
     return () => {
       disposed = true;
+      if (axis === 'x' || settlingLayers) releaseEdgeSwipe();
       const held = layers ?? settlingLayers;
       settling.forEach(animation => animation.cancel());
       if (held) restoreStyles(held);
@@ -261,4 +290,116 @@ export function useEdgeSwipeBack(onBack: () => void, enabled = true): void {
       document.removeEventListener('touchcancel', onTouchEnd);
     };
   }, [enabled, onScreen, reduce]);
+}
+
+const EdgeSwipePauseStateContext = createContext(false);
+const EdgeSwipePauseRegisterContext = createContext<(() => () => void) | null>(null);
+
+/** True while a nested child flow inside an `EdgeSwipePauseProvider` is pausing parent edge swipe. */
+export function useEdgeSwipePaused(): boolean {
+  return useContext(EdgeSwipePauseStateContext);
+}
+
+/**
+ * Ref-counted pause host for `EdgeSwipePauseProvider`, giving a parent page (such as `Settings`) live
+ * `paused` state above its own provider boundary.
+ */
+export function useEdgeSwipePauseHost(): {
+  paused: boolean;
+  EdgeSwipePauseProvider: FC<{ children: ReactNode }>;
+} {
+  const [pauseCount, setPauseCount] = useState(0);
+  const paused = pauseCount > 0;
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
+
+  const acquirePause = useCallback(() => {
+    setPauseCount(count => count + 1);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      setPauseCount(count => Math.max(0, count - 1));
+    };
+  }, []);
+
+  const Provider = useMemo<FC<{ children: ReactNode }>>(() => {
+    const HostProvider: FC<{ children: ReactNode }> = ({ children }) =>
+      createElement(
+        EdgeSwipePauseRegisterContext.Provider,
+        { value: acquirePause },
+        createElement(EdgeSwipePauseStateContext.Provider, { value: pausedRef.current }, children)
+      );
+    return HostProvider;
+  }, [acquirePause]);
+
+  return { paused, EdgeSwipePauseProvider: Provider };
+}
+
+/** Provider allowing nested child flows to pause an enclosing `useEdgeSwipePageBack`. */
+export const EdgeSwipePauseProvider: FC<{ children: ReactNode }> = ({ children }) => {
+  const { EdgeSwipePauseProvider: HostProvider } = useEdgeSwipePauseHost();
+  return createElement(HostProvider, null, children);
+};
+
+/**
+ * Ref-counted signal from a nested child flow pausing an enclosing parent page's edge-swipe back.
+ * Safe no-op when rendered standalone without an enclosing `EdgeSwipePauseProvider`.
+ */
+export function usePauseParentEdgeSwipe(paused: boolean): void {
+  const acquirePause = useContext(EdgeSwipePauseRegisterContext);
+  useEffect(() => {
+    if (!paused || !acquirePause) return;
+    return acquirePause();
+  }, [paused, acquirePause]);
+}
+
+export interface UseEdgeSwipePageBackOptions {
+  enabled?: boolean;
+  beforeEdgeSwipe?: () => boolean;
+  tier?: BackHandlerTier;
+}
+
+/**
+ * Shared iOS JS + native `edge_swipe` back handler for pushed pages (`Settings`, `AllHistory`,
+ * `HistoryDetails`). Respects `EdgeSwipePauseProvider`, lock state, and JS gesture ownership.
+ */
+export function useEdgeSwipePageBack(
+  onBack: (source?: 'edge_swipe') => void,
+  options: UseEdgeSwipePageBackOptions = {}
+): void {
+  const { enabled = true, beforeEdgeSwipe, tier } = options;
+  const onScreen = usePageActive();
+  const parentPaused = useEdgeSwipePaused();
+  const activeEnabled = enabled && !parentPaused;
+  const canHandlePageBack = onScreen && !parentPaused;
+
+  const onBackRef = useRef(onBack);
+  onBackRef.current = onBack;
+  const beforeEdgeSwipeRef = useRef(beforeEdgeSwipe);
+  beforeEdgeSwipeRef.current = beforeEdgeSwipe;
+  const activeEnabledRef = useRef(activeEnabled);
+  activeEnabledRef.current = activeEnabled;
+  const canHandlePageBackRef = useRef(canHandlePageBack);
+  canHandlePageBackRef.current = canHandlePageBack;
+
+  useEdgeSwipeBack(() => onBackRef.current('edge_swipe'), activeEnabled);
+
+  useMobileBackHandler(
+    source => {
+      if (!canHandlePageBackRef.current || selectIsLocked(useWalletStore.getState())) {
+        return false;
+      }
+      // The drag already under the finger goes back itself; this late back must not jump the page.
+      if (source === 'edge_swipe' && edgeSwipeOwnsGesture()) return true;
+      if (beforeEdgeSwipeRef.current?.()) return true;
+      if (source !== 'edge_swipe' || !activeEnabledRef.current) {
+        return false;
+      }
+      onBackRef.current('edge_swipe');
+      return true;
+    },
+    [],
+    tier !== undefined ? { tier } : undefined
+  );
 }

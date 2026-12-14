@@ -4,6 +4,9 @@ it.each([
   ['/', { kind: 'dashboard' }],
   ['/send', { kind: 'flow', action: 'send' }],
   ['/send/review', { kind: 'flow', action: 'send' }],
+  ['/red-packets', { kind: 'flow', action: 'send' }],
+  ['/red-packets/create', { kind: 'flow', action: 'send' }],
+  ['/red-packets/claim', { kind: 'flow', action: 'send' }],
   ['/receive', { kind: 'flow', action: 'receive' }],
   ['/swap', { kind: 'flow', action: 'swap' }],
   ['/earn/positions', { kind: 'flow', action: 'earn' }],
@@ -36,7 +39,9 @@ it.each([
   ['/predictions/history', { kind: 'flow', action: 'predictions' }],
   ['/predictions/recovery', { kind: 'flow', action: 'predictions' }],
   ['/history', { kind: 'activity' }],
-  ['/history/prog-1', { kind: 'activity' }]
+  ['/history/prog-1', { kind: 'activity' }],
+  ['/alerts', { kind: 'alerts' }],
+  ['/settings/notifications', { kind: 'alerts' }]
 ])('resolves registered Command route %s', (path, expected) => {
   expect(resolveCommandRoute(path)).toEqual(expected);
 });

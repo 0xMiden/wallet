@@ -80,6 +80,15 @@ afterAll(() => _setSwapTokensForTest(undefined));
 // sibling ReviewSwap.test.tsx mock).
 // The bridged price entries the testnet config names (the manual mock beside the module).
 jest.mock('lib/miden/swap/bridge-price-allowlist');
+let mockSwapEnabledOverride: boolean | undefined;
+jest.mock('lib/feature-flags', () => {
+  const actual = jest.requireActual<typeof import('lib/feature-flags')>('lib/feature-flags');
+  return {
+    ...actual,
+    isSwapEnabled: () => mockSwapEnabledOverride ?? actual.isSwapEnabled()
+  };
+});
+
 // This realm's bridge config: the real, unloaded one, or the loaded testnet one a case sets.
 let mockBridgeSnapshot: BridgeConfigSnapshot | undefined;
 jest.mock('lib/remote-config/runtime', () =>
@@ -124,8 +133,9 @@ const mockIsMobile = jest.fn();
 jest.mock('lib/platform', () => ({
   isMobile: () => mockIsMobile(),
   // For any module this page loads that branches on the platform. Without it,
-  // a call to `isExtension` in such a module throws.
-  isExtension: () => false
+  // a call to `isExtension` / `isDesktop` in such a module throws.
+  isExtension: () => false,
+  isDesktop: () => false
 }));
 
 const mockUseTrackedPosition = jest.fn();
@@ -254,18 +264,6 @@ jest.mock('lib/woozie', () => ({
   })
 }));
 
-let mockHideBalances = false;
-jest.mock('lib/markets/hooks', () => ({
-  ...jest.requireActual<typeof import('lib/markets/hooks')>('lib/markets/hooks'),
-  useHideBalances: () => mockHideBalances
-}));
-
-let mockSwapEnabled = true;
-jest.mock('lib/feature-flags', () => ({
-  ...jest.requireActual<typeof import('lib/feature-flags')>('lib/feature-flags'),
-  isSwapEnabled: () => mockSwapEnabled
-}));
-
 const mockHapticSelection = jest.fn();
 const mockHapticLight = jest.fn();
 const mockHapticMedium = jest.fn();
@@ -361,6 +359,7 @@ jest.mock('recharts', () => ({
   Line: () => <div data-testid="line" />,
   AreaChart: ({ children }: { children: React.ReactNode }) => <div data-testid="line-chart">{children}</div>,
   Area: () => <div data-testid="line" />,
+  ReferenceLine: () => null,
   YAxis: (props: { domain?: [number, number] }) => (
     <div data-testid="yaxis" data-domain={JSON.stringify(props.domain)} />
   ),
@@ -467,7 +466,6 @@ jest.mock('lib/miden/front/storage', () => ({
   fetchFromStorage: jest.fn(),
   putToStorage: jest.fn(),
   inStorageTurn: jest.requireActual('lib/miden/front/storage').inStorageTurn,
-  useNonSuspendingStorage: (_key: string, fallback: unknown) => fallback,
   onStorageChanged: jest.fn(() => () => {}),
   registerStorageReread: jest.fn()
 }));
@@ -591,8 +589,7 @@ const pendingItem = (
 beforeEach(() => {
   jest.clearAllMocks();
   mockHistoryPosition = 1;
-  mockHideBalances = false;
-  mockSwapEnabled = true;
+  mockSwapEnabledOverride = true;
   mockActivityItems = [];
   mockActivityLoading = false;
   mockTokenPrices = {};
@@ -633,21 +630,6 @@ describe('TokenDetail', () => {
       expect(screen.getByTestId('token-detail-pending-claim')).toHaveTextContent('tokenDetailToClaim_2.00');
       expect(screen.getByTestId('token-detail-pending-claiming')).toHaveTextContent('tokenDetailClaiming_0.25');
       expect(within(screen.getByTestId('token-detail-hero')).getByText('12.50')).toBeInTheDocument();
-    });
-
-    it('redacts available and pending quantities when balances are hidden', () => {
-      mockHideBalances = true;
-      mockActivityItems = [
-        pendingItem('a', TOKEN_ID, 'pending', '2000000'),
-        pendingItem('c', TOKEN_ID, 'claiming', '250000')
-      ];
-      renderPage();
-
-      const hero = within(screen.getByTestId('token-detail-hero'));
-      expect(hero.queryByText('12.50')).not.toBeInTheDocument();
-      expect(hero.getAllByText('••••••').length).toBeGreaterThan(0);
-      expect(screen.getByTestId('token-detail-pending-claim')).toHaveTextContent('tokenDetailToClaim_••••••');
-      expect(screen.getByTestId('token-detail-pending-claiming')).toHaveTextContent('tokenDetailClaiming_••••••');
     });
 
     it('draws no pending line when no authoritative claim exists', () => {
@@ -1619,14 +1601,9 @@ describe('TokenDetail', () => {
 
       const info = screen.getByTestId('token-detail-info');
       const contract = within(info).getByTestId('token-detail-contract');
-      // The shared DetailCard: `fill`, 16px radius, hairlines between rows.
-      expect(contract.parentElement).toHaveClass(
-        'bg-page',
-        'border',
-        'border-hairline',
-        'rounded-2xl',
-        'divide-hairline'
-      );
+      // The shared DetailCard: flat rows on the page with hairlines between them.
+      expect(contract.parentElement).toHaveClass('divide-y', 'divide-hairline');
+      expect(contract.parentElement).not.toHaveClass('rounded-2xl');
       // One name for one thing: "Faucet ID", as the transaction detail page says it.
       expect(within(contract).getByText('faucetId')).toBeInTheDocument();
 
@@ -2751,8 +2728,8 @@ describe('position profit and loss', () => {
     expect(mockUseTrackedPosition).toHaveBeenCalledWith('pk-123', 'mainnet', normalizedFaucetId(TOKEN_ID), true);
   });
 
-  it('redacts the tracked position when Token Detail hides balances', () => {
-    const view = renderPage({ network: MIDEN_NETWORK_NAME.MAINNET, ...held('2000000') });
+  it('shows tracked position amounts and exact-value titles', () => {
+    renderPage({ network: MIDEN_NETWORK_NAME.MAINNET, ...held('2000000') });
     const values = [
       ['token-detail-pnl-value', '+$1,000.00'],
       ['token-detail-pnl-cost', '$3,000.00'],
@@ -2761,19 +2738,6 @@ describe('position profit and loss', () => {
     for (const [testId, value] of values) expect(screen.getByTestId(testId)).toHaveTextContent(value);
     expect(screen.getByTestId('token-detail-pnl-value').querySelector('[title="$1,000"]')).toBeInTheDocument();
     expect(screen.getByTestId('token-detail-pnl-cost').querySelector('[title="$3,000"]')).toBeInTheDocument();
-
-    try {
-      mockHideBalances = true;
-      view.rerender(<TokenDetail tokenId={TOKEN_ID} />);
-      for (const [testId, value] of values) {
-        const row = screen.getByTestId(testId);
-        expect(row).toHaveTextContent('••••••');
-        expect(row).not.toHaveTextContent(value);
-        expect(row.querySelector('[title]')).toBeNull();
-      }
-    } finally {
-      mockHideBalances = false;
-    }
   });
 
   it('shows nothing off mainnet, with nothing held, or without an exact balance', () => {
@@ -2786,6 +2750,56 @@ describe('position profit and loss', () => {
       view.unmount();
     }
     expect(mockUseTrackedPosition).not.toHaveBeenCalled();
+  });
+
+  it('returns from an alert-triggered swap to the original token without reopening the trade', () => {
+    const pathname = `/token-detail/${TOKEN_ID}`;
+    mockSwapEnabledOverride = true;
+    mockLocation = { pathname, search: '?action=trade&alertId=a1' };
+    let source = mockLocation;
+    mockNavigate.mockImplementation((to, action) => {
+      if (action === HistoryAction.Replace) {
+        source =
+          typeof to === 'string' ? { pathname: to, search: '' } : { pathname: to.pathname, search: to.search ?? '' };
+      }
+    });
+    try {
+      const original = renderPage();
+      expect(mockNavigate).toHaveBeenNthCalledWith(1, pathname, HistoryAction.Replace);
+      expect(mockNavigate).toHaveBeenNthCalledWith(2, { pathname: '/swap', search: `?to=${TOKEN_ID}` });
+      original.unmount();
+
+      mockLocation = source;
+      const returned = renderPage();
+      expect(mockLocation).toEqual({ pathname, search: '' });
+      expect(mockNavigate.mock.calls.filter(([to]) => to?.pathname === '/swap')).toHaveLength(1);
+      returned.unmount();
+    } finally {
+      mockNavigate.mockReset();
+      mockLocation = { pathname: '', search: '' };
+      mockSwapEnabledOverride = undefined;
+    }
+  });
+
+  it('guards Spot ?action=trade with isSwapEnabled() and replaces query when disabled', () => {
+    try {
+      mockSwapEnabledOverride = false;
+      mockLocation = { pathname: `/token-detail/${TOKEN_ID}`, search: '?action=trade' };
+      const { unmount } = renderPage();
+      expect(mockNavigate).toHaveBeenCalledWith(`/token-detail/${TOKEN_ID}`, HistoryAction.Replace);
+      expect(mockNavigate).not.toHaveBeenCalledWith({ pathname: '/swap', search: `?to=${TOKEN_ID}` });
+      unmount();
+
+      mockNavigate.mockClear();
+      mockSwapEnabledOverride = true;
+      mockLocation = { pathname: `/token-detail/${TOKEN_ID}`, search: '?action=trade&alertId=a1' };
+      const view2 = renderPage();
+      expect(mockNavigate).toHaveBeenCalledWith({ pathname: '/swap', search: `?to=${TOKEN_ID}` });
+      view2.unmount();
+    } finally {
+      mockLocation = { pathname: '', search: '' };
+      mockSwapEnabledOverride = undefined;
+    }
   });
 });
 
@@ -2873,10 +2887,9 @@ describe('TokenDetail market discovery (?from=markets)', () => {
     expect(marketPrice).not.toHaveAttribute('title');
   });
 
-  it('masks recent activity when hideBalances is active, gates Swap with isSwapEnabled, preserves warning notices, and falls back to /markets', () => {
+  it('shows recent activity, gates Swap with isSwapEnabled, preserves warning notices, and falls back to /markets', () => {
     mockHistoryPosition = 0;
-    mockHideBalances = true;
-    mockSwapEnabled = false;
+    mockSwapEnabledOverride = false;
     const unlistedTokenId = 'mtst1unlisted-from-markets';
     mockLocation = { pathname: `/token-detail/${unlistedTokenId}`, search: '?from=markets' };
     renderPage(
@@ -2888,9 +2901,8 @@ describe('TokenDetail market discovery (?from=markets)', () => {
       unlistedTokenId
     );
 
-    expect(screen.getByTestId('token-detail-activity')).toHaveTextContent('commandMaskedBalance');
-    expect(screen.queryByTestId('token-detail-see-all')).toBeNull();
-    expect(screen.queryByTestId('history')).toBeNull();
+    expect(screen.getByTestId('token-detail-see-all')).toBeInTheDocument();
+    expect(screen.getByTestId('history')).toBeInTheDocument();
     expect(screen.queryByTestId('token-detail-swap')).toBeNull();
     expect(screen.getByTestId('token-detail-quote-context')).toHaveTextContent('tokenDetailQuoteUnavailableTitle');
 

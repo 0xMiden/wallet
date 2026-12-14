@@ -268,6 +268,7 @@ export function buildChromeSnapshotCaps(page: Page, context: BrowserContext, ext
  * -- since `exposeFunction` is scoped to the current page instance.
  */
 export async function installScreenCapture(page: Page, label: string, outputDir: string): Promise<void> {
+  if (process.env.E2E_NETWORK === 'mainnet') return;
   const screensDir = path.join(outputDir, 'screens');
   const handler = async (key: string, seq: number) => {
     // Bail before issuing any Playwright call once a caller has begun tearing
@@ -357,7 +358,12 @@ async function relaunchContext(
       fs.rmSync(path.join(userDataDir, lock), { force: true });
     } catch {}
   }
-  const context = await chromium.launchPersistentContext(userDataDir, browserLaunchOptions(extensionPath));
+  const context = await chromium.launchPersistentContext(userDataDir, {
+    ...browserLaunchOptions(extensionPath),
+    ...(process.env.E2E_RECORD_VIDEO_DIR
+      ? { recordVideo: { dir: process.env.E2E_RECORD_VIDEO_DIR, size: { width: 1280, height: 720 } } }
+      : {})
+  });
   attachReownCounts(context);
   const serviceWorker = await waitForExtensionServiceWorker(context);
   const extensionId = new URL(serviceWorker.url()).host;
@@ -389,7 +395,12 @@ export async function launchWalletInstance(
   // `let` (not `const`): reopen()'s relaunch swaps these in place after a
   // browser crash so teardown closes the LIVE context and the fault methods
   // target it.
-  let context = await chromium.launchPersistentContext(userDataDir, browserLaunchOptions(extensionPath));
+  let context = await chromium.launchPersistentContext(userDataDir, {
+    ...browserLaunchOptions(extensionPath),
+    ...(process.env.E2E_RECORD_VIDEO_DIR
+      ? { recordVideo: { dir: process.env.E2E_RECORD_VIDEO_DIR, size: { width: 1280, height: 720 } } }
+      : {})
+  });
   attachReownCounts(context);
 
   let serviceWorker: Worker;

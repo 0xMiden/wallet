@@ -12,6 +12,41 @@ use tauri::{
     Manager,
 };
 
+pub const TRAY_ID: &str = "bread-tray";
+
+pub fn format_tray_badge(unread_count: u32) -> String {
+    if unread_count == 0 {
+        String::new()
+    } else if unread_count > 99 {
+        "99+".to_string()
+    } else {
+        unread_count.to_string()
+    }
+}
+
+pub fn update_tray_badge(app: &tauri::AppHandle, unread_count: u32) {
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        let tooltip = if unread_count == 0 {
+            "Bread".to_string()
+        } else if unread_count == 1 {
+            "Bread (1 unread alert)".to_string()
+        } else {
+            format!("Bread ({} unread alerts)", unread_count)
+        };
+        let _ = tray.set_tooltip(Some(&tooltip));
+        #[cfg(target_os = "macos")]
+        {
+            let badge = format_tray_badge(unread_count);
+            let title_opt = if badge.is_empty() {
+                None
+            } else {
+                Some(badge.as_str())
+            };
+            let _ = tray.set_title(title_opt);
+        }
+    }
+}
+
 /// Setup the system tray icon and menu
 pub fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     info!("Setting up system tray");
@@ -26,8 +61,9 @@ pub fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let menu = Menu::with_items(app, &[&show, &hide, &separator, &quit])?;
 
     // Build the tray icon
-    let _tray = TrayIconBuilder::new()
+    let _tray = TrayIconBuilder::with_id(TRAY_ID)
         .menu(&menu)
+        .tooltip("Bread")
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| {
             info!("Tray menu event: {:?}", event.id.as_ref());
@@ -36,8 +72,8 @@ pub fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                 "show" => {
                     if let Some(window) = app.get_webview_window("main") {
                         let _ = window.show();
-                        let _ = window.set_focus();
                         let _ = window.unminimize();
+                        let _ = window.set_focus();
                     }
                 }
                 "hide" => {
@@ -58,8 +94,8 @@ pub fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                 let app = tray.app_handle();
                 if let Some(window) = app.get_webview_window("main") {
                     let _ = window.show();
-                    let _ = window.set_focus();
                     let _ = window.unminimize();
+                    let _ = window.set_focus();
                 }
             }
         })

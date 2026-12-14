@@ -78,8 +78,7 @@ export enum MidenSharedStorageKey {
   PasswordAttempts = 'PasswordAttempts',
   TimeLock = 'TimeLock',
   OnboardingCompleted = 'onboarding_completed',
-  LastShownChangelogVersion = 'last_shown_changelog_version',
-  HideBalances = 'command_hide_balances'
+  LastShownChangelogVersion = 'last_shown_changelog_version'
 }
 
 export interface MidenDAppSession {

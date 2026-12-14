@@ -92,6 +92,12 @@ jest.mock('app/icons/v2', () => ({
   Icon: ({ name }: { name: string }) => <span data-testid="v2-icon" data-name={name} />
 }));
 
+jest.mock('components/TokenLogo', () => ({
+  TokenLogo: ({ faucetId }: { faucetId: string | undefined }) => (
+    <span data-testid="receipt-token-logo" data-faucet-id={faucetId ?? ''} />
+  )
+}));
+
 jest.mock('lib/store', () => ({
   useWalletStore: (selector?: (state: typeof mockState) => unknown) => (selector ? selector(mockState) : mockState)
 }));
@@ -832,6 +838,170 @@ describe('TransactionSuccess', () => {
     });
     expect(mockNavigate).toHaveBeenCalledWith('/miden-name/status/reg-1');
 
+    act(() => root.unmount());
+  });
+
+  const feeLogoReceiptCases: [string, ITransaction][] = [
+    ['send', baseTransaction({ type: 'send', amount: 3n, faucetId: 'faucet-send', feeAmount: 100n })],
+    [
+      'bridged-send',
+      baseTransaction({
+        type: 'bridged-send',
+        amount: 3n,
+        faucetId: 'faucet-bridge',
+        feeAmount: 100n,
+        extraInputs: { destinationAddress: '0xethdest1234', destinationNetwork: 1, provider: 'epoch' }
+      })
+    ],
+    [
+      'register-name',
+      baseTransaction({
+        id: 'reg-fee',
+        type: 'register-name',
+        amount: 20000000n,
+        faucetId: 'faucet-miden',
+        feeAmount: 100n,
+        extraInputs: { label: 'alice', phase: 'submitted' }
+      })
+    ]
+  ];
+
+  it.each(feeLogoReceiptCases)(
+    'falls back to nativeFaucetId on %s networkFee logo when feeFaucetId is absent',
+    async (_label, tx) => {
+      mockNativeAssetId = 'faucet-native';
+      const { container, root } = await renderInto(<TransactionSuccess transaction={tx} onDoneClick={() => {}} />);
+
+      const logos = Array.from(container.querySelectorAll('[data-testid="receipt-token-logo"]')).map(el =>
+        el.getAttribute('data-faucet-id')
+      );
+      expect(logos).toContain('faucet-native');
+      expect(logos).not.toContain('');
+      act(() => root.unmount());
+    }
+  );
+
+  it.each(feeLogoReceiptCases)(
+    'omits the networkFee logo on %s when unresolved and populates it once nativeFaucetId resolves',
+    async (_label, tx) => {
+      mockNativeAssetId = null;
+      mockState.assetsMetadata = { '': { symbol: 'MIDEN', decimals: 6 } };
+      const { container, root } = await renderInto(<TransactionSuccess transaction={tx} onDoneClick={() => {}} />);
+
+      expect(container.textContent).toContain('networkFee');
+      expect(container.textContent).toContain('0.0001 MIDEN');
+      const unresolvedLogos = Array.from(container.querySelectorAll('[data-testid="receipt-token-logo"]')).map(el =>
+        el.getAttribute('data-faucet-id')
+      );
+      expect(unresolvedLogos).not.toContain('');
+      expect(unresolvedLogos).not.toContain('faucet-native');
+
+      mockNativeAssetId = 'faucet-native';
+      await act(async () => {
+        root.render(<TransactionSuccess transaction={tx} onDoneClick={() => {}} />);
+      });
+      const resolvedLogos = Array.from(container.querySelectorAll('[data-testid="receipt-token-logo"]')).map(el =>
+        el.getAttribute('data-faucet-id')
+      );
+      expect(resolvedLogos).toContain('faucet-native');
+      act(() => root.unmount());
+    }
+  );
+
+  it.each(['perps', 'predictions'] as const)(
+    'routes %s market deposit transactions to MarketDepositSuccess with receipt rows and venue navigation',
+    async venue => {
+      mockNavigate.mockClear();
+      mockOpenExternalUrl.mockClear();
+      const onDoneClick = jest.fn();
+      const onViewExplorer = jest.fn();
+      const { container, root } = await renderInto(
+        <TransactionSuccess
+          transaction={baseTransaction({
+            id: `mkt-${venue}`,
+            type: 'bridged-send',
+            status: ITransactionStatus.Completed,
+            amount: 50_000_000n,
+            extraInputs: {
+              provider: venue === 'perps' ? 'near-intents' : 'usdcx',
+              marketDeposit: {
+                venue,
+                transferId: `tr-${venue}`,
+                burnerIndex: 0,
+                burnerAddress: '0x1111111111111111111111111111111111111111',
+                rail: venue === 'perps' ? 'near-intents' : 'usdcx-cctp',
+                amountUsd: '50',
+                expectedNetUsd: '48.75'
+              }
+            }
+          })}
+          marketDepositTransfer={{
+            status: 'completed',
+            expectedNetUsd: '49.10'
+          }}
+          txHash="0xabcdef1234567890"
+          onDoneClick={onDoneClick}
+          onViewExplorer={onViewExplorer}
+        />
+      );
+
+      expect(container.textContent).toContain('Deposit Complete!');
+      expect(container.textContent).toContain('Your funds are now available on Hyperliquid.');
+      expect(container.textContent).toContain('50 USDCx');
+      expect(container.textContent).toContain(venue === 'perps' ? 'Perps' : 'Predictions');
+      expect(container.textContent).toContain(venue === 'perps' ? 'bridgeRouteNearIntents' : 'usdcxRouteLabel');
+      expect(container.textContent).toContain('$50.00');
+      expect(container.textContent).toContain('$49.10');
+      expect(container.textContent).toContain('Transaction ID');
+
+      const buttons = Array.from(container.querySelectorAll('[data-testid="done-button"]'));
+      const doneBtn = buttons.find(btn => btn.getAttribute('data-title') === 'done');
+      const activityBtn = buttons.find(btn => btn.getAttribute('data-title') === 'viewInActivities');
+      expect(doneBtn).toHaveAttribute('data-accent', venue);
+      expect(activityBtn).toBeDefined();
+
+      act(() => {
+        doneBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      });
+      expect(onDoneClick).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        activityBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      });
+      expect(mockNavigate).toHaveBeenCalledWith(venue === 'perps' ? '/perps/history' : '/predictions/history');
+
+      act(() => root.unmount());
+    }
+  );
+
+  it('formats grouped exact USDCx amounts on the MarketDepositSuccess summary pill', async () => {
+    const { container, root } = await renderInto(
+      <TransactionSuccess
+        transaction={baseTransaction({
+          id: 'mkt-grouped',
+          type: 'bridged-send',
+          status: ITransactionStatus.Completed,
+          amount: 1_000_500_000n,
+          extraInputs: {
+            provider: 'near-intents',
+            marketDeposit: {
+              venue: 'perps',
+              transferId: 'tr-grouped',
+              burnerIndex: 0,
+              burnerAddress: '0x1111111111111111111111111111111111111111',
+              rail: 'near-intents',
+              amountUsd: '1000.5',
+              expectedNetUsd: '999.25'
+            }
+          }
+        })}
+        marketDepositTransfer={{ status: 'completed', expectedNetUsd: '999.25' }}
+        txHash="0xabcdef1234567890"
+        onDoneClick={jest.fn()}
+        onViewExplorer={jest.fn()}
+      />
+    );
+    expect(container.textContent).toContain('1,000.5 USDCx');
     act(() => root.unmount());
   });
 });

@@ -6,6 +6,10 @@ import { fetchOneClickStatus, requestOneClickQuote } from 'lib/one-click/client'
 import { getPredictionsNearIntentsConfig } from 'lib/one-click/config';
 import { initiateOneClickMidenDeposit } from 'lib/one-click/tracking';
 import { wakePerpsMidenTransactionProcessor } from 'lib/perps/funding/adapter';
+import {
+  hasMatchingHyperCoreDepositLedgerUpdate,
+  resolveHyperCoreLedgerStartMs
+} from 'lib/perps/funding/hypercore-ledger';
 import { buildNearIntentsAdapterCore } from 'lib/perps/funding/near-intents-core';
 import { throwIfAborted, withLinkedSignal, withPerpsMutex } from 'lib/perps/lock';
 import {
@@ -89,13 +93,16 @@ export function buildNearIntentsPredictionsFundingAdapter(
   async function trySweepLandedPerpToSpot(
     row: IPredictionsTransfer,
     snapshot: BridgeConfigSnapshot,
-    opts?: PredictionsFundingPollOptions
+    opts?: PredictionsFundingPollOptions,
+    checkSpotArrival = false
   ): Promise<boolean> {
     const outerSignal = opts?.signal;
     throwIfAborted(outerSignal);
     const network = snapshot.config?.predictions?.isTestnet ? 'testnet' : 'mainnet';
     const burnerAddr = row.burnerAddress.toLowerCase() as Address;
+    const sweepSince = row.sweepPendingSince ?? getNow();
     try {
+      let creditPending = false;
       await withPerpsMutex(
         `predictions-spot:${burnerAddr}`,
         lockSignal =>
@@ -114,11 +121,30 @@ export function buildNearIntentsPredictionsFundingAdapter(
                 false,
                 signal
               );
+              return;
+            }
+
+            if (checkSpotArrival && typeof deps.venueClient.fetchUserNonFundingLedgerUpdates === 'function') {
+              const startMs = resolveHyperCoreLedgerStartMs(row);
+              const updates = await deps.venueClient.fetchUserNonFundingLedgerUpdates(
+                burnerAddr,
+                startMs,
+                undefined,
+                signal
+              );
+              throwIfAborted(signal);
+              const arrived = hasMatchingHyperCoreDepositLedgerUpdate(updates, row, {
+                mode: 'spot-arrival',
+                dustUsd: PREDICTIONS_DUST_EXPOSURE_USD
+              });
+              if (!arrived && getNow() - sweepSince < 90_000) {
+                creditPending = true;
+              }
             }
           }),
         90_000
       );
-      return true;
+      return !creditPending;
     } catch (err) {
       throwIfAborted(outerSignal);
       if (err instanceof Error && err.name === 'AbortError') {
@@ -133,7 +159,7 @@ export function buildNearIntentsPredictionsFundingAdapter(
     snapshot: BridgeConfigSnapshot,
     opts?: PredictionsFundingPollOptions
   ): Promise<PredictionsFundingPollResult> {
-    if (await trySweepLandedPerpToSpot(row, snapshot, opts)) {
+    if (await trySweepLandedPerpToSpot(row, snapshot, opts, true)) {
       return { status: 'completed', clearSubstage: true };
     }
     return {

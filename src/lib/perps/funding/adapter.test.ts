@@ -1,5 +1,5 @@
 import { requestSWTransactionProcessing, startBackgroundTransactionProcessing } from 'lib/miden/activity';
-import type { IPerpsTransfer } from 'lib/miden/db/types';
+import { ITransactionStatus, type IPerpsTransfer } from 'lib/miden/db/types';
 import { zustandProvider } from 'lib/miden/front/guardian-sync';
 import * as Repo from 'lib/miden/repo';
 import type { PerpsExchangeClient } from 'lib/perps/exchange-client';
@@ -54,8 +54,13 @@ jest.mock('lib/evm-relay/client', () => ({
 
 jest.mock('lib/miden/repo', () => {
   const rows: IPerpsTransfer[] = [];
+  const txs = new Map<string, { status: ITransactionStatus }>();
   return {
     __rows: rows,
+    __txs: txs,
+    transactions: {
+      get: jest.fn(async (id: string) => txs.get(id))
+    },
     perpsTransfers: {
       put: jest.fn(async (row: IPerpsTransfer) => {
         rows.push(row);
@@ -112,6 +117,13 @@ describe('buildDexiePerpsTransferStore', () => {
     await store.update('active-lower', { status: 'completed' });
     const afterUpdate = await store.listNonTerminalByBurner!('acc-1', '0xaabbccddeeff0011223344556677889900112233');
     expect(afterUpdate.map(r => r.id)).toEqual(['active-exact']);
+
+    const txs = (Repo as unknown as { __txs: Map<string, Record<string, unknown>> }).__txs;
+    txs.set('tx-failed', { status: ITransactionStatus.Failed });
+    await expect(store.getTransactionStatus?.('tx-failed')).resolves.toBe(ITransactionStatus.Failed);
+    txs.set('tx-may-submit', { status: ITransactionStatus.Failed, mayHaveSubmitted: true });
+    await expect(store.getTransactionStatus?.('tx-may-submit')).resolves.toBe(ITransactionStatus.Unconfirmed);
+    await expect(store.getTransactionStatus?.('tx-missing')).resolves.toBeUndefined();
   });
 
   it('buildDefaultPerpsFundingAdapters forwards infoClient to the usdcx-cctp adapter for pending withdraw verification', async () => {
