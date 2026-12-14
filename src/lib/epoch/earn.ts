@@ -5,7 +5,6 @@ import {
   SolveIntentParams,
   TaskType
 } from '@epoch-protocol/epoch-intents-sdk';
-import { parseUnits } from 'viem';
 
 import { updateEarnDepositStatus } from 'lib/miden/activity';
 import { readTransactionIndexChunks, statusTypeIndexSpecs } from 'lib/miden/db/index-query';
@@ -32,6 +31,7 @@ import { readEpochIntentStatus } from './intent-status';
 import { marketUidChainId } from './market-uid';
 import { ifHextoBech32, type BridgeNoteDeps } from './miden-note';
 import { startIntentPoll } from './poll-registry';
+import { parseEpochTokenOutBaseUnits } from './quote-output';
 import { getEpochReadOnlySdk } from './sdk';
 import type { IntentResult } from './types';
 
@@ -177,12 +177,8 @@ export class EarnDepositReviewChangedError extends Error {
 
 /** The quoted credit in base units. Epoch can give it as base units or as a decimal amount. */
 function quotedOutputBaseUnits(quote: IntentQuoteResult, decimals: number): bigint | null {
-  if (!Number.isInteger(decimals) || decimals < 0 || decimals > 255) return null;
-  const output = quote.tokenOut;
-  if (!quote.success || typeof output !== 'string' || !/^(0|[1-9]\d*)(?:\.\d+)?$/.test(output)) return null;
-  if (!output.includes('.')) return BigInt(output);
-  if ((output.split('.')[1]?.length ?? 0) > decimals) return null;
-  return parseUnits(output, decimals);
+  if (!quote.success) return null;
+  return parseEpochTokenOutBaseUnits(quote.tokenOut, decimals);
 }
 
 interface EarnDepositTarget {
