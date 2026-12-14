@@ -220,11 +220,10 @@ async function openExtensionPage(
   return page;
 }
 
-async function confirmSwipe(scope: Page | Locator, testId: string): Promise<void> {
-  const track = scope.getByTestId(testId);
-  await expect(track).toBeEnabled({ timeout: 15_000 });
-  await track.focus();
-  await track.press('Enter');
+async function confirmSubmit(scope: Page | Locator, testId: string): Promise<void> {
+  const submit = scope.getByTestId(testId);
+  await expect(submit).toBeEnabled({ timeout: 15_000 });
+  await submit.click();
 }
 
 test.beforeAll(async () => {
@@ -378,7 +377,7 @@ test('predictions full lifecycle: BottomNav tab, topbar Activity slide-in, brows
   await buyOrderLayer.getByTestId('predictions-shares-input').fill('50');
   await assertNoHorizontalOverflow(sidepanel);
   await snap(sidepanel, '09-order-entry-buy-mobile.png');
-  await confirmSwipe(buyOrderLayer, 'predictions-order-submit');
+  await confirmSubmit(buyOrderLayer, 'predictions-order-submit');
 
   // Position appears on Portfolio (behind compact mobile summary toggle), Position Detail, and Desktop Home Strip
   const rootAfterBuy = await waitForMobileLayer(sidepanel, '/predictions');
@@ -408,7 +407,7 @@ test('predictions full lifecycle: BottomNav tab, topbar Activity slide-in, brows
   const sellOrderLayer = await waitForMobileLayer(sidepanel, '/predictions/trade/101');
   await expect(sellOrderLayer.getByTestId('predictions-order-entry')).toBeVisible({ timeout: 15_000 });
   await sellOrderLayer.getByTestId('predictions-shares-input').fill('20');
-  await confirmSwipe(sellOrderLayer, 'predictions-order-submit');
+  await confirmSubmit(sellOrderLayer, 'predictions-order-submit');
 
   await waitForMobileLayer(sidepanel, '/predictions');
   await sidepanel.goto(`chrome-extension://${extensionId}/sidepanel.html#/predictions/history`, {

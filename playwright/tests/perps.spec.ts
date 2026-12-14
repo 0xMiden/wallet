@@ -131,10 +131,9 @@ async function openExtensionPage(
 }
 
 async function swipeOrderConfirm(page: Page): Promise<void> {
-  const track = page.getByTestId('perps-order-swipe');
-  await expect(track).toBeEnabled({ timeout: 10_000 });
-  await track.focus();
-  await track.press('Enter');
+  const submit = page.getByTestId('perps-order-swipe');
+  await expect(submit).toBeEnabled({ timeout: 10_000 });
+  await submit.click();
 }
 
 test.beforeAll(async () => {

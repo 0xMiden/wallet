@@ -11531,6 +11531,10 @@
       }
     }
   },
+  "depositFlowShowAddress": {
+    "message": "顯示存款地址",
+    "englishSource": "Show deposit address"
+  },
   "depositFlowSlideToShowAddress": {
     "message": "滑動以顯示存款地址",
     "englishSource": "Slide to show deposit address"
@@ -13631,6 +13635,15 @@
     "message": "加碼",
     "englishSource": "Buy more"
   },
+  "predictionsBuySide": {
+    "message": "買入 $side$",
+    "englishSource": "Buy $side$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      }
+    }
+  },
   "predictionsCancelOrder": {
     "message": "撤單",
     "englishSource": "Cancel"
@@ -14327,6 +14340,15 @@
   "predictionsSellCloseCta": {
     "message": "賣出平倉",
     "englishSource": "Sell position"
+  },
+  "predictionsSellSide": {
+    "message": "賣出 $side$",
+    "englishSource": "Sell $side$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      }
+    }
   },
   "predictionsSettledAtLabel": {
     "message": "結算時間",

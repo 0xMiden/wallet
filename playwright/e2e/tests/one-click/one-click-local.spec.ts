@@ -85,14 +85,13 @@ test('Deposit gives a NEAR Intents deposit address and follows the row to delive
   // The form asks for the refund address on every chain.
   await form.getByTestId('near-deposit-refund').fill(REFUND_ADDRESS);
 
-  // Review enables once the dry quote has loaded for a usable refund address. The review asks for the deposit address
-  // with its slide; the keyboard confirms the slide.
+  // Review enables once the dry quote has loaded for a usable refund address.
   const review = form.getByTestId('deposit-amount-review');
   await expect(review).toBeEnabled({ timeout: 60_000 });
   await review.click();
-  const slide = form.getByTestId('deposit-review-slide-knob');
-  await expect(slide).toBeEnabled({ timeout: 60_000 });
-  await slide.press('Enter');
+  const confirm = form.getByTestId('deposit-review-confirm');
+  await expect(confirm).toBeEnabled({ timeout: 60_000 });
+  await confirm.click();
 
   // The wet quote names the account as recipient and the typed refund address, for the typed amount.
   await expect
