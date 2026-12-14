@@ -966,7 +966,7 @@ describe('transactions utilities', () => {
       }
     );
 
-    it('rejects an aborted Earn deposit before queue insertion and guards beforeInsert when signal is passed', async () => {
+    it('rejects an aborted Earn deposit before queue insertion and forwards commitGuards to queueOutgoingTransaction', async () => {
       const preAborted = new AbortController();
       preAborted.abort();
       await expect(
@@ -984,7 +984,7 @@ describe('transactions utilities', () => {
           undefined,
           undefined,
           undefined,
-          preAborted.signal
+          { signal: preAborted.signal }
         )
       ).rejects.toMatchObject({ name: 'AbortError' });
       expect(mockQueueOutgoingTransaction).not.toHaveBeenCalled();
@@ -992,6 +992,11 @@ describe('transactions utilities', () => {
       const liveController = new AbortController();
       const onRowCommitting = jest.fn();
       const beforeCommit = jest.fn();
+      const commitGuards = {
+        signal: liveController.signal,
+        onRowCommitting,
+        beforeCommit
+      };
       await initiateEarnDepositTransaction(
         'account-a',
         10n,
@@ -1006,9 +1011,7 @@ describe('transactions utilities', () => {
         undefined,
         undefined,
         undefined,
-        liveController.signal,
-        onRowCommitting,
-        beforeCommit
+        commitGuards
       );
       const lastCall = mockQueueOutgoingTransaction.mock.calls.at(-1);
       expect(lastCall?.[4]).toBeUndefined();
@@ -1018,11 +1021,7 @@ describe('transactions utilities', () => {
         onRowCommitting
       });
 
-      const queueAbortController = new AbortController();
-      mockQueueOutgoingTransaction.mockImplementationOnce(async () => {
-        queueAbortController.abort();
-        throw new Error('commit failed');
-      });
+      mockQueueOutgoingTransaction.mockRejectedValueOnce(new Error('commit failed'));
       await expect(
         initiateEarnDepositTransaction(
           'account-a',
@@ -1038,9 +1037,9 @@ describe('transactions utilities', () => {
           undefined,
           undefined,
           undefined,
-          queueAbortController.signal
+          { signal: liveController.signal }
         )
-      ).rejects.toMatchObject({ name: 'AbortError' });
+      ).rejects.toThrow('commit failed');
     });
   });
 

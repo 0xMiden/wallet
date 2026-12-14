@@ -124,9 +124,7 @@ export async function createEarnP2IDENote(
       args.allocatorUrl,
       args.protocol,
       args.chainId,
-      signal,
-      onRowCommitting,
-      beforeCommit
+      signal || onRowCommitting || beforeCommit ? { signal, onRowCommitting, beforeCommit } : undefined
     );
 
     // Row exists now (Queued) - disarm pre-row cancellation and let the caller navigate before proving.

@@ -209,6 +209,19 @@ const assertQueueCommitAllowed = (commitGuards?: QueueCommitGuards): void => {
   commitGuards?.beforeCommit?.();
 };
 
+const runBeforeInsert = async (beforeInsert?: () => Promise<void>, commitGuards?: QueueCommitGuards): Promise<void> => {
+  assertQueueCommitAllowed(commitGuards);
+  await beforeInsert?.();
+  assertQueueCommitAllowed(commitGuards);
+};
+
+const commitTransactionRow = async (row: ITransaction, commitGuards?: QueueCommitGuards): Promise<void> => {
+  assertQueueCommitAllowed(commitGuards);
+  await Repo.transactions.add(row);
+  assertQueueCommitAllowed(commitGuards);
+  commitGuards?.onRowCommitting?.();
+};
+
 /**
  * Values the spend before locking, then rechecks policy, assesses, and inserts under one Dexie
  * write lock. `spends` is what the row moves, per faucet: one for ordinary outgoing transactions,
@@ -230,12 +243,8 @@ export const queueOutgoingTransaction = async (
     if ((await readPolicy(transaction.accountId)) === undefined) {
       const inserted = await Repo.db.transaction('rw', Repo.spendingLimits, Repo.transactions, async () => {
         if ((await readPolicy(transaction.accountId)) !== undefined) return false;
-        assertQueueCommitAllowed(commitGuards);
-        await beforeInsert?.();
-        assertQueueCommitAllowed(commitGuards);
-        await Repo.transactions.add(transaction);
-        assertQueueCommitAllowed(commitGuards);
-        commitGuards?.onRowCommitting?.();
+        await runBeforeInsert(beforeInsert, commitGuards);
+        await commitTransactionRow(transaction, commitGuards);
         return true;
       });
       if (inserted) return;
@@ -247,14 +256,9 @@ export const queueOutgoingTransaction = async (
     const price = await resolveOutgoingSpendUsd(spends, now);
     assertQueueCommitAllowed(commitGuards);
     await Repo.db.transaction('rw', Repo.spendingLimits, Repo.transactions, async () => {
-      assertQueueCommitAllowed(commitGuards);
-      await beforeInsert?.();
-      assertQueueCommitAllowed(commitGuards);
+      await runBeforeInsert(beforeInsert, commitGuards);
       const admitted = await admitOutgoingTransaction(transaction, spends, price, authorization, now);
-      assertQueueCommitAllowed(commitGuards);
-      await Repo.transactions.add(admitted);
-      assertQueueCommitAllowed(commitGuards);
-      commitGuards?.onRowCommitting?.();
+      await commitTransactionRow(admitted, commitGuards);
     });
   } catch (err) {
     throwIfAborted(commitGuards?.signal);

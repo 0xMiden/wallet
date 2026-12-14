@@ -464,7 +464,9 @@ describe('epoch id encoding (ifHextoBech32)', () => {
         signal: postRowController.signal
       })
     ).resolves.toEqual({ success: true, noteId: 'note-1', txId: 'tx-earn' });
-    expect(mockInitiateEarnDepositTransaction.mock.calls.at(-1)?.[13]).toBe(postRowController.signal);
+    expect(mockInitiateEarnDepositTransaction.mock.calls.at(-1)?.[13]).toEqual(
+      expect.objectContaining({ signal: postRowController.signal })
+    );
     expect(requestSWTransactionProcessing).toHaveBeenCalledTimes(1);
     expect(waitForTransactionCompletion).toHaveBeenCalledWith('tx-earn');
 
@@ -504,8 +506,9 @@ describe('epoch id encoding (ifHextoBech32)', () => {
         onRowCreated: jest.fn()
       })
     ).resolves.toEqual({ success: true, noteId: 'note-1', txId: 'tx-earn' });
-    expect(mockInitiateEarnDepositTransaction.mock.calls.at(-1)?.[14]).toBe(onRowCommitting);
-    expect(mockInitiateEarnDepositTransaction.mock.calls.at(-1)?.[15]).toBe(beforeCommit);
+    expect(mockInitiateEarnDepositTransaction.mock.calls.at(-1)?.[13]).toEqual(
+      expect.objectContaining({ onRowCommitting, beforeCommit })
+    );
 
     // Microtask abort arriving as buildEpochCollateralRequestBytes resolves stops before initiateEarnDepositTransaction.
     mockInitiateEarnDepositTransaction.mockClear();
