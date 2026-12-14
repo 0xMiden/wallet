@@ -145,6 +145,42 @@ describe('isNewRecipient', () => {
     expect(check('mtst1sent', [sendRow({ status: ITransactionStatus.Failed })])).toBe(true);
   });
 
+  it.each([
+    ['refunded', { phase: 'refunded', providerStatus: 'REFUNDED' }],
+    ['failed', { phase: 'failed', providerStatus: 'FAILED' }],
+    ['expired', { phase: 'expired' }],
+    ['provider REFUNDED during processing', { phase: 'processing', providerStatus: 'REFUNDED' }]
+  ])('does not count a completed NEAR Intents funding send whose 1Click delivery is %s', (_label, oneClickExtra) => {
+    const evm = '0xAbCdEf0000000000000000000000000000000001';
+    const bridged = bridgedRow(evm, {
+      status: ITransactionStatus.Completed,
+      extraInputs: {
+        provider: 'near-intents',
+        destinationAddress: evm,
+        destinationNetwork: 1,
+        oneClick: {
+          direction: 'miden-to-evm',
+          request: { recipient: evm },
+          ...oneClickExtra
+        }
+      }
+    });
+    const legacy = sendRow({
+      secondaryAccountId: 'mm1deposit',
+      status: ITransactionStatus.Completed,
+      extraInputs: {
+        oneClick: {
+          direction: 'miden-to-evm',
+          request: { recipient: evm },
+          ...oneClickExtra
+        }
+      }
+    });
+
+    expect(check(evm, [bridged])).toBe(true);
+    expect(check(evm, [legacy])).toBe(true);
+  });
+
   it('counts a send still in flight', () => {
     for (const status of [
       ITransactionStatus.Queued,

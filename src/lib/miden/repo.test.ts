@@ -2919,6 +2919,66 @@ describe('recipient history evidence', () => {
     await expect(hasSentToRecipient(sender, second)).resolves.toBe(false);
   });
 
+  it('invalidates indexed recipient evidence when a NEAR Intents delivery enters refunded or failed phase', async () => {
+    const dest = '0x0000000000000000000000000000000000000099';
+    await transactions.add({
+      id: 'near-intents-send',
+      accountId: sender,
+      type: 'bridged-send',
+      displayIcon: 'SEND',
+      secondaryAccountId: 'mm1deposit',
+      initiatedAt: 2,
+      completedAt: 3,
+      status: ITransactionStatus.Completed,
+      extraInputs: {
+        provider: 'near-intents',
+        destinationAddress: dest,
+        destinationNetwork: 1,
+        oneClick: {
+          direction: 'miden-to-evm',
+          phase: 'processing',
+          providerStatus: 'PROCESSING',
+          request: { recipient: dest }
+        }
+      }
+    });
+    await expect(hasSentToRecipient(sender, dest)).resolves.toBe(true);
+
+    await transactions
+      .where('id')
+      .equals('near-intents-send')
+      .modify(row => {
+        row.extraInputs = {
+          ...row.extraInputs,
+          oneClick: { ...row.extraInputs.oneClick, phase: 'refunded', providerStatus: 'REFUNDED' }
+        };
+      });
+    const refundedRow = await transactions.get('near-intents-send');
+    expect(refundedRow?.recipientEvidence).toBeUndefined();
+    expect(refundedRow?.recipientEvidencePending).toBeUndefined();
+    await expect(hasSentToRecipient(sender, dest)).resolves.toBe(false);
+
+    await transactions.add({
+      id: 'near-intents-legacy-failed',
+      accountId: sender,
+      type: 'send',
+      displayIcon: 'SEND',
+      secondaryAccountId: 'mm1deposit',
+      initiatedAt: 4,
+      completedAt: 5,
+      status: ITransactionStatus.Completed,
+      extraInputs: {
+        oneClick: {
+          direction: 'miden-to-evm',
+          phase: 'failed',
+          providerStatus: 'FAILED',
+          request: { recipient: dest }
+        }
+      }
+    });
+    await expect(hasSentToRecipient(sender, dest)).resolves.toBe(false);
+  });
+
   it('leaves sends without a recipient unindexed until a partial write supplies one', async () => {
     await transactions.add({
       id: 'draft-send',

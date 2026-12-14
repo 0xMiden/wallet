@@ -1138,16 +1138,38 @@ export interface IRequeueStreak {
   count: number;
 }
 
+const FAILED_ONE_CLICK_PHASES: ReadonlySet<string> = new Set(['refunded', 'failed', 'expired']);
+const FAILED_ONE_CLICK_PROVIDER_STATUSES: ReadonlySet<string> = new Set(['REFUNDED', 'FAILED']);
+
+/**
+ * True when a send row failed on chain or entered a terminal failed, refunded, or expired NEAR Intents delivery phase.
+ * Shared by Recents (to suppress sendCount and Last sent while keeping the attempt) and recipient evidence.
+ */
+export function isSendFailure(row: { type?: unknown; status?: unknown; extraInputs?: unknown }): boolean {
+  if (row.status === ITransactionStatus.Failed) return true;
+  if (row.type !== 'send' && row.type !== 'bridged-send') return false;
+  const extra =
+    row.extraInputs && typeof row.extraInputs === 'object' ? (row.extraInputs as Record<string, unknown>) : undefined;
+  const oneClick =
+    nearIntentsSendTrackingOf(row as Pick<ITransaction, 'type' | 'extraInputs'>) ??
+    (extra?.oneClick && typeof extra.oneClick === 'object'
+      ? (extra.oneClick as Partial<IOneClickTrackingData>)
+      : undefined);
+  if (!oneClick) return false;
+  if (typeof oneClick.phase === 'string' && FAILED_ONE_CLICK_PHASES.has(oneClick.phase.toLowerCase())) {
+    return true;
+  }
+  const providerStatus = oneClick.providerStatus ?? oneClick.statusResponse?.status;
+  return typeof providerStatus === 'string' && FAILED_ONE_CLICK_PROVIDER_STATUSES.has(providerStatus.toUpperCase());
+}
+
 export function canSupplyRecipientEvidence(row: {
   type?: unknown;
   status?: unknown;
   restoredFromBackup?: unknown;
+  extraInputs?: unknown;
 }): boolean {
-  return (
-    (row.type === 'send' || row.type === 'bridged-send') &&
-    row.status !== ITransactionStatus.Failed &&
-    !row.restoredFromBackup
-  );
+  return (row.type === 'send' || row.type === 'bridged-send') && !row.restoredFromBackup && !isSendFailure(row);
 }
 
 export interface ITransaction {

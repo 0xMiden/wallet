@@ -5,8 +5,8 @@ import { compareAccountIds } from 'lib/miden/activity/utils';
 import { hasTransactionIndex } from 'lib/miden/db/index-query';
 import {
   type IBridgedSendExtraInputs,
+  isSendFailure,
   type ITransaction,
-  ITransactionStatus,
   nearIntentsSendTrackingOf,
   storedSendRecipientAddress
 } from 'lib/miden/db/types';
@@ -157,7 +157,7 @@ export const selectRecentRecipients = (rows: ITransaction[], accountId: string):
       chain: resolved.chain,
       networkName: recipient.networkName
     };
-    const failed = row.status === ITransactionStatus.Failed;
+    const failed = isSendFailure(row);
 
     const existing = grouped.get(resolved.key);
     if (!existing) {

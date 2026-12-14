@@ -599,6 +599,75 @@ describe('selectRecentRecipients', () => {
         }
       ]);
     });
+
+    it.each([
+      ['phase refunded', { phase: 'refunded' }],
+      ['phase failed', { phase: 'failed' }],
+      ['phase expired', { phase: 'expired' }],
+      ['providerStatus REFUNDED', { phase: 'processing', providerStatus: 'REFUNDED' }],
+      ['providerStatus FAILED', { phase: 'processing', providerStatus: 'FAILED' }],
+      ['statusResponse FAILED', { phase: 'processing', statusResponse: { status: 'FAILED' } }]
+    ])(
+      'excludes NEAR Intents rows whose 1Click delivery failed (%s) even when Miden funding completed',
+      (_label, oneClickExtra) => {
+        const refundedNearRow = bridgedRow({
+          status: ITransactionStatus.Completed,
+          secondaryAccountId: DEPOSIT,
+          completedAt: 300,
+          extraInputs: {
+            provider: 'near-intents',
+            destinationAddress: SOLANA_RECIPIENT,
+            destinationNetwork: NEAR_INTENTS_NO_EVM_CHAIN_ID,
+            destinationChain: { id: 'sol', name: 'Solana' },
+            oneClick: {
+              ...tracking(SOLANA_RECIPIENT, 'sol'),
+              ...oneClickExtra
+            }
+          }
+        });
+        const legacyFailedNearRow = sendRow({
+          status: ITransactionStatus.Completed,
+          secondaryAccountId: DEPOSIT,
+          completedAt: 200,
+          extraInputs: {
+            oneClick: {
+              ...tracking(EVM_RECIPIENT, 'eth'),
+              ...oneClickExtra
+            }
+          }
+        });
+        const olderDeliveredRow = nearIntentsRow(EVM_RECIPIENT, 'eth', 100);
+        const processingRow = bridgedRow({
+          status: ITransactionStatus.Completed,
+          secondaryAccountId: DEPOSIT,
+          completedAt: 50,
+          extraInputs: {
+            provider: 'near-intents',
+            destinationAddress: '0x5555555555555555555555555555555555555555',
+            destinationNetwork: 1,
+            destinationChain: { id: 'eth', name: 'Ethereum' },
+            oneClick: {
+              ...tracking('0x5555555555555555555555555555555555555555', 'eth'),
+              phase: 'processing',
+              providerStatus: 'PROCESSING'
+            }
+          }
+        });
+
+        expect(
+          selectRecentRecipients([refundedNearRow, legacyFailedNearRow, olderDeliveredRow, processingRow], ACCOUNT)
+        ).toEqual([
+          { address: EVM_RECIPIENT, chain: 'ethereum', networkName: 'Ethereum', sendCount: 1 },
+          {
+            address: '0x5555555555555555555555555555555555555555',
+            chain: 'ethereum',
+            networkName: 'Ethereum',
+            sendCount: 1
+          },
+          { address: SOLANA_RECIPIENT, chain: 'solana', networkName: 'Solana', sendCount: 0 }
+        ]);
+      }
+    );
   });
 
   it('skips tag-only recipients with empty keys instead of grouping them under an empty key', () => {
@@ -994,5 +1063,54 @@ describe('useRecentRecipients liveQuery integration', () => {
       filterSpy.mockRestore();
       Object.defineProperty(Repo.transactions, 'schema', { configurable: true, value: origSchema });
     }
+  });
+
+  it('drops sendCount to 0 reactively when a completed NEAR Intents send transitions to refunded', async () => {
+    const solRecipient = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+    await Repo.transactions.add({
+      id: 'live-near-refunded',
+      type: 'bridged-send',
+      accountId: ACCOUNT,
+      secondaryAccountId: 'mm1apdeposit00000000000000000000000000',
+      initiatedAt: 500,
+      completedAt: 500,
+      status: ITransactionStatus.Completed,
+      displayIcon: 'SEND',
+      extraInputs: {
+        provider: 'near-intents',
+        destinationAddress: solRecipient,
+        destinationNetwork: NEAR_INTENTS_NO_EVM_CHAIN_ID,
+        destinationChain: { id: 'sol', name: 'Solana' },
+        oneClick: {
+          direction: 'miden-to-evm',
+          phase: 'processing',
+          request: { recipient: solRecipient },
+          destinationAsset: { blockchain: 'sol' },
+          config: { chains: [{ id: 'sol', name: 'Solana' }] }
+        }
+      }
+    } as unknown as ITransaction);
+
+    const { result, unmount } = renderHook(() => useRecentRecipients(ACCOUNT));
+    await waitFor(() =>
+      expect(result.current).toEqual([{ address: solRecipient, chain: 'solana', networkName: 'Solana', sendCount: 1 }])
+    );
+
+    await act(async () => {
+      await Repo.transactions
+        .where('id')
+        .equals('live-near-refunded')
+        .modify(row => {
+          row.extraInputs = {
+            ...row.extraInputs,
+            oneClick: { ...row.extraInputs.oneClick, phase: 'refunded', providerStatus: 'REFUNDED' }
+          };
+        });
+    });
+
+    await waitFor(() =>
+      expect(result.current).toEqual([{ address: solRecipient, chain: 'solana', networkName: 'Solana', sendCount: 0 }])
+    );
+    unmount();
   });
 });
