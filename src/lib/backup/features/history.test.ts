@@ -478,7 +478,9 @@ describe('history projection', () => {
     });
     const projected = projectTransaction(swap);
     expect(projected.x?.ob).toBe('AQID+g==');
-    const restored = restoreTransaction(parseHistoryRow(JSON.parse(JSON.stringify(projected))) ?? projected);
+    const parsed = parseHistoryRow(JSON.parse(JSON.stringify(projected)));
+    if (parsed === null) throw new Error('The projected row does not parse');
+    const restored = restoreTransaction(parsed);
     expect(restored.extraInputs).toMatchObject({ orderNoteBytes });
   });
 
