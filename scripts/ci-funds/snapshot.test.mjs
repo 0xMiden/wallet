@@ -1,38 +1,8 @@
-import { build } from 'esbuild';
 import assert from 'node:assert/strict';
-import { mkdirSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import test, { before } from 'node:test';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import test from 'node:test';
 
-const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const bundlePath = join(root, 'node_modules', '.cache', 'ci-funds', 'snapshot.test.bundle.mjs');
-/** @type {typeof import('./snapshot.mjs')} */
-let snapshot;
-
-before(async () => {
-  mkdirSync(dirname(bundlePath), { recursive: true });
-  await build({
-    entryPoints: [join(root, 'scripts', 'ci-funds', 'snapshot.mjs')],
-    outfile: bundlePath,
-    bundle: true,
-    platform: 'node',
-    format: 'esm',
-    target: 'node22',
-    logLevel: 'warning',
-    plugins: [
-      {
-        name: 'external-packages-but-hd-key',
-        setup(builder) {
-          builder.onResolve({ filter: /^[^./]/ }, args =>
-            args.path === '@miden/hd-key' ? undefined : { path: args.path, external: true }
-          );
-        }
-      }
-    ]
-  });
-  snapshot = await import(pathToFileURL(bundlePath).href);
-});
+import { parseRunnerArgs, spawnWithTimeout } from './run.mjs';
+import * as snapshot from './snapshot.mjs';
 
 test('evmAddressFromKey derives checksummed address and redacts invalid keys', () => {
   const address = snapshot.evmAddressFromKey(
@@ -97,4 +67,79 @@ test('takeSnapshot start phase rejects unknown source ids', async () => {
     () => snapshot.takeSnapshot({ CI_FUNDS_SOURCES: 'nonexistent-source' }, 'start'),
     /unknown CI funds sources: nonexistent-source/
   );
+});
+
+test('loadHdKey lazily bundles @miden/hd-key and derives deterministic seeds', async () => {
+  const hdKey = await snapshot.loadHdKey();
+  const phrase = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+  assert.equal(hdKey.validateMnemonic(phrase), true);
+  assert.equal(hdKey.validateMnemonic('not a valid mnemonic'), false);
+  const master = hdKey.mnemonicToSeed(phrase);
+  try {
+    const derived = hdKey.deriveMidenAccountSeed(master, {
+      keyDerivation: 'v1',
+      walletTypeIndex: 0,
+      authSchemeIndex: 1,
+      accountIndex: 0
+    });
+    assert.ok(derived instanceof Uint8Array && derived.length === 32);
+    derived.fill(0);
+  } finally {
+    master.fill(0);
+  }
+});
+
+test('withTimeout aborts in-flight work via AbortSignal on deadline', async () => {
+  let aborted = false;
+  await assert.rejects(
+    () =>
+      snapshot.withTimeout(
+        signal =>
+          new Promise((_, reject) => {
+            signal.addEventListener('abort', () => {
+              aborted = true;
+              reject(signal.reason);
+            });
+          }),
+        'rpc probe',
+        20
+      ),
+    /rpc probe: no answer in 0\.02 s/
+  );
+  assert.equal(aborted, true);
+
+  const ok = await snapshot.withTimeout(
+    async signal => {
+      assert.equal(signal.aborted, false);
+      return 42;
+    },
+    'fast probe',
+    500
+  );
+  assert.equal(ok, 42);
+});
+
+test('run.mjs parses runner timeout and kills hung child processes cleanly', async () => {
+  assert.deepEqual(parseRunnerArgs(['--timeout-ms', '480000', '--phase', 'start', '--out', '/tmp/out.json']), {
+    timeoutMs: 480000,
+    forwardArgs: ['--phase', 'start', '--out', '/tmp/out.json']
+  });
+  assert.deepEqual(parseRunnerArgs(['--timeout-ms=5000', '--phase', 'end']), {
+    timeoutMs: 5000,
+    forwardArgs: ['--phase', 'end']
+  });
+  assert.throws(() => parseRunnerArgs(['--timeout-ms', '0']), /positive/);
+
+  const timedOut = await spawnWithTimeout({
+    args: ['-e', 'setTimeout(() => {}, 10000)'],
+    timeoutMs: 50,
+    graceMs: 50
+  });
+  assert.deepEqual(timedOut, { status: 124, timedOut: true });
+
+  const fast = await spawnWithTimeout({
+    args: ['-e', 'process.exit(0)'],
+    timeoutMs: 5000
+  });
+  assert.deepEqual(fast, { status: 0, timedOut: false });
 });

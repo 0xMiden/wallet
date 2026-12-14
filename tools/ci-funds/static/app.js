@@ -10,13 +10,14 @@ const LOW_RUNS_LEFT = 5;
 const ETH_PRICE_URL = 'https://api.coinbase.com/v2/prices/ETH-USD/spot';
 const FETCH_TIMEOUT_MS = 15_000;
 
-const state = {
+export const state = {
   data: undefined,
   ethUsd: null,
   network: 'mainnet',
   showEmpty: false,
   workflow: '',
-  live: new Set()
+  /** @type {Map<string, Map<string, string>>} */
+  live: new Map()
 };
 
 /**
@@ -93,15 +94,31 @@ function chainOf(network, chainId) {
   return state.data.chains[network]?.find(chain => chain.chainId === chainId);
 }
 
-function explorerLink(account, balance) {
-  if (account.kind === 'miden') return account.explorer;
+/** @param {unknown} value */
+export function safeHttpsUrl(value) {
+  if (typeof value !== 'string' || !value) return null;
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === 'https:' ? parsed.href : null;
+  } catch {
+    return null;
+  }
+}
+
+export function explorerLink(account, balance) {
+  if (account.kind === 'miden') return safeHttpsUrl(account.explorer);
   const chain = chainOf(account.network, balance.chainId);
-  return chain ? `${chain.explorer}/address/${account.address}` : null;
+  return chain && account.address ? safeHttpsUrl(`${chain.explorer}/address/${account.address}`) : null;
 }
 
 /** The key build-data.mjs records in a run row's `read` list for one balance. */
 function balanceKey(source, chainId, asset) {
   return `${source}|${chainId ?? 'miden'}|${asset}`;
+}
+
+export function effectiveAmount(account, balance) {
+  const liveBalances = state.live.get(account.source);
+  return liveBalances?.get(balanceKey(account.source, balance.chainId, balance.asset)) ?? balance.amount;
 }
 
 /**
@@ -126,11 +143,11 @@ function meanSpend(key) {
  * How many more runs one balance pays for at its mean spend. `runs` is null while no run read it, Infinity when the
  * runs that did spent none of it.
  */
-function runsLeft(account, balance) {
+function runsLeft(account, balance, amount = balance.amount) {
   const spend = meanSpend(balanceKey(account.source, balance.chainId, balance.asset));
   if (!spend) return { runs: null, sample: 0 };
   if (spend.total === 0n) return { runs: Infinity, sample: spend.runs };
-  return { runs: Number((BigInt(balance.amount) * BigInt(spend.runs)) / spend.total), sample: spend.runs };
+  return { runs: Number((BigInt(amount) * BigInt(spend.runs)) / spend.total), sample: spend.runs };
 }
 
 function formatRunsLeft(left) {
@@ -140,10 +157,26 @@ function formatRunsLeft(left) {
 }
 
 /** Low means fewer than LOW_RUNS_LEFT runs left; with no run history, a gas balance under LOW_NATIVE. */
-function isLow(account, balance, left) {
+function isLow(account, balance, left, amount = balance.amount) {
   if (left.runs !== null) return left.runs < LOW_RUNS_LEFT;
-  const units = toNumber(balance.amount, balance.decimals);
+  const units = toNumber(amount, balance.decimals);
   return balance.asset === 'native' && units !== null && units > 0 && units < LOW_NATIVE[account.network];
+}
+
+export function accountTotalUsd(account, effectiveBalances) {
+  let total = 0;
+  let priced = false;
+  let hasNonZero = false;
+  for (const balance of effectiveBalances) {
+    if (balance.amount !== '0') hasNonZero = true;
+    const usd = usdOf(balance.amount, balance.decimals, balance.usd);
+    if (usd === null) continue;
+    total += usd;
+    if (balance.amount !== '0') priced = true;
+  }
+  if (priced) return total;
+  if (!hasNonZero && (account.errors?.length ?? 0) === 0) return 0;
+  return null;
 }
 
 function renderMeta() {
@@ -155,7 +188,7 @@ function renderMeta() {
   );
 }
 
-function renderAccounts() {
+export function renderAccounts() {
   const container = document.getElementById('accounts');
   const accounts = state.data.inventory.accounts.filter(account => account.network === state.network);
   if (accounts.length === 0) {
@@ -164,15 +197,16 @@ function renderAccounts() {
   }
   container.replaceChildren(
     ...accounts.map(account => {
-      const rows = account.balances.filter(balance => state.showEmpty || balance.amount !== '0');
-      const total = account.balances.reduce((sum, balance) => {
-        const usd = usdOf(balance.amount, balance.decimals, balance.usd);
-        return usd === null ? sum : sum + usd;
-      }, 0);
+      const effectiveBalances = account.balances.map(balance => ({
+        ...balance,
+        amount: effectiveAmount(account, balance)
+      }));
+      const rows = effectiveBalances.filter(balance => state.showEmpty || balance.amount !== '0');
+      const total = accountTotalUsd(account, effectiveBalances);
       const isLive = state.live.has(account.source);
       const body = rows.map(balance => {
-        const left = runsLeft(account, balance);
-        const low = isLow(account, balance, left);
+        const left = runsLeft(account, balance, balance.amount);
+        const low = isLow(account, balance, left, balance.amount);
         const link = explorerLink(account, balance);
         return el(
           'tr',
@@ -180,7 +214,7 @@ function renderAccounts() {
           el(
             'td',
             null,
-            link ? el('a', { href: link, target: '_blank', rel: 'noopener' }, balance.chain) : balance.chain
+            link ? el('a', { href: link, target: '_blank', rel: 'noopener noreferrer' }, balance.chain) : balance.chain
           ),
           el('td', null, balance.symbol, low ? ' (low)' : ''),
           el('td', { class: 'num' }, formatUnits(balance.amount, balance.decimals)),
@@ -234,7 +268,9 @@ function renderAccounts() {
               ),
               el('tbody', null, ...body)
             )
-          : el('p', { class: 'muted small' }, 'Holds nothing.'),
+          : account.errors.length === 0
+            ? el('p', { class: 'muted small' }, 'Holds nothing.')
+            : null,
         account.errors.length
           ? el('ul', { class: 'errors' }, ...account.errors.map(error => el('li', null, error)))
           : null
@@ -309,7 +345,7 @@ function renderTotals(runs) {
   document.getElementById('totals').replaceChildren(...cards);
 }
 
-function renderRuns() {
+export function renderRuns() {
   renderWorkflowFilter();
   const runs = runsForNetwork().filter(run => !state.workflow || run.workflow === state.workflow);
   renderTotals(runs);
@@ -329,6 +365,8 @@ function renderRuns() {
       const changes = run.changes.filter(change => change.network === state.network);
       const net = runNetUsd(run);
       const status = run.status ?? 'unknown';
+      const runLink = safeHttpsUrl(run.url);
+      const runTitle = `${run.workflow} #${run.runNumber ?? run.runId}`;
       return el(
         'tr',
         null,
@@ -336,11 +374,7 @@ function renderRuns() {
         el(
           'td',
           null,
-          el(
-            'a',
-            { href: run.url, target: '_blank', rel: 'noopener' },
-            `${run.workflow} #${run.runNumber ?? run.runId}`
-          ),
+          runLink ? el('a', { href: runLink, target: '_blank', rel: 'noopener noreferrer' }, runTitle) : runTitle,
           el('div', { class: 'muted small' }, run.jobLabel ? `${run.job} · ${run.jobLabel}` : run.job)
         ),
         el('td', { class: `status-${status}` }, status),
@@ -402,11 +436,12 @@ async function rpc(url, method, params) {
 }
 
 /** eth_getBalance or ERC-20 balanceOf for every EVM balance of every account, straight from the public nodes. */
-async function refreshLive() {
+export async function refreshLive() {
   const button = document.getElementById('refresh');
   button.disabled = true;
   button.textContent = 'Refreshing…';
   try {
+    if (!state.data?.inventory?.accounts) return;
     const reads = [];
     for (const account of state.data.inventory.accounts) {
       if (account.kind !== 'evm' || !account.address) continue;
@@ -421,13 +456,14 @@ async function refreshLive() {
                 { to: balance.asset, data: `0x70a08231${owner.padStart(64, '0')}` },
                 'latest'
               ]);
-        return { balance, amount };
+        return { key: balanceKey(account.source, balance.chainId, balance.asset), amount };
       });
       reads.push(
         Promise.allSettled(results).then(settled => {
           if (settled.length && settled.every(result => result.status === 'fulfilled' && result.value !== null)) {
-            for (const result of settled) result.value.balance.amount = result.value.amount;
-            state.live.add(account.source);
+            const liveBalances = new Map();
+            for (const result of settled) liveBalances.set(result.value.key, result.value.amount);
+            state.live.set(account.source, liveBalances);
           } else {
             state.live.delete(account.source);
           }
@@ -498,4 +534,4 @@ async function main() {
   refreshLive();
 }
 
-main();
+if (typeof document !== 'undefined') main();

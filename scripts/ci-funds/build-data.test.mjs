@@ -193,3 +193,82 @@ test('a Miden account with read errors does not assume missing assets are 0', ()
   assert.deepEqual(row.read, []);
   assert.deepEqual(row.unread, ['USDCx relayer account: Miden account: timeout']);
 });
+
+test('runRow drops non-https or non-github run URLs', () => {
+  const start = snapshot('start', '2026-12-11T10:00:00Z', { native: '5' });
+  const scriptUrl = `${'javascript'}:alert(1)`;
+  for (const unsafeUrl of [scriptUrl, 'http://github.com/0xMiden/wallet/actions/runs/1', 'https://evil.test/x']) {
+    const end = snapshot('end', '2026-12-11T10:30:00Z', { native: '2' });
+    end.run.url = unsafeUrl;
+    const row = runRow(start, end);
+    assert.ok(row);
+    assert.equal(row.url, null);
+  }
+});
+
+test('buildSiteData preserves prior per-token and whole-account balances on errored inventory reads', () => {
+  const evmPrev = snapshot('inventory', '2026-12-11T10:00:00Z', { native: '500', '0xusdc': '900' });
+  const midenPrev = midenSnapshot('inventory', [{ asset: '0xusdcx', amount: '700' }]);
+  midenPrev.accounts[0].explorer = 'https://testnet.midenscan.com/account/mtst1';
+  const prior = buildSiteData(
+    undefined,
+    { ...evmPrev, accounts: [...evmPrev.accounts, ...midenPrev.accounts] },
+    [],
+    [],
+    '2026-12-11T10:01:00Z'
+  );
+
+  // Partial EVM read: native updated to 400, 0xusdc failed and fell out of fresh balances; Miden read threw completely.
+  const evmPartial = snapshot('inventory', '2026-12-11T11:00:00Z', { native: '400' }, [
+    'Arc Testnet USDC: RPC timeout'
+  ]);
+  const midenFailed = midenSnapshot('inventory', [], ['Miden account: no answer in 20 s']);
+  midenFailed.accounts[0].address = null;
+  const partialData = buildSiteData(
+    prior,
+    { ...evmPartial, accounts: [...evmPartial.accounts, ...midenFailed.accounts] },
+    [],
+    [],
+    '2026-12-11T11:01:00Z'
+  );
+
+  const mergedEvm = partialData.inventory.accounts.find(account => account.source === 'testnet-usdcx-harness-evm');
+  assert.ok(mergedEvm);
+  assert.deepEqual(
+    mergedEvm.balances.map(b => [b.asset, b.amount]),
+    [
+      ['native', '400'],
+      ['0xusdc', '900']
+    ]
+  );
+  assert.deepEqual(mergedEvm.errors, ['Arc Testnet USDC: RPC timeout']);
+
+  const mergedMiden = partialData.inventory.accounts.find(account => account.source === 'testnet-usdcx-relayer');
+  assert.ok(mergedMiden);
+  assert.equal(mergedMiden.address, 'mtst1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq');
+  assert.equal(mergedMiden.explorer, 'https://testnet.midenscan.com/account/mtst1');
+  assert.deepEqual(
+    mergedMiden.balances.map(b => [b.asset, b.amount]),
+    [['0xusdcx', '700']]
+  );
+  assert.deepEqual(mergedMiden.errors, ['Miden account: no answer in 20 s']);
+
+  // A subsequent clean read (errors empty) updates balances to empty/0 without keeping stale fallbacks.
+  const cleanZero = buildSiteData(
+    partialData,
+    {
+      ...snapshot('inventory', '2026-12-11T12:00:00Z', { native: '0' }),
+      accounts: [
+        snapshot('inventory', '2026-12-11T12:00:00Z', { native: '0' }).accounts[0],
+        ...midenSnapshot('inventory', []).accounts
+      ]
+    },
+    [],
+    [],
+    '2026-12-11T12:01:00Z'
+  );
+  assert.deepEqual(
+    cleanZero.inventory.accounts.find(account => account.source === 'testnet-usdcx-relayer')?.balances,
+    []
+  );
+});

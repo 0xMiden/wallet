@@ -10,7 +10,8 @@
  *     addresses from the published page (CI_FUNDS_ADDRESSES_URL) and their balances by address, on the named chains
  *     only when CI_FUNDS_CHAINS is set. A private Guardian account has no public balance, so a job cannot read it.
  *
- * run.mjs bundles this file first, because @miden/hd-key ships extensionless ESM imports that Node cannot load.
+ * Direct execution or `node scripts/ci-funds/run.mjs` invokes this file directly. Only inventory's `miden-seed`
+ * source needs `@miden/hd-key`, which is bundled lazily on demand because it ships extensionless ESM imports.
  *
  * The output holds addresses, balances and run metadata only. No key, phrase or signature is written or printed, and
  * an error message names the source, never the value: a library error about a key can quote the key, so every step
@@ -29,12 +30,13 @@ import {
 } from '@miden-sdk/miden-sdk';
 import { GuardianHttpClient } from '@openzeppelin/guardian-client';
 import { EcdsaSigner, FalconSigner } from '@openzeppelin/miden-multisig-client';
+import { mkdirSync, realpathSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { createPublicClient, erc20Abi, http } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
-
-import { deriveMidenAccountSeed, mnemonicToSeed, validateMnemonic } from '@miden/hd-key';
 
 import { EVM_CHAINS, MIDEN_NETWORKS, SOURCES } from './catalog.mjs';
 
@@ -132,6 +134,51 @@ function bech32(id, network) {
   return Address.fromAccountId(id, 'BasicWallet').toBech32(networkId);
 }
 
+/** @type {Promise<{ deriveMidenAccountSeed: Function, mnemonicToSeed: Function, validateMnemonic: Function }> | undefined} */
+let hdKeyPromise;
+
+/**
+ * Bundles and loads @miden/hd-key only when needed (inventory's miden-seed source).
+ * start and end snapshots never derive from a recovery phrase, so they pay zero bundle overhead.
+ */
+export async function loadHdKey() {
+  if (!hdKeyPromise) {
+    hdKeyPromise = (async () => {
+      const { build } = await import('esbuild');
+      const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+      const outfile = join(root, 'node_modules', '.cache', 'ci-funds', 'hd-key.mjs');
+      mkdirSync(dirname(outfile), { recursive: true });
+      await build({
+        stdin: {
+          contents: "export { deriveMidenAccountSeed, mnemonicToSeed, validateMnemonic } from '@miden/hd-key';",
+          resolveDir: root
+        },
+        outfile,
+        bundle: true,
+        platform: 'node',
+        format: 'esm',
+        target: 'node22',
+        logLevel: 'warning',
+        plugins: [
+          {
+            name: 'external-packages-but-hd-key',
+            setup(builder) {
+              builder.onResolve({ filter: /^[^./]/ }, args =>
+                args.path === '@miden/hd-key' ? undefined : { path: args.path, external: true }
+              );
+            }
+          }
+        ]
+      });
+      return import(pathToFileURL(outfile).href);
+    })().catch(error => {
+      hdKeyPromise = undefined;
+      throw error;
+    });
+  }
+  return hdKeyPromise;
+}
+
 /**
  * The account a recovery phrase imports as a public single-key account: Vault.spawn derives the seed with the `v1`
  * scheme, wallet type on-chain (0), ECDSA (1) and HD index 0, and prepareWalletSeedRecovery builds the account id.
@@ -140,6 +187,7 @@ function bech32(id, network) {
  * @param {string} env
  */
 async function accountIdFromPhrase(phrase, env) {
+  const { deriveMidenAccountSeed, mnemonicToSeed, validateMnemonic } = await loadHdKey();
   const words = phrase.trim().split(/\s+/).join(' ');
   if (!validateMnemonic(words)) throw new SafeError(`${env}: the recovery phrase is not a valid BIP-39 phrase`);
   /** @type {Uint8Array | undefined} */
@@ -177,21 +225,24 @@ export function accountIdFromText(value) {
 
 /**
  * @template T
- * @param {() => Promise<T>} call
+ * @param {(signal: AbortSignal) => Promise<T>} call
  * @param {string} what
+ * @param {number} [timeoutMs]
  * @returns {Promise<T>}
  */
-async function withTimeout(call, what) {
+export async function withTimeout(call, what, timeoutMs = RPC_TIMEOUT_MS) {
+  const controller = new AbortController();
   /** @type {NodeJS.Timeout | undefined} */
   let timer;
   try {
     return await Promise.race([
-      call(),
+      call(controller.signal),
       new Promise((_, reject) => {
-        timer = setTimeout(
-          () => reject(new SafeError(`${what}: no answer in ${RPC_TIMEOUT_MS / 1000} s`)),
-          RPC_TIMEOUT_MS
-        );
+        timer = setTimeout(() => {
+          const error = new SafeError(`${what}: no answer in ${timeoutMs / 1000} s`);
+          controller.abort(error);
+          reject(error);
+        }, timeoutMs);
       })
     ]);
   } finally {
@@ -334,9 +385,14 @@ async function publicMidenBalances(id, network) {
 
 /** @param {string} url */
 async function guardianEndpoints(url) {
-  const response = await withTimeout(() => fetch(url), 'wallet-config');
-  if (!response.ok) throw new SafeError(`wallet-config answered ${response.status}`);
-  const document = await response.json();
+  const document = await withTimeout(async signal => {
+    const response = await fetch(url, { signal });
+    if (!response.ok) {
+      await response.body?.cancel?.().catch(() => {});
+      throw new SafeError(`wallet-config answered ${response.status}`);
+    }
+    return response.json();
+  }, 'wallet-config');
   const guardians = Array.isArray(document?.guardians) ? document.guardians : [];
   return guardians
     .map(entry => entry?.endpoint)
@@ -489,9 +545,14 @@ export const PUBLISHED_DATA_URL = 'https://0xmiden.github.io/wallet/ci-funds/dat
  * @returns {Promise<Map<string, string>>}
  */
 async function publishedAddresses(url) {
-  const response = await withTimeout(() => fetch(url, { cache: 'no-store' }), 'the published CI funds page');
-  if (!response.ok) throw new SafeError(`the published CI funds page answered ${response.status}`);
-  const data = await response.json();
+  const data = await withTimeout(async signal => {
+    const response = await fetch(url, { cache: 'no-store', signal });
+    if (!response.ok) {
+      await response.body?.cancel?.().catch(() => {});
+      throw new SafeError(`the published CI funds page answered ${response.status}`);
+    }
+    return response.json();
+  }, 'the published CI funds page');
   const accounts = Array.isArray(data?.inventory?.accounts) ? data.inventory.accounts : [];
   return new Map(
     accounts
@@ -597,8 +658,10 @@ async function main() {
   if (snapshot.accounts.length === 0) console.log('No CI funds source is set in this environment.');
 }
 
-// Only as a command (the bundle's entry), never when a test imports it.
-if (process.env.CI_FUNDS_SNAPSHOT_MAIN === '1') {
+if (
+  process.env.CI_FUNDS_SNAPSHOT_MAIN === '1' ||
+  (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href)
+) {
   main().then(
     () => process.exit(0),
     error => {

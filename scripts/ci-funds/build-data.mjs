@@ -41,12 +41,60 @@ function isSnapshot(snapshot) {
   );
 }
 
+/** @param {unknown} value */
+function safeRunUrl(value) {
+  if (typeof value !== 'string') return null;
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol !== 'https:') return null;
+    if (parsed.hostname !== 'github.com' && !parsed.hostname.endsWith('.github.com')) return null;
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * @param {{ source: string }} account
  * @param {{ chainId: number | null, asset: string }} balance
  */
 function balanceKey(account, balance) {
   return `${account.source}|${balance.chainId ?? 'miden'}|${balance.asset}`;
+}
+
+/** @param {{ chainId: number | null, asset: string }} balance */
+function accountBalanceKey(balance) {
+  return `${balance.chainId ?? 'miden'}|${balance.asset}`;
+}
+
+/**
+ * Preserve prior per-account/per-token balances when the latest inventory read had errors, while updating healthy reads.
+ *
+ * @param {any} inventory
+ * @param {any} priorInventory
+ */
+function mergeInventory(inventory, priorInventory) {
+  if (!isSnapshot(inventory)) return priorInventory;
+  if (!Array.isArray(priorInventory?.accounts) || priorInventory.accounts.length === 0) {
+    return { takenAt: inventory.takenAt, accounts: inventory.accounts };
+  }
+  const priorBySource = new Map(priorInventory.accounts.map(account => [account.source, account]));
+  const accounts = inventory.accounts.map(account => {
+    const prev = priorBySource.get(account.source);
+    if (!prev || !Array.isArray(account.errors) || account.errors.length === 0) return account;
+    const seen = new Set((account.balances ?? []).map(accountBalanceKey));
+    const fallbackBalances =
+      account.balances.length === 0 || account.kind === 'evm'
+        ? (prev.balances ?? []).filter(balance => !seen.has(accountBalanceKey(balance)))
+        : [];
+    return {
+      ...account,
+      address: account.address ?? prev.address ?? null,
+      explorer: account.explorer ?? prev.explorer ?? null,
+      balances: [...account.balances, ...fallbackBalances]
+    };
+  });
+  return { takenAt: inventory.takenAt, accounts };
 }
 
 /**
@@ -140,7 +188,7 @@ export function runRow(start, end) {
     event: run.event,
     ref: run.ref,
     sha: run.sha,
-    url: run.url,
+    url: safeRunUrl(run.url),
     status: run.jobStatus,
     startedAt: start.takenAt,
     endedAt: end.takenAt,
@@ -187,8 +235,8 @@ export function buildSiteData(previous, inventory, newRows, processedRuns, gener
     .sort((a, b) => String(b.endedAt).localeCompare(String(a.endedAt)))
     .slice(0, MAX_RUN_ROWS);
 
-  // The inventory of this build, else the last one: a failed read must not blank the balances.
-  const current = isSnapshot(inventory) ? inventory : prior?.inventory;
+  // Preserve prior per-account/per-token balances on partial or failed reads so transient RPC errors never blank data.
+  const current = mergeInventory(inventory, prior?.inventory);
   const processed = [...new Set([...(prior?.processedRuns ?? []), ...processedRuns])].slice(-5000);
 
   return {

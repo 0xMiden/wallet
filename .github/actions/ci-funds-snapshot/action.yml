@@ -42,7 +42,7 @@ runs:
         case "$CI_FUNDS_PHASE" in start|end) ;; *) echo "::error::phase must be start or end"; exit 1 ;; esac
         dir="$RUNNER_TEMP/ci-funds-run"
         mkdir -p "$dir"
-        if ! timeout 8m node scripts/ci-funds/run.mjs --phase "$CI_FUNDS_PHASE" --out "$dir/$CI_FUNDS_PHASE.json"; then
+        if ! node scripts/ci-funds/run.mjs --timeout-ms 480000 --phase "$CI_FUNDS_PHASE" --out "$dir/$CI_FUNDS_PHASE.json"; then
           echo "::warning title=CI funds snapshot::The $CI_FUNDS_PHASE snapshot failed, so this job has no cost row."
         fi
 

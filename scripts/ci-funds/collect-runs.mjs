@@ -16,20 +16,13 @@ import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 
 /** The workflows whose jobs take CI funds snapshots (.github/actions/ci-funds-snapshot). */
-export const SPENDING_WORKFLOWS = [
-  'e2e-mainnet-nightly.yml',
-  'e2e-mainnet-wallet-canary.yml',
-  'e2e-upgrade.yml',
-  'e2e-usdcx-live.yml',
-  'e2e-usdcx.yml',
-  'e2e-deposit-address.yml'
-];
+export const SPENDING_WORKFLOWS = ['e2e-usdcx-live.yml', 'e2e-usdcx.yml'];
 /** Runs listed per workflow and build. Builds run every few hours, so this covers several days of runs. */
 const RUNS_PER_WORKFLOW = 40;
 /** Actual artifact downloads per build, so one build after a long gap cannot take an hour. */
 export const MAX_DOWNLOADS = 60;
-/** Probe cap across all workflows, covering a full initial sweep without starving instrumented workflows. */
-export const MAX_PROBES = SPENDING_WORKFLOWS.length * RUNS_PER_WORKFLOW;
+/** Only collect snapshot artifacts from runs targeting this branch. */
+export const DEFAULT_BRANCH = 'main';
 
 /**
  * @param {string[]} args
@@ -42,9 +35,14 @@ function gh(args) {
 /**
  * @param {any} run
  * @param {Set<string>} processed
+ * @param {string} [branch]
  */
-export function needsRead(run, processed) {
-  return run?.status === 'completed' && !processed.has(`${run.databaseId}/${run.attempt}`);
+export function needsRead(run, processed, branch = DEFAULT_BRANCH) {
+  return (
+    run?.status === 'completed' &&
+    (!branch || run?.headBranch === branch) &&
+    !processed.has(`${run.databaseId}/${run.attempt}`)
+  );
 }
 
 /**
@@ -54,8 +52,8 @@ export function needsRead(run, processed) {
  *   processed: Set<string>,
  *   ghExec?: (args: string[]) => string,
  *   workflows?: string[],
+ *   branch?: string,
  *   maxDownloads?: number,
- *   maxProbes?: number,
  *   log?: (message: string) => void
  * }} options
  * @returns {string[]}
@@ -66,40 +64,28 @@ export function collectRuns({
   processed,
   ghExec = gh,
   workflows = SPENDING_WORKFLOWS,
+  branch = DEFAULT_BRANCH,
   maxDownloads = MAX_DOWNLOADS,
-  maxProbes = MAX_PROBES,
   log = console.log
 }) {
   /** @type {string[]} */
   const read = [];
   let downloads = 0;
-  let probes = 0;
   outer: for (const workflow of workflows) {
     let runs = [];
     try {
-      runs = JSON.parse(
-        ghExec([
-          'run',
-          'list',
-          '--repo',
-          repo,
-          '--workflow',
-          workflow,
-          '--limit',
-          String(RUNS_PER_WORKFLOW),
-          '--json',
-          'databaseId,attempt,status'
-        ])
-      );
+      const listArgs = ['run', 'list', '--repo', repo, '--workflow', workflow];
+      if (branch) listArgs.push('--branch', branch);
+      listArgs.push('--limit', String(RUNS_PER_WORKFLOW), '--json', 'databaseId,attempt,status,headBranch');
+      runs = JSON.parse(ghExec(listArgs));
     } catch {
       // A workflow that is not on the default branch yet has no runs to list.
       log(`${workflow}: no runs listed`);
       continue;
     }
     for (const run of runs) {
-      if (!needsRead(run, processed)) continue;
-      if (downloads >= maxDownloads || probes >= maxProbes) break outer;
-      probes++;
+      if (!needsRead(run, processed, branch)) continue;
+      if (downloads >= maxDownloads) break outer;
       const key = `${run.databaseId}/${run.attempt}`;
       const target = join(dir, `${run.databaseId}-${run.attempt}`);
       mkdirSync(target, { recursive: true });
