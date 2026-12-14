@@ -130,7 +130,7 @@ export async function buildEpochCollateralRequestBytes(args: EpochCollateralNote
       );
       // Declared at BUILD time: the SDK exposes no setter on a finished `TransactionRequest`,
       // only on the builder. See `feeAwareRequestBuilder` for why it starts there.
-      const midenClient = await awaitWithAbort(getMidenClient(), signal);
+      const midenClient = await getMidenClient();
       throwIfAborted(signal);
       const builder = await feeAwareRequestBuilder(
         midenClient.client,
