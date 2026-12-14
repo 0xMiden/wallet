@@ -128,6 +128,8 @@ export default {
         'primary-orange-lighter': brand('#EEF1F4', 'primary-orange-lighter'),
         'primary-orange-darker': brand('#3A4857', 'primary-orange-darker'),
         'primary-gray': '#656565',
+        'title-ink': 'var(--ds-title-ink)',
+        'scheme-wash-ink': 'var(--scheme-wash-ink)',
         'border-card': 'var(--color-border)',
         'border-faint': '#BABABA33',
         'chip-bg': 'var(--color-chip-bg)',
@@ -294,6 +296,17 @@ export default {
 
     extend: {
       // Custom shadows
+      backgroundImage: {
+        // The balance card's top-left light, over the card's own color.
+        'balance-glow': 'var(--surface-balance-glow)',
+        'balance-etch': 'var(--surface-balance-etch)',
+        'balance-sheen': 'var(--surface-balance-sheen)',
+        'balance-brushed': 'var(--surface-balance-brushed)',
+        'balance-frost': 'var(--surface-balance-frost)',
+        'balance-grain': 'var(--surface-balance-grain)',
+        // The chunky key's gloss, over its page color.
+        'chunky-gloss': 'var(--ds-chunky-gloss)'
+      },
       boxShadow: {
         'xs-white': '0 0 0 1px rgba(255, 255, 255, 0.05)',
         'top-light': '0 -1px 2px 0 rgba(0, 0, 0, 0.1)',
@@ -301,6 +314,13 @@ export default {
         // state; theme-aware through the CSS vars.
         raised: 'var(--ds-shadow-raised)',
         'raised-pressed': 'var(--ds-shadow-raised-pressed)',
+        // A chunky key that stands on a solid edge and sinks onto it when pressed.
+        chunky: 'var(--ds-shadow-chunky)',
+        'chunky-pressed': 'var(--ds-shadow-chunky-pressed)',
+        'chunky-accent': 'var(--ds-shadow-chunky-accent)',
+        'chunky-accent-pressed': 'var(--ds-shadow-chunky-accent-pressed)',
+        // The balance card: lit from the top edge and lifted off the page.
+        balance: 'var(--ds-shadow-balance)',
         well: 'var(--ds-shadow-well)',
         lens: 'var(--ds-shadow-lens)',
         'lens-pressed': 'var(--ds-shadow-lens-pressed)',

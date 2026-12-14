@@ -40,7 +40,7 @@ type SignaturePayload = Extract<MidenDAppPayload, { type: 'sign' | 'loginSign' }
 
 /** Which site asked, on which network, and any rows of the request's own. */
 const RequestCard: FC<{ origin: string; children?: React.ReactNode }> = ({ origin, children }) => (
-  <DetailCard surface="outline" face="heading">
+  <DetailCard face="heading">
     <RequestRows origin={origin} />
     {children}
   </DetailCard>

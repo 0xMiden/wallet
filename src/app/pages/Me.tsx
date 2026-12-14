@@ -8,9 +8,9 @@ import { NetworkChip } from 'components/NetworkChip';
 import { Avatar } from 'components/ui/Avatar';
 import { CardButton } from 'components/ui/Card';
 import { CopyChip } from 'components/ui/CopyChip';
+import { HeaderRule } from 'components/ui/HeaderRule';
 import { Hero } from 'components/ui/Hero';
 import { ProgressMeter } from 'components/ui/ProgressMeter';
-import { TabRootHeader } from 'components/ui/TabRootHeader';
 import { UnreadDot } from 'components/ui/UnreadDot';
 import { useHasUnreadBadges, useWalletBadges } from 'lib/badges/useWalletBadges';
 import { useAccount, useNetwork } from 'lib/miden/front';
@@ -66,12 +66,13 @@ const Me: React.FC = () => {
 
   return (
     <>
-      <TabRootHeader title={t('profile')} />
+      {/* No visible title row: the avatar opens the page. The heading stays for screen readers. */}
+      <h1 className="sr-only">{t('profile')}</h1>
       <div
         data-testid="profile-scroll"
         className="flex min-h-0 flex-1 flex-col gap-5 scroll-pb-24 overflow-y-auto bg-app-bg px-4 pb-[calc(5.5rem+var(--wallet-control-safe-bottom,0px))] [&>*]:shrink-0"
       >
-        <div data-testid="profile-identity" className="flex flex-col items-center gap-2 pb-1 pt-1">
+        <div data-testid="profile-identity" className="flex flex-col items-center gap-2 pb-1 pt-10">
           <Hero
             visual={
               <Avatar size={88} tone="neutral" initials={Array.from(account.name.trim())[0]?.toUpperCase() ?? 'B'} />
@@ -153,6 +154,7 @@ const Me: React.FC = () => {
           </span>
           <Icon name={IconName.ChevronRightLucide} size="sm" aria-hidden="true" className="shrink-0 stroke-muted" />
         </CardButton>
+        <HeaderRule />
         <Settings />
       </div>
     </>

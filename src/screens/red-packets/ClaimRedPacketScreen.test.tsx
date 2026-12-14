@@ -128,6 +128,10 @@ describe('ClaimRedPacketScreen', () => {
     expect(preview.className).toContain('text-pure-white');
     expect(preview.className).not.toContain('text-white');
     expect(preview.innerHTML).not.toContain('text-white');
+    expect(screen.getByRole('button', { name: /redPacketsPreviewGift/ }).querySelector('svg')).toHaveAttribute(
+      'fill',
+      'currentColor'
+    );
 
     fireEvent.click(screen.getByTestId('claim-red-packet-submit'));
     await waitFor(() => {

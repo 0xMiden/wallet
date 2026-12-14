@@ -4,11 +4,13 @@ import classNames from 'clsx';
 import { motion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 
+import { ReactComponent as BreadLogo } from 'app/icons/brand/new-bread.svg';
 import { Icon, IconName } from 'app/icons/v2';
 import { usePreset } from 'lib/animation';
 import { hapticLight } from 'lib/mobile/haptics';
 import { useCardColor } from 'lib/settings/card-color';
-import { CardColor } from 'lib/settings/constants';
+import { useCardDesign } from 'lib/settings/card-design';
+import { CardColor, CardDesign } from 'lib/settings/constants';
 import { usePrimaryPress } from 'lib/ui/usePrimaryPress';
 
 import { CopyButton } from './CopyButton';
@@ -36,6 +38,58 @@ export const CARD_COLOR_SURFACE: Record<CardColor, string> = {
   blue: 'bg-card-blue dark:bg-card-blue/50',
   green: 'bg-card-green dark:bg-card-green/50',
   purple: 'bg-card-purple dark:bg-card-purple/50'
+};
+
+const LAYER = 'pointer-events-none absolute inset-0';
+
+/**
+ * The card's finish, drawn over its colour and under its light and content. Every finish is white at
+ * low strength on the card's own colour, so it suits every card colour and both themes. Shared with
+ * the AccountsDrawer's design tiles, which draw it at their own size.
+ */
+export const CardDesignLayers: FC<{ design: CardDesign }> = ({ design }) => {
+  switch (design) {
+    case 'etched':
+      return (
+        <>
+          <div
+            aria-hidden="true"
+            className={classNames(
+              LAYER,
+              'bg-balance-etch [mask-image:var(--mask-balance-etch)] [-webkit-mask-image:var(--mask-balance-etch)]'
+            )}
+          />
+          <div aria-hidden="true" className={classNames(LAYER, 'bg-balance-sheen')} />
+        </>
+      );
+    case 'brushed':
+      return (
+        <>
+          <div aria-hidden="true" className={classNames(LAYER, 'bg-balance-brushed bg-cover opacity-20')} />
+          <div aria-hidden="true" className={classNames(LAYER, 'bg-balance-sheen')} />
+        </>
+      );
+    case 'frosted':
+      return (
+        <>
+          <div aria-hidden="true" className={classNames(LAYER, 'bg-balance-frost')} />
+          <div aria-hidden="true" className={classNames(LAYER, 'bg-balance-grain bg-cover opacity-12')} />
+        </>
+      );
+    case 'logo':
+      return (
+        <div aria-hidden="true" className={classNames(LAYER, 'overflow-hidden')}>
+          <BreadLogo
+            className={classNames(
+              'absolute -top-[22%] left-[48%] h-[150%] w-auto opacity-22',
+              '[&_path]:fill-transparent [&_path]:stroke-pure-white [&_path]:[stroke-width:1.1px] [&_path]:[vector-effect:non-scaling-stroke]'
+            )}
+          />
+        </div>
+      );
+    default:
+      return null;
+  }
 };
 
 const LEADING_SIGN = /^[+\-\u2212]\s*/;
@@ -150,6 +204,7 @@ export const BalanceCard: FC<BalanceCardProps> = ({
   const isLoading = state === 'loading';
   const isZero = state === 'zero';
   const cardColor = useCardColor();
+  const cardDesign = useCardDesign();
   const { rowRef, textRef, fontSizeRem } = useFitFontSize(AMOUNT_MAX_REM, AMOUNT_MIN_REM, !isLoading);
   const press = usePreset('press');
   // The card dips like the passcode keys, but only for a press on its own options button: the copy
@@ -173,7 +228,7 @@ export const BalanceCard: FC<BalanceCardProps> = ({
       animate={{ scale: pressed ? CARD_PRESS_SCALE : 1 }}
       transition={press.transition}
       className={classNames(
-        'relative w-full overflow-hidden text-surface-balance-fg rounded-lg-token',
+        'relative w-full overflow-hidden text-surface-balance-fg rounded-lg-token shadow-balance',
         CARD_COLOR_SURFACE[cardColor],
         onMore && 'cursor-pointer',
         className
@@ -184,6 +239,9 @@ export const BalanceCard: FC<BalanceCardProps> = ({
           the copy control stopped being reachable for assistive tech. The content above it is
           transparent to taps, so a tap anywhere still opens the options, while the copy button
           keeps its own. */}
+      {/* The card's light, over its color and under everything else; taps pass through it. */}
+      <CardDesignLayers design={cardDesign} />
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-balance-glow" />
       {onMore && (
         <button
           type="button"
@@ -268,7 +326,7 @@ export const BalanceCard: FC<BalanceCardProps> = ({
         )}
       >
         {accountName && (
-          <span data-testid="balance-card-account-name" className="min-w-0 truncate text-caption-heading font-bold">
+          <span data-testid="balance-card-account-name" className="min-w-0 truncate text-value">
             {accountName}
           </span>
         )}
@@ -288,7 +346,7 @@ export const BalanceCard: FC<BalanceCardProps> = ({
             copiedLabel={null}
             icon="trailing"
             className="-mr-2 flex min-h-11 min-w-0 items-center px-2 text-surface-balance-fg active:opacity-80 transition-opacity"
-            contentClassName="text-caption-heading font-bold leading-none"
+            contentClassName="text-value leading-none"
           />
         </span>
       </div>

@@ -12,8 +12,6 @@ import { isDesktop, isExtension, isMobile } from 'lib/platform';
  * and cold-start navigation readiness.
  */
 export const AlertsRuntimeBridge: FC = () => {
-  useAlertsCoordinator();
-
   useEffect(() => {
     if (isDesktop()) {
       void initDesktopAlertsBridge().catch(() => undefined);
@@ -24,6 +22,8 @@ export const AlertsRuntimeBridge: FC = () => {
       registerExtensionAlertsBridge();
     }
   }, []);
+
+  useAlertsCoordinator();
 
   return null;
 };

@@ -148,7 +148,7 @@ export const RedPacketClaimPrompt: FC = () => {
         onClick={() => clearPendingClaimLink()}
         className="absolute right-1 top-1 grid size-11 place-items-center rounded-full text-amber-100/80 transition-colors hover:bg-pure-white/15 hover:text-pure-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-200"
       >
-        <Icon name={IconName.Close} size="xs" aria-hidden="true" />
+        <Icon name={IconName.Close} size="xs" fill="currentColor" aria-hidden="true" />
       </button>
     </motion.aside>
   );

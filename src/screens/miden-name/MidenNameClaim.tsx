@@ -547,28 +547,41 @@ export const MidenNameClaim: FC = () => {
           <AvailabilityLine state={quoteState} />
 
           {shownQuote && (
-            <DetailCard surface="outline" className="*:*:first:font-semibold">
+            <DetailCard face="heading">
               <DetailRow
                 label={t('midenNamePrice', {
                   length:
                     shownQuote.label.length >= PRICE_TIER_CAP ? `${PRICE_TIER_CAP}+` : String(shownQuote.label.length)
                 })}
+                token={activePaymentFaucetId ? { faucetId: activePaymentFaucetId } : undefined}
                 data-testid="miden-name-price"
               >
                 {formatMiden(shownQuote.priceBaseUnits)}
               </DetailRow>
               {(sameFeeAsset || sponsorshipFeeLabel) && (
-                <DetailRow label={t('midenNameNetworkFee')} data-testid="miden-name-network-fee">
+                <DetailRow
+                  label={t('midenNameNetworkFee')}
+                  token={{ faucetId: sameFeeAsset ? activePaymentFaucetId : (activeNativeFaucetId ?? undefined) }}
+                  data-testid="miden-name-network-fee"
+                >
                   {sameFeeAsset ? formatMiden(shownQuote.networkFeeBaseUnits) : sponsorshipFeeLabel}
                 </DetailRow>
               )}
               {txFeeLabel && (
-                <DetailRow label={t('midenNameTxFee')} data-testid="miden-name-tx-fee">
+                <DetailRow
+                  label={t('midenNameTxFee')}
+                  token={activeNativeFaucetId ? { faucetId: activeNativeFaucetId } : undefined}
+                  data-testid="miden-name-tx-fee"
+                >
                   {txFeeLabel}
                 </DetailRow>
               )}
               {total !== undefined && (
-                <DetailRow label={t('midenNameTotal')} data-testid="miden-name-total">
+                <DetailRow
+                  label={t('midenNameTotal')}
+                  token={{ faucetId: activePaymentFaucetId }}
+                  data-testid="miden-name-total"
+                >
                   {formatMiden(total)}
                 </DetailRow>
               )}
@@ -580,7 +593,11 @@ export const MidenNameClaim: FC = () => {
                 {account.name}
               </DetailRow>
               {total !== undefined && paymentBalance !== undefined && paymentBalance >= total && (
-                <DetailRow label={t('midenNameBalanceAfter')} data-testid="miden-name-balance-after">
+                <DetailRow
+                  label={t('midenNameBalanceAfter')}
+                  token={{ faucetId: activePaymentFaucetId }}
+                  data-testid="miden-name-balance-after"
+                >
                   {formatMiden(paymentBalance - total)}
                 </DetailRow>
               )}

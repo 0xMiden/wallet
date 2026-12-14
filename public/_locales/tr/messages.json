@@ -1643,6 +1643,30 @@
     "message": "Kart Rengi",
     "englishSource": "Card Color"
   },
+  "cardDesign": {
+    "message": "Kart tasarımı",
+    "englishSource": "Card Design"
+  },
+  "cardDesignBlank": {
+    "message": "Düz",
+    "englishSource": "Blank"
+  },
+  "cardDesignEtched": {
+    "message": "Gravürlü",
+    "englishSource": "Etched"
+  },
+  "cardDesignBrushed": {
+    "message": "Fırçalanmış",
+    "englishSource": "Brushed"
+  },
+  "cardDesignFrosted": {
+    "message": "Buzlu",
+    "englishSource": "Frosted"
+  },
+  "cardDesignLogo": {
+    "message": "Logo",
+    "englishSource": "Logo"
+  },
   "lock": {
     "message": "Kilit",
     "englishSource": "Lock"
@@ -2619,6 +2643,10 @@
     "message": "Varlıklar",
     "englishSource": "Assets"
   },
+  "assetsAndTransfers": {
+    "message": "Varlıklar ve transferler",
+    "englishSource": "Assets & transfers"
+  },
   "tokens": {
     "message": "Token'ları keşfedin",
     "englishSource": "Explore tokens"
@@ -3522,6 +3550,18 @@
     "message": "Şifrenizi girin",
     "englishSource": "Enter your password"
   },
+  "unlockWelcomeBack": {
+    "message": "Tekrar hoş geldiniz!",
+    "englishSource": "Welcome back!"
+  },
+  "showPassword": {
+    "message": "Şifreyi göster",
+    "englishSource": "Show password"
+  },
+  "hidePassword": {
+    "message": "Şifreyi gizle",
+    "englishSource": "Hide password"
+  },
   "incorrectPassword": {
     "message": "Şifre yanlış. Lütfen tekrar deneyin.",
     "englishSource": "Incorrect password. Try again."
@@ -4382,6 +4422,10 @@
   "signatureSchemeSettingsDescription": {
     "message": "Cüzdan anahtarlarınızın Miden işlemlerini nasıl imzaladığını yönetin.",
     "englishSource": "Manage how your Wallet keys sign Miden transactions."
+  },
+  "signatureSchemeExplainer": {
+    "message": "İmza şeması, Wallet anahtarlarınızın işlemleri imzalamak için kullandığı matematiktir. Bir işlemin sizden geldiğini ve kimsenin onu değiştirmediğini kanıtlar.",
+    "englishSource": "A signature scheme is the math your Wallet keys use to sign transactions. It proves a transaction came from you and that no one changed it."
   },
   "signatureSchemePickerDescription": {
     "message": "Cüzdan anahtarlarınızın Miden işlemlerini nasıl imzalayacağını seçin.",

@@ -32,6 +32,7 @@ describe('MarketLensPanes', () => {
 
     const pulsePane = container.querySelector('[data-markets-pane="pulse"]') as HTMLElement;
     expect(pulsePane.style.display).toBe('');
+    expect(pulsePane.style.visibility).toBe('');
     expect(pulsePane.hasAttribute('inert')).toBe(false);
 
     rerender(
@@ -50,6 +51,7 @@ describe('MarketLensPanes', () => {
     expect(pulsePane.style.visibility).toBe('hidden');
     expect(pulsePane.hasAttribute('inert')).toBe(true);
     expect(spotPane.style.display).toBe('');
+    expect(spotPane.style.visibility).toBe('');
     expect(spotPane.hasAttribute('inert')).toBe(false);
 
     rerender(
@@ -362,5 +364,39 @@ describe('MarketLensPanes', () => {
     expect(predictionsRender).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId('predictions-pane')).toBeInTheDocument();
     expect(screen.getByTestId('pulse-pane')).toBeInTheDocument();
+  });
+
+  it('inherits ancestor visibility: hidden when an outer tab pane becomes inactive', () => {
+    const panes: readonly MarketLensPaneDescriptor[] = [
+      { id: 'pulse', render: () => <div data-testid="pulse-body">pulse</div> },
+      { id: 'spot', render: () => <div data-testid="spot-body">spot</div> }
+    ];
+
+    const { rerender, container } = render(
+      <div data-testid="tab-pane" style={{ visibility: 'visible' }}>
+        <MarketLensPanes panes={panes} activeLens="pulse" searchActive={false} />
+      </div>
+    );
+
+    const pulsePane = container.querySelector('[data-markets-pane="pulse"]') as HTMLElement;
+    expect(pulsePane.style.visibility).toBe('');
+    expect(window.getComputedStyle(pulsePane).visibility).toBe('visible');
+
+    rerender(
+      <div data-testid="tab-pane" style={{ visibility: 'visible' }}>
+        <MarketLensPanes panes={panes} activeLens="spot" searchActive={false} />
+      </div>
+    );
+    expect(pulsePane.style.visibility).toBe('hidden');
+
+    rerender(
+      <div data-testid="tab-pane" style={{ visibility: 'hidden' }}>
+        <MarketLensPanes panes={panes} activeLens="pulse" searchActive={false} />
+      </div>
+    );
+    const spotPane = container.querySelector('[data-markets-pane="spot"]') as HTMLElement;
+    expect(spotPane.style.visibility).toBe('hidden');
+    expect(pulsePane.style.visibility).toBe('');
+    expect(window.getComputedStyle(pulsePane).visibility).toBe('hidden');
   });
 });

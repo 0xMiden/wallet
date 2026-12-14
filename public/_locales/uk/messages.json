@@ -1643,6 +1643,30 @@
     "message": "Колір картки",
     "englishSource": "Card Color"
   },
+  "cardDesign": {
+    "message": "Дизайн картки",
+    "englishSource": "Card Design"
+  },
+  "cardDesignBlank": {
+    "message": "Без візерунка",
+    "englishSource": "Blank"
+  },
+  "cardDesignEtched": {
+    "message": "Гравіювання",
+    "englishSource": "Etched"
+  },
+  "cardDesignBrushed": {
+    "message": "Шліфування",
+    "englishSource": "Brushed"
+  },
+  "cardDesignFrosted": {
+    "message": "Матова",
+    "englishSource": "Frosted"
+  },
+  "cardDesignLogo": {
+    "message": "Логотип",
+    "englishSource": "Logo"
+  },
   "lock": {
     "message": "Замок",
     "englishSource": "Lock"
@@ -2619,6 +2643,10 @@
     "message": "Активи",
     "englishSource": "Assets"
   },
+  "assetsAndTransfers": {
+    "message": "Активи та перекази",
+    "englishSource": "Assets & transfers"
+  },
   "tokens": {
     "message": "Дізнайтеся більше про токени",
     "englishSource": "Explore tokens"
@@ -3522,6 +3550,18 @@
     "message": "Введіть свій пароль",
     "englishSource": "Enter your password"
   },
+  "unlockWelcomeBack": {
+    "message": "З поверненням!",
+    "englishSource": "Welcome back!"
+  },
+  "showPassword": {
+    "message": "Показати пароль",
+    "englishSource": "Show password"
+  },
+  "hidePassword": {
+    "message": "Сховати пароль",
+    "englishSource": "Hide password"
+  },
   "incorrectPassword": {
     "message": "Неправильний пароль. Спробуйте ще раз.",
     "englishSource": "Incorrect password. Try again."
@@ -4382,6 +4422,10 @@
   "signatureSchemeSettingsDescription": {
     "message": "Керуйте тим, як ключі вашого гаманця підписують транзакції Miden.",
     "englishSource": "Manage how your Wallet keys sign Miden transactions."
+  },
+  "signatureSchemeExplainer": {
+    "message": "Схема підпису — це математика, за допомогою якої ключі вашого Wallet підписують транзакції. Вона доводить, що транзакцію надіслали ви і ніхто її не змінив.",
+    "englishSource": "A signature scheme is the math your Wallet keys use to sign transactions. It proves a transaction came from you and that no one changed it."
   },
   "signatureSchemePickerDescription": {
     "message": "Виберіть, як ключі вашого гаманця підписують транзакції Miden.",

@@ -1057,6 +1057,21 @@ describe('selected withdrawal review', () => {
     fireEvent.click(screen.getByRole('button', { name: /details/ }));
     expect(within(screen.getByTestId('earn-withdraw-details')).getByText('1.000001 USDC')).toBeInTheDocument();
   });
+
+  it('omits TokenLogo on withdrawal rows when assetFaucetId is unresolved', async () => {
+    mockSearch = '?amount=10';
+    render(<EarnWithdrawReview positionId="position-1" />);
+    await confirmEnabled();
+
+    const withdrawRow = screen.getByText('earnWithdrawYouWithdraw').closest('.divide-y > div') as HTMLElement;
+    expect(within(withdrawRow).queryByTestId('token-logo')).toBeNull();
+    const remainingRow = screen.getByTestId('earn-withdraw-remaining');
+    expect(within(remainingRow).queryByTestId('token-logo')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: /details/ }));
+    const exactRow = screen.getByText('earnWithdrawExactAmount').closest('.divide-y > div') as HTMLElement;
+    expect(within(exactRow).queryByTestId('token-logo')).toBeNull();
+  });
 });
 
 jest.mock('lib/telemetry/user-visible-error', () => ({ reportUserVisibleError: jest.fn() }));

@@ -74,4 +74,19 @@ describe('AlertsRuntimeBridge', () => {
     render(<AlertsRuntimeBridge />);
     expect(mockRegisterExtensionAlertsBridge).toHaveBeenCalledTimes(1);
   });
+
+  it('registers extension alerts bridge before coordinator effects run', () => {
+    const events: string[] = [];
+    mockIsExtension.mockReturnValue(true);
+    mockRegisterExtensionAlertsBridge.mockImplementationOnce(() => {
+      events.push('bridge');
+    });
+    jest.mocked(useAlertsCoordinator).mockImplementationOnce(() => {
+      React.useEffect(() => {
+        events.push('coordinator');
+      }, []);
+    });
+    render(<AlertsRuntimeBridge />);
+    expect(events).toEqual(['bridge', 'coordinator']);
+  });
 });

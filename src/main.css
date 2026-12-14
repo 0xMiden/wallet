@@ -101,7 +101,6 @@ button:disabled,
 
 [data-vaul-drawer][data-vaul-snap-points='false'][data-vaul-drawer-direction='bottom'][data-slot='drawer-content'][data-state='closed'] {
   animation-name: miden-sheet-close;
-  animation-timing-function: linear;
 }
 
 /* vaul animates the sheet and its backdrop three ways, and reduced motion has
@@ -247,6 +246,19 @@ button:disabled,
     U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
+/**
+ * Allo (Josh Puckett, OFL), the heading face. One variable file at the Friendly
+ * roundness (wght 100..900, opsz 9..32). It has no Cyrillic or Greek, so the
+ * heading stacks keep Nunito right behind it for those scripts.
+ */
+@font-face {
+  font-family: 'Allo';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('../fonts/Allo/webfonts/AlloVariableFriendly.woff2') format('woff2');
+}
+
 @font-face {
   font-family: 'Nunito';
   font-style: normal;
@@ -299,9 +311,11 @@ button:disabled,
     'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans',
     sans-serif;
   --font-heading:
-    'Nunito', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+    'Allo', 'Nunito', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial,
+    sans-serif;
   --font-onboarding-heading:
-    'Nunito', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+    'Allo', 'Nunito', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial,
+    sans-serif;
   --font-inter: 'Inter', system-ui, sans-serif;
   --default-font-family: var(--font-sans);
 }
@@ -907,6 +921,38 @@ body[data-home-band]::before {
     --surface-balance-pill: rgba(0, 0, 0, 0.24);
     /* The balance card's footer: its second tone, a darker well of the card's own color. */
     --surface-balance-footer: rgba(0, 0, 0, 0.2);
+    /* The balance card's light: a lift at the top-left falling to a shade at the bottom-right, over the
+     * card's own color, so it suits every card color. Kept gentle: a brighter corner takes the white
+     * label under 4.5:1 on the lighter card colors. */
+    --surface-balance-glow: radial-gradient(
+      130% 100% at 0% 0%,
+      rgba(255, 255, 255, 0.1) 0%,
+      rgba(255, 255, 255, 0) 45%,
+      rgba(0, 0, 0, 0.18) 100%
+    );
+    --ds-shadow-balance: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 12px 26px rgba(63, 63, 63, 0.2);
+    /* The balance card's etched finish: hairline diagonals 3px apart, faded out from the upper right,
+     * and one soft band of light across them, like an etched metal card. Same on both themes. */
+    --surface-balance-etch: repeating-linear-gradient(
+      61deg,
+      rgba(255, 255, 255, 0.09) 0 1px,
+      rgba(255, 255, 255, 0) 1px 3px
+    );
+    --mask-balance-etch: radial-gradient(farthest-corner at 62% 15%, #000 0%, transparent 75%);
+    /* Brushed: vertical brushed-metal grain, a noise stretched along one axis. */
+    --surface-balance-brushed: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='360' height='200'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9 0.004' numOctaves='2' seed='3'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 2.2 -1.05'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+    /* Frosted: two soft pools of light under a fine grain, like the card sits behind etched glass. */
+    --surface-balance-frost:
+      radial-gradient(circle at 88% 0%, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0) 55%),
+      radial-gradient(circle at 12% 100%, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0) 50%);
+    --surface-balance-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='360' height='200'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='1.1' numOctaves='2' seed='11'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 1.6 -0.75'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+    --surface-balance-sheen: linear-gradient(
+      125deg,
+      rgba(255, 255, 255, 0) 25%,
+      rgba(255, 255, 255, 0.1) 48%,
+      rgba(255, 255, 255, 0.04) 56%,
+      rgba(255, 255, 255, 0) 75%
+    );
     --surface-balance-positive: #4ade80;
     --surface-balance-handle: #b2b2b2;
 
@@ -960,6 +1006,36 @@ body[data-home-band]::before {
     --ds-lens-muted: #5a5652;
     --ds-shadow-raised: 0 0 0 1px rgba(63, 63, 63, 0.06), 0 1px 2px rgba(0, 0, 0, 0.06), 0 2px 8px rgba(0, 0, 0, 0.08);
     --ds-shadow-raised-pressed: 0 0 0 1px rgba(63, 63, 63, 0.06), 0 1px 1px rgba(0, 0, 0, 0.05);
+    /* A glossy key (Home's Deposit and Withdraw): a bright top lip, a grey ring for its outline and a
+     * soft drop. Pressed, the drop tightens as the key shrinks a little. */
+    --ds-shadow-chunky:
+      inset 0 1.5px 0 #ffffff, inset 0 -2px 4px rgba(63, 63, 63, 0.04), 0 0 0 1.5px #dcd7d0,
+      0 6px 14px rgba(63, 63, 63, 0.1);
+    --ds-shadow-chunky-pressed:
+      inset 0 1.5px 0 #ffffff, inset 0 -2px 4px rgba(63, 63, 63, 0.04), 0 0 0 1.5px #dcd7d0,
+      0 2px 6px rgba(63, 63, 63, 0.08);
+    /* The chunky key's gloss, the balance card's light on a white key: bright at the top-left, a warm
+     * shade toward the bottom-right. An overlay, so it sits on the key's own page color. */
+    --ds-chunky-gloss: radial-gradient(140% 120% at 0% 0%, rgba(120, 90, 60, 0) 40%, rgba(120, 90, 60, 0.08) 100%);
+    /* The brand CTA as a chunky key: an orange ring, a darker orange edge it stands on and a warm drop.
+     * The accent is the same in both themes, so dark mode keeps these. */
+    --ds-title-ink: #5c5c5c;
+    /* The Falcon card in the signature-scheme picker: a watercolour wash in one of the three pastel
+     * card colours (picked at random each time the picker opens), each as its base, a lighter pool and
+     * a deeper pool, under ink text. The same on both themes: the card is a painted object, not a
+     * surface, and white text falls under 3:1 on every pastel. */
+    --scheme-wash-blue: #91acc1;
+    --scheme-wash-blue-light: #b6c9d6;
+    --scheme-wash-blue-deep: #7593aa;
+    --scheme-wash-purple: #beacd2;
+    --scheme-wash-purple-light: #d6cae3;
+    --scheme-wash-purple-deep: #a491bd;
+    --scheme-wash-green: #a8bba3;
+    --scheme-wash-green-light: #c4d2c0;
+    --scheme-wash-green-deep: #8ea288;
+    --scheme-wash-ink: #3f3f3f;
+    --ds-shadow-chunky-accent: 0 0 0 1.5px #d0662d, 0 2px 0 1.5px #b85a26, 0 8px 14px 1.5px rgba(184, 90, 38, 0.25);
+    --ds-shadow-chunky-accent-pressed: 0 0 0 1.5px #d0662d, 0 0 0 1.5px #b85a26, 0 3px 6px rgba(184, 90, 38, 0.2);
     --ds-shadow-well: inset 0 1px 2px rgba(63, 63, 63, 0.09), inset 0 0 0 1px rgba(63, 63, 63, 0.06);
     --ds-shadow-lens:
       0 1px 3px rgba(63, 63, 63, 0.12), 0 1px 1px rgba(63, 63, 63, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.9);
@@ -1000,6 +1076,7 @@ body[data-home-band]::before {
   }
 
   .dark {
+    --ds-title-ink: #ffffff;
     --chart-1: oklch(0.488 0.243 264.376);
     --chart-2: oklch(0.696 0.17 162.48);
     --chart-3: oklch(0.769 0.188 70.08);
@@ -1094,6 +1171,14 @@ body[data-home-band]::before {
     --surface-balance-pill: rgba(0, 0, 0, 0.24);
     /* The balance card's footer: its second tone, a darker well of the card's own color. */
     --surface-balance-footer: rgba(0, 0, 0, 0.2);
+    --surface-balance-glow: radial-gradient(
+      130% 100% at 0% 0%,
+      rgba(255, 255, 255, 0.08) 0%,
+      rgba(255, 255, 255, 0) 45%,
+      rgba(0, 0, 0, 0.18) 100%
+    );
+    /* No drop on the dark page: only the top highlight carries the light. */
+    --ds-shadow-balance: inset 0 1px 0 rgba(255, 255, 255, 0.08);
     --surface-balance-positive: #4ade80;
     --surface-balance-handle: #b2b2b2;
 
@@ -1119,6 +1204,15 @@ body[data-home-band]::before {
     --ds-shadow-raised:
       inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 0 0 1px rgba(255, 255, 255, 0.06), 0 1px 2px rgba(0, 0, 0, 0.5);
     --ds-shadow-raised-pressed: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 0 0 1px rgba(255, 255, 255, 0.06);
+    /* Dark keeps the chunky key's shape: a faint ring and a near-black edge under it. */
+    --ds-shadow-chunky: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 0 0 1.5px rgba(255, 255, 255, 0.1);
+    --ds-shadow-chunky-pressed: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 0 0 1.5px rgba(255, 255, 255, 0.1);
+    --ds-chunky-gloss: radial-gradient(
+      140% 120% at 0% 0%,
+      rgba(255, 255, 255, 0.05) 0%,
+      rgba(255, 255, 255, 0) 40%,
+      rgba(0, 0, 0, 0.2) 100%
+    );
     --ds-shadow-well: inset 0 1.5px 3px rgba(0, 0, 0, 0.65), inset 0 0 0 1px rgba(255, 255, 255, 0.06);
     --ds-shadow-lens: 0 2px 6px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.11);
     --ds-shadow-lens-pressed: 0 1px 2px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.06);

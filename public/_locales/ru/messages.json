@@ -1645,6 +1645,30 @@
     "message": "Цвет карты",
     "englishSource": "Card Color"
   },
+  "cardDesign": {
+    "message": "Дизайн карты",
+    "englishSource": "Card Design"
+  },
+  "cardDesignBlank": {
+    "message": "Без узора",
+    "englishSource": "Blank"
+  },
+  "cardDesignEtched": {
+    "message": "Гравировка",
+    "englishSource": "Etched"
+  },
+  "cardDesignBrushed": {
+    "message": "Шлифовка",
+    "englishSource": "Brushed"
+  },
+  "cardDesignFrosted": {
+    "message": "Матовая",
+    "englishSource": "Frosted"
+  },
+  "cardDesignLogo": {
+    "message": "Логотип",
+    "englishSource": "Logo"
+  },
   "lock": {
     "message": "Блокировка",
     "englishSource": "Lock"
@@ -2621,6 +2645,10 @@
     "message": "Активы",
     "englishSource": "Assets"
   },
+  "assetsAndTransfers": {
+    "message": "Активы и переводы",
+    "englishSource": "Assets & transfers"
+  },
   "tokens": {
     "message": "Узнать о токенах",
     "englishSource": "Explore tokens"
@@ -3524,6 +3552,18 @@
     "message": "Введите пароль",
     "englishSource": "Enter your password"
   },
+  "unlockWelcomeBack": {
+    "message": "С возвращением!",
+    "englishSource": "Welcome back!"
+  },
+  "showPassword": {
+    "message": "Показать пароль",
+    "englishSource": "Show password"
+  },
+  "hidePassword": {
+    "message": "Скрыть пароль",
+    "englishSource": "Hide password"
+  },
   "incorrectPassword": {
     "message": "Неверный пароль. Попробуйте ещё раз.",
     "englishSource": "Incorrect password. Try again."
@@ -4384,6 +4424,10 @@
   "signatureSchemeSettingsDescription": {
     "message": "Управляйте тем, как ключи вашего кошелька подписывают транзакции Miden.",
     "englishSource": "Manage how your Wallet keys sign Miden transactions."
+  },
+  "signatureSchemeExplainer": {
+    "message": "Схема подписи — это математика, с помощью которой ключи вашего Wallet подписывают транзакции. Она доказывает, что транзакция отправлена вами и никто её не изменил.",
+    "englishSource": "A signature scheme is the math your Wallet keys use to sign transactions. It proves a transaction came from you and that no one changed it."
   },
   "signatureSchemePickerDescription": {
     "message": "Выберите, как ключи вашего кошелька будут подписывать транзакции Miden.",

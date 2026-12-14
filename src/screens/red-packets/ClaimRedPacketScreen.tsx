@@ -291,6 +291,7 @@ export const ClaimRedPacketScreen: FC = () => {
                     {t('redPacketsPreviewGift')}
                     <Icon
                       name={IconName.ChevronDown}
+                      fill="currentColor"
                       className="h-3.5 w-3.5 group-aria-expanded:rotate-180"
                       aria-hidden="true"
                     />
