@@ -42,6 +42,37 @@ const pageFallbackHandlers: BackHandler[] = [];
 const rootHandlers: BackHandler[] = [];
 let initialized = false;
 
+/** How long after a swipe lets go that iOS's own late back still belongs to it, in ms. */
+const RELEASE_GRACE_MS = 500;
+// True from the moment a swipe goes sideways until it has settled, and briefly after.
+let swipeHeld = false;
+let swipeReleasedAt = -Infinity;
+
+export function holdEdgeSwipe(): void {
+  swipeHeld = true;
+}
+
+export function releaseEdgeSwipe(): void {
+  swipeHeld = false;
+  swipeReleasedAt = performance.now();
+}
+
+/**
+ * True while an edge swipe driven in JS is under the finger or settling. The native edge
+ * recognizer (`AppViewController`) also sends a back as the finger lifts; back handlers take that
+ * one and do nothing while this is true, since the swipe goes back itself. Without the check that
+ * back navigated at once and the page jumped instead of following the finger.
+ */
+export function edgeSwipeOwnsGesture(): boolean {
+  return swipeHeld || performance.now() - swipeReleasedAt < RELEASE_GRACE_MS;
+}
+
+/** Tests only: forget a swipe an earlier test left inside its grace window. */
+export function _resetEdgeSwipeOwnershipForTest(): void {
+  swipeHeld = false;
+  swipeReleasedAt = -Infinity;
+}
+
 function handlersForTier(options: BackHandlerOptions): BackHandler[] {
   const tier: BackHandlerTier = options.overlay ? 'overlay' : (options.tier ?? 'page');
   switch (tier) {
@@ -92,6 +123,9 @@ export async function initMobileBackHandler(): Promise<void> {
           // Handler consumed the event
           return;
         }
+      }
+      if (tier === overlayHandlers && source === 'edge_swipe' && edgeSwipeOwnsGesture()) {
+        return;
       }
     }
 

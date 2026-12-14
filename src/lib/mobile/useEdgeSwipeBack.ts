@@ -19,7 +19,13 @@ import { durations, easings, pageSlideDim } from 'lib/animation';
 import { isIOS } from 'lib/platform';
 import { selectIsLocked, useWalletStore } from 'lib/store';
 
-import type { BackHandlerTier } from './back-handler';
+import {
+  _resetEdgeSwipeOwnershipForTest,
+  edgeSwipeOwnsGesture,
+  holdEdgeSwipe,
+  releaseEdgeSwipe,
+  type BackHandlerTier
+} from './back-handler';
 import { useMobileBackHandler } from './useMobileBackHandler';
 
 /** How far from the left edge a touch may start and still count as a back swipe. */
@@ -39,34 +45,7 @@ const VELOCITY_WINDOW_MS = 100;
 
 const sheetCurve = `cubic-bezier(${easings.sheet.join(',')})`;
 
-/** How long after a swipe lets go that iOS's own late back still belongs to it, in ms. */
-const RELEASE_GRACE_MS = 500;
-// True from the moment a swipe goes sideways until it has settled, and briefly after.
-let swipeHeld = false;
-let swipeReleasedAt = -Infinity;
-const holdSwipe = () => {
-  swipeHeld = true;
-};
-const releaseSwipe = () => {
-  swipeHeld = false;
-  swipeReleasedAt = performance.now();
-};
-
-/**
- * True while an edge swipe this hook drives is under the finger or settling. The native edge
- * recognizer (`AppViewController`) also sends a back as the finger lifts; a page's back handler takes
- * that one and does nothing while this is true, since the swipe goes back itself. Without the check
- * that back navigated at once and the page jumped instead of following the finger.
- */
-export function edgeSwipeOwnsGesture(): boolean {
-  return swipeHeld || performance.now() - swipeReleasedAt < RELEASE_GRACE_MS;
-}
-
-/** Tests only: forget a swipe an earlier test left inside its grace window. */
-export function _resetEdgeSwipeOwnershipForTest(): void {
-  swipeHeld = false;
-  swipeReleasedAt = -Infinity;
-}
+export { _resetEdgeSwipeOwnershipForTest, edgeSwipeOwnsGesture };
 
 interface Layers {
   page: HTMLElement;
@@ -196,7 +175,7 @@ export function useEdgeSwipeBack(onBack: () => void, enabled = true): void {
           return;
         }
         layers = reduce ? null : findLayers(start.target);
-        holdSwipe();
+        holdEdgeSwipe();
       }
       // Sideways now: the page, not the scroller, owns this touch.
       if (event.cancelable) event.preventDefault();
@@ -218,7 +197,7 @@ export function useEdgeSwipeBack(onBack: () => void, enabled = true): void {
         const fallbackBack = start !== null && axis === 'x' && x >= FALLBACK_BACK_PX && event.type !== 'touchcancel';
         const held = axis === 'x';
         reset();
-        if (held) releaseSwipe();
+        if (held) releaseEdgeSwipe();
         if (fallbackBack) onBackRef.current();
         return;
       }
@@ -266,7 +245,7 @@ export function useEdgeSwipeBack(onBack: () => void, enabled = true): void {
             settlingLayers = null;
             handOffSwipeBack({ leavingX: active.width, leavingEndX: active.width, coveredX: 0, dim: 0, duration: 0 });
             onBackRef.current();
-            releaseSwipe();
+            releaseEdgeSwipe();
           });
         return;
       }
@@ -291,7 +270,7 @@ export function useEdgeSwipeBack(onBack: () => void, enabled = true): void {
           if (disposed) return;
           settling = [];
           settlingLayers = null;
-          releaseSwipe();
+          releaseEdgeSwipe();
         });
     };
 
@@ -301,7 +280,7 @@ export function useEdgeSwipeBack(onBack: () => void, enabled = true): void {
     document.addEventListener('touchcancel', onTouchEnd, { passive: true });
     return () => {
       disposed = true;
-      if (axis === 'x' || settlingLayers) releaseSwipe();
+      if (axis === 'x' || settlingLayers) releaseEdgeSwipe();
       const held = layers ?? settlingLayers;
       settling.forEach(animation => animation.cancel());
       if (held) restoreStyles(held);
@@ -390,8 +369,10 @@ export function useEdgeSwipePageBack(
   options: UseEdgeSwipePageBackOptions = {}
 ): void {
   const { enabled = true, beforeEdgeSwipe, tier } = options;
+  const onScreen = usePageActive();
   const parentPaused = useEdgeSwipePaused();
   const activeEnabled = enabled && !parentPaused;
+  const canHandlePageBack = onScreen && !parentPaused;
 
   const onBackRef = useRef(onBack);
   onBackRef.current = onBack;
@@ -399,17 +380,22 @@ export function useEdgeSwipePageBack(
   beforeEdgeSwipeRef.current = beforeEdgeSwipe;
   const activeEnabledRef = useRef(activeEnabled);
   activeEnabledRef.current = activeEnabled;
+  const canHandlePageBackRef = useRef(canHandlePageBack);
+  canHandlePageBackRef.current = canHandlePageBack;
 
   useEdgeSwipeBack(() => onBackRef.current('edge_swipe'), activeEnabled);
 
   useMobileBackHandler(
     source => {
-      if (beforeEdgeSwipeRef.current?.()) return true;
-      if (source !== 'edge_swipe' || !activeEnabledRef.current || selectIsLocked(useWalletStore.getState())) {
+      if (!canHandlePageBackRef.current || selectIsLocked(useWalletStore.getState())) {
         return false;
       }
       // The drag already under the finger goes back itself; this late back must not jump the page.
-      if (edgeSwipeOwnsGesture()) return true;
+      if (source === 'edge_swipe' && edgeSwipeOwnsGesture()) return true;
+      if (beforeEdgeSwipeRef.current?.()) return true;
+      if (source !== 'edge_swipe' || !activeEnabledRef.current) {
+        return false;
+      }
       onBackRef.current('edge_swipe');
       return true;
     },

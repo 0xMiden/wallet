@@ -3,8 +3,9 @@
  */
 import React from 'react';
 
-import { render } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 
+import { _resetEdgeSwipeOwnershipForTest, useEdgeSwipeBack } from 'lib/mobile/useEdgeSwipeBack';
 import { goBack, navigate, HistoryAction } from 'lib/woozie';
 
 import { MobileBackBridge } from './MobileBackBridge';
@@ -31,7 +32,7 @@ jest.mock('lib/store', () => ({
 // return value + navigation side effects — this is what exercises every branch
 // of the source without needing the native Capacitor back-button plumbing.
 const mockBack: {
-  handler: (() => boolean | void) | null;
+  handler: ((source?: 'edge_swipe') => boolean | void) | null;
   deps: unknown[] | null;
   options: unknown;
 } = { handler: null, deps: null, options: undefined };
@@ -52,7 +53,7 @@ jest.mock('lib/woozie', () => ({
 }));
 
 jest.mock('lib/mobile/useMobileBackHandler', () => ({
-  useMobileBackHandler: (handler: () => boolean | void, deps: unknown[], options?: unknown) => {
+  useMobileBackHandler: (handler: (source?: 'edge_swipe') => boolean | void, deps: unknown[], options?: unknown) => {
     mockBack.handler = handler;
     mockBack.deps = deps;
     mockBack.options = options;
@@ -361,5 +362,36 @@ describe('MobileBackBridge', () => {
     expect(result).toBe(false);
     expect(navigateMock).not.toHaveBeenCalled();
     expect(goBackMock).not.toHaveBeenCalled();
+  });
+
+  it('consumes iOS edge_swipe without navigating while edgeSwipeOwnsGesture is true', () => {
+    _resetEdgeSwipeOwnershipForTest();
+    mockIOS = true;
+    try {
+      function SwipeOwner() {
+        useEdgeSwipeBack(jest.fn());
+        return <div data-testid="swipe-owner" />;
+      }
+      const { unmount } = render(
+        <div data-page-layer="/sub">
+          <SwipeOwner />
+        </div>
+      );
+      const target = screen.getByTestId('swipe-owner');
+      fireEvent.touchStart(target, { touches: [{ identifier: 1, clientX: 5, clientY: 100 }] });
+      fireEvent.touchMove(target, { touches: [{ identifier: 1, clientX: 40, clientY: 100 }] });
+      unmount();
+
+      const { handler } = renderAt('/settings/security', 3);
+      expect(handler('edge_swipe')).toBe(true);
+      expect(goBackMock).not.toHaveBeenCalled();
+      expect(navigateMock).not.toHaveBeenCalled();
+
+      _resetEdgeSwipeOwnershipForTest();
+      expect(handler('edge_swipe')).toBe(true);
+      expect(goBackMock).toHaveBeenCalledTimes(1);
+    } finally {
+      _resetEdgeSwipeOwnershipForTest();
+    }
   });
 });

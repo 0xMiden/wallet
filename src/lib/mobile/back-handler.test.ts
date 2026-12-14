@@ -497,4 +497,59 @@ describe('back-handler tiers (overlay -> page -> pageFallback -> root)', () => {
     back();
     expect(order).toEqual(['fallback-1', 'root-2']);
   });
+
+  it('drops iOS edge_swipe after overlay handlers while edgeSwipeOwnsGesture is true', async () => {
+    const { register, back } = await setupTiers();
+    const { holdEdgeSwipe, releaseEdgeSwipe, edgeSwipeOwnsGesture, _resetEdgeSwipeOwnershipForTest } =
+      await import('./back-handler');
+    _resetEdgeSwipeOwnershipForTest();
+
+    const order: string[] = [];
+    register(
+      () => {
+        order.push('overlay');
+        return false;
+      },
+      { tier: 'overlay' }
+    );
+    register(
+      () => {
+        order.push('page');
+        return true;
+      },
+      { tier: 'page' }
+    );
+    register(
+      () => {
+        order.push('pageFallback');
+        return true;
+      },
+      { tier: 'pageFallback' }
+    );
+    register(
+      () => {
+        order.push('root');
+        return true;
+      },
+      { tier: 'root' }
+    );
+
+    holdEdgeSwipe();
+    expect(edgeSwipeOwnsGesture()).toBe(true);
+    back({ canGoBack: true, source: 'edge_swipe' });
+    expect(order).toEqual(['overlay']);
+
+    order.length = 0;
+    back({ canGoBack: true });
+    expect(order).toEqual(['overlay', 'page']);
+
+    releaseEdgeSwipe();
+    expect(edgeSwipeOwnsGesture()).toBe(true);
+    _resetEdgeSwipeOwnershipForTest();
+    expect(edgeSwipeOwnsGesture()).toBe(false);
+
+    order.length = 0;
+    back({ canGoBack: true, source: 'edge_swipe' });
+    expect(order).toEqual(['overlay', 'page']);
+  });
 });

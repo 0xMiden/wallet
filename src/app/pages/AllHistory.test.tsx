@@ -1220,13 +1220,38 @@ describe('AllHistory — opened at a filter', () => {
     unmountNativePushed();
 
     jest.clearAllMocks();
-    render(
+    const { unmount: unmountCommand } = render(
       <FlowPresentationProvider value="command">
         <AllHistory />
       </FlowPresentationProvider>
     );
     expect(mockBackHandler.fn?.('edge_swipe')).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'activitySearch' }));
+    expect(mockBackHandler.fn?.('edge_swipe')).toBe(false);
+    expect(mockBackHandler.fn?.()).toBe(false);
+    expect(screen.getByPlaceholderText('searchByNameOrSymbol')).toBeInTheDocument();
     expect(goBack).not.toHaveBeenCalled();
     expect(navigate).not.toHaveBeenCalled();
+    unmountCommand();
+
+    // Covered page (PageActiveContext false) and locked wallet must not clear open search.
+    const { unmount: unmountCovered } = render(
+      <PageActiveContext.Provider value={false}>
+        <AllHistory />
+      </PageActiveContext.Provider>
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'activitySearch' }));
+    expect(mockBackHandler.fn?.('edge_swipe')).toBe(false);
+    expect(mockBackHandler.fn?.()).toBe(false);
+    expect(screen.getByPlaceholderText('searchByNameOrSymbol')).toBeInTheDocument();
+    unmountCovered();
+
+    const { unmount: unmountLockedSearch } = render(<AllHistory />);
+    fireEvent.click(screen.getByRole('button', { name: 'activitySearch' }));
+    mockWalletLocked.value = true;
+    expect(mockBackHandler.fn?.('edge_swipe')).toBe(false);
+    expect(mockBackHandler.fn?.()).toBe(false);
+    expect(screen.getByPlaceholderText('searchByNameOrSymbol')).toBeInTheDocument();
+    unmountLockedSearch();
   });
 });

@@ -55,7 +55,7 @@ const AllHistory: FC<AllHistoryProps> = ({ programId }) => {
   useEdgeSwipePageBack(handleBack, {
     enabled: !searchOpen && !command,
     beforeEdgeSwipe: () => {
-      if (!searchOpen) return false;
+      if (command || !searchOpen) return false;
       setSearch('');
       setSearchOpen(false);
       return true;

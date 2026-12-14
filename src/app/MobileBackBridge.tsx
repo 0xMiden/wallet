@@ -1,5 +1,6 @@
 import { FC } from 'react';
 
+import { edgeSwipeOwnsGesture } from 'lib/mobile/back-handler';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
 import { isIOS } from 'lib/platform';
 import { selectIsLocked, useWalletStore } from 'lib/store';
@@ -69,8 +70,9 @@ export const MobileBackBridge: FC = () => {
   const isTabPage = TAB_ROOTS.has(pathname) || pathname.startsWith('/browser/');
 
   useMobileBackHandler(
-    () => {
+    source => {
       if (isIOS() && selectIsLocked(useWalletStore.getState())) return true;
+      if (source === 'edge_swipe' && edgeSwipeOwnsGesture()) return true;
 
       // Nested section subpages pop history when pushed, or return to their parent root on cold open.
       if (fallbackParent) {
