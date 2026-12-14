@@ -143,6 +143,8 @@ function useEarnDepositQuote(args: {
   targetRef.current = target;
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
+  const quoteStateRef = useRef(quoteState);
+  quoteStateRef.current = quoteState;
   const onQuoteErrorRef = useRef(onQuoteError);
   onQuoteErrorRef.current = onQuoteError;
   const canQuote = targetKey !== undefined;
@@ -155,14 +157,16 @@ function useEarnDepositQuote(args: {
       setQuoteState(undefined);
       return;
     }
+    const isFrozenExpiry = () =>
+      pausedRef.current && quoteStateRef.current?.key === requestKey && quoteStateRef.current.quote !== undefined;
     quoteEarnDeposit(current)
       .then(next => {
-        if (!active || pausedRef.current) return;
+        if (!active || isFrozenExpiry()) return;
         setQuoteState({ key: requestKey, quote: next });
       })
       .catch((error: unknown) => {
         console.warn('[earn] deposit quote failed', error);
-        if (!active || pausedRef.current) return;
+        if (!active || isFrozenExpiry()) return;
         setQuoteState({ key: requestKey, error: 'earnDepositQuoteUnavailable' });
         onQuoteErrorRef.current?.();
       });

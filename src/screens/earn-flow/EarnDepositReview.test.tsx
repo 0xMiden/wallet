@@ -1413,6 +1413,79 @@ describe('EarnDepositReview', () => {
       expect(await screen.findByText('earnNoEvmAddress')).toBeInTheDocument();
       expect(mockOpenEarnPosition).not.toHaveBeenCalled();
     });
+
+    it('settles a changed requestKey quote while paused so cancelling SpendingLimitChallenge never strands quotePending', async () => {
+      let resolveSecond: (value: unknown) => void = () => {};
+      const q1 = {
+        amountAtomic: '1000000000',
+        collateralFaucetId: '0xcollateral',
+        marketUid: AAVE_VAULT.info!.marketUid,
+        allocatorUrl: 'https://allocator.test',
+        outputDecimals: 6,
+        expectedAtomic: '991700000',
+        minimumAtomic: '981783000',
+        expiresAt: Date.now() + 60_000
+      };
+      const qNew = {
+        ...q1,
+        expectedAtomic: '995000000',
+        minimumAtomic: '985050000',
+        expiresAt: Date.now() + 120_000
+      };
+      mockQuote
+        .mockResolvedValueOnce(q1)
+        .mockImplementationOnce(() => new Promise(resolve => (resolveSecond = resolve)));
+      mockWalletStoreState.assessSpendingLimit.mockResolvedValue(breachAssessment());
+      const view = await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+
+      fireEvent.click(screen.getByTestId('open-position-btn'));
+      expect(await screen.findByTestId('spending-limit-challenge')).toBeInTheDocument();
+
+      mockAccount.evmAddress = '0x2222222222222222222222222222222222222222';
+      view.rerender(<EarnDepositReview vaultId={AAVE_VAULT.id} />);
+      expect(mockQuote).toHaveBeenCalledTimes(2);
+
+      await act(async () => {
+        resolveSecond(qNew);
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'cancel-limit' }));
+
+      expect(screen.getByTestId('open-position-btn')).toBeEnabled();
+      expect(screen.getByTestId('earn-deposit-receipt')).toHaveTextContent('995');
+    });
+
+    it('surfaces quote error for a changed requestKey rejected while paused instead of stranding spinner', async () => {
+      let rejectSecond: (err: unknown) => void = () => {};
+      const q1 = {
+        amountAtomic: '1000000000',
+        collateralFaucetId: '0xcollateral',
+        marketUid: AAVE_VAULT.info!.marketUid,
+        allocatorUrl: 'https://allocator.test',
+        outputDecimals: 6,
+        expectedAtomic: '991700000',
+        minimumAtomic: '981783000',
+        expiresAt: Date.now() + 60_000
+      };
+      mockQuote
+        .mockResolvedValueOnce(q1)
+        .mockImplementationOnce(() => new Promise((_resolve, reject) => (rejectSecond = reject)));
+      mockWalletStoreState.assessSpendingLimit.mockResolvedValue(breachAssessment());
+      const view = await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+
+      fireEvent.click(screen.getByTestId('open-position-btn'));
+      expect(await screen.findByTestId('spending-limit-challenge')).toBeInTheDocument();
+
+      mockAccount.evmAddress = '0x2222222222222222222222222222222222222222';
+      view.rerender(<EarnDepositReview vaultId={AAVE_VAULT.id} />);
+
+      await act(async () => {
+        rejectSecond(new Error('changed target unavailable'));
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'cancel-limit' }));
+
+      expect(screen.getByTestId('earn-deposit-quote-error')).toHaveTextContent('earnDepositQuoteUnavailable');
+      expect(screen.getByRole('button', { name: 'earnWithdrawRefreshQuote' })).toBeEnabled();
+    });
   });
 
   describe('the pinned footer', () => {
