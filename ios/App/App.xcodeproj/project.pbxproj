@@ -370,7 +370,7 @@
 			name = BreadMessagesExtension;
 			productName = BreadMessagesExtension;
 			productReference = B9EA00000000000000000012 /* BreadMessagesExtension.appex */;
-			productType = "com.apple.product-type.app-extension";
+			productType = "com.apple.product-type.app-extension.messages";
 		};
 		C9F100000000000000000010 /* BreadRedPacketUITests */ = {
 			isa = PBXNativeTarget;
