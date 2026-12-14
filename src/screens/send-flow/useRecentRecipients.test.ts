@@ -14,6 +14,25 @@ jest.mock('./bridge-networks', () => ({
       : undefined
 }));
 
+// Counts liveQuery observer deliveries so stability assertions wait for delivery and React flush.
+const mockLiveQueryDeliveries = { value: 0 };
+jest.mock('lib/dexie-live-query', () => {
+  const actual = jest.requireActual<typeof import('lib/dexie-live-query')>('lib/dexie-live-query');
+  return {
+    subscribeToLiveQuery: (
+      query: () => unknown,
+      observer: { next: (value: unknown) => void; error: (error: unknown) => void }
+    ) =>
+      actual.subscribeToLiveQuery(query, {
+        ...observer,
+        next: (value: unknown) => {
+          observer.next(value);
+          mockLiveQueryDeliveries.value += 1;
+        }
+      })
+  };
+});
+
 // `selectRecentRecipients` is the whole of the recents feature: account
 // scoping, self-exclusion, dedupe, ordering and the bridged-send recipient
 // shape all live here. `SendManager` mocks the hook wholesale, so without
@@ -461,6 +480,7 @@ describe('selectRecentRecipients', () => {
 
 describe('useRecentRecipients liveQuery integration', () => {
   beforeEach(async () => {
+    mockLiveQueryDeliveries.value = 0;
     await Repo.transactions.clear();
   });
 
@@ -520,7 +540,7 @@ describe('useRecentRecipients liveQuery integration', () => {
         ])
       );
       const stableRef = result.current;
-      const queriesBefore = whereSpy.mock.calls.length;
+      const deliveriesBefore = mockLiveQueryDeliveries.value;
       await act(async () => {
         await Repo.transactions.add({
           ...sendRow({
@@ -533,7 +553,8 @@ describe('useRecentRecipients liveQuery integration', () => {
           displayIcon: 'RECEIVE'
         } as ITransaction);
       });
-      await waitFor(() => expect(whereSpy.mock.calls.length).toBeGreaterThan(queriesBefore));
+      await waitFor(() => expect(mockLiveQueryDeliveries.value).toBeGreaterThan(deliveriesBefore));
+      await act(async () => {});
       expect(result.current).toBe(stableRef);
       unmount();
     } finally {
