@@ -934,8 +934,7 @@ const DepositProjection: FC<{ vault: EarnVault; amount: number; receipt: Deposit
         </div>
       </Card>
 
-      {/* The shared detail card on its outline surface, matching the projection above it. */}
-      <DetailCard surface="outline">
+      <DetailCard>
         {/* The market credits less than the deposit: Epoch's route fee comes off the amount. */}
         <DetailRow label={t('earnDepositYouReceive')} data-testid="earn-deposit-receipt">
           {receipt ? (
@@ -985,6 +984,7 @@ const DepositProjection: FC<{ vault: EarnVault; amount: number; receipt: Deposit
         {networkFee && (
           <DetailRow
             label={t('networkFeeMax')}
+            token={networkFeeDetails?.faucetId ? { faucetId: networkFeeDetails.faucetId } : undefined}
             sub={
               networkFeeDetails && (
                 <TokenUsdValue {...networkFeeDetails} faucetId={networkFeeDetails.faucetId ?? undefined} />

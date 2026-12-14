@@ -1663,6 +1663,30 @@
     "message": "Card Color",
     "englishSource": "Card Color"
   },
+  "cardDesign": {
+    "message": "Card Design",
+    "englishSource": "Card Design"
+  },
+  "cardDesignBlank": {
+    "message": "Blank",
+    "englishSource": "Blank"
+  },
+  "cardDesignEtched": {
+    "message": "Etched",
+    "englishSource": "Etched"
+  },
+  "cardDesignBrushed": {
+    "message": "Brushed",
+    "englishSource": "Brushed"
+  },
+  "cardDesignFrosted": {
+    "message": "Frosted",
+    "englishSource": "Frosted"
+  },
+  "cardDesignLogo": {
+    "message": "Logo",
+    "englishSource": "Logo"
+  },
   "lock": {
     "message": "Lock",
     "englishSource": "Lock"
@@ -2639,6 +2663,10 @@
     "message": "Assets",
     "englishSource": "Assets"
   },
+  "assetsAndTransfers": {
+    "message": "Assets & transfers",
+    "englishSource": "Assets & transfers"
+  },
   "tokens": {
     "message": "Explore tokens",
     "englishSource": "Explore tokens"
@@ -3525,6 +3553,18 @@
     "message": "Enter your password",
     "englishSource": "Enter your password"
   },
+  "unlockWelcomeBack": {
+    "message": "Welcome back!",
+    "englishSource": "Welcome back!"
+  },
+  "showPassword": {
+    "message": "Show password",
+    "englishSource": "Show password"
+  },
+  "hidePassword": {
+    "message": "Hide password",
+    "englishSource": "Hide password"
+  },
   "incorrectPassword": {
     "message": "Incorrect password. Try again.",
     "englishSource": "Incorrect password. Try again."
@@ -4385,6 +4425,10 @@
   "signatureSchemeSettingsDescription": {
     "message": "Manage how your Wallet keys sign Miden transactions.",
     "englishSource": "Manage how your Wallet keys sign Miden transactions."
+  },
+  "signatureSchemeExplainer": {
+    "message": "A signature scheme is the math your Wallet keys use to sign transactions. It proves a transaction came from you and that no one changed it.",
+    "englishSource": "A signature scheme is the math your Wallet keys use to sign transactions. It proves a transaction came from you and that no one changed it."
   },
   "signatureSchemePickerDescription": {
     "message": "Choose how your Wallet keys sign Miden transactions.",

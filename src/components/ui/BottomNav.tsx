@@ -89,22 +89,13 @@ interface BottomNavTabProps {
   onSelect: (id: string) => void;
   bubble: BubblePress;
   registerTab: (id: string, el: HTMLButtonElement | null) => void;
-  presentation?: BottomNavProps['presentation'];
 }
 
 /**
  * One tab: a 64 x 48 hit area over the bubble (compact 60 / 56px at 5+ tabs), with a 24px icon that
  * pops when the tab becomes active. A pressed tab dips, and the bubble dips with it while the tab is the active one.
  */
-const BottomNavTab: FC<BottomNavTabProps> = ({
-  item,
-  active,
-  compact,
-  onSelect,
-  bubble,
-  registerTab,
-  presentation
-}) => {
+const BottomNavTab: FC<BottomNavTabProps> = ({ item, active, compact, onSelect, bubble, registerTab }) => {
   const reduceMotion = useReducedMotion();
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const iconRef = useRef<HTMLSpanElement>(null);
@@ -171,14 +162,7 @@ const BottomNavTab: FC<BottomNavTabProps> = ({
         active ? 'text-accent-primary' : 'text-muted'
       )}
     >
-      <span
-        ref={iconRef}
-        className={cn(
-          'relative flex size-6 items-center justify-center [&>svg]:size-6',
-          presentation && 'motion-safe:transition-transform motion-safe:duration-150',
-          presentation === 'expanded' && '-translate-y-1.5'
-        )}
-      >
+      <span ref={iconRef} className="relative flex size-6 items-center justify-center [&>svg]:size-6">
         <span className="flex size-6 items-center justify-center [&>svg]:size-6">{icon}</span>
         <UnreadDot
           unread={Boolean(item.unread)}
@@ -188,19 +172,6 @@ const BottomNavTab: FC<BottomNavTabProps> = ({
           className="ring-0"
         />
       </span>
-      {presentation && (
-        <span
-          aria-hidden
-          className={cn(
-            'pointer-events-none absolute inset-x-1 bottom-1 truncate',
-            'text-center text-tag font-semibold',
-            'motion-safe:transition-opacity motion-safe:duration-150',
-            presentation === 'condensed' && 'opacity-0'
-          )}
-        >
-          {item.label}
-        </span>
-      )}
     </button>
   );
 };
@@ -369,7 +340,6 @@ export const BottomNav: FC<BottomNavProps> = ({ items, activeId, onChange, class
             onSelect={onChange}
             bubble={bubble}
             registerTab={registerTab}
-            presentation={presentation}
           />
         ))}
       </div>

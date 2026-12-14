@@ -28,7 +28,7 @@ jest.mock('react-i18next', () => ({
 }));
 
 jest.mock('app/icons/v2', () => ({
-  Icon: ({ name }: { name: string }) => <span data-icon={name} />,
+  Icon: ({ name, fill }: { name: string; fill?: string }) => <span data-icon={name} data-fill={fill} />,
   IconName: { Share: 'share', Send: 'send', Globe: 'globe', Lock: 'lock', Copy: 'copy', QrScan: 'qr-scan' }
 }));
 
@@ -72,6 +72,14 @@ describe('ShareRedPacketSheet', () => {
     expect(screen.getByTestId('share-channel-signal')).toBeInTheDocument();
     expect(screen.getByTestId('share-channel-copy')).toBeInTheDocument();
     expect(screen.getByTestId('share-channel-qr')).toBeInTheDocument();
+    expect(screen.getByTestId('share-channel-qr').querySelector('[data-icon="qr-scan"]')).toHaveAttribute(
+      'data-fill',
+      'currentColor'
+    );
+    expect(screen.getByTestId('share-channel-copy').querySelector('[data-icon="copy"]')).toHaveAttribute(
+      'data-fill',
+      'none'
+    );
     expect(screen.getByTestId('share-channel-system')).toBeInTheDocument();
     expect(screen.queryByTestId('share-channel-discord')).not.toBeInTheDocument();
 

@@ -1663,6 +1663,30 @@
     "message": "Color de la tarjeta",
     "englishSource": "Card Color"
   },
+  "cardDesign": {
+    "message": "Diseño de la tarjeta",
+    "englishSource": "Card Design"
+  },
+  "cardDesignBlank": {
+    "message": "Lisa",
+    "englishSource": "Blank"
+  },
+  "cardDesignEtched": {
+    "message": "Grabada",
+    "englishSource": "Etched"
+  },
+  "cardDesignBrushed": {
+    "message": "Cepillada",
+    "englishSource": "Brushed"
+  },
+  "cardDesignFrosted": {
+    "message": "Esmerilada",
+    "englishSource": "Frosted"
+  },
+  "cardDesignLogo": {
+    "message": "Logo",
+    "englishSource": "Logo"
+  },
   "lock": {
     "message": "Bloquear",
     "englishSource": "Lock"
@@ -2639,6 +2663,10 @@
     "message": "Activos",
     "englishSource": "Assets"
   },
+  "assetsAndTransfers": {
+    "message": "Activos y transferencias",
+    "englishSource": "Assets & transfers"
+  },
   "tokens": {
     "message": "Explorar tokens",
     "englishSource": "Explore tokens"
@@ -3525,6 +3553,18 @@
     "message": "Introduce tu contraseña",
     "englishSource": "Enter your password"
   },
+  "unlockWelcomeBack": {
+    "message": "¡Hola de nuevo!",
+    "englishSource": "Welcome back!"
+  },
+  "showPassword": {
+    "message": "Mostrar contraseña",
+    "englishSource": "Show password"
+  },
+  "hidePassword": {
+    "message": "Ocultar contraseña",
+    "englishSource": "Hide password"
+  },
   "incorrectPassword": {
     "message": "Contraseña incorrecta. Inténtalo de nuevo.",
     "englishSource": "Incorrect password. Try again."
@@ -4385,6 +4425,10 @@
   "signatureSchemeSettingsDescription": {
     "message": "Gestiona cómo las claves de tu monedero firman las transacciones de Miden.",
     "englishSource": "Manage how your Wallet keys sign Miden transactions."
+  },
+  "signatureSchemeExplainer": {
+    "message": "Un esquema de firma es la matemática que usan las claves de tu Wallet para firmar transacciones. Demuestra que una transacción viene de ti y que nadie la ha modificado.",
+    "englishSource": "A signature scheme is the math your Wallet keys use to sign transactions. It proves a transaction came from you and that no one changed it."
   },
   "signatureSchemePickerDescription": {
     "message": "Elige cómo firman las claves de tu monedero las transacciones de Miden.",

@@ -110,3 +110,17 @@ it('keeps the focused title the same element when a subtitle arrives or leaves',
   expect(document.activeElement).toBe(heading);
   expect(heading).toHaveClass('line-clamp-2');
 });
+
+it('disables the back button and suppresses onBack when backDisabled is true', () => {
+  const onBack = jest.fn();
+  const { rerender } = render(<PageHeader title="Spending" onBack={onBack} backDisabled />);
+
+  expect(screen.getByTestId('page-back')).toBeDisabled();
+  fireEvent.click(screen.getByTestId('page-back'));
+  expect(onBack).not.toHaveBeenCalled();
+
+  rerender(<PageHeader title="Spending" onBack={onBack} backDisabled={false} />);
+  expect(screen.getByTestId('page-back')).toBeEnabled();
+  fireEvent.click(screen.getByTestId('page-back'));
+  expect(onBack).toHaveBeenCalledTimes(1);
+});

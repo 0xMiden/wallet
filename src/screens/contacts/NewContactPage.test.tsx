@@ -3,6 +3,11 @@ import React from 'react';
 import { Clipboard } from '@capacitor/clipboard';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
+import {
+  CommandFlowBackProvider,
+  FlowPresentationProvider,
+  useCommandFlowBack
+} from 'components/flow/FlowPresentation';
 import { isMobile } from 'lib/platform';
 import { isScanAvailable, scanQRCode } from 'lib/qr';
 import { reportUserVisibleError } from 'lib/telemetry/user-visible-error';
@@ -49,6 +54,7 @@ jest.mock('lib/miden/front/use-filtered-contacts.hook', () => ({
 jest.mock('app/hooks/useBackWithFallback', () => ({ useBackWithFallback: () => backMock }));
 jest.mock('lib/woozie', () => ({
   navigate: (...args: unknown[]) => navigateMock(...args),
+  useLocation: () => ({ pathname: '/contacts/new', hash: '' }),
   HistoryAction: { Push: 'pushstate', Replace: 'replacestate' }
 }));
 jest.mock('react-i18next', () => ({
@@ -593,4 +599,106 @@ it('uses the current-network default when a new-contact draft spans a network sw
   expect(screen.getByTestId('new-contact-network-picker')).toHaveTextContent('Ethereum');
   await act(async () => fireEvent.click(screen.getByTestId('address-book-add-contact')));
   expect(addContactMock).toHaveBeenCalledWith(expect.objectContaining({ network: 'ethereum' }));
+});
+
+it('disables header back and Command back while saving a contact and re-enables on error', async () => {
+  let rejectSave!: (err: Error) => void;
+  addContactMock.mockImplementation(
+    () =>
+      new Promise<void>((_, reject) => {
+        rejectSave = reject;
+      })
+  );
+
+  const view = render(<NewContactPage />);
+  typeAddress(EVM);
+  fireEvent.change(screen.getByTestId('address-book-name-input'), { target: { value: 'Bob' } });
+  expect(screen.getByTestId('page-back')).toBeEnabled();
+
+  fireEvent.click(screen.getByTestId('address-book-add-contact'));
+  expect(screen.getByTestId('page-back')).toBeDisabled();
+  fireEvent.click(screen.getByTestId('page-back'));
+  expect(backMock).not.toHaveBeenCalled();
+
+  await act(async () => {
+    rejectSave(new Error('storage offline'));
+  });
+  expect(screen.getByTestId('page-back')).toBeEnabled();
+  view.unmount();
+
+  let rejectCommandSave!: (err: Error) => void;
+  addContactMock.mockImplementation(
+    () =>
+      new Promise<void>((_, reject) => {
+        rejectCommandSave = reject;
+      })
+  );
+  function CommandProbe({ children }: { children: React.ReactNode }) {
+    const commandBack = useCommandFlowBack()?.activeBack;
+    return (
+      <>
+        <button type="button" data-testid="command-back" disabled={!commandBack} onClick={commandBack}>
+          command-back
+        </button>
+        {children}
+      </>
+    );
+  }
+
+  render(
+    <FlowPresentationProvider value="command">
+      <CommandFlowBackProvider>
+        <CommandProbe>
+          <NewContactPage />
+        </CommandProbe>
+      </CommandFlowBackProvider>
+    </FlowPresentationProvider>
+  );
+  typeAddress(EVM);
+  fireEvent.change(screen.getByTestId('address-book-name-input'), { target: { value: 'Bob' } });
+  expect(screen.getByTestId('command-back')).toBeEnabled();
+
+  fireEvent.click(screen.getByTestId('address-book-add-contact'));
+  expect(screen.getByTestId('command-back')).toBeDisabled();
+
+  await act(async () => {
+    rejectCommandSave(new Error('storage offline'));
+  });
+  expect(screen.getByTestId('command-back')).toBeEnabled();
+});
+
+it('guards same-tick double submit, page-back, and mobile back with synchronous savingRef', async () => {
+  let rejectSave!: (err: Error) => void;
+  addContactMock
+    .mockImplementationOnce(
+      () =>
+        new Promise<void>((_, reject) => {
+          rejectSave = reject;
+        })
+    )
+    .mockResolvedValueOnce(undefined);
+
+  render(<NewContactPage />);
+  typeAddress(EVM);
+  fireEvent.change(screen.getByTestId('address-book-name-input'), { target: { value: 'Bob' } });
+
+  act(() => {
+    fireEvent.click(screen.getByTestId('address-book-add-contact'));
+    fireEvent.click(screen.getByTestId('address-book-add-contact'));
+    fireEvent.click(screen.getByTestId('page-back'));
+    expect(capturedMobileBack!()).toBe(true);
+  });
+  expect(addContactMock).toHaveBeenCalledTimes(1);
+  expect(backMock).not.toHaveBeenCalled();
+
+  await act(async () => {
+    rejectSave(new Error('disk full'));
+  });
+  expect(screen.getByText('disk full')).toBeInTheDocument();
+
+  await act(async () => {
+    fireEvent.click(screen.getByTestId('address-book-add-contact'));
+  });
+  expect(addContactMock).toHaveBeenCalledTimes(2);
+  expect(backMock).toHaveBeenCalledTimes(1);
 });

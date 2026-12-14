@@ -263,7 +263,7 @@ export const RedPacketsScreen: FC = () => {
           data-testid="create-red-packet-btn"
           onClick={() => navigate('/red-packets/create')}
         >
-          <Icon name={IconName.Add} size="xs" />
+          <Icon name={IconName.Add} size="xs" fill="currentColor" aria-hidden="true" />
           <span>{t('redPacketsCreateCta')}</span>
         </Button>
         <Button
@@ -274,7 +274,7 @@ export const RedPacketsScreen: FC = () => {
           data-testid="claim-red-packet-btn"
           onClick={() => navigate('/red-packets/claim')}
         >
-          <Icon name={IconName.Download} size="xs" />
+          <Icon name={IconName.Download} size="xs" fill="currentColor" aria-hidden="true" />
           <span>{t('redPacketsClaimCta')}</span>
         </Button>
       </div>

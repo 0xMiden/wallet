@@ -386,3 +386,170 @@ describe('back-handler overlay tier', () => {
     expect(minimizeApp).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('back-handler tiers (overlay -> page -> pageFallback -> root)', () => {
+  type BackPayload = { canGoBack: boolean; source?: unknown };
+
+  async function setupTiers(android = false, ios = !android) {
+    jest.resetModules();
+    let backButtonCallback: ((payload?: BackPayload) => void) | null = null;
+    jest.doMock('@capacitor/app', () => ({
+      App: {
+        addListener: jest.fn().mockImplementation((event: string, callback: (payload?: BackPayload) => void) => {
+          if (event === 'backButton') {
+            backButtonCallback = callback;
+          }
+          return Promise.resolve({ remove: jest.fn() });
+        }),
+        minimizeApp: jest.fn()
+      }
+    }));
+    jest.doMock('lib/platform', () => ({
+      isMobile: jest.fn().mockReturnValue(true),
+      isAndroid: jest.fn().mockReturnValue(android),
+      isIOS: jest.fn().mockReturnValue(ios)
+    }));
+    const { initMobileBackHandler, registerMobileBackHandler } = await import('./back-handler');
+    await initMobileBackHandler();
+    return {
+      register: registerMobileBackHandler,
+      back: (payload?: BackPayload) => backButtonCallback!(payload)
+    };
+  }
+
+  it('invokes overlay -> page -> pageFallback -> root in tier order regardless of registration order', async () => {
+    const { register, back } = await setupTiers();
+    const order: string[] = [];
+
+    // Register in reverse-priority order (root, pageFallback, page, overlay), mimicking parent/child effects.
+    register(
+      source => {
+        order.push(`root:${String(source)}`);
+        return false;
+      },
+      { tier: 'root' }
+    );
+    register(
+      source => {
+        order.push(`pageFallback:${String(source)}`);
+        return false;
+      },
+      { tier: 'pageFallback' }
+    );
+    register(
+      source => {
+        order.push(`page:${String(source)}`);
+        return false;
+      },
+      { tier: 'page' }
+    );
+    register(
+      source => {
+        order.push(`overlay:${String(source)}`);
+        return false;
+      },
+      { tier: 'overlay' }
+    );
+
+    back({ canGoBack: true, source: 'edge_swipe' });
+
+    expect(order).toEqual(['overlay:undefined', 'page:edge_swipe', 'pageFallback:edge_swipe', 'root:edge_swipe']);
+  });
+
+  it('keeps LIFO order within pageFallback and root and unregisters from the matching tier', async () => {
+    const { register, back } = await setupTiers();
+    const order: string[] = [];
+
+    register(
+      () => {
+        order.push('fallback-1');
+        return false;
+      },
+      { tier: 'pageFallback' }
+    );
+    const unregisterFallback2 = register(
+      () => {
+        order.push('fallback-2');
+        return false;
+      },
+      { tier: 'pageFallback' }
+    );
+    register(
+      () => {
+        order.push('root-1');
+        return false;
+      },
+      { tier: 'root' }
+    );
+    register(
+      () => {
+        order.push('root-2');
+        return true;
+      },
+      { tier: 'root' }
+    );
+
+    back();
+    expect(order).toEqual(['fallback-2', 'fallback-1', 'root-2']);
+
+    order.length = 0;
+    unregisterFallback2();
+    back();
+    expect(order).toEqual(['fallback-1', 'root-2']);
+  });
+
+  it('drops iOS edge_swipe after overlay handlers while edgeSwipeOwnsGesture is true', async () => {
+    const { register, back } = await setupTiers();
+    const { holdEdgeSwipe, releaseEdgeSwipe, edgeSwipeOwnsGesture, _resetEdgeSwipeOwnershipForTest } =
+      await import('./back-handler');
+    _resetEdgeSwipeOwnershipForTest();
+
+    const order: string[] = [];
+    register(
+      () => {
+        order.push('overlay');
+        return false;
+      },
+      { tier: 'overlay' }
+    );
+    register(
+      () => {
+        order.push('page');
+        return true;
+      },
+      { tier: 'page' }
+    );
+    register(
+      () => {
+        order.push('pageFallback');
+        return true;
+      },
+      { tier: 'pageFallback' }
+    );
+    register(
+      () => {
+        order.push('root');
+        return true;
+      },
+      { tier: 'root' }
+    );
+
+    holdEdgeSwipe();
+    expect(edgeSwipeOwnsGesture()).toBe(true);
+    back({ canGoBack: true, source: 'edge_swipe' });
+    expect(order).toEqual(['overlay']);
+
+    order.length = 0;
+    back({ canGoBack: true });
+    expect(order).toEqual(['overlay', 'page']);
+
+    releaseEdgeSwipe();
+    expect(edgeSwipeOwnsGesture()).toBe(true);
+    _resetEdgeSwipeOwnershipForTest();
+    expect(edgeSwipeOwnsGesture()).toBe(false);
+
+    order.length = 0;
+    back({ canGoBack: true, source: 'edge_swipe' });
+    expect(order).toEqual(['overlay', 'page']);
+  });
+});

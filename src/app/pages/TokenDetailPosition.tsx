@@ -59,7 +59,7 @@ export const TokenDetailPosition: FC<TokenDetailPositionProps> = ({
       <SectionHeader size="2xl" tone="muted" className="px-0 pb-3">
         {t('tokenDetailPnlTitle')}
       </SectionHeader>
-      <DetailCard surface="outline">
+      <DetailCard>
         {pnl?.status === 'known' ? (
           <>
             <DetailRow label={t('tokenDetailPnlUnrealized')} data-testid="token-detail-pnl">
