@@ -36,7 +36,7 @@ function transferStatusBadge(status: PredictionsTransferStatus): Status {
 export const PredictionsHistory: FC = () => {
   const { t, i18n } = useTranslation();
   const locale = i18n.resolvedLanguage ?? 'en';
-  const handleBack = useBackWithFallback('/predictions');
+  const handleBack = useBackWithFallback('/markets/predictions');
 
   const { accountPublicKey, venueClient } = usePredictionsRuntime();
   const burners = usePredictionsStore(s => s.burners);

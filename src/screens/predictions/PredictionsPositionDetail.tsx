@@ -31,7 +31,7 @@ export interface PredictionsPositionDetailProps {
 export const PredictionsPositionDetail: FC<PredictionsPositionDetailProps> = ({ encoding }) => {
   const { t, i18n } = useTranslation();
   const locale = i18n.resolvedLanguage ?? 'en';
-  const handleBack = useBackWithFallback('/predictions');
+  const handleBack = useBackWithFallback('/markets/predictions');
 
   const { closeOnly, accountPublicKey, venueClient, refreshSnapshot } = usePredictionsRuntime();
   const decoded = useMemo(() => decodeOutcome(encoding), [encoding]);
@@ -485,7 +485,7 @@ export const PredictionsPositionDetail: FC<PredictionsPositionDetailProps> = ({ 
               className="flex items-center justify-between gap-2 border border-hairline"
             >
               <div className="min-w-0 text-body-sm text-ink tabular-nums">
-                {`${order.side === 'B' ? t('predictionsBuy') : t('predictionsSell')} ${order.sz} @ ${formatOutcomeCents(order.limitPx, locale)}`}
+                {`${order.side === 'B' ? t('predictionsBuy') : t('predictionsSell')} ${String(order.sz)} @ ${formatOutcomeCents(order.limitPx, locale)}`}
               </div>
               <Button
                 variant={ButtonVariant.Destructive}

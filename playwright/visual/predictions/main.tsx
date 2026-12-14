@@ -282,7 +282,9 @@ function NavPredictionsTabHarness() {
   return (
     <div data-tab-layout="floating" className="relative flex h-full w-full flex-col overflow-hidden bg-app-bg text-ink">
       <FlowPresentationProvider value="compact">
-        <PredictionsRoot />
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto pt-3">
+          <PredictionsRoot />
+        </div>
       </FlowPresentationProvider>
       <NavFloatingFooter activeId="predictions" />
     </div>
@@ -381,7 +383,11 @@ function VisualApp() {
     );
   }
 
-  let body: React.ReactNode = <PredictionsRoot />;
+  let body: React.ReactNode = (
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto pt-3">
+      <PredictionsRoot />
+    </div>
+  );
   switch (screen) {
     case 'event-binary':
       body = <PredictionsEventDetail eventId={101} />;
@@ -414,7 +420,11 @@ function VisualApp() {
       body = <PredictionsRecovery />;
       break;
     default:
-      body = <PredictionsRoot />;
+      body = (
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto pt-3">
+          <PredictionsRoot />
+        </div>
+      );
   }
 
   return (

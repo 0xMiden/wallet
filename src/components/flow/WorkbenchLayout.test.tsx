@@ -2,7 +2,7 @@ import React from 'react';
 
 import { fireEvent, render, screen } from '@testing-library/react';
 
-import { WorkbenchLayout } from './WorkbenchLayout';
+import { WorkbenchLayout, type WorkbenchLayoutProps } from './WorkbenchLayout';
 
 it('keeps one composition with a disclosure below it and optional footer', () => {
   const onBack = jest.fn();
@@ -36,4 +36,30 @@ it('keeps one composition with a disclosure below it and optional footer', () =>
   fireEvent.click(screen.getByRole('button', { name: /minimize/i }));
   expect(onBack).toHaveBeenCalledTimes(1);
   expect(onMinimize).toHaveBeenCalledTimes(1);
+});
+
+it('drops direct header nodes and still mounts outlet hosts', () => {
+  const headerCenterOutlet = jest.fn();
+  const headerActionsOutlet = jest.fn();
+  const props = {
+    title: 'Send',
+    headerCenter: <div>direct-header</div>,
+    headerActions: <div>direct-actions</div>,
+    headerCenterOutlet,
+    headerActionsOutlet,
+    hasHeaderCenter: true,
+    children: <div>Transfer amount</div>
+  } as WorkbenchLayoutProps;
+  render(<WorkbenchLayout {...props} />);
+  const workbench = screen.getByTestId('command-workbench');
+  const centerHost = workbench.querySelector('.order-last');
+  const actionsHost = workbench.querySelector('.gap-2');
+  expect(screen.queryByText('direct-header')).not.toBeInTheDocument();
+  expect(screen.queryByText('direct-actions')).not.toBeInTheDocument();
+  expect(centerHost).toBeInTheDocument();
+  expect(actionsHost).toBeInTheDocument();
+  expect(headerCenterOutlet).toHaveBeenCalledWith(centerHost);
+  expect(headerActionsOutlet).toHaveBeenCalledWith(actionsHost);
+  expect(screen.getByRole('heading', { name: 'Send' })).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'Send' })).toHaveClass('lg:flex-none');
 });

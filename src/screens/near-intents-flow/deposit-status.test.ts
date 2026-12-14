@@ -6,7 +6,14 @@ import {
 } from 'lib/one-click/expiry';
 import { paymentTracking } from 'lib/one-click/testing/payment-tracking';
 
-import { depositDeadlineMs, nearIntentsDepositStatus } from './deposit-status';
+import {
+  depositDeadlineMs,
+  type NearIntentsDepositScreen,
+  nearIntentsDepositScreenOf,
+  nearIntentsTrackingOf,
+  waitsForDeposit
+} from './deposit-status';
+import { nearRowFixture, nearTrackingFixture } from './testing';
 
 const PHASES: IOneClickPhase[] = [
   'depositing',
@@ -21,6 +28,15 @@ const PHASES: IOneClickPhase[] = [
   'expired'
 ];
 
+describe('nearIntentsTrackingOf', () => {
+  it('reads the tracking of a row with a deposit address, else nothing', () => {
+    expect(nearIntentsTrackingOf(nearRowFixture(nearTrackingFixture()))?.phase).toBe('depositing');
+    expect(nearIntentsTrackingOf(nearRowFixture(nearTrackingFixture({ depositAddress: undefined })))).toBeUndefined();
+    expect(nearIntentsTrackingOf(nearRowFixture(undefined))).toBeUndefined();
+    expect(nearIntentsTrackingOf(undefined)).toBeUndefined();
+  });
+});
+
 describe('depositDeadlineMs', () => {
   it('reads the one deadline that Activity also reads', () => {
     const stored = paymentTracking();
@@ -32,21 +48,33 @@ describe('depositDeadlineMs', () => {
   });
 });
 
-describe('nearIntentsDepositStatus', () => {
-  it('reads waiting before the deadline and expired from the deadline for a deposit that 1Click did not see', () => {
-    expect(nearIntentsDepositStatus('depositing', false)).toBe('waiting');
-    expect(nearIntentsDepositStatus('pending-deposit', true)).toBe('expired');
-    expect(nearIntentsDepositStatus('incomplete-deposit', true)).toBe('incomplete');
-    expect(nearIntentsDepositStatus('processing', true)).toBe('processing');
+describe('nearIntentsDepositScreenOf', () => {
+  it.each<[IOneClickPhase, boolean, NearIntentsDepositScreen, boolean]>([
+    ['depositing', false, { kind: 'address', state: 'waiting' }, true],
+    ['pending-deposit', false, { kind: 'address', state: 'waiting' }, true],
+    ['pending-deposit', true, { kind: 'address', state: 'expired' }, true],
+    ['incomplete-deposit', true, { kind: 'address', state: 'incomplete' }, true],
+    ['expired', false, { kind: 'address', state: 'expired' }, false],
+    ['known-deposit-tx', false, { kind: 'processing', step: 0 }, false],
+    ['processing', false, { kind: 'processing', step: 1 }, false],
+    ['arriving', false, { kind: 'processing', step: 2 }, false],
+    ['delivered', false, { kind: 'success' }, false],
+    ['refunded', false, { kind: 'failed', reason: 'refunded' }, false],
+    ['failed', false, { kind: 'failed', reason: 'failed' }, false]
+  ])('maps %s (deadline passed: %s) to its screen', (phase, deadlinePassed, screen, waits) => {
+    expect(nearIntentsDepositScreenOf(phase, deadlinePassed)).toEqual(screen);
+    expect(waitsForDeposit(phase)).toBe(waits);
   });
 
-  // The page decides `deadlinePassed` as `deadlineKnown && now >= deadline`; Activity decides it in
-  // `isNearIntentsDepositShownExpired`. Both must read Expired from the same millisecond for every phase.
+  // The page decides `deadlinePassed` with `useDeadlinePassed` (`now >= deadline`, never for an unknown deadline);
+  // Activity decides it in `isNearIntentsDepositShownExpired`. Both must read Expired from the same millisecond for
+  // every phase.
   it.each(PHASES)('agrees with Activity at the deadline for phase %s', phase => {
     const tracking = paymentTracking({ phase });
     const deadline = depositDeadlineMs(tracking);
     for (const now of [deadline - 1, deadline, deadline + 1]) {
-      const pageExpired = nearIntentsDepositStatus(phase, isNearIntentsDeadlinePassed(deadline, now)) === 'expired';
+      const screen = nearIntentsDepositScreenOf(phase, isNearIntentsDeadlinePassed(deadline, now));
+      const pageExpired = screen.kind === 'address' && screen.state === 'expired';
       expect(pageExpired).toBe(isNearIntentsDepositShownExpired(tracking, now));
     }
   });

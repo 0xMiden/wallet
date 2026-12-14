@@ -2,6 +2,39 @@
 
 ## 1.19.2 (TBD)
 
+- [FIX][all] Suppress post-submit balance, share, and margin warnings while a filled Perps or Predictions order refreshes and closes.
+- [FIX][ci] Keep dApp journeys independent of notification permission during setup and retry a crashed Android hierarchy read once.
+- [FIX][ci] Limit private Markets recordings to the funded Perps and Predictions round trips after custody checks.
+
+- [FIX][ci] Distinguish the backup and relay URLs in Multi-device E2E and use the active Home layout in the Guardian funding test.
+- [FIX][ci] Use the nightly Markets test build when capturing a private sidebar recording.
+
+- [CHORE][ci] Capture a private Markets sidebar walkthrough during an explicitly requested mainnet nightly.
+
+- [FIX][ios] Sign App Store builds with the production push entitlement and verify it in the exported app.
+- [FIX][ci] Recognize the audited interrupted mainnet Swap checkpoint after rechecking live custody.
+
+- [CHANGE][all] Always show available balances across Bread and remove the Hide balances setting.
+
+- [FIX][all] Open Perps and Predictions funding forms with a blank amount, show quote progress, and retry failed quotes without reentering the amount. Keep Predictions order entry neutral until a quantity is entered, show precise order book prices, and hide liquidation estimates for unaffordable Perps orders.
+
+- [CHANGE][all] Reuse unchanged transaction and transfer history when refreshing Seasonal Rewards.
+- [FEAT][all] Swap orders are private by default and go to the solver through its Wallet Orders API; the wallet sends each order note to the solver (public orders too, so they fill sooner), checks its state until it is filled, and takes the funds back when the solver refuses a private order. It is on wherever the remote config names the solver (`swap.etaUrl`).
+- [FIX][ci] Choose Public in the localnet Swap tests that fill and reclaim on-chain orders.
+- [FEAT][all] Add local-first Seasonal Points, Quests, Weekly Streaks, Streak Shields, Seasonal Tiers, offline Canvas2D share card, and remote-config-aware fee-tier integration across mobile, Chrome extension, and desktop Command.
+- [FEAT][all] Add an Alerts Inbox and configurable price, perpetual futures, and prediction market alerts, with quiet hours and opt-in push notifications (#2592).
+- [FIX][all] A deposit to a deposit address now tries a failed relay again, up to 10 times with a longer wait each time, before it shows a failure, and the failure has a "Try again" action.
+- [FIX][all] The Deposit amount step now stops a deposit to an address, with a message, before it shows the address, when the relayer cannot pay the gas or the deposit service does not match the wallet configuration. This applies to both gas modes of the deposit service: when the service pays the gas itself, its account answer says if the relayer holds enough for new deposits.
+- [FIX][all] A new deposit to a deposit address no longer starts from the balance that an earlier deposit read, and an address that holds too little now says so and no longer shows a relay fee message.
+- [FIX][all] A deposit from a deposit address through Epoch now deposits the full amount at the address less the relay fee, so no small rest stays at the deposit address.
+- [CHORE][ci] Add a testnet Deposit address E2E suite (Epoch and AggLayer through a local relay Worker on Sepolia) to Release E2E.
+- [FEAT][all] The Deposit page now has both of its forms: deposit from a connected EVM wallet, or send funds to a deposit address with no wallet connection. The wallet configuration names the default form and whether Settings > Advanced shows the "Deposit without connecting a wallet" switch. NEAR Intents is available in both forms, and a pending deposit to a deposit address always opens.
+- [FEAT][all] Deposit through NEAR Intents from the Deposit flow: it is a route beside the deposit-address routes, with the same amount, review, address and progress screens, and no longer a tab of Receive. Home shows the newest pending deposit, and a one-time notice says when its funds arrive. The connect-wallet page is removed: when the deposit relay is off, Deposit offers NEAR Intents alone, or says why it is not available.
+- [FIX][all] Open NEAR Intents Deposit as soon as its token catalog is ready, even if the deposit relay is slow or unavailable.
+- [FEAT][all] Add Private Claimable Payment Links (Bread Links) & Multi-Claim Red Packets across Chrome Extension, Desktop, iOS (with native iMessage App Extension), and Android with Level-1 sharing via Telegram, WhatsApp, Signal, system share sheet, copy link, and QR code (#2596).
+- [FEAT][all] Refine the Red Packet journey from funding and sharing to the recipient’s animated opening and claim status.
+- [FEAT][all] Unify Pulse, Spot, Perps, and Prediction Markets into the Markets tab with shared watchlist persistence, Cmd+K cross-venue search, and remote kill-switch and geo-eligibility gating. Perps charts update live while preserving the viewport.
+- [CHANGE][ci] Cover One Click response handling and Predictions funding recovery edge cases.
 - [FEAT][all] Add native Hyperliquid HIP-4 prediction markets trading with deterministic multi-burner addresses, binary/multi-outcome/scalar markets, Simple/Pro order book and charts, NEAR Intents and CCTP funding rails, Close-Only Safe Mode, and remote kill-switch/geo-gating.
 - [FEAT][all] Add native Hyperliquid perpetual futures trading with deterministic multi-burner addresses, Simple/Pro charts, funding rails, and Close-Only Safe Mode.
 - [FEAT][all] Show the number of previous sends and a "Last sent" badge on Send's recent recipients.

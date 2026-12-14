@@ -5,6 +5,21 @@ import sharp from 'sharp';
 
 const OUTPUT_DIR = 'test-results/predictions-visual-fast';
 
+test('standalone Predictions fixture retains outcome 101 in its watchlist', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/?screen=root-mobile&state=unexposed&dark=1');
+  const unsavedMarket = page.getByTestId('predictions-market-card-103');
+  await expect(page.getByTestId('predictions-market-card-101')).toBeVisible();
+  await expect(unsavedMarket).toBeVisible();
+  await expect(page.getByTestId('predictions-watchlist-toggle-101'), 'fixture outcome 101 starts saved').toHaveAttribute(
+    'aria-pressed',
+    'true'
+  );
+  await page.getByTestId('predictions-cat-watchlist').click();
+  await expect(page.getByTestId('predictions-market-card-101')).toBeVisible();
+  await expect(unsavedMarket, 'watchlist excludes unsaved outcome 103').toHaveCount(0);
+});
+
 async function snap(page: Page, filename: string): Promise<void> {
   mkdirSync(OUTPUT_DIR, { recursive: true });
   await page.evaluate(
@@ -255,13 +270,15 @@ test('captures redesigned navigation + full predictions visual matrix locally un
 
   await page.goto('/?screen=deposit&state=active');
   await expect(page.getByTestId('predictions-deposit')).toBeVisible();
-  await expect(page.getByTestId('predictions-deposit')).toContainText('$49.75');
+  await page.getByTestId('predictions-deposit-amount').fill('50');
+  await expect(page.getByTestId('predictions-deposit-quote')).toContainText('$49.75');
   await assertNoHorizontalOverflow(page);
   await snap(page, '15-deposit-mobile.png');
 
   await page.goto('/?screen=withdraw&state=active');
   await expect(page.getByTestId('predictions-withdraw')).toBeVisible();
-  await expect(page.getByTestId('predictions-withdraw')).toContainText('$24.00');
+  await page.getByTestId('predictions-withdraw-amount').fill('25');
+  await expect(page.getByTestId('predictions-withdraw-quote')).toContainText('$24.00');
   await assertNoHorizontalOverflow(page);
   await snap(page, '16-withdraw-mobile.png');
 });

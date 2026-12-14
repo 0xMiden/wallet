@@ -3,9 +3,12 @@ import React, { FC } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Icon, IconName } from 'app/icons/v2';
+import { UsdAmount } from 'components/ui';
 import { usePerpsStore } from 'lib/perps/store';
 import { cn } from 'lib/ui/util';
 import { navigate } from 'lib/woozie';
+
+import { formatGroupedSignedUsd } from './formatters';
 
 export interface PerpsHomeStripProps {
   reveal?: boolean;
@@ -39,7 +42,6 @@ export const PerpsHomeStrip: FC<PerpsHomeStripProps> = ({ reveal }) => {
   }
 
   const pnlPositive = totalUnrealizedPnl >= 0;
-  const pnlText = `${pnlPositive ? '+' : '-'}$${Math.abs(totalUnrealizedPnl).toFixed(2)}`;
 
   return (
     <div data-home-reveal={reveal ? '' : undefined}>
@@ -59,14 +61,14 @@ export const PerpsHomeStrip: FC<PerpsHomeStripProps> = ({ reveal }) => {
           </div>
         </div>
         <div className="flex shrink-0 flex-col items-end gap-0.5 tabular-nums">
-          <span className="text-value text-ink">{`$${totalExposureUsd.toFixed(2)}`}</span>
+          <UsdAmount className="text-value text-ink" amount={totalExposureUsd} />
           <span
             className={cn(
               'rounded-full px-1.5 py-0.5 text-badge font-semibold',
               pnlPositive ? 'bg-positive-tint text-positive-tint-ink' : 'bg-negative-tint text-negative-tint-ink'
             )}
           >
-            {pnlText}
+            {formatGroupedSignedUsd(totalUnrealizedPnl)}
           </span>
         </div>
       </button>

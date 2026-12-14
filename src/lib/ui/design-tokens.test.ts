@@ -68,7 +68,10 @@ const TOKENS = [
   'negative-tint',
   'positive-tint-ink',
   'pending-tint-ink',
-  'negative-tint-ink'
+  'negative-tint-ink',
+  'well',
+  'lens-raised',
+  'lens-muted'
 ];
 
 describe.each([':root', '.dark'] as const)('design tokens in %s', selector => {
@@ -103,7 +106,10 @@ describe.each([':root', '.dark'] as const)('design tokens in %s', selector => {
     ['positive-tint-ink', 'page'],
     ['negative-tint-ink', 'page'],
     // StatusBadge's neutral tone (cancelled, reclaimed, unavailable, not connected).
-    ['ink', 'fill-pressed']
+    ['ink', 'fill-pressed'],
+    // MarketsLensRail well & raised pill contrast parity.
+    ['lens-muted', 'well'],
+    ['ink', 'lens-raised']
   ])('%s on %s reads at 4.5:1 or better', (text, surface) => {
     expect(contrast(vRequired(text), vRequired(surface))).toBeGreaterThanOrEqual(4.5);
   });
@@ -824,5 +830,30 @@ describe('predictions flow colours', () => {
     expect(contrast(value('predictions-yes-on'), value('predictions-yes-bg'))).toBeGreaterThanOrEqual(4.5);
     expect(contrast(value('predictions-no-on'), value('predictions-no-bg'))).toBeGreaterThanOrEqual(4.5);
     expect(contrast('#FFFFFF', value('tx-predictions'))).toBeGreaterThanOrEqual(3);
+  });
+});
+
+describe('seasonal rewards tier & streak tokens', () => {
+  it.each([':root', '.dark'] as const)('passes WCAG AA >= 4.5:1 contrast in %s', selector => {
+    const value = (name: string) => resolved(selector, name);
+    const page = value('ds-page');
+    const fill = value('ds-fill');
+
+    for (const tier of ['starter', 'bronze', 'silver', 'gold', 'obsidian'] as const) {
+      const ink = value(`tier-${tier}-ink`);
+      const tint = value(`tier-${tier}-tint`);
+      const accent = value(`tier-${tier}-accent`);
+      expect(contrast(ink, tint)).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(ink, page)).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(ink, fill)).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(accent, page)).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(accent, fill)).toBeGreaterThanOrEqual(4.5);
+    }
+
+    const streakInk = value('rewards-streak-ink');
+    const streakTint = value('rewards-streak-tint');
+    expect(contrast(streakInk, streakTint)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(streakInk, page)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(streakInk, fill)).toBeGreaterThanOrEqual(4.5);
   });
 });

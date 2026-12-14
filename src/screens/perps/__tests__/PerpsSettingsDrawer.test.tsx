@@ -3,6 +3,8 @@ import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 
 import { usePerpsStore } from 'lib/perps/store';
+import { WalletStatus } from 'lib/shared/types';
+import { useWalletStore } from 'lib/store';
 import { navigate } from 'lib/woozie';
 
 import { PerpsSettingsDrawer } from '../PerpsSettingsDrawer';
@@ -24,12 +26,13 @@ jest.mock('lib/ui/drawer', () => ({
 describe('PerpsSettingsDrawer', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'mid1acct' } as never });
     usePerpsStore.setState({ proMode: false, slippageBps: 50, builderFeeConsentedBps: 0 });
   });
 
-  it('toggles Pro Mode, changes slippage bps, shows 0 bps fee, and navigates to /perps/recovery', () => {
+  it('toggles Pro Mode, hides builder fee at 0 bps, shows fee when > 0, and navigates to /perps/recovery', () => {
     const onOpenChange = jest.fn();
-    render(<PerpsSettingsDrawer open onOpenChange={onOpenChange} maxBuilderFeeBps={0} />);
+    const { rerender } = render(<PerpsSettingsDrawer open onOpenChange={onOpenChange} maxBuilderFeeBps={0} />);
 
     fireEvent.click(screen.getByTestId('perps-settings-pro-toggle'));
     expect(usePerpsStore.getState().proMode).toBe(true);
@@ -37,7 +40,10 @@ describe('PerpsSettingsDrawer', () => {
     fireEvent.click(screen.getByRole('radio', { name: '1.0%' }));
     expect(usePerpsStore.getState().slippageBps).toBe(100);
 
-    expect(screen.getByText('perpsBuilderFeeValue:{"bps":0}')).toBeInTheDocument();
+    expect(screen.queryByText(/perpsBuilderFeeValue/)).toBeNull();
+
+    rerender(<PerpsSettingsDrawer open onOpenChange={onOpenChange} maxBuilderFeeBps={5} />);
+    expect(screen.getByText('perpsBuilderFeeValue:{"bps":5}')).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('perps-settings-recovery-row'));
     expect(onOpenChange).toHaveBeenCalledWith(false);

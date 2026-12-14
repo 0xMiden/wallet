@@ -61,32 +61,63 @@ export function useRegisterCommandFlowTitle(title?: React.ReactNode): void {
   }, [command, title, setActiveTitle]);
 }
 
-type SlotOwner = { id: symbol; footer: boolean; summary: boolean };
+type SlotOwner = {
+  id: symbol;
+  footer: boolean;
+  summary: boolean;
+  headerCenter: boolean;
+  headerActions: boolean;
+};
 export type WorkbenchSlots = {
   footerHost: HTMLElement | null;
   summaryHost: HTMLDivElement | null;
+  headerCenterHost: HTMLDivElement | null;
+  headerActionsHost: HTMLDivElement | null;
   active: symbol | undefined;
+  activeHeader: symbol | undefined;
   register: (id: symbol, footer: boolean, summary: boolean) => () => void;
+  registerHeader: (id: symbol, headerCenter: boolean, headerActions: boolean) => () => void;
 };
 
 const SlotContext = createContext<WorkbenchSlots | null>(null);
 
 export function useCommandWorkbenchSlotsState() {
   const [owners, setOwners] = useState<SlotOwner[]>([]);
-  const owner = owners.at(-1);
+  const owner = owners.findLast(item => item.footer || item.summary);
+  const headerOwner = owners.findLast(item => item.headerCenter || item.headerActions);
   const [footerHost, setFooterHost] = useState<HTMLElement | null>(null);
   const [summaryHost, setSummaryHost] = useState<HTMLDivElement | null>(null);
+  const [headerCenterHost, setHeaderCenterHost] = useState<HTMLDivElement | null>(null);
+  const [headerActionsHost, setHeaderActionsHost] = useState<HTMLDivElement | null>(null);
   const register = useCallback((id: symbol, footer: boolean, summary: boolean) => {
-    setOwners(current => [...current, { id, footer, summary }]);
+    setOwners(current => [...current, { id, footer, summary, headerCenter: false, headerActions: false }]);
+    return () => setOwners(current => current.filter(item => item.id !== id));
+  }, []);
+  const registerHeader = useCallback((id: symbol, headerCenter: boolean, headerActions: boolean) => {
+    setOwners(current => [...current, { id, footer: false, summary: false, headerCenter, headerActions }]);
     return () => setOwners(current => current.filter(item => item.id !== id));
   }, []);
   return {
     owner,
+    headerOwner,
     footerHost,
     setFooterHost,
     summaryHost,
     setSummaryHost,
-    slotContextValue: { footerHost, summaryHost, active: owner?.id, register } satisfies WorkbenchSlots
+    headerCenterHost,
+    setHeaderCenterHost,
+    headerActionsHost,
+    setHeaderActionsHost,
+    slotContextValue: {
+      footerHost,
+      summaryHost,
+      headerCenterHost,
+      headerActionsHost,
+      active: owner?.id,
+      activeHeader: headerOwner?.id,
+      register,
+      registerHeader
+    } satisfies WorkbenchSlots
   };
 }
 
@@ -126,4 +157,42 @@ export function useCommandWorkbenchSlots(footer: React.ReactNode, summary?: Reac
       {hasFooter && slots.footerHost && createPortal(footer, slots.footerHost)}
     </>
   );
+}
+
+/** Portal lens switcher + actions into the Command Workbench header without losing controller context. */
+export function useCommandWorkbenchHeaderSlots(
+  headerCenter: React.ReactNode,
+  headerActions?: React.ReactNode
+): { node: React.ReactNode } {
+  const slots = useContext(SlotContext);
+  const owner = useRef(Symbol('command-workbench-header-slots'));
+  const hasCenter = headerCenter != null;
+  const hasActions = headerActions != null;
+  const registerHeader = slots?.registerHeader;
+  useLayoutEffect(() => {
+    if (!registerHeader || (!hasCenter && !hasActions)) return;
+    return registerHeader(owner.current, hasCenter, hasActions);
+  }, [registerHeader, hasCenter, hasActions]);
+
+  if (!slots) {
+    return {
+      node: (
+        <>
+          {headerCenter}
+          {headerActions}
+        </>
+      )
+    };
+  }
+  if (slots.activeHeader !== owner.current) {
+    return { node: null };
+  }
+  return {
+    node: (
+      <>
+        {hasCenter && slots.headerCenterHost && createPortal(headerCenter, slots.headerCenterHost)}
+        {hasActions && slots.headerActionsHost && createPortal(headerActions, slots.headerActionsHost)}
+      </>
+    )
+  };
 }

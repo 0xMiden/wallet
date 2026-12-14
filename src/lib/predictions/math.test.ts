@@ -51,6 +51,29 @@ describe('Predictions precision, math, and error classification', () => {
     expect(computeOrderReservationUsd(maxShares + 1, cap, 10).gt(avail)).toBe(true);
   });
 
+  it('keeps Max within budget when division rounds up near a whole share or exceeds a safe integer', () => {
+    expect(computeMaxBuyShares('0.9999999999999999999999999', '0.5')).toBe(1);
+    expect(computeMaxBuyShares('9007199254740992', '0.5')).toBe(0);
+  });
+
+  it('shows a zero payout for an empty position and no fee when no builder fee is supplied', () => {
+    expect(computeBinaryPayoutSummary({ shares: 0, avgPrice: '0.25' })).toEqual({
+      costUsd: 0,
+      feeUsd: 0,
+      totalUsd: 0,
+      maxPayoutUsd: 0,
+      netProfitUsd: 0,
+      returnPct: 0,
+      impliedProbPct: 0
+    });
+    expect(computeBinaryPayoutSummary({ shares: 8, avgPrice: '0.25' })).toMatchObject({
+      costUsd: 2,
+      feeUsd: 0,
+      maxPayoutUsd: 8,
+      netProfitUsd: 6
+    });
+  });
+
   it('computes binary payout, scalar settlement fractions, depth walk, and NO book inversion', () => {
     const summary = computeBinaryPayoutSummary({ shares: 20, avgPrice: '0.5', builderFeeBps: 10 });
     expect(summary.costUsd).toBeCloseTo(10, 6);

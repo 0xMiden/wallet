@@ -1,0 +1,400 @@
+import {
+  MidenClient,
+  NoteAndArgs,
+  NoteAndArgsArray,
+  NoteArray,
+  TransactionRequestBuilder,
+  Word
+} from '@miden-sdk/miden-sdk/lazy';
+
+import { accountRefToSdk, feeAwareRequestBuilder, randomFeeSalt, walletAccountIdToSdk } from 'lib/miden/sdk/helpers';
+import { ensureSdkWasmReady } from 'lib/miden-chain/constants';
+
+import {
+  bytes32ToLimbs,
+  bytesToHex,
+  computePackId,
+  generateMasterKey,
+  hexToBytes,
+  normalizeAccountHex15,
+  splitPacketAmount
+} from './crypto';
+import { ClaimPacketPayloadError } from './errors';
+import { MAX_RED_PACKET_SLOTS } from './note-script-roots';
+import { encodeClaimLinkUrl, sanitizeClaimMemo } from './payload';
+import { loadClaimPacketScript } from './script';
+import { reconstructPacketSlotForReclaim, reconstructPacketSlotFromPayload } from './transport';
+import type {
+  ClaimPacketDistribution,
+  ClaimPacketMode,
+  ClaimPacketNetwork,
+  ClaimPacketSecretBundle,
+  IClaimPacketBackupHeader,
+  IClaimPacketRecord,
+  IClaimPacketSlotRecord,
+  IConsumeClaimPacketLink,
+  ParsedClaimLinkPayload
+} from './types';
+
+export interface BuildCreateRedPacketParams {
+  client: MidenClient;
+  senderAccountId: string;
+  faucetId: string;
+  totalAmount: bigint;
+  slotCount: number;
+  distribution: ClaimPacketDistribution;
+  mode: ClaimPacketMode;
+  network: ClaimPacketNetwork;
+  createdAtBlock: number;
+  reclaimHeight: number;
+  feeDustFaucetId?: string;
+  feeDustPerSlot?: bigint;
+  memo?: string;
+  displaySymbol?: string;
+  displayDecimals?: number;
+  rng?: () => number;
+  assertLive?: (step?: string) => void;
+}
+
+export interface BuiltCreateRedPacketResult {
+  requestBytes: Uint8Array;
+  approvedOutputNoteIds: string[];
+  packetRecord: IClaimPacketRecord;
+  secretBundle: ClaimPacketSecretBundle;
+  shareUrls: string[];
+}
+
+export async function buildCreateRedPacketRequest(
+  params: BuildCreateRedPacketParams
+): Promise<BuiltCreateRedPacketResult> {
+  const {
+    client,
+    senderAccountId,
+    faucetId,
+    totalAmount,
+    slotCount,
+    distribution,
+    mode,
+    network,
+    createdAtBlock,
+    reclaimHeight,
+    memo,
+    displaySymbol,
+    displayDecimals,
+    rng,
+    assertLive
+  } = params;
+
+  if (!Number.isInteger(slotCount) || slotCount < 1 || slotCount > MAX_RED_PACKET_SLOTS) {
+    throw new ClaimPacketPayloadError(`Red Packet recipient count must be 1..${MAX_RED_PACKET_SLOTS}`);
+  }
+  if (reclaimHeight < 0 || reclaimHeight > 0xffff_ffff) {
+    throw new ClaimPacketPayloadError(`Invalid reclaimHeight: ${reclaimHeight}`);
+  }
+
+  await ensureSdkWasmReady();
+
+  const senderHex = normalizeAccountHex15(
+    senderAccountId.startsWith('0x') ? senderAccountId : walletAccountIdToSdk(senderAccountId).toString()
+  );
+  const faucetHex = normalizeAccountHex15(faucetId.startsWith('0x') ? faucetId : accountRefToSdk(faucetId).toString());
+
+  let feeDustFaucetHex: string | undefined;
+  let effectiveFeeDustPerSlot = params.feeDustPerSlot;
+  if (params.feeDustFaucetId && effectiveFeeDustPerSlot !== undefined && effectiveFeeDustPerSlot > 0n) {
+    const normalizedDust = normalizeAccountHex15(
+      params.feeDustFaucetId.startsWith('0x')
+        ? params.feeDustFaucetId
+        : accountRefToSdk(params.feeDustFaucetId).toString()
+    );
+    if (normalizedDust !== faucetHex) {
+      feeDustFaucetHex = normalizedDust;
+    } else {
+      // Sending native token already funds recipient claim fees in its single asset.
+      effectiveFeeDustPerSlot = undefined;
+    }
+  } else {
+    effectiveFeeDustPerSlot = undefined;
+  }
+
+  const amounts = splitPacketAmount(totalAmount, slotCount, distribution, rng);
+  const equalSplit = amounts.every(a => a === amounts[0]);
+  const safeMemo = sanitizeClaimMemo(memo);
+  const slotKeys =
+    mode === 'individual' ? Array.from({ length: slotCount }, () => generateMasterKey()) : [generateMasterKey()];
+
+  const script = await loadClaimPacketScript();
+  assertLive?.('after loading the claim packet script');
+  const senderAccount = await client.accounts.get(senderHex);
+  assertLive?.('after loading sender account');
+
+  const slots = [];
+  for (let i = 0; i < slotCount; i++) {
+    const slotScript = i === 0 ? script : await loadClaimPacketScript();
+    const slotPayload: ParsedClaimLinkPayload =
+      mode === 'individual'
+        ? {
+            version: 1,
+            mode: 'individual',
+            network,
+            equalSplit: true,
+            slotCount: 1,
+            slotIndex: 0,
+            createdAtBlock,
+            reclaimHeight,
+            senderAccountIdHex: senderHex,
+            faucetIdHex: faucetHex,
+            feeDustFaucetIdHex: feeDustFaucetHex,
+            feeDustPerSlot: effectiveFeeDustPerSlot,
+            amounts: [amounts[i]!],
+            keyBytes: slotKeys[i]!,
+            memo: safeMemo,
+            previewSymbol: displaySymbol,
+            previewDecimals: displayDecimals
+          }
+        : {
+            version: 1,
+            mode: 'group',
+            network,
+            equalSplit,
+            slotCount,
+            slotIndex: 0,
+            createdAtBlock,
+            reclaimHeight,
+            senderAccountIdHex: senderHex,
+            faucetIdHex: faucetHex,
+            feeDustFaucetIdHex: feeDustFaucetHex,
+            feeDustPerSlot: effectiveFeeDustPerSlot,
+            amounts,
+            keyBytes: slotKeys[0]!,
+            memo: safeMemo,
+            previewSymbol: displaySymbol,
+            previewDecimals: displayDecimals
+          };
+
+    const reconstructed = await reconstructPacketSlotFromPayload(slotPayload, mode === 'individual' ? 0 : i, {
+      script: slotScript,
+      senderAccount: senderAccount ?? undefined,
+      assertLive
+    });
+    slots.push({ ...reconstructed, slotIndex: i });
+  }
+
+  const approvedOutputNoteIds = slots.map(s => s.noteId);
+  const packId = await computePackId(approvedOutputNoteIds);
+  assertLive?.('before fee-aware create request builder');
+  const feeSalt = randomFeeSalt();
+  const baseBuilder = await feeAwareRequestBuilder(client, senderHex, feeSalt);
+  assertLive?.('after fee-aware create request builder');
+  const request = baseBuilder.withOwnOutputNotes(new NoteArray(slots.map(s => s.note))).build();
+  const requestBytes = request.serialize();
+  const now = Date.now();
+
+  const slotRecords: IClaimPacketSlotRecord[] = slots.map(s => ({
+    index: s.slotIndex,
+    noteId: s.noteId,
+    nullifier: s.nullifierHex,
+    serialHex: s.serialHex,
+    digestHex: s.digestHex,
+    tag: s.tag,
+    amount: s.amount.toString(),
+    ...(s.feeDustAmount !== undefined ? { feeDustAmount: s.feeDustAmount.toString() } : {}),
+    status: 'pending'
+  }));
+
+  const packetRecord: IClaimPacketRecord = {
+    packId,
+    role: 'sent',
+    mode,
+    network,
+    senderAccountId: senderHex,
+    faucetId: faucetHex,
+    totalAmount: totalAmount.toString(),
+    ...(feeDustFaucetHex && effectiveFeeDustPerSlot !== undefined
+      ? { feeDustFaucetId: feeDustFaucetHex, feeDustPerSlot: effectiveFeeDustPerSlot.toString() }
+      : {}),
+    slotCount,
+    createdAtBlock,
+    reclaimHeight,
+    createdAt: now,
+    updatedAt: now,
+    ...(safeMemo ? { memo: safeMemo } : {}),
+    ...(displaySymbol ? { displaySymbol } : {}),
+    ...(displayDecimals !== undefined ? { displayDecimals } : {}),
+    slots: slotRecords
+  };
+
+  const secretBundle: ClaimPacketSecretBundle = {
+    packId,
+    mode,
+    network,
+    createdAtBlock,
+    reclaimHeight,
+    senderAccountIdHex: senderHex,
+    faucetIdHex: faucetHex,
+    ...(feeDustFaucetHex && effectiveFeeDustPerSlot !== undefined
+      ? { feeDustFaucetIdHex: feeDustFaucetHex, feeDustPerSlot: effectiveFeeDustPerSlot.toString() }
+      : {}),
+    amounts: amounts.map(a => a.toString()),
+    slotKeysHex: slotKeys.map(bytesToHex),
+    ...(safeMemo ? { memo: safeMemo } : {}),
+    ...(displaySymbol ? { displaySymbol } : {}),
+    ...(displayDecimals !== undefined ? { displayDecimals } : {}),
+    createdAt: now
+  };
+
+  const shareUrls = buildShareUrlsForSecretBundle(secretBundle);
+
+  return {
+    requestBytes,
+    approvedOutputNoteIds,
+    packetRecord,
+    secretBundle,
+    shareUrls
+  };
+}
+
+export function buildShareUrlsForSecretBundle(bundle: ClaimPacketSecretBundle): string[] {
+  const amounts = bundle.amounts.map(a => BigInt(a));
+
+  if (bundle.mode === 'individual') {
+    if (bundle.slotKeysHex.length !== amounts.length) {
+      throw new ClaimPacketPayloadError('Individual secret bundle slotKeysHex length must match amounts length');
+    }
+    return bundle.slotKeysHex.map((keyHex, i) =>
+      encodeClaimLinkUrl({
+        mode: 'individual',
+        network: bundle.network,
+        slotCount: 1,
+        slotIndex: 0,
+        createdAtBlock: bundle.createdAtBlock,
+        reclaimHeight: bundle.reclaimHeight,
+        senderAccountIdHex: bundle.senderAccountIdHex,
+        faucetIdHex: bundle.faucetIdHex,
+        feeDustFaucetIdHex: bundle.feeDustFaucetIdHex,
+        feeDustPerSlot: bundle.feeDustPerSlot ? BigInt(bundle.feeDustPerSlot) : undefined,
+        amounts: [amounts[i]!],
+        keyBytes: hexToBytes(keyHex),
+        memo: bundle.memo,
+        previewSymbol: bundle.displaySymbol,
+        previewDecimals: bundle.displayDecimals
+      })
+    );
+  }
+
+  const groupKeyHex = bundle.slotKeysHex[0];
+  if (!groupKeyHex) {
+    throw new ClaimPacketPayloadError('Group secret bundle is missing slotKeysHex[0]');
+  }
+  return [
+    encodeClaimLinkUrl({
+      mode: 'group',
+      network: bundle.network,
+      slotCount: amounts.length,
+      slotIndex: 0,
+      createdAtBlock: bundle.createdAtBlock,
+      reclaimHeight: bundle.reclaimHeight,
+      senderAccountIdHex: bundle.senderAccountIdHex,
+      faucetIdHex: bundle.faucetIdHex,
+      feeDustFaucetIdHex: bundle.feeDustFaucetIdHex,
+      feeDustPerSlot: bundle.feeDustPerSlot ? BigInt(bundle.feeDustPerSlot) : undefined,
+      amounts,
+      keyBytes: hexToBytes(groupKeyHex),
+      memo: bundle.memo,
+      previewSymbol: bundle.displaySymbol,
+      previewDecimals: bundle.displayDecimals
+    })
+  ];
+}
+
+export function selectCandidateSlotOrder(
+  payload: ParsedClaimLinkPayload,
+  unclaimedIndices: readonly number[],
+  rng: () => number = Math.random
+): number[] {
+  if (payload.mode === 'individual') {
+    return unclaimedIndices.includes(payload.slotIndex) ? [payload.slotIndex] : [];
+  }
+  // Fisher-Yates shuffle on unclaimed indices so concurrent group claimers spread across slots and retry cleanly.
+  const pool = [...unclaimedIndices];
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    const tmp = pool[i]!;
+    pool[i] = pool[j]!;
+    pool[j] = tmp;
+  }
+  return pool;
+}
+
+/**
+ * Rebuilds a consume TransactionRequest strictly in memory right before transaction submission
+ * (so secret NOTE_ARG bytes never land in Dexie or encrypted backups).
+ */
+export async function buildConsumeClaimRequestFromLink(params: {
+  client?: MidenClient;
+  accountId?: string;
+  slots: readonly IConsumeClaimPacketLink[];
+  secretWordBytes32?: Uint8Array;
+  assertLive?: (step?: string) => void;
+}): Promise<Uint8Array> {
+  if (params.slots.length === 0) {
+    throw new ClaimPacketPayloadError('Cannot build consume request with zero claimPacket slots');
+  }
+  await ensureSdkWasmReady();
+  const noteAndArgs: NoteAndArgs[] = [];
+  const isReclaim = params.slots.every(s => s.isReclaim === true);
+  if (!isReclaim && !params.secretWordBytes32) {
+    throw new ClaimPacketPayloadError('Missing ephemeral claim secret for secret claim transaction');
+  }
+
+  const secretLimbs = isReclaim ? undefined : bytes32ToLimbs(params.secretWordBytes32!);
+  for (const link of params.slots) {
+    const reconstructed = await reconstructPacketSlotForReclaim({
+      slot: {
+        index: link.slotIndex,
+        serialHex: link.serialHex,
+        digestHex: link.digestHex,
+        tag: link.tag,
+        amount: link.amount,
+        feeDustAmount: link.feeDustAmount
+      },
+      senderAccountId: link.senderAccountId,
+      faucetId: link.faucetId,
+      feeDustFaucetId: link.feeDustFaucetId,
+      reclaimHeight: link.reclaimHeight,
+      assertLive: params.assertLive
+    });
+    params.assertLive?.('after reconstructing claim packet input');
+    // Construct a fresh `Word` per slot because `new NoteAndArgs(...)` moves WASM ownership.
+    const noteArgWord = isReclaim
+      ? new Word(BigUint64Array.from([0n, 0n, 0n, 0n]))
+      : new Word(BigUint64Array.from([...secretLimbs!]));
+    noteAndArgs.push(new NoteAndArgs(reconstructed.note, noteArgWord));
+  }
+
+  const builder =
+    params.client && params.accountId
+      ? await feeAwareRequestBuilder(params.client, walletAccountIdToSdk(params.accountId).toString(), randomFeeSalt())
+      : new TransactionRequestBuilder();
+  params.assertLive?.('after fee-aware consume request builder');
+  const agedBuilder = builder.withExpirationDelta(180);
+  const tolerantBuilder = isReclaim ? agedBuilder.ignoreInvalidInputNotes() : agedBuilder;
+
+  return tolerantBuilder.withInputNotes(new NoteAndArgsArray(noteAndArgs)).build().serialize();
+}
+
+/** Projects a bounded non-secret backup header (<160B) for `ISendExtraInputs.claimPacket`. */
+export function toClaimPacketBackupHeader(record: IClaimPacketRecord): IClaimPacketBackupHeader {
+  return {
+    packId: record.packId,
+    mode: record.mode,
+    slotCount: record.slotCount,
+    reclaimHeight: record.reclaimHeight,
+    faucetId: record.faucetId,
+    totalAmount: record.totalAmount,
+    ...(record.feeDustFaucetId && record.feeDustPerSlot
+      ? { feeDustFaucetId: record.feeDustFaucetId, feeDustPerSlot: record.feeDustPerSlot }
+      : {}),
+    ...(record.memo ? { memo: record.memo.slice(0, 40) } : {})
+  };
+}
