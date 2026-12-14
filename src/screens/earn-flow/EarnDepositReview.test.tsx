@@ -1486,6 +1486,29 @@ describe('EarnDepositReview', () => {
       expect(screen.getByTestId('earn-deposit-quote-error')).toHaveTextContent('earnDepositQuoteUnavailable');
       expect(screen.getByRole('button', { name: 'earnWithdrawRefreshQuote' })).toBeEnabled();
     });
+
+    it('clears isSubmitting in handleOpenPosition even when runOpenPosition returns early after evmAddress clears', async () => {
+      let resolveConfirm: (ok: boolean) => void = () => {};
+      mockConfirmSensitive.mockImplementationOnce(() => new Promise(resolve => (resolveConfirm = resolve)));
+      const view = await renderQuotedReview(AAVE_VAULT.id, '?amount=1,000');
+
+      const cta = screen.getByTestId('open-position-btn');
+      fireEvent.click(cta);
+      await waitFor(() => expect(mockConfirmSensitive).toHaveBeenCalledTimes(1));
+      expect(cta).toBeDisabled();
+
+      mockAccount.evmAddress = undefined;
+      view.rerender(<EarnDepositReview vaultId={AAVE_VAULT.id} />);
+
+      await act(async () => {
+        resolveConfirm(true);
+      });
+
+      expect(await screen.findByText('earnNoEvmAddress')).toBeInTheDocument();
+      expect(screen.getByTestId('open-position-btn')).toBeEnabled();
+      expect(screen.getByTestId('open-position-btn')).toHaveAttribute('aria-busy', 'false');
+      expect(mockOpenEarnPosition).not.toHaveBeenCalled();
+    });
   });
 
   describe('the pinned footer', () => {

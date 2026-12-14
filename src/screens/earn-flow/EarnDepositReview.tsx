@@ -429,6 +429,7 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
           ? { message: error.message, id: 'raw_earn_deposit_submit_failed', origin: 'preflight' }
           : { message: t('earnFailedToOpenPosition'), id: 'earnFailedToOpenPosition' }
       );
+    } finally {
       setIsSubmitting(false);
     }
   };
