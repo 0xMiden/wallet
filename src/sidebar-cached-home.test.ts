@@ -588,6 +588,25 @@ describe('globals.js and sidebar-app-entry.ts full stylesheet activation', () =>
   it('activates main.css immediately on load when no cached home element is present', async () => {
     const { entryScript, fullCss } = setupGlobalsDom(false);
     window.sidebarHomeReady = Promise.resolve();
+    const observeSpy = jest.fn();
+    class FakePerformanceObserver {
+      static supportedEntryTypes = ['paint'];
+      observe() {
+        observeSpy();
+      }
+      disconnect() {}
+    }
+
+    runGlobals(entryScript, FakePerformanceObserver);
+    window.dispatchEvent(new Event('load'));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(fullCss.media).toBe('all');
+    expect(observeSpy).not.toHaveBeenCalled();
+  });
+
+  it('activates main.css immediately on load when PerformanceObserver is unavailable', async () => {
+    const { entryScript, fullCss } = setupGlobalsDom(true);
+    window.sidebarHomeReady = Promise.resolve();
 
     runGlobals(entryScript, undefined);
     window.dispatchEvent(new Event('load'));
