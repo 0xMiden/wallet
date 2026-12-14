@@ -41,6 +41,7 @@ export interface MarketsLensRailProps {
 
 const BUBBLE_INSET_X = 0;
 const BUBBLE_INSET_Y = 4;
+const POSITION_TOLERANCE_PX = 0.1;
 const SIZE_TOLERANCE_PX = 1;
 const LENS_PRESS_SCALE = 0.96;
 
@@ -295,10 +296,10 @@ export const MarketsLensRail: React.FC<MarketsLensRailProps> = ({
         skipUnchanged &&
         !reduceMotion &&
         !slot.hidden &&
-        Math.abs(parseFloat(slot.style.left) - left) <= SIZE_TOLERANCE_PX &&
-        Math.abs(parseFloat(slot.style.top) - top) <= SIZE_TOLERANCE_PX &&
-        Math.abs(parseFloat(slot.style.width) - width) <= SIZE_TOLERANCE_PX &&
-        Math.abs(parseFloat(slot.style.height) - height) <= SIZE_TOLERANCE_PX
+        Math.abs(parseFloat(slot.style.left) - left) <= POSITION_TOLERANCE_PX &&
+        Math.abs(parseFloat(slot.style.top) - top) <= POSITION_TOLERANCE_PX &&
+        Math.abs(parseFloat(slot.style.width) - width) <= POSITION_TOLERANCE_PX &&
+        Math.abs(parseFloat(slot.style.height) - height) <= POSITION_TOLERANCE_PX
       ) {
         return;
       }
@@ -353,16 +354,25 @@ export const MarketsLensRail: React.FC<MarketsLensRailProps> = ({
 
   useEffect(() => {
     const track = trackRef.current;
-    if (!track || typeof ResizeObserver === 'undefined') return undefined;
-    const observer = new ResizeObserver(() => {
+    if (!track) return undefined;
+    let cancelled = false;
+    const resync = () => {
+      if (cancelled) return;
       syncScrollEdges();
       placeSlot(false, true);
-    });
-    observer.observe(track);
-    if (scrollRef.current) observer.observe(scrollRef.current);
-    const activeTab = tabsRef.current.get(value);
-    if (activeTab) observer.observe(activeTab);
-    return () => observer.disconnect();
+    };
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(resync) : null;
+    if (observer) {
+      observer.observe(track);
+      if (scrollRef.current) observer.observe(scrollRef.current);
+      const activeTab = tabsRef.current.get(value);
+      if (activeTab) observer.observe(activeTab);
+    }
+    void document.fonts?.ready?.then(resync);
+    return () => {
+      cancelled = true;
+      observer?.disconnect();
+    };
   }, [value, optionsKey, placeSlot, syncScrollEdges]);
 
   useEffect(() => {
