@@ -3156,6 +3156,68 @@ describe('sidebar canRead storage cache', () => {
     }
   });
 
+  it('does not fail closed when an unrelated tracked key updates via onChanged during an in-flight read', async () => {
+    const h = await setupSidebarHarness();
+    try {
+      h.getSpy.mockRejectedValueOnce(new Error('priming offline'));
+      await h.connectPublisher();
+
+      let tick = 0;
+      const readWithClosureTicks = async () => {
+        const pendingGets: Array<{ keys: string[]; resolve: (value: Record<string, unknown>) => void }> = [];
+        h.getSpy.mockImplementation(
+          (keys?: string | string[] | null) =>
+            new Promise<Record<string, unknown>>(resolve => {
+              pendingGets.push({
+                keys: Array.isArray(keys) ? keys : typeof keys === 'string' ? [keys] : [],
+                resolve
+              });
+            })
+        );
+        const readerPromise = h.connectReader();
+        await flushStorage();
+        let steps = 0;
+        while (pendingGets.length > 0 && steps < 4) {
+          const next = pendingGets.shift()!;
+          steps++;
+          h.setStorage({ [WALLET_LAST_PAGE_CLOSURE_KEY]: String(Date.now() + tick++) });
+          const picked: Record<string, unknown> = {};
+          for (const key of next.keys) {
+            if (key in h.backingStore) picked[key] = h.backingStore[key];
+          }
+          next.resolve(picked);
+          await flushStorage();
+        }
+        return readerPromise;
+      };
+
+      // Case 1: WALLET_LAST_PAGE_CLOSURE_KEY updates twice during an in-flight read of SIDEBAR_SYNC_VAULT_KEY.
+      expect(await readWithClosureTicks()).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+
+      // Case 2: Unrelated WALLET_LAST_PAGE_CLOSURE_KEY updates do not race a miden_sync_data fallback read.
+      h.emitChanges({}, 'local');
+      delete h.backingStore[SIDEBAR_SYNC_VAULT_KEY];
+      h.backingStore.miden_sync_data = {
+        accountPublicKey: h.accountId,
+        balanceSnapshot: { rpcUrl: 'rpc', effectiveNetwork: 'devnet', network: 'devnet' },
+        vaultAssets: [{ faucetId: 'faucet', amountBaseUnits: '123' }]
+      };
+      h.getSpy.mockImplementation(async (keys?: string | string[] | null) => {
+        const list = Array.isArray(keys) ? keys : typeof keys === 'string' ? [keys] : Object.keys(h.backingStore);
+        const out: Record<string, unknown> = {};
+        for (const k of list) {
+          if (k in h.backingStore) out[k] = h.backingStore[k];
+        }
+        return out;
+      });
+      await h.connectPublisher();
+
+      expect(await readWithClosureTicks()).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+    } finally {
+      h.cleanup();
+    }
+  });
+
   it('recovers after chrome.storage.local.get throws synchronously without poisoning pending', async () => {
     const h = await setupSidebarHarness();
     try {
@@ -3271,7 +3333,7 @@ describe('sidebar canRead storage cache', () => {
       });
       await flushStorage();
 
-      // Subsequent miden_sync_data write must not bump cacheVersion or race account B's fetch.
+      // Subsequent miden_sync_data write must not race account B's fetch.
       h.setStorage({
         miden_sync_data: {
           accountPublicKey: h.accountId,

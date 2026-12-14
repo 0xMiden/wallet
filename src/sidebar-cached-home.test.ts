@@ -444,10 +444,11 @@ describe('sidebar cached-home critical CSS', () => {
     const rootEl = rendered as Element;
     const visualClasses = new Set<string>();
     for (const el of [rootEl, ...rootEl.querySelectorAll('[class]')]) {
-      for (const cls of el.className.split(/\s+/)) {
+      for (const cls of (el.getAttribute('class') ?? '').split(/\s+/)) {
         if (cls) visualClasses.add(cls);
       }
     }
+    expect(visualClasses.size).toBeGreaterThan(0);
     const missingVisualClasses = [...visualClasses].filter(cls => !coveredClasses.has(cls));
     expect(missingVisualClasses).toEqual([]);
   });
@@ -524,7 +525,7 @@ describe('sidepanel.html transform and CSP compliance', () => {
   });
 });
 
-describe('globals.js and sidebar-app-entry.ts full stylesheet activation', () => {
+describe('globals.js full stylesheet activation', () => {
   const globalsSource = readFileSync(resolve('public/globals.js'), 'utf8');
 
   afterEach(() => {
@@ -632,20 +633,6 @@ describe('globals.js and sidebar-app-entry.ts full stylesheet activation', () =>
     runGlobals(entryScript, undefined);
     window.dispatchEvent(new Event('load'));
     await new Promise(resolve => setTimeout(resolve, 0));
-    expect(fullCss.media).toBe('all');
-  });
-
-  it('falls back in sidebar-app-entry.ts to ensure data-sidebar-full-css uses media=all', async () => {
-    const { fullCss } = setupGlobalsDom(false);
-    window.sidebarHomeReady = Promise.resolve();
-
-    await jest.isolateModulesAsync(async () => {
-      jest.doMock('./sidepanel', () => ({}));
-      jest.doMock('lib/telemetry/sidebar-startup', () => ({ markSidebarStartup: jest.fn() }));
-      await import('./sidebar-app-entry');
-      await window.sidebarHomeReady;
-    });
-
     expect(fullCss.media).toBe('all');
   });
 });

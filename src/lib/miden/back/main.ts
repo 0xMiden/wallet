@@ -140,7 +140,6 @@ function createSidebarCanReadStorage(
   const pending = new Map<string, Promise<BatchOutcome>>();
   const keyVersions = new Map<string, number>();
   const inFlightCounts = new Map<string, number>();
-  let cacheVersion = 0;
   let clearVersion = 0;
 
   const canCache =
@@ -175,7 +174,6 @@ function createSidebarCanReadStorage(
     pending.clear();
     trackedKeys.clear();
     for (const key of BASE_TRACKED_KEYS) trackedKeys.add(key);
-    cacheVersion++;
     clearVersion++;
   };
 
@@ -209,7 +207,6 @@ function createSidebarCanReadStorage(
         }
         if (trackedKeys.has(key) || cache.has(key) || key === activeHiddenKey) {
           trackedKeys.add(key);
-          cacheVersion++;
           const change = Reflect.get(changes, key);
           if (change && typeof change === 'object' && 'newValue' in change) {
             cache.set(key, Reflect.get(change, 'newValue'));
@@ -254,7 +251,6 @@ function createSidebarCanReadStorage(
   };
 
   const fetchBatch = (keys: string[], batchClearVersion: number): Promise<BatchOutcome> => {
-    const batchVersion = cacheVersion;
     const batchKeyVersions = new Map<string, number>();
     for (const key of keys) {
       batchKeyVersions.set(key, keyVersions.get(key) ?? 0);
@@ -267,21 +263,22 @@ function createSidebarCanReadStorage(
         const picked = pickRawKeys(await chrome.storage.local.get(keys), keys);
         if (!picked) return 'error';
         if (clearVersion !== batchClearVersion) return 'cleared';
-        if (
-          cacheVersion !== batchVersion ||
-          keys.some(key => (keyVersions.get(key) ?? 0) !== batchKeyVersions.get(key))
-        ) {
-          return 'raced';
-        }
+        let hasUncachedRace = false;
         for (const key of keys) {
           if (shouldSkipCaching(key)) {
             trackedKeys.delete(key);
             cache.delete(key);
             continue;
           }
+          if ((keyVersions.get(key) ?? 0) !== batchKeyVersions.get(key)) {
+            if (!cache.has(key)) {
+              hasUncachedRace = true;
+            }
+            continue;
+          }
           cache.set(key, picked[key]);
         }
-        return 'ok';
+        return hasUncachedRace ? 'raced' : 'ok';
       } catch {
         return 'error';
       } finally {
