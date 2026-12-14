@@ -156,6 +156,22 @@ describe('InfoHint', () => {
     expect(mockArrow).toHaveBeenCalledWith(expect.objectContaining({ padding: 16 }));
     expect(mockArrow.mock.calls.at(-1)![0].element).not.toBeUndefined();
   });
+
+  it('stops click propagation into enclosing clickable parents', () => {
+    const parentClick = jest.fn();
+    render(
+      <div onClick={parentClick}>
+        <InfoHint label="More information about Max network fee" data-testid="fee-hint">
+          The exact fee depends on the transaction.
+        </InfoHint>
+      </div>
+    );
+
+    fireEvent.click(trigger());
+    expect(screen.getByText('The exact fee depends on the transaction.')).toBeInTheDocument();
+    expect(hapticLight).toHaveBeenCalledTimes(1);
+    expect(parentClick).not.toHaveBeenCalled();
+  });
 });
 
 describe('InfoHintTrigger', () => {
@@ -171,5 +187,20 @@ describe('InfoHintTrigger', () => {
     expect(button).toHaveAttribute('aria-expanded', 'false');
     fireEvent.click(button);
     expect(onClick).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops click propagation into enclosing clickable parents', () => {
+    const parentClick = jest.fn();
+    const triggerClick = jest.fn();
+    render(
+      <div onClick={parentClick}>
+        <InfoHintTrigger label="More info" onClick={triggerClick} />
+      </div>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'More info' }));
+    expect(triggerClick).toHaveBeenCalledTimes(1);
+    expect(hapticLight).toHaveBeenCalledTimes(1);
+    expect(parentClick).not.toHaveBeenCalled();
   });
 });

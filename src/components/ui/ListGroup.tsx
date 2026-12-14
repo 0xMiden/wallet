@@ -54,7 +54,9 @@ export const ListGroup: React.FC<ListGroupProps> = ({
 }) => (
   <Group
     className={cn(
-      'flex flex-col overflow-hidden',
+      // A plain group clips nothing: its choice rows' selection tiles reach past its edges.
+      'flex flex-col',
+      surface !== 'plain' && 'overflow-hidden',
       surface === 'fill' && 'rounded-2xl bg-fill',
       // A `FactRow` carries no side padding of its own (a plain group sets it on the page margin);
       // on a surface it takes the 16px inset a `ListRow` has, or its circle sits on the edge.
@@ -69,6 +71,16 @@ export const ListGroup: React.FC<ListGroupProps> = ({
         (insetHairlines
           ? '[&>*]:px-0 [&>*]:before:left-[var(--row-flush-inset,0px)]'
           : '[&>*]:px-0 [&>*]:before:left-0'),
+      // A choice row's selection (and press) is a rounded tile. Flush, the tile met the avatar and the
+      // check, so on a plain group the row reaches 12px past each edge and pads its content back by
+      // the same, keeping the content and the hairlines on the page margin.
+      surface === 'plain' && [
+        '[&>[data-variant=choice]]:-mx-3 [&>[data-variant=choice]]:w-auto [&>[data-variant=choice]]:px-3',
+        '[&>[data-variant=choice]]:before:right-3',
+        insetHairlines
+          ? '[&>[data-variant=choice]]:before:left-[calc(var(--row-flush-inset,0px)+0.75rem)]'
+          : '[&>[data-variant=choice]]:before:left-3'
+      ],
       className
     )}
     role={Group === 'ul' ? 'list' : undefined}

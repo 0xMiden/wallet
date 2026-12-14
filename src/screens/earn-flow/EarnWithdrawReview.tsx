@@ -317,9 +317,10 @@ const EarnWithdrawReview: FC<EarnWithdrawReviewProps> = ({ positionId }) => {
                 }}
               />
             )}
-            <DetailCard surface="outline" face="heading">
+            <DetailCard face="heading">
               <DetailRow
                 label={t('earnWithdrawYouWithdraw')}
+                token={assetFaucetId ? { faucetId: assetFaucetId } : undefined}
                 sub={
                   <>
                     {amount === position.withdrawable ? t('earnWithdrawAll') : undefined}
@@ -339,6 +340,7 @@ const EarnWithdrawReview: FC<EarnWithdrawReviewProps> = ({ positionId }) => {
               </DetailRow>
               <DetailRow
                 label={t('earnWithdrawStaysInvested')}
+                token={remaining !== undefined && assetFaucetId ? { faucetId: assetFaucetId } : undefined}
                 data-testid="earn-withdraw-remaining"
                 sub={
                   remaining !== undefined && (
@@ -355,6 +357,7 @@ const EarnWithdrawReview: FC<EarnWithdrawReviewProps> = ({ positionId }) => {
               </DetailRow>
               <DetailRow
                 label={t('earnWithdrawMinimumReceipt')}
+                token={quote && minimumReceipt ? { faucetId: quote.destinationFaucetId } : undefined}
                 sub={
                   quote &&
                   minimumReceipt && (
@@ -390,6 +393,7 @@ const EarnWithdrawReview: FC<EarnWithdrawReviewProps> = ({ positionId }) => {
                 <DetailRow label={t('positionOwnerLabel')}>{truncateAddress(position.owner, false, 8, 8)}</DetailRow>
                 <DetailRow
                   label={t('earnWithdrawExactAmount')}
+                  token={assetFaucetId ? { faucetId: assetFaucetId } : undefined}
                   stacked
                   sub={
                     <EvmUsdValue
@@ -406,6 +410,7 @@ const EarnWithdrawReview: FC<EarnWithdrawReviewProps> = ({ positionId }) => {
                   <>
                     <DetailRow
                       label={t('earnWithdrawExpectedReceipt')}
+                      token={{ faucetId: quote.destinationFaucetId }}
                       stacked
                       sub={
                         <TokenUsdValue
@@ -420,6 +425,7 @@ const EarnWithdrawReview: FC<EarnWithdrawReviewProps> = ({ positionId }) => {
                     </DetailRow>
                     <DetailRow
                       label={t('earnWithdrawMinimumReceipt')}
+                      token={{ faucetId: quote.destinationFaucetId }}
                       stacked
                       sub={
                         <TokenUsdValue

@@ -3,17 +3,18 @@ import React, { useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useGuardianSignatureSchemeStatus } from 'app/hooks/useGuardianSignatureSchemeStatus';
+import useNativeFeeFaucetId from 'app/hooks/useNativeFeeFaucetId';
 import ecdsaArt from 'app/illustrations/ecdsa.webp';
 import falconArt from 'app/illustrations/falcon.webp';
 import { usePageActive } from 'app/layouts/page-active';
 import { Button, ButtonVariant } from 'components/ui/Button';
 import { DetailCard, DetailRow } from 'components/ui/DetailCard';
-import { ListGroup } from 'components/ui/ListGroup';
-import { ListRow } from 'components/ui/ListRow';
-import { SubPageLayout, SubPageSection } from 'components/ui/SubPageLayout';
+import { InfoHint } from 'components/ui/InfoHint';
+import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { requestSWTransactionProcessing } from 'lib/miden/activity';
 import { switchGuardianSignatureScheme } from 'lib/miden/front/client';
 import { hapticLight } from 'lib/mobile/haptics';
+import { usePauseParentEdgeSwipe } from 'lib/mobile/useEdgeSwipeBack';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
 import { isExtension } from 'lib/platform';
 import type { WalletAccount } from 'lib/shared/types';
@@ -37,6 +38,58 @@ function openRotation(id: string) {
   navigate(`/generating-transaction-full/${encodeURIComponent(id)}`);
 }
 
+type Wash = 'blue' | 'purple' | 'green';
+const WASHES: readonly Wash[] = ['blue', 'purple', 'green'];
+
+/**
+ * The Falcon card's watercolour: pools of a lighter and a deeper shade of one pastel, pushed out of
+ * round by a noise field and softened, with a darker rim where a wash dries, over the base colour.
+ */
+function WatercolourWash({ wash }: { wash: Wash }) {
+  const id = useId().replace(/:/g, '');
+  const color = (shade: '' | '-light' | '-deep') => `var(--scheme-wash-${wash}${shade})`;
+  return (
+    <svg
+      aria-hidden="true"
+      className="pointer-events-none absolute inset-0 z-0 size-full"
+      viewBox="0 0 340 176"
+      preserveAspectRatio="none"
+      style={{ backgroundColor: color('') }}
+    >
+      <defs>
+        <filter id={`${id}-pool`} x="-20%" y="-20%" width="140%" height="140%">
+          <feTurbulence type="fractalNoise" baseFrequency="0.012" numOctaves={3} seed={3} result="noise" />
+          <feDisplacementMap in="SourceGraphic" in2="noise" scale={46} xChannelSelector="R" yChannelSelector="G" />
+          <feGaussianBlur stdDeviation={5} />
+        </filter>
+        <filter id={`${id}-rim`} x="-20%" y="-20%" width="140%" height="140%">
+          <feTurbulence type="fractalNoise" baseFrequency="0.02" numOctaves={2} seed={1} result="noise" />
+          <feDisplacementMap
+            in="SourceGraphic"
+            in2="noise"
+            scale={30}
+            xChannelSelector="R"
+            yChannelSelector="G"
+            result="shape"
+          />
+          <feMorphology in="shape" operator="erode" radius={2} result="inner" />
+          <feComposite in="shape" in2="inner" operator="out" />
+          <feGaussianBlur stdDeviation={1.2} />
+        </filter>
+      </defs>
+      <g filter={`url(#${id}-pool)`} opacity={0.85}>
+        <ellipse cx="250" cy="95" rx="120" ry="80" fill={color('-light')} />
+        <ellipse cx="60" cy="30" rx="110" ry="60" fill={color('-deep')} opacity={0.45} />
+        <ellipse cx="120" cy="170" rx="140" ry="50" fill={color('-deep')} opacity={0.35} />
+      </g>
+      <g filter={`url(#${id}-rim)`} opacity={0.5}>
+        <ellipse cx="250" cy="95" rx="120" ry="80" fill={color('-deep')} />
+        <ellipse cx="60" cy="30" rx="110" ry="60" fill={color('-deep')} />
+      </g>
+    </svg>
+  );
+}
+
 interface SchemeRadioProps {
   value: Scheme | 'sphincs';
   label: string;
@@ -56,6 +109,8 @@ function SchemeRadio({ value, label, description, name, art, current, checked, d
   const { t } = useTranslation();
   const featured = value === 'falcon';
   const illustrated = value !== 'sphincs';
+  // A new pastel each time the picker opens; it holds while the picker is open.
+  const [wash] = useState<Wash>(() => WASHES[Math.floor(Math.random() * WASHES.length)] ?? 'blue');
   return (
     <label
       className={cn(
@@ -63,14 +118,10 @@ function SchemeRadio({ value, label, description, name, art, current, checked, d
         'focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-accent-tint-ink',
         disabled ? 'cursor-default' : 'cursor-pointer',
         illustrated
-          ? cn(
-              'min-h-44 items-start rounded-3xl px-4 py-5',
-              featured
-                ? 'border-[#392a49] bg-[radial-gradient(ellipse_at_78%_63%,#4d2e56,#281d39_67%)] text-[#fff8f6]'
-                : 'bg-page text-ink'
-            )
+          ? cn('min-h-44 items-start rounded-3xl px-4 py-5', featured ? 'text-scheme-wash-ink' : 'bg-page text-ink')
           : 'min-h-16 bg-fill px-3 py-3 text-muted',
-        checked && (featured ? 'ring-2 ring-inset ring-[#ffaf7f]' : 'ring-2 ring-inset ring-accent-primary')
+        checked &&
+          'after:pointer-events-none after:absolute after:inset-0 after:z-20 after:rounded-[inherit] after:ring-2 after:ring-inset after:ring-accent-primary'
       )}
     >
       <input
@@ -84,16 +135,22 @@ function SchemeRadio({ value, label, description, name, art, current, checked, d
         aria-labelledby={value === 'sphincs' ? `${labelId} ${descriptionId}` : labelId}
         aria-describedby={value === 'sphincs' ? undefined : current ? `${descriptionId} ${currentId}` : descriptionId}
       />
+      {featured && <WatercolourWash wash={wash} />}
       {art && (
         <img
-          className="pointer-events-none absolute -right-2 -bottom-1.5 h-[101%] w-[57%] object-contain object-right-bottom min-[390px]:w-[62%]"
+          className={cn(
+            'pointer-events-none absolute z-0 object-contain',
+            featured
+              ? 'top-1/2 right-0 h-[86%] w-1/2 -translate-y-1/2'
+              : '-right-2 -bottom-1.5 h-[101%] w-[57%] object-right-bottom min-[390px]:w-[62%]'
+          )}
           src={art}
           alt=""
         />
       )}
       <span className={illustrated ? 'relative z-10 flex w-[57%] min-w-0 flex-col items-start gap-1' : 'min-w-0'}>
         {featured && (
-          <span className="rounded-md bg-[#5b3b51] px-2 py-1 text-tag font-bold text-[#ffe1cf]">
+          <span className="rounded-md bg-pure-white/55 px-2 py-1 text-tag font-bold">
             {t('signatureSchemePostQuantum')}
           </span>
         )}
@@ -109,7 +166,7 @@ function SchemeRadio({ value, label, description, name, art, current, checked, d
               id={currentId}
               className={cn(
                 'rounded-md px-1.5 py-0.5 text-tag',
-                featured ? 'bg-[#5b3b51] text-[#ffe1cf]' : 'bg-accent-tint text-accent-tint-ink'
+                featured ? 'bg-pure-white/55' : 'bg-accent-tint text-accent-tint-ink'
               )}
             >
               {t('current')}
@@ -124,7 +181,7 @@ function SchemeRadio({ value, label, description, name, art, current, checked, d
         {value !== 'sphincs' && (
           <span
             id={descriptionId}
-            className={cn('mt-1 block text-caption', featured ? 'text-[#f6e7ee]' : 'text-muted')}
+            className={cn('mt-1 block text-caption', featured ? 'text-scheme-wash-ink' : 'text-muted')}
           >
             {description}
           </span>
@@ -134,12 +191,12 @@ function SchemeRadio({ value, label, description, name, art, current, checked, d
         aria-hidden="true"
         className={cn(
           'grid size-5 shrink-0 place-items-center rounded-full border',
-          illustrated ? 'absolute top-3.5 right-3.5' : 'ml-auto',
-          featured ? 'border-[#f1e0ee]' : 'border-muted',
+          illustrated ? 'absolute top-3.5 right-3.5 z-10' : 'ml-auto',
+          featured ? 'border-scheme-wash-ink' : 'border-muted',
           disabled && !checked && 'opacity-55'
         )}
       >
-        {checked && <span className={cn('size-2.5 rounded-full', featured ? 'bg-[#ffd4b6]' : 'bg-accent-primary')} />}
+        {checked && <span className="size-2.5 rounded-full bg-accent-primary" />}
       </span>
     </label>
   );
@@ -154,6 +211,8 @@ function CryptographyFlow({ account }: { account: WalletAccount | null }) {
   const [choosing, setChoosing] = useState(false);
   const [choice, choose] = useState<Scheme | null>(null);
   const [review, setReview] = useState<{ token: string; fee: string; scheme: Scheme }>();
+  // The switch pays its fee in the network's native fee token.
+  const feeFaucetId = useNativeFeeFaucetId();
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(false);
   const submittingRef = useRef(false);
@@ -180,6 +239,8 @@ function CryptographyFlow({ account }: { account: WalletAccount | null }) {
     if (error || !reviewCurrent) cancel();
     else setReview(undefined);
   }
+
+  usePauseParentEdgeSwipe(choosing || submitting);
 
   useMobileBackHandler(() => {
     if (submittingRef.current) return true;
@@ -219,6 +280,7 @@ function CryptographyFlow({ account }: { account: WalletAccount | null }) {
         key="review"
         focusTitleOnMount
         onBack={closeReview}
+        backDisabled={submitting}
         data-testid="signature-scheme-review"
         footer={
           <Button
@@ -232,17 +294,21 @@ function CryptographyFlow({ account }: { account: WalletAccount | null }) {
           </Button>
         }
       >
-        <p className="text-body text-muted">
+        <p className="text-title-page font-semibold tracking-[-0.01em] text-muted">
           {t(review.scheme === 'ecdsa' ? 'signatureSchemeReviewEcdsaDescription' : 'signatureSchemeReviewDescription')}
         </p>
-        <DetailCard face="heading" surface="outline">
+        <DetailCard face="heading" className="-mt-2">
           <DetailRow label={t('signatureSchemeEverydayKey')}>{schemeLabel[review.scheme]}</DetailRow>
           <DetailRow label={t('signatureSchemeRecoveryKey')}>{schemeLabel[review.scheme]}</DetailRow>
           <DetailRow label={t('signatureSchemeGuardianAcknowledgement')}>{schemeLabel.ecdsa}</DetailRow>
           <DetailRow label={t('address')} stacked>
             <span className="break-all select-text">{account?.publicKey}</span>
           </DetailRow>
-          <DetailRow label={t('signatureSchemeFeeMaximum')} data-testid="signature-scheme-fee-maximum">
+          <DetailRow
+            label={t('signatureSchemeFeeMaximum')}
+            token={feeFaucetId ? { faucetId: feeFaucetId } : undefined}
+            data-testid="signature-scheme-fee-maximum"
+          >
             {review.fee}
           </DetailRow>
         </DetailCard>
@@ -258,7 +324,7 @@ function CryptographyFlow({ account }: { account: WalletAccount | null }) {
   if (choosing) {
     return (
       <SubPageLayout
-        title={t('signatureSchemeSwitch')}
+        title={t('signatureSchemeLabel')}
         key="picker"
         focusTitleOnMount
         onBack={cancel}
@@ -278,8 +344,10 @@ function CryptographyFlow({ account }: { account: WalletAccount | null }) {
           </>
         }
       >
-        <p className="text-body text-muted">{t('signatureSchemePickerDescription')}</p>
-        <fieldset className="grid min-w-0 grid-rows-[1fr_1fr_auto] gap-2.5">
+        <p className="text-title-page font-semibold tracking-[-0.01em] text-muted">
+          {t('signatureSchemePickerDescription')}
+        </p>
+        <fieldset className="-mt-2 grid min-w-0 grid-rows-[1fr_1fr_auto] gap-2.5">
           <legend className="sr-only">{t('signatureSchemeLabel')}</legend>
           <SchemeRadio
             value="falcon"
@@ -329,28 +397,56 @@ function CryptographyFlow({ account }: { account: WalletAccount | null }) {
     (account?.type === WalletType.Guardian ? 'signatureSchemeUnavailable' : 'signatureSchemeGuardianRequired');
 
   return (
-    <SubPageLayout key="cryptography" data-testid="cryptography">
-      <SubPageSection title={t('signatureSchemeLabel')} description={t('signatureSchemeSettingsDescription')}>
-        <ListGroup surface="plain">
-          <ListRow
-            title={t(pendingId ? 'signatureSchemeViewProgress' : 'signatureSchemeSwitch')}
-            value={confirmed ? schemeLabel[confirmed] : undefined}
-            onClick={() => {
-              if (pendingId) openRotation(pendingId);
-              else setChoosing(true);
-            }}
-            disabled={!canSwitch && confirmed !== 'falcon' && !pendingId}
-            data-testid="signature-scheme-open"
-            chevron
-          />
-        </ListGroup>
+    <SubPageLayout
+      key="cryptography"
+      data-testid="cryptography"
+      footer={
+        <Button
+          type="button"
+          variant={ButtonVariant.Secondary}
+          onClick={() => {
+            if (pendingId) openRotation(pendingId);
+            else setChoosing(true);
+          }}
+          disabled={!canSwitch && confirmed !== 'falcon' && !pendingId}
+          data-testid="signature-scheme-open"
+        >
+          {t(pendingId ? 'signatureSchemeViewProgress' : 'signatureSchemeSwitch')}
+        </Button>
+      }
+    >
+      {/* One statement in the middle of the page: the scheme the keys sign with, large, under its
+          art. What a signature scheme is sits behind the (i), so the page itself only says which. */}
+      <section className="flex flex-col items-center pt-7 text-center">
+        {confirmed && (
+          <img className="mb-4.5 h-38 w-52 object-contain" src={confirmed === 'falcon' ? falconArt : ecdsaArt} alt="" />
+        )}
+        <div className="flex items-center gap-1">
+          <h2 className="text-row-title text-muted">{t('signatureSchemeLabel')}</h2>
+          <InfoHint label={t('moreInfoAbout', { label: t('signatureSchemeLabel') })}>
+            {t('signatureSchemeExplainer')}
+          </InfoHint>
+        </div>
+        {confirmed && (
+          <p
+            className="mt-1.5 font-heading text-4xl leading-none font-extrabold tracking-tight text-ink"
+            data-testid="signature-scheme-current"
+          >
+            {schemeLabel[confirmed]}
+          </p>
+        )}
+        {confirmed && (
+          <p className="mt-3 max-w-70 text-body text-muted">
+            {t(confirmed === 'falcon' ? 'signatureSchemeFalconDescription' : 'signatureSchemeEcdsaDescription')}
+          </p>
+        )}
         {status?.pending && (
-          <p role="status" className="text-body-sm text-muted">
+          <p role="status" className="mt-3 max-w-70 text-body-sm text-muted">
             {t('signatureSchemePending')}
           </p>
         )}
         {loading && (
-          <p role="status" className="text-body-sm text-muted">
+          <p role="status" className="mt-3 max-w-70 text-body-sm text-muted">
             {t('signatureSchemeChecking')}
           </p>
         )}
@@ -359,16 +455,16 @@ function CryptographyFlow({ account }: { account: WalletAccount | null }) {
             type="button"
             size="sm"
             variant={ButtonVariant.Ghost}
-            className="self-start"
+            className="mt-3"
             onClick={() => setRefresh(value => value + 1)}
           >
             {t('tryAgain')}
           </Button>
         )}
         {!loading && !failed && !status?.quoteFailed && !status?.pending && !canSwitch && (
-          <p className="text-body-sm text-muted">{t(unavailable)}</p>
+          <p className="mt-3 max-w-70 text-body-sm text-muted">{t(unavailable)}</p>
         )}
-      </SubPageSection>
+      </section>
     </SubPageLayout>
   );
 }

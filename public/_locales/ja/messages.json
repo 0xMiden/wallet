@@ -1643,6 +1643,30 @@
     "message": "カードの色",
     "englishSource": "Card Color"
   },
+  "cardDesign": {
+    "message": "カードのデザイン",
+    "englishSource": "Card Design"
+  },
+  "cardDesignBlank": {
+    "message": "無地",
+    "englishSource": "Blank"
+  },
+  "cardDesignEtched": {
+    "message": "エッチング",
+    "englishSource": "Etched"
+  },
+  "cardDesignBrushed": {
+    "message": "ヘアライン",
+    "englishSource": "Brushed"
+  },
+  "cardDesignFrosted": {
+    "message": "フロスト",
+    "englishSource": "Frosted"
+  },
+  "cardDesignLogo": {
+    "message": "ロゴ",
+    "englishSource": "Logo"
+  },
   "lock": {
     "message": "ロック",
     "englishSource": "Lock"
@@ -2619,6 +2643,10 @@
     "message": "資産",
     "englishSource": "Assets"
   },
+  "assetsAndTransfers": {
+    "message": "資産と送金",
+    "englishSource": "Assets & transfers"
+  },
   "tokens": {
     "message": "トークンを探る",
     "englishSource": "Explore tokens"
@@ -3505,6 +3533,18 @@
     "message": "パスワードを入力してください",
     "englishSource": "Enter your password"
   },
+  "unlockWelcomeBack": {
+    "message": "おかえりなさい！",
+    "englishSource": "Welcome back!"
+  },
+  "showPassword": {
+    "message": "パスワードを表示",
+    "englishSource": "Show password"
+  },
+  "hidePassword": {
+    "message": "パスワードを非表示",
+    "englishSource": "Hide password"
+  },
   "incorrectPassword": {
     "message": "パスワードが間違っています。もう一度お試しください。",
     "englishSource": "Incorrect password. Try again."
@@ -4365,6 +4405,10 @@
   "signatureSchemeSettingsDescription": {
     "message": "ウォレットの鍵がMidenトランザクションにどのように署名するかを管理してください。",
     "englishSource": "Manage how your Wallet keys sign Miden transactions."
+  },
+  "signatureSchemeExplainer": {
+    "message": "署名方式とは、Walletのキーが取引に署名するために使う数学の仕組みです。取引があなたからのものであり、誰にも改ざんされていないことを証明します。",
+    "englishSource": "A signature scheme is the math your Wallet keys use to sign transactions. It proves a transaction came from you and that no one changed it."
   },
   "signatureSchemePickerDescription": {
     "message": "ウォレットの鍵がMidenトランザクションにどのように署名するかを選択してください。",

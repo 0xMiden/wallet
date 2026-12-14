@@ -7,6 +7,7 @@ import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
 import { Navigator, NavigatorProvider, Route, useNavigator } from 'components/Navigator';
 import { SubPageHeaderProvider } from 'components/ui/SubPageLayout';
 import type { TextFieldElement } from 'components/ui/TextField';
+import { usePauseParentEdgeSwipe } from 'lib/mobile/useEdgeSwipeBack';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
 import EncryptedWalletFileWalletPassword from 'screens/encrypted-file-flow/EncryptedWalletFileWalletPassword';
 
@@ -40,17 +41,6 @@ export const EncryptedFileManager: React.FC<{}> = () => {
 
   const onClose = useBackWithFallback('/me');
 
-  // Handle mobile back button/gesture
-  useMobileBackHandler(() => {
-    if (cardStack.length > 1) {
-      goBack(); // Go to previous step
-      return true;
-    }
-    // On first step, close entire flow
-    onClose();
-    return true;
-  }, [cardStack.length, goBack, onClose]);
-
   const { register, watch, handleSubmit, formState, setError, clearErrors, setValue } = useForm<EncryptedFileForm>({
     defaultValues: {
       walletPassword: '',
@@ -58,6 +48,24 @@ export const EncryptedFileManager: React.FC<{}> = () => {
       fileName: ''
     }
   });
+
+  usePauseParentEdgeSwipe(cardStack.length > 1 || formState.isSubmitting);
+
+  // Handle mobile back button/gesture
+  useMobileBackHandler(
+    source => {
+      if (formState.isSubmitting) return true;
+      if (cardStack.length > 1) {
+        goBack(); // Go to previous step
+        return true;
+      }
+      if (source === 'edge_swipe') return false;
+      // On first step, close entire flow
+      onClose();
+      return true;
+    },
+    [cardStack.length, formState.isSubmitting, goBack, onClose]
+  );
 
   useEffect(() => {
     register('fileName');

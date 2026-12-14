@@ -142,7 +142,7 @@ const GuardianSettings: FC = () => {
       </SubPageSection>
 
       <SubPageSection title={t('details')} titleAs="h3" titleSize="md">
-        <DetailCard surface="outline">
+        <DetailCard>
           <DetailRow label={t('guardianProvider')}>{provider}</DetailRow>
           <DetailRow label={t('guardianEndpointLabel')} stacked>
             {endpoint}

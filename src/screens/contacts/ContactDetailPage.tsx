@@ -65,6 +65,7 @@ const ContactView: React.FC<ContactViewProps> = ({ contact, onBack, onRetain, on
   const [saving, setSaving] = useState(false);
   // Only cleared on failure: a success unmounts this page via `onDeleted`.
   const [removing, setRemoving] = useState(false);
+  const busyRef = useRef(false);
   const [error, setError] = useState<{ text: string; id: UserErrorId }>();
 
   // `updateContact` and `removeContact` each rewrite the ENTIRE contact list from the same
@@ -88,7 +89,7 @@ const ContactView: React.FC<ContactViewProps> = ({ contact, onBack, onRetain, on
   // disagreeing with the chevron: the chevron closed the editor and stayed, while the gesture fell
   // through to the global bridge, which pops unconditionally and took the typed name with it.
   useMobileBackHandler(() => {
-    if (busy) return true;
+    if (busyRef.current || busy) return true;
     if (editing) {
       leaveEdit();
       return true;
@@ -111,10 +112,11 @@ const ContactView: React.FC<ContactViewProps> = ({ contact, onBack, onRetain, on
   };
 
   const save = async () => {
-    if (!trimmedName || !changed || busy) return;
+    if (!trimmedName || !changed || busyRef.current || busy) return;
     // BEFORE the write, not from an effect keyed on `busy`: `updateSettings` applies its optimistic
     // `set()` synchronously, so the row can leave the store in this same tick. A post-commit report
     // arrives one render too late and the page redirects out from under the write.
+    busyRef.current = true;
     onRetain(true);
     setSaving(true);
     setError(undefined);
@@ -129,6 +131,7 @@ const ContactView: React.FC<ContactViewProps> = ({ contact, onBack, onRetain, on
       failed = err instanceof Error ? err.message : String(err);
       setError({ text: failed, id: 'raw_contact_save_failed' });
     }
+    busyRef.current = false;
     setSaving(false);
     // Lower to what is still true. Clearing unconditionally here would drop the row while the
     // rejection is on screen, unmounting the only node that can report it.
@@ -136,13 +139,19 @@ const ContactView: React.FC<ContactViewProps> = ({ contact, onBack, onRetain, on
   };
 
   const remove = async () => {
-    if (busy) return;
-    const confirmed = await confirm({
-      title: t('deleteContact'),
-      children: t('deleteContactConfirm'),
-      confirmLabel: t('delete'),
-      destructive: true
-    });
+    if (busyRef.current || busy) return;
+    busyRef.current = true;
+    let confirmed = false;
+    try {
+      confirmed = await confirm({
+        title: t('deleteContact'),
+        children: t('deleteContactConfirm'),
+        confirmLabel: t('delete'),
+        destructive: true
+      });
+    } finally {
+      if (!confirmed) busyRef.current = false;
+    }
     if (!confirmed) return;
     // Report the delete only once it has landed. Calling `onDeleted()` first navigated away before
     // the write was attempted, so a rejection left the user on a list still showing the contact
@@ -157,6 +166,7 @@ const ContactView: React.FC<ContactViewProps> = ({ contact, onBack, onRetain, on
       onDeleted();
     } catch (err: unknown) {
       setError({ text: err instanceof Error ? err.message : String(err), id: 'raw_contact_delete_failed' });
+      busyRef.current = false;
       setRemoving(false);
       // Stay retained: the row is already gone from the store and this error is the only thing
       // left explaining why the contact is still on screen.
@@ -189,8 +199,9 @@ const ContactView: React.FC<ContactViewProps> = ({ contact, onBack, onRetain, on
         // only thing that can report a failure - restoring the silent failure the delete fix
         // removed. Every other control here is gated on `busy`; this one has to be too.
         onBack={() => {
-          if (!busy) leaveEdit();
+          if (!busyRef.current && !busy) leaveEdit();
         }}
+        backDisabled={busy}
         onSubmit={event => {
           event.preventDefault();
           void save();
