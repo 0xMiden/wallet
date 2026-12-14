@@ -45,7 +45,8 @@ const HOME_SURFACE_FILES = [
   'src/screens/red-packets/RedPacketsHomeStrip.tsx',
   'src/screens/rewards/RewardsHomeStrip.tsx',
   'src/screens/markets/HomeWatchlistStrip.tsx',
-  'src/app/icons/v2/index.tsx'
+  'src/app/icons/v2/index.tsx',
+  'src/sidebar-home-prefetch.ts'
 ];
 
 const OPTIONAL_UNBOUND_VARS = new Set([
@@ -55,13 +56,130 @@ const OPTIONAL_UNBOUND_VARS = new Set([
   '--app-safe-bottom'
 ]);
 
+const THEME_TOKEN_SELECTORS = [
+  ':root',
+  '.dark',
+  ':root[data-network="testnet"]',
+  '.dark[data-network="testnet"]'
+] as const;
+
+const SHARED_BASE_AND_LAYOUT_SELECTORS = [
+  '*',
+  'button, [role="button"]',
+  'button:disabled, [role="button"][aria-disabled="true"]',
+  '[data-popper-reference-hidden]',
+  'html, body',
+  '#root',
+  'button, [type="button"], [type="reset"], [type="submit"]',
+  '.no-scrollbar',
+  '.no-scrollbar::-webkit-scrollbar',
+  '::-webkit-scrollbar',
+  '::-webkit-scrollbar-track',
+  '::-webkit-scrollbar-thumb',
+  '::-webkit-scrollbar-thumb:hover',
+  '::-webkit-scrollbar-button',
+  '[data-dapp-bubble-host="true"]',
+  'body[data-drawer-open] [data-dapp-bubble-host="true"]',
+  'html[data-ios-wallet-canvas] [data-tabbar-footer="true"]',
+  '[data-tabbar-footer="true"]',
+  'body[data-hide-navbar] [data-tabbar-footer="true"]',
+  '[data-navbar-cushion="true"]',
+  'body[data-hide-navbar] [data-navbar-cushion="true"]',
+  '[data-tab-layout="floating"]',
+  '[data-navbar-cushion="true"][data-flow-footer]',
+  'html:not([data-ios-wallet-canvas]) body[data-hide-navbar]::after',
+  'body[data-hide-home-actions] [data-home-actions="true"]',
+  'body[data-home-band][data-hide-home-actions]::before',
+  'body[data-home-band]::before'
+] as const;
+
+function normalizeSelector(selector: string): string {
+  return selector
+    .replace(/'/g, '"')
+    .replace(/::?(before|after)\b/g, '::$1')
+    .replace(/\s*,\s*/g, ', ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function normalizeColorToken(token: string): string {
+  const hex = token.match(/^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i);
+  if (hex) {
+    const raw = hex[1]!;
+    const expanded = raw.length <= 4 ? [...raw].map(c => c + c).join('') : raw;
+    const r = Number.parseInt(expanded.slice(0, 2), 16);
+    const g = Number.parseInt(expanded.slice(2, 4), 16);
+    const b = Number.parseInt(expanded.slice(4, 6), 16);
+    const a = expanded.length === 8 ? Number.parseInt(expanded.slice(6, 8), 16) : 255;
+    return `rgba(${r},${g},${b},${a})`;
+  }
+  const rgb = token.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([0-9.]+))?\s*\)$/i);
+  if (rgb) {
+    const r = Number(rgb[1]);
+    const g = Number(rgb[2]);
+    const b = Number(rgb[3]);
+    const a = rgb[4] === undefined ? 255 : Math.round(Number(rgb[4]) * 255);
+    return `rgba(${r},${g},${b},${a})`;
+  }
+  return token;
+}
+
+function normalizeCssValue(prop: string, value: string): string {
+  let out = value.replace(/\s+/g, ' ').trim();
+  if (prop === 'background' && out === 'none') {
+    out = 'transparent';
+  }
+  out = out.replace(/rgba?\([^)]+\)|#[0-9a-f]{3,8}\b/gi, match => normalizeColorToken(match));
+  out = out.replace(/(\d+)ms\b/g, (_, ms: string) => `${Number(ms) / 1000}s`);
+  out = out.replace(/(?<![\d])\.(\d+)/g, '0.$1');
+  out = out
+    .replace(/\s*,\s*/g, ', ')
+    .replace(/\(\s+/g, '(')
+    .replace(/\s+\)/g, ')');
+  out = out.replace(/^''$/, '""');
+  if (prop === 'font-family' || prop.startsWith('--font-') || prop === '--default-font-family') {
+    out = out
+      .replace(
+        /system-ui,\s*-apple-system,\s*Segoe UI,\s*Roboto,\s*Ubuntu,\s*Cantarell,\s*Noto Sans,\s*sans-serif/gi,
+        'system-ui'
+      )
+      .replace(/system-ui,\s*(?:-apple-system|sans-serif)\b/gi, 'system-ui')
+      .replace(/['"]/g, '');
+  }
+  return out;
+}
+
+function extractPageRouterHomeBlock(source: string): string {
+  const marker = source.indexOf('data-sidebar-home-view');
+  if (marker < 0) {
+    throw new Error('data-sidebar-home-view marker missing from src/app/PageRouter.tsx');
+  }
+  const start = source.lastIndexOf('<div', marker);
+  if (start < 0) {
+    throw new Error('Enclosing <div> for data-sidebar-home-view missing from src/app/PageRouter.tsx');
+  }
+  const tagRe = /<\/?div\b[^>]*>/g;
+  tagRe.lastIndex = start;
+  let depth = 0;
+  let match: RegExpExecArray | null;
+  while ((match = tagRe.exec(source)) !== null) {
+    const tag = match[0];
+    if (tag.startsWith('</')) {
+      depth -= 1;
+      if (depth === 0) {
+        return source.slice(start, match.index + tag.length);
+      }
+    } else if (!tag.endsWith('/>')) {
+      depth += 1;
+    }
+  }
+  throw new Error('Unclosed <div> for data-sidebar-home-view in src/app/PageRouter.tsx');
+}
+
 // Extract className string literals from TSX/TS files without sweeping i18n/prop prose.
 function extractHomeClassNames(): Set<string> {
   const classes = new Set<string>();
-  const pageRouterHome = readFileSync(resolve('src/app/PageRouter.tsx'), 'utf8')
-    .split('\n')
-    .slice(1009, 1085)
-    .join('\n');
+  const pageRouterHome = extractPageRouterHomeBlock(readFileSync(resolve('src/app/PageRouter.tsx'), 'utf8'));
   const sources = [pageRouterHome, ...HOME_SURFACE_FILES.map(file => readFileSync(resolve(file), 'utf8'))];
   for (const src of sources) {
     for (const match of src.matchAll(/className\s*=\s*["']([^"']+)["']/g)) {
@@ -120,17 +238,24 @@ describe('sidebar cached-home critical CSS', () => {
     const definedVars = new Set<string>();
     const usedVars = new Set<string>();
 
+    const topLevelTypes = new Set<string>();
     for (const node of root.nodes) {
-      if (node.type === 'atrule' && node.name === 'layer' && node.nodes?.length) {
+      if (node.type === 'comment') continue;
+      expect(node.type).toBe('atrule');
+      if (node.type !== 'atrule') continue;
+      topLevelTypes.add(node.name);
+      expect(['layer', 'keyframes', 'property']).toContain(node.name);
+      if (node.name === 'layer' && node.nodes?.length) {
         layerNames.add(node.params.trim());
       }
-      if (node.type === 'atrule' && node.name === 'keyframes') {
+      if (node.name === 'keyframes') {
         keyframes.add(node.params.trim());
       }
-      if (node.type === 'atrule' && node.name === 'property') {
+      if (node.name === 'property') {
         definedVars.add(node.params.trim());
       }
     }
+    expect(topLevelTypes.has('layer')).toBe(true);
 
     root.walkRules(rule => {
       selectors.push(rule.selector);
@@ -152,6 +277,97 @@ describe('sidebar cached-home critical CSS', () => {
 
     const undefinedVars = [...usedVars].filter(name => !definedVars.has(name) && !OPTIONAL_UNBOUND_VARS.has(name));
     expect(undefinedVars).toEqual([]);
+  });
+
+  it('keeps theme tokens, font stacks, shared base/layout rules, and type utilities aligned with src/main.css', () => {
+    const mainRoot = postcss.parse(readFileSync(resolve('src/main.css'), 'utf8'));
+    const cachedRoot = postcss.parse(readFileSync(cssPath, 'utf8'));
+
+    const collectRuleDecls = (root: postcss.Root, includeCustomProps: boolean) => {
+      const map = new Map<string, Map<string, string>>();
+      root.walkRules(rule => {
+        if (rule.parent?.type === 'atrule' && ['keyframes', 'supports', 'media'].includes(rule.parent.name)) {
+          return;
+        }
+        const sel = normalizeSelector(rule.selector);
+        if (!map.has(sel)) map.set(sel, new Map());
+        const decls = map.get(sel)!;
+        rule.walkDecls(decl => {
+          if (includeCustomProps || !decl.prop.startsWith('--')) {
+            decls.set(decl.prop, normalizeCssValue(decl.prop, decl.value));
+          }
+        });
+      });
+      return map;
+    };
+
+    const mainRuleDecls = collectRuleDecls(mainRoot, true);
+    const cachedRuleDecls = collectRuleDecls(cachedRoot, true);
+
+    for (const selector of THEME_TOKEN_SELECTORS) {
+      const mainVars = mainRuleDecls.get(selector);
+      const cachedVars = cachedRuleDecls.get(selector);
+      expect(mainVars).toBeDefined();
+      expect(cachedVars).toBeDefined();
+      const cachedCustomProps = [...cachedVars!.entries()].filter(([prop]) => prop.startsWith('--'));
+      expect(cachedCustomProps.length).toBeGreaterThan(0);
+      for (const [prop, cachedVal] of cachedCustomProps) {
+        expect([selector, prop, cachedVal]).toEqual([selector, prop, mainVars!.get(prop)]);
+      }
+    }
+
+    const mainFontTokens = new Map<string, string>();
+    mainRoot.walkAtRules('theme', atRule => {
+      atRule.walkDecls(decl => {
+        if (decl.prop.startsWith('--font-') || decl.prop === '--default-font-family') {
+          mainFontTokens.set(decl.prop, normalizeCssValue(decl.prop, decl.value));
+        }
+      });
+    });
+    const cachedRootHost = cachedRuleDecls.get(':root, :host');
+    expect(cachedRootHost).toBeDefined();
+    for (const prop of [
+      '--font-sans',
+      '--font-heading',
+      '--font-onboarding-heading',
+      '--font-inter',
+      '--default-font-family'
+    ]) {
+      expect([prop, cachedRootHost!.get(prop)]).toEqual([prop, mainFontTokens.get(prop)]);
+    }
+
+    for (const selector of SHARED_BASE_AND_LAYOUT_SELECTORS) {
+      const mainDecls = mainRuleDecls.get(selector);
+      const cachedDecls = cachedRuleDecls.get(selector);
+      expect(mainDecls).toBeDefined();
+      expect(cachedDecls).toBeDefined();
+      for (const [prop, mainVal] of mainDecls!.entries()) {
+        expect([selector, prop, cachedDecls!.get(prop)]).toEqual([selector, prop, mainVal]);
+      }
+    }
+
+    const mainTypeUtilities = new Map<string, Map<string, string>>();
+    mainRoot.walkAtRules('utility', atRule => {
+      const decls = new Map<string, string>();
+      atRule.walkDecls(decl => {
+        decls.set(decl.prop, normalizeCssValue(decl.prop, decl.value));
+      });
+      mainTypeUtilities.set(atRule.params.trim(), decls);
+    });
+    let checkedTypeUtilities = 0;
+    for (const [name, expectedDecls] of mainTypeUtilities.entries()) {
+      const cachedDecls = cachedRuleDecls.get(`.${name}`);
+      if (!cachedDecls) continue;
+      checkedTypeUtilities += 1;
+      for (const [prop, expectedVal] of expectedDecls.entries()) {
+        expect([name, prop, cachedDecls.get(prop)]).toEqual([name, prop, expectedVal]);
+      }
+    }
+    expect(checkedTypeUtilities).toBeGreaterThanOrEqual(15);
+
+    expect(() => extractPageRouterHomeBlock('export default function PageRouter() { return <div />; }')).toThrow(
+      /data-sidebar-home-view/
+    );
   });
 
   it('covers every class used across Home components and renderSidebarVisual output', () => {
