@@ -11551,6 +11551,10 @@
       }
     }
   },
+  "depositFlowShowAddress": {
+    "message": "입금 주소 표시",
+    "englishSource": "Show deposit address"
+  },
   "depositFlowSlideToShowAddress": {
     "message": "슬라이드를 밀어 입금 주소를 표시하세요",
     "englishSource": "Slide to show deposit address"
@@ -13651,6 +13655,15 @@
     "message": "추가 매수",
     "englishSource": "Buy more"
   },
+  "predictionsBuySide": {
+    "message": "$side$ 매수",
+    "englishSource": "Buy $side$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      }
+    }
+  },
   "predictionsCancelOrder": {
     "message": "취소",
     "englishSource": "Cancel"
@@ -14347,6 +14360,15 @@
   "predictionsSellCloseCta": {
     "message": "포지션 매도",
     "englishSource": "Sell position"
+  },
+  "predictionsSellSide": {
+    "message": "$side$ 매도",
+    "englishSource": "Sell $side$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      }
+    }
   },
   "predictionsSettledAtLabel": {
     "message": "정산일",

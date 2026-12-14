@@ -2,6 +2,7 @@ import React from 'react';
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
+import { isMobile } from 'lib/platform';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
 import { VAULT_KEY_PASSWORD_STORAGE_KEY } from 'lib/platform-auth/types';
 import { buildPredictionsPrefsStorageKey, usePredictionsStore } from 'lib/predictions/store';
@@ -41,6 +42,10 @@ jest.mock('lib/mobile/haptics', () => ({
   hapticLight: jest.fn(),
   hapticMedium: jest.fn(),
   hapticSelection: jest.fn()
+}));
+jest.mock('lib/platform', () => ({
+  ...jest.requireActual<typeof import('lib/platform')>('lib/platform'),
+  isMobile: jest.fn(() => false)
 }));
 let mockHasHardwareProtector: boolean | null = true;
 jest.mock('app/hooks/useHardwareProtector', () => ({
@@ -172,6 +177,7 @@ const PREFS_KEY = buildPredictionsPrefsStorageKey(PREFS_SCOPE.accountPublicKey, 
 describe('PredictionsDeposit & PredictionsWithdraw', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    jest.mocked(isMobile).mockReturnValue(false);
     mockHasHardwareProtector = true;
     mockTransferRows = [];
     mockListTransfersImpl = null;
@@ -707,7 +713,7 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
       expect(estimate()).toHaveTextContent('$24.00');
       expect(submit).toBeEnabled();
       expect(password()).not.toBeInTheDocument();
-      await waitFor(() => expect(screen.queryByTestId('flow-spinner')).not.toBeInTheDocument());
+      await waitFor(() => expect(submit).not.toHaveAttribute('aria-busy', 'true'));
       if (direction === 'withdraw') fireEvent.click(submit, { detail: 0 });
       expect(password()?.getAttribute('value')).toBe(direction === 'withdraw' ? '' : undefined);
       expect(execute).not.toHaveBeenCalled();
@@ -785,7 +791,7 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
     mockRemoteConfig = { version: 2 };
     rerender(<PredictionsWithdraw />);
     expect(screen.queryByTestId('predictions-withdraw-password')).not.toBeInTheDocument();
-    expect(screen.getByTestId('flow-spinner')).toBeVisible();
+    expect(submit).toHaveAttribute('aria-busy', 'true');
     fireEvent.click(submit, { detail: 0 });
     expect(mockExecuteWithdraw).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId('predictions-withdraw-password')).not.toBeInTheDocument();
@@ -794,7 +800,7 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
     await waitFor(() => expect(screen.getByText('predictionsWithdrawFailed')).toBeVisible());
     expect(amount).toHaveValue('25');
     expect(submit).toBeEnabled();
-    await waitFor(() => expect(screen.queryByTestId('flow-spinner')).not.toBeInTheDocument());
+    await waitFor(() => expect(submit).not.toHaveAttribute('aria-busy', 'true'));
     fireEvent.click(submit, { detail: 0 });
     expect(screen.getByTestId('predictions-withdraw-password')).toHaveValue('');
     expect(screen.queryByText('predictionsWithdrawFailed')).not.toBeInTheDocument();
@@ -824,7 +830,7 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'retry' }));
     await waitFor(() => expect(submit).toBeEnabled());
-    await waitFor(() => expect(screen.queryByTestId('flow-spinner')).not.toBeInTheDocument());
+    await waitFor(() => expect(submit).not.toHaveAttribute('aria-busy', 'true'));
     fireEvent.click(submit, { detail: 0 });
     expect(screen.getByTestId('predictions-withdraw-password')).toHaveValue('');
     expect(screen.getByTestId('predictions-withdraw-auth-confirm')).toBeDisabled();
@@ -1116,7 +1122,9 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
     expect(mockSyncTransfers).not.toHaveBeenCalled();
     expect(screen.queryByText('predictionsWithdrawInFlightTitle')).not.toBeInTheDocument();
     expect(screen.queryByText('predictionsWithdrawFailed')).not.toBeInTheDocument();
-    await waitFor(() => expect(screen.queryByTestId('flow-spinner')).not.toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByTestId('predictions-withdraw-submit')).not.toHaveAttribute('aria-busy', 'true')
+    );
     fireEvent.click(screen.getByTestId('predictions-withdraw-submit'), { detail: 0 });
     expect(screen.queryByText('predictionsWithdrawFailed')).not.toBeInTheDocument();
     expect(screen.getByTestId('predictions-withdraw-password')).toHaveValue('');
@@ -1128,7 +1136,9 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
     mockTransferRows = [];
     mockAccountPublicKey = 'mid1other';
     secondView.rerender(<PredictionsWithdraw />);
-    await waitFor(() => expect(screen.queryByTestId('flow-spinner')).not.toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByTestId('predictions-withdraw-submit')).not.toHaveAttribute('aria-busy', 'true')
+    );
     await waitFor(() => expect(screen.getByTestId('predictions-withdraw-submit')).toBeEnabled());
     mockExecuteWithdraw.mockImplementationOnce(
       () =>
@@ -1152,7 +1162,9 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
     expect(mockSyncTransfers).not.toHaveBeenCalled();
     expect(screen.queryByText('predictionsWithdrawInFlightTitle')).not.toBeInTheDocument();
     expect(screen.queryByText('predictionsWithdrawFailed')).not.toBeInTheDocument();
-    await waitFor(() => expect(screen.queryByTestId('flow-spinner')).not.toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByTestId('predictions-withdraw-submit')).not.toHaveAttribute('aria-busy', 'true')
+    );
     fireEvent.click(screen.getByTestId('predictions-withdraw-submit'), { detail: 0 });
     expect(screen.queryByText('predictionsWithdrawFailed')).not.toBeInTheDocument();
     expect(screen.getByTestId('predictions-withdraw-password')).toHaveValue('');
@@ -1162,7 +1174,9 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
     let resolveSwitchSuccessWd!: (res: { transfer: { id: string } }) => void;
     mockAccountPublicKey = 'mid1other';
     secondView.rerender(<PredictionsWithdraw />);
-    await waitFor(() => expect(screen.queryByTestId('flow-spinner')).not.toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByTestId('predictions-withdraw-submit')).not.toHaveAttribute('aria-busy', 'true')
+    );
     await waitFor(() => expect(screen.getByTestId('predictions-withdraw-submit')).toBeEnabled());
     mockExecuteWithdraw.mockImplementationOnce(
       () =>
@@ -1191,7 +1205,9 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
     });
     mockTransferRows = [];
     mockExecuteWithdraw.mockRejectedValueOnce(new PredictionsError('RATE_LIMITED', 'predictionsWithdrawFailed', '429'));
-    await waitFor(() => expect(screen.queryByTestId('flow-spinner')).not.toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByTestId('predictions-withdraw-submit')).not.toHaveAttribute('aria-busy', 'true')
+    );
     fireEvent.click(screen.getByTestId('predictions-withdraw-submit'), { detail: 0 });
     fireEvent.change(screen.getByTestId('predictions-withdraw-password'), { target: { value: 'same-pass' } });
     fireEvent.click(screen.getByTestId('predictions-withdraw-auth-confirm'));
@@ -1637,5 +1653,100 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
     render(<PredictionsWithdraw />);
     fireEvent.click(screen.getByTestId('page-back'));
     expect(navigate).toHaveBeenLastCalledWith('/markets/predictions', HistoryAction.Replace);
+  });
+
+  it('renders clickable Deposit and Withdraw buttons on Chrome/desktop and keeps SwipeToConfirm on mobile', async () => {
+    let resolveDep!: (res: { transfer: { id: string } }) => void;
+    mockExecuteDeposit.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolveDep = resolve;
+        })
+    );
+    const depDesktop = render(<PredictionsDeposit />);
+    const depBtn = screen.getByTestId('predictions-deposit-submit');
+    expect(depBtn).toHaveAccessibleName('predictionsDeposit');
+    fireEvent.change(screen.getByTestId('predictions-deposit-amount'), { target: { value: '50' } });
+    await waitFor(() => expect(depBtn).toBeEnabled());
+    fireEvent.click(depBtn, { detail: 1 });
+    await waitFor(() => expect(mockExecuteDeposit).toHaveBeenCalledTimes(1));
+    expect(depBtn).toHaveAttribute('aria-busy', 'true');
+    expect(screen.queryByTestId('flow-spinner')).not.toBeInTheDocument();
+    await act(async () => {
+      resolveDep({ transfer: { id: 'tx-dep-desktop' } });
+    });
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/predictions'));
+    depDesktop.unmount();
+
+    jest.clearAllMocks();
+    let resolveWd!: (res: { transfer: { id: string } }) => void;
+    mockExecuteWithdraw.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolveWd = resolve;
+        })
+    );
+    const wdDesktop = render(<PredictionsWithdraw />);
+    const wdBtn = screen.getByTestId('predictions-withdraw-submit');
+    expect(wdBtn).toHaveAccessibleName('predictionsWithdraw');
+    fireEvent.change(screen.getByTestId('predictions-withdraw-amount'), { target: { value: '25' } });
+    await waitFor(() => expect(wdBtn).toBeEnabled());
+    fireEvent.click(wdBtn, { detail: 1 });
+    await waitFor(() => expect(mockExecuteWithdraw).toHaveBeenCalledTimes(1));
+    expect(wdBtn).toHaveAttribute('aria-busy', 'true');
+    expect(screen.queryByTestId('flow-spinner')).not.toBeInTheDocument();
+    await act(async () => {
+      resolveWd({ transfer: { id: 'tx-wd-desktop' } });
+    });
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/predictions'));
+    wdDesktop.unmount();
+
+    jest.clearAllMocks();
+    jest.mocked(isMobile).mockReturnValue(true);
+    let resolveMobDep!: (res: { transfer: { id: string } }) => void;
+    mockExecuteDeposit.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolveMobDep = resolve;
+        })
+    );
+    const depMobile = render(<PredictionsDeposit />);
+    const depSwipe = screen.getByTestId('predictions-deposit-submit');
+    expect(depSwipe).toHaveAccessibleName('predictionsSwipeToDeposit');
+    fireEvent.change(screen.getByTestId('predictions-deposit-amount'), { target: { value: '50' } });
+    await waitFor(() => expect(depSwipe).toBeEnabled());
+    fireEvent.click(depSwipe, { detail: 1 });
+    expect(mockExecuteDeposit).not.toHaveBeenCalled();
+    fireEvent.click(depSwipe, { detail: 0 });
+    await waitFor(() => expect(mockExecuteDeposit).toHaveBeenCalledTimes(1));
+    expect(screen.getByTestId('flow-spinner')).toBeInTheDocument();
+    await act(async () => {
+      resolveMobDep({ transfer: { id: 'tx-dep-mobile' } });
+    });
+    await waitFor(() => expect(screen.queryByTestId('flow-spinner')).not.toBeInTheDocument());
+    depMobile.unmount();
+
+    jest.clearAllMocks();
+    let resolveMobWd!: (res: { transfer: { id: string } }) => void;
+    mockExecuteWithdraw.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolveMobWd = resolve;
+        })
+    );
+    render(<PredictionsWithdraw />);
+    const wdSwipe = screen.getByTestId('predictions-withdraw-submit');
+    expect(wdSwipe).toHaveAccessibleName('predictionsSwipeToWithdraw');
+    fireEvent.change(screen.getByTestId('predictions-withdraw-amount'), { target: { value: '25' } });
+    await waitFor(() => expect(wdSwipe).toBeEnabled());
+    fireEvent.click(wdSwipe, { detail: 1 });
+    expect(mockExecuteWithdraw).not.toHaveBeenCalled();
+    fireEvent.click(wdSwipe, { detail: 0 });
+    await waitFor(() => expect(mockExecuteWithdraw).toHaveBeenCalledTimes(1));
+    expect(screen.getByTestId('flow-spinner')).toBeInTheDocument();
+    await act(async () => {
+      resolveMobWd({ transfer: { id: 'tx-wd-mobile' } });
+    });
+    await waitFor(() => expect(screen.queryByTestId('flow-spinner')).not.toBeInTheDocument());
   });
 });

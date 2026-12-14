@@ -106,7 +106,10 @@ test('a route transition is skipped until the order spinner appears in privacy-s
   assert.match(browser.sensitive, /unlock-password/);
   assert.match(browser.sensitive, /unlock-passcode/);
   assert.match(browser.sensitive, /role="alertdialog"/);
-  assert.equal(browser.submissionSpinner, '[data-testid="predictions-order-submit"] [data-testid="flow-spinner"]');
+  assert.equal(
+    browser.submissionSpinner,
+    '[data-testid="predictions-order-submit"][aria-busy="true"], [data-testid="predictions-order-submit"] [data-testid="flow-spinner"]'
+  );
 });
 
 test('before and after frames alone cannot qualify as motion', async t => {
@@ -116,7 +119,10 @@ test('before and after frames alone cannot qualify as motion', async t => {
   await recorder.motion('02-market', ['perps-root'], async () => new Promise(done => setImmediate(done)));
   await recorder.motion('04-position', ['perps-root'], async () => new Promise(done => setImmediate(done)));
   await recorder.finish();
-  assert.equal(browser.submissionSpinner, '[data-testid="perps-order-swipe"] [data-testid="flow-spinner"]');
+  assert.equal(
+    browser.submissionSpinner,
+    '[data-testid="perps-order-swipe"][aria-busy="true"], [data-testid="perps-order-swipe"] [data-testid="flow-spinner"]'
+  );
   assert.deepEqual(await readdir(directory), []);
 });
 

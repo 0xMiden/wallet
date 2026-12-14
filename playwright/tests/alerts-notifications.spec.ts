@@ -390,10 +390,9 @@ test('actionable alerts full E2E: zero-egress default, chart target line, E2EE r
   await page.getByTestId('perps-open-long-cta').click();
   await expect(page.getByTestId('perps-trade')).toBeVisible({ timeout: 10_000 });
   await page.getByTestId('perps-size-input').fill('0.01');
-  const swipeTrack = page.getByTestId('perps-order-swipe');
-  await expect(swipeTrack).toBeEnabled({ timeout: 10_000 });
-  await swipeTrack.focus();
-  await swipeTrack.press('Enter');
+  const submitBtn = page.getByTestId('perps-order-swipe');
+  await expect(submitBtn).toBeEnabled({ timeout: 10_000 });
+  await submitBtn.click();
   await expect(page.getByTestId('perps-market')).toBeVisible({ timeout: 15_000 });
   await page.goto(`chrome-extension://${extensionId}/fullpage.html#/perps`, { waitUntil: 'domcontentloaded' });
   await expect(page.getByTestId('perps-position-row-BTC')).toBeVisible({ timeout: 15_000 });

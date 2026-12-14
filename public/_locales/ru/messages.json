@@ -11557,6 +11557,10 @@
       }
     }
   },
+  "depositFlowShowAddress": {
+    "message": "Показать адрес для пополнения",
+    "englishSource": "Show deposit address"
+  },
   "depositFlowSlideToShowAddress": {
     "message": "Проведите пальцем, чтобы отобразить адрес для пополнения счета",
     "englishSource": "Slide to show deposit address"
@@ -13657,6 +13661,15 @@
     "message": "Докупить",
     "englishSource": "Buy more"
   },
+  "predictionsBuySide": {
+    "message": "Купить $side$",
+    "englishSource": "Buy $side$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      }
+    }
+  },
   "predictionsCancelOrder": {
     "message": "Отмена",
     "englishSource": "Cancel"
@@ -14353,6 +14366,15 @@
   "predictionsSellCloseCta": {
     "message": "Продать позицию",
     "englishSource": "Sell position"
+  },
+  "predictionsSellSide": {
+    "message": "Продать $side$",
+    "englishSource": "Sell $side$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      }
+    }
   },
   "predictionsSettledAtLabel": {
     "message": "Исполнено",
