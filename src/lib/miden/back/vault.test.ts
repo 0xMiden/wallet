@@ -726,6 +726,35 @@ describe('Vault (static)', () => {
 
       await expect(Vault.verifyProtector('pw-wrong', 'remove-device')).rejects.toThrow(PublicError);
     });
+
+    it('verifies a valid platformCredential and rejects wrong, malformed, or conflicting credentials', async () => {
+      const id = 'AQIDBA';
+      const secret = 'E'.repeat(42) + 'A';
+      await seedVault('pw-correct');
+      const primary = await getPlain<string>(keys.vaultKeyPassword);
+      const raw = await Passworder.decryptVaultKeyWithPassword(primary!, 'pw-correct');
+      const wrappedKey = await wrapPlatformVaultKey(raw, decodePlatformBytes(secret), decodePlatformBytes(id));
+      await savePlain(PLATFORM_UNLOCK_STORAGE_KEY, {
+        version: 1,
+        credentialId: id,
+        prfSalt: 'A'.repeat(43),
+        backupEligible: true,
+        wrappedKey
+      });
+
+      await expect(
+        Vault.verifyProtector(undefined, 'perps-withdraw', { credentialId: id, prfSecret: secret })
+      ).resolves.toBeUndefined();
+      await expect(
+        Vault.verifyProtector(undefined, 'perps-withdraw', { credentialId: id, prfSecret: 'A'.repeat(43) })
+      ).rejects.toThrow(PublicError);
+      await expect(
+        Vault.verifyProtector(undefined, 'perps-withdraw', { credentialId: id, prfSecret: 'bad' })
+      ).rejects.toThrow(PublicError);
+      await expect(
+        Vault.verifyProtector('pw-correct', 'perps-withdraw', { credentialId: id, prfSecret: secret })
+      ).rejects.toThrow(PublicError);
+    });
   });
 
   describe('tryHardwareUnlock', () => {

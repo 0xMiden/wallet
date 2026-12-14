@@ -823,6 +823,7 @@ export const useAppEnv = () => {
     confirmWindow: false
   };
 };
+export const useOptionalAppEnv = () => useAppEnv();
 export const OpenInFullPage: FC = () => null;
 export const isCapacitor = () => false;
 export const hasExtensionRuntime = () => false;

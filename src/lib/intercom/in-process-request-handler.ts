@@ -292,6 +292,9 @@ export async function processInProcessRequest(req: WalletRequest, label: string)
       };
 
     case WalletMessageType.PerpsSignUserActionRequest:
+      if (req.platformCredential !== undefined) {
+        throw new Error('Platform authentication unavailable');
+      }
       return {
         type: WalletMessageType.PerpsSignUserActionResponse,
         result: await Actions.perpsSignUserAction(req.accountPublicKey, req.burnerIndex, req.action, {
@@ -360,6 +363,9 @@ export async function processInProcessRequest(req: WalletRequest, label: string)
       };
 
     case WalletMessageType.PredictionsSignUserActionRequest:
+      if (req.platformCredential !== undefined) {
+        throw new Error('Platform authentication unavailable');
+      }
       return {
         type: WalletMessageType.PredictionsSignUserActionResponse,
         result: await Actions.predictionsSignUserAction(req.accountPublicKey, req.burnerIndex, req.action, {

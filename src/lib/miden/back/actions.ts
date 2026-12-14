@@ -91,7 +91,7 @@ import {
 } from 'lib/miden-chain/effective-endpoints';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
-import type { PlatformUnlockCommand, PlatformUnlockResult } from 'lib/platform-auth/types';
+import type { PlatformAuthCredential, PlatformUnlockCommand, PlatformUnlockResult } from 'lib/platform-auth/types';
 import { detectPerpsPlatform } from 'lib/remote-config/availability';
 import {
   ensurePerpsBackendEligibility,
@@ -1162,7 +1162,12 @@ interface HyperCoreDomainSpec {
     burnerIndex: number,
     network: HyperliquidNetwork,
     action: HyperliquidUserActionPayload,
-    opts: { closeOnly: boolean; credential?: string; authPurpose?: AuthPurpose },
+    opts: {
+      closeOnly: boolean;
+      credential?: string;
+      platformCredential?: PlatformAuthCredential;
+      authPurpose?: AuthPurpose;
+    },
     domainConfig: HyperCoreDomainPolicyConfig
   ) => Promise<PerpsSignUserActionResult>;
   signBurnerEvmOp: (
@@ -1213,6 +1218,7 @@ const HYPERCORE_DOMAINS: Record<HyperCoreDomainKey, HyperCoreDomainSpec> = {
         allowedBuilder: domainConfig.builderAddress,
         maxBuilderFeeBps: domainConfig.maxBuilderFeeBps,
         credential: opts.credential,
+        ...(opts.platformCredential !== undefined ? { platformCredential: opts.platformCredential } : {}),
         authPurpose: opts.authPurpose
       }),
     signBurnerEvmOp: (vault, accountPublicKey, burnerIndex, request, opts) =>
@@ -1252,7 +1258,8 @@ const HYPERCORE_DOMAINS: Record<HyperCoreDomainKey, HyperCoreDomainSpec> = {
         spotUsdcTokenId: domainConfig.funding?.nearIntents?.spotUsdcTokenId,
         allowedBuilder: domainConfig.builderAddress,
         maxBuilderFeeBps: domainConfig.maxBuilderFeeBps,
-        credential: opts.credential
+        credential: opts.credential,
+        ...(opts.platformCredential !== undefined ? { platformCredential: opts.platformCredential } : {})
       }),
     signBurnerEvmOp: (vault, accountPublicKey, burnerIndex, request, opts) =>
       vault.signPredictionsBurnerEvmOp(accountPublicKey, burnerIndex, request, opts)
@@ -1414,7 +1421,7 @@ async function hyperCoreSignUserAction(
   accountPublicKey: string,
   burnerIndex: number,
   action: HyperliquidUserActionPayload,
-  opts?: { credential?: string; authPurpose?: AuthPurpose }
+  opts?: { credential?: string; platformCredential?: PlatformAuthCredential; authPurpose?: AuthPurpose }
 ): Promise<PerpsSignUserActionResult> {
   const policy = await resolveHyperCoreBackendPolicy(domain);
   return withPerpsVault(vault =>
@@ -1427,6 +1434,7 @@ async function hyperCoreSignUserAction(
       {
         closeOnly: policy.closeOnly,
         credential: opts?.credential,
+        ...(opts?.platformCredential !== undefined ? { platformCredential: opts.platformCredential } : {}),
         authPurpose: opts?.authPurpose
       },
       policy.domainConfig
@@ -1522,7 +1530,7 @@ export function perpsSignUserAction(
   accountPublicKey: string,
   burnerIndex: number,
   action: HyperliquidUserActionPayload,
-  opts?: { credential?: string; authPurpose?: AuthPurpose }
+  opts?: { credential?: string; platformCredential?: PlatformAuthCredential; authPurpose?: AuthPurpose }
 ): Promise<PerpsSignUserActionResult> {
   return hyperCoreSignUserAction('perps', accountPublicKey, burnerIndex, action, opts);
 }
@@ -1599,7 +1607,7 @@ export function predictionsSignUserAction(
   accountPublicKey: string,
   burnerIndex: number,
   action: HyperliquidUserActionPayload,
-  opts?: { credential?: string }
+  opts?: { credential?: string; platformCredential?: PlatformAuthCredential }
 ): Promise<PredictionsSignUserActionResult> {
   return hyperCoreSignUserAction('predictions', accountPublicKey, burnerIndex, action, opts);
 }

@@ -254,7 +254,7 @@ describe('PredictionsOrderEntry', () => {
         action === 'buy'
           ? ['predictionsBelowMinNotionalError', 'predictionsInsufficientSpotTitle']
           : ['predictionsInsufficientSharesError'];
-      expect(quantity).toHaveValue(null);
+      expect(quantity).toHaveValue('');
       warnings.forEach(warning => expect(screen.queryByText(warning)).not.toBeInTheDocument());
       expect(submit).toBeDisabled();
 
@@ -285,43 +285,41 @@ describe('PredictionsOrderEntry', () => {
 
     const buyView = renderOrder('buy', '0.47002');
     const price = screen.getByTestId('predictions-limit-price-input');
-    expect(price).toHaveValue(47.002);
-    expect(price).toHaveAttribute('min', '0.001');
-    expect(price).toHaveAttribute('max', '99.999');
-    expect(price).toHaveAttribute('step', 'any');
+    expect(price).toHaveValue('47.002');
+    expect(price).toHaveAttribute('inputMode', 'decimal');
     expect(screen.getByText('predictionsEstFillPrice').parentElement).toHaveTextContent('47.002¢');
 
     fireEvent.click(screen.getByTestId('predictions-side-no'));
-    expect(price).toHaveValue(40);
+    expect(price).toHaveValue('40');
     fireEvent.click(screen.getByTestId('predictions-side-yes'));
-    expect(price).toHaveValue(47.002);
+    expect(price).toHaveValue('47.002');
     fireEvent.click(screen.getByRole('button', { name: '+1¢' }));
-    expect(price).toHaveValue(48.002);
+    expect(price).toHaveValue('48.002');
     fireEvent.click(screen.getByRole('button', { name: '-1¢' }));
-    expect(price).toHaveValue(47.002);
+    expect(price).toHaveValue('47.002');
 
     fireEvent.change(price, { target: { value: '67' } });
     fireEvent.click(screen.getByTestId('predictions-side-no'));
     fireEvent.click(screen.getByTestId('predictions-side-yes'));
-    expect(price).toHaveValue(67);
+    expect(price).toHaveValue('67');
     fireEvent.change(price, { target: { value: '47.002' } });
     await submitOrder(true, '25', '0.47002', 1);
     buyView.unmount();
 
     const sellView = renderOrder('sell', '0.47001');
-    expect(screen.getByTestId('predictions-limit-price-input')).toHaveValue(47.001);
+    expect(screen.getByTestId('predictions-limit-price-input')).toHaveValue('47.001');
     expect(screen.getByText('predictionsEstFillPrice').parentElement).toHaveTextContent('47.001¢');
     await submitOrder(false, '1', '0.47001', 2);
     sellView.unmount();
 
     const lowView = renderOrder('buy', '0.0001');
-    expect(screen.getByTestId('predictions-limit-price-input')).toHaveValue(0.01);
+    expect(screen.getByTestId('predictions-limit-price-input')).toHaveValue('0.01');
     expect(screen.getByText('predictionsEstFillPrice').parentElement).toHaveTextContent('0.01¢');
     await submitOrder(true, '100000', '0.0001', 3);
     lowView.unmount();
 
     renderOrder('sell', '0.9999');
-    expect(screen.getByTestId('predictions-limit-price-input')).toHaveValue(99.99);
+    expect(screen.getByTestId('predictions-limit-price-input')).toHaveValue('99.99');
     expect(screen.getByText('predictionsEstFillPrice').parentElement).toHaveTextContent('99.99¢');
     await submitOrder(false, '1', '0.9999', 4);
 
@@ -336,7 +334,7 @@ describe('PredictionsOrderEntry', () => {
     const capPx = computeOutcomeMarketLimitCap('0.6', true, 500);
     const expectedMax = computeMaxBuyShares('50', capPx, 10);
     expect(computeOrderReservationUsd(expectedMax, capPx, 10).lte(50)).toBe(true);
-    expect(screen.getByTestId('predictions-shares-input')).toHaveValue(expectedMax);
+    expect(screen.getByTestId('predictions-shares-input')).toHaveValue(String(expectedMax));
 
     const submit = screen.getByTestId('predictions-order-submit');
     expect(submit).toBeEnabled();
@@ -360,7 +358,7 @@ describe('PredictionsOrderEntry', () => {
     render(<PredictionsOrderEntry outcomeId={101} />);
 
     fireEvent.click(screen.getByText('25%'));
-    expect(screen.getByTestId('predictions-shares-input')).toHaveValue(7);
+    expect(screen.getByTestId('predictions-shares-input')).toHaveValue('7');
 
     // 7 shares * $0.58 = $4.06 < $10 minNotionalUsd, yet Close-Only sell MUST stay enabled!
     expect(screen.getByTestId('predictions-order-submit')).toBeEnabled();
@@ -413,7 +411,7 @@ describe('PredictionsOrderEntry', () => {
     expect(submit).toBeDisabled();
 
     fireEvent.click(screen.getByText('50%'));
-    expect(quantity).toHaveValue(2);
+    expect(quantity).toHaveValue('2');
     expect(screen.queryByText('predictionsInsufficientSharesError')).not.toBeInTheDocument();
     const price = screen.getByTestId('predictions-limit-price-input');
     fireEvent.change(price, { target: { value: '100' } });
@@ -518,18 +516,18 @@ describe('PredictionsOrderEntry', () => {
 
     // Limit mode starts at initialPx 64¢, switches to No (40¢), and restores 64¢ on Yes toggle back
     const priceInput = screen.getByTestId('predictions-limit-price-input');
-    expect(priceInput).toHaveValue(64);
+    expect(priceInput).toHaveValue('64');
     fireEvent.click(screen.getByTestId('predictions-side-no'));
-    await waitFor(() => expect(priceInput).toHaveValue(40));
+    await waitFor(() => expect(priceInput).toHaveValue('40'));
     fireEvent.click(screen.getByTestId('predictions-side-yes'));
-    await waitFor(() => expect(priceInput).toHaveValue(64));
+    await waitFor(() => expect(priceInput).toHaveValue('64'));
 
     // Manual edit persists across side toggles
     fireEvent.change(priceInput, { target: { value: '67' } });
     fireEvent.click(screen.getByTestId('predictions-side-no'));
-    await waitFor(() => expect(priceInput).toHaveValue(40));
+    await waitFor(() => expect(priceInput).toHaveValue('40'));
     fireEvent.click(screen.getByTestId('predictions-side-yes'));
-    await waitFor(() => expect(priceInput).toHaveValue(67));
+    await waitFor(() => expect(priceInput).toHaveValue('67'));
 
     // Select 25 shares * 67¢ = $16.75 -> approves builder fee first, then places order & localizes error on rejection
     fireEvent.change(screen.getByTestId('predictions-shares-input'), { target: { value: '25' } });
@@ -620,12 +618,12 @@ describe('PredictionsOrderEntry', () => {
         })
       );
       render(<PredictionsOrderEntry outcomeId={101} />);
-      expect(screen.getByTestId('predictions-limit-price-input')).toHaveValue(60);
+      expect(screen.getByTestId('predictions-limit-price-input')).toHaveValue('60');
       expect(screen.getByText('predictionsSharesAvailableLabelOne')).toBeInTheDocument();
       fireEvent.change(screen.getByTestId('predictions-shares-input'), { target: { value: '2' } });
       expect(screen.getByText('predictionsInsufficientSharesError')).toBeInTheDocument();
       fireEvent.click(screen.getByTestId('predictions-max-shares-btn'));
-      expect(screen.getByTestId('predictions-shares-input')).toHaveValue(1);
+      expect(screen.getByTestId('predictions-shares-input')).toHaveValue('1');
       expect(screen.getByTestId('predictions-order-submit')).toBeEnabled();
       expect(mockPlaceOrder).not.toHaveBeenCalled();
       await waitFor(() => expect(mockFetchMergedOrderBook).toHaveBeenCalled());
@@ -664,13 +662,13 @@ describe('PredictionsOrderEntry', () => {
     // Book prices near the venue limits seed their actual cents on mount.
     mockOrderSearch = '?side=0&action=buy&px=0.004';
     const lowView = render(<PredictionsOrderEntry outcomeId={101} />);
-    expect(screen.getByTestId('predictions-limit-price-input')).toHaveValue(0.4);
+    expect(screen.getByTestId('predictions-limit-price-input')).toHaveValue('0.4');
     expect(screen.queryByText(/^predictionsInvalidLimitPrice/)).not.toBeInTheDocument();
     lowView.unmount();
 
     mockOrderSearch = '?side=0&action=buy&px=0.996';
     const highView = render(<PredictionsOrderEntry outcomeId={101} />);
-    expect(screen.getByTestId('predictions-limit-price-input')).toHaveValue(99.6);
+    expect(screen.getByTestId('predictions-limit-price-input')).toHaveValue('99.6');
     expect(screen.queryByText(/^predictionsInvalidLimitPrice/)).not.toBeInTheDocument();
     highView.unmount();
 

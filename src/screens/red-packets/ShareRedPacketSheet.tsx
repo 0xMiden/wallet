@@ -205,19 +205,19 @@ export const ShareRedPacketSheet: FC<ShareRedPacketSheetProps> = ({
         </DrawerHeader>
 
         <div className="flex min-h-0 flex-col gap-4 overflow-y-auto px-4 pb-6">
-          <div className="red-packet-paper flex items-center gap-3 rounded-2xl p-3 text-[#fff4df]">
+          <div className="red-packet-paper flex items-center gap-3 rounded-2xl border border-pure-white/25 p-3 text-pure-white shadow-sm">
             <RedPacketOpening open={false} busy={false} compact />
             <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-              <div className="text-caption-heading font-semibold text-amber-200">
+              <div className="text-caption-heading font-semibold text-pure-white/85">
                 {wholePacket
                   ? t('redPacketsGroupSlotsSummary', { count: slotCount })
                   : t(mode === 'individual' ? 'redPacketsModeIndividual' : 'redPacketsModeGroup')}
               </div>
-              <div className="mt-0.5 font-heading text-xl leading-tight font-extrabold">{headline}</div>
+              <div className="mt-0.5 text-title-page font-extrabold text-pure-white">{headline}</div>
               {wholePacket && formattedAmountDisplay && (symbol || activeAmount !== undefined) && (
-                <div className="text-caption text-amber-100">{t('redPacketsPacketTotal')}</div>
+                <div className="text-caption text-pure-white/85">{t('redPacketsPacketTotal')}</div>
               )}
-              {safeMemo && <div className="mt-1 text-caption italic text-amber-100">{`"${safeMemo}"`}</div>}
+              {safeMemo && <div className="mt-1 text-caption italic text-pure-white/90">{`"${safeMemo}"`}</div>}
             </div>
           </div>
 
@@ -262,6 +262,7 @@ export const ShareRedPacketSheet: FC<ShareRedPacketSheetProps> = ({
                 key={c.id}
                 type="button"
                 size="sm"
+                accent="packet"
                 variant={c.id === primaryChannel ? ButtonVariant.Primary : ButtonVariant.Secondary}
                 data-testid={`share-channel-${c.id}`}
                 aria-expanded={c.id === 'qr' ? showQr : undefined}
