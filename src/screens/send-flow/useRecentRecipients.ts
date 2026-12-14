@@ -11,7 +11,7 @@ import {
   storedSendRecipientAddress
 } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
-import { recipientKey } from 'lib/miden/transaction/recipient';
+import { normalizeMidenAddress, recipientKey } from 'lib/miden/transaction/recipient';
 import { type AddressChain, detectAddressChain } from 'utils/miden';
 
 import { BRIDGE_NETWORKS, getSendNetwork } from './bridge-networks';
@@ -109,8 +109,12 @@ const sameRecentRecipients = (a: RecentRecipient[], b: RecentRecipient[]): boole
     );
   });
 
+const normalizeMidenAccountId = (id: string): string =>
+  detectAddressChain(id.trim()) === 'miden' ? normalizeMidenAddress(id) : id;
+
 export const selectRecentRecipients = (rows: ITransaction[], accountId: string): RecentRecipient[] => {
   const accountIdLower = accountId.trim().toLowerCase();
+  const normalizedAccountId = normalizeMidenAccountId(accountId);
   const senderMatches = new Map<string, boolean>();
   const resolvedAddresses = new Map<string, { chain: AddressChain; key: string; isSelf: boolean }>();
   const grouped = new Map<string, RecipientAggregate>();
@@ -125,7 +129,7 @@ export const selectRecentRecipients = (rows: ITransaction[], accountId: string):
 
     let isOwnSender = senderMatches.get(row.accountId);
     if (isOwnSender === undefined) {
-      isOwnSender = compareAccountIds(row.accountId, accountId);
+      isOwnSender = compareAccountIds(normalizeMidenAccountId(row.accountId), normalizedAccountId);
       senderMatches.set(row.accountId, isOwnSender);
     }
     if (!isOwnSender) continue;
@@ -139,8 +143,10 @@ export const selectRecentRecipients = (rows: ITransaction[], accountId: string):
       const key = recipientKey(recipient.address);
       // Sending to yourself is blocked at entry, but a legacy row shouldn't
       // resurface the account's own address as a suggestion.
+      const normalizedRecipient = chain === 'miden' ? normalizeMidenAddress(recipient.address) : recipient.address;
       const isSelf =
-        compareAccountIds(recipient.address, accountId) || recipient.address.trim().toLowerCase() === accountIdLower;
+        compareAccountIds(normalizedRecipient, normalizedAccountId) ||
+        recipient.address.trim().toLowerCase() === accountIdLower;
       resolved = { chain, key, isSelf };
       resolvedAddresses.set(recipient.address, resolved);
     }
@@ -197,9 +203,7 @@ export const selectRecentRecipients = (rows: ITransaction[], accountId: string):
     .slice(0, MAX_RECENT_RECIPIENTS)
     .map(entry => {
       const winner = primarySnapshot(entry);
-      const trimmed = winner.address.trim();
-      const address =
-        winner.chain === 'miden' && trimmed === trimmed.toUpperCase() ? trimmed.toLowerCase() : winner.address;
+      const address = winner.chain === 'miden' ? normalizeMidenAddress(winner.address) : winner.address;
       return {
         address,
         chain: winner.chain,
@@ -234,8 +238,9 @@ export const useRecentRecipients = (accountId: string | null | undefined): Recen
         // author wrote. Without this, five rows in a dump own the entire
         // Recent list, and the wallet itself vouches for the attacker's
         // address at the exact moment the user is choosing where to send.
+        const normalizedAccountId = normalizeMidenAccountId(accountId);
         const matchesAccountSend = (row: ITransaction): boolean =>
-          !row.restoredFromBackup && compareAccountIds(row.accountId, accountId);
+          !row.restoredFromBackup && compareAccountIds(normalizeMidenAccountId(row.accountId), normalizedAccountId);
 
         if (!hasTransactionIndex('type', Repo.transactions)) {
           return Repo.transactions

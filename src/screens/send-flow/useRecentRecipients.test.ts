@@ -134,11 +134,31 @@ describe('selectRecentRecipients', () => {
     ]);
   });
 
-  it('lowercases uniform-uppercase Miden winners while keeping mixed-case Miden and uppercase Solana casing intact', () => {
+  it('lowercases uniform-uppercase Miden winners (including composite tagged forms) while keeping mixed-case Miden and uppercase Solana casing intact', () => {
     const solUpper = '9WZDXWBBMKG8ZTBNMQUXVQRAYRZZDSGYDLVL9ZYTAWWM';
     const rows = [
       sendRow({ secondaryAccountId: 'MTST1APREPEAT', completedAt: 30, status: ITransactionStatus.Completed }),
+      sendRow({
+        secondaryAccountId: 'mtst1aptagged_qr7qqq9wr6w',
+        completedAt: 25,
+        status: ITransactionStatus.Completed
+      }),
+      sendRow({
+        secondaryAccountId: 'MTST1APTAGGED_QR7QQQ9WR6W',
+        completedAt: 35,
+        status: ITransactionStatus.Completed
+      }),
+      sendRow({
+        secondaryAccountId: 'MTST1APTAGGED_qr7qqq9wr6w',
+        completedAt: 40,
+        status: ITransactionStatus.Completed
+      }),
       sendRow({ secondaryAccountId: 'Mtst1ApMixed', completedAt: 20, status: ITransactionStatus.Completed }),
+      sendRow({
+        secondaryAccountId: 'Mtst1ApMixedTag_qr7qqq9wr6w',
+        completedAt: 15,
+        status: ITransactionStatus.Completed
+      }),
       bridgedRow(
         {
           completedAt: 10,
@@ -154,10 +174,12 @@ describe('selectRecentRecipients', () => {
       )
     ];
 
-    expect(selectRecentRecipients(rows, ACCOUNT).map(r => [r.address, r.chain])).toEqual([
-      ['mtst1aprepeat', 'miden'],
-      ['Mtst1ApMixed', 'miden'],
-      [solUpper, 'solana']
+    expect(selectRecentRecipients(rows, ACCOUNT).map(r => [r.address, r.chain, r.sendCount])).toEqual([
+      ['mtst1aptagged_qr7qqq9wr6w', 'miden', 3],
+      ['mtst1aprepeat', 'miden', 1],
+      ['Mtst1ApMixed', 'miden', 1],
+      ['Mtst1ApMixedTag_qr7qqq9wr6w', 'miden', 1],
+      [solUpper, 'solana', 1]
     ]);
   });
 
@@ -270,6 +292,55 @@ describe('selectRecentRecipients', () => {
     const rows = [sendRow({ secondaryAccountId: ACCOUNT }), sendRow({ secondaryAccountId: `${ACCOUNT}_tag7` })];
 
     expect(selectRecentRecipients(rows, ACCOUNT)).toEqual([]);
+  });
+
+  it('excludes bare and tagged uniform-uppercase self-sends against a tagged account under fallback canonicalization', () => {
+    const taggedAccount = `${ACCOUNT}_qr7qqq9wr6w`;
+    const rows = [
+      sendRow({ accountId: taggedAccount, secondaryAccountId: ACCOUNT.toUpperCase(), completedAt: 40 }),
+      sendRow({
+        accountId: taggedAccount,
+        secondaryAccountId: `${ACCOUNT.toUpperCase()}_qr7qqq9wr6w`,
+        completedAt: 30
+      }),
+      sendRow({
+        accountId: taggedAccount,
+        secondaryAccountId: `${ACCOUNT.toUpperCase()}_QR7QQQ9WR6W`,
+        completedAt: 20
+      }),
+      sendRow({
+        accountId: taggedAccount,
+        secondaryAccountId: 'mtst1apgenuine00000000000000000000000',
+        completedAt: 10
+      })
+    ];
+
+    expect(selectRecentRecipients(rows, taggedAccount).map(r => r.address)).toEqual([
+      'mtst1apgenuine00000000000000000000000'
+    ]);
+  });
+
+  it('matches bare and tagged uniform-uppercase stored sender ids against a tagged account', () => {
+    const taggedAccount = `${ACCOUNT}_qr7qqq9wr6w`;
+    const rows = [
+      sendRow({ accountId: ACCOUNT.toUpperCase(), secondaryAccountId: 'mtst1apfromupperbare', completedAt: 30 }),
+      sendRow({
+        accountId: `${ACCOUNT.toUpperCase()}_qr7qqq9wr6w`,
+        secondaryAccountId: 'mtst1apfromupperlowertag',
+        completedAt: 20
+      }),
+      sendRow({
+        accountId: `${ACCOUNT.toUpperCase()}_QR7QQQ9WR6W`,
+        secondaryAccountId: 'mtst1apfromupperall',
+        completedAt: 10
+      })
+    ];
+
+    expect(selectRecentRecipients(rows, taggedAccount).map(r => r.address)).toEqual([
+      'mtst1apfromupperbare',
+      'mtst1apfromupperlowertag',
+      'mtst1apfromupperall'
+    ]);
   });
 
   it('takes a bridged send from its destination address and names the network', () => {
@@ -671,6 +742,68 @@ describe('useRecentRecipients liveQuery integration', () => {
     rerender({ id: null });
     expect(observed[0]).toEqual([]);
     unmount();
+  });
+
+  it('matches uniform-uppercase bare and tagged stored sender ids in indexed liveQuery and fallback filter paths', async () => {
+    const taggedAccount = `${ACCOUNT}_qr7qqq9wr6w`;
+    const upperBareRow = {
+      ...sendRow({
+        id: 'upper-sender-bare',
+        accountId: ACCOUNT.toUpperCase(),
+        secondaryAccountId: 'mtst1apupperbare000000000000000000000',
+        completedAt: 200
+      }),
+      status: ITransactionStatus.Completed,
+      displayIcon: 'SEND'
+    } as ITransaction;
+    const upperTaggedRow = {
+      ...sendRow({
+        id: 'upper-sender-tagged',
+        accountId: `${ACCOUNT.toUpperCase()}_qr7qqq9wr6w`,
+        secondaryAccountId: 'mtst1apuppertgt0000000000000000000000',
+        completedAt: 100
+      }),
+      status: ITransactionStatus.Completed,
+      displayIcon: 'SEND'
+    } as ITransaction;
+    await Repo.transactions.bulkAdd([upperBareRow, upperTaggedRow]);
+
+    const { result, unmount } = renderHook(() => useRecentRecipients(taggedAccount));
+    await waitFor(() =>
+      expect(result.current.map(r => r.address)).toEqual([
+        'mtst1apupperbare000000000000000000000',
+        'mtst1apuppertgt0000000000000000000000'
+      ])
+    );
+    unmount();
+
+    const origSchema = Repo.transactions.schema;
+    let capturedPredicate: ((row: ITransaction) => boolean) | undefined;
+    const filterSpy = jest.spyOn(Repo.transactions, 'filter').mockImplementation(((
+      predicate: (row: ITransaction) => boolean
+    ) => {
+      capturedPredicate = predicate;
+      return { toArray: async () => [upperBareRow, upperTaggedRow].filter(predicate) };
+    }) as unknown as typeof Repo.transactions.filter);
+    Object.defineProperty(Repo.transactions, 'schema', {
+      configurable: true,
+      value: { ...origSchema, idxByName: {} }
+    });
+    try {
+      const { result: fallbackResult, unmount: unmountFallback } = renderHook(() => useRecentRecipients(taggedAccount));
+      await waitFor(() =>
+        expect(fallbackResult.current.map(r => r.address)).toEqual([
+          'mtst1apupperbare000000000000000000000',
+          'mtst1apuppertgt0000000000000000000000'
+        ])
+      );
+      expect(capturedPredicate?.(upperBareRow)).toBe(true);
+      expect(capturedPredicate?.(upperTaggedRow)).toBe(true);
+      unmountFallback();
+    } finally {
+      filterSpy.mockRestore();
+      Object.defineProperty(Repo.transactions, 'schema', { configurable: true, value: origSchema });
+    }
   });
 
   it('falls back to Repo.transactions.filter when schema lacks the type index', async () => {
