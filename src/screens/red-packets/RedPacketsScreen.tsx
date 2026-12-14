@@ -12,6 +12,7 @@ import { EmptyState } from 'components/ui/EmptyState';
 import { Notice } from 'components/ui/Notice';
 import { Pill, type PillTone } from 'components/ui/Pill';
 import { ProgressMeter } from 'components/ui/ProgressMeter';
+import { SegmentedControl } from 'components/ui/SegmentedControl';
 import { Skeleton } from 'components/ui/Skeleton';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { TokenAmount } from 'components/ui/TokenAmount';
@@ -299,7 +300,7 @@ export const RedPacketsScreen: FC = () => {
             size="sm"
             multiline
             variant={ButtonVariant.Ghost}
-            className="min-h-11 border-transparent bg-pure-white text-[#8f2018] hover:bg-pure-white/90 focus-visible:ring-pure-white"
+            className="min-h-11 border-transparent bg-pure-white text-packet-paper-ink hover:bg-pure-white/90 focus-visible:ring-pure-white"
             data-testid="create-red-packet-btn"
             onClick={() => navigate('/red-packets/create')}
           >
@@ -321,43 +322,24 @@ export const RedPacketsScreen: FC = () => {
         </div>
       </section>
 
-      <div
-        role="tablist"
+      <SegmentedControl
         aria-label={t('redPacketsTitle')}
-        className="grid grid-cols-2 gap-1 rounded-2xl bg-well p-1 shadow-well"
-      >
-        {PACKET_TABS.map(item => {
-          const selected = tab === item;
+        value={tab}
+        onChange={setTab}
+        accent="packet"
+        bubble="tint"
+        layout="fill"
+        size="lg"
+        items={PACKET_TABS.map(item => {
           const count = item === 'sent' ? sentCount : receivedCount;
-          return (
-            <button
-              key={item}
-              type="button"
-              role="tab"
-              aria-selected={selected}
-              data-testid={`red-packets-tab-${item}`}
-              onClick={() => setTab(item)}
-              className={
-                selected
-                  ? 'relative flex min-h-11 items-center justify-center gap-1.5 overflow-hidden rounded-xl bg-lens-raised px-3 text-cta-sm font-semibold text-accent-packet-ink shadow-lens ring-1 ring-accent-packet/25 outline-none focus-visible:ring-2 focus-visible:ring-accent-packet'
-                  : 'relative flex min-h-11 items-center justify-center gap-1.5 rounded-xl px-3 text-cta-sm font-semibold text-lens-muted transition-colors hover:text-ink outline-none focus-visible:ring-2 focus-visible:ring-accent-packet'
-              }
-            >
-              {selected && (
-                <span aria-hidden="true" className="lens-sheen-packet pointer-events-none absolute inset-0" />
-              )}
-              <span className="relative z-10">
-                {t(item === 'sent' ? 'redPacketsTabSent' : 'redPacketsTabReceived')}
-              </span>
-              {count > 0 && (
-                <span className="relative z-10 rounded-full bg-fill-pressed px-1.5 py-0.5 text-badge font-semibold text-ink tabular-nums">
-                  {count}
-                </span>
-              )}
-            </button>
-          );
+          return {
+            id: item,
+            label: t(item === 'sent' ? 'redPacketsTabSent' : 'redPacketsTabReceived'),
+            badge: count > 0 ? String(count) : undefined,
+            'data-testid': `red-packets-tab-${item}`
+          };
         })}
-      </div>
+      />
 
       {errorState && (
         <Notice errorId={errorState.id} tone="negative" role="alert" data-testid="red-packets-error">

@@ -110,6 +110,12 @@ jest.mock('app/hooks/useNativeFeeFaucetId', () => () => '0xmiden');
 
 jest.mock('@capacitor/app', () => ({}));
 
+const mockHapticSelection = jest.fn();
+jest.mock('lib/mobile/haptics', () => ({
+  ...jest.requireActual('lib/mobile/haptics'),
+  hapticSelection: () => mockHapticSelection()
+}));
+
 import { PageActiveContext } from 'app/layouts/page-active';
 import type { IClaimPacketRecord } from 'lib/miden/claim-links/types';
 import { WalletMessageType } from 'lib/shared/types';
@@ -587,5 +593,62 @@ describe('RedPacketsScreen', () => {
       expect(sheet).toHaveAttribute('data-symbol', 'MYST');
     });
     scaleView.unmount();
+  });
+
+  it('uses shared SegmentedControl with packet tint, keyboard navigation, haptics, badges, and semantic paper CTA ink', async () => {
+    const view = render(
+      <PageActiveContext.Provider value={true}>
+        <RedPacketsScreen />
+      </PageActiveContext.Provider>
+    );
+
+    const createBtn = await screen.findByTestId('create-red-packet-btn');
+    expect(createBtn).toHaveClass('text-packet-paper-ink');
+    expect(createBtn.className).not.toContain('text-[#8f2018]');
+
+    const tabGroup = screen.getByRole('radiogroup', { name: 'redPacketsTitle:{}' });
+    expect(tabGroup).toHaveClass('grid', 'w-full');
+
+    const sentTab = screen.getByTestId('red-packets-tab-sent');
+    const receivedTab = screen.getByTestId('red-packets-tab-received');
+    expect(sentTab).toHaveAttribute('role', 'radio');
+    expect(receivedTab).toHaveAttribute('role', 'radio');
+    expect(sentTab).toHaveClass('h-11', 'text-accent-packet-ink');
+    expect(sentTab).toHaveAttribute('aria-checked', 'true');
+    expect(receivedTab).toHaveAttribute('aria-checked', 'false');
+    expect(sentTab).toHaveAttribute('aria-label', 'redPacketsTabSent:{} 1');
+    expect(receivedTab).toHaveAttribute('aria-label', 'redPacketsTabReceived:{} 1');
+    expect(screen.getAllByTestId('segmented-control-badge').map(node => node.textContent)).toEqual(['1', '1']);
+
+    mockHapticSelection.mockClear();
+    sentTab.focus();
+    fireEvent.keyDown(tabGroup, { key: 'ArrowRight' });
+    expect(receivedTab).toHaveAttribute('aria-checked', 'true');
+    expect(receivedTab).toHaveClass('text-accent-packet-ink');
+    expect(sentTab).toHaveAttribute('aria-checked', 'false');
+    expect(mockHapticSelection).toHaveBeenCalledTimes(1);
+
+    fireEvent.keyDown(tabGroup, { key: 'ArrowLeft' });
+    expect(sentTab).toHaveAttribute('aria-checked', 'true');
+    expect(mockHapticSelection).toHaveBeenCalledTimes(2);
+
+    fireEvent.keyDown(tabGroup, { key: 'End' });
+    expect(receivedTab).toHaveAttribute('aria-checked', 'true');
+    expect(mockHapticSelection).toHaveBeenCalledTimes(3);
+
+    fireEvent.keyDown(tabGroup, { key: 'Home' });
+    expect(sentTab).toHaveAttribute('aria-checked', 'true');
+    expect(mockHapticSelection).toHaveBeenCalledTimes(4);
+    view.unmount();
+
+    mockSyncClaimPacketStatuses.mockResolvedValueOnce([]);
+    render(
+      <PageActiveContext.Provider value={true}>
+        <RedPacketsScreen />
+      </PageActiveContext.Provider>
+    );
+    const emptySentTab = await screen.findByTestId('red-packets-tab-sent');
+    expect(emptySentTab).not.toHaveAttribute('aria-label');
+    expect(screen.queryAllByTestId('segmented-control-badge')).toHaveLength(0);
   });
 });

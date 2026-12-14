@@ -983,6 +983,8 @@ body[data-home-band]::before {
     --qr-blue: #607c92;
     --qr-green: #778c72;
     --qr-purple: #847595;
+    --qr-packet: #b53528;
+    --packet-paper-ink: #8f2018;
 
     /* Design system, direction B (skills/miden-wallet-frontend/references/design-system.md).
      * Prefixed so a copied shadcn primitive can never redefine them. */
@@ -1891,10 +1893,4 @@ body[data-home-band]::before {
     color-mix(in srgb, var(--accent-predictions) 20%, transparent),
     transparent 72%
   );
-}
-.lens-sheen-packet {
-  background: radial-gradient(85% 120% at 50% 0%, color-mix(in srgb, var(--accent-packet) 14%, transparent), transparent 72%);
-}
-.dark .lens-sheen-packet {
-  background: radial-gradient(85% 120% at 50% 0%, color-mix(in srgb, var(--accent-packet) 22%, transparent), transparent 72%);
 }

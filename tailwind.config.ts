@@ -193,6 +193,7 @@ export default {
         'accent-perps-on': 'var(--accent-perps-on)',
         'accent-predictions-on': 'var(--accent-predictions-on)',
         'accent-packet-on': 'var(--accent-packet-on)',
+        'packet-paper-ink': 'var(--packet-paper-ink)',
         'tx-packet': 'var(--tx-packet)',
         'predictions-yes-bg': 'var(--predictions-yes-bg)',
         'predictions-yes-on': 'var(--predictions-yes-on)',

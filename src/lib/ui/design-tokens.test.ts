@@ -926,4 +926,17 @@ describe('packet flow colours', () => {
 
     expect(contrast('#FFFFFF', value('tx-packet'))).toBeGreaterThanOrEqual(3);
   });
+
+  it('pins light-invariant paper CTA ink and packet QR knob tokens and removes legacy .lens-sheen-packet CSS', () => {
+    expect(root['packet-paper-ink']?.toLowerCase()).toBe('#8f2018');
+    expect(dark['packet-paper-ink']).toBeUndefined();
+    expect(config).toContain("'packet-paper-ink': 'var(--packet-paper-ink)'");
+    expect(contrast(root['packet-paper-ink']!, '#FFFFFF')).toBeGreaterThanOrEqual(4.5);
+
+    expect(root['qr-packet']?.toLowerCase()).toBe('#b53528');
+    expect(dark['qr-packet']).toBeUndefined();
+    expect(contrast(root['qr-packet']!, '#FFFFFF')).toBeGreaterThanOrEqual(3);
+
+    expect(css).not.toContain('.lens-sheen-packet');
+  });
 });
