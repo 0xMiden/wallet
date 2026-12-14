@@ -9,7 +9,11 @@ import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
 
-import { runSharedPerpsTransferReconcile, usePerpsTransferReconciler } from './use-perps-transfer-reconciler';
+import {
+  hasPendingPerpsSnapshotRefresh,
+  runSharedPerpsTransferReconcile,
+  usePerpsTransferReconciler
+} from './use-perps-transfer-reconciler';
 
 let mockDexieRows: Array<Record<string, unknown>> = [];
 let dexieDelay: (() => Promise<void>) | null = null;
@@ -1035,6 +1039,95 @@ describe('usePerpsTransferReconciler', () => {
       });
       expect(mockStorageGet).not.toHaveBeenCalled();
       hookTimer.unmount();
+
+      // Lock epoch switch mid-refresh deletes stale pendingSnapshotRefreshAccounts entry.
+      jest.useRealTimers();
+      usePerpsStore.getState().resetOnLock();
+      usePerpsStore.getState().setHydratedAccountPublicKey('acc-stale-perps', 'https://api.hyperliquid.xyz');
+      usePerpsStore.getState().hydrateBurners([burner]);
+      useWalletStore.setState({
+        status: WalletStatus.Ready,
+        currentAccount: { publicKey: 'acc-stale-perps' } as never
+      });
+      mockDexieRows = [];
+      let releaseEpochFetch!: (v: unknown) => void;
+      (infoClient.fetchClearinghouseState as jest.Mock).mockImplementationOnce(
+        () =>
+          new Promise(r => {
+            releaseEpochFetch = r;
+          })
+      );
+      mockReconcilePerpsTransfers.mockResolvedValueOnce({ checked: 1, updated: 1 });
+      const firstRun = runSharedPerpsTransferReconcile({
+        accountId: 'acc-stale-perps',
+        network: 'mainnet',
+        closeOnly: false,
+        adapters: [],
+        infoClient,
+        exchangeClient: {} as PerpsExchangeClient,
+        snapshot: readySnapshot()
+      });
+      await waitFor(() => expect(typeof releaseEpochFetch).toBe('function'));
+      usePerpsStore.getState().resetOnLock();
+      releaseEpochFetch(chZero);
+      await firstRun;
+
+      // Mounting usePerpsTransferReconciler without acceptedTermsVersion still runs when pendingSnapshotRefreshAccounts is armed.
+      usePerpsStore.getState().resetOnLock();
+      usePerpsStore.getState().setHydratedAccountPublicKey('acc-unaccepted-retry', 'https://api.hyperliquid.xyz');
+      usePerpsStore.getState().hydrateBurners([burner]);
+      useWalletStore.setState({
+        status: WalletStatus.Ready,
+        currentAccount: { publicKey: 'acc-unaccepted-retry' } as never
+      });
+      mockDexieRows = [];
+      mockReconcilePerpsTransfers.mockResolvedValueOnce({ checked: 1, updated: 1 });
+      (infoClient.fetchClearinghouseState as jest.Mock).mockRejectedValueOnce(new Error('temporary hl outage'));
+      await runSharedPerpsTransferReconcile({
+        accountId: 'acc-unaccepted-retry',
+        network: 'mainnet',
+        closeOnly: false,
+        adapters: [],
+        infoClient,
+        exchangeClient: {} as PerpsExchangeClient,
+        snapshot: readySnapshot()
+      });
+      expect(hasPendingPerpsSnapshotRefresh('acc-unaccepted-retry')).toBe(true);
+
+      (infoClient.fetchClearinghouseState as jest.Mock).mockClear();
+      (infoClient.fetchClearinghouseState as jest.Mock).mockResolvedValueOnce(chZero);
+      mockReconcilePerpsTransfers.mockResolvedValueOnce({ checked: 0, updated: 0 });
+      const prevHookInfoClient = mockHookInfoClient;
+      mockHookInfoClient = infoClient as unknown as Record<string, unknown>;
+      const unacceptedHook = renderHook(() =>
+        usePerpsTransferReconciler(true, 'acc-unaccepted-retry', readySnapshot(), false)
+      );
+      try {
+        await waitFor(() => expect(infoClient.fetchClearinghouseState).toHaveBeenCalledTimes(1));
+        await waitFor(() => expect(hasPendingPerpsSnapshotRefresh('acc-unaccepted-retry')).toBe(false));
+      } finally {
+        unacceptedHook.unmount();
+        mockHookInfoClient = prevHookInfoClient;
+      }
+
+      useWalletStore.setState({
+        status: WalletStatus.Ready,
+        currentAccount: { publicKey: 'acc-stale-perps' } as never
+      });
+      usePerpsStore.getState().setHydratedAccountPublicKey('acc-stale-perps', 'https://api.hyperliquid.xyz');
+      usePerpsStore.getState().hydrateBurners([burner]);
+      (infoClient.fetchClearinghouseState as jest.Mock).mockClear();
+      mockReconcilePerpsTransfers.mockResolvedValueOnce({ checked: 0, updated: 0 });
+      await runSharedPerpsTransferReconcile({
+        accountId: 'acc-stale-perps',
+        network: 'mainnet',
+        closeOnly: false,
+        adapters: [],
+        infoClient,
+        exchangeClient: {} as PerpsExchangeClient,
+        snapshot: readySnapshot()
+      });
+      expect(infoClient.fetchClearinghouseState).not.toHaveBeenCalled();
     } finally {
       jest.useRealTimers();
     }

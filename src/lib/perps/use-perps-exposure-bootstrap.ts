@@ -5,13 +5,12 @@ import type { PerpsBurnerMetadata } from 'lib/miden/perps-key/derive';
 import * as Repo from 'lib/miden/repo';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { selectPerpsConfig } from 'lib/remote-config/values';
-import { WalletStatus } from 'lib/shared/types';
-import { useWalletStore } from 'lib/store';
 
 import { PERPS_DUST_EXPOSURE_USD } from './config';
 import { buildPerpsInfoClient, type PerpsInfoClient } from './info-client';
 import { buildWalletPerpsSigner } from './signing';
 import { getPerpsExposureResetEpoch, getPerpsLockEpoch, usePerpsStore } from './store';
+import { isCurrentWalletAccountScopeActive } from './transfer-reconciler-core';
 import type { PerpsBurnerAccountSnapshot, PerpsUserRole } from './types';
 import { resetUserRoleRateLimiterForTests, tryAcquireUserRoleSlot } from './user-role-rate-limiter';
 
@@ -53,16 +52,7 @@ function isPerpsWalletScopeActive(
   if (expectedLockEpoch !== undefined && getPerpsLockEpoch() !== expectedLockEpoch) {
     return false;
   }
-  const walletState = typeof useWalletStore?.getState === 'function' ? useWalletStore.getState() : undefined;
-  if (walletState) {
-    if (walletState.status === WalletStatus.Locked) {
-      return false;
-    }
-    if (walletState.status === WalletStatus.Ready && walletState.currentAccount?.publicKey !== accountPublicKey) {
-      return false;
-    }
-  }
-  return true;
+  return isCurrentWalletAccountScopeActive(accountPublicKey);
 }
 
 /**

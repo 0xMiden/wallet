@@ -2,13 +2,17 @@ import type { Address } from 'viem';
 
 import type {
   IPerpsTransfer,
+  ITransactionStatus,
   PerpsTransferDirection,
   PerpsTransferRail,
-  PerpsTransferStatus
+  PerpsTransferStatus,
+  PerpsTransferSubstage
 } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 import { classifyHyperliquidError } from 'lib/perps/errors';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
+
+import { readMidenTransactionStatus } from './reconciler-core';
 
 export interface PerpsFundingQuote {
   rail: PerpsTransferRail;
@@ -29,6 +33,7 @@ export interface PerpsFundingDepositInput {
   amountUsd: string;
   slippageBps: number;
   credential?: string;
+  returnPath?: string;
 }
 
 export interface PerpsFundingWithdrawInput {
@@ -52,6 +57,9 @@ export interface PerpsFundingPollOptions {
 
 export interface PerpsFundingPollResult {
   status: PerpsTransferStatus;
+  substage?: PerpsTransferSubstage;
+  sweepPendingSince?: number;
+  clearSubstage?: boolean;
   externalId?: string;
   txHash?: string;
   errorMessage?: string;
@@ -63,6 +71,7 @@ export interface PerpsTransferStore {
   add: (row: IPerpsTransfer) => Promise<void>;
   update: (id: string, patch: Partial<IPerpsTransfer>) => Promise<void>;
   listNonTerminalByBurner?: (accountId: string, burnerAddress: string) => Promise<IPerpsTransfer[]>;
+  getTransactionStatus?: (id: string) => Promise<ITransactionStatus | undefined>;
 }
 
 export function buildDexiePerpsTransferStore(): PerpsTransferStore {
@@ -85,7 +94,8 @@ export function buildDexiePerpsTransferStore(): PerpsTransferStore {
             row.restoredFromBackup !== true
         )
         .toArray();
-    }
+    },
+    getTransactionStatus: readMidenTransactionStatus
   };
 }
 

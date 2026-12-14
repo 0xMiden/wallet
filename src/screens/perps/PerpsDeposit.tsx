@@ -18,7 +18,7 @@ import { selectPerpsConfig } from 'lib/remote-config/values';
 import { useWalletStore } from 'lib/store';
 import { cn } from 'lib/ui/util';
 import { isRecord } from 'lib/update/guards';
-import { goBack, useLocation } from 'lib/woozie';
+import { goBack, HistoryAction, navigate, useLocation } from 'lib/woozie';
 import { truncateAddress } from 'utils/string';
 
 import { resolveCrossMarginAlertBurner } from './alert-margin-proof';
@@ -170,7 +170,7 @@ export const PerpsDeposit: FC = () => {
     setSubmitting(true);
     setSubmitError(null);
     try {
-      await runTrackedPerpsTransfer(accountPublicKey, () =>
+      const result = await runTrackedPerpsTransfer(accountPublicKey, () =>
         adapter.executeDeposit({
           snapshot,
           accountPublicKey,
@@ -181,6 +181,10 @@ export const PerpsDeposit: FC = () => {
           slippageBps
         })
       );
+      if (result?.transfer?.midenTxId) {
+        navigate(`/generating-transaction/${encodeURIComponent(result.transfer.midenTxId)}`, HistoryAction.Replace);
+        return;
+      }
       await refreshSnapshot(selectedBurner.index);
       goBack();
     } catch {

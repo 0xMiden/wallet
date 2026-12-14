@@ -1749,4 +1749,25 @@ describe('PredictionsDeposit & PredictionsWithdraw', () => {
     });
     await waitFor(() => expect(screen.queryByTestId('flow-spinner')).not.toBeInTheDocument());
   });
+
+  it('syncs active transfers and replaces route with /generating-transaction/:txId when PredictionsDeposit returns midenTxId', async () => {
+    act(() => {
+      usePredictionsStore.setState({ sessionEpoch: 11 });
+    });
+    mockExecuteDeposit.mockResolvedValueOnce({
+      transfer: { id: 'tx-dep-miden', midenTxId: 'pred-tx/99' }
+    });
+
+    render(<PredictionsDeposit />);
+    fireEvent.change(screen.getByTestId('predictions-deposit-amount'), { target: { value: '50' } });
+    const submit = screen.getByTestId('predictions-deposit-submit');
+    await waitFor(() => expect(submit).toBeEnabled());
+    fireEvent.click(submit, { detail: 0 });
+
+    await waitFor(() => expect(mockSyncTransfers).toHaveBeenCalledWith('mid1acct', 11));
+    await waitFor(() => {
+      expect(navigate).toHaveBeenCalledWith('/generating-transaction/pred-tx%2F99', HistoryAction.Replace);
+    });
+    expect(mockRefreshSnapshot).not.toHaveBeenCalled();
+  });
 });
