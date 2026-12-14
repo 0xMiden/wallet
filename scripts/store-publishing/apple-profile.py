@@ -8,6 +8,7 @@ from pathlib import Path
 import plistlib
 import re
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -17,6 +18,8 @@ TEAM = 'LHU7B7J5WL'
 BUNDLE = 'com.miden.bread'
 MESSAGES_EXTENSION_BUNDLE = 'com.miden.bread.messages'
 LIMIT = 1024 * 1024
+PNG_SIGNATURE = b'\x89PNG\r\n\x1a\n'
+REQUIRED_IMESSAGE_ICON_SIZES = ((54, 40), (81, 60), (120, 90), (180, 135), (96, 72), (64, 48))
 
 
 def distribution_identities(text, certificate_records):
@@ -167,6 +170,43 @@ def validate_extension_bundle_versions(app_info, ext_info):
             raise ValueError(f'Messages extension {key} does not match main app')
 
 
+def png_dimensions(path):
+    """Return (width, height) from a PNG file header, raising ValueError if invalid."""
+    with path.open('rb') as handle:
+        header = handle.read(24)
+    if len(header) < 24:
+        raise ValueError(f'Invalid PNG icon in messages extension: {path.name}')
+    signature, ihdr_len, chunk_type, width, height = struct.unpack('>8sI4sII', header)
+    if signature != PNG_SIGNATURE or ihdr_len != 13 or chunk_type != b'IHDR' or width == 0 or height == 0:
+        raise ValueError(f'Invalid PNG icon in messages extension: {path.name}')
+    return (width, height)
+
+
+def validate_extension_icons(ext_dir, ext_info):
+    """Ensure the Messages extension Info.plist and bundle contain all required iMessage PNG icons."""
+    icon_prefixes = []
+    for key in ('CFBundleIcons', 'CFBundleIcons~ipad'):
+        icons = ext_info.get(key)
+        if not isinstance(icons, dict):
+            continue
+        primary = icons.get('CFBundlePrimaryIcon')
+        files = primary.get('CFBundleIconFiles') if isinstance(primary, dict) else None
+        if isinstance(files, list):
+            icon_prefixes.extend(name for name in files if isinstance(name, str) and name)
+    if not icon_prefixes:
+        raise ValueError('Messages extension Info.plist is missing CFBundleIcons icon entries')
+    found_sizes = set()
+    for entry in ext_dir.iterdir():
+        if entry.is_symlink() or not entry.is_file() or entry.suffix != '.png':
+            continue
+        if any(entry.stem == prefix or entry.stem.startswith(prefix + '@') or entry.stem.startswith(prefix + '~')
+               for prefix in icon_prefixes):
+            found_sizes.add(png_dimensions(entry))
+    missing = [f'{width}x{height}' for width, height in REQUIRED_IMESSAGE_ICON_SIZES if (width, height) not in found_sizes]
+    if missing:
+        raise ValueError(f'Messages extension is missing required iMessage icon sizes: {", ".join(missing)}')
+
+
 def extract_leaf_certificate(codesign, bundle_dir, prefix):
     """Extract and return the leaf signing certificate bytes for an app or extension bundle."""
     subprocess.run([codesign, '--display', f'--extract-certificates={prefix}', str(bundle_dir)],
@@ -218,6 +258,7 @@ def verify_ipa(ipa_dir, directory, entitlements_path, identities, extension_enti
             if ext_info.get('CFBundleIdentifier') != MESSAGES_EXTENSION_BUNDLE:
                 raise ValueError('Invalid exported messages extension bundle identifier')
             validate_extension_bundle_versions(app_info, ext_info)
+            validate_extension_icons(ext_dir, ext_info)
             ext_embedded = ext_dir / 'embedded.mobileprovision'
             if ext_embedded.is_symlink() or not ext_embedded.is_file() or ext_embedded.stat().st_size > LIMIT:
                 raise ValueError('Expected an embedded App Store profile for messages extension')
