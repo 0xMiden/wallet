@@ -530,6 +530,7 @@ describe('globals.js full stylesheet activation', () => {
 
   afterEach(() => {
     delete window.sidebarHomeReady;
+    document.documentElement.removeAttribute('data-sidebar-startup-probe');
     document.head.replaceChildren();
     document.body.replaceChildren();
   });
@@ -552,7 +553,14 @@ describe('globals.js full stylesheet activation', () => {
     };
   }
 
-  function runGlobals(entryScript: HTMLScriptElement, PerformanceObserverMock?: unknown) {
+  function runGlobals(
+    entryScript: HTMLScriptElement,
+    PerformanceObserverMock?: unknown,
+    performanceMock: { getEntriesByName: (name: string, type?: string) => unknown[]; mark: jest.Mock } = {
+      getEntriesByName: () => [],
+      mark: jest.fn()
+    }
+  ) {
     const fakeDocument = new Proxy(document, {
       get(target, prop) {
         if (prop === 'currentScript') return entryScript;
@@ -568,10 +576,7 @@ describe('globals.js full stylesheet activation', () => {
         window,
         document: fakeDocument,
         localStorage,
-        performance: {
-          getEntriesByName: () => [],
-          mark: jest.fn()
-        },
+        performance: performanceMock,
         PerformanceObserver: PerformanceObserverMock,
         clearTimeout,
         setTimeout
@@ -634,5 +639,30 @@ describe('globals.js full stylesheet activation', () => {
     window.dispatchEvent(new Event('load'));
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(fullCss.media).toBe('all');
+  });
+
+  it('defers sidebar-entry-after-load mark and import to a macrotask after load', async () => {
+    const { entryScript } = setupGlobalsDom(true);
+    document.documentElement.setAttribute('data-sidebar-startup-probe', 'true');
+    window.sidebarHomeReady = Promise.resolve();
+    const performanceMock = {
+      getEntriesByName: (name: string, type?: string) =>
+        name === 'first-contentful-paint' && type === 'paint' ? [{}] : [],
+      mark: jest.fn()
+    };
+    class FakePerformanceObserver {
+      static supportedEntryTypes = ['paint'];
+      observe() {}
+      disconnect() {}
+    }
+
+    runGlobals(entryScript, FakePerformanceObserver, performanceMock);
+    window.dispatchEvent(new Event('load'));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(performanceMock.mark).not.toHaveBeenCalled();
+
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(performanceMock.mark).toHaveBeenCalledWith('sidebar-startup:sidebar-entry-after-load');
   });
 });

@@ -71,14 +71,16 @@ window.global = window.global || window;
 
     window.addEventListener(
       'load',
-      async () => {
-        await window.sidebarHomeReady;
-        await waitForCachedPaint();
-        activateFullStylesheet();
-        if (document.documentElement.hasAttribute('data-sidebar-startup-probe')) {
-          performance.mark('sidebar-startup:sidebar-entry-after-load');
-        }
-        void import(sidebarEntry);
+      () => {
+        window.setTimeout(async () => {
+          await window.sidebarHomeReady;
+          await waitForCachedPaint();
+          activateFullStylesheet();
+          if (document.documentElement.hasAttribute('data-sidebar-startup-probe')) {
+            performance.mark('sidebar-startup:sidebar-entry-after-load');
+          }
+          void import(sidebarEntry);
+        }, 0);
       },
       { once: true }
     );
