@@ -3287,13 +3287,14 @@ describe('sidebar canRead storage cache', () => {
       delete h.backingStore[SIDEBAR_SYNC_VAULT_KEY];
       await h.connectPublisher();
       expect(await h.connectReader()).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+      h.getSpy.mockClear();
 
-      // Combined sync write populates SIDEBAR_SYNC_VAULT_KEY alongside miden_sync_data.
       h.setStorage({
         miden_sync_data: {
           accountPublicKey: h.accountId,
           balanceSnapshot: { rpcUrl: 'rpc', effectiveNetwork: 'devnet', network: 'devnet' },
-          vaultAssets: [{ faucetId: 'faucet', amountBaseUnits: '123' }]
+          vaultAssets: [{ faucetId: 'faucet', amountBaseUnits: '123' }],
+          syncedAt: Date.now()
         },
         [SIDEBAR_SYNC_VAULT_KEY]: {
           accountId: h.accountId,
@@ -3303,53 +3304,13 @@ describe('sidebar canRead storage cache', () => {
         }
       });
 
-      const storeWatcher = h.storeModule.store.watch.mock.calls[0]?.[0] as (() => void) | undefined;
-      const accountB = 'account-two';
-      const hiddenKeyB = hiddenTokenStorageKey('testnet', accountB);
-      _g.__mainTest.sidebarStoreState = {
-        status: WalletStatus.Ready,
-        vault: {},
-        currentAccount: { publicKey: accountB }
-      };
-      storeWatcher?.();
+      expect(await h.connectReader()).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+      expect(h.getSpy).not.toHaveBeenCalled();
 
-      const getsBeforeSwitch = h.getSpy.mock.calls.length;
-      let resolveDelayed!: (value: Record<string, unknown>) => void;
-      h.getSpy.mockImplementationOnce(
-        () =>
-          new Promise<Record<string, unknown>>(resolve => {
-            resolveDelayed = resolve;
-          })
-      );
-
-      const postMessage = jest.fn();
-      const connect = Reflect.get(globalThis, '__midenSidebarHomeConnect') as (port: unknown) => Promise<void>;
-      await connect({
-        sender: { id: 'wallet', url: 'chrome-extension://wallet/sidepanel.html' },
-        onDisconnect: { addListener: jest.fn() },
-        name: 'sidebar-home',
-        postMessage,
-        onMessage: { addListener: jest.fn() }
-      });
-      await flushStorage();
-
-      // Subsequent miden_sync_data write must not race account B's fetch.
-      h.setStorage({
-        miden_sync_data: {
-          accountPublicKey: h.accountId,
-          balanceSnapshot: { rpcUrl: 'rpc', effectiveNetwork: 'devnet', network: 'devnet' },
-          vaultAssets: [{ faucetId: 'faucet', amountBaseUnits: '456' }]
-        }
-      });
-
-      resolveDelayed({
-        [WALLET_LAST_PAGE_CLOSURE_KEY]: Date.now().toString(),
-        [SIDEBAR_SYNC_VAULT_KEY]: h.backingStore[SIDEBAR_SYNC_VAULT_KEY],
-        [hiddenKeyB]: undefined
-      });
-      await flushStorage();
-
-      expect(h.getSpy).toHaveBeenCalledTimes(getsBeforeSwitch + 1);
+      h.removeStorage([SIDEBAR_SYNC_VAULT_KEY]);
+      const reader = await h.connectReader();
+      expect(h.getSpy.mock.calls).toEqual([[['miden_sync_data']]]);
+      expect(reader).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
     } finally {
       h.cleanup();
     }
@@ -3372,6 +3333,7 @@ describe('sidebar canRead storage cache', () => {
       expect(await h.connectReader()).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
 
       await dispatch({ type: WalletMessageType.LockRequest });
+      // Seed the proof without an onChanged event so only the lock can reset legacy tracking.
       h.backingStore[SIDEBAR_SYNC_VAULT_KEY] = {
         accountId: h.accountId,
         rpcUrl: 'rpc',
@@ -3379,32 +3341,25 @@ describe('sidebar canRead storage cache', () => {
         vaultKey: h.vaultKey
       };
 
-      const getsAfterLock = h.getSpy.mock.calls.length;
-      let resolveDelayed!: (value: Record<string, unknown>) => void;
-      h.getSpy.mockImplementationOnce(
-        () =>
-          new Promise<Record<string, unknown>>(resolve => {
-            resolveDelayed = resolve;
-          })
-      );
-
-      await h.connectPublisher();
+      h.setStorage({ [WALLET_LAST_PAGE_CLOSURE_KEY]: Date.now().toString() });
       h.setStorage({
         miden_sync_data: {
           accountPublicKey: h.accountId,
           balanceSnapshot: { rpcUrl: 'rpc', effectiveNetwork: 'devnet', network: 'devnet' },
-          vaultAssets: [{ faucetId: 'faucet', amountBaseUnits: '777' }]
+          vaultAssets: [{ faucetId: 'faucet', amountBaseUnits: '123' }],
+          syncedAt: Date.now()
         }
       });
 
-      resolveDelayed({
-        [WALLET_LAST_PAGE_CLOSURE_KEY]: Date.now().toString(),
-        [SIDEBAR_SYNC_VAULT_KEY]: h.backingStore[SIDEBAR_SYNC_VAULT_KEY]
-      });
-      await flushStorage();
+      h.getSpy.mockClear();
+      await h.connectPublisher();
+      expect(h.getSpy.mock.calls).toEqual([[[SIDEBAR_SYNC_VAULT_KEY, PLATFORM_RESET_STORAGE_KEY, h.hiddenKey]]]);
 
-      expect(await h.connectReader()).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
-      expect(h.getSpy).toHaveBeenCalledTimes(getsAfterLock + 1);
+      h.getSpy.mockClear();
+      h.removeStorage([SIDEBAR_SYNC_VAULT_KEY]);
+      const reader = await h.connectReader();
+      expect(h.getSpy.mock.calls).toEqual([[['miden_sync_data']]]);
+      expect(reader).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
     } finally {
       h.cleanup();
     }
@@ -3603,12 +3558,13 @@ describe('sidebar canRead storage cache', () => {
       const storeWatcher = h.storeModule.store.watch.mock.calls[0]?.[0] as (() => void) | undefined;
       const connect = Reflect.get(globalThis, '__midenSidebarHomeConnect') as (port: unknown) => Promise<void>;
 
-      // Case 1: Account A tracks hiddenKeyA, switches to B, and hiddenKeyA onChanged must not race B.
+      // Case 1: A's hidden-token change while B is active forces a fresh read on return to A.
       await h.connectPublisher('["old-hidden"]');
       expect(await h.connectReader()).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+      await flushStorage();
+      h.getSpy.mockClear();
 
       const accountB = 'account-two';
-      const hiddenKeyB = hiddenTokenStorageKey('testnet', accountB);
       _g.__mainTest.sidebarStoreState = {
         status: WalletStatus.Ready,
         vault: {},
@@ -3616,32 +3572,18 @@ describe('sidebar canRead storage cache', () => {
       };
       storeWatcher?.();
 
-      const getsBeforeB = h.getSpy.mock.calls.length;
-      let resolveB!: (value: Record<string, unknown>) => void;
-      h.getSpy.mockImplementationOnce(
-        () =>
-          new Promise<Record<string, unknown>>(resolve => {
-            resolveB = resolve;
-          })
-      );
-
-      await connect({
-        sender: { id: 'wallet', url: 'chrome-extension://wallet/sidepanel.html' },
-        onDisconnect: { addListener: jest.fn() },
-        name: 'sidebar-home',
-        postMessage: jest.fn(),
-        onMessage: { addListener: jest.fn() }
-      });
-      await flushStorage();
-
       h.setStorage({ [h.hiddenKey]: ['updated-hidden'] });
-      resolveB({
-        [WALLET_LAST_PAGE_CLOSURE_KEY]: Date.now().toString(),
-        [SIDEBAR_SYNC_VAULT_KEY]: h.backingStore[SIDEBAR_SYNC_VAULT_KEY],
-        [hiddenKeyB]: undefined
-      });
-      await flushStorage();
-      expect(h.getSpy).toHaveBeenCalledTimes(getsBeforeB + 1);
+
+      _g.__mainTest.sidebarStoreState = {
+        status: WalletStatus.Ready,
+        vault: {},
+        currentAccount: { publicKey: h.accountId }
+      };
+      storeWatcher?.();
+      await h.connectPublisher('["updated-hidden"]');
+      const reader = await h.connectReader();
+      expect(h.getSpy.mock.calls).toEqual([[[h.hiddenKey]]]);
+      expect(reader).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
 
       // Case 2: Pre-switch in-flight fetchBatch for account A resolves after switching to B; must not cache stale hiddenKeyA.
       h.emitChanges({}, 'local');
