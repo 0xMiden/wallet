@@ -3,6 +3,7 @@
 ## 1.19.2 (TBD)
 
 - [FIX][all] Send wallet feedback through the Miden Support contact form (#2594).
+- [CHANGE][all] Use standard confirmation buttons on Chrome and desktop for Deposit review, Perps order entry, and Predictions deposit, order, and withdrawal, while keeping slide/swipe-to-confirm on mobile.
 - [FIX][all] Suppress post-submit balance, share, and margin warnings while a filled Perps or Predictions order refreshes and closes.
 - [FIX][ci] Keep dApp journeys independent of notification permission during setup and retry a crashed Android hierarchy read once.
 - [FIX][ci] Limit private Markets recordings to the funded Perps and Predictions round trips after custody checks.

@@ -22,6 +22,7 @@ import type { IPredictionsTransfer } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 import { sameWalletAccountId } from 'lib/miden/sdk/helpers';
 import { getNativeAssetIdSync } from 'lib/miden-chain/native-asset';
+import { isMobile } from 'lib/platform';
 import { classifyPredictionsError, PredictionsError } from 'lib/predictions/errors';
 import { type PredictionsFundingAdapter, type PredictionsFundingQuote } from 'lib/predictions/funding/adapter';
 import { usePredictionsStore } from 'lib/predictions/store';
@@ -339,14 +340,26 @@ export const PredictionsDeposit: FC = () => {
       commandTitle={t('predictionsDepositTitle')}
       onBack={handleBack}
       footer={
-        <SwipeToConfirm
-          accent="predictions"
-          label={t('predictionsSwipeToDeposit')}
-          disabled={!canSubmit}
-          loading={submitting}
-          onConfirm={() => void handleSubmit()}
-          data-testid="predictions-deposit-submit"
-        />
+        isMobile() ? (
+          <SwipeToConfirm
+            accent="predictions"
+            label={t('predictionsSwipeToDeposit')}
+            disabled={!canSubmit}
+            loading={submitting}
+            onConfirm={() => void handleSubmit()}
+            data-testid="predictions-deposit-submit"
+          />
+        ) : (
+          <Button
+            accent="predictions"
+            title={t('predictionsDeposit')}
+            isLoading={submitting}
+            disabled={!canSubmit}
+            className="w-full max-w-none"
+            data-testid="predictions-deposit-submit"
+            onClick={() => void handleSubmit()}
+          />
+        )
       }
     >
       <Notice tone="neutral">{t('predictionsDepositSpotFirstHint')}</Notice>
