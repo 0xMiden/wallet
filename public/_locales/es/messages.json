@@ -17635,5 +17635,57 @@
         "content": "$1"
       }
     }
+  },
+  "transactionTitlePerpsDeposit": {
+    "message": "Depositando en Perps",
+    "englishSource": "Depositing to Perps"
+  },
+  "transactionTitlePredictionsDeposit": {
+    "message": "Depositando en Predictions",
+    "englishSource": "Depositing to Predictions"
+  },
+  "transactionStepMarketDepositBridging": {
+    "message": "Transfiriendo a Hyperliquid",
+    "englishSource": "Bridging to Hyperliquid"
+  },
+  "transactionStepMarketDepositCrediting": {
+    "message": "Acreditando saldo en Hyperliquid",
+    "englishSource": "Crediting Hyperliquid balance"
+  },
+  "transactionStageMarketDepositBridgingDescription": {
+    "message": "Transfiriendo tu depósito a Hyperliquid.",
+    "englishSource": "Bridging your deposit to Hyperliquid."
+  },
+  "transactionStageMarketDepositCreditingDescription": {
+    "message": "Acreditando tu saldo en Hyperliquid.",
+    "englishSource": "Crediting your Hyperliquid balance."
+  },
+  "marketDepositSuccessTitle": {
+    "message": "¡Depósito completado!",
+    "englishSource": "Deposit Complete!"
+  },
+  "marketDepositAvailableDescription": {
+    "message": "Tus fondos ya están disponibles en Hyperliquid.",
+    "englishSource": "Your funds are now available on Hyperliquid."
+  },
+  "marketDepositFailedTitle": {
+    "message": "Depósito fallido",
+    "englishSource": "Deposit Failed"
+  },
+  "marketDepositStartNew": {
+    "message": "Iniciar un nuevo depósito",
+    "englishSource": "Start a new deposit"
+  },
+  "marketDepositDestinationLabel": {
+    "message": "Destino",
+    "englishSource": "Destination"
+  },
+  "marketDepositDepositedLabel": {
+    "message": "Depositado",
+    "englishSource": "Deposited"
+  },
+  "marketDepositEstimatedCreditLabel": {
+    "message": "Acreditado en Hyperliquid",
+    "englishSource": "Credited to Hyperliquid"
   }
 }

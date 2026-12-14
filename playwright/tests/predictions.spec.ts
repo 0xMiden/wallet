@@ -478,3 +478,123 @@ test('predictions full lifecycle: BottomNav tab, topbar Activity slide-in, brows
   await snap(sidepanel, '14-recovery-mobile.png');
   await sidepanel.close();
 });
+
+test('predictions deposit progress waits on /generating-transaction/:txId until Hyperliquid sweeps to Spot and shows funded balance after Done', async ({
+  extensionContext,
+  extensionId
+}) => {
+  test.setTimeout(180_000);
+
+  await postControl('/_control/reset', {});
+  await setEligibilityFixtureState('allowed', {
+    wallet: true,
+    earn: true,
+    swap: true,
+    perps: true,
+    predictions: true
+  });
+
+  await importWallet(extensionContext, extensionId);
+  const page = await openExtensionPage(extensionContext, extensionId, '/predictions');
+  const predictionsRoot = page.getByTestId('predictions-root');
+  await expect(predictionsRoot).toBeVisible({ timeout: 15_000 });
+  await expect(predictionsRoot).toHaveAttribute('data-address', /^0x[0-9a-fA-F]{40}$/, { timeout: 15_000 });
+  const burnerAddress = (await predictionsRoot.getAttribute('data-address'))!;
+
+  await page.goto(`chrome-extension://${extensionId}/fullpage.html#/receive`, { waitUntil: 'domcontentloaded' });
+  const accountEl = page.getByTestId('receive-address-full');
+  await expect(accountEl).toBeVisible({ timeout: 15_000 });
+  const accountId = (await accountEl.textContent())?.trim();
+  if (!accountId) throw new Error('Mock wallet account address missing on /receive');
+
+  const txId = 'mock-predictions-deposit-tx-1';
+  const transferId = 'pred-ni-dep-e2e-1';
+  const nowMs = Date.now();
+  await page.evaluate(
+    async ({ accountId: acct, burnerAddress: addr, txId: midenId, transferId: trId, now }) => {
+      await new Promise<void>((resolve, reject) => {
+        const open = indexedDB.open('TridentMain');
+        open.onupgradeneeded = () => open.transaction?.abort();
+        open.onerror = () => reject(new Error('Could not open TridentMain IndexedDB'));
+        open.onsuccess = () => {
+          const db = open.result;
+          try {
+            const tx = db.transaction(['transactions', 'predictionsTransfers'], 'readwrite');
+            tx.oncomplete = () => {
+              db.close();
+              resolve();
+            };
+            tx.onabort = () => {
+              db.close();
+              reject(new Error('Failed to seed Predictions deposit rows'));
+            };
+            tx.objectStore('transactions').add({
+              id: midenId,
+              type: 'bridged-send',
+              accountId: acct,
+              amount: 25_000_000n,
+              status: 2,
+              stage: 'complete',
+              initiatedAt: Math.floor(now / 1000) - 5,
+              completedAt: Math.floor(now / 1000),
+              displayIcon: 'SEND',
+              extraInputs: {
+                provider: 'near-intents',
+                destinationAddress: addr,
+                destinationNetwork: -1,
+                marketDeposit: {
+                  venue: 'predictions',
+                  transferId: trId,
+                  burnerIndex: 0,
+                  burnerAddress: addr,
+                  rail: 'near-intents',
+                  amountUsd: '25',
+                  expectedNetUsd: '25',
+                  returnPath: '/predictions'
+                }
+              }
+            });
+            tx.objectStore('predictionsTransfers').add({
+              id: trId,
+              accountId: acct,
+              burnerIndex: 0,
+              burnerAddress: addr,
+              direction: 'deposit',
+              rail: 'near-intents',
+              status: 'settling',
+              substage: 'awaiting-hypercore-sweep',
+              sweepPendingSince: now,
+              amountUsd: '25',
+              expectedNetUsd: '25',
+              midenTxId: midenId,
+              createdAt: now - 5_000,
+              updatedAt: now
+            });
+          } catch (err) {
+            db.close();
+            reject(err);
+          }
+        };
+      });
+    },
+    { accountId, burnerAddress, txId, transferId, now: nowMs }
+  );
+
+  await page.goto(`chrome-extension://${extensionId}/fullpage.html#/generating-transaction/${txId}`, {
+    waitUntil: 'domcontentloaded'
+  });
+  await expect(page.getByText('25 USDCx')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText('Bridging to Hyperliquid')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText('Crediting Hyperliquid balance').first()).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId('market-deposit-success')).toHaveCount(0);
+
+  await postControl('/_control/credit', { address: burnerAddress, amount: '25', target: 'perp' });
+
+  await expect(page.getByTestId('market-deposit-success')).toBeVisible({ timeout: 25_000 });
+  await expect(page.getByText('Your funds are now available on Hyperliquid.')).toBeVisible();
+  await page.getByTestId('market-deposit-done').click();
+
+  await expect(predictionsRoot).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId('predictions-portfolio-equity')).toContainText('$25.00', { timeout: 15_000 });
+  await page.close();
+});

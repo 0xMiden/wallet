@@ -3690,5 +3690,18 @@
   "rewardsViewAllQuests": "すべて見る",
   "rewardsWeekResetIn": "$time$後にリセット",
   "rewardsWeeklyStreakHeading": "週間連続記録",
-  "rewardsWeeksShort": "$count$週"
+  "rewardsWeeksShort": "$count$週",
+  "transactionTitlePerpsDeposit": "Perpsへ入金中",
+  "transactionTitlePredictionsDeposit": "Predictionsへ入金中",
+  "transactionStepMarketDepositBridging": "Hyperliquidへブリッジ中",
+  "transactionStepMarketDepositCrediting": "Hyperliquid残高へ反映中",
+  "transactionStageMarketDepositBridgingDescription": "入金をHyperliquidへブリッジしています。",
+  "transactionStageMarketDepositCreditingDescription": "Hyperliquidの残高へ反映しています。",
+  "marketDepositSuccessTitle": "入金完了！",
+  "marketDepositAvailableDescription": "資金はHyperliquidで利用可能になりました。",
+  "marketDepositFailedTitle": "入金に失敗しました",
+  "marketDepositStartNew": "新しい入金を開始",
+  "marketDepositDestinationLabel": "送金先",
+  "marketDepositDepositedLabel": "入金額",
+  "marketDepositEstimatedCreditLabel": "Hyperliquid反映額"
 }

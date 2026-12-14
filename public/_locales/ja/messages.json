@@ -17627,5 +17627,57 @@
         "content": "$1"
       }
     }
+  },
+  "transactionTitlePerpsDeposit": {
+    "message": "Perpsへ入金中",
+    "englishSource": "Depositing to Perps"
+  },
+  "transactionTitlePredictionsDeposit": {
+    "message": "Predictionsへ入金中",
+    "englishSource": "Depositing to Predictions"
+  },
+  "transactionStepMarketDepositBridging": {
+    "message": "Hyperliquidへブリッジ中",
+    "englishSource": "Bridging to Hyperliquid"
+  },
+  "transactionStepMarketDepositCrediting": {
+    "message": "Hyperliquid残高へ反映中",
+    "englishSource": "Crediting Hyperliquid balance"
+  },
+  "transactionStageMarketDepositBridgingDescription": {
+    "message": "入金をHyperliquidへブリッジしています。",
+    "englishSource": "Bridging your deposit to Hyperliquid."
+  },
+  "transactionStageMarketDepositCreditingDescription": {
+    "message": "Hyperliquidの残高へ反映しています。",
+    "englishSource": "Crediting your Hyperliquid balance."
+  },
+  "marketDepositSuccessTitle": {
+    "message": "入金完了！",
+    "englishSource": "Deposit Complete!"
+  },
+  "marketDepositAvailableDescription": {
+    "message": "資金はHyperliquidで利用可能になりました。",
+    "englishSource": "Your funds are now available on Hyperliquid."
+  },
+  "marketDepositFailedTitle": {
+    "message": "入金に失敗しました",
+    "englishSource": "Deposit Failed"
+  },
+  "marketDepositStartNew": {
+    "message": "新しい入金を開始",
+    "englishSource": "Start a new deposit"
+  },
+  "marketDepositDestinationLabel": {
+    "message": "送金先",
+    "englishSource": "Destination"
+  },
+  "marketDepositDepositedLabel": {
+    "message": "入金額",
+    "englishSource": "Deposited"
+  },
+  "marketDepositEstimatedCreditLabel": {
+    "message": "Hyperliquid反映額",
+    "englishSource": "Credited to Hyperliquid"
   }
 }

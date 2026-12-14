@@ -185,6 +185,14 @@ export class MockHyperliquidExchange {
     const acc = this.getOrCreateAccount(address);
     if (!acc.activated) acc.activated = true;
     acc.perpRawUsd = acc.perpRawUsd.plus(usdcAmount);
+    acc.nonFundingLedgerUpdates.push({
+      time: Date.now(),
+      hash: `0x${(acc.nonFundingLedgerUpdates.length + 1).toString(16).padStart(64, '0')}`,
+      delta: {
+        type: 'deposit',
+        usdc: formatPerpsDecimal(usdcAmount)
+      }
+    });
   }
 
   setMarkPrice(coin: string, price: string): void {

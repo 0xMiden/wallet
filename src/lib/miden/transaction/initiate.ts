@@ -61,6 +61,7 @@ import {
   IConsumedAssetTotal,
   IConsumeMidenNameExtraInputs,
   IConsumeSwapSettleExtraInputs,
+  IMarketDepositExtraInputs,
   IMidenNameClaimLink,
   isLiveTransaction,
   ITransaction,
@@ -1227,7 +1228,8 @@ export const initiateNearIntentsSendTransaction = async (
   send: OneClickMidenSend,
   oneClick: IOneClickTrackingData,
   spendingLimitAuthorization?: SpendingLimitAuthorization,
-  delegateTransaction?: boolean
+  delegateTransaction?: boolean,
+  marketDeposit?: IMarketDepositExtraInputs
 ): Promise<string> => {
   const tracking = assertOneClickMidenSend(oneClick, send);
   const chainId = tracking.destinationAsset.blockchain;
@@ -1251,7 +1253,8 @@ export const initiateNearIntentsSendTransaction = async (
     destinationChain: { id: chainId, name: chainName },
     outputAmount: tracking.quote.quote.amountOutFormatted,
     outputSymbol: tracking.destinationAsset.symbol,
-    oneClick: tracking
+    oneClick: tracking,
+    ...(marketDeposit ? { marketDeposit } : {})
   };
   await queueOutgoingTransaction(
     { ...dbTransaction, badgeNetwork: badgeNetwork() },
@@ -1292,7 +1295,8 @@ export const initiateBridgedSendTransaction = async (
   agglayerRoute?: AgglayerRecoveryConfig,
   epochAllocatorUrl?: string,
   operation?: BridgeOperationInput,
-  epochReviewedOutput?: EpochReviewedOutput
+  epochReviewedOutput?: EpochReviewedOutput,
+  marketDeposit?: IMarketDepositExtraInputs
 ): Promise<string> => {
   const walletScope = operation ? captureBridgeWalletScope() : undefined;
   if (!requestBytes?.length) throw new Error(BRIDGED_SEND_MISSING_REQUEST_ERROR);
@@ -1322,6 +1326,9 @@ export const initiateBridgedSendTransaction = async (
     if (!requestBytes || !usdcxBurn) throw new Error('USDCx burn requires a persisted request and note id');
     dbTransaction.extraInputs.usdcxBurn = usdcxBurn;
     dbTransaction.noteType = NoteTypeEnum.Public;
+  }
+  if (marketDeposit) {
+    dbTransaction.extraInputs.marketDeposit = marketDeposit;
   }
   dbTransaction.approvedOutputNoteIds = [ownNoteId];
   (dbTransaction as ITransaction).badgeNetwork = provenBadgeNetwork();

@@ -30,7 +30,7 @@ import { syncActivePredictionsTransfers } from 'lib/predictions/use-predictions-
 import { selectPredictionsConfig } from 'lib/remote-config/values';
 import { useWalletStore } from 'lib/store';
 import { isUsdcxFaucet } from 'lib/usdcx/withdrawal';
-import { navigate } from 'lib/woozie';
+import { HistoryAction, navigate } from 'lib/woozie';
 import { truncateAddress } from 'utils/string';
 
 import { PredictionsOnboarding } from './PredictionsOnboarding';
@@ -279,7 +279,7 @@ export const PredictionsDeposit: FC = () => {
     setSubmitting(true);
     setErrorMsg(null);
     try {
-      await adapter.executeDeposit({
+      const result = await adapter.executeDeposit({
         snapshot,
         accountPublicKey: capturedAccountKey,
         burnerIndex: capturedBurnerIndex,
@@ -291,6 +291,10 @@ export const PredictionsDeposit: FC = () => {
       if (accountPublicKeyRef.current !== capturedAccountKey) return;
       await syncActivePredictionsTransfers(capturedAccountKey, capturedEpoch).catch(() => undefined);
       if (!mountedRef.current || accountPublicKeyRef.current !== capturedAccountKey) return;
+      if (result?.transfer?.midenTxId) {
+        navigate(`/generating-transaction/${encodeURIComponent(result.transfer.midenTxId)}`, HistoryAction.Replace);
+        return;
+      }
       await refreshSnapshot(capturedBurnerIndex, undefined, { force: true }).catch(() => undefined);
       if (!mountedRef.current || accountPublicKeyRef.current !== capturedAccountKey) return;
       navigate('/predictions');

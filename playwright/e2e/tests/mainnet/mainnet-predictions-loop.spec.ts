@@ -340,7 +340,18 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
           assertPredictionsDepositQuoteInBounds((await quote.textContent()) ?? '');
           await confirmSubmit(submitBtn);
           await expect(depositPage).toBeHidden({ timeout: 120_000 });
-          await expect(predictionsRoot).toBeVisible({ timeout: 15_000 });
+          await expect
+            .poll(() => page.url(), {
+              timeout: 15_000,
+              message: 'Predictions deposit did not route to /generating-transaction'
+            })
+            .toContain('#/generating-transaction/');
+          await expect(
+            page
+              .getByRole('heading', { name: 'Depositing to Predictions' })
+              .or(page.getByTestId('market-deposit-success'))
+              .first()
+          ).toBeVisible({ timeout: 15_000 });
           summary.depositExecuted = true;
         }
       );
@@ -356,16 +367,21 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
         async () => {
           const deadline = Date.now() + 420_000;
           let perpLandedAt: number | null = null;
+          let sawReceipt = false;
           while (Date.now() < deadline) {
+            if (
+              await page
+                .getByTestId('market-deposit-success')
+                .isVisible()
+                .catch(() => false)
+            ) {
+              sawReceipt = true;
+              break;
+            }
             const hlState = await readHyperliquidPredictionsBurnerState(burnerAddress);
-            const uiSpot = await readUiSpotAvailable(page);
             const txDiag = await readDepositDiagnostics(page);
             if (txDiag?.status === TxStatus.Failed) {
               throw new Error(`Predictions deposit transaction failed: ${txDiag.error ?? 'unknown'}`);
-            }
-            if (hlState.spotAvailable >= PREDICTIONS_MIN_FUNDED_SPOT_USD && uiSpot >= PREDICTIONS_MIN_FUNDED_SPOT_USD) {
-              summary.reconcilerSweptAutomatically = true;
-              return;
             }
             if (
               hlState.perpWithdrawable >= PREDICTIONS_MIN_FUNDED_SPOT_USD &&
@@ -378,13 +394,41 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
                   '[mainnet-predictions-loop] Auto reconciler sweep did not land within 120s; falling back to manual sweep:',
                   JSON.stringify(transferDiag)
                 );
+                const closeBtn = page.getByTestId('flow-close');
+                if (await closeBtn.isVisible().catch(() => false)) {
+                  await closeBtn.click();
+                } else {
+                  await page.goto(`chrome-extension://${walletA.extensionId}/sidepanel.html#/predictions`, {
+                    waitUntil: 'domcontentloaded'
+                  });
+                }
+                await predictionsRoot.waitFor({ state: 'visible', timeout: 15_000 });
                 await sweepPerpToSpot(page, predictionsRoot);
                 return;
               }
             }
-            await sleep(5_000);
+            await sleep(3_000);
           }
-          throw new Error('Timed out waiting for NEAR Intents Predictions deposit to settle on HyperCore Spot USDC');
+          if (!sawReceipt) {
+            throw new Error(
+              'Timed out waiting for NEAR Intents Predictions deposit receipt and HyperCore Spot USDC credit'
+            );
+          }
+          const doneBtn = page.getByTestId('market-deposit-done');
+          await expect(doneBtn).toBeVisible({ timeout: 10_000 });
+          await doneBtn.click();
+          await expect(predictionsRoot).toBeVisible({ timeout: 15_000 });
+          const hlState = await readHyperliquidPredictionsBurnerState(burnerAddress);
+          expect(hlState.spotAvailable, 'HyperCore Spot USDC right after closing receipt').toBeGreaterThanOrEqual(
+            PREDICTIONS_MIN_FUNDED_SPOT_USD
+          );
+          await expect
+            .poll(() => readUiSpotAvailable(page), {
+              timeout: 15_000,
+              message: 'UI Spot available balance did not reflect swept HyperCore Spot USDC after closing receipt'
+            })
+            .toBeGreaterThanOrEqual(PREDICTIONS_MIN_FUNDED_SPOT_USD);
+          summary.reconcilerSweptAutomatically = true;
         }
       );
       if (summary.reconcilerSweptAutomatically) observeDeposit({ outcome: 'bridge_completion_asserted' });

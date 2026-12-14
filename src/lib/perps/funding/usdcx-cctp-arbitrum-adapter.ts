@@ -2,7 +2,7 @@ import BigNumber from 'bignumber.js';
 import { formatUnits, parseUnits, type Address } from 'viem';
 
 import type { IPerpsTransfer } from 'lib/miden/db/types';
-import { PERPS_HYPERCORE_ACTIVATION_FEE_USD, PERPS_WITHDRAW3_FEE_USD } from 'lib/perps/config';
+import { PERPS_DUST_EXPOSURE_USD, PERPS_HYPERCORE_ACTIVATION_FEE_USD, PERPS_WITHDRAW3_FEE_USD } from 'lib/perps/config';
 import type { PerpsExchangeClient } from 'lib/perps/exchange-client';
 import type { PerpsInfoClient } from 'lib/perps/info-client';
 import { throwIfAborted, withPerpsMutex } from 'lib/perps/lock';
@@ -32,12 +32,14 @@ import {
   type CctpSharedNetworkDeps,
   type QuoteXReserveDepositExitParams
 } from './cctp-arbitrum-core';
+import { hasMatchingHyperCoreDepositLedgerUpdate, resolveHyperCoreLedgerStartMs } from './hypercore-ledger';
 
 export const HYPERLIQUID_TESTNET_ARBITRUM_SEPOLIA_USDC2: Address = HYPERLIQUID_TESTNET_ARBITRUM_SEPOLIA_USDC2_CORE;
 export const CIRCLE_ARBITRUM_SEPOLIA_USDC: Address = CIRCLE_ARBITRUM_SEPOLIA_USDC_CORE;
 
 export const PERPS_CCTP_MIN_DEPOSIT_USD = 2;
 export const PERPS_CCTP_MIN_WITHDRAW_USD = 2.5;
+const HOP3_CREDIT_TIMEOUT_MS = 30 * 60_000;
 export { PERPS_CCTP_RELAY_MUTEX_TIMEOUT_MS, quoteXReserveDepositExit, type QuoteXReserveDepositExitParams };
 
 export interface UsdcxCctpArbitrumAdapterDeps extends CctpSharedNetworkDeps {
@@ -60,6 +62,9 @@ function assertValidPerpsCctpConfig(snapshot: BridgeConfigSnapshot) {
 export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps): PerpsFundingAdapter {
   const transferStore = deps.transferStore ?? buildDexiePerpsTransferStore();
   const getNow = deps.getNow ?? (() => Date.now());
+  const hasHyperCoreCreditCheck =
+    typeof deps.infoClient?.fetchUserNonFundingLedgerUpdates === 'function' &&
+    typeof deps.infoClient?.fetchSpotClearinghouseState === 'function';
 
   return buildCctpArbitrumAdapterCore<IPerpsTransfer, PerpsFundingPollResult>({
     ...deps,
@@ -71,6 +76,7 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
     withdraw3FeeUsd: PERPS_WITHDRAW3_FEE_USD,
     relayMutexPrefix: 'perps-relay',
     depositIdPrefix: 'perps-cctp-dep',
+    emitClearSubstage: hasHyperCoreCreditCheck,
     assertValidConfig: assertValidPerpsCctpConfig,
     isDepositAvailable: snapshot => perpsTradeAvailability(snapshot).state === 'available',
     formatDecimal: formatPerpsDecimal,
@@ -81,6 +87,62 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
       : undefined,
     transferStore,
     markFailedBestEffort: (id, err, updatedAt) => markPerpsTransferFailedBestEffort(transferStore, id, err, updatedAt),
+    ...(hasHyperCoreCreditCheck
+      ? {
+          async pollCustomSubstage(row, _snapshot, opts) {
+            if (row.status === 'settling' && row.substage === 'awaiting-hypercore-credit') {
+              const signal = opts?.signal;
+              throwIfAborted(signal);
+              const burnerAddr = row.burnerAddress.toLowerCase() as Address;
+              const creditSince = row.sweepPendingSince ?? row.updatedAt ?? row.createdAt;
+              const startMs = resolveHyperCoreLedgerStartMs(row);
+              const updates = await deps.infoClient!.fetchUserNonFundingLedgerUpdates(
+                burnerAddr,
+                startMs,
+                undefined,
+                signal
+              );
+              throwIfAborted(signal);
+              const credited = hasMatchingHyperCoreDepositLedgerUpdate(updates, row, {
+                mode: 'perp-credit',
+                dustUsd: PERPS_DUST_EXPOSURE_USD
+              });
+              if (credited) {
+                return { status: 'completed', clearSubstage: true };
+              }
+              if (getNow() - creditSince >= HOP3_CREDIT_TIMEOUT_MS) {
+                return {
+                  status: 'failed',
+                  substage: 'awaiting-hypercore-credit',
+                  errorMessage: 'HyperCore credit timed out after 30 minutes'
+                };
+              }
+              return {
+                status: 'settling',
+                substage: 'awaiting-hypercore-credit',
+                sweepPendingSince: creditSince
+              };
+            }
+            return null;
+          },
+          onRelayJobSucceeded({ mode, closeOnlyRefund, pendingStatus, jobId, txHash, now }) {
+            if (
+              !closeOnlyRefund &&
+              mode === 'deposit' &&
+              (pendingStatus === undefined || pendingStatus === 'settling')
+            ) {
+              return {
+                status: 'settling',
+                substage: 'awaiting-hypercore-credit',
+                sweepPendingSince: now,
+                externalId: jobId,
+                txHash
+              };
+            }
+            return null;
+          }
+        }
+      : {}),
     async executeWithdrawCustom(input, ctx) {
       const { isTestnet, cctp, relay, relayChain } = assertValidPerpsCctpConfig(input.snapshot);
       const gross = new BigNumber(input.amountUsd);

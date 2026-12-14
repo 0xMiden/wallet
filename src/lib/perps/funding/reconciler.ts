@@ -12,10 +12,12 @@ import { formatPerpsDecimal } from 'lib/perps/precision';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 
 import type { PerpsFundingAdapter } from './adapter';
+import { hasMatchingHyperCoreDepositLedgerUpdate, resolveHyperCoreLedgerStartMs } from './hypercore-ledger';
 import {
   buildDexieTransferReconcileStore,
   DEFAULT_RECONCILE_MUTEX_TIMEOUT_MS,
   reconcileTransfersCore,
+  resolveReconciledSubstageMeta,
   TERMINAL_TRANSFER_STATUSES,
   type TransferReconcileStore
 } from './reconciler-core';
@@ -38,6 +40,7 @@ export function reconcilePerpsTransfers(deps: {
   store?: ReconcileStore;
   getNow?: () => number;
 }): Promise<{ checked: number; updated: number }> {
+  const getNow = deps.getNow ?? (() => Date.now());
   return reconcileTransfersCore({
     mutexPrefix: 'perps-reconcile',
     accountId: deps.accountId,
@@ -46,7 +49,8 @@ export function reconcilePerpsTransfers(deps: {
     snapshot: deps.snapshot,
     store: deps.store ?? buildDexieReconcileStore(),
     mutexTimeoutMs: PERPS_RECONCILE_MUTEX_TIMEOUT_MS,
-    getNow: deps.getNow,
+    getNow,
+    clearSubstageOnMidenFailure: true,
     applyPollResult: async ({ row, isRestored, poll, signal, store, now }) => {
       let rowUpdated = false;
       const needsNearIntentsSweep =
@@ -57,6 +61,9 @@ export function reconcilePerpsTransfers(deps: {
         poll.status === 'completed';
 
       const nextStatus = needsNearIntentsSweep ? 'settling' : poll.status;
+      const { nextSubstage, nextSweepPendingSince } = resolveReconciledSubstageMeta<
+        NonNullable<IPerpsTransfer['substage']>
+      >(nextStatus, row, poll);
 
       const nextExternalId = poll.externalId || undefined;
       const nextTxHash = poll.txHash || undefined;
@@ -65,6 +72,8 @@ export function reconcilePerpsTransfers(deps: {
 
       if (
         nextStatus !== row.status ||
+        nextSubstage !== row.substage ||
+        nextSweepPendingSince !== row.sweepPendingSince ||
         (nextTxHash !== undefined && nextTxHash !== row.txHash) ||
         (nextErrorMessage !== undefined && nextErrorMessage !== row.errorMessage) ||
         (clearErrorMessageOnTerminal && row.errorMessage !== undefined) ||
@@ -73,6 +82,8 @@ export function reconcilePerpsTransfers(deps: {
         throwIfAborted(signal);
         await store.update(row.id, {
           status: nextStatus,
+          ...(nextSubstage !== row.substage ? { substage: nextSubstage } : {}),
+          ...(nextSweepPendingSince !== row.sweepPendingSince ? { sweepPendingSince: nextSweepPendingSince } : {}),
           ...(nextExternalId ? { externalId: nextExternalId } : {}),
           ...(nextTxHash ? { txHash: nextTxHash } : {}),
           ...(nextErrorMessage ? { errorMessage: nextErrorMessage } : {}),
@@ -86,6 +97,8 @@ export function reconcilePerpsTransfers(deps: {
       if (needsNearIntentsSweep) {
         try {
           throwIfAborted(signal);
+          let creditPending = false;
+          const sweepSince = nextSweepPendingSince ?? now;
           await withPerpsMutex(`perps-spot:${row.burnerAddress.toLowerCase()}`, innerSignal =>
             withLinkedSignal(signal, innerSignal, async spotSignal => {
               throwIfAborted(spotSignal);
@@ -106,15 +119,55 @@ export function reconcilePerpsTransfers(deps: {
                   true,
                   spotSignal
                 );
+                return;
+              }
+
+              // Wait briefly if HyperCore indexing lags just behind 1Click reporting SUCCESS.
+              const hasFullInfoClient =
+                typeof deps.infoClient.fetchClearinghouseState === 'function' &&
+                typeof deps.infoClient.fetchUserNonFundingLedgerUpdates === 'function';
+              if (hasFullInfoClient) {
+                const startMs = resolveHyperCoreLedgerStartMs(row);
+                const updates = await deps.infoClient.fetchUserNonFundingLedgerUpdates(
+                  row.burnerAddress as Address,
+                  startMs,
+                  undefined,
+                  spotSignal
+                );
+                throwIfAborted(spotSignal);
+                const arrived = hasMatchingHyperCoreDepositLedgerUpdate(updates, row, {
+                  mode: 'perp-arrival',
+                  dustUsd: PERPS_DUST_EXPOSURE_USD
+                });
+                if (!arrived && getNow() - sweepSince < 90_000) {
+                  creditPending = true;
+                }
               }
             })
           );
-          throwIfAborted(signal);
-          await store.update(row.id, {
-            status: 'completed',
-            updatedAt: now
-          });
-          rowUpdated = true;
+          if (creditPending) {
+            if (row.substage !== 'awaiting-hypercore-credit' || row.sweepPendingSince !== sweepSince) {
+              throwIfAborted(signal);
+              await store.update(row.id, {
+                status: 'settling',
+                substage: 'awaiting-hypercore-credit',
+                sweepPendingSince: sweepSince,
+                updatedAt: now
+              });
+              rowUpdated = true;
+            }
+          } else {
+            throwIfAborted(signal);
+            await store.update(row.id, {
+              status: 'completed',
+              ...(nextSubstage !== undefined || row.substage !== undefined ? { substage: undefined } : {}),
+              ...(row.sweepPendingSince !== undefined || nextSweepPendingSince !== undefined
+                ? { sweepPendingSince: undefined }
+                : {}),
+              updatedAt: now
+            });
+            rowUpdated = true;
+          }
         } catch (error) {
           // Keep non-terminal 'settling' persisted so the next pass retries the sweep.
           console.warn('[perps-reconcile] spot sweep failed; keeping settling for retry', row.id, error);
