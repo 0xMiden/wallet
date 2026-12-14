@@ -491,11 +491,61 @@ const immutableLivePushWorkflow = (file: string, text: string): boolean => {
   );
 };
 
+const PAGES_WORKFLOW_RUN_GUARD =
+  "github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.event != 'pull_request' && github.event.workflow_run.event != 'pull_request_target'";
+
+const PAGES_CI_FUNDS_IF = `\${{ github.repository == '0xMiden/wallet' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || (${PAGES_WORKFLOW_RUN_GUARD})) }}`;
+
+const PAGES_DEPLOY_IF = `\${{ always() && !cancelled() && github.repository == '0xMiden/wallet' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || (${PAGES_WORKFLOW_RUN_GUARD})) }}`;
+
+const immutablePagesCiFundsWorkflow = (file: string, text: string): boolean => {
+  if (file !== 'pages.yml' || triggers(file, text).sort().join(',') !== 'push,schedule,workflow_dispatch,workflow_run')
+    return false;
+  let parsed: { jobs?: Record<string, { permissions?: Record<string, string> }> };
+  try {
+    parsed = YAML.parse(text) as { jobs?: Record<string, { permissions?: Record<string, string> }> };
+  } catch {
+    return false;
+  }
+  const all = jobs(file, text);
+  const ciFunds = all.find(job => job.id === 'ci-funds');
+  const deploy = all.find(job => job.id === 'build-and-deploy');
+  if (!ciFunds || !deploy) return false;
+  if (all.some(job => job.id !== 'ci-funds' && job.steps.some(installs))) return false;
+  const perms = parsed?.jobs?.['ci-funds']?.permissions;
+  if (!perms || typeof perms !== 'object' || Array.isArray(perms)) return false;
+  if (Object.keys(perms).sort().join(',') !== 'actions,contents') return false;
+  if (perms.actions !== 'read' || perms.contents !== 'read') return false;
+  const checkouts = ciFunds.steps.filter(step => actionOf(step) === 'actions/checkout');
+  const installsFrozen = ciFunds.steps.filter(installs);
+  const gatherRun = deploy.steps.find(step => keyOf(step, 'name')?.startsWith('Gather E2E screenshot artifacts'));
+  const gatherScript = gatherRun?.lines.join('\n') ?? '';
+  return (
+    ciFunds.keys.if === PAGES_CI_FUNDS_IF &&
+    deploy.keys.if === PAGES_DEPLOY_IF &&
+    ciFunds.keys['timeout-minutes'] === '30' &&
+    checkouts.length === 1 &&
+    keyOf(checkouts[0]!, 'persist-credentials') === 'false' &&
+    keyOf(checkouts[0]!, 'ref') === undefined &&
+    installsFrozen.length === 1 &&
+    usesOf(installsFrozen[0]!) !== './.github/actions/yarn-install' &&
+    keyOf(installsFrozen[0]!, 'if') === undefined &&
+    keyOf(installsFrozen[0]!, 'run') === 'yarn install --frozen-lockfile' &&
+    Boolean(gatherRun) &&
+    !gatherScript.includes('gh run list') &&
+    gatherScript.includes('.head_repository.full_name == env.GITHUB_REPOSITORY') &&
+    gatherScript.includes('.event != "pull_request"') &&
+    gatherScript.includes('.event != "pull_request_target"') &&
+    !all.flatMap(job => job.steps).some(step => [WEB_SDK, PORTABLE_WEB_SDK, GUARDIAN].includes(usesOf(step) ?? ''))
+  );
+};
+
 const workflowViolations = (file: string, text: string): string[] =>
   guarded(file, text) &&
   !immutableStoreWorkflow(file, text) &&
   !technicalScreenshotWorkflow(file, text) &&
-  !immutableLivePushWorkflow(file, text)
+  !immutableLivePushWorkflow(file, text) &&
+  !immutablePagesCiFundsWorkflow(file, text)
     ? jobs(file, text).flatMap(job => {
         if (linkedRuntimeExemptJobs.has(`${file} ${job.id}`)) return [];
         const why = violation(job, file === COMPILE_SURFACES ? PORTABLE_WEB_SDK : WEB_SDK);
@@ -531,7 +581,8 @@ const guardedJobs = workflowFiles.flatMap(file =>
   guarded(file, source(file)) &&
   !immutableStoreWorkflow(file, source(file)) &&
   !technicalScreenshotWorkflow(file, source(file)) &&
-  !immutableLivePushWorkflow(file, source(file))
+  !immutableLivePushWorkflow(file, source(file)) &&
+  !immutablePagesCiFundsWorkflow(file, source(file))
     ? jobs(file, source(file))
         .filter(job => job.steps.some(installs) && !linkedRuntimeExemptJobs.has(`${file} ${job.id}`))
         .map(job => ({ file, job }))
@@ -639,6 +690,164 @@ describe('every install a push or a dispatch can run injects the linked PRs firs
     const file = 'e2e-live-push.yml';
     expect(immutableLivePushWorkflow(file, fixture)).toBe(true);
     expect(immutableLivePushWorkflow(file, fixture.replace(after, `${after}\n${extra}`))).toBe(false);
+  });
+
+  it('keeps pages.yml ci-funds restricted to upstream main without pull-requests permission or linked PR injection', () => {
+    const file = 'pages.yml';
+    const text = source(file);
+    expect(immutablePagesCiFundsWorkflow(file, text)).toBe(true);
+    expect(guardedNames).not.toContain(`${file} ci-funds`);
+    expect(workflowViolations(file, text)).toEqual([]);
+  });
+
+  it.each([
+    ['missing repository check', (fixture: string) => fixture.replace("github.repository == '0xMiden/wallet' && ", '')],
+    ['missing ref check', (fixture: string) => fixture.replace("github.ref == 'refs/heads/main' && ", '')],
+    [
+      'weakened workflow_run branch check',
+      (fixture: string) => fixture.replace("github.event.workflow_run.head_branch == 'main'", 'true')
+    ],
+    [
+      'missing workflow_run head_repository check',
+      (fixture: string) =>
+        fixture.replace(' && github.event.workflow_run.head_repository.full_name == github.repository', '')
+    ],
+    [
+      'missing workflow_run non-pull_request check',
+      (fixture: string) => fixture.replace(" && github.event.workflow_run.event != 'pull_request'", '')
+    ],
+    [
+      'missing workflow_run non-pull_request_target check',
+      (fixture: string) => fixture.replace(" && github.event.workflow_run.event != 'pull_request_target'", '')
+    ],
+    [
+      'missing build-and-deploy non-cancelled check',
+      (fixture: string) => fixture.replace('always() && !cancelled() && ', 'always() && ')
+    ],
+    [
+      'missing build-and-deploy repository check',
+      (fixture: string) =>
+        fixture.replace(
+          "always() && !cancelled() && github.repository == '0xMiden/wallet' && ",
+          'always() && !cancelled() && '
+        )
+    ],
+    [
+      'missing build-and-deploy workflow_run head_repository check',
+      (fixture: string) =>
+        fixture.replace(
+          PAGES_DEPLOY_IF,
+          PAGES_DEPLOY_IF.replace(' && github.event.workflow_run.head_repository.full_name == github.repository', '')
+        )
+    ],
+    [
+      'restored pull-requests permission',
+      (fixture: string) => fixture.replace('      actions: read', '      actions: read\n      pull-requests: read')
+    ],
+    [
+      'missing persist-credentials false',
+      (fixture: string) => fixture.replace('          persist-credentials: false\n', '')
+    ],
+    [
+      'mutable checkout ref',
+      (fixture: string) =>
+        fixture.replace(
+          '          persist-credentials: false',
+          '          persist-credentials: false\n          ref: main'
+        )
+    ],
+    ['unfrozen yarn install', (fixture: string) => fixture.replace('yarn install --frozen-lockfile', 'yarn install')],
+    [
+      'retrying yarn-install action',
+      (fixture: string) =>
+        fixture.replace(
+          '      - run: yarn install --frozen-lockfile',
+          '      - uses: ./.github/actions/yarn-install@fixture'
+        )
+    ],
+    [
+      'conditional install step',
+      (fixture: string) =>
+        fixture.replace(
+          '      - run: yarn install --frozen-lockfile',
+          '      - if: always()\n        run: yarn install --frozen-lockfile'
+        )
+    ],
+    [
+      'dispatch timeout above 30',
+      (fixture: string) => fixture.replace('    timeout-minutes: 30', '    timeout-minutes: 110')
+    ],
+    [
+      'injected web-sdk action',
+      (fixture: string) =>
+        fixture.replace(
+          '      - run: yarn install --frozen-lockfile',
+          `      - uses: ${WEB_SDK}\n      - run: yarn install --frozen-lockfile`
+        )
+    ],
+    [
+      'injected guardian action',
+      (fixture: string) =>
+        fixture.replace(
+          '      - run: yarn install --frozen-lockfile',
+          `      - uses: ${GUARDIAN}\n      - run: yarn install --frozen-lockfile`
+        )
+    ],
+    [
+      'install added to build-and-deploy',
+      (fixture: string) =>
+        fixture.replace(
+          '      - run: echo deploy',
+          '      - run: yarn install --frozen-lockfile\n      - run: echo deploy'
+        )
+    ],
+    ['screenshot gather reverted to gh run list', (fixture: string) => fixture.replace('gh api ', 'gh run list ')],
+    [
+      'screenshot gather missing head_repository filter',
+      (fixture: string) => fixture.replace(' and .head_repository.full_name == env.GITHUB_REPOSITORY', '')
+    ],
+    [
+      'screenshot gather missing event pull_request filter',
+      (fixture: string) => fixture.replace(' and .event != "pull_request"', '')
+    ],
+    [
+      'added pull_request_target trigger',
+      (fixture: string) => fixture.replace('on:\n', 'on:\n  pull_request_target:\n')
+    ],
+    ['added pull_request trigger', (fixture: string) => fixture.replace('on:\n', 'on:\n  pull_request:\n')]
+  ])('rejects a pages.yml ci-funds mutation with %s', (_label, mutate) => {
+    const fixture = [
+      'on:',
+      '  workflow_run:',
+      '  schedule:',
+      '  push:',
+      '  workflow_dispatch:',
+      'jobs:',
+      '  ci-funds:',
+      `    if: ${PAGES_CI_FUNDS_IF}`,
+      '    runs-on: ubuntu-latest',
+      '    timeout-minutes: 30',
+      '    permissions:',
+      '      contents: read',
+      '      actions: read',
+      '    steps:',
+      '      - uses: actions/checkout@fixture',
+      '        with:',
+      '          persist-credentials: false',
+      '      - run: yarn install --frozen-lockfile',
+      '  build-and-deploy:',
+      `    if: ${PAGES_DEPLOY_IF}`,
+      '    runs-on: ubuntu-latest',
+      '    steps:',
+      '      - name: Gather E2E screenshot artifacts (latest COMPLETED main run per workflow)',
+      '        run: gh api repos/$GITHUB_REPOSITORY/actions/workflows/$wf/runs --jq \'.workflow_runs | map(select(.head_branch == "main" and .head_repository.full_name == env.GITHUB_REPOSITORY and .event != "pull_request" and .event != "pull_request_target"))[0].id\'',
+      '      - run: echo deploy'
+    ].join('\n');
+    const file = 'pages.yml';
+    expect(immutablePagesCiFundsWorkflow(file, fixture)).toBe(true);
+    const mutated = mutate(fixture);
+    expect(mutated).not.toBe(fixture);
+    expect(immutablePagesCiFundsWorkflow(file, mutated)).toBe(false);
   });
 
   it('keeps Worker service installs outside the linked wallet runtime injection rule', () => {
