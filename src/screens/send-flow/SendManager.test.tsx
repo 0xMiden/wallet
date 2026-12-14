@@ -611,7 +611,7 @@ jest.mock('lib/miden/front/use-filtered-contacts.hook', () => ({
 }));
 jest.mock('lib/miden/sdk/helpers', () => ({
   accountIdStringToSdk: (id: string) => ({ toString: () => id }),
-  sameWalletAccountId: (a: string, b: string) => a === b
+  sameWalletAccountId: (a: string, b: string) => (a.split('_')[0] ?? a) === (b.split('_')[0] ?? b)
 }));
 jest.mock('lib/mobile/useHideNavbarWhileOpen', () => ({
   useHideNavbarWhileOpen: (...a: any[]) => useHideNavbarWhileOpenMock(...a)
@@ -1639,6 +1639,51 @@ describe('recent recipients', () => {
 
     const recents = JSON.parse(screen.getByTestId('sr-recents').textContent!);
     expect(recents[0].name).toBeUndefined();
+  });
+
+  it('keeps the matched contact name and suppresses add-to-contacts when tapping a bare Miden recent for a tagged contact', () => {
+    isValidMidenAddressMock.mockImplementation((addr: string) => addr.toLowerCase().startsWith('mtst1'));
+    useFilteredContactsMock.mockReturnValue({
+      contacts: [{ address: 'mtst1alice_0', name: 'Alice' }]
+    });
+    useRecentRecipientsMock.mockReturnValue([
+      { address: 'mtst1alice', chain: 'miden', sendCount: 2, isLastSent: true }
+    ]);
+    renderFlow();
+
+    const recents = JSON.parse(screen.getByTestId('sr-recents').textContent!);
+    expect(recents[0].name).toBe('Alice');
+
+    act(() => {
+      fireEvent.click(screen.getByTestId('sr-selectrecent'));
+    });
+
+    expect(screen.getByTestId('sr-address')).toHaveTextContent('mtst1alice');
+    expect(screen.getByTestId('sr-valid')).toHaveTextContent('true');
+    expect(screen.getByTestId('sr-name')).toHaveTextContent('Alice');
+    expect(screen.getByTestId('sr-canadd')).toHaveTextContent('false');
+  });
+
+  it('matches uppercase bare Miden recents against tagged wallet accounts in both recents and selection state', () => {
+    isValidMidenAddressMock.mockImplementation((addr: string) => addr.toLowerCase().startsWith('mtst1'));
+    useAllAccountsMock.mockReturnValue([
+      { publicKey: 'mtst1alice_0', name: 'Alice Account', isPublic: true, type: 'standard' },
+      { publicKey: 'me-pk', name: 'Me', isPublic: true, type: 'standard' }
+    ]);
+    useRecentRecipientsMock.mockReturnValue([{ address: 'MTST1ALICE', chain: 'miden', sendCount: 1 }]);
+    renderFlow();
+
+    const recents = JSON.parse(screen.getByTestId('sr-recents').textContent!);
+    expect(recents[0].name).toBe('Alice Account');
+
+    act(() => {
+      fireEvent.click(screen.getByTestId('sr-selectrecent'));
+    });
+
+    expect(screen.getByTestId('sr-address')).toHaveTextContent('MTST1ALICE');
+    expect(screen.getByTestId('sr-valid')).toHaveTextContent('true');
+    expect(screen.getByTestId('sr-name')).toHaveTextContent('Alice Account');
+    expect(screen.getByTestId('sr-canadd')).toHaveTextContent('false');
   });
 
   it('queries recents for the active account', () => {

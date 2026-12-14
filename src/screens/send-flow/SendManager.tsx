@@ -54,6 +54,7 @@ import { navigate, useLocation } from 'lib/woozie';
 import { useOptionalCommandDrafts, type CommandDrafts } from 'screens/command/command-drafts';
 import { isContactAddressChain } from 'screens/contacts/contact-network';
 import {
+  type AddressChain,
   detectAddressChain,
   isValidEthereumAddress,
   isValidMidenAddress,
@@ -184,12 +185,16 @@ interface RecipientValidationContext {
   resolvedMidenNameInput?: string;
 }
 
-function matchesRecentContact(contactId: string, recipient: RecentRecipient): boolean {
+function matchesContactAddress(contactId: string, targetAddress: string, chain: AddressChain): boolean {
   const candidate = contactId.trim();
-  const target = recipient.address.trim();
-  switch (recipient.chain) {
-    case 'miden':
-      return candidate.toLowerCase() === target.toLowerCase() || sameWalletAccountId(candidate, target);
+  const target = targetAddress.trim();
+  if (!candidate || !target) return false;
+  switch (chain) {
+    case 'miden': {
+      const candidateLower = candidate.toLowerCase();
+      const targetLower = target.toLowerCase();
+      return candidateLower === targetLower || sameWalletAccountId(candidateLower, targetLower);
+    }
     case 'ethereum':
       return candidate.toLowerCase() === target.toLowerCase();
     case 'bitcoin':
@@ -588,10 +593,11 @@ export const SendManager: React.FC<SendManagerProps> = ({
   const bridgeChainId = selectedNetwork?.bridge ? selectedNetwork.chainId : undefined;
   const destinationChainId = bridgeChainId;
   const selectedContact = useMemo(() => {
-    const normalizedAddress = effectiveRecipientAddress?.trim().toLowerCase();
-    if (!normalizedAddress) return undefined;
-    return allContactsList.find(contact => contact.id.trim().toLowerCase() === normalizedAddress);
-  }, [allContactsList, effectiveRecipientAddress]);
+    const trimmedAddress = effectiveRecipientAddress?.trim();
+    if (!trimmedAddress) return undefined;
+    const recipientChain = resolvedMidenName ? 'miden' : chain;
+    return allContactsList.find(contact => matchesContactAddress(contact.id, trimmedAddress, recipientChain));
+  }, [allContactsList, effectiveRecipientAddress, chain, resolvedMidenName]);
   const recipientName = resolvedMidenName ? formatMidenName(resolvedMidenName.label) : selectedContact?.name;
 
   // A Solana, Bitcoin or NEAR address needs NEAR Intents for its chain. Derived on each render, so the message
@@ -631,7 +637,8 @@ export const SendManager: React.FC<SendManagerProps> = ({
     () =>
       recentSendRecipients.map(recipient => ({
         ...recipient,
-        name: allContactsList.find(contact => matchesRecentContact(contact.id, recipient))?.name
+        name: allContactsList.find(contact => matchesContactAddress(contact.id, recipient.address, recipient.chain))
+          ?.name
       })),
     [recentSendRecipients, allContactsList]
   );
