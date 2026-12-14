@@ -11548,6 +11548,10 @@
       }
     }
   },
+  "depositFlowShowAddress": {
+    "message": "Show deposit address",
+    "englishSource": "Show deposit address"
+  },
   "depositFlowSlideToShowAddress": {
     "message": "Slide to show deposit address",
     "englishSource": "Slide to show deposit address"
@@ -13648,6 +13652,15 @@
     "message": "Buy more",
     "englishSource": "Buy more"
   },
+  "predictionsBuySide": {
+    "message": "Buy $side$",
+    "englishSource": "Buy $side$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      }
+    }
+  },
   "predictionsCancelOrder": {
     "message": "Cancel",
     "englishSource": "Cancel"
@@ -14344,6 +14357,15 @@
   "predictionsSellCloseCta": {
     "message": "Sell position",
     "englishSource": "Sell position"
+  },
+  "predictionsSellSide": {
+    "message": "Sell $side$",
+    "englishSource": "Sell $side$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      }
+    }
   },
   "predictionsSettledAtLabel": {
     "message": "Settled",

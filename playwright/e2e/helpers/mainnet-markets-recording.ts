@@ -171,7 +171,7 @@ export async function createPrivateMarketsRecording(
             approvedViews: views,
             ...viewport,
             sensitive,
-            submissionSpinner: `[data-testid="${orderButton}"] [data-testid="flow-spinner"]`,
+            submissionSpinner: `[data-testid="${orderButton}"][aria-busy="true"], [data-testid="${orderButton}"] [data-testid="flow-spinner"]`,
             requireSettled
           }
         ),

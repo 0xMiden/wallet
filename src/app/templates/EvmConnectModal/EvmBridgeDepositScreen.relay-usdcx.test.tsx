@@ -522,7 +522,7 @@ const typeAmount = async (value: string) => {
 const toAddress = async () => {
   fireEvent.click(screen.getByTestId('deposit-amount-review'));
   await settle();
-  fireEvent.keyDown(screen.getByTestId('deposit-review-slide-knob'), { key: 'Enter' });
+  fireEvent.click(screen.getByTestId('deposit-review-confirm'));
   await settle();
 };
 /** The amount step, Review, the address, and the funds at the address: the bridge starts from the relay address. */
@@ -621,7 +621,7 @@ describe('EvmBridgeDepositScreen from a relay source: Circle xReserve', () => {
 
     expect(screen.getByTestId('deposit-review-facts')).toHaveTextContent('usdcxArrival');
     expect(screen.getByTestId('deposit-review-facts')).toHaveTextContent('depositFlowRouteCircle');
-    fireEvent.keyDown(screen.getByTestId('deposit-review-slide-knob'), { key: 'Enter' });
+    fireEvent.click(screen.getByTestId('deposit-review-confirm'));
     await settle();
     expect(mockPending).toEqual([
       expect.objectContaining({
@@ -752,7 +752,7 @@ describe('EvmBridgeDepositScreen from a relay source: Circle executor route', ()
     fireEvent.click(screen.getByTestId('deposit-amount-review'));
     await settle();
     expect(screen.getByTestId('deposit-review-send')).toHaveTextContent('"amount":"1.5 USDC"');
-    fireEvent.keyDown(screen.getByTestId('deposit-review-slide-knob'), { key: 'Enter' });
+    fireEvent.click(screen.getByTestId('deposit-review-confirm'));
     await settle();
     expect(mockPending[0]).toEqual(
       expect.objectContaining({
