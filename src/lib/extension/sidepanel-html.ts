@@ -1,6 +1,6 @@
 const HEAD_TAG = '<head>';
-const ENTRY_SCRIPT_RE = /<script type="module" src="([^"]+)"><\/script>/;
-const MAIN_STYLESHEET_RE = /<link\b[^>]*rel="stylesheet"[^>]*href="\/static\/styles\/main\.css"[^>]*>/;
+const ENTRY_SCRIPT_RE = /<script\b(?=[^>]*\stype="module")[^>]*\ssrc="([^"]+)"[^>]*>\s*<\/script>/;
+const MAIN_STYLESHEET_RE = /<link\b(?=[^>]*\srel="stylesheet")[^>]*\shref="\/static\/styles\/main\.css"[^>]*>/;
 
 export function transformChromeSidepanelHtml(html: string): string {
   if (!html.includes(HEAD_TAG)) {

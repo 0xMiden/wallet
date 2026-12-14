@@ -218,10 +218,12 @@ describe('sidebar cached-home critical CSS', () => {
 
 describe('sidepanel.html transform and CSP compliance', () => {
   const sourceHtml = readFileSync(resolve('sidepanel.html'), 'utf8');
-  const viteBuiltHtml = sourceHtml.replace(
-    '</head>',
-    '    <script type="module" crossorigin src="/sidepanel.js"></script>\n    <link rel="stylesheet" crossorigin href="/static/styles/main.css">\n  </head>'
-  );
+  const viteBuiltHtml = sourceHtml
+    .replace(/\s*<script type="module" src="\/src\/sidebar-app-entry\.ts"><\/script>/, '')
+    .replace(
+      '</head>',
+      '    <script type="module" crossorigin src="/sidepanel.js"></script>\n    <link rel="stylesheet" crossorigin href="/static/styles/main.css">\n  </head>'
+    );
 
   it('adds critical stylesheet, preloads, and non-blocking full stylesheet matching toolbar regex', () => {
     const out = transformChromeSidepanelHtml(viteBuiltHtml);
@@ -231,6 +233,8 @@ describe('sidepanel.html transform and CSP compliance', () => {
     expect(out).toContain(cacheScript);
     expect(out).toContain('<link rel="preload" href="/sidebar-cached-home.css" as="style">');
     expect(out).toContain('<link rel="preload" href="/static/styles/main.css" as="style">');
+    expect(out).toContain('<script src="/globals.js" data-sidebar-entry="/sidepanel.js"></script>');
+    expect(out).not.toMatch(/<script\b[^>]*\stype="module"/);
     expect(out).toContain('<link rel="stylesheet" href="/sidebar-cached-home.css">');
     expect(out).toContain('<link rel="stylesheet" href="/static/styles/main.css" media="print" data-sidebar-full-css>');
     expect(out).toMatch(/<link\b[^>]*rel="stylesheet"[^>]*href="\/static\/styles\/main\.css"/);
@@ -238,6 +242,28 @@ describe('sidepanel.html transform and CSP compliance', () => {
     expect(out.indexOf('<link rel="stylesheet" href="/sidebar-cached-home.css">')).toBeLessThan(
       out.indexOf('data-sidebar-full-css')
     );
+  });
+
+  it('handles arbitrary attribute order without letting data-* attributes shadow type or src', () => {
+    const reorderedHtml = sourceHtml
+      .replace(
+        '<script type="module" src="/src/sidebar-app-entry.ts"></script>',
+        '<script crossorigin data-type="other" data-src="/decoy.js" src="/sidepanel.js" type="module"></script>'
+      )
+      .replace('</head>', '    <link href="/static/styles/main.css" crossorigin rel="stylesheet">\n  </head>');
+
+    const out = transformChromeSidepanelHtml(reorderedHtml);
+    expect(out).toContain('<script src="/globals.js" data-sidebar-entry="/sidepanel.js"></script>');
+    expect(out).not.toContain('/decoy.js');
+    expect(out).toContain('<link rel="stylesheet" href="/static/styles/main.css" media="print" data-sidebar-full-css>');
+
+    const decoyHtml = sourceHtml
+      .replace(
+        '<script type="module" src="/src/sidebar-app-entry.ts"></script>',
+        '<script data-type="module" data-src="/decoy.js"></script>'
+      )
+      .replace('</head>', '    <link rel="stylesheet" href="/static/styles/main.css">\n  </head>');
+    expect(() => transformChromeSidepanelHtml(decoyHtml)).toThrow(/entry script/i);
   });
 
   it('satisfies manifest MV3 CSP without inline scripts, inline styles, or inline event handlers', () => {
