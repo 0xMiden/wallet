@@ -3693,5 +3693,18 @@
   "rewardsViewAllQuests": "Усі квести",
   "rewardsWeekResetIn": "Скидання: $time$",
   "rewardsWeeklyStreakHeading": "Тижнева серія",
-  "rewardsWeeksShort": "$count$ тиж."
+  "rewardsWeeksShort": "$count$ тиж.",
+  "transactionTitlePerpsDeposit": "Поповнення Perps",
+  "transactionTitlePredictionsDeposit": "Поповнення Predictions",
+  "transactionStepMarketDepositBridging": "Переказ через міст у Hyperliquid",
+  "transactionStepMarketDepositCrediting": "Зарахування балансу Hyperliquid",
+  "transactionStageMarketDepositBridgingDescription": "Переказ вашого депозиту в Hyperliquid.",
+  "transactionStageMarketDepositCreditingDescription": "Зарахування коштів на ваш баланс Hyperliquid.",
+  "marketDepositSuccessTitle": "Депозит виконано!",
+  "marketDepositAvailableDescription": "Ваші кошти вже доступні на Hyperliquid.",
+  "marketDepositFailedTitle": "Помилка депозиту",
+  "marketDepositStartNew": "Почати новий депозит",
+  "marketDepositDestinationLabel": "Призначення",
+  "marketDepositDepositedLabel": "Внесено",
+  "marketDepositEstimatedCreditLabel": "Зараховано на Hyperliquid"
 }

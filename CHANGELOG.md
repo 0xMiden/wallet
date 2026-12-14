@@ -2,6 +2,7 @@
 
 ## 1.19.2 (TBD)
 
+- [FEAT][all] Route Perps and Predictions deposits through the standard transaction progress and confirmation screen until funds credit on Hyperliquid and refresh the wallet balance.
 - [FIX][all] Send wallet feedback through the Miden Support contact form (#2594).
 - [FIX][ci] Keep unused Hyperliquid requests from interrupting the Perps and Predictions nightlies.
 - [CHANGE][all] Use standard confirmation buttons on Chrome and desktop for Deposit review, Perps order entry, and Predictions deposit, order, and withdrawal, while keeping slide/swipe-to-confirm on mobile.

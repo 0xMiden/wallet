@@ -3695,5 +3695,18 @@
   "rewardsViewAllQuests": "전체 보기",
   "rewardsWeekResetIn": "$time$ 후 초기화",
   "rewardsWeeklyStreakHeading": "주간 연속 기록",
-  "rewardsWeeksShort": "$count$주"
+  "rewardsWeeksShort": "$count$주",
+  "transactionTitlePerpsDeposit": "Perps에 입금 중",
+  "transactionTitlePredictionsDeposit": "Predictions에 입금 중",
+  "transactionStepMarketDepositBridging": "Hyperliquid로 브리지 중",
+  "transactionStepMarketDepositCrediting": "Hyperliquid 잔액 반영 중",
+  "transactionStageMarketDepositBridgingDescription": "입금액을 Hyperliquid로 브리지하고 있습니다.",
+  "transactionStageMarketDepositCreditingDescription": "Hyperliquid 잔액에 반영하고 있습니다.",
+  "marketDepositSuccessTitle": "입금 완료!",
+  "marketDepositAvailableDescription": "이제 Hyperliquid에서 자금을 사용할 수 있습니다.",
+  "marketDepositFailedTitle": "입금 실패",
+  "marketDepositStartNew": "새 입금 시작",
+  "marketDepositDestinationLabel": "대상",
+  "marketDepositDepositedLabel": "입금액",
+  "marketDepositEstimatedCreditLabel": "Hyperliquid 반영 금액"
 }

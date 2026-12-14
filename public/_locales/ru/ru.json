@@ -3689,5 +3689,18 @@
   "rewardsViewAllQuests": "Все квесты",
   "rewardsWeekResetIn": "Сброс: $time$",
   "rewardsWeeklyStreakHeading": "Недельная серия",
-  "rewardsWeeksShort": "$count$ нед."
+  "rewardsWeeksShort": "$count$ нед.",
+  "transactionTitlePerpsDeposit": "Пополнение Perps",
+  "transactionTitlePredictionsDeposit": "Пополнение Predictions",
+  "transactionStepMarketDepositBridging": "Перевод через мост в Hyperliquid",
+  "transactionStepMarketDepositCrediting": "Зачисление баланса Hyperliquid",
+  "transactionStageMarketDepositBridgingDescription": "Отправка вашего депозита в Hyperliquid.",
+  "transactionStageMarketDepositCreditingDescription": "Зачисление средств на ваш баланс Hyperliquid.",
+  "marketDepositSuccessTitle": "Депозит выполнен!",
+  "marketDepositAvailableDescription": "Ваши средства теперь доступны на Hyperliquid.",
+  "marketDepositFailedTitle": "Ошибка депозита",
+  "marketDepositStartNew": "Начать новый депозит",
+  "marketDepositDestinationLabel": "Назначение",
+  "marketDepositDepositedLabel": "Внесено",
+  "marketDepositEstimatedCreditLabel": "Зачислено в Hyperliquid"
 }

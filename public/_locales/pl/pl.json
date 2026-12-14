@@ -3690,5 +3690,18 @@
   "rewardsViewAllQuests": "Zobacz wszystkie",
   "rewardsWeekResetIn": "Reset za $time$",
   "rewardsWeeklyStreakHeading": "Seria tygodniowa",
-  "rewardsWeeksShort": "$count$ tyg."
+  "rewardsWeeksShort": "$count$ tyg.",
+  "transactionTitlePerpsDeposit": "Wpłacanie do Perps",
+  "transactionTitlePredictionsDeposit": "Wpłacanie do Predictions",
+  "transactionStepMarketDepositBridging": "Mostkowanie do Hyperliquid",
+  "transactionStepMarketDepositCrediting": "Księgowanie salda na Hyperliquid",
+  "transactionStageMarketDepositBridgingDescription": "Przesyłanie Twojej wpłaty na Hyperliquid.",
+  "transactionStageMarketDepositCreditingDescription": "Księgowanie Twojego salda na Hyperliquid.",
+  "marketDepositSuccessTitle": "Wpłata zakończona!",
+  "marketDepositAvailableDescription": "Twoje środki są już dostępne na Hyperliquid.",
+  "marketDepositFailedTitle": "Wpłata nie powiodła się",
+  "marketDepositStartNew": "Rozpocznij nową wpłatę",
+  "marketDepositDestinationLabel": "Miejsce docelowe",
+  "marketDepositDepositedLabel": "Wpłacono",
+  "marketDepositEstimatedCreditLabel": "Zaksięgowano na Hyperliquid"
 }

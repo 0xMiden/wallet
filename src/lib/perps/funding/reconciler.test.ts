@@ -10,7 +10,7 @@ import { buildDexieReconcileStore, reconcilePerpsTransfers } from './reconciler'
 import { buildUsdcxCctpArbitrumAdapter } from './usdcx-cctp-arbitrum-adapter';
 
 const mockDexieTransfers: IPerpsTransfer[] = [];
-const mockDexieTransactions: Array<{ id: string; status: ITransactionStatus }> = [];
+const mockDexieTransactions: Array<{ id: string; status: ITransactionStatus } & Record<string, unknown>> = [];
 jest.mock('lib/miden/repo', () => ({
   perpsTransfers: {
     get: jest.fn(async (id: string) => mockDexieTransfers.find(row => row.id === id)),
@@ -508,8 +508,36 @@ describe('perps funding reconciler', () => {
     expect(scopedRows.map(r => r.id)).toEqual(['acct-a-open']);
     await expect(dexieStore.getById?.('acct-a-open')).resolves.toMatchObject({ id: 'acct-a-open' });
     mockDexieTransactions.length = 0;
-    mockDexieTransactions.push({ id: 'tx-dead', status: ITransactionStatus.Failed });
+    mockDexieTransactions.push(
+      { id: 'tx-dead', status: ITransactionStatus.Failed },
+      { id: 'tx-ambiguous-submit', status: ITransactionStatus.Failed, mayHaveSubmitted: true },
+      {
+        id: 'tx-awaiting-verdict',
+        status: ITransactionStatus.Failed,
+        type: 'bridged-send',
+        extraInputs: { provider: 'usdcx' },
+        submitEvidence: [
+          {
+            attemptId: 'att-1',
+            transactionId: '0xmiden',
+            initialCommitment: '0x1',
+            finalCommitment: '0x2',
+            initialNonce: '1',
+            outputNoteIds: ['0xn1'],
+            nullifiers: ['0xnull'],
+            refBlock: 10,
+            refBlockCommitment: '0xref'
+          }
+        ]
+      }
+    );
     await expect(dexieStore.getTransactionStatus?.('tx-dead')).resolves.toBe(ITransactionStatus.Failed);
+    await expect(dexieStore.getTransactionStatus?.('tx-ambiguous-submit')).resolves.toBe(
+      ITransactionStatus.Unconfirmed
+    );
+    await expect(dexieStore.getTransactionStatus?.('tx-awaiting-verdict')).resolves.toBe(
+      ITransactionStatus.Unconfirmed
+    );
 
     // Default store omitted + unscoped custom store both filter to deps.accountId only.
     const defaultPoll = jest.fn(async (_row: IPerpsTransfer) => ({ status: 'submitted' as const }));
@@ -1586,5 +1614,297 @@ describe('perps funding reconciler', () => {
     expect(mockDexieTransfers[0]!.status).toBe('completed');
     expect(mockDexieTransfers[0]!.txHash).toBe('0xwd-miden');
     expect(await store.listNonTerminal(MIDEN_ACC)).toEqual([]);
+  });
+
+  it('holds awaiting-hypercore-credit on indexing lag, ignores spotTransfer, completes on Perp ledger credit or 90s, and clears substage on Miden failure', async () => {
+    mockDexieTransfers.length = 0;
+    mockDexieTransactions.length = 0;
+    let nowMs = 1_000_000;
+    let ledgerUpdates: Array<{ time: number; hash: string; delta: Record<string, unknown> }> = [
+      {
+        time: nowMs,
+        hash: '0xspotonly',
+        delta: { type: 'spotTransfer', token: 'USDC', destination: BURNER, amount: '50' }
+      }
+    ];
+    const row: IPerpsTransfer = {
+      id: 'dep-lag',
+      accountId: MIDEN_ACC,
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      direction: 'deposit',
+      rail: 'near-intents',
+      status: 'submitted',
+      amountUsd: '50',
+      createdAt: nowMs - 10_000,
+      updatedAt: nowMs - 10_000
+    };
+    mockDexieTransfers.push(row);
+
+    const adapter: PerpsFundingAdapter = {
+      rail: 'near-intents',
+      isAvailable: () => true,
+      quoteDeposit: jest.fn(),
+      executeDeposit: jest.fn(),
+      quoteWithdraw: jest.fn(),
+      executeWithdraw: jest.fn(),
+      pollTransferStatus: jest.fn(async () => ({ status: 'completed' as const }))
+    };
+    const infoClient = {
+      fetchSpotClearinghouseState: jest.fn(async () => ({ balances: [], time: nowMs })),
+      fetchClearinghouseState: jest.fn(async () => ({ withdrawable: '0', assetPositions: [] })),
+      fetchUserNonFundingLedgerUpdates: jest.fn(async () => ledgerUpdates)
+    } as unknown as PerpsInfoClient;
+    const exchangeClient = { usdClassTransfer: jest.fn() } as unknown as PerpsExchangeClient;
+    const store = buildDexieReconcileStore();
+
+    // Indexing lag with only spotTransfer holds settling + awaiting-hypercore-credit
+    await reconcilePerpsTransfers({
+      accountId: MIDEN_ACC,
+      network: 'mainnet',
+      closeOnly: false,
+      adapters: [adapter],
+      infoClient,
+      exchangeClient,
+      store,
+      getNow: () => nowMs
+    });
+    expect(mockDexieTransfers[0]!.status).toBe('settling');
+    expect(mockDexieTransfers[0]!.substage).toBe('awaiting-hypercore-credit');
+    expect(mockDexieTransfers[0]!.sweepPendingSince).toBe(1_000_000);
+
+    // Pre-creation, dust, and mismatched-amount Perp credits remain settling
+    nowMs += 1_000;
+    ledgerUpdates = [
+      { time: row.createdAt - 1_000, hash: '0xpre', delta: { type: 'usdClassTransfer', toPerp: true, usdc: '50' } },
+      { time: nowMs, hash: '0xdust', delta: { type: 'deposit', usdc: '0.005' } },
+      { time: nowMs, hash: '0xsmall', delta: { type: 'usdClassTransfer', toPerp: true, usdc: '1' } }
+    ];
+    await reconcilePerpsTransfers({
+      accountId: MIDEN_ACC,
+      network: 'mainnet',
+      closeOnly: false,
+      adapters: [adapter],
+      infoClient,
+      exchangeClient,
+      store,
+      getNow: () => nowMs
+    });
+    expect(mockDexieTransfers[0]!.status).toBe('settling');
+    expect(mockDexieTransfers[0]!.substage).toBe('awaiting-hypercore-credit');
+
+    // Perp-side usdClassTransfer(toPerp: true) settles to completed and clears substage
+    nowMs += 5_000;
+    ledgerUpdates = [
+      {
+        time: nowMs,
+        hash: '0xtoperp',
+        delta: { type: 'usdClassTransfer', toPerp: true, usdc: '50' }
+      }
+    ];
+    await reconcilePerpsTransfers({
+      accountId: MIDEN_ACC,
+      network: 'mainnet',
+      closeOnly: false,
+      adapters: [adapter],
+      infoClient,
+      exchangeClient,
+      store,
+      getNow: () => nowMs
+    });
+    expect(mockDexieTransfers[0]!.status).toBe('completed');
+    expect(mockDexieTransfers[0]!.substage).toBeUndefined();
+    expect(mockDexieTransfers[0]!.sweepPendingSince).toBeUndefined();
+
+    // Late observation (>60s after cDeposit credit) still matches entry anchored at row.createdAt
+    mockDexieTransfers.length = 0;
+    nowMs = 1_500_000;
+    const delayedRow: IPerpsTransfer = {
+      id: 'dep-delayed-credit',
+      accountId: MIDEN_ACC,
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      direction: 'deposit',
+      rail: 'near-intents',
+      status: 'settling',
+      substage: 'awaiting-hypercore-credit',
+      sweepPendingSince: nowMs,
+      amountUsd: '50',
+      expectedNetUsd: '49',
+      createdAt: nowMs - 120_000,
+      updatedAt: nowMs
+    };
+    mockDexieTransfers.push(delayedRow);
+    ledgerUpdates = [{ time: delayedRow.createdAt + 1_000, hash: '0xcdep', delta: { type: 'cDeposit', usdc: '49' } }];
+    await reconcilePerpsTransfers({
+      accountId: MIDEN_ACC,
+      network: 'mainnet',
+      closeOnly: false,
+      adapters: [adapter],
+      infoClient,
+      exchangeClient,
+      store,
+      getNow: () => nowMs
+    });
+    expect(infoClient.fetchUserNonFundingLedgerUpdates).toHaveBeenLastCalledWith(
+      BURNER,
+      delayedRow.createdAt,
+      undefined,
+      expect.any(AbortSignal)
+    );
+    expect(mockDexieTransfers[0]!.status).toBe('completed');
+    expect(mockDexieTransfers[0]!.substage).toBeUndefined();
+
+    // 90s timeout also releases awaiting-hypercore-credit if indexing never confirms
+    mockDexieTransfers.length = 0;
+    nowMs = 2_000_000;
+    mockDexieTransfers.push({
+      id: 'dep-timeout',
+      accountId: MIDEN_ACC,
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      direction: 'deposit',
+      rail: 'near-intents',
+      status: 'settling',
+      substage: 'awaiting-hypercore-credit',
+      sweepPendingSince: nowMs - 95_000,
+      amountUsd: '50',
+      createdAt: nowMs - 100_000,
+      updatedAt: nowMs - 95_000
+    });
+    ledgerUpdates = [];
+    await reconcilePerpsTransfers({
+      accountId: MIDEN_ACC,
+      network: 'mainnet',
+      closeOnly: false,
+      adapters: [adapter],
+      infoClient,
+      exchangeClient,
+      store,
+      getNow: () => nowMs
+    });
+    expect(mockDexieTransfers[0]!.status).toBe('completed');
+    expect(mockDexieTransfers[0]!.substage).toBeUndefined();
+
+    // Miden transaction failure clears any stale substage
+    mockDexieTransfers.length = 0;
+    mockDexieTransactions.push({ id: 'miden-fail-1', status: ITransactionStatus.Failed });
+    mockDexieTransfers.push({
+      id: 'dep-miden-fail',
+      accountId: MIDEN_ACC,
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      direction: 'deposit',
+      rail: 'near-intents',
+      status: 'submitted',
+      substage: 'awaiting-hypercore-credit',
+      sweepPendingSince: 100,
+      midenTxId: 'miden-fail-1',
+      amountUsd: '50',
+      createdAt: 100,
+      updatedAt: 100
+    });
+    await reconcilePerpsTransfers({
+      accountId: MIDEN_ACC,
+      network: 'mainnet',
+      closeOnly: false,
+      adapters: [adapter],
+      infoClient,
+      exchangeClient,
+      store,
+      getNow: () => nowMs
+    });
+    expect(mockDexieTransfers[0]!.status).toBe('failed');
+    expect(mockDexieTransfers[0]!.substage).toBeUndefined();
+    expect(mockDexieTransfers[0]!.sweepPendingSince).toBeUndefined();
+
+    // HyperCore timeout/refund preserves awaiting-hypercore-credit substage while clearing sweepPendingSince
+    mockDexieTransfers.length = 0;
+    mockDexieTransfers.push(
+      {
+        id: 'dep-hc-fail',
+        accountId: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        direction: 'deposit',
+        rail: 'usdcx-cctp',
+        status: 'settling',
+        substage: 'awaiting-hypercore-credit',
+        sweepPendingSince: 100,
+        amountUsd: '50',
+        createdAt: 100,
+        updatedAt: 100
+      },
+      {
+        id: 'dep-hc-refund',
+        accountId: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        direction: 'deposit',
+        rail: 'usdcx-cctp',
+        status: 'settling',
+        substage: 'awaiting-hypercore-credit',
+        sweepPendingSince: 100,
+        amountUsd: '50',
+        createdAt: 100,
+        updatedAt: 100
+      },
+      {
+        id: 'dep-hc-explicit-clear',
+        accountId: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        direction: 'deposit',
+        rail: 'usdcx-cctp',
+        status: 'settling',
+        substage: 'awaiting-hypercore-credit',
+        sweepPendingSince: 100,
+        amountUsd: '50',
+        createdAt: 100,
+        updatedAt: 100
+      }
+    );
+    const hypercoreFailAdapter: PerpsFundingAdapter = {
+      rail: 'usdcx-cctp',
+      isAvailable: () => true,
+      quoteDeposit: jest.fn(),
+      executeDeposit: jest.fn(),
+      quoteWithdraw: jest.fn(),
+      executeWithdraw: jest.fn(),
+      pollTransferStatus: jest
+        .fn()
+        .mockResolvedValueOnce({
+          status: 'failed' as const,
+          substage: 'awaiting-hypercore-credit',
+          errorMessage: 'HyperCore credit timed out after 30 minutes'
+        })
+        .mockResolvedValueOnce({ status: 'refunded' as const })
+        .mockResolvedValueOnce({ status: 'failed' as const, clearSubstage: true })
+    };
+    await reconcilePerpsTransfers({
+      accountId: MIDEN_ACC,
+      network: 'mainnet',
+      closeOnly: false,
+      adapters: [hypercoreFailAdapter],
+      infoClient,
+      exchangeClient,
+      store,
+      getNow: () => nowMs
+    });
+    expect(mockDexieTransfers[0]).toMatchObject({
+      status: 'failed',
+      substage: 'awaiting-hypercore-credit',
+      sweepPendingSince: undefined
+    });
+    expect(mockDexieTransfers[1]).toMatchObject({
+      status: 'refunded',
+      substage: 'awaiting-hypercore-credit',
+      sweepPendingSince: undefined
+    });
+    expect(mockDexieTransfers[2]).toMatchObject({
+      status: 'failed',
+      substage: undefined,
+      sweepPendingSince: undefined
+    });
   });
 });

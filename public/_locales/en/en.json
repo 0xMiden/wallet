@@ -3695,5 +3695,18 @@
   "rewardsViewAllQuests": "View all",
   "rewardsWeekResetIn": "Resets $time$",
   "rewardsWeeklyStreakHeading": "Weekly streak",
-  "rewardsWeeksShort": "$count$w"
+  "rewardsWeeksShort": "$count$w",
+  "transactionTitlePerpsDeposit": "Depositing to Perps",
+  "transactionTitlePredictionsDeposit": "Depositing to Predictions",
+  "transactionStepMarketDepositBridging": "Bridging to Hyperliquid",
+  "transactionStepMarketDepositCrediting": "Crediting Hyperliquid balance",
+  "transactionStageMarketDepositBridgingDescription": "Bridging your deposit to Hyperliquid.",
+  "transactionStageMarketDepositCreditingDescription": "Crediting your Hyperliquid balance.",
+  "marketDepositSuccessTitle": "Deposit Complete!",
+  "marketDepositAvailableDescription": "Your funds are now available on Hyperliquid.",
+  "marketDepositFailedTitle": "Deposit Failed",
+  "marketDepositStartNew": "Start a new deposit",
+  "marketDepositDestinationLabel": "Destination",
+  "marketDepositDepositedLabel": "Deposited",
+  "marketDepositEstimatedCreditLabel": "Credited to Hyperliquid"
 }

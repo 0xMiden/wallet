@@ -19,8 +19,10 @@ import {
   stepsForFlow
 } from './constants';
 import {
+  formatMarketDepositUsdcx,
   formatStepSeconds,
   getActiveStepIndex,
+  getMarketDepositStepStates,
   getNearIntentsSendStepState,
   getProcessingTitleKey,
   getStageDescriptionKey,
@@ -29,6 +31,7 @@ import {
   getTransactionStepState,
   isDirectGuardianSwitch,
   isUnconfirmedGuardianSwitch,
+  marketDepositOf,
   nearIntentsDeliveredText,
   nearIntentsDeliveryFailureKeys,
   nearIntentsDeliveryOutcome,
@@ -39,6 +42,7 @@ import {
   nearIntentsQuotedText,
   nearIntentsSentText,
   nearIntentsSendTracking,
+  resolveMarketDepositReturnPath,
   waitsToDeliverNote
 } from './helper';
 
@@ -750,5 +754,166 @@ describe('NEAR Intents delivery', () => {
     expect(nearIntentsDestinationName(delivered)).toBe('Solana');
     const bitcoin = tracking('processing', { destinationAsset: { ...delivered.destinationAsset, blockchain: 'btc' } });
     expect(nearIntentsDestinationName(bitcoin)).toBe('btc');
+  });
+
+  describe('market deposit helpers', () => {
+    const marketDepositPayload = {
+      venue: 'perps' as const,
+      transferId: 'perps-ni-1',
+      burnerIndex: 0,
+      burnerAddress: '0x1111111111111111111111111111111111111111',
+      rail: 'near-intents' as const,
+      amountUsd: '50',
+      expectedNetUsd: '49.75',
+      returnPath: '/perps/market/BTC'
+    };
+
+    const marketTx = (overrides: Partial<ITransaction> = {}): ITransaction =>
+      ({
+        ...sendRow(tracking('processing')),
+        type: 'bridged-send',
+        extraInputs: {
+          provider: 'near-intents',
+          destinationAddress: 'SoLaNa',
+          oneClick: tracking('processing'),
+          marketDeposit: marketDepositPayload
+        },
+        ...overrides
+      }) as ITransaction;
+
+    it('extracts valid marketDeposit metadata, ignores restored rows, and validates required fields', () => {
+      expect(marketDepositOf(marketTx())).toEqual(marketDepositPayload);
+      expect(marketDepositOf(marketTx({ restoredFromBackup: true }))).toBeUndefined();
+      expect(marketDepositOf(marketTx({ type: 'send' }))).toBeUndefined();
+      expect(
+        marketDepositOf(
+          marketTx({
+            extraInputs: { marketDeposit: { ...marketDepositPayload, burnerIndex: -1 } }
+          })
+        )
+      ).toBeUndefined();
+      expect(
+        marketDepositOf(
+          marketTx({
+            extraInputs: { marketDeposit: { ...marketDepositPayload, venue: 'spot' } }
+          })
+        )
+      ).toBeUndefined();
+    });
+
+    it('resolves safe venue return paths and blocks deposit self-redirects, cross-venue paths, and injection', () => {
+      expect(resolveMarketDepositReturnPath({ venue: 'perps' })).toBe('/perps');
+      expect(resolveMarketDepositReturnPath({ venue: 'predictions' })).toBe('/predictions');
+      expect(resolveMarketDepositReturnPath({ venue: 'perps', returnPath: '/perps/market/BTC' })).toBe(
+        '/perps/market/BTC'
+      );
+      expect(resolveMarketDepositReturnPath({ venue: 'perps', returnPath: '/perps/deposit' })).toBe('/perps');
+      expect(resolveMarketDepositReturnPath({ venue: 'perps', returnPath: '/predictions/event/1' })).toBe('/perps');
+      expect(resolveMarketDepositReturnPath({ venue: 'predictions', returnPath: '/predictions?foo=bar' })).toBe(
+        '/predictions'
+      );
+      expect(resolveMarketDepositReturnPath({ venue: 'predictions', returnPath: 'https://evil.invalid/perps' })).toBe(
+        '/predictions'
+      );
+    });
+
+    it('prefers Perps and Predictions deposit titles over generic NEAR Intents send titles', () => {
+      expect(getProcessingTitleKey('bridged-send', marketTx())).toBe('transactionTitlePerpsDeposit');
+      expect(
+        getProcessingTitleKey(
+          'bridged-send',
+          marketTx({
+            extraInputs: {
+              provider: 'usdcx',
+              oneClick: tracking('processing'),
+              marketDeposit: { ...marketDepositPayload, venue: 'predictions', rail: 'usdcx-cctp' }
+            }
+          })
+        )
+      ).toBe('transactionTitlePredictionsDeposit');
+    });
+
+    it('computes Bridging and Crediting step states across Miden, bridge, HyperCore, and snapshot sync phases', () => {
+      expect(getMarketDepositStepStates(ITransactionStatus.GeneratingTransaction, undefined, false)).toEqual({
+        bridgingState: 'pending',
+        creditingState: 'pending'
+      });
+      expect(getMarketDepositStepStates(ITransactionStatus.Completed, undefined, false)).toEqual({
+        bridgingState: 'active',
+        creditingState: 'pending'
+      });
+      expect(getMarketDepositStepStates(ITransactionStatus.Completed, undefined, true)).toEqual({
+        bridgingState: 'complete',
+        creditingState: 'complete'
+      });
+      expect(
+        getMarketDepositStepStates(ITransactionStatus.Completed, { status: 'settling' }, false, 'processing')
+      ).toEqual({
+        bridgingState: 'active',
+        creditingState: 'pending'
+      });
+      expect(
+        getMarketDepositStepStates(
+          ITransactionStatus.Completed,
+          { status: 'settling', substage: 'awaiting-hypercore-credit' },
+          false
+        )
+      ).toEqual({
+        bridgingState: 'complete',
+        creditingState: 'active'
+      });
+      expect(
+        getMarketDepositStepStates(
+          ITransactionStatus.Completed,
+          { status: 'settling', substage: 'awaiting-hypercore-sweep' },
+          false
+        )
+      ).toEqual({
+        bridgingState: 'complete',
+        creditingState: 'active'
+      });
+      expect(getMarketDepositStepStates(ITransactionStatus.Completed, { status: 'completed' }, false)).toEqual({
+        bridgingState: 'complete',
+        creditingState: 'active'
+      });
+      expect(getMarketDepositStepStates(ITransactionStatus.Completed, { status: 'completed' }, true)).toEqual({
+        bridgingState: 'complete',
+        creditingState: 'complete'
+      });
+      expect(getMarketDepositStepStates(ITransactionStatus.Completed, { status: 'restored' }, false)).toEqual({
+        bridgingState: 'complete',
+        creditingState: 'active'
+      });
+      expect(getMarketDepositStepStates(ITransactionStatus.Completed, { status: 'restored' }, true)).toEqual({
+        bridgingState: 'complete',
+        creditingState: 'complete'
+      });
+      expect(getMarketDepositStepStates(ITransactionStatus.Completed, { status: 'failed' }, false)).toEqual({
+        bridgingState: 'failed',
+        creditingState: 'pending'
+      });
+      expect(
+        getMarketDepositStepStates(
+          ITransactionStatus.Completed,
+          { status: 'refunded', substage: 'awaiting-hypercore-credit' },
+          false
+        )
+      ).toEqual({
+        bridgingState: 'complete',
+        creditingState: 'failed'
+      });
+    });
+
+    it('formats exact market-deposit USDCx summary pill text with active locale separators', () => {
+      jest
+        .mocked(getNumberSymbols)
+        .mockReturnValue({ decimal: '.', group: ',' } as ReturnType<typeof getNumberSymbols>);
+      expect(formatMarketDepositUsdcx('1000.5')).toBe('1,000.5 USDCx');
+
+      jest
+        .mocked(getNumberSymbols)
+        .mockReturnValue({ decimal: ',', group: '.' } as ReturnType<typeof getNumberSymbols>);
+      expect(formatMarketDepositUsdcx('1000.5')).toBe('1.000,5 USDCx');
+    });
   });
 });
