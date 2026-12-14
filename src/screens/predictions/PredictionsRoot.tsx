@@ -592,7 +592,8 @@ export const PredictionsRoot: FC = () => {
               </div>
 
               <div className="flex flex-col gap-2">
-                <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-caption text-muted tabular-nums">
+                {/* Keep cash, compact positions toggle, and open-orders chip on one 375px row so two market cards sit above the fold. */}
+                <div className="flex flex-wrap items-center gap-x-1 gap-y-1 text-caption text-muted tabular-nums">
                   {!snapshotReady ? (
                     <Skeleton data-testid="predictions-cash-skeleton" className="h-4 w-28 rounded" />
                   ) : (
@@ -617,7 +618,7 @@ export const PredictionsRoot: FC = () => {
                                   fill="currentColor"
                                 />
                               }
-                              className="cursor-pointer border border-hairline group-focus-visible:ring-2 group-focus-visible:ring-accent-predictions"
+                              className="cursor-pointer border border-hairline px-1.5 group-focus-visible:ring-2 group-focus-visible:ring-accent-predictions"
                             >
                               {compactToggleLabel}
                             </Pill>
@@ -638,7 +639,7 @@ export const PredictionsRoot: FC = () => {
                             size="xs"
                             tone="selected"
                             accent="predictions"
-                            className="cursor-pointer group-focus-visible:ring-2 group-focus-visible:ring-accent-predictions"
+                            className="cursor-pointer px-1.5 group-focus-visible:ring-2 group-focus-visible:ring-accent-predictions"
                           >
                             {t('predictionsOpenOrdersChip', { count: openOrders.length })}
                           </Pill>
