@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import test from 'node:test';
 
+import { buildSiteData } from './build-data.mjs';
 import { parseRunnerArgs, spawnWithTimeout } from './run.mjs';
 import * as snapshot from './snapshot.mjs';
 
@@ -344,6 +345,7 @@ test('guardianAccount verifies state commitments against chain tip and fails clo
     assert.equal(bestMatch.account.to_commitment().toHex(), currentTipHex);
     assert.equal(proofCalls, 1);
     assert.deepEqual(mixedFreed, ['stale']);
+    assert.deepEqual(mixedErrors, []);
 
     // 3. Undeployed all-zero chain commitment allows highest nonce to win and frees replaced candidate handle.
     const undeployedErrors = [];
@@ -483,5 +485,145 @@ test('takeSnapshot start phase validates CI_FUNDS_CHAINS before reading publishe
     assert.equal(addressReads, 3);
   } finally {
     await new Promise(resolve => server.close(resolve));
+  }
+});
+
+test('guardianAccount buffers non-fatal operator and proof probe errors so empty vaults update cleanly', async () => {
+  const mock = await MidenClient.createMock();
+  try {
+    const liveWallet = await mock.accounts.create({ storage: 'private', auth: 'ecdsa' });
+    const proofFailWallet = await mock.accounts.create({ storage: 'private', auth: 'ecdsa' });
+    const staleWallet = await mock.accounts.create({ storage: 'private', auth: 'ecdsa' });
+
+    const liveIdHex = liveWallet.id().toString();
+    const proofFailIdHex = proofFailWallet.id().toString();
+    const liveTipHex = liveWallet.to_commitment().toHex();
+    const liveBase64 = Buffer.from(liveWallet.serialize()).toString('base64');
+    const proofFailBase64 = Buffer.from(proofFailWallet.serialize()).toString('base64');
+    const staleBase64 = Buffer.from(staleWallet.serialize()).toString('base64');
+    assert.notEqual(staleWallet.to_commitment().toHex(), liveTipHex);
+
+    const hotKey = `0x${'01'.repeat(32)}`;
+    const handlers = {
+      'offline.example': {
+        lookup() {
+          throw new Error('operator offline');
+        }
+      },
+      'proof-fail.example': {
+        lookup: () => ({ accounts: [{ accountId: proofFailIdHex }] }),
+        getState: () => ({ stateJson: { data: proofFailBase64 } })
+      },
+      'stale.example': {
+        lookup: () => ({ accounts: [{ accountId: liveIdHex }] }),
+        getState: () => ({ stateJson: { data: staleBase64 } })
+      },
+      'live.example': {
+        lookup: () => ({ accounts: [{ accountId: liveIdHex }] }),
+        getState: () => ({ stateJson: { data: liveBase64 } })
+      }
+    };
+    const errors = [];
+    const found = await snapshot.guardianAccount(hotKey, 'TEST_GUARDIAN_KEY_PAIR', 'testnet', errors, {
+      endpoints: [
+        'https://offline.example',
+        'https://proof-fail.example',
+        'https://stale.example',
+        'https://live.example'
+      ],
+      createGuardianClient: endpoint => {
+        const host = new URL(endpoint).host;
+        return {
+          setSigner() {},
+          async lookupAccountByKeyCommitment() {
+            return handlers[host].lookup();
+          },
+          async getState(id) {
+            return handlers[host].getState(id);
+          }
+        };
+      },
+      rpcClient: {
+        async getAccountProof(id) {
+          if (id.toString() === proofFailIdHex) throw new Error('proof rpc down');
+          return { accountCommitment: () => ({ toHex: () => liveTipHex }) };
+        }
+      }
+    });
+
+    assert.equal(found.endpoint, 'live.example');
+    assert.deepEqual(errors, []);
+
+    const balances = await snapshot.midenVaultBalances(found.account, 'mainnet', errors);
+    assert.deepEqual(balances, []);
+    assert.deepEqual(errors, []);
+
+    const prior = buildSiteData(
+      undefined,
+      {
+        schema: snapshot.SNAPSHOT_SCHEMA,
+        phase: 'inventory',
+        takenAt: '2026-12-11T10:00:00Z',
+        run: null,
+        accounts: [
+          {
+            source: 'mainnet-guardian',
+            env: 'E2E_MAINNET_GUARDIAN_KEY_PAIR',
+            network: 'mainnet',
+            label: 'Mainnet Guardian',
+            kind: 'miden',
+            address: 'mm1q',
+            explorer: null,
+            workflows: [],
+            balances: [
+              {
+                chainId: null,
+                chain: 'Miden',
+                symbol: 'MIDEN',
+                asset: '0xfaucet',
+                decimals: 6,
+                amount: '900',
+                usd: null
+              }
+            ],
+            errors: []
+          }
+        ]
+      },
+      [],
+      [],
+      '2026-12-11T10:01:00Z'
+    );
+
+    const updated = buildSiteData(
+      prior,
+      {
+        schema: snapshot.SNAPSHOT_SCHEMA,
+        phase: 'inventory',
+        takenAt: '2026-12-11T11:00:00Z',
+        run: null,
+        accounts: [
+          {
+            source: 'mainnet-guardian',
+            env: 'E2E_MAINNET_GUARDIAN_KEY_PAIR',
+            network: 'mainnet',
+            label: 'Mainnet Guardian',
+            kind: 'miden',
+            address: 'mm1q',
+            explorer: null,
+            workflows: [],
+            balances,
+            errors
+          }
+        ]
+      },
+      [],
+      [],
+      '2026-12-11T11:01:00Z'
+    );
+    assert.deepEqual(updated.inventory.accounts[0].balances, []);
+    assert.deepEqual(updated.inventory.accounts[0].errors, []);
+  } finally {
+    mock.terminate();
   }
 });

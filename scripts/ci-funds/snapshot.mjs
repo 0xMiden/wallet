@@ -463,6 +463,8 @@ export async function guardianAccount(hot, env, network, errors, options = {}) {
     const tipCommitments = new Map();
     /** @type {{ account: Account, nonce: bigint, endpoint: string } | undefined} */
     let best;
+    /** @type {string[]} */
+    const probeErrors = [];
     for (const endpoint of endpoints) {
       const host = new URL(endpoint).host;
       try {
@@ -479,14 +481,14 @@ export async function guardianAccount(hot, env, network, errors, options = {}) {
             try {
               tipCommitment = await readTipCommitment(rpc, account.id(), tipCommitments);
             } catch (error) {
-              errors.push(`Miden proof (${host}): ${publicMessage(error)}`);
+              probeErrors.push(`Miden proof (${host}): ${publicMessage(error)}`);
               continue;
             }
             const accountWord = account.to_commitment();
             const candidateCommitment = bareHex(accountWord.toHex());
             accountWord?.free?.();
             if (tipCommitment !== undefined && candidateCommitment !== tipCommitment) {
-              errors.push(`Guardian ${host}: state commitment does not match chain tip`);
+              probeErrors.push(`Guardian ${host}: state commitment does not match chain tip`);
               continue;
             }
             const nonce = account.nonce().asInt();
@@ -500,10 +502,13 @@ export async function guardianAccount(hot, env, network, errors, options = {}) {
           }
         }
       } catch (error) {
-        errors.push(`Guardian ${host}: ${publicMessage(error)}`);
+        probeErrors.push(`Guardian ${host}: ${publicMessage(error)}`);
       }
     }
-    if (!best) throw new SafeError('no Guardian operator holds the current on-chain account state');
+    if (!best) {
+      errors.push(...probeErrors);
+      throw new SafeError('no Guardian operator holds the current on-chain account state');
+    }
     return best;
   } finally {
     key.free?.();
