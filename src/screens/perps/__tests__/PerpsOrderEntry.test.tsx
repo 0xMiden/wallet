@@ -1657,4 +1657,62 @@ describe('PerpsOrderEntry', () => {
     });
     await waitFor(() => expect(screen.queryByTestId('flow-spinner')).not.toBeInTheDocument());
   });
+
+  it('suppresses post-submit margin warning and keeps liquidation telemetry intact while refreshing and exiting', async () => {
+    let resolveRefresh!: () => void;
+    mockRefreshSnapshot.mockImplementationOnce(
+      () =>
+        new Promise<void>(resolve => {
+          const current = usePerpsStore.getState().burnerSnapshots[0]!;
+          act(() => {
+            usePerpsStore.setState({
+              burnerSnapshots: {
+                0: {
+                  ...current,
+                  withdrawableUsd: '200',
+                  clearinghouse: {
+                    ...current.clearinghouse!,
+                    withdrawable: '200',
+                    marginSummary: {
+                      accountValue: '500',
+                      totalNtlPos: '3000',
+                      totalRawUsd: '500',
+                      totalMarginUsed: '300'
+                    }
+                  }
+                }
+              }
+            });
+          });
+          resolveRefresh = resolve;
+        })
+    );
+
+    render(<PerpsOrderEntry coin="BTC" />);
+    fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.03' } });
+
+    const submit = screen.getByTestId('perps-order-swipe');
+    const risk = within(screen.getByTestId('perps-risk-ribbon'));
+    expect(submit).toBeEnabled();
+    expect(risk.getByRole('progressbar')).toBeInTheDocument();
+    expect(risk.queryByText('unavailable')).not.toBeInTheDocument();
+
+    fireEvent.click(submit, { detail: 0 });
+    await waitFor(() => expect(mockRefreshSnapshot).toHaveBeenCalledTimes(1));
+
+    expect(submit).toHaveAttribute('aria-busy', 'true');
+    expect(screen.queryByText('perpsInsufficientMarginTitle')).not.toBeInTheDocument();
+    expect(risk.getByRole('progressbar')).toBeInTheDocument();
+    expect(risk.queryByText('unavailable')).not.toBeInTheDocument();
+
+    await act(async () => {
+      resolveRefresh();
+    });
+    await waitFor(() => expect(goBack).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(submit).not.toHaveAttribute('aria-busy', 'true'));
+    expect(screen.queryByText('perpsInsufficientMarginTitle')).not.toBeInTheDocument();
+    expect(risk.getByRole('progressbar')).toBeInTheDocument();
+    expect(risk.queryByText('unavailable')).not.toBeInTheDocument();
+    expect(submit).toBeDisabled();
+  });
 });

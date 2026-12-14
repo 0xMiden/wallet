@@ -129,6 +129,7 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
   const [limitCentsInput, setLimitCentsInput] = useState(() => priceToCents(initialPx) ?? '50');
   const [sharesInput, setSharesInput] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [orderSubmitted, setOrderSubmitted] = useState(false);
   const [errorId, setErrorId] = useState<UserErrorId | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const seededLimitKeyRef = useRef<string | null>(null);
@@ -179,6 +180,7 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
   const snapshot = activeBurner ? burnerSnapshots[activeBurner.index] : undefined;
 
   useEffect(() => {
+    setOrderSubmitted(false);
     setErrorId(null);
     setErrorMsg(null);
   }, [accountPublicKey, activeBurnerIndex]);
@@ -327,6 +329,7 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
 
   const minNotionalUsd = predictionsConfig?.minOrderNotionalUsd ?? PREDICTIONS_MIN_ORDER_NOTIONAL_USD;
   const estNotionalUsd = sharesInt * Number(execPxStr);
+  const hidePostSubmitValidation = submitting || orderSubmitted;
   const insufficientSpotUsdc = action === 'buy' && reservationUsd.gt(spotUsdcBalance);
   const insufficientShares = action === 'sell' && sharesInt > availableShares;
   const belowMinNotional = action === 'buy' && sharesInt > 0 && estNotionalUsd < minNotionalUsd;
@@ -466,6 +469,7 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
 
       await refreshSnapshot(activeBurner.index, signal, { force: true }).catch(() => undefined);
       if (!isSubmissionCurrent()) return;
+      setOrderSubmitted(true);
       navigate('/predictions');
     } catch (err) {
       if (isSubmissionCurrent()) {
@@ -750,7 +754,7 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
           })}
         </ErrorLine>
       )}
-      {!invalidLimitPrice && insufficientShares && (
+      {!hidePostSubmitValidation && !invalidLimitPrice && insufficientShares && (
         <ErrorLine errorId="predictionsOrderValidationError">{t('predictionsInsufficientSharesError')}</ErrorLine>
       )}
       {!invalidLimitPrice && !insufficientShares && belowMinNotional && (
@@ -760,44 +764,48 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
       )}
 
       {/* Depth / Insufficient Funds Warnings */}
-      {insufficientSpotUsdc && (
-        <Notice
-          tone="warning"
-          title={t('predictionsInsufficientSpotTitle')}
-          trailing={
-            closeOnly ? undefined : (
-              <Button
-                size="sm"
-                variant={ButtonVariant.Secondary}
-                title={t('predictionsDeposit')}
-                onClick={() => navigate('/predictions/deposit')}
-              />
-            )
-          }
-        >
-          {t('predictionsInsufficientSpotBody', {
-            needed: formatUsdDisplay(reservationUsd, { rounding: 'up' }),
-            available: formatUsdDisplay(spotUsdcBalance, { rounding: 'down' })
-          })}
-        </Notice>
-      )}
+      {!hidePostSubmitValidation && (
+        <>
+          {insufficientSpotUsdc && (
+            <Notice
+              tone="warning"
+              title={t('predictionsInsufficientSpotTitle')}
+              trailing={
+                closeOnly ? undefined : (
+                  <Button
+                    size="sm"
+                    variant={ButtonVariant.Secondary}
+                    title={t('predictionsDeposit')}
+                    onClick={() => navigate('/predictions/deposit')}
+                  />
+                )
+              }
+            >
+              {t('predictionsInsufficientSpotBody', {
+                needed: formatUsdDisplay(reservationUsd, { rounding: 'up' }),
+                available: formatUsdDisplay(spotUsdcBalance, { rounding: 'down' })
+              })}
+            </Notice>
+          )}
 
-      {emptyMarketBook && (
-        <Notice tone="warning" title={t('predictionsEmptyBookTitle')}>
-          {t('predictionsEmptyBookBody')}
-        </Notice>
-      )}
+          {emptyMarketBook && (
+            <Notice tone="warning" title={t('predictionsEmptyBookTitle')}>
+              {t('predictionsEmptyBookBody')}
+            </Notice>
+          )}
 
-      {!insufficientSpotUsdc && sharesInt > 0 && depth.insufficientDepth && relevantLevels.length > 0 && (
-        <Notice tone="warning" title={t('predictionsLowDepthTitle')}>
-          {t('predictionsLowDepthBody', { filled: formatSharesCount(depth.filledShares) })}
-        </Notice>
-      )}
+          {!insufficientSpotUsdc && sharesInt > 0 && depth.insufficientDepth && relevantLevels.length > 0 && (
+            <Notice tone="warning" title={t('predictionsLowDepthTitle')}>
+              {t('predictionsLowDepthBody', { filled: formatSharesCount(depth.filledShares) })}
+            </Notice>
+          )}
 
-      {depth.slippagePct > 3 && !depth.insufficientDepth && (
-        <Notice tone="warning" title={t('predictionsHighSlippageTitle')}>
-          {t('predictionsHighSlippageBody', { pct: depth.slippagePct.toFixed(1) })}
-        </Notice>
+          {depth.slippagePct > 3 && !depth.insufficientDepth && (
+            <Notice tone="warning" title={t('predictionsHighSlippageTitle')}>
+              {t('predictionsHighSlippageBody', { pct: depth.slippagePct.toFixed(1) })}
+            </Notice>
+          )}
+        </>
       )}
 
       {/* Order & Payout Summary */}

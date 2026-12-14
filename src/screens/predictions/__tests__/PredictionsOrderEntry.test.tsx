@@ -1320,9 +1320,9 @@ describe('PredictionsOrderEntry', () => {
     await act(async () => {});
     const desktopSubmit = screen.getByTestId('predictions-order-submit');
     expect(desktopSubmit).toHaveAccessibleName('predictionsBuySide');
-    fireEvent.click(screen.getByRole('button', { name: 'predictionsSell' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'predictionsSell' }));
     expect(desktopSubmit).toHaveAccessibleName('predictionsSellSide');
-    fireEvent.click(screen.getByRole('button', { name: 'predictionsBuy' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'predictionsBuy' }));
 
     fireEvent.change(screen.getByTestId('predictions-shares-input'), { target: { value: '20' } });
     await waitFor(() => expect(desktopSubmit).toBeEnabled());
@@ -1350,9 +1350,9 @@ describe('PredictionsOrderEntry', () => {
     await act(async () => {});
     const mobileSubmit = screen.getByTestId('predictions-order-submit');
     expect(mobileSubmit).toHaveAccessibleName('predictionsSwipeToBuy');
-    fireEvent.click(screen.getByRole('button', { name: 'predictionsSell' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'predictionsSell' }));
     expect(mobileSubmit).toHaveAccessibleName('predictionsSwipeToSell');
-    fireEvent.click(screen.getByRole('button', { name: 'predictionsBuy' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'predictionsBuy' }));
 
     fireEvent.change(screen.getByTestId('predictions-shares-input'), { target: { value: '20' } });
     await waitFor(() => expect(mobileSubmit).toBeEnabled());
@@ -1367,5 +1367,123 @@ describe('PredictionsOrderEntry', () => {
       resolveMobilePlace({ status: 'ok' });
     });
     await waitFor(() => expect(screen.queryByTestId('flow-spinner')).not.toBeInTheDocument());
+  });
+
+  it('suppresses post-submit balance and share warnings while refreshing after a filled order and while exiting', async () => {
+    const updateBurnerSnapshot = (
+      patch: Partial<ReturnType<typeof usePredictionsStore.getState>['burnerSnapshots'][0]>
+    ) => {
+      const current = usePredictionsStore.getState().burnerSnapshots[0]!;
+      act(() => {
+        usePredictionsStore.setState({
+          burnerSnapshots: { 0: { ...current, ...patch } }
+        });
+      });
+    };
+
+    // 1. Buy: post-fill Spot USDC drops below reservation ($14.64 -> $2.94 vs $11.76 order)
+    mockOrderSearch = '?side=0&action=buy&px=0.42';
+    updateBurnerSnapshot({
+      spotUsdcUsd: '14.64',
+      spotBalances: [{ coin: 'USDC', token: 0, total: '14.64', hold: '0' }]
+    });
+    let resolveBuyRefresh!: () => void;
+    mockRefreshSnapshot.mockImplementationOnce(
+      () =>
+        new Promise<void>(resolve => {
+          updateBurnerSnapshot({
+            spotUsdcUsd: '2.94',
+            spotBalances: [{ coin: 'USDC', token: 0, total: '2.94', hold: '0' }]
+          });
+          resolveBuyRefresh = resolve;
+        })
+    );
+
+    const buyView = render(<PredictionsOrderEntry outcomeId={101} />);
+    fireEvent.change(screen.getByTestId('predictions-shares-input'), { target: { value: '28' } });
+    const buySubmit = screen.getByTestId('predictions-order-submit');
+    await waitFor(() => expect(buySubmit).toBeEnabled());
+    fireEvent.click(buySubmit, { detail: 0 });
+    await waitFor(() => expect(mockRefreshSnapshot).toHaveBeenCalledTimes(1));
+
+    expect(buySubmit).toHaveAttribute('aria-busy', 'true');
+    expect(screen.queryByText('predictionsInsufficientSpotTitle')).not.toBeInTheDocument();
+
+    await act(async () => {
+      resolveBuyRefresh();
+    });
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/predictions'));
+    await waitFor(() => expect(buySubmit).not.toHaveAttribute('aria-busy', 'true'));
+    expect(screen.queryByText('predictionsInsufficientSpotTitle')).not.toBeInTheDocument();
+    expect(buySubmit).toBeDisabled();
+    buyView.unmount();
+
+    // 2. Sell: post-fill shares drop to 0 without flashing insufficient-shares validation
+    jest.clearAllMocks();
+    mockOrderSearch = '?side=0&action=sell&px=0.60';
+    let resolveSellRefresh!: () => void;
+    mockRefreshSnapshot.mockImplementationOnce(
+      () =>
+        new Promise<void>(resolve => {
+          updateBurnerSnapshot({ holdings: [] });
+          resolveSellRefresh = resolve;
+        })
+    );
+
+    const sellView = render(<PredictionsOrderEntry outcomeId={101} />);
+    fireEvent.change(screen.getByTestId('predictions-shares-input'), { target: { value: '28' } });
+    const sellSubmit = screen.getByTestId('predictions-order-submit');
+    await waitFor(() => expect(sellSubmit).toBeEnabled());
+    fireEvent.click(sellSubmit, { detail: 0 });
+    await waitFor(() => expect(mockRefreshSnapshot).toHaveBeenCalledTimes(1));
+
+    expect(sellSubmit).toHaveAttribute('aria-busy', 'true');
+    expect(screen.queryByText('predictionsInsufficientSharesError')).not.toBeInTheDocument();
+
+    await act(async () => {
+      resolveSellRefresh();
+    });
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/predictions'));
+    await waitFor(() => expect(sellSubmit).not.toHaveAttribute('aria-busy', 'true'));
+    expect(screen.queryByText('predictionsInsufficientSharesError')).not.toBeInTheDocument();
+    expect(sellSubmit).toBeDisabled();
+    sellView.unmount();
+
+    // 3. Failed order still surfaces insufficient balance once submission settles
+    jest.clearAllMocks();
+    mockOrderSearch = '?side=0&action=buy&px=0.42';
+    updateBurnerSnapshot({
+      spotUsdcUsd: '14.64',
+      spotBalances: [{ coin: 'USDC', token: 0, total: '14.64', hold: '0' }]
+    });
+    let rejectOrder!: (err: Error) => void;
+    mockPlaceOrder.mockImplementationOnce(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          rejectOrder = reject;
+        })
+    );
+
+    render(<PredictionsOrderEntry outcomeId={101} />);
+    fireEvent.change(screen.getByTestId('predictions-shares-input'), { target: { value: '28' } });
+    const failSubmit = screen.getByTestId('predictions-order-submit');
+    await waitFor(() => expect(failSubmit).toBeEnabled());
+    fireEvent.click(failSubmit, { detail: 0 });
+    await waitFor(() => expect(mockPlaceOrder).toHaveBeenCalledTimes(1));
+
+    updateBurnerSnapshot({
+      spotUsdcUsd: '2.94',
+      spotBalances: [{ coin: 'USDC', token: 0, total: '2.94', hold: '0' }]
+    });
+    expect(failSubmit).toHaveAttribute('aria-busy', 'true');
+    expect(screen.queryByText('predictionsInsufficientSpotTitle')).not.toBeInTheDocument();
+
+    await act(async () => {
+      rejectOrder(new Error('network blip'));
+    });
+    await waitFor(() => expect(failSubmit).not.toHaveAttribute('aria-busy', 'true'));
+    expect(screen.getByText('predictionsOrderSubmitFailed')).toBeInTheDocument();
+    expect(screen.getByText('predictionsInsufficientSpotTitle')).toBeInTheDocument();
+    expect(navigate).not.toHaveBeenCalled();
   });
 });
