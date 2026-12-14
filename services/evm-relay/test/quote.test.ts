@@ -220,6 +220,23 @@ describe('POST /v1/quote', () => {
     await expectError(await postQuote(harness, stray), 400, 'target_not_allowed');
   });
 
+  it('applies the call rules to the calls of the request, not to the fee call', async () => {
+    // The rules allow the approval and the bridge call of CALLS, and no other call of USDC.
+    const allowedCalls = [
+      { targets: [USDC], selector: '0x095ea7b3' },
+      { targets: [TARGET], selector: '0xcafe0001' }
+    ];
+    const harness = harnessFor('deduct', relayConfigOf({ '8453': chainEntry({ allowedCalls }) }));
+    // The simulated fee call is a USDC transfer, which no rule allows.
+    expect((await postQuote(harness, quoteBody())).status).toBe(200);
+    const transfer: BatchCall = {
+      to: USDC,
+      value: 0n,
+      data: encodeFunctionData({ abi: erc20Abi, functionName: 'transfer', args: [STRANGER, 1n] })
+    };
+    await expectError(await postQuote(harness, quoteBody({ calls: wire([transfer]) })), 400, 'target_not_allowed');
+  });
+
   it('answers 409 simulation_failed when the calls revert', async () => {
     const harness = harnessFor();
     harness.reader.quote = quoteState({ batchEstimate: null });

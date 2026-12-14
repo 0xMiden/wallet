@@ -47,11 +47,19 @@ export const CALIBUR_PIN = {
 };
 
 /**
+ * The targets of a chain entry that names no call rule: the test bridge and the test USDC. A chain entry needs a target
+ * list or call rules, because the real call rules of the chain (default-call-rules.json) do not allow the test
+ * contracts, and a chain without either relays no call.
+ */
+export const TEST_TARGETS: readonly Hex[] = [TARGET, USDC];
+
+/**
  * A chain entry of RELAY_CONFIG: the native coin priced as ETHUSDT and USDC as a fee token at 1 USD, valid in both gas
- * modes. It has no `allowedTargets` unless `extra` sets it.
+ * modes. It allows the calls to `TEST_TARGETS`, unless `extra` sets `allowedTargets` or `allowedCalls`.
  */
 export function chainEntry(extra: Record<string, unknown> = {}): Record<string, unknown> {
-  return { nativePrice: 'ETHUSDT', feeTokens: { [USDC]: 'usd' }, ...extra };
+  const targets = 'allowedCalls' in extra ? {} : { allowedTargets: [...TEST_TARGETS] };
+  return { nativePrice: 'ETHUSDT', feeTokens: { [USDC]: 'usd' }, ...targets, ...extra };
 }
 
 /**

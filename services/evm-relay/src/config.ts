@@ -3,8 +3,14 @@
 //
 // All chains use one Calibur pin and one fee recipient, at the top of RELAY_CONFIG. The Worker serves each chain that
 // has an `RPC_URL_<chainId>` secret, and no other chain. The optional `chains` object holds only the values that are
-// different on each chain: the price symbol of the native coin, the fee tokens (token addresses) and the allowed
-// targets (contract addresses).
+// different on each chain: the price symbol of the native coin, the fee tokens (token addresses), and the allowed
+// targets (contract addresses) or the allowed calls (call-rules.ts).
+//
+// The default call rules of each known chain are in default-call-rules.json, in the Worker source: Cloudflare refuses a
+// variable of more than 5 KB, and the rules of all chains are more than 20 KB. A served chain that has no call rule
+// and no target list relays no call (fail closed).
+import { parseCallRules, type CallRule } from './call-rules';
+import defaultCallRules from './default-call-rules.json';
 import { notConfigured } from './errors';
 import { isRecord } from './http';
 import { ParseError, address, fail, shape, type Hex } from './parse';
@@ -124,10 +130,17 @@ export interface ChainConfig {
    */
   feeTokens: ReadonlyMap<Hex, PriceSymbol>;
   /**
-   * The addresses that a call of a batch can go to, in config order. Null when any address is allowed: the chain has no
-   * entry, or its entry has no `allowedTargets`.
+   * The addresses that a call of a batch can go to, in config order. Null when the chain's entry has no
+   * `allowedTargets`: then the call rules apply.
    */
   allowedTargets: readonly Hex[] | null;
+  /**
+   * The call rules of the chain: each call of a batch must match one rule (call-rules.ts). They are the `allowedCalls`
+   * of the chain's entry, else the rules of `DEFAULT_CALL_RULES`. Null only when the entry has `allowedTargets`: an
+   * entry has `allowedTargets` or `allowedCalls`, never both. An empty list when the chain has none of the three: no
+   * call matches, so the chain relays no call.
+   */
+  allowedCalls: readonly CallRule[] | null;
 }
 
 export interface RelayConfig {
@@ -219,6 +232,7 @@ interface ChainEntry {
   nativePrice: PriceSymbol | null;
   feeTokens: Map<Hex, PriceSymbol>;
   allowedTargets: Hex[] | null;
+  allowedCalls: CallRule[] | null;
 }
 
 /** A positive decimal chain id that is a safe integer, else null. */
@@ -227,17 +241,56 @@ function chainIdOf(key: string): number | null {
   return CHAIN_ID.test(key) && Number.isSafeInteger(chainId) ? chainId : null;
 }
 
+/** Parse default-call-rules.json: chain id to a non-empty list of call rules. */
+function parseDefaultCallRules(value: Record<string, unknown>): Map<number, readonly CallRule[]> {
+  const rules = new Map<number, readonly CallRule[]>();
+  for (const [key, entry] of Object.entries(value)) {
+    const path = `default-call-rules.json.${key}`;
+    const chainId = chainIdOf(key);
+    if (chainId === null) throw new ConfigError(`${path} must have a positive decimal chain id key.`);
+    const parsed = configured(() => parseCallRules(entry, path));
+    if (parsed === null) throw new ConfigError(`${path} must be a non-empty array.`);
+    rules.set(chainId, parsed);
+  }
+  return rules;
+}
+
+/**
+ * The call rules of each known chain, by chain id: the bridge-in calls to Miden of the wallet-config documents (testnet
+ * and mainnet), and the calls that recover a locked Epoch deposit. The README section "Call rules" gives their source.
+ * The rules relay only a bridge-in to Miden: a call of another feature (for example Hyperliquid funding) is not
+ * allowed. An `allowedCalls` or `allowedTargets` entry of RELAY_CONFIG replaces the rules of its chain.
+ */
+export const DEFAULT_CALL_RULES: ReadonlyMap<number, readonly CallRule[]> = parseDefaultCallRules(defaultCallRules);
+
+/**
+ * The call rules of a served chain (`ChainConfig.allowedCalls`): the `allowedCalls` of its entry, else null when the
+ * entry has `allowedTargets`, else the rules of `DEFAULT_CALL_RULES`, else an empty list (fail closed).
+ */
+function callRulesOf(chainId: number, entry: ChainEntry | undefined): readonly CallRule[] | null {
+  if (entry?.allowedCalls) return entry.allowedCalls;
+  if (entry?.allowedTargets) return null;
+  return DEFAULT_CALL_RULES.get(chainId) ?? [];
+}
+
 function parseChainEntry(key: string, value: unknown): [number, ChainEntry] {
   const path = `RELAY_CONFIG.chains.${key}`;
   const chainId = chainIdOf(key);
   if (chainId === null) fail(path, 'must have a positive decimal chain id key');
-  const fields = shape(value, path, [], ['nativePrice', 'feeTokens', 'allowedTargets']);
+  const fields = shape(value, path, [], ['nativePrice', 'feeTokens', 'allowedTargets', 'allowedCalls']);
+  const allowedTargets = parseTargets(fields.allowedTargets, `${path}.allowedTargets`);
+  const allowedCalls = parseCallRules(fields.allowedCalls, `${path}.allowedCalls`);
+  // The call rules name their targets, so a second target list can only contradict them.
+  if (allowedTargets !== null && allowedCalls !== null) {
+    fail(`${path}.allowedCalls`, 'must not be set together with allowedTargets');
+  }
   return [
     chainId,
     {
       nativePrice: fields.nativePrice === undefined ? null : priceSymbol(fields.nativePrice, `${path}.nativePrice`),
       feeTokens: parseFeeTokens(fields.feeTokens, `${path}.feeTokens`),
-      allowedTargets: parseTargets(fields.allowedTargets, `${path}.allowedTargets`)
+      allowedTargets,
+      allowedCalls
     }
   ];
 }
@@ -307,9 +360,10 @@ export interface ParsedRelayConfig {
 
 /**
  * Parse `RELAY_CONFIG` for the served chains `chainIds`. Each served chain gets the one Calibur pin and the one fee
- * recipient, and the native price, the fee tokens and the allowed targets of its `chains` entry. A served chain
- * without an entry gets the native price of `DEFAULT_NATIVE_PRICES` (none for a chain that the table does not have),
- * the fee tokens of `DEFAULT_FEE_TOKENS` and no target list. In `deduct` mode each served chain needs a native price:
+ * recipient, and the native price, the fee tokens, the allowed targets and the allowed calls of its `chains` entry. A
+ * served chain without an entry gets the native price of `DEFAULT_NATIVE_PRICES` (none for a chain that the table does
+ * not have), the fee tokens of `DEFAULT_FEE_TOKENS`, no target list and the call rules of `DEFAULT_CALL_RULES` (none for
+ * a chain that the table does not have: that chain relays no call). In `deduct` mode each served chain needs a native price:
  * a chain that is not in the table needs an entry with `nativePrice`. The parse checks an entry of a chain that is not
  * served, but does not keep it: that chain is not supported.
  *
@@ -352,7 +406,8 @@ export function parseRelayConfig(
         feeRecipient,
         nativePrice,
         feeTokens: feeTokensOf(chainId, entry?.feeTokens),
-        allowedTargets: entry?.allowedTargets ?? null
+        allowedTargets: entry?.allowedTargets ?? null,
+        allowedCalls: callRulesOf(chainId, entry)
       });
     }
     return { calibur, feeRecipient, chains };
