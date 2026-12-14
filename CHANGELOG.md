@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.19.4 (TBD)
+## 1.19.4 (2026-12-14)
 
 - [CHANGE][ci] Publish a CI funds page at /ci-funds/ on GitHub Pages: the balances of the testnet and mainnet CI addresses, derived from the repository secrets by the Pages workflow, and the balance change of each run of the USDCx workflows.
 - [FIX][all] Sync the notification badge when alerts are read, marked all read, or cleared in the inbox.
