@@ -1700,7 +1700,7 @@ describe('MidenClientInterface', () => {
     ['a private order', 'private', 0],
     ['a public order', 'public', 1],
     ['a row without a type', undefined, 1]
-  ])('builds %s note with a public payback', async (_label, noteType, orderType) => {
+  ])('builds %s note with a matching payback', async (_label, noteType, orderType) => {
     const staged = stagedExecuteRequest();
     // The built request names one readable PSWAP note: a private order is refused before its execute without one.
     const readableOrderNote = {
@@ -1748,7 +1748,7 @@ describe('MidenClientInterface', () => {
       expect.anything(),
       20n,
       orderType,
-      1
+      orderType
     );
   });
 
