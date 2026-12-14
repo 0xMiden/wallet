@@ -1335,4 +1335,222 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
     });
     expect(navigate).not.toHaveBeenCalled();
   });
+
+  it('prevents PerpsWithdraw double-submit and skips post-unmount goBack across transfer and refresh', async () => {
+    mockHasHardwareProtector = true;
+    let resolveFirst!: (res: unknown) => void;
+    mockAdapter.executeWithdraw.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolveFirst = resolve;
+        })
+    );
+    const firstView = render(<PerpsWithdraw />);
+    fireEvent.change(screen.getByTestId('perps-withdraw-amount'), { target: { value: '25' } });
+    const submitBtn = screen.getByTestId('perps-withdraw-submit');
+    await waitFor(() => expect(submitBtn).toBeEnabled());
+    mockRefreshSnapshot.mockClear();
+
+    await act(async () => {
+      submitBtn.click();
+      submitBtn.click();
+    });
+    expect(mockAdapter.executeWithdraw).toHaveBeenCalledTimes(1);
+
+    firstView.unmount();
+    await act(async () => {
+      resolveFirst({ transfer: { id: 'wd-1' } });
+    });
+    expect(mockRefreshSnapshot).not.toHaveBeenCalled();
+    expect(goBack).not.toHaveBeenCalled();
+
+    let resolveRefresh!: () => void;
+    const refreshView = render(<PerpsWithdraw />);
+    fireEvent.change(screen.getByTestId('perps-withdraw-amount'), { target: { value: '25' } });
+    await waitFor(() => expect(screen.getByTestId('perps-withdraw-submit')).toBeEnabled());
+    mockRefreshSnapshot.mockClear();
+    mockAdapter.executeWithdraw.mockResolvedValueOnce({ transfer: { id: 'wd-refresh' } });
+    mockRefreshSnapshot.mockImplementationOnce(
+      () =>
+        new Promise<void>(resolve => {
+          resolveRefresh = resolve;
+        })
+    );
+    fireEvent.click(screen.getByTestId('perps-withdraw-submit'));
+    await waitFor(() => expect(mockRefreshSnapshot).toHaveBeenCalledTimes(1));
+    refreshView.unmount();
+    await act(async () => {
+      resolveRefresh();
+    });
+    expect(goBack).not.toHaveBeenCalled();
+  });
+
+  it('ignores PerpsWithdraw success after account switch', async () => {
+    mockHasHardwareProtector = true;
+    let resolveSwitch!: (res: unknown) => void;
+    mockAdapter.executeWithdraw.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolveSwitch = resolve;
+        })
+    );
+    const switchView = render(<PerpsWithdraw />);
+    fireEvent.change(screen.getByTestId('perps-withdraw-amount'), { target: { value: '25' } });
+    await waitFor(() => expect(screen.getByTestId('perps-withdraw-submit')).toBeEnabled());
+    mockRefreshSnapshot.mockClear();
+    fireEvent.click(screen.getByTestId('perps-withdraw-submit'));
+    expect(mockAdapter.executeWithdraw).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      setAccount('mid1acct_other');
+      switchView.rerender(<PerpsWithdraw />);
+    });
+    await act(async () => {
+      resolveSwitch({ transfer: { id: 'wd-switched' } });
+    });
+    expect(mockRefreshSnapshot).not.toHaveBeenCalled();
+    expect(goBack).not.toHaveBeenCalled();
+  });
+
+  it('ignores PerpsWithdraw failure after account switch and resets auth sheet on account switch', async () => {
+    mockHasHardwareProtector = true;
+    let rejectSwitch!: (err: Error) => void;
+    mockAdapter.executeWithdraw.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectSwitch = reject;
+        })
+    );
+    const switchView = render(<PerpsWithdraw />);
+    fireEvent.change(screen.getByTestId('perps-withdraw-amount'), { target: { value: '25' } });
+    await waitFor(() => expect(screen.getByTestId('perps-withdraw-submit')).toBeEnabled());
+    fireEvent.click(screen.getByTestId('perps-withdraw-submit'));
+    expect(mockAdapter.executeWithdraw).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      setAccount('mid1acct_other');
+      switchView.rerender(<PerpsWithdraw />);
+    });
+    await act(async () => {
+      rejectSwitch(new Error('old account withdraw failed'));
+    });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    // Switching back to the original account must not transiently flash an error before effects flush.
+    const alertElements: Element[] = [];
+    const observer = new MutationObserver(() => {});
+    observer.observe(switchView.container, { childList: true, subtree: true });
+    act(() => {
+      setAccount('mid1acct');
+      switchView.rerender(<PerpsWithdraw />);
+    });
+    for (const record of observer.takeRecords()) {
+      for (const node of Array.from(record.addedNodes)) {
+        if (node instanceof Element) {
+          if (node.getAttribute('role') === 'alert') alertElements.push(node);
+          alertElements.push(...Array.from(node.querySelectorAll('[role="alert"]')));
+        }
+      }
+    }
+    observer.disconnect();
+    expect(alertElements).toHaveLength(0);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('resets submittingRef in finally so a subsequent withdraw succeeds after failure', async () => {
+    mockHasHardwareProtector = true;
+    render(<PerpsWithdraw />);
+    fireEvent.change(screen.getByTestId('perps-withdraw-amount'), { target: { value: '25' } });
+    const submitBtn = screen.getByTestId('perps-withdraw-submit');
+    await waitFor(() => expect(submitBtn).toBeEnabled());
+
+    mockAdapter.executeWithdraw.mockRejectedValueOnce(new Error('transient'));
+    fireEvent.click(submitBtn);
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('perpsWithdrawFailed'));
+
+    mockAdapter.executeWithdraw.mockResolvedValueOnce({ transfer: { id: 'wd-retry' } });
+    await waitFor(() => expect(submitBtn).toBeEnabled());
+    fireEvent.click(submitBtn);
+    await waitFor(() => expect(mockAdapter.executeWithdraw).toHaveBeenCalledTimes(2));
+  });
+
+  it('keeps PerpsWithdraw auth sheet open while submitting and closes when account switches', async () => {
+    mockHasHardwareProtector = false;
+    let rejectSheetWd!: (err: Error) => void;
+    mockAdapter.executeWithdraw.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectSheetWd = reject;
+        })
+    );
+    const sheetView = render(<PerpsWithdraw />);
+    fireEvent.change(screen.getByTestId('perps-withdraw-amount'), { target: { value: '25' } });
+    await waitFor(() => expect(screen.getByTestId('perps-withdraw-submit')).toBeEnabled());
+    fireEvent.click(screen.getByTestId('perps-withdraw-submit'));
+
+    const passwordInput = await screen.findByTestId('perps-withdraw-password');
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveAttribute('data-state', 'open');
+    fireEvent.change(passwordInput, { target: { value: 'secret-pw' } });
+    fireEvent.click(screen.getByTestId('perps-withdraw-auth-confirm'));
+    await waitFor(() => expect(mockAdapter.executeWithdraw).toHaveBeenCalledTimes(1));
+
+    act(() => {
+      const snap0 = usePerpsStore.getState().burnerSnapshots[0]!;
+      usePerpsStore.setState({
+        burnerSnapshots: {
+          ...usePerpsStore.getState().burnerSnapshots,
+          0: { ...snap0, withdrawableUsd: '1' }
+        }
+      });
+    });
+    expect(dialog).toHaveAttribute('data-state', 'open');
+
+    await act(async () => {
+      rejectSheetWd(new Error('late reject'));
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent('perpsWithdrawFailed');
+
+    act(() => {
+      const snap0 = usePerpsStore.getState().burnerSnapshots[0]!;
+      usePerpsStore.setState({
+        burnerSnapshots: {
+          ...usePerpsStore.getState().burnerSnapshots,
+          0: { ...snap0, withdrawableUsd: '100' }
+        }
+      });
+    });
+    fireEvent.click(screen.getByTestId('perps-withdraw-submit'));
+    await waitFor(() => expect(dialog).toHaveAttribute('data-state', 'open'));
+    act(() => {
+      setAccount('mid1acct_third');
+      sheetView.rerender(<PerpsWithdraw />);
+    });
+    await waitFor(() => expect(dialog).toHaveAttribute('data-state', 'closed'));
+
+    // Switching back to the original account does not reopen the stale sheet or stale error.
+    act(() => {
+      setAccount('mid1acct');
+      usePerpsStore.setState({
+        burnerSnapshots: {
+          ...usePerpsStore.getState().burnerSnapshots,
+          0: {
+            burnerIndex: 0,
+            address: '0x1111111111111111111111111111111111111111',
+            userRole: 'user',
+            activated: true,
+            accountValueUsd: '100',
+            withdrawableUsd: '100',
+            spotUsdcUsd: '15',
+            clearinghouse: null,
+            openOrders: [],
+            updatedAt: 1
+          }
+        }
+      });
+      sheetView.rerender(<PerpsWithdraw />);
+    });
+    expect(dialog).toHaveAttribute('data-state', 'closed');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
 });

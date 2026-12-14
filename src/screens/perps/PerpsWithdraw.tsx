@@ -1,4 +1,4 @@
-import React, { FC, useMemo, useState } from 'react';
+import React, { FC, useEffect, useMemo, useRef, useState } from 'react';
 
 import BigNumber from 'bignumber.js';
 import { useTranslation } from 'react-i18next';
@@ -50,6 +50,22 @@ export const PerpsWithdraw: FC = () => {
   const [submitting, setSubmitting] = useState(false);
   const [transferringSpot, setTransferringSpot] = useState(false);
   const [authRequestKey, setAuthRequestKey] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+  const submittingRef = useRef(false);
+  const accountPublicKeyRef = useRef(accountPublicKey);
+  accountPublicKeyRef.current = accountPublicKey;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    setAuthRequestKey(null);
+    setSubmitError(null);
+  }, [accountPublicKey]);
 
   const adapters = useMemo(
     () => (exchangeClient && infoClient ? buildDefaultPerpsFundingAdapters({ exchangeClient, infoClient }) : []),
@@ -122,7 +138,7 @@ export const PerpsWithdraw: FC = () => {
     !belowMin &&
     hasHardwareProtector !== null &&
     fundingGate === 'ready';
-  const authOpen = authRequestKey !== null && authRequestKey === requestKey && withdrawReady;
+  const authOpen = authRequestKey !== null && authRequestKey === requestKey && (withdrawReady || submitting);
   if (authRequestKey !== null && !authOpen) {
     setAuthRequestKey(null);
   }
@@ -130,7 +146,10 @@ export const PerpsWithdraw: FC = () => {
   const activeSubmitError = submitError && submitError.key === requestKey ? submitError.message : null;
 
   const executeWithdrawWithAuth = async (auth: WalletUnlockAuthResult = {}) => {
-    if (!withdrawReady || submitting) return;
+    if (!withdrawReady || !adapter || !activeBurner || submitting || submittingRef.current) return;
+    const capturedAccountKey = accountPublicKey;
+    const capturedBurnerIndex = activeBurner.index;
+    submittingRef.current = true;
     setSubmitting(true);
     setSubmitError(null);
     try {
@@ -146,13 +165,19 @@ export const PerpsWithdraw: FC = () => {
           ...(auth.platformCredential !== undefined ? { platformCredential: auth.platformCredential } : {})
         })
       );
+      if (!mountedRef.current || accountPublicKeyRef.current !== capturedAccountKey) return;
       setAuthRequestKey(null);
-      await refreshSnapshot(activeBurner.index);
+      await refreshSnapshot(capturedBurnerIndex);
+      if (!mountedRef.current || accountPublicKeyRef.current !== capturedAccountKey) return;
       goBack();
     } catch {
+      if (!mountedRef.current || accountPublicKeyRef.current !== capturedAccountKey) return;
       setSubmitError({ key: requestKey, message: t('perpsWithdrawFailed') });
     } finally {
-      setSubmitting(false);
+      submittingRef.current = false;
+      if (mountedRef.current) {
+        setSubmitting(false);
+      }
     }
   };
 
