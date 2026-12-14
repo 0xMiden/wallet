@@ -1,4 +1,4 @@
-import React, { FC, useEffect, useMemo, useRef, useState } from 'react';
+import React, { FC, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import classNames from 'clsx';
 import { useTranslation } from 'react-i18next';
@@ -222,6 +222,8 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
   const { signTransaction } = useMidenContext();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const submittingRef = useRef(false);
+  const mountedRef = useRef(false);
+  const activeAttemptRef = useRef<{ controller: AbortController; rowCommitted: boolean } | null>(null);
   const [submitError, setSubmitError] = useState<{
     message: string;
     id: UserErrorId;
@@ -288,15 +290,54 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
     quote
   };
 
+  const cancelActiveAttempt = useCallback(() => {
+    const active = activeAttemptRef.current;
+    if (!active) return;
+    activeAttemptRef.current = null;
+    if (!active.rowCommitted) {
+      active.controller.abort();
+    }
+    submittingRef.current = false;
+    if (mountedRef.current) {
+      setIsSubmitting(false);
+    }
+  }, []);
+
+  const isAttemptActive = (attempt: { controller: AbortController; rowCommitted: boolean }): boolean =>
+    mountedRef.current && activeAttemptRef.current === attempt && !attempt.controller.signal.aborted;
+
+  const beginAttempt = () => {
+    const attempt = { controller: new AbortController(), rowCommitted: false };
+    activeAttemptRef.current = attempt;
+    submittingRef.current = true;
+    setIsSubmitting(true);
+    setSubmitError(null);
+    return attempt;
+  };
+
+  const finishAttempt = (attempt: { controller: AbortController; rowCommitted: boolean }) => {
+    if (activeAttemptRef.current !== attempt) return;
+    activeAttemptRef.current = null;
+    submittingRef.current = false;
+    if (mountedRef.current) {
+      setIsSubmitting(false);
+    }
+  };
+
   // Reaching review, and owning the terminal outcome. The amount screen began
   // this flow and deliberately does not settle it on handoff, so every exit from
   // here settles: leaving is abandonment at review, and the submit below reports
   // its own outcome and clears the handle first.
   useEffect(() => {
+    mountedRef.current = true;
     enterRouteFlow('earn');
     reportRouteFlowStep('earn', 'review');
-    return () => settleRouteFlow('earn', flow => flow.cancel());
-  }, []);
+    return () => {
+      mountedRef.current = false;
+      cancelActiveAttempt();
+      settleRouteFlow('earn', flow => flow.cancel());
+    };
+  }, [cancelActiveAttempt]);
 
   const matchesLiveIdentityAndTarget = (snapshot: ReviewSnapshot): boolean => {
     const live = liveContextRef.current;
@@ -329,9 +370,12 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
   // / `deserializeInternalError` (`lib/intercom/helpers.ts`) carry only `code` and, for this error, `symbol`
   // - so the unpriced challenge reads the account's current revision fresh, the same value
   // `authorizationMatches` re-reads server-side at redemption.
-  const openUnpricedChallenge = async (snapshot: ReviewSnapshot): Promise<boolean> => {
+  const openUnpricedChallenge = async (
+    snapshot: ReviewSnapshot,
+    attempt: { controller: AbortController; rowCommitted: boolean }
+  ): Promise<boolean> => {
     const configuration = await readSpendingLimit(snapshot.senderPublicKey);
-    if (configuration === undefined || !matchesLiveSnapshot(snapshot)) return false;
+    if (!isAttemptActive(attempt) || configuration === undefined || !matchesLiveSnapshot(snapshot)) return false;
     setSpendingLimitChallenge({
       unpriced: {
         accountId: snapshot.senderPublicKey,
@@ -344,6 +388,7 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
   };
 
   const runOpenPosition = async (snapshot: ReviewSnapshot, authorization?: SpendingLimitAuthorization) => {
+    if (!mountedRef.current) return;
     const live = liveContextRef.current;
     if (authorization !== undefined && authorization.accountId !== live.account.publicKey) {
       setSpendingLimitChallenge(undefined);
@@ -358,9 +403,7 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
       setSpendingLimitChallenge(undefined);
       return;
     }
-    submittingRef.current = true;
-    setIsSubmitting(true);
-    setSubmitError(null);
+    const attempt = beginAttempt();
     // A previous attempt that failed settled its flow errored and the user is
     // still on this screen, so a retry needs a flow of its own. Otherwise the
     // second attempt reports nothing at all and a deposit that failed once and
@@ -378,15 +421,19 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
         senderPublicKey: snapshot.senderPublicKey,
         deps: { signTransaction, guardianProvider: zustandProvider },
         onRowCreated: txId => {
+          if (!isAttemptActive(attempt)) return;
+          attempt.rowCommitted = true;
           // A position row exists, which is what "the user deposited" means
           // here. Settled before navigating, since that unmounts this screen.
           settleRouteFlow('earn', flow => flow.complete());
           navigate(`/generating-transaction-full/${encodeURIComponent(txId)}`);
         },
         spendingLimitAuthorization: authorization,
-        review: snapshot.reviewedQuote
+        review: snapshot.reviewedQuote,
+        signal: attempt.controller.signal
       });
     } catch (e) {
+      if (!isAttemptActive(attempt)) return;
       if (e instanceof EarnDepositReviewChangedError) {
         // Nothing was submitted. A new quote replaces the one the user reviewed, and they confirm again.
         settleRouteFlow('earn', flow => flow.fail(classifyError(e)));
@@ -416,12 +463,13 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
       // `finally` already releases `isSubmitting` either way, but without this it does so
       // silently, with no error shown for what actually failed.
       try {
-        if (isSpendingLimitPriceUnavailable(e) && (await openUnpricedChallenge(snapshot))) {
+        if (isSpendingLimitPriceUnavailable(e) && (await openUnpricedChallenge(snapshot, attempt))) {
           return;
         }
       } catch (challengeError) {
         console.error(challengeError);
       }
+      if (!isAttemptActive(attempt)) return;
       settleRouteFlow('earn', flow => flow.fail(classifyError(e)));
       if (!matchesLiveIdentityAndTarget(snapshot)) return;
       setSubmitError(
@@ -430,12 +478,17 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
           : { message: t('earnFailedToOpenPosition'), id: 'earnFailedToOpenPosition' }
       );
     } finally {
-      submittingRef.current = false;
-      setIsSubmitting(false);
+      finishAttempt(attempt);
     }
   };
   const runOpenPositionRef = useRef(runOpenPosition);
   runOpenPositionRef.current = runOpenPosition;
+
+  const handleBack = useCallback(() => {
+    cancelActiveAttempt();
+    setSpendingLimitChallenge(undefined);
+    goBack();
+  }, [cancelActiveAttempt]);
 
   // `Button` fires the tap haptic itself; calling it here too would buzz twice.
   const handleOpenPosition = async () => {
@@ -468,13 +521,11 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
       evmAddress: account.evmAddress,
       targetKey
     };
-    submittingRef.current = true;
-    setIsSubmitting(true);
-    setSubmitError(null);
+    const attempt = beginAttempt();
     try {
       const spends = [{ faucetId: snapshot.faucetId, amount: snapshot.amountBaseUnits }];
       const assessment = await assessSpendingLimit(snapshot.senderPublicKey, spends);
-      if (abortIfSnapshotStale(snapshot)) return;
+      if (!isAttemptActive(attempt) || abortIfSnapshotStale(snapshot)) return;
       if (assessment !== undefined && assessment.breach !== undefined) {
         // Same as the submit catch: a mismatched assessment is not this deposit's challenge.
         if (assessment.accountId === snapshot.senderPublicKey) {
@@ -482,30 +533,30 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
         }
         return;
       }
-      if (!(await confirmSensitiveAction(t('confirmEarnDepositReason'), probeHardwareProtector))) {
+      const confirmed = await confirmSensitiveAction(t('confirmEarnDepositReason'), probeHardwareProtector);
+      if (!confirmed || !isAttemptActive(attempt)) {
         return;
       }
       if (abortIfSnapshotStale(snapshot)) return;
       await runOpenPositionRef.current(snapshot);
     } catch (error) {
-      if (!matchesLiveIdentityAndTarget(snapshot)) return;
+      if (!isAttemptActive(attempt) || !matchesLiveIdentityAndTarget(snapshot)) return;
       // See `runOpenPosition`: guard against `openUnpricedChallenge` itself throwing, or a
       // storage read failure here leaves the CTA disabled forever with no visible error.
       let opened = false;
       try {
-        opened = isSpendingLimitPriceUnavailable(error) && (await openUnpricedChallenge(snapshot));
+        opened = isSpendingLimitPriceUnavailable(error) && (await openUnpricedChallenge(snapshot, attempt));
       } catch (challengeError) {
         console.error(challengeError);
       }
-      if (opened || !matchesLiveIdentityAndTarget(snapshot)) return;
+      if (opened || !isAttemptActive(attempt) || !matchesLiveIdentityAndTarget(snapshot)) return;
       setSubmitError(
         error instanceof Error
           ? { message: error.message, id: 'raw_earn_deposit_submit_failed', origin: 'preflight' }
           : { message: t('earnFailedToOpenPosition'), id: 'earnFailedToOpenPosition' }
       );
     } finally {
-      submittingRef.current = false;
-      setIsSubmitting(false);
+      finishAttempt(attempt);
     }
   };
 
@@ -538,7 +589,7 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
         showCommandSubject
         title={found ? earnSubjectTitle(found) : t('earnDeposit')}
         subtitle={found && <EarnSubjectSubtitle subject={found} />}
-        onBack={goBack}
+        onBack={handleBack}
         formId="earn-deposit-review-form"
         onSubmit={event => {
           event.preventDefault();

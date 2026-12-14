@@ -965,6 +965,52 @@ describe('transactions utilities', () => {
         expect(mockQueueOutgoingTransaction).not.toHaveBeenCalled();
       }
     );
+
+    it('rejects an aborted Earn deposit before queue insertion and guards beforeInsert when signal is passed', async () => {
+      const preAborted = new AbortController();
+      preAborted.abort();
+      await expect(
+        initiateEarnDepositTransaction(
+          'account-a',
+          10n,
+          '0xrecipient',
+          'market-a',
+          'faucet-a',
+          { recipientId: 'account-b', noteType: NoteTypeEnum.Public, recallBlocks: 10 },
+          true,
+          new Uint8Array([1, 2, 3]),
+          '0xbuilt',
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          preAborted.signal
+        )
+      ).rejects.toMatchObject({ name: 'AbortError' });
+      expect(mockQueueOutgoingTransaction).not.toHaveBeenCalled();
+
+      const liveController = new AbortController();
+      await initiateEarnDepositTransaction(
+        'account-a',
+        10n,
+        '0xrecipient',
+        'market-a',
+        'faucet-a',
+        { recipientId: 'account-b', noteType: NoteTypeEnum.Public, recallBlocks: 10 },
+        true,
+        new Uint8Array([1, 2, 3]),
+        '0xbuilt',
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        liveController.signal
+      );
+      const beforeInsert = mockQueueOutgoingTransaction.mock.calls.at(-1)?.[4];
+      expect(typeof beforeInsert).toBe('function');
+      liveController.abort();
+      await expect(beforeInsert?.()).rejects.toMatchObject({ name: 'AbortError' });
+    });
   });
 
   // The consume dedup reads the account's note-holding rows (`getNoteHoldingTransactions`) before its per-note

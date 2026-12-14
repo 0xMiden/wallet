@@ -8,6 +8,7 @@ import * as Repo from 'lib/miden/repo';
 import { type SpendingLimitAuthorization, spendingLimitAssessmentFromError } from 'lib/miden/spending-limits/types';
 import { NoteTypeEnum } from 'lib/miden/types';
 import { isExtension } from 'lib/platform';
+import { awaitWithAbort, isAbortError, throwIfAborted } from 'lib/shared/abort';
 
 import { buildEpochCollateralRequestBytes } from './collateral-note';
 import { ifHextoBech32, type BridgeNoteDeps } from './miden-note';
@@ -36,6 +37,8 @@ export interface CreateEarnP2IDENoteArgs {
   protocol?: '1delta' | 'dummy-lending';
   /** Chain of the Earn market the deposit opens. */
   chainId?: number;
+  /** Pre-row cancellation signal. Disarmed once `initiateEarnDepositTransaction` persists the row. */
+  signal?: AbortSignal;
 }
 
 /**
@@ -71,18 +74,25 @@ export async function createEarnP2IDENote(
     marketUid,
     deps,
     onRowCreated,
-    spendingLimitAuthorization
+    spendingLimitAuthorization,
+    signal
   } = args;
+  let rowCreated = false;
   try {
+    throwIfAborted(signal);
     console.log('[epoch] creating earn note with', { senderAccountId, faucetId, amount, allocatorId, recallBlocks });
-    const { requestBytes, noteId: builtNoteId } = await buildEpochCollateralRequestBytes({
-      senderAccountId,
-      allocatorId,
-      faucetId,
-      amount: BigInt(amount),
-      recallBlocks,
-      bindingAttachmentFelts
-    });
+    const { requestBytes, noteId: builtNoteId } = await awaitWithAbort(
+      buildEpochCollateralRequestBytes({
+        senderAccountId,
+        allocatorId,
+        faucetId,
+        amount: BigInt(amount),
+        recallBlocks,
+        bindingAttachmentFelts,
+        signal
+      }),
+      signal
+    );
     const txId = await initiateEarnDepositTransaction(
       ifHextoBech32(senderAccountId),
       BigInt(amount),
@@ -102,10 +112,12 @@ export async function createEarnP2IDENote(
       spendingLimitAuthorization,
       args.allocatorUrl,
       args.protocol,
-      args.chainId
+      args.chainId,
+      signal
     );
 
-    // Row exists now (Queued) - let the caller navigate before we block on proving.
+    // Row exists now (Queued) - disarm pre-row cancellation and let the caller navigate before proving.
+    rowCreated = true;
     onRowCreated?.(txId);
 
     if (isExtension()) {
@@ -129,6 +141,7 @@ export async function createEarnP2IDENote(
     console.log('[epoch] earn note created', { noteId, txHash: result.txHash });
     return { success: true, noteId, txId };
   } catch (err) {
+    if (!rowCreated && isAbortError(err)) throw err;
     if (spendingLimitAssessmentFromError(err) !== undefined) throw err;
     console.error('[epoch] createEarnP2IDENote threw', err);
     return { success: false };

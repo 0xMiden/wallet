@@ -20,6 +20,7 @@ import {
   getEvmChainId,
   selectEpochAllocator
 } from 'lib/remote-config/values';
+import { awaitWithAbort, isAbortError, throwIfAborted, toAbortError } from 'lib/shared/abort';
 
 import { normalizeMidenIdToHex } from './bridge';
 import { getCurrentMidenBlock, MIDEN_MIN_RECLAIM_BLOCKS, MIDEN_RECLAIM_BUFFER_BLOCKS } from './chain';
@@ -123,17 +124,22 @@ export function buildEarnTaskDataParams(params: EarnIntentParams) {
 export async function getEarnQuote(
   sdk: EpochIntentSDK,
   params: EarnIntentParams,
-  sponsorAddress: `0x${string}`
+  sponsorAddress: `0x${string}`,
+  signal?: AbortSignal
 ): Promise<EarnQuote> {
+  throwIfAborted(signal);
   const taskDataParams = buildEarnTaskDataParams(params);
-  const { taskTypeString, intentData } = await sdk.getTaskData(taskDataParams);
+  const { taskTypeString, intentData } = await awaitWithAbort(sdk.getTaskData(taskDataParams), signal);
 
-  const quoteResult = await sdk.getIntentQuote({
-    sponsorAddress,
-    taskTypeString,
-    intentData,
-    isNative: false
-  });
+  const quoteResult = await awaitWithAbort(
+    sdk.getIntentQuote({
+      sponsorAddress,
+      taskTypeString,
+      intentData,
+      isNative: false
+    }),
+    signal
+  );
   if (!quoteResult.success) {
     throw new Error(quoteResult.error ?? 'Quote failed');
   }
@@ -192,7 +198,8 @@ interface EarnDepositTarget {
   senderPublicKey: string;
 }
 
-async function prepareEarnDeposit(target: EarnDepositTarget, minTokenOut: string) {
+async function prepareEarnDeposit(target: EarnDepositTarget, minTokenOut: string, signal?: AbortSignal) {
+  throwIfAborted(signal);
   if (target.amount <= 0n) {
     throw new Error('Deposit amount must be greater than zero.');
   }
@@ -204,8 +211,8 @@ async function prepareEarnDeposit(target: EarnDepositTarget, minTokenOut: string
     throw new BridgeConfigUnavailableError('epoch.allocatorUrl');
   }
   const evmRecipient = target.evmAddress;
-  const sdk = await getEpochReadOnlySdk(evmRecipient, allocator.allocatorUrl);
-  const currentBlock = await getCurrentMidenBlock();
+  const sdk = await awaitWithAbort(getEpochReadOnlySdk(evmRecipient, allocator.allocatorUrl), signal);
+  const currentBlock = await awaitWithAbort(getCurrentMidenBlock(), signal);
   const params: EarnIntentParams = {
     midenSourceAccount: target.senderPublicKey,
     midenFaucetId: target.collateral.faucetId,
@@ -267,8 +274,11 @@ export async function buildEarnIntent(
      * on a missing `intentNonce`). Errors are the callback's responsibility.
      */
     persistIntentNonce?: (intentNonce: string) => Promise<void>;
+    /** Pre-row cancellation signal. */
+    signal?: AbortSignal;
   }
 ): Promise<IntentResult> {
+  throwIfAborted(params.signal);
   const midenFaucetHex = normalizeMidenIdToHex(params.midenFaucetId);
   const midenSourceHex = normalizeMidenIdToHex(params.midenSourceAccount);
 
@@ -280,21 +290,24 @@ export async function buildEarnIntent(
     ({ taskTypeString, intentData, quoteResult } = params.preFetchedQuote);
   } else {
     const taskDataParams = buildEarnTaskDataParams(params);
-    ({ taskTypeString, intentData } = await sdk.getTaskData(taskDataParams));
+    ({ taskTypeString, intentData } = await awaitWithAbort(sdk.getTaskData(taskDataParams), params.signal));
   }
 
   try {
-    const solveResult = await sdk.solveIntent({
-      isNative: false,
-      sponsorAddress: params.evmRecipient,
-      taskTypeString,
-      intentData,
-      quoteResult,
-      collateralType: CollateralType.Miden,
-      midenFaucetId: midenFaucetHex,
-      midenSourceAccount: midenSourceHex,
-      createMidenP2IDENote: params.createMidenP2IDENote
-    });
+    const solveResult = await awaitWithAbort(
+      sdk.solveIntent({
+        isNative: false,
+        sponsorAddress: params.evmRecipient,
+        taskTypeString,
+        intentData,
+        quoteResult,
+        collateralType: CollateralType.Miden,
+        midenFaucetId: midenFaucetHex,
+        midenSourceAccount: midenSourceHex,
+        createMidenP2IDENote: params.createMidenP2IDENote
+      }),
+      params.signal
+    );
     // The nonce lands on one of several fields depending on the solve path.
     const nonce =
       solveResult?.nonce ?? solveResult?.submittedIntentData?.nonce ?? solveResult?.allocationResponse?.nonce;
@@ -310,6 +323,7 @@ export async function buildEarnIntent(
     }
     return { taskTypeString, intentData, solveResult, intentNonce };
   } catch (err) {
+    if (isAbortError(err)) throw err;
     console.error('[epoch] earn solveIntent failed:', err);
     return {
       taskTypeString,
@@ -470,6 +484,8 @@ export interface OpenEarnPositionArgs {
   spendingLimitAuthorization?: SpendingLimitAuthorization;
   /** The quote the user reviewed (`quoteEarnDeposit`). Its floor becomes the intent's `minTokenOut`. */
   review: EarnDepositReview;
+  /** Pre-row cancellation signal. Disarmed once `onRowCreated` marks the collateral row committed. */
+  signal?: AbortSignal;
 }
 
 /**
@@ -484,7 +500,8 @@ export interface OpenEarnPositionArgs {
  * pipeline, then marked "Deposited to lending".
  */
 export async function openEarnPosition(args: OpenEarnPositionArgs): Promise<{ txId?: string }> {
-  const { review, market } = args;
+  const { review, market, signal } = args;
+  throwIfAborted(signal);
   const minimum = /^[1-9]\d*$/.test(review.minimumAtomic) ? BigInt(review.minimumAtomic) : 0n;
   // The floor applies only to the deposit it was quoted for.
   if (
@@ -495,7 +512,8 @@ export async function openEarnPosition(args: OpenEarnPositionArgs): Promise<{ tx
   ) {
     throw new EarnDepositReviewChangedError();
   }
-  const { allocator, sdk, params, evmRecipient } = await prepareEarnDeposit(args, review.minimumAtomic);
+
+  const { allocator, sdk, params, evmRecipient } = await prepareEarnDeposit(args, review.minimumAtomic, signal);
   const { allocatorUrl, accountId } = allocator;
   if (allocatorUrl !== review.allocatorUrl) throw new EarnDepositReviewChangedError();
 
@@ -503,11 +521,17 @@ export async function openEarnPosition(args: OpenEarnPositionArgs): Promise<{ tx
   let noteError: unknown;
   let quote: EarnQuote;
   try {
-    quote = await getEarnQuote(sdk, params, evmRecipient);
+    quote = await getEarnQuote(sdk, params, evmRecipient, signal);
   } catch (quoteError) {
+    if (isAbortError(quoteError)) throw quoteError;
     // Epoch refuses a minTokenOut floor it can no longer meet; probe with '0' to distinguish
     // a moved floor from a genuine allocator outage before asking for a new review.
-    const probe = await getEarnQuote(sdk, { ...params, minTokenOut: '0' }, evmRecipient).catch(() => undefined);
+    const probe = await getEarnQuote(sdk, { ...params, minTokenOut: '0' }, evmRecipient, signal).catch(
+      (probeError: unknown) => {
+        if (isAbortError(probeError)) throw probeError;
+        return undefined;
+      }
+    );
     if (probe !== undefined) {
       const liveOutput = quotedOutputBaseUnits(probe.quoteResult, review.outputDecimals);
       if (liveOutput === null || liveOutput < minimum) throw new EarnDepositReviewChangedError();
@@ -517,9 +541,22 @@ export async function openEarnPosition(args: OpenEarnPositionArgs): Promise<{ tx
   // Refuse before the collateral note exists: a credit below the reviewed floor moves no funds.
   const output = quotedOutputBaseUnits(quote.quoteResult, review.outputDecimals);
   if (output === null || output < minimum) throw new EarnDepositReviewChangedError();
+  // Forward `signal` only until the collateral row is committed (`onRowCreated`),
+  // so a navigation-triggered abort cannot interrupt post-row completion, nonce
+  // persistence, or status polling.
+  const preRowController = signal ? new AbortController() : undefined;
+  const preRowSignal = preRowController?.signal;
+  const onParentAbort = () => {
+    preRowController?.abort(signal?.reason);
+  };
+  const disarmPreRowAbort = () => {
+    signal?.removeEventListener('abort', onParentAbort);
+  };
+  signal?.addEventListener('abort', onParentAbort, { once: true });
   const intent = await buildEarnIntent(sdk, {
     ...params,
     preFetchedQuote: quote,
+    signal: preRowSignal,
     // Persist the nonce onto the row the moment `solveIntent` yields it — before
     // control returns here — so a WebView teardown in that window still leaves a
     // reconcilable row. `earnTxId` is already set by then (the collateral-note
@@ -531,6 +568,10 @@ export async function openEarnPosition(args: OpenEarnPositionArgs): Promise<{ tx
       );
     },
     createMidenP2IDENote: async (faucet, amount, allocatorId, recallBlocks, bindingAttachmentFelts) => {
+      if (preRowSignal?.aborted) {
+        noteError = toAbortError(preRowSignal);
+        return { success: false };
+      }
       // Build the note only for the reviewed collateral and amount, and only for the allocator account that the
       // configuration names.
       const mismatch = collateralNoteMismatch(
@@ -559,10 +600,15 @@ export async function openEarnPosition(args: OpenEarnPositionArgs): Promise<{ tx
           chainId: market.chainId,
           allocatorUrl,
           deps: args.deps,
-          onRowCreated: args.onRowCreated,
-          spendingLimitAuthorization: args.spendingLimitAuthorization
+          onRowCreated: txId => {
+            earnTxId = txId;
+            disarmPreRowAbort();
+            args.onRowCreated?.(txId);
+          },
+          spendingLimitAuthorization: args.spendingLimitAuthorization,
+          signal: preRowSignal
         });
-        earnTxId = res.txId;
+        earnTxId = res.txId ?? earnTxId;
 
         return { success: res.success, noteId: res.noteId };
       } catch (error) {
@@ -570,7 +616,7 @@ export async function openEarnPosition(args: OpenEarnPositionArgs): Promise<{ tx
         return { success: false };
       }
     }
-  });
+  }).finally(disarmPreRowAbort);
 
   if (noteError !== undefined) throw noteError;
 

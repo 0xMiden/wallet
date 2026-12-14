@@ -14,6 +14,7 @@ import { EarnDepositReviewChangedError, earnMarketForVault, openEarnPosition, qu
 import { probeHardwareProtector } from 'lib/miden/back/protector-probe';
 import { hapticLight } from 'lib/mobile/haptics';
 import { isMobile } from 'lib/platform';
+import { __resetRouteFlowsForTest, hasOpenRouteFlow } from 'lib/telemetry/route-flow';
 import { reportUserVisibleError } from 'lib/telemetry/user-visible-error';
 import { CommandWorkbench } from 'screens/command/CommandWorkbench';
 
@@ -153,9 +154,11 @@ jest.mock('lib/store', () => ({
 // real `SpendingLimitChallenge` never produces (its authorization always carries the challenge's
 // own `source.accountId`) but which `runOpenPosition` must independently refuse.
 let mockAuthorizationAccountOverride: string | undefined;
+let latestChallengeOnResult: ((authorization?: unknown) => void) | undefined;
 
 jest.mock('components/SpendingLimitChallenge', () => ({
   SpendingLimitChallenge: (props: any) => {
+    latestChallengeOnResult = props.onResult;
     const source = props.assessment ?? props.unpriced;
     return (
       <div data-testid="spending-limit-challenge">
@@ -1413,6 +1416,346 @@ describe('EarnDepositReview', () => {
       expect(await screen.findByText('sync protector failure')).toBeInTheDocument();
       expect(cta).toHaveAttribute('aria-busy', 'false');
       expect(cta).toBeEnabled();
+      expect(mockOpenEarnPosition).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('cancellation on Back or unmount', () => {
+    beforeEach(() => {
+      __resetRouteFlowsForTest();
+      latestChallengeOnResult = undefined;
+    });
+
+    it('cancels without opening the position or reopening telemetry when unmounted during assessSpendingLimit', async () => {
+      let resolveAssess: (value: unknown) => void = () => {};
+      mockWalletStoreState.assessSpendingLimit.mockImplementationOnce(
+        () => new Promise(resolve => (resolveAssess = resolve))
+      );
+      const view = await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+      expect(hasOpenRouteFlow('earn')).toBe(true);
+
+      fireEvent.click(screen.getByTestId('open-position-btn'));
+      view.unmount();
+      expect(hasOpenRouteFlow('earn')).toBe(false);
+
+      await act(async () => {
+        resolveAssess(undefined);
+      });
+
+      expect(mockConfirmSensitive).not.toHaveBeenCalled();
+      expect(mockOpenEarnPosition).not.toHaveBeenCalled();
+      expect(mockNavigate).not.toHaveBeenCalled();
+      expect(hasOpenRouteFlow('earn')).toBe(false);
+    });
+
+    it('cancels synchronously on Back click during assessSpendingLimit before unmount settles', async () => {
+      let resolveAssess: (value: unknown) => void = () => {};
+      mockWalletStoreState.assessSpendingLimit.mockImplementationOnce(
+        () => new Promise(resolve => (resolveAssess = resolve))
+      );
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+
+      fireEvent.click(screen.getByTestId('open-position-btn'));
+      fireEvent.click(screen.getByRole('button', { name: 'back' }));
+
+      await act(async () => {
+        resolveAssess(undefined);
+      });
+
+      expect(jest.requireMock<{ goBack: jest.Mock }>('lib/woozie').goBack).toHaveBeenCalledTimes(1);
+      expect(mockConfirmSensitive).not.toHaveBeenCalled();
+      expect(mockOpenEarnPosition).not.toHaveBeenCalled();
+      expect(mockNavigate).not.toHaveBeenCalled();
+    });
+
+    it('cancels without calling openEarnPosition when unmounted during confirmSensitiveAction', async () => {
+      let resolveConfirm: (value: boolean) => void = () => {};
+      mockConfirmSensitive.mockImplementationOnce(() => new Promise(resolve => (resolveConfirm = resolve)));
+      const view = await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+
+      fireEvent.click(screen.getByTestId('open-position-btn'));
+      await waitFor(() => expect(mockConfirmSensitive).toHaveBeenCalledTimes(1));
+      view.unmount();
+      expect(hasOpenRouteFlow('earn')).toBe(false);
+
+      await act(async () => {
+        resolveConfirm(true);
+      });
+
+      expect(mockOpenEarnPosition).not.toHaveBeenCalled();
+      expect(mockNavigate).not.toHaveBeenCalled();
+      expect(hasOpenRouteFlow('earn')).toBe(false);
+    });
+
+    it('ignores readSpendingLimit resolution when unmounted during openUnpricedChallenge', async () => {
+      let resolveLimit: (value: unknown) => void = () => {};
+      mockWalletStoreState.assessSpendingLimit.mockRejectedValueOnce({
+        code: 'SPENDING_LIMIT_PRICE_UNAVAILABLE',
+        symbol: 'USDC'
+      });
+      mockWalletStoreState.readSpendingLimit.mockImplementationOnce(
+        () => new Promise(resolve => (resolveLimit = resolve))
+      );
+      const view = await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+
+      fireEvent.click(screen.getByTestId('open-position-btn'));
+      await waitFor(() => expect(mockWalletStoreState.readSpendingLimit).toHaveBeenCalledTimes(1));
+      view.unmount();
+
+      await act(async () => {
+        resolveLimit({
+          accountId: 'mm1testaccount',
+          limit: 100_000_000n,
+          revision: 'rev-1',
+          createdAt: 1,
+          updatedAt: 2
+        });
+      });
+
+      expect(screen.queryByTestId('spending-limit-challenge')).not.toBeInTheDocument();
+      expect(mockOpenEarnPosition).not.toHaveBeenCalled();
+      expect(hasOpenRouteFlow('earn')).toBe(false);
+    });
+
+    it('aborts openEarnPosition signal and ignores late onRowCreated when Back or unmount runs pre-row', async () => {
+      let capturedArgs: { signal?: AbortSignal; onRowCreated?: (txId: string) => void } | undefined;
+      let rejectOpen: (reason: unknown) => void = () => {};
+      mockOpenEarnPosition.mockImplementationOnce(args => {
+        capturedArgs = args;
+        return new Promise((_resolve, reject) => {
+          rejectOpen = reject;
+        });
+      });
+      const view = await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+
+      fireEvent.click(screen.getByTestId('open-position-btn'));
+      await waitFor(() => expect(mockOpenEarnPosition).toHaveBeenCalledTimes(1));
+      expect(capturedArgs?.signal?.aborted).toBe(false);
+
+      fireEvent.click(screen.getByRole('button', { name: 'back' }));
+      expect(capturedArgs?.signal?.aborted).toBe(true);
+
+      view.unmount();
+      capturedArgs?.onRowCreated?.('tx-late');
+      expect(mockNavigate).not.toHaveBeenCalled();
+
+      await act(async () => {
+        rejectOpen(new Error('late error'));
+      });
+      expect(hasOpenRouteFlow('earn')).toBe(false);
+    });
+
+    it('does not abort signal when onRowCreated triggers navigation unmount', async () => {
+      let capturedSignal: AbortSignal | undefined;
+      let finishOpen: () => void = () => {};
+      let view: ReturnType<typeof renderReview>;
+      mockOpenEarnPosition.mockImplementationOnce(args => {
+        capturedSignal = args.signal;
+        return new Promise<void>(resolve => {
+          finishOpen = resolve;
+          args.onRowCreated?.('tx-1');
+        });
+      });
+      mockNavigate.mockImplementationOnce(() => {
+        view.unmount();
+      });
+
+      view = await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+      fireEvent.click(screen.getByTestId('open-position-btn'));
+
+      await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/generating-transaction-full/tx-1'));
+      expect(capturedSignal?.aborted).toBe(false);
+      expect(hasOpenRouteFlow('earn')).toBe(false);
+
+      await act(async () => {
+        finishOpen();
+      });
+      expect(hasOpenRouteFlow('earn')).toBe(false);
+    });
+
+    it('ignores readSpendingLimit resolution when Back is clicked without unmount', async () => {
+      let resolveLimit: (value: unknown) => void = () => {};
+      mockWalletStoreState.assessSpendingLimit.mockRejectedValueOnce({
+        code: 'SPENDING_LIMIT_PRICE_UNAVAILABLE',
+        symbol: 'USDC'
+      });
+      mockWalletStoreState.readSpendingLimit.mockImplementationOnce(
+        () => new Promise(resolve => (resolveLimit = resolve))
+      );
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+
+      fireEvent.click(screen.getByTestId('open-position-btn'));
+      await waitFor(() => expect(mockWalletStoreState.readSpendingLimit).toHaveBeenCalledTimes(1));
+      fireEvent.click(screen.getByRole('button', { name: 'back' }));
+
+      await act(async () => {
+        resolveLimit({
+          accountId: 'mm1testaccount',
+          limit: 100_000_000n,
+          revision: 'rev-1',
+          createdAt: 1,
+          updatedAt: 2
+        });
+      });
+
+      expect(screen.queryByTestId('spending-limit-challenge')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('earn-deposit-review-error')).not.toBeInTheDocument();
+      expect(mockOpenEarnPosition).not.toHaveBeenCalled();
+    });
+
+    it('does not show an error or trigger unpriced challenge when assessSpendingLimit rejects after Back click', async () => {
+      let rejectAssess: (reason: unknown) => void = () => {};
+      mockWalletStoreState.assessSpendingLimit.mockImplementationOnce(
+        () => new Promise((_resolve, reject) => (rejectAssess = reject))
+      );
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+
+      fireEvent.click(screen.getByTestId('open-position-btn'));
+      fireEvent.click(screen.getByRole('button', { name: 'back' }));
+
+      await act(async () => {
+        rejectAssess({ code: 'SPENDING_LIMIT_PRICE_UNAVAILABLE', symbol: 'USDC' });
+      });
+
+      expect(mockWalletStoreState.readSpendingLimit).not.toHaveBeenCalled();
+      expect(screen.queryByTestId('spending-limit-challenge')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('earn-deposit-review-error')).not.toBeInTheDocument();
+      expect(mockConfirmSensitive).not.toHaveBeenCalled();
+      expect(mockOpenEarnPosition).not.toHaveBeenCalled();
+    });
+
+    it('ignores late confirmSensitiveAction resolution after Back click without unmount', async () => {
+      let resolveConfirm: (value: boolean) => void = () => {};
+      mockConfirmSensitive.mockImplementationOnce(() => new Promise(resolve => (resolveConfirm = resolve)));
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+
+      fireEvent.click(screen.getByTestId('open-position-btn'));
+      await waitFor(() => expect(mockConfirmSensitive).toHaveBeenCalledTimes(1));
+      fireEvent.click(screen.getByRole('button', { name: 'back' }));
+
+      await act(async () => {
+        resolveConfirm(true);
+      });
+
+      expect(mockOpenEarnPosition).not.toHaveBeenCalled();
+      expect(mockNavigate).not.toHaveBeenCalled();
+    });
+
+    it('does not refresh quote or show an error when openEarnPosition rejects with review changed after Back click', async () => {
+      let rejectOpen: (reason: unknown) => void = () => {};
+      mockOpenEarnPosition.mockImplementationOnce(() => new Promise((_resolve, reject) => (rejectOpen = reject)));
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+      const quoteCallsBefore = jest.mocked(quoteEarnDeposit).mock.calls.length;
+
+      fireEvent.click(screen.getByTestId('open-position-btn'));
+      await waitFor(() => expect(mockOpenEarnPosition).toHaveBeenCalledTimes(1));
+      fireEvent.click(screen.getByRole('button', { name: 'back' }));
+
+      await act(async () => {
+        rejectOpen(new EarnDepositReviewChangedError());
+      });
+
+      expect(jest.mocked(quoteEarnDeposit)).toHaveBeenCalledTimes(quoteCallsBefore);
+      expect(screen.queryByTestId('earn-deposit-review-error')).not.toBeInTheDocument();
+      expect(mockNavigate).not.toHaveBeenCalled();
+      expect(hasOpenRouteFlow('earn')).toBe(true);
+    });
+
+    it('ignores readSpendingLimit resolution when Back is clicked during runOpenPosition unpriced challenge fallback', async () => {
+      let rejectOpen: (reason: unknown) => void = () => {};
+      let resolveLimit: (value: unknown) => void = () => {};
+      mockOpenEarnPosition.mockImplementationOnce(() => new Promise((_resolve, reject) => (rejectOpen = reject)));
+      mockWalletStoreState.readSpendingLimit.mockImplementationOnce(
+        () => new Promise(resolve => (resolveLimit = resolve))
+      );
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+
+      fireEvent.click(screen.getByTestId('open-position-btn'));
+      await waitFor(() => expect(mockOpenEarnPosition).toHaveBeenCalledTimes(1));
+
+      await act(async () => {
+        rejectOpen({ code: 'SPENDING_LIMIT_PRICE_UNAVAILABLE', symbol: 'USDC' });
+      });
+      await waitFor(() => expect(mockWalletStoreState.readSpendingLimit).toHaveBeenCalledTimes(1));
+      fireEvent.click(screen.getByRole('button', { name: 'back' }));
+
+      await act(async () => {
+        resolveLimit({
+          accountId: 'mm1testaccount',
+          limit: 100_000_000n,
+          revision: 'rev-1',
+          createdAt: 1,
+          updatedAt: 2
+        });
+      });
+
+      expect(screen.queryByTestId('spending-limit-challenge')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('earn-deposit-review-error')).not.toBeInTheDocument();
+      expect(mockNavigate).not.toHaveBeenCalled();
+      expect(hasOpenRouteFlow('earn')).toBe(true);
+    });
+
+    it('keeps a retry locked while a cancelled first openEarnPosition attempt later rejects', async () => {
+      let rejectFirst: (reason: unknown) => void = () => {};
+      let secondOnRowCreated: ((txId: string) => void) | undefined;
+      let finishSecond: () => void = () => {};
+      mockOpenEarnPosition
+        .mockImplementationOnce(() => new Promise((_resolve, reject) => (rejectFirst = reject)))
+        .mockImplementationOnce(args => {
+          secondOnRowCreated = args.onRowCreated;
+          return new Promise<void>(resolve => {
+            finishSecond = resolve;
+          });
+        });
+
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+
+      fireEvent.click(screen.getByTestId('open-position-btn'));
+      await waitFor(() => expect(mockOpenEarnPosition).toHaveBeenCalledTimes(1));
+      expect(screen.getByTestId('open-position-btn')).toBeDisabled();
+
+      fireEvent.click(screen.getByRole('button', { name: 'back' }));
+      expect(screen.getByTestId('open-position-btn')).not.toBeDisabled();
+
+      fireEvent.click(screen.getByTestId('open-position-btn'));
+      await waitFor(() => expect(mockOpenEarnPosition).toHaveBeenCalledTimes(2));
+      expect(screen.getByTestId('open-position-btn')).toBeDisabled();
+      expect(screen.getByTestId('open-position-btn')).toHaveAttribute('aria-busy', 'true');
+
+      await act(async () => {
+        rejectFirst(new Error('stale first attempt failure'));
+      });
+      expect(screen.getByTestId('open-position-btn')).toBeDisabled();
+      expect(screen.getByTestId('open-position-btn')).toHaveAttribute('aria-busy', 'true');
+      expect(screen.queryByTestId('earn-deposit-review-error')).not.toBeInTheDocument();
+
+      await act(async () => {
+        secondOnRowCreated?.('tx-2');
+        finishSecond();
+      });
+      expect(mockNavigate).toHaveBeenCalledWith('/generating-transaction-full/tx-2');
+    });
+
+    it('ignores late SpendingLimitChallenge authorization after unmount', async () => {
+      mockWalletStoreState.assessSpendingLimit.mockResolvedValueOnce(breachAssessment());
+      const view = await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+
+      fireEvent.click(screen.getByTestId('open-position-btn'));
+      expect(await screen.findByTestId('spending-limit-challenge')).toBeInTheDocument();
+      const lateOnResult = latestChallengeOnResult;
+      view.unmount();
+
+      await act(async () => {
+        lateOnResult?.({
+          kind: 'usd',
+          id: 'authorization-late',
+          accountId: 'mm1testaccount',
+          revision: 'rev-1',
+          issuedAt: 100,
+          expiresAt: 220
+        });
+      });
+
       expect(mockOpenEarnPosition).not.toHaveBeenCalled();
     });
   });

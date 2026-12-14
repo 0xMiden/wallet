@@ -9,6 +9,7 @@ import {
 } from 'lib/miden/sdk/helpers';
 import { assertWasmHoldCurrent, getMidenClient, withWasmClientLock } from 'lib/miden/sdk/miden-client';
 import { soleOwnOutputNoteId } from 'lib/miden/sdk/own-output-request';
+import { awaitWithAbort, throwIfAborted } from 'lib/shared/abort';
 
 import { getCurrentMidenBlock } from './chain';
 
@@ -43,6 +44,8 @@ export interface EpochCollateralNoteArgs {
    * written VERBATIM: no reordering, truncation, hashing, or `number` round-trips.
    */
   bindingAttachmentFelts: bigint[];
+  /** Optional pre-build cancellation signal. */
+  signal?: AbortSignal;
 }
 
 export interface EpochCollateralRequest {
@@ -75,10 +78,12 @@ export interface EpochCollateralRequest {
  * both rows can bind signing to that one note.
  */
 export async function buildEpochCollateralRequestBytes(args: EpochCollateralNoteArgs): Promise<EpochCollateralRequest> {
+  const { signal } = args;
+  throwIfAborted(signal);
   // Fresh RPC head (not the local sync height) so a cold-started wallet can't
   // understate the reclaim height. Also ensures the SDK WASM is initialized
   // before the note classes below are constructed.
-  const currentBlock = await getCurrentMidenBlock();
+  const currentBlock = await awaitWithAbort(getCurrentMidenBlock(), signal);
   const reclaimHeight = currentBlock + args.recallBlocks;
   // A fresh salt per build. miden-client derives the native conversion info from the
   // anchored block and commits `hash(CONVERSION_INFO || SALT)` itself, so nothing has
@@ -86,6 +91,7 @@ export async function buildEpochCollateralRequestBytes(args: EpochCollateralNote
   // bytes are persisted and reused, so a rebuild by a co-signer commits the same word.
   const feeSalt = randomFeeSalt();
   return withWasmClientLock(async hold => {
+    throwIfAborted(signal);
     // The collateral asset is REMOVED from the sender's vault, so it has to carry
     // the vault key of the slot it is actually held in - the callback flag is part
     // of that key. Building it from faucet id + amount always yields the default
@@ -100,6 +106,7 @@ export async function buildEpochCollateralRequestBytes(args: EpochCollateralNote
     // is unlocked by design and this scope already holds the client lock, which is
     // what that contract requires.
     const senderAccount = await midenClientProxy.getAccount(toAccountId(args.senderAccountId).toString());
+    throwIfAborted(signal);
     // Before touching the returned account: an eviction during the read above
     // hands the mutex to a successor without stopping this callback, and
     // `resolveHeldFungibleAsset` reads `vault().fungibleAssets()` - a WASM call
@@ -126,6 +133,7 @@ export async function buildEpochCollateralRequestBytes(args: EpochCollateralNote
       toAccountId(args.senderAccountId).toString(),
       feeSalt
     );
+    throwIfAborted(signal);
     assertWasmHoldCurrent(hold, 'after the fee-aware collateral builder');
     const request = builder.withOwnOutputNotes(new NoteArray([note])).build();
     // Read from the request whose bytes are queued: a row's signing may create only this note.

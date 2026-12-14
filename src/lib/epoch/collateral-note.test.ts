@@ -348,4 +348,102 @@ describe('the rest of the allocator contract is unchanged', () => {
     const attachment = (Note.createP2IDENote as jest.Mock).mock.calls[0][6];
     expect(attachment.felts).toEqual(BigUint64Array.from([7n, 8n, 9n]));
   });
+
+  it('aborts before acquiring the WASM lock or creating the P2IDE note', async () => {
+    const { getCurrentMidenBlock } = jest.requireMock<{ getCurrentMidenBlock: jest.Mock }>('./chain');
+    getCurrentMidenBlock.mockClear();
+
+    const preAborted = new AbortController();
+    preAborted.abort();
+    await expect(
+      buildEpochCollateralRequestBytes({
+        senderAccountId: '0xsender',
+        allocatorId: '0xallocator',
+        faucetId: FAUCET_HEX,
+        amount: 500n,
+        recallBlocks: 2016,
+        bindingAttachmentFelts: [1n],
+        signal: preAborted.signal
+      })
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(getCurrentMidenBlock).not.toHaveBeenCalled();
+
+    let resolveBlock!: (block: number) => void;
+    getCurrentMidenBlock.mockImplementationOnce(() => new Promise(resolve => (resolveBlock = resolve)));
+
+    const controller = new AbortController();
+    const pending = buildEpochCollateralRequestBytes({
+      senderAccountId: '0xsender',
+      allocatorId: '0xallocator',
+      faucetId: FAUCET_HEX,
+      amount: 500n,
+      recallBlocks: 2016,
+      bindingAttachmentFelts: [1n],
+      signal: controller.signal
+    });
+    controller.abort();
+
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    resolveBlock(1000);
+    expect(mockGetAccount).not.toHaveBeenCalled();
+    expect(Note.createP2IDENote).not.toHaveBeenCalled();
+
+    const lockController = new AbortController();
+    const midenClientMod = jest.requireMock<{
+      withWasmClientLock: (fn: (hold: object) => unknown) => Promise<unknown>;
+    }>('lib/miden/sdk/miden-client');
+    jest.spyOn(midenClientMod, 'withWasmClientLock').mockImplementationOnce(async fn => {
+      lockController.abort();
+      return fn({ mock: 'wasm-lock-hold' });
+    });
+    await expect(
+      buildEpochCollateralRequestBytes({
+        senderAccountId: '0xsender',
+        allocatorId: '0xallocator',
+        faucetId: FAUCET_HEX,
+        amount: 500n,
+        recallBlocks: 2016,
+        bindingAttachmentFelts: [1n],
+        signal: lockController.signal
+      })
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(mockGetAccount).not.toHaveBeenCalled();
+
+    const insideController = new AbortController();
+    mockGetAccount.mockImplementationOnce(async () => {
+      insideController.abort();
+      return accountHolding(vaultAsset(FAUCET_HEX, 500n, 'enabled'));
+    });
+    await expect(
+      buildEpochCollateralRequestBytes({
+        senderAccountId: '0xsender',
+        allocatorId: '0xallocator',
+        faucetId: FAUCET_HEX,
+        amount: 500n,
+        recallBlocks: 2016,
+        bindingAttachmentFelts: [1n],
+        signal: insideController.signal
+      })
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(Note.createP2IDENote).not.toHaveBeenCalled();
+
+    const builderController = new AbortController();
+    mockGetAccount.mockResolvedValueOnce(accountHolding(vaultAsset(FAUCET_HEX, 500n, 'enabled')));
+    mockFeeAwareTransactionRequestBuilder.mockImplementationOnce(async () => {
+      builderController.abort();
+      return feeAwareBuilder;
+    });
+    await expect(
+      buildEpochCollateralRequestBytes({
+        senderAccountId: '0xsender',
+        allocatorId: '0xallocator',
+        faucetId: FAUCET_HEX,
+        amount: 500n,
+        recallBlocks: 2016,
+        bindingAttachmentFelts: [1n],
+        signal: builderController.signal
+      })
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(feeAwareBuilder.withOwnOutputNotes).not.toHaveBeenCalled();
+  });
 });

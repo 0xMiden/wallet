@@ -33,6 +33,7 @@ import { assertOneClickQuoteBinding } from 'lib/one-click/client';
 import { assertOneClickFundingDeadlineMatches } from 'lib/one-click/deadline';
 import type { AgglayerRecoveryConfig } from 'lib/remote-config/schema';
 import { sameGuardianEndpoint } from 'lib/settings/helpers';
+import { throwIfAborted } from 'lib/shared/abort';
 import { WalletAccount } from 'lib/shared/types';
 import type { ConsumeEntryPoint } from 'lib/telemetry/transaction-failure';
 import { isRecord } from 'lib/update/guards';
@@ -1387,8 +1388,10 @@ export const initiateEarnDepositTransaction = async (
   spendingLimitAuthorization?: SpendingLimitAuthorization,
   epochAllocatorUrl?: string,
   protocol?: '1delta' | 'dummy-lending',
-  chainId?: number
+  chainId?: number,
+  signal?: AbortSignal
 ): Promise<string> => {
+  throwIfAborted(signal);
   if (!requestBytes?.length) throw new Error(EARN_DEPOSIT_MISSING_REQUEST_ERROR);
   const dbTransaction = new EarnDepositTransaction(
     accountId,
@@ -1405,7 +1408,19 @@ export const initiateEarnDepositTransaction = async (
   dbTransaction.extraInputs.epochAllocatorUrl = epochAllocatorUrl;
   dbTransaction.approvedOutputNoteIds = [ownNoteId];
   (dbTransaction as ITransaction).badgeNetwork = provenBadgeNetwork();
-  await queueOutgoingTransaction(dbTransaction, spendsOf(dbTransaction), spendingLimitAuthorization);
+  if (signal) {
+    await queueOutgoingTransaction(
+      dbTransaction,
+      spendsOf(dbTransaction),
+      spendingLimitAuthorization,
+      undefined,
+      async () => {
+        throwIfAborted(signal);
+      }
+    );
+  } else {
+    await queueOutgoingTransaction(dbTransaction, spendsOf(dbTransaction), spendingLimitAuthorization);
+  }
   return dbTransaction.id;
 };
 

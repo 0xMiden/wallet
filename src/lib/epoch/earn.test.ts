@@ -8,8 +8,10 @@ import { getEarnMarket } from 'lib/remote-config/values';
 import { getCurrentMidenBlock } from './chain';
 import { EpochCollateralNoteMismatchError } from './collateral-guard';
 import {
+  buildEarnIntent,
   type EarnDepositReview,
   EarnDepositReviewChangedError,
+  getEarnQuote,
   type OpenEarnPositionArgs,
   openEarnPosition,
   quoteEarnDeposit,
@@ -981,8 +983,233 @@ describe('openEarnPosition guards', () => {
       expect(sdk.solveIntent).not.toHaveBeenCalled();
       expect(mockCreateEarnP2IDENote).not.toHaveBeenCalled();
     });
+
+    it('aborts pre-note openEarnPosition steps without creating a collateral note and preserves post-row handoff', async () => {
+      const preAborted = new AbortController();
+      preAborted.abort();
+      const invalidFloorArgs = baseArgs({ signal: preAborted.signal });
+      invalidFloorArgs.review.minimumAtomic = '0';
+      await expect(openEarnPosition(invalidFloorArgs)).rejects.toMatchObject({
+        name: 'AbortError'
+      });
+      expect(mockGetSdk).not.toHaveBeenCalled();
+
+      // Abort while SDK initialization is pending: never calls getCurrentMidenBlock.
+      const sdkController = new AbortController();
+      const sdkDeferred = deferred<never>();
+      mockGetSdk.mockImplementationOnce(() => sdkDeferred.promise);
+      const sdkAttempt = openEarnPosition({ ...baseArgs(), signal: sdkController.signal });
+      sdkController.abort();
+      await expect(sdkAttempt).rejects.toMatchObject({ name: 'AbortError' });
+      expect(mockGetBlock).not.toHaveBeenCalled();
+
+      // Abort while getCurrentMidenBlock is pending: never invokes SDK task setup.
+      const blockController = new AbortController();
+      const blockDeferred = deferred<number>();
+      const getTaskData = jest.fn();
+      mockGetSdk.mockResolvedValueOnce({ getTaskData, getIntentQuote: jest.fn(), solveIntent: jest.fn() } as never);
+      mockGetBlock.mockImplementationOnce(() => blockDeferred.promise);
+      const blockAttempt = openEarnPosition({ ...baseArgs(), signal: blockController.signal });
+      await waitForTick();
+      blockController.abort();
+      await expect(blockAttempt).rejects.toMatchObject({ name: 'AbortError' });
+      expect(getTaskData).not.toHaveBeenCalled();
+
+      // Direct getEarnQuote abort points: pre-aborted entry, getTaskData pending, and getIntentQuote pending.
+      const sponsorAddress: `0x${string}` = '0x1111111111111111111111111111111111111111';
+      const quoteParams = {
+        midenSourceAccount: 'mtst1sender',
+        midenFaucetId: TEST_MIDEN_USDC.faucetId,
+        depositAmount: '1000000',
+        evmRecipient: sponsorAddress,
+        midenReclaimHeight: 5_000,
+        market: TEST_EARN_MARKET,
+        minTokenOut: '0'
+      };
+      const directPreAbort = new AbortController();
+      directPreAbort.abort();
+      const preQuoteSdk = { getTaskData: jest.fn(), getIntentQuote: jest.fn() };
+      await expect(
+        getEarnQuote(preQuoteSdk as never, quoteParams, sponsorAddress, directPreAbort.signal)
+      ).rejects.toMatchObject({
+        name: 'AbortError'
+      });
+      expect(preQuoteSdk.getTaskData).not.toHaveBeenCalled();
+
+      const taskAbort = new AbortController();
+      const taskDeferred = deferred<{ taskTypeString: string; intentData: Record<string, unknown> }>();
+      const taskSdk = { getTaskData: jest.fn(() => taskDeferred.promise), getIntentQuote: jest.fn() };
+      const pendingTaskQuote = getEarnQuote(taskSdk as never, quoteParams, sponsorAddress, taskAbort.signal);
+      taskAbort.abort();
+      await expect(pendingTaskQuote).rejects.toMatchObject({ name: 'AbortError' });
+      expect(taskSdk.getIntentQuote).not.toHaveBeenCalled();
+
+      // Direct buildEarnIntent abort points without a pre-fetched quote.
+      const intentPreAbort = new AbortController();
+      intentPreAbort.abort();
+      const preIntentSdk = { getTaskData: jest.fn(), solveIntent: jest.fn() };
+      await expect(
+        buildEarnIntent(preIntentSdk as never, {
+          ...quoteParams,
+          createMidenP2IDENote: jest.fn(),
+          signal: intentPreAbort.signal
+        })
+      ).rejects.toMatchObject({ name: 'AbortError' });
+      expect(preIntentSdk.getTaskData).not.toHaveBeenCalled();
+
+      const intentTaskAbort = new AbortController();
+      const intentTaskDeferred = deferred<{ taskTypeString: string; intentData: Record<string, unknown> }>();
+      const intentTaskSdk = { getTaskData: jest.fn(() => intentTaskDeferred.promise), solveIntent: jest.fn() };
+      const pendingIntentTask = buildEarnIntent(intentTaskSdk as never, {
+        ...quoteParams,
+        createMidenP2IDENote: jest.fn(),
+        signal: intentTaskAbort.signal
+      });
+      intentTaskAbort.abort();
+      await expect(pendingIntentTask).rejects.toMatchObject({ name: 'AbortError' });
+      expect(intentTaskSdk.solveIntent).not.toHaveBeenCalled();
+
+      // Abort while getIntentQuote is pending: skips zero-floor probe and never creates collateral note.
+      const quoteController = new AbortController();
+      const quoteDeferred = deferred<{ success: boolean; tokenOut: string }>();
+      const getIntentQuote = jest.fn(() => quoteDeferred.promise);
+      const solveIntent = jest.fn();
+      mockGetSdk.mockResolvedValue({
+        getTaskData: jest.fn().mockResolvedValue({ taskTypeString: 'task', intentData: {} }),
+        getIntentQuote,
+        solveIntent
+      } as never);
+      const quoteAttempt = openEarnPosition({ ...baseArgs(), signal: quoteController.signal });
+      await new Promise(r => setTimeout(r, 0));
+      quoteController.abort();
+      await expect(quoteAttempt).rejects.toMatchObject({ name: 'AbortError' });
+      expect(getIntentQuote).toHaveBeenCalledTimes(1);
+      expect(solveIntent).not.toHaveBeenCalled();
+      expect(mockCreateEarnP2IDENote).not.toHaveBeenCalled();
+
+      // Abort during solveIntent before createMidenP2IDENote runs: never invokes createEarnP2IDENote.
+      const solveController = new AbortController();
+      const solveDeferred = deferred<{ nonce: string }>();
+      let capturedCreateNote:
+        | ((
+            faucet: string,
+            amount: string,
+            allocatorId: string,
+            recallBlocks: number,
+            felts: bigint[]
+          ) => Promise<unknown>)
+        | undefined;
+      mockGetSdk.mockResolvedValue({
+        getTaskData: jest.fn().mockResolvedValue({ taskTypeString: 'task', intentData: {} }),
+        getIntentQuote: jest.fn().mockResolvedValue(QUOTE),
+        solveIntent: jest.fn(options => {
+          capturedCreateNote = options.createMidenP2IDENote;
+          return solveDeferred.promise;
+        })
+      } as never);
+      const solveAttempt = openEarnPosition({ ...baseArgs(), signal: solveController.signal });
+      await waitForTick();
+      solveController.abort();
+      await expect(solveAttempt).rejects.toMatchObject({ name: 'AbortError' });
+      if (!capturedCreateNote) throw new Error('expected createMidenP2IDENote');
+      const lateNote = await capturedCreateNote(TEST_MIDEN_USDC.faucetId, '1000000', TEST_ALLOCATOR_ACCOUNT, 5_000, [
+        1n
+      ]);
+      expect(lateNote).toEqual({ success: false });
+      expect(mockCreateEarnP2IDENote).not.toHaveBeenCalled();
+
+      // Abort triggered inside onRowCreated (navigation unmount) leaves nonce persistence and polling intact.
+      const handoffController = new AbortController();
+      mockCreateEarnP2IDENote.mockImplementationOnce(async noteArgs => {
+        noteArgs.onRowCreated?.('tx-handoff');
+        return { success: true, noteId: 'note-1', txId: 'tx-handoff' };
+      });
+      mockGetSdk.mockResolvedValue({
+        getTaskData: jest.fn().mockResolvedValue({ taskTypeString: 'task', intentData: {} }),
+        getIntentQuote: jest.fn().mockResolvedValue(QUOTE),
+        solveIntent: jest.fn(async options => {
+          await options.createMidenP2IDENote(TEST_MIDEN_USDC.faucetId, '1000000', TEST_ALLOCATOR_ACCOUNT, 5_000, [1n]);
+          return { nonce: 'nonce-handoff' };
+        })
+      } as never);
+      mockUpdateStatus.mockResolvedValue(undefined as never);
+      const base = baseArgs({
+        onRowCreated: () => handoffController.abort()
+      });
+      await expect(openEarnPosition({ ...base, signal: handoffController.signal })).resolves.toEqual({
+        txId: 'tx-handoff'
+      });
+      expect(mockUpdateStatus).toHaveBeenCalledWith('tx-handoff', 'pending', { intentNonce: 'nonce-handoff' });
+
+      // Upstream AbortError from initial quote rejects without running the zero-floor fallback probe.
+      const upstreamAbort = Object.assign(new Error('quote aborted upstream'), { name: 'AbortError' });
+      const getIntentQuoteAbort = jest.fn().mockRejectedValue(upstreamAbort);
+      mockGetSdk.mockResolvedValueOnce({
+        getTaskData: jest.fn().mockResolvedValue({ taskTypeString: 'task', intentData: {} }),
+        getIntentQuote: getIntentQuoteAbort,
+        solveIntent: jest.fn()
+      } as never);
+      await expect(openEarnPosition(baseArgs())).rejects.toMatchObject({ name: 'AbortError' });
+      expect(getIntentQuoteAbort).toHaveBeenCalledTimes(1);
+
+      // Abort during the zero-floor fallback probe rejects AbortError instead of the initial quote error.
+      const probeAbortController = new AbortController();
+      const probeDeferred = deferred<{ success: boolean; tokenOut: string }>();
+      mockGetSdk.mockResolvedValueOnce({
+        getTaskData: jest.fn(async (p: { intentData: { minTokenOut: string } }) => ({
+          taskTypeString: 'task',
+          intentData: { minTokenOut: p.intentData.minTokenOut }
+        })),
+        getIntentQuote: jest.fn((req: { intentData: { minTokenOut: string } }) =>
+          req.intentData.minTokenOut === '0' ? probeDeferred.promise : Promise.reject(new Error('slippage rejected'))
+        ),
+        solveIntent: jest.fn()
+      } as never);
+      const probeAttempt = openEarnPosition({ ...baseArgs(), signal: probeAbortController.signal });
+      await waitForTick();
+      probeAbortController.abort();
+      await expect(probeAttempt).rejects.toMatchObject({ name: 'AbortError' });
+
+      // Preserves earnTxId set by onRowCreated when createEarnP2IDENote resolves without txId (e.g. post-row completion error).
+      mockCreateEarnP2IDENote.mockImplementationOnce(async noteArgs => {
+        noteArgs.onRowCreated?.('tx-row-preserved');
+        return { success: false };
+      });
+      mockGetSdk.mockResolvedValueOnce({
+        getTaskData: jest.fn().mockResolvedValue({ taskTypeString: 'task', intentData: {} }),
+        getIntentQuote: jest.fn().mockResolvedValue(QUOTE),
+        solveIntent: jest.fn(async options => {
+          await options.createMidenP2IDENote(TEST_MIDEN_USDC.faucetId, '1000000', TEST_ALLOCATOR_ACCOUNT, 5_000, [1n]);
+          throw new Error('solve failed post-row');
+        })
+      } as never);
+      await expect(openEarnPosition(baseArgs())).rejects.toThrow('solve failed post-row');
+      expect(mockUpdateStatus).toHaveBeenCalledWith('tx-row-preserved', 'failed');
+
+      // Detaches the parent abort listener once buildEarnIntent settles without committing a row.
+      const cleanupController = new AbortController();
+      const addListenerSpy = jest.spyOn(cleanupController.signal, 'addEventListener');
+      const removeListenerSpy = jest.spyOn(cleanupController.signal, 'removeEventListener');
+      mockGetSdk.mockResolvedValueOnce({
+        getTaskData: jest.fn().mockResolvedValue({ taskTypeString: 'task', intentData: {} }),
+        getIntentQuote: jest.fn().mockResolvedValue(QUOTE),
+        solveIntent: jest.fn().mockRejectedValue(new Error('solve blew up'))
+      } as never);
+      await expect(openEarnPosition({ ...baseArgs(), signal: cleanupController.signal })).rejects.toThrow(
+        'solve blew up'
+      );
+      const registeredListeners = addListenerSpy.mock.calls.filter(([ev]) => ev === 'abort').map(([, fn]) => fn);
+      expect(registeredListeners.length).toBeGreaterThan(0);
+      for (const listener of registeredListeners) {
+        expect(removeListenerSpy).toHaveBeenCalledWith('abort', listener);
+      }
+    });
   });
 });
+
+function waitForTick() {
+  return new Promise(resolve => setTimeout(resolve, 10));
+}
 
 describe('quoteEarnDeposit', () => {
   const target = {
