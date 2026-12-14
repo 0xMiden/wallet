@@ -295,6 +295,9 @@ describe('MidenNameClaim', () => {
     render(<MidenNameClaim />);
     await typeLabel('Alice');
     expect(screen.getByTestId('miden-name-price')).toHaveTextContent('midenNamePrice_5+');
+    const quoteList = screen.getByTestId('miden-name-price').closest('.divide-y');
+    expect(quoteList).toHaveClass('face-heading');
+    expect(quoteList).not.toHaveClass('[&_[data-slot=label]]:font-semibold');
     expect(screen.getByTestId('miden-name-price')).toHaveTextContent('20 USDCX');
     expect(screen.getByTestId('miden-name-network-fee')).toHaveTextContent('0.00021 USDCX');
     expect(screen.getByTestId('miden-name-tx-fee')).toHaveTextContent('0.003 USDCX');

@@ -19,6 +19,10 @@ export type DetailCardFace = 'sans' | 'heading';
 
 const DetailCardFaceContext = createContext<DetailCardFace>('sans');
 
+function detailLabelWeightClass(face: DetailCardFace, isPlain: boolean): string | false {
+  return face === 'heading' ? 'font-semibold' : isPlain && 'font-extrabold';
+}
+
 export interface DetailRowAction {
   label: string;
   onClick: () => void;
@@ -84,6 +88,8 @@ export const DetailRow = React.forwardRef<HTMLElement, DetailRowProps>(function 
   ref
 ) {
   const face = useContext(DetailCardFaceContext);
+  const surface = useContext(DetailCardSurfaceContext);
+  const isPlain = surface === 'plain';
   const content = (
     <>
       <span
@@ -91,7 +97,7 @@ export const DetailRow = React.forwardRef<HTMLElement, DetailRowProps>(function 
         className={cn(
           'flex shrink-0 items-center gap-0.5 text-body-sm text-muted',
           !stacked && 'min-w-20',
-          face === 'heading' && 'font-semibold'
+          detailLabelWeightClass(face, isPlain)
         )}
       >
         {label}
@@ -107,7 +113,11 @@ export const DetailRow = React.forwardRef<HTMLElement, DetailRowProps>(function 
       <div className={cn('flex min-w-0 flex-1 flex-col gap-1', stacked ? 'items-start' : 'items-end text-right')}>
         <div
           data-slot="value"
-          className={cn('flex max-w-full items-center gap-2 text-value text-ink', stacked && 'break-all')}
+          className={cn(
+            'flex max-w-full items-center gap-2 text-value',
+            isPlain ? 'text-pure-black dark:text-pure-white' : 'text-ink',
+            stacked && 'break-all'
+          )}
         >
           {token && <TokenLogo faucetId={token.faucetId} size="sm" className="shrink-0" />}
           {children}
@@ -130,7 +140,12 @@ export const DetailRow = React.forwardRef<HTMLElement, DetailRowProps>(function 
       </div>
     </>
   );
-  const classes = cn('flex gap-x-4 gap-y-1 px-4 py-3', stacked ? 'flex-col' : 'items-start', className);
+  const classes = cn(
+    'flex gap-x-4 gap-y-1',
+    isPlain ? 'px-0 py-4' : 'px-4 py-3',
+    stacked ? 'flex-col' : 'items-start',
+    className
+  );
 
   if (onClick) {
     return (
@@ -209,6 +224,8 @@ export const DetailDisclosure: React.FC<DetailDisclosureProps> = ({
   const regionId = useId();
   const reveal = usePreset('reveal');
   const face = useContext(DetailCardFaceContext);
+  const surface = useContext(DetailCardSurfaceContext);
+  const isPlain = surface === 'plain';
   const atEnd = summaryPlacement === 'end';
   return (
     <div data-testid={dataTestId} data-open={open} className={className}>
@@ -222,14 +239,18 @@ export const DetailDisclosure: React.FC<DetailDisclosureProps> = ({
           onOpenChange(!open);
         }}
         className={cn(
-          'flex w-full gap-x-4 px-4 py-3 text-left transition-colors active:bg-fill-pressed',
+          'flex w-full gap-x-4 text-left transition-colors active:bg-fill-pressed',
+          isPlain ? 'px-0 py-4' : 'px-4 py-3',
           atEnd ? 'items-start' : 'items-center',
           'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary focus-visible:ring-inset'
         )}
       >
         {atEnd ? (
           <>
-            <span className={cn('shrink-0 text-body-sm text-muted', face === 'heading' && 'font-semibold')}>
+            <span
+              data-slot="label"
+              className={cn('shrink-0 text-body-sm text-muted', detailLabelWeightClass(face, isPlain))}
+            >
               {title}
             </span>
             <span
@@ -246,7 +267,9 @@ export const DetailDisclosure: React.FC<DetailDisclosureProps> = ({
           </>
         ) : (
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="text-label text-ink">{title}</span>
+            <span data-slot="label" className={cn('text-label text-ink', detailLabelWeightClass(face, isPlain))}>
+              {title}
+            </span>
             {!open && summary && (
               <span
                 data-testid={dataTestId && `${dataTestId}-summary`}
@@ -309,14 +332,7 @@ export const DetailCard: React.FC<{
     <div
       className={cn(
         'divide-y divide-hairline',
-        surface === 'plain'
-          ? cn(
-              '[&>*]:px-0 [&>*]:py-4',
-              // Extra-bold labels; values in full black (white in dark), as on the receipt the page follows.
-              '[&_[data-slot=label]]:font-extrabold [&_[data-slot=value]]:text-pure-black',
-              'dark:[&_[data-slot=value]]:text-pure-white'
-            )
-          : cn('rounded-2xl', surface === 'outline' ? outlineSurfaceClassName : 'bg-fill'),
+        surface !== 'plain' && cn('rounded-2xl', surface === 'outline' ? outlineSurfaceClassName : 'bg-fill'),
         face === 'heading' && 'face-heading',
         !ruled && className,
         listClassName

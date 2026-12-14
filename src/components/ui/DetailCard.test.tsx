@@ -127,6 +127,69 @@ describe('DetailCard', () => {
     expect(screen.getByText('Rate')).not.toHaveClass('font-semibold');
     expect(container.firstChild as HTMLElement).not.toHaveClass('face-heading');
   });
+
+  it('uses plain padding, semibold heading labels, and aligned DetailDisclosure gutters without descendant specificity overrides', () => {
+    const { container, rerender } = render(
+      <DetailCard>
+        <DetailRow label="Amount">10 MIDEN</DetailRow>
+        <DetailDisclosure title="Advanced" open onOpenChange={jest.fn()} data-testid="disc">
+          <DetailRow label="Transfer type">Private</DetailRow>
+        </DetailDisclosure>
+      </DetailCard>
+    );
+
+    const list = container.querySelector('.divide-y') as HTMLElement;
+    for (const cls of ['[&>*]:px-0', '[&>*]:py-4', '[&_[data-slot=label]]:font-extrabold']) {
+      expect(list).not.toHaveClass(cls);
+    }
+
+    expect(screen.getByText('Amount')).toHaveClass('font-extrabold');
+    expect(screen.getByText('10 MIDEN')).toHaveClass('text-pure-black', 'dark:text-pure-white');
+    const amountRow = screen.getByText('Amount').closest('div') as HTMLElement;
+    expect(amountRow).toHaveClass('px-0', 'py-4');
+
+    const discOuter = screen.getByTestId('disc');
+    for (const cls of ['px-0', 'py-4']) expect(discOuter).not.toHaveClass(cls);
+    const discToggle = screen.getByRole('button', { name: /Advanced/ });
+    expect(discToggle).toHaveClass('px-0', 'py-4');
+    for (const cls of ['px-4', 'py-3']) expect(discToggle).not.toHaveClass(cls);
+
+    const childRow = screen.getByText('Transfer type').closest('div') as HTMLElement;
+    expect(childRow).toHaveClass('px-0', 'py-4');
+    for (const cls of ['px-4', 'py-3']) expect(childRow).not.toHaveClass(cls);
+
+    rerender(
+      <DetailCard face="heading">
+        <DetailRow label="Rate">1 ETH</DetailRow>
+        <DetailDisclosure title="Advanced" summaryPlacement="below" open onOpenChange={jest.fn()} data-testid="disc">
+          <DetailRow label="Transfer type">Private</DetailRow>
+        </DetailDisclosure>
+        <DetailDisclosure title="More" summaryPlacement="end" open onOpenChange={jest.fn()} data-testid="disc-end">
+          <DetailRow label="Route">Direct</DetailRow>
+        </DetailDisclosure>
+      </DetailCard>
+    );
+    expect(screen.getByText('Rate')).toHaveClass('font-semibold');
+    expect(screen.getByText('Rate')).not.toHaveClass('font-extrabold');
+    expect(screen.getByText('Advanced')).toHaveClass('font-semibold');
+    expect(screen.getByText('Advanced')).not.toHaveClass('font-extrabold');
+    expect(screen.getByText('Advanced')).toHaveAttribute('data-slot', 'label');
+    expect(screen.getByText('More')).toHaveClass('font-semibold');
+    expect(screen.getByText('More')).not.toHaveClass('font-extrabold');
+    expect(screen.getByText('More')).toHaveAttribute('data-slot', 'label');
+
+    rerender(
+      <DetailCard surface="fill">
+        <DetailRow label="Amount">10 MIDEN</DetailRow>
+        <DetailDisclosure title="Advanced" open onOpenChange={jest.fn()} data-testid="disc">
+          <DetailRow label="Transfer type">Private</DetailRow>
+        </DetailDisclosure>
+      </DetailCard>
+    );
+    expect(screen.getByText('Amount').closest('div')).toHaveClass('px-4', 'py-3');
+    expect(screen.getByRole('button', { name: /Advanced/ })).toHaveClass('px-4', 'py-3');
+    expect(screen.getByText('Transfer type').closest('div')).toHaveClass('px-4', 'py-3');
+  });
 });
 
 describe('DetailRow', () => {
