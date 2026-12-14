@@ -246,6 +246,10 @@ describe('pages.yml ci-funds publishing', () => {
     const pagesYml = readFileSync(PAGES_WORKFLOW_PATH, 'utf8');
     assert.doesNotMatch(pagesYml, /with no \/ci-funds\/ this time/);
     assert.match(pagesYml, /keeps previously published \/ci-funds\/ data if available/);
+    assert.match(
+      pagesYml,
+      /build-and-deploy:\n\s+needs:\s*ci-funds(?:\n\s+#[^\n]*)*\n\s+if:\s*\$\{\{\s*always\(\)\s*&&\s*!cancelled\(\)\s*&&/
+    );
 
     const script = extractWorkflowStepRun(pagesYml, 'Keep the published CI funds data when ci-funds did not run');
 

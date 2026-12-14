@@ -140,7 +140,7 @@ jobs:
     needs: ci-funds
     # For workflow_run triggers, only act on main-branch runs. Only main may deploy (the github-pages environment's
     # branch policy). When ci-funds does not succeed, build-and-deploy keeps previously published /ci-funds/ data if available.
-    if: ${{ always() && github.repository == '0xMiden/wallet' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || (github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.event != 'pull_request' && github.event.workflow_run.event != 'pull_request_target')) }}
+    if: ${{ always() && !cancelled() && github.repository == '0xMiden/wallet' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || (github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.event != 'pull_request' && github.event.workflow_run.event != 'pull_request_target')) }}
     runs-on: ubuntu-latest
     environment:
       name: github-pages

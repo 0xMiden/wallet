@@ -496,7 +496,7 @@ const PAGES_WORKFLOW_RUN_GUARD =
 
 const PAGES_CI_FUNDS_IF = `\${{ github.repository == '0xMiden/wallet' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || (${PAGES_WORKFLOW_RUN_GUARD})) }}`;
 
-const PAGES_DEPLOY_IF = `\${{ always() && github.repository == '0xMiden/wallet' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || (${PAGES_WORKFLOW_RUN_GUARD})) }}`;
+const PAGES_DEPLOY_IF = `\${{ always() && !cancelled() && github.repository == '0xMiden/wallet' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || (${PAGES_WORKFLOW_RUN_GUARD})) }}`;
 
 const immutablePagesCiFundsWorkflow = (file: string, text: string): boolean => {
   if (file !== 'pages.yml' || triggers(file, text).sort().join(',') !== 'push,schedule,workflow_dispatch,workflow_run')
@@ -721,8 +721,16 @@ describe('every install a push or a dispatch can run injects the linked PRs firs
       (fixture: string) => fixture.replace(" && github.event.workflow_run.event != 'pull_request_target'", '')
     ],
     [
+      'missing build-and-deploy non-cancelled check',
+      (fixture: string) => fixture.replace('always() && !cancelled() && ', 'always() && ')
+    ],
+    [
       'missing build-and-deploy repository check',
-      (fixture: string) => fixture.replace("always() && github.repository == '0xMiden/wallet' && ", 'always() && ')
+      (fixture: string) =>
+        fixture.replace(
+          "always() && !cancelled() && github.repository == '0xMiden/wallet' && ",
+          'always() && !cancelled() && '
+        )
     ],
     [
       'missing build-and-deploy workflow_run head_repository check',
