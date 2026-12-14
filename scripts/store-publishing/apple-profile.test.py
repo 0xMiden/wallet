@@ -22,6 +22,15 @@ def _png_header(width, height):
     return struct.pack('>8sI4sII', b'\x89PNG\r\n\x1a\n', 13, b'IHDR', width, height)
 
 
+def _cgbi_png_header(width, height):
+    """Build a PNG header prefixed with Apple's CgBI chunk before IHDR."""
+    return (
+        b'\x89PNG\r\n\x1a\n'
+        + struct.pack('>I4s4sI', 4, b'CgBI', b'\x50\x00\x20\x06', 0)
+        + struct.pack('>I4sII', 13, b'IHDR', width, height)
+    )
+
+
 def valid():
     return {
         'UUID': '12345678-1234-1234-1234-123456789abc',
@@ -318,7 +327,7 @@ class ProfileTests(unittest.TestCase):
         ext_expected = {'com.apple.security.application-groups': ['group.com.miden.bread']}
 
         def run_verify(ext_cert=CERT, include_ext=True, pass_ext_entitlements=True, write_ext_record=True,
-                       include_ext_icons=True, missing_icon_size=None):
+                       include_ext_icons=True, missing_icon_size=None, cgbi_icons=False):
             with tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 signing_dir = root / 'signing'
@@ -377,9 +386,10 @@ class ProfileTests(unittest.TestCase):
                                     ('iMessage App Icon60x45@2x.png', (120, 90)),
                                     ('iMessage App Icon60x45@3x.png', (180, 135)),
                                 ]
+                                builder = _cgbi_png_header if cgbi_icons else _png_header
                                 for filename, size in icons:
                                     if size != missing_icon_size:
-                                        (ext_dir / filename).write_bytes(_png_header(*size))
+                                        (ext_dir / filename).write_bytes(builder(*size))
                             (ext_dir / 'Info.plist').write_bytes(plistlib.dumps(ext_plist))
                             (ext_dir / 'embedded.mobileprovision').write_bytes(ext_payload)
                         return res
@@ -411,6 +421,12 @@ class ProfileTests(unittest.TestCase):
                     )
 
         run_verify(ext_cert=CERT, include_ext=True)
+        run_verify(ext_cert=CERT, include_ext=True, cgbi_icons=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            bad_png = Path(tmp) / 'bad-cgbi.png'
+            bad_png.write_bytes(b'\x89PNG\r\n\x1a\n' + struct.pack('>I4s', 4, b'CgBI') + b'\x50\x00')
+            with self.assertRaises(ValueError):
+                PROFILE.png_dimensions(bad_png)
         with self.assertRaises(ValueError):
             run_verify(include_ext=True, include_ext_icons=False)
         with self.assertRaises(ValueError):
