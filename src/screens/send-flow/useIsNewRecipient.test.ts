@@ -124,7 +124,7 @@ describe('isNewRecipient', () => {
     expect(normalizeMidenAddress('MTST1SENT_QR7QQQ9WR6W')).toBe('mtst1sent_qr7qqq9wr6w');
     expect(normalizeMidenAddress('MTST1SENT_Qr7qqq9wr6w')).toBe('mtst1sent_Qr7qqq9wr6w');
     expect(normalizeMidenAddress('Mtst1Sent_qr7qqq9wr6w')).toBe('Mtst1Sent_qr7qqq9wr6w');
-    expect(normalizeMidenAddress('mtst1sent_QR7QQQ9WR6W')).toBe('mtst1sent_QR7QQQ9WR6W');
+    expect(normalizeMidenAddress('mtst1sent_QR7QQQ9WR6W')).toBe('mtst1sent_qr7qqq9wr6w');
     expect(normalizeMidenAddress('0XABCDEF01')).toBe('0XABCDEF01');
     expect(normalizeMidenAddress('0xAbCdEf01')).toBe('0xAbCdEf01');
     expect(normalizeMidenAddress('123456')).toBe('123456');
@@ -133,6 +133,7 @@ describe('isNewRecipient', () => {
     expect(recipientKey('MTST1SENT')).toBe('acct-sent');
     expect(recipientKey('MTST1SENT_qr7qqq9wr6w')).toBe('acct-sent');
     expect(recipientKey('MTST1SENT_QR7QQQ9WR6W')).toBe('acct-sent');
+    expect(recipientKey('mtst1sent_QR7QQQ9WR6W')).toBe('acct-sent');
     expect(recipientKey('Mtst1Sent')).toBe('Mtst1Sent');
     expect(recipientKey('Mtst1Sent_qr7qqq9wr6w')).toBe('Mtst1Sent');
   });

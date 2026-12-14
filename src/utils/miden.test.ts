@@ -60,6 +60,7 @@ describe('Miden and Ethereum address utilities', () => {
     expect(isValidMidenAddress(TESTNET_ADDRESS_WITH_ROUTING.toUpperCase())).toBe(true);
     expect(isValidMidenAddress(`  ${TESTNET_ADDRESS.toUpperCase()}  `)).toBe(true);
     expect(isValidMidenAddress('MTST1AP2AUTZY2MGKUQT6HX3QSCRKD5HSXEFV_qr7qqq9wr6w')).toBe(true);
+    expect(isValidMidenAddress('mtst1ap2autzy2mgkuqt6hx3qscrkd5hsxefv_QR7QQQ9WR6W')).toBe(true);
     expect(isValidRecipientAddress(TESTNET_ADDRESS.toUpperCase())).toBe(true);
 
     expect(reasonOf(MAINNET_ADDRESS.toUpperCase())).toBe('wrong-network');
