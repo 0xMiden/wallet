@@ -280,4 +280,20 @@ describe('E2E USDCx workflow', () => {
     'counts the path %s as holding the key file',
     entry => expect(holdsKeyFile(entry)).toBe(true)
   );
+
+  it.each([
+    [ARC_JOB, "'5042002'"],
+    [L2_JOB, "'11155111,84532,421614'"]
+  ])('scopes %s ci-funds-snapshot steps to only the chains that job spends from', (job, chains) => {
+    for (const [name, phase] of [
+      ['Record the CI funds at the start', 'start'],
+      ['Record the CI funds at the end', 'end']
+    ] as const) {
+      const step = stepNamed(job, name);
+      expect(step).toContain('uses: ./.github/actions/ci-funds-snapshot');
+      expect(step).toContain('\n          sources: testnet-usdcx-harness-evm\n');
+      expect(step).toContain(`\n          chains: ${chains}\n`);
+      expect(step).toContain(`\n          phase: ${phase}\n`);
+    }
+  });
 });

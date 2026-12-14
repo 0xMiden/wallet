@@ -4,6 +4,7 @@ import importlib.util
 import json
 from pathlib import Path
 import plistlib
+import struct
 import tempfile
 import unittest
 from unittest import mock
@@ -14,6 +15,20 @@ SPEC.loader.exec_module(PROFILE)
 NOW = dt.datetime(2026, 10, 26, tzinfo=dt.timezone.utc)
 CERT = b'distribution-certificate-fixture'
 IDENTITIES = {'813d3260d0db9139fcd861f64bfa83fc4bb6a4284ddc88bf1ecc3b6a2e11c4df'}
+
+
+def _png_header(width, height):
+    """Build a minimal 24-byte PNG signature and IHDR header for icon size tests."""
+    return struct.pack('>8sI4sII', b'\x89PNG\r\n\x1a\n', 13, b'IHDR', width, height)
+
+
+def _cgbi_png_header(width, height):
+    """Build a PNG header prefixed with Apple's CgBI chunk before IHDR."""
+    return (
+        b'\x89PNG\r\n\x1a\n'
+        + struct.pack('>I4s4sI', 4, b'CgBI', b'\x50\x00\x20\x06', 0)
+        + struct.pack('>I4sII', 13, b'IHDR', width, height)
+    )
 
 
 def valid():
@@ -311,7 +326,8 @@ class ProfileTests(unittest.TestCase):
         }
         ext_expected = {'com.apple.security.application-groups': ['group.com.miden.bread']}
 
-        def run_verify(ext_cert=CERT, include_ext=True, pass_ext_entitlements=True, write_ext_record=True):
+        def run_verify(ext_cert=CERT, include_ext=True, pass_ext_entitlements=True, write_ext_record=True,
+                       include_ext_icons=True, missing_icon_size=None, cgbi_icons=False):
             with tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 signing_dir = root / 'signing'
@@ -347,9 +363,34 @@ class ProfileTests(unittest.TestCase):
                         if include_ext:
                             ext_dir = app_dir / 'PlugIns' / 'BreadMessagesExtension.appex'
                             ext_dir.mkdir(parents=True)
-                            (ext_dir / 'Info.plist').write_bytes(
-                                plistlib.dumps({'CFBundleIdentifier': ext_bundle, 'CFBundleShortVersionString': '1.0', 'CFBundleVersion': '1'})
-                            )
+                            ext_plist = {
+                                'CFBundleIdentifier': ext_bundle,
+                                'CFBundleShortVersionString': '1.0',
+                                'CFBundleVersion': '1',
+                            }
+                            if include_ext_icons:
+                                ext_plist['CFBundleIcons'] = {
+                                    'CFBundlePrimaryIcon': {
+                                        'CFBundleIconFiles': [
+                                            'iMessage App Icon27x20',
+                                            'iMessage App Icon32x24',
+                                            'iMessage App Icon60x45',
+                                        ],
+                                    },
+                                }
+                                icons = [
+                                    ('iMessage App Icon27x20@2x.png', (54, 40)),
+                                    ('iMessage App Icon27x20@3x.png', (81, 60)),
+                                    ('iMessage App Icon32x24@2x.png', (64, 48)),
+                                    ('iMessage App Icon32x24@3x.png', (96, 72)),
+                                    ('iMessage App Icon60x45@2x.png', (120, 90)),
+                                    ('iMessage App Icon60x45@3x.png', (180, 135)),
+                                ]
+                                builder = _cgbi_png_header if cgbi_icons else _png_header
+                                for filename, size in icons:
+                                    if size != missing_icon_size:
+                                        (ext_dir / filename).write_bytes(builder(*size))
+                            (ext_dir / 'Info.plist').write_bytes(plistlib.dumps(ext_plist))
                             (ext_dir / 'embedded.mobileprovision').write_bytes(ext_payload)
                         return res
                     if cmd[0] == '/usr/bin/security':
@@ -380,6 +421,16 @@ class ProfileTests(unittest.TestCase):
                     )
 
         run_verify(ext_cert=CERT, include_ext=True)
+        run_verify(ext_cert=CERT, include_ext=True, cgbi_icons=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            bad_png = Path(tmp) / 'bad-cgbi.png'
+            bad_png.write_bytes(b'\x89PNG\r\n\x1a\n' + struct.pack('>I4s', 4, b'CgBI') + b'\x50\x00')
+            with self.assertRaises(ValueError):
+                PROFILE.png_dimensions(bad_png)
+        with self.assertRaises(ValueError):
+            run_verify(include_ext=True, include_ext_icons=False)
+        with self.assertRaises(ValueError):
+            run_verify(include_ext=True, missing_icon_size=(54, 40))
         with self.assertRaises(ValueError):
             run_verify(ext_cert=b'wrong-extension-certificate', include_ext=True)
         with self.assertRaises(ValueError):
