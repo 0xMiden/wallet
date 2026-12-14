@@ -16,6 +16,18 @@ import {
   walletAccountIdToSdk
 } from './helpers';
 
+const mockNormalizeMidenAddress = jest.fn<void, [string]>();
+jest.mock('./normalize-miden-address', () => {
+  const actual = jest.requireActual<typeof import('./normalize-miden-address')>('./normalize-miden-address');
+  return {
+    ...actual,
+    normalizeMidenAddress: (address: string) => {
+      mockNormalizeMidenAddress(address);
+      return actual.normalizeMidenAddress(address);
+    }
+  };
+});
+
 const mockCanonicalOverrides = new Map<string, string>();
 
 jest.mock('@miden-sdk/miden-sdk/lazy', () => ({
@@ -218,6 +230,19 @@ describe('miden sdk helpers', () => {
       expect(canonicalWalletAccountId('  MTST1QLATE_qr7qqq9wr6w  ')).toBe('mtst1qlate');
       expect(canonicalWalletAccountId('mtst1AAA_suffix')).toBe('mtst1AAA');
       expect(canonicalWalletAccountId('0XABCDEF')).toBe('0XABCDEF');
+    });
+
+    it('rejects empty, whitespace, and tag-only account ids without SDK parsing and normalizes once per id', () => {
+      expect(sameWalletAccountId(' _tag1', '_tag2')).toBe(false);
+      expect(sameWalletAccountId('   ', '')).toBe(false);
+      expect(sameWalletAccountId('', '')).toBe(false);
+      expect(canonicalWalletAccountId(' _tag1')).toBe('');
+      expect(Address.fromBech32).not.toHaveBeenCalled();
+      expect(AccountId.fromHex).not.toHaveBeenCalled();
+
+      mockNormalizeMidenAddress.mockClear();
+      expect(sameWalletAccountId('MTST1ONE', '0xother')).toBe(false);
+      expect(mockNormalizeMidenAddress).toHaveBeenCalledTimes(2);
     });
 
     it('caches successful canonicalWalletAccountId parses with a bounded LRU cap', () => {

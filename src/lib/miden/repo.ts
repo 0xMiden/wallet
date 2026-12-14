@@ -843,9 +843,9 @@ export function prepareRecipientHistory(): Promise<void> {
       // Decode outside the write transaction so transaction status updates never wait for WASM.
       const candidates = rows.map(row => {
         const input = recipientEvidenceInput(row);
-        const evidence: ITransaction['recipientEvidence'] = input
-          ? [canonicalWalletAccountId(input[0]), recipientKey(input[1])]
-          : undefined;
+        const sender = input ? canonicalWalletAccountId(input[0]) : '';
+        const key = input ? recipientKey(input[1]) : '';
+        const evidence: ITransaction['recipientEvidence'] = sender && key ? [sender, key] : undefined;
         return { input, evidence };
       });
       await db.transaction('rw', [recipientTransactions, recipientHistory], async tx => {
@@ -903,6 +903,7 @@ export function prepareRecipientHistory(): Promise<void> {
 }
 
 export async function hasSentToRecipient(sender: string, recipient: string): Promise<boolean> {
+  if (!sender || !recipient) return false;
   while (true) {
     const known = await db.transaction('r', [transactions, recipientHistory], async () => {
       // Old wallet builds accepted local-looking fields in backup JSON. Trust the

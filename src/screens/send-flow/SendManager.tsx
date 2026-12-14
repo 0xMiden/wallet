@@ -581,7 +581,7 @@ export const SendManager: React.FC<SendManagerProps> = ({
     for (const contact of allContactsList) {
       if (!contact.id.trim()) continue;
       const key = recipientKey(contact.id);
-      if (!map.has(key)) map.set(key, contact);
+      if (key && !map.has(key)) map.set(key, contact);
     }
     return map;
   }, [allContactsList]);

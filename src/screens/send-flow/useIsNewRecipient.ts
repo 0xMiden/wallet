@@ -26,12 +26,14 @@ export function isNewRecipient({
   if (!to.trim()) return false;
   const sender = canonicalWalletAccountId(accountId);
   const key = recipientKey(to);
+  if (!key) return false;
   return (
     !isContact(key, contacts) &&
-    !rows.some(row => {
-      const input = recipientEvidenceInput(row);
-      return input !== undefined && canonicalWalletAccountId(input[0]) === sender && recipientKey(input[1]) === key;
-    })
+    (!sender ||
+      !rows.some(row => {
+        const input = recipientEvidenceInput(row);
+        return input !== undefined && canonicalWalletAccountId(input[0]) === sender && recipientKey(input[1]) === key;
+      }))
   );
 }
 
@@ -53,11 +55,12 @@ export function useIsNewRecipient(accountId: string | null | undefined, to: stri
   const { allContacts } = useFilteredContacts();
   const [read, setRead] = useState<HistoryRead>();
   const key = to.trim() ? recipientKey(to) : '';
+  const sender = accountId ? canonicalWalletAccountId(accountId) : '';
 
   useEffect(() => {
-    if (!accountId || !key) return;
+    if (!accountId || !sender || !key) return;
     let cancelled = false;
-    hasSentToRecipient(canonicalWalletAccountId(accountId), key)
+    hasSentToRecipient(sender, key)
       .then(known => {
         if (!cancelled) setRead({ accountId, key, known });
       })
@@ -65,7 +68,7 @@ export function useIsNewRecipient(accountId: string | null | undefined, to: stri
     return () => {
       cancelled = true;
     };
-  }, [accountId, key]);
+  }, [accountId, sender, key]);
 
   const current = accountId && key && read?.accountId === accountId && read.key === key ? read : undefined;
   return useMemo(

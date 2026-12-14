@@ -109,12 +109,8 @@ const sameRecentRecipients = (a: RecentRecipient[], b: RecentRecipient[]): boole
     );
   });
 
-const normalizeMidenAccountId = (id: string): string =>
-  detectAddressChain(id.trim()) === 'miden' ? normalizeMidenAddress(id) : id;
-
 export const selectRecentRecipients = (rows: ITransaction[], accountId: string): RecentRecipient[] => {
   const accountIdLower = accountId.trim().toLowerCase();
-  const normalizedAccountId = normalizeMidenAccountId(accountId);
   const senderMatches = new Map<string, boolean>();
   const resolvedAddresses = new Map<string, { chain: AddressChain; key: string; isSelf: boolean }>();
   const grouped = new Map<string, RecipientAggregate>();
@@ -129,7 +125,7 @@ export const selectRecentRecipients = (rows: ITransaction[], accountId: string):
 
     let isOwnSender = senderMatches.get(row.accountId);
     if (isOwnSender === undefined) {
-      isOwnSender = compareAccountIds(normalizeMidenAccountId(row.accountId), normalizedAccountId);
+      isOwnSender = compareAccountIds(row.accountId, accountId);
       senderMatches.set(row.accountId, isOwnSender);
     }
     if (!isOwnSender) continue;
@@ -143,10 +139,8 @@ export const selectRecentRecipients = (rows: ITransaction[], accountId: string):
       const key = recipientKey(recipient.address);
       // Sending to yourself is blocked at entry, but a legacy row shouldn't
       // resurface the account's own address as a suggestion.
-      const normalizedRecipient = chain === 'miden' ? normalizeMidenAddress(recipient.address) : recipient.address;
       const isSelf =
-        compareAccountIds(normalizedRecipient, normalizedAccountId) ||
-        recipient.address.trim().toLowerCase() === accountIdLower;
+        compareAccountIds(recipient.address, accountId) || recipient.address.trim().toLowerCase() === accountIdLower;
       resolved = { chain, key, isSelf };
       resolvedAddresses.set(recipient.address, resolved);
     }
@@ -154,7 +148,7 @@ export const selectRecentRecipients = (rows: ITransaction[], accountId: string):
     const isCrossChain = row.type === 'bridged-send' || nearIntentsSendTrackingOf(row) !== undefined;
     // A cross-chain recipient must never be mislabelled as Miden if its address fails external-chain detection.
     if (isCrossChain && resolved.chain === 'miden') continue;
-    if (resolved.isSelf) continue;
+    if (resolved.isSelf || !resolved.key) continue;
 
     const snapshot: RecipientSnapshot = {
       time: orderingTime(row),
@@ -238,9 +232,8 @@ export const useRecentRecipients = (accountId: string | null | undefined): Recen
         // author wrote. Without this, five rows in a dump own the entire
         // Recent list, and the wallet itself vouches for the attacker's
         // address at the exact moment the user is choosing where to send.
-        const normalizedAccountId = normalizeMidenAccountId(accountId);
         const matchesAccountSend = (row: ITransaction): boolean =>
-          !row.restoredFromBackup && compareAccountIds(normalizeMidenAccountId(row.accountId), normalizedAccountId);
+          !row.restoredFromBackup && compareAccountIds(row.accountId, accountId);
 
         if (!hasTransactionIndex('type', Repo.transactions)) {
           return Repo.transactions

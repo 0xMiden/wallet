@@ -1,11 +1,10 @@
 import { canonicalWalletAccountId } from 'lib/miden/sdk/helpers';
-import { normalizeMidenAddress } from 'lib/miden/sdk/normalize-miden-address';
 import { normalizeNearIntentsAddress } from 'lib/one-click/address';
 import { detectAddressChain } from 'utils/miden';
 
 import { canSupplyRecipientEvidence, type ITransaction, storedSendRecipientAddress } from '../db/types';
 
-export { normalizeMidenAddress };
+export { normalizeMidenAddress } from 'lib/miden/sdk/normalize-miden-address';
 
 export function recipientKey(address: string): string {
   const trimmed = address.trim();
@@ -18,7 +17,7 @@ export function recipientKey(address: string): string {
     case 'near':
       return trimmed;
     case 'miden':
-      return canonicalWalletAccountId(normalizeMidenAddress(trimmed));
+      return canonicalWalletAccountId(trimmed);
   }
 }
 

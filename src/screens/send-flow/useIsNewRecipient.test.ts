@@ -6,6 +6,20 @@ import { WalletContact } from 'lib/shared/types';
 
 import { isNewRecipient, recipientKey, useIsNewRecipient } from './useIsNewRecipient';
 
+const mockNormalizeMidenAddress = jest.fn<void, [string]>();
+jest.mock('lib/miden/sdk/normalize-miden-address', () => {
+  const actual = jest.requireActual<typeof import('lib/miden/sdk/normalize-miden-address')>(
+    'lib/miden/sdk/normalize-miden-address'
+  );
+  return {
+    ...actual,
+    normalizeMidenAddress: (address: string) => {
+      mockNormalizeMidenAddress(address);
+      return actual.normalizeMidenAddress(address);
+    }
+  };
+});
+
 // Both routing forms of the same account must collapse to one key, as the real SDK helper does; `0xself`
 // is this wallet's account in hex, the form a dApp may name its sender in.
 const CANONICAL: Record<string, string> = {
@@ -224,6 +238,18 @@ describe('useIsNewRecipient', () => {
     expect(mockHasSent).toHaveBeenCalledWith(ACCOUNT, 'acct-sent');
   });
 
+  it('treats tag-only recipients or tag-only senders safely in isNewRecipient', () => {
+    expect(isNewRecipient({ to: '_tag', accountId: 'mtst1account', rows: [], contacts: [] })).toBe(false);
+    expect(
+      isNewRecipient({
+        to: 'mtst1fresh',
+        accountId: ' _tag',
+        rows: [sendRow({ accountId: '_other', secondaryAccountId: 'mtst1fresh' })],
+        contacts: []
+      })
+    ).toBe(true);
+  });
+
   it('classifies recipients in a large Dexie history without scanning the transaction type index', async () => {
     await jest.isolateModulesAsync(async () => {
       jest.unmock('lib/miden/repo');
@@ -315,6 +341,40 @@ describe('useIsNewRecipient', () => {
     });
   });
 
+  it('drops tag-only recipientEvidence in repo, rejects empty keys in hasSentToRecipient, and normalizes once in recipientKey', async () => {
+    await jest.isolateModulesAsync(async () => {
+      jest.unmock('lib/miden/repo');
+      jest.unmock('lib/miden/sdk/helpers');
+      const Repo = await import('lib/miden/repo');
+      const { recipientKey: realRecipientKey } = await import('lib/miden/transaction/recipient');
+      await Repo.transactions.clear();
+      await Repo.transactions.bulkAdd([
+        sendRow({
+          id: 'tag-only-row',
+          accountId: '_tag1',
+          secondaryAccountId: '_tag2'
+        })
+      ]);
+      await Repo.prepareRecipientHistory();
+      const stored = await Repo.transactions.get('tag-only-row');
+      expect(stored?.recipientEvidence).toBeUndefined();
+
+      const txSpy = jest.spyOn(Repo.db, 'transaction');
+      try {
+        expect(await Repo.hasSentToRecipient('', 'mtst1sent')).toBe(false);
+        expect(await Repo.hasSentToRecipient('mtst1account', '')).toBe(false);
+        expect(txSpy).not.toHaveBeenCalled();
+      } finally {
+        txSpy.mockRestore();
+      }
+
+      mockNormalizeMidenAddress.mockClear();
+      expect(realRecipientKey('MTST1SENTKEY')).toBe('mtst1sentkey');
+      expect(mockNormalizeMidenAddress).toHaveBeenCalledTimes(1);
+      await Repo.transactions.clear();
+    });
+  });
+
   it('does not look up history again when contacts change', async () => {
     mockHasSent.mockResolvedValue(false);
     const { result, rerender } = renderHook(() => useIsNewRecipient(ACCOUNT, 'mtst1fresh'));
@@ -391,10 +451,20 @@ describe('useIsNewRecipient', () => {
     warn.mockRestore();
   });
 
-  it('reads nothing without an account', () => {
+  it('reads nothing without an account or with a tag-only account, and canonicalizes sender once per render', async () => {
     const { result } = renderHook(() => useIsNewRecipient(undefined, 'mtst1sent'));
 
     expect(result.current).toBeUndefined();
     expect(mockHasSent).not.toHaveBeenCalled();
+
+    const { result: tagOnlyAccountResult } = renderHook(() => useIsNewRecipient(' _tag', 'mtst1sent'));
+    expect(tagOnlyAccountResult.current).toBeUndefined();
+    expect(mockHasSent).not.toHaveBeenCalled();
+
+    mockCanonical.mockClear();
+    mockHasSent.mockResolvedValueOnce(true);
+    const { result: validResult } = renderHook(() => useIsNewRecipient(ACCOUNT, 'mtst1sent'));
+    expect(mockCanonical.mock.calls.filter(([id]) => id === ACCOUNT)).toHaveLength(1);
+    await waitFor(() => expect(validResult.current).toBe(false));
   });
 });

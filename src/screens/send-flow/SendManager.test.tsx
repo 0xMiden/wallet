@@ -1789,6 +1789,23 @@ describe('recent recipients', () => {
     renderFlow();
     expect(useRecentRecipientsMock).toHaveBeenCalledWith('me-pk');
   });
+
+  it('ignores tag-only contacts and recipients with empty recipientKey', () => {
+    useFilteredContactsMock.mockReturnValue({
+      contacts: [{ address: '_tag', name: 'Bad' }]
+    });
+    useRecentRecipientsMock.mockReturnValue([{ address: '_other', chain: 'miden', sendCount: 1 }]);
+    renderFlow();
+
+    const recents = JSON.parse(screen.getByTestId('sr-recents').textContent!);
+    expect(recents[0].name).toBeUndefined();
+
+    act(() => {
+      fireEvent.change(screen.getByTestId('sr-input'), { target: { value: '_other' } });
+    });
+
+    expect(screen.getByTestId('sr-name')).toHaveTextContent('');
+  });
 });
 
 describe('adding an unknown recipient to contacts', () => {
