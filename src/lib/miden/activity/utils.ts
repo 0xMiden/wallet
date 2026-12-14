@@ -1,4 +1,5 @@
 import { sameWalletAccountId } from '../sdk/helpers';
+import { normalizeMidenAddress } from '../sdk/normalize-miden-address';
 
 const stripAccountTag = (id: string): string => {
   const separator = id.indexOf('_');
@@ -10,8 +11,8 @@ export const compareAccountIds = (id1: string, id2: string): boolean => {
   if (!id1 || !id2) {
     return false;
   }
-  const base1 = stripAccountTag(id1);
-  const base2 = stripAccountTag(id2);
+  const base1 = stripAccountTag(normalizeMidenAddress(id1));
+  const base2 = stripAccountTag(normalizeMidenAddress(id2));
   if (!base1 || !base2) {
     return false;
   }

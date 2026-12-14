@@ -190,6 +190,36 @@ describe('miden sdk helpers', () => {
       expect(AccountId.fromHex).not.toHaveBeenCalled();
     });
 
+    it('normalizes bare and tagged uniform-uppercase Bech32 addresses in sameWalletAccountId and canonicalWalletAccountId fallback', () => {
+      expect(sameWalletAccountId('MTST1QFAST_qr7suffix', 'mtst1qfast')).toBe(true);
+      expect(sameWalletAccountId('MTST1QFAST_QR7SUFFIX', 'mtst1qfast_other')).toBe(true);
+      expect(Address.fromBech32).not.toHaveBeenCalled();
+
+      expect(canonicalWalletAccountId('MTST1QCACHED_qr7qqq9wr6w')).toBe('accountId-mtst1qcached');
+      expect(Address.fromBech32).toHaveBeenCalledWith('mtst1qcached');
+      expect(canonicalWalletAccountId('mtst1qcached')).toBe('accountId-mtst1qcached');
+      expect(Address.fromBech32).toHaveBeenCalledTimes(1);
+
+      const wasmNotReady = () => {
+        throw new Error('WASM not ready');
+      };
+      jest
+        .mocked(Address.fromBech32)
+        .mockImplementationOnce(wasmNotReady)
+        .mockImplementationOnce(wasmNotReady)
+        .mockImplementationOnce(wasmNotReady)
+        .mockImplementationOnce(wasmNotReady)
+        .mockImplementationOnce(wasmNotReady);
+      jest.mocked(AccountId.fromHex).mockImplementationOnce(wasmNotReady);
+
+      expect(canonicalWalletAccountId('MTST1QLATE')).toBe('mtst1qlate');
+      expect(canonicalWalletAccountId('MTST1QLATE_qr7qqq9wr6w')).toBe('mtst1qlate');
+      expect(canonicalWalletAccountId('MTST1QLATE_QR7QQQ9WR6W')).toBe('mtst1qlate');
+      expect(canonicalWalletAccountId('  MTST1QLATE_qr7qqq9wr6w  ')).toBe('mtst1qlate');
+      expect(canonicalWalletAccountId('mtst1AAA_suffix')).toBe('mtst1AAA');
+      expect(canonicalWalletAccountId('0XABCDEF')).toBe('0XABCDEF');
+    });
+
     it('caches successful canonicalWalletAccountId parses with a bounded LRU cap', () => {
       for (let i = 0; i < 50; i += 1) {
         expect(sameWalletAccountId('0xcachehex', 'mtst1qcachea_tag')).toBe(false);

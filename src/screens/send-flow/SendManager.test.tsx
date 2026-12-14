@@ -611,9 +611,8 @@ jest.mock('lib/miden/front/use-filtered-contacts.hook', () => ({
   useFilteredContacts: () => useFilteredContactsMock()
 }));
 jest.mock('lib/miden/sdk/helpers', () => ({
-  accountIdStringToSdk: (id: string) => ({ toString: () => id }),
-  canonicalWalletAccountId: (id: string) => id.split('_')[0] ?? id,
-  sameWalletAccountId: (a: string, b: string) => (a.split('_')[0] ?? a) === (b.split('_')[0] ?? b)
+  ...jest.requireActual('lib/miden/sdk/helpers'),
+  accountIdStringToSdk: (id: string) => ({ toString: () => id })
 }));
 jest.mock('lib/mobile/useHideNavbarWhileOpen', () => ({
   useHideNavbarWhileOpen: (...a: any[]) => useHideNavbarWhileOpenMock(...a)
@@ -1353,6 +1352,21 @@ describe('Command Send uses the real SendManager form', () => {
     expect(screen.getByTestId('sr-error')).toHaveTextContent('midenAddressWrongNetwork');
     expect(screen.getByTestId('command-send-review')).toBeDisabled();
     expect(navigateMock).not.toHaveBeenCalled();
+  });
+
+  it('refuses uniform-uppercase Miden self-send against a tagged wallet account', () => {
+    useAccountMock.mockReturnValue({ publicKey: 'mtst1alice_0' });
+    render(
+      <CommandShell
+        scope={{ accountId: 'mtst1alice_0', network: 'devnet', rpcUrl: 'https://testnet.example' }}
+        route={{ kind: 'flow', action: 'send' }}
+      >
+        <SendFlow isLoading={false} />
+      </CommandShell>
+    );
+    fireEvent.change(screen.getByTestId('sr-input'), { target: { value: 'MTST1ALICE' } });
+    expect(screen.getByTestId('sr-error')).toHaveTextContent('cannotSendToSelf');
+    expect(screen.getByTestId('command-send-review')).toBeDisabled();
   });
 
   it('refuses an unknown-scale token and keeps the amount literal for correction', () => {

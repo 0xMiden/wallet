@@ -39,6 +39,13 @@ describe('compareAccountIds', () => {
   it('refuses empty base prefixes before the underscore', () => {
     expect(compareAccountIds('_tag1', '_tag2')).toBe(false);
     expect(compareAccountIds('_tag1', 'acc1')).toBe(false);
+    expect(compareAccountIds(' _tag1', ' _tag2')).toBe(false);
+    expect(sameWalletAccountId).not.toHaveBeenCalled();
+  });
+
+  it('normalizes uniform-uppercase Miden tags on the prefix fast path without calling sameWalletAccountId', () => {
+    expect(compareAccountIds('MTST1AZ_tag1', 'mtst1az_tag2')).toBe(true);
+    expect(compareAccountIds('  MTST1AZ_QR7  ', 'mtst1az')).toBe(true);
     expect(sameWalletAccountId).not.toHaveBeenCalled();
   });
 

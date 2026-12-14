@@ -14,7 +14,7 @@ const CANONICAL: Record<string, string> = {
   '0xself': 'mtst1account'
 };
 const canonical = (id: string) => {
-  const head = id.split('_')[0] ?? id;
+  const head = normalizeMidenAddress(id).split('_')[0] ?? id;
   return CANONICAL[head] ?? head;
 };
 
@@ -200,6 +200,30 @@ describe('useIsNewRecipient', () => {
     expect(mockHasSent).toHaveBeenCalledWith(ACCOUNT, 'acct-sent');
   });
 
+  it('normalizes uniform-uppercase bare and tagged sender IDs in isNewRecipient and useIsNewRecipient', async () => {
+    expect(
+      isNewRecipient({
+        to: 'mtst1sent',
+        accountId: 'mtst1account_qr7qqq9wr6w',
+        rows: [sendRow({ accountId: 'MTST1ACCOUNT' })],
+        contacts: []
+      })
+    ).toBe(false);
+    expect(
+      isNewRecipient({
+        to: 'MTST1SENT',
+        accountId: 'MTST1ACCOUNT_QR7QQQ9WR6W',
+        rows: [sendRow({ accountId: 'mtst1account' })],
+        contacts: []
+      })
+    ).toBe(false);
+
+    mockHasSent.mockResolvedValue(true);
+    const { result } = renderHook(() => useIsNewRecipient('MTST1ACCOUNT_QR7QQQ9WR6W', 'mtst1sent'));
+    await waitFor(() => expect(result.current).toBe(false));
+    expect(mockHasSent).toHaveBeenCalledWith(ACCOUNT, 'acct-sent');
+  });
+
   it('classifies recipients in a large Dexie history without scanning the transaction type index', async () => {
     await jest.isolateModulesAsync(async () => {
       jest.unmock('lib/miden/repo');
@@ -210,7 +234,8 @@ describe('useIsNewRecipient', () => {
         cleanup
       } = await import('@testing-library/react/pure');
       const Repo = await import('lib/miden/repo');
-      const { useIsNewRecipient: realUseIsNewRecipient } = await import('./useIsNewRecipient');
+      const { isNewRecipient: realIsNewRecipient, useIsNewRecipient: realUseIsNewRecipient } =
+        await import('./useIsNewRecipient');
       await Repo.transactions.clear();
       await Repo.transactions.bulkAdd([
         ...Array.from({ length: 130 }, (_, i) =>
@@ -221,6 +246,20 @@ describe('useIsNewRecipient', () => {
             completedAt: 1_700_000_000 + i
           })
         ),
+        sendRow({
+          id: 'send-upper-bare',
+          accountId: 'MTST1ACCOUNT',
+          secondaryAccountId: 'mtst1upperknown',
+          initiatedAt: 1_700_000_400,
+          completedAt: 1_700_000_400
+        }),
+        sendRow({
+          id: 'send-upper-tagged',
+          accountId: 'MTST1ACCOUNT_QR7QQQ9WR6W',
+          secondaryAccountId: 'mtst1uppertgtknown',
+          initiatedAt: 1_700_000_450,
+          completedAt: 1_700_000_450
+        }),
         bridgedRow('0x0000000000000000000000000000000000000001', { id: 'bridged-send' }),
         sendRow({
           id: 'consume-ignored',
@@ -233,8 +272,35 @@ describe('useIsNewRecipient', () => {
       const filterSpy = jest.spyOn(Repo.transactions, 'filter');
       const cursorSpy = jest.spyOn(Repo.transactions.core, 'openCursor');
       try {
+        expect(
+          realIsNewRecipient({
+            to: 'mtst1upperknown',
+            accountId: 'mtst1account_qr7qqq9wr6w',
+            rows: [sendRow({ accountId: 'MTST1ACCOUNT', secondaryAccountId: 'mtst1upperknown' })],
+            contacts: []
+          })
+        ).toBe(false);
+        expect(
+          realIsNewRecipient({
+            to: 'MTST1UPPERTGTKNOWN',
+            accountId: 'mtst1account_qr7qqq9wr6w',
+            rows: [sendRow({ accountId: 'MTST1ACCOUNT_QR7QQQ9WR6W', secondaryAccountId: 'mtst1uppertgtknown' })],
+            contacts: []
+          })
+        ).toBe(false);
+
         const { result } = renderIsolatedHook(() => realUseIsNewRecipient(ACCOUNT, 'mtst1knownrecipient'));
         await waitIsolatedFor(() => expect(result.current).toBe(false));
+
+        const { result: upperBare } = renderIsolatedHook(() =>
+          realUseIsNewRecipient('mtst1account_qr7qqq9wr6w', 'MTST1UPPERKNOWN')
+        );
+        await waitIsolatedFor(() => expect(upperBare.current).toBe(false));
+
+        const { result: upperTagged } = renderIsolatedHook(() =>
+          realUseIsNewRecipient('mtst1account_qr7qqq9wr6w', 'MTST1UPPERTGTKNOWN')
+        );
+        await waitIsolatedFor(() => expect(upperTagged.current).toBe(false));
 
         const { result: fresh } = renderIsolatedHook(() => realUseIsNewRecipient(ACCOUNT, 'mtst1unseenrecipient'));
         await waitIsolatedFor(() => expect(fresh.current).toBe(true));

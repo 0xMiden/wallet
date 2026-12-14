@@ -20,6 +20,7 @@ import {
 import { getNetworkId } from 'lib/miden-chain/constants';
 
 import { selectFungibleAssetSlot } from './fungible-asset-slot';
+import { normalizeMidenAddress } from './normalize-miden-address';
 
 export function getBech32AddressFromAccountId(accountId: AccountId): string {
   const accountAddress = Address.fromAccountId(accountId, 'BasicWallet');
@@ -83,7 +84,7 @@ const stripAccountTag = (id: string): string => {
  * guardian misroute (AUTH_UNAUTHORIZED) it exists to prevent.
  */
 export function canonicalWalletAccountId(id: string): string {
-  const address = stripAccountTag(id);
+  const address = stripAccountTag(normalizeMidenAddress(id));
   if (!address) {
     return address;
   }
@@ -115,7 +116,7 @@ export function canonicalWalletAccountId(id: string): string {
  * guardian auth fails as AUTH_UNAUTHORIZED).
  */
 export function sameWalletAccountId(a: string, b: string): boolean {
-  if (stripAccountTag(a) === stripAccountTag(b)) {
+  if (stripAccountTag(normalizeMidenAddress(a)) === stripAccountTag(normalizeMidenAddress(b))) {
     return true;
   }
   return canonicalWalletAccountId(a) === canonicalWalletAccountId(b);
