@@ -95,7 +95,7 @@ jest.mock('lib/qr', () => ({ isScanAvailable: jest.fn(() => false), scanQRCode: 
 jest.mock('@capacitor/clipboard', () => ({ Clipboard: { read: jest.fn() } }));
 jest.mock('utils/miden', () => ({
   detectAddressChain: (a: string) => (a.startsWith('0x') ? 'ethereum' : a.endsWith('.near') ? 'near' : 'miden'),
-  isValidRecipientAddress: (a: string) => a.startsWith('0x') || a.startsWith('mtst1good') || a.endsWith('.near')
+  isValidRecipientAddress: (a: string) => a.startsWith('0x') || /^mtst1good/i.test(a) || a.endsWith('.near')
 }));
 
 const EVM = '0x3650dB63221d7A67f9b99B0C3590D366701D0Dd9';
@@ -308,6 +308,16 @@ it('catches one of my own accounts', () => {
   typeAddress('mtst1goodmine');
 
   expect(screen.getByTestId('contact-address-error')).toHaveTextContent('contactIsYourAccount');
+});
+
+it('catches bare and uniform-uppercase Miden variants of an owned tagged account', () => {
+  contactsMock.mockReturnValue([{ name: 'Main', address: 'mtst1goodmine_qr7', accountInWallet: true }]);
+  render(<NewContactPage />);
+  typeAddress('MTST1GOODMINE');
+  fireEvent.change(screen.getByTestId('address-book-name-input'), { target: { value: 'Dup' } });
+
+  expect(screen.getByTestId('contact-address-error')).toHaveTextContent('contactIsYourAccount');
+  expect(screen.getByTestId('address-book-add-contact')).toBeDisabled();
 });
 
 it('says so when a paste finds nothing on the clipboard', async () => {

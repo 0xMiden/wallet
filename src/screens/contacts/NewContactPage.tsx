@@ -21,6 +21,7 @@ import { isMidenNameSupported } from 'lib/miden/name/config';
 import { formatMidenName, looksLikeMidenName, normalizeMidenNameInput } from 'lib/miden/name/encoding';
 import { resolveMidenName } from 'lib/miden/name/resolver';
 import { getMidenNameScope, subscribeMidenNameScope } from 'lib/miden/name/scope';
+import { recipientKey } from 'lib/miden/transaction/recipient';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
 import { isMobile } from 'lib/platform';
 import { isScanAvailable, scanQRCode } from 'lib/qr';
@@ -80,8 +81,9 @@ export const NewContactPage: React.FC = () => {
   // A Solana, Bitcoin or NEAR address is a send recipient, but not a contact.
   const isValid = isValidRecipientAddress(resolvedAddress) && isContactAddressChain(addressChain);
   const isEvm = addressChain === 'ethereum';
-  const existing = isValid
-    ? allContacts.find(c => c.address.trim().toLowerCase() === resolvedAddress.toLowerCase())
+  const resolvedKey = isValid ? recipientKey(resolvedAddress) : '';
+  const existing = resolvedKey
+    ? allContacts.find(c => (c.address.trim() ? recipientKey(c.address) === resolvedKey : false))
     : undefined;
 
   useEffect(() => {

@@ -2,6 +2,7 @@ import { useCallback } from 'react';
 
 import { getMessage } from 'lib/i18n';
 import { useMidenContext } from 'lib/miden/front';
+import { recipientKey } from 'lib/miden/transaction/recipient';
 import { WalletContact } from 'lib/shared/types';
 
 import { useFilteredContacts } from './use-filtered-contacts.hook';
@@ -12,9 +13,11 @@ export function useContacts() {
 
   const addContact = useCallback(
     async (cToAdd: WalletContact) => {
-      // Case-insensitive: a checksummed `0x` address and its lowercase form are the same account.
-      const address = cToAdd.address.trim().toLowerCase();
-      if (allContacts.some(c => c.address.trim().toLowerCase() === address)) {
+      const addressKey = cToAdd.address.trim() ? recipientKey(cToAdd.address) : '';
+      const isDuplicate = addressKey
+        ? allContacts.some(c => (c.address.trim() ? recipientKey(c.address) === addressKey : false))
+        : allContacts.some(c => c.address.trim() === cToAdd.address.trim());
+      if (isDuplicate) {
         throw new Error(getMessage('contactWithTheSameAddressAlreadyExists'));
       }
       await updateSettings({
@@ -42,7 +45,14 @@ export function useContacts() {
   );
 
   const getContact = useCallback(
-    (address: string) => allContacts.find(c => c.address === address) ?? null,
+    (address: string) => {
+      const addressKey = address.trim() ? recipientKey(address) : '';
+      return (
+        (addressKey
+          ? allContacts.find(c => (c.address.trim() ? recipientKey(c.address) === addressKey : false))
+          : undefined) ?? null
+      );
+    },
     [allContacts]
   );
 

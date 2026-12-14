@@ -59,4 +59,25 @@ describe('useFilteredContacts', () => {
     // updateSettings should have been called with the filtered contacts
     expect(mockUpdateSettings).toHaveBeenCalled();
   });
+
+  it('strips bare, uniform-uppercase, and re-tagged Miden duplicates of owned accounts from contacts and allContacts', () => {
+    mockUseSettings.mockReturnValue({
+      contacts: [
+        { name: 'Bare', address: 'mtst1acc' },
+        { name: 'Upper', address: 'MTST1ACC' },
+        { name: 'Retagged', address: 'mtst1acc_other' },
+        { name: 'External', address: '0xext' }
+      ]
+    });
+    mockUseAllAccounts.mockReturnValue([{ publicKey: 'mtst1acc_qr7', name: 'Account 1', isPublic: true }]);
+    const { result } = renderHook(() => useFilteredContacts());
+    expect(result.current.contacts).toEqual([{ name: 'External', address: '0xext' }]);
+    expect(result.current.allContacts).toEqual([
+      { name: 'External', address: '0xext' },
+      { address: 'mtst1acc_qr7', name: 'Account 1', accountInWallet: true, isPublic: true }
+    ]);
+    expect(mockUpdateSettings).toHaveBeenCalledWith({
+      contacts: [{ name: 'External', address: '0xext' }]
+    });
+  });
 });

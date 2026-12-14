@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 
+import { sameWalletAccountId } from 'lib/miden/sdk/helpers';
 import type { WalletAccount, WalletContact } from 'lib/shared/types';
 
 import { useMidenContext } from './client';
@@ -30,17 +31,20 @@ export function useFilteredContacts() {
   const accounts = useAllAccounts();
   const accountContacts = useMemo(() => accountContactsFrom(accounts), [accounts]);
 
-  const allContacts = useMemo(() => {
+  const { filteredSettingContacts, allContacts } = useMemo(() => {
     const filteredSettingContacts = settingContacts.filter(
-      contact => !accountContacts.some(intersection => contact.address === intersection.address)
+      contact => !accountContacts.some(intersection => sameWalletAccountId(contact.address, intersection.address))
     );
 
     if (filteredSettingContacts.length !== settingContacts.length) {
       updateSettings({ contacts: filteredSettingContacts });
     }
 
-    return [...filteredSettingContacts, ...accountContacts];
+    return {
+      filteredSettingContacts,
+      allContacts: [...filteredSettingContacts, ...accountContacts]
+    };
   }, [settingContacts, accountContacts, updateSettings]);
 
-  return { contacts: settingContacts, allContacts };
+  return { contacts: filteredSettingContacts, allContacts };
 }

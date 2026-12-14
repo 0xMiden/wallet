@@ -117,4 +117,35 @@ describe('useContacts', () => {
     expect(result.current.getContact('a')).toEqual({ name: 'A', address: 'a' });
     expect(result.current.getContact('missing')).toBeNull();
   });
+
+  it('rejects bare, uniform-uppercase, and re-tagged Miden duplicates, resolves canonically in getContact, and preserves Solana case sensitivity', async () => {
+    const owned = { name: 'Main', address: 'mtst1acc_qr7', accountInWallet: true };
+    const sol = { name: 'Sol', address: '9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM' };
+    const bad = { name: 'Bad', address: '_other' };
+    mockUseFilteredContacts.mockReturnValue({
+      contacts: [sol, bad],
+      allContacts: [owned, sol, bad]
+    });
+    const { result } = renderHook(() => useContacts());
+
+    for (const candidate of ['mtst1acc', 'MTST1ACC', 'mtst1acc_other']) {
+      await expect(result.current.addContact({ name: 'Dup', address: candidate } as any)).rejects.toThrow(
+        'contactWithTheSameAddressAlreadyExists'
+      );
+    }
+    expect(mockUpdateSettings).not.toHaveBeenCalled();
+
+    expect(result.current.getContact('MTST1ACC')).toEqual(owned);
+    expect(result.current.getContact('mtst1acc_other')).toEqual(owned);
+    expect(result.current.getContact(' _tag1')).toBeNull();
+
+    await act(async () => {
+      await result.current.addContact({
+        name: 'Sol2',
+        address: '9WZDXWBBMKG8ZTBNMQUXVQRAYRZZDSGYDLVL9ZYTAWWM'
+      } as any);
+      await result.current.addContact({ name: 'TagOnly', address: ' _tag1' } as any);
+    });
+    expect(mockUpdateSettings).toHaveBeenCalledTimes(2);
+  });
 });

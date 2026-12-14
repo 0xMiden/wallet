@@ -298,7 +298,7 @@ export const SendManager: React.FC<SendManagerProps> = ({
 
   const allContactsList: Contact[] = useMemo(() => {
     const walletContacts: Contact[] = allAccounts
-      .filter(c => c.publicKey !== publicKey)
+      .filter(c => !publicKey || !sameWalletAccountId(c.publicKey, publicKey))
       .map(contact => ({
         id: contact.publicKey,
         name: contact.name,
@@ -308,7 +308,11 @@ export const SendManager: React.FC<SendManagerProps> = ({
       }));
 
     const externalContacts: Contact[] = addressBookContacts
-      .filter(c => c.address !== publicKey && !allAccounts.some(acc => acc.publicKey === c.address))
+      .filter(
+        c =>
+          (!publicKey || !sameWalletAccountId(c.address, publicKey)) &&
+          !allAccounts.some(acc => sameWalletAccountId(acc.publicKey, c.address))
+      )
       .map(contact => ({
         id: contact.address,
         name: contact.name,

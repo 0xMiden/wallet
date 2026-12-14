@@ -860,6 +860,33 @@ describe('contact list assembly', () => {
       { id: '0xext', name: 'External', isOwned: false, contactType: 'external' }
     ]);
   });
+
+  it('excludes bare, uniform-uppercase, and re-tagged Miden address-book duplicates of active and owned accounts', () => {
+    useAccountMock.mockReturnValue({ publicKey: 'mtst1alice_1' });
+    useAllAccountsMock.mockReturnValue([
+      { publicKey: 'mtst1alice_0', name: 'Alice', isPublic: true, type: WalletType.OnChain },
+      { publicKey: 'mtst1bob_0', name: 'Bob', isPublic: false, type: WalletType.OffChain }
+    ]);
+    useFilteredContactsMock.mockReturnValue({
+      contacts: [
+        { address: 'mtst1alice', name: 'SelfBare' },
+        { address: 'MTST1ALICE', name: 'SelfUpper' },
+        { address: 'mtst1bob', name: 'DupBobBare' },
+        { address: 'MTST1BOB_1', name: 'DupBobRetagged' },
+        { address: '0xext', name: 'External' }
+      ]
+    });
+
+    renderFlow();
+    const accounts = JSON.parse(screen.getByTestId('ad-accounts').textContent || '[]');
+    expect(accounts).toEqual([
+      { id: 'mtst1bob_0', name: 'Bob', isOwned: true, contactType: 'private', isGuardian: false },
+      { id: '0xext', name: 'External', isOwned: false, contactType: 'external' }
+    ]);
+
+    fireEvent.change(screen.getByTestId('sr-input'), { target: { value: 'mtst1alice_1' } });
+    expect(screen.getByTestId('sr-name')).toHaveTextContent('');
+  });
 });
 
 // ---------------------------------------------------------------------------
