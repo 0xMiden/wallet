@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.19.4 (TBD)
+## 1.19.4 (2026-12-14)
 
 - [FIX][all] Sync the notification badge when alerts are read, marked all read, or cleared in the inbox.
 - [FIX][ios] Set BreadMessagesExtension productType to com.apple.product-type.app-extension.messages so Xcode compiles all required iMessage App Icon assets into the App Store IPA.
