@@ -3,6 +3,7 @@
 ## 1.19.2 (TBD)
 
 - [FIX][chrome] Speed up warm side-panel reopens by caching the background sidebar home storage read check and painting cached Home with dedicated critical CSS (#2583).
+- [FIX][all] Send wallet feedback through the Miden Support contact form (#2594).
 - [FIX][ci] Keep unused Hyperliquid requests from interrupting the Perps and Predictions nightlies.
 - [CHANGE][all] Use standard confirmation buttons on Chrome and desktop for Deposit review, Perps order entry, and Predictions deposit, order, and withdrawal, while keeping slide/swipe-to-confirm on mobile.
 - [FIX][all] Suppress post-submit balance, share, and margin warnings while a filled Perps or Predictions order refreshes and closes.
