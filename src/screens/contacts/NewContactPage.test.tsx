@@ -376,42 +376,36 @@ it('saves a uniform-uppercase Miden contact normalized to lowercase while reject
 it('re-evaluates duplicate contact detection once SDK WASM finishes initializing', async () => {
   const sdk = require('@miden-sdk/miden-sdk/lazy');
   const { _resetCanonicalWalletAccountIdsForTest } = require('lib/miden/sdk/helpers');
-  const storedAddr = 'mtst1goodalice';
-  const aliasAddr = 'mtst1goodalias';
-  const canonicalHex = '0x000000000000000000000000000001';
-
-  let wasmReady = false;
-  let resolveReady: (() => void) | undefined;
-  const readyPromise = new Promise<void>(resolve => {
-    resolveReady = resolve;
+  const [stored, alias, hex] = ['mtst1goodalice', 'mtst1goodalias', '0x000000000000000000000000000001'];
+  let ready = false;
+  let resolve!: () => void;
+  const readyPromise = new Promise<void>(r => {
+    resolve = r;
   });
-  const origFromBech32 = sdk.Address.fromBech32.getMockImplementation();
-  const fromBech32Spy = jest.spyOn(sdk.Address, 'fromBech32').mockImplementation(((address: string) => {
-    if (!wasmReady) throw new Error('WASM not ready');
-    if (address === storedAddr || address === aliasAddr) return { accountId: () => ({ toString: () => canonicalHex }) };
-    throw new Error(`unexpected bech32: ${address}`);
+  const orig = sdk.Address.fromBech32.getMockImplementation();
+  const bech32Spy = jest.spyOn(sdk.Address, 'fromBech32').mockImplementation(((a: string) => {
+    if (!ready) throw new Error('WASM not ready');
+    if (a === stored || a === alias) return { accountId: () => ({ toString: () => hex }) };
+    throw new Error(`unexpected bech32: ${a}`);
   }) as never);
   const readySpy = jest.spyOn(sdk.MidenClient, 'ready').mockImplementation(() => readyPromise);
-
-  contactsMock.mockReturnValue([{ name: 'Alice', address: storedAddr }]);
+  contactsMock.mockReturnValue([{ name: 'Alice', address: stored }]);
   try {
     _resetCanonicalWalletAccountIdsForTest();
     render(<NewContactPage />);
-    typeAddress(aliasAddr);
+    typeAddress(alias);
     expect(screen.queryByTestId('contact-address-error')).not.toBeInTheDocument();
-
     await act(async () => {
-      wasmReady = true;
-      resolveReady!();
+      ready = true;
+      resolve();
       await readyPromise;
     });
-
     await waitFor(() =>
       expect(screen.getByTestId('contact-address-error')).toHaveTextContent('contactAlreadySaved:{"name":"Alice"}')
     );
   } finally {
-    fromBech32Spy.mockRestore();
-    if (origFromBech32) sdk.Address.fromBech32.mockImplementation(origFromBech32);
+    bech32Spy.mockRestore();
+    if (orig) sdk.Address.fromBech32.mockImplementation(orig);
     readySpy.mockRestore();
     _resetCanonicalWalletAccountIdsForTest();
   }

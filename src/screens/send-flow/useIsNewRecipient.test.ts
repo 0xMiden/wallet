@@ -452,96 +452,96 @@ describe('useIsNewRecipient', () => {
       jest.unmock('lib/miden/repo');
       jest.unmock('lib/miden/sdk/helpers');
       const {
-        act: actIsolated,
-        renderHook: renderIsolatedHook,
-        waitFor: waitIsolatedFor,
+        act: isoAct,
+        renderHook: isoRender,
+        waitFor: isoWait,
         cleanup
       } = await import('@testing-library/react/pure');
       const sdk = await import('@miden-sdk/miden-sdk/lazy');
       const helpers = await import('lib/miden/sdk/helpers');
       const Repo = await import('lib/miden/repo');
-      const { useIsNewRecipient: realUseIsNewRecipient } = await import('./useIsNewRecipient');
+      const { useIsNewRecipient: isoUseIsNewRecipient } = await import('./useIsNewRecipient');
 
-      const SENDER_BECH32 = 'mtst1ap2autzy2mgkuqt6hx3qscrkd5hsxefv';
-      const RECIP_BECH32 = 'mtst1aplqzwh6s4gvcyzsvx726y6xvsgt5qv5qruqqypuyph';
-      const SENDER_HEX = '0x000000000000000000000000000001';
-      const RECIP_HEX = '0x000000000000000000000000000002';
-      const EVM_RECIP = '0x1111111111111111111111111111111111111111';
-
+      const sB32 = 'mtst1ap2autzy2mgkuqt6hx3qscrkd5hsxefv';
+      const rB32 = 'mtst1aplqzwh6s4gvcyzsvx726y6xvsgt5qv5qruqqypuyph';
+      const sHex = '0x000000000000000000000000000001';
+      const rHex = '0x000000000000000000000000000002';
+      const evm = '0x1111111111111111111111111111111111111111';
       let wasmReady = true;
-      const origFromBech32 = sdk.Address.fromBech32;
+      const origFromB32 = sdk.Address.fromBech32;
       const origReady = sdk.MidenClient.ready;
-      const fromBech32Spy = jest.spyOn(sdk.Address, 'fromBech32').mockImplementation(((address: string) => {
+      const fromB32Spy = jest.spyOn(sdk.Address, 'fromBech32').mockImplementation(((a: string) => {
         if (!wasmReady) throw new Error('WASM not ready');
-        if (address === SENDER_BECH32) return { accountId: () => ({ toString: () => SENDER_HEX }) } as any;
-        if (address === RECIP_BECH32) return { accountId: () => ({ toString: () => RECIP_HEX }) } as any;
-        return origFromBech32(address);
+        if (a === sB32) return { accountId: () => ({ toString: () => sHex }) } as any;
+        if (a === rB32) return { accountId: () => ({ toString: () => rHex }) } as any;
+        return origFromB32(a);
       }) as typeof sdk.Address.fromBech32);
-
-      const wasmWaiters: Array<() => void> = [];
+      const waiters: Array<() => void> = [];
       const resolveWasm = () => {
         wasmReady = true;
-        while (wasmWaiters.length) {
-          wasmWaiters.shift()?.();
-        }
+        while (waiters.length) waiters.shift()?.();
       };
-      const readySpy = jest.spyOn(sdk.MidenClient, 'ready').mockImplementation(() => {
-        if (wasmReady) return Promise.resolve();
-        return new Promise<void>(resolve => {
-          wasmWaiters.push(resolve);
-        });
-      });
+      const readySpy = jest
+        .spyOn(sdk.MidenClient, 'ready')
+        .mockImplementation(() => (wasmReady ? Promise.resolve() : new Promise<void>(r => waiters.push(r))));
 
       try {
         await Repo.transactions.clear();
         await Repo.transactions.bulkAdd([
           sendRow({
             id: 'wasm-race-miden',
-            accountId: `${SENDER_BECH32}_qr7qqq9wr6w`,
-            secondaryAccountId: RECIP_BECH32,
+            accountId: `${sB32}_qr7qqq9wr6w`,
+            secondaryAccountId: rB32,
             initiatedAt: 1_700_000_001,
             completedAt: 1_700_000_001
           }),
-          bridgedRow(EVM_RECIP, {
+          bridgedRow(evm, {
             id: 'wasm-race-evm',
-            accountId: `${SENDER_BECH32}_qr7qqq9wr6w`,
+            accountId: `${sB32}_qr7qqq9wr6w`,
             initiatedAt: 1_700_000_002,
             completedAt: 1_700_000_002
           })
         ]);
         await Repo.prepareRecipientHistory();
-
-        // Simulate a cold page mount before SDK WASM has finished initializing.
         wasmReady = false;
         helpers._resetCanonicalWalletAccountIdsForTest();
 
-        const observedMiden: Array<boolean | undefined> = [];
-        const observedEvm: Array<boolean | undefined> = [];
-        const { result: midenResult } = renderIsolatedHook(() => {
-          const value = realUseIsNewRecipient(`${SENDER_BECH32}_qr7qqq9wr6w`, RECIP_BECH32);
-          observedMiden.push(value);
-          return value;
+        const seenMiden: Array<boolean | undefined> = [];
+        const seenEvm: Array<boolean | undefined> = [];
+        const { result: mRes } = isoRender(() => {
+          const v = isoUseIsNewRecipient(`${sB32}_qr7qqq9wr6w`, rB32);
+          seenMiden.push(v);
+          return v;
         });
-        const { result: evmResult } = renderIsolatedHook(() => {
-          const value = realUseIsNewRecipient(`${SENDER_BECH32}_qr7qqq9wr6w`, EVM_RECIP);
-          observedEvm.push(value);
-          return value;
+        const { result: eRes } = isoRender(() => {
+          const v = isoUseIsNewRecipient(`${sB32}_qr7qqq9wr6w`, evm);
+          seenEvm.push(v);
+          return v;
         });
+        expect(mRes.current).toBeUndefined();
+        expect(eRes.current).toBeUndefined();
 
-        expect(midenResult.current).toBeUndefined();
-        expect(evmResult.current).toBeUndefined();
+        await isoAct(async () => resolveWasm());
+        await isoWait(() => expect(mRes.current).toBe(false));
+        await isoWait(() => expect(eRes.current).toBe(false));
+        expect(seenMiden).not.toContain(true);
+        expect(seenEvm).not.toContain(true);
 
-        await actIsolated(async () => {
-          resolveWasm();
-        });
-
-        await waitIsolatedFor(() => expect(midenResult.current).toBe(false));
-        await waitIsolatedFor(() => expect(evmResult.current).toBe(false));
-        expect(observedMiden).not.toContain(true);
-        expect(observedEvm).not.toContain(true);
+        cleanup();
+        wasmReady = false;
+        helpers._resetCanonicalWalletAccountIdsForTest();
+        const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+        readySpy.mockImplementationOnce(() => Promise.reject(new Error('wasm init failed')));
+        try {
+          const { result: rejRes } = isoRender(() => isoUseIsNewRecipient(`${sB32}_qr7qqq9wr6w`, rB32));
+          await isoAct(async () => new Promise(r => setTimeout(r, 25)));
+          expect(rejRes.current).toBeUndefined();
+        } finally {
+          warnSpy.mockRestore();
+        }
       } finally {
         cleanup();
-        fromBech32Spy.mockRestore();
+        fromB32Spy.mockRestore();
         readySpy.mockImplementation(origReady);
         helpers._resetCanonicalWalletAccountIdsForTest();
         await Repo.transactions.clear();
@@ -615,23 +615,17 @@ describe('useIsNewRecipient', () => {
   });
 
   it('drops a stale read when canonical sender changes for an unchanged cross-chain recipient key', async () => {
-    const evmRecipient = '0x1111111111111111111111111111111111111111';
-    let canonicalSender = 'mtst1prewasm';
-    mockCanonical.mockImplementation(() => canonicalSender);
-
-    let resolveSecond!: (known: boolean) => void;
-    mockHasSent
-      .mockResolvedValueOnce(false)
-      .mockReturnValueOnce(new Promise<boolean>(resolve => (resolveSecond = resolve)));
-
-    const { result, rerender } = renderHook(() => useIsNewRecipient(ACCOUNT, evmRecipient));
+    const evm = '0x1111111111111111111111111111111111111111';
+    let sender = 'mtst1prewasm';
+    mockCanonical.mockImplementation(() => sender);
+    let resolve2!: (known: boolean) => void;
+    mockHasSent.mockResolvedValueOnce(false).mockReturnValueOnce(new Promise<boolean>(r => (resolve2 = r)));
+    const { result, rerender } = renderHook(() => useIsNewRecipient(ACCOUNT, evm));
     await waitFor(() => expect(result.current).toBe(true));
-
-    canonicalSender = '0xcanonicalsender';
+    sender = '0xcanonicalsender';
     rerender();
     expect(result.current).toBeUndefined();
-
-    await act(async () => resolveSecond(true));
+    await act(async () => resolve2(true));
     expect(result.current).toBe(false);
   });
 
@@ -639,28 +633,21 @@ describe('useIsNewRecipient', () => {
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     const err = new Error('idb closed');
     mockHasSent.mockRejectedValue(err);
-
     const { result } = renderHook(() => useIsNewRecipient(ACCOUNT, 'mtst1sent'));
-
     await waitFor(() => expect(warn).toHaveBeenCalledWith('[useIsNewRecipient] history read failed', err));
     expect(result.current).toBeUndefined();
     warn.mockRestore();
   });
 
   it('reads nothing without an account or with a tag-only account, and canonicalizes sender once per render', async () => {
-    const { result } = renderHook(() => useIsNewRecipient(undefined, 'mtst1sent'));
-
-    expect(result.current).toBeUndefined();
-    expect(mockHasSent).not.toHaveBeenCalled();
-
-    const { result: tagOnlyAccountResult } = renderHook(() => useIsNewRecipient(' _tag', 'mtst1sent'));
-    expect(tagOnlyAccountResult.current).toBeUndefined();
+    expect(renderHook(() => useIsNewRecipient(undefined, 'mtst1sent')).result.current).toBeUndefined();
+    expect(renderHook(() => useIsNewRecipient(' _tag', 'mtst1sent')).result.current).toBeUndefined();
     expect(mockHasSent).not.toHaveBeenCalled();
 
     mockCanonical.mockClear();
     mockHasSent.mockResolvedValueOnce(true);
-    const { result: validResult } = renderHook(() => useIsNewRecipient(ACCOUNT, 'mtst1sent'));
+    const { result } = renderHook(() => useIsNewRecipient(ACCOUNT, 'mtst1sent'));
     expect(mockCanonical.mock.calls.filter(([id]) => id === ACCOUNT)).toHaveLength(1);
-    await waitFor(() => expect(validResult.current).toBe(false));
+    await waitFor(() => expect(result.current).toBe(false));
   });
 });

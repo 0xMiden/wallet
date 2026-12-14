@@ -1062,58 +1062,72 @@ describe('useRecentRecipients liveQuery integration', () => {
   it('waits for SDK WASM readiness on cold mount before matching hex and bech32 sender and recipient rows', async () => {
     const sdk = require('@miden-sdk/miden-sdk/lazy');
     const { _resetCanonicalWalletAccountIdsForTest } = require('lib/miden/sdk/helpers');
-    const senderBech32 = 'mtst1apfjwvs5f8mey5f6a6s5llnhp533fe5p';
-    const senderHex = '0x000000000000000000000000000001';
-    const recipBech32 = 'mtst1ap2autzy2mgkuqt6hx3qscrkd5hsxefv';
-    const recipBech32Alias = 'mtst1ap2autzy2mgkuqt6hx3qscrkd5hsxefv_other';
-    const recipHex = '0x000000000000000000000000000002';
+    const sB32 = 'mtst1apfjwvs5f8mey5f6a6s5llnhp533fe5p';
+    const sHex = '0x000000000000000000000000000001';
+    const rB32 = 'mtst1ap2autzy2mgkuqt6hx3qscrkd5hsxefv';
+    const rHex = '0x000000000000000000000000000002';
 
-    let wasmReady = false;
-    let resolveReady: (() => void) | undefined;
-    const readyPromise = new Promise<void>(resolve => {
-      resolveReady = resolve;
-    });
-
-    const fromBech32Spy = jest.spyOn(sdk.Address, 'fromBech32').mockImplementation(((address: string) => {
-      if (!wasmReady) throw new Error('WASM not ready');
-      if (address === senderBech32) return { accountId: () => ({ toString: () => senderHex }) };
-      if (address === recipBech32) return { accountId: () => ({ toString: () => recipHex }) };
-      throw new Error(`unexpected bech32: ${address}`);
+    let ready = false;
+    let resolveReady!: () => void;
+    const readyPromise = new Promise<void>(r => (resolveReady = r));
+    const fromB32Spy = jest.spyOn(sdk.Address, 'fromBech32').mockImplementation(((a: string) => {
+      if (!ready) throw new Error('WASM not ready');
+      if (a === sB32) return { accountId: () => ({ toString: () => sHex }) };
+      if (a === rB32) return { accountId: () => ({ toString: () => rHex }) };
+      throw new Error(`unexpected bech32: ${a}`);
     }) as never);
     const readySpy = jest.spyOn(sdk.MidenClient, 'ready').mockImplementation(() => readyPromise);
 
     try {
       await Repo.transactions.clear();
       await Repo.transactions.bulkAdd([
-        sendRow({ id: 'cold-hex', accountId: senderHex, secondaryAccountId: recipBech32Alias, completedAt: 100 }),
-        sendRow({ id: 'cold-bech32', accountId: senderBech32, secondaryAccountId: recipBech32, completedAt: 200 }),
-        sendRow({ id: 'cold-self', accountId: senderBech32, secondaryAccountId: senderHex, completedAt: 300 })
+        sendRow({ id: 'cold-hex', accountId: sHex, secondaryAccountId: `${rB32}_other`, completedAt: 100 }),
+        sendRow({ id: 'cold-bech32', accountId: sB32, secondaryAccountId: rB32, completedAt: 200 }),
+        sendRow({ id: 'cold-self', accountId: sB32, secondaryAccountId: sHex, completedAt: 300 })
       ]);
       _resetCanonicalWalletAccountIdsForTest();
-
-      const { result, unmount } = renderHook(() => useRecentRecipients(senderBech32));
+      const { result, unmount } = renderHook(() => useRecentRecipients(sB32));
       await act(async () => {
-        await new Promise(resolve => setTimeout(resolve, 25));
+        await new Promise(r => setTimeout(r, 25));
       });
-
-      wasmReady = true;
-      resolveReady!();
-
-      await waitFor(() =>
-        expect(result.current).toEqual([
-          {
-            address: recipBech32,
-            chain: 'miden',
-            sendCount: 2
-          }
-        ])
-      );
+      ready = true;
+      resolveReady();
+      await waitFor(() => expect(result.current).toEqual([{ address: rB32, chain: 'miden', sendCount: 2 }]));
       expect(readySpy).toHaveBeenCalled();
       unmount();
     } finally {
-      fromBech32Spy.mockRestore();
+      fromB32Spy.mockRestore();
       readySpy.mockRestore();
       _resetCanonicalWalletAccountIdsForTest();
+    }
+  });
+
+  it('still surfaces fallback-capable recent recipients when MidenClient.ready() rejects', async () => {
+    const sdk = require('@miden-sdk/miden-sdk/lazy');
+    const evm = '0xAbCdEf0000000000000000000000000000000001';
+    const b32 = 'mtst1ap2autzy2mgkuqt6hx3qscrkd5hsxefv';
+    const readySpy = jest
+      .spyOn(sdk.MidenClient, 'ready')
+      .mockImplementation(() => Promise.reject(new Error('wasm down')));
+    try {
+      await Repo.transactions.clear();
+      await Repo.transactions.bulkAdd([
+        sendRow({ id: 'reject-miden', secondaryAccountId: b32, completedAt: 100 }),
+        {
+          ...sendRow({ id: 'reject-evm', type: 'bridged-send', secondaryAccountId: 'mtst1bridge', completedAt: 200 }),
+          extraInputs: { destinationAddress: evm, destinationChain: { name: 'Ethereum' } }
+        } as ITransaction
+      ]);
+      const { result, unmount } = renderHook(() => useRecentRecipients(ACCOUNT));
+      await waitFor(() =>
+        expect(result.current).toEqual([
+          { address: evm, chain: 'ethereum', networkName: 'Ethereum', sendCount: 1 },
+          { address: b32, chain: 'miden', sendCount: 1 }
+        ])
+      );
+      unmount();
+    } finally {
+      readySpy.mockRestore();
     }
   });
 });
