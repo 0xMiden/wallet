@@ -62,11 +62,19 @@ window.global = window.global || window;
       });
     }
 
+    function activateFullStylesheet() {
+      const fullCss = document.querySelector('link[data-sidebar-full-css]');
+      if (fullCss && fullCss.media !== 'all') {
+        fullCss.media = 'all';
+      }
+    }
+
     window.addEventListener(
       'load',
       async () => {
         await window.sidebarHomeReady;
         await waitForCachedPaint();
+        activateFullStylesheet();
         if (document.documentElement.hasAttribute('data-sidebar-startup-probe')) {
           performance.mark('sidebar-startup:sidebar-entry-after-load');
         }

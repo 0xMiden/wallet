@@ -4,6 +4,7 @@ import { ensurePlatformUnlockStartup, getPlatformUnlockAvailability } from 'lib/
 import {
   hiddenTokenStorageKey,
   registerSidebarHomeCache,
+  SIDEBAR_HOME_PORT,
   SIDEBAR_SYNC_VAULT_KEY,
   sidebarVaultProof,
   sidebarVisibilityKey
@@ -99,8 +100,189 @@ let frontStore: ReturnType<typeof store.map> | null = null;
 // Settles once start() has hydrated the endpoint override and the bridge config, which handlers read synchronously.
 let startupHydration: Promise<void> = Promise.resolve();
 let startupHydrated = false;
-let sidebarHomeInvalidation: (() => void) | undefined;
+let sidebarHomeInvalidation: ((revokePublishers?: boolean) => void) | undefined;
+let sidebarReadCacheClear: (() => void) | undefined;
 let locksPending = 0;
+
+function parseStoredVaultProof(value: unknown): ReturnType<typeof sidebarVaultProof> {
+  if (!value || typeof value !== 'object') return null;
+  const candidate = value as {
+    accountId?: unknown;
+    rpcUrl?: unknown;
+    effectiveNetwork?: unknown;
+    vaultKey?: unknown;
+  };
+  if (
+    typeof candidate.accountId !== 'string' ||
+    typeof candidate.rpcUrl !== 'string' ||
+    typeof candidate.effectiveNetwork !== 'string' ||
+    typeof candidate.vaultKey !== 'string'
+  ) {
+    return null;
+  }
+  return {
+    accountId: candidate.accountId,
+    rpcUrl: candidate.rpcUrl,
+    effectiveNetwork: candidate.effectiveNetwork,
+    vaultKey: candidate.vaultKey
+  };
+}
+
+function createSidebarCanReadStorage(
+  getActiveHiddenKey: () => string | null,
+  onHiddenTokenChange: () => void,
+  onStorageCleared: () => void
+) {
+  type BatchOutcome = 'ok' | 'raced' | 'cleared' | 'error';
+  const trackedKeys = new Set<string>([
+    WALLET_LAST_PAGE_CLOSURE_KEY,
+    SIDEBAR_SYNC_VAULT_KEY,
+    PLATFORM_RESET_STORAGE_KEY,
+    'miden_sync_data'
+  ]);
+  const cache = new Map<string, unknown>();
+  const pending = new Map<string, Promise<BatchOutcome>>();
+  let cacheVersion = 0;
+  let clearVersion = 0;
+
+  const canCache =
+    typeof chrome !== 'undefined' &&
+    typeof chrome.storage?.onChanged?.addListener === 'function' &&
+    typeof chrome.storage?.local?.get === 'function';
+
+  const clear = () => {
+    cache.clear();
+    pending.clear();
+    cacheVersion++;
+    clearVersion++;
+  };
+
+  if (canCache) {
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area !== 'local' || !changes || typeof changes !== 'object') return;
+      const changedKeys = Object.keys(changes);
+      if (changedKeys.length === 0) {
+        clear();
+        onStorageCleared();
+        return;
+      }
+      const activeHiddenKey = getActiveHiddenKey();
+      let hiddenChanged = false;
+      for (const key of changedKeys) {
+        if (key === activeHiddenKey) hiddenChanged = true;
+        if (trackedKeys.has(key) || cache.has(key) || key === activeHiddenKey) {
+          trackedKeys.add(key);
+          cacheVersion++;
+          const change = Reflect.get(changes, key);
+          if (change && typeof change === 'object' && 'newValue' in change) {
+            cache.set(key, Reflect.get(change, 'newValue'));
+          } else {
+            // Removals omit newValue; store undefined so absent stays distinct from uncached.
+            cache.set(key, undefined);
+          }
+        }
+      }
+      if (hiddenChanged) {
+        onHiddenTokenChange();
+      }
+    });
+  }
+
+  const pickRawKeys = (raw: unknown, keys: readonly string[]): Record<string, unknown> | null => {
+    if (!raw || typeof raw !== 'object') return null;
+    const out: Record<string, unknown> = {};
+    for (const key of keys) {
+      out[key] = Object.prototype.hasOwnProperty.call(raw, key) ? Reflect.get(raw, key) : undefined;
+    }
+    return out;
+  };
+
+  const readFromCache = (keys: readonly string[]): Record<string, unknown> => {
+    const out: Record<string, unknown> = {};
+    for (const key of keys) out[key] = cache.get(key);
+    return out;
+  };
+
+  const fetchBatch = (keys: string[], batchClearVersion: number): Promise<BatchOutcome> => {
+    const batchVersion = cacheVersion;
+    let promise!: Promise<BatchOutcome>;
+    promise = (async () => {
+      try {
+        const picked = pickRawKeys(await chrome.storage.local.get(keys), keys);
+        if (!picked) return 'error';
+        if (clearVersion !== batchClearVersion) return 'cleared';
+        if (cacheVersion !== batchVersion) return 'raced';
+        for (const key of keys) {
+          cache.set(key, picked[key]);
+        }
+        return 'ok';
+      } catch {
+        return 'error';
+      } finally {
+        for (const key of keys) {
+          if (pending.get(key) === promise) {
+            pending.delete(key);
+          }
+        }
+      }
+    })();
+    for (const key of keys) {
+      pending.set(key, promise);
+    }
+    return promise;
+  };
+
+  const read = async (keys: readonly string[]): Promise<Record<string, unknown> | null> => {
+    for (const key of keys) trackedKeys.add(key);
+    if (!canCache) {
+      if (typeof chrome === 'undefined' || typeof chrome.storage?.local?.get !== 'function') return null;
+      try {
+        return pickRawKeys(await chrome.storage.local.get([...keys]), keys);
+      } catch {
+        return null;
+      }
+    }
+
+    const startClearVersion = clearVersion;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const waitBatches = new Set<Promise<BatchOutcome>>();
+      for (const key of keys) {
+        if (!cache.has(key)) {
+          const inflight = pending.get(key);
+          if (inflight) waitBatches.add(inflight);
+        }
+      }
+      if (waitBatches.size > 0) {
+        const outcomes = await Promise.all(waitBatches);
+        if (clearVersion !== startClearVersion || outcomes.includes('cleared') || outcomes.includes('error')) {
+          return null;
+        }
+      }
+
+      const missing = keys.filter(key => !cache.has(key));
+      if (missing.length === 0) {
+        return readFromCache(keys);
+      }
+
+      const outcome = await fetchBatch(missing, startClearVersion);
+      if (clearVersion !== startClearVersion || outcome === 'cleared' || outcome === 'error') {
+        return null;
+      }
+      if (outcome === 'ok') {
+        return readFromCache(keys);
+      }
+      // outcome === 'raced': onChanged updated at least one key mid-read; retry once.
+    }
+    return null;
+  };
+
+  const prime = (keys: readonly string[]) => {
+    if (!canCache) return;
+    void read(keys);
+  };
+
+  return { read, prime, clear };
+}
 
 function afterInitialStartup(action: () => void) {
   if (startupHydrated) action();
@@ -203,58 +385,78 @@ export async function start() {
   // Cheap (one RPC round-trip on cache miss, no-op on hit).
   primeNativeAssetId();
 
+  sidebarHomeInvalidation = undefined;
+  sidebarReadCacheClear = undefined;
   if (typeof chrome !== 'undefined' && typeof chrome.runtime?.onConnect?.addListener === 'function') {
-    const handleSidebarHomeConnect = registerSidebarHomeCache(
+    const getSidebarScope = () => {
+      const state = store.getState();
+      const config = getBridgeConfigSnapshot();
+      if (
+        locksPending ||
+        state.status !== WalletStatus.Ready ||
+        !state.vault ||
+        !state.currentAccount ||
+        !config.hydrated ||
+        !config.config ||
+        (config.geo?.state === 'ready' && !config.geo.allowed.wallet) ||
+        evaluateHardUpdateBreakpoint(getCurrentWalletVersion(), config.config.updates?.hardBreakpoints)
+      ) {
+        return null;
+      }
+      return {
+        accountId: state.currentAccount.publicKey,
+        session: state.vault,
+        network: cacheScope(),
+        networkName: getEffectiveNetworkName()
+      };
+    };
+
+    let notifyInvalidate: (revokePublishers?: boolean) => void = () => undefined;
+    const sidebarStorage = createSidebarCanReadStorage(
       () => {
-        const state = store.getState();
-        const config = getBridgeConfigSnapshot();
-        if (
-          locksPending ||
-          state.status !== WalletStatus.Ready ||
-          !state.vault ||
-          !state.currentAccount ||
-          !config.hydrated ||
-          !config.config ||
-          (config.geo?.state === 'ready' && !config.geo.allowed.wallet) ||
-          evaluateHardUpdateBreakpoint(getCurrentWalletVersion(), config.config.updates?.hardBreakpoints)
-        ) {
-          return null;
-        }
-        return {
-          accountId: state.currentAccount.publicKey,
-          session: state.vault,
-          network: cacheScope(),
-          networkName: getEffectiveNetworkName()
-        };
+        const accountId = store.getState().currentAccount?.publicKey;
+        return accountId ? hiddenTokenStorageKey(getEffectiveNetworkName(), accountId) : null;
       },
+      () => notifyInvalidate(false),
+      () => notifyInvalidate(true)
+    );
+    sidebarReadCacheClear = sidebarStorage.clear;
+
+    const handleSidebarHomeConnect = registerSidebarHomeCache(
+      getSidebarScope,
       invalidate => {
-        sidebarHomeInvalidation = invalidate;
-        store.watch(() => invalidate(false));
-        subscribeEffectiveEndpoints(invalidate);
-        subscribeBridgeConfig(() => invalidate(false));
-        chrome.storage?.onChanged?.addListener((changes, area) => {
-          const accountId = store.getState().currentAccount?.publicKey;
-          if (area === 'local' && accountId && hiddenTokenStorageKey(getEffectiveNetworkName(), accountId) in changes) {
-            invalidate(false);
+        notifyInvalidate = invalidate;
+        const handleInvalidate = (revokePublishers = true) => {
+          if (revokePublishers) sidebarStorage.clear();
+          invalidate(revokePublishers);
+        };
+        sidebarHomeInvalidation = handleInvalidate;
+        store.watch(() => {
+          const state = store.getState();
+          if (state.status !== WalletStatus.Ready || !state.vault) {
+            sidebarStorage.clear();
           }
+          invalidate(false);
         });
+        subscribeEffectiveEndpoints(() => handleInvalidate(true));
+        subscribeBridgeConfig(() => invalidate(false));
       },
       async (accountId, vaultKey, visibilityKey) => {
         const hiddenKey = hiddenTokenStorageKey(getEffectiveNetworkName(), accountId);
-        const stored = await chrome.storage.local.get([
+        const stored = await sidebarStorage.read([
           WALLET_LAST_PAGE_CLOSURE_KEY,
           SIDEBAR_SYNC_VAULT_KEY,
           PLATFORM_RESET_STORAGE_KEY,
           hiddenKey
         ]);
-        if (stored[PLATFORM_RESET_STORAGE_KEY] !== undefined) return false;
+        if (!stored || stored[PLATFORM_RESET_STORAGE_KEY] !== undefined) return false;
         // Older stores have no compact proof until the next successful sync write.
-        const proof: ReturnType<typeof sidebarVaultProof> =
-          stored[SIDEBAR_SYNC_VAULT_KEY] === undefined
-            ? sidebarVaultProof(
-                (await chrome.storage.local.get('miden_sync_data')).miden_sync_data as SyncData | undefined
-              )
-            : stored[SIDEBAR_SYNC_VAULT_KEY];
+        let proof = parseStoredVaultProof(stored[SIDEBAR_SYNC_VAULT_KEY]);
+        if (stored[SIDEBAR_SYNC_VAULT_KEY] === undefined) {
+          const fallback = await sidebarStorage.read(['miden_sync_data']);
+          if (!fallback) return false;
+          proof = sidebarVaultProof(fallback.miden_sync_data as SyncData | undefined);
+        }
         const age = Date.now() - Number(stored[WALLET_LAST_PAGE_CLOSURE_KEY]);
         return (
           Number.isFinite(age) &&
@@ -267,7 +469,28 @@ export async function start() {
         );
       }
     );
-    Reflect.set(globalThis, '__midenSidebarHomeConnect', handleSidebarHomeConnect);
+
+    const connectSidebarHome = (port: chrome.runtime.Port) => {
+      const connectResult = handleSidebarHomeConnect(port);
+      if (
+        port.name === SIDEBAR_HOME_PORT &&
+        chrome.runtime.id &&
+        port.sender?.id === chrome.runtime.id &&
+        port.sender.url?.split(/[?#]/, 1)[0] === chrome.runtime.getURL('sidepanel.html')
+      ) {
+        const scope = getSidebarScope();
+        if (scope) {
+          sidebarStorage.prime([
+            WALLET_LAST_PAGE_CLOSURE_KEY,
+            SIDEBAR_SYNC_VAULT_KEY,
+            PLATFORM_RESET_STORAGE_KEY,
+            hiddenTokenStorageKey(scope.networkName, scope.accountId)
+          ]);
+        }
+      }
+      return connectResult;
+    };
+    Reflect.set(globalThis, '__midenSidebarHomeConnect', connectSidebarHome);
   }
 
   frontStore = store.map(toFront);
@@ -609,7 +832,10 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
           sidebarHomeInvalidation?.();
         });
       } finally {
-        if (resetStarted) locksPending--;
+        if (resetStarted) {
+          locksPending--;
+          sidebarReadCacheClear?.();
+        }
       }
       if (!intercom.isConnected(_port)) (await import('webextension-polyfill')).default.runtime.reload();
       return { type: WalletMessageType.PlatformResetResponse };
@@ -815,6 +1041,7 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
         return { type: WalletMessageType.LockResponse };
       } finally {
         locksPending--;
+        sidebarReadCacheClear?.();
       }
     case WalletMessageType.CreateAccountRequest:
       await Actions.createHDAccount(req.walletType, req.name);

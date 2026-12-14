@@ -2,6 +2,7 @@
 
 ## 1.19.2 (TBD)
 
+- [FIX][chrome] Speed up warm side-panel reopens by caching the background sidebar home storage read check and painting cached Home with dedicated critical CSS (#2583).
 - [FIX][all] Suppress post-submit balance, share, and margin warnings while a filled Perps or Predictions order refreshes and closes.
 - [FIX][ci] Keep dApp journeys independent of notification permission during setup and retry a crashed Android hierarchy read once.
 - [FIX][ci] Limit private Markets recordings to the funded Perps and Predictions round trips after custody checks.

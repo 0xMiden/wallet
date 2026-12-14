@@ -275,8 +275,8 @@ jest.mock('lib/miden/back/actions', () => ({
 const Actions: any = jest.requireMock('lib/miden/back/actions');
 
 import { TEST_BRIDGE_CONFIG_SNAPSHOT } from 'lib/epoch/testing/bridge-config';
-import { SIDEBAR_SYNC_VAULT_KEY } from 'lib/extension/sidebar-home-cache';
-import { WALLET_LAST_PAGE_CLOSURE_KEY } from 'lib/fixed-times';
+import { hiddenTokenStorageKey, SIDEBAR_SYNC_VAULT_KEY } from 'lib/extension/sidebar-home-cache';
+import { WALLET_AUTOLOCK_TIME, WALLET_LAST_PAGE_CLOSURE_KEY } from 'lib/fixed-times';
 import type { MessageSenderLike } from 'lib/intercom/sender';
 import { __resetSyncFuseStateForTests } from 'lib/miden/front/sync-fuse';
 import * as Repo from 'lib/miden/repo';
@@ -2726,5 +2726,433 @@ describe('scoped offscreen native identity relay', () => {
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(reply).toHaveBeenCalledWith({ ok: false });
     warn.mockRestore();
+  });
+});
+
+describe('sidebar canRead storage cache', () => {
+  type StorageChangeListener = (
+    changes: Record<string, { oldValue?: unknown; newValue?: unknown }>,
+    areaName: string
+  ) => void;
+
+  async function setupSidebarHarness(options?: { withOnChanged?: boolean; initial?: Record<string, unknown> }) {
+    const accountId = 'account-one';
+    const vaultKey = '["faucet","123"]';
+    const model = { accountId, visual: { tag: 'main', attributes: {}, children: ['Settled Home'] } };
+    const url = 'chrome-extension://wallet/sidepanel.html';
+    const hiddenKey = hiddenTokenStorageKey('testnet', accountId);
+    const backingStore: Record<string, unknown> = {
+      [WALLET_LAST_PAGE_CLOSURE_KEY]: Date.now().toString(),
+      [SIDEBAR_SYNC_VAULT_KEY]: { accountId, rpcUrl: 'rpc', effectiveNetwork: 'devnet', vaultKey },
+      ...options?.initial
+    };
+
+    const bridge = jest.requireMock<typeof import('lib/remote-config/runtime')>('lib/remote-config/runtime');
+    const snapshot = jest
+      .spyOn(bridge, 'getBridgeConfigSnapshot')
+      .mockReturnValue({ ...TEST_BRIDGE_CONFIG_SNAPSHOT, hydrated: true });
+    const storeModule = jest.requireMock<{ store: { watch: jest.Mock } }>('lib/miden/back/store');
+    const endpoints = jest.requireMock<{ subscribeEffectiveEndpoints: jest.Mock }>(
+      'lib/miden-chain/effective-endpoints'
+    );
+    storeModule.store.watch.mockClear();
+    endpoints.subscribeEffectiveEndpoints.mockClear();
+
+    const listeners: StorageChangeListener[] = [];
+    const getSpy = jest.fn(async (keys?: string | string[] | null) => {
+      const list = Array.isArray(keys) ? keys : typeof keys === 'string' ? [keys] : Object.keys(backingStore);
+      const out: Record<string, unknown> = {};
+      for (const k of list) {
+        if (k in backingStore) out[k] = backingStore[k];
+      }
+      return out;
+    });
+
+    const emitChanges = (changes: Record<string, { oldValue?: unknown; newValue?: unknown }>, area = 'local') => {
+      for (const listener of [...listeners]) {
+        listener(changes, area);
+      }
+    };
+
+    const setStorage = (updates: Record<string, unknown>) => {
+      const changes: Record<string, { oldValue?: unknown; newValue?: unknown }> = {};
+      for (const [key, value] of Object.entries(updates)) {
+        changes[key] = { oldValue: backingStore[key], newValue: value };
+        backingStore[key] = value;
+      }
+      emitChanges(changes);
+    };
+
+    const removeStorage = (keys: string[]) => {
+      const changes: Record<string, { oldValue?: unknown }> = {};
+      for (const key of keys) {
+        changes[key] = { oldValue: backingStore[key] };
+        delete backingStore[key];
+      }
+      emitChanges(changes);
+    };
+
+    const chromeBefore = globalThis.chrome;
+    const handlerBefore: unknown = Reflect.get(globalThis, '__midenSidebarHomeConnect');
+    const withOnChanged = options?.withOnChanged ?? true;
+
+    globalThis.chrome = {
+      ...chromeBefore,
+      runtime: { ...chromeBefore.runtime, id: 'wallet', getURL: () => url, onConnect: { addListener: jest.fn() } },
+      storage: {
+        local: {
+          ...chromeBefore.storage?.local,
+          get: getSpy
+        },
+        ...(withOnChanged
+          ? {
+              onChanged: {
+                addListener: jest.fn((listener: StorageChangeListener) => {
+                  listeners.push(listener);
+                })
+              }
+            }
+          : {})
+      }
+    } as unknown as typeof chrome;
+
+    _g.__mainTest.sidebarStoreState = {
+      status: WalletStatus.Ready,
+      vault: {},
+      currentAccount: { publicKey: accountId }
+    };
+
+    await start();
+    const connect = Reflect.get(globalThis, '__midenSidebarHomeConnect') as (port: unknown) => Promise<void>;
+    if (typeof connect !== 'function') throw new Error('Sidebar cache handler was not installed');
+
+    const portBase = {
+      sender: { id: 'wallet', url },
+      onDisconnect: { addListener: jest.fn() }
+    };
+
+    const connectPublisher = async (visibilityKey = '[]') => {
+      const addListener = jest.fn();
+      const postMessage = jest.fn();
+      await connect({ ...portBase, name: 'sidebar-home', postMessage, onMessage: { addListener } });
+      await flushStorage();
+      const publish = addListener.mock.calls[0][0] as (msg: unknown) => void;
+      publish({ ...model, vaultKey, visibilityKey });
+      return { publish, postMessage };
+    };
+
+    const connectReader = async () => {
+      const postMessage = jest.fn();
+      await connect({ ...portBase, name: 'sidebar-home-read', postMessage });
+      return postMessage;
+    };
+
+    return {
+      accountId,
+      vaultKey,
+      hiddenKey,
+      model,
+      backingStore,
+      getSpy,
+      listeners,
+      emitChanges,
+      setStorage,
+      removeStorage,
+      connectPublisher,
+      connectReader,
+      storeModule,
+      endpoints,
+      cleanup: () => {
+        snapshot.mockRestore();
+        globalThis.chrome = chromeBefore;
+        Reflect.set(globalThis, '__midenSidebarHomeConnect', handlerBefore);
+        delete _g.__mainTest.sidebarStoreState;
+      }
+    };
+  }
+
+  it('primes storage on publisher connect and avoids repeated get calls across warm reader opens', async () => {
+    const h = await setupSidebarHarness();
+    try {
+      await h.connectPublisher();
+      expect(h.getSpy).toHaveBeenCalledTimes(1);
+
+      const reader1 = await h.connectReader();
+      const reader2 = await h.connectReader();
+      const reader3 = await h.connectReader();
+
+      expect(reader1).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+      expect(reader2).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+      expect(reader3).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+      expect(h.getSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      h.cleanup();
+    }
+  });
+
+  it('updates cached closure timestamp via onChanged and enforces autolock without extra storage reads', async () => {
+    const h = await setupSidebarHarness();
+    try {
+      await h.connectPublisher();
+      expect(await h.connectReader()).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+      expect(h.getSpy).toHaveBeenCalledTimes(1);
+
+      h.setStorage({ [WALLET_LAST_PAGE_CLOSURE_KEY]: String(Date.now() - WALLET_AUTOLOCK_TIME - 1000) });
+      expect(await h.connectReader()).toHaveBeenCalledWith(null);
+
+      h.setStorage({ [WALLET_LAST_PAGE_CLOSURE_KEY]: String(Date.now()) });
+      expect(await h.connectReader()).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+      expect(h.getSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      h.cleanup();
+    }
+  });
+
+  it('refuses warm readers when SIDEBAR_SYNC_VAULT_KEY changes via onChanged', async () => {
+    const h = await setupSidebarHarness();
+    try {
+      await h.connectPublisher();
+      expect(await h.connectReader()).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+
+      h.setStorage({
+        [SIDEBAR_SYNC_VAULT_KEY]: {
+          accountId: h.accountId,
+          rpcUrl: 'rpc',
+          effectiveNetwork: 'devnet',
+          vaultKey: 'different-vault-key'
+        }
+      });
+      expect(await h.connectReader()).toHaveBeenCalledWith(null);
+      expect(h.getSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      h.cleanup();
+    }
+  });
+
+  it('tracks PLATFORM_RESET_STORAGE_KEY set and removal via onChanged without extra storage reads', async () => {
+    const h = await setupSidebarHarness();
+    try {
+      await h.connectPublisher();
+      expect(await h.connectReader()).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+
+      h.setStorage({ [PLATFORM_RESET_STORAGE_KEY]: { nonce: 'reset-1' } });
+      expect(await h.connectReader()).toHaveBeenCalledWith(null);
+
+      h.removeStorage([PLATFORM_RESET_STORAGE_KEY]);
+      expect(await h.connectReader()).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+      expect(h.getSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      h.cleanup();
+    }
+  });
+
+  it('updates hidden tokens via onChanged, refreshes publisher, and validates updated visibilityKey without extra gets', async () => {
+    const h = await setupSidebarHarness();
+    try {
+      const pub = await h.connectPublisher('[]');
+      expect(await h.connectReader()).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+      expect(h.getSpy).toHaveBeenCalledTimes(1);
+
+      h.setStorage({ [h.hiddenKey]: ['faucet-a'] });
+      expect(pub.postMessage).toHaveBeenCalledWith('refresh');
+      expect(await h.connectReader()).toHaveBeenCalledWith(null);
+
+      pub.publish({ ...h.model, vaultKey: h.vaultKey, visibilityKey: '["faucet-a"]' });
+      expect(await h.connectReader()).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+      expect(h.getSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      h.cleanup();
+    }
+  });
+
+  it('falls back to cached miden_sync_data when SIDEBAR_SYNC_VAULT_KEY is absent and tracks changes', async () => {
+    const h = await setupSidebarHarness({
+      initial: {
+        [SIDEBAR_SYNC_VAULT_KEY]: undefined,
+        miden_sync_data: {
+          accountPublicKey: 'account-one',
+          balanceSnapshot: { rpcUrl: 'rpc', effectiveNetwork: 'devnet', network: 'devnet' },
+          vaultAssets: [{ faucetId: 'faucet', amountBaseUnits: '123' }]
+        }
+      }
+    });
+    try {
+      delete h.backingStore[SIDEBAR_SYNC_VAULT_KEY];
+      await h.connectPublisher();
+      expect(await h.connectReader()).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+      const getsAfterFirstRead = h.getSpy.mock.calls.length;
+
+      expect(await h.connectReader()).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+      expect(h.getSpy).toHaveBeenCalledTimes(getsAfterFirstRead);
+
+      h.setStorage({
+        miden_sync_data: {
+          accountPublicKey: 'account-one',
+          balanceSnapshot: { rpcUrl: 'rpc', effectiveNetwork: 'devnet', network: 'devnet' },
+          vaultAssets: [{ faucetId: 'faucet', amountBaseUnits: '999' }]
+        }
+      });
+      expect(await h.connectReader()).toHaveBeenCalledWith(null);
+      expect(h.getSpy).toHaveBeenCalledTimes(getsAfterFirstRead);
+    } finally {
+      h.cleanup();
+    }
+  });
+
+  it('clears cached storage keys when onChanged emits an empty clear change map', async () => {
+    const h = await setupSidebarHarness();
+    try {
+      await h.connectPublisher();
+      expect(await h.connectReader()).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+      expect(h.getSpy).toHaveBeenCalledTimes(1);
+
+      h.backingStore[WALLET_LAST_PAGE_CLOSURE_KEY] = '0';
+      h.emitChanges({}, 'local');
+      expect(await h.connectReader()).toHaveBeenCalledWith(null);
+
+      await h.connectPublisher();
+      expect(await h.connectReader()).toHaveBeenCalledWith(null);
+      expect(h.getSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      h.cleanup();
+    }
+  });
+
+  it('clears cached storage state on LockRequest and re-reads storage after unlock', async () => {
+    const h = await setupSidebarHarness();
+    try {
+      await h.connectPublisher();
+      expect(await h.connectReader()).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+      expect(h.getSpy).toHaveBeenCalledTimes(1);
+
+      await dispatch({ type: WalletMessageType.LockRequest });
+      // Silently invalidate backing store without onChanged to prove LockRequest dropped cached proof.
+      delete h.backingStore[SIDEBAR_SYNC_VAULT_KEY];
+
+      await h.connectPublisher();
+      expect(await h.connectReader()).toHaveBeenCalledWith(null);
+      expect(h.getSpy.mock.calls.length).toBeGreaterThan(1);
+    } finally {
+      h.cleanup();
+    }
+  });
+
+  it('clears cached storage state when store leaves Ready or vault is cleared', async () => {
+    const h = await setupSidebarHarness();
+    try {
+      await h.connectPublisher();
+      expect(await h.connectReader()).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+      expect(h.getSpy).toHaveBeenCalledTimes(1);
+
+      const storeWatcher = h.storeModule.store.watch.mock.calls[0]?.[0] as (() => void) | undefined;
+      expect(typeof storeWatcher).toBe('function');
+
+      _g.__mainTest.sidebarStoreState = {
+        status: WalletStatus.Locked,
+        vault: null,
+        currentAccount: null
+      };
+      storeWatcher?.();
+
+      delete h.backingStore[SIDEBAR_SYNC_VAULT_KEY];
+      _g.__mainTest.sidebarStoreState = {
+        status: WalletStatus.Ready,
+        vault: {},
+        currentAccount: { publicKey: h.accountId }
+      };
+      storeWatcher?.();
+
+      await h.connectPublisher();
+      expect(await h.connectReader()).toHaveBeenCalledWith(null);
+      expect(h.getSpy.mock.calls.length).toBeGreaterThan(1);
+    } finally {
+      h.cleanup();
+    }
+  });
+
+  it('clears cached storage state when effective endpoints change', async () => {
+    const h = await setupSidebarHarness();
+    try {
+      await h.connectPublisher();
+      expect(await h.connectReader()).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+      expect(h.getSpy).toHaveBeenCalledTimes(1);
+
+      const endpointListener = h.endpoints.subscribeEffectiveEndpoints.mock.calls[0]?.[0] as (() => void) | undefined;
+      expect(typeof endpointListener).toBe('function');
+
+      delete h.backingStore[SIDEBAR_SYNC_VAULT_KEY];
+      endpointListener?.();
+
+      await h.connectPublisher();
+      expect(await h.connectReader()).toHaveBeenCalledWith(null);
+      expect(h.getSpy.mock.calls.length).toBeGreaterThan(1);
+    } finally {
+      h.cleanup();
+    }
+  });
+
+  it('disables storage caching when chrome.storage.onChanged is unavailable', async () => {
+    const h = await setupSidebarHarness({ withOnChanged: false });
+    try {
+      await h.connectPublisher();
+      const getsBeforeReaders = h.getSpy.mock.calls.length;
+
+      expect(await h.connectReader()).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+      h.backingStore[WALLET_LAST_PAGE_CLOSURE_KEY] = '0';
+      expect(await h.connectReader()).toHaveBeenCalledWith(null);
+      expect(h.getSpy).toHaveBeenCalledTimes(getsBeforeReaders + 2);
+    } finally {
+      h.cleanup();
+    }
+  });
+
+  it('fails closed without poisoning the cache when storage get rejects or returns invalid data', async () => {
+    const h = await setupSidebarHarness();
+    try {
+      h.getSpy.mockRejectedValueOnce(new Error('priming offline')).mockRejectedValueOnce(new Error('reader offline'));
+      await h.connectPublisher();
+      expect(await h.connectReader()).toHaveBeenCalledWith(null);
+
+      h.getSpy.mockResolvedValueOnce(undefined as unknown as Record<string, unknown>);
+      expect(await h.connectReader()).toHaveBeenCalledWith(null);
+
+      expect(await h.connectReader()).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+    } finally {
+      h.cleanup();
+    }
+  });
+
+  it('ignores stale in-flight storage get results overtaken by chrome.storage.onChanged', async () => {
+    const h = await setupSidebarHarness();
+    try {
+      let resolveDelayed!: (value: Record<string, unknown>) => void;
+      h.getSpy.mockImplementationOnce(
+        () =>
+          new Promise<Record<string, unknown>>(resolve => {
+            resolveDelayed = resolve;
+          })
+      );
+
+      await h.connectPublisher();
+      // In-flight publisher priming is paused before resolving; simulate reset marker change via onChanged.
+      h.setStorage({ [PLATFORM_RESET_STORAGE_KEY]: { nonce: 'live-reset' } });
+      delete h.backingStore[PLATFORM_RESET_STORAGE_KEY];
+
+      resolveDelayed({
+        [WALLET_LAST_PAGE_CLOSURE_KEY]: Date.now().toString(),
+        [SIDEBAR_SYNC_VAULT_KEY]: {
+          accountId: h.accountId,
+          rpcUrl: 'rpc',
+          effectiveNetwork: 'devnet',
+          vaultKey: h.vaultKey
+        }
+      });
+      await flushStorage();
+
+      expect(await h.connectReader()).toHaveBeenCalledWith(null);
+      expect(await h.connectReader()).toHaveBeenCalledWith(null);
+    } finally {
+      h.cleanup();
+    }
   });
 });
