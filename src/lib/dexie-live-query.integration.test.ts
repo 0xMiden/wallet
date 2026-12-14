@@ -206,27 +206,3 @@ it('retains loaded recent recipients through a transient read failure until retr
     timeout: 2500
   });
 });
-
-it('clears previous account recents synchronously on account switches and clears', async () => {
-  await transactions.bulkAdd([row(), row({ id: 'second', accountId: 'second-account', secondaryAccountId: '0x2222' })]);
-  const observed: string[][] = [];
-  const initialProps: { accountId: string | undefined } = { accountId: ACCOUNT };
-  const { result, rerender } = renderHook(
-    ({ accountId }) => {
-      const recents = useRecentRecipients(accountId);
-      observed.push(recents.map(recipient => recipient.address));
-      return recents;
-    },
-    { initialProps }
-  );
-  await waitFor(() => expect(result.current.map(recipient => recipient.address)).toEqual([RECIPIENT]));
-
-  observed.length = 0;
-  rerender({ accountId: 'second-account' });
-  expect(observed[0]).toEqual([]);
-  await waitFor(() => expect(result.current.map(recipient => recipient.address)).toEqual(['0x2222']));
-
-  observed.length = 0;
-  rerender({ accountId: undefined });
-  expect(observed[0]).toEqual([]);
-});

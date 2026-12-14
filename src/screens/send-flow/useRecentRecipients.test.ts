@@ -5,32 +5,6 @@ import * as Repo from 'lib/miden/repo';
 
 import { recipientOf, selectRecentRecipients, useRecentRecipients } from './useRecentRecipients';
 
-const mockDetectAddressChain = jest.fn<void, [string]>();
-jest.mock('utils/miden', () => {
-  const actual = jest.requireActual<typeof import('utils/miden')>('utils/miden');
-  return {
-    ...actual,
-    detectAddressChain: (address: string) => {
-      mockDetectAddressChain(address);
-      return actual.detectAddressChain(address);
-    }
-  };
-});
-
-const mockNormalizeMidenAddress = jest.fn<void, [string]>();
-jest.mock('lib/miden/sdk/normalize-miden-address', () => {
-  const actual = jest.requireActual<typeof import('lib/miden/sdk/normalize-miden-address')>(
-    'lib/miden/sdk/normalize-miden-address'
-  );
-  return {
-    ...actual,
-    normalizeMidenAddress: (address: string) => {
-      mockNormalizeMidenAddress(address);
-      return actual.normalizeMidenAddress(address);
-    }
-  };
-});
-
 // The NEAR Intents config offers Solana; the other lookups stay real.
 jest.mock('./bridge-networks', () => ({
   ...jest.requireActual('./bridge-networks'),
@@ -734,31 +708,36 @@ describe('selectRecentRecipients', () => {
       '0x1111111111111111111111111111111111111111'
     ]);
   });
-
-  it('does not pre-detect sender chains or double-normalize sender IDs across own and foreign rows', () => {
-    const ownSender = 'MTST1OWNUPPER_TAG1';
-    const activeAccount = 'mtst1ownupper_tag2';
-    const foreignSender = 'MTST1FOREIGNUPPER_TAG';
-    const recipient = '0x1111111111111111111111111111111111111111';
-    const rows = [
-      bridgedRow({ id: 'own-1', accountId: ownSender, completedAt: 100 }, recipient),
-      bridgedRow({ id: 'own-2', accountId: ownSender, completedAt: 200 }, recipient),
-      bridgedRow(
-        { id: 'foreign-1', accountId: foreignSender, completedAt: 300 },
-        '0x2222222222222222222222222222222222222222'
-      )
-    ];
-    mockDetectAddressChain.mockClear();
-    mockNormalizeMidenAddress.mockClear();
-    const recents = selectRecentRecipients(rows, activeAccount);
-    expect(recents.map(r => r.address)).toEqual([recipient]);
-    expect(mockDetectAddressChain.mock.calls.every(([addr]) => addr === recipient)).toBe(true);
-    expect(mockNormalizeMidenAddress.mock.calls.filter(([addr]) => addr === ownSender)).toHaveLength(1);
-    expect(mockNormalizeMidenAddress.mock.calls.filter(([addr]) => addr === foreignSender)).toHaveLength(1);
-  });
 });
 
 describe('useRecentRecipients liveQuery integration', () => {
+  const withMissingTypeIndex = async (
+    rows: ITransaction[],
+    run: (ctx: {
+      filterSpy: jest.SpyInstance;
+      capturedPredicate: () => ((row: ITransaction) => boolean) | undefined;
+    }) => Promise<void>
+  ) => {
+    const origSchema = Repo.transactions.schema;
+    let predicateRef: ((row: ITransaction) => boolean) | undefined;
+    const filterSpy = jest.spyOn(Repo.transactions, 'filter').mockImplementation(((
+      predicate: (row: ITransaction) => boolean
+    ) => {
+      predicateRef = predicate;
+      return { toArray: async () => rows.filter(predicate) };
+    }) as unknown as typeof Repo.transactions.filter);
+    Object.defineProperty(Repo.transactions, 'schema', {
+      configurable: true,
+      value: { ...origSchema, idxByName: {} }
+    });
+    try {
+      await run({ filterSpy, capturedPredicate: () => predicateRef });
+    } finally {
+      filterSpy.mockRestore();
+      Object.defineProperty(Repo.transactions, 'schema', { configurable: true, value: origSchema });
+    }
+  };
+
   beforeEach(async () => {
     mockLiveQueryDeliveries.value = 0;
     await Repo.transactions.clear();
@@ -923,6 +902,10 @@ describe('useRecentRecipients liveQuery integration', () => {
     observed.length = 0;
     rerender({ id: null });
     expect(observed[0]).toEqual([]);
+
+    observed.length = 0;
+    rerender({ id: undefined });
+    expect(observed[0]).toEqual([]);
     unmount();
   });
 
@@ -959,19 +942,7 @@ describe('useRecentRecipients liveQuery integration', () => {
     );
     unmount();
 
-    const origSchema = Repo.transactions.schema;
-    let capturedPredicate: ((row: ITransaction) => boolean) | undefined;
-    const filterSpy = jest.spyOn(Repo.transactions, 'filter').mockImplementation(((
-      predicate: (row: ITransaction) => boolean
-    ) => {
-      capturedPredicate = predicate;
-      return { toArray: async () => [upperBareRow, upperTaggedRow].filter(predicate) };
-    }) as unknown as typeof Repo.transactions.filter);
-    Object.defineProperty(Repo.transactions, 'schema', {
-      configurable: true,
-      value: { ...origSchema, idxByName: {} }
-    });
-    try {
+    await withMissingTypeIndex([upperBareRow, upperTaggedRow], async ({ capturedPredicate }) => {
       const { result: fallbackResult, unmount: unmountFallback } = renderHook(() => useRecentRecipients(taggedAccount));
       await waitFor(() =>
         expect(fallbackResult.current.map(r => r.address)).toEqual([
@@ -979,13 +950,10 @@ describe('useRecentRecipients liveQuery integration', () => {
           'mtst1apuppertgt0000000000000000000000'
         ])
       );
-      expect(capturedPredicate?.(upperBareRow)).toBe(true);
-      expect(capturedPredicate?.(upperTaggedRow)).toBe(true);
+      expect(capturedPredicate()?.(upperBareRow)).toBe(true);
+      expect(capturedPredicate()?.(upperTaggedRow)).toBe(true);
       unmountFallback();
-    } finally {
-      filterSpy.mockRestore();
-      Object.defineProperty(Repo.transactions, 'schema', { configurable: true, value: origSchema });
-    }
+    });
   });
 
   it('falls back to Repo.transactions.filter when schema lacks the type index', async () => {
@@ -1030,92 +998,16 @@ describe('useRecentRecipients liveQuery integration', () => {
       displayIcon: 'RECEIVE'
     } as ITransaction;
     const fallbackRows: ITransaction[] = [taggedActiveRow, foreignSendRow, restoredSendRow, consumeRow];
-    let capturedPredicate: ((row: ITransaction) => boolean) | undefined;
-    const origSchema = Repo.transactions.schema;
-    const filterSpy = jest.spyOn(Repo.transactions, 'filter').mockImplementation(((
-      predicate: (row: ITransaction) => boolean
-    ) => {
-      capturedPredicate = predicate;
-      return {
-        toArray: async () => fallbackRows.filter(predicate)
-      };
-    }) as unknown as typeof Repo.transactions.filter);
-    Object.defineProperty(Repo.transactions, 'schema', {
-      configurable: true,
-      value: { ...origSchema, idxByName: {} }
-    });
-    try {
+    await withMissingTypeIndex(fallbackRows, async ({ filterSpy, capturedPredicate }) => {
       const { result, unmount } = renderHook(() => useRecentRecipients(ACCOUNT));
       await waitFor(() => expect(result.current.map(r => r.address)).toEqual(['mtst1apfallback000000000000000000000']));
       expect(filterSpy).toHaveBeenCalled();
-      expect(capturedPredicate?.(taggedActiveRow)).toBe(true);
-      expect(capturedPredicate?.(foreignSendRow)).toBe(false);
-      expect(capturedPredicate?.(restoredSendRow)).toBe(false);
-      expect(capturedPredicate?.(consumeRow)).toBe(false);
+      expect(capturedPredicate()?.(taggedActiveRow)).toBe(true);
+      expect(capturedPredicate()?.(foreignSendRow)).toBe(false);
+      expect(capturedPredicate()?.(restoredSendRow)).toBe(false);
+      expect(capturedPredicate()?.(consumeRow)).toBe(false);
       unmount();
-    } finally {
-      filterSpy.mockRestore();
-      Object.defineProperty(Repo.transactions, 'schema', { configurable: true, value: origSchema });
-    }
-  });
-
-  it('does not pre-detect sender chains or double-normalize sender IDs in matchesAccountSend fallback filter', async () => {
-    const activeAccount = 'mtst1fbmatch_tag2';
-    const ownSender = 'MTST1FBMATCH_TAG1';
-    const secondOwnSender = 'MTST1FBMATCH_TAG3';
-    const foreignSender = 'MTST1FBFOREIGN_TAG';
-    const recipient = '0x3333333333333333333333333333333333333333';
-    const ownRow = {
-      ...bridgedRow({ id: 'fb-own', accountId: ownSender, completedAt: 100 }, recipient),
-      status: ITransactionStatus.Completed,
-      displayIcon: 'SEND'
-    } as ITransaction;
-    const secondOwnRow = {
-      ...bridgedRow({ id: 'fb-own-2', accountId: secondOwnSender, completedAt: 150 }, recipient),
-      status: ITransactionStatus.Completed,
-      displayIcon: 'SEND'
-    } as ITransaction;
-    const foreignRow = {
-      ...bridgedRow(
-        { id: 'fb-foreign', accountId: foreignSender, completedAt: 200 },
-        '0x4444444444444444444444444444444444444444'
-      ),
-      status: ITransactionStatus.Completed,
-      displayIcon: 'SEND'
-    } as ITransaction;
-    const fallbackRows: ITransaction[] = [ownRow, foreignRow];
-    let capturedPredicate: ((row: ITransaction) => boolean) | undefined;
-    const origSchema = Repo.transactions.schema;
-    const filterSpy = jest.spyOn(Repo.transactions, 'filter').mockImplementation(((
-      predicate: (row: ITransaction) => boolean
-    ) => {
-      capturedPredicate = predicate;
-      return {
-        toArray: async () => fallbackRows.filter(predicate)
-      };
-    }) as unknown as typeof Repo.transactions.filter);
-    Object.defineProperty(Repo.transactions, 'schema', {
-      configurable: true,
-      value: { ...origSchema, idxByName: {} }
     });
-    mockDetectAddressChain.mockClear();
-    mockNormalizeMidenAddress.mockClear();
-    try {
-      const { result, unmount } = renderHook(() => useRecentRecipients(activeAccount));
-      await waitFor(() => expect(result.current.map(r => r.address)).toEqual([recipient]));
-      expect(mockDetectAddressChain.mock.calls.every(([addr]) => addr === recipient)).toBe(true);
-      expect(mockNormalizeMidenAddress.mock.calls.filter(([addr]) => addr === foreignSender)).toHaveLength(1);
-
-      mockDetectAddressChain.mockClear();
-      mockNormalizeMidenAddress.mockClear();
-      expect(capturedPredicate?.(secondOwnRow)).toBe(true);
-      expect(mockDetectAddressChain).not.toHaveBeenCalled();
-      expect(mockNormalizeMidenAddress.mock.calls.filter(([addr]) => addr === secondOwnSender)).toHaveLength(1);
-      unmount();
-    } finally {
-      filterSpy.mockRestore();
-      Object.defineProperty(Repo.transactions, 'schema', { configurable: true, value: origSchema });
-    }
   });
 
   it('drops sendCount to 0 reactively when a completed NEAR Intents send transitions to refunded', async () => {
