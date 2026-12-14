@@ -3189,6 +3189,48 @@ describe('recipient history evidence', () => {
     }
   });
 
+  it('evicts recipientEvidence when a completed bridged-send transitions to a terminal bridge failure', async () => {
+    const evm = '0xAbCdEf0000000000000000000000000000000001';
+    await transactions.clear();
+    await prepareRecipientHistory();
+    await transactions.add({
+      id: 'bridge-evict-1',
+      accountId: sender,
+      type: 'bridged-send',
+      displayIcon: 'SEND',
+      secondaryAccountId: 'mtst1allocator',
+      initiatedAt: 1,
+      completedAt: 2,
+      status: ITransactionStatus.Completed,
+      extraInputs: {
+        provider: 'usdcx',
+        destinationAddress: evm,
+        destinationNetwork: 11155111,
+        sourceFaucetId: '0xfaucet',
+        claimStatus: 'not-applicable',
+        usdcxBurn: {
+          noteId: 'burn-1',
+          destinationDomain: 0,
+          phase: 'pending'
+        }
+      }
+    });
+    await expect(hasSentToRecipient(sender, evm)).resolves.toBe(true);
+
+    await transactions.where({ id: 'bridge-evict-1' }).modify(row => {
+      if (row.type === 'bridged-send' && row.extraInputs.usdcxBurn) {
+        row.extraInputs = {
+          ...row.extraInputs,
+          usdcxBurn: { ...row.extraInputs.usdcxBurn, phase: 'confirmed', withdrawal: { status: 'failed' } }
+        };
+      }
+    });
+    const stored = await transactions.get('bridge-evict-1');
+    expect(stored).not.toHaveProperty('recipientEvidence');
+    await expect(hasSentToRecipient(sender, evm)).resolves.toBe(false);
+    await transactions.clear();
+  });
+
   it('exports and imports allowlisted non-secret ClaimPackets rows and normalizes pending slots', async () => {
     const packetsTable = db.table(Table.ClaimPackets);
     await packetsTable.clear();

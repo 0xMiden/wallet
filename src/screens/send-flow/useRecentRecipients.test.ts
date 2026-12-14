@@ -380,6 +380,59 @@ describe('selectRecentRecipients', () => {
     ]);
   });
 
+  it.each([
+    ['USDCx discarded burn', { provider: 'usdcx', usdcxBurn: { phase: 'discarded' } }],
+    [
+      'USDCx failed Circle payout',
+      { provider: 'usdcx', usdcxBurn: { phase: 'confirmed', withdrawal: { status: 'failed' } } }
+    ],
+    ['Epoch failed fill', { provider: 'epoch', epochStatus: 'failed' }],
+    ['Agglayer failed claim', { provider: 'agglayer', claimStatus: 'failed' }]
+  ])('suppresses sendCount and last-sent for completed bridged-send rows with %s', (_label, bridgeExtra) => {
+    const addr = '0x1111111111111111111111111111111111111111';
+    const row = bridgedRow(
+      {
+        status: ITransactionStatus.Completed,
+        completedAt: 2_000,
+        extraInputs: { destinationAddress: addr, destinationNetwork: SEPOLIA_CHAIN_ID, ...bridgeExtra }
+      },
+      addr
+    );
+    expect(selectRecentRecipients([row], ACCOUNT)).toEqual([
+      {
+        address: addr,
+        chain: 'ethereum',
+        networkName: 'Sepolia',
+        sendCount: 0
+      }
+    ]);
+  });
+
+  it('keeps sendCount for completed USDCx bridged-send rows while expired payout retries continue', () => {
+    const addr = '0x1111111111111111111111111111111111111111';
+    const row = bridgedRow(
+      {
+        status: ITransactionStatus.Completed,
+        completedAt: 2_000,
+        extraInputs: {
+          provider: 'usdcx',
+          destinationAddress: addr,
+          destinationNetwork: SEPOLIA_CHAIN_ID,
+          usdcxBurn: { phase: 'confirmed', withdrawal: { id: 'w-1', revision: 1, status: 'expired' } }
+        }
+      },
+      addr
+    );
+    expect(selectRecentRecipients([row], ACCOUNT)).toEqual([
+      {
+        address: addr,
+        chain: 'ethereum',
+        networkName: 'Sepolia',
+        sendCount: 1
+      }
+    ]);
+  });
+
   it('leaves the network unnamed for an unrecognised chain id', () => {
     const row = bridgedRow({ extraInputs: { destinationAddress: '0xabc', destinationNetwork: 999 } });
 

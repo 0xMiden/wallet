@@ -1142,7 +1142,7 @@ const FAILED_ONE_CLICK_PHASES: ReadonlySet<string> = new Set(['refunded', 'faile
 const FAILED_ONE_CLICK_PROVIDER_STATUSES: ReadonlySet<string> = new Set(['REFUNDED', 'FAILED']);
 
 /**
- * True when a send row failed on chain or entered a terminal failed, refunded, or expired NEAR Intents delivery phase.
+ * True when a send row failed on chain or entered a terminal delivery or bridge failure state.
  * Shared by Recents (to suppress sendCount and Last sent while keeping the attempt) and recipient evidence.
  */
 export function isSendFailure(row: { type?: unknown; status?: unknown; extraInputs?: unknown }): boolean {
@@ -1155,12 +1155,23 @@ export function isSendFailure(row: { type?: unknown; status?: unknown; extraInpu
     (extra?.oneClick && typeof extra.oneClick === 'object'
       ? (extra.oneClick as Partial<IOneClickTrackingData>)
       : undefined);
-  if (!oneClick) return false;
-  if (typeof oneClick.phase === 'string' && FAILED_ONE_CLICK_PHASES.has(oneClick.phase.toLowerCase())) {
-    return true;
+  if (oneClick) {
+    if (typeof oneClick.phase === 'string' && FAILED_ONE_CLICK_PHASES.has(oneClick.phase.toLowerCase())) {
+      return true;
+    }
+    const providerStatus = oneClick.providerStatus ?? oneClick.statusResponse?.status;
+    if (typeof providerStatus === 'string' && FAILED_ONE_CLICK_PROVIDER_STATUSES.has(providerStatus.toUpperCase())) {
+      return true;
+    }
   }
-  const providerStatus = oneClick.providerStatus ?? oneClick.statusResponse?.status;
-  return typeof providerStatus === 'string' && FAILED_ONE_CLICK_PROVIDER_STATUSES.has(providerStatus.toUpperCase());
+  if (row.type !== 'bridged-send' || !extra) return false;
+  if (extra.epochStatus === 'failed' || extra.claimStatus === 'failed') return true;
+  const usdcxBurn =
+    extra.usdcxBurn && typeof extra.usdcxBurn === 'object' ? (extra.usdcxBurn as Partial<IUsdcxBurn>) : undefined;
+  if (!usdcxBurn) return false;
+  return (
+    usdcxBurn.phase === 'discarded' || (usdcxBurn.phase === 'confirmed' && usdcxBurn.withdrawal?.status === 'failed')
+  );
 }
 
 export function canSupplyRecipientEvidence(row: {

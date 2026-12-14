@@ -1,6 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 
-import { ITransaction, ITransactionStatus } from 'lib/miden/db/types';
+import { canSupplyRecipientEvidence, isSendFailure, ITransaction, ITransactionStatus } from 'lib/miden/db/types';
 import { normalizeMidenAddress } from 'lib/miden/transaction/recipient';
 import { WalletContact } from 'lib/shared/types';
 
@@ -179,6 +179,41 @@ describe('isNewRecipient', () => {
 
     expect(check(evm, [bridged])).toBe(true);
     expect(check(evm, [legacy])).toBe(true);
+  });
+
+  it.each([
+    ['USDCx discarded burn', { provider: 'usdcx', usdcxBurn: { phase: 'discarded' } }],
+    [
+      'USDCx failed Circle payout',
+      { provider: 'usdcx', usdcxBurn: { phase: 'confirmed', withdrawal: { status: 'failed' } } }
+    ],
+    ['Epoch failed fill', { provider: 'epoch', epochStatus: 'failed' }],
+    ['Agglayer failed claim', { provider: 'agglayer', claimStatus: 'failed' }]
+  ])('excludes completed bridged-send rows with %s from evidence and marks them failures', (_label, bridgeExtra) => {
+    const evm = '0xAbCdEf0000000000000000000000000000000001';
+    const failedBridge = bridgedRow(evm, {
+      status: ITransactionStatus.Completed,
+      extraInputs: { destinationAddress: evm, destinationNetwork: 11155111, ...bridgeExtra }
+    });
+    expect(isSendFailure(failedBridge)).toBe(true);
+    expect(canSupplyRecipientEvidence(failedBridge)).toBe(false);
+    expect(check(evm, [failedBridge])).toBe(true);
+  });
+
+  it('keeps completed USDCx bridged-send rows with an expired withdrawal attempt eligible while polling retries', () => {
+    const evm = '0xAbCdEf0000000000000000000000000000000001';
+    const retryingBridge = bridgedRow(evm, {
+      status: ITransactionStatus.Completed,
+      extraInputs: {
+        provider: 'usdcx',
+        destinationAddress: evm,
+        destinationNetwork: 11155111,
+        usdcxBurn: { phase: 'confirmed', withdrawal: { id: 'w-1', revision: 1, status: 'expired' } }
+      }
+    });
+    expect(isSendFailure(retryingBridge)).toBe(false);
+    expect(canSupplyRecipientEvidence(retryingBridge)).toBe(true);
+    expect(check(evm, [retryingBridge])).toBe(false);
   });
 
   it('counts a send still in flight', () => {
