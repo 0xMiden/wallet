@@ -171,13 +171,28 @@ def validate_extension_bundle_versions(app_info, ext_info):
 
 
 def png_dimensions(path):
-    """Return (width, height) from a PNG file header, raising ValueError if invalid."""
+    """Return (width, height) from a PNG file header, allowing Apple's leading CgBI chunk."""
     with path.open('rb') as handle:
-        header = handle.read(24)
-    if len(header) < 24:
-        raise ValueError(f'Invalid PNG icon in messages extension: {path.name}')
-    signature, ihdr_len, chunk_type, width, height = struct.unpack('>8sI4sII', header)
-    if signature != PNG_SIGNATURE or ihdr_len != 13 or chunk_type != b'IHDR' or width == 0 or height == 0:
+        if handle.read(8) != PNG_SIGNATURE:
+            raise ValueError(f'Invalid PNG icon in messages extension: {path.name}')
+        chunk_hdr = handle.read(8)
+        if len(chunk_hdr) < 8:
+            raise ValueError(f'Invalid PNG icon in messages extension: {path.name}')
+        chunk_len, chunk_type = struct.unpack('>I4s', chunk_hdr)
+        if chunk_type == b'CgBI':
+            if chunk_len > 64 or len(handle.read(chunk_len + 4)) < chunk_len + 4:
+                raise ValueError(f'Invalid PNG icon in messages extension: {path.name}')
+            chunk_hdr = handle.read(8)
+            if len(chunk_hdr) < 8:
+                raise ValueError(f'Invalid PNG icon in messages extension: {path.name}')
+            chunk_len, chunk_type = struct.unpack('>I4s', chunk_hdr)
+        if chunk_type != b'IHDR' or chunk_len != 13:
+            raise ValueError(f'Invalid PNG icon in messages extension: {path.name}')
+        dims = handle.read(8)
+        if len(dims) < 8:
+            raise ValueError(f'Invalid PNG icon in messages extension: {path.name}')
+        width, height = struct.unpack('>II', dims)
+    if width == 0 or height == 0:
         raise ValueError(f'Invalid PNG icon in messages extension: {path.name}')
     return (width, height)
 
