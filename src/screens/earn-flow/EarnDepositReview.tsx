@@ -98,9 +98,11 @@ function useEarnDepositQuote(args: {
   evmAddress: string | undefined;
   senderPublicKey: string;
   refresh: number;
+  paused: boolean;
   onQuoteError?: () => void;
 }) {
-  const { amount, collateral, collateralMatches, vault, evmAddress, senderPublicKey, refresh, onQuoteError } = args;
+  const { amount, collateral, collateralMatches, vault, evmAddress, senderPublicKey, refresh, paused, onQuoteError } =
+    args;
   const vaultInfo = vault?.info;
   const [quoteState, setQuoteState] = useState<{
     key: string;
@@ -139,6 +141,8 @@ function useEarnDepositQuote(args: {
     ]);
   const targetRef = useRef(target);
   targetRef.current = target;
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
   const onQuoteErrorRef = useRef(onQuoteError);
   onQuoteErrorRef.current = onQuoteError;
   const canQuote = targetKey !== undefined;
@@ -146,7 +150,6 @@ function useEarnDepositQuote(args: {
   const requestKey = `${targetKey}|${refresh}`;
   useEffect(() => {
     let active = true;
-    let timer: ReturnType<typeof setTimeout> | undefined;
     const current = targetRef.current;
     if (!current) {
       setQuoteState(undefined);
@@ -154,25 +157,29 @@ function useEarnDepositQuote(args: {
     }
     quoteEarnDeposit(current)
       .then(next => {
-        if (!active) return;
+        if (!active || pausedRef.current) return;
         setQuoteState({ key: requestKey, quote: next });
-        // An old quote is asked again, so the credit on the screen is always a current one.
-        timer = setTimeout(() => setExpired(n => n + 1), Math.max(0, next.expiresAt - Date.now()));
       })
       .catch((error: unknown) => {
         console.warn('[earn] deposit quote failed', error);
-        if (!active) return;
+        if (!active || pausedRef.current) return;
         setQuoteState({ key: requestKey, error: 'earnDepositQuoteUnavailable' });
         onQuoteErrorRef.current?.();
       });
     return () => {
       active = false;
-      clearTimeout(timer);
     };
   }, [requestKey, expired]);
   const current = quoteState?.key === requestKey ? quoteState : undefined;
   const quote = current?.quote;
   const quoteError = current?.error;
+  useEffect(() => {
+    const activeQuote = current?.quote;
+    if (!activeQuote || paused) return;
+    // An old quote is asked again, so the credit on the screen is always a current one.
+    const timer = setTimeout(() => setExpired(n => n + 1), Math.max(0, activeQuote.expiresAt - Date.now()));
+    return () => clearTimeout(timer);
+  }, [current, paused]);
   return { quote, quoteError, quotePending: canQuote && !quote && !quoteError, canQuote };
 }
 
@@ -199,8 +206,11 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
     id: UserErrorId;
     origin?: 'preflight' | 'open_position';
   } | null>(null);
-  const [spendingLimitChallenge, setSpendingLimitChallenge] =
-    useState<Pick<SpendingLimitChallengeProps, 'assessment' | 'spends' | 'unpriced'>>();
+  const [spendingLimitChallenge, setSpendingLimitChallenge] = useState<
+    Pick<SpendingLimitChallengeProps, 'assessment' | 'spends' | 'unpriced'> & {
+      reviewedQuote: EarnDepositQuote;
+    }
+  >();
   const assessSpendingLimit = useWalletStore(state => state.assessSpendingLimit);
   const readSpendingLimit = useWalletStore(state => state.readSpendingLimit);
   // Testnet uses discovered native USDCx (an E2E fixture override first); missing metadata blocks deposits.
@@ -237,6 +247,7 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
     evmAddress: account.evmAddress,
     senderPublicKey: account.publicKey,
     refresh: quoteRefresh,
+    paused: isSubmitting || spendingLimitChallenge !== undefined,
     onQuoteError: () => setSubmitError(null)
   });
 
@@ -254,7 +265,7 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
   // / `deserializeInternalError` (`lib/intercom/helpers.ts`) carry only `code` and, for this error, `symbol`
   // - so the unpriced challenge reads the account's current revision fresh, the same value
   // `authorizationMatches` re-reads server-side at redemption.
-  const openUnpricedChallenge = async (depositAmount: bigint): Promise<boolean> => {
+  const openUnpricedChallenge = async (depositAmount: bigint, reviewedQuote: EarnDepositQuote): Promise<boolean> => {
     const configuration = await readSpendingLimit(account.publicKey);
     if (configuration === undefined) return false;
     setSpendingLimitChallenge({
@@ -262,12 +273,13 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
         accountId: account.publicKey,
         spends: [{ faucetId, amount: depositAmount }],
         revision: configuration.revision
-      }
+      },
+      reviewedQuote
     });
     return true;
   };
 
-  const runOpenPosition = async (authorization?: SpendingLimitAuthorization) => {
+  const runOpenPosition = async (reviewedQuote: EarnDepositQuote, authorization?: SpendingLimitAuthorization) => {
     // The deposit goes to the market of the vault on this page, never to another configured market.
     const vaultInfo = found?.info;
     if (
@@ -275,8 +287,7 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
       !collateral ||
       !collateralMatches ||
       !vaultInfo ||
-      !earnVaultTakesDeposits(vaultInfo) ||
-      !quote
+      !earnVaultTakesDeposits(vaultInfo)
     ) {
       return;
     }
@@ -313,7 +324,7 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
           navigate(`/generating-transaction-full/${encodeURIComponent(txId)}`);
         },
         spendingLimitAuthorization: authorization,
-        review: quote
+        review: reviewedQuote
       });
     } catch (e) {
       if (e instanceof EarnDepositReviewChangedError) {
@@ -328,7 +339,11 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
         // An assessment for another account can never authorize this deposit. Opening it and
         // letting the effect below close it paints the drawer for one commit.
         if (assessment.accountId === account.publicKey) {
-          setSpendingLimitChallenge({ assessment, spends: [{ faucetId, amount: amountBaseUnits }] });
+          setSpendingLimitChallenge({
+            assessment,
+            spends: [{ faucetId, amount: amountBaseUnits }],
+            reviewedQuote
+          });
         }
         return;
       }
@@ -336,7 +351,7 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
       // `finally` already releases `isSubmitting` either way, but without this it does so
       // silently, with no error shown for what actually failed.
       try {
-        if (isSpendingLimitPriceUnavailable(e) && (await openUnpricedChallenge(amountBaseUnits))) {
+        if (isSpendingLimitPriceUnavailable(e) && (await openUnpricedChallenge(amountBaseUnits, reviewedQuote))) {
           return;
         }
       } catch (challengeError) {
@@ -372,6 +387,7 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
     }
     // The user confirms only a deposit whose credit is on the screen.
     if (!quote) return;
+    const reviewedQuote = quote;
     setIsSubmitting(true);
     setSubmitError(null);
     try {
@@ -380,7 +396,7 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
       if (assessment !== undefined && assessment.breach !== undefined) {
         // Same as the submit catch: a mismatched assessment is not this deposit's challenge.
         if (assessment.accountId === account.publicKey) {
-          setSpendingLimitChallenge({ assessment, spends });
+          setSpendingLimitChallenge({ assessment, spends, reviewedQuote });
         }
         setIsSubmitting(false);
         return;
@@ -389,13 +405,14 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
         setIsSubmitting(false);
         return;
       }
-      await runOpenPosition();
+      await runOpenPosition(reviewedQuote);
     } catch (error) {
       // See `runOpenPosition`: guard against `openUnpricedChallenge` itself throwing, or a
       // storage read failure here leaves the CTA disabled forever with no visible error.
       let opened = false;
       try {
-        opened = isSpendingLimitPriceUnavailable(error) && (await openUnpricedChallenge(amountBaseUnits));
+        opened =
+          isSpendingLimitPriceUnavailable(error) && (await openUnpricedChallenge(amountBaseUnits, reviewedQuote));
       } catch (challengeError) {
         console.error(challengeError);
       }
@@ -587,8 +604,9 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
           spends={spendingLimitChallenge.spends}
           unpriced={spendingLimitChallenge.unpriced}
           onResult={authorization => {
+            const { reviewedQuote } = spendingLimitChallenge;
             setSpendingLimitChallenge(undefined);
-            if (authorization !== undefined) void runOpenPosition(authorization);
+            if (authorization !== undefined) void runOpenPosition(reviewedQuote, authorization);
           }}
         />
       )}
