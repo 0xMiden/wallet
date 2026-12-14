@@ -445,6 +445,7 @@ describe('EarnDepositReview', () => {
     jest.clearAllMocks();
     mockAuthorizationAccountOverride = undefined;
     mockLocation.search = '';
+    mockAccount.publicKey = 'mm1testaccount';
     mockAccount.evmAddress = '0xdeadbeef';
     mockAccount.type = undefined;
     (isMobile as jest.Mock).mockReturnValue(false);
@@ -1153,6 +1154,267 @@ describe('EarnDepositReview', () => {
 
       expect(screen.getByTestId('earn-deposit-route-fee')).toHaveTextContent('earnDepositRouteFeeIncluded');
     });
+
+    it('pauses quote expiry refresh while SpendingLimitChallenge is open and resumes when cancelled', async () => {
+      jest.useFakeTimers();
+      const initialQuote = {
+        amountAtomic: '1000000000',
+        collateralFaucetId: '0xcollateral',
+        marketUid: AAVE_VAULT.info!.marketUid,
+        allocatorUrl: 'https://allocator.test',
+        outputDecimals: 6,
+        expectedAtomic: '991700000',
+        minimumAtomic: '981783000',
+        expiresAt: Date.now() + 60_000
+      };
+      const replacementQuote = {
+        ...initialQuote,
+        expectedAtomic: '950000000',
+        minimumAtomic: '940500000',
+        expiresAt: Date.now() + 180_000
+      };
+      mockQuote.mockResolvedValueOnce(initialQuote).mockResolvedValueOnce(replacementQuote);
+      mockWalletStoreState.assessSpendingLimit.mockResolvedValue(breachAssessment());
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+
+      fireEvent.click(screen.getByTestId('open-position-btn'));
+      expect(await screen.findByTestId('spending-limit-challenge')).toBeInTheDocument();
+
+      await act(async () => {
+        jest.advanceTimersByTime(60_000);
+      });
+      expect(mockQuote).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId('earn-deposit-receipt')).toHaveTextContent('991.7');
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'cancel-limit' }));
+      });
+      await act(async () => {
+        jest.advanceTimersByTime(0);
+      });
+      expect(mockQuote).toHaveBeenCalledTimes(2);
+      expect(screen.getByTestId('earn-deposit-receipt')).toHaveTextContent('950');
+    });
+
+    it('keeps the reviewed quote across SpendingLimitChallenge even if an in-flight expiry quote settles', async () => {
+      jest.useFakeTimers();
+      const initialQuote = {
+        amountAtomic: '1000000000',
+        collateralFaucetId: '0xcollateral',
+        marketUid: AAVE_VAULT.info!.marketUid,
+        allocatorUrl: 'https://allocator.test',
+        outputDecimals: 6,
+        expectedAtomic: '991700000',
+        minimumAtomic: '981783000',
+        expiresAt: Date.now() + 60_000
+      };
+      const lowerQuote = {
+        ...initialQuote,
+        expectedAtomic: '950000000',
+        minimumAtomic: '940500000',
+        expiresAt: Date.now() + 180_000
+      };
+      let resolveInFlight: (value: unknown) => void = () => {};
+      mockQuote
+        .mockResolvedValueOnce(initialQuote)
+        .mockImplementationOnce(() => new Promise(resolve => (resolveInFlight = resolve)));
+      mockWalletStoreState.assessSpendingLimit.mockResolvedValue(breachAssessment());
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+
+      await act(async () => {
+        jest.advanceTimersByTime(60_000);
+      });
+      expect(mockQuote).toHaveBeenCalledTimes(2);
+
+      fireEvent.click(screen.getByTestId('open-position-btn'));
+      expect(await screen.findByTestId('spending-limit-challenge')).toBeInTheDocument();
+
+      await act(async () => {
+        resolveInFlight(lowerQuote);
+      });
+      expect(screen.getByTestId('earn-deposit-receipt')).toHaveTextContent('991.7');
+
+      fireEvent.click(screen.getByRole('button', { name: 'authorize-limit' }));
+      await waitFor(() => expect(mockOpenEarnPosition).toHaveBeenCalledTimes(1));
+      expect(mockOpenEarnPosition.mock.calls[0]![0].review).toEqual(initialQuote);
+    });
+
+    it('ignores an in-flight expiry quote failure while confirmation is in progress', async () => {
+      jest.useFakeTimers();
+      const initialQuote = {
+        amountAtomic: '1000000000',
+        collateralFaucetId: '0xcollateral',
+        marketUid: AAVE_VAULT.info!.marketUid,
+        allocatorUrl: 'https://allocator.test',
+        outputDecimals: 6,
+        expectedAtomic: '991700000',
+        minimumAtomic: '981783000',
+        expiresAt: Date.now() + 60_000
+      };
+      let rejectInFlight: (reason?: unknown) => void = () => {};
+      mockQuote
+        .mockResolvedValueOnce(initialQuote)
+        .mockImplementationOnce(() => new Promise((_, reject) => (rejectInFlight = reject)));
+      let resolveConfirm: (ok: boolean) => void = () => {};
+      mockConfirmSensitive.mockImplementationOnce(() => new Promise(resolve => (resolveConfirm = resolve)));
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+
+      await act(async () => {
+        jest.advanceTimersByTime(60_000);
+      });
+      expect(mockQuote).toHaveBeenCalledTimes(2);
+
+      fireEvent.click(screen.getByTestId('open-position-btn'));
+      await waitFor(() => expect(mockConfirmSensitive).toHaveBeenCalledTimes(1));
+
+      await act(async () => {
+        rejectInFlight(new Error('earnDepositQuoteUnavailable'));
+      });
+      expect(screen.queryByTestId('earn-deposit-quote-error')).toBeNull();
+
+      await act(async () => {
+        resolveConfirm(true);
+      });
+      await waitFor(() => expect(mockOpenEarnPosition).toHaveBeenCalledTimes(1));
+      expect(mockOpenEarnPosition.mock.calls[0]![0].review).toEqual(initialQuote);
+    });
+
+    it('aborts submission when account identity changes during biometric confirmation and settles the new target quote', async () => {
+      let resolveConfirm: (ok: boolean) => void = () => {};
+      mockConfirmSensitive.mockImplementationOnce(() => new Promise(resolve => (resolveConfirm = resolve)));
+      let resolveSwitchedQuote: (value: unknown) => void = () => {};
+      mockQuote.mockResolvedValueOnce({
+        amountAtomic: '1000000000',
+        collateralFaucetId: '0xcollateral',
+        marketUid: AAVE_VAULT.info!.marketUid,
+        allocatorUrl: 'https://allocator.test',
+        outputDecimals: 6,
+        expectedAtomic: '991700000',
+        minimumAtomic: '981783000',
+        expiresAt: Date.now() + 60_000
+      });
+      mockQuote.mockImplementationOnce(() => new Promise(resolve => (resolveSwitchedQuote = resolve)));
+      const view = await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+
+      fireEvent.click(screen.getByTestId('open-position-btn'));
+      await waitFor(() => expect(mockConfirmSensitive).toHaveBeenCalledTimes(1));
+
+      mockAccount.publicKey = 'mm1otheraccount';
+      mockAccount.evmAddress = '0xcafebabe';
+      view.rerender(<EarnDepositReview vaultId={AAVE_VAULT.id} />);
+      expect(screen.getByTestId('open-position-btn')).toHaveAttribute('aria-busy', 'true');
+
+      await act(async () => {
+        resolveConfirm(true);
+      });
+      expect(mockOpenEarnPosition).not.toHaveBeenCalled();
+
+      await act(async () =>
+        resolveSwitchedQuote({
+          amountAtomic: '1000000000',
+          collateralFaucetId: '0xcollateral',
+          marketUid: AAVE_VAULT.info!.marketUid,
+          allocatorUrl: 'https://allocator.test',
+          outputDecimals: 6,
+          expectedAtomic: '992000000',
+          minimumAtomic: '982080000',
+          expiresAt: Date.now() + 60_000
+        })
+      );
+      expect(screen.getByTestId('open-position-btn')).toHaveAttribute('aria-busy', 'false');
+      expect(screen.getByTestId('open-position-btn')).toBeEnabled();
+      expect(screen.getByTestId('earn-deposit-receipt')).toHaveTextContent('992');
+    });
+
+    it('dismisses SpendingLimitChallenge and settles the new quote when evmAddress changes while the challenge is open', async () => {
+      mockWalletStoreState.assessSpendingLimit.mockResolvedValue(breachAssessment());
+      let resolveNewAddressQuote: (value: unknown) => void = () => {};
+      mockQuote.mockResolvedValueOnce({
+        amountAtomic: '1000000000',
+        collateralFaucetId: '0xcollateral',
+        marketUid: AAVE_VAULT.info!.marketUid,
+        allocatorUrl: 'https://allocator.test',
+        outputDecimals: 6,
+        expectedAtomic: '991700000',
+        minimumAtomic: '981783000',
+        expiresAt: Date.now() + 60_000
+      });
+      mockQuote.mockImplementationOnce(() => new Promise(resolve => (resolveNewAddressQuote = resolve)));
+      const view = await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+
+      fireEvent.click(screen.getByTestId('open-position-btn'));
+      expect(await screen.findByTestId('spending-limit-challenge')).toBeInTheDocument();
+
+      mockAccount.evmAddress = '0xcafebabe';
+      view.rerender(<EarnDepositReview vaultId={AAVE_VAULT.id} />);
+
+      await waitFor(() => expect(screen.queryByTestId('spending-limit-challenge')).not.toBeInTheDocument());
+      expect(screen.getByTestId('open-position-btn')).toHaveAttribute('aria-busy', 'true');
+
+      await act(async () =>
+        resolveNewAddressQuote({
+          amountAtomic: '1000000000',
+          collateralFaucetId: '0xcollateral',
+          marketUid: AAVE_VAULT.info!.marketUid,
+          allocatorUrl: 'https://allocator.test',
+          outputDecimals: 6,
+          expectedAtomic: '993000000',
+          minimumAtomic: '983070000',
+          expiresAt: Date.now() + 60_000
+        })
+      );
+      expect(screen.getByTestId('open-position-btn')).toHaveAttribute('aria-busy', 'false');
+      expect(screen.getByTestId('open-position-btn')).toBeEnabled();
+      expect(screen.getByTestId('earn-deposit-receipt')).toHaveTextContent('993');
+    });
+
+    it('refuses SpendingLimitChallenge authorization if evmAddress changed before the guard effect runs', async () => {
+      mockWalletStoreState.assessSpendingLimit.mockResolvedValue(breachAssessment());
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+
+      fireEvent.click(screen.getByTestId('open-position-btn'));
+      expect(await screen.findByTestId('spending-limit-challenge')).toBeInTheDocument();
+
+      mockAccount.evmAddress = '0xcafebabe';
+      fireEvent.click(screen.getByRole('button', { name: 'authorize-limit' }));
+
+      await waitFor(() => expect(screen.queryByTestId('spending-limit-challenge')).not.toBeInTheDocument());
+      expect(mockOpenEarnPosition).not.toHaveBeenCalled();
+    });
+
+    it('clears isSubmitting cleanly when account drifts during assessSpendingLimit or confirmSensitiveAction throws synchronously', async () => {
+      let resolveAssess: (value: unknown) => void = () => {};
+      mockWalletStoreState.assessSpendingLimit.mockImplementationOnce(
+        () => new Promise(resolve => (resolveAssess = resolve))
+      );
+      const view = await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+
+      const cta = screen.getByTestId('open-position-btn');
+      fireEvent.click(cta);
+      expect(cta).toHaveAttribute('aria-busy', 'true');
+      expect(cta).toBeDisabled();
+
+      mockAccount.publicKey = 'mm1otheraccount';
+      await act(async () => {
+        resolveAssess(breachAssessment());
+      });
+      expect(screen.queryByTestId('spending-limit-challenge')).not.toBeInTheDocument();
+      expect(cta).toHaveAttribute('aria-busy', 'false');
+      expect(cta).toBeEnabled();
+
+      mockAccount.publicKey = 'mm1testaccount';
+      view.rerender(<EarnDepositReview vaultId={AAVE_VAULT.id} />);
+      await act(async () => {});
+
+      mockConfirmSensitive.mockImplementationOnce(() => {
+        throw new Error('sync protector failure');
+      });
+      fireEvent.click(cta);
+      expect(await screen.findByText('sync protector failure')).toBeInTheDocument();
+      expect(cta).toHaveAttribute('aria-busy', 'false');
+      expect(cta).toBeEnabled();
+      expect(mockOpenEarnPosition).not.toHaveBeenCalled();
+    });
   });
 
   describe('the pinned footer', () => {
@@ -1353,6 +1615,7 @@ jest.mock('./useEarnCollateral', () => ({
 describe('native USDCx funding', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockAccount.publicKey = 'mm1testaccount';
     mockAccount.evmAddress = '0xdeadbeef';
     mockOpenEarnPosition.mockResolvedValue(undefined);
     mockWalletStoreState.assessSpendingLimit.mockResolvedValue(undefined);
