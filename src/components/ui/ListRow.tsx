@@ -134,6 +134,16 @@ const CHOICE_FOCUS: Record<FlowAccent, string> = {
   predictions: 'focus-visible:ring-accent-predictions'
 };
 
+const CHOICE_AFTER_FOCUS: Record<FlowAccent, string> = {
+  brand: 'focus-visible:after:ring-accent-primary',
+  send: 'focus-visible:after:ring-accent-send',
+  receive: 'focus-visible:after:ring-accent-receive',
+  earn: 'focus-visible:after:ring-accent-earn',
+  swap: 'focus-visible:after:ring-accent-swap',
+  perps: 'focus-visible:after:ring-accent-perps',
+  predictions: 'focus-visible:after:ring-accent-predictions'
+};
+
 /**
  * One row of a `ListGroup`: a leading avatar or icon, a 16px title over a 13px `muted` subtitle,
  * then a trailing value, control, check or chevron. It is a `button` when tapped, the wallet
@@ -184,12 +194,18 @@ export const ListRow = React.forwardRef<HTMLButtonElement, ListRowProps>(functio
 ) {
   const leading: Leading = avatar ? 'avatar' : icon ? 'icon' : 'none';
   const interactive = Boolean(onClick || to || href || htmlFor);
+  const splitInteractive = interactive && titleInfo !== undefined;
   const showChevron = chevron ?? Boolean(to || href);
   const tone = accent ? ACCENT_CLASSES[accent] : null;
   // A choice row says so, so a plain group can give its selection tile room past the row's content.
   const rowData = variant === 'choice' ? { ...dataAttributes, 'data-variant': 'choice' } : dataAttributes;
   const classes = cn(
-    rowVariants({ leading, variant, size: subtitle || variant === 'choice' ? 'default' : 'compact', interactive }),
+    rowVariants({
+      leading,
+      variant,
+      size: subtitle || variant === 'choice' ? 'default' : 'compact',
+      interactive: interactive && !splitInteractive
+    }),
     // Choices keep neutral rules; flow color belongs to their selection and keyboard focus. The
     // selection (and a press) is a rounded 16px tile, so the rules that would touch it, its own and
     // the next row's, step aside rather than cut into its corners.
@@ -197,23 +213,92 @@ export const ListRow = React.forwardRef<HTMLButtonElement, ListRowProps>(functio
       ? [
           'rounded-2xl',
           checked && [tone?.tint ?? 'bg-fill-pressed', 'before:hidden [&+*]:before:hidden'],
-          CHOICE_FOCUS[accent ?? 'brand']
+          !splitInteractive && CHOICE_FOCUS[accent ?? 'brand']
         ]
       : tone?.rule,
+    splitInteractive && disabled && 'opacity-50',
     className
   );
 
   const titleNode = (
-    <span data-slot="title" className="truncate text-row-title text-ink">
+    <span data-slot="title" className={cn('truncate text-row-title text-ink', splitInteractive && 'relative z-10')}>
       {title}
     </span>
   );
 
+  const overlayClasses = cn(
+    'flex min-w-0 cursor-pointer items-center text-left',
+    "after:absolute after:inset-0 after:transition-colors after:content-[''] active:after:bg-fill-pressed",
+    'focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset',
+    'disabled:cursor-default disabled:active:after:bg-transparent',
+    variant === 'choice'
+      ? ['after:rounded-2xl', CHOICE_AFTER_FOCUS[accent ?? 'brand']]
+      : 'focus-visible:after:ring-accent-primary'
+  );
+
+  let primaryInteractive: React.ReactNode = null;
+  if (splitInteractive) {
+    if (to) {
+      primaryInteractive = (
+        <Link to={to} testID={dataTestId} aria-label={ariaLabel} className={overlayClasses}>
+          {titleNode}
+        </Link>
+      );
+    } else if (href) {
+      primaryInteractive = (
+        <a
+          href={href}
+          target="_blank"
+          rel="noreferrer"
+          onClick={() => hapticLight()}
+          aria-label={ariaLabel}
+          className={overlayClasses}
+        >
+          {titleNode}
+        </a>
+      );
+    } else if (htmlFor) {
+      primaryInteractive = (
+        <label htmlFor={htmlFor} aria-label={ariaLabel} className={overlayClasses}>
+          {titleNode}
+        </label>
+      );
+    } else if (onClick) {
+      primaryInteractive = (
+        <button
+          ref={ref}
+          type="button"
+          onClick={() => {
+            if (haptic) hapticLight();
+            onClick();
+          }}
+          onKeyDown={onKeyDown}
+          tabIndex={tabIndex}
+          disabled={disabled}
+          role={radio ? 'radio' : undefined}
+          aria-checked={radio ? Boolean(checked) : undefined}
+          aria-pressed={radio ? undefined : (checked ?? pressed)}
+          aria-label={ariaLabel}
+          className={overlayClasses}
+        >
+          {titleNode}
+        </button>
+      );
+    }
+  }
+
+  const slotOverlay = splitInteractive ? 'pointer-events-none relative z-10' : undefined;
+
   const content = (
     <>
-      <UnreadDot unread={Boolean(unread)} label={unreadLabel ?? ''} data-testid="list-row-unread" />
+      <UnreadDot
+        unread={Boolean(unread)}
+        label={unreadLabel ?? ''}
+        data-testid="list-row-unread"
+        className={splitInteractive ? 'z-10' : undefined}
+      />
       {avatar ? (
-        <span className="flex h-10 w-10 shrink-0 items-center justify-center">{avatar}</span>
+        <span className={cn('flex h-10 w-10 shrink-0 items-center justify-center', slotOverlay)}>{avatar}</span>
       ) : (
         icon && (
           <span
@@ -221,7 +306,8 @@ export const ListRow = React.forwardRef<HTMLButtonElement, ListRowProps>(functio
             data-slot="icon"
             className={cn(
               'flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full bg-page text-ink [&>svg]:h-4 [&>svg]:w-4',
-              tone && [tone.tint, tone.text]
+              tone && [tone.tint, tone.text],
+              slotOverlay
             )}
           >
             {icon}
@@ -231,26 +317,47 @@ export const ListRow = React.forwardRef<HTMLButtonElement, ListRowProps>(functio
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         {titleInfo !== undefined ? (
           <span className="flex min-w-0 items-center gap-0.5">
-            {titleNode}
-            {titleInfo}
+            {splitInteractive ? primaryInteractive : titleNode}
+            {splitInteractive ? (
+              <span className="relative z-10 flex shrink-0 items-center">{titleInfo}</span>
+            ) : (
+              titleInfo
+            )}
           </span>
         ) : (
           titleNode
         )}
-        {subtitle && <span className="truncate text-caption text-muted">{subtitle}</span>}
+        {subtitle && <span className={cn('truncate text-caption text-muted', slotOverlay)}>{subtitle}</span>}
       </span>
-      {value !== undefined && <span className="shrink-0 text-body-sm text-muted">{value}</span>}
-      {trailing !== undefined && <span className="flex shrink-0 items-center">{trailing}</span>}
-      {checked && <SelectionCheck accent={accent} />}
+      {value !== undefined && <span className={cn('shrink-0 text-body-sm text-muted', slotOverlay)}>{value}</span>}
+      {trailing !== undefined && (
+        <span className={cn('flex shrink-0 items-center', splitInteractive && 'relative z-10')}>{trailing}</span>
+      )}
+      {checked &&
+        (splitInteractive ? (
+          <span className="pointer-events-none relative z-10 flex shrink-0">
+            <SelectionCheck accent={accent} />
+          </span>
+        ) : (
+          <SelectionCheck accent={accent} />
+        ))}
       {showChevron && (
         <ChevronRightIcon
           data-slot="chevron"
           aria-hidden="true"
-          className={cn('h-5 w-5 shrink-0 stroke-muted', tone?.stroke)}
+          className={cn('h-5 w-5 shrink-0 stroke-muted', tone?.stroke, slotOverlay)}
         />
       )}
     </>
   );
+
+  if (splitInteractive) {
+    return (
+      <div data-testid={dataTestId} className={cn(classes, 'relative')} {...rowData}>
+        {content}
+      </div>
+    );
+  }
 
   if (to) {
     return (

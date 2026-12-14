@@ -85,23 +85,32 @@ describe('SettingToggle', () => {
     expect(onChange).toHaveBeenCalledTimes(1);
   });
 
-  it('places info beside the truncated title without nesting it inside data-slot="title" or flipping the switch', () => {
+  it('places info beside the truncated title without nesting it inside label or data-slot="title" or flipping the switch', () => {
     const onChange = jest.fn();
     const onInfoClick = jest.fn();
-    render(
+    const { container } = render(
       <SettingToggle
         {...baseProps}
         onChange={onChange}
         info={
-          <button type="button" onClick={onInfoClick} data-testid="toggle-info">
+          <button
+            type="button"
+            aria-label="More info about Toggle title"
+            onClick={onInfoClick}
+            data-testid="toggle-info"
+          >
             Info
           </button>
         }
       />
     );
 
+    const label = container.querySelector('label');
     const title = screen.getByText('Toggle title');
     const info = screen.getByTestId('toggle-info');
+    expect(label).not.toBeNull();
+    expect(label).not.toContainElement(info);
+    expect(screen.getByRole('checkbox', { name: 'Toggle title' })).toBeInTheDocument();
     expect(title).toHaveAttribute('data-slot', 'title');
     expect(title).toHaveClass('truncate');
     expect(title).not.toContainElement(info);
