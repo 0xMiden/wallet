@@ -274,7 +274,12 @@ export const ShareRedPacketSheet: FC<ShareRedPacketSheetProps> = ({
                     : 'min-h-11 justify-start gap-2 rounded-xl px-3'
                 }
               >
-                <Icon name={c.icon} size="xs" />
+                <Icon
+                  name={c.icon}
+                  size="xs"
+                  fill={c.icon === IconName.Copy ? 'none' : 'currentColor'}
+                  aria-hidden="true"
+                />
                 <span className={c.id === primaryChannel || c.id === 'imessage' ? 'min-w-0' : 'truncate'}>
                   {c.label}
                 </span>
