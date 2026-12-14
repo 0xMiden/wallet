@@ -536,7 +536,7 @@ const DepositProjection: FC<{ vault: EarnVault; amount: number }> = ({ vault, am
         {networkFee && (
           <DetailRow
             label={t('networkFeeMax')}
-            token={{ faucetId: networkFeeDetails?.faucetId ?? undefined }}
+            token={networkFeeDetails?.faucetId ? { faucetId: networkFeeDetails.faucetId } : undefined}
             sub={
               networkFeeDetails && (
                 <TokenUsdValue {...networkFeeDetails} faucetId={networkFeeDetails.faucetId ?? undefined} />

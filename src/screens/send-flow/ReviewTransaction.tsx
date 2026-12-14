@@ -1949,7 +1949,13 @@ export const ReviewTransaction: React.FC = () => {
               // "Max" in the label already says the fee is an upper bound; the receipt shows what was paid.
               <DetailRow
                 label={t('networkFeeMax')}
-                token={{ faucetId: networkFeeDetails?.faucetId ?? nativeFaucetId ?? undefined }}
+                token={
+                  networkFeeDetails?.faucetId
+                    ? { faucetId: networkFeeDetails.faucetId }
+                    : nativeFaucetId
+                      ? { faucetId: nativeFaucetId }
+                      : undefined
+                }
                 sub={
                   networkFeeDetails && (
                     <TokenUsdValue {...networkFeeDetails} faucetId={networkFeeDetails.faucetId ?? undefined} />

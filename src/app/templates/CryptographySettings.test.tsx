@@ -49,7 +49,8 @@ jest.mock('lib/miden-chain/effective-endpoints', () => ({
   getEffectiveRpcUrl: () => 'https://testnet.example.test',
   subscribeEffectiveEndpoints: () => () => undefined
 }));
-jest.mock('app/hooks/useNativeFeeFaucetId', () => ({ __esModule: true, default: () => 'fee-faucet' }));
+let mockFeeFaucetId: string | null = 'fee-faucet';
+jest.mock('app/hooks/useNativeFeeFaucetId', () => ({ __esModule: true, default: () => mockFeeFaucetId }));
 jest.mock('lib/mobile/haptics', () => ({ hapticLight: jest.fn() }));
 let mockExtension = true;
 let mockMobile = false;
@@ -88,6 +89,7 @@ jest.mock('lib/woozie', () => ({ navigate: (to: string) => mockNavigate(to) }));
 
 beforeEach(() => {
   jest.resetAllMocks();
+  mockFeeFaucetId = 'fee-faucet';
   mockExtension = true;
   mockMobile = false;
   mockRegisteredHandlers.length = 0;
@@ -377,5 +379,23 @@ it('pauses parent edge swipe and handles back while choosing or submitting, but 
   await act(async () => {
     resolveSwitch('rot-2');
   });
+  unmount();
+});
+
+it('omits TokenLogo on signature-scheme-fee-maximum until useNativeFeeFaucetId resolves', async () => {
+  mockFeeFaucetId = null;
+  const { rerender, unmount } = render(<CryptographySettings />);
+  await openPicker();
+  fireEvent.click(screen.getByRole('radio', { name: 'Falcon' }));
+  fireEvent.click(screen.getByTestId('signature-scheme-review-button'));
+
+  const feeRow = screen.getByTestId('signature-scheme-fee-maximum');
+  expect(feeRow).toHaveTextContent('0.0123 MIDEN');
+  const valueSlot = feeRow.querySelector('[data-slot="value"]');
+  expect(valueSlot?.firstElementChild).toBeNull();
+
+  mockFeeFaucetId = 'fee-faucet';
+  rerender(<CryptographySettings />);
+  expect(feeRow.querySelector('[data-slot="value"]')?.firstElementChild).not.toBeNull();
   unmount();
 });

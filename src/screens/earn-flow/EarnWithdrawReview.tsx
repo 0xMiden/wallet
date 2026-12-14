@@ -320,7 +320,7 @@ const EarnWithdrawReview: FC<EarnWithdrawReviewProps> = ({ positionId }) => {
             <DetailCard face="heading">
               <DetailRow
                 label={t('earnWithdrawYouWithdraw')}
-                token={{ faucetId: assetFaucetId }}
+                token={assetFaucetId ? { faucetId: assetFaucetId } : undefined}
                 sub={
                   <>
                     {amount === position.withdrawable ? t('earnWithdrawAll') : undefined}
@@ -340,7 +340,7 @@ const EarnWithdrawReview: FC<EarnWithdrawReviewProps> = ({ positionId }) => {
               </DetailRow>
               <DetailRow
                 label={t('earnWithdrawStaysInvested')}
-                token={remaining !== undefined ? { faucetId: assetFaucetId } : undefined}
+                token={remaining !== undefined && assetFaucetId ? { faucetId: assetFaucetId } : undefined}
                 data-testid="earn-withdraw-remaining"
                 sub={
                   remaining !== undefined && (
@@ -393,7 +393,7 @@ const EarnWithdrawReview: FC<EarnWithdrawReviewProps> = ({ positionId }) => {
                 <DetailRow label={t('positionOwnerLabel')}>{truncateAddress(position.owner, false, 8, 8)}</DetailRow>
                 <DetailRow
                   label={t('earnWithdrawExactAmount')}
-                  token={{ faucetId: assetFaucetId }}
+                  token={assetFaucetId ? { faucetId: assetFaucetId } : undefined}
                   stacked
                   sub={
                     <EvmUsdValue

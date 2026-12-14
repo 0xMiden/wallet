@@ -306,7 +306,7 @@ function CryptographyFlow({ account }: { account: WalletAccount | null }) {
           </DetailRow>
           <DetailRow
             label={t('signatureSchemeFeeMaximum')}
-            token={{ faucetId: feeFaucetId ?? undefined }}
+            token={feeFaucetId ? { faucetId: feeFaucetId } : undefined}
             data-testid="signature-scheme-fee-maximum"
           >
             {review.fee}

@@ -553,7 +553,7 @@ export const MidenNameClaim: FC = () => {
                   length:
                     shownQuote.label.length >= PRICE_TIER_CAP ? `${PRICE_TIER_CAP}+` : String(shownQuote.label.length)
                 })}
-                token={{ faucetId: activePaymentFaucetId }}
+                token={activePaymentFaucetId ? { faucetId: activePaymentFaucetId } : undefined}
                 data-testid="miden-name-price"
               >
                 {formatMiden(shownQuote.priceBaseUnits)}
@@ -570,7 +570,7 @@ export const MidenNameClaim: FC = () => {
               {txFeeLabel && (
                 <DetailRow
                   label={t('midenNameTxFee')}
-                  token={{ faucetId: activeNativeFaucetId ?? undefined }}
+                  token={activeNativeFaucetId ? { faucetId: activeNativeFaucetId } : undefined}
                   data-testid="miden-name-tx-fee"
                 >
                   {txFeeLabel}
