@@ -48,7 +48,7 @@ function hidePane(el: HTMLElement) {
 function showPane(el: HTMLElement) {
   cancelSpring(el);
   el.style.display = '';
-  el.style.visibility = 'visible';
+  el.style.removeProperty('visibility');
   el.style.removeProperty('content-visibility');
   el.style.opacity = '1';
   el.style.removeProperty('transform');
