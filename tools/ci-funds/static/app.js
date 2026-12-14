@@ -493,12 +493,13 @@ async function loadEthPrice() {
   }
 }
 
-async function main() {
+export async function main() {
+  void loadEthPrice().then(() => {
+    if (state.data) render();
+  });
+
   try {
-    const [response] = await Promise.all([
-      fetch('data.json', { cache: 'no-cache', signal: timeoutSignal() }),
-      loadEthPrice()
-    ]);
+    const response = await fetch('data.json', { cache: 'no-cache', signal: timeoutSignal() });
     if (!response.ok) {
       document
         .querySelector('main')

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { accountTotalUsd, refreshLive, renderAccounts, renderRuns, safeHttpsUrl, state } from './app.js';
+import { accountTotalUsd, main, refreshLive, renderAccounts, renderRuns, safeHttpsUrl, state } from './app.js';
 
 function createMockDocument() {
   class MockNode {
@@ -12,6 +12,16 @@ function createMockDocument() {
       this._text = text;
       this.disabled = false;
       this.selected = false;
+      this.checked = false;
+      this.value = '';
+      this.dataset = {};
+      this.listeners = new Map();
+    }
+
+    addEventListener(type, handler) {
+      const list = this.listeners.get(type) ?? [];
+      list.push(handler);
+      this.listeners.set(type, list);
     }
 
     setAttribute(name, value) {
@@ -40,20 +50,34 @@ function createMockDocument() {
   const elements = new Map([
     ['meta', new MockNode('div')],
     ['accounts', new MockNode('div')],
+    ['show-empty', new MockNode('input')],
     ['workflow-filter', new MockNode('select')],
     ['totals', new MockNode('div')],
     ['refresh', new MockNode('button')]
   ]);
+  const mainEl = new MockNode('main');
+  const mainnetTab = new MockNode('button');
+  mainnetTab.dataset.network = 'mainnet';
+  const testnetTab = new MockNode('button');
+  testnetTab.dataset.network = 'testnet';
+  const tabs = [mainnetTab, testnetTab];
   const runsTbody = new MockNode('tbody');
 
   return {
     elements,
+    mainEl,
+    tabs,
     runsTbody,
     doc: {
       createElement: tag => new MockNode(tag),
       createTextNode: text => new MockNode('#text', text),
       getElementById: id => elements.get(id),
-      querySelector: selector => (selector === '#runs tbody' ? runsTbody : null)
+      querySelector: selector => {
+        if (selector === '#runs tbody') return runsTbody;
+        if (selector === 'main') return mainEl;
+        return null;
+      },
+      querySelectorAll: selector => (selector === '.tabs button' ? tabs : [])
     }
   };
 }
@@ -359,6 +383,104 @@ describe('ci-funds app.js', () => {
       assert.equal(safeRunLinks.length, 1);
       assert.equal(safeRunLinks[0].attrs.href, 'https://github.com/0xMiden/wallet/actions/runs/2');
       assert.equal(safeRunLinks[0].attrs.rel, 'noopener noreferrer');
+    });
+  });
+
+  it('renders and binds controls as soon as data.json resolves without waiting for Coinbase ETH price', async () => {
+    await withMockEnv(async mock => {
+      let resolveEth;
+      const ethPending = new Promise(resolve => {
+        resolveEth = resolve;
+      });
+      const siteData = {
+        schema: 'ci-funds-site/v1',
+        generatedAt: '2026-12-11T10:00:00Z',
+        chains: { mainnet: [] },
+        runs: [],
+        inventory: {
+          takenAt: '2026-12-11T10:00:00Z',
+          accounts: [
+            {
+              source: 'eth-only',
+              env: 'ENV_ETH',
+              network: 'mainnet',
+              label: 'ETH treasury',
+              kind: 'evm',
+              address: null,
+              explorer: null,
+              workflows: [],
+              balances: [
+                {
+                  chainId: 1,
+                  chain: 'Ethereum',
+                  symbol: 'ETH',
+                  asset: 'native',
+                  decimals: 18,
+                  amount: '1000000000000000000',
+                  usd: 'ETH'
+                }
+              ],
+              errors: []
+            }
+          ]
+        }
+      };
+      global.fetch = url => {
+        if (url === 'data.json') {
+          return Promise.resolve({ ok: true, json: async () => siteData });
+        }
+        return ethPending;
+      };
+
+      const outcome = await Promise.race([
+        main().then(() => 'rendered'),
+        new Promise(resolve => setTimeout(() => resolve('blocked'), 50))
+      ]);
+      assert.equal(outcome, 'rendered');
+      assert.equal(mock.elements.get('meta').textContent.includes('ETH price unavailable'), true);
+      assert.equal(mock.elements.get('accounts').textContent.includes('ETH treasury'), true);
+      assert.equal(mock.elements.get('show-empty').listeners.has('change'), true);
+      assert.equal(mock.elements.get('workflow-filter').listeners.has('change'), true);
+      assert.equal(mock.elements.get('refresh').listeners.has('click'), true);
+      assert.equal(
+        mock.tabs.every(tab => tab.listeners.has('click')),
+        true
+      );
+
+      resolveEth({
+        ok: true,
+        json: async () => ({ data: { amount: '3000.00' } })
+      });
+      await new Promise(resolve => setTimeout(resolve, 10));
+      assert.equal(mock.elements.get('meta').textContent.includes('ETH $3,000.00 (Coinbase spot)'), true);
+      assert.equal(mock.elements.get('accounts').textContent.includes('$3,000.00'), true);
+    });
+  });
+
+  it('keeps the missing-data banner intact when data.json returns 404 before Coinbase resolves', async () => {
+    await withMockEnv(async mock => {
+      let resolveEth;
+      const ethPending = new Promise(resolve => {
+        resolveEth = resolve;
+      });
+      global.fetch = url => {
+        if (url === 'data.json') return Promise.resolve({ ok: false, status: 404 });
+        return ethPending;
+      };
+
+      const outcome = await Promise.race([
+        main().then(() => 'done'),
+        new Promise(resolve => setTimeout(() => resolve('blocked'), 50))
+      ]);
+      assert.equal(outcome, 'done');
+      assert.equal(mock.mainEl.textContent, 'The CI funds data is not published yet.');
+
+      resolveEth({
+        ok: true,
+        json: async () => ({ data: { amount: '3000.00' } })
+      });
+      await new Promise(resolve => setTimeout(resolve, 10));
+      assert.equal(mock.mainEl.textContent, 'The CI funds data is not published yet.');
     });
   });
 });
