@@ -18,6 +18,8 @@ import { _setSwapTokensForTest } from 'lib/miden/swap/tokens';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/constants';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { hapticLight } from 'lib/mobile/haptics';
+import { usePerpsStore } from 'lib/perps/store';
+import { usePredictionsStore } from 'lib/predictions/store';
 import type { TokenPrices } from 'lib/prices';
 import { _resetDisplayFeedForTest, readDisplayFeed, writeDisplayFeed } from 'lib/prices/display-feed';
 import { hasUnquotedDefaultPrice } from 'lib/prices/unquoted-default';
@@ -585,6 +587,47 @@ describe('Explore', () => {
       await advance(150);
       expect(postMessage).toHaveBeenCalledTimes(1);
       expect(JSON.stringify(postMessage.mock.calls[0][0])).toContain('103 USD');
+    });
+
+    it('drops settled zero-exposure strips instead of republishing stale warm strips', async () => {
+      const prevPerps = usePerpsStore.getState();
+      const prevPred = usePredictionsStore.getState();
+      window.sidebarWarmStrips = {
+        accountId: 'mtst1account',
+        networkName: getEffectiveNetworkName(),
+        strips: {
+          perps: { totalExposureUsd: 4.65, positionCount: 0, totalUnrealizedPnl: 0 },
+          predictions: {
+            totalExposureUsd: 75.5,
+            positionCount: 1,
+            totalUnrealizedPnl: 10.5,
+            hasCostBasis: true,
+            closeOnly: false
+          }
+        }
+      };
+      act(() => {
+        usePerpsStore.setState({ loaded: true, exposureChecking: false, hasAnyExposure: false, burnerSnapshots: {} });
+        usePredictionsStore.setState({
+          loaded: true,
+          exposureChecking: false,
+          hasAnyExposure: false,
+          burnerSnapshots: {}
+        });
+      });
+      try {
+        postMessage.mockClear();
+        act(() => receive('refresh'));
+        await advance(150);
+        expect(postMessage).toHaveBeenCalledTimes(1);
+        expect(postMessage.mock.calls[0][0].strips).toBeUndefined();
+      } finally {
+        delete window.sidebarWarmStrips;
+        act(() => {
+          usePerpsStore.setState(prevPerps);
+          usePredictionsStore.setState(prevPred);
+        });
+      }
     });
   });
 

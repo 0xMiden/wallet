@@ -3,7 +3,7 @@ import React, { FC, Suspense } from 'react';
 import { usePageActive } from 'app/layouts/page-active';
 import { type PendingRelayDeposit, usePendingRelayDeposits } from 'lib/evm-relay/pending-deposit';
 import { useDepositArrival } from 'lib/evm-relay/use-deposit-arrival';
-import { hasSidebarCachedHome } from 'lib/extension/sidebar-home-strips';
+import { hasSidebarCachedHome, isBridgeConfigReady } from 'lib/extension/sidebar-home-strips';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { navigate } from 'lib/woozie';
 import { nearIntentsChainName, nearIntentsSentValue } from 'screens/near-intents-flow/deposit-display';
@@ -53,7 +53,7 @@ const NewestPendingDeposit: FC<PendingDepositHomeRowProps> = ({ accountPublicKey
   // The NEAR rows are read only while Home is the page on screen.
   const { deposits: nearDeposits, loaded: nearLoaded } = useNearDepositsWithStatus(accountPublicKey, usePageActive());
   const now = useNowAtDeadlines(nearDeposits.map(record => depositDeadlineMs(record.tracking)));
-  const configReady = snapshot.hydrated === true || snapshot.status === 'ready';
+  const configReady = isBridgeConfigReady(snapshot);
   const sidebarPending = hasSidebarCachedHome() && (!nearLoaded || !configReady);
 
   const candidates: WaitingDeposit[] = [];

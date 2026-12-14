@@ -154,19 +154,41 @@ describe('PerpsHomeStrip', () => {
       rerender(<PerpsHomeStrip reveal />);
       expect(screen.getByTestId('perps-home-strip')).toHaveTextContent('$4.65');
 
-      // Scope mismatch hides warm snapshot.
+      // Intermediate state with active transfers while loaded=false, or partial burner snapshots during checking:
+      // must keep warm strip visible instead of dropping it prematurely.
       act(() => {
-        useWalletStore.setState({ currentAccount: { publicKey: 'acct-other' } as never });
+        usePerpsStore.setState({
+          loaded: false,
+          exposureChecking: true,
+          hasActiveTransfers: true,
+          hasAnyExposure: true,
+          totalExposureUsd: 0,
+          burnerSnapshots: {}
+        });
       });
       rerender(<PerpsHomeStrip reveal />);
-      expect(screen.queryByTestId('perps-home-strip')).not.toBeInTheDocument();
+      expect(screen.getByTestId('perps-home-strip')).toHaveTextContent('$4.65');
 
-      // Switch back and settle live snapshot: clears warm strip cleanly.
       act(() => {
-        useWalletStore.setState({ currentAccount: { publicKey: 'acct-warm-perps' } as never });
+        usePerpsStore.setState({
+          loaded: true,
+          exposureChecking: true,
+          burners: [{ index: 0, address: SNAP.address } as never, { index: 1, address: '0x22' } as never],
+          hasAnyExposure: true,
+          totalExposureUsd: 540.25,
+          burnerSnapshots: { 0: SNAP }
+        });
+      });
+      rerender(<PerpsHomeStrip reveal />);
+      expect(screen.getByTestId('perps-home-strip')).toHaveTextContent('$4.65');
+
+      // Live settle clears warm strip cleanly.
+      act(() => {
         usePerpsStore.setState({
           loaded: true,
           exposureChecking: false,
+          hasActiveTransfers: false,
+          burners: [{ index: 0, address: SNAP.address } as never],
           hasAnyExposure: true,
           totalExposureUsd: 540.25,
           burnerSnapshots: { 0: SNAP }
@@ -174,6 +196,26 @@ describe('PerpsHomeStrip', () => {
       });
       rerender(<PerpsHomeStrip reveal />);
       expect(screen.getByTestId('perps-home-strip')).toHaveTextContent('$540.25');
+      expect(window.sidebarWarmStrips).toBeUndefined();
+
+      // Re-seed warm snapshot and test scope mismatch clearing.
+      act(() => {
+        window.sidebarWarmStrips = {
+          accountId: 'acct-warm-perps',
+          networkName: 'testnet',
+          strips: { perps: { totalExposureUsd: 4.65, positionCount: 0, totalUnrealizedPnl: 0 } }
+        };
+        usePerpsStore.setState({
+          loaded: false,
+          exposureChecking: true,
+          hasAnyExposure: false,
+          totalExposureUsd: 0,
+          burnerSnapshots: {}
+        });
+        useWalletStore.setState({ currentAccount: { publicKey: 'acct-other' } as never });
+      });
+      rerender(<PerpsHomeStrip reveal />);
+      expect(screen.queryByTestId('perps-home-strip')).not.toBeInTheDocument();
       expect(window.sidebarWarmStrips).toBeUndefined();
       unmount();
     } finally {

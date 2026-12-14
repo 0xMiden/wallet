@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 
 import { Icon, IconName } from 'app/icons/v2';
 import { subscribeToLiveQuery } from 'lib/dexie-live-query';
-import { hasSidebarCachedHome } from 'lib/extension/sidebar-home-strips';
+import { hasSidebarCachedHome, isBridgeConfigReady } from 'lib/extension/sidebar-home-strips';
 import * as Repo from 'lib/miden/repo';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { selectRedPacketsEnabled } from 'lib/remote-config/values';
@@ -22,7 +22,7 @@ export const RedPacketsHomeStrip: FC<RedPacketsHomeStripProps> = ({ reveal }) =>
   const { t } = useTranslation();
   const bridgeSnapshot = useBridgeConfigSnapshot({ load: false });
   const redPacketsEnabled = selectRedPacketsEnabled(bridgeSnapshot);
-  const configReady = bridgeSnapshot.hydrated === true || bridgeSnapshot.status === 'ready';
+  const configReady = isBridgeConfigReady(bridgeSnapshot);
   const [activeCount, setActiveCount] = useState(0);
   const [countLoaded, setCountLoaded] = useState(false);
 

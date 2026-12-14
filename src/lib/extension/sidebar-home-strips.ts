@@ -1,4 +1,4 @@
-import { subscribeEffectiveEndpoints } from 'lib/miden-chain/effective-endpoints';
+import { getEffectiveNetworkName, subscribeEffectiveEndpoints } from 'lib/miden-chain/effective-endpoints';
 import type { PerpsBurnerAccountSnapshot } from 'lib/perps/types';
 import type { PredictionBurnerAccountSnapshot } from 'lib/predictions/types';
 import { WalletStatus } from 'lib/shared/types';
@@ -21,6 +21,26 @@ function readWarmStripsEntry(accountId: string | null | undefined, networkName: 
     return null;
   }
   return entry;
+}
+
+/** True once the remote bridge config snapshot has settled for sidebar cache gating. */
+export function isBridgeConfigReady(snapshot: { hydrated?: boolean; status?: string }): boolean {
+  return snapshot.hydrated === true || snapshot.status === 'ready';
+}
+
+/** True once live Perps/Predictions exposure checking has finished or all known burners reported snapshots. */
+export function isSidebarStripLiveSettled(state: {
+  loaded: boolean;
+  exposureChecking: boolean;
+  burners: ReadonlyArray<{ index: number }>;
+  burnerSnapshots: Record<number, unknown>;
+}): boolean {
+  if (!state.exposureChecking) return true;
+  if (!state.loaded) return false;
+  if (state.burners.length > 0) {
+    return state.burners.every(b => state.burnerSnapshots[b.index] !== undefined);
+  }
+  return Object.keys(state.burnerSnapshots).length > 0;
 }
 
 /** Reads RAM-only Perps strip snapshot captured before the previous sidebar close when scope still matches. */
@@ -102,17 +122,32 @@ if (typeof onStorageCleared === 'function') {
   onStorageCleared(() => clearWarmSidebarStrips());
 }
 if (typeof subscribeEffectiveEndpoints === 'function') {
-  subscribeEffectiveEndpoints(() => clearWarmSidebarStrips());
+  subscribeEffectiveEndpoints(() => {
+    const warmNetwork = window.sidebarWarmStrips?.networkName;
+    if (warmNetwork && typeof getEffectiveNetworkName === 'function' && getEffectiveNetworkName() !== warmNetwork) {
+      clearWarmSidebarStrips();
+    }
+  });
 }
 if (typeof useWalletStore?.subscribe === 'function') {
   useWalletStore.subscribe(
     s => s.status,
-    status => {
-      if (status !== WalletStatus.Ready) clearWarmSidebarStrips();
+    (status, prevStatus) => {
+      if (status === WalletStatus.Locked || (prevStatus === WalletStatus.Ready && status !== WalletStatus.Ready)) {
+        clearWarmSidebarStrips();
+      }
     }
   );
   useWalletStore.subscribe(
     s => s.currentAccount?.publicKey ?? null,
-    () => clearWarmSidebarStrips()
+    (nextAccountId, prevAccountId) => {
+      const warmAccountId = typeof window !== 'undefined' ? window.sidebarWarmStrips?.accountId : undefined;
+      if (
+        (prevAccountId && nextAccountId !== prevAccountId) ||
+        (nextAccountId && warmAccountId && warmAccountId !== nextAccountId)
+      ) {
+        clearWarmSidebarStrips();
+      }
+    }
   );
 }

@@ -103,10 +103,9 @@ describe('HomeWatchlistStrip', () => {
 
     expect(useEnsurePublicMarketQuotes).toHaveBeenCalledWith({ needsPerps: true, needsPredictions: true });
     expect(screen.getByRole('heading', { level: 2, name: 'marketsWatchlistTitle' })).toHaveClass(
-      'font-heading',
-      'text-2xl',
+      'text-hero-name',
       'font-extrabold',
-      'text-text-primary-token'
+      'text-ink'
     );
     expect(screen.getByTestId('home-watchlist-card-perps:BTC')).toHaveTextContent('$98,420.00');
     expect(screen.getByTestId('home-watchlist-card-predictions:101')).toHaveTextContent('64¢');

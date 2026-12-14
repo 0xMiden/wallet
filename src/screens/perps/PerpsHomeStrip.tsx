@@ -6,6 +6,7 @@ import { Icon, IconName } from 'app/icons/v2';
 import { UsdAmount } from 'components/ui';
 import {
   clearWarmSidebarStrips,
+  isSidebarStripLiveSettled,
   readWarmSidebarPerpsStrip,
   summarizePerpsBurnerSnapshots
 } from 'lib/extension/sidebar-home-strips';
@@ -31,12 +32,12 @@ export const PerpsHomeStrip: FC<PerpsHomeStripProps> = ({ reveal }) => {
   const exposureChecking = usePerpsStore(state => state.exposureChecking);
   const hasAnyExposure = usePerpsStore(state => state.hasAnyExposure);
   const totalExposureUsd = usePerpsStore(state => state.totalExposureUsd);
+  const burners = usePerpsStore(state => state.burners);
   const burnerSnapshots = usePerpsStore(state => state.burnerSnapshots);
   const accountPublicKey = useWalletStore(state => state?.currentAccount?.publicKey ?? null);
   const networkName = getEffectiveNetworkName();
 
-  const hasLiveSnapshots = Object.keys(burnerSnapshots).length > 0;
-  const settledLive = !exposureChecking || hasLiveSnapshots || hasAnyExposure;
+  const settledLive = isSidebarStripLiveSettled({ loaded, exposureChecking, burners, burnerSnapshots });
   const warm = settledLive ? null : readWarmSidebarPerpsStrip(accountPublicKey, networkName);
 
   useEffect(() => {

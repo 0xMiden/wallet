@@ -3,7 +3,7 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Icon, IconName } from 'app/icons/v2';
-import { hasSidebarCachedHome } from 'lib/extension/sidebar-home-strips';
+import { hasSidebarCachedHome, isBridgeConfigReady } from 'lib/extension/sidebar-home-strips';
 import { useNetwork } from 'lib/miden/front';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/constants';
 import { getActiveOverride, hasCustomEndpointOverride } from 'lib/miden-chain/effective-endpoints';
@@ -36,7 +36,7 @@ export const RewardsHomeStrip: React.FC<RewardsHomeStripProps> = ({ reveal }) =>
     network.id === MIDEN_NETWORK_NAME.MAINNET && !hasCustomEndpointOverride(getActiveOverride());
   const rewardsEnabled = rewardsConfig?.enabled !== false;
   const rewardsEligible = rewardsNetworkEligible && rewardsEnabled;
-  const configReady = bridgeSnapshot.hydrated === true || bridgeSnapshot.status === 'ready';
+  const configReady = isBridgeConfigReady(bridgeSnapshot);
   const sidebarPending =
     hasSidebarCachedHome() && rewardsNetworkEligible && (!configReady || (rewardsEnabled && !isHydrated));
 

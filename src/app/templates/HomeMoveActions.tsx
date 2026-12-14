@@ -6,7 +6,7 @@ import { Icon, IconName } from 'app/icons/v2';
 import { isFeatureBlocked } from 'components/FeatureUnavailable';
 import { CardButton } from 'components/ui/Card';
 import { IconCircle } from 'components/ui/FactRow';
-import { hasSidebarCachedHome } from 'lib/extension/sidebar-home-strips';
+import { hasSidebarCachedHome, isBridgeConfigReady } from 'lib/extension/sidebar-home-strips';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { isBridgeInOfferedOnNetwork, useBridgeInAvailability } from 'lib/usdcx/use-bridge-in-availability';
 import { navigate } from 'lib/woozie';
@@ -50,7 +50,7 @@ export const HomeMoveActions: React.FC = () => {
   const { t } = useTranslation();
   const bridgeSnapshot = useBridgeConfigSnapshot();
   const hasDocument = bridgeSnapshot.config !== null;
-  const configReady = bridgeSnapshot.hydrated === true || bridgeSnapshot.status === 'ready';
+  const configReady = isBridgeConfigReady(bridgeSnapshot);
   const sidebarPending = hasSidebarCachedHome() && !configReady;
   const bridgeIn = useBridgeInAvailability({
     hold: availability => isBridgeInOfferedOnNetwork(hasDocument, availability)

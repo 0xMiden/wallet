@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { usePageActive } from 'app/layouts/page-active';
 import { TokenLogo } from 'components/TokenLogo';
 import { CardButton } from 'components/ui';
-import { hasSidebarCachedHome } from 'lib/extension/sidebar-home-strips';
+import { hasSidebarCachedHome, isBridgeConfigReady } from 'lib/extension/sidebar-home-strips';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { useEnsurePublicMarketQuotes, useMarketsCatalog } from 'lib/markets/hooks';
 import { resolveWatchlistEntries } from 'lib/markets/selectors';
@@ -68,9 +68,7 @@ const HomeWatchlistStripContent: FC<{ className?: string; reveal?: boolean }> = 
       className={cn('space-y-2', className)}
     >
       <div className="flex items-center justify-between gap-2">
-        <h2 className="min-w-0 truncate font-heading text-2xl font-extrabold text-text-primary-token">
-          {t('marketsWatchlistTitle')}
-        </h2>
+        <h2 className="min-w-0 truncate text-hero-name font-extrabold text-ink">{t('marketsWatchlistTitle')}</h2>
         <button
           type="button"
           onClick={() => navigate('/markets')}
@@ -131,7 +129,7 @@ export const HomeWatchlistStrip: FC<{ className?: string; reveal?: boolean }> = 
   const { ready: watchlistReady } = useHydrateMarketsWatchlist();
   const items = useMarketsWatchlistStore(s => s.items);
   const bridgeSnapshot = useBridgeConfigSnapshot({ load: false });
-  const configReady = bridgeSnapshot.hydrated === true || bridgeSnapshot.status === 'ready';
+  const configReady = isBridgeConfigReady(bridgeSnapshot);
   const sidebarPending = hasSidebarCachedHome() && (!watchlistReady || (items.length > 0 && !configReady));
 
   if (items.length === 0) {

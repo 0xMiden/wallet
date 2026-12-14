@@ -6,6 +6,7 @@ import { Icon, IconName } from 'app/icons/v2';
 import { Pill, Skeleton, UsdAmount } from 'components/ui';
 import {
   clearWarmSidebarStrips,
+  isSidebarStripLiveSettled,
   readWarmSidebarPredictionsStrip,
   summarizePredictionsBurnerSnapshots
 } from 'lib/extension/sidebar-home-strips';
@@ -35,12 +36,12 @@ export const PredictionsHomeStrip: FC<PredictionsHomeStripProps> = ({ reveal }) 
   const hasAnyExposure = usePredictionsStore(state => state.hasAnyExposure);
   const hasActiveTransfers = usePredictionsStore(state => state.hasActiveTransfers);
   const totalExposureUsd = usePredictionsStore(state => state.totalExposureUsd);
+  const burners = usePredictionsStore(state => state.burners);
   const burnerSnapshots = usePredictionsStore(state => state.burnerSnapshots);
   const accountPublicKey = useWalletStore(state => state?.currentAccount?.publicKey ?? null);
   const networkName = getEffectiveNetworkName();
 
-  const hasLiveSnapshots = Object.keys(burnerSnapshots).length > 0;
-  const settledLive = !exposureChecking || hasLiveSnapshots || hasAnyExposure;
+  const settledLive = isSidebarStripLiveSettled({ loaded, exposureChecking, burners, burnerSnapshots });
   const warm = settledLive ? null : readWarmSidebarPredictionsStrip(accountPublicKey, networkName);
 
   useEffect(() => {

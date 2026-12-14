@@ -257,14 +257,19 @@ describe('PendingDepositHomeRow with NEAR Intents deposits', () => {
     expect(mockUseNearDeposits).toHaveBeenLastCalledWith('mtst1account', false);
   });
 
-  it('marks pending during cached Home until NEAR query and bridge config settle', () => {
+  it('marks pending during cached Home until NEAR query and bridge config settle independently', () => {
     const cachedHome = document.createElement('main');
     cachedHome.dataset.sidebarCachedHome = '';
     document.body.appendChild(cachedHome);
-    mockNearLoaded = false;
-    mockBridgeReady = false;
     try {
+      mockNearLoaded = true;
+      mockBridgeReady = false;
       const { container, rerender } = render(<PendingDepositHomeRow accountPublicKey="mtst1account" />);
+      expect(container.querySelector('[data-sidebar-home-card-pending="pending-deposit"]')).not.toBeNull();
+
+      mockNearLoaded = false;
+      mockBridgeReady = true;
+      rerender(<PendingDepositHomeRow accountPublicKey="mtst1account" />);
       expect(container.querySelector('[data-sidebar-home-card-pending="pending-deposit"]')).not.toBeNull();
 
       mockNearLoaded = true;

@@ -161,10 +161,56 @@ describe('PredictionsHomeStrip', () => {
       rerender(<PredictionsHomeStrip reveal />);
       expect(screen.getByTestId('predictions-home-strip')).toHaveTextContent('$75.50');
 
+      // Active transfers with loaded=false while checking, or partial burner snapshots during checking:
+      // must keep warm strip visible without skeleton flicker or premature clear.
+      act(() => {
+        usePredictionsStore.setState({
+          loaded: false,
+          exposureChecking: true,
+          hasActiveTransfers: true,
+          hasAnyExposure: true,
+          burnerSnapshots: {}
+        });
+      });
+      rerender(<PredictionsHomeStrip reveal />);
+      expect(screen.getByTestId('predictions-home-strip')).toHaveTextContent('$75.50');
+      expect(screen.queryByTestId('predictions-home-strip-skeleton')).not.toBeInTheDocument();
+
+      act(() => {
+        usePredictionsStore.setState({
+          loaded: true,
+          exposureChecking: true,
+          burners: [{ index: 0, address: '0x11' } as never, { index: 1, address: '0x22' } as never],
+          hasAnyExposure: false,
+          burnerSnapshots: {
+            0: {
+              burnerIndex: 0,
+              address: '0x11',
+              userRole: 'user',
+              activated: false,
+              spotUsdcUsd: '0',
+              perpWithdrawableUsd: '0',
+              perpAccountValueUsd: '0',
+              outcomeSharesValueUsd: '0',
+              clearinghouse: null,
+              spotBalances: [],
+              openOrders: [],
+              holdings: [],
+              updatedAt: 1
+            }
+          }
+        });
+      });
+      rerender(<PredictionsHomeStrip reveal />);
+      expect(screen.getByTestId('predictions-home-strip')).toHaveTextContent('$75.50');
+      expect(screen.queryByTestId('predictions-home-strip-skeleton')).not.toBeInTheDocument();
+
       act(() => {
         usePredictionsStore.setState({
           loaded: true,
           exposureChecking: false,
+          hasActiveTransfers: false,
+          burners: [],
           hasAnyExposure: false,
           burnerSnapshots: {}
         });

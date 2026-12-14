@@ -22,6 +22,7 @@ import { playHomeReveal, springs, useMotion, usePreset } from 'lib/animation';
 import { SIDEBAR_HOME_PORT, SIDEBAR_HOME_REFRESH, sidebarVaultKey } from 'lib/extension/sidebar-home-cache';
 import type { SidebarHomeStrips } from 'lib/extension/sidebar-home-cache';
 import {
+  isSidebarStripLiveSettled,
   readWarmSidebarPerpsStrip,
   readWarmSidebarPredictionsStrip,
   summarizePerpsBurnerSnapshots,
@@ -509,13 +510,17 @@ function SidebarHomePublisher({
         const perpsState = typeof usePerpsStore?.getState === 'function' ? usePerpsStore.getState() : undefined;
         const predState =
           typeof usePredictionsStore?.getState === 'function' ? usePredictionsStore.getState() : undefined;
+        const perpsSettled = perpsState ? isSidebarStripLiveSettled(perpsState) : true;
+        const predSettled = predState ? isSidebarStripLiveSettled(predState) : true;
         const perpsStrip =
           perpsState &&
           perpsState.loaded &&
           perpsState.hasAnyExposure &&
           Object.keys(perpsState.burnerSnapshots).length > 0
             ? summarizePerpsBurnerSnapshots(perpsState.burnerSnapshots, perpsState.totalExposureUsd)
-            : readWarmSidebarPerpsStrip(accountId, networkName);
+            : perpsSettled
+              ? null
+              : readWarmSidebarPerpsStrip(accountId, networkName);
         const predStrip =
           predState && predState.loaded && predState.hasAnyExposure && Object.keys(predState.burnerSnapshots).length > 0
             ? summarizePredictionsBurnerSnapshots(
@@ -528,7 +533,9 @@ function SidebarHomePublisher({
                   apiUrlMismatch: false
                 }).closeOnly
               )
-            : readWarmSidebarPredictionsStrip(accountId, networkName);
+            : predSettled
+              ? null
+              : readWarmSidebarPredictionsStrip(accountId, networkName);
         const strips: SidebarHomeStrips | undefined =
           perpsStrip || predStrip
             ? {
