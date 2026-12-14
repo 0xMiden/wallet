@@ -26,6 +26,7 @@ import { ALERT_DEFAULT_SNOOZE_MS, ALERTS_DEVICE_ID_KEY, ALERTS_PENDING_DEEP_LINK
 import {
   dispatchAlertEvent,
   registerPlatformNotificationSink,
+  registerUnreadBadgeUpdater,
   settlePendingOsSnoozes,
   waitForOsSnoozeClaims
 } from './dispatcher';
@@ -4801,6 +4802,76 @@ describe('useAlertsCoordinator', () => {
     } finally {
       mockPerpsAvailState = prevAvail;
       jest.useRealTimers();
+    }
+  });
+
+  it('syncs unread badge on mount, read, mark-all-read, clear, account switch, and skips when locked', () => {
+    const badgeUpdater = jest.fn();
+    const store = useAlertsStore.getState();
+    const scopeMain = buildAlertScopeKey('pk_coord', 'mainnet');
+    const scopeAlt = buildAlertScopeKey('pk_alt', 'mainnet');
+
+    const makeInboxItem = (id: string, severity: 'urgent' | 'normal', accountPublicKey: string) => ({
+      id,
+      notificationId: 1,
+      dedupKey: `dedup_${id}`,
+      kind: 'price_target' as const,
+      category: 'prices' as const,
+      severity,
+      accountPublicKey,
+      network: 'mainnet',
+      redactedTitle: 'Alert',
+      redactedBody: 'Body',
+      detailedTitle: 'Alert',
+      detailedBody: 'Body',
+      route: '/alerts',
+      createdAt: 100
+    });
+
+    try {
+      registerUnreadBadgeUpdater(badgeUpdater);
+      useAlertsStore.setState({ hydrated: true });
+      store.recordInboxItem(scopeMain, makeInboxItem('badge_urgent', 'urgent', 'pk_coord'));
+      store.recordInboxItem(scopeMain, makeInboxItem('badge_normal', 'normal', 'pk_coord'));
+
+      render(<CoordinatorHarness />);
+      expect(badgeUpdater).toHaveBeenLastCalledWith(2, true);
+
+      act(() => {
+        useAlertsStore.getState().markInboxRead(scopeMain, 'badge_urgent');
+      });
+      expect(badgeUpdater).toHaveBeenLastCalledWith(1, false);
+
+      act(() => {
+        useAlertsStore.getState().markAllInboxRead(scopeMain);
+      });
+      expect(badgeUpdater).toHaveBeenLastCalledWith(0, false);
+
+      act(() => {
+        useAlertsStore.getState().recordInboxItem(scopeMain, makeInboxItem('badge_again', 'normal', 'pk_coord'));
+      });
+      expect(badgeUpdater).toHaveBeenLastCalledWith(1, false);
+
+      act(() => {
+        useAlertsStore.getState().clearInbox(scopeMain);
+      });
+      expect(badgeUpdater).toHaveBeenLastCalledWith(0, false);
+
+      // Account switch syncs to the newly active account's unread state
+      act(() => {
+        useAlertsStore.getState().recordInboxItem(scopeAlt, makeInboxItem('badge_alt', 'urgent', 'pk_alt'));
+        useWalletStore.setState({ currentAccount: { publicKey: 'pk_alt', name: 'Alt' } as any });
+      });
+      expect(badgeUpdater).toHaveBeenLastCalledWith(1, true);
+
+      // Locking preserves existing badge rather than overwriting with 0
+      const callsBeforeLock = badgeUpdater.mock.calls.length;
+      act(() => {
+        useWalletStore.setState({ status: WalletStatus.Locked });
+      });
+      expect(badgeUpdater).toHaveBeenCalledTimes(callsBeforeLock);
+    } finally {
+      registerUnreadBadgeUpdater(null);
     }
   });
 });
