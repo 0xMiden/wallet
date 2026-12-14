@@ -12,6 +12,7 @@ import { formatPerpsDecimal } from 'lib/perps/precision';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 
 import type { PerpsFundingAdapter } from './adapter';
+import { hasMatchingHyperCoreDepositLedgerUpdate, resolveHyperCoreLedgerStartMs } from './hypercore-ledger';
 import {
   buildDexieTransferReconcileStore,
   DEFAULT_RECONCILE_MUTEX_TIMEOUT_MS,
@@ -125,7 +126,7 @@ export function reconcilePerpsTransfers(deps: {
                 typeof deps.infoClient.fetchClearinghouseState === 'function' &&
                 typeof deps.infoClient.fetchUserNonFundingLedgerUpdates === 'function';
               if (hasFullInfoClient) {
-                const startMs = Math.max(0, row.createdAt - 5_000);
+                const startMs = resolveHyperCoreLedgerStartMs(row);
                 const updates = await deps.infoClient.fetchUserNonFundingLedgerUpdates(
                   row.burnerAddress as Address,
                   startMs,
@@ -133,13 +134,10 @@ export function reconcilePerpsTransfers(deps: {
                   spotSignal
                 );
                 throwIfAborted(spotSignal);
-                const arrived = updates.some(
-                  entry =>
-                    entry.time >= startMs &&
-                    ((entry.delta?.type === 'usdClassTransfer' && entry.delta.toPerp === true) ||
-                      entry.delta?.type === 'deposit' ||
-                      entry.delta?.type === 'cDeposit')
-                );
+                const arrived = hasMatchingHyperCoreDepositLedgerUpdate(updates, row, {
+                  mode: 'perp-arrival',
+                  dustUsd: PERPS_DUST_EXPOSURE_USD
+                });
                 if (!arrived && getNow() - sweepSince < 90_000) {
                   creditPending = true;
                 }

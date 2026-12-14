@@ -3518,13 +3518,15 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
       substage: 'awaiting-hypercore-credit',
       sweepPendingSince: nowMs
     };
-    const minWindow = Math.max(creditingRow.createdAt - 5_000, nowMs - 60_000);
+    const minWindow = creditingRow.createdAt;
 
-    // Pre-deposit, spotTransfer-only, and dust entries do not complete crediting
+    // Pre-deposit, missing-delta, spotTransfer-only, dust, and sub-expected entries do not complete crediting
     updates.mockResolvedValueOnce([
       { time: minWindow - 1, hash: '0xold', delta: { type: 'deposit', usdc: '50' } },
+      { time: nowMs + 50, hash: '0xnodelta' } as never,
       { time: nowMs + 100, hash: '0xspot', delta: { type: 'spotTransfer', token: 'USDC', amount: '50' } },
-      { time: nowMs + 200, hash: '0xdust', delta: { type: 'deposit', usdc: '0.001' } }
+      { time: nowMs + 200, hash: '0xdust', delta: { type: 'deposit', usdc: '0.001' } },
+      { time: nowMs + 250, hash: '0xsmall', delta: { type: 'cDeposit', usdc: '1' } }
     ]);
     const stillCrediting = await adapter.pollTransferStatus(creditingRow, snap);
     expect(updates).toHaveBeenCalledWith(BURNER.toLowerCase(), minWindow, undefined, undefined);
@@ -3534,10 +3536,32 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
       sweepPendingSince: nowMs
     });
 
+    // Delayed observation (>60s after HyperCore deposit) still detects credit anchored at createdAt
+    const delayedRow: IPerpsTransfer = {
+      ...row,
+      createdAt: nowMs - 180_000,
+      substage: 'awaiting-hypercore-credit',
+      sweepPendingSince: nowMs
+    };
+    updates.mockResolvedValueOnce([
+      { time: nowMs - 120_000, hash: '0xdep-early', delta: { type: 'deposit', usdc: '49.9' } }
+    ]);
+    await expect(adapter.pollTransferStatus(delayedRow, snap)).resolves.toEqual({
+      status: 'completed',
+      clearSubstage: true
+    });
+
     // Real Perp deposit above dust completes and clears substage
     updates.mockResolvedValueOnce([{ time: nowMs + 500, hash: '0xdep', delta: { type: 'deposit', usdc: '49.9' } }]);
     const completed = await adapter.pollTransferStatus(creditingRow, snap);
     expect(completed).toEqual({ status: 'completed', clearSubstage: true });
+
+    // Legacy row without parseable expected/amount falls back to dust threshold
+    updates.mockResolvedValueOnce([{ time: nowMs + 600, hash: '0xcdep', delta: { type: 'cDeposit', usdc: '0.5' } }]);
+    await expect(adapter.pollTransferStatus({ ...creditingRow, amountUsd: '' }, snap)).resolves.toEqual({
+      status: 'completed',
+      clearSubstage: true
+    });
 
     // 30m timeout fails and clears substage
     nowMs += 30 * 60_000;

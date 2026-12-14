@@ -1645,6 +1645,26 @@ describe('perps funding reconciler', () => {
     expect(mockDexieTransfers[0]!.substage).toBe('awaiting-hypercore-credit');
     expect(mockDexieTransfers[0]!.sweepPendingSince).toBe(1_000_000);
 
+    // Pre-creation, dust, and mismatched-amount Perp credits remain settling
+    nowMs += 1_000;
+    ledgerUpdates = [
+      { time: row.createdAt - 1_000, hash: '0xpre', delta: { type: 'usdClassTransfer', toPerp: true, usdc: '50' } },
+      { time: nowMs, hash: '0xdust', delta: { type: 'deposit', usdc: '0.005' } },
+      { time: nowMs, hash: '0xsmall', delta: { type: 'usdClassTransfer', toPerp: true, usdc: '1' } }
+    ];
+    await reconcilePerpsTransfers({
+      accountId: MIDEN_ACC,
+      network: 'mainnet',
+      closeOnly: false,
+      adapters: [adapter],
+      infoClient,
+      exchangeClient,
+      store,
+      getNow: () => nowMs
+    });
+    expect(mockDexieTransfers[0]!.status).toBe('settling');
+    expect(mockDexieTransfers[0]!.substage).toBe('awaiting-hypercore-credit');
+
     // Perp-side usdClassTransfer(toPerp: true) settles to completed and clears substage
     nowMs += 5_000;
     ledgerUpdates = [
@@ -1667,6 +1687,45 @@ describe('perps funding reconciler', () => {
     expect(mockDexieTransfers[0]!.status).toBe('completed');
     expect(mockDexieTransfers[0]!.substage).toBeUndefined();
     expect(mockDexieTransfers[0]!.sweepPendingSince).toBeUndefined();
+
+    // Late observation (>60s after cDeposit credit) still matches entry anchored at row.createdAt
+    mockDexieTransfers.length = 0;
+    nowMs = 1_500_000;
+    const delayedRow: IPerpsTransfer = {
+      id: 'dep-delayed-credit',
+      accountId: MIDEN_ACC,
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      direction: 'deposit',
+      rail: 'near-intents',
+      status: 'settling',
+      substage: 'awaiting-hypercore-credit',
+      sweepPendingSince: nowMs,
+      amountUsd: '50',
+      expectedNetUsd: '49',
+      createdAt: nowMs - 120_000,
+      updatedAt: nowMs
+    };
+    mockDexieTransfers.push(delayedRow);
+    ledgerUpdates = [{ time: delayedRow.createdAt + 1_000, hash: '0xcdep', delta: { type: 'cDeposit', usdc: '49' } }];
+    await reconcilePerpsTransfers({
+      accountId: MIDEN_ACC,
+      network: 'mainnet',
+      closeOnly: false,
+      adapters: [adapter],
+      infoClient,
+      exchangeClient,
+      store,
+      getNow: () => nowMs
+    });
+    expect(infoClient.fetchUserNonFundingLedgerUpdates).toHaveBeenLastCalledWith(
+      BURNER,
+      delayedRow.createdAt,
+      undefined,
+      expect.any(AbortSignal)
+    );
+    expect(mockDexieTransfers[0]!.status).toBe('completed');
+    expect(mockDexieTransfers[0]!.substage).toBeUndefined();
 
     // 90s timeout also releases awaiting-hypercore-credit if indexing never confirms
     mockDexieTransfers.length = 0;

@@ -218,8 +218,43 @@ describe('Predictions Arbitrum CCTP adapter (deadlock-free Hop 3 & Spot-first)',
     };
     Reflect.deleteProperty(emptyClearinghouse, 'withdrawable');
     fetchClearinghouseState.mockResolvedValue(emptyClearinghouse);
+    // Pre-creation, dust, missing-amount, or sub-expected entries keep settling
     fetchUserNonFundingLedgerUpdates.mockResolvedValueOnce([
-      { time: 2_001_000, hash: '0x1', delta: { type: 'usdClassTransfer', toPerp: false } }
+      {
+        time: hop3Row.createdAt - 1_000,
+        hash: '0xold',
+        delta: { type: 'usdClassTransfer', toPerp: false, usdc: '49' }
+      },
+      { time: 2_001_000, hash: '0xdust', delta: { type: 'usdClassTransfer', toPerp: false, usdc: '0.005' } },
+      { time: 2_001_000, hash: '0xnoamt', delta: { type: 'usdClassTransfer', toPerp: false } },
+      { time: 2_001_000, hash: '0xempty', delta: { type: 'usdClassTransfer', toPerp: false, usdc: '' } },
+      { time: 2_001_000, hash: '0xsmall', delta: { type: 'usdClassTransfer', toPerp: false, usdc: '1' } }
+    ] as never);
+    expect(await adapter.pollTransferStatus(hop3Row, SNAPSHOT)).toEqual({
+      status: 'settling',
+      substage: 'awaiting-hypercore-sweep',
+      sweepPendingSince: 2_000_000
+    });
+
+    // Late observation (>5s after sweep executed at createdAt + 1_000) still finds the ledger entry
+    fetchUserNonFundingLedgerUpdates.mockResolvedValueOnce([
+      { time: hop3Row.createdAt + 1_000, hash: '0x1', delta: { type: 'usdClassTransfer', toPerp: false, usdc: '49' } }
+    ] as never);
+    expect(await adapter.pollTransferStatus(hop3Row, SNAPSHOT)).toEqual({
+      status: 'completed',
+      clearSubstage: true
+    });
+    expect(fetchUserNonFundingLedgerUpdates).toHaveBeenLastCalledWith(
+      BURNER.toLowerCase(),
+      hop3Row.createdAt,
+      undefined,
+      expect.any(AbortSignal)
+    );
+    expect(usdClassTransfer).not.toHaveBeenCalled();
+
+    // Hop 3 when perpWithdrawable <= DUST & ledger shows completed sweep -> completed!
+    fetchUserNonFundingLedgerUpdates.mockResolvedValueOnce([
+      { time: 2_001_000, hash: '0x1', delta: { type: 'usdClassTransfer', toPerp: false, usdc: '49' } }
     ] as never);
     expect(await adapter.pollTransferStatus({ ...hop3Row, sweepPendingSince: undefined }, SNAPSHOT)).toEqual({
       status: 'completed',
@@ -324,7 +359,7 @@ describe('Predictions Arbitrum CCTP adapter (deadlock-free Hop 3 & Spot-first)',
       balances: [{ coin: 'USDC', token: 0, total: '10', hold: '0' }]
     }));
     const fetchUserNonFundingLedgerUpdates = jest.fn(async () => [
-      { time: 1_990_000, hash: '0x0', delta: { type: 'usdClassTransfer', usdc: '49', toPerp: false } }, // too old
+      { time: 990_000, hash: '0x0', delta: { type: 'usdClassTransfer', usdc: '49', toPerp: false } }, // too old (< createdAt)
       { time: 2_001_000, hash: '0x1', delta: { type: 'usdClassTransfer', usdc: '49', toPerp: true } }, // wrong dir
       { time: 2_001_000, hash: '0x2', delta: { type: 'usdClassTransfer', usdc: '0.001', toPerp: false } } // dust
     ]);

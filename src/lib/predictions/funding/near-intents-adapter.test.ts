@@ -523,6 +523,21 @@ describe('Predictions NEAR Intents funding adapter (Spot-first)', () => {
       substage: 'awaiting-hypercore-sweep',
       sweepPendingSince: 500_000
     };
+    // Pre-creation, dust, and mismatched-amount entries do not count as Spot arrival
+    fetchUserNonFundingLedgerUpdates.mockResolvedValueOnce([
+      { time: row.createdAt - 1_000, hash: '0xpre', delta: { type: 'usdClassTransfer', toPerp: false, usdc: '25' } },
+      {
+        time: nowMs,
+        hash: '0xdustspot',
+        delta: { type: 'spotTransfer', destination: BURNER, token: 'USDC:0x1', amount: '0.005' }
+      },
+      { time: nowMs, hash: '0xsmallsweep', delta: { type: 'usdClassTransfer', toPerp: false, usdc: '1' } }
+    ]);
+    await expect(adapter.pollTransferStatus(waitingRow, SNAPSHOT)).resolves.toMatchObject({
+      status: 'settling',
+      substage: 'awaiting-hypercore-sweep'
+    });
+
     fetchUserNonFundingLedgerUpdates.mockResolvedValueOnce([
       {
         time: nowMs + 1_000,
@@ -547,6 +562,31 @@ describe('Predictions NEAR Intents funding adapter (Spot-first)', () => {
       status: 'completed',
       clearSubstage: true
     });
+
+    // Late observation (>60s after sweep executed at createdAt + 1_000) still finds entry anchored at createdAt
+    const delayedRow: IPredictionsTransfer = {
+      ...waitingRow,
+      createdAt: nowMs - 120_000,
+      expectedNetUsd: '24.5',
+      sweepPendingSince: nowMs
+    };
+    fetchUserNonFundingLedgerUpdates.mockResolvedValueOnce([
+      {
+        time: delayedRow.createdAt + 1_000,
+        hash: '0xdelayed-spot',
+        delta: { type: 'spotTransfer', destination: BURNER, token: 'USDC:0x1', amount: '24.5' }
+      }
+    ]);
+    await expect(adapter.pollTransferStatus(delayedRow, SNAPSHOT)).resolves.toEqual({
+      status: 'completed',
+      clearSubstage: true
+    });
+    expect(fetchUserNonFundingLedgerUpdates).toHaveBeenLastCalledWith(
+      BURNER.toLowerCase(),
+      delayedRow.createdAt,
+      undefined,
+      expect.any(AbortSignal)
+    );
 
     // 90s timeout also releases awaiting-hypercore-sweep
     nowMs = 600_000;

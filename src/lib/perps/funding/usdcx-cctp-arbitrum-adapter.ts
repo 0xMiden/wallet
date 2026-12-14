@@ -32,6 +32,7 @@ import {
   type CctpSharedNetworkDeps,
   type QuoteXReserveDepositExitParams
 } from './cctp-arbitrum-core';
+import { hasMatchingHyperCoreDepositLedgerUpdate, resolveHyperCoreLedgerStartMs } from './hypercore-ledger';
 
 export const HYPERLIQUID_TESTNET_ARBITRUM_SEPOLIA_USDC2: Address = HYPERLIQUID_TESTNET_ARBITRUM_SEPOLIA_USDC2_CORE;
 export const CIRCLE_ARBITRUM_SEPOLIA_USDC: Address = CIRCLE_ARBITRUM_SEPOLIA_USDC_CORE;
@@ -94,7 +95,7 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
               throwIfAborted(signal);
               const burnerAddr = row.burnerAddress.toLowerCase() as Address;
               const creditSince = row.sweepPendingSince ?? row.updatedAt ?? row.createdAt;
-              const startMs = Math.max(0, Math.max(row.createdAt - 5_000, creditSince - 60_000));
+              const startMs = resolveHyperCoreLedgerStartMs(row);
               const updates = await deps.infoClient!.fetchUserNonFundingLedgerUpdates(
                 burnerAddr,
                 startMs,
@@ -102,12 +103,9 @@ export function buildUsdcxCctpArbitrumAdapter(deps: UsdcxCctpArbitrumAdapterDeps
                 signal
               );
               throwIfAborted(signal);
-              const credited = updates.some(entry => {
-                if (entry.time < startMs) return false;
-                if (entry.delta?.type === 'deposit' || entry.delta?.type === 'cDeposit') {
-                  return Number(entry.delta.usdc ?? '0') > PERPS_DUST_EXPOSURE_USD;
-                }
-                return false;
+              const credited = hasMatchingHyperCoreDepositLedgerUpdate(updates, row, {
+                mode: 'perp-credit',
+                dustUsd: PERPS_DUST_EXPOSURE_USD
               });
               if (credited) {
                 return { status: 'completed', clearSubstage: true };

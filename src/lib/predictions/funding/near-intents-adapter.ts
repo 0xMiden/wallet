@@ -6,6 +6,10 @@ import { fetchOneClickStatus, requestOneClickQuote } from 'lib/one-click/client'
 import { getPredictionsNearIntentsConfig } from 'lib/one-click/config';
 import { initiateOneClickMidenDeposit } from 'lib/one-click/tracking';
 import { wakePerpsMidenTransactionProcessor } from 'lib/perps/funding/adapter';
+import {
+  hasMatchingHyperCoreDepositLedgerUpdate,
+  resolveHyperCoreLedgerStartMs
+} from 'lib/perps/funding/hypercore-ledger';
 import { buildNearIntentsAdapterCore } from 'lib/perps/funding/near-intents-core';
 import { throwIfAborted, withLinkedSignal, withPerpsMutex } from 'lib/perps/lock';
 import {
@@ -120,7 +124,7 @@ export function buildNearIntentsPredictionsFundingAdapter(
             }
 
             if (typeof deps.venueClient.fetchUserNonFundingLedgerUpdates === 'function') {
-              const startMs = Math.max(0, row.createdAt - 5_000);
+              const startMs = resolveHyperCoreLedgerStartMs(row);
               const updates = await deps.venueClient.fetchUserNonFundingLedgerUpdates(
                 burnerAddr,
                 startMs,
@@ -128,15 +132,10 @@ export function buildNearIntentsPredictionsFundingAdapter(
                 signal
               );
               throwIfAborted(signal);
-              const arrived = updates.some(
-                entry =>
-                  entry.time >= startMs &&
-                  ((entry.delta?.type === 'spotTransfer' &&
-                    entry.delta.destination?.toLowerCase() === burnerAddr &&
-                    typeof entry.delta.token === 'string' &&
-                    entry.delta.token.toUpperCase().split(':')[0] === 'USDC') ||
-                    (entry.delta?.type === 'usdClassTransfer' && entry.delta.toPerp === false))
-              );
+              const arrived = hasMatchingHyperCoreDepositLedgerUpdate(updates, row, {
+                mode: 'spot-arrival',
+                dustUsd: PREDICTIONS_DUST_EXPOSURE_USD
+              });
               if (!arrived && getNow() - sweepSince < 90_000) {
                 creditPending = true;
               }
