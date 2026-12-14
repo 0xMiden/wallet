@@ -898,6 +898,20 @@ describe('EarnDepositReview', () => {
       expect(within(screen.getByTestId('earn-hero')).getByText('1000')).toBeInTheDocument();
     });
 
+    it('settles the route flow and surfaces an error when openEarnPosition returns an assessment for another account', async () => {
+      mockOpenEarnPosition.mockRejectedValueOnce({
+        code: 'SPENDING_LIMIT_AUTHORIZATION_REQUIRED',
+        assessment: breachAssessment({ accountId: 'mm1otheraccount' })
+      });
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1,000');
+
+      fireEvent.click(screen.getByTestId('open-position-btn'));
+
+      expect(await screen.findByText('earnFailedToOpenPosition')).toBeInTheDocument();
+      expect(hasOpenRouteFlow('earn')).toBe(false);
+      expect(screen.queryByTestId('spending-limit-challenge')).not.toBeInTheDocument();
+    });
+
     it('routes to the generating-transaction page as soon as the tx row exists', async () => {
       mockOpenEarnPosition.mockImplementation((args: { onRowCreated: (txId: string) => void }) => {
         args.onRowCreated('tx/1');

@@ -523,15 +523,18 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
         }
         if (matchesLiveIdentityAndTarget(snapshot)) {
           const assessment = spendingLimitAssessmentFromError(e);
-          if (assessment !== undefined) {
-            // An assessment for another account can never authorize this deposit.
-            if (assessment.accountId === snapshot.senderPublicKey && matchesLiveSnapshot(snapshot)) {
-              setSpendingLimitChallenge({
-                assessment,
-                spends: [{ faucetId: snapshot.faucetId, amount: snapshot.amountBaseUnits }],
-                snapshot
-              });
-            }
+          // Only open a challenge when the assessment belongs to this account and reviewed quote;
+          // mismatched or stale assessments settle the route flow and surface an error below.
+          if (
+            assessment !== undefined &&
+            assessment.accountId === snapshot.senderPublicKey &&
+            matchesLiveSnapshot(snapshot)
+          ) {
+            setSpendingLimitChallenge({
+              assessment,
+              spends: [{ faucetId: snapshot.faucetId, amount: snapshot.amountBaseUnits }],
+              snapshot
+            });
             return;
           }
         }
