@@ -1,8 +1,11 @@
 # Changelog
 
-## 1.19.3 (2026-12-14)
+## 1.19.4 (TBD)
 
 - [FIX][chrome] Speed up warm side-panel reopens by caching the background sidebar home storage read check and painting cached Home with dedicated critical CSS (#2583).
+
+## 1.19.3 (2026-12-14)
+
 - [FIX][all] Keep the active Markets lens pane hidden when switching away from the Markets tab (#2637).
 - [FIX][all] Render Red Packets action button and sheet icons with currentColor so button labels stay centered (#2636).
 
