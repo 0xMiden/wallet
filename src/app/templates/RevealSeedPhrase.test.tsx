@@ -8,6 +8,7 @@ import { act } from 'react-dom/test-utils';
 import { PROTECTOR_PROBE_DEADLINE_MS } from 'app/hooks/useHardwareProtector';
 import { SECRET_REVEAL_MS } from 'components/ui/TextField';
 import { initMobileBackHandler } from 'lib/mobile/back-handler';
+import { useEdgeSwipePauseHost } from 'lib/mobile/useEdgeSwipeBack';
 import { SeedPhraseStatus } from 'lib/shared/types';
 import { reportUserVisibleError } from 'lib/telemetry/user-visible-error';
 
@@ -164,17 +165,20 @@ jest.mock('lib/miden/front', () => ({
 
 jest.mock('lib/mobile/haptics', () => ({ hapticError: jest.fn(), hapticLight: () => mockHapticLight() }));
 
+let mockIsAndroid = true;
+let mockIsIOS = false;
 jest.mock('lib/platform', () => ({
   isMobile: () => mockIsMobile,
-  isAndroid: () => true
+  isAndroid: () => mockIsAndroid,
+  isIOS: () => mockIsIOS
 }));
 
 // Hardware back runs through the real hook and registry; only the native listener is stubbed, so a
 // test presses the handler the page registered under its deps (#1042).
-let mockBackButton: (() => void) | undefined;
+let mockBackButton: ((payload?: { canGoBack?: boolean; source?: string }) => void) | undefined;
 jest.mock('@capacitor/app', () => ({
   App: {
-    addListener: jest.fn((event: string, callback: () => void) => {
+    addListener: jest.fn((event: string, callback: (payload?: { canGoBack?: boolean; source?: string }) => void) => {
       if (event === 'backButton') mockBackButton = callback;
       return Promise.resolve({ remove: jest.fn() });
     }),
@@ -235,6 +239,8 @@ describe('RevealSeedPhrase', () => {
     mockClipboardWrite.mockResolvedValue(undefined);
     mockWriteSecret.mockResolvedValue(undefined);
     mockIsMobile = false;
+    mockIsAndroid = true;
+    mockIsIOS = false;
     mockHistoryPosition = 1;
     mockHasHardwareProtector.mockResolvedValue(false);
     mockRevealMnemonic.mockResolvedValue('alpha beta gamma delta');
@@ -940,6 +946,51 @@ describe('RevealSeedPhrase', () => {
     });
     expect(mockSetSecret).not.toHaveBeenCalledWith('alpha beta gamma delta');
     expect(container.querySelector('[data-testid="seed-word-0"]')).toBeNull();
+    expect(mockGoBack).toHaveBeenCalledTimes(1);
+  });
+
+  it('delegates idle iOS edge_swipe to parent while pausing parent swipe during drawer/submit/reveal', async () => {
+    mockIsMobile = true;
+    mockIsAndroid = false;
+    mockIsIOS = true;
+    mockHasHardwareProtector.mockResolvedValue(false);
+
+    function Host() {
+      const { paused, EdgeSwipePauseProvider } = useEdgeSwipePauseHost();
+      return (
+        <div data-testid="pause-host" data-paused={String(paused)}>
+          <EdgeSwipePauseProvider>
+            <RevealSeedPhrase />
+          </EdgeSwipePauseProvider>
+        </div>
+      );
+    }
+
+    testContainer = document.createElement('div');
+    testRoot = createRoot(testContainer);
+    await act(async () => {
+      testRoot!.render(<Host />);
+    });
+    await flush();
+
+    const pauseHost = testContainer.querySelector('[data-testid="pause-host"]')!;
+    expect(pauseHost).toHaveAttribute('data-paused', 'false');
+
+    // Idle warning delegates native edge_swipe instead of calling leave() itself.
+    await act(async () => {
+      mockBackButton!({ canGoBack: true, source: 'edge_swipe' });
+    });
+    expect(mockGoBack).not.toHaveBeenCalled();
+
+    // Opening the password drawer pauses parent edge swipe and lets RevealSeedPhrase handle edge_swipe.
+    const viewBtn = Array.from(testContainer.querySelectorAll('button')).find(btn => btn.textContent === 'view')!;
+    await act(async () => {
+      viewBtn.click();
+    });
+    expect(pauseHost).toHaveAttribute('data-paused', 'true');
+    await act(async () => {
+      mockBackButton!({ canGoBack: true, source: 'edge_swipe' });
+    });
     expect(mockGoBack).toHaveBeenCalledTimes(1);
   });
 

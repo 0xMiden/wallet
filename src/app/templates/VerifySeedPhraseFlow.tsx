@@ -23,6 +23,7 @@ import { TextField } from 'components/ui/TextField';
 import { useMidenContext } from 'lib/miden/front';
 import { hapticLight, hapticMedium } from 'lib/mobile/haptics';
 import { useScreenshotGuard } from 'lib/mobile/screenshot-guard';
+import { usePauseParentEdgeSwipe } from 'lib/mobile/useEdgeSwipeBack';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
 import { isMobile } from 'lib/platform';
 import { useWalletStore } from 'lib/store';
@@ -187,10 +188,17 @@ const VerifySeedPhraseFlow: FC<{ remove?: boolean; required?: boolean }> = ({ re
     else onExit();
   }, [seedStatus, step, backToWarning, onExit]);
 
-  useMobileBackHandler(() => {
-    back();
-    return true;
-  }, [back]);
+  usePauseParentEdgeSwipe(step !== 'warning' || required || isSubmitting);
+
+  useMobileBackHandler(
+    source => {
+      if (isSubmitting && step !== 'auth') return true;
+      if (source === 'edge_swipe' && step === 'warning' && !required && !isSubmitting) return false;
+      back();
+      return true;
+    },
+    [back, isSubmitting, required, step]
+  );
 
   useEffect(() => {
     if (seedStatus && seedStatus !== 'stored') {

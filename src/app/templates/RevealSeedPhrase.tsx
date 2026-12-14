@@ -23,6 +23,7 @@ import { TextField } from 'components/ui/TextField';
 import { useMidenContext, useSecretState } from 'lib/miden/front';
 import { hapticLight } from 'lib/mobile/haptics';
 import { useScreenshotGuard } from 'lib/mobile/screenshot-guard';
+import { usePauseParentEdgeSwipe } from 'lib/mobile/useEdgeSwipeBack';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
 import { isMobile } from 'lib/platform';
 import { useWalletStore } from 'lib/store';
@@ -260,12 +261,18 @@ const RevealSeedPhrase: FC = () => {
     </Drawer>
   );
 
+  usePauseParentEdgeSwipe(Boolean(secret) || showPasswordDrawer || isSubmitting);
+
   // Hardware back runs the header callback for the screen showing (#1042), so it also goes through
   // `leave` and abandons an in-flight reveal. A phrase is held only on the words screen.
-  useMobileBackHandler(() => {
-    (secret ? handleHide : leave)();
-    return true;
-  }, [secret, handleHide, leave]);
+  useMobileBackHandler(
+    source => {
+      if (source === 'edge_swipe' && !secret && !showPasswordDrawer && !isSubmitting) return false;
+      (secret ? handleHide : leave)();
+      return true;
+    },
+    [secret, showPasswordDrawer, isSubmitting, handleHide, leave]
+  );
 
   if (seedStatus && seedStatus !== 'stored')
     return (

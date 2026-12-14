@@ -18,11 +18,9 @@ import { SegmentedControl, SegmentedControlItem } from 'components/ui/SegmentedC
 import { useAccount } from 'lib/miden/front';
 import { useMidenContext } from 'lib/miden/front/client';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
-import { edgeSwipeOwnsGesture, useEdgeSwipeBack } from 'lib/mobile/useEdgeSwipeBack';
-import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
+import { useEdgeSwipePageBack } from 'lib/mobile/useEdgeSwipeBack';
 import { setActivityView, useActivityView } from 'lib/settings/activity-view';
 import type { ActivityView } from 'lib/settings/constants';
-import { selectIsLocked, useWalletStore } from 'lib/store';
 import { beginFlow, FlowHandle } from 'lib/telemetry';
 import { HistoryAction, navigate, useLocation } from 'lib/woozie';
 
@@ -52,9 +50,17 @@ const AllHistory: FC<AllHistoryProps> = ({ programId }) => {
   const command = useFlowPresentation() === 'command';
   const handleBack = useBackWithFallback('/');
   const [searchOpen, setSearchOpen] = useState(false);
-  useEdgeSwipeBack(() => handleBack('edge_swipe'), !searchOpen && !command);
   const account = useAccount();
   const [search, setSearch] = useState('');
+  useEdgeSwipePageBack(handleBack, {
+    enabled: !searchOpen && !command,
+    beforeEdgeSwipe: () => {
+      if (!searchOpen) return false;
+      setSearch('');
+      setSearchOpen(false);
+      return true;
+    }
+  });
   const { search: locationSearch } = useLocation();
 
   /**
@@ -174,23 +180,6 @@ const AllHistory: FC<AllHistoryProps> = ({ programId }) => {
       return !open;
     });
   };
-
-  useMobileBackHandler(
-    source => {
-      if (searchOpen) {
-        setSearch('');
-        setSearchOpen(false);
-        return true;
-      }
-      if (source === 'edge_swipe' && !command && !selectIsLocked(useWalletStore.getState())) {
-        if (edgeSwipeOwnsGesture()) return true;
-        handleBack(source);
-        return true;
-      }
-      return false;
-    },
-    [searchOpen, command, handleBack]
-  );
 
   const closeSearch = () => {
     setSearch('');

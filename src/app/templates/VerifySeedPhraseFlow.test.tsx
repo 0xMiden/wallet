@@ -6,6 +6,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { PROTECTOR_PROBE_DEADLINE_MS } from 'app/hooks/useHardwareProtector';
 import { SECRET_REVEAL_MS } from 'components/ui/TextField';
 import { initMobileBackHandler } from 'lib/mobile/back-handler';
+import { useEdgeSwipePauseHost } from 'lib/mobile/useEdgeSwipeBack';
 import type { SeedPhraseStatus } from 'lib/shared/types';
 import { reportUserVisibleError } from 'lib/telemetry/user-visible-error';
 
@@ -24,10 +25,10 @@ jest.mock('lib/store', () => ({
 }));
 // Hardware back runs through the real hook and registry; only the native listener is stubbed, so a
 // test presses the handler the page registered under its deps (#1042).
-let mockBackButton: (() => void) | undefined;
+let mockBackButton: ((payload?: { canGoBack?: boolean; source?: string }) => void) | undefined;
 jest.mock('@capacitor/app', () => ({
   App: {
-    addListener: jest.fn((event: string, callback: () => void) => {
+    addListener: jest.fn((event: string, callback: (payload?: { canGoBack?: boolean; source?: string }) => void) => {
       if (event === 'backButton') mockBackButton = callback;
       return Promise.resolve({ remove: jest.fn() });
     }),
@@ -44,6 +45,8 @@ const mockHapticMedium = jest.fn();
 const mockClipboardWrite = jest.fn();
 const mockWriteSecret = jest.fn();
 let mockIsMobile = false;
+let mockIsAndroid = true;
+let mockIsIOS = false;
 
 // ---------------------------------------------------------------------------
 // Module mocks. Each external/native dependency is replaced with a light stub
@@ -171,7 +174,8 @@ jest.mock('lib/mobile/haptics', () => ({
 
 jest.mock('lib/platform', () => ({
   isMobile: () => mockIsMobile,
-  isAndroid: () => true
+  isAndroid: () => mockIsAndroid,
+  isIOS: () => mockIsIOS
 }));
 
 jest.mock('lib/wallet-prompts', () => ({
@@ -227,6 +231,8 @@ describe('VerifySeedPhraseFlow', () => {
     mockRenderActualPasscode = false;
     jest.clearAllMocks();
     mockIsMobile = false;
+    mockIsAndroid = true;
+    mockIsIOS = false;
     mockHasHardwareProtector.mockResolvedValue(false);
     mockHasPasswordProtector.mockResolvedValue(true);
     mockRevealMnemonic.mockResolvedValue(TWELVE);
@@ -346,6 +352,46 @@ describe('VerifySeedPhraseFlow', () => {
     });
     expect(screen.getByTestId('verify-seed-warning')).toBeTruthy();
     expect(screen.queryByTestId('verify-seed-review')).toBeNull();
+    expect(mockGoBack).not.toHaveBeenCalled();
+  });
+
+  it('delegates idle warning iOS edge_swipe to parent and pauses parent swipe on auth/submit/required', async () => {
+    mockIsMobile = true;
+    mockIsAndroid = false;
+    mockIsIOS = true;
+    mockHasHardwareProtector.mockResolvedValue(false);
+
+    function Host({ required = false }: { required?: boolean }) {
+      const { paused, EdgeSwipePauseProvider } = useEdgeSwipePauseHost();
+      return (
+        <div data-testid="pause-host" data-paused={String(paused)}>
+          <EdgeSwipePauseProvider>
+            <VerifySeedPhraseFlow required={required} />
+          </EdgeSwipePauseProvider>
+        </div>
+      );
+    }
+
+    const { rerender } = render(<Host />);
+    await waitFor(() => expect(screen.getByText('continue')).not.toBeDisabled());
+    expect(screen.getByTestId('pause-host')).toHaveAttribute('data-paused', 'false');
+
+    // Idle warning delegates native edge_swipe rather than calling onExit() directly.
+    act(() => mockBackButton!({ canGoBack: true, source: 'edge_swipe' }));
+    expect(mockGoBack).not.toHaveBeenCalled();
+
+    // Stepping into auth pauses parent edge swipe; native edge_swipe steps back to warning.
+    clickText('continue');
+    expect(screen.getByTestId('verify-seed-auth')).toBeInTheDocument();
+    expect(screen.getByTestId('pause-host')).toHaveAttribute('data-paused', 'true');
+    act(() => mockBackButton!({ canGoBack: true, source: 'edge_swipe' }));
+    expect(screen.getByTestId('verify-seed-warning')).toBeInTheDocument();
+    expect(screen.getByTestId('pause-host')).toHaveAttribute('data-paused', 'false');
+
+    // Required mode keeps parent edge swipe paused on warning.
+    rerender(<Host required />);
+    expect(screen.getByTestId('pause-host')).toHaveAttribute('data-paused', 'true');
+    act(() => mockBackButton!({ canGoBack: true, source: 'edge_swipe' }));
     expect(mockGoBack).not.toHaveBeenCalled();
   });
 

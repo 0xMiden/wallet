@@ -1,9 +1,12 @@
 import React from 'react';
 
-import { createEvent, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { App } from '@capacitor/app';
+import { act, createEvent, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import { getCurrentLocale } from 'lib/i18n/core';
+import { initMobileBackHandler } from 'lib/mobile/back-handler';
 import { hapticLight } from 'lib/mobile/haptics';
+import { _resetEdgeSwipeOwnershipForTest } from 'lib/mobile/useEdgeSwipeBack';
 import type { PlatformUnlockState } from 'lib/platform-auth/types';
 import { SeedPhraseStatus } from 'lib/shared/types';
 import { goBack, navigate } from 'lib/woozie';
@@ -26,6 +29,8 @@ const mockWalletState: {
 };
 let mockIsMobile = false;
 let mockIsExtension = false;
+let mockIsIOS = false;
+let mockWalletLocked = false;
 let mockHistoryPosition = 1;
 let mockReduceMotion: boolean | null = false;
 let mockPlatformState: PlatformUnlockState = { available: false, hasPassword: false, credential: null };
@@ -94,19 +99,43 @@ jest.mock('lib/miden-chain/effective-endpoints', () => ({
   subscribeEffectiveEndpoints: () => () => undefined
 }));
 
-jest.mock('app/templates/CryptographySettings', () => ({
-  __esModule: true,
-  default: mockLayoutPage('cryptography')
+jest.mock('@capacitor/app', () => ({
+  App: { addListener: jest.fn(), minimizeApp: jest.fn() }
 }));
 
+let mockChildBackHandler: (() => boolean | void) | null = null;
+let mockChildPauseEdgeSwipe = false;
+jest.mock('app/templates/CryptographySettings', () => {
+  const { SubPageLayout } = jest.requireActual('components/ui/SubPageLayout');
+  const { usePauseParentEdgeSwipe } = jest.requireActual('lib/mobile/useEdgeSwipeBack');
+  const { useMobileBackHandler } = jest.requireActual('lib/mobile/useMobileBackHandler');
+  return {
+    __esModule: true,
+    default: function MockCryptographySettings() {
+      usePauseParentEdgeSwipe(mockChildPauseEdgeSwipe);
+      useMobileBackHandler(() => (mockChildBackHandler ? mockChildBackHandler() : false), []);
+      return (
+        <SubPageLayout data-testid="cryptography">
+          <span />
+        </SubPageLayout>
+      );
+    }
+  };
+});
+
 jest.mock('lib/store', () => ({
-  useWalletStore: (selector: (s: typeof mockWalletState) => unknown) => selector(mockWalletState)
+  selectIsLocked: () => mockWalletLocked,
+  useWalletStore: Object.assign((selector: (s: typeof mockWalletState) => unknown) => selector(mockWalletState), {
+    getState: () => mockWalletState
+  })
 }));
 
 jest.mock('lib/platform', () => ({
+  ...jest.requireActual('lib/platform'),
   isMobile: () => mockIsMobile,
   isExtension: () => mockIsExtension,
-  isIOS: () => false
+  isIOS: () => mockIsIOS,
+  isAndroid: () => false
 }));
 
 jest.mock('lib/mobile/haptics', () => ({
@@ -351,6 +380,10 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockIsMobile = false;
   mockIsExtension = false;
+  mockIsIOS = false;
+  mockWalletLocked = false;
+  mockChildBackHandler = null;
+  mockChildPauseEdgeSwipe = false;
   mockHistoryPosition = 1;
   mockReduceMotion = false;
   mockShowDevEndpoints.value = false;
@@ -1283,5 +1316,122 @@ describe('Settings page — encrypted wallet file gate', () => {
     mockWalletState.accounts = [{ type: 'guardian' }, { type: 'on-chain' }];
     view.rerender(<Settings tabSlug={null} />);
     expect(screen.getByTestId('row-encryptedWalletFile')).toBeInTheDocument();
+  });
+});
+
+describe('Settings edge swipe back', () => {
+  let onNativeBack: (payload: { canGoBack: boolean; source?: string }) => void;
+
+  beforeAll(async () => {
+    mockIsMobile = true;
+    await initMobileBackHandler();
+    const backListener = jest.mocked(App.addListener).mock.calls.find(([name]) => name === 'backButton')?.[1];
+    if (!backListener) throw new Error('Expected Capacitor backButton listener');
+    onNativeBack = backListener as (payload: { canGoBack: boolean; source?: string }) => void;
+  });
+
+  beforeEach(() => {
+    _resetEdgeSwipeOwnershipForTest();
+    mockIsMobile = true;
+    mockIsIOS = true;
+  });
+
+  it('lets a nested child handler consume native edge_swipe before parent Settings falls back to /me', () => {
+    const child = jest.fn(() => true);
+    mockChildBackHandler = child;
+    mockHistoryPosition = 1;
+
+    render(<Settings tabSlug="cryptography" />);
+
+    act(() => onNativeBack({ canGoBack: true, source: 'edge_swipe' }));
+
+    expect(child).toHaveBeenCalledTimes(1);
+    expect(mockGoBack).not.toHaveBeenCalled();
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it('pops sub-page or replaces to /me on unlocked native edge_swipe when no child consumes it', () => {
+    mockChildBackHandler = () => false;
+    mockHistoryPosition = 1;
+    const { unmount } = render(<Settings tabSlug="cryptography" />);
+
+    act(() => onNativeBack({ canGoBack: true, source: 'edge_swipe' }));
+    expect(mockGoBack).toHaveBeenCalledWith('edge_swipe');
+    expect(mockNavigate).not.toHaveBeenCalled();
+    unmount();
+
+    jest.clearAllMocks();
+    mockHistoryPosition = 0;
+    render(<Settings tabSlug="general-settings" />);
+    act(() => onNativeBack({ canGoBack: false, source: 'edge_swipe' }));
+    expect(mockNavigate).toHaveBeenCalledWith('/me', 'replace', 'edge_swipe');
+    expect(mockGoBack).not.toHaveBeenCalled();
+  });
+
+  it('ignores native edge_swipe when wallet is locked or on Settings root, and suppresses duplicate navigation while JS swipe owns the gesture', () => {
+    mockHistoryPosition = 1;
+    const { rerender } = render(
+      <div data-page-layer>
+        <Settings tabSlug="general-settings" />
+      </div>
+    );
+
+    mockWalletLocked = true;
+    act(() => onNativeBack({ canGoBack: true, source: 'edge_swipe' }));
+    expect(mockGoBack).not.toHaveBeenCalled();
+    expect(mockNavigate).not.toHaveBeenCalled();
+
+    mockWalletLocked = false;
+    const body = screen.getByTestId('general-settings');
+    fireEvent.touchStart(body, { touches: [{ identifier: 1, clientX: 5, clientY: 100 }] });
+    fireEvent.touchMove(body, { touches: [{ identifier: 1, clientX: 30, clientY: 100 }] });
+
+    act(() => onNativeBack({ canGoBack: true, source: 'edge_swipe' }));
+    expect(mockGoBack).not.toHaveBeenCalled();
+    expect(mockNavigate).not.toHaveBeenCalled();
+
+    fireEvent.touchCancel(body, { changedTouches: [{ identifier: 1, clientX: 30, clientY: 100 }] });
+    _resetEdgeSwipeOwnershipForTest();
+
+    rerender(
+      <div data-page-layer>
+        <Settings tabSlug={null} />
+      </div>
+    );
+    act(() => onNativeBack({ canGoBack: true, source: 'edge_swipe' }));
+    expect(mockGoBack).not.toHaveBeenCalled();
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it('pauses parent JS and native edge_swipe while a child calls usePauseParentEdgeSwipe(true), then resumes', () => {
+    mockHistoryPosition = 1;
+    mockChildPauseEdgeSwipe = true;
+    const { rerender } = render(
+      <div data-page-layer>
+        <Settings tabSlug="cryptography" />
+      </div>
+    );
+
+    const body = screen.getByTestId('cryptography');
+    fireEvent.touchStart(body, { touches: [{ identifier: 1, clientX: 5, clientY: 100 }] });
+    fireEvent.touchMove(body, { touches: [{ identifier: 1, clientX: 100, clientY: 100 }] });
+    fireEvent.touchEnd(body, { changedTouches: [{ identifier: 1, clientX: 100, clientY: 100 }] });
+    expect(mockGoBack).not.toHaveBeenCalled();
+    expect(mockNavigate).not.toHaveBeenCalled();
+
+    act(() => onNativeBack({ canGoBack: true, source: 'edge_swipe' }));
+    expect(mockGoBack).not.toHaveBeenCalled();
+    expect(mockNavigate).not.toHaveBeenCalled();
+
+    mockChildPauseEdgeSwipe = false;
+    rerender(
+      <div data-page-layer>
+        <Settings tabSlug="cryptography" />
+      </div>
+    );
+    fireEvent.touchStart(body, { touches: [{ identifier: 1, clientX: 5, clientY: 100 }] });
+    fireEvent.touchMove(body, { touches: [{ identifier: 1, clientX: 100, clientY: 100 }] });
+    fireEvent.touchEnd(body, { changedTouches: [{ identifier: 1, clientX: 100, clientY: 100 }] });
+    expect(mockGoBack).toHaveBeenCalledWith('edge_swipe');
   });
 });

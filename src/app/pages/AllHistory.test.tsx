@@ -5,6 +5,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { PageActiveContext } from 'app/layouts/page-active';
 import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
 import { hapticLight, hapticSelection } from 'lib/mobile/haptics';
+import { _resetEdgeSwipeOwnershipForTest } from 'lib/mobile/useEdgeSwipeBack';
 import type { BackupRefreshOutcome, BackupRefreshReason } from 'lib/shared/types';
 import { goBack, navigate } from 'lib/woozie';
 
@@ -207,6 +208,12 @@ jest.mock('lib/store', () => ({
   useWalletStore: { getState: () => ({}) }
 }));
 
+const mockIsIOS = { value: true };
+jest.mock('lib/platform', () => ({
+  ...jest.requireActual('lib/platform'),
+  isIOS: () => mockIsIOS.value
+}));
+
 const mockBackHandler = { fn: undefined as ((source?: 'edge_swipe') => boolean | void) | undefined };
 jest.mock('lib/mobile/useMobileBackHandler', () => ({
   useMobileBackHandler: (
@@ -218,12 +225,20 @@ jest.mock('lib/mobile/useMobileBackHandler', () => ({
   }
 }));
 
-const mockEdgeSwipeOwnsGesture = { value: false };
-const mockEdgeSwipeBack = jest.fn<void, [() => void, boolean?]>();
-jest.mock('lib/mobile/useEdgeSwipeBack', () => ({
-  edgeSwipeOwnsGesture: () => mockEdgeSwipeOwnsGesture.value,
-  useEdgeSwipeBack: (...args: [() => void, boolean?]) => mockEdgeSwipeBack(...args)
-}));
+const mockEdgeSwipePageBack = jest.fn();
+jest.mock('lib/mobile/useEdgeSwipeBack', () => {
+  const actual = jest.requireActual<typeof import('lib/mobile/useEdgeSwipeBack')>('lib/mobile/useEdgeSwipeBack');
+  return {
+    ...actual,
+    useEdgeSwipePageBack: (
+      onBack: (source?: 'edge_swipe') => void,
+      options?: import('lib/mobile/useEdgeSwipeBack').UseEdgeSwipePageBackOptions
+    ) => {
+      mockEdgeSwipePageBack(onBack, options);
+      return actual.useEdgeSwipePageBack(onBack, options);
+    }
+  };
+});
 
 const mockHistoryPosition = { value: 0 };
 const mockLocationSearch = { value: '' };
@@ -297,6 +312,8 @@ describe('AllHistory', () => {
     mockPendingFilterRenders.length = 0;
     mockFilterRowRenders.length = 0;
     mockReducedMotion.value = false;
+    _resetEdgeSwipeOwnershipForTest();
+    mockIsIOS.value = true;
     mockWalletLocked.value = false;
     mockHistoryPosition.value = 0;
     mockLocationSearch.value = '';
@@ -1055,7 +1072,10 @@ describe('AllHistory — opened at a filter', () => {
   it('wires header Back navigation, focuses title on mount, and keeps ViewMenu mounted while searching', () => {
     render(<AllHistory />);
     expect(screen.getByRole('heading', { name: 'activity' })).toHaveAttribute('tabindex', '-1');
-    expect(mockEdgeSwipeBack).toHaveBeenLastCalledWith(expect.any(Function), true);
+    expect(mockEdgeSwipePageBack).toHaveBeenLastCalledWith(
+      expect.any(Function),
+      expect.objectContaining({ enabled: true })
+    );
     fireEvent.click(screen.getByTestId('page-back'));
     expect(navigate).toHaveBeenCalledWith('/', 'replacestate');
 
@@ -1063,7 +1083,10 @@ describe('AllHistory — opened at a filter', () => {
     expect(mockBackHandler.fn?.()).toBe(false);
 
     fireEvent.click(screen.getByRole('button', { name: 'activitySearch' }));
-    expect(mockEdgeSwipeBack).toHaveBeenLastCalledWith(expect.any(Function), false);
+    expect(mockEdgeSwipePageBack).toHaveBeenLastCalledWith(
+      expect.any(Function),
+      expect.objectContaining({ enabled: false })
+    );
     expect(screen.getByTestId('activity-view-button')).toBeInTheDocument();
     const input = screen.getByPlaceholderText('searchByNameOrSymbol');
     fireEvent.change(input, { target: { value: 'USDC' } });
@@ -1074,16 +1097,25 @@ describe('AllHistory — opened at a filter', () => {
       handled = mockBackHandler.fn?.();
     });
     expect(handled).toBe(true);
-    expect(mockEdgeSwipeBack).toHaveBeenLastCalledWith(expect.any(Function), true);
+    expect(mockEdgeSwipePageBack).toHaveBeenLastCalledWith(
+      expect.any(Function),
+      expect.objectContaining({ enabled: true })
+    );
     expect(screen.queryByPlaceholderText('searchByNameOrSymbol')).not.toBeInTheDocument();
     expect(getHistory()).toHaveAttribute('data-search-query', '');
 
     fireEvent.click(screen.getByRole('button', { name: 'activitySearch' }));
-    expect(mockEdgeSwipeBack).toHaveBeenLastCalledWith(expect.any(Function), false);
+    expect(mockEdgeSwipePageBack).toHaveBeenLastCalledWith(
+      expect.any(Function),
+      expect.objectContaining({ enabled: false })
+    );
     const reopened = screen.getByPlaceholderText('searchByNameOrSymbol');
     fireEvent.change(reopened, { target: { value: 'MIDEN' } });
     fireEvent.keyDown(reopened, { key: 'Escape' });
-    expect(mockEdgeSwipeBack).toHaveBeenLastCalledWith(expect.any(Function), true);
+    expect(mockEdgeSwipePageBack).toHaveBeenLastCalledWith(
+      expect.any(Function),
+      expect.objectContaining({ enabled: true })
+    );
     expect(screen.queryByPlaceholderText('searchByNameOrSymbol')).not.toBeInTheDocument();
     expect(getHistory()).toHaveAttribute('data-search-query', '');
     expect(screen.getByTestId('activity-view-button')).toBeInTheDocument();
@@ -1096,7 +1128,10 @@ describe('AllHistory — opened at a filter', () => {
       </FlowPresentationProvider>
     );
     expect(screen.queryByRole('heading', { name: 'activity' })).not.toBeInTheDocument();
-    expect(mockEdgeSwipeBack).toHaveBeenLastCalledWith(expect.any(Function), false);
+    expect(mockEdgeSwipePageBack).toHaveBeenLastCalledWith(
+      expect.any(Function),
+      expect.objectContaining({ enabled: false })
+    );
     expect(screen.getByRole('radio', { name: 'all' })).toBeChecked();
     expect(screen.getByTestId('activity-view-button')).toBeInTheDocument();
 
@@ -1109,24 +1144,37 @@ describe('AllHistory — opened at a filter', () => {
   });
 
   it('attributes JS and native edge-swipe back with edge_swipe while preserving search, lock, and Command guards', () => {
-    const { unmount: unmountCold } = render(<AllHistory />);
+    const swipePage = (target: HTMLElement) => {
+      fireEvent.touchStart(target, { touches: [{ identifier: 1, clientX: 5, clientY: 100 }] });
+      fireEvent.touchMove(target, { touches: [{ identifier: 1, clientX: 100, clientY: 100 }] });
+      fireEvent.touchEnd(target, { changedTouches: [{ identifier: 1, clientX: 100, clientY: 100 }] });
+    };
 
-    const [onEdgeSwipe] = mockEdgeSwipeBack.mock.calls.at(-1)!;
-    onEdgeSwipe();
+    const { unmount: unmountCold } = render(
+      <div data-page-layer>
+        <AllHistory />
+      </div>
+    );
+    swipePage(screen.getByTestId('activity-page'));
     expect(navigate).toHaveBeenCalledWith('/', 'replacestate', 'edge_swipe');
     expect(goBack).not.toHaveBeenCalled();
     unmountCold();
 
     jest.clearAllMocks();
+    _resetEdgeSwipeOwnershipForTest();
     mockHistoryPosition.value = 2;
-    const { unmount: unmountPushedSwipe } = render(<AllHistory />);
-    const [onPushedEdgeSwipe] = mockEdgeSwipeBack.mock.calls.at(-1)!;
-    onPushedEdgeSwipe();
+    const { unmount: unmountPushedSwipe } = render(
+      <div data-page-layer>
+        <AllHistory />
+      </div>
+    );
+    swipePage(screen.getByTestId('activity-page'));
     expect(goBack).toHaveBeenCalledWith('edge_swipe');
     expect(navigate).not.toHaveBeenCalled();
     unmountPushedSwipe();
 
     jest.clearAllMocks();
+    _resetEdgeSwipeOwnershipForTest();
     mockHistoryPosition.value = 0;
     const { unmount: unmountNativeCold } = render(<AllHistory />);
     expect(mockBackHandler.fn?.()).toBe(false);
@@ -1135,13 +1183,21 @@ describe('AllHistory — opened at a filter', () => {
     unmountNativeCold();
 
     jest.clearAllMocks();
+    _resetEdgeSwipeOwnershipForTest();
     mockHistoryPosition.value = 1;
-    const { unmount: unmountNativePushed } = render(<AllHistory />);
-    mockEdgeSwipeOwnsGesture.value = true;
+    const { unmount: unmountNativePushed } = render(
+      <div data-page-layer>
+        <AllHistory />
+      </div>
+    );
+    const page = screen.getByTestId('activity-page');
+    fireEvent.touchStart(page, { touches: [{ identifier: 1, clientX: 5, clientY: 100 }] });
+    fireEvent.touchMove(page, { touches: [{ identifier: 1, clientX: 30, clientY: 100 }] });
     expect(mockBackHandler.fn?.('edge_swipe')).toBe(true);
     expect(goBack).not.toHaveBeenCalled();
     expect(navigate).not.toHaveBeenCalled();
-    mockEdgeSwipeOwnsGesture.value = false;
+    fireEvent.touchCancel(page, { changedTouches: [{ identifier: 1, clientX: 30, clientY: 100 }] });
+    _resetEdgeSwipeOwnershipForTest();
     expect(mockBackHandler.fn?.('edge_swipe')).toBe(true);
     expect(goBack).toHaveBeenCalledWith('edge_swipe');
 

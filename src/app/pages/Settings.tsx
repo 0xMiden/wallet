@@ -41,11 +41,10 @@ import { isMidenNameSupported } from 'lib/miden/name/config';
 import { subscribeMidenNameScope } from 'lib/miden/name/scope';
 import { isEndpointOverrideActive } from 'lib/miden-chain/effective-endpoints';
 import { openExternalUrl } from 'lib/mobile/external-browser';
-import { edgeSwipeOwnsGesture, useEdgeSwipeBack } from 'lib/mobile/useEdgeSwipeBack';
+import { useEdgeSwipePageBack, useEdgeSwipePauseHost } from 'lib/mobile/useEdgeSwipeBack';
 import { useHideDappBubblesWhileOpen } from 'lib/mobile/useHideDappBubblesWhileOpen';
-import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
 import { isExtension } from 'lib/platform';
-import { selectIsLocked, useWalletStore } from 'lib/store';
+import { useWalletStore } from 'lib/store';
 import { HistoryAction, navigate } from 'lib/woozie';
 import { AlertsSettingsSubPage } from 'screens/alerts/AlertsSettingsTab';
 import { EncryptedFileFlow } from 'screens/encrypted-file-flow/EncryptedFileManager';
@@ -538,20 +537,13 @@ const Settings: FC<SettingsProps> = ({ tabSlug }) => {
     [allTabs, tabSlug]
   );
   const handleSubPageBack = useBackWithFallback('/me');
+  const { paused: childEdgeSwipePaused, EdgeSwipePauseProvider } = useEdgeSwipePauseHost();
   // iOS edge swipe goes back the same way the header chevron does, as on the other pushed pages.
-  useEdgeSwipeBack(() => handleSubPageBack('edge_swipe'), Boolean(activeTab));
-  // iOS's own edge recognizer sends a back too, as the finger lifts. Taken as the same swipe back, so
-  // the page carries on from under the finger instead of the default back's jump (as Activity does).
-  useMobileBackHandler(
-    source => {
-      if (source !== 'edge_swipe' || !activeTab || selectIsLocked(useWalletStore.getState())) return false;
-      // The drag already under the finger goes back itself; this late back must not jump the page.
-      if (edgeSwipeOwnsGesture()) return true;
-      handleSubPageBack(source);
-      return true;
-    },
-    [activeTab, handleSubPageBack]
-  );
+  // Registered in `pageFallback` so nested child sub-page handlers in `page` always run first.
+  useEdgeSwipePageBack(handleSubPageBack, {
+    enabled: Boolean(activeTab) && !childEdgeSwipePaused,
+    tier: 'pageFallback'
+  });
   const languageLabel = getCurrentLanguageLabel();
   const waitingForPlatform = tabSlug === 'passkey-unlock' && platformLoading;
   const invalidTab = Boolean(tabSlug) && !activeTab && !waitingForPlatform;
@@ -624,9 +616,11 @@ const Settings: FC<SettingsProps> = ({ tabSlug }) => {
       >
         {/* Every Settings sub-page is set wholly in Nunito: `contents` adds no box, so the page's
             layout is untouched, and the roles that read `--font-sans` resolve to the heading face. */}
-        <div className="contents face-heading">
-          <activeTab.Component />
-        </div>
+        <EdgeSwipePauseProvider>
+          <div className="contents face-heading">
+            <activeTab.Component />
+          </div>
+        </EdgeSwipePauseProvider>
       </SubPageHeaderProvider>
     );
   }

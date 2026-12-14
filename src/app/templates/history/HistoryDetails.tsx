@@ -62,8 +62,7 @@ import { readsAsNotConfirmed, shownSubmissionFeedback } from 'lib/miden/transact
 import { getExplorerAccountUrl, getExplorerTxUrl } from 'lib/miden-chain/constants';
 import { getNativeAssetIdSync } from 'lib/miden-chain/native-asset';
 import { hapticLight } from 'lib/mobile/haptics';
-import { edgeSwipeOwnsGesture, useEdgeSwipeBack } from 'lib/mobile/useEdgeSwipeBack';
-import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
+import { useEdgeSwipePageBack } from 'lib/mobile/useEdgeSwipeBack';
 import { isNearIntentsDepositShownExpired, nearIntentsDepositHasKnownPayment } from 'lib/one-click/expiry';
 import type { TokenPrices } from 'lib/prices';
 import { midenTokenLabel } from 'lib/remote-config/token-labels';
@@ -71,7 +70,7 @@ import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availabil
 import { selectMidenUsdc } from 'lib/remote-config/values';
 import { formatAmount } from 'lib/shared/format';
 import { WalletAccount } from 'lib/shared/types';
-import { selectIsLocked, useWalletStore } from 'lib/store';
+import { useWalletStore } from 'lib/store';
 import type { UiEvidenceInput } from 'lib/telemetry/ui-producer-diagnostics';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error';
@@ -648,17 +647,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
   // exit left on extension and desktop.
   const handleBack = useBackWithFallback('/history');
   // iOS edge swipe goes back the same way the header chevron does. A command-bar view has no page to leave.
-  useEdgeSwipeBack(() => handleBack('edge_swipe'), !command);
-  useMobileBackHandler(
-    source => {
-      if (source !== 'edge_swipe' || command || selectIsLocked(useWalletStore.getState())) return false;
-      // The drag already under the finger goes back itself; this late back must not jump the page.
-      if (edgeSwipeOwnsGesture()) return true;
-      handleBack(source);
-      return true;
-    },
-    [command, handleBack]
-  );
+  useEdgeSwipePageBack(handleBack, { enabled: !command });
   const maxNetworkFee = useNetworkFeeEstimate();
   const allAccounts = useAllAccounts();
   const account = useAccount();

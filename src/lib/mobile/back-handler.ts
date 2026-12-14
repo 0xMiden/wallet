@@ -21,17 +21,41 @@ import { isAndroid, isIOS, isMobile } from 'lib/platform';
 
 export type BackHandler = (source?: 'edge_swipe') => boolean | void;
 
+export type BackHandlerTier = 'overlay' | 'page' | 'pageFallback' | 'root';
+
 export interface BackHandlerOptions {
   /**
    * Runs before every page handler: for UI outside the routed page's tree, or a sheet or popover that
    * closes itself (returning false while closed; the shared Drawer and `useCloseOnBack` do this).
    */
   overlay?: boolean;
+  /**
+   * Priority tier (`overlay -> page -> pageFallback -> root`). Defaults to `'page'` (or `'overlay'`
+   * when `overlay: true`).
+   */
+  tier?: BackHandlerTier;
 }
 
-const handlers: BackHandler[] = [];
 const overlayHandlers: BackHandler[] = [];
+const handlers: BackHandler[] = [];
+const pageFallbackHandlers: BackHandler[] = [];
+const rootHandlers: BackHandler[] = [];
 let initialized = false;
+
+function handlersForTier(options: BackHandlerOptions): BackHandler[] {
+  const tier: BackHandlerTier = options.overlay ? 'overlay' : (options.tier ?? 'page');
+  switch (tier) {
+    case 'overlay':
+      return overlayHandlers;
+    case 'pageFallback':
+      return pageFallbackHandlers;
+    case 'root':
+      return rootHandlers;
+    case 'page':
+    default:
+      return handlers;
+  }
+}
 
 /**
  * Initialize the mobile back button listener.
@@ -58,12 +82,12 @@ export async function initMobileBackHandler(): Promise<void> {
         ? 'edge_swipe'
         : undefined;
 
-    // Overlays first, then pages; most recently registered first within each tier.
-    for (const tier of [overlayHandlers, handlers]) {
+    // Overlays -> pages -> page fallbacks -> root; most recently registered first within each tier.
+    for (const tier of [overlayHandlers, handlers, pageFallbackHandlers, rootHandlers]) {
       for (let i = tier.length - 1; i >= 0; i--) {
         const handler = tier[i];
         /* c8 ignore next -- defensive guard for sparse array, mobile-only */ if (!handler) continue;
-        const result = tier === handlers && source ? handler(source) : handler();
+        const result = tier !== overlayHandlers && source ? handler(source) : handler();
         if (result === true) {
           // Handler consumed the event
           return;
@@ -105,7 +129,7 @@ export async function initMobileBackHandler(): Promise<void> {
  * ```
  */
 export function registerMobileBackHandler(handler: BackHandler, options: BackHandlerOptions = {}): () => void {
-  const tier = options.overlay ? overlayHandlers : handlers;
+  const tier = handlersForTier(options);
   tier.push(handler);
 
   return () => {

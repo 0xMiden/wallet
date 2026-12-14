@@ -4,7 +4,16 @@ import { act, createEvent, fireEvent, render, screen, waitFor } from '@testing-l
 
 import { handOffSwipeBack } from 'app/layouts/swipe-back-handoff';
 import { easings, pageSlideCovered, pageSlideDim, presets, reducedMotionTransition } from 'lib/animation';
-import { _resetEdgeSwipeOwnershipForTest, edgeSwipeOwnsGesture, useEdgeSwipeBack } from 'lib/mobile/useEdgeSwipeBack';
+import {
+  _resetEdgeSwipeOwnershipForTest,
+  EdgeSwipePauseProvider,
+  edgeSwipeOwnsGesture,
+  useEdgeSwipeBack,
+  useEdgeSwipePageBack,
+  useEdgeSwipePauseHost,
+  useEdgeSwipePaused,
+  usePauseParentEdgeSwipe
+} from 'lib/mobile/useEdgeSwipeBack';
 import { useHideNavbarWhileOpen } from 'lib/mobile/useHideNavbarWhileOpen';
 import { setReturningFromWebview } from 'lib/mobile/webview-state';
 import { HistoryAction } from 'lib/woozie/history';
@@ -1083,5 +1092,78 @@ describe('swipe-back handoff (MobilePageLayers)', () => {
     expect(realSwipeBackHandoff.peekSwipeBackHandoff()).toEqual(HANDOFF_A);
     now += 101;
     expect(realSwipeBackHandoff.peekSwipeBackHandoff()).toBeNull();
+  });
+});
+
+describe('EdgeSwipePauseProvider and usePauseParentEdgeSwipe', () => {
+  it('ref-counts multiple children pausing parent edge swipe and is a no-op standalone', () => {
+    function StandaloneChild() {
+      usePauseParentEdgeSwipe(true);
+      return <span data-testid="standalone" />;
+    }
+    expect(() => render(<StandaloneChild />)).not.toThrow();
+
+    function PauseChild({ pause }: { pause: boolean }) {
+      usePauseParentEdgeSwipe(pause);
+      return null;
+    }
+    function Host({ first, second }: { first: boolean; second: boolean }) {
+      const { paused, EdgeSwipePauseProvider: HostProvider } = useEdgeSwipePauseHost();
+      return (
+        <div data-testid="host" data-paused={String(paused)}>
+          <HostProvider>
+            <PauseChild pause={first} />
+            <PauseChild pause={second} />
+            <PauseStateObserver />
+          </HostProvider>
+        </div>
+      );
+    }
+    function PauseStateObserver() {
+      const paused = useEdgeSwipePaused();
+      return <span data-testid="inner-paused" data-paused={String(paused)} />;
+    }
+
+    const { rerender } = render(<Host first={false} second={false} />);
+    expect(screen.getByTestId('host')).toHaveAttribute('data-paused', 'false');
+    expect(screen.getByTestId('inner-paused')).toHaveAttribute('data-paused', 'false');
+
+    rerender(<Host first second={false} />);
+    expect(screen.getByTestId('host')).toHaveAttribute('data-paused', 'true');
+    expect(screen.getByTestId('inner-paused')).toHaveAttribute('data-paused', 'true');
+
+    rerender(<Host first second />);
+    expect(screen.getByTestId('host')).toHaveAttribute('data-paused', 'true');
+
+    rerender(<Host first={false} second />);
+    expect(screen.getByTestId('host')).toHaveAttribute('data-paused', 'true');
+
+    rerender(<Host first={false} second={false} />);
+    expect(screen.getByTestId('host')).toHaveAttribute('data-paused', 'false');
+    expect(screen.getByTestId('inner-paused')).toHaveAttribute('data-paused', 'false');
+  });
+
+  it('provides pause context through standalone EdgeSwipePauseProvider', () => {
+    mockPlatform.ios = true;
+    const onBack = jest.fn();
+    function Inner() {
+      useEdgeSwipePageBack(onBack);
+      usePauseParentEdgeSwipe(true);
+      return <div data-testid="paused-target" />;
+    }
+    render(
+      <EdgeSwipePauseProvider>
+        <div data-page-layer="/paused">
+          <PageActiveContext.Provider value>
+            <Inner />
+          </PageActiveContext.Provider>
+        </div>
+      </EdgeSwipePauseProvider>
+    );
+    const target = screen.getByTestId('paused-target');
+    fireEvent.touchStart(target, { touches: [{ identifier: 1, clientX: 5, clientY: 100 }] });
+    fireEvent.touchMove(target, { touches: [{ identifier: 1, clientX: 100, clientY: 100 }] });
+    fireEvent.touchEnd(target, { changedTouches: [{ identifier: 1, clientX: 100, clientY: 100 }] });
+    expect(onBack).not.toHaveBeenCalled();
   });
 });

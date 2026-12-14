@@ -68,40 +68,44 @@ export const MobileBackBridge: FC = () => {
       : coldFallbackParent(pathname);
   const isTabPage = TAB_ROOTS.has(pathname) || pathname.startsWith('/browser/');
 
-  useMobileBackHandler(() => {
-    if (isIOS() && selectIsLocked(useWalletStore.getState())) return true;
+  useMobileBackHandler(
+    () => {
+      if (isIOS() && selectIsLocked(useWalletStore.getState())) return true;
 
-    // Nested section subpages pop history when pushed, or return to their parent root on cold open.
-    if (fallbackParent) {
+      // Nested section subpages pop history when pushed, or return to their parent root on cold open.
+      if (fallbackParent) {
+        if (historyPosition > 0) {
+          goBack();
+        } else {
+          navigate(fallbackParent, HistoryAction.Replace);
+        }
+        return true;
+      }
+
+      // Tab pages (Me, browser, perps, predictions) -> go to home
+      if (isTabPage) {
+        navigate('/', HistoryAction.Replace);
+        return true;
+      }
+
+      // If there's history, go back
       if (historyPosition > 0) {
         goBack();
-      } else {
-        navigate(fallbackParent, HistoryAction.Replace);
+        return true;
       }
-      return true;
-    }
 
-    // Tab pages (Me, browser, perps, predictions) -> go to home
-    if (isTabPage) {
-      navigate('/', HistoryAction.Replace);
-      return true;
-    }
+      // No history - if not on home, go to home
+      if (!inHome) {
+        navigate('/', HistoryAction.Replace);
+        return true;
+      }
 
-    // If there's history, go back
-    if (historyPosition > 0) {
-      goBack();
-      return true;
-    }
-
-    // No history - if not on home, go to home
-    if (!inHome) {
-      navigate('/', HistoryAction.Replace);
-      return true;
-    }
-
-    // On home with no history - let system handle (minimize on Android)
-    return false;
-  }, [pathname, historyPosition, inHome, fallbackParent, isTabPage]);
+      // On home with no history - let system handle (minimize on Android)
+      return false;
+    },
+    [pathname, historyPosition, inHome, fallbackParent, isTabPage],
+    { tier: 'root' }
+  );
 
   return null;
 };

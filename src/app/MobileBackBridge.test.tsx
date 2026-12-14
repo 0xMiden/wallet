@@ -33,7 +33,8 @@ jest.mock('lib/store', () => ({
 const mockBack: {
   handler: (() => boolean | void) | null;
   deps: unknown[] | null;
-} = { handler: null, deps: null };
+  options: unknown;
+} = { handler: null, deps: null, options: undefined };
 
 // `lib/woozie` pulls in the full location/history/analytics stack. Stub the
 // three symbols the bridge uses: `navigate` + `goBack` (spies) and
@@ -51,9 +52,10 @@ jest.mock('lib/woozie', () => ({
 }));
 
 jest.mock('lib/mobile/useMobileBackHandler', () => ({
-  useMobileBackHandler: (handler: () => boolean | void, deps: unknown[]) => {
+  useMobileBackHandler: (handler: () => boolean | void, deps: unknown[], options?: unknown) => {
     mockBack.handler = handler;
     mockBack.deps = deps;
+    mockBack.options = options;
   }
 }));
 
@@ -79,6 +81,7 @@ describe('MobileBackBridge', () => {
     goBackMock.mockClear();
     mockBack.handler = null;
     mockBack.deps = null;
+    mockBack.options = undefined;
     mockWallet.locked = false;
     mockIOS = false;
   });
@@ -99,11 +102,12 @@ describe('MobileBackBridge', () => {
     expect(container.firstChild).toBeNull();
   });
 
-  it('registers a back handler with the location-derived dependency array', () => {
+  it('registers a back handler with the location-derived dependency array in the root tier', () => {
     renderAt('/settings/security', 3);
 
     expect(typeof mockBack.handler).toBe('function');
     expect(mockBack.deps).toEqual(['/settings/security', 3, false, '/me', false]);
+    expect(mockBack.options).toEqual({ tier: 'root' });
   });
 
   it('on a settings subpage with history: pops one level, like the header chevron', () => {

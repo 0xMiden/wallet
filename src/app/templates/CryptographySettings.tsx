@@ -14,6 +14,7 @@ import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { requestSWTransactionProcessing } from 'lib/miden/activity';
 import { switchGuardianSignatureScheme } from 'lib/miden/front/client';
 import { hapticLight } from 'lib/mobile/haptics';
+import { usePauseParentEdgeSwipe } from 'lib/mobile/useEdgeSwipeBack';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
 import { isExtension } from 'lib/platform';
 import type { WalletAccount } from 'lib/shared/types';
@@ -238,6 +239,8 @@ function CryptographyFlow({ account }: { account: WalletAccount | null }) {
     if (error || !reviewCurrent) cancel();
     else setReview(undefined);
   }
+
+  usePauseParentEdgeSwipe(choosing || submitting);
 
   useMobileBackHandler(() => {
     if (submittingRef.current) return true;

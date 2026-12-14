@@ -1,7 +1,8 @@
 import React from 'react';
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
+import { useEdgeSwipePauseHost } from 'lib/mobile/useEdgeSwipeBack';
 import type { WalletAccount } from 'lib/shared/types';
 import { WalletType } from 'screens/onboarding/types';
 
@@ -45,7 +46,33 @@ jest.mock('lib/miden-chain/effective-endpoints', () => ({
 }));
 jest.mock('app/hooks/useNativeFeeFaucetId', () => ({ __esModule: true, default: () => 'fee-faucet' }));
 jest.mock('lib/mobile/haptics', () => ({ hapticLight: jest.fn() }));
-jest.mock('lib/platform', () => ({ isExtension: () => true, isMobile: () => false }));
+let mockExtension = true;
+let mockMobile = false;
+jest.mock('lib/platform', () => ({
+  isExtension: () => mockExtension,
+  isMobile: () => mockMobile,
+  isIOS: () => mockMobile,
+  isAndroid: () => false
+}));
+const mockRegisteredHandlers: Array<(source?: 'edge_swipe') => boolean | void> = [];
+jest.mock('lib/mobile/back-handler', () => {
+  const actual = jest.requireActual<typeof import('lib/mobile/back-handler')>('lib/mobile/back-handler');
+  return {
+    ...actual,
+    registerMobileBackHandler: (
+      handler: (source?: 'edge_swipe') => boolean | void,
+      options?: import('lib/mobile/back-handler').BackHandlerOptions
+    ) => {
+      mockRegisteredHandlers.push(handler);
+      const unregister = actual.registerMobileBackHandler(handler, options);
+      return () => {
+        const idx = mockRegisteredHandlers.indexOf(handler);
+        if (idx !== -1) mockRegisteredHandlers.splice(idx, 1);
+        unregister();
+      };
+    }
+  };
+});
 jest.mock('lib/store', () => ({
   useWalletStore: Object.assign((selector: (state: typeof mockState) => unknown) => selector(mockState), {
     getState: () => mockState
@@ -56,6 +83,9 @@ jest.mock('lib/woozie', () => ({ navigate: (to: string) => mockNavigate(to) }));
 
 beforeEach(() => {
   jest.resetAllMocks();
+  mockExtension = true;
+  mockMobile = false;
+  mockRegisteredHandlers.length = 0;
   mockState.currentAccount = guardianAccount;
   mockGetStatus.mockResolvedValue(ecdsaStatus);
   mockSwitch.mockResolvedValue('pending/tx');
@@ -256,4 +286,50 @@ it('paints the checked Falcon selection ring above WatercolourWash instead of be
   expect(falconCard?.lastElementChild).toHaveClass('z-10');
   expect(falconCard).toHaveClass('after:z-20', 'after:ring-2', 'after:ring-inset', 'after:ring-accent-primary');
   expect(falconCard).not.toHaveClass('ring-2');
+});
+
+it('pauses parent edge swipe and handles back while choosing or submitting, but delegates when idle', async () => {
+  mockExtension = false;
+  mockMobile = true;
+  let resolveSwitch!: (id: string) => void;
+  mockSwitch.mockImplementation(
+    () =>
+      new Promise<string>(resolve => {
+        resolveSwitch = resolve;
+      })
+  );
+
+  function Host() {
+    const { paused, EdgeSwipePauseProvider } = useEdgeSwipePauseHost();
+    return (
+      <div data-testid="pause-host" data-paused={String(paused)}>
+        <EdgeSwipePauseProvider>
+          <CryptographySettings />
+        </EdgeSwipePauseProvider>
+      </div>
+    );
+  }
+
+  render(<Host />);
+  await waitFor(() => expect(screen.getByTestId('signature-scheme-open')).toBeEnabled());
+  expect(screen.getByTestId('pause-host')).toHaveAttribute('data-paused', 'false');
+  expect(mockRegisteredHandlers.at(-1)?.('edge_swipe')).toBe(false);
+
+  fireEvent.click(screen.getByTestId('signature-scheme-open'));
+  expect(screen.getByTestId('pause-host')).toHaveAttribute('data-paused', 'true');
+
+  fireEvent.click(screen.getByRole('radio', { name: 'Falcon' }));
+  fireEvent.click(screen.getByTestId('signature-scheme-review-button'));
+  expect(screen.getByTestId('signature-scheme-review')).toBeInTheDocument();
+
+  fireEvent.click(screen.getByTestId('signature-scheme-confirm'));
+  expect(screen.getByTestId('pause-host')).toHaveAttribute('data-paused', 'true');
+  // While submitting, back is consumed without dismissing the review step.
+  expect(mockRegisteredHandlers.at(-1)?.('edge_swipe')).toBe(true);
+  expect(screen.getByTestId('signature-scheme-review')).toBeInTheDocument();
+
+  await act(async () => {
+    resolveSwitch('rot-1');
+  });
+  await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/generating-transaction-full/rot-1'));
 });

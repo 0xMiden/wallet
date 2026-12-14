@@ -1,6 +1,9 @@
 import React from 'react';
 
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+
+import { usePauseParentEdgeSwipe } from 'lib/mobile/useEdgeSwipeBack';
+import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
 
 import DeviceSettings from './DeviceSettings';
 
@@ -32,6 +35,7 @@ jest.mock('components/StrictActionAuthentication', () => ({
     );
   }
 }));
+jest.mock('lib/mobile/useEdgeSwipeBack', () => ({ usePauseParentEdgeSwipe: jest.fn() }));
 jest.mock('lib/mobile/useMobileBackHandler', () => ({ useMobileBackHandler: jest.fn() }));
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 jest.mock('lib/store', () => ({
@@ -107,4 +111,37 @@ it('does not queue a revocation when authentication is cancelled', async () => {
   fireEvent.click(await screen.findByRole('button', { name: 'Cancel authentication' }));
   expect(mockInitiate).not.toHaveBeenCalled();
   expect(mockNavigate).not.toHaveBeenCalled();
+});
+
+it('pauses parent edge swipe and guards back while busy or authenticating', async () => {
+  let resolveConfirm!: (accepted: boolean) => void;
+  mockConfirm.mockImplementation(
+    () =>
+      new Promise<boolean>(resolve => {
+        resolveConfirm = resolve;
+      })
+  );
+
+  render(<DeviceSettings />);
+  const mockUsePause = jest.mocked(usePauseParentEdgeSwipe);
+  const mockUseBack = jest.mocked(useMobileBackHandler);
+
+  expect(mockUsePause).toHaveBeenLastCalledWith(false);
+  expect(mockUseBack.mock.calls.at(-1)?.[0]('edge_swipe')).toBe(false);
+
+  // While confirmation is pending (`busy === true`, `pending.current === true`), parent swipe is paused and back is consumed.
+  fireEvent.click(screen.getByRole('button', { name: 'revokeDevice' }));
+  expect(mockUsePause).toHaveBeenLastCalledWith(true);
+  expect(mockUseBack.mock.calls.at(-1)?.[1]).toEqual([null, true]);
+  expect(mockUseBack.mock.calls.at(-1)?.[0]('edge_swipe')).toBe(true);
+
+  resolveConfirm(true);
+  await screen.findByRole('button', { name: 'Authenticate' });
+  expect(mockUsePause).toHaveBeenLastCalledWith(true);
+  // Pressing back on auth view clears authTarget instead of dropping to parent Settings.
+  act(() => {
+    expect(mockUseBack.mock.calls.at(-1)?.[0]('edge_swipe')).toBe(true);
+  });
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Authenticate' })).not.toBeInTheDocument());
+  expect(mockUsePause).toHaveBeenLastCalledWith(false);
 });
