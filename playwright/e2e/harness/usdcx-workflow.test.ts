@@ -288,7 +288,7 @@ describe('E2E USDCx workflow', () => {
     for (const [name, phase] of [
       ['Record the CI funds at the start', 'start'],
       ['Record the CI funds at the end', 'end']
-    ]) {
+    ] as const) {
       const step = stepNamed(job, name);
       expect(step).toContain('uses: ./.github/actions/ci-funds-snapshot');
       expect(step).toContain('\n          sources: testnet-usdcx-harness-evm\n');

@@ -214,7 +214,7 @@ describe('E2E USDCx Bridge-IN (live) workflow', () => {
     for (const [name, phase] of [
       ['Record the CI funds at the start', 'start'],
       ['Record the CI funds at the end', 'end']
-    ]) {
+    ] as const) {
       const arcStep = stepNamed(ARC_JOB, name);
       expect(arcStep).toContain('uses: ./.github/actions/ci-funds-snapshot');
       expect(arcStep).toContain(`\n          phase: ${phase}\n`);
