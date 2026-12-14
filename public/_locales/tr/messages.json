@@ -2643,6 +2643,10 @@
     "message": "Varlıklar",
     "englishSource": "Assets"
   },
+  "assetsAndTransfers": {
+    "message": "Varlıklar ve transferler",
+    "englishSource": "Assets & transfers"
+  },
   "tokens": {
     "message": "Token'ları keşfedin",
     "englishSource": "Explore tokens"

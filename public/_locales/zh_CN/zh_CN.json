@@ -544,6 +544,7 @@
   "language": "语言",
   "add": "添加",
   "assets": "资产",
+  "assetsAndTransfers": "资产与转账",
   "tokens": "探索代币",
   "history": "历史",
   "proofGenerationTab": "需要有一个打开的标签页才能高效生成交易证明",

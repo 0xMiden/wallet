@@ -544,6 +544,7 @@
   "language": "Language",
   "add": "Add",
   "assets": "Assets",
+  "assetsAndTransfers": "Assets & transfers",
   "tokens": "Explore tokens",
   "history": "History",
   "proofGenerationTab": "An open tab is required to efficiently generate transaction proofs",

@@ -237,4 +237,16 @@ describe('Card surfaces', () => {
     expect(screen.getByRole('button')).not.toHaveClass('bg-fill');
     expect(screen.getByRole('button')).toHaveClass('active:bg-fill-pressed', 'focus-visible:ring-2');
   });
+
+  it('keeps the chunky shadow and scale transition on pressable chunky cards', () => {
+    render(
+      <CardButton surface="chunky" onClick={() => undefined}>
+        go
+      </CardButton>
+    );
+
+    const button = screen.getByRole('button');
+    expect(button).toHaveClass('shadow-chunky', 'transition-[scale,box-shadow,background-color]');
+    expect(button).not.toHaveClass('transition-colors');
+  });
 });

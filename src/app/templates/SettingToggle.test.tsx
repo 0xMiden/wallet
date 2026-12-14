@@ -84,4 +84,30 @@ describe('SettingToggle', () => {
     fireEvent.click(screen.getByText('Toggle title'));
     expect(onChange).toHaveBeenCalledTimes(1);
   });
+
+  it('places info beside the truncated title without nesting it inside data-slot="title" or flipping the switch', () => {
+    const onChange = jest.fn();
+    const onInfoClick = jest.fn();
+    render(
+      <SettingToggle
+        {...baseProps}
+        onChange={onChange}
+        info={
+          <button type="button" onClick={onInfoClick} data-testid="toggle-info">
+            Info
+          </button>
+        }
+      />
+    );
+
+    const title = screen.getByText('Toggle title');
+    const info = screen.getByTestId('toggle-info');
+    expect(title).toHaveAttribute('data-slot', 'title');
+    expect(title).toHaveClass('truncate');
+    expect(title).not.toContainElement(info);
+
+    fireEvent.click(info);
+    expect(onInfoClick).toHaveBeenCalledTimes(1);
+    expect(onChange).not.toHaveBeenCalled();
+  });
 });

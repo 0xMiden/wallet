@@ -50,6 +50,7 @@ const cardVariants = cva('rounded-2xl text-left', {
       false: ''
     }
   },
+  compoundVariants: [{ surface: 'chunky', pressable: true, class: 'transition-[scale,box-shadow,background-color]' }],
   defaultVariants: { surface: 'fill', padding: 'tile', pressable: false }
 });
 

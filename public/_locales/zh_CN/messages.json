@@ -2643,6 +2643,10 @@
     "message": "资产",
     "englishSource": "Assets"
   },
+  "assetsAndTransfers": {
+    "message": "资产与转账",
+    "englishSource": "Assets & transfers"
+  },
   "tokens": {
     "message": "探索代币",
     "englishSource": "Explore tokens"

@@ -543,6 +543,7 @@
   "language": "Langue",
   "add": "Ajouter",
   "assets": "Actifs",
+  "assetsAndTransfers": "Actifs et transferts",
   "tokens": "Découvrir les jetons",
   "history": "Histoire",
   "proofGenerationTab": "Un onglet ouvert est nécessaire pour générer efficacement des preuves de transaction.",

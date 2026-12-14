@@ -544,6 +544,7 @@
   "language": "언어",
   "add": "추가",
   "assets": "자산",
+  "assetsAndTransfers": "자산 및 이체",
   "tokens": "토큰 살펴보기",
   "history": "역사",
   "proofGenerationTab": "트랜잭션 증명을 효율적으로 생성하려면 열린 탭이 필요합니다.",

@@ -128,6 +128,7 @@ describe('TransactionIcon', () => {
     expect(root(container)).toHaveClass('bg-gray-400');
     expect(root(container)).not.toHaveClass('bg-status-negative');
     expect(getByTestId('v2-icon')).toHaveAttribute('data-name', 'close');
+    expect(getByTestId('v2-icon')).toHaveClass('text-pure-white');
   });
 
   describe('bridge branch', () => {
@@ -151,6 +152,7 @@ describe('TransactionIcon', () => {
       const { getByTestId } = render(<TransactionIcon entry={makeEntry({ txType: 'bridged-send' })} size="lg" />);
 
       expect(getByTestId('v2-icon')).toHaveAttribute('data-size', 'lg');
+      expect(getByTestId('v2-icon')).toHaveClass('text-pure-white');
     });
   });
 

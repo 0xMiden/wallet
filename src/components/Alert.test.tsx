@@ -6,7 +6,9 @@ import { Alert, AlertVariant } from './Alert';
 
 // Mock Icon component
 jest.mock('app/icons/v2', () => ({
-  Icon: ({ name, fill, size }: any) => <span data-testid="icon" data-name={name} data-fill={fill} data-size={size} />,
+  Icon: ({ name, fill, size, style }: any) => (
+    <span data-testid="icon" data-name={name} data-fill={fill} data-size={size} style={style} />
+  ),
   IconName: {
     InformationFill: 'InformationFill',
     WarningFill: 'WarningFill',
@@ -85,7 +87,9 @@ describe('Alert', () => {
       render(<Alert variant={AlertVariant.Info} canDismiss />);
 
       expect(screen.getByRole('button')).toBeInTheDocument();
-      expect(screen.getAllByTestId('icon')).toHaveLength(2); // Alert icon + close icon
+      const icons = screen.getAllByTestId('icon');
+      expect(icons).toHaveLength(2); // Alert icon + close icon
+      expect(icons[1]).toHaveStyle({ color: '#1f2937' });
     });
   });
 

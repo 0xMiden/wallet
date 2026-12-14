@@ -4,7 +4,7 @@ import { act, createEvent, fireEvent, render, screen, waitFor } from '@testing-l
 
 import { handOffSwipeBack } from 'app/layouts/swipe-back-handoff';
 import { easings, pageSlideCovered, pageSlideDim, presets, reducedMotionTransition } from 'lib/animation';
-import { useEdgeSwipeBack } from 'lib/mobile/useEdgeSwipeBack';
+import { _resetEdgeSwipeOwnershipForTest, edgeSwipeOwnsGesture, useEdgeSwipeBack } from 'lib/mobile/useEdgeSwipeBack';
 import { useHideNavbarWhileOpen } from 'lib/mobile/useHideNavbarWhileOpen';
 import { setReturningFromWebview } from 'lib/mobile/webview-state';
 import { HistoryAction } from 'lib/woozie/history';
@@ -732,6 +732,7 @@ describe('useEdgeSwipeBack', () => {
   let animations: { finish: () => void; cancel: jest.Mock }[] = [];
 
   beforeEach(() => {
+    _resetEdgeSwipeOwnershipForTest();
     mockPlatform.ios = true;
     animations = [];
     jest.mocked(handOffSwipeBack).mockClear();
@@ -747,6 +748,7 @@ describe('useEdgeSwipeBack', () => {
   });
 
   afterEach(() => {
+    _resetEdgeSwipeOwnershipForTest();
     mockPlatform.ios = false;
     HTMLElement.prototype.animate = originalAnimate;
   });
@@ -895,6 +897,30 @@ describe('useEdgeSwipeBack', () => {
       drag(content, 100);
       touch('touchCancel', content, 1010, finger(100));
       expect(onBack).not.toHaveBeenCalled();
+    });
+
+    it('releases swipe ownership when a cold-open page unmounts mid-swipe', () => {
+      let now = 1000;
+      const nowSpy = jest.spyOn(performance, 'now').mockImplementation(() => now);
+      try {
+        const onBack = jest.fn();
+        const { unmount } = render(
+          <div data-page-layer="/over">
+            <PageActiveContext.Provider value>
+              <Swipeable onBack={onBack} />
+            </PageActiveContext.Provider>
+          </div>
+        );
+        const content = screen.getByTestId('content');
+        drag(content, 100);
+        expect(edgeSwipeOwnsGesture()).toBe(true);
+        unmount();
+        now += 600;
+        expect(edgeSwipeOwnsGesture()).toBe(false);
+        expect(onBack).not.toHaveBeenCalled();
+      } finally {
+        nowSpy.mockRestore();
+      }
     });
   });
 

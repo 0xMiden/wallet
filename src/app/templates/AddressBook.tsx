@@ -79,7 +79,13 @@ const AddressBook: React.FC = () => {
         )
       }
     >
-      <div className="shrink-0" onFocus={() => setSearching(true)} onBlur={() => setSearching(false)}>
+      <div
+        className="shrink-0"
+        onFocus={() => setSearching(true)}
+        onBlur={e => {
+          if (!e.currentTarget.contains(e.relatedTarget)) setSearching(false);
+        }}
+      >
         <SearchInput
           value={searchQuery}
           onChange={setSearchQuery}

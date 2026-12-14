@@ -544,6 +544,7 @@
   "language": "言語",
   "add": "追加",
   "assets": "資産",
+  "assetsAndTransfers": "資産と送金",
   "tokens": "トークンを探る",
   "history": "沿革",
   "proofGenerationTab": "トランザクションのプルーフを効率的に生成するには、開いているタブが必要です",

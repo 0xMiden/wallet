@@ -921,14 +921,6 @@ body[data-home-band]::before {
     --surface-balance-pill: rgba(0, 0, 0, 0.24);
     /* The balance card's footer: its second tone, a darker well of the card's own color. */
     --surface-balance-footer: rgba(0, 0, 0, 0.2);
-    --surface-balance-glow: radial-gradient(
-      130% 100% at 0% 0%,
-      rgba(255, 255, 255, 0.08) 0%,
-      rgba(255, 255, 255, 0) 45%,
-      rgba(0, 0, 0, 0.18) 100%
-    );
-    /* No drop on the dark page: only the top highlight carries the light. */
-    --ds-shadow-balance: inset 0 1px 0 rgba(255, 255, 255, 0.08);
     /* The balance card's light: a lift at the top-left falling to a shade at the bottom-right, over the
      * card's own color, so it suits every card color. Kept gentle: a brighter corner takes the white
      * label under 4.5:1 on the lighter card colors. */
@@ -1179,6 +1171,14 @@ body[data-home-band]::before {
     --surface-balance-pill: rgba(0, 0, 0, 0.24);
     /* The balance card's footer: its second tone, a darker well of the card's own color. */
     --surface-balance-footer: rgba(0, 0, 0, 0.2);
+    --surface-balance-glow: radial-gradient(
+      130% 100% at 0% 0%,
+      rgba(255, 255, 255, 0.08) 0%,
+      rgba(255, 255, 255, 0) 45%,
+      rgba(0, 0, 0, 0.18) 100%
+    );
+    /* No drop on the dark page: only the top highlight carries the light. */
+    --ds-shadow-balance: inset 0 1px 0 rgba(255, 255, 255, 0.08);
     --surface-balance-positive: #4ade80;
     --surface-balance-handle: #b2b2b2;
 

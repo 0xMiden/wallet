@@ -544,6 +544,7 @@
   "language": "Idioma",
   "add": "Añadir",
   "assets": "Activos",
+  "assetsAndTransfers": "Activos y transferencias",
   "tokens": "Explorar tokens",
   "history": "Historial",
   "proofGenerationTab": "Se necesita una pestaña abierta para generar pruebas de transacción de forma eficiente.",

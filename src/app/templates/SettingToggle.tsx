@@ -23,16 +23,8 @@ interface SettingToggleProps {
  */
 const SettingToggle: FC<SettingToggleProps> = ({ checked, onChange, name, testID, title, info }) => (
   <ListRow
-    title={
-      info ? (
-        <span className="flex min-w-0 items-center gap-0.5">
-          <span className="truncate">{title}</span>
-          {info}
-        </span>
-      ) : (
-        title
-      )
-    }
+    title={title}
+    titleInfo={info}
     htmlFor={name}
     trailing={<ToggleSwitch id={name} checked={checked} onChange={onChange} name={name} testID={testID} />}
   />

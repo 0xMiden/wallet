@@ -91,14 +91,14 @@ const round = (value: number) => Number(value.toFixed(4));
  * close starts where the finger left the sheet. Nothing is left on `translate` once it ends (vaul sets
  * no fill mode, and the sheet unmounts).
  */
-function keyframes(name: string, transition: Spring, closing: boolean): string {
+function keyframes(name: string, transition: Spring): string {
   const sampled = springKeyframeStops(transition, { distance: SHEET_TRAVEL_PX });
   if (!sampled) return '';
   const body = sampled.stops
     .map(({ offset, progress }) => {
-      const factor = round(closing ? progress : 1 - progress);
+      const factor = round(1 - progress);
       const y = `calc(var(--initial-transform, 100%) * ${factor})`;
-      return `  ${round(offset * 100)}% { ${closing ? `translate: 0 ${y}` : `transform: translate3d(0, ${y}, 0)`}; }`;
+      return `  ${round(offset * 100)}% { transform: translate3d(0, ${y}, 0); }`;
     })
     .join('\n');
   return `@keyframes ${name} {\n${body}\n}`;
@@ -117,7 +117,7 @@ const CLOSE_KEYFRAMES = [
 
 /** The open and close keyframes `main.css` points a bottom sheet at. */
 export function sheetKeyframesCss(): string {
-  return [keyframes('miden-sheet-open', springs.sheetOpen, false), CLOSE_KEYFRAMES].join('\n');
+  return [keyframes('miden-sheet-open', springs.sheetOpen), CLOSE_KEYFRAMES].join('\n');
 }
 
 /** Idempotent, so every sheet may call it; the keyframes are global CSS. */

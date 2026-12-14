@@ -2644,6 +2644,10 @@
     "message": "Aktywa",
     "englishSource": "Assets"
   },
+  "assetsAndTransfers": {
+    "message": "Aktywa i transfery",
+    "englishSource": "Assets & transfers"
+  },
   "tokens": {
     "message": "Poznaj tokeny",
     "englishSource": "Explore tokens"

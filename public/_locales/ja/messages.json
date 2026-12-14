@@ -2643,6 +2643,10 @@
     "message": "資産",
     "englishSource": "Assets"
   },
+  "assetsAndTransfers": {
+    "message": "資産と送金",
+    "englishSource": "Assets & transfers"
+  },
   "tokens": {
     "message": "トークンを探る",
     "englishSource": "Explore tokens"

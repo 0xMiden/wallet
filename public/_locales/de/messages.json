@@ -2644,6 +2644,10 @@
     "message": "Vermögenswerte",
     "englishSource": "Assets"
   },
+  "assetsAndTransfers": {
+    "message": "Vermögenswerte & Überweisungen",
+    "englishSource": "Assets & transfers"
+  },
   "tokens": {
     "message": "Token entdecken",
     "englishSource": "Explore tokens"

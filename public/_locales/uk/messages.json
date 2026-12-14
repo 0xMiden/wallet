@@ -2643,6 +2643,10 @@
     "message": "Активи",
     "englishSource": "Assets"
   },
+  "assetsAndTransfers": {
+    "message": "Активи та перекази",
+    "englishSource": "Assets & transfers"
+  },
   "tokens": {
     "message": "Дізнайтеся більше про токени",
     "englishSource": "Explore tokens"

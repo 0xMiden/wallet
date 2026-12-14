@@ -1903,7 +1903,7 @@ export const ReviewTransaction: React.FC = () => {
             }
           />
 
-          <DetailCard face="heading" className="tx-stage-list mt-6">
+          <DetailCard face="heading" className="mt-6" listClassName="tx-stage-list">
             {/* The full address, never truncated: this is the last look before funds move. Right-aligned
               like the other rows, small enough to sit on one line; the short label drops the label column's
               minimum width to leave it room, and it wraps rather than overflow. A first-time recipient

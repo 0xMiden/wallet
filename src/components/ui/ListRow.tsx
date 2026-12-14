@@ -13,6 +13,8 @@ import { SelectionCheck } from './SelectionCheck';
 
 interface ListRowBaseProps {
   title: React.ReactNode;
+  /** Optional inline affordance (such as an `(i)` InfoHint) placed beside the truncated title without clipping its hit target. */
+  titleInfo?: React.ReactNode;
   /** A 64px choice row: neutral inset dividers and a flow-tinted selected surface. */
   variant?: 'default' | 'choice';
   /** 13px `muted` line under the title. A row with one is 64px tall, 56px without. */
@@ -151,6 +153,7 @@ export type ListRowProps = ListRowBaseProps & ({ disabled?: undefined } | { disa
 export const ListRow = React.forwardRef<HTMLButtonElement, ListRowProps>(function ListRow(
   {
     title,
+    titleInfo,
     variant = 'default',
     subtitle,
     avatar,
@@ -200,6 +203,12 @@ export const ListRow = React.forwardRef<HTMLButtonElement, ListRowProps>(functio
     className
   );
 
+  const titleNode = (
+    <span data-slot="title" className="truncate text-row-title text-ink">
+      {title}
+    </span>
+  );
+
   const content = (
     <>
       <UnreadDot unread={Boolean(unread)} label={unreadLabel ?? ''} data-testid="list-row-unread" />
@@ -220,9 +229,14 @@ export const ListRow = React.forwardRef<HTMLButtonElement, ListRowProps>(functio
         )
       )}
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span data-slot="title" className="truncate text-row-title text-ink">
-          {title}
-        </span>
+        {titleInfo !== undefined ? (
+          <span className="flex min-w-0 items-center gap-0.5">
+            {titleNode}
+            {titleInfo}
+          </span>
+        ) : (
+          titleNode
+        )}
         {subtitle && <span className="truncate text-caption text-muted">{subtitle}</span>}
       </span>
       {value !== undefined && <span className="shrink-0 text-body-sm text-muted">{value}</span>}

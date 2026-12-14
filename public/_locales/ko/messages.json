@@ -2643,6 +2643,10 @@
     "message": "자산",
     "englishSource": "Assets"
   },
+  "assetsAndTransfers": {
+    "message": "자산 및 이체",
+    "englishSource": "Assets & transfers"
+  },
   "tokens": {
     "message": "토큰 살펴보기",
     "englishSource": "Explore tokens"

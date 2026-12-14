@@ -547,7 +547,7 @@ export const MidenNameClaim: FC = () => {
           <AvailabilityLine state={quoteState} />
 
           {shownQuote && (
-            <DetailCard className="*:*:first:font-semibold">
+            <DetailCard listClassName="[&_[data-slot=label]]:font-semibold">
               <DetailRow
                 label={t('midenNamePrice', {
                   length:

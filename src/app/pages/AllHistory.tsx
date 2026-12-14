@@ -18,7 +18,7 @@ import { SegmentedControl, SegmentedControlItem } from 'components/ui/SegmentedC
 import { useAccount } from 'lib/miden/front';
 import { useMidenContext } from 'lib/miden/front/client';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
-import { useEdgeSwipeBack } from 'lib/mobile/useEdgeSwipeBack';
+import { edgeSwipeOwnsGesture, useEdgeSwipeBack } from 'lib/mobile/useEdgeSwipeBack';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
 import { setActivityView, useActivityView } from 'lib/settings/activity-view';
 import type { ActivityView } from 'lib/settings/constants';
@@ -183,6 +183,7 @@ const AllHistory: FC<AllHistoryProps> = ({ programId }) => {
         return true;
       }
       if (source === 'edge_swipe' && !command && !selectIsLocked(useWalletStore.getState())) {
+        if (edgeSwipeOwnsGesture()) return true;
         handleBack(source);
         return true;
       }

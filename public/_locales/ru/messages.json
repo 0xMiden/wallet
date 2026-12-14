@@ -2645,6 +2645,10 @@
     "message": "Активы",
     "englishSource": "Assets"
   },
+  "assetsAndTransfers": {
+    "message": "Активы и переводы",
+    "englishSource": "Assets & transfers"
+  },
   "tokens": {
     "message": "Узнать о токенах",
     "englishSource": "Explore tokens"

@@ -2644,6 +2644,10 @@
     "message": "Actifs",
     "englishSource": "Assets"
   },
+  "assetsAndTransfers": {
+    "message": "Actifs et transferts",
+    "englishSource": "Assets & transfers"
+  },
   "tokens": {
     "message": "Découvrir les jetons",
     "englishSource": "Explore tokens"

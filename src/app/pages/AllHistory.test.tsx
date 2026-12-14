@@ -218,8 +218,10 @@ jest.mock('lib/mobile/useMobileBackHandler', () => ({
   }
 }));
 
+const mockEdgeSwipeOwnsGesture = { value: false };
 const mockEdgeSwipeBack = jest.fn<void, [() => void, boolean?]>();
 jest.mock('lib/mobile/useEdgeSwipeBack', () => ({
+  edgeSwipeOwnsGesture: () => mockEdgeSwipeOwnsGesture.value,
   useEdgeSwipeBack: (...args: [() => void, boolean?]) => mockEdgeSwipeBack(...args)
 }));
 
@@ -1135,6 +1137,11 @@ describe('AllHistory — opened at a filter', () => {
     jest.clearAllMocks();
     mockHistoryPosition.value = 1;
     const { unmount: unmountNativePushed } = render(<AllHistory />);
+    mockEdgeSwipeOwnsGesture.value = true;
+    expect(mockBackHandler.fn?.('edge_swipe')).toBe(true);
+    expect(goBack).not.toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
+    mockEdgeSwipeOwnsGesture.value = false;
     expect(mockBackHandler.fn?.('edge_swipe')).toBe(true);
     expect(goBack).toHaveBeenCalledWith('edge_swipe');
 

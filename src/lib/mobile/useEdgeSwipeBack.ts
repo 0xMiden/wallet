@@ -161,7 +161,7 @@ export function useEdgeSwipeBack(onBack: () => void, enabled = true): void {
         settling.length > 0
       ) {
         // A second finger mid-drag would make the page jump to it: keep following the first.
-        if (!layers) reset();
+        if (axis !== 'x') reset();
         return;
       }
       start = { id: touch.identifier, x: touch.clientX, y: touch.clientY, target: event.target };
@@ -286,7 +286,7 @@ export function useEdgeSwipeBack(onBack: () => void, enabled = true): void {
     document.addEventListener('touchcancel', onTouchEnd, { passive: true });
     return () => {
       disposed = true;
-      if (layers || settlingLayers) releaseSwipe();
+      if (axis === 'x' || settlingLayers) releaseSwipe();
       const held = layers ?? settlingLayers;
       settling.forEach(animation => animation.cancel());
       if (held) restoreStyles(held);
