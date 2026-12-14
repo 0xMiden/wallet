@@ -19,6 +19,7 @@ import {
 } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
+import { isMobile } from 'lib/platform';
 import { PREDICTIONS_MIN_ORDER_NOTIONAL_USD } from 'lib/predictions/config';
 import { classifyPredictionsError } from 'lib/predictions/errors';
 import {
@@ -506,10 +507,6 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
 
   const activeSideLabel =
     outcome?.sideSpecs[side]?.shortLabel || (side === 0 ? t('predictionsYes') : t('predictionsNo'));
-  const confirmLabel =
-    action === 'buy'
-      ? t('predictionsSwipeToBuy', { side: activeSideLabel })
-      : t('predictionsSwipeToSell', { side: activeSideLabel });
   const cashAvailableText = formatUsdDisplay(spotUsdcBalance, { rounding: 'down' });
   const availableSharesText =
     availableShares === 1
@@ -542,14 +539,34 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
       commandTitle={t('predictionsOrderTitle')}
       onBack={handleBack}
       footer={
-        <SwipeToConfirm
-          accent="predictions"
-          label={confirmLabel}
-          disabled={!canSubmit}
-          loading={submitting}
-          onConfirm={() => void handleSubmit()}
-          data-testid="predictions-order-submit"
-        />
+        isMobile() ? (
+          <SwipeToConfirm
+            accent="predictions"
+            label={
+              action === 'buy'
+                ? t('predictionsSwipeToBuy', { side: activeSideLabel })
+                : t('predictionsSwipeToSell', { side: activeSideLabel })
+            }
+            disabled={!canSubmit}
+            loading={submitting}
+            onConfirm={() => void handleSubmit()}
+            data-testid="predictions-order-submit"
+          />
+        ) : (
+          <Button
+            accent="predictions"
+            title={
+              action === 'buy'
+                ? t('predictionsBuySide', { side: activeSideLabel })
+                : t('predictionsSellSide', { side: activeSideLabel })
+            }
+            isLoading={submitting}
+            disabled={!canSubmit}
+            className="w-full max-w-none"
+            data-testid="predictions-order-submit"
+            onClick={() => void handleSubmit()}
+          />
+        )
       }
     >
       {outcome && (

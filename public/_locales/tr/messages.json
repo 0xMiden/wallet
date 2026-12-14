@@ -11577,6 +11577,10 @@
       }
     }
   },
+  "depositFlowShowAddress": {
+    "message": "Para yatırma adresini göster",
+    "englishSource": "Show deposit address"
+  },
   "depositFlowSlideToShowAddress": {
     "message": "Para yatırma adresini göstermek için kaydırın",
     "englishSource": "Slide to show deposit address"
@@ -13677,6 +13681,15 @@
     "message": "Daha fazla al",
     "englishSource": "Buy more"
   },
+  "predictionsBuySide": {
+    "message": "$side$ al",
+    "englishSource": "Buy $side$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      }
+    }
+  },
   "predictionsCancelOrder": {
     "message": "İptal",
     "englishSource": "Cancel"
@@ -14373,6 +14386,15 @@
   "predictionsSellCloseCta": {
     "message": "Pozisyonu sat",
     "englishSource": "Sell position"
+  },
+  "predictionsSellSide": {
+    "message": "$side$ sat",
+    "englishSource": "Sell $side$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      }
+    }
   },
   "predictionsSettledAtLabel": {
     "message": "Sonuçlandı",
