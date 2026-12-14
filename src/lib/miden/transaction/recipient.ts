@@ -1,10 +1,34 @@
-import { canonicalWalletAccountId } from 'lib/miden/sdk/helpers';
+import { canonicalWalletAccountId, sameWalletAccountId } from 'lib/miden/sdk/helpers';
 import { normalizeNearIntentsAddress } from 'lib/one-click/address';
+import type { WalletAccount, WalletContact } from 'lib/shared/types';
 import { detectAddressChain } from 'utils/miden';
 
 import { canSupplyRecipientEvidence, type ITransaction, storedSendRecipientAddress } from '../db/types';
 
 export { normalizeMidenAddress } from 'lib/miden/sdk/normalize-miden-address';
+
+export function accountContactsFrom(accounts: readonly WalletAccount[]): WalletContact[] {
+  return accounts.map(acc => ({
+    address: acc.publicKey,
+    name: acc.name,
+    accountInWallet: true,
+    isPublic: acc.isPublic
+  }));
+}
+
+export function filterWalletContacts(
+  settingContacts: readonly WalletContact[],
+  accounts: readonly WalletAccount[]
+): { filteredSettingContacts: WalletContact[]; allContacts: WalletContact[] } {
+  const accountContacts = accountContactsFrom(accounts);
+  const filteredSettingContacts = settingContacts.filter(
+    contact => !accountContacts.some(intersection => sameWalletAccountId(contact.address, intersection.address))
+  );
+  return {
+    filteredSettingContacts,
+    allContacts: [...filteredSettingContacts, ...accountContacts]
+  };
+}
 
 export function recipientKey(address: string): string {
   const trimmed = address.trim();

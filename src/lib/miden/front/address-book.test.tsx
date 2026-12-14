@@ -149,48 +149,163 @@ describe('useContacts', () => {
     expect(mockUpdateSettings).toHaveBeenCalledTimes(2);
   });
 
-  it('awaits SDK WASM readiness in addContact and refreshes getContact when WASM initializes', async () => {
+  const withWasmSpy = async (
+    map: Record<string, string>,
+    fn: (ctx: {
+      setReady: (v: boolean) => void;
+      readySpy: jest.SpyInstance;
+      bech32Spy: jest.SpyInstance;
+    }) => Promise<void>
+  ) => {
     const sdk = require('@miden-sdk/miden-sdk/lazy');
     const { _resetCanonicalWalletAccountIdsForTest } = require('lib/miden/sdk/helpers');
-    const bech32 = 'mtst1apfjwvs5f8mey5f6a6s5llnhp533fe5p';
-    const bech32Alias = 'mtst1apfjwvs5f8mey5f6a6s5llnhp533fe5q';
-    const canonicalHex = '0x000000000000000000000000000001';
-    const stored = { name: 'Alice', address: bech32 };
-
-    let wasmReady = false;
-    let resolveReady: (() => void) | undefined;
-    const readyPromise = new Promise<void>(resolve => {
-      resolveReady = resolve;
-    });
-    const fromBech32Spy = jest.spyOn(sdk.Address, 'fromBech32').mockImplementation(((address: string) => {
-      if (!wasmReady) throw new Error('WASM not ready');
-      if (address === bech32 || address === bech32Alias) return { accountId: () => ({ toString: () => canonicalHex }) };
-      throw new Error(`unexpected bech32: ${address}`);
+    let ready = false;
+    const bech32Spy = jest.spyOn(sdk.Address, 'fromBech32').mockImplementation(((a: string) => {
+      if (!ready) throw new Error('WASM not ready');
+      if (a in map) return { accountId: () => ({ toString: () => map[a] }) };
+      throw new Error(`unexpected bech32: ${a}`);
     }) as never);
-    const readySpy = jest.spyOn(sdk.MidenClient, 'ready').mockImplementation(() => readyPromise);
-
-    mockUseFilteredContacts.mockReturnValue({ contacts: [stored], allContacts: [stored] });
+    const readySpy = jest.spyOn(sdk.MidenClient, 'ready');
     try {
       _resetCanonicalWalletAccountIdsForTest();
-      const { result } = renderHook(() => useContacts());
-      expect(result.current.getContact(bech32Alias)).toBeNull();
+      await fn({ setReady: v => (ready = v), readySpy, bech32Spy });
+    } finally {
+      bech32Spy.mockRestore();
+      readySpy.mockRestore();
+      _resetCanonicalWalletAccountIdsForTest();
+    }
+  };
 
+  it('awaits SDK WASM readiness in addContact and refreshes getContact when WASM initializes', async () => {
+    const b32 = 'mtst1apfjwvs5f8mey5f6a6s5llnhp533fe5p';
+    const alias = 'mtst1apfjwvs5f8mey5f6a6s5llnhp533fe5q';
+    const hex = '0x000000000000000000000000000001';
+    const stored = { name: 'Alice', address: b32 };
+    await withWasmSpy({ [b32]: hex, [alias]: hex }, async ({ setReady, readySpy }) => {
+      let resolveReady!: () => void;
+      const readyPromise = new Promise<void>(r => {
+        resolveReady = r;
+      });
+      readySpy.mockImplementation(() => readyPromise);
+      mockUseFilteredContacts.mockReturnValue({ contacts: [stored], allContacts: [stored] });
+      const { result } = renderHook(() => useContacts());
+      expect(result.current.getContact(alias)).toBeNull();
       await act(async () => {
-        wasmReady = true;
-        resolveReady!();
+        setReady(true);
+        resolveReady();
         await readyPromise;
       });
-      await waitFor(() => expect(result.current.getContact(bech32Alias)).toEqual(stored));
-
-      await expect(result.current.addContact({ name: 'DupAlias', address: bech32Alias } as any)).rejects.toThrow(
+      await waitFor(() => expect(result.current.getContact(alias)).toEqual(stored));
+      await expect(result.current.addContact({ name: 'DupAlias', address: alias } as any)).rejects.toThrow(
         'contactWithTheSameAddressAlreadyExists'
       );
       expect(readySpy).toHaveBeenCalled();
       expect(mockUpdateSettings).not.toHaveBeenCalled();
-    } finally {
-      fromBech32Spy.mockRestore();
-      readySpy.mockRestore();
-      _resetCanonicalWalletAccountIdsForTest();
-    }
+    });
+  });
+
+  it('reads latest contacts/allContacts after awaiting WASM readiness, strips owned aliases, trims addresses, and matches trimmed remove/update', async () => {
+    const alice = { name: 'Alice', address: 'addr-a' };
+    const carol = { name: 'Carol', address: 'addr-c' };
+    const ownedB32 = 'mtst1apfjwvs5f8mey5f6a6s5llnhp533fe5p_qr7';
+    const ownedHex = '0x000000000000000000000000000001';
+    const ownedAccount = { name: 'Main', address: ownedB32, accountInWallet: true };
+    const staleAlias = { name: 'SelfHex', address: ownedHex };
+    await withWasmSpy({ mtst1apfjwvs5f8mey5f6a6s5llnhp533fe5p: ownedHex }, async ({ setReady, readySpy }) => {
+      let resolveReady!: () => void;
+      const readyPromise = new Promise<void>(r => {
+        resolveReady = r;
+      });
+      readySpy.mockImplementation(() => readyPromise);
+      mockUseFilteredContacts.mockReturnValue({
+        contacts: [alice, staleAlias],
+        allContacts: [alice, staleAlias, ownedAccount]
+      });
+      const { result, rerender } = renderHook(() => useContacts());
+
+      let pendingAdd!: Promise<void>;
+      act(() => {
+        pendingAdd = result.current.addContact({ name: 'Bob', address: '  addr-b  ' } as any);
+      });
+      mockUseFilteredContacts.mockReturnValue({
+        contacts: [alice, staleAlias, carol],
+        allContacts: [alice, staleAlias, carol, ownedAccount]
+      });
+      rerender();
+      await act(async () => {
+        setReady(true);
+        resolveReady();
+        await pendingAdd;
+      });
+      expect(mockUpdateSettings).toHaveBeenCalledWith({ contacts: [{ name: 'Bob', address: 'addr-b' }, alice, carol] });
+
+      mockUpdateSettings.mockClear();
+      let resolveDup!: () => void;
+      readySpy.mockImplementation(
+        () =>
+          new Promise<void>(r => {
+            resolveDup = r;
+          })
+      );
+      mockUseFilteredContacts.mockReturnValue({ contacts: [alice], allContacts: [alice, ownedAccount] });
+      rerender();
+      let dupAdd!: Promise<void>;
+      act(() => {
+        dupAdd = result.current.addContact({ name: 'Dave', address: 'addr-d' } as any);
+      });
+      mockUseFilteredContacts.mockReturnValue({
+        contacts: [{ name: 'Dave', address: 'addr-d' }, alice],
+        allContacts: [{ name: 'Dave', address: 'addr-d' }, alice, ownedAccount]
+      });
+      rerender();
+      resolveDup();
+      await expect(dupAdd).rejects.toThrow('contactWithTheSameAddressAlreadyExists');
+      expect(mockUpdateSettings).not.toHaveBeenCalled();
+      readySpy.mockResolvedValue(undefined);
+
+      mockUseFilteredContacts.mockReturnValue({ contacts: [alice], allContacts: [alice] });
+      rerender();
+      const { updateContact: staleUpdate, removeContact: staleRemove } = result.current;
+      mockUseFilteredContacts.mockReturnValue({ contacts: [alice, carol], allContacts: [alice, carol] });
+      rerender();
+      await act(async () => {
+        await staleUpdate(' addr-a ', { name: 'Alice2' });
+      });
+      expect(mockUpdateSettings).toHaveBeenLastCalledWith({ contacts: [{ name: 'Alice2', address: 'addr-a' }, carol] });
+      await act(async () => {
+        await staleRemove(' addr-c ');
+      });
+      expect(mockUpdateSettings).toHaveBeenLastCalledWith({ contacts: [{ name: 'Alice2', address: 'addr-a' }] });
+
+      mockUpdateSettings.mockRejectedValueOnce(new Error('save failed'));
+      await expect(result.current.addContact({ name: 'Eve', address: 'addr-e' } as any)).rejects.toThrow('save failed');
+      mockUpdateSettings.mockResolvedValueOnce(undefined);
+      await act(async () => {
+        await result.current.addContact({ name: 'Eve', address: 'addr-e' } as any);
+      });
+      expect(mockUpdateSettings).toHaveBeenLastCalledWith({
+        contacts: [
+          { name: 'Eve', address: 'addr-e' },
+          { name: 'Alice2', address: 'addr-a' }
+        ]
+      });
+
+      const { useWalletStore } = require('lib/store');
+      const storeContact = { name: 'StoreOnly', address: 'addr-store' };
+      useWalletStore.setState({
+        settings: { contacts: [alice, storeContact] },
+        accounts: [{ publicKey: ownedB32, name: 'Main', isPublic: true }]
+      });
+      try {
+        await act(async () => {
+          await result.current.addContact({ name: 'Frank', address: 'addr-f' } as any);
+        });
+        expect(mockUpdateSettings).toHaveBeenLastCalledWith({
+          contacts: [{ name: 'Frank', address: 'addr-f' }, alice, storeContact]
+        });
+      } finally {
+        useWalletStore.setState({ settings: null, accounts: [] });
+      }
+    });
   });
 });

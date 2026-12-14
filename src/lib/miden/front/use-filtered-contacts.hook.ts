@@ -1,20 +1,12 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 
-import { sameWalletAccountId } from 'lib/miden/sdk/helpers';
-import type { WalletAccount, WalletContact } from 'lib/shared/types';
+import { accountContactsFrom, filterWalletContacts } from 'lib/miden/transaction/recipient';
+import type { WalletContact } from 'lib/shared/types';
+import { useWalletStore } from 'lib/store';
 
 import { useMidenContext } from './client';
 import { useAllAccounts, useSettings } from './ready';
 import { useSdkWasmReady } from './use-sdk-wasm-ready';
-
-function accountContactsFrom(accounts: readonly WalletAccount[]): WalletContact[] {
-  return accounts.map(acc => ({
-    address: acc.publicKey,
-    name: acc.name,
-    accountInWallet: true,
-    isPublic: acc.isPublic
-  }));
-}
 
 /** Saved contacts, then own accounts. Activity reads names here and never writes settings. */
 export function useActivityContacts(): WalletContact[] {
@@ -31,23 +23,27 @@ export function useFilteredContacts() {
 
   const accounts = useAllAccounts();
   const wasmReady = useSdkWasmReady();
-  const accountContacts = useMemo(() => accountContactsFrom(accounts), [accounts]);
 
   const { filteredSettingContacts, allContacts } = useMemo(() => {
     void wasmReady;
-    const filteredSettingContacts = settingContacts.filter(
-      contact => !accountContacts.some(intersection => sameWalletAccountId(contact.address, intersection.address))
-    );
+    return filterWalletContacts(settingContacts, accounts);
+  }, [settingContacts, accounts, wasmReady]);
 
-    if (filteredSettingContacts.length !== settingContacts.length) {
-      updateSettings({ contacts: filteredSettingContacts });
+  useEffect(() => {
+    const store = useWalletStore.getState();
+    if (store.settings) {
+      const liveContacts = store.settings.contacts ?? [];
+      const { filteredSettingContacts: liveFiltered } = filterWalletContacts(liveContacts, store.accounts);
+      if (liveFiltered.length !== liveContacts.length) {
+        void Promise.resolve(updateSettings({ contacts: liveFiltered })).catch(() => undefined);
+      }
+      return;
     }
 
-    return {
-      filteredSettingContacts,
-      allContacts: [...filteredSettingContacts, ...accountContacts]
-    };
-  }, [settingContacts, accountContacts, updateSettings, wasmReady]);
+    if (filteredSettingContacts.length !== settingContacts.length) {
+      void Promise.resolve(updateSettings({ contacts: filteredSettingContacts })).catch(() => undefined);
+    }
+  }, [filteredSettingContacts, settingContacts.length, updateSettings]);
 
   return { contacts: filteredSettingContacts, allContacts };
 }

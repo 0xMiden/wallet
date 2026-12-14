@@ -84,45 +84,64 @@ describe('useFilteredContacts', () => {
   it('recomputes hex vs bech32 owned-account deduplication once SDK WASM becomes ready', async () => {
     const sdk = require('@miden-sdk/miden-sdk/lazy');
     const { _resetCanonicalWalletAccountIdsForTest } = require('lib/miden/sdk/helpers');
-    const ownedBech32 = 'mtst1apfjwvs5f8mey5f6a6s5llnhp533fe5p_qr7';
     const ownedBase = 'mtst1apfjwvs5f8mey5f6a6s5llnhp533fe5p';
     const ownedHex = '0x000000000000000000000000000001';
-
     let wasmReady = false;
-    let resolveReady: (() => void) | undefined;
-    const readyPromise = new Promise<void>(resolve => {
-      resolveReady = resolve;
+    let resolveReady!: () => void;
+    const readyPromise = new Promise<void>(r => {
+      resolveReady = r;
     });
-
-    const fromBech32Spy = jest.spyOn(sdk.Address, 'fromBech32').mockImplementation(((address: string) => {
+    const fromBech32Spy = jest.spyOn(sdk.Address, 'fromBech32').mockImplementation(((a: string) => {
       if (!wasmReady) throw new Error('WASM not ready');
-      if (address === ownedBase) return { accountId: () => ({ toString: () => ownedHex }) };
-      throw new Error(`unexpected bech32: ${address}`);
+      if (a === ownedBase) return { accountId: () => ({ toString: () => ownedHex }) };
+      throw new Error(`unexpected bech32: ${a}`);
     }) as never);
     const readySpy = jest.spyOn(sdk.MidenClient, 'ready').mockImplementation(() => readyPromise);
-
     try {
       _resetCanonicalWalletAccountIdsForTest();
-      mockUseSettings.mockReturnValue({
-        contacts: [{ name: 'Owned Hex', address: ownedHex }]
-      });
-      mockUseAllAccounts.mockReturnValue([{ publicKey: ownedBech32, name: 'Account 1', isPublic: true }]);
-
+      mockUseSettings.mockReturnValue({ contacts: [{ name: 'Owned Hex', address: ownedHex }] });
+      mockUseAllAccounts.mockReturnValue([{ publicKey: `${ownedBase}_qr7`, name: 'Account 1', isPublic: true }]);
       const { result } = renderHook(() => useFilteredContacts());
       expect(result.current.contacts).toEqual([{ name: 'Owned Hex', address: ownedHex }]);
-
       await act(async () => {
         wasmReady = true;
-        resolveReady!();
+        resolveReady();
         await readyPromise;
       });
-
       await waitFor(() => expect(result.current.contacts).toEqual([]));
       expect(mockUpdateSettings).toHaveBeenCalledWith({ contacts: [] });
     } finally {
       fromBech32Spy.mockRestore();
       readySpy.mockRestore();
       _resetCanonicalWalletAccountIdsForTest();
+    }
+  });
+
+  it('reads live store contacts in effect without clobbering concurrent writes and handles rejected updateSettings', async () => {
+    const { useWalletStore } = require('lib/store');
+    const acc = { publicKey: 'acc-1', name: 'Account 1', isPublic: true };
+    const concurrent = { name: 'Concurrent', address: 'addr-concurrent' };
+    const staleAndSelf = [
+      { name: 'Alice', address: 'addr-a' },
+      { name: 'Self', address: 'acc-1' }
+    ];
+    mockUpdateSettings.mockRejectedValueOnce(new Error('ipc failed'));
+    mockUseSettings.mockReturnValue({ contacts: staleAndSelf });
+    mockUseAllAccounts.mockReturnValue([acc]);
+    useWalletStore.setState({ settings: { contacts: [concurrent] }, accounts: [acc] });
+    try {
+      renderHook(() => useFilteredContacts());
+      await act(async () => undefined);
+      expect(mockUpdateSettings).not.toHaveBeenCalled();
+
+      const withSelf = [concurrent, { name: 'Self', address: 'acc-1' }];
+      useWalletStore.setState({ settings: { contacts: withSelf } });
+      mockUseSettings.mockReturnValue({ contacts: withSelf });
+      renderHook(() => useFilteredContacts());
+      await act(async () => undefined);
+      expect(mockUpdateSettings).toHaveBeenCalledWith({ contacts: [concurrent] });
+    } finally {
+      useWalletStore.setState({ settings: null, accounts: [] });
     }
   });
 });
