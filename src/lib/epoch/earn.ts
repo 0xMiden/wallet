@@ -505,8 +505,6 @@ export interface OpenEarnPositionArgs {
   beforeCommit?: () => void;
   /** Fired once Dexie `Repo.transactions.add` finishes before transaction completion settles. */
   onRowCommitting?: () => void;
-  /** Fired once if `onRowCommitting` locked a commit that later failed before `onRowCreated`. */
-  onRowCommitFailed?: () => void;
   /** Fired once the `earn-deposit` row is created (mid-solve, before it proves + submits). */
   onRowCreated?: (txId: string) => void;
   spendingLimitAuthorization?: SpendingLimitAuthorization;
@@ -587,10 +585,7 @@ export async function openEarnPosition(args: OpenEarnPositionArgs): Promise<{ tx
     signal?.removeEventListener('abort', onParentAbort);
   };
   const unlockFailedCommit = () => {
-    if (preRowLocked) {
-      preRowLocked = false;
-      args.onRowCommitFailed?.();
-    }
+    preRowLocked = false;
     if (signal?.aborted) {
       preRowController?.abort(signal.reason);
     }
@@ -643,14 +638,7 @@ export async function openEarnPosition(args: OpenEarnPositionArgs): Promise<{ tx
           chainId: market.chainId,
           allocatorUrl,
           deps: args.deps,
-          beforeCommit: () => {
-            preRowLocked = false;
-            if (signal?.aborted) {
-              preRowController?.abort(signal.reason);
-              throwIfAborted(preRowSignal);
-            }
-            args.beforeCommit?.();
-          },
+          beforeCommit: args.beforeCommit,
           onRowCommitting: () => {
             preRowLocked = true;
             args.onRowCommitting?.();
@@ -672,9 +660,6 @@ export async function openEarnPosition(args: OpenEarnPositionArgs): Promise<{ tx
       } finally {
         if (!earnTxId) {
           unlockFailedCommit();
-          if (signal?.aborted) {
-            noteError = toAbortError(preRowSignal);
-          }
         }
       }
     }

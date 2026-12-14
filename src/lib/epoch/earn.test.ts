@@ -1518,7 +1518,6 @@ describe('openEarnPosition guards', () => {
       // C-3: signal aborted after onRowCommitting while DB commit succeeds preserves onRowCreated & persistIntentNonce without aborting solveIntent.
       const commitLockAbort = new AbortController();
       const onRowCommittingMock = jest.fn();
-      const onRowCommitFailedUnused = jest.fn();
       const beforeCommitMock = jest.fn();
       mockCreateEarnP2IDENote.mockImplementationOnce(async noteArgs => {
         noteArgs.beforeCommit?.();
@@ -1542,15 +1541,13 @@ describe('openEarnPosition guards', () => {
         openEarnPosition({
           ...baseArgs({
             beforeCommit: beforeCommitMock,
-            onRowCommitting: onRowCommittingMock,
-            onRowCommitFailed: onRowCommitFailedUnused
+            onRowCommitting: onRowCommittingMock
           }),
           signal: commitLockAbort.signal
         })
       ).resolves.toEqual({ txId: 'tx-commit-handoff' });
       expect(beforeCommitMock).toHaveBeenCalledTimes(1);
       expect(onRowCommittingMock).toHaveBeenCalledTimes(1);
-      expect(onRowCommitFailedUnused).not.toHaveBeenCalled();
       expect(mockUpdateStatus).toHaveBeenCalledWith('tx-commit-handoff', 'pending', {
         intentNonce: 'nonce-commit-handoff'
       });
@@ -1558,7 +1555,6 @@ describe('openEarnPosition guards', () => {
       // Verify preRowSignal itself stays un-aborted during onRowCommitting abort, and aborts cleanly via unlockFailedCommit if DB commit returns { success: false }.
       mockCreateEarnP2IDENote.mockClear();
       const failCommitAbort = new AbortController();
-      const onRowCommitFailedSpy = jest.fn();
       mockCreateEarnP2IDENote.mockImplementationOnce(async noteArgs => {
         noteArgs.onRowCommitting?.();
         failCommitAbort.abort();
@@ -1576,15 +1572,13 @@ describe('openEarnPosition guards', () => {
       } as never);
       await expect(
         openEarnPosition({
-          ...baseArgs({ onRowCommitFailed: onRowCommitFailedSpy }),
+          ...baseArgs(),
           signal: failCommitAbort.signal
         })
       ).rejects.toMatchObject({ name: 'AbortError' });
-      expect(onRowCommitFailedSpy).toHaveBeenCalledTimes(1);
       expect(mockCreateEarnP2IDENote).toHaveBeenCalledTimes(1);
 
-      // Post-onRowCommitting rejection calls onRowCommitFailed once and propagates non-abort error when signal is not aborted.
-      const onRowCommitNonAbortSpy = jest.fn();
+      // Post-onRowCommitting rejection propagates non-abort error when signal is not aborted.
       mockCreateEarnP2IDENote.mockImplementationOnce(async noteArgs => {
         noteArgs.onRowCommitting?.();
         throw new Error('db write err');
@@ -1597,16 +1591,10 @@ describe('openEarnPosition guards', () => {
           return { nonce: 'unused' };
         })
       } as never);
-      await expect(
-        openEarnPosition({
-          ...baseArgs({ onRowCommitFailed: onRowCommitNonAbortSpy })
-        })
-      ).rejects.toThrow('db write err');
-      expect(onRowCommitNonAbortSpy).toHaveBeenCalledTimes(1);
+      await expect(openEarnPosition(baseArgs())).rejects.toThrow('db write err');
 
-      // Post-onRowCommitting rejection calls onRowCommitFailed once and rejects AbortError when signal aborted.
+      // Post-onRowCommitting rejection rejects AbortError when signal aborted.
       const rejectCommitAbort = new AbortController();
-      const onRowCommitRejectSpy = jest.fn();
       mockCreateEarnP2IDENote.mockImplementationOnce(async noteArgs => {
         noteArgs.onRowCommitting?.();
         rejectCommitAbort.abort();
@@ -1622,11 +1610,10 @@ describe('openEarnPosition guards', () => {
       } as never);
       await expect(
         openEarnPosition({
-          ...baseArgs({ onRowCommitFailed: onRowCommitRejectSpy }),
+          ...baseArgs(),
           signal: rejectCommitAbort.signal
         })
       ).rejects.toMatchObject({ name: 'AbortError' });
-      expect(onRowCommitRejectSpy).toHaveBeenCalledTimes(1);
     });
   });
 });

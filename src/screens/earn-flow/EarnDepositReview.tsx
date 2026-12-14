@@ -38,6 +38,7 @@ import {
   spendingLimitAssessmentFromError
 } from 'lib/miden/spending-limits/types';
 import { normalizedFaucetId } from 'lib/miden/swap/faucet-ids';
+import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
 import { throwIfAborted } from 'lib/shared/abort';
 import { useWalletStore } from 'lib/store';
 import { classifyError } from 'lib/telemetry';
@@ -208,8 +209,6 @@ interface ReviewAttempt {
   controller: AbortController;
   rowCommitting: boolean;
   rowCommitted: boolean;
-  cancelPending: boolean;
-  backPending: boolean;
 }
 
 type ChallengeState = Pick<SpendingLimitChallengeProps, 'assessment' | 'spends' | 'unpriced'> & {
@@ -301,11 +300,7 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
 
   const cancelActiveAttempt = useCallback(() => {
     const active = activeAttemptRef.current;
-    if (!active || active.rowCommitted) return;
-    if (active.rowCommitting) {
-      active.cancelPending = true;
-      return;
-    }
+    if (!active || active.rowCommitted || active.rowCommitting) return;
     activeAttemptRef.current = null;
     active.controller.abort();
     submittingRef.current = false;
@@ -315,15 +310,16 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
   }, []);
 
   const isAttemptActive = (attempt: { controller: AbortController; rowCommitted: boolean }): boolean =>
-    mountedRef.current && activeAttemptRef.current === attempt && !attempt.controller.signal.aborted;
+    mountedRef.current &&
+    activeAttemptRef.current === attempt &&
+    !attempt.controller.signal.aborted &&
+    !attempt.rowCommitted;
 
   const beginAttempt = (): ReviewAttempt => {
     const attempt: ReviewAttempt = {
       controller: new AbortController(),
       rowCommitting: false,
-      rowCommitted: false,
-      cancelPending: false,
-      backPending: false
+      rowCommitted: false
     };
     activeAttemptRef.current = attempt;
     submittingRef.current = true;
@@ -454,21 +450,6 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
             attempt.rowCommitting = true;
           }
         },
-        onRowCommitFailed: () => {
-          if (activeAttemptRef.current !== attempt || !attempt.rowCommitting) return;
-          const { cancelPending, backPending } = attempt;
-          attempt.rowCommitting = false;
-          attempt.backPending = false;
-          if (cancelPending || !matchesLiveIdentityAndTarget(snapshot)) {
-            cancelActiveAttempt();
-          }
-          if (!mountedRef.current) {
-            settleRouteFlow('earn', flow => flow.cancel());
-          } else if (backPending) {
-            setSpendingLimitChallenge(undefined);
-            goBack();
-          }
-        },
         onRowCreated: txId => {
           if (activeAttemptRef.current !== attempt || attempt.controller.signal.aborted) return;
           attempt.rowCommitted = true;
@@ -476,7 +457,9 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
           // A position row exists, which is what "the user deposited" means
           // here. Settled before navigating, since that unmounts this screen.
           settleRouteFlow('earn', flow => flow.complete());
-          navigate(`/generating-transaction-full/${encodeURIComponent(txId)}`);
+          if (mountedRef.current) {
+            navigate(`/generating-transaction-full/${encodeURIComponent(txId)}`);
+          }
         },
         spendingLimitAuthorization: authorization,
         review: snapshot.reviewedQuote,
@@ -528,6 +511,10 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
           : { message: t('earnFailedToOpenPosition'), id: 'earnFailedToOpenPosition' }
       );
     } finally {
+      attempt.rowCommitting = false;
+      if (activeAttemptRef.current === attempt && !mountedRef.current && !attempt.rowCommitted) {
+        settleRouteFlow('earn', flow => flow.cancel());
+      }
       finishAttempt(attempt);
     }
   };
@@ -535,16 +522,17 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
   runOpenPositionRef.current = runOpenPosition;
 
   const handleBack = useCallback(() => {
-    const active = activeAttemptRef.current;
-    if (active?.rowCommitting) {
-      active.backPending = true;
-      cancelActiveAttempt();
-      return;
-    }
+    if (activeAttemptRef.current?.rowCommitting) return;
     cancelActiveAttempt();
     setSpendingLimitChallenge(undefined);
     goBack();
   }, [cancelActiveAttempt]);
+
+  useMobileBackHandler(() => {
+    if (spendingLimitChallenge !== undefined) return false;
+    handleBack();
+    return true;
+  }, [handleBack, spendingLimitChallenge]);
 
   // `Button` fires the tap haptic itself; calling it here too would buzz twice.
   const handleOpenPosition = async () => {
