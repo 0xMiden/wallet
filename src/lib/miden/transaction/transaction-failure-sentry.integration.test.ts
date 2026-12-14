@@ -574,6 +574,56 @@ describe('committed terminal transaction failure reports', () => {
     );
   });
 
+  it.each([
+    ['falls back to the stored xReserve route', 'usdcx', 'xreserve', undefined, 'xreserve'],
+    ['falls back to the stored CCTP route', 'usdcx', 'cctp-executor', undefined, 'cctp_executor'],
+    ['preserves an explicit route over the stored route', 'usdcx', 'xreserve', 'unrecorded', 'unrecorded'],
+    ['omits a missing stored route', 'usdcx', undefined, undefined, undefined],
+    ['omits an unknown stored route', 'usdcx', 'unknown-route', undefined, undefined],
+    ['ignores the stored USDCx route for another provider', 'epoch', 'xreserve', undefined, undefined]
+  ] as const)(
+    '%s in terminal bridge failure reports',
+    async (_name, provider, storedRoute, reportedRoute, expected) => {
+      const error = 'Wallet deposit request failed';
+      const cause = new Error('RPC request failed');
+      const usdcxSource = storedRoute
+        ? { route: storedRoute, attestationApi: 'https://private-source.invalid' }
+        : undefined;
+      await Repo.transactions.put({
+        ...phased('bridged-receive', 'submitting'),
+        extraInputs: { phase: 'submitting', provider, usdcxSource, sourceAddress: 'private-source-address' }
+      });
+
+      await updateBridgedReceivePhase('tx', 'failed', {
+        error,
+        failure: {
+          step: 'wallet_deposit',
+          requestClient: 'wagmi',
+          cause,
+          ...(reportedRoute === undefined ? {} : { sourceRoute: reportedRoute })
+        }
+      });
+
+      expect(report).toHaveBeenCalledTimes(1);
+      expect(report.mock.calls[0]?.[0]).toStrictEqual({
+        point: 'bridge_receive_settlement',
+        type: 'bridged-receive',
+        stage: 'proving',
+        delegateTransaction: true,
+        diagnostics: undefined,
+        lastDeferral: undefined,
+        error,
+        bridgeReceive: {
+          route: provider,
+          step: 'wallet_deposit',
+          requestClient: 'wagmi',
+          cause,
+          ...(expected === undefined ? {} : { sourceRoute: expected })
+        }
+      });
+    }
+  );
+
   describe('ephemeral native request failures', () => {
     const expectedSnapshot: ReownNativeFailure = {
       nativeOrigin: 'wallet_error',
