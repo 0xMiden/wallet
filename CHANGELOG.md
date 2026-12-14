@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.19.3 (TBD)
+## 1.19.3 (2026-12-14)
 
 - [FIX][all] Keep the active Markets lens pane hidden when switching away from the Markets tab (#2637).
 - [FIX][all] Render Red Packets action button and sheet icons with currentColor so button labels stay centered (#2636).
