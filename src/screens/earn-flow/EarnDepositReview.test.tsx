@@ -12,7 +12,10 @@ import { WorkbenchLayout } from 'components/flow/WorkbenchLayout';
 import { confirmSensitiveAction } from 'lib/biometric';
 import { EarnDepositReviewChangedError, earnMarketForVault, openEarnPosition, quoteEarnDeposit } from 'lib/epoch';
 import { probeHardwareProtector } from 'lib/miden/back/protector-probe';
-import { SpendingLimitAuthorizationRequiredError } from 'lib/miden/spending-limits/types';
+import {
+  SpendingLimitAuthorizationRequiredError,
+  SpendingLimitPriceUnavailableError
+} from 'lib/miden/spending-limits/types';
 import { hapticLight } from 'lib/mobile/haptics';
 import { isMobile } from 'lib/platform';
 import { __resetRouteFlowsForTest, hasOpenRouteFlow } from 'lib/telemetry/route-flow';
@@ -789,17 +792,14 @@ describe('EarnDepositReview', () => {
     it('falls back to the generic error when the pre-check itself cannot open the unpriced challenge', async () => {
       // Distinct from the success case above: `readSpendingLimit` fails outright (a storage
       // fault), reached from `handleOpenPosition`'s own catch before `runOpenPosition` is entered.
-      mockWalletStoreState.assessSpendingLimit.mockRejectedValue({
-        code: 'SPENDING_LIMIT_PRICE_UNAVAILABLE',
-        symbol: 'USDC'
-      });
+      mockWalletStoreState.assessSpendingLimit.mockRejectedValue(new SpendingLimitPriceUnavailableError('USDC'));
       mockWalletStoreState.readSpendingLimit.mockRejectedValue(new Error('storage offline'));
       await renderQuotedReview(AAVE_VAULT.id, '?amount=1,000');
 
       fireEvent.click(screen.getByTestId('open-position-btn'));
 
-      // The outer catch's `error` is still the original price-unavailable object (not an Error),
-      // so this is the fallback copy, not the inner storage failure's own message.
+      // Price-unavailable errors must still map to localized fallback copy rather than leaking
+      // their English Error.message or the inner storage failure's message.
       expect(await screen.findByText('earnFailedToOpenPosition')).toBeInTheDocument();
       expect(screen.queryByTestId('spending-limit-challenge')).not.toBeInTheDocument();
       expect(mockOpenEarnPosition).not.toHaveBeenCalled();
@@ -827,10 +827,7 @@ describe('EarnDepositReview', () => {
     });
 
     it('falls back to a generic error when the price-unavailable pre-check has no configured limit to read', async () => {
-      mockWalletStoreState.assessSpendingLimit.mockRejectedValue({
-        code: 'SPENDING_LIMIT_PRICE_UNAVAILABLE',
-        symbol: 'USDC'
-      });
+      mockWalletStoreState.assessSpendingLimit.mockRejectedValue(new SpendingLimitPriceUnavailableError('USDC'));
       mockWalletStoreState.readSpendingLimit.mockResolvedValue(undefined);
       await renderQuotedReview(AAVE_VAULT.id, '?amount=1,000');
 
@@ -842,7 +839,7 @@ describe('EarnDepositReview', () => {
     });
 
     it('opens the unvalued challenge when the actual deposit cannot be priced', async () => {
-      mockOpenEarnPosition.mockRejectedValue({ code: 'SPENDING_LIMIT_PRICE_UNAVAILABLE', symbol: 'USDC' });
+      mockOpenEarnPosition.mockRejectedValue(new SpendingLimitPriceUnavailableError('USDC'));
       await renderQuotedReview(AAVE_VAULT.id, '?amount=1,000');
 
       fireEvent.click(screen.getByTestId('open-position-btn'));
@@ -856,7 +853,7 @@ describe('EarnDepositReview', () => {
       // reached only once a breach already opened the challenge and the user re-authorizes into an
       // actual deposit that itself cannot be priced.
       mockWalletStoreState.assessSpendingLimit.mockResolvedValue(breachAssessment());
-      mockOpenEarnPosition.mockRejectedValue({ code: 'SPENDING_LIMIT_PRICE_UNAVAILABLE', symbol: 'USDC' });
+      mockOpenEarnPosition.mockRejectedValue(new SpendingLimitPriceUnavailableError('USDC'));
       await renderQuotedReview(AAVE_VAULT.id, '?amount=1,000');
 
       fireEvent.click(screen.getByTestId('open-position-btn'));
@@ -865,8 +862,6 @@ describe('EarnDepositReview', () => {
       mockWalletStoreState.readSpendingLimit.mockRejectedValue(new Error('storage offline'));
       fireEvent.click(screen.getByRole('button', { name: 'authorize-limit' }));
 
-      // Same reasoning as the pre-check case above: the outer catch's `error` is the original
-      // price-unavailable object, so this is the fallback copy, not the storage failure's message.
       expect(await screen.findByText('earnFailedToOpenPosition')).toBeInTheDocument();
       expect(screen.queryByTestId('spending-limit-challenge')).not.toBeInTheDocument();
     });
@@ -888,10 +883,9 @@ describe('EarnDepositReview', () => {
         breach: { spent: 1n, proposedTotal: 1_000_000_001n, limit: 2n, overBy: 999_999_999n, resetAt: null }
       });
       mockWalletStoreState.assessSpendingLimit.mockResolvedValue(firstAssessment);
-      mockOpenEarnPosition.mockRejectedValue({
-        code: 'SPENDING_LIMIT_AUTHORIZATION_REQUIRED',
-        assessment: { ...firstAssessment, revision: 'revision-2', assessedAt: 240 }
-      });
+      mockOpenEarnPosition.mockRejectedValue(
+        new SpendingLimitAuthorizationRequiredError({ ...firstAssessment, revision: 'revision-2', assessedAt: 240 })
+      );
       await renderQuotedReview(AAVE_VAULT.id, '?amount=1,000');
 
       fireEvent.click(screen.getByTestId('open-position-btn'));
@@ -912,6 +906,26 @@ describe('EarnDepositReview', () => {
       expect(await screen.findByText('earnFailedToOpenPosition')).toBeInTheDocument();
       expect(hasOpenRouteFlow('earn')).toBe(false);
       expect(screen.queryByTestId('spending-limit-challenge')).not.toBeInTheDocument();
+    });
+
+    it('settles the earn route flow when a challenge opened from openEarnPosition receives a forged authorization', async () => {
+      __resetRouteFlowsForTest();
+      mockOpenEarnPosition.mockRejectedValueOnce(new SpendingLimitAuthorizationRequiredError(breachAssessment()));
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1,000');
+
+      fireEvent.click(screen.getByTestId('open-position-btn'));
+      expect(await screen.findByTestId('spending-limit-challenge')).toBeInTheDocument();
+
+      mockAuthorizationAccountOverride = 'mm1forged';
+      try {
+        fireEvent.click(screen.getByRole('button', { name: 'authorize-limit' }));
+        expect(await screen.findByText('earnFailedToOpenPosition')).toBeInTheDocument();
+        expect(screen.queryByTestId('spending-limit-challenge')).not.toBeInTheDocument();
+        expect(mockOpenEarnPosition).toHaveBeenCalledTimes(1);
+        expect(hasOpenRouteFlow('earn')).toBe(false);
+      } finally {
+        mockAuthorizationAccountOverride = undefined;
+      }
     });
 
     it('routes to the generating-transaction page as soon as the tx row exists', async () => {
@@ -1451,6 +1465,28 @@ describe('EarnDepositReview', () => {
 
       await waitFor(() => expect(screen.queryByTestId('spending-limit-challenge')).not.toBeInTheDocument());
       expect(mockOpenEarnPosition).not.toHaveBeenCalled();
+    });
+
+    it('silently dismisses SpendingLimitChallenge authorization without error if account switched before the guard effect runs', async () => {
+      mockWalletStoreState.assessSpendingLimit.mockResolvedValue(breachAssessment());
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+
+      fireEvent.click(screen.getByTestId('open-position-btn'));
+      expect(await screen.findByTestId('spending-limit-challenge')).toBeInTheDocument();
+
+      try {
+        mockAccount.publicKey = 'mm1otheraccount';
+        mockAccount.evmAddress = undefined;
+        fireEvent.click(screen.getByRole('button', { name: 'authorize-limit' }));
+
+        await waitFor(() => expect(screen.queryByTestId('spending-limit-challenge')).not.toBeInTheDocument());
+        expect(mockOpenEarnPosition).not.toHaveBeenCalled();
+        expect(screen.queryByText('earnFailedToOpenPosition')).not.toBeInTheDocument();
+        expect(screen.queryByText('earnNoEvmAddress')).not.toBeInTheDocument();
+      } finally {
+        mockAccount.publicKey = 'mm1testaccount';
+        mockAccount.evmAddress = '0xdeadbeef';
+      }
     });
 
     it('clears isSubmitting cleanly when account drifts during assessSpendingLimit or confirmSensitiveAction throws synchronously', async () => {

@@ -435,7 +435,7 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
     }
     if (!matchesLiveIdentityAndTarget(snapshot)) return;
     setSubmitError(
-      error instanceof Error
+      error instanceof Error && !isSpendingLimitPriceUnavailable(error)
         ? { message: error.message, id: 'raw_earn_deposit_submit_failed', origin }
         : { message: t('earnFailedToOpenPosition'), id: 'earnFailedToOpenPosition' }
     );
@@ -449,19 +449,10 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
     let attempt: ReviewAttempt | undefined = existingAttempt;
     try {
       if (!mountedRef.current || (attempt !== undefined && !isAttemptActive(attempt))) return;
-      const live = liveContextRef.current;
-      if (authorization !== undefined && authorization.accountId !== live.account.publicKey) {
-        setSpendingLimitChallenge(undefined);
+      if (abortIfSnapshotStale(snapshot)) return;
+      if (authorization !== undefined && authorization.accountId !== snapshot.senderPublicKey) {
+        settleRouteFlow('earn', flow => flow.fail('auth'));
         setSubmitError({ message: t('earnFailedToOpenPosition'), id: 'earnFailedToOpenPosition' });
-        return;
-      }
-      if (!live.account.evmAddress) {
-        setSpendingLimitChallenge(undefined);
-        setSubmitError({ message: t('earnNoEvmAddress'), id: 'earnNoEvmAddress' });
-        return;
-      }
-      if (abortIfSnapshotStale(snapshot)) {
-        setSpendingLimitChallenge(undefined);
         return;
       }
       const activeAttempt = attempt ?? beginAttempt();
@@ -524,10 +515,10 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
         }
         if (matchesLiveIdentityAndTarget(snapshot)) {
           const assessment = spendingLimitAssessmentFromError(e);
-          // Only open a challenge when the assessment belongs to this account and reviewed quote;
-          // mismatched or stale assessments settle the route flow and surface a localized error.
+          // Quote expiry is paused while an attempt or challenge is active, and entry already
+          // verified `abortIfSnapshotStale(snapshot)`, so only `accountId` can diverge here.
           if (assessment !== undefined) {
-            if (assessment.accountId === snapshot.senderPublicKey && matchesLiveSnapshot(snapshot)) {
+            if (assessment.accountId === snapshot.senderPublicKey) {
               setSpendingLimitChallenge({
                 assessment,
                 spends: [{ faucetId: snapshot.faucetId, amount: snapshot.amountBaseUnits }],
@@ -536,12 +527,7 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
               return;
             }
             settleRouteFlow('earn', flow => flow.fail(classifyError(e)));
-            if (assessment.accountId === snapshot.senderPublicKey) {
-              setSubmitError({ message: t('earnDepositRefresh'), id: 'earnDepositRefresh' });
-              setQuoteRefresh(n => n + 1);
-            } else {
-              setSubmitError({ message: t('earnFailedToOpenPosition'), id: 'earnFailedToOpenPosition' });
-            }
+            setSubmitError({ message: t('earnFailedToOpenPosition'), id: 'earnFailedToOpenPosition' });
             return;
           }
         }
