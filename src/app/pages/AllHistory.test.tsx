@@ -12,7 +12,12 @@ import { goBack, navigate } from 'lib/woozie';
 import AllHistory from './AllHistory';
 
 // The switcher is hidden in the app for now; these tests keep its behaviour covered for when it returns.
-jest.mock('./activity-view-switcher', () => ({ SHOW_VIEW_SWITCHER: true }));
+const mockViewSwitcher = { show: true };
+jest.mock('./activity-view-switcher', () => ({
+  get SHOW_VIEW_SWITCHER() {
+    return mockViewSwitcher.show;
+  }
+}));
 
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key })
@@ -1253,5 +1258,48 @@ describe('AllHistory — opened at a filter', () => {
     expect(mockBackHandler.fn?.()).toBe(false);
     expect(screen.getByPlaceholderText('searchByNameOrSymbol')).toBeInTheDocument();
     unmountLockedSearch();
+  });
+});
+
+describe('AllHistory - shipped SHOW_VIEW_SWITCHER = false', () => {
+  const originalScroll = HTMLElement.prototype.scrollIntoView;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockViewSwitcher.show = false;
+    localStorage.clear();
+    mockLocationSearch.value = '';
+    mockWalletLocked.value = false;
+    _resetEdgeSwipeOwnershipForTest();
+    HTMLElement.prototype.scrollIntoView = jest.fn();
+  });
+
+  afterEach(() => {
+    mockViewSwitcher.show = true;
+    mockLocationSearch.value = '';
+    HTMLElement.prototype.scrollIntoView = originalScroll;
+  });
+
+  it('ships SHOW_VIEW_SWITCHER as false in the actual module', () => {
+    const actual = jest.requireActual<typeof import('./activity-view-switcher')>('./activity-view-switcher');
+    expect(actual.SHOW_VIEW_SWITCHER).toBe(false);
+  });
+
+  it.each<[string, string | null]>([
+    ['saved preference is groups', 'groups'],
+    ['no view preference is stored', null]
+  ])('forces list view with filter radios and omits activity-view-button when %s', (_label, storedView) => {
+    if (storedView === null) {
+      localStorage.removeItem('activity_view_setting');
+    } else {
+      localStorage.setItem('activity_view_setting', storedView);
+    }
+
+    render(<AllHistory />);
+
+    expect(screen.getByTestId('history')).toBeInTheDocument();
+    expect(screen.queryByTestId('grouped-history')).not.toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'all' })).toBeChecked();
+    expect(screen.queryByTestId('activity-view-button')).not.toBeInTheDocument();
   });
 });
