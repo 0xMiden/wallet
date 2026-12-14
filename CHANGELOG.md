@@ -3,6 +3,7 @@
 ## 1.19.4 (TBD)
 
 - [CHANGE][ci] Publish a CI funds page at /ci-funds/ on GitHub Pages: the balances of the testnet and mainnet CI addresses, derived from the repository secrets by the Pages workflow, and the balance change of each run of the USDCx workflows.
+- [FIX][ios] Set BreadMessagesExtension productType to com.apple.product-type.app-extension.messages so Xcode compiles all required iMessage App Icon assets into the App Store IPA.
 - [FIX][chrome] Speed up warm side-panel reopens by caching the background sidebar home storage read check and painting cached Home with dedicated critical CSS (#2583).
 
 ## 1.19.3 (2026-12-14)
