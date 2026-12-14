@@ -13,6 +13,7 @@ import {
 } from 'lib/miden/transaction/constants';
 import { GuardianHoldRetryError } from 'lib/miden/transaction/retry-refusal';
 import { GUARDIAN_PENDING_HOLD_SEC } from 'lib/miden/transaction/verdict-rules';
+import { WalletStatus } from 'lib/shared/types';
 import { reportUserVisibleError } from 'lib/telemetry/user-visible-error';
 import { CommandWorkbench } from 'screens/command/CommandWorkbench';
 import { WalletType } from 'screens/onboarding/types';
@@ -89,6 +90,7 @@ jest.mock('app/icons/v2', () => ({
 }));
 
 const mockWalletStoreState = {
+  status: undefined as WalletStatus | undefined,
   assetsMetadata: {} as Record<string, any>,
   accounts: [] as { publicKey: string; type: WalletType }[],
   currentAccount: { type: WalletType.Guardian } as { type: WalletType } | undefined,
@@ -2854,5 +2856,50 @@ describe('GeneratingTransaction & GeneratingTransactionPage market deposit flows
     });
     expect(container.querySelector('[data-testid="market-deposit-success"]')).not.toBeNull();
     act(() => root.unmount());
+  });
+
+  it('does not block a completed market deposit indefinitely on balanceSynced when viewing another active account', async () => {
+    jest.useFakeTimers();
+    const prevStatus = mockWalletStoreState.status;
+    const prevCurrentAccount = mockWalletStoreState.currentAccount;
+    const prevAccounts = mockWalletStoreState.accounts;
+    mockWalletStoreState.status = WalletStatus.Ready;
+    mockWalletStoreState.currentAccount = { publicKey: 'acc-2', type: WalletType.Guardian } as {
+      publicKey: string;
+      type: WalletType;
+    };
+    mockWalletStoreState.accounts = [
+      { publicKey: 'acc-1', type: WalletType.Guardian },
+      { publicKey: 'acc-2', type: WalletType.Guardian }
+    ];
+    try {
+      const md = marketDeposit('perps', 'usdcx-cctp', '/perps');
+      mockRowState = {
+        row: { ...marketTx(ITransactionStatus.Completed, {}, md), accountId: 'acc-1' },
+        loaded: true
+      };
+      mockMarketDepositTrackingOverride = {
+        marketDeposit: md,
+        transfer: { status: 'completed', expectedNetUsd: '49.50' },
+        transferLoaded: true,
+        balanceSynced: false
+      };
+
+      const container = document.createElement('div');
+      const root = createRoot(container);
+      await act(async () => {
+        root.render(<GeneratingTransactionPage txId="tx-1" />);
+      });
+      await act(async () => {
+        jest.advanceTimersByTime(2_000);
+      });
+      expect(container.querySelector('[data-testid="market-deposit-success"]')).not.toBeNull();
+      act(() => root.unmount());
+    } finally {
+      mockWalletStoreState.status = prevStatus;
+      mockWalletStoreState.currentAccount = prevCurrentAccount;
+      mockWalletStoreState.accounts = prevAccounts;
+      jest.useRealTimers();
+    }
   });
 });

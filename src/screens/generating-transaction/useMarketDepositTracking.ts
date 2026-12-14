@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useReducer, useRef, useState } from 'react';
 
 import { subscribeToLiveQuery } from 'lib/dexie-live-query';
 import {
@@ -12,6 +12,8 @@ import * as Repo from 'lib/miden/repo';
 import { isDefinitiveMidenFailure } from 'lib/perps/funding/reconciler-core';
 import { perpsTradeAvailability, predictionsTradeAvailability } from 'lib/remote-config/availability';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
+import { WalletStatus } from 'lib/shared/types';
+import { useWalletStore } from 'lib/store';
 
 import { marketDepositOf } from './helper';
 
@@ -41,6 +43,18 @@ function hasMatchingBurnerSnapshot(
 ): boolean {
   if (burnerIndex === undefined || !burnerAddress) return false;
   return burnerSnapshots[burnerIndex]?.address.toLowerCase() === burnerAddress.toLowerCase();
+}
+
+function isWalletScopeCompatible(
+  accountId: string,
+  status?: WalletStatus,
+  currentAccountPublicKey?: string | null
+): boolean {
+  if (status === WalletStatus.Locked) return false;
+  if (status === WalletStatus.Ready && currentAccountPublicKey !== accountId) {
+    return false;
+  }
+  return true;
 }
 
 function ensureHydratedAccountKey(
@@ -194,6 +208,70 @@ export function useMarketDepositTracking(tx?: ITransaction): MarketDepositTracki
   const burnerAddress = marketDeposit?.burnerAddress;
   const txStatus = tx?.status;
   const accountId = tx?.accountId;
+  const walletStatus = useWalletStore(s => s.status);
+  const activeWalletAccountId = useWalletStore(s => s.currentAccount?.publicKey ?? null);
+  const walletScopeActive = accountId ? isWalletScopeCompatible(accountId, walletStatus, activeWalletAccountId) : false;
+  const [scopeVersion, bumpScopeVersion] = useReducer((n: number) => n + 1, 0);
+
+  useEffect(() => {
+    if (!venue || !transferId || !accountId) return undefined;
+    let active = true;
+    let unsubscribe: (() => void) | undefined;
+
+    const attachStoreSubscription = <TState>(
+      store: { getState: () => TState; subscribe: (listener: () => void) => () => void },
+      readKey: (state: TState) => string
+    ) => {
+      let lastKey = readKey(store.getState());
+      unsubscribe = store.subscribe(() => {
+        const nextKey = readKey(store.getState());
+        if (nextKey !== lastKey) {
+          lastKey = nextKey;
+          bumpScopeVersion();
+        }
+      });
+    };
+
+    const subscribeVenueScope = async () => {
+      if (venue === 'perps') {
+        const [{ getPerpsLockEpoch, usePerpsStore }, { isPerpsAccountScopeActive }, { selectPerpsConfig }] =
+          await Promise.all([
+            import('lib/perps/store'),
+            import('lib/perps/use-perps-exposure-bootstrap'),
+            import('lib/remote-config/values')
+          ]);
+        if (!active) return;
+        attachStoreSubscription(usePerpsStore, s => {
+          const apiUrl = selectPerpsConfig(bridgeSnapshotRef.current)?.apiUrl ?? null;
+          const epoch = getPerpsLockEpoch();
+          const apiMatches = !apiUrl || !s.hydratedApiUrl || s.hydratedApiUrl === apiUrl;
+          return `${isPerpsAccountScopeActive(accountId, epoch) && apiMatches}:${epoch}`;
+        });
+      } else {
+        const [{ usePredictionsStore }, { hasValidPredictionsScope }, { selectPredictionsConfig }] = await Promise.all([
+          import('lib/predictions/store'),
+          import('lib/predictions/use-predictions-transfer-reconciler'),
+          import('lib/remote-config/values')
+        ]);
+        if (!active) return;
+        attachStoreSubscription(usePredictionsStore, s => {
+          const apiUrl = selectPredictionsConfig(bridgeSnapshotRef.current)?.apiUrl ?? null;
+          const walletState = typeof useWalletStore?.getState === 'function' ? useWalletStore.getState() : undefined;
+          const walletActive = walletState
+            ? isWalletScopeCompatible(accountId, walletState.status, walletState.currentAccount?.publicKey)
+            : true;
+          const inScope = walletActive && hasValidPredictionsScope(accountId, s.sessionEpoch, apiUrl, s);
+          return `${inScope}:${s.sessionEpoch}`;
+        });
+      }
+    };
+
+    void subscribeVenueScope();
+    return () => {
+      active = false;
+      unsubscribe?.();
+    };
+  }, [accountId, transferId, venue]);
 
   const burnerTargetRef = useRef({ burnerIndex, burnerAddress });
   burnerTargetRef.current = { burnerIndex, burnerAddress };
@@ -278,7 +356,13 @@ export function useMarketDepositTracking(tx?: ITransaction): MarketDepositTracki
   const shouldReconcileFailedMiden = hasNonTerminalTransfer && isDefinitiveMidenFailure(tx);
 
   useEffect(() => {
-    if ((!shouldPollTransfer && !shouldReconcileFailedMiden) || !venue || !transferId || !accountId) {
+    if (
+      (!shouldPollTransfer && !shouldReconcileFailedMiden) ||
+      !venue ||
+      !transferId ||
+      !accountId ||
+      !walletScopeActive
+    ) {
       return undefined;
     }
 
@@ -483,7 +567,16 @@ export function useMarketDepositTracking(tx?: ITransaction): MarketDepositTracki
         finalizeDispose?.();
       }
     };
-  }, [accountId, rail, shouldPollTransfer, shouldReconcileFailedMiden, transferId, venue]);
+  }, [
+    accountId,
+    rail,
+    scopeVersion,
+    shouldPollTransfer,
+    shouldReconcileFailedMiden,
+    transferId,
+    venue,
+    walletScopeActive
+  ]);
 
   const transferCompleted =
     txStatus === ITransactionStatus.Completed && transferLoaded && transferStatus === 'completed';
@@ -508,7 +601,8 @@ export function useMarketDepositTracking(tx?: ITransaction): MarketDepositTracki
       !burnerAddress ||
       !transferCompleted ||
       balanceSynced ||
-      bridgeSnapshot.status !== 'ready'
+      bridgeSnapshot.status !== 'ready' ||
+      !walletScopeActive
     ) {
       return undefined;
     }
@@ -679,9 +773,11 @@ export function useMarketDepositTracking(tx?: ITransaction): MarketDepositTracki
     bridgeSnapshot.status,
     burnerAddress,
     burnerIndex,
+    scopeVersion,
     transferCompleted,
     transferId,
-    venue
+    venue,
+    walletScopeActive
   ]);
 
   return {

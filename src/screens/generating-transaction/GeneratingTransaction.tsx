@@ -40,6 +40,7 @@ import { getExplorerTxUrl } from 'lib/miden-chain/constants';
 import { openExternalUrl } from 'lib/mobile/external-browser';
 import { isOneClickDeadlineError } from 'lib/one-click/deadline';
 import { isExtension } from 'lib/platform';
+import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
 import { snapshotPendingRetry, type UiEvidenceInput } from 'lib/telemetry/ui-producer-diagnostics';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
@@ -118,7 +119,7 @@ export const GeneratingTransactionPage: FC<GeneratingTransactionPageProps> = ({ 
     marketDeposit,
     transfer: marketDepositTransfer,
     transferLoaded: marketDepositTransferLoaded,
-    balanceSynced: marketDepositBalanceSynced
+    balanceSynced: rawMarketDepositBalanceSynced
   } = useMarketDepositTracking(active);
   // What the row says about its hold is read at render, so this also turns the page when the hold ends.
   const guardianHoldUntil = useGuardianHoldUntil(active);
@@ -213,6 +214,28 @@ export const GeneratingTransactionPage: FC<GeneratingTransactionPageProps> = ({ 
     status === ITransactionStatus.Failed ||
     status === ITransactionStatus.Unconfirmed;
   const midenHasErrors = status === ITransactionStatus.Failed || status === ITransactionStatus.Unconfirmed;
+  // Select the step set from the *tracked tx's* account, not just the current
+  // one: this screen can outlive an account switch (desktop `keepOpen`, or
+  // re-opening an earlier tx), and the FIFO queue spans accounts. Match the
+  // row's `accountId` against the account list with the same canonicalization
+  // the backend uses (guardian composite id vs bech32); fall back to the current
+  // account when the row hasn't loaded or its account isn't found.
+  const accounts = useWalletStore(s => s.accounts);
+  const currentAccountType = useWalletStore(s => s.currentAccount?.type);
+  const currentAccountPublicKey = useWalletStore(s => s.currentAccount?.publicKey);
+  const walletStatus = useWalletStore(s => s.status);
+  const txAccountType = active
+    ? (accounts.find(a => sameWalletAccountId(a.publicKey, active.accountId))?.type ?? currentAccountType)
+    : currentAccountType;
+  const isGuardian = txAccountType === WalletType.Guardian;
+  const marketDepositForOtherAccount = Boolean(
+    marketDeposit &&
+    active?.accountId &&
+    currentAccountPublicKey &&
+    !sameWalletAccountId(currentAccountPublicKey, active.accountId) &&
+    (walletStatus === undefined || walletStatus === WalletStatus.Ready)
+  );
+  const marketDepositBalanceSynced = rawMarketDepositBalanceSynced || marketDepositForOtherAccount;
   const marketBridgeStatus = marketDepositTransfer?.status;
   const marketBridgeFailed = marketBridgeStatus === 'failed' || marketBridgeStatus === 'refunded';
   const transactionComplete = marketDeposit
@@ -228,18 +251,6 @@ export const GeneratingTransactionPage: FC<GeneratingTransactionPageProps> = ({ 
   const hasErrors = marketDeposit ? midenHasErrors || marketBridgeFailed : midenHasErrors;
   const activeStage = active?.stage;
   const activeType = active?.type;
-  // Select the step set from the *tracked tx's* account, not just the current
-  // one: this screen can outlive an account switch (desktop `keepOpen`, or
-  // re-opening an earlier tx), and the FIFO queue spans accounts. Match the
-  // row's `accountId` against the account list with the same canonicalization
-  // the backend uses (guardian composite id vs bech32); fall back to the current
-  // account when the row hasn't loaded or its account isn't found.
-  const accounts = useWalletStore(s => s.accounts);
-  const currentAccountType = useWalletStore(s => s.currentAccount?.type);
-  const txAccountType = active
-    ? (accounts.find(a => sameWalletAccountId(a.publicKey, active.accountId))?.type ?? currentAccountType)
-    : currentAccountType;
-  const isGuardian = txAccountType === WalletType.Guardian;
 
   // #483 — a failed tx can retry from the failure footer. Only FIFO-loop txs
   // reach this screen (send/consume/swap/…); isRequeueableTransaction already
