@@ -9,9 +9,8 @@ name: Pages (docs + E2E gallery)
 #   /ci-funds/ → the balances of the CI funds addresses and the cost of each
 #            CI run (scripts/ci-funds). The ci-funds job derives the public
 #            addresses from the secrets each time; it alone sees them, and it
-#            has no Pages or id-token permission. A dispatch on another branch
-#            runs only that job and uploads the page as the artifact
-#            ci-funds-site, since the github-pages environment deploys only main.
+#            runs only in the upstream repository on main. It has no Pages or
+#            id-token permission and uploads ci-funds-site for deployment.
 #
 # ONE-TIME ADMIN STEP TO ACTIVATE: Settings → Pages → Build and deployment →
 # Source → "GitHub Actions". Until that switch is flipped, Pages keeps serving
@@ -71,18 +70,14 @@ concurrency:
 jobs:
   ci-funds:
     name: CI funds page
-    # For workflow_run triggers, only act on main-branch runs.
-    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.head_branch == 'main' }}
+    # Secrets are exposed only to the upstream main branch, including workflow_run invocations.
+    if: ${{ github.repository == '0xMiden/wallet' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || github.event.workflow_run.head_branch == 'main') }}
     runs-on: ubuntu-latest
-    # Install and reads take about 10 minutes. A dispatch from a pull request's branch may first build its linked
-    # web-sdk PR from source, which takes up to 75 more.
-    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 110 || 30 }}
+    timeout-minutes: 30
     # Reads run artifacts only; the deploy job publishes.
     permissions:
       contents: read
       actions: read
-      # The linked-PR injections list a dispatched branch's open pull request and read its description.
-      pull-requests: read
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -95,22 +90,8 @@ jobs:
           node-version: 22
           cache: yarn
 
-      # On a dispatch from a pull request's branch these build against that pull request's linked
-      # web-sdk and Guardian PRs, as its own CI does; on any other run both are no-ops.
-      - name: Inject linked web-sdk PR
-        id: inject-web-sdk
-        uses: ./.github/actions/inject-linked-web-sdk-pr
-      - name: Inject linked guardian PR
-        id: inject-guardian
-        uses: ./.github/actions/inject-linked-guardian-pr
-
       - name: Install dependencies
-        if: steps.inject-web-sdk.outputs.patched != 'true' && steps.inject-guardian.outputs.patched != 'true'
         run: yarn install --frozen-lockfile
-      # Not frozen: an injection rewrites package.json to `file:` deps the committed lockfile cannot match.
-      - name: Install dependencies (linked PRs injected)
-        if: steps.inject-web-sdk.outputs.patched == 'true' || steps.inject-guardian.outputs.patched == 'true'
-        uses: ./.github/actions/yarn-install
 
       # The page served now: its run rows outlive the 90-day artifacts, and its run ids tell which runs are new.
       - name: Read the published data
