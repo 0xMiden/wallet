@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.19.3 (TBD)
+
+- [FEAT][all] A private swap order now pays its fills with private payback notes, and the encrypted backup carries the note of each private swap order.
+
 ## 1.19.2 (TBD)
 
 - [FEAT][all] Route Perps and Predictions deposits through the standard transaction progress and confirmation screen until funds credit on Hyperliquid and refresh the wallet balance.
