@@ -12,6 +12,7 @@ import { WorkbenchLayout } from 'components/flow/WorkbenchLayout';
 import { confirmSensitiveAction } from 'lib/biometric';
 import { EarnDepositReviewChangedError, earnMarketForVault, openEarnPosition, quoteEarnDeposit } from 'lib/epoch';
 import { probeHardwareProtector } from 'lib/miden/back/protector-probe';
+import { SpendingLimitAuthorizationRequiredError } from 'lib/miden/spending-limits/types';
 import { hapticLight } from 'lib/mobile/haptics';
 import { isMobile } from 'lib/platform';
 import { __resetRouteFlowsForTest, hasOpenRouteFlow } from 'lib/telemetry/route-flow';
@@ -750,6 +751,7 @@ describe('EarnDepositReview', () => {
         await mockWalletStoreState.assessSpendingLimit.mock.results[0]!.value;
       });
       await waitFor(() => expect(screen.queryByTestId('spending-limit-challenge')).not.toBeInTheDocument());
+      expect(await screen.findByText('earnFailedToOpenPosition')).toBeInTheDocument();
       expect(mockOpenEarnPosition).not.toHaveBeenCalled();
     });
 
@@ -765,6 +767,7 @@ describe('EarnDepositReview', () => {
       fireEvent.click(await screen.findByRole('button', { name: 'authorize-limit' }));
 
       await waitFor(() => expect(screen.queryByTestId('spending-limit-challenge')).not.toBeInTheDocument());
+      expect(await screen.findByText('earnFailedToOpenPosition')).toBeInTheDocument();
       expect(mockOpenEarnPosition).not.toHaveBeenCalled();
     });
 
@@ -899,10 +902,9 @@ describe('EarnDepositReview', () => {
     });
 
     it('settles the route flow and surfaces an error when openEarnPosition returns an assessment for another account', async () => {
-      mockOpenEarnPosition.mockRejectedValueOnce({
-        code: 'SPENDING_LIMIT_AUTHORIZATION_REQUIRED',
-        assessment: breachAssessment({ accountId: 'mm1otheraccount' })
-      });
+      mockOpenEarnPosition.mockRejectedValueOnce(
+        new SpendingLimitAuthorizationRequiredError(breachAssessment({ accountId: 'mm1otheraccount' }))
+      );
       await renderQuotedReview(AAVE_VAULT.id, '?amount=1,000');
 
       fireEvent.click(screen.getByTestId('open-position-btn'));

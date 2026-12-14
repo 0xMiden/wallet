@@ -452,6 +452,7 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
       const live = liveContextRef.current;
       if (authorization !== undefined && authorization.accountId !== live.account.publicKey) {
         setSpendingLimitChallenge(undefined);
+        setSubmitError({ message: t('earnFailedToOpenPosition'), id: 'earnFailedToOpenPosition' });
         return;
       }
       if (!live.account.evmAddress) {
@@ -524,17 +525,23 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
         if (matchesLiveIdentityAndTarget(snapshot)) {
           const assessment = spendingLimitAssessmentFromError(e);
           // Only open a challenge when the assessment belongs to this account and reviewed quote;
-          // mismatched or stale assessments settle the route flow and surface an error below.
-          if (
-            assessment !== undefined &&
-            assessment.accountId === snapshot.senderPublicKey &&
-            matchesLiveSnapshot(snapshot)
-          ) {
-            setSpendingLimitChallenge({
-              assessment,
-              spends: [{ faucetId: snapshot.faucetId, amount: snapshot.amountBaseUnits }],
-              snapshot
-            });
+          // mismatched or stale assessments settle the route flow and surface a localized error.
+          if (assessment !== undefined) {
+            if (assessment.accountId === snapshot.senderPublicKey && matchesLiveSnapshot(snapshot)) {
+              setSpendingLimitChallenge({
+                assessment,
+                spends: [{ faucetId: snapshot.faucetId, amount: snapshot.amountBaseUnits }],
+                snapshot
+              });
+              return;
+            }
+            settleRouteFlow('earn', flow => flow.fail(classifyError(e)));
+            if (assessment.accountId === snapshot.senderPublicKey) {
+              setSubmitError({ message: t('earnDepositRefresh'), id: 'earnDepositRefresh' });
+              setQuoteRefresh(n => n + 1);
+            } else {
+              setSubmitError({ message: t('earnFailedToOpenPosition'), id: 'earnFailedToOpenPosition' });
+            }
             return;
           }
         }
@@ -608,7 +615,9 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
         // Same as the submit catch: a mismatched assessment is not this deposit's challenge.
         if (assessment.accountId === snapshot.senderPublicKey) {
           setSpendingLimitChallenge({ assessment, spends, snapshot });
+          return;
         }
+        setSubmitError({ message: t('earnFailedToOpenPosition'), id: 'earnFailedToOpenPosition' });
         return;
       }
       const confirmed = await confirmSensitiveAction(t('confirmEarnDepositReason'), probeHardwareProtector);
