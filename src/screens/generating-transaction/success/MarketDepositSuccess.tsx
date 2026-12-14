@@ -8,6 +8,7 @@ import type { IMarketDepositExtraInputs } from 'lib/miden/db/types';
 import { navigate } from 'lib/woozie';
 import { truncateAddress, truncateHash } from 'utils/string';
 
+import { formatMarketDepositUsdcx } from '../helper';
 import {
   ReceiptRow,
   ReceiptRows,
@@ -110,7 +111,7 @@ export const MarketDepositSuccess: FC<MarketDepositSuccessProps> = ({
       onClose={onDoneClick}
     >
       <SuccessSummaryPill
-        lhs={`${marketDeposit.amountUsd} USDCx`}
+        lhs={formatMarketDepositUsdcx(marketDeposit.amountUsd)}
         rhs={<span className="min-w-0 truncate">{venueLabel}</span>}
         fillForArrow={arrowFill}
       />

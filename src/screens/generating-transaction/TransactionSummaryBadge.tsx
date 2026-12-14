@@ -25,7 +25,13 @@ import { useWalletStore } from 'lib/store';
 import { USDCX_DECIMALS } from 'lib/usdcx/protocol';
 import { truncateAddress } from 'utils/string';
 
-import { marketDepositOf, nearIntentsOutputText, nearIntentsSendTracking, nearIntentsSentText } from './helper';
+import {
+  formatMarketDepositUsdcx,
+  marketDepositOf,
+  nearIntentsOutputText,
+  nearIntentsSendTracking,
+  nearIntentsSentText
+} from './helper';
 
 export interface TransactionSummaryBadgeProps {
   /** Rendered before the separator. */
@@ -404,7 +410,7 @@ export const useTransactionSummaryBadgeContent = (
           ? t('predictions', { defaultValue: 'Predictions' })
           : t('perps', { defaultValue: 'Perps' });
       return {
-        lhs: `${marketDeposit.amountUsd} USDCx`,
+        lhs: formatMarketDepositUsdcx(marketDeposit.amountUsd),
         rhs: <span className="min-w-0 truncate">{venueLabel}</span>,
         fillForArrow: marketDeposit.venue === 'predictions' ? 'var(--accent-predictions)' : 'var(--accent-perps)'
       };

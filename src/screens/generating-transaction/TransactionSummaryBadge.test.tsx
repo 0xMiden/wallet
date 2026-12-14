@@ -317,6 +317,28 @@ describe('useTransactionSummaryBadgeContent', () => {
     expect(preds.container.textContent).toContain('Predictions');
     expect(preds.container.querySelector('rect')?.style.fill).toBe('var(--accent-predictions)');
     act(() => preds.root.unmount());
+
+    mockFormatAmount.mockClear();
+    const grouped = await renderProbe(
+      baseTransaction({
+        type: 'bridged-send',
+        amount: 1_000_500_000n,
+        extraInputs: {
+          provider: 'near-intents',
+          marketDeposit: {
+            venue: 'perps',
+            transferId: 'perps-grouped',
+            burnerIndex: 0,
+            burnerAddress: '0x1111111111111111111111111111111111111111',
+            rail: 'near-intents',
+            amountUsd: '1000.5'
+          }
+        }
+      })
+    );
+    expect(grouped.container.querySelector('[data-testid="lhs"]')?.textContent).toBe('1,000.5 USDCx');
+    expect(mockFormatAmount).toHaveBeenCalledWith('1000.5', expect.objectContaining({ formatting: 'exact' }));
+    act(() => grouped.root.unmount());
   });
 
   it('returns undefined when there is no transaction', async () => {

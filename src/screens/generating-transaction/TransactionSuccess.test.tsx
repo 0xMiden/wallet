@@ -900,4 +900,35 @@ describe('TransactionSuccess', () => {
       act(() => root.unmount());
     }
   );
+
+  it('formats grouped exact USDCx amounts on the MarketDepositSuccess summary pill', async () => {
+    const { container, root } = await renderInto(
+      <TransactionSuccess
+        transaction={baseTransaction({
+          id: 'mkt-grouped',
+          type: 'bridged-send',
+          status: ITransactionStatus.Completed,
+          amount: 1_000_500_000n,
+          extraInputs: {
+            provider: 'near-intents',
+            marketDeposit: {
+              venue: 'perps',
+              transferId: 'tr-grouped',
+              burnerIndex: 0,
+              burnerAddress: '0x1111111111111111111111111111111111111111',
+              rail: 'near-intents',
+              amountUsd: '1000.5',
+              expectedNetUsd: '999.25'
+            }
+          }
+        })}
+        marketDepositTransfer={{ status: 'completed', expectedNetUsd: '999.25' }}
+        txHash="0xabcdef1234567890"
+        onDoneClick={jest.fn()}
+        onViewExplorer={jest.fn()}
+      />
+    );
+    expect(container.textContent).toContain('1,000.5 USDCx');
+    act(() => root.unmount());
+  });
 });

@@ -1,3 +1,5 @@
+import { formatAmountDisplay } from 'lib/i18n/amount-display';
+import { getNumberSymbols } from 'lib/i18n/core';
 import { toLocalFormat } from 'lib/i18n/numbers';
 import {
   type IMarketDepositExtraInputs,
@@ -169,6 +171,10 @@ export const marketDepositOf = (tx: ITransaction | undefined): IMarketDepositExt
   }
   return candidate as IMarketDepositExtraInputs;
 };
+
+/** Formats a market-deposit USD/USDCx amount with exact precision and locale separators for summary pills. */
+export const formatMarketDepositUsdcx = (amountUsd: string): string =>
+  `${formatAmountDisplay(amountUsd, { formatting: 'exact', grouping: true, separators: getNumberSymbols() })} USDCx`;
 
 /** Safe in-app return route when dismissing a Perps or Predictions deposit progress/receipt screen. */
 export const resolveMarketDepositReturnPath = (

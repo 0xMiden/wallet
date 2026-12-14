@@ -19,6 +19,7 @@ import {
   stepsForFlow
 } from './constants';
 import {
+  formatMarketDepositUsdcx,
   formatStepSeconds,
   getActiveStepIndex,
   getMarketDepositStepStates,
@@ -893,6 +894,14 @@ describe('NEAR Intents delivery', () => {
         bridgingState: 'complete',
         creditingState: 'failed'
       });
+    });
+
+    it('formats exact market-deposit USDCx summary pill text with active locale separators', () => {
+      jest.mocked(getNumberSymbols).mockReturnValue({ decimal: '.', group: ',' } as ReturnType<typeof getNumberSymbols>);
+      expect(formatMarketDepositUsdcx('1000.5')).toBe('1,000.5 USDCx');
+
+      jest.mocked(getNumberSymbols).mockReturnValue({ decimal: ',', group: '.' } as ReturnType<typeof getNumberSymbols>);
+      expect(formatMarketDepositUsdcx('1000.5')).toBe('1.000,5 USDCx');
     });
   });
 });
