@@ -163,20 +163,32 @@ function isLow(account, balance, left, amount = balance.amount) {
   return balance.asset === 'native' && units !== null && units > 0 && units < LOW_NATIVE[account.network];
 }
 
-export function accountTotalUsd(account, effectiveBalances) {
+function sumKnownUsd(items, amountOf, onAllZero) {
   let total = 0;
   let priced = false;
   let hasNonZero = false;
-  for (const balance of effectiveBalances) {
-    if (balance.amount !== '0') hasNonZero = true;
-    const usd = usdOf(balance.amount, balance.decimals, balance.usd);
-    if (usd === null) continue;
+  for (const item of items) {
+    const raw = amountOf(item);
+    const nonZero = BigInt(raw) !== 0n;
+    if (nonZero) hasNonZero = true;
+    const usd = usdOf(raw, item.decimals, item.usd);
+    if (usd === null) {
+      if (item.usd === 'ETH' && nonZero) return null;
+      continue;
+    }
     total += usd;
-    if (balance.amount !== '0') priced = true;
+    if (nonZero) priced = true;
   }
   if (priced) return total;
-  if (!hasNonZero && (account.errors?.length ?? 0) === 0) return 0;
-  return null;
+  return !hasNonZero && onAllZero() ? 0 : null;
+}
+
+export function accountTotalUsd(account, effectiveBalances) {
+  return sumKnownUsd(
+    effectiveBalances,
+    balance => balance.amount,
+    () => (account.errors?.length ?? 0) === 0
+  );
 }
 
 function renderMeta() {
@@ -283,20 +295,13 @@ function runsForNetwork() {
   return state.data.runs.filter(run => run.networks.includes(state.network));
 }
 
-function runNetUsd(run) {
-  let total = 0;
-  let priced = false;
-  for (const change of run.changes) {
-    if (change.network !== state.network) continue;
-    const usd = usdOf(change.delta, change.decimals, change.usd);
-    if (usd === null) continue;
-    total += usd;
-    priced = true;
-  }
-  if (priced) return total;
+export function runNetUsd(run) {
   const networkChanges = run.changes.filter(change => change.network === state.network);
-  if (networkChanges.length === 0 && (run.read?.length ?? 0) > 0 && (run.unread?.length ?? 0) === 0) return 0;
-  return null;
+  return sumKnownUsd(
+    networkChanges,
+    change => change.delta,
+    () => (run.read?.length ?? 0) > 0 && (run.unread?.length ?? 0) === 0
+  );
 }
 
 function renderWorkflowFilter() {

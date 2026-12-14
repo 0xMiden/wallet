@@ -202,6 +202,7 @@ jobs:
         with:
           phase: start
           sources: ${{ vars.USDCX_RELAYER_ACCOUNT_ID != '' && 'testnet-usdcx-live-evm,testnet-usdcx-relayer' || 'testnet-usdcx-live-evm' }}
+          chains: '5042002'
 
       # The two-simulator fixture sets up the CLI for every spec, this one included.
       - name: Install miden-client-cli
@@ -356,6 +357,7 @@ jobs:
         with:
           phase: end
           sources: ${{ vars.USDCX_RELAYER_ACCOUNT_ID != '' && 'testnet-usdcx-live-evm,testnet-usdcx-relayer' || 'testnet-usdcx-live-evm' }}
+          chains: '5042002'
           job-status: ${{ job.status }}
 
   # After the Arc job, red or green, never in a cancelled run: every job spends from one key, and a forwarded burn

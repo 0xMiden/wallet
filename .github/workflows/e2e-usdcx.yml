@@ -80,16 +80,6 @@ jobs:
         if: steps.inject-web-sdk.outputs.patched == 'true' || steps.inject-guardian.outputs.patched == 'true'
         uses: ./.github/actions/yarn-install
 
-      # The key's balances before the suites, for this job's cost row on the CI funds page. By its public address:
-      # the step gets no secret.
-      - name: Record the CI funds at the start
-        continue-on-error: true
-        timeout-minutes: 10
-        uses: ./.github/actions/ci-funds-snapshot
-        with:
-          sources: testnet-usdcx-harness-evm
-          phase: start
-
       # With package.json's kernel pin, or a linked client or Protocol PR, this exports MIDEN_CLIENT_BIN, and the
       # runner then uses that CLI instead of installing its own.
       - name: Install miden-client-cli
@@ -119,6 +109,17 @@ jobs:
         env:
           USDCX_HARNESS_ARC_KEY: ${{ secrets.USDCX_HARNESS_ARC_KEY }}
         run: node scripts/write-ci-harness-arc-key.mjs
+
+      # The key's balances before the suites, for this job's cost row on the CI funds page. By its public address:
+      # the step gets no secret.
+      - name: Record the CI funds at the start
+        continue-on-error: true
+        timeout-minutes: 10
+        uses: ./.github/actions/ci-funds-snapshot
+        with:
+          sources: testnet-usdcx-harness-evm
+          chains: '5042002'
+          phase: start
 
       # The Arc suites in turn, narrowest first, and each only once the one before passed: a red suite can leave a
       # payout or a deposit still landing on the key, inside the next suite's payout window. Each Playwright run empties
@@ -192,6 +193,7 @@ jobs:
         uses: ./.github/actions/ci-funds-snapshot
         with:
           sources: testnet-usdcx-harness-evm
+          chains: '5042002'
           phase: end
           job-status: ${{ job.status }}
 
@@ -243,16 +245,6 @@ jobs:
         if: steps.inject-web-sdk.outputs.patched == 'true' || steps.inject-guardian.outputs.patched == 'true'
         uses: ./.github/actions/yarn-install
 
-      # The key's balances before the suites, for this job's cost row on the CI funds page. By its public address:
-      # the step gets no secret.
-      - name: Record the CI funds at the start
-        continue-on-error: true
-        timeout-minutes: 10
-        uses: ./.github/actions/ci-funds-snapshot
-        with:
-          sources: testnet-usdcx-harness-evm
-          phase: start
-
       # With package.json's kernel pin, or a linked client or Protocol PR, this exports MIDEN_CLIENT_BIN, and the
       # runner then uses that CLI instead of installing its own.
       - name: Install miden-client-cli
@@ -282,6 +274,17 @@ jobs:
         env:
           USDCX_HARNESS_ARC_KEY: ${{ secrets.USDCX_HARNESS_ARC_KEY }}
         run: node scripts/write-ci-harness-arc-key.mjs
+
+      # The key's balances before the suites, for this job's cost row on the CI funds page. By its public address:
+      # the step gets no secret.
+      - name: Record the CI funds at the start
+        continue-on-error: true
+        timeout-minutes: 10
+        uses: ./.github/actions/ci-funds-snapshot
+        with:
+          sources: testnet-usdcx-harness-evm
+          chains: '11155111,84532,421614'
+          phase: start
 
       # usdcx-in-l2 spends from the key on all three chains, and usdcx-burn-l2 proves each payout as the rise of the
       # key's balance there from a read taken right before its burn. Every deposit is mined before usdcx-in-l2's step
@@ -336,5 +339,6 @@ jobs:
         uses: ./.github/actions/ci-funds-snapshot
         with:
           sources: testnet-usdcx-harness-evm
+          chains: '11155111,84532,421614'
           phase: end
           job-status: ${{ job.status }}

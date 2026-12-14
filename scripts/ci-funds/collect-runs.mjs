@@ -20,9 +20,9 @@ export const SPENDING_WORKFLOWS = ['e2e-usdcx-live.yml', 'e2e-usdcx.yml'];
 /** Runs listed per workflow and build. Builds run every few hours, so this covers several days of runs. */
 const RUNS_PER_WORKFLOW = 40;
 /** Actual artifact downloads per build, so one build after a long gap cannot take an hour. */
-export const MAX_DOWNLOADS = 60;
+const MAX_DOWNLOADS = 60;
 /** Only collect snapshot artifacts from runs targeting this branch. */
-export const DEFAULT_BRANCH = 'main';
+const TARGET_BRANCH = 'main';
 const DEFAULT_REPO = '0xMiden/wallet';
 
 /**
@@ -36,23 +36,20 @@ function gh(args) {
 /**
  * @param {any} run
  * @param {Set<string>} processed
- * @param {string} [branch]
  * @param {string} [repo]
  */
-export function needsRead(run, processed, branch = DEFAULT_BRANCH, repo = DEFAULT_REPO) {
-  const id = run?.id ?? run?.databaseId;
-  const attempt = run?.run_attempt ?? run?.attempt;
-  const headBranch = run?.head_branch ?? run?.headBranch;
+export function needsRead(run, processed, repo = DEFAULT_REPO) {
   return (
     run?.status === 'completed' &&
-    (!branch || headBranch === branch) &&
-    (!repo || run?.head_repository?.full_name === repo) &&
+    run?.head_branch === TARGET_BRANCH &&
+    Boolean(repo) &&
+    run?.head_repository?.full_name === repo &&
     typeof run?.event === 'string' &&
     run.event !== 'pull_request' &&
     run.event !== 'pull_request_target' &&
-    id != null &&
-    attempt != null &&
-    !processed.has(`${id}/${attempt}`)
+    run?.id != null &&
+    run?.run_attempt != null &&
+    !processed.has(`${run.id}/${run.run_attempt}`)
   );
 }
 
@@ -63,7 +60,6 @@ export function needsRead(run, processed, branch = DEFAULT_BRANCH, repo = DEFAUL
  *   processed: Set<string>,
  *   ghExec?: (args: string[]) => string,
  *   workflows?: string[],
- *   branch?: string,
  *   maxDownloads?: number,
  *   log?: (message: string) => void
  * }} options
@@ -75,18 +71,17 @@ export function collectRuns({
   processed,
   ghExec = gh,
   workflows = SPENDING_WORKFLOWS,
-  branch = DEFAULT_BRANCH,
   maxDownloads = MAX_DOWNLOADS,
   log = console.log
 }) {
+  if (!repo) throw new Error('--repo is required');
   /** @type {string[]} */
   const read = [];
   let downloads = 0;
   outer: for (const workflow of workflows) {
     let runs = [];
     try {
-      const branchQuery = branch ? `?branch=${encodeURIComponent(branch)}&` : '?';
-      const path = `repos/${repo}/actions/workflows/${encodeURIComponent(workflow)}/runs${branchQuery}per_page=${RUNS_PER_WORKFLOW}`;
+      const path = `repos/${repo}/actions/workflows/${encodeURIComponent(workflow)}/runs?branch=${TARGET_BRANCH}&per_page=${RUNS_PER_WORKFLOW}`;
       runs = JSON.parse(ghExec(['api', path])).workflow_runs ?? [];
     } catch {
       // A workflow that is not on the default branch yet has no runs to list.
@@ -94,10 +89,10 @@ export function collectRuns({
       continue;
     }
     for (const run of runs) {
-      if (!needsRead(run, processed, branch, repo)) continue;
+      if (!needsRead(run, processed, repo)) continue;
       if (downloads >= maxDownloads) break outer;
-      const id = run.id ?? run.databaseId;
-      const attempt = run.run_attempt ?? run.attempt;
+      const id = run.id;
+      const attempt = run.run_attempt;
       const key = `${id}/${attempt}`;
       const target = join(dir, `${id}-${attempt}`);
       mkdirSync(target, { recursive: true });

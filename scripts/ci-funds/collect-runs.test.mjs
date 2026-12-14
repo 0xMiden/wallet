@@ -5,9 +5,14 @@ import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import * as collectRunsModule from './collect-runs.mjs';
 import { SPENDING_WORKFLOWS, collectRuns, needsRead } from './collect-runs.mjs';
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+
+test('collect-runs module exports only the public runner surface', () => {
+  assert.deepEqual(Object.keys(collectRunsModule).sort(), ['SPENDING_WORKFLOWS', 'collectRuns', 'needsRead']);
+});
 
 test('SPENDING_WORKFLOWS matches workflows instrumented with ci-funds-snapshot', () => {
   assert.deepEqual(SPENDING_WORKFLOWS, ['e2e-usdcx-live.yml', 'e2e-usdcx.yml']);
@@ -37,6 +42,22 @@ test('needsRead picks completed upstream non-PR main-branch runs not yet in proc
   assert.equal(needsRead({ ...upstreamMain, id: 14, run_attempt: 1, event: 'pull_request' }, processed), false);
   assert.equal(needsRead({ ...upstreamMain, id: 15, run_attempt: 1, event: 'pull_request_target' }, processed), false);
   assert.equal(needsRead({ ...upstreamMain, id: 16, run_attempt: 1, event: undefined }, processed), false);
+  assert.equal(
+    needsRead(
+      {
+        status: 'completed',
+        headBranch: 'main',
+        head_repository: { full_name: '0xMiden/wallet' },
+        event: 'schedule',
+        databaseId: 17,
+        attempt: 1
+      },
+      processed
+    ),
+    false
+  );
+  assert.equal(needsRead({ ...upstreamMain, id: 18, run_attempt: 1 }, processed, ''), false);
+  assert.throws(() => collectRuns({ repo: '', dir: '/tmp/unused', processed }), /--repo is required/);
 });
 
 test('runs without ci-funds artifacts do not exhaust maxDownloads for later workflows', () => {

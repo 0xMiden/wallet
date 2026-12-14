@@ -499,7 +499,8 @@ const PAGES_CI_FUNDS_IF = `\${{ github.repository == '0xMiden/wallet' && github.
 const PAGES_DEPLOY_IF = `\${{ always() && github.repository == '0xMiden/wallet' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || (${PAGES_WORKFLOW_RUN_GUARD})) }}`;
 
 const immutablePagesCiFundsWorkflow = (file: string, text: string): boolean => {
-  if (file !== 'pages.yml') return false;
+  if (file !== 'pages.yml' || triggers(file, text).sort().join(',') !== 'push,schedule,workflow_dispatch,workflow_run')
+    return false;
   let parsed: { jobs?: Record<string, { permissions?: Record<string, string> }> };
   try {
     parsed = YAML.parse(text) as { jobs?: Record<string, { permissions?: Record<string, string> }> };
@@ -800,10 +801,17 @@ describe('every install a push or a dispatch can run injects the linked PRs firs
     [
       'screenshot gather missing event pull_request filter',
       (fixture: string) => fixture.replace(' and .event != "pull_request"', '')
-    ]
+    ],
+    [
+      'added pull_request_target trigger',
+      (fixture: string) => fixture.replace('on:\n', 'on:\n  pull_request_target:\n')
+    ],
+    ['added pull_request trigger', (fixture: string) => fixture.replace('on:\n', 'on:\n  pull_request:\n')]
   ])('rejects a pages.yml ci-funds mutation with %s', (_label, mutate) => {
     const fixture = [
       'on:',
+      '  workflow_run:',
+      '  schedule:',
       '  push:',
       '  workflow_dispatch:',
       'jobs:',
