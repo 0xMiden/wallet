@@ -43,7 +43,7 @@ jest.mock('lib/remote-config/runtime', () => ({
     state: 'ready',
     network: 'testnet',
     version: 1,
-    allowed: { wallet: true, earn: true, swap: true, perps: false }
+    allowed: { wallet: true, earn: true, swap: true, perps: false, predictions: false }
   })
 }));
 

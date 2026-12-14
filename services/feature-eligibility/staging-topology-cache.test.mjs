@@ -20,7 +20,7 @@ function harness({ cacheWorks = true, writesOnHit = false, status = 200 } = {}) 
         cached = true;
       } else if (writesOnHit) writes++;
       return Response.json(
-        { network: 'testnet', version: 13, allowed: { wallet: true, earn: true, swap: true, perps: true } },
+        { network: 'testnet', version: 13, allowed: { wallet: true, earn: true, swap: true, perps: true, predictions: false } },
         { status }
       );
     }

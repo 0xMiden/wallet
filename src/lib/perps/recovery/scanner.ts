@@ -3,9 +3,9 @@ import type { Address } from 'viem';
 import { MAX_PERPS_BURNER_INDEX } from 'lib/miden/perps-key/derive';
 import { PERPS_DUST_EXPOSURE_USD, PERPS_GAP_LIMIT, PERPS_RECOVERY_BATCH_SIZE } from 'lib/perps/config';
 import type { PerpsInfoClient } from 'lib/perps/info-client';
-import { throwIfAborted } from 'lib/perps/lock';
 import type { PerpsSignerPort } from 'lib/perps/signing';
 import type { ClearinghouseState, SpotClearinghouseState } from 'lib/perps/types';
+import { createUserRoleRateLimiter, defaultSleep, throwIfScanAborted } from 'lib/perps/user-role-rate-limiter';
 import type { PerpsDiscoveredBurnerInput } from 'lib/shared/types';
 
 export interface DiscoveredBurnerDetail {
@@ -23,60 +23,6 @@ export interface ScanBurnersResult {
   stoppedByGapLimit: boolean;
 }
 
-const USER_ROLE_WINDOW_MS = 15_000;
-const MAX_USER_ROLE_CALLS_PER_WINDOW = 2;
-
-function throwIfScanAborted(signal?: AbortSignal): void {
-  throwIfAborted(signal, message => {
-    const err = new Error(/abort/i.test(message) ? message : `Scan aborted: ${message}`);
-    err.name = 'AbortError';
-    return err;
-  });
-}
-
-function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise<void>((resolve, reject) => {
-    const onAbort = () => {
-      clearTimeout(timer);
-      try {
-        throwIfScanAborted(signal);
-      } catch (err) {
-        reject(err);
-      }
-    };
-    const timer = setTimeout(() => {
-      signal?.removeEventListener('abort', onAbort);
-      resolve();
-    }, ms);
-    signal?.addEventListener('abort', onAbort, { once: true });
-  });
-}
-
-async function awaitSleep(sleep: (ms: number) => Promise<void>, ms: number, signal?: AbortSignal): Promise<void> {
-  if (!signal) {
-    await sleep(ms);
-    return;
-  }
-  let onAbort: (() => void) | undefined;
-  const abortPromise = new Promise<never>((_, reject) => {
-    onAbort = () => {
-      try {
-        throwIfScanAborted(signal);
-      } catch (err) {
-        reject(err);
-      }
-    };
-    signal.addEventListener('abort', onAbort, { once: true });
-  });
-  try {
-    await Promise.race([sleep(ms), abortPromise]);
-  } finally {
-    if (onAbort) {
-      signal.removeEventListener('abort', onAbort);
-    }
-  }
-}
-
 function hasClearinghouseActivity(ch: ClearinghouseState): boolean {
   if (Math.abs(Number(ch.marginSummary.accountValue)) > PERPS_DUST_EXPOSURE_USD) return true;
   if (Math.abs(Number(ch.withdrawable)) > PERPS_DUST_EXPOSURE_USD) return true;
@@ -85,26 +31,6 @@ function hasClearinghouseActivity(ch: ClearinghouseState): boolean {
 
 function spotUsdcOf(spot: SpotClearinghouseState): string {
   return spot.balances.find(b => b.coin === 'USDC')?.total ?? '0';
-}
-
-function createUserRoleRateLimiter(now: () => number, sleep: (ms: number) => Promise<void>, signal?: AbortSignal) {
-  const timestamps: number[] = [];
-  return async () => {
-    const current = now();
-    while (timestamps.length > 0 && current - timestamps[0]! >= USER_ROLE_WINDOW_MS) {
-      timestamps.shift();
-    }
-    if (timestamps.length >= MAX_USER_ROLE_CALLS_PER_WINDOW) {
-      const earliest = timestamps[0]!;
-      const waitMs = Math.max(0, USER_ROLE_WINDOW_MS - (current - earliest) + 1);
-      if (waitMs > 0) await awaitSleep(sleep, waitMs, signal);
-      const after = now();
-      while (timestamps.length > 0 && after - timestamps[0]! >= USER_ROLE_WINDOW_MS) {
-        timestamps.shift();
-      }
-    }
-    timestamps.push(now());
-  };
 }
 
 async function inspectBurnerIndex(

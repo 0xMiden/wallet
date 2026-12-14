@@ -2,7 +2,7 @@ import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { parseBridgeConfig } from 'lib/remote-config/schema';
 import testnet from 'lib/remote-config/testing/testnet.json';
 
-import { getNearIntentsConfig, getPerpsNearIntentsConfig } from './config';
+import { getNearIntentsConfig, getPerpsNearIntentsConfig, getPredictionsNearIntentsConfig } from './config';
 
 const nearIntents = {
   serviceUrl: 'https://one-click.example',
@@ -107,7 +107,7 @@ describe('getNearIntentsConfig', () => {
           state: 'ready',
           network: 'mainnet',
           version: 1,
-          allowed: { wallet: true, earn: true, swap: false, perps: false }
+          allowed: { wallet: true, earn: true, swap: false, perps: false, predictions: false }
         }
       })
     ).toBeNull();
@@ -118,7 +118,7 @@ describe('getNearIntentsConfig', () => {
           state: 'ready',
           network: 'mainnet',
           version: 1,
-          allowed: { wallet: true, earn: true, swap: true, perps: false }
+          allowed: { wallet: true, earn: true, swap: true, perps: false, predictions: false }
         }
       })
     ).toStrictEqual(section);
@@ -184,7 +184,7 @@ describe('getNearIntentsConfig', () => {
         state: 'ready',
         network: 'mainnet',
         version: 1,
-        allowed: { wallet: true, earn: true, swap: true, perps: true }
+        allowed: { wallet: true, earn: true, swap: true, perps: true, predictions: false }
       }
     };
     expect(getNearIntentsConfig(snap)).toBeNull();
@@ -196,11 +196,73 @@ describe('getNearIntentsConfig', () => {
         state: 'ready',
         network: 'mainnet',
         version: 1,
-        allowed: { wallet: true, earn: true, swap: false, perps: false }
+        allowed: { wallet: true, earn: true, swap: false, perps: false, predictions: false }
       }
     };
     expect(getPerpsNearIntentsConfig(geoBlocked)).toBeNull();
     expect(getPerpsNearIntentsConfig(geoBlocked, { allowCloseOnly: true })?.chains[0]?.id).toBe('hypercore');
+  });
+
+  it('resolves predictions.funding.nearIntents with allowCloseOnly bypass', () => {
+    process.env.MIDEN_E2E_TEST = 'false';
+    process.env.MIDEN_E2E_ONE_CLICK_TESTNET = 'false';
+    process.env.MIDEN_NETWORK = 'mainnet';
+    const baseBody = {
+      ...testnet,
+      network: 'mainnet',
+      features: { ...testnet.features, nearIntents: false, predictions: true },
+      predictions: {
+        venue: 'hyperliquid-hip4',
+        apiUrl: 'https://api.hyperliquid.xyz',
+        wsBaseUrl: 'wss://api.hyperliquid.xyz/ws',
+        isTestnet: false,
+        platforms: { ios: true, android: true, extension: true, desktop: true },
+        maxBuilderFeeBps: 0,
+        minOrderNotionalUsd: 10,
+        termsVersion: '2026-12-01',
+        funding: {
+          nearIntents: {
+            ...nearIntents,
+            spotUsdcTokenId: '0x6d1e7cde53ba9467b783cb7c530ce054',
+            chains: {
+              hypercore: {
+                name: 'HyperCore',
+                addressKind: 'evm',
+                tokens: { USDC: { assetId: 'nep141:hl-usdc.omft.near', decimals: 6, miden: ['usdcx'] } }
+              }
+            }
+          }
+        }
+      }
+    };
+    const cfg = parseBridgeConfig(baseBody, 'mainnet');
+    expect(cfg).not.toBeNull();
+    const snap: BridgeConfigSnapshot = {
+      network: 'mainnet',
+      status: 'ready',
+      config: cfg!,
+      derived: null,
+      lastFetch: null,
+      geo: {
+        state: 'ready',
+        network: 'mainnet',
+        version: 1,
+        allowed: { wallet: true, earn: true, swap: true, perps: false, predictions: true }
+      }
+    };
+    expect(getPredictionsNearIntentsConfig(snap)?.spotUsdcTokenId).toBe('0x6d1e7cde53ba9467b783cb7c530ce054');
+
+    const geoBlocked: BridgeConfigSnapshot = {
+      ...snap,
+      geo: {
+        state: 'ready',
+        network: 'mainnet',
+        version: 1,
+        allowed: { wallet: true, earn: true, swap: false, perps: false, predictions: false }
+      }
+    };
+    expect(getPredictionsNearIntentsConfig(geoBlocked)).toBeNull();
+    expect(getPredictionsNearIntentsConfig(geoBlocked, { allowCloseOnly: true })?.chains[0]?.id).toBe('hypercore');
   });
 });
 

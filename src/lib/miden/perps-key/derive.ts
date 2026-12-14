@@ -9,29 +9,86 @@ export const PERPS_BURNER_HKDF_SALT = 'Bread perps burner v1';
 export const PERPS_BURNER_GAP_LIMIT = 5;
 export const MAX_PERPS_BURNER_INDEX = 999;
 
-const SALT_BYTES = utf8ToBytes(PERPS_BURNER_HKDF_SALT);
 const ROOT_KEY_HEX = /^0x[0-9a-fA-F]{64}$/;
 const SECP256K1_ORDER = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
-const MAX_RETRY_ATTEMPTS = 255;
+const MAX_PERPS_RETRY_ATTEMPTS = 255;
 
-export interface DerivedPerpsBurnerKey {
+export interface DerivedHyperCoreBurnerKey {
   index: number;
   privateKey: Hex;
   address: Address;
 }
 
-export interface PerpsBurnerMetadata {
+export interface HyperCoreBurnerMetadata {
   index: number;
   address: Address;
   alias: string;
   createdAt: number;
+  /** Set once confirmed on HyperCore so cold restores can mark empty activated burners. */
   activatedOnHyperCore?: boolean;
 }
+
+export interface HyperCoreBurnerDeriveSpec {
+  domainLabel: string;
+  saltBytes: Uint8Array;
+  maxIndex: number;
+  maxRetryAttempts: number;
+}
+
+export type DerivedPerpsBurnerKey = DerivedHyperCoreBurnerKey;
+export type PerpsBurnerMetadata = HyperCoreBurnerMetadata;
+
+const PERPS_BURNER_DERIVE_SPEC: HyperCoreBurnerDeriveSpec = {
+  domainLabel: 'Perps',
+  saltBytes: utf8ToBytes(PERPS_BURNER_HKDF_SALT),
+  maxIndex: MAX_PERPS_BURNER_INDEX,
+  maxRetryAttempts: MAX_PERPS_RETRY_ATTEMPTS
+};
 
 function isValidSecp256k1Scalar(bytes: Uint8Array): boolean {
   if (bytes.length !== 32) return false;
   const k = BigInt(`0x${bytesToHex(bytes)}`);
   return k > 0n && k < SECP256K1_ORDER;
+}
+
+/**
+ * Derives a deterministic secp256k1 HyperCore burner key for `index` from a 32-byte `rootEvmPrivateKey`
+ * via RFC 5869 HKDF-SHA256 using `spec`, zeroing decoded root and candidate key material in `finally`.
+ * `expandOverride` is injectable for tests only to exercise curve-order retries and buffer zeroing.
+ */
+export function deriveHyperCoreBurnerKey(
+  rootEvmPrivateKey: Hex,
+  index: number,
+  spec: HyperCoreBurnerDeriveSpec,
+  expandOverride?: (info: Uint8Array) => Uint8Array
+): DerivedHyperCoreBurnerKey {
+  if (!Number.isSafeInteger(index) || index < 0 || index > spec.maxIndex) {
+    throw new RangeError(`${spec.domainLabel} burner index out of bounds: ${String(index)}`);
+  }
+  if (!ROOT_KEY_HEX.test(rootEvmPrivateKey)) {
+    throw new Error(`Invalid ${spec.domainLabel} root EVM private key`);
+  }
+
+  const rootBytes = hexToBytes(rootEvmPrivateKey.slice(2));
+  const expandFn = expandOverride ?? ((info: Uint8Array) => hkdf(sha256, rootBytes, spec.saltBytes, info, 32));
+
+  try {
+    for (let retry = 0; retry <= spec.maxRetryAttempts; retry += 1) {
+      const label = retry === 0 ? `burner:${index}` : `burner:${index}:retry:${retry}`;
+      const okm = expandFn(utf8ToBytes(label));
+      try {
+        if (!isValidSecp256k1Scalar(okm)) continue;
+        const privateKey: Hex = `0x${bytesToHex(okm)}`;
+        const account = privateKeyToAccount(privateKey);
+        return { index, privateKey, address: account.address };
+      } finally {
+        okm.fill(0);
+      }
+    }
+    throw new Error(`Unable to derive a valid secp256k1 ${spec.domainLabel} burner key`);
+  } finally {
+    rootBytes.fill(0);
+  }
 }
 
 /**
@@ -44,25 +101,5 @@ export function derivePerpsBurnerKey(
   burnerIndex: number,
   expand?: (info: Uint8Array) => Uint8Array
 ): DerivedPerpsBurnerKey {
-  if (!ROOT_KEY_HEX.test(accountEvmSecretKeyHex)) {
-    throw new Error('Invalid account EVM secret key');
-  }
-  if (!Number.isSafeInteger(burnerIndex) || burnerIndex < 0 || burnerIndex > MAX_PERPS_BURNER_INDEX) {
-    throw new RangeError(`Burner index out of range: ${String(burnerIndex)}`);
-  }
-
-  const rootBytes = hexToBytes(accountEvmSecretKeyHex.slice(2));
-  const expandFn = expand ?? ((info: Uint8Array) => hkdf(sha256, rootBytes, SALT_BYTES, info, 32));
-
-  for (let attempt = 0; attempt <= MAX_RETRY_ATTEMPTS; attempt += 1) {
-    const label = attempt === 0 ? `burner:${burnerIndex}` : `burner:${burnerIndex}:retry:${attempt}`;
-    const candidate = expandFn(utf8ToBytes(label));
-    if (isValidSecp256k1Scalar(candidate)) {
-      const privateKey: Hex = `0x${bytesToHex(candidate)}`;
-      const account = privateKeyToAccount(privateKey);
-      return { index: burnerIndex, privateKey, address: account.address };
-    }
-  }
-
-  throw new Error('Unable to derive a valid secp256k1 burner key');
+  return deriveHyperCoreBurnerKey(accountEvmSecretKeyHex, burnerIndex, PERPS_BURNER_DERIVE_SPEC, expand);
 }

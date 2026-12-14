@@ -13,6 +13,8 @@ import { useAccount } from 'lib/miden/front';
 import { getMidenClient, withWasmClientLock } from 'lib/miden/sdk/miden-client';
 import { resolvePublicKeyCommitments } from 'lib/miden/sdk/resolve-public-key-commitments';
 import { isExtension } from 'lib/platform';
+import { usePredictionsAvailability } from 'lib/predictions/use-predictions-availability';
+import { useDepositModeSetting } from 'lib/settings/deposit-mode';
 import { setShowFullscreenButton, useShowFullscreenButton } from 'lib/settings/fullscreen-button';
 import { setNominalUnquotedPriceSetting, useNominalUnquotedPrice } from 'lib/settings/nominal-price';
 import { navigate } from 'lib/woozie';
@@ -29,6 +31,10 @@ const AdvancedSettings: FC = () => {
   // save, and has no effect on mainnet (lib/prices/unquoted-default).
   const nominalUnquotedPrice = useNominalUnquotedPrice();
   const showFullscreenButton = useShowFullscreenButton();
+  // A device display preference (lib/settings/deposit-mode). The remote config decides whether the row shows.
+  const depositModeSetting = useDepositModeSetting();
+  const depositWithoutWallet = depositModeSetting.mode === 'deposit-address';
+  const { recoveryAvailable: predictionsRecoveryAvailable } = usePredictionsAvailability({ load: false });
 
   const fetchPublicKey = useCallback(async () => {
     // Wrap WASM client operations in a lock to prevent concurrent access
@@ -104,6 +110,14 @@ const AdvancedSettings: FC = () => {
             chevron
             data-testid="advanced-perps-recovery"
           />
+          {predictionsRecoveryAvailable && (
+            <ListRow
+              title={t('predictionsRecoveryLinkTitle')}
+              onClick={() => navigate('/predictions/recovery')}
+              chevron
+              data-testid="advanced-predictions-recovery"
+            />
+          )}
         </ListGroup>
       </SubPageSection>
 
@@ -123,6 +137,16 @@ const AdvancedSettings: FC = () => {
               onClick={() => setShowFullscreenButton(!showFullscreenButton)}
               pressed={showFullscreenButton}
               trailing={<CheckboxIndicator checked={showFullscreenButton} />}
+            />
+          )}
+          {depositModeSetting.visible && (
+            <ListRow
+              title={t('depositWithoutConnectingWallet')}
+              subtitle={t('depositWithoutConnectingWalletDescription')}
+              data-testid="advanced-deposit-without-wallet"
+              onClick={() => depositModeSetting.setMode(depositWithoutWallet ? 'connect-wallet' : 'deposit-address')}
+              pressed={depositWithoutWallet}
+              trailing={<CheckboxIndicator checked={depositWithoutWallet} />}
             />
           )}
         </ListGroup>

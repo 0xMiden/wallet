@@ -6,17 +6,25 @@ import { Icon, IconName } from 'app/icons/v2';
 import { Button, Card, Notice } from 'components/ui';
 import { CheckboxConsent } from 'components/ui/Checkbox';
 import { usePerpsStore } from 'lib/perps/store';
+import { cn } from 'lib/ui/util';
 
 export interface PerpsOnboardingProps {
   termsVersion: string;
   maxLeverage: number;
+  hideTitle?: boolean;
+  onAccepted?: () => void;
 }
 
 /**
  * First-run Perpetuals onboarding explaining high-leverage risks, shielded Miden funding into
  * unlinkable trading addresses, and the one-time $1.00 USDC HyperCore activation fee.
  */
-export const PerpsOnboarding: FC<PerpsOnboardingProps> = ({ termsVersion, maxLeverage }) => {
+export const PerpsOnboarding: FC<PerpsOnboardingProps> = ({
+  termsVersion,
+  maxLeverage,
+  hideTitle = false,
+  onAccepted
+}) => {
   const { t } = useTranslation();
   const acceptTerms = usePerpsStore(state => state.acceptTerms);
   const [accepted, setAccepted] = useState(false);
@@ -24,13 +32,15 @@ export const PerpsOnboarding: FC<PerpsOnboardingProps> = ({ termsVersion, maxLev
   return (
     <div
       data-testid="perps-onboarding"
-      className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto px-4 pt-2 pb-24"
+      className={cn('flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto px-4 pt-2', hideTitle ? 'pb-6' : 'pb-24')}
     >
       <div className="flex flex-col gap-1">
-        <div className="flex items-center gap-2 text-accent-perps">
-          <Icon name={IconName.Perps} size="md" />
-          <h1 className="text-title-tab text-ink">{t('perpsOnboardingTitle')}</h1>
-        </div>
+        {!hideTitle && (
+          <div className="flex items-center gap-2 text-accent-perps">
+            <Icon name={IconName.Perps} size="md" />
+            <h1 className="text-title-tab text-ink">{t('perpsOnboardingTitle')}</h1>
+          </div>
+        )}
         <p className="text-body-sm text-muted">{t('perpsOnboardingSubtitle', { maxLeverage })}</p>
       </div>
 
@@ -74,7 +84,10 @@ export const PerpsOnboarding: FC<PerpsOnboardingProps> = ({ termsVersion, maxLev
         title={t('perpsOnboardingContinue')}
         disabled={!accepted}
         data-testid="perps-onboarding-continue"
-        onClick={() => acceptTerms(termsVersion)}
+        onClick={() => {
+          acceptTerms(termsVersion);
+          onAccepted?.();
+        }}
       />
     </div>
   );

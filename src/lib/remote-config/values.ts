@@ -1,6 +1,7 @@
 import { getAddress } from 'viem';
 
 import type { EarnVaultInfo } from 'lib/epoch/pools-read';
+import type { RewardsRemoteConfig } from 'lib/rewards/types';
 import { walletRaised } from 'lib/telemetry/bridge-receive-failure';
 
 import type { AgglayerDepositToken, BridgeToken, DerivedChainConfig, Probe, TokenMetadata } from './derive';
@@ -8,11 +9,16 @@ import { getE2eOverrides, type MidenUsdc } from './e2e-overrides';
 import { type BridgeConfigSnapshot, getBridgeConfigSnapshot } from './runtime';
 import {
   type AgglayerRecoveryConfig,
+  DEFAULT_DEPOSIT_MODE_CONFIG,
+  type DepositModeConfig,
   EARN_VAULT_LOGO,
   type EarnVaultConfig,
   epochCollateralFaucetId,
+  type AlertsPushConfig,
   RELAY_L1_CHAIN_IDS,
   type PerpsConfig,
+  type PerpsPlatform,
+  type PredictionsConfig,
   type RelayChainConfig,
   type RelayConfig,
   type SupportedEvmChainConfig
@@ -233,6 +239,14 @@ export function selectBackupBaseUrl(s: BridgeConfigSnapshot): string | null {
 }
 
 /**
+ * True while the accepted document names the solver (`swap.etaUrl`), because the solver's Wallet Orders API is on the
+ * origin of that URL. Private orders are the default wherever this is true. False with no document.
+ */
+export function selectPrivateSwapOrdersEnabled(s: BridgeConfigSnapshot): boolean {
+  return s.config?.swap?.etaUrl !== undefined;
+}
+
+/**
  * The deposit-address relay (`relay`): its base URL and the values for every chain, addresses in lowercase. Null
  * while no document is accepted, or while `features.relayDeposit` is not exactly true.
  */
@@ -244,12 +258,55 @@ export function selectPerpsConfig(s: BridgeConfigSnapshot | null | undefined): P
   return s?.config?.perps ?? null;
 }
 
+export function selectPredictionsConfig(s: BridgeConfigSnapshot | null | undefined): PredictionsConfig | null {
+  return s?.config?.predictions ?? null;
+}
+
+export function selectRewardsConfig(s: BridgeConfigSnapshot | null | undefined): RewardsRemoteConfig | null {
+  return s?.config?.rewards ?? null;
+}
+
+export function selectAlertsConfig(s: BridgeConfigSnapshot | null | undefined): AlertsPushConfig | null {
+  return s?.config?.features.alertsPush === true ? (s.config.alerts ?? null) : null;
+}
+
+export function selectAlertsServiceUrl(
+  s: BridgeConfigSnapshot | null | undefined,
+  platform: PerpsPlatform
+): string | null {
+  const alerts = selectAlertsConfig(s);
+  return alerts && alerts.platforms[platform] === true ? alerts.serviceUrl : null;
+}
+
+function selectHyperCoreRelayConfig(
+  s: BridgeConfigSnapshot | null | undefined,
+  feature: 'perps' | 'predictions'
+): RelayConfig | null {
+  return s?.config?.[feature]?.funding?.cctp?.relay ?? s?.config?.relay ?? null;
+}
+
 /**
  * Selects the Arbitrum Calibur relay config for Perps CCTP transfers, bypassing `features.relayDeposit` so
  * Close-Only Safe Mode withdrawals continue functioning cleanly even if `relayDeposit` is toggled off.
  */
 export function selectPerpsRelayConfig(s: BridgeConfigSnapshot | null | undefined): RelayConfig | null {
-  return s?.config?.perps?.funding?.cctp?.relay ?? s?.config?.relay ?? null;
+  return selectHyperCoreRelayConfig(s, 'perps');
+}
+
+/**
+ * Selects the Arbitrum Calibur relay config for Predictions CCTP transfers, bypassing `features.relayDeposit` so
+ * Close-Only Safe Mode withdrawals continue functioning cleanly even if `relayDeposit` is toggled off.
+ */
+export function selectPredictionsRelayConfig(s: BridgeConfigSnapshot | null | undefined): RelayConfig | null {
+  return selectHyperCoreRelayConfig(s, 'predictions');
+}
+
+/**
+ * The Deposit UI (`deposit`): the default mode and whether the user can change it. Never null: while no document is
+ * accepted, or while the document has no section, this is `DEFAULT_DEPOSIT_MODE_CONFIG`.
+ */
+export function selectDepositModeConfig(s: BridgeConfigSnapshot): DepositModeConfig {
+  return s.config?.deposit ?? DEFAULT_DEPOSIT_MODE_CONFIG;
 }
 
 /**
@@ -443,11 +500,24 @@ export function getBackupBaseUrl(): string | null {
 }
 
 /**
+ * This realm's `selectPrivateSwapOrdersEnabled`: false, never a throw, while no document is accepted. A path that runs
+ * without a user action awaits `initBridgeConfig()` first, since this realm may not have hydrated its snapshot yet.
+ */
+export function getPrivateSwapOrdersEnabled(): boolean {
+  return selectPrivateSwapOrdersEnabled(getBridgeConfigSnapshot());
+}
+
+/**
  * This realm's `selectRelayConfig`: null, never a throw, while the relay is off. A path that runs without a user
  * action awaits `initBridgeConfig()` first, since this realm may not have hydrated its snapshot yet.
  */
 export function getRelayConfig(): RelayConfig | null {
   return selectRelayConfig(getBridgeConfigSnapshot());
+}
+
+/** This realm's `selectDepositModeConfig`: the default, never a throw, while no document is accepted. */
+export function getDepositModeConfig(): DepositModeConfig {
+  return selectDepositModeConfig(getBridgeConfigSnapshot());
 }
 
 export function getPerpsConfig(): PerpsConfig {
@@ -539,4 +609,8 @@ export function selectAgglayerRecoveryConfig(
     evmNetworkId,
     ...(nativeEth ? { nativeEthFaucetId: nativeEth.midenFaucetId, nativeEthScale: nativeEth.scale } : {})
   };
+}
+
+export function selectRedPacketsEnabled(s: BridgeConfigSnapshot): boolean {
+  return s.config?.features.redPackets !== false;
 }

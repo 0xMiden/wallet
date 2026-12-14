@@ -40,6 +40,67 @@ const BURNER: Address = '0x1111111111111111111111111111111111111111';
 const MIDEN_ACC = 'mm1azx6jytj04d48yt09s3pcqxqjy2e9g5p_qr7qqq9wr6w';
 
 describe('perps funding reconciler', () => {
+  it('settles a deposit with no Spot USDC, keeps an unchanged pending note, and skips an unavailable rail', async () => {
+    const deposit: IPerpsTransfer = {
+      id: 'active-deposit',
+      accountId: MIDEN_ACC,
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      direction: 'deposit',
+      rail: 'near-intents',
+      status: 'submitted',
+      amountUsd: '25',
+      createdAt: 1,
+      updatedAt: 1
+    };
+    const pending: IPerpsTransfer = {
+      ...deposit,
+      id: 'pending-withdrawal',
+      direction: 'withdraw',
+      status: 'pending',
+      errorMessage: 'Still waiting'
+    };
+    const unavailable: IPerpsTransfer = { ...deposit, id: 'other-rail', rail: 'usdcx-cctp' };
+    const pollTransferStatus = jest
+      .fn<
+        ReturnType<PerpsFundingAdapter['pollTransferStatus']>,
+        Parameters<PerpsFundingAdapter['pollTransferStatus']>
+      >()
+      .mockResolvedValueOnce({ status: 'completed' })
+      .mockResolvedValueOnce({ status: 'pending', errorMessage: pending.errorMessage });
+    const usdClassTransfer = jest.fn();
+    const update = jest.fn();
+    const adapter: PerpsFundingAdapter = {
+      rail: 'near-intents',
+      isAvailable: () => true,
+      quoteDeposit: jest.fn(),
+      executeDeposit: jest.fn(),
+      quoteWithdraw: jest.fn(),
+      executeWithdraw: jest.fn(),
+      pollTransferStatus
+    };
+
+    const result = await reconcilePerpsTransfers({
+      network: 'mainnet',
+      closeOnly: false,
+      adapters: [adapter],
+      infoClient: {
+        fetchSpotClearinghouseState: jest.fn(async () => ({ balances: [], time: 2 }))
+      } as unknown as PerpsInfoClient,
+      exchangeClient: { usdClassTransfer } as unknown as PerpsExchangeClient,
+      store: { listNonTerminal: async () => [deposit, pending, unavailable], update },
+      getNow: () => 2
+    });
+
+    expect(result).toEqual({ checked: 3, updated: 1 });
+    expect(pollTransferStatus).toHaveBeenCalledTimes(2);
+    expect(update.mock.calls).toEqual([
+      [deposit.id, { status: 'settling', updatedAt: 2 }],
+      [deposit.id, { status: 'completed', updatedAt: 2 }]
+    ]);
+    expect(usdClassTransfer).not.toHaveBeenCalled();
+  });
+
   it('completes restored rows via read-only polling without executing side-effecting sweeps and sweeps active completed deposits to Perp margin', async () => {
     const rows: IPerpsTransfer[] = [
       {
@@ -1074,7 +1135,7 @@ describe('perps funding reconciler', () => {
         state: 'ready',
         network: 'mainnet',
         version: 1,
-        allowed: { wallet: true, earn: true, swap: true, perps: false }
+        allowed: { wallet: true, earn: true, swap: true, perps: false, predictions: false }
       },
       config: {
         network: 'mainnet',

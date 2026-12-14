@@ -65,7 +65,7 @@ const server = createServer((req, res) => {
       : {
           network: eligibilityPolicy.network,
           version: eligibilityPolicy.version,
-          allowed: { wallet: true, earn: true, swap: true, perps: false }
+          allowed: { wallet: true, earn: true, swap: true, perps: false, predictions: false }
         };
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify(body));

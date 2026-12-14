@@ -88,7 +88,7 @@ jest.mock('lib/miden/metadata', () => jest.requireActual('./fetch'));
 const mockFetchFromStorage = jest.fn();
 const mockPutToStorage = jest.fn();
 jest.mock('lib/miden/front/storage', () => ({
-  onStorageChanged: () => Object.assign(() => {}, { attached: Promise.resolve() }),
+  onStorageChanged: () => Object.assign(() => {}, { attached: Promise.resolve(true) }),
   fetchFromStorage: (...args: unknown[]) => mockFetchFromStorage(...args),
   putToStorage: (...args: unknown[]) => mockPutToStorage(...args)
 }));

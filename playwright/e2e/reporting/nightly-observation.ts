@@ -29,7 +29,10 @@ export type OperationContext = {
     | 'registration'
     | 'perps-deposit'
     | 'perps-trade'
-    | 'perps-withdraw';
+    | 'perps-withdraw'
+    | 'predictions-deposit'
+    | 'predictions-trade'
+    | 'predictions-withdraw';
   kind: 'swap' | 'bridge' | 'setup' | 'recovery' | 'other';
   surface?: 'wallet_ui' | 'helper_sdk' | 'wallet_ui_and_helper' | 'unknown';
   sourceRunId?: string;

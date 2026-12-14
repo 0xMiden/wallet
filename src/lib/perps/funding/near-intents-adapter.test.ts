@@ -10,6 +10,7 @@ import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import type { PerpsNearIntentsFundingConfig } from 'lib/remote-config/schema';
 
 import { buildNearIntentsPerpsFundingAdapter } from './near-intents-adapter';
+import { buildNearIntentsAdapterCore } from './near-intents-core';
 
 const BURNER: Address = '0x1111111111111111111111111111111111111111';
 const DEPOSIT_ADDR = '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
@@ -40,7 +41,7 @@ function makeSnapshot(): BridgeConfigSnapshot {
       state: 'ready',
       network: 'mainnet',
       version: 1,
-      allowed: { wallet: true, earn: true, swap: true, perps: true }
+      allowed: { wallet: true, earn: true, swap: true, perps: true, predictions: false }
     },
     config: {
       network: 'mainnet',
@@ -61,6 +62,72 @@ function makeSnapshot(): BridgeConfigSnapshot {
 }
 
 describe('near-intents perps funding adapter', () => {
+  it.each([
+    { label: 'unavailable configuration', config: null, amountUsd: '20', message: /funding is unavailable/ },
+    {
+      label: 'missing HyperCore token',
+      config: { ...perpsNearConfig, chains: [] },
+      amountUsd: '20',
+      message: /missing Miden or HyperCore USDC pair/
+    },
+    { label: 'zero deposit', config: perpsNearConfig, amountUsd: '0', message: /Invalid USD amount/ }
+  ])('rejects $label before requesting a deposit quote', async ({ config, amountUsd, message }) => {
+    const requestQuote = jest.fn();
+    const adapter = buildNearIntentsPerpsFundingAdapter({
+      getConfig: () => config,
+      requestQuote,
+      exchangeClient: {} as PerpsExchangeClient,
+      infoClient: {} as PerpsInfoClient,
+      transferStore: { add: jest.fn(), update: jest.fn() }
+    });
+
+    await expect(
+      adapter.quoteDeposit({
+        snapshot: makeSnapshot(),
+        accountPublicKey: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        burnerActivated: true,
+        amountUsd,
+        slippageBps: 50
+      })
+    ).rejects.toThrow(message);
+    expect(requestQuote).not.toHaveBeenCalled();
+  });
+
+  it('forwards the configured destination token contract in the dry deposit quote', async () => {
+    const chain = perpsNearConfig.chains[0]!;
+    const config = {
+      ...perpsNearConfig,
+      chains: [{ ...chain, tokens: [{ ...chain.tokens[0]!, contractAddress: DEPOSIT_ADDR }] }]
+    };
+    const requestQuote = jest.fn().mockResolvedValue({ quote: { amountOutFormatted: '19.5' } });
+    const adapter = buildNearIntentsPerpsFundingAdapter({
+      getConfig: () => config,
+      requestQuote,
+      exchangeClient: {} as PerpsExchangeClient,
+      infoClient: {} as PerpsInfoClient,
+      transferStore: { add: jest.fn(), update: jest.fn() }
+    });
+
+    await expect(
+      adapter.quoteDeposit({
+        snapshot: makeSnapshot(),
+        accountPublicKey: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        burnerActivated: true,
+        amountUsd: '20',
+        slippageBps: 50
+      })
+    ).resolves.toMatchObject({ estimatedNetUsd: '19.5' });
+    expect(requestQuote).toHaveBeenCalledWith(
+      config,
+      expect.objectContaining({ destinationAsset: expect.objectContaining({ contractAddress: DEPOSIT_ADDR }) }),
+      true
+    );
+  });
+
   it('executes delegated Miden USDCx deposits and Close-Only spotSend withdrawals without /v0/deposit/submit', async () => {
     const savedRows: IPerpsTransfer[] = [];
     const mockQuote = jest.fn<Promise<OneClickQuoteResponse>, unknown[]>(async () => ({
@@ -152,7 +219,7 @@ describe('near-intents perps funding adapter', () => {
           state: 'ready',
           network: 'mainnet',
           version: 1,
-          allowed: { wallet: true, earn: true, swap: false, perps: false }
+          allowed: { wallet: true, earn: true, swap: false, perps: false, predictions: false }
         }
       },
       accountPublicKey: MIDEN_ACC,
@@ -673,6 +740,128 @@ describe('near-intents perps funding adapter', () => {
         pollAbortAdapter.pollTransferStatus(pollRow, makeSnapshot(), { signal: midFlightAbort.signal })
       ).rejects.toThrow('mid-poll cancel');
       expect(fetchStatusSpy).toHaveBeenCalledTimes(1);
+      expect(fetchStatusSpy).toHaveBeenCalledWith(
+        perpsNearConfig,
+        DEPOSIT_ADDR,
+        undefined,
+        undefined,
+        undefined,
+        midFlightAbort.signal
+      );
+
+      // Malformed non-EVM withdrawal depositAddress fails closed before persisting a transfer row.
+      const badAddrStore = { add: jest.fn(), update: jest.fn() };
+      const badAddrAdapter = buildNearIntentsPerpsFundingAdapter({
+        getConfig: () => perpsNearConfig,
+        requestQuote: jest.fn(async () => ({
+          correlationId: 'corr-bad-addr',
+          quote: {
+            depositAddress: 'not-an-evm-address',
+            amountOutFormatted: '9.5'
+          }
+        })) as never,
+        exchangeClient: {} as PerpsExchangeClient,
+        infoClient: {} as PerpsInfoClient,
+        transferStore: badAddrStore
+      });
+      await expect(
+        badAddrAdapter.executeWithdraw({
+          snapshot: makeSnapshot(),
+          accountPublicKey: MIDEN_ACC,
+          burnerIndex: 0,
+          burnerAddress: BURNER,
+          amountUsd: '10',
+          slippageBps: 50,
+          credential: 'pw'
+        })
+      ).rejects.toThrow('1Click quote missing HyperCore depositAddress');
+      expect(badAddrStore.add).not.toHaveBeenCalled();
+
+      // Expired poll treats numeric `{ status: 404 }` errors identically to expired 404 messages.
+      let nowMs = 100_000;
+      const expiredCore = buildNearIntentsAdapterCore<IPerpsTransfer>({
+        label: 'Perps',
+        idPrefix: 'perps-ni',
+        mutexPrefix: 'perps-spot',
+        activationFeeUsd: 1,
+        minWithdrawUsd: 2,
+        withdrawStrategy: 'perp-first',
+        getConfig: () => perpsNearConfig,
+        fetchStatus: jest.fn(async () => {
+          throw Object.assign(new Error('Not present'), { status: 404 });
+        }) as never,
+        transferStore: { add: jest.fn(), update: jest.fn() },
+        markFailedBestEffort: jest.fn(),
+        getNow: () => nowMs,
+        formatDecimal: v => String(v),
+        getNetwork: () => 'mainnet',
+        venue: {
+          fetchSpotClearinghouseState: jest.fn(),
+          usdClassTransfer: jest.fn(),
+          spotSend: jest.fn()
+        }
+      });
+      nowMs = 100_000 + 20 * 60_000 + 1;
+      await expect(
+        expiredCore.pollTransferStatus(
+          {
+            burnerAddress: BURNER,
+            direction: 'deposit',
+            depositAddress: DEPOSIT_ADDR,
+            amountUsd: '25',
+            status: 'submitted',
+            createdAt: 100_000
+          },
+          makeSnapshot()
+        )
+      ).resolves.toEqual({
+        status: 'failed',
+        errorMessage: '1Click deposit quote was not found after expiry'
+      });
+
+      // Production Perps adapter expires PENDING_DEPOSIT and 404 past quote deadline + grace while keeping earlier status intact.
+      let adapterNowMs = 100_000;
+      const adapterFetchStatus = jest.fn(async () => ({ status: 'PENDING_DEPOSIT' }));
+      const prodExpiryAdapter = buildNearIntentsPerpsFundingAdapter({
+        getConfig: () => perpsNearConfig,
+        fetchStatus: adapterFetchStatus as never,
+        exchangeClient: {} as PerpsExchangeClient,
+        infoClient: {} as PerpsInfoClient,
+        transferStore: { add: jest.fn(), update: jest.fn() },
+        getNow: () => adapterNowMs
+      });
+      const expiryRow: IPerpsTransfer = {
+        id: 'ni-expiry-poll',
+        accountId: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        direction: 'deposit',
+        rail: 'near-intents',
+        status: 'submitted',
+        midenTxId: 'miden-tx-expiry',
+        amountUsd: '25',
+        depositAddress: DEPOSIT_ADDR,
+        createdAt: 100_000,
+        updatedAt: 100_000
+      };
+      await expect(prodExpiryAdapter.pollTransferStatus(expiryRow, makeSnapshot())).resolves.toEqual({
+        status: 'submitted',
+        txHash: undefined,
+        errorMessage: undefined
+      });
+
+      adapterNowMs = 100_000 + 20 * 60_000 + 1;
+      await expect(prodExpiryAdapter.pollTransferStatus(expiryRow, makeSnapshot())).resolves.toEqual({
+        status: 'failed',
+        txHash: undefined,
+        errorMessage: '1Click deposit quote expired before deposit was received'
+      });
+
+      adapterFetchStatus.mockRejectedValueOnce(Object.assign(new Error('HTTP 404 Not Found'), { status: 404 }));
+      await expect(prodExpiryAdapter.pollTransferStatus(expiryRow, makeSnapshot())).resolves.toEqual({
+        status: 'failed',
+        errorMessage: '1Click deposit quote was not found after expiry'
+      });
     } finally {
       jest.useRealTimers();
     }
@@ -886,7 +1075,7 @@ describe('near-intents perps funding adapter', () => {
       correlationId: 'corr-wd-fallback',
       timestamp: '2026-12-07T00:00:00Z',
       signature: 'sig',
-      quoteRequest: {},
+      quoteRequest: { deadline: 'unavailable' },
       quote: {
         amountOutFormatted: '19.9',
         depositAddress: DEPOSIT_ADDR,
@@ -903,6 +1092,72 @@ describe('near-intents perps funding adapter', () => {
       slippageBps: 50
     });
     expect(wd.transfer.quoteDeadline).toBe(nowMs + 10 * 60_000);
+  });
+
+  it('rejects a withdrawal quote with no deposit address before moving money or recording a transfer', async () => {
+    const requestQuote = jest.fn<Promise<OneClickQuoteResponse>, unknown[]>().mockResolvedValue({
+      correlationId: 'corr-missing-address',
+      timestamp: '2026-12-07T00:00:00Z',
+      signature: 'sig',
+      quoteRequest: {},
+      quote: { amountOutFormatted: '19' }
+    } as unknown as OneClickQuoteResponse);
+    const spotSend = jest.fn();
+    const fetchSpotClearinghouseState = jest.fn();
+    const add = jest.fn();
+    const adapter = buildNearIntentsPerpsFundingAdapter({
+      getConfig: () => perpsNearConfig,
+      requestQuote,
+      getNow: () => 1_700_000_000_000,
+      exchangeClient: { spotSend } as unknown as PerpsExchangeClient,
+      infoClient: { fetchSpotClearinghouseState } as unknown as PerpsInfoClient,
+      transferStore: { add, update: jest.fn() }
+    });
+
+    await expect(
+      adapter.executeWithdraw({
+        snapshot: makeSnapshot(),
+        accountPublicKey: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        amountUsd: '20',
+        slippageBps: 50
+      })
+    ).rejects.toThrow('1Click quote missing HyperCore depositAddress');
+    expect(fetchSpotClearinghouseState).not.toHaveBeenCalled();
+    expect(add).not.toHaveBeenCalled();
+    expect(spotSend).not.toHaveBeenCalled();
+  });
+
+  it('preserves submitted transfer status when its funding configuration is unavailable', async () => {
+    const fetchStatus = jest.fn();
+    const adapter = buildNearIntentsPerpsFundingAdapter({
+      getConfig: () => null,
+      fetchStatus,
+      exchangeClient: {} as PerpsExchangeClient,
+      infoClient: {} as PerpsInfoClient,
+      transferStore: { add: jest.fn(), update: jest.fn() }
+    });
+
+    await expect(
+      adapter.pollTransferStatus(
+        {
+          id: 'submitted-deposit',
+          accountId: MIDEN_ACC,
+          burnerIndex: 0,
+          burnerAddress: BURNER,
+          direction: 'deposit',
+          rail: 'near-intents',
+          status: 'submitted',
+          amountUsd: '25',
+          depositAddress: DEPOSIT_ADDR,
+          createdAt: 1,
+          updatedAt: 1
+        },
+        makeSnapshot()
+      )
+    ).resolves.toEqual({ status: 'submitted' });
+    expect(fetchStatus).not.toHaveBeenCalled();
   });
 
   it('handles missing depositAddress, Hyperliquid spotTransfer matching, ledger fallback, and AbortError', async () => {
@@ -976,6 +1231,11 @@ describe('near-intents perps funding adapter', () => {
         time: nowMs,
         hash: '0x3',
         delta: { type: 'spotTransfer', user: BURNER, destination: DEPOSIT_ADDR, token: 'USDC2', amount: '20' }
+      },
+      {
+        time: nowMs,
+        hash: '0xmissing-amount',
+        delta: { type: 'spotTransfer', user: BURNER, destination: DEPOSIT_ADDR, token: 'USDC' }
       },
       {
         time: nowMs,
@@ -1141,6 +1401,13 @@ describe('near-intents perps funding adapter', () => {
       errorMessage: undefined
     });
 
+    fetchStatus.mockResolvedValueOnce({ status: 'KNOWN_DEPOSIT_TX' });
+    expect(await adapter.pollTransferStatus({ ...pendingDepositNoTx, quoteDeadline: Number.NaN }, snap)).toEqual({
+      status: 'submitted',
+      txHash: undefined,
+      errorMessage: undefined
+    });
+
     // Unrecognized status preserves row.status before expiry and fails past deadline + SUBMITTED_UNARRIVED_TTL_MS.
     const submittedRow: IPerpsTransfer = { ...pendingDepositWithTx, status: 'submitted' };
     fetchStatus.mockResolvedValueOnce({ status: 'UNKNOWN_FUTURE_STATUS' });
@@ -1216,6 +1483,49 @@ describe('near-intents perps funding adapter', () => {
       status: 'failed',
       txHash: undefined,
       errorMessage: '1Click transfer failed'
+    });
+  });
+
+  it('fails a NaN deposit quote deadline at the created-at window plus grace', async () => {
+    const createdAt = 1_700_000_000_000;
+    let nowMs = createdAt + 20 * 60_000;
+    const adapter = buildNearIntentsPerpsFundingAdapter({
+      getConfig: () => perpsNearConfig,
+      requestQuote: jest.fn(),
+      fetchStatus: jest.fn(async () => ({ status: 'PENDING_DEPOSIT' }) as OneClickStatusResponse),
+      getNow: () => nowMs,
+      exchangeClient: {} as PerpsExchangeClient,
+      infoClient: {} as PerpsInfoClient,
+      transferStore: { add: jest.fn(), update: jest.fn() }
+    });
+    const row: IPerpsTransfer = {
+      id: 'nan-deadline-dep',
+      accountId: MIDEN_ACC,
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      direction: 'deposit',
+      rail: 'near-intents',
+      status: 'pending',
+      amountUsd: '25',
+      midenTxId: 'miden-tx-nan',
+      depositAddress: DEPOSIT_ADDR,
+      quoteDeadline: Number.NaN,
+      createdAt,
+      updatedAt: createdAt + 30_000
+    };
+    const snap = makeSnapshot();
+
+    expect(await adapter.pollTransferStatus(row, snap)).toEqual({
+      status: 'pending',
+      txHash: undefined,
+      errorMessage: undefined
+    });
+
+    nowMs += 1;
+    expect(await adapter.pollTransferStatus(row, snap)).toEqual({
+      status: 'failed',
+      txHash: undefined,
+      errorMessage: '1Click deposit quote expired before deposit was received'
     });
   });
 
@@ -1358,8 +1668,9 @@ describe('near-intents perps funding adapter', () => {
       }
     }));
 
+    let config = perpsNearConfig;
     const adapter = buildNearIntentsPerpsFundingAdapter({
-      getConfig: () => perpsNearConfig,
+      getConfig: () => config,
       requestQuote: requestQuote as never,
       fetchStatus: jest.fn(async () => ({ status: 'PENDING_DEPOSIT' })) as never,
       getNow: () => 1_700_000_000_000,
@@ -1481,6 +1792,56 @@ describe('near-intents perps funding adapter', () => {
       expect.any(AbortSignal)
     );
     expect(wdUser.transfer.amountUsd).toBe('5.6');
+
+    config = { ...perpsNearConfig, spotUsdcTokenId: undefined };
+    fetchUserRole.mockRejectedValueOnce(new Error('role endpoint is temporarily unavailable'));
+    const testnet = makeSnapshot();
+    if (testnet.config?.perps) testnet.config.perps.isTestnet = true;
+    await adapter.executeWithdraw({
+      snapshot: testnet,
+      accountPublicKey: MIDEN_ACC,
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      amountUsd: '6.60',
+      slippageBps: 50
+    });
+    expect(usdClassTransfer).toHaveBeenLastCalledWith(
+      'testnet',
+      MIDEN_ACC,
+      0,
+      BURNER,
+      '6.6',
+      false,
+      expect.any(AbortSignal)
+    );
+    expect(spotSend).toHaveBeenLastCalledWith(
+      'testnet',
+      MIDEN_ACC,
+      0,
+      BURNER,
+      DEPOSIT_ADDR,
+      'USDC',
+      '5.6',
+      undefined,
+      expect.any(AbortSignal)
+    );
+
+    const roleAbort = Object.assign(new Error('Role lookup cancelled'), { name: 'AbortError' });
+    fetchUserRole.mockRejectedValueOnce(roleAbort);
+    const priorClassTransfers = usdClassTransfer.mock.calls.length;
+    const priorSpotSends = spotSend.mock.calls.length;
+    await expect(
+      adapter.executeWithdraw({
+        snapshot: testnet,
+        accountPublicKey: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        amountUsd: '6.60',
+        slippageBps: 50
+      })
+    ).rejects.toBe(roleAbort);
+    expect(usdClassTransfer).toHaveBeenCalledTimes(priorClassTransfers);
+    expect(spotSend).toHaveBeenCalledTimes(priorSpotSends);
 
     // 4. Rejects amounts <= $1 with RangeError.
     for (const small of ['1', '0.5']) {

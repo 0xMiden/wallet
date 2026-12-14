@@ -185,6 +185,7 @@ const BottomNavTab: FC<BottomNavTabProps> = ({
           placement="badge"
           label={item.unread?.label ?? ''}
           data-testid="bottom-nav-unread"
+          className="ring-0"
         />
       </span>
       {presentation && (

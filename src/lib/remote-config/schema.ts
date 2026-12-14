@@ -1,4 +1,5 @@
 import type { MidenNameDeployment } from 'lib/miden/name/deployment';
+import type { RewardsRemoteConfig, RewardsRemoteSeasonOverride } from 'lib/rewards/types';
 import { isRecord, isStrictVersion } from 'lib/update/guards';
 import { SUPPORTED_CHAINS } from 'lib/walletconnect/config';
 
@@ -228,6 +229,12 @@ export interface BridgeConfig {
     openFullscreen?: boolean;
     /** Hyperliquid Perps trading enable switch; Close-Only Safe Mode ignores when `perps` endpoints exist. */
     perps?: boolean;
+    /** Prediction Markets trading enable switch; Close-Only Safe Mode ignores when `predictions` endpoints exist. */
+    predictions?: boolean;
+    /** Actionable Remote Push & Price/Position Alerts service switch; absent means off. */
+    alertsPush?: boolean;
+    /** Private claimable Bread Links / Red Packets toggle. */
+    redPackets?: boolean;
   };
   /**
    * Places where a feature must not start. Only the "yes" answers are kept. Absent means no place
@@ -276,15 +283,37 @@ export interface BridgeConfig {
    * `selectRelayConfig` / `getRelayConfig` (`values.ts`).
    */
   relay?: RelayConfig;
+  /**
+   * The Deposit UI that the wallet shows, and whether the user can change it. Only there when the document sets the
+   * section. Read it through `selectDepositModeConfig` / `getDepositModeConfig` (`values.ts`), which give
+   * `DEFAULT_DEPOSIT_MODE_CONFIG` without it.
+   */
+  deposit?: DepositModeConfig;
   perps?: PerpsConfig;
+  predictions?: PredictionsConfig;
+  /** Actionable Remote Push service (`services/alerts-push`). Active when `features.alertsPush` is true. */
+  alerts?: AlertsPushConfig;
   updates?: UpdatesConfig;
+  rewards?: RewardsRemoteConfig;
+}
+
+export interface AlertsPushConfig {
+  serviceUrl: string;
+  platforms: Record<PerpsPlatform, boolean>;
 }
 
 export type PerpsPlatform = 'ios' | 'android' | 'extension' | 'desktop';
 export const PERPS_PLATFORMS: readonly PerpsPlatform[] = ['ios', 'android', 'extension', 'desktop'];
 
+export const PREDICTION_VENUES = ['hyperliquid-hip4'] as const;
+export type PredictionVenueId = (typeof PREDICTION_VENUES)[number];
+
 export interface PerpsNearIntentsFundingConfig extends NearIntentsConfig {
   spotUsdcTokenId?: string;
+}
+
+export interface PredictionsNearIntentsFundingConfig extends NearIntentsConfig {
+  spotUsdcTokenId: string;
 }
 
 export interface PerpsCctpFundingConfig {
@@ -297,21 +326,32 @@ export interface PerpsCctpFundingConfig {
   relay?: RelayConfig;
 }
 
-export interface PerpsFundingConfig {
-  nearIntents?: PerpsNearIntentsFundingConfig;
+interface HyperCoreFundingConfig<TNearIntents extends PerpsNearIntentsFundingConfig = PerpsNearIntentsFundingConfig> {
+  nearIntents?: TNearIntents;
   cctp?: PerpsCctpFundingConfig;
 }
 
-export interface PerpsConfig {
+export type PerpsFundingConfig = HyperCoreFundingConfig;
+export type PredictionsFundingConfig = HyperCoreFundingConfig<PredictionsNearIntentsFundingConfig>;
+
+interface HyperCoreConfigBase<TFunding = PerpsFundingConfig> {
   apiUrl: string;
   wsBaseUrl: string;
   isTestnet: boolean;
   platforms: Record<PerpsPlatform, boolean>;
   maxBuilderFeeBps: number;
   builderAddress?: EvmAddress;
-  maxLeverage: number;
   termsVersion: string;
-  funding?: PerpsFundingConfig;
+  funding?: TFunding;
+}
+
+export interface PerpsConfig extends HyperCoreConfigBase {
+  maxLeverage: number;
+}
+
+export interface PredictionsConfig extends HyperCoreConfigBase<PredictionsFundingConfig> {
+  venue: PredictionVenueId;
+  minOrderNotionalUsd: number;
 }
 
 export const MAX_HARD_UPDATE_BREAKPOINTS = 64;
@@ -323,6 +363,27 @@ export interface UpdatesConfig {
    */
   hardBreakpoints: string[];
 }
+
+/**
+ * The two Deposit UIs: `connect-wallet` connects an external EVM wallet, and `deposit-address` shows a relay deposit
+ * address with no wallet connection.
+ */
+export type DepositMode = 'connect-wallet' | 'deposit-address';
+export const DEPOSIT_MODES: readonly DepositMode[] = ['connect-wallet', 'deposit-address'];
+
+/** The `deposit` section of the document. */
+export interface DepositModeConfig {
+  /** The Deposit UI for a user who did not select one. */
+  defaultMode: DepositMode;
+  /** Whether Advanced Settings shows the setting, and whether the user's choice applies. */
+  userSelectable: boolean;
+}
+
+/** The value of a document with no `deposit` section. */
+export const DEFAULT_DEPOSIT_MODE_CONFIG: DepositModeConfig = Object.freeze({
+  defaultMode: 'connect-wallet',
+  userSelectable: false
+});
 
 export interface BackupConfig {
   /** The service's base URL: absolute `https:`, without credentials, query, fragment or trailing slash. */
@@ -580,7 +641,8 @@ function nearIntents(
   const localE2E = network === 'localnet' && allowOneClickLocalE2E;
   if (network !== 'mainnet' && !localE2E) return undefined;
   const config = record(value);
-  const serviceUrl = baseUrl(config.serviceUrl, localE2E && allowLocalHttp);
+  const allowDevelopmentHttp = process.env.MODE_ENV === 'development' && process.env.MIDEN_E2E_TEST === 'true';
+  const serviceUrl = baseUrl(config.serviceUrl, allowLocalHttp && (localE2E || allowDevelopmentHttp));
   if (localE2E && !LOCAL_HTTP_HOSTS.includes(new URL(serviceUrl).hostname)) return invalid();
   // A document that still names `appFees` is accepted and the list is not read: NEAR sets the fees up on the
   // partner key.
@@ -734,6 +796,20 @@ function parseRelayFields(value: unknown): RelayConfig {
   };
 }
 
+function depositMode(value: ConfigValue): DepositMode {
+  return DEPOSIT_MODES.find(mode => mode === value) ?? invalid();
+}
+
+/**
+ * The Deposit UI (`deposit`): optional, and both fields are required when the section is there. `userSelectable` is
+ * a strict boolean. Unknown keys are ignored, as in the other sections. A bad section rejects the document.
+ */
+function readDeposit(value: ConfigValue): DepositModeConfig | undefined {
+  if (value === undefined) return undefined;
+  const deposit = record(value);
+  return { defaultMode: depositMode(deposit.defaultMode), userSelectable: requiredBoolean(deposit.userSelectable) };
+}
+
 function readRelay(value: ConfigValue, enabled: boolean): RelayConfig | undefined {
   if (value === undefined) return enabled ? invalid() : undefined;
   if (!enabled) return invalid();
@@ -751,11 +827,33 @@ function readPerpsPlatforms(value: unknown): Record<PerpsPlatform, boolean> {
   };
 }
 
-function readPerpsNearIntents(
+/**
+ * The actionable push-alerts service (`services/alerts-push`): parsed whenever present so ops can flip
+ * `features.alertsPush` off as a kill switch without failing document validation; required when `alertsPush` is true.
+ */
+function readAlerts(value: ConfigValue, enabled: boolean, allowLocalHttp: boolean): AlertsPushConfig | undefined {
+  if (value === undefined) return enabled ? invalid() : undefined;
+  const input = record(value);
+  return {
+    serviceUrl: baseUrl(input.serviceUrl, allowLocalHttp),
+    platforms: readPerpsPlatforms(input.platforms)
+  };
+}
+
+const SPOT_USDC_TOKEN_ID = /^0x[0-9a-fA-F]{32}$/;
+
+function spotUsdcTokenIdHex(value: unknown, required: boolean): string | undefined {
+  if (value === undefined) return required ? invalid() : undefined;
+  if (typeof value !== 'string' || !SPOT_USDC_TOKEN_ID.test(value)) return invalid();
+  return value.toLowerCase();
+}
+
+function readHyperCoreNearIntents(
   value: unknown,
   network: string,
   allowLocalHttp: boolean,
-  allowOneClickLocalE2E: boolean
+  allowOneClickLocalE2E: boolean,
+  requireSpotUsdcTokenId: boolean
 ): PerpsNearIntentsFundingConfig | undefined {
   if (value === undefined) return undefined;
   const localE2E = (network === 'localnet' || network === 'testnet') && allowOneClickLocalE2E;
@@ -765,7 +863,7 @@ function readPerpsNearIntents(
   if (localE2E && !LOCAL_HTTP_HOSTS.includes(new URL(serviceUrl).hostname)) return invalid();
   const midenAssets = nearIntentsMidenAssets(config.midenAssets);
   const chains = nearIntentsChains(config.chains, midenAssets);
-  const spotUsdcTokenId = read(config, 'spotUsdcTokenId', token => plainText(token, 128));
+  const spotUsdcTokenId = spotUsdcTokenIdHex(config.spotUsdcTokenId, requireSpotUsdcTokenId);
   return {
     serviceUrl,
     chains,
@@ -790,6 +888,50 @@ function readPerpsCctp(value: unknown): PerpsCctpFundingConfig | undefined {
   };
 }
 
+function readHyperCoreBase(
+  input: Record<string, unknown>,
+  allowLocalHttp: boolean
+): Omit<HyperCoreConfigBase, 'funding'> {
+  const maxBuilderFeeBps = input.maxBuilderFeeBps === undefined ? 0 : input.maxBuilderFeeBps;
+  if (!isSafeIntegerInRange(maxBuilderFeeBps, 0, 100)) return invalid();
+  const builderAddress = read(input, 'builderAddress', nonZeroEvmAddress);
+  if (maxBuilderFeeBps > 0 && builderAddress === undefined) return invalid();
+  const termsVersion = plainText(input.termsVersion, 32);
+  return {
+    apiUrl: baseUrl(input.apiUrl, allowLocalHttp),
+    wsBaseUrl: wsUrl(input.wsBaseUrl, allowLocalHttp),
+    isTestnet: input.isTestnet === undefined ? false : requiredBoolean(input.isTestnet),
+    platforms: readPerpsPlatforms(input.platforms),
+    maxBuilderFeeBps,
+    ...(builderAddress === undefined ? {} : { builderAddress }),
+    termsVersion
+  };
+}
+
+function readHyperCoreFunding(
+  value: ConfigValue,
+  network: string,
+  allowLocalHttp: boolean,
+  allowOneClickLocalE2E: boolean,
+  requireSpotUsdcTokenId: boolean
+): PerpsFundingConfig | undefined {
+  if (value === undefined) return undefined;
+  const fundingInput = record(value);
+  const ni = readHyperCoreNearIntents(
+    fundingInput.nearIntents,
+    network,
+    allowLocalHttp,
+    allowOneClickLocalE2E,
+    requireSpotUsdcTokenId
+  );
+  const cctp = readPerpsCctp(fundingInput.cctp);
+  if (ni === undefined && cctp === undefined) return undefined;
+  return {
+    ...(ni === undefined ? {} : { nearIntents: ni }),
+    ...(cctp === undefined ? {} : { cctp })
+  };
+}
+
 function readPerps(
   value: ConfigValue,
   enabled: boolean,
@@ -799,34 +941,50 @@ function readPerps(
 ): PerpsConfig | undefined {
   if (value === undefined) return enabled ? invalid() : undefined;
   const perps = record(value);
-  const maxBuilderFeeBps = perps.maxBuilderFeeBps === undefined ? 0 : perps.maxBuilderFeeBps;
-  if (!isSafeIntegerInRange(maxBuilderFeeBps, 0, 100)) return invalid();
-  const builderAddress = read(perps, 'builderAddress', nonZeroEvmAddress);
-  if (maxBuilderFeeBps > 0 && builderAddress === undefined) return invalid();
+  const base = readHyperCoreBase(perps, allowLocalHttp);
   const maxLeverage = perps.maxLeverage === undefined ? 40 : perps.maxLeverage;
   if (!isSafeIntegerInRange(maxLeverage, 1, 100)) return invalid();
-  const termsVersion = plainText(perps.termsVersion, 32);
-  let funding: PerpsFundingConfig | undefined;
-  if (perps.funding !== undefined) {
-    const fundingInput = record(perps.funding);
-    const ni = readPerpsNearIntents(fundingInput.nearIntents, network, allowLocalHttp, allowOneClickLocalE2E);
-    const cctp = readPerpsCctp(fundingInput.cctp);
-    if (ni !== undefined || cctp !== undefined) {
-      funding = {
-        ...(ni === undefined ? {} : { nearIntents: ni }),
-        ...(cctp === undefined ? {} : { cctp })
+  const funding = readHyperCoreFunding(perps.funding, network, allowLocalHttp, allowOneClickLocalE2E, false);
+  return {
+    ...base,
+    maxLeverage,
+    ...(funding === undefined ? {} : { funding })
+  };
+}
+
+function readPredictions(
+  value: ConfigValue,
+  enabled: boolean,
+  network: string,
+  allowLocalHttp: boolean,
+  allowOneClickLocalE2E: boolean
+): PredictionsConfig | undefined {
+  if (value === undefined) return enabled ? invalid() : undefined;
+  const predictions = record(value);
+  const base = readHyperCoreBase(predictions, allowLocalHttp);
+  const venue = predictions.venue === undefined ? 'hyperliquid-hip4' : oneOf(PREDICTION_VENUES, predictions.venue);
+  const rawMin = predictions.minOrderNotionalUsd === undefined ? 10 : predictions.minOrderNotionalUsd;
+  if (typeof rawMin !== 'number' || !Number.isFinite(rawMin) || rawMin < 1 || rawMin > 1000) return invalid();
+  const rawFunding = readHyperCoreFunding(predictions.funding, network, allowLocalHttp, allowOneClickLocalE2E, true);
+  let funding: PredictionsFundingConfig | undefined;
+  if (rawFunding !== undefined) {
+    let nearIntents: PredictionsNearIntentsFundingConfig | undefined;
+    if (rawFunding.nearIntents !== undefined) {
+      if (rawFunding.nearIntents.spotUsdcTokenId === undefined) return invalid();
+      nearIntents = {
+        ...rawFunding.nearIntents,
+        spotUsdcTokenId: rawFunding.nearIntents.spotUsdcTokenId
       };
     }
+    funding = {
+      ...(nearIntents === undefined ? {} : { nearIntents }),
+      ...(rawFunding.cctp === undefined ? {} : { cctp: rawFunding.cctp })
+    };
   }
   return {
-    apiUrl: baseUrl(perps.apiUrl, allowLocalHttp),
-    wsBaseUrl: wsUrl(perps.wsBaseUrl, allowLocalHttp),
-    isTestnet: perps.isTestnet === undefined ? false : requiredBoolean(perps.isTestnet),
-    platforms: readPerpsPlatforms(perps.platforms),
-    maxBuilderFeeBps,
-    ...(builderAddress === undefined ? {} : { builderAddress }),
-    maxLeverage,
-    termsVersion,
+    ...base,
+    venue,
+    minOrderNotionalUsd: rawMin,
     ...(funding === undefined ? {} : { funding })
   };
 }
@@ -1132,6 +1290,44 @@ function readUpdates(value: unknown): UpdatesConfig | undefined {
   return { hardBreakpoints: Array.from(new Set(hardBreakpoints)) };
 }
 
+/** Fail-safe parser for optional Seasonal Rewards config; never throws or invalidates BridgeConfig. */
+export function readRewards(value: unknown): RewardsRemoteConfig | undefined {
+  if (!isRecord(value) || typeof value.enabled !== 'boolean') return undefined;
+  const disabledConfig = value.enabled ? undefined : { enabled: false };
+  let season: RewardsRemoteSeasonOverride | undefined;
+  if (value.season !== undefined) {
+    if (!isRecord(value.season)) return disabledConfig;
+    const { id, number: num, startsAt, endsAt } = value.season;
+    if (
+      typeof id !== 'string' ||
+      !id.trim() ||
+      typeof num !== 'number' ||
+      !Number.isInteger(num) ||
+      num < 1 ||
+      typeof startsAt !== 'number' ||
+      !Number.isSafeInteger(startsAt) ||
+      typeof endsAt !== 'number' ||
+      !Number.isSafeInteger(endsAt) ||
+      endsAt <= startsAt
+    ) {
+      return disabledConfig;
+    }
+    season = { id: id.trim(), number: num, startsAt, endsAt };
+  }
+  const obsidianOmitsBuilder =
+    value.obsidianOmitsBuilder === undefined
+      ? undefined
+      : typeof value.obsidianOmitsBuilder === 'boolean'
+        ? value.obsidianOmitsBuilder
+        : undefined;
+  if (value.obsidianOmitsBuilder !== undefined && obsidianOmitsBuilder === undefined) return disabledConfig;
+  return {
+    enabled: value.enabled,
+    ...(season === undefined ? {} : { season }),
+    ...(obsidianOmitsBuilder === undefined ? {} : { obsidianOmitsBuilder })
+  };
+}
+
 function readConfig(
   body: unknown,
   network: string,
@@ -1184,8 +1380,18 @@ function readConfig(
   const arcade = readArcade(body.arcade, featureSwitch(features, 'arcadeGcPurchase'));
   const backup = readBackup(body.backup, featureSwitch(features, 'encryptedBackup'));
   const relay = readRelay(body.relay, featureSwitch(features, 'relayDeposit'));
+  const deposit = readDeposit(body.deposit);
   const perpsEnabled = featureSwitch(features, 'perps');
   const perps = readPerps(body.perps, perpsEnabled, network, allowLocalHttp, allowOneClickLocalE2E);
+  const predictionsEnabled = featureSwitch(features, 'predictions');
+  const predictions = readPredictions(
+    body.predictions,
+    predictionsEnabled,
+    network,
+    allowLocalHttp,
+    allowOneClickLocalE2E
+  );
+  const alerts = readAlerts(body.alerts, featureSwitch(features, 'alertsPush'), allowLocalHttp);
   const midenName = read(body, 'midenName', value => {
     const input = record(value);
     if (!isSafeIntegerInRange(input.registryCreationBlock, 0, 0xffff_ffff)) return invalid();
@@ -1197,6 +1403,7 @@ function readConfig(
     };
   });
   const updates = readUpdates(body.updates);
+  const rewards = readRewards(body.rewards);
   return {
     network,
     version,
@@ -1226,7 +1433,10 @@ function readConfig(
           'encryptedBackup',
           'relayDeposit',
           'openFullscreen',
-          'perps'
+          'perps',
+          'predictions',
+          'alertsPush',
+          'redPackets'
         ]
           .filter(name => features[name] !== undefined)
           .map(name => [name, featureSwitch(features, name)])
@@ -1241,10 +1451,14 @@ function readConfig(
     ...(arcade === undefined ? {} : { arcade }),
     ...(backup === undefined ? {} : { backup }),
     ...(relay === undefined ? {} : { relay }),
+    ...(deposit === undefined ? {} : { deposit }),
     ...(perps === undefined ? {} : { perps }),
+    ...(predictions === undefined ? {} : { predictions }),
+    ...(alerts === undefined ? {} : { alerts }),
     ...(midenName === undefined ? {} : { midenName }),
     ...(geo === undefined ? {} : { geo }),
-    ...(updates === undefined ? {} : { updates })
+    ...(updates === undefined ? {} : { updates }),
+    ...(rewards === undefined ? {} : { rewards })
   };
 }
 

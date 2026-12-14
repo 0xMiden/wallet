@@ -25,12 +25,14 @@ const exposed = new Set<string>();
 export function useFeatureDiscovery<T extends HTMLElement>(
   entryPoint: TelemetryEntryPoint,
   active: boolean,
-  unavailable?: TelemetryFeature
+  unavailable?: TelemetryFeature | readonly TelemetryFeature[]
 ) {
   const ref = useRef<T>(null);
   const { popup, sidePanel } = useAppEnv();
   const surface: TelemetrySurface = isMobile() ? 'app' : popup ? 'popup' : sidePanel ? 'side_panel' : 'full_page';
   const hideAttribute = HIDE_ATTRIBUTE[entryPoint];
+  const unavailableList = typeof unavailable === 'string' ? [unavailable] : (unavailable ?? []);
+  const unavailableKey = [...new Set(unavailableList)].sort().join('\0');
 
   const report = useCallback(
     (feature: TelemetryFeature, discoveryAction: TelemetryDiscoveryAction) => {
@@ -46,6 +48,7 @@ export function useFeatureDiscovery<T extends HTMLElement>(
 
   useLayoutEffect(() => {
     const element = ref.current;
+    const unavailableSet = new Set(unavailableKey ? unavailableKey.split('\0') : []);
     let timer: ReturnType<typeof setTimeout> | undefined;
     let intersecting = false;
     let pagePresent = true;
@@ -57,7 +60,7 @@ export function useFeatureDiscovery<T extends HTMLElement>(
         if (!pagePresent || !intersecting || !visible() || !element?.isConnected) return;
         for (const feature of TELEMETRY_DISCOVERY_FEATURES[entryPoint]) {
           const key = `${entryPoint}:${feature}`;
-          if (feature === unavailable || exposed.has(key)) continue;
+          if (unavailableSet.has(feature) || exposed.has(key)) continue;
           exposed.add(key);
           report(feature, 'exposed');
         }
@@ -111,10 +114,11 @@ export function useFeatureDiscovery<T extends HTMLElement>(
       window.removeEventListener('pagehide', onPageHide);
       window.removeEventListener('pageshow', onPageShow);
     };
-  }, [active, entryPoint, hideAttribute, report, unavailable, visible]);
+  }, [active, entryPoint, hideAttribute, report, unavailableKey, visible]);
 
   function select(feature: string) {
-    if (active && visible() && feature !== unavailable && isDiscoveryFeature(entryPoint, feature)) {
+    const unavailableSet = new Set(unavailableKey ? unavailableKey.split('\0') : []);
+    if (active && visible() && !unavailableSet.has(feature) && isDiscoveryFeature(entryPoint, feature)) {
       report(feature, 'selected');
     }
   }

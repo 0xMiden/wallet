@@ -95,13 +95,12 @@ function hasSwapCapability(document) {
   return hasDexSolver || hasNearIntents(document);
 }
 
-function hasPerpsCapability(document) {
-  if (document.features?.perps !== true) return false;
-  const perps = document.perps;
-  if (!record(perps) || typeof perps.apiUrl !== 'string' || typeof perps.wsBaseUrl !== 'string') return false;
+function hasMarketCapability(enabled, section) {
+  if (enabled !== true) return false;
+  if (!record(section) || typeof section.apiUrl !== 'string' || typeof section.wsBaseUrl !== 'string') return false;
   try {
-    const api = new URL(perps.apiUrl);
-    const ws = new URL(perps.wsBaseUrl);
+    const api = new URL(section.apiUrl);
+    const ws = new URL(section.wsBaseUrl);
     const localHost = value => ['localhost', '127.0.0.1', '[::1]'].includes(value.hostname);
     const apiOk = api.protocol === 'https:' || (api.protocol === 'http:' && localHost(api));
     const wsOk = ws.protocol === 'wss:' || (ws.protocol === 'ws:' && localHost(ws));
@@ -194,12 +193,15 @@ export async function createEligibilityFixture({
         wallet,
         earn: wallet && (allowedOverrides?.earn ?? document.features?.earn === true),
         swap: wallet && (allowedOverrides?.swap ?? hasSwapCapability(document)),
-        perps: wallet && (allowedOverrides?.perps ?? hasPerpsCapability(document))
+        perps: wallet && (allowedOverrides?.perps ?? hasMarketCapability(document.features?.perps, document.perps)),
+        predictions:
+          wallet &&
+          (allowedOverrides?.predictions ?? hasMarketCapability(document.features?.predictions, document.predictions))
       };
       send(response, 200, {
         network,
         version: document.version,
-        allowed: wallet ? baseAllowed : { wallet: false, earn: false, swap: false, perps: false }
+        allowed: wallet ? baseAllowed : { wallet: false, earn: false, swap: false, perps: false, predictions: false }
       });
     } catch {
       send(response, 503, { error: 'eligibility_unavailable' });
@@ -225,7 +227,7 @@ export async function createEligibilityFixture({
         if (!MODES.has(state)) return send(response, 400, { error: 'invalid_state' });
         if (allowed !== undefined) {
           if (!record(allowed)) return send(response, 400, { error: 'invalid_allowed' });
-          const validKeys = new Set(['wallet', 'earn', 'swap', 'perps']);
+          const validKeys = new Set(['wallet', 'earn', 'swap', 'perps', 'predictions']);
           for (const [key, value] of Object.entries(allowed)) {
             if (!validKeys.has(key) || typeof value !== 'boolean') {
               return send(response, 400, { error: 'invalid_allowed' });

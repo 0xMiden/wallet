@@ -156,7 +156,13 @@ export const SwipeToConfirm: FC<SwipeToConfirmProps> = ({
         inactive && 'opacity-40'
       )}
     >
-      <span ref={labelRef} className={cn('pointer-events-none px-16 text-cta', accentClasses.on)}>
+      <span
+        ref={labelRef}
+        className={cn(
+          'pointer-events-none min-w-0 max-w-full truncate whitespace-nowrap px-16 text-cta',
+          accentClasses.on
+        )}
+      >
         {label}
       </span>
       <span

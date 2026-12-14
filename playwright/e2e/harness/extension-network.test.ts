@@ -111,7 +111,7 @@ describe('the wallet-api define baked into the build', () => {
     dirs = [];
   });
 
-  /** An unpacked extension whose bundles start loopbackOverride() with each of `literals`, in that order. */
+  /** An unpacked extension whose bundles start backupLoopbackOverride() with each of `literals`, in that order. */
   const extension = (literals: string[]): string => {
     const dir = mkdtempSync(join(tmpdir(), 'wallet-api-define-'));
     dirs.push(dir);
@@ -119,12 +119,12 @@ describe('the wallet-api define baked into the build', () => {
     // The folded shape the bundler emits today, then the unfolded one.
     writeFileSync(
       join(dir, 'background.js'),
-      `function loopbackOverride() {\n\tconst trimmed = ${JSON.stringify(literals[0] ?? '')}.trim();\n}\n`
+      `function backupLoopbackOverride() {\n\tconst trimmed = ${JSON.stringify(literals[0] ?? '')}.trim();\n}\n`
     );
     literals.slice(1).forEach((literal, index) => {
       writeFileSync(
         join(dir, 'chunks', `api-client.${index}.js`),
-        `function loopbackOverride$1() {\n  const raw = ${JSON.stringify(literal)};\n}\n`
+        `function backupLoopbackOverride$1() {\n  const raw = ${JSON.stringify(literal)};\n}\n`
       );
     });
     return dir;
@@ -134,6 +134,17 @@ describe('the wallet-api define baked into the build', () => {
     expect(readBakedWalletApiUrls(extension(['http://127.0.0.1:8787/', 'http://127.0.0.1:8787']))).toEqual([
       { url: 'http://127.0.0.1:8787', source: 'background.js' }
     ]);
+  });
+
+  it('identifies the backup URL when the same bundle also has a relay override', () => {
+    const dir = extension(['']);
+    writeFileSync(
+      join(dir, 'background.js'),
+      'function backupLoopbackOverride() { const raw = "http://127.0.0.1:8787"; }\n' +
+        'function loopbackOverride() { const raw = ""; }\n'
+    );
+
+    expect(readBakedWalletApiUrls(dir)).toEqual([{ url: 'http://127.0.0.1:8787', source: 'background.js' }]);
   });
 
   it('passes a build that carries the expected URL', () => {

@@ -13,7 +13,9 @@ const REASON_KEYS = {
   'switch-guardian': 'authReasonSwitchGuardian',
   'set-up': 'authReasonSetUp',
   'perps-withdraw': 'authReasonPerpsWithdraw',
-  'perps-spot-send': 'authReasonPerpsSpotSend'
+  'perps-spot-send': 'authReasonPerpsSpotSend',
+  'predictions-withdraw': 'authReasonPredictionsWithdraw',
+  'predictions-spot-send': 'authReasonPredictionsSpotSend'
 } as const;
 
 /** The action a device authentication prompt is for. Callers name one; they never send prompt text. */

@@ -1,4 +1,5 @@
 import { earnWithdrawalRetryKind } from 'lib/epoch/earn-withdraw-policy';
+import { getMessage } from 'lib/i18n/core';
 import { claimFeeDecisions } from 'lib/miden/fees/spendable';
 import { inVerdictTurn } from 'lib/miden/front/storage';
 import * as Repo from 'lib/miden/repo';
@@ -64,6 +65,7 @@ import {
 } from '../db/types';
 import { submittedSwapOrder } from '../sdk/apply-after-submit';
 import { normalizeHex } from '../sdk/submit-evidence';
+import { isPrivateSwapOrder } from '../swap/order-note-type';
 
 /**
  * Types whose failed row can simply be re-queued through the FIFO loop.
@@ -456,6 +458,12 @@ const planRequeue = async (
     baseline = check.baseline;
   }
 
+  const packetClaim = tx.type === 'consume' ? tx.extraInputs?.claimPacketClaim : undefined;
+  if (tx.status === ITransactionStatus.Failed && packetClaim && packetClaim.isReclaim !== true) {
+    // Terminal failure discards the session's claim secret. The row only holds note metadata.
+    throw retryRefusal(new Error(getMessage('redPacketsSecretUnavailable')), 'not_retryable');
+  }
+
   // Idempotency guard (resilience gap 2): a send/swap can be marked Failed by an
   // ambiguous post-submit abort even though its original submit actually LANDED.
   // Blindly re-queueing it through the loop would broadcast a SECOND send - a
@@ -484,7 +492,9 @@ const planRequeue = async (
       // request, so its order is the one the verified transaction's attempt recorded on its stamp.
       const decodedBytes = tx.requestBytes;
       const savedOrder =
-        tx.type === 'swap' && swapOpensOrderFromRead(tx) ? await orderFromSavedRequest(decodedBytes) : undefined;
+        tx.type === 'swap' && swapOpensOrderFromRead(tx)
+          ? await orderFromSavedRequest(decodedBytes, { includePrivate: isPrivateSwapOrder(tx) })
+          : undefined;
       // Not `updateTransactionStatus`: its terminal guard rejects the Failed row
       // this function is defined over, so this branch used to throw rather than
       // complete and the guard's only success path never once worked.

@@ -24,6 +24,20 @@ import type { PrivateKeyAccount } from 'viem/accounts';
 
 import { generateMnemonic, validateMnemonic } from '@miden/hd-key';
 import { MidenDAppErrorType } from 'lib/adapter/types';
+import {
+  alertsPublicKeyHex,
+  deriveAlertsSecretKey,
+  generateRandomAlertsSecretKey,
+  isValidAlertsSecretKey,
+  signAlertsMessage
+} from 'lib/alerts/alert-key';
+import { ALERTS_STORE_STORAGE_KEY } from 'lib/alerts/constants';
+import {
+  alertsE2eePublicKeyFromSecret,
+  decryptAlertPayloadEnvelope,
+  generateAlertsE2eeSecretKey,
+  isValidAlertsE2eeSecretKey
+} from 'lib/alerts/crypto';
 import { type AuthPurpose, authPromptReason } from 'lib/auth/auth-purpose';
 import type { BackupMergeRecords } from 'lib/backup/state';
 import { deriveSyncSecretKey, isValidSyncSecretKey, signSyncMessage, syncPublicKeyHex } from 'lib/backup/sync-key';
@@ -43,10 +57,12 @@ import {
   savePlain,
   STORAGE_ITEM_NOT_FOUND
 } from 'lib/miden/back/safe-storage';
+import type { ClaimPacketSecretBundle } from 'lib/miden/claim-links/types';
 import { signableArbitraryElements } from 'lib/miden/dapp-sign-inputs';
 import { DAPP_SIGN_RULE } from 'lib/miden/dapp-sign-rule';
 import { readTransactionIndexChunks, statusIndexSpecs } from 'lib/miden/db/index-query';
 import { isCurrentRotationRequest, ITransaction, ITransactionStatus } from 'lib/miden/db/types';
+import { inStorageTurn } from 'lib/miden/front/storage';
 import { encodePrivateKeyPair, parsePrivateKeyPair } from 'lib/miden/guardian/private-key-pair';
 import { deriveLoginKeyScalar } from 'lib/miden/login-key/derive';
 import * as Passworder from 'lib/miden/passworder';
@@ -65,8 +81,15 @@ import {
   planPerpsBurnerEvmSignature,
   validatePerpsL1Action,
   validatePerpsUserAction,
-  type PerpsBurnerEvmWithdrawTarget
+  type PerpsBurnerEvmWithdrawTarget,
+  type SignValidationResult
 } from 'lib/miden/perps-key/sign-rules';
+import {
+  derivePredictionsBurnerKey,
+  MAX_PREDICTIONS_BURNER_INDEX,
+  type PredictionsBurnerMetadata
+} from 'lib/miden/predictions-key/derive';
+import { validatePredictionsL1Action, validatePredictionsUserAction } from 'lib/miden/predictions-key/sign-rules';
 import { deriveRelayKeyScalar } from 'lib/miden/relay-key/derive';
 import * as Repo from 'lib/miden/repo';
 import { clearStorage, SETUP_WIPE_KEPT_KEYS } from 'lib/miden/reset';
@@ -144,7 +167,7 @@ import { resolvePublicKeyCommitments } from '../sdk/resolve-public-key-commitmen
 import { isAccountNotFoundOnChainError, isWasmTrap, readWasmHandle, rethrowTrapOrKill } from '../sdk/sdk-error-code';
 import { isWasmClientPoisonedError } from '../sdk/wasm-client-poison';
 import { isFailedSignatureSwitchBeforeSubmit } from '../transaction/verdict-rules';
-export type { PerpsBurnerMetadata };
+export type { PerpsBurnerMetadata, PredictionsBurnerMetadata };
 
 export interface VaultSpawnOptions {
   onBeforeCommit?: () => Promise<void>;
@@ -275,7 +298,13 @@ enum StorageEntity {
   BackupMerge = 'backupmerge',
   PerpsBurners = 'perpsburners',
   PerpsAgentSecretKey = 'perpsagentsecretkey',
-  PerpsNonceHwm = 'perpsnoncehwm'
+  PerpsNonceHwm = 'perpsnoncehwm',
+  PredictionsBurners = 'predictionsburners',
+  PredictionsAgentSecretKey = 'predictionsagentsecretkey',
+  PredictionsNonceHwm = 'predictionsnoncehwm',
+  AlertsSecretKey = 'alertssecretkey',
+  AlertsE2eeSecretKey = 'alertse2eesecretkey',
+  ClaimPacketSecret = 'claimpacketsecret'
 }
 
 const checkStrgKey = createStorageKey(StorageEntity.Check);
@@ -303,18 +332,69 @@ const ownMnemonicStrgKey = createStorageKey(StorageEntity.OwnMnemonic);
 // The encrypted-backup sync key (lib/backup/sync-key.ts), derived from the phrase on first use and kept under the
 // vault key, so the backup goes on after the phrase is removed from the device.
 const syncSecretKeyStrgKey = createStorageKey(StorageEntity.SyncSecretKey);
+const alertsSecretKeyStrgKey = createStorageKey(StorageEntity.AlertsSecretKey);
+const alertsE2eeSecretKeyStrgKey = createStorageKey(StorageEntity.AlertsE2eeSecretKey);
 // The backup's plaintext merge records (lib/backup/state.ts): account names and the contacts base. They
 // name the user's contacts, so they live under the vault key like the settings they describe.
 const backupMergeStrgKey = createStorageKey(StorageEntity.BackupMerge);
 const perpsBurnersStrgKey = createDynamicStorageKey(StorageEntity.PerpsBurners);
 const perpsAgentSecretKeyStrgKey = createDynamicStorageKey(StorageEntity.PerpsAgentSecretKey);
 const perpsNonceHwmStrgKey = createDynamicStorageKey(StorageEntity.PerpsNonceHwm);
+const predictionsBurnersStrgKey = createDynamicStorageKey(StorageEntity.PredictionsBurners);
+const predictionsAgentSecretKeyStrgKey = createDynamicStorageKey(StorageEntity.PredictionsAgentSecretKey);
+const predictionsNonceHwmStrgKey = createDynamicStorageKey(StorageEntity.PredictionsNonceHwm);
+const claimPacketSecretStrgKey = createDynamicStorageKey(StorageEntity.ClaimPacketSecret);
 
-interface StoredPerpsAgentKey {
+interface StoredHyperCoreAgentKey {
   privateKey: Hex;
   address: Address;
   createdAt: number;
   approved: boolean;
+}
+
+interface HyperCoreBurnerRecord {
+  index: number;
+  address: Address;
+  alias: string;
+  createdAt: number;
+  activatedOnHyperCore?: boolean;
+}
+
+interface HyperCoreL1SignOpts {
+  closeOnly: boolean;
+  vaultAddress?: Address;
+  expiresAfter?: number;
+  allowedBuilder?: Address;
+  maxBuilderFeeBps?: number;
+}
+
+interface HyperCoreUserSignOpts {
+  closeOnly: boolean;
+  spotUsdcTokenId?: string;
+  allowedBuilder?: Address;
+  maxBuilderFeeBps: number;
+  credential?: string;
+  authPurpose?: AuthPurpose;
+}
+
+interface HyperCoreDomainScope {
+  domainLabel: 'Perps' | 'Predictions';
+  burnersStrgKey: (key: string) => string;
+  agentSecretKeyStrgKey: (key: string) => string;
+  nonceHwmStrgKey: (key: string) => string;
+  burnersQueues: Map<string, Promise<unknown>>;
+  agentQueues: Map<string, Promise<unknown>>;
+  nonceQueues: Map<string, Promise<number>>;
+  maxBurnerIndex: number;
+  deriveBurner: (rootKey: Hex, index: number) => { index: number; privateKey: Hex; address: Address };
+  defaultAlias: (index: number) => string;
+  allowVaultAddress: boolean;
+  validateL1Action: (action: unknown, opts: HyperCoreL1SignOpts) => SignValidationResult;
+  validateUserAction: (
+    action: HyperliquidUserActionPayload,
+    opts: HyperCoreUserSignOpts & { network: HyperliquidNetwork; burnerAddress: Address }
+  ) => SignValidationResult;
+  userActionAuthPurpose: (type: 'withdraw3' | 'spotSend') => AuthPurpose;
 }
 
 const MAX_PERPS_NONCE_DRIFT_MS = 24 * 60 * 60 * 1000;
@@ -530,17 +610,18 @@ export class Vault {
           { limit: 1 }
         );
         if (pending) throw new PublicError(getMessage('seedRemovalBusy'));
-        const activePerps = await Repo.perpsTransfers
-          .filter(
-            row =>
-              !row.restoredFromBackup &&
-              (row.status === 'pending' || row.status === 'submitted' || row.status === 'settling')
-          )
-          .first();
-        if (activePerps) throw new PublicError(getMessage('seedRemovalBusy'));
+        const isActiveTransfer = (row: { restoredFromBackup?: boolean; status: string }) =>
+          !row.restoredFromBackup &&
+          (row.status === 'pending' || row.status === 'submitted' || row.status === 'settling');
+        const [activePerps, activePredictions] = await Promise.all([
+          Repo.perpsTransfers.filter(isActiveTransfer).first(),
+          Repo.predictionsTransfers.filter(isActiveTransfer).first()
+        ]);
+        if (activePerps || activePredictions) throw new PublicError(getMessage('seedRemovalBusy'));
         // The backup sync key is derived from the phrase. Store it before the phrase
         // leaves this device, so the backup continues to work after the removal.
         await this.withSyncSecretKey(() => undefined);
+        await this.withAlertsSecretKey(() => undefined);
         record = { status: 'removing', recoveryPublicKeys };
         await encryptAndSaveMany([[seedRemovalStrgKey, record]], this.vaultKey);
         onStarted?.();
@@ -3172,6 +3253,35 @@ export class Vault {
     return this.withSyncSecretKey(secret => signSyncMessage(secret, message));
   }
 
+  /**
+   * Compressed secp256k1 public key hex of the alerts push identity key.
+   * Available both for phrase-backed wallets (SLIP-0010 `'miden alerts'`) and seedless hot-key wallets.
+   */
+  async alertsPublicKey(): Promise<string | null> {
+    return this.withAlertsSecretKey(alertsPublicKeyHex);
+  }
+
+  /**
+   * Sign a challenge string with the dedicated alerts identity key (compact secp256k1 over SHA-256).
+   * Returns lowercase hex string or null when unavailable.
+   */
+  async signWithAlertsKey(message: string): Promise<string | null> {
+    return this.withAlertsSecretKey(secret => bytesToHex(signAlertsMessage(secret, message)));
+  }
+
+  /** Base64url X25519 device encryption public key; private scalar stays encrypted under vaultKey. */
+  async alertsE2eePublicKey(): Promise<string | null> {
+    return this.withAlertsE2eeSecretKey(alertsE2eePublicKeyFromSecret);
+  }
+
+  /** Decrypts a server push E2EE envelope inside Vault without exposing the X25519 private scalar. */
+  async decryptAlertEnvelope(
+    envelopeB64Url: string,
+    context: { profileId: string; deviceId: string; eventId: string }
+  ): Promise<Record<string, unknown> | null> {
+    return this.withAlertsE2eeSecretKey(secret => decryptAlertPayloadEnvelope(envelopeB64Url, secret, context));
+  }
+
   /** The stored backup merge records, as stored (the caller parses them), or undefined when there are none. */
   async fetchBackupMergeRecords(): Promise<unknown> {
     return withError('Failed to fetch the backup merge records', async () => {
@@ -3186,7 +3296,62 @@ export class Vault {
     });
   }
 
-  private perpsNonceQueues = new Map<string, Promise<number>>();
+  private readonly perpsDomainScope: HyperCoreDomainScope = {
+    domainLabel: 'Perps',
+    burnersStrgKey: perpsBurnersStrgKey,
+    agentSecretKeyStrgKey: perpsAgentSecretKeyStrgKey,
+    nonceHwmStrgKey: perpsNonceHwmStrgKey,
+    burnersQueues: new Map<string, Promise<unknown>>(),
+    agentQueues: new Map<string, Promise<unknown>>(),
+    nonceQueues: new Map<string, Promise<number>>(),
+    maxBurnerIndex: MAX_PERPS_BURNER_INDEX,
+    deriveBurner: derivePerpsBurnerKey,
+    defaultAlias: idx => `Trading ${idx + 1}`,
+    allowVaultAddress: true,
+    validateL1Action: (action, opts) =>
+      validatePerpsL1Action(action, {
+        closeOnly: opts.closeOnly,
+        allowedBuilder: opts.allowedBuilder,
+        maxBuilderFeeBps: opts.maxBuilderFeeBps
+      }),
+    validateUserAction: (action, opts) =>
+      validatePerpsUserAction(action, {
+        network: opts.network,
+        closeOnly: opts.closeOnly,
+        allowedBuilder: opts.allowedBuilder,
+        maxBuilderFeeBps: opts.maxBuilderFeeBps
+      }),
+    userActionAuthPurpose: type => (type === 'spotSend' ? 'perps-spot-send' : 'perps-withdraw')
+  };
+  private readonly predictionsDomainScope: HyperCoreDomainScope = {
+    domainLabel: 'Predictions',
+    burnersStrgKey: predictionsBurnersStrgKey,
+    agentSecretKeyStrgKey: predictionsAgentSecretKeyStrgKey,
+    nonceHwmStrgKey: predictionsNonceHwmStrgKey,
+    burnersQueues: new Map<string, Promise<unknown>>(),
+    agentQueues: new Map<string, Promise<unknown>>(),
+    nonceQueues: new Map<string, Promise<number>>(),
+    maxBurnerIndex: MAX_PREDICTIONS_BURNER_INDEX,
+    deriveBurner: derivePredictionsBurnerKey,
+    defaultAlias: idx => `Predictions ${idx + 1}`,
+    allowVaultAddress: false,
+    validateL1Action: (action, opts) =>
+      validatePredictionsL1Action(action, {
+        closeOnly: opts.closeOnly,
+        allowedBuilder: opts.allowedBuilder,
+        maxBuilderFeeBps: opts.maxBuilderFeeBps
+      }),
+    validateUserAction: (action, opts) =>
+      validatePredictionsUserAction(action, {
+        network: opts.network,
+        closeOnly: opts.closeOnly,
+        burnerAddress: opts.burnerAddress,
+        spotUsdcTokenId: opts.spotUsdcTokenId,
+        allowedBuilder: opts.allowedBuilder,
+        maxBuilderFeeBps: opts.maxBuilderFeeBps
+      }),
+    userActionAuthPurpose: type => (type === 'spotSend' ? 'predictions-spot-send' : 'predictions-withdraw')
+  };
   private pendingPerpsAccountsUpdate: { accounts: WalletAccount[]; currentAccount: WalletAccount } | null = null;
 
   consumePerpsAccountsUpdate(): { accounts: WalletAccount[]; currentAccount: WalletAccount } | null {
@@ -3252,32 +3417,30 @@ export class Vault {
     throw new PublicError(account.evmAddress ? 'EVM key not found' : 'Account has no EVM key');
   }
 
-  private async allocatePerpsNonce(
+  private async allocateScopedNonce(
+    scope: HyperCoreDomainScope,
     accountPublicKey: string,
     burnerIndex: number,
     network: HyperliquidNetwork
   ): Promise<number> {
     const scopeKey = perpsAgentStorageSuffix(accountPublicKey, burnerIndex, network);
-    const prevQueue = this.perpsNonceQueues.get(scopeKey) ?? Promise.resolve(0);
+    const prevQueue = scope.nonceQueues.get(scopeKey) ?? Promise.resolve(0);
     const run = prevQueue
       .catch(() => 0)
       .then(async () => {
-        const storageKey = perpsNonceHwmStrgKey(scopeKey);
+        const storageKey = scope.nonceHwmStrgKey(scopeKey);
         const prevHwm = (await isStored(storageKey)) ? await fetchAndDecryptOne<number>(storageKey, this.vaultKey) : 0;
         const now = Date.now();
         const next = Math.max(now, prevHwm + 1);
         if (next - now > MAX_PERPS_NONCE_DRIFT_MS) {
-          throw new PublicError('Perps nonce drift exceeded 24 hours');
+          throw new PublicError(`${scope.domainLabel} nonce drift exceeded 24 hours`);
         }
         await encryptAndSaveMany([[storageKey, next]], this.vaultKey);
         return next;
       });
-    this.perpsNonceQueues.set(scopeKey, run);
+    scope.nonceQueues.set(scopeKey, run);
     return run;
   }
-
-  private perpsBurnersQueues = new Map<string, Promise<unknown>>();
-  private perpsAgentQueues = new Map<string, Promise<unknown>>();
 
   private enqueuePerpsScope<T>(
     queues: Map<string, Promise<unknown>>,
@@ -3293,20 +3456,23 @@ export class Vault {
     return run;
   }
 
-  private async readOrSeedPerpsBurners(accountPublicKey: string): Promise<PerpsBurnerMetadata[]> {
+  private async readOrSeedScopedBurners(
+    scope: HyperCoreDomainScope,
+    accountPublicKey: string
+  ): Promise<HyperCoreBurnerRecord[]> {
     const normKey = normPerpsAccountKey(accountPublicKey);
-    const storageKey = perpsBurnersStrgKey(normKey);
+    const storageKey = scope.burnersStrgKey(normKey);
     if (await isStored(storageKey)) {
-      const stored = await fetchAndDecryptOne<PerpsBurnerMetadata[]>(storageKey, this.vaultKey);
+      const stored = await fetchAndDecryptOne<HyperCoreBurnerRecord[]>(storageKey, this.vaultKey);
       if (Array.isArray(stored) && stored.length > 0) return stored;
     }
     const evmRootKey = await this.fetchEvmPrivateKeyForPerps(accountPublicKey);
-    const burner0 = derivePerpsBurnerKey(evmRootKey, 0);
-    const initial: PerpsBurnerMetadata[] = [
+    const burner0 = scope.deriveBurner(evmRootKey, 0);
+    const initial: HyperCoreBurnerRecord[] = [
       {
         index: 0,
         address: burner0.address,
-        alias: 'Trading 1',
+        alias: scope.defaultAlias(0),
         createdAt: Date.now()
       }
     ];
@@ -3314,110 +3480,119 @@ export class Vault {
     return initial;
   }
 
-  async listPerpsBurners(accountPublicKey: string): Promise<PerpsBurnerMetadata[]> {
-    return this.enqueuePerpsScope(this.perpsBurnersQueues, normPerpsAccountKey(accountPublicKey), () =>
-      withError('Failed to list Perps trading addresses', () => this.readOrSeedPerpsBurners(accountPublicKey))
+  private listScopedBurners(scope: HyperCoreDomainScope, accountPublicKey: string): Promise<HyperCoreBurnerRecord[]> {
+    return this.enqueuePerpsScope(scope.burnersQueues, normPerpsAccountKey(accountPublicKey), () =>
+      withError(`Failed to list ${scope.domainLabel} trading addresses`, () =>
+        this.readOrSeedScopedBurners(scope, accountPublicKey)
+      )
     );
   }
 
-  async previewPerpsBurnerAddresses(
+  private previewScopedBurnerAddresses(
+    scope: HyperCoreDomainScope,
     accountPublicKey: string,
     startIndex: number,
     count: number
   ): Promise<Array<{ index: number; address: Address }>> {
-    return withError('Failed to preview Perps trading addresses', async () => {
+    return withError(`Failed to preview ${scope.domainLabel} trading addresses`, async () => {
       if (!Number.isSafeInteger(startIndex) || startIndex < 0) {
-        throw new PublicError('Invalid Perps start index');
+        throw new PublicError(`Invalid ${scope.domainLabel} start index`);
       }
       if (!Number.isSafeInteger(count) || count < 1 || count > 20) {
-        throw new PublicError('Invalid Perps preview count');
+        throw new PublicError(`Invalid ${scope.domainLabel} preview count`);
       }
-      if (startIndex > MAX_PERPS_BURNER_INDEX) {
+      if (startIndex > scope.maxBurnerIndex) {
         return [];
       }
       const evmRootKey = await this.fetchEvmPrivateKeyForPerps(accountPublicKey);
-      const endIndex = Math.min(startIndex + count - 1, MAX_PERPS_BURNER_INDEX);
+      const endIndex = Math.min(startIndex + count - 1, scope.maxBurnerIndex);
       const out: Array<{ index: number; address: Address }> = [];
       for (let idx = startIndex; idx <= endIndex; idx += 1) {
-        const derived = derivePerpsBurnerKey(evmRootKey, idx);
+        const derived = scope.deriveBurner(evmRootKey, idx);
         out.push({ index: idx, address: derived.address });
       }
       return out;
     });
   }
 
-  async createPerpsBurner(accountPublicKey: string, alias?: string): Promise<PerpsBurnerMetadata> {
+  private createScopedBurner(
+    scope: HyperCoreDomainScope,
+    accountPublicKey: string,
+    alias?: string
+  ): Promise<HyperCoreBurnerRecord> {
     const normKey = normPerpsAccountKey(accountPublicKey);
-    return this.enqueuePerpsScope(this.perpsBurnersQueues, normKey, () =>
-      withError('Failed to create Perps trading address', async () => {
-        const existing = await this.readOrSeedPerpsBurners(accountPublicKey);
+    return this.enqueuePerpsScope(scope.burnersQueues, normKey, () =>
+      withError(`Failed to create ${scope.domainLabel} trading address`, async () => {
+        const existing = await this.readOrSeedScopedBurners(scope, accountPublicKey);
         const maxIdx = existing.reduce((max, item) => Math.max(max, item.index), -1);
         const nextIdx = maxIdx + 1;
-        if (nextIdx > MAX_PERPS_BURNER_INDEX) {
-          throw new PublicError('Maximum number of Perps trading addresses reached');
+        if (nextIdx > scope.maxBurnerIndex) {
+          throw new PublicError(`Maximum number of ${scope.domainLabel} trading addresses reached`);
         }
         const evmRootKey = await this.fetchEvmPrivateKeyForPerps(accountPublicKey);
-        const derived = derivePerpsBurnerKey(evmRootKey, nextIdx);
-        const cleanAlias = alias?.trim().slice(0, 32) || `Trading ${nextIdx + 1}`;
-        const record: PerpsBurnerMetadata = {
+        const derived = scope.deriveBurner(evmRootKey, nextIdx);
+        const cleanAlias = alias?.trim().slice(0, 32) || scope.defaultAlias(nextIdx);
+        const record: HyperCoreBurnerRecord = {
           index: nextIdx,
           address: derived.address,
           alias: cleanAlias,
           createdAt: Date.now()
         };
-        await encryptAndSaveMany([[perpsBurnersStrgKey(normKey), [...existing, record]]], this.vaultKey);
+        await encryptAndSaveMany([[scope.burnersStrgKey(normKey), [...existing, record]]], this.vaultKey);
         return record;
       })
     );
   }
 
-  async renamePerpsBurner(
+  private renameScopedBurner(
+    scope: HyperCoreDomainScope,
     accountPublicKey: string,
     burnerIndex: number,
     alias: string
-  ): Promise<PerpsBurnerMetadata[]> {
+  ): Promise<HyperCoreBurnerRecord[]> {
     const normKey = normPerpsAccountKey(accountPublicKey);
-    return this.enqueuePerpsScope(this.perpsBurnersQueues, normKey, () =>
-      withError('Failed to rename Perps trading address', async () => {
+    return this.enqueuePerpsScope(scope.burnersQueues, normKey, () =>
+      withError(`Failed to rename ${scope.domainLabel} trading address`, async () => {
         const trimmed = alias.trim();
         if (!trimmed || trimmed.length > 32) {
           throw new PublicError('Trading address alias must be 1 to 32 characters');
         }
-        const list = await this.readOrSeedPerpsBurners(accountPublicKey);
+        const list = await this.readOrSeedScopedBurners(scope, accountPublicKey);
         if (!list.some(b => b.index === burnerIndex)) {
-          throw new PublicError('Perps trading address not found');
+          throw new PublicError(`${scope.domainLabel} trading address not found`);
         }
         const updated = list.map(b => (b.index === burnerIndex ? { ...b, alias: trimmed } : b));
-        await encryptAndSaveMany([[perpsBurnersStrgKey(normKey), updated]], this.vaultKey);
+        await encryptAndSaveMany([[scope.burnersStrgKey(normKey), updated]], this.vaultKey);
         return updated;
       })
     );
   }
 
-  async restorePerpsBurners(
+  private restoreScopedBurners(
+    scope: HyperCoreDomainScope,
     accountPublicKey: string,
     discovered: Array<{ index: number; activatedOnHyperCore?: boolean }>
-  ): Promise<PerpsBurnerMetadata[]> {
+  ): Promise<HyperCoreBurnerRecord[]> {
     const normKey = normPerpsAccountKey(accountPublicKey);
-    return this.enqueuePerpsScope(this.perpsBurnersQueues, normKey, () =>
-      withError('Failed to restore Perps trading addresses', async () => {
+    return this.enqueuePerpsScope(scope.burnersQueues, normKey, () =>
+      withError(`Failed to restore ${scope.domainLabel} trading addresses`, async () => {
         const evmRootKey = await this.fetchEvmPrivateKeyForPerps(accountPublicKey);
-        const existing = await this.readOrSeedPerpsBurners(accountPublicKey);
-        const byIndex = new Map<number, PerpsBurnerMetadata>(existing.map(b => [b.index, b]));
+        const existing = await this.readOrSeedScopedBurners(scope, accountPublicKey);
+        const byIndex = new Map<number, HyperCoreBurnerRecord>(existing.map(b => [b.index, b]));
 
         for (const item of discovered) {
-          if (!Number.isSafeInteger(item.index) || item.index < 0 || item.index > MAX_PERPS_BURNER_INDEX) continue;
+          if (!Number.isSafeInteger(item.index) || item.index < 0 || item.index > scope.maxBurnerIndex) continue;
           const current = byIndex.get(item.index);
           if (current) {
             if (item.activatedOnHyperCore !== undefined) {
               byIndex.set(item.index, { ...current, activatedOnHyperCore: item.activatedOnHyperCore });
             }
           } else {
-            const derived = derivePerpsBurnerKey(evmRootKey, item.index);
+            const derived = scope.deriveBurner(evmRootKey, item.index);
             byIndex.set(item.index, {
               index: item.index,
               address: derived.address,
-              alias: `Trading ${item.index + 1}`,
+              alias: scope.defaultAlias(item.index),
               createdAt: Date.now(),
               ...(item.activatedOnHyperCore === undefined ? {} : { activatedOnHyperCore: item.activatedOnHyperCore })
             });
@@ -3425,26 +3600,27 @@ export class Vault {
         }
 
         const sorted = [...byIndex.values()].sort((a, b) => a.index - b.index);
-        await encryptAndSaveMany([[perpsBurnersStrgKey(normKey), sorted]], this.vaultKey);
+        await encryptAndSaveMany([[scope.burnersStrgKey(normKey), sorted]], this.vaultKey);
         return sorted;
       })
     );
   }
 
-  async ensurePerpsAgent(
+  private async ensureScopedAgent(
+    scope: HyperCoreDomainScope,
     accountPublicKey: string,
     burnerIndex: number,
     network: HyperliquidNetwork,
     opts: { forceRotate?: boolean } = {}
   ): Promise<PerpsEnsureAgentResult> {
     const scopeKey = perpsAgentStorageSuffix(accountPublicKey, burnerIndex, network);
-    return this.enqueuePerpsScope(this.perpsAgentQueues, scopeKey, () =>
-      withError('Failed to prepare Perps trading agent', async () => {
-        const storageKey = perpsAgentSecretKeyStrgKey(scopeKey);
+    return this.enqueuePerpsScope(scope.agentQueues, scopeKey, () =>
+      withError(`Failed to prepare ${scope.domainLabel} trading agent`, async () => {
+        const storageKey = scope.agentSecretKeyStrgKey(scopeKey);
 
-        let agentRecord: StoredPerpsAgentKey | null =
+        let agentRecord: StoredHyperCoreAgentKey | null =
           !opts.forceRotate && (await isStored(storageKey))
-            ? await fetchAndDecryptOne<StoredPerpsAgentKey>(storageKey, this.vaultKey)
+            ? await fetchAndDecryptOne<StoredHyperCoreAgentKey>(storageKey, this.vaultKey)
             : null;
 
         if (agentRecord?.approved) {
@@ -3455,7 +3631,7 @@ export class Vault {
         }
 
         const evmRootKey = await this.fetchEvmPrivateKeyForPerps(accountPublicKey);
-        const burner = derivePerpsBurnerKey(evmRootKey, burnerIndex);
+        const burner = scope.deriveBurner(evmRootKey, burnerIndex);
 
         if (!agentRecord) {
           let candidateBytes = secp256k1.utils.randomSecretKey();
@@ -3475,7 +3651,7 @@ export class Vault {
           await encryptAndSaveMany([[storageKey, agentRecord]], this.vaultKey);
         }
 
-        const nonce = await this.allocatePerpsNonce(accountPublicKey, burnerIndex, network);
+        const nonce = await this.allocateScopedNonce(scope, accountPublicKey, burnerIndex, network);
         const approveAgentAction: Extract<HyperliquidUserActionPayload, { type: 'approveAgent' }> = {
           type: 'approveAgent',
           hyperliquidChain: network === 'mainnet' ? 'Mainnet' : 'Testnet',
@@ -3501,18 +3677,19 @@ export class Vault {
     );
   }
 
-  async markPerpsAgentApproved(
+  private async markScopedAgentApproved(
+    scope: HyperCoreDomainScope,
     accountPublicKey: string,
     burnerIndex: number,
     network: HyperliquidNetwork,
     agentAddress: Address
   ): Promise<void> {
     const scopeKey = perpsAgentStorageSuffix(accountPublicKey, burnerIndex, network);
-    return this.enqueuePerpsScope(this.perpsAgentQueues, scopeKey, () =>
-      withError('Failed to mark Perps trading agent approved', async () => {
-        const storageKey = perpsAgentSecretKeyStrgKey(scopeKey);
+    return this.enqueuePerpsScope(scope.agentQueues, scopeKey, () =>
+      withError(`Failed to mark ${scope.domainLabel} trading agent approved`, async () => {
+        const storageKey = scope.agentSecretKeyStrgKey(scopeKey);
         if (!(await isStored(storageKey))) throw new PublicError('AGENT_NOT_INITIALIZED');
-        const existing = await fetchAndDecryptOne<StoredPerpsAgentKey>(storageKey, this.vaultKey);
+        const existing = await fetchAndDecryptOne<StoredHyperCoreAgentKey>(storageKey, this.vaultKey);
         if (existing.address.toLowerCase() !== agentAddress.toLowerCase()) {
           throw new PublicError('AGENT_MISMATCH');
         }
@@ -3523,104 +3700,8 @@ export class Vault {
     );
   }
 
-  async signPerpsL1Action(
-    accountPublicKey: string,
-    burnerIndex: number,
-    network: HyperliquidNetwork,
-    action: unknown,
-    opts: {
-      closeOnly: boolean;
-      allowedBuilder?: Address;
-      maxBuilderFeeBps?: number;
-      vaultAddress?: Address;
-      expiresAfter?: number;
-    }
-  ): Promise<{ signature: HyperliquidWireSignature; nonce: number; rawHex: Hex; agentAddress: Address }> {
-    const scopeKey = perpsAgentStorageSuffix(accountPublicKey, burnerIndex, network);
-    return this.enqueuePerpsScope(this.perpsAgentQueues, scopeKey, () =>
-      withError('Failed to sign Perps L1 action', async () => {
-        const check = validatePerpsL1Action(action, {
-          closeOnly: opts.closeOnly,
-          allowedBuilder: opts.allowedBuilder,
-          maxBuilderFeeBps: opts.maxBuilderFeeBps
-        });
-        if (!check.ok) throw new PublicError(check.reason);
-
-        const storageKey = perpsAgentSecretKeyStrgKey(scopeKey);
-        if (!(await isStored(storageKey))) {
-          throw new PublicError('AGENT_NOT_INITIALIZED');
-        }
-        const agent = await fetchAndDecryptOne<StoredPerpsAgentKey>(storageKey, this.vaultKey);
-        if (!agent.approved) {
-          throw new PublicError('AGENT_NOT_APPROVED');
-        }
-        const nonce = await this.allocatePerpsNonce(accountPublicKey, burnerIndex, network);
-        const { typedData } = hashPerpsL1Action(network, action, nonce, opts.vaultAddress, opts.expiresAfter);
-        const rawHex = await privateKeyToAccount(agent.privateKey).signTypedData(typedData);
-        return {
-          signature: signatureToHyperliquidWire(rawHex),
-          nonce,
-          rawHex,
-          agentAddress: agent.address
-        };
-      })
-    );
-  }
-
-  async signPerpsUserAction(
-    accountPublicKey: string,
-    burnerIndex: number,
-    network: HyperliquidNetwork,
-    action: HyperliquidUserActionPayload,
-    opts: {
-      closeOnly: boolean;
-      allowedBuilder?: Address;
-      maxBuilderFeeBps: number;
-      credential?: string;
-      authPurpose?: AuthPurpose;
-    }
-  ): Promise<{
-    action: HyperliquidUserActionPayload;
-    signature: HyperliquidWireSignature;
-    nonce: number;
-    rawHex: Hex;
-    burnerAddress: Address;
-  }> {
-    return withError('Failed to sign Perps user action', async () => {
-      const check = validatePerpsUserAction(action, {
-        network,
-        closeOnly: opts.closeOnly,
-        allowedBuilder: opts.allowedBuilder,
-        maxBuilderFeeBps: opts.maxBuilderFeeBps
-      });
-      if (!check.ok) throw new PublicError(check.reason);
-
-      if (action.type === 'withdraw3' || action.type === 'spotSend') {
-        const purpose: AuthPurpose =
-          opts.authPurpose ?? (action.type === 'spotSend' ? 'perps-spot-send' : 'perps-withdraw');
-        await Vault.verifyProtector(opts.credential, purpose);
-      }
-
-      const evmRootKey = await this.fetchEvmPrivateKeyForPerps(accountPublicKey);
-      const burner = derivePerpsBurnerKey(evmRootKey, burnerIndex);
-      const allocated = await this.allocatePerpsNonce(accountPublicKey, burnerIndex, network);
-      const { hyperliquidChain, signatureChainId } = resolveHyperliquidUserChain(network, action);
-      const payload: HyperliquidUserActionPayload =
-        action.type === 'withdraw3' || action.type === 'spotSend'
-          ? { ...action, hyperliquidChain, signatureChainId, time: allocated }
-          : { ...action, hyperliquidChain, signatureChainId, nonce: allocated };
-      const rawHex = await signPerpsUserActionTypedData(privateKeyToAccount(burner.privateKey), network, payload);
-      return {
-        action: payload,
-        signature: signatureToHyperliquidWire(rawHex),
-        nonce: allocated,
-        rawHex,
-        burnerAddress: burner.address
-      };
-    });
-  }
-
-  async signPerpsBurnerEvmOp(
+  private signScopedBurnerEvmOp(
+    scope: HyperCoreDomainScope,
     accountPublicKey: string,
     burnerIndex: number,
     request: unknown,
@@ -3637,9 +3718,9 @@ export class Vault {
       }
     | { op: 'batch'; digest: Hex; signature: Hex }
   > {
-    return withError('Failed to sign Perps EVM operation', async () => {
+    return withError(`Failed to sign ${scope.domainLabel} EVM operation`, async () => {
       const evmRootKey = await this.fetchEvmPrivateKeyForPerps(accountPublicKey);
-      const burner = derivePerpsBurnerKey(evmRootKey, burnerIndex);
+      const burner = scope.deriveBurner(evmRootKey, burnerIndex);
       const plan = (() => {
         try {
           return planPerpsBurnerEvmSignature(request, {
@@ -3669,6 +3750,302 @@ export class Vault {
     });
   }
 
+  async listPerpsBurners(accountPublicKey: string): Promise<PerpsBurnerMetadata[]> {
+    return this.listScopedBurners(this.perpsDomainScope, accountPublicKey);
+  }
+
+  async previewPerpsBurnerAddresses(
+    accountPublicKey: string,
+    startIndex: number,
+    count: number
+  ): Promise<Array<{ index: number; address: Address }>> {
+    return this.previewScopedBurnerAddresses(this.perpsDomainScope, accountPublicKey, startIndex, count);
+  }
+
+  async createPerpsBurner(accountPublicKey: string, alias?: string): Promise<PerpsBurnerMetadata> {
+    return this.createScopedBurner(this.perpsDomainScope, accountPublicKey, alias);
+  }
+
+  async renamePerpsBurner(
+    accountPublicKey: string,
+    burnerIndex: number,
+    alias: string
+  ): Promise<PerpsBurnerMetadata[]> {
+    return this.renameScopedBurner(this.perpsDomainScope, accountPublicKey, burnerIndex, alias);
+  }
+
+  async restorePerpsBurners(
+    accountPublicKey: string,
+    discovered: Array<{ index: number; activatedOnHyperCore?: boolean }>
+  ): Promise<PerpsBurnerMetadata[]> {
+    return this.restoreScopedBurners(this.perpsDomainScope, accountPublicKey, discovered);
+  }
+
+  async ensurePerpsAgent(
+    accountPublicKey: string,
+    burnerIndex: number,
+    network: HyperliquidNetwork,
+    opts: { forceRotate?: boolean } = {}
+  ) {
+    return this.ensureScopedAgent(this.perpsDomainScope, accountPublicKey, burnerIndex, network, opts);
+  }
+
+  async markPerpsAgentApproved(
+    accountPublicKey: string,
+    burnerIndex: number,
+    network: HyperliquidNetwork,
+    agentAddress: Address
+  ): Promise<void> {
+    return this.markScopedAgentApproved(this.perpsDomainScope, accountPublicKey, burnerIndex, network, agentAddress);
+  }
+
+  private signScopedL1Action(
+    scope: HyperCoreDomainScope,
+    accountPublicKey: string,
+    burnerIndex: number,
+    network: HyperliquidNetwork,
+    action: unknown,
+    opts: HyperCoreL1SignOpts
+  ): Promise<{ signature: HyperliquidWireSignature; nonce: number; rawHex: Hex; agentAddress: Address }> {
+    const scopeKey = perpsAgentStorageSuffix(accountPublicKey, burnerIndex, network);
+    return this.enqueuePerpsScope(scope.agentQueues, scopeKey, () =>
+      withError(`Failed to sign ${scope.domainLabel} L1 action`, async () => {
+        if (!scope.allowVaultAddress && opts.vaultAddress !== undefined) {
+          throw new PublicError(`${scope.domainLabel} actions do not support vault addresses`);
+        }
+        const check = scope.validateL1Action(action, opts);
+        if (!check.ok) throw new PublicError(check.reason);
+
+        const storageKey = scope.agentSecretKeyStrgKey(scopeKey);
+        if (!(await isStored(storageKey))) {
+          throw new PublicError('AGENT_NOT_INITIALIZED');
+        }
+        const agent = await fetchAndDecryptOne<StoredHyperCoreAgentKey>(storageKey, this.vaultKey);
+        if (!agent.approved) {
+          throw new PublicError('AGENT_NOT_APPROVED');
+        }
+        const nonce = await this.allocateScopedNonce(scope, accountPublicKey, burnerIndex, network);
+        const vaultAddress = scope.allowVaultAddress ? opts.vaultAddress : undefined;
+        const { typedData } = hashPerpsL1Action(network, action, nonce, vaultAddress, opts.expiresAfter);
+        const rawHex = await privateKeyToAccount(agent.privateKey).signTypedData(typedData);
+        return {
+          signature: signatureToHyperliquidWire(rawHex),
+          nonce,
+          rawHex,
+          agentAddress: agent.address
+        };
+      })
+    );
+  }
+
+  private signScopedUserAction(
+    scope: HyperCoreDomainScope,
+    accountPublicKey: string,
+    burnerIndex: number,
+    network: HyperliquidNetwork,
+    action: HyperliquidUserActionPayload,
+    opts: HyperCoreUserSignOpts
+  ): Promise<{
+    action: HyperliquidUserActionPayload;
+    signature: HyperliquidWireSignature;
+    nonce: number;
+    rawHex: Hex;
+    burnerAddress: Address;
+  }> {
+    return withError(`Failed to sign ${scope.domainLabel} user action`, async () => {
+      // Always derive the Vault burner address first before running any sign rule or prompt.
+      const evmRootKey = await this.fetchEvmPrivateKeyForPerps(accountPublicKey);
+      const burner = scope.deriveBurner(evmRootKey, burnerIndex);
+
+      const check = scope.validateUserAction(action, { ...opts, network, burnerAddress: burner.address });
+      if (!check.ok) throw new PublicError(check.reason);
+
+      if (action.type === 'withdraw3' || action.type === 'spotSend') {
+        const expectedPurpose = scope.userActionAuthPurpose(action.type);
+        if (opts.authPurpose !== undefined && opts.authPurpose !== expectedPurpose) {
+          throw new PublicError(`Invalid auth purpose for ${action.type}`);
+        }
+        await Vault.verifyProtector(opts.credential, expectedPurpose);
+      } else if (opts.authPurpose !== undefined) {
+        throw new PublicError(`Invalid auth purpose for ${action.type}`);
+      }
+
+      const allocated = await this.allocateScopedNonce(scope, accountPublicKey, burnerIndex, network);
+      const { hyperliquidChain, signatureChainId } = resolveHyperliquidUserChain(network, action);
+      const payload: HyperliquidUserActionPayload =
+        action.type === 'withdraw3' || action.type === 'spotSend'
+          ? { ...action, hyperliquidChain, signatureChainId, time: allocated }
+          : { ...action, hyperliquidChain, signatureChainId, nonce: allocated };
+      const rawHex = await signPerpsUserActionTypedData(privateKeyToAccount(burner.privateKey), network, payload);
+      return {
+        action: payload,
+        signature: signatureToHyperliquidWire(rawHex),
+        nonce: allocated,
+        rawHex,
+        burnerAddress: burner.address
+      };
+    });
+  }
+
+  async signPerpsL1Action(
+    accountPublicKey: string,
+    burnerIndex: number,
+    network: HyperliquidNetwork,
+    action: unknown,
+    opts: {
+      closeOnly: boolean;
+      allowedBuilder?: Address;
+      maxBuilderFeeBps?: number;
+      vaultAddress?: Address;
+      expiresAfter?: number;
+    }
+  ): Promise<{ signature: HyperliquidWireSignature; nonce: number; rawHex: Hex; agentAddress: Address }> {
+    return this.signScopedL1Action(this.perpsDomainScope, accountPublicKey, burnerIndex, network, action, opts);
+  }
+
+  async signPerpsUserAction(
+    accountPublicKey: string,
+    burnerIndex: number,
+    network: HyperliquidNetwork,
+    action: HyperliquidUserActionPayload,
+    opts: {
+      closeOnly: boolean;
+      allowedBuilder?: Address;
+      maxBuilderFeeBps: number;
+      credential?: string;
+      authPurpose?: AuthPurpose;
+    }
+  ): Promise<{
+    action: HyperliquidUserActionPayload;
+    signature: HyperliquidWireSignature;
+    nonce: number;
+    rawHex: Hex;
+    burnerAddress: Address;
+  }> {
+    return this.signScopedUserAction(this.perpsDomainScope, accountPublicKey, burnerIndex, network, action, opts);
+  }
+
+  async signPerpsBurnerEvmOp(
+    accountPublicKey: string,
+    burnerIndex: number,
+    request: unknown,
+    opts: {
+      cctpConfig: PerpsCctpFundingConfig;
+      relayConfig: RelayConfig;
+      closeOnly: boolean;
+      withdrawTarget?: PerpsBurnerEvmWithdrawTarget;
+    }
+  ) {
+    return this.signScopedBurnerEvmOp(this.perpsDomainScope, accountPublicKey, burnerIndex, request, opts);
+  }
+
+  async listPredictionsBurners(accountPublicKey: string): Promise<PredictionsBurnerMetadata[]> {
+    return this.listScopedBurners(this.predictionsDomainScope, accountPublicKey);
+  }
+
+  async previewPredictionsBurnerAddresses(
+    accountPublicKey: string,
+    startIndex: number,
+    count: number
+  ): Promise<Array<{ index: number; address: Address }>> {
+    return this.previewScopedBurnerAddresses(this.predictionsDomainScope, accountPublicKey, startIndex, count);
+  }
+
+  async createPredictionsBurner(accountPublicKey: string, alias?: string): Promise<PredictionsBurnerMetadata> {
+    return this.createScopedBurner(this.predictionsDomainScope, accountPublicKey, alias);
+  }
+
+  async renamePredictionsBurner(
+    accountPublicKey: string,
+    burnerIndex: number,
+    alias: string
+  ): Promise<PredictionsBurnerMetadata[]> {
+    return this.renameScopedBurner(this.predictionsDomainScope, accountPublicKey, burnerIndex, alias);
+  }
+
+  async restorePredictionsBurners(
+    accountPublicKey: string,
+    discovered: Array<{ index: number; activatedOnHyperCore?: boolean }>
+  ): Promise<PredictionsBurnerMetadata[]> {
+    return this.restoreScopedBurners(this.predictionsDomainScope, accountPublicKey, discovered);
+  }
+
+  async ensurePredictionsAgent(
+    accountPublicKey: string,
+    burnerIndex: number,
+    network: HyperliquidNetwork,
+    opts: { forceRotate?: boolean } = {}
+  ) {
+    return this.ensureScopedAgent(this.predictionsDomainScope, accountPublicKey, burnerIndex, network, opts);
+  }
+
+  async markPredictionsAgentApproved(
+    accountPublicKey: string,
+    burnerIndex: number,
+    network: HyperliquidNetwork,
+    agentAddress: Address
+  ): Promise<void> {
+    return this.markScopedAgentApproved(
+      this.predictionsDomainScope,
+      accountPublicKey,
+      burnerIndex,
+      network,
+      agentAddress
+    );
+  }
+
+  async signPredictionsL1Action(
+    accountPublicKey: string,
+    burnerIndex: number,
+    network: HyperliquidNetwork,
+    action: unknown,
+    opts: {
+      closeOnly: boolean;
+      vaultAddress?: Address;
+      expiresAfter?: number;
+      allowedBuilder?: Address;
+      maxBuilderFeeBps?: number;
+    }
+  ): Promise<{ signature: HyperliquidWireSignature; nonce: number; rawHex: Hex; agentAddress: Address }> {
+    return this.signScopedL1Action(this.predictionsDomainScope, accountPublicKey, burnerIndex, network, action, opts);
+  }
+
+  async signPredictionsUserAction(
+    accountPublicKey: string,
+    burnerIndex: number,
+    network: HyperliquidNetwork,
+    action: HyperliquidUserActionPayload,
+    opts: {
+      closeOnly: boolean;
+      spotUsdcTokenId?: string;
+      allowedBuilder?: Address;
+      maxBuilderFeeBps: number;
+      credential?: string;
+    }
+  ): Promise<{
+    action: HyperliquidUserActionPayload;
+    signature: HyperliquidWireSignature;
+    nonce: number;
+    rawHex: Hex;
+    burnerAddress: Address;
+  }> {
+    return this.signScopedUserAction(this.predictionsDomainScope, accountPublicKey, burnerIndex, network, action, opts);
+  }
+
+  async signPredictionsBurnerEvmOp(
+    accountPublicKey: string,
+    burnerIndex: number,
+    request: unknown,
+    opts: {
+      cctpConfig: PerpsCctpFundingConfig;
+      relayConfig: RelayConfig;
+      closeOnly: boolean;
+      withdrawTarget?: PerpsBurnerEvmWithdrawTarget;
+    }
+  ) {
+    return this.signScopedBurnerEvmOp(this.predictionsDomainScope, accountPublicKey, burnerIndex, request, opts);
+  }
+
   /**
    * Give the sync secret key to `use` and zero it after. The key is read from
    * its own vault entry. When that entry does not exist and the phrase is
@@ -3689,6 +4066,49 @@ export class Vault {
     const secret = new Uint8Array(Buffer.from(secretHex, 'hex'));
     try {
       return isValidSyncSecretKey(secret) ? use(secret) : null;
+    } finally {
+      secret.fill(0);
+    }
+  }
+
+  private readOrCreateAlertsKey(
+    slot: string,
+    generate: () => Uint8Array | Promise<Uint8Array>
+  ): Promise<string | null> {
+    return inStorageTurn(ALERTS_STORE_STORAGE_KEY, async () => {
+      if (await isStored(slot)) {
+        return fetchAndDecryptOne<string | null>(slot, this.vaultKey);
+      }
+      // Authenticate the current vault before recreating a key slot the reset turn may have wiped.
+      await fetchAndDecryptOne<string>(checkStrgKey, this.vaultKey);
+      const secret = await generate();
+      const hex = bytesToHex(secret);
+      secret.fill(0);
+      await encryptAndSaveMany([[slot, hex]], this.vaultKey);
+      return hex;
+    });
+  }
+
+  private async withAlertsSecretKey<T>(use: (secret: Uint8Array) => T): Promise<T | null> {
+    const secretHex = await this.readOrCreateAlertsKey(alertsSecretKeyStrgKey, async () => {
+      if ((await this.fetchSeedPhraseStatus()) !== 'stored') return generateRandomAlertsSecretKey();
+      return deriveAlertsSecretKey(await fetchAndDecryptOne<string>(mnemonicStrgKey, this.vaultKey));
+    });
+    if (secretHex === null || !/^[0-9a-f]{64}$/.test(secretHex)) return null;
+    const secret = new Uint8Array(Buffer.from(secretHex, 'hex'));
+    try {
+      return isValidAlertsSecretKey(secret) ? use(secret) : null;
+    } finally {
+      secret.fill(0);
+    }
+  }
+
+  private async withAlertsE2eeSecretKey<T>(use: (secret: Uint8Array) => T): Promise<T | null> {
+    const secretHex = await this.readOrCreateAlertsKey(alertsE2eeSecretKeyStrgKey, generateAlertsE2eeSecretKey);
+    if (secretHex === null || !/^[0-9a-f]{64}$/.test(secretHex)) return null;
+    const secret = new Uint8Array(Buffer.from(secretHex, 'hex'));
+    try {
+      return isValidAlertsE2eeSecretKey(secret) ? use(secret) : null;
     } finally {
       secret.fill(0);
     }
@@ -3955,6 +4375,26 @@ export class Vault {
       throw new PublicError('Accounts not found');
     }
     return accounts;
+  }
+
+  async saveClaimPacketSecret(bundle: ClaimPacketSecretBundle): Promise<void> {
+    return withError('Failed to save claim packet secret', async () => {
+      const key = claimPacketSecretStrgKey(bundle.packId);
+      if (await isStored(key)) throw new PublicError('A Red Packet bundle already exists');
+      await encryptAndSaveMany([[key, bundle]], this.vaultKey);
+    });
+  }
+
+  discardUnqueuedClaimPacketSecret(packId: string): Promise<void> {
+    return removeMany([claimPacketSecretStrgKey(packId)]);
+  }
+
+  async getClaimPacketSecret(packId: string): Promise<ClaimPacketSecretBundle | null> {
+    return withError('Failed to read claim packet secret', async () => {
+      const key = claimPacketSecretStrgKey(packId);
+      if (!(await isStored(key))) return null;
+      return await fetchAndDecryptOne<ClaimPacketSecretBundle>(key, this.vaultKey);
+    });
   }
 }
 

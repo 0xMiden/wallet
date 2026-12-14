@@ -95,11 +95,12 @@ export async function checkDeployment({
       !onlyKeys(body, ['network', 'version', 'allowed']) ||
       body.network !== network ||
       body.version !== policy.version ||
-      !onlyKeys(body.allowed, ['wallet', 'earn', 'swap', 'perps']) ||
+      !onlyKeys(body.allowed, ['wallet', 'earn', 'swap', 'perps', 'predictions']) ||
       typeof body.allowed.wallet !== 'boolean' ||
       typeof body.allowed.earn !== 'boolean' ||
       typeof body.allowed.swap !== 'boolean' ||
-      typeof body.allowed.perps !== 'boolean'
+      typeof body.allowed.perps !== 'boolean' ||
+      typeof body.allowed.predictions !== 'boolean'
     ) {
       throw new Error(`${network} eligibility did not match the current private decision contract`);
     }

@@ -139,7 +139,7 @@ export async function runCacheScenario({ service, counters, colo = 'TST' }) {
     if (![before, afterMiss, afterHit].every(validCounters) || !first.ok || !second.ok) return 'failed';
     const firstBody = await first.json();
     const secondBody = await second.json();
-    const expected = { network: 'testnet', version: 13, allowed: { wallet: true, earn: true, swap: true, perps: true } };
+    const expected = { network: 'testnet', version: 13, allowed: { wallet: true, earn: true, swap: true, perps: true, predictions: false } };
     if (
       JSON.stringify(firstBody) !== JSON.stringify(expected) ||
       JSON.stringify(secondBody) !== JSON.stringify(expected)
@@ -174,7 +174,7 @@ export async function runColoScenario({ service, counters, colos = { IAD: 'IAD',
     const second = await service.fetch(fixedRequest(colos.FRA));
     const afterSecond = await counters();
     if (![before, afterFirst, afterSecond].every(valid) || !first.ok || !second.ok) return 'failed';
-    const expected = { network: 'testnet', version: 13, allowed: { wallet: true, earn: true, swap: true, perps: true } };
+    const expected = { network: 'testnet', version: 13, allowed: { wallet: true, earn: true, swap: true, perps: true, predictions: false } };
     if (
       JSON.stringify(await first.json()) !== JSON.stringify(expected) ||
       JSON.stringify(await second.json()) !== JSON.stringify(expected)

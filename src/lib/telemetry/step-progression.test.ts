@@ -82,11 +82,11 @@ describe('step-progression', () => {
       emit: event => emitted.push(event)
     });
 
-    tracker.enter('connect_wallet');
+    tracker.enter('select_amount');
     clock += 5_000;
     tracker.visible(true);
     clock += 250;
-    tracker.transition('continue', 'select_amount');
+    tracker.transition('continue', 'select_route');
 
     expect(emitted).toEqual([
       {
@@ -94,7 +94,7 @@ describe('step-progression', () => {
         flow: 'fund',
         flowId: 'flow-h',
         runId: 'run-1',
-        step: 'connect_wallet',
+        step: 'select_amount',
         stepAction: 'continue',
         order: 1,
         visibleMs: 250,

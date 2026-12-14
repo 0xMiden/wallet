@@ -1,10 +1,10 @@
 const NETWORKS = new Set(['mainnet', 'testnet', 'devnet']);
-const CONFIG_BASE = 'https://raw.githubusercontent.com/0xMiden/wallet-config/main';
+export const CONFIG_BASE = 'https://raw.githubusercontent.com/0xMiden/wallet-config/main';
 const MAXMIND_BASE = 'https://geoip.maxmind.com/geoip/v2.1/city';
 const POLICY_TTL = 60_000;
 const DECISION_TTL = 300_000;
 const LEASE_SIZE = 4;
-const FEATURES = ['wallet', 'earn', 'swap', 'perps'];
+const FEATURES = ['wallet', 'earn', 'swap', 'perps', 'predictions'];
 const ALIASES = new Map([
   ['ny state', { country: 'US', region: 'NY' }],
   ['new york', { country: 'US', region: 'NY' }],
@@ -115,7 +115,7 @@ function nearIntentsEnabled(value) {
   });
 }
 
-function perpsEnabled(value) {
+function hypercoreFeatureEnabled(value) {
   if (!record(value)) return false;
   if (typeof value.apiUrl !== 'string' || value.apiUrl.length > 512) return false;
   if (typeof value.wsBaseUrl !== 'string' || value.wsBaseUrl.length > 512) return false;
@@ -134,7 +134,7 @@ function perpsEnabled(value) {
   }
 }
 
-function readPolicy(body, network) {
+export function readPolicy(body, network) {
   if (!record(body) || body.network !== network || !Number.isSafeInteger(body.version) || body.version <= 0) {
     throw new Error('Invalid policy');
   }
@@ -143,17 +143,20 @@ function readPolicy(body, network) {
     !record(features) ||
     (features.earn !== undefined && typeof features.earn !== 'boolean') ||
     (features.nearIntents !== undefined && typeof features.nearIntents !== 'boolean') ||
-    (features.perps !== undefined && typeof features.perps !== 'boolean')
+    (features.perps !== undefined && typeof features.perps !== 'boolean') ||
+    (features.predictions !== undefined && typeof features.predictions !== 'boolean')
   ) {
     throw new Error('Invalid policy');
   }
   const nearIntents = features.nearIntents === true && nearIntentsEnabled(body.nearIntents);
-  const perps = features.perps === true && perpsEnabled(body.perps);
+  const perps = features.perps === true && hypercoreFeatureEnabled(body.perps);
+  const predictions = features.predictions === true && hypercoreFeatureEnabled(body.predictions);
   const enabled = {
     wallet: true,
     earn: features.earn === true,
     swap: solverEnabled(body.swap) || nearIntents,
-    perps
+    perps,
+    predictions
   };
   if (!record(body.geo) || !record(body.geo.wallet)) throw new Error('Invalid policy');
   const rules = Object.fromEntries(FEATURES.map(feature => [feature, []]));
@@ -196,7 +199,7 @@ function allowedAt(policy, place) {
         )
     ])
   );
-  return allowed.wallet ? allowed : { wallet: false, earn: false, swap: false, perps: false };
+  return allowed.wallet ? allowed : Object.fromEntries(FEATURES.map(feature => [feature, false]));
 }
 
 async function digest(secret, value) {

@@ -65,7 +65,7 @@ const STEP_TABLES: readonly { path: string; accessor: string; consumer?: string 
   { path: WIRING_INSIDE_TELEMETRY, accessor: 'stepOfStage' },
   { path: 'app/pages/Welcome.tsx', accessor: 'ONBOARDING_TELEMETRY_STEPS' },
   {
-    path: 'app/templates/EvmConnectModal/EvmBridgeDepositScreen.tsx',
+    path: 'app/templates/EvmConnectModal/deposit-screen-helpers.ts',
     accessor: 'RECEIVE_STEP_TELEMETRY',
     consumer: 'stepForReceiveRoute'
   },
@@ -136,6 +136,7 @@ const EVERY_FLOW: Record<TelemetryFlow, TelemetryFlow> = {
   swap: 'swap',
   earn: 'earn',
   perps: 'perps',
+  predictions: 'predictions',
   dapp_connect: 'dapp_connect',
   dapp_tx: 'dapp_tx',
   guardian_rotate: 'guardian_rotate',
@@ -148,7 +149,6 @@ const EVERY_STEP: Record<TelemetryStep, TelemetryStep> = {
   select_amount: 'select_amount',
   select_route: 'select_route',
   review: 'review',
-  connect_wallet: 'connect_wallet',
   status: 'status',
   submitting: 'submitting',
   swap_amounts: 'swap_amounts',
@@ -181,6 +181,7 @@ const EVERY_OPERATION: Record<TelemetryOperation, TelemetryOperation> = {
   tx_dapp: 'tx_dapp',
   tx_other: 'tx_other',
   perps_order: 'perps_order',
+  predictions_order: 'predictions_order',
   prove: 'prove',
   service_prover: 'service_prover',
   service_node: 'service_node',

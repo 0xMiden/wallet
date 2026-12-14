@@ -108,7 +108,7 @@ describe('swapAvailability', () => {
           state: 'ready',
           network: 'testnet',
           version: 1,
-          allowed: { wallet: true, earn: true, swap: false, perps: false }
+          allowed: { wallet: true, earn: true, swap: false, perps: false, predictions: false }
         }
       })
     ).toMatchObject({ reason: 'restricted' });
@@ -126,7 +126,7 @@ describe('swapAvailability', () => {
           state: 'ready',
           network: 'testnet',
           version: 1,
-          allowed: { wallet: true, earn: true, swap: false, perps: false }
+          allowed: { wallet: true, earn: true, swap: false, perps: false, predictions: false }
         }
       })
     ).toMatchObject({ reason: 'restricted' });
@@ -137,7 +137,7 @@ describe('swapAvailability', () => {
           state: 'ready',
           network: 'testnet',
           version: 1,
-          allowed: { wallet: true, earn: true, swap: true, perps: false }
+          allowed: { wallet: true, earn: true, swap: true, perps: false, predictions: false }
         }
       })
     ).toEqual({ state: 'available' });

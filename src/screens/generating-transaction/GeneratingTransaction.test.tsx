@@ -105,6 +105,7 @@ jest.mock('lib/store', () => ({
 
 jest.mock('lib/woozie', () => ({
   navigate: jest.fn(),
+  useLocation: () => ({ pathname: '/generating-transaction/original' }),
   listen: () => () => {},
   createLocationState: () => ({ historyPosition: 1, href: '/generating-transaction/original' }),
   HistoryAction: { Replace: 'REPLACE' },
@@ -528,6 +529,20 @@ describe('GeneratingTransactionPage container effects', () => {
       mockFeeCopy = 'worker-fee-copy';
       log.mockRestore();
     }
+  });
+
+  it('marks a private swap order with its lock tag under the title, and a public one with none', async () => {
+    mockRowState = { row: makeTx({ type: 'swap', noteType: 'private' }), loaded: true };
+    const privateView = await mount(<GeneratingTransactionPage txId="tx-1" />);
+    expect(privateView.container.querySelector('[data-testid="swap-order-type-tag"]')?.textContent).toContain(
+      'private'
+    );
+    act(() => privateView.root.unmount());
+
+    mockRowState = { row: makeTx({ type: 'swap' }), loaded: true };
+    const publicView = await mount(<GeneratingTransactionPage txId="tx-1" />);
+    expect(publicView.container.querySelector('[data-testid="swap-order-type-tag"]')).toBeNull();
+    act(() => publicView.root.unmount());
   });
 
   it('shows Retry on a failed requeueable tx and requeues + kicks processing on click (#483)', async () => {

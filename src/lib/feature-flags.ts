@@ -25,3 +25,8 @@ export function isPerpsEnabled(): boolean {
   const { config } = getBridgeConfigSnapshot();
   return Boolean(config?.features.perps && config?.perps);
 }
+
+export function isPredictionsEnabled(): boolean {
+  const { config } = getBridgeConfigSnapshot();
+  return Boolean(config?.features.predictions && config?.predictions);
+}

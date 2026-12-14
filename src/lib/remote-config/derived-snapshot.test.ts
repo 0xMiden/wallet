@@ -492,3 +492,30 @@ it.each([
 it('keys the snapshot by network', () => {
   expect(bridgeConfigDerivedKey('devnet')).toBe('bridge_config_derived_v2:devnet');
 });
+
+// The E2E suites read the derivation under this plain key, and their builds are development builds with their own
+// document.
+it('keys the snapshot the same way in a development build that serves its own document', () => {
+  const saved = {
+    mode: process.env.MODE_ENV,
+    e2e: process.env.MIDEN_E2E_TEST,
+    url: process.env.MIDEN_REMOTE_CONFIG_URL
+  };
+  const restore = (name: 'MODE_ENV' | 'MIDEN_E2E_TEST' | 'MIDEN_REMOTE_CONFIG_URL', value: string | undefined) => {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  };
+  process.env.MODE_ENV = 'development';
+  process.env.MIDEN_E2E_TEST = 'true';
+  process.env.MIDEN_REMOTE_CONFIG_URL = 'http://127.0.0.1:8551';
+  try {
+    jest.isolateModules(() => {
+      const fresh = jest.requireActual<typeof import('./derived-snapshot')>('./derived-snapshot');
+      expect(fresh.bridgeConfigDerivedKey('testnet')).toBe('bridge_config_derived_v2:testnet');
+    });
+  } finally {
+    restore('MODE_ENV', saved.mode);
+    restore('MIDEN_E2E_TEST', saved.e2e);
+    restore('MIDEN_REMOTE_CONFIG_URL', saved.url);
+  }
+});

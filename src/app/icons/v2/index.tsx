@@ -26,6 +26,9 @@ import { ReactComponent as BadgeReceive } from './badge-receive.svg';
 import { ReactComponent as BadgeRecovery } from './badge-recovery.svg';
 import { ReactComponent as BadgeSend } from './badge-send.svg';
 import { ReactComponent as BadgeSwap } from './badge-swap.svg';
+import { ReactComponent as BellOff } from './bell-off.svg';
+import { ReactComponent as BellRing } from './bell-ring.svg';
+import { ReactComponent as Bell } from './bell.svg';
 import { ReactComponent as Bin } from './bin.svg';
 import { ReactComponent as Bolt } from './bolt.svg';
 import { ReactComponent as BridgeIn } from './bridge-in.svg';
@@ -88,12 +91,14 @@ import { ReactComponent as List } from './list.svg';
 import { ReactComponent as Loader } from './loader.svg';
 import { ReactComponent as LockFilled } from './lock-filled.svg';
 import { ReactComponent as Lock } from './lock.svg';
+import { ReactComponent as Markets } from './markets.svg';
 import { ReactComponent as MidenLogoWhite } from './miden-logo-white.svg';
 import { ReactComponent as MidenLogo } from './miden-logo.svg';
 import { ReactComponent as More } from './more.svg';
 import { ReactComponent as PendingNotes } from './pending-notes.svg';
 import { ReactComponent as Perps } from './perps.svg';
 import { ReactComponent as PhoneRestore } from './phone-restore.svg';
+import { ReactComponent as Predictions } from './predictions.svg';
 import { ReactComponent as ProfileApps } from './profile-apps.svg';
 import { ReactComponent as ProfileBadge } from './profile-badge.svg';
 import { ReactComponent as QrScan } from './qr-scan.svg';
@@ -150,6 +155,9 @@ export enum IconName {
   ArrowUp = 'arrow-up',
   BackArrow = 'back-arrow',
   Backspace = 'backspace',
+  Bell = 'bell',
+  BellOff = 'bell-off',
+  BellRing = 'bell-ring',
   Calendar = 'calendar',
   Bin = 'bin',
   CheckboxCircleFill = 'checkbox-circle-fill',
@@ -213,10 +221,12 @@ export enum IconName {
   Bolt = 'bolt',
   Lock = 'lock',
   LockFilled = 'lock-filled',
+  Markets = 'markets',
   ShieldCheck = 'shield-check',
   More = 'more',
   PendingNotes = 'pending-notes',
   Perps = 'perps',
+  Predictions = 'predictions',
   QrScan = 'qr-scan',
   PhoneRestore = 'phone-restore',
   Refresh = 'refresh',
@@ -302,6 +312,12 @@ const IconSwitch = (props: IconProps) => {
       return <BackArrow {...props} />;
     case IconName.Backspace:
       return <Backspace {...props} />;
+    case IconName.Bell:
+      return <Bell {...props} />;
+    case IconName.BellOff:
+      return <BellOff {...props} />;
+    case IconName.BellRing:
+      return <BellRing {...props} />;
     case IconName.Calendar:
       return <Calendar {...props} />;
     case IconName.Bin:
@@ -430,12 +446,16 @@ const IconSwitch = (props: IconProps) => {
       return <Lock {...props} />;
     case IconName.LockFilled:
       return <LockFilled {...props} />;
+    case IconName.Markets:
+      return <Markets {...props} />;
     case IconName.ShieldCheck:
       return <ShieldCheck {...props} />;
     case IconName.More:
       return <More {...props} />;
     case IconName.Perps:
       return <Perps {...props} />;
+    case IconName.Predictions:
+      return <Predictions {...props} />;
     case IconName.QrScan:
       return <QrScan {...props} />;
     case IconName.PhoneRestore:

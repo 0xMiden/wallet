@@ -11,6 +11,7 @@ import { AssetMetadata } from 'lib/miden/metadata';
 import type { TokenMetadataOverride, TokenMetadataOverrides } from 'lib/miden/metadata/overrides';
 import type { PerpsBurnerMetadata } from 'lib/miden/perps-key/derive';
 import type { HyperliquidUserActionPayload } from 'lib/miden/perps-key/hyperliquid-digest';
+import type { PredictionsBurnerMetadata } from 'lib/miden/predictions-key/derive';
 import type {
   SpendingLimitAssessment,
   SpendingLimitConfiguration,
@@ -30,6 +31,10 @@ import {
   PerpsEnsureAgentResult,
   PerpsSignL1ActionResult,
   PerpsSignUserActionResult,
+  PredictionsDiscoveredBurnerInput,
+  PredictionsEnsureAgentResult,
+  PredictionsSignL1ActionResult,
+  PredictionsSignUserActionResult,
   RecoveryPreparation,
   SerializedConsumableNote,
   SignEvmOperation,
@@ -258,6 +263,49 @@ export interface WalletActions {
     opts?: { credential?: string; authPurpose?: AuthPurpose }
   ) => Promise<PerpsSignUserActionResult>;
   perpsSignBurnerEvmOp: (
+    accountPublicKey: string,
+    burnerIndex: number,
+    request: RelaySignRequest
+  ) => Promise<RelaySignResult>;
+  predictionsListBurners: (accountPublicKey: string) => Promise<PredictionsBurnerMetadata[]>;
+  predictionsCreateBurner: (accountPublicKey: string, alias?: string) => Promise<PredictionsBurnerMetadata>;
+  predictionsRenameBurner: (
+    accountPublicKey: string,
+    burnerIndex: number,
+    alias: string
+  ) => Promise<PredictionsBurnerMetadata[]>;
+  predictionsRestoreBurners: (
+    accountPublicKey: string,
+    discovered: PredictionsDiscoveredBurnerInput[]
+  ) => Promise<PredictionsBurnerMetadata[]>;
+  predictionsPreviewBurnerAddresses: (
+    accountPublicKey: string,
+    startIndex: number,
+    count: number
+  ) => Promise<Array<{ index: number; address: `0x${string}` }>>;
+  predictionsEnsureAgent: (
+    accountPublicKey: string,
+    burnerIndex: number,
+    opts?: { forceRotate?: boolean }
+  ) => Promise<PredictionsEnsureAgentResult>;
+  predictionsMarkAgentApproved: (
+    accountPublicKey: string,
+    burnerIndex: number,
+    agentAddress: `0x${string}`
+  ) => Promise<void>;
+  predictionsSignL1Action: (
+    accountPublicKey: string,
+    burnerIndex: number,
+    action: Record<string, unknown>,
+    opts?: { vaultAddress?: `0x${string}`; expiresAfter?: number }
+  ) => Promise<PredictionsSignL1ActionResult>;
+  predictionsSignUserAction: (
+    accountPublicKey: string,
+    burnerIndex: number,
+    action: HyperliquidUserActionPayload,
+    opts?: { credential?: string }
+  ) => Promise<PredictionsSignUserActionResult>;
+  predictionsSignBurnerEvmOp: (
     accountPublicKey: string,
     burnerIndex: number,
     request: RelaySignRequest

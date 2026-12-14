@@ -212,7 +212,7 @@
       }
     },
     "stages": {"type": "array", "items": {"$ref": "#/$defs/stage"}, "maxItems": 32},
-    "invocations": {"type": "array", "items": {"$ref": "#/$defs/invocation"}, "maxItems": 18}
+    "invocations": {"type": "array", "items": {"$ref": "#/$defs/invocation"}, "maxItems": 19}
   },
   "$defs": {
     "id": {"type": "string", "pattern": "^[1-9][0-9]{0,19}$", "maxLength": 20},
@@ -366,7 +366,8 @@
         "mainnet-round-trip.spec.ts",
         "mainnet-bridge-loop.spec.ts",
         "mainnet-agglayer-loop.spec.ts",
-        "mainnet-perps-loop.spec.ts"
+        "mainnet-perps-loop.spec.ts",
+        "mainnet-predictions-loop.spec.ts"
       ]
     },
     "operationKind": {"enum": ["swap", "bridge", "setup", "recovery", "other"]},
@@ -392,7 +393,10 @@
         "registration",
         "perps-deposit",
         "perps-trade",
-        "perps-withdraw"
+        "perps-withdraw",
+        "predictions-deposit",
+        "predictions-trade",
+        "predictions-withdraw"
       ]
     },
     "mode": {"enum": ["authorize_recovery_return", "recover", "prepare", "forward", "reverse", "round_trip"]},
@@ -415,7 +419,8 @@
         "native-round-trip",
         "usdcx-round-trip",
         "agglayer-round-trip",
-        "perps-round-trip"
+        "perps-round-trip",
+        "predictions-round-trip"
       ]
     },
     "tokenSymbol": {
@@ -988,7 +993,8 @@
             "plain and guardian exchange one base unit of the native asset",
             "loops the minimum on every mainnet USDCx route",
             "loops ETH from Ethereum to Miden and back over AggLayer",
-            "loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx claim"
+            "loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx claim",
+            "loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDCx claim"
           ]
         },
         "project": {"const": "default"},
@@ -1019,7 +1025,7 @@
       "properties": {
         "id": {"$ref": "#/$defs/invocationId"},
         "mode": {"$ref": "#/$defs/mode"},
-        "suite": {"enum": ["solver", "epoch", "near", "native", "usdcx", "agglayer", "perps"]},
+        "suite": {"enum": ["solver", "epoch", "near", "native", "usdcx", "agglayer", "perps", "predictions"]},
         "spec": {"$ref": "#/$defs/spec"},
         "shard": {
           "anyOf": [

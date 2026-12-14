@@ -556,6 +556,7 @@ describe('no App Tracking Transparency, and no advertising identifier', () => {
       'com.okinc.okex.gp',
       'com.uniswap.mobile',
       'com.wallet.crypto.trustapp',
+      'com.whatsapp',
       'io.metamask',
       'io.safe.global',
       'io.zerion.android',
@@ -563,12 +564,17 @@ describe('no App Tracking Transparency, and no advertising identifier', () => {
       'me.rainbow',
       'metamask',
       'okx',
+      'org.telegram.messenger',
+      'org.thoughtcrime.securesms',
       'org.toshi',
       'phantom',
       'rainbow',
       'safe',
+      'sms',
+      'tg',
       'trust',
       'uniswap',
+      'whatsapp',
       'zerion'
     ];
 

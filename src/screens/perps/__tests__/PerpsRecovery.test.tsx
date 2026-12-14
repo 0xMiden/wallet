@@ -4,16 +4,36 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 import { scanNextPerpsBurnerBatch, scanPerpsBurners } from 'lib/perps/recovery/scanner';
 import { usePerpsStore } from 'lib/perps/store';
+import { WalletStatus } from 'lib/shared/types';
+import { useWalletStore } from 'lib/store';
+import { goBack, HistoryAction, navigate } from 'lib/woozie';
 
 import { PerpsRecovery } from '../PerpsRecovery';
+
+jest.mock('lib/platform', () => ({ ...jest.requireActual('lib/platform'), isExtension: () => false }));
 
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, vars?: Record<string, unknown>) => (vars ? `${key}:${JSON.stringify(vars)}` : key)
   })
 }));
-jest.mock('lib/woozie', () => ({ goBack: jest.fn() }));
+let mockHistoryPosition = 1;
+jest.mock('lib/woozie', () => ({
+  ...jest.requireActual<typeof import('lib/woozie')>('lib/woozie'),
+  createLocationState: () => ({ href: '/perps/recovery', historyPosition: mockHistoryPosition }),
+  goBack: jest.fn(),
+  navigate: jest.fn()
+}));
 jest.mock('lib/mobile/haptics', () => ({ hapticLight: jest.fn(), hapticSelection: jest.fn() }));
+
+jest.mock('lib/miden/back/safe-storage', () => {
+  const actual = jest.requireActual<typeof import('lib/miden/back/safe-storage')>('lib/miden/back/safe-storage');
+  return {
+    ...actual,
+    isStored: async (key: string) => key === 'vault_check' || actual.isStored(key),
+    readVaultMarkerFingerprint: jest.fn().mockResolvedValue('synthetic-recovery-vault-fingerprint')
+  };
+});
 
 jest.mock('lib/perps/recovery/scanner', () => ({
   scanPerpsBurners: jest.fn(),
@@ -49,7 +69,9 @@ jest.mock('../usePerpsRuntime', () => ({
 describe('PerpsRecovery', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockHistoryPosition = 1;
     mockAccountPublicKey = 'mid1acct';
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'mid1acct' } as never });
     usePerpsStore.setState({ burners: [], hasRestoredBurners: false });
     mockPerpsPreviewBurnerAddresses.mockResolvedValue([
       { index: 0, address: '0x1111111111111111111111111111111111111111' }
@@ -143,6 +165,15 @@ describe('PerpsRecovery', () => {
     });
     expect(mockPerpsListBurners).toHaveBeenCalledWith('mid1acct');
     expect(usePerpsStore.getState().burners.map(b => b.index)).toEqual([0, 2, 9, 12]);
+  });
+
+  it('shows the recovered account value and allows another scan', async () => {
+    render(<PerpsRecovery />);
+    fireEvent.click(screen.getByTestId('perps-recovery-run-scan'));
+    expect(await screen.findByText('$42.50')).toBeVisible();
+
+    expect(screen.getByText('perpsRecoveryFoundCount:{"count":1}')).toBeVisible();
+    expect(screen.getByTestId('perps-recovery-scan-next')).toBeEnabled();
   });
 
   it('clears addressCacheRef and local recovery state when accountPublicKey switches', async () => {
@@ -402,5 +433,21 @@ describe('PerpsRecovery', () => {
     });
     expect(screen.getByRole('alert')).toHaveTextContent('perpsRecoveryFailed');
     expect(screen.getByTestId('perps-recovery-run-scan')).not.toBeDisabled();
+  });
+
+  it('falls back to /settings/advanced on cold-open back and uses goBack when history exists', () => {
+    mockHistoryPosition = 0;
+    const coldView = render(<PerpsRecovery />);
+    fireEvent.click(screen.getByTestId('page-back'));
+    expect(navigate).toHaveBeenCalledWith('/settings/advanced', HistoryAction.Replace);
+    expect(goBack).not.toHaveBeenCalled();
+    coldView.unmount();
+
+    jest.clearAllMocks();
+    mockHistoryPosition = 2;
+    render(<PerpsRecovery />);
+    fireEvent.click(screen.getByTestId('page-back'));
+    expect(goBack).toHaveBeenCalledTimes(1);
+    expect(navigate).not.toHaveBeenCalled();
   });
 });

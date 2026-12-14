@@ -3,7 +3,14 @@ import { TEST_EARN_VAULT_INFO } from 'lib/epoch/testing/bridge-config';
 import type { DerivedBridgeConfig, DerivedChainConfig } from './derive';
 import { _resetE2eOverridesForTest, setEarnCollateralFaucetOverride } from './e2e-overrides';
 import { type BridgeConfigSnapshot, getBridgeConfigSnapshot } from './runtime';
-import { RELAY_L1_CHAIN_IDS, type BridgeConfig, type RelayChainConfig, type RelayConfig } from './schema';
+import {
+  DEFAULT_DEPOSIT_MODE_CONFIG,
+  type DepositModeConfig,
+  RELAY_L1_CHAIN_IDS,
+  type BridgeConfig,
+  type RelayChainConfig,
+  type RelayConfig
+} from './schema';
 import { bridgeConfigBaseUrl, bridgeConfigUrl } from './source';
 import {
   BridgeConfigUnavailableError,
@@ -15,6 +22,7 @@ import {
   getAgglayerMidenBridge,
   getAgglayerRollupId,
   getBackupBaseUrl,
+  getDepositModeConfig,
   getEarnMarket,
   getEarnVaults,
   getEpochAllocatorUrl,
@@ -24,9 +32,14 @@ import {
   getRelayChain,
   getRelayConfig,
   getPerpsConfig,
+  getPrivateSwapOrdersEnabled,
+  selectPrivateSwapOrdersEnabled,
   selectPerpsConfig,
   selectPerpsRelayConfig,
+  selectPredictionsConfig,
+  selectPredictionsRelayConfig,
   selectBackupBaseUrl,
+  selectDepositModeConfig,
   selectRelayChain,
   selectRelayConfig,
   selectEarnMarket,
@@ -453,6 +466,25 @@ describe('the encrypted backup base URL', () => {
   });
 });
 
+describe('private swap orders', () => {
+  const ETA_URL = 'https://api.forkchoice.xyz';
+  const withSolver = (etaUrl: string | undefined) =>
+    snapshot({ ...CONFIG, swap: etaUrl === undefined ? {} : { etaUrl } });
+
+  it('are on while the document names the solver', () => {
+    expect(selectPrivateSwapOrdersEnabled(withSolver(ETA_URL))).toBe(true);
+    expect(selectPrivateSwapOrdersEnabled(withSolver(undefined))).toBe(false);
+    expect(selectPrivateSwapOrdersEnabled(EMPTY)).toBe(false);
+  });
+
+  it("reads this realm's snapshot without throwing", () => {
+    jest.mocked(getBridgeConfigSnapshot).mockReturnValue(withSolver(ETA_URL));
+    expect(getPrivateSwapOrdersEnabled()).toBe(true);
+    jest.mocked(getBridgeConfigSnapshot).mockReturnValue(EMPTY);
+    expect(getPrivateSwapOrdersEnabled()).toBe(false);
+  });
+});
+
 describe('the deposit-address relay', () => {
   const RELAY: RelayConfig = {
     baseUrl: 'https://relay.example.org',
@@ -549,6 +581,29 @@ describe('the deposit-address relay', () => {
     jest.mocked(getBridgeConfigSnapshot).mockReturnValue(EMPTY);
     expect(getRelayConfig()).toBeNull();
     expect(getRelayChain(11155111)).toBeNull();
+  });
+});
+
+describe('the deposit mode config', () => {
+  const DEPOSIT: DepositModeConfig = { defaultMode: 'deposit-address', userSelectable: true };
+  const on = snapshot({ ...CONFIG, deposit: DEPOSIT });
+
+  it("selects the document's section", () => {
+    expect(selectDepositModeConfig(on)).toEqual(DEPOSIT);
+  });
+
+  it('selects the default while no document is accepted, or while the document has no section', () => {
+    const fallback = { defaultMode: 'connect-wallet', userSelectable: false };
+    expect(DEFAULT_DEPOSIT_MODE_CONFIG).toEqual(fallback);
+    expect(selectDepositModeConfig(EMPTY)).toEqual(fallback);
+    expect(selectDepositModeConfig(snapshot())).toEqual(fallback);
+  });
+
+  it("reads this realm's config without throwing", () => {
+    jest.mocked(getBridgeConfigSnapshot).mockReturnValue(on);
+    expect(getDepositModeConfig()).toEqual(DEPOSIT);
+    jest.mocked(getBridgeConfigSnapshot).mockReturnValue(EMPTY);
+    expect(getDepositModeConfig()).toEqual(DEFAULT_DEPOSIT_MODE_CONFIG);
   });
 });
 
@@ -816,5 +871,71 @@ describe('getters', () => {
     expect(() => getPerpsConfig()).toThrow(BridgeConfigUnavailableError);
     jest.mocked(getBridgeConfigSnapshot).mockReturnValue(base);
     expect(getPerpsConfig().apiUrl).toBe('https://api.hyperliquid.xyz');
+  });
+
+  it('reads Predictions config and selects CCTP relay bypassing features.relayDeposit', () => {
+    const predictionsRelay: RelayConfig = {
+      baseUrl: 'https://predictions-relay.example',
+      executor: '0x4444444444444444444444444444444444444444',
+      calibur: {
+        address: '0x5555555555555555555555555555555555555555',
+        runtimeHash: `0x${'cc'.repeat(32)}`,
+        domainName: 'Calibur',
+        domainVersion: '1'
+      },
+      maxFee: { l1: 5_000_000, l2: 500_000 }
+    };
+    const baseSnap = snapshot();
+    if (!baseSnap.config) throw new Error('missing base config');
+    const cctpFunding = {
+      chainId: 42161,
+      usdc: '0xaf88d065e77c8cc2239327c5edb3a432268e5831' as const,
+      tokenMessengerWithFees: '0x1111111111111111111111111111111111111111' as const,
+      cctpForwarder: '0x2222222222222222222222222222222222222222' as const,
+      bridge2: '0x3333333333333333333333333333333333333333' as const,
+      hyperEvmDomain: 19
+    };
+    const predictionsConfig = {
+      venue: 'hyperliquid-hip4' as const,
+      apiUrl: 'https://api.hyperliquid.xyz',
+      wsBaseUrl: 'wss://api.hyperliquid.xyz/ws',
+      isTestnet: false,
+      platforms: { ios: true, android: true, extension: true, desktop: true },
+      maxBuilderFeeBps: 0,
+      minOrderNotionalUsd: 10,
+      termsVersion: '2026-12-08',
+      funding: {
+        cctp: {
+          ...cctpFunding,
+          relay: predictionsRelay
+        }
+      }
+    };
+    const base: BridgeConfigSnapshot = {
+      ...baseSnap,
+      config: {
+        ...baseSnap.config,
+        features: { ...baseSnap.config.features, relayDeposit: false, predictions: false },
+        predictions: predictionsConfig
+      }
+    };
+    expect(selectPredictionsConfig(base)?.apiUrl).toBe('https://api.hyperliquid.xyz');
+    expect(selectRelayConfig(base)).toBeNull();
+    expect(selectPredictionsRelayConfig(base)).toEqual(predictionsRelay);
+    const fallbackRelay: RelayConfig = { ...predictionsRelay, baseUrl: 'https://fallback-relay.example' };
+    const withTopLevelRelay: BridgeConfigSnapshot = {
+      ...baseSnap,
+      config: {
+        ...baseSnap.config,
+        features: { ...baseSnap.config.features, relayDeposit: false, predictions: false },
+        relay: fallbackRelay,
+        predictions: {
+          ...predictionsConfig,
+          funding: { cctp: cctpFunding }
+        }
+      }
+    };
+    expect(selectPredictionsRelayConfig(withTopLevelRelay)).toEqual(fallbackRelay);
+    expect(selectPredictionsRelayConfig(EMPTY)).toBeNull();
   });
 });

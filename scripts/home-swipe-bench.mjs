@@ -849,6 +849,16 @@ async function measure(args) {
   // before any script runs makes this the same binary the phone runs.
   await context.addInitScript(() => {
     window.CapacitorCustomPlatform = { name: 'ios' };
+    // Wallet setup clears the Messages shelf. This simulated device has no App Group storage.
+    const plugin = 'RedPacketBridge';
+    const method = 'clearStagedPackets';
+    window.Capacitor = {
+      PluginHeaders: [{ name: plugin, methods: [{ name: method, rtype: 'promise' }] }],
+      nativePromise: async (pluginName, methodName) => {
+        if (pluginName === plugin && methodName === method) return { cleared: true };
+        throw new Error(`${pluginName}.${methodName} is not available in the benchmark`);
+      }
+    };
   });
   const cdp = await context.newCDPSession(page);
   const errors = [];

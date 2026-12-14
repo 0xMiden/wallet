@@ -41,6 +41,21 @@ describe('perps precision', () => {
     expect(isAboveMinNotional('100', '0.0999')).toBe(false);
   });
 
+  it('rejects non-finite values and unsupported asset precision before quoting', () => {
+    expect(() => formatPerpsDecimal('Infinity')).toThrow(RangeError);
+    expect(() => quantizePerpsPrice('NaN', 3)).toThrow(RangeError);
+    expect(() => quantizePerpsPrice('0', 3)).toThrow(RangeError);
+    expect(() => quantizePerpsPrice('100', 7)).toThrow(RangeError);
+    expect(() => quantizePerpsSize('-1', 3)).toThrow(RangeError);
+    expect(() => quantizePerpsSize('Infinity', 3)).toThrow(RangeError);
+    expect(() => quantizePerpsSize('1', -1)).toThrow(RangeError);
+    expect(() => computeMarketLimitPrice('0', true, 50, 2)).toThrow(RangeError);
+    expect(isAboveMinNotional('0', '1')).toBe(false);
+    expect(isAboveMinNotional('100', '0')).toBe(false);
+    expect(isAboveMinNotional('100', 'NaN')).toBe(false);
+    expect(validatePriceTick('1e-3', 2)).toBe(false);
+  });
+
   it('computes directional slippage-adjusted market limit prices and validates ticks', () => {
     const buyCap = computeMarketLimitPrice('100', true, 50, 2); // +0.5% => 100.5
     const sellFloor = computeMarketLimitPrice('100', false, 50, 2); // -0.5% => 99.5

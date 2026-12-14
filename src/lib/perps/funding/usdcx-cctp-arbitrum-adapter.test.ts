@@ -7,12 +7,23 @@ import { PerpsError } from 'lib/perps/errors';
 import type { PerpsExchangeClient } from 'lib/perps/exchange-client';
 import type { PerpsInfoClient } from 'lib/perps/info-client';
 import { withPerpsMutex } from 'lib/perps/lock';
+import { formatPerpsDecimal } from 'lib/perps/precision';
 import type { PerpsSignerPort } from 'lib/perps/signing';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import type { RelayConfig } from 'lib/remote-config/schema';
 import { midenAccountRefToXReserveRecipient } from 'lib/usdcx/recipient';
 
-import { buildUsdcxCctpArbitrumAdapter, quoteXReserveDepositExit } from './usdcx-cctp-arbitrum-adapter';
+import {
+  buildCctpArbitrumAdapterCore,
+  CCTP_CLOSE_ONLY_REFUND_NOTE,
+  normalizeValidatedCctpConfig,
+  type CctpPollResultBase
+} from './cctp-arbitrum-core';
+import {
+  buildUsdcxCctpArbitrumAdapter,
+  HYPERLIQUID_TESTNET_ARBITRUM_SEPOLIA_USDC2,
+  quoteXReserveDepositExit
+} from './usdcx-cctp-arbitrum-adapter';
 
 const mockFetchRelayJob = jest.fn();
 jest.mock('lib/evm-relay/client', () => {
@@ -76,7 +87,7 @@ function makeSnapshot(
       state: 'ready',
       network: isTestnet ? 'testnet' : 'mainnet',
       version: 1,
-      allowed: { wallet: true, earn: true, swap: true, perps: true }
+      allowed: { wallet: true, earn: true, swap: true, perps: true, predictions: false }
     },
     config: {
       network: isTestnet ? 'testnet' : 'mainnet',
@@ -150,6 +161,40 @@ function makeSnapshot(
 }
 
 describe('usdcx-cctp-arbitrum-adapter', () => {
+  it.each([
+    {
+      name: 'missing bridge configuration',
+      snapshot: { ...makeSnapshot(), config: null },
+      error: 'Perps Arbitrum CCTP funding is unavailable'
+    },
+    {
+      name: 'unconfigured token address',
+      snapshot: makeSnapshot({ arbUsdc: '0x0000000000000000000000000000000000000000' }),
+      error: 'Perps Arbitrum CCTP USDC address is unconfigured'
+    }
+  ])('rejects $name before estimating the Miden burn fee', async ({ snapshot, error }) => {
+    const estimateBurnFee = jest.fn();
+    const adapter = buildUsdcxCctpArbitrumAdapter({
+      exchangeClient: {} as PerpsExchangeClient,
+      signer: {} as PerpsSignerPort,
+      estimateBurnFee,
+      getUsdcxFaucetId: () => FAUCET_ID
+    });
+
+    await expect(
+      adapter.quoteDeposit({
+        snapshot,
+        accountPublicKey: MIDEN_ACC,
+        burnerIndex: 0,
+        burnerAddress: BURNER,
+        burnerActivated: false,
+        amountUsd: '25',
+        slippageBps: 50
+      })
+    ).rejects.toThrow(error);
+    expect(estimateBurnFee).not.toHaveBeenCalled();
+  });
+
   it('fails closed on Arbitrum Sepolia when legacy Circle testnet USDC is configured instead of USDC2', async () => {
     const adapter = buildUsdcxCctpArbitrumAdapter({
       exchangeClient: {} as PerpsExchangeClient,
@@ -231,6 +276,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
         sequence: 0n,
         feeTokens: [ARB_USDC],
         allowedTargets: null,
+        relayerFunded: null,
         balances: [{ token: ARB_USDC, balance: parseUnits('50', 6) }]
       })),
       fetchRelayQuote: jest.fn(async () => ({
@@ -431,6 +477,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
         sequence: 0n,
         feeTokens: relayMode === 'deduct' ? [ARB_USDC] : [],
         allowedTargets: null,
+        relayerFunded: null,
         balances: [{ token: ARB_USDC, balance: parseUnits('50', 6) }]
       })),
       fetchRelayQuote: jest.fn(async (_chain, _addr, _tok, calls) => {
@@ -558,6 +605,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
         sequence: 0n,
         feeTokens: relayMode === 'deduct' ? [ARB_USDC] : [],
         allowedTargets: null,
+        relayerFunded: null,
         balances: [{ token: ARB_USDC, balance }]
       })),
       fetchRelayQuote: jest.fn(async (_chain, _addr, _tok, calls) => {
@@ -689,6 +737,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
         sequence: 0n,
         feeTokens: relayMode === 'deduct' ? [ARB_USDC] : [],
         allowedTargets: null,
+        relayerFunded: null,
         balances: [{ token: ARB_USDC, balance }]
       })),
       fetchRelayQuote,
@@ -1132,6 +1181,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
               sequence: 0n,
               feeTokens: [],
               allowedTargets: null,
+              relayerFunded: null,
               balances: [{ token: ARB_USDC, balance: parseUnits('50', 6) }]
             });
         });
@@ -1202,6 +1252,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
           sequence: 0n,
           feeTokens: [ARB_USDC],
           allowedTargets: null,
+          relayerFunded: null,
           balances: [{ token: ARB_USDC, balance: parseUnits('60', 6) }]
         })) as never,
         fetchRelayQuote: jest.fn((_c, _a, _f, _calls, _r, signal?: AbortSignal) => {
@@ -1253,6 +1304,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
           sequence: 0n,
           feeTokens: [ARB_USDC],
           allowedTargets: null,
+          relayerFunded: null,
           balances: [{ token: ARB_USDC, balance: parseUnits('50', 6) }]
         })) as never,
         fetchRelayQuote: jest.fn((_c, _a, _f, _calls, _r, signal?: AbortSignal) => {
@@ -1324,6 +1376,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
           sequence: 0n,
           feeTokens: [],
           allowedTargets: null,
+          relayerFunded: null,
           balances: [{ token: ARB_USDC, balance: parseUnits('50', 6) }]
         })) as never,
         submitRelayFn: relayBatchSignalSpy as never,
@@ -1643,6 +1696,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
           sequence: 0n,
           feeTokens: [],
           allowedTargets: null,
+          relayerFunded: null,
           balances: [{ token: ARB_USDC, balance: parseUnits('50', 6) }]
         };
       });
@@ -1690,7 +1744,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
       state: 'ready' as const,
       network: 'mainnet' as const,
       version: 1,
-      allowed: { wallet: true, earn: true, swap: true, perps: false }
+      allowed: { wallet: true, earn: true, swap: true, perps: false, predictions: false }
     };
     const closeOnlySnap = makeSnapshot({ relayDeposit: false });
     closeOnlySnap.geo = closeOnlySnapshotGeo;
@@ -1739,6 +1793,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
         sequence: 0n,
         feeTokens: [],
         allowedTargets: null,
+        relayerFunded: null,
         // 49.95 USDC landed on Arbitrum (within 50bps tolerance of $50 deposit).
         balances: [{ token: ARB_USDC, balance: parseUnits('49.95', 6) }]
       })
@@ -1753,6 +1808,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
         sequence: 0n,
         feeTokens: [],
         allowedTargets: null,
+        relayerFunded: null,
         // 50.02 USDC on Arbitrum exceeds requested $50 deposit so availableUnits preserves fee headroom without clamping.
         balances: [{ token: ARB_USDC, balance: parseUnits('50.02', 6) }]
       });
@@ -1905,7 +1961,8 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
       sequence: 0n,
       feeTokens: [],
       allowedTargets: null,
-      balances: [{ token: ARB_USDC, balance: 0n }]
+      relayerFunded: null,
+      balances: []
     }));
     const fetchUserNonFundingLedgerUpdates = jest.fn();
 
@@ -1982,6 +2039,14 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
       { time: nowMs, hash: '0xhl', delta: { type: 'withdraw', usdc: '10.0', fee: '1' } }
     ]);
     await expect(adapter.pollTransferStatus(rows[2]!, snap)).resolves.toMatchObject({ status: 'submitted' });
+
+    nowMs = rows[2]!.createdAt + 119_000;
+    fetchUserNonFundingLedgerUpdates.mockResolvedValueOnce([]);
+    await expect(adapter.pollTransferStatus(rows[2]!, snap)).resolves.toEqual({ status: 'pending' });
+
+    const abort = new DOMException('ledger request was cancelled', 'AbortError');
+    fetchUserNonFundingLedgerUpdates.mockRejectedValueOnce(abort);
+    await expect(adapter.pollTransferStatus(rows[2]!, snap)).rejects.toBe(abort);
 
     nowMs = rows[2]!.createdAt + 125_000;
     fetchUserNonFundingLedgerUpdates.mockResolvedValueOnce([]);
@@ -2072,6 +2137,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
         sequence: 0n,
         feeTokens: [],
         allowedTargets: null,
+        relayerFunded: null,
         balances: [{ token: ARB_USDC, balance }]
       })),
       submitRelayFn: submitRelayFn as never,
@@ -2147,50 +2213,64 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
     const origFetch = globalThis.fetch;
     try {
       const faucetHex = '0x179f749ee2329e317d96fe3ed5aaf9';
+      const burnIntent = {
+        maxFee: '1000000',
+        spec: {
+          version: 1,
+          sourceDomain: 0,
+          destinationDomain: 3,
+          destinationRecipient: padHex(BURNER, { size: 32 }).toLowerCase(),
+          destinationToken: padHex(ARB_USDC, { size: 32 }).toLowerCase(),
+          value: '999000000',
+          hookData: {
+            remoteDomain: 100,
+            remoteDepositor: midenAccountRefToXReserveRecipient(MIDEN_ACC).toLowerCase(),
+            remoteToken: midenAccountRefToXReserveRecipient(faucetHex).toLowerCase(),
+            forwardingContractAddress: `0x${'00'.repeat(32)}`,
+            forwardingCalldata: '0x'
+          }
+        }
+      };
+      let batches = [{ burnIntents: [burnIntent] }];
       globalThis.fetch = jest.fn(async () => ({
         ok: true,
         status: 200,
         headers: { get: () => null },
-        text: async () =>
-          JSON.stringify({
-            batches: [
-              {
-                burnIntents: [
-                  {
-                    maxFee: '1000000',
-                    spec: {
-                      version: 1,
-                      sourceDomain: 0,
-                      destinationDomain: 3,
-                      destinationRecipient: padHex(BURNER, { size: 32 }).toLowerCase(),
-                      destinationToken: padHex(ARB_USDC, { size: 32 }).toLowerCase(),
-                      value: '999000000',
-                      hookData: {
-                        remoteDomain: 100,
-                        remoteDepositor: midenAccountRefToXReserveRecipient(MIDEN_ACC).toLowerCase(),
-                        remoteToken: midenAccountRefToXReserveRecipient(faucetHex).toLowerCase(),
-                        forwardingContractAddress: `0x${'00'.repeat(32)}`,
-                        forwardingCalldata: '0x'
-                      }
-                    }
-                  }
-                ]
-              }
-            ]
-          })
+        text: async () => JSON.stringify({ batches })
       })) as unknown as typeof fetch;
 
+      const quoteParams = {
+        amountUnits: 1_000_000_000n,
+        faucetId: faucetHex,
+        midenAccount: MIDEN_ACC,
+        burnerAddress: BURNER,
+        destinationChainId: 42161,
+        destinationUsdc: ARB_USDC,
+        snapshot: xReserveSnap
+      };
+      await expect(
+        quoteXReserveDepositExit({ ...quoteParams, snapshot: { ...xReserveSnap, config: null } })
+      ).resolves.toBeNull();
+      expect(globalThis.fetch).not.toHaveBeenCalled();
+
+      const { supportedEvmChains, ...xReserveConfig } = xReserveSnap.config!;
       await expect(
         quoteXReserveDepositExit({
-          amountUnits: 1_000_000_000n,
-          faucetId: faucetHex,
-          midenAccount: MIDEN_ACC,
-          burnerAddress: BURNER,
-          destinationChainId: 42161,
-          destinationUsdc: ARB_USDC,
-          snapshot: xReserveSnap
+          ...quoteParams,
+          snapshot: {
+            ...xReserveSnap,
+            config: { ...xReserveConfig, supportedEvmChains: { ethereum: supportedEvmChains!.ethereum! } }
+          }
         })
       ).resolves.toEqual({ feeUsd: '1', receivedUsd: '999' });
+      await expect(quoteXReserveDepositExit(quoteParams)).resolves.toEqual({ feeUsd: '1', receivedUsd: '999' });
+
+      batches = [];
+      await expect(quoteXReserveDepositExit(quoteParams)).rejects.toThrow('Circle withdrawal quote terms changed');
+      batches = [{ burnIntents: [] }];
+      await expect(quoteXReserveDepositExit(quoteParams)).rejects.toThrow('Circle withdrawal quote terms changed');
+      batches = [{ burnIntents: [{ ...burnIntent, spec: { ...burnIntent.spec, value: '998000000' } }] }];
+      await expect(quoteXReserveDepositExit(quoteParams)).rejects.toThrow('Circle withdrawal quote terms changed');
     } finally {
       globalThis.fetch = origFetch;
     }
@@ -2225,7 +2305,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
     const snap = makeSnapshot();
     const digest = `0x${'f2'.repeat(32)}` as Hex;
     const txHash = `0x${'c2'.repeat(32)}` as Hex;
-    let balance = parseUnits('50', 6);
+    let balance: bigint | undefined = parseUnits('50', 6);
     const rows: IPerpsTransfer[] = [
       {
         id: 'dep-predispatch-1',
@@ -2280,7 +2360,8 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
         sequence: 0n,
         feeTokens: [],
         allowedTargets: null,
-        balances: [{ token: ARB_USDC, balance }]
+        relayerFunded: null,
+        balances: balance === undefined ? [] : [{ token: ARB_USDC, balance }]
       })),
       submitRelayFn: submitRelayFn as never,
       fetchRelayJobFn: fetchRelayJobFn as never,
@@ -2304,6 +2385,11 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
       externalId: digest,
       txHash
     });
+    expect(perpsSignBurnerEvmOp).toHaveBeenCalledTimes(signsBeforeRecovery);
+
+    const relayUnavailable = new RelayApiError('service_unavailable', 503, 'Relay is temporarily unavailable');
+    fetchRelayJobFn.mockRejectedValueOnce(relayUnavailable);
+    await expect(adapter.pollTransferStatus(rows[0]!, snap)).rejects.toBe(relayUnavailable);
     expect(perpsSignBurnerEvmOp).toHaveBeenCalledTimes(signsBeforeRecovery);
 
     // Close-Only refund pre-dispatch failure preserves CLOSE_ONLY_REFUND_NOTE and recovers as 'refunded'.
@@ -2352,7 +2438,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
     });
 
     // Expired/reverted pre-dispatch job fails if burner funds were spent, or re-submits if balance remains.
-    balance = 0n;
+    balance = undefined;
     fetchRelayJobFn.mockResolvedValueOnce({ id: digest, state: 'expired', txHash });
     await expect(adapter.pollTransferStatus(rowNotStored, snap)).resolves.toEqual({
       status: 'failed',
@@ -2405,6 +2491,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
         sequence: 0n,
         feeTokens: relayMode === 'deduct' ? [ARB_USDC] : [],
         allowedTargets: null,
+        relayerFunded: null,
         balances: [{ token: ARB_USDC, balance: 0n }]
       })),
       fetchRelayQuote,
@@ -2535,6 +2622,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
         sequence: 0n,
         feeTokens: [],
         allowedTargets: null,
+        relayerFunded: null,
         balances: [{ token: ARB_USDC, balance: balanceOverride ?? parseUnits('10', 6) }]
       }))
     });
@@ -2608,6 +2696,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
         sequence: 0n,
         feeTokens: [],
         allowedTargets: null,
+        relayerFunded: null,
         balances: [{ token: ARB_USDC, balance: parseUnits('50', 6) }]
       })),
       transferStore: {
@@ -2669,6 +2758,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
             sequence: 0n,
             feeTokens: [],
             allowedTargets: null,
+            relayerFunded: null,
             balances: [{ token: ARB_USDC, balance: parseUnits('50', 6) }]
           };
         }),
@@ -2708,6 +2798,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
           sequence: 0n,
           feeTokens: [],
           allowedTargets: null,
+          relayerFunded: null,
           balances: [{ token: ARB_USDC, balance: parseUnits('50', 6) }]
         })),
         transferStore: {
@@ -2816,6 +2907,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
         sequence: 0n,
         feeTokens: [],
         allowedTargets: null,
+        relayerFunded: null,
         balances: [{ token: ARB_USDC, balance }]
       })) as never,
       submitRelayFn: submitRelayFn as never,
@@ -2903,7 +2995,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
       ...snap,
       config: {
         ...snap.config!,
-        supportedEvmChains: {}
+        supportedEvmChains: { arbitrum: snap.config!.supportedEvmChains!.arbitrum! }
       }
     };
     const rows: IPerpsTransfer[] = [];
@@ -2932,6 +3024,7 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
         sequence: 0n,
         feeTokens: [ARB_USDC],
         allowedTargets: null,
+        relayerFunded: null,
         balances: [{ token: ARB_USDC, balance: 0n }]
       })),
       fetchRelayQuote,
@@ -2946,6 +3039,8 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
 
     // 1. Missing xReserve executor config fails availability, quoteWithdraw, and executeWithdraw even for >= $6,
     //    while complete config keeps withdrawal availability enabled.
+    const testnet = makeSnapshot({ isTestnet: true, arbUsdc: HYPERLIQUID_TESTNET_ARBITRUM_SEPOLIA_USDC2 });
+    expect(adapter.isAvailable(testnet, 'withdraw')).toBe(true);
     expect(adapter.isAvailable(snap, 'withdraw')).toBe(true);
     expect(adapter.isAvailable(missingExecSnap, 'withdraw')).toBe(false);
     await expect(
@@ -3100,5 +3195,273 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
     } finally {
       warnSpy.mockRestore();
     }
+  });
+
+  it('forwards relayMutexTimeoutMs in executeDeposit so long burner contention avoids 15s timeout', async () => {
+    jest.useFakeTimers();
+    try {
+      const snap = makeSnapshot();
+      const rows: IPerpsTransfer[] = [];
+      const core = buildCctpArbitrumAdapterCore<IPerpsTransfer, CctpPollResultBase>({
+        label: 'Predictions',
+        minDepositUsd: 2,
+        minWithdrawUsd: 2.5,
+        activationFeeUsd: 1,
+        withdraw3FeeUsd: 1,
+        relayMutexPrefix: 'predictions-relay',
+        depositIdPrefix: 'predictions-cctp-dep',
+        relayMutexTimeoutMs: 90_000,
+        assertValidConfig: s =>
+          normalizeValidatedCctpConfig({
+            label: 'Predictions',
+            isTestnet: Boolean(s.config?.perps?.isTestnet),
+            cctp: s.config?.perps?.funding?.cctp,
+            relay: s.config?.relay
+          }),
+        isDepositAvailable: () => true,
+        formatDecimal: formatPerpsDecimal,
+        signBurnerOp: jest.fn(),
+        estimateBurnFee: jest.fn(async () => ({
+          outcome: 'measured' as const,
+          reserve: 100_000n,
+          faucetId: FAUCET_ID,
+          scope: 'mainnet'
+        })),
+        initiateBurn: jest.fn(async () => 'miden-burn-contended-tx'),
+        getUsdcxFaucetId: () => FAUCET_ID,
+        transferStore: {
+          add: async r => {
+            rows.push({ ...r });
+          },
+          update: async (id, patch) => {
+            const idx = rows.findIndex(r => r.id === id);
+            if (idx >= 0) rows[idx] = { ...rows[idx]!, ...patch };
+          },
+          listNonTerminalByBurner: async () => []
+        },
+        markFailedBestEffort: async () => {},
+        executeWithdrawCustom: async () => {
+          throw new Error('unused');
+        }
+      });
+
+      const lockKey = `predictions-relay:${BURNER.toLowerCase()}`;
+      const holder = withPerpsMutex(
+        lockKey,
+        () =>
+          new Promise<void>(resolve => {
+            setTimeout(resolve, 20_000);
+          }),
+        30_000
+      );
+
+      let depositOutcome: { ok: true; status: string; midenTxId?: string } | { ok: false; message: string } | null =
+        null;
+      const depositPromise = core
+        .executeDeposit({
+          snapshot: snap,
+          accountPublicKey: MIDEN_ACC,
+          burnerIndex: 0,
+          burnerAddress: BURNER,
+          burnerActivated: false,
+          amountUsd: '25'
+        })
+        .then(
+          res => {
+            depositOutcome = { ok: true, status: res.transfer.status, midenTxId: res.transfer.midenTxId };
+          },
+          err => {
+            depositOutcome = { ok: false, message: err instanceof Error ? err.message : String(err) };
+          }
+        );
+
+      await jest.advanceTimersByTimeAsync(20_000);
+      await Promise.all([holder, depositPromise]);
+
+      expect(depositOutcome).toEqual({
+        ok: true,
+        status: 'submitted',
+        midenTxId: 'miden-burn-contended-tx'
+      });
+      expect(rows).toHaveLength(1);
+      expect(rows[0]!.status).toBe('submitted');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('emits clearSubstage: true only on terminal poll outcomes when emitClearSubstage is enabled', async () => {
+    const baseSnap = makeSnapshot({ relayDeposit: true });
+    const baseRow: IPerpsTransfer = {
+      id: 'cctp-substage-row',
+      accountId: MIDEN_ACC,
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      direction: 'deposit',
+      rail: 'usdcx-cctp',
+      status: 'submitted',
+      amountUsd: '50',
+      feeUsd: '0.025',
+      expectedNetUsd: '48.975',
+      createdAt: 1_000,
+      updatedAt: 1_000
+    };
+
+    let relayBalance = 0n;
+    let relaySubmitState: 'succeeded' | 'pending' | 'reverted' = 'succeeded';
+    let jobState: 'succeeded' | 'pending' | 'reverted' = 'succeeded';
+    let useCustomSuccess = false;
+    let nowMs = 1_000;
+
+    const buildCore = (emitClearSubstage?: boolean) =>
+      buildCctpArbitrumAdapterCore<IPerpsTransfer, CctpPollResultBase>({
+        label: 'Predictions',
+        minDepositUsd: 2,
+        minWithdrawUsd: 2.5,
+        activationFeeUsd: 1,
+        withdraw3FeeUsd: 1,
+        relayMutexPrefix: 'predictions-relay',
+        depositIdPrefix: 'predictions-cctp-dep',
+        emitClearSubstage,
+        assertValidConfig: s =>
+          normalizeValidatedCctpConfig({
+            label: 'Predictions',
+            isTestnet: Boolean(s.config?.perps?.isTestnet),
+            cctp: s.config?.perps?.funding?.cctp,
+            relay: s.config?.relay
+          }),
+        isDepositAvailable: () => true,
+        formatDecimal: formatPerpsDecimal,
+        signBurnerOp: jest.fn(async (_acc, _idx, req) =>
+          req.op === 'authorization'
+            ? {
+                op: 'authorization' as const,
+                authorization: {
+                  chainId: 42161,
+                  address: CALIBUR,
+                  nonce: 0,
+                  r: `0x${'11'.repeat(32)}` as Hex,
+                  s: `0x${'22'.repeat(32)}` as Hex,
+                  yParity: 0
+                }
+              }
+            : { op: 'batch' as const, signature: `0x${'77'.repeat(65)}` as Hex }
+        ),
+        fetchCctpQuote: jest.fn(async () => ({ signedQuote: '0x1234' as Hex, feeTotalAmount: 20_000n })),
+        fetchRelayAccount: jest.fn(async () => ({
+          chainId: 42161,
+          address: BURNER,
+          mode: 'sponsor' as const,
+          executor: EXECUTOR,
+          feeRecipient: null,
+          needsAuthorization: false,
+          authorizationNonce: 0,
+          salt: `0x${'00'.repeat(12)}${CALIBUR.slice(2)}` as Hex,
+          sequence: 0n,
+          feeTokens: [],
+          allowedTargets: null,
+          relayerFunded: null,
+          balances: [{ token: ARB_USDC, balance: relayBalance }]
+        })),
+        submitRelayFn: jest.fn(async () => ({
+          id: `0x${'88'.repeat(32)}` as Hex,
+          state: relaySubmitState,
+          txHash: `0x${'aa'.repeat(32)}` as Hex
+        })),
+        fetchRelayJobFn: jest.fn(async q => ({
+          id: q.id,
+          state: jobState,
+          txHash: `0x${'bb'.repeat(32)}` as Hex
+        })),
+        transferStore: {
+          add: async () => {},
+          update: async () => {},
+          listNonTerminalByBurner: async () => []
+        },
+        markFailedBestEffort: async () => {},
+        executeWithdrawCustom: async () => {
+          throw new Error('unused');
+        },
+        getRemoteRecipientHex: () => `0x${'00'.repeat(16)}${'12'.repeat(16)}` as Hex,
+        getNow: () => nowMs,
+        onRelayJobSucceeded: () => (useCustomSuccess ? { status: 'settling', substage: 'predictions_sweep' } : null)
+      });
+
+    const core = buildCore(true);
+
+    // 1. Non-terminal pending & settling returns do NOT set clearSubstage
+    relayBalance = 0n;
+    const stillPending = await core.pollTransferStatus({ ...baseRow, status: 'pending', midenTxId: 'm1' }, baseSnap);
+    expect(stillPending).toEqual({ status: 'pending' });
+
+    relayBalance = parseUnits('50.02', 6);
+    relaySubmitState = 'pending';
+    const settlingRelay = await core.pollTransferStatus(baseRow, baseSnap);
+    expect(settlingRelay.status).toBe('settling');
+    expect(settlingRelay.clearSubstage).toBeUndefined();
+
+    jobState = 'pending';
+    const settlingReadOnly = await core.pollTransferStatus(
+      { ...baseRow, status: 'settling', externalId: `0x${'88'.repeat(32)}` as Hex },
+      baseSnap
+    );
+    expect(settlingReadOnly.status).toBe('settling');
+    expect(settlingReadOnly.clearSubstage).toBeUndefined();
+
+    // 2. Custom non-terminal onRelayJobSucceeded result does NOT get clearSubstage injected
+    useCustomSuccess = true;
+    relaySubmitState = 'succeeded';
+    const customBatchRes = await core.pollTransferStatus(baseRow, baseSnap);
+    expect(customBatchRes).toEqual({ status: 'settling', substage: 'predictions_sweep' });
+    useCustomSuccess = false;
+
+    // 3. Terminal outcomes from relayArbitrumBatchUnlocked emit clearSubstage: true
+    const completedBatch = await core.pollTransferStatus(baseRow, baseSnap);
+    expect(completedBatch.status).toBe('completed');
+    expect(completedBatch.clearSubstage).toBe(true);
+
+    const closeOnlySnap = makeSnapshot({ relayDeposit: false });
+    const refundedBatch = await core.pollTransferStatus(baseRow, closeOnlySnap, { closeOnly: true });
+    expect(refundedBatch.status).toBe('refunded');
+    expect(refundedBatch.clearSubstage).toBe(true);
+
+    relaySubmitState = 'reverted';
+    const failedSubmitBatch = await core.pollTransferStatus(baseRow, baseSnap);
+    expect(failedSubmitBatch.status).toBe('failed');
+    expect(failedSubmitBatch.clearSubstage).toBe(true);
+
+    const noExecSnap = makeSnapshot({ relayDeposit: false });
+    delete (noExecSnap.config as { supportedEvmChains?: Record<string, unknown> }).supportedEvmChains;
+    const missingExecBatch = await core.pollTransferStatus(baseRow, noExecSnap, { closeOnly: true });
+    expect(missingExecBatch.status).toBe('failed');
+    expect(missingExecBatch.clearSubstage).toBe(true);
+
+    relayBalance = 0n;
+    nowMs = baseRow.createdAt + 605_000;
+    const expiredPendingBatch = await core.pollTransferStatus({ ...baseRow, status: 'pending' }, baseSnap);
+    expect(expiredPendingBatch.status).toBe('failed');
+    expect(expiredPendingBatch.clearSubstage).toBe(true);
+
+    // 4. Read-only terminal outcomes preserve existing clearSubstage: true behavior
+    jobState = 'succeeded';
+    const readOnlyRefund = await core.pollTransferStatus(
+      {
+        ...baseRow,
+        status: 'settling',
+        externalId: `0x${'88'.repeat(32)}` as Hex,
+        errorMessage: CCTP_CLOSE_ONLY_REFUND_NOTE
+      },
+      baseSnap
+    );
+    expect(readOnlyRefund.status).toBe('refunded');
+    expect(readOnlyRefund.clearSubstage).toBe(true);
+
+    // 5. Omitting emitClearSubstage keeps clearSubstage unset
+    const disabledCore = buildCore(false);
+    relayBalance = parseUnits('50.02', 6);
+    relaySubmitState = 'succeeded';
+    const disabledCompleted = await disabledCore.pollTransferStatus(baseRow, baseSnap);
+    expect(disabledCompleted.status).toBe('completed');
+    expect(disabledCompleted.clearSubstage).toBeUndefined();
   });
 });

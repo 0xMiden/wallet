@@ -100,25 +100,29 @@ let startupGeo: GeoLookup | undefined;
 let startupEligibility: Promise<GeoLookup> | undefined;
 let stopStartupRecovery: (() => void) | undefined;
 
-const PERPS_BACKEND_ELIGIBILITY_TTL_MS = 5 * 60_000;
+const BACKEND_ELIGIBILITY_TTL_MS = 5 * 60_000;
 export interface PerpsBackendEligibilityResult {
   allowed: boolean;
   decision?: FeatureEligibility;
   reason?: string;
 }
-let perpsBackendCache: {
-  network: string;
-  version: number;
-  fetchedAt: number;
-  result: PerpsBackendEligibilityResult;
-} | null = null;
-let perpsBackendInFlight: {
-  network: string;
-  token: number;
-  promise: Promise<PerpsBackendEligibilityResult>;
-} | null = null;
-let perpsBackendRequestToken = 0;
-let perpsBackendLatestToken = 0;
+
+type RawBackendEligibilityResult = { ok: true; decision: FeatureEligibility } | { ok: false; reason: string };
+
+const backendEligibilityCache = new Map<
+  string,
+  {
+    version: number;
+    fetchedAt: number;
+    result: RawBackendEligibilityResult;
+  }
+>();
+const backendEligibilityInFlight = new Map<
+  string,
+  { token: number; version: number | undefined; promise: Promise<RawBackendEligibilityResult> }
+>();
+let backendEligibilityRequestToken = 0;
+const backendEligibilityLatestTokenByNetwork = new Map<string, number>();
 
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -727,44 +731,66 @@ export function _resetBridgeConfigRuntimeForTest(): void {
   stopStartupRecovery?.();
   startupGeo = undefined;
   startupEligibility = undefined;
-  perpsBackendCache = null;
-  perpsBackendInFlight = null;
+  backendEligibilityCache.clear();
+  backendEligibilityInFlight.clear();
+  backendEligibilityRequestToken = 0;
+  backendEligibilityLatestTokenByNetwork.clear();
 }
 
-/**
- * Lazy fail-closed Service Worker eligibility check for Perps backend signing calls.
- * Retries once on `version_mismatch` when a config refresh advances the version, and caches positive/resolved
- * decisions for 5 minutes without adding any eligibility request to SW startup (`initBridgeConfig`).
- */
-export function ensurePerpsBackendEligibility(
+function projectBackendEligibility(
+  raw: RawBackendEligibilityResult,
+  feature: 'perps' | 'predictions'
+): PerpsBackendEligibilityResult {
+  if (!raw.ok) return { allowed: false, reason: raw.reason };
+  const allowed = raw.decision.allowed.wallet === true && raw.decision.allowed[feature] === true;
+  return {
+    allowed,
+    decision: raw.decision,
+    ...(allowed ? {} : { reason: 'restricted' })
+  };
+}
+
+async function resolveSharedBackendEligibility(
   options: { forceRefresh?: boolean } = {}
-): Promise<PerpsBackendEligibilityResult> {
+): Promise<RawBackendEligibilityResult> {
+  const network = getEffectiveNetworkName();
+  const currentVersion = states.get(network)?.snapshot.config?.version;
+  const cached = backendEligibilityCache.get(network);
   const now = Date.now();
-  const effectiveNetwork = getEffectiveNetworkName();
-  const currentVersion = states.get(effectiveNetwork)?.snapshot.config?.version;
   if (
     !options.forceRefresh &&
-    perpsBackendCache &&
-    perpsBackendCache.network === effectiveNetwork &&
-    perpsBackendCache.version === currentVersion &&
-    now - perpsBackendCache.fetchedAt < PERPS_BACKEND_ELIGIBILITY_TTL_MS
+    cached &&
+    currentVersion !== undefined &&
+    cached.version === currentVersion &&
+    now - cached.fetchedAt < BACKEND_ELIGIBILITY_TTL_MS
   ) {
-    return Promise.resolve(perpsBackendCache.result);
-  }
-  if (!options.forceRefresh && perpsBackendInFlight && perpsBackendInFlight.network === effectiveNetwork) {
-    return perpsBackendInFlight.promise;
+    return cached.result;
   }
 
-  const token = ++perpsBackendRequestToken;
-  perpsBackendLatestToken = token;
+  const existing = !options.forceRefresh ? backendEligibilityInFlight.get(network) : undefined;
+  if (existing && existing.version === currentVersion) return existing.promise;
 
-  const run = (async (): Promise<PerpsBackendEligibilityResult> => {
+  const token = ++backendEligibilityRequestToken;
+  backendEligibilityLatestTokenByNetwork.set(network, token);
+  const updateInFlightVersion = (version: number) => {
+    const entry = backendEligibilityInFlight.get(network);
+    if (entry?.token === token) {
+      entry.version = version;
+    }
+  };
+
+  let run: Promise<RawBackendEligibilityResult> | undefined;
+  run = (async (): Promise<RawBackendEligibilityResult> => {
     try {
       const snapshot = await ensureBridgeConfig();
+      if (snapshot.network !== network) {
+        return { ok: false, reason: 'network_mismatch' };
+      }
       if (!snapshot.config) {
-        return { allowed: false, reason: 'config_unavailable' };
+        return { ok: false, reason: 'config_unavailable' };
       }
       let activeVersion = snapshot.config.version;
+      updateInFlightVersion(activeVersion);
       let failureReason: StartupEligibilityReason | undefined;
       let decision = await lookupFeatureEligibility(snapshot.network, activeVersion, {
         onFailure: reason => {
@@ -778,6 +804,7 @@ export function ensurePerpsBackendEligibility(
           const refreshed = state.snapshot;
           if (refreshed.config && refreshed.config.version > activeVersion) {
             activeVersion = refreshed.config.version;
+            updateInFlightVersion(activeVersion);
             failureReason = undefined;
             decision = await lookupFeatureEligibility(refreshed.network, activeVersion, {
               onFailure: reason => {
@@ -787,33 +814,61 @@ export function ensurePerpsBackendEligibility(
           }
         }
       }
-      if (!decision) {
-        return { allowed: false, reason: failureReason ?? 'eligibility_unavailable' };
+      const latestVersion = states.get(network)?.snapshot.config?.version;
+      if (latestVersion !== undefined && latestVersion > activeVersion) {
+        activeVersion = latestVersion;
+        updateInFlightVersion(activeVersion);
+        failureReason = undefined;
+        decision = await lookupFeatureEligibility(network, activeVersion, {
+          onFailure: reason => {
+            failureReason = reason;
+          }
+        });
       }
-      const allowed = decision.allowed.wallet === true && decision.allowed.perps === true;
-      const result: PerpsBackendEligibilityResult = {
-        allowed,
-        decision,
-        ...(allowed ? {} : { reason: 'restricted' })
-      };
-      if (token >= perpsBackendLatestToken && getEffectiveNetworkName() === snapshot.network) {
-        perpsBackendCache = {
-          network: snapshot.network,
+      if (!decision) {
+        return { ok: false, reason: failureReason ?? 'eligibility_unavailable' };
+      }
+      const raw: RawBackendEligibilityResult = { ok: true, decision };
+      if (
+        token >= (backendEligibilityLatestTokenByNetwork.get(snapshot.network) ?? 0) &&
+        getEffectiveNetworkName() === snapshot.network
+      ) {
+        backendEligibilityCache.set(snapshot.network, {
           version: activeVersion,
           fetchedAt: Date.now(),
-          result
-        };
+          result: raw
+        });
       }
-      return result;
+      return raw;
     } catch {
-      return { allowed: false, reason: 'unexpected' };
+      return { ok: false, reason: 'unexpected' };
     } finally {
-      if (perpsBackendInFlight?.token === token) {
-        perpsBackendInFlight = null;
+      if (backendEligibilityInFlight.get(network)?.token === token) {
+        backendEligibilityInFlight.delete(network);
       }
     }
   })();
 
-  perpsBackendInFlight = { network: effectiveNetwork, token, promise: run };
+  backendEligibilityInFlight.set(network, { token, version: currentVersion, promise: run });
   return run;
+}
+
+/**
+ * Lazy fail-closed Service Worker eligibility check for Perps backend signing calls.
+ * Shares the 5-minute cached feature decision per network + config version with Predictions.
+ */
+export async function ensurePerpsBackendEligibility(
+  options: { forceRefresh?: boolean } = {}
+): Promise<PerpsBackendEligibilityResult> {
+  return projectBackendEligibility(await resolveSharedBackendEligibility(options), 'perps');
+}
+
+/**
+ * Lazy fail-closed Service Worker eligibility check for Predictions backend signing calls.
+ * Shares the 5-minute cached feature decision per network + config version with Perps.
+ */
+export async function ensurePredictionsBackendEligibility(
+  options: { forceRefresh?: boolean } = {}
+): Promise<PerpsBackendEligibilityResult> {
+  return projectBackendEligibility(await resolveSharedBackendEligibility(options), 'predictions');
 }
