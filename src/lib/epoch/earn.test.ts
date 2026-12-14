@@ -1674,4 +1674,43 @@ describe('quoteEarnDeposit', () => {
 
     await expect(quoteEarnDeposit(target)).rejects.toThrow('earnDepositQuoteUnavailable');
   });
+
+  it('propagates AbortError and avoids quoting when aborted before, during prepareEarnDeposit, or during getEarnQuote', async () => {
+    const preAborted = new AbortController();
+    preAborted.abort();
+    await expect(quoteEarnDeposit(target, preAborted.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    expect(mockGetSdk).not.toHaveBeenCalled();
+
+    const duringPrepare = new AbortController();
+    mockGetSdk.mockImplementationOnce(async () => {
+      duringPrepare.abort();
+      return {
+        getTaskData: jest.fn(),
+        getIntentQuote: jest.fn(),
+        solveIntent: jest.fn()
+      } as never;
+    });
+    await expect(quoteEarnDeposit(target, duringPrepare.signal)).rejects.toMatchObject({ name: 'AbortError' });
+
+    const duringQuote = new AbortController();
+    const sdk = {
+      getTaskData: jest.fn().mockResolvedValue({ taskTypeString: 'task', intentData: {} }),
+      getIntentQuote: jest.fn().mockImplementationOnce(async () => {
+        duringQuote.abort();
+        throw new Error('socket closed after abort');
+      }),
+      solveIntent: jest.fn()
+    };
+    mockGetSdk.mockResolvedValueOnce(sdk as never);
+    await expect(quoteEarnDeposit(target, duringQuote.signal)).rejects.toMatchObject({ name: 'AbortError' });
+
+    const directAbort = new AbortController();
+    const directAbortSdk = {
+      getTaskData: jest.fn().mockResolvedValue({ taskTypeString: 'task', intentData: {} }),
+      getIntentQuote: jest.fn().mockRejectedValueOnce(Object.assign(new Error('Aborted'), { name: 'AbortError' })),
+      solveIntent: jest.fn()
+    };
+    mockGetSdk.mockResolvedValueOnce(directAbortSdk as never);
+    await expect(quoteEarnDeposit(target, directAbort.signal)).rejects.toMatchObject({ name: 'AbortError' });
+  });
 });

@@ -1020,11 +1020,42 @@ describe('EarnDepositReview', () => {
           collateral: USDC,
           outputDecimals: AAVE_VAULT.info!.underlying.decimals,
           evmAddress: '0xdeadbeef'
-        })
+        }),
+        expect.any(AbortSignal)
       );
       expect(screen.getByTestId('earn-deposit-receipt')).toHaveTextContent('991.7');
       expect(screen.getByTestId('earn-deposit-minimum')).toHaveTextContent('981.78');
       expect(screen.getByTestId('earn-deposit-route-fee')).toHaveTextContent('8.3');
+    });
+
+    it('aborts the quote signal on unmount and ignores AbortError rejection', async () => {
+      const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      let rejectPending: ((reason?: unknown) => void) | undefined;
+      mockQuote.mockImplementationOnce(() => new Promise((_resolve, reject) => (rejectPending = reject)));
+
+      const view1 = renderReview(AAVE_VAULT.id, '?amount=1000');
+      let view2: ReturnType<typeof renderReview> | undefined;
+      try {
+        const signal1 = mockQuote.mock.calls[0]?.[1] as AbortSignal | undefined;
+        await act(async () => {
+          rejectPending?.(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+        });
+        expect(screen.queryByTestId('earn-deposit-quote-error')).toBeNull();
+        expect(warnSpy).not.toHaveBeenCalledWith('[earn] deposit quote failed', expect.anything());
+        view1.unmount();
+        expect(signal1?.aborted).toBe(true);
+
+        mockQuote.mockImplementationOnce(() => new Promise(() => {}));
+        view2 = renderReview(AAVE_VAULT.id, '?amount=1000');
+        const signal2 = mockQuote.mock.calls[1]?.[1] as AbortSignal | undefined;
+        expect(signal2?.aborted).toBe(false);
+        view2.unmount();
+        expect(signal2?.aborted).toBe(true);
+      } finally {
+        view1.unmount();
+        view2?.unmount();
+        warnSpy.mockRestore();
+      }
     });
 
     it('keeps the CTA disabled until the quote lands', async () => {

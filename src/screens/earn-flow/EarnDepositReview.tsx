@@ -39,7 +39,7 @@ import {
 } from 'lib/miden/spending-limits/types';
 import { normalizedFaucetId } from 'lib/miden/swap/faucet-ids';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
-import { throwIfAborted } from 'lib/shared/abort';
+import { isAbortError, throwIfAborted } from 'lib/shared/abort';
 import { useWalletStore } from 'lib/store';
 import { classifyError } from 'lib/telemetry';
 import { enterRouteFlow, reportRouteFlowStep, settleRouteFlow } from 'lib/telemetry/route-flow';
@@ -159,22 +159,25 @@ function useEarnDepositQuote(args: {
       setQuoteState(undefined);
       return;
     }
+    const controller = new AbortController();
     setQuoteState(prev => (prev?.key === requestKey ? prev : undefined));
     const isFrozenExpiry = () =>
       pausedRef.current && quoteStateRef.current?.key === requestKey && quoteStateRef.current.quote !== undefined;
-    quoteEarnDeposit(current)
+    quoteEarnDeposit(current, controller.signal)
       .then(next => {
         if (!active || isFrozenExpiry()) return;
         setQuoteState({ key: requestKey, quote: next });
       })
       .catch((error: unknown) => {
+        if (!active || controller.signal.aborted || isAbortError(error)) return;
         console.warn('[earn] deposit quote failed', error);
-        if (!active || isFrozenExpiry()) return;
+        if (isFrozenExpiry()) return;
         setQuoteState({ key: requestKey, error: 'earnDepositQuoteUnavailable' });
         onQuoteErrorRef.current?.();
       });
     return () => {
       active = false;
+      controller.abort();
     };
   }, [requestKey, expired]);
   const current = quoteState?.key === requestKey ? quoteState : undefined;

@@ -249,10 +249,15 @@ async function prepareEarnDeposit(target: EarnDepositTarget, minTokenOut: string
  * submitted. Fails with `earnDepositQuoteUnavailable` when Epoch gives no usable credit.
  */
 export async function quoteEarnDeposit(
-  target: EarnDepositTarget & { outputDecimals: number }
+  target: EarnDepositTarget & { outputDecimals: number },
+  signal?: AbortSignal
 ): Promise<EarnDepositReview> {
-  const { allocator, sdk, params, evmRecipient } = await prepareEarnDeposit(target, '0');
-  const quote = await getEarnQuote(sdk, params, evmRecipient).catch((error: unknown) => {
+  throwIfAborted(signal);
+  const { allocator, sdk, params, evmRecipient } = await prepareEarnDeposit(target, '0', signal);
+  throwIfAborted(signal);
+  const quote = await getEarnQuote(sdk, params, evmRecipient, signal).catch((error: unknown) => {
+    throwIfAborted(signal);
+    if (isAbortError(error)) throw error;
     console.warn('[epoch] earn deposit quote failed', error);
     throw new Error('earnDepositQuoteUnavailable');
   });
