@@ -551,6 +551,7 @@ describe('useRecentRecipients liveQuery integration', () => {
       );
       expect(whereSpy).toHaveBeenCalledWith('type');
       expect(filterSpy).not.toHaveBeenCalled();
+      const initialWhereCalls = whereSpy.mock.calls.length;
 
       await act(async () => {
         await Repo.transactions.add({
@@ -566,8 +567,26 @@ describe('useRecentRecipients liveQuery integration', () => {
           firstAddr
         ])
       );
+
+      await act(async () => {
+        await Repo.transactions.add({
+          ...bridgedRow({ id: 'live-bridge-2', completedAt: 400 }, '0x3333333333333333333333333333333333333333'),
+          status: ITransactionStatus.Completed,
+          displayIcon: 'SEND'
+        } as unknown as ITransaction);
+      });
+      await waitFor(() =>
+        expect(result.current.map(r => r.address)).toEqual([
+          '0x3333333333333333333333333333333333333333',
+          secondAddr,
+          '0x2222222222222222222222222222222222222222',
+          firstAddr
+        ])
+      );
+
       const stableRef = result.current;
-      const deliveriesBefore = mockLiveQueryDeliveries.value;
+      const deliveriesBeforeConsume = mockLiveQueryDeliveries.value;
+      const whereCallsBeforeConsume = whereSpy.mock.calls.length;
       await act(async () => {
         await Repo.transactions.add({
           ...sendRow({
@@ -579,8 +598,27 @@ describe('useRecentRecipients liveQuery integration', () => {
           status: ITransactionStatus.Completed,
           displayIcon: 'RECEIVE'
         } as ITransaction);
+        await new Promise(resolve => setTimeout(resolve, 50));
       });
-      await waitFor(() => expect(mockLiveQueryDeliveries.value).toBeGreaterThan(deliveriesBefore));
+      expect(mockLiveQueryDeliveries.value).toBe(deliveriesBeforeConsume);
+      expect(whereSpy.mock.calls.length).toBe(whereCallsBeforeConsume);
+      expect(initialWhereCalls).toBe(2);
+      expect(result.current).toBe(stableRef);
+
+      const deliveriesBeforeForeignSend = mockLiveQueryDeliveries.value;
+      await act(async () => {
+        await Repo.transactions.add({
+          ...sendRow({
+            id: 'live-foreign-send',
+            accountId: 'mtst1apotheraccount0000000000000000',
+            secondaryAccountId: 'mtst1apforeign0000000000000000000000',
+            completedAt: 700
+          }),
+          status: ITransactionStatus.Completed,
+          displayIcon: 'SEND'
+        } as ITransaction);
+      });
+      await waitFor(() => expect(mockLiveQueryDeliveries.value).toBeGreaterThan(deliveriesBeforeForeignSend));
       await act(async () => {});
       expect(result.current).toBe(stableRef);
       unmount();
@@ -636,23 +674,57 @@ describe('useRecentRecipients liveQuery integration', () => {
   });
 
   it('falls back to Repo.transactions.filter when schema lacks the type index', async () => {
-    const fallbackRows: ITransaction[] = [
-      {
-        ...sendRow({
-          id: 'fallback-send',
-          secondaryAccountId: 'mtst1apfallback000000000000000000000',
-          completedAt: 100
-        }),
-        status: ITransactionStatus.Completed,
-        displayIcon: 'SEND'
-      } as ITransaction
-    ];
+    const taggedActiveRow = {
+      ...sendRow({
+        id: 'fallback-send',
+        accountId: `${ACCOUNT}_0`,
+        secondaryAccountId: 'mtst1apfallback000000000000000000000',
+        completedAt: 100
+      }),
+      status: ITransactionStatus.Completed,
+      displayIcon: 'SEND'
+    } as ITransaction;
+    const foreignSendRow = {
+      ...sendRow({
+        id: 'fallback-foreign',
+        accountId: 'mtst1apforeignacct000000000000000000',
+        secondaryAccountId: 'mtst1apforeign0000000000000000000000',
+        completedAt: 200
+      }),
+      status: ITransactionStatus.Completed,
+      displayIcon: 'SEND'
+    } as ITransaction;
+    const restoredSendRow = {
+      ...sendRow({
+        id: 'fallback-restored',
+        secondaryAccountId: 'mtst1aprestored000000000000000000000',
+        completedAt: 300,
+        restoredFromBackup: true
+      }),
+      status: ITransactionStatus.Completed,
+      displayIcon: 'SEND'
+    } as ITransaction;
+    const consumeRow = {
+      ...sendRow({
+        id: 'fallback-consume',
+        type: 'consume',
+        secondaryAccountId: 'mtst1apconsume0000000000000000000000',
+        completedAt: 400
+      }),
+      status: ITransactionStatus.Completed,
+      displayIcon: 'RECEIVE'
+    } as ITransaction;
+    const fallbackRows: ITransaction[] = [taggedActiveRow, foreignSendRow, restoredSendRow, consumeRow];
+    let capturedPredicate: ((row: ITransaction) => boolean) | undefined;
     const origSchema = Repo.transactions.schema;
     const filterSpy = jest.spyOn(Repo.transactions, 'filter').mockImplementation(((
       predicate: (row: ITransaction) => boolean
-    ) => ({
-      toArray: async () => fallbackRows.filter(predicate)
-    })) as unknown as typeof Repo.transactions.filter);
+    ) => {
+      capturedPredicate = predicate;
+      return {
+        toArray: async () => fallbackRows.filter(predicate)
+      };
+    }) as unknown as typeof Repo.transactions.filter);
     Object.defineProperty(Repo.transactions, 'schema', {
       configurable: true,
       value: { ...origSchema, idxByName: {} }
@@ -661,6 +733,10 @@ describe('useRecentRecipients liveQuery integration', () => {
       const { result, unmount } = renderHook(() => useRecentRecipients(ACCOUNT));
       await waitFor(() => expect(result.current.map(r => r.address)).toEqual(['mtst1apfallback000000000000000000000']));
       expect(filterSpy).toHaveBeenCalled();
+      expect(capturedPredicate?.(taggedActiveRow)).toBe(true);
+      expect(capturedPredicate?.(foreignSendRow)).toBe(false);
+      expect(capturedPredicate?.(restoredSendRow)).toBe(false);
+      expect(capturedPredicate?.(consumeRow)).toBe(false);
       unmount();
     } finally {
       filterSpy.mockRestore();

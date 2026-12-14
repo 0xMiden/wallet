@@ -234,21 +234,26 @@ export const useRecentRecipients = (accountId: string | null | undefined): Recen
     setState(current => (current?.accountId === accountId ? current : undefined));
 
     return subscribeToLiveQuery(
-      () => {
+      async () => {
         // "Addresses you have sent to before" is a trust signal, and a
         // restored row is not evidence of that - it is whatever the backup's
         // author wrote. Without this, five rows in a dump own the entire
         // Recent list, and the wallet itself vouches for the attacker's
         // address at the exact moment the user is choosing where to send.
-        return hasTransactionIndex('type', Repo.transactions)
-          ? Repo.transactions
-              .where('type')
-              .anyOf(['send', 'bridged-send'])
-              .filter(row => !row.restoredFromBackup)
-              .toArray()
-          : Repo.transactions
-              .filter(row => !row.restoredFromBackup && (row.type === 'send' || row.type === 'bridged-send'))
-              .toArray();
+        const matchesAccountSend = (row: ITransaction): boolean =>
+          !row.restoredFromBackup && compareAccountIds(row.accountId, accountId);
+
+        if (!hasTransactionIndex('type', Repo.transactions)) {
+          return Repo.transactions
+            .filter(row => (row.type === 'send' || row.type === 'bridged-send') && matchesAccountSend(row))
+            .toArray();
+        }
+
+        const [bridgedSends, sends] = await Promise.all([
+          Repo.transactions.where('type').equals('bridged-send').filter(matchesAccountSend).toArray(),
+          Repo.transactions.where('type').equals('send').filter(matchesAccountSend).toArray()
+        ]);
+        return [...bridgedSends, ...sends];
       },
       {
         next: rows => {
