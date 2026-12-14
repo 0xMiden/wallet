@@ -1,6 +1,7 @@
 import BigNumber from 'bignumber.js';
 import { isAddress, type Address } from 'viem';
 
+import type { MarketDepositVenue } from 'lib/miden/db/types';
 import { fetchOneClickStatus, OneClickHttpError, requestOneClickQuote } from 'lib/one-click/client';
 import { NEAR_INTENTS_DEPOSIT_EXPIRY_GRACE_MS } from 'lib/one-click/expiry';
 import { initiateOneClickMidenDeposit } from 'lib/one-click/tracking';
@@ -402,8 +403,10 @@ export function buildNearIntentsAdapterCore<TRow extends NearIntentsCoreRow, TSt
       burnerActivated: boolean;
       amountUsd: string;
       slippageBps: number;
+      returnPath?: string;
     }) {
       const cfg = requireConfig(input.snapshot, false);
+      const venue: MarketDepositVenue = deps.label === 'Predictions' ? 'predictions' : 'perps';
       const { midenAsset, hyperAsset } = pickNearPair(cfg, deps.label);
       const requestDeadlineMs = getNow() + QUOTE_DEADLINE_WINDOW_MS;
       const request = buildQuoteRequest({
@@ -457,7 +460,17 @@ export function buildNearIntentsAdapterCore<TRow extends NearIntentsCoreRow, TSt
             accountAddress: input.accountPublicKey,
             originAsset: midenAsset,
             destinationAsset: hyperAsset,
-            faucetId: midenAsset.faucetId!
+            faucetId: midenAsset.faucetId!,
+            marketDeposit: {
+              venue,
+              transferId,
+              burnerIndex: input.burnerIndex,
+              burnerAddress: input.burnerAddress,
+              rail: 'near-intents',
+              amountUsd: deps.formatDecimal(input.amountUsd),
+              expectedNetUsd: deps.formatDecimal(netUsd),
+              ...(input.returnPath ? { returnPath: input.returnPath } : {})
+            }
           },
           undefined,
           true

@@ -95,7 +95,9 @@ export function buildNearIntentsPredictionsFundingAdapter(
     throwIfAborted(outerSignal);
     const network = snapshot.config?.predictions?.isTestnet ? 'testnet' : 'mainnet';
     const burnerAddr = row.burnerAddress.toLowerCase() as Address;
+    const sweepSince = row.sweepPendingSince ?? getNow();
     try {
+      let creditPending = false;
       await withPerpsMutex(
         `predictions-spot:${burnerAddr}`,
         lockSignal =>
@@ -114,11 +116,35 @@ export function buildNearIntentsPredictionsFundingAdapter(
                 false,
                 signal
               );
+              return;
+            }
+
+            if (typeof deps.venueClient.fetchUserNonFundingLedgerUpdates === 'function') {
+              const startMs = Math.max(0, row.createdAt - 5_000);
+              const updates = await deps.venueClient.fetchUserNonFundingLedgerUpdates(
+                burnerAddr,
+                startMs,
+                undefined,
+                signal
+              );
+              throwIfAborted(signal);
+              const arrived = updates.some(
+                entry =>
+                  entry.time >= startMs &&
+                  ((entry.delta?.type === 'spotTransfer' &&
+                    entry.delta.destination?.toLowerCase() === burnerAddr &&
+                    typeof entry.delta.token === 'string' &&
+                    entry.delta.token.toUpperCase().split(':')[0] === 'USDC') ||
+                    (entry.delta?.type === 'usdClassTransfer' && entry.delta.toPerp === false))
+              );
+              if (!arrived && getNow() - sweepSince < 90_000) {
+                creditPending = true;
+              }
             }
           }),
         90_000
       );
-      return true;
+      return !creditPending;
     } catch (err) {
       throwIfAborted(outerSignal);
       if (err instanceof Error && err.name === 'AbortError') {

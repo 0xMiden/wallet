@@ -196,6 +196,17 @@ export const isRequeueableTransaction = (tx: {
   if (tx.type === 'bridged-send' && !isRequeueableBridgeProvider(tx.bridgeProvider)) return false;
   // Both `bridged-send` (provider: 'near-intents') and legacy `send` NEAR Intents rows bind to a single-use 1Click quote.
   if (nearIntentsSendTrackingOf({ type: tx.type, extraInputs: tx.extraInputs }) !== undefined) return false;
+  // Market deposits pair a Miden burn with a perpsTransfers/predictionsTransfers row that marks
+  // itself failed once the Miden row fails; retrying the Miden row alone would leave the transfer
+  // row terminal and strand Arbitrum funds. Offer "Start a new deposit" instead.
+  if (
+    tx.type === 'bridged-send' &&
+    tx.extraInputs &&
+    'marketDeposit' in tx.extraInputs &&
+    tx.extraInputs.marketDeposit !== undefined
+  ) {
+    return false;
+  }
   return true;
 };
 

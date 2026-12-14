@@ -462,4 +462,98 @@ describe('Predictions NEAR Intents funding adapter (Spot-first)', () => {
     });
     expect(usdClassTransfer).not.toHaveBeenCalled();
   });
+
+  it('holds awaiting-hypercore-sweep on indexing lag, ignores Perp deposit entries, and completes on Spot ledger credit or after 90s', async () => {
+    let nowMs = 500_000;
+    const fetchStatus = jest.fn(async () => ({
+      correlationId: 'c-lag',
+      status: 'SUCCESS' as const,
+      updatedAt: '2026-12-08T00:00:00Z',
+      quoteResponse: { correlationId: 'c-lag', quote: { depositAddress: DEPOSIT_ADDR } },
+      swapDetails: {
+        originChainTxHashes: [],
+        destinationChainTxHashes: [{ hash: '0xdest-lag' }],
+        intentHashes: [],
+        nearTxHashes: []
+      }
+    }));
+    const fetchUserNonFundingLedgerUpdates = jest.fn();
+    const adapter = buildNearIntentsPredictionsFundingAdapter({
+      getConfig: () => NEAR_CFG,
+      fetchStatus: fetchStatus as unknown as typeof import('lib/one-click/client').fetchOneClickStatus,
+      venueClient: {
+        fetchSpotClearinghouseState: jest.fn(),
+        fetchClearinghouseState: jest.fn(async () => ({ withdrawable: '0' })) as never,
+        fetchUserNonFundingLedgerUpdates,
+        usdClassTransfer: jest.fn(),
+        spotSend: jest.fn()
+      },
+      getNow: () => nowMs
+    });
+
+    const row: IPredictionsTransfer = {
+      id: 'pred-lag',
+      accountId: 'acc',
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      direction: 'deposit',
+      rail: 'near-intents',
+      status: 'submitted',
+      amountUsd: '25',
+      depositAddress: DEPOSIT_ADDR,
+      createdAt: nowMs - 10_000,
+      updatedAt: nowMs - 10_000
+    };
+
+    // Only a Perp-side deposit entry does not count as Spot arrival
+    fetchUserNonFundingLedgerUpdates.mockResolvedValueOnce([
+      { time: nowMs, hash: '0xperpdep', delta: { type: 'deposit', usdc: '25' } }
+    ]);
+    const holding = await adapter.pollTransferStatus(row, SNAPSHOT);
+    expect(holding).toMatchObject({
+      status: 'settling',
+      substage: 'awaiting-hypercore-sweep',
+      sweepPendingSince: 500_000
+    });
+
+    // Spot USDC spotTransfer to burner resolves to completed
+    const waitingRow: IPredictionsTransfer = {
+      ...row,
+      status: 'settling',
+      substage: 'awaiting-hypercore-sweep',
+      sweepPendingSince: 500_000
+    };
+    fetchUserNonFundingLedgerUpdates.mockResolvedValueOnce([
+      {
+        time: nowMs + 1_000,
+        hash: '0xspotarr',
+        delta: { type: 'spotTransfer', destination: BURNER.toUpperCase(), token: 'USDC:0x1', amount: '25' }
+      }
+    ]);
+    await expect(adapter.pollTransferStatus(waitingRow, SNAPSHOT)).resolves.toEqual({
+      status: 'completed',
+      clearSubstage: true
+    });
+
+    // usdClassTransfer(toPerp: false) also completes
+    fetchUserNonFundingLedgerUpdates.mockResolvedValueOnce([
+      {
+        time: nowMs + 2_000,
+        hash: '0xtospot',
+        delta: { type: 'usdClassTransfer', toPerp: false, usdc: '25' }
+      }
+    ]);
+    await expect(adapter.pollTransferStatus(waitingRow, SNAPSHOT)).resolves.toEqual({
+      status: 'completed',
+      clearSubstage: true
+    });
+
+    // 90s timeout also releases awaiting-hypercore-sweep
+    nowMs = 600_000;
+    fetchUserNonFundingLedgerUpdates.mockResolvedValueOnce([]);
+    await expect(adapter.pollTransferStatus(waitingRow, SNAPSHOT)).resolves.toEqual({
+      status: 'completed',
+      clearSubstage: true
+    });
+  });
 });

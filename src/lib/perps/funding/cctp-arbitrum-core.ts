@@ -19,6 +19,7 @@ import { batchNonceOf, buildFeeCall, type BatchCall } from 'lib/evm-relay/batch'
 import { fetchRelayAccount, fetchRelayJob, fetchRelayQuote, submitRelay } from 'lib/evm-relay/client';
 import { RelayApiError } from 'lib/evm-relay/errors';
 import type { RelayAuthorization } from 'lib/evm-relay/types';
+import type { MarketDepositVenue } from 'lib/miden/db/types';
 import { awaitWithAbort, throwIfAborted, withLinkedSignal, withPerpsMutex } from 'lib/perps/lock';
 import type { PerpsNonFundingLedgerUpdate } from 'lib/perps/types';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
@@ -1096,8 +1097,10 @@ export function buildCctpArbitrumAdapterCore<TRow extends CctpTransferRowBase, T
       burnerAddress: Address;
       burnerActivated: boolean;
       amountUsd: string;
+      returnPath?: string;
     }) {
       const { cctp } = deps.assertValidConfig(input.snapshot);
+      const venue: MarketDepositVenue = deps.label === 'Predictions' ? 'predictions' : 'perps';
       const gross = new BigNumber(input.amountUsd);
       if (!gross.isFinite() || gross.lt(deps.minDepositUsd)) {
         throw new RangeError(`Minimum Arbitrum deposit is $${deps.minDepositUsd}`);
@@ -1121,6 +1124,9 @@ export function buildCctpArbitrumAdapterCore<TRow extends CctpTransferRowBase, T
           const totalFeeUsd = bridgeFeeUsd.plus(ARBITRUM_RELAY_ESTIMATE_FEE_USD);
           const now = getNow();
           const activationFee = input.burnerActivated ? 0 : deps.activationFeeUsd;
+          const expectedNetUsd = deps.formatDecimal(
+            BigNumber.max(0, new BigNumber(input.amountUsd).minus(totalFeeUsd).minus(activationFee))
+          );
           const suffix = Math.random().toString(36).slice(2, 8);
           const transferId = `${deps.depositIdPrefix}-${input.burnerIndex}-${now}-${suffix}`;
           const pendingRow = {
@@ -1133,9 +1139,7 @@ export function buildCctpArbitrumAdapterCore<TRow extends CctpTransferRowBase, T
             status: 'pending',
             amountUsd: deps.formatDecimal(input.amountUsd),
             feeUsd: deps.formatDecimal(totalFeeUsd),
-            expectedNetUsd: deps.formatDecimal(
-              BigNumber.max(0, new BigNumber(input.amountUsd).minus(totalFeeUsd).minus(activationFee))
-            ),
+            expectedNetUsd,
             createdAt: now,
             updatedAt: now
           } as TRow;
@@ -1155,7 +1159,17 @@ export function buildCctpArbitrumAdapterCore<TRow extends CctpTransferRowBase, T
                 maxAmount: feeEst.reserve.toString(),
                 scope: feeEst.scope
               },
-              signal
+              signal,
+              marketDeposit: {
+                venue,
+                transferId,
+                burnerIndex: input.burnerIndex,
+                burnerAddress: input.burnerAddress,
+                rail: 'usdcx-cctp',
+                amountUsd: deps.formatDecimal(input.amountUsd),
+                expectedNetUsd,
+                ...(input.returnPath ? { returnPath: input.returnPath } : {})
+              }
             });
           } catch (err) {
             await deps.markFailedBestEffort(transferId, err, getNow());

@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 
+import type { PredictionsTransferStatus } from 'lib/miden/db/types';
+import * as Repo from 'lib/miden/repo';
 import { createSharedTransferReconciler } from 'lib/perps/transfer-reconciler-core';
 import { predictionsTradeAvailability } from 'lib/remote-config/availability';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
@@ -10,16 +12,124 @@ import { buildDefaultPredictionsFundingAdapters } from './funding/default-adapte
 import { reconcilePredictionsTransfers } from './funding/reconciler';
 import { buildWalletPredictionsSigner } from './signing';
 import { usePredictionsStore } from './store';
-import { syncActivePredictionsTransfers } from './use-predictions-exposure-bootstrap';
+import {
+  fetchPredictionBurnerAccountSnapshot,
+  syncActivePredictionsTransfers
+} from './use-predictions-exposure-bootstrap';
+import type { PredictionVenueClient } from './venue';
 import { createPredictionVenueClient } from './venues/hyperliquid-hip4/venue-client';
 
 const PREDICTIONS_RECONCILE_INTERVAL_MS = 15_000;
+const ACTIVE_TRANSFER_STATUSES = new Set<PredictionsTransferStatus>(['pending', 'submitted', 'settling']);
+const pendingSnapshotRefreshAccounts = new Set<string>();
 
 export interface SharedPredictionsTransferReconcileInput {
   accountId: string;
   closeOnly: boolean;
   adapters: readonly PredictionsFundingAdapter[];
   snapshot?: BridgeConfigSnapshot;
+  venueClient?: PredictionVenueClient | null;
+}
+
+async function queryActivePredictionsTransfers(accountPublicKey: string): Promise<boolean | undefined> {
+  try {
+    const activeRows = await Repo.predictionsTransfers
+      .filter(
+        row => row.accountId === accountPublicKey && !row.restoredFromBackup && ACTIVE_TRANSFER_STATUSES.has(row.status)
+      )
+      .toArray();
+    return activeRows.length > 0;
+  } catch {
+    return undefined;
+  }
+}
+
+async function refreshReconciledPredictionsSnapshots(
+  input: SharedPredictionsTransferReconcileInput,
+  result?: { checked: number; updated: number }
+): Promise<void> {
+  const store = usePredictionsStore.getState();
+  const hadActive = store.hasActiveTransfers;
+  const nextActive = await queryActivePredictionsTransfers(input.accountId);
+  const clearedActive = hadActive && nextActive === false;
+  const hasUpdated = Boolean(result && result.updated > 0);
+  if (!hasUpdated && !clearedActive && !pendingSnapshotRefreshAccounts.has(input.accountId)) return;
+  if (store.hydratedAccountPublicKey && store.hydratedAccountPublicKey !== input.accountId) return;
+
+  const predCfg = selectPredictionsConfig(input.snapshot);
+  const apiUrl = predCfg?.apiUrl ?? store.hydratedApiUrl ?? null;
+  if (apiUrl && store.hydratedApiUrl && store.hydratedApiUrl !== apiUrl) return;
+  if (!input.venueClient && !apiUrl) return;
+
+  pendingSnapshotRefreshAccounts.add(input.accountId);
+
+  const lockEpoch = store.sessionEpoch;
+  let burners = store.burners;
+  const signer = buildWalletPredictionsSigner();
+  if (burners.length === 0) {
+    if (typeof signer.predictionsListBurners !== 'function') return;
+    burners = await signer.predictionsListBurners(input.accountId).catch(() => []);
+    const latest = usePredictionsStore.getState();
+    if (latest.sessionEpoch !== lockEpoch) return;
+    if (latest.hydratedAccountPublicKey && latest.hydratedAccountPublicKey !== input.accountId) return;
+    if (burners.length > 0) {
+      if (!latest.hydratedAccountPublicKey) {
+        latest.setHydratedAccountPublicKey(input.accountId, apiUrl);
+      }
+      latest.hydrateBurners(burners);
+    }
+  }
+  if (burners.length === 0) {
+    pendingSnapshotRefreshAccounts.delete(input.accountId);
+    return;
+  }
+
+  let ownedClient: PredictionVenueClient | null = null;
+  const client =
+    input.venueClient ??
+    (apiUrl
+      ? (ownedClient = createPredictionVenueClient(predCfg?.venue ?? 'hyperliquid-hip4', {
+          apiUrl,
+          wsUrl: predCfg?.wsBaseUrl,
+          signer
+        }))
+      : null);
+  if (!client || typeof client.fetchClearinghouseState !== 'function') {
+    ownedClient?.dispose?.();
+    return;
+  }
+
+  try {
+    const settled = await Promise.allSettled(
+      burners.map(async burner => {
+        const currentStore = usePredictionsStore.getState();
+        const prevSnapshot = currentStore.burnerSnapshots[burner.index];
+        const compatibleMarkets = apiUrl && currentStore.marketsApiUrl === apiUrl ? currentStore.markets : [];
+        const res = await fetchPredictionBurnerAccountSnapshot(
+          client,
+          burner,
+          compatibleMarkets,
+          prevSnapshot && prevSnapshot.address.toLowerCase() === burner.address.toLowerCase() ? prevSnapshot : undefined
+        );
+        const latest = usePredictionsStore.getState();
+        if (latest.sessionEpoch !== lockEpoch) return false;
+        if (latest.hydratedAccountPublicKey && latest.hydratedAccountPublicKey !== input.accountId) return false;
+        if (apiUrl && latest.hydratedApiUrl && latest.hydratedApiUrl !== apiUrl) return false;
+        if (res.snapshot) {
+          latest.applyBurnerSnapshot(res.snapshot);
+        }
+        if (Object.keys(res.settledOutcomes).length > 0) {
+          latest.applySettledOutcomes(res.settledOutcomes);
+        }
+        return res.ok;
+      })
+    );
+    if (settled.every(entry => entry.status === 'fulfilled' && entry.value === true)) {
+      pendingSnapshotRefreshAccounts.delete(input.accountId);
+    }
+  } finally {
+    ownedClient?.dispose?.();
+  }
 }
 
 /**
@@ -34,6 +144,7 @@ export const runSharedPredictionsTransferReconcile =
       return availability.state === 'unavailable' && availability.reason !== 'pending';
     },
     reconcile: reconcilePredictionsTransfers,
+    beforeSyncActive: refreshReconciledPredictionsSnapshots,
     syncActiveTransfers: syncActivePredictionsTransfers
   });
 
@@ -87,7 +198,8 @@ export function usePredictionsTransferReconciler(
           accountId: accountPublicKey,
           closeOnly,
           adapters,
-          snapshot: snapshotRef.current
+          snapshot: snapshotRef.current,
+          venueClient
         });
       } catch {
         // Reconcile is best-effort
@@ -102,5 +214,5 @@ export function usePredictionsTransferReconciler(
       cancelled = true;
       clearInterval(timer);
     };
-  }, [activeApiUrl, accountPublicKey, adapters, closeOnly, hasActiveTransfers]);
+  }, [activeApiUrl, accountPublicKey, adapters, closeOnly, hasActiveTransfers, venueClient]);
 }

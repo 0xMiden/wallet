@@ -3464,4 +3464,89 @@ describe('usdcx-cctp-arbitrum-adapter', () => {
     expect(disabledCompleted.status).toBe('completed');
     expect(disabledCompleted.clearSubstage).toBeUndefined();
   });
+
+  it('transitions succeeded deposit relay to awaiting-hypercore-credit, ignores pre-deposit and spotTransfer entries, completes on Perp deposit, and times out after 30m', async () => {
+    let nowMs = 1_000_000;
+    const jobId = `0x${'99'.repeat(32)}` as Hex;
+    mockFetchRelayJob.mockResolvedValue({ id: jobId, state: 'succeeded', txHash: `0x${'aa'.repeat(32)}` });
+    const updates = jest.fn<Promise<Array<{ time: number; hash: string; delta: Record<string, unknown> }>>, []>(
+      async () => []
+    );
+    const infoClient = {
+      fetchSpotClearinghouseState: jest.fn(async () => ({ balances: [], time: nowMs })),
+      fetchUserNonFundingLedgerUpdates: updates
+    } as unknown as PerpsInfoClient;
+
+    const adapter = buildUsdcxCctpArbitrumAdapter({
+      exchangeClient: {} as unknown as PerpsExchangeClient,
+      infoClient,
+      signer: {} as PerpsSignerPort,
+      transferStore: {
+        listNonTerminalByBurner: jest.fn(async () => []),
+        add: jest.fn(),
+        update: jest.fn()
+      },
+      getNow: () => nowMs
+    });
+
+    const snap = makeSnapshot({ isTestnet: false, relayDeposit: false });
+    const row: IPerpsTransfer = {
+      id: 'perps-cctp-dep-1',
+      accountId: MIDEN_ACC,
+      burnerIndex: 0,
+      burnerAddress: BURNER,
+      direction: 'deposit',
+      rail: 'usdcx-cctp',
+      status: 'settling',
+      externalId: jobId,
+      amountUsd: '50',
+      createdAt: nowMs - 30_000,
+      updatedAt: nowMs - 5_000
+    };
+
+    const afterRelay = await adapter.pollTransferStatus(row, snap);
+    expect(afterRelay).toEqual({
+      status: 'settling',
+      substage: 'awaiting-hypercore-credit',
+      sweepPendingSince: nowMs,
+      externalId: jobId,
+      txHash: `0x${'aa'.repeat(32)}`
+    });
+
+    const creditingRow: IPerpsTransfer = {
+      ...row,
+      substage: 'awaiting-hypercore-credit',
+      sweepPendingSince: nowMs
+    };
+    const minWindow = Math.max(creditingRow.createdAt - 5_000, nowMs - 60_000);
+
+    // Pre-deposit, spotTransfer-only, and dust entries do not complete crediting
+    updates.mockResolvedValueOnce([
+      { time: minWindow - 1, hash: '0xold', delta: { type: 'deposit', usdc: '50' } },
+      { time: nowMs + 100, hash: '0xspot', delta: { type: 'spotTransfer', token: 'USDC', amount: '50' } },
+      { time: nowMs + 200, hash: '0xdust', delta: { type: 'deposit', usdc: '0.001' } }
+    ]);
+    const stillCrediting = await adapter.pollTransferStatus(creditingRow, snap);
+    expect(updates).toHaveBeenCalledWith(BURNER.toLowerCase(), minWindow, undefined, undefined);
+    expect(stillCrediting).toEqual({
+      status: 'settling',
+      substage: 'awaiting-hypercore-credit',
+      sweepPendingSince: nowMs
+    });
+
+    // Real Perp deposit above dust completes and clears substage
+    updates.mockResolvedValueOnce([{ time: nowMs + 500, hash: '0xdep', delta: { type: 'deposit', usdc: '49.9' } }]);
+    const completed = await adapter.pollTransferStatus(creditingRow, snap);
+    expect(completed).toEqual({ status: 'completed', clearSubstage: true });
+
+    // 30m timeout fails and clears substage
+    nowMs += 30 * 60_000;
+    updates.mockResolvedValueOnce([]);
+    const timedOut = await adapter.pollTransferStatus(creditingRow, snap);
+    expect(timedOut).toEqual({
+      status: 'failed',
+      clearSubstage: true,
+      errorMessage: 'HyperCore credit timed out after 30 minutes'
+    });
+  });
 });

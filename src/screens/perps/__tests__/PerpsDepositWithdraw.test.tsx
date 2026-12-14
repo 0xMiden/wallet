@@ -1221,4 +1221,52 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
     expect(navigate).toHaveBeenLastCalledWith('/markets/perps', HistoryAction.Replace);
     expect(goBack).not.toHaveBeenCalled();
   });
+
+  it('navigates to /generating-transaction/:txId with Replace when PerpsDeposit returns midenTxId and falls back otherwise', async () => {
+    mockAdapter.executeDeposit.mockResolvedValueOnce({
+      transfer: {
+        id: 'dep-miden',
+        accountId: 'mid1acct',
+        burnerIndex: 0,
+        burnerAddress: '0x1111111111111111111111111111111111111111',
+        direction: 'deposit',
+        rail: 'near-intents',
+        status: 'submitted',
+        amountUsd: '50',
+        feeUsd: '0.25',
+        expectedNetUsd: '49.75',
+        midenTxId: 'perps-tx/42',
+        createdAt: 1,
+        updatedAt: 1
+      }
+    });
+
+    const view = render(<PerpsDeposit />);
+    fireEvent.change(screen.getByTestId('perps-deposit-amount'), { target: { value: '50' } });
+    await waitFor(() => expect(screen.getByTestId('perps-deposit-submit')).toBeEnabled());
+    mockRefreshSnapshot.mockClear();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('perps-deposit-submit'));
+    });
+
+    await waitFor(() => {
+      expect(navigate).toHaveBeenCalledWith('/generating-transaction/perps-tx%2F42', HistoryAction.Replace);
+    });
+    expect(mockRefreshSnapshot).not.toHaveBeenCalled();
+    expect(goBack).not.toHaveBeenCalled();
+    view.unmount();
+
+    jest.clearAllMocks();
+    render(<PerpsDeposit />);
+    fireEvent.change(screen.getByTestId('perps-deposit-amount'), { target: { value: '50' } });
+    await waitFor(() => expect(screen.getByTestId('perps-deposit-submit')).toBeEnabled());
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('perps-deposit-submit'));
+    });
+    await waitFor(() => {
+      expect(mockRefreshSnapshot).toHaveBeenCalledWith(0);
+      expect(goBack).toHaveBeenCalled();
+    });
+    expect(navigate).not.toHaveBeenCalled();
+  });
 });

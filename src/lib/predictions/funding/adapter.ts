@@ -41,6 +41,7 @@ export interface PredictionsFundingDepositInput {
   amountUsd: string;
   slippageBps: number;
   credential?: string;
+  returnPath?: string;
 }
 
 export interface PredictionsFundingWithdrawInput {

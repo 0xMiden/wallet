@@ -24,6 +24,7 @@ export function createSharedTransferReconciler<
   featureSection: 'perps' | 'predictions';
   isCloseOnlyFromSnapshot: (snapshot: BridgeConfigSnapshot) => boolean;
   reconcile: (input: TInput) => Promise<{ checked: number; updated: number }>;
+  beforeSyncActive?: (input: TInput, result?: { checked: number; updated: number }) => Promise<void>;
   syncActiveTransfers: (accountId: string) => Promise<unknown>;
 }): (input: TInput) => Promise<{ checked: number; updated: number }> {
   const inFlightReconcileByAccount = new Map<string, Promise<{ checked: number; updated: number }>>();
@@ -42,14 +43,21 @@ export function createSharedTransferReconciler<
     const effectiveInput =
       effectiveCloseOnly === input.closeOnly ? input : ({ ...input, closeOnly: effectiveCloseOnly } as TInput);
 
+    let result: { checked: number; updated: number } | undefined;
     let task!: Promise<{ checked: number; updated: number }>;
     task = (async () => {
       try {
         if (oppositeInFlight) {
           await oppositeInFlight.catch(() => undefined);
         }
-        return await deps.reconcile(effectiveInput);
+        result = await deps.reconcile(effectiveInput);
+        return result;
       } finally {
+        try {
+          await deps.beforeSyncActive?.(effectiveInput, result);
+        } catch {
+          // Best-effort post-reconcile refresh before updating active transfer flags.
+        }
         try {
           await deps.syncActiveTransfers(input.accountId);
         } finally {
