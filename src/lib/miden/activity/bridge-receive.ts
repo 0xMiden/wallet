@@ -29,9 +29,9 @@ import { getMessage } from 'lib/i18n/core';
 import * as Repo from 'lib/miden/repo';
 import { initBridgeConfig } from 'lib/remote-config/runtime';
 import {
+  readRecordedBridgeSourceRoute,
   type BridgeOrphanCheck,
-  type BridgeReceiveFailureStep,
-  type BridgeSourceRoute
+  type BridgeReceiveFailureStep
 } from 'lib/telemetry/bridge-receive-failure';
 import {
   fetchXReserveAttestations,
@@ -448,7 +448,11 @@ async function reconcileUsdcxRow(
     }
     await updateBridgedReceivePhase(row.id, 'failed', {
       error: INTERRUPTED_BEFORE_HASH,
-      failure: { step: 'submission_interrupted', orphanCheck, sourceRoute: recordedSourceRoute(inputs) }
+      failure: {
+        step: 'submission_interrupted',
+        orphanCheck,
+        sourceRoute: readRecordedBridgeSourceRoute(inputs.usdcxSource?.route) ?? 'unrecorded'
+      }
     });
     return;
   }
@@ -679,13 +683,6 @@ async function reconcileUsdcxExecutorRow(
   };
   if (canUpdate) await updateBridgedReceivePhase(row.id, 'delivering', execution, undefined, { canUpdate });
   else await updateBridgedReceivePhase(row.id, 'delivering', execution);
-}
-
-// Only the route the row itself recorded, never one the current config would pick for its chain.
-function recordedSourceRoute(inputs: IBridgedReceiveExtraInputs): BridgeSourceRoute {
-  const route: unknown = inputs.usdcxSource?.route;
-  if (route === 'xreserve') return 'xreserve';
-  return route === 'cctp-executor' ? 'cctp_executor' : 'unrecorded';
 }
 
 async function reconcileRow(
