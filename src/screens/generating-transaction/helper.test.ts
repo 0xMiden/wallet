@@ -880,6 +880,14 @@ describe('NEAR Intents delivery', () => {
         bridgingState: 'complete',
         creditingState: 'complete'
       });
+      expect(getMarketDepositStepStates(ITransactionStatus.Completed, { status: 'restored' }, false)).toEqual({
+        bridgingState: 'complete',
+        creditingState: 'active'
+      });
+      expect(getMarketDepositStepStates(ITransactionStatus.Completed, { status: 'restored' }, true)).toEqual({
+        bridgingState: 'complete',
+        creditingState: 'complete'
+      });
       expect(getMarketDepositStepStates(ITransactionStatus.Completed, { status: 'failed' }, false)).toEqual({
         bridgingState: 'failed',
         creditingState: 'pending'

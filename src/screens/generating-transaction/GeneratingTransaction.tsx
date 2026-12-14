@@ -222,7 +222,8 @@ export const GeneratingTransactionPage: FC<GeneratingTransactionPageProps> = ({ 
         (marketBridgeFailed ||
           (marketDepositTransferLoaded &&
             (marketDepositTransfer === undefined ||
-              (marketBridgeStatus === 'completed' && marketDepositBalanceSynced))))
+              ((marketBridgeStatus === 'completed' || marketBridgeStatus === 'restored') &&
+                marketDepositBalanceSynced))))
     : midenTerminalComplete;
   const hasErrors = marketDeposit ? midenHasErrors || marketBridgeFailed : midenHasErrors;
   const activeStage = active?.stage;

@@ -2820,4 +2820,39 @@ describe('GeneratingTransaction & GeneratingTransactionPage market deposit flows
     expect(container.textContent).toContain('showFullError');
     act(() => root.unmount());
   });
+
+  it('completes restored market deposit rows once balanceSynced is true and keeps waiting while false', async () => {
+    jest.useFakeTimers();
+    const md = marketDeposit('predictions', 'usdcx-cctp', '/predictions');
+    mockRowState = { row: marketTx(ITransactionStatus.Completed, {}, md), loaded: true };
+    mockMarketDepositTrackingOverride = {
+      marketDeposit: md,
+      transfer: { status: 'restored', expectedNetUsd: '49.50' },
+      transferLoaded: true,
+      balanceSynced: false
+    };
+
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(<GeneratingTransactionPage txId="tx-1" />);
+    });
+    act(() => jest.advanceTimersByTime(3_000));
+    expect(container.querySelector('[data-testid="market-deposit-success"]')).toBeNull();
+
+    mockMarketDepositTrackingOverride = {
+      marketDeposit: md,
+      transfer: { status: 'restored', expectedNetUsd: '49.50' },
+      transferLoaded: true,
+      balanceSynced: true
+    };
+    await act(async () => {
+      root.render(<GeneratingTransactionPage txId="tx-1" />);
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(2_000);
+    });
+    expect(container.querySelector('[data-testid="market-deposit-success"]')).not.toBeNull();
+    act(() => root.unmount());
+  });
 });

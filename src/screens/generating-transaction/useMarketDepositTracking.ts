@@ -34,6 +34,85 @@ function delayWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+function hasMatchingBurnerSnapshot(
+  burnerSnapshots: Record<number, { address: string }>,
+  burnerIndex: number | undefined,
+  burnerAddress: string | undefined
+): boolean {
+  if (burnerIndex === undefined || !burnerAddress) return false;
+  return burnerSnapshots[burnerIndex]?.address.toLowerCase() === burnerAddress.toLowerCase();
+}
+
+function ensureHydratedAccountKey(
+  store: {
+    hydratedAccountPublicKey: string | null;
+    setHydratedAccountPublicKey: (accountPublicKey: string | null, apiUrl?: string | null) => void;
+  },
+  accountId: string,
+  apiUrl: string
+): void {
+  if (!store.hydratedAccountPublicKey) {
+    store.setHydratedAccountPublicKey(accountId, apiUrl);
+  }
+}
+
+interface SingleBurnerSyncAdapter<
+  TBurner extends { index: number; address: `0x${string}` },
+  TSnapshot extends { address: string }
+> {
+  burnerIndex: number;
+  burnerAddress: string;
+  signal: AbortSignal;
+  isScopeActive: () => boolean;
+  getBurners: () => readonly TBurner[];
+  listBurners?: () => Promise<TBurner[]>;
+  hydrateBurners: (burners: TBurner[]) => void;
+  getPrevSnapshot: () => TSnapshot | undefined;
+  fetchAndApply: (target: Pick<TBurner, 'index' | 'address'>, prevSnapshot: TSnapshot | undefined) => Promise<boolean>;
+  dispose?: () => void;
+}
+
+async function refreshSingleBurnerSnapshotWithRetry<
+  TBurner extends { index: number; address: `0x${string}` },
+  TSnapshot extends { address: string }
+>(adapter: SingleBurnerSyncAdapter<TBurner, TSnapshot>): Promise<boolean> {
+  try {
+    for (let attempt = 0; attempt < MAX_SNAPSHOT_SYNC_ATTEMPTS && adapter.isScopeActive(); attempt += 1) {
+      let burners = adapter.getBurners();
+      if (burners.length === 0 && adapter.listBurners) {
+        const listed = await adapter.listBurners().catch(() => [] as TBurner[]);
+        if (!adapter.isScopeActive()) return false;
+        if (listed.length > 0) {
+          adapter.hydrateBurners(listed);
+          burners = listed;
+        }
+      }
+
+      const target = burners.find(b => b.index === adapter.burnerIndex) ?? {
+        index: adapter.burnerIndex,
+        address: adapter.burnerAddress as `0x${string}`
+      };
+
+      const existingSnap = adapter.getPrevSnapshot();
+      const prevSnapshot =
+        existingSnap && existingSnap.address.toLowerCase() === adapter.burnerAddress.toLowerCase()
+          ? existingSnap
+          : undefined;
+
+      const ok = await adapter.fetchAndApply(target, prevSnapshot).catch(() => false);
+      if (!adapter.isScopeActive()) return false;
+      if (ok) return true;
+
+      if (attempt + 1 < MAX_SNAPSHOT_SYNC_ATTEMPTS && adapter.isScopeActive()) {
+        await delayWithAbort(SNAPSHOT_SYNC_RETRY_DELAY_MS, adapter.signal);
+      }
+    }
+    return false;
+  } finally {
+    adapter.dispose?.();
+  }
+}
+
 export type MarketDepositTransferRow = IPerpsTransfer | IPredictionsTransfer;
 
 export interface MarketDepositTrackingState {
@@ -61,6 +140,16 @@ export function useMarketDepositTracking(tx?: ITransaction): MarketDepositTracki
   const burnerAddress = marketDeposit?.burnerAddress;
   const txStatus = tx?.status;
   const accountId = tx?.accountId;
+
+  const burnerTargetRef = useRef({ burnerIndex, burnerAddress });
+  burnerTargetRef.current = { burnerIndex, burnerAddress };
+
+  const latestReconcilePassRef = useRef<{
+    transferId: string;
+    venue: 'perps' | 'predictions';
+    accountId: string;
+    promise: Promise<boolean>;
+  } | null>(null);
 
   const [transferState, setTransferState] = useState<{
     transferId?: string;
@@ -120,12 +209,12 @@ export function useMarketDepositTracking(tx?: ITransaction): MarketDepositTracki
   const shouldReconcileFailedMiden = hasNonTerminalTransfer && txStatus === ITransactionStatus.Failed;
 
   useEffect(() => {
-    if ((!shouldPollTransfer && !shouldReconcileFailedMiden) || !venue || !accountId) {
+    if ((!shouldPollTransfer && !shouldReconcileFailedMiden) || !venue || !transferId || !accountId) {
       return undefined;
     }
 
     let cancelled = false;
-    let inFlight = false;
+    let inFlightPromise: Promise<boolean> | null = null;
     let timer: ReturnType<typeof setInterval> | undefined;
     let disposeClient: (() => void) | undefined;
     let triggerPass: (() => Promise<void>) | undefined;
@@ -133,6 +222,33 @@ export function useMarketDepositTracking(tx?: ITransaction): MarketDepositTracki
     const setupAndStart = async () => {
       try {
         const snapshotNow = bridgeSnapshotRef.current;
+        const { reconcileOneClickSwaps } = await import('lib/one-click/tracking');
+        if (cancelled) return;
+
+        const runTrackedPass = (runVenueReconcile: () => Promise<boolean>): Promise<void> => {
+          if (cancelled || inFlightPromise) return Promise.resolve();
+          const run = async (): Promise<boolean> => {
+            if (rail === 'near-intents') {
+              await reconcileOneClickSwaps().catch(() => undefined);
+            }
+            if (cancelled) return false;
+            return runVenueReconcile().catch(() => false);
+          };
+          const passPromise = run().finally(() => {
+            if (inFlightPromise === passPromise) {
+              inFlightPromise = null;
+            }
+          });
+          inFlightPromise = passPromise;
+          latestReconcilePassRef.current = {
+            transferId,
+            venue,
+            accountId,
+            promise: passPromise
+          };
+          return passPromise.then(() => undefined);
+        };
+
         if (venue === 'perps') {
           const [
             { selectPerpsConfig },
@@ -140,16 +256,18 @@ export function useMarketDepositTracking(tx?: ITransaction): MarketDepositTracki
             { buildPerpsExchangeClient },
             { buildWalletPerpsSigner },
             { buildDefaultPerpsFundingAdapters },
-            { runSharedPerpsTransferReconcile },
-            { reconcileOneClickSwaps }
+            { getPerpsLockEpoch, usePerpsStore },
+            { isPerpsAccountScopeActive },
+            { runSharedPerpsTransferReconcile }
           ] = await Promise.all([
             import('lib/remote-config/values'),
             import('lib/perps/info-client'),
             import('lib/perps/exchange-client'),
             import('lib/perps/signing'),
             import('lib/perps/funding/default-adapters'),
-            import('lib/perps/use-perps-transfer-reconciler'),
-            import('lib/one-click/tracking')
+            import('lib/perps/store'),
+            import('lib/perps/use-perps-exposure-bootstrap'),
+            import('lib/perps/use-perps-transfer-reconciler')
           ]);
           if (cancelled) return;
           const perpsCfg = selectPerpsConfig(snapshotNow);
@@ -164,18 +282,14 @@ export function useMarketDepositTracking(tx?: ITransaction): MarketDepositTracki
           const adapters = buildDefaultPerpsFundingAdapters({ exchangeClient, infoClient });
           const network = perpsCfg.isTestnet ? 'testnet' : 'mainnet';
 
-          triggerPass = async () => {
-            if (cancelled || inFlight) return;
-            inFlight = true;
-            try {
+          triggerPass = () =>
+            runTrackedPass(async () => {
               const snap = bridgeSnapshotRef.current;
-              if (rail === 'near-intents') {
-                await reconcileOneClickSwaps().catch(() => undefined);
-              }
-              if (cancelled) return;
               const avail = perpsTradeAvailability(snap);
               const closeOnly = avail.state === 'unavailable' && avail.reason !== 'pending';
-              await runSharedPerpsTransferReconcile({
+              const lockEpoch = getPerpsLockEpoch();
+              const wasExposureHydrated = usePerpsStore.getState().exposureHydrated;
+              const result = await runSharedPerpsTransferReconcile({
                 accountId,
                 network,
                 closeOnly,
@@ -183,26 +297,31 @@ export function useMarketDepositTracking(tx?: ITransaction): MarketDepositTracki
                 infoClient,
                 exchangeClient,
                 snapshot: snap
-              }).catch(() => undefined);
-            } finally {
-              inFlight = false;
-            }
-          };
+              });
+              if (result.updated <= 0 || !isPerpsAccountScopeActive(accountId, lockEpoch)) {
+                return false;
+              }
+              const latest = usePerpsStore.getState();
+              if (latest.hydratedApiUrl && latest.hydratedApiUrl !== apiUrl) return false;
+              if (wasExposureHydrated && !latest.exposureHydrated) return false;
+              const target = burnerTargetRef.current;
+              return hasMatchingBurnerSnapshot(latest.burnerSnapshots, target.burnerIndex, target.burnerAddress);
+            });
         } else {
           const [
             { selectPredictionsConfig },
             { createPredictionVenueClient },
             { buildWalletPredictionsSigner },
             { buildDefaultPredictionsFundingAdapters },
-            { runSharedPredictionsTransferReconcile },
-            { reconcileOneClickSwaps }
+            { usePredictionsStore },
+            { hasValidPredictionsScope, runSharedPredictionsTransferReconcile }
           ] = await Promise.all([
             import('lib/remote-config/values'),
             import('lib/predictions/venues/hyperliquid-hip4/venue-client'),
             import('lib/predictions/signing'),
             import('lib/predictions/funding/default-adapters'),
-            import('lib/predictions/use-predictions-transfer-reconciler'),
-            import('lib/one-click/tracking')
+            import('lib/predictions/store'),
+            import('lib/predictions/use-predictions-transfer-reconciler')
           ]);
           if (cancelled) return;
           const predCfg = selectPredictionsConfig(snapshotNow);
@@ -216,28 +335,28 @@ export function useMarketDepositTracking(tx?: ITransaction): MarketDepositTracki
           disposeClient = () => venueClient.dispose?.();
           const adapters = buildDefaultPredictionsFundingAdapters({ venueClient });
 
-          triggerPass = async () => {
-            if (cancelled || inFlight) return;
-            inFlight = true;
-            try {
+          triggerPass = () =>
+            runTrackedPass(async () => {
               const snap = bridgeSnapshotRef.current;
-              if (rail === 'near-intents') {
-                await reconcileOneClickSwaps().catch(() => undefined);
-              }
-              if (cancelled) return;
               const avail = predictionsTradeAvailability(snap);
               const closeOnly = avail.state === 'unavailable' && avail.reason !== 'pending';
-              await runSharedPredictionsTransferReconcile({
+              const lockEpoch = usePredictionsStore.getState().sessionEpoch;
+              const wasExposureHydrated = usePredictionsStore.getState().exposureHydrated;
+              const result = await runSharedPredictionsTransferReconcile({
                 accountId,
                 closeOnly,
                 adapters,
                 snapshot: snap,
                 venueClient
-              }).catch(() => undefined);
-            } finally {
-              inFlight = false;
-            }
-          };
+              });
+              const latest = usePredictionsStore.getState();
+              if (result.updated <= 0 || !hasValidPredictionsScope(accountId, lockEpoch, apiUrl, latest)) {
+                return false;
+              }
+              if (wasExposureHydrated && !latest.exposureHydrated) return false;
+              const target = burnerTargetRef.current;
+              return hasMatchingBurnerSnapshot(latest.burnerSnapshots, target.burnerIndex, target.burnerAddress);
+            });
         }
 
         if (cancelled || !triggerPass) return;
@@ -257,20 +376,29 @@ export function useMarketDepositTracking(tx?: ITransaction): MarketDepositTracki
     return () => {
       cancelled = true;
       if (timer !== undefined) clearInterval(timer);
-      disposeClient?.();
+      const finalizeDispose = disposeClient;
+      disposeClient = undefined;
+      if (inFlightPromise) {
+        void inFlightPromise.finally(() => finalizeDispose?.());
+      } else {
+        finalizeDispose?.();
+      }
     };
   }, [accountId, rail, shouldPollTransfer, shouldReconcileFailedMiden, transferId, venue]);
 
   const transferCompleted =
     txStatus === ITransactionStatus.Completed && transferLoaded && transferStatus === 'completed';
-  const transferMissing = txStatus === ITransactionStatus.Completed && transferLoaded && transfer === undefined;
+  const transferImmediatelySynced =
+    txStatus === ITransactionStatus.Completed &&
+    transferLoaded &&
+    (transfer === undefined || transferStatus === 'restored');
 
   useEffect(() => {
     if (!transferId) return;
-    if (transferMissing) {
+    if (transferImmediatelySynced) {
       setSyncedTransferId(transferId);
     }
-  }, [transferId, transferMissing]);
+  }, [transferId, transferImmediatelySynced]);
 
   useEffect(() => {
     if (
@@ -291,7 +419,25 @@ export function useMarketDepositTracking(tx?: ITransaction): MarketDepositTracki
 
     const syncBurnerSnapshot = async () => {
       try {
+        const activePass = latestReconcilePassRef.current;
+        if (
+          activePass &&
+          activePass.transferId === transferId &&
+          activePass.venue === venue &&
+          activePass.accountId === accountId
+        ) {
+          const cleanPass = await activePass.promise.catch(() => false);
+          if (cancelled) return;
+          if (cleanPass) {
+            setSyncedTransferId(transferId);
+            return;
+          }
+        }
+
         const snap = bridgeSnapshotRef.current;
+        const isCancelled = () => cancelled;
+        let synced = false;
+
         if (venue === 'perps') {
           const [
             { selectPerpsConfig },
@@ -311,62 +457,53 @@ export function useMarketDepositTracking(tx?: ITransaction): MarketDepositTracki
           const infoClient = buildPerpsInfoClient({ apiUrl });
           const signer = buildWalletPerpsSigner();
           const lockEpoch = getPerpsLockEpoch();
-          const isCancelled = () => cancelled;
-
-          for (let attempt = 0; attempt < MAX_SNAPSHOT_SYNC_ATTEMPTS && !cancelled; attempt += 1) {
-            if (!isPerpsAccountScopeActive(accountId, lockEpoch, isCancelled)) return;
-            const currentStore = usePerpsStore.getState();
-            let burners = currentStore.burners;
-            if (burners.length === 0 && typeof signer.perpsListBurners === 'function') {
-              burners = await signer.perpsListBurners(accountId).catch(() => []);
-              if (!isPerpsAccountScopeActive(accountId, lockEpoch, isCancelled)) return;
-              const latest = usePerpsStore.getState();
-              if (burners.length > 0) {
-                if (!latest.hydratedAccountPublicKey) {
-                  latest.setHydratedAccountPublicKey(accountId, apiUrl);
-                }
-                latest.hydrateBurners(burners);
-              }
-            }
-            const target = burners.find(b => b.index === burnerIndex) ?? {
-              index: burnerIndex,
-              address: burnerAddress as `0x${string}`,
-              createdAt: Date.now()
-            };
-            const existingSnap = usePerpsStore.getState().burnerSnapshots[burnerIndex];
-            const prevSnapshot =
-              existingSnap && existingSnap.address.toLowerCase() === burnerAddress.toLowerCase()
-                ? existingSnap
-                : undefined;
-            const res = await fetchBurnerAccountSnapshot(infoClient, target, prevSnapshot);
-            if (!isPerpsAccountScopeActive(accountId, lockEpoch, isCancelled)) return;
+          const isScopeActive = () => {
+            if (!isPerpsAccountScopeActive(accountId, lockEpoch, isCancelled)) return false;
             const latest = usePerpsStore.getState();
-            const apiMismatch = Boolean(latest.hydratedApiUrl) && latest.hydratedApiUrl !== apiUrl;
-            if (!apiMismatch && res.snapshot) {
-              if (!latest.hydratedAccountPublicKey) {
-                latest.setHydratedAccountPublicKey(accountId, apiUrl);
+            return !latest.hydratedApiUrl || latest.hydratedApiUrl === apiUrl;
+          };
+
+          synced = await refreshSingleBurnerSnapshotWithRetry({
+            burnerIndex,
+            burnerAddress,
+            signal: controller.signal,
+            isScopeActive,
+            getBurners: () => usePerpsStore.getState().burners,
+            listBurners:
+              typeof signer.perpsListBurners === 'function' ? () => signer.perpsListBurners(accountId) : undefined,
+            hydrateBurners: burners => {
+              const latest = usePerpsStore.getState();
+              ensureHydratedAccountKey(latest, accountId, apiUrl);
+              latest.hydrateBurners(burners);
+            },
+            getPrevSnapshot: () => usePerpsStore.getState().burnerSnapshots[burnerIndex],
+            fetchAndApply: async (target, prevSnapshot) => {
+              const res = await fetchBurnerAccountSnapshot(infoClient, target, prevSnapshot);
+              if (!isScopeActive()) return false;
+              const latest = usePerpsStore.getState();
+              if (res.snapshot) {
+                ensureHydratedAccountKey(latest, accountId, apiUrl);
+                latest.applyBurnerSnapshot(res.snapshot);
               }
-              latest.applyBurnerSnapshot(res.snapshot);
+              await syncActivePerpsTransfers(accountId, lockEpoch, isCancelled).catch(() => undefined);
+              return res.ok && isScopeActive();
             }
-            await syncActivePerpsTransfers(accountId, lockEpoch, isCancelled).catch(() => undefined);
-            if (res.ok) break;
-            if (attempt + 1 < MAX_SNAPSHOT_SYNC_ATTEMPTS && !cancelled) {
-              await delayWithAbort(SNAPSHOT_SYNC_RETRY_DELAY_MS, controller.signal);
-            }
-          }
+          });
         } else {
           const [
             { selectPredictionsConfig },
             { createPredictionVenueClient },
             { buildWalletPredictionsSigner },
             { usePredictionsStore },
-            { fetchPredictionBurnerAccountSnapshot, syncActivePredictionsTransfers }
+            { fetchPredictionBurnerAccountSnapshot, syncActivePredictionsTransfers },
+            { hasValidPredictionsScope }
           ] = await Promise.all([
             import('lib/remote-config/values'),
             import('lib/predictions/venues/hyperliquid-hip4/venue-client'),
             import('lib/predictions/signing'),
             import('lib/predictions/store'),
-            import('lib/predictions/use-predictions-exposure-bootstrap')
+            import('lib/predictions/use-predictions-exposure-bootstrap'),
+            import('lib/predictions/use-predictions-transfer-reconciler')
           ]);
           const predCfg = selectPredictionsConfig(snap);
           const apiUrl = predCfg?.apiUrl;
@@ -377,41 +514,29 @@ export function useMarketDepositTracking(tx?: ITransaction): MarketDepositTracki
             wsUrl: predCfg.wsBaseUrl,
             signer
           });
-          try {
-            const lockEpoch = usePredictionsStore.getState().sessionEpoch;
-            for (let attempt = 0; attempt < MAX_SNAPSHOT_SYNC_ATTEMPTS && !cancelled; attempt += 1) {
-              const store = usePredictionsStore.getState();
-              if (
-                store.sessionEpoch !== lockEpoch ||
-                (store.hydratedAccountPublicKey && store.hydratedAccountPublicKey !== accountId)
-              ) {
-                return;
-              }
-              let burners = store.burners;
-              if (burners.length === 0 && typeof signer.predictionsListBurners === 'function') {
-                burners = await signer.predictionsListBurners(accountId).catch(() => []);
-                const latest = usePredictionsStore.getState();
-                if (latest.sessionEpoch !== lockEpoch) return;
-                if (latest.hydratedAccountPublicKey && latest.hydratedAccountPublicKey !== accountId) return;
-                if (burners.length > 0) {
-                  if (!latest.hydratedAccountPublicKey) {
-                    latest.setHydratedAccountPublicKey(accountId, apiUrl);
-                  }
-                  latest.hydrateBurners(burners);
-                }
-              }
-              const target = burners.find(b => b.index === burnerIndex) ?? {
-                index: burnerIndex,
-                address: burnerAddress as `0x${string}`,
-                createdAt: Date.now()
-              };
+          const lockEpoch = usePredictionsStore.getState().sessionEpoch;
+          const isScopeActive = () =>
+            !cancelled && hasValidPredictionsScope(accountId, lockEpoch, apiUrl, usePredictionsStore.getState());
+
+          synced = await refreshSingleBurnerSnapshotWithRetry({
+            burnerIndex,
+            burnerAddress,
+            signal: controller.signal,
+            isScopeActive,
+            getBurners: () => usePredictionsStore.getState().burners,
+            listBurners:
+              typeof signer.predictionsListBurners === 'function'
+                ? () => signer.predictionsListBurners(accountId)
+                : undefined,
+            hydrateBurners: burners => {
+              const latest = usePredictionsStore.getState();
+              ensureHydratedAccountKey(latest, accountId, apiUrl);
+              latest.hydrateBurners(burners);
+            },
+            getPrevSnapshot: () => usePredictionsStore.getState().burnerSnapshots[burnerIndex],
+            fetchAndApply: async (target, prevSnapshot) => {
               const latestBeforeFetch = usePredictionsStore.getState();
               const compatibleMarkets = latestBeforeFetch.marketsApiUrl === apiUrl ? latestBeforeFetch.markets : [];
-              const existingSnap = latestBeforeFetch.burnerSnapshots[burnerIndex];
-              const prevSnapshot =
-                existingSnap && existingSnap.address.toLowerCase() === burnerAddress.toLowerCase()
-                  ? existingSnap
-                  : undefined;
               const res = await fetchPredictionBurnerAccountSnapshot(
                 venueClient,
                 target,
@@ -419,37 +544,27 @@ export function useMarketDepositTracking(tx?: ITransaction): MarketDepositTracki
                 prevSnapshot,
                 controller.signal
               );
+              if (!isScopeActive()) return false;
               const latest = usePredictionsStore.getState();
-              if (latest.sessionEpoch !== lockEpoch) return;
-              if (latest.hydratedAccountPublicKey && latest.hydratedAccountPublicKey !== accountId) return;
-              const apiMismatch = Boolean(latest.hydratedApiUrl) && latest.hydratedApiUrl !== apiUrl;
-              if (!apiMismatch) {
-                if (res.snapshot) {
-                  if (!latest.hydratedAccountPublicKey) {
-                    latest.setHydratedAccountPublicKey(accountId, apiUrl);
-                  }
-                  latest.applyBurnerSnapshot(res.snapshot);
-                }
-                if (Object.keys(res.settledOutcomes).length > 0) {
-                  latest.applySettledOutcomes(res.settledOutcomes);
-                }
+              if (res.snapshot) {
+                ensureHydratedAccountKey(latest, accountId, apiUrl);
+                latest.applyBurnerSnapshot(res.snapshot);
+              }
+              if (Object.keys(res.settledOutcomes).length > 0) {
+                latest.applySettledOutcomes(res.settledOutcomes);
               }
               await syncActivePredictionsTransfers(accountId, lockEpoch).catch(() => undefined);
-              if (res.ok) break;
-              if (attempt + 1 < MAX_SNAPSHOT_SYNC_ATTEMPTS && !cancelled) {
-                await delayWithAbort(SNAPSHOT_SYNC_RETRY_DELAY_MS, controller.signal);
-              }
-            }
-          } finally {
-            venueClient.dispose?.();
-          }
+              return res.ok && isScopeActive();
+            },
+            dispose: () => venueClient.dispose?.()
+          });
+        }
+
+        if (!cancelled && synced) {
+          setSyncedTransferId(transferId);
         }
       } catch {
         // Best-effort snapshot sync; background pollers also refresh on mount.
-      } finally {
-        if (!cancelled) {
-          setSyncedTransferId(transferId);
-        }
       }
     };
 

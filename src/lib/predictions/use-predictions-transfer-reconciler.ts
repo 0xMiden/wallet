@@ -28,7 +28,7 @@ const pendingSnapshotRefreshAccounts = createPendingSnapshotRefreshTracker(
   () => usePredictionsStore.getState().sessionEpoch
 );
 
-function hasValidPredictionsScope(
+export function hasValidPredictionsScope(
   accountId: string,
   lockEpoch: number,
   apiUrl: string | null,

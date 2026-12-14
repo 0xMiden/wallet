@@ -205,7 +205,7 @@ export const getMarketDepositStepStates = (
       ? { bridgingState: 'complete', creditingState: 'complete' }
       : { bridgingState: 'active', creditingState: 'pending' };
   }
-  if (transfer.status === 'completed') {
+  if (transfer.status === 'completed' || transfer.status === 'restored') {
     return {
       bridgingState: 'complete',
       creditingState: balanceSynced ? 'complete' : 'active'
