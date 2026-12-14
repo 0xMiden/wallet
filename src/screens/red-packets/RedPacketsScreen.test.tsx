@@ -90,7 +90,7 @@ jest.mock('components/ui/SubPageLayout', () => ({
 }));
 
 jest.mock('app/icons/v2', () => ({
-  Icon: ({ name }: { name: string }) => <span data-icon={name} />,
+  Icon: ({ name, fill }: { name: string; fill?: string }) => <span data-icon={name} data-fill={fill} />,
   IconName: { Add: 'add', Download: 'download' }
 }));
 
@@ -296,6 +296,15 @@ describe('RedPacketsScreen', () => {
 
   it('lists sent & received packets, loads Vault secret for Share, and submits permissionless Reclaim', async () => {
     render(<RedPacketsScreen />);
+
+    expect(screen.getByTestId('create-red-packet-btn').querySelector('[data-icon="add"]')).toHaveAttribute(
+      'data-fill',
+      'currentColor'
+    );
+    expect(screen.getByTestId('claim-red-packet-btn').querySelector('[data-icon="download"]')).toHaveAttribute(
+      'data-fill',
+      'currentColor'
+    );
 
     await waitFor(() => {
       expect(screen.getByTestId('packet-card-pack-sent-1')).toHaveTextContent('5 USDCx');

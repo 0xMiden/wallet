@@ -5,6 +5,16 @@
 - [CHANGE][ci] Publish a CI funds page at /ci-funds/ on GitHub Pages: the balances of the testnet and mainnet CI addresses, derived from the repository secrets by the Pages workflow, and the balance change of each run of the USDCx workflows.
 
 ## 1.19.2 (TBD)
+## 1.19.4 (TBD)
+
+- [FIX][chrome] Speed up warm side-panel reopens by caching the background sidebar home storage read check and painting cached Home with dedicated critical CSS (#2583).
+
+## 1.19.3 (2026-12-14)
+
+- [FIX][all] Keep the active Markets lens pane hidden when switching away from the Markets tab (#2637).
+- [FIX][all] Render Red Packets action button and sheet icons with currentColor so button labels stay centered (#2636).
+
+## 1.19.2 (2026-12-14)
 
 - [FEAT][all] Route Perps and Predictions deposits through the standard transaction progress and confirmation screen until funds credit on Hyperliquid and refresh the wallet balance.
 - [FIX][all] Send wallet feedback through the Miden Support contact form (#2594).

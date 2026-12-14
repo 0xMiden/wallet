@@ -41,7 +41,7 @@ jest.mock('@capacitor/app', () => ({
 }));
 
 jest.mock('app/icons/v2', () => ({
-  Icon: ({ name }: { name: string }) => <span data-icon={name} />,
+  Icon: ({ name, fill }: { name: string; fill?: string }) => <span data-icon={name} data-fill={fill} />,
   IconName: { Send: 'send', Close: 'close' }
 }));
 
@@ -133,7 +133,9 @@ describe('RedPacketClaimPrompt & Pre-Onboarding Sealed Envelope', () => {
     acceptClaimLink(LINK);
     render(<RedPacketClaimPrompt />);
 
-    fireEvent.click(screen.getByTestId('sealed-envelope-dismiss'));
+    const dismissButton = screen.getByTestId('sealed-envelope-dismiss');
+    expect(dismissButton.querySelector('[data-icon="close"]')).toHaveAttribute('data-fill', 'currentColor');
+    fireEvent.click(dismissButton);
     expect(screen.queryByTestId('sealed-envelope-banner')).not.toBeInTheDocument();
     expect(getPendingClaimLink()).toBeNull();
   });
