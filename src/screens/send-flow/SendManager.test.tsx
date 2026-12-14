@@ -1851,62 +1851,73 @@ describe('adding an unknown recipient to contacts', () => {
     expect(screen.getByTestId('sr-canadd')).toHaveTextContent('false');
   });
 
-  it('recomputes contactByKey and allContactsList after SDK WASM readiness so contacts and self-exclusion update', async () => {
+  const withWasmInit = async (addrs: string[], hex: string, fn: (resolve: () => void) => Promise<void>) => {
     const sdk = require('@miden-sdk/miden-sdk/lazy');
     const { _resetCanonicalWalletAccountIdsForTest } = require('lib/miden/sdk/helpers');
-    const bech32 = 'mtst1alice';
-    const selfAlias = 'mtst1selfalias';
-    const canonicalHex = '0x000000000000000000000000000001';
-    const selfHex = '0x000000000000000000000000000002';
-
-    let wasmReady = false;
-    let resolveReady: (() => void) | undefined;
-    const readyPromise = new Promise<void>(resolve => {
-      resolveReady = resolve;
+    let ready = false;
+    let resolve!: () => void;
+    const readyPromise = new Promise<void>(r => {
+      resolve = r;
     });
-    const fromBech32Spy = jest.spyOn(sdk.Address, 'fromBech32').mockImplementation(((address: string) => {
-      if (!wasmReady) throw new Error('WASM not ready');
-      if (address === bech32) return { accountId: () => ({ toString: () => canonicalHex }) };
-      if (address === selfAlias || address === 'me-pk') return { accountId: () => ({ toString: () => selfHex }) };
-      throw new Error(`unexpected bech32: ${address}`);
+    const bech32Spy = jest.spyOn(sdk.Address, 'fromBech32').mockImplementation(((a: string) => {
+      if (!ready) throw new Error('WASM not ready');
+      if (addrs.includes(a)) return { accountId: () => ({ toString: () => hex }) };
+      throw new Error(`unexpected bech32: ${a}`);
     }) as never);
     const readySpy = jest.spyOn(sdk.MidenClient, 'ready').mockImplementation(() => readyPromise);
+    try {
+      _resetCanonicalWalletAccountIdsForTest();
+      await fn(async () => {
+        await act(async () => {
+          ready = true;
+          resolve();
+          await readyPromise;
+        });
+      });
+    } finally {
+      bech32Spy.mockRestore();
+      readySpy.mockRestore();
+      _resetCanonicalWalletAccountIdsForTest();
+    }
+  };
 
+  it('recomputes allContactsList after SDK WASM readiness so owned-account self-exclusion updates', async () => {
+    const selfAlias = 'mtst1selfalias';
     useAllAccountsMock.mockReturnValue([
       { publicKey: 'me-pk', name: 'Me', isPublic: true, type: 'standard' },
       { publicKey: selfAlias, name: 'SelfAlias', isPublic: true, type: 'standard' }
     ]);
-    useFilteredContactsMock.mockReturnValue({ contacts: [{ address: bech32, name: 'Alice' }] });
-    try {
-      _resetCanonicalWalletAccountIdsForTest();
+    await withWasmInit([selfAlias, 'me-pk'], '0x000000000000000000000000000002', async finishWasm => {
       renderFlow();
       expect(JSON.parse(screen.getByTestId('ad-accounts').textContent!)).toEqual(
         expect.arrayContaining([expect.objectContaining({ id: selfAlias, name: 'SelfAlias' })])
       );
-
-      await act(async () => {
-        wasmReady = true;
-        resolveReady!();
-        await readyPromise;
-      });
-
+      await finishWasm();
       await waitFor(() =>
         expect(JSON.parse(screen.getByTestId('ad-accounts').textContent!)).not.toEqual(
           expect.arrayContaining([expect.objectContaining({ id: selfAlias })])
         )
       );
+    });
+  });
 
+  it('recomputes contactByKey after SDK WASM readiness while allContactsList remains unchanged', async () => {
+    const b32 = 'mtst1alice';
+    const alias = 'mtst1alicealias';
+    isValidMidenAddressMock.mockImplementation(addr => addr.startsWith('mtst1'));
+    useAllAccountsMock.mockReturnValue([{ publicKey: 'me-pk', name: 'Me', isPublic: true, type: 'standard' }]);
+    useFilteredContactsMock.mockReturnValue({ contacts: [{ address: b32, name: 'Alice' }] });
+    await withWasmInit([b32, alias], '0x000000000000000000000000000001', async finishWasm => {
+      renderFlow();
       act(() => {
-        fireEvent.change(screen.getByTestId('sr-input'), { target: { value: bech32 } });
+        fireEvent.change(screen.getByTestId('sr-input'), { target: { value: alias } });
       });
-
+      expect(screen.getByTestId('sr-name')).toHaveTextContent('');
+      expect(screen.getByTestId('sr-canadd')).toHaveTextContent('true');
+      await finishWasm();
       await waitFor(() => expect(screen.getByTestId('sr-name')).toHaveTextContent('Alice'));
       expect(screen.getByTestId('sr-canadd')).toHaveTextContent('false');
-    } finally {
-      fromBech32Spy.mockRestore();
-      readySpy.mockRestore();
-      _resetCanonicalWalletAccountIdsForTest();
-    }
+    });
   });
 });
 
