@@ -17,6 +17,7 @@ import { onStorageCleared } from 'lib/storage-cleared';
 import { rewardsEngine } from './engine';
 import { REWARDS_EVIDENCE_ROW_TYPES } from './evidence';
 import {
+  getRewardsHydrateResetEpoch,
   hasActiveRewardsHydrate,
   hydrateRewardsIfIdle,
   invalidateRewardsLifecycle,
@@ -64,20 +65,26 @@ export function RewardsEngineManager(): null {
     let bootstrapReady = false;
     let clearEpoch = 0;
     let needsHydrate = !isMainnetEnvironment();
+    let hydratedResetEpoch: number | null = null;
     let pendingRefresh = false;
     let pendingForceSecondary = false;
     let drainingRefresh = false;
 
+    const needsHydrationCycle = () =>
+      needsHydrate || hydratedResetEpoch !== getRewardsHydrateResetEpoch() || hasActiveRewardsHydrate();
+
     const runHydrateStep = async () => {
       const epoch = clearEpoch;
+      const resetEpoch = getRewardsHydrateResetEpoch();
       await hydrateRewardsIfIdle();
       if (!cancelled && clearEpoch === epoch && isMainnetEnvironment()) {
         needsHydrate = false;
+        hydratedResetEpoch = resetEpoch;
       }
     };
 
     const ensureHydrated = async () => {
-      while (!cancelled && isMainnetEnvironment() && (needsHydrate || hasActiveRewardsHydrate())) {
+      while (!cancelled && isMainnetEnvironment() && needsHydrationCycle()) {
         await runHydrateStep();
       }
     };
@@ -99,7 +106,7 @@ export function RewardsEngineManager(): null {
               }
               break;
             }
-            if (needsHydrate || hasActiveRewardsHydrate()) {
+            if (needsHydrationCycle()) {
               await ensureHydrated();
               continue;
             }
@@ -132,7 +139,7 @@ export function RewardsEngineManager(): null {
         pendingForceSecondary ||= Boolean(options?.forceSecondaryPoll);
         return;
       }
-      if (needsHydrate || hasActiveRewardsHydrate()) {
+      if (needsHydrationCycle()) {
         pendingRefresh = true;
         pendingForceSecondary ||= Boolean(options?.forceSecondaryPoll);
         drainPendingRefresh();

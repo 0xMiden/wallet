@@ -496,4 +496,71 @@ describe('rewards/RewardsEngineManager', () => {
       useRewardsStore.setState({ ...useRewardsStore.getState(), prefs: { ...rewardsStore.DEFAULT_REWARDS_PREFS } });
     }
   });
+
+  it('re-hydrates before refreshing when non-clear invalidateRewardsLifecycle fires during bootstrap, drain, or idle', async () => {
+    const actualStorage = jest.requireActual<typeof frontStorage>('lib/miden/front/storage');
+    jest.mocked(useRewardsStore.getState().hydrate).mockRestore();
+    jest.mocked(useRewardsStore.getState().resetMemory).mockRestore();
+    useRewardsStore.getState().resetMemory();
+
+    const pendingPrefResolvers: Array<(val: unknown) => void> = [];
+    jest.mocked(frontStorage.fetchFromStorage).mockImplementation((key: string) => {
+      if (key === REWARDS_PREFS_STORAGE_KEY) {
+        return new Promise(resolve => {
+          pendingPrefResolvers.push(resolve);
+        });
+      }
+      return Promise.resolve(null);
+    });
+
+    const txObservers: Array<{ next?: (rows: any[]) => void }> = [];
+    jest.mocked(liveQuery).mockImplementation(
+      () =>
+        ({
+          subscribe: (observer: any) => {
+            txObservers.push(observer);
+            return { unsubscribe: jest.fn() };
+          }
+        }) as any
+    );
+
+    try {
+      const { unmount } = render(<RewardsEngineManager />);
+      await waitFor(() => expect(pendingPrefResolvers).toHaveLength(1));
+
+      // 1. Mid-bootstrap full invalidation aborts initial hydrate(); bootstrap must re-hydrate before refresh.
+      rewardsStore.invalidateRewardsLifecycle();
+      pendingPrefResolvers.shift()!({ notificationsEnabled: false });
+      await waitFor(() => expect(pendingPrefResolvers).toHaveLength(1));
+      expect(rewardsEngine.refresh).not.toHaveBeenCalled();
+
+      pendingPrefResolvers.shift()!({ notificationsEnabled: false });
+      await waitFor(() => expect(rewardsEngine.refresh).toHaveBeenCalledTimes(1));
+      expect(useRewardsStore.getState().prefs.notificationsEnabled).toBe(false);
+
+      // 2. Post-bootstrap idle invalidation marks hydration stale for the next refresh.
+      jest.mocked(rewardsEngine.refresh).mockClear();
+      rewardsStore.invalidateRewardsLifecycle();
+      txObservers.forEach(obs => obs.next?.([]));
+      await waitFor(() => expect(pendingPrefResolvers).toHaveLength(1));
+      expect(rewardsEngine.refresh).not.toHaveBeenCalled();
+
+      // 3. Mid-drain invalidation forces another hydrate pass before drainPendingRefresh calls refresh.
+      rewardsStore.invalidateRewardsLifecycle();
+      pendingPrefResolvers.shift()!({ notificationsEnabled: false });
+      await waitFor(() => expect(pendingPrefResolvers).toHaveLength(1));
+      expect(rewardsEngine.refresh).not.toHaveBeenCalled();
+
+      pendingPrefResolvers.shift()!({ notificationsEnabled: false });
+      await waitFor(() => expect(rewardsEngine.refresh).toHaveBeenCalledTimes(1));
+      expect(useRewardsStore.getState().prefs.notificationsEnabled).toBe(false);
+
+      unmount();
+    } finally {
+      jest
+        .mocked(frontStorage.fetchFromStorage)
+        .mockImplementation((...args: [string]) => actualStorage.fetchFromStorage(...args));
+      useRewardsStore.setState({ ...useRewardsStore.getState(), prefs: { ...rewardsStore.DEFAULT_REWARDS_PREFS } });
+    }
+  });
 });

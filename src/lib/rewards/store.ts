@@ -46,12 +46,21 @@ let stateGeneration = 0;
 let snapshotGeneration = 0;
 let archivesGeneration = 0;
 let prefsGeneration = 0;
-let pendingPrefsWrites = 0;
+const pendingPrefsWritesByEpoch = new Map<number, number>();
+const pendingBaselineByEpoch = new Map<number, RewardsPrefs>();
 let activeHydrate: { promise: Promise<void>; generation: number } | null = null;
 let refreshCoordinator: ((options?: { forceSecondaryPoll?: boolean }) => void) | null = null;
 
+function getPendingPrefsWrites(epoch: number): number {
+  return pendingPrefsWritesByEpoch.get(epoch) ?? 0;
+}
+
 export function getRewardsLifecycleGeneration(): number {
   return rewardsLifecycleGeneration;
+}
+
+export function getRewardsHydrateResetEpoch(): number {
+  return hydrateResetEpoch;
 }
 
 export function invalidateRewardsLifecycle(options?: { preserveHydrate?: boolean }): number {
@@ -275,6 +284,7 @@ export const useRewardsStore = create<RewardsStoreState>()(
 
     async hydrate() {
       const currentHydrateGen = ++hydrateGeneration;
+      const startResetEpoch = hydrateResetEpoch;
       const startStateGen = stateGeneration;
       const startSnapshotGen = snapshotGeneration;
       const startArchivesGen = archivesGeneration;
@@ -315,7 +325,9 @@ export const useRewardsStore = create<RewardsStoreState>()(
             (stateGeneration === startStateGen || prev.state?.seasonId === receiptSeasonId)
               ? { receipts: nextReceipts }
               : {}),
-            ...(pendingPrefsWrites === 0 && prefsGeneration === startPrefsGen ? { prefs: nextPrefs } : {}),
+            ...(getPendingPrefsWrites(startResetEpoch) === 0 && prefsGeneration === startPrefsGen
+              ? { prefs: nextPrefs }
+              : {}),
             ...(archivesGeneration === startArchivesGen ? { archives: nextArchives } : {})
           }));
         } catch (err) {
@@ -354,28 +366,56 @@ export const useRewardsStore = create<RewardsStoreState>()(
     },
 
     async setPrefs(patch) {
-      const generation = getRewardsLifecycleGeneration();
-      const isCurrent = () => generation === getRewardsLifecycleGeneration();
+      const resetEpoch = hydrateResetEpoch;
+      const isCurrent = () => resetEpoch === hydrateResetEpoch;
+      const prevCount = getPendingPrefsWrites(resetEpoch);
+      if (prevCount === 0) {
+        pendingBaselineByEpoch.set(resetEpoch, get().prefs);
+      }
+      pendingPrefsWritesByEpoch.set(resetEpoch, prevCount + 1);
       const merged = sanitizeRewardsPrefs({ ...get().prefs, ...patch });
-      pendingPrefsWrites += 1;
       prefsGeneration += 1;
       set({ prefs: merged });
+
+      const rollbackIfPreWriteAborted = () => {
+        if (get().prefs !== merged) return;
+        const baseline = pendingBaselineByEpoch.get(resetEpoch);
+        if (baseline) {
+          set({ prefs: baseline });
+        }
+      };
+
       try {
         await inStorageTurn(BADGE_STORAGE_KEY, async () => {
-          if (!isCurrent() || !(await isStored('vault_check'))) return;
+          if (!isCurrent()) {
+            rollbackIfPreWriteAborted();
+            return;
+          }
+          if (!(await isStored('vault_check'))) return;
           const storedRaw = await fetchFromStorage(REWARDS_PREFS_STORAGE_KEY).catch(() => null);
-          if (!isCurrent()) return;
+          if (!isCurrent()) {
+            rollbackIfPreWriteAborted();
+            return;
+          }
           const next = sanitizeRewardsPrefs({ ...sanitizeRewardsPrefs(storedRaw), ...patch });
           await putToStorage(REWARDS_PREFS_STORAGE_KEY, next);
           if (isCurrent()) {
+            pendingBaselineByEpoch.set(resetEpoch, next);
             prefsGeneration += 1;
             set({ prefs: next });
           }
         });
       } catch (err) {
         if (isCurrent()) set({ lastError: err instanceof Error ? err.message : String(err) });
+        else rollbackIfPreWriteAborted();
       } finally {
-        pendingPrefsWrites = Math.max(0, pendingPrefsWrites - 1);
+        const remaining = getPendingPrefsWrites(resetEpoch) - 1;
+        if (remaining > 0) {
+          pendingPrefsWritesByEpoch.set(resetEpoch, remaining);
+        } else {
+          pendingPrefsWritesByEpoch.delete(resetEpoch);
+          pendingBaselineByEpoch.delete(resetEpoch);
+        }
       }
     },
 

@@ -654,4 +654,144 @@ describe('rewards/store', () => {
       adoptEndpointState({ override: prevEndpointState.override, feeFaucetId: prevEndpointState.feeFaucetId });
     }
   });
+
+  it('preserves setPrefs across preserveHydrate invalidation and isolates pendingPrefsWrites and baseline rollback across reset epochs', async () => {
+    useRewardsStore.getState().resetMemory();
+
+    try {
+      // 1. preserveHydrate invalidation does not abort in-flight setPrefs storage persistence.
+      let resolvePreservedTurn!: () => void;
+      jest.mocked(inStorageTurn).mockImplementationOnce(async (_k, op) => {
+        await new Promise<void>(resolve => {
+          resolvePreservedTurn = resolve;
+        });
+        return op();
+      });
+      jest.mocked(fetchFromStorage).mockResolvedValueOnce({ notificationsEnabled: true });
+      jest.mocked(putToStorage).mockClear();
+      const preservedWrite = useRewardsStore.getState().setPrefs({ notificationsEnabled: false });
+      await Promise.resolve();
+      invalidateRewardsLifecycle({ preserveHydrate: true });
+      resolvePreservedTurn();
+      await preservedWrite;
+      expect(putToStorage).toHaveBeenCalledWith(REWARDS_PREFS_STORAGE_KEY, { notificationsEnabled: false });
+      expect(useRewardsStore.getState().prefs.notificationsEnabled).toBe(false);
+
+      // 2. Old-epoch setPrefs aborted across reset does not block new-epoch hydrate() or underflow new-epoch setPrefs().
+      useRewardsStore.getState().resetMemory();
+      useRewardsStore.setState({ prefs: { notificationsEnabled: true, lastViewedAt: 10 } });
+      const turnResolvers: Array<() => void> = [];
+      jest.mocked(inStorageTurn).mockImplementation(async (_k, op) => {
+        await new Promise<void>(resolve => {
+          turnResolvers.push(resolve);
+        });
+        return op();
+      });
+      jest.mocked(putToStorage).mockClear();
+
+      const writeA = useRewardsStore.getState().setPrefs({ notificationsEnabled: false });
+      const writeB = useRewardsStore.getState().setPrefs({ lastViewedAt: 99 });
+      expect(turnResolvers).toHaveLength(2);
+
+      invalidateRewardsLifecycle();
+
+      jest.mocked(fetchFromStorage).mockImplementation(async (key: string) => {
+        if (key === REWARDS_PREFS_STORAGE_KEY) return { notificationsEnabled: false, lastViewedAt: 55 };
+        return null;
+      });
+      await useRewardsStore.getState().hydrate();
+      expect(useRewardsStore.getState().prefs).toEqual({ notificationsEnabled: false, lastViewedAt: 55 });
+
+      const writeNewEpoch = useRewardsStore.getState().setPrefs({ notificationsEnabled: true });
+      expect(turnResolvers).toHaveLength(3);
+      turnResolvers[0]!();
+      turnResolvers[1]!();
+      await Promise.all([writeA, writeB]);
+      expect(putToStorage).not.toHaveBeenCalled();
+      expect(useRewardsStore.getState().prefs).toEqual({ notificationsEnabled: true, lastViewedAt: 55 });
+
+      let resolveNewHydratePrefs!: (val: unknown) => void;
+      jest.mocked(fetchFromStorage).mockImplementation(async (key: string) => {
+        if (key === REWARDS_PREFS_STORAGE_KEY) {
+          return await new Promise(resolve => {
+            resolveNewHydratePrefs = resolve;
+          });
+        }
+        return null;
+      });
+      const newHydratePromise = useRewardsStore.getState().hydrate();
+      await Promise.resolve();
+      resolveNewHydratePrefs({ notificationsEnabled: false, lastViewedAt: 1 });
+      await newHydratePromise;
+      expect(useRewardsStore.getState().prefs).toEqual({ notificationsEnabled: true, lastViewedAt: 55 });
+
+      jest.mocked(fetchFromStorage).mockResolvedValue({ notificationsEnabled: false, lastViewedAt: 55 });
+      turnResolvers[2]!();
+      await writeNewEpoch;
+      expect(putToStorage).toHaveBeenCalledWith(REWARDS_PREFS_STORAGE_KEY, {
+        notificationsEnabled: true,
+        lastViewedAt: 55
+      });
+
+      // 3. Overlapping setPrefs calls aborted pre-write without resetMemory() roll back to pre-first-call baseline.
+      useRewardsStore.getState().resetMemory();
+      useRewardsStore.setState({ prefs: { notificationsEnabled: true, lastViewedAt: 10 } });
+      const abortResolvers: Array<() => void> = [];
+      jest.mocked(inStorageTurn).mockImplementation(async (_k, op) => {
+        await new Promise<void>(resolve => {
+          abortResolvers.push(resolve);
+        });
+        return op();
+      });
+      const overlapA = useRewardsStore.getState().setPrefs({ notificationsEnabled: false });
+      const overlapB = useRewardsStore.getState().setPrefs({ lastViewedAt: 77 });
+      expect(abortResolvers).toHaveLength(2);
+      invalidateRewardsLifecycle();
+      abortResolvers[0]!();
+      abortResolvers[1]!();
+      await Promise.all([overlapA, overlapB]);
+      expect(useRewardsStore.getState().prefs).toEqual({ notificationsEnabled: true, lastViewedAt: 10 });
+
+      // Pre-write abort via rejected inStorageTurn also rolls back to baseline without recording lastError.
+      let rejectTurn!: (err: Error) => void;
+      jest.mocked(inStorageTurn).mockImplementationOnce(
+        () =>
+          new Promise<void>((_resolve, reject) => {
+            rejectTurn = reject;
+          })
+      );
+      const rejectedAborted = useRewardsStore.getState().setPrefs({ notificationsEnabled: false });
+      invalidateRewardsLifecycle();
+      rejectTurn(new Error('lock aborted'));
+      await rejectedAborted;
+      expect(useRewardsStore.getState().prefs).toEqual({ notificationsEnabled: true, lastViewedAt: 10 });
+      expect(useRewardsStore.getState().lastError).toBeNull();
+
+      // 4. First write committing advances the epoch rollback baseline even when queued writes keep the epoch open.
+      useRewardsStore.getState().resetMemory();
+      useRewardsStore.setState({ prefs: { notificationsEnabled: true, lastViewedAt: 10 } });
+      const seqResolvers: Array<() => void> = [];
+      jest.mocked(inStorageTurn).mockImplementation(async (_k, op) => {
+        await new Promise<void>(resolve => {
+          seqResolvers.push(resolve);
+        });
+        return op();
+      });
+      jest.mocked(fetchFromStorage).mockResolvedValue({ notificationsEnabled: true, lastViewedAt: 10 });
+      const firstCommit = useRewardsStore.getState().setPrefs({ notificationsEnabled: false });
+      const secondQueued = useRewardsStore.getState().setPrefs({ lastViewedAt: 88 });
+      expect(seqResolvers).toHaveLength(2);
+      seqResolvers[0]!();
+      await firstCommit;
+      const thirdAborted = useRewardsStore.getState().setPrefs({ lastViewedAt: 99 });
+      expect(seqResolvers).toHaveLength(3);
+      invalidateRewardsLifecycle();
+      seqResolvers[1]!();
+      seqResolvers[2]!();
+      await Promise.all([secondQueued, thirdAborted]);
+      expect(useRewardsStore.getState().prefs).toEqual({ notificationsEnabled: false, lastViewedAt: 10 });
+    } finally {
+      jest.mocked(inStorageTurn).mockImplementation(async (_k, op) => op());
+    }
+  });
 });
