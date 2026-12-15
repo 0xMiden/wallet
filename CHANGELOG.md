@@ -2,6 +2,7 @@
 
 ## 1.19.5 (TBD)
 
+- [CHANGE][ci] Reduce E2E runner spend by gating PR iOS simulator runs to native/iOS changes, reusing recent exact-SHA green runs in Release E2E, sharing `ios-e2e-app-v3` simulator build caches across iOS workflows, and moving public-testnet Chrome suites onto `ubuntu-latest`.
 - [FIX][all] Keep the Unlock button stationary when an incorrect password message is shown.
 - [FEAT][all] Show the number of previous sends and a "Last sent" badge on Send's recent recipients.
 - [FIX][all] Show the Earn deposit's quoted credit, minimum and route fee on the review, and refuse a deposit that the market would credit below that minimum (#1350).

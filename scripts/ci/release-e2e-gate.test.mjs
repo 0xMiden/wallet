@@ -789,3 +789,224 @@ test('runReleaseE2eGate classifies pre-invocation dispatch deadline expiration w
   assert.equal(result.failures[0]?.detail, 'gate deadline expired before dispatch');
   assert.equal(warnings.some(w => w.includes('could not dispatch')), false);
 });
+
+test('runReleaseE2eGate reuses recent green bot-dispatched and cronOwned schedule runs on the exact SHA', async () => {
+  const repo = '0xMiden/wallet';
+  const nowMs = Date.UTC(2026, 11, 15, 12, 0, 0);
+  const freshUpdatedAt = new Date(nowMs - 2 * 60 * 60_000).toISOString();
+  const staleUpdatedAt = new Date(nowMs - 26 * 60 * 60_000).toISOString();
+  const dispatched = [];
+
+  const result = await runReleaseE2eGate({
+    repo,
+    ref: 'main',
+    event: 'workflow_dispatch',
+    request: 'release-e2e reuse-1',
+    suites: [
+      { file: 'e2e-dapp.yml', inputs: { network: 'testnet' } },
+      { file: 'e2e-stress.yml', inputs: {}, cronOwned: true },
+      { file: 'e2e-bridge.yml', inputs: {} },
+      { file: 'e2e-blockchain.yml', inputs: { network: 'testnet' } },
+      { file: 'e2e-upgrade.yml', inputs: {} },
+      { file: 'e2e-live-push.yml', inputs: {}, trustedReleaseRefOnly: true }
+    ],
+    nowWall: () => nowMs,
+    gh: async args => {
+      if (args[1] === `repos/${repo}/commits/main`) return { stdout: TARGET_SHA };
+      if (args[1] === `repos/${repo}/git/ref/tags/main`) throw new Error('HTTP 404');
+      if (args[0] === 'api' && args[1]?.includes('/runs?')) {
+        if (args[1].includes('e2e-dapp.yml')) {
+          return {
+            stdout: JSON.stringify({
+              workflow_runs: [
+                {
+                  id: 901,
+                  status: 'completed',
+                  conclusion: 'success',
+                  event: 'workflow_dispatch',
+                  head_branch: 'main',
+                  head_sha: TARGET_SHA,
+                  actor: { login: 'github-actions[bot]' },
+                  triggering_actor: { login: 'github-actions[bot]' },
+                  updated_at: freshUpdatedAt,
+                  html_url: 'https://github.com/0xMiden/wallet/actions/runs/901'
+                }
+              ]
+            })
+          };
+        }
+        if (args[1].includes('e2e-stress.yml')) {
+          return {
+            stdout: JSON.stringify({
+              workflow_runs: [
+                {
+                  id: 902,
+                  status: 'completed',
+                  conclusion: 'success',
+                  event: 'schedule',
+                  head_branch: 'main',
+                  head_sha: TARGET_SHA,
+                  updated_at: freshUpdatedAt
+                }
+              ]
+            })
+          };
+        }
+        if (args[1].includes('e2e-bridge.yml')) {
+          return {
+            stdout: JSON.stringify({
+              workflow_runs: [
+                {
+                  id: 903,
+                  status: 'completed',
+                  conclusion: 'success',
+                  event: 'workflow_dispatch',
+                  head_branch: 'main',
+                  head_sha: TARGET_SHA,
+                  actor: { login: 'human-dev' },
+                  updated_at: freshUpdatedAt
+                },
+                {
+                  id: 904,
+                  status: 'completed',
+                  conclusion: 'success',
+                  event: 'schedule',
+                  head_branch: 'main',
+                  head_sha: TARGET_SHA,
+                  updated_at: freshUpdatedAt
+                },
+                {
+                  id: 905,
+                  status: 'completed',
+                  conclusion: 'success',
+                  event: 'workflow_dispatch',
+                  head_branch: 'main',
+                  head_sha: TARGET_SHA,
+                  actor: { login: 'github-actions[bot]' },
+                  updated_at: staleUpdatedAt
+                }
+              ]
+            })
+          };
+        }
+        if (args[1].includes('e2e-blockchain.yml')) {
+          return {
+            stdout: JSON.stringify({
+              workflow_runs: [
+                {
+                  id: 906,
+                  status: 'completed',
+                  conclusion: 'success',
+                  event: 'workflow_dispatch',
+                  head_branch: 'next',
+                  head_sha: TARGET_SHA,
+                  actor: { login: 'github-actions[bot]' },
+                  updated_at: freshUpdatedAt
+                }
+              ]
+            })
+          };
+        }
+        if (args[1].includes('e2e-upgrade.yml')) {
+          throw new Error('HTTP 502 Bad Gateway');
+        }
+        if (args[1].includes('e2e-live-push.yml')) {
+          return {
+            stdout: JSON.stringify({
+              workflow_runs: [
+                {
+                  id: 907,
+                  status: 'completed',
+                  conclusion: 'success',
+                  event: 'workflow_dispatch',
+                  head_branch: 'main',
+                  head_sha: OTHER_SHA,
+                  display_title: `Live Android push ${TARGET_SHA}`,
+                  actor: { login: 'github-actions[bot]' },
+                  updated_at: freshUpdatedAt
+                }
+              ]
+            })
+          };
+        }
+      }
+      if (args[0] === 'api' && args[1]?.endsWith('/dispatches')) {
+        const wf = args[1].split('/workflows/')[1].split('/')[0];
+        dispatched.push(wf);
+        const runId = 1000 + dispatched.length;
+        return { stdout: JSON.stringify({ workflow_run_id: runId }) };
+      }
+      if (args[0] === 'run' && args[1] === 'view') {
+        return { stdout: JSON.stringify({ status: 'completed', conclusion: 'success', headSha: TARGET_SHA }) };
+      }
+      throw new Error(`unexpected command ${args.join(' ')}`);
+    },
+    log: () => {},
+    warn: () => {},
+    dispatchDelayMs: 0,
+    pollIntervalMs: 1
+  });
+
+  assert.equal(result.passed, true);
+  assert.deepEqual(dispatched, ['e2e-bridge.yml', 'e2e-blockchain.yml', 'e2e-upgrade.yml', 'nightly-e2e.yml']);
+  assert.match(
+    result.summary,
+    /\| \[e2e-dapp\.yml\]\(https:\/\/github\.com\/0xMiden\/wallet\/actions\/runs\/901\) \| `123456789` \| reused \(success\) \|/
+  );
+  assert.match(
+    result.summary,
+    /\| \[e2e-stress\.yml\]\(https:\/\/github\.com\/0xMiden\/wallet\/actions\/runs\/902\) \| `123456789` \| reused \(success\) \|/
+  );
+  assert.match(
+    result.summary,
+    /\| \[e2e-live-push\.yml\]\(https:\/\/github\.com\/0xMiden\/wallet\/actions\/runs\/907\) \| `123456789` \| reused \(success\) \|/
+  );
+  assert.match(result.summary, /\| \[e2e-bridge\.yml\].*\| success \|/);
+});
+
+test('runReleaseE2eGate never reuses runs when forceRerun is true or on schedule', async () => {
+  const repo = '0xMiden/wallet';
+  for (const scenario of [
+    {
+      event: 'workflow_dispatch',
+      forceRerun: true,
+      request: 'release-e2e force-1',
+      expected: ['e2e-dapp.yml', 'nightly-e2e.yml']
+    },
+    { event: 'schedule', forceRerun: false, request: '', expected: ['e2e-dapp.yml'] }
+  ]) {
+    let runLookups = 0;
+    const dispatched = [];
+    const result = await runReleaseE2eGate({
+      repo,
+      ref: 'main',
+      event: scenario.event,
+      request: scenario.request,
+      forceRerun: scenario.forceRerun,
+      suites: [{ file: 'e2e-dapp.yml', inputs: { network: 'testnet' } }],
+      gh: async args => {
+        if (args[1] === `repos/${repo}/commits/main`) return { stdout: TARGET_SHA };
+        if (args[1] === `repos/${repo}/git/ref/tags/main`) throw new Error('HTTP 404');
+        if (args[0] === 'api' && args[1]?.includes('/runs?')) {
+          runLookups += 1;
+          return { stdout: JSON.stringify({ workflow_runs: [] }) };
+        }
+        if (args[0] === 'api' && args[1]?.endsWith('/dispatches')) {
+          dispatched.push(args[1].split('/workflows/')[1].split('/')[0]);
+          return { stdout: JSON.stringify({ workflow_run_id: 2000 + dispatched.length }) };
+        }
+        if (args[0] === 'run' && args[1] === 'view') {
+          return { stdout: JSON.stringify({ status: 'completed', conclusion: 'success', headSha: TARGET_SHA }) };
+        }
+        throw new Error(`unexpected command ${args.join(' ')}`);
+      },
+      log: () => {},
+      warn: () => {},
+      dispatchDelayMs: 0,
+      pollIntervalMs: 1
+    });
+    assert.equal(result.passed, true);
+    assert.equal(runLookups, 0);
+    assert.deepEqual(dispatched, scenario.expected);
+  }
+});

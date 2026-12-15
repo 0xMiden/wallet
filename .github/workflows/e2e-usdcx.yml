@@ -40,12 +40,12 @@ concurrency:
 jobs:
   chrome-usdcx-arc:
     name: USDCx E2E (Chrome, Arc Testnet)
-    runs-on: warp-ubuntu-latest-x64-8x
+    runs-on: ubuntu-latest
     # The suites' own budgets come to 160 min: usdcx-in 30, usdcx-burn two tests of 35 and usdcx 60
     # (playwright.usdcx.config.ts). Each suite's preflight and build add about 5, and a cold setup about 30 (the CLI
     # compile, the Playwright browsers' 12 and apt's 6), so 205, rounded up to 210. A dispatch may first build a linked
-    # web-sdk PR from source, and its CLI cold, on this runner (30 more).
-    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 240 || 210 }}
+    # web-sdk PR from source, and its CLI cold, on this runner (45 more on ubuntu-latest).
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 255 || 210 }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -205,12 +205,9 @@ jobs:
     name: USDCx E2E (Chrome, Base, Arbitrum and Ethereum Sepolia)
     needs: chrome-usdcx-arc
     if: ${{ !cancelled() }}
-    runs-on: warp-ubuntu-latest-x64-8x
-    # usdcx-in-l2 three tests of 55 (25 of each wait on Circle's attestation, which can fall back to source finality)
-    # and usdcx-burn-l2 three of 38 come to 279; with two preflights and builds (10) and a cold setup (30), 319, rounded
-    # up to 325. A dispatch's from-source builds add 30, to 355, inside the 360 minutes this repository allows any E2E
-    # USDCx job.
-    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 355 || 325 }}
+    runs-on: ubuntu-latest
+    # Base ceiling 315 plus 45 minutes of dispatch linked-PR build headroom stays within the 360-minute cap.
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 360 || 315 }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 

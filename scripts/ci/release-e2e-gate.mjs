@@ -43,6 +43,7 @@ const DEFAULT_GH_TIMEOUT_MS = 30_000;
 const DEFAULT_DISPATCH_DELAY_MS = 250;
 const DEFAULT_POLL_INTERVAL_MS = 60_000;
 const DEFAULT_WAIT_TIMEOUT_MS = 345 * 60_000;
+const DEFAULT_REUSE_MAX_AGE_MS = 24 * 60 * 60_000;
 const DISPATCH_DEADLINE_ERROR = 'gate deadline expired before dispatch';
 const RELEASE_TAG = /^v\d+\.\d+\.\d+(?:-rc\.\d+)?$/;
 
@@ -117,7 +118,7 @@ function classifyEntry(entry, targetSha) {
       url: entry.run.url || null
     };
   }
-  return { kind: 'passed', label: 'success', hint: '' };
+  return { kind: 'passed', label: entry.reused ? 'reused (success)' : 'success', hint: '' };
 }
 
 export function evaluateResults(entries, targetSha) {
@@ -185,6 +186,67 @@ export function createDefaultGhRunner({ token, timeoutMs = DEFAULT_GH_TIMEOUT_MS
 
 const defaultSleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
+export async function findReusableGreenRun({
+  runGh,
+  repo,
+  ref,
+  entry,
+  targetSha,
+  serverUrl,
+  nowWall,
+  reuseMaxAgeMs,
+  usedRunIds
+}) {
+  const query = entry.trustedReleaseRefOnly
+    ? `repos/${repo}/actions/workflows/${entry.file}/runs?branch=main&status=success&per_page=20`
+    : `repos/${repo}/actions/workflows/${entry.file}/runs?head_sha=${targetSha}&status=success&per_page=20`;
+  try {
+    const { stdout } = await runGh(['api', query]);
+    const runs = JSON.parse(stdout || '{}')?.workflow_runs;
+    if (!Array.isArray(runs)) return null;
+
+    const cutoffMs = nowWall() - reuseMaxAgeMs;
+    for (const run of runs) {
+      if (!run || !Number.isSafeInteger(run.id) || run.id <= 0) continue;
+      if (usedRunIds?.has(run.id)) continue;
+      if (run.status !== 'completed' || run.conclusion !== 'success') continue;
+      if (ref !== 'next' && run.head_branch === 'next') continue;
+      if (entry.file === 'e2e-blockchain.yml' && run.head_branch === 'next') continue;
+
+      const isBotDispatch =
+        run.event === 'workflow_dispatch' &&
+        run.actor?.login === 'github-actions[bot]' &&
+        (!run.triggering_actor?.login || run.triggering_actor.login === 'github-actions[bot]');
+      const isScheduledCronOwned = Boolean(entry.cronOwned) && run.event === 'schedule';
+      if (!isBotDispatch && !isScheduledCronOwned) continue;
+
+      const testedSha = entry.trustedReleaseRefOnly
+        ? (run.head_branch === 'main' &&
+            /^Live Android push ([a-f0-9]{40})$/.exec(run.display_title || run.name || '')?.[1]) ||
+          ''
+        : typeof run.head_sha === 'string'
+          ? run.head_sha
+          : '';
+      if (testedSha !== targetSha) continue;
+
+      const updatedAtMs = Date.parse(run.updated_at || run.run_started_at || run.created_at || '');
+      if (!Number.isFinite(updatedAtMs) || updatedAtMs < cutoffMs) continue;
+
+      return {
+        databaseId: run.id,
+        status: 'completed',
+        conclusion: 'success',
+        headSha: typeof run.head_sha === 'string' ? run.head_sha : targetSha,
+        testedSha: targetSha,
+        url: run.html_url || `${serverUrl}/${repo}/actions/runs/${run.id}`
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export async function runReleaseE2eGate({
   repo,
   ref,
@@ -195,6 +257,9 @@ export async function runReleaseE2eGate({
   gh,
   sleep = defaultSleep,
   now = () => performance.now(),
+  nowWall = () => Date.now(),
+  forceRerun = false,
+  reuseMaxAgeMs = DEFAULT_REUSE_MAX_AGE_MS,
   log = message => console.log(message),
   warn = message => console.error(message),
   dispatchDelayMs = DEFAULT_DISPATCH_DELAY_MS,
@@ -248,18 +313,42 @@ export async function runReleaseE2eGate({
   const entries = plan.map(item => ({
     file: item.file,
     trustedReleaseRefOnly: item.trustedReleaseRefOnly,
+    cronOwned: Boolean(item.cronOwned),
     inputs: item.trustedReleaseRefOnly ? { source_ref: ref, source_sha: targetSha } : (item.inputs ?? {}),
     skippedReason: item.skippedReason ?? null,
     error: null,
     run: null,
+    reused: false,
     shaMismatch: false
   }));
 
+  const usedRunIds = new Set();
   for (const entry of entries) {
     if (entry.skippedReason) continue;
     if (remainingMs() === 0) {
       entry.error = DISPATCH_DEADLINE_ERROR;
       continue;
+    }
+
+    if (event !== 'schedule' && !forceRerun && reuseMaxAgeMs > 0) {
+      const reusable = await findReusableGreenRun({
+        runGh,
+        repo,
+        ref,
+        entry,
+        targetSha,
+        serverUrl,
+        nowWall,
+        reuseMaxAgeMs,
+        usedRunIds
+      });
+      if (reusable) {
+        usedRunIds.add(reusable.databaseId);
+        entry.reused = true;
+        entry.run = reusable;
+        log(`Reusing green ${entry.file} run for ${ref} (${targetSha.slice(0, 9)}): ${entry.run.url}`);
+        continue;
+      }
     }
 
     const args = [
@@ -284,6 +373,7 @@ export async function runReleaseE2eGate({
       if (entries.some(other => other.run?.databaseId === id)) {
         throw new Error(`workflow dispatch returned duplicate run ID ${id}`);
       }
+      usedRunIds.add(id);
       entry.run = { databaseId: id, status: 'unknown', url: `${serverUrl}/${repo}/actions/runs/${id}` };
       log(`Dispatched ${entry.file} on ${ref} (${targetSha.slice(0, 9)}): ${entry.run.url}`);
     } catch (error) {
@@ -391,6 +481,7 @@ async function main() {
   const ref = process.env.REF;
   const event = process.env.EVENT;
   const request = process.env.REQUEST || '';
+  const forceRerun = process.env.FORCE_RERUN === 'true';
   const serverUrl = process.env.GITHUB_SERVER_URL || 'https://github.com';
   const summaryPath = process.env.GITHUB_STEP_SUMMARY;
 
@@ -400,6 +491,7 @@ async function main() {
     ref,
     event,
     request,
+    forceRerun,
     serverUrl,
     gh
   });

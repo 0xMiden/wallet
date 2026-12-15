@@ -206,8 +206,16 @@ describe('the mobile legs of the dApp E2E workflow', () => {
     expect(workflow).toMatch(
       /surface:\n\s+description: Which surfaces run\n\s+type: choice\n\s+options: \[all, extension, mobile\]\n\s+default: all/
     );
+    const iosBuild = jobBlock('dapp-e2e-ios-build');
     expect(jobBlock('dapp-e2e')).toMatch(/if: \$\{\{ inputs\.surface != 'mobile' \}\}/);
-    expect([ios, android].filter(job => !/if: \$\{\{ inputs\.surface != 'extension' \}\}/.test(job))).toEqual([]);
+    expect(iosBuild).toMatch(
+      /if: \$\{\{ inputs\.surface != 'extension' && \(github\.ref == 'refs\/heads\/main' \|\| github\.ref == 'refs\/heads\/next' \|\| startsWith\(github\.ref, 'refs\/tags\/'\)\) \}\}/
+    );
+    expect(ios).toMatch(/needs: dapp-e2e-ios-build/);
+    expect(ios).toMatch(
+      /if: \$\{\{ always\(\) && !cancelled\(\) && \(needs\.dapp-e2e-ios-build\.result == 'success' \|\| needs\.dapp-e2e-ios-build\.result == 'skipped'\) && inputs\.surface != 'extension' \}\}/
+    );
+    expect(android).toMatch(/if: \$\{\{ inputs\.surface != 'extension' \}\}/);
   });
 
   it('bounds each mobile run step around the journey timeout and still renders, uploads and judges after it', () => {
@@ -519,6 +527,11 @@ describe('the mobile legs of the dApp E2E workflow', () => {
   it('never reuses an app build across a run that injected a linked PR', () => {
     const notInjected =
       "if: steps.inject-web-sdk.outputs.patched != 'true' && steps.inject-guardian.outputs.patched != 'true'";
+    const iosBuild = jobBlock('dapp-e2e-ios-build');
+    expect(iosBuild).toContain(`id: app-key\n        ${notInjected}`);
+    expect(iosBuild).toContain(
+      "- name: Restore the app build\n        id: app-cache\n        if: steps.app-key.outputs.key != ''"
+    );
     expect(ios).toContain(`id: app-key\n        ${notInjected}`);
     expect(android).toContain(`id: apk-key\n        ${notInjected}`);
     expect(ios).toContain(
@@ -540,6 +553,7 @@ describe('the mobile legs of the dApp E2E workflow', () => {
   // Without the fixture the wallet's access gate blocks onboarding, so no cell runs.
   it.each([
     ['dapp-e2e', 'yarn test:e2e:blockchain:build'],
+    ['dapp-e2e-ios-build', 'yarn test:e2e:mobile:build'],
     ['dapp-e2e-ios', 'yarn test:e2e:mobile:build'],
     ['dapp-e2e-android', 'yarn test:e2e:android:build']
   ])('starts the eligibility fixture before %s builds the wallet', (job, build) => {

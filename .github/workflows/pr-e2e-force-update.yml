@@ -37,6 +37,51 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  select-surfaces:
+    name: Select PR iOS E2E
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    outputs:
+      run_ios: ${{ steps.select.outputs.run_ios }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: github.event_name == 'pull_request'
+        with:
+          sparse-checkout: scripts/ci/select-ios-pr-e2e.mjs
+          sparse-checkout-cone-mode: false
+
+      - name: Decide whether iOS E2E is needed
+        id: select
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        with:
+          script: |
+            if (context.eventName !== 'pull_request') {
+              core.setOutput('run_ios', 'true');
+              core.info(`Event ${context.eventName} always runs iOS E2E.`);
+              return;
+            }
+            const { execFileSync } = require('node:child_process');
+            const rawFiles = await github.paginate(github.rest.pulls.listFiles, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: context.issue.number,
+              per_page: 100
+            });
+            if (rawFiles.length >= 3000) {
+              core.setOutput('run_ios', 'true');
+              core.info('PR file list reached 3000-file pagination cap; running iOS E2E safely.');
+              return;
+            }
+            const files = rawFiles.map(({ filename, patch }) => ({ filename, patch }));
+            const decision = execFileSync(
+              'node',
+              ['scripts/ci/select-ios-pr-e2e.mjs', 'force-update'],
+              { input: JSON.stringify(files), encoding: 'utf8' }
+            ).trim();
+            const runIos = decision === 'true' ? 'true' : 'false';
+            core.setOutput('run_ios', runIos);
+            core.info(`force-update-ios selection (${files.length} changed files): run_ios=${runIos}`);
+
   force-update-chrome:
     name: Force Update E2E (Chrome)
     runs-on: ubuntu-latest
@@ -192,6 +237,8 @@ jobs:
 
   force-update-ios:
     name: Force Update E2E (iOS)
+    needs: select-surfaces
+    if: ${{ needs.select-surfaces.outputs.run_ios == 'true' }}
     runs-on: macos-26-xlarge
     timeout-minutes: 90
     env:
@@ -287,13 +334,38 @@ jobs:
           ensure_bootable "$UDID_B"
           xcrun simctl list devices | grep -E "$UDID_A|$UDID_B" || true
 
+      - name: Key the app build
+        id: app-key
+        if: steps.inject-web-sdk.outputs.patched != 'true' && steps.inject-guardian.outputs.patched != 'true'
+        run: |
+          tree=$(git ls-tree HEAD | awk -F '\t' '$2 !~ /^(playwright|docs|test|tasks|plans|skills|screenshots|store-listing|\.github|\.claude|\.agents)$/ && $2 !~ /\.md$/' | git hash-object --stdin)
+          xcode=$(xcodebuild -version | git hash-object --stdin)
+          envhash=$(node scripts/ci/ios-e2e-app-env-hash.mjs)
+          echo "key=ios-e2e-app-v3-${E2E_NETWORK:-testnet}-${envhash}-${tree:0:16}-${xcode:0:12}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the app build
+        id: app-cache
+        if: steps.app-key.outputs.key != ''
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ios/App/build/Build/Products/Debug-iphonesimulator/App.app
+          key: ${{ steps.app-key.outputs.key }}
+
       - name: Build iOS app
+        if: steps.app-cache.outputs.cache-hit != 'true'
         run: |
           yarn test:e2e:mobile:build || {
             echo "::warning::iOS build failed; clearing SwiftPM cache and retrying once"
             rm -rf "$HOME/Library/Caches/org.swift.swiftpm" ios/App/build
             yarn test:e2e:mobile:build
           }
+
+      - name: Save the app build
+        if: steps.app-key.outputs.key != '' && steps.app-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ios/App/build/Build/Products/Debug-iphonesimulator/App.app
+          key: ${{ steps.app-key.outputs.key }}
 
       - name: Run iOS force-update E2E
         run: yarn playwright test --config playwright.ios.force-update.config.ts --retries=2

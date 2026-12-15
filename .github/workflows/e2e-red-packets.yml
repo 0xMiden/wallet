@@ -50,10 +50,55 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  select-surfaces:
+    name: Select PR iOS E2E
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    outputs:
+      run_ios: ${{ steps.select.outputs.run_ios }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: github.event_name == 'pull_request'
+        with:
+          sparse-checkout: scripts/ci/select-ios-pr-e2e.mjs
+          sparse-checkout-cone-mode: false
+
+      - name: Decide whether iOS E2E is needed
+        id: select
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        with:
+          script: |
+            if (context.eventName !== 'pull_request') {
+              core.setOutput('run_ios', 'true');
+              core.info(`Event ${context.eventName} always runs iOS E2E.`);
+              return;
+            }
+            const { execFileSync } = require('node:child_process');
+            const rawFiles = await github.paginate(github.rest.pulls.listFiles, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: context.issue.number,
+              per_page: 100
+            });
+            if (rawFiles.length >= 3000) {
+              core.setOutput('run_ios', 'true');
+              core.info('PR file list reached 3000-file pagination cap; running iOS E2E safely.');
+              return;
+            }
+            const files = rawFiles.map(({ filename, patch }) => ({ filename, patch }));
+            const decision = execFileSync(
+              'node',
+              ['scripts/ci/select-ios-pr-e2e.mjs', 'red-packets'],
+              { input: JSON.stringify(files), encoding: 'utf8' }
+            ).trim();
+            const runIos = decision === 'true' ? 'true' : 'false';
+            core.setOutput('run_ios', runIos);
+            core.info(`red-packets ios-e2e selection (${files.length} changed files): run_ios=${runIos}`);
+
   chrome-testnet-e2e:
     name: Chrome Testnet Red Packets E2E
-    runs-on: warp-ubuntu-latest-x64-8x
-    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 90 || 60 }}
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 105 || 60 }}
     env:
       E2E_NETWORK: ${{ inputs.network || 'testnet' }}
     steps:
@@ -201,6 +246,8 @@ jobs:
 
   ios-e2e:
     name: iOS + iMessage Red Packets E2E
+    needs: select-surfaces
+    if: ${{ needs.select-surfaces.outputs.run_ios == 'true' }}
     runs-on: macos-26-xlarge
     timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 135 || 60 }}
     steps:
@@ -386,7 +433,7 @@ jobs:
   stitch-demo-mp4:
     name: Stitch Unified All-Platforms Demo MP4
     needs: [chrome-testnet-e2e, desktop-e2e, ios-e2e, android-e2e]
-    if: github.event_name == 'pull_request' || inputs.record_demo_mp4 == true
+    if: ${{ success() && needs.ios-e2e.result == 'success' && (github.event_name == 'pull_request' || inputs.record_demo_mp4 == true) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
