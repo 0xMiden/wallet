@@ -48,8 +48,12 @@ The service contains the config parse, the router, CORS, the error bodies, the r
 | `src/http.ts` | Responses, body read with the 64 KiB cap, CORS |
 | `src/errors.ts` | `ApiError` and its helpers |
 | `src/types.ts` | `Env`, `RequestContext`, `ErrorCode` and the wire shapes |
-| `src/admin/gate.ts` | The `/admin` router: the token check, the write check, the static files and the dashboard routes |
+| `src/admin/gate.ts` | The `/admin` router: the sign-in check of the provider, the write check, the static files and the dashboard routes |
 | `src/admin/access.ts` | The check of the Cloudflare Access token, and the cache of the signing keys |
+| `src/admin/google.ts` | The `google` provider: the sign-in routes (`/admin/auth/login`, `/admin/auth/callback`, `/admin/auth/logout`) and the check of the Google ID token |
+| `src/admin/session.ts` | The signed session cookie and sign-in cookie of the `google` provider |
+| `src/admin/jwt.ts` | The RS256 token check of both providers: the signing keys of a JWKS URL and the signature check |
+| `src/admin/encoding.ts` | base64url and a text compare in constant time |
 | `src/admin/contract.ts` | The limits of the dashboard and the body of each dashboard route |
 | `src/admin/chain-info.ts` | The name, the native symbol and the explorer of each chain |
 | `src/admin/overview-read.ts`, `src/admin/routes/overview.ts` | The balances, the gas status and the counts of each served chain |
@@ -57,12 +61,13 @@ The service contains the config parse, the router, CORS, the error bodies, the r
 | `src/admin/routes/control.ts` | The pause switch and the target list of a chain |
 | `src/control.ts` | The controls of a chain for the public routes: the cache per isolate, and the chain config with the controls in effect |
 | `src/admin/uniswap.ts`, `src/admin/swap-price.ts`, `src/admin/swap-rpc.ts`, `src/admin/routes/swap.ts` | The rebalance: the pinned Uniswap contracts, the calldata, the price check and the three swap routes |
-| `admin-ui/admin/` | The page of the dashboard: plain HTML, CSS and ES modules, with no build step |
+| `admin-app/` | The page of the dashboard and its Jest suites: a React app (Vite, TypeScript strict, Tailwind v4, shadcn/ui primitives). `admin-app/CONVENTIONS.md` gives its structure, its tabs, the hash rule, the theme, the CSP rules and the mock switches |
+| `admin-dist/` | The build of the page (`yarn admin:build` writes `admin-dist/admin/`). Git keeps only `admin-dist/.gitkeep` |
 | `dev/access-emulator.mjs` | A local stand-in for Cloudflare Access (see Local run) |
+| `dev/google-emulator.mjs` | A local stand-in for the Google sign-in, for the `google` provider on `wrangler dev` (see Local run) |
 | `dev/admin-mock.mjs` | A local stand-in for the dashboard routes, with seeded data, for work on the page |
-| `test-ui/` | The `node --test` tests of the page's pure modules |
 
-The source is TypeScript. Wrangler bundles it directly, with no build step. Request bodies and variables enter as `unknown`, and runtime checks narrow them to the typed shapes. The code uses no `any` and no type assertion.
+The source of the Worker is TypeScript. Wrangler bundles it directly, with no build step. The page of the dashboard has a build step of its own (see Run the dashboard locally). Request bodies and variables enter as `unknown`, and runtime checks narrow them to the typed shapes. The code uses no `any` and no type assertion.
 
 ## Environment and secrets
 
@@ -70,13 +75,19 @@ The source is TypeScript. Wrangler bundles it directly, with no build step. Requ
 | --- | --- | --- |
 | `ALLOWED_ORIGINS` | Worker variable | JSON array of exact allowed origins, no wildcard. `[]` refuses every request that sends an `Origin` header |
 | `DEPLOYMENT_REVISION` | Worker variable | The source commit that `/healthz` reports |
-| `GAS_MODE` | Worker variable | `sponsor`: the relayer pays the gas. `deduct`: each batch pays its simulated gas cost, priced in a fee token, to `feeRecipient` |
+| `GAS_MODE` | Worker variable | The deploy gas mode. `sponsor`: the relayer pays the gas. `deduct`: each batch pays its simulated gas cost, priced in a fee token, to `feeRecipient`. An operator can set the other mode from the dashboard, and that value stays across deploys until an operator removes it (see Gas mode under Operator dashboard) |
 | `RELAY_CONFIG` | Worker variable | JSON of the Calibur pin, the fee recipient and the values that are different on each chain, below |
 | `READ_RATE_LIMIT` | Rate limit binding | About 60 requests per caller IP per 60 seconds, on the key `read:<CF-Connecting-IP>`. Counts `GET /v1/chains`, `GET /v1/account`, `POST /v1/quote`, `POST /v1/estimate` and `GET /v1/relay/{id}`. `GET /v1/account`, `POST /v1/quote` and `POST /v1/estimate` also count on the key `read-address:<address>`, so all callers of one address share one budget |
 | `RELAY_RATE_LIMIT` | Rate limit binding | About 10 requests per caller IP per 60 seconds, on the key `relay:<CF-Connecting-IP>`. Counts `POST /v1/relay`. A relay that passes the signature checks also counts on the key `relay-address:<evmAddress>` |
-| `RELAY_SENDER` | Durable Object binding | The class `RelaySenderObject`, with SQLite storage (migration `v1`, `new_sqlite_classes`). One object per chain, named by the decimal chain id |
+| `RELAY_SENDER` | Durable Object binding | The class `RelaySenderObject`, with SQLite storage (migration `v1`, `new_sqlite_classes`). One object per chain, named by the decimal chain id, and one more object, named `settings`, that keeps the gas mode that an operator set (see Gas mode under Operator dashboard) |
 | `RELAYER_PRIVATE_KEY` | Worker secret | The key of the relayer account, `0x` and 64 hex characters. The relayer executes the batches and pays the gas. The Worker derives the `executor` address from it, and the Sender signs the relay transactions with it. The Worker never logs it |
 | `RPC_URL_<chainId>` | Worker secret | The HTTP(S) JSON-RPC URL of a chain, for example `RPC_URL_8453`. The Worker serves each chain that has this secret, and no other chain. It is a paid URL: the Worker sends it only its own reads and signed relay transactions, and never forwards a caller's RPC request |
+| `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` | Worker variables, optional | The `access` sign-in provider of the operator dashboard (see Operator dashboard, Access) |
+| `ADMIN_EMAIL_DOMAIN` | Worker variable, optional | The email domain of the operators, for example `miden.team`. Both sign-in providers use it. In the `google` provider it is also the Google Workspace domain |
+| `GOOGLE_CLIENT_ID`, `ADMIN_ORIGIN` | Worker variables, optional | The `google` sign-in provider of the dashboard: the OAuth client id (`<id>.apps.googleusercontent.com`) and the one origin of the dashboard (`https://<host>`, no path) |
+| `GOOGLE_CLIENT_SECRET` | Worker secret, optional | The OAuth client secret of the `google` provider. The Worker never logs it |
+| `ADMIN_SESSION_SECRET` | Worker secret, optional | The `google` provider: 64 hex characters (32 random bytes, for example `openssl rand -hex 32`), the HMAC key of the dashboard cookies. A new value ends every session. The Worker never logs it |
+| `GOOGLE_OIDC_BASE` | Worker variable, local development only | The origin of the local stand-in of Google (`dev/google-emulator.mjs`). The Worker refuses it unless `ADMIN_ORIGIN` is a loopback `http:` origin |
 
 The committed `wrangler.jsonc` holds placeholders: `ALLOWED_ORIGINS` is `[]`, `DEPLOYMENT_REVISION` is `unknown`, `GAS_MODE` is `sponsor` and `RELAY_CONFIG` has the Calibur pin (the Uniswap Calibur address and the hash of its runtime code) and the call rules of each chain of the wallet-config documents (see The committed call rules). That contract has the same address and the same code on each chain that was checked (Ethereum, Base, Arbitrum One, Polygon and Sepolia), so with an `RPC_URL_<chainId>` in `.dev.vars` a local Worker serves that chain with no other config. A local Worker thus relays only a bridge-in to Miden on these chains. The rate limits use the namespace ids 189405 and 189406; 189401 to 189404 belong to the other Workers of the account.
 
@@ -456,18 +467,23 @@ Use Wrangler 4.151.3. Every package resolves from the repository root: `yarn ins
 ```sh
 yarn install   # at the repository root, once
 cd services/evm-relay
-yarn build     # tsc --noEmit on the Worker and on its tests
-yarn dev       # wrangler dev on port 8788
-yarn test      # the Jest suites in test/
+yarn build         # tsc --noEmit on the Worker, on its tests and on the dashboard page (admin:typecheck)
+yarn admin:build   # the build of the dashboard page into admin-dist/admin/; needed only with the dashboard on
+yarn dev           # wrangler dev on port 8788
+yarn test          # the deploy-script suites and the Jest suites in test/ and admin-app/
 ```
 
 The tests of the Sender run its SQL on `node:sqlite`, which Node 22.13 and later load without a flag (Node prints an `ExperimentalWarning`). The Jest tests do not load `src/sender-object.ts` and `src/worker.ts`, because `cloudflare:workers` exists only in the Workers runtime.
 
 Local state goes to `.wrangler/`, and local secrets go to `.dev.vars`. Git ignores both. Requests without an `Origin` header, such as `curl`, pass the CORS gate.
 
-`yarn test` also runs the `node --test` suites: the two deploy scripts and the page's pure modules in `test-ui/`.
+`yarn test` runs the `node --test` suites of the two deploy scripts, then the Jest suites of `test/` (the Worker) and `admin-app/` (the page). `yarn admin:test` runs only the suites of the page.
 
 ### Run the dashboard locally
+
+The Worker serves the page from the build in `admin-dist/` (`wrangler.jsonc`, `assets.directory`). Git does not keep the build. Run `yarn admin:build` before `wrangler dev` with the dashboard on, and again after a change to `admin-app/`. Without the build, each file of the page answers `404`.
+
+#### With the `access` provider
 
 `dev/access-emulator.mjs` takes the place of Cloudflare Access, so the real gate runs on `wrangler dev` with no Cloudflare account. It makes a signing key in memory, serves its public key at `/cdn-cgi/access/certs`, shows a login page, and sends each other request to the Worker with a token that it signs. It binds to 127.0.0.1 only. Do not put it in front of a deployed Worker.
 
@@ -493,9 +509,48 @@ Local state goes to `.wrangler/`, and local secrets go to `.dev.vars`. Git ignor
 
 The emulator removes a `Cf-Access-Jwt-Assertion` header that the browser sends, and it does not send its session cookie to the Worker. It sets `Host` to the Worker's host and changes an `Origin` of its own page to the Worker's origin, so that the write check of the gate passes for the page and still refuses another site. Open `/cdn-cgi/access/logout` to sign out. The release check refuses the local team domain, so this setup cannot be deployed.
 
+#### With the `google` provider
+
+`dev/google-emulator.mjs` takes the place of Google, so the real `google` provider runs on `wrangler dev` with no Google project. It makes a signing key in memory and serves its public key at `/certs`. Its `/authorize` page is a form (an email and an "email verified" box), not a login: it accepts any email. The `hd` claim is the domain of the email, except for `gmail.com`, which gives no `hd`, as a consumer account. Its `/token` takes a code once, and checks the client id, the client secret, the redirect URI and the PKCE verifier. It listens on 127.0.0.1 or localhost only and refuses any other host. Do not use it for a deployed Worker: the Worker refuses `GOOGLE_OIDC_BASE` unless `ADMIN_ORIGIN` is a loopback `http:` origin.
+
+The emulator has fixed development values: the client id `local-dev.apps.googleusercontent.com` and the client secret `local-dev-client-secret`. They are not secret.
+
+1. Start the emulator:
+
+   ```sh
+   cd services/evm-relay
+   yarn google-emulator   # node dev/google-emulator.mjs; options: --port 8792 --host 127.0.0.1
+   ```
+
+2. Add the two secrets to your own `.dev.vars` (remove the `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` lines if they are there: the Worker refuses the variables of both providers):
+
+   ```
+   GOOGLE_CLIENT_SECRET=local-dev-client-secret
+   ADMIN_SESSION_SECRET=<64 hex characters, for example the output of: openssl rand -hex 32>
+   ```
+
+3. Start the Worker in a second terminal on a free port, here 8789, with the variables on the command line:
+
+   ```sh
+   npx wrangler@4.151.3 dev --port 8789 \
+     --var GOOGLE_CLIENT_ID:local-dev.apps.googleusercontent.com \
+     --var ADMIN_EMAIL_DOMAIN:miden.team \
+     --var ADMIN_ORIGIN:http://127.0.0.1:8789 \
+     --var GOOGLE_OIDC_BASE:http://127.0.0.1:8792
+   ```
+
+4. Open `http://127.0.0.1:8789/admin/` (exactly the origin of `ADMIN_ORIGIN`: `localhost` is another origin and answers `404`). The page redirects to `/admin/signin`. Sign in, type an email that ends in `@miden.team`, and keep "email verified". A `gmail.com` email, an email of another domain, or an email that is not verified shows the `domain` error.
+
+The cookies on this origin are `relay_admin` and `relay_signin`, with no `Secure` attribute. To test the real Google with a local Worker, leave out `GOOGLE_OIDC_BASE`, use the client id and secret of a Google OAuth client, and add `http://127.0.0.1:8789/admin/auth/callback` to its authorized redirect URIs.
+
 The dashboard reads the chains with the key and the RPC URLs of `.dev.vars`, and a rebalance there sends real transactions on those chains.
 
-For work on the page alone, `yarn admin-mock` serves the page on `http://127.0.0.1:8791/admin/` with seeded data and no Worker. A `?mock=` value on the page URL selects an error case: `quote_changed`, `busy`, `price_check_failed`, `unauthorized`, `refresh_fail`, `revert` or `slow`, and for the chain controls `control_fail`, `control_refuse`, `control_slow`, `control_null` or `control_absent`.
+For work on the page alone, use the mock: it has the dashboard routes with seeded data and no Worker.
+
+1. Start the mock: `yarn admin-mock` (`dev/admin-mock.mjs`, port 8791). It serves the build in `admin-dist/` on `http://127.0.0.1:8791/admin/`, with the CSP of the Worker.
+2. Start the Vite dev server in a second terminal: `yarn admin:dev`. Open `http://127.0.0.1:5174/admin/`. Vite reloads the page after a change, and sends `/admin/api`, `/admin/auth` and `/__mock` to the mock.
+
+A `?mock=` value on the page URL, before the hash, selects a data set or an error case (for example `?mock=sponsor,zero_gas#configuration`). The header comment of `dev/admin-mock.mjs` gives the full list of switches.
 
 ## API contract
 
@@ -638,11 +693,26 @@ Two more codes report a broken deployment, not a bad request: `service_unavailab
 
 ## Operator dashboard
 
-The Worker serves an operator dashboard under `/admin`: a page (`admin-ui/admin/index.html`) and its API. It shows the balances of the relayer on each served chain with a low-gas warning, the relay counts and the transactions of each chain, and it can sell a stable token of the relayer for the native coin (a rebalance). The dashboard is off by default. It is on only when the three variables below are set.
+The Worker serves an operator dashboard under `/admin`: a page (`admin-dist/admin/index.html`, the build of `admin-app/`) and its API. The page has three tabs, and the URL hash holds the tab (`#overview`, `#transactions`, `#configuration`, and `#configuration/<chainId>` for one chain):
+
+- **Overview**: the chains that need attention, the summary cards, and one card for each served chain with the balances of the relayer, a low-gas warning and the relay counts. A chain card has `Rebalance` (sell a stable token of the relayer for the native coin; the sheet has a token selector when the chain has more than one stablecoin), `Pause` or `Resume`, and a `Configure` link to the Configuration tab.
+- **Transactions**: the transactions of each chain.
+- **Configuration**: the gas mode card (see Gas mode), then one row for each chain with pause or resume and the allowed contracts. `Edit` opens the editor of the allowed contracts (see Chain controls).
+
+The page has a light, a dark and a system theme. "Sign out" is in the account menu. `admin-app/CONVENTIONS.md` gives the other facts of the page. The dashboard is off by default. It is on only when the three variables below are set.
 
 ### Access
 
-The dashboard hostname is a custom domain of this Worker. A Cloudflare Access application protects that hostname with the One-time PIN login and a policy "emails ending in @miden.team". The `workers.dev` URL has no Access, because the wallet calls it. Thus the Worker checks each `/admin` request itself (`src/admin/gate.ts`), on every hostname:
+The dashboard has two sign-in providers. `parseAdminAuth` (`src/config.ts`) selects one from the variables that are set:
+
+- `access`: Cloudflare Access signs the operator in. Each request holds an Access token. Variables: `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`, `ADMIN_EMAIL_DOMAIN`.
+- `google`: the Worker signs the operator in with a Google account of one Google Workspace domain, and keeps its own signed session cookie. This provider needs no Cloudflare Zero Trust. Variables: `GOOGLE_CLIENT_ID`, `ADMIN_ORIGIN`, `ADMIN_EMAIL_DOMAIN`, and the secrets `GOOGLE_CLIENT_SECRET` and `ADMIN_SESSION_SECRET`.
+
+Set the variables of one provider only. Variables of both providers, a partial set, or a value that does not parse make each `/admin` path answer `503 service_unavailable`, and the error log names the variable (never its value). With no provider variable set, the dashboard is off. `GET /admin/api/overview` gives the provider in `auth.provider`, so the page shows "Sign out" only for `google`.
+
+#### The `access` provider (Cloudflare Access)
+
+The dashboard hostname is a custom domain of this Worker. A Cloudflare Access application protects that hostname with the One-time PIN login and a policy "emails ending in @miden.team". The `workers.dev` URL has no Access, because the wallet calls it. Without a custom domain, the dashboard can use the host of the wallet URL: then an Access application protects only the path `/admin` of that host (see Turn on the operator dashboard). Thus the Worker checks each `/admin` request itself (`src/admin/gate.ts`), on every hostname:
 
 1. Access sends a signed token (a JWT) in the header `Cf-Access-Jwt-Assertion`. The Worker reads the signing keys from `<ACCESS_TEAM_DOMAIN>/cdn-cgi/access/certs` and keeps them for 1 hour. A token with an unknown key id reads the keys again, at most once each 60 seconds.
 2. The token must be RS256, signed by a key of that list, with `iss` equal to `ACCESS_TEAM_DOMAIN`, `aud` that holds `ACCESS_AUD`, and `exp` and `nbf` valid (60 seconds of clock difference are allowed). Else the Worker answers `401 unauthorized`.
@@ -656,16 +726,58 @@ The check comes before the route match, so a caller without a token learns nothi
 | `ACCESS_TEAM_DOMAIN` | Worker variable | The Access team domain, `https://<team>.cloudflareaccess.com`, with no path and no trailing slash. The local emulator uses `http://127.0.0.1:<port>` |
 | `ACCESS_AUD` | Worker variable | The Application Audience (AUD) tag of the Access application, 64 hex characters. The local emulator uses `local-dev` |
 | `ADMIN_EMAIL_DOMAIN` | Worker variable | The email domain of the operators, for example `miden.team`, lower case and without `@` |
-| `ASSETS` | Static assets binding | The files of the page, from `admin-ui/`. `run_worker_first` is `true`, so the platform never serves a file before the Worker. The gate reads a file through this binding only after the check |
+| `ASSETS` | Static assets binding | The files of the page, from the build in `admin-dist/` (`yarn admin:build`). `run_worker_first` is `true`, so the platform never serves a file before the Worker. The gate reads a file through this binding only after the check |
 
-With none of the three variables set, each `/admin` path answers `404 not_found`, as an unknown route does. With only some of them set, or with a value that does not parse, each `/admin` path answers `503 service_unavailable`, and the public API works as before.
+With none of the three variables set, each `/admin` path answers `404 not_found`, as an unknown route does. With only some of them set, or with a value that does not parse, each `/admin` path answers `503 service_unavailable`, and the public API works as before. In this provider the paths of the `google` provider (`/admin/signin`, `/admin/signin.js` and `/admin/auth/...`) answer `404 not_found` after the token check.
+
+#### The `google` provider (Google sign-in)
+
+The Worker does the OAuth 2.0 authorization code flow with PKCE (S256), `state` and `nonce` itself (`src/admin/google.ts`), then sets its own session cookie (`src/admin/session.ts`). The dashboard answers only on `ADMIN_ORIGIN`: an `/admin` request on another origin (for example the `workers.dev` URL of the wallet, when `ADMIN_ORIGIN` is a custom domain) answers `404 not_found`. The redirect URI is always `<ADMIN_ORIGIN>/admin/auth/callback`; the Worker never builds it from the `Host` of the request.
+
+| Route | Method | Session | Purpose |
+| --- | --- | --- | --- |
+| `/admin/signin` | GET | not needed | The sign-in page (`admin-dist/admin/signin.html`, built from `admin-app/public/signin.html`), with the page CSP |
+| `/admin/signin.js`, `/admin/style.css` | GET | not needed | The two files of the sign-in page. No other file is public |
+| `/admin/auth/login` | GET | not needed | Makes `state`, `nonce` and a PKCE verifier (32 random bytes each), keeps them in the signed sign-in cookie for 10 minutes, and redirects to Google with `client_id`, `redirect_uri`, `response_type=code`, `scope=openid email`, `state`, `nonce`, `code_challenge`, `code_challenge_method=S256`, `hd=<ADMIN_EMAIL_DOMAIN>` and `prompt=select_account` |
+| `/admin/auth/callback` | GET | not needed | Checks `state`, sends the code and the verifier to the token endpoint (5 seconds), checks the ID token, sets the session and redirects to `/admin/` |
+| `/admin/auth/logout` | POST | not needed | Removes the session cookie and answers `204`. The write check applies (same `Origin`, JSON content type) |
+| `/admin` and `/admin/` | GET | needed | Without a session: `302` to `/admin/signin` |
+| Every other `/admin` path | any | needed | Without a session: `401 unauthorized`, before the route match, so a caller without a session learns nothing about the routes |
+
+The callback checks the ID token: an RS256 signature by a key of `https://www.googleapis.com/oauth2/v3/certs` (kept for 1 hour, as the Access keys), `iss` `https://accounts.google.com` or `accounts.google.com`, `aud` (and `azp`, when present) equal to `GOOGLE_CLIENT_ID`, `exp`, `iat` and `nbf` (60 seconds of clock difference), and `nonce` equal to the nonce of the sign-in cookie. Then it checks the account: `email_verified` is `true`, `hd` is `ADMIN_EMAIL_DOMAIN` (in lower case), and the email ends in `@` and `ADMIN_EMAIL_DOMAIN` exactly. A consumer Google account has no `hd` and is refused, also when its email is of the domain. Each failure redirects to `/admin/signin?error=<code>` and sets no session. The code is one of a fixed set, and no answer holds a value of the request:
+
+| Code | Cause |
+| --- | --- |
+| `denied` | Google returned an `error` (for example, the operator cancelled) |
+| `state` | No valid sign-in cookie (missing, expired, tampered, or in the header two times), or `state` is not the state of the cookie |
+| `failed` | No code, the code exchange failed or timed out, or the ID token failed a check of its signature, issuer, audience, time or nonce |
+| `domain` | A valid ID token of an account outside the Workspace domain, or with an email that is not verified |
+
+Every callback answer removes the sign-in cookie. The redirects and the auth routes have `Cache-Control: private, no-store`, the dashboard headers, and no CORS header. No log line holds a code, a token, a secret or an email.
+
+**Cookies.** A cookie value is `<base64url(JSON payload)>.<base64url(HMAC-SHA256)>`, with the key `ADMIN_SESSION_SECRET`. The HMAC input starts with a purpose label, so a sign-in cookie is never a valid session cookie. The Worker checks the HMAC with WebCrypto (constant time), then the version, the purpose, the time and, for a session, the email domain again, on each request. A cookie that fails a check is the same as no cookie. A cookie name that is in the `Cookie` header two times is refused.
+
+| Cookie | Payload | Attributes |
+| --- | --- | --- |
+| `__Host-relay_admin` (session) | `{ v: 1, email, iat, exp }`, 12 hours (`SESSION_SECONDS`) | `Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=43200` |
+| `__Host-relay_signin` (sign-in) | `{ v: 1, state, nonce, verifier, iat, exp }`, 10 minutes | `Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=600` |
+
+`SameSite=Lax`, because the callback arrives from a cross-site redirect of Google. The write check stops a cross-site write. When `ADMIN_ORIGIN` is a loopback `http:` origin (local development), the names are `relay_admin` and `relay_signin`, with no `__Host-` prefix and no `Secure` attribute.
+
+**Sessions cannot be revoked one by one.** The Worker keeps no session store: a session cookie is valid until its `exp`. "Sign out" removes the cookie from that browser only: a copy of the cookie stays valid. A session also stays valid for a person whose Workspace account was removed. To end every session at once, set a new `ADMIN_SESSION_SECRET` (`wrangler secret put ADMIN_SESSION_SECRET`, or the deploy secret). A change of `ADMIN_EMAIL_DOMAIN` also ends the sessions of the old domain.
+
+**Google project.** In the Google Cloud console of the Workspace, make an OAuth client of the type "Web application" with the authorized redirect URI `<ADMIN_ORIGIN>/admin/auth/callback`, and set the consent screen to "Internal", so only accounts of the Workspace can sign in. The scopes are `openid` and `email`. The names of the console menus can change.
 
 ### Routes
 
 | Route | Method | Purpose |
 | --- | --- | --- |
-| `/admin` | GET | Redirects to `/admin/` |
+| `/admin` | GET | Redirects to `/admin/` (`google` provider with no session: to `/admin/signin`) |
 | `/admin/` and `/admin/<file>` | GET | The page and its files |
+| `/admin/signin`, `/admin/signin.js` | GET | `google` provider only: the sign-in page and its script, with no session |
+| `/admin/auth/login` | GET | `google` provider only: starts the sign-in and redirects to Google |
+| `/admin/auth/callback` | GET | `google` provider only: the redirect URI. Finishes the sign-in and sets the session |
+| `/admin/auth/logout` | POST | `google` provider only: removes the session cookie |
 | `/admin/api/overview` | GET | The balances, the gas status and the counts of each served chain |
 | `/admin/api/transactions` | GET | One page of the history of a chain (`chainId`, `limit` 1 to 100, default 25, and `before`, the cursor) |
 | `/admin/api/swap/quote` | POST | A quote of a rebalance |
@@ -673,8 +785,9 @@ With none of the three variables set, each `/admin` path answers `404 not_found`
 | `/admin/api/swap/status` | GET | The state of a rebalance transaction |
 | `/admin/api/chains/pause` | POST | Pause or resume a chain (`{ chainId, paused }`) |
 | `/admin/api/chains/targets` | POST | Set the target list of a chain, or remove it (`{ chainId, targets }`) |
+| `/admin/api/gas-mode` | POST | Set the gas mode of the Worker, or remove the dashboard value (`{ mode }`: `sponsor`, `deduct` or `null`) |
 
-A wrong method answers `405 method_not_allowed` with an `Allow` header. An unknown `/admin/api/` path answers `404 not_found`. `src/admin/contract.ts` gives the body of each route.
+A wrong method answers `405 method_not_allowed` with an `Allow` header. An unknown `/admin/api/` path answers `404 not_found`. The `access` provider answers `404 not_found` on the paths that are for the `google` provider only, after the token check. `src/admin/contract.ts` gives the body of each route. The `google` provider section above gives the session rules of each route.
 
 Each dashboard response has `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and `X-Frame-Options: DENY`, and no CORS header. An API response has `Cache-Control: private, no-store`. A file of the page has `Cache-Control: private, no-cache` and this policy:
 
@@ -703,6 +816,28 @@ In `deduct` mode the checked fee call is still outside the rule. `targets: null`
 
 **Cache.** Each isolate keeps the control of a chain for 10 seconds (`CONTROL_CACHE_MS`). A write updates the cache of the isolate that ran it, so the change applies there at once. Other isolates apply it at most 10 seconds later; for a pause, the Sender refuses a new relay in that time in any case, and a new target list can be up to 10 seconds late. When a control read fails, the isolate uses its last value, also an expired one. With no value, the public route answers `503 service_unavailable`: the Worker never uses `RELAY_CONFIG` in place of a control that it could not read. A cold cache makes one Durable Object read for each request until one answers.
 
+### Gas mode
+
+An operator can change the gas mode of the Worker at run time. One value applies to every chain. The gas mode in effect is the dashboard value when one is set, else `GAS_MODE`. The dashboard value lasts across deploys and restarts until an operator removes it: a deploy that changes `GAS_MODE` does not change the mode in effect while a dashboard value is set. To remove the dashboard value, select "Reset to deploy config" on the gas mode card of the Configuration tab.
+
+**Before you select `deduct`.** These facts apply to the operator:
+
+- The page lets you select `deduct` only when the deploy config passes the `deduct` rules for every served chain (see `deduct` needs more config, below).
+- The wallet pays the fee to `relay.feeRecipient` of the wallet-config document, else to `relay.executor`. The Worker accepts a fee only to its own fee recipient (`RELAY_CONFIG.feeRecipient`, else the relayer address). Set `deduct` only when the address in the wallet-config document is the fee recipient of the Worker. The Worker cannot check this.
+- A batch that a wallet quoted in the old mode is refused at relay time, and nothing is sent (see A change between a quote and a relay, below). The wallet must read the account and quote again.
+
+**Storage.** One more instance of the Sender Durable Object class, named `settings`, keeps the value (`src/gas-mode.ts`). A Sender of a chain is named by its decimal chain id, so this name is never a chain. The instance keeps only the global settings in a table of its own and never takes a relay. It needs no new binding, no new class and no migration.
+
+**The public routes.** `GET /v1/chains` (`mode`), `GET /v1/account` (`mode`, `feeRecipient`, `feeTokens`, `relayerFunded`), `POST /v1/quote` and `POST /v1/estimate` (`fee_not_needed` in `sponsor` mode, the fee recipient in `deduct` mode) and `POST /v1/relay` (the fee rule) all use the mode in effect. Each request reads it one time, at its start (`configInEffect`), and uses that one value to its end. In the mode in effect the Worker parses `RELAY_CONFIG` with the rules of that mode, so in `deduct` mode a config without `feeRecipient` pays the fee to the relayer, as with `GAS_MODE=deduct`. `GET /v1/relay/{id}` and `/healthz` do not depend on the mode and do not read it.
+
+**Cache.** The setting has the cache and the failure rules of a chain control (see Chain controls): 10 seconds in each isolate, a write updates the cache of its isolate at once, a failed read uses the last value of the isolate, and with no value each public route answers `503 service_unavailable`. The Worker never uses `GAS_MODE` in place of a setting that it could not read, because the mode decides who pays the gas.
+
+**`deduct` needs more config.** `deduct` mode needs a fee recipient (`feeRecipient`, else a valid relayer key) and a native price on each served chain (see Served chains). The route accepts `deduct` only when `RELAY_CONFIG` passes the `deduct` rules of the config parser on every served chain; else it answers `400 invalid_request`, and the message names each missing setting with its chain id, never a value. `sponsor` is always accepted. If a later deploy removes a value that a stored `deduct` value needs, each public route answers `503 service_unavailable` (log line: `the deploy config cannot serve the gas mode that the dashboard set`) until an operator sets `sponsor`, removes the value, or a deploy adds the missing value. The Worker never relays in a mode that its config cannot serve.
+
+**A change between a quote and a relay.** Each route keeps its own rules in the mode in effect at the time of the request; no grace period applies. A batch that the wallet signed with no fee in `sponsor` mode and sends after a change to `deduct` is refused by the fee rule (`fee_too_low`, or `invalid_request` for a batch of one call). A batch with a fee call and a quote from `deduct` mode, sent after a change to `sponsor`, is refused as in `sponsor` mode: `target_not_allowed` when the fee recipient is not an allowed target of the chain, else `fee_not_needed`. Nothing is stored and nothing is broadcast. The wallet must read the account and quote again. A relay that the Sender already holds finishes in any mode, and `GET /v1/relay/{id}` follows it. A second `POST /v1/relay` of that batch after the change gets the rules of the new mode before the stored relay, as after a change of a target list.
+
+`POST /admin/api/gas-mode` takes `{ mode }`, with `mode` `sponsor`, `deduct` or `null` (`null` removes the dashboard value, so `GAS_MODE` applies again). The parse is strict: an unknown field or another value is refused (`400 invalid_request`). The write check and the session rules of every dashboard write apply. The route records the operator email and the time; the same value again is a change too, and a reset is a change. It answers `{ gasMode }`, and a storage failure answers `503 service_unavailable`. `GET /admin/api/overview` gives `mode` (the mode in effect) and `gasMode`: `effective`, `deploy` (`GAS_MODE`), `source` (`deploy` or `dashboard`), `change` (the last change from the dashboard, `{ by, at }`, a reset included, else `null`), `deductAvailable` and `deductProblem` (the sentence of the refusal above, else `null`). The overview reads the setting from the `settings` instance, not from the cache; when the read fails and the isolate has no value, the overview answers `503 service_unavailable`.
+
 ### Rebalance
 
 The relay fees arrive in stable tokens and the gas leaves in the native coin. A rebalance sells a stable fee token of the relayer for the native coin of the same chain through Uniswap v3. These rules hold in the Worker, not in the page:
@@ -728,8 +863,8 @@ Every deploy is `.github/workflows/deploy-evm-relay.yml`, started by hand from t
 The job does these steps in this order:
 
 1. It checks out the chosen source and installs the dependencies.
-2. It type-checks the Worker.
-3. `prepare-deployment.mjs` checks the release values (below). Then it writes a release copy of `wrangler.jsonc` with the real variables and a secrets file, both to `RUNNER_TEMP` with mode 0600. The committed `wrangler.jsonc` does not change, and no file goes into the repository or an artifact. When the dashboard settings are set, the release copy also has the static assets of the page and the custom domain route of the dashboard. When they are not set, it has neither.
+2. It type-checks the Worker, then type-checks and builds the dashboard page (`yarn -s admin:typecheck && yarn -s admin:build`) into `admin-dist/`. Git does not keep that build, so a manual deploy must run `yarn admin:build` first. The PR workflow `.github/workflows/evm-relay.yml` runs the same two commands.
+3. `prepare-deployment.mjs` checks the release values (below). Then it writes a release copy of `wrangler.jsonc` with the real variables and a secrets file, both to `RUNNER_TEMP` with mode 0600. The committed `wrangler.jsonc` does not change, and no file goes into the repository or an artifact. When the dashboard settings are set, the release copy also has the static assets of the page, and for a custom domain also the custom domain route of the dashboard. When the dashboard is on the wallet URL, the copy has no route. When the settings are not set, it has neither. With Google sign-in, the secrets file also holds `GOOGLE_CLIENT_SECRET` and `ADMIN_SESSION_SECRET`; the release copy never holds a secret.
 4. `wrangler deploy --config <release copy> --secrets-file <secrets file>` deploys the Worker. The Durable Object migration (`v1`, `new_sqlite_classes`) is in `wrangler.jsonc`, so the deploy applies it. There is no database step.
 5. `check-deployment.mjs` probes the deployment (below).
 6. The last step removes the two files, also when a step before it fails.
@@ -748,12 +883,23 @@ The workflow reads these from the repository's Actions secrets and variables, or
 | `EVM_RELAY_GAS_MODE` | variable | `sponsor` or `deduct`. It becomes `GAS_MODE` |
 | `EVM_RELAY_CONFIG` | variable | The `RELAY_CONFIG` JSON (shape above): the Calibur pin, and in `deduct` mode the fee recipient and, for each chain, the optional `feeTokens`, and `nativePrice` when the chain is not in the default table. It becomes `RELAY_CONFIG` |
 | `EVM_RELAY_URL` | variable | The base URL of the deployed Worker, `https:` and no trailing slash, for example `https://miden-evm-relay.<subdomain>.workers.dev` |
-| `EVM_RELAY_ACCESS_TEAM_DOMAIN` | variable, optional | The Access team domain, `https://<team>.cloudflareaccess.com`. It becomes `ACCESS_TEAM_DOMAIN` |
-| `EVM_RELAY_ACCESS_AUD` | variable, optional | The Application Audience (AUD) tag of the Access application, 64 lower-case hex characters. It becomes `ACCESS_AUD` |
-| `EVM_RELAY_ADMIN_EMAIL_DOMAIN` | variable, optional | The email domain of the operators, for example `miden.team`. It becomes `ADMIN_EMAIL_DOMAIN` |
-| `EVM_RELAY_ADMIN_HOSTNAME` | variable, optional | The dashboard hostname, a bare hostname such as `relay-admin.example.com`, on a zone of the same Cloudflare account. The release copy adds it as a custom domain of the Worker |
+| `EVM_RELAY_GOOGLE_CLIENT_ID` | variable, optional (Google sign-in) | The client id of the Google OAuth client, `<id>.apps.googleusercontent.com`. It becomes `GOOGLE_CLIENT_ID`. When it is set, the probe tests the Google sign-in |
+| `EVM_RELAY_GOOGLE_CLIENT_SECRET` | secret, optional (Google sign-in) | The client secret of that OAuth client. It becomes the Worker secret `GOOGLE_CLIENT_SECRET` |
+| `EVM_RELAY_ADMIN_SESSION_SECRET` | secret, optional (Google sign-in) | 64 hex characters (32 random bytes), the HMAC key of the dashboard cookies. Make it with `openssl rand -hex 32`. It becomes the Worker secret `ADMIN_SESSION_SECRET`. A new value ends every session |
+| `EVM_RELAY_ACCESS_TEAM_DOMAIN` | variable, optional (Cloudflare Access) | The Access team domain, `https://<team>.cloudflareaccess.com`. It becomes `ACCESS_TEAM_DOMAIN` |
+| `EVM_RELAY_ACCESS_AUD` | variable, optional (Cloudflare Access) | The Application Audience (AUD) tag of the Access application, 64 lower-case hex characters. It becomes `ACCESS_AUD` |
+| `EVM_RELAY_ADMIN_EMAIL_DOMAIN` | variable, optional (both providers) | The email domain of the operators, for example `miden.team`. With Google sign-in, it is the Google Workspace domain. It becomes `ADMIN_EMAIL_DOMAIN` |
+| `EVM_RELAY_ADMIN_HOSTNAME` | variable, optional (both providers) | The dashboard hostname, a bare lower-case hostname. Two modes: (1) a hostname such as `relay-admin.example.com` on a zone of the same Cloudflare account, which the release copy adds as a custom domain of the Worker; (2) exactly the host of `EVM_RELAY_URL`, for example `miden-evm-relay.<subdomain>.workers.dev`, for which the release copy adds no route. In mode 2 with Cloudflare Access, an Access application for the path `/admin` of that host must protect the dashboard. With Google sign-in, it also gives `ADMIN_ORIGIN` (`https://<hostname>`) and the redirect URI `https://<hostname>/admin/auth/callback` |
 
-Set the four dashboard settings together, or none of them. With none, the deploy is as before and the dashboard is off. With all four, the deploy adds the custom domain, keeps the `workers.dev` URL for the wallet, and turns the dashboard on.
+The dashboard is off, or on with one sign-in provider:
+
+- **Off**: none of the seven dashboard settings is set. The deploy is as before.
+- **Google sign-in**: `EVM_RELAY_GOOGLE_CLIENT_ID`, `EVM_RELAY_GOOGLE_CLIENT_SECRET`, `EVM_RELAY_ADMIN_SESSION_SECRET`, `EVM_RELAY_ADMIN_EMAIL_DOMAIN` and `EVM_RELAY_ADMIN_HOSTNAME`. It needs no Cloudflare Zero Trust.
+- **Cloudflare Access**: `EVM_RELAY_ACCESS_TEAM_DOMAIN`, `EVM_RELAY_ACCESS_AUD`, `EVM_RELAY_ADMIN_EMAIL_DOMAIN` and `EVM_RELAY_ADMIN_HOSTNAME`.
+
+A partial set, or settings of both providers, stops the release check. With the dashboard on, the deploy keeps the `workers.dev` URL for the wallet. For a custom domain it also adds the custom domain.
+
+`--secrets-file` does not delete a secret. When you turn Google sign-in off, or change to Cloudflare Access, delete the two Worker secrets first: `npx wrangler@4.151.3 secret delete GOOGLE_CLIENT_SECRET` and `npx wrangler@4.151.3 secret delete ADMIN_SESSION_SECRET`. Else the Worker sees a partial Google set (or settings of both providers), each `/admin` path answers `503 service_unavailable`, and the deploy probe fails.
 
 The workflow sets `DEPLOYMENT_REVISION` to the deployed commit. The RPC URLs are one secret, so a new chain needs no change to the workflow: add its URL to `EVM_RELAY_RPC_URLS`. Add an entry for it to the `chains` of `EVM_RELAY_CONFIG` only when it has a native price, fee tokens or allowed targets (always in `deduct` mode, which needs `nativePrice`). GitHub masks a secret only as a whole value, not each URL in it. The scripts never print a secret or a part of one, and Wrangler prints each secret as `(hidden)`.
 
@@ -772,8 +918,12 @@ The workflow sets `DEPLOYMENT_REVISION` to the deployed commit. The RPC URLs are
 - each chain of `EVM_RELAY_RPC_URLS` has call rules (default rules in `src/default-call-rules.json`, or an `allowedCalls` entry) or an `allowedTargets` entry. The Worker would serve a chain without them and relay no call there;
 - each key of the `chains` of `EVM_RELAY_CONFIG` is a chain of `EVM_RELAY_RPC_URLS`. The Worker would ignore an entry for a chain that it does not serve, but such a key is often a mistake, and then the chain that the entry is for gets no price, no fee token and no target list;
 - `wrangler.jsonc` has the two rate limit bindings (60 and 10 per 60 seconds, two namespaces) and binds `RELAY_SENDER` to `RelaySenderObject` with its SQLite migration;
-- the four dashboard settings are all set or all empty. When they are set, `EVM_RELAY_ACCESS_TEAM_DOMAIN` is `https://<team>.cloudflareaccess.com` with no path, `EVM_RELAY_ACCESS_AUD` is 64 lower-case hex characters, `EVM_RELAY_ADMIN_EMAIL_DOMAIN` is a lower-case domain without `@`, and `EVM_RELAY_ADMIN_HOSTNAME` is a bare lower-case hostname that is not a `workers.dev` host and not the host of `EVM_RELAY_URL`. The Worker's own `parseAdminAccess` accepts the three values;
-- `wrangler.jsonc` binds `ASSETS` with `run_worker_first: true` and has no route.
+- the dashboard settings are all empty, or are the full set of one provider (Google sign-in or Cloudflare Access). A partial set fails with the names of the missing settings, and settings of both providers fail with the names of the settings of each provider. `GOOGLE_OIDC_BASE` (or `EVM_RELAY_GOOGLE_OIDC_BASE`) must not be set: the local stand-in of Google is for development only, and the release copy never holds it;
+- with Google sign-in: `EVM_RELAY_GOOGLE_CLIENT_ID` is `<id>.apps.googleusercontent.com`, `EVM_RELAY_ADMIN_SESSION_SECRET` is 64 hex characters, and `EVM_RELAY_ADMIN_EMAIL_DOMAIN` is a lower-case domain without `@`. The Worker's own `parseAdminAuth` accepts the values with `ADMIN_ORIGIN` = `https://<EVM_RELAY_ADMIN_HOSTNAME>` (it also checks `EVM_RELAY_GOOGLE_CLIENT_SECRET`: printable ASCII with no space, at most 256 characters). The release copy gets `GOOGLE_CLIENT_ID`, `ADMIN_EMAIL_DOMAIN` and `ADMIN_ORIGIN`; the secrets file gets `GOOGLE_CLIENT_SECRET` and `ADMIN_SESSION_SECRET`. The step log prints `Operator dashboard: on, Google sign-in, at https://<hostname>/admin/` (custom domain) or `Operator dashboard: on, Google sign-in, at the wallet URL https://<hostname>/admin/`, then `Authorized redirect URI of the Google OAuth client: https://<hostname>/admin/auth/callback`;
+- with Cloudflare Access: `EVM_RELAY_ACCESS_TEAM_DOMAIN` is `https://<team>.cloudflareaccess.com` with no path, `EVM_RELAY_ACCESS_AUD` is 64 lower-case hex characters, and `EVM_RELAY_ADMIN_EMAIL_DOMAIN` is a lower-case domain without `@`. The Worker's own `parseAdminAuth` accepts the three values as the `access` provider. The step log says which mode applies: `Operator dashboard: on at https://<hostname>/admin/` (custom domain) or `Operator dashboard: on, at the wallet URL https://<hostname>/admin/ (a path-scoped Access application must protect /admin)`;
+- with either provider, `EVM_RELAY_ADMIN_HOSTNAME` is a bare lower-case hostname. A hostname equal to the host of `EVM_RELAY_URL` selects the wallet-url mode (no route). Any other hostname selects the custom-domain mode, and it must not be a `workers.dev` host. It is never a `cloudflareaccess.com` host;
+- `wrangler.jsonc` binds `ASSETS` with `run_worker_first: true` and has no route;
+- with the dashboard on, the build of the page is in the assets directory (`admin-dist/`): `admin/index.html`, `admin/signin.html`, `admin/signin.js` and `admin/style.css` (`checkDashboardBuild`). Else the check stops with `The dashboard build has no <files> in <directory>. Run "yarn admin:build" in services/evm-relay.`
 
 The step log then prints `Relayer address (executor): 0x…`, the address that the key derives. The address is public.
 
@@ -786,9 +936,17 @@ After the deploy, `check-deployment.mjs` checks that:
 - `GET /healthz` from an unknown origin answers `403` with no `Access-Control-Allow-Origin`;
 - `GET /v1/account` with no query, from the first configured origin, answers `400 invalid_request`. The route parses the config before it checks the query, so this proves that the router and the config are live. It reads no chain.
 - `POST /v1/quote` with the body `{}`, from the first configured origin, answers `400 fee_not_needed` (sponsor mode) or `400 invalid_request` (deduct mode), with that origin and `no-store`. This proves that the quote route is deployed. It reads no chain and asks no price source.
-- `GET /admin/api/overview` and `GET /admin/` with no token answer `404 not_found` when the dashboard is off (`EVM_RELAY_ADMIN_HOSTNAME` is empty) and `401 unauthorized` when it is on, with `no-store` and no `Access-Control-Allow-Origin`. A `200` fails the probe: it would mean that the `workers.dev` URL serves the dashboard without Access.
+- `GET /admin/api/overview` and `GET /admin/` with no token answer `404 not_found` when the dashboard is off (`EVM_RELAY_ADMIN_HOSTNAME` is empty), with `no-store` and no `Access-Control-Allow-Origin`.
+- With Google sign-in (`EVM_RELAY_GOOGLE_CLIENT_ID` is set), the probe reads these paths of the dashboard origin with no cookie and does not follow a redirect. The dashboard origin is `https://<EVM_RELAY_ADMIN_HOSTNAME>` at a custom domain, and the origin of `EVM_RELAY_URL` at the wallet URL. The probe never prints a `Location` header or a cookie.
+  - `GET /admin/` answers `302` with `Location: /admin/signin` exactly.
+  - `GET /admin/api/overview` answers `401 unauthorized` with `no-store` and no `Access-Control-Allow-Origin`. A `200` fails the probe.
+  - `GET /admin/signin` answers `200` with `Content-Type: text/html` and a `Content-Security-Policy` header.
+  - `GET /admin/auth/login` answers `302` to `https://accounts.google.com/o/oauth2/v2/auth` with `client_id` equal to `EVM_RELAY_GOOGLE_CLIENT_ID`, `redirect_uri` equal to `<dashboard origin>/admin/auth/callback`, `response_type=code`, a `code_challenge` and `code_challenge_method=S256`, and with a `Set-Cookie` header (the sign-in cookie).
+  - At a custom domain, `GET /admin/api/overview` and `GET /admin/` of `EVM_RELAY_URL` (the `workers.dev` URL) answer `404 not_found`: the Worker serves the dashboard only on its `ADMIN_ORIGIN`.
+- With Cloudflare Access at a custom domain, `GET /admin/api/overview` and `GET /admin/` of `EVM_RELAY_URL` with no token answer `401 unauthorized`, with `no-store` and no `Access-Control-Allow-Origin`. A `200` fails the probe: it would mean that the `workers.dev` URL serves the dashboard without Access.
+- With Cloudflare Access on the wallet URL (`EVM_RELAY_ADMIN_HOSTNAME` is the host of `EVM_RELAY_URL`), the probe reads the same two paths with no token and does not follow a redirect. Each path must answer with a redirect (301, 302, 303 or 307) to `https://<team>.cloudflareaccess.com/...`: Access is in front of the path. When `EVM_RELAY_ACCESS_TEAM_DOMAIN` is set, the redirect must go to that team. A `401 unauthorized` from the Worker also passes: no Access application protects the path yet, and the Worker still refuses. Then the probe prints a notice (a warning in GitHub Actions) that no operator can sign in. A `200`, a `404` (the dashboard is off although the settings say on) and any other answer fail the probe. In this mode, when `GET /healthz` redirects to the Access login, the probe fails with a message that the Access application covers the whole hostname and must be limited to the path `/admin`.
 
-The probe sends no relay and writes no data. Run it by hand with `EVM_RELAY_URL`, `EVM_RELAY_ALLOWED_ORIGINS` and `EVM_RELAY_REVISION` set: `yarn check-deployment` in this folder.
+The probe sends no relay and writes no data. Run it by hand with `EVM_RELAY_URL`, `EVM_RELAY_ALLOWED_ORIGINS` and `EVM_RELAY_REVISION` set (and `EVM_RELAY_ADMIN_HOSTNAME` for the dashboard, with `EVM_RELAY_GOOGLE_CLIENT_ID` for Google sign-in or the optional `EVM_RELAY_ACCESS_TEAM_DOMAIN` for Cloudflare Access): `yarn check-deployment` in this folder.
 
 ### One-time setup
 
@@ -800,6 +958,30 @@ The probe sends no relay and writes no data. Run it by hand with `EVM_RELAY_URL`
 6. Set the `relay` section of the `0xMiden/wallet-config` document. The wallet reads the service URL, the executor address and the Calibur pin from that section. The executor there must be the address of the deployed key: the wallet signs batches that only that executor can run. The Calibur pin there must be the `calibur` of `EVM_RELAY_CONFIG`.
 
 ### Turn on the operator dashboard
+
+There are three procedures. Google sign-in (first below) needs no Cloudflare Zero Trust. The two Cloudflare Access procedures follow it: with a custom domain, or without one (on the wallet URL).
+
+#### With Google sign-in
+
+The operators sign in with a Google account of the Google Workspace domain (for example `miden.team`). The dashboard host can be the host of the wallet URL (`EVM_RELAY_URL`, for example `miden-evm-relay.<subdomain>.workers.dev`: no custom domain is necessary), or a custom domain on a zone of the same Cloudflare account. With a custom domain, the `workers.dev` URL answers `404` for each `/admin` path. Do these steps one time:
+
+1. In the Google Cloud console, open a project of the Workspace organization. Go to **APIs & Services** > **Credentials** > **Create credentials** > **OAuth client ID**. Set:
+   - Application type: **Web application**.
+   - Authorized redirect URIs: `https://<dashboard host>/admin/auth/callback`, exactly.
+   - On the consent screen (Google Auth Platform > **Audience**), the user type **Internal**, when the project is in the Workspace organization. Then only accounts of the Workspace can sign in. The scopes are `openid` and `email`.
+
+   Copy the client ID and the client secret.
+
+2. Make the session secret: `openssl rand -hex 32`. Keep it secret, as the client secret.
+3. Set the five settings: the variable `EVM_RELAY_GOOGLE_CLIENT_ID` (step 1), the secret `EVM_RELAY_GOOGLE_CLIENT_SECRET` (step 1), the secret `EVM_RELAY_ADMIN_SESSION_SECRET` (step 2), the variable `EVM_RELAY_ADMIN_EMAIL_DOMAIN` (the Workspace domain, without `@`) and the variable `EVM_RELAY_ADMIN_HOSTNAME` (the dashboard host, with no `https://` and no path: exactly the host of `EVM_RELAY_URL`, or the custom domain). Do not set an `EVM_RELAY_ACCESS_` setting.
+4. Run the deploy workflow. For a custom domain, make sure first that `CLOUDFLARE_API_TOKEN` can deploy a custom domain (see step 7 of the next procedure). The step log prints the dashboard URL and `Authorized redirect URI of the Google OAuth client: https://<dashboard host>/admin/auth/callback`: it must be the redirect URI of step 1. The probe checks the sign-in redirect, the sign-in page and the `401` of the API.
+5. Open `https://<dashboard host>/admin/`. The page sends you to the sign-in page; select **Sign in with Google** and choose your Workspace account. After the sign-in, the page opens.
+
+To turn the dashboard off, delete the two Worker secrets (`npx wrangler@4.151.3 secret delete GOOGLE_CLIENT_SECRET` and `npx wrangler@4.151.3 secret delete ADMIN_SESSION_SECRET`), clear the five settings and run the workflow again. `--secrets-file` does not delete a secret, so without the delete each `/admin` path answers `503` and the probe fails. To end every session, set a new `EVM_RELAY_ADMIN_SESSION_SECRET` and run the workflow again.
+
+The names of the Google Cloud console menus can change, so treat step 1 as a guide.
+
+#### With Cloudflare Access and a custom domain
 
 Do these steps one time. You need a zone (a domain) on the same Cloudflare account as the Worker.
 
@@ -823,9 +1005,33 @@ To turn the dashboard off, clear the four variables and run the workflow again. 
 
 The names of the Cloudflare menus can change, and no deploy with a custom domain has run yet, so treat steps 1 to 7 as a guide.
 
+#### With Cloudflare Access and without a custom domain
+
+Use this procedure when the account has no zone. The dashboard is then at `https://<host of EVM_RELAY_URL>/admin/`, for example `https://miden-evm-relay.<subdomain>.workers.dev/admin/`. The dashboard and the wallet API share one hostname, so an Access application can protect only the path `/admin`. The Worker's own token check still refuses each `/admin` request when the Access application is missing or wrong.
+
+1. In the Cloudflare dashboard, open **Zero Trust** for the account of the Worker. If Cloudflare asks, choose a team name and the Free plan.
+2. Go to **Settings** > **Authentication** > **Login methods**. Make sure that **One-time PIN** is in the list.
+3. Go to **Access controls** > **Applications** > **Add an application** > **Self-hosted**. Set:
+   - Application name: `EVM relay dashboard`.
+   - Destination: the `workers.dev` hostname of the Worker (the host of `EVM_RELAY_URL`), with the path `admin`. When the form asks for a wildcard, add a second destination with the path `admin/*`.
+   - Session duration: 24 hours or less.
+   - Policy: action **Allow**, include rule **Emails ending in** with `@<the operators' domain>`, for example `@miden.team`.
+   - Login methods: **One-time PIN** only.
+
+   Do not make an application for the whole hostname, and do not use the Worker setting "Protect this Worker behind Access" (Workers & Pages > the Worker > Settings). The wallet calls the same hostname with no login: Access on the whole hostname stops every relay. The deploy probe fails when `/healthz` redirects to the Access login.
+
+4. Save the application. Copy the team domain (`https://<team name>.cloudflareaccess.com`) and the **Application Audience (AUD) Tag** of the application.
+5. Set the four variables: `EVM_RELAY_ACCESS_TEAM_DOMAIN` and `EVM_RELAY_ACCESS_AUD` (step 4), `EVM_RELAY_ADMIN_EMAIL_DOMAIN` (the operators' domain, without `@`) and `EVM_RELAY_ADMIN_HOSTNAME`, exactly the host of `EVM_RELAY_URL` (no `https://`, no path).
+6. Run the deploy workflow. The deploy adds no route. The step log prints `Operator dashboard: on, at the wallet URL https://<hostname>/admin/ (a path-scoped Access application must protect /admin)`. The probe passes when the dashboard paths redirect to the Access login. It also passes when they answer `401` from the Worker, but then it prints a notice that Access does not protect `/admin` yet: examine the Access application of step 3.
+7. Open `https://<hostname>/admin/`. Access asks for your email and sends a code to it. After the login, the page opens.
+
+To turn the dashboard off, clear the four variables, run the workflow again and delete the Access application.
+
+No deploy in this mode has run yet, and the Cloudflare menus can change, so treat steps 1 to 4 as a guide.
+
 ### Change the gas mode or the config
 
-`GAS_MODE`, `ALLOWED_ORIGINS` and `RELAY_CONFIG` are variables of the deploy. Change `EVM_RELAY_GAS_MODE`, `EVM_RELAY_ALLOWED_ORIGINS` or `EVM_RELAY_CONFIG` (and `EVM_RELAY_RPC_URLS` for a new chain), then run the workflow again. A change in the dashboard does not last: each deploy sets the variables again. `deduct` mode needs a `nativePrice` only for a chain of `EVM_RELAY_RPC_URLS` that is not in `DEFAULT_NATIVE_PRICES`, and the fee goes to the relayer when the config has no `feeRecipient`. The release check refuses a config without a necessary value. Update the wallet-config `relay` section when it names a value that changed: the wallet pins the fee recipient (`relay.feeRecipient`, else `relay.executor`) and a USD limit of the fee of one batch (`relay.maxFee.l1` for Ethereum and Sepolia, `relay.maxFee.l2` for every other chain; 0.50 USD and 0.05 USD by default). The wallet values the quoted fee with its own price of the fee token, and it refuses a quote above the limit.
+`GAS_MODE`, `ALLOWED_ORIGINS` and `RELAY_CONFIG` are variables of the deploy. Change `EVM_RELAY_GAS_MODE`, `EVM_RELAY_ALLOWED_ORIGINS` or `EVM_RELAY_CONFIG` (and `EVM_RELAY_RPC_URLS` for a new chain), then run the workflow again. Each deploy sets the variables again. A gas mode that an operator set in the dashboard stays in effect across deploys: a deploy that changes `GAS_MODE` has no effect until an operator selects "Reset to deploy config" in the Configuration tab (see Gas mode under Operator dashboard). `deduct` mode needs a `nativePrice` only for a chain of `EVM_RELAY_RPC_URLS` that is not in `DEFAULT_NATIVE_PRICES`, and the fee goes to the relayer when the config has no `feeRecipient`. The release check refuses a config without a necessary value. Update the wallet-config `relay` section when it names a value that changed: the wallet pins the fee recipient (`relay.feeRecipient`, else `relay.executor`) and a USD limit of the fee of one batch (`relay.maxFee.l1` for Ethereum and Sepolia, `relay.maxFee.l2` for every other chain; 0.50 USD and 0.05 USD by default). The wallet values the quoted fee with its own price of the fee token, and it refuses a quote above the limit.
 
 To move a config from the old fixed fee table: remove `fees` from each chain entry, add `nativePrice` only for a chain that the default table does not have (the Binance symbol of the native coin against USDT, or `usd`), and put each ERC-20 of the old `fees` in `feeTokens` with its symbol (`usd` for USDC). The native coin needs no entry: it is always a fee token.
 
