@@ -1274,6 +1274,26 @@
       }
     }
   },
+  "earnDepositYouReceive": {
+    "message": "Sie erhalten",
+    "englishSource": "You receive"
+  },
+  "earnDepositRouteFee": {
+    "message": "Routing-Gebühr",
+    "englishSource": "Route fee"
+  },
+  "earnDepositRouteFeeIncluded": {
+    "message": "Im erhaltenen Betrag enthalten",
+    "englishSource": "Included in the amount you receive"
+  },
+  "earnDepositQuoteUnavailable": {
+    "message": "Für diesen Betrag liegt kein Einzahlungsangebot vor. Bitte versuchen Sie es erneut oder aktualisieren Sie die Seite.",
+    "englishSource": "A deposit quote is unavailable for this amount. Try again or refresh."
+  },
+  "earnDepositRefresh": {
+    "message": "Die Kursnotierung hat sich geändert. Überprüfen Sie den neuen Betrag und bestätigen Sie erneut.",
+    "englishSource": "The quote changed. Review the new amount and confirm again."
+  },
   "earnEstimatedTime": {
     "message": "Voraussichtliche Dauer",
     "englishSource": "Estimated time"

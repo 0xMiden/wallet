@@ -1276,6 +1276,26 @@
       }
     }
   },
+  "earnDepositYouReceive": {
+    "message": "Вы получаете",
+    "englishSource": "You receive"
+  },
+  "earnDepositRouteFee": {
+    "message": "Комиссия за маршрутизацию",
+    "englishSource": "Route fee"
+  },
+  "earnDepositRouteFeeIncluded": {
+    "message": "Включено в сумму, которую вы получаете",
+    "englishSource": "Included in the amount you receive"
+  },
+  "earnDepositQuoteUnavailable": {
+    "message": "Котировка по депозиту для этой суммы недоступна. Попробуйте ещё раз или обновите страницу.",
+    "englishSource": "A deposit quote is unavailable for this amount. Try again or refresh."
+  },
+  "earnDepositRefresh": {
+    "message": "Котировка изменилась. Проверьте новую сумму и подтвердите ещё раз.",
+    "englishSource": "The quote changed. Review the new amount and confirm again."
+  },
   "earnEstimatedTime": {
     "message": "Предполагаемое время",
     "englishSource": "Estimated time"

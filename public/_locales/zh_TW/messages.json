@@ -1274,6 +1274,26 @@
       }
     }
   },
+  "earnDepositYouReceive": {
+    "message": "您將收到",
+    "englishSource": "You receive"
+  },
+  "earnDepositRouteFee": {
+    "message": "路由費",
+    "englishSource": "Route fee"
+  },
+  "earnDepositRouteFeeIncluded": {
+    "message": "您收到的金額包含以下項目",
+    "englishSource": "Included in the amount you receive"
+  },
+  "earnDepositQuoteUnavailable": {
+    "message": "此金額目前無法提供存款報價。請重試或刷新頁面。",
+    "englishSource": "A deposit quote is unavailable for this amount. Try again or refresh."
+  },
+  "earnDepositRefresh": {
+    "message": "報價已變更。請檢視新金額並再次確認。",
+    "englishSource": "The quote changed. Review the new amount and confirm again."
+  },
   "earnEstimatedTime": {
     "message": "預計時間",
     "englishSource": "Estimated time"

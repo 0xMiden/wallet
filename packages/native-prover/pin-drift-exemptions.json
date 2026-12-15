@@ -37,6 +37,12 @@
       "sdkVersion": "0.15.9",
       "sdkMidenClient": "0.15.5",
       "reason": "web-sdk 0.15.9 bumped miden-client 0.15.4->0.15.5 (and miden-client-web/-sqlite-store/-idxdb-store) only; every transaction-kernel crate (miden-protocol/tx/core-lib/assembly/core/mast-package/prover) is unchanged, so the =0.15.4 prover produces the same procedure set as SDK 0.15.9. Verified by diffing the web-sdk 0.15.8/0.15.9 Cargo.lock in #594."
+    },
+    {
+      "pin": "0.19.0",
+      "sdkVersion": "0.19.1",
+      "sdkMidenClient": "0.19.1",
+      "reason": "web-sdk 0.19.1 bumped miden-client 0.19.0->0.19.1 (and miden-client-proto/-sqlite-store/-web/-idxdb-store/-mobile-prover) only; every transaction-kernel crate (miden-protocol 0.19.0, miden-tx 0.19.0, miden-core-lib/assembly/core/mast-package/prover 0.36.3) is unchanged, so the =0.19.0 prover produces identical MAST procedure roots as SDK 0.19.1. Verified by diffing web-sdk v0.19.0..v0.19.1 Cargo.lock in #2650."
     }
   ]
 }

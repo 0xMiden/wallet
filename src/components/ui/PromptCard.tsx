@@ -49,7 +49,7 @@ export interface PromptCardProps {
   solidIcon?: boolean;
   /**
    * `outline` (default), or `chunky`: the card stands on a solid edge and sinks onto it when pressed,
-   * like Home's Deposit and Withdraw keys above the Arcade card.
+   * like Home's Deposit and Withdraw keys.
    */
   surface?: 'outline' | 'chunky';
   hero?: PromptCardHero;

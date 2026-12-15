@@ -1274,6 +1274,26 @@
       }
     }
   },
+  "earnDepositYouReceive": {
+    "message": "Şunları alırsınız",
+    "englishSource": "You receive"
+  },
+  "earnDepositRouteFee": {
+    "message": "Yol ücreti",
+    "englishSource": "Route fee"
+  },
+  "earnDepositRouteFeeIncluded": {
+    "message": "Aldığınız tutara dahil olanlar",
+    "englishSource": "Included in the amount you receive"
+  },
+  "earnDepositQuoteUnavailable": {
+    "message": "Bu tutar için mevduat teklifi mevcut değildir. Lütfen tekrar deneyin veya sayfayı yenileyin.",
+    "englishSource": "A deposit quote is unavailable for this amount. Try again or refresh."
+  },
+  "earnDepositRefresh": {
+    "message": "Fiyat teklifi değişti. Yeni tutarı inceleyin ve tekrar onaylayın.",
+    "englishSource": "The quote changed. Review the new amount and confirm again."
+  },
   "earnEstimatedTime": {
     "message": "Tahmini süre",
     "englishSource": "Estimated time"

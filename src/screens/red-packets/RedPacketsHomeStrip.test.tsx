@@ -122,4 +122,87 @@ describe('RedPacketsHomeStrip', () => {
       );
     }
   });
+
+  it('marks pending during cached Home until bridge config and Dexie count query settle independently', async () => {
+    const cachedHome = document.createElement('main');
+    cachedHome.dataset.sidebarCachedHome = '';
+    document.body.appendChild(cachedHome);
+    const snapshotMock = jest.mocked(FeatureAvailability.useBridgeConfigSnapshot);
+    let resolveCount!: (rows: never[]) => void;
+    const toArraySpy = jest.spyOn(Repo.claimPackets, 'toArray').mockImplementation(
+      () =>
+        new Promise(resolve => {
+          resolveCount = resolve as (rows: never[]) => void;
+        }) as unknown as ReturnType<typeof Repo.claimPackets.toArray>
+    );
+    let unmount: (() => void) | undefined;
+    try {
+      // Cold-start loading omits config -> !configReady holds pending without querying claimPackets.
+      snapshotMock.mockReturnValue({
+        network: 'testnet',
+        status: 'loading',
+        hydrated: false,
+        config: null as never,
+        derived: null,
+        lastFetch: null
+      });
+      const view = render(<RedPacketsHomeStrip />);
+      unmount = view.unmount;
+      expect(view.container.querySelector('[data-sidebar-home-card-pending="red-packets"]')).not.toBeNull();
+      expect(toArraySpy).not.toHaveBeenCalled();
+
+      // Bridge ready with redPackets enabled, while Dexie count query is still pending.
+      snapshotMock.mockReturnValue({
+        network: 'testnet',
+        status: 'ready',
+        hydrated: true,
+        config: { features: { redPackets: true } } as never,
+        derived: null,
+        lastFetch: null
+      });
+      view.rerender(<RedPacketsHomeStrip />);
+      await waitFor(() => expect(toArraySpy).toHaveBeenCalledTimes(1));
+      expect(view.container.querySelector('[data-sidebar-home-card-pending="red-packets"]')).not.toBeNull();
+
+      // Settled Dexie count clears pending.
+      resolveCount([]);
+      await waitFor(() => {
+        expect(view.container.querySelector('[data-sidebar-home-card-pending="red-packets"]')).toBeNull();
+      });
+      expect(screen.getByTestId('red-packets-home-strip')).toBeInTheDocument();
+
+      // Reloading bridge config after countLoaded is already true still marks pending via !configReady.
+      snapshotMock.mockReturnValue({
+        network: 'testnet',
+        status: 'loading',
+        hydrated: false,
+        config: { features: { redPackets: true } } as never,
+        derived: null,
+        lastFetch: null
+      });
+      view.rerender(<RedPacketsHomeStrip />);
+      expect(view.container.querySelector('[data-sidebar-home-card-pending="red-packets"]')).not.toBeNull();
+
+      // Bridge settled with redPackets disabled clears pending even when countLoaded resets to false.
+      snapshotMock.mockReturnValue({
+        network: 'testnet',
+        status: 'ready',
+        hydrated: true,
+        config: { features: { redPackets: false } } as never,
+        derived: null,
+        lastFetch: null
+      });
+      view.rerender(<RedPacketsHomeStrip />);
+      expect(view.container.querySelector('[data-sidebar-home-card-pending="red-packets"]')).toBeNull();
+      expect(screen.queryByTestId('red-packets-home-strip')).toBeNull();
+    } finally {
+      unmount?.();
+      cachedHome.remove();
+      toArraySpy.mockRestore();
+      snapshotMock.mockImplementation(
+        jest.requireActual<typeof FeatureAvailability>('lib/remote-config/use-feature-availability')
+          .useBridgeConfigSnapshot
+      );
+    }
+  });
 });

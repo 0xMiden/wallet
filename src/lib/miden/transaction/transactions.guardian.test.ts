@@ -4018,6 +4018,22 @@ describe('generateTransaction - Guardian routing', () => {
       expect(txStore[0]?.requestBytes).toBeUndefined();
     });
 
+    it.each<['private' | 'public', NoteType]>([
+      ['private', NoteType.Private],
+      ['public', NoteType.Public]
+    ])('a Guardian %s swap gives its order note and its payback the same type', async (noteType, expected) => {
+      const { run, newPswapCreateTransactionRequest } = arrangeSwap(undefined, noteType);
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        await run();
+      } finally {
+        warn.mockRestore();
+      }
+      expect(newPswapCreateTransactionRequest).toHaveBeenCalledTimes(1);
+      const [args] = newPswapCreateTransactionRequest.mock.calls;
+      expect(args?.slice(5)).toEqual([expected, expected]);
+    });
+
     it('a Guardian public swap whose request has no readable order note still creates its proposal', async () => {
       const { run, multisigService } = arrangeSwap(undefined, 'public');
       const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});

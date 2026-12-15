@@ -1,4 +1,11 @@
 /**
+ * Returns true when `error` is an `Error` or `DOMException` carrying the standard `AbortError` name.
+ */
+export function isAbortError(error: unknown): boolean {
+  return (error instanceof Error || error instanceof DOMException) && error.name === 'AbortError';
+}
+
+/**
  * Builds a normalized `AbortError` preserving any string or `Error` reason from `signal`.
  */
 export function toAbortError(signal?: AbortSignal, toError?: (message: string) => Error): Error {
@@ -35,6 +42,7 @@ export function awaitWithAbort<T>(
 ): Promise<T> {
   if (!signal) return Promise.resolve(promise);
   if (signal.aborted) {
+    void Promise.resolve(promise).catch(() => {});
     return Promise.reject(toAbortError(signal, toError));
   }
   return new Promise<T>((resolve, reject) => {

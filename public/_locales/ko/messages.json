@@ -1274,6 +1274,26 @@
       }
     }
   },
+  "earnDepositYouReceive": {
+    "message": "귀하는",
+    "englishSource": "You receive"
+  },
+  "earnDepositRouteFee": {
+    "message": "경로 수수료",
+    "englishSource": "Route fee"
+  },
+  "earnDepositRouteFeeIncluded": {
+    "message": "수령 금액에 포함되는 항목",
+    "englishSource": "Included in the amount you receive"
+  },
+  "earnDepositQuoteUnavailable": {
+    "message": "이 금액에 대한 예금 견적을 확인할 수 없습니다. 다시 시도하거나 페이지를 새로 고침하십시오.",
+    "englishSource": "A deposit quote is unavailable for this amount. Try again or refresh."
+  },
+  "earnDepositRefresh": {
+    "message": "호가가 변경되었습니다. 새로운 금액을 확인하고 다시 한 번 확인해 주십시오.",
+    "englishSource": "The quote changed. Review the new amount and confirm again."
+  },
   "earnEstimatedTime": {
     "message": "예상 소요 시간",
     "englishSource": "Estimated time"

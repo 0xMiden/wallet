@@ -13,6 +13,7 @@ const savedChrome = globalThis.chrome;
 afterEach(() => {
   delete window.sidebarHomeRequest;
   delete window.sidebarHomeReady;
+  delete window.sidebarWarmStrips;
   globalThis.chrome = savedChrome;
   document.body.replaceChildren();
 });
@@ -36,13 +37,20 @@ it.each(['worker invalidation', 'a hash change'])(
         addListener: (listener: typeof receive) => (receive = listener)
       }
     } as unknown as chrome.runtime.Port;
-    window.sidebarHomeRequest = Promise.resolve({ port, model });
+    window.sidebarHomeRequest = Promise.resolve({
+      port,
+      model: {
+        ...model,
+        strips: { perps: { totalExposureUsd: 4.65, positionCount: 0, totalUnrealizedPnl: 0 } }
+      }
+    });
     await jest.isolateModulesAsync(async () => {
       await import('./sidebar-home-prefetch');
       await window.sidebarHomeReady;
     });
 
     expect(document.querySelector('[data-sidebar-cached-home]')?.textContent).toBe('Settled Home');
+    expect(window.sidebarWarmStrips?.strips.perps?.totalExposureUsd).toBe(4.65);
     expect(root.hidden).toBe(true);
     expect(disconnect).not.toHaveBeenCalled();
 
@@ -52,5 +60,268 @@ it.each(['worker invalidation', 'a hash change'])(
     expect(document.querySelector('[data-sidebar-cached-home]')).toBeNull();
     expect(root.hidden).toBe(false);
     expect(disconnect).toHaveBeenCalledTimes(1);
+    expect(window.sidebarWarmStrips).toBeUndefined();
   }
 );
+
+it('preserves warm strips across normal cached-to-live handoff', async () => {
+  const root = document.createElement('div');
+  root.id = 'root';
+  document.body.append(root);
+  globalThis.chrome = {
+    runtime: { getURL: () => origin }
+  } as unknown as typeof chrome;
+
+  const port = {
+    disconnect: jest.fn(),
+    onDisconnect: { addListener: jest.fn(), removeListener: jest.fn() },
+    onMessage: { addListener: jest.fn(), removeListener: jest.fn() }
+  } as unknown as chrome.runtime.Port;
+  window.sidebarHomeRequest = Promise.resolve({
+    port,
+    model: {
+      ...model,
+      strips: { perps: { totalExposureUsd: 4.65, positionCount: 0, totalUnrealizedPnl: 0 } }
+    }
+  });
+  await jest.isolateModulesAsync(async () => {
+    await import('./sidebar-home-prefetch');
+    await window.sidebarHomeReady;
+  });
+
+  const balance = document.createElement('span');
+  balance.dataset.testid = 'balance-card-currency';
+  const promptsReady = document.createElement('span');
+  promptsReady.dataset.sidebarHomePromptsReady = '';
+  root.append(balance, promptsReady);
+  await new Promise(resolve => setTimeout(resolve, 0));
+
+  expect(document.querySelector('[data-sidebar-cached-home]')).toBeNull();
+  expect(window.sidebarWarmStrips?.strips.perps?.totalExposureUsd).toBe(4.65);
+});
+
+it.each(['worker invalidation', 'port disconnect'])(
+  'drops early %s arriving while awaiting #root without painting cached Home',
+  async cause => {
+    const savedReadyState = Object.getOwnPropertyDescriptor(document, 'readyState');
+    Object.defineProperty(document, 'readyState', { value: 'loading', configurable: true });
+    globalThis.chrome = {
+      runtime: { getURL: () => origin }
+    } as unknown as typeof chrome;
+
+    let receiveMessage!: (message: unknown) => void;
+    let receiveDisconnect!: () => void;
+    const disconnect = jest.fn();
+    const port = {
+      disconnect,
+      onDisconnect: { addListener: (listener: typeof receiveDisconnect) => (receiveDisconnect = listener) },
+      onMessage: { addListener: (listener: typeof receiveMessage) => (receiveMessage = listener) }
+    } as unknown as chrome.runtime.Port;
+    window.sidebarHomeRequest = Promise.resolve({
+      port,
+      model: {
+        ...model,
+        strips: { perps: { totalExposureUsd: 4.65, positionCount: 0, totalUnrealizedPnl: 0 } }
+      }
+    });
+
+    try {
+      await jest.isolateModulesAsync(async () => {
+        await import('./sidebar-home-prefetch');
+        // Yield a microtask so prefetchHome awaits sidebarRoot() and registers port listeners.
+        await Promise.resolve();
+        await Promise.resolve();
+        if (cause === 'worker invalidation') receiveMessage(null);
+        else receiveDisconnect();
+
+        const root = document.createElement('div');
+        root.id = 'root';
+        document.body.append(root);
+        await window.sidebarHomeReady;
+      });
+
+      expect(document.querySelector('[data-sidebar-cached-home]')).toBeNull();
+      expect(window.sidebarWarmStrips).toBeUndefined();
+      expect(disconnect).toHaveBeenCalledTimes(1);
+    } finally {
+      if (savedReadyState) Object.defineProperty(document, 'readyState', savedReadyState);
+      else Reflect.deleteProperty(document, 'readyState');
+    }
+  }
+);
+
+it('holds cached Home on screen while local Home cards are pending and swaps once cleared', async () => {
+  const root = document.createElement('div');
+  root.id = 'root';
+  document.body.append(root);
+  globalThis.chrome = {
+    runtime: { getURL: () => origin }
+  } as unknown as typeof chrome;
+
+  const port = {
+    disconnect: jest.fn(),
+    onDisconnect: { addListener: jest.fn() },
+    onMessage: { addListener: jest.fn() }
+  } as unknown as chrome.runtime.Port;
+  window.sidebarHomeRequest = Promise.resolve({ port, model });
+  await jest.isolateModulesAsync(async () => {
+    await import('./sidebar-home-prefetch');
+    await window.sidebarHomeReady;
+  });
+
+  const balance = document.createElement('span');
+  balance.dataset.testid = 'balance-card-currency';
+  const promptsReady = document.createElement('span');
+  promptsReady.dataset.sidebarHomePromptsReady = '';
+  const pendingCard = document.createElement('span');
+  pendingCard.dataset.sidebarHomeCardPending = 'rewards';
+  pendingCard.hidden = true;
+  root.append(balance, promptsReady, pendingCard);
+  await new Promise(resolve => setTimeout(resolve, 0));
+
+  expect(document.querySelector('[data-sidebar-cached-home]')).not.toBeNull();
+  expect(root.hidden).toBe(true);
+
+  pendingCard.remove();
+  await new Promise(resolve => setTimeout(resolve, 0));
+
+  expect(document.querySelector('[data-sidebar-cached-home]')).toBeNull();
+  expect(root.hidden).toBe(false);
+});
+
+it('absorbs port.disconnect throws across invalidation, early exits, and paintCachedHome errors', async () => {
+  const throwDisconnect = () => {
+    throw new Error('port closed');
+  };
+
+  // 1. Worker invalidation after paintCachedHome
+  const rootA = document.createElement('div');
+  rootA.id = 'root';
+  document.body.append(rootA);
+  globalThis.chrome = {
+    runtime: { getURL: () => origin }
+  } as unknown as typeof chrome;
+  let receiveA!: (message: unknown) => void;
+  const portA = {
+    disconnect: jest.fn(throwDisconnect),
+    onDisconnect: { addListener: jest.fn(), removeListener: jest.fn() },
+    onMessage: {
+      addListener: (listener: typeof receiveA) => (receiveA = listener),
+      removeListener: jest.fn()
+    }
+  } as unknown as chrome.runtime.Port;
+  window.sidebarHomeRequest = Promise.resolve({ port: portA, model });
+  await jest.isolateModulesAsync(async () => {
+    await import('./sidebar-home-prefetch');
+    await window.sidebarHomeReady;
+  });
+  expect(() => receiveA(null)).not.toThrow();
+  expect(document.querySelector('[data-sidebar-cached-home]')).toBeNull();
+  document.body.replaceChildren();
+  delete window.sidebarHomeReady;
+
+  // 2. Early exit when #root already has settled children
+  const rootB = document.createElement('div');
+  rootB.id = 'root';
+  rootB.append(document.createElement('span'));
+  document.body.append(rootB);
+  const portB = {
+    disconnect: jest.fn(throwDisconnect),
+    onDisconnect: { addListener: jest.fn(), removeListener: jest.fn() },
+    onMessage: { addListener: jest.fn(), removeListener: jest.fn() }
+  } as unknown as chrome.runtime.Port;
+  window.sidebarHomeRequest = Promise.resolve({ port: portB, model });
+  await jest.isolateModulesAsync(async () => {
+    await import('./sidebar-home-prefetch');
+    await expect(window.sidebarHomeReady).resolves.toBeUndefined();
+  });
+  expect(portB.disconnect).toHaveBeenCalledTimes(1);
+  document.body.replaceChildren();
+  delete window.sidebarHomeReady;
+
+  // 2b. Early exit inside paintCachedHome when visual fails validation
+  const rootB2 = document.createElement('div');
+  rootB2.id = 'root';
+  document.body.append(rootB2);
+  const portB2 = {
+    disconnect: jest.fn(throwDisconnect),
+    onDisconnect: { addListener: jest.fn(), removeListener: jest.fn() },
+    onMessage: { addListener: jest.fn(), removeListener: jest.fn() }
+  } as unknown as chrome.runtime.Port;
+  window.sidebarHomeRequest = Promise.resolve({
+    port: portB2,
+    model: { accountId: 'account-one', visual: { tag: 'script', attributes: {}, children: [] } }
+  });
+  await jest.isolateModulesAsync(async () => {
+    await import('./sidebar-home-prefetch');
+    await expect(window.sidebarHomeReady).resolves.toBeUndefined();
+  });
+  expect(portB2.disconnect).toHaveBeenCalledTimes(1);
+  document.body.replaceChildren();
+  delete window.sidebarHomeReady;
+
+  // 3. Early disconnect while awaiting #root
+  const savedReadyState = Object.getOwnPropertyDescriptor(document, 'readyState');
+  Object.defineProperty(document, 'readyState', { value: 'loading', configurable: true });
+  let disconnectC!: () => void;
+  const portC = {
+    disconnect: jest.fn(throwDisconnect),
+    onDisconnect: {
+      addListener: (listener: () => void) => (disconnectC = listener),
+      removeListener: jest.fn()
+    },
+    onMessage: { addListener: jest.fn(), removeListener: jest.fn() }
+  } as unknown as chrome.runtime.Port;
+  const marks: string[] = [];
+  window.sidebarHomeRequest = Promise.resolve({ port: portC, model });
+  try {
+    await jest.isolateModulesAsync(async () => {
+      jest.doMock('lib/telemetry/sidebar-startup', () => ({
+        markSidebarStartup: (label: string) => marks.push(label)
+      }));
+      await import('./sidebar-home-prefetch');
+      await Promise.resolve();
+      await Promise.resolve();
+      disconnectC();
+      const rootC = document.createElement('div');
+      rootC.id = 'root';
+      document.body.append(rootC);
+      await expect(window.sidebarHomeReady).resolves.toBeUndefined();
+    });
+    expect(marks).not.toContain('home-cache-read-refused');
+  } finally {
+    jest.dontMock('lib/telemetry/sidebar-startup');
+    if (savedReadyState) Object.defineProperty(document, 'readyState', savedReadyState);
+    else Reflect.deleteProperty(document, 'readyState');
+    document.body.replaceChildren();
+    delete window.sidebarHomeReady;
+  }
+
+  // 4. Preserves original paintCachedHome throw rather than masking it with disconnect error
+  const rootD = document.createElement('div');
+  rootD.id = 'root';
+  rootD.before = () => {
+    throw new Error('render failure');
+  };
+  document.body.append(rootD);
+  const portD = {
+    disconnect: jest.fn(throwDisconnect),
+    onDisconnect: { addListener: jest.fn(), removeListener: jest.fn() },
+    onMessage: { addListener: jest.fn(), removeListener: jest.fn() }
+  } as unknown as chrome.runtime.Port;
+  const failMarks: string[] = [];
+  window.sidebarHomeRequest = Promise.resolve({ port: portD, model });
+  try {
+    await jest.isolateModulesAsync(async () => {
+      jest.doMock('lib/telemetry/sidebar-startup', () => ({
+        markSidebarStartup: (label: string) => failMarks.push(label)
+      }));
+      await import('./sidebar-home-prefetch');
+      await window.sidebarHomeReady;
+    });
+    expect(failMarks).toContain('home-cache-read-refused');
+    expect(portD.disconnect).toHaveBeenCalledTimes(1);
+  } finally {
+    jest.dontMock('lib/telemetry/sidebar-startup');
+  }
+});

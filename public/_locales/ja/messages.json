@@ -1274,6 +1274,26 @@
       }
     }
   },
+  "earnDepositYouReceive": {
+    "message": "受け取る",
+    "englishSource": "You receive"
+  },
+  "earnDepositRouteFee": {
+    "message": "ルート手数料",
+    "englishSource": "Route fee"
+  },
+  "earnDepositRouteFeeIncluded": {
+    "message": "受け取る金額に含まれるもの",
+    "englishSource": "Included in the amount you receive"
+  },
+  "earnDepositQuoteUnavailable": {
+    "message": "この金額については預入見積もりが利用できません。再度お試しいただくか、ページを更新してください。",
+    "englishSource": "A deposit quote is unavailable for this amount. Try again or refresh."
+  },
+  "earnDepositRefresh": {
+    "message": "見積額が変更されました。新しい金額を確認し、再度承認してください。",
+    "englishSource": "The quote changed. Review the new amount and confirm again."
+  },
   "earnEstimatedTime": {
     "message": "所要時間の目安",
     "englishSource": "Estimated time"

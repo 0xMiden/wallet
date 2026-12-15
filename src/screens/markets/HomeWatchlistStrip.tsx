@@ -4,13 +4,15 @@ import { useTranslation } from 'react-i18next';
 
 import { usePageActive } from 'app/layouts/page-active';
 import { TokenLogo } from 'components/TokenLogo';
-import { CardButton, SectionHeader } from 'components/ui';
+import { CardButton } from 'components/ui';
+import { hasSidebarCachedHome, isBridgeConfigReady } from 'lib/extension/sidebar-home-strips';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { useEnsurePublicMarketQuotes, useMarketsCatalog } from 'lib/markets/hooks';
 import { resolveWatchlistEntries } from 'lib/markets/selectors';
 import { deltaTextToneClass, formatSignedDeltaPct, venueDotClass } from 'lib/markets/sparkline';
 import { useHydrateMarketsWatchlist } from 'lib/markets/use-hydrate-watchlist';
 import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
+import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { cn } from 'lib/ui/util';
 import { navigate } from 'lib/woozie';
 
@@ -66,9 +68,7 @@ const HomeWatchlistStripContent: FC<{ className?: string; reveal?: boolean }> = 
       className={cn('space-y-2', className)}
     >
       <div className="flex items-center justify-between gap-2">
-        <SectionHeader size="md" className="pb-0">
-          {t('marketsWatchlistTitle')}
-        </SectionHeader>
+        <h2 className="min-w-0 truncate text-hero-name font-extrabold text-ink">{t('marketsWatchlistTitle')}</h2>
         <button
           type="button"
           onClick={() => navigate('/markets')}
@@ -126,10 +126,20 @@ const HomeWatchlistStripContent: FC<{ className?: string; reveal?: boolean }> = 
 };
 
 export const HomeWatchlistStrip: FC<{ className?: string; reveal?: boolean }> = ({ className, reveal }) => {
-  useHydrateMarketsWatchlist();
+  const { ready: watchlistReady } = useHydrateMarketsWatchlist();
   const items = useMarketsWatchlistStore(s => s.items);
+  const bridgeSnapshot = useBridgeConfigSnapshot({ load: false });
+  const configReady = isBridgeConfigReady(bridgeSnapshot);
+  const sidebarPending = hasSidebarCachedHome() && (!watchlistReady || (items.length > 0 && !configReady));
 
-  if (items.length === 0) return null;
+  if (items.length === 0) {
+    return sidebarPending ? <span hidden data-sidebar-home-card-pending="watchlist" /> : null;
+  }
 
-  return <HomeWatchlistStripContent className={className} reveal={reveal} />;
+  return (
+    <>
+      {sidebarPending && <span hidden data-sidebar-home-card-pending="watchlist" />}
+      <HomeWatchlistStripContent className={className} reveal={reveal} />
+    </>
+  );
 };
