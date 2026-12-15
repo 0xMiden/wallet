@@ -96,7 +96,8 @@ import { clearStorage, SETUP_WIPE_KEPT_KEYS } from 'lib/miden/reset';
 import { signBytesInputs } from 'lib/miden/sign-bytes/domain';
 import { getEffectiveDefaultGuardianEndpoint } from 'lib/miden-chain/effective-endpoints';
 import { isDesktop, isMobile } from 'lib/platform';
-import { VAULT_KEY_PASSWORD_STORAGE_KEY } from 'lib/platform-auth/types';
+import { parsePlatformAuthCredential } from 'lib/platform-auth/protocol';
+import { VAULT_KEY_PASSWORD_STORAGE_KEY, type PlatformAuthCredential } from 'lib/platform-auth/types';
 import type { PerpsCctpFundingConfig, RelayConfig } from 'lib/remote-config/schema';
 import * as secureHotKey from 'lib/secure-hot-key';
 import { commitmentFromPublicKeyHex, commitmentToHex, sameCommitment } from 'lib/secure-hot-key/commitment';
@@ -374,6 +375,7 @@ interface HyperCoreUserSignOpts {
   allowedBuilder?: Address;
   maxBuilderFeeBps: number;
   credential?: string;
+  platformCredential?: PlatformAuthCredential;
   authPurpose?: AuthPurpose;
 }
 
@@ -907,7 +909,26 @@ export class Vault {
   }
 
   /** Verify the configured protector without constructing or adopting another vault. */
-  static async verifyProtector(credential: string | undefined, purpose: AuthPurpose): Promise<void> {
+  static async verifyProtector(
+    credential: string | undefined,
+    purpose: AuthPurpose,
+    platformCredential?: PlatformAuthCredential
+  ): Promise<void> {
+    if (credential !== undefined && platformCredential !== undefined) {
+      throw new PublicError('Conflicting authentication credentials');
+    }
+    if (platformCredential !== undefined) {
+      const parsed = parsePlatformAuthCredential(platformCredential);
+      if (parsed === null) {
+        throw new PublicError('Invalid platform credential');
+      }
+      try {
+        await getStoredPlatformVaultKey(parsed.credentialId, parsed.prfSecret);
+      } catch {
+        throw new PublicError('Platform authentication failed');
+      }
+      return;
+    }
     if (credential !== undefined) {
       await Vault.unlockWithPassword(credential);
       return;
@@ -3865,7 +3886,11 @@ export class Vault {
         if (opts.authPurpose !== undefined && opts.authPurpose !== expectedPurpose) {
           throw new PublicError(`Invalid auth purpose for ${action.type}`);
         }
-        await Vault.verifyProtector(opts.credential, expectedPurpose);
+        if (opts.platformCredential !== undefined) {
+          await Vault.verifyProtector(opts.credential, expectedPurpose, opts.platformCredential);
+        } else {
+          await Vault.verifyProtector(opts.credential, expectedPurpose);
+        }
       } else if (opts.authPurpose !== undefined) {
         throw new PublicError(`Invalid auth purpose for ${action.type}`);
       }
@@ -3913,6 +3938,7 @@ export class Vault {
       allowedBuilder?: Address;
       maxBuilderFeeBps: number;
       credential?: string;
+      platformCredential?: PlatformAuthCredential;
       authPurpose?: AuthPurpose;
     }
   ): Promise<{
@@ -4021,6 +4047,7 @@ export class Vault {
       allowedBuilder?: Address;
       maxBuilderFeeBps: number;
       credential?: string;
+      platformCredential?: PlatformAuthCredential;
     }
   ): Promise<{
     action: HyperliquidUserActionPayload;

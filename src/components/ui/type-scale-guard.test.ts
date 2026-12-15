@@ -31,6 +31,10 @@ const FILES = [
     .readdirSync(path.join(SRC, 'screens/markets'), { recursive: true, encoding: 'utf8' })
     .filter(f => f.endsWith('.tsx') && !f.endsWith('.test.tsx'))
     .map(f => path.join('screens/markets', f)),
+  ...fs
+    .readdirSync(path.join(SRC, 'screens/red-packets'), { recursive: true, encoding: 'utf8' })
+    .filter(f => f.endsWith('.tsx') && !f.endsWith('.test.tsx'))
+    .map(f => path.join('screens/red-packets', f)),
   'components/PageHeader.tsx',
   'lib/ui/drawer.tsx',
   // The rule is about text, not about a directory, so the files this change rewrote onto the scale

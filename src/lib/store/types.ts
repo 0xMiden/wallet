@@ -18,7 +18,7 @@ import type {
   SpendingLimitDraft
 } from 'lib/miden/spending-limits/types';
 import { MidenDAppSessions, MidenNetwork, MidenState } from 'lib/miden/types';
-import type { PlatformUnlockCommand, PlatformUnlockResult } from 'lib/platform-auth/types';
+import type { PlatformAuthCredential, PlatformUnlockCommand, PlatformUnlockResult } from 'lib/platform-auth/types';
 import { type TokenPrices } from 'lib/prices/binance';
 import {
   ApplyUserEndpointOutcome,
@@ -260,7 +260,7 @@ export interface WalletActions {
     accountPublicKey: string,
     burnerIndex: number,
     action: HyperliquidUserActionPayload,
-    opts?: { credential?: string; authPurpose?: AuthPurpose }
+    opts?: { credential?: string; platformCredential?: PlatformAuthCredential; authPurpose?: AuthPurpose }
   ) => Promise<PerpsSignUserActionResult>;
   perpsSignBurnerEvmOp: (
     accountPublicKey: string,
@@ -303,7 +303,7 @@ export interface WalletActions {
     accountPublicKey: string,
     burnerIndex: number,
     action: HyperliquidUserActionPayload,
-    opts?: { credential?: string }
+    opts?: { credential?: string; platformCredential?: PlatformAuthCredential }
   ) => Promise<PredictionsSignUserActionResult>;
   predictionsSignBurnerEvmOp: (
     accountPublicKey: string,

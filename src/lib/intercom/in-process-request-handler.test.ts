@@ -533,6 +533,46 @@ describe('processInProcessRequest', () => {
       chainId: 42161,
       nonce: 0
     });
+
+    const platformCredential = { credentialId: 'AQIDBA', prfSecret: 'E'.repeat(42) + 'A' };
+    await expect(
+      processInProcessRequest(
+        {
+          type: WalletMessageType.PerpsSignUserActionRequest,
+          accountPublicKey: 'pk1',
+          burnerIndex: 0,
+          action: {
+            type: 'withdraw3',
+            hyperliquidChain: 'Mainnet',
+            signatureChainId: '0x66eee',
+            destination: '0x3333333333333333333333333333333333333333',
+            amount: '5',
+            time: 3
+          },
+          platformCredential
+        } as WalletRequest,
+        'test-adapter'
+      )
+    ).rejects.toThrow('Platform authentication unavailable');
+    await expect(
+      processInProcessRequest(
+        {
+          type: WalletMessageType.PredictionsSignUserActionRequest,
+          accountPublicKey: 'pk1',
+          burnerIndex: 0,
+          action: {
+            type: 'withdraw3',
+            hyperliquidChain: 'Mainnet',
+            signatureChainId: '0x66eee',
+            destination: '0x3333333333333333333333333333333333333333',
+            amount: '5',
+            time: 3
+          },
+          platformCredential
+        } as WalletRequest,
+        'test-adapter'
+      )
+    ).rejects.toThrow('Platform authentication unavailable');
   });
 
   // #1202: claims requeued while the vault was locked have nothing else to restart them off the extension.
