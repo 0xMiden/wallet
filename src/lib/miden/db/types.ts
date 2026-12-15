@@ -1934,7 +1934,7 @@ export interface ISwapExtraInputs {
   /**
    * The state of the order's post to the solver's Wallet Orders API. The queue does not set it. Absent: the wallet
    * did not post this order yet. The post tick writes `pending` when it first posts an open order that has
-   * `orderNoteBytes`. A row with no bytes (an older row, or an order restored from a backup) is never posted, and
+   * `orderNoteBytes`. A row with no bytes (an older row) and an order restored from a backup are never posted, and
    * the tick posts nothing while the document names no solver. This state does not change the transaction status.
    */
   solverPost?: ISwapSolverPost;
@@ -2012,8 +2012,8 @@ export class SwapTransaction implements ITransaction {
   extraInputs: ISwapExtraInputs;
   delegateTransaction?: boolean;
   /**
-   * The note type of the ORDER note. Absent means public (every order before private orders). The payback note is
-   * always public, because the solver delivers no payback note bodies.
+   * The note type of the ORDER note and of its payback notes. Absent means public (every order before private
+   * orders). Orders placed before private paybacks have a public payback for a private order.
    */
   noteType?: NoteType;
   /**
