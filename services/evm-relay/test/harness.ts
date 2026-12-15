@@ -6,6 +6,7 @@ import { memoryDatabase, type MemoryDatabase } from './sqlite';
 import type {
   AccountState,
   ChainReader,
+  MinedReceipt,
   QuoteCall,
   QuoteState,
   ReceiptStatus,
@@ -13,6 +14,7 @@ import type {
   RelayState
 } from '../src/chain';
 import type { ChainConfig, Hex } from '../src/config';
+import { ControlCache } from '../src/control';
 import { parseDecimal, type Decimal } from '../src/fee';
 import { isRecord } from '../src/http';
 import { handleRequest } from '../src/index';
@@ -210,21 +212,52 @@ export interface Broadcast {
   storedRows: number;
 }
 
+/** The cost of a mined transaction on a fake chain. */
+export interface FakeCost {
+  gasUsed: bigint;
+  feeWei: bigint;
+}
+
+/** The receipt of a fake chain: null without a status, and null cost fields without a cost. */
+export function fakeReceipt(status: ReceiptStatus | undefined, cost?: FakeCost): MinedReceipt | null {
+  if (status === undefined) return null;
+  return { status, gasUsed: cost?.gasUsed ?? null, feeWei: cost?.feeWei ?? null };
+}
+
 /** Real Senders over node:sqlite: one per chain, with the test relayer key, a recording broadcast and a fake chain. */
 export class TestSenders {
   readonly broadcasts: Broadcast[] = [];
   broadcastError: Error | null = null;
   /** The receipt status of each mined hash, on every chain. */
   readonly receipts = new Map<Hex, ReceiptStatus>();
+  /** The cost of a mined hash. A mined hash without one has a receipt without cost fields. */
+  readonly costs = new Map<Hex, FakeCost>();
   /** The armed alarm of each chain's Sender. */
   readonly alarms = new Map<number, number>();
   readonly databases = new Map<number, MemoryDatabase>();
   private readonly senders = new Map<number, RelaySender>();
   private readonly account = privateKeyToAccount(`0x${'11'.repeat(32)}`);
 
+  /** The chain ids of every control read, in call order. */
+  readonly controlReads: number[] = [];
+  /** Thrown by every control read when it is not null, as a Sender that does not answer. */
+  controlError: Error | null = null;
+
   readonly directory: SenderDirectory = chainId => {
     const sender = this.senderOf(chainId);
-    return { get: async id => sender.get(id), submit: job => sender.submit(job) };
+    return {
+      get: async id => sender.get(id),
+      submit: job => sender.submit(job),
+      history: async query => sender.history(query),
+      stats: async () => sender.stats(),
+      control: async () => {
+        this.controlReads.push(chainId);
+        if (this.controlError !== null) throw this.controlError;
+        return sender.control();
+      },
+      setPaused: (paused, operator) => sender.setPaused(paused, operator),
+      setTargets: (targets, operator) => sender.setTargets(targets, operator)
+    };
   };
 
   /** Every stored relay of the chain. */
@@ -244,7 +277,8 @@ export class TestSenders {
         if (this.broadcastError !== null) throw this.broadcastError;
         return 'accepted';
       },
-      receipts: async (_target, hashes) => hashes.map(hash => this.receipts.get(hash) ?? null),
+      receipts: async (_target, hashes) =>
+        hashes.map(hash => fakeReceipt(this.receipts.get(hash), this.costs.get(hash))),
       fees: async () => ({ baseFee: 1_000_000_000n, priorityFee: 100_000_000n }),
       alarmAt: async () => this.alarms.get(chainId) ?? null,
       schedule: async atMs => {
@@ -338,6 +372,10 @@ export interface Harness {
   reader: FakeReader;
   senders: TestSenders;
   prices: FakePrices;
+  /** The control cache of the harness, so no test sees the controls of another test. */
+  controls: ControlCache;
+  /** The clock of `controls`, in milliseconds. A test moves it to expire a cached control. */
+  clock: { now: number };
 }
 
 export function createHarness(options: EnvOptions = {}): Harness {
@@ -357,13 +395,16 @@ export function createHarness(options: EnvOptions = {}): Harness {
   if (gasMode !== null) env.GAS_MODE = gasMode;
   const relayConfig = options.relayConfig === undefined ? relayConfigOf() : options.relayConfig;
   if (relayConfig !== null) env.RELAY_CONFIG = relayConfig;
+  const clock = { now: 1_700_000_000_000 };
   return {
     env,
     readLimit,
     relayLimit,
     reader: new FakeReader(),
     senders: new TestSenders(),
-    prices: new FakePrices()
+    prices: new FakePrices(),
+    controls: new ControlCache(() => clock.now),
+    clock
   };
 }
 
@@ -377,7 +418,15 @@ export function send(harness: Harness, path: string, options: RequestOptions = {
   const init: RequestInit = { method: options.method ?? 'GET', headers: { ...options.headers } };
   if (options.body !== undefined) init.body = options.body;
   const request = new Request(`${BASE_URL}${path}`, init);
-  return handleRequest(request, harness.env, harness.reader, harness.senders.directory, harness.prices);
+  return handleRequest(
+    request,
+    harness.env,
+    harness.reader,
+    harness.senders.directory,
+    harness.prices,
+    {},
+    harness.controls
+  );
 }
 
 /** Read the response body as a JSON object. Fail the test when it is another value. */

@@ -1,6 +1,7 @@
 // Types of the bindings, the request context and the wire shapes. The config types are in config.ts.
 import type { ChainReader } from './chain';
 import type { GasMode, Hex } from './config';
+import type { ControlCache } from './control';
 import type { PriceSource } from './prices';
 import type { SenderDirectory } from './sender';
 import type { RelaySenderObject } from './sender-object';
@@ -27,7 +28,16 @@ export type ErrorCode =
   | 'method_not_allowed'
   | 'payload_too_large'
   | 'service_unavailable'
-  | 'internal_error';
+  | 'internal_error'
+  // The codes of the operator dashboard routes (`/admin`, src/admin/contract.ts).
+  | 'unauthorized'
+  | 'forbidden'
+  | 'swap_unavailable'
+  | 'no_route'
+  | 'amount_too_low'
+  | 'insufficient_balance'
+  | 'price_check_failed'
+  | 'quote_changed';
 
 /**
  * The Worker bindings. Wrangler can deploy a Worker without a binding or a variable,
@@ -48,6 +58,19 @@ export interface Env {
   RELAY_CONFIG?: string;
   /** Secret: the key of the relayer account, `0x` and 64 hex characters. */
   RELAYER_PRIVATE_KEY?: string;
+  /**
+   * The operator dashboard (`/admin`). It is on only when the three ACCESS and ADMIN variables are set. Without them
+   * every `/admin` path answers `404 not_found`.
+   * The Cloudflare Access team domain, `https://<team>.cloudflareaccess.com`. The Worker reads the signing keys of the
+   * Access token from it.
+   */
+  ACCESS_TEAM_DOMAIN?: string;
+  /** The Application Audience (AUD) tag of the Access application that protects the dashboard hostname. */
+  ACCESS_AUD?: string;
+  /** The email domain of the operators, for example `miden.team`. The Worker refuses a token of another domain. */
+  ADMIN_EMAIL_DOMAIN?: string;
+  /** The static files of the dashboard page (`admin-ui/`). The Worker serves them only after the Access check. */
+  ASSETS?: Fetcher;
 }
 
 export interface RequestContext {
@@ -57,6 +80,8 @@ export interface RequestContext {
   reader: ChainReader;
   senders: SenderDirectory;
   prices: PriceSource;
+  /** The run-time controls of the chains, cached in the isolate (control.ts). */
+  controls: ControlCache;
 }
 
 export type Handler = (context: RequestContext) => Response | Promise<Response>;

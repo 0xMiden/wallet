@@ -1,0 +1,911 @@
+#!/usr/bin/env node
+// A local stand-in for the operator dashboard routes of the Worker, for page work and screenshots. It serves
+// admin-ui/ with the Worker's Content-Security-Policy and a fixture API with the wire shapes of src/admin/contract.ts.
+// No dependency: `node services/evm-relay/dev/admin-mock.mjs [--port 8791]`, then open http://127.0.0.1:8791/admin/.
+//
+// Error switches: add `?mock=<switch>` to the page URL. The mock reads the switch from the Referer of each API call.
+//   quote_changed       the first swap step answers 409 quote_changed
+//   busy                the first POST /swap answers 409 busy with the id of a pending approve
+//   price_check_failed  every quote answers 422 price_check_failed
+//   unauthorized        every API call answers 401 unauthorized
+//   refresh_fail        the first overview answers, every later read answers 503
+//   revert              the swap transaction reverts
+//   slow                transactions take 25 s to be mined, not 6 s
+//   control_fail        every pause and targets write answers 503 service_unavailable
+//   control_refuse      every pause and targets write answers 400 invalid_request
+//   control_slow        every pause and targets write answers after 6 s
+//   control_null        the unavailable chain (Optimism) has `control: null`: its controls could not be read
+//   control_absent      no chain has a `control` field, as from a Worker older than the controls
+// A page load with a `mock` query resets the one-time switches, the rebalance state and the controls.
+//
+// The controls of the fixture: Arc is paused by an operator; Base has a list set on the dashboard, with labels;
+// Ethereum, Robinhood and Arbitrum One have the list of the deploy config; Polygon allows any contract; Optimism is
+// unavailable but its control answers (use `control_null` for the other case).
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { extname, join, normalize, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = fileURLToPath(new URL('../admin-ui/', import.meta.url));
+const PORT = Number(process.argv[process.argv.indexOf('--port') + 1]) || 8791;
+const HOST = '127.0.0.1';
+const CSP =
+  "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; " +
+  "font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png'
+};
+
+const OPERATOR = 'ops@miden.team';
+const RELAYER = '0x7a3f2c19be5d4c0a8e61f2b7d93c5e04a1b891c2';
+const REVISION = 'b4c1e9a07d3f2b6e81c0a5d97f34e2b1c6a8d0f3';
+const LIMITS = {
+  minSwapUsd: 5,
+  slippageBps: 50,
+  maxPriceDeviationBps: 300,
+  lowRelaysLeft: 100,
+  criticalRelaysLeft: 25,
+  quoteSeconds: 30
+};
+/** The fee token of a relay that pays in the native coin. */
+const NATIVE = '0x0000000000000000000000000000000000000000';
+
+// ---------------------------------------------------------------------------------------------------------------
+// Deterministic fixture data.
+// ---------------------------------------------------------------------------------------------------------------
+
+let seed = 20261215;
+function random() {
+  seed = (seed * 1103515245 + 12345) % 2147483648;
+  return seed / 2147483648;
+}
+
+function hex(bytes) {
+  let out = '0x';
+  for (let i = 0; i < bytes; i += 1) out += Math.floor(random() * 256).toString(16).padStart(2, '0');
+  return out;
+}
+
+/** @param {string} decimal @param {number} decimals */
+function units(decimal, decimals) {
+  const [whole, fraction = ''] = decimal.split('.');
+  return BigInt(whole + fraction.padEnd(decimals, '0').slice(0, decimals));
+}
+
+const token = (address, symbol, balance, extra = {}) => ({
+  token: address.toLowerCase(),
+  symbol,
+  decimals: 6,
+  balance: units(balance, 6),
+  stable: true,
+  ...extra
+});
+
+/** The chains of the fixture, in chain id order. `swap` is null when a rebalance is possible. */
+function freshChains() {
+  return [
+    {
+      chainId: 1,
+      name: 'Ethereum',
+      explorer: 'https://etherscan.io',
+      native: { symbol: 'ETH', decimals: 18, balance: units('0.31846', 18), price: 3412.55 },
+      gasPriceWei: 3_440_000_000n,
+      costSource: 'history',
+      tokens: [
+        token('0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48', 'USDC', '1842.316512'),
+        token('0xdAC17F958D2ee523a2206206994597C13D831ec7', 'USDT', '3.204118', { resetAllowance: true })
+      ],
+      // Two stablecoin fee tokens.
+      fees: ['0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', '0xdac17f958d2ee523a2206206994597c13d831ec7'],
+      swap: null,
+      router: '0x68b3465833fb72a70ecdf485e0e4c7bd8665fc45',
+      history: { count: 38, succeeded: 1204, reverted: 3, expired: 1, last24h: 86, spent: '0.77124' }
+    },
+    {
+      chainId: 10,
+      name: 'Optimism',
+      explorer: 'https://optimistic.etherscan.io',
+      unavailable: true
+    },
+    {
+      chainId: 137,
+      name: 'Polygon',
+      explorer: 'https://polygonscan.com',
+      native: { symbol: 'POL', decimals: 18, balance: units('0.7904', 18), price: 0.2184 },
+      gasPriceWei: 64_500_000_000n,
+      costSource: 'history',
+      tokens: [token('0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359', 'USDC', '268.410000')],
+      fees: [NATIVE],
+      swap: null,
+      router: '0x68b3465833fb72a70ecdf485e0e4c7bd8665fc45',
+      history: { count: 30, succeeded: 2381, reverted: 9, expired: 2, last24h: 154, spent: '27.611' }
+    },
+    {
+      chainId: 4663,
+      name: 'Robinhood',
+      explorer: null,
+      native: { symbol: 'ETH', decimals: 18, balance: units('0.04122', 18), price: 3412.55 },
+      gasPriceWei: 101_000_000n,
+      costSource: 'history',
+      tokens: [token('0x9e6b10bfa3c62d10b1d7c2c1f6f1a9a50c2e7d41', 'USDC', '54.120000')],
+      // The sponsor style: the relays of this chain charge no fee.
+      fees: null,
+      swap: 'no_uniswap',
+      history: { count: 14, succeeded: 207, reverted: 0, expired: 0, last24h: 11, spent: '0.00381' }
+    },
+    {
+      chainId: 5042,
+      name: 'Arc',
+      explorer: null,
+      native: { symbol: 'USDC', decimals: 18, balance: units('412.551', 18), price: 1 },
+      gasPriceWei: 50_500_000_000n,
+      costSource: 'history',
+      tokens: [],
+      fees: [NATIVE],
+      swap: 'native_is_stable',
+      history: { count: 9, succeeded: 96, reverted: 1, expired: 0, last24h: 7, spent: '0.874' }
+    },
+    {
+      chainId: 8453,
+      name: 'Base',
+      explorer: 'https://basescan.org',
+      native: { symbol: 'ETH', decimals: 18, balance: units('0.002141', 18), price: 3412.55 },
+      gasPriceWei: 655_000_000n,
+      costSource: 'history',
+      tokens: [token('0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', 'USDC', '412.180044')],
+      fees: ['0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', NATIVE],
+      swap: null,
+      router: '0x2626664c2603336e57b271c5c0b26f421741e481',
+      history: { count: 62, succeeded: 8412, reverted: 21, expired: 6, last24h: 412, spent: '0.98113' },
+      pending: 2
+    },
+    {
+      chainId: 42161,
+      name: 'Arbitrum One',
+      explorer: 'https://arbiscan.io',
+      native: { symbol: 'ETH', decimals: 18, balance: units('0.09614', 18), price: 3412.55 },
+      gasPriceWei: 16_480_000n,
+      costSource: 'estimate',
+      tokens: [token('0xaf88d065e77c8cC2239327C5EDb3A432268e5831', 'USDC', '96.400000')],
+      fees: ['0xaf88d065e77c8cc2239327c5edb3a432268e5831'],
+      swap: null,
+      router: '0x68b3465833fb72a70ecdf485e0e4c7bd8665fc45',
+      history: { count: 0, succeeded: 0, reverted: 0, expired: 0, last24h: 0, spent: '0' }
+    }
+  ];
+}
+
+/** The most targets that the dashboard can set, and the most characters of a label. src/admin/contract.ts. */
+const MAX_TARGETS = 32;
+const MAX_TARGET_LABEL = 40;
+const TARGET_RE = /^0x[0-9a-f]{40}$/;
+const HIDDEN_CHAR = /[\p{Cc}\p{Cf}]/u;
+
+/** The `allowedTargets` of the deploy config of each chain. Null: any target. */
+const DEPLOY_TARGETS = {
+  1: ['0x5c7bcd6e7de5423a257d81b442095a1a6ced35c5', '0x9d39fc627a6d9d9f8c831c16995b209548cc3401'],
+  10: null,
+  137: null,
+  4663: ['0x2b2c52b1b63c4bfc7f1a310a1734641d8e34de62'],
+  5042: ['0x8b1d3c7a6e2f904d15c0b6e9a3d72f4c18e0a5b7'],
+  8453: ['0x09aea4b2242abc8bb4bb78d537a67a245a7bec64', '0x3154cf16ccdb4c6d922629664174b904d80f2c35'],
+  42161: ['0xe35e9842fceaca96570b734083f4a58e8f7c5f2a', '0x0b2c639c533813f4aa9d7837caf62653d097ff85']
+};
+
+function freshControls(now) {
+  const controls = new Map();
+  for (const [key, deploy] of Object.entries(DEPLOY_TARGETS)) {
+    controls.set(Number(key), {
+      paused: false,
+      pausedChange: null,
+      source: 'deploy',
+      list: null,
+      change: null,
+      deploy
+    });
+  }
+  // Arc: paused by an operator 18 minutes ago.
+  Object.assign(controls.get(5042), {
+    paused: true,
+    pausedChange: { operator: 'operator-a@miden.team', at: now - 18 * 60_000 }
+  });
+  // Base: a list set on the dashboard 2 hours ago, with labels. It was resumed after a pause yesterday.
+  Object.assign(controls.get(8453), {
+    pausedChange: { operator: 'ops@miden.team', at: now - 26 * 3_600_000 },
+    source: 'dashboard',
+    list: [
+      { address: '0x09aea4b2242abc8bb4bb78d537a67a245a7bec64', label: 'Across SpokePool' },
+      { address: '0x3154cf16ccdb4c6d922629664174b904d80f2c35', label: 'Base bridge' },
+      { address: '0x1231deb6f5749ef6ce6943a275a1d3e7486f4eae', label: null }
+    ],
+    change: { operator: 'ops@miden.team', at: now - 2 * 3_600_000 }
+  });
+  return controls;
+}
+
+/** The ChainControlView of a chain. */
+function controlView(control) {
+  let list = control.list;
+  if (control.source === 'deploy') {
+    list = control.deploy === null ? null : control.deploy.map(address => ({ address, label: null }));
+  }
+  return {
+    paused: control.paused,
+    pausedChange: control.pausedChange,
+    targets: { source: control.source, list, deploy: control.deploy, change: control.change }
+  };
+}
+
+const RELAY_GAS = 180_000n;
+const FALLBACK_RELAY_GAS = 250_000n;
+const OPERATORS = ['ops@miden.team', 'operator-a@miden.team', 'operator-b@miden.team'];
+
+function buildHistory(chain, now) {
+  const rows = [];
+  let at = now - 4 * 60_000;
+  let nonce = 4100 + Math.floor(random() * 900);
+  let seq = 100_000;
+  for (let i = 0; i < chain.history.count; i += 1) {
+    at -= Math.floor((2 + random() * 38) * 60_000);
+    const roll = random();
+    // Every fourteenth row is a rebalance pair: an approve, then the swap a minute later.
+    if (i % 14 === 6 && chain.tokens.length > 0 && chain.swap === null) {
+      const stable = chain.tokens[0];
+      const amountIn = units(String(150 + Math.floor(random() * 600)), stable.decimals);
+      const operator = OPERATORS[Math.floor(random() * OPERATORS.length)];
+      const minOut = quoteFor(chain, stable, amountIn).minAmountOut;
+      const swapGas = 151_204n + BigInt(Math.floor(random() * 9000));
+      const swapDetail = { token: stable.token, amountIn: amountIn.toString(), minAmountOut: minOut.toString() };
+      rows.push(row(chain, 'swap', 'succeeded', chain.router, at, swapGas, nonce--, seq--, operator, swapDetail));
+      at -= 70_000;
+      const approveDetail = { token: stable.token, amountIn: amountIn.toString(), minAmountOut: null };
+      rows.push(row(chain, 'approve', 'succeeded', stable.token, at, 46_120n, nonce--, seq--, operator, approveDetail));
+      continue;
+    }
+    let state = 'succeeded';
+    if (roll < 0.05) state = 'reverted';
+    else if (roll < 0.07) state = 'expired';
+    const gas = state === 'expired' ? 21_000n : 98_000n + BigInt(Math.floor(random() * 140_000));
+    const relay = row(chain, 'relay', state, hex(20), at, gas, nonce--, seq--, null, null);
+    // On Base, the fourth relay took less than its gas cost: the fee quote was too low for a fee spike.
+    relay.charge = chargeFor(chain, gas, rows.length, chain.chainId === 8453 && rows.length === 3);
+    rows.push(relay);
+  }
+  const pending = [];
+  for (let i = 0; i < (chain.pending ?? 0); i += 1) {
+    const created = now - (18 + i * 34) * 1000;
+    const pendingRow = row(chain, 'relay', 'pending', hex(20), created, null, nonce + 2 - i, 200_000 + i, null, null);
+    pendingRow.attempts = i + 1;
+    pendingRow.charge = chargeFor(chain, 160_000n, i, false);
+    pending.push(pendingRow);
+  }
+  return { rows, pending };
+}
+
+/**
+ * The fee terms of a relay in deduct mode, or null for a chain that charges no fee (the sponsor style).
+ * @param {bigint} gasUsed the gas of the mined transaction; an expired relay used only its cancel
+ * @param {number} index picks the fee token, so a chain with two fee tokens has both
+ * @param {boolean} underpaid the fee covers only a part of the gas
+ */
+function chargeFor(chain, gasUsed, index, underpaid) {
+  if (!chain.fees) return null;
+  const base = gasUsed < 50_000n ? 150_000n : gasUsed;
+  const quotedGas = (base * BigInt(120 + Math.floor(random() * 15))) / 100n;
+  const estimatedGas = (base * BigInt(105 + Math.floor(random() * 20))) / 100n;
+  const estimatedCostWei = (estimatedGas * chain.gasPriceWei * 110n) / 100n;
+  const markup = underpaid ? 55n : 115n;
+  const feeWei = (quotedGas * chain.gasPriceWei * markup) / 100n;
+  const token = chain.fees[index % chain.fees.length];
+  let amount = feeWei;
+  if (token !== NATIVE) {
+    const priceMicros = BigInt(Math.round(chain.native.price * 1_000_000));
+    amount = (feeWei * priceMicros) / 10n ** 18n;
+  }
+  return {
+    token,
+    amount: amount.toString(),
+    quotedGas: quotedGas.toString(),
+    estimatedGas: estimatedGas.toString(),
+    estimatedCostWei: estimatedCostWei.toString()
+  };
+}
+
+/**
+ * The fee totals of a chain since its Sender started to count. The fixture holds a few dozen rows of thousands of
+ * relays, so the totals scale the sums of the rows up to the relay counts.
+ */
+function chargeTotals(chain, history) {
+  const final = history.rows.filter(item => item.charge !== null && item.finishedAt !== null);
+  if (!chain.fees || final.length === 0) return { relays: 0, estimatedCostWei: '0', usedCostWei: '0', taken: [] };
+  const total = chain.history.succeeded + chain.history.reverted + chain.history.expired;
+  const scale = (/** @type {bigint} */ value) => (value * BigInt(total)) / BigInt(final.length);
+  let estimated = 0n;
+  let used = 0n;
+  const taken = new Map();
+  for (const item of final) {
+    estimated += BigInt(item.charge.estimatedCostWei);
+    used += BigInt(item.feeWei ?? '0');
+    if (item.state === 'succeeded') {
+      taken.set(item.charge.token, (taken.get(item.charge.token) ?? 0n) + BigInt(item.charge.amount));
+    }
+  }
+  return {
+    relays: total,
+    estimatedCostWei: scale(estimated).toString(),
+    usedCostWei: scale(used).toString(),
+    taken: [...taken].map(([token, amount]) => ({ token, amount: scale(amount).toString() }))
+  };
+}
+
+function row(chain, kind, state, to, finishedAt, gasUsed, nonce, seq, operator, detail) {
+  const createdAt = finishedAt - Math.floor((4 + random() * 20) * 1000);
+  const pending = state === 'pending';
+  // A fee replacement raises the price a little; the mean stays near the chain's gas price.
+  const price = (chain.gasPriceWei * BigInt(90 + Math.floor(random() * 25))) / 100n;
+  return {
+    seq,
+    id: hex(32),
+    kind,
+    state,
+    evmAddress: to.toLowerCase(),
+    txHash: hex(32),
+    nonce,
+    attempts: state === 'expired' ? 2 : random() < 0.08 ? 2 : 1,
+    createdAt: pending ? finishedAt : createdAt,
+    finishedAt: pending ? null : finishedAt,
+    gasUsed: gasUsed === null ? null : gasUsed.toString(),
+    feeWei: gasUsed === null ? null : (gasUsed * price).toString(),
+    operator,
+    detail,
+    charge: null
+  };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// State.
+// ---------------------------------------------------------------------------------------------------------------
+
+let chains;
+/** @typedef {ReturnType<typeof row>} Row */
+/** @type {Map<number, { rows: Row[], pending: Row[] }>} */
+let histories;
+/** @type {Map<string, bigint>} allowance per chain and token */
+let allowances;
+/** @type {Map<string, any>} the operator jobs, by id */
+let jobs;
+/** @type {Map<number, any>} the run-time controls of each chain */
+let controls;
+const consumed = new Set();
+let overviewReads = 0;
+
+function reset() {
+  seed = 20261215;
+  const now = Date.now();
+  controls = freshControls(now);
+  chains = freshChains();
+  histories = new Map();
+  for (const chain of chains) {
+    if (!chain.unavailable) histories.set(chain.chainId, buildHistory(chain, now));
+  }
+  allowances = new Map();
+  // USDT on Ethereum keeps a small old allowance, so its rebalance needs a reset first.
+  allowances.set('1:0xdac17f958d2ee523a2206206994597c13d831ec7', 1_000_000n);
+  jobs = new Map();
+  consumed.clear();
+  overviewReads = 0;
+}
+reset();
+
+function chainById(chainId) {
+  return chains.find(chain => chain.chainId === chainId) ?? null;
+}
+
+/** The native price, with a slow drift so that quotes move a little between reads. */
+function livePrice(chain) {
+  return chain.native.price * (1 + Math.sin(Date.now() / 47_000) * 0.0004);
+}
+
+function spentWeiOf(chain) {
+  return chain.spentWei ?? units(chain.history.spent, 18);
+}
+
+function costPerRelay(chain) {
+  return chain.gasPriceWei * (chain.costSource === 'history' ? RELAY_GAS : FALLBACK_RELAY_GAS);
+}
+
+function quoteFor(chain, stable, amountIn) {
+  const priceMicros = BigInt(Math.round(livePrice(chain) * 1_000_000));
+  // amountIn is in 6-decimal USD; the reference output is amountIn / price, in wei.
+  const referenceOut = (amountIn * 10n ** BigInt(18 - stable.decimals) * 1_000_000n) / priceMicros;
+  const poolFee = 500;
+  // The pool fee and a little price impact for a large sale.
+  const impactBps = amountIn > 1_000_000_000n ? 6n : 2n;
+  const amountOut = (referenceOut * (1_000_000n - BigInt(poolFee) - impactBps * 100n)) / 1_000_000n;
+  const minAmountOut = (amountOut * (10_000n - BigInt(LIMITS.slippageBps))) / 10_000n;
+  const deviationBps = Number(((amountOut - referenceOut) * 10_000n) / referenceOut);
+  return { referenceOut, amountOut, minAmountOut, poolFee, deviationBps };
+}
+
+function stepsFor(chain, stable, amountIn) {
+  const allowance = allowances.get(`${chain.chainId}:${stable.token}`) ?? 0n;
+  if (allowance >= amountIn) return ['swap'];
+  if (allowance > 0n && stable.resetAllowance) return ['reset', 'approve', 'swap'];
+  return ['approve', 'swap'];
+}
+
+function jobSeconds(context) {
+  return context.mock === 'slow' ? 25 : 6;
+}
+
+/** Move the operator jobs that are due to their final state, and apply their effect. */
+function settleJobs() {
+  const now = Date.now();
+  for (const job of jobs.values()) {
+    if (job.state !== 'pending' || now < job.doneAt) continue;
+    job.state = job.finalState;
+    const chain = chainById(job.chainId);
+    const stable = chain.tokens.find(item => item.token === job.token);
+    const history = histories.get(job.chainId);
+    const gasUsed = job.kind === 'swap' ? 153_880n : 46_120n;
+    const fee = gasUsed * chain.gasPriceWei;
+    chain.native.balance -= fee;
+    if (job.state === 'succeeded') {
+      const key = `${job.chainId}:${job.token}`;
+      if (job.step === 'reset') allowances.set(key, 0n);
+      if (job.step === 'approve') allowances.set(key, job.amountIn);
+      if (job.step === 'swap') {
+        stable.balance -= job.amountIn;
+        chain.native.balance += job.amountOut;
+        allowances.set(key, 0n);
+      }
+    }
+    const index = history.pending.findIndex(item => item.id === job.id);
+    const pendingRow = index === -1 ? null : history.pending.splice(index, 1)[0];
+    if (pendingRow) {
+      pendingRow.state = job.state;
+      pendingRow.finishedAt = now;
+      pendingRow.gasUsed = gasUsed.toString();
+      pendingRow.feeWei = fee.toString();
+      pendingRow.seq = 300_000 + jobs.size;
+      history.rows.unshift(pendingRow);
+    }
+    chain.spentWei = spentWeiOf(chain) + fee;
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Routes.
+// ---------------------------------------------------------------------------------------------------------------
+
+/** The `control` field of an overview chain, with the switches applied; undefined leaves the field out. */
+function controlField(chain, context) {
+  if (context.mock === 'control_absent') return undefined;
+  if (chain.unavailable && context.mock === 'control_null') return null;
+  return controlView(controls.get(chain.chainId));
+}
+
+function overview(context) {
+  return {
+    operator: OPERATOR,
+    mode: 'deduct',
+    relayer: RELAYER,
+    revision: REVISION,
+    generatedAt: Date.now(),
+    limits: LIMITS,
+    chains: chains.map(chain => {
+      const identity = {
+        chainId: chain.chainId,
+        name: chain.name,
+        explorerTxUrl: chain.explorer ? `${chain.explorer}/tx/` : null,
+        explorerAddressUrl: chain.explorer ? `${chain.explorer}/address/` : null,
+        control: controlField(chain, context)
+      };
+      if (chain.unavailable) return { ...identity, status: 'unavailable' };
+      const cost = costPerRelay(chain);
+      const relaysLeft = Number(chain.native.balance / cost);
+      let level = 'ok';
+      if (relaysLeft < LIMITS.criticalRelaysLeft) level = 'critical';
+      else if (relaysLeft < LIMITS.lowRelaysLeft) level = 'low';
+      const history = histories.get(chain.chainId);
+      const minimum = BigInt(LIMITS.minSwapUsd) * 1_000_000n;
+      const spentWei = spentWeiOf(chain);
+      return {
+        ...identity,
+        status: 'ok',
+        native: {
+          symbol: chain.native.symbol,
+          decimals: chain.native.decimals,
+          balance: chain.native.balance.toString(),
+          priceUsd: chain.native.price.toFixed(chain.native.price < 1 ? 4 : 2)
+        },
+        tokens: chain.tokens.map(item => ({
+          token: item.token,
+          symbol: item.symbol,
+          decimals: item.decimals,
+          balance: item.balance.toString(),
+          stable: item.stable,
+          swappable: chain.swap === null && item.stable && item.balance >= minimum
+        })),
+        gas: {
+          level,
+          relaysLeft,
+          costPerRelayWei: cost.toString(),
+          costSource: chain.costSource
+        },
+        stats: {
+          pending: history.pending.length,
+          relays: {
+            succeeded: chain.history.succeeded,
+            reverted: chain.history.reverted,
+            expired: chain.history.expired
+          },
+          rebalances: { succeeded: 4, reverted: 0, expired: 0 },
+          relaysLast24h: chain.history.last24h,
+          gasSpentWei: spentWei.toString(),
+          recentRelayCostWei: chain.costSource === 'history' ? cost.toString() : null,
+          charges: chargeTotals(chain, history)
+        },
+        swap: chain.swap === null ? { available: true } : { available: false, reason: chain.swap }
+      };
+    })
+  };
+}
+
+function strip(item) {
+  const { seq, ...rest } = item;
+  return rest;
+}
+
+function transactions(url) {
+  const chainId = Number(url.searchParams.get('chainId'));
+  const limit = Math.min(100, Math.max(1, Number(url.searchParams.get('limit')) || 25));
+  const before = url.searchParams.has('before') ? Number(url.searchParams.get('before')) : null;
+  const history = histories.get(chainId);
+  if (!history) {
+    const chain = chainById(chainId);
+    if (chain?.unavailable) throw apiError(503, 'rpc_unavailable', 'The Sender of this chain did not answer.');
+    throw apiError(400, 'unsupported_chain', 'The chain is not served.');
+  }
+  const older = history.rows.filter(item => before === null || item.seq < before);
+  const page = older.slice(0, limit);
+  const more = older.length > limit;
+  return {
+    chainId,
+    pending: before === null ? history.pending.map(strip) : [],
+    rows: page.map(strip),
+    nextBefore: more ? page[page.length - 1].seq : null
+  };
+}
+
+function readSwapBody(body) {
+  const chain = chainById(body?.chainId);
+  if (!chain || chain.unavailable) throw apiError(400, 'unsupported_chain', 'The chain is not served.');
+  if (chain.swap !== null) throw apiError(400, 'swap_unavailable', 'This chain has no rebalance.');
+  const stable = chain.tokens.find(item => item.token === String(body.token).toLowerCase());
+  if (!stable) throw apiError(400, 'invalid_request', 'The token is not a fee token of this chain.');
+  if (typeof body.amountIn !== 'string' || !/^\d+$/.test(body.amountIn)) {
+    throw apiError(400, 'invalid_request', 'amountIn must be a decimal string.');
+  }
+  const amountIn = BigInt(body.amountIn);
+  if (amountIn < BigInt(LIMITS.minSwapUsd) * 10n ** BigInt(stable.decimals)) {
+    throw apiError(400, 'amount_too_low', 'The amount is under the minimum.');
+  }
+  if (amountIn > stable.balance) throw apiError(409, 'insufficient_balance', 'The relayer holds less.');
+  return { chain, stable, amountIn };
+}
+
+function swapQuote(body, context) {
+  const { chain, stable, amountIn } = readSwapBody(body);
+  if (context.mock === 'price_check_failed') {
+    throw apiError(422, 'price_check_failed', 'The pool output is 4.2 % under the reference price.');
+  }
+  const quote = quoteFor(chain, stable, amountIn);
+  const gasUnits = 152_400n;
+  return {
+    chainId: chain.chainId,
+    token: stable.token,
+    tokenSymbol: stable.symbol,
+    tokenDecimals: stable.decimals,
+    nativeSymbol: chain.native.symbol,
+    amountIn: amountIn.toString(),
+    amountOut: quote.amountOut.toString(),
+    minAmountOut: quote.minAmountOut.toString(),
+    poolFee: quote.poolFee,
+    referenceOut: quote.referenceOut.toString(),
+    deviationBps: quote.deviationBps,
+    gas: { units: gasUnits.toString(), feeWei: (gasUnits * chain.gasPriceWei).toString() },
+    steps: stepsFor(chain, stable, amountIn),
+    validUntil: Math.floor(Date.now() / 1000) + LIMITS.quoteSeconds
+  };
+}
+
+function newJob(chain, stable, step, amountIn, minAmountOut, amountOut, context) {
+  const job = {
+    id: hex(32),
+    state: 'pending',
+    txHash: hex(32),
+    chainId: chain.chainId,
+    token: stable.token,
+    step,
+    kind: step === 'swap' ? 'swap' : 'approve',
+    amountIn,
+    amountOut,
+    doneAt: Date.now() + jobSeconds(context) * 1000,
+    finalState: step === 'swap' && context.mock === 'revert' ? 'reverted' : 'succeeded'
+  };
+  jobs.set(job.id, job);
+  const history = histories.get(chain.chainId);
+  history.pending.unshift({
+    seq: 0,
+    id: job.id,
+    kind: job.kind,
+    state: 'pending',
+    evmAddress: step === 'swap' ? chain.router : stable.token,
+    txHash: job.txHash,
+    nonce: 5200 + jobs.size,
+    attempts: 1,
+    createdAt: Date.now(),
+    finishedAt: null,
+    gasUsed: null,
+    feeWei: null,
+    operator: OPERATOR,
+    detail: {
+      token: stable.token,
+      amountIn: amountIn.toString(),
+      minAmountOut: step === 'swap' ? minAmountOut.toString() : null
+    },
+    charge: null
+  });
+  return job;
+}
+
+function swap(body, context) {
+  const { chain, stable, amountIn } = readSwapBody(body);
+  if (typeof body.minAmountOut !== 'string' || !/^\d+$/.test(body.minAmountOut)) {
+    throw apiError(400, 'invalid_request', 'minAmountOut must be a decimal string.');
+  }
+  const minAmountOut = BigInt(body.minAmountOut);
+  const open = [...jobs.values()].find(
+    job => job.chainId === chain.chainId && job.token === stable.token && job.state === 'pending'
+  );
+  if (open) throw apiError(409, 'busy', 'A transaction of this rebalance is pending.', { id: open.id });
+  if (context.mock === 'busy' && !consumed.has('busy')) {
+    consumed.add('busy');
+    const step = stepsFor(chain, stable, amountIn)[0];
+    const job = newJob(chain, stable, step === 'swap' ? 'approve' : step, amountIn, minAmountOut, 0n, context);
+    throw apiError(409, 'busy', 'A transaction of this rebalance is pending.', { id: job.id });
+  }
+  const step = stepsFor(chain, stable, amountIn)[0];
+  const quote = quoteFor(chain, stable, amountIn);
+  if (step === 'swap') {
+    if (context.mock === 'quote_changed' && !consumed.has('quote_changed')) {
+      consumed.add('quote_changed');
+      throw apiError(409, 'quote_changed', 'The pool output is now under minAmountOut.');
+    }
+    if (quote.amountOut < minAmountOut) {
+      throw apiError(409, 'quote_changed', 'The pool output is now under minAmountOut.');
+    }
+  }
+  const job = newJob(chain, stable, step, amountIn, minAmountOut, quote.amountOut, context);
+  return { chainId: chain.chainId, step, job: publicJob(job) };
+}
+
+function publicJob(job) {
+  return { id: job.id, state: job.state, txHash: job.txHash };
+}
+
+function swapStatus(url) {
+  const chainId = Number(url.searchParams.get('chainId'));
+  const job = jobs.get(String(url.searchParams.get('id')));
+  if (!job || job.chainId !== chainId) throw apiError(404, 'not_found', 'No job with this id.');
+  return { chainId, job: publicJob(job) };
+}
+
+/** The checks that both control routes share: the switches, the body shape, and a served chain with a control. */
+async function controlTarget(body, keys, context) {
+  if (context.mock === 'control_slow') await new Promise(resolve => setTimeout(resolve, 6000));
+  if (context.mock === 'control_fail') {
+    throw apiError(503, 'service_unavailable', 'The Sender of this chain did not answer.');
+  }
+  if (context.mock === 'control_refuse') {
+    throw apiError(400, 'invalid_request', 'The mock refuses every control write (control_refuse).');
+  }
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+    throw apiError(400, 'invalid_request', 'The body must be a JSON object.');
+  }
+  const extra = Object.keys(body).filter(key => !keys.includes(key));
+  if (extra.length > 0) throw apiError(400, 'invalid_request', `Unknown field: ${extra[0]}.`);
+  if (!Number.isSafeInteger(body.chainId)) throw apiError(400, 'invalid_request', 'chainId must be an integer.');
+  const chain = chainById(body.chainId);
+  if (!chain) throw apiError(400, 'unsupported_chain', 'The chain is not served.');
+  if (chain.unavailable && context.mock === 'control_null') {
+    throw apiError(503, 'service_unavailable', 'The Sender of this chain did not answer.');
+  }
+  return controls.get(chain.chainId);
+}
+
+async function pauseRoute(body, context) {
+  const control = await controlTarget(body, ['chainId', 'paused'], context);
+  if (typeof body.paused !== 'boolean') throw apiError(400, 'invalid_request', 'paused must be true or false.');
+  if (control.paused !== body.paused) {
+    control.paused = body.paused;
+    control.pausedChange = { operator: OPERATOR, at: Date.now() };
+  }
+  return { chainId: body.chainId, control: controlView(control) };
+}
+
+/** The checks of `targets` of the Worker: 1 to MAX_TARGETS distinct lowercase addresses, none zero, short labels. */
+function readTargets(value) {
+  if (value === null) return null;
+  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_TARGETS) {
+    throw apiError(400, 'invalid_request', `targets must be null or a list of 1 to ${MAX_TARGETS} entries.`);
+  }
+  const seen = new Set();
+  return value.map((entry, i) => {
+    if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw apiError(400, 'invalid_request', `targets[${i}] must be an object.`);
+    }
+    const extra = Object.keys(entry).filter(key => key !== 'address' && key !== 'label');
+    if (extra.length > 0) throw apiError(400, 'invalid_request', `targets[${i}] has an unknown field: ${extra[0]}.`);
+    const { address, label } = entry;
+    if (typeof address !== 'string' || !TARGET_RE.test(address)) {
+      throw apiError(400, 'invalid_request', `targets[${i}].address must be a lowercase 0x address.`);
+    }
+    if (/^0x0{40}$/.test(address)) throw apiError(400, 'invalid_request', `targets[${i}].address is the zero address.`);
+    if (seen.has(address)) throw apiError(400, 'invalid_request', `targets[${i}].address repeats an address.`);
+    seen.add(address);
+    if (label !== null) {
+      const bad =
+        typeof label !== 'string' || label.length === 0 || label.length > MAX_TARGET_LABEL || HIDDEN_CHAR.test(label);
+      if (bad) {
+        throw apiError(400, 'invalid_request', `targets[${i}].label must be null or 1 to 40 printable characters.`);
+      }
+    }
+    return { address, label };
+  });
+}
+
+async function targetsRoute(body, context) {
+  const control = await controlTarget(body, ['chainId', 'targets'], context);
+  if (!('targets' in body)) throw apiError(400, 'invalid_request', 'targets is missing.');
+  const list = readTargets(body.targets);
+  control.source = list === null ? 'deploy' : 'dashboard';
+  control.list = list;
+  control.change = { operator: OPERATOR, at: Date.now() };
+  return { chainId: body.chainId, control: controlView(control) };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// HTTP.
+// ---------------------------------------------------------------------------------------------------------------
+
+function apiError(status, error, message, extra = {}) {
+  const failure = new Error(message);
+  failure.status = status;
+  failure.body = { error, message, ...extra };
+  return failure;
+}
+
+function send(response, status, body, headers = {}) {
+  response.writeHead(status, {
+    'Content-Security-Policy': CSP,
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'same-origin',
+    ...headers
+  });
+  response.end(body);
+}
+
+function sendJson(response, status, value) {
+  send(response, status, JSON.stringify(value), { 'Content-Type': 'application/json; charset=utf-8' });
+}
+
+async function readBody(request) {
+  const chunks = [];
+  for await (const chunk of request) chunks.push(chunk);
+  const text = Buffer.concat(chunks).toString('utf8');
+  // 32 targets with labels of 40 characters need about 4 KiB, and more with non-ASCII labels.
+  if (text.length > 16384) throw apiError(413, 'payload_too_large', 'The body is too large.');
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw apiError(400, 'invalid_request', 'The body is not JSON.');
+  }
+}
+
+function contextOf(request) {
+  let mock = null;
+  try {
+    mock = new URL(request.headers.referer ?? '').searchParams.get('mock');
+  } catch {
+    mock = null;
+  }
+  return { mock };
+}
+
+async function api(request, response, url) {
+  const context = contextOf(request);
+  // Small delays, so the page shows its loading states as on a real network.
+  await new Promise(resolve => setTimeout(resolve, 120 + Math.random() * 180));
+  settleJobs();
+  if (context.mock === 'unauthorized') throw apiError(401, 'unauthorized', 'The Access session is not valid.');
+  if (request.method === 'POST') {
+    const origin = request.headers.origin;
+    if (origin !== `http://${request.headers.host}`) throw apiError(403, 'origin_not_allowed', 'Bad origin.');
+    if (!String(request.headers['content-type']).startsWith('application/json')) {
+      throw apiError(400, 'invalid_request', 'Send application/json.');
+    }
+  }
+  const route = `${request.method} ${url.pathname}`;
+  switch (route) {
+    case 'GET /admin/api/overview':
+      overviewReads += 1;
+      if (context.mock === 'refresh_fail' && overviewReads > 1) {
+        throw apiError(503, 'service_unavailable', 'The Worker could not read the chains.');
+      }
+      return sendJson(response, 200, overview(context));
+    case 'GET /admin/api/transactions':
+      if (context.mock === 'refresh_fail' && overviewReads > 1) {
+        throw apiError(503, 'service_unavailable', 'The Worker could not read the history.');
+      }
+      return sendJson(response, 200, transactions(url));
+    case 'POST /admin/api/swap/quote':
+      return sendJson(response, 200, swapQuote(await readBody(request), context));
+    case 'POST /admin/api/swap':
+      return sendJson(response, 200, swap(await readBody(request), context));
+    case 'GET /admin/api/swap/status':
+      return sendJson(response, 200, swapStatus(url));
+    case 'POST /admin/api/chains/pause':
+      return sendJson(response, 200, await pauseRoute(await readBody(request), context));
+    case 'POST /admin/api/chains/targets':
+      return sendJson(response, 200, await targetsRoute(await readBody(request), context));
+    default:
+      throw apiError(404, 'not_found', 'No such route.');
+  }
+}
+
+async function asset(response, url) {
+  let path = url.pathname;
+  if (path === '/admin/') path = '/admin/index.html';
+  const file = normalize(join(ROOT, decodeURIComponent(path)));
+  if (!file.startsWith(ROOT + 'admin' + sep)) return send(response, 404, 'Not found', { 'Content-Type': 'text/plain' });
+  try {
+    const body = await readFile(file);
+    send(response, 200, body, { 'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream' });
+  } catch {
+    send(response, 404, 'Not found', { 'Content-Type': 'text/plain' });
+  }
+}
+
+const server = createServer(async (request, response) => {
+  const url = new URL(request.url ?? '/', `http://${request.headers.host}`);
+  try {
+    if (url.pathname === '/' || url.pathname === '/admin') {
+      return send(response, 302, '', { Location: `/admin/${url.search}` });
+    }
+    if (url.pathname.startsWith('/admin/api/')) return await api(request, response, url);
+    if (url.pathname === '/admin/' && url.searchParams.has('mock')) reset();
+    if (url.pathname === '/__mock/reset') {
+      reset();
+      return sendJson(response, 200, { ok: true });
+    }
+    return await asset(response, url);
+  } catch (error) {
+    if (error && error.body) return sendJson(response, error.status, error.body);
+    console.error(error);
+    return sendJson(response, 500, { error: 'internal_error', message: 'The mock failed.' });
+  }
+});
+
+server.listen(PORT, HOST, () => {
+  console.log(`Admin mock on http://${HOST}:${PORT}/admin/`);
+  console.log('Switches: ?mock=quote_changed|busy|price_check_failed|unauthorized|refresh_fail|revert|slow');
+  console.log('Control switches: ?mock=control_fail|control_refuse|control_slow|control_null|control_absent');
+});

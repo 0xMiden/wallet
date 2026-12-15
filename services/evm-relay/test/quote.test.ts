@@ -392,8 +392,9 @@ describe('POST /v1/estimate', () => {
     const harness = harnessFor();
     expect((await postEstimate(harness, quoteBody())).status).toBe(200);
     expect(harness.senders.broadcasts).toEqual([]);
-    // The route never reaches a Sender: no Sender storage was opened.
-    expect(harness.senders.databases.size).toBe(0);
+    // The route only reads the control of the chain from its Sender: it stores no row.
+    expect(harness.senders.controlReads).toEqual([8453]);
+    expect(harness.senders.rows(8453)).toEqual([]);
     expect(harness.reader.relayCalls).toEqual([]);
     expect(harness.relayLimit.keys).toEqual([]);
   });

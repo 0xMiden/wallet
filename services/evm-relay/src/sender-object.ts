@@ -5,10 +5,22 @@
 import { DurableObject } from 'cloudflare:workers';
 import { privateKeyToAccount, type PrivateKeyAccount } from 'viem/accounts';
 
-import { broadcastTransaction, readFees, readReceipts } from './chain';
+import type { TargetEntry } from './admin/contract';
+import { broadcastTransaction, readFees, readMinedReceipts } from './chain';
 import type { Hex } from './parse';
 import { relayerAddress } from './secrets';
-import { RelaySender, type RelayJob, type RelayTransaction, type SubmitJob, type SubmitOutcome } from './sender';
+import {
+  ChainPausedError,
+  RelaySender,
+  type ChainControl,
+  type HistoryPage,
+  type HistoryQuery,
+  type RelayJob,
+  type RelayTransaction,
+  type SenderStats,
+  type SubmitJob,
+  type SubmitReply
+} from './sender';
 import type { Env } from './types';
 
 const PRIVATE_KEY = /^0x[0-9a-fA-F]{64}$/;
@@ -33,7 +45,7 @@ export class RelaySenderObject extends DurableObject<Env> {
       },
       sign: transaction => this.sign(transaction),
       broadcast: (chainId, raw) => broadcastTransaction(env, chainId, raw),
-      receipts: (chainId, hashes) => readReceipts(env, chainId, hashes),
+      receipts: (chainId, hashes) => readMinedReceipts(env, chainId, hashes),
       fees: chainId => readFees(env, chainId),
       alarmAt: () => storage.getAlarm(),
       schedule: atMs => storage.setAlarm(atMs),
@@ -45,8 +57,34 @@ export class RelaySenderObject extends DurableObject<Env> {
     return this.sender.get(id);
   }
 
-  submit(job: SubmitJob): Promise<SubmitOutcome> {
-    return this.sender.submit(job);
+  /** The runtime does not keep the class of a thrown error across the RPC, so a paused chain is an answer here. */
+  async submit(job: SubmitJob): Promise<SubmitReply> {
+    try {
+      return await this.sender.submit(job);
+    } catch (error) {
+      if (error instanceof ChainPausedError) return { status: 'paused' };
+      throw error;
+    }
+  }
+
+  history(query: HistoryQuery): HistoryPage {
+    return this.sender.history(query);
+  }
+
+  stats(): SenderStats {
+    return this.sender.stats();
+  }
+
+  control(): ChainControl {
+    return this.sender.control();
+  }
+
+  setPaused(paused: boolean, operator: string): Promise<ChainControl> {
+    return this.sender.setPaused(paused, operator);
+  }
+
+  setTargets(targets: TargetEntry[] | null, operator: string): Promise<ChainControl> {
+    return this.sender.setTargets(targets, operator);
   }
 
   /** The timer: one tick per alarm. The tick arms the next alarm while a relay is pending. */

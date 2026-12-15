@@ -1,5 +1,7 @@
+import { handleAdmin, isDashboardRequest, type AdminDeps } from './admin/gate';
 import { createRpcReader, type ChainReader } from './chain';
 import { ConfigError, parseOrigins } from './config';
+import { sharedControls, type ControlCache } from './control';
 import { corsHeaders, errorResponse, json, preflight, withHeaders } from './http';
 import { createPriceSource, type PriceSource } from './prices';
 import { dispatch } from './router';
@@ -16,16 +18,25 @@ function allowedOrigins(env: Env): Set<string> | null {
 }
 
 /**
- * The CORS gate, then the dispatch. Every error leaves as a JSON error body. The tests pass a fake reader, Senders
- * over node:sqlite and fake prices.
+ * The dashboard gate for an `/admin` path, else the CORS gate, then the dispatch. Every error leaves as a JSON error
+ * body. The tests pass a fake reader, Senders over node:sqlite, fake prices, the fakes of the dashboard and a control
+ * cache of their own. The public routes and the dashboard share the control cache, so a dashboard write shows at once
+ * on the public routes of the same isolate.
  */
 export async function handleRequest(
   request: Request,
   env: Env,
   reader: ChainReader = createRpcReader(env),
   senders: SenderDirectory = durableSenders(env),
-  prices: PriceSource = createPriceSource()
+  prices: PriceSource = createPriceSource(),
+  admin: AdminDeps = {},
+  controls: ControlCache = sharedControls
 ): Promise<Response> {
+  // Before the CORS gate: the dashboard page calls its API from its own origin, which ALLOWED_ORIGINS does not hold.
+  // With the dashboard off, an `/admin` path goes on to the public router and answers like any unknown route.
+  if (isDashboardRequest(new URL(request.url).pathname, env)) {
+    return handleAdmin(request, env, senders, prices, controls, admin);
+  }
   const origins = allowedOrigins(env);
   if (origins === null) {
     return json({ error: 'service_unavailable', message: 'The service is not configured.' } satisfies ErrorBody, 503);
@@ -39,7 +50,7 @@ export async function handleRequest(
   if (request.method === 'OPTIONS') return withHeaders(preflight(request), headers);
   let response: Response;
   try {
-    response = await dispatch(request, env, reader, senders, prices);
+    response = await dispatch(request, env, reader, senders, prices, controls);
   } catch (error) {
     response = errorResponse(error);
   }

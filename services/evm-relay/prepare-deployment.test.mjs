@@ -5,6 +5,7 @@ import { before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import {
+  ADMIN_SETTINGS,
   MAX_VARIABLE_BYTES,
   REQUIRED_SETTINGS,
   checkGasMode,
@@ -343,6 +344,144 @@ test('refuses a config whose rate limits, Sender binding or migration are missin
   ]) {
     assert.throws(() => renderRelease(config, vars), /RELAY_SENDER/);
   }
+});
+
+const AUD = 'ab'.repeat(32);
+/** The four dashboard settings, all valid. */
+const adminSettings = (overrides = {}) => ({
+  EVM_RELAY_ACCESS_TEAM_DOMAIN: 'https://miden.cloudflareaccess.com',
+  EVM_RELAY_ACCESS_AUD: AUD,
+  EVM_RELAY_ADMIN_EMAIL_DOMAIN: 'miden.team',
+  EVM_RELAY_ADMIN_HOSTNAME: 'relay-admin.miden.example',
+  ...overrides
+});
+
+test('keeps the dashboard off and the release as before when no dashboard setting is set', () => {
+  const release = validateRelease(env(), worker);
+  assert.equal(release.adminHostname, null);
+  assert.deepEqual(Object.keys(release.vars).sort(), [
+    'ALLOWED_ORIGINS',
+    'DEPLOYMENT_REVISION',
+    'GAS_MODE',
+    'RELAY_CONFIG'
+  ]);
+  const empty = validateRelease(env(Object.fromEntries(ADMIN_SETTINGS.map(key => [key, '']))), worker);
+  assert.equal(empty.adminHostname, null);
+});
+
+test('passes the four dashboard settings and adds the three Worker variables', () => {
+  const release = validateRelease(env(adminSettings()), worker);
+  assert.equal(release.adminHostname, 'relay-admin.miden.example');
+  assert.equal(release.vars.ACCESS_TEAM_DOMAIN, 'https://miden.cloudflareaccess.com');
+  assert.equal(release.vars.ACCESS_AUD, AUD);
+  assert.equal(release.vars.ADMIN_EMAIL_DOMAIN, 'miden.team');
+  assert.equal(release.vars.GAS_MODE, 'sponsor');
+  // The hostname is a route, not a Worker variable.
+  assert.ok(!Object.values(release.vars).includes('relay-admin.miden.example'));
+});
+
+test('refuses a partial set of dashboard settings and names the missing ones', () => {
+  for (const key of ADMIN_SETTINGS) {
+    refuses(adminSettings({ [key]: '' }), new RegExp(`all set or all empty\\. Missing: ${key}$`));
+  }
+  refuses(
+    { EVM_RELAY_ADMIN_HOSTNAME: 'relay-admin.miden.example' },
+    /Missing: EVM_RELAY_ACCESS_TEAM_DOMAIN, EVM_RELAY_ACCESS_AUD, EVM_RELAY_ADMIN_EMAIL_DOMAIN$/
+  );
+});
+
+test('refuses a bad dashboard value and names the setting', () => {
+  for (const bad of [
+    'http://127.0.0.1:8790',
+    'http://localhost:8790',
+    'https://miden.cloudflareaccess.com/',
+    'https://miden.cloudflareaccess.com/cdn-cgi/access/certs',
+    'https://Miden.cloudflareaccess.com',
+    'https://miden.cloudflareaccess.com:8443',
+    'https://cloudflareaccess.com',
+    'https://a.b.cloudflareaccess.com',
+    'https://miden.cloudflareaccess.com.evil.example',
+    'miden.cloudflareaccess.com'
+  ]) {
+    refuses(adminSettings({ EVM_RELAY_ACCESS_TEAM_DOMAIN: bad }), /EVM_RELAY_ACCESS_TEAM_DOMAIN must be https:\/\//);
+  }
+  for (const bad of ['local-dev', 'AB'.repeat(32), 'ab'.repeat(31), `${AUD}0`]) {
+    refuses(adminSettings({ EVM_RELAY_ACCESS_AUD: bad }), /EVM_RELAY_ACCESS_AUD must be the Application Audience tag/);
+  }
+  for (const bad of ['@miden.team', 'Miden.team', 'miden', 'a@miden.team', 'miden.team.', '*.miden.team']) {
+    refuses(adminSettings({ EVM_RELAY_ADMIN_EMAIL_DOMAIN: bad }), /EVM_RELAY_ADMIN_EMAIL_DOMAIN must be a lower-case/);
+  }
+  for (const bad of [
+    'https://relay-admin.miden.example',
+    'relay-admin.miden.example/admin',
+    'relay-admin.miden.example:443',
+    '*.miden.example',
+    'Relay-Admin.miden.example',
+    'localhost',
+    'miden-evm-relay.team.workers.dev',
+    'x.cloudflareaccess.com'
+  ]) {
+    refuses(adminSettings({ EVM_RELAY_ADMIN_HOSTNAME: bad }), /EVM_RELAY_ADMIN_HOSTNAME must be a bare lower-case/);
+  }
+  refuses(
+    adminSettings({ EVM_RELAY_ADMIN_HOSTNAME: 'evm-relay.example' }),
+    /EVM_RELAY_ADMIN_HOSTNAME must not be the hostname of EVM_RELAY_URL$/
+  );
+});
+
+test('the Worker accepts the local emulator team domain, and the release check does not', () => {
+  assert.equal(worker.teamDomainKind('http://127.0.0.1:8790'), 'local');
+  assert.equal(worker.teamDomainKind('http://localhost:8790'), 'local');
+  assert.equal(worker.teamDomainKind('https://miden.cloudflareaccess.com'), 'cloudflare');
+  assert.equal(worker.teamDomainKind('http://127.0.0.1'), null);
+  assert.equal(worker.teamDomainKind('http://10.0.0.1:8790'), null);
+});
+
+test('renders no assets and no route while the dashboard is off', () => {
+  const committed = readWranglerConfig(join(SERVICE, 'wrangler.jsonc'));
+  const rendered = renderRelease(committed, validateRelease(env(), worker).vars);
+  assert.equal(rendered.assets, undefined);
+  assert.equal(rendered.routes, undefined);
+  assert.equal(rendered.workers_dev, true);
+  // The committed object keeps its assets.
+  assert.equal(committed.assets.binding, 'ASSETS');
+});
+
+test('renders the custom domain, an absolute assets directory and the workers.dev URL with the dashboard on', () => {
+  const committed = readWranglerConfig(join(SERVICE, 'wrangler.jsonc'));
+  const release = validateRelease(env(adminSettings()), worker);
+  const rendered = renderRelease(committed, release.vars, { adminHostname: release.adminHostname });
+  assert.deepEqual(rendered.routes, [{ pattern: 'relay-admin.miden.example', custom_domain: true }]);
+  assert.equal(rendered.workers_dev, true);
+  assert.deepEqual(rendered.assets, {
+    directory: join(SERVICE, 'admin-ui'),
+    binding: 'ASSETS',
+    run_worker_first: true
+  });
+  assert.equal(rendered.main, join(SERVICE, 'src/worker.ts'));
+  assert.equal(rendered.vars.ACCESS_AUD, AUD);
+  // The committed assets must make the Worker run first for every request: the gate is in the Worker.
+  assert.equal(committed.assets.run_worker_first, true);
+  assert.equal(committed.assets.not_found_handling, undefined);
+});
+
+test('refuses a config whose assets can be served around the Worker, or that already has a route', () => {
+  const committed = readWranglerConfig(join(SERVICE, 'wrangler.jsonc'));
+  for (const assets of [
+    undefined,
+    { ...committed.assets, run_worker_first: false },
+    { ...committed.assets, run_worker_first: ['/admin/api/*'] },
+    { directory: committed.assets.directory, binding: 'ASSETS' },
+    { ...committed.assets, binding: 'FILES' },
+    { ...committed.assets, directory: '' }
+  ]) {
+    assert.throws(() => renderRelease({ ...committed, assets }, {}), /run_worker_first: true/);
+  }
+  assert.throws(
+    () => renderRelease({ ...committed, routes: [{ pattern: 'x.example', custom_domain: true }] }, {}),
+    /must have no route/
+  );
+  assert.throws(() => renderRelease({ ...committed, route: 'x.example/*' }, {}), /must have no route/);
 });
 
 test('the pull-request workflow runs for every directory outside the service that the Worker compiles', () => {

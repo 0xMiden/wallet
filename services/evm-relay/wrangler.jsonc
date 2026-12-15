@@ -4,8 +4,19 @@
   // worker.ts exports the fetch handler of index.ts and the Sender Durable Object class.
   "main": "src/worker.ts",
   "compatibility_date": "2026-10-20",
+  // The release copy keeps workers_dev true also when it adds the custom domain of the dashboard: a config with routes
+  // turns workers_dev off unless it says true, and the wallet calls the workers.dev URL.
   "workers_dev": true,
   "preview_urls": false,
+  // The static files of the operator dashboard page: admin-ui/admin/index.html is served at /admin/. The Worker runs
+  // first for every request on every hostname (run_worker_first), so no file leaves without the Access check of
+  // src/admin/gate.ts. The gate reads a file through the ASSETS binding. The release check refuses a config without
+  // run_worker_first, and the release copy drops the assets while the dashboard is off.
+  "assets": {
+    "directory": "./admin-ui",
+    "binding": "ASSETS",
+    "run_worker_first": true
+  },
   // Logs are on so the Worker can write one line when the relayer account has no funds.
   // Invocation logs are off, and the code never logs a request body.
   "observability": {

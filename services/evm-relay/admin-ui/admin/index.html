@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="referrer" content="same-origin" />
+    <title>EVM relay operations</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="style.css" />
+    <script src="app.js" type="module"></script>
+  </head>
+  <body class="is-loading">
+    <header class="top">
+      <div class="top-row">
+        <h1>EVM relay</h1>
+        <div class="top-actions">
+          <span id="updated" class="updated">Loading</span>
+          <button type="button" id="refresh" class="button secondary">Refresh</button>
+        </div>
+      </div>
+      <dl id="facts" class="facts is-skeleton">
+        <div class="fact fact-relayer">
+          <dt>Relayer</dt>
+          <dd>
+            <span id="relayer" class="mono"></span>
+            <button type="button" id="copy" class="text-button">Copy</button>
+          </dd>
+        </div>
+        <div class="fact">
+          <dt>Gas mode</dt>
+          <dd id="mode"></dd>
+        </div>
+        <div class="fact">
+          <dt>Revision</dt>
+          <dd id="revision" class="mono"></dd>
+        </div>
+        <div class="fact">
+          <dt>Signed in as</dt>
+          <dd id="operator"></dd>
+        </div>
+      </dl>
+    </header>
+
+    <main>
+      <div class="notices">
+        <div class="stale" role="status" aria-live="polite">
+          <span id="stale-text"></span>
+          <button type="button" id="session-reload" class="text-button" hidden>Reload page</button>
+        </div>
+
+        <div id="flow-bar" class="flow-bar" hidden>
+          <span class="flow-mark" aria-hidden="true"></span>
+          <span id="flow-text"></span>
+          <button type="button" id="flow-open" class="text-button">Show</button>
+        </div>
+
+        <section id="attention" class="attention" aria-label="Needs attention" hidden>
+          <ul id="attention-list"></ul>
+        </section>
+      </div>
+      <p id="control-live" class="visually-hidden" role="status" aria-live="polite"></p>
+
+      <section class="block" aria-labelledby="chains-title">
+        <h2 id="chains-title">Chains</h2>
+        <div id="chains" class="chains"></div>
+      </section>
+
+      <section class="block" aria-labelledby="tx-title">
+        <h2 id="tx-title">Transactions</h2>
+        <div id="transactions" class="transactions"></div>
+      </section>
+    </main>
+
+    <dialog id="rebalance" class="sheet" aria-labelledby="rb-title">
+      <div class="sheet-inner">
+        <header class="sheet-head">
+          <div>
+            <h2 id="rb-title">Rebalance</h2>
+            <p id="rb-sub" class="sheet-sub"></p>
+          </div>
+          <button type="button" class="text-button" data-close>Close</button>
+        </header>
+
+        <div class="sheet-body">
+          <div class="rb-amount">
+            <label for="rb-input">Amount to sell</label>
+            <div class="field">
+              <input
+                id="rb-input"
+                type="text"
+                inputmode="decimal"
+                autocomplete="off"
+                spellcheck="false"
+                aria-describedby="rb-note rb-error"
+              />
+              <span id="rb-unit" class="field-unit"></span>
+              <button type="button" id="rb-max" class="text-button">Max</button>
+            </div>
+            <p id="rb-note" class="field-note"></p>
+            <p id="rb-error" class="field-error"></p>
+          </div>
+
+          <section id="rb-quote" class="quote" data-mode="empty" aria-labelledby="rb-quote-title">
+            <div class="quote-head">
+              <h3 id="rb-quote-title">Quote</h3>
+              <span id="rb-timer" class="timer"></span>
+            </div>
+            <div class="timer-track" aria-hidden="true"><span id="rb-timer-fill" class="timer-fill"></span></div>
+            <div class="quote-content">
+              <div class="quote-hero">
+                <p id="rb-quote-state" class="quote-state"></p>
+                <dl class="quote-main">
+                  <div>
+                    <dt>You pay</dt>
+                    <dd id="q-pay" class="amount"></dd>
+                  </div>
+                  <div>
+                    <dt>You receive</dt>
+                    <dd>
+                      <span id="q-receive" class="amount"></span>
+                      <span id="q-receive-usd" class="sub"></span>
+                    </dd>
+                  </div>
+                </dl>
+              </div>
+              <dl class="quote-rows">
+                <div>
+                  <dt>Minimum received</dt>
+                  <dd id="q-min" class="amount"></dd>
+                </div>
+                <div>
+                  <dt>Rate</dt>
+                  <dd id="q-rate" class="mono"></dd>
+                </div>
+                <div>
+                  <dt>Against reference price</dt>
+                  <dd id="q-deviation" class="mono deviation"></dd>
+                </div>
+                <div>
+                  <dt>Pool fee</dt>
+                  <dd id="q-fee" class="mono"></dd>
+                </div>
+                <div>
+                  <dt>Swap gas</dt>
+                  <dd><span id="q-gas" class="amount"></span> <span id="q-gas-usd" class="sub"></span></dd>
+                </div>
+              </dl>
+              <h4 class="effect-title">After the rebalance</h4>
+              <table class="effect">
+                <thead>
+                  <tr>
+                    <td></td>
+                    <th scope="col">Now</th>
+                    <th scope="col">After</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <th scope="row">Gas balance</th>
+                    <td id="q-balance-before" class="amount"></td>
+                    <td id="q-balance-after" class="amount"></td>
+                  </tr>
+                  <tr>
+                    <th scope="row">Relays left</th>
+                    <td id="q-left-before" class="mono"></td>
+                    <td id="q-left-after" class="mono"></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="rb-steps" aria-labelledby="rb-steps-title">
+            <h3 id="rb-steps-title">Transactions</h3>
+            <ol id="rb-steps" class="steps"></ol>
+            <p id="rb-progress" class="progress" aria-live="polite"></p>
+          </section>
+        </div>
+
+        <footer class="sheet-foot">
+          <div id="rb-message" class="message" aria-live="polite"></div>
+          <button type="button" id="rb-confirm" class="button primary">Rebalance</button>
+        </footer>
+      </div>
+    </dialog>
+
+    <dialog id="targets" class="sheet" aria-labelledby="tg-title">
+      <div class="sheet-inner">
+        <header class="sheet-head">
+          <div>
+            <h2 id="tg-title">Targets</h2>
+            <p id="tg-sub" class="sheet-sub"></p>
+          </div>
+          <button type="button" class="text-button" data-close>Close</button>
+        </header>
+
+        <div class="sheet-body">
+          <p id="tg-source" class="tg-source"></p>
+          <div id="tg-changed" class="tg-changed" hidden>
+            <span id="tg-changed-text"></span>
+            <button type="button" id="tg-changed-discard" class="text-button">Discard my changes</button>
+          </div>
+
+          <section class="tg-list" aria-labelledby="tg-list-title">
+            <div class="tg-list-head">
+              <h3 id="tg-list-title">Allowed contracts</h3>
+              <span id="tg-count" class="sub"></span>
+            </div>
+            <p id="tg-any" class="tg-any" hidden>Any contract is allowed now. Add a contract to allow only the list.</p>
+            <ol id="tg-rows" class="tg-rows"></ol>
+            <p id="tg-list-error" class="field-error"></p>
+            <button type="button" id="tg-add" class="button secondary">Add a contract</button>
+          </section>
+
+          <section class="tg-deploy" aria-labelledby="tg-deploy-title">
+            <h3 id="tg-deploy-title">Deploy config</h3>
+            <p id="tg-deploy-text" class="sub"></p>
+            <ul id="tg-deploy-list" class="tg-deploy-list"></ul>
+            <button type="button" id="tg-reset" class="text-button">Reset to deploy config</button>
+          </section>
+        </div>
+
+        <footer class="sheet-foot">
+          <div id="tg-review" class="tg-review" tabindex="-1">
+            <p class="tg-summary-line">
+              <span id="tg-summary" class="tg-summary"></span>
+              <button type="button" id="tg-discard" class="text-button" hidden>Discard changes</button>
+            </p>
+            <p id="tg-warning" class="tg-warning"></p>
+          </div>
+          <div id="tg-message" class="message" aria-live="polite"></div>
+          <div class="foot-actions">
+            <button type="button" id="tg-back" class="button secondary" hidden>Back</button>
+            <button type="button" id="tg-save" class="button primary">Save</button>
+          </div>
+        </footer>
+      </div>
+    </dialog>
+
+    <dialog id="pause" class="confirm" aria-labelledby="pz-title" aria-describedby="pz-body">
+      <div class="confirm-inner">
+        <h2 id="pz-title"></h2>
+        <ul id="pz-body" class="confirm-points"></ul>
+        <p id="pz-last" class="sub"></p>
+        <div id="pz-message" class="message" aria-live="polite"></div>
+        <div class="foot-actions">
+          <button type="button" id="pz-cancel" class="button secondary" data-close>Cancel</button>
+          <button type="button" id="pz-confirm" class="button primary"></button>
+        </div>
+      </div>
+    </dialog>
+  </body>
+</html>

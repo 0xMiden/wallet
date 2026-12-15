@@ -422,6 +422,94 @@ export function parseConfig(env: Env): RelayConfig {
   return { gasMode, allowedOrigins, ...parseRelayConfig(env.RELAY_CONFIG, gasMode, servedChainIds(env), relayer) };
 }
 
+/** The Access settings of the operator dashboard (`/admin`). */
+export interface AdminAccessConfig {
+  /** The Access team domain: the `iss` of each token, and the origin of the signing keys. No trailing slash. */
+  teamDomain: string;
+  /** The Application Audience (AUD) tag. Each token must name it in `aud`. */
+  audience: string;
+  /** The email domain of the operators, lower case, without `@`. */
+  emailDomain: string;
+}
+
+/**
+ * The kind of a team domain. `cloudflare`: `https://<label>.cloudflareaccess.com`. `local`: the local Access emulator
+ * (dev/access-emulator.mjs) at `http://127.0.0.1:<port>` or `http://localhost:<port>`. The release check accepts only
+ * `cloudflare`.
+ */
+export type TeamDomainKind = 'cloudflare' | 'local';
+
+/** One DNS label in lower case. */
+const TEAM_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const CLOUDFLARE_ACCESS_SUFFIX = '.cloudflareaccess.com';
+/** An AUD tag. Cloudflare gives 64 hex characters; the local emulator gives `local-dev`. */
+const ACCESS_AUD = /^[A-Za-z0-9_-]{1,128}$/;
+/** A lower-case DNS name with at least two labels, for example `miden.team`. */
+const EMAIL_DOMAIN = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
+
+/**
+ * The kind of a team domain, or null when it is not valid. The value must be an exact origin: no path, no trailing
+ * slash, no credentials, no default port and lower case. A team domain that is not exact would never equal the `iss`
+ * of a token.
+ */
+export function teamDomainKind(value: string): TeamDomainKind | null {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+  if (url.origin !== value) return null;
+  switch (url.protocol) {
+    case 'https:': {
+      if (url.port !== '' || !url.hostname.endsWith(CLOUDFLARE_ACCESS_SUFFIX)) return null;
+      const label = url.hostname.slice(0, -CLOUDFLARE_ACCESS_SUFFIX.length);
+      return TEAM_LABEL.test(label) ? 'cloudflare' : null;
+    }
+    case 'http:':
+      switch (url.hostname) {
+        case '127.0.0.1':
+        case 'localhost':
+          return url.port === '' ? null : 'local';
+        default:
+          return null;
+      }
+    default:
+      return null;
+  }
+}
+
+/** True for a lower-case domain with at least two labels and no `@`, for example `miden.team`. */
+export function isEmailDomain(value: string): boolean {
+  return EMAIL_DOMAIN.test(value);
+}
+
+/** True for a variable that holds a value. An empty string counts as not set. */
+function isSet(value: string | undefined): value is string {
+  return value !== undefined && value !== '';
+}
+
+/**
+ * The Access settings of the dashboard. Null when none of the three variables is set: the dashboard is off. Throws
+ * ConfigError when only some of them are set, or when a value is not valid. The message names the variable, and the
+ * values are not secret.
+ */
+export function parseAdminAccess(env: Env): AdminAccessConfig | null {
+  const { ACCESS_TEAM_DOMAIN: teamDomain, ACCESS_AUD: audience, ADMIN_EMAIL_DOMAIN: emailDomain } = env;
+  if (!isSet(teamDomain) && !isSet(audience) && !isSet(emailDomain)) return null;
+  if (!isSet(teamDomain) || !isSet(audience) || !isSet(emailDomain)) {
+    throw new ConfigError('ACCESS_TEAM_DOMAIN, ACCESS_AUD and ADMIN_EMAIL_DOMAIN must be all set or all empty.');
+  }
+  if (teamDomainKind(teamDomain) === null) {
+    throw new ConfigError('ACCESS_TEAM_DOMAIN must be https://<team>.cloudflareaccess.com with no path.');
+  }
+  if (!ACCESS_AUD.test(audience)) throw new ConfigError('ACCESS_AUD must be the AUD tag of the Access application.');
+  if (!isEmailDomain(emailDomain)) {
+    throw new ConfigError('ADMIN_EMAIL_DOMAIN must be a lower-case domain such as miden.team, without @.');
+  }
+  return { teamDomain, audience, emailDomain };
+}
+
 /** The config of a route. A variable that does not parse gives `503 service_unavailable`. */
 export function routeConfig(env: Env): RelayConfig {
   try {

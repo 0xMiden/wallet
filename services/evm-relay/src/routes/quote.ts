@@ -6,6 +6,7 @@
 import { batchNonceOf, buildFeeCall, type BatchCall } from '../../../../src/lib/evm-relay/batch';
 import { ChainIntegrityError, maxFeeOf, RpcUnavailableError, type QuoteCall, type QuoteState } from '../chain';
 import { routeConfig, type ChainConfig } from '../config';
+import { liveChain, servedChain } from '../control';
 import { ApiError, invalidRequest, notConfigured } from '../errors';
 import { QUOTE_VALID_SECONDS, quotedFee } from '../fee';
 import { signFeeQuote } from '../fee-quote-proof';
@@ -107,8 +108,8 @@ async function batchFee(context: RequestContext, simulateAs: SimulationAccount):
   }
   const body = await readJson(context.request);
   const request = parsed(() => parseRequest(body));
-  const chain = config.chains.get(request.chainId);
-  if (chain === undefined) throw new ApiError(400, 'unsupported_chain', 'The chain is not supported.');
+  // A paused chain answers as a chain that is not served. An operator's target list applies to `checkTargets`.
+  const chain = await liveChain(context, servedChain(config, request.chainId));
   const recipient = chain.feeRecipient;
   // The config parse requires a fee recipient in deduct mode.
   if (recipient === null) throw notConfigured();

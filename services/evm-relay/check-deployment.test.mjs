@@ -47,6 +47,15 @@ const quoteRefused = (error = 'fee_not_needed', overrides = {}) => {
   return Response.json({ error, message: 'The relayer pays the gas: a batch needs no fee.' }, { status: 400, headers });
 };
 
+/** The answer of a dashboard path with no token: off (src/router.ts, unknown route) or on (src/admin/gate.ts). */
+const dashboardAnswer = (status = 404, error = 'not_found', overrides = {}) => {
+  const headers = { ...noStore, Vary: 'Origin', ...overrides };
+  for (const [name, value] of Object.entries(headers)) if (value === null) delete headers[name];
+  return Response.json({ error, message: 'The route does not exist.' }, { status, headers });
+};
+const dashboardOn = (overrides = {}) =>
+  dashboardAnswer(401, 'unauthorized', { Vary: null, 'X-Frame-Options': 'DENY', ...overrides });
+
 /** A fake Worker. Each override replaces one answer. */
 const fixture = (overrides = {}) => {
   const calls = [];
@@ -80,6 +89,11 @@ const fixture = (overrides = {}) => {
           return overrides.foreign?.() ?? forbidden();
         }
         return overrides.health?.() ?? health();
+      case 'GET /admin/api/overview':
+      case 'GET /admin/':
+        // The probe sends no token and no origin.
+        assert.equal(init.headers, undefined);
+        return overrides.dashboard?.(target.pathname) ?? dashboardAnswer();
       default:
         throw new Error(`Unexpected request ${init.method} ${target.pathname}`);
     }
@@ -113,8 +127,64 @@ test('passes a ready service that reports the revision, allows the wallet origin
   const { calls, fetchImpl } = fixture();
   const result = await checkDeployment({ ...options, fetchImpl });
   assert.deepEqual(result, { endpoint: 'https://evm-relay.example' });
-  assert.deepEqual(calls, ['GET /healthz', 'OPTIONS /v1/relay', 'GET /healthz', 'GET /v1/account', 'POST /v1/quote']);
+  assert.deepEqual(calls, [
+    'GET /healthz',
+    'OPTIONS /v1/relay',
+    'GET /healthz',
+    'GET /v1/account',
+    'POST /v1/quote',
+    'GET /admin/api/overview',
+    'GET /admin/'
+  ]);
 });
+
+test('passes a service whose dashboard is on and refuses both dashboard paths with no token', async () => {
+  const { fetchImpl } = fixture({ dashboard: () => dashboardOn() });
+  assert.deepEqual(await checkDeployment({ ...options, admin: true, fetchImpl }), {
+    endpoint: 'https://evm-relay.example'
+  });
+});
+
+for (const [name, admin, answer, path] of [
+  ['the dashboard is off but the API route answers 401', false, () => dashboardOn(), '/admin/api/overview'],
+  ['the dashboard is on but the API route answers 404', true, () => dashboardAnswer(), '/admin/api/overview'],
+  [
+    'the dashboard is on but the page is served without a token',
+    true,
+    pathname =>
+      pathname === '/admin/'
+        ? new Response('<!doctype html>', { status: 200, headers: { 'Content-Type': 'text/html' } })
+        : dashboardOn(),
+    '/admin/'
+  ],
+  [
+    'the dashboard API answers 200 with no token',
+    true,
+    () => Response.json({ operator: 'x' }, { status: 200, headers: { ...noStore } }),
+    '/admin/api/overview'
+  ],
+  [
+    'the dashboard answers 404 with a CORS header',
+    false,
+    () => dashboardAnswer(404, 'not_found', { 'Access-Control-Allow-Origin': origin }),
+    '/admin/api/overview'
+  ],
+  ['the dashboard 401 is cacheable', true, () => dashboardOn({ 'Cache-Control': null }), '/admin/api/overview'],
+  [
+    'the dashboard answers 404 with a body that is not JSON',
+    false,
+    () => new Response('nope', { status: 404, headers: { ...noStore } }),
+    '/admin/api/overview'
+  ]
+]) {
+  test(`fails when ${name}`, async () => {
+    const { fetchImpl } = fixture({ dashboard: answer });
+    await assert.rejects(
+      checkDeployment({ ...options, admin, fetchImpl }),
+      new RegExp(`answer ${admin ? '401 unauthorized' : '404 not_found'} on ${path} with no token`)
+    );
+  });
+}
 
 test('passes a deduct service whose quote route refuses the empty body', async () => {
   const { fetchImpl } = fixture({ quote: () => quoteRefused('invalid_request') });

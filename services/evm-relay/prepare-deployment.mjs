@@ -5,6 +5,10 @@
 //
 // The Worker's own config parse (src/config.ts) and key check (src/secrets.ts) run on the values too: esbuild bundles
 // them in memory and the script imports the bundle. So the deploy refuses a config that the live Worker would refuse.
+//
+// The operator dashboard (`/admin`) is optional: the four ADMIN_SETTINGS, all set or all empty. With none, the release
+// copy has no static assets and no route, as before. With all four, it gets the three Access variables, the assets of
+// the page and a custom domain route, and it keeps the workers.dev URL for the wallet.
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -32,12 +36,29 @@ export const REQUIRED_SETTINGS = [
   'DEPLOYMENT_REVISION'
 ];
 
+/**
+ * The optional settings of the operator dashboard (`/admin`): all four or none. With none, the dashboard is off and the
+ * release is as before. With all four, the release copy gets the three Worker variables and a custom domain route.
+ */
+export const ADMIN_SETTINGS = [
+  'EVM_RELAY_ACCESS_TEAM_DOMAIN',
+  'EVM_RELAY_ACCESS_AUD',
+  'EVM_RELAY_ADMIN_EMAIL_DOMAIN',
+  'EVM_RELAY_ADMIN_HOSTNAME'
+];
+/** The Application Audience tag of an Access application: 64 hex characters. */
+const ACCESS_AUD = /^[0-9a-f]{64}$/;
+/** A bare lower-case hostname with at least two labels: no scheme, port, path or wildcard. */
+const HOSTNAME = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
+
 /** Bundle the Worker's config parse and key check, and import them. */
 export async function loadWorkerChecks() {
   const { build } = await import('esbuild');
   const result = await build({
     stdin: {
-      contents: "export { parseConfig } from './src/config.ts';\nexport { relayerAddress } from './src/secrets.ts';\n",
+      contents:
+        "export { isEmailDomain, parseAdminAccess, parseConfig, teamDomainKind } from './src/config.ts';\n" +
+        "export { relayerAddress } from './src/secrets.ts';\n",
       resolveDir: SERVICE,
       sourcefile: 'release-checks.ts',
       loader: 'ts'
@@ -118,8 +139,52 @@ export function rpcSecrets(rpcUrls) {
 }
 
 /**
+ * Check the dashboard settings. Returns null when none is set (the dashboard is off), else the three Worker variables
+ * and the hostname of the custom domain. A partial set and a bad value fail with the name of the setting. `endpoint`
+ * is the checked EVM_RELAY_URL: the dashboard must not take the hostname of the public API, because Access would then
+ * stop the wallet.
+ */
+export function adminRelease(env, worker, endpoint) {
+  const missing = ADMIN_SETTINGS.filter(key => !env[key]);
+  if (missing.length === ADMIN_SETTINGS.length) return null;
+  if (missing.length > 0) {
+    throw new Error(`The dashboard settings must be all set or all empty. Missing: ${missing.join(', ')}`);
+  }
+  const teamDomain = env.EVM_RELAY_ACCESS_TEAM_DOMAIN;
+  if (worker.teamDomainKind(teamDomain) !== 'cloudflare') {
+    throw new Error('EVM_RELAY_ACCESS_TEAM_DOMAIN must be https://<team>.cloudflareaccess.com with no path');
+  }
+  if (!ACCESS_AUD.test(env.EVM_RELAY_ACCESS_AUD)) {
+    throw new Error('EVM_RELAY_ACCESS_AUD must be the Application Audience tag: 64 lower-case hex characters');
+  }
+  if (!worker.isEmailDomain(env.EVM_RELAY_ADMIN_EMAIL_DOMAIN)) {
+    throw new Error('EVM_RELAY_ADMIN_EMAIL_DOMAIN must be a lower-case domain such as miden.team, without @');
+  }
+  const hostname = env.EVM_RELAY_ADMIN_HOSTNAME;
+  if (!HOSTNAME.test(hostname) || hostname.endsWith('.workers.dev') || hostname.endsWith('.cloudflareaccess.com')) {
+    throw new Error('EVM_RELAY_ADMIN_HOSTNAME must be a bare lower-case hostname of a zone of the account');
+  }
+  if (hostname === new URL(endpoint).hostname) {
+    throw new Error('EVM_RELAY_ADMIN_HOSTNAME must not be the hostname of EVM_RELAY_URL');
+  }
+  const vars = {
+    ACCESS_TEAM_DOMAIN: teamDomain,
+    ACCESS_AUD: env.EVM_RELAY_ACCESS_AUD,
+    ADMIN_EMAIL_DOMAIN: env.EVM_RELAY_ADMIN_EMAIL_DOMAIN
+  };
+  try {
+    // The Worker's own parse: the deploy refuses a dashboard config that the live Worker would answer with 503.
+    worker.parseAdminAccess(vars);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : 'unknown error';
+    throw new Error(`The Worker refuses the dashboard config: ${reason}`);
+  }
+  return { vars, hostname };
+}
+
+/**
  * Check every release value. `worker` is the result of loadWorkerChecks. Returns the Worker variables, the Worker
- * secrets and the relayer address (public).
+ * secrets, the relayer address (public), the served chains and the dashboard hostname (null while it is off).
  */
 export function validateRelease(env, worker) {
   for (const key of REQUIRED_SETTINGS) {
@@ -188,7 +253,14 @@ export function validateRelease(env, worker) {
   const executor = worker.relayerAddress({ RELAYER_PRIVATE_KEY: env.EVM_RELAY_RELAYER_PRIVATE_KEY });
   if (executor === null) throw new Error('EVM_RELAY_RELAYER_PRIVATE_KEY is not a valid secp256k1 private key');
   const secrets = { RELAYER_PRIVATE_KEY: env.EVM_RELAY_RELAYER_PRIVATE_KEY, ...rpc.secrets };
-  return { vars, secrets, executor, chainIds: rpc.chainIds };
+  const admin = adminRelease(env, worker, env.EVM_RELAY_URL);
+  return {
+    vars: admin === null ? vars : { ...vars, ...admin.vars },
+    secrets,
+    executor,
+    chainIds: rpc.chainIds,
+    adminHostname: admin === null ? null : admin.hostname
+  };
 }
 
 /** Read wrangler.jsonc. Its comments are whole lines. */
@@ -196,8 +268,30 @@ export function readWranglerConfig(path) {
   return JSON.parse(readFileSync(path, 'utf8').replace(/^\s*\/\/.*$/gm, ''));
 }
 
-/** The release copy of the committed config: the same bindings, an absolute `main` and the release variables. */
-export function renderRelease(config, vars, service = SERVICE) {
+/**
+ * The static assets of the dashboard page. The binding must be ASSETS, and the Worker must run first for every
+ * request: else the platform serves a file of the page that matches a path before the Access check of the Worker.
+ */
+function checkAssets(config) {
+  const { assets } = config;
+  if (
+    !record(assets) ||
+    assets.binding !== 'ASSETS' ||
+    assets.run_worker_first !== true ||
+    typeof assets.directory !== 'string' ||
+    !assets.directory
+  ) {
+    throw new Error('wrangler.jsonc must bind the ASSETS directory with run_worker_first: true');
+  }
+  return assets;
+}
+
+/**
+ * The release copy of the committed config: the same bindings, an absolute `main` and the release variables. With a
+ * dashboard hostname it adds the custom domain route and an absolute assets directory. Without one the dashboard is
+ * off, and the copy has no assets, so the deploy uploads no file of the page.
+ */
+export function renderRelease(config, vars, { service = SERVICE, adminHostname = null } = {}) {
   const readLimit = config.ratelimits?.find(binding => binding.name === 'READ_RATE_LIMIT');
   const relayLimit = config.ratelimits?.find(binding => binding.name === 'RELAY_RATE_LIMIT');
   if (
@@ -217,15 +311,33 @@ export function renderRelease(config, vars, service = SERVICE) {
   if (!sender || !migrated) {
     throw new Error('wrangler.jsonc must bind RELAY_SENDER to RelaySenderObject and migrate it as a SQLite class');
   }
-  // The rendered copy lives outside the service folder, so the entry path is absolute.
-  return { ...config, main: resolve(service, config.main), vars: { ...vars } };
+  const assets = checkAssets(config);
+  if (config.route !== undefined || config.routes !== undefined) {
+    throw new Error('wrangler.jsonc must have no route: the release check adds the dashboard route');
+  }
+  // The rendered copy lives outside the service folder, so the entry path and the assets path are absolute: Wrangler
+  // reads a relative path from the folder of the config file.
+  const release = { ...config, main: resolve(service, config.main), vars: { ...vars } };
+  if (adminHostname === null) {
+    delete release.assets;
+    return release;
+  }
+  return {
+    ...release,
+    assets: { ...assets, directory: resolve(service, assets.directory) },
+    routes: [{ pattern: adminHostname, custom_domain: true }],
+    // A config with routes turns the workers.dev URL off unless it says true. The wallet calls that URL.
+    workers_dev: true
+  };
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
   try {
     if (!process.env.RUNNER_TEMP) throw new Error('Set RUNNER_TEMP to the folder for the release files');
     const release = validateRelease(process.env, await loadWorkerChecks());
-    const config = renderRelease(readWranglerConfig(join(SERVICE, 'wrangler.jsonc')), release.vars);
+    const config = renderRelease(readWranglerConfig(join(SERVICE, 'wrangler.jsonc')), release.vars, {
+      adminHostname: release.adminHostname
+    });
     writeFileSync(join(process.env.RUNNER_TEMP, 'evm-relay-release.json'), JSON.stringify(config), { mode: 0o600 });
     writeFileSync(join(process.env.RUNNER_TEMP, 'evm-relay-secrets.json'), JSON.stringify(release.secrets), {
       mode: 0o600
@@ -233,6 +345,11 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
     if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `executor=${release.executor}\n`);
     console.log(`Release values pass for chains ${release.chainIds.join(', ')}`);
     console.log(`Relayer address (executor): ${release.executor}`);
+    console.log(
+      release.adminHostname === null
+        ? 'Operator dashboard: off'
+        : `Operator dashboard: on at https://${release.adminHostname}/admin/`
+    );
   } catch (error) {
     console.error(error instanceof Error ? error.message : 'The release check failed');
     process.exitCode = 1;

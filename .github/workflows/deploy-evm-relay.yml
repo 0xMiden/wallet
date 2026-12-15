@@ -16,6 +16,11 @@ name: Deploy EVM relay
 # table (DEFAULT_NATIVE_PRICES in src/config.ts) does not have, and has no old
 # `fees` table.
 # The Durable Object migration is in wrangler.jsonc, and the deploy applies it.
+# The operator dashboard (/admin) is off unless the four EVM_RELAY_ACCESS_* and
+# EVM_RELAY_ADMIN_* variables are set. Then the release copy adds the static
+# files of the page and a custom domain for EVM_RELAY_ADMIN_HOSTNAME, which a
+# Cloudflare Access application must protect. The probe checks that the
+# dashboard refuses a request with no token on the workers.dev URL.
 
 on:
   workflow_dispatch:
@@ -122,6 +127,12 @@ jobs:
           EVM_RELAY_CONFIG: ${{ vars.EVM_RELAY_CONFIG }}
           EVM_RELAY_URL: ${{ vars.EVM_RELAY_URL }}
           DEPLOYMENT_REVISION: ${{ steps.revision.outputs.sha }}
+          # The operator dashboard (/admin): all four or none. With none it
+          # stays off and the release copy has no assets and no route.
+          EVM_RELAY_ACCESS_TEAM_DOMAIN: ${{ vars.EVM_RELAY_ACCESS_TEAM_DOMAIN }}
+          EVM_RELAY_ACCESS_AUD: ${{ vars.EVM_RELAY_ACCESS_AUD }}
+          EVM_RELAY_ADMIN_EMAIL_DOMAIN: ${{ vars.EVM_RELAY_ADMIN_EMAIL_DOMAIN }}
+          EVM_RELAY_ADMIN_HOSTNAME: ${{ vars.EVM_RELAY_ADMIN_HOSTNAME }}
         run: node services/evm-relay/prepare-deployment.mjs
 
       - name: Deploy tagged service with server-only secrets
@@ -142,6 +153,8 @@ jobs:
           EVM_RELAY_URL: ${{ vars.EVM_RELAY_URL }}
           EVM_RELAY_ALLOWED_ORIGINS: ${{ vars.EVM_RELAY_ALLOWED_ORIGINS }}
           EVM_RELAY_REVISION: ${{ steps.revision.outputs.sha }}
+          # Set: the probe expects 401 on the dashboard paths, else 404.
+          EVM_RELAY_ADMIN_HOSTNAME: ${{ vars.EVM_RELAY_ADMIN_HOSTNAME }}
         run: node services/evm-relay/check-deployment.mjs
 
       - name: Remove temporary server secrets

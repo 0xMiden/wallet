@@ -2,6 +2,7 @@
 import { targetsOf } from '../call-rules';
 import { ChainIntegrityError, maxFeeOf, RpcUnavailableError, type AccountState, type RelayerFunds } from '../chain';
 import { routeConfig, type ChainConfig, type Hex, type RelayConfig } from '../config';
+import { liveChain, servedChain } from '../control';
 import { ApiError, invalidRequest, notConfigured } from '../errors';
 import { json } from '../http';
 import { limitReadAddress } from '../rate-limit';
@@ -28,15 +29,16 @@ const LOW_RESERVE_LOG_MS = 5 * 60_000;
 /** The time of the last log line of each chain. */
 const LOW_RESERVE_LOGGED_AT = new Map<number, number>();
 
-/** The chain of a `chainId` query value. GET /v1/relay/{id} uses it too. */
+/**
+ * The chain of a `chainId` query value, from the deploy config: no control applies. GET /v1/relay/{id} and the
+ * dashboard use it too.
+ */
 export function chainOf(config: RelayConfig, value: string | null): ChainConfig {
   const chainId = Number(value);
   if (value === null || !CHAIN_ID.test(value) || !Number.isSafeInteger(chainId)) {
     throw invalidRequest('chainId must be a positive decimal integer.');
   }
-  const chain = config.chains.get(chainId);
-  if (chain === undefined) throw new ApiError(400, 'unsupported_chain', 'The chain is not supported.');
-  return chain;
+  return servedChain(config, chainId);
 }
 
 function addressOf(value: string | null, executor: Hex): Hex {
@@ -119,7 +121,8 @@ function allowedTargetsOf(chain: ChainConfig): Hex[] | null {
 export async function account(context: RequestContext): Promise<Response> {
   const config = routeConfig(context.env);
   const { searchParams } = context.url;
-  const chain = chainOf(config, searchParams.get('chainId'));
+  // The control applies at the same step as the chain check, so a paused chain answers as a chain that is not served.
+  const chain = await liveChain(context, chainOf(config, searchParams.get('chainId')));
   const executor = relayerAddress(context.env);
   if (executor === null) throw notConfigured();
   const address = addressOf(searchParams.get('address'), executor);

@@ -1,4 +1,5 @@
 import type { ChainReader } from './chain';
+import type { ControlCache } from './control';
 import { ApiError, notFound } from './errors';
 import type { Hex } from './parse';
 import type { PriceSource } from './prices';
@@ -92,7 +93,8 @@ export async function dispatch(
   env: Env,
   reader: ChainReader,
   senders: SenderDirectory,
-  prices: PriceSource
+  prices: PriceSource,
+  controls: ControlCache
 ): Promise<Response> {
   const url = new URL(request.url);
   const route = matchRoute(url.pathname);
@@ -100,5 +102,5 @@ export async function dispatch(
   if (request.method !== allow) {
     throw new ApiError(405, 'method_not_allowed', `The route allows only: ${allow}.`, {}, { Allow: allow });
   }
-  return handlerFor(route)({ request, env, url, reader, senders, prices });
+  return handlerFor(route)({ request, env, url, reader, senders, prices, controls });
 }

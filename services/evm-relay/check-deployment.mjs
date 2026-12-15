@@ -1,9 +1,10 @@
 // Post-deploy probe of the evm-relay Worker. The deploy workflow runs it after `wrangler deploy`. It checks that the
 // deployed revision answers `/healthz`, that a configured wallet origin passes the CORS preflight, that an unknown
 // origin is refused, that `GET /v1/account` with no query answers `400 invalid_request`, and that `POST /v1/quote`
-// with the body `{}` answers `400 fee_not_needed` (sponsor mode) or `400 invalid_request` (deduct mode). The last two
-// requests prove that the router and the config are live, and they read no chain and ask no price source. The probe
-// sends no relay and writes no data.
+// with the body `{}` answers `400 fee_not_needed` (sponsor mode) or `400 invalid_request` (deduct mode). These two
+// requests prove that the router and the config are live, and they read no chain and ask no price source. Last, it
+// reads two dashboard paths with no Access token: `404 not_found` while the dashboard is off, `401 unauthorized` while
+// it is on, never `200`. The probe sends no relay and writes no data.
 import { appendFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,6 +17,11 @@ const WALLET_METHODS = ['GET', 'POST'];
 const WALLET_HEADERS = ['content-type'];
 /** The answers of `POST /v1/quote` with the body `{}`: sponsor mode, then deduct mode. */
 const QUOTE_PROBE_ERRORS = ['fee_not_needed', 'invalid_request'];
+/** The dashboard paths that the probe reads with no token: an API route, and the page (a static file). */
+const DASHBOARD_PROBE_PATHS = ['/admin/api/overview', '/admin/'];
+/** The answer of a dashboard path with no token: off, the dashboard does not exist; on, the gate refuses. */
+const DASHBOARD_OFF = { status: 404, error: 'not_found' };
+const DASHBOARD_ON = { status: 401, error: 'unauthorized' };
 
 /** True when the comma-separated list holds every name as a whole token; header names ignore case. */
 const allowsEvery = (list, names, ignoreCase) => {
@@ -77,7 +83,14 @@ async function readBody(response) {
   }
 }
 
-export async function checkDeployment({ endpoint, origins, revision, fetchImpl = fetch, healthAttempts = 1 }) {
+export async function checkDeployment({
+  endpoint,
+  origins,
+  revision,
+  admin = false,
+  fetchImpl = fetch,
+  healthAttempts = 1
+}) {
   const base = validateEndpoint(endpoint);
   const allowed = validateOrigins(origins);
   if (!Number.isInteger(healthAttempts) || healthAttempts < 1 || healthAttempts > 10) {
@@ -173,6 +186,24 @@ export async function checkDeployment({ endpoint, origins, revision, fetchImpl =
     throw new Error('Deployed service does not route a quote with its config');
   }
 
+  // The operator dashboard on the public URL, with no Access token: an API route and a file of the page. Off, the
+  // Worker answers 404 as for an unknown route. On, the gate answers 401: this proves that the Worker runs before the
+  // static files and that the workers.dev URL, which has no Access in front of it, gives nothing without a token.
+  const expected = admin ? DASHBOARD_ON : DASHBOARD_OFF;
+  for (const path of DASHBOARD_PROBE_PATHS) {
+    const response = await request(path, { method: 'GET' });
+    const body = await readBody(response);
+    if (
+      response.status !== expected.status ||
+      !record(body) ||
+      body.error !== expected.error ||
+      response.headers.get('Access-Control-Allow-Origin') !== null ||
+      !noStore(response)
+    ) {
+      throw new Error(`Deployed service does not answer ${expected.status} ${expected.error} on ${path} with no token`);
+    }
+  }
+
   return { endpoint: base };
 }
 
@@ -182,6 +213,8 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
       endpoint: process.env.EVM_RELAY_URL,
       origins: JSON.parse(process.env.EVM_RELAY_ALLOWED_ORIGINS ?? '[]'),
       revision: process.env.EVM_RELAY_REVISION,
+      // The release check allows all four dashboard settings or none, so the hostname alone says if it is on.
+      admin: Boolean(process.env.EVM_RELAY_ADMIN_HOSTNAME),
       healthAttempts: 5
     });
     if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `endpoint=${result.endpoint}\n`);

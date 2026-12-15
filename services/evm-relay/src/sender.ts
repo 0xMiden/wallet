@@ -9,8 +9,17 @@ import {
   type TransactionSerializableEIP7702
 } from 'viem';
 
-import { maxFeeOf, type BroadcastOutcome, type FeeQuote, type ReceiptStatus, type RelayAuthorization } from './chain';
+import type { ControlChange, TargetEntry } from './admin/contract';
+import {
+  maxFeeOf,
+  type BroadcastOutcome,
+  type FeeQuote,
+  type MinedReceipt,
+  type ReceiptStatus,
+  type RelayAuthorization
+} from './chain';
 import { notConfigured } from './errors';
+import { isRecord } from './http';
 import type { Hex } from './parse';
 import type { Env } from './types';
 
@@ -26,6 +35,10 @@ export const FINAL_ROW_TTL_MS = 24 * 60 * 60_000;
 export const CANCEL_AFTER_DEADLINE_MS = 60_000;
 /** The gas limit of a cancel transaction: a plain transfer with no data. */
 export const CANCEL_GAS = 21_000n;
+/** The cleanup keeps this many of the newest history rows. The lifetime counters do not go down. */
+export const HISTORY_MAX_ROWS = 2000;
+/** The period of `SenderStats.relaysLast24h`. */
+const DAY_MS = 24 * 60 * 60_000;
 
 export type SqlValue = string | number | null;
 
@@ -47,8 +60,8 @@ export interface SenderDeps {
   sign(transaction: RelayTransaction): Promise<Hex>;
   /** Send signed bytes to the chain. Throws on a failure; a later tick sends the stored bytes again. */
   broadcast(chainId: number, raw: Hex): Promise<BroadcastOutcome>;
-  /** The receipt status of each hash, in hash order, in one JSON-RPC batch. Null while the chain has no receipt. */
-  receipts(chainId: number, hashes: readonly Hex[]): Promise<(ReceiptStatus | null)[]>;
+  /** The receipt of each hash, in hash order, in one JSON-RPC batch. Null while the chain has no receipt. */
+  receipts(chainId: number, hashes: readonly Hex[]): Promise<(MinedReceipt | null)[]>;
   /** The fees that the node suggests now. */
   fees(chainId: number): Promise<FeeQuote>;
   /** The time of the armed alarm, or null when none is armed. */
@@ -74,11 +87,134 @@ export interface RelayJob {
   txHash: Hex;
 }
 
-/** A checked relay, which the route hands to the Sender of its chain. */
+/**
+ * What a stored transaction is. `relay`: a signed batch of a relay address. `approve` and `swap`: the two transactions
+ * of a rebalance, which an operator starts from the dashboard (src/admin).
+ */
+export type JobKind = 'relay' | 'approve' | 'swap';
+
+/** The stable token and the amounts of a rebalance transaction. Decimal strings in base units. */
+export interface RebalanceDetail {
+  /** The stable token that the rebalance sells. */
+  token: Hex;
+  amountIn: string;
+  /** The lowest accepted amount of the native coin, in wei. Null for an `approve`. */
+  minAmountOut: string | null;
+}
+
+/** The note of an operator job. A relay has no note. */
+export interface JobNote {
+  kind: 'approve' | 'swap';
+  /** The email of the operator, from the Access token. */
+  operator: string;
+  detail: RebalanceDetail;
+}
+
+/** The fee terms of a relay in `deduct` mode, for the dashboard. Decimal strings. */
+export interface RelayCharge {
+  /** The fee token. The zero address is the native coin. */
+  token: Hex;
+  /** The fee that the batch pays to the fee recipient, in base units of `token`. */
+  amount: string;
+  /** The gas units that the signed fee quote priced. */
+  quotedGas: string;
+  /** The gas units that the relay route estimated for the batch before the submit. */
+  estimatedGas: string;
+  /** The expected cost at the submit, in wei: `estimatedGas × (base fee + priority fee)`. */
+  estimatedCostWei: string;
+}
+
+/** The fee totals of the relays that had a charge, since the Sender started to count them. */
+export interface ChargeTotals {
+  /** The final relays that had a charge, in any final state. */
+  relays: number;
+  /** The sum of `estimatedCostWei` of those relays. */
+  estimatedCostWei: string;
+  /** The sum of the known `feeWei` of those relays: what the relayer paid for them, cancels included. */
+  usedCostWei: string;
+  /** The sum of the fee amounts of the SUCCEEDED relays only, per fee token: a reverted or expired batch paid no fee. */
+  taken: { token: Hex; amount: string }[];
+}
+
+/** One transaction of the history list: a final one, or a pending one (`finishedAt` is then null). */
+export interface HistoryRow {
+  id: Hex;
+  kind: JobKind;
+  state: RelayJobState;
+  /** The `to` of the transaction: the relay address, or the contract of an operator job. */
+  evmAddress: Hex;
+  /** The mined hash of a final row. The last signed hash of a pending row. */
+  txHash: Hex;
+  nonce: number;
+  /** The number of signatures of the row, fee replacements and cancels included. */
+  attempts: number;
+  /** Milliseconds. */
+  createdAt: number;
+  /** Milliseconds. Null while the row is pending. */
+  finishedAt: number | null;
+  /** The gas that the mined transaction used, a decimal string. Null when the receipt gave none, and while pending. */
+  gasUsed: string | null;
+  /** The cost of the mined transaction to the relayer, in wei, a decimal string. Null as for `gasUsed`. */
+  feeWei: string | null;
+  operator: string | null;
+  detail: RebalanceDetail | null;
+  /** The fee terms of a relay in `deduct` mode. Null for any other row. */
+  charge: RelayCharge | null;
+}
+
+/** One page of the history, newest first. */
+export interface HistoryPage {
+  /** Every pending row, newest first. Only the first page has them. */
+  pending: HistoryRow[];
+  rows: HistoryRow[];
+  /** Pass it as `before` to read the next page. Null when no older row is stored. */
+  nextBefore: number | null;
+}
+
+export interface HistoryQuery {
+  /** 1 to HISTORY_PAGE_MAX rows. */
+  limit: number;
+  /** Return only rows older than this cursor (a `nextBefore`). Null for the first page. */
+  before: number | null;
+}
+
+/** The count of final transactions of one kind since the Sender started to count. A prune does not lower it. */
+export interface OutcomeCounts {
+  succeeded: number;
+  reverted: number;
+  expired: number;
+}
+
+/** The numbers of one chain's Sender for the dashboard. */
+export interface SenderStats {
+  pending: number;
+  relays: OutcomeCounts;
+  /** The `approve` and `swap` transactions together. */
+  rebalances: OutcomeCounts;
+  /** The relays that became final in the last 24 hours. */
+  relaysLast24h: number;
+  /** The sum of `feeWei` of every final transaction since the Sender started to count, a decimal string. */
+  gasSpentWei: string;
+  /** The mean `feeWei` of the latest succeeded relays (at most RECENT_RELAYS_WINDOW), or null when none has a fee. */
+  recentRelayCostWei: string | null;
+  charges: ChargeTotals;
+}
+
+/** The largest page of the history. */
+export const HISTORY_PAGE_MAX = 100;
+/** The mean relay cost reads this many of the latest succeeded relays. */
+export const RECENT_RELAYS_WINDOW = 20;
+
+/** A checked relay, or an operator job, which the route hands to the Sender of its chain. */
 export interface SubmitJob {
-  /** The EIP-712 digest of the batch. */
+  /** The EIP-712 digest of the batch. For an operator job: a digest that the route makes (src/admin). */
   id: Hex;
   chainId: number;
+  /**
+   * The `to` of the transaction, and the key of the "one pending row" rule. A relay: the relay address. An operator
+   * job: the contract that it calls (the token of an `approve`, the router of a `swap`), so one such job is pending
+   * for each contract. A contract cannot sign a batch, so a relay never has this address.
+   */
   evmAddress: Hex;
   /** The calldata of `execute` on the address. It encodes every call of the batch. */
   data: Hex;
@@ -91,15 +227,63 @@ export interface SubmitJob {
   deadline: number;
   /** The pending transaction count of the relayer, as the route read it. */
   chainNonce: number;
+  /** Set for an operator job only. The history keeps it. */
+  note?: JobNote;
+  /** Set for a relay in `deduct` mode only. The history keeps it. */
+  charge?: RelayCharge;
 }
 
 /** `busy`: another relay of the address is pending; `id` is that relay. */
 export type SubmitOutcome = { status: 'job'; job: RelayJob } | { status: 'busy'; id: Hex };
 
+/**
+ * The answer of `submit` across the Durable Object boundary. The runtime does not keep the class of an error that an
+ * RPC method throws, so the object (sender-object.ts) answers `paused` in place of ChainPausedError, and
+ * `durableSenders` throws ChainPausedError again.
+ */
+export type SubmitReply = SubmitOutcome | { status: 'paused' };
+
+/**
+ * The run-time controls of the chain, as the Sender stores them. An operator sets them from the dashboard
+ * (src/admin/routes/control.ts). `ChainControlView` of src/admin/contract.ts adds the deploy values for the page.
+ */
+export interface ChainControl {
+  /** True: the public routes do not serve the chain, and the Sender refuses a new relay. */
+  paused: boolean;
+  /** Null when no operator changed the switch. */
+  pausedChange: ControlChange | null;
+  /** The list of the operator, in its order. Null: the operator set no list, so RELAY_CONFIG applies. */
+  targets: TargetEntry[] | null;
+  /** Null when no operator changed the list. */
+  targetsChange: ControlChange | null;
+}
+
+/** A new relay on a paused chain. The Sender refuses it before it takes a nonce, and the route answers 400. */
+export class ChainPausedError extends Error {
+  constructor() {
+    super('The chain is paused.');
+    this.name = 'ChainPausedError';
+  }
+}
+
 /** The relay access of a route. One client per chain. */
 export interface SenderClient {
   get(id: Hex): Promise<RelayJob | null>;
+  /** Throws ChainPausedError for a new relay (a job with no `note`) while the chain is paused. */
   submit(job: SubmitJob): Promise<SubmitOutcome>;
+  /** One page of the transaction history of the chain, for the dashboard. */
+  history(query: HistoryQuery): Promise<HistoryPage>;
+  /** The counts and the costs of the chain's Sender, for the dashboard. */
+  stats(): Promise<SenderStats>;
+  /** The run-time controls of the chain. */
+  control(): Promise<ChainControl>;
+  /** Pause or resume the chain. Record the operator and the time. Return the controls after the change. */
+  setPaused(paused: boolean, operator: string): Promise<ChainControl>;
+  /**
+   * Set the target list of the chain, or remove it with null. Record the operator and the time. Return the controls
+   * after the change. The caller checks the list (src/admin/routes/control.ts).
+   */
+  setTargets(targets: TargetEntry[] | null, operator: string): Promise<ChainControl>;
 }
 
 export type SenderDirectory = (chainId: number) => SenderClient;
@@ -131,8 +315,86 @@ const SCHEMA = [
   )`,
   "CREATE UNIQUE INDEX IF NOT EXISTS inflight_open_address ON inflight (evm_address) WHERE state = 'pending'",
   // A nonce belongs to one relayer account, so a pending row of an old key can hold the nonce of a new key's row.
-  "CREATE UNIQUE INDEX IF NOT EXISTS inflight_pending_nonce ON inflight (relayer, nonce) WHERE state = 'pending'"
+  "CREATE UNIQUE INDEX IF NOT EXISTS inflight_pending_nonce ON inflight (relayer, nonce) WHERE state = 'pending'",
+  // The tables below came after the first deploy. A Sender that has only `meta` and `inflight` gets them here, so they
+  // are only new tables: a change to `inflight` would need a migration of stored rows.
+  // `history`: one row for each transaction that became final, for the dashboard. It has no signed bytes. `seq` is the
+  // page cursor, because several rows can become final in one millisecond. AUTOINCREMENT never gives a `seq` again,
+  // and the cleanup deletes only the oldest rows, so the `seq` values have no gaps. `id` is not unique: the cleanup of
+  // `inflight` can let the same id come again after 24 hours. `detail` is the JSON of a RebalanceDetail.
+  `CREATE TABLE IF NOT EXISTS history (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    id TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('relay', 'approve', 'swap')),
+    state TEXT NOT NULL CHECK (state IN ('succeeded', 'reverted', 'expired')),
+    evm_address TEXT NOT NULL,
+    tx_hash TEXT NOT NULL,
+    nonce INTEGER NOT NULL,
+    attempts INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    finished_at INTEGER NOT NULL,
+    gas_used TEXT,
+    fee_wei TEXT,
+    operator TEXT,
+    detail TEXT
+  )`,
+  'CREATE INDEX IF NOT EXISTS history_kind_finished ON history (kind, finished_at)',
+  'CREATE INDEX IF NOT EXISTS history_kind_state ON history (kind, state, seq)',
+  // `job_notes`: the note of a pending operator job. A relay has none. It goes with the row's final state into
+  // `history`, and then the note is deleted.
+  `CREATE TABLE IF NOT EXISTS job_notes (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('approve', 'swap')),
+    operator TEXT NOT NULL,
+    detail TEXT NOT NULL
+  )`,
+  // `outcome_counts`: the lifetime count of final transactions per kind and state. The cleanup never changes it.
+  `CREATE TABLE IF NOT EXISTS outcome_counts (
+    kind TEXT NOT NULL CHECK (kind IN ('relay', 'approve', 'swap')),
+    state TEXT NOT NULL CHECK (state IN ('succeeded', 'reverted', 'expired')),
+    count INTEGER NOT NULL,
+    PRIMARY KEY (kind, state)
+  )`,
+  // The charge of a relay in `deduct` mode: the fee terms and the route's estimate, as decimal text. They came after
+  // `history`, and SQLite cannot add a column to a table that exists, so they have tables of their own.
+  // `pending_charges` holds the charge of a pending row, keyed by the row id. When the row becomes final, the charge
+  // moves to `history_charges`, keyed by the `seq` of its history row, and the prune deletes it with that row.
+  `CREATE TABLE IF NOT EXISTS pending_charges (
+    id TEXT PRIMARY KEY,
+    token TEXT NOT NULL,
+    amount TEXT NOT NULL,
+    quoted_gas TEXT NOT NULL,
+    estimated_gas TEXT NOT NULL,
+    estimated_cost_wei TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS history_charges (
+    seq INTEGER PRIMARY KEY,
+    token TEXT NOT NULL,
+    amount TEXT NOT NULL,
+    quoted_gas TEXT NOT NULL,
+    estimated_gas TEXT NOT NULL,
+    estimated_cost_wei TEXT NOT NULL
+  )`,
+  // `charge_taken`: the lifetime sum of the fees of the succeeded charged relays per fee token, decimal text. The other
+  // totals of ChargeTotals are `meta` keys. The prune never changes them.
+  'CREATE TABLE IF NOT EXISTS charge_taken (token TEXT PRIMARY KEY, amount TEXT NOT NULL)'
+  // The run-time controls (ChainControl) are `meta` keys, so they need no new table: `paused` (`1` or `0`; absent is
+  // `0`), `targets` (the JSON of the operator's TargetEntry list; absent is no list), and `paused_change` and
+  // `targets_change` (the JSON of a ControlChange; absent is no change).
 ];
+
+/** The `meta` keys of the run-time controls. */
+const PAUSED_KEY = 'paused';
+const PAUSED_CHANGE_KEY = 'paused_change';
+const TARGETS_KEY = 'targets';
+const TARGETS_CHANGE_KEY = 'targets_change';
+
+/** The columns of a charge, as `historyRowOf` reads them. */
+const CHARGE_COLUMNS = `c.token AS charge_token, c.amount AS charge_amount, c.quoted_gas AS charge_quoted_gas,
+  c.estimated_gas AS charge_estimated_gas, c.estimated_cost_wei AS charge_estimated_cost_wei`;
+
+/** The state of a final transaction. */
+type FinalState = Exclude<RelayJobState, 'pending'>;
 
 interface Fees {
   maxFeePerGas: bigint;
@@ -142,9 +404,12 @@ interface Fees {
 /** A pending row, as the timer reads it. */
 interface PendingRow {
   id: Hex;
+  /** The `to` of the transaction. */
+  evmAddress: Hex;
   /** The address of the key that signed the row. */
   relayer: Hex;
   nonce: number;
+  createdAt: number;
   raw: Hex;
   maxFee: bigint;
   maxPriorityFee: bigint;
@@ -187,8 +452,30 @@ function stateOf(value: unknown): RelayJobState {
   }
 }
 
+function finalOf(value: unknown): FinalState {
+  switch (value) {
+    case 'succeeded':
+    case 'reverted':
+    case 'expired':
+      return value;
+    default:
+      throw corrupt();
+  }
+}
+
+function kindOf(value: unknown): JobKind {
+  switch (value) {
+    case 'relay':
+    case 'approve':
+    case 'swap':
+      return value;
+    default:
+      throw corrupt();
+  }
+}
+
 // The state follows the receipt status only. It names the transaction, not the batch.
-function finalStateOf(status: ReceiptStatus): RelayJobState {
+function finalStateOf(status: ReceiptStatus): FinalState {
   switch (status) {
     case 'success':
       return 'succeeded';
@@ -212,17 +499,132 @@ function amountOf(value: unknown): bigint {
   return BigInt(value);
 }
 
+/** A stored decimal amount, as text. */
+function decimalOf(value: unknown): string {
+  return amountOf(value).toString();
+}
+
+function textOf(value: unknown): string {
+  if (typeof value !== 'string') throw corrupt();
+  return value;
+}
+
+/** Null for a stored null, else the value that `read` gives. */
+function nullableOf<T>(value: unknown, read: (value: unknown) => T): T | null {
+  return value === null ? null : read(value);
+}
+
 function hashesOf(value: unknown): Hex[] {
   const parsed: unknown = typeof value === 'string' ? JSON.parse(value) : null;
   if (!Array.isArray(parsed)) throw corrupt();
   return parsed.map(hexOf);
 }
 
+function detailOf(value: unknown): RebalanceDetail {
+  const parsed: unknown = typeof value === 'string' ? JSON.parse(value) : null;
+  if (!isRecord(parsed)) throw corrupt();
+  return {
+    token: hexOf(parsed.token),
+    amountIn: decimalOf(parsed.amountIn),
+    minAmountOut: nullableOf(parsed.minAmountOut, decimalOf)
+  };
+}
+
+/** A stored `paused` value. No value is `false`. */
+function pausedOf(value: string | null): boolean {
+  switch (value) {
+    case null:
+    case '0':
+      return false;
+    case '1':
+      return true;
+    default:
+      throw corrupt();
+  }
+}
+
+function changeOf(value: unknown): ControlChange {
+  const parsed: unknown = typeof value === 'string' ? JSON.parse(value) : null;
+  if (!isRecord(parsed)) throw corrupt();
+  return { operator: textOf(parsed.operator), at: integerOf(parsed.at) };
+}
+
+function targetsOf(value: unknown): TargetEntry[] {
+  const parsed: unknown = typeof value === 'string' ? JSON.parse(value) : null;
+  if (!Array.isArray(parsed)) throw corrupt();
+  return parsed.map((entry: unknown) => {
+    if (!isRecord(entry)) throw corrupt();
+    return { address: hexOf(entry.address), label: nullableOf(entry.label, textOf) };
+  });
+}
+
+/** The stored text of a change. Only the known fields go in. */
+function changeText(operator: string, at: number): string {
+  return JSON.stringify({ operator, at } satisfies ControlChange);
+}
+
+/** The stored text of a target list. Only the known fields go in. */
+function targetsText(targets: readonly TargetEntry[]): string {
+  return JSON.stringify(targets.map(({ address, label }) => ({ address, label })));
+}
+
+/** The stored text of a note's detail. Only the known fields go in. */
+function detailText({ token, amountIn, minAmountOut }: RebalanceDetail): string {
+  return JSON.stringify({ token, amountIn, minAmountOut });
+}
+
+/** The charge of a history read (CHARGE_COLUMNS), or null when the row has none. */
+function chargeOf(row: Record<string, unknown>): RelayCharge | null {
+  if (row.charge_token === null) return null;
+  return {
+    token: hexOf(row.charge_token),
+    amount: decimalOf(row.charge_amount),
+    quotedGas: decimalOf(row.charge_quoted_gas),
+    estimatedGas: decimalOf(row.charge_estimated_gas),
+    estimatedCostWei: decimalOf(row.charge_estimated_cost_wei)
+  };
+}
+
+/**
+ * A row of `history`, or a pending row of `inflight` that the read gives the same column names (`historyRowOf` reads
+ * both), with its charge.
+ */
+function historyRowOf(row: Record<string, unknown>): HistoryRow {
+  return {
+    id: hexOf(row.id),
+    kind: kindOf(row.kind),
+    state: stateOf(row.state),
+    evmAddress: hexOf(row.evm_address),
+    txHash: hexOf(row.tx_hash),
+    nonce: integerOf(row.nonce),
+    attempts: integerOf(row.attempts),
+    createdAt: integerOf(row.created_at),
+    finishedAt: nullableOf(row.finished_at, integerOf),
+    gasUsed: nullableOf(row.gas_used, decimalOf),
+    feeWei: nullableOf(row.fee_wei, decimalOf),
+    operator: nullableOf(row.operator, textOf),
+    detail: nullableOf(row.detail, detailOf),
+    charge: chargeOf(row)
+  };
+}
+
+/** The page size: `limit` clamped to 1..HISTORY_PAGE_MAX. A value that is not a number gives 1. */
+function pageLimitOf(limit: number): number {
+  if (Number.isNaN(limit)) return 1;
+  return Math.min(Math.max(Math.floor(limit), 1), HISTORY_PAGE_MAX);
+}
+
+function zeroCounts(): OutcomeCounts {
+  return { succeeded: 0, reverted: 0, expired: 0 };
+}
+
 function pendingRowOf(row: Record<string, unknown>): PendingRow {
   return {
     id: hexOf(row.id),
+    evmAddress: hexOf(row.evm_address),
     relayer: hexOf(row.relayer),
     nonce: integerOf(row.nonce),
+    createdAt: integerOf(row.created_at),
     raw: hexOf(row.raw_tx),
     maxFee: amountOf(row.max_fee),
     maxPriorityFee: amountOf(row.max_priority_fee),
@@ -295,11 +697,11 @@ function cancelTransactionOf(chainId: number, relayer: Hex, nonce: number, fees:
   return { type: 'eip1559', chainId, nonce, to: relayer, value: 0n, gas: CANCEL_GAS, ...fees };
 }
 
-/** The mined hash of the row and its status, or null when no hash of the row has a receipt. */
-function minedOf(row: PendingRow, mined: ReadonlyMap<Hex, ReceiptStatus>): { hash: Hex; status: ReceiptStatus } | null {
+/** The mined hash of the row and its receipt, or null when no hash of the row has a receipt. */
+function minedOf(row: PendingRow, mined: ReadonlyMap<Hex, MinedReceipt>): { hash: Hex; receipt: MinedReceipt } | null {
   for (const hash of row.hashes) {
-    const status = mined.get(hash);
-    if (status !== undefined) return { hash, status };
+    const receipt = mined.get(hash);
+    if (receipt !== undefined) return { hash, receipt };
   }
   return null;
 }
@@ -323,6 +725,108 @@ export class RelaySender {
     const [row] = this.deps.sql.run('SELECT id, state, tx_hash FROM inflight WHERE id = ?', id);
     if (row === undefined) return null;
     return { id: hexOf(row.id), state: stateOf(row.state), txHash: hexOf(row.tx_hash) };
+  }
+
+  /**
+   * One page of the history, newest first. The first page (`before` null) also has every pending row. The read asks
+   * for one row more than the page, so it knows whether an older row exists.
+   */
+  history(query: HistoryQuery): HistoryPage {
+    if (query.before !== null && !Number.isSafeInteger(query.before))
+      throw new RangeError('The history cursor is not an integer.');
+    const limit = pageLimitOf(query.limit);
+    const stored = this.deps.sql.run(
+      `SELECT h.*, ${CHARGE_COLUMNS} FROM history h LEFT JOIN history_charges c ON c.seq = h.seq
+        WHERE h.seq < ? ORDER BY h.seq DESC LIMIT ?`,
+      query.before ?? Number.MAX_SAFE_INTEGER,
+      limit + 1
+    );
+    const page = stored.slice(0, limit);
+    const last = page.at(-1);
+    return {
+      pending: query.before === null ? this.pendingHistory() : [],
+      rows: page.map(historyRowOf),
+      nextBefore: stored.length > limit && last !== undefined ? integerOf(last.seq) : null
+    };
+  }
+
+  /**
+   * The counts and the costs. The outcome counts and `gasSpentWei` are lifetime values. `relaysLast24h` and
+   * `recentRelayCostWei` come from `history`, so they see only the rows that the cleanup keeps.
+   */
+  stats(): SenderStats {
+    const relays = zeroCounts();
+    const rebalances = zeroCounts();
+    for (const row of this.deps.sql.run('SELECT kind, state, count FROM outcome_counts')) {
+      const counts = kindOf(row.kind) === 'relay' ? relays : rebalances;
+      counts[finalOf(row.state)] += integerOf(row.count);
+    }
+    const [pending] = this.deps.sql.run("SELECT COUNT(*) AS count FROM inflight WHERE state = 'pending'");
+    const [lastDay] = this.deps.sql.run(
+      "SELECT COUNT(*) AS count FROM history WHERE kind = 'relay' AND finished_at > ?",
+      this.deps.now() - DAY_MS
+    );
+    return {
+      pending: integerOf(pending?.count),
+      relays,
+      rebalances,
+      relaysLast24h: integerOf(lastDay?.count),
+      gasSpentWei: this.gasSpent().toString(),
+      recentRelayCostWei: this.recentRelayCost(),
+      charges: {
+        relays: Number(this.metaAmount('charged_relays')),
+        estimatedCostWei: this.metaAmount('charged_estimated_wei').toString(),
+        usedCostWei: this.metaAmount('charged_used_wei').toString(),
+        taken: this.deps.sql
+          .run('SELECT token, amount FROM charge_taken ORDER BY token')
+          .map(row => ({ token: hexOf(row.token), amount: decimalOf(row.amount) }))
+      }
+    };
+  }
+
+  /** The run-time controls of the chain. A Sender that no operator changed has the defaults: not paused, no list. */
+  control(): ChainControl {
+    return {
+      paused: pausedOf(this.meta(PAUSED_KEY)),
+      pausedChange: nullableOf(this.meta(PAUSED_CHANGE_KEY), changeOf),
+      targets: nullableOf(this.meta(TARGETS_KEY), targetsOf),
+      targetsChange: nullableOf(this.meta(TARGETS_CHANGE_KEY), changeOf)
+    };
+  }
+
+  /**
+   * Pause or resume the chain, and record the operator and the time. The same value again is a change too. The write
+   * runs in the exclusive section, so it waits for a submit that is in the section: when it returns, no relay that
+   * started before it can still store a row on a paused chain.
+   */
+  setPaused(paused: boolean, operator: string): Promise<ChainControl> {
+    return this.exclusive(() =>
+      Promise.resolve(
+        this.writeControl(() => {
+          this.setMeta(PAUSED_KEY, paused ? '1' : '0');
+          this.setMeta(PAUSED_CHANGE_KEY, changeText(operator, this.deps.now()));
+        })
+      )
+    );
+  }
+
+  /** Set the operator's target list, or remove it with null, and record the operator and the time. */
+  setTargets(targets: readonly TargetEntry[] | null, operator: string): Promise<ChainControl> {
+    return this.exclusive(() =>
+      Promise.resolve(
+        this.writeControl(() => {
+          if (targets === null) this.deps.sql.run('DELETE FROM meta WHERE key = ?', TARGETS_KEY);
+          else this.setMeta(TARGETS_KEY, targetsText(targets));
+          this.setMeta(TARGETS_CHANGE_KEY, changeText(operator, this.deps.now()));
+        })
+      )
+    );
+  }
+
+  /** Run the writes of a control in one storage transaction, and return the controls after them. */
+  private writeControl(write: () => void): ChainControl {
+    this.deps.sql.transaction(write);
+    return this.control();
   }
 
   /**
@@ -375,6 +879,8 @@ export class RelaySender {
     this.cleanup();
     const known = this.get(job.id);
     if (known !== null) return { outcome: { status: 'job', job: known }, raw: null };
+    // A paused chain takes no new relay. An operator job (it has a note) still runs, so a rebalance is not blocked.
+    if (job.note === undefined && pausedOf(this.meta(PAUSED_KEY))) throw new ChainPausedError();
     const [open] = this.deps.sql.run(
       "SELECT id FROM inflight WHERE evm_address = ? AND state = 'pending'",
       job.evmAddress
@@ -416,6 +922,26 @@ export class RelaySender {
         now,
         now
       );
+      // The note commits with its row, so a pending operator job always shows its kind.
+      if (job.note !== undefined)
+        this.deps.sql.run(
+          'INSERT INTO job_notes (id, kind, operator, detail) VALUES (?, ?, ?, ?)',
+          job.id,
+          job.note.kind,
+          job.note.operator,
+          detailText(job.note.detail)
+        );
+      if (job.charge !== undefined)
+        this.deps.sql.run(
+          `INSERT INTO pending_charges (id, token, amount, quoted_gas, estimated_gas, estimated_cost_wei)
+            VALUES (?, ?, ?, ?, ?, ?)`,
+          job.id,
+          job.charge.token,
+          job.charge.amount,
+          job.charge.quotedGas,
+          job.charge.estimatedGas,
+          job.charge.estimatedCostWei
+        );
       this.setMeta('next_nonce', String(nonce + 1));
     });
     return { outcome: { status: 'job', job: { id: job.id, state: 'pending', txHash } }, raw };
@@ -450,12 +976,12 @@ export class RelaySender {
     const rows = this.pendingRows();
     if (rows.length === 0) return;
     const hashes = rows.flatMap(row => row.hashes);
-    const statuses = await this.deps.receipts(chainId, hashes);
-    if (statuses.length !== hashes.length) throw new Error('The receipt read has the wrong length.');
-    const mined = new Map<Hex, ReceiptStatus>();
+    const receipts = await this.deps.receipts(chainId, hashes);
+    if (receipts.length !== hashes.length) throw new Error('The receipt read has the wrong length.');
+    const mined = new Map<Hex, MinedReceipt>();
     hashes.forEach((hash, index) => {
-      const status = statuses[index];
-      if (status !== null && status !== undefined) mined.set(hash, status);
+      const receipt = receipts[index];
+      if (receipt !== null && receipt !== undefined) mined.set(hash, receipt);
     });
     const relayer = this.currentRelayer();
     const due = rows.some(row => minedOf(row, mined) === null && this.actionOf(row, relayer) !== 'resend');
@@ -479,18 +1005,18 @@ export class RelaySender {
    */
   private async apply(
     chainId: number,
-    mined: ReadonlyMap<Hex, ReceiptStatus>,
+    mined: ReadonlyMap<Hex, MinedReceipt>,
     quote: FeeQuote | null,
     relayer: Hex | null
   ): Promise<Outgoing[]> {
     const outgoing: Outgoing[] = [];
     // Read the rows again: a submit can have stored one since the receipt read. It has no receipt in `mined`.
     for (const row of this.pendingRows()) {
-      const receipt = minedOf(row, mined);
-      if (receipt !== null) {
+      const found = minedOf(row, mined);
+      if (found !== null) {
         // A mined cancel took the nonce: the batch was not executed. Its status does not matter.
-        const state = row.cancelHashes.includes(receipt.hash) ? 'expired' : finalStateOf(receipt.status);
-        this.finish(row.id, receipt.hash, state);
+        const state = row.cancelHashes.includes(found.hash) ? 'expired' : finalStateOf(found.receipt.status);
+        this.finish(row, found.hash, found.receipt, state);
         continue;
       }
       outgoing.push({ id: row.id, raw: await this.nextBytes(chainId, row, quote, relayer) });
@@ -537,16 +1063,86 @@ export class RelaySender {
   }
 
   /**
-   * Record the receipt and the final state. Drop the signed bytes, which hold the user's signature.
+   * Record the receipt and the final state. Drop the signed bytes, which hold the user's signature. In the same
+   * transaction, add the history row, count the outcome and its cost, and delete the note: a row becomes final once,
+   * so it is counted once.
    */
-  private finish(id: Hex, hash: Hex, state: RelayJobState): void {
-    this.deps.sql.run(
-      `UPDATE inflight SET state = ?, tx_hash = ?, raw_tx = NULL, updated_at = ?
-        WHERE id = ? AND state = 'pending'`,
-      state,
-      hash,
-      this.deps.now(),
+  private finish(row: PendingRow, hash: Hex, receipt: MinedReceipt, state: FinalState): void {
+    const now = this.deps.now();
+    this.deps.sql.transaction(() => {
+      const [current] = this.deps.sql.run(
+        `SELECT n.kind, n.operator, n.detail FROM inflight i LEFT JOIN job_notes n ON n.id = i.id
+          WHERE i.id = ? AND i.state = 'pending'`,
+        row.id
+      );
+      if (current === undefined) return;
+      const kind = nullableOf(current.kind, kindOf) ?? 'relay';
+      this.deps.sql.run(
+        `UPDATE inflight SET state = ?, tx_hash = ?, raw_tx = NULL, updated_at = ?
+          WHERE id = ? AND state = 'pending'`,
+        state,
+        hash,
+        now,
+        row.id
+      );
+      this.deps.sql.run(
+        `INSERT INTO history (id, kind, state, evm_address, tx_hash, nonce, attempts, created_at, finished_at,
+          gas_used, fee_wei, operator, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        row.id,
+        kind,
+        state,
+        row.evmAddress,
+        hash,
+        row.nonce,
+        row.attempts,
+        row.createdAt,
+        now,
+        receipt.gasUsed?.toString() ?? null,
+        receipt.feeWei?.toString() ?? null,
+        nullableOf(current.operator, textOf),
+        nullableOf(current.detail, textOf)
+      );
+      this.deps.sql.run(
+        `INSERT INTO outcome_counts (kind, state, count) VALUES (?, ?, 1)
+          ON CONFLICT (kind, state) DO UPDATE SET count = count + 1`,
+        kind,
+        state
+      );
+      if (receipt.feeWei !== null) this.addMeta('gas_spent_wei', receipt.feeWei);
+      this.deps.sql.run('DELETE FROM job_notes WHERE id = ?', row.id);
+      this.finishCharge(row.id, state, receipt.feeWei);
+    });
+  }
+
+  /**
+   * Move the charge of a row that became final to its history row, which the caller inserted last, and add it to the
+   * totals. Only a succeeded batch ran its fee call, so only it adds to `charge_taken`. Runs inside the transaction of
+   * `finish`.
+   */
+  private finishCharge(id: Hex, state: FinalState, feeWei: bigint | null): void {
+    const [charge] = this.deps.sql.run(
+      'SELECT token, amount, estimated_cost_wei FROM pending_charges WHERE id = ?',
       id
+    );
+    if (charge === undefined) return;
+    this.deps.sql.run(
+      `INSERT INTO history_charges (seq, token, amount, quoted_gas, estimated_gas, estimated_cost_wei)
+        SELECT (SELECT MAX(seq) FROM history), token, amount, quoted_gas, estimated_gas, estimated_cost_wei
+        FROM pending_charges WHERE id = ?`,
+      id
+    );
+    this.deps.sql.run('DELETE FROM pending_charges WHERE id = ?', id);
+    this.addMeta('charged_relays', 1n);
+    this.addMeta('charged_estimated_wei', amountOf(charge.estimated_cost_wei));
+    if (feeWei !== null) this.addMeta('charged_used_wei', feeWei);
+    if (state !== 'succeeded') return;
+    const token = hexOf(charge.token);
+    const [taken] = this.deps.sql.run('SELECT amount FROM charge_taken WHERE token = ?', token);
+    const total = (taken === undefined ? 0n : amountOf(taken.amount)) + amountOf(charge.amount);
+    this.deps.sql.run(
+      'INSERT INTO charge_taken (token, amount) VALUES (?, ?) ON CONFLICT (token) DO UPDATE SET amount = excluded.amount',
+      token,
+      total.toString()
     );
   }
 
@@ -646,12 +1242,68 @@ export class RelaySender {
     return this.deps.sql.run("SELECT 1 AS one FROM inflight WHERE state = 'pending' LIMIT 1").length > 0;
   }
 
-  /** Delete the final rows older than FINAL_ROW_TTL_MS. A pending row stays whatever its age. */
+  /** Every pending row as a history row, newest first. A row without a note is a relay. */
+  private pendingHistory(): HistoryRow[] {
+    return this.deps.sql
+      .run(
+        `SELECT i.id, COALESCE(n.kind, 'relay') AS kind, i.state, i.evm_address, i.tx_hash, i.nonce, i.attempts,
+          i.created_at, NULL AS finished_at, NULL AS gas_used, NULL AS fee_wei, n.operator, n.detail, ${CHARGE_COLUMNS}
+          FROM inflight i LEFT JOIN job_notes n ON n.id = i.id LEFT JOIN pending_charges c ON c.id = i.id
+          WHERE i.state = 'pending' ORDER BY i.created_at DESC, i.nonce DESC`
+      )
+      .map(historyRowOf);
+  }
+
+  /** The sum of the known costs of every final transaction since the Sender started to count, in wei. */
+  private gasSpent(): bigint {
+    return this.metaAmount('gas_spent_wei');
+  }
+
+  /** A `meta` value that is a decimal amount, or 0 when the key is not set. */
+  private metaAmount(key: string): bigint {
+    const value = this.meta(key);
+    return value === null ? 0n : amountOf(value);
+  }
+
+  /** Add to a `meta` amount. The sum is decimal text, because a sum of wei can exceed 64 bits. */
+  private addMeta(key: string, value: bigint): void {
+    this.setMeta(key, (this.metaAmount(key) + value).toString());
+  }
+
+  /**
+   * The mean cost of the latest RECENT_RELAYS_WINDOW succeeded relays that have a cost, rounded up, so the dashboard
+   * never counts too many relays left. Null when no such relay is stored.
+   */
+  private recentRelayCost(): string | null {
+    const fees = this.deps.sql
+      .run(
+        `SELECT fee_wei FROM history WHERE kind = 'relay' AND state = 'succeeded' AND fee_wei IS NOT NULL
+          ORDER BY seq DESC LIMIT ?`,
+        RECENT_RELAYS_WINDOW
+      )
+      .map(row => amountOf(row.fee_wei));
+    if (fees.length === 0) return null;
+    const count = BigInt(fees.length);
+    const total = fees.reduce((sum, fee) => sum + fee, 0n);
+    return ((total + count - 1n) / count).toString();
+  }
+
+  /**
+   * Delete the final rows older than FINAL_ROW_TTL_MS. A pending row stays whatever its age. Keep only the newest
+   * HISTORY_MAX_ROWS history rows: `seq` has no gaps, so the newest ones are the last HISTORY_MAX_ROWS values, and the
+   * read of the largest `seq` uses the primary key only. The charges of the deleted history rows go with them. Delete
+   * a note or a pending charge whose row is not pending: `finish` deletes them already, so this only guards against
+   * a value that nothing reads.
+   */
   private cleanup(): void {
     this.deps.sql.run(
       "DELETE FROM inflight WHERE state <> 'pending' AND updated_at < ?",
       this.deps.now() - FINAL_ROW_TTL_MS
     );
+    this.deps.sql.run('DELETE FROM history_charges WHERE seq <= (SELECT MAX(seq) FROM history) - ?', HISTORY_MAX_ROWS);
+    this.deps.sql.run('DELETE FROM history WHERE seq <= (SELECT MAX(seq) FROM history) - ?', HISTORY_MAX_ROWS);
+    this.deps.sql.run("DELETE FROM job_notes WHERE id NOT IN (SELECT id FROM inflight WHERE state = 'pending')");
+    this.deps.sql.run("DELETE FROM pending_charges WHERE id NOT IN (SELECT id FROM inflight WHERE state = 'pending')");
   }
 
   private meta(key: string): string | null {
@@ -718,6 +1370,18 @@ export function durableSenders(env: Env): SenderDirectory {
     const namespace = env.RELAY_SENDER;
     if (namespace === undefined) throw notConfigured();
     const stub = namespace.get(namespace.idFromName(String(chainId)));
-    return { get: id => stub.get(id), submit: job => stub.submit(job) };
+    return {
+      get: id => stub.get(id),
+      submit: async job => {
+        const reply = await stub.submit(job);
+        if (reply.status === 'paused') throw new ChainPausedError();
+        return reply;
+      },
+      history: query => stub.history(query),
+      stats: () => stub.stats(),
+      control: () => stub.control(),
+      setPaused: (paused, operator) => stub.setPaused(paused, operator),
+      setTargets: (targets, operator) => stub.setTargets(targets, operator)
+    };
   };
 }
