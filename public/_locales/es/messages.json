@@ -3193,6 +3193,23 @@
     "message": "Recientes",
     "englishSource": "Recent"
   },
+  "recentRecipientLastSent": {
+    "message": "Último envío",
+    "englishSource": "Last sent"
+  },
+  "recentRecipientSendCountOne": {
+    "message": "1 envío anterior",
+    "englishSource": "1 previous send"
+  },
+  "recentRecipientSendCountPlural": {
+    "message": "$sends$ envíos anteriores",
+    "englishSource": "$sends$ previous sends",
+    "placeholders": {
+      "sends": {
+        "content": "$1"
+      }
+    }
+  },
   "contactWithTheSameAddressAlreadyExists": {
     "message": "Ya existe un contacto con esta dirección",
     "englishSource": "Contact with the same address already exists"

@@ -3193,6 +3193,23 @@
     "message": "Останні",
     "englishSource": "Recent"
   },
+  "recentRecipientLastSent": {
+    "message": "Останнє надсилання",
+    "englishSource": "Last sent"
+  },
+  "recentRecipientSendCountOne": {
+    "message": "1 попереднє надсилання",
+    "englishSource": "1 previous send"
+  },
+  "recentRecipientSendCountPlural": {
+    "message": "Попередніх надсилань: $sends$",
+    "englishSource": "$sends$ previous sends",
+    "placeholders": {
+      "sends": {
+        "content": "$1"
+      }
+    }
+  },
   "contactWithTheSameAddressAlreadyExists": {
     "message": "Контакт із такою самою адресою вже існує",
     "englishSource": "Contact with the same address already exists"

@@ -628,10 +628,11 @@ export const useWalletStore = create<WalletStore>()(
     updateSettings: async newSettings => {
       const { settings } = get();
       const prevSettings = settings;
+      const optimisticSettings = settings ? { ...settings, ...newSettings } : (newSettings as any);
 
       // Optimistic update
       set({
-        settings: settings ? { ...settings, ...newSettings } : (newSettings as any)
+        settings: optimisticSettings
       });
 
       try {
@@ -641,8 +642,29 @@ export const useWalletStore = create<WalletStore>()(
         });
         assertResponse(res.type === WalletMessageType.UpdateSettingsResponse);
       } catch (error) {
-        // Rollback on error
-        set({ settings: prevSettings });
+        // Roll back only keys still holding this call's optimistic value so concurrent updates survive.
+        set(state => {
+          const currentSettings = state.settings;
+          if (!prevSettings) {
+            return currentSettings === optimisticSettings ? { settings: prevSettings } : state;
+          }
+          if (!currentSettings) {
+            return state;
+          }
+          const rolledBack: Record<string, unknown> = { ...currentSettings };
+          for (const key of Object.keys(newSettings)) {
+            if (
+              (currentSettings as Record<string, unknown>)[key] === (optimisticSettings as Record<string, unknown>)[key]
+            ) {
+              if (key in prevSettings) {
+                rolledBack[key] = (prevSettings as Record<string, unknown>)[key];
+              } else {
+                delete rolledBack[key];
+              }
+            }
+          }
+          return { settings: rolledBack as any };
+        });
         throw error;
       }
     },

@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { format } from 'date-fns';
 
 import { PageActiveContext, TabActiveContext } from 'app/layouts/page-active';
@@ -9,14 +9,15 @@ import { paymentTracking } from 'lib/one-click/testing/payment-tracking';
 import { resetActivityReadState } from 'lib/settings/activity-read';
 import { navigate } from 'lib/woozie';
 
-import HistoryView from './HistoryView';
+import HistoryView, { shortAddr } from './HistoryView';
 import { HistoryEntryType, IHistoryEntry } from './IHistoryEntry';
 import type { PendingActivityItem } from './PendingActivityCard';
 import { getTransactionIconBackgroundColor } from './TransactionIcon';
 import { bridgeInRowDisplay, bridgeRowDisplay, isBridgeInEntry, isFaucetRequest } from './transactionUtils';
 
+let mockAllContacts: Array<{ address: string; name: string }> = [{ address: 'mtst1alice', name: 'Alice' }];
 jest.mock('lib/miden/front/use-filtered-contacts.hook', () => ({
-  useFilteredContacts: () => ({ allContacts: [{ address: 'mtst1alice', name: 'Alice' }] })
+  useFilteredContacts: () => ({ allContacts: mockAllContacts })
 }));
 
 // i18n: identity translator so `t(key)` returns the key verbatim, letting us
@@ -287,6 +288,7 @@ const iconNameIn = (row: HTMLElement) => within(row).getByTestId('icon').getAttr
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockAllContacts = [{ address: 'mtst1alice', name: 'Alice' }];
   keyCounter = 0;
   mockScroller.props = undefined;
   (isFaucetRequest as jest.Mock).mockImplementation(
@@ -494,6 +496,84 @@ describe('HistoryView full-history rows (buildRowProps branches)', () => {
       />
     );
     expect(rowByTitle('Named send')).toHaveAttribute('data-subtitle', `to: ${expected}`);
+  });
+
+  it('resolves saved contact names canonically across bare, differently tagged, and uniform-uppercase Miden addresses', () => {
+    const solUpper = '9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM';
+    const solLower = '9wzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM';
+    const evmMixed = '0xAbCdEf0000000000000000000000000000000001';
+    mockAllContacts = [
+      { address: 'mtst1alice_qr7qqq9wr6w', name: 'Alice' },
+      { address: 'mtst1bob', name: 'Bob' },
+      { address: '_tag', name: 'BadTag' },
+      { address: solUpper, name: 'SolTreasury' },
+      { address: evmMixed, name: 'EvmAlice' }
+    ];
+
+    render(
+      <HistoryView
+        {...baseProps}
+        fullHistory
+        entries={[
+          makeEntry({ secondaryAddress: 'mtst1alice', message: 'Bare counterparty' }),
+          makeEntry({ secondaryAddress: 'mtst1alice_other', message: 'Retagged counterparty' }),
+          makeEntry({ secondaryAddress: 'MTST1ALICE', message: 'Upper bare counterparty' }),
+          makeEntry({ secondaryAddress: 'mtst1bob_qr7qqq9wr6w', message: 'Tagged for bare contact' }),
+          makeEntry({ secondaryAddress: '_other', message: 'Tag only counterparty' }),
+          makeEntry({ secondaryAddress: solUpper, message: 'Exact Solana' }),
+          makeEntry({ secondaryAddress: solLower, message: 'Mismatched Solana' }),
+          makeEntry({ secondaryAddress: evmMixed.toLowerCase(), message: 'Lower EVM' })
+        ]}
+      />
+    );
+
+    expect(rowByTitle('Bare counterparty')).toHaveAttribute('data-subtitle', 'to: Alice');
+    expect(rowByTitle('Retagged counterparty')).toHaveAttribute('data-subtitle', 'to: Alice');
+    expect(rowByTitle('Upper bare counterparty')).toHaveAttribute('data-subtitle', 'to: Alice');
+    expect(rowByTitle('Tagged for bare contact')).toHaveAttribute('data-subtitle', 'to: Bob');
+    expect(rowByTitle('Tag only counterparty')).toHaveAttribute('data-subtitle', 'to: _other');
+    expect(rowByTitle('Exact Solana')).toHaveAttribute('data-subtitle', 'to: SolTreasury');
+    expect(rowByTitle('Mismatched Solana')).toHaveAttribute('data-subtitle', `to: ${shortAddr(solLower)}`);
+    expect(rowByTitle('Lower EVM')).toHaveAttribute('data-subtitle', 'to: EvmAlice');
+  });
+
+  it('recomputes contactByKey after SDK WASM readiness so post-WASM recipientKey lookups match contacts', async () => {
+    const sdk = require('@miden-sdk/miden-sdk/lazy');
+    const { _resetCanonicalWalletAccountIdsForTest } = require('lib/miden/sdk/helpers');
+    const [b32, alias, hex] = ['mtst1alice', 'mtst1alicealias', '0x000000000000000000000000000001'];
+    let ready = false;
+    let resolve!: () => void;
+    const readyPromise = new Promise<void>(r => {
+      resolve = r;
+    });
+    const bech32Spy = jest.spyOn(sdk.Address, 'fromBech32').mockImplementation(((a: string) => {
+      if (!ready) throw new Error('WASM not ready');
+      if (a === b32 || a === alias) return { accountId: () => ({ toString: () => hex }) };
+      throw new Error(`unexpected bech32: ${a}`);
+    }) as never);
+    const readySpy = jest.spyOn(sdk.MidenClient, 'ready').mockImplementation(() => readyPromise);
+    mockAllContacts = [{ address: b32, name: 'Alice' }];
+    try {
+      _resetCanonicalWalletAccountIdsForTest();
+      render(
+        <HistoryView
+          {...baseProps}
+          fullHistory
+          entries={[makeEntry({ secondaryAddress: alias, message: 'Named send' })]}
+        />
+      );
+      expect(rowByTitle('Named send')).toHaveAttribute('data-subtitle', `to: ${shortAddr(alias)}`);
+      await act(async () => {
+        ready = true;
+        resolve();
+        await readyPromise;
+      });
+      await waitFor(() => expect(rowByTitle('Named send')).toHaveAttribute('data-subtitle', 'to: Alice'));
+    } finally {
+      bech32Spy.mockRestore();
+      readySpy.mockRestore();
+      _resetCanonicalWalletAccountIdsForTest();
+    }
   });
 
   it('greys an expired bridge row: nothing failed', () => {

@@ -3193,6 +3193,23 @@
     "message": "最新情報",
     "englishSource": "Recent"
   },
+  "recentRecipientLastSent": {
+    "message": "直近の送金",
+    "englishSource": "Last sent"
+  },
+  "recentRecipientSendCountOne": {
+    "message": "過去の送金 1 回",
+    "englishSource": "1 previous send"
+  },
+  "recentRecipientSendCountPlural": {
+    "message": "過去の送金 $sends$ 回",
+    "englishSource": "$sends$ previous sends",
+    "placeholders": {
+      "sends": {
+        "content": "$1"
+      }
+    }
+  },
   "contactWithTheSameAddressAlreadyExists": {
     "message": "同じ住所の連絡先はすでに存在します",
     "englishSource": "Contact with the same address already exists"

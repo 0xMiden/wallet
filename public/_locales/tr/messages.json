@@ -3193,6 +3193,23 @@
     "message": "Son",
     "englishSource": "Recent"
   },
+  "recentRecipientLastSent": {
+    "message": "Son gönderilen",
+    "englishSource": "Last sent"
+  },
+  "recentRecipientSendCountOne": {
+    "message": "1 önceki gönderim",
+    "englishSource": "1 previous send"
+  },
+  "recentRecipientSendCountPlural": {
+    "message": "$sends$ önceki gönderim",
+    "englishSource": "$sends$ previous sends",
+    "placeholders": {
+      "sends": {
+        "content": "$1"
+      }
+    }
+  },
   "contactWithTheSameAddressAlreadyExists": {
     "message": "Aynı adresle zaten bir kayıt mevcut",
     "englishSource": "Contact with the same address already exists"

@@ -3195,6 +3195,23 @@
     "message": "Последние",
     "englishSource": "Recent"
   },
+  "recentRecipientLastSent": {
+    "message": "Последняя отправка",
+    "englishSource": "Last sent"
+  },
+  "recentRecipientSendCountOne": {
+    "message": "1 предыдущая отправка",
+    "englishSource": "1 previous send"
+  },
+  "recentRecipientSendCountPlural": {
+    "message": "Предыдущих отправок: $sends$",
+    "englishSource": "$sends$ previous sends",
+    "placeholders": {
+      "sends": {
+        "content": "$1"
+      }
+    }
+  },
   "contactWithTheSameAddressAlreadyExists": {
     "message": "Контакт с таким же адресом уже существует",
     "englishSource": "Contact with the same address already exists"

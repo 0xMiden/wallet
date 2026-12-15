@@ -1,10 +1,12 @@
 import { Suspense } from 'react';
 
+import { Address, MidenClient } from '@miden-sdk/miden-sdk/lazy';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import Dexie, { DBCore, DBCoreCursor, DBCoreMutateResponse, DBCoreTable, Middleware } from 'dexie';
 import { IDBDatabase, IDBObjectStore } from 'fake-indexeddb';
 
 import { deriveSwapReceipt } from 'app/templates/history/swapReceipt';
+import { _resetCanonicalWalletAccountIdsForTest } from 'lib/miden/sdk/helpers';
 import { onStorageCleared } from 'lib/storage-cleared';
 import {
   annotateCrash,
@@ -2875,6 +2877,66 @@ describe('recipient history evidence', () => {
     await expect(hasSentToRecipient(sender, second)).resolves.toBe(false);
   });
 
+  it('invalidates indexed recipient evidence when a NEAR Intents delivery enters refunded or failed phase', async () => {
+    const dest = '0x0000000000000000000000000000000000000099';
+    await transactions.add({
+      id: 'near-intents-send',
+      accountId: sender,
+      type: 'bridged-send',
+      displayIcon: 'SEND',
+      secondaryAccountId: 'mm1deposit',
+      initiatedAt: 2,
+      completedAt: 3,
+      status: ITransactionStatus.Completed,
+      extraInputs: {
+        provider: 'near-intents',
+        destinationAddress: dest,
+        destinationNetwork: 1,
+        oneClick: {
+          direction: 'miden-to-evm',
+          phase: 'processing',
+          providerStatus: 'PROCESSING',
+          request: { recipient: dest }
+        }
+      }
+    });
+    await expect(hasSentToRecipient(sender, dest)).resolves.toBe(true);
+
+    await transactions
+      .where('id')
+      .equals('near-intents-send')
+      .modify(row => {
+        row.extraInputs = {
+          ...row.extraInputs,
+          oneClick: { ...row.extraInputs.oneClick, phase: 'refunded', providerStatus: 'REFUNDED' }
+        };
+      });
+    const refundedRow = await transactions.get('near-intents-send');
+    expect(refundedRow?.recipientEvidence).toBeUndefined();
+    expect(refundedRow?.recipientEvidencePending).toBeUndefined();
+    await expect(hasSentToRecipient(sender, dest)).resolves.toBe(false);
+
+    await transactions.add({
+      id: 'near-intents-legacy-failed',
+      accountId: sender,
+      type: 'send',
+      displayIcon: 'SEND',
+      secondaryAccountId: 'mm1deposit',
+      initiatedAt: 4,
+      completedAt: 5,
+      status: ITransactionStatus.Completed,
+      extraInputs: {
+        oneClick: {
+          direction: 'miden-to-evm',
+          phase: 'failed',
+          providerStatus: 'FAILED',
+          request: { recipient: dest }
+        }
+      }
+    });
+    await expect(hasSentToRecipient(sender, dest)).resolves.toBe(false);
+  });
+
   it('leaves sends without a recipient unindexed until a partial write supplies one', async () => {
     await transactions.add({
       id: 'draft-send',
@@ -2985,20 +3047,192 @@ describe('recipient history evidence', () => {
       })
     );
 
-    await expect(checkpoints.get('history')).resolves.toEqual({ id: 'history', complete: true });
+    await expect(checkpoints.get('history')).resolves.toEqual({ id: 'history', complete: true, version: 2 });
   });
 
   it('cleans a finished checkpoint without reading an empty page', async () => {
     const checkpoints = db.table(Table.RecipientHistory);
-    await checkpoints.put({ id: 'history', complete: true, lastId: 'previous-history-row' });
+    await checkpoints.put({ id: 'history', complete: true, version: 2, lastId: 'previous-history-row' });
     const bulkGet = jest.spyOn(transactions, 'bulkGet');
     try {
       await prepareRecipientHistory();
-      await expect(checkpoints.get('history')).resolves.toEqual({ id: 'history', complete: true });
+      await expect(checkpoints.get('history')).resolves.toEqual({ id: 'history', complete: true, version: 2 });
       expect(bulkGet).not.toHaveBeenCalled();
     } finally {
       bulkGet.mockRestore();
       await checkpoints.delete('history');
+    }
+  });
+
+  it('re-scans pre-upgrade rows when an unversioned complete checkpoint lacks the current version', async () => {
+    const checkpoints = db.table(Table.RecipientHistory);
+    const refundedDest = '0x0000000000000000000000000000000000000098';
+    await transactions.clear();
+    await db.open();
+    await checkpoints.put({ id: 'history', complete: true });
+
+    const putRawRow = (row: Record<string, unknown>) =>
+      new Promise<void>((resolve, reject) => {
+        const tx = db.backendDB().transaction(Table.Transactions, 'readwrite');
+        tx.objectStore(Table.Transactions).put(row);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+
+    try {
+      await putRawRow({
+        id: 'stale-refunded-1click',
+        accountId: sender,
+        type: 'bridged-send',
+        displayIcon: 'SEND',
+        secondaryAccountId: 'mm1deposit',
+        initiatedAt: 1,
+        completedAt: 2,
+        status: ITransactionStatus.Completed,
+        recipientEvidence: [sender, refundedDest],
+        extraInputs: {
+          provider: 'near-intents',
+          destinationAddress: refundedDest,
+          destinationNetwork: 1,
+          oneClick: {
+            direction: 'miden-to-evm',
+            phase: 'refunded',
+            providerStatus: 'REFUNDED',
+            request: { recipient: refundedDest }
+          }
+        }
+      });
+      await putRawRow({
+        id: 'stale-uppercase-miden',
+        accountId: 'MTST1UPPERCASE',
+        type: 'send',
+        displayIcon: 'SEND',
+        secondaryAccountId: 'MTST1UPPERRECIP',
+        initiatedAt: 3,
+        completedAt: 4,
+        status: ITransactionStatus.Completed,
+        recipientEvidence: ['MTST1UPPERCASE', 'MTST1UPPERRECIP']
+      });
+
+      await expect(hasSentToRecipient(sender, refundedDest)).resolves.toBe(false);
+      await expect(hasSentToRecipient('mtst1uppercase', 'mtst1upperrecip')).resolves.toBe(true);
+      expect((await transactions.get('stale-refunded-1click'))?.recipientEvidence).toBeUndefined();
+      expect((await transactions.get('stale-uppercase-miden'))?.recipientEvidence).toEqual([
+        'mtst1uppercase',
+        'mtst1upperrecip'
+      ]);
+      await expect(checkpoints.get('history')).resolves.toEqual({ id: 'history', complete: true, version: 2 });
+    } finally {
+      await checkpoints.delete('history');
+      await transactions.clear();
+    }
+  });
+
+  it('ignores an older-version lastId, upgrades empty unversioned history, and preserves concurrent replacement during rescan', async () => {
+    const checkpoints = db.table(Table.RecipientHistory);
+    await transactions.clear();
+    await db.open();
+
+    try {
+      // Empty unversioned complete checkpoint still advances to version 2.
+      await checkpoints.put({ id: 'history', complete: true });
+      await prepareRecipientHistory();
+      await expect(checkpoints.get('history')).resolves.toEqual({ id: 'history', complete: true, version: 2 });
+
+      // Partial unversioned checkpoint ignores prior lastId so earlier rows are scanned.
+      await transactions.add({
+        id: '0-early-row',
+        accountId: sender,
+        type: 'send',
+        displayIcon: 'SEND',
+        secondaryAccountId: '0x0000000000000000000000000000000000000007',
+        initiatedAt: 1,
+        status: ITransactionStatus.Completed
+      });
+      await checkpoints.put({ id: 'history', complete: false, lastId: 'z-later-id' });
+      await expect(hasSentToRecipient(sender, '0x0000000000000000000000000000000000000007')).resolves.toBe(true);
+
+      // Concurrent replaceTransactionHistory during an unversioned rescan (complete stays true, version changes) wins.
+      await transactions.clear();
+      await transactions.bulkAdd(
+        Array.from(
+          { length: 16 },
+          (_, i): ITransaction => ({
+            id: `rescan-row-${i}`,
+            accountId: sender,
+            type: 'consume',
+            displayIcon: 'RECEIVE',
+            initiatedAt: i + 2,
+            status: ITransactionStatus.Completed
+          })
+        )
+      );
+      await checkpoints.put({ id: 'history', complete: true });
+      const put = jest.spyOn(checkpoints, 'put');
+      const origTx = db.transaction.bind(db);
+      let replaced = false;
+      const spy = jest.spyOn(db, 'transaction').mockImplementation((mode, ...args) => {
+        if (mode !== 'rw' || replaced) return Reflect.apply(origTx, db, [mode, ...args]);
+        replaced = true;
+        return Dexie.Promise.resolve(replaceTransactionHistory()).then(() =>
+          Reflect.apply(origTx, db, [mode, ...args])
+        );
+      });
+      try {
+        await prepareRecipientHistory();
+        expect(replaced).toBe(true);
+        await expect(transactions.count()).resolves.toBe(0);
+        await expect(checkpoints.get('history')).resolves.toEqual({ id: 'history', complete: true, version: 2 });
+        expect(put.mock.calls.map(([row]) => row)).toEqual([{ id: 'history', complete: true, version: 2 }]);
+      } finally {
+        spy.mockRestore();
+        put.mockRestore();
+      }
+    } finally {
+      await checkpoints.delete('history');
+      await transactions.clear();
+    }
+  });
+
+  it('awaits SDK WASM readiness in hasSentToRecipient before canonicalizing sender and recipient', async () => {
+    const senderBech32 = 'mtst1ap2autzy2mgkuqt6hx3qscrkd5hsxefv';
+    const recipBech32 = 'mtst1aplqzwh6s4gvcyzsvx726y6xvsgt5qv5qruqqypuyph';
+    const senderHex = '0x000000000000000000000000000001';
+    const recipHex = '0x000000000000000000000000000002';
+
+    let wasmReady = true;
+    const fromBech32Spy = jest.spyOn(Address, 'fromBech32').mockImplementation(((address: string) => {
+      if (!wasmReady) throw new Error('WASM not ready');
+      if (address === senderBech32) return { accountId: () => ({ toString: () => senderHex }) } as any;
+      if (address === recipBech32) return { accountId: () => ({ toString: () => recipHex }) } as any;
+      throw new Error(`unexpected bech32: ${address}`);
+    }) as typeof Address.fromBech32);
+
+    const readySpy = jest.spyOn(MidenClient, 'ready').mockImplementation(async () => {
+      wasmReady = true;
+    });
+
+    try {
+      await transactions.add({
+        id: 'wasm-ready-evidence',
+        accountId: `${senderBech32}_qr7qqq9wr6w`,
+        type: 'send',
+        displayIcon: 'SEND',
+        secondaryAccountId: recipBech32,
+        initiatedAt: 1,
+        status: ITransactionStatus.Completed
+      });
+      await prepareRecipientHistory();
+
+      wasmReady = false;
+      _resetCanonicalWalletAccountIdsForTest();
+
+      await expect(hasSentToRecipient(`${senderBech32}_qr7qqq9wr6w`, recipBech32)).resolves.toBe(true);
+      expect(readySpy).toHaveBeenCalled();
+    } finally {
+      fromBech32Spy.mockRestore();
+      readySpy.mockRestore();
+      _resetCanonicalWalletAccountIdsForTest();
     }
   });
 
@@ -3032,15 +3266,57 @@ describe('recipient history evidence', () => {
     try {
       await prepareRecipientHistory();
       expect(replaced).toBe(true);
-      await expect(checkpoints.get('history')).resolves.toEqual({ id: 'history', complete: true });
+      await expect(checkpoints.get('history')).resolves.toEqual({ id: 'history', complete: true, version: 2 });
       await expect(transactions.count()).resolves.toBe(0);
-      expect(put.mock.calls.map(([row]) => row)).toEqual([{ id: 'history', complete: true }]);
+      expect(put.mock.calls.map(([row]) => row)).toEqual([{ id: 'history', complete: true, version: 2 }]);
     } finally {
       spy.mockRestore();
       put.mockRestore();
       await checkpoints.delete('history');
       await transactions.clear();
     }
+  });
+
+  it('evicts recipientEvidence when a completed bridged-send transitions to a terminal bridge failure', async () => {
+    const evm = '0xAbCdEf0000000000000000000000000000000001';
+    await transactions.clear();
+    await prepareRecipientHistory();
+    await transactions.add({
+      id: 'bridge-evict-1',
+      accountId: sender,
+      type: 'bridged-send',
+      displayIcon: 'SEND',
+      secondaryAccountId: 'mtst1allocator',
+      initiatedAt: 1,
+      completedAt: 2,
+      status: ITransactionStatus.Completed,
+      extraInputs: {
+        provider: 'usdcx',
+        destinationAddress: evm,
+        destinationNetwork: 11155111,
+        sourceFaucetId: '0xfaucet',
+        claimStatus: 'not-applicable',
+        usdcxBurn: {
+          noteId: 'burn-1',
+          destinationDomain: 0,
+          phase: 'pending'
+        }
+      }
+    });
+    await expect(hasSentToRecipient(sender, evm)).resolves.toBe(true);
+
+    await transactions.where({ id: 'bridge-evict-1' }).modify(row => {
+      if (row.type === 'bridged-send' && row.extraInputs.usdcxBurn) {
+        row.extraInputs = {
+          ...row.extraInputs,
+          usdcxBurn: { ...row.extraInputs.usdcxBurn, phase: 'confirmed', withdrawal: { status: 'failed' } }
+        };
+      }
+    });
+    const stored = await transactions.get('bridge-evict-1');
+    expect(stored).not.toHaveProperty('recipientEvidence');
+    await expect(hasSentToRecipient(sender, evm)).resolves.toBe(false);
+    await transactions.clear();
   });
 
   it('exports and imports allowlisted non-secret ClaimPackets rows and normalizes pending slots', async () => {

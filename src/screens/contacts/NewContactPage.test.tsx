@@ -1,7 +1,7 @@
 import React from 'react';
 
 import { Clipboard } from '@capacitor/clipboard';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import {
   CommandFlowBackProvider,
@@ -99,9 +99,17 @@ jest.mock('screens/send-flow/ScanQrDrawer', () => ({ ScanQrDrawer: () => null })
 jest.mock('lib/platform', () => ({ isMobile: jest.fn(() => false), isExtension: () => false }));
 jest.mock('lib/qr', () => ({ isScanAvailable: jest.fn(() => false), scanQRCode: jest.fn() }));
 jest.mock('@capacitor/clipboard', () => ({ Clipboard: { read: jest.fn() } }));
+const actualUtilsMiden = jest.requireActual<typeof import('utils/miden')>('utils/miden');
 jest.mock('utils/miden', () => ({
-  detectAddressChain: (a: string) => (a.startsWith('0x') ? 'ethereum' : a.endsWith('.near') ? 'near' : 'miden'),
-  isValidRecipientAddress: (a: string) => a.startsWith('0x') || a.startsWith('mtst1good') || a.endsWith('.near')
+  detectAddressChain: (a: string) =>
+    a.startsWith('0x') ? 'ethereum' : a.endsWith('.near') ? 'near' : actualUtilsMiden.detectAddressChain(a),
+  isValidRecipientAddress: (a: string) => {
+    const trimmed = a.trim();
+    if (trimmed.startsWith('0x') || trimmed.endsWith('.near') || trimmed.startsWith('mtst1good')) {
+      return true;
+    }
+    return actualUtilsMiden.isValidRecipientAddress(a);
+  }
 }));
 
 const EVM = '0x3650dB63221d7A67f9b99B0C3590D366701D0Dd9';
@@ -314,6 +322,93 @@ it('catches one of my own accounts', () => {
   typeAddress('mtst1goodmine');
 
   expect(screen.getByTestId('contact-address-error')).toHaveTextContent('contactIsYourAccount');
+});
+
+it('catches bare and uniform-uppercase Miden variants of an owned tagged account', () => {
+  const realAddress = 'mtst1ap2autzy2mgkuqt6hx3qscrkd5hsxefv';
+  contactsMock.mockReturnValue([{ name: 'Main', address: `${realAddress}_qr7qqq9wr6w`, accountInWallet: true }]);
+  render(<NewContactPage />);
+  typeAddress(realAddress.toUpperCase());
+  fireEvent.change(screen.getByTestId('address-book-name-input'), { target: { value: 'Dup' } });
+
+  expect(screen.getByTestId('contact-address-error')).toHaveTextContent('contactIsYourAccount');
+  expect(screen.getByTestId('address-book-add-contact')).toBeDisabled();
+
+  typeAddress(`${realAddress}_qr7qqq9wr6w`.toUpperCase());
+  expect(screen.getByTestId('contact-address-error')).toHaveTextContent('contactIsYourAccount');
+  expect(screen.getByTestId('address-book-add-contact')).toBeDisabled();
+});
+
+it('saves a uniform-uppercase Miden contact normalized to lowercase while rejecting mixed-case and wrong-network inputs', async () => {
+  const validUpper = 'MTST1APLQZWH6S4GVCYZSVX726Y6XVSGT5QV5QRUQQYPUYPH';
+  const savedAddress = 'mtst1ap2autzy2mgkuqt6hx3qscrkd5hsxefv';
+  contactsMock.mockReturnValue([{ name: 'Alice', address: `${savedAddress}_qr7qqq9wr6w` }]);
+
+  render(<NewContactPage />);
+  typeAddress(savedAddress.toUpperCase());
+  fireEvent.change(screen.getByTestId('address-book-name-input'), { target: { value: 'Bob' } });
+  expect(screen.getByTestId('contact-address-error')).toHaveTextContent('contactAlreadySaved:{"name":"Alice"}');
+  expect(screen.getByTestId('address-book-add-contact')).toBeDisabled();
+
+  for (const rejected of [
+    'Mtst1ap2autzy2mgkuqt6hx3qscrkd5hsxefv',
+    'mtst1Ap2autzy2mgkuqt6hx3qscrkd5hsxefv',
+    'MTST1AP2AUTZY2MGKUQT6HX3QSCRKD5HSXEFV_Qr7qqq9wr6w',
+    'Mtst1goodmine',
+    'MM1QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L'
+  ]) {
+    typeAddress(rejected);
+    expect(screen.getByTestId('contact-address-error')).toHaveTextContent('invalidAddress');
+    expect(screen.getByTestId('address-book-add-contact')).toBeDisabled();
+  }
+
+  typeAddress(validUpper);
+  expect(screen.queryByTestId('contact-address-error')).not.toBeInTheDocument();
+  expect(screen.getByTestId('new-contact-network-miden')).toBeInTheDocument();
+  await act(async () => {
+    fireEvent.click(screen.getByTestId('address-book-add-contact'));
+  });
+  expect(addContactMock).toHaveBeenCalledWith(
+    expect.objectContaining({ address: validUpper.toLowerCase(), name: 'Bob' })
+  );
+});
+
+it('re-evaluates duplicate contact detection once SDK WASM finishes initializing', async () => {
+  const sdk = require('@miden-sdk/miden-sdk/lazy');
+  const { _resetCanonicalWalletAccountIdsForTest } = require('lib/miden/sdk/helpers');
+  const [stored, alias, hex] = ['mtst1goodalice', 'mtst1goodalias', '0x000000000000000000000000000001'];
+  let ready = false;
+  let resolve!: () => void;
+  const readyPromise = new Promise<void>(r => {
+    resolve = r;
+  });
+  const orig = sdk.Address.fromBech32.getMockImplementation();
+  const bech32Spy = jest.spyOn(sdk.Address, 'fromBech32').mockImplementation(((a: string) => {
+    if (!ready) throw new Error('WASM not ready');
+    if (a === stored || a === alias) return { accountId: () => ({ toString: () => hex }) };
+    throw new Error(`unexpected bech32: ${a}`);
+  }) as never);
+  const readySpy = jest.spyOn(sdk.MidenClient, 'ready').mockImplementation(() => readyPromise);
+  contactsMock.mockReturnValue([{ name: 'Alice', address: stored }]);
+  try {
+    _resetCanonicalWalletAccountIdsForTest();
+    render(<NewContactPage />);
+    typeAddress(alias);
+    expect(screen.queryByTestId('contact-address-error')).not.toBeInTheDocument();
+    await act(async () => {
+      ready = true;
+      resolve();
+      await readyPromise;
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId('contact-address-error')).toHaveTextContent('contactAlreadySaved:{"name":"Alice"}')
+    );
+  } finally {
+    bech32Spy.mockRestore();
+    if (orig) sdk.Address.fromBech32.mockImplementation(orig);
+    readySpy.mockRestore();
+    _resetCanonicalWalletAccountIdsForTest();
+  }
 });
 
 it('says so when a paste finds nothing on the clipboard', async () => {

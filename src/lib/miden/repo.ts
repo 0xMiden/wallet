@@ -802,16 +802,26 @@ export function readRewardsEvidence<T>(
   });
 }
 
+const RECIPIENT_HISTORY_VERSION = 2;
+
 interface RecipientHistoryProgress {
   id: 'history';
   lastId?: IndexableType;
   complete: boolean;
+  version?: number;
 }
+
+const isRecipientHistoryCurrent = (progress: RecipientHistoryProgress | undefined): boolean =>
+  progress?.complete === true && progress.version === RECIPIENT_HISTORY_VERSION;
 
 const recipientHistory = db.table<RecipientHistoryProgress, string>(Table.RecipientHistory);
 const recipientTransactions = db.table<ITransaction, IndexableType>(Table.Transactions);
 const recipientHistoryBatchSize = 16;
-const finishedRecipientHistory = { id: 'history', complete: true } satisfies RecipientHistoryProgress;
+const finishedRecipientHistory = {
+  id: 'history',
+  complete: true,
+  version: RECIPIENT_HISTORY_VERSION
+} satisfies RecipientHistoryProgress;
 let recipientHistoryPreparation: Promise<void> | undefined;
 
 export function prepareRecipientHistory(): Promise<void> {
@@ -824,28 +834,30 @@ export function prepareRecipientHistory(): Promise<void> {
     await ensureSdkWasmReady();
 
     while (true) {
-      const { progress, keys, rows } = await db.transaction(
+      const { isCurrent, progress, keys, rows } = await db.transaction(
         'r',
         [recipientTransactions, recipientHistory],
         async () => {
           const progress = await recipientHistory.get('history');
-          const pending = progress?.complete
+          const isCurrent = isRecipientHistoryCurrent(progress);
+          const resumeId = progress?.version === RECIPIENT_HISTORY_VERSION ? progress.lastId : undefined;
+          const pending = isCurrent
             ? recipientTransactions.where(recipientEvidencePendingIndex).equals(1)
-            : progress?.lastId === undefined
+            : resumeId === undefined
               ? recipientTransactions.orderBy('id')
-              : recipientTransactions.where('id').above(progress.lastId);
+              : recipientTransactions.where('id').above(resumeId);
           const keys = await pending.limit(recipientHistoryBatchSize).primaryKeys();
-          return { progress, keys, rows: keys.length ? await recipientTransactions.bulkGet(keys) : [] };
+          return { isCurrent, progress, keys, rows: keys.length ? await recipientTransactions.bulkGet(keys) : [] };
         }
       );
-      if (progress?.complete && progress.lastId === undefined && !keys.length) return;
+      if (isCurrent && progress?.lastId === undefined && !keys.length) return;
 
       // Decode outside the write transaction so transaction status updates never wait for WASM.
       const candidates = rows.map(row => {
         const input = recipientEvidenceInput(row);
-        const evidence: ITransaction['recipientEvidence'] = input
-          ? [canonicalWalletAccountId(input[0]), recipientKey(input[1])]
-          : undefined;
+        const sender = input ? canonicalWalletAccountId(input[0]) : '';
+        const key = input ? recipientKey(input[1]) : '';
+        const evidence: ITransaction['recipientEvidence'] = sender && key ? [sender, key] : undefined;
         return { input, evidence };
       });
       await db.transaction('rw', [recipientTransactions, recipientHistory], async tx => {
@@ -856,7 +868,7 @@ export function prepareRecipientHistory(): Promise<void> {
           currentId === undefined || priorId === undefined
             ? currentId === priorId
             : compareIdbKeys(currentId, priorId) === 0;
-        if (current?.complete !== progress?.complete || !sameId) return;
+        if (current?.complete !== progress?.complete || current?.version !== progress?.version || !sameId) return;
 
         const latest = keys.length ? await recipientTransactions.bulkGet(keys) : [];
         const updates = latest.flatMap((row, i) => {
@@ -886,10 +898,10 @@ export function prepareRecipientHistory(): Promise<void> {
           }
         }
 
-        if (!progress?.complete || progress.lastId !== undefined) {
+        if (!isCurrent || progress?.lastId !== undefined) {
           await recipientHistory.put(
-            !progress?.complete && keys.length === recipientHistoryBatchSize
-              ? { id: 'history', lastId: keys.at(-1), complete: false }
+            !isCurrent && keys.length === recipientHistoryBatchSize
+              ? { id: 'history', lastId: keys.at(-1), complete: false, version: RECIPIENT_HISTORY_VERSION }
               : finishedRecipientHistory
           );
         }
@@ -903,12 +915,23 @@ export function prepareRecipientHistory(): Promise<void> {
 }
 
 export async function hasSentToRecipient(sender: string, recipient: string): Promise<boolean> {
+  if (!sender || !recipient) return false;
+  const { ensureSdkWasmReady } = await import('lib/miden-chain/constants');
+  const { canonicalWalletAccountId } = await import('./sdk/helpers');
+  const { recipientKey } = await import('./transaction/recipient');
+  await ensureSdkWasmReady();
+  const canonicalSender = canonicalWalletAccountId(sender);
+  const canonicalRecipient = recipientKey(recipient);
+  if (!canonicalSender || !canonicalRecipient) return false;
   while (true) {
     const known = await db.transaction('r', [transactions, recipientHistory], async () => {
       // Old wallet builds accepted local-looking fields in backup JSON. Trust the
       // derived index only after every legacy row has been checked.
-      if (!(await recipientHistory.get('history'))?.complete) return undefined;
-      const match = await transactions.where(recipientEvidenceIndex).equals([sender, recipient]).firstKey();
+      if (!isRecipientHistoryCurrent(await recipientHistory.get('history'))) return undefined;
+      const match = await transactions
+        .where(recipientEvidenceIndex)
+        .equals([canonicalSender, canonicalRecipient])
+        .firstKey();
       if (match !== undefined) return true;
       const pending = await transactions.where(recipientEvidencePendingIndex).equals(1).firstKey();
       return pending === undefined ? false : undefined;

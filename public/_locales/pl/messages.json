@@ -3194,6 +3194,23 @@
     "message": "Najnowsze",
     "englishSource": "Recent"
   },
+  "recentRecipientLastSent": {
+    "message": "Ostatnio wysłano",
+    "englishSource": "Last sent"
+  },
+  "recentRecipientSendCountOne": {
+    "message": "1 poprzedni przelew",
+    "englishSource": "1 previous send"
+  },
+  "recentRecipientSendCountPlural": {
+    "message": "Poprzednie przelewy: $sends$",
+    "englishSource": "$sends$ previous sends",
+    "placeholders": {
+      "sends": {
+        "content": "$1"
+      }
+    }
+  },
   "contactWithTheSameAddressAlreadyExists": {
     "message": "Istnieje już kontakt o tym samym adresie",
     "englishSource": "Contact with the same address already exists"

@@ -3193,6 +3193,23 @@
     "message": "최근",
     "englishSource": "Recent"
   },
+  "recentRecipientLastSent": {
+    "message": "마지막 전송",
+    "englishSource": "Last sent"
+  },
+  "recentRecipientSendCountOne": {
+    "message": "이전 전송 1회",
+    "englishSource": "1 previous send"
+  },
+  "recentRecipientSendCountPlural": {
+    "message": "이전 전송 $sends$회",
+    "englishSource": "$sends$ previous sends",
+    "placeholders": {
+      "sends": {
+        "content": "$1"
+      }
+    }
+  },
   "contactWithTheSameAddressAlreadyExists": {
     "message": "동일한 주소의 연락처가 이미 존재합니다.",
     "englishSource": "Contact with the same address already exists"
