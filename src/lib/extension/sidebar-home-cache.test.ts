@@ -42,17 +42,20 @@ function setup() {
     port(url: string, id = runtime.id, name = SIDEBAR_HOME_PORT) {
       let onMessage: ((message: unknown) => Promise<void>) | undefined;
       const postMessage = jest.fn();
+      const disconnect = jest.fn();
       const ready = connect({
         name,
         sender: { id, url },
         postMessage,
+        disconnect,
         onDisconnect: { addListener: jest.fn() },
         onMessage: { addListener: (listener: typeof onMessage) => (onMessage = listener) }
       } as unknown as chrome.runtime.Port);
       return {
         ready,
         send: (message: object) => onMessage?.({ vaultKey, visibilityKey: '[]', ...message }),
-        postMessage
+        postMessage,
+        disconnect
       };
     },
     replaceScope(next: Partial<NonNullable<typeof scope>> | null) {
@@ -333,6 +336,40 @@ it('answers a cold sidebar cache reader before the worker installs the cache ser
   expect(postMessage).not.toHaveBeenCalled();
 });
 
+it('disconnects a cold sidebar cache publisher before the worker installs the cache service', () => {
+  const wrapper = readFileSync(resolve(__dirname, '../../../public/sw.js'), 'utf8');
+  const prefix = wrapper.slice(0, wrapper.indexOf('// Load the Vite-built background bundle'));
+  let connect!: (port: chrome.runtime.Port) => void;
+  runInNewContext(prefix, {
+    self: { addEventListener: jest.fn() },
+    chrome: {
+      runtime: {
+        id: 'wallet',
+        getURL: (path: string) => `${origin}/${path}`,
+        onConnect: { addListener: (listener: typeof connect) => (connect = listener) },
+        onInstalled: { addListener: jest.fn() },
+        onMessage: { addListener: jest.fn() }
+      }
+    }
+  });
+
+  const trustedDisconnect = jest.fn();
+  connect({
+    name: SIDEBAR_HOME_PORT,
+    sender: { id: 'wallet', url: `${origin}/sidepanel.html` },
+    disconnect: trustedDisconnect
+  } as unknown as chrome.runtime.Port);
+  expect(trustedDisconnect).toHaveBeenCalledTimes(1);
+
+  const untrustedDisconnect = jest.fn();
+  connect({
+    name: SIDEBAR_HOME_PORT,
+    sender: { id: 'another-extension', url: `${origin}/sidepanel.html` },
+    disconnect: untrustedDisconnect
+  } as unknown as chrome.runtime.Port);
+  expect(untrustedDisconnect).not.toHaveBeenCalled();
+});
+
 it('refuses the cached visual when the hidden selection changes with the same holdings', async () => {
   const publisher = fixture.port(`${origin}/sidepanel.html`);
   let savedSelection = '[]';
@@ -412,4 +449,35 @@ it('preserves valid warm Perps/Predictions strip snapshots and drops malformed o
   const invalidated = read();
   await invalidated.ready;
   expect(invalidated.postMessage).toHaveBeenCalledWith(null);
+});
+
+it('disconnects publisher ports on revocation, scope mismatch, null scope, message mismatch, and refresh failure', async () => {
+  const revoked = fixture.port(`${origin}/sidepanel.html`);
+  const reader = read();
+  await reader.ready;
+  fixture.invalidate(true);
+  expect(revoked.disconnect).toHaveBeenCalledTimes(1);
+  expect(reader.disconnect).not.toHaveBeenCalled();
+
+  const mismatched = fixture.port(`${origin}/sidepanel.html`);
+  fixture.replaceScope({ session: {} });
+  fixture.invalidate(false);
+  expect(mismatched.disconnect).toHaveBeenCalledTimes(1);
+
+  const failingRefresh = fixture.port(`${origin}/sidepanel.html`);
+  failingRefresh.postMessage.mockImplementationOnce(() => {
+    throw new Error('port closed');
+  });
+  fixture.invalidate(false);
+  expect(failingRefresh.disconnect).toHaveBeenCalledTimes(1);
+
+  const outOfBandMismatch = fixture.port(`${origin}/sidepanel.html`);
+  fixture.replaceScope({ network: 'mainnet' });
+  await outOfBandMismatch.send(model);
+  expect(outOfBandMismatch.disconnect).toHaveBeenCalledTimes(1);
+
+  fixture.replaceScope(null);
+  const noScope = fixture.port(`${origin}/sidepanel.html`);
+  await noScope.ready;
+  expect(noScope.disconnect).toHaveBeenCalledTimes(1);
 });

@@ -44,7 +44,11 @@ import { useOwnedMidenName } from 'lib/miden/name/registrations';
 import { marketLookupPending, priceSymbolFor, quoteMayArrive, tokenQuote } from 'lib/miden/swap/tokens';
 import { ClaimFeeRefusedError } from 'lib/miden/transaction/claim-fee';
 import { chunkAutoConsumeBatch } from 'lib/miden/transaction/constants';
-import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
+import {
+  getEffectiveNetworkName,
+  getEffectiveRpcUrl,
+  subscribeEffectiveEndpoints
+} from 'lib/miden-chain/effective-endpoints';
 import { hapticLight } from 'lib/mobile/haptics';
 import { clearNoteReceivedNotification } from 'lib/mobile/native-notifications';
 import { usePerpsStore } from 'lib/perps/store';
@@ -77,6 +81,10 @@ const PULL_TO_REFRESH_ARROW = '↓';
 const MAX_PULL_DISTANCE = 104;
 const REFRESH_INDICATOR_DISTANCE = 56;
 const SIDEBAR_CAPTURE_QUIET_MS = 100;
+const SIDEBAR_RECONNECT_BASE_MS = 250;
+const SIDEBAR_RECONNECT_MAX_MS = 5000;
+const SIDEBAR_RECONNECT_STABLE_MS = 1000;
+const SIDEBAR_RECONNECT_MAX_ATTEMPTS = 6;
 
 interface PullGesture {
   startX: number;
@@ -482,10 +490,69 @@ function SidebarHomePublisher({
     const view = root?.querySelector('[data-sidebar-home-view]');
     if (!root || !view) return;
 
-    const port = chrome.runtime.connect({ name: SIDEBAR_HOME_PORT });
+    let disposed = false;
+    let activePort: chrome.runtime.Port | null = null;
     let published = false;
+    let frame = 0;
+    let captureTimer: number | undefined;
+    let reconnectTimer: number | undefined;
+    let stabilityTimer: number | undefined;
+    let reconnectDelayMs = SIDEBAR_RECONNECT_BASE_MS;
+    let reconnectAttempts = 0;
+
+    const resetBackoff = () => {
+      reconnectDelayMs = SIDEBAR_RECONNECT_BASE_MS;
+      reconnectAttempts = 0;
+      clearTimeout(stabilityTimer);
+      stabilityTimer = undefined;
+    };
+
+    const stopPending = () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(captureTimer);
+      captureTimer = undefined;
+      clearTimeout(stabilityTimer);
+      stabilityTimer = undefined;
+    };
+
+    const disconnectPort = (port: chrome.runtime.Port) => {
+      try {
+        port.disconnect?.();
+      } catch {
+        // Ignore already-closed ports.
+      }
+    };
+
+    const scheduleReconnect = () => {
+      if (
+        disposed ||
+        reconnectTimer !== undefined ||
+        reconnectAttempts >= SIDEBAR_RECONNECT_MAX_ATTEMPTS ||
+        !chrome.runtime?.id
+      ) {
+        return;
+      }
+      reconnectAttempts += 1;
+      const delay = reconnectDelayMs;
+      reconnectDelayMs = Math.min(reconnectDelayMs * 2, SIDEBAR_RECONNECT_MAX_MS);
+      reconnectTimer = window.setTimeout(() => {
+        reconnectTimer = undefined;
+        connect();
+      }, delay);
+    };
+
+    const handleDisconnect = (port: chrome.runtime.Port, closePort: boolean) => {
+      if (activePort !== port) return;
+      activePort = null;
+      published = false;
+      stopPending();
+      if (closePort) disconnectPort(port);
+      if (!disposed) scheduleReconnect();
+    };
+
     const publish = () => {
-      if (!view.isConnected || !view.hasAttribute('data-sidebar-home-view')) return;
+      const port = activePort;
+      if (disposed || !port || !view.isConnected || !view.hasAttribute('data-sidebar-home-view')) return;
       const layers = view.querySelectorAll('[data-page-layer]');
       const layer = layers[0];
       if (
@@ -527,20 +594,70 @@ function SidebarHomePublisher({
                 ...(predStrip ? { predictions: predStrip } : {})
               }
             : undefined;
-        port.postMessage({ accountId, visual, vaultKey, visibilityKey, ...(strips ? { strips } : {}) });
-        published = true;
+        try {
+          port.postMessage({ accountId, visual, vaultKey, visibilityKey, ...(strips ? { strips } : {}) });
+          published = true;
+        } catch {
+          handleDisconnect(port, true);
+        }
       }
     };
-    let frame = requestAnimationFrame(publish);
-    let captureTimer: number | undefined;
+
     const schedulePublish = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(publish);
     };
-    port.onMessage.addListener(message => {
-      if (message === SIDEBAR_HOME_REFRESH) schedulePublish();
-    });
+
+    const connect = () => {
+      if (disposed || !chrome.runtime?.id) return;
+      clearTimeout(reconnectTimer);
+      reconnectTimer = undefined;
+      if (activePort) {
+        const prevPort = activePort;
+        activePort = null;
+        published = false;
+        stopPending();
+        disconnectPort(prevPort);
+      }
+      let port: chrome.runtime.Port;
+      try {
+        port = chrome.runtime.connect({ name: SIDEBAR_HOME_PORT });
+      } catch {
+        scheduleReconnect();
+        return;
+      }
+      activePort = port;
+      published = false;
+      clearTimeout(stabilityTimer);
+      stabilityTimer = window.setTimeout(() => {
+        stabilityTimer = undefined;
+        reconnectDelayMs = SIDEBAR_RECONNECT_BASE_MS;
+        reconnectAttempts = 0;
+      }, SIDEBAR_RECONNECT_STABLE_MS);
+      port.onMessage.addListener(message => {
+        if (disposed || activePort !== port) return;
+        if (message === SIDEBAR_HOME_REFRESH) {
+          resetBackoff();
+          schedulePublish();
+        }
+      });
+      port.onDisconnect.addListener(() => {
+        void chrome.runtime.lastError;
+        handleDisconnect(port, false);
+      });
+      schedulePublish();
+    };
+
     const observer = new MutationObserver(() => {
+      if (disposed) return;
+      if (!activePort) {
+        if (reconnectTimer === undefined) {
+          resetBackoff();
+          connect();
+        }
+        return;
+      }
+      resetBackoff();
       if (!published) {
         schedulePublish();
         return;
@@ -555,18 +672,28 @@ function SidebarHomePublisher({
       attributeFilter: ['data-sidebar-home-view', 'aria-hidden', 'inert']
     });
     observer.observe(root, { attributeFilter: ['hidden'] });
-    const stopPublishing = () => {
-      observer.disconnect();
-      cancelAnimationFrame(frame);
-      clearTimeout(captureTimer);
-    };
-    port.onDisconnect.addListener(() => {
-      void chrome.runtime.lastError;
-      stopPublishing();
-    });
+
+    const unsubscribeEndpoints =
+      typeof subscribeEffectiveEndpoints === 'function'
+        ? subscribeEffectiveEndpoints(() => {
+            if (disposed) return;
+            resetBackoff();
+            connect();
+          })
+        : undefined;
+
+    connect();
+
     return () => {
-      stopPublishing();
-      port.disconnect();
+      disposed = true;
+      unsubscribeEndpoints?.();
+      observer.disconnect();
+      clearTimeout(reconnectTimer);
+      reconnectTimer = undefined;
+      stopPending();
+      const prevPort = activePort;
+      activePort = null;
+      if (prevPort) disconnectPort(prevPort);
     };
   }, [accountId, vaultKey, visibilityKey]);
 

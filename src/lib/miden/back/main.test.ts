@@ -2834,11 +2834,12 @@ describe('sidebar canRead storage cache', () => {
     const connectPublisher = async (visibilityKey = '[]') => {
       const addListener = jest.fn();
       const postMessage = jest.fn();
-      await connect({ ...portBase, name: 'sidebar-home', postMessage, onMessage: { addListener } });
+      const disconnect = jest.fn();
+      await connect({ ...portBase, name: 'sidebar-home', postMessage, disconnect, onMessage: { addListener } });
       await flushStorage();
       const publish = addListener.mock.calls[0][0] as (msg: unknown) => void;
       publish({ ...model, vaultKey, visibilityKey });
-      return { publish, postMessage };
+      return { publish, postMessage, disconnect };
     };
 
     const connectReader = async () => {
@@ -3073,7 +3074,7 @@ describe('sidebar canRead storage cache', () => {
   it('clears cached storage state when effective endpoints change', async () => {
     const h = await setupSidebarHarness();
     try {
-      await h.connectPublisher();
+      const pub = await h.connectPublisher();
       expect(await h.connectReader()).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
       expect(h.getSpy).toHaveBeenCalledTimes(1);
 
@@ -3082,6 +3083,7 @@ describe('sidebar canRead storage cache', () => {
 
       delete h.backingStore[SIDEBAR_SYNC_VAULT_KEY];
       endpointListener?.();
+      expect(pub.disconnect).toHaveBeenCalledTimes(1);
 
       await h.connectPublisher();
       expect(await h.connectReader()).toHaveBeenCalledWith(null);

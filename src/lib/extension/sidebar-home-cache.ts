@@ -175,6 +175,14 @@ export function registerSidebarHomeCache(
   const publishers = new Map<chrome.runtime.Port, SidebarHomeScope>();
   let generation = 0;
 
+  const disconnectPort = (port: chrome.runtime.Port) => {
+    try {
+      port.disconnect?.();
+    } catch {
+      // Ignore already-closed ports.
+    }
+  };
+
   subscribeState((revokePublishers = true) => {
     generation++;
     cached = null;
@@ -182,12 +190,14 @@ export function registerSidebarHomeCache(
     for (const [port, publishedScope] of publishers) {
       if (revokePublishers || !sameScope(publishedScope, scope)) {
         publishers.delete(port);
+        disconnectPort(port);
         continue;
       }
       try {
         port.postMessage(SIDEBAR_HOME_REFRESH);
       } catch {
         publishers.delete(port);
+        disconnectPort(port);
       }
     }
     for (const port of readers) {
@@ -230,12 +240,19 @@ export function registerSidebarHomeCache(
       return;
     }
 
-    if (!connectedScope) return;
+    if (!connectedScope) {
+      disconnectPort(port);
+      return;
+    }
     publishers.set(port, connectedScope);
     port.onDisconnect.addListener(() => publishers.delete(port));
     port.onMessage.addListener((message: unknown) => {
       const scope = getScope();
-      if (!scope || !sameScope(publishers.get(port), scope)) return;
+      if (!scope || !sameScope(publishers.get(port), scope)) {
+        publishers.delete(port);
+        disconnectPort(port);
+        return;
+      }
       const model = readSidebarHomeModel(message);
       if (!model || model.accountId !== scope.accountId) return;
       const { vaultKey, visibilityKey } = message as { vaultKey?: unknown; visibilityKey?: unknown };

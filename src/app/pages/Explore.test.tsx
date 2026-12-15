@@ -16,7 +16,13 @@ import { fetchFromStorage, putToStorage } from 'lib/miden/front/storage';
 import { TEST_SWAP_TOKENS, TEST_TOKEN_IBTC, TEST_TOKEN_IETH, TEST_TOKEN_IUSDT } from 'lib/miden/swap/testing/registry';
 import { _setSwapTokensForTest } from 'lib/miden/swap/tokens';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/constants';
-import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
+import {
+  adoptEndpointState,
+  buildDefaultOverrideFor,
+  getEffectiveNetworkName,
+  getEffectiveRpcUrl,
+  getEndpointState
+} from 'lib/miden-chain/effective-endpoints';
 import { hapticLight } from 'lib/mobile/haptics';
 import { usePerpsStore } from 'lib/perps/store';
 import { usePredictionsStore } from 'lib/predictions/store';
@@ -483,6 +489,12 @@ describe('Explore', () => {
     const extensionOrigin = 'chrome-extension://wallet/';
     const postMessage = jest.fn();
     let receive!: (message: unknown) => void;
+    let connectSpy!: jest.Mock;
+    let ports: Array<{
+      postMessage: jest.Mock;
+      disconnect: jest.Mock;
+      triggerDisconnect: () => void;
+    }>;
     let root: HTMLDivElement;
     let view: HTMLDivElement;
     let amount: HTMLSpanElement;
@@ -499,6 +511,29 @@ describe('Explore', () => {
 
     beforeEach(async () => {
       jest.useFakeTimers();
+      ports = [];
+      connectSpy = jest.fn(() => {
+        let onDisconnectListener: (() => void) | undefined;
+        const disconnect = jest.fn();
+        const entry = {
+          postMessage,
+          disconnect,
+          triggerDisconnect: () => {
+            onDisconnectListener?.();
+          }
+        };
+        ports.push(entry);
+        return {
+          postMessage,
+          disconnect,
+          onDisconnect: {
+            addListener: (listener: () => void) => {
+              onDisconnectListener = listener;
+            }
+          },
+          onMessage: { addListener: (listener: typeof receive) => (receive = listener) }
+        };
+      });
       mockPlatform.isMobile = false;
       originalPath = window.location.href;
       window.history.replaceState(null, '', '/sidepanel.html');
@@ -507,12 +542,7 @@ describe('Explore', () => {
         runtime: {
           id: 'wallet',
           getURL: () => extensionOrigin,
-          connect: () => ({
-            postMessage,
-            disconnect: jest.fn(),
-            onDisconnect: { addListener: jest.fn() },
-            onMessage: { addListener: (listener: typeof receive) => (receive = listener) }
-          })
+          connect: connectSpy
         }
       } as unknown as typeof chrome;
       visibility = Object.getOwnPropertyDescriptor(Element.prototype, 'checkVisibility');
@@ -777,6 +807,127 @@ describe('Explore', () => {
         act(() => {
           usePerpsStore.setState(prevPerps);
           usePredictionsStore.setState(prevPred);
+        });
+      }
+    });
+
+    it('reconnects with backoff after onDisconnect and resumes DOM mutation publishing', async () => {
+      expect(connectSpy).toHaveBeenCalledTimes(1);
+      postMessage.mockClear();
+
+      act(() => {
+        ports[0]!.triggerDisconnect();
+      });
+      await advance(200);
+      expect(connectSpy).toHaveBeenCalledTimes(1);
+
+      await advance(100);
+      expect(connectSpy).toHaveBeenCalledTimes(2);
+      expect(postMessage).toHaveBeenCalledTimes(1);
+
+      postMessage.mockClear();
+      act(() => {
+        amount.textContent = '105 USD';
+      });
+      await advance(150);
+      expect(postMessage).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(postMessage.mock.calls[0][0])).toContain('105 USD');
+
+      await advance(1_000);
+      postMessage.mockImplementationOnce(() => {
+        throw new Error('disconnected pipe');
+      });
+      act(() => {
+        receive('refresh');
+      });
+      await advance(50);
+      expect(ports[1]!.disconnect).toHaveBeenCalledTimes(1);
+      await advance(250);
+      expect(connectSpy).toHaveBeenCalledTimes(3);
+    });
+
+    it('backs off exponentially across repeated disconnects, resets after stability, wakes on mutation after cap, and cancels timers on unmount', async () => {
+      expect(connectSpy).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        ports[0]!.triggerDisconnect();
+      });
+      await advance(250);
+      expect(connectSpy).toHaveBeenCalledTimes(2);
+
+      act(() => {
+        ports[1]!.triggerDisconnect();
+      });
+      await advance(450);
+      expect(connectSpy).toHaveBeenCalledTimes(2);
+      await advance(50);
+      expect(connectSpy).toHaveBeenCalledTimes(3);
+
+      // Staying open past the stability window resets backoff delay back to 250ms.
+      await advance(1_000);
+      act(() => {
+        ports[2]!.triggerDisconnect();
+      });
+      await advance(250);
+      expect(connectSpy).toHaveBeenCalledTimes(4);
+
+      // Exhaust the remaining 5 retries of the 6-attempt budget: 500, 1000, 2000, 4000, 5000ms.
+      for (const delay of [500, 1_000, 2_000, 4_000, 5_000]) {
+        const lastPort = ports[ports.length - 1]!;
+        act(() => {
+          lastPort.triggerDisconnect();
+        });
+        await advance(delay);
+      }
+      expect(connectSpy).toHaveBeenCalledTimes(9);
+
+      // A 7th immediate disconnect stops scheduling retries while idle.
+      act(() => {
+        ports[8]!.triggerDisconnect();
+      });
+      await advance(10_000);
+      expect(connectSpy).toHaveBeenCalledTimes(9);
+
+      // A subsequent DOM mutation while disconnected resets backoff and reconnects.
+      postMessage.mockClear();
+      act(() => {
+        amount.textContent = '106 USD';
+      });
+      await advance(150);
+      expect(connectSpy).toHaveBeenCalledTimes(10);
+      expect(JSON.stringify(postMessage.mock.calls[0]?.[0])).toContain('106 USD');
+
+      act(() => {
+        ports[9]!.triggerDisconnect();
+      });
+      unmount?.();
+      unmount = undefined;
+      await advance(5_000);
+      expect(connectSpy).toHaveBeenCalledTimes(10);
+    });
+
+    it('reconnects immediately on effective endpoint updates with unchanged account, vault, and visibility', async () => {
+      expect(connectSpy).toHaveBeenCalledTimes(1);
+      postMessage.mockClear();
+      const prevEndpointState = getEndpointState();
+
+      try {
+        act(() => {
+          adoptEndpointState({
+            override: {
+              ...buildDefaultOverrideFor(MIDEN_NETWORK_NAME.MAINNET),
+              rpcUrl: 'https://rpc-reconnected.example'
+            },
+            feeFaucetId: prevEndpointState.feeFaucetId
+          });
+        });
+        expect(ports[0]!.disconnect).toHaveBeenCalledTimes(1);
+        expect(connectSpy).toHaveBeenCalledTimes(2);
+        await advance(50);
+        expect(postMessage).toHaveBeenCalledTimes(1);
+      } finally {
+        act(() => {
+          adoptEndpointState(prevEndpointState);
         });
       }
     });

@@ -44,12 +44,19 @@ chrome.runtime.onConnect.addListener(function (port) {
   if (typeof self.__midenSidebarHomeConnect === 'function') {
     self.__midenSidebarHomeConnect(port);
   } else if (
-    port.name === 'sidebar-home-read' &&
     chrome.runtime.id &&
     port.sender?.id === chrome.runtime.id &&
     port.sender.url?.split(/[?#]/, 1)[0] === chrome.runtime.getURL('sidepanel.html')
   ) {
-    port.postMessage(null);
+    if (port.name === 'sidebar-home-read') {
+      port.postMessage(null);
+    } else {
+      try {
+        port.disconnect?.();
+      } catch {
+        // Ignore already-closed publisher ports.
+      }
+    }
   }
 });
 
