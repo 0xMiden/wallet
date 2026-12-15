@@ -43,7 +43,6 @@ type MarketFilter = 'all' | 'volume' | 'funding' | 'watchlist';
 type PerpsSortColumn = 'default' | 'coin' | 'price' | 'change24h' | 'funding' | 'oi';
 
 const PERPS_TAB_ACTIVE_CLASS = 'bg-accent-perps-tint text-accent-perps-ink';
-const FLOOR_USD_OPTIONS = { rounding: 'down' } as const;
 const PERPS_TAB_IDLE_CLASS =
   'bg-transparent text-muted [@media(hover:hover)]:hover:bg-fill [@media(hover:hover)]:hover:text-ink';
 
@@ -385,10 +384,8 @@ export const PerpsRoot: FC = () => {
   const withdrawableNum = snapshot ? Number(snapshot.withdrawableUsd) : null;
   const marginDisplay =
     marginUsedNum !== null && Number.isFinite(marginUsedNum) ? formatUsdDisplay(marginUsedNum) : EMPTY_METRIC_DASH;
-  const withdrawableDisplay =
-    withdrawableNum !== null && Number.isFinite(withdrawableNum)
-      ? formatUsdDisplay(withdrawableNum, FLOOR_USD_OPTIONS)
-      : EMPTY_METRIC_DASH;
+  const withdrawableAmount =
+    withdrawableNum !== null && Number.isFinite(withdrawableNum) && snapshot ? snapshot.withdrawableUsd : null;
   const bodyScrollClass = command ? 'px-0 pt-0 pb-4' : 'px-4 pt-1 pb-28';
   const activeBurnerLabel =
     activeBurner?.alias ||
@@ -473,7 +470,15 @@ export const PerpsRoot: FC = () => {
                         data-testid="perps-equity-value"
                         className="text-title-tab font-extrabold text-ink tabular-nums"
                       >
-                        {formatUsdDisplay(equityNum, FLOOR_USD_OPTIONS)}
+                        <UsdAmount
+                          amount={
+                            equityNum !== null && Number.isFinite(equityNum) && snapshot
+                              ? snapshot.accountValueUsd
+                              : null
+                          }
+                          rounding="down"
+                          placeholder={EMPTY_METRIC_DASH}
+                        />
                       </div>
                     )}
                   </div>
@@ -518,7 +523,9 @@ export const PerpsRoot: FC = () => {
                         </span>
                         <span>
                           {t('perpsWithdrawable')}:{' '}
-                          <strong className="font-semibold text-ink">{withdrawableDisplay}</strong>
+                          <strong className="font-semibold text-ink">
+                            <UsdAmount amount={withdrawableAmount} rounding="down" placeholder={EMPTY_METRIC_DASH} />
+                          </strong>
                         </span>
                       </>
                     )}

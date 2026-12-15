@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 
 import { makeWatchlistKey, useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
 import { hapticSelection } from 'lib/mobile/haptics';
@@ -674,8 +674,12 @@ describe('PerpsRoot', () => {
     });
     render(<PerpsRoot />);
 
-    expect(screen.getByTestId('perps-equity-value')).toHaveTextContent('$4.64');
-    expect(screen.getAllByText('$4.64').length).toBeGreaterThanOrEqual(2);
+    expect(within(screen.getByTestId('perps-equity-value')).getByText('$4.64')).toHaveAttribute('title', '$4.646032');
+    const flooredNodes = screen.getAllByText('$4.64');
+    expect(flooredNodes.length).toBeGreaterThanOrEqual(2);
+    for (const node of flooredNodes) {
+      expect(node).toHaveAttribute('title', '$4.646032');
+    }
     expect(screen.queryByText('$4.65')).not.toBeInTheDocument();
   });
 });

@@ -165,7 +165,8 @@ describe('TradingAddressSwitcher', () => {
 
     render(<TradingAddressSwitcher open onOpenChange={jest.fn()} accountPublicKey="mid1acct" />);
 
-    expect(screen.getByText('$4.64')).toBeInTheDocument();
+    const equityNode = screen.getByText('$4.64');
+    expect(equityNode).toHaveAttribute('title', '$4.646032');
     expect(screen.queryByText('$4.65')).not.toBeInTheDocument();
   });
 });

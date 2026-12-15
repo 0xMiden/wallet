@@ -211,4 +211,15 @@ describe('PerpsHistory', () => {
     fireEvent.click(screen.getByText('perpsHistoryTabFunding'));
     expect(screen.getByText('perpsHistoryEmpty')).toBeInTheDocument();
   });
+
+  it('floors transfer amountUsd down with an exact title tooltip on Transfers tab', async () => {
+    mockFetchTransfers.mockResolvedValue([{ ...TRANSFER, amountUsd: '4.646032' }]);
+
+    render(<PerpsHistory />);
+    fireEvent.click(screen.getByText('perpsHistoryTabTransfers'));
+
+    const transferAmount = await screen.findByText('$4.64');
+    expect(transferAmount).toHaveAttribute('title', '$4.646032');
+    expect(screen.queryByText('$4.65')).not.toBeInTheDocument();
+  });
 });

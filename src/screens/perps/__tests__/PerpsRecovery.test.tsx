@@ -450,4 +450,30 @@ describe('PerpsRecovery', () => {
     expect(goBack).toHaveBeenCalledTimes(1);
     expect(navigate).not.toHaveBeenCalled();
   });
+
+  it('floors discovered burner accountValueUsd down with an exact title tooltip', async () => {
+    (scanPerpsBurners as jest.Mock).mockResolvedValueOnce({
+      discovered: [
+        {
+          index: 2,
+          address: '0x3333333333333333333333333333333333333333',
+          activatedOnHyperCore: true,
+          accountValueUsd: '4.646032',
+          spotUsdcUsd: '0',
+          hasOpenPositionsOrOrders: false
+        }
+      ],
+      highestScannedIndex: 5,
+      stoppedByGapLimit: true
+    });
+
+    render(<PerpsRecovery />);
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('perps-recovery-run-scan'));
+    });
+
+    const recoveredAmount = await screen.findByText('$4.64');
+    expect(recoveredAmount).toHaveAttribute('title', '$4.646032');
+    expect(screen.queryByText('$4.65')).not.toBeInTheDocument();
+  });
 });

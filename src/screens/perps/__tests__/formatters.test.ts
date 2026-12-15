@@ -1,12 +1,17 @@
 import {
   formatCandleTooltipTime,
   formatCompactUsd,
+  formatFlooredUsd,
   formatNegativeUsd,
   formatSignedPct,
   formatSignedUsd
 } from '../formatters';
 
 describe('Perps formatters', () => {
+  it('floors USD balances down without rounding up', () => {
+    expect(formatFlooredUsd('4.646032')).toBe('$4.64');
+    expect(formatFlooredUsd(1.546032)).toBe('$1.54');
+  });
   it('retains the sign and precision of signed PnL and return figures', () => {
     expect(formatSignedUsd('-12.30')).toBe('-$12.30');
     expect(formatSignedPct('3.25')).toBe('+3.25%');

@@ -1589,7 +1589,7 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
     await waitFor(() => expect(screen.getByTestId('perps-withdraw-submit')).toBeEnabled());
   });
 
-  it('combines Perp withdrawable and Spot USDC floored down on near-intents for display and Max', () => {
+  it('combines Perp withdrawable and Spot USDC floored down on near-intents for display and Max', async () => {
     const baseSnap = usePerpsStore.getState().burnerSnapshots[0]!;
     usePerpsStore.setState({
       burnerSnapshots: {
@@ -1601,8 +1601,56 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
 
     expect(screen.getByText('perpsAvailableMargin:{"amount":"$4.64"}')).toBeInTheDocument();
     expect(screen.getByText('perpsSpotAvailableLabel:{"amount":"$1.54"}')).toBeInTheDocument();
+    expect(screen.getByTestId('perps-transfer-spot-to-perp')).toHaveTextContent(
+      'perpsTransferToPerpCta:{"amount":"$1.54"}'
+    );
     fireEvent.click(screen.getByTestId('perps-withdraw-max'));
     expect(screen.getByTestId('perps-withdraw-amount')).toHaveValue('4.64');
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('perps-transfer-spot-to-perp'));
+    });
+    expect(mockUsdClassTransfer).toHaveBeenCalledWith(
+      'mainnet',
+      'mid1acct',
+      0,
+      '0x1111111111111111111111111111111111111111',
+      '1.546032',
+      true
+    );
+  });
+
+  it('floors fractional estimatedNetUsd receipts with exact title tooltips on PerpsDeposit and PerpsWithdraw', async () => {
+    mockAdapter.quoteDeposit.mockResolvedValueOnce({
+      rail: 'near-intents',
+      direction: 'deposit',
+      inputAmountUsd: '5.5',
+      feeUsd: '0.853968',
+      activationFeeUsd: '0',
+      estimatedNetUsd: '4.646032',
+      estimatedSeconds: 20
+    });
+    const depositView = render(<PerpsDeposit />);
+    fireEvent.change(screen.getByTestId('perps-deposit-amount'), { target: { value: '5.5' } });
+    const depositNet = await screen.findByText('$4.64');
+    expect(depositNet).toHaveAttribute('title', '$4.646032');
+    expect(screen.queryByText('$4.65')).not.toBeInTheDocument();
+    depositView.unmount();
+
+    mockAdapter.quoteWithdraw.mockResolvedValueOnce({
+      rail: 'near-intents',
+      direction: 'withdraw',
+      inputAmountUsd: '5.5',
+      feeUsd: '0.853968',
+      activationFeeUsd: '0',
+      estimatedNetUsd: '4.646032',
+      estimatedSeconds: 30
+    });
+    render(<PerpsWithdraw />);
+    fireEvent.change(screen.getByTestId('perps-withdraw-amount'), { target: { value: '5.5' } });
+    const withdrawNet = await screen.findByText('$4.64');
+    expect(withdrawNet).toHaveAttribute('title', '$4.646032');
+    expect(screen.queryByText('$4.65')).not.toBeInTheDocument();
   });
 
   it('isolates wrong-password errors to the sheet, closes the sheet on non-password failures, and matches real shortfall messages', async () => {

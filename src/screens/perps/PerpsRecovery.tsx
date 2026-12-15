@@ -4,9 +4,8 @@ import { useTranslation } from 'react-i18next';
 import type { Address } from 'viem';
 
 import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
-import { Button, ButtonVariant, Card, ErrorLine } from 'components/ui';
+import { Button, ButtonVariant, Card, ErrorLine, UsdAmount } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
-import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { PERPS_RECOVERY_BATCH_SIZE } from 'lib/perps/config';
 import {
   type DiscoveredBurnerDetail,
@@ -232,7 +231,7 @@ export const PerpsRecovery: FC = () => {
                   <div className="text-row-title font-semibold text-ink">{formatBurnerIndexBadge(item.index)}</div>
                   <div className="text-caption text-muted tabular-nums">{truncateAddress(item.address, false, 6)}</div>
                 </div>
-                <span className="text-value text-ink tabular-nums">{formatUsdDisplay(item.accountValueUsd)}</span>
+                <UsdAmount className="text-value text-ink tabular-nums" amount={item.accountValueUsd} rounding="down" />
               </Card>
             ))
           )}

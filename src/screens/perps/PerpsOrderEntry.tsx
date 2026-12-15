@@ -55,13 +55,12 @@ import { cn } from 'lib/ui/util';
 import { goBack, useLocation } from 'lib/woozie';
 import { useOptionalCommandDrafts } from 'screens/command/command-drafts';
 
-import { formatLeverageBadge, formatPctBadge } from './formatters';
+import { formatFlooredUsd, formatLeverageBadge, formatPctBadge } from './formatters';
 import { FundingSourceDrawer } from './FundingSourceDrawer';
 import { PerpsOnboarding } from './PerpsOnboarding';
 import { usePerpsRuntime } from './usePerpsRuntime';
 
 const PCT_PRESETS = [0.25, 0.5, 0.75, 1] as const;
-const FLOOR_USD_OPTIONS = { rounding: 'down' } as const;
 
 function buildLeveragePresets(maxLev: number): number[] {
   const candidates = [1, 2, 5, 10, 20, maxLev];
@@ -946,7 +945,7 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
               <span>{t('perpsSizeLabel', { coin })}</span>
               <span className="tabular-nums">
                 {t('perpsAvailableMargin', {
-                  amount: formatUsdDisplay(availableMarginNum, FLOOR_USD_OPTIONS)
+                  amount: formatFlooredUsd(availableMarginNum)
                 })}
               </span>
             </div>

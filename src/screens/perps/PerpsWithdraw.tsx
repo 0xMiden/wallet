@@ -7,10 +7,9 @@ import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
 import { useHardwareProtector } from 'app/hooks/useHardwareProtector';
 import { Icon, IconName } from 'app/icons/v2';
 import { AmountInput } from 'components/AmountInput';
-import { Button, ButtonVariant, Card, ErrorLine, Notice, WaveDots } from 'components/ui';
+import { Button, ButtonVariant, Card, ErrorLine, Notice, UsdAmount, WaveDots } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { WalletUnlockAuthSheet, type WalletUnlockAuthResult } from 'components/WalletUnlockAuthSheet';
-import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { PERPS_WITHDRAW3_MIN_USD } from 'lib/perps/config';
 import { classifyHyperliquidError } from 'lib/perps/errors';
 import { selectPerpsFundingAdapter } from 'lib/perps/funding/adapter';
@@ -21,12 +20,10 @@ import { isMobile } from 'lib/platform';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error';
 import { goBack } from 'lib/woozie';
 
-import { formatNegativeUsd } from './formatters';
+import { formatFlooredUsd, formatNegativeUsd } from './formatters';
 import { usePerpsFundingQuote } from './usePerpsFundingQuote';
 import { usePerpsRuntime } from './usePerpsRuntime';
 import { useRefreshBurnerSnapshot } from './useRefreshBurnerSnapshot';
-
-const FLOOR_USD_OPTIONS = { rounding: 'down' } as const;
 
 /**
  * Map a Perps withdrawal rejection into a safe user-facing message key and error contract ID,
@@ -399,7 +396,7 @@ export const PerpsWithdraw: FC = () => {
               <span>{t('perpsWithdrawAmountLabel')}</span>
               <span className="tabular-nums">
                 {t('perpsAvailableMargin', {
-                  amount: formatUsdDisplay(availableForWithdraw, FLOOR_USD_OPTIONS)
+                  amount: formatFlooredUsd(availableForWithdraw)
                 })}
               </span>
             </div>
@@ -443,7 +440,7 @@ export const PerpsWithdraw: FC = () => {
           </div>
           <div className="flex items-center justify-between border-t border-hairline pt-1.5 font-semibold">
             <span className="text-ink">{t('perpsWithdrawNetRow')}</span>
-            <span className="text-ink">{formatUsdDisplay(quote.estimatedNetUsd, FLOOR_USD_OPTIONS)}</span>
+            <UsdAmount className="text-ink" amount={quote.estimatedNetUsd} rounding="down" />
           </div>
         </div>
       )}
@@ -452,12 +449,12 @@ export const PerpsWithdraw: FC = () => {
         <Card surface="fill" padding="tile" className="flex flex-col gap-2">
           <div className="text-label text-ink">{t('perpsTransferPerpSpotTitle')}</div>
           <div className="text-caption text-muted tabular-nums">
-            {t('perpsSpotAvailableLabel', { amount: formatUsdDisplay(spotUsdcStr, FLOOR_USD_OPTIONS) })}
+            {t('perpsSpotAvailableLabel', { amount: formatFlooredUsd(spotUsdcStr) })}
           </div>
           <Button
             size="sm"
             variant={ButtonVariant.Secondary}
-            title={t('perpsTransferToPerpCta', { amount: spotUsdcStr })}
+            title={t('perpsTransferToPerpCta', { amount: formatFlooredUsd(spotUsdcStr) })}
             isLoading={transferringSpot}
             data-testid="perps-transfer-spot-to-perp"
             onClick={() => void handleSpotToPerp()}

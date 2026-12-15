@@ -405,4 +405,22 @@ describe('FundingSourceDrawer', () => {
       expect(navigate).toHaveBeenCalledWith('/generating-transaction/miden-tx-2');
     });
   });
+
+  it('floors fractional estimatedNetUsd down with an exact title tooltip', async () => {
+    mockAdapter.quoteDeposit.mockResolvedValueOnce({
+      rail: 'near-intents',
+      direction: 'deposit',
+      inputAmountUsd: '5.5',
+      feeUsd: '0.853968',
+      activationFeeUsd: '0',
+      estimatedNetUsd: '4.646032',
+      estimatedSeconds: 20
+    });
+
+    render(<FundingSourceDrawer {...baseRuntimeProps} initialAmountUsd="5.5" onOpenChange={jest.fn()} />);
+
+    const estimatedNet = await screen.findByText('$4.64');
+    expect(estimatedNet).toHaveAttribute('title', '$4.646032');
+    expect(screen.queryByText('$4.65')).not.toBeInTheDocument();
+  });
 });
