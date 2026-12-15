@@ -1058,32 +1058,51 @@ describe('EarnDepositReview', () => {
       expect(screen.getByTestId('earn-deposit-route-fee')).toHaveTextContent('8.3');
     });
 
-    it('aborts the quote signal on unmount and ignores AbortError rejection', async () => {
+    it('surfaces quote error on un-aborted AbortError and ignores AbortError after unmount', async () => {
       const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
-      let rejectPending: ((reason?: unknown) => void) | undefined;
-      mockQuote.mockImplementationOnce(() => new Promise((_resolve, reject) => (rejectPending = reject)));
+      let rejectPending1: ((reason?: unknown) => void) | undefined;
+      let rejectPending2: ((reason?: unknown) => void) | undefined;
+      mockQuote.mockImplementationOnce(() => new Promise((_resolve, reject) => (rejectPending1 = reject)));
 
       const view1 = renderReview(AAVE_VAULT.id, '?amount=1000');
       let view2: ReturnType<typeof renderReview> | undefined;
+      let view3: ReturnType<typeof renderReview> | undefined;
       try {
         const signal1 = mockQuote.mock.calls[0]?.[1] as AbortSignal | undefined;
+        expect(signal1?.aborted).toBe(false);
+        const upstreamAbort = Object.assign(new Error('Aborted'), { name: 'AbortError' });
         await act(async () => {
-          rejectPending?.(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+          rejectPending1?.(upstreamAbort);
         });
-        expect(screen.queryByTestId('earn-deposit-quote-error')).toBeNull();
-        expect(warnSpy).not.toHaveBeenCalledWith('[earn] deposit quote failed', expect.anything());
+        expect(screen.getByTestId('earn-deposit-quote-error')).toHaveTextContent('earnDepositQuoteUnavailable');
+        expect(screen.getByRole('button', { name: 'earnWithdrawRefreshQuote' })).toBeInTheDocument();
+        expect(warnSpy).toHaveBeenCalledWith('[earn] deposit quote failed', upstreamAbort);
         view1.unmount();
         expect(signal1?.aborted).toBe(true);
 
-        mockQuote.mockImplementationOnce(() => new Promise(() => {}));
+        mockQuote.mockImplementationOnce(() => new Promise((_resolve, reject) => (rejectPending2 = reject)));
         view2 = renderReview(AAVE_VAULT.id, '?amount=1000');
         const signal2 = mockQuote.mock.calls[1]?.[1] as AbortSignal | undefined;
         expect(signal2?.aborted).toBe(false);
+        const warnCountAfterView1 = warnSpy.mock.calls.length;
         view2.unmount();
         expect(signal2?.aborted).toBe(true);
+        await act(async () => {
+          rejectPending2?.(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+        });
+        expect(screen.queryByTestId('earn-deposit-quote-error')).toBeNull();
+        expect(warnSpy).toHaveBeenCalledTimes(warnCountAfterView1);
+
+        mockQuote.mockImplementationOnce(() => new Promise(() => {}));
+        view3 = renderReview(AAVE_VAULT.id, '?amount=1000');
+        const signal3 = mockQuote.mock.calls[2]?.[1] as AbortSignal | undefined;
+        expect(signal3?.aborted).toBe(false);
+        view3.unmount();
+        expect(signal3?.aborted).toBe(true);
       } finally {
         view1.unmount();
         view2?.unmount();
+        view3?.unmount();
         warnSpy.mockRestore();
       }
     });
@@ -1231,6 +1250,44 @@ describe('EarnDepositReview', () => {
         })
       );
       expect(screen.getByTestId('earn-deposit-receipt')).toHaveTextContent('995');
+    });
+
+    it('surfaces quote error instead of freezing an expired quote when refresh hits an un-aborted AbortError', async () => {
+      jest.useFakeTimers();
+      try {
+        let rejectExpiry: (reason?: unknown) => void = () => {};
+        mockQuote
+          .mockResolvedValueOnce({
+            amountAtomic: '1000000000',
+            collateralFaucetId: '0xcollateral',
+            marketUid: AAVE_VAULT.info!.marketUid,
+            allocatorUrl: 'https://allocator.test',
+            outputDecimals: 6,
+            expectedAtomic: '991700000',
+            minimumAtomic: '981783000',
+            expiresAt: Date.now() + 60_000
+          })
+          .mockImplementationOnce(() => new Promise((_resolve, reject) => (rejectExpiry = reject)));
+        await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+
+        await act(async () => {
+          jest.advanceTimersByTime(60_000);
+        });
+
+        const refreshSignal = mockQuote.mock.calls[1]?.[1] as AbortSignal | undefined;
+        expect(refreshSignal?.aborted).toBe(false);
+        await act(async () => {
+          rejectExpiry(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+        });
+
+        expect(screen.getByTestId('earn-deposit-quote-error')).toHaveTextContent('earnDepositQuoteUnavailable');
+        expect(screen.getByRole('button', { name: 'earnWithdrawRefreshQuote' })).toBeInTheDocument();
+        expect(screen.getByTestId('earn-deposit-receipt')).toHaveTextContent('—');
+        expect(screen.getByTestId('earn-deposit-receipt')).not.toHaveTextContent('991.7');
+        expect(screen.getByRole('button', { name: 'earnOpenPosition' })).toBeDisabled();
+      } finally {
+        jest.useRealTimers();
+      }
     });
 
     it('names no fee amount when the collateral and the market token cannot be compared', async () => {

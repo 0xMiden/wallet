@@ -20,7 +20,7 @@ import {
   getEvmChainId,
   selectEpochAllocator
 } from 'lib/remote-config/values';
-import { awaitWithAbort, isAbortError, throwIfAborted, toAbortError } from 'lib/shared/abort';
+import { awaitWithAbort, throwIfAborted, toAbortError } from 'lib/shared/abort';
 
 import { normalizeMidenIdToHex } from './bridge';
 import { getCurrentMidenBlock, MIDEN_MIN_RECLAIM_BLOCKS, MIDEN_RECLAIM_BUFFER_BLOCKS } from './chain';
@@ -257,7 +257,6 @@ export async function quoteEarnDeposit(
   throwIfAborted(signal);
   const quote = await getEarnQuote(sdk, params, evmRecipient, signal).catch((error: unknown) => {
     throwIfAborted(signal);
-    if (isAbortError(error)) throw error;
     console.warn('[epoch] earn deposit quote failed', error);
     throw new Error('earnDepositQuoteUnavailable');
   });
@@ -350,7 +349,6 @@ export async function buildEarnIntent(
     return { taskTypeString, intentData, solveResult, intentNonce };
   } catch (err) {
     throwIfAborted(params.signal);
-    if (isAbortError(err)) throw err;
     console.error('[epoch] earn solveIntent failed:', err);
     return {
       taskTypeString,
@@ -555,15 +553,13 @@ export async function openEarnPosition(args: OpenEarnPositionArgs): Promise<{ tx
   try {
     quote = await getEarnQuote(sdk, params, evmRecipient, signal);
   } catch (quoteError) {
-    if (isAbortError(quoteError)) throw quoteError;
+    throwIfAborted(signal);
     // Epoch refuses a minTokenOut floor it can no longer meet; probe with '0' to distinguish
     // a moved floor from a genuine allocator outage before asking for a new review.
-    const probe = await getEarnQuote(sdk, { ...params, minTokenOut: '0' }, evmRecipient, signal).catch(
-      (probeError: unknown) => {
-        if (isAbortError(probeError)) throw probeError;
-        return undefined;
-      }
-    );
+    const probe = await getEarnQuote(sdk, { ...params, minTokenOut: '0' }, evmRecipient, signal).catch(() => {
+      throwIfAborted(signal);
+      return undefined;
+    });
     throwIfAborted(signal);
     if (probe !== undefined) {
       const liveOutput = quotedOutputBaseUnits(probe.quoteResult, review.outputDecimals);

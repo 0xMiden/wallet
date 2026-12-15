@@ -487,6 +487,25 @@ describe('epoch id encoding (ifHextoBech32)', () => {
       })
     ).resolves.toEqual({ success: false });
 
+    mockInitiateEarnDepositTransaction.mockClear();
+    const preRowUpstreamAbort = new AbortController();
+    buildEpochCollateralRequestBytes.mockRejectedValueOnce(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+    await expect(
+      createEarnP2IDENote({
+        senderAccountId: 'mlcl1sender',
+        faucetId: '0xfaucet',
+        amount: '250',
+        allocatorId: '0xallocator',
+        recallBlocks: 5_000,
+        bindingAttachmentFelts: [1n, 2n],
+        evmRecipient: '0xevm',
+        marketUid: 'AAVE:11155111:USDC',
+        deps,
+        signal: preRowUpstreamAbort.signal
+      })
+    ).resolves.toEqual({ success: false });
+    expect(mockInitiateEarnDepositTransaction).not.toHaveBeenCalled();
+
     // Forwards onRowCommitting and beforeCommit into initiateEarnDepositTransaction.
     const onRowCommitting = jest.fn();
     const beforeCommit = jest.fn();

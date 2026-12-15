@@ -12,7 +12,7 @@ import {
 } from 'lib/miden/spending-limits/types';
 import { NoteTypeEnum } from 'lib/miden/types';
 import { isExtension } from 'lib/platform';
-import { awaitWithAbort, isAbortError, throwIfAborted } from 'lib/shared/abort';
+import { awaitWithAbort, throwIfAborted } from 'lib/shared/abort';
 
 import { buildEpochCollateralRequestBytes } from './collateral-note';
 import { ifHextoBech32, type BridgeNoteDeps } from './miden-note';
@@ -153,7 +153,6 @@ export async function createEarnP2IDENote(
     return { success: true, noteId, txId };
   } catch (err) {
     if (!rowCreated) throwIfAborted(signal);
-    if (!rowCreated && isAbortError(err)) throw err;
     if (spendingLimitAssessmentFromError(err) !== undefined) throw err;
     if (
       !rowCreated &&

@@ -39,7 +39,7 @@ import {
 } from 'lib/miden/spending-limits/types';
 import { normalizedFaucetId } from 'lib/miden/swap/faucet-ids';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
-import { isAbortError, throwIfAborted } from 'lib/shared/abort';
+import { throwIfAborted } from 'lib/shared/abort';
 import { useWalletStore } from 'lib/store';
 import { classifyError } from 'lib/telemetry';
 import { enterRouteFlow, reportRouteFlowStep, settleRouteFlow } from 'lib/telemetry/route-flow';
@@ -169,7 +169,7 @@ function useEarnDepositQuote(args: {
         setQuoteState({ key: requestKey, quote: next });
       })
       .catch((error: unknown) => {
-        if (!active || controller.signal.aborted || isAbortError(error)) return;
+        if (!active || controller.signal.aborted) return;
         console.warn('[earn] deposit quote failed', error);
         if (isFrozenExpiry()) return;
         setQuoteState({ key: requestKey, error: 'earnDepositQuoteUnavailable' });
