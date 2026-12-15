@@ -15,12 +15,22 @@ import { tagBalanceSnapshot } from 'lib/miden/balance-snapshot';
 import { fetchFromStorage, putToStorage } from 'lib/miden/front/storage';
 import { TEST_SWAP_TOKENS, TEST_TOKEN_IBTC, TEST_TOKEN_IETH, TEST_TOKEN_IUSDT } from 'lib/miden/swap/testing/registry';
 import { _setSwapTokensForTest } from 'lib/miden/swap/tokens';
-import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
+import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/constants';
+import {
+  adoptEndpointState,
+  buildDefaultOverrideFor,
+  getEffectiveNetworkName,
+  getEffectiveRpcUrl,
+  getEndpointState
+} from 'lib/miden-chain/effective-endpoints';
 import { hapticLight } from 'lib/mobile/haptics';
+import { usePerpsStore } from 'lib/perps/store';
+import { usePredictionsStore } from 'lib/predictions/store';
 import type { TokenPrices } from 'lib/prices';
 import { _resetDisplayFeedForTest, readDisplayFeed, writeDisplayFeed } from 'lib/prices/display-feed';
 import { hasUnquotedDefaultPrice } from 'lib/prices/unquoted-default';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
+import { useRewardsStore } from 'lib/rewards/store';
 import { HIDE_DUST_TOKENS_STORAGE_KEY } from 'lib/settings/constants';
 import { setHideDustTokensSetting } from 'lib/settings/dust';
 
@@ -278,6 +288,11 @@ jest.mock('components/ui', () => ({
         {children}
       </p>
     ) : null,
+  Pill: ({ children }: { children?: React.ReactNode }) => <span>{children}</span>,
+  Skeleton: ({ className }: { className?: string }) => <div className={className} />,
+  UsdAmount: ({ amount, className }: { amount?: number | string | null; className?: string }) => (
+    <span className={className}>{`$${Number(amount ?? 0).toFixed(2)}`}</span>
+  ),
   SearchInput: ({
     value,
     onChange,
@@ -315,12 +330,15 @@ jest.mock('lib/epoch', () => ({
   reconcileEarnWithdrawals: jest.fn().mockResolvedValue(undefined)
 }));
 
+let mockNetworkId: string | undefined;
 jest.mock('lib/miden/front', () => ({
   useAccount: () => mockAccount,
   useAllBalances: () => ({ data: mockAllBalances, mutate: mockMutateBalances, isLoading: mockBalancesLoading }),
   useAllTokensBaseMetadata: () => ({}),
   useMidenContext: () => ({ signTransaction: mockSignTransaction }),
-  useNetwork: () => ({ id: jest.requireActual('lib/miden-chain/effective-endpoints').getEffectiveNetworkName() })
+  useNetwork: () => ({
+    id: mockNetworkId ?? jest.requireActual('lib/miden-chain/effective-endpoints').getEffectiveNetworkName()
+  })
 }));
 
 jest.mock('lib/miden/front/claimable-notes', () => ({
@@ -377,6 +395,7 @@ jest.mock('lib/store', () => ({
   // The feed reports 'ready' in the commit that lands its quotes, and 'loading' until then.
   useWalletStore: (selector: (s: any) => unknown) =>
     selector({
+      currentAccount: mockAccount,
       tokenPrices: mockTokenPrices,
       tokenPricesStatus: Object.keys(mockTokenPrices).length > 0 ? 'ready' : 'loading'
     })
@@ -425,6 +444,7 @@ describe('Explore', () => {
     document.documentElement.classList.remove('dark');
     mockFaucetId = 'faucet-native';
     mockAccount = { publicKey: 'mtst1account' };
+    mockNetworkId = undefined;
     mockOwnedMidenName = undefined;
     mockAllBalances = [];
     mockPortfolioTotal = new BigNumber(0);
@@ -469,6 +489,12 @@ describe('Explore', () => {
     const extensionOrigin = 'chrome-extension://wallet/';
     const postMessage = jest.fn();
     let receive!: (message: unknown) => void;
+    let connectSpy!: jest.Mock;
+    let ports: Array<{
+      postMessage: jest.Mock;
+      disconnect: jest.Mock;
+      triggerDisconnect: () => void;
+    }>;
     let root: HTMLDivElement;
     let view: HTMLDivElement;
     let amount: HTMLSpanElement;
@@ -485,6 +511,29 @@ describe('Explore', () => {
 
     beforeEach(async () => {
       jest.useFakeTimers();
+      ports = [];
+      connectSpy = jest.fn(() => {
+        let onDisconnectListener: (() => void) | undefined;
+        const disconnect = jest.fn();
+        const entry = {
+          postMessage,
+          disconnect,
+          triggerDisconnect: () => {
+            onDisconnectListener?.();
+          }
+        };
+        ports.push(entry);
+        return {
+          postMessage,
+          disconnect,
+          onDisconnect: {
+            addListener: (listener: () => void) => {
+              onDisconnectListener = listener;
+            }
+          },
+          onMessage: { addListener: (listener: typeof receive) => (receive = listener) }
+        };
+      });
       mockPlatform.isMobile = false;
       originalPath = window.location.href;
       window.history.replaceState(null, '', '/sidepanel.html');
@@ -493,12 +542,7 @@ describe('Explore', () => {
         runtime: {
           id: 'wallet',
           getURL: () => extensionOrigin,
-          connect: () => ({
-            postMessage,
-            disconnect: jest.fn(),
-            onDisconnect: { addListener: jest.fn() },
-            onMessage: { addListener: (listener: typeof receive) => (receive = listener) }
-          })
+          connect: connectSpy
         }
       } as unknown as typeof chrome;
       visibility = Object.getOwnPropertyDescriptor(Element.prototype, 'checkVisibility');
@@ -579,6 +623,412 @@ describe('Explore', () => {
       await advance(150);
       expect(postMessage).toHaveBeenCalledTimes(1);
       expect(JSON.stringify(postMessage.mock.calls[0][0])).toContain('103 USD');
+    });
+
+    it('drops settled zero-exposure strips instead of republishing stale warm strips', async () => {
+      const prevPerps = usePerpsStore.getState();
+      const prevPred = usePredictionsStore.getState();
+      window.sidebarWarmStrips = {
+        accountId: 'mtst1account',
+        networkName: getEffectiveNetworkName(),
+        strips: {
+          perps: { totalExposureUsd: 4.65, positionCount: 0, totalUnrealizedPnl: 0 },
+          predictions: {
+            totalExposureUsd: 75.5,
+            positionCount: 1,
+            totalUnrealizedPnl: 10.5,
+            hasCostBasis: true,
+            closeOnly: false
+          }
+        }
+      };
+      act(() => {
+        usePerpsStore.setState({ loaded: true, exposureChecking: false, hasAnyExposure: false, burnerSnapshots: {} });
+        usePredictionsStore.setState({
+          loaded: true,
+          exposureChecking: false,
+          hasAnyExposure: false,
+          burnerSnapshots: {}
+        });
+      });
+      try {
+        postMessage.mockClear();
+        act(() => receive('refresh'));
+        await advance(150);
+        expect(postMessage).toHaveBeenCalledTimes(1);
+        expect(postMessage.mock.calls[0][0].strips).toBeUndefined();
+      } finally {
+        delete window.sidebarWarmStrips;
+        act(() => {
+          usePerpsStore.setState(prevPerps);
+          usePredictionsStore.setState(prevPred);
+        });
+      }
+    });
+
+    it('publishes warm strips instead of partial multi-burner snapshots while exposure checking is unsettled', async () => {
+      const prevPerps = usePerpsStore.getState();
+      const prevPred = usePredictionsStore.getState();
+      const warmStrips = {
+        perps: { totalExposureUsd: 4.65, positionCount: 1, totalUnrealizedPnl: 0.25 },
+        predictions: {
+          totalExposureUsd: 75.5,
+          positionCount: 1,
+          totalUnrealizedPnl: 10.5,
+          hasCostBasis: true,
+          closeOnly: false
+        }
+      };
+      window.sidebarWarmStrips = {
+        accountId: 'mtst1account',
+        networkName: getEffectiveNetworkName(),
+        strips: warmStrips
+      };
+      act(() => {
+        usePerpsStore.setState({
+          loaded: true,
+          exposureChecking: true,
+          hasAnyExposure: true,
+          totalExposureUsd: 540.25,
+          burners: [{ index: 0, address: '0x11' } as never, { index: 1, address: '0x22' } as never],
+          burnerSnapshots: {
+            0: {
+              burnerIndex: 0,
+              address: '0x11',
+              userRole: 'user',
+              activated: true,
+              accountValueUsd: '540.25',
+              withdrawableUsd: '300.00',
+              spotUsdcUsd: '0',
+              clearinghouse: {
+                marginSummary: {
+                  accountValue: '540.25',
+                  totalNtlPos: '1000',
+                  totalRawUsd: '500',
+                  totalMarginUsed: '240.25'
+                },
+                crossMarginSummary: {
+                  accountValue: '540.25',
+                  totalNtlPos: '1000',
+                  totalRawUsd: '500',
+                  totalMarginUsed: '240.25'
+                },
+                crossMaintenanceMarginUsed: '25',
+                withdrawable: '300',
+                assetPositions: [
+                  {
+                    type: 'oneWay',
+                    position: {
+                      coin: 'BTC',
+                      szi: '0.01',
+                      leverage: { type: 'cross', value: 10 },
+                      entryPx: '95000',
+                      positionValue: '980',
+                      unrealizedPnl: '30.5',
+                      returnOnEquity: '0.3',
+                      liquidationPx: '70000',
+                      marginUsed: '98',
+                      maxLeverage: 40
+                    }
+                  }
+                ],
+                time: 1_700_000_000_000
+              },
+              openOrders: [],
+              updatedAt: 1_700_000_000_000
+            }
+          }
+        });
+        usePredictionsStore.setState({
+          loaded: true,
+          exposureChecking: true,
+          hasAnyExposure: true,
+          totalExposureUsd: 120,
+          burners: [{ index: 0, address: '0x11' } as never, { index: 1, address: '0x22' } as never],
+          burnerSnapshots: {
+            0: {
+              burnerIndex: 0,
+              address: '0x11',
+              userRole: 'user',
+              activated: true,
+              spotUsdcUsd: '20',
+              perpWithdrawableUsd: '0',
+              perpAccountValueUsd: '0',
+              outcomeSharesValueUsd: '100',
+              clearinghouse: null,
+              spotBalances: [],
+              openOrders: [],
+              holdings: [
+                {
+                  outcomeId: 1,
+                  marketId: 1,
+                  question: 'Test market',
+                  side: 'yes',
+                  shares: '10',
+                  priceUsd: '1',
+                  marketValueUsd: '100',
+                  entryNtlUsd: '90'
+                } as never
+              ],
+              updatedAt: 1
+            }
+          }
+        });
+      });
+      try {
+        await advance(200);
+        postMessage.mockClear();
+        act(() => receive('refresh'));
+        await advance(150);
+        expect(postMessage).toHaveBeenCalledTimes(1);
+        expect(postMessage.mock.calls[0][0].strips).toEqual(warmStrips);
+
+        act(() => {
+          usePerpsStore.setState({ exposureChecking: false });
+          usePredictionsStore.setState({ exposureChecking: false });
+        });
+        await advance(200);
+        postMessage.mockClear();
+        act(() => receive('refresh'));
+        await advance(150);
+        expect(postMessage).toHaveBeenCalledTimes(1);
+        expect(postMessage.mock.calls[0][0].strips).toEqual({
+          perps: { totalExposureUsd: 540.25, positionCount: 1, totalUnrealizedPnl: 30.5 },
+          predictions: {
+            totalExposureUsd: 120,
+            positionCount: 1,
+            totalUnrealizedPnl: 10,
+            hasCostBasis: true,
+            closeOnly: false
+          }
+        });
+      } finally {
+        delete window.sidebarWarmStrips;
+        act(() => {
+          usePerpsStore.setState(prevPerps);
+          usePredictionsStore.setState(prevPred);
+        });
+      }
+    });
+
+    it('reconnects with backoff after onDisconnect and resumes DOM mutation publishing', async () => {
+      expect(connectSpy).toHaveBeenCalledTimes(1);
+      postMessage.mockClear();
+
+      act(() => {
+        ports[0]!.triggerDisconnect();
+      });
+      await advance(200);
+      expect(connectSpy).toHaveBeenCalledTimes(1);
+
+      await advance(100);
+      expect(connectSpy).toHaveBeenCalledTimes(2);
+      expect(postMessage).toHaveBeenCalledTimes(1);
+
+      postMessage.mockClear();
+      act(() => {
+        amount.textContent = '105 USD';
+      });
+      await advance(150);
+      expect(postMessage).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(postMessage.mock.calls[0][0])).toContain('105 USD');
+
+      await advance(1_000);
+      postMessage.mockImplementationOnce(() => {
+        throw new Error('disconnected pipe');
+      });
+      act(() => {
+        receive('refresh');
+      });
+      await advance(50);
+      expect(ports[1]!.disconnect).toHaveBeenCalledTimes(1);
+      await advance(250);
+      expect(connectSpy).toHaveBeenCalledTimes(3);
+    });
+
+    it('backs off exponentially across repeated disconnects, resets after stability, stops after cap despite DOM mutations, and cancels timers on unmount', async () => {
+      expect(connectSpy).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        ports[0]!.triggerDisconnect();
+      });
+      await advance(250);
+      expect(connectSpy).toHaveBeenCalledTimes(2);
+
+      act(() => {
+        ports[1]!.triggerDisconnect();
+      });
+      await advance(450);
+      expect(connectSpy).toHaveBeenCalledTimes(2);
+      await advance(50);
+      expect(connectSpy).toHaveBeenCalledTimes(3);
+
+      // Staying open past the stability window resets backoff delay back to 250ms.
+      await advance(1_000);
+      act(() => {
+        ports[2]!.triggerDisconnect();
+      });
+      await advance(250);
+      expect(connectSpy).toHaveBeenCalledTimes(4);
+
+      // Exhaust the remaining 5 retries of the 6-attempt budget: 500, 1000, 2000, 4000, 5000ms.
+      for (const delay of [500, 1_000, 2_000, 4_000, 5_000]) {
+        const lastPort = ports[ports.length - 1]!;
+        act(() => {
+          lastPort.triggerDisconnect();
+        });
+        await advance(delay);
+      }
+      expect(connectSpy).toHaveBeenCalledTimes(9);
+
+      // A 7th immediate disconnect stops scheduling retries while idle.
+      act(() => {
+        ports[8]!.triggerDisconnect();
+      });
+      await advance(10_000);
+      expect(connectSpy).toHaveBeenCalledTimes(9);
+
+      // A subsequent DOM mutation while disconnected respects the 6-attempt cap.
+      postMessage.mockClear();
+      act(() => {
+        amount.textContent = '106 USD';
+      });
+      await advance(150);
+      expect(connectSpy).toHaveBeenCalledTimes(9);
+      expect(postMessage).not.toHaveBeenCalled();
+
+      // Explicit endpoint recovery still reconnects after the cap and cancels pending timers on unmount.
+      const prevEndpointState = getEndpointState();
+      try {
+        act(() => {
+          adoptEndpointState({
+            override: {
+              ...buildDefaultOverrideFor(MIDEN_NETWORK_NAME.MAINNET),
+              rpcUrl: 'https://rpc-cap-recovery.example'
+            },
+            feeFaucetId: prevEndpointState.feeFaucetId
+          });
+        });
+        expect(connectSpy).toHaveBeenCalledTimes(10);
+        await advance(50);
+        expect(JSON.stringify(postMessage.mock.calls[0]?.[0])).toContain('106 USD');
+
+        act(() => {
+          ports[9]!.triggerDisconnect();
+        });
+        unmount?.();
+        unmount = undefined;
+        await advance(5_000);
+        expect(connectSpy).toHaveBeenCalledTimes(10);
+      } finally {
+        act(() => {
+          adoptEndpointState(prevEndpointState);
+        });
+      }
+    });
+
+    it('reconnects immediately on effective endpoint updates with unchanged account, vault, and visibility', async () => {
+      expect(connectSpy).toHaveBeenCalledTimes(1);
+      postMessage.mockClear();
+      const prevEndpointState = getEndpointState();
+
+      try {
+        act(() => {
+          adoptEndpointState({
+            override: {
+              ...buildDefaultOverrideFor(MIDEN_NETWORK_NAME.MAINNET),
+              rpcUrl: 'https://rpc-reconnected.example'
+            },
+            feeFaucetId: prevEndpointState.feeFaucetId
+          });
+        });
+        expect(ports[0]!.disconnect).toHaveBeenCalledTimes(1);
+        expect(connectSpy).toHaveBeenCalledTimes(2);
+        await advance(50);
+        expect(postMessage).toHaveBeenCalledTimes(1);
+      } finally {
+        act(() => {
+          adoptEndpointState(prevEndpointState);
+        });
+      }
+    });
+
+    it('preserves exponential backoff and 6-attempt cap when DOM mutations happen inside stability window', async () => {
+      expect(connectSpy).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        ports[0]!.triggerDisconnect();
+      });
+      await advance(250);
+      expect(connectSpy).toHaveBeenCalledTimes(2);
+
+      // Mutate DOM while activePort is connected and before the 1000ms stability window completes.
+      act(() => {
+        amount.textContent = '107 USD';
+      });
+      await advance(50);
+
+      act(() => {
+        ports[1]!.triggerDisconnect();
+      });
+      await advance(450);
+      expect(connectSpy).toHaveBeenCalledTimes(2);
+      await advance(50);
+      expect(connectSpy).toHaveBeenCalledTimes(3);
+
+      // Repeated disconnects accompanied by DOM mutations still reach the 6-attempt cap (5000ms).
+      const observedAmount = amount;
+      for (const [index, delay] of [1_000, 2_000, 4_000, 5_000].entries()) {
+        const currentPort = ports[ports.length - 1]!;
+        act(() => {
+          observedAmount.textContent = `${108 + index} USD`;
+        });
+        await advance(50);
+        act(() => {
+          currentPort.triggerDisconnect();
+        });
+        await advance(delay);
+      }
+      expect(connectSpy).toHaveBeenCalledTimes(7);
+
+      const cappedPort = ports[6]!;
+      act(() => {
+        cappedPort.triggerDisconnect();
+      });
+      await advance(10_000);
+      expect(connectSpy).toHaveBeenCalledTimes(7);
+
+      // DOM mutations while capped after 6 failed attempts do not bypass the cap.
+      act(() => {
+        amount.textContent = '120 USD';
+      });
+      await advance(50);
+      expect(connectSpy).toHaveBeenCalledTimes(7);
+
+      // Explicit recovery via effective endpoint updates resets backoff and resumes 250ms retries after stability.
+      const prevEndpointState = getEndpointState();
+      try {
+        act(() => {
+          adoptEndpointState({
+            override: {
+              ...buildDefaultOverrideFor(MIDEN_NETWORK_NAME.MAINNET),
+              rpcUrl: 'https://rpc-cap-recovery-2.example'
+            },
+            feeFaucetId: prevEndpointState.feeFaucetId
+          });
+        });
+        expect(connectSpy).toHaveBeenCalledTimes(8);
+        await advance(1_000);
+        act(() => {
+          ports[7]!.triggerDisconnect();
+        });
+        await advance(250);
+        expect(connectSpy).toHaveBeenCalledTimes(9);
+      } finally {
+        act(() => {
+          adoptEndpointState(prevEndpointState);
+        });
+      }
     });
   });
 
@@ -717,6 +1167,7 @@ describe('Explore', () => {
 
       expect(screen.getByTestId('explore-page')).toBeInTheDocument();
       expect(screen.getByTestId('connectivity-banner')).toBeInTheDocument();
+      expect(screen.queryByTestId('home-arcade-banner')).not.toBeInTheDocument();
       expect(screen.getByTestId('balance-card')).toBeInTheDocument();
       // amount is `toLocalFormat(balance)` with no symbol (the card's unit says USD), and account
       // fields flow through.
@@ -758,6 +1209,37 @@ describe('Explore', () => {
       expect(row.compareDocumentPosition(assets) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
         Node.DOCUMENT_POSITION_FOLLOWING
       );
+    });
+
+    it('places Red Packets and Rewards right below Deposit/Withdraw with uniform column spacing', async () => {
+      const prevRewards = useRewardsStore.getState();
+      mockNetworkId = MIDEN_NETWORK_NAME.MAINNET;
+      useRewardsStore.setState({ isHydrated: true });
+      try {
+        await renderExplore();
+
+        const moveActions = screen.getByTestId('home-move-actions');
+        const redPackets = screen.getByTestId('red-packets-home-strip');
+        const rewards = screen.getByTestId('rewards-home-strip');
+        const pendingDeposit = screen.getByTestId('pending-deposit-home-row');
+
+        expect(moveActions).not.toHaveClass('pb-1.5');
+        expect(moveActions.parentElement).not.toHaveClass('gap-2');
+        expect(moveActions.parentElement).not.toContainElement(redPackets);
+        expect(redPackets.compareDocumentPosition(rewards) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+          Node.DOCUMENT_POSITION_FOLLOWING
+        );
+        expect(rewards.compareDocumentPosition(pendingDeposit) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+          Node.DOCUMENT_POSITION_FOLLOWING
+        );
+      } finally {
+        mockNetworkId = undefined;
+        useRewardsStore.setState({
+          isHydrated: prevRewards.isHydrated,
+          state: prevRewards.state,
+          quests: prevRewards.quests
+        });
+      }
     });
 
     it("formats the balance card with the active locale's number symbols", async () => {
