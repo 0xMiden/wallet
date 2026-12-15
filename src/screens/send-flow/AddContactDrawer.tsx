@@ -6,6 +6,7 @@ import { Button, ButtonVariant } from 'components/Button';
 import { ContactAvatar } from 'components/contacts/ContactAvatar';
 import { TextField } from 'components/ui/TextField';
 import { useContacts } from 'lib/miden/front';
+import { normalizeMidenAddress } from 'lib/miden/transaction/recipient';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import { UserErrorId } from 'lib/telemetry/user-visible-error-contract';
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from 'lib/ui/drawer';
@@ -75,7 +76,7 @@ const SheetBody: React.FC<SheetBodyProps> = ({ open, address, initialName, initi
     setErrorId(undefined);
     try {
       await addContact({
-        address,
+        address: isEvm ? address : normalizeMidenAddress(address),
         name: trimmedName,
         addedAt: Date.now(),
         ...(isEvm ? { network: selectedNetwork } : {})

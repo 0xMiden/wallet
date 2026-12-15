@@ -10,7 +10,6 @@ import type { NativeAssetChainMetadata } from 'lib/miden-chain/native-asset';
 import { reportUserVisibleError } from 'lib/telemetry/user-visible-error';
 import { navigate } from 'lib/woozie';
 import { resolveCommandRoute } from 'screens/command/command-routes';
-import { CommandOperation } from 'screens/command/CommandOperation';
 import { CommandWorkbench } from 'screens/command/CommandWorkbench';
 import type { TransactionSuccessLayoutProps } from 'screens/generating-transaction/success/TransactionSuccessLayout';
 
@@ -63,10 +62,6 @@ jest.mock('screens/generating-transaction/useTransactionRow', () => ({
     }, [id]);
     return mockRowState;
   }
-}));
-
-jest.mock('screens/command/useCommandPrivacy', () => ({
-  useCommandPrivacy: () => [false, jest.fn()]
 }));
 
 jest.mock('components/ui/Spinner', () => ({
@@ -211,9 +206,7 @@ describe('EarnWithdrawStatus', () => {
       <FlowPresentationProvider value="command">
         <CommandFlowBackProvider>
           <CommandWorkbench route={route} container={document.body}>
-            <CommandOperation>
-              <EarnWithdrawStatus txId={route.id} />
-            </CommandOperation>
+            <EarnWithdrawStatus txId={route.id} />
           </CommandWorkbench>
         </CommandFlowBackProvider>
       </FlowPresentationProvider>

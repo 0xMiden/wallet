@@ -13,6 +13,7 @@ import {
 } from 'lib/miden/transaction/constants';
 import { GuardianHoldRetryError } from 'lib/miden/transaction/retry-refusal';
 import { GUARDIAN_PENDING_HOLD_SEC } from 'lib/miden/transaction/verdict-rules';
+import { WalletStatus } from 'lib/shared/types';
 import { reportUserVisibleError } from 'lib/telemetry/user-visible-error';
 import { CommandWorkbench } from 'screens/command/CommandWorkbench';
 import { WalletType } from 'screens/onboarding/types';
@@ -58,7 +59,8 @@ jest.mock('components/Button', () => ({
     variant,
     accent,
     disabled,
-    className
+    className,
+    'data-testid': testId
   }: {
     children?: React.ReactNode;
     onClick?: () => void;
@@ -66,11 +68,13 @@ jest.mock('components/Button', () => ({
     accent?: string;
     disabled?: boolean;
     className?: string;
+    'data-testid'?: string;
   }) => (
     <button
       type="button"
       data-variant={variant}
       data-accent={accent}
+      data-testid={testId}
       className={className}
       disabled={disabled}
       onClick={onClick}
@@ -86,6 +90,7 @@ jest.mock('app/icons/v2', () => ({
 }));
 
 const mockWalletStoreState = {
+  status: undefined as WalletStatus | undefined,
   assetsMetadata: {} as Record<string, any>,
   accounts: [] as { publicKey: string; type: WalletType }[],
   currentAccount: { type: WalletType.Guardian } as { type: WalletType } | undefined,
@@ -105,6 +110,7 @@ jest.mock('lib/store', () => ({
 
 jest.mock('lib/woozie', () => ({
   navigate: jest.fn(),
+  useLocation: () => ({ pathname: '/generating-transaction/original' }),
   listen: () => () => {},
   createLocationState: () => ({ historyPosition: 1, href: '/generating-transaction/original' }),
   HistoryAction: { Replace: 'REPLACE' },
@@ -160,6 +166,20 @@ let mockRowState: { row: any; loaded: boolean } = { row: undefined, loaded: fals
 jest.mock('./useTransactionRow', () => ({
   useTransactionRow: () => mockRowState
 }));
+
+let mockMarketDepositTrackingOverride: {
+  marketDeposit?: any;
+  transfer?: any;
+  transferLoaded: boolean;
+  balanceSynced: boolean;
+} | null = null;
+jest.mock('./useMarketDepositTracking', () => {
+  const actual = jest.requireActual<typeof import('./useMarketDepositTracking')>('./useMarketDepositTracking');
+  return {
+    ...actual,
+    useMarketDepositTracking: (tx: any) => mockMarketDepositTrackingOverride ?? actual.useMarketDepositTracking(tx)
+  };
+});
 
 // Minimal ITransaction factory for container tests.
 const makeTx = (overrides: Record<string, any> = {}) => ({
@@ -528,6 +548,20 @@ describe('GeneratingTransactionPage container effects', () => {
       mockFeeCopy = 'worker-fee-copy';
       log.mockRestore();
     }
+  });
+
+  it('marks a private swap order with its lock tag under the title, and a public one with none', async () => {
+    mockRowState = { row: makeTx({ type: 'swap', noteType: 'private' }), loaded: true };
+    const privateView = await mount(<GeneratingTransactionPage txId="tx-1" />);
+    expect(privateView.container.querySelector('[data-testid="swap-order-type-tag"]')?.textContent).toContain(
+      'private'
+    );
+    act(() => privateView.root.unmount());
+
+    mockRowState = { row: makeTx({ type: 'swap' }), loaded: true };
+    const publicView = await mount(<GeneratingTransactionPage txId="tx-1" />);
+    expect(publicView.container.querySelector('[data-testid="swap-order-type-tag"]')).toBeNull();
+    act(() => publicView.root.unmount());
   });
 
   it('shows Retry on a failed requeueable tx and requeues + kicks processing on click (#483)', async () => {
@@ -2573,4 +2607,299 @@ describe('user-visible transaction errors', () => {
       expect(reportUserVisibleError).toHaveBeenCalledWith(...args);
     }
   );
+});
+
+describe('GeneratingTransaction & GeneratingTransactionPage market deposit flows', () => {
+  beforeAll(() => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  });
+
+  afterAll(() => {
+    delete (globalThis as any).IS_REACT_ACT_ENVIRONMENT;
+  });
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    mockMarketDepositTrackingOverride = null;
+    mockWalletStoreState.lastCompletedTxHash = null;
+    mockWalletStoreState.accounts = [];
+    mockWalletStoreState.currentAccount = { type: WalletType.OnChain };
+    isRequeueableTransactionMock.mockReset();
+    isRequeueableTransactionMock.mockImplementation((tx: any) =>
+      jest
+        .requireActual<typeof import('lib/miden/transaction/retry')>('lib/miden/transaction/retry')
+        .isRequeueableTransaction(tx)
+    );
+    window.location.hash = '#/generating-transaction/tx-1';
+  });
+
+  afterEach(() => {
+    mockMarketDepositTrackingOverride = null;
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+    window.location.hash = '';
+  });
+
+  const navigateMock = jest.requireMock('lib/woozie').navigate as jest.Mock;
+
+  const marketDeposit = (
+    venue: 'perps' | 'predictions' = 'perps',
+    rail: 'near-intents' | 'usdcx-cctp' = 'near-intents',
+    returnPath = '/perps/market/BTC'
+  ) => ({
+    venue,
+    transferId: 'tr-1',
+    burnerIndex: 0,
+    burnerAddress: '0x1111111111111111111111111111111111111111',
+    rail,
+    amountUsd: '50',
+    expectedNetUsd: '49.50',
+    returnPath
+  });
+
+  const marketTx = (status: ITransactionStatus, overrides: Record<string, any> = {}, deposit = marketDeposit()) =>
+    makeTx({
+      type: 'bridged-send',
+      status,
+      stage: status === ITransactionStatus.Completed ? 'complete' : 'proving',
+      extraInputs: {
+        provider: deposit.rail === 'near-intents' ? 'near-intents' : 'usdcx',
+        destinationAddress: deposit.burnerAddress,
+        destinationNetwork: 42161,
+        marketDeposit: deposit
+      },
+      ...overrides
+    });
+
+  it('tracks Miden steps -> Bridging -> Crediting -> MarketDepositSuccess and returns to safe returnPath on Done', async () => {
+    const md = marketDeposit('perps', 'near-intents', '/perps/market/BTC');
+    mockRowState = { row: marketTx(ITransactionStatus.GeneratingTransaction, {}, md), loaded: true };
+    mockMarketDepositTrackingOverride = {
+      marketDeposit: md,
+      transfer: { status: 'submitted' },
+      transferLoaded: true,
+      balanceSynced: false
+    };
+
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(<GeneratingTransactionPage txId="tx-1" />);
+    });
+
+    expect(container.textContent).toContain('transactionTitlePerpsDeposit');
+    expect(container.textContent).toContain('50 USDCx');
+    expect(container.textContent).toContain('transactionStepMarketDepositBridging');
+    expect(container.textContent).toContain('transactionStepMarketDepositCrediting');
+    expect(container.querySelector('[data-testid="market-deposit-success"]')).toBeNull();
+
+    // Miden Completed + bridge settling(awaiting-hypercore-credit): still processing, header reflects crediting
+    mockRowState = { row: marketTx(ITransactionStatus.Completed, {}, md), loaded: true };
+    mockMarketDepositTrackingOverride = {
+      marketDeposit: md,
+      transfer: { status: 'settling', substage: 'awaiting-hypercore-credit' },
+      transferLoaded: true,
+      balanceSynced: false
+    };
+    await act(async () => {
+      root.render(<GeneratingTransactionPage txId="tx-1" />);
+    });
+    expect(container.querySelector('[data-testid="market-deposit-success"]')).toBeNull();
+    expect(container.textContent).toContain('transactionStageMarketDepositCreditingDescription');
+    expect(container.querySelector('[aria-live="polite"]')?.textContent).toContain(
+      'transactionStepMarketDepositCrediting'
+    );
+
+    // Transfer Completed but balanceSynced still false -> still waiting
+    mockMarketDepositTrackingOverride = {
+      marketDeposit: md,
+      transfer: { status: 'completed', expectedNetUsd: '49.50' },
+      transferLoaded: true,
+      balanceSynced: false
+    };
+    await act(async () => {
+      root.render(<GeneratingTransactionPage txId="tx-1" />);
+    });
+    act(() => jest.advanceTimersByTime(3_000));
+    expect(container.querySelector('[data-testid="market-deposit-success"]')).toBeNull();
+
+    // balanceSynced turns true -> after receipt delay renders MarketDepositSuccess, Done returns to returnPath
+    mockMarketDepositTrackingOverride = {
+      marketDeposit: md,
+      transfer: { status: 'completed', expectedNetUsd: '49.50' },
+      transferLoaded: true,
+      balanceSynced: true
+    };
+    await act(async () => {
+      root.render(<GeneratingTransactionPage txId="tx-1" />);
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(2_000);
+    });
+    expect(container.querySelector('[data-testid="market-deposit-success"]')).not.toBeNull();
+
+    navigateMock.mockClear();
+    const doneBtn = container.querySelector('[data-testid="market-deposit-done"]') as HTMLButtonElement;
+    expect(doneBtn).not.toBeNull();
+    act(() => {
+      doneBtn.click();
+    });
+    expect(navigateMock).toHaveBeenCalledWith('/perps/market/BTC');
+    act(() => root.unmount());
+  });
+
+  it('on Miden failure renders Miden failure copy (not bridge failure even if paired row failed), hides Retry, and navigates Start a new deposit to venue deposit', async () => {
+    const md = marketDeposit('predictions', 'usdcx-cctp', '/predictions/event/101');
+    mockRowState = {
+      row: marketTx(ITransactionStatus.Failed, { error: 'Miden proof rejected' }, md),
+      loaded: true
+    };
+    mockMarketDepositTrackingOverride = {
+      marketDeposit: md,
+      transfer: { status: 'failed', errorMessage: 'Miden funding transaction failed' },
+      transferLoaded: true,
+      balanceSynced: false
+    };
+
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(<GeneratingTransactionPage txId="tx-1" />);
+    });
+
+    expect(container.textContent).toContain('transactionFailed');
+    expect(container.textContent).toContain('Miden proof rejected');
+    expect(container.textContent).not.toContain('marketDepositFailedTitle');
+    expect(Array.from(container.querySelectorAll('button')).some(b => b.textContent === 'retry')).toBe(false);
+
+    const startNew = container.querySelector('[data-testid="market-deposit-start-new"]') as HTMLButtonElement;
+    expect(startNew).not.toBeNull();
+    expect(container.querySelector('[data-testid="near-intents-start-new-send"]')).toBeNull();
+    navigateMock.mockClear();
+    act(() => {
+      startNew.click();
+    });
+    expect(navigateMock).toHaveBeenCalledWith('/predictions/deposit');
+    act(() => root.unmount());
+  });
+
+  it('renders bridge failure without duplicate ErrorDetails and renders refunded with ErrorDetails + Start a new deposit', async () => {
+    const md = marketDeposit('perps', 'usdcx-cctp', '/perps');
+    mockRowState = { row: marketTx(ITransactionStatus.Completed, {}, md), loaded: true };
+    mockMarketDepositTrackingOverride = {
+      marketDeposit: md,
+      transfer: { status: 'failed', errorMessage: 'Relay reverted on Arbitrum' },
+      transferLoaded: true,
+      balanceSynced: false
+    };
+
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(<GeneratingTransactionPage txId="tx-1" />);
+    });
+
+    expect(container.textContent).toContain('marketDepositFailedTitle');
+    expect(container.textContent).not.toContain('showFullError');
+    const visibleErrorParagraphs = Array.from(container.querySelectorAll('p')).filter(
+      p => !p.closest('.sr-only') && p.textContent?.includes('Relay reverted on Arbitrum')
+    );
+    expect(visibleErrorParagraphs).toHaveLength(1);
+    expect(container.querySelector('[data-testid="market-deposit-start-new"]')).not.toBeNull();
+
+    // Refunded shows nearIntentsSendRefundedTitle and preserves technical ErrorDetails toggle
+    mockMarketDepositTrackingOverride = {
+      marketDeposit: md,
+      transfer: { status: 'refunded', errorMessage: 'Slippage exceeded on destination' },
+      transferLoaded: true,
+      balanceSynced: false
+    };
+    await act(async () => {
+      root.render(<GeneratingTransactionPage txId="tx-1" />);
+    });
+    expect(container.textContent).toContain('nearIntentsSendRefundedTitle');
+    expect(container.textContent).toContain('nearIntentsSendRefundedDescription');
+    expect(container.textContent).toContain('showFullError');
+    act(() => root.unmount());
+  });
+
+  it('completes restored market deposit rows once balanceSynced is true and keeps waiting while false', async () => {
+    jest.useFakeTimers();
+    const md = marketDeposit('predictions', 'usdcx-cctp', '/predictions');
+    mockRowState = { row: marketTx(ITransactionStatus.Completed, {}, md), loaded: true };
+    mockMarketDepositTrackingOverride = {
+      marketDeposit: md,
+      transfer: { status: 'restored', expectedNetUsd: '49.50' },
+      transferLoaded: true,
+      balanceSynced: false
+    };
+
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(<GeneratingTransactionPage txId="tx-1" />);
+    });
+    act(() => jest.advanceTimersByTime(3_000));
+    expect(container.querySelector('[data-testid="market-deposit-success"]')).toBeNull();
+
+    mockMarketDepositTrackingOverride = {
+      marketDeposit: md,
+      transfer: { status: 'restored', expectedNetUsd: '49.50' },
+      transferLoaded: true,
+      balanceSynced: true
+    };
+    await act(async () => {
+      root.render(<GeneratingTransactionPage txId="tx-1" />);
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(2_000);
+    });
+    expect(container.querySelector('[data-testid="market-deposit-success"]')).not.toBeNull();
+    act(() => root.unmount());
+  });
+
+  it('does not block a completed market deposit indefinitely on balanceSynced when viewing another active account', async () => {
+    jest.useFakeTimers();
+    const prevStatus = mockWalletStoreState.status;
+    const prevCurrentAccount = mockWalletStoreState.currentAccount;
+    const prevAccounts = mockWalletStoreState.accounts;
+    mockWalletStoreState.status = WalletStatus.Ready;
+    mockWalletStoreState.currentAccount = { publicKey: 'acc-2', type: WalletType.Guardian } as {
+      publicKey: string;
+      type: WalletType;
+    };
+    mockWalletStoreState.accounts = [
+      { publicKey: 'acc-1', type: WalletType.Guardian },
+      { publicKey: 'acc-2', type: WalletType.Guardian }
+    ];
+    try {
+      const md = marketDeposit('perps', 'usdcx-cctp', '/perps');
+      mockRowState = {
+        row: { ...marketTx(ITransactionStatus.Completed, {}, md), accountId: 'acc-1' },
+        loaded: true
+      };
+      mockMarketDepositTrackingOverride = {
+        marketDeposit: md,
+        transfer: { status: 'completed', expectedNetUsd: '49.50' },
+        transferLoaded: true,
+        balanceSynced: false
+      };
+
+      const container = document.createElement('div');
+      const root = createRoot(container);
+      await act(async () => {
+        root.render(<GeneratingTransactionPage txId="tx-1" />);
+      });
+      await act(async () => {
+        jest.advanceTimersByTime(2_000);
+      });
+      expect(container.querySelector('[data-testid="market-deposit-success"]')).not.toBeNull();
+      act(() => root.unmount());
+    } finally {
+      mockWalletStoreState.status = prevStatus;
+      mockWalletStoreState.currentAccount = prevCurrentAccount;
+      mockWalletStoreState.accounts = prevAccounts;
+      jest.useRealTimers();
+    }
+  });
 });

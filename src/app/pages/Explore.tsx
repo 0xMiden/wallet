@@ -9,7 +9,6 @@ import useNativeFeeFaucetId from 'app/hooks/useNativeFeeFaucetId';
 import { useClaimFloorBaseFee } from 'app/hooks/useVerificationBaseFee';
 import { Icon, IconName } from 'app/icons/v2';
 import { takeHomeReveal } from 'app/pages/home-reveal';
-import { ArcadeBanner } from 'app/templates/ArcadeBanner';
 import Balance from 'app/templates/Balance';
 import { HomeMoveActions } from 'app/templates/HomeMoveActions';
 import HomePrompts from 'app/templates/HomePrompts';
@@ -21,6 +20,8 @@ import { AccountsDrawer, AssetListItemSkeleton, BalanceCard, ErrorLine, TextActi
 import { TokenAmount } from 'components/ui/TokenAmount';
 import { playHomeReveal, springs, useMotion, usePreset } from 'lib/animation';
 import { SIDEBAR_HOME_PORT, SIDEBAR_HOME_REFRESH, sidebarVaultKey } from 'lib/extension/sidebar-home-cache';
+import type { SidebarHomeStrips } from 'lib/extension/sidebar-home-cache';
+import { resolveSidebarPerpsStrip, resolveSidebarPredictionsStrip } from 'lib/extension/sidebar-home-strips';
 import { captureSidebarVisual } from 'lib/extension/sidebar-home-visual';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { getNumberSymbols } from 'lib/i18n/core';
@@ -43,12 +44,20 @@ import { useOwnedMidenName } from 'lib/miden/name/registrations';
 import { marketLookupPending, priceSymbolFor, quoteMayArrive, tokenQuote } from 'lib/miden/swap/tokens';
 import { ClaimFeeRefusedError } from 'lib/miden/transaction/claim-fee';
 import { chunkAutoConsumeBatch } from 'lib/miden/transaction/constants';
-import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
+import {
+  getEffectiveNetworkName,
+  getEffectiveRpcUrl,
+  subscribeEffectiveEndpoints
+} from 'lib/miden-chain/effective-endpoints';
 import { hapticLight } from 'lib/mobile/haptics';
 import { clearNoteReceivedNotification } from 'lib/mobile/native-notifications';
+import { usePerpsStore } from 'lib/perps/store';
 import { isExtension, isMobile } from 'lib/platform';
+import { usePredictionsStore } from 'lib/predictions/store';
 import type { TokenPrices } from 'lib/prices';
 import { selectDisplayQuotes, useCachedDisplayQuotes } from 'lib/prices/display-cache';
+import { resolvePredictionsAvailability } from 'lib/remote-config/availability';
+import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { midenTokenLabel } from 'lib/remote-config/token-labels';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { useHideDustTokens } from 'lib/settings/dust';
@@ -57,6 +66,12 @@ import { WalletAccount } from 'lib/shared/types';
 import { isWalletReadyNow, useWalletStore } from 'lib/store';
 import type { PendingNoteValue } from 'lib/wallet-prompts';
 import { navigate } from 'lib/woozie';
+import { PendingDepositHomeRow } from 'screens/deposit-flow/PendingDepositHomeRow';
+import { HomeWatchlistStrip } from 'screens/markets/HomeWatchlistStrip';
+import { PerpsHomeStrip } from 'screens/perps/PerpsHomeStrip';
+import { PredictionsHomeStrip } from 'screens/predictions/PredictionsHomeStrip';
+import { RedPacketsHomeStrip } from 'screens/red-packets/RedPacketsHomeStrip';
+import { RewardsHomeStrip } from 'screens/rewards/RewardsHomeStrip';
 import { isHexAddress } from 'utils/miden';
 import { truncateAddress } from 'utils/string';
 
@@ -66,6 +81,10 @@ const PULL_TO_REFRESH_ARROW = '↓';
 const MAX_PULL_DISTANCE = 104;
 const REFRESH_INDICATOR_DISTANCE = 56;
 const SIDEBAR_CAPTURE_QUIET_MS = 100;
+const SIDEBAR_RECONNECT_BASE_MS = 250;
+const SIDEBAR_RECONNECT_MAX_MS = 5000;
+const SIDEBAR_RECONNECT_STABLE_MS = 1000;
+const SIDEBAR_RECONNECT_MAX_ATTEMPTS = 6;
 
 interface PullGesture {
   startX: number;
@@ -471,10 +490,69 @@ function SidebarHomePublisher({
     const view = root?.querySelector('[data-sidebar-home-view]');
     if (!root || !view) return;
 
-    const port = chrome.runtime.connect({ name: SIDEBAR_HOME_PORT });
+    let disposed = false;
+    let activePort: chrome.runtime.Port | null = null;
     let published = false;
+    let frame = 0;
+    let captureTimer: number | undefined;
+    let reconnectTimer: number | undefined;
+    let stabilityTimer: number | undefined;
+    let reconnectDelayMs = SIDEBAR_RECONNECT_BASE_MS;
+    let reconnectAttempts = 0;
+
+    const resetBackoff = () => {
+      reconnectDelayMs = SIDEBAR_RECONNECT_BASE_MS;
+      reconnectAttempts = 0;
+      clearTimeout(stabilityTimer);
+      stabilityTimer = undefined;
+    };
+
+    const stopPending = () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(captureTimer);
+      captureTimer = undefined;
+      clearTimeout(stabilityTimer);
+      stabilityTimer = undefined;
+    };
+
+    const disconnectPort = (port: chrome.runtime.Port) => {
+      try {
+        port.disconnect?.();
+      } catch {
+        // Ignore already-closed ports.
+      }
+    };
+
+    const scheduleReconnect = () => {
+      if (
+        disposed ||
+        reconnectTimer !== undefined ||
+        reconnectAttempts >= SIDEBAR_RECONNECT_MAX_ATTEMPTS ||
+        !chrome.runtime?.id
+      ) {
+        return;
+      }
+      reconnectAttempts += 1;
+      const delay = reconnectDelayMs;
+      reconnectDelayMs = Math.min(reconnectDelayMs * 2, SIDEBAR_RECONNECT_MAX_MS);
+      reconnectTimer = window.setTimeout(() => {
+        reconnectTimer = undefined;
+        connect();
+      }, delay);
+    };
+
+    const handleDisconnect = (port: chrome.runtime.Port, closePort: boolean) => {
+      if (activePort !== port) return;
+      activePort = null;
+      published = false;
+      stopPending();
+      if (closePort) disconnectPort(port);
+      if (!disposed) scheduleReconnect();
+    };
+
     const publish = () => {
-      if (!view.isConnected || !view.hasAttribute('data-sidebar-home-view')) return;
+      const port = activePort;
+      if (disposed || !port || !view.isConnected || !view.hasAttribute('data-sidebar-home-view')) return;
       const layers = view.querySelectorAll('[data-page-layer]');
       const layer = layers[0];
       if (
@@ -482,26 +560,96 @@ function SidebarHomePublisher({
         layer?.getAttribute('data-page-layer') !== '/' ||
         layer.getAttribute('aria-hidden') === 'true' ||
         layer.hasAttribute('inert') ||
-        !layer.querySelector('[data-sidebar-home-prompts-ready]')
+        !layer.querySelector('[data-sidebar-home-prompts-ready]') ||
+        layer.querySelector('[data-sidebar-home-card-pending]')
       ) {
         return;
       }
       const visual = captureSidebarVisual(view, chrome.runtime.getURL(''));
       if (visual) {
-        port.postMessage({ accountId, visual, vaultKey, visibilityKey });
-        published = true;
+        const networkName = getEffectiveNetworkName();
+        const perpsState = typeof usePerpsStore?.getState === 'function' ? usePerpsStore.getState() : undefined;
+        const predState =
+          typeof usePredictionsStore?.getState === 'function' ? usePredictionsStore.getState() : undefined;
+        const { summary: perpsStrip } = resolveSidebarPerpsStrip(perpsState, accountId, networkName, {
+          requireSnapshots: true
+        });
+        const { summary: predStrip } = resolveSidebarPredictionsStrip(
+          predState,
+          accountId,
+          networkName,
+          () =>
+            resolvePredictionsAvailability(getBridgeConfigSnapshot(), {
+              hasAnyExposure: true,
+              exposureChecking: Boolean(predState?.exposureChecking),
+              accountMismatch: false,
+              apiUrlMismatch: false
+            }).closeOnly,
+          { requireSnapshots: true }
+        );
+        const strips: SidebarHomeStrips | undefined =
+          perpsStrip || predStrip
+            ? {
+                ...(perpsStrip ? { perps: perpsStrip } : {}),
+                ...(predStrip ? { predictions: predStrip } : {})
+              }
+            : undefined;
+        try {
+          port.postMessage({ accountId, visual, vaultKey, visibilityKey, ...(strips ? { strips } : {}) });
+          published = true;
+        } catch {
+          handleDisconnect(port, true);
+        }
       }
     };
-    let frame = requestAnimationFrame(publish);
-    let captureTimer: number | undefined;
+
     const schedulePublish = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(publish);
     };
-    port.onMessage.addListener(message => {
-      if (message === SIDEBAR_HOME_REFRESH) schedulePublish();
-    });
+
+    const connect = () => {
+      if (disposed || !chrome.runtime?.id) return;
+      clearTimeout(reconnectTimer);
+      reconnectTimer = undefined;
+      if (activePort) {
+        const prevPort = activePort;
+        activePort = null;
+        published = false;
+        stopPending();
+        disconnectPort(prevPort);
+      }
+      let port: chrome.runtime.Port;
+      try {
+        port = chrome.runtime.connect({ name: SIDEBAR_HOME_PORT });
+      } catch {
+        scheduleReconnect();
+        return;
+      }
+      activePort = port;
+      published = false;
+      clearTimeout(stabilityTimer);
+      stabilityTimer = window.setTimeout(() => {
+        stabilityTimer = undefined;
+        reconnectDelayMs = SIDEBAR_RECONNECT_BASE_MS;
+        reconnectAttempts = 0;
+      }, SIDEBAR_RECONNECT_STABLE_MS);
+      port.onMessage.addListener(message => {
+        if (disposed || activePort !== port) return;
+        if (message === SIDEBAR_HOME_REFRESH) {
+          resetBackoff();
+          schedulePublish();
+        }
+      });
+      port.onDisconnect.addListener(() => {
+        void chrome.runtime.lastError;
+        handleDisconnect(port, false);
+      });
+      schedulePublish();
+    };
+
     const observer = new MutationObserver(() => {
+      if (disposed || !activePort) return;
       if (!published) {
         schedulePublish();
         return;
@@ -516,18 +664,28 @@ function SidebarHomePublisher({
       attributeFilter: ['data-sidebar-home-view', 'aria-hidden', 'inert']
     });
     observer.observe(root, { attributeFilter: ['hidden'] });
-    const stopPublishing = () => {
-      observer.disconnect();
-      cancelAnimationFrame(frame);
-      clearTimeout(captureTimer);
-    };
-    port.onDisconnect.addListener(() => {
-      void chrome.runtime.lastError;
-      stopPublishing();
-    });
+
+    const unsubscribeEndpoints =
+      typeof subscribeEffectiveEndpoints === 'function'
+        ? subscribeEffectiveEndpoints(() => {
+            if (disposed) return;
+            resetBackoff();
+            connect();
+          })
+        : undefined;
+
+    connect();
+
     return () => {
-      stopPublishing();
-      port.disconnect();
+      disposed = true;
+      unsubscribeEndpoints?.();
+      observer.disconnect();
+      clearTimeout(reconnectTimer);
+      reconnectTimer = undefined;
+      stopPending();
+      const prevPort = activePort;
+      activePort = null;
+      if (prevPort) disconnectPort(prevPort);
     };
   }, [accountId, vaultKey, visibilityKey]);
 
@@ -654,6 +812,13 @@ const HomeOverview: FC<HomeOverviewProps> = ({
       <div data-home-reveal="" className="empty:hidden">
         <HomeMoveActions />
       </div>
+      <RedPacketsHomeStrip reveal={reveal} />
+      <RewardsHomeStrip reveal={reveal} />
+
+      {/* A deposit the user left, under the Deposit and Withdraw tiles (mock-up `.pend`). */}
+      <PendingDepositHomeRow accountPublicKey={address} />
+      <PerpsHomeStrip reveal={reveal} />
+      <PredictionsHomeStrip reveal={reveal} />
 
       <AccountsDrawer open={accountsOpen} onOpenChange={setAccountsOpen} />
 
@@ -665,10 +830,6 @@ const HomeOverview: FC<HomeOverviewProps> = ({
         fundingNotes={fundingNotes}
         tokenPrices={tokenPrices}
       />
-
-      <div data-home-reveal="" className="empty:hidden">
-        <ArcadeBanner />
-      </div>
 
       <div data-home-reveal="" className="-mb-1.5 flex items-center justify-between pt-2">
         <span id={assetsHeadingId} className="font-heading text-2xl font-extrabold text-text-primary-token">
@@ -714,6 +875,7 @@ const HomeOverview: FC<HomeOverviewProps> = ({
           assetListRef={assetListRef}
         />
       )}
+      <HomeWatchlistStrip reveal={reveal} />
       <WalletPostQuantumBadge account={account} />
     </>
   );

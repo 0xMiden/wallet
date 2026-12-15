@@ -177,3 +177,19 @@ it('sits on the shared sub-page frame: the CTA is pinned outside the scrolling b
   expect(cta.closest('[data-slot="footer"]')).not.toBeNull();
   expect(cta.closest('[data-slot="body"]')).toBeNull();
 });
+
+it('keeps the New contact CTA hidden while focus moves inside SearchInput and restores it on blur outside', () => {
+  render(<AddressBook />);
+  const input = screen.getByTestId('address-book-search');
+  fireEvent.change(input, { target: { value: 'ali' } });
+  const clear = screen.getByRole('button', { name: 'clear' });
+
+  fireEvent.focus(input);
+  expect(screen.queryByTestId('address-book-new-contact')).not.toBeInTheDocument();
+
+  fireEvent.blur(input, { relatedTarget: clear });
+  expect(screen.queryByTestId('address-book-new-contact')).not.toBeInTheDocument();
+
+  fireEvent.blur(clear, { relatedTarget: null });
+  expect(screen.getByTestId('address-book-new-contact')).toBeInTheDocument();
+});

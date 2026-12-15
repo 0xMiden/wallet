@@ -117,7 +117,10 @@ describe('E2E USDCx Bridge-IN (live) workflow', () => {
     const conditionOf = (steps: string, name: string) => {
       const step = steps.split(/\n(?= {6}- )/).find(block => block.startsWith(`      - name: ${name}\n`));
       const condition = /^ {8}if: (.*(?:\n {10}.*)*)$/m.exec(step ?? '')?.[1] ?? '';
-      return condition.replace(/^>-\s*/, '').replace(/\s+/g, ' ').trim();
+      return condition
+        .replace(/^>-\s*/, '')
+        .replace(/\s+/g, ' ')
+        .trim();
     };
     const unpatched =
       "steps.inject-web-sdk.outputs.patched == 'false' && steps.inject-guardian.outputs.patched == 'false'";
@@ -198,5 +201,32 @@ describe('E2E USDCx Bridge-IN (live) workflow', () => {
       `\n          name: usdcx-live-executor-e2e-\${{ matrix.source }}-\${{ github.run_id }}\n`
     );
     expect(workflow).not.toMatch(/--retries/);
+  });
+
+  it('scopes ci-funds-snapshot steps to Arc Testnet in mobile-usdcx-live and per-leg chains in executor', () => {
+    const stepNamed = (job: string, name: string) => {
+      const found = stepsOf(job)
+        .split(/\n(?= {6}- )/)
+        .filter(step => step.split('\n').some(line => line.trim().replace(/^- /, '') === `name: ${name}`));
+      expect(found).toHaveLength(1);
+      return found[0]!;
+    };
+    for (const [name, phase] of [
+      ['Record the CI funds at the start', 'start'],
+      ['Record the CI funds at the end', 'end']
+    ] as const) {
+      const arcStep = stepNamed(ARC_JOB, name);
+      expect(arcStep).toContain('uses: ./.github/actions/ci-funds-snapshot');
+      expect(arcStep).toContain(`\n          phase: ${phase}\n`);
+      expect(arcStep).toContain(`\n          chains: '5042002'\n`);
+
+      const execStep = stepNamed(EXECUTOR_JOB, name);
+      expect(execStep).toContain('uses: ./.github/actions/ci-funds-snapshot');
+      expect(execStep).toContain(`\n          phase: ${phase}\n`);
+      expect(execStep).toContain(
+        `\n          chains: \${{ matrix.source == 'base-sepolia' && '84532' || matrix.source == 'arbitrum-sepolia' && '421614' || matrix.source == 'sepolia' && '11155111' || '' }}\n`
+      );
+      expect(execStep).toContain(`\n          label: \${{ matrix.source }}\n`);
+    }
   });
 });

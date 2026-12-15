@@ -20,6 +20,11 @@ export interface RelayAccountTarget {
   address: Address | null | undefined;
   /** The tokens to read balances of (1 to 16); the zero address is the native coin. */
   tokens?: readonly Address[];
+  /**
+   * A name for the reads of one use, for example the id of a pending deposit. Reads with different scopes share no
+   * answer: a new scope starts with no account, never with the last answer that another scope read for the address.
+   */
+  scope?: string;
 }
 
 export interface RelayAccountState {
@@ -36,14 +41,14 @@ export interface RelayAccountState {
  * It reads every 10 seconds while the page is on screen and the relay is on for the chain. Off screen the SWR key is
  * null (never `isPaused`, see `usePageActive`), so nothing is read. Each answer must pass `assertRelayAccountMatches`.
  */
-export function useRelayAccount({ chainId, address, tokens = [] }: RelayAccountTarget): RelayAccountState {
+export function useRelayAccount({ chainId, address, tokens = [], scope = '' }: RelayAccountTarget): RelayAccountState {
   const pageActive = usePageActive();
   const snapshot = useBridgeConfigSnapshot({ load: false });
   const chain = typeof chainId === 'number' ? selectRelayChain(snapshot, chainId) : null;
   const target = pageActive && chain !== null && address ? { chain, address } : null;
   const tokenKey = tokens.map(token => token.toLowerCase()).join(',');
   const { data, error, isLoading, mutate } = useSWR(
-    target ? ['relay-account', target.chain.chainId, target.address.toLowerCase(), tokenKey] : null,
+    target ? ['relay-account', target.chain.chainId, target.address.toLowerCase(), tokenKey, scope] : null,
     target ? () => readRelayAccount(target.chain, target.address, tokens) : null,
     { refreshInterval: RELAY_ACCOUNT_REFRESH_MS, revalidateOnFocus: false }
   );

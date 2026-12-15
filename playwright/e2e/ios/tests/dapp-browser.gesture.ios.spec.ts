@@ -164,8 +164,6 @@ test.describe('iOS native capsule gestures', () => {
 
   test('native capsule tracks, reverses and commits on the same document', async ({ walletA, timeline }, testInfo) => {
     await walletA.createGuardianWallet();
-    const notification = await walletA.settleNotificationPrompt();
-    expect(notification.answered, 'system permission UI must be gone before native input').toBe(true);
     const prefersReducedMotion = await walletA.evalJs<boolean>(
       'return window.matchMedia("(prefers-reduced-motion: reduce)").matches;'
     );

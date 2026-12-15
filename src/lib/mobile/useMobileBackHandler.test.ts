@@ -51,6 +51,18 @@ describe('useMobileBackHandler', () => {
     expect(mockRegisterMobileBackHandler).toHaveBeenCalledWith(handler, { overlay: true });
   });
 
+  it('forwards explicit tier options to registerMobileBackHandler', () => {
+    mockIsMobile.mockReturnValue(true);
+    const fallback = jest.fn(() => true);
+    const root = jest.fn(() => true);
+
+    renderHook(() => useMobileBackHandler(fallback, [], { tier: 'pageFallback' }));
+    expect(mockRegisterMobileBackHandler).toHaveBeenCalledWith(fallback, { overlay: false, tier: 'pageFallback' });
+
+    renderHook(() => useMobileBackHandler(root, [], { tier: 'root' }));
+    expect(mockRegisterMobileBackHandler).toHaveBeenCalledWith(root, { overlay: false, tier: 'root' });
+  });
+
   it('unregisters handler on unmount', () => {
     mockIsMobile.mockReturnValue(true);
     const unregister = jest.fn();
@@ -93,6 +105,30 @@ describe('useMobileBackHandler', () => {
     rerender({ dep: 1 });
 
     expect(mockRegisterMobileBackHandler).toHaveBeenCalledTimes(1);
+  });
+
+  it('re-registers handler when tier or overlay option changes', () => {
+    mockIsMobile.mockReturnValue(true);
+    const unregister1 = jest.fn();
+    const unregister2 = jest.fn();
+    mockRegisterMobileBackHandler.mockReturnValueOnce(unregister1).mockReturnValueOnce(unregister2);
+    const handler = jest.fn(() => true);
+
+    const { rerender } = renderHook(
+      ({ options }: { options?: { overlay?: boolean; tier?: 'page' | 'pageFallback' | 'root' } }) =>
+        useMobileBackHandler(handler, [], options),
+      { initialProps: { options: { tier: 'page' } as { overlay?: boolean; tier?: 'page' | 'pageFallback' | 'root' } } }
+    );
+
+    expect(mockRegisterMobileBackHandler).toHaveBeenLastCalledWith(handler, { overlay: false, tier: 'page' });
+
+    rerender({ options: { tier: 'pageFallback' } });
+    expect(unregister1).toHaveBeenCalledTimes(1);
+    expect(mockRegisterMobileBackHandler).toHaveBeenLastCalledWith(handler, { overlay: false, tier: 'pageFallback' });
+
+    rerender({ options: { overlay: true, tier: 'pageFallback' } });
+    expect(unregister2).toHaveBeenCalledTimes(1);
+    expect(mockRegisterMobileBackHandler).toHaveBeenLastCalledWith(handler, { overlay: true, tier: 'pageFallback' });
   });
 });
 

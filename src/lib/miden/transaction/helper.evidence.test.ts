@@ -75,6 +75,29 @@ describe('recordSubmitCrossing (#1081)', () => {
     await recordSubmitCrossing('tx-1', undefined, { attemptId: 'a1', fromExecute: true });
     expect((await read())?.submitEvidence?.[0]?.fromExecute).toBe(true);
   });
+
+  // A private order reaches the solver only from these bytes, so the crossing writes them before the submit.
+  it("writes a swap's order note onto the row in the crossing's write, never into the evidence entry", async () => {
+    await Repo.transactions.put(
+      generating({ type: 'swap', extraInputs: { requestedFaucetId: 'wanted', requestedAmount: 20n } })
+    );
+    await recordSubmitCrossing('tx-1', { refBlock: 10, orderNoteB64: 'AQID' }, attempt);
+    const row = await read();
+    expect(row?.extraInputs?.orderNoteBytes).toEqual(new Uint8Array([1, 2, 3]));
+    expect(row?.extraInputs?.requestedFaucetId).toBe('wanted');
+    expect(row?.submitEvidence?.[0]).not.toHaveProperty('orderNoteB64');
+    expect(row?.submitEvidence?.[0]?.refBlock).toBe(10);
+  });
+
+  it('writes no order note for a row that is not a swap or a crossing of another attempt', async () => {
+    await Repo.transactions.put(generating({ type: 'send' }));
+    await recordSubmitCrossing('tx-1', { orderNoteB64: 'AQID' }, attempt);
+    expect((await read())?.extraInputs?.orderNoteBytes).toBeUndefined();
+
+    await Repo.transactions.put(generating({ type: 'swap', attemptId: 'a2', extraInputs: {} }));
+    await recordSubmitCrossing('tx-1', { orderNoteB64: 'AQID' }, attempt);
+    expect((await read())?.extraInputs?.orderNoteBytes).toBeUndefined();
+  });
 });
 
 describe('updateTransactionStatus keeps the live evidence (#1081)', () => {
@@ -92,6 +115,52 @@ describe('updateTransactionStatus keeps the live evidence (#1081)', () => {
       expect.objectContaining({ attemptId: 'a1', transactionId: hex(1) })
     ]);
     expect(row?.neverCommittedAt).toBe(5);
+  });
+
+  // A single-key swap completes with the pick-time row. Its order note bytes come only from the crossing, so the
+  // completion must keep them: without them the order is never posted to the solver.
+  const swapExtra = { requestedFaucetId: 'wanted', requestedAmount: 20n };
+
+  it('a swap completion that forwards the pick-time row keeps the order note bytes the crossing wrote', async () => {
+    const picked = generating({ type: 'swap', extraInputs: swapExtra });
+    await Repo.transactions.put(picked);
+    await recordSubmitCrossing('tx-1', { orderNoteB64: 'AQID' }, attempt);
+    await updateTransactionStatus('tx-1', ITransactionStatus.Completed, {
+      ...picked,
+      extraInputs: { ...swapExtra, orderId: '42' },
+      displayMessage: 'Swapped'
+    });
+    const row = await read();
+    expect(row?.extraInputs?.orderNoteBytes).toEqual(new Uint8Array([1, 2, 3]));
+    expect(row?.extraInputs?.orderId).toBe('42');
+    expect(row?.extraInputs?.requestedFaucetId).toBe('wanted');
+  });
+
+  it('keeps the stored bytes when the completion forwards no extra inputs', async () => {
+    const picked = generating({ type: 'swap', extraInputs: swapExtra });
+    await Repo.transactions.put(picked);
+    await recordSubmitCrossing('tx-1', { orderNoteB64: 'AQID' }, attempt);
+    await updateTransactionStatus('tx-1', ITransactionStatus.Completed, {
+      ...picked,
+      extraInputs: undefined,
+      displayMessage: 'Swapped'
+    });
+    expect((await read())?.extraInputs?.orderNoteBytes).toEqual(new Uint8Array([1, 2, 3]));
+  });
+
+  it("keeps the stored bytes over an older attempt's bytes on the pick-time row", async () => {
+    const picked = generating({ type: 'swap', extraInputs: { ...swapExtra, orderNoteBytes: new Uint8Array([9]) } });
+    await Repo.transactions.put(picked);
+    await recordSubmitCrossing('tx-1', { orderNoteB64: 'AQID' }, attempt);
+    await updateTransactionStatus('tx-1', ITransactionStatus.Completed, { ...picked, displayMessage: 'Swapped' });
+    expect((await read())?.extraInputs?.orderNoteBytes).toEqual(new Uint8Array([1, 2, 3]));
+  });
+
+  it('adds no order note bytes when the stored row has none', async () => {
+    const picked = generating({ type: 'swap', extraInputs: swapExtra });
+    await Repo.transactions.put(picked);
+    await updateTransactionStatus('tx-1', ITransactionStatus.Completed, { ...picked, displayMessage: 'Swapped' });
+    expect((await read())?.extraInputs).not.toHaveProperty('orderNoteBytes');
   });
 });
 

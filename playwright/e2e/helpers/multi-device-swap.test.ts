@@ -281,13 +281,13 @@ describe('pendingListRendered', () => {
   const url = 'chrome-extension://id/fullpage.html#/history?filter=pending';
 
   it('takes a list that still fetches for no sample, even when its header shows', () => {
-    expect(pendingListRendered({ url, viewButtons: 1, loadingBars: 1 })).toBe(false);
-    expect(pendingListRendered({ url, viewButtons: 1, loadingBars: 0 })).toBe(true);
+    expect(pendingListRendered({ url, headerControls: 1, loadingBars: 1 })).toBe(false);
+    expect(pendingListRendered({ url, headerControls: 1, loadingBars: 0 })).toBe(true);
   });
 
   it('needs the Pending filter and the header', () => {
     const noFilter = 'chrome-extension://id/fullpage.html#/history';
-    expect(pendingListRendered({ url: noFilter, viewButtons: 1, loadingBars: 0 })).toBe(false);
-    expect(pendingListRendered({ url, viewButtons: 0, loadingBars: 0 })).toBe(false);
+    expect(pendingListRendered({ url: noFilter, headerControls: 1, loadingBars: 0 })).toBe(false);
+    expect(pendingListRendered({ url, headerControls: 0, loadingBars: 0 })).toBe(false);
   });
 });

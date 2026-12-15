@@ -657,6 +657,29 @@ describe('transactions utilities', () => {
       );
     });
 
+    it('keeps the note type only on a private order row', async () => {
+      await initiateSwapTransaction(
+        'account-a',
+        'faucet-a',
+        10n,
+        'faucet-b',
+        5n,
+        undefined,
+        120,
+        true,
+        5,
+        undefined,
+        NoteTypeEnum.Private
+      );
+      await initiateSwapTransaction('account-a', 'faucet-a', 10n, 'faucet-b', 5n);
+
+      const privateRow = mockQueueOutgoingTransaction.mock.calls[0]?.[0];
+      const publicRow = mockQueueOutgoingTransaction.mock.calls[1]?.[0];
+      expect(privateRow).toEqual(expect.objectContaining({ type: 'swap', noteType: NoteTypeEnum.Private }));
+      expect(publicRow?.noteType).toBeUndefined();
+      expect(privateRow?.extraInputs).not.toHaveProperty('solverPost');
+    });
+
     it('does not queue a swap when the SDK vault fell below its reviewed pay amount', async () => {
       jest.mocked(assertSwapVaultBalance).mockRejectedValueOnce(new Error('amountMustBeLessThanBalance'));
       await expect(initiateSwapTransaction('account-a', 'faucet-a', 10n, 'faucet-b', 5n)).rejects.toThrow(
@@ -942,6 +965,82 @@ describe('transactions utilities', () => {
         expect(mockQueueOutgoingTransaction).not.toHaveBeenCalled();
       }
     );
+
+    it('rejects an aborted Earn deposit before queue insertion and forwards commitGuards to queueOutgoingTransaction', async () => {
+      const preAborted = new AbortController();
+      preAborted.abort();
+      await expect(
+        initiateEarnDepositTransaction(
+          'account-a',
+          10n,
+          '0xrecipient',
+          'market-a',
+          'faucet-a',
+          { recipientId: 'account-b', noteType: NoteTypeEnum.Public, recallBlocks: 10 },
+          true,
+          new Uint8Array([1, 2, 3]),
+          '0xbuilt',
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          { signal: preAborted.signal }
+        )
+      ).rejects.toMatchObject({ name: 'AbortError' });
+      expect(mockQueueOutgoingTransaction).not.toHaveBeenCalled();
+
+      const liveController = new AbortController();
+      const onRowCommitting = jest.fn();
+      const beforeCommit = jest.fn();
+      const commitGuards = {
+        signal: liveController.signal,
+        onRowCommitting,
+        beforeCommit
+      };
+      await initiateEarnDepositTransaction(
+        'account-a',
+        10n,
+        '0xrecipient',
+        'market-a',
+        'faucet-a',
+        { recipientId: 'account-b', noteType: NoteTypeEnum.Public, recallBlocks: 10 },
+        true,
+        new Uint8Array([1, 2, 3]),
+        '0xbuilt',
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        commitGuards
+      );
+      const lastCall = mockQueueOutgoingTransaction.mock.calls.at(-1);
+      expect(lastCall?.[4]).toBeUndefined();
+      expect(lastCall?.[5]).toEqual({
+        signal: liveController.signal,
+        beforeCommit,
+        onRowCommitting
+      });
+
+      mockQueueOutgoingTransaction.mockRejectedValueOnce(new Error('commit failed'));
+      await expect(
+        initiateEarnDepositTransaction(
+          'account-a',
+          10n,
+          '0xrecipient',
+          'market-a',
+          'faucet-a',
+          { recipientId: 'account-b', noteType: NoteTypeEnum.Public, recallBlocks: 10 },
+          true,
+          new Uint8Array([1, 2, 3]),
+          '0xbuilt',
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          { signal: liveController.signal }
+        )
+      ).rejects.toThrow('commit failed');
+    });
   });
 
   // The consume dedup reads the account's note-holding rows (`getNoteHoldingTransactions`) before its per-note

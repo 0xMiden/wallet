@@ -14,7 +14,7 @@ import { ACCENT_CLASSES } from 'components/flow/accent';
 import type { FlowPresentation } from 'components/flow/FlowPresentation';
 import { NetworkChip } from 'components/NetworkChip';
 import { QRCode, type QRCodeHandle, type QRPalette } from 'components/QRCode';
-import { Card } from 'components/ui/Card';
+import { CardButton } from 'components/ui/Card';
 import { CopyButton } from 'components/ui/CopyButton';
 import { IconCircle } from 'components/ui/FactRow';
 import { Notice } from 'components/ui/Notice';
@@ -87,7 +87,7 @@ interface ReceiveActionTileProps {
   'data-testid'?: string;
 }
 
-/** One of the Receive actions: an outlined tile, the glyph in the Receive tint centred over the label and its caption. */
+/** One of the Receive actions: a chunky tile on its edge, the glyph in the Receive tint centred over the label and its caption. */
 const ReceiveActionTile: React.FC<ReceiveActionTileProps> = ({
   buttonRef,
   icon,
@@ -100,37 +100,29 @@ const ReceiveActionTile: React.FC<ReceiveActionTileProps> = ({
 }) => {
   const tone = ACCENT_CLASSES.receive;
   return (
-    <Card
-      asChild
-      surface="outline"
-      pressable
-      className="flex min-w-0 flex-1 flex-col items-center gap-2.5 text-center disabled:cursor-default disabled:opacity-50"
+    <CardButton
+      ref={buttonRef}
+      surface="chunky"
+      padding="tile"
+      disabled={disabled}
+      onClick={onClick}
+      className="flex min-w-0 flex-1 flex-col items-center gap-2.5 text-center"
+      data-testid={dataTestId}
     >
-      <button
-        ref={buttonRef}
-        type="button"
-        disabled={disabled}
-        onClick={() => {
-          hapticLight();
-          onClick();
-        }}
-        data-testid={dataTestId}
-      >
-        <IconCircle size="lg" className={cn(tone.tint, tone.text)}>
-          <Icon name={icon} size={iconSize} />
-        </IconCircle>
-        <span className="flex min-w-0 max-w-full flex-col items-center gap-0.5">
-          <span data-slot="title" className="truncate text-row-title text-ink">
-            {title}
-          </span>
-          {caption !== undefined && (
-            <span data-slot="caption" className="truncate text-caption font-semibold text-muted">
-              {caption}
-            </span>
-          )}
+      <IconCircle size="lg" className={cn(tone.tint, tone.text)}>
+        <Icon name={icon} size={iconSize} />
+      </IconCircle>
+      <span className="flex min-w-0 max-w-full flex-col items-center gap-0.5">
+        <span data-slot="title" className="truncate text-row-title text-ink">
+          {title}
         </span>
-      </button>
-    </Card>
+        {caption !== undefined && (
+          <span data-slot="caption" className="truncate text-caption font-semibold text-muted">
+            {caption}
+          </span>
+        )}
+      </span>
+    </CardButton>
   );
 };
 
@@ -390,7 +382,7 @@ export const AddressTab: React.FC<AddressTabProps> = ({
         </div>
 
         <div className="mt-2 flex shrink-0 flex-col gap-2">
-          <div className="flex gap-2.5" data-testid="receive-actions">
+          <div className="flex gap-3 pb-1.5" data-testid="receive-actions">
             <ReceiveActionTile
               icon={IconName.Share}
               title={t('share')}

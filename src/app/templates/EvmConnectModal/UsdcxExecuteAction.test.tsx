@@ -77,6 +77,23 @@ describe('UsdcxExecuteAction', () => {
     expect(screen.queryByTestId('usdcx-execute-button')).not.toBeInTheDocument();
   });
 
+  it('shows execution in progress while a saved relay job is pending', () => {
+    render(
+      <UsdcxExecuteAction
+        txId="row"
+        sourceChainId={BASE_SEPOLIA}
+        phase="delivering"
+        cctp={{
+          ...LEG,
+          executeRelayJob: { chainId: 5042002, id: `0x${'a'.repeat(64)}`, deadline: 1 }
+        }}
+      />
+    );
+
+    expect(screen.getByRole('status')).toHaveTextContent('usdcxExecuting');
+    expect(screen.queryByTestId('usdcx-execute-button')).not.toBeInTheDocument();
+  });
+
   it('offers the execute once attested and runs it for the row', async () => {
     render(<UsdcxExecuteAction txId="row" sourceChainId={BASE_SEPOLIA} phase="delivering" cctp={LEG} />);
     expect(screen.getByTestId('usdcx-execute-ready')).toHaveTextContent('usdcxExecuteNeeded:Arc Testnet');

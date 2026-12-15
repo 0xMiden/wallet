@@ -11,7 +11,11 @@ jest.mock('lib/miden/activity', () =>
 );
 jest.mock('lib/miden/back/miden-client-proxy', () => ({ midenClientProxy: {} }));
 jest.mock('lib/miden/sdk/miden-client', () => ({}));
-jest.mock('@miden-sdk/miden-sdk/lazy', () => ({ PswapLineageState: {}, InputNoteState: {} }));
+jest.mock('@miden-sdk/miden-sdk/lazy', () => ({
+  PswapLineageState: {},
+  InputNoteState: {},
+  MidenClient: { ready: () => Promise.resolve() }
+}));
 
 let failuresRemaining = 0;
 let failedReads = 0;
@@ -181,4 +185,24 @@ it('cancels an old account retry when the recipient account changes or clears', 
     await new Promise(resolve => setTimeout(resolve, 1100));
   });
   expect(result.current).toEqual([]);
+});
+
+it('retains loaded recent recipients through a transient read failure until retry recovers', async () => {
+  await transactions.add(row());
+  const { result } = renderHook(() => useRecentRecipients(ACCOUNT));
+  await waitFor(() => expect(result.current.map(recipient => recipient.address)).toEqual([RECIPIENT]));
+  const loadedRef = result.current;
+
+  failuresRemaining = 1;
+  await act(async () => {
+    await transactions.add(row({ id: 'second-send', secondaryAccountId: '0x2222', completedAt: 300 }));
+  });
+  await waitFor(() => expect(failedReads).toBe(1));
+  await waitFor(() => expect(console.warn).toHaveBeenCalledTimes(1));
+  expect(result.current).toBe(loadedRef);
+  expect(result.current.map(recipient => recipient.address)).toEqual([RECIPIENT]);
+
+  await waitFor(() => expect(result.current.map(recipient => recipient.address)).toEqual(['0x2222', RECIPIENT]), {
+    timeout: 2500
+  });
 });

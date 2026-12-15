@@ -1,3 +1,5 @@
+import { getMessage } from 'lib/i18n/core';
+import type { IConsumeClaimPacketLink } from 'lib/miden/claim-links/types';
 import { paymentTracking } from 'lib/one-click/testing/payment-tracking';
 import { snapshotPendingRetry } from 'lib/telemetry/ui-producer-diagnostics';
 
@@ -132,6 +134,43 @@ beforeEach(() => {
   jest.clearAllMocks();
   // Default: node can't confirm the tx landed, so requeue proceeds as before.
   mockVerifySendLanded.mockResolvedValue('unknown');
+});
+
+describe('Red Packet retry', () => {
+  const claim: IConsumeClaimPacketLink = {
+    packId: 'recorded-packet',
+    slotIndex: 0,
+    noteId: 'recorded-note',
+    faucetId: 'recorded-faucet',
+    amount: '100',
+    senderAccountId: 'recorded-sender',
+    serialHex: '0x01',
+    digestHex: '0x02',
+    tag: 1,
+    createdAtBlock: 10,
+    reclaimHeight: 200
+  };
+
+  it('keeps a failed recipient claim terminal when Retry cannot restore its secret', async () => {
+    const row = failedRow({ type: 'consume', extraInputs: { claimPacketClaim: claim } });
+    wireRow(row);
+
+    await expect(requeueFailedTransaction(row.id)).rejects.toThrow(getMessage('redPacketsSecretUnavailable'));
+    expect(row.status).toBe(ITransactionStatus.Failed);
+    expect(row.queuedSeq).toBe(1);
+  });
+
+  const reclaim = { ...claim, isReclaim: true };
+  it.each([
+    { format: 'single', extraInputs: { claimPacketClaim: reclaim } },
+    { format: 'batch', extraInputs: { claimPacketReclaimSlots: [reclaim] } }
+  ])('still requeues a failed sender reclaim without a recipient secret ($format)', async ({ extraInputs }) => {
+    const row = failedRow({ type: 'consume', extraInputs });
+    wireRow(row);
+
+    await requeueFailedTransaction(row.id);
+    expect(row.status).toBe(ITransactionStatus.Queued);
+  });
 });
 
 /** Retry on a row that may have submitted: refused first, then requeued on the acknowledgement it names. */
@@ -847,6 +886,27 @@ describe('isRequeueableTransaction', () => {
     const oneClick = paymentTracking({ direction: 'miden-to-evm' });
     for (const status of [ITransactionStatus.Failed, ITransactionStatus.Unconfirmed]) {
       expect(isRequeueableTransaction({ status, type: 'send', extraInputs: { oneClick } })).toBe(false);
+    }
+  });
+
+  it('excludes a market deposit bridged-send row, Failed or Unconfirmed, even on USDCx CCTP', () => {
+    const marketDeposit = {
+      venue: 'perps' as const,
+      transferId: 'perps-cctp-dep-1',
+      burnerIndex: 0,
+      burnerAddress: '0x1111111111111111111111111111111111111111',
+      rail: 'usdcx-cctp' as const,
+      amountUsd: '50'
+    };
+    for (const status of [ITransactionStatus.Failed, ITransactionStatus.Unconfirmed]) {
+      expect(
+        isRequeueableTransaction({
+          status,
+          type: 'bridged-send',
+          bridgeProvider: 'usdcx',
+          extraInputs: { provider: 'usdcx', marketDeposit }
+        })
+      ).toBe(false);
     }
   });
 

@@ -1,23 +1,34 @@
 import {
-  claimPendingRelayDeposit,
   decodeRelayDepositForm,
   encodeRelayDepositForm,
   pendingRelayDepositOf,
   relayRouteOf,
+  startPendingRelayDeposit,
   type RelayDepositFields,
   type RelayDepositForm
 } from './relay-deposit-record';
 
 const mockStorage = new Map<string, unknown>();
 const mockTurns: string[] = [];
+let mockPutFailure: Error | null = null;
+const mockTurnTails = new Map<string, Promise<void>>();
 jest.mock('lib/miden/front/storage', () => ({
   fetchFromStorage: async (key: string) => mockStorage.get(key),
   putToStorage: async (key: string, value: unknown) => {
+    if (mockPutFailure !== null) throw mockPutFailure;
     mockStorage.set(key, value);
   },
-  inStorageTurn: async <T>(name: string, operation: () => Promise<T>) => {
+  inStorageTurn: <T>(name: string, operation: () => Promise<T>) => {
     mockTurns.push(name);
-    return operation();
+    const run = (mockTurnTails.get(name) ?? Promise.resolve()).then(operation);
+    mockTurnTails.set(
+      name,
+      run.then(
+        () => undefined,
+        () => undefined
+      )
+    );
+    return run;
   }
 }));
 
@@ -38,6 +49,8 @@ const deposit = (id: string, createdAt: number): RelayDepositFields => ({
 beforeEach(() => {
   mockStorage.clear();
   mockTurns.length = 0;
+  mockPutFailure = null;
+  mockTurnTails.clear();
 });
 
 describe('relay deposit form', () => {
@@ -91,21 +104,85 @@ describe('pendingRelayDepositOf', () => {
   });
 });
 
-describe('claimPendingRelayDeposit', () => {
-  it('takes the deposit out in one storage turn and gives it back', async () => {
-    mockStorage.set(KEY, [deposit('b', 2), deposit('a', 1)]);
+describe('startPendingRelayDeposit', () => {
+  const START_TURN = `${KEY}:start:a`;
 
-    await expect(claimPendingRelayDeposit(ACCOUNT, 'a')).resolves.toEqual(deposit('a', 1));
+  it('keeps the record while the start runs, and removes it once the start made a row', async () => {
+    mockStorage.set(KEY, [deposit('b', 2), deposit('a', 1)]);
+    const seen: unknown[] = [];
+
+    await expect(
+      startPendingRelayDeposit(ACCOUNT, 'a', async started => {
+        seen.push(started, mockStorage.get(KEY));
+        return true;
+      })
+    ).resolves.toBe('started');
+
+    // The start got the record, and the record was still stored while it ran: a page that ends there loses nothing.
+    expect(seen).toEqual([deposit('a', 1), [deposit('b', 2), deposit('a', 1)]]);
     expect(mockStorage.get(KEY)).toEqual([deposit('b', 2)]);
-    expect(mockTurns).toEqual([KEY]);
+    // The start has a turn of its own, so the removal can take the turn of the list.
+    expect(mockTurns[0]).toBe(START_TURN);
+    expect(mockTurns).toContain(KEY);
   });
 
-  it('gives null, and writes nothing, when the deposit is not there', async () => {
-    mockStorage.set(KEY, [deposit('b', 2)]);
+  it('leaves the record when the start made no row', async () => {
+    mockStorage.set(KEY, [deposit('a', 1)]);
 
-    await expect(claimPendingRelayDeposit(ACCOUNT, 'a')).resolves.toBeNull();
-    await expect(claimPendingRelayDeposit(ACCOUNT, 'b')).resolves.not.toBeNull();
-    await expect(claimPendingRelayDeposit(ACCOUNT, 'b')).resolves.toBeNull();
-    expect(mockStorage.get(KEY)).toEqual([]);
+    await expect(startPendingRelayDeposit(ACCOUNT, 'a', async () => false)).resolves.toBe('not-started');
+    expect(mockStorage.get(KEY)).toEqual([deposit('a', 1)]);
+  });
+
+  it('leaves the record when the start throws, and gives the error to the caller', async () => {
+    mockStorage.set(KEY, [deposit('a', 1)]);
+    const failure = new Error('the row was not written');
+
+    await expect(
+      startPendingRelayDeposit(ACCOUNT, 'a', async () => {
+        throw failure;
+      })
+    ).rejects.toBe(failure);
+    expect(mockStorage.get(KEY)).toEqual([deposit('a', 1)]);
+  });
+
+  it('still says started when the record cannot be removed after the row exists', async () => {
+    mockStorage.set(KEY, [deposit('a', 1)]);
+    const logged = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    mockPutFailure = new Error('the storage is full');
+
+    await expect(startPendingRelayDeposit(ACCOUNT, 'a', async () => true)).resolves.toBe('started');
+    expect(logged).toHaveBeenCalledTimes(1);
+    logged.mockRestore();
+  });
+
+  it('does not run the start for a deposit that is not there', async () => {
+    mockStorage.set(KEY, [deposit('b', 2)]);
+    const start = jest.fn(async () => true);
+
+    await expect(startPendingRelayDeposit(ACCOUNT, 'a', start)).resolves.toBe('gone');
+    expect(start).not.toHaveBeenCalled();
+    expect(mockStorage.get(KEY)).toEqual([deposit('b', 2)]);
+  });
+
+  it('serializes two starts of one deposit, so the second finds it gone', async () => {
+    mockStorage.set(KEY, [deposit('a', 1)]);
+    let finishFirst!: () => void;
+    const firstStart = new Promise<void>(resolve => {
+      finishFirst = resolve;
+    });
+    const start = jest.fn(async () => {
+      if (start.mock.calls.length === 1) await firstStart;
+      return true;
+    });
+
+    const first = startPendingRelayDeposit(ACCOUNT, 'a', start);
+    await Promise.resolve();
+    const second = startPendingRelayDeposit(ACCOUNT, 'a', start);
+    await Promise.resolve();
+    expect(start).toHaveBeenCalledTimes(1);
+    finishFirst();
+    await expect(first).resolves.toBe('started');
+    await expect(second).resolves.toBe('gone');
+    expect(start).toHaveBeenCalledTimes(1);
   });
 });

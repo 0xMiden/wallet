@@ -63,7 +63,10 @@ export type Status =
   | 'offline'
   | 'needsAttention'
   | 'checking'
-  | 'notConnected';
+  | 'notConnected'
+  | 'liquidated'
+  | 'rejected'
+  | 'triggered';
 
 /** What a status says, independent of its words: good, in flight, bad, or neither. */
 export type StatusTone = 'positive' | 'pending' | 'negative' | 'neutral';
@@ -129,7 +132,10 @@ export const STATUS_BADGE: Record<Status, { labelKey: string; tone: StatusTone }
   offline: { labelKey: 'guardianOfflineLabel', tone: 'negative' },
   needsAttention: { labelKey: 'guardianNeedsAttentionLabel', tone: 'negative' },
   checking: { labelKey: 'guardianCheckingLabel', tone: 'pending' },
-  notConnected: { labelKey: 'guardianNotConnectedLabel', tone: 'neutral' }
+  notConnected: { labelKey: 'guardianNotConnectedLabel', tone: 'neutral' },
+  liquidated: { labelKey: 'perpsStatusLiquidated', tone: 'negative' },
+  rejected: { labelKey: 'perpsStatusRejected', tone: 'negative' },
+  triggered: { labelKey: 'perpsStatusTriggered', tone: 'positive' }
 };
 
 const PILL_TONE: Record<StatusTone, PillTone> = {

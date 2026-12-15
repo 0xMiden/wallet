@@ -20,6 +20,7 @@ import {
 import { getNetworkId } from 'lib/miden-chain/constants';
 
 import { selectFungibleAssetSlot } from './fungible-asset-slot';
+import { normalizeMidenAddress } from './normalize-miden-address';
 
 export function getBech32AddressFromAccountId(accountId: AccountId): string {
   const accountAddress = Address.fromAccountId(accountId, 'BasicWallet');
@@ -82,8 +83,7 @@ const stripAccountTag = (id: string): string => {
  * answer "different account" for one that is in fact the same — the exact
  * guardian misroute (AUTH_UNAUTHORIZED) it exists to prevent.
  */
-export function canonicalWalletAccountId(id: string): string {
-  const address = stripAccountTag(id);
+function canonicalBaseId(address: string): string {
   if (!address) {
     return address;
   }
@@ -106,6 +106,10 @@ export function canonicalWalletAccountId(id: string): string {
   }
 }
 
+export function canonicalWalletAccountId(id: string): string {
+  return canonicalBaseId(stripAccountTag(normalizeMidenAddress(id)));
+}
+
 /**
  * True when two ids refer to the same wallet account despite differing forms
  * (bare bech32 address vs composite `WalletAccount.publicKey`). Use this instead
@@ -115,10 +119,15 @@ export function canonicalWalletAccountId(id: string): string {
  * guardian auth fails as AUTH_UNAUTHORIZED).
  */
 export function sameWalletAccountId(a: string, b: string): boolean {
-  if (stripAccountTag(a) === stripAccountTag(b)) {
+  const baseA = stripAccountTag(normalizeMidenAddress(a));
+  const baseB = stripAccountTag(normalizeMidenAddress(b));
+  if (!baseA || !baseB) {
+    return false;
+  }
+  if (baseA === baseB) {
     return true;
   }
-  return canonicalWalletAccountId(a) === canonicalWalletAccountId(b);
+  return canonicalBaseId(baseA) === canonicalBaseId(baseB);
 }
 
 /**

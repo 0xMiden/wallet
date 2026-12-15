@@ -1,7 +1,7 @@
 import React from 'react';
 
-import { Address } from '@miden-sdk/miden-sdk/lazy';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { Address, MidenClient } from '@miden-sdk/miden-sdk/lazy';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import { ActivityGroupList } from 'app/templates/history/ActivityGroupList';
 import {
@@ -466,6 +466,55 @@ describe('ActivityGroupPage', () => {
       expect(screen.getByText('activityHiddenTransfers:2')).toBeTruthy();
       fireEvent.click(screen.getByRole('button', { name: 'activityRestoreTransfers' }));
       expect(mockHidden.restore).toHaveBeenCalledWith(['alice-declined', 'alice-failed']);
+    });
+
+    it('resolves the heading contact name for a hex address group after SDK WASM becomes ready', async () => {
+      const savedContacts = contacts.value;
+      const decode = jest.mocked(Address.fromBech32);
+      const restoreDecoder = mockActivityCounterpartyDecode(Address.fromBech32);
+      const originalDecode = decode.getMockImplementation()!;
+      let wasmReady = false;
+      let resolveReady!: () => void;
+      const readyPromise = new Promise<void>(r => {
+        resolveReady = r;
+      });
+      decode.mockImplementation(((addr: string) => {
+        if (!wasmReady) throw new Error('WASM not ready');
+        return originalDecode(addr);
+      }) as typeof Address.fromBech32);
+      const readySpy = jest.spyOn(MidenClient, 'ready').mockImplementation(() => readyPromise);
+      try {
+        _resetCanonicalWalletAccountIdsForTest();
+        mockRealContacts = true;
+        contacts.value = [{ address: ACTIVITY_COUNTERPARTY_PUBLIC_KEY, name: 'Alice' }];
+        const bech32Entry = entry({ secondaryAddress: ACTIVITY_COUNTERPARTY_BECH32 });
+        const bech32Claim = {
+          note: claimNote('deferred-note', ACTIVITY_COUNTERPARTY_BECH32),
+          status: 'pending' as const
+        };
+        mockClaims.items = [bech32Claim];
+
+        render(<ActivityGroupPage kind="address" id={ACTIVITY_COUNTERPARTY_HEX} />);
+        expect(screen.queryByRole('heading', { name: 'Alice' })).toBeNull();
+        expect(filterGroupEntries([bech32Entry])).toEqual([]);
+        expect(historyProps.drawnPendingItems).toEqual([]);
+
+        await act(async () => {
+          wasmReady = true;
+          resolveReady();
+          await readyPromise;
+        });
+
+        await waitFor(() => expect(screen.getByRole('heading', { name: 'Alice' })).toBeInTheDocument());
+        await waitFor(() => expect(historyProps.drawnPendingItems).toEqual([bech32Claim]));
+        expect(filterGroupEntries([bech32Entry])).toEqual([bech32Entry]);
+        expect(mockUpdateSettings).not.toHaveBeenCalled();
+      } finally {
+        contacts.value = savedContacts;
+        readySpy.mockRestore();
+        restoreDecoder();
+        _resetCanonicalWalletAccountIdsForTest();
+      }
     });
   });
 });

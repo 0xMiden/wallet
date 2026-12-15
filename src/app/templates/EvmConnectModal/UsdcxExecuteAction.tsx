@@ -78,6 +78,7 @@ export const UsdcxExecuteAction: React.FC<UsdcxExecuteActionProps> = ({
     phase === 'delivering' &&
     !!cctp &&
     !cctp.executeTxHash &&
+    !cctp.executeRelayJob &&
     cctpAllowsManualExecution(cctp) &&
     !!cctp.message &&
     !!cctp.attestation;
@@ -126,6 +127,13 @@ export const UsdcxExecuteAction: React.FC<UsdcxExecuteActionProps> = ({
     return (
       <p className={clsx('text-center text-sm text-gray', className)} data-testid="usdcx-execute-submitted">
         {t('usdcxExecuteSubmitted', { network })}
+      </p>
+    );
+  }
+  if (cctp.executeRelayJob) {
+    return (
+      <p className={clsx('text-center text-sm text-gray', className)} role="status">
+        {t('usdcxExecuting')}
       </p>
     );
   }

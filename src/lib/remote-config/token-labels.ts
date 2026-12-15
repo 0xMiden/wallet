@@ -67,6 +67,18 @@ export function midenTokenLabelFor(snapshot: BridgeConfigSnapshot, faucetId: str
 }
 
 /**
+ * The name of the Miden token that an Epoch deposit arrives as. It is the name that the wallet shows for the faucet
+ * the solver delivers into: the symbol that the faucet gives itself on chain (`midenSymbol`), or on testnet the label
+ * of that faucet. It is never the name of the EVM token: USDC from an EVM chain can arrive in the USDCx faucet.
+ */
+export function epochArrivingTokenName(
+  snapshot: BridgeConfigSnapshot,
+  token: { midenFaucetId: string; midenSymbol: string }
+): string {
+  return midenTokenLabel(snapshot, token.midenFaucetId, token.midenSymbol);
+}
+
+/**
  * On testnet, the info of the entry for `faucetId` (iETH's, #477) once `snapshot` names it; null for any other
  * token and off testnet.
  */

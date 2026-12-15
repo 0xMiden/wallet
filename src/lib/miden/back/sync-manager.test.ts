@@ -657,7 +657,11 @@ describe('doSync', () => {
     // and its genesis fetch goes to the node that just parked. Left on the default
     // backstop it held this realm's only WASM mutex for 300s on top of [Lock 1]'s
     // 120s — worse than the 30s timeout it replaced (#777).
-    expect(lockOptionsSeen[1]).toEqual({ watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'sw-notes-read' });
+    expect(lockOptionsSeen[1]).toEqual({
+      watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS,
+      label: 'sw-notes-read',
+      queueKind: 'note-refresh'
+    });
   });
 
   it('labels both offscreen sync holds without setting the inline watchdog', async () => {
@@ -665,7 +669,7 @@ describe('doSync', () => {
     lockOptionsSeen.length = 0;
     await doSync();
 
-    expect(lockOptionsSeen).toEqual([{ label: 'sw-sync' }, { label: 'sw-notes-read' }]);
+    expect(lockOptionsSeen).toEqual([{ label: 'sw-sync' }, { label: 'sw-notes-read', queueKind: 'note-refresh' }]);
   });
 
   it('skips the downstream note read for the lap whose INLINE sync hold was evicted (#777)', async () => {

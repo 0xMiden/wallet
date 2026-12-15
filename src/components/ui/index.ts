@@ -84,6 +84,9 @@ export { SegmentedControl } from './SegmentedControl';
 // internal until one exists.
 export type { SegmentedControlProps, SegmentedControlItem } from './SegmentedControl';
 
+export { MarketsLensRail } from './MarketsLensRail';
+export type { MarketsLensRailProps, MarketLensOption, MarketLensId } from './MarketsLensRail';
+
 export { BottomNav } from './BottomNav';
 export type { BottomNavProps, BottomNavItem } from './BottomNav';
 
@@ -102,6 +105,9 @@ export type { ClearFieldButtonProps } from './ClearFieldButton';
 
 export { Sparkline } from './Sparkline';
 export type { SparklineProps } from './Sparkline';
+
+export { SlideToConfirm } from './SlideToConfirm';
+export type { SlideToConfirmProps } from './SlideToConfirm';
 
 export { ActivityRow } from './ActivityRow';
 export type { ActivityRowProps, ActivityAmountDirection } from './ActivityRow';
@@ -156,3 +162,21 @@ export { SeedPhraseGrid } from './SeedPhraseGrid';
 
 export { TokenAmount, UsdAmount } from './TokenAmount';
 export type { TokenAmountProps, UsdAmountProps } from './TokenAmount';
+
+export { MetricCard } from './MetricCard';
+export type { MetricCardProps } from './MetricCard';
+
+export { Slider } from './Slider';
+export type { SliderProps } from './Slider';
+
+export { Toggle } from './Toggle';
+export type { ToggleProps } from './Toggle';
+
+export { PositionHealthBar } from './PositionHealthBar';
+export type { PositionHealthBarProps } from './PositionHealthBar';
+
+export { CandlestickChart } from './CandlestickChart';
+export type { CandlestickChartProps } from './CandlestickChart';
+
+export { OrderBook } from './OrderBook';
+export type { OrderBookProps } from './OrderBook';

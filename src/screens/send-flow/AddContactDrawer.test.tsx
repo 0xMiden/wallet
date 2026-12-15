@@ -127,6 +127,16 @@ it('saves a Miden contact with a trimmed name and closes', async () => {
   expect(onOpenChange).toHaveBeenCalledWith(false);
 });
 
+it('normalizes a uniform-uppercase Miden contact address to lowercase on save', async () => {
+  renderSheet(MIDEN.toUpperCase());
+  fireEvent.change(screen.getByTestId('address-book-name-input'), { target: { value: 'Alice' } });
+  await act(async () => {
+    fireEvent.click(screen.getByTestId('address-book-add-contact'));
+  });
+
+  expect(addContactMock).toHaveBeenCalledWith(expect.objectContaining({ address: MIDEN, name: 'Alice' }));
+});
+
 it('lets a 0x contact choose its network, starting from the one chosen on the send step', async () => {
   renderSheet(EVM, 'sepolia');
 

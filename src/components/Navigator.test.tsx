@@ -190,6 +190,22 @@ describe('NavigatorProvider — navigation', () => {
     expect(result.current.cardStack).toEqual([routeHome, routeSettings]);
   });
 
+  it('checks a deferred navigation guard when the route would commit', () => {
+    const { result } = setupHook('home');
+    let shouldNavigate = true;
+    const guard = () => shouldNavigate;
+
+    act(() => result.current.navigateTo('settings', guard));
+    shouldNavigate = false;
+    act(() => jest.runOnlyPendingTimers());
+    expect(result.current.cardStack).toEqual([routeHome]);
+
+    shouldNavigate = true;
+    act(() => result.current.navigateTo('settings', guard));
+    act(() => jest.runOnlyPendingTimers());
+    expect(result.current.cardStack).toEqual([routeHome, routeSettings]);
+  });
+
   it('navigateTo is a no-op when the route name is unknown', () => {
     const { result } = setupHook('home');
     act(() => {

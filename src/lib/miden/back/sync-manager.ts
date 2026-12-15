@@ -47,6 +47,7 @@ import {
   type PreparedPswapReclaim,
   reconcileSwapOrderNotes
 } from '../swap/settlement';
+import { startSolverOrderPosts } from '../swap/solver-order-posts';
 import { ClaimFeeRefusedError } from '../transaction/claim-fee';
 import { chunkAutoConsumeBatch } from '../transaction/constants';
 import { getNoteHoldingTransactions } from '../transaction/get';
@@ -458,6 +459,9 @@ async function runSync(force: boolean): Promise<void> {
       // localSwapOrders is an unindexed full scan of the transactions table.
       const swapOrderRows = await localSwapOrders(accountPubKey);
       const ownSwapOrderIds = swapOrderIdsOf(swapOrderRows);
+      // The order posts to the solver are plain HTTP with no WASM lock; the lap does not wait for them. They need no
+      // unlocked vault, because a post signs nothing.
+      startSolverOrderPosts(swapOrderRows);
 
       // Block numbers only name blocks on the endpoint the notes are read from.
       const notesScope = getEffectiveRpcUrl();
@@ -588,7 +592,11 @@ async function runSync(force: boolean): Promise<void> {
             zeroFillReclaims
           };
         },
-        inlineWasm ? { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'sw-notes-read' } : { label: 'sw-notes-read' }
+        {
+          label: 'sw-notes-read',
+          queueKind: 'note-refresh',
+          ...(inlineWasm ? { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS } : {})
+        }
       ).catch((err: unknown) => {
         // A zero-fill build this hold's eviction abandoned books its own key; no other failure of the read is booked.
         noteZeroFillBuildHoldFailure(notesReadHold, err);

@@ -27,6 +27,14 @@ const FILES = [
     .readdirSync(__dirname, { recursive: true, encoding: 'utf8' })
     .filter(f => f.endsWith('.tsx') && !f.endsWith('.test.tsx'))
     .map(f => path.join('components/ui', f)),
+  ...fs
+    .readdirSync(path.join(SRC, 'screens/markets'), { recursive: true, encoding: 'utf8' })
+    .filter(f => f.endsWith('.tsx') && !f.endsWith('.test.tsx'))
+    .map(f => path.join('screens/markets', f)),
+  ...fs
+    .readdirSync(path.join(SRC, 'screens/red-packets'), { recursive: true, encoding: 'utf8' })
+    .filter(f => f.endsWith('.tsx') && !f.endsWith('.test.tsx'))
+    .map(f => path.join('screens/red-packets', f)),
   'components/PageHeader.tsx',
   'lib/ui/drawer.tsx',
   // The rule is about text, not about a directory, so the files this change rewrote onto the scale
@@ -35,7 +43,19 @@ const FILES = [
   // under `app/pages/`.
   'screens/onboarding/common/OnboardingStepLayout.tsx',
   'screens/onboarding/common/ChooseGuardian.tsx',
-  'app/pages/RotateGuardianReview.tsx'
+  'app/pages/RotateGuardianReview.tsx',
+  'app/pages/Rewards.tsx',
+  'screens/rewards/RewardsRoot.tsx',
+  'screens/rewards/RewardsOverviewTab.tsx',
+  'screens/rewards/RewardsQuestsTab.tsx',
+  'screens/rewards/RewardsTiersTab.tsx',
+  'screens/rewards/RewardsRulesDrawer.tsx',
+  'screens/rewards/PointsReceiptDrawer.tsx',
+  'screens/rewards/SeasonShareCard.tsx',
+  'screens/rewards/SeasonRecapDrawer.tsx',
+  'screens/rewards/RewardsHomeStrip.tsx',
+  'screens/rewards/ArcadeQuestStrip.tsx',
+  'screens/rewards/QuestCelebration.tsx'
 ];
 
 describe('type scale guard', () => {

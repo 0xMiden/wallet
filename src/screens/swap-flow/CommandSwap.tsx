@@ -127,7 +127,8 @@ export function CommandSwap({
         data-testid="command-swap-receive"
         className="flex min-w-0 flex-col gap-3 rounded-2xl border border-accent-tint-ink/25 bg-accent-tint p-4 sm:p-5"
       >
-        <DetailCard surface="fill">
+        {/* Inside the tinted receive card, whose edge already sets it apart: no rule above the row. */}
+        <DetailCard rule={false}>
           <DetailRow label={t('youReceive')} stacked>
             {requestLoading ? (
               <WaveDots label={t('calculatingQuote')} />

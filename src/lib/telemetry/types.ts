@@ -22,6 +22,8 @@ export type TelemetryFlow =
   | 'send'
   | 'swap'
   | 'earn'
+  | 'perps'
+  | 'predictions'
   | 'dapp_connect'
   | 'dapp_tx'
   | 'guardian_rotate'
@@ -52,6 +54,10 @@ export type TelemetryOperation =
   | 'tx_guardian'
   | 'tx_dapp'
   | 'tx_other'
+  // Hyperliquid Perpetuals order submission (resting, market/trigger fill, or errored).
+  | 'perps_order'
+  // Prediction Markets order submission (resting, filled, or errored).
+  | 'predictions_order'
   // Not a transaction: one prove attempt, whose outcome says whether the
   // delegated prover is healthy and whether the user paid for a fallback.
   | 'prove'
@@ -93,7 +99,6 @@ export type TelemetryStep =
   | 'select_route'
   // send / swap / earn / bridge shared terminal step
   | 'review'
-  | 'connect_wallet'
   | 'status'
   | 'submitting'
   // swap
@@ -253,6 +258,9 @@ export const TELEMETRY_SCREENS = [
   'funding',
   'swap',
   'earn',
+  'markets',
+  'perps',
+  'predictions',
   'explore',
   'activity',
   'me',
@@ -301,8 +309,8 @@ export interface ScreenVisitEvent {
 }
 
 export const TELEMETRY_DISCOVERY_FEATURES = {
-  bottom_nav: ['overview', 'explore', 'activity', 'me'],
-  home_actions: ['overview', 'send', 'receive', 'earn', 'swap'],
+  bottom_nav: ['overview', 'markets', 'explore', 'me'],
+  home_actions: ['overview', 'send', 'receive', 'earn', 'swap', 'activity'],
   receive_tile: ['funding']
 } as const;
 
@@ -338,7 +346,7 @@ export type TelemetryProgressionFlow = (typeof TELEMETRY_PROGRESSION_FLOWS)[numb
 
 export const TELEMETRY_PROGRESSION_STEPS: Readonly<Record<TelemetryProgressionFlow, readonly TelemetryStep[]>> = {
   send: ['select_recipient', 'select_amount', 'select_route', 'review', 'submitting'],
-  fund: ['connect_wallet', 'select_amount', 'select_route', 'review', 'submitting', 'status']
+  fund: ['select_amount', 'select_route', 'review', 'submitting', 'status']
 };
 
 export function isProgressionStep(flow: TelemetryFlow | undefined, step: TelemetryStep | undefined): boolean {
