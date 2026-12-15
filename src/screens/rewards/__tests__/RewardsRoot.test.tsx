@@ -2,17 +2,10 @@ import React from 'react';
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
-import * as frontStorage from 'lib/miden/front/storage';
 import { hapticSuccess } from 'lib/mobile/haptics';
 import { SEASON_1_START_MS, SEASON_DURATION_MS } from 'lib/rewards/seasons';
-import {
-  DEFAULT_REWARDS_PREFS,
-  hydrateRewardsIfIdle,
-  registerRewardsRefreshCoordinator,
-  useRewardsStore
-} from 'lib/rewards/store';
+import { DEFAULT_REWARDS_PREFS, useRewardsStore } from 'lib/rewards/store';
 import { REWARDS_TIERS } from 'lib/rewards/tiers';
-import { REWARDS_PREFS_STORAGE_KEY } from 'lib/rewards/types';
 import type {
   IRewardsReceipt,
   PendingRewardsActivity,
@@ -28,7 +21,6 @@ import { RewardsRoot } from '../RewardsRoot';
 import { drawSeasonShareCard } from '../SeasonShareCard';
 
 const mockRefresh = jest.fn(async () => {});
-const realRewardsHydrate = useRewardsStore.getState().hydrate;
 const mockClaimQuest = jest.fn(async (_k: string) => true);
 const mockQuestClaimGate = {
   accounts: ['acct-main'] as string[],
@@ -161,14 +153,6 @@ jest.mock('lib/remote-config/use-feature-availability', () => ({
       : {})
   })
 }));
-
-jest.mock('lib/miden/front/storage', () => {
-  const actual = jest.requireActual('lib/miden/front/storage');
-  return {
-    ...actual,
-    fetchFromStorage: jest.fn((...args: unknown[]) => actual.fetchFromStorage(...args))
-  };
-});
 
 jest.mock('lib/woozie', () => ({
   HistoryAction: { Replace: 'replace', Push: 'push' },
@@ -2206,50 +2190,4 @@ describe('RewardsRoot & satellite components', () => {
       }
     }
   );
-
-  it('joins an active hydrateRewardsIfIdle without aborting it and routes refresh through a mounted coordinator', async () => {
-    const actualStorage = jest.requireActual<typeof frontStorage>('lib/miden/front/storage');
-    useRewardsStore.setState({ hydrate: realRewardsHydrate });
-    seedStore({ hydrated: false, state: null, receipts: [], quests: [] });
-
-    let resolvePrefs!: (val: unknown) => void;
-    jest.mocked(frontStorage.fetchFromStorage).mockImplementation((key: string) => {
-      if (key === REWARDS_PREFS_STORAGE_KEY) {
-        return new Promise(resolve => {
-          resolvePrefs = resolve;
-        });
-      }
-      return Promise.resolve(null);
-    });
-
-    const hydrateSpy = jest.spyOn(useRewardsStore.getState(), 'hydrate');
-    const coordinator = jest.fn();
-    const unregister = registerRewardsRefreshCoordinator(coordinator);
-    const joiner = hydrateRewardsIfIdle();
-
-    try {
-      await waitFor(() => expect(resolvePrefs).toBeDefined());
-      const { rerender } = render(<RewardsRoot />);
-      expect(hydrateSpy).toHaveBeenCalledTimes(1);
-      expect(mockRefresh).not.toHaveBeenCalled();
-
-      await act(async () => {
-        resolvePrefs({ notificationsEnabled: false });
-        await joiner;
-      });
-      expect(useRewardsStore.getState().isHydrated).toBe(true);
-      expect(useRewardsStore.getState().prefs.notificationsEnabled).toBe(false);
-
-      rerender(<RewardsRoot />);
-      expect(coordinator).toHaveBeenCalled();
-      expect(mockRefresh).not.toHaveBeenCalled();
-    } finally {
-      hydrateSpy.mockRestore();
-      useRewardsStore.setState({ hydrate: realRewardsHydrate });
-      jest
-        .mocked(frontStorage.fetchFromStorage)
-        .mockImplementation((...args: [string]) => actualStorage.fetchFromStorage(...args));
-      unregister();
-    }
-  });
 });

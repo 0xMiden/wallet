@@ -28,12 +28,7 @@ import {
   subscribeDispatchedQuestClaims
 } from 'lib/rewards/engine';
 import { questClaimKey } from 'lib/rewards/quests';
-import {
-  dispatchRewardsRefresh,
-  hydrateRewardsIfIdle,
-  selectEffectiveFeeTierId,
-  useRewardsStore
-} from 'lib/rewards/store';
+import { selectEffectiveFeeTierId, useRewardsStore } from 'lib/rewards/store';
 import { formatRewardsTierLabel, REWARDS_TIER_BY_ID } from 'lib/rewards/tiers';
 import type {
   IRewardsReceipt,
@@ -306,12 +301,10 @@ export const RewardsRoot: React.FC<RewardsRootProps> = ({ initialTab }) => {
   useEffect(() => {
     if (!isMainnet) return;
     if (!isHydrated) {
-      void hydrateRewardsIfIdle();
+      void useRewardsStore.getState().hydrate();
       return;
     }
-    if (!dispatchRewardsRefresh()) {
-      void rewardsEngine.refresh();
-    }
+    void rewardsEngine.refresh();
   }, [isHydrated, isMainnet]);
 
   useEffect(() => {
