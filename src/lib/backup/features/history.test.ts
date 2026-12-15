@@ -469,6 +469,40 @@ describe('history projection', () => {
     });
   });
 
+  it('carries the note of a private swap order, and restores it as bytes', () => {
+    const orderNoteBytes = new Uint8Array([1, 2, 3, 250]);
+    const swap = row('s', {
+      type: 'swap',
+      noteType: NoteTypeEnum.Private,
+      extraInputs: { requestedFaucetId: 'f2', requestedAmount: 9n, orderNoteBytes }
+    });
+    const projected = projectTransaction(swap);
+    expect(projected.x?.ob).toBe('AQID+g==');
+    const parsed = parseHistoryRow(JSON.parse(JSON.stringify(projected)));
+    if (parsed === null) throw new Error('The projected row does not parse');
+    const restored = restoreTransaction(parsed);
+    expect(restored.extraInputs).toMatchObject({ orderNoteBytes });
+  });
+
+  it('does not carry the note of a public swap order', () => {
+    const swap = row('s', {
+      type: 'swap',
+      noteType: NoteTypeEnum.Public,
+      extraInputs: { requestedFaucetId: 'f2', requestedAmount: 9n, orderNoteBytes: new Uint8Array([1, 2, 3]) }
+    });
+    expect(projectTransaction(swap).x?.ob).toBeUndefined();
+  });
+
+  it.each([
+    ['not base64', '%%%'],
+    ['empty', ''],
+    ['longer than the solver takes', 'A'.repeat(8192)]
+  ])('restores no order note from an ob that is %s', (_label, ob) => {
+    const projected = projectTransaction(row('s', { type: 'swap', noteType: NoteTypeEnum.Private }));
+    const restored = restoreTransaction({ ...projected, x: { ...projected.x, ob } });
+    expect(restored.extraInputs).not.toHaveProperty('orderNoteBytes', expect.anything());
+  });
+
   it.each([
     ['a Queued row', { s: ITransactionStatus.Queued }],
     ['a generating row', { s: ITransactionStatus.GeneratingTransaction }],
