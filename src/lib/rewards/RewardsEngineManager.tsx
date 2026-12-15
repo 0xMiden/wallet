@@ -16,7 +16,13 @@ import { onStorageCleared } from 'lib/storage-cleared';
 
 import { rewardsEngine } from './engine';
 import { REWARDS_EVIDENCE_ROW_TYPES } from './evidence';
-import { invalidateRewardsLifecycle, useRewardsStore } from './store';
+import {
+  hasActiveRewardsHydrate,
+  hydrateRewardsIfIdle,
+  invalidateRewardsLifecycle,
+  registerRewardsRefreshCoordinator,
+  useRewardsStore
+} from './store';
 
 const rewardsEvidenceQuery = () =>
   Repo.transactions
@@ -55,10 +61,90 @@ export function RewardsEngineManager(): null {
 
     rewardsEngine.start();
     let cancelled = false;
+    let bootstrapReady = false;
+    let clearEpoch = 0;
+    let needsHydrate = !isMainnetEnvironment();
+    let pendingRefresh = false;
+    let pendingForceSecondary = false;
+    let drainingRefresh = false;
+
+    const runHydrateStep = async () => {
+      const epoch = clearEpoch;
+      await hydrateRewardsIfIdle();
+      if (!cancelled && clearEpoch === epoch && isMainnetEnvironment()) {
+        needsHydrate = false;
+      }
+    };
+
+    const ensureHydrated = async () => {
+      while (!cancelled && isMainnetEnvironment() && (needsHydrate || hasActiveRewardsHydrate())) {
+        await runHydrateStep();
+      }
+    };
+
+    const drainPendingRefresh = () => {
+      if (drainingRefresh) return;
+      drainingRefresh = true;
+      void (async () => {
+        try {
+          while (!cancelled && pendingRefresh) {
+            if (!isMainnetEnvironment()) {
+              clearEpoch += 1;
+              needsHydrate = true;
+              pendingRefresh = false;
+              pendingForceSecondary = false;
+              useRewardsStore.getState().resetMemory();
+              if (bootstrapReady) {
+                void rewardsEngine.refresh();
+              }
+              break;
+            }
+            if (needsHydrate || hasActiveRewardsHydrate()) {
+              await ensureHydrated();
+              continue;
+            }
+            const force = pendingForceSecondary;
+            pendingRefresh = false;
+            pendingForceSecondary = false;
+            void rewardsEngine.refresh(force ? { forceSecondaryPoll: true } : undefined);
+          }
+        } finally {
+          drainingRefresh = false;
+        }
+      })();
+    };
+
+    const requestRefresh = (options?: { forceSecondaryPoll?: boolean }) => {
+      if (cancelled) return;
+      if (!isMainnetEnvironment()) {
+        clearEpoch += 1;
+        needsHydrate = true;
+        pendingRefresh = false;
+        pendingForceSecondary = false;
+        useRewardsStore.getState().resetMemory();
+        if (bootstrapReady) {
+          void rewardsEngine.refresh(options);
+        }
+        return;
+      }
+      if (!bootstrapReady) {
+        pendingRefresh = true;
+        pendingForceSecondary ||= Boolean(options?.forceSecondaryPoll);
+        return;
+      }
+      if (needsHydrate || hasActiveRewardsHydrate()) {
+        pendingRefresh = true;
+        pendingForceSecondary ||= Boolean(options?.forceSecondaryPoll);
+        drainPendingRefresh();
+        return;
+      }
+      void rewardsEngine.refresh(options);
+    };
+
+    const unregisterRefreshCoordinator = registerRewardsRefreshCoordinator(requestRefresh);
 
     const bootstrap = async () => {
-      const eligible = isMainnetEnvironment();
-      const hydratePromise = eligible ? useRewardsStore.getState().hydrate() : null;
+      const initialHydratePromise = !needsHydrate ? runHydrateStep() : null;
       const [{ useWalletStore }, { usePerpsStore }, { usePredictionsStore }] = await Promise.all([
         import('lib/store'),
         import('lib/perps/store'),
@@ -70,46 +156,67 @@ export function RewardsEngineManager(): null {
         getPerpsState: () => usePerpsStore.getState(),
         getPredictionsState: () => usePredictionsStore.getState()
       });
-      if (hydratePromise) {
-        await hydratePromise;
-        if (!cancelled) await rewardsEngine.refresh();
-      } else {
+      if (initialHydratePromise) {
+        await initialHydratePromise;
+        if (cancelled) return;
+      }
+      await ensureHydrated();
+      if (cancelled) return;
+
+      if (!isMainnetEnvironment()) {
+        clearEpoch += 1;
+        needsHydrate = true;
+        pendingRefresh = false;
+        pendingForceSecondary = false;
         useRewardsStore.getState().resetMemory();
+        bootstrapReady = true;
+        return;
+      }
+
+      bootstrapReady = true;
+      const force = pendingForceSecondary;
+      pendingRefresh = false;
+      pendingForceSecondary = false;
+      if (!cancelled) {
+        await rewardsEngine.refresh(force ? { forceSecondaryPoll: true } : undefined);
       }
     };
     void bootstrap();
 
     const txSub = liveQuery(() => rewardsEvidenceQuery().primaryKeys()).subscribe({
-      next: () => void rewardsEngine.refresh(),
+      next: () => requestRefresh(),
       error: err => console.warn('[rewards] transaction subscription error', err)
     });
 
     const unsubConfig = subscribeBridgeConfig(() => {
-      invalidateRewardsLifecycle();
-      void rewardsEngine.refresh();
+      invalidateRewardsLifecycle({ preserveHydrate: true });
+      requestRefresh();
     });
 
     // On clear/import while still mounted, clear RAM caches without permanently stopping the engine.
     const unsubClear = onStorageCleared(() => {
+      clearEpoch += 1;
+      needsHydrate = true;
       rewardsEngine.resetMemory();
       useRewardsStore.getState().resetMemory();
     });
 
     const pollInterval = setInterval(() => {
       if (document.visibilityState === 'visible') {
-        void rewardsEngine.refresh({ forceSecondaryPoll: true });
+        requestRefresh({ forceSecondaryPoll: true });
       }
     }, 60_000);
 
     const onVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
-        void rewardsEngine.refresh();
+        requestRefresh();
       }
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
 
     return () => {
       cancelled = true;
+      unregisterRefreshCoordinator();
       invalidateRewardsLifecycle();
       clearInterval(pollInterval);
       document.removeEventListener('visibilitychange', onVisibilityChange);

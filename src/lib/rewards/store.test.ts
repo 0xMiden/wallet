@@ -1,12 +1,16 @@
 import { BADGE_STORAGE_KEY } from 'lib/badges/types';
 import { isStored } from 'lib/miden/back/safe-storage';
-import { fetchFromStorage, inStorageTurn, onStorageChanged, putToStorage } from 'lib/miden/front/storage';
+import { fetchFromStorage, inStorageTurn, onStorageChanged, putToStorage, registerStorageReread } from 'lib/miden/front/storage';
+import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/constants';
+import { adoptEndpointState, buildNetworkChoiceOverride, getEndpointState } from 'lib/miden-chain/effective-endpoints';
 import * as Repo from 'lib/miden/repo';
 import { onStorageCleared } from 'lib/storage-cleared';
 
 import {
   DEFAULT_REWARDS_PREFS,
   getRewardsLifecycleGeneration,
+  hydrateRewardsIfIdle,
+  invalidateRewardsLifecycle,
   registerRewardsResetHook,
   sanitizeRewardsPrefs,
   sanitizeRewardsState,
@@ -31,6 +35,7 @@ jest.mock('lib/storage-cleared', () => ({
 }));
 
 const initialStorageChangedCalls = [...jest.mocked(onStorageChanged).mock.calls];
+const initialRereadCallback = jest.mocked(registerStorageReread).mock.calls[0]?.[0];
 const clearStorage = jest.mocked(onStorageCleared).mock.calls[0]![0];
 
 describe('rewards/store', () => {
@@ -402,5 +407,245 @@ describe('rewards/store', () => {
     resolveClearedRace({ version: 1, seasonId: 'season-1', totalPoints: 777, tierId: 'bronze' });
     await pRace;
     expect(useRewardsStore.getState().state).toBeNull();
+  });
+
+  it('supports preserveHydrate invalidation, superseding reread during hydrateRewardsIfIdle, setPrefs inStorageTurn fencing, and per-slice onStorageChanged guards', async () => {
+    const prevEndpointState = getEndpointState();
+    const origWhere = Repo.rewardsReceipts.where;
+    const whereSpy = jest.fn(() => ({
+      equals: jest.fn(() => ({
+        toArray: jest.fn(async () => [{ id: 'rcpt-1', seasonId: 'season-1', settledAt: 10 }])
+      }))
+    }));
+    (Repo.rewardsReceipts as any).where = whereSpy;
+
+    try {
+      // 1. preserveHydrate advances rewardsLifecycleGeneration without aborting hydrate().
+      let resolvePrefs!: (val: unknown) => void;
+      jest.mocked(fetchFromStorage).mockImplementation(async (key: string) => {
+        if (key === REWARDS_PREFS_STORAGE_KEY) {
+          return await new Promise(resolve => {
+            resolvePrefs = resolve;
+          });
+        }
+        return null;
+      });
+      const genBefore = getRewardsLifecycleGeneration();
+      const pPreserve = useRewardsStore.getState().hydrate();
+      await Promise.resolve();
+      invalidateRewardsLifecycle({ preserveHydrate: true });
+      expect(getRewardsLifecycleGeneration()).toBe(genBefore + 1);
+      resolvePrefs({ notificationsEnabled: false });
+      await pPreserve;
+      expect(useRewardsStore.getState().isHydrated).toBe(true);
+      expect(useRewardsStore.getState().prefs.notificationsEnabled).toBe(false);
+
+      // 2. hydrateRewardsIfIdle keeps awaiting a newer direct hydrate() (e.g., Mainnet registerStorageReread).
+      useRewardsStore.getState().resetMemory();
+      adoptEndpointState({ override: buildNetworkChoiceOverride(MIDEN_NETWORK_NAME.MAINNET) });
+      const pendingReads: Array<(val: unknown) => void> = [];
+      jest.mocked(fetchFromStorage).mockImplementation(async (key: string) => {
+        if (key === REWARDS_PREFS_STORAGE_KEY) {
+          return await new Promise(resolve => {
+            pendingReads.push(resolve);
+          });
+        }
+        return null;
+      });
+      const sharedAwait = hydrateRewardsIfIdle();
+      await Promise.resolve();
+      expect(pendingReads).toHaveLength(1);
+      const rereadPromise = initialRereadCallback!();
+      await Promise.resolve();
+      expect(pendingReads).toHaveLength(2);
+      pendingReads[0]!({ notificationsEnabled: true });
+      pendingReads[1]!({ notificationsEnabled: false });
+      await Promise.all([sharedAwait, rereadPromise]);
+      expect(useRewardsStore.getState().isHydrated).toBe(true);
+      expect(useRewardsStore.getState().prefs.notificationsEnabled).toBe(false);
+
+      // Off-Mainnet registerStorageReread resets memory instead of hydrating.
+      adoptEndpointState({ override: buildNetworkChoiceOverride(MIDEN_NETWORK_NAME.TESTNET) });
+      await initialRereadCallback!();
+      expect(useRewardsStore.getState().isHydrated).toBe(false);
+
+      // 3. setPrefs async inStorageTurn window prevents suspended hydrate() from overwriting prefs,
+      // both mid-turn (pendingPrefsWrites > 0) and after turn commit (prefsGeneration += 1).
+      useRewardsStore.getState().resetMemory();
+      let resolveTurn!: () => void;
+      jest.mocked(inStorageTurn).mockImplementationOnce(async (_k, op) => {
+        await new Promise<void>(resolve => {
+          resolveTurn = resolve;
+        });
+        return op();
+      });
+      let resolveHydratePrefs!: (val: unknown) => void;
+      let resolveHydrateAfterTurn!: (val: unknown) => void;
+      let hydratePrefsReads = 0;
+      jest.mocked(fetchFromStorage).mockImplementation(async (key: string) => {
+        if (key === REWARDS_PREFS_STORAGE_KEY) {
+          const readIdx = hydratePrefsReads++;
+          if (readIdx === 0) {
+            return await new Promise(resolve => {
+              resolveHydratePrefs = resolve;
+            });
+          }
+          if (readIdx === 1) {
+            return await new Promise(resolve => {
+              resolveHydrateAfterTurn = resolve;
+            });
+          }
+          return { notificationsEnabled: true };
+        }
+        return null;
+      });
+      const setPrefsPromise = useRewardsStore.getState().setPrefs({ notificationsEnabled: false });
+      expect(useRewardsStore.getState().prefs.notificationsEnabled).toBe(false);
+      const hydrateMidTurn = useRewardsStore.getState().hydrate();
+      await Promise.resolve();
+      resolveHydratePrefs({ notificationsEnabled: true });
+      await hydrateMidTurn;
+      expect(useRewardsStore.getState().prefs.notificationsEnabled).toBe(false);
+      const hydrateAfterTurn = useRewardsStore.getState().hydrate();
+      await Promise.resolve();
+      resolveTurn();
+      await setPrefsPromise;
+      expect(useRewardsStore.getState().prefs.notificationsEnabled).toBe(false);
+      resolveHydrateAfterTurn({ notificationsEnabled: true });
+      await hydrateAfterTurn;
+      expect(useRewardsStore.getState().prefs.notificationsEnabled).toBe(false);
+
+      // Even when !isStored('vault_check') exits inStorageTurn before write, setPrefs fences an older hydrate().
+      useRewardsStore.getState().resetMemory();
+      let resolvePreVaultPrefs!: (val: unknown) => void;
+      jest.mocked(fetchFromStorage).mockImplementation(async (key: string) => {
+        if (key === REWARDS_PREFS_STORAGE_KEY) {
+          return await new Promise(resolve => {
+            resolvePreVaultPrefs = resolve;
+          });
+        }
+        return null;
+      });
+      const hydratePreVault = useRewardsStore.getState().hydrate();
+      await Promise.resolve();
+      jest.mocked(isStored).mockResolvedValueOnce(false);
+      await useRewardsStore.getState().setPrefs({ notificationsEnabled: false });
+      resolvePreVaultPrefs({ notificationsEnabled: true });
+      await hydratePreVault;
+      expect(useRewardsStore.getState().prefs.notificationsEnabled).toBe(false);
+
+      // 4. Non-null state, prefs, and archives onStorageChanged events preserve fresher slices and still load receipts.
+      useRewardsStore.getState().resetMemory();
+      const stateListener = initialStorageChangedCalls.find(call => call[0] === REWARDS_STATE_STORAGE_KEY)?.[1] as
+        | ((val: unknown) => void)
+        | undefined;
+      const prefsListener = initialStorageChangedCalls.find(call => call[0] === REWARDS_PREFS_STORAGE_KEY)?.[1] as
+        | ((val: unknown) => void)
+        | undefined;
+      const archivesListener = initialStorageChangedCalls.find(
+        call => call[0] === REWARDS_ARCHIVES_STORAGE_KEY
+      )?.[1] as ((val: unknown) => void) | undefined;
+      let resolveStateRead!: (val: unknown) => void;
+      let resolvePrefsRead!: (val: unknown) => void;
+      let resolveArchivesRead!: (val: unknown) => void;
+      jest.mocked(fetchFromStorage).mockImplementation(async (key: string) => {
+        if (key === REWARDS_STATE_STORAGE_KEY) {
+          return await new Promise(resolve => {
+            resolveStateRead = resolve;
+          });
+        }
+        if (key === REWARDS_PREFS_STORAGE_KEY) {
+          return await new Promise(resolve => {
+            resolvePrefsRead = resolve;
+          });
+        }
+        if (key === REWARDS_ARCHIVES_STORAGE_KEY) {
+          return await new Promise(resolve => {
+            resolveArchivesRead = resolve;
+          });
+        }
+        return [];
+      });
+      const pStorageRace = useRewardsStore.getState().hydrate();
+      await Promise.resolve();
+      stateListener!({ version: 1, seasonId: 'season-1', totalPoints: 900, tierId: 'gold' });
+      prefsListener!({ notificationsEnabled: false, lastViewedAt: 42 });
+      archivesListener!([
+        {
+          seasonId: 'season-0',
+          seasonNumber: 0,
+          startsAt: 1,
+          endsAt: 2,
+          totalPoints: 300,
+          volumePoints: 300,
+          questPoints: 0,
+          bonusPoints: 0,
+          peakTierId: 'bronze',
+          longestStreakWeeks: 1,
+          estimatedFeesSavedUsd: 0,
+          archivedAt: 3
+        }
+      ]);
+      resolvePrefsRead({ notificationsEnabled: true, lastViewedAt: 1 });
+      resolveArchivesRead([]);
+      resolveStateRead({ version: 1, seasonId: 'season-1', totalPoints: 100, tierId: 'starter' });
+      await pStorageRace;
+      expect(useRewardsStore.getState().state?.totalPoints).toBe(900);
+      expect(useRewardsStore.getState().archives).toHaveLength(1);
+      expect(useRewardsStore.getState().receipts).toHaveLength(1);
+      expect(useRewardsStore.getState().prefs).toEqual({ notificationsEnabled: false, lastViewedAt: 42 });
+
+      // 5. applySnapshot mid-hydrate preserves snapshot state, receipts, and archives while keeping hydrated prefs.
+      useRewardsStore.getState().resetMemory();
+      let resolveSnapStateRead!: (val: unknown) => void;
+      jest.mocked(fetchFromStorage).mockImplementation(async (key: string) => {
+        if (key === REWARDS_STATE_STORAGE_KEY) {
+          return await new Promise(resolve => {
+            resolveSnapStateRead = resolve;
+          });
+        }
+        if (key === REWARDS_PREFS_STORAGE_KEY) return { notificationsEnabled: false };
+        return [];
+      });
+      const pSnapshotRace = useRewardsStore.getState().hydrate();
+      await Promise.resolve();
+      useRewardsStore.getState().applySnapshot({
+        state: {
+          version: 1,
+          seasonId: 'season-1',
+          totalPoints: 500,
+          tierId: 'silver'
+        } as never,
+        receipts: [],
+        quests: [],
+        pending: [],
+        archives: [
+          {
+            seasonId: 'season-0',
+            seasonNumber: 0,
+            startsAt: 1,
+            endsAt: 2,
+            totalPoints: 300,
+            volumePoints: 300,
+            questPoints: 0,
+            bonusPoints: 0,
+            peakTierId: 'bronze',
+            longestStreakWeeks: 1,
+            estimatedFeesSavedUsd: 0,
+            archivedAt: 3
+          }
+        ],
+        eligibility: { isMainnet: true, eligible: true, tier: 'full' } as never
+      });
+      resolveSnapStateRead({ version: 1, seasonId: 'season-1', totalPoints: 100, tierId: 'starter' });
+      await pSnapshotRace;
+      expect(useRewardsStore.getState().state?.totalPoints).toBe(500);
+      expect(useRewardsStore.getState().receipts).toHaveLength(0);
+      expect(useRewardsStore.getState().archives).toHaveLength(1);
+      expect(useRewardsStore.getState().prefs.notificationsEnabled).toBe(false);
+    } finally {
+      (Repo.rewardsReceipts as any).where = origWhere;
+      adoptEndpointState({ override: prevEndpointState.override, feeFaucetId: prevEndpointState.feeFaucetId });
+    }
   });
 });

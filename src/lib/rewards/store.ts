@@ -11,6 +11,12 @@ import {
   registerStorageReread
 } from 'lib/miden/front/storage';
 import * as Repo from 'lib/miden/repo';
+import {
+  getActiveOverride,
+  getEffectiveNetworkName,
+  hasCustomEndpointOverride
+} from 'lib/miden-chain/effective-endpoints';
+import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
 import { onStorageCleared } from 'lib/storage-cleared';
 
 import {
@@ -35,15 +41,62 @@ const VALID_TIER_IDS = new Set<RewardsTierId>(['starter', 'bronze', 'silver', 'g
 
 let rewardsLifecycleGeneration = 0;
 let hydrateGeneration = 0;
+let hydrateResetEpoch = 0;
+let stateGeneration = 0;
+let snapshotGeneration = 0;
+let archivesGeneration = 0;
+let prefsGeneration = 0;
+let pendingPrefsWrites = 0;
+let activeHydrate: { promise: Promise<void>; generation: number } | null = null;
+let refreshCoordinator: ((options?: { forceSecondaryPoll?: boolean }) => void) | null = null;
 
 export function getRewardsLifecycleGeneration(): number {
   return rewardsLifecycleGeneration;
 }
 
-export function invalidateRewardsLifecycle(): number {
+export function invalidateRewardsLifecycle(options?: { preserveHydrate?: boolean }): number {
   rewardsLifecycleGeneration += 1;
-  hydrateGeneration += 1;
+  if (!options?.preserveHydrate) {
+    hydrateGeneration += 1;
+    hydrateResetEpoch += 1;
+    activeHydrate = null;
+  }
   return rewardsLifecycleGeneration;
+}
+
+/** True while a non-invalidated store hydration is actively reading persisted state. */
+export function hasActiveRewardsHydrate(): boolean {
+  return activeHydrate !== null && activeHydrate.generation === hydrateGeneration;
+}
+
+/** Joins any in-flight non-invalidated store hydration before starting a fresh read. */
+export async function hydrateRewardsIfIdle(): Promise<void> {
+  const epoch = hydrateResetEpoch;
+  if (!activeHydrate || activeHydrate.generation !== hydrateGeneration) {
+    await useRewardsStore.getState().hydrate();
+  }
+  while (activeHydrate && activeHydrate.generation === hydrateGeneration && hydrateResetEpoch === epoch) {
+    await activeHydrate.promise;
+  }
+}
+
+/** Registers the active RewardsEngineManager refresh coordinator while mounted. */
+export function registerRewardsRefreshCoordinator(
+  coordinator: ((options?: { forceSecondaryPoll?: boolean }) => void) | null
+): () => void {
+  refreshCoordinator = coordinator;
+  return () => {
+    if (refreshCoordinator === coordinator) {
+      refreshCoordinator = null;
+    }
+  };
+}
+
+/** Routes a refresh trigger through the mounted manager coordinator when available. */
+export function dispatchRewardsRefresh(options?: { forceSecondaryPoll?: boolean }): boolean {
+  if (!refreshCoordinator) return false;
+  refreshCoordinator(options);
+  return true;
 }
 
 export function sanitizeRewardsPrefs(raw: unknown): RewardsPrefs {
@@ -221,52 +274,73 @@ export const useRewardsStore = create<RewardsStoreState>()(
     ...INITIAL_STORE_VALUES,
 
     async hydrate() {
-      const generation = rewardsLifecycleGeneration;
       const currentHydrateGen = ++hydrateGeneration;
-      const isHydrateCurrent = () =>
-        generation === rewardsLifecycleGeneration && currentHydrateGen === hydrateGeneration;
-      try {
-        const [rawState, rawPrefs, rawArchives] = await Promise.all([
-          fetchFromStorage(REWARDS_STATE_STORAGE_KEY).catch(() => null),
-          fetchFromStorage(REWARDS_PREFS_STORAGE_KEY).catch(() => null),
-          fetchFromStorage(REWARDS_ARCHIVES_STORAGE_KEY).catch(() => null)
-        ]);
-        const nextState = sanitizeRewardsState(rawState);
-        const nextPrefs = sanitizeRewardsPrefs(rawPrefs);
-        const nextArchives = sanitizeSeasonArchives(rawArchives);
+      const startStateGen = stateGeneration;
+      const startSnapshotGen = snapshotGeneration;
+      const startArchivesGen = archivesGeneration;
+      const startPrefsGen = prefsGeneration;
+      const isHydrateCurrent = () => currentHydrateGen === hydrateGeneration;
+      let settled = false;
+      const run = (async () => {
+        try {
+          const [rawState, rawPrefs, rawArchives] = await Promise.all([
+            fetchFromStorage(REWARDS_STATE_STORAGE_KEY).catch(() => null),
+            fetchFromStorage(REWARDS_PREFS_STORAGE_KEY).catch(() => null),
+            fetchFromStorage(REWARDS_ARCHIVES_STORAGE_KEY).catch(() => null)
+          ]);
+          const nextState = sanitizeRewardsState(rawState);
+          const nextPrefs = sanitizeRewardsPrefs(rawPrefs);
+          const nextArchives = sanitizeSeasonArchives(rawArchives);
 
-        if (!isHydrateCurrent()) return;
+          if (!isHydrateCurrent()) return;
 
-        let nextReceipts: IRewardsReceipt[] = [];
-        if (nextState) {
-          try {
-            const rows = await Repo.rewardsReceipts.where('seasonId').equals(nextState.seasonId).toArray();
-            nextReceipts = rows.sort((a, b) => b.settledAt - a.settledAt || a.id.localeCompare(b.id));
-          } catch {
-            nextReceipts = [];
+          let nextReceipts: IRewardsReceipt[] = [];
+          const receiptSeasonId = stateGeneration === startStateGen ? nextState?.seasonId : get().state?.seasonId;
+          if (receiptSeasonId && snapshotGeneration === startSnapshotGen) {
+            try {
+              const rows = await Repo.rewardsReceipts.where('seasonId').equals(receiptSeasonId).toArray();
+              nextReceipts = rows.sort((a, b) => b.settledAt - a.settledAt || a.id.localeCompare(b.id));
+            } catch {
+              nextReceipts = [];
+            }
+          }
+
+          if (!isHydrateCurrent()) return;
+
+          set(prev => ({
+            isHydrated: true,
+            lastError: null,
+            ...(stateGeneration === startStateGen ? { state: nextState } : {}),
+            ...(snapshotGeneration === startSnapshotGen &&
+            (stateGeneration === startStateGen || prev.state?.seasonId === receiptSeasonId)
+              ? { receipts: nextReceipts }
+              : {}),
+            ...(pendingPrefsWrites === 0 && prefsGeneration === startPrefsGen ? { prefs: nextPrefs } : {}),
+            ...(archivesGeneration === startArchivesGen ? { archives: nextArchives } : {})
+          }));
+        } catch (err) {
+          if (!isHydrateCurrent()) return;
+          set({
+            isHydrated: true,
+            lastError: err instanceof Error ? err.message : String(err)
+          });
+        } finally {
+          settled = true;
+          if (activeHydrate?.generation === currentHydrateGen) {
+            activeHydrate = null;
           }
         }
-
-        if (!isHydrateCurrent()) return;
-
-        set({
-          isHydrated: true,
-          state: nextState,
-          prefs: nextPrefs,
-          archives: nextArchives,
-          receipts: nextReceipts,
-          lastError: null
-        });
-      } catch (err) {
-        if (!isHydrateCurrent()) return;
-        set({
-          isHydrated: true,
-          lastError: err instanceof Error ? err.message : String(err)
-        });
+      })();
+      if (!settled && isHydrateCurrent()) {
+        activeHydrate = { promise: run, generation: currentHydrateGen };
       }
+      await run;
     },
 
     applySnapshot(snapshot) {
+      snapshotGeneration += 1;
+      stateGeneration += 1;
+      archivesGeneration += 1;
       set({
         isHydrated: true,
         state: snapshot.state,
@@ -283,6 +357,8 @@ export const useRewardsStore = create<RewardsStoreState>()(
       const generation = getRewardsLifecycleGeneration();
       const isCurrent = () => generation === getRewardsLifecycleGeneration();
       const merged = sanitizeRewardsPrefs({ ...get().prefs, ...patch });
+      pendingPrefsWrites += 1;
+      prefsGeneration += 1;
       set({ prefs: merged });
       try {
         await inStorageTurn(BADGE_STORAGE_KEY, async () => {
@@ -291,10 +367,15 @@ export const useRewardsStore = create<RewardsStoreState>()(
           if (!isCurrent()) return;
           const next = sanitizeRewardsPrefs({ ...sanitizeRewardsPrefs(storedRaw), ...patch });
           await putToStorage(REWARDS_PREFS_STORAGE_KEY, next);
-          if (isCurrent()) set({ prefs: next });
+          if (isCurrent()) {
+            prefsGeneration += 1;
+            set({ prefs: next });
+          }
         });
       } catch (err) {
         if (isCurrent()) set({ lastError: err instanceof Error ? err.message : String(err) });
+      } finally {
+        pendingPrefsWrites = Math.max(0, pendingPrefsWrites - 1);
       }
     },
 
@@ -327,11 +408,23 @@ export function selectEffectiveFeeTierId(storeState: Pick<RewardsStoreState, 'st
   return storeState.state?.feeTierId ?? 'starter';
 }
 
+function isMainnetRewardsStorageEligible(): boolean {
+  if (typeof getEffectiveNetworkName !== 'function') return true;
+  return (
+    getEffectiveNetworkName() === MIDEN_NETWORK_NAME.MAINNET &&
+    !(typeof hasCustomEndpointOverride === 'function' && hasCustomEndpointOverride(getActiveOverride?.()))
+  );
+}
+
 // Register storage listeners once at module initialization to keep UI non-suspending and reactive.
 // Wrapped defensively so component unit tests with partial platform/storage mocks do not crash on import.
 try {
   if (typeof registerStorageReread === 'function') {
     registerStorageReread(async () => {
+      if (!isMainnetRewardsStorageEligible()) {
+        useRewardsStore.getState().resetMemory();
+        return;
+      }
       await useRewardsStore.getState().hydrate();
     });
   }
@@ -347,6 +440,7 @@ try {
     onStorageChanged(REWARDS_STATE_STORAGE_KEY, (newValue: unknown) => {
       const parsed = sanitizeRewardsState(newValue);
       if (parsed) {
+        stateGeneration += 1;
         useRewardsStore.setState({ state: parsed, isHydrated: true });
       } else if (newValue == null) {
         invalidateRewardsLifecycle();
@@ -356,10 +450,12 @@ try {
     });
 
     onStorageChanged(REWARDS_PREFS_STORAGE_KEY, (newValue: unknown) => {
+      prefsGeneration += 1;
       useRewardsStore.setState({ prefs: sanitizeRewardsPrefs(newValue) });
     });
 
     onStorageChanged(REWARDS_ARCHIVES_STORAGE_KEY, (newValue: unknown) => {
+      archivesGeneration += 1;
       useRewardsStore.setState({ archives: sanitizeSeasonArchives(newValue) });
     });
   }
