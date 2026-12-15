@@ -3,6 +3,7 @@
 ## 1.19.6 (TBD)
 
 - [FIX][all] Floor displayed Perps balances down, add a Max button and exact available-balance validation, and surface specific Perps withdrawal failure messages instead of a generic retry prompt.
+- [CHANGE][ci] Reduce E2E runner spend by gating PR iOS simulator runs to native/iOS changes, reusing recent exact-SHA green runs in Release E2E, sharing `ios-e2e-app-v3` simulator build caches across iOS workflows, and moving public-testnet Chrome suites onto `ubuntu-latest`.
 
 ## 1.19.5 (2026-12-15)
 

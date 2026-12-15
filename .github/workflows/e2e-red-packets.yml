@@ -24,7 +24,9 @@ on:
       - 'playwright/fixtures/extension.ts'
       - 'playwright/e2e/fixtures/two-wallets.ts'
       - '.github/workflows/e2e-red-packets.yml'
+      - '.github/actions/select-ios-pr-e2e/**'
       - '.github/scripts/run-red-packets-android-e2e.sh'
+      - 'scripts/ci/select-ios-pr-e2e.mjs'
   workflow_dispatch:
     inputs:
       network:
@@ -50,10 +52,30 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  select-surfaces:
+    name: Select PR iOS E2E
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    outputs:
+      run_ios: ${{ steps.select.outputs.run_ios }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          sparse-checkout: |
+            .github/actions/select-ios-pr-e2e
+            scripts/ci/select-ios-pr-e2e.mjs
+          sparse-checkout-cone-mode: false
+
+      - name: Decide whether iOS E2E is needed
+        id: select
+        uses: ./.github/actions/select-ios-pr-e2e
+        with:
+          mode: red-packets
+
   chrome-testnet-e2e:
     name: Chrome Testnet Red Packets E2E
-    runs-on: warp-ubuntu-latest-x64-8x
-    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 90 || 60 }}
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 105 || 60 }}
     env:
       E2E_NETWORK: ${{ inputs.network || 'testnet' }}
     steps:
@@ -201,6 +223,8 @@ jobs:
 
   ios-e2e:
     name: iOS + iMessage Red Packets E2E
+    needs: select-surfaces
+    if: ${{ needs.select-surfaces.outputs.run_ios == 'true' }}
     runs-on: macos-26-xlarge
     timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 135 || 60 }}
     steps:
@@ -386,7 +410,7 @@ jobs:
   stitch-demo-mp4:
     name: Stitch Unified All-Platforms Demo MP4
     needs: [chrome-testnet-e2e, desktop-e2e, ios-e2e, android-e2e]
-    if: github.event_name == 'pull_request' || inputs.record_demo_mp4 == true
+    if: ${{ success() && needs.ios-e2e.result == 'success' && (github.event_name == 'pull_request' || inputs.record_demo_mp4 == true) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
