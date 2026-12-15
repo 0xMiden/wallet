@@ -33,6 +33,7 @@ import { assertOneClickQuoteBinding } from 'lib/one-click/client';
 import { assertOneClickFundingDeadlineMatches } from 'lib/one-click/deadline';
 import type { AgglayerRecoveryConfig } from 'lib/remote-config/schema';
 import { sameGuardianEndpoint } from 'lib/settings/helpers';
+import { throwIfAborted } from 'lib/shared/abort';
 import { WalletAccount } from 'lib/shared/types';
 import type { ConsumeEntryPoint } from 'lib/telemetry/transaction-failure';
 import { isRecord } from 'lib/update/guards';
@@ -89,6 +90,7 @@ import { isWasmClientPoisonedError } from '../sdk/wasm-client-poison';
 import {
   admitOutgoingTransaction,
   hasSpendingLimits,
+  type QueueCommitGuards,
   queueOutgoingTransaction,
   queueUnattributableCustomTransaction,
   resolveOutgoingSpendUsd,
@@ -1387,8 +1389,10 @@ export const initiateEarnDepositTransaction = async (
   spendingLimitAuthorization?: SpendingLimitAuthorization,
   epochAllocatorUrl?: string,
   protocol?: '1delta' | 'dummy-lending',
-  chainId?: number
+  chainId?: number,
+  commitGuards?: QueueCommitGuards
 ): Promise<string> => {
+  throwIfAborted(commitGuards?.signal);
   if (!requestBytes?.length) throw new Error(EARN_DEPOSIT_MISSING_REQUEST_ERROR);
   const dbTransaction = new EarnDepositTransaction(
     accountId,
@@ -1405,7 +1409,18 @@ export const initiateEarnDepositTransaction = async (
   dbTransaction.extraInputs.epochAllocatorUrl = epochAllocatorUrl;
   dbTransaction.approvedOutputNoteIds = [ownNoteId];
   (dbTransaction as ITransaction).badgeNetwork = provenBadgeNetwork();
-  await queueOutgoingTransaction(dbTransaction, spendsOf(dbTransaction), spendingLimitAuthorization);
+  if (commitGuards) {
+    await queueOutgoingTransaction(
+      dbTransaction,
+      spendsOf(dbTransaction),
+      spendingLimitAuthorization,
+      undefined,
+      undefined,
+      commitGuards
+    );
+  } else {
+    await queueOutgoingTransaction(dbTransaction, spendsOf(dbTransaction), spendingLimitAuthorization);
+  }
   return dbTransaction.id;
 };
 

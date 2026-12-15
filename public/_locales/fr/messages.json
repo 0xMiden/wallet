@@ -1275,6 +1275,26 @@
       }
     }
   },
+  "earnDepositYouReceive": {
+    "message": "Vous recevez",
+    "englishSource": "You receive"
+  },
+  "earnDepositRouteFee": {
+    "message": "Frais de routage",
+    "englishSource": "Route fee"
+  },
+  "earnDepositRouteFeeIncluded": {
+    "message": "Inclus dans le montant que vous recevez",
+    "englishSource": "Included in the amount you receive"
+  },
+  "earnDepositQuoteUnavailable": {
+    "message": "Aucun devis de dépôt n’est disponible pour ce montant. Veuillez réessayer ou actualiser la page.",
+    "englishSource": "A deposit quote is unavailable for this amount. Try again or refresh."
+  },
+  "earnDepositRefresh": {
+    "message": "Le cours a changé. Vérifiez le nouveau montant et confirmez à nouveau.",
+    "englishSource": "The quote changed. Review the new amount and confirm again."
+  },
   "earnEstimatedTime": {
     "message": "Durée estimée",
     "englishSource": "Estimated time"

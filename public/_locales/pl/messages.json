@@ -1275,6 +1275,26 @@
       }
     }
   },
+  "earnDepositYouReceive": {
+    "message": "Otrzymujesz",
+    "englishSource": "You receive"
+  },
+  "earnDepositRouteFee": {
+    "message": "Opłata za trasę",
+    "englishSource": "Route fee"
+  },
+  "earnDepositRouteFeeIncluded": {
+    "message": "Wliczone w kwotę, którą otrzymujesz",
+    "englishSource": "Included in the amount you receive"
+  },
+  "earnDepositQuoteUnavailable": {
+    "message": "Wycena depozytu dla tej kwoty jest niedostępna. Spróbuj ponownie lub odśwież stronę.",
+    "englishSource": "A deposit quote is unavailable for this amount. Try again or refresh."
+  },
+  "earnDepositRefresh": {
+    "message": "Kwota uległa zmianie. Sprawdź nową kwotę i potwierdź ponownie.",
+    "englishSource": "The quote changed. Review the new amount and confirm again."
+  },
   "earnEstimatedTime": {
     "message": "Szacowany czas",
     "englishSource": "Estimated time"
