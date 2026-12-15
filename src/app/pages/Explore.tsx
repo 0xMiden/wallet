@@ -657,7 +657,6 @@ function SidebarHomePublisher({
         }
         return;
       }
-      resetBackoff();
       if (!published) {
         schedulePublish();
         return;

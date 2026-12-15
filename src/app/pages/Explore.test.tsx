@@ -931,6 +931,65 @@ describe('Explore', () => {
         });
       }
     });
+
+    it('preserves exponential backoff and 6-attempt cap when DOM mutations happen inside stability window', async () => {
+      expect(connectSpy).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        ports[0]!.triggerDisconnect();
+      });
+      await advance(250);
+      expect(connectSpy).toHaveBeenCalledTimes(2);
+
+      // Mutate DOM while activePort is connected and before the 1000ms stability window completes.
+      act(() => {
+        amount.textContent = '107 USD';
+      });
+      await advance(50);
+
+      act(() => {
+        ports[1]!.triggerDisconnect();
+      });
+      await advance(450);
+      expect(connectSpy).toHaveBeenCalledTimes(2);
+      await advance(50);
+      expect(connectSpy).toHaveBeenCalledTimes(3);
+
+      // Repeated disconnects accompanied by DOM mutations still reach the 6-attempt cap (5000ms).
+      const observedAmount = amount;
+      for (const [index, delay] of [1_000, 2_000, 4_000, 5_000].entries()) {
+        const currentPort = ports[ports.length - 1]!;
+        act(() => {
+          observedAmount.textContent = `${108 + index} USD`;
+        });
+        await advance(50);
+        act(() => {
+          currentPort.triggerDisconnect();
+        });
+        await advance(delay);
+      }
+      expect(connectSpy).toHaveBeenCalledTimes(7);
+
+      const cappedPort = ports[6]!;
+      act(() => {
+        cappedPort.triggerDisconnect();
+      });
+      await advance(10_000);
+      expect(connectSpy).toHaveBeenCalledTimes(7);
+
+      // Waking via DOM mutation while disconnected and waiting past 1000ms resets backoff to 250ms.
+      act(() => {
+        amount.textContent = '120 USD';
+      });
+      await advance(50);
+      expect(connectSpy).toHaveBeenCalledTimes(8);
+      await advance(1_000);
+      act(() => {
+        ports[7]!.triggerDisconnect();
+      });
+      await advance(250);
+      expect(connectSpy).toHaveBeenCalledTimes(9);
+    });
   });
 
   describe('dust tokens', () => {
