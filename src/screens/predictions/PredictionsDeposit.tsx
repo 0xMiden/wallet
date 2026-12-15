@@ -4,9 +4,11 @@ import BigNumber from 'bignumber.js';
 import { useTranslation } from 'react-i18next';
 
 import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
+import { AmountInput } from 'components/AmountInput';
 import {
   Button,
   ButtonVariant,
+  Card,
   ErrorLine,
   Notice,
   Pill,
@@ -406,40 +408,44 @@ export const PredictionsDeposit: FC = () => {
         </div>
       )}
 
-      <div className="flex flex-col gap-1.5">
-        <div className="flex items-center justify-between text-caption text-muted">
-          <span>{t('predictionsDepositAmountLabel')}</span>
-          {walletUsdcBalance !== null && (
-            <span data-testid="predictions-deposit-available" className="tabular-nums">
-              {t('predictionsCashAvailableWithAmount', {
-                amount: formatUsdDisplay(walletUsdcBalance, { rounding: 'down' })
-              })}
-            </span>
-          )}
-        </div>
-        <div className="flex items-center gap-2">
-          <input
-            type="text"
-            inputMode="decimal"
-            value={amountUsd}
-            data-testid="predictions-deposit-amount"
-            onChange={e => setAmountUsd(e.target.value)}
-            className="h-12 w-full min-w-0 flex-1 rounded-2xl border border-hairline bg-fill px-4 text-hero-value font-bold text-ink tabular-nums outline-none focus:border-accent-predictions"
-          />
-          {walletUsdcBalance !== null && walletUsdcBalance > 0 && (
-            <Button
-              size="sm"
-              variant={ButtonVariant.Secondary}
-              className="border border-hairline bg-page text-ink hover:bg-fill-pressed"
-              data-testid="predictions-deposit-max"
-              title={t('max')}
-              onClick={() =>
-                setAmountUsd(new BigNumber(walletUsdcBalance).decimalPlaces(2, BigNumber.ROUND_DOWN).toFixed(2))
-              }
-            />
-          )}
-        </div>
-      </div>
+      <Card surface="fill" padding="tile" className="border border-hairline">
+        <AmountInput
+          value={amountUsd}
+          preservePrecision
+          decimalsLimit={6}
+          prefix="$"
+          accent="predictions"
+          label={
+            <div className="flex items-center justify-between text-caption text-muted">
+              <span>{t('predictionsDepositAmountLabel')}</span>
+              {walletUsdcBalance !== null && (
+                <span data-testid="predictions-deposit-available" className="tabular-nums">
+                  {t('predictionsCashAvailableWithAmount', {
+                    amount: formatUsdDisplay(walletUsdcBalance, { rounding: 'down' })
+                  })}
+                </span>
+              )}
+            </div>
+          }
+          aria-label={t('predictionsDepositAmountLabel')}
+          data-testid="predictions-deposit-amount"
+          unitControl={
+            walletUsdcBalance !== null && walletUsdcBalance > 0 ? (
+              <Button
+                size="sm"
+                variant={ButtonVariant.Secondary}
+                className="border border-hairline bg-page text-ink hover:bg-fill-pressed"
+                data-testid="predictions-deposit-max"
+                title={t('max')}
+                onClick={() =>
+                  setAmountUsd(new BigNumber(walletUsdcBalance).decimalPlaces(2, BigNumber.ROUND_DOWN).toFixed(2))
+                }
+              />
+            ) : undefined
+          }
+          onValueChange={value => setAmountUsd(value ?? '')}
+        />
+      </Card>
 
       {exceedsWalletUsdc && (
         <ErrorLine errorId="predictionsFundingSubmitFailed">{t('predictionsInsufficientWalletUsdc')}</ErrorLine>

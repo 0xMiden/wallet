@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
 import { useHardwareProtector } from 'app/hooks/useHardwareProtector';
 import { Icon, IconName } from 'app/icons/v2';
+import { AmountInput } from 'components/AmountInput';
 import {
   Button,
   ButtonVariant,
@@ -18,6 +19,7 @@ import {
   WaveDots
 } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
+import { WalletUnlockAuthSheet, type WalletUnlockAuthResult } from 'components/WalletUnlockAuthSheet';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import type { IPredictionsTransfer } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
@@ -27,7 +29,6 @@ import { classifyPredictionsError, PredictionsError } from 'lib/predictions/erro
 import { type PredictionsFundingAdapter, type PredictionsFundingQuote } from 'lib/predictions/funding/adapter';
 import { usePredictionsStore } from 'lib/predictions/store';
 import { syncActivePredictionsTransfers } from 'lib/predictions/use-predictions-exposure-bootstrap';
-import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from 'lib/ui/drawer';
 import { navigate } from 'lib/woozie';
 
 import { usePredictionsRuntime } from './usePredictionsRuntime';
@@ -83,7 +84,6 @@ export const PredictionsWithdraw: FC = () => {
   const [submitting, setSubmitting] = useState(false);
   const [sweepingPerp, setSweepingPerp] = useState(false);
   const [authRequestKey, setAuthRequestKey] = useState<string | null>(null);
-  const [password, setPassword] = useState('');
   const [activeWithdraws, setActiveWithdraws] = useState<IPredictionsTransfer[]>([]);
   const [transfersLoaded, setTransfersLoaded] = useState(false);
   const activeAuthRequestRef = useRef<string | null>(null);
@@ -131,7 +131,6 @@ export const PredictionsWithdraw: FC = () => {
 
   useEffect(() => {
     setAuthRequestKey(null);
-    setPassword('');
     setAuthErrorMsg(null);
     setErrorMsg(null);
   }, [accountPublicKey]);
@@ -232,13 +231,14 @@ export const PredictionsWithdraw: FC = () => {
     ? activeWithdraws.some(r => r.burnerIndex === activeBurner.index)
     : false;
 
-  const executeWithdrawWithCredential = async (credential?: string) => {
+  const executeWithdrawWithAuth = async (auth: WalletUnlockAuthResult = {}) => {
+    const hasInteractiveAuth = auth.credential !== undefined || auth.platformCredential !== undefined;
     if (
       !accountPublicKey ||
       !adapter ||
       !activeBurner ||
       !quote ||
-      (credential !== undefined && authRequestKey !== requestKey) ||
+      (hasInteractiveAuth && authRequestKey !== requestKey) ||
       !transfersLoaded ||
       hasActiveBurnerWithdraw ||
       belowMin ||
@@ -265,11 +265,11 @@ export const PredictionsWithdraw: FC = () => {
         burnerAddress: activeBurner.address,
         amountUsd: amountUsd.trim(),
         slippageBps,
-        credential
+        credential: auth.credential,
+        ...(auth.platformCredential !== undefined ? { platformCredential: auth.platformCredential } : {})
       });
       if (accountPublicKeyRef.current !== capturedAccountKey) return;
       if (mountedRef.current) {
-        setPassword('');
         setAuthRequestKey(null);
         setErrorMsg(null);
         setAuthErrorMsg(null);
@@ -280,9 +280,6 @@ export const PredictionsWithdraw: FC = () => {
       if (!mountedRef.current || accountPublicKeyRef.current !== capturedAccountKey) return;
       navigate('/predictions');
     } catch (err) {
-      if (mountedRef.current && accountPublicKeyRef.current === capturedAccountKey) {
-        setPassword('');
-      }
       const classified =
         err instanceof PredictionsError ? err : classifyPredictionsError(err, 'predictionsWithdrawFailed');
       if (classified.code === 'NETWORK' || classified.code === 'RATE_LIMITED') {
@@ -306,7 +303,7 @@ export const PredictionsWithdraw: FC = () => {
         }
       }
       if (!mountedRef.current || accountPublicKeyRef.current !== capturedAccountKey) return;
-      if (credential !== undefined && activeAuthRequestRef.current === requestKey) {
+      if (hasInteractiveAuth && activeAuthRequestRef.current === requestKey) {
         setAuthErrorMsg(t(classified.userErrorId));
       } else {
         setErrorMsg(t(classified.userErrorId));
@@ -338,7 +335,7 @@ export const PredictionsWithdraw: FC = () => {
       return;
     }
     if (hasHardwareProtector) {
-      void executeWithdrawWithCredential(undefined);
+      void executeWithdrawWithAuth();
       return;
     }
     setErrorMsg(null);
@@ -403,7 +400,6 @@ export const PredictionsWithdraw: FC = () => {
   activeAuthRequestRef.current = authOpen ? authRequestKey : null;
   if (authRequestKey !== null && !authOpen) {
     setAuthRequestKey(null);
-    setPassword('');
     setAuthErrorMsg(null);
   }
 
@@ -462,34 +458,38 @@ export const PredictionsWithdraw: FC = () => {
         </div>
       )}
 
-      <div className="flex flex-col gap-1.5">
-        <div className="flex items-center justify-between text-caption text-muted">
-          <span>{t('predictionsWithdrawAmountLabel')}</span>
-          <span className="tabular-nums">
-            {t('predictionsCashAvailableWithAmount', {
-              amount: formatUsdDisplay(combinedUsd, { rounding: 'down' })
-            })}
-          </span>
-        </div>
-        <div className="flex items-center gap-2">
-          <input
-            type="text"
-            inputMode="decimal"
-            value={amountUsd}
-            data-testid="predictions-withdraw-amount"
-            onChange={e => setAmountUsd(e.target.value)}
-            className="h-12 w-full min-w-0 flex-1 rounded-2xl border border-hairline bg-fill px-4 text-hero-value font-bold text-ink tabular-nums outline-none focus:border-accent-predictions"
-          />
-          <Button
-            size="sm"
-            variant={ButtonVariant.Secondary}
-            className="border border-hairline bg-page text-ink hover:bg-fill-pressed"
-            data-testid="predictions-withdraw-max"
-            title={t('max')}
-            onClick={() => setAmountUsd(combinedUsd.decimalPlaces(2, BigNumber.ROUND_DOWN).toFixed(2))}
-          />
-        </div>
-      </div>
+      <Card surface="fill" padding="tile" className="border border-hairline">
+        <AmountInput
+          value={amountUsd}
+          preservePrecision
+          decimalsLimit={6}
+          prefix="$"
+          accent="predictions"
+          label={
+            <div className="flex items-center justify-between text-caption text-muted">
+              <span>{t('predictionsWithdrawAmountLabel')}</span>
+              <span className="tabular-nums">
+                {t('predictionsCashAvailableWithAmount', {
+                  amount: formatUsdDisplay(combinedUsd, { rounding: 'down' })
+                })}
+              </span>
+            </div>
+          }
+          aria-label={t('predictionsWithdrawAmountLabel')}
+          data-testid="predictions-withdraw-amount"
+          unitControl={
+            <Button
+              size="sm"
+              variant={ButtonVariant.Secondary}
+              className="border border-hairline bg-page text-ink hover:bg-fill-pressed"
+              data-testid="predictions-withdraw-max"
+              title={t('max')}
+              onClick={() => setAmountUsd(combinedUsd.decimalPlaces(2, BigNumber.ROUND_DOWN).toFixed(2))}
+            />
+          }
+          onValueChange={value => setAmountUsd(value ?? '')}
+        />
+      </Card>
 
       {belowMin && (
         <ErrorLine errorId="predictionsWithdrawFailed">
@@ -553,55 +553,27 @@ export const PredictionsWithdraw: FC = () => {
         </>
       )}
 
-      <Drawer
+      <WalletUnlockAuthSheet
         open={authOpen}
         onOpenChange={next => {
           if (!next) {
             setAuthRequestKey(null);
-            setPassword('');
             setAuthErrorMsg(null);
             setErrorMsg(null);
           }
         }}
+        title={t('predictionsWithdrawTitle')}
+        subtitle={t('authReasonPredictionsWithdraw')}
+        accent="predictions"
+        submitting={submitting}
+        error={authErrorMsg}
+        errorId="predictionsWithdrawFailed"
+        onConfirm={executeWithdrawWithAuth}
+        passwordTestId="predictions-withdraw-password"
+        confirmTestId="predictions-withdraw-auth-confirm"
+        passkeyTestId="predictions-withdraw-passkey-confirm"
         screenKey="predictions-withdraw-auth"
-      >
-        <DrawerContent>
-          <DrawerHeader>
-            <DrawerTitle>{t('predictionsWithdrawTitle')}</DrawerTitle>
-          </DrawerHeader>
-          <form
-            className="flex flex-col gap-3 px-4 pb-6"
-            onSubmit={e => {
-              e.preventDefault();
-              if (authOpen && password.length > 0 && canSubmit && !submittingRef.current && !sweepingPerpRef.current) {
-                void executeWithdrawWithCredential(password);
-              }
-            }}
-          >
-            <p className="text-body-sm text-muted">{t('authReasonPredictionsWithdraw')}</p>
-            <input
-              type="password"
-              autoComplete="current-password"
-              aria-label={t('password')}
-              placeholder={t('password')}
-              value={password}
-              disabled={submitting}
-              onChange={e => setPassword(e.target.value)}
-              data-testid="predictions-withdraw-password"
-              className="h-11 rounded-xl border border-hairline bg-fill px-3 text-body text-ink outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions"
-            />
-            <ErrorLine errorId="predictionsWithdrawFailed">{authErrorMsg}</ErrorLine>
-            <Button
-              type="submit"
-              accent="predictions"
-              title={t('continue')}
-              isLoading={submitting}
-              disabled={!authOpen || password.length === 0 || !canSubmit}
-              data-testid="predictions-withdraw-auth-confirm"
-            />
-          </form>
-        </DrawerContent>
-      </Drawer>
+      />
     </SubPageLayout>
   );
 };

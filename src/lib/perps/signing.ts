@@ -3,6 +3,7 @@ import type { Address } from 'viem';
 import type { AuthPurpose } from 'lib/auth/auth-purpose';
 import type { PerpsBurnerMetadata } from 'lib/miden/perps-key/derive';
 import type { HyperliquidUserActionPayload } from 'lib/miden/perps-key/hyperliquid-digest';
+import type { PlatformAuthCredential } from 'lib/platform-auth/types';
 import type {
   PerpsDiscoveredBurnerInput,
   PerpsEnsureAgentResult,
@@ -42,7 +43,7 @@ export interface PerpsSignerPort {
     accountPublicKey: string,
     burnerIndex: number,
     action: HyperliquidUserActionPayload,
-    opts?: { credential?: string; authPurpose?: AuthPurpose }
+    opts?: { credential?: string; platformCredential?: PlatformAuthCredential; authPurpose?: AuthPurpose }
   ) => Promise<PerpsSignUserActionResult>;
   perpsSignBurnerEvmOp: (
     accountPublicKey: string,

@@ -9,6 +9,7 @@ import type { OneClickAsset, OneClickQuoteRequest, OneClickStatusResponse } from
 import { isAmbiguousHyperliquidError } from 'lib/perps/funding/adapter';
 import { throwIfAborted, withPerpsMutex } from 'lib/perps/lock';
 import type { PerpsNonFundingLedgerUpdate, PerpsUserRole, SpotClearinghouseState } from 'lib/perps/types';
+import type { PlatformAuthCredential } from 'lib/platform-auth/types';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import type { PerpsNearIntentsFundingConfig, PredictionsNearIntentsFundingConfig } from 'lib/remote-config/schema';
 
@@ -225,7 +226,8 @@ export interface BuildNearIntentsCoreOptions<TRow extends NearIntentsCoreRow> {
       token: string,
       amount: string,
       credential: string | undefined,
-      signal?: AbortSignal
+      signal?: AbortSignal,
+      platformCredential?: PlatformAuthCredential
     ) => Promise<unknown>;
     sumAvailableFundingUsd?: (
       burnerAddress: Address,
@@ -547,6 +549,7 @@ export function buildNearIntentsAdapterCore<TRow extends NearIntentsCoreRow, TSt
       amountUsd: string;
       slippageBps: number;
       credential?: string;
+      platformCredential?: PlatformAuthCredential;
     }) {
       const cfg = requireConfig(input.snapshot, true);
       if (deps.withdrawStrategy === 'spot-first' && !cfg.spotUsdcTokenId) {
@@ -582,7 +585,7 @@ export function buildNearIntentsAdapterCore<TRow extends NearIntentsCoreRow, TSt
           : cfg.spotUsdcTokenId
             ? `USDC:${cfg.spotUsdcTokenId}`
             : 'USDC';
-      const lockTimeoutMs = input.credential === undefined ? 90_000 : 15_000;
+      const lockTimeoutMs = input.credential === undefined && input.platformCredential === undefined ? 90_000 : 15_000;
 
       return withPerpsMutex(
         `${deps.mutexPrefix}:${input.burnerAddress.toLowerCase()}`,
@@ -660,17 +663,30 @@ export function buildNearIntentsAdapterCore<TRow extends NearIntentsCoreRow, TSt
             throwIfAborted(signal);
             spotSendStarted = true;
             // HyperCore spotSend is off-EVM L1; NEVER invoke /v0/deposit/submit afterwards.
-            await deps.venue.spotSend(
-              network,
-              input.accountPublicKey,
-              input.burnerIndex,
-              input.burnerAddress,
-              depositAddress,
-              spotToken,
-              deps.formatDecimal(spotSendAmount),
-              input.credential,
-              signal
-            );
+            await (input.platformCredential !== undefined
+              ? deps.venue.spotSend(
+                  network,
+                  input.accountPublicKey,
+                  input.burnerIndex,
+                  input.burnerAddress,
+                  depositAddress,
+                  spotToken,
+                  deps.formatDecimal(spotSendAmount),
+                  input.credential,
+                  signal,
+                  input.platformCredential
+                )
+              : deps.venue.spotSend(
+                  network,
+                  input.accountPublicKey,
+                  input.burnerIndex,
+                  input.burnerAddress,
+                  depositAddress,
+                  spotToken,
+                  deps.formatDecimal(spotSendAmount),
+                  input.credential,
+                  signal
+                ));
           } catch (err) {
             const definiteFailure = !spotSendStarted || !isAmbiguous(err);
             if (definiteFailure) {

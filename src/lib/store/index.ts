@@ -850,6 +850,7 @@ export const useWalletStore = create<WalletStore>()(
         burnerIndex,
         action,
         credential: opts?.credential,
+        platformCredential: opts?.platformCredential,
         authPurpose: opts?.authPurpose
       });
       assertResponse(res.type === WalletMessageType.PerpsSignUserActionResponse);
@@ -958,7 +959,8 @@ export const useWalletStore = create<WalletStore>()(
         accountPublicKey,
         burnerIndex,
         action,
-        credential: opts?.credential
+        credential: opts?.credential,
+        platformCredential: opts?.platformCredential
       });
       assertResponse(res.type === WalletMessageType.PredictionsSignUserActionResponse);
       return res.result;

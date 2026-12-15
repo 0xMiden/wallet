@@ -104,17 +104,17 @@ export const RedPacketClaimPrompt: FC = () => {
       initial={reducedMotion ? false : { opacity: 0, y: 16, scale: 0.97 }}
       animate={{ opacity: 1, y: 0, scale: 1 }}
       transition={transition}
-      className="red-packet-paper fixed inset-x-3 top-[calc(env(safe-area-inset-top,0px)+0.75rem)] z-50 mx-auto max-w-md rounded-2xl border border-amber-300/30 p-4 pr-12 text-pure-white shadow-xl sm:inset-x-auto sm:top-4 sm:right-4 sm:w-[360px]"
+      className="red-packet-paper fixed inset-x-3 top-[calc(env(safe-area-inset-top,0px)+0.75rem)] z-50 mx-auto max-w-md rounded-2xl border border-pure-white/25 p-4 pr-12 text-pure-white shadow-xl sm:inset-x-auto sm:top-4 sm:right-4 sm:w-[360px]"
     >
       <div className="flex min-w-0 items-center gap-2">
         <div className="hidden min-[360px]:block">
           <RedPacketOpening open={false} busy={false} compact />
         </div>
         <div className="min-w-0">
-          <div className="text-caption-heading font-semibold uppercase tracking-wide text-amber-100">
+          <div className="text-caption-heading font-semibold uppercase tracking-wide text-pure-white/85">
             {t('redPacketsSealedBadge')}
           </div>
-          <div className="break-words font-heading text-lg font-extrabold text-pure-white">
+          <div className="break-words text-title-section font-extrabold text-pure-white">
             {previewAmount ? (
               <TokenAmount
                 amount={previewAmount.amount}
@@ -125,18 +125,18 @@ export const RedPacketClaimPrompt: FC = () => {
               t('redPacketsSealedGiftFallback')
             )}
           </div>
-          <div className="text-caption text-amber-100/90">
+          <div className="text-caption text-pure-white/90">
             {previewAmount?.unverified && <span>{t('unverifiedToken')} · </span>}
             {slotSummary}
             {payload.feeDustPerSlot ? ` · ${t('redPacketsIncludesFeeDust')}` : ''}
           </div>
           {payload.reclaimHeight > 0 && (
-            <div className="text-caption text-amber-100/80">
+            <div className="text-caption text-pure-white/80">
               {`${t('redPacketsExpiryLabel')}: Block #${payload.reclaimHeight}`}
             </div>
           )}
-          {safeMemo && <div className="mt-1 truncate text-caption italic text-amber-50">{`"${safeMemo}"`}</div>}
-          <div className="mt-1.5 text-caption text-amber-100/85">
+          {safeMemo && <div className="mt-1 truncate text-caption italic text-pure-white/90">{`"${safeMemo}"`}</div>}
+          <div className="mt-1.5 text-caption text-pure-white/85">
             {t(rootView === 'unlock' ? 'redPacketsSealedUnlockHint' : 'redPacketsSealedOnboardingHint')}
           </div>
         </div>
@@ -146,7 +146,7 @@ export const RedPacketClaimPrompt: FC = () => {
         data-testid="sealed-envelope-dismiss"
         aria-label={t('close')}
         onClick={() => clearPendingClaimLink()}
-        className="absolute right-1 top-1 grid size-11 place-items-center rounded-full text-amber-100/80 transition-colors hover:bg-pure-white/15 hover:text-pure-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-200"
+        className="absolute right-1 top-1 grid size-11 place-items-center rounded-full text-pure-white/80 transition-colors hover:bg-pure-white/15 hover:text-pure-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pure-white/60"
       >
         <Icon name={IconName.Close} size="xs" fill="currentColor" aria-hidden="true" />
       </button>

@@ -328,6 +328,7 @@ const CreateRedPacketForm: FC<{ accountId: string; networkId: string }> = ({ acc
             type="submit"
             form="create-red-packet-form"
             size="lg"
+            accent="packet"
             variant={ButtonVariant.Primary}
             isLoading={submitting}
             disabled={submitting || spendingLimitChallenge !== undefined}
@@ -346,10 +347,10 @@ const CreateRedPacketForm: FC<{ accountId: string; networkId: string }> = ({ acc
       )}
 
       {creation && !readyToShare && (
-        <Card surface="outline" padding="tile" className="flex flex-col gap-3">
-          <div className="red-packet-paper flex items-center gap-3 rounded-xl p-2">
+        <Card surface="fill" padding="tile" className="flex flex-col gap-3 border border-hairline">
+          <div className="red-packet-paper flex items-center gap-3 rounded-xl p-2 text-pure-white">
             <RedPacketOpening open={false} busy={false} compact />
-            <p className="text-body-sm font-medium text-amber-50" role="status">
+            <p className="text-body-sm font-medium text-pure-white" role="status">
               {t(fundingUnverified ? 'redPacketsCreateFundingUnverified' : 'redPacketsCreateFunding')}
             </p>
           </div>
@@ -370,7 +371,7 @@ const CreateRedPacketForm: FC<{ accountId: string; networkId: string }> = ({ acc
 
       {!creation && (
         <div className="grid items-start gap-3 [grid-template-columns:repeat(auto-fit,minmax(min(100%,21rem),1fr))]">
-          <Card surface="outline" padding="tile" className="flex flex-col gap-4">
+          <Card surface="fill" padding="tile" className="flex flex-col gap-4 border border-hairline">
             <label className="flex flex-col gap-1">
               <span className="text-caption-heading font-semibold text-muted">{t('redPacketsTokenLabel')}</span>
               <select
@@ -380,7 +381,7 @@ const CreateRedPacketForm: FC<{ accountId: string; networkId: string }> = ({ acc
                   setSelectedFaucetId(e.target.value);
                   setAmountInput('');
                 }}
-                className="rounded-xl border border-hairline bg-page px-3 py-2.5 text-body-sm text-ink outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
+                className="min-h-11 rounded-xl border border-hairline bg-page px-3 py-2 text-body-sm text-ink outline-none focus-visible:ring-2 focus-visible:ring-accent-packet"
               >
                 {!activeToken && <option value="">{t('selectAToken')}</option>}
                 {balances.map(asset => {
@@ -412,6 +413,7 @@ const CreateRedPacketForm: FC<{ accountId: string; networkId: string }> = ({ acc
               decimalsLimit={activeDecimals ?? 0}
               maxLength={80}
               disabled={!hasActiveScale}
+              accent="packet"
               size="compact"
               data-testid="red-packet-amount-input"
             />
@@ -429,12 +431,12 @@ const CreateRedPacketForm: FC<{ accountId: string; networkId: string }> = ({ acc
                 value={memo}
                 onChange={e => setMemo(e.target.value)}
                 data-testid="red-packet-memo-input"
-                className="rounded-xl border border-hairline bg-page px-3 py-2.5 text-body-sm text-ink outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
+                className="min-h-11 rounded-xl border border-hairline bg-page px-3 py-2 text-body-sm text-ink outline-none focus-visible:ring-2 focus-visible:ring-accent-packet"
               />
             </label>
           </Card>
 
-          <Card surface="outline" padding="tile" className="flex flex-col gap-4">
+          <Card surface="fill" padding="tile" className="flex flex-col gap-4 border border-hairline">
             <label className="flex flex-col gap-1">
               <span className="text-caption-heading font-semibold text-muted">{t('redPacketsRecipientsLabel')}</span>
               <input
@@ -443,7 +445,7 @@ const CreateRedPacketForm: FC<{ accountId: string; networkId: string }> = ({ acc
                 value={slotCountInput}
                 onChange={e => setSlotCountInput(e.target.value)}
                 data-testid="red-packet-slots-input"
-                className="rounded-xl border border-hairline bg-page px-3 py-2.5 text-body-sm text-ink outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
+                className="min-h-11 rounded-xl border border-hairline bg-page px-3 py-2 text-body-sm text-ink outline-none focus-visible:ring-2 focus-visible:ring-accent-packet"
               />
             </label>
 
@@ -455,6 +457,7 @@ const CreateRedPacketForm: FC<{ accountId: string; networkId: string }> = ({ acc
                 onChange={setMode}
                 size="lg"
                 bubble="tint"
+                accent="packet"
                 items={PACKET_MODES.map(item => ({
                   id: item,
                   label: t(item === 'group' ? 'redPacketsModeGroup' : 'redPacketsModeIndividual'),
@@ -471,6 +474,7 @@ const CreateRedPacketForm: FC<{ accountId: string; networkId: string }> = ({ acc
                 onChange={setDistribution}
                 size="lg"
                 bubble="tint"
+                accent="packet"
                 items={SPLIT_MODES.map(item => ({
                   id: item,
                   label: t(item === 'equal' ? 'redPacketsSplitEqual' : 'redPacketsSplitLucky'),
@@ -480,7 +484,7 @@ const CreateRedPacketForm: FC<{ accountId: string; networkId: string }> = ({ acc
             </div>
           </Card>
 
-          <Card surface="outline" padding="tile" className="col-span-full flex flex-col gap-3">
+          <Card surface="fill" padding="tile" className="col-span-full flex flex-col gap-3 border border-hairline">
             <h2 className="text-body-sm font-semibold text-ink">{t('advancedOptions')}</h2>
             <div className="flex flex-col gap-1">
               <span className="text-caption-heading font-semibold text-muted">{t('redPacketsExpiryLabel')}</span>
@@ -490,6 +494,7 @@ const CreateRedPacketForm: FC<{ accountId: string; networkId: string }> = ({ acc
                 onChange={value => setExpiryHours(Number(value))}
                 size="lg"
                 bubble="tint"
+                accent="packet"
                 items={EXPIRY_OPTIONS.map(hours => ({
                   id: String(hours),
                   label: t('redPacketsExpiryHours', { hours }),

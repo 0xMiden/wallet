@@ -5,7 +5,8 @@ import { useTranslation } from 'react-i18next';
 import type { Address } from 'viem';
 
 import { Icon, IconName } from 'app/icons/v2';
-import { Button, ErrorLine, Notice } from 'components/ui';
+import { AmountInput } from 'components/AmountInput';
+import { Button, Card, ErrorLine, Notice } from 'components/ui';
 import type { PerpsExchangeClient, PlaceOrderLegInput } from 'lib/perps/exchange-client';
 import { validateTpSl } from 'lib/perps/margin';
 import { computeMarketLimitPrice, quantizePerpsPrice, quantizePerpsSize } from 'lib/perps/precision';
@@ -124,31 +125,37 @@ export const EditTpSlDrawer: FC<EditTpSlDrawerProps> = ({
           <DrawerTitle>{t('perpsTpSlDrawerTitle', { coin: market.coin })}</DrawerTitle>
         </DrawerHeader>
         <div className="flex flex-col gap-3 px-4 pb-6">
-          <label className="flex flex-col gap-1">
-            <span className="text-label text-muted">{t('perpsTpLabel')}</span>
-            <input
-              type="text"
-              inputMode="decimal"
+          <Card surface="fill" padding="tile" className="border border-hairline">
+            <AmountInput
               value={tpStr}
+              preservePrecision
+              decimalsLimit={8}
+              size="compact"
+              prefix="$"
+              accent="perps"
               placeholder={t('perpsPricePlaceholder')}
+              label={t('perpsTpLabel')}
+              aria-label={t('perpsTpLabel')}
               data-testid="perps-edit-tp-input"
-              onChange={e => setTpStr(e.target.value)}
-              className="h-11 rounded-xl border border-hairline bg-fill px-3 text-value text-ink tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-accent-perps"
+              onValueChange={value => setTpStr(value ?? '')}
             />
-          </label>
+          </Card>
 
-          <label className="flex flex-col gap-1">
-            <span className="text-label text-muted">{t('perpsSlLabel')}</span>
-            <input
-              type="text"
-              inputMode="decimal"
+          <Card surface="fill" padding="tile" className="border border-hairline">
+            <AmountInput
               value={slStr}
+              preservePrecision
+              decimalsLimit={8}
+              size="compact"
+              prefix="$"
+              accent="perps"
               placeholder={t('perpsPricePlaceholder')}
+              label={t('perpsSlLabel')}
+              aria-label={t('perpsSlLabel')}
               data-testid="perps-edit-sl-input"
-              onChange={e => setSlStr(e.target.value)}
-              className="h-11 rounded-xl border border-hairline bg-fill px-3 text-value text-ink tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-accent-perps"
+              onValueChange={value => setSlStr(value ?? '')}
             />
-          </label>
+          </Card>
 
           {!validation.valid && (validation.tpError || validation.slError) && (
             <Notice tone="warning" icon={<Icon name={IconName.WarningFill} size="xs" fill="currentColor" />}>
