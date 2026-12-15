@@ -12,7 +12,11 @@ import { useSdkWasmReady } from './use-sdk-wasm-ready';
 export function useActivityContacts(): WalletContact[] {
   const { contacts } = useSettings();
   const accounts = useAllAccounts();
-  return useMemo(() => [...(contacts ?? []), ...accountContactsFrom(accounts)], [contacts, accounts]);
+  const wasmReady = useSdkWasmReady();
+  return useMemo(() => {
+    void wasmReady;
+    return [...(contacts ?? []), ...accountContactsFrom(accounts)];
+  }, [contacts, accounts, wasmReady]);
 }
 
 export function useFilteredContacts() {

@@ -2,8 +2,6 @@
 
 import { act, renderHook, waitFor } from '@testing-library/react';
 
-import { useWalletStore } from 'lib/store';
-
 const mockUpdateSettings = jest.fn();
 const mockUseSettings = jest.fn();
 const mockUseAllAccounts = jest.fn();
@@ -17,7 +15,10 @@ jest.mock('./ready', () => ({
   useAllAccounts: () => mockUseAllAccounts()
 }));
 
-import { useFilteredContacts } from './use-filtered-contacts.hook';
+import { activityCounterpartyNames } from 'app/templates/history/activityGroups';
+import { useWalletStore } from 'lib/store';
+
+import { useActivityContacts, useFilteredContacts } from './use-filtered-contacts.hook';
 
 beforeEach(() => {
   mockUpdateSettings.mockReset();
@@ -154,5 +155,54 @@ describe('useFilteredContacts', () => {
     renderHook(() => useFilteredContacts());
     await act(async () => undefined);
     expect(mockUpdateSettings).toHaveBeenCalledWith({ contacts: [concurrent] });
+  });
+
+  it('recomputes useActivityContacts once SDK WASM becomes ready without changing contacts or writing settings', async () => {
+    const sdk = require('@miden-sdk/miden-sdk/lazy');
+    const { _resetCanonicalWalletAccountIdsForTest } = require('lib/miden/sdk/helpers');
+    const savedBase = 'mtst1apfjwvs5f8mey5f6a6s5llnhp533fe5p';
+    const savedHex = '0x000000000000000000000000000001';
+    const ownBase = 'mtst1apfjwvs5f8mey5f6a6s5llnhp533fe5q';
+    const ownHex = '0x000000000000000000000000000002';
+    let wasmReady = false;
+    let resolveReady!: () => void;
+    const readyPromise = new Promise<void>(r => {
+      resolveReady = r;
+    });
+    const fromBech32Spy = jest.spyOn(sdk.Address, 'fromBech32').mockImplementation(((a: string) => {
+      if (!wasmReady) throw new Error('WASM not ready');
+      if (a === savedBase) return { accountId: () => ({ toString: () => savedHex }) };
+      if (a === ownBase) return { accountId: () => ({ toString: () => ownHex }) };
+      throw new Error(`unexpected bech32: ${a}`);
+    }) as never);
+    const readySpy = jest.spyOn(sdk.MidenClient, 'ready').mockImplementation(() => readyPromise);
+    try {
+      _resetCanonicalWalletAccountIdsForTest();
+      const stableSettings = { contacts: [{ name: 'Alice', address: `${savedBase}_qr7` }] };
+      const stableAccounts = [{ publicKey: `${ownBase}_qr7`, name: 'My account', isPublic: true }];
+      mockUseSettings.mockReturnValue(stableSettings);
+      mockUseAllAccounts.mockReturnValue(stableAccounts);
+
+      const { result } = renderHook(() => {
+        const list = useActivityContacts();
+        return { list, nameOf: require('react').useMemo(() => activityCounterpartyNames(list), [list]) };
+      });
+      expect(result.current.nameOf(savedHex)).toBeUndefined();
+      expect(result.current.nameOf(ownHex)).toBeUndefined();
+
+      await act(async () => {
+        wasmReady = true;
+        resolveReady();
+        await readyPromise;
+      });
+
+      await waitFor(() => expect(result.current.nameOf(savedHex)).toBe('Alice'));
+      expect(result.current.nameOf(ownHex)).toBe('My account');
+      expect(mockUpdateSettings).not.toHaveBeenCalled();
+    } finally {
+      fromBech32Spy.mockRestore();
+      readySpy.mockRestore();
+      _resetCanonicalWalletAccountIdsForTest();
+    }
   });
 });
