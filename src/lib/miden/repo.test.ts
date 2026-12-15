@@ -3154,15 +3154,21 @@ describe('recipient history evidence', () => {
 
       // Concurrent replaceTransactionHistory during an unversioned rescan (complete stays true, version changes) wins.
       await transactions.clear();
-      await transactions.add({
-        id: 'rescan-row',
-        accountId: sender,
-        type: 'consume',
-        displayIcon: 'RECEIVE',
-        initiatedAt: 2,
-        status: ITransactionStatus.Completed
-      });
+      await transactions.bulkAdd(
+        Array.from(
+          { length: 16 },
+          (_, i): ITransaction => ({
+            id: `rescan-row-${i}`,
+            accountId: sender,
+            type: 'consume',
+            displayIcon: 'RECEIVE',
+            initiatedAt: i + 2,
+            status: ITransactionStatus.Completed
+          })
+        )
+      );
       await checkpoints.put({ id: 'history', complete: true });
+      const put = jest.spyOn(checkpoints, 'put');
       const origTx = db.transaction.bind(db);
       let replaced = false;
       const spy = jest.spyOn(db, 'transaction').mockImplementation((mode, ...args) => {
@@ -3177,8 +3183,10 @@ describe('recipient history evidence', () => {
         expect(replaced).toBe(true);
         await expect(transactions.count()).resolves.toBe(0);
         await expect(checkpoints.get('history')).resolves.toEqual({ id: 'history', complete: true, version: 2 });
+        expect(put.mock.calls.map(([row]) => row)).toEqual([{ id: 'history', complete: true, version: 2 }]);
       } finally {
         spy.mockRestore();
+        put.mockRestore();
       }
     } finally {
       await checkpoints.delete('history');
