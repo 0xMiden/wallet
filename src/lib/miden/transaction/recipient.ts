@@ -74,16 +74,6 @@ export function findContactByAddress<T>(
   return contacts.find(contact => recipientKey(getAddress(contact)) === key);
 }
 
-/** Match a contact by canonical recipient key, falling back to trimmed exact comparison when no key exists. */
-export function matchContactAddress<T>(address: string, getAddress: (contact: T) => string): (contact: T) => boolean {
-  const key = recipientKey(address);
-  if (key) {
-    return contact => recipientKey(getAddress(contact)) === key;
-  }
-  const trimmed = address.trim();
-  return contact => getAddress(contact).trim() === trimmed;
-}
-
 export function recipientEvidenceInput(row: ITransaction | undefined): [sender: string, address: string] | undefined {
   if (!row || typeof row.accountId !== 'string' || !canSupplyRecipientEvidence(row)) return undefined;
   const address = storedSendRecipientAddress(row);

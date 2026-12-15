@@ -14,8 +14,6 @@ import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { getCurrentLocale } from 'lib/i18n/core';
 import { useContacts } from 'lib/miden/front';
 import { useFilteredContacts } from 'lib/miden/front/use-filtered-contacts.hook';
-import { useSdkWasmReady } from 'lib/miden/front/use-sdk-wasm-ready';
-import { matchContactAddress } from 'lib/miden/transaction/recipient';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
 import { WalletContact } from 'lib/shared/types';
 import { UserErrorId } from 'lib/telemetry/user-visible-error';
@@ -292,7 +290,6 @@ const ContactView: React.FC<ContactViewProps> = ({ contact, onBack, onRetain, on
  */
 export const ContactDetailPage: React.FC<{ address: string }> = ({ address }) => {
   const { allContacts } = useFilteredContacts();
-  const wasmReady = useSdkWasmReady();
   const back = useBackWithFallback(ADDRESS_BOOK_PATH);
   const isMounted = useIsMounted();
   // Set on delete, so the contact vanishing from the store reads as leaving, not as an unknown id.
@@ -306,8 +303,7 @@ export const ContactDetailPage: React.FC<{ address: string }> = ({ address }) =>
   // the render-phase self-heal in `useFilteredContacts`, which drops any contact whose address
   // matches a wallet account.
   const [retain, setRetain] = useState(false);
-  const savedContacts = allContacts.filter(c => !c.accountInWallet);
-  const found = savedContacts.find(matchContactAddress(address, c => c.address));
+  const found = allContacts.find(c => c.address === address && !c.accountInWallet);
   const lastKnown = useRef(found);
   if (found) lastKnown.current = found;
   // While there is anything left to show for this row - a write in flight, or an error the user
@@ -315,7 +311,7 @@ export const ContactDetailPage: React.FC<{ address: string }> = ({ address }) =>
   const contact = found ?? (retain ? lastKnown.current : undefined);
 
   if (deleted) return null;
-  if (!contact) return address.trim() && !wasmReady ? null : <Redirect to={ADDRESS_BOOK_PATH} />;
+  if (!contact) return <Redirect to={ADDRESS_BOOK_PATH} />;
 
   return (
     <ContactView

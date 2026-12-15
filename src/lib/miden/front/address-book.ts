@@ -1,75 +1,111 @@
-import { useCallback } from 'react';
+import { useCallback, useRef } from 'react';
 
 import { getMessage } from 'lib/i18n';
 import { useMidenContext } from 'lib/miden/front';
-import { filterWalletContacts, findContactByAddress, matchContactAddress } from 'lib/miden/transaction/recipient';
+import { sameWalletAccountId } from 'lib/miden/sdk/helpers';
+import { filterWalletContacts, findContactByAddress, recipientKey } from 'lib/miden/transaction/recipient';
 import { ensureSdkWasmReady } from 'lib/miden-chain/constants';
 import { WalletContact } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
 
-import { serializeContactMutation } from './contact-mutation-queue';
 import { useFilteredContacts } from './use-filtered-contacts.hook';
 import { useSdkWasmReady } from './use-sdk-wasm-ready';
 
 export function useContacts() {
   const { updateSettings } = useMidenContext();
-  const { allContacts } = useFilteredContacts();
+  const { contacts, allContacts } = useFilteredContacts();
   const wasmReady = useSdkWasmReady();
+  const latestContactsRef = useRef(contacts);
+  latestContactsRef.current = contacts;
+  const latestAllContactsRef = useRef(allContacts);
+  latestAllContactsRef.current = allContacts;
 
   const readFreshContacts = useCallback(() => {
-    const { settings, accounts } = useWalletStore.getState();
-    if (!settings) {
-      throw new Error('Settings not loaded');
+    const store = useWalletStore.getState();
+    if (store.settings) {
+      const { filteredSettingContacts, allContacts: liveAllContacts } = filterWalletContacts(
+        store.settings.contacts ?? [],
+        store.accounts
+      );
+      return {
+        contacts: filteredSettingContacts,
+        allContacts: liveAllContacts,
+        ownedAccounts: liveAllContacts.filter(c => c.accountInWallet)
+      };
     }
-    const { filteredSettingContacts, allContacts: liveAllContacts } = filterWalletContacts(
-      settings.contacts ?? [],
-      accounts
-    );
+
+    const ownedAccounts = latestAllContactsRef.current.filter(c => c.accountInWallet);
+    const freshContacts =
+      ownedAccounts.length > 0
+        ? latestContactsRef.current.filter(
+            contact => !ownedAccounts.some(acc => sameWalletAccountId(contact.address, acc.address))
+          )
+        : latestContactsRef.current;
     return {
-      contacts: filteredSettingContacts,
-      allContacts: liveAllContacts
+      contacts: freshContacts,
+      allContacts: [...freshContacts, ...ownedAccounts],
+      ownedAccounts
     };
   }, []);
 
-  const addContact = useCallback(
-    (cToAdd: WalletContact) =>
-      serializeContactMutation(async () => {
-        await Promise.resolve(ensureSdkWasmReady?.()).catch(() => undefined);
-        const { contacts: freshContacts, allContacts: freshAllContacts } = readFreshContacts();
-        const trimmedAddress = cToAdd.address.trim();
-        const candidate = trimmedAddress === cToAdd.address ? cToAdd : { ...cToAdd, address: trimmedAddress };
-        const isDuplicate = freshAllContacts.some(matchContactAddress(trimmedAddress, c => c.address));
-        if (isDuplicate) {
-          throw new Error(getMessage('contactWithTheSameAddressAlreadyExists'));
+  const persistContacts = useCallback(
+    async (nextContacts: WalletContact[], ownedAccounts: WalletContact[]) => {
+      const prevContacts = latestContactsRef.current;
+      const prevAllContacts = latestAllContactsRef.current;
+      latestContactsRef.current = nextContacts;
+      latestAllContactsRef.current = [...nextContacts, ...ownedAccounts];
+      try {
+        await updateSettings({ contacts: nextContacts });
+      } catch (error) {
+        if (latestContactsRef.current === nextContacts) {
+          latestContactsRef.current = prevContacts;
+          latestAllContactsRef.current = prevAllContacts;
         }
-        await updateSettings({ contacts: [candidate, ...freshContacts] });
-      }),
-    [readFreshContacts, updateSettings]
+        throw error;
+      }
+    },
+    [updateSettings]
+  );
+
+  const addContact = useCallback(
+    async (cToAdd: WalletContact) => {
+      await Promise.resolve(ensureSdkWasmReady?.()).catch(() => undefined);
+      const { contacts: freshContacts, allContacts: freshAllContacts, ownedAccounts } = readFreshContacts();
+      const trimmedAddress = cToAdd.address.trim();
+      const candidate = trimmedAddress === cToAdd.address ? cToAdd : { ...cToAdd, address: trimmedAddress };
+      const addressKey = recipientKey(trimmedAddress);
+      const isDuplicate = addressKey
+        ? findContactByAddress(freshAllContacts, trimmedAddress, c => c.address) !== undefined
+        : freshAllContacts.some(c => c.address.trim() === trimmedAddress);
+      if (isDuplicate) {
+        throw new Error(getMessage('contactWithTheSameAddressAlreadyExists'));
+      }
+      await persistContacts([candidate, ...freshContacts], ownedAccounts);
+    },
+    [persistContacts, readFreshContacts]
   );
 
   const updateContactsByAddress = useCallback(
-    async (
-      address: string,
-      transform: (contacts: WalletContact[], isMatch: (contact: WalletContact) => boolean) => WalletContact[]
-    ) =>
-      serializeContactMutation(async () => {
-        await Promise.resolve(ensureSdkWasmReady?.()).catch(() => undefined);
-        const isMatch = matchContactAddress<WalletContact>(address, c => c.address);
-        const { contacts: freshContacts } = readFreshContacts();
-        await updateSettings({ contacts: transform(freshContacts, isMatch) });
-      }),
-    [readFreshContacts, updateSettings]
+    async (address: string, transform: (contacts: WalletContact[], trimmed: string) => WalletContact[]) => {
+      const trimmed = address.trim();
+      const { contacts: freshContacts, ownedAccounts } = readFreshContacts();
+      await persistContacts(transform(freshContacts, trimmed), ownedAccounts);
+    },
+    [persistContacts, readFreshContacts]
   );
 
   const removeContact = useCallback(
-    async (address: string) => updateContactsByAddress(address, (list, isMatch) => list.filter(c => !isMatch(c))),
+    async (address: string) =>
+      updateContactsByAddress(address, (list, trimmed) => list.filter(c => c.address.trim() !== trimmed)),
     [updateContactsByAddress]
   );
 
   // Only the name and a `0x` contact's network are editable: the address is the contact's identity.
   const updateContact = useCallback(
     async (address: string, changes: Pick<WalletContact, 'name' | 'network'>) =>
-      updateContactsByAddress(address, (list, isMatch) => list.map(c => (isMatch(c) ? { ...c, ...changes } : c))),
+      updateContactsByAddress(address, (list, trimmed) =>
+        list.map(c => (c.address.trim() === trimmed ? { ...c, ...changes } : c))
+      ),
     [updateContactsByAddress]
   );
 
