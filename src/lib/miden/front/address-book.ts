@@ -51,7 +51,7 @@ export function useContacts() {
       transform: (contacts: WalletContact[], isMatch: (contact: WalletContact) => boolean) => WalletContact[]
     ) => {
       await Promise.resolve(ensureSdkWasmReady?.()).catch(() => undefined);
-      const isMatch = matchContactAddress(address, c => c.address);
+      const isMatch = matchContactAddress<WalletContact>(address, c => c.address);
       const { contacts: freshContacts } = readFreshContacts();
       await updateSettings({ contacts: transform(freshContacts, isMatch) });
     },
