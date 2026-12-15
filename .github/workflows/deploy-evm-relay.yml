@@ -16,11 +16,29 @@ name: Deploy EVM relay
 # table (DEFAULT_NATIVE_PRICES in src/config.ts) does not have, and has no old
 # `fees` table.
 # The Durable Object migration is in wrangler.jsonc, and the deploy applies it.
-# The operator dashboard (/admin) is off unless the four EVM_RELAY_ACCESS_* and
-# EVM_RELAY_ADMIN_* variables are set. Then the release copy adds the static
-# files of the page and a custom domain for EVM_RELAY_ADMIN_HOSTNAME, which a
-# Cloudflare Access application must protect. The probe checks that the
-# dashboard refuses a request with no token on the workers.dev URL.
+# The operator dashboard (/admin) is off unless the settings of one sign-in
+# provider are set. Then the release copy adds the static files of the page.
+# - Google sign-in: EVM_RELAY_GOOGLE_CLIENT_ID (variable),
+#   EVM_RELAY_GOOGLE_CLIENT_SECRET and EVM_RELAY_ADMIN_SESSION_SECRET
+#   (secrets), EVM_RELAY_ADMIN_EMAIL_DOMAIN and EVM_RELAY_ADMIN_HOSTNAME. The
+#   two secrets go to the secrets file only. The Worker signs the operators in
+#   with Google and answers the dashboard only on its hostname. The step log
+#   prints the redirect URI that the Google OAuth client must have. The probe
+#   checks the sign-in redirect, the sign-in page and the 401 of the API.
+# - Cloudflare Access: EVM_RELAY_ACCESS_TEAM_DOMAIN, EVM_RELAY_ACCESS_AUD,
+#   EVM_RELAY_ADMIN_EMAIL_DOMAIN and EVM_RELAY_ADMIN_HOSTNAME (variables).
+# Settings of both providers, or a partial set, stop the release check.
+# EVM_RELAY_ADMIN_HOSTNAME selects one of two modes:
+# - custom domain: a hostname of a zone of the account. The release copy adds
+#   it as a custom domain. With Access, an Access application must protect it.
+#   The probe checks that the workers.dev URL gives no dashboard (Access: 401
+#   with no token; Google: 404).
+# - wallet URL: exactly the host of EVM_RELAY_URL. The release copy adds no
+#   route. With Access, an Access application for the path /admin only (never
+#   the whole hostname, which the wallet calls) must protect the dashboard, and
+#   the probe accepts a redirect to the Access login, or a 401 from the Worker
+#   with a notice that Access does not protect /admin yet. Google sign-in needs
+#   no Access application.
 
 on:
   workflow_dispatch:
@@ -109,6 +127,12 @@ jobs:
         uses: ./.github/actions/yarn-install
       - name: Type-check the Worker
         run: npx tsc --noEmit -p services/evm-relay/tsconfig.json
+      # Git does not keep the build of the dashboard page (admin-dist/). The
+      # release check refuses a dashboard release without it. With the
+      # dashboard off, the release copy has no assets and the build is not used.
+      - name: Build the dashboard page
+        working-directory: services/evm-relay
+        run: yarn -s admin:typecheck && yarn -s admin:build
 
       # The script checks every value before it writes a file, and no message
       # names a secret value. It writes the release config and the secrets file
@@ -127,10 +151,14 @@ jobs:
           EVM_RELAY_CONFIG: ${{ vars.EVM_RELAY_CONFIG }}
           EVM_RELAY_URL: ${{ vars.EVM_RELAY_URL }}
           DEPLOYMENT_REVISION: ${{ steps.revision.outputs.sha }}
-          # The operator dashboard (/admin): all four or none. With none it
-          # stays off and the release copy has no assets and no route.
+          # The operator dashboard (/admin): the settings of one provider, or
+          # none. With none it stays off and the release copy has no assets and
+          # no route.
           EVM_RELAY_ACCESS_TEAM_DOMAIN: ${{ vars.EVM_RELAY_ACCESS_TEAM_DOMAIN }}
           EVM_RELAY_ACCESS_AUD: ${{ vars.EVM_RELAY_ACCESS_AUD }}
+          EVM_RELAY_GOOGLE_CLIENT_ID: ${{ vars.EVM_RELAY_GOOGLE_CLIENT_ID }}
+          EVM_RELAY_GOOGLE_CLIENT_SECRET: ${{ secrets.EVM_RELAY_GOOGLE_CLIENT_SECRET }}
+          EVM_RELAY_ADMIN_SESSION_SECRET: ${{ secrets.EVM_RELAY_ADMIN_SESSION_SECRET }}
           EVM_RELAY_ADMIN_EMAIL_DOMAIN: ${{ vars.EVM_RELAY_ADMIN_EMAIL_DOMAIN }}
           EVM_RELAY_ADMIN_HOSTNAME: ${{ vars.EVM_RELAY_ADMIN_HOSTNAME }}
         run: node services/evm-relay/prepare-deployment.mjs
@@ -153,8 +181,14 @@ jobs:
           EVM_RELAY_URL: ${{ vars.EVM_RELAY_URL }}
           EVM_RELAY_ALLOWED_ORIGINS: ${{ vars.EVM_RELAY_ALLOWED_ORIGINS }}
           EVM_RELAY_REVISION: ${{ steps.revision.outputs.sha }}
-          # Set: the probe expects 401 on the dashboard paths, else 404.
+          # Empty: the probe expects 404 on the dashboard paths. Set, with
+          # Access: 401; equal to the host of EVM_RELAY_URL, it also accepts an
+          # Access redirect, to the team of EVM_RELAY_ACCESS_TEAM_DOMAIN.
           EVM_RELAY_ADMIN_HOSTNAME: ${{ vars.EVM_RELAY_ADMIN_HOSTNAME }}
+          EVM_RELAY_ACCESS_TEAM_DOMAIN: ${{ vars.EVM_RELAY_ACCESS_TEAM_DOMAIN }}
+          # Set: Google sign-in. The probe checks the sign-in on the dashboard
+          # hostname and the client_id of the redirect to Google.
+          EVM_RELAY_GOOGLE_CLIENT_ID: ${{ vars.EVM_RELAY_GOOGLE_CLIENT_ID }}
         run: node services/evm-relay/check-deployment.mjs
 
       - name: Remove temporary server secrets

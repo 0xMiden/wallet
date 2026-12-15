@@ -6,10 +6,20 @@
 // The Worker's own config parse (src/config.ts) and key check (src/secrets.ts) run on the values too: esbuild bundles
 // them in memory and the script imports the bundle. So the deploy refuses a config that the live Worker would refuse.
 //
-// The operator dashboard (`/admin`) is optional: the four ADMIN_SETTINGS, all set or all empty. With none, the release
-// copy has no static assets and no route, as before. With all four, it gets the three Access variables, the assets of
-// the page and a custom domain route, and it keeps the workers.dev URL for the wallet.
-import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+// The operator dashboard (`/admin`) is optional. With no dashboard setting, the release copy has no static assets and
+// no route, as before. Else the settings of one sign-in provider must be all set (ACCESS_SETTINGS or GOOGLE_SETTINGS):
+// - `access`: Cloudflare Access. The release copy gets the three Access variables.
+// - `google`: Google sign-in, done by the Worker. The release copy gets GOOGLE_CLIENT_ID, ADMIN_EMAIL_DOMAIN and
+//   ADMIN_ORIGIN (`https://<EVM_RELAY_ADMIN_HOSTNAME>`), and the secrets file gets GOOGLE_CLIENT_SECRET and
+//   ADMIN_SESSION_SECRET. A deploy never sets GOOGLE_OIDC_BASE: it is for local development only.
+// With the dashboard on, the copy gets the assets of the page, and it keeps the workers.dev URL for the wallet. The
+// assets are the build of admin-app/ in admin-dist/ (`yarn admin:build`), which Git does not keep: the script refuses
+// a dashboard release without it. The dashboard hostname selects one of two modes:
+// - `custom-domain`: a hostname of a zone of the account. The release copy adds it as a custom domain route.
+// - `wallet-url`: the host of EVM_RELAY_URL. The release copy adds no route. With the `access` provider, an Access
+//   application for the path `/admin` of that host must protect the dashboard, because the wallet calls the other
+//   paths of the same host. The `google` provider needs no Access application.
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -36,16 +46,35 @@ export const REQUIRED_SETTINGS = [
   'DEPLOYMENT_REVISION'
 ];
 
-/**
- * The optional settings of the operator dashboard (`/admin`): all four or none. With none, the dashboard is off and the
- * release is as before. With all four, the release copy gets the three Worker variables and a custom domain route.
- */
-export const ADMIN_SETTINGS = [
+/** The settings of the `access` provider of the dashboard (Cloudflare Access): all four or none. */
+export const ACCESS_SETTINGS = [
   'EVM_RELAY_ACCESS_TEAM_DOMAIN',
   'EVM_RELAY_ACCESS_AUD',
   'EVM_RELAY_ADMIN_EMAIL_DOMAIN',
   'EVM_RELAY_ADMIN_HOSTNAME'
 ];
+/** The settings of the `google` provider of the dashboard (Google sign-in): all five or none. */
+export const GOOGLE_SETTINGS = [
+  'EVM_RELAY_GOOGLE_CLIENT_ID',
+  'EVM_RELAY_GOOGLE_CLIENT_SECRET',
+  'EVM_RELAY_ADMIN_SESSION_SECRET',
+  'EVM_RELAY_ADMIN_EMAIL_DOMAIN',
+  'EVM_RELAY_ADMIN_HOSTNAME'
+];
+/**
+ * Every optional setting of the operator dashboard (`/admin`). With none, the dashboard is off and the release is as
+ * before. The email domain and the hostname belong to both providers.
+ */
+export const ADMIN_SETTINGS = [...new Set([...ACCESS_SETTINGS, ...GOOGLE_SETTINGS])];
+/** The settings that select a provider: they belong to that provider only. */
+const SHARED_SETTINGS = ['EVM_RELAY_ADMIN_EMAIL_DOMAIN', 'EVM_RELAY_ADMIN_HOSTNAME'];
+const ACCESS_ONLY = ACCESS_SETTINGS.filter(key => !SHARED_SETTINGS.includes(key));
+const GOOGLE_ONLY = GOOGLE_SETTINGS.filter(key => !SHARED_SETTINGS.includes(key));
+const PROVIDER_CHOICE =
+  'EVM_RELAY_ACCESS_TEAM_DOMAIN and EVM_RELAY_ACCESS_AUD (Cloudflare Access), or EVM_RELAY_GOOGLE_CLIENT_ID, ' +
+  'EVM_RELAY_GOOGLE_CLIENT_SECRET and EVM_RELAY_ADMIN_SESSION_SECRET (Google sign-in)';
+/** The path of the Google redirect URI under the dashboard origin. The Worker's GOOGLE_CALLBACK_PATH must agree. */
+export const GOOGLE_CALLBACK_PATH = '/admin/auth/callback';
 /** The Application Audience tag of an Access application: 64 hex characters. */
 const ACCESS_AUD = /^[0-9a-f]{64}$/;
 /** A bare lower-case hostname with at least two labels: no scheme, port, path or wildcard. */
@@ -57,7 +86,8 @@ export async function loadWorkerChecks() {
   const result = await build({
     stdin: {
       contents:
-        "export { isEmailDomain, parseAdminAccess, parseConfig, teamDomainKind } from './src/config.ts';\n" +
+        'export { GOOGLE_CALLBACK_PATH, isEmailDomain, isGoogleClientId, isSessionSecret, parseAdminAccess, ' +
+        "parseAdminAuth, parseConfig, teamDomainKind } from './src/config.ts';\n" +
         "export { relayerAddress } from './src/secrets.ts';\n",
       resolveDir: SERVICE,
       sourcefile: 'release-checks.ts',
@@ -139,17 +169,79 @@ export function rpcSecrets(rpcUrls) {
 }
 
 /**
- * Check the dashboard settings. Returns null when none is set (the dashboard is off), else the three Worker variables
- * and the hostname of the custom domain. A partial set and a bad value fail with the name of the setting. `endpoint`
- * is the checked EVM_RELAY_URL: the dashboard must not take the hostname of the public API, because Access would then
- * stop the wallet.
+ * The sign-in provider of the dashboard settings: `access`, `google`, or null when no dashboard setting is set. A
+ * partial set and settings of both providers fail with the names of the settings.
  */
-export function adminRelease(env, worker, endpoint) {
-  const missing = ADMIN_SETTINGS.filter(key => !env[key]);
-  if (missing.length === ADMIN_SETTINGS.length) return null;
+function adminProvider(env) {
+  const isSet = key => Boolean(env[key]);
+  let provider;
+  switch (true) {
+    case ACCESS_ONLY.some(isSet) && GOOGLE_ONLY.some(isSet):
+      throw new Error(`Set the dashboard settings of one provider only: ${PROVIDER_CHOICE}`);
+    case ACCESS_ONLY.some(isSet):
+      provider = 'access';
+      break;
+    case GOOGLE_ONLY.some(isSet):
+      provider = 'google';
+      break;
+    case SHARED_SETTINGS.some(isSet): {
+      const missing = [
+        ...SHARED_SETTINGS.filter(key => !isSet(key)),
+        `the settings of one provider: ${PROVIDER_CHOICE}`
+      ];
+      throw new Error(`The dashboard settings must be all set or all empty. Missing: ${missing.join(', ')}`);
+    }
+    default:
+      return null;
+  }
+  const required = provider === 'access' ? ACCESS_SETTINGS : GOOGLE_SETTINGS;
+  const missing = required.filter(key => !isSet(key));
   if (missing.length > 0) {
     throw new Error(`The dashboard settings must be all set or all empty. Missing: ${missing.join(', ')}`);
   }
+  return provider;
+}
+
+/**
+ * The mode of the dashboard hostname. A hostname equal to the host of `endpoint` (the checked EVM_RELAY_URL) selects
+ * the `wallet-url` mode. Any other hostname selects the `custom-domain` mode, and it must not be a workers.dev host.
+ */
+function dashboardHostMode(hostname, endpoint) {
+  const mode = hostname === new URL(endpoint).hostname ? 'wallet-url' : 'custom-domain';
+  // A workers.dev host is not a zone of the account, so it can only be the Worker's own host of EVM_RELAY_URL.
+  if (
+    !HOSTNAME.test(hostname) ||
+    hostname.endsWith('.cloudflareaccess.com') ||
+    (mode === 'custom-domain' && hostname.endsWith('.workers.dev'))
+  ) {
+    throw new Error(
+      'EVM_RELAY_ADMIN_HOSTNAME must be a bare lower-case hostname of a zone of the account, ' +
+        'or the host of EVM_RELAY_URL'
+    );
+  }
+  return mode;
+}
+
+/**
+ * The Worker's own parse of the dashboard variables (and secrets): the deploy refuses a dashboard config that the live
+ * Worker would answer with 503. The Worker's messages name a variable, never a value.
+ */
+function workerAdminAuth(worker, values, provider) {
+  let auth;
+  try {
+    auth = worker.parseAdminAuth(values);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : 'unknown error';
+    throw new Error(`The Worker refuses the dashboard config: ${reason}`);
+  }
+  if (auth === null || auth.provider !== provider) {
+    throw new Error(`The Worker does not read the dashboard config as the ${provider} provider`);
+  }
+  return auth;
+}
+
+/** The Worker variables of the `access` provider. */
+function accessRelease(env, worker) {
   const teamDomain = env.EVM_RELAY_ACCESS_TEAM_DOMAIN;
   if (worker.teamDomainKind(teamDomain) !== 'cloudflare') {
     throw new Error('EVM_RELAY_ACCESS_TEAM_DOMAIN must be https://<team>.cloudflareaccess.com with no path');
@@ -157,34 +249,120 @@ export function adminRelease(env, worker, endpoint) {
   if (!ACCESS_AUD.test(env.EVM_RELAY_ACCESS_AUD)) {
     throw new Error('EVM_RELAY_ACCESS_AUD must be the Application Audience tag: 64 lower-case hex characters');
   }
+  return {
+    vars: {
+      ACCESS_TEAM_DOMAIN: teamDomain,
+      ACCESS_AUD: env.EVM_RELAY_ACCESS_AUD,
+      ADMIN_EMAIL_DOMAIN: env.EVM_RELAY_ADMIN_EMAIL_DOMAIN
+    },
+    secrets: {}
+  };
+}
+
+/** The Worker variables and secrets of the `google` provider. They never hold GOOGLE_OIDC_BASE. */
+function googleRelease(env, worker) {
+  if (!worker.isGoogleClientId(env.EVM_RELAY_GOOGLE_CLIENT_ID)) {
+    throw new Error(
+      'EVM_RELAY_GOOGLE_CLIENT_ID must be the client id of a Google OAuth client: <id>.apps.googleusercontent.com'
+    );
+  }
+  if (!worker.isSessionSecret(env.EVM_RELAY_ADMIN_SESSION_SECRET)) {
+    throw new Error('EVM_RELAY_ADMIN_SESSION_SECRET must be 64 hex characters: make it with openssl rand -hex 32');
+  }
+  return {
+    vars: {
+      GOOGLE_CLIENT_ID: env.EVM_RELAY_GOOGLE_CLIENT_ID,
+      ADMIN_EMAIL_DOMAIN: env.EVM_RELAY_ADMIN_EMAIL_DOMAIN,
+      ADMIN_ORIGIN: `https://${env.EVM_RELAY_ADMIN_HOSTNAME}`
+    },
+    secrets: {
+      GOOGLE_CLIENT_SECRET: env.EVM_RELAY_GOOGLE_CLIENT_SECRET,
+      ADMIN_SESSION_SECRET: env.EVM_RELAY_ADMIN_SESSION_SECRET
+    }
+  };
+}
+
+/**
+ * Check the dashboard settings. Returns null when none is set (the dashboard is off), else the provider, the Worker
+ * variables, the Worker secrets (none for `access`), the dashboard hostname and the mode. A partial set, settings of
+ * both providers and a bad value fail with the name of the setting. `endpoint` is the checked EVM_RELAY_URL.
+ */
+export function adminRelease(env, worker, endpoint) {
+  // The local stand-in of Google (dev/google-emulator.mjs) must never reach a deployed Worker.
+  if (env.GOOGLE_OIDC_BASE || env.EVM_RELAY_GOOGLE_OIDC_BASE) {
+    throw new Error('GOOGLE_OIDC_BASE is for local development only: a deploy must not set it');
+  }
+  const provider = adminProvider(env);
+  if (provider === null) return null;
+  let release;
+  switch (provider) {
+    case 'access':
+      release = accessRelease(env, worker);
+      break;
+    case 'google':
+      release = googleRelease(env, worker);
+      break;
+  }
   if (!worker.isEmailDomain(env.EVM_RELAY_ADMIN_EMAIL_DOMAIN)) {
     throw new Error('EVM_RELAY_ADMIN_EMAIL_DOMAIN must be a lower-case domain such as miden.team, without @');
   }
   const hostname = env.EVM_RELAY_ADMIN_HOSTNAME;
-  if (!HOSTNAME.test(hostname) || hostname.endsWith('.workers.dev') || hostname.endsWith('.cloudflareaccess.com')) {
-    throw new Error('EVM_RELAY_ADMIN_HOSTNAME must be a bare lower-case hostname of a zone of the account');
+  const mode = dashboardHostMode(hostname, endpoint);
+  const auth = workerAdminAuth(worker, { ...release.vars, ...release.secrets }, provider);
+  if (provider === 'google') {
+    const origin = `https://${hostname}`;
+    // The redirect URI that the step log prints must be the one that the Worker sends to Google.
+    if (
+      auth.origin !== origin ||
+      auth.loopback ||
+      worker.GOOGLE_CALLBACK_PATH !== GOOGLE_CALLBACK_PATH ||
+      auth.redirectUri !== `${origin}${GOOGLE_CALLBACK_PATH}`
+    ) {
+      throw new Error('The Worker does not read EVM_RELAY_ADMIN_HOSTNAME as the dashboard origin and redirect URI');
+    }
   }
-  if (hostname === new URL(endpoint).hostname) {
-    throw new Error('EVM_RELAY_ADMIN_HOSTNAME must not be the hostname of EVM_RELAY_URL');
+  return { provider, vars: release.vars, secrets: release.secrets, hostname, mode };
+}
+
+/** The step log line of the dashboard. `admin` is null (off) or the `admin` of validateRelease. */
+export function dashboardStatus(admin) {
+  if (admin === null) return 'Operator dashboard: off';
+  const url = `https://${admin.hostname}/admin/`;
+  switch (`${admin.provider}:${admin.mode}`) {
+    case 'access:custom-domain':
+      return `Operator dashboard: on at ${url}`;
+    case 'access:wallet-url':
+      return `Operator dashboard: on, at the wallet URL ${url} (a path-scoped Access application must protect /admin)`;
+    case 'google:custom-domain':
+      return `Operator dashboard: on, Google sign-in, at ${url}`;
+    case 'google:wallet-url':
+      return `Operator dashboard: on, Google sign-in, at the wallet URL ${url}`;
+    default:
+      throw new Error(
+        ['custom-domain', 'wallet-url'].includes(admin.mode)
+          ? `Unknown dashboard provider: ${admin.provider}`
+          : `Unknown dashboard mode: ${admin.mode}`
+      );
   }
-  const vars = {
-    ACCESS_TEAM_DOMAIN: teamDomain,
-    ACCESS_AUD: env.EVM_RELAY_ACCESS_AUD,
-    ADMIN_EMAIL_DOMAIN: env.EVM_RELAY_ADMIN_EMAIL_DOMAIN
-  };
-  try {
-    // The Worker's own parse: the deploy refuses a dashboard config that the live Worker would answer with 503.
-    worker.parseAdminAccess(vars);
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : 'unknown error';
-    throw new Error(`The Worker refuses the dashboard config: ${reason}`);
-  }
-  return { vars, hostname };
+}
+
+/**
+ * The step log lines of the dashboard: the status line and, for the `google` provider, the redirect URI that the
+ * Google OAuth client must have.
+ */
+export function dashboardLog(admin) {
+  const status = dashboardStatus(admin);
+  if (admin === null || admin.provider !== 'google') return [status];
+  return [
+    status,
+    `Authorized redirect URI of the Google OAuth client: https://${admin.hostname}${GOOGLE_CALLBACK_PATH}`
+  ];
 }
 
 /**
  * Check every release value. `worker` is the result of loadWorkerChecks. Returns the Worker variables, the Worker
- * secrets, the relayer address (public), the served chains and the dashboard hostname (null while it is off).
+ * secrets, the relayer address (public), the served chains and the dashboard (`{ provider, hostname, mode }`, null
+ * while it is off).
  */
 export function validateRelease(env, worker) {
   for (const key of REQUIRED_SETTINGS) {
@@ -254,12 +432,14 @@ export function validateRelease(env, worker) {
   if (executor === null) throw new Error('EVM_RELAY_RELAYER_PRIVATE_KEY is not a valid secp256k1 private key');
   const secrets = { RELAYER_PRIVATE_KEY: env.EVM_RELAY_RELAYER_PRIVATE_KEY, ...rpc.secrets };
   const admin = adminRelease(env, worker, env.EVM_RELAY_URL);
+  if (admin === null) return { vars, secrets, executor, chainIds: rpc.chainIds, admin: null };
   return {
-    vars: admin === null ? vars : { ...vars, ...admin.vars },
-    secrets,
+    vars: { ...vars, ...admin.vars },
+    // The secrets of the `google` provider go to the secrets file only, never to the release copy.
+    secrets: { ...secrets, ...admin.secrets },
     executor,
     chainIds: rpc.chainIds,
-    adminHostname: admin === null ? null : admin.hostname
+    admin: { provider: admin.provider, hostname: admin.hostname, mode: admin.mode }
   };
 }
 
@@ -287,11 +467,33 @@ function checkAssets(config) {
 }
 
 /**
- * The release copy of the committed config: the same bindings, an absolute `main` and the release variables. With a
- * dashboard hostname it adds the custom domain route and an absolute assets directory. Without one the dashboard is
- * off, and the copy has no assets, so the deploy uploads no file of the page.
+ * The files that a dashboard release must have in the assets directory. `yarn admin:build` makes them. The entry page
+ * and the sign-in page with its two files are the ones that the gate (src/admin/gate.ts) serves by name.
  */
-export function renderRelease(config, vars, { service = SERVICE, adminHostname = null } = {}) {
+export const DASHBOARD_BUILD_FILES = ['admin/index.html', 'admin/signin.html', 'admin/signin.js', 'admin/style.css'];
+
+/**
+ * Refuse a dashboard release without the build of the page. Git does not keep the build, so a deploy from a new
+ * checkout has an empty assets directory, and the dashboard would answer 404 for each file. `directory` is the absolute
+ * assets directory. The check does not compare the build with the source: build again before each deploy.
+ */
+export function checkDashboardBuild(directory, exists = existsSync) {
+  const missing = DASHBOARD_BUILD_FILES.filter(file => !exists(join(directory, file)));
+  if (missing.length > 0) {
+    throw new Error(
+      `The dashboard build has no ${missing.join(', ')} in ${directory}. Run "yarn admin:build" in services/evm-relay.`
+    );
+  }
+}
+
+/**
+ * The release copy of the committed config: the same bindings, an absolute `main` and the release variables. `admin`
+ * is the `admin` of validateRelease. With the dashboard on (with either provider), the copy has an absolute assets
+ * directory, and in the `custom-domain` mode also the custom domain route. The `wallet-url` mode adds no route: the
+ * hostname is the Worker's own host. With the dashboard off, the copy has no assets, so the deploy uploads no file of
+ * the page. The copy never holds a secret: the secrets of the `google` provider go to the secrets file.
+ */
+export function renderRelease(config, vars, { service = SERVICE, admin = null } = {}) {
   const readLimit = config.ratelimits?.find(binding => binding.name === 'READ_RATE_LIMIT');
   const relayLimit = config.ratelimits?.find(binding => binding.name === 'RELAY_RATE_LIMIT');
   if (
@@ -318,17 +520,25 @@ export function renderRelease(config, vars, { service = SERVICE, adminHostname =
   // The rendered copy lives outside the service folder, so the entry path and the assets path are absolute: Wrangler
   // reads a relative path from the folder of the config file.
   const release = { ...config, main: resolve(service, config.main), vars: { ...vars } };
-  if (adminHostname === null) {
+  if (admin === null) {
     delete release.assets;
     return release;
   }
-  return {
+  // The wallet calls the workers.dev URL, so the copy keeps it on in both modes.
+  const dashboard = {
     ...release,
     assets: { ...assets, directory: resolve(service, assets.directory) },
-    routes: [{ pattern: adminHostname, custom_domain: true }],
-    // A config with routes turns the workers.dev URL off unless it says true. The wallet calls that URL.
     workers_dev: true
   };
+  switch (admin.mode) {
+    case 'custom-domain':
+      // A config with routes turns the workers.dev URL off unless it says true.
+      return { ...dashboard, routes: [{ pattern: admin.hostname, custom_domain: true }] };
+    case 'wallet-url':
+      return dashboard;
+    default:
+      throw new Error(`Unknown dashboard mode: ${admin.mode}`);
+  }
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
@@ -336,8 +546,9 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
     if (!process.env.RUNNER_TEMP) throw new Error('Set RUNNER_TEMP to the folder for the release files');
     const release = validateRelease(process.env, await loadWorkerChecks());
     const config = renderRelease(readWranglerConfig(join(SERVICE, 'wrangler.jsonc')), release.vars, {
-      adminHostname: release.adminHostname
+      admin: release.admin
     });
+    if (release.admin !== null) checkDashboardBuild(config.assets.directory);
     writeFileSync(join(process.env.RUNNER_TEMP, 'evm-relay-release.json'), JSON.stringify(config), { mode: 0o600 });
     writeFileSync(join(process.env.RUNNER_TEMP, 'evm-relay-secrets.json'), JSON.stringify(release.secrets), {
       mode: 0o600
@@ -345,11 +556,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
     if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `executor=${release.executor}\n`);
     console.log(`Release values pass for chains ${release.chainIds.join(', ')}`);
     console.log(`Relayer address (executor): ${release.executor}`);
-    console.log(
-      release.adminHostname === null
-        ? 'Operator dashboard: off'
-        : `Operator dashboard: on at https://${release.adminHostname}/admin/`
-    );
+    for (const line of dashboardLog(release.admin)) console.log(line);
   } catch (error) {
     console.error(error instanceof Error ? error.message : 'The release check failed');
     process.exitCode = 1;
