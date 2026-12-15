@@ -35,6 +35,7 @@ function resolvePerpsWithdrawError(err: unknown): {
   closeAuthSheet: boolean;
   refreshBalance: boolean;
   isAuthError: boolean;
+  kind: 'auth' | 'shortfall' | 'generic';
 } {
   const message = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
   if (/invalid password/i.test(message)) {
@@ -44,14 +45,16 @@ function resolvePerpsWithdrawError(err: unknown): {
           errorId: 'incorrectPasscode',
           closeAuthSheet: false,
           refreshBalance: false,
-          isAuthError: true
+          isAuthError: true,
+          kind: 'auth'
         }
       : {
           messageKey: 'incorrectPassword',
           errorId: 'incorrectPassword',
           closeAuthSheet: false,
           refreshBalance: false,
-          isAuthError: true
+          isAuthError: true,
+          kind: 'auth'
         };
   }
   if (classifyHyperliquidError(err).code === 'INSUFFICIENT_MARGIN') {
@@ -60,7 +63,8 @@ function resolvePerpsWithdrawError(err: unknown): {
       errorId: 'perpsWithdrawFailed',
       closeAuthSheet: true,
       refreshBalance: true,
-      isAuthError: false
+      isAuthError: false,
+      kind: 'shortfall'
     };
   }
   return {
@@ -68,7 +72,8 @@ function resolvePerpsWithdrawError(err: unknown): {
     errorId: 'perpsWithdrawFailed',
     closeAuthSheet: false,
     refreshBalance: false,
-    isAuthError: false
+    isAuthError: false,
+    kind: 'generic'
   };
 }
 
@@ -76,6 +81,8 @@ type PerpsWithdrawErrorState = {
   message: string;
   errorId: UserErrorId;
   isAuthError: boolean;
+  kind: 'auth' | 'shortfall' | 'generic';
+  failedAvailable?: string;
 } | null;
 
 /**
@@ -108,9 +115,11 @@ export const PerpsWithdraw: FC = () => {
   const [authRequestKey, setAuthRequestKey] = useState<string | null>(null);
   const mountedRef = useRef(true);
   const submittingRef = useRef(false);
+  const transferringSpotRef = useRef(false);
   const withdrawReadyRef = useRef(false);
   const accountPublicKeyRef = useRef(accountPublicKey);
   accountPublicKeyRef.current = accountPublicKey;
+  const availableForWithdrawRef = useRef(new BigNumber(0));
   const requestKeyRef = useRef<string | null>(null);
   const authRequestKeyRef = useRef<string | null>(null);
   const attemptGenRef = useRef(0);
@@ -195,6 +204,8 @@ export const PerpsWithdraw: FC = () => {
     hasHardwareProtector !== null &&
     fundingGate === 'ready';
 
+  availableForWithdrawRef.current = availableForWithdraw;
+
   const contextKey = JSON.stringify([
     accountPublicKey,
     activeBurner?.index ?? null,
@@ -202,12 +213,18 @@ export const PerpsWithdraw: FC = () => {
     adapter?.rail ?? null,
     amountUsd
   ]);
-  const balanceKey = JSON.stringify([withdrawableStr, spotUsdcStr]);
+  const balanceKey = JSON.stringify([availableForWithdraw.toFixed(), fundingGate]);
   const [prevContextKey, setPrevContextKey] = useState(contextKey);
   const [prevBalanceKey, setPrevBalanceKey] = useState(balanceKey);
   const contextChanged = contextKey !== prevContextKey;
   const authOpen =
     authRequestKey !== null && !contextChanged && (submitting || (authRequestKey === requestKey && withdrawReady));
+
+  const shortfallResolved = (err: PerpsWithdrawErrorState) =>
+    err !== null &&
+    err.kind === 'shortfall' &&
+    fundingGate === 'ready' &&
+    (err.failedAvailable === undefined || availableForWithdraw.gt(err.failedAvailable));
 
   if (contextChanged) {
     attemptGenRef.current += 1;
@@ -229,13 +246,29 @@ export const PerpsWithdraw: FC = () => {
     }
   } else if (balanceKey !== prevBalanceKey) {
     setPrevBalanceKey(balanceKey);
-    if (pageError !== null) setPageError(null);
-    if (!authOpen && authError !== null) setAuthError(null);
+    if (pageError !== null && pageError.kind === 'shortfall') {
+      if (shortfallResolved(pageError)) {
+        setPageError(null);
+      } else if (fundingGate === 'short') {
+        const lowered = BigNumber.min(
+          pageError.failedAvailable ?? availableForWithdraw,
+          availableForWithdraw
+        ).toFixed();
+        if (lowered !== pageError.failedAvailable) {
+          setPageError({ ...pageError, failedAvailable: lowered });
+        }
+      }
+    }
+    if (!authOpen && shortfallResolved(authError)) {
+      setAuthError(null);
+    }
   }
 
   withdrawReadyRef.current = withdrawReady;
   requestKeyRef.current = requestKey;
   authRequestKeyRef.current = authRequestKey;
+
+  const visibleError = pageError ?? (!belowMin ? quoteError : null);
 
   const handleAmountChange = (nextAmount: string) => {
     setAmountUsd(nextAmount);
@@ -244,7 +277,17 @@ export const PerpsWithdraw: FC = () => {
   };
 
   const executeWithdrawWithAuth = async (auth: WalletUnlockAuthResult = {}) => {
-    if (!withdrawReady || !adapter || !activeBurner || submitting || submittingRef.current) return;
+    if (
+      !withdrawReady ||
+      !adapter ||
+      !activeBurner ||
+      submitting ||
+      submittingRef.current ||
+      transferringSpot ||
+      transferringSpotRef.current
+    ) {
+      return;
+    }
     const capturedAccountKey = accountPublicKey;
     const capturedBurnerIndex = activeBurner.index;
     const capturedAttemptGen = attemptGenRef.current;
@@ -280,7 +323,9 @@ export const PerpsWithdraw: FC = () => {
       const nextError: PerpsWithdrawErrorState = {
         message: t(resolved.messageKey),
         errorId: resolved.errorId,
-        isAuthError: resolved.isAuthError
+        isAuthError: resolved.isAuthError,
+        kind: resolved.kind,
+        ...(resolved.kind === 'shortfall' ? { failedAvailable: availableForWithdrawRef.current.toFixed() } : {})
       };
       const sheetStaysOpen =
         hasInteractiveAuth &&
@@ -319,7 +364,9 @@ export const PerpsWithdraw: FC = () => {
   };
 
   const handlePrimaryWithdrawClick = () => {
-    if (!withdrawReady || submitting) return;
+    if (!withdrawReady || submitting || submittingRef.current || transferringSpot || transferringSpotRef.current) {
+      return;
+    }
     if (hasHardwareProtector) {
       void executeWithdrawWithAuth();
       return;
@@ -330,10 +377,21 @@ export const PerpsWithdraw: FC = () => {
   };
 
   const handleSpotToPerp = async () => {
-    if (!exchangeClient || !activeBurner || Number(spotUsdcStr) <= 0 || transferringSpot) return;
+    if (
+      !exchangeClient ||
+      !activeBurner ||
+      Number(spotUsdcStr) <= 0 ||
+      transferringSpot ||
+      transferringSpotRef.current ||
+      submitting ||
+      submittingRef.current
+    ) {
+      return;
+    }
     const capturedAccountKey = accountPublicKey;
     const capturedBurnerIndex = activeBurner.index;
     const capturedAttemptGen = attemptGenRef.current;
+    transferringSpotRef.current = true;
     setTransferringSpot(true);
     setPageError(null);
     const network = perpsConfig?.isTestnet ? 'testnet' : 'mainnet';
@@ -354,9 +412,11 @@ export const PerpsWithdraw: FC = () => {
       setPageError({
         message: t('perpsWithdrawFailed'),
         errorId: 'perpsWithdrawFailed',
-        isAuthError: false
+        isAuthError: false,
+        kind: 'generic'
       });
     } finally {
+      transferringSpotRef.current = false;
       if (mountedRef.current) {
         setTransferringSpot(false);
       }
@@ -374,7 +434,7 @@ export const PerpsWithdraw: FC = () => {
           title={t('perpsWithdrawConfirmCta', { amount: amountUsd || '0' })}
           isLoading={submitting}
           aria-busy={submitting || quotePending || undefined}
-          disabled={!withdrawReady || submitting}
+          disabled={!withdrawReady || submitting || transferringSpot}
           data-testid="perps-withdraw-submit"
           onClick={handlePrimaryWithdrawClick}
         />
@@ -456,18 +516,15 @@ export const PerpsWithdraw: FC = () => {
             variant={ButtonVariant.Secondary}
             title={t('perpsTransferToPerpCta', { amount: formatFlooredUsd(spotUsdcStr) })}
             isLoading={transferringSpot}
+            disabled={submitting || transferringSpot}
             data-testid="perps-transfer-spot-to-perp"
             onClick={() => void handleSpotToPerp()}
           />
         </Card>
       )}
 
-      {!belowMin && (
-        <ErrorLine errorId={pageError ? pageError.errorId : quoteError?.errorId}>
-          {pageError?.message ?? quoteError?.message}
-        </ErrorLine>
-      )}
-      {quoteError && !pageError && (
+      <ErrorLine errorId={visibleError?.errorId}>{visibleError?.message}</ErrorLine>
+      {!belowMin && quoteError && !pageError && (
         <Button
           size="sm"
           variant={ButtonVariant.Secondary}

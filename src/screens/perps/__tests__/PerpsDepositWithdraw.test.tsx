@@ -1562,7 +1562,8 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
       sheetView.rerender(<PerpsWithdraw />);
     });
     expect(dialog).toHaveAttribute('data-state', 'closed');
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(within(screen.getByTestId('perps-withdraw')).queryByRole('alert', { hidden: true })).not.toBeInTheDocument();
+    expect(screen.queryByText('perpsWithdrawFailed')).not.toBeInTheDocument();
   });
 
   it('floors withdrawable USD instead of rounding up, gates $4.65 when withdrawable is $4.646032, and fills Max', async () => {
@@ -2031,11 +2032,13 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
       await act(async () => {
         rejectTransfer(new Error('Stale spot failure'));
       });
-      expect(page.queryByRole('alert')).not.toBeInTheDocument();
+      expect(page.queryByRole('alert', { hidden: true })).not.toBeInTheDocument();
+      expect(page.queryByText('perpsWithdrawFailed')).not.toBeInTheDocument();
       act(() => {
         usePerpsStore.setState({ activeBurnerIndex: 0 });
       });
-      expect(page.queryByRole('alert')).not.toBeInTheDocument();
+      expect(page.queryByRole('alert', { hidden: true })).not.toBeInTheDocument();
+      expect(page.queryByText('perpsWithdrawFailed')).not.toBeInTheDocument();
 
       // (7) Clicking Max while handleSpotToPerp is pending still refreshes snapshot for the captured burner once resolved.
       let resolveTransfer!: () => void;
@@ -2158,7 +2161,10 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
       await act(async () => {
         rejectStaleWd(new Error('Stale burner withdraw error'));
       });
-      expect(within(screen.getByTestId('perps-withdraw')).queryByRole('alert')).not.toBeInTheDocument();
+      expect(
+        within(screen.getByTestId('perps-withdraw')).queryByRole('alert', { hidden: true })
+      ).not.toBeInTheDocument();
+      expect(within(screen.getByTestId('perps-withdraw')).queryByText('perpsWithdrawFailed')).not.toBeInTheDocument();
       thirdView.unmount();
 
       const nonScrollErrors = errorSpy.mock.calls.filter(
@@ -2168,6 +2174,225 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
     } finally {
       warnSpy.mockRestore();
       errorSpy.mockRestore();
+    }
+  });
+
+  it('retains shortfall and generic errors across non-resolving balance ticks and short-ratchets stale balance ceilings', async () => {
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const snap0 = usePerpsStore.getState().burnerSnapshots[0]!;
+
+      // (1a) On usdcx-cctp, changing spotUsdcUsd does not clear INSUFFICIENT_MARGIN notEnoughFunds.
+      mockAdapter.rail = 'usdcx-cctp';
+      usePerpsStore.setState({
+        burnerSnapshots: {
+          0: { ...snap0, withdrawableUsd: '100', spotUsdcUsd: '0' }
+        }
+      });
+      const cctpView = render(<PerpsWithdraw />);
+      const cctpPage = within(screen.getByTestId('perps-withdraw'));
+      fireEvent.change(screen.getByTestId('perps-withdraw-amount'), { target: { value: '25' } });
+      await waitFor(() => expect(screen.getByTestId('perps-withdraw-submit')).toBeEnabled());
+      fireEvent.click(screen.getByTestId('perps-withdraw-submit'));
+      fireEvent.change(await screen.findByTestId('perps-withdraw-password'), { target: { value: 'Secret123!' } });
+      mockAdapter.executeWithdraw.mockRejectedValueOnce(new Error('Insufficient withdrawable balance'));
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('perps-withdraw-auth-confirm'));
+      });
+      await waitFor(() => expect(cctpPage.getByText('notEnoughFunds')).toHaveAttribute('role', 'alert'));
+
+      act(() => {
+        usePerpsStore.setState({
+          burnerSnapshots: {
+            0: { ...snap0, withdrawableUsd: '100', spotUsdcUsd: '50' }
+          }
+        });
+      });
+      expect(cctpPage.getByText('notEnoughFunds')).toHaveAttribute('role', 'alert');
+      cctpView.unmount();
+
+      // (1b) Ready dips (100 -> 90 -> 95) keep notEnoughFunds, while stale drop into short (100 -> 10) ratchets down so recovery (30) clears it.
+      mockAdapter.rail = 'near-intents';
+      usePerpsStore.setState({
+        burnerSnapshots: {
+          0: { ...snap0, withdrawableUsd: '100', spotUsdcUsd: '0' }
+        }
+      });
+      const nearView = render(<PerpsWithdraw />);
+      const nearPage = within(screen.getByTestId('perps-withdraw'));
+      fireEvent.change(screen.getByTestId('perps-withdraw-amount'), { target: { value: '25' } });
+      await waitFor(() => expect(screen.getByTestId('perps-withdraw-submit')).toBeEnabled());
+
+      fireEvent.click(screen.getByTestId('perps-withdraw-submit'));
+      fireEvent.change(await screen.findByTestId('perps-withdraw-password'), { target: { value: 'Secret123!' } });
+      mockAdapter.executeWithdraw.mockRejectedValueOnce(new Error('Insufficient withdrawable balance'));
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('perps-withdraw-auth-confirm'));
+      });
+      await waitFor(() => expect(nearPage.getByText('notEnoughFunds')).toHaveAttribute('role', 'alert'));
+
+      act(() => {
+        usePerpsStore.setState({
+          burnerSnapshots: {
+            0: { ...snap0, withdrawableUsd: '90', spotUsdcUsd: '0' }
+          }
+        });
+      });
+      expect(nearPage.getByText('notEnoughFunds')).toHaveAttribute('role', 'alert');
+      act(() => {
+        usePerpsStore.setState({
+          burnerSnapshots: {
+            0: { ...snap0, withdrawableUsd: '95', spotUsdcUsd: '0' }
+          }
+        });
+      });
+      expect(nearPage.getByText('notEnoughFunds')).toHaveAttribute('role', 'alert');
+
+      // Now drop into fundingGate === 'short' ('10') and recover to '30' (still < initial '100').
+      act(() => {
+        usePerpsStore.setState({
+          burnerSnapshots: {
+            0: { ...snap0, withdrawableUsd: '10', spotUsdcUsd: '0' }
+          }
+        });
+      });
+      expect(nearPage.getByText('notEnoughFunds')).toHaveAttribute('role', 'alert');
+      act(() => {
+        usePerpsStore.setState({
+          burnerSnapshots: {
+            0: { ...snap0, withdrawableUsd: '30', spotUsdcUsd: '0' }
+          }
+        });
+      });
+      expect(nearPage.queryByRole('alert', { hidden: true })).not.toBeInTheDocument();
+      nearView.unmount();
+
+      // (2) Generic errors from Spot-to-Perp and hardware-protector withdrawal stay visible across background balance ticks.
+      usePerpsStore.setState({
+        burnerSnapshots: {
+          0: { ...snap0, withdrawableUsd: '100', spotUsdcUsd: '15' }
+        }
+      });
+      mockUsdClassTransfer.mockRejectedValueOnce(new Error('Spot transfer failed'));
+      const genericView = render(<PerpsWithdraw />);
+      const genericPage = within(screen.getByTestId('perps-withdraw'));
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('perps-transfer-spot-to-perp'));
+      });
+      expect(genericPage.getByRole('alert')).toHaveTextContent('perpsWithdrawFailed');
+      act(() => {
+        usePerpsStore.setState({
+          burnerSnapshots: {
+            0: { ...snap0, withdrawableUsd: '101', spotUsdcUsd: '15' }
+          }
+        });
+      });
+      expect(genericPage.getByRole('alert')).toHaveTextContent('perpsWithdrawFailed');
+
+      mockHasHardwareProtector = true;
+      fireEvent.change(screen.getByTestId('perps-withdraw-amount'), { target: { value: '25' } });
+      await waitFor(() => expect(screen.getByTestId('perps-withdraw-submit')).toBeEnabled());
+      mockAdapter.executeWithdraw.mockRejectedValueOnce(new Error('Hardware sign timeout'));
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('perps-withdraw-submit'));
+      });
+      expect(genericPage.getByRole('alert')).toHaveTextContent('perpsWithdrawFailed');
+      act(() => {
+        usePerpsStore.setState({
+          burnerSnapshots: {
+            0: { ...snap0, withdrawableUsd: '102', spotUsdcUsd: '15' }
+          }
+        });
+      });
+      expect(genericPage.getByRole('alert')).toHaveTextContent('perpsWithdrawFailed');
+      genericView.unmount();
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('surfaces Spot-to-Perp failures below minimum withdraw and serializes Spot transfers against withdraw submissions', async () => {
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      // (3) Sub-minimum withdrawal amount does not hide Spot-to-Perp pageError.
+      mockUsdClassTransfer.mockRejectedValueOnce(new Error('Sub-min spot fail'));
+      const firstView = render(<PerpsWithdraw />);
+      fireEvent.change(screen.getByTestId('perps-withdraw-amount'), { target: { value: '1' } });
+      expect(screen.getByText('perpsWithdrawMinError:{"min":2}')).toBeInTheDocument();
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('perps-transfer-spot-to-perp'));
+      });
+      expect(screen.getByText('perpsWithdrawFailed')).toHaveAttribute('role', 'alert');
+      firstView.unmount();
+
+      // (4a) Pending usdClassTransfer disables Withdraw submit (keeping Max enabled) and blocks double-tap usdClassTransfer.
+      let resolveSpot!: () => void;
+      mockUsdClassTransfer.mockImplementationOnce(
+        () =>
+          new Promise<void>(resolve => {
+            resolveSpot = resolve;
+          })
+      );
+      mockHasHardwareProtector = true;
+      render(<PerpsWithdraw />);
+      fireEvent.change(screen.getByTestId('perps-withdraw-amount'), { target: { value: '25' } });
+      const withdrawSubmit = screen.getByTestId('perps-withdraw-submit');
+      const spotBtn = screen.getByTestId('perps-transfer-spot-to-perp');
+      await waitFor(() => expect(withdrawSubmit).toBeEnabled());
+
+      fireEvent.click(spotBtn);
+      fireEvent.click(spotBtn);
+      await waitFor(() => expect(mockUsdClassTransfer).toHaveBeenCalledTimes(2));
+      expect(spotBtn).toBeDisabled();
+      expect(withdrawSubmit).toBeDisabled();
+      expect(screen.getByTestId('perps-withdraw-max')).toBeEnabled();
+      fireEvent.click(spotBtn);
+      expect(mockUsdClassTransfer).toHaveBeenCalledTimes(2);
+      expect(mockAdapter.executeWithdraw).not.toHaveBeenCalled();
+
+      await act(async () => {
+        resolveSpot();
+      });
+      await waitFor(() => expect(withdrawSubmit).toBeEnabled());
+      expect(spotBtn).toBeEnabled();
+
+      // (4b) Pending hardware-protector executeWithdraw disables Spot-to-Perp button and blocks concurrent transfer.
+      let resolveWd!: () => void;
+      mockAdapter.executeWithdraw.mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            resolveWd = () =>
+              resolve({
+                transfer: {
+                  id: 'wd-mutex',
+                  accountId: 'mid1acct',
+                  burnerIndex: 0,
+                  burnerAddress: '0x1111111111111111111111111111111111111111',
+                  direction: 'withdraw',
+                  rail: 'near-intents',
+                  status: 'submitted',
+                  amountUsd: '25',
+                  feeUsd: '1',
+                  expectedNetUsd: '24',
+                  createdAt: 1,
+                  updatedAt: 1
+                }
+              });
+          })
+      );
+      fireEvent.click(withdrawSubmit);
+      fireEvent.click(spotBtn);
+      await waitFor(() => expect(mockAdapter.executeWithdraw).toHaveBeenCalledTimes(1));
+      expect(withdrawSubmit).toBeDisabled();
+      expect(spotBtn).toBeDisabled();
+      fireEvent.click(spotBtn);
+      expect(mockUsdClassTransfer).toHaveBeenCalledTimes(2);
+
+      await act(async () => {
+        resolveWd();
+      });
+    } finally {
+      warnSpy.mockRestore();
     }
   });
 });
