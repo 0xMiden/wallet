@@ -2733,9 +2733,10 @@ export class MidenClientInterface {
             BigInt(amount),
             accountRefToSdk(extraInputs.requestedFaucetId),
             BigInt(extraInputs.requestedAmount),
-            // The order note takes the row's type. The payback stays public: the solver delivers no note bodies.
+            // The order note and its payback take the row's type. The solver delivers no payback body, and it needs
+            // none: the SDK rebuilds a private payback from the stored order note and the attachment on chain.
             privateOrder ? NoteType.Private : NoteType.Public,
-            NoteType.Public
+            privateOrder ? NoteType.Private : NoteType.Public
           )
         );
         const request = buildPswapCreateRequest(

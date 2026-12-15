@@ -34,8 +34,10 @@ import {
 import * as Repo from 'lib/miden/repo';
 import { sameWalletAccountId } from 'lib/miden/sdk/helpers';
 import { normalizedCommitment } from 'lib/miden/sdk/note-details-commitment';
+import { SOLVER_ORDER_MAX_BYTES, isPrivateSwapOrder } from 'lib/miden/swap/order-note-type';
 import { readsAsNotConfirmed } from 'lib/miden/transaction/submission-feedback';
 import { NoteTypeEnum } from 'lib/miden/types';
+import { b64ToU8, u8ToB64 } from 'lib/shared/helpers';
 import { isRecord } from 'lib/update/guards';
 
 import { type ReceiptFields, readReceiptExtra } from './history-receipt';
@@ -178,7 +180,8 @@ export function projectExtra(tx: ITransaction): HistoryRowExtra | undefined {
         rf: pickString(raw, 'requestedFaucetId'),
         ra: pickDecimal(raw, 'requestedAmount'),
         on: tx.outputNoteIds?.[0],
-        sk: settlementKindOf(raw)
+        sk: settlementKindOf(raw),
+        ob: privateOrderNoteOf(tx, raw)
       });
     case 'consume': {
       const purchase = raw.gcPurchase;
@@ -205,6 +208,29 @@ export function projectExtra(tx: ITransaction): HistoryRowExtra | undefined {
       });
     case 'replace-hot-key':
       return compact({ rc: pickString(raw, 'revokedSignerCommitment'), mode: pickString(raw, 'mode') });
+  }
+}
+
+/**
+ * The order note of a private swap as base64 (`ISwapExtraInputs.orderNoteBytes`), or undefined. The node keeps no
+ * body of a private order, and its paybacks are private too, so these bytes are the only copy from which another
+ * device can rebuild them. A public order's note is on the node and is not copied.
+ */
+function privateOrderNoteOf(tx: ITransaction, raw: Record<string, unknown>): string | undefined {
+  const bytes = raw.orderNoteBytes;
+  if (!isPrivateSwapOrder(tx) || !(bytes instanceof Uint8Array)) return undefined;
+  return bytes.byteLength > 0 && bytes.byteLength <= SOLVER_ORDER_MAX_BYTES ? u8ToB64(bytes) : undefined;
+}
+
+/** The order note bytes a swap row's `ob` carries, or undefined when it carries none or bytes of another shape. */
+function readOrderNoteBytes(x: HistoryRowExtra | undefined): Uint8Array | undefined {
+  const encoded = extraString(x, 'ob');
+  if (encoded === undefined) return undefined;
+  try {
+    const bytes = b64ToU8(encoded);
+    return bytes.byteLength > 0 && bytes.byteLength <= SOLVER_ORDER_MAX_BYTES ? bytes : undefined;
+  } catch {
+    return undefined;
   }
 }
 
@@ -502,7 +528,8 @@ export function restoreExtraInputs(row: HistoryRow): Record<string, unknown> | u
         requestedFaucetId: extraString(x, 'rf'),
         requestedAmount: requested === undefined ? undefined : BigInt(requested),
         settledAt: extraString(x, 'sk') === 'settle' && row.ca !== undefined ? Math.floor(row.ca / 1000) : undefined,
-        reclaimedAt: extraString(x, 'sk') === 'reclaim' && row.ca !== undefined ? Math.floor(row.ca / 1000) : undefined
+        reclaimedAt: extraString(x, 'sk') === 'reclaim' && row.ca !== undefined ? Math.floor(row.ca / 1000) : undefined,
+        orderNoteBytes: readOrderNoteBytes(x)
       };
     }
     case 'consume':
