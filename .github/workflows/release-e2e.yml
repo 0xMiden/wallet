@@ -41,6 +41,11 @@ on:
         required: false
         default: main
         type: string
+      force_rerun:
+        description: Force fresh runs for all suites instead of reusing recent green runs on the same commit
+        required: false
+        default: false
+        type: boolean
   release:
     types: [published]
 
@@ -70,6 +75,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
           REF: ${{ github.event.release.tag_name || inputs.ref || 'main' }}
+          FORCE_RERUN: ${{ inputs.force_rerun }}
           # nightly-e2e includes this label in its run name for operators.
           REQUEST: release-e2e ${{ github.run_id }}-${{ github.run_attempt }}
         run: node scripts/ci/release-e2e-gate.mjs

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.19.6 (TBD)
+
+- [CHANGE][ci] Reduce E2E runner spend by gating PR iOS simulator runs to native/iOS changes, reusing recent exact-SHA green runs in Release E2E, sharing `ios-e2e-app-v3` simulator build caches across iOS workflows, and moving public-testnet Chrome suites onto `ubuntu-latest`.
+
 ## 1.19.5 (2026-12-15)
 
 - [FIX][all] Keep the Unlock button stationary when an incorrect password message is shown.
