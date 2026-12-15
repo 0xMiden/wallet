@@ -16,6 +16,7 @@ import type {
 import type { ChainConfig, Hex } from '../src/config';
 import { ControlCache } from '../src/control';
 import { parseDecimal, type Decimal } from '../src/fee';
+import { SettingsStore, type SettingsClient } from '../src/gas-mode';
 import { isRecord } from '../src/http';
 import { handleRequest } from '../src/index';
 import { PriceUnavailableError, type PriceSource } from '../src/prices';
@@ -243,6 +244,29 @@ export class TestSenders {
   /** Thrown by every control read when it is not null, as a Sender that does not answer. */
   controlError: Error | null = null;
 
+  /** The storage of the settings instance, and its store, with the clock of the Senders. */
+  readonly settingsDatabase: MemoryDatabase = memoryDatabase();
+  readonly settingsStore = new SettingsStore(this.settingsDatabase, () => 1_700_000_000_000);
+  /** The number of gas mode reads of `settings`. */
+  settingsReads = 0;
+  /** Thrown by every gas mode read when it is not null, as a settings instance that does not answer. */
+  settingsError: Error | null = null;
+  /** Thrown by every gas mode write when it is not null. */
+  settingsWriteError: Error | null = null;
+
+  /** The settings instance of the tests: the store over node:sqlite, with the read and the write failures above. */
+  readonly settings: SettingsClient = {
+    gasMode: async () => {
+      this.settingsReads += 1;
+      if (this.settingsError !== null) throw this.settingsError;
+      return this.settingsStore.gasMode();
+    },
+    setGasMode: async (mode, operator) => {
+      if (this.settingsWriteError !== null) throw this.settingsWriteError;
+      return this.settingsStore.setGasMode(mode, operator);
+    }
+  };
+
   readonly directory: SenderDirectory = chainId => {
     const sender = this.senderOf(chainId);
     return {
@@ -425,7 +449,8 @@ export function send(harness: Harness, path: string, options: RequestOptions = {
     harness.senders.directory,
     harness.prices,
     {},
-    harness.controls
+    harness.controls,
+    harness.senders.settings
   );
 }
 

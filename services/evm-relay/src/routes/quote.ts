@@ -5,11 +5,12 @@
 // the batch as the relayer and signs nothing.
 import { batchNonceOf, buildFeeCall, type BatchCall } from '../../../../src/lib/evm-relay/batch';
 import { ChainIntegrityError, maxFeeOf, RpcUnavailableError, type QuoteCall, type QuoteState } from '../chain';
-import { routeConfig, type ChainConfig } from '../config';
+import type { ChainConfig } from '../config';
 import { liveChain, servedChain } from '../control';
 import { ApiError, invalidRequest, notConfigured } from '../errors';
 import { QUOTE_VALID_SECONDS, quotedFee } from '../fee';
 import { signFeeQuote } from '../fee-quote-proof';
+import { configInEffect } from '../gas-mode';
 import { json, readJson } from '../http';
 import { address, fail, safeInteger, shape, type Hex } from '../parse';
 import { feeIn, isFeeToken } from '../pricing';
@@ -100,7 +101,8 @@ function relayerUnfunded(chain: ChainConfig): ApiError {
  * (which decides the authorization), the sequence read and the address charge are always of `evmAddress`.
  */
 async function batchFee(context: RequestContext, simulateAs: SimulationAccount): Promise<BatchFee> {
-  const config = routeConfig(context.env);
+  // The gas mode in effect, read once: the mode check and the fee recipient follow it.
+  const config = await configInEffect(context);
   const relayer = relayerAddress(context.env);
   if (relayer === null) throw notConfigured();
   if (config.gasMode === 'sponsor') {

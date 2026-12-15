@@ -1,7 +1,9 @@
 // GET /admin/api/overview: the funds, the relay counts and the run-time controls of every served chain. Each chain sends
 // one JSON-RPC batch (overview-read.ts) and reads the stats and the control of its Sender; all chains read in parallel.
 // One price request serves every chain. A chain that does not answer shows as `unavailable`, never as zero, and never
-// fails the other chains.
+// fails the other chains. The gas mode is read from the settings in parallel (routes/gas-mode.ts); when it cannot be
+// read and the isolate holds no value, the overview answers `503 service_unavailable`, because it never shows GAS_MODE
+// in place of a setting that it could not read.
 import { RpcUnavailableError } from '../../chain';
 import { USD_SYMBOL, type ChainConfig, type PriceSymbol } from '../../config';
 import { formatDecimal, NATIVE_DECIMALS, type Decimal } from '../../fee';
@@ -30,6 +32,7 @@ import {
 import { readChainFunds, type ChainFunds, type TokenFactsCache } from '../overview-read';
 import { hasUniswap } from '../uniswap';
 import { controlView } from './control';
+import { readGasModeView } from './gas-mode';
 
 const DECIMAL_INTEGER = /^(0|[1-9][0-9]*)$/;
 const MAX_RELAYS_LEFT = BigInt(Number.MAX_SAFE_INTEGER);
@@ -202,14 +205,20 @@ function unavailableChain(chainId: number, error: unknown, control: ChainControl
 export function createOverview(cache: TokenFactsCache): AdminHandler {
   return async context => {
     const prices = nativePrices(context);
-    const chains = await Promise.all(
-      [...context.config.chains.values()]
-        .sort((a, b) => a.chainId - b.chainId)
-        .map(chain => chainOverviewOf(context, chain, prices, cache))
-    );
+    // One Promise.all, so a failed gas mode read never waits unhandled while the chains read.
+    const [gasMode, chains] = await Promise.all([
+      readGasModeView(context),
+      Promise.all(
+        [...context.config.chains.values()]
+          .sort((a, b) => a.chainId - b.chainId)
+          .map(chain => chainOverviewOf(context, chain, prices, cache))
+      )
+    ]);
     const body: OverviewResponse = {
       operator: context.operator.email,
-      mode: context.config.gasMode,
+      auth: { provider: context.auth.provider },
+      mode: gasMode.effective,
+      gasMode,
       relayer: context.relayer,
       revision: context.env.DEPLOYMENT_REVISION ?? 'unknown',
       generatedAt: context.now(),

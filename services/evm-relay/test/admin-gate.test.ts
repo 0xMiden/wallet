@@ -43,9 +43,10 @@ const handlers = {
   swap: routeHandler('swap'),
   swapStatus: routeHandler('swapStatus'),
   pauseChain: routeHandler('pauseChain'),
-  setTargets: routeHandler('setTargets')
+  setTargets: routeHandler('setTargets'),
+  setGasMode: routeHandler('setGasMode')
 } satisfies AdminHandlers;
-const { overview, swap, pauseChain, setTargets } = handlers;
+const { overview, swap, pauseChain, setTargets, setGasMode } = handlers;
 
 let privateKey: CryptoKey;
 let publicJwk: Record<string, unknown>;
@@ -143,7 +144,8 @@ async function send(fixtureValue: Fixture, path: string, options: SendOptions = 
     harness.senders.directory,
     harness.prices,
     deps,
-    harness.controls
+    harness.controls,
+    harness.senders.settings
   );
 }
 
@@ -311,6 +313,27 @@ describe('dashboard gate', () => {
     }
   });
 
+  it('answers 404 for the paths of the google provider, after the token check', async () => {
+    const on = fixture();
+    const paths = ['/admin/signin', '/admin/signin.js', '/admin/auth/login', '/admin/auth/callback?code=x&state=y'];
+    for (const path of paths) {
+      const response = await send(on, path);
+      expect(response.status).toBe(404);
+      await expect(bodyOf(response)).resolves.toEqual(NOT_FOUND);
+      expect(response.headers.getSetCookie()).toEqual([]);
+      expectDashboardHeaders(response);
+      expect((await send(on, path, { token: null })).status).toBe(401);
+    }
+    const logout = await send(on, '/admin/auth/logout', pageWrite());
+    expect(logout.status).toBe(404);
+    expect(on.assets.requests).toHaveLength(0);
+  });
+
+  it('gives the access provider to the routes', async () => {
+    await send(fixture(), '/admin/api/overview');
+    expect(contextOf(overview).auth).toEqual({ provider: 'access' });
+  });
+
   it('reads the keys once for many requests', async () => {
     const on = fixture();
     for (let index = 0; index < 3; index += 1) await send(on, '/admin/api/overview');
@@ -328,7 +351,8 @@ describe('dashboard write protection', () => {
     ['a text body', { Origin: BASE_URL, 'Content-Type': 'text/plain' }]
   ])('refuses a POST with %s', async (_name, headers) => {
     const on = fixture();
-    for (const path of ['/admin/api/swap', '/admin/api/chains/pause', '/admin/api/chains/targets']) {
+    const paths = ['/admin/api/swap', '/admin/api/chains/pause', '/admin/api/chains/targets', '/admin/api/gas-mode'];
+    for (const path of paths) {
       const response = await send(on, path, { method: 'POST', headers, body: '{}' });
       expect(response.status).toBe(403);
       await expect(bodyOf(response)).resolves.toMatchObject({ error: 'forbidden' });
@@ -337,6 +361,7 @@ describe('dashboard write protection', () => {
     expect(swap).not.toHaveBeenCalled();
     expect(pauseChain).not.toHaveBeenCalled();
     expect(setTargets).not.toHaveBeenCalled();
+    expect(setGasMode).not.toHaveBeenCalled();
   });
 
   it('accepts a POST of the page with a JSON content type and parameters', async () => {
@@ -365,7 +390,8 @@ describe('dashboard API router', () => {
     ['/admin/api/swap', 'POST', 'swap'],
     ['/admin/api/swap/status?chainId=8453&id=1', 'GET', 'swapStatus'],
     ['/admin/api/chains/pause', 'POST', 'pauseChain'],
-    ['/admin/api/chains/targets', 'POST', 'setTargets']
+    ['/admin/api/chains/targets', 'POST', 'setTargets'],
+    ['/admin/api/gas-mode', 'POST', 'setGasMode']
   ])('routes %s %s to %s with the context of the request', async (path, method, name) => {
     const on = fixture();
     const response = await send(on, path, method === 'GET' ? {} : pageWrite());
@@ -384,6 +410,8 @@ describe('dashboard API router', () => {
     expect(context.prices).toBe(on.harness.prices);
     // The cache of the public routes, so a control write shows on them at once.
     expect(context.controls).toBe(on.harness.controls);
+    // The settings of the public routes, so a gas mode write and a public read use one store.
+    expect(context.settings).toBe(on.harness.senders.settings);
   });
 
   it.each([
@@ -393,7 +421,8 @@ describe('dashboard API router', () => {
     ['/admin/api/swap/quote', 'GET', 'POST'],
     ['/admin/api/swap', 'GET', 'POST'],
     ['/admin/api/chains/pause', 'GET', 'POST'],
-    ['/admin/api/chains/targets', 'GET', 'POST']
+    ['/admin/api/chains/targets', 'GET', 'POST'],
+    ['/admin/api/gas-mode', 'GET', 'POST']
   ])('answers 405 for %s with %s', async (path, method, allow) => {
     const response = await send(fixture(), path, method === 'GET' ? {} : pageWrite());
     expect(response.status).toBe(405);
@@ -413,7 +442,9 @@ describe('dashboard API router', () => {
     '/admin/api/chains',
     '/admin/api/chains/',
     '/admin/api/chains/pause/',
-    '/admin/api/chains/8453/pause'
+    '/admin/api/chains/8453/pause',
+    '/admin/api/gas-mode/',
+    '/admin/api/gas-mode/deduct'
   ])('answers 404 for %s', async path => {
     const on = fixture();
     const response = await send(on, path);

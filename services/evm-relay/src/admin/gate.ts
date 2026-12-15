@@ -1,24 +1,58 @@
-// The gate of the operator dashboard (`/admin`): the Access check, the write protection, the router of the dashboard
+// The gate of the operator dashboard (`/admin`): the sign-in check, the write protection, the router of the dashboard
 // API and the static files of the page. index.ts sends each `/admin` path here before the CORS gate of the public API,
 // because the page calls its API from its own origin, which ALLOWED_ORIGINS does not hold. Dashboard responses get no
 // CORS headers. The Worker runs first for every request (`run_worker_first` in wrangler.jsonc), so no file of the page
 // leaves without this gate, on any hostname.
+//
+// Two sign-in providers (parseAdminAuth in config.ts):
+// - `access`: each request holds a Cloudflare Access token (access.ts).
+// - `google`: the Worker signs the operator in with Google (google.ts) and keeps a signed session cookie (session.ts).
+//   The dashboard answers only on ADMIN_ORIGIN. The sign-in page, its two files and the auth routes are public.
 import { chainBatch, ChainIntegrityError, RpcUnavailableError } from '../chain';
-import { ConfigError, parseAdminAccess, routeConfig, type AdminAccessConfig } from '../config';
+import {
+  ConfigError,
+  parseAdminAuth,
+  routeConfig,
+  type AdminAccessAuth,
+  type AdminAuthConfig,
+  type AdminGoogleAuth
+} from '../config';
 import type { ControlCache } from '../control';
 import { ApiError, invalidRequest, notConfigured, notFound } from '../errors';
+import type { SettingsClient } from '../gas-mode';
 import { errorResponse, withHeaders } from '../http';
 import { ParseError } from '../parse';
 import { PriceUnavailableError, type PriceSource } from '../prices';
 import { relayerAddress } from '../secrets';
 import type { SenderDirectory } from '../sender';
 import type { Env } from '../types';
-import { sharedAccessKeys, verifyAccess, type AccessKeys } from './access';
-import type { AdminContext, AdminHandler, Operator, RpcBatch } from './contract';
+import { sharedAccessKeys, verifyAccess } from './access';
+import type { AdminAuthProvider, AdminContext, AdminHandler, Operator, RpcBatch } from './contract';
+import {
+  CALLBACK_PATH,
+  callback,
+  defaultRandom,
+  defaultTokenFetcher,
+  login,
+  LOGIN_PATH,
+  logout,
+  LOGOUT_PATH,
+  PUBLIC_FILES,
+  SIGNIN_PATH,
+  SIGNIN_SCRIPT_PATH,
+  signinRedirect,
+  TOKEN_TIMEOUT_MS,
+  type GoogleDeps,
+  type RandomSource,
+  type TokenFetcher
+} from './google';
+import type { SigningKeys } from './jwt';
 import { pauseChain, setTargets } from './routes/control';
+import { setGasMode } from './routes/gas-mode';
 import { overview } from './routes/overview';
 import { swap, swapQuote, swapStatus } from './routes/swap';
 import { transactions } from './routes/transactions';
+import { readSession } from './session';
 
 /** The handler of each API route. */
 export interface AdminHandlers {
@@ -29,20 +63,36 @@ export interface AdminHandlers {
   swapStatus: AdminHandler;
   pauseChain: AdminHandler;
   setTargets: AdminHandler;
+  setGasMode: AdminHandler;
 }
 
-const ROUTE_HANDLERS: AdminHandlers = { overview, transactions, swapQuote, swap, swapStatus, pauseChain, setTargets };
+const ROUTE_HANDLERS: AdminHandlers = {
+  overview,
+  transactions,
+  swapQuote,
+  swap,
+  swapStatus,
+  pauseChain,
+  setTargets,
+  setGasMode
+};
 
 /** The dependencies of the gate. Each one has a live default, so the tests need no network. */
 export interface AdminDeps {
   /** The route handlers. The gate tests replace them; each handler has its own tests. */
   handlers?: Partial<AdminHandlers>;
-  /** The Access signing keys. The default is the cache of the isolate. */
-  keys?: AccessKeys;
+  /** The signing keys of the Access token and of the Google ID token. The default is the cache of the isolate. */
+  keys?: SigningKeys;
   /** The JSON-RPC batch of the routes. The default is `chainBatch` of chain.ts. */
   rpc?: RpcBatch;
-  /** The clock of the token check and of the routes, in milliseconds. */
+  /** The clock of the token check, of the cookies and of the routes, in milliseconds. */
   now?: () => number;
+  /** The fetch of the Google token endpoint. The default is the global fetch. */
+  tokenFetch?: TokenFetcher;
+  /** The random source of state, nonce and the PKCE verifier. The default is `crypto.getRandomValues`. */
+  random?: RandomSource;
+  /** The time budget of the code exchange, in milliseconds. The default is TOKEN_TIMEOUT_MS. */
+  tokenTimeoutMs?: number;
 }
 
 /** The headers of every dashboard response. */
@@ -75,14 +125,14 @@ export function isAdminPath(pathname: string): boolean {
 }
 
 /**
- * True when the request goes to the dashboard: an `/admin` path while at least one of the three dashboard variables is
- * set. With none set, the dashboard is off and the path goes to the public router, which answers `404 not_found` as
- * for any unknown route. With only some set, the gate answers `503`.
+ * True when the request goes to the dashboard: an `/admin` path while at least one of the dashboard variables is set.
+ * With none set, the dashboard is off and the path goes to the public router, which answers `404 not_found` as for any
+ * unknown route. With a partial or bad set, the gate answers `503`.
  */
 export function isDashboardRequest(pathname: string, env: Env): boolean {
   if (!isAdminPath(pathname)) return false;
   try {
-    return parseAdminAccess(env) !== null;
+    return parseAdminAuth(env) !== null;
   } catch (error) {
     if (error instanceof ConfigError) return true;
     throw error;
@@ -113,6 +163,8 @@ function apiRoute(pathname: string, handlers: AdminHandlers): AdminRoute {
       return { kind: 'api', method: 'POST', handler: handlers.pauseChain };
     case '/admin/api/chains/targets':
       return { kind: 'api', method: 'POST', handler: handlers.setTargets };
+    case '/admin/api/gas-mode':
+      return { kind: 'api', method: 'POST', handler: handlers.setGasMode };
     default:
       throw notFound();
   }
@@ -124,11 +176,11 @@ function routeOf(pathname: string, handlers: AdminHandlers): AdminRoute {
   return { kind: 'page' };
 }
 
-/** The Access settings. Off is `404`, as for an unknown route. A partial or bad set is `503`. */
-function accessOf(env: Env): AdminAccessConfig {
-  let access: AdminAccessConfig | null;
+/** The sign-in settings. Off is `404`, as for an unknown route. A partial or bad set is `503`. */
+function authOf(env: Env): AdminAuthConfig {
+  let auth: AdminAuthConfig | null;
   try {
-    access = parseAdminAccess(env);
+    auth = parseAdminAuth(env);
   } catch (error) {
     if (error instanceof ConfigError) {
       // The message names the variable, never a value.
@@ -137,8 +189,8 @@ function accessOf(env: Env): AdminAccessConfig {
     }
     throw error;
   }
-  if (access === null) throw notFound();
-  return access;
+  if (auth === null) throw notFound();
+  return auth;
 }
 
 /** The media type of the Content-Type header, lower case, without its parameters. */
@@ -171,36 +223,55 @@ async function page(request: Request, env: Env): Promise<Response> {
 }
 
 /** The services of the Worker that a dashboard route uses. index.ts gives them. */
-interface AdminServices {
+export interface AdminServices {
   senders: SenderDirectory;
   prices: PriceSource;
+  /** The cache of the public routes: the controls of each chain and the gas mode. */
   controls: ControlCache;
+  /** The store of the global settings: the gas mode that an operator set. */
+  settings: SettingsClient;
 }
 
-async function api(
-  request: Request,
-  env: Env,
-  url: URL,
-  operator: Operator,
-  handler: AdminHandler,
-  { senders, prices, controls }: AdminServices,
-  deps: AdminDeps,
-  now: () => number
-): Promise<Response> {
+/** The facts of a request that passed the sign-in check. */
+interface SignedIn {
+  request: Request;
+  env: Env;
+  url: URL;
+  operator: Operator;
+  provider: AdminAuthProvider;
+  services: AdminServices;
+  deps: AdminDeps;
+  now: () => number;
+}
+
+async function api(signedIn: SignedIn, handler: AdminHandler): Promise<Response> {
+  const { request, env, url, operator, provider, services, deps, now } = signedIn;
+  const { senders, prices, controls, settings } = services;
   const config = routeConfig(env);
   const relayer = relayerAddress(env);
   if (relayer === null) throw notConfigured();
   const rpc: RpcBatch = deps.rpc ?? ((chainId, calls) => chainBatch(env, chainId, calls));
-  const context: AdminContext = { request, env, url, operator, config, relayer, senders, prices, rpc, controls, now };
+  const context: AdminContext = {
+    request,
+    env,
+    url,
+    operator,
+    auth: { provider },
+    config,
+    relayer,
+    senders,
+    prices,
+    rpc,
+    controls,
+    settings,
+    now
+  };
   return withHeaders(await handler(context), { 'Cache-Control': API_CACHE });
 }
 
-async function gate(request: Request, env: Env, services: AdminServices, deps: AdminDeps): Promise<Response> {
-  const access = accessOf(env);
-  const url = new URL(request.url);
-  const now = deps.now ?? (() => Date.now());
-  // The token check comes before the route match, so a caller without a token learns nothing about the routes.
-  const operator = await verifyAccess(request, access, deps.keys ?? sharedAccessKeys, now);
+/** The write check, then the route of a request that passed the sign-in check. */
+async function routed(signedIn: SignedIn): Promise<Response> {
+  const { request, env, url, deps } = signedIn;
   checkWrite(request, url);
   const route = routeOf(url.pathname, { ...ROUTE_HANDLERS, ...deps.handlers });
   switch (route.kind) {
@@ -213,7 +284,101 @@ async function gate(request: Request, env: Env, services: AdminServices, deps: A
       return page(request, env);
     case 'api':
       requireMethod(request, route.method);
-      return api(request, env, url, operator, route.handler, services, deps, now);
+      return api(signedIn, route.handler);
+  }
+}
+
+/** The paths of the `google` provider. The `access` provider has none of them: they answer `404` there. */
+function isGoogleOnlyPath(pathname: string): boolean {
+  switch (pathname) {
+    case SIGNIN_PATH:
+    case SIGNIN_SCRIPT_PATH:
+    case LOGIN_PATH:
+    case CALLBACK_PATH:
+    case LOGOUT_PATH:
+      return true;
+    default:
+      return false;
+  }
+}
+
+/** The `access` provider: the Access token of each request. */
+async function accessGate(
+  request: Request,
+  env: Env,
+  url: URL,
+  auth: AdminAccessAuth,
+  services: AdminServices,
+  deps: AdminDeps,
+  now: () => number
+): Promise<Response> {
+  // The token check comes before the route match, so a caller without a token learns nothing about the routes.
+  const operator = await verifyAccess(request, auth, deps.keys ?? sharedAccessKeys, now);
+  if (isGoogleOnlyPath(url.pathname)) throw notFound();
+  return routed({ request, env, url, operator, provider: 'access', services, deps, now });
+}
+
+/** A caller of the `google` provider with no valid session. */
+const sessionRequired = (): ApiError => new ApiError(401, 'unauthorized', 'A valid session is required.');
+
+/** The `google` provider: the public sign-in routes, then the session cookie of each other request. */
+async function googleGate(
+  request: Request,
+  env: Env,
+  url: URL,
+  auth: AdminGoogleAuth,
+  services: AdminServices,
+  deps: AdminDeps,
+  now: () => number
+): Promise<Response> {
+  // One origin only: the cookies and the redirect URI belong to it. The workers.dev URL of the wallet gets 404.
+  if (url.origin !== auth.origin) throw notFound();
+  const google: GoogleDeps = {
+    keys: deps.keys ?? sharedAccessKeys,
+    fetcher: deps.tokenFetch ?? defaultTokenFetcher,
+    random: deps.random ?? defaultRandom,
+    now,
+    tokenTimeoutMs: deps.tokenTimeoutMs ?? TOKEN_TIMEOUT_MS
+  };
+  const { pathname } = url;
+  if (PUBLIC_FILES.has(pathname)) {
+    checkWrite(request, url);
+    requireMethod(request, 'GET');
+    return page(request, env);
+  }
+  switch (pathname) {
+    case LOGIN_PATH:
+      checkWrite(request, url);
+      requireMethod(request, 'GET');
+      return login(auth, google);
+    case CALLBACK_PATH:
+      checkWrite(request, url);
+      requireMethod(request, 'GET');
+      return callback(request, url, auth, google);
+    case LOGOUT_PATH:
+      checkWrite(request, url);
+      requireMethod(request, 'POST');
+      return logout(auth);
+  }
+  // The session check comes before the route match, so a caller without a session learns nothing about the routes.
+  const operator = await readSession(request, auth, now());
+  if (operator === null) {
+    const isPageRoot = pathname === '/admin' || pathname === '/admin/';
+    if (isPageRoot && request.method === 'GET') return signinRedirect();
+    throw sessionRequired();
+  }
+  return routed({ request, env, url, operator, provider: 'google', services, deps, now });
+}
+
+async function gate(request: Request, env: Env, services: AdminServices, deps: AdminDeps): Promise<Response> {
+  const auth = authOf(env);
+  const url = new URL(request.url);
+  const now = deps.now ?? (() => Date.now());
+  switch (auth.provider) {
+    case 'access':
+      return accessGate(request, env, url, auth, services, deps, now);
+    case 'google':
+      return googleGate(request, env, url, auth, services, deps, now);
   }
 }
 
@@ -242,20 +407,18 @@ function errorOf(error: unknown): Response {
 }
 
 /**
- * Answer a dashboard request. Every answer gets DASHBOARD_HEADERS and no CORS header. `controls` is the control cache
- * of the public routes, so a control write shows on them at once in this isolate.
+ * Answer a dashboard request. Every answer gets DASHBOARD_HEADERS and no CORS header. `services.controls` is the
+ * control cache of the public routes, so a control write or a gas mode write shows on them at once in this isolate.
  */
 export async function handleAdmin(
   request: Request,
   env: Env,
-  senders: SenderDirectory,
-  prices: PriceSource,
-  controls: ControlCache,
+  services: AdminServices,
   deps: AdminDeps = {}
 ): Promise<Response> {
   let response: Response;
   try {
-    response = await gate(request, env, { senders, prices, controls }, deps);
+    response = await gate(request, env, services, deps);
   } catch (error) {
     response = errorOf(error);
   }

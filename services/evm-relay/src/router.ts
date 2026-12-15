@@ -1,6 +1,7 @@
 import type { ChainReader } from './chain';
 import type { ControlCache } from './control';
 import { ApiError, notFound } from './errors';
+import type { SettingsClient } from './gas-mode';
 import type { Hex } from './parse';
 import type { PriceSource } from './prices';
 import { limitRead, limitRelay } from './rate-limit';
@@ -87,20 +88,22 @@ function handlerFor(route: Route): Handler {
   }
 }
 
+/** The services of the Worker that a public route uses. index.ts gives them. */
+export interface PublicServices {
+  reader: ChainReader;
+  senders: SenderDirectory;
+  prices: PriceSource;
+  controls: ControlCache;
+  settings: SettingsClient;
+}
+
 /** Match the route, check the method, and run the handler. */
-export async function dispatch(
-  request: Request,
-  env: Env,
-  reader: ChainReader,
-  senders: SenderDirectory,
-  prices: PriceSource,
-  controls: ControlCache
-): Promise<Response> {
+export async function dispatch(request: Request, env: Env, services: PublicServices): Promise<Response> {
   const url = new URL(request.url);
   const route = matchRoute(url.pathname);
   const allow = ALLOWED_METHODS[route.name];
   if (request.method !== allow) {
     throw new ApiError(405, 'method_not_allowed', `The route allows only: ${allow}.`, {}, { Allow: allow });
   }
-  return handlerFor(route)({ request, env, url, reader, senders, prices, controls });
+  return handlerFor(route)({ request, env, url, ...services });
 }

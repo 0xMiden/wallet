@@ -1,9 +1,10 @@
 // GET /v1/account: the values that the wallet needs to sign a batch, and the balances of the tokens it asks for.
 import { targetsOf } from '../call-rules';
 import { ChainIntegrityError, maxFeeOf, RpcUnavailableError, type AccountState, type RelayerFunds } from '../chain';
-import { routeConfig, type ChainConfig, type Hex, type RelayConfig } from '../config';
+import type { ChainConfig, Hex, RelayConfig } from '../config';
 import { liveChain, servedChain } from '../control';
 import { ApiError, invalidRequest, notConfigured } from '../errors';
+import { configInEffect } from '../gas-mode';
 import { json } from '../http';
 import { limitReadAddress } from '../rate-limit';
 import { relayerAddress } from '../secrets';
@@ -119,7 +120,8 @@ function allowedTargetsOf(chain: ChainConfig): Hex[] | null {
 }
 
 export async function account(context: RequestContext): Promise<Response> {
-  const config = routeConfig(context.env);
+  // The gas mode in effect, read once: `mode`, `feeRecipient`, `feeTokens` and `relayerFunded` all follow it.
+  const config = await configInEffect(context);
   const { searchParams } = context.url;
   // The control applies at the same step as the chain check, so a paused chain answers as a chain that is not served.
   const chain = await liveChain(context, chainOf(config, searchParams.get('chainId')));

@@ -1,7 +1,7 @@
 // Shared helpers of the dashboard route tests: a fake JSON-RPC batch and the context of a route. A route test calls
 // its handler with this context, so it needs no Access token. The gate has its own tests.
 import { FakePrices, TEST_EXECUTOR, TEST_RELAYER_KEY, TEST_RPC_URL, TestSenders, relayConfigOf } from './harness';
-import type { AdminContext } from '../src/admin/contract';
+import type { AdminAuthProvider, AdminContext } from '../src/admin/contract';
 import type { RpcCall, RpcOutcome } from '../src/chain';
 import { parseConfig } from '../src/config';
 import { ControlCache } from '../src/control';
@@ -56,9 +56,10 @@ export interface AdminFixture {
   context: AdminContext;
   env: Env;
   rpc: FakeRpc;
+  /** The Senders of the context. `senders.settings` is the settings of the context. */
   senders: TestSenders;
   prices: FakePrices;
-  /** The control cache of the context. Its clock is ADMIN_NOW. */
+  /** The control cache of the context: the chain controls and the gas mode. Its clock is ADMIN_NOW. */
   controls: ControlCache;
 }
 
@@ -73,6 +74,8 @@ export interface AdminFixtureOptions {
   path?: string;
   /** The JSON body of a POST request. */
   body?: unknown;
+  /** The sign-in provider of the context. The default is `access`, the provider of the env. */
+  provider?: AdminAuthProvider;
 }
 
 /** The env of a deployment with the dashboard on. The fee recipient is the relayer, as in production. */
@@ -113,12 +116,14 @@ export function adminFixture(options: AdminFixtureOptions = {}): AdminFixture {
     env,
     url: new URL(request.url),
     operator: { email: OPERATOR_EMAIL },
+    auth: { provider: options.provider ?? 'access' },
     config: parseConfig(env),
     relayer: TEST_EXECUTOR,
     senders: senders.directory,
     prices,
     rpc: rpc.batch,
     controls,
+    settings: senders.settings,
     now: () => ADMIN_NOW
   };
   return { context, env, rpc, senders, prices, controls };

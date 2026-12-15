@@ -1,8 +1,9 @@
 // The contract of the operator dashboard (`/admin`): the limits, the request context of its routes and the wire shapes
-// of its API. The page (admin-ui/) reads these shapes. Every amount on the wire is a decimal string in base units.
+// of its API. The page (admin-app/) reads these shapes. Every amount on the wire is a decimal string in base units.
 import type { RpcCall, RpcOutcome } from '../chain';
 import type { GasMode, Hex, RelayConfig } from '../config';
 import type { ControlCache } from '../control';
+import type { SettingsClient } from '../gas-mode';
 import type { PriceSource } from '../prices';
 import type { HistoryPage, RelayJob, SenderDirectory, SenderStats } from '../sender';
 import type { Env } from '../types';
@@ -34,9 +35,24 @@ export const FALLBACK_RELAY_GAS = 250_000n;
 // Request context.
 // ---------------------------------------------------------------------------------------------------------------
 
-/** The operator of a request, from the verified Access token. */
+/**
+ * The operator of a request: from the verified Access token (`access` provider), or from the signed session cookie
+ * (`google` provider). The email is lower case.
+ */
 export interface Operator {
   email: string;
+}
+
+/**
+ * The sign-in provider of the dashboard. `access`: Cloudflare Access signs the operator in and out. `google`: the
+ * Worker signs the operator in with Google and keeps its own session; the page shows "Sign out", which calls
+ * `POST /admin/auth/logout`.
+ */
+export type AdminAuthProvider = 'access' | 'google';
+
+/** The sign-in facts that the page reads. */
+export interface AdminAuthView {
+  provider: AdminAuthProvider;
 }
 
 /** One JSON-RPC batch on a served chain: the outcome of each call, in call order. `chainBatch` of chain.ts. */
@@ -48,14 +64,21 @@ export interface AdminContext {
   env: Env;
   url: URL;
   operator: Operator;
+  /** The sign-in provider that let the request in. */
+  auth: AdminAuthView;
   config: RelayConfig;
   /** The relayer address, lower case. */
   relayer: Hex;
   senders: SenderDirectory;
   prices: PriceSource;
   rpc: RpcBatch;
-  /** The control cache of the isolate, which the public routes read. A control write updates it. */
+  /**
+   * The control cache of the isolate, which the public routes read: the controls of each chain and the gas mode. A
+   * control write and a gas mode write update it.
+   */
   controls: ControlCache;
+  /** The store of the global settings: the gas mode that an operator set (src/gas-mode.ts). */
+  settings: SettingsClient;
   /** Milliseconds. */
   now(): number;
 }
@@ -193,7 +216,12 @@ export type ChainOverview = ChainOverviewOk | ChainOverviewUnavailable;
 
 export interface OverviewResponse {
   operator: string;
+  /** The sign-in provider. The page shows "Sign out" only for `google`. */
+  auth: AdminAuthView;
+  /** The gas mode in effect: the same value as `gasMode.effective`. */
   mode: GasMode;
+  /** The gas mode in effect, its source, and whether an operator can set `deduct`. */
+  gasMode: GasModeView;
   relayer: Hex;
   revision: string;
   /** Milliseconds. */
@@ -234,6 +262,53 @@ export interface TargetsRequest {
 export interface ChainControlResponse {
   chainId: number;
   control: ChainControlView;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// POST /admin/api/gas-mode   { mode }
+// ---------------------------------------------------------------------------------------------------------------
+
+/** Who changed the gas mode last from the dashboard, and when (milliseconds). */
+export interface GasModeChange {
+  /** The email of the operator. */
+  by: string;
+  at: number;
+}
+
+/**
+ * The gas mode of the Worker. One value applies to every chain. The deploy value is GAS_MODE; an operator can set a
+ * value from the dashboard in its place, which lasts across deploys until an operator removes it.
+ */
+export interface GasModeView {
+  /** The gas mode in effect: the dashboard value when one is set, else `deploy`. */
+  effective: GasMode;
+  /** GAS_MODE of the deploy. */
+  deploy: GasMode;
+  /** `dashboard`: an operator set the value in effect. `deploy`: GAS_MODE applies. */
+  source: 'deploy' | 'dashboard';
+  /** The last change from the dashboard, a reset included. Null when no operator changed the gas mode. */
+  change: GasModeChange | null;
+  /** True when the deploy config has every value that `deduct` mode needs on every served chain. */
+  deductAvailable: boolean;
+  /**
+   * Null when `deductAvailable` is true. Else a sentence that names the settings and the chain ids that `deduct` mode
+   * needs, never a value. When the dashboard value is `deduct` and this is not null, the public routes answer
+   * `503 service_unavailable` until an operator sets `sponsor` or a deploy adds the values.
+   */
+  deductProblem: string | null;
+}
+
+/**
+ * Set the gas mode. `mode: null` removes the dashboard value, so GAS_MODE applies again. `deduct` is refused with
+ * `400 invalid_request` while `deductAvailable` is false; the message is `deductProblem`.
+ */
+export interface GasModeRequest {
+  mode: GasMode | null;
+}
+
+/** The answer of the route: the gas mode after the change. */
+export interface GasModeResponse {
+  gasMode: GasModeView;
 }
 
 // ---------------------------------------------------------------------------------------------------------------

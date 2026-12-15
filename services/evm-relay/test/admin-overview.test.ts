@@ -263,7 +263,16 @@ describe('GET /admin/api/overview', () => {
     expect(prices.requests).toEqual([['ETHUSDT']]);
     expect(body).toEqual({
       operator: OPERATOR_EMAIL,
+      auth: { provider: 'access' },
       mode: 'deduct',
+      gasMode: {
+        effective: 'deduct',
+        deploy: 'deduct',
+        source: 'deploy',
+        change: null,
+        deductAvailable: true,
+        deductProblem: null
+      },
       relayer: TEST_EXECUTOR,
       revision: 'test-revision',
       generatedAt: ADMIN_NOW,
@@ -452,6 +461,14 @@ describe('GET /admin/api/overview', () => {
     Reflect.deleteProperty(context.env, 'DEPLOYMENT_REVISION');
 
     await expect(overviewBody(context)).resolves.toMatchObject({ revision: 'unknown' });
+  });
+
+  it('gives the sign-in provider of the context, so the page shows Sign out only for google', async () => {
+    const { context, rpc } = setup();
+    answerAll(rpc);
+    context.auth = { provider: 'google' };
+
+    await expect(overviewBody(context)).resolves.toMatchObject({ auth: { provider: 'google' } });
   });
 });
 

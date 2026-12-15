@@ -24,11 +24,12 @@ import {
   type RelayCall,
   type RelayState
 } from '../chain';
-import { routeConfig, type ChainConfig, type GasMode } from '../config';
+import type { ChainConfig, GasMode } from '../config';
 import { liveChain, servedChain } from '../control';
 import { ApiError, invalidRequest, notConfigured, unsupportedChain } from '../errors';
 import { maxGasForQuote } from '../fee';
 import { verifyFeeQuote } from '../fee-quote-proof';
+import { configInEffect } from '../gas-mode';
 import { json, readJson } from '../http';
 import { ParseError, address, amount, fail, hexBytes, hexData, safeInteger, shape, type Hex } from '../parse';
 import { isFeeToken } from '../pricing';
@@ -338,7 +339,9 @@ export function answer(job: RelayJob): Response {
 export async function relay(context: RequestContext): Promise<Response> {
   const body = await readJson(context.request);
   const request = parsed(() => parseRequest(body));
-  const config = routeConfig(context.env);
+  // The gas mode in effect, read once: the fee rule and the fee recipient follow it. A batch signed for the other mode
+  // is refused by the fee rule (`feeCheckedCalls`, `checkQuote`), so the wallet reads the account and quotes again.
+  const config = await configInEffect(context);
   const relayer = relayerAddress(context.env);
   if (relayer === null) throw notConfigured();
 

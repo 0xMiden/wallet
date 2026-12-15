@@ -1,6 +1,7 @@
 // GET /v1/relay/{id}: the state of a stored relay. The id does not name its chain, so the route asks the Sender of each
 // served chain in chain id order, or only the chain of the `chainId` query. It reads the Sender storage only, never
-// the chain.
+// the chain. The served chains are the same in both gas modes, so it uses the deploy config and reads no gas mode
+// setting: a stored relay answers in any mode.
 import { chainOf } from './account';
 import { answer } from './relay';
 import { routeConfig } from '../config';
