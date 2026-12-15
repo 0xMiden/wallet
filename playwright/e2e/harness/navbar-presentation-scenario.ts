@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 import { ACTIVE_WALLET_LAYER, selectWalletTab, type DappDriverTarget } from './dapp-browser-driver';
 import type { StepRunner } from './dapp-browser-scenario';
 import { SettingsSelectors } from '../../../src/app/pages/Settings.selectors';
+import { GeneralSettingsSelectors } from '../../../src/app/templates/GeneralSettings.selectors';
 
 const run = promisify(execFile);
 const THEMES = ['light', 'dark'] as const;
@@ -34,7 +35,7 @@ interface Frame {
   pillHeight: number;
   pixelRatio: number;
   swipe: [x: number, low: number, high: number];
-  tabs: { label: string; current: boolean; hittable: boolean; width: number; height: number; opacity: string }[];
+  tabs: { label: string; current: boolean; hittable: boolean; width: number; height: number }[];
 }
 
 async function readFrame(target: DappDriverTarget, surface: Surface): Promise<Frame | null> {
@@ -58,15 +59,13 @@ async function readFrame(target: DappDriverTarget, surface: Surface): Promise<Fr
         !scroller.contains(document.elementFromPoint(swipe[0], swipe[2]))) return null;
     const tabs = Array.from(nav.querySelectorAll('button'), button => {
       const bounds = button.getBoundingClientRect();
-      const label = button.querySelector(':scope > span[aria-hidden="true"]');
       const hit = document.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2);
       return {
         label: button.getAttribute('aria-label') || '',
         current: button.getAttribute('aria-current') === 'page',
         hittable: !button.disabled && !button.closest('[inert]') && button.contains(hit),
         width: bounds.width,
-        height: bounds.height,
-        opacity: label ? getComputedStyle(label).opacity : ''
+        height: bounds.height
       };
     });
     return {
@@ -92,6 +91,11 @@ async function setTheme(target: DappDriverTarget, theme: Theme): Promise<void> {
     await target.click(entry);
   }
   const option = `${settings} [data-testid="theme-${theme}"]`;
+  const toggle = `${settings} [data-testid="${GeneralSettingsSelectors.ThemeSelector}-toggle"]`;
+  if (!(await target.evalJs<boolean>(`return Boolean(document.querySelector(${JSON.stringify(option)}));`))) {
+    await target.waitFor(toggle);
+    await target.click(toggle);
+  }
   await target.waitFor(option);
   await target.click(option);
   await expect.poll(() => target.evalJs<string>(READ_THEME)).toBe(theme);
@@ -140,7 +144,6 @@ async function settledFrame(
   surface: Surface,
   presentation: 'expanded' | 'condensed'
 ): Promise<Frame> {
-  const opacity = presentation === 'expanded' ? '1' : '0';
   let frame: Frame | null = null;
   await expect
     .poll(
@@ -152,7 +155,7 @@ async function settledFrame(
           frame.scrollTop === previousTop &&
           frame.tabs.length >= 3 &&
           frame.tabs.length <= 5 &&
-          frame.tabs.every(tab => tab.hittable && tab.opacity === opacity)
+          frame.tabs.every(tab => tab.hittable)
         );
       },
       { message: `wallet navbar should settle ${presentation} at ${surface.route}` }

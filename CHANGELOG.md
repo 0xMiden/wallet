@@ -2,6 +2,7 @@
 
 ## 1.19.5 (TBD)
 
+- [FIX][all] Keep the Unlock button stationary when an incorrect password message is shown.
 - [FEAT][all] Show the number of previous sends and a "Last sent" badge on Send's recent recipients.
 - [FIX][all] Show the Earn deposit's quoted credit, minimum and route fee on the review, and refuse a deposit that the market would credit below that minimum (#1350).
 - [CHANGE][all] Polish the Home screen: remove the Bread Arcade card, align the Watchlist heading style with Assets, move the Rewards card below Red Packets, unify vertical spacing across Home cards, and prevent Home card flicker when reopening the sidebar (#2648).
