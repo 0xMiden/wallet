@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.19.5 (TBD)
+## 1.19.5 (2026-12-15)
 
 - [FIX][all] Keep the Unlock button stationary when an incorrect password message is shown.
 - [FEAT][all] Show the number of previous sends and a "Last sent" badge on Send's recent recipients.
