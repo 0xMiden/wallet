@@ -7,6 +7,7 @@ const FORCE_UPDATE_IOS_PATTERNS = [
   /^playwright\.ios\.force-update\.config\.ts$/,
   /^playwright\/e2e\/ios\/fixtures\//,
   /^playwright\/e2e\/ios\/tests\/force-update\.ios\.spec\.ts$/,
+  /^playwright\/e2e\/helpers\/force-update-config\.ts$/,
   /^src\/app\/ForceUpdateGate\.tsx$/,
   /^src\/components\/UpdateNotificationCard\.tsx$/,
   /^src\/lib\/update\//,

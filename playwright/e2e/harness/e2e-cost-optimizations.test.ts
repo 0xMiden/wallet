@@ -57,6 +57,7 @@ describe('PR iOS E2E file selection', () => {
     expect(shouldRunForceUpdateIos(['playwright.ios.force-update.config.ts'])).toBe(true);
     expect(shouldRunForceUpdateIos(['playwright/e2e/ios/fixtures/two-simulators.ts'])).toBe(true);
     expect(shouldRunForceUpdateIos(['playwright/e2e/ios/tests/force-update.ios.spec.ts'])).toBe(true);
+    expect(shouldRunForceUpdateIos(['playwright/e2e/helpers/force-update-config.ts'])).toBe(true);
     expect(shouldRunForceUpdateIos(['src/app/ForceUpdateGate.tsx'])).toBe(true);
     expect(shouldRunForceUpdateIos(['src/components/UpdateNotificationCard.tsx'])).toBe(true);
     expect(shouldRunForceUpdateIos(['src/lib/update/policy.ts'])).toBe(true);
