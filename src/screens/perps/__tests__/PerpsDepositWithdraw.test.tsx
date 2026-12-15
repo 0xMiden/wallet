@@ -737,11 +737,15 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
     mockHasHardwareProtector = false;
     rerender(<PerpsWithdraw />);
 
-    setBalance('20', '3.99');
+    setBalance('20', '4');
     expect(screen.getByText('notEnoughFunds')).toBeInTheDocument();
     expect(submit).toBeDisabled();
 
-    setBalance('20', '4');
+    setBalance('20', '4.99');
+    expect(screen.getByText('notEnoughFunds')).toBeInTheDocument();
+    expect(submit).toBeDisabled();
+
+    setBalance('20', '5');
     expect(screen.queryByText('notEnoughFunds')).not.toBeInTheDocument();
     expect(submit).toBeEnabled();
     fireEvent.click(submit);
@@ -756,7 +760,10 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
     expect(mockAdapter.quoteWithdraw).toHaveBeenCalledTimes(1);
     expect(mockAdapter.executeWithdraw).not.toHaveBeenCalled();
 
-    setBalance('24', '-8');
+    setBalance('24.99', '-8');
+    expect(submit).toBeDisabled();
+
+    setBalance('25', '-8');
     expect(submit).toBeEnabled();
 
     act(() => usePerpsStore.setState({ burnerSnapshots: {} }));
@@ -1552,5 +1559,127 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
     });
     expect(dialog).toHaveAttribute('data-state', 'closed');
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('floors withdrawable USD instead of rounding up, gates $4.65 when withdrawable is $4.646032, and fills Max', async () => {
+    const baseSnap = usePerpsStore.getState().burnerSnapshots[0]!;
+    usePerpsStore.setState({
+      burnerSnapshots: {
+        0: { ...baseSnap, withdrawableUsd: '4.646032', spotUsdcUsd: '0' }
+      }
+    });
+
+    render(<PerpsWithdraw />);
+
+    expect(screen.getByText('perpsAvailableMargin:{"amount":"$4.64"}')).toBeInTheDocument();
+    const amountInput = screen.getByTestId('perps-withdraw-amount');
+    fireEvent.change(amountInput, { target: { value: '4.65' } });
+
+    expect(await screen.findByTestId('perps-withdraw-quote')).toBeInTheDocument();
+    expect(screen.getByText('notEnoughFunds')).toBeInTheDocument();
+    expect(screen.getByTestId('perps-withdraw-submit')).toBeDisabled();
+
+    fireEvent.click(screen.getByTestId('perps-withdraw-max'));
+    expect(amountInput).toHaveValue('4.64');
+    expect(screen.queryByText('notEnoughFunds')).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId('perps-withdraw-submit')).toBeEnabled());
+  });
+
+  it('combines Perp withdrawable and Spot USDC floored down on near-intents for display and Max', () => {
+    const baseSnap = usePerpsStore.getState().burnerSnapshots[0]!;
+    usePerpsStore.setState({
+      burnerSnapshots: {
+        0: { ...baseSnap, withdrawableUsd: '3.10', spotUsdcUsd: '1.546032' }
+      }
+    });
+
+    render(<PerpsWithdraw />);
+
+    expect(screen.getByText('perpsAvailableMargin:{"amount":"$4.64"}')).toBeInTheDocument();
+    expect(screen.getByText('perpsSpotAvailableLabel:{"amount":"$1.54"}')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('perps-withdraw-max'));
+    expect(screen.getByTestId('perps-withdraw-amount')).toHaveValue('4.64');
+  });
+
+  it('isolates wrong-password errors to the sheet, closes the sheet on non-password failures, and matches real shortfall messages', async () => {
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      render(<PerpsWithdraw />);
+      fireEvent.change(screen.getByTestId('perps-withdraw-amount'), { target: { value: '25' } });
+      const submit = screen.getByTestId('perps-withdraw-submit');
+      await waitFor(() => expect(submit).toBeEnabled());
+
+      const page = within(screen.getByTestId('perps-withdraw'));
+
+      // Wrong password stays in the open dialog, does not leak onto the main page, and clears when closed.
+      fireEvent.click(submit);
+      const password = await screen.findByTestId('perps-withdraw-password');
+      const confirm = screen.getByTestId('perps-withdraw-auth-confirm');
+      const dialog = screen.getByRole('dialog');
+
+      mockAdapter.executeWithdraw.mockRejectedValueOnce(new Error('Invalid password'));
+      fireEvent.change(password, { target: { value: 'Wrong123!' } });
+      await act(async () => {
+        fireEvent.click(confirm);
+      });
+      expect(dialog).toHaveAttribute('data-state', 'open');
+      expect(within(dialog).getByRole('alert')).toHaveTextContent('incorrectPassword');
+      expect(page.queryByText('incorrectPassword')).not.toBeInTheDocument();
+
+      fireEvent.keyDown(dialog, { key: 'Escape' });
+      await waitFor(() => expect(dialog).toHaveAttribute('data-state', 'closed'));
+      expect(screen.queryByText('incorrectPassword')).not.toBeInTheDocument();
+
+      // Real Hyperliquid / NEAR Intents shortfall errors close the dialog, show on the page, and refresh balances.
+      for (const message of [
+        'Insufficient withdrawable balance',
+        'Insufficient HyperCore USDC balance for Perps withdrawal'
+      ]) {
+        mockRefreshSnapshot.mockClear();
+        fireEvent.click(submit);
+        fireEvent.change(await screen.findByTestId('perps-withdraw-password'), { target: { value: 'Secret123!' } });
+        mockAdapter.executeWithdraw.mockRejectedValueOnce(new Error(message));
+        await act(async () => {
+          fireEvent.click(screen.getByTestId('perps-withdraw-auth-confirm'));
+        });
+        await waitFor(() => expect(dialog).toHaveAttribute('data-state', 'closed'));
+        const pageAlert = page.getByText('notEnoughFunds');
+        expect(pageAlert).toBeInTheDocument();
+        expect(pageAlert).toHaveAttribute('role', 'alert');
+        expect(mockRefreshSnapshot).toHaveBeenCalledWith(0);
+      }
+
+      // Generic upstream errors stay inside the interactive auth sheet without leaking to the main page, and clear on close.
+      fireEvent.click(submit);
+      fireEvent.change(await screen.findByTestId('perps-withdraw-password'), { target: { value: 'Secret123!' } });
+      mockAdapter.executeWithdraw.mockRejectedValueOnce(new Error('Unexpected upstream error'));
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('perps-withdraw-auth-confirm'));
+      });
+      expect(dialog).toHaveAttribute('data-state', 'open');
+      expect(within(dialog).getByRole('alert')).toHaveTextContent('perpsWithdrawFailed');
+      expect(page.queryByText('perpsWithdrawFailed')).not.toBeInTheDocument();
+
+      fireEvent.keyDown(dialog, { key: 'Escape' });
+      await waitFor(() => expect(dialog).toHaveAttribute('data-state', 'closed'));
+      expect(screen.queryByText('perpsWithdrawFailed')).not.toBeInTheDocument();
+      expect(warnSpy).toHaveBeenCalledTimes(4);
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('disables Max when floored withdrawable balance is zero ($0.004 dust)', () => {
+    const baseSnap = usePerpsStore.getState().burnerSnapshots[0]!;
+    usePerpsStore.setState({
+      burnerSnapshots: {
+        0: { ...baseSnap, withdrawableUsd: '0.004', spotUsdcUsd: '0' }
+      }
+    });
+
+    render(<PerpsWithdraw />);
+
+    expect(screen.getByText('perpsAvailableMargin:{"amount":"$0.0040"}')).toBeInTheDocument();
+    expect(screen.getByTestId('perps-withdraw-max')).toBeDisabled();
   });
 });

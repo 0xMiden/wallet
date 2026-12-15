@@ -43,6 +43,7 @@ type MarketFilter = 'all' | 'volume' | 'funding' | 'watchlist';
 type PerpsSortColumn = 'default' | 'coin' | 'price' | 'change24h' | 'funding' | 'oi';
 
 const PERPS_TAB_ACTIVE_CLASS = 'bg-accent-perps-tint text-accent-perps-ink';
+const FLOOR_USD_OPTIONS = { rounding: 'down' } as const;
 const PERPS_TAB_IDLE_CLASS =
   'bg-transparent text-muted [@media(hover:hover)]:hover:bg-fill [@media(hover:hover)]:hover:text-ink';
 
@@ -386,7 +387,7 @@ export const PerpsRoot: FC = () => {
     marginUsedNum !== null && Number.isFinite(marginUsedNum) ? formatUsdDisplay(marginUsedNum) : EMPTY_METRIC_DASH;
   const withdrawableDisplay =
     withdrawableNum !== null && Number.isFinite(withdrawableNum)
-      ? formatUsdDisplay(withdrawableNum)
+      ? formatUsdDisplay(withdrawableNum, FLOOR_USD_OPTIONS)
       : EMPTY_METRIC_DASH;
   const bodyScrollClass = command ? 'px-0 pt-0 pb-4' : 'px-4 pt-1 pb-28';
   const activeBurnerLabel =
@@ -472,7 +473,7 @@ export const PerpsRoot: FC = () => {
                         data-testid="perps-equity-value"
                         className="text-title-tab font-extrabold text-ink tabular-nums"
                       >
-                        {formatUsdDisplay(equityNum)}
+                        {formatUsdDisplay(equityNum, FLOOR_USD_OPTIONS)}
                       </div>
                     )}
                   </div>

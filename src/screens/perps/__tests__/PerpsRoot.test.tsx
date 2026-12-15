@@ -664,4 +664,18 @@ describe('PerpsRoot', () => {
     expect(screen.queryByTestId('perps-open-orders-trigger')).not.toBeInTheDocument();
     expect(screen.queryByTestId(/^perps-position-row-/)).not.toBeInTheDocument();
   });
+
+  it('floors equity and withdrawable USD down so $4.646032 displays as $4.64 rather than $4.65', () => {
+    const snapshot = usePerpsStore.getState().burnerSnapshots[0]!;
+    usePerpsStore.setState({
+      burnerSnapshots: {
+        0: { ...snapshot, accountValueUsd: '4.646032', withdrawableUsd: '4.646032' }
+      }
+    });
+    render(<PerpsRoot />);
+
+    expect(screen.getByTestId('perps-equity-value')).toHaveTextContent('$4.64');
+    expect(screen.getAllByText('$4.64').length).toBeGreaterThanOrEqual(2);
+    expect(screen.queryByText('$4.65')).not.toBeInTheDocument();
+  });
 });

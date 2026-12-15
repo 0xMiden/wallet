@@ -67,7 +67,7 @@ export const PerpsHomeStrip: FC<PerpsHomeStripProps> = ({ reveal }) => {
           </div>
         </div>
         <div className="flex shrink-0 flex-col items-end gap-0.5 tabular-nums">
-          <UsdAmount className="text-value text-ink" amount={displayExposureUsd} />
+          <UsdAmount className="text-value text-ink" amount={displayExposureUsd} rounding="down" />
           <span
             className={cn(
               'rounded-full px-1.5 py-0.5 text-badge font-semibold',

@@ -153,4 +153,19 @@ describe('TradingAddressSwitcher', () => {
     expect(screen.getByTestId('perps-create-burner-button')).toBeDisabled();
     expect(screen.getByText('perpsCreateAddressCapReached')).toBeInTheDocument();
   });
+
+  it('floors burner equity USD down so $4.646032 displays as $4.64 rather than $4.65', () => {
+    const burnerSnapshots = usePerpsStore.getState().burnerSnapshots;
+    usePerpsStore.setState({
+      burnerSnapshots: {
+        ...burnerSnapshots,
+        0: { ...burnerSnapshots[0]!, accountValueUsd: '4.646032' }
+      }
+    });
+
+    render(<TradingAddressSwitcher open onOpenChange={jest.fn()} accountPublicKey="mid1acct" />);
+
+    expect(screen.getByText('$4.64')).toBeInTheDocument();
+    expect(screen.queryByText('$4.65')).not.toBeInTheDocument();
+  });
 });

@@ -12,6 +12,8 @@ import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from 'lib/ui/drawer'
 import { cn } from 'lib/ui/util';
 import { truncateAddress } from 'utils/string';
 
+const FLOOR_USD_OPTIONS = { rounding: 'down' } as const;
+
 export interface TradingAddressSwitcherProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -123,7 +125,9 @@ export const TradingAddressSwitcher: FC<TradingAddressSwitcherProps> = ({ open, 
                     </button>
 
                     <div className="flex shrink-0 items-center gap-2">
-                      <span className="text-value text-ink tabular-nums">{formatUsdDisplay(equity)}</span>
+                      <span className="text-value text-ink tabular-nums">
+                        {formatUsdDisplay(equity, FLOOR_USD_OPTIONS)}
+                      </span>
                       <Pill size="xs" tone={activated ? 'positive' : 'warning'}>
                         {activated ? t('perpsActivatedBadge') : t('perpsUnactivatedBadge')}
                       </Pill>

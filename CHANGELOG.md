@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.19.6 (TBD)
+
+- [FIX][all] Floor displayed Perps balances down, add a Max button and exact available-balance validation, and surface specific Perps withdrawal failure messages instead of a generic retry prompt.
+
 ## 1.19.5 (2026-12-15)
 
 - [FIX][all] Keep the Unlock button stationary when an incorrect password message is shown.

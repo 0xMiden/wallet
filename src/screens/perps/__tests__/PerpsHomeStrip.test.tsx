@@ -249,4 +249,18 @@ describe('PerpsHomeStrip', () => {
     render(<PerpsHomeStrip />);
     expect(screen.getByTestId('perps-home-strip')).toHaveTextContent(expected);
   });
+
+  it('floors total exposure USD down so $4.646032 displays as $4.64 rather than $4.65', () => {
+    usePerpsStore.setState({
+      loaded: true,
+      hasAnyExposure: true,
+      totalExposureUsd: 4.646032,
+      burnerSnapshots: { 0: { ...SNAP, accountValueUsd: '4.646032', withdrawableUsd: '4.646032' } }
+    });
+
+    render(<PerpsHomeStrip />);
+    const strip = screen.getByTestId('perps-home-strip');
+    expect(strip).toHaveTextContent('$4.64');
+    expect(strip).not.toHaveTextContent('$4.65');
+  });
 });

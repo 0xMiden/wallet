@@ -1717,4 +1717,30 @@ describe('PerpsOrderEntry', () => {
     expect(risk.queryByText('unavailable')).not.toBeInTheDocument();
     expect(submit).toBeDisabled();
   });
+
+  it('floors available margin USD down so $4.646032 displays as $4.64 rather than $4.65', () => {
+    const snap = usePerpsStore.getState().burnerSnapshots[0]!;
+    usePerpsStore.setState({
+      burnerSnapshots: {
+        0: {
+          ...snap,
+          accountValueUsd: '4.646032',
+          withdrawableUsd: '4.646032',
+          clearinghouse: {
+            ...snap.clearinghouse!,
+            marginSummary: {
+              ...snap.clearinghouse!.marginSummary,
+              accountValue: '4.646032'
+            },
+            withdrawable: '4.646032'
+          }
+        }
+      }
+    });
+
+    render(<PerpsOrderEntry coin="BTC" />);
+
+    expect(screen.getByText('perpsAvailableMargin:{"amount":"$4.64"}')).toBeInTheDocument();
+    expect(screen.queryByText('perpsAvailableMargin:{"amount":"$4.65"}')).not.toBeInTheDocument();
+  });
 });
