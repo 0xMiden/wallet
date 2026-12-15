@@ -649,14 +649,7 @@ function SidebarHomePublisher({
     };
 
     const observer = new MutationObserver(() => {
-      if (disposed) return;
-      if (!activePort) {
-        if (reconnectTimer === undefined) {
-          resetBackoff();
-          connect();
-        }
-        return;
-      }
+      if (disposed || !activePort) return;
       if (!published) {
         schedulePublish();
         return;

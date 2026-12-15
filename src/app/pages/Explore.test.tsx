@@ -846,7 +846,7 @@ describe('Explore', () => {
       expect(connectSpy).toHaveBeenCalledTimes(3);
     });
 
-    it('backs off exponentially across repeated disconnects, resets after stability, wakes on mutation after cap, and cancels timers on unmount', async () => {
+    it('backs off exponentially across repeated disconnects, resets after stability, stops after cap despite DOM mutations, and cancels timers on unmount', async () => {
       expect(connectSpy).toHaveBeenCalledTimes(1);
 
       act(() => {
@@ -888,22 +888,43 @@ describe('Explore', () => {
       await advance(10_000);
       expect(connectSpy).toHaveBeenCalledTimes(9);
 
-      // A subsequent DOM mutation while disconnected resets backoff and reconnects.
+      // A subsequent DOM mutation while disconnected respects the 6-attempt cap.
       postMessage.mockClear();
       act(() => {
         amount.textContent = '106 USD';
       });
       await advance(150);
-      expect(connectSpy).toHaveBeenCalledTimes(10);
-      expect(JSON.stringify(postMessage.mock.calls[0]?.[0])).toContain('106 USD');
+      expect(connectSpy).toHaveBeenCalledTimes(9);
+      expect(postMessage).not.toHaveBeenCalled();
 
-      act(() => {
-        ports[9]!.triggerDisconnect();
-      });
-      unmount?.();
-      unmount = undefined;
-      await advance(5_000);
-      expect(connectSpy).toHaveBeenCalledTimes(10);
+      // Explicit endpoint recovery still reconnects after the cap and cancels pending timers on unmount.
+      const prevEndpointState = getEndpointState();
+      try {
+        act(() => {
+          adoptEndpointState({
+            override: {
+              ...buildDefaultOverrideFor(MIDEN_NETWORK_NAME.MAINNET),
+              rpcUrl: 'https://rpc-cap-recovery.example'
+            },
+            feeFaucetId: prevEndpointState.feeFaucetId
+          });
+        });
+        expect(connectSpy).toHaveBeenCalledTimes(10);
+        await advance(50);
+        expect(JSON.stringify(postMessage.mock.calls[0]?.[0])).toContain('106 USD');
+
+        act(() => {
+          ports[9]!.triggerDisconnect();
+        });
+        unmount?.();
+        unmount = undefined;
+        await advance(5_000);
+        expect(connectSpy).toHaveBeenCalledTimes(10);
+      } finally {
+        act(() => {
+          adoptEndpointState(prevEndpointState);
+        });
+      }
     });
 
     it('reconnects immediately on effective endpoint updates with unchanged account, vault, and visibility', async () => {
@@ -977,18 +998,37 @@ describe('Explore', () => {
       await advance(10_000);
       expect(connectSpy).toHaveBeenCalledTimes(7);
 
-      // Waking via DOM mutation while disconnected and waiting past 1000ms resets backoff to 250ms.
+      // DOM mutations while capped after 6 failed attempts do not bypass the cap.
       act(() => {
         amount.textContent = '120 USD';
       });
       await advance(50);
-      expect(connectSpy).toHaveBeenCalledTimes(8);
-      await advance(1_000);
-      act(() => {
-        ports[7]!.triggerDisconnect();
-      });
-      await advance(250);
-      expect(connectSpy).toHaveBeenCalledTimes(9);
+      expect(connectSpy).toHaveBeenCalledTimes(7);
+
+      // Explicit recovery via effective endpoint updates resets backoff and resumes 250ms retries after stability.
+      const prevEndpointState = getEndpointState();
+      try {
+        act(() => {
+          adoptEndpointState({
+            override: {
+              ...buildDefaultOverrideFor(MIDEN_NETWORK_NAME.MAINNET),
+              rpcUrl: 'https://rpc-cap-recovery-2.example'
+            },
+            feeFaucetId: prevEndpointState.feeFaucetId
+          });
+        });
+        expect(connectSpy).toHaveBeenCalledTimes(8);
+        await advance(1_000);
+        act(() => {
+          ports[7]!.triggerDisconnect();
+        });
+        await advance(250);
+        expect(connectSpy).toHaveBeenCalledTimes(9);
+      } finally {
+        act(() => {
+          adoptEndpointState(prevEndpointState);
+        });
+      }
     });
   });
 
