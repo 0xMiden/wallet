@@ -68,8 +68,8 @@ import {
   recordSyncedFeeFaucetId
 } from 'lib/miden-chain/native-asset';
 import { isExtension } from 'lib/platform';
-import { parsePlatformUnlockCommand } from 'lib/platform-auth/protocol';
-import { PLATFORM_RESET_STORAGE_KEY } from 'lib/platform-auth/types';
+import { parsePlatformAuthCredential, parsePlatformUnlockCommand } from 'lib/platform-auth/protocol';
+import { PLATFORM_RESET_STORAGE_KEY, type PlatformAuthCredential } from 'lib/platform-auth/types';
 import { getBridgeConfigSnapshot, initBridgeConfig, subscribeBridgeConfig } from 'lib/remote-config/runtime';
 import {
   ReportTelemetryEventRequest,
@@ -901,13 +901,25 @@ async function dispatchWhenHydrated(req: WalletRequest, port: Runtime.Port): Pro
   return processRequest(req, port);
 }
 
+async function resolveAuthorizedPlatformCredential(raw: unknown): Promise<PlatformAuthCredential | undefined> {
+  if (raw === undefined) return undefined;
+  const parsed = parsePlatformAuthCredential(raw);
+  if (parsed === null) throw new Error('Invalid platform credential');
+  const available = await getPlatformUnlockAvailability();
+  if (!available) throw new Error('Platform authentication unavailable');
+  return parsed;
+}
+
 async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<WalletResponse | void> {
   if (
     req?.type === WalletMessageType.NewWalletRequest ||
     req?.type === WalletMessageType.NewWalletFromHotKeyRequest ||
     req?.type === WalletMessageType.ImportFromClientRequest ||
     req?.type === WalletMessageType.PlatformUnlockRequest ||
-    req?.type === WalletMessageType.PlatformResetRequest
+    req?.type === WalletMessageType.PlatformResetRequest ||
+    ((req?.type === WalletMessageType.PerpsSignUserActionRequest ||
+      req?.type === WalletMessageType.PredictionsSignUserActionRequest) &&
+      req.platformCredential !== undefined)
   ) {
     if (!isExtension()) throw new Error('Extension page required');
     const browser = (await import('webextension-polyfill')).default;
@@ -1344,14 +1356,17 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
           expiresAfter: req.expiresAfter
         })
       };
-    case WalletMessageType.PerpsSignUserActionRequest:
+    case WalletMessageType.PerpsSignUserActionRequest: {
+      const platformCredential = await resolveAuthorizedPlatformCredential(req.platformCredential);
       return {
         type: WalletMessageType.PerpsSignUserActionResponse,
         result: await Actions.perpsSignUserAction(req.accountPublicKey, req.burnerIndex, req.action, {
           credential: req.credential,
+          ...(platformCredential !== undefined ? { platformCredential } : {}),
           authPurpose: req.authPurpose
         })
       };
+    }
     case WalletMessageType.PerpsSignBurnerEvmOpRequest:
       return {
         type: WalletMessageType.PerpsSignBurnerEvmOpResponse,
@@ -1402,13 +1417,16 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
           expiresAfter: req.expiresAfter
         })
       };
-    case WalletMessageType.PredictionsSignUserActionRequest:
+    case WalletMessageType.PredictionsSignUserActionRequest: {
+      const platformCredential = await resolveAuthorizedPlatformCredential(req.platformCredential);
       return {
         type: WalletMessageType.PredictionsSignUserActionResponse,
         result: await Actions.predictionsSignUserAction(req.accountPublicKey, req.burnerIndex, req.action, {
-          credential: req.credential
+          credential: req.credential,
+          ...(platformCredential !== undefined ? { platformCredential } : {})
         })
       };
+    }
     case WalletMessageType.PredictionsSignBurnerEvmOpRequest:
       return {
         type: WalletMessageType.PredictionsSignBurnerEvmOpResponse,

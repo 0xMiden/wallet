@@ -239,7 +239,7 @@ export function buildUsdcxCctpPredictionsArbitrumAdapter(
         throw new RangeError(`Minimum Arbitrum withdrawal is $${PREDICTIONS_CCTP_MIN_WITHDRAW_USD}`);
       }
       const network = isTestnet ? 'testnet' : 'mainnet';
-      const lockTimeoutMs = input.credential === undefined ? 90_000 : 15_000;
+      const lockTimeoutMs = input.credential === undefined && input.platformCredential === undefined ? 90_000 : 15_000;
       const burnerAddr = input.burnerAddress.toLowerCase() as Address;
 
       return withPerpsMutex(
@@ -330,15 +330,26 @@ export function buildUsdcxCctpPredictionsArbitrumAdapter(
 
                   throwIfAborted(signal);
                   withdrawStarted = true;
-                  await deps.venueClient.withdraw3(
-                    network,
-                    input.accountPublicKey,
-                    input.burnerIndex,
-                    input.burnerAddress,
-                    formatPredictionsDecimal(gross),
-                    input.credential,
-                    signal
-                  );
+                  await (input.platformCredential !== undefined
+                    ? deps.venueClient.withdraw3(
+                        network,
+                        input.accountPublicKey,
+                        input.burnerIndex,
+                        input.burnerAddress,
+                        formatPredictionsDecimal(gross),
+                        input.credential,
+                        signal,
+                        input.platformCredential
+                      )
+                    : deps.venueClient.withdraw3(
+                        network,
+                        input.accountPublicKey,
+                        input.burnerIndex,
+                        input.burnerAddress,
+                        formatPredictionsDecimal(gross),
+                        input.credential,
+                        signal
+                      ));
                 } catch (err) {
                   const definiteFailure = !withdrawStarted || !isAmbiguousHyperliquidError(err);
                   if (definiteFailure) {

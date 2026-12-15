@@ -12,6 +12,7 @@ import type {
 import * as Repo from 'lib/miden/repo';
 import { isAmbiguousHyperliquidError as isAmbiguousPerpsHyperliquidError } from 'lib/perps/funding/adapter';
 import { readMidenTransactionStatus } from 'lib/perps/funding/reconciler-core';
+import type { PlatformAuthCredential } from 'lib/platform-auth/types';
 import { classifyPredictionsError, PredictionsError } from 'lib/predictions/errors';
 import type { PredictionVenueClient } from 'lib/predictions/venue';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
@@ -54,6 +55,7 @@ export interface PredictionsFundingWithdrawInput {
   amountUsd: string;
   slippageBps: number;
   credential?: string;
+  platformCredential?: PlatformAuthCredential;
 }
 
 export interface PredictionsFundingExecutionResult {
