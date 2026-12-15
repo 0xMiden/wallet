@@ -304,9 +304,9 @@ describe('rewards/RewardsEngineManager', () => {
       expect(useRewardsStore.getState().prefs.notificationsEnabled).toBe(false);
       unmount();
     } finally {
-      jest.mocked(frontStorage.fetchFromStorage).mockImplementation((...args: [string]) =>
-        actualStorage.fetchFromStorage(...args)
-      );
+      jest
+        .mocked(frontStorage.fetchFromStorage)
+        .mockImplementation((...args: [string]) => actualStorage.fetchFromStorage(...args));
       if (prevRefreshImpl) jest.mocked(rewardsEngine.refresh).mockImplementation(prevRefreshImpl);
       else jest.mocked(rewardsEngine.refresh).mockResolvedValue(undefined);
       useRewardsStore.setState({ ...useRewardsStore.getState(), prefs: { ...rewardsStore.DEFAULT_REWARDS_PREFS } });
@@ -420,9 +420,9 @@ describe('rewards/RewardsEngineManager', () => {
 
       unmount();
     } finally {
-      jest.mocked(frontStorage.fetchFromStorage).mockImplementation((...args: [string]) =>
-        actualStorage.fetchFromStorage(...args)
-      );
+      jest
+        .mocked(frontStorage.fetchFromStorage)
+        .mockImplementation((...args: [string]) => actualStorage.fetchFromStorage(...args));
       useRewardsStore.setState({ ...useRewardsStore.getState(), prefs: { ...rewardsStore.DEFAULT_REWARDS_PREFS } });
     }
   });
@@ -490,9 +490,9 @@ describe('rewards/RewardsEngineManager', () => {
       expect(rewardsEngine.refresh).not.toHaveBeenCalled();
     } finally {
       jest.useRealTimers();
-      jest.mocked(frontStorage.fetchFromStorage).mockImplementation((...args: [string]) =>
-        actualStorage.fetchFromStorage(...args)
-      );
+      jest
+        .mocked(frontStorage.fetchFromStorage)
+        .mockImplementation((...args: [string]) => actualStorage.fetchFromStorage(...args));
       useRewardsStore.setState({ ...useRewardsStore.getState(), prefs: { ...rewardsStore.DEFAULT_REWARDS_PREFS } });
     }
   });

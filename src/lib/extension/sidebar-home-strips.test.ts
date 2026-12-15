@@ -167,7 +167,12 @@ describe('sidebar-home-strips', () => {
           spotUsdcUsd: '0',
           clearinghouse: {
             marginSummary: { accountValue: '540.25', totalNtlPos: '1000', totalRawUsd: '500', totalMarginUsed: '240' },
-            crossMarginSummary: { accountValue: '540.25', totalNtlPos: '1000', totalRawUsd: '500', totalMarginUsed: '240' },
+            crossMarginSummary: {
+              accountValue: '540.25',
+              totalNtlPos: '1000',
+              totalRawUsd: '500',
+              totalMarginUsed: '240'
+            },
             crossMaintenanceMarginUsed: '25',
             withdrawable: '300',
             assetPositions: [
@@ -277,7 +282,14 @@ describe('sidebar-home-strips', () => {
     };
     expect(
       resolveSidebarPerpsStrip(
-        { loaded: true, exposureChecking: false, hasAnyExposure: false, totalExposureUsd: 0, burners: [], burnerSnapshots: {} },
+        {
+          loaded: true,
+          exposureChecking: false,
+          hasAnyExposure: false,
+          totalExposureUsd: 0,
+          burners: [],
+          burnerSnapshots: {}
+        },
         'acct-1',
         MIDEN_NETWORK_NAME.TESTNET
       )

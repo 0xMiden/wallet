@@ -1,9 +1,15 @@
 import { BADGE_STORAGE_KEY } from 'lib/badges/types';
 import { isStored } from 'lib/miden/back/safe-storage';
-import { fetchFromStorage, inStorageTurn, onStorageChanged, putToStorage, registerStorageReread } from 'lib/miden/front/storage';
+import {
+  fetchFromStorage,
+  inStorageTurn,
+  onStorageChanged,
+  putToStorage,
+  registerStorageReread
+} from 'lib/miden/front/storage';
+import * as Repo from 'lib/miden/repo';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/constants';
 import { adoptEndpointState, buildNetworkChoiceOverride, getEndpointState } from 'lib/miden-chain/effective-endpoints';
-import * as Repo from 'lib/miden/repo';
 import { onStorageCleared } from 'lib/storage-cleared';
 
 import {
@@ -442,7 +448,7 @@ describe('rewards/store', () => {
 
       // 2. hydrateRewardsIfIdle keeps awaiting a newer direct hydrate() (e.g., Mainnet registerStorageReread).
       useRewardsStore.getState().resetMemory();
-      adoptEndpointState({ override: buildNetworkChoiceOverride(MIDEN_NETWORK_NAME.MAINNET) });
+      adoptEndpointState({ override: buildNetworkChoiceOverride(MIDEN_NETWORK_NAME.MAINNET), feeFaucetId: undefined });
       const pendingReads: Array<(val: unknown) => void> = [];
       jest.mocked(fetchFromStorage).mockImplementation(async (key: string) => {
         if (key === REWARDS_PREFS_STORAGE_KEY) {
@@ -465,7 +471,7 @@ describe('rewards/store', () => {
       expect(useRewardsStore.getState().prefs.notificationsEnabled).toBe(false);
 
       // Off-Mainnet registerStorageReread resets memory instead of hydrating.
-      adoptEndpointState({ override: buildNetworkChoiceOverride(MIDEN_NETWORK_NAME.TESTNET) });
+      adoptEndpointState({ override: buildNetworkChoiceOverride(MIDEN_NETWORK_NAME.TESTNET), feeFaucetId: undefined });
       await initialRereadCallback!();
       expect(useRewardsStore.getState().isHydrated).toBe(false);
 

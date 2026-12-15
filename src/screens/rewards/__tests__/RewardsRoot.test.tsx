@@ -11,8 +11,8 @@ import {
   registerRewardsRefreshCoordinator,
   useRewardsStore
 } from 'lib/rewards/store';
-import { REWARDS_PREFS_STORAGE_KEY } from 'lib/rewards/types';
 import { REWARDS_TIERS } from 'lib/rewards/tiers';
+import { REWARDS_PREFS_STORAGE_KEY } from 'lib/rewards/types';
 import type {
   IRewardsReceipt,
   PendingRewardsActivity,
@@ -2226,9 +2226,9 @@ describe('RewardsRoot & satellite components', () => {
     } finally {
       hydrateSpy.mockRestore();
       useRewardsStore.setState({ hydrate: realRewardsHydrate });
-      jest.mocked(frontStorage.fetchFromStorage).mockImplementation((...args: [string]) =>
-        actualStorage.fetchFromStorage(...args)
-      );
+      jest
+        .mocked(frontStorage.fetchFromStorage)
+        .mockImplementation((...args: [string]) => actualStorage.fetchFromStorage(...args));
       unregister();
     }
   });

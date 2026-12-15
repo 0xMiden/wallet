@@ -671,8 +671,18 @@ describe('Explore', () => {
               withdrawableUsd: '300.00',
               spotUsdcUsd: '0',
               clearinghouse: {
-                marginSummary: { accountValue: '540.25', totalNtlPos: '1000', totalRawUsd: '500', totalMarginUsed: '240.25' },
-                crossMarginSummary: { accountValue: '540.25', totalNtlPos: '1000', totalRawUsd: '500', totalMarginUsed: '240.25' },
+                marginSummary: {
+                  accountValue: '540.25',
+                  totalNtlPos: '1000',
+                  totalRawUsd: '500',
+                  totalMarginUsed: '240.25'
+                },
+                crossMarginSummary: {
+                  accountValue: '540.25',
+                  totalNtlPos: '1000',
+                  totalRawUsd: '500',
+                  totalMarginUsed: '240.25'
+                },
                 crossMaintenanceMarginUsed: '25',
                 withdrawable: '300',
                 assetPositions: [
