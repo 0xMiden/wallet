@@ -1,9 +1,11 @@
 import React from 'react';
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import { usePerpsStore } from 'lib/perps/store';
 import type { PerpsBurnerAccountSnapshot } from 'lib/perps/types';
+import { WalletStatus } from 'lib/shared/types';
+import { useWalletStore } from 'lib/store';
 import { navigate } from 'lib/woozie';
 
 import { PerpsHomeStrip } from '../PerpsHomeStrip';
@@ -108,6 +110,119 @@ describe('PerpsHomeStrip', () => {
     const strip = screen.getByTestId('perps-home-strip');
     expect(strip).toHaveTextContent('$1,540.25');
     expect(strip).toHaveTextContent('+$1,030.50');
+  });
+
+  afterEach(() => {
+    delete window.sidebarWarmStrips;
+  });
+
+  it('keeps Perps visible from warm sidebar snapshot through load+hydrateBurners without flicker and clears once settled', () => {
+    const prevWallet = useWalletStore.getState();
+    act(() => {
+      useWalletStore.setState({
+        status: WalletStatus.Ready,
+        currentAccount: { publicKey: 'acct-warm-perps' } as never
+      });
+      window.sidebarWarmStrips = {
+        accountId: 'acct-warm-perps',
+        networkName: 'testnet',
+        strips: { perps: { totalExposureUsd: 4.65, positionCount: 0, totalUnrealizedPnl: 0 } }
+      };
+      usePerpsStore.setState({
+        loaded: false,
+        exposureChecking: true,
+        hasAnyExposure: false,
+        totalExposureUsd: 0,
+        burnerSnapshots: {}
+      });
+    });
+
+    try {
+      const { rerender, unmount } = render(<PerpsHomeStrip reveal />);
+      expect(screen.getByTestId('perps-home-strip')).toHaveTextContent('$4.65');
+
+      // Intermediate state after hydrateBurners() before refreshPerpsBurnerSnapshots() resolves: must NOT hide.
+      act(() => {
+        usePerpsStore.setState({
+          loaded: true,
+          exposureChecking: true,
+          hasAnyExposure: false,
+          totalExposureUsd: 0,
+          burnerSnapshots: {}
+        });
+      });
+      rerender(<PerpsHomeStrip reveal />);
+      expect(screen.getByTestId('perps-home-strip')).toHaveTextContent('$4.65');
+
+      // Intermediate state with active transfers while loaded=false, or partial burner snapshots during checking:
+      // must keep warm strip visible instead of dropping it prematurely.
+      act(() => {
+        usePerpsStore.setState({
+          loaded: false,
+          exposureChecking: true,
+          hasActiveTransfers: true,
+          hasAnyExposure: true,
+          totalExposureUsd: 0,
+          burnerSnapshots: {}
+        });
+      });
+      rerender(<PerpsHomeStrip reveal />);
+      expect(screen.getByTestId('perps-home-strip')).toHaveTextContent('$4.65');
+
+      act(() => {
+        usePerpsStore.setState({
+          loaded: true,
+          exposureChecking: true,
+          burners: [{ index: 0, address: SNAP.address } as never, { index: 1, address: '0x22' } as never],
+          hasAnyExposure: true,
+          totalExposureUsd: 540.25,
+          burnerSnapshots: { 0: SNAP }
+        });
+      });
+      rerender(<PerpsHomeStrip reveal />);
+      expect(screen.getByTestId('perps-home-strip')).toHaveTextContent('$4.65');
+
+      // Live settle clears warm strip cleanly.
+      act(() => {
+        usePerpsStore.setState({
+          loaded: true,
+          exposureChecking: false,
+          hasActiveTransfers: false,
+          burners: [{ index: 0, address: SNAP.address } as never],
+          hasAnyExposure: true,
+          totalExposureUsd: 540.25,
+          burnerSnapshots: { 0: SNAP }
+        });
+      });
+      rerender(<PerpsHomeStrip reveal />);
+      expect(screen.getByTestId('perps-home-strip')).toHaveTextContent('$540.25');
+      expect(window.sidebarWarmStrips).toBeUndefined();
+
+      // Re-seed warm snapshot and test scope mismatch clearing.
+      act(() => {
+        window.sidebarWarmStrips = {
+          accountId: 'acct-warm-perps',
+          networkName: 'testnet',
+          strips: { perps: { totalExposureUsd: 4.65, positionCount: 0, totalUnrealizedPnl: 0 } }
+        };
+        usePerpsStore.setState({
+          loaded: false,
+          exposureChecking: true,
+          hasAnyExposure: false,
+          totalExposureUsd: 0,
+          burnerSnapshots: {}
+        });
+        useWalletStore.setState({ currentAccount: { publicKey: 'acct-other' } as never });
+      });
+      rerender(<PerpsHomeStrip reveal />);
+      expect(screen.queryByTestId('perps-home-strip')).not.toBeInTheDocument();
+      expect(window.sidebarWarmStrips).toBeUndefined();
+      unmount();
+    } finally {
+      act(() => {
+        useWalletStore.setState({ status: prevWallet.status, currentAccount: prevWallet.currentAccount });
+      });
+    }
   });
 
   it.each([

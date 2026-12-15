@@ -44,6 +44,7 @@ let mockPredictionsMaxBps = 0;
 let mockObsidianOmitsBuilder = false;
 let mockRewardsEnabled = true;
 let mockCustomOverride = false;
+let mockRewardsBridgeReady: boolean | undefined;
 
 jest.mock('lib/miden-chain/effective-endpoints', () => {
   const actual = jest.requireActual('lib/miden-chain/effective-endpoints');
@@ -137,12 +138,19 @@ jest.mock('lib/rewards/engine', () => ({
 
 jest.mock('lib/remote-config/use-feature-availability', () => ({
   useBridgeConfigSnapshot: () => ({
-    config: {
-      features: { perps: true, predictions: true },
-      perps: { maxBuilderFeeBps: mockPerpsMaxBps },
-      predictions: { maxBuilderFeeBps: mockPredictionsMaxBps },
-      rewards: { enabled: mockRewardsEnabled, obsidianOmitsBuilder: mockObsidianOmitsBuilder }
-    }
+    ...(mockRewardsBridgeReady !== undefined
+      ? { hydrated: mockRewardsBridgeReady, status: mockRewardsBridgeReady ? 'ready' : 'loading' }
+      : {}),
+    ...(mockRewardsBridgeReady !== false
+      ? {
+          config: {
+            features: { perps: true, predictions: true },
+            perps: { maxBuilderFeeBps: mockPerpsMaxBps },
+            predictions: { maxBuilderFeeBps: mockPredictionsMaxBps },
+            rewards: { enabled: mockRewardsEnabled, obsidianOmitsBuilder: mockObsidianOmitsBuilder }
+          }
+        }
+      : {})
   })
 }));
 
@@ -827,6 +835,49 @@ describe('RewardsRoot & satellite components', () => {
       </>
     );
     expect(screen.queryByTestId('arcade-quest-strip')).toBeNull();
+  });
+
+  it('marks pending during cached Home until Rewards store and bridge config settle independently', () => {
+    seedStore();
+    const cachedHome = document.createElement('main');
+    cachedHome.dataset.sidebarCachedHome = '';
+    document.body.appendChild(cachedHome);
+    mockRewardsBridgeReady = false;
+    act(() => {
+      useRewardsStore.setState({ isHydrated: true });
+    });
+    try {
+      const { container, rerender } = render(<RewardsHomeStrip />);
+      expect(container.querySelector('[data-sidebar-home-card-pending="rewards"]')).not.toBeNull();
+
+      mockRewardsBridgeReady = true;
+      mockRewardsEnabled = true;
+      act(() => {
+        useRewardsStore.setState({ isHydrated: false });
+      });
+      rerender(<RewardsHomeStrip />);
+      expect(container.querySelector('[data-sidebar-home-card-pending="rewards"]')).not.toBeNull();
+      expect(screen.queryByTestId('rewards-home-strip')).toBeNull();
+
+      act(() => {
+        useRewardsStore.setState({ isHydrated: true });
+      });
+      rerender(<RewardsHomeStrip />);
+      expect(container.querySelector('[data-sidebar-home-card-pending="rewards"]')).toBeNull();
+      expect(screen.getByTestId('rewards-home-strip')).toBeInTheDocument();
+
+      mockRewardsEnabled = false;
+      act(() => {
+        useRewardsStore.setState({ isHydrated: false });
+      });
+      rerender(<RewardsHomeStrip />);
+      expect(container.querySelector('[data-sidebar-home-card-pending="rewards"]')).toBeNull();
+      expect(screen.queryByTestId('rewards-home-strip')).toBeNull();
+    } finally {
+      cachedHome.remove();
+      mockRewardsBridgeReady = undefined;
+      mockRewardsEnabled = true;
+    }
   });
 
   it('dispatches a queued quest claim once when its button is clicked twice', async () => {

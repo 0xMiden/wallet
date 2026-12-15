@@ -17,7 +17,6 @@ const HOME_SURFACE_FILES = [
   'src/app/templates/Balance.tsx',
   'src/app/templates/HomeMoveActions.tsx',
   'src/app/templates/HomePrompts.tsx',
-  'src/app/templates/ArcadeBanner.tsx',
   'src/app/templates/WalletPostQuantumBadge.tsx',
   'src/components/MainnetCountdownBanner.tsx',
   'src/components/ConnectivityIssueBanner.tsx',

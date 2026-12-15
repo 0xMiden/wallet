@@ -3,6 +3,7 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Icon, IconName } from 'app/icons/v2';
+import { hasSidebarCachedHome, isBridgeConfigReady } from 'lib/extension/sidebar-home-strips';
 import { useNetwork } from 'lib/miden/front';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/constants';
 import { getActiveOverride, hasCustomEndpointOverride } from 'lib/miden-chain/effective-endpoints';
@@ -31,12 +32,17 @@ export const RewardsHomeStrip: React.FC<RewardsHomeStripProps> = ({ reveal }) =>
   const quests = useRewardsStore(s => s.quests);
   const bridgeSnapshot = useBridgeConfigSnapshot({ load: false });
   const rewardsConfig = selectRewardsConfig(bridgeSnapshot);
-  const rewardsEligible =
-    network.id === MIDEN_NETWORK_NAME.MAINNET &&
-    !hasCustomEndpointOverride(getActiveOverride()) &&
-    rewardsConfig?.enabled !== false;
+  const rewardsNetworkEligible =
+    network.id === MIDEN_NETWORK_NAME.MAINNET && !hasCustomEndpointOverride(getActiveOverride());
+  const rewardsEnabled = rewardsConfig?.enabled !== false;
+  const rewardsEligible = rewardsNetworkEligible && rewardsEnabled;
+  const configReady = isBridgeConfigReady(bridgeSnapshot);
+  const sidebarPending =
+    hasSidebarCachedHome() && rewardsNetworkEligible && (!configReady || (rewardsEnabled && !isHydrated));
 
-  if (!isHydrated || !rewardsEligible) return null;
+  if (!isHydrated || !rewardsEligible) {
+    return sidebarPending ? <span hidden data-sidebar-home-card-pending="rewards" /> : null;
+  }
 
   const tierId = state?.tierId ?? 'starter';
   const tierStyle = TIER_VISUAL_STYLES[tierId];
@@ -46,6 +52,7 @@ export const RewardsHomeStrip: React.FC<RewardsHomeStripProps> = ({ reveal }) =>
 
   return (
     <div data-home-reveal={reveal ? '' : undefined}>
+      {sidebarPending && <span hidden data-sidebar-home-card-pending="rewards" />}
       <button
         type="button"
         data-testid="rewards-home-strip"

@@ -2,6 +2,7 @@
 
 ## 1.19.5 (TBD)
 
+- [CHANGE][all] Polish the Home screen: remove the Bread Arcade card, align the Watchlist heading style with Assets, move the Rewards card below Red Packets, unify vertical spacing across Home cards, and prevent Home card flicker when reopening the sidebar (#2648).
 - [CHORE][all] Update the Miden Web SDK, React SDK, wallet adapters, and Vite plugin to 0.19.1 (#2650).
 - [FEAT][all] A private swap order now pays its fills with private payback notes, and the encrypted backup carries the note of each private swap order.
 - [CHANGE][all] Upgrade Markets amount inputs, route Perps withdrawal confirmation through the standard wallet unlock sheet with passkey support, make notification cards clickable, and polish the Red Packets UI (#2646).
