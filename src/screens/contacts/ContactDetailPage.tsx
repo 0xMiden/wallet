@@ -14,6 +14,7 @@ import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { getCurrentLocale } from 'lib/i18n/core';
 import { useContacts } from 'lib/miden/front';
 import { useFilteredContacts } from 'lib/miden/front/use-filtered-contacts.hook';
+import { useSdkWasmReady } from 'lib/miden/front/use-sdk-wasm-ready';
 import { matchContactAddress } from 'lib/miden/transaction/recipient';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
 import { WalletContact } from 'lib/shared/types';
@@ -291,6 +292,7 @@ const ContactView: React.FC<ContactViewProps> = ({ contact, onBack, onRetain, on
  */
 export const ContactDetailPage: React.FC<{ address: string }> = ({ address }) => {
   const { allContacts } = useFilteredContacts();
+  const wasmReady = useSdkWasmReady();
   const back = useBackWithFallback(ADDRESS_BOOK_PATH);
   const isMounted = useIsMounted();
   // Set on delete, so the contact vanishing from the store reads as leaving, not as an unknown id.
@@ -313,7 +315,7 @@ export const ContactDetailPage: React.FC<{ address: string }> = ({ address }) =>
   const contact = found ?? (retain ? lastKnown.current : undefined);
 
   if (deleted) return null;
-  if (!contact) return <Redirect to={ADDRESS_BOOK_PATH} />;
+  if (!contact) return address.trim() && !wasmReady ? null : <Redirect to={ADDRESS_BOOK_PATH} />;
 
   return (
     <ContactView
