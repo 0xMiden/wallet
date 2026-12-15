@@ -42,13 +42,22 @@ const PLIST_VERSION_STRING_RE = /^\s*<string>[0-9]+(?:\.[0-9]+)*<\/string>\s*$/;
 
 function normalizeFiles(files) {
   if (!Array.isArray(files)) return [];
-  return files
-    .map(file =>
-      typeof file === 'string'
-        ? { filename: file, patch: undefined }
-        : { filename: String(file?.filename ?? ''), patch: file?.patch }
-    )
-    .filter(file => file.filename.length > 0);
+  const entries = [];
+  for (const file of files) {
+    if (typeof file === 'string') {
+      if (file.length > 0) entries.push({ filename: file, patch: undefined });
+      continue;
+    }
+    const filename = String(file?.filename ?? '');
+    if (filename.length > 0) {
+      entries.push({ filename, patch: file?.patch });
+    }
+    const previousFilename = typeof file?.previous_filename === 'string' ? file.previous_filename : '';
+    if (previousFilename.length > 0 && previousFilename !== filename) {
+      entries.push({ filename: previousFilename, patch: undefined });
+    }
+  }
+  return entries;
 }
 
 /**

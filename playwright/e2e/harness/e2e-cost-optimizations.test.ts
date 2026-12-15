@@ -168,6 +168,36 @@ describe('PR iOS E2E file selection', () => {
     expect(skipOut).toBe('false');
     expect(runOut).toBe('true');
   });
+
+  it('selects iOS E2E when files are renamed out of monitored paths without reusing new-file patches', () => {
+    expect(
+      shouldRunForceUpdateIos([{ filename: 'docs/moved.ts', previous_filename: 'src/lib/update/policy.ts' }])
+    ).toBe(true);
+    expect(
+      shouldRunRedPacketsIos([
+        { filename: 'docs/moved.swift', previous_filename: 'ios/App/BreadMessagesExtension/Foo.swift' }
+      ])
+    ).toBe(true);
+    expect(
+      shouldRunRedPacketsIos([
+        {
+          filename: 'docs/moved.plist',
+          previous_filename: 'ios/App/App/Info.plist',
+          patch: ' \t<key>CFBundleVersion</key>\n-\t<string>10</string>\n+\t<string>11</string>'
+        }
+      ])
+    ).toBe(true);
+    expect(shouldRunForceUpdateIos([{ filename: 'docs/a.md', previous_filename: 'src/app/App.tsx' }])).toBe(false);
+    expect(
+      shouldRunRedPacketsIos([
+        {
+          filename: 'ios/App/App/Info.plist',
+          previous_filename: 'ios/App/App/Info.plist',
+          patch: ' \t<key>CFBundleVersion</key>\n-\t<string>10</string>\n+\t<string>11</string>'
+        }
+      ])
+    ).toBe(false);
+  });
 });
 
 describe('Shared iOS simulator app build env hash', () => {
@@ -240,13 +270,14 @@ describe('E2E cost optimization workflow structure', () => {
       runs?: { steps?: Array<{ id?: string; uses?: string; with?: Record<string, string> }> };
     };
     expect(selectAction.inputs?.mode).toBeDefined();
-    expect(selectAction.outputs?.run_ios?.value).toBe('${{ steps.select.outputs.run_ios }}');
+    expect(selectAction.outputs?.run_ios?.value).toMatch(/^\$\{\{ steps\.select\.outputs\.run_ios \}\}$/);
     expect(
       selectAction.runs?.steps?.some(step => step.id === 'select' && step.uses?.startsWith('actions/github-script@'))
     ).toBe(true);
     expect(selectActionRaw).not.toContain('new Set([');
     expect(selectActionRaw).not.toContain('Info.plist');
     expect(selectActionRaw).toContain('RED_PACKETS_IOS_CONFIG_FILES');
+    expect(selectActionRaw).toContain('previous_filename');
     expect(RED_PACKETS_IOS_CONFIG_FILES.has('ios/App/App/Info.plist')).toBe(true);
   });
 

@@ -46,8 +46,10 @@ runs:
           const configFiles = mode === 'red-packets'
             ? (await import(pathToFileURL(path.resolve('scripts/ci/select-ios-pr-e2e.mjs')).href)).RED_PACKETS_IOS_CONFIG_FILES
             : new Set();
-          const files = rawFiles.map(({ filename, patch }) =>
-            configFiles.has(filename) ? { filename, patch } : { filename }
+          const files = rawFiles.map(({ filename, previous_filename, patch }) =>
+            configFiles.has(filename)
+              ? { filename, previous_filename, patch }
+              : { filename, previous_filename }
           );
           const decision = execFileSync(
             'node',
