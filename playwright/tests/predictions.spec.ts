@@ -584,7 +584,7 @@ test('predictions deposit progress waits on /generating-transaction/:txId until 
     waitUntil: 'domcontentloaded'
   });
   await expect(page.getByText('25 USDCx')).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByText('Bridging to Hyperliquid')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText('Bridging to Hyperliquid').first()).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText('Crediting Hyperliquid balance').first()).toBeVisible({ timeout: 15_000 });
   await expect(page.getByTestId('market-deposit-success')).toHaveCount(0);
 

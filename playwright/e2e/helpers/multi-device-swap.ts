@@ -848,7 +848,7 @@ export class PeerPaybackWatch {
     const activity = page.getByTestId('activity-page');
     const listLive = pendingListRendered({
       url: page.url(),
-      headerControls: await activity.getByRole('radiogroup').count(),
+      headerControls: await activity.locator('[role="radiogroup"]').count(),
       loadingBars: await activity.locator(PENDING_LOADING_BAR).count()
     });
     const nowSeconds = Math.floor(Date.now() / 1000);
