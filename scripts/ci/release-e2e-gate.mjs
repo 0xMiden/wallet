@@ -47,10 +47,14 @@ const DEFAULT_REUSE_MAX_AGE_MS = 24 * 60 * 60_000;
 const DISPATCH_DEADLINE_ERROR = 'gate deadline expired before dispatch';
 const RELEASE_TAG = /^v\d+\.\d+\.\d+(?:-rc\.\d+)?$/;
 
+export function isTrustedReleaseRef(event, ref, isTag = false) {
+  return event === 'release' || ref === 'main' || (Boolean(isTag) && RELEASE_TAG.test(ref));
+}
+
 export function selectSuitesForEvent(event, request, suites = RELEASE_SUITES, { ref = 'main', isTag = false } = {}) {
   const all = [...suites, { ...NIGHTLY_SUITE, inputs: { request } }];
   // A published release must run the child even if its tag subsequently fails child validation.
-  const trustedReleaseRef = event === 'release' || ref === 'main' || (isTag && RELEASE_TAG.test(ref));
+  const trustedReleaseRef = isTrustedReleaseRef(event, ref, isTag);
   return all.map(suite => {
     if (event === 'schedule' && suite.cronOwned) {
       return { ...suite, run: false, skippedReason: 'its own nightly cron' };
@@ -190,6 +194,8 @@ export async function findReusableGreenRun({
   runGh,
   repo,
   ref,
+  event = 'workflow_dispatch',
+  isTag = false,
   entry,
   targetSha,
   serverUrl,
@@ -197,6 +203,8 @@ export async function findReusableGreenRun({
   reuseMaxAgeMs,
   usedRunIds
 }) {
+  if (!isTrustedReleaseRef(event, ref, isTag)) return null;
+
   const query = entry.trustedReleaseRefOnly
     ? `repos/${repo}/actions/workflows/${entry.file}/runs?branch=main&status=success&per_page=20`
     : `repos/${repo}/actions/workflows/${entry.file}/runs?head_sha=${targetSha}&status=success&per_page=20`;
@@ -205,19 +213,22 @@ export async function findReusableGreenRun({
     const runs = JSON.parse(stdout || '{}')?.workflow_runs;
     if (!Array.isArray(runs)) return null;
 
+    const isVerifiedReleaseTagRef = (event === 'release' || Boolean(isTag)) && RELEASE_TAG.test(ref);
     const cutoffMs = nowWall() - reuseMaxAgeMs;
     for (const run of runs) {
       if (!run || !Number.isSafeInteger(run.id) || run.id <= 0) continue;
       if (usedRunIds?.has(run.id)) continue;
       if (run.status !== 'completed' || run.conclusion !== 'success') continue;
-      if (ref !== 'next' && run.head_branch === 'next') continue;
-      if (entry.file === 'e2e-blockchain.yml' && run.head_branch === 'next') continue;
 
+      const allowedDispatchBranch =
+        run.head_branch === 'main' ||
+        (!entry.trustedReleaseRefOnly && isVerifiedReleaseTagRef && run.head_branch === ref);
       const isBotDispatch =
         run.event === 'workflow_dispatch' &&
         run.actor?.login === 'github-actions[bot]' &&
-        (!run.triggering_actor?.login || run.triggering_actor.login === 'github-actions[bot]');
-      const isScheduledCronOwned = Boolean(entry.cronOwned) && run.event === 'schedule';
+        (!run.triggering_actor?.login || run.triggering_actor.login === 'github-actions[bot]') &&
+        allowedDispatchBranch;
+      const isScheduledCronOwned = Boolean(entry.cronOwned) && run.event === 'schedule' && run.head_branch === 'main';
       if (!isBotDispatch && !isScheduledCronOwned) continue;
 
       const testedSha = entry.trustedReleaseRefOnly
@@ -335,6 +346,8 @@ export async function runReleaseE2eGate({
         runGh,
         repo,
         ref,
+        event,
+        isTag,
         entry,
         targetSha,
         serverUrl,
