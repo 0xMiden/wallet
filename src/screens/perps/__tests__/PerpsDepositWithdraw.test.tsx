@@ -1516,7 +1516,11 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
     await act(async () => {
       rejectSheetWd(new Error('late reject'));
     });
-    expect(screen.getByRole('alert')).toHaveTextContent('perpsWithdrawFailed');
+    await waitFor(() => expect(dialog).toHaveAttribute('data-state', 'closed'));
+    expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument();
+    expect(within(screen.getByTestId('perps-withdraw')).getByRole('alert', { hidden: true })).toHaveTextContent(
+      'perpsWithdrawFailed'
+    );
 
     act(() => {
       const snap0 = usePerpsStore.getState().burnerSnapshots[0]!;
@@ -1681,5 +1685,441 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
 
     expect(screen.getByText('perpsAvailableMargin:{"amount":"$0.0040"}')).toBeInTheDocument();
     expect(screen.getByTestId('perps-withdraw-max')).toBeDisabled();
+  });
+
+  it('closes without leaking incorrectPassword when withdrawReady drops mid-flight, and migrates only non-auth errors when closing post-catch', async () => {
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const baseSnap = usePerpsStore.getState().burnerSnapshots[0]!;
+      usePerpsStore.setState({
+        burnerSnapshots: {
+          0: { ...baseSnap, withdrawableUsd: '100', spotUsdcUsd: '0' }
+        }
+      });
+
+      let rejectFirst!: (err: Error) => void;
+      mockAdapter.executeWithdraw.mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            rejectFirst = reject;
+          })
+      );
+
+      render(<PerpsWithdraw />);
+      const page = within(screen.getByTestId('perps-withdraw'));
+      fireEvent.change(screen.getByTestId('perps-withdraw-amount'), { target: { value: '25' } });
+      await waitFor(() => expect(screen.getByTestId('perps-withdraw-submit')).toBeEnabled());
+
+      // (1) Mid-flight balance drop + Invalid password closes sheet without leaking incorrectPassword to main page.
+      fireEvent.click(screen.getByTestId('perps-withdraw-submit'));
+      fireEvent.change(await screen.findByTestId('perps-withdraw-password'), { target: { value: 'Wrong123!' } });
+      fireEvent.click(screen.getByTestId('perps-withdraw-auth-confirm'));
+      await waitFor(() => expect(mockAdapter.executeWithdraw).toHaveBeenCalledTimes(1));
+
+      act(() => {
+        usePerpsStore.setState({
+          burnerSnapshots: {
+            0: { ...baseSnap, withdrawableUsd: '10', spotUsdcUsd: '0' }
+          }
+        });
+      });
+
+      await act(async () => {
+        rejectFirst(new Error('Invalid password'));
+      });
+
+      const dialog = screen.getByRole('dialog');
+      await waitFor(() => expect(dialog).toHaveAttribute('data-state', 'closed'));
+      expect(screen.queryByText('incorrectPassword')).not.toBeInTheDocument();
+      expect(page.getByText('notEnoughFunds')).toBeInTheDocument();
+
+      // (2a) Post-catch withdrawReady drop closes sheet and migrates perpsWithdrawFailed onto the page.
+      act(() => {
+        usePerpsStore.setState({
+          burnerSnapshots: {
+            0: { ...baseSnap, withdrawableUsd: '100', spotUsdcUsd: '0' }
+          }
+        });
+      });
+      await waitFor(() => expect(screen.getByTestId('perps-withdraw-submit')).toBeEnabled());
+      fireEvent.click(screen.getByTestId('perps-withdraw-submit'));
+      fireEvent.change(await screen.findByTestId('perps-withdraw-password'), { target: { value: 'Secret123!' } });
+      mockAdapter.executeWithdraw.mockRejectedValueOnce(new Error('Upstream hiccup'));
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('perps-withdraw-auth-confirm'));
+      });
+      expect(dialog).toHaveAttribute('data-state', 'open');
+      expect(within(dialog).getByRole('alert')).toHaveTextContent('perpsWithdrawFailed');
+
+      act(() => {
+        usePerpsStore.setState({
+          burnerSnapshots: {
+            0: { ...baseSnap, withdrawableUsd: '10', spotUsdcUsd: '0' }
+          }
+        });
+      });
+      await waitFor(() => expect(dialog).toHaveAttribute('data-state', 'closed'));
+      expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument();
+      expect(page.getByRole('alert', { hidden: true })).toHaveTextContent('perpsWithdrawFailed');
+
+      // (2b) Post-catch withdrawReady drop closes sheet and discards incorrectPassword.
+      act(() => {
+        usePerpsStore.setState({
+          burnerSnapshots: {
+            0: { ...baseSnap, withdrawableUsd: '100', spotUsdcUsd: '0' }
+          }
+        });
+      });
+      fireEvent.change(screen.getByTestId('perps-withdraw-amount'), { target: { value: '24' } });
+      await waitFor(() => expect(screen.getByTestId('perps-withdraw-submit')).toBeEnabled());
+      fireEvent.click(screen.getByTestId('perps-withdraw-submit'));
+      fireEvent.change(await screen.findByTestId('perps-withdraw-password'), { target: { value: 'Wrong123!' } });
+      mockAdapter.executeWithdraw.mockRejectedValueOnce(new Error('Invalid password'));
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('perps-withdraw-auth-confirm'));
+      });
+      expect(dialog).toHaveAttribute('data-state', 'open');
+      expect(within(dialog).getByRole('alert')).toHaveTextContent('incorrectPassword');
+
+      act(() => {
+        usePerpsStore.setState({
+          burnerSnapshots: {
+            0: { ...baseSnap, withdrawableUsd: '10', spotUsdcUsd: '0' }
+          }
+        });
+      });
+      await waitFor(() => expect(dialog).toHaveAttribute('data-state', 'closed'));
+      expect(screen.queryByText('incorrectPassword')).not.toBeInTheDocument();
+      expect(page.queryByRole('alert', { hidden: true })).not.toBeInTheDocument();
+      expect(page.getByText('notEnoughFunds')).toBeInTheDocument();
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('clears stale pageError on balance refresh, amount edit-away-and-back, Max re-click, and burner switch', async () => {
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const snap0 = usePerpsStore.getState().burnerSnapshots[0]!;
+      const snap1 = usePerpsStore.getState().burnerSnapshots[1]!;
+      usePerpsStore.setState({
+        burnerSnapshots: {
+          0: { ...snap0, withdrawableUsd: '100', spotUsdcUsd: '0' },
+          1: { ...snap1, activated: true, userRole: 'user', withdrawableUsd: '100', spotUsdcUsd: '0' }
+        }
+      });
+
+      render(<PerpsWithdraw />);
+      const page = within(screen.getByTestId('perps-withdraw'));
+      const amountInput = screen.getByTestId('perps-withdraw-amount');
+      const submit = screen.getByTestId('perps-withdraw-submit');
+      fireEvent.change(amountInput, { target: { value: '25' } });
+      await waitFor(() => expect(submit).toBeEnabled());
+
+      // (3) Balance refresh to a higher sufficient balance clears notEnoughFunds alert.
+      fireEvent.click(submit);
+      fireEvent.change(await screen.findByTestId('perps-withdraw-password'), { target: { value: 'Secret123!' } });
+      mockAdapter.executeWithdraw.mockRejectedValueOnce(new Error('Insufficient withdrawable balance'));
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('perps-withdraw-auth-confirm'));
+      });
+      await waitFor(() => expect(page.getByText('notEnoughFunds')).toHaveAttribute('role', 'alert'));
+
+      act(() => {
+        usePerpsStore.setState({
+          burnerSnapshots: {
+            ...usePerpsStore.getState().burnerSnapshots,
+            0: { ...snap0, withdrawableUsd: '120', spotUsdcUsd: '0' }
+          }
+        });
+      });
+      expect(page.queryByRole('alert', { hidden: true })).not.toBeInTheDocument();
+
+      // (4a) Editing '25' -> '20' -> '25' does not resurrect cleared pageError.
+      fireEvent.change(amountInput, { target: { value: '25' } });
+      await waitFor(() => expect(submit).toBeEnabled());
+      fireEvent.click(submit);
+      fireEvent.change(await screen.findByTestId('perps-withdraw-password'), { target: { value: 'Secret123!' } });
+      mockAdapter.executeWithdraw.mockRejectedValueOnce(new Error('Insufficient withdrawable balance'));
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('perps-withdraw-auth-confirm'));
+      });
+      await waitFor(() => expect(page.getByText('notEnoughFunds')).toHaveAttribute('role', 'alert'));
+
+      fireEvent.change(amountInput, { target: { value: '20' } });
+      expect(page.queryByRole('alert', { hidden: true })).not.toBeInTheDocument();
+      fireEvent.change(amountInput, { target: { value: '25' } });
+      expect(page.queryByRole('alert', { hidden: true })).not.toBeInTheDocument();
+
+      // (4b) Clicking Max even when amount already equals Max clears pageError.
+      fireEvent.click(screen.getByTestId('perps-withdraw-max'));
+      expect(amountInput).toHaveValue('120.00');
+      await waitFor(() => expect(submit).toBeEnabled());
+      fireEvent.click(submit);
+      fireEvent.change(await screen.findByTestId('perps-withdraw-password'), { target: { value: 'Secret123!' } });
+      mockAdapter.executeWithdraw.mockRejectedValueOnce(new Error('Insufficient withdrawable balance'));
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('perps-withdraw-auth-confirm'));
+      });
+      await waitFor(() => expect(page.getByText('notEnoughFunds')).toHaveAttribute('role', 'alert'));
+
+      fireEvent.click(screen.getByTestId('perps-withdraw-max'));
+      expect(page.queryByRole('alert', { hidden: true })).not.toBeInTheDocument();
+
+      // (4c) Switching burner clears pageError without resurrecting when switching back.
+      fireEvent.click(submit);
+      fireEvent.change(await screen.findByTestId('perps-withdraw-password'), { target: { value: 'Secret123!' } });
+      mockAdapter.executeWithdraw.mockRejectedValueOnce(new Error('Insufficient withdrawable balance'));
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('perps-withdraw-auth-confirm'));
+      });
+      await waitFor(() => expect(page.getByText('notEnoughFunds')).toHaveAttribute('role', 'alert'));
+
+      act(() => {
+        usePerpsStore.setState({ activeBurnerIndex: 1 });
+      });
+      expect(page.queryByRole('alert', { hidden: true })).not.toBeInTheDocument();
+      act(() => {
+        usePerpsStore.setState({ activeBurnerIndex: 0 });
+      });
+      expect(page.queryByRole('alert', { hidden: true })).not.toBeInTheDocument();
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('handles mid-flight BridgeConfigSnapshot drift on executeWithdraw without losing generic errors or leaking auth errors', async () => {
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const { rerender } = render(<PerpsWithdraw />);
+      const page = within(screen.getByTestId('perps-withdraw'));
+      fireEvent.change(screen.getByTestId('perps-withdraw-amount'), { target: { value: '25' } });
+      const submit = screen.getByTestId('perps-withdraw-submit');
+      await waitFor(() => expect(submit).toBeEnabled());
+
+      // (5a) Generic upstream failure surfaces perpsWithdrawFailed on page when snapshot drifts mid-flight.
+      let rejectGeneric!: (err: Error) => void;
+      mockAdapter.executeWithdraw.mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            rejectGeneric = reject;
+          })
+      );
+      fireEvent.click(submit);
+      fireEvent.change(await screen.findByTestId('perps-withdraw-password'), { target: { value: 'Secret123!' } });
+      fireEvent.click(screen.getByTestId('perps-withdraw-auth-confirm'));
+      await waitFor(() => expect(mockAdapter.executeWithdraw).toHaveBeenCalledTimes(1));
+
+      mockFundingHydrated = true;
+      rerender(<PerpsWithdraw />);
+      const dialog = screen.getByRole('dialog');
+      expect(dialog).toHaveAttribute('data-state', 'open');
+
+      await act(async () => {
+        rejectGeneric(new Error('Late network timeout'));
+      });
+      await waitFor(() => expect(dialog).toHaveAttribute('data-state', 'closed'));
+      expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument();
+      expect(page.getByRole('alert', { hidden: true })).toHaveTextContent('perpsWithdrawFailed');
+
+      // (5b) Invalid password during mid-flight snapshot drift closes sheet without leaking incorrectPassword.
+      await waitFor(() => expect(submit).toBeEnabled());
+      let rejectBadPw!: (err: Error) => void;
+      mockAdapter.executeWithdraw.mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            rejectBadPw = reject;
+          })
+      );
+      fireEvent.click(submit);
+      fireEvent.change(await screen.findByTestId('perps-withdraw-password'), { target: { value: 'Wrong123!' } });
+      fireEvent.click(screen.getByTestId('perps-withdraw-auth-confirm'));
+      await waitFor(() => expect(mockAdapter.executeWithdraw).toHaveBeenCalledTimes(2));
+
+      mockFundingHydrated = false;
+      rerender(<PerpsWithdraw />);
+      expect(dialog).toHaveAttribute('data-state', 'open');
+
+      await act(async () => {
+        rejectBadPw(new Error('Invalid password'));
+      });
+      await waitFor(() => expect(dialog).toHaveAttribute('data-state', 'closed'));
+      expect(screen.queryByText('incorrectPassword')).not.toBeInTheDocument();
+      expect(page.queryByRole('alert', { hidden: true })).not.toBeInTheDocument();
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('guards handleSpotToPerp errors against context changes and unmount while retaining refreshSnapshot on Max clicks', async () => {
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const snap1 = usePerpsStore.getState().burnerSnapshots[1]!;
+      usePerpsStore.setState({
+        burnerSnapshots: {
+          ...usePerpsStore.getState().burnerSnapshots,
+          1: { ...snap1, activated: true, userRole: 'user', withdrawableUsd: '100', spotUsdcUsd: '0' }
+        }
+      });
+
+      // (6a) Context switch during pending handleSpotToPerp drops stale rejection error.
+      let rejectTransfer!: (err: Error) => void;
+      mockUsdClassTransfer.mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            rejectTransfer = reject;
+          })
+      );
+
+      const firstView = render(<PerpsWithdraw />);
+      const page = within(screen.getByTestId('perps-withdraw'));
+      fireEvent.click(screen.getByTestId('perps-transfer-spot-to-perp'));
+      await waitFor(() => expect(mockUsdClassTransfer).toHaveBeenCalledTimes(1));
+
+      act(() => {
+        usePerpsStore.setState({ activeBurnerIndex: 1 });
+      });
+      await act(async () => {
+        rejectTransfer(new Error('Stale spot failure'));
+      });
+      expect(page.queryByRole('alert')).not.toBeInTheDocument();
+      act(() => {
+        usePerpsStore.setState({ activeBurnerIndex: 0 });
+      });
+      expect(page.queryByRole('alert')).not.toBeInTheDocument();
+
+      // (7) Clicking Max while handleSpotToPerp is pending still refreshes snapshot for the captured burner once resolved.
+      let resolveTransfer!: () => void;
+      mockUsdClassTransfer.mockImplementationOnce(
+        () =>
+          new Promise<void>(resolve => {
+            resolveTransfer = resolve;
+          })
+      );
+      mockRefreshSnapshot.mockClear();
+      fireEvent.click(screen.getByTestId('perps-transfer-spot-to-perp'));
+      await waitFor(() => expect(mockUsdClassTransfer).toHaveBeenCalledTimes(2));
+
+      fireEvent.click(screen.getByTestId('perps-withdraw-max'));
+      expect(screen.getByTestId('perps-withdraw-amount')).toHaveValue('115.00');
+
+      await act(async () => {
+        resolveTransfer();
+      });
+      await waitFor(() => expect(mockRefreshSnapshot).toHaveBeenCalledWith(0));
+
+      // (6b) Unmounting while handleSpotToPerp is pending avoids state updates and refreshSnapshot after unmount.
+      let rejectOnUnmount!: (err: Error) => void;
+      mockUsdClassTransfer.mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            rejectOnUnmount = reject;
+          })
+      );
+      mockRefreshSnapshot.mockClear();
+      fireEvent.click(screen.getByTestId('perps-transfer-spot-to-perp'));
+      await waitFor(() => expect(mockUsdClassTransfer).toHaveBeenCalledTimes(3));
+      firstView.unmount();
+
+      await act(async () => {
+        rejectOnUnmount(new Error('Unmounted failure'));
+      });
+      expect(mockRefreshSnapshot).not.toHaveBeenCalled();
+
+      // (6c) Resolving handleSpotToPerp after unmount or account switch skips refreshSnapshot.
+      let resolveOnUnmount!: () => void;
+      mockUsdClassTransfer.mockImplementationOnce(
+        () =>
+          new Promise<void>(resolve => {
+            resolveOnUnmount = resolve;
+          })
+      );
+      const secondView = render(<PerpsWithdraw />);
+      fireEvent.click(screen.getByTestId('perps-transfer-spot-to-perp'));
+      await waitFor(() => expect(mockUsdClassTransfer).toHaveBeenCalledTimes(4));
+      mockRefreshSnapshot.mockClear();
+      secondView.unmount();
+      await act(async () => {
+        resolveOnUnmount();
+      });
+      expect(mockRefreshSnapshot).not.toHaveBeenCalled();
+
+      // (6d) Switching burner while executeWithdraw is pending blocks late goBack() and stale pageError.
+      let resolveStaleWd!: () => void;
+      mockAdapter.executeWithdraw.mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            resolveStaleWd = () =>
+              resolve({
+                transfer: {
+                  id: 'wd-stale',
+                  accountId: 'mid1acct',
+                  burnerIndex: 0,
+                  burnerAddress: '0x1111111111111111111111111111111111111111',
+                  direction: 'withdraw',
+                  rail: 'near-intents',
+                  status: 'submitted',
+                  amountUsd: '25',
+                  feeUsd: '1',
+                  expectedNetUsd: '24',
+                  createdAt: 1,
+                  updatedAt: 1
+                }
+              });
+          })
+      );
+      const thirdView = render(<PerpsWithdraw />);
+      const wdInput = screen.getByTestId('perps-withdraw-amount');
+      fireEvent.change(wdInput, { target: { value: '25' } });
+      await waitFor(() => expect(screen.getByTestId('perps-withdraw-submit')).toBeEnabled());
+      fireEvent.click(screen.getByTestId('perps-withdraw-submit'));
+      fireEvent.change(await screen.findByTestId('perps-withdraw-password'), { target: { value: 'Secret123!' } });
+      fireEvent.click(screen.getByTestId('perps-withdraw-auth-confirm'));
+      await waitFor(() => expect(mockAdapter.executeWithdraw).toHaveBeenCalledTimes(1));
+
+      act(() => {
+        usePerpsStore.setState({ activeBurnerIndex: 1 });
+      });
+      jest.mocked(goBack).mockClear();
+      await act(async () => {
+        resolveStaleWd();
+      });
+      expect(goBack).not.toHaveBeenCalled();
+
+      let rejectStaleWd!: (err: Error) => void;
+      mockAdapter.executeWithdraw.mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            rejectStaleWd = reject;
+          })
+      );
+      act(() => {
+        usePerpsStore.setState({ activeBurnerIndex: 0 });
+      });
+      fireEvent.change(screen.getByTestId('perps-withdraw-amount'), { target: { value: '25' } });
+      await waitFor(() => expect(screen.getByTestId('perps-withdraw-submit')).toBeEnabled());
+      fireEvent.click(screen.getByTestId('perps-withdraw-submit'));
+      fireEvent.change(await screen.findByTestId('perps-withdraw-password'), { target: { value: 'Secret123!' } });
+      fireEvent.click(screen.getByTestId('perps-withdraw-auth-confirm'));
+      await waitFor(() => expect(mockAdapter.executeWithdraw).toHaveBeenCalledTimes(2));
+
+      act(() => {
+        usePerpsStore.setState({ activeBurnerIndex: 1 });
+      });
+      await act(async () => {
+        rejectStaleWd(new Error('Stale burner withdraw error'));
+      });
+      expect(within(screen.getByTestId('perps-withdraw')).queryByRole('alert')).not.toBeInTheDocument();
+      thirdView.unmount();
+
+      const nonScrollErrors = errorSpy.mock.calls.filter(
+        ([arg]) => typeof arg !== 'string' || !arg.includes('window.scrollTo')
+      );
+      expect(nonScrollErrors).toEqual([]);
+    } finally {
+      warnSpy.mockRestore();
+      errorSpy.mockRestore();
+    }
   });
 });

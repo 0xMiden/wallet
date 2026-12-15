@@ -37,28 +37,48 @@ function resolvePerpsWithdrawError(err: unknown): {
   errorId: UserErrorId;
   closeAuthSheet: boolean;
   refreshBalance: boolean;
+  isAuthError: boolean;
 } {
   const message = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
   if (/invalid password/i.test(message)) {
     return isMobile()
-      ? { messageKey: 'incorrectPasscode', errorId: 'incorrectPasscode', closeAuthSheet: false, refreshBalance: false }
-      : { messageKey: 'incorrectPassword', errorId: 'incorrectPassword', closeAuthSheet: false, refreshBalance: false };
+      ? {
+          messageKey: 'incorrectPasscode',
+          errorId: 'incorrectPasscode',
+          closeAuthSheet: false,
+          refreshBalance: false,
+          isAuthError: true
+        }
+      : {
+          messageKey: 'incorrectPassword',
+          errorId: 'incorrectPassword',
+          closeAuthSheet: false,
+          refreshBalance: false,
+          isAuthError: true
+        };
   }
   if (classifyHyperliquidError(err).code === 'INSUFFICIENT_MARGIN') {
-    return { messageKey: 'notEnoughFunds', errorId: 'perpsWithdrawFailed', closeAuthSheet: true, refreshBalance: true };
+    return {
+      messageKey: 'notEnoughFunds',
+      errorId: 'perpsWithdrawFailed',
+      closeAuthSheet: true,
+      refreshBalance: true,
+      isAuthError: false
+    };
   }
   return {
     messageKey: 'perpsWithdrawFailed',
     errorId: 'perpsWithdrawFailed',
     closeAuthSheet: false,
-    refreshBalance: false
+    refreshBalance: false,
+    isAuthError: false
   };
 }
 
 type PerpsWithdrawErrorState = {
-  key: string | null;
   message: string;
   errorId: UserErrorId;
+  isAuthError: boolean;
 } | null;
 
 /**
@@ -94,6 +114,9 @@ export const PerpsWithdraw: FC = () => {
   const withdrawReadyRef = useRef(false);
   const accountPublicKeyRef = useRef(accountPublicKey);
   accountPublicKeyRef.current = accountPublicKey;
+  const requestKeyRef = useRef<string | null>(null);
+  const authRequestKeyRef = useRef<string | null>(null);
+  const attemptGenRef = useRef(0);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -101,12 +124,6 @@ export const PerpsWithdraw: FC = () => {
       mountedRef.current = false;
     };
   }, []);
-
-  useEffect(() => {
-    setAuthRequestKey(null);
-    setPageError(null);
-    setAuthError(null);
-  }, [accountPublicKey]);
 
   const adapters = useMemo(
     () => (exchangeClient && infoClient ? buildDefaultPerpsFundingAdapters({ exchangeClient, infoClient }) : []),
@@ -180,30 +197,71 @@ export const PerpsWithdraw: FC = () => {
     !belowMin &&
     hasHardwareProtector !== null &&
     fundingGate === 'ready';
-  withdrawReadyRef.current = withdrawReady;
-  const authOpen = authRequestKey !== null && authRequestKey === requestKey && (withdrawReady || submitting);
-  if (authRequestKey !== null && !authOpen) {
+
+  const contextKey = JSON.stringify([
+    accountPublicKey,
+    activeBurner?.index ?? null,
+    activeBurner?.address ?? '',
+    adapter?.rail ?? null,
+    amountUsd
+  ]);
+  const balanceKey = JSON.stringify([withdrawableStr, spotUsdcStr]);
+  const [prevContextKey, setPrevContextKey] = useState(contextKey);
+  const [prevBalanceKey, setPrevBalanceKey] = useState(balanceKey);
+  const contextChanged = contextKey !== prevContextKey;
+  const authOpen =
+    authRequestKey !== null && !contextChanged && (submitting || (authRequestKey === requestKey && withdrawReady));
+
+  if (contextChanged) {
+    attemptGenRef.current += 1;
+    setPrevContextKey(contextKey);
+    setPrevBalanceKey(balanceKey);
+    if (authRequestKey !== null) setAuthRequestKey(null);
+    if (authError !== null) setAuthError(null);
+    if (pageError !== null) setPageError(null);
+  } else if (authRequestKey !== null && !authOpen) {
     setAuthRequestKey(null);
+    if (authError !== null) {
+      setAuthError(null);
+      if (!authError.isAuthError) {
+        setPageError(authError);
+      }
+    }
+    if (balanceKey !== prevBalanceKey) {
+      setPrevBalanceKey(balanceKey);
+    }
+  } else if (balanceKey !== prevBalanceKey) {
+    setPrevBalanceKey(balanceKey);
+    if (pageError !== null) setPageError(null);
+    if (!authOpen && authError !== null) setAuthError(null);
   }
 
-  const activePageError = pageError && pageError.key === requestKey ? pageError : null;
-  const activeAuthError = authError && authError.key === requestKey ? authError : null;
+  withdrawReadyRef.current = withdrawReady;
+  requestKeyRef.current = requestKey;
+  authRequestKeyRef.current = authRequestKey;
+
+  const handleAmountChange = (nextAmount: string) => {
+    setAmountUsd(nextAmount);
+    if (pageError !== null) setPageError(null);
+    if (authError !== null) setAuthError(null);
+  };
 
   const executeWithdrawWithAuth = async (auth: WalletUnlockAuthResult = {}) => {
     if (!withdrawReady || !adapter || !activeBurner || submitting || submittingRef.current) return;
     const capturedAccountKey = accountPublicKey;
     const capturedBurnerIndex = activeBurner.index;
+    const capturedAttemptGen = attemptGenRef.current;
     const hasInteractiveAuth = auth.credential !== undefined || auth.platformCredential !== undefined;
     submittingRef.current = true;
     setSubmitting(true);
     setPageError(null);
     setAuthError(null);
     try {
-      await runTrackedPerpsTransfer(accountPublicKey, () =>
+      await runTrackedPerpsTransfer(capturedAccountKey, () =>
         adapter.executeWithdraw({
           snapshot,
-          accountPublicKey,
-          burnerIndex: activeBurner.index,
+          accountPublicKey: capturedAccountKey,
+          burnerIndex: capturedBurnerIndex,
           burnerAddress: activeBurner.address,
           amountUsd: amountUsd.trim(),
           slippageBps,
@@ -212,25 +270,44 @@ export const PerpsWithdraw: FC = () => {
         })
       );
       if (!mountedRef.current || accountPublicKeyRef.current !== capturedAccountKey) return;
-      setAuthRequestKey(null);
+      if (attemptGenRef.current === capturedAttemptGen) {
+        setAuthRequestKey(null);
+      }
       await refreshSnapshot(capturedBurnerIndex);
-      if (!mountedRef.current || accountPublicKeyRef.current !== capturedAccountKey) return;
+      if (!mountedRef.current || attemptGenRef.current !== capturedAttemptGen) return;
       goBack();
     } catch (err) {
       console.warn('[perps-withdraw] withdrawal failed:', err instanceof Error ? err.message : String(err));
-      if (!mountedRef.current || accountPublicKeyRef.current !== capturedAccountKey) return;
+      if (!mountedRef.current || attemptGenRef.current !== capturedAttemptGen) return;
       const resolved = resolvePerpsWithdrawError(err);
-      const nextError = { key: requestKey, message: t(resolved.messageKey), errorId: resolved.errorId };
+      const nextError: PerpsWithdrawErrorState = {
+        message: t(resolved.messageKey),
+        errorId: resolved.errorId,
+        isAuthError: resolved.isAuthError
+      };
+      const sheetStaysOpen =
+        hasInteractiveAuth &&
+        !resolved.closeAuthSheet &&
+        withdrawReadyRef.current &&
+        authRequestKeyRef.current !== null &&
+        authRequestKeyRef.current === requestKeyRef.current;
+
       if (resolved.closeAuthSheet) {
         setAuthRequestKey(null);
         setAuthError(null);
         setPageError(nextError);
-      } else if (hasInteractiveAuth) {
-        setAuthError(nextError);
-        if (!withdrawReadyRef.current) {
-          setPageError(nextError);
+      } else if (resolved.isAuthError) {
+        if (sheetStaysOpen) {
+          setAuthError(nextError);
+        } else {
+          setAuthRequestKey(null);
+          setAuthError(null);
         }
+      } else if (sheetStaysOpen) {
+        setAuthError(nextError);
       } else {
+        setAuthRequestKey(null);
+        setAuthError(null);
         setPageError(nextError);
       }
       if (resolved.refreshBalance) {
@@ -257,28 +334,35 @@ export const PerpsWithdraw: FC = () => {
 
   const handleSpotToPerp = async () => {
     if (!exchangeClient || !activeBurner || Number(spotUsdcStr) <= 0 || transferringSpot) return;
+    const capturedAccountKey = accountPublicKey;
+    const capturedBurnerIndex = activeBurner.index;
+    const capturedAttemptGen = attemptGenRef.current;
     setTransferringSpot(true);
     setPageError(null);
     const network = perpsConfig?.isTestnet ? 'testnet' : 'mainnet';
     try {
       await exchangeClient.usdClassTransfer(
         network,
-        accountPublicKey,
-        activeBurner.index,
+        capturedAccountKey,
+        capturedBurnerIndex,
         activeBurner.address,
         spotUsdcStr,
         true
       );
-      await refreshSnapshot(activeBurner.index);
+      if (!mountedRef.current || accountPublicKeyRef.current !== capturedAccountKey) return;
+      await refreshSnapshot(capturedBurnerIndex);
     } catch (err) {
       console.warn('[perps-withdraw] spot-to-perp transfer failed:', err instanceof Error ? err.message : String(err));
+      if (!mountedRef.current || attemptGenRef.current !== capturedAttemptGen) return;
       setPageError({
-        key: requestKey,
         message: t('perpsWithdrawFailed'),
-        errorId: 'perpsWithdrawFailed'
+        errorId: 'perpsWithdrawFailed',
+        isAuthError: false
       });
     } finally {
-      setTransferringSpot(false);
+      if (mountedRef.current) {
+        setTransferringSpot(false);
+      }
     }
   };
 
@@ -330,10 +414,10 @@ export const PerpsWithdraw: FC = () => {
               data-testid="perps-withdraw-max"
               title={t('max')}
               disabled={submitting || maxWithdrawAmount.lte(0)}
-              onClick={() => setAmountUsd(maxWithdrawAmount.toFixed(2))}
+              onClick={() => handleAmountChange(maxWithdrawAmount.toFixed(2))}
             />
           }
-          onValueChange={value => setAmountUsd(value ?? '')}
+          onValueChange={value => handleAmountChange(value ?? '')}
         />
       </Card>
 
@@ -341,7 +425,7 @@ export const PerpsWithdraw: FC = () => {
         <ErrorLine errorId="perpsWithdrawFailed">{t('perpsWithdrawMinError', { min: minWithdrawUsd })}</ErrorLine>
       )}
 
-      {!belowMin && !activePageError && fundingGate === 'short' && (
+      {!belowMin && !pageError && fundingGate === 'short' && (
         <ErrorLine errorId={null} role="note">
           {t('notEnoughFunds')}
         </ErrorLine>
@@ -382,11 +466,11 @@ export const PerpsWithdraw: FC = () => {
       )}
 
       {!belowMin && (
-        <ErrorLine errorId={activePageError ? activePageError.errorId : quoteError?.errorId}>
-          {activePageError?.message ?? quoteError?.message}
+        <ErrorLine errorId={pageError ? pageError.errorId : quoteError?.errorId}>
+          {pageError?.message ?? quoteError?.message}
         </ErrorLine>
       )}
-      {quoteError && !activePageError && (
+      {quoteError && !pageError && (
         <Button
           size="sm"
           variant={ButtonVariant.Secondary}
@@ -408,8 +492,8 @@ export const PerpsWithdraw: FC = () => {
         subtitle={t('authReasonPerpsWithdraw')}
         accent="perps"
         submitting={submitting}
-        error={activeAuthError?.message ?? null}
-        errorId={activeAuthError?.errorId ?? 'perpsWithdrawFailed'}
+        error={authError?.message ?? null}
+        errorId={authError?.errorId ?? 'perpsWithdrawFailed'}
         onConfirm={executeWithdrawWithAuth}
         passwordTestId="perps-withdraw-password"
         confirmTestId="perps-withdraw-auth-confirm"
