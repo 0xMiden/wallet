@@ -43,6 +43,34 @@ export function isSidebarStripLiveSettled(state: {
   return Object.keys(state.burnerSnapshots).length > 0;
 }
 
+interface SidebarStripResolutionState<TSnapshot> {
+  loaded: boolean;
+  exposureChecking: boolean;
+  hasAnyExposure: boolean;
+  burners: ReadonlyArray<{ index: number }>;
+  burnerSnapshots: Record<number, TSnapshot>;
+}
+
+function resolveSidebarStrip<TSnapshot, TSummary>(
+  state: SidebarStripResolutionState<TSnapshot> | undefined,
+  readWarm: () => TSummary | null,
+  summarize: (burnerSnapshots: Record<number, TSnapshot>) => TSummary,
+  options?: { requireSnapshots?: boolean }
+): { settledLive: boolean; summary: TSummary | null } {
+  const settledLive = state ? isSidebarStripLiveSettled(state) : true;
+  const warm = settledLive ? null : readWarm();
+  if (warm) return { settledLive, summary: warm };
+  if (
+    state &&
+    state.loaded &&
+    state.hasAnyExposure &&
+    (!options?.requireSnapshots || Object.keys(state.burnerSnapshots).length > 0)
+  ) {
+    return { settledLive, summary: summarize(state.burnerSnapshots) };
+  }
+  return { settledLive, summary: null };
+}
+
 /** Reads RAM-only Perps strip snapshot captured before the previous sidebar close when scope still matches. */
 export function readWarmSidebarPerpsStrip(
   accountId: string | null | undefined,
@@ -116,6 +144,38 @@ export function summarizePredictionsBurnerSnapshots(
     }
   }
   return { totalExposureUsd, positionCount, totalUnrealizedPnl, hasCostBasis, closeOnly };
+}
+
+/** Resolves Perps strip summary with settled-first warm preference across render and publisher callers. */
+export function resolveSidebarPerpsStrip(
+  state: (SidebarStripResolutionState<PerpsBurnerAccountSnapshot> & { totalExposureUsd: number }) | undefined,
+  accountId: string | null | undefined,
+  networkName: string,
+  options?: { requireSnapshots?: boolean }
+): { settledLive: boolean; summary: SidebarPerpsStripSnapshot | null } {
+  return resolveSidebarStrip(
+    state,
+    () => readWarmSidebarPerpsStrip(accountId, networkName),
+    burnerSnapshots => summarizePerpsBurnerSnapshots(burnerSnapshots, state?.totalExposureUsd ?? 0),
+    options
+  );
+}
+
+/** Resolves Predictions strip summary with settled-first warm preference across render and publisher callers. */
+export function resolveSidebarPredictionsStrip(
+  state: (SidebarStripResolutionState<PredictionBurnerAccountSnapshot> & { totalExposureUsd: number }) | undefined,
+  accountId: string | null | undefined,
+  networkName: string,
+  getCloseOnly: () => boolean,
+  options?: { requireSnapshots?: boolean }
+): { settledLive: boolean; summary: SidebarPredictionsStripSnapshot | null } {
+  return resolveSidebarStrip(
+    state,
+    () => readWarmSidebarPredictionsStrip(accountId, networkName),
+    burnerSnapshots =>
+      summarizePredictionsBurnerSnapshots(burnerSnapshots, state?.totalExposureUsd ?? 0, getCloseOnly()),
+    options
+  );
 }
 
 if (typeof onStorageCleared === 'function') {

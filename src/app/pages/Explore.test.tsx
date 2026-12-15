@@ -282,6 +282,11 @@ jest.mock('components/ui', () => ({
         {children}
       </p>
     ) : null,
+  Pill: ({ children }: { children?: React.ReactNode }) => <span>{children}</span>,
+  Skeleton: ({ className }: { className?: string }) => <div className={className} />,
+  UsdAmount: ({ amount, className }: { amount?: number | string | null; className?: string }) => (
+    <span className={className}>{`$${Number(amount ?? 0).toFixed(2)}`}</span>
+  ),
   SearchInput: ({
     value,
     onChange,
@@ -384,6 +389,7 @@ jest.mock('lib/store', () => ({
   // The feed reports 'ready' in the commit that lands its quotes, and 'loading' until then.
   useWalletStore: (selector: (s: any) => unknown) =>
     selector({
+      currentAccount: mockAccount,
       tokenPrices: mockTokenPrices,
       tokenPricesStatus: Object.keys(mockTokenPrices).length > 0 ? 'ready' : 'loading'
     })
@@ -621,6 +627,141 @@ describe('Explore', () => {
         await advance(150);
         expect(postMessage).toHaveBeenCalledTimes(1);
         expect(postMessage.mock.calls[0][0].strips).toBeUndefined();
+      } finally {
+        delete window.sidebarWarmStrips;
+        act(() => {
+          usePerpsStore.setState(prevPerps);
+          usePredictionsStore.setState(prevPred);
+        });
+      }
+    });
+
+    it('publishes warm strips instead of partial multi-burner snapshots while exposure checking is unsettled', async () => {
+      const prevPerps = usePerpsStore.getState();
+      const prevPred = usePredictionsStore.getState();
+      const warmStrips = {
+        perps: { totalExposureUsd: 4.65, positionCount: 1, totalUnrealizedPnl: 0.25 },
+        predictions: {
+          totalExposureUsd: 75.5,
+          positionCount: 1,
+          totalUnrealizedPnl: 10.5,
+          hasCostBasis: true,
+          closeOnly: false
+        }
+      };
+      window.sidebarWarmStrips = {
+        accountId: 'mtst1account',
+        networkName: getEffectiveNetworkName(),
+        strips: warmStrips
+      };
+      act(() => {
+        usePerpsStore.setState({
+          loaded: true,
+          exposureChecking: true,
+          hasAnyExposure: true,
+          totalExposureUsd: 540.25,
+          burners: [{ index: 0, address: '0x11' } as never, { index: 1, address: '0x22' } as never],
+          burnerSnapshots: {
+            0: {
+              burnerIndex: 0,
+              address: '0x11',
+              userRole: 'user',
+              activated: true,
+              accountValueUsd: '540.25',
+              withdrawableUsd: '300.00',
+              spotUsdcUsd: '0',
+              clearinghouse: {
+                marginSummary: { accountValue: '540.25', totalNtlPos: '1000', totalRawUsd: '500', totalMarginUsed: '240.25' },
+                crossMarginSummary: { accountValue: '540.25', totalNtlPos: '1000', totalRawUsd: '500', totalMarginUsed: '240.25' },
+                crossMaintenanceMarginUsed: '25',
+                withdrawable: '300',
+                assetPositions: [
+                  {
+                    type: 'oneWay',
+                    position: {
+                      coin: 'BTC',
+                      szi: '0.01',
+                      leverage: { type: 'cross', value: 10 },
+                      entryPx: '95000',
+                      positionValue: '980',
+                      unrealizedPnl: '30.5',
+                      returnOnEquity: '0.3',
+                      liquidationPx: '70000',
+                      marginUsed: '98',
+                      maxLeverage: 40
+                    }
+                  }
+                ],
+                time: 1_700_000_000_000
+              },
+              openOrders: [],
+              updatedAt: 1_700_000_000_000
+            }
+          }
+        });
+        usePredictionsStore.setState({
+          loaded: true,
+          exposureChecking: true,
+          hasAnyExposure: true,
+          totalExposureUsd: 120,
+          burners: [{ index: 0, address: '0x11' } as never, { index: 1, address: '0x22' } as never],
+          burnerSnapshots: {
+            0: {
+              burnerIndex: 0,
+              address: '0x11',
+              userRole: 'user',
+              activated: true,
+              spotUsdcUsd: '20',
+              perpWithdrawableUsd: '0',
+              perpAccountValueUsd: '0',
+              outcomeSharesValueUsd: '100',
+              clearinghouse: null,
+              spotBalances: [],
+              openOrders: [],
+              holdings: [
+                {
+                  outcomeId: 1,
+                  marketId: 1,
+                  question: 'Test market',
+                  side: 'yes',
+                  shares: '10',
+                  priceUsd: '1',
+                  marketValueUsd: '100',
+                  entryNtlUsd: '90'
+                } as never
+              ],
+              updatedAt: 1
+            }
+          }
+        });
+      });
+      try {
+        await advance(200);
+        postMessage.mockClear();
+        act(() => receive('refresh'));
+        await advance(150);
+        expect(postMessage).toHaveBeenCalledTimes(1);
+        expect(postMessage.mock.calls[0][0].strips).toEqual(warmStrips);
+
+        act(() => {
+          usePerpsStore.setState({ exposureChecking: false });
+          usePredictionsStore.setState({ exposureChecking: false });
+        });
+        await advance(200);
+        postMessage.mockClear();
+        act(() => receive('refresh'));
+        await advance(150);
+        expect(postMessage).toHaveBeenCalledTimes(1);
+        expect(postMessage.mock.calls[0][0].strips).toEqual({
+          perps: { totalExposureUsd: 540.25, positionCount: 1, totalUnrealizedPnl: 30.5 },
+          predictions: {
+            totalExposureUsd: 120,
+            positionCount: 1,
+            totalUnrealizedPnl: 10,
+            hasCostBasis: true,
+            closeOnly: false
+          }
+        });
       } finally {
         delete window.sidebarWarmStrips;
         act(() => {

@@ -21,13 +21,7 @@ import { TokenAmount } from 'components/ui/TokenAmount';
 import { playHomeReveal, springs, useMotion, usePreset } from 'lib/animation';
 import { SIDEBAR_HOME_PORT, SIDEBAR_HOME_REFRESH, sidebarVaultKey } from 'lib/extension/sidebar-home-cache';
 import type { SidebarHomeStrips } from 'lib/extension/sidebar-home-cache';
-import {
-  isSidebarStripLiveSettled,
-  readWarmSidebarPerpsStrip,
-  readWarmSidebarPredictionsStrip,
-  summarizePerpsBurnerSnapshots,
-  summarizePredictionsBurnerSnapshots
-} from 'lib/extension/sidebar-home-strips';
+import { resolveSidebarPerpsStrip, resolveSidebarPredictionsStrip } from 'lib/extension/sidebar-home-strips';
 import { captureSidebarVisual } from 'lib/extension/sidebar-home-visual';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { getNumberSymbols } from 'lib/i18n/core';
@@ -510,32 +504,22 @@ function SidebarHomePublisher({
         const perpsState = typeof usePerpsStore?.getState === 'function' ? usePerpsStore.getState() : undefined;
         const predState =
           typeof usePredictionsStore?.getState === 'function' ? usePredictionsStore.getState() : undefined;
-        const perpsSettled = perpsState ? isSidebarStripLiveSettled(perpsState) : true;
-        const predSettled = predState ? isSidebarStripLiveSettled(predState) : true;
-        const perpsStrip =
-          perpsState &&
-          perpsState.loaded &&
-          perpsState.hasAnyExposure &&
-          Object.keys(perpsState.burnerSnapshots).length > 0
-            ? summarizePerpsBurnerSnapshots(perpsState.burnerSnapshots, perpsState.totalExposureUsd)
-            : perpsSettled
-              ? null
-              : readWarmSidebarPerpsStrip(accountId, networkName);
-        const predStrip =
-          predState && predState.loaded && predState.hasAnyExposure && Object.keys(predState.burnerSnapshots).length > 0
-            ? summarizePredictionsBurnerSnapshots(
-                predState.burnerSnapshots,
-                predState.totalExposureUsd,
-                resolvePredictionsAvailability(getBridgeConfigSnapshot(), {
-                  hasAnyExposure: true,
-                  exposureChecking: predState.exposureChecking,
-                  accountMismatch: false,
-                  apiUrlMismatch: false
-                }).closeOnly
-              )
-            : predSettled
-              ? null
-              : readWarmSidebarPredictionsStrip(accountId, networkName);
+        const { summary: perpsStrip } = resolveSidebarPerpsStrip(perpsState, accountId, networkName, {
+          requireSnapshots: true
+        });
+        const { summary: predStrip } = resolveSidebarPredictionsStrip(
+          predState,
+          accountId,
+          networkName,
+          () =>
+            resolvePredictionsAvailability(getBridgeConfigSnapshot(), {
+              hasAnyExposure: true,
+              exposureChecking: Boolean(predState?.exposureChecking),
+              accountMismatch: false,
+              apiUrlMismatch: false
+            }).closeOnly,
+          { requireSnapshots: true }
+        );
         const strips: SidebarHomeStrips | undefined =
           perpsStrip || predStrip
             ? {

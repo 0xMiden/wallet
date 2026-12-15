@@ -4,12 +4,7 @@ import { useTranslation } from 'react-i18next';
 
 import { Icon, IconName } from 'app/icons/v2';
 import { UsdAmount } from 'components/ui';
-import {
-  clearWarmSidebarStrips,
-  isSidebarStripLiveSettled,
-  readWarmSidebarPerpsStrip,
-  summarizePerpsBurnerSnapshots
-} from 'lib/extension/sidebar-home-strips';
+import { clearWarmSidebarStrips, resolveSidebarPerpsStrip } from 'lib/extension/sidebar-home-strips';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { usePerpsStore } from 'lib/perps/store';
 import { useWalletStore } from 'lib/store';
@@ -37,20 +32,17 @@ export const PerpsHomeStrip: FC<PerpsHomeStripProps> = ({ reveal }) => {
   const accountPublicKey = useWalletStore(state => state?.currentAccount?.publicKey ?? null);
   const networkName = getEffectiveNetworkName();
 
-  const settledLive = isSidebarStripLiveSettled({ loaded, exposureChecking, burners, burnerSnapshots });
-  const warm = settledLive ? null : readWarmSidebarPerpsStrip(accountPublicKey, networkName);
+  const { settledLive, summary } = resolveSidebarPerpsStrip(
+    { loaded, exposureChecking, hasAnyExposure, totalExposureUsd, burners, burnerSnapshots },
+    accountPublicKey,
+    networkName
+  );
 
   useEffect(() => {
     if (settledLive) {
       clearWarmSidebarStrips('perps');
     }
   }, [settledLive]);
-
-  const summary = warm
-    ? warm
-    : loaded && hasAnyExposure
-      ? summarizePerpsBurnerSnapshots(burnerSnapshots, totalExposureUsd)
-      : null;
 
   if (!summary) return null;
 

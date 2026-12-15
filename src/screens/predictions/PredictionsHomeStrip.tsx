@@ -4,12 +4,7 @@ import { useTranslation } from 'react-i18next';
 
 import { Icon, IconName } from 'app/icons/v2';
 import { Pill, Skeleton, UsdAmount } from 'components/ui';
-import {
-  clearWarmSidebarStrips,
-  isSidebarStripLiveSettled,
-  readWarmSidebarPredictionsStrip,
-  summarizePredictionsBurnerSnapshots
-} from 'lib/extension/sidebar-home-strips';
+import { clearWarmSidebarStrips, resolveSidebarPredictionsStrip } from 'lib/extension/sidebar-home-strips';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { usePredictionsStore } from 'lib/predictions/store';
 import { usePredictionsAvailability } from 'lib/predictions/use-predictions-availability';
@@ -41,20 +36,18 @@ export const PredictionsHomeStrip: FC<PredictionsHomeStripProps> = ({ reveal }) 
   const accountPublicKey = useWalletStore(state => state?.currentAccount?.publicKey ?? null);
   const networkName = getEffectiveNetworkName();
 
-  const settledLive = isSidebarStripLiveSettled({ loaded, exposureChecking, burners, burnerSnapshots });
-  const warm = settledLive ? null : readWarmSidebarPredictionsStrip(accountPublicKey, networkName);
+  const { settledLive, summary } = resolveSidebarPredictionsStrip(
+    { loaded, exposureChecking, hasAnyExposure, totalExposureUsd, burners, burnerSnapshots },
+    accountPublicKey,
+    networkName,
+    () => closeOnly
+  );
 
   useEffect(() => {
     if (settledLive) {
       clearWarmSidebarStrips('predictions');
     }
   }, [settledLive]);
-
-  const summary = warm
-    ? warm
-    : loaded && hasAnyExposure
-      ? summarizePredictionsBurnerSnapshots(burnerSnapshots, totalExposureUsd, closeOnly)
-      : null;
 
   if (!summary) {
     // Never flash `$0.00` while initial exposure check is in flight

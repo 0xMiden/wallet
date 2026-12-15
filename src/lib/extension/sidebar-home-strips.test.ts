@@ -7,7 +7,9 @@ import {
   isBridgeConfigReady,
   isSidebarStripLiveSettled,
   readWarmSidebarPerpsStrip,
-  readWarmSidebarPredictionsStrip
+  readWarmSidebarPredictionsStrip,
+  resolveSidebarPerpsStrip,
+  resolveSidebarPredictionsStrip
 } from './sidebar-home-strips';
 
 describe('sidebar-home-strips', () => {
@@ -130,5 +132,176 @@ describe('sidebar-home-strips', () => {
     expect(isBridgeConfigReady({ hydrated: true, status: 'loading' })).toBe(true);
     expect(isBridgeConfigReady({ hydrated: false, status: 'ready' })).toBe(true);
     expect(isBridgeConfigReady({ hydrated: false, status: 'loading' })).toBe(false);
+  });
+
+  it('resolves Perps and Predictions strips settled-first without letting partial snapshots override warm strips', () => {
+    window.sidebarWarmStrips = {
+      accountId: 'acct-1',
+      networkName: MIDEN_NETWORK_NAME.TESTNET,
+      strips: {
+        perps: { totalExposureUsd: 4.65, positionCount: 1, totalUnrealizedPnl: 0.25 },
+        predictions: {
+          totalExposureUsd: 75.5,
+          positionCount: 1,
+          totalUnrealizedPnl: 10.5,
+          hasCostBasis: true,
+          closeOnly: false
+        }
+      }
+    };
+
+    const partialPerps = {
+      loaded: true,
+      exposureChecking: true,
+      hasAnyExposure: true,
+      totalExposureUsd: 540.25,
+      burners: [{ index: 0 }, { index: 1 }],
+      burnerSnapshots: {
+        0: {
+          burnerIndex: 0,
+          address: '0x11',
+          userRole: 'user',
+          activated: true,
+          accountValueUsd: '540.25',
+          withdrawableUsd: '300',
+          spotUsdcUsd: '0',
+          clearinghouse: {
+            marginSummary: { accountValue: '540.25', totalNtlPos: '1000', totalRawUsd: '500', totalMarginUsed: '240' },
+            crossMarginSummary: { accountValue: '540.25', totalNtlPos: '1000', totalRawUsd: '500', totalMarginUsed: '240' },
+            crossMaintenanceMarginUsed: '25',
+            withdrawable: '300',
+            assetPositions: [
+              {
+                type: 'oneWay',
+                position: {
+                  coin: 'BTC',
+                  szi: '0.01',
+                  leverage: { type: 'cross', value: 10 },
+                  entryPx: '95000',
+                  positionValue: '980',
+                  unrealizedPnl: '30.5',
+                  returnOnEquity: '0.3',
+                  liquidationPx: '70000',
+                  marginUsed: '98',
+                  maxLeverage: 40
+                }
+              }
+            ],
+            time: 1
+          },
+          openOrders: [],
+          updatedAt: 1
+        } as never
+      }
+    };
+
+    const partialPred = {
+      loaded: true,
+      exposureChecking: true,
+      hasAnyExposure: true,
+      totalExposureUsd: 120,
+      burners: [{ index: 0 }, { index: 1 }],
+      burnerSnapshots: {
+        0: {
+          burnerIndex: 0,
+          address: '0x11',
+          userRole: 'user',
+          activated: true,
+          spotUsdcUsd: '20',
+          perpWithdrawableUsd: '0',
+          perpAccountValueUsd: '0',
+          outcomeSharesValueUsd: '100',
+          clearinghouse: null,
+          spotBalances: [],
+          openOrders: [],
+          holdings: [
+            {
+              outcomeId: 1,
+              marketId: 1,
+              question: 'Q',
+              side: 'yes',
+              shares: '10',
+              priceUsd: '1',
+              marketValueUsd: '100',
+              entryNtlUsd: '90'
+            }
+          ],
+          updatedAt: 1
+        } as never
+      }
+    };
+
+    // Unsettled with warm strip + partial snapshots -> warm strip wins, closeOnly thunk stays lazy.
+    const getCloseOnly = jest.fn(() => true);
+    expect(
+      resolveSidebarPerpsStrip(partialPerps, 'acct-1', MIDEN_NETWORK_NAME.TESTNET, { requireSnapshots: true })
+    ).toEqual({
+      settledLive: false,
+      summary: { totalExposureUsd: 4.65, positionCount: 1, totalUnrealizedPnl: 0.25 }
+    });
+    expect(
+      resolveSidebarPredictionsStrip(partialPred, 'acct-1', MIDEN_NETWORK_NAME.TESTNET, getCloseOnly, {
+        requireSnapshots: true
+      })
+    ).toEqual({
+      settledLive: false,
+      summary: {
+        totalExposureUsd: 75.5,
+        positionCount: 1,
+        totalUnrealizedPnl: 10.5,
+        hasCostBasis: true,
+        closeOnly: false
+      }
+    });
+    expect(getCloseOnly).not.toHaveBeenCalled();
+
+    // Unsettled without warm strip falls back to live summary when requireSnapshots constraint holds.
+    delete window.sidebarWarmStrips;
+    expect(
+      resolveSidebarPerpsStrip(partialPerps, 'acct-1', MIDEN_NETWORK_NAME.TESTNET, { requireSnapshots: true })
+    ).toEqual({
+      settledLive: false,
+      summary: { totalExposureUsd: 540.25, positionCount: 1, totalUnrealizedPnl: 30.5 }
+    });
+    expect(
+      resolveSidebarPerpsStrip({ ...partialPerps, burnerSnapshots: {} }, 'acct-1', MIDEN_NETWORK_NAME.TESTNET, {
+        requireSnapshots: true
+      })
+    ).toEqual({ settledLive: false, summary: null });
+
+    // Settled with zero exposure ignores any warm strip and returns null.
+    window.sidebarWarmStrips = {
+      accountId: 'acct-1',
+      networkName: MIDEN_NETWORK_NAME.TESTNET,
+      strips: { perps: { totalExposureUsd: 4.65, positionCount: 1, totalUnrealizedPnl: 0.25 } }
+    };
+    expect(
+      resolveSidebarPerpsStrip(
+        { loaded: true, exposureChecking: false, hasAnyExposure: false, totalExposureUsd: 0, burners: [], burnerSnapshots: {} },
+        'acct-1',
+        MIDEN_NETWORK_NAME.TESTNET
+      )
+    ).toEqual({ settledLive: true, summary: null });
+
+    // Settled live exposure invokes closeOnly and summarizes live snapshots.
+    expect(
+      resolveSidebarPredictionsStrip(
+        { ...partialPred, exposureChecking: false },
+        'acct-1',
+        MIDEN_NETWORK_NAME.TESTNET,
+        getCloseOnly,
+        { requireSnapshots: true }
+      )
+    ).toEqual({
+      settledLive: true,
+      summary: {
+        totalExposureUsd: 120,
+        positionCount: 1,
+        totalUnrealizedPnl: 10,
+        hasCostBasis: true,
+        closeOnly: true
+      }
+    });
+    expect(getCloseOnly).toHaveBeenCalledTimes(1);
   });
 });
