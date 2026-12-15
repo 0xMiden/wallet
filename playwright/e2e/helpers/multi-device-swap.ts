@@ -777,8 +777,8 @@ export interface PeerPaybackWatchReport {
  * The Pending list is on screen and has finished its fetch, so a missing card is a real read. The header renders
  * before the list's data arrives, so a loading list is no sample.
  */
-export function pendingListRendered(view: { url: string; viewButtons: number; loadingBars: number }): boolean {
-  return view.url.includes('filter=pending') && view.viewButtons > 0 && view.loadingBars === 0;
+export function pendingListRendered(view: { url: string; headerControls: number; loadingBars: number }): boolean {
+  return view.url.includes('filter=pending') && view.headerControls > 0 && view.loadingBars === 0;
 }
 
 /**
@@ -848,7 +848,7 @@ export class PeerPaybackWatch {
     const activity = page.getByTestId('activity-page');
     const listLive = pendingListRendered({
       url: page.url(),
-      viewButtons: await activity.getByTestId('activity-view-button').count(),
+      headerControls: await activity.getByRole('radiogroup').count(),
       loadingBars: await activity.locator(PENDING_LOADING_BAR).count()
     });
     const nowSeconds = Math.floor(Date.now() / 1000);

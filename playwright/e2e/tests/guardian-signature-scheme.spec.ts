@@ -61,7 +61,9 @@ async function openCryptography(page: Page) {
 
 async function openPicker(page: Page) {
   await page.getByRole('button', { name: /Switch signature scheme/ }).click();
-  await expect(page.getByRole('heading', { name: 'Switch signature scheme', exact: true })).toBeVisible();
+  const picker = page.getByTestId('signature-scheme-picker');
+  await expect(picker).toBeVisible();
+  await expect(picker.getByRole('heading', { name: 'Signature scheme', exact: true })).toBeVisible();
 }
 
 async function readRecoveryPhrase(popup: Page) {

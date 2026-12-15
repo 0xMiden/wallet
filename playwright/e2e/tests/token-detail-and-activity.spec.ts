@@ -122,7 +122,8 @@ test.describe('Token Detail and Activity Navigation', () => {
       await walletA.navigateTo(`/token-detail/${tokenId!}`);
       await walletA.page.getByTestId('token-detail-see-all').click();
       await expect(walletA.page).toHaveURL(/#\/history/);
-      await expect(walletA.page.getByTestId('activity-groups')).toBeVisible();
+      await expect(walletA.page.getByTestId('activity-page')).toBeVisible();
+      await expect(walletA.page.getByTestId('history')).toBeVisible();
     });
   });
 });

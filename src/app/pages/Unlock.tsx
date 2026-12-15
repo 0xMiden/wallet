@@ -676,7 +676,7 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
             </h1>
           </div>
 
-          <form className="w-full max-w-92.5 flex flex-col gap-5 mt-8" onSubmit={onPasswordSubmit}>
+          <form className="w-full max-w-92.5 flex flex-col mt-8" onSubmit={onPasswordSubmit}>
             <TextField
               id="unlock-password"
               enterKeyHint="go"
@@ -703,7 +703,7 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
             <p
               data-testid="unlock-error"
               aria-live="polite"
-              className="-mt-3 min-h-0 text-caption text-negative-ink empty:hidden"
+              className="my-1 min-h-4 text-caption leading-4 text-negative-ink"
             >
               {passwordSubtitle}
             </p>
