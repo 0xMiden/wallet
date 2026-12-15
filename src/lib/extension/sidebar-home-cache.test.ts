@@ -481,3 +481,120 @@ it('disconnects publisher ports on revocation, scope mismatch, null scope, messa
   await noScope.ready;
   expect(noScope.disconnect).toHaveBeenCalledTimes(1);
 });
+
+it('evicts dead readers on postMessage throw and isolates sw.js and sidebar-cache-start.js port failures', async () => {
+  const setupDirect = setup();
+  await setupDirect.port(`${origin}/sidepanel.html`).send(model);
+  let resolveDirect!: (allowed: boolean) => void;
+  setupDirect.canRead.mockReturnValueOnce(new Promise<boolean>(resolve => (resolveDirect = resolve)));
+  const readerConnect = setupDirect.port(`${origin}/sidepanel.html`, undefined, 'sidebar-home-read');
+  readerConnect.postMessage.mockImplementationOnce(() => {
+    throw new Error('port closed');
+  });
+  resolveDirect(true);
+  await expect(readerConnect.ready).resolves.toBeUndefined();
+  expect(readerConnect.disconnect).toHaveBeenCalledTimes(1);
+  readerConnect.postMessage.mockClear();
+  setupDirect.invalidate(false);
+  expect(readerConnect.postMessage).not.toHaveBeenCalled();
+
+  const invalidationReader = setupDirect.port(`${origin}/sidepanel.html`, undefined, 'sidebar-home-read');
+  await invalidationReader.ready;
+  invalidationReader.postMessage.mockClear();
+  invalidationReader.postMessage.mockImplementationOnce(() => {
+    throw new Error('reader closed');
+  });
+  setupDirect.invalidate(false);
+  expect(invalidationReader.disconnect).toHaveBeenCalledTimes(1);
+  invalidationReader.postMessage.mockClear();
+  setupDirect.invalidate(false);
+  expect(invalidationReader.postMessage).not.toHaveBeenCalled();
+  setupDirect.restore();
+
+  const wrapper = readFileSync(resolve(__dirname, '../../../public/sw.js'), 'utf8');
+  const prefix = wrapper.slice(0, wrapper.indexOf('// Load the Vite-built background bundle'));
+  let connect!: (port: chrome.runtime.Port) => void;
+  const selfObj: { addEventListener: jest.Mock; __midenSidebarHomeConnect?: (port: chrome.runtime.Port) => unknown } = {
+    addEventListener: jest.fn()
+  };
+  runInNewContext(prefix, {
+    self: selfObj,
+    chrome: {
+      runtime: {
+        id: 'wallet',
+        getURL: (path: string) => `${origin}/${path}`,
+        onConnect: { addListener: (listener: typeof connect) => (connect = listener) },
+        onInstalled: { addListener: jest.fn() },
+        onMessage: { addListener: jest.fn() }
+      }
+    }
+  });
+
+  const coldReaderDisconnect = jest.fn();
+  expect(() =>
+    connect({
+      name: 'sidebar-home-read',
+      sender: { id: 'wallet', url: `${origin}/sidepanel.html` },
+      postMessage: () => {
+        throw new Error('cold reader closed');
+      },
+      disconnect: coldReaderDisconnect
+    } as unknown as chrome.runtime.Port)
+  ).not.toThrow();
+  expect(coldReaderDisconnect).toHaveBeenCalledTimes(1);
+
+  selfObj.__midenSidebarHomeConnect = () => {
+    throw new Error('sync connect error');
+  };
+  expect(() =>
+    connect({
+      name: 'sidebar-home-read',
+      sender: { id: 'wallet', url: `${origin}/sidepanel.html` }
+    } as unknown as chrome.runtime.Port)
+  ).not.toThrow();
+
+  selfObj.__midenSidebarHomeConnect = () => Promise.reject(new Error('async connect error'));
+  const rejected = jest.fn();
+  process.once('unhandledRejection', rejected);
+  try {
+    connect({
+      name: 'sidebar-home-read',
+      sender: { id: 'wallet', url: `${origin}/sidepanel.html` }
+    } as unknown as chrome.runtime.Port);
+    await Promise.resolve();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(rejected).not.toHaveBeenCalled();
+  } finally {
+    process.removeListener('unhandledRejection', rejected);
+  }
+
+  const startup = readFileSync(resolve(__dirname, '../../../public/sidebar-cache-start.js'), 'utf8');
+  let scheduledTimeout!: () => void;
+  const startPort = {
+    disconnect: jest.fn(() => {
+      throw new Error('already closed');
+    }),
+    onDisconnect: { addListener: jest.fn() },
+    onMessage: { addListener: jest.fn() }
+  };
+  const browserWindow: {
+    chrome: { runtime: object };
+    setTimeout: (fn: () => void) => number;
+    sidebarHomeRequest?: Promise<{ model: unknown }>;
+  } = {
+    chrome: { runtime: { id: 'wallet', connect: () => startPort } },
+    setTimeout: fn => {
+      scheduledTimeout = fn;
+      return 1;
+    }
+  };
+  runInNewContext(startup, {
+    window: browserWindow,
+    chrome: browserWindow.chrome,
+    document: { documentElement: { hasAttribute: () => false } },
+    location: { pathname: '/sidepanel.html', hash: '' },
+    clearTimeout: jest.fn()
+  });
+  expect(() => scheduledTimeout()).not.toThrow();
+  await expect(browserWindow.sidebarHomeRequest).resolves.toMatchObject({ model: null });
+});

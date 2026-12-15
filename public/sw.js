@@ -41,21 +41,32 @@ chrome.runtime.onConnect.addListener(function (port) {
     });
   }
   if (port.name !== 'sidebar-home-read' && port.name !== 'sidebar-home') return;
+  function disconnectPort() {
+    try {
+      port.disconnect?.();
+    } catch {
+      // Ignore already-closed ports.
+    }
+  }
   if (typeof self.__midenSidebarHomeConnect === 'function') {
-    self.__midenSidebarHomeConnect(port);
+    try {
+      Promise.resolve(self.__midenSidebarHomeConnect(port)).catch(function () {});
+    } catch {
+      // Ignore closed-port errors from synchronous connect handlers.
+    }
   } else if (
     chrome.runtime.id &&
     port.sender?.id === chrome.runtime.id &&
     port.sender.url?.split(/[?#]/, 1)[0] === chrome.runtime.getURL('sidepanel.html')
   ) {
     if (port.name === 'sidebar-home-read') {
-      port.postMessage(null);
-    } else {
       try {
-        port.disconnect?.();
+        port.postMessage(null);
       } catch {
-        // Ignore already-closed publisher ports.
+        disconnectPort();
       }
+    } else {
+      disconnectPort();
     }
   }
 });

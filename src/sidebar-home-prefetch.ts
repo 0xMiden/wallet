@@ -9,12 +9,20 @@ interface PaintLifecycle {
   markFinished: () => void;
 }
 
+function disconnectPort(port: chrome.runtime.Port) {
+  try {
+    port.disconnect?.();
+  } catch {
+    // Ignore already-closed ports.
+  }
+}
+
 function paintCachedHome(root: HTMLElement, model: SidebarHomeModel, port: chrome.runtime.Port, life: PaintLifecycle) {
   // A settled render owns the screen if it won the race against the cache.
   if (root.childElementCount) {
     life.markFinished();
     life.cleanupListeners();
-    port.disconnect();
+    disconnectPort(port);
     return;
   }
 
@@ -22,7 +30,7 @@ function paintCachedHome(root: HTMLElement, model: SidebarHomeModel, port: chrom
   if (!visual) {
     life.markFinished();
     life.cleanupListeners();
-    port.disconnect();
+    disconnectPort(port);
     return;
   }
 
@@ -56,7 +64,7 @@ function paintCachedHome(root: HTMLElement, model: SidebarHomeModel, port: chrom
       page.remove();
       root.hidden = false;
     }
-    port.disconnect();
+    disconnectPort(port);
   };
   life.bindRemove(remove);
 
@@ -148,10 +156,13 @@ async function prefetchHome() {
   const model = readSidebarHomeModel(response.model);
   markSidebarStartup(model ? 'home-cache-hit' : 'home-cache-miss');
   const { hash } = window.location;
-  if (finished || !root || !model || (hash && hash !== '#/')) {
+  const abort = () => {
     finished = true;
     cleanupListeners();
-    response.port.disconnect();
+    disconnectPort(response.port);
+  };
+  if (finished || !root || !model || (hash && hash !== '#/')) {
+    abort();
     return;
   }
   try {
@@ -166,9 +177,7 @@ async function prefetchHome() {
       }
     });
   } catch (error) {
-    finished = true;
-    cleanupListeners();
-    response.port.disconnect();
+    abort();
     throw error;
   }
 }

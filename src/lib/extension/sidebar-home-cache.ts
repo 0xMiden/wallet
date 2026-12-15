@@ -183,6 +183,15 @@ export function registerSidebarHomeCache(
     }
   };
 
+  const sendReaderMessage = (port: chrome.runtime.Port, payload: SidebarHomeModel | null) => {
+    try {
+      port.postMessage(payload);
+    } catch {
+      readers.delete(port);
+      disconnectPort(port);
+    }
+  };
+
   subscribeState((revokePublishers = true) => {
     generation++;
     cached = null;
@@ -201,11 +210,7 @@ export function registerSidebarHomeCache(
       }
     }
     for (const port of readers) {
-      try {
-        port.postMessage(null);
-      } catch {
-        readers.delete(port);
-      }
+      sendReaderMessage(port, null);
     }
   });
 
@@ -236,7 +241,7 @@ export function registerSidebarHomeCache(
         snapshot?.visibilityKey === cached?.visibilityKey &&
         sameScope(connectedScope, scope) &&
         sameScope(cached?.scope, scope);
-      port.postMessage(matches && cached ? { ...cached.model, networkName: scope?.networkName } : null);
+      sendReaderMessage(port, matches && cached ? { ...cached.model, networkName: scope?.networkName } : null);
       return;
     }
 
