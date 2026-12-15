@@ -485,7 +485,7 @@ describe('getMidenClient singleton', () => {
       expect(newer).toHaveBeenCalledTimes(1);
       expect(older).not.toHaveBeenCalled();
       uninstallRealmKeystore({ getKey: newerGetKey, insertKey: newer });
-      await expect(getKeyCallback(publicKey)).rejects.toThrow('no getKey callback installed');
+      await expect(getKeyCallback(publicKey)).resolves.toBeNull();
       await expect(insertKeyCallback(publicKey, signingInputs)).rejects.toThrow('no insertKey callback installed');
     });
   });
@@ -663,12 +663,12 @@ describe('getMidenClient singleton', () => {
     });
   });
 
-  it('routes getKey only while a realm callback is installed', async () => {
+  it('returns null for getKey when no realm callback is installed and routes when installed', async () => {
     await withKeystoreClient(async ({ getMidenClient, installRealmKeystore }, create) => {
       installRealmKeystore({ sign: async () => new Uint8Array(), insertKey: async () => {} });
       await getMidenClient();
       const { getKeyCallback } = create.mock.calls[0]![0];
-      await expect(getKeyCallback(publicKey)).rejects.toThrow('no getKey callback installed');
+      await expect(getKeyCallback(publicKey)).resolves.toBeNull();
       const getKey = jest.fn(async () => new Uint8Array([1]));
       installRealmKeystore({ getKey });
       await expect(getKeyCallback(publicKey)).resolves.toEqual(new Uint8Array([1]));
@@ -693,6 +693,9 @@ describe('getMidenClient singleton', () => {
       expect(older).not.toHaveBeenCalled();
       expect(newer).not.toHaveBeenCalled();
       await expect(liveGetKey(publicKey)).resolves.toEqual(new Uint8Array([2]));
+      installRealmKeystore({ getKey: null });
+      await expect(staleGetKey(publicKey)).rejects.toMatchObject({ name: 'WasmClientPoisonedError' });
+      await expect(liveGetKey(publicKey)).resolves.toBeNull();
     });
   });
 
