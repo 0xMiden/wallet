@@ -2,6 +2,8 @@
 
 import { act, renderHook, waitFor } from '@testing-library/react';
 
+import { useWalletStore } from 'lib/store';
+
 const mockUpdateSettings = jest.fn();
 const mockUseSettings = jest.fn();
 const mockUseAllAccounts = jest.fn();
@@ -21,6 +23,11 @@ beforeEach(() => {
   mockUpdateSettings.mockReset();
   mockUseSettings.mockReset();
   mockUseAllAccounts.mockReset();
+  useWalletStore.setState({ settings: null, accounts: [] });
+});
+
+afterEach(() => {
+  useWalletStore.setState({ settings: null, accounts: [] });
 });
 
 describe('useFilteredContacts', () => {
@@ -44,32 +51,32 @@ describe('useFilteredContacts', () => {
   });
 
   it('strips contact addresses that collide with account addresses', () => {
-    mockUseSettings.mockReturnValue({
-      contacts: [
-        { name: 'Alice', address: 'addr-a' },
-        { name: 'Self', address: 'acc-1' }
-      ]
-    });
-    mockUseAllAccounts.mockReturnValue([{ publicKey: 'acc-1', name: 'Account 1', isPublic: true }]);
+    const initialContacts = [
+      { name: 'Alice', address: 'addr-a' },
+      { name: 'Self', address: 'acc-1' }
+    ];
+    const accounts = [{ publicKey: 'acc-1', name: 'Account 1', isPublic: true }];
+    useWalletStore.setState({ settings: { contacts: initialContacts } as any, accounts: accounts as any });
+    mockUseSettings.mockReturnValue({ contacts: initialContacts });
+    mockUseAllAccounts.mockReturnValue(accounts);
     const { result } = renderHook(() => useFilteredContacts());
-    // Self should be stripped from allContacts because it collides with acc-1
     const selfMatches = result.current.allContacts.filter(c => c.address === 'acc-1');
     expect(selfMatches.length).toBe(1);
     expect(selfMatches[0]!.accountInWallet).toBe(true);
-    // updateSettings should have been called with the filtered contacts
-    expect(mockUpdateSettings).toHaveBeenCalled();
+    expect(mockUpdateSettings).toHaveBeenCalledWith({ contacts: [{ name: 'Alice', address: 'addr-a' }] });
   });
 
   it('strips bare, uniform-uppercase, and re-tagged Miden duplicates of owned accounts from contacts and allContacts', () => {
-    mockUseSettings.mockReturnValue({
-      contacts: [
-        { name: 'Bare', address: 'mtst1acc' },
-        { name: 'Upper', address: 'MTST1ACC' },
-        { name: 'Retagged', address: 'mtst1acc_other' },
-        { name: 'External', address: '0xext' }
-      ]
-    });
-    mockUseAllAccounts.mockReturnValue([{ publicKey: 'mtst1acc_qr7', name: 'Account 1', isPublic: true }]);
+    const initialContacts = [
+      { name: 'Bare', address: 'mtst1acc' },
+      { name: 'Upper', address: 'MTST1ACC' },
+      { name: 'Retagged', address: 'mtst1acc_other' },
+      { name: 'External', address: '0xext' }
+    ];
+    const accounts = [{ publicKey: 'mtst1acc_qr7', name: 'Account 1', isPublic: true }];
+    useWalletStore.setState({ settings: { contacts: initialContacts } as any, accounts: accounts as any });
+    mockUseSettings.mockReturnValue({ contacts: initialContacts });
+    mockUseAllAccounts.mockReturnValue(accounts);
     const { result } = renderHook(() => useFilteredContacts());
     expect(result.current.contacts).toEqual([{ name: 'External', address: '0xext' }]);
     expect(result.current.allContacts).toEqual([
@@ -99,8 +106,11 @@ describe('useFilteredContacts', () => {
     const readySpy = jest.spyOn(sdk.MidenClient, 'ready').mockImplementation(() => readyPromise);
     try {
       _resetCanonicalWalletAccountIdsForTest();
-      mockUseSettings.mockReturnValue({ contacts: [{ name: 'Owned Hex', address: ownedHex }] });
-      mockUseAllAccounts.mockReturnValue([{ publicKey: `${ownedBase}_qr7`, name: 'Account 1', isPublic: true }]);
+      const initialContacts = [{ name: 'Owned Hex', address: ownedHex }];
+      const accounts = [{ publicKey: `${ownedBase}_qr7`, name: 'Account 1', isPublic: true }];
+      useWalletStore.setState({ settings: { contacts: initialContacts } as any, accounts: accounts as any });
+      mockUseSettings.mockReturnValue({ contacts: initialContacts });
+      mockUseAllAccounts.mockReturnValue(accounts);
       const { result } = renderHook(() => useFilteredContacts());
       expect(result.current.contacts).toEqual([{ name: 'Owned Hex', address: ownedHex }]);
       await act(async () => {
@@ -117,8 +127,7 @@ describe('useFilteredContacts', () => {
     }
   });
 
-  it('reads live store contacts in effect without clobbering concurrent writes and handles rejected updateSettings', async () => {
-    const { useWalletStore } = require('lib/store');
+  it('reads live store contacts in effect without clobbering concurrent writes and skips self-heal when store.settings is null', async () => {
     const acc = { publicKey: 'acc-1', name: 'Account 1', isPublic: true };
     const concurrent = { name: 'Concurrent', address: 'addr-concurrent' };
     const staleAndSelf = [
@@ -128,20 +137,22 @@ describe('useFilteredContacts', () => {
     mockUpdateSettings.mockRejectedValueOnce(new Error('ipc failed'));
     mockUseSettings.mockReturnValue({ contacts: staleAndSelf });
     mockUseAllAccounts.mockReturnValue([acc]);
-    useWalletStore.setState({ settings: { contacts: [concurrent] }, accounts: [acc] });
-    try {
-      renderHook(() => useFilteredContacts());
-      await act(async () => undefined);
-      expect(mockUpdateSettings).not.toHaveBeenCalled();
 
-      const withSelf = [concurrent, { name: 'Self', address: 'acc-1' }];
-      useWalletStore.setState({ settings: { contacts: withSelf } });
-      mockUseSettings.mockReturnValue({ contacts: withSelf });
-      renderHook(() => useFilteredContacts());
-      await act(async () => undefined);
-      expect(mockUpdateSettings).toHaveBeenCalledWith({ contacts: [concurrent] });
-    } finally {
-      useWalletStore.setState({ settings: null, accounts: [] });
-    }
+    // When store.settings is unseeded (null), the self-heal effect skips writing instead of using render-time contacts.
+    renderHook(() => useFilteredContacts());
+    await act(async () => undefined);
+    expect(mockUpdateSettings).not.toHaveBeenCalled();
+
+    useWalletStore.setState({ settings: { contacts: [concurrent] } as any, accounts: [acc] as any });
+    renderHook(() => useFilteredContacts());
+    await act(async () => undefined);
+    expect(mockUpdateSettings).not.toHaveBeenCalled();
+
+    const withSelf = [concurrent, { name: 'Self', address: 'acc-1' }];
+    useWalletStore.setState({ settings: { contacts: withSelf } as any });
+    mockUseSettings.mockReturnValue({ contacts: withSelf });
+    renderHook(() => useFilteredContacts());
+    await act(async () => undefined);
+    expect(mockUpdateSettings).toHaveBeenCalledWith({ contacts: [concurrent] });
   });
 });

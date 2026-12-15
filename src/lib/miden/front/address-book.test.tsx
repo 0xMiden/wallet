@@ -2,6 +2,8 @@
 
 import { act, renderHook, waitFor } from '@testing-library/react';
 
+import { useWalletStore } from 'lib/store';
+
 const mockUpdateSettings = jest.fn();
 
 jest.mock('lib/miden/front', () => ({
@@ -19,17 +21,34 @@ jest.mock('lib/i18n', () => ({
 
 import { useContacts } from './address-book';
 
+function seedContactsStore(
+  contacts: Array<{ name: string; address: string; network?: string; addedAt?: number }>,
+  accounts: Array<{ publicKey: string; name: string; isPublic: boolean }> = []
+) {
+  useWalletStore.setState({ settings: { contacts } as any, accounts: accounts as any });
+}
+
 beforeEach(() => {
   mockUpdateSettings.mockReset();
+  mockUpdateSettings.mockImplementation(async (patch: { contacts?: any[] }) => {
+    const current = useWalletStore.getState().settings;
+    if (current && patch.contacts) {
+      useWalletStore.setState({ settings: { ...current, contacts: patch.contacts } });
+    }
+  });
   mockUseFilteredContacts.mockReset();
+  useWalletStore.setState({ settings: null, accounts: [] });
+});
+
+afterEach(() => {
+  useWalletStore.setState({ settings: null, accounts: [] });
 });
 
 describe('useContacts', () => {
   it('addContact appends a new contact when the address is unique', async () => {
-    mockUseFilteredContacts.mockReturnValue({
-      contacts: [{ name: 'Alice', address: 'addr-a' }],
-      allContacts: [{ name: 'Alice', address: 'addr-a' }]
-    });
+    const initial = [{ name: 'Alice', address: 'addr-a' }];
+    seedContactsStore(initial);
+    mockUseFilteredContacts.mockReturnValue({ contacts: initial, allContacts: initial });
     const { result } = renderHook(() => useContacts());
     await act(async () => {
       await result.current.addContact({ name: 'Bob', address: 'addr-b' } as any);
@@ -43,10 +62,8 @@ describe('useContacts', () => {
   });
 
   it('addContact rejects a duplicate whose letter case differs, and does not write', async () => {
-    // Both existing cases compare identically-cased strings, so they pass under plain `===` too.
-    // A checksummed `0x` address and its lowercase form are the same account, and this guard is
-    // the only duplicate check on the send-flow add-contact sheet.
     const stored = { name: 'Alice', address: '0xabcdef0123456789abcdef0123456789abcdef01' };
+    seedContactsStore([stored]);
     mockUseFilteredContacts.mockReturnValue({ contacts: [stored], allContacts: [stored] });
     const { result } = renderHook(() => useContacts());
 
@@ -59,26 +76,31 @@ describe('useContacts', () => {
   });
 
   it('addContact rejects when the address already exists', async () => {
-    mockUseFilteredContacts.mockReturnValue({
-      contacts: [{ name: 'Alice', address: 'addr-a' }],
-      allContacts: [{ name: 'Alice', address: 'addr-a' }]
-    });
+    const initial = [{ name: 'Alice', address: 'addr-a' }];
+    seedContactsStore(initial);
+    mockUseFilteredContacts.mockReturnValue({ contacts: initial, allContacts: initial });
     const { result } = renderHook(() => useContacts());
     await expect(result.current.addContact({ name: 'Alice2', address: 'addr-a' } as any)).rejects.toThrow();
     expect(mockUpdateSettings).not.toHaveBeenCalled();
   });
 
+  it('throws Settings not loaded instead of falling back to render refs when store.settings is null', async () => {
+    const stale = [{ name: 'Alice', address: 'addr-a' }];
+    mockUseFilteredContacts.mockReturnValue({ contacts: stale, allContacts: stale });
+    const { result } = renderHook(() => useContacts());
+    await expect(result.current.addContact({ name: 'Bob', address: 'addr-b' } as any)).rejects.toThrow(
+      'Settings not loaded'
+    );
+    expect(mockUpdateSettings).not.toHaveBeenCalled();
+  });
+
   it('removeContact filters by address', async () => {
-    mockUseFilteredContacts.mockReturnValue({
-      contacts: [
-        { name: 'A', address: 'a' },
-        { name: 'B', address: 'b' }
-      ],
-      allContacts: [
-        { name: 'A', address: 'a' },
-        { name: 'B', address: 'b' }
-      ]
-    });
+    const initial = [
+      { name: 'A', address: 'a' },
+      { name: 'B', address: 'b' }
+    ];
+    seedContactsStore(initial);
+    mockUseFilteredContacts.mockReturnValue({ contacts: initial, allContacts: initial });
     const { result } = renderHook(() => useContacts());
     await act(async () => {
       await result.current.removeContact('a');
@@ -89,13 +111,12 @@ describe('useContacts', () => {
   });
 
   it('updateContact renames one contact and keeps the rest of it', async () => {
-    mockUseFilteredContacts.mockReturnValue({
-      contacts: [
-        { name: 'A', address: 'a', addedAt: 1 },
-        { name: 'B', address: '0xb', network: 'sepolia' }
-      ],
-      allContacts: []
-    });
+    const initial = [
+      { name: 'A', address: 'a', addedAt: 1 },
+      { name: 'B', address: '0xb', network: 'sepolia' }
+    ];
+    seedContactsStore(initial);
+    mockUseFilteredContacts.mockReturnValue({ contacts: initial, allContacts: [] });
     const { result } = renderHook(() => useContacts());
     await act(async () => {
       await result.current.updateContact('0xb', { name: 'Bea', network: 'sepolia' });
@@ -122,6 +143,7 @@ describe('useContacts', () => {
     const owned = { name: 'Main', address: 'mtst1acc_qr7', accountInWallet: true };
     const sol = { name: 'Sol', address: '9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM' };
     const bad = { name: 'Bad', address: '_other' };
+    seedContactsStore([sol, bad], [{ publicKey: owned.address, name: owned.name, isPublic: true }]);
     mockUseFilteredContacts.mockReturnValue({
       contacts: [sol, bad],
       allContacts: [owned, sol, bad]
@@ -181,6 +203,7 @@ describe('useContacts', () => {
     const alias = 'mtst1apfjwvs5f8mey5f6a6s5llnhp533fe5q';
     const hex = '0x000000000000000000000000000001';
     const stored = { name: 'Alice', address: b32 };
+    seedContactsStore([stored]);
     await withWasmSpy({ [b32]: hex, [alias]: hex }, async ({ setReady, readySpy }) => {
       let resolveReady!: () => void;
       const readyPromise = new Promise<void>(r => {
@@ -204,12 +227,12 @@ describe('useContacts', () => {
     });
   });
 
-  it('reads latest contacts/allContacts after awaiting WASM readiness, strips owned aliases, trims addresses, and matches trimmed remove/update', async () => {
+  it('reads live store state across async waits, strips owned aliases, trims addresses, and survives rerender during rejected updateSettings', async () => {
     const alice = { name: 'Alice', address: 'addr-a' };
     const carol = { name: 'Carol', address: 'addr-c' };
     const ownedB32 = 'mtst1apfjwvs5f8mey5f6a6s5llnhp533fe5p_qr7';
     const ownedHex = '0x000000000000000000000000000001';
-    const ownedAccount = { name: 'Main', address: ownedB32, accountInWallet: true };
+    const ownedAcc = { publicKey: ownedB32, name: 'Main', isPublic: true };
     const staleAlias = { name: 'SelfHex', address: ownedHex };
     await withWasmSpy({ mtst1apfjwvs5f8mey5f6a6s5llnhp533fe5p: ownedHex }, async ({ setReady, readySpy }) => {
       let resolveReady!: () => void;
@@ -217,21 +240,15 @@ describe('useContacts', () => {
         resolveReady = r;
       });
       readySpy.mockImplementation(() => readyPromise);
-      mockUseFilteredContacts.mockReturnValue({
-        contacts: [alice, staleAlias],
-        allContacts: [alice, staleAlias, ownedAccount]
-      });
+      seedContactsStore([alice, staleAlias], [ownedAcc]);
+      mockUseFilteredContacts.mockReturnValue({ contacts: [alice], allContacts: [alice] });
       const { result, rerender } = renderHook(() => useContacts());
 
       let pendingAdd!: Promise<void>;
       act(() => {
         pendingAdd = result.current.addContact({ name: 'Bob', address: '  addr-b  ' } as any);
       });
-      mockUseFilteredContacts.mockReturnValue({
-        contacts: [alice, staleAlias, carol],
-        allContacts: [alice, staleAlias, carol, ownedAccount]
-      });
-      rerender();
+      seedContactsStore([alice, staleAlias, carol], [ownedAcc]);
       await act(async () => {
         setReady(true);
         resolveReady();
@@ -247,27 +264,20 @@ describe('useContacts', () => {
             resolveDup = r;
           })
       );
-      mockUseFilteredContacts.mockReturnValue({ contacts: [alice], allContacts: [alice, ownedAccount] });
-      rerender();
+      seedContactsStore([alice], [ownedAcc]);
       let dupAdd!: Promise<void>;
       act(() => {
         dupAdd = result.current.addContact({ name: 'Dave', address: 'addr-d' } as any);
       });
-      mockUseFilteredContacts.mockReturnValue({
-        contacts: [{ name: 'Dave', address: 'addr-d' }, alice],
-        allContacts: [{ name: 'Dave', address: 'addr-d' }, alice, ownedAccount]
-      });
-      rerender();
+      seedContactsStore([{ name: 'Dave', address: 'addr-d' }, alice], [ownedAcc]);
       resolveDup();
       await expect(dupAdd).rejects.toThrow('contactWithTheSameAddressAlreadyExists');
       expect(mockUpdateSettings).not.toHaveBeenCalled();
       readySpy.mockResolvedValue(undefined);
 
-      mockUseFilteredContacts.mockReturnValue({ contacts: [alice], allContacts: [alice] });
-      rerender();
+      seedContactsStore([alice]);
       const { updateContact: staleUpdate, removeContact: staleRemove } = result.current;
-      mockUseFilteredContacts.mockReturnValue({ contacts: [alice, carol], allContacts: [alice, carol] });
-      rerender();
+      seedContactsStore([alice, carol]);
       await act(async () => {
         await staleUpdate(' addr-a ', { name: 'Alice2' });
       });
@@ -277,9 +287,11 @@ describe('useContacts', () => {
       });
       expect(mockUpdateSettings).toHaveBeenLastCalledWith({ contacts: [{ name: 'Alice2', address: 'addr-a' }] });
 
+      // Rerender with stale hook props while updateSettings is pending and then rejects must not clobber store state.
       mockUpdateSettings.mockRejectedValueOnce(new Error('save failed'));
-      await expect(result.current.addContact({ name: 'Eve', address: 'addr-e' } as any)).rejects.toThrow('save failed');
-      mockUpdateSettings.mockResolvedValueOnce(undefined);
+      const failingAdd = result.current.addContact({ name: 'Eve', address: 'addr-e' } as any);
+      rerender();
+      await expect(failingAdd).rejects.toThrow('save failed');
       await act(async () => {
         await result.current.addContact({ name: 'Eve', address: 'addr-e' } as any);
       });
@@ -289,23 +301,6 @@ describe('useContacts', () => {
           { name: 'Alice2', address: 'addr-a' }
         ]
       });
-
-      const { useWalletStore } = require('lib/store');
-      const storeContact = { name: 'StoreOnly', address: 'addr-store' };
-      useWalletStore.setState({
-        settings: { contacts: [alice, storeContact] },
-        accounts: [{ publicKey: ownedB32, name: 'Main', isPublic: true }]
-      });
-      try {
-        await act(async () => {
-          await result.current.addContact({ name: 'Frank', address: 'addr-f' } as any);
-        });
-        expect(mockUpdateSettings).toHaveBeenLastCalledWith({
-          contacts: [{ name: 'Frank', address: 'addr-f' }, alice, storeContact]
-        });
-      } finally {
-        useWalletStore.setState({ settings: null, accounts: [] });
-      }
     });
   });
 });

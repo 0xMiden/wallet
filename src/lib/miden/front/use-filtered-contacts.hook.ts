@@ -31,17 +31,11 @@ export function useFilteredContacts() {
 
   useEffect(() => {
     const store = useWalletStore.getState();
-    if (store.settings) {
-      const liveContacts = store.settings.contacts ?? [];
-      const { filteredSettingContacts: liveFiltered } = filterWalletContacts(liveContacts, store.accounts);
-      if (liveFiltered.length !== liveContacts.length) {
-        void Promise.resolve(updateSettings({ contacts: liveFiltered })).catch(() => undefined);
-      }
-      return;
-    }
-
-    if (filteredSettingContacts.length !== settingContacts.length) {
-      void Promise.resolve(updateSettings({ contacts: filteredSettingContacts })).catch(() => undefined);
+    if (!store.settings) return;
+    const liveContacts = store.settings.contacts ?? [];
+    const { filteredSettingContacts: liveFiltered } = filterWalletContacts(liveContacts, store.accounts);
+    if (liveFiltered.length !== liveContacts.length) {
+      void Promise.resolve(updateSettings({ contacts: liveFiltered })).catch(() => undefined);
     }
   }, [filteredSettingContacts, settingContacts.length, updateSettings]);
 
