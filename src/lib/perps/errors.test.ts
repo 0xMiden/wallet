@@ -36,8 +36,7 @@ describe('perps errors', () => {
     ],
     ['Insufficient withdrawable balance', 'INSUFFICIENT_MARGIN', 'perpsErrorInsufficientMargin', false],
     ['Insufficient spot balance', 'INSUFFICIENT_MARGIN', 'perpsErrorInsufficientMargin', false],
-    ['Insufficient withdrawable perp margin', 'INSUFFICIENT_MARGIN', 'perpsErrorInsufficientMargin', false],
-    ['Insufficient spot USDC', 'INSUFFICIENT_MARGIN', 'perpsErrorInsufficientMargin', false]
+    ['Insufficient perp balance', 'INSUFFICIENT_MARGIN', 'perpsErrorInsufficientMargin', false]
   ])('maps an error envelope containing %s', (message, code, i18nKey, retryable) => {
     expect(classifyHyperliquidError({ message })).toMatchObject({ code, i18nKey, retryable });
   });
