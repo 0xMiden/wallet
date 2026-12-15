@@ -196,6 +196,7 @@
         </header>
 
         <div class="sheet-body">
+          <p id="tg-scope" class="tg-scope"></p>
           <p id="tg-source" class="tg-source"></p>
           <div id="tg-changed" class="tg-changed" hidden>
             <span id="tg-changed-text"></span>
@@ -207,13 +208,13 @@
               <h3 id="tg-list-title">Allowed contracts</h3>
               <span id="tg-count" class="sub"></span>
             </div>
-            <p id="tg-any" class="tg-any" hidden>Any contract is allowed now. Add a contract to allow only the list.</p>
+            <p id="tg-empty" class="tg-empty" hidden></p>
             <ol id="tg-rows" class="tg-rows"></ol>
             <p id="tg-list-error" class="field-error"></p>
             <button type="button" id="tg-add" class="button secondary">Add a contract</button>
           </section>
 
-          <section class="tg-deploy" aria-labelledby="tg-deploy-title">
+          <section id="tg-deploy" class="tg-deploy" aria-labelledby="tg-deploy-title">
             <h3 id="tg-deploy-title">Deploy config</h3>
             <p id="tg-deploy-text" class="sub"></p>
             <ul id="tg-deploy-list" class="tg-deploy-list"></ul>

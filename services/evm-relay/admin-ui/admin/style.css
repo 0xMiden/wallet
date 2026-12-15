@@ -1866,6 +1866,16 @@ button {
 /* Targets sheet                                                                                                    */
 /* ---------------------------------------------------------------------------------------------------------------- */
 
+/* What the list does on this chain, then where the list in effect comes from. */
+.tg-scope {
+  font-size: var(--t-sm);
+  color: var(--ink);
+}
+
+.tg-scope + .tg-source {
+  margin-top: 2px;
+}
+
 .tg-source {
   font-size: var(--t-sm);
   color: var(--ink-2);
@@ -1899,7 +1909,7 @@ button {
   font-variant-numeric: tabular-nums;
 }
 
-.tg-any {
+.tg-empty {
   padding: 12px 0;
   border-bottom: 1px solid var(--line);
   font-size: var(--t-sm);
@@ -1987,22 +1997,41 @@ button {
   color: var(--ink-2);
 }
 
-/* A row that the save removes keeps its place, so the operator sees it and can undo. */
-.tg-row[data-state='removed'] .tg-addr {
+/* A row that the save removes keeps its place, so the operator sees it and can undo. A stored address that no rule
+   names now has no effect, so it shows the same way. */
+.tg-row[data-state='removed'] .tg-addr,
+.tg-row[data-state='stale'] .tg-addr {
   color: var(--muted);
   text-decoration: line-through;
   text-decoration-color: var(--muted);
 }
 
-.tg-removed-text {
-  display: block;
+/* A contract of the call rules that is not allowed: the address is muted, not struck, because Turn on brings it back. */
+.tg-row[data-state='off'] .tg-addr,
+.tg-row[data-state='turned-off'] .tg-addr,
+.tg-row[data-state='off'] .tg-addr .link,
+.tg-row[data-state='turned-off'] .tg-addr .link {
+  color: var(--muted);
+}
+
+/* The state of a row with no label field. It has the height of the field, so a toggle does not move the rows. */
+.tg-note {
+  display: flex;
+  align-items: center;
+  min-height: 34px;
   font-size: var(--t-xs);
   color: var(--low);
 }
 
+.tg-note[data-tone='muted'] {
+  color: var(--muted);
+}
+
 /* A new or changed row has a mark at its left edge. */
 .tg-row[data-state='new'],
-.tg-row[data-state='relabelled'] {
+.tg-row[data-state='relabelled'],
+.tg-row[data-state='turned-on'],
+.tg-row[data-state='turned-off'] {
   box-shadow: inset 2px 0 0 var(--line-strong);
   padding-left: 10px;
 }
@@ -2041,6 +2070,13 @@ button {
 .tg-deploy-list .mono {
   font-size: var(--t-xs);
   color: var(--ink-2);
+}
+
+/* A rules chain has no Add button: the last row has a line already, so the deploy section needs no second line. */
+.tg-list:has(#tg-add[hidden]) + .tg-deploy {
+  margin-top: 20px;
+  padding-top: 0;
+  border-top: 0;
 }
 
 #tg-reset {
@@ -2214,7 +2250,9 @@ button {
   }
 
   .tg-row[data-state='new'],
-  .tg-row[data-state='relabelled'] {
+  .tg-row[data-state='relabelled'],
+  .tg-row[data-state='turned-on'],
+  .tg-row[data-state='turned-off'] {
     padding-left: 8px;
   }
 

@@ -17,6 +17,15 @@ const ID_RE = HASH_RE;
 class ShapeError extends Error {}
 
 /**
+ * The control of a Worker older than the call rules: its targets have no `rules`, and a null list meant "any
+ * contract". The page cannot show such a control correctly, so it shows that it could not read the control.
+ */
+class OldControlError extends ShapeError {}
+
+/** True after the console got the OldControlError message once: the overview comes again every few seconds. */
+let oldControlReported = false;
+
+/**
  * @param {boolean} condition
  * @param {string} path
  * @returns {asserts condition}
@@ -174,6 +183,7 @@ function target(value, path) {
 
 /**
  * The run-time controls of a chain (ChainControlView). Every field must be there: a broken answer raises an error.
+ * A control with no `rules` comes from a Worker older than the call rules: it raises OldControlError.
  * @param {unknown} value
  * @param {string} path
  */
@@ -181,28 +191,31 @@ export function readControl(value, path = 'control') {
   const control = object(value, path);
   check(typeof control.paused === 'boolean', `${path}.paused`);
   const targets = object(control.targets, `${path}.targets`);
+  if (!('rules' in targets) || targets.rules === undefined) throw new OldControlError(`${path}.targets.rules`);
+  check(typeof targets.rules === 'boolean', `${path}.targets.rules`);
   const source = oneOf(targets.source, SOURCES, `${path}.targets.source`);
-  const entries =
-    targets.list === null
-      ? null
-      : list(targets.list, `${path}.targets.list`).map((item, i) => {
-          const entry = object(item, `${path}.targets.list[${i}]`);
-          const label = entry.label === null ? null : text(entry.label, `${path}.targets.list[${i}].label`);
-          check(label === null || label.length > 0, `${path}.targets.list[${i}].label`);
-          return { address: target(entry.address, `${path}.targets.list[${i}].address`), label };
-        });
-  // Only the deploy config can allow any target, and the dashboard sets 1 to MAX_TARGETS targets.
-  check(entries !== null || source === 'deploy', `${path}.targets.list`);
-  const sizeOk = entries !== null && entries.length > 0 && entries.length <= MAX_TARGETS;
-  check(source !== 'dashboard' || sizeOk, `${path}.targets.list`);
-  const deploy =
-    targets.deploy === null
-      ? null
-      : list(targets.deploy, `${path}.targets.deploy`).map((item, i) => target(item, `${path}.targets.deploy[${i}]`));
+  const entries = list(targets.list, `${path}.targets.list`).map((item, i) => {
+    const entry = object(item, `${path}.targets.list[${i}]`);
+    const label = entry.label === null ? null : text(entry.label, `${path}.targets.list[${i}].label`);
+    check(label === null || label.length > 0, `${path}.targets.list[${i}].label`);
+    return { address: target(entry.address, `${path}.targets.list[${i}].address`), label };
+  });
+  const deploy = list(targets.deploy, `${path}.targets.deploy`).map((item, i) =>
+    target(item, `${path}.targets.deploy[${i}]`)
+  );
+  // The list in effect is empty only when the deploy config has no target. The dashboard sets 1 to MAX_TARGETS.
+  check(entries.length > 0 || deploy.length === 0, `${path}.targets.list`);
+  check(source !== 'dashboard' || (entries.length > 0 && entries.length <= MAX_TARGETS), `${path}.targets.list`);
   return {
     paused: control.paused === true,
     pausedChange: readChange(control.pausedChange, `${path}.pausedChange`),
-    targets: { source, list: entries, deploy, change: readChange(targets.change, `${path}.targets.change`) }
+    targets: {
+      source,
+      rules: targets.rules === true,
+      list: entries,
+      deploy,
+      change: readChange(targets.change, `${path}.targets.change`)
+    }
   };
 }
 
@@ -210,13 +223,24 @@ export function readControl(value, path = 'control') {
 
 /**
  * The control of an overview chain. A Worker without the field (an older version) gives none, and the page hides the
- * controls. Null: the Worker could not read the controls of the chain.
+ * controls. Null: the Worker could not read the controls of the chain, or the control comes from a Worker older than
+ * the call rules. The page then says that it could not read the controls.
  * @param {Record<string, unknown>} chain
  * @param {string} path
  */
 function readChainControl(chain, path) {
   if (!('control' in chain) || chain.control === undefined) return { control: null, controlAbsent: true };
-  return { control: chain.control === null ? null : readControl(chain.control, path), controlAbsent: false };
+  if (chain.control === null) return { control: null, controlAbsent: false };
+  try {
+    return { control: readControl(chain.control, path), controlAbsent: false };
+  } catch (error) {
+    if (!(error instanceof OldControlError)) throw error;
+    if (!oldControlReported) {
+      oldControlReported = true;
+      console.error(`The control of the Worker has no call rules field (${error.message}). Deploy the new Worker.`);
+    }
+    return { control: null, controlAbsent: false };
+  }
 }
 
 /** @param {unknown} value @param {string} path */

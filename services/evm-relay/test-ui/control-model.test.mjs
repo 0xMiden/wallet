@@ -10,6 +10,7 @@ import {
   mergeControl,
   outcomeUnknown,
   pausedText,
+  scopeText,
   sourceText,
   targetsLine,
   writeErrorText,
@@ -18,6 +19,11 @@ import {
 import { ApiError, SESSION_TEXT } from '../admin-ui/admin/errors.js';
 
 const A = `0x${'a1'.repeat(20)}`;
+const B = `0x${'b2'.repeat(20)}`;
+const C = `0x${'c3'.repeat(20)}`;
+const D = `0x${'d4'.repeat(20)}`;
+const E = `0x${'e5'.repeat(20)}`;
+const OLD = `0x${'0d'.repeat(20)}`;
 const NOW = 1_800_000_000_000;
 
 /** @returns {import('../admin-ui/admin/control-model.js').ChainControl} */
@@ -25,20 +31,41 @@ function control(overrides = {}) {
   return {
     paused: false,
     pausedChange: null,
-    targets: { source: 'deploy', list: [{ address: A, label: null }], deploy: [A], change: null },
+    targets: { source: 'deploy', rules: false, list: [{ address: A, label: null }], deploy: [A], change: null },
     ...overrides
   };
 }
 
-test('targetsLine: the count, "any", and "set here"', () => {
+const entry = (/** @type {string} */ address) => ({ address, label: null });
+
+test('targetsLine of a list chain: the count and "set here"', () => {
   assert.deepEqual(targetsLine(control().targets), { text: '1 contract allowed', setHere: false });
-  const entry = { address: A, label: null };
-  const many = { source: 'dashboard', list: [entry, entry, entry], deploy: null, change: null };
+  const many = { source: 'dashboard', rules: false, list: [entry(A), entry(B), entry(C)], deploy: [A], change: null };
   assert.deepEqual(targetsLine(many), { text: '3 contracts allowed', setHere: true });
-  assert.deepEqual(targetsLine({ source: 'deploy', list: null, deploy: null, change: null }), {
-    text: 'Any contract',
-    setHere: false
-  });
+  const none = { source: 'deploy', rules: false, list: [], deploy: [], change: null };
+  assert.deepEqual(targetsLine(none), { text: 'No call is relayed', setHere: false });
+});
+
+test('targetsLine of a rules chain: the part of the deploy contracts, and no rule', () => {
+  const deploy = [A, B, C, D, E];
+  const fromDeploy = { source: 'deploy', rules: true, list: deploy.map(entry), deploy, change: null };
+  assert.deepEqual(targetsLine(fromDeploy), { text: '5 contracts allowed', setHere: false });
+  // A stored address that no rule names now does not count.
+  const set = { ...fromDeploy, source: 'dashboard', list: [entry(A), entry(C), entry(E), entry(OLD)] };
+  assert.deepEqual(targetsLine(set), { text: '3 of 5 contracts allowed', setHere: true });
+  const noRule = { source: 'deploy', rules: true, list: [], deploy: [], change: null };
+  assert.deepEqual(targetsLine(noRule), { text: 'No call is relayed', setHere: false });
+  for (const targets of [fromDeploy, set, noRule]) assert.doesNotMatch(targetsLine(targets).text, /any/i);
+});
+
+test('scopeText says what the list does on the chain', () => {
+  const rules = { source: 'deploy', rules: true, list: [entry(A)], deploy: [A], change: null };
+  assert.equal(
+    scopeText(rules),
+    'A call must match a call rule of the deploy config and go to one of these contracts.'
+  );
+  assert.equal(scopeText(control().targets), 'This list takes the place of the allowed targets of the deploy config.');
+  assert.match(scopeText({ ...rules, list: [], deploy: [] }), /no call rule for this chain, so no call is relayed/);
 });
 
 test('the texts name the operator and the time', () => {
@@ -51,12 +78,14 @@ test('the texts name the operator and the time', () => {
   assert.equal(lastPauseText(control({ pausedChange: change }), NOW), 'Resumed by ops@miden.team, 4 min ago.');
   assert.match(lastPauseText(control(), NOW), /No operator changed/);
 
-  const set = { source: 'dashboard', list: [{ address: A, label: null }], deploy: null, change };
+  const set = { source: 'dashboard', rules: false, list: [entry(A)], deploy: [], change };
   assert.equal(sourceText(set, NOW), 'Set here by ops@miden.team, 4 min ago.');
   assert.equal(sourceText(control().targets, NOW), 'From the deploy config.');
-  assert.match(sourceText({ source: 'deploy', list: null, deploy: null, change: null }, NOW), /Any contract/);
   assert.equal(deployText(control().targets), 'The deploy config allows 1 contract.');
-  assert.equal(deployText(set), 'The deploy config allows any contract.');
+  assert.equal(deployText(set), 'The deploy config allows no contract.');
+  const rules = { ...set, rules: true, deploy: [A] };
+  assert.match(deployText(rules), /allows every contract of the call rules again and removes the labels/);
+  assert.match(deployText({ ...rules, deploy: [] }), /No call is relayed after it/);
 });
 
 test('mergeControl keeps the answer of a write over an older overview, for a short time only', () => {
@@ -74,7 +103,7 @@ test('mergeControl keeps the answer of a write over an older overview, for a sho
   assert.equal(merged?.paused, false);
   assert.equal(merged?.pausedChange?.operator, 'b@miden.team');
   const ownList = [{ address: A, label: 'x' }];
-  const ownTargets = { source: 'dashboard', list: ownList, deploy: [A], change: mine.pausedChange };
+  const ownTargets = { source: 'dashboard', rules: true, list: ownList, deploy: [A], change: mine.pausedChange };
   const both = mergeControl(later, { control: { ...mine, targets: ownTargets }, receivedAt: NOW }, NOW);
   assert.equal(both?.targets.source, 'dashboard');
 });

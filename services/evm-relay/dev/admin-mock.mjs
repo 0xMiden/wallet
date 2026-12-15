@@ -16,11 +16,17 @@
 //   control_slow        every pause and targets write answers after 6 s
 //   control_null        the unavailable chain (Optimism) has `control: null`: its controls could not be read
 //   control_absent      no chain has a `control` field, as from a Worker older than the controls
+//   control_old         the controls have no `targets.rules`, as from a Worker older than the call rules
 // A page load with a `mock` query resets the one-time switches, the rebalance state and the controls.
 //
-// The controls of the fixture: Arc is paused by an operator; Base has a list set on the dashboard, with labels;
-// Ethereum, Robinhood and Arbitrum One have the list of the deploy config; Polygon allows any contract; Optimism is
-// unavailable but its control answers (use `control_null` for the other case).
+// The controls of the fixture. Every chain but Polygon has call rules (`rules: true`):
+// - Ethereum, Optimism and Arbitrum One have the list of the deploy config. Optimism is unavailable but its control
+//   answers (use `control_null` for the other case).
+// - Base has a list set on the dashboard, with labels: 3 of its 5 contracts are allowed.
+// - Arc is paused by an operator, and its stored list holds an address that no rule names now.
+// - Robinhood has no call rule (an empty `deploy`), so it relays no call.
+// - Polygon has `allowedTargets` (`rules: false`): its list takes the place of that list and can hold any address.
+// On a rules chain the targets route refuses an address that no rule names, with the message of the Worker.
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize, sep } from 'node:path';
@@ -186,59 +192,81 @@ const MAX_TARGET_LABEL = 40;
 const TARGET_RE = /^0x[0-9a-f]{40}$/;
 const HIDDEN_CHAR = /[\p{Cc}\p{Cf}]/u;
 
-/** The `allowedTargets` of the deploy config of each chain. Null: any target. */
-const DEPLOY_TARGETS = {
-  1: ['0x5c7bcd6e7de5423a257d81b442095a1a6ced35c5', '0x9d39fc627a6d9d9f8c831c16995b209548cc3401'],
-  10: null,
-  137: null,
-  4663: ['0x2b2c52b1b63c4bfc7f1a310a1734641d8e34de62'],
-  5042: ['0x8b1d3c7a6e2f904d15c0b6e9a3d72f4c18e0a5b7'],
-  8453: ['0x09aea4b2242abc8bb4bb78d537a67a245a7bec64', '0x3154cf16ccdb4c6d922629664174b904d80f2c35'],
-  42161: ['0xe35e9842fceaca96570b734083f4a58e8f7c5f2a', '0x0b2c639c533813f4aa9d7837caf62653d097ff85']
+/** Fixture contract addresses: generic values, not the real deployments. */
+const AGGLAYER = '0x2a3dd3eb832af982ec71669e178424b10dca2ede';
+const CIRCLE = '0x28b5a0e9c621a5badaa536219b3a228c8168cf5d';
+const COMPACT = '0x00000000000000171ede64904551eedf3c6c9788';
+const SPOKE = '0x09aea4b2242abc8bb4bb78d537a67a245a7bec64';
+const PERMIT2 = '0x000000000022d473030f116ddee9f6b43ac78ba3';
+const USDC_MINTER = '0x1682ae6375c4e4a97e4b583bc394c861a46d8962';
+
+/**
+ * The deploy config of each chain. `rules`: the chain has call rules, and `deploy` is the distinct targets of its
+ * rules. Else `deploy` is its `allowedTargets`.
+ */
+const DEPLOY = {
+  1: { rules: true, deploy: [AGGLAYER, CIRCLE, COMPACT, SPOKE] },
+  10: { rules: true, deploy: [CIRCLE, COMPACT, SPOKE] },
+  137: {
+    rules: false,
+    deploy: ['0x5c7bcd6e7de5423a257d81b442095a1a6ced35c5', '0x9d39fc627a6d9d9f8c831c16995b209548cc3401']
+  },
+  4663: { rules: true, deploy: [] },
+  5042: { rules: true, deploy: [CIRCLE, COMPACT, USDC_MINTER] },
+  8453: { rules: true, deploy: [AGGLAYER, CIRCLE, COMPACT, SPOKE, PERMIT2] },
+  42161: { rules: true, deploy: [AGGLAYER, CIRCLE, COMPACT, SPOKE, PERMIT2, USDC_MINTER] }
 };
 
 function freshControls(now) {
   const controls = new Map();
-  for (const [key, deploy] of Object.entries(DEPLOY_TARGETS)) {
+  for (const [key, config] of Object.entries(DEPLOY)) {
     controls.set(Number(key), {
       paused: false,
       pausedChange: null,
       source: 'deploy',
       list: null,
       change: null,
-      deploy
+      rules: config.rules,
+      deploy: config.deploy
     });
   }
-  // Arc: paused by an operator 18 minutes ago.
+  // Arc: paused by an operator 18 minutes ago. Its list was set before a deploy removed the rule of an address.
   Object.assign(controls.get(5042), {
     paused: true,
-    pausedChange: { operator: 'operator-a@miden.team', at: now - 18 * 60_000 }
+    pausedChange: { operator: 'operator-a@miden.team', at: now - 18 * 60_000 },
+    source: 'dashboard',
+    list: [
+      { address: CIRCLE, label: 'Circle token messenger' },
+      { address: COMPACT, label: null },
+      { address: '0x3154cf16ccdb4c6d922629664174b904d80f2c35', label: 'Old bridge' }
+    ],
+    change: { operator: 'ops@miden.team', at: now - 9 * 86_400_000 }
   });
-  // Base: a list set on the dashboard 2 hours ago, with labels. It was resumed after a pause yesterday.
+  // Base: a list set on the dashboard 2 hours ago, with labels. Two contracts of the rules are off. It was resumed
+  // after a pause yesterday.
   Object.assign(controls.get(8453), {
     pausedChange: { operator: 'ops@miden.team', at: now - 26 * 3_600_000 },
     source: 'dashboard',
     list: [
-      { address: '0x09aea4b2242abc8bb4bb78d537a67a245a7bec64', label: 'Across SpokePool' },
-      { address: '0x3154cf16ccdb4c6d922629664174b904d80f2c35', label: 'Base bridge' },
-      { address: '0x1231deb6f5749ef6ce6943a275a1d3e7486f4eae', label: null }
+      { address: AGGLAYER, label: 'Agglayer bridge' },
+      { address: CIRCLE, label: 'Circle token messenger' },
+      { address: COMPACT, label: 'The Compact' }
     ],
     change: { operator: 'ops@miden.team', at: now - 2 * 3_600_000 }
   });
   return controls;
 }
 
-/** The ChainControlView of a chain. */
-function controlView(control) {
-  let list = control.list;
-  if (control.source === 'deploy') {
-    list = control.deploy === null ? null : control.deploy.map(address => ({ address, label: null }));
+/** The ChainControlView of a chain, as controlView of src/admin/routes/control.ts makes it. */
+function controlView(control, context = { mock: null }) {
+  const list = control.source === 'deploy' ? control.deploy.map(address => ({ address, label: null })) : control.list;
+  const { source, rules, deploy, change } = control;
+  const targets = { source, rules, list, deploy, change };
+  // A Worker older than the call rules: no `rules`, and a null list for "any contract".
+  if (context.mock === 'control_old') {
+    return { paused: control.paused, pausedChange: control.pausedChange, targets: { source, list, deploy, change } };
   }
-  return {
-    paused: control.paused,
-    pausedChange: control.pausedChange,
-    targets: { source: control.source, list, deploy: control.deploy, change: control.change }
-  };
+  return { paused: control.paused, pausedChange: control.pausedChange, targets };
 }
 
 const RELAY_GAS = 180_000n;
@@ -487,7 +515,7 @@ function settleJobs() {
 function controlField(chain, context) {
   if (context.mock === 'control_absent') return undefined;
   if (chain.unavailable && context.mock === 'control_null') return null;
-  return controlView(controls.get(chain.chainId));
+  return controlView(controls.get(chain.chainId), context);
 }
 
 function overview(context) {
@@ -737,7 +765,7 @@ async function pauseRoute(body, context) {
     control.paused = body.paused;
     control.pausedChange = { operator: OPERATOR, at: Date.now() };
   }
-  return { chainId: body.chainId, control: controlView(control) };
+  return { chainId: body.chainId, control: controlView(control, context) };
 }
 
 /** The checks of `targets` of the Worker: 1 to MAX_TARGETS distinct lowercase addresses, none zero, short labels. */
@@ -775,10 +803,19 @@ async function targetsRoute(body, context) {
   const control = await controlTarget(body, ['chainId', 'targets'], context);
   if (!('targets' in body)) throw apiError(400, 'invalid_request', 'targets is missing.');
   const list = readTargets(body.targets);
+  // On a chain with call rules the list can only narrow the rules (checkRuleTargets of the Worker).
+  if (list !== null && control.rules) {
+    list.forEach((entry, index) => {
+      if (!control.deploy.includes(entry.address)) {
+        const message = `targets.${index}.address must be a target of the call rules of the chain.`;
+        throw apiError(400, 'invalid_request', message);
+      }
+    });
+  }
   control.source = list === null ? 'deploy' : 'dashboard';
   control.list = list;
   control.change = { operator: OPERATOR, at: Date.now() };
-  return { chainId: body.chainId, control: controlView(control) };
+  return { chainId: body.chainId, control: controlView(control, context) };
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -907,5 +944,7 @@ const server = createServer(async (request, response) => {
 server.listen(PORT, HOST, () => {
   console.log(`Admin mock on http://${HOST}:${PORT}/admin/`);
   console.log('Switches: ?mock=quote_changed|busy|price_check_failed|unauthorized|refresh_fail|revert|slow');
-  console.log('Control switches: ?mock=control_fail|control_refuse|control_slow|control_null|control_absent');
+  console.log(
+    'Control switches: ?mock=control_fail|control_refuse|control_slow|control_null|control_absent|control_old'
+  );
 });

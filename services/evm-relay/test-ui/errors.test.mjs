@@ -129,7 +129,8 @@ const control = () => ({
   pausedChange: { operator: 'operator-a@miden.team', at: 1_800_000_000_000 },
   targets: {
     source: 'dashboard',
-    list: [{ address: TARGET.toUpperCase().replace('0X', '0x'), label: 'Across SpokePool' }],
+    rules: true,
+    list: [{ address: TARGET.toUpperCase().replace('0X', '0x'), label: 'Agglayer bridge' }],
     deploy: [TARGET],
     change: { operator: 'ops@miden.team', at: 1_799_000_000_000 }
   }
@@ -138,21 +139,30 @@ const control = () => ({
 test('readControl reads ChainControlView and refuses a broken one', () => {
   const read = readControl(control());
   assert.equal(read.paused, true);
-  assert.equal(read.targets.list?.[0].address, TARGET);
+  assert.equal(read.targets.rules, true);
+  assert.equal(read.targets.list[0].address, TARGET);
   assert.equal(read.targets.change?.operator, 'ops@miden.team');
-  const anyTargets = { source: 'deploy', list: null, deploy: null, change: null };
-  assert.equal(readControl({ paused: false, pausedChange: null, targets: anyTargets }).targets.list, null);
+  const listChain = { source: 'deploy', rules: false, list: [{ address: TARGET, label: null }], deploy: [TARGET] };
+  const listRead = readControl({ paused: false, pausedChange: null, targets: { ...listChain, change: null } });
+  assert.equal(listRead.targets.rules, false);
+  // A chain with no call rule: no target, and the list is empty.
+  const noRule = { source: 'deploy', rules: true, list: [], deploy: [], change: null };
+  assert.deepEqual(readControl({ paused: false, pausedChange: null, targets: noRule }).targets.list, []);
 
   const broken = [
     { ...control(), paused: 'yes' },
     { ...control(), pausedChange: { operator: 'x' } },
     { ...control(), targets: { ...control().targets, source: 'operator' } },
-    // Only the deploy config can allow any target.
+    { ...control(), targets: { ...control().targets, rules: 'yes' } },
+    { ...control(), targets: { ...control().targets, rules: null } },
+    // The list is never null: "any contract" is not a state of the new Worker.
     { ...control(), targets: { ...control().targets, list: null } },
     { ...control(), targets: { ...control().targets, list: [] } },
+    { ...control(), targets: { ...control().targets, source: 'deploy', list: [] } },
     { ...control(), targets: { ...control().targets, list: [{ address: '0x12', label: null }] } },
     { ...control(), targets: { ...control().targets, list: [{ address: TARGET, label: '' }] } },
     { ...control(), targets: { ...control().targets, list: [{ address: TARGET }] } },
+    { ...control(), targets: { ...control().targets, deploy: null } },
     { ...control(), targets: { ...control().targets, deploy: 'any' } },
     { ...control(), targets: undefined }
   ];
@@ -185,6 +195,32 @@ test('readOverview: a missing control hides the controls; a null control could n
   const broken = overview();
   broken.chains[1].control = { ...control(), paused: 1 };
   assert.throws(() => readOverview(broken));
+});
+
+test('readOverview: a control of a Worker older than the call rules could not be read; the page stays', () => {
+  const old = overview();
+  const { rules, ...oldTargets } = control().targets;
+  assert.equal(rules, true);
+  old.chains[1].control = { ...control(), targets: { ...oldTargets, list: null } };
+  old.chains[0].control = { ...control(), targets: oldTargets };
+  const errors = console.error;
+  /** @type {unknown[]} */
+  const logged = [];
+  console.error = (/** @type {unknown} */ text) => logged.push(text);
+  try {
+    const read = readOverview(old);
+    for (const chain of read.chains) {
+      assert.equal(chain.control, null);
+      assert.equal(chain.controlAbsent, false);
+    }
+    readOverview(old);
+  } finally {
+    console.error = errors;
+  }
+  // The console gets the message one time only, also after a second read.
+  assert.equal(logged.length, 1);
+  // The answer of a write of an older Worker is a shape error: the page cannot tell what the Worker did.
+  assert.throws(() => readControlResponse({ chainId: 8453, control: old.chains[0].control }));
 });
 
 test('readTransactions and readQuote check every field', () => {

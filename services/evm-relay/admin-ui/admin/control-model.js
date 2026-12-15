@@ -2,6 +2,7 @@
 // load this file. The shapes are ChainControlView and ControlChange of src/admin/contract.ts.
 import { ApiError, errorText, isSessionError } from './errors.js';
 import { relativeTime } from './format.js';
+import { effectiveList } from './targets-model.js';
 
 /** How long an isolate of the Worker keeps the control of a chain before it reads it again. CONTROL_CACHE_MS. */
 export const CONTROL_CACHE_MS = 10_000;
@@ -21,14 +22,38 @@ function plural(count, one, many) {
 }
 
 /**
- * The compact line of the chain block: what the targets allow, and whether an operator set the list here.
+ * The compact line of the chain block: what the targets allow, and whether an operator set the list here. On a rules
+ * chain with a list set here, the line gives the part of the deploy contracts that stay allowed: `3 of 5`.
  * @param {TargetsView} targets
  * @returns {{ text: string, setHere: boolean }}
  */
 export function targetsLine(targets) {
   const setHere = targets.source === 'dashboard';
-  if (targets.list === null) return { text: 'Any contract', setHere };
-  return { text: `${plural(targets.list.length, 'contract', 'contracts')} allowed`, setHere };
+  const allowed = effectiveList(targets).length;
+  switch (true) {
+    case targets.rules && targets.deploy.length === 0:
+    case !targets.rules && allowed === 0:
+      return { text: 'No call is relayed', setHere };
+    case targets.rules && setHere:
+      return { text: `${allowed} of ${plural(targets.deploy.length, 'contract', 'contracts')} allowed`, setHere };
+    default:
+      return { text: `${plural(allowed, 'contract', 'contracts')} allowed`, setHere };
+  }
+}
+
+/**
+ * The line at the top of the targets sheet: what the list does on this chain.
+ * @param {TargetsView} targets
+ */
+export function scopeText(targets) {
+  switch (true) {
+    case targets.rules && targets.deploy.length === 0:
+      return 'The deploy config has no call rule for this chain, so no call is relayed.';
+    case targets.rules:
+      return 'A call must match a call rule of the deploy config and go to one of these contracts.';
+    default:
+      return 'This list takes the place of the allowed targets of the deploy config.';
+  }
 }
 
 /**
@@ -69,7 +94,6 @@ export function sourceText(targets, now) {
   if (targets.source === 'dashboard') {
     return targets.change === null ? 'Set here.' : `Set here by ${changeText(targets.change, now)}.`;
   }
-  if (targets.list === null) return 'Any contract is allowed. This comes from the deploy config.';
   return 'From the deploy config.';
 }
 
@@ -78,7 +102,11 @@ export function sourceText(targets, now) {
  * @param {TargetsView} targets
  */
 export function deployText(targets) {
-  if (targets.deploy === null) return 'The deploy config allows any contract.';
+  if (targets.rules) {
+    if (targets.deploy.length === 0) return 'A reset removes the list set here. No call is relayed after it.';
+    return 'A reset allows every contract of the call rules again and removes the labels set here.';
+  }
+  if (targets.deploy.length === 0) return 'The deploy config allows no contract.';
   return `The deploy config allows ${plural(targets.deploy.length, 'contract', 'contracts')}.`;
 }
 
