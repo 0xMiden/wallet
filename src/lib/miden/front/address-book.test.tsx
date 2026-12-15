@@ -376,4 +376,92 @@ describe('useContacts', () => {
       });
     });
   });
+
+  it('serializes concurrent contact writes so rejected optimistic updates neither persist nor taint rollback', async () => {
+    const alice = { name: 'Alice', address: 'addr-a' };
+    const bob = { name: 'Bob', address: 'addr-b' };
+    const carol = { name: 'Carol', address: 'addr-c' };
+    const dave = { name: 'Dave', address: 'addr-d' };
+
+    const queue: Array<() => Promise<void>> = [];
+    mockUpdateSettings.mockImplementation(async (patch: { contacts?: any[] }) => {
+      const prev = useWalletStore.getState().settings;
+      const optimistic = prev ? { ...prev, ...patch } : (patch as any);
+      useWalletStore.setState({ settings: optimistic });
+      try {
+        const next = queue.shift();
+        if (next) await next();
+      } catch (err) {
+        const current = useWalletStore.getState().settings;
+        if (current && prev && current.contacts === optimistic.contacts) {
+          useWalletStore.setState({ settings: { ...current, contacts: prev.contacts } as any });
+        }
+        throw err;
+      }
+    });
+
+    seedContactsStore([alice, carol]);
+    mockUseFilteredContacts.mockReturnValue({ contacts: [alice, carol], allContacts: [alice, carol] });
+    const { result } = renderHook(() => useContacts());
+
+    let rejectFirst: ((err: Error) => void) | undefined;
+    queue.push(
+      () =>
+        new Promise<void>((_, rej) => {
+          rejectFirst = rej;
+        }),
+      () => Promise.resolve()
+    );
+
+    let firstAdd!: Promise<void>;
+    let concurrentRemove!: Promise<void>;
+    act(() => {
+      firstAdd = result.current.addContact(bob as any);
+      concurrentRemove = result.current.removeContact('addr-c');
+    });
+
+    await waitFor(() => expect(rejectFirst).toBeDefined());
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      rejectFirst!(new Error('first failed'));
+      await expect(firstAdd).rejects.toThrow('first failed');
+      await concurrentRemove;
+    });
+    expect(useWalletStore.getState().settings?.contacts).toEqual([alice]);
+
+    // When two overlapping writes both reject, store state must roll back cleanly to the original list.
+    mockUpdateSettings.mockClear();
+    seedContactsStore([alice]);
+    let rejectAdd1: ((err: Error) => void) | undefined;
+    let rejectAdd2: ((err: Error) => void) | undefined;
+    queue.push(
+      () =>
+        new Promise<void>((_, rej) => {
+          rejectAdd1 = rej;
+        }),
+      () =>
+        new Promise<void>((_, rej) => {
+          rejectAdd2 = rej;
+        })
+    );
+
+    let failed1!: Promise<void>;
+    let failed2!: Promise<void>;
+    act(() => {
+      failed1 = result.current.addContact(bob as any);
+      failed2 = result.current.addContact(dave as any);
+    });
+    await waitFor(() => expect(rejectAdd1).toBeDefined());
+    await act(async () => {
+      rejectAdd1!(new Error('fail-1'));
+      await expect(failed1).rejects.toThrow('fail-1');
+    });
+    await waitFor(() => expect(rejectAdd2).toBeDefined());
+    await act(async () => {
+      rejectAdd2!(new Error('fail-2'));
+      await expect(failed2).rejects.toThrow('fail-2');
+    });
+    expect(useWalletStore.getState().settings?.contacts).toEqual([alice]);
+  });
 });

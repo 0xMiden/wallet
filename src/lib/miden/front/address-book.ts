@@ -7,6 +7,7 @@ import { ensureSdkWasmReady } from 'lib/miden-chain/constants';
 import { WalletContact } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
 
+import { serializeContactMutation } from './contact-mutation-queue';
 import { useFilteredContacts } from './use-filtered-contacts.hook';
 import { useSdkWasmReady } from './use-sdk-wasm-ready';
 
@@ -31,17 +32,18 @@ export function useContacts() {
   }, []);
 
   const addContact = useCallback(
-    async (cToAdd: WalletContact) => {
-      await Promise.resolve(ensureSdkWasmReady?.()).catch(() => undefined);
-      const { contacts: freshContacts, allContacts: freshAllContacts } = readFreshContacts();
-      const trimmedAddress = cToAdd.address.trim();
-      const candidate = trimmedAddress === cToAdd.address ? cToAdd : { ...cToAdd, address: trimmedAddress };
-      const isDuplicate = freshAllContacts.some(matchContactAddress(trimmedAddress, c => c.address));
-      if (isDuplicate) {
-        throw new Error(getMessage('contactWithTheSameAddressAlreadyExists'));
-      }
-      await updateSettings({ contacts: [candidate, ...freshContacts] });
-    },
+    (cToAdd: WalletContact) =>
+      serializeContactMutation(async () => {
+        await Promise.resolve(ensureSdkWasmReady?.()).catch(() => undefined);
+        const { contacts: freshContacts, allContacts: freshAllContacts } = readFreshContacts();
+        const trimmedAddress = cToAdd.address.trim();
+        const candidate = trimmedAddress === cToAdd.address ? cToAdd : { ...cToAdd, address: trimmedAddress };
+        const isDuplicate = freshAllContacts.some(matchContactAddress(trimmedAddress, c => c.address));
+        if (isDuplicate) {
+          throw new Error(getMessage('contactWithTheSameAddressAlreadyExists'));
+        }
+        await updateSettings({ contacts: [candidate, ...freshContacts] });
+      }),
     [readFreshContacts, updateSettings]
   );
 
@@ -49,12 +51,13 @@ export function useContacts() {
     async (
       address: string,
       transform: (contacts: WalletContact[], isMatch: (contact: WalletContact) => boolean) => WalletContact[]
-    ) => {
-      await Promise.resolve(ensureSdkWasmReady?.()).catch(() => undefined);
-      const isMatch = matchContactAddress<WalletContact>(address, c => c.address);
-      const { contacts: freshContacts } = readFreshContacts();
-      await updateSettings({ contacts: transform(freshContacts, isMatch) });
-    },
+    ) =>
+      serializeContactMutation(async () => {
+        await Promise.resolve(ensureSdkWasmReady?.()).catch(() => undefined);
+        const isMatch = matchContactAddress<WalletContact>(address, c => c.address);
+        const { contacts: freshContacts } = readFreshContacts();
+        await updateSettings({ contacts: transform(freshContacts, isMatch) });
+      }),
     [readFreshContacts, updateSettings]
   );
 
