@@ -1,23 +1,82 @@
 #!/usr/bin/env node
-// A local stand-in for the operator dashboard routes of the Worker, for page work and screenshots. It serves
-// admin-ui/ with the Worker's Content-Security-Policy and a fixture API with the wire shapes of src/admin/contract.ts.
-// No dependency: `node services/evm-relay/dev/admin-mock.mjs [--port 8791]`, then open http://127.0.0.1:8791/admin/.
+// A local stand-in for the operator dashboard routes of the Worker, for page work and screenshots. It serves the
+// build of the dashboard page (admin-dist/, made by `yarn admin:build`) with the Worker's Content-Security-Policy and
+// a fixture API with the wire shapes of src/admin/contract.ts. No dependency:
+// `node services/evm-relay/dev/admin-mock.mjs [--port 8791]`, then open http://127.0.0.1:8791/admin/.
 //
-// Error switches: add `?mock=<switch>` to the page URL. The mock reads the switch from the Referer of each API call.
+// For the dev server of the page, run this mock and `yarn admin:dev`: Vite serves the page on port 5174 and sends
+// /admin/api, /admin/auth and /__mock to this mock.
+// Every file has the CSP, and while the mock is signed out only the public files of the sign-in page (signin.html,
+// signin.js, style.css) are served, as the gate of the Worker does (PUBLIC_FILES of src/admin/google.ts).
+//
+// Switches: add `?mock=<switch>` to the page URL; join more than one with commas (`?mock=sponsor,zero_gas`). A switch
+// can have a value (`?mock=quote_error=no_route`). The mock reads the switches from the Referer of each API call. The
+// page URL keeps its hash (`#configuration`): the browser does not send the hash.
+//
+// The data of the fixture (applied when a page load with a `mock` query resets the state):
+//   healthy             no chain needs an operator: no unavailable chain, every gas level ok, no paused chain
+//   zero_gas            Base has a gas balance of 0: critical, 0 relays left
+//   gasmode_set         the gas mode starts with a dashboard value: Sponsor, set by operator-a 3 hours ago
+//   gasmode_down        the gas mode starts with a dashboard value of Deduct that the deploy config cannot serve (an
+//                       outage); the deploy mode is Sponsor and Deduct is not available
+// The overview (each read):
+//   sponsor             GAS_MODE of the deploy config is `sponsor`, and no batch ever paid a fee (no charges)
+//   no_chains           the Worker serves no chain
+//   all_unavailable     the Worker could not check any chain (each chain keeps its control)
+//   no_stable           from the second overview read on, Base has no stablecoin (after a rebalance sold it)
+//   overview_slow       the first overview read answers after 4 s (the first-load skeletons)
+//   refresh_fail        the first overview answers, every later read answers 503
+//   unauthorized        every API call answers 401 unauthorized
+//   auth_access         the overview has `auth.provider: 'access'`: the header shows no Sign out
+//   auth_absent         the overview has no `auth` field, as from a Worker older than Google sign-in (also no Sign out)
+// The gas mode:
+//   gasmode_old         the overview has no `gasMode` field and POST /admin/api/gas-mode answers 404, as from a Worker
+//                       older than the gas mode setting
+//   deduct_unavailable  the deploy mode is Sponsor and the deploy config has no value for Deduct: `deductAvailable`
+//                       is false, and a write of `deduct` answers 400 invalid_request with `deductProblem`
+//   gasmode_fail        every gas mode write answers 503 service_unavailable
+//   gasmode_refuse      every gas mode write answers 400 invalid_request
+//   gasmode_slow        every gas mode write answers after 6 s
+// The transactions:
+//   tx_fail             every transaction list read answers 503 service_unavailable
+//   tx_slow             every transaction list read answers after 5 s
+// The rebalance:
 //   quote_changed       the first swap step answers 409 quote_changed
 //   busy                the first POST /swap answers 409 busy with the id of a pending approve
 //   price_check_failed  every quote answers 422 price_check_failed
-//   unauthorized        every API call answers 401 unauthorized
-//   refresh_fail        the first overview answers, every later read answers 503
+//   quote_error=<code>  every quote fails with <code>: rate_limited (429, retryAfter 30), rpc_unavailable,
+//                       price_unavailable, service_unavailable (503), internal_error (500), no_route (422),
+//                       relayer_unfunded, insufficient_balance (409), any other code (400); `network` closes the
+//                       connection with no answer, `shape` answers 200 with a body that the page cannot read
+//   status_fail         every swap status read answers 503 service_unavailable
+//   session_on_swap     every POST /swap answers 401 unauthorized
 //   revert              the swap transaction reverts
 //   slow                transactions take 25 s to be mined, not 6 s
+// The writes of the controls (pause, targets) and of the gas mode:
 //   control_fail        every pause and targets write answers 503 service_unavailable
 //   control_refuse      every pause and targets write answers 400 invalid_request
 //   control_slow        every pause and targets write answers after 6 s
+//   control_timeout     every pause, targets and gas mode write gets no answer (the page stops it after 30 s)
+//   control_lost        every pause, targets and gas mode write is applied, then the connection closes with no answer
+//   session_on_write    every pause, targets and gas mode write answers 401 unauthorized
 //   control_null        the unavailable chain (Optimism) has `control: null`: its controls could not be read
 //   control_absent      no chain has a `control` field, as from a Worker older than the controls
 //   control_old         the controls have no `targets.rules`, as from a Worker older than the call rules
-// A page load with a `mock` query resets the one-time switches, the rebalance state and the controls.
+// Sign-in:
+//   logout_fail         POST /admin/auth/logout answers 500
+// With no switch the overview has `auth.provider: 'google'`, so the header shows Sign out, and the gas mode is Deduct
+// from the deploy config. A page load with a `mock` query resets the one-time switches, the rebalance state, the
+// controls and the gas mode.
+//
+// Google sign-in. The mock has no real session, only a signed-out flag:
+// - POST /admin/auth/logout answers 204 and sets the flag. While it is set, GET /admin/ goes to /admin/signin and
+//   every API call answers 401 unauthorized.
+// - GET /admin/auth/login (the link of the sign-in page) clears the flag and goes to /admin/.
+// - The sign-in page at /admin/signin?error=<code> shows the sentence of the code: denied, state, failed or domain.
+//   Any other code shows no sentence.
+// - To see a failed sign-in from the start, open /admin/signin?mock=signin_<code>: the next click on
+//   "Sign in with Google" comes back to /admin/signin?error=<code>. /admin/auth/login?mock=signin_<code> does the
+//   same with no click. The sign-in page sends no Referer, so this switch is a flag of the mock and not a Referer.
 //
 // The controls of the fixture. Every chain but Polygon has call rules (`rules: true`):
 // - Ethereum, Optimism and Arbitrum One have the list of the deploy config. Optimism is unavailable but its control
@@ -27,13 +86,18 @@
 // - Robinhood has no call rule (an empty `deploy`), so it relays no call.
 // - Polygon has `allowedTargets` (`rules: false`): its list takes the place of that list and can hold any address.
 // On a rules chain the targets route refuses an address that no rule names, with the message of the Worker.
-import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const ROOT = fileURLToPath(new URL('../admin-ui/', import.meta.url));
+// ADMIN_OUT_DIR: another build folder than admin-dist/ (the same variable as in admin-app/vite.config.ts), so that
+// two builds on one machine do not write to the same folder.
+const REPO_ROOT = fileURLToPath(new URL('../admin-dist/', import.meta.url));
+const ROOT = process.env.ADMIN_OUT_DIR ? join(process.env.ADMIN_OUT_DIR, sep) : REPO_ROOT;
 const PORT = Number(process.argv[process.argv.indexOf('--port') + 1]) || 8791;
+/** The files under /admin/ that the Worker serves with no session. */
+const PUBLIC_FILES = new Set(['signin.html', 'signin.js', 'style.css']);
 const HOST = '127.0.0.1';
 const CSP =
   "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; " +
@@ -44,7 +108,8 @@ const TYPES = {
   '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.svg': 'image/svg+xml',
-  '.png': 'image/png'
+  '.png': 'image/png',
+  '.woff2': 'font/woff2'
 };
 
 const OPERATOR = 'ops@miden.team';
@@ -73,7 +138,10 @@ function random() {
 
 function hex(bytes) {
   let out = '0x';
-  for (let i = 0; i < bytes; i += 1) out += Math.floor(random() * 256).toString(16).padStart(2, '0');
+  for (let i = 0; i < bytes; i += 1)
+    out += Math.floor(random() * 256)
+      .toString(16)
+      .padStart(2, '0');
   return out;
 }
 
@@ -258,12 +326,12 @@ function freshControls(now) {
 }
 
 /** The ChainControlView of a chain, as controlView of src/admin/routes/control.ts makes it. */
-function controlView(control, context = { mock: null }) {
+function controlView(control, context = switchesOf(null)) {
   const list = control.source === 'deploy' ? control.deploy.map(address => ({ address, label: null })) : control.list;
   const { source, rules, deploy, change } = control;
   const targets = { source, rules, list, deploy, change };
   // A Worker older than the call rules: no `rules`, and a null list for "any contract".
-  if (context.mock === 'control_old') {
+  if (context.on('control_old')) {
     return { paused: control.paused, pausedChange: control.pausedChange, targets: { source, list, deploy, change } };
   }
   return { paused: control.paused, pausedChange: control.pausedChange, targets };
@@ -411,8 +479,41 @@ let jobs;
 let controls;
 const consumed = new Set();
 let overviewReads = 0;
+/** True after a sign-out, until the next sign-in. */
+let signedOut = false;
+/** The `error` code that the next GET /admin/auth/login sends back to the sign-in page, or null for a sign-in. */
+let nextLoginError = null;
 
-function reset() {
+/** The gas mode that an operator set on the dashboard: `mode` null is no value (GAS_MODE applies). */
+let gasMode = { mode: null, change: null };
+
+/** The gas mode at the start: no dashboard value, or the value of `gasmode_set` or `gasmode_down`. */
+function freshGasMode(context, now) {
+  const by = 'operator-a@miden.team';
+  if (context.on('gasmode_down')) return { mode: 'deduct', change: { by, at: now - 40 * 60_000 } };
+  if (context.on('gasmode_set')) return { mode: 'sponsor', change: { by, at: now - 3 * 3_600_000 } };
+  return { mode: null, change: null };
+}
+
+/** The fixture with the data switches of the page load: `healthy` and `zero_gas`. */
+function shapeFixture(context) {
+  if (context.on('healthy')) {
+    chains = chains.filter(chain => !chain.unavailable);
+    for (const chain of chains) {
+      const enough = costPerRelay(chain) * 600n;
+      if (chain.native.balance < enough) chain.native.balance = enough;
+    }
+    for (const control of controls.values()) control.paused = false;
+  }
+  if (context.on('zero_gas')) {
+    const base = chainById(8453);
+    if (base) base.native.balance = 0n;
+  }
+}
+
+/** @param {ReturnType<typeof switchesOf>} context the switches of the page load */
+function reset(context = switchesOf(null)) {
+  signedOut = false;
   seed = 20261215;
   const now = Date.now();
   controls = freshControls(now);
@@ -427,6 +528,8 @@ function reset() {
   jobs = new Map();
   consumed.clear();
   overviewReads = 0;
+  gasMode = freshGasMode(context, now);
+  shapeFixture(context);
 }
 reset();
 
@@ -468,7 +571,7 @@ function stepsFor(chain, stable, amountIn) {
 }
 
 function jobSeconds(context) {
-  return context.mock === 'slow' ? 25 : 6;
+  return context.on('slow') ? 25 : 6;
 }
 
 /** Move the operator jobs that are due to their final state, and apply their effect. */
@@ -513,20 +616,111 @@ function settleJobs() {
 
 /** The `control` field of an overview chain, with the switches applied; undefined leaves the field out. */
 function controlField(chain, context) {
-  if (context.mock === 'control_absent') return undefined;
-  if (chain.unavailable && context.mock === 'control_null') return null;
+  if (context.on('control_absent')) return undefined;
+  if (chain.unavailable && context.on('control_null')) return null;
   return controlView(controls.get(chain.chainId), context);
 }
 
-function overview(context) {
+/** The `auth` field of the overview; undefined leaves the field out, as an older Worker does. */
+function authField(context) {
+  if (context.on('auth_access')) return { provider: 'access' };
+  if (context.on('auth_absent')) return undefined;
+  return { provider: 'google' };
+}
+
+/** GAS_MODE of the deploy config. A deploy config with no value for `deduct` has `sponsor`. */
+function deployGasMode(context) {
+  return context.on('sponsor') || context.on('deduct_unavailable') || context.on('gasmode_down') ? 'sponsor' : 'deduct';
+}
+
+/** The sentence of a deploy config that cannot serve `deduct`, or null. */
+function deductProblem(context) {
+  if (!context.on('deduct_unavailable') && !context.on('gasmode_down')) return null;
+  return (
+    'The deploy config does not have the values that deduct mode needs: RELAY_CONFIG has no feeRecipient. ' +
+    '(Mock switch deduct_unavailable.)'
+  );
+}
+
+/** The GasModeView of the Worker, as gasModeView of src/admin/routes/gas-mode.ts makes it. */
+function gasModeView(context) {
+  const deploy = deployGasMode(context);
+  const problem = deductProblem(context);
   return {
+    effective: gasMode.mode ?? deploy,
+    deploy,
+    source: gasMode.mode === null ? 'deploy' : 'dashboard',
+    change: gasMode.change,
+    deductAvailable: problem === null,
+    deductProblem: problem
+  };
+}
+
+/** POST /admin/api/gas-mode. The rules of setGasMode of src/admin/routes/gas-mode.ts. */
+async function gasModeRoute(request, response, context) {
+  if (context.on('gasmode_old')) throw apiError(404, 'not_found', 'No such route.');
+  const body = await readBody(request);
+  await writeSwitches(context, 'gasmode');
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+    throw apiError(400, 'invalid_request', 'The body must be a JSON object.');
+  }
+  const extra = Object.keys(body).filter(key => key !== 'mode');
+  if (extra.length > 0) throw apiError(400, 'invalid_request', `Unknown field: ${extra[0]}.`);
+  if (!('mode' in body) || ![null, 'sponsor', 'deduct'].includes(body.mode)) {
+    throw apiError(400, 'invalid_request', 'mode must be "sponsor", "deduct" or null');
+  }
+  const problem = deductProblem(context);
+  if (body.mode === 'deduct' && problem !== null) throw apiError(400, 'invalid_request', problem);
+  gasMode = { mode: body.mode, change: { by: OPERATOR, at: Date.now() } };
+  return answerWrite(response, context, { gasMode: gasModeView(context) });
+}
+
+/**
+ * The switches that every write of the page shares: no answer, a lost answer, a session end; and the switches of one
+ * kind of write (`control` or `gasmode`): a slow answer, a failure, a refusal. Call it before the write changes
+ * anything; `control_lost` acts in answerWrite, after the change.
+ * @param {'control' | 'gasmode'} kind
+ */
+async function writeSwitches(context, kind) {
+  if (context.on('session_on_write')) throw apiError(401, 'unauthorized', 'The session is not valid.');
+  if (context.on('control_timeout')) await new Promise(() => {});
+  if (context.on(`${kind}_slow`)) await new Promise(resolve => setTimeout(resolve, 6000));
+  if (context.on(`${kind}_fail`)) {
+    throw apiError(503, 'service_unavailable', 'The Sender of this chain did not answer.');
+  }
+  if (context.on(`${kind}_refuse`)) {
+    throw apiError(400, 'invalid_request', `The mock refuses every write of this kind (${kind}_refuse).`);
+  }
+}
+
+/** Send the answer of a write that changed the state, or close the connection with no answer (`control_lost`). */
+function answerWrite(response, context, value) {
+  if (context.on('control_lost')) {
+    response.socket?.destroy();
+    return undefined;
+  }
+  return sendJson(response, 200, value);
+}
+
+/** The data of a chain that the switches change at each read. */
+function chainOf(chain, context) {
+  if (context.on('no_stable') && chain.chainId === 8453 && overviewReads > 1) return { ...chain, tokens: [] };
+  return chain;
+}
+
+function overview(context) {
+  const view = gasModeView(context);
+  const served = context.on('no_chains') ? [] : chains.map(chain => chainOf(chain, context));
+  return {
+    auth: authField(context),
     operator: OPERATOR,
-    mode: 'deduct',
+    mode: view.effective,
+    ...(context.on('gasmode_old') ? {} : { gasMode: view }),
     relayer: RELAYER,
     revision: REVISION,
     generatedAt: Date.now(),
     limits: LIMITS,
-    chains: chains.map(chain => {
+    chains: served.map(chain => {
       const identity = {
         chainId: chain.chainId,
         name: chain.name,
@@ -534,7 +728,7 @@ function overview(context) {
         explorerAddressUrl: chain.explorer ? `${chain.explorer}/address/` : null,
         control: controlField(chain, context)
       };
-      if (chain.unavailable) return { ...identity, status: 'unavailable' };
+      if (chain.unavailable || context.on('all_unavailable')) return { ...identity, status: 'unavailable' };
       const cost = costPerRelay(chain);
       const relaysLeft = Number(chain.native.balance / cost);
       let level = 'ok';
@@ -577,7 +771,9 @@ function overview(context) {
           relaysLast24h: chain.history.last24h,
           gasSpentWei: spentWei.toString(),
           recentRelayCostWei: chain.costSource === 'history' ? cost.toString() : null,
-          charges: chargeTotals(chain, history)
+          charges: context.on('sponsor')
+            ? { relays: 0, estimatedCostWei: '0', usedCostWei: '0', taken: [] }
+            : chargeTotals(chain, history)
         },
         swap: chain.swap === null ? { available: true } : { available: false, reason: chain.swap }
       };
@@ -585,12 +781,13 @@ function overview(context) {
   };
 }
 
-function strip(item) {
+/** A row on the wire: no `seq`, and no charge with the `sponsor` switch (no batch paid a fee). */
+function strip(item, context) {
   const { seq, ...rest } = item;
-  return rest;
+  return context.on('sponsor') ? { ...rest, charge: null } : rest;
 }
 
-function transactions(url) {
+function transactions(url, context) {
   const chainId = Number(url.searchParams.get('chainId'));
   const limit = Math.min(100, Math.max(1, Number(url.searchParams.get('limit')) || 25));
   const before = url.searchParams.has('before') ? Number(url.searchParams.get('before')) : null;
@@ -605,8 +802,8 @@ function transactions(url) {
   const more = older.length > limit;
   return {
     chainId,
-    pending: before === null ? history.pending.map(strip) : [],
-    rows: page.map(strip),
+    pending: before === null ? history.pending.map(item => strip(item, context)) : [],
+    rows: page.map(item => strip(item, context)),
     nextBefore: more ? page[page.length - 1].seq : null
   };
 }
@@ -628,11 +825,33 @@ function readSwapBody(body) {
   return { chain, stable, amountIn };
 }
 
+/** The HTTP status of each error code of `quote_error=<code>`; any other code is 400. */
+const QUOTE_ERROR_STATUS = {
+  rate_limited: 429,
+  rpc_unavailable: 503,
+  price_unavailable: 503,
+  service_unavailable: 503,
+  internal_error: 500,
+  no_route: 422,
+  price_check_failed: 422,
+  relayer_unfunded: 409,
+  insufficient_balance: 409
+};
+
+/** The failure of `quote_error=<code>`; `network` and `shape` are handled by the route. */
+function quoteError(code) {
+  const status = QUOTE_ERROR_STATUS[code] ?? 400;
+  const extra = code === 'rate_limited' ? { retryAfter: 30 } : {};
+  return apiError(status, code, `The mock fails every quote (quote_error=${code}).`, extra);
+}
+
 function swapQuote(body, context) {
   const { chain, stable, amountIn } = readSwapBody(body);
-  if (context.mock === 'price_check_failed') {
+  if (context.on('price_check_failed')) {
     throw apiError(422, 'price_check_failed', 'The pool output is 4.2 % under the reference price.');
   }
+  const code = context.value('quote_error');
+  if (code !== null && code !== '') throw quoteError(code);
   const quote = quoteFor(chain, stable, amountIn);
   const gasUnits = 152_400n;
   return {
@@ -665,7 +884,7 @@ function newJob(chain, stable, step, amountIn, minAmountOut, amountOut, context)
     amountIn,
     amountOut,
     doneAt: Date.now() + jobSeconds(context) * 1000,
-    finalState: step === 'swap' && context.mock === 'revert' ? 'reverted' : 'succeeded'
+    finalState: step === 'swap' && context.on('revert') ? 'reverted' : 'succeeded'
   };
   jobs.set(job.id, job);
   const history = histories.get(chain.chainId);
@@ -703,7 +922,7 @@ function swap(body, context) {
     job => job.chainId === chain.chainId && job.token === stable.token && job.state === 'pending'
   );
   if (open) throw apiError(409, 'busy', 'A transaction of this rebalance is pending.', { id: open.id });
-  if (context.mock === 'busy' && !consumed.has('busy')) {
+  if (context.on('busy') && !consumed.has('busy')) {
     consumed.add('busy');
     const step = stepsFor(chain, stable, amountIn)[0];
     const job = newJob(chain, stable, step === 'swap' ? 'approve' : step, amountIn, minAmountOut, 0n, context);
@@ -712,7 +931,7 @@ function swap(body, context) {
   const step = stepsFor(chain, stable, amountIn)[0];
   const quote = quoteFor(chain, stable, amountIn);
   if (step === 'swap') {
-    if (context.mock === 'quote_changed' && !consumed.has('quote_changed')) {
+    if (context.on('quote_changed') && !consumed.has('quote_changed')) {
       consumed.add('quote_changed');
       throw apiError(409, 'quote_changed', 'The pool output is now under minAmountOut.');
     }
@@ -737,13 +956,7 @@ function swapStatus(url) {
 
 /** The checks that both control routes share: the switches, the body shape, and a served chain with a control. */
 async function controlTarget(body, keys, context) {
-  if (context.mock === 'control_slow') await new Promise(resolve => setTimeout(resolve, 6000));
-  if (context.mock === 'control_fail') {
-    throw apiError(503, 'service_unavailable', 'The Sender of this chain did not answer.');
-  }
-  if (context.mock === 'control_refuse') {
-    throw apiError(400, 'invalid_request', 'The mock refuses every control write (control_refuse).');
-  }
+  await writeSwitches(context, 'control');
   if (body === null || typeof body !== 'object' || Array.isArray(body)) {
     throw apiError(400, 'invalid_request', 'The body must be a JSON object.');
   }
@@ -752,20 +965,21 @@ async function controlTarget(body, keys, context) {
   if (!Number.isSafeInteger(body.chainId)) throw apiError(400, 'invalid_request', 'chainId must be an integer.');
   const chain = chainById(body.chainId);
   if (!chain) throw apiError(400, 'unsupported_chain', 'The chain is not served.');
-  if (chain.unavailable && context.mock === 'control_null') {
+  if (chain.unavailable && context.on('control_null')) {
     throw apiError(503, 'service_unavailable', 'The Sender of this chain did not answer.');
   }
   return controls.get(chain.chainId);
 }
 
-async function pauseRoute(body, context) {
+async function pauseRoute(request, response, context) {
+  const body = await readBody(request);
   const control = await controlTarget(body, ['chainId', 'paused'], context);
   if (typeof body.paused !== 'boolean') throw apiError(400, 'invalid_request', 'paused must be true or false.');
   if (control.paused !== body.paused) {
     control.paused = body.paused;
     control.pausedChange = { operator: OPERATOR, at: Date.now() };
   }
-  return { chainId: body.chainId, control: controlView(control, context) };
+  return answerWrite(response, context, { chainId: body.chainId, control: controlView(control, context) });
 }
 
 /** The checks of `targets` of the Worker: 1 to MAX_TARGETS distinct lowercase addresses, none zero, short labels. */
@@ -799,7 +1013,8 @@ function readTargets(value) {
   });
 }
 
-async function targetsRoute(body, context) {
+async function targetsRoute(request, response, context) {
+  const body = await readBody(request);
   const control = await controlTarget(body, ['chainId', 'targets'], context);
   if (!('targets' in body)) throw apiError(400, 'invalid_request', 'targets is missing.');
   const list = readTargets(body.targets);
@@ -815,7 +1030,7 @@ async function targetsRoute(body, context) {
   control.source = list === null ? 'deploy' : 'dashboard';
   control.list = list;
   control.change = { operator: OPERATOR, at: Date.now() };
-  return { chainId: body.chainId, control: controlView(control, context) };
+  return answerWrite(response, context, { chainId: body.chainId, control: controlView(control, context) });
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -857,14 +1072,87 @@ async function readBody(request) {
   }
 }
 
-function contextOf(request) {
-  let mock = null;
-  try {
-    mock = new URL(request.headers.referer ?? '').searchParams.get('mock');
-  } catch {
-    mock = null;
+/**
+ * The switches of a `mock` query: `a,b,c=value`. `on(name)` is true for a switch; `value(name)` is the value of a
+ * `name=value` switch, or null.
+ * @param {string | null} query
+ */
+function switchesOf(query) {
+  const values = new Map();
+  for (const part of (query ?? '').split(',')) {
+    const item = part.trim();
+    if (item === '') continue;
+    const at = item.indexOf('=');
+    if (at === -1) values.set(item, '');
+    else values.set(item.slice(0, at), item.slice(at + 1));
   }
-  return { mock };
+  return {
+    on: (/** @type {string} */ name) => values.has(name),
+    value: (/** @type {string} */ name) => values.get(name) ?? null
+  };
+}
+
+/** The switches of an API call, from the `mock` query of the page (the Referer). */
+function contextOf(request) {
+  let query = null;
+  try {
+    query = new URL(request.headers.referer ?? '').searchParams.get('mock');
+  } catch {
+    query = null;
+  }
+  return switchesOf(query);
+}
+
+/** The checks of the Worker on every POST: the Origin of the page and a JSON body. */
+function checkPost(request) {
+  if (request.method !== 'POST') return;
+  const origin = request.headers.origin;
+  if (origin !== `http://${request.headers.host}`) throw apiError(403, 'origin_not_allowed', 'Bad origin.');
+  if (!String(request.headers['content-type']).startsWith('application/json')) {
+    throw apiError(400, 'invalid_request', 'Send application/json.');
+  }
+}
+
+/** The `signin_<code>` switch of a URL, or null. */
+function signInSwitch(url) {
+  const mock = url.searchParams.get('mock') ?? '';
+  return mock.startsWith('signin_') && mock.length > 'signin_'.length ? mock.slice('signin_'.length) : null;
+}
+
+/** The sign-in routes of the Worker: /admin/signin, /admin/auth/login and /admin/auth/logout. Null: not one. */
+async function auth(request, response, url) {
+  const route = `${request.method} ${url.pathname}`;
+  switch (route) {
+    case 'GET /admin/signin': {
+      const code = signInSwitch(url);
+      if (code !== null) nextLoginError = code;
+      return asset(response, new URL('/admin/signin.html', url));
+    }
+    case 'GET /admin/auth/login': {
+      const code = signInSwitch(url) ?? nextLoginError;
+      nextLoginError = null;
+      if (code !== null) {
+        return send(response, 302, '', { Location: `/admin/signin?${new URLSearchParams({ error: code })}` });
+      }
+      signedOut = false;
+      return send(response, 302, '', { Location: '/admin/' });
+    }
+    case 'POST /admin/auth/logout': {
+      await new Promise(resolve => setTimeout(resolve, 300 + Math.random() * 200));
+      checkPost(request);
+      const body = await readBody(request);
+      if (body === null || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length > 0) {
+        throw apiError(400, 'invalid_request', 'The body must be {}.');
+      }
+      if (contextOf(request).on('logout_fail')) {
+        throw apiError(500, 'internal_error', 'The mock refuses the sign-out (logout_fail).');
+      }
+      signedOut = true;
+      return send(response, 204, '');
+    }
+    default:
+      return null;
+  }
 }
 
 async function api(request, response, url) {
@@ -872,37 +1160,49 @@ async function api(request, response, url) {
   // Small delays, so the page shows its loading states as on a real network.
   await new Promise(resolve => setTimeout(resolve, 120 + Math.random() * 180));
   settleJobs();
-  if (context.mock === 'unauthorized') throw apiError(401, 'unauthorized', 'The Access session is not valid.');
-  if (request.method === 'POST') {
-    const origin = request.headers.origin;
-    if (origin !== `http://${request.headers.host}`) throw apiError(403, 'origin_not_allowed', 'Bad origin.');
-    if (!String(request.headers['content-type']).startsWith('application/json')) {
-      throw apiError(400, 'invalid_request', 'Send application/json.');
-    }
+  if (context.on('unauthorized') || signedOut) {
+    throw apiError(401, 'unauthorized', 'The session is not valid.');
   }
+  checkPost(request);
   const route = `${request.method} ${url.pathname}`;
   switch (route) {
     case 'GET /admin/api/overview':
       overviewReads += 1;
-      if (context.mock === 'refresh_fail' && overviewReads > 1) {
+      if (context.on('overview_slow') && overviewReads === 1) await new Promise(resolve => setTimeout(resolve, 4000));
+      if (context.on('refresh_fail') && overviewReads > 1) {
         throw apiError(503, 'service_unavailable', 'The Worker could not read the chains.');
       }
       return sendJson(response, 200, overview(context));
     case 'GET /admin/api/transactions':
-      if (context.mock === 'refresh_fail' && overviewReads > 1) {
+      if (context.on('tx_slow')) await new Promise(resolve => setTimeout(resolve, 5000));
+      if (context.on('tx_fail') || (context.on('refresh_fail') && overviewReads > 1)) {
         throw apiError(503, 'service_unavailable', 'The Worker could not read the history.');
       }
-      return sendJson(response, 200, transactions(url));
-    case 'POST /admin/api/swap/quote':
-      return sendJson(response, 200, swapQuote(await readBody(request), context));
+      return sendJson(response, 200, transactions(url, context));
+    case 'POST /admin/api/swap/quote': {
+      const body = await readBody(request);
+      switch (context.value('quote_error')) {
+        case 'network':
+          response.socket?.destroy();
+          return undefined;
+        case 'shape':
+          return sendJson(response, 200, { chainId: 'x' });
+        default:
+          return sendJson(response, 200, swapQuote(body, context));
+      }
+    }
     case 'POST /admin/api/swap':
+      if (context.on('session_on_swap')) throw apiError(401, 'unauthorized', 'The session is not valid.');
       return sendJson(response, 200, swap(await readBody(request), context));
     case 'GET /admin/api/swap/status':
+      if (context.on('status_fail')) throw apiError(503, 'service_unavailable', 'The Sender did not answer.');
       return sendJson(response, 200, swapStatus(url));
     case 'POST /admin/api/chains/pause':
-      return sendJson(response, 200, await pauseRoute(await readBody(request), context));
+      return pauseRoute(request, response, context);
     case 'POST /admin/api/chains/targets':
-      return sendJson(response, 200, await targetsRoute(await readBody(request), context));
+      return targetsRoute(request, response, context);
+    case 'POST /admin/api/gas-mode':
+      return gasModeRoute(request, response, context);
     default:
       throw apiError(404, 'not_found', 'No such route.');
   }
@@ -928,10 +1228,17 @@ const server = createServer(async (request, response) => {
       return send(response, 302, '', { Location: `/admin/${url.search}` });
     }
     if (url.pathname.startsWith('/admin/api/')) return await api(request, response, url);
-    if (url.pathname === '/admin/' && url.searchParams.has('mock')) reset();
+    if ((await auth(request, response, url)) !== null) return;
+    if (url.pathname === '/admin/' && url.searchParams.has('mock')) reset(switchesOf(url.searchParams.get('mock')));
+    // The Worker sends a request with no Google session to the sign-in page.
+    if (url.pathname === '/admin/' && signedOut) return send(response, 302, '', { Location: '/admin/signin' });
     if (url.pathname === '/__mock/reset') {
       reset();
       return sendJson(response, 200, { ok: true });
+    }
+    // With no session, only the public files of the sign-in page: every other page file answers 401.
+    if (signedOut && !PUBLIC_FILES.has(url.pathname.slice('/admin/'.length))) {
+      throw apiError(401, 'unauthorized', 'The session is not valid.');
     }
     return await asset(response, url);
   } catch (error) {
@@ -942,9 +1249,14 @@ const server = createServer(async (request, response) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`Admin mock on http://${HOST}:${PORT}/admin/`);
-  console.log('Switches: ?mock=quote_changed|busy|price_check_failed|unauthorized|refresh_fail|revert|slow');
-  console.log(
-    'Control switches: ?mock=control_fail|control_refuse|control_slow|control_null|control_absent|control_old'
-  );
+  console.log(`Admin mock on http://${HOST}:${PORT}/admin/ (files of ${ROOT})`);
+  console.log('Switches (join with commas): see the comment at the top of this file. Examples:');
+  console.log('  ?mock=healthy|zero_gas|sponsor|no_chains|all_unavailable|no_stable|overview_slow|refresh_fail');
+  console.log('  ?mock=gasmode_old|gasmode_set|gasmode_down|deduct_unavailable');
+  console.log('  ?mock=gasmode_fail|gasmode_refuse|gasmode_slow');
+  console.log('  ?mock=tx_fail|tx_slow|quote_error=<code>|status_fail|session_on_swap|quote_changed|busy|revert|slow');
+  console.log('  ?mock=control_fail|control_refuse|control_slow|control_timeout|control_lost|session_on_write');
+  console.log('  ?mock=control_null|control_absent|control_old|unauthorized|price_check_failed');
+  console.log('Sign-in switches: ?mock=auth_access|auth_absent|logout_fail on /admin/');
+  console.log(`Sign-in page: http://${HOST}:${PORT}/admin/signin?error=denied|state|failed|domain`);
 });

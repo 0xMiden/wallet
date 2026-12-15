@@ -8,12 +8,15 @@
   // turns workers_dev off unless it says true, and the wallet calls the workers.dev URL.
   "workers_dev": true,
   "preview_urls": false,
-  // The static files of the operator dashboard page: admin-ui/admin/index.html is served at /admin/. The Worker runs
-  // first for every request on every hostname (run_worker_first), so no file leaves without the Access check of
-  // src/admin/gate.ts. The gate reads a file through the ASSETS binding. The release check refuses a config without
-  // run_worker_first, and the release copy drops the assets while the dashboard is off.
+  // The static files of the operator dashboard page: admin-dist/admin/index.html is served at /admin/. `yarn
+  // admin:build` makes them from admin-app/ (React). Git keeps only admin-dist/.gitkeep, so the folder is empty until a
+  // build, and the dashboard then answers 404 for each file. The Worker runs first for every request on every hostname
+  // (run_worker_first), so no file leaves without the sign-in check of src/admin/gate.ts (only the sign-in page and its
+  // files are public in the `google` provider). The gate reads a file through the ASSETS binding. The release check
+  // refuses a config without run_worker_first and a dashboard release without a build, and the release copy drops the
+  // assets while the dashboard is off.
   "assets": {
-    "directory": "./admin-ui",
+    "directory": "./admin-dist",
     "binding": "ASSETS",
     "run_worker_first": true
   },
@@ -39,10 +42,15 @@
     "GAS_MODE": "sponsor",
     "RELAY_CONFIG": "{\"calibur\":{\"address\":\"0x000000009b1d0af20d8c6d0a44e162d11f9b8f00\",\"runtimeHash\":\"0x7fa1bd2edb51499cb83a324acd9d0f35b31774cf8894e26fc13ac0474f4f57a4\",\"domainName\":\"Calibur\",\"domainVersion\":\"1.0.0\"}}"
   },
+  // The operator dashboard (/admin) is off here: no dashboard variable is set. Its two sign-in providers (README,
+  // "Operator dashboard"): `access` (ACCESS_TEAM_DOMAIN, ACCESS_AUD, ADMIN_EMAIL_DOMAIN) or `google` (GOOGLE_CLIENT_ID,
+  // ADMIN_EMAIL_DOMAIN, ADMIN_ORIGIN, and the secrets GOOGLE_CLIENT_SECRET and ADMIN_SESSION_SECRET). Set the variables
+  // of one provider only. GOOGLE_OIDC_BASE is for local development only (dev/google-emulator.mjs).
   // Secrets. Set them with `wrangler secret put`. Do not put them in vars.
   // RELAYER_PRIVATE_KEY: the key of the relayer account that executes the batches and pays the gas.
   // RPC_URL_<chainId>: the JSON-RPC URL of a chain, for example RPC_URL_8453. The Worker serves each chain that has
   // this secret, and no other chain.
+  // GOOGLE_CLIENT_SECRET and ADMIN_SESSION_SECRET (64 hex characters): the secrets of the `google` dashboard provider.
   "ratelimits": [
     // Limits GET /v1/chains, GET /v1/account, POST /v1/quote, POST /v1/estimate and GET /v1/relay/{id} per caller IP,
     // on the key `read:<CF-Connecting-IP>`, and the account, quote and estimate routes per address, on the key
