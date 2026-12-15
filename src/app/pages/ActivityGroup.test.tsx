@@ -487,9 +487,17 @@ describe('ActivityGroupPage', () => {
         _resetCanonicalWalletAccountIdsForTest();
         mockRealContacts = true;
         contacts.value = [{ address: ACTIVITY_COUNTERPARTY_PUBLIC_KEY, name: 'Alice' }];
+        const bech32Entry = entry({ secondaryAddress: ACTIVITY_COUNTERPARTY_BECH32 });
+        const bech32Claim = {
+          note: claimNote('deferred-note', ACTIVITY_COUNTERPARTY_BECH32),
+          status: 'pending' as const
+        };
+        mockClaims.items = [bech32Claim];
 
         render(<ActivityGroupPage kind="address" id={ACTIVITY_COUNTERPARTY_HEX} />);
         expect(screen.queryByRole('heading', { name: 'Alice' })).toBeNull();
+        expect(filterGroupEntries([bech32Entry])).toEqual([]);
+        expect(historyProps.drawnPendingItems).toEqual([]);
 
         await act(async () => {
           wasmReady = true;
@@ -498,6 +506,8 @@ describe('ActivityGroupPage', () => {
         });
 
         await waitFor(() => expect(screen.getByRole('heading', { name: 'Alice' })).toBeInTheDocument());
+        await waitFor(() => expect(historyProps.drawnPendingItems).toEqual([bech32Claim]));
+        expect(filterGroupEntries([bech32Entry])).toEqual([bech32Entry]);
         expect(mockUpdateSettings).not.toHaveBeenCalled();
       } finally {
         contacts.value = savedContacts;

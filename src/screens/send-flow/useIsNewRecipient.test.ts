@@ -136,6 +136,10 @@ describe('isNewRecipient', () => {
     expect(recipientKey('mtst1sent_QR7QQQ9WR6W')).toBe('acct-sent');
     expect(recipientKey('Mtst1Sent')).toBe('Mtst1Sent');
     expect(recipientKey('Mtst1Sent_qr7qqq9wr6w')).toBe('Mtst1Sent');
+    expect(recipientKey('0XABCDEF0123456789ABCDEF0123456789ABCDEF01')).toBe(
+      '0xabcdef0123456789abcdef0123456789abcdef01'
+    );
+    expect(recipientKey('0X000000000000000000000000000001_qr7qqq9wr6w')).toBe('0x000000000000000000000000000001');
   });
 
   it('does not count a row restored from a backup file', () => {

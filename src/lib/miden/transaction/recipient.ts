@@ -30,9 +30,14 @@ export function filterWalletContacts(
   };
 }
 
+const MIDEN_HEX_ACCOUNT = /^0x[0-9a-f]{30}(?:_|$)/i;
+
 export function recipientKey(address: string): string {
   const trimmed = address.trim();
   if (!trimmed) return '';
+  if (trimmed.startsWith('0x') || trimmed.startsWith('0X')) {
+    return MIDEN_HEX_ACCOUNT.test(trimmed) ? canonicalWalletAccountId(trimmed).toLowerCase() : trimmed.toLowerCase();
+  }
   switch (detectAddressChain(trimmed)) {
     case 'ethereum':
       return trimmed.toLowerCase();
@@ -72,6 +77,16 @@ export function findContactByAddress<T>(
   const key = recipientKey(address);
   if (!key) return undefined;
   return contacts.find(contact => recipientKey(getAddress(contact)) === key);
+}
+
+/** Match a contact by canonical recipient key, falling back to trimmed exact comparison when no key exists. */
+export function matchContactAddress<T>(address: string, getAddress: (contact: T) => string): (contact: T) => boolean {
+  const key = recipientKey(address);
+  if (key) {
+    return contact => recipientKey(getAddress(contact)) === key;
+  }
+  const trimmed = address.trim();
+  return contact => getAddress(contact).trim() === trimmed;
 }
 
 export function recipientEvidenceInput(row: ITransaction | undefined): [sender: string, address: string] | undefined {
