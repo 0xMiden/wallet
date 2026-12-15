@@ -303,4 +303,77 @@ describe('useContacts', () => {
       });
     });
   });
+
+  it('updateContact and removeContact await SDK WASM readiness and match canonical variants while keeping exact fallback for empty-key addresses', async () => {
+    const b32 = 'mtst1apfjwvs5f8mey5f6a6s5llnhp533fe5p';
+    const tagged = `${b32}_qr7`;
+    const hex = '0x000000000000000000000000000001';
+    const evm = { name: 'Paul', address: '0xabcdef0123456789abcdef0123456789abcdef01', network: 'sepolia' };
+    const sol = { name: 'Sol', address: '9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM' };
+    const tagOnly = { name: 'TagOnly', address: '_tag1' };
+    const spacedTag = { name: 'SpacedTag', address: ' _tag2 ' };
+    const miden = { name: 'Alice', address: tagged, addedAt: 1 };
+
+    await withWasmSpy({ [b32]: hex }, async ({ setReady, readySpy }) => {
+      let resolveReady!: () => void;
+      const readyPromise = new Promise<void>(r => {
+        resolveReady = r;
+      });
+      readySpy.mockImplementation(() => readyPromise);
+
+      seedContactsStore([miden, evm, sol, tagOnly, spacedTag]);
+      mockUseFilteredContacts.mockReturnValue({
+        contacts: [miden, evm, sol, tagOnly, spacedTag],
+        allContacts: [miden, evm, sol, tagOnly, spacedTag]
+      });
+      const { result } = renderHook(() => useContacts());
+
+      let pendingUpdate!: Promise<void>;
+      act(() => {
+        pendingUpdate = result.current.updateContact(`  ${hex}  `, { name: 'Alice Hex' });
+      });
+      await act(async () => {
+        setReady(true);
+        resolveReady();
+        await readyPromise;
+        await pendingUpdate;
+      });
+      expect(readySpy).toHaveBeenCalled();
+      expect(mockUpdateSettings).toHaveBeenLastCalledWith({
+        contacts: [{ name: 'Alice Hex', address: tagged, addedAt: 1 }, evm, sol, tagOnly, spacedTag]
+      });
+
+      await act(async () => {
+        await result.current.updateContact('0xABCDEF0123456789ABCDEF0123456789ABCDEF01', {
+          name: 'Paul Updated',
+          network: 'ethereum'
+        });
+      });
+      expect(mockUpdateSettings).toHaveBeenLastCalledWith({
+        contacts: [
+          { name: 'Alice Hex', address: tagged, addedAt: 1 },
+          { name: 'Paul Updated', address: evm.address, network: 'ethereum' },
+          sol,
+          tagOnly,
+          spacedTag
+        ]
+      });
+
+      // Solana addresses remain case-sensitive; wrong case does not remove Sol.
+      await act(async () => {
+        await result.current.removeContact('9WZDXWBBMKG8ZTBNMQUXVQRAYRZZDSGYDLVL9ZYTAWWM');
+      });
+      expect(useWalletStore.getState().settings?.contacts).toHaveLength(5);
+
+      // Canonical Miden uppercase+retagged and empty-key exact trimmed removal succeed.
+      await act(async () => {
+        await result.current.removeContact(`${b32.toUpperCase()}_OTHER`);
+        await result.current.removeContact(' _tag1 ');
+        await result.current.removeContact('_tag2');
+      });
+      expect(mockUpdateSettings).toHaveBeenLastCalledWith({
+        contacts: [{ name: 'Paul Updated', address: evm.address, network: 'ethereum' }, sol]
+      });
+    });
+  });
 });

@@ -730,3 +730,30 @@ it('guards same-tick save, double-tap, back, and post-confirm delete with synchr
   });
   expect(updateContactMock).toHaveBeenCalledTimes(1);
 });
+
+it('matches non-wallet contacts canonically while keeping empty-key exact fallback and own-account exclusion', () => {
+  contactsMock.mockReturnValue([
+    PAUL,
+    ALICE,
+    NINA,
+    { name: 'TagOnly', address: '_tag1' },
+    { name: 'Main', address: 'mtst1mine', accountInWallet: true }
+  ]);
+
+  const { rerender } = render(<ContactDetailPage address="MTST1ALICE_qr7qqq9wr6w" />);
+  expect(screen.getByRole('heading')).toHaveTextContent('Alice');
+  expect(screen.getByTestId('contact-address')).toHaveTextContent('mtst1alice');
+
+  rerender(<ContactDetailPage address="0xPAUL" />);
+  expect(screen.getByRole('heading')).toHaveTextContent('Paul G');
+  expect(screen.getByTestId('contact-address')).toHaveTextContent('0xpaul');
+
+  rerender(<ContactDetailPage address=" _tag1 " />);
+  expect(screen.getByRole('heading')).toHaveTextContent('TagOnly');
+
+  rerender(<ContactDetailPage address="MTST1MINE_qr7qqq9wr6w" />);
+  expect(screen.getByTestId('redirect')).toHaveTextContent('/settings/address-book');
+
+  rerender(<ContactDetailPage address="   " />);
+  expect(screen.getByTestId('redirect')).toHaveTextContent('/settings/address-book');
+});
