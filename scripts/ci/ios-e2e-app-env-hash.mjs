@@ -44,7 +44,7 @@ export const MOBILE_BUILD_ENV_KEYS = [
 
 /** @param {Record<string, string | undefined>} [env] */
 export function hashMobileBuildEnv(env = process.env) {
-  const network = env.MIDEN_NETWORK || env.E2E_NETWORK || 'testnet';
+  const network = env.E2E_NETWORK || env.MIDEN_NETWORK || 'testnet';
   const normalized = {
     ...env,
     E2E_NETWORK: env.E2E_NETWORK || network,

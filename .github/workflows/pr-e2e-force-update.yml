@@ -26,6 +26,7 @@ on:
       - 'playwright/e2e/android/fixtures/**'
       - 'playwright/e2e/ios/fixtures/**'
       - '.github/workflows/pr-e2e-force-update.yml'
+      - 'scripts/ci/select-ios-pr-e2e.mjs'
   workflow_dispatch: {}
 
 permissions:
@@ -72,7 +73,7 @@ jobs:
               core.info('PR file list reached 3000-file pagination cap; running iOS E2E safely.');
               return;
             }
-            const files = rawFiles.map(({ filename, patch }) => ({ filename, patch }));
+            const files = rawFiles.map(({ filename }) => ({ filename }));
             const decision = execFileSync(
               'node',
               ['scripts/ci/select-ios-pr-e2e.mjs', 'force-update'],
@@ -334,38 +335,10 @@ jobs:
           ensure_bootable "$UDID_B"
           xcrun simctl list devices | grep -E "$UDID_A|$UDID_B" || true
 
-      - name: Key the app build
-        id: app-key
-        if: steps.inject-web-sdk.outputs.patched != 'true' && steps.inject-guardian.outputs.patched != 'true'
-        run: |
-          tree=$(git ls-tree HEAD | awk -F '\t' '$2 !~ /^(playwright|docs|test|tasks|plans|skills|screenshots|store-listing|\.github|\.claude|\.agents)$/ && $2 !~ /\.md$/' | git hash-object --stdin)
-          xcode=$(xcodebuild -version | git hash-object --stdin)
-          envhash=$(node scripts/ci/ios-e2e-app-env-hash.mjs)
-          echo "key=ios-e2e-app-v3-${E2E_NETWORK:-testnet}-${envhash}-${tree:0:16}-${xcode:0:12}" >> "$GITHUB_OUTPUT"
-
-      - name: Restore the app build
-        id: app-cache
-        if: steps.app-key.outputs.key != ''
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - name: Build or restore iOS app
+        uses: ./.github/actions/ios-e2e-app
         with:
-          path: ios/App/build/Build/Products/Debug-iphonesimulator/App.app
-          key: ${{ steps.app-key.outputs.key }}
-
-      - name: Build iOS app
-        if: steps.app-cache.outputs.cache-hit != 'true'
-        run: |
-          yarn test:e2e:mobile:build || {
-            echo "::warning::iOS build failed; clearing SwiftPM cache and retrying once"
-            rm -rf "$HOME/Library/Caches/org.swift.swiftpm" ios/App/build
-            yarn test:e2e:mobile:build
-          }
-
-      - name: Save the app build
-        if: steps.app-key.outputs.key != '' && steps.app-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: ios/App/build/Build/Products/Debug-iphonesimulator/App.app
-          key: ${{ steps.app-key.outputs.key }}
+          patched: ${{ steps.inject-web-sdk.outputs.patched == 'true' || steps.inject-guardian.outputs.patched == 'true' }}
 
       - name: Run iOS force-update E2E
         run: yarn playwright test --config playwright.ios.force-update.config.ts --retries=2

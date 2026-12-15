@@ -525,26 +525,32 @@ describe('the mobile legs of the dApp E2E workflow', () => {
   });
 
   it('never reuses an app build across a run that injected a linked PR', () => {
+    const iosAppAction = readFileSync(resolve(__dirname, '../../../.github/actions/ios-e2e-app/action.yml'), 'utf8');
+    const notInjectedPattern =
+      /patched: \$\{\{ steps\.inject-web-sdk\.outputs\.patched == 'true' \|\| steps\.inject-guardian\.outputs\.patched == 'true' \}\}/;
+    const iosBuild = jobBlock('dapp-e2e-ios-build');
+    expect(iosBuild).toContain('uses: ./.github/actions/ios-e2e-app');
+    expect(iosBuild).toMatch(notInjectedPattern);
+    expect(ios).toContain('uses: ./.github/actions/ios-e2e-app');
+    expect(ios).toMatch(notInjectedPattern);
+    expect(iosAppAction).toContain("id: app-key\n      if: inputs.patched != 'true'");
+    expect(iosAppAction).toContain(
+      "- name: Restore the app build\n      id: app-cache\n      if: steps.app-key.outputs.key != ''"
+    );
+
     const notInjected =
       "if: steps.inject-web-sdk.outputs.patched != 'true' && steps.inject-guardian.outputs.patched != 'true'";
-    const iosBuild = jobBlock('dapp-e2e-ios-build');
-    expect(iosBuild).toContain(`id: app-key\n        ${notInjected}`);
-    expect(iosBuild).toContain(
-      "- name: Restore the app build\n        id: app-cache\n        if: steps.app-key.outputs.key != ''"
-    );
-    expect(ios).toContain(`id: app-key\n        ${notInjected}`);
     expect(android).toContain(`id: apk-key\n        ${notInjected}`);
-    expect(ios).toContain(
-      "- name: Restore the app build\n        id: app-cache\n        if: steps.app-key.outputs.key != ''"
-    );
     expect(android).toContain(
       "- name: Restore the APK build\n        id: apk-cache\n        if: steps.apk-key.outputs.key != ''"
     );
   });
 
   it('rebuilds the iOS app for a new Xcode, and stops Gradle only after a build started it', () => {
-    expect(ios).toMatch(/xcode=\$\(xcodebuild -version \| git hash-object --stdin\)/);
-    expect(ios).toMatch(/-\$\{tree:0:16\}-\$\{xcode:0:12\}" >> "\$GITHUB_OUTPUT"/);
+    const iosAppAction = readFileSync(resolve(__dirname, '../../../.github/actions/ios-e2e-app/action.yml'), 'utf8');
+    expect(iosAppAction).toMatch(/xcode=\$\(xcodebuild -version \| git hash-object --stdin\)/);
+    expect(iosAppAction).toMatch(/-\$\{tree:0:16\}-\$\{xcode:0:12\}" >> "\$GITHUB_OUTPUT"/);
+    expect(iosAppAction).toContain('yarn test:e2e:mobile:build');
     expect(android).toContain(
       "- name: Stop the Gradle daemon\n        if: steps.apk-cache.outputs.cache-hit != 'true'"
     );
@@ -553,8 +559,8 @@ describe('the mobile legs of the dApp E2E workflow', () => {
   // Without the fixture the wallet's access gate blocks onboarding, so no cell runs.
   it.each([
     ['dapp-e2e', 'yarn test:e2e:blockchain:build'],
-    ['dapp-e2e-ios-build', 'yarn test:e2e:mobile:build'],
-    ['dapp-e2e-ios', 'yarn test:e2e:mobile:build'],
+    ['dapp-e2e-ios-build', 'uses: ./.github/actions/ios-e2e-app'],
+    ['dapp-e2e-ios', 'uses: ./.github/actions/ios-e2e-app'],
     ['dapp-e2e-android', 'yarn test:e2e:android:build']
   ])('starts the eligibility fixture before %s builds the wallet', (job, build) => {
     const block = jobBlock(job);

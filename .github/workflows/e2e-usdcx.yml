@@ -205,9 +205,12 @@ jobs:
     name: USDCx E2E (Chrome, Base, Arbitrum and Ethereum Sepolia)
     needs: chrome-usdcx-arc
     if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
-    # Base ceiling 315 plus 45 minutes of dispatch linked-PR build headroom stays within the 360-minute cap.
-    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 360 || 315 }}
+    runs-on: warp-ubuntu-latest-x64-8x
+    # usdcx-in-l2 three tests of 55 (25 of each wait on Circle's attestation, which can fall back to source finality)
+    # and usdcx-burn-l2 three of 38 come to 279; with two preflights and builds (10) and a cold setup (30), 319, rounded
+    # up to 325. A dispatch's from-source builds add 30, to 355, inside the 360 minutes this repository allows any E2E
+    # USDCx job.
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 355 || 325 }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 

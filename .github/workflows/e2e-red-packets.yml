@@ -25,6 +25,7 @@ on:
       - 'playwright/e2e/fixtures/two-wallets.ts'
       - '.github/workflows/e2e-red-packets.yml'
       - '.github/scripts/run-red-packets-android-e2e.sh'
+      - 'scripts/ci/select-ios-pr-e2e.mjs'
   workflow_dispatch:
     inputs:
       network:
@@ -85,7 +86,15 @@ jobs:
               core.info('PR file list reached 3000-file pagination cap; running iOS E2E safely.');
               return;
             }
-            const files = rawFiles.map(({ filename, patch }) => ({ filename, patch }));
+            const configFiles = new Set([
+              'ios/App/App/Info.plist',
+              'ios/App/App/App.entitlements',
+              'ios/App/App.xcodeproj/project.pbxproj',
+              'ios/App/App.xcodeproj/xcshareddata/xcschemes/App.xcscheme'
+            ]);
+            const files = rawFiles.map(({ filename, patch }) =>
+              configFiles.has(filename) ? { filename, patch } : { filename }
+            );
             const decision = execFileSync(
               'node',
               ['scripts/ci/select-ios-pr-e2e.mjs', 'red-packets'],

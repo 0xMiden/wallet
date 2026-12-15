@@ -182,35 +182,10 @@ jobs:
         uses: ./.github/actions/start-eligibility-fixture
         env:
           E2E_FIXTURE_PRELAUNCH_TESTNET: ${{ (env.E2E_NETWORK == '' || env.E2E_NETWORK == 'testnet') && !startsWith(env.MIDEN_REMOTE_CONFIG_URL, 'http://') && 'true' || 'false' }}
-      - name: Key the app build
-        id: app-key
-        if: steps.inject-web-sdk.outputs.patched != 'true' && steps.inject-guardian.outputs.patched != 'true'
-        run: |
-          tree=$(git ls-tree HEAD | awk -F '\t' '$2 !~ /^(playwright|docs|test|tasks|plans|skills|screenshots|store-listing|\.github|\.claude|\.agents)$/ && $2 !~ /\.md$/' | git hash-object --stdin)
-          xcode=$(xcodebuild -version | git hash-object --stdin)
-          envhash=$(node scripts/ci/ios-e2e-app-env-hash.mjs)
-          echo "key=ios-e2e-app-v3-${E2E_NETWORK:-testnet}-${envhash}-${tree:0:16}-${xcode:0:12}" >> "$GITHUB_OUTPUT"
-      - name: Restore the app build
-        id: app-cache
-        if: steps.app-key.outputs.key != ''
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - name: Build or restore iOS app
+        uses: ./.github/actions/ios-e2e-app
         with:
-          path: ios/App/build/Build/Products/Debug-iphonesimulator/App.app
-          key: ${{ steps.app-key.outputs.key }}
-      - name: Build iOS app
-        if: steps.app-cache.outputs.cache-hit != 'true'
-        run: |
-          yarn test:e2e:mobile:build || {
-            echo "::warning::iOS build failed; clearing SwiftPM cache and retrying once"
-            rm -rf "$HOME/Library/Caches/org.swift.swiftpm" ios/App/build
-            yarn test:e2e:mobile:build
-          }
-      - name: Save the app build
-        if: steps.app-key.outputs.key != '' && steps.app-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: ios/App/build/Build/Products/Debug-iphonesimulator/App.app
-          key: ${{ steps.app-key.outputs.key }}
+          patched: ${{ steps.inject-web-sdk.outputs.patched == 'true' || steps.inject-guardian.outputs.patched == 'true' }}
 
   dapp-e2e-ios:
     name: dapp-e2e-ios (${{ matrix.network }}, ${{ matrix.axis }})
@@ -346,39 +321,10 @@ jobs:
       # and a harness-only change reuses the app, and it carries the Xcode version, so a runner image with a new
       # toolchain rebuilds too. A run that injected a linked PR neither reads nor writes it: the same sources build
       # against other packages there.
-      - name: Key the app build
-        id: app-key
-        if: steps.inject-web-sdk.outputs.patched != 'true' && steps.inject-guardian.outputs.patched != 'true'
-        run: |
-          tree=$(git ls-tree HEAD | awk -F '\t' '$2 !~ /^(playwright|docs|test|tasks|plans|skills|screenshots|store-listing|\.github|\.claude|\.agents)$/ && $2 !~ /\.md$/' | git hash-object --stdin)
-          xcode=$(xcodebuild -version | git hash-object --stdin)
-          envhash=$(node scripts/ci/ios-e2e-app-env-hash.mjs)
-          echo "key=ios-e2e-app-v3-${E2E_NETWORK:-testnet}-${envhash}-${tree:0:16}-${xcode:0:12}" >> "$GITHUB_OUTPUT"
-      - name: Restore the app build
-        id: app-cache
-        if: steps.app-key.outputs.key != ''
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - name: Build or restore iOS app
+        uses: ./.github/actions/ios-e2e-app
         with:
-          path: ios/App/build/Build/Products/Debug-iphonesimulator/App.app
-          key: ${{ steps.app-key.outputs.key }}
-      # Built for the generic simulator destination (test:e2e:mobile:build), which needs no booted device and still
-      # resolves when xcodebuild goes blind to concrete simulators. On a failed build the SwiftPM cache and derived
-      # data are wiped and the build retried once, as e2e-blockchain.yml does for runner cache corruption.
-      - name: Build iOS app
-        if: steps.app-cache.outputs.cache-hit != 'true'
-        run: |
-          yarn test:e2e:mobile:build || {
-            echo "::warning::iOS build failed; clearing SwiftPM cache and retrying once"
-            rm -rf "$HOME/Library/Caches/org.swift.swiftpm" ios/App/build
-            yarn test:e2e:mobile:build
-          }
-      # Both legs miss a new key; the second save of it is refused with a warning, never a failure.
-      - name: Save the app build
-        if: steps.app-key.outputs.key != '' && steps.app-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: ios/App/build/Build/Products/Debug-iphonesimulator/App.app
-          key: ${{ steps.app-key.outputs.key }}
+          patched: ${{ steps.inject-web-sdk.outputs.patched == 'true' || steps.inject-guardian.outputs.patched == 'true' }}
       - name: Stagger legs on the shared faucet cooldown
         # The public faucet rate-limits one shared cooldown (public-faucet.ts); the two legs fund 2 minutes apart.
         run: sleep $(( ${{ strategy.job-index }} * 120 ))

@@ -3,7 +3,9 @@ import { pathToFileURL } from 'node:url';
 
 const FORCE_UPDATE_IOS_PATTERNS = [
   /^ios\//,
+  /^playwright\.ios\.config\.ts$/,
   /^playwright\.ios\.force-update\.config\.ts$/,
+  /^playwright\/e2e\/ios\/fixtures\//,
   /^playwright\/e2e\/ios\/tests\/force-update\.ios\.spec\.ts$/,
   /^src\/app\/ForceUpdateGate\.tsx$/,
   /^src\/components\/UpdateNotificationCard\.tsx$/,
@@ -27,8 +29,8 @@ const RED_PACKETS_IOS_DIRECT_PATTERNS = [
 const RED_PACKETS_IOS_CONFIG_FILES = new Set([
   'ios/App/App/Info.plist',
   'ios/App/App/App.entitlements',
-  'ios/App/App/App.xcodeproj/project.pbxproj',
-  'ios/App/App/App.xcodeproj/xcshareddata/xcschemes/App.xcscheme'
+  'ios/App/App.xcodeproj/project.pbxproj',
+  'ios/App/App.xcodeproj/xcshareddata/xcschemes/App.xcscheme'
 ]);
 
 const VERSION_BUMP_KEY_RE = /^\s*(?:MARKETING_VERSION|CURRENT_PROJECT_VERSION)\s*=\s*[^;]+;\s*$/;
@@ -53,7 +55,7 @@ function normalizeFiles(files) {
  */
 export function isPureIosVersionBumpPatch(filename, patch) {
   if (typeof patch !== 'string' || patch.trim().length === 0) return false;
-  if (filename !== 'ios/App/App/Info.plist' && filename !== 'ios/App/App/App.xcodeproj/project.pbxproj') {
+  if (filename !== 'ios/App/App/Info.plist' && filename !== 'ios/App/App.xcodeproj/project.pbxproj') {
     return false;
   }
 
