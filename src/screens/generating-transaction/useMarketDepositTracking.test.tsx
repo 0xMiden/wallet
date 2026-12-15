@@ -481,8 +481,8 @@ describe('useMarketDepositTracking', () => {
         await Promise.resolve();
       });
       expect(typeof releaseLockedFetch).toBe('function');
-      usePerpsStore.getState().resetOnLock();
       await act(async () => {
+        usePerpsStore.getState().resetOnLock();
         releaseLockedFetch({
           ok: true,
           snapshot: {
@@ -527,8 +527,8 @@ describe('useMarketDepositTracking', () => {
         await Promise.resolve();
       });
       expect(typeof releasePredLockedFetch).toBe('function');
-      usePredictionsStore.getState().resetOnLock();
       await act(async () => {
+        usePredictionsStore.getState().resetOnLock();
         releasePredLockedFetch({
           ok: true,
           snapshot: {
@@ -559,6 +559,7 @@ describe('useMarketDepositTracking', () => {
       // while aborting during retry delay exits cleanly and a retry that succeeds marks balanceSynced = true.
       usePredictionsStore.getState().resetOnLock();
       mockFetchPredictionsBurnerSnapshot.mockClear();
+      mockListPredictionsBurners.mockClear();
       mockListPredictionsBurners.mockResolvedValueOnce([{ index: 0, address: BURNER, alias: 'Main', createdAt: 1 }]);
       mockFetchPredictionsBurnerSnapshot
         .mockResolvedValueOnce({ ok: false, snapshot: null, settledOutcomes: {} })

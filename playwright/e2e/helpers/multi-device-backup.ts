@@ -750,7 +750,7 @@ export async function openActivity(wallet: GuardianAwareWalletPage, timeoutMs = 
   await wallet.navigateTo('/history');
   const activity = wallet.page.getByTestId('activity-page');
   await activity.waitFor({ state: 'visible', timeout: timeoutMs });
-  await activity.getByRole('radiogroup').waitFor({ state: 'visible', timeout: timeoutMs });
+  await activity.locator('[role="radiogroup"]').waitFor({ state: 'visible', timeout: timeoutMs });
 }
 
 // ── Transactions and devices ────────────────────────────────────────────────
