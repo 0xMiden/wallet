@@ -24,6 +24,7 @@ on:
       - 'playwright/fixtures/extension.ts'
       - 'playwright/e2e/fixtures/two-wallets.ts'
       - '.github/workflows/e2e-red-packets.yml'
+      - '.github/actions/select-ios-pr-e2e/**'
       - '.github/scripts/run-red-packets-android-e2e.sh'
       - 'scripts/ci/select-ios-pr-e2e.mjs'
   workflow_dispatch:
@@ -59,50 +60,17 @@ jobs:
       run_ios: ${{ steps.select.outputs.run_ios }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        if: github.event_name == 'pull_request'
         with:
-          sparse-checkout: scripts/ci/select-ios-pr-e2e.mjs
+          sparse-checkout: |
+            .github/actions/select-ios-pr-e2e
+            scripts/ci/select-ios-pr-e2e.mjs
           sparse-checkout-cone-mode: false
 
       - name: Decide whether iOS E2E is needed
         id: select
-        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        uses: ./.github/actions/select-ios-pr-e2e
         with:
-          script: |
-            if (context.eventName !== 'pull_request') {
-              core.setOutput('run_ios', 'true');
-              core.info(`Event ${context.eventName} always runs iOS E2E.`);
-              return;
-            }
-            const { execFileSync } = require('node:child_process');
-            const rawFiles = await github.paginate(github.rest.pulls.listFiles, {
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              pull_number: context.issue.number,
-              per_page: 100
-            });
-            if (rawFiles.length >= 3000) {
-              core.setOutput('run_ios', 'true');
-              core.info('PR file list reached 3000-file pagination cap; running iOS E2E safely.');
-              return;
-            }
-            const configFiles = new Set([
-              'ios/App/App/Info.plist',
-              'ios/App/App/App.entitlements',
-              'ios/App/App.xcodeproj/project.pbxproj',
-              'ios/App/App.xcodeproj/xcshareddata/xcschemes/App.xcscheme'
-            ]);
-            const files = rawFiles.map(({ filename, patch }) =>
-              configFiles.has(filename) ? { filename, patch } : { filename }
-            );
-            const decision = execFileSync(
-              'node',
-              ['scripts/ci/select-ios-pr-e2e.mjs', 'red-packets'],
-              { input: JSON.stringify(files), encoding: 'utf8' }
-            ).trim();
-            const runIos = decision === 'true' ? 'true' : 'false';
-            core.setOutput('run_ios', runIos);
-            core.info(`red-packets ios-e2e selection (${files.length} changed files): run_ios=${runIos}`);
+          mode: red-packets
 
   chrome-testnet-e2e:
     name: Chrome Testnet Red Packets E2E

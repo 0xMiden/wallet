@@ -12,6 +12,7 @@ const FORCE_UPDATE_IOS_PATTERNS = [
   /^src\/components\/UpdateNotificationCard\.tsx$/,
   /^src\/lib\/update\//,
   /^\.github\/workflows\/pr-e2e-force-update\.yml$/,
+  /^\.github\/actions\/select-ios-pr-e2e\//,
   /^scripts\/ci\/select-ios-pr-e2e\.mjs$/
 ];
 
@@ -24,10 +25,11 @@ const RED_PACKETS_IOS_DIRECT_PATTERNS = [
   /^ios\/App\/AppTests\/RedPacketMessagesControllerTests\.swift$/,
   /^ios\/App\/BreadRedPacketUITests\//,
   /^\.github\/workflows\/e2e-red-packets\.yml$/,
+  /^\.github\/actions\/select-ios-pr-e2e\//,
   /^scripts\/ci\/select-ios-pr-e2e\.mjs$/
 ];
 
-const RED_PACKETS_IOS_CONFIG_FILES = new Set([
+export const RED_PACKETS_IOS_CONFIG_FILES = new Set([
   'ios/App/App/Info.plist',
   'ios/App/App/App.entitlements',
   'ios/App/App.xcodeproj/project.pbxproj',

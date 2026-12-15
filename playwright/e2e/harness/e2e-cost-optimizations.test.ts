@@ -8,6 +8,7 @@ import YAML from 'yaml';
 
 import { MOBILE_BUILD_ENV_KEYS, hashMobileBuildEnv } from '../../../scripts/ci/ios-e2e-app-env-hash.mjs';
 import {
+  RED_PACKETS_IOS_CONFIG_FILES,
   isPureIosVersionBumpPatch,
   shouldRunForceUpdateIos,
   shouldRunRedPacketsIos
@@ -62,6 +63,7 @@ describe('PR iOS E2E file selection', () => {
     expect(shouldRunForceUpdateIos(['src/components/UpdateNotificationCard.tsx'])).toBe(true);
     expect(shouldRunForceUpdateIos(['src/lib/update/policy.ts'])).toBe(true);
     expect(shouldRunForceUpdateIos(['.github/workflows/pr-e2e-force-update.yml'])).toBe(true);
+    expect(shouldRunForceUpdateIos(['.github/actions/select-ios-pr-e2e/action.yml'])).toBe(true);
     expect(shouldRunForceUpdateIos(['scripts/ci/select-ios-pr-e2e.mjs'])).toBe(true);
   });
 
@@ -149,6 +151,7 @@ describe('PR iOS E2E file selection', () => {
       true
     );
     expect(shouldRunRedPacketsIos([{ filename: '.github/workflows/e2e-red-packets.yml' }])).toBe(true);
+    expect(shouldRunRedPacketsIos([{ filename: '.github/actions/select-ios-pr-e2e/action.yml' }])).toBe(true);
     expect(shouldRunRedPacketsIos([{ filename: 'scripts/ci/select-ios-pr-e2e.mjs' }])).toBe(true);
   });
 
@@ -213,6 +216,38 @@ describe('E2E cost optimization workflow structure', () => {
     expect(redPackets.jobs?.['stitch-demo-mp4']?.if).toMatch(
       /^\$\{\{ success\(\) && needs\.ios-e2e\.result == 'success' && \(github\.event_name == 'pull_request' \|\| inputs\.record_demo_mp4 == true\) \}\}$/
     );
+
+    for (const [wfFile, wf, mode] of [
+      ['pr-e2e-force-update.yml', forceUpdate, 'force-update'],
+      ['e2e-red-packets.yml', redPackets, 'red-packets']
+    ] as const) {
+      expect(wf.on?.pull_request?.paths).toContain('.github/actions/select-ios-pr-e2e/**');
+      const steps = wf.jobs?.['select-surfaces']?.steps ?? [];
+      const checkoutStep = steps.find(step => step.uses?.startsWith('actions/checkout@'));
+      expect(checkoutStep?.if).toBeUndefined();
+      expect(checkoutStep?.with?.['sparse-checkout']).toContain('.github/actions/select-ios-pr-e2e');
+      expect(checkoutStep?.with?.['sparse-checkout']).toContain('scripts/ci/select-ios-pr-e2e.mjs');
+      const selectStep = steps.find(step => step.uses === './.github/actions/select-ios-pr-e2e');
+      expect(selectStep?.id).toBe('select');
+      expect(selectStep?.with?.mode).toBe(mode);
+      expect(readRepoFile(`.github/workflows/${wfFile}`)).not.toContain('configFiles');
+    }
+
+    const selectActionRaw = readRepoFile('.github/actions/select-ios-pr-e2e/action.yml');
+    const selectAction = YAML.parse(selectActionRaw) as {
+      inputs?: Record<string, unknown>;
+      outputs?: Record<string, { value?: string }>;
+      runs?: { steps?: Array<{ id?: string; uses?: string; with?: Record<string, string> }> };
+    };
+    expect(selectAction.inputs?.mode).toBeDefined();
+    expect(selectAction.outputs?.run_ios?.value).toBe('${{ steps.select.outputs.run_ios }}');
+    expect(
+      selectAction.runs?.steps?.some(step => step.id === 'select' && step.uses?.startsWith('actions/github-script@'))
+    ).toBe(true);
+    expect(selectActionRaw).not.toContain('new Set([');
+    expect(selectActionRaw).not.toContain('Info.plist');
+    expect(selectActionRaw).toContain('RED_PACKETS_IOS_CONFIG_FILES');
+    expect(RED_PACKETS_IOS_CONFIG_FILES.has('ios/App/App/Info.plist')).toBe(true);
   });
 
   it('defines a single shared ./.github/actions/ios-e2e-app composite action for unpatched cache builds', () => {
