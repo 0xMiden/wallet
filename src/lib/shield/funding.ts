@@ -1,5 +1,5 @@
 import BigNumber from 'bignumber.js';
-import { encodeFunctionData, erc20Abi, parseAbi, type Address, type Hex } from 'viem';
+import { encodeFunctionData, erc20Abi, type Address, type Hex } from 'viem';
 
 import type { BatchCall } from 'lib/evm-relay/batch';
 import type { IShieldBurner, IUsdcxNetworkFeeBudget, ShieldApprovalRecord } from 'lib/miden/db/types';
@@ -9,14 +9,7 @@ import type { NearIntentsConfig, OneClickAsset } from 'lib/one-click/types';
 import type { ShieldTransitRingStatus } from 'lib/shared/types';
 import { initiateUsdcxBurn } from 'lib/usdcx/burn';
 
-import { resolveOneClickUsdcPair, SHIELD_CANONICAL_PERMIT2 } from './constants';
-
-export { resolveOneClickUsdcPair };
-
-const ERC721_APPROVAL_ALL_ABI = parseAbi(['function setApprovalForAll(address operator, bool approved)']);
-const PERMIT2_APPROVE_ABI = parseAbi([
-  'function approve(address token, address spender, uint160 amount, uint48 expiration)'
-]);
+import { ERC721_APPROVAL_ALL_ABI, PERMIT2_APPROVE_ABI, SHIELD_CANONICAL_PERMIT2 } from './constants';
 
 export interface MaxFundableResult {
   baseUnits: bigint;

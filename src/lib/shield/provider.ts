@@ -34,7 +34,6 @@ import {
   assertRelayAccountMatches,
   assertRelayJobMatches,
   assertRelayQuoteMatches,
-  assertShieldFeeWithinCap,
   type RelayReviewedFee
 } from 'lib/evm-relay/guards';
 import { lowerAddress, sameHex } from 'lib/evm-relay/parse';
@@ -49,16 +48,19 @@ import { getRelayChain } from 'lib/remote-config/values';
 import type { RelaySignResult, ShieldBurnerPatch, ShieldSignedMessageResult } from 'lib/shared/types';
 import { isRecord } from 'lib/update/guards';
 
-import { SHIELD_CHAIN_METADATA, SHIELD_DEFAULT_CHAIN_ID, resolveShieldUsdcAddress, shieldChainById } from './constants';
+import {
+  ERC721_APPROVAL_ALL_ABI,
+  PERMIT2_APPROVE_ABI,
+  SHIELD_CHAIN_METADATA,
+  SHIELD_DEFAULT_CHAIN_ID,
+  resolveShieldUsdcAddress,
+  shieldChainById
+} from './constants';
 
 const ERC20_APPROVE_SELECTOR = '0x095ea7b3';
 const PERMIT2_APPROVE_SELECTOR = '0x87517c45';
 const NFT_APPROVE_ALL_SELECTOR = '0xa22cb465';
 const WETH_ABI = parseAbi(['function withdraw(uint256 wad)']);
-const PERMIT2_APPROVE_ABI = parseAbi([
-  'function approve(address token, address spender, uint160 amount, uint48 expiration)'
-]);
-const ERC721_APPROVAL_ALL_ABI = parseAbi(['function setApprovalForAll(address operator, bool approved)']);
 const UINT256_UNLIMITED_THRESHOLD = 1n << 255n;
 const UINT160_UNLIMITED_THRESHOLD = 1n << 159n;
 const ETH_QUANTITY_HEX = /^0x[0-9a-fA-F]+$/;
@@ -637,14 +639,7 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
       }
     }
     const tokenValue = { decimals: feeTokenDecimals, priceMicroUsd };
-    assertRelayQuoteMatches(
-      quote,
-      { ...chain, maxFeeMicroUsd: Number(SHIELD_MAX_FEE_MICRO_USD) },
-      feeToken,
-      tokenValue,
-      nowSec
-    );
-    assertShieldFeeWithinCap(quote.fee, tokenValue);
+    assertRelayQuoteMatches(quote, chain, feeToken, tokenValue, nowSec, SHIELD_MAX_FEE_MICRO_USD);
     const feeFmt = formatMicroUsdFee(quote.fee, tokenValue.decimals, priceMicroUsd);
     return {
       account,
@@ -1059,7 +1054,16 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
         if (reqAddr === null || !sameHex(reqAddr, burner.address)) {
           throw new ShieldProviderRpcError(4100, 'Requested signer does not match active Shield burner');
         }
-        const parsedTypedData = typeof params[1] === 'string' ? JSON.parse(params[1]) : params[1];
+        let parsedTypedData: unknown;
+        if (typeof params[1] === 'string') {
+          try {
+            parsedTypedData = JSON.parse(params[1]);
+          } catch {
+            throw new ShieldProviderRpcError(-32602, 'Invalid typed data JSON');
+          }
+        } else {
+          parsedTypedData = params[1];
+        }
         const detectedApprovals = extractPermit2TypedDataApprovals(parsedTypedData);
         const decision = await deps.confirmAction({
           kind: 'typed_data',

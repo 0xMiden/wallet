@@ -1,4 +1,4 @@
-import type { Address } from 'viem';
+import { parseAbi, type Address } from 'viem';
 
 import { nearIntentsEvmChainId } from 'lib/one-click/chains';
 import type { NearIntentsConfig, OneClickAsset } from 'lib/one-click/types';
@@ -15,11 +15,12 @@ export const SHIELD_PROVIDER_INFO = {
   rdns: 'io.miden.bread.shield'
 } as const;
 
-/** Fixed per-transaction fee cap ($0.50 USD in micro-USD) across all Burner Shield chains. */
-export const SHIELD_TX_FEE_CAP_MICRO_USD = 500_000n;
-
 export const SHIELD_CANONICAL_MULTICALL3: Address = '0xca11bde05977b3631167028862be2a173976ca11';
 export const SHIELD_CANONICAL_PERMIT2: Address = '0x000000000022d473030f116ddee9f6b43ac78ba3';
+export const ERC721_APPROVAL_ALL_ABI = parseAbi(['function setApprovalForAll(address operator, bool approved)']);
+export const PERMIT2_APPROVE_ABI = parseAbi([
+  'function approve(address token, address spender, uint160 amount, uint48 expiration)'
+]);
 
 export interface ShieldChainMetadata {
   chainId: number;

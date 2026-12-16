@@ -19,6 +19,7 @@ import type { RelayChainConfig } from 'lib/remote-config/schema';
 
 import { SHIELD_CANONICAL_PERMIT2, SHIELD_CHAIN_METADATA } from './constants';
 import {
+  ShieldProviderRpcError,
   buildJitEthUnwrapCalls,
   clampCallApproval,
   createShieldEip1193Provider,
@@ -422,6 +423,13 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
     });
     expect(h.getBurner().dirtyApprovals).toBe(true);
     expect(h.getBurner().activeApprovals.some(a => a.standard === 'permit2')).toBe(true);
+
+    const badJsonCall = h.provider.request({
+      method: 'eth_signTypedData_v4',
+      params: [BURNER_ADDR, '{bad-json']
+    });
+    await expect(badJsonCall).rejects.toBeInstanceOf(ShieldProviderRpcError);
+    await expect(badJsonCall).rejects.toMatchObject({ code: -32602 });
   });
 
   it('marks limitedSimulation cleanly when simulation rejects and enforces non-USDC price availability + rollback on job failure', async () => {
