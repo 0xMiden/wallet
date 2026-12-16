@@ -1,7 +1,9 @@
 // The contract of the operator dashboard (`/admin`): the limits, the request context of its routes and the wire shapes
 // of its API. The page (admin-app/) reads these shapes. Every amount on the wire is a decimal string in base units.
+import type { GmailFetch } from '../alerts/gmail';
+import type { AlertStoreClient } from '../alerts/store';
 import type { RpcCall, RpcOutcome } from '../chain';
-import type { GasMode, Hex, RelayConfig } from '../config';
+import type { AdminGoogleAuth, GasMode, Hex, RelayConfig } from '../config';
 import type { ControlCache } from '../control';
 import type { SettingsClient } from '../gas-mode';
 import type { PriceSource } from '../prices';
@@ -77,8 +79,22 @@ export interface AdminContext {
    * control write and a gas mode write update it.
    */
   controls: ControlCache;
-  /** The store of the global settings: the gas mode that an operator set (src/gas-mode.ts). */
+  /**
+   * The store of the global settings (src/gas-mode.ts): the gas mode and the RPC endpoints that an operator set, and
+   * the change log.
+   */
   settings: SettingsClient;
+  /**
+   * The env of the deploy, with no dashboard endpoint. `env` is the env in effect: this env with the `RPC_URL_<id>`
+   * values of the dashboard on top (src/rpc-settings.ts).
+   */
+  deployEnv: Env;
+  /** The store of the low-gas alerts (src/alerts/store.ts), in the settings instance. */
+  alerts: AlertStoreClient;
+  /** The sign-in settings of the `google` provider, or null with the `access` provider. */
+  google: AdminGoogleAuth | null;
+  /** The fetch of the Google endpoints of the alerts (token refresh, Gmail send, revocation). */
+  googleFetch: GmailFetch;
   /** Milliseconds. */
   now(): number;
 }
@@ -137,6 +153,8 @@ interface ChainIdentity {
   explorerTxUrl: string | null;
   /** The URL of an address on the chain's explorer, without the address. Null as for `explorerTxUrl`. */
   explorerAddressUrl: string | null;
+  /** The JSON-RPC endpoint in effect of the chain. Only its host: never a URL, a path or a query. */
+  rpc: RpcView;
 }
 
 /** The most targets that the dashboard can set for one chain. */
@@ -236,7 +254,74 @@ export interface OverviewResponse {
   };
   /** Every served chain, in chain id order. */
   chains: ChainOverview[];
+  /**
+   * The low-gas email alerts of the signed-in operator. Absent only when the alert storage did not answer: the rest of
+   * the overview stays useful, and the page shows no alert controls.
+   */
+  alerts?: AlertsView;
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// The low-gas email alerts: the `alerts` field of the overview, and
+// POST /admin/api/alerts          { enabled }
+// POST /admin/api/alerts/sender   { connected: false }
+// POST /admin/api/alerts/test     {}
+// GET  /admin/auth/sender/login   (a top-level navigation; the `google` provider only)
+// ---------------------------------------------------------------------------------------------------------------
+
+/** The most test emails of one operator in ALERT_TEST_WINDOW_MS. */
+export const ALERT_TEST_LIMIT = 5;
+/** The window of ALERT_TEST_LIMIT, in milliseconds: one hour. */
+export const ALERT_TEST_WINDOW_MS = 60 * 60 * 1000;
+
+/** The Google account that sends the alerts, and when an operator connected it (milliseconds). */
+export interface AlertsSender {
+  email: string;
+  at: number;
+}
+
+/** The low-gas email alerts of the signed-in operator. */
+export interface AlertsView {
+  /** True exactly when a sender is connected (`sender` is not null): the Worker can send alerts. */
+  available: boolean;
+  /** The choice of the signed-in operator. True for an operator who never changed it. */
+  enabled: boolean;
+  /** A chain is low at this many relays left or fewer (ALERT_THRESHOLD_RELAYS). */
+  thresholdRelays: number;
+  /** The email of the signed-in operator: the address that gets the alerts. */
+  email: string;
+  sender: AlertsSender | null;
+  /** True only with the `google` provider: only then can an operator connect a sender. */
+  senderSupported: boolean;
+}
+
+/** Turn the alerts of the signed-in operator on or off. It changes no other operator. */
+export interface AlertsRequest {
+  enabled: boolean;
+}
+
+/** Remove the sender. `connected: true` is refused: a sender is connected only through GET /admin/auth/sender/login. */
+export interface AlertsSenderRequest {
+  connected: false;
+}
+
+/** The answer of POST /admin/api/alerts and POST /admin/api/alerts/sender. */
+export interface AlertsResponse {
+  alerts: AlertsView;
+}
+
+/** The answer of POST /admin/api/alerts/test. */
+export interface AlertsTestResponse {
+  sent: true;
+}
+
+/**
+ * The code in `/admin/?sender=<code>#configuration` after a sender connection. `connected`: the sender is stored.
+ * `denied`: Google gave no permission to send email (the operator cancelled, did not grant the Gmail scope, or Google
+ * gave no refresh token). `mismatch`: the Google account is not the account of the session. `failed`: each other
+ * failure, also when another operator is the sender.
+ */
+export type SenderReturnCode = 'connected' | 'denied' | 'mismatch' | 'failed';
 
 // ---------------------------------------------------------------------------------------------------------------
 // POST /admin/api/chains/pause     { chainId, paused }
@@ -262,6 +347,11 @@ export interface TargetsRequest {
 export interface ChainControlResponse {
   chainId: number;
   control: ChainControlView;
+  /**
+   * True when the change log has the entry of this change. False: the change is applied, but the entry could not be
+   * written (the change log is in another Durable Object instance than the control).
+   */
+  logged: boolean;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -309,6 +399,117 @@ export interface GasModeRequest {
 /** The answer of the route: the gas mode after the change. */
 export interface GasModeResponse {
   gasMode: GasModeView;
+  /** Always true: the change and its change log entry are written in one storage transaction. */
+  logged: true;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// POST /admin/api/rpc   { chainId, url }
+// ---------------------------------------------------------------------------------------------------------------
+
+/** The most JSON-RPC endpoints that the dashboard can set, for all chains together. */
+export const MAX_DASHBOARD_RPC = 32;
+/** The most characters of an endpoint URL. */
+export const MAX_RPC_URL_LENGTH = 2048;
+/** The time budget of the `eth_chainId` check of a new endpoint, in milliseconds. */
+export const RPC_CHECK_TIMEOUT_MS = 5_000;
+
+/** Who changed the endpoint of a chain last from the dashboard, and when (milliseconds). */
+export interface RpcChange {
+  /** The email of the operator. */
+  by: string;
+  at: number;
+}
+
+/**
+ * The JSON-RPC endpoint in effect of a chain. The deploy value is the secret `RPC_URL_<chainId>`; an operator can set
+ * an endpoint from the dashboard in its place, or for a chain with no secret. The URL is never sent: it usually holds
+ * an API key. The page gets the host only.
+ */
+export interface RpcView {
+  /** The host name of the endpoint in effect. */
+  host: string;
+  /** `dashboard`: an operator set the endpoint in effect. `deploy`: the secret applies. */
+  source: 'deploy' | 'dashboard';
+  /** True when the secret `RPC_URL_<chainId>` exists. A removal of the dashboard endpoint then goes back to it. */
+  hasDeploy: boolean;
+  /** The last dashboard change of the endpoint of this chain, a removal included. Null when no operator changed it. */
+  change: RpcChange | null;
+}
+
+/**
+ * Set the endpoint of a chain, or remove it with `url: null`. A new URL must be `https:`, at most MAX_RPC_URL_LENGTH
+ * characters, with no user name, no password and no fragment, and a DNS host name (no IP address, no local name). The
+ * Worker then sends `eth_chainId` to it, which must answer `chainId` in RPC_CHECK_TIMEOUT_MS. A chain with no secret
+ * becomes a served chain; the config parser must accept it in the gas mode in effect. A removal on a chain with no
+ * secret stops the service of the chain, and is refused with `409 busy` while its Sender holds a pending relay.
+ */
+export interface RpcRequest {
+  chainId: number;
+  url: string | null;
+}
+
+export interface RpcResponse {
+  chainId: number;
+  /** The endpoint after the change. Null when the chain is no longer served. */
+  rpc: RpcView | null;
+  /** Always true: the change and its change log entry are written in one storage transaction. */
+  logged: true;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// GET /admin/api/audit?limit=<1..100>&cursor=<opaque>
+// ---------------------------------------------------------------------------------------------------------------
+
+/** The most entries that the change log keeps. A new entry removes the oldest entry past this count. */
+export const AUDIT_MAX_ENTRIES = 1000;
+/** The largest page of the change log, and the page size when the query has no `limit`. */
+export const AUDIT_PAGE_MAX = 100;
+export const AUDIT_PAGE_DEFAULT = 25;
+/** The most characters of `before` and `after`, and of each line of `details`. */
+export const AUDIT_VALUE_MAX = 120;
+/** The most lines of `details`. */
+export const AUDIT_DETAILS_MAX = 40;
+
+/** An operator action that changes how the relay works. */
+export type AuditAction =
+  | 'chain_paused'
+  | 'chain_resumed'
+  | 'targets_set'
+  | 'targets_reset'
+  | 'gas_mode_set'
+  | 'gas_mode_reset'
+  | 'rpc_set'
+  | 'rpc_removed'
+  | 'rebalance_started'
+  | 'alert_sender_connected'
+  | 'alert_sender_disconnected';
+
+/** One entry of the change log. It never holds a secret, a URL, a token, a cookie or a request body. */
+export interface AuditEntry {
+  id: string;
+  /** Milliseconds. */
+  at: number;
+  /**
+   * The verified email of the operator's session. `relay` when the Worker made the change itself (it removed the alert
+   * sender after Google refused the permission).
+   */
+  by: string;
+  /** Null for an action on every chain (the gas mode, the alert sender). */
+  chainId: number | null;
+  /** The name of a known chain. Null for an unknown chain, or with no chain. */
+  chainName: string | null;
+  action: AuditAction;
+  before: string | null;
+  after: string | null;
+  details: string[];
+}
+
+export interface AuditResponse {
+  /** Newest first. */
+  entries: AuditEntry[];
+  /** The `cursor` of the next (older) page. Null on the last page. */
+  nextCursor: string | null;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -382,6 +583,11 @@ export interface SwapResponse {
   chainId: number;
   step: RebalanceStep;
   job: RelayJob;
+  /**
+   * False only when the route had to write the `rebalance_started` entry of the change log (the Sender accepted the
+   * `swap` transaction of the rebalance) and could not. The transaction is then still sent. Else true.
+   */
+  logged: boolean;
 }
 
 // ---------------------------------------------------------------------------------------------------------------

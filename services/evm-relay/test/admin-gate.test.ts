@@ -44,9 +44,14 @@ const handlers = {
   swapStatus: routeHandler('swapStatus'),
   pauseChain: routeHandler('pauseChain'),
   setTargets: routeHandler('setTargets'),
-  setGasMode: routeHandler('setGasMode')
+  setGasMode: routeHandler('setGasMode'),
+  setRpc: routeHandler('setRpc'),
+  audit: routeHandler('audit'),
+  setAlerts: routeHandler('setAlerts'),
+  setAlertsSender: routeHandler('setAlertsSender'),
+  testAlert: routeHandler('testAlert')
 } satisfies AdminHandlers;
-const { overview, swap, pauseChain, setTargets, setGasMode } = handlers;
+const { overview, swap, pauseChain, setTargets, setGasMode, setRpc } = handlers;
 
 let privateKey: CryptoKey;
 let publicJwk: Record<string, unknown>;
@@ -145,7 +150,8 @@ async function send(fixtureValue: Fixture, path: string, options: SendOptions = 
     harness.prices,
     deps,
     harness.controls,
-    harness.senders.settings
+    harness.senders.settings,
+    harness.senders.alerts
   );
 }
 
@@ -315,7 +321,13 @@ describe('dashboard gate', () => {
 
   it('answers 404 for the paths of the google provider, after the token check', async () => {
     const on = fixture();
-    const paths = ['/admin/signin', '/admin/signin.js', '/admin/auth/login', '/admin/auth/callback?code=x&state=y'];
+    const paths = [
+      '/admin/signin',
+      '/admin/signin.js',
+      '/admin/auth/login',
+      '/admin/auth/callback?code=x&state=y',
+      '/admin/auth/sender/login'
+    ];
     for (const path of paths) {
       const response = await send(on, path);
       expect(response.status).toBe(404);
@@ -351,7 +363,13 @@ describe('dashboard write protection', () => {
     ['a text body', { Origin: BASE_URL, 'Content-Type': 'text/plain' }]
   ])('refuses a POST with %s', async (_name, headers) => {
     const on = fixture();
-    const paths = ['/admin/api/swap', '/admin/api/chains/pause', '/admin/api/chains/targets', '/admin/api/gas-mode'];
+    const paths = [
+      '/admin/api/swap',
+      '/admin/api/chains/pause',
+      '/admin/api/chains/targets',
+      '/admin/api/gas-mode',
+      '/admin/api/rpc'
+    ];
     for (const path of paths) {
       const response = await send(on, path, { method: 'POST', headers, body: '{}' });
       expect(response.status).toBe(403);
@@ -362,6 +380,7 @@ describe('dashboard write protection', () => {
     expect(pauseChain).not.toHaveBeenCalled();
     expect(setTargets).not.toHaveBeenCalled();
     expect(setGasMode).not.toHaveBeenCalled();
+    expect(setRpc).not.toHaveBeenCalled();
   });
 
   it('accepts a POST of the page with a JSON content type and parameters', async () => {
@@ -391,7 +410,12 @@ describe('dashboard API router', () => {
     ['/admin/api/swap/status?chainId=8453&id=1', 'GET', 'swapStatus'],
     ['/admin/api/chains/pause', 'POST', 'pauseChain'],
     ['/admin/api/chains/targets', 'POST', 'setTargets'],
-    ['/admin/api/gas-mode', 'POST', 'setGasMode']
+    ['/admin/api/gas-mode', 'POST', 'setGasMode'],
+    ['/admin/api/rpc', 'POST', 'setRpc'],
+    ['/admin/api/audit?limit=5', 'GET', 'audit'],
+    ['/admin/api/alerts', 'POST', 'setAlerts'],
+    ['/admin/api/alerts/sender', 'POST', 'setAlertsSender'],
+    ['/admin/api/alerts/test', 'POST', 'testAlert']
   ])('routes %s %s to %s with the context of the request', async (path, method, name) => {
     const on = fixture();
     const response = await send(on, path, method === 'GET' ? {} : pageWrite());
@@ -412,6 +436,39 @@ describe('dashboard API router', () => {
     expect(context.controls).toBe(on.harness.controls);
     // The settings of the public routes, so a gas mode write and a public read use one store.
     expect(context.settings).toBe(on.harness.senders.settings);
+    expect(context.deployEnv).toBe(on.harness.env);
+    // The alert storage of the Worker. The `access` provider has no Google settings.
+    expect(context.alerts).toBe(on.harness.senders.alerts);
+    expect(context.google).toBeNull();
+  });
+
+  it('gives each route the env in effect: the RPC endpoints of the dashboard on top of the deploy env', async () => {
+    const on = fixture();
+    const dashboardUrl = 'https://dash.example/dash-secret-key';
+    const write = { url: dashboardUrl, operator: 'earlier@miden.team', deployHost: null };
+    on.harness.senders.settingsStore.setRpc({ chainId: 10, ...write });
+    on.harness.senders.settingsStore.setRpc({ chainId: 8453, ...write });
+    const response = await send(on, '/admin/api/overview');
+    expect(response.status).toBe(200);
+    const context = contextOf(overview);
+    expect([...context.config.chains.keys()]).toEqual([10, 8453]);
+    expect(Reflect.get(context.env, 'RPC_URL_10')).toBe(dashboardUrl);
+    expect(Reflect.get(context.env, 'RPC_URL_8453')).toBe(dashboardUrl);
+    // The deploy env stays as it is, so the routes can tell a dashboard endpoint from a secret.
+    expect(Reflect.get(context.deployEnv, 'RPC_URL_10')).toBeUndefined();
+    expect(Reflect.get(context.deployEnv, 'RPC_URL_8453')).toBe('https://rpc.example/secret-key');
+    // The gate reads the settings and not the cache.
+    expect(on.harness.senders.settingsReads).toBe(1);
+  });
+
+  it('answers 503 with no handler call when the settings cannot be read and the isolate has no value', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const on = fixture();
+    on.harness.senders.settingsError = new Error('The Durable Object does not answer.');
+    const response = await send(on, '/admin/api/overview');
+    expect(response.status).toBe(503);
+    await expect(bodyOf(response)).resolves.toMatchObject({ error: 'service_unavailable' });
+    expect(overview).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -422,7 +479,9 @@ describe('dashboard API router', () => {
     ['/admin/api/swap', 'GET', 'POST'],
     ['/admin/api/chains/pause', 'GET', 'POST'],
     ['/admin/api/chains/targets', 'GET', 'POST'],
-    ['/admin/api/gas-mode', 'GET', 'POST']
+    ['/admin/api/gas-mode', 'GET', 'POST'],
+    ['/admin/api/rpc', 'GET', 'POST'],
+    ['/admin/api/audit', 'POST', 'GET']
   ])('answers 405 for %s with %s', async (path, method, allow) => {
     const response = await send(fixture(), path, method === 'GET' ? {} : pageWrite());
     expect(response.status).toBe(405);

@@ -28,7 +28,10 @@ export function relayerAddress(env: Env): Hex | null {
   return derived.address;
 }
 
-/** The JSON-RPC URL of a chain from the secret `RPC_URL_<chainId>`. Null when it is missing or not an HTTP(S) URL. */
+/**
+ * The JSON-RPC URL of a chain from the key `RPC_URL_<chainId>` of the env. In the env in effect (rpc-settings.ts) that is
+ * the dashboard endpoint when an operator set one, else the secret. Null when it is missing or not an HTTP(S) URL.
+ */
 export function rpcUrlOf(env: Env, chainId: number): string | null {
   const value: unknown = Reflect.get(env, `RPC_URL_${chainId}`);
   if (typeof value !== 'string') return null;

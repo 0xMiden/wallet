@@ -48,7 +48,12 @@ const handlers = {
   swapStatus: routeHandler('swapStatus'),
   pauseChain: routeHandler('pauseChain'),
   setTargets: routeHandler('setTargets'),
-  setGasMode: routeHandler('setGasMode')
+  setGasMode: routeHandler('setGasMode'),
+  setRpc: routeHandler('setRpc'),
+  audit: routeHandler('audit'),
+  setAlerts: routeHandler('setAlerts'),
+  setAlertsSender: routeHandler('setAlertsSender'),
+  testAlert: routeHandler('testAlert')
 } satisfies AdminHandlers;
 
 interface SigningKey {
@@ -203,7 +208,8 @@ function send(value: Fixture, path: string, options: SendOptions = {}): Promise<
     harness.prices,
     deps,
     harness.controls,
-    harness.senders.settings
+    harness.senders.settings,
+    harness.senders.alerts
   );
 }
 

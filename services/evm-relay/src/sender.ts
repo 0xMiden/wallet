@@ -277,13 +277,19 @@ export interface SenderClient {
   stats(): Promise<SenderStats>;
   /** The run-time controls of the chain. */
   control(): Promise<ChainControl>;
-  /** Pause or resume the chain. Record the operator and the time. Return the controls after the change. */
-  setPaused(paused: boolean, operator: string): Promise<ChainControl>;
+  /** Pause or resume the chain. Record the operator and the time. Return the controls before and after the change. */
+  setPaused(paused: boolean, operator: string): Promise<ControlWrite>;
   /**
    * Set the target list of the chain, or remove it with null. Record the operator and the time. Return the controls
-   * after the change. The caller checks the list (src/admin/routes/control.ts).
+   * before and after the change. The caller checks the list (src/admin/routes/control.ts).
    */
-  setTargets(targets: TargetEntry[] | null, operator: string): Promise<ChainControl>;
+  setTargets(targets: TargetEntry[] | null, operator: string): Promise<ControlWrite>;
+}
+
+/** The controls just before a control write and just after it, from the same storage transaction. */
+export interface ControlWrite {
+  before: ChainControl;
+  after: ChainControl;
 }
 
 export type SenderDirectory = (chainId: number) => SenderClient;
@@ -799,7 +805,12 @@ export class RelaySender {
    * runs in the exclusive section, so it waits for a submit that is in the section: when it returns, no relay that
    * started before it can still store a row on a paused chain.
    */
-  setPaused(paused: boolean, operator: string): Promise<ChainControl> {
+  async setPaused(paused: boolean, operator: string): Promise<ChainControl> {
+    return (await this.pausedWrite(paused, operator)).after;
+  }
+
+  /** `setPaused`, with the controls before the change for the change log. */
+  pausedWrite(paused: boolean, operator: string): Promise<ControlWrite> {
     return this.exclusive(() =>
       Promise.resolve(
         this.writeControl(() => {
@@ -811,7 +822,12 @@ export class RelaySender {
   }
 
   /** Set the operator's target list, or remove it with null, and record the operator and the time. */
-  setTargets(targets: readonly TargetEntry[] | null, operator: string): Promise<ChainControl> {
+  async setTargets(targets: readonly TargetEntry[] | null, operator: string): Promise<ChainControl> {
+    return (await this.targetsWrite(targets, operator)).after;
+  }
+
+  /** `setTargets`, with the controls before the change for the change log. */
+  targetsWrite(targets: readonly TargetEntry[] | null, operator: string): Promise<ControlWrite> {
     return this.exclusive(() =>
       Promise.resolve(
         this.writeControl(() => {
@@ -823,10 +839,13 @@ export class RelaySender {
     );
   }
 
-  /** Run the writes of a control in one storage transaction, and return the controls after them. */
-  private writeControl(write: () => void): ChainControl {
-    this.deps.sql.transaction(write);
-    return this.control();
+  /** Run the writes of a control in one storage transaction, and return the controls before and after them. */
+  private writeControl(write: () => void): ControlWrite {
+    return this.deps.sql.transaction(() => {
+      const before = this.control();
+      write();
+      return { before, after: this.control() };
+    });
   }
 
   /**
@@ -1380,8 +1399,8 @@ export function durableSenders(env: Env): SenderDirectory {
       history: query => stub.history(query),
       stats: () => stub.stats(),
       control: () => stub.control(),
-      setPaused: (paused, operator) => stub.setPaused(paused, operator),
-      setTargets: (targets, operator) => stub.setTargets(targets, operator)
+      setPaused: (paused, operator) => stub.pausedWrite(paused, operator),
+      setTargets: (targets, operator) => stub.targetsWrite(targets, operator)
     };
   };
 }

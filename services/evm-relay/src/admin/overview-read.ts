@@ -1,13 +1,22 @@
 // The chain read of the dashboard overview: the funds of the relayer on one chain, in one JSON-RPC batch. The batch
 // reads the native balance, the fees that the node suggests now, and for each fee token its balance and, on a cold
 // read, its symbol and decimals. The symbol and the decimals of a token do not change, so the read keeps them in memory.
+// `gasStatusOf` gives the relays left of a chain from the funds and the stats of its Sender.
 import { decodeFunctionResult, encodeFunctionData, erc20Abi, hexToBigInt, isHex } from 'viem';
 
 import { RpcUnavailableError, type FeeQuote, type RpcCall, type RpcOutcome } from '../chain';
 import type { ChainConfig, Hex, PriceSymbol } from '../config';
 import { MAX_TOKEN_DECIMALS } from '../fee';
 import { isRecord } from '../http';
-import type { RpcBatch } from './contract';
+import type { SenderStats } from '../sender';
+import {
+  CRITICAL_RELAYS_LEFT,
+  FALLBACK_RELAY_GAS,
+  LOW_RELAYS_LEFT,
+  type FundsLevel,
+  type GasStatus,
+  type RpcBatch
+} from './contract';
 
 /** The longest symbol that the overview shows. A longer answer shows the short form of the address. */
 const MAX_SYMBOL_LENGTH = 32;
@@ -147,6 +156,54 @@ interface TokenSlots {
   balance: number;
   symbol: number | null;
   decimals: number | null;
+}
+
+const DECIMAL_INTEGER = /^(0|[1-9][0-9]*)$/;
+const MAX_RELAYS_LEFT = BigInt(Number.MAX_SAFE_INTEGER);
+
+/** The cost of one relay, in wei: the history's mean cost, else FALLBACK_RELAY_GAS at the expected gas price. */
+function relayCostOf(stats: SenderStats, funds: ChainFunds): { wei: bigint; source: 'history' | 'estimate' } | null {
+  const recent = stats.recentRelayCostWei;
+  if (recent !== null) {
+    if (!DECIMAL_INTEGER.test(recent)) throw new Error('The Sender gave a relay cost that is not a decimal integer.');
+    return { wei: BigInt(recent), source: 'history' };
+  }
+  if (funds.fees === null) return null;
+  // The expected price, not the `maxFeePerGas` ceiling: a relay pays the base fee plus the priority fee.
+  return { wei: FALLBACK_RELAY_GAS * (funds.fees.baseFee + funds.fees.priorityFee), source: 'estimate' };
+}
+
+function levelOf(relaysLeft: number): FundsLevel {
+  switch (true) {
+    case relaysLeft < CRITICAL_RELAYS_LEFT:
+      return 'critical';
+    case relaysLeft < LOW_RELAYS_LEFT:
+      return 'low';
+    default:
+      return 'ok';
+  }
+}
+
+/** The level when no relay count is known: an empty balance cannot pay any relay. */
+function balanceLevelOf(funds: ChainFunds): FundsLevel {
+  return funds.nativeBalance === 0n ? 'critical' : 'ok';
+}
+
+/**
+ * The gas status of a chain: how many relays the native balance can still pay, and its level. The overview of the
+ * dashboard and the low-gas alerts (src/alerts/run.ts) both use this one computation.
+ */
+export function gasStatusOf(stats: SenderStats, funds: ChainFunds): GasStatus {
+  const cost = relayCostOf(stats, funds);
+  if (cost === null) return { level: balanceLevelOf(funds), relaysLeft: null, costPerRelayWei: null, costSource: null };
+  const costPerRelayWei = cost.wei.toString();
+  // A cost of 0 gives no relay count: the division has no result.
+  if (cost.wei === 0n) {
+    return { level: balanceLevelOf(funds), relaysLeft: null, costPerRelayWei, costSource: cost.source };
+  }
+  const quotient = funds.nativeBalance / cost.wei;
+  const relaysLeft = Number(quotient > MAX_RELAYS_LEFT ? MAX_RELAYS_LEFT : quotient);
+  return { level: levelOf(relaysLeft), relaysLeft, costPerRelayWei, costSource: cost.source };
 }
 
 /**

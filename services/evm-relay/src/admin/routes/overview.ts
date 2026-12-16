@@ -1,18 +1,21 @@
 // GET /admin/api/overview: the funds, the relay counts and the run-time controls of every served chain. Each chain sends
 // one JSON-RPC batch (overview-read.ts) and reads the stats and the control of its Sender; all chains read in parallel.
 // One price request serves every chain. A chain that does not answer shows as `unavailable`, never as zero, and never
-// fails the other chains. The gas mode is read from the settings in parallel (routes/gas-mode.ts); when it cannot be
-// read and the isolate holds no value, the overview answers `503 service_unavailable`, because it never shows GAS_MODE
-// in place of a setting that it could not read.
+// fails the other chains. The settings (the gas mode and the RPC endpoints) are read first; when they cannot be read
+// and the isolate holds no value, the overview answers `503 service_unavailable`, because it never shows the deploy
+// values in place of settings that it could not read. Each chain has the host of its endpoint in effect, never a URL.
+// The `alerts` field is the low-gas alerts of the operator (routes/alerts.ts), read in parallel with the chains; the
+// field is absent when the alert storage does not answer.
 import { RpcUnavailableError } from '../../chain';
-import { USD_SYMBOL, type ChainConfig, type PriceSymbol } from '../../config';
+import { routeConfig, USD_SYMBOL, type ChainConfig, type PriceSymbol } from '../../config';
 import { formatDecimal, NATIVE_DECIMALS, type Decimal } from '../../fee';
+import { deductProblemOf } from '../../gas-mode';
 import { json } from '../../http';
+import { envInEffect, rpcViewOf, type RpcSetting } from '../../rpc-settings';
 import type { SenderStats } from '../../sender';
 import { chainIdentity, nativeSymbol } from '../chain-info';
 import {
   CRITICAL_RELAYS_LEFT,
-  FALLBACK_RELAY_GAS,
   LOW_RELAYS_LEFT,
   MAX_PRICE_DEVIATION_BPS,
   MIN_SWAP_USD,
@@ -23,19 +26,20 @@ import {
   type ChainControlView,
   type ChainOverview,
   type ChainOverviewOk,
-  type FundsLevel,
-  type GasStatus,
+  type ChainOverviewUnavailable,
   type OverviewResponse,
+  type RpcView,
   type SwapAvailability,
   type TokenBalance
 } from '../contract';
-import { readChainFunds, type ChainFunds, type TokenFactsCache } from '../overview-read';
+import { gasStatusOf, readChainFunds, type ChainFunds, type TokenFactsCache } from '../overview-read';
 import { hasUniswap } from '../uniswap';
+import { alertsViewOf } from './alerts';
 import { controlView } from './control';
-import { readGasModeView } from './gas-mode';
+import { gasModeView } from './gas-mode';
 
-const DECIMAL_INTEGER = /^(0|[1-9][0-9]*)$/;
-const MAX_RELAYS_LEFT = BigInt(Number.MAX_SAFE_INTEGER);
+/** A chain of the overview before the route adds its endpoint. */
+type ChainRead = Omit<ChainOverviewOk, 'rpc'> | Omit<ChainOverviewUnavailable, 'rpc'>;
 
 /** The USD price of each price symbol, as decimal text. Null when the price source did not answer. */
 type PriceTexts = ReadonlyMap<PriceSymbol, string> | null;
@@ -81,47 +85,6 @@ function swapOf(chain: ChainConfig): SwapAvailability {
   }
 }
 
-/** The cost of one relay, in wei: the history's mean cost, else FALLBACK_RELAY_GAS at the expected gas price. */
-function relayCostOf(stats: SenderStats, funds: ChainFunds): { wei: bigint; source: 'history' | 'estimate' } | null {
-  const recent = stats.recentRelayCostWei;
-  if (recent !== null) {
-    if (!DECIMAL_INTEGER.test(recent)) throw new Error('The Sender gave a relay cost that is not a decimal integer.');
-    return { wei: BigInt(recent), source: 'history' };
-  }
-  if (funds.fees === null) return null;
-  // The expected price, not the `maxFeePerGas` ceiling: a relay pays the base fee plus the priority fee.
-  return { wei: FALLBACK_RELAY_GAS * (funds.fees.baseFee + funds.fees.priorityFee), source: 'estimate' };
-}
-
-function levelOf(relaysLeft: number): FundsLevel {
-  switch (true) {
-    case relaysLeft < CRITICAL_RELAYS_LEFT:
-      return 'critical';
-    case relaysLeft < LOW_RELAYS_LEFT:
-      return 'low';
-    default:
-      return 'ok';
-  }
-}
-
-/** The level when no relay count is known: an empty balance cannot pay any relay. */
-function balanceLevelOf(funds: ChainFunds): FundsLevel {
-  return funds.nativeBalance === 0n ? 'critical' : 'ok';
-}
-
-function gasOf(stats: SenderStats, funds: ChainFunds): GasStatus {
-  const cost = relayCostOf(stats, funds);
-  if (cost === null) return { level: balanceLevelOf(funds), relaysLeft: null, costPerRelayWei: null, costSource: null };
-  const costPerRelayWei = cost.wei.toString();
-  // A cost of 0 gives no relay count: the division has no result.
-  if (cost.wei === 0n) {
-    return { level: balanceLevelOf(funds), relaysLeft: null, costPerRelayWei, costSource: cost.source };
-  }
-  const quotient = funds.nativeBalance / cost.wei;
-  const relaysLeft = Number(quotient > MAX_RELAYS_LEFT ? MAX_RELAYS_LEFT : quotient);
-  return { level: levelOf(relaysLeft), relaysLeft, costPerRelayWei, costSource: cost.source };
-}
-
 function tokensOf(funds: ChainFunds, swap: SwapAvailability): TokenBalance[] {
   return funds.tokens.map(({ token, priceSymbol, symbol, decimals, balance }) => {
     // A stable token counts as 1 USD, so MIN_SWAP_USD whole tokens are worth MIN_SWAP_USD.
@@ -152,7 +115,7 @@ async function chainDetailsOf(
   chain: ChainConfig,
   prices: Promise<PriceTexts>,
   cache: TokenFactsCache
-): Promise<Omit<ChainOverviewOk, 'control'>> {
+): Promise<Omit<ChainOverviewOk, 'control' | 'rpc'>> {
   const statsOf = async (): Promise<SenderStats> => context.senders(chain.chainId).stats();
   const [funds, stats] = await Promise.all([readChainFunds(context.rpc, chain, context.relayer, cache), statsOf()]);
   const swap = swapOf(chain);
@@ -166,7 +129,7 @@ async function chainDetailsOf(
       priceUsd: priceUsdOf(chain, await prices)
     },
     tokens: tokensOf(funds, swap),
-    gas: gasOf(stats, funds),
+    gas: gasStatusOf(stats, funds),
     stats,
     swap
   };
@@ -181,9 +144,9 @@ async function chainOverviewOf(
   chain: ChainConfig,
   prices: Promise<PriceTexts>,
   cache: TokenFactsCache
-): Promise<ChainOverview> {
+): Promise<ChainRead> {
   const control = controlOf(context, chain);
-  let details: Omit<ChainOverviewOk, 'control'>;
+  let details: Omit<ChainOverviewOk, 'control' | 'rpc'>;
   try {
     details = await chainDetailsOf(context, chain, prices, cache);
   } catch (error) {
@@ -195,25 +158,38 @@ async function chainOverviewOf(
 }
 
 /** The chain as `unavailable`. The log has the chain id and the kind of failure only: never a URL or a node message. */
-function unavailableChain(chainId: number, error: unknown, control: ChainControlView | null): ChainOverview {
+function unavailableChain(chainId: number, error: unknown, control: ChainControlView | null): ChainRead {
   const cause = error instanceof RpcUnavailableError ? error.message : 'Sender or decode failure';
   console.warn(`The overview could not read chain ${chainId}: ${cause}`);
   return { ...chainIdentity(chainId), status: 'unavailable', control };
 }
 
-/** The overview handler over a token facts cache. The tests give each test its own cache. */
+/** The endpoint view of a served chain. A served chain always has an endpoint; `unknown` only guards the type. */
+function rpcOf(context: AdminContext, rpc: readonly RpcSetting[], chainId: number): RpcView {
+  return (
+    rpcViewOf(context.deployEnv, rpc, chainId) ?? { host: 'unknown', source: 'deploy', hasDeploy: true, change: null }
+  );
+}
+
+/**
+ * The overview handler over a token facts cache. The tests give each test its own cache. The route reads the settings
+ * first and not from the cache (`freshSettings`): the gas mode, the served chains and the endpoint of each chain all
+ * come from that one read. When it fails, the last value of the isolate applies; with none, `503`.
+ */
 export function createOverview(cache: TokenFactsCache): AdminHandler {
-  return async context => {
+  return async request => {
+    const record = await request.controls.freshSettings(request.settings);
+    const env = envInEffect(request.deployEnv, record.rpc);
+    const context: AdminContext = { ...request, env, config: routeConfig(env) };
+    const gasMode = gasModeView(context.config.gasMode, record.gasMode, deductProblemOf(env));
     const prices = nativePrices(context);
-    // One Promise.all, so a failed gas mode read never waits unhandled while the chains read.
-    const [gasMode, chains] = await Promise.all([
-      readGasModeView(context),
-      Promise.all(
-        [...context.config.chains.values()]
-          .sort((a, b) => a.chainId - b.chainId)
-          .map(chain => chainOverviewOf(context, chain, prices, cache))
-      )
-    ]);
+    const alerts = alertsViewOf(context);
+    const read = await Promise.all(
+      [...context.config.chains.values()]
+        .sort((a, b) => a.chainId - b.chainId)
+        .map(chain => chainOverviewOf(context, chain, prices, cache))
+    );
+    const chains: ChainOverview[] = read.map(chain => ({ ...chain, rpc: rpcOf(context, record.rpc, chain.chainId) }));
     const body: OverviewResponse = {
       operator: context.operator.email,
       auth: { provider: context.auth.provider },
@@ -232,6 +208,8 @@ export function createOverview(cache: TokenFactsCache): AdminHandler {
       },
       chains
     };
+    const alertsView = await alerts;
+    if (alertsView !== null) body.alerts = alertsView;
     return json(body);
   };
 }

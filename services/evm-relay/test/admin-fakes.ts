@@ -2,8 +2,9 @@
 // its handler with this context, so it needs no Access token. The gate has its own tests.
 import { FakePrices, TEST_EXECUTOR, TEST_RELAYER_KEY, TEST_RPC_URL, TestSenders, relayConfigOf } from './harness';
 import type { AdminAuthProvider, AdminContext } from '../src/admin/contract';
+import type { GmailFetch } from '../src/alerts/gmail';
 import type { RpcCall, RpcOutcome } from '../src/chain';
-import { parseConfig } from '../src/config';
+import { parseConfig, type AdminGoogleAuth } from '../src/config';
 import { ControlCache } from '../src/control';
 import type { Env } from '../src/types';
 
@@ -76,6 +77,14 @@ export interface AdminFixtureOptions {
   body?: unknown;
   /** The sign-in provider of the context. The default is `access`, the provider of the env. */
   provider?: AdminAuthProvider;
+  /** The settings of the `google` provider. The default is null (the `access` provider). */
+  google?: AdminGoogleAuth;
+  /** The fetch of the Google endpoints of the alerts. The default fails the call. */
+  googleFetch?: GmailFetch;
+  /** The Senders and the settings instance, so that two requests share one store. The default is a new one. */
+  senders?: TestSenders;
+  /** The signed-in operator. The default is OPERATOR_EMAIL. */
+  operator?: string;
 }
 
 /** The env of a deployment with the dashboard on. The fee recipient is the relayer, as in production. */
@@ -107,7 +116,7 @@ function adminRequest({ method = 'GET', path = '/admin/api/overview', body }: Ad
 export function adminFixture(options: AdminFixtureOptions = {}): AdminFixture {
   const env = adminEnv(options);
   const rpc = new FakeRpc();
-  const senders = new TestSenders();
+  const senders = options.senders ?? new TestSenders();
   const prices = new FakePrices();
   const request = adminRequest(options);
   const controls = new ControlCache(() => ADMIN_NOW);
@@ -115,7 +124,7 @@ export function adminFixture(options: AdminFixtureOptions = {}): AdminFixture {
     request,
     env,
     url: new URL(request.url),
-    operator: { email: OPERATOR_EMAIL },
+    operator: { email: options.operator ?? OPERATOR_EMAIL },
     auth: { provider: options.provider ?? 'access' },
     config: parseConfig(env),
     relayer: TEST_EXECUTOR,
@@ -124,6 +133,14 @@ export function adminFixture(options: AdminFixtureOptions = {}): AdminFixture {
     rpc: rpc.batch,
     controls,
     settings: senders.settings,
+    deployEnv: env,
+    alerts: senders.alerts,
+    google: options.google ?? null,
+    googleFetch:
+      options.googleFetch ??
+      (async () => {
+        throw new Error('The fixture has no Google endpoint.');
+      }),
     now: () => ADMIN_NOW
   };
   return { context, env, rpc, senders, prices, controls };

@@ -38,7 +38,8 @@ export type ErrorCode =
   | 'amount_too_low'
   | 'insufficient_balance'
   | 'price_check_failed'
-  | 'quote_changed';
+  | 'quote_changed'
+  | 'email_failed';
 
 /**
  * The Worker bindings. Wrangler can deploy a Worker without a binding or a variable,
@@ -100,6 +101,10 @@ export interface Env {
 
 export interface RequestContext {
   request: Request;
+  /**
+   * The env in effect: the deploy env with the RPC endpoints of the dashboard on top (rpc-settings.ts). /healthz gets
+   * the deploy env.
+   */
   env: Env;
   url: URL;
   reader: ChainReader;
@@ -107,7 +112,7 @@ export interface RequestContext {
   prices: PriceSource;
   /** The run-time controls of the chains and the gas mode setting, cached in the isolate (control.ts). */
   controls: ControlCache;
-  /** The store of the global settings: the gas mode that an operator set (gas-mode.ts). */
+  /** The store of the global settings: the gas mode and the RPC endpoints that operators set (gas-mode.ts). */
   settings: SettingsClient;
 }
 

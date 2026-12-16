@@ -7,7 +7,9 @@
 // Two sign-in providers (parseAdminAuth in config.ts):
 // - `access`: each request holds a Cloudflare Access token (access.ts).
 // - `google`: the Worker signs the operator in with Google (google.ts) and keeps a signed session cookie (session.ts).
-//   The dashboard answers only on ADMIN_ORIGIN. The sign-in page, its two files and the auth routes are public.
+//   The dashboard answers only on ADMIN_ORIGIN. The sign-in page, its two files and the auth routes are public, but
+//   for GET /admin/auth/sender/login (the connection of the alert sender, sender-flow.ts), which needs a session.
+import type { AlertStoreClient } from '../alerts/store';
 import { chainBatch, ChainIntegrityError, RpcUnavailableError } from '../chain';
 import {
   ConfigError,
@@ -23,6 +25,7 @@ import type { SettingsClient } from '../gas-mode';
 import { errorResponse, withHeaders } from '../http';
 import { ParseError } from '../parse';
 import { PriceUnavailableError, type PriceSource } from '../prices';
+import { envInEffect } from '../rpc-settings';
 import { relayerAddress } from '../secrets';
 import type { SenderDirectory } from '../sender';
 import type { Env } from '../types';
@@ -38,20 +41,24 @@ import {
   logout,
   LOGOUT_PATH,
   PUBLIC_FILES,
+  SENDER_LOGIN_PATH,
   SIGNIN_PATH,
   SIGNIN_SCRIPT_PATH,
   signinRedirect,
   TOKEN_TIMEOUT_MS,
-  type GoogleDeps,
   type RandomSource,
   type TokenFetcher
 } from './google';
 import type { SigningKeys } from './jwt';
+import { setAlerts, setAlertsSender, testAlert } from './routes/alerts';
+import { audit } from './routes/audit';
 import { pauseChain, setTargets } from './routes/control';
 import { setGasMode } from './routes/gas-mode';
 import { overview } from './routes/overview';
+import { setRpc } from './routes/rpc';
 import { swap, swapQuote, swapStatus } from './routes/swap';
 import { transactions } from './routes/transactions';
+import { senderCallback, senderFlowOf, senderLogin, type SenderFlowDeps } from './sender-flow';
 import { readSession } from './session';
 
 /** The handler of each API route. */
@@ -64,6 +71,11 @@ export interface AdminHandlers {
   pauseChain: AdminHandler;
   setTargets: AdminHandler;
   setGasMode: AdminHandler;
+  setRpc: AdminHandler;
+  audit: AdminHandler;
+  setAlerts: AdminHandler;
+  setAlertsSender: AdminHandler;
+  testAlert: AdminHandler;
 }
 
 const ROUTE_HANDLERS: AdminHandlers = {
@@ -74,7 +86,12 @@ const ROUTE_HANDLERS: AdminHandlers = {
   swapStatus,
   pauseChain,
   setTargets,
-  setGasMode
+  setGasMode,
+  setRpc,
+  audit,
+  setAlerts,
+  setAlertsSender,
+  testAlert
 };
 
 /** The dependencies of the gate. Each one has a live default, so the tests need no network. */
@@ -87,7 +104,10 @@ export interface AdminDeps {
   rpc?: RpcBatch;
   /** The clock of the token check, of the cookies and of the routes, in milliseconds. */
   now?: () => number;
-  /** The fetch of the Google token endpoint. The default is the global fetch. */
+  /**
+   * The fetch of the Google token endpoint, and of the Google endpoints of the alerts (token refresh, Gmail send,
+   * revocation). The default is the global fetch.
+   */
   tokenFetch?: TokenFetcher;
   /** The random source of state, nonce and the PKCE verifier. The default is `crypto.getRandomValues`. */
   random?: RandomSource;
@@ -165,6 +185,16 @@ function apiRoute(pathname: string, handlers: AdminHandlers): AdminRoute {
       return { kind: 'api', method: 'POST', handler: handlers.setTargets };
     case '/admin/api/gas-mode':
       return { kind: 'api', method: 'POST', handler: handlers.setGasMode };
+    case '/admin/api/rpc':
+      return { kind: 'api', method: 'POST', handler: handlers.setRpc };
+    case '/admin/api/audit':
+      return { kind: 'api', method: 'GET', handler: handlers.audit };
+    case '/admin/api/alerts':
+      return { kind: 'api', method: 'POST', handler: handlers.setAlerts };
+    case '/admin/api/alerts/sender':
+      return { kind: 'api', method: 'POST', handler: handlers.setAlertsSender };
+    case '/admin/api/alerts/test':
+      return { kind: 'api', method: 'POST', handler: handlers.testAlert };
     default:
       throw notFound();
   }
@@ -230,6 +260,8 @@ export interface AdminServices {
   controls: ControlCache;
   /** The store of the global settings: the gas mode that an operator set. */
   settings: SettingsClient;
+  /** The storage of the low-gas alerts, in the settings instance. */
+  alerts: AlertStoreClient;
 }
 
 /** The facts of a request that passed the sign-in check. */
@@ -239,14 +271,23 @@ interface SignedIn {
   url: URL;
   operator: Operator;
   provider: AdminAuthProvider;
+  /** The settings of the `google` provider, or null with `access`. */
+  google: AdminGoogleAuth | null;
   services: AdminServices;
   deps: AdminDeps;
   now: () => number;
 }
 
+/**
+ * Run a route in the env in effect: the deploy env with the RPC endpoints of the dashboard on top. The read of the
+ * settings ignores the age of the cached value, so the operator works on the stored endpoints. When it fails, the last
+ * value of the isolate applies; with none, `503 service_unavailable`.
+ */
 async function api(signedIn: SignedIn, handler: AdminHandler): Promise<Response> {
-  const { request, env, url, operator, provider, services, deps, now } = signedIn;
-  const { senders, prices, controls, settings } = services;
+  const { request, env: deployEnv, url, operator, provider, google, services, deps, now } = signedIn;
+  const { senders, prices, controls, settings, alerts } = services;
+  const record = await controls.freshSettings(settings);
+  const env = envInEffect(deployEnv, record.rpc);
   const config = routeConfig(env);
   const relayer = relayerAddress(env);
   if (relayer === null) throw notConfigured();
@@ -264,6 +305,10 @@ async function api(signedIn: SignedIn, handler: AdminHandler): Promise<Response>
     rpc,
     controls,
     settings,
+    deployEnv,
+    alerts,
+    google,
+    googleFetch: deps.tokenFetch ?? defaultTokenFetcher,
     now
   };
   return withHeaders(await handler(context), { 'Cache-Control': API_CACHE });
@@ -296,6 +341,7 @@ function isGoogleOnlyPath(pathname: string): boolean {
     case LOGIN_PATH:
     case CALLBACK_PATH:
     case LOGOUT_PATH:
+    case SENDER_LOGIN_PATH:
       return true;
     default:
       return false;
@@ -315,7 +361,7 @@ async function accessGate(
   // The token check comes before the route match, so a caller without a token learns nothing about the routes.
   const operator = await verifyAccess(request, auth, deps.keys ?? sharedAccessKeys, now);
   if (isGoogleOnlyPath(url.pathname)) throw notFound();
-  return routed({ request, env, url, operator, provider: 'access', services, deps, now });
+  return routed({ request, env, url, operator, provider: 'access', google: null, services, deps, now });
 }
 
 /** A caller of the `google` provider with no valid session. */
@@ -333,12 +379,14 @@ async function googleGate(
 ): Promise<Response> {
   // One origin only: the cookies and the redirect URI belong to it. The workers.dev URL of the wallet gets 404.
   if (url.origin !== auth.origin) throw notFound();
-  const google: GoogleDeps = {
+  const google: SenderFlowDeps = {
     keys: deps.keys ?? sharedAccessKeys,
     fetcher: deps.tokenFetch ?? defaultTokenFetcher,
     random: deps.random ?? defaultRandom,
     now,
-    tokenTimeoutMs: deps.tokenTimeoutMs ?? TOKEN_TIMEOUT_MS
+    tokenTimeoutMs: deps.tokenTimeoutMs ?? TOKEN_TIMEOUT_MS,
+    recordOperator: email => services.alerts.recordOperator(email),
+    alerts: services.alerts
   };
   const { pathname } = url;
   if (PUBLIC_FILES.has(pathname)) {
@@ -351,10 +399,13 @@ async function googleGate(
       checkWrite(request, url);
       requireMethod(request, 'GET');
       return login(auth, google);
-    case CALLBACK_PATH:
+    case CALLBACK_PATH: {
       checkWrite(request, url);
       requireMethod(request, 'GET');
-      return callback(request, url, auth, google);
+      // A sender connection only when the sender cookie holds the state of the query; else the sign-in.
+      const flow = await senderFlowOf(request, url, auth, now());
+      return flow === null ? callback(request, url, auth, google) : senderCallback(request, url, auth, flow, google);
+    }
     case LOGOUT_PATH:
       checkWrite(request, url);
       requireMethod(request, 'POST');
@@ -367,7 +418,12 @@ async function googleGate(
     if (isPageRoot && request.method === 'GET') return signinRedirect();
     throw sessionRequired();
   }
-  return routed({ request, env, url, operator, provider: 'google', services, deps, now });
+  if (pathname === SENDER_LOGIN_PATH) {
+    checkWrite(request, url);
+    requireMethod(request, 'GET');
+    return senderLogin(auth, operator, google);
+  }
+  return routed({ request, env, url, operator, provider: 'google', google: auth, services, deps, now });
 }
 
 async function gate(request: Request, env: Env, services: AdminServices, deps: AdminDeps): Promise<Response> {

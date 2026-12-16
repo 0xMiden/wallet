@@ -61,6 +61,11 @@
     // `relay-address:<evmAddress>`.
     { "name": "RELAY_RATE_LIMIT", "namespace_id": "189406", "simple": { "limit": 10, "period": 60 } }
   ],
+  // The low-gas email alerts (src/alerts/run.ts): each 5 minutes the Worker reads the gas of each served chain and
+  // emails the operators when a chain can pay for 10 or fewer relays. The run stops at once when no operator connected
+  // a sender from the dashboard (the `google` provider only). On `wrangler dev --test-scheduled`, open
+  // /__scheduled?cron=*/5+*+*+*+* to start one run.
+  "triggers": { "crons": ["*/5 * * * *"] },
   // The Sender: one Durable Object per chain (named by the chain id), with SQLite storage. It owns the relayer nonce.
   "durable_objects": {
     "bindings": [{ "name": "RELAY_SENDER", "class_name": "RelaySenderObject" }]

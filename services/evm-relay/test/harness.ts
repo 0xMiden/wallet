@@ -3,6 +3,7 @@ import { keccak256, recoverTransactionAddress } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 
 import { memoryDatabase, type MemoryDatabase } from './sqlite';
+import { AlertStore, type AlertStoreClient } from '../src/alerts/store';
 import type {
   AccountState,
   ChainReader,
@@ -247,23 +248,69 @@ export class TestSenders {
   /** The storage of the settings instance, and its store, with the clock of the Senders. */
   readonly settingsDatabase: MemoryDatabase = memoryDatabase();
   readonly settingsStore = new SettingsStore(this.settingsDatabase, () => 1_700_000_000_000);
-  /** The number of gas mode reads of `settings`. */
+  /** The number of settings reads (the gas mode and the RPC endpoints together) of `settings`. */
   settingsReads = 0;
-  /** Thrown by every gas mode read when it is not null, as a settings instance that does not answer. */
+  /** Thrown by every settings read when it is not null, as a settings instance that does not answer. */
   settingsError: Error | null = null;
-  /** Thrown by every gas mode write when it is not null. */
+  /** Thrown by every gas mode write and endpoint write when it is not null. */
   settingsWriteError: Error | null = null;
+  /** Thrown by every change log append and change log read when it is not null. */
+  auditError: Error | null = null;
+
+  /** The clock of the alert storage, in milliseconds. A test moves it. */
+  readonly alertsClock = { now: 1_700_000_000_000 };
+  /** The alert storage of the settings instance: the same node:sqlite database as the settings. */
+  readonly alertsStore = new AlertStore(this.settingsDatabase, () => this.alertsClock.now);
+  /** The name of every call of `alerts`, in order. */
+  readonly alertsCalls: string[] = [];
+  /** Thrown by every call of `alerts` when it is not null, as a settings instance that does not answer. */
+  alertsError: Error | null = null;
+
+  /** The alert storage of the tests, with the failure above. Each call goes through a structured clone, as an RPC. */
+  readonly alerts: AlertStoreClient = {
+    read: async (email, touch) => this.alertCall('read', () => this.alertsStore.read(email, touch)),
+    recordOperator: async email => this.alertCall('recordOperator', () => this.alertsStore.recordOperator(email)),
+    setEnabled: async (email, enabled) =>
+      this.alertCall('setEnabled', () => this.alertsStore.setEnabled(email, enabled)),
+    connectSender: async write => this.alertCall('connectSender', () => this.alertsStore.connectSender(write)),
+    disconnectSender: async removal =>
+      this.alertCall('disconnectSender', () => this.alertsStore.disconnectSender(removal)),
+    testStart: async email => this.alertCall('testStart', () => this.alertsStore.testStart(email)),
+    runRead: async () => this.alertCall('runRead', () => this.alertsStore.runRead()),
+    runClaim: async request => this.alertCall('runClaim', () => this.alertsStore.runClaim(request)),
+    runFinish: async (lease, state) => this.alertCall('runFinish', () => this.alertsStore.runFinish(lease, state)),
+    runStore: async (expected, next) => this.alertCall('runStore', () => this.alertsStore.runStore(expected, next))
+  };
+
+  private alertCall<T>(name: string, call: () => T): T {
+    this.alertsCalls.push(name);
+    if (this.alertsError !== null) throw this.alertsError;
+    return structuredClone(call());
+  }
 
   /** The settings instance of the tests: the store over node:sqlite, with the read and the write failures above. */
   readonly settings: SettingsClient = {
-    gasMode: async () => {
+    read: async () => {
       this.settingsReads += 1;
       if (this.settingsError !== null) throw this.settingsError;
-      return this.settingsStore.gasMode();
+      return this.settingsStore.record();
     },
-    setGasMode: async (mode, operator) => {
+    setGasMode: async (mode, operator, deploy) => {
       if (this.settingsWriteError !== null) throw this.settingsWriteError;
-      return this.settingsStore.setGasMode(mode, operator);
+      this.settingsStore.setGasMode(mode, operator, deploy);
+      return this.settingsStore.record();
+    },
+    setRpc: async write => {
+      if (this.settingsWriteError !== null) throw this.settingsWriteError;
+      return this.settingsStore.setRpc(write);
+    },
+    appendAudit: async entry => {
+      if (this.auditError !== null) throw this.auditError;
+      this.settingsStore.appendAudit(entry);
+    },
+    auditPage: async query => {
+      if (this.auditError !== null) throw this.auditError;
+      return this.settingsStore.auditPage(query);
     }
   };
 
@@ -279,8 +326,8 @@ export class TestSenders {
         if (this.controlError !== null) throw this.controlError;
         return sender.control();
       },
-      setPaused: (paused, operator) => sender.setPaused(paused, operator),
-      setTargets: (targets, operator) => sender.setTargets(targets, operator)
+      setPaused: (paused, operator) => sender.pausedWrite(paused, operator),
+      setTargets: (targets, operator) => sender.targetsWrite(targets, operator)
     };
   };
 
@@ -450,7 +497,8 @@ export function send(harness: Harness, path: string, options: RequestOptions = {
     harness.prices,
     {},
     harness.controls,
-    harness.senders.settings
+    harness.senders.settings,
+    harness.senders.alerts
   );
 }
 

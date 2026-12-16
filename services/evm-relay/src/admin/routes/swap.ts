@@ -20,10 +20,11 @@ import {
   parseAbiParameters
 } from 'viem';
 
+import { symbolText, tokenAmountText } from '../../audit';
 import { RpcUnavailableError, maxFeeOf, type RpcCall, type RpcOutcome } from '../../chain';
 import { USD_SYMBOL, type ChainConfig, type PriceSymbol } from '../../config';
 import { ApiError, invalidRequest } from '../../errors';
-import { MAX_TOKEN_DECIMALS, type Decimal } from '../../fee';
+import { MAX_TOKEN_DECIMALS, NATIVE_DECIMALS, type Decimal } from '../../fee';
 import { json, readJson } from '../../http';
 import { address, amount, hexBytes, safeInteger, shape, type Hex } from '../../parse';
 import { PriceUnavailableError } from '../../prices';
@@ -43,6 +44,7 @@ import {
   type SwapStatusResponse
 } from '../contract';
 import { deviationBps, passesPriceCheck, priceFloor, quotedMinAmountOut, referenceOut } from '../swap-price';
+import { appendAudit } from './audit';
 import {
   FEE_HISTORY,
   PRIORITY_FEE,
@@ -467,8 +469,30 @@ function jobId(chainId: number, transaction: StepTransaction, nonce: number): He
   );
 }
 
-function swapAnswer(chainId: number, step: RebalanceStep, job: RelayJob): Response {
-  return respond<SwapResponse>({ chainId, step, job: { id: job.id, state: job.state, txHash: job.txHash } });
+function swapAnswer(chainId: number, step: RebalanceStep, job: RelayJob, logged = true): Response {
+  return respond<SwapResponse>({ chainId, step, job: { id: job.id, state: job.state, txHash: job.txHash }, logged });
+}
+
+/**
+ * Write the `rebalance_started` entry: once per rebalance, when the Sender accepts its `swap` transaction (the
+ * transaction that sells the token; a `reset` or an `approve` only changes an allowance). The text holds the amount,
+ * the token symbol and the native symbol only.
+ */
+function logRebalance(
+  context: AdminContext,
+  target: RebalanceTarget,
+  state: RebalanceState,
+  amountIn: bigint,
+  min: bigint
+) {
+  const native = nativeSymbol(target.chain.chainId);
+  return appendAudit(context, {
+    chainId: target.chain.chainId,
+    action: 'rebalance_started',
+    before: null,
+    after: `${tokenAmountText(amountIn, state.decimals)} ${symbolText(state.symbol)} to ${native}`,
+    details: [`Minimum output ${tokenAmountText(min, NATIVE_DECIMALS)} ${native}`]
+  });
 }
 
 export const swap: AdminHandler = async context => {
@@ -541,8 +565,12 @@ export const swap: AdminHandler = async context => {
     note
   });
   switch (outcomeOfSubmit.status) {
-    case 'job':
-      return swapAnswer(chainId, step, outcomeOfSubmit.job);
+    case 'job': {
+      // The Sender holds the transaction, and the settings instance holds the log: the entry comes after the submit.
+      const logged =
+        step === 'swap' ? await logRebalance(context, target, state, request.amountIn, minAmountOut) : true;
+      return swapAnswer(chainId, step, outcomeOfSubmit.job, logged);
+    }
     case 'busy':
       throw new ApiError(
         409,

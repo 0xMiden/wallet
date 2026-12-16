@@ -66,7 +66,8 @@ describe('POST /admin/api/chains/pause', () => {
           deploy: [TARGET, USDC],
           change: null
         }
-      }
+      },
+      logged: true
     });
     expect(fixture.senders.senderOf(8453).control()).toMatchObject({ paused: true, pausedChange: CHANGE });
     // The public routes of this isolate see the pause with no Sender read.
@@ -97,7 +98,8 @@ describe('POST /admin/api/chains/pause', () => {
           deploy: ARBITRUM_RULE_TARGETS,
           change: null
         }
-      }
+      },
+      logged: true
     });
   });
 
@@ -143,7 +145,8 @@ describe('POST /admin/api/chains/targets', () => {
         paused: false,
         pausedChange: null,
         targets: { source: 'dashboard', rules: false, list, deploy: [TARGET, USDC], change: CHANGE }
-      }
+      },
+      logged: true
     });
     expect(fixture.senders.senderOf(8453).control()).toMatchObject({ targets: list, targetsChange: CHANGE });
     await expect(fixture.controls.read(fixture.senders.directory, 8453)).resolves.toMatchObject({ targets: list });
@@ -164,7 +167,8 @@ describe('POST /admin/api/chains/targets', () => {
         paused: false,
         pausedChange: null,
         targets: { source: 'dashboard', rules: true, list, deploy: ARBITRUM_RULE_TARGETS, change: CHANGE }
-      }
+      },
+      logged: true
     });
     expect(fixture.senders.senderOf(42161).control()).toMatchObject({ targets: list });
   });

@@ -9,12 +9,13 @@
 //   the list, so the deploy config applies again.
 // - On a chain with call rules the list can only narrow the rules: each address must be a target of a rule, and a
 //   call must still match a rule. On a chain with `allowedTargets` the list takes the place of that list.
+import { targetsChangeLines, targetsCountText } from '../../audit';
 import type { ChainConfig } from '../../config';
 import { deployTargets, servedChain } from '../../control';
 import { json, readJson } from '../../http';
 import { address, fail, safeInteger, shape } from '../../parse';
 import { parsed } from '../../routes/relay';
-import type { ChainControl } from '../../sender';
+import type { ChainControl, ControlWrite } from '../../sender';
 import {
   MAX_TARGET_LABEL,
   MAX_TARGETS,
@@ -26,6 +27,7 @@ import {
   type TargetEntry,
   type TargetsRequest
 } from '../contract';
+import { appendAudit } from './audit';
 
 /** Printable characters only: no control character and no format character (bidi, zero width). */
 const LABEL_TEXT = /^[^\p{Cc}\p{Cf}]+$/u;
@@ -103,10 +105,14 @@ function parseTargetsRequest(body: Record<string, unknown>): TargetsRequest {
 }
 
 /** Keep the control in the cache of the isolate and answer it. */
-function answer(context: AdminContext, chain: ChainConfig, control: ChainControl): Response {
+function answer(context: AdminContext, chain: ChainConfig, control: ChainControl, logged: boolean): Response {
   context.controls.store(chain.chainId, control);
-  const body: ChainControlResponse = { chainId: chain.chainId, control: controlView(chain, control) };
+  const body: ChainControlResponse = { chainId: chain.chainId, control: controlView(chain, control), logged };
   return json(body);
+}
+
+function pausedText(control: ChainControl): string {
+  return control.paused ? 'paused' : 'running';
 }
 
 export const pauseChain: AdminHandler = async context => {
@@ -114,8 +120,16 @@ export const pauseChain: AdminHandler = async context => {
   const request = parsed(() => parsePause(body));
   // The deploy config, not the controls: a paused chain is valid here.
   const chain = servedChain(context.config, request.chainId);
-  const control = await context.senders(chain.chainId).setPaused(request.paused, context.operator.email);
-  return answer(context, chain, control);
+  const write: ControlWrite = await context.senders(chain.chainId).setPaused(request.paused, context.operator.email);
+  // The Sender holds the control, and the settings instance holds the log: the entry comes after the change.
+  const logged = await appendAudit(context, {
+    chainId: chain.chainId,
+    action: request.paused ? 'chain_paused' : 'chain_resumed',
+    before: pausedText(write.before),
+    after: pausedText(write.after),
+    details: []
+  });
+  return answer(context, chain, write.after, logged);
 };
 
 export const setTargets: AdminHandler = async context => {
@@ -123,6 +137,15 @@ export const setTargets: AdminHandler = async context => {
   const request = parsed(() => parseTargetsRequest(body));
   const chain = servedChain(context.config, request.chainId);
   parsed(() => checkRuleTargets(chain, request.targets));
-  const control = await context.senders(chain.chainId).setTargets(request.targets, context.operator.email);
-  return answer(context, chain, control);
+  const write = await context.senders(chain.chainId).setTargets(request.targets, context.operator.email);
+  const before = controlView(chain, write.before).targets;
+  const after = controlView(chain, write.after).targets;
+  const logged = await appendAudit(context, {
+    chainId: chain.chainId,
+    action: request.targets === null ? 'targets_reset' : 'targets_set',
+    before: targetsCountText(before.list, before.deploy),
+    after: targetsCountText(after.list, after.deploy),
+    details: targetsChangeLines(before.list, after.list)
+  });
+  return answer(context, chain, write.after, logged);
 };

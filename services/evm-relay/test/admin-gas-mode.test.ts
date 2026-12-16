@@ -60,7 +60,7 @@ describe('POST /admin/api/gas-mode', () => {
     expect(response.status).toBe(200);
     expect(response.headers.get('Cache-Control')).toBe('private, no-store');
     const gasMode = view({ effective: mode, deploy, source: 'dashboard', change: CHANGE });
-    await expect(bodyOf(response)).resolves.toEqual({ gasMode });
+    await expect(bodyOf(response)).resolves.toEqual({ gasMode, logged: true });
     expect(fixture.senders.settingsStore.gasMode()).toEqual({ mode, change: CHANGE });
     // The public routes of this isolate see the change with no settings read.
     await expect(fixture.controls.gasMode(fixture.senders.settings)).resolves.toEqual({ mode, change: CHANGE });
@@ -70,16 +70,18 @@ describe('POST /admin/api/gas-mode', () => {
   it('sets the deploy value as a dashboard value, which stays across a later deploy', async () => {
     const fixture = fixtureFor('deduct', { mode: 'deduct' });
     await expect(bodyOf(await setGasMode(fixture.context))).resolves.toEqual({
-      gasMode: view({ effective: 'deduct', deploy: 'deduct', source: 'dashboard', change: CHANGE })
+      gasMode: view({ effective: 'deduct', deploy: 'deduct', source: 'dashboard', change: CHANGE }),
+      logged: true
     });
   });
 
   it('removes the dashboard value with null, and keeps the change of the reset', async () => {
     const fixture = fixtureFor('sponsor', { mode: null });
-    fixture.senders.settingsStore.setGasMode('deduct', EARLIER.by);
-    fixture.controls.storeGasMode(fixture.senders.settingsStore.gasMode());
+    fixture.senders.settingsStore.setGasMode('deduct', EARLIER.by, 'sponsor');
+    fixture.controls.storeSettings(fixture.senders.settingsStore.record());
     await expect(bodyOf(await setGasMode(fixture.context))).resolves.toEqual({
-      gasMode: view({ effective: 'sponsor', deploy: 'sponsor', source: 'deploy', change: CHANGE })
+      gasMode: view({ effective: 'sponsor', deploy: 'sponsor', source: 'deploy', change: CHANGE }),
+      logged: true
     });
     expect(fixture.senders.settingsStore.gasMode()).toEqual({ mode: null, change: CHANGE });
     await expect(fixture.controls.gasMode(fixture.senders.settings)).resolves.toEqual({ mode: null, change: CHANGE });
@@ -102,7 +104,8 @@ describe('POST /admin/api/gas-mode', () => {
         change: CHANGE,
         deductAvailable: false,
         deductProblem: DEDUCT_PROBLEM
-      })
+      }),
+      logged: true
     });
     const reset = fixtureFor('sponsor', { mode: null }, NO_DEDUCT_CHAINS);
     expect((await setGasMode(reset.context)).status).toBe(200);
@@ -166,7 +169,7 @@ describe('the gas mode of GET /admin/api/overview', () => {
     ]
   ])('gives %s, with `mode` as the mode in effect', async (_name, deploy, dashboard, expected) => {
     const fixture = overviewFixture(deploy);
-    if (dashboard !== null) fixture.senders.settingsStore.setGasMode(dashboard, EARLIER.by);
+    if (dashboard !== null) fixture.senders.settingsStore.setGasMode(dashboard, EARLIER.by, deploy);
     const body = await overviewOf(fixture);
     expect(body.gasMode).toEqual(expected);
     expect(body.mode).toBe(expected.effective);
@@ -174,8 +177,8 @@ describe('the gas mode of GET /admin/api/overview', () => {
 
   it('gives the deploy source and the change of the reset after a reset', async () => {
     const fixture = overviewFixture('deduct');
-    fixture.senders.settingsStore.setGasMode('sponsor', EARLIER.by);
-    fixture.senders.settingsStore.setGasMode(null, OPERATOR_EMAIL);
+    fixture.senders.settingsStore.setGasMode('sponsor', EARLIER.by, 'deduct');
+    fixture.senders.settingsStore.setGasMode(null, OPERATOR_EMAIL, 'deduct');
     const body = await overviewOf(fixture);
     expect(body.gasMode).toEqual(view({ effective: 'deduct', deploy: 'deduct', change: CHANGE }));
   });
@@ -189,7 +192,7 @@ describe('the gas mode of GET /admin/api/overview', () => {
 
   it('shows a stored deduct value that the config cannot serve, with the problem', async () => {
     const fixture = overviewFixture('sponsor', NO_DEDUCT_CHAINS);
-    fixture.senders.settingsStore.setGasMode('deduct', EARLIER.by);
+    fixture.senders.settingsStore.setGasMode('deduct', EARLIER.by, 'sponsor');
     const body = await overviewOf(fixture);
     expect(body.mode).toBe('deduct');
     expect(body.gasMode).toEqual(
@@ -206,8 +209,8 @@ describe('the gas mode of GET /admin/api/overview', () => {
 
   it('reads the settings and not the cache, and updates the cache', async () => {
     const fixture = overviewFixture('sponsor');
-    fixture.controls.storeGasMode({ mode: null, change: null });
-    fixture.senders.settingsStore.setGasMode('deduct', EARLIER.by);
+    fixture.controls.storeSettings({ gasMode: { mode: null, change: null }, rpc: [] });
+    fixture.senders.settingsStore.setGasMode('deduct', EARLIER.by, 'sponsor');
     const body = await overviewOf(fixture);
     expect(body.mode).toBe('deduct');
     expect(fixture.senders.settingsReads).toBe(1);
@@ -220,7 +223,7 @@ describe('the gas mode of GET /admin/api/overview', () => {
 
   it('uses the last value of the isolate when the read fails', async () => {
     const fixture = overviewFixture('sponsor');
-    fixture.controls.storeGasMode({ mode: 'deduct', change: EARLIER });
+    fixture.controls.storeSettings({ gasMode: { mode: 'deduct', change: EARLIER }, rpc: [] });
     fixture.senders.settingsError = new Error('The Durable Object does not answer.');
     const body = await overviewOf(fixture);
     expect(body.gasMode).toEqual(

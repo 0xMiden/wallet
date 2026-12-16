@@ -10,8 +10,22 @@
 //   redirect URI, and the PKCE verifier against the stored S256 challenge. It returns an RS256 ID token with `iss` (its
 //   own URL), `aud`, `azp`, `sub`, `email`, `email_verified`, `hd`, `nonce`, `iat` and `exp`.
 //
-// Run:   node dev/google-emulator.mjs [--port 8792] [--host 127.0.0.1]
-// Or set GOOGLE_EMULATOR_PORT and GOOGLE_EMULATOR_HOST.
+// The stand-in also serves the Google endpoints of the low-gas alerts (src/alerts/), so a local Worker can connect a
+// sender, send alerts and revoke the sender with no Google project:
+// - When the scope of /authorize names the Gmail send scope, the form shows a consent checkbox for it. Its default is
+//   the start switch `--gmail-scope grant` (the default) or `--gmail-scope deny`. Without the checkbox, the answer of
+//   /token does not name the Gmail scope, as when an operator does not grant it at Google.
+// - /token gives a refresh token for a request with `access_type=offline`, and takes `grant_type=refresh_token`: it
+//   gives a new access token for a refresh token that it gave and did not revoke.
+// - POST /gmail/v1/users/me/messages/send: a fake Gmail send. It needs an access token of the Gmail scope. It records
+//   each message, and prints only its recipients and its subject. GET /emulator/messages gives the records as JSON.
+// - POST /revoke: a fake revocation of a refresh token (and of its access tokens).
+// - POST /emulator/refresh with the form `answer=invalid_grant` makes each refresh answer `invalid_grant` (as after a
+//   revocation at Google); `answer=ok` sets it back. The start switch `--refresh invalid_grant` does the same at start.
+//
+// Run:   node dev/google-emulator.mjs [--port 8792] [--host 127.0.0.1] [--gmail-scope grant|deny]
+//                                    [--refresh ok|invalid_grant]
+// Or set GOOGLE_EMULATOR_PORT, GOOGLE_EMULATOR_HOST, GOOGLE_EMULATOR_GMAIL_SCOPE and GOOGLE_EMULATOR_REFRESH.
 // It listens on a loopback address only (127.0.0.1 or localhost) and refuses any other. Never use it for a deployed
 // Worker: the Worker refuses GOOGLE_OIDC_BASE unless ADMIN_ORIGIN is a loopback origin.
 import { createHash, createSign, generateKeyPairSync, randomBytes, timingSafeEqual } from 'node:crypto';
@@ -39,6 +53,13 @@ const BASE64URL_VALUE = /^[A-Za-z0-9_-]{43,128}$/;
 const EMAIL = /^[^@\s<>"']{1,64}@([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+)$/i;
 const CONSUMER_DOMAIN = 'gmail.com';
 const CALLBACK_PATH = '/admin/auth/callback';
+/** The send-only Gmail scope of the alert sender. */
+export const GMAIL_SEND_SCOPE = 'https://www.googleapis.com/auth/gmail.send';
+const GMAIL_SEND_PATH = '/gmail/v1/users/me/messages/send';
+/** The largest JSON body of a fake Gmail send. */
+const MAX_SEND_BYTES = 512 * 1024;
+const GMAIL_SCOPE_CHOICES = new Set(['grant', 'deny']);
+const REFRESH_CHOICES = new Set(['ok', 'invalid_grant']);
 const PAGE_HEADERS = {
   'Content-Type': 'text/html; charset=utf-8',
   'Cache-Control': 'no-store',
@@ -64,14 +85,23 @@ export function isLoopbackHost(host) {
 export function readOptions(argv = process.argv.slice(2), env = process.env) {
   const { values } = parseArgs({
     args: argv,
-    options: { port: { type: 'string' }, host: { type: 'string' } },
+    options: {
+      port: { type: 'string' },
+      host: { type: 'string' },
+      'gmail-scope': { type: 'string' },
+      refresh: { type: 'string' }
+    },
     strict: true
   });
   const port = Number(values.port ?? env.GOOGLE_EMULATOR_PORT ?? DEFAULT_PORT);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('The port must be an integer 1 to 65535');
   const host = values.host ?? env.GOOGLE_EMULATOR_HOST ?? DEFAULT_HOST;
   if (!isLoopbackHost(host)) throw new Error(NOT_LOOPBACK);
-  return { port, host };
+  const gmailScope = values['gmail-scope'] ?? env.GOOGLE_EMULATOR_GMAIL_SCOPE ?? 'grant';
+  if (!GMAIL_SCOPE_CHOICES.has(gmailScope)) throw new Error('--gmail-scope must be grant or deny');
+  const refresh = values.refresh ?? env.GOOGLE_EMULATOR_REFRESH ?? 'ok';
+  if (!REFRESH_CHOICES.has(refresh)) throw new Error('--refresh must be ok or invalid_grant');
+  return { port, host, gmailScope, refresh };
 }
 
 /** True for a redirect URI of a local Worker: `http://127.0.0.1:<port>/admin/auth/callback` or the same on localhost. */
@@ -107,22 +137,50 @@ function sameText(left, right) {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-function readForm(request) {
-  return new Promise((resolveForm, reject) => {
+/** The body of the request as text, at most `max` bytes. */
+function readBody(request, max) {
+  return new Promise((resolveBody, reject) => {
     let size = 0;
     const parts = [];
     request.on('data', chunk => {
       size += chunk.length;
-      if (size > MAX_FORM_BYTES) {
-        reject(new Error('The form is too large'));
+      if (size > max) {
+        reject(new Error('The body is too large'));
         request.destroy();
         return;
       }
       parts.push(chunk);
     });
-    request.on('end', () => resolveForm(new URLSearchParams(Buffer.concat(parts).toString('utf8'))));
+    request.on('end', () => resolveBody(Buffer.concat(parts).toString('utf8')));
     request.on('error', reject);
   });
+}
+
+async function readForm(request) {
+  return new URLSearchParams(await readBody(request, MAX_FORM_BYTES));
+}
+
+/** The text of the RFC 2047 encoded words of a header value (`=?UTF-8?B?...?=`), else the value. */
+function decodeWords(value) {
+  return value.replace(/=\?UTF-8\?B\?([A-Za-z0-9+/=]*)\?=(\s+(?==\?UTF-8\?B\?))?/gi, (_match, data) =>
+    Buffer.from(data, 'base64').toString('utf8')
+  );
+}
+
+/** The `To` addresses and the `Subject` of an RFC 5322 message. Folded header lines are joined. */
+export function messageSummary(raw) {
+  const head = raw.split('\r\n\r\n', 1)[0] ?? '';
+  const unfolded = head.replace(/\r\n[ \t]+/g, ' ');
+  const headers = new Map();
+  for (const line of unfolded.split('\r\n')) {
+    const colon = line.indexOf(':');
+    if (colon > 0) headers.set(line.slice(0, colon).toLowerCase(), line.slice(colon + 1).trim());
+  }
+  const to = (headers.get('to') ?? '')
+    .split(',')
+    .map(address => address.trim())
+    .filter(address => address !== '');
+  return { from: headers.get('from') ?? '', to, subject: decodeWords(headers.get('subject') ?? '') };
 }
 
 function page(title, body) {
@@ -158,7 +216,9 @@ function authorizationRequest(params) {
     state: params.get('state') ?? '',
     nonce: params.get('nonce') ?? '',
     challenge: params.get('code_challenge') ?? '',
-    challengeMethod: params.get('code_challenge_method') ?? ''
+    challengeMethod: params.get('code_challenge_method') ?? '',
+    // `offline`: the answer of /token holds a refresh token.
+    accessType: params.get('access_type') ?? ''
   };
   switch (true) {
     case request.clientId !== CLIENT_ID:
@@ -184,7 +244,12 @@ function hidden(name, value) {
   return `<input type="hidden" name="${escapeHtml(name)}" value="${escapeHtml(value)}">`;
 }
 
-function signInForm(request, params, error = '') {
+/** True when the space-separated scopes name the Gmail send scope. */
+function asksGmail(scope) {
+  return scope.split(' ').includes(GMAIL_SEND_SCOPE);
+}
+
+function signInForm(request, params, gmailDefault, error = '') {
   const fields = [
     'client_id',
     'redirect_uri',
@@ -193,16 +258,25 @@ function signInForm(request, params, error = '') {
     'state',
     'nonce',
     'code_challenge',
-    'code_challenge_method'
+    'code_challenge_method',
+    'access_type',
+    'prompt',
+    'include_granted_scopes',
+    'hd'
   ]
     .map(name => hidden(name, params.get(name) ?? ''))
     .join('');
   const hd = params.get('hd');
+  const hint = params.get('login_hint') ?? '';
+  const consent = asksGmail(request.scope)
+    ? `<p><label><input type="checkbox" name="gmail_send" value="true"${gmailDefault === 'grant' ? ' checked' : ''}>
+Allow: send email on your behalf (${escapeHtml(GMAIL_SEND_SCOPE)})</label></p>`
+    : '';
   return `${error ? `<p class="error">${escapeHtml(error)}</p>` : ''}
 <p>Type any email. No password is checked. A gmail.com email gives no <code>hd</code> claim.</p>
 <form method="post" action="/authorize">${fields}
-<label>Email<input type="email" name="email" required autofocus placeholder="you@${escapeHtml(hd ?? 'miden.team')}"></label>
-<p><label><input type="checkbox" name="email_verified" value="true" checked> Email verified</label></p>
+<label>Email<input type="email" name="email" required autofocus value="${escapeHtml(hint)}" placeholder="you@${escapeHtml(hd ?? 'miden.team')}"></label>
+<p><label><input type="checkbox" name="email_verified" value="true" checked> Email verified</label></p>${consent}
 <button type="submit" name="action" value="allow">Sign in</button>
 <button type="submit" name="action" value="deny" formnovalidate>Cancel (error=access_denied)</button></form>
 <p class="note">Client: ${escapeHtml(request.clientId)}<br>Redirect URI: ${escapeHtml(request.redirectUri)}</p>`;
@@ -211,15 +285,37 @@ function signInForm(request, params, error = '') {
 /**
  * Start the emulator. Returns the server, a promise of its origin, and a close function. The clock is injectable.
  */
-export function startEmulator({ port = DEFAULT_PORT, host = DEFAULT_HOST, now = () => Date.now() } = {}) {
+export function startEmulator({
+  port = DEFAULT_PORT,
+  host = DEFAULT_HOST,
+  now = () => Date.now(),
+  gmailScope = 'grant',
+  refresh = 'ok',
+  log = line => console.log(line)
+} = {}) {
   if (!isLoopbackHost(host)) throw new Error(NOT_LOOPBACK);
+  if (!GMAIL_SCOPE_CHOICES.has(gmailScope)) throw new Error('gmailScope must be grant or deny');
+  if (!REFRESH_CHOICES.has(refresh)) throw new Error('refresh must be ok or invalid_grant');
   const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
   const kid = randomBytes(16).toString('hex');
   const jwk = { ...publicKey.export({ format: 'jwk' }), kid, alg: 'RS256', use: 'sig' };
   /** Codes by value: the request of the code, the email and its facts, and the expiry. */
   const codes = new Map();
+  /** Refresh tokens by value: the email and the granted scope. */
+  const refreshTokens = new Map();
+  /** Access tokens by value: the refresh token that gave it (or null) and the granted scope. */
+  const accessTokens = new Map();
+  /** Each fake Gmail send: `{ from, to, subject, at }`. */
+  const messages = [];
+  const controls = { refresh };
   const server = createServer();
   let origin = '';
+
+  const newAccessToken = (refreshToken, scope) => {
+    const value = `local.${randomBytes(24).toString('base64url')}`;
+    accessTokens.set(value, { refreshToken, scope });
+    return value;
+  };
 
   const signIdToken = grant => {
     const seconds = Math.floor(now() / 1000);
@@ -248,7 +344,7 @@ export function startEmulator({ port = DEFAULT_PORT, host = DEFAULT_HOST, now = 
       sendPage(response, 400, 'Error 400: invalid_request', `<p class="error">${escapeHtml(parsed.error)}</p>`);
       return;
     }
-    sendPage(response, 200, 'Sign in', signInForm(parsed.request, url.searchParams));
+    sendPage(response, 200, 'Sign in', signInForm(parsed.request, url.searchParams, gmailScope));
   };
 
   const submitAuthorize = async (request, response) => {
@@ -268,10 +364,11 @@ export function startEmulator({ port = DEFAULT_PORT, host = DEFAULT_HOST, now = 
     }
     const email = (form.get('email') ?? '').trim();
     if (!EMAIL.test(email)) {
-      sendPage(response, 400, 'Sign in', signInForm(parsed.request, form, 'Type a valid email.'));
+      sendPage(response, 400, 'Sign in', signInForm(parsed.request, form, gmailScope, 'Type a valid email.'));
       return;
     }
     const code = `local.${randomBytes(32).toString('base64url')}`;
+    const gmail = asksGmail(parsed.request.scope) && form.get('gmail_send') === 'true';
     codes.set(code, {
       redirectUri: parsed.request.redirectUri,
       challenge: parsed.request.challenge,
@@ -279,6 +376,8 @@ export function startEmulator({ port = DEFAULT_PORT, host = DEFAULT_HOST, now = 
       email,
       emailVerified: form.get('email_verified') === 'true',
       hd: hostedDomainOf(email),
+      offline: parsed.request.accessType === 'offline',
+      scope: gmail ? `openid email ${GMAIL_SEND_SCOPE}` : 'openid email',
       expiresAt: now() + CODE_TTL_MS
     });
     target.searchParams.set('code', code);
@@ -293,9 +392,15 @@ export function startEmulator({ port = DEFAULT_PORT, host = DEFAULT_HOST, now = 
       sendJson(response, 401, { error: 'invalid_client', error_description: 'The client id or secret is wrong.' });
       return;
     }
-    if (form.get('grant_type') !== 'authorization_code') {
-      sendJson(response, 400, { error: 'unsupported_grant_type' });
-      return;
+    switch (form.get('grant_type')) {
+      case 'authorization_code':
+        break;
+      case 'refresh_token':
+        refreshGrant(form, response);
+        return;
+      default:
+        sendJson(response, 400, { error: 'unsupported_grant_type' });
+        return;
     }
     const code = form.get('code') ?? '';
     const grant = codes.get(code);
@@ -315,13 +420,92 @@ export function startEmulator({ port = DEFAULT_PORT, host = DEFAULT_HOST, now = 
       sendJson(response, 400, { error: 'invalid_grant', error_description: 'The code_verifier is wrong.' });
       return;
     }
-    sendJson(response, 200, {
-      access_token: `local.${randomBytes(24).toString('base64url')}`,
+    const answer = {
+      access_token: '',
       expires_in: 3599,
       token_type: 'Bearer',
-      scope: 'openid email',
+      scope: grant.scope,
       id_token: signIdToken(grant)
+    };
+    let refreshToken = null;
+    if (grant.offline) {
+      refreshToken = `local-refresh.${randomBytes(32).toString('base64url')}`;
+      refreshTokens.set(refreshToken, { email: grant.email, scope: grant.scope });
+      answer.refresh_token = refreshToken;
+    }
+    answer.access_token = newAccessToken(refreshToken, grant.scope);
+    sendJson(response, 200, answer);
+  };
+
+  /** `grant_type=refresh_token`: a new access token for a refresh token that the stand-in gave and did not revoke. */
+  const refreshGrant = (form, response) => {
+    const stored = refreshTokens.get(form.get('refresh_token') ?? '');
+    if (stored === undefined || controls.refresh === 'invalid_grant') {
+      sendJson(response, 400, { error: 'invalid_grant', error_description: 'Token has been expired or revoked.' });
+      return;
+    }
+    sendJson(response, 200, {
+      access_token: newAccessToken(form.get('refresh_token'), stored.scope),
+      expires_in: 3599,
+      token_type: 'Bearer',
+      scope: stored.scope
     });
+  };
+
+  /** The fake Gmail send: an access token of the Gmail scope, then `{ raw }` with a base64url RFC 5322 message. */
+  const gmailSend = async (request, response) => {
+    const authorization = request.headers.authorization ?? '';
+    const access = authorization.startsWith('Bearer ') ? accessTokens.get(authorization.slice(7)) : undefined;
+    if (access === undefined) {
+      sendJson(response, 401, { error: { code: 401, status: 'UNAUTHENTICATED', message: 'Invalid credentials' } });
+      return;
+    }
+    if (!asksGmail(access.scope)) {
+      sendJson(response, 403, {
+        error: {
+          code: 403,
+          status: 'PERMISSION_DENIED',
+          message: 'Request had insufficient authentication scopes.',
+          errors: [{ reason: 'insufficientPermissions' }]
+        }
+      });
+      return;
+    }
+    const body = JSON.parse(await readBody(request, MAX_SEND_BYTES));
+    if (typeof body?.raw !== 'string') {
+      sendJson(response, 400, { error: { code: 400, status: 'INVALID_ARGUMENT', message: 'raw is missing.' } });
+      return;
+    }
+    const summary = messageSummary(Buffer.from(body.raw, 'base64url').toString('utf8'));
+    messages.push({ ...summary, at: now() });
+    // The recipients and the subject only: never the body or a token.
+    log(`Gmail send: to ${summary.to.join(', ')}; subject: ${summary.subject}`);
+    const id = randomBytes(8).toString('hex');
+    sendJson(response, 200, { id, threadId: id, labelIds: ['SENT'] });
+  };
+
+  /** The fake revocation: the refresh token and each access token that it gave. */
+  const revoke = async (request, response) => {
+    const form = await readForm(request);
+    const value = form.get('token') ?? '';
+    if (!refreshTokens.delete(value) && !accessTokens.delete(value)) {
+      sendJson(response, 400, { error: 'invalid_token', error_description: 'Token is not valid.' });
+      return;
+    }
+    for (const [access, entry] of accessTokens) if (entry.refreshToken === value) accessTokens.delete(access);
+    log('Revoke: a refresh token is revoked.');
+    sendJson(response, 200, {});
+  };
+
+  /** POST /emulator/refresh: `answer=invalid_grant` makes each refresh fail as after a revocation; `answer=ok` not. */
+  const setRefresh = async (request, response) => {
+    const answer = (await readForm(request)).get('answer') ?? '';
+    if (!REFRESH_CHOICES.has(answer)) {
+      sendJson(response, 400, { error: 'answer must be ok or invalid_grant' });
+      return;
+    }
+    controls.refresh = answer;
+    sendJson(response, 200, { refresh: answer });
   };
 
   server.on('request', (request, response) => {
@@ -340,6 +524,18 @@ export function startEmulator({ port = DEFAULT_PORT, host = DEFAULT_HOST, now = 
           return;
         case 'POST /token':
           await token(request, response);
+          return;
+        case `POST ${GMAIL_SEND_PATH}`:
+          await gmailSend(request, response);
+          return;
+        case 'POST /revoke':
+          await revoke(request, response);
+          return;
+        case 'GET /emulator/messages':
+          sendJson(response, 200, { messages });
+          return;
+        case 'POST /emulator/refresh':
+          await setRefresh(request, response);
           return;
         default:
           sendJson(response, 404, { error: 'not_found' });
@@ -363,6 +559,8 @@ export function startEmulator({ port = DEFAULT_PORT, host = DEFAULT_HOST, now = 
   return {
     server,
     ready,
+    /** The records of the fake Gmail sends. */
+    messages,
     close: () => new Promise(resolveClose => server.close(() => resolveClose()))
   };
 }
@@ -384,6 +582,10 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
     console.log('  ADMIN_SESSION_SECRET=<64 hex characters, for example from: openssl rand -hex 32>');
     console.log('');
     console.log('Then open http://127.0.0.1:8789/admin/ and sign in with any email of the domain.');
+    console.log('');
+    console.log(`Low-gas alerts: the Gmail scope consent is "${options.gmailScope}" by default.`);
+    console.log(`  Sent messages: GET ${origin}/emulator/messages`);
+    console.log(`  Refresh fails: curl -X POST -d answer=invalid_grant ${origin}/emulator/refresh`);
   } catch (error) {
     console.error(error instanceof Error ? error.message : 'The emulator did not start');
     process.exitCode = 1;

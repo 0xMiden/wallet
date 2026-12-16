@@ -10,7 +10,20 @@
 // Each isolate keeps the setting for CONTROL_CACHE_MS in its ControlCache (control.ts), with the failure rules of a
 // chain control. Each public route that depends on the gas mode reads it once, at its start, with `configInEffect`, and
 // uses that one config for the whole request.
-import type { GasModeChange } from './admin/contract';
+//
+// The same instance keeps the RPC endpoints that an operator set (rpc-settings.ts) and the change log (audit.ts). One
+// read (`SettingsStore.record`) gives the gas mode and the endpoints together, so a request makes one Durable Object
+// call at most for both. A gas mode write and an endpoint write record their change log entry in the same storage
+// transaction as the change.
+import { MAX_DASHBOARD_RPC, type GasModeChange } from './admin/contract';
+import {
+  AUDIT_SCHEMA,
+  insertAuditEntry,
+  readAuditPage,
+  type AuditInput,
+  type AuditQuery,
+  type AuditRecordPage
+} from './audit';
 import {
   ConfigError,
   parseConfigFor,
@@ -22,6 +35,7 @@ import {
 } from './config';
 import { ApiError, notConfigured } from './errors';
 import { isRecord } from './http';
+import { NOT_SERVED, rpcHostOf, type RpcSetting } from './rpc-settings';
 import { relayerAddress } from './secrets';
 import type { SqlDatabase } from './sender';
 import type { Env, RequestContext } from './types';
@@ -37,14 +51,54 @@ export interface GasModeSetting {
   change: GasModeChange | null;
 }
 
+/** Every global setting, from one read: the gas mode and the RPC endpoints that operators set. */
+export interface SettingsRecord {
+  gasMode: GasModeSetting;
+  /** The dashboard endpoints, in chain id order, removed ones included (they keep their change). */
+  rpc: RpcSetting[];
+}
+
+/** A write of the endpoint of one chain. `url: null` removes the dashboard endpoint. */
+export interface RpcWrite {
+  chainId: number;
+  url: string | null;
+  /** The verified email of the operator's session. */
+  operator: string;
+  /** The host of the secret `RPC_URL_<chainId>`, or null when the chain has no secret. For the change log only. */
+  deployHost: string | null;
+}
+
+/**
+ * The outcome of an endpoint write. `not_found`: a removal of an endpoint that is not set. `limit`: a new endpoint
+ * past MAX_DASHBOARD_RPC. Neither changes anything.
+ */
+export type RpcWriteResult = { status: 'ok'; record: SettingsRecord } | { status: 'not_found' } | { status: 'limit' };
+
 /** The access of the routes to the global settings. */
 export interface SettingsClient {
-  gasMode(): Promise<GasModeSetting>;
-  /** Set the gas mode, or remove it with null. Record the operator and the time. Return the setting after the change. */
-  setGasMode(mode: GasMode | null, operator: string): Promise<GasModeSetting>;
+  /** The gas mode and the RPC endpoints, in one call. */
+  read(): Promise<SettingsRecord>;
+  /**
+   * Set the gas mode, or remove it with null. Record the operator and the time, and write the change log entry in the
+   * same transaction. `deploy` is GAS_MODE, for the text of the entry. Return the settings after the change.
+   */
+  setGasMode(mode: GasMode | null, operator: string, deploy: GasMode): Promise<SettingsRecord>;
+  /** Set or remove the endpoint of a chain, with its change log entry in the same transaction. */
+  setRpc(write: RpcWrite): Promise<RpcWriteResult>;
+  /** Append an entry of a change that another instance holds (a chain control, a rebalance). */
+  appendAudit(entry: AuditInput): Promise<void>;
+  /** One page of the change log, newest first. */
+  auditPage(query: AuditQuery): Promise<AuditRecordPage>;
 }
 
 const SETTINGS_SCHEMA = 'CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)';
+// One row per chain whose endpoint an operator changed. `url` is null after a removal; the row keeps the change.
+const RPC_SCHEMA = `CREATE TABLE IF NOT EXISTS rpc_endpoints (
+  chain_id INTEGER PRIMARY KEY,
+  url TEXT,
+  change_by TEXT NOT NULL,
+  change_at INTEGER NOT NULL
+)`;
 /** The keys of the `settings` table. An absent `gas_mode` is no dashboard value; an absent change is no change. */
 const GAS_MODE_KEY = 'gas_mode';
 const GAS_MODE_CHANGE_KEY = 'gas_mode_change';
@@ -74,6 +128,19 @@ function storedChange(value: string | null): GasModeChange | null {
   return { by: parsed.by, at };
 }
 
+/** The text of a gas mode in the change log. Null (no dashboard value) is the deploy value. */
+function gasModeText(mode: GasMode | null, deploy: GasMode): string {
+  return mode ?? `${deploy} (deploy config)`;
+}
+
+function storedRpc(row: Record<string, unknown>): RpcSetting {
+  const { chain_id: chainId, url, change_by: by, change_at: at } = row;
+  const validId = typeof chainId === 'number' && Number.isSafeInteger(chainId) && chainId > 0;
+  const validChange = typeof by === 'string' && typeof at === 'number' && Number.isSafeInteger(at);
+  if (!validId || !validChange || (url !== null && typeof url !== 'string')) throw corrupt();
+  return { chainId, url, change: { by, at } };
+}
+
 /** The global settings in the SQLite storage of the settings instance. The tests give node:sqlite. */
 export class SettingsStore {
   constructor(
@@ -81,21 +148,94 @@ export class SettingsStore {
     private readonly now: () => number
   ) {
     sql.run(SETTINGS_SCHEMA);
+    sql.run(RPC_SCHEMA);
+    sql.run(AUDIT_SCHEMA);
   }
 
   gasMode(): GasModeSetting {
     return { mode: storedMode(this.value(GAS_MODE_KEY)), change: storedChange(this.value(GAS_MODE_CHANGE_KEY)) };
   }
 
-  /** Set or remove the value and record the change in one transaction. The same value again is a change too. */
-  setGasMode(mode: GasMode | null, operator: string): GasModeSetting {
-    const change: GasModeChange = { by: operator, at: this.now() };
+  /** The dashboard endpoints in chain id order, removed ones included. */
+  rpc(): RpcSetting[] {
+    return this.sql.run('SELECT * FROM rpc_endpoints ORDER BY chain_id').map(storedRpc);
+  }
+
+  /** Every global setting, from one read. */
+  record(): SettingsRecord {
+    return { gasMode: this.gasMode(), rpc: this.rpc() };
+  }
+
+  /**
+   * Set or remove the value, record the change and write the change log entry in one transaction. The same value again
+   * is a change too. `deploy` is GAS_MODE: the text of the deploy value in the entry is `<mode> (deploy config)`.
+   */
+  setGasMode(mode: GasMode | null, operator: string, deploy: GasMode): GasModeSetting {
+    const at = this.now();
+    const change: GasModeChange = { by: operator, at };
     this.sql.transaction(() => {
+      const before = storedMode(this.value(GAS_MODE_KEY));
       if (mode === null) this.sql.run('DELETE FROM settings WHERE key = ?', GAS_MODE_KEY);
       else this.set(GAS_MODE_KEY, mode);
       this.set(GAS_MODE_CHANGE_KEY, JSON.stringify(change));
+      const entry: AuditInput = {
+        by: operator,
+        chainId: null,
+        action: mode === null ? 'gas_mode_reset' : 'gas_mode_set',
+        before: gasModeText(before, deploy),
+        after: gasModeText(mode, deploy),
+        details: []
+      };
+      insertAuditEntry(this.sql, entry, at);
     });
     return this.gasMode();
+  }
+
+  /**
+   * Set or remove the dashboard endpoint of a chain, record the change and write the change log entry in one
+   * transaction. The entry holds the hosts only, never a URL. A removal of an endpoint that is not set, and a new
+   * endpoint past MAX_DASHBOARD_RPC, change nothing.
+   */
+  setRpc(write: RpcWrite): RpcWriteResult {
+    const at = this.now();
+    // The closure returns a refusal, or null when it wrote the change.
+    const refused = this.sql.transaction((): RpcWriteResult | null => {
+      const settings = this.rpc();
+      const currentUrl = settings.find(setting => setting.chainId === write.chainId)?.url ?? null;
+      const fallback = write.deployHost ?? NOT_SERVED;
+      if (write.url === null && currentUrl === null) return { status: 'not_found' };
+      const set = settings.filter(setting => setting.url !== null).length;
+      if (write.url !== null && currentUrl === null && set >= MAX_DASHBOARD_RPC) return { status: 'limit' };
+      this.sql.run(
+        `INSERT INTO rpc_endpoints (chain_id, url, change_by, change_at) VALUES (?, ?, ?, ?)
+          ON CONFLICT (chain_id) DO UPDATE SET url = excluded.url, change_by = excluded.change_by,
+          change_at = excluded.change_at`,
+        write.chainId,
+        write.url,
+        write.operator,
+        at
+      );
+      const entry: AuditInput = {
+        by: write.operator,
+        chainId: write.chainId,
+        action: write.url === null ? 'rpc_removed' : 'rpc_set',
+        before: currentUrl === null ? fallback : rpcHostOf(currentUrl),
+        after: write.url === null ? fallback : rpcHostOf(write.url),
+        details: []
+      };
+      insertAuditEntry(this.sql, entry, at);
+      return null;
+    });
+    return refused ?? { status: 'ok', record: this.record() };
+  }
+
+  /** Append one change log entry in its own transaction. */
+  appendAudit(entry: AuditInput): void {
+    this.sql.transaction(() => insertAuditEntry(this.sql, entry, this.now()));
+  }
+
+  auditPage(query: AuditQuery): AuditRecordPage {
+    return readAuditPage(this.sql, query);
   }
 
   private value(key: string): string | null {
@@ -122,8 +262,11 @@ export function durableSettings(env: Env): SettingsClient {
     return namespace.get(namespace.idFromName(SETTINGS_OBJECT_NAME));
   };
   return {
-    gasMode: async () => stub().gasModeSetting(),
-    setGasMode: async (mode, operator) => stub().setGasModeSetting(mode, operator)
+    read: async () => stub().settingsRecord(),
+    setGasMode: async (mode, operator, deploy) => stub().setGasModeSetting(mode, operator, deploy),
+    setRpc: async write => stub().setRpcSetting(write),
+    appendAudit: async entry => stub().appendAudit(entry),
+    auditPage: async query => stub().auditPage(query)
   };
 }
 

@@ -1,7 +1,7 @@
 /**
  * @jest-environment node
  */
-import { describe, expect, it } from '@jest/globals';
+import { describe, expect, it, jest } from '@jest/globals';
 import {
   decodeFunctionData,
   encodeFunctionResult,
@@ -367,6 +367,47 @@ describe('POST /admin/api/swap', () => {
     const [row] = made.senders.rows(8453);
     expect(row?.evm_address).toBe(ROUTER);
     expect(row?.deadline).toBe(DEADLINE);
+  });
+
+  it('writes rebalance_started once, when the Sender accepts the swap', async () => {
+    const made = swapFixture();
+    const body = await bodyOf(await swap(made.context));
+    expect(body.logged).toBe(true);
+    const page = () => made.senders.settingsStore.auditPage({ limit: 10, before: null }).entries;
+    expect(page()).toEqual([
+      {
+        id: '1',
+        at: ADMIN_NOW,
+        by: 'operator@miden.team',
+        chainId: 8453,
+        action: 'rebalance_started',
+        before: null,
+        after: '100 USDC to ETH',
+        details: ['Minimum output 0.0496505 ETH']
+      }
+    ]);
+    // The same click again gives the known job and no second entry.
+    await expect(bodyOf(await swap(again(made.context, swapBody(), 5_000)))).resolves.toMatchObject({ logged: true });
+    expect(page()).toHaveLength(1);
+  });
+
+  it('writes no entry for an approve, which only changes an allowance', async () => {
+    const made = swapFixture();
+    made.state.allowance = 0n;
+    await expect(bodyOf(await swap(made.context))).resolves.toMatchObject({ step: 'approve', logged: true });
+    expect(made.senders.settingsStore.auditPage({ limit: 10, before: null }).entries).toEqual([]);
+  });
+
+  it('keeps the submitted swap and answers logged: false when the entry cannot be written', async () => {
+    const logged = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const made = swapFixture();
+    made.senders.auditError = new Error('The Durable Object does not answer.');
+    const response = await swap(made.context);
+    expect(response.status).toBe(200);
+    await expect(bodyOf(response)).resolves.toMatchObject({ step: 'swap', logged: false });
+    expect(made.senders.rows(8453)).toHaveLength(1);
+    expect(logged).toHaveBeenCalledWith('evm-relay: a change log entry could not be written.');
+    logged.mockRestore();
   });
 
   it('refuses every field that could name a recipient, a router, a pool or calldata', async () => {

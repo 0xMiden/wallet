@@ -6,6 +6,10 @@
 // GET  /admin/auth/callback  Check state, send the code to the token endpoint, check the ID token, set the session.
 // POST /admin/auth/logout    Remove the session cookie.
 //
+// The connection of the alert sender (sender-flow.ts) uses the same client, the same callback path and the helpers
+// below, with a cookie of its own purpose (session.ts). The gate sends a callback to that flow only when the sender
+// cookie holds the `state` of the query.
+//
 // Every redirect of the Worker goes to a fixed relative location, and the sign-in page gets only a fixed error code
 // (SigninError). No answer holds a value of the request, and no log line holds a code, a token or an email.
 import { GOOGLE_CALLBACK_PATH, type AdminGoogleAuth } from '../config';
@@ -21,6 +25,8 @@ export const STYLE_PATH = '/admin/style.css';
 export const LOGIN_PATH = '/admin/auth/login';
 export const CALLBACK_PATH = GOOGLE_CALLBACK_PATH;
 export const LOGOUT_PATH = '/admin/auth/logout';
+/** The start of the connection of the alert sender (sender-flow.ts). It needs a session. */
+export const SENDER_LOGIN_PATH = '/admin/auth/sender/login';
 
 /** The static files that a caller without a session can read: the sign-in page and its two files. */
 export const PUBLIC_FILES: ReadonlySet<string> = new Set([SIGNIN_PATH, SIGNIN_SCRIPT_PATH, STYLE_PATH]);
@@ -55,16 +61,27 @@ export interface GoogleDeps {
   /** Milliseconds. */
   now: () => number;
   tokenTimeoutMs: number;
+  /**
+   * Record the operator of a new session for the low-gas alerts (src/alerts/store.ts). A failure is one fixed log line:
+   * it never stops the sign-in.
+   */
+  recordOperator?: (email: string) => Promise<void>;
 }
 
 const NO_STORE = 'private, no-store';
 /** The longest `code` that the callback accepts. A Google code is about 75 characters. */
-const MAX_CODE_LENGTH = 2048;
+export const MAX_CODE_LENGTH = 2048;
 /** The longest answer of the token endpoint that the Worker reads. */
 const MAX_TOKEN_ANSWER = 64 * 1024;
+/** The longest refresh token that the Worker accepts. A Google refresh token is about 100 characters. */
+const MAX_REFRESH_TOKEN = 2048;
+/** The longest `scope` of a token answer that the Worker reads. */
+const MAX_SCOPE = 4096;
+/** Visible ASCII only: the form of a refresh token. */
+const TOKEN_TEXT = /^[\x21-\x7e]+$/;
 
 /** A redirect to a location of the config or a fixed path, with no-store and the cookies to set. */
-function redirect(location: string, cookies: readonly string[] = []): Response {
+export function redirect(location: string, cookies: readonly string[] = []): Response {
   const headers = new Headers({ Location: location, 'Cache-Control': NO_STORE });
   for (const cookie of cookies) headers.append('Set-Cookie', cookie);
   return new Response(null, { status: 302, headers });
@@ -81,12 +98,13 @@ export function signinRedirect(): Response {
 }
 
 /** The base64url SHA-256 of the PKCE verifier: the S256 code challenge (RFC 7636). */
-async function codeChallenge(verifier: string): Promise<string> {
+export async function codeChallenge(verifier: string): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
   return base64UrlEncode(new Uint8Array(digest));
 }
 
-function randomValue(random: RandomSource): string {
+/** 32 random bytes in base64url: a state, a nonce or a PKCE verifier. */
+export function randomValue(random: RandomSource): string {
   const bytes = random(RANDOM_BYTES);
   if (bytes.length !== RANDOM_BYTES) throw new Error('The random source gave a wrong length.');
   return base64UrlEncode(bytes);
@@ -116,22 +134,37 @@ export async function login(auth: AdminGoogleAuth, deps: GoogleDeps): Promise<Re
 }
 
 /** The one value of a query parameter, or null when it is missing, empty or in the query more than one time. */
-function oneParam(url: URL, name: string): string | null {
+export function oneParam(url: URL, name: string): string | null {
   const values = url.searchParams.getAll(name);
   const [value] = values;
   return values.length === 1 && value !== undefined && value !== '' ? value : null;
 }
 
+/** The fields of a token answer that the Worker reads. */
+export interface TokenAnswer {
+  idToken: string;
+  /** Null when the answer has no refresh token, or one that is not a short visible ASCII text. */
+  refreshToken: string | null;
+  /** The granted scopes, separated by spaces. Null when the answer has no `scope` text. */
+  scope: string | null;
+}
+
+/** The refresh token of a token answer, or null. */
+function refreshTokenOf(value: unknown): string | null {
+  return typeof value === 'string' && value.length <= MAX_REFRESH_TOKEN && TOKEN_TEXT.test(value) ? value : null;
+}
+
 /**
- * Send the code to the token endpoint and return the ID token, or null on any failure. The answer is never logged:
- * it holds tokens.
+ * Send the code to the token endpoint and return the fields of its answer, or null on any failure. The answer is never
+ * logged: it holds tokens. The sign-in reads only the ID token; the sender connection (sender-flow.ts) also reads the
+ * refresh token and the scope.
  */
-async function exchangeCode(
+export async function exchangeCode(
   code: string,
   signin: SigninValues,
   auth: AdminGoogleAuth,
   deps: GoogleDeps
-): Promise<string | null> {
+): Promise<TokenAnswer | null> {
   const body = new URLSearchParams({
     grant_type: 'authorization_code',
     code,
@@ -159,7 +192,12 @@ async function exchangeCode(
     if (text.length > MAX_TOKEN_ANSWER) return null;
     const answer: unknown = JSON.parse(text);
     if (!isRecord(answer) || typeof answer.id_token !== 'string' || answer.id_token === '') return null;
-    return answer.id_token;
+    const { scope } = answer;
+    return {
+      idToken: answer.id_token,
+      refreshToken: refreshTokenOf(answer.refresh_token),
+      scope: typeof scope === 'string' && scope.length <= MAX_SCOPE ? scope : null
+    };
   } catch (error) {
     // The error name only, for example TimeoutError.
     console.warn(`evm-relay: the Google code exchange failed: ${error instanceof Error ? error.name : 'unknown'}.`);
@@ -222,11 +260,23 @@ export async function callback(request: Request, url: URL, auth: AdminGoogleAuth
   if (signin === null || state === null || !sameText(state, signin.state)) return signinError('state', [clearSignin]);
   const code = oneParam(url, 'code');
   if (code === null || code.length > MAX_CODE_LENGTH) return signinError('failed', [clearSignin]);
-  const idToken = await exchangeCode(code, signin, auth, deps);
-  if (idToken === null) return signinError('failed', [clearSignin]);
-  const result = await verifyIdToken(idToken, auth, signin.nonce, deps.keys, deps.now());
+  const answer = await exchangeCode(code, signin, auth, deps);
+  if (answer === null) return signinError('failed', [clearSignin]);
+  const result = await verifyIdToken(answer.idToken, auth, signin.nonce, deps.keys, deps.now());
   if (!result.ok) return signinError(result.error, [clearSignin]);
+  await recordOperator(deps, result.email);
   return redirect('/admin/', [clearSignin, await sessionCookie(auth, result.email, deps.now())]);
+}
+
+/** Record the operator of a new session for the alerts. It never throws. */
+async function recordOperator(deps: GoogleDeps, email: string): Promise<void> {
+  if (deps.recordOperator === undefined) return;
+  try {
+    await deps.recordOperator(email);
+  } catch {
+    // A fixed text only: never the email.
+    console.error('evm-relay: the operator of a new session could not be recorded for the alerts.');
+  }
 }
 
 /** POST /admin/auth/logout: remove the session cookie. It answers the same with or without a session. */

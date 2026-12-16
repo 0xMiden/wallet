@@ -130,13 +130,13 @@ function account(harness: Harness, chainId = 8453): Promise<Response> {
 }
 
 /** Change the control of a chain in its Sender only: the cache of the harness does not see the change. */
-function pauseInSender(harness: Harness, chainId = 8453): Promise<ChainControl> {
-  return harness.senders.directory(chainId).setPaused(true, OPERATOR);
+async function pauseInSender(harness: Harness, chainId = 8453): Promise<ChainControl> {
+  return (await harness.senders.directory(chainId).setPaused(true, OPERATOR)).after;
 }
 
-function listInSender(harness: Harness, targets: Hex[] | null, chainId = 8453): Promise<ChainControl> {
+async function listInSender(harness: Harness, targets: Hex[] | null, chainId = 8453): Promise<ChainControl> {
   const entries = targets === null ? null : targets.map(address => ({ address, label: null }));
-  return harness.senders.directory(chainId).setTargets(entries, OPERATOR);
+  return (await harness.senders.directory(chainId).setTargets(entries, OPERATOR)).after;
 }
 
 async function expectError(response: Response, status: number, error: string): Promise<void> {
@@ -220,7 +220,7 @@ describe('a paused chain on the public routes', () => {
     await pauseInSender(harness);
     await expectError(await account(harness), 400, 'unsupported_chain');
     const resumed = await harness.senders.directory(8453).setPaused(false, OPERATOR);
-    harness.controls.store(8453, resumed);
+    harness.controls.store(8453, resumed.after);
     expect((await account(harness)).status).toBe(200);
   });
 

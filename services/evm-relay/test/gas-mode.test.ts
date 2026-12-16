@@ -14,6 +14,7 @@ import {
 } from './harness';
 import { memoryDatabase } from './sqlite';
 import { CONTROL_CACHE_MS } from '../src/admin/contract';
+import type { AuditRecordPage } from '../src/audit';
 import { parseConfig } from '../src/config';
 import { ControlCache } from '../src/control';
 import {
@@ -24,7 +25,9 @@ import {
   deductProblemOf,
   durableSettings,
   type GasModeSetting,
-  type SettingsClient
+  type RpcWriteResult,
+  type SettingsClient,
+  type SettingsRecord
 } from '../src/gas-mode';
 import type { RelaySenderObject } from '../src/sender-object';
 import type { Env, RequestContext } from '../src/types';
@@ -40,29 +43,46 @@ afterEach(() => {
   jest.restoreAllMocks();
 });
 
+/** The settings record of a gas mode, with no RPC endpoint. */
+function recordOf(gasMode: GasModeSetting): SettingsRecord {
+  return { gasMode, rpc: [] };
+}
+
 /** Settings whose reads answer from a list, or wait until the test settles them. */
 class ScriptedSettings implements SettingsClient {
   reads = 0;
   answer: GasModeSetting | Error = NO_SETTING;
-  private readonly waiting: ((setting: GasModeSetting) => void)[] = [];
+  private readonly waiting: ((record: SettingsRecord) => void)[] = [];
   waitNext = false;
 
-  async gasMode(): Promise<GasModeSetting> {
+  async read(): Promise<SettingsRecord> {
     this.reads += 1;
     if (this.waitNext) {
       this.waitNext = false;
-      return new Promise<GasModeSetting>(resolve => this.waiting.push(resolve));
+      return new Promise<SettingsRecord>(resolve => this.waiting.push(resolve));
     }
     if (this.answer instanceof Error) throw this.answer;
-    return this.answer;
+    return recordOf(this.answer);
   }
 
-  async setGasMode(): Promise<GasModeSetting> {
+  async setGasMode(): Promise<SettingsRecord> {
     throw new Error('No write.');
   }
 
+  async setRpc(): Promise<RpcWriteResult> {
+    throw new Error('No write.');
+  }
+
+  async appendAudit(): Promise<void> {
+    throw new Error('No write.');
+  }
+
+  async auditPage(): Promise<AuditRecordPage> {
+    throw new Error('No read.');
+  }
+
   settle(setting: GasModeSetting): void {
-    for (const resolve of this.waiting.splice(0)) resolve(setting);
+    for (const resolve of this.waiting.splice(0)) resolve(recordOf(setting));
   }
 }
 
@@ -78,20 +98,20 @@ describe('SettingsStore', () => {
   it('stores each mode and the operator and the time of the change, and returns the setting after it', () => {
     let now = NOW_MS;
     const settings = store(() => now);
-    expect(settings.setGasMode('deduct', OPERATOR)).toEqual(DEDUCT);
+    expect(settings.setGasMode('deduct', OPERATOR, 'sponsor')).toEqual(DEDUCT);
     expect(settings.gasMode()).toEqual(DEDUCT);
     now += 5;
     const change = { by: 'second@miden.team', at: NOW_MS + 5 };
-    expect(settings.setGasMode('sponsor', 'second@miden.team')).toEqual({ mode: 'sponsor', change });
+    expect(settings.setGasMode('sponsor', 'second@miden.team', 'sponsor')).toEqual({ mode: 'sponsor', change });
     expect(settings.gasMode()).toEqual({ mode: 'sponsor', change });
   });
 
   it('removes the value with null and keeps the change of the reset', () => {
     let now = NOW_MS;
     const settings = store(() => now);
-    settings.setGasMode('deduct', OPERATOR);
+    settings.setGasMode('deduct', OPERATOR, 'sponsor');
     now += 1;
-    const reset = settings.setGasMode(null, 'second@miden.team');
+    const reset = settings.setGasMode(null, 'second@miden.team', 'sponsor');
     expect(reset).toEqual({ mode: null, change: { by: 'second@miden.team', at: NOW_MS + 1 } });
     expect(settings.gasMode()).toEqual(reset);
   });
@@ -99,14 +119,14 @@ describe('SettingsStore', () => {
   it('records the same value again as a change', () => {
     let now = NOW_MS;
     const settings = store(() => now);
-    settings.setGasMode('sponsor', OPERATOR);
+    settings.setGasMode('sponsor', OPERATOR, 'sponsor');
     now += 7;
-    expect(settings.setGasMode('sponsor', OPERATOR).change).toEqual({ by: OPERATOR, at: NOW_MS + 7 });
+    expect(settings.setGasMode('sponsor', OPERATOR, 'sponsor').change).toEqual({ by: OPERATOR, at: NOW_MS + 7 });
   });
 
   it('keeps the setting across a new store on the same storage, as after a restart', () => {
     const database = memoryDatabase();
-    new SettingsStore(database, () => NOW_MS).setGasMode('deduct', OPERATOR);
+    new SettingsStore(database, () => NOW_MS).setGasMode('deduct', OPERATOR, 'sponsor');
     expect(new SettingsStore(database, () => NOW_MS + 1).gasMode()).toEqual(DEDUCT);
   });
 
@@ -172,7 +192,7 @@ describe('ControlCache and the gas mode', () => {
     const settings = new ScriptedSettings();
     settings.waitNext = true;
     const read = cache.gasMode(settings);
-    cache.storeGasMode(SPONSOR);
+    cache.storeSettings(recordOf(SPONSOR));
     settings.settle(DEDUCT);
     await expect(read).resolves.toEqual(DEDUCT);
     await expect(cache.gasMode(settings)).resolves.toEqual(SPONSOR);
@@ -183,7 +203,7 @@ describe('ControlCache and the gas mode', () => {
     const cache = new ControlCache(() => NOW_MS);
     const settings = new ScriptedSettings();
     settings.answer = SPONSOR;
-    cache.storeGasMode(DEDUCT);
+    cache.storeSettings(recordOf(DEDUCT));
     await expect(cache.gasMode(settings)).resolves.toEqual(DEDUCT);
     expect(settings.reads).toBe(0);
     await expect(cache.freshGasMode(settings)).resolves.toEqual(SPONSOR);
@@ -282,7 +302,7 @@ describe('configForMode and configInEffect', () => {
 
   it('reads the setting once from the cache of the context', async () => {
     const harness = createHarness({ gasMode: 'sponsor', chains: [8453] });
-    harness.senders.settingsStore.setGasMode('deduct', OPERATOR);
+    harness.senders.settingsStore.setGasMode('deduct', OPERATOR, 'sponsor');
     const context: RequestContext = {
       request: new Request('https://evm-relay.test/v1/chains'),
       env: harness.env,
@@ -328,13 +348,27 @@ describe('durableSettings', () => {
     expect(SETTINGS_OBJECT_NAME).toBe('settings');
     const namespace = new RecordingNamespace();
     const settings = durableSettings({ RELAY_SENDER: namespace });
-    await expect(settings.gasMode()).rejects.toThrow('No object in the tests.');
-    await expect(settings.setGasMode('deduct', OPERATOR)).rejects.toThrow('No object in the tests.');
-    expect(namespace.names).toEqual(['settings', 'settings']);
+    await expect(settings.read()).rejects.toThrow('No object in the tests.');
+    await expect(settings.setGasMode('deduct', OPERATOR, 'sponsor')).rejects.toThrow('No object in the tests.');
+    await expect(settings.setRpc({ chainId: 1, url: null, operator: OPERATOR, deployHost: null })).rejects.toThrow(
+      'No object in the tests.'
+    );
+    await expect(
+      settings.appendAudit({
+        by: OPERATOR,
+        chainId: null,
+        action: 'gas_mode_set',
+        before: null,
+        after: null,
+        details: []
+      })
+    ).rejects.toThrow('No object in the tests.');
+    await expect(settings.auditPage({ limit: 1, before: null })).rejects.toThrow('No object in the tests.');
+    expect(namespace.names).toEqual(['settings', 'settings', 'settings', 'settings', 'settings']);
   });
 
   it('fails each call, and not its construction, without the binding', async () => {
     const settings = durableSettings({});
-    await expect(settings.gasMode()).rejects.toMatchObject({ status: 503, code: 'service_unavailable' });
+    await expect(settings.read()).rejects.toMatchObject({ status: 503, code: 'service_unavailable' });
   });
 });

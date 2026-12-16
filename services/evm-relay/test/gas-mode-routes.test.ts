@@ -132,8 +132,8 @@ function harnessFor(deploy: GasMode, relayConfig = CONFIG, chains: readonly numb
  * settings only, as a write of another isolate.
  */
 async function setMode(harness: Harness, mode: GasMode | null, stale = false): Promise<void> {
-  const setting = await harness.senders.settings.setGasMode(mode, OPERATOR);
-  if (!stale) harness.controls.storeGasMode(setting);
+  const record = await harness.senders.settings.setGasMode(mode, OPERATOR, 'sponsor');
+  if (!stale) harness.controls.storeSettings(record);
 }
 
 function post(harness: Harness, path: string, body: unknown): Promise<Response> {

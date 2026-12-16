@@ -27,6 +27,11 @@ export function chainName(chainId: number): string {
   return CHAIN_INFO.get(chainId)?.name ?? `Chain ${chainId}`;
 }
 
+/** The name of a chain of the table, or null for another chain. */
+export function knownChainName(chainId: number): string | null {
+  return CHAIN_INFO.get(chainId)?.name ?? null;
+}
+
 /** The symbol of the native coin. `ETH` for a chain that the table does not have. */
 export function nativeSymbol(chainId: number): string {
   return CHAIN_INFO.get(chainId)?.nativeSymbol ?? 'ETH';
@@ -36,6 +41,7 @@ export function nativeSymbol(chainId: number): string {
 export function chainIdentity(
   chainId: number
 ): Pick<ChainOverview, 'chainId' | 'name' | 'explorerTxUrl' | 'explorerAddressUrl'> {
+  // The `rpc` field is added by the overview, which reads the settings.
   const explorer = CHAIN_INFO.get(chainId)?.explorer ?? null;
   return {
     chainId,

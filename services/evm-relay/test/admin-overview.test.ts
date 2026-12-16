@@ -5,8 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals
 import { encodeFunctionResult, erc20Abi } from 'viem';
 
 import { adminFixture, ADMIN_NOW, OPERATOR_EMAIL, type FakeRpc } from './admin-fakes';
-import { chainEntry, relayConfigOf, TARGET, TEST_EXECUTOR, USDC } from './harness';
-import type { AdminContext, AdminHandler, ChainControlView } from '../src/admin/contract';
+import { chainEntry, relayConfigOf, TARGET, TEST_EXECUTOR, TestSenders, USDC } from './harness';
+import type { AdminContext, AdminHandler, ChainControlView, RpcView } from '../src/admin/contract';
 import { overview, createOverview } from '../src/admin/routes/overview';
 import { targetsOf } from '../src/call-rules';
 import type { RpcOutcome } from '../src/chain';
@@ -44,6 +44,8 @@ function stats(overrides: Partial<SenderStats> = {}): SenderStats {
 
 /** The control of a Sender that no operator changed. */
 const DEFAULT_CONTROL: ChainControl = { paused: false, pausedChange: null, targets: null, targetsChange: null };
+/** The endpoint view of a chain with only its secret: the host of TEST_RPC_URL, never its path. */
+const DEPLOY_RPC: RpcView = { host: 'rpc.example', source: 'deploy', hasDeploy: true, change: null };
 
 /**
  * The view of DEFAULT_CONTROL on a chain of CONFIG. Base has the `allowedTargets` of `chainEntry`. The other chains
@@ -284,6 +286,15 @@ describe('GET /admin/api/overview', () => {
         criticalRelaysLeft: 25,
         quoteSeconds: 30
       },
+      // The `access` provider: no sender can be connected, and the operator gets the default choice.
+      alerts: {
+        available: false,
+        enabled: true,
+        thresholdRelays: 10,
+        email: OPERATOR_EMAIL,
+        sender: null,
+        senderSupported: false
+      },
       chains: [
         {
           chainId: 5042,
@@ -297,7 +308,8 @@ describe('GET /admin/api/overview', () => {
           gas: { level: 'critical', relaysLeft: null, costPerRelayWei: null, costSource: null },
           stats: stats(),
           swap: { available: false, reason: 'native_is_stable' },
-          control: defaultView(5042)
+          control: defaultView(5042),
+          rpc: DEPLOY_RPC
         },
         {
           chainId: 8453,
@@ -314,7 +326,8 @@ describe('GET /admin/api/overview', () => {
           gas: { level: 'low', relaysLeft: 50, costPerRelayWei: '1000000000000000', costSource: 'history' },
           stats: stats({ recentRelayCostWei: '1000000000000000' }),
           swap: { available: false, reason: 'no_uniswap' },
-          control: defaultView(8453)
+          control: defaultView(8453),
+          rpc: DEPLOY_RPC
         },
         {
           chainId: 42161,
@@ -330,7 +343,8 @@ describe('GET /admin/api/overview', () => {
           gas: { level: 'ok', relaysLeft: 3636, costPerRelayWei: '275000000000000', costSource: 'estimate' },
           stats: stats(),
           swap: { available: false, reason: 'no_uniswap' },
-          control: defaultView(42161)
+          control: defaultView(42161),
+          rpc: DEPLOY_RPC
         }
       ]
     });
@@ -418,7 +432,8 @@ describe('GET /admin/api/overview', () => {
       explorerTxUrl: 'https://basescan.org/tx/',
       explorerAddressUrl: 'https://basescan.org/address/',
       status: 'unavailable',
-      control: defaultView(8453)
+      control: defaultView(8453),
+      rpc: DEPLOY_RPC
     });
     expect(jest.mocked(console.warn).mock.calls).toEqual([
       ['The overview could not read chain 8453: The chain RPC does not answer.'],
@@ -631,7 +646,8 @@ describe('the control of a chain', () => {
       explorerTxUrl: 'https://basescan.org/tx/',
       explorerAddressUrl: 'https://basescan.org/address/',
       status: 'unavailable',
-      control: null
+      control: null,
+      rpc: DEPLOY_RPC
     });
     expect(chainOf(body, 42161).status).toBe('ok');
     expect(jest.mocked(console.warn).mock.calls).toEqual([['The overview could not read the control of chain 8453.']]);
@@ -659,6 +675,21 @@ describe('the exported handler', () => {
 
     const body = await overviewBody(context, overview);
 
+    expect(chainOf(body, 8453).status).toBe('ok');
+  });
+});
+
+describe('the alerts view of the overview', () => {
+  it('leaves out the alerts view, and keeps the rest, when the alert storage does not answer', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { context, rpc } = setup();
+    answerAll(rpc);
+    const failing = new TestSenders();
+    failing.alertsError = new Error('The settings instance does not answer.');
+
+    const body = await overviewBody({ ...context, alerts: failing.alerts });
+
+    expect(isRecord(body) && 'alerts' in body).toBe(false);
     expect(chainOf(body, 8453).status).toBe('ok');
   });
 });

@@ -660,6 +660,45 @@ function oidcEndpointsOf(base: string | undefined, originKind: AdminOriginKind):
   return { authorize: `${base}/authorize`, token: `${base}/token`, certs: `${base}/certs`, issuers: [base] };
 }
 
+/** The Google endpoints of the low-gas alerts (src/alerts/): the token refresh, the Gmail send and the revocation. */
+export interface GoogleApiEndpoints {
+  token: string;
+  gmailSend: string;
+  revoke: string;
+}
+
+/** The endpoints of Google for the alerts. */
+export const GOOGLE_API: GoogleApiEndpoints = {
+  token: 'https://oauth2.googleapis.com/token',
+  gmailSend: 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send',
+  revoke: 'https://oauth2.googleapis.com/revoke'
+};
+
+/**
+ * The endpoints of the alerts for the sign-in settings. With the endpoints of Google, the endpoints of Google. With a
+ * GOOGLE_OIDC_BASE, the same paths on that local stand-in. A token goes to the local stand-in only when the dashboard
+ * origin is a loopback origin AND the stand-in is a loopback `http:` origin: `oidcEndpointsOf` refuses each other set,
+ * and this function checks both facts again. Each other value throws ConfigError, so no token goes to another host.
+ */
+export function googleApiEndpoints(auth: AdminGoogleAuth): GoogleApiEndpoints {
+  if (auth.oidc.token === GOOGLE_OIDC.token) return GOOGLE_API;
+  let url: URL;
+  try {
+    url = new URL(auth.oidc.token);
+  } catch {
+    throw new ConfigError('GOOGLE_OIDC_BASE must be http://127.0.0.1:<port> or http://localhost:<port> with no path.');
+  }
+  if (!auth.loopback || !isLoopbackHttp(url) || url.pathname !== '/token' || url.search !== '') {
+    throw new ConfigError('GOOGLE_OIDC_BASE is allowed only when ADMIN_ORIGIN is a loopback http origin.');
+  }
+  const base = url.origin;
+  return {
+    token: `${base}/token`,
+    gmailSend: `${base}/gmail/v1/users/me/messages/send`,
+    revoke: `${base}/revoke`
+  };
+}
+
 const ACCESS_NAMES = ['ACCESS_TEAM_DOMAIN', 'ACCESS_AUD'] as const;
 const GOOGLE_NAMES = [
   'GOOGLE_CLIENT_ID',

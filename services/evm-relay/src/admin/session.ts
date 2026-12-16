@@ -4,9 +4,13 @@
 // - The session cookie holds `{ v: 1, email, iat, exp }`: the operator, for SESSION_SECONDS.
 // - The sign-in cookie holds `{ v: 1, state, nonce, verifier, iat, exp }`: the values of one sign-in, for
 //   SIGNIN_SECONDS, from `/admin/auth/login` to `/admin/auth/callback`.
+// - The sender cookie holds `{ v: 1, state, nonce, verifier, email, iat, exp }`: the values of one connection of the
+//   alert sender (sender-flow.ts), for SIGNIN_SECONDS, from `/admin/auth/sender/login` to `/admin/auth/callback`.
+//   `email` is the operator of the session that started it.
 //
 // A cookie value is `<base64url(JSON payload)>.<base64url(HMAC)>`. The HMAC input starts with a purpose label, so a
-// sign-in cookie is never a valid session cookie, and the reverse. A cookie that fails any check is the same as no
+// cookie of one purpose is never a valid cookie of another purpose: a sign-in cookie never starts a sender
+// connection, and the reverse. A cookie that fails any check is the same as no
 // cookie. A stateless session cannot be revoked by itself: a new ADMIN_SESSION_SECRET ends every session.
 import type { AdminGoogleAuth } from '../config';
 import { isRecord } from '../http';
@@ -29,9 +33,11 @@ export const COOKIE_VERSION = 1;
  */
 export const SESSION_COOKIE = '__Host-relay_admin';
 export const SIGNIN_COOKIE = '__Host-relay_signin';
+export const SENDER_COOKIE = '__Host-relay_sender';
 /** The cookie names on a loopback `http:` origin (local development), where a `__Host-` cookie cannot be set. */
 export const LOCAL_SESSION_COOKIE = 'relay_admin';
 export const LOCAL_SIGNIN_COOKIE = 'relay_signin';
+export const LOCAL_SENDER_COOKIE = 'relay_sender';
 
 /** The longest cookie value that the Worker reads. A session cookie is about 150 bytes. */
 const MAX_COOKIE_VALUE = 2048;
@@ -39,12 +45,13 @@ const MAX_COOKIE_VALUE = 2048;
 const RANDOM_VALUE = /^[A-Za-z0-9_-]{43}$/;
 const HMAC = { name: 'HMAC', hash: 'SHA-256' };
 
-export type CookiePurpose = 'session' | 'signin';
+export type CookiePurpose = 'session' | 'signin' | 'sender';
 
 /** The label at the start of the HMAC input of each purpose. */
 const PURPOSE_LABELS: Readonly<Record<CookiePurpose, string>> = {
   session: 'evm-relay-admin-session',
-  signin: 'evm-relay-admin-signin'
+  signin: 'evm-relay-admin-signin',
+  sender: 'evm-relay-admin-sender'
 };
 
 /** The values of one sign-in: each one is 32 random bytes in base64url. */
@@ -62,6 +69,8 @@ export function cookieName(auth: AdminGoogleAuth, purpose: CookiePurpose): strin
       return auth.loopback ? LOCAL_SESSION_COOKIE : SESSION_COOKIE;
     case 'signin':
       return auth.loopback ? LOCAL_SIGNIN_COOKIE : SIGNIN_COOKIE;
+    case 'sender':
+      return auth.loopback ? LOCAL_SENDER_COOKIE : SENDER_COOKIE;
   }
 }
 
@@ -225,6 +234,47 @@ export async function readSignin(request: Request, auth: AdminGoogleAuth, nowMs:
   const { state, nonce, verifier } = fields;
   if (!isRandomValue(state) || !isRandomValue(nonce) || !isRandomValue(verifier)) return null;
   return { state, nonce, verifier };
+}
+
+/** The values of one connection of the alert sender: the values of a sign-in and the operator who started it. */
+export interface SenderFlowValues extends SigninValues {
+  email: string;
+}
+
+/** The Set-Cookie value of a new connection of the alert sender. */
+export async function senderCookie(auth: AdminGoogleAuth, values: SenderFlowValues, nowMs: number): Promise<string> {
+  const iat = seconds(nowMs);
+  const value = await signCookie(auth, 'sender', {
+    v: COOKIE_VERSION,
+    state: values.state,
+    nonce: values.nonce,
+    verifier: values.verifier,
+    email: values.email,
+    iat,
+    exp: iat + SIGNIN_SECONDS
+  });
+  return `${cookieName(auth, 'sender')}=${value}; ${attributes(auth, SIGNIN_SECONDS)}`;
+}
+
+/** The values of the sender cookie of the request, or null. The email must still be of ADMIN_EMAIL_DOMAIN. */
+export async function readSenderFlow(
+  request: Request,
+  auth: AdminGoogleAuth,
+  nowMs: number
+): Promise<SenderFlowValues | null> {
+  const value = cookieValue(request.headers.get('Cookie'), cookieName(auth, 'sender'));
+  const payload = await verifiedPayload(auth, 'sender', value);
+  if (payload === null) return null;
+  const fields = fieldsOf(payload, ['v', 'state', 'nonce', 'verifier', 'email', 'iat', 'exp']);
+  if (fields === null || !isCurrent(fields, SIGNIN_SECONDS, seconds(nowMs))) return null;
+  const { state, nonce, verifier, email } = fields;
+  if (!isRandomValue(state) || !isRandomValue(nonce) || !isRandomValue(verifier)) return null;
+  try {
+    const operator = operatorEmail(email, auth.emailDomain);
+    return operator === email ? { state, nonce, verifier, email: operator } : null;
+  } catch {
+    return null;
+  }
 }
 
 /** True for 32 bytes in base64url (43 characters). */

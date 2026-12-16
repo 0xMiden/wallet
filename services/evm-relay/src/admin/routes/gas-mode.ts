@@ -11,7 +11,7 @@
 // - The same value again is a change too.
 import type { GasMode } from '../../config';
 import { ApiError, invalidRequest } from '../../errors';
-import { deductProblemOf, type GasModeSetting } from '../../gas-mode';
+import { deductProblemOf, type GasModeSetting, type SettingsRecord } from '../../gas-mode';
 import { json, readJson } from '../../http';
 import { fail, shape } from '../../parse';
 import { parsed } from '../../routes/relay';
@@ -27,16 +27,6 @@ export function gasModeView(deploy: GasMode, setting: GasModeSetting, deductProb
     deductAvailable: deductProblem === null,
     deductProblem
   };
-}
-
-/**
- * The gas mode for the overview, read from the settings and not from the cache, so the operator sees the stored value.
- * The read also updates the cache of the isolate. When the read fails, the last value of the isolate applies; with no
- * value, `503 service_unavailable`.
- */
-export async function readGasModeView(context: AdminContext): Promise<GasModeView> {
-  const setting = await context.controls.freshGasMode(context.settings);
-  return gasModeView(context.config.gasMode, setting, deductProblemOf(context.env));
 }
 
 function modeOf(value: unknown): GasMode | null {
@@ -55,10 +45,13 @@ function parseGasModeRequest(body: Record<string, unknown>): GasModeRequest {
   return { mode: modeOf(fields.mode) };
 }
 
-/** Store the setting. A storage failure is `503 service_unavailable`, and nothing is known to have changed. */
-async function store(context: AdminContext, mode: GasMode | null): Promise<GasModeSetting> {
+/**
+ * Store the setting, with its change log entry in the same transaction. A storage failure is
+ * `503 service_unavailable`, and nothing is known to have changed.
+ */
+async function store(context: AdminContext, mode: GasMode | null): Promise<SettingsRecord> {
   try {
-    return await context.settings.setGasMode(mode, context.operator.email);
+    return await context.settings.setGasMode(mode, context.operator.email, context.config.gasMode);
   } catch {
     // A fixed text only.
     console.error('evm-relay: the gas mode setting could not be stored.');
@@ -71,8 +64,11 @@ export const setGasMode: AdminHandler = async context => {
   const request = parsed(() => parseGasModeRequest(body));
   const deductProblem = deductProblemOf(context.env);
   if (request.mode === 'deduct' && deductProblem !== null) throw invalidRequest(deductProblem);
-  const setting = await store(context, request.mode);
-  context.controls.storeGasMode(setting);
-  const answer: GasModeResponse = { gasMode: gasModeView(context.config.gasMode, setting, deductProblem) };
+  const record = await store(context, request.mode);
+  context.controls.storeSettings(record);
+  const answer: GasModeResponse = {
+    gasMode: gasModeView(context.config.gasMode, record.gasMode, deductProblem),
+    logged: true
+  };
   return json(answer);
 };
