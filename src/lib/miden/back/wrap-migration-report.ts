@@ -6,8 +6,9 @@ import { HOT_KEY_CODES } from 'lib/telemetry/transaction-failure';
 /**
  * Reports of the migration of a device wrap to the current format (see `wrap-migration-budget`).
  *
- * A key that moved is one analytics event, which gives the count of migrated wallets. An attempt that failed is one
- * analytics event and one crash-report warning. The warning has a fixed text made of closed names only: the caught
+ * A key that moved is one analytics event per pass that moved one, so a wallet whose keys move across separate passes
+ * sends more than one and the count is an upper bound on migrated wallets. An attempt that failed is one analytics
+ * event and one crash-report warning. The warning has a fixed text made of closed names only: the caught
  * error is read for its broad category and, for a hot key, for the code of the native plugin, and no part of its
  * message is sent. The migration budget limits the attempts of one app version, so it also limits these reports.
  *
