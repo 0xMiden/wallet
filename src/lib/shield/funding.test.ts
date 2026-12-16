@@ -84,11 +84,13 @@ describe('Burner Shield uncapped funding & guards', () => {
 
     const burnMock = jest.fn(async () => 'tx-burn-1');
     const revokeMock = jest.fn(async () => undefined);
+    const onApprovalsUpdatedMock = jest.fn(async () => undefined);
     const rotateMock = jest.fn(async () => burner({ epoch: 1, address: '0x9999999999999999999999999999999999999999' }));
 
     const baseDeps = {
       rotateBurner: rotateMock,
       revokeDirtyApprovals: revokeMock,
+      onApprovalsUpdated: onApprovalsUpdatedMock,
       getTransitRingStatus: async () => ({ enabled: false, reason: 'seed_removed' as const, accounts: [] }),
       ensureTransitRing: async () => ({ enabled: false, reason: 'seed_removed' as const, accounts: [] }),
       runUsdcxBurn: burnMock
@@ -198,6 +200,16 @@ describe('Burner Shield uncapped funding & guards', () => {
       usedTransitRing: false,
       fallbackReason: 'mainnet_invite_only'
     });
+
+    await expect(
+      resolveTransitFundingSource({
+        accountPublicKey: 'miden-primary',
+        preferTransitRing: true,
+        transitSlotIndex: -1,
+        getTransitRingStatus: async () => ({ enabled: false, accounts: [] }),
+        ensureTransitRing: async () => ({ enabled: false, accounts: [] })
+      })
+    ).rejects.toThrow(RangeError);
   });
 
   it('passes shieldFunding: true and zero origin to 1Click funding rail', async () => {
@@ -219,11 +231,12 @@ describe('Burner Shield uncapped funding & guards', () => {
         rotateBurner: async () => burner({ epoch: 1 }),
         getTransitRingStatus: async () => ({ enabled: false, reason: 'seed_removed', accounts: [] }),
         ensureTransitRing: async () => ({ enabled: false, reason: 'seed_removed', accounts: [] }),
+        accountAddress: 'mm1primary',
         requestOneClickQuote: quoteSpy,
         initiateOneClickDeposit: oneClickInit
       }
     });
-    expect(res).toMatchObject({ status: 'submitted', usedTransitRing: false });
+    expect(res).toMatchObject({ status: 'submitted', txId: 'tx-1click-1', usedTransitRing: false });
     expect(quoteSpy).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({
@@ -246,7 +259,7 @@ describe('Burner Shield uncapped funding & guards', () => {
     expect(JSON.stringify(oneClickInit.mock.calls[0])).not.toContain('polymarket');
   });
 
-  it('requires revokeDirtyApprovals handler, invokes clearDirtyApprovals, and falls back when transit slot balance is 0n', async () => {
+  it('requires revokeDirtyApprovals handler, invokes onApprovalsUpdated, and falls back when transit slot balance is 0n', async () => {
     const dirty = burner({
       dirtyApprovals: true,
       activeApprovals: [
@@ -282,7 +295,7 @@ describe('Burner Shield uncapped funding & guards', () => {
       })
     ).rejects.toThrow('Revoke handler is required before funding a dirty burner');
 
-    const clearDirty = jest.fn(async () => undefined);
+    const onApprovalsCleared = jest.fn(async () => undefined);
     const burnSpy = jest.fn(async () => 'tx-fallback-primary');
     const res = await fundShieldBurner({
       accountPublicKey: 'miden-primary',
@@ -299,7 +312,7 @@ describe('Burner Shield uncapped funding & guards', () => {
       deps: {
         rotateBurner: async () => burner({ epoch: 1 }),
         revokeDirtyApprovals: async () => undefined,
-        clearDirtyApprovals: clearDirty,
+        onApprovalsUpdated: onApprovalsCleared,
         getTransitRingStatus: async () => ({
           enabled: true,
           accounts: [{ transitIndex: 0, hdIndex: 10_000, accountId: 'transit-empty', createdAt: 1 }]
@@ -309,7 +322,7 @@ describe('Burner Shield uncapped funding & guards', () => {
         runUsdcxBurn: burnSpy
       }
     });
-    expect(clearDirty).toHaveBeenCalledTimes(1);
+    expect(onApprovalsCleared).toHaveBeenCalledWith(dirty, []);
     expect(burnSpy).toHaveBeenCalledWith(expect.objectContaining({ senderPublicKey: 'miden-primary' }));
     expect(res.status === 'submitted' && res.usedTransitRing).toBe(false);
   });
@@ -363,7 +376,7 @@ describe('Burner Shield uncapped funding & guards', () => {
     expect(ensureMock).not.toHaveBeenCalled();
     expect(transferMock).not.toHaveBeenCalled();
 
-    const clearMock = jest.fn(async () => undefined);
+    const approvalsUpdatedPreMock = jest.fn(async () => undefined);
     await expect(
       fundShieldBurner({
         accountPublicKey: 'miden-primary',
@@ -379,7 +392,7 @@ describe('Burner Shield uncapped funding & guards', () => {
         deps: {
           rotateBurner: rotateMock,
           revokeDirtyApprovals: revokeMock,
-          clearDirtyApprovals: clearMock,
+          onApprovalsUpdated: approvalsUpdatedPreMock,
           getTransitRingStatus: async () => ({ enabled: true, accounts: [] }),
           ensureTransitRing: ensureMock,
           transferToTransit: transferMock
@@ -401,7 +414,7 @@ describe('Burner Shield uncapped funding & guards', () => {
         deps: {
           rotateBurner: rotateMock,
           revokeDirtyApprovals: revokeMock,
-          clearDirtyApprovals: clearMock,
+          onApprovalsUpdated: approvalsUpdatedPreMock,
           getTransitRingStatus: async () => ({ enabled: true, accounts: [] }),
           ensureTransitRing: ensureMock,
           transferToTransit: transferMock
@@ -410,13 +423,13 @@ describe('Burner Shield uncapped funding & guards', () => {
     ).rejects.toThrow('1Click funding requires nearIntentsConfig, midenAsset, and evmUsdcAsset');
     expect(rotateMock).not.toHaveBeenCalled();
     expect(revokeMock).not.toHaveBeenCalled();
-    expect(clearMock).not.toHaveBeenCalled();
+    expect(approvalsUpdatedPreMock).not.toHaveBeenCalled();
     expect(ensureMock).not.toHaveBeenCalled();
     expect(transferMock).not.toHaveBeenCalled();
   });
 
   it('retains unrevoked cross-chain dirty approvals, falls back when transit checks are omitted, and binds 1Click transit address', async () => {
-    const clearDirty = jest.fn(async () => undefined);
+    const crossApprovalsUpdated = jest.fn(async () => undefined);
     const otherChainBurner = burner({
       dirtyApprovals: true,
       activeApprovals: [
@@ -446,7 +459,7 @@ describe('Burner Shield uncapped funding & guards', () => {
       deps: {
         rotateBurner: async () => burner({ epoch: 1 }),
         revokeDirtyApprovals: async () => undefined,
-        clearDirtyApprovals: clearDirty,
+        onApprovalsUpdated: crossApprovalsUpdated,
         getTransitRingStatus: async () => ({
           enabled: true,
           accounts: [{ transitIndex: 0, hdIndex: 10_000, accountId: 'mm1transit0', createdAt: 1 }]
@@ -455,7 +468,7 @@ describe('Burner Shield uncapped funding & guards', () => {
         runUsdcxBurn: async () => 'tx-cross'
       }
     });
-    expect(clearDirty).not.toHaveBeenCalled();
+    expect(crossApprovalsUpdated).toHaveBeenCalledWith(otherChainBurner, otherChainBurner.activeApprovals);
     expect(crossChainRes.status === 'submitted' && crossChainRes.burner.dirtyApprovals).toBe(true);
     expect(crossChainRes.status === 'submitted' && crossChainRes.burner.activeApprovals).toHaveLength(1);
     expect(crossChainRes.status === 'submitted' && crossChainRes.usedTransitRing).toBe(false);
@@ -498,7 +511,6 @@ describe('Burner Shield uncapped funding & guards', () => {
 
     const onApprovalsUpdated = jest.fn(async () => undefined);
     const mixedRevoke = jest.fn(async () => undefined);
-    const mixedClear = jest.fn(async () => undefined);
     const mixedBurner = burner({
       dirtyApprovals: true,
       activeApprovals: [
@@ -536,7 +548,6 @@ describe('Burner Shield uncapped funding & guards', () => {
       deps: {
         rotateBurner: async () => burner({ epoch: 1 }),
         revokeDirtyApprovals: mixedRevoke,
-        clearDirtyApprovals: mixedClear,
         onApprovalsUpdated,
         getTransitRingStatus: async () => ({ enabled: false, reason: 'seed_removed', accounts: [] }),
         ensureTransitRing: async () => ({ enabled: false, reason: 'seed_removed', accounts: [] }),
@@ -545,7 +556,6 @@ describe('Burner Shield uncapped funding & guards', () => {
     });
     expect(mixedRevoke).toHaveBeenCalledTimes(1);
     expect(mixedRevoke).toHaveBeenCalledWith(mixedBurner, [expect.objectContaining({ to: USDC })]);
-    expect(mixedClear).not.toHaveBeenCalled();
     expect(onApprovalsUpdated).toHaveBeenCalledWith(mixedBurner, [mixedBurner.activeApprovals[1]]);
     expect(mixedRes.status === 'submitted' && mixedRes.burner.dirtyApprovals).toBe(true);
     expect(mixedRes.status === 'submitted' && mixedRes.burner.activeApprovals).toEqual([
@@ -582,5 +592,252 @@ describe('Burner Shield uncapped funding & guards', () => {
         request: expect.objectContaining({ refundTo: 'mm1primary' })
       })
     );
+  });
+
+  it('rejects negative/non-integer transitSlotIndex, skips transit provisioning without getTransitBalance, rejects incomplete dep hooks, requires non-transit 1Click accountAddress, and serializes per-slot transit operations', async () => {
+    // 1. Negative and non-integer transitSlotIndex reject with RangeError before side effects.
+    const rotateSpy = jest.fn(async () => burner({ epoch: 1 }));
+    const ringStatusSpy = jest.fn(async () => ({ enabled: true, accounts: [] }));
+    const ensureRingSpy = jest.fn(async () => ({ enabled: true, accounts: [] }));
+    for (const badSlot of [-1, 1.5, Number.NaN]) {
+      await expect(
+        fundShieldBurner({
+          accountPublicKey: 'miden-primary',
+          origin: 'https://app.aave.com',
+          chainId: 8453,
+          amountUsd: '10',
+          availableMidenBaseUnits: 50_000_000n,
+          faucetId: 'usdcx-faucet',
+          burner: burner({ dirtyApprovals: true }),
+          dirtyAction: 'rotate',
+          rail: 'xreserve',
+          preferTransitRing: true,
+          transitSlotIndex: badSlot,
+          networkFeeBudget: { faucetId: 'nat', maxAmount: '100', scope: 'miden' } as any,
+          deps: {
+            rotateBurner: rotateSpy,
+            getTransitRingStatus: ringStatusSpy,
+            ensureTransitRing: ensureRingSpy,
+            getTransitBalance: async () => 50_000_000n,
+            runUsdcxBurn: async () => 'tx-bad-slot'
+          }
+        })
+      ).rejects.toThrow(RangeError);
+    }
+    expect(rotateSpy).not.toHaveBeenCalled();
+    expect(ringStatusSpy).not.toHaveBeenCalled();
+    expect(ensureRingSpy).not.toHaveBeenCalled();
+
+    // 2. Omitting getTransitBalance skips transit provisioning completely; passing transferToTransit without getTransitBalance rejects.
+    const statusSkippedSpy = jest.fn(async () => ({
+      enabled: true,
+      accounts: []
+    }));
+    const ensureSkippedSpy = jest.fn(async () => ({ enabled: true, accounts: [] }));
+    const noBalanceRes = await fundShieldBurner({
+      accountPublicKey: 'miden-primary',
+      origin: 'https://app.aave.com',
+      chainId: 8453,
+      amountUsd: '10',
+      availableMidenBaseUnits: 50_000_000n,
+      faucetId: 'usdcx-faucet',
+      burner: burner(),
+      rail: 'xreserve',
+      preferTransitRing: true,
+      networkFeeBudget: { faucetId: 'nat', maxAmount: '100', scope: 'miden' } as any,
+      deps: {
+        rotateBurner: rotateSpy,
+        getTransitRingStatus: statusSkippedSpy,
+        ensureTransitRing: ensureSkippedSpy,
+        runUsdcxBurn: async () => 'tx-no-balance-dep'
+      }
+    });
+    expect(noBalanceRes).toMatchObject({ usedTransitRing: false, senderPublicKey: 'miden-primary' });
+    expect(statusSkippedSpy).not.toHaveBeenCalled();
+    expect(ensureSkippedSpy).not.toHaveBeenCalled();
+
+    await expect(
+      fundShieldBurner({
+        accountPublicKey: 'miden-primary',
+        origin: 'https://app.aave.com',
+        chainId: 8453,
+        amountUsd: '10',
+        availableMidenBaseUnits: 50_000_000n,
+        faucetId: 'usdcx-faucet',
+        burner: burner(),
+        rail: 'xreserve',
+        preferTransitRing: true,
+        networkFeeBudget: { faucetId: 'nat', maxAmount: '100', scope: 'miden' } as any,
+        deps: {
+          rotateBurner: rotateSpy,
+          getTransitRingStatus: statusSkippedSpy,
+          ensureTransitRing: ensureSkippedSpy,
+          transferToTransit: async () => 'tx-hop',
+          runUsdcxBurn: async () => 'tx-should-not-run'
+        }
+      })
+    ).rejects.toThrow(/getTransitBalance/);
+
+    // 3. revokeDirtyApprovals without onApprovalsUpdated fails up front before invoking revokeDirtyApprovals.
+    const revokeCalledSpy = jest.fn(async () => undefined);
+    await expect(
+      fundShieldBurner({
+        accountPublicKey: 'miden-primary',
+        origin: 'https://app.aave.com',
+        chainId: 8453,
+        amountUsd: '10',
+        availableMidenBaseUnits: 50_000_000n,
+        faucetId: 'usdcx-faucet',
+        burner: burner({ dirtyApprovals: true }),
+        dirtyAction: 'revoke-and-fund',
+        rail: 'xreserve',
+        networkFeeBudget: { faucetId: 'nat', maxAmount: '100', scope: 'miden' } as any,
+        deps: {
+          rotateBurner: rotateSpy,
+          revokeDirtyApprovals: revokeCalledSpy,
+          getTransitRingStatus: statusSkippedSpy,
+          ensureTransitRing: ensureSkippedSpy,
+          runUsdcxBurn: async () => 'tx-should-not-run'
+        }
+      })
+    ).rejects.toThrow(/onApprovalsUpdated/);
+    expect(revokeCalledSpy).not.toHaveBeenCalled();
+
+    // 4. 1Click funding without accountAddress rejects both without transit and when transit falls back to primary.
+    const oneClickQuoteSpy = jest.fn(async () => ({ quote: { depositAddress: '0xdep' } }) as any);
+    await expect(
+      fundShieldBurner({
+        accountPublicKey: 'miden-primary',
+        origin: 'https://app.aave.com',
+        chainId: 137,
+        amountUsd: '10',
+        availableMidenBaseUnits: 50_000_000n,
+        faucetId: 'usdcx-faucet',
+        burner: burner({ chainId: 137 }),
+        rail: 'one-click',
+        preferTransitRing: false,
+        nearIntentsConfig: {} as any,
+        midenAsset: { assetId: 'miden-usdc', blockchain: 'miden', symbol: 'USDCx', decimals: 6 } as any,
+        evmUsdcAsset: { assetId: 'polygon-usdc', blockchain: 'polygon', symbol: 'USDC', decimals: 6 } as any,
+        deps: {
+          rotateBurner: rotateSpy,
+          getTransitRingStatus: statusSkippedSpy,
+          ensureTransitRing: ensureSkippedSpy,
+          requestOneClickQuote: oneClickQuoteSpy,
+          initiateOneClickDeposit: async () => 'tx-1c'
+        }
+      })
+    ).rejects.toThrow(/accountAddress/);
+    await expect(
+      fundShieldBurner({
+        accountPublicKey: 'miden-primary',
+        origin: 'https://app.aave.com',
+        chainId: 137,
+        amountUsd: '10',
+        availableMidenBaseUnits: 50_000_000n,
+        faucetId: 'usdcx-faucet',
+        burner: burner({ chainId: 137 }),
+        rail: 'one-click',
+        preferTransitRing: true,
+        nearIntentsConfig: {} as any,
+        midenAsset: { assetId: 'miden-usdc', blockchain: 'miden', symbol: 'USDCx', decimals: 6 } as any,
+        evmUsdcAsset: { assetId: 'polygon-usdc', blockchain: 'polygon', symbol: 'USDC', decimals: 6 } as any,
+        deps: {
+          rotateBurner: rotateSpy,
+          getTransitRingStatus: async () => ({ enabled: false, reason: 'seed_removed', accounts: [] }),
+          ensureTransitRing: ensureSkippedSpy,
+          getTransitBalance: async () => 0n,
+          requestOneClickQuote: oneClickQuoteSpy,
+          initiateOneClickDeposit: async () => 'tx-1c'
+        }
+      })
+    ).rejects.toThrow(/accountAddress/);
+    expect(oneClickQuoteSpy).not.toHaveBeenCalled();
+
+    // 5. Concurrent fundShieldBurner calls sharing Transit Ring slot 0 serialize getTransitBalance -> transferToTransit -> spend.
+    const timeline: string[] = [];
+    let releaseTransferA!: () => void;
+    const transferAGate = new Promise<void>(resolve => {
+      releaseTransferA = resolve;
+    });
+    let callIdx = 0;
+    const transitRingData = {
+      enabled: true,
+      accounts: [
+        { transitIndex: 0, hdIndex: 10_000, accountId: 'mm1transit0', createdAt: 1 },
+        { transitIndex: 1, hdIndex: 10_001, accountId: 'mm1transit1', createdAt: 1 }
+      ]
+    };
+    const pA = fundShieldBurner({
+      accountPublicKey: 'miden-primary',
+      origin: 'https://app.aave.com',
+      chainId: 8453,
+      amountUsd: '10',
+      availableMidenBaseUnits: 50_000_000n,
+      faucetId: 'usdcx-faucet',
+      burner: burner(),
+      rail: 'xreserve',
+      preferTransitRing: true,
+      transitSlotIndex: 0,
+      networkFeeBudget: { faucetId: 'nat', maxAmount: '100', scope: 'miden' } as any,
+      deps: {
+        rotateBurner: rotateSpy,
+        getTransitRingStatus: async () => transitRingData,
+        ensureTransitRing: async () => transitRingData,
+        getTransitBalance: async () => {
+          callIdx += 1;
+          timeline.push(`A:balance:${callIdx}`);
+          return 0n;
+        },
+        transferToTransit: async () => {
+          timeline.push('A:transfer-start');
+          await transferAGate;
+          timeline.push('A:transfer-end');
+          return 'hop-a';
+        },
+        runUsdcxBurn: async () => {
+          timeline.push('A:burn');
+          return 'tx-a';
+        }
+      }
+    });
+
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const pB = fundShieldBurner({
+      accountPublicKey: 'miden-primary',
+      origin: 'https://app.uniswap.org',
+      chainId: 8453,
+      amountUsd: '10',
+      availableMidenBaseUnits: 50_000_000n,
+      faucetId: 'usdcx-faucet',
+      burner: burner({ origin: 'https://app.uniswap.org' }),
+      rail: 'xreserve',
+      preferTransitRing: true,
+      transitSlotIndex: 0,
+      networkFeeBudget: { faucetId: 'nat', maxAmount: '100', scope: 'miden' } as any,
+      deps: {
+        rotateBurner: rotateSpy,
+        getTransitRingStatus: async () => transitRingData,
+        ensureTransitRing: async () => transitRingData,
+        getTransitBalance: async () => {
+          timeline.push('B:balance');
+          return 10_000_000n;
+        },
+        transferToTransit: async () => 'hop-b',
+        runUsdcxBurn: async () => {
+          timeline.push('B:burn');
+          return 'tx-b';
+        }
+      }
+    });
+
+    await new Promise(resolve => setTimeout(resolve, 0));
+    // B must wait behind A on slot 0 while A is blocked in transferToTransit.
+    expect(timeline).toEqual(['A:balance:1', 'A:transfer-start']);
+    releaseTransferA();
+    const [resA, resB] = await Promise.all([pA, pB]);
+    expect(resA).toMatchObject({ txId: 'tx-a', usedTransitRing: true });
+    expect(resB).toMatchObject({ txId: 'tx-b', usedTransitRing: true });
+    expect(timeline).toEqual(['A:balance:1', 'A:transfer-start', 'A:transfer-end', 'A:burn', 'B:balance', 'B:burn']);
   });
 });

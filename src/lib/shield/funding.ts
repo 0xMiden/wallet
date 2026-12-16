@@ -110,6 +110,32 @@ export interface TransitResolution {
   fallbackReason?: ShieldTransitRingStatus['reason'];
 }
 
+const transitFundingQueues = new Map<string, Promise<unknown>>();
+
+/** Validates that an optional Transit Ring slot index is a non-negative safe integer. */
+function assertValidTransitSlotIndex(transitSlotIndex?: number): void {
+  if (transitSlotIndex !== undefined && (!Number.isSafeInteger(transitSlotIndex) || transitSlotIndex < 0)) {
+    throw new RangeError('transitSlotIndex must be a non-negative safe integer');
+  }
+}
+
+/** Serializes transit balance checks, top-up hops, and spends per (accountPublicKey, transitIndex) slot. */
+function enqueueTransitFundingOp<T>(queueKey: string, task: () => Promise<T>): Promise<T> {
+  const prev = transitFundingQueues.get(queueKey) ?? Promise.resolve();
+  const next = prev.catch(() => undefined).then(task);
+  const tail = next.then(
+    () => undefined,
+    () => undefined
+  );
+  transitFundingQueues.set(queueKey, tail);
+  void tail.finally(() => {
+    if (transitFundingQueues.get(queueKey) === tail) {
+      transitFundingQueues.delete(queueKey);
+    }
+  });
+  return next;
+}
+
 export async function resolveTransitFundingSource(params: {
   accountPublicKey: string;
   preferTransitRing?: boolean;
@@ -117,6 +143,7 @@ export async function resolveTransitFundingSource(params: {
   getTransitRingStatus: (accountPublicKey: string) => Promise<ShieldTransitRingStatus>;
   ensureTransitRing: (accountPublicKey: string) => Promise<ShieldTransitRingStatus>;
 }): Promise<TransitResolution> {
+  assertValidTransitSlotIndex(params.transitSlotIndex);
   if (!params.preferTransitRing) {
     return { senderPublicKey: params.accountPublicKey, usedTransitRing: false };
   }
@@ -162,7 +189,6 @@ export interface FundShieldBurnerParams {
   deps: {
     rotateBurner: (accountPublicKey: string, origin: string, chainId: number) => Promise<IShieldBurner>;
     revokeDirtyApprovals?: (burner: IShieldBurner, calls: BatchCall[]) => Promise<void>;
-    clearDirtyApprovals?: (burner: IShieldBurner) => Promise<void>;
     onApprovalsUpdated?: (burner: IShieldBurner, remainingApprovals: ShieldApprovalRecord[]) => Promise<void>;
     getTransitRingStatus: (accountPublicKey: string) => Promise<ShieldTransitRingStatus>;
     ensureTransitRing: (accountPublicKey: string) => Promise<ShieldTransitRingStatus>;
@@ -196,6 +222,8 @@ export type FundShieldBurnerOutcome =
     };
 
 export async function fundShieldBurner(params: FundShieldBurnerParams): Promise<FundShieldBurnerOutcome> {
+  assertValidTransitSlotIndex(params.transitSlotIndex);
+
   const { burner, dirtyAction = 'prompt' } = params;
   const guard = evaluateFundingDirtyGuard(burner, dirtyAction);
   if (guard.blocked) {
@@ -228,6 +256,20 @@ export async function fundShieldBurner(params: FundShieldBurnerParams): Promise<
     };
   }
 
+  if (params.deps.revokeDirtyApprovals && !params.deps.onApprovalsUpdated) {
+    throw new Error('onApprovalsUpdated handler is required when revokeDirtyApprovals is supplied');
+  }
+  if (params.deps.transferToTransit && !params.deps.getTransitBalance) {
+    throw new Error('getTransitBalance handler is required when transferToTransit is supplied');
+  }
+  if (
+    railConfig.rail === 'one-click' &&
+    (!params.preferTransitRing || !params.deps.getTransitBalance) &&
+    !params.deps.accountAddress
+  ) {
+    throw new Error('1Click funding requires accountAddress when not using Transit Ring');
+  }
+
   let targetBurner = burner;
   if (burner.dirtyApprovals && dirtyAction === 'rotate') {
     targetBurner = await params.deps.rotateBurner(params.accountPublicKey, params.origin, params.chainId);
@@ -240,63 +282,34 @@ export async function fundShieldBurner(params: FundShieldBurnerParams): Promise<
       await params.deps.revokeDirtyApprovals(targetBurner, revokeCalls);
     }
     const remainingApprovals = burner.activeApprovals.filter(a => a.chainId !== params.chainId);
-    if (remainingApprovals.length === 0) {
-      await params.deps.clearDirtyApprovals?.(targetBurner);
-      targetBurner = { ...targetBurner, dirtyApprovals: false, activeApprovals: [] };
-    } else {
-      await params.deps.onApprovalsUpdated?.(targetBurner, remainingApprovals);
-      targetBurner = { ...targetBurner, dirtyApprovals: true, activeApprovals: remainingApprovals };
-    }
+    await params.deps.onApprovalsUpdated?.(targetBurner, remainingApprovals);
+    targetBurner = {
+      ...targetBurner,
+      dirtyApprovals: remainingApprovals.length > 0,
+      activeApprovals: remainingApprovals
+    };
   }
 
-  let transit = await resolveTransitFundingSource({
-    accountPublicKey: params.accountPublicKey,
-    preferTransitRing: params.preferTransitRing,
-    transitSlotIndex: params.transitSlotIndex,
-    getTransitRingStatus: params.deps.getTransitRingStatus,
-    ensureTransitRing: params.deps.ensureTransitRing
-  });
-  if (transit.usedTransitRing) {
-    if (params.deps.transferToTransit) {
-      const existing = params.deps.getTransitBalance
-        ? await params.deps.getTransitBalance(transit.senderPublicKey, params.faucetId)
-        : 0n;
-      if (existing < amountBaseUnits) {
-        await params.deps.transferToTransit({
-          fromAccountPublicKey: params.accountPublicKey,
-          toTransitAccountId: transit.senderPublicKey,
-          faucetId: params.faucetId,
-          amount: amountBaseUnits - existing
-        });
-      }
-    } else if (params.deps.getTransitBalance) {
-      const existing = await params.deps.getTransitBalance(transit.senderPublicKey, params.faucetId);
-      if (existing < amountBaseUnits) {
-        // Transit account is unfunded and no auto-hop builder is wired; fall back cleanly to primary account.
-        transit = { senderPublicKey: params.accountPublicKey, usedTransitRing: false };
-      }
-    } else {
-      // Both transit balance check and auto-hop builder are omitted; fall back cleanly to primary account.
-      transit = { senderPublicKey: params.accountPublicKey, usedTransitRing: false };
+  const submitFundingSpend = async (activeTransit: TransitResolution): Promise<string> => {
+    if (railConfig.rail === 'xreserve') {
+      const burnFn = params.deps.runUsdcxBurn ?? initiateUsdcxBurn;
+      return burnFn({
+        senderPublicKey: activeTransit.senderPublicKey,
+        faucetId: params.faucetId,
+        amount: amountBaseUnits,
+        destinationAddress: targetBurner.address,
+        destinationChainId: params.chainId,
+        networkFeeBudget: railConfig.networkFeeBudget,
+        shieldFunding: true
+      });
     }
-  }
 
-  let txId: string;
-  if (railConfig.rail === 'xreserve') {
-    const burnFn = params.deps.runUsdcxBurn ?? initiateUsdcxBurn;
-    txId = await burnFn({
-      senderPublicKey: transit.senderPublicKey,
-      faucetId: params.faucetId,
-      amount: amountBaseUnits,
-      destinationAddress: targetBurner.address,
-      destinationChainId: params.chainId,
-      networkFeeBudget: railConfig.networkFeeBudget,
-      shieldFunding: true
-    });
-  } else {
-    const boundAccountAddress = transit.usedTransitRing
-      ? transit.senderPublicKey
-      : (params.deps.accountAddress ?? transit.senderPublicKey);
+    const boundAccountAddress = activeTransit.usedTransitRing
+      ? activeTransit.senderPublicKey
+      : params.deps.accountAddress;
+    if (!boundAccountAddress) {
+      throw new Error('1Click funding requires accountAddress when not using Transit Ring');
+    }
     const quoteFn = params.deps.requestOneClickQuote ?? requestOneClickQuote;
     const initFn = params.deps.initiateOneClickDeposit ?? initiateOneClickMidenDeposit;
     const deadlineIso = new Date(Date.now() + 10 * 60_000).toISOString();
@@ -310,18 +323,63 @@ export async function fundShieldBurner(params: FundShieldBurnerParams): Promise<
       slippageTolerance: 100
     };
     const quote = await quoteFn(railConfig.config, request, false);
-    txId = await initFn({
+    return initFn({
       request,
       quote,
       config: railConfig.config,
       network: params.deps.networkName ?? 'mainnet',
-      accountId: transit.senderPublicKey,
+      accountId: activeTransit.senderPublicKey,
       accountAddress: boundAccountAddress,
       originAsset: railConfig.midenAsset,
       destinationAsset: railConfig.evmUsdcAsset,
       faucetId: params.faucetId,
       shieldFunding: true
     });
+  };
+
+  const getTransitBalance = params.deps.getTransitBalance;
+  let txId: string;
+  let transit: TransitResolution;
+
+  if (!params.preferTransitRing || !getTransitBalance) {
+    transit = { senderPublicKey: params.accountPublicKey, usedTransitRing: false };
+    txId = await submitFundingSpend(transit);
+  } else {
+    const resolved = await resolveTransitFundingSource({
+      accountPublicKey: params.accountPublicKey,
+      preferTransitRing: params.preferTransitRing,
+      transitSlotIndex: params.transitSlotIndex,
+      getTransitRingStatus: params.deps.getTransitRingStatus,
+      ensureTransitRing: params.deps.ensureTransitRing
+    });
+
+    if (!resolved.usedTransitRing) {
+      transit = resolved;
+      txId = await submitFundingSpend(transit);
+    } else {
+      const queueKey = `${params.accountPublicKey}:${resolved.transitIndex ?? 0}`;
+      const outcome = await enqueueTransitFundingOp(queueKey, async () => {
+        let activeTransit = resolved;
+        const existing = await getTransitBalance(activeTransit.senderPublicKey, params.faucetId);
+        if (existing < amountBaseUnits) {
+          if (params.deps.transferToTransit) {
+            await params.deps.transferToTransit({
+              fromAccountPublicKey: params.accountPublicKey,
+              toTransitAccountId: activeTransit.senderPublicKey,
+              faucetId: params.faucetId,
+              amount: amountBaseUnits - existing
+            });
+          } else {
+            // Transit account is unfunded and no auto-hop builder is wired; fall back cleanly to primary account.
+            activeTransit = { senderPublicKey: params.accountPublicKey, usedTransitRing: false };
+          }
+        }
+        const spendTxId = await submitFundingSpend(activeTransit);
+        return { txId: spendTxId, transit: activeTransit };
+      });
+      txId = outcome.txId;
+      transit = outcome.transit;
+    }
   }
 
   return {
