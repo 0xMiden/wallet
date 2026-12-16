@@ -147,7 +147,11 @@ export interface ShieldRelayStore {
 
 export const dexieShieldRelayStore: ShieldRelayStore = {
   async putJob(job) {
-    await Repo.shieldRelayJobs.put(job);
+    await Repo.shieldRelayJobs.put({
+      ...job,
+      jobId: job.jobId.toLowerCase() as Hex,
+      ...(job.batchId !== undefined ? { batchId: job.batchId.toLowerCase() as Hex } : {})
+    });
   },
   async getJob(jobId, origin) {
     const row = await Repo.shieldRelayJobs.get(jobId.toLowerCase());
@@ -1034,9 +1038,10 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
         if (polledPastGrace) {
           postGracePollDone = true;
         }
-        if (next) {
-          current = next;
+        if (!next) {
+          return undefined;
         }
+        current = next;
       }
       return current;
     })().finally(() => {

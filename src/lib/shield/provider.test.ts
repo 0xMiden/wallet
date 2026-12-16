@@ -4081,6 +4081,88 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
       h.provider.request({ method: 'eth_sendTransaction', params: [{ to: TARGET, data: '0x1234' }] })
     ).rejects.toMatchObject({ code: 4900 });
   });
+
+  it('exits startBackgroundPoller immediately when pending job is deleted from relayStore', async () => {
+    let sleepCount = 0;
+    let releaseFirstSleep!: () => void;
+    const firstSleepGate = new Promise<void>(resolve => {
+      releaseFirstSleep = resolve;
+    });
+    const hDeleted = harness({
+      sleep: async () => {
+        sleepCount += 1;
+        if (sleepCount === 1) {
+          await firstSleepGate;
+        }
+      }
+    });
+    await hDeleted.provider.request({ method: 'eth_requestAccounts' });
+    await hDeleted.provider.request<Hex>({
+      method: 'eth_sendTransaction',
+      params: [{ to: TARGET, data: '0x1234' }]
+    });
+    const trackedJobId = [...hDeleted.store.jobs.values()][0]!.jobId;
+    hDeleted.store.jobs.delete(trackedJobId);
+    releaseFirstSleep();
+    await expect(hDeleted.provider.waitForJobForTests(trackedJobId)).resolves.toBeUndefined();
+    expect(sleepCount).toBe(1);
+  });
+
+  it('normalizes mixed-case jobId and batchId in dexieShieldRelayStore.putJob for case-sensitive queries', async () => {
+    const mixedJobId = `0x${'AbCd'.repeat(16)}` as Hex;
+    const mixedBatchId = `0x${'Ef01'.repeat(16)}` as Hex;
+    const rowsById = new Map<string, IShieldRelayJob>();
+    const putSpy = jest.spyOn(Repo.shieldRelayJobs, 'put').mockImplementation((async (row: IShieldRelayJob) => {
+      rowsById.set(row.jobId, row);
+      return row.jobId;
+    }) as unknown as typeof Repo.shieldRelayJobs.put);
+    const getSpy = jest
+      .spyOn(Repo.shieldRelayJobs, 'get')
+      .mockImplementation((async (id: string) => rowsById.get(id)) as unknown as typeof Repo.shieldRelayJobs.get);
+    const whereSpy = jest.spyOn(Repo.shieldRelayJobs, 'where').mockImplementation((() => ({
+      equals: (val: string) => {
+        const matched = [...rowsById.values()].filter(r => r.batchId === val);
+        return {
+          first: async () => matched[0],
+          filter: (fn: (row: IShieldRelayJob) => boolean) => ({ first: async () => matched.find(fn) }),
+          toArray: async () => matched
+        };
+      }
+    })) as unknown as typeof Repo.shieldRelayJobs.where);
+    const deleteSpy = jest.spyOn(Repo.shieldRelayJobs, 'delete').mockImplementation((async (id: string) => {
+      rowsById.delete(id);
+    }) as unknown as typeof Repo.shieldRelayJobs.delete);
+
+    try {
+      await dexieShieldRelayStore.putJob({
+        jobId: mixedJobId,
+        batchId: mixedBatchId,
+        chainId: 8453,
+        burnerAddress: BURNER_ADDR,
+        origin: 'https://app.uniswap.org',
+        sentHashes: [],
+        deadline: Math.floor(NOW_MS / 1000) + 600,
+        status: 'pending',
+        updatedAt: NOW_MS
+      });
+      await expect(dexieShieldRelayStore.getJob(mixedJobId, 'https://app.uniswap.org')).resolves.toMatchObject({
+        jobId: mixedJobId.toLowerCase(),
+        batchId: mixedBatchId.toLowerCase()
+      });
+      await expect(
+        dexieShieldRelayStore.getJobByBatchId(mixedBatchId, 'https://app.uniswap.org')
+      ).resolves.toMatchObject({
+        jobId: mixedJobId.toLowerCase()
+      });
+      await dexieShieldRelayStore.deleteJob?.(mixedJobId, 'https://app.uniswap.org');
+      expect(rowsById.size).toBe(0);
+    } finally {
+      putSpy.mockRestore();
+      getSpy.mockRestore();
+      whereSpy.mockRestore();
+      deleteSpy.mockRestore();
+    }
+  });
 });
 
 function summarizeBurnerApprovals(burner: IShieldBurner) {
