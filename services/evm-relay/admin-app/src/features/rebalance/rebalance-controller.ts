@@ -28,6 +28,8 @@ export interface RebalanceDeps {
   onSessionEnd: () => void;
   /** A transaction was sent or became final: read the overview and the list again. */
   onActivity: () => void;
+  /** A POST /swap succeeded: a write that the change log records. `logged`: `logged` of the answer. */
+  onWrite: (logged: boolean | null) => void;
   now: () => number;
 }
 
@@ -71,6 +73,7 @@ const NO_DEPS: RebalanceDeps = {
   getOverview: () => null,
   onSessionEnd: () => {},
   onActivity: () => {},
+  onWrite: () => {},
   now: () => Date.now()
 };
 
@@ -339,6 +342,7 @@ export class RebalanceController {
           try {
             const answer = await this.deps.postSwap(request);
             this.dispatch({ type: 'posted', step: answer.step, job: answer.job });
+            this.deps.onWrite(answer.logged);
             this.deps.onActivity();
           } catch (error) {
             if (error instanceof ApiError && error.code === 'busy' && error.id) {

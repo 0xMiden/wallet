@@ -7,13 +7,13 @@ import { useRef, useState } from 'react';
 
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { DialogMessage } from '@/components/dialog-message';
-import { toast } from '@/components/ui/toaster';
 import { postGasMode } from '@/lib/api';
 import { outcomeUnknown, writeWithTimeout } from '@/lib/control-model';
 import { useDialogSlot } from '@/lib/dialogs';
 import type { DialogRequestOf } from '@/lib/dialogs';
 import { SIGN_IN_PATH, isSessionError } from '@/lib/errors';
 import { useOverview, useOverviewActions } from '@/lib/overview-store';
+import { writeDone } from '@/lib/write-toast';
 
 import { GAS_MODE_CARD_ID } from './gas-mode-card';
 import { gasModeDialogView, gasModeDoneText, type GasModePhase } from './gas-mode-model';
@@ -59,8 +59,8 @@ export function GasModeDialog() {
     setPhase(current.request, 'sending');
     try {
       const answer = await writeWithTimeout(signal => postGasMode({ mode: current.request.mode }, signal));
-      applyGasMode(answer);
-      toast.success(gasModeDoneText(answer));
+      applyGasMode(answer.gasMode);
+      writeDone(gasModeDoneText(answer.gasMode), answer.logged);
       setPhase(current.request, 'confirm');
       slot.close();
     } catch (error) {

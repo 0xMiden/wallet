@@ -10,6 +10,7 @@ import {
   configSummary,
   lastChangeText
 } from '../config-model';
+import { RPC_OLD_TEXT } from '../rpc-model';
 
 const NOW = 1_800_000_000_000;
 const A = `0x${'a1'.repeat(20)}`;
@@ -31,6 +32,7 @@ function chain(chainControl: ChainControl | null, controlAbsent = false): Chain 
     explorerAddressUrl: null,
     control: chainControl,
     controlAbsent,
+    rpc: null,
     status: 'unavailable',
     unavailable: true
   };
@@ -46,7 +48,8 @@ describe('configRow', () => {
       targets: { kind: 'ok', line: '1 contract allowed', source: 'From the deploy config.' },
       last: NO_CHANGE_TEXT,
       pause: { enabled: true, reason: null, text: 'Pause', label: 'Pause deposits on Base', paused: false },
-      edit: { enabled: true, reason: null, text: 'Edit', label: 'Edit the targets of Base' }
+      edit: { enabled: true, reason: null, text: 'Edit', label: 'Edit the targets of Base' },
+      rpc: { kind: 'old', text: RPC_OLD_TEXT }
     });
   });
 

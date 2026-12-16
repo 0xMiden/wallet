@@ -75,6 +75,113 @@ export interface GasModeRequest {
   mode: GasMode | null;
 }
 
+/** The answer of a gas mode write: the new view, and whether the change log recorded the change. */
+export interface GasModeWrite {
+  gasMode: GasModeView;
+  /** `logged` of the answer. Null: the Worker sent no such field (not a warning). */
+  logged: boolean | null;
+}
+
+/** Who set the RPC endpoint of a chain last on the dashboard, and when (milliseconds). */
+export interface RpcChange {
+  by: string;
+  at: number;
+}
+
+/**
+ * The RPC endpoint of a chain (RpcView of the contract). The Worker never sends the URL: it can hold an API key. The
+ * page only knows the host.
+ */
+export interface RpcView {
+  /** The host of the endpoint in effect, for example `base-mainnet.example.org`. */
+  host: string;
+  /** `dashboard`: an operator set the endpoint here. `deploy`: the deploy config gives it. */
+  source: TargetsSource;
+  /** True when the deploy config has an endpoint for this chain. */
+  hasDeploy: boolean;
+  change: RpcChange | null;
+}
+
+/** POST /admin/api/rpc. `url: null` removes the endpoint set here. */
+export interface RpcRequest {
+  chainId: number;
+  url: string | null;
+}
+
+/** The answer of POST /admin/api/rpc. `rpc: null`: the Worker no longer serves the chain. */
+export interface RpcResponse {
+  chainId: number;
+  rpc: RpcView | null;
+  logged: boolean | null;
+}
+
+/** The actions of the change log that this page knows. The Worker can add more: the page shows them too. */
+export const AUDIT_ACTIONS = [
+  'chain_paused',
+  'chain_resumed',
+  'targets_set',
+  'targets_reset',
+  'gas_mode_set',
+  'gas_mode_reset',
+  'rpc_set',
+  'rpc_removed',
+  'rebalance_started'
+] as const;
+
+export type KnownAuditAction = (typeof AUDIT_ACTIONS)[number];
+
+/** One change of the change log (AuditEntry of the contract). */
+export interface AuditEntry {
+  id: string;
+  /** Milliseconds. */
+  at: number;
+  /** The email of the operator. */
+  by: string;
+  chainId: number | null;
+  chainName: string | null;
+  /** A KnownAuditAction, or an action of a newer Worker. */
+  action: string;
+  before: string | null;
+  after: string | null;
+  details: string[];
+}
+
+/** One page of the change log, newest first. */
+export interface AuditPage {
+  entries: AuditEntry[];
+  /** The cursor of the next page, or null on the last page. */
+  nextCursor: string | null;
+}
+
+/** The Google account that sends the alerts, and when an operator connected it (milliseconds). */
+export interface AlertsSender {
+  email: string;
+  at: number;
+}
+
+/** The low-gas email alerts of the signed-in operator (AlertsView of the contract). */
+export interface AlertsView {
+  /** A sender is connected: the Worker can send alerts. Equal to `sender !== null`. */
+  available: boolean;
+  /** The choice of this operator. True by default. */
+  enabled: boolean;
+  /** An alert goes out when a chain has gas for this many relays or fewer. */
+  thresholdRelays: number;
+  /** The address that gets the alerts. */
+  email: string;
+  sender: AlertsSender | null;
+  /** False: the Worker cannot connect a sender (it does not use Google sign-in). */
+  senderSupported: boolean;
+}
+
+/** POST /admin/api/alerts. It changes only the choice of the signed-in operator. */
+export interface AlertsRequest {
+  enabled: boolean;
+}
+
+/** The route that connects the Google account of the signed-in operator as the sender. A top-level navigation. */
+export const SENDER_LOGIN_PATH = '/admin/auth/sender/login';
+
 export interface Auth {
   provider: AuthProvider;
 }
@@ -200,6 +307,8 @@ interface ChainBase {
   control: ChainControl | null;
   /** True when the Worker sent no `control` field (a Worker older than the controls): the page hides the controls. */
   controlAbsent: boolean;
+  /** The RPC endpoint. Null: the Worker sent no `rpc` field (a Worker that cannot change endpoints). */
+  rpc: RpcView | null;
 }
 
 /** A chain whose RPC or Sender did not answer. The page shows "could not check", never zero. */
@@ -238,6 +347,8 @@ export interface Overview {
   mode: string;
   /** The gas mode, its source and its rules. Null: the Worker sent no `gasMode` field (a Worker that cannot change it). */
   gasMode: GasModeView | null;
+  /** The low-gas email alerts of this operator. Null: the Worker sent no `alerts` field (no alerts). */
+  alerts: AlertsView | null;
   relayer: string;
   revision: string;
   /** Milliseconds. */
@@ -301,6 +412,8 @@ export interface SwapResult {
   chainId: number;
   step: RebalanceStep;
   job: Job;
+  /** `logged` of the answer. Null: no such field. */
+  logged: boolean | null;
 }
 
 export interface SwapStatus {
@@ -311,6 +424,8 @@ export interface SwapStatus {
 export interface ControlResponse {
   chainId: number;
   control: ChainControl;
+  /** `logged` of the answer. Null: no such field. */
+  logged: boolean | null;
 }
 
 export interface SwapQuoteRequest {
@@ -528,6 +643,118 @@ function readChainControl(
   }
 }
 
+/** `logged` of a write answer: true or false, else null (the field is not there). */
+export function readLogged(body: Record<string, unknown>): boolean | null {
+  return typeof body.logged === 'boolean' ? body.logged : null;
+}
+
+/**
+ * The RPC endpoint of a chain (RpcView). The host is not empty, and an endpoint from the deploy config needs a deploy
+ * endpoint.
+ */
+export function readRpcView(value: unknown, path = 'rpc'): RpcView {
+  const view = object(value, path);
+  const host = text(view.host, `${path}.host`);
+  check(host.length > 0, `${path}.host`);
+  const source = oneOf(view.source, SOURCES, `${path}.source`);
+  check(typeof view.hasDeploy === 'boolean', `${path}.hasDeploy`);
+  const hasDeploy = view.hasDeploy === true;
+  check(source === 'dashboard' || hasDeploy, `${path}.hasDeploy`);
+  let change: RpcChange | null = null;
+  if (view.change !== null) {
+    const raw = object(view.change, `${path}.change`);
+    const by = text(raw.by, `${path}.change.by`);
+    check(by.length > 0, `${path}.change.by`);
+    change = { by, at: integer(raw.at, `${path}.change.at`) };
+  }
+  return { host, source, hasDeploy, change };
+}
+
+/** The `rpc` field of an overview chain. No field: a Worker older than the endpoint setting (null). */
+function readChainRpc(chain: Record<string, unknown>, path: string): RpcView | null {
+  if (!('rpc' in chain) || chain.rpc === undefined) return null;
+  return readRpcView(chain.rpc, path);
+}
+
+/** The answer of POST /admin/api/rpc. */
+export function readRpcResponse(value: unknown): RpcResponse {
+  const body = object(value, 'rpcResponse');
+  return {
+    chainId: integer(body.chainId, 'rpcResponse.chainId'),
+    rpc: body.rpc === null ? null : readRpcView(body.rpc, 'rpcResponse.rpc'),
+    logged: readLogged(body)
+  };
+}
+
+function readAuditEntry(value: unknown, path: string): AuditEntry {
+  const entry = object(value, path);
+  const id = text(entry.id, `${path}.id`);
+  check(id.length > 0, `${path}.id`);
+  const action = text(entry.action, `${path}.action`);
+  check(action.length > 0, `${path}.action`);
+  return {
+    id,
+    at: integer(entry.at, `${path}.at`),
+    by: text(entry.by, `${path}.by`),
+    chainId: entry.chainId === null ? null : integer(entry.chainId, `${path}.chainId`),
+    chainName: entry.chainName === null ? null : text(entry.chainName, `${path}.chainName`),
+    action,
+    before: entry.before === null ? null : text(entry.before, `${path}.before`),
+    after: entry.after === null ? null : text(entry.after, `${path}.after`),
+    details: list(entry.details, `${path}.details`).map((item, i) => text(item, `${path}.details[${i}]`))
+  };
+}
+
+/** The answer of GET /admin/api/audit. */
+export function readAuditPage(value: unknown): AuditPage {
+  const body = object(value, 'audit');
+  const cursor = body.nextCursor === null ? null : text(body.nextCursor, 'audit.nextCursor');
+  check(cursor === null || cursor.length > 0, 'audit.nextCursor');
+  return {
+    entries: list(body.entries, 'audit.entries').map((item, i) => readAuditEntry(item, `audit.entries[${i}]`)),
+    nextCursor: cursor
+  };
+}
+
+/** The low-gas email alerts (AlertsView). */
+export function readAlertsView(value: unknown, path = 'alerts'): AlertsView {
+  const view = object(value, path);
+  check(typeof view.available === 'boolean', `${path}.available`);
+  check(typeof view.enabled === 'boolean', `${path}.enabled`);
+  const thresholdRelays = integer(view.thresholdRelays, `${path}.thresholdRelays`);
+  check(thresholdRelays >= 0, `${path}.thresholdRelays`);
+  check(typeof view.senderSupported === 'boolean', `${path}.senderSupported`);
+  let sender: AlertsSender | null = null;
+  if (view.sender !== null) {
+    const raw = object(view.sender, `${path}.sender`);
+    const email = text(raw.email, `${path}.sender.email`);
+    check(email.length > 0, `${path}.sender.email`);
+    sender = { email, at: integer(raw.at, `${path}.sender.at`) };
+  }
+  // A sender is there exactly when the Worker can send alerts.
+  check((view.available === true) === (sender !== null), `${path}.available`);
+  return {
+    available: view.available === true,
+    enabled: view.enabled === true,
+    thresholdRelays,
+    email: text(view.email, `${path}.email`),
+    sender,
+    senderSupported: view.senderSupported === true
+  };
+}
+
+/** The `alerts` field of the overview. No field: a Worker older than the alerts (null). */
+function readOverviewAlerts(body: Record<string, unknown>): AlertsView | null {
+  if (!('alerts' in body) || body.alerts === undefined) return null;
+  return readAlertsView(body.alerts, 'overview.alerts');
+}
+
+/** The answer of POST /admin/api/alerts. */
+export function readAlertsResponse(value: unknown): AlertsView {
+  const body = object(value, 'alertsResponse');
+  return readAlertsView(body.alerts, 'alertsResponse.alerts');
+}
+
 function readChain(value: unknown, path: string): Chain {
   const chain = object(value, path);
   const identity = {
@@ -535,7 +762,8 @@ function readChain(value: unknown, path: string): Chain {
     name: text(chain.name, `${path}.name`),
     explorerTxUrl: urlOrNull(chain.explorerTxUrl, `${path}.explorerTxUrl`),
     explorerAddressUrl: urlOrNull(chain.explorerAddressUrl, `${path}.explorerAddressUrl`),
-    ...readChainControl(chain, `${path}.control`)
+    ...readChainControl(chain, `${path}.control`),
+    rpc: readChainRpc(chain, `${path}.rpc`)
   };
   if (chain.status === 'unavailable') return { ...identity, status: 'unavailable', unavailable: true };
   check(chain.status === 'ok', `${path}.status`);
@@ -648,6 +876,12 @@ export function readGasModeResponse(value: unknown): GasModeView {
   return readGasModeView(body.gasMode, 'gasModeResponse.gasMode');
 }
 
+/** The answer of POST /admin/api/gas-mode with its `logged` field. */
+export function readGasModeWrite(value: unknown): GasModeWrite {
+  const body = object(value, 'gasModeResponse');
+  return { gasMode: readGasModeResponse(body), logged: readLogged(body) };
+}
+
 export function readOverview(value: unknown): Overview {
   const body = object(value, 'overview');
   const limits = object(body.limits, 'overview.limits');
@@ -656,6 +890,7 @@ export function readOverview(value: unknown): Overview {
     operator: text(body.operator, 'overview.operator'),
     mode: text(body.mode, 'overview.mode'),
     gasMode: readOverviewGasMode(body),
+    alerts: readOverviewAlerts(body),
     relayer: hex(body.relayer, ADDRESS_RE, 'overview.relayer'),
     revision: text(body.revision, 'overview.revision'),
     generatedAt: integer(body.generatedAt, 'overview.generatedAt'),
@@ -740,7 +975,8 @@ export function readSwap(value: unknown): SwapResult {
   return {
     chainId: integer(body.chainId, 'swap.chainId'),
     step: oneOf(body.step, STEPS, 'swap.step'),
-    job: readJob(body.job, 'swap.job')
+    job: readJob(body.job, 'swap.job'),
+    logged: readLogged(body)
   };
 }
 
@@ -754,7 +990,8 @@ export function readControlResponse(value: unknown): ControlResponse {
   const body = object(value, 'controlResponse');
   return {
     chainId: integer(body.chainId, 'controlResponse.chainId'),
-    control: readControl(body.control, 'controlResponse.control')
+    control: readControl(body.control, 'controlResponse.control'),
+    logged: readLogged(body)
   };
 }
 
@@ -875,8 +1112,54 @@ export function postTargets(request: TargetsRequest, signal?: AbortSignal): Prom
  * Set the gas mode of the Worker. `mode: null` removes the value set on the dashboard. The Worker refuses `deduct`
  * with `400 invalid_request` while `deductAvailable` is false.
  */
-export function postGasMode(request: GasModeRequest, signal?: AbortSignal): Promise<GasModeView> {
-  return call('/gas-mode', readGasModeResponse, signal ? { body: request, signal } : { body: request });
+export function postGasMode(request: GasModeRequest, signal?: AbortSignal): Promise<GasModeWrite> {
+  return call('/gas-mode', readGasModeWrite, signal ? { body: request, signal } : { body: request });
+}
+
+/**
+ * Set or remove the RPC endpoint of a chain. The Worker calls `eth_chainId` on the endpoint first, so the answer can
+ * take about 6 s. `url` is a secret: never log it or show it.
+ */
+export function postRpc(request: RpcRequest, signal?: AbortSignal): Promise<RpcResponse> {
+  return call('/rpc', readRpcResponse, signal ? { body: request, signal } : { body: request });
+}
+
+export interface AuditOptions {
+  /** 1 to 100. */
+  limit: number;
+  /** `nextCursor` of the page before, or null for the first page. */
+  cursor: string | null;
+  signal?: AbortSignal;
+}
+
+/** One page of the change log, newest first. A Worker older than the change log answers 404. */
+export function fetchAudit(options: AuditOptions): Promise<AuditPage> {
+  const query = new URLSearchParams({ limit: String(options.limit) });
+  if (options.cursor !== null) query.set('cursor', options.cursor);
+  return call(`/audit?${query}`, readAuditPage, options.signal ? { signal: options.signal } : {});
+}
+
+/** Turn the low-gas email alerts of the signed-in operator on or off. */
+export function postAlerts(request: AlertsRequest, signal?: AbortSignal): Promise<AlertsView> {
+  return call('/alerts', readAlertsResponse, signal ? { body: request, signal } : { body: request });
+}
+
+/** Disconnect the sender of the alerts. The relay sends no alert until an operator connects an account again. */
+export function postDisconnectSender(signal?: AbortSignal): Promise<AlertsView> {
+  const body = { connected: false };
+  return call('/alerts/sender', readAlertsResponse, signal ? { body, signal } : { body });
+}
+
+/** The answer of POST /admin/api/alerts/test. */
+export function readTestEmail(value: unknown): { sent: true } {
+  const body = object(value, 'testEmail');
+  check(body.sent === true, 'testEmail.sent');
+  return { sent: true };
+}
+
+/** Send one test email from the sender to the signed-in operator. */
+export function postTestEmail(signal?: AbortSignal): Promise<{ sent: true }> {
+  return call('/alerts/test', readTestEmail, signal ? { body: {}, signal } : { body: {} });
 }
 
 /** The fields of a sign-out answer that logoutOutcome reads. `type` is the `Response.type` of the fetch. */

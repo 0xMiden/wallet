@@ -16,7 +16,16 @@ function skipToContent(event: MouseEvent<HTMLAnchorElement>) {
   main?.scrollIntoView({ block: 'start' });
 }
 
-export function AppShell({ nav, children }: { nav?: ReactNode; children: ReactNode }) {
+export function AppShell({
+  nav,
+  actions,
+  children
+}: {
+  nav?: ReactNode;
+  /** Controls of features in the header, before the theme menu. */
+  actions?: ReactNode;
+  children: ReactNode;
+}) {
   return (
     <div className="flex min-h-svh flex-col">
       <a
@@ -26,7 +35,7 @@ export function AppShell({ nav, children }: { nav?: ReactNode; children: ReactNo
       >
         Skip to the content
       </a>
-      <AppHeader nav={nav} />
+      <AppHeader nav={nav} actions={actions} />
       <EnvironmentStrip />
       {/* scroll-mt: the sticky header covers the top of the page. */}
       <main id="main" tabIndex={-1} className="flex-1 scroll-mt-28 outline-none">

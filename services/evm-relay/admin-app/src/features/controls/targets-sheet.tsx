@@ -38,6 +38,7 @@ import type { DialogRequestOf } from '@/lib/dialogs';
 import { SIGN_IN_PATH, isSessionError } from '@/lib/errors';
 import { useChain, useNow, useOverviewActions } from '@/lib/overview-store';
 import { cn } from '@/lib/utils';
+import { writeDone } from '@/lib/write-toast';
 
 import { MAX_TARGETS, checkDraft, draftChanged, initialDraft, reduceDraft, saveRequest } from './targets-model';
 import type { Draft, DraftCheck, DraftEvent, DraftRow, SaveRequest } from './targets-model';
@@ -291,6 +292,8 @@ export function TargetsSheet() {
       setDraft(id, initialDraft(answer.control.targets));
       modeRef.current = 'edit';
       setUi({ ...EDIT, savedText: SAVED_TEXT });
+      // The sheet shows the result itself: no success toast, only the warning when the change log missed it.
+      writeDone(null, answer.logged);
     } catch (error) {
       const session = isSessionError(error);
       modeRef.current = session ? 'session' : 'failed';

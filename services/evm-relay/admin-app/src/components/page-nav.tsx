@@ -21,7 +21,13 @@ const TABS: { tab: PageTab; label: string; icon: LucideIcon }[] = [
  */
 export function PageNav({ badges = {} }: { badges?: Partial<Record<PageTab, ReactNode>> }) {
   return (
-    <TabsList variant="line" aria-label="Page" className="max-w-full overflow-x-auto">
+    // The list scrolls sideways on a narrow screen. `overflow-x: auto` alone makes the other axis `auto` too, and
+    // then a 1 px overflow shows a vertical scrollbar: so the vertical axis is hidden, and no scrollbar is drawn.
+    <TabsList
+      variant="line"
+      aria-label="Page"
+      className="max-w-full overflow-x-auto overflow-y-hidden [scrollbar-width:none]"
+    >
       {TABS.map(({ tab, label, icon: IconOf }) => (
         <TabsTrigger key={tab} value={tab} data-tab={tab}>
           <IconOf aria-hidden="true" className="hidden sm:block" />

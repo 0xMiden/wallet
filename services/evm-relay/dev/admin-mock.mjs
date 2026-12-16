@@ -62,6 +62,40 @@
 //   control_null        the unavailable chain (Optimism) has `control: null`: its controls could not be read
 //   control_absent      no chain has a `control` field, as from a Worker older than the controls
 //   control_old         the controls have no `targets.rules`, as from a Worker older than the call rules
+// The RPC endpoints (POST /admin/api/rpc; it answers after about 1.5 s, as the Worker checks the endpoint):
+//   rpc_old             no chain has an `rpc` field and the route answers 404, as from a Worker older than the setting
+//   rpc_fail            every endpoint write answers 503 service_unavailable
+//   rpc_busy            every endpoint write answers 409 busy ("The chain has pending relays.")
+//   rpc_slow            every endpoint write answers after 6 s more
+//   rpc_refuse          every endpoint write answers 400 invalid_request
+//   A URL whose host holds `wrongchain` answers 400 invalid_request (the endpoint answers for another chain), and a
+//   host that holds `down` answers 502 rpc_unavailable. The mock keeps only the host and never sends a URL back.
+//   The fixture: Base has an endpoint set here over its deploy endpoint (its reset goes back to the deploy endpoint);
+//   Robinhood has only an endpoint set here (its reset removes the chain); the others use the deploy config. A chain
+//   that the page adds joins the overview with no balance and no history.
+// The change log (GET /admin/api/audit; about 60 seeded changes, and each write of the mock adds one):
+//   audit_old           the route answers 404, as from a Worker older than the change log
+//   audit_empty         the change log is empty
+//   audit_fail          every change log read answers 503 service_unavailable
+//   audit_more_fail     every read with a cursor ("Load more") answers 503 service_unavailable
+//   audit_slow          every change log read answers after 4 s
+//   not_logged          every write that the change log records answers `logged: false`
+// The low-gas email alerts (the `alerts` field: alerts on, threshold 10, a sender connected 6 days ago):
+//   alerts_old          no `alerts` field, and the alerts routes answer 404, as from a Worker older than the alerts
+//   alerts_off          the operator starts with the alerts off
+//   alerts_fail         every write of the alerts switch and of the disconnect answers 503 service_unavailable
+//   alerts_unavailable  no sender is connected (`available: false`), the same as sender_none
+//   sender_none         no sender is connected
+//   sender_unsupported  the Worker cannot connect a sender (`senderSupported: false`, no Google sign-in)
+//   sender_denied       GET /admin/auth/sender/login comes back with `?sender=denied`
+//   sender_mismatch     GET /admin/auth/sender/login comes back with `?sender=mismatch`
+//   test_fail           POST /admin/api/alerts/test answers 502 email_failed with the message of Gmail
+//   test_limit          POST /admin/api/alerts/test answers 429 rate_limited (also after 5 test emails in an hour)
+//   A connect and a disconnect add an entry to the change log. A connect while a sender exists comes back with
+//   `?sender=failed`, as the Worker refuses a second sender.
+//   Else GET /admin/auth/sender/login connects the operator of the mock and comes back at once with
+//   `?sender=connected#configuration`. control_timeout, control_lost and session_on_write also apply to the
+//   endpoint, alerts, disconnect and test email writes.
 // Sign-in:
 //   logout_fail         POST /admin/auth/logout answers 500
 // With no switch the overview has `auth.provider: 'google'`, so the header shows Sign out, and the gas mode is Deduct
@@ -487,6 +521,441 @@ let nextLoginError = null;
 /** The gas mode that an operator set on the dashboard: `mode` null is no value (GAS_MODE applies). */
 let gasMode = { mode: null, change: null };
 
+// ---------------------------------------------------------------------------------------------------------------
+// RPC endpoints, the change log and the email alerts.
+// ---------------------------------------------------------------------------------------------------------------
+
+/**
+ * The endpoint of each served chain: `deploy`, the host of the deploy config (null: none); `dashboard`, the endpoint
+ * that an operator set here (null: none). The mock keeps only hosts: like the Worker, it never sends a URL back, and
+ * it does not keep the URLs that the page sends.
+ * @type {Map<number, { deploy: string | null, dashboard: { host: string, change: { by: string, at: number } } | null }>}
+ */
+let rpcs;
+/** The change log, newest first. @type {any[]} */
+let audit;
+let auditCounter = 0;
+/** The alerts: the choice of the operator of the mock, and the sender. */
+let alerts;
+/** The times of the test emails of the last hour. */
+let testEmails = [];
+
+/** The names of chains that the page can add, as the chain table of the Worker has them. */
+const KNOWN_CHAINS = { 59144: 'Linea', 324: 'zkSync Era', 534352: 'Scroll', 81457: 'Blast', 130: 'Unichain' };
+
+function freshRpcs(now) {
+  const map = new Map([
+    [1, { deploy: 'eth-mainnet.g.alchemy.com', dashboard: null }],
+    [10, { deploy: 'opt-mainnet.g.alchemy.com', dashboard: null }],
+    [137, { deploy: 'polygon-rpc.com', dashboard: null }],
+    // Robinhood: only the dashboard serves it, so its reset removes the chain.
+    [
+      4663,
+      {
+        deploy: null,
+        dashboard: {
+          host: 'rpc.mainnet.chain.robinhood.com',
+          change: { by: 'operator-b@miden.team', at: now - 5 * 86_400_000 }
+        }
+      }
+    ],
+    [5042, { deploy: 'rpc.arc.network', dashboard: null }],
+    // Base: an endpoint set here over the endpoint of the deploy config.
+    [
+      8453,
+      {
+        deploy: 'mainnet.base.org',
+        dashboard: {
+          host: 'base-mainnet.g.alchemy.com',
+          change: { by: 'operator-a@miden.team', at: now - 2 * 86_400_000 }
+        }
+      }
+    ],
+    [42161, { deploy: 'arb1.arbitrum.io', dashboard: null }]
+  ]);
+  return map;
+}
+
+/** The RpcView of a chain, as the Worker makes it. */
+function rpcView(chainId) {
+  const entry = rpcs.get(chainId);
+  if (!entry) return null;
+  if (entry.dashboard !== null) {
+    return {
+      host: entry.dashboard.host,
+      source: 'dashboard',
+      hasDeploy: entry.deploy !== null,
+      change: entry.dashboard.change
+    };
+  }
+  if (entry.deploy === null) return null;
+  return { host: entry.deploy, source: 'deploy', hasDeploy: true, change: null };
+}
+
+/** Add one entry to the change log, newest first. The Worker keeps the newest 1000. */
+function logChange(entry, at = Date.now()) {
+  auditCounter += 1;
+  audit.unshift({
+    id: `audit-${String(auditCounter).padStart(5, '0')}`,
+    at,
+    by: OPERATOR,
+    chainId: null,
+    chainName: null,
+    before: null,
+    after: null,
+    details: [],
+    ...entry
+  });
+  if (audit.length > 1000) audit.length = 1000;
+}
+
+/** `logged` of a write answer: false with `not_logged`. */
+function loggedOf(context) {
+  return !context.on('not_logged');
+}
+
+/** About 60 changes over 12 days, of every action, by three operators. */
+function freshAudit(now) {
+  audit = [];
+  auditCounter = 0;
+  const names = {
+    1: 'Ethereum',
+    10: 'Optimism',
+    137: 'Polygon',
+    4663: 'Robinhood',
+    5042: 'Arc',
+    8453: 'Base',
+    42161: 'Arbitrum One'
+  };
+  const ids = Object.keys(names).map(Number);
+  const hosts = ['mainnet.base.org', 'base-mainnet.g.alchemy.com', 'base.llamarpc.com', 'rpc.ankr.com'];
+  const seeded = [];
+  // From about 12 days ago to 20 minutes ago, in order.
+  const times = [];
+  let back = now - 20 * 60_000;
+  for (let i = 0; i < 60; i += 1) {
+    times.unshift(back);
+    back -= Math.floor((2.5 + random() * 4.5) * 3_600_000);
+  }
+  for (let i = 0; i < 60; i += 1) {
+    const at = times[i];
+    const chainId = ids[i % ids.length];
+    const chainName = names[chainId];
+    const by = OPERATORS[(i * 7) % OPERATORS.length];
+    const base = { at, by, chainId, chainName };
+    switch (i % 9) {
+      case 0:
+        seeded.push({ ...base, action: 'chain_paused', before: 'running', after: 'paused' });
+        break;
+      case 1:
+        seeded.push({ ...base, action: 'chain_resumed', before: 'paused', after: 'running' });
+        break;
+      case 2:
+        seeded.push({
+          ...base,
+          action: 'targets_set',
+          before: '5 contracts',
+          after: '3 contracts',
+          details: [`+ ${AGGLAYER} Agglayer bridge`, `+ ${CIRCLE} Circle token messenger`, `- ${SPOKE}`, `- ${PERMIT2}`]
+        });
+        break;
+      case 3:
+        seeded.push({ ...base, action: 'targets_reset', before: '3 contracts', after: '5 contracts' });
+        break;
+      case 4:
+        seeded.push({
+          ...base,
+          chainId: null,
+          chainName: null,
+          action: 'gas_mode_set',
+          before: i % 2 === 0 ? 'deduct' : 'sponsor',
+          after: i % 2 === 0 ? 'sponsor' : 'deduct'
+        });
+        break;
+      case 5:
+        seeded.push({
+          ...base,
+          chainId: null,
+          chainName: null,
+          action: 'gas_mode_reset',
+          before: 'sponsor',
+          after: 'deduct'
+        });
+        break;
+      case 6:
+        seeded.push({
+          ...base,
+          action: 'rpc_set',
+          before: hosts[i % hosts.length],
+          after: hosts[(i + 1) % hosts.length],
+          details: [`eth_chainId answered ${chainId}`, 'Checked in 412 ms']
+        });
+        break;
+      case 7:
+        seeded.push({
+          ...base,
+          chainId: 59144,
+          chainName: 'Linea',
+          action: 'rpc_removed',
+          before: 'linea-mainnet.infura.io'
+        });
+        break;
+      default:
+        seeded.push({
+          ...base,
+          action: 'rebalance_started',
+          after: `${150 + i * 7} USDC`,
+          details: ['Step: approve', 'Pool fee: 0.05 %']
+        });
+    }
+  }
+  // One action of a newer Worker: the page shows its raw name.
+  seeded.splice(20, 0, {
+    at: seeded[20].at - 60_000,
+    by: 'operator-b@miden.team',
+    chainId: 8453,
+    chainName: 'Base',
+    action: 'fee_cap_set',
+    before: '0.50',
+    after: '0.75'
+  });
+  // The alert sender: the Worker removed a sender that Google refused, then operator-a connected an account.
+  seeded.push(
+    {
+      at: now - 8 * 86_400_000,
+      by: 'relay',
+      chainId: null,
+      chainName: null,
+      action: 'alert_sender_disconnected',
+      before: 'operator-b@miden.team',
+      details: ['Google refused the permission.']
+    },
+    {
+      at: now - 6 * 86_400_000,
+      by: 'operator-a@miden.team',
+      chainId: null,
+      chainName: null,
+      action: 'alert_sender_connected',
+      after: 'operator-a@miden.team'
+    }
+  );
+  seeded.sort((a, b) => a.at - b.at);
+  for (const entry of seeded) logChange(entry, entry.at);
+}
+
+function freshAlerts(context, now) {
+  const supported = !context.on('sender_unsupported');
+  const connected = supported && !context.on('sender_none') && !context.on('alerts_unavailable');
+  return {
+    enabled: !context.on('alerts_off'),
+    supported,
+    sender: connected ? { email: 'operator-a@miden.team', at: now - 6 * 86_400_000 } : null
+  };
+}
+
+/** The AlertsView of the operator of the mock. */
+function alertsView() {
+  return {
+    available: alerts.sender !== null,
+    enabled: alerts.enabled,
+    thresholdRelays: 10,
+    email: OPERATOR,
+    sender: alerts.sender,
+    senderSupported: alerts.supported
+  };
+}
+
+/** A new served chain: no balance, no history, no tokens, the controls of the deploy config (none). */
+function newChain(chainId) {
+  const chain = {
+    chainId,
+    name: KNOWN_CHAINS[chainId] ?? `Chain ${chainId}`,
+    explorer: null,
+    native: { symbol: 'ETH', decimals: 18, balance: 0n, price: 3412.55 },
+    gasPriceWei: 40_000_000n,
+    costSource: 'estimate',
+    tokens: [],
+    fees: [NATIVE],
+    swap: 'no_uniswap',
+    history: { count: 0, succeeded: 0, reverted: 0, expired: 0, last24h: 0, spent: '0' }
+  };
+  chains.push(chain);
+  histories.set(chainId, { rows: [], pending: [] });
+  controls.set(chainId, {
+    paused: false,
+    pausedChange: null,
+    source: 'deploy',
+    list: null,
+    change: null,
+    rules: true,
+    deploy: []
+  });
+  return chain;
+}
+
+/** The host of a URL that the page sent, with the checks of the Worker. Each message names no part of the URL. */
+function checkedHost(value) {
+  if (typeof value !== 'string' || value.length === 0)
+    throw apiError(400, 'invalid_request', 'url must be a string or null.');
+  if (value.length > 2048) throw apiError(400, 'invalid_request', 'The URL is longer than 2048 characters.');
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    throw apiError(400, 'invalid_request', 'The URL is not valid.');
+  }
+  if (url.protocol !== 'https:') throw apiError(400, 'invalid_request', 'The endpoint must use https.');
+  if (url.username !== '' || url.password !== '') {
+    throw apiError(400, 'invalid_request', 'The URL must not hold a user name or a password.');
+  }
+  const host = url.hostname.toLowerCase();
+  if (
+    !host.includes('.') ||
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    /^[\d.]+$/.test(host) ||
+    host.startsWith('[')
+  ) {
+    throw apiError(400, 'invalid_request', 'The endpoint must have a public host name.');
+  }
+  return host;
+}
+
+/** POST /admin/api/rpc. Set, add, reset or remove the endpoint of a chain. */
+async function rpcRoute(request, response, context) {
+  if (context.on('rpc_old')) throw apiError(404, 'not_found', 'No such route.');
+  const body = await readBody(request);
+  await writeSwitches(context, 'rpc');
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+    throw apiError(400, 'invalid_request', 'The body must be a JSON object.');
+  }
+  const extra = Object.keys(body).filter(key => key !== 'chainId' && key !== 'url');
+  if (extra.length > 0) throw apiError(400, 'invalid_request', `Unknown field: ${extra[0]}.`);
+  if (!Number.isSafeInteger(body.chainId) || body.chainId <= 0) {
+    throw apiError(400, 'invalid_request', 'chainId must be a positive integer.');
+  }
+  if (!('url' in body)) throw apiError(400, 'invalid_request', 'url is missing.');
+  const chainId = body.chainId;
+  const chain = chainById(chainId);
+  // The Worker checks the endpoint with eth_chainId: about 1.5 s.
+  await new Promise(resolve => setTimeout(resolve, 1500));
+  if (context.on('rpc_busy')) throw apiError(409, 'busy', 'The chain has pending relays.');
+  if (body.url === null) {
+    const entry = rpcs.get(chainId);
+    if (!chain || !entry || entry.dashboard === null) {
+      throw apiError(400, 'invalid_request', 'The chain has no endpoint set on the dashboard.');
+    }
+    const before = entry.dashboard.host;
+    entry.dashboard = null;
+    let rpc = rpcView(chainId);
+    if (rpc === null) {
+      // No deploy endpoint: the Worker stops serving the chain.
+      chains = chains.filter(item => item.chainId !== chainId);
+      histories.delete(chainId);
+      rpcs.delete(chainId);
+      rpc = null;
+    }
+    logChange({ chainId, chainName: chain.name, action: 'rpc_removed', before, after: rpc === null ? null : rpc.host });
+    return answerWrite(response, context, { chainId, rpc, logged: loggedOf(context) });
+  }
+  const host = checkedHost(body.url);
+  if (host.includes('wrongchain')) {
+    throw apiError(400, 'invalid_request', `The endpoint answers for chain 1, not chain ${chainId}.`);
+  }
+  if (host.includes('down')) throw apiError(502, 'rpc_unavailable', 'The endpoint did not answer eth_chainId.');
+  const served = chain ?? newChain(chainId);
+  const entry = rpcs.get(chainId) ?? { deploy: null, dashboard: null };
+  const before = rpcView(chainId)?.host ?? null;
+  entry.dashboard = { host, change: { by: OPERATOR, at: Date.now() } };
+  rpcs.set(chainId, entry);
+  logChange({
+    chainId,
+    chainName: served.name,
+    action: 'rpc_set',
+    before,
+    after: host,
+    details: [`eth_chainId answered ${chainId}`, ...(chain ? [] : ['The Worker serves this chain now.'])]
+  });
+  return answerWrite(response, context, { chainId, rpc: rpcView(chainId), logged: loggedOf(context) });
+}
+
+/** GET /admin/api/audit: the newest entries first, `limit` at a time, after the opaque `cursor`. */
+async function auditRoute(url, context) {
+  if (context.on('audit_old')) throw apiError(404, 'not_found', 'No such route.');
+  if (context.on('audit_slow')) await new Promise(resolve => setTimeout(resolve, 4000));
+  const cursor = url.searchParams.get('cursor');
+  if (context.on('audit_fail') || (context.on('audit_more_fail') && cursor !== null)) {
+    throw apiError(503, 'service_unavailable', 'The Worker could not read the change log.');
+  }
+  const limit = Number(url.searchParams.get('limit') ?? '25');
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+    throw apiError(400, 'invalid_request', 'limit must be an integer from 1 to 100.');
+  }
+  const entries = context.on('audit_empty') ? [] : audit;
+  let start = 0;
+  if (cursor !== null) {
+    const id = Buffer.from(cursor, 'base64url').toString('utf8');
+    const index = entries.findIndex(entry => entry.id === id);
+    if (index === -1) throw apiError(400, 'invalid_request', 'The cursor is not valid.');
+    start = index + 1;
+  }
+  const page = entries.slice(start, start + limit);
+  const last = page[page.length - 1];
+  const more = start + limit < entries.length && last !== undefined;
+  return { entries: page, nextCursor: more ? Buffer.from(last.id, 'utf8').toString('base64url') : null };
+}
+
+/** The checks of an alerts route: an old Worker, the body keys. */
+async function alertsBodyOf(request, context, keys, kind) {
+  if (context.on('alerts_old')) throw apiError(404, 'not_found', 'No such route.');
+  const body = await readBody(request);
+  await writeSwitches(context, kind);
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+    throw apiError(400, 'invalid_request', 'The body must be a JSON object.');
+  }
+  const extra = Object.keys(body).filter(key => !keys.includes(key));
+  if (extra.length > 0) throw apiError(400, 'invalid_request', `Unknown field: ${extra[0]}.`);
+  return body;
+}
+
+/** POST /admin/api/alerts: the choice of the signed-in operator. Not in the change log. */
+async function alertsRoute(request, response, context) {
+  const body = await alertsBodyOf(request, context, ['enabled'], 'alerts');
+  if (typeof body.enabled !== 'boolean') throw apiError(400, 'invalid_request', 'enabled must be true or false.');
+  alerts.enabled = body.enabled;
+  return answerWrite(response, context, { alerts: alertsView() });
+}
+
+/** POST /admin/api/alerts/sender: disconnect the sender. */
+async function senderRoute(request, response, context) {
+  const body = await alertsBodyOf(request, context, ['connected'], 'alerts');
+  if (body.connected !== false) throw apiError(400, 'invalid_request', 'connected must be false.');
+  if (alerts.sender !== null) {
+    logChange({ action: 'alert_sender_disconnected', before: alerts.sender.email });
+  }
+  alerts.sender = null;
+  return answerWrite(response, context, { alerts: alertsView() });
+}
+
+/** POST /admin/api/alerts/test: one test email from the sender to the signed-in operator. */
+async function testEmailRoute(request, response, context) {
+  const body = await alertsBodyOf(request, context, [], 'email');
+  if (Object.keys(body).length > 0) throw apiError(400, 'invalid_request', 'The body must be {}.');
+  await new Promise(resolve => setTimeout(resolve, 1200));
+  if (alerts.sender === null) throw apiError(400, 'invalid_request', 'No sender is connected.');
+  // At most 5 test emails per operator per hour.
+  const hourAgo = Date.now() - 3_600_000;
+  testEmails = testEmails.filter(at => at > hourAgo);
+  if (context.on('test_limit') || testEmails.length >= 5) {
+    throw apiError(429, 'rate_limited', 'At most 5 test emails per operator per hour.');
+  }
+  testEmails.push(Date.now());
+  if (context.on('test_fail')) {
+    throw apiError(502, 'email_failed', 'Gmail answered 403: the permission to send was taken back.');
+  }
+  return sendJson(response, 200, { sent: true });
+}
+
 /** The gas mode at the start: no dashboard value, or the value of `gasmode_set` or `gasmode_down`. */
 function freshGasMode(context, now) {
   const by = 'operator-a@miden.team';
@@ -529,7 +998,11 @@ function reset(context = switchesOf(null)) {
   consumed.clear();
   overviewReads = 0;
   gasMode = freshGasMode(context, now);
+  rpcs = freshRpcs(now);
+  alerts = freshAlerts(context, now);
   shapeFixture(context);
+  // After the histories, so the seeded change log does not change the other fixture data.
+  freshAudit(now);
 }
 reset();
 
@@ -671,8 +1144,11 @@ async function gasModeRoute(request, response, context) {
   }
   const problem = deductProblem(context);
   if (body.mode === 'deduct' && problem !== null) throw apiError(400, 'invalid_request', problem);
+  const before = gasModeView(context).effective;
   gasMode = { mode: body.mode, change: { by: OPERATOR, at: Date.now() } };
-  return answerWrite(response, context, { gasMode: gasModeView(context) });
+  const after = gasModeView(context).effective;
+  logChange({ action: body.mode === null ? 'gas_mode_reset' : 'gas_mode_set', before, after });
+  return answerWrite(response, context, { gasMode: gasModeView(context), logged: loggedOf(context) });
 }
 
 /**
@@ -720,13 +1196,15 @@ function overview(context) {
     revision: REVISION,
     generatedAt: Date.now(),
     limits: LIMITS,
+    ...(context.on('alerts_old') ? {} : { alerts: alertsView() }),
     chains: served.map(chain => {
       const identity = {
         chainId: chain.chainId,
         name: chain.name,
         explorerTxUrl: chain.explorer ? `${chain.explorer}/tx/` : null,
         explorerAddressUrl: chain.explorer ? `${chain.explorer}/address/` : null,
-        control: controlField(chain, context)
+        control: controlField(chain, context),
+        ...(context.on('rpc_old') ? {} : { rpc: rpcView(chain.chainId) })
       };
       if (chain.unavailable || context.on('all_unavailable')) return { ...identity, status: 'unavailable' };
       const cost = costPerRelay(chain);
@@ -940,7 +1418,14 @@ function swap(body, context) {
     }
   }
   const job = newJob(chain, stable, step, amountIn, minAmountOut, quote.amountOut, context);
-  return { chainId: chain.chainId, step, job: publicJob(job) };
+  logChange({
+    chainId: chain.chainId,
+    chainName: chain.name,
+    action: 'rebalance_started',
+    after: `${Number(amountIn) / 10 ** stable.decimals} ${stable.symbol}`,
+    details: [`Step: ${step}`, `Transaction: ${job.txHash}`]
+  });
+  return { chainId: chain.chainId, step, job: publicJob(job), logged: loggedOf(context) };
 }
 
 function publicJob(job) {
@@ -978,8 +1463,19 @@ async function pauseRoute(request, response, context) {
   if (control.paused !== body.paused) {
     control.paused = body.paused;
     control.pausedChange = { operator: OPERATOR, at: Date.now() };
+    logChange({
+      chainId: body.chainId,
+      chainName: chainById(body.chainId)?.name ?? null,
+      action: body.paused ? 'chain_paused' : 'chain_resumed',
+      before: body.paused ? 'running' : 'paused',
+      after: body.paused ? 'paused' : 'running'
+    });
   }
-  return answerWrite(response, context, { chainId: body.chainId, control: controlView(control, context) });
+  return answerWrite(response, context, {
+    chainId: body.chainId,
+    control: controlView(control, context),
+    logged: loggedOf(context)
+  });
 }
 
 /** The checks of `targets` of the Worker: 1 to MAX_TARGETS distinct lowercase addresses, none zero, short labels. */
@@ -1027,10 +1523,28 @@ async function targetsRoute(request, response, context) {
       }
     });
   }
+  const count = items => `${items.length} ${items.length === 1 ? 'contract' : 'contracts'}`;
+  const beforeList = control.source === 'deploy' ? control.deploy : control.list.map(entry => entry.address);
+  const afterList = list === null ? control.deploy : list.map(entry => entry.address);
   control.source = list === null ? 'deploy' : 'dashboard';
   control.list = list;
   control.change = { operator: OPERATOR, at: Date.now() };
-  return answerWrite(response, context, { chainId: body.chainId, control: controlView(control, context) });
+  logChange({
+    chainId: body.chainId,
+    chainName: chainById(body.chainId)?.name ?? null,
+    action: list === null ? 'targets_reset' : 'targets_set',
+    before: count(beforeList),
+    after: count(afterList),
+    details: [
+      ...afterList.filter(address => !beforeList.includes(address)).map(address => `+ ${address}`),
+      ...beforeList.filter(address => !afterList.includes(address)).map(address => `- ${address}`)
+    ]
+  });
+  return answerWrite(response, context, {
+    chainId: body.chainId,
+    control: controlView(control, context),
+    logged: loggedOf(context)
+  });
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1137,6 +1651,33 @@ async function auth(request, response, url) {
       signedOut = false;
       return send(response, 302, '', { Location: '/admin/' });
     }
+    case 'GET /admin/auth/sender/login': {
+      // The Worker sends the operator to Google for the permission "Send email on your behalf", then back to the page.
+      // The mock comes back at once. It keeps the `mock` query of the page, and a page load with `sender` does not
+      // reset the state.
+      const context = contextOf(request);
+      let code = 'connected';
+      if (context.on('sender_denied')) code = 'denied';
+      else if (context.on('sender_mismatch')) code = 'mismatch';
+      else if (!alerts.supported || signedOut) code = 'failed';
+      // The Worker refuses a second sender: another operator must disconnect first.
+      else if (alerts.sender !== null) code = 'failed';
+      if (code === 'connected') {
+        alerts.sender = { email: OPERATOR, at: Date.now() };
+        logChange({ action: 'alert_sender_connected', after: OPERATOR });
+      }
+      await new Promise(resolve => setTimeout(resolve, 400));
+      const back = new URLSearchParams();
+      let mock = null;
+      try {
+        mock = new URL(request.headers.referer ?? '').searchParams.get('mock');
+      } catch {
+        mock = null;
+      }
+      if (mock !== null) back.set('mock', mock);
+      back.set('sender', code);
+      return send(response, 302, '', { Location: `/admin/?${back}#configuration` });
+    }
     case 'POST /admin/auth/logout': {
       await new Promise(resolve => setTimeout(resolve, 300 + Math.random() * 200));
       checkPost(request);
@@ -1203,6 +1744,16 @@ async function api(request, response, url) {
       return targetsRoute(request, response, context);
     case 'POST /admin/api/gas-mode':
       return gasModeRoute(request, response, context);
+    case 'POST /admin/api/rpc':
+      return rpcRoute(request, response, context);
+    case 'GET /admin/api/audit':
+      return sendJson(response, 200, await auditRoute(url, context));
+    case 'POST /admin/api/alerts':
+      return alertsRoute(request, response, context);
+    case 'POST /admin/api/alerts/sender':
+      return senderRoute(request, response, context);
+    case 'POST /admin/api/alerts/test':
+      return testEmailRoute(request, response, context);
     default:
       throw apiError(404, 'not_found', 'No such route.');
   }
@@ -1229,7 +1780,10 @@ const server = createServer(async (request, response) => {
     }
     if (url.pathname.startsWith('/admin/api/')) return await api(request, response, url);
     if ((await auth(request, response, url)) !== null) return;
-    if (url.pathname === '/admin/' && url.searchParams.has('mock')) reset(switchesOf(url.searchParams.get('mock')));
+    // A page load that comes back from the sender connection (`sender`) keeps the state, so the connected sender stays.
+    if (url.pathname === '/admin/' && url.searchParams.has('mock') && !url.searchParams.has('sender')) {
+      reset(switchesOf(url.searchParams.get('mock')));
+    }
     // The Worker sends a request with no Google session to the sign-in page.
     if (url.pathname === '/admin/' && signedOut) return send(response, 302, '', { Location: '/admin/signin' });
     if (url.pathname === '/__mock/reset') {
@@ -1257,6 +1811,10 @@ server.listen(PORT, HOST, () => {
   console.log('  ?mock=tx_fail|tx_slow|quote_error=<code>|status_fail|session_on_swap|quote_changed|busy|revert|slow');
   console.log('  ?mock=control_fail|control_refuse|control_slow|control_timeout|control_lost|session_on_write');
   console.log('  ?mock=control_null|control_absent|control_old|unauthorized|price_check_failed');
+  console.log('  ?mock=rpc_old|rpc_fail|rpc_busy|rpc_slow|rpc_refuse|not_logged');
+  console.log('  ?mock=audit_old|audit_empty|audit_fail|audit_more_fail|audit_slow');
+  console.log('  ?mock=alerts_old|alerts_off|alerts_fail|alerts_unavailable|test_fail|test_limit');
+  console.log('  ?mock=sender_none|sender_unsupported|sender_denied|sender_mismatch');
   console.log('Sign-in switches: ?mock=auth_access|auth_absent|logout_fail on /admin/');
   console.log(`Sign-in page: http://${HOST}:${PORT}/admin/signin?error=denied|state|failed|domain`);
 });

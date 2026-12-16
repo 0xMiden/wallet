@@ -1,7 +1,8 @@
 // The rule that keeps the answer of a control write (pause, targets) on screen over an older overview. The overview
 // store needs it, so it lives here; the other rules of the controls are in control-model.ts.
-// `mergeGasMode` applies the same rule to the answer of a gas mode write.
-import type { ChainControl, ControlChange, GasModeChange, GasModeView } from './api';
+// `mergeGasMode`, `mergeRpc` and `mergeAlerts` apply the same rule to the answers of the gas mode, RPC endpoint and
+// alerts writes.
+import type { AlertsView, ChainControl, ControlChange, GasModeChange, GasModeView, RpcView } from './api';
 
 /** How long an isolate of the Worker keeps the control of a chain before it reads it again. CONTROL_CACHE_MS. */
 export const CONTROL_CACHE_MS = 10_000;
@@ -61,4 +62,45 @@ export function mergeGasMode(
 ): GasModeView | null {
   if (read === null || written === null || now - written.receivedAt > CONTROL_HOLD_MS) return read;
   return laterGasChange(read.change, written.view.change) ? read : written.view;
+}
+
+/** The answer of the latest RPC endpoint write of the page for one chain. `rpc: null`: the chain was removed. */
+export interface WrittenRpc {
+  rpc: RpcView | null;
+  receivedAt: number;
+}
+
+/** What an overview chain shows after an RPC endpoint write: `keep: false` hides the chain that the write removed. */
+export interface RpcMerge {
+  keep: boolean;
+  rpc: RpcView | null;
+}
+
+/**
+ * The RPC endpoint to show for a chain of an overview read: the read, but for CONTROL_HOLD_MS after a write, the answer
+ * of that write when the read shows no later change. A write that removed the chain hides the chain for that time,
+ * unless the read shows a change after the write. Null `read`: the Worker sends no `rpc` field, so the read applies.
+ */
+export function mergeRpc(read: RpcView | null, written: WrittenRpc | null, now: number): RpcMerge {
+  if (read === null || written === null || now - written.receivedAt > CONTROL_HOLD_MS) return { keep: true, rpc: read };
+  if (written.rpc === null) {
+    const changedAfter = read.change !== null && read.change.at > written.receivedAt;
+    return changedAfter ? { keep: true, rpc: read } : { keep: false, rpc: null };
+  }
+  return { keep: true, rpc: laterGasChange(read.change, written.rpc.change) ? read : written.rpc };
+}
+
+/** The answer of the latest alerts write of the page. */
+export interface WrittenAlerts {
+  view: AlertsView;
+  receivedAt: number;
+}
+
+/**
+ * The alerts to show: the read, but for CONTROL_HOLD_MS after a write, the answer of that write. The view has no
+ * change time, so the answer wins for that time. Null `read`: the Worker sends no `alerts` field.
+ */
+export function mergeAlerts(read: AlertsView | null, written: WrittenAlerts | null, now: number): AlertsView | null {
+  if (read === null || written === null || now - written.receivedAt > CONTROL_HOLD_MS) return read;
+  return written.view;
 }

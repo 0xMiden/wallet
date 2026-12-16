@@ -6,13 +6,13 @@ import { useRef, useState } from 'react';
 
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { DialogMessage } from '@/components/dialog-message';
-import { toast } from '@/components/ui/toaster';
 import { postPause } from '@/lib/api';
 import { outcomeUnknown, writeWithTimeout } from '@/lib/control-model';
 import { useDialogSlot } from '@/lib/dialogs';
 import type { DialogRequestOf } from '@/lib/dialogs';
 import { SIGN_IN_PATH, isSessionError } from '@/lib/errors';
 import { useChain, useNow, useOverviewActions } from '@/lib/overview-store';
+import { writeDone } from '@/lib/write-toast';
 
 import { pauseDoneText, pauseView } from './pause-model';
 import type { PausePhase } from './pause-model';
@@ -61,7 +61,7 @@ export function PauseDialog() {
       const answer = await writeWithTimeout(signal => postPause(request, signal));
       if (answer.chainId !== request.chainId) throw new Error('The answer names another chain.');
       applyControl(answer.chainId, answer.control);
-      toast.success(pauseDoneText(answer.control.paused, name));
+      writeDone(pauseDoneText(answer.control.paused, name), answer.logged);
       setPhase(current.request, 'confirm');
       slot.close();
     } catch (error) {

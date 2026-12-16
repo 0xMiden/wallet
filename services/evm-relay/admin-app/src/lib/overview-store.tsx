@@ -7,15 +7,24 @@
 //   overview, which names the chains.
 // - A failed read keeps the last data on screen and gives a stale text. A 401 or 403 ends the session: the reads stop
 //   for good and the page offers a new sign-in.
-// - The answer of a control write or of a gas mode write shows at once and stays over an older overview for
-//   CONTROL_HOLD_MS.
+// - The answer of a control, gas mode, RPC endpoint or alerts write shows at once and stays over an older overview for
+//   CONTROL_HOLD_MS. A removed chain stays hidden for that time.
 // - Sign out (Google sign-in only) stops the reads and goes to the sign-in page.
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 
 import { fetchOverview, postLogout } from './api';
-import type { Chain, ChainControl, GasModeView, Overview } from './api';
-import { mergeControl, mergeGasMode, type WrittenControl, type WrittenGasMode } from './control-merge';
+import type { AlertsView, Chain, ChainControl, GasModeView, Overview, RpcView } from './api';
+import {
+  mergeAlerts,
+  mergeControl,
+  mergeGasMode,
+  mergeRpc,
+  type WrittenAlerts,
+  type WrittenControl,
+  type WrittenGasMode,
+  type WrittenRpc
+} from './control-merge';
 import { errorText, isSessionError } from './errors';
 import { absoluteTime, relativeTime } from './format';
 
@@ -103,6 +112,10 @@ export class OverviewStore {
   private readonly written = new Map<number, WrittenControl>();
   /** The answer of the latest gas mode write. */
   private writtenGasMode: WrittenGasMode | null = null;
+  /** The answer of the latest RPC endpoint write of each chain. */
+  private readonly writtenRpc = new Map<number, WrittenRpc>();
+  /** The answer of the latest alerts write. */
+  private writtenAlerts: WrittenAlerts | null = null;
   private timer: number | null = null;
   private inflight: Promise<void> | null = null;
   private again = false;
@@ -170,6 +183,30 @@ export class OverviewStore {
     this.refresh().catch(() => {});
   };
 
+  /**
+   * An RPC endpoint write succeeded: show its answer on the chain now (`rpc: null` removes the chain), then read the
+   * overview again. A new chain shows after that read, which gives its full row.
+   */
+  applyRpc = (chainId: number, rpc: RpcView | null): void => {
+    this.writtenRpc.set(chainId, { rpc, receivedAt: this.deps.now() });
+    const current = this.snapshot.overview;
+    if (current !== null) {
+      const chains =
+        rpc === null
+          ? current.chains.filter(chain => chain.chainId !== chainId)
+          : current.chains.map(chain => (chain.chainId === chainId ? { ...chain, rpc } : chain));
+      this.set({ overview: { ...current, chains } });
+    }
+    this.refresh().catch(() => {});
+  };
+
+  /** An alerts write succeeded: show its answer now. It is a setting of this operator only: no read after it. */
+  applyAlerts = (view: AlertsView): void => {
+    this.writtenAlerts = { view, receivedAt: this.deps.now() };
+    const current = this.snapshot.overview;
+    if (current !== null) this.set({ overview: { ...current, alerts: view } });
+  };
+
   /** The session ended (a 401 or 403 of any request): stop the reads for good. */
   endSession = (): void => {
     if (this.snapshot.sessionEnded) return;
@@ -234,14 +271,23 @@ export class OverviewStore {
 
   private applyOverview(read: Overview): void {
     const now = this.deps.now();
-    const chains = read.chains.map((chain): Chain => {
+    const chains: Chain[] = [];
+    for (const chain of read.chains) {
+      const rpc = mergeRpc(chain.rpc, this.writtenRpc.get(chain.chainId) ?? null, now);
+      if (!rpc.keep) continue;
       const own = this.written.get(chain.chainId) ?? null;
-      if (own === null || chain.controlAbsent) return chain;
-      return { ...chain, control: mergeControl(chain.control, own, now) };
-    });
+      const control = own === null || chain.controlAbsent ? chain.control : mergeControl(chain.control, own, now);
+      chains.push({ ...chain, control, rpc: rpc.rpc });
+    }
     const gasMode = mergeGasMode(read.gasMode, this.writtenGasMode, now);
     const mode = gasMode === null ? read.mode : gasMode.effective;
-    this.set({ overview: { ...read, gasMode, mode, chains }, receivedAt: now, failedSince: 0, failureText: '' });
+    const alerts = mergeAlerts(read.alerts, this.writtenAlerts, now);
+    this.set({
+      overview: { ...read, gasMode, mode, alerts, chains },
+      receivedAt: now,
+      failedSince: 0,
+      failureText: ''
+    });
   }
 
   private onReadFailed(error: unknown): void {
@@ -338,6 +384,10 @@ export interface OverviewActions {
   applyControl: (chainId: number, control: ChainControl) => void;
   /** A gas mode write succeeded: show its answer now, then read again. */
   applyGasMode: (view: GasModeView) => void;
+  /** An RPC endpoint write succeeded: show its answer now (`rpc: null` removes the chain), then read again. */
+  applyRpc: (chainId: number, rpc: RpcView | null) => void;
+  /** An alerts write succeeded: show its answer now. */
+  applyAlerts: (view: AlertsView) => void;
   /** Call this when any request of a feature fails with a session error (isSessionError of errors.ts). */
   endSession: () => void;
   /** Sign out (only for `auth.provider === 'google'`). */
@@ -352,6 +402,8 @@ export function useOverviewActions(): OverviewActions {
       refresh: store.refresh,
       applyControl: store.applyControl,
       applyGasMode: store.applyGasMode,
+      applyRpc: store.applyRpc,
+      applyAlerts: store.applyAlerts,
       endSession: store.endSession,
       signOut: store.signOut
     }),

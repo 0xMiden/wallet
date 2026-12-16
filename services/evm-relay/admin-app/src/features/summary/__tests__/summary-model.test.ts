@@ -31,6 +31,7 @@ function okChain(chainId: number, name: string, options: OkOptions = {}): ChainO
     explorerAddressUrl: null,
     control: options.paused === undefined ? null : control(options.paused),
     controlAbsent: false,
+    rpc: null,
     status: 'ok',
     unavailable: false,
     native: {
@@ -62,6 +63,7 @@ function unavailable(chainId: number, name: string, paused = false): ChainUnavai
     explorerAddressUrl: null,
     control: control(paused),
     controlAbsent: false,
+    rpc: null,
     status: 'unavailable',
     unavailable: true
   };

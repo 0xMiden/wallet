@@ -1,12 +1,14 @@
-// The configuration of each chain: the deposits switch, the targets and the last change, one row for each served
-// chain. A table from 768 px; a list on a phone. The actions open the pause dialog and the targets sheet (controls)
-// through useDialogs(). A link `#configuration/<chain id>` scrolls to the row of that chain and marks it.
+// The configuration of each chain: the deposits switch, the targets, the RPC endpoint and the last change, one row for
+// each served chain. A table from 1024 px; a list below. The row actions open the pause dialog and the targets sheet
+// (controls) through useDialogs(); the endpoint has its own action in its cell, and "Add chain" in the card header
+// opens the RPC sheet with no chain. A link `#configuration/<chain id>` scrolls to the row of that chain and marks it.
 import { useId } from 'react';
 import type { MouseEvent } from 'react';
 
-import { PauseIcon, PencilIcon, PlayIcon, ServerOffIcon, type LucideIcon } from 'lucide-react';
+import { InfoIcon, PauseIcon, PencilIcon, PlayIcon, PlusIcon, ServerOffIcon, type LucideIcon } from 'lucide-react';
 
 import { StatusBadge } from '@/components/status-badge';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
@@ -19,9 +21,19 @@ import { useNow, useOverview } from '@/lib/overview-store';
 import { cn } from '@/lib/utils';
 
 import { configRows, configSummary, type ConfigRowView, type DepositsView, type TargetsCellView } from './config-model';
+import { RPC_OLD_TEXT, rpcSupported, type RpcCellView } from './rpc-model';
 
 const DESCRIPTION =
-  'The deposits switch and the contracts that a relayed batch can call. Every Worker instance uses a change within 10 seconds.';
+  'The deposits switch, the contracts that a relayed batch can call, and the RPC endpoint. Every Worker instance uses a change within 10 seconds.';
+
+/**
+ * The id of the card. The RPC sheet moves the focus here when the row of its chain is gone (a removed chain), or
+ * until the row of an added chain shows.
+ */
+export const CHAINS_CARD_ID = 'chains-config-card';
+
+/** The card takes the focus from a script only (tabIndex -1), and shows a ring for a keyboard user. */
+const CARD_FOCUS = 'scroll-mt-32 outline-none focus-visible:ring-ring/50 focus-visible:ring-[3px]';
 
 /**
  * The state of the deposits: the badge, and who paused the chain. `detail: false` shows the badge only (the phone list
@@ -52,6 +64,47 @@ function Targets({ view }: { view: TargetsCellView }) {
     <div className="flex min-w-0 flex-col gap-0.5">
       <span className="text-sm">{view.line}</span>
       <span className="text-muted-foreground text-xs break-words">{view.source}</span>
+    </div>
+  );
+}
+
+/** The RPC endpoint of a row: the host, its source, who set it, and the edit action. */
+function Endpoint({ chainId, view }: { chainId: number; view: RpcCellView }) {
+  const { openRpc } = useDialogs();
+  if (view.kind !== 'ok') return null;
+  return (
+    <div className="flex min-w-0 items-start gap-2">
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <span className="truncate font-mono text-[0.8125rem] leading-5" title={view.host}>
+          {view.host}
+        </span>
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          <Badge
+            variant="outline"
+            className={cn('font-normal', view.setHere ? 'border-info/40 bg-info/10' : 'text-muted-foreground')}
+          >
+            {view.source}
+          </Badge>
+          {view.detail === null ? null : (
+            <span className="text-muted-foreground min-w-0 text-xs break-words">{view.detail}</span>
+          )}
+        </div>
+      </div>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="text-muted-foreground hover:text-foreground -mt-1 shrink-0"
+            aria-label={view.editLabel}
+            data-rpc-edit={chainId}
+            onClick={event => openRpc(chainId, { opener: event.currentTarget })}
+          >
+            <PencilIcon aria-hidden="true" />
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent>Edit endpoint</TooltipContent>
+      </Tooltip>
     </div>
   );
 }
@@ -134,17 +187,19 @@ function ChainName({ row }: { row: ConfigRowView }) {
   );
 }
 
-function ConfigTable({ rows, marked }: { rows: ConfigRowView[]; marked: number | null }) {
+function ConfigTable({ rows, marked, rpc }: { rows: ConfigRowView[]; marked: number | null; rpc: boolean }) {
   return (
-    <Table className="[&_td]:py-3 [&_td]:align-top [&_tr>*:first-child]:pl-6 [&_tr>*:last-child]:pr-6">
+    <Table className="table-fixed [&_td]:py-3 [&_td]:align-top [&_tr>*:first-child]:pl-6 [&_tr>*:last-child]:pr-6">
       <caption className="sr-only">The configuration of each chain</caption>
       <TableHeader>
         <TableRow className="hover:bg-transparent">
-          <TableHead className="w-[18%]">Chain</TableHead>
-          <TableHead className="w-[24%]">Deposits</TableHead>
-          <TableHead className="w-[24%]">Targets</TableHead>
-          <TableHead className="hidden xl:table-cell">Last change</TableHead>
-          <TableHead className="text-right">
+          <TableHead className="w-[15%]">Chain</TableHead>
+          <TableHead className="w-[19%]">Deposits</TableHead>
+          <TableHead className={rpc ? 'w-[20%]' : 'w-[26%]'}>Targets</TableHead>
+          {rpc ? <TableHead className="w-[25%] 2xl:w-[22%]">RPC endpoint</TableHead> : null}
+          {/* The deposits and the targets cells already say who changed them: the column shows only on a wide screen. */}
+          <TableHead className={rpc ? 'hidden 2xl:table-cell' : 'hidden xl:table-cell'}>Last change</TableHead>
+          <TableHead className="w-[12.5rem] text-right">
             <span className="sr-only">Actions</span>
           </TableHead>
         </TableRow>
@@ -167,10 +222,20 @@ function ConfigTable({ rows, marked }: { rows: ConfigRowView[]; marked: number |
             <TableCell className="whitespace-normal">
               <Targets view={row.targets} />
             </TableCell>
-            <TableCell className="text-muted-foreground hidden text-xs whitespace-normal xl:table-cell">
+            {rpc ? (
+              <TableCell className="whitespace-normal">
+                <Endpoint chainId={row.chainId} view={row.rpc} />
+              </TableCell>
+            ) : null}
+            <TableCell
+              className={cn(
+                'text-muted-foreground hidden text-xs whitespace-normal',
+                rpc ? '2xl:table-cell' : 'xl:table-cell'
+              )}
+            >
               {row.last}
             </TableCell>
-            <TableCell className="w-px">
+            <TableCell>
               <RowActions row={row} className="flex-nowrap justify-end" />
             </TableCell>
           </TableRow>
@@ -180,7 +245,7 @@ function ConfigTable({ rows, marked }: { rows: ConfigRowView[]; marked: number |
   );
 }
 
-function ConfigList({ rows, marked }: { rows: ConfigRowView[]; marked: number | null }) {
+function ConfigList({ rows, marked, rpc }: { rows: ConfigRowView[]; marked: number | null; rpc: boolean }) {
   return (
     <ul aria-label="The configuration of each chain" className="divide-y">
       {rows.map(row => (
@@ -197,7 +262,7 @@ function ConfigList({ rows, marked }: { rows: ConfigRowView[]; marked: number | 
               <Deposits view={row.deposits} detail={false} />
             </div>
           </div>
-          <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2 text-xs">
+          <dl className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-x-3 gap-y-2.5 text-xs">
             {row.deposits.kind === 'paused' && row.deposits.detail !== null ? (
               <>
                 <dt className="text-muted-foreground">Deposits</dt>
@@ -208,6 +273,14 @@ function ConfigList({ rows, marked }: { rows: ConfigRowView[]; marked: number | 
             <dd>
               <Targets view={row.targets} />
             </dd>
+            {rpc && row.rpc.kind === 'ok' ? (
+              <>
+                <dt className="text-muted-foreground pt-0.5">RPC endpoint</dt>
+                <dd className="min-w-0">
+                  <Endpoint chainId={row.chainId} view={row.rpc} />
+                </dd>
+              </>
+            ) : null}
             <dt className="text-muted-foreground">Last change</dt>
             <dd className="text-muted-foreground">{row.last}</dd>
           </dl>
@@ -227,8 +300,9 @@ function LoadingRows() {
             <Skeleton className="h-4 w-28" />
             <Skeleton className="h-3 w-20" />
           </div>
-          <Skeleton className="hidden h-5 w-20 md:block" />
-          <Skeleton className="hidden h-4 w-36 md:block" />
+          <Skeleton className="hidden h-5 w-20 lg:block" />
+          <Skeleton className="hidden h-4 w-36 lg:block" />
+          <Skeleton className="hidden h-4 w-40 lg:block" />
           <Skeleton className="h-8 w-32" />
         </div>
       ))}
@@ -236,10 +310,21 @@ function LoadingRows() {
   );
 }
 
+function AddChainButton() {
+  const { openRpc } = useDialogs();
+  return (
+    <Button variant="outline" size="sm" onClick={event => openRpc(null, { opener: event.currentTarget })}>
+      <PlusIcon aria-hidden="true" />
+      Add chain
+    </Button>
+  );
+}
+
 export function ChainsConfigCard({ marked }: { marked: number | null }) {
   const overview = useOverview();
   const now = useNow(15_000);
   const rows = overview === null ? null : configRows(overview.chains, now);
+  const rpc = overview === null ? false : rpcSupported(overview.chains);
   const titleId = useId();
 
   let body = (
@@ -257,7 +342,7 @@ export function ChainsConfigCard({ marked }: { marked: number | null }) {
               <ServerOffIcon aria-hidden="true" />
             </EmptyMedia>
             <EmptyTitle className="text-base">No chains</EmptyTitle>
-            <EmptyDescription>The Worker serves no chain.</EmptyDescription>
+            <EmptyDescription>The Worker serves no chain. Add a chain to serve it.</EmptyDescription>
           </EmptyHeader>
         </Empty>
       </CardContent>
@@ -265,19 +350,25 @@ export function ChainsConfigCard({ marked }: { marked: number | null }) {
   } else if (rows !== null) {
     body = (
       <>
-        <div className="hidden md:block">
-          <ConfigTable rows={rows} marked={marked} />
+        <div className="hidden lg:block">
+          <ConfigTable rows={rows} marked={marked} rpc={rpc} />
         </div>
-        <div className="md:hidden">
-          <ConfigList rows={rows} marked={marked} />
+        <div className="lg:hidden">
+          <ConfigList rows={rows} marked={marked} rpc={rpc} />
         </div>
       </>
     );
   }
 
+  const summary = rows === null || rows.length === 0 ? null : configSummary(rows);
   return (
     <section aria-labelledby={titleId}>
-      <Card className="gap-0 overflow-hidden py-0" aria-busy={rows === null || undefined}>
+      <Card
+        id={CHAINS_CARD_ID}
+        tabIndex={-1}
+        className={cn('gap-0 overflow-hidden py-0', CARD_FOCUS)}
+        aria-busy={rows === null || undefined}
+      >
         <CardHeader className="border-b px-4 py-4 sm:px-6 [.border-b]:pb-4">
           <CardTitle>
             <h2 id={titleId} className="text-base leading-none font-semibold tracking-tight">
@@ -285,15 +376,22 @@ export function ChainsConfigCard({ marked }: { marked: number | null }) {
             </h2>
           </CardTitle>
           <CardDescription>{DESCRIPTION}</CardDescription>
-          {rows === null || rows.length === 0 ? null : (
-            <>
-              <CardAction className="text-muted-foreground hidden self-center text-xs whitespace-nowrap sm:block">
-                {configSummary(rows)}
-              </CardAction>
-              {/* A phone has no room beside the description: the summary goes under it. One copy shows at a time. */}
-              <p className="text-muted-foreground text-xs sm:hidden">{configSummary(rows)}</p>
-            </>
+          {rows === null ? null : (
+            <CardAction className="flex items-center gap-3 self-center">
+              {summary === null ? null : (
+                <span className="text-muted-foreground hidden text-xs whitespace-nowrap sm:inline">{summary}</span>
+              )}
+              {rpc ? <AddChainButton /> : null}
+            </CardAction>
           )}
+          {/* A phone has no room beside the description: the summary goes under it. One copy shows at a time. */}
+          {summary === null ? null : <p className="text-muted-foreground text-xs sm:hidden">{summary}</p>}
+          {rows !== null && !rpc ? (
+            <p className="text-muted-foreground flex items-start gap-2 text-xs">
+              <InfoIcon aria-hidden="true" className="mt-px size-3.5 shrink-0" />
+              {RPC_OLD_TEXT}
+            </p>
+          ) : null}
         </CardHeader>
         {body}
       </Card>

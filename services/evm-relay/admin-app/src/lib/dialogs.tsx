@@ -1,6 +1,6 @@
 // The dialogs that one feature opens for another: a chain card (chains), an attention line (attention) or a row of the
 // configuration (configuration) opens the rebalance sheet (rebalance), the targets sheet or the pause dialog
-// (controls), or the gas mode dialog (configuration). One dialog is open at a time. The dialogs are mounted once in
+// (controls), the gas mode dialog or the RPC endpoint sheet (configuration). One dialog is open at a time. The dialogs are mounted once in
 // App.tsx, so they open from every tab.
 //
 // The rules:
@@ -18,7 +18,9 @@ export type DialogRequest =
   | { kind: 'targets'; chainId: number }
   | { kind: 'pause'; chainId: number }
   /** `mode: null`: remove the value set on the dashboard, so the deploy config applies again. */
-  | { kind: 'gas-mode'; mode: GasMode | null };
+  | { kind: 'gas-mode'; mode: GasMode | null }
+  /** `chainId: null`: add a chain that the Worker does not serve yet. */
+  | { kind: 'rpc'; chainId: number | null };
 
 export type DialogKind = DialogRequest['kind'];
 
@@ -32,6 +34,8 @@ export interface DialogsApi {
   openPause: (chainId: number, options?: { opener?: HTMLElement | null }) => void;
   /** Open the confirm of a gas mode change. `mode: null` resets the gas mode to the deploy config. */
   openGasMode: (mode: GasMode | null, options?: { opener?: HTMLElement | null }) => void;
+  /** Open the RPC endpoint sheet of a chain, or with `chainId: null` the sheet that adds a chain. */
+  openRpc: (chainId: number | null, options?: { opener?: HTMLElement | null }) => void;
   /** Close the open dialog. It does not check canClose: the dialog checks that itself. */
   close: () => void;
   /** The open dialog, or null. */
@@ -68,6 +72,7 @@ export function DialogsProvider({ children }: { children: ReactNode }) {
       openTargets: (chainId, options = {}) => open({ kind: 'targets', chainId }, options.opener),
       openPause: (chainId, options = {}) => open({ kind: 'pause', chainId }, options.opener),
       openGasMode: (mode, options = {}) => open({ kind: 'gas-mode', mode }, options.opener),
+      openRpc: (chainId, options = {}) => open({ kind: 'rpc', chainId }, options.opener),
       close: () => setCurrent(null)
     }),
     [current, open]

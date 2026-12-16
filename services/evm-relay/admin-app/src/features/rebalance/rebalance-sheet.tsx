@@ -22,6 +22,7 @@ import { SIGN_IN_PATH } from '@/lib/errors';
 import { formatCount, toBigInt } from '@/lib/format';
 import { useChain, useNow, useOverviewActions, useOverviewState } from '@/lib/overview-store';
 import type { FlowPhase } from '@/lib/rebalance-machine';
+import { writeDone } from '@/lib/write-toast';
 
 import { AmountField } from './amount-field';
 import { FlowBar } from './flow-bar';
@@ -131,6 +132,8 @@ export function RebalanceSheet() {
       onActivity: () => {
         actions.refresh().catch(() => {});
       },
+      // The flow shows its own progress: no success toast, only the warning when the change log missed the step.
+      onWrite: logged => writeDone(null, logged),
       now: () => Date.now()
     });
   }, [actions]);

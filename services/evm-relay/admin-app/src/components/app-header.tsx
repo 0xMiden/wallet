@@ -132,7 +132,8 @@ export function EnvironmentStrip() {
   );
 }
 
-export function AppHeader({ nav }: { nav?: ReactNode }) {
+/** `actions`: controls of features that go before the theme menu (the alerts bell). */
+export function AppHeader({ nav, actions }: { nav?: ReactNode; actions?: ReactNode }) {
   const { overview, phase, refreshing, sessionEnded } = useOverviewState();
   const { refresh } = useOverviewActions();
   // The facts (or their skeleton) show while data is on screen or on the way. Else the separator goes too.
@@ -163,6 +164,7 @@ export function AppHeader({ nav }: { nav?: ReactNode }) {
             <RefreshCwIcon aria-hidden="true" className={cn(refreshing && 'animate-spin motion-reduce:animate-none')} />
             <span className="sr-only sm:not-sr-only">Refresh</span>
           </Button>
+          {actions}
           <ThemeToggle />
           <UserMenu />
         </div>

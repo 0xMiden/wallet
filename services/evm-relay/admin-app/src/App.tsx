@@ -7,7 +7,8 @@
 //   overview store), so it mounts only while it is open.
 // - Transactions: the transaction list. It stays mounted while another tab is open, so its rows, its pages and its
 //   chain choice stay; it sends no request while it is closed (use-transaction-list.ts).
-// - Configuration: the gas mode and the controls of each chain. No request of its own; it mounts only while open.
+// - Configuration: the gas mode, the low-gas email alerts, the controls of each chain, and the change log. It mounts
+//   only while open; the change log reads only then (use-change-log.ts).
 // On every tab: the notices of the page (session, stale data, a gas mode that takes the relay down) and the flow bar of
 // a running rebalance (RebalanceSheet). While another tab is open, the Overview tab shows the count of the "Needs
 // attention" lines.
@@ -15,9 +16,11 @@ import { AppShell } from '@/components/app-shell';
 import { PageNav } from '@/components/page-nav';
 import { FirstLoadFailure, PageNotices, SessionEndedState } from '@/components/page-notices';
 import { Tabs, TabsContent } from '@/components/ui/tabs';
+import { AlertsBell, AlertsCard, useSenderReturn } from '@/features/alerts';
 import { AttentionSection, AttentionTabCount } from '@/features/attention';
 import { ChainsSection } from '@/features/chains';
-import { ChainsConfigCard, GasModeCard, GasModeDialog } from '@/features/configuration';
+import { ChangeLogCard } from '@/features/change-log';
+import { ChainsConfigCard, GasModeCard, GasModeDialog, RpcSheet } from '@/features/configuration';
 import { PauseDialog, TargetsSheet } from '@/features/controls';
 import { RebalanceSheet, useRebalanceFlowTarget } from '@/features/rebalance';
 import { SummarySection } from '@/features/summary';
@@ -52,7 +55,9 @@ function ConfigurationPanel({ location, ready }: { location: PageLocationState; 
   return (
     <>
       <GasModeCard />
+      <AlertsCard />
       <ChainsConfigCard marked={marked} />
+      <ChangeLogCard />
     </>
   );
 }
@@ -104,6 +109,7 @@ function Nav({ tab }: { tab: string }) {
 
 export function App() {
   const location = usePageLocation();
+  useSenderReturn();
   return (
     <Tabs
       value={location.tab}
@@ -113,12 +119,13 @@ export function App() {
       }}
       className="gap-0"
     >
-      <AppShell nav={<Nav tab={location.tab} />}>
+      <AppShell nav={<Nav tab={location.tab} />} actions={<AlertsBell />}>
         <Panels location={location} />
         <RebalanceSheet />
         <TargetsSheet />
         <PauseDialog />
         <GasModeDialog />
+        <RpcSheet />
       </AppShell>
     </Tabs>
   );

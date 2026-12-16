@@ -40,6 +40,7 @@ function okChain(
     explorerAddressUrl: null,
     control: options.control ?? null,
     controlAbsent: false,
+    rpc: null,
     status: 'ok',
     unavailable: false,
     native: { symbol: 'ETH', decimals: 18, balance: '1000', priceUsd: '3000' },
@@ -71,6 +72,7 @@ function unavailable(chainId: number, name: string, chainControl: ChainControl |
     explorerAddressUrl: null,
     control: chainControl,
     controlAbsent: false,
+    rpc: null,
     status: 'unavailable',
     unavailable: true
   };

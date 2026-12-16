@@ -29,6 +29,7 @@ function chain(chainId: number, name: string): ChainOk {
     explorerAddressUrl: null,
     control: null,
     controlAbsent: false,
+    rpc: null,
     status: 'ok',
     unavailable: false,
     native: { symbol: 'ETH', decimals: 18, balance: '2141000000000000', priceUsd: '3412.55' },
@@ -52,6 +53,7 @@ const OVERVIEW: Overview = {
   operator: 'ops@miden.team',
   mode: 'deduct',
   gasMode: null,
+  alerts: null,
   relayer: `0x${'7a'.repeat(20)}`,
   revision: 'abc',
   generatedAt: START,
@@ -93,6 +95,8 @@ interface Harness {
   polls: string[];
   sessionEnds: () => number;
   activity: () => number;
+  /** `logged` of each POST /swap answer, in order. */
+  writes: (boolean | null)[];
 }
 
 function harness(
@@ -107,6 +111,7 @@ function harness(
   const polls: string[] = [];
   let sessionEnds = 0;
   let activity = 0;
+  const writes: (boolean | null)[] = [];
   const deps: RebalanceDeps = {
     fetchQuote: request => {
       quotes.push(request);
@@ -118,7 +123,7 @@ function harness(
       const step = posts.length === 1 ? 'approve' : 'swap';
       return options.post
         ? options.post(request, posts.length)
-        : Promise.resolve({ chainId: request.chainId, step, job });
+        : Promise.resolve({ chainId: request.chainId, step, job, logged: posts.length === 1 ? null : false });
     },
     fetchSwapStatus: (chainId, id) => {
       polls.push(id);
@@ -133,6 +138,9 @@ function harness(
     onActivity: () => {
       activity += 1;
     },
+    onWrite: logged => {
+      writes.push(logged);
+    },
     now: () => Date.now()
   };
   return {
@@ -142,7 +150,8 @@ function harness(
     posts,
     polls,
     sessionEnds: () => sessionEnds,
-    activity: () => activity
+    activity: () => activity,
+    writes
   };
 }
 
@@ -236,6 +245,8 @@ describe('rebalance controller', () => {
     expect(state.flow.phase).toBe('done');
     expect(state.finishedAt).toBe(START + 6000);
     expect(h.activity()).toBeGreaterThanOrEqual(3);
+    // Each sent step is a write of the change log; its `logged` goes to the page as it came.
+    expect(h.writes).toEqual([null, false]);
     h.controller.confirm();
     expect(h.posts).toHaveLength(2);
   });

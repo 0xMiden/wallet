@@ -1,6 +1,7 @@
 // The rows of the chain configuration: one row for each served chain, with its deposits switch, its targets and its
 // last change. Pure: the table and the list only render these views. The words are the words of the chain card and of
 // the attention list (lib/control-model.ts), so one state reads the same on every tab.
+import { rpcCellView, type RpcCellView } from './rpc-model';
 import type { Chain, ChainControl } from '../../lib/api';
 import {
   CONTROLS_UNREAD_TEXT,
@@ -38,6 +39,8 @@ export interface ConfigRowView {
   last: string;
   pause: (ControlActionView & { paused: boolean }) | null;
   edit: ControlActionView | null;
+  /** The RPC endpoint of the chain (rpc-model.ts). */
+  rpc: RpcCellView;
 }
 
 export const NO_CHANGE_TEXT = 'No change here yet';
@@ -64,7 +67,8 @@ export function configRow(chain: Chain, now: number): ConfigRowView {
     name: chain.name,
     idText: `Chain ID ${chain.chainId}`,
     pause: pauseActionView(chain),
-    edit: targetsEditView(chain)
+    edit: targetsEditView(chain),
+    rpc: rpcCellView(chain, now)
   };
   if (chain.controlAbsent) {
     return {

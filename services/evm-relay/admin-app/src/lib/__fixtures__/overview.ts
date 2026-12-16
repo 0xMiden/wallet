@@ -36,6 +36,28 @@ export interface OverviewBodyOptions {
   gasMode?: unknown;
   /** The `mode` field. Default 'deduct'. */
   mode?: string;
+  /** The `rpc` field of [Optimism, Base]. Undefined: no field (a Worker older than the endpoint setting). */
+  rpc?: [unknown, unknown];
+  /** The `alerts` field. Undefined: no field (a Worker older than the email alerts). */
+  alerts?: unknown;
+}
+
+/** An RpcView: the endpoint of the deploy config. */
+export function rpcBody(patch: Record<string, unknown> = {}) {
+  return { host: 'base.example.org', source: 'deploy', hasDeploy: true, change: null, ...patch };
+}
+
+/** An AlertsView: alerts on, with a connected sender. */
+export function alertsBody(patch: Record<string, unknown> = {}) {
+  return {
+    available: true,
+    enabled: true,
+    thresholdRelays: 10,
+    email: 'ops@miden.team',
+    sender: { email: 'lead@miden.team', at: 1_799_000_000_000 },
+    senderSupported: true,
+    ...patch
+  };
 }
 
 /** A GasModeView: deduct from the deploy config, which can also set sponsor. */
@@ -60,7 +82,8 @@ export function overviewBody(options: OverviewBodyOptions = {}) {
     explorerTxUrl: null,
     explorerAddressUrl: null,
     status: 'unavailable',
-    ...(optimismControl === undefined ? {} : { control: optimismControl })
+    ...(optimismControl === undefined ? {} : { control: optimismControl }),
+    ...(options.rpc === undefined ? {} : { rpc: options.rpc[0] })
   };
   const charges = {
     relays: 8439,
@@ -92,7 +115,8 @@ export function overviewBody(options: OverviewBodyOptions = {}) {
       ...(options.charges === false ? {} : { charges })
     },
     swap: { available: true },
-    ...(baseControl === undefined ? {} : { control: baseControl })
+    ...(baseControl === undefined ? {} : { control: baseControl }),
+    ...(options.rpc === undefined ? {} : { rpc: options.rpc[1] })
   };
   return {
     operator: 'ops@miden.team',
@@ -110,6 +134,7 @@ export function overviewBody(options: OverviewBodyOptions = {}) {
       quoteSeconds: 30
     },
     ...(options.auth === undefined ? {} : { auth: options.auth }),
+    ...(options.alerts === undefined ? {} : { alerts: options.alerts }),
     chains: options.chains === false ? [] : [optimism, base]
   };
 }

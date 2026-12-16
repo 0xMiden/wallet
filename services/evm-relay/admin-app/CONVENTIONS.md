@@ -32,15 +32,17 @@ admin-app/
 
 Feature folders and their owners:
 
-| Folder                    | Exports                                            | Mounted in App.tsx                                 |
-| ------------------------- | -------------------------------------------------- | -------------------------------------------------- |
-| `features/attention/`     | `AttentionSection`, `AttentionTabCount`            | Overview tab, first; the count on the Overview tab |
-| `features/summary/`       | `SummarySection`                                   | Overview tab                                       |
-| `features/chains/`        | `ChainsSection`                                    | Overview tab                                       |
-| `features/transactions/`  | `TransactionsSection`                              | Transactions tab                                   |
-| `features/configuration/` | `GasModeCard`, `ChainsConfigCard`, `GasModeDialog` | Configuration tab; the dialog once                 |
-| `features/rebalance/`     | `RebalanceSheet` (+ flow bar)                      | once, as a dialog; the flow bar on every tab       |
-| `features/controls/`      | `PauseDialog`, `TargetsSheet`                      | once, as dialogs                                   |
+| Folder                    | Exports                                                        | Mounted in App.tsx                                                                                                        |
+| ------------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `features/attention/`     | `AttentionSection`, `AttentionTabCount`                        | Overview tab, first; the count on the Overview tab                                                                        |
+| `features/summary/`       | `SummarySection`                                               | Overview tab                                                                                                              |
+| `features/chains/`        | `ChainsSection`                                                | Overview tab                                                                                                              |
+| `features/transactions/`  | `TransactionsSection`                                          | Transactions tab                                                                                                          |
+| `features/configuration/` | `GasModeCard`, `ChainsConfigCard`, `GasModeDialog`, `RpcSheet` | Configuration tab; the dialog and the sheet once                                                                          |
+| `features/alerts/`        | `AlertsBell`, `AlertsCard`, `useSenderReturn`                  | the bell in the header (`AppShell actions`); the card on the Configuration tab after the gas mode; the hook once in `App` |
+| `features/change-log/`    | `ChangeLogCard`                                                | Configuration tab, last                                                                                                   |
+| `features/rebalance/`     | `RebalanceSheet` (+ flow bar)                                  | once, as a dialog; the flow bar on every tab                                                                              |
+| `features/controls/`      | `PauseDialog`, `TargetsSheet`                                  | once, as dialogs                                                                                                          |
 
 Rules:
 
@@ -72,7 +74,7 @@ What each panel does while another tab is selected:
 | ------------- | --------------------------------------------------------------------------------------------------------- |
 | Overview      | Unmounted. It sends no request of its own (the overview store reads for every tab).                       |
 | Transactions  | Mounted and hidden: it keeps its rows, its pages and its chain. It sends no request; it reads when shown. |
-| Configuration | Unmounted. It sends no request of its own.                                                                |
+| Configuration | Unmounted. Only its change log card sends requests, and only while the tab is open.                       |
 
 On every tab: the header, the page notices (session ended, stale data, the gas mode outage) and the rebalance flow
 bar. The attention list is on Overview only; while another tab is selected, the Overview tab shows the count of its
@@ -123,7 +125,7 @@ No `scroll-area` and no Radix `select`: both add an inline `<style>`, which the 
 
 | Component                                                                                                                         | Props                                                                                                                                                                                                                                                                                                                                     | Usage                                                                                                              |
 | --------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `AppShell`                                                                                                                        | `nav` (the tab list, in the sticky header), `children`                                                                                                                                                                                                                                                                                    | The frame. Only App.tsx uses it.                                                                                   |
+| `AppShell`                                                                                                                        | `nav` (the tab list, in the sticky header), `actions` (feature controls in the header, before the theme menu), `children`                                                                                                                                                                                                                 | The frame. Only App.tsx uses it.                                                                                   |
 | `PageSection`                                                                                                                     | `title`, `description?`, `actions?`, `id?`, `hideTitle?`, `children`                                                                                                                                                                                                                                                                      | `<PageSection title="Chains" description="...">…</PageSection>`                                                    |
 | `StatCard`                                                                                                                        | `label`, `value?`, `unit?`, `hint?`, `status?: { tone, text }` (on the label line; it wraps under a long label), `loading?`                                                                                                                                                                                                               | `<StatCard label="Pending relays" value="12" />`                                                                   |
 | `StatList`, `Stat`                                                                                                                | `Stat`: `label`, `value`, `unit?`, `hint?`, `tone?`, `loading?`                                                                                                                                                                                                                                                                           | `<StatList><Stat label="Relays left" value="38" tone="warning" /></StatList>`                                      |
@@ -195,10 +197,27 @@ set. Add `motion-reduce:animate-none` to a CSS animation such as `animate-spin`.
 
 `src/lib/api.ts`: one function per route, and a reader per answer. Types: `Overview`, `Chain` (`ChainOk` |
 `ChainUnavailable`, tell them apart with `chain.status`), `ChainControl`, `TargetsView`, `HistoryRow`,
-`TransactionsPage`, `Quote`, `SwapResult`, `SwapStatus`, `ControlResponse`, `GasModeView` and the request types.
-Requests: `fetchOverview`, `fetchTransactions(chainId, { limit, before, signal? })`, `fetchQuote`, `postSwap`,
-`fetchSwapStatus`, `postPause`, `postTargets`, `postGasMode({ mode })`, `postLogout`. Each request throws an
-`ApiError` (`lib/errors.ts`). Never parse an answer in a feature: add a reader to api.ts with a test.
+`TransactionsPage`, `Quote`, `SwapResult`, `SwapStatus`, `ControlResponse`, `GasModeView`, `GasModeWrite`, `RpcView`,
+`RpcResponse`, `AuditEntry`, `AuditPage`, `AlertsView`, `AlertsSender` and the request types. Requests:
+`fetchOverview`, `fetchTransactions(chainId, { limit, before, signal? })`, `fetchQuote`, `postSwap`,
+`fetchSwapStatus`, `postPause`, `postTargets`, `postGasMode({ mode })`, `postRpc({ chainId, url })`,
+`fetchAudit({ limit, cursor, signal? })`, `postAlerts({ enabled })`, `postDisconnectSender()`, `postTestEmail()`,
+`postLogout`. `SENDER_LOGIN_PATH` is a link, not a request. Each request throws an `ApiError` (`lib/errors.ts`).
+Never parse an answer in a feature: add a reader to api.ts with a test.
+
+The RPC endpoint: `Chain.rpc` is an `RpcView` (`host`, `source`, `hasDeploy`, `change`), or null from a Worker older
+than the setting. The URL of an endpoint is a secret: the Worker sends only its host, and the page must never put a
+typed URL in a toast, an error text, a log, the hash, storage or a kept draft (`rpc-sheet.tsx` has the rules).
+
+The change log: a write that the change log records (pause, targets, gas mode, RPC endpoint, a rebalance transaction)
+answers `logged`. Call `writeDone(text, answer.logged)` (`lib/write-toast.ts`) after it succeeds: it shows the success
+toast, the warning when `logged` is exactly false, and tells the change log card to read again
+(`announceWrite`/`subscribeWrites` of `lib/write-log.ts`). The change log also records a connect and a disconnect of
+the alert sender (their answers have no `logged`): they call `announceWrite()` only. The alerts switch of one operator
+and a test email are not changes: they call neither.
+
+The email alerts: `Overview.alerts` is an `AlertsView` (`available`, `enabled`, `thresholdRelays`, `email`, `sender`,
+`senderSupported`), or null from a Worker older than the alerts (no bell, no card).
 
 The gas mode: `Overview.gasMode` is a `GasModeView` (`effective`, `deploy`, `source`, `change`, `deductAvailable`,
 `deductProblem`), or null from a Worker older than the setting (the card is then read only). `postGasMode` sends
@@ -219,20 +238,23 @@ gives the sentence for the operator, `isSessionError(error)`. On a session error
 | `useOverviewState()`                 | `{ phase, overview, receivedAt, failedSince, failureText, refreshing, sessionEnded, signingOut, signOutError }`. `phase`: loading, ready, failed, session-ended. |
 | `useOverview()`                      | `Overview` or null.                                                                                                                                              |
 | `useChain(chainId)`                  | One `Chain` or null.                                                                                                                                             |
-| `useOverviewActions()`               | `{ refresh, applyControl(chainId, control), applyGasMode(view), endSession, signOut }`. Stable object.                                                           |
+| `useOverviewActions()`               | `{ refresh, applyControl(chainId, control), applyGasMode(view), applyRpc(chainId, rpc), applyAlerts(view), endSession, signOut }`. Stable object.                |
 | `useRefreshTask(task)`               | Runs `task` with each overview read (the transaction list). The task catches its own errors.                                                                     |
 | `useNow(intervalMs)`                 | The time, new every interval.                                                                                                                                    |
 | `useUpdatedText()`, `useStaleText()` | The header and stale texts.                                                                                                                                      |
 
 The store reads at load, then 30 s after each read while the tab is visible, reads at once when the tab is visible
 again, and stops for good on a session error or sign-out. After a pause or targets write succeeds, call
-`applyControl(chainId, response.control)`; after a gas mode write, `applyGasMode(response.gasMode)`. The answer shows
-at once and stays over an older overview for 15 s (`lib/control-merge.ts`), unless the overview has a later change.
+`applyControl(chainId, response.control)`; after a gas mode write, `applyGasMode(response.gasMode)`; after an RPC
+endpoint write, `applyRpc(response.chainId, response.rpc)` (null removes the chain); after an alerts write,
+`applyAlerts(response)`. The answer shows at once and stays over an older overview for 15 s (`lib/control-merge.ts`),
+unless the overview has a later change. Each of them but `applyAlerts` reads the overview again.
 
 `src/lib/dialogs.tsx`:
 
 - `useDialogs()` → `{ openRebalance(chainId, { token?, opener? }), openTargets(chainId, { opener? }),
-openPause(chainId, { opener? }), openGasMode(mode, { opener? }), close(), current }`. `mode` is `sponsor`,
+openPause(chainId, { opener? }), openGasMode(mode, { opener? }), openRpc(chainId, { opener? }), close(), current }`.
+  `openRpc(null)` opens the sheet to add a chain. `mode` is `sponsor`,
   `deduct`, or null (reset to the deploy config). `opener` defaults to the focused element. Pass
   `event.currentTarget` from a click.
 - `useDialogSlot(kind, { canClose?, fallbackFocus?, onOpenAutoFocus? })` → `{ request, shown, close, rootProps,
@@ -303,6 +325,13 @@ Mock switches: add `?mock=<switch>` to the page URL, before the hash. Join switc
   `status_fail`, `session_on_swap`, `revert`, `slow`.
 - Writes: `control_fail`, `control_refuse`, `control_slow`, `control_timeout` (no answer), `control_lost` (applied, no
   answer), `session_on_write`, `control_null`, `control_absent`, `control_old`.
+- RPC endpoints: `rpc_old` (no `rpc` field, route 404), `rpc_fail`, `rpc_busy`, `rpc_slow`, `rpc_refuse`; a host with
+  `wrongchain` (400) or `down` (502). `control_timeout`, `control_lost` and `session_on_write` apply too.
+- Change log: `audit_old` (404), `audit_empty`, `audit_fail`, `audit_more_fail` (Load more fails), `audit_slow`,
+  `not_logged` (writes answer `logged: false`).
+- Email alerts: `alerts_old` (no `alerts` field), `alerts_off`, `alerts_fail`, `alerts_unavailable` and `sender_none`
+  (no sender), `sender_unsupported`, `sender_denied`, `sender_mismatch`, `test_fail`, `test_limit`. "Connect my Google account"
+  comes back at once with `?sender=connected` (a page load with `sender` keeps the state of the mock).
 - Sign-in: `auth_access`, `auth_absent` (no Sign out), `logout_fail`; the sign-in page
   `/admin/signin?error=denied|state|failed|domain`.
 
@@ -322,6 +351,8 @@ A feature is complete when all of these are true:
 - [ ] Accessible names: icon buttons have `aria-label`; status is Badge + icon + words; tables have a caption.
 - [ ] Both themes: check light, dark and system.
 - [ ] 390 px wide: no horizontal page scroll (a table can scroll in its card). Also 768, 1024 and 1440.
+- [ ] No stray scrollbar: check with classic scrollbars (Chromium `--disable-features=OverlayScrollbar`). An element
+      with `overflow-x-auto` also scrolls on y; give it `overflow-y-hidden` when its content can be 1 px taller.
 - [ ] No console error and no CSP violation, with every dialog, menu and toast of the feature open.
 - [ ] Reduced motion: nothing moves more than a fade.
 - [ ] Copy follows section 8.

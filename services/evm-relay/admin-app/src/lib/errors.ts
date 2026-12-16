@@ -105,6 +105,11 @@ export function errorText(error: unknown, context: ErrorTextContext = {}): strin
       return 'The Worker does not know this request. Reload the page.';
     case 'unsupported_chain':
       return 'The Worker does not serve this chain now. Reload the page to see the chains that it serves.';
+    case 'email_failed':
+      // The Worker's own sentence for an unknown failure is the same as the first sentence here: do not say it twice.
+      return error.detail && error.detail !== 'The email was not sent.'
+        ? `The email was not sent. ${error.detail}`
+        : 'The email was not sent. Try again later.';
     case 'invalid_request':
       return error.detail ? `The Worker refused the request: ${error.detail}` : 'The Worker refused the request.';
     case 'service_unavailable':

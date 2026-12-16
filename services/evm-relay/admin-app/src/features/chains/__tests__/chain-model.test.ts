@@ -66,6 +66,7 @@ function okChain(overrides: Partial<ChainOk> = {}): ChainOk {
     explorerAddressUrl: null,
     control: control(),
     controlAbsent: false,
+    rpc: null,
     status: 'ok',
     unavailable: false,
     native: { symbol: 'ETH', decimals: 18, balance: '318460000000000000', priceUsd: '3412.55' },
@@ -93,6 +94,7 @@ function unavailableChain(overrides: Partial<ChainUnavailable> = {}): ChainUnava
     explorerAddressUrl: null,
     control: control(),
     controlAbsent: false,
+    rpc: null,
     status: 'unavailable',
     unavailable: true,
     ...overrides

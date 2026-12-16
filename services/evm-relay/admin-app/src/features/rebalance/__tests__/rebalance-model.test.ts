@@ -62,6 +62,7 @@ function chain(tokens: TokenBalance[] = [stable(USDC, 'USDC', '412180044')]): Ch
     explorerAddressUrl: 'https://basescan.org/address/',
     control: null,
     controlAbsent: false,
+    rpc: null,
     status: 'ok',
     unavailable: false,
     native: { symbol: 'ETH', decimals: 18, balance: '2141000000000000', priceUsd: '3412.55' },
@@ -167,6 +168,7 @@ describe('the chain and the token', () => {
         explorerAddressUrl: null,
         control: null,
         controlAbsent: false,
+        rpc: null,
         status: 'unavailable',
         unavailable: true
       },
