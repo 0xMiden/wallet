@@ -48,6 +48,14 @@ export const BADGE_CATALOG: readonly BadgeDefinition[] = [
     art: firstSwapArt
   },
   {
+    id: 'miniapp-explorer',
+    available: true,
+    titleI18nKey: 'badgeMiniappExplorer',
+    descriptionI18nKey: 'badgeMiniappExplorerDescription',
+    icon: IconName.ProfileApps,
+    art: miniappExplorerArt
+  },
+  {
     id: 'first-receive',
     available: false,
     titleI18nKey: 'badgeFirstReceive',
@@ -62,13 +70,5 @@ export const BADGE_CATALOG: readonly BadgeDefinition[] = [
     descriptionI18nKey: 'badgeRecoveryCheckedDescription',
     icon: IconName.BadgeRecovery,
     art: recoveryCheckedArt
-  },
-  {
-    id: 'miniapp-explorer',
-    available: true,
-    titleI18nKey: 'badgeMiniappExplorer',
-    descriptionI18nKey: 'badgeMiniappExplorerDescription',
-    icon: IconName.ProfileApps,
-    art: miniappExplorerArt
   }
 ] as const;

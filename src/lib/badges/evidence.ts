@@ -221,6 +221,6 @@ export function badgeCandidates(
       });
   }
   // First Receive needs reliable native-payment provenance (a late bridge tag is not its absence).
-  // Recovery and miniapps need reviewed account-recovery / app-completion signals. Fail closed.
+  // Recovery Checked needs a reviewed account-recovery signal; first-receive and recovery-checked fail closed.
   return result;
 }
