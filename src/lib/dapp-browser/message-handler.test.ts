@@ -13,8 +13,17 @@
  */
 
 const mockProcessDApp = jest.fn();
+const mockIsDAppEnabled = jest.fn(async () => true);
 jest.mock('lib/miden/back/actions', () => ({
+  isDAppEnabled: () => mockIsDAppEnabled(),
   processDApp: (...args: unknown[]) => mockProcessDApp(...args)
+}));
+
+const mockHandleShieldPage = jest.fn();
+jest.mock('lib/miden/back/shield-router', () => ({
+  shieldBackRouter: {
+    handlePageRequest: (...args: unknown[]) => mockHandleShieldPage(...args)
+  }
 }));
 
 import { MidenDAppErrorType, MidenDAppMessageType } from 'lib/adapter/types';
@@ -23,7 +32,10 @@ import type { WebViewMessage } from './message-handler';
 import { handleWebViewMessage } from './message-handler';
 
 beforeEach(() => {
+  jest.clearAllMocks();
   mockProcessDApp.mockReset();
+  mockHandleShieldPage.mockReset();
+  mockIsDAppEnabled.mockReset().mockResolvedValue(true);
 });
 
 const ORIGIN = 'https://miden.xyz';
@@ -197,5 +209,39 @@ describe('reqId round-trip', () => {
     expect(res1.reqId).toBe('id-ping');
     expect(res2.reqId).toBe('id-ok');
     expect(res3.reqId).toBe('id-bad');
+  });
+});
+
+describe('Burner Shield WebView fast-path', () => {
+  it('routes __shield payloads to shieldBackRouter without hitting processDApp', async () => {
+    mockHandleShieldPage.mockResolvedValue({ result: '0x2105' });
+    const payload = { __shield: true as const, kind: 'rpc' as const, method: 'eth_chainId' };
+    const res = await handleWebViewMessage(
+      { type: 'MIDEN_PAGE_REQUEST', payload: payload as never, reqId: 'sh-1' },
+      ORIGIN
+    );
+    expect(mockHandleShieldPage).toHaveBeenCalledWith(ORIGIN, payload, undefined, undefined);
+    expect(mockProcessDApp).not.toHaveBeenCalled();
+    expect(res).toEqual({
+      type: 'MIDEN_PAGE_RESPONSE',
+      payload: { result: '0x2105' },
+      reqId: 'sh-1'
+    });
+  });
+
+  it('rejects __shield requests with 4100 when dApp interactions are disabled', async () => {
+    mockIsDAppEnabled.mockResolvedValueOnce(false);
+    const payload = { __shield: true as const, kind: 'rpc' as const, method: 'eth_requestAccounts' };
+    const res = await handleWebViewMessage(
+      { type: 'MIDEN_PAGE_REQUEST', payload: payload as never, reqId: 'sh-disabled' },
+      ORIGIN,
+      'sess-1'
+    );
+    expect(mockHandleShieldPage).not.toHaveBeenCalled();
+    expect(res).toEqual({
+      type: 'MIDEN_PAGE_RESPONSE',
+      payload: { error: { code: 4100, message: 'dApp connections are disabled in settings' } },
+      reqId: 'sh-disabled'
+    });
   });
 });

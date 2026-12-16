@@ -3,7 +3,9 @@
  */
 
 import { MidenDAppRequest } from 'lib/adapter/types';
-import { processDApp } from 'lib/miden/back/actions';
+import { isDAppEnabled, processDApp } from 'lib/miden/back/actions';
+import { shieldBackRouter } from 'lib/miden/back/shield-router';
+import { isShieldPagePayload } from 'lib/shield/bridge-types';
 
 export interface WebViewMessage {
   type: string;
@@ -53,6 +55,23 @@ export async function handleWebViewMessage(
       return {
         type: 'MIDEN_PAGE_RESPONSE',
         payload: 'PONG',
+        reqId
+      };
+    }
+
+    // Fast-path for Burner Shield EIP-6963 EVM requests: bypasses Miden dAppQueue.
+    if (isShieldPagePayload(payload)) {
+      if (!(await isDAppEnabled())) {
+        return {
+          type: 'MIDEN_PAGE_RESPONSE',
+          payload: { error: { code: 4100, message: 'dApp connections are disabled in settings' } },
+          reqId
+        };
+      }
+      const responsePayload = await shieldBackRouter.handlePageRequest(origin, payload, undefined, sessionId);
+      return {
+        type: 'MIDEN_PAGE_RESPONSE',
+        payload: responsePayload ?? null,
         reqId
       };
     }

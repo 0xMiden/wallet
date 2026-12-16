@@ -263,6 +263,17 @@ jest.mock('lib/miden/back/actions', () => ({
   predictionsSignL1Action: jest.fn(),
   predictionsSignUserAction: jest.fn(),
   predictionsSignBurnerEvmOp: jest.fn(),
+  shieldGetOrCreateBurner: jest.fn(),
+  shieldRotateBurner: jest.fn(),
+  shieldRetireBurner: jest.fn(),
+  shieldListBurners: jest.fn(),
+  shieldUpdateBurner: jest.fn(),
+  shieldPreviewAddresses: jest.fn(),
+  shieldSignEvmOp: jest.fn(),
+  shieldSignPersonalMessage: jest.fn(),
+  shieldSignTypedData: jest.fn(),
+  shieldGetTransitRingStatus: jest.fn(),
+  shieldEnsureTransitRing: jest.fn(),
   getAlertsPublicKey: jest.fn(),
   signAlertsLogin: jest.fn(),
   getAlertsE2eePublicKey: jest.fn(),
@@ -1526,6 +1537,201 @@ describe('processRequest', () => {
       type: WalletMessageType.PredictionsSignBurnerEvmOpResponse,
       result: { op: 'authorization', signature: '0x02' }
     });
+  });
+
+  it('dispatches all Shield requests to Actions', async () => {
+    const shieldBurner = {
+      origin: 'https://app.uniswap.org',
+      accountPublicKey: 'pk',
+      siteIndex: 0,
+      epoch: 0,
+      retry: 0,
+      address: '0x1111111111111111111111111111111111111111',
+      mode: 'sticky',
+      chainId: 8453,
+      dirtyApprovals: false,
+      activeApprovals: [],
+      createdAt: 1,
+      lastActiveAt: 1
+    };
+    const transitStatus = { enabled: true, accounts: [] };
+
+    Actions.shieldGetOrCreateBurner.mockResolvedValueOnce(shieldBurner);
+    expect(
+      await dispatch({
+        type: WalletMessageType.ShieldGetOrCreateBurnerRequest,
+        accountPublicKey: 'pk',
+        origin: 'https://app.uniswap.org',
+        chainId: 8453
+      })
+    ).toEqual({ type: WalletMessageType.ShieldGetOrCreateBurnerResponse, burner: shieldBurner });
+
+    Actions.shieldRotateBurner.mockResolvedValueOnce(shieldBurner);
+    expect(
+      await dispatch({
+        type: WalletMessageType.ShieldRotateBurnerRequest,
+        accountPublicKey: 'pk',
+        origin: 'https://app.uniswap.org',
+        chainId: 8453
+      })
+    ).toEqual({ type: WalletMessageType.ShieldRotateBurnerResponse, burner: shieldBurner });
+
+    Actions.shieldRetireBurner.mockResolvedValueOnce(shieldBurner);
+    expect(
+      await dispatch({
+        type: WalletMessageType.ShieldRetireBurnerRequest,
+        accountPublicKey: 'pk',
+        origin: 'https://app.uniswap.org'
+      })
+    ).toEqual({ type: WalletMessageType.ShieldRetireBurnerResponse, burner: shieldBurner });
+
+    Actions.shieldListBurners.mockResolvedValueOnce([shieldBurner]);
+    expect(
+      await dispatch({ type: WalletMessageType.ShieldListBurnersRequest, accountPublicKey: 'pk', includeRetired: true })
+    ).toEqual({ type: WalletMessageType.ShieldListBurnersResponse, burners: [shieldBurner] });
+
+    Actions.shieldUpdateBurner.mockResolvedValueOnce(shieldBurner);
+    expect(
+      await dispatch({
+        type: WalletMessageType.ShieldUpdateBurnerRequest,
+        accountPublicKey: 'pk',
+        origin: 'https://app.uniswap.org',
+        patch: { dirtyApprovals: true }
+      })
+    ).toEqual({ type: WalletMessageType.ShieldUpdateBurnerResponse, burner: shieldBurner });
+
+    Actions.shieldPreviewAddresses.mockResolvedValueOnce([{ siteIndex: 0, epoch: 0, address: shieldBurner.address }]);
+    expect(
+      await dispatch({
+        type: WalletMessageType.ShieldDerivePreviewRequest,
+        accountPublicKey: 'pk',
+        startSiteIndex: 0,
+        siteCount: 1,
+        epochsPerSite: 1
+      })
+    ).toEqual({
+      type: WalletMessageType.ShieldDerivePreviewResponse,
+      addresses: [{ siteIndex: 0, epoch: 0, address: shieldBurner.address }]
+    });
+
+    Actions.shieldSignEvmOp.mockResolvedValueOnce({ op: 'authorization', signature: '0x03' });
+    expect(
+      await dispatch({
+        type: WalletMessageType.ShieldSignEvmOpRequest,
+        accountPublicKey: 'pk',
+        origin: 'https://app.uniswap.org',
+        chainId: 8453,
+        request: { op: 'authorization', chainId: 8453, nonce: 0 }
+      })
+    ).toEqual({
+      type: WalletMessageType.ShieldSignEvmOpResponse,
+      result: { op: 'authorization', signature: '0x03' }
+    });
+
+    Actions.shieldSignPersonalMessage.mockResolvedValueOnce({
+      signature: '0x04',
+      erc1271Signature: '0x04',
+      address: shieldBurner.address
+    });
+    expect(
+      await dispatch({
+        type: WalletMessageType.ShieldSignPersonalMessageRequest,
+        accountPublicKey: 'pk',
+        origin: 'https://app.uniswap.org',
+        message: 'hi'
+      })
+    ).toEqual({
+      type: WalletMessageType.ShieldSignPersonalMessageResponse,
+      result: { signature: '0x04', erc1271Signature: '0x04', address: shieldBurner.address }
+    });
+
+    Actions.shieldSignTypedData.mockResolvedValueOnce({
+      signature: '0x05',
+      erc1271Signature: '0x05',
+      address: shieldBurner.address
+    });
+    expect(
+      await dispatch({
+        type: WalletMessageType.ShieldSignTypedDataRequest,
+        accountPublicKey: 'pk',
+        origin: 'https://app.uniswap.org',
+        chainId: 8453,
+        typedData: {}
+      })
+    ).toEqual({
+      type: WalletMessageType.ShieldSignTypedDataResponse,
+      result: { signature: '0x05', erc1271Signature: '0x05', address: shieldBurner.address }
+    });
+
+    Actions.shieldGetTransitRingStatus.mockResolvedValueOnce(transitStatus);
+    expect(
+      await dispatch({ type: WalletMessageType.ShieldGetTransitRingStatusRequest, accountPublicKey: 'pk' })
+    ).toEqual({ type: WalletMessageType.ShieldGetTransitRingStatusResponse, status: transitStatus });
+
+    Actions.shieldEnsureTransitRing.mockResolvedValueOnce(transitStatus);
+    expect(await dispatch({ type: WalletMessageType.ShieldEnsureTransitRingRequest, accountPublicKey: 'pk' })).toEqual({
+      type: WalletMessageType.ShieldEnsureTransitRingResponse,
+      status: transitStatus
+    });
+
+    Actions.shieldListBurners.mockResolvedValueOnce([shieldBurner]);
+    Actions.processDApp.mockClear();
+    const tabRes = await dispatch(
+      {
+        type: MidenMessageType.PageRequest,
+        origin: 'https://app.uniswap.org',
+        payload: { __shield: true, kind: 'tab-active', title: 'Uniswap' }
+      },
+      { sender: { id: 'ext-1', url: 'https://app.uniswap.org/swap' } }
+    );
+    expect(tabRes).toEqual({ type: MidenMessageType.PageResponse, payload: { __shield: true, ok: true } });
+    expect(Actions.processDApp).not.toHaveBeenCalled();
+
+    const mismatchRes = await dispatch(
+      {
+        type: MidenMessageType.PageRequest,
+        origin: 'https://app.uniswap.org',
+        payload: { __shield: true, kind: 'tab-active', title: 'Spoof' }
+      },
+      { sender: { id: 'ext-1', url: 'https://evil.example/phish' } }
+    );
+    expect(mismatchRes).toEqual({
+      type: MidenMessageType.PageResponse,
+      payload: { error: { code: 4100, message: 'Sender origin mismatch' } }
+    });
+
+    const missingSenderRes = await dispatch(
+      {
+        type: MidenMessageType.PageRequest,
+        origin: 'https://app.uniswap.org',
+        payload: { __shield: true, kind: 'tab-active', title: 'Missing' }
+      },
+      { sender: { id: 'ext-1' } }
+    );
+    expect(missingSenderRes).toEqual({
+      type: MidenMessageType.PageResponse,
+      payload: { error: { code: 4100, message: 'Missing sender origin' } }
+    });
+
+    Actions.isDAppEnabled.mockResolvedValueOnce(false);
+    const disabledRes = await dispatch(
+      {
+        type: MidenMessageType.PageRequest,
+        origin: 'https://app.uniswap.org',
+        payload: { __shield: true, kind: 'tab-active', title: 'Disabled' }
+      },
+      { sender: { id: 'ext-1', url: 'https://app.uniswap.org/swap' } }
+    );
+    expect(disabledRes).toEqual({
+      type: MidenMessageType.PageResponse,
+      payload: { error: { code: 4100, message: 'dApp connections are disabled in settings' } }
+    });
+
+    expect(await dispatch({ type: WalletMessageType.ShieldSetSidePanelOpenRequest, open: true })).toEqual({
+      type: WalletMessageType.ShieldSetSidePanelOpenResponse
+    });
+    const activeStateRes = await dispatch({ type: WalletMessageType.ShieldGetActiveTabStateRequest });
+    expect(activeStateRes.type).toBe(WalletMessageType.ShieldGetActiveTabStateResponse);
   });
 
   it('GetAuthSecretKeyRequest returns the key from Actions', async () => {
