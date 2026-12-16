@@ -15,7 +15,8 @@ import {
 } from '@miden-sdk/miden-sdk/lazy';
 import { SendTransaction, SignKind } from '@miden-sdk/miden-wallet-adapter-base';
 import { secp256k1 } from '@noble/curves/secp256k1';
-import { hexToBytes } from '@noble/hashes/utils';
+import { sha256 } from '@noble/hashes/sha2';
+import { hexToBytes, utf8ToBytes } from '@noble/hashes/utils';
 import { v4 as uuid } from 'uuid';
 import { parseSignature, parseTransaction, toHex } from 'viem';
 import type { Address, Hex } from 'viem';
@@ -370,6 +371,16 @@ const shieldTransitRingStrgKey = createDynamicStorageKey(StorageEntity.ShieldTra
 
 const SHIELD_TRANSIT_RING_SIZE = 4;
 const SHIELD_TRANSIT_RING_HD_OFFSET = 10_000;
+const SHIELD_TRANSIT_NON_HD_OFFSET = 0x4000_0000;
+
+function shieldTransitRingHdOffset(account: WalletAccount, normKey: string): number {
+  if (Number.isSafeInteger(account.hdIndex) && account.hdIndex >= 0) {
+    return SHIELD_TRANSIT_RING_HD_OFFSET + account.hdIndex * SHIELD_TRANSIT_RING_SIZE;
+  }
+  const digest = sha256(utf8ToBytes(normKey));
+  const slot = (((digest[0]! << 24) | (digest[1]! << 16) | (digest[2]! << 8) | digest[3]!) >>> 0) & 0x07ff_ffff;
+  return SHIELD_TRANSIT_NON_HD_OFFSET + slot * SHIELD_TRANSIT_RING_SIZE;
+}
 
 interface ShieldRetiredEpochRecord {
   epoch: number;
@@ -4430,14 +4441,17 @@ export class Vault {
     originInput: string
   ): Promise<{ origin: string; site: StoredShieldSiteState; privateKey: Hex; address: Address }> {
     const origin = normalizeShieldOrigin(originInput);
-    const state = await this.readShieldVaultState(accountPublicKey);
-    const site = state.sites[origin];
-    if (!site || site.retiredAt !== undefined) {
-      throw new PublicError('No active Shield burner for this origin');
-    }
-    const evmRootKey = await this.fetchEvmPrivateKeyForPerps(accountPublicKey);
-    const derived = deriveShieldBurnerKey(evmRootKey, site.siteIndex, site.epoch);
-    return { origin, site, privateKey: derived.privateKey, address: derived.address };
+    const normKey = normPerpsAccountKey(accountPublicKey);
+    return this.enqueuePerpsScope(this.shieldSitesQueues, normKey, async () => {
+      const state = await this.readShieldVaultState(accountPublicKey);
+      const site = state.sites[origin];
+      if (!site || site.retiredAt !== undefined) {
+        throw new PublicError('No active Shield burner for this origin');
+      }
+      const evmRootKey = await this.fetchEvmPrivateKeyForPerps(accountPublicKey);
+      const derived = deriveShieldBurnerKey(evmRootKey, site.siteIndex, site.epoch);
+      return { origin, site, privateKey: derived.privateKey, address: derived.address };
+    });
   }
 
   private async executeSignedShieldEvmOp(
@@ -4545,6 +4559,11 @@ export class Vault {
     const normKey = normPerpsAccountKey(accountPublicKey);
     return this.enqueuePerpsScope(this.shieldTransitQueues, normKey, () =>
       withError('Failed to read Shield Transit Ring status', async () => {
+        const accountsList = await this.fetchAccounts();
+        const account = accountsList.find(acc => normPerpsAccountKey(acc.publicKey) === normKey);
+        if (!account) {
+          throw new PublicError('Account not found');
+        }
         const key = shieldTransitRingStrgKey(normKey);
         const stored = (await isStored(key))
           ? await fetchAndDecryptOne<ShieldTransitAccountRecord[]>(key, this.vaultKey)
@@ -4565,6 +4584,12 @@ export class Vault {
     const normKey = normPerpsAccountKey(accountPublicKey);
     return this.enqueuePerpsScope(this.shieldTransitQueues, normKey, () =>
       withError('Failed to prepare Shield Transit Ring', async () => {
+        const accountsList = await this.fetchAccounts();
+        const account = accountsList.find(acc => normPerpsAccountKey(acc.publicKey) === normKey);
+        if (!account) {
+          throw new PublicError('Account not found');
+        }
+        const baseHdOffset = shieldTransitRingHdOffset(account, normKey);
         const key = shieldTransitRingStrgKey(normKey);
         const stored = (await isStored(key))
           ? await fetchAndDecryptOne<ShieldTransitAccountRecord[]>(key, this.vaultKey)
@@ -4585,36 +4610,60 @@ export class Vault {
             this.assertRealmSinkIsMine();
             const client = await getMidenClient();
             assertWasmHoldCurrent(hold, 'in ensureShieldTransitRing after client build');
-            const created: ShieldTransitAccountRecord[] = [];
-            for (let transitIndex = 0; transitIndex < SHIELD_TRANSIT_RING_SIZE; transitIndex += 1) {
-              const hdIndex = SHIELD_TRANSIT_RING_HD_OFFSET + transitIndex;
-              const walletSeed = deriveClientSeed(mnemonic, {
-                keyDerivation: NEW_ACCOUNT_KEY_DERIVATION,
-                walletType: WalletType.OnChain,
-                authScheme: NEW_ACCOUNT_AUTH_SCHEME,
-                hdIndex
-              });
-              try {
-                let accountId: string;
+            const progress: ShieldTransitAccountRecord[] = [...existing];
+            const recordedIndices = new Set(existing.map(r => r.transitIndex));
+            let saved = false;
+            try {
+              for (let transitIndex = 0; transitIndex < SHIELD_TRANSIT_RING_SIZE; transitIndex += 1) {
+                assertWasmHoldCurrent(hold, 'in ensureShieldTransitRing before importPublicMidenWalletFromSeed');
+                if (recordedIndices.has(transitIndex)) continue;
+                const hdIndex = baseHdOffset + transitIndex;
+                const walletSeed = deriveClientSeed(mnemonic, {
+                  keyDerivation: NEW_ACCOUNT_KEY_DERIVATION,
+                  walletType: WalletType.OnChain,
+                  authScheme: NEW_ACCOUNT_AUTH_SCHEME,
+                  hdIndex
+                });
                 try {
-                  accountId = await client.importPublicMidenWalletFromSeed(walletSeed, NEW_ACCOUNT_AUTH_SCHEME);
-                } catch (e) {
-                  if (isWasmClientPoisonedError(e) || client.isDisposed || !isAccountNotFoundOnChainError(e)) {
-                    throw e;
+                  let accountId: string;
+                  let imported = false;
+                  try {
+                    accountId = await client.importPublicMidenWalletFromSeed(walletSeed, NEW_ACCOUNT_AUTH_SCHEME);
+                    imported = true;
+                  } catch (e) {
+                    if (isWasmClientPoisonedError(e) || client.isDisposed || !isAccountNotFoundOnChainError(e)) {
+                      throw e;
+                    }
+                    assertWasmHoldCurrent(hold, 'in ensureShieldTransitRing before createMidenWallet');
+                    accountId = await client.createMidenWallet(WalletType.OnChain, walletSeed, NEW_ACCOUNT_AUTH_SCHEME);
+                    assertWasmHoldCurrent(hold, 'in ensureShieldTransitRing after createMidenWallet');
                   }
-                  assertWasmHoldCurrent(hold, 'in ensureShieldTransitRing before createMidenWallet');
-                  accountId = await client.createMidenWallet(WalletType.OnChain, walletSeed, NEW_ACCOUNT_AUTH_SCHEME);
+                  if (imported) {
+                    assertWasmHoldCurrent(hold, 'in ensureShieldTransitRing after importPublicMidenWalletFromSeed');
+                  }
+                  progress.push({ transitIndex, hdIndex, accountId, createdAt: Date.now() });
+                } finally {
+                  walletSeed.fill(0);
                 }
-                created.push({ transitIndex, hdIndex, accountId, createdAt: Date.now() });
-              } finally {
-                walletSeed.fill(0);
+              }
+              assertWasmHoldCurrent(hold, 'in ensureShieldTransitRing before saving');
+              const sorted = [...progress].sort((a, b) => a.transitIndex - b.transitIndex);
+              await encryptAndSaveMany([[key, sorted]], this.vaultKey);
+              saved = true;
+              return sorted;
+            } finally {
+              if (!saved && progress.length > existing.length && getCurrentWasmLockHold() === hold) {
+                const sorted = [...progress].sort((a, b) => a.transitIndex - b.transitIndex);
+                try {
+                  await encryptAndSaveMany([[key, sorted]], this.vaultKey);
+                } catch {
+                  // Preserve the primary failure when best-effort partial persistence fails.
+                }
               }
             }
-            return created;
           },
           { label: 'vault-ensure-shield-transit-ring' }
         );
-        await encryptAndSaveMany([[key, records]], this.vaultKey);
         return { enabled: true, accounts: records };
       })
     );

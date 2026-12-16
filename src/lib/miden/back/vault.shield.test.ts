@@ -34,7 +34,7 @@ jest.mock('lib/platform/storage-adapter', () => ({
 const mockCreateMidenWallet = jest.fn(async (_walletType: unknown, seed: Uint8Array) => {
   return `0xtransit_${Buffer.from(seed.slice(0, 4)).toString('hex')}`;
 });
-const mockImportPublic = jest.fn(async () => {
+const mockImportPublic = jest.fn<Promise<string>, []>(async () => {
   throw Object.assign(new Error('account with id 0x01 not found on the network'), {
     code: 'ACCOUNT_NOT_FOUND_ON_CHAIN'
   });
@@ -328,5 +328,160 @@ describe('Vault Burner Shield & Gated Transit Ring', () => {
     expect(reconnected.address).toBe(created.address);
     expect(reconnected.chainId).toBe(42161);
     expect(reconnected.mode).toBe('oneshot');
+  });
+
+  it('isolates Transit Ring per account (HD and non-HD) and rejects unknown accounts', async () => {
+    const vault = await createSeededVault();
+
+    // Unknown account is rejected.
+    await expect(vault.getShieldTransitRingStatus('0xunknown', false)).rejects.toThrow(PublicError);
+    await expect(vault.ensureShieldTransitRing('0xunknown', false)).rejects.toThrow(PublicError);
+
+    // Add second HD account and two imported (non-HD) accounts and verify disjoint HD indices and distinct transit IDs.
+    const acc2 = '0xshieldacct0002';
+    const imported1 = '0xshieldimported0001';
+    const imported2 = '0xshieldimported0002';
+    const vaultKey = await Passworder.importVaultKey(
+      await Passworder.decryptVaultKeyWithPassword(memoryStore['vault_key_password'] as any, TEST_PASSWORD)
+    );
+    const evm2 = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8' as Address;
+    await encryptAndSaveMany(
+      [
+        [
+          'vault_accounts',
+          [
+            {
+              type: WalletType.OnChain,
+              name: 'Account 1',
+              publicKey: TEST_ACC_PUB,
+              isPublic: true,
+              hdIndex: 0,
+              authScheme: 'ecdsa',
+              evmAddress: '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266' as Address,
+              relayEvmAddress: '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266' as Address
+            },
+            {
+              type: WalletType.OnChain,
+              name: 'Account 2',
+              publicKey: acc2,
+              isPublic: true,
+              hdIndex: 1,
+              authScheme: 'ecdsa',
+              evmAddress: evm2,
+              relayEvmAddress: evm2
+            },
+            {
+              type: WalletType.OnChain,
+              name: 'Imported 1',
+              publicKey: imported1,
+              isPublic: true,
+              hdIndex: -1,
+              authScheme: 'ecdsa'
+            },
+            {
+              type: WalletType.OnChain,
+              name: 'Imported 2',
+              publicKey: imported2,
+              isPublic: true,
+              hdIndex: -1,
+              authScheme: 'ecdsa'
+            }
+          ]
+        ]
+      ],
+      vaultKey
+    );
+
+    const ring1 = await vault.ensureShieldTransitRing(TEST_ACC_PUB, false);
+    const ring2 = await vault.ensureShieldTransitRing(acc2, false);
+    const ringImp1 = await vault.ensureShieldTransitRing(imported1, false);
+    const ringImp2 = await vault.ensureShieldTransitRing(imported2, false);
+    expect(ring1.accounts.map(a => a.hdIndex)).toEqual([10_000, 10_001, 10_002, 10_003]);
+    expect(ring2.accounts.map(a => a.hdIndex)).toEqual([10_004, 10_005, 10_006, 10_007]);
+    for (const r of [ringImp1, ringImp2]) {
+      expect(r.accounts).toHaveLength(4);
+      expect(r.accounts.every(a => a.hdIndex >= 0x4000_0000 && a.hdIndex < 0x8000_0000)).toBe(true);
+    }
+    const allHdIndices = [ring1, ring2, ringImp1, ringImp2].flatMap(r => r.accounts.map(a => a.hdIndex));
+    const allAccountIds = [ring1, ring2, ringImp1, ringImp2].flatMap(r => r.accounts.map(a => a.accountId));
+    expect(new Set(allHdIndices).size).toBe(16);
+    expect(new Set(allAccountIds).size).toBe(16);
+  });
+
+  it('persists partial Transit Ring slots on failure and resumes from the first missing slot', async () => {
+    const partialVault = await createSeededVault();
+
+    // Fail at transitIndex === 1 -> saves slot 0.
+    mockImportPublic
+      .mockRejectedValueOnce(Object.assign(new Error('missing'), { code: 'ACCOUNT_NOT_FOUND_ON_CHAIN' }))
+      .mockRejectedValueOnce(new Error('ETIMEDOUT on slot 1'));
+    await expect(partialVault.ensureShieldTransitRing(TEST_ACC_PUB, false)).rejects.toThrow();
+    expect(mockCreateMidenWallet).toHaveBeenCalledTimes(1);
+    const afterSlot1Fail = await partialVault.getShieldTransitRingStatus(TEST_ACC_PUB, false);
+    expect(afterSlot1Fail.accounts.map(a => a.transitIndex)).toEqual([0]);
+
+    // Resume from slot 1 and fail at transitIndex === 2 -> saves slots 0 and 1.
+    mockCreateMidenWallet.mockClear();
+    mockImportPublic
+      .mockRejectedValueOnce(Object.assign(new Error('missing'), { code: 'ACCOUNT_NOT_FOUND_ON_CHAIN' }))
+      .mockRejectedValueOnce(new Error('ETIMEDOUT on slot 2'));
+    await expect(partialVault.ensureShieldTransitRing(TEST_ACC_PUB, false)).rejects.toThrow();
+    expect(mockCreateMidenWallet).toHaveBeenCalledTimes(1);
+    const afterSlot2Fail = await partialVault.getShieldTransitRingStatus(TEST_ACC_PUB, false);
+    expect(afterSlot2Fail.accounts.map(a => a.transitIndex)).toEqual([0, 1]);
+
+    // Resume from slot 2 -> creates only slots 2 and 3.
+    mockCreateMidenWallet.mockClear();
+    const resumed = await partialVault.ensureShieldTransitRing(TEST_ACC_PUB, false);
+    expect(resumed.accounts.map(a => a.transitIndex)).toEqual([0, 1, 2, 3]);
+    expect(mockCreateMidenWallet).toHaveBeenCalledTimes(2);
+  });
+
+  it('aborts Transit Ring creation without saving if WASM hold is evicted inside importPublic or createMidenWallet', async () => {
+    const evictedVault = await createSeededVault();
+
+    // Evict inside mockImportPublic on slot 0.
+    mockImportPublic.mockImplementationOnce(async () => {
+      activeWasmHold = null;
+      return '0xevicted';
+    });
+    await expect(evictedVault.ensureShieldTransitRing(TEST_ACC_PUB, false)).rejects.toThrow();
+    expect(mockImportPublic).toHaveBeenCalledTimes(1);
+    expect((await evictedVault.getShieldTransitRingStatus(TEST_ACC_PUB, false)).accounts).toEqual([]);
+
+    // Slot 0 succeeds, then evict inside mockCreateMidenWallet on slot 1 -> does not advance to slot 2 or save slot 0.
+    mockImportPublic.mockClear();
+    mockCreateMidenWallet.mockClear();
+    mockCreateMidenWallet
+      .mockImplementationOnce(async (_walletType: unknown, seed: Uint8Array) => {
+        return `0xtransit_${Buffer.from(seed.slice(0, 4)).toString('hex')}`;
+      })
+      .mockImplementationOnce(async () => {
+        activeWasmHold = null;
+        return '0xevicted_create';
+      });
+    await expect(evictedVault.ensureShieldTransitRing(TEST_ACC_PUB, false)).rejects.toThrow();
+    expect(mockCreateMidenWallet).toHaveBeenCalledTimes(2);
+    expect((await evictedVault.getShieldTransitRingStatus(TEST_ACC_PUB, false)).accounts).toEqual([]);
+  });
+
+  it('serializes resolveActiveShieldSiteKey behind concurrent burner rotation and retirement', async () => {
+    const vault = await createSeededVault();
+    await vault.getOrCreateShieldBurner(TEST_ACC_PUB, 'https://app.uniswap.org', 8453);
+
+    const rotatePromise = vault.rotateShieldBurner(TEST_ACC_PUB, 'https://app.uniswap.org', 8453);
+    const signAfterRotatePromise = vault.signShieldPersonalMessage(
+      TEST_ACC_PUB,
+      'https://app.uniswap.org',
+      'hello after rotate'
+    );
+    const [rotated, signedAfterRotate] = await Promise.all([rotatePromise, signAfterRotatePromise]);
+    expect(rotated.epoch).toBe(1);
+    expect(signedAfterRotate.address).toBe(rotated.address);
+
+    const retirePromise = vault.retireShieldBurner(TEST_ACC_PUB, 'https://app.uniswap.org');
+    const signPromise = vault.signShieldPersonalMessage(TEST_ACC_PUB, 'https://app.uniswap.org', 'hello after retire');
+    await retirePromise;
+    await expect(signPromise).rejects.toThrow(/No active Shield burner/);
   });
 });
