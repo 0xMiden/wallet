@@ -2689,4 +2689,271 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
     expect((await hAmbiguous.store.getJob(ambiguousJob.jobId))?.status).toBe('reverted');
     expect(hAmbiguous.getBurner().activeApprovals).toEqual([]);
   });
+
+  it('rejects eth_getBalance errors and non-hex responses with 4900 instead of assuming 0n balance', async () => {
+    const jitSpy = jest.fn(async () => []);
+    const confirmSpy = jest.fn(async () => ({ approved: true }));
+    const hRpcErr = harness({
+      quoteJitUsdcToWeth: jitSpy,
+      confirmAction: confirmSpy,
+      readRpc: async (_chainId, method) => {
+        if (method === 'eth_getBalance') throw new Error('RPC timeout');
+        return '0x100';
+      }
+    });
+    await hRpcErr.provider.request({ method: 'eth_requestAccounts' });
+    await expect(
+      hRpcErr.provider.request({
+        method: 'eth_sendTransaction',
+        params: [{ to: TARGET, value: '0x1', data: '0x' }]
+      })
+    ).rejects.toMatchObject({ code: 4900 });
+    expect(jitSpy).not.toHaveBeenCalled();
+    expect(confirmSpy).not.toHaveBeenCalled();
+
+    const hBadHex = harness({
+      quoteJitUsdcToWeth: jitSpy,
+      readRpc: async (_chainId, method) => {
+        if (method === 'eth_getBalance') return 'not-a-hex-quantity';
+        return '0x100';
+      }
+    });
+    await hBadHex.provider.request({ method: 'eth_requestAccounts' });
+    await expect(hBadHex.provider.submitInternalBatch([{ to: TARGET, value: 1n, data: '0x' }])).rejects.toMatchObject({
+      code: 4900
+    });
+
+    const hNumBal = harness({
+      quoteJitUsdcToWeth: jitSpy,
+      readRpc: async (_chainId, method) => {
+        if (method === 'eth_getBalance') return 12345;
+        return '0x100';
+      }
+    });
+    await hNumBal.provider.request({ method: 'eth_requestAccounts' });
+    await expect(
+      hNumBal.provider.request({
+        method: 'eth_sendTransaction',
+        params: [{ to: TARGET, value: '0x1', data: '0x' }]
+      })
+    ).rejects.toMatchObject({ code: 4900 });
+    expect(jitSpy).not.toHaveBeenCalled();
+
+    const hFunded = harness({
+      quoteJitUsdcToWeth: jitSpy,
+      readRpc: async (_chainId, method) => {
+        if (method === 'eth_getBalance') return '0x10';
+        return '0x100';
+      }
+    });
+    await hFunded.provider.request({ method: 'eth_requestAccounts' });
+    await hFunded.provider.request({
+      method: 'eth_sendTransaction',
+      params: [{ to: TARGET, value: '0x5', data: '0x' }]
+    });
+    expect(jitSpy).not.toHaveBeenCalled();
+    expect(hFunded.submittedBatches).toHaveLength(1);
+  });
+
+  it('invalidates preReviewed on fee token removal and re-confirms once on sponsor->deduct flip or fee increase', async () => {
+    // 1. Removed fee token forces prepareAccountAndFee even when sequence, mode, and validUntil match.
+    let acctTokens: Address[] = [USDC, WETH];
+    const quotedTokens: Address[] = [];
+    const hTokenRemoved = harness({
+      getFeeTokenPriceMicroUsd: async () => 2_000_000_000n,
+      readRpc: async (_chainId, method) => {
+        if (method === 'eth_call') {
+          return encodeFunctionResult({ abi: erc20Abi, functionName: 'decimals', result: 18 });
+        }
+        return '0x100';
+      },
+      fetchRelayAccount: async q => ({
+        chainId: q.chainId,
+        address: BURNER_ADDR,
+        mode: 'deduct',
+        executor: EXECUTOR,
+        feeRecipient: FEE_RECIPIENT,
+        needsAuthorization: false,
+        authorizationNonce: 0,
+        salt: SALT,
+        sequence: 2n,
+        feeTokens: acctTokens,
+        allowedTargets: null,
+        balances: [],
+        relayerFunded: true
+      }),
+      fetchRelayQuote: async q => {
+        quotedTokens.push(q.feeToken);
+        const tokenAddr = q.feeToken.toLowerCase();
+        const feeUnits = tokenAddr === USDC.toLowerCase() ? 150_000n : 75_000_000_000_000n;
+        return {
+          chainId: q.chainId,
+          token: q.feeToken,
+          recipient: FEE_RECIPIENT,
+          fee: feeUnits,
+          gas: 180_000n,
+          sequence: 2n,
+          validUntil: Math.floor(NOW_MS / 1000) + 120,
+          l1Fee: 0n,
+          signature: `0x${'ab'.repeat(65)}`
+        };
+      },
+      confirmAction: async () => {
+        acctTokens = [WETH];
+        return { approved: true };
+      }
+    });
+    await hTokenRemoved.provider.request({ method: 'eth_requestAccounts' });
+    await hTokenRemoved.provider.request({ method: 'eth_sendTransaction', params: [{ to: TARGET, data: '0x1234' }] });
+    expect(quotedTokens).toEqual([USDC, WETH]);
+    expect(hTokenRemoved.submittedBatches[0]!.calls.at(-1)!.to.toLowerCase()).toBe(WETH.toLowerCase());
+
+    // 2. sponsor -> deduct flip across confirmAction re-prompts once and rejects with 4001 if declined.
+    let flipMode: 'sponsor' | 'deduct' = 'sponsor';
+    let flipConfirms = 0;
+    const hFlipDecline = harness({
+      fetchRelayAccount: async q => ({
+        chainId: q.chainId,
+        address: BURNER_ADDR,
+        mode: flipMode,
+        executor: EXECUTOR,
+        feeRecipient: flipMode === 'deduct' ? FEE_RECIPIENT : null,
+        needsAuthorization: false,
+        authorizationNonce: 0,
+        salt: SALT,
+        sequence: 2n,
+        feeTokens: flipMode === 'deduct' ? [USDC] : [],
+        allowedTargets: null,
+        balances: [],
+        relayerFunded: true
+      }),
+      confirmAction: async () => {
+        flipConfirms += 1;
+        if (flipConfirms === 1) {
+          flipMode = 'deduct';
+          return { approved: true };
+        }
+        return { approved: false };
+      }
+    });
+    await hFlipDecline.provider.request({ method: 'eth_requestAccounts' });
+    await expect(
+      hFlipDecline.provider.request({ method: 'eth_sendTransaction', params: [{ to: TARGET, data: '0x1234' }] })
+    ).rejects.toMatchObject({ code: 4001 });
+    expect(flipConfirms).toBe(2);
+    expect(hFlipDecline.submittedBatches).toHaveLength(0);
+
+    // 3. sponsor -> deduct flip approved on re-confirm submits cleanly with deduct fee call.
+    let approveMode: 'sponsor' | 'deduct' = 'sponsor';
+    let approveFlipConfirms = 0;
+    const seenQuotes: (bigint | undefined)[] = [];
+    const hFlipApprove = harness({
+      fetchRelayAccount: async q => ({
+        chainId: q.chainId,
+        address: BURNER_ADDR,
+        mode: approveMode,
+        executor: EXECUTOR,
+        feeRecipient: approveMode === 'deduct' ? FEE_RECIPIENT : null,
+        needsAuthorization: false,
+        authorizationNonce: 0,
+        salt: SALT,
+        sequence: 2n,
+        feeTokens: approveMode === 'deduct' ? [USDC] : [],
+        allowedTargets: null,
+        balances: [],
+        relayerFunded: true
+      }),
+      confirmAction: async ctx => {
+        approveFlipConfirms += 1;
+        seenQuotes.push(ctx.feeQuoteMicroUsd);
+        if (approveFlipConfirms === 1) {
+          approveMode = 'deduct';
+        }
+        return { approved: true };
+      }
+    });
+    await hFlipApprove.provider.request({ method: 'eth_requestAccounts' });
+    await hFlipApprove.provider.request({ method: 'eth_sendTransaction', params: [{ to: TARGET, data: '0x1234' }] });
+    expect(approveFlipConfirms).toBe(2);
+    expect(seenQuotes).toEqual([0n, 150_000n]);
+    expect(hFlipApprove.submittedBatches).toHaveLength(1);
+
+    // 4. Fee increase during confirm 1 triggers re-confirm; another increase during re-confirm refresh rejects with 4900.
+    let spikeNow = NOW_MS;
+    let feeStep = 0;
+    let spikeConfirms = 0;
+    const hDoubleSpike = harness({
+      now: () => spikeNow,
+      fetchRelayQuote: async q => {
+        feeStep += 1;
+        const fee = feeStep === 1 ? 150_000n : feeStep === 2 ? 250_000n : 350_000n;
+        return {
+          chainId: q.chainId,
+          token: USDC,
+          recipient: FEE_RECIPIENT,
+          fee,
+          gas: 180_000n,
+          sequence: 2n,
+          validUntil: Math.floor(spikeNow / 1000) + 120,
+          l1Fee: 0n,
+          signature: `0x${'ab'.repeat(65)}`
+        };
+      },
+      confirmAction: async () => {
+        spikeConfirms += 1;
+        spikeNow += (120 - RELAY_FEE_RENEW_MARGIN_SECONDS + 5) * 1000;
+        return { approved: true };
+      }
+    });
+    await hDoubleSpike.provider.request({ method: 'eth_requestAccounts' });
+    await expect(
+      hDoubleSpike.provider.request({ method: 'eth_sendTransaction', params: [{ to: TARGET, data: '0x1234' }] })
+    ).rejects.toMatchObject({ code: 4900 });
+    expect(spikeConfirms).toBe(2);
+    expect(hDoubleSpike.submittedBatches).toHaveLength(0);
+
+    // 5. clampedCalls returned by re-confirmation triggers fresh quote and updates approval tracking cleanly.
+    const unlimitedApprove = encodeFunctionData({
+      abi: erc20Abi,
+      functionName: 'approve',
+      args: [SPENDER, (1n << 256n) - 1n]
+    });
+    let clampNow = NOW_MS;
+    let clampConfirmTick = 0;
+    const hClampReconfirmTimed = harness({
+      now: () => clampNow,
+      fetchRelayQuote: async q => {
+        clampConfirmTick += 1;
+        const fee = clampConfirmTick === 1 ? 150_000n : clampConfirmTick === 2 ? 250_000n : 240_000n;
+        return {
+          chainId: q.chainId,
+          token: USDC,
+          recipient: FEE_RECIPIENT,
+          fee,
+          gas: 180_000n,
+          sequence: 2n,
+          validUntil: Math.floor(clampNow / 1000) + 120,
+          l1Fee: 0n,
+          signature: `0x${'ab'.repeat(65)}`
+        };
+      },
+      confirmAction: async ctx => {
+        if (ctx.feeQuoteMicroUsd === 150_000n) {
+          clampNow += (120 - RELAY_FEE_RENEW_MARGIN_SECONDS + 5) * 1000;
+          return { approved: true };
+        }
+        return {
+          approved: true,
+          clampedCalls: clampCallApproval(ctx.calls ?? [], 0, 5_000_000n)
+        };
+      }
+    });
+    await hClampReconfirmTimed.provider.request({ method: 'eth_requestAccounts' });
+    await hClampReconfirmTimed.provider.request({
+      method: 'eth_sendTransaction',
+      params: [{ to: USDC, data: unlimitedApprove }]
+    });
+    expect(clampConfirmTick).toBe(3);
+    expect(hClampReconfirmTimed.getBurner().activeApprovals[0]?.amount).toBe('5000000');
+  });
 });

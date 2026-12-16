@@ -1090,13 +1090,17 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
     const totalValue = rawCalls.reduce((sum, call) => sum + call.value, 0n);
     let workingCalls = [...rawCalls];
     if (totalValue > 0n) {
-      let nativeBalance = 0n;
+      let rawBal: unknown;
       try {
-        const rawBal = await deps.readRpc(opChainId, 'eth_getBalance', [burnerSnapshot.address, 'latest']);
-        if (typeof rawBal === 'string' && ETH_QUANTITY_HEX.test(rawBal)) nativeBalance = BigInt(rawBal);
-      } catch {
-        // Handled by shortfall check below if RPC read failed.
+        rawBal = await deps.readRpc(opChainId, 'eth_getBalance', [burnerSnapshot.address, 'latest']);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        throw new ShieldProviderRpcError(4900, `Failed to read burner native balance: ${message}`);
       }
+      if (typeof rawBal !== 'string' || !ETH_QUANTITY_HEX.test(rawBal)) {
+        throw new ShieldProviderRpcError(4900, 'Invalid native balance response from eth_getBalance');
+      }
+      const nativeBalance = BigInt(rawBal);
       const jit = await buildJitEthUnwrapCalls({
         chainId: opChainId,
         burnerAddress: burnerSnapshot.address,
@@ -1164,6 +1168,80 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
       }
     }
 
+    const nowSec = Math.floor(now() / 1000);
+    let finalFee: Awaited<ReturnType<typeof prepareAccountAndFee>>;
+    if (
+      preReviewed &&
+      !options?.skipConfirm &&
+      confirmedCalls === workingCalls &&
+      (!preReviewed.reviewedFee || preReviewed.reviewedFee.quote.validUntil > nowSec + RELAY_FEE_RENEW_MARGIN_SECONDS)
+    ) {
+      const freshAccount = await fetchCheckedAccount(burnerSnapshot, chain, opChainId);
+      if (
+        freshAccount.sequence === preReviewed.account.sequence &&
+        freshAccount.needsAuthorization === preReviewed.account.needsAuthorization &&
+        freshAccount.mode === preReviewed.account.mode &&
+        (!preReviewed.reviewedFee || freshAccount.feeTokens.some(t => sameHex(t, preReviewed.reviewedFee!.token)))
+      ) {
+        finalFee = { ...preReviewed, account: freshAccount };
+      } else {
+        finalFee = await prepareAccountAndFee(burnerSnapshot, chain, opChainId, confirmedCalls, freshAccount);
+      }
+    } else {
+      finalFee = await prepareAccountAndFee(
+        burnerSnapshot,
+        chain,
+        opChainId,
+        confirmedCalls,
+        options?.skipConfirm ? initialAccount : undefined
+      );
+    }
+
+    if (preReviewed && !options?.skipConfirm) {
+      const priorMicroUsd = preReviewed.feeQuoteMicroUsd ?? 0n;
+      const postMicroUsd = finalFee.feeQuoteMicroUsd ?? 0n;
+      const flippedToDeduct = preReviewed.account.mode !== 'deduct' && finalFee.account.mode === 'deduct';
+      if (flippedToDeduct || postMicroUsd > priorMicroUsd) {
+        const reDecision = await deps.confirmAction({
+          kind: 'tx',
+          origin: deps.origin,
+          chainId: opChainId,
+          burner: burnerSnapshot,
+          calls: confirmedCalls,
+          simulation,
+          detectedApprovals: extractApprovalIntents(confirmedCalls),
+          feeEstimateUsd: finalFee.feeEstimateUsd,
+          feeQuoteMicroUsd: finalFee.feeQuoteMicroUsd
+        });
+        if (!reDecision.approved) {
+          throw new ShieldProviderRpcError(4001, 'User rejected updated transaction fee');
+        }
+        assertActiveContext(burnerSnapshot, opChainId);
+        const confirmedMode = finalFee.account.mode;
+        const confirmedMicroUsd = finalFee.feeQuoteMicroUsd ?? 0n;
+        const clampedCallsChanged = reDecision.clampedCalls !== undefined;
+        if (reDecision.clampedCalls) {
+          confirmedCalls = [...reDecision.clampedCalls];
+        }
+        const maxCallsAfterReconfirm = finalFee.account.mode === 'deduct' ? MAX_RELAY_QUOTE_CALLS : MAX_SHIELD_CALLS;
+        if (confirmedCalls.length === 0 || confirmedCalls.length > maxCallsAfterReconfirm) {
+          throw new ShieldProviderRpcError(-32602, `Batch must have 1 to ${maxCallsAfterReconfirm} calls`);
+        }
+        const reNowSec = Math.floor(now() / 1000);
+        const quoteExpired =
+          finalFee.reviewedFee !== undefined &&
+          finalFee.reviewedFee.quote.validUntil <= reNowSec + RELAY_FEE_RENEW_MARGIN_SECONDS;
+        if (clampedCallsChanged || quoteExpired) {
+          finalFee = await prepareAccountAndFee(burnerSnapshot, chain, opChainId, confirmedCalls);
+          const refreshedMicroUsd = finalFee.feeQuoteMicroUsd ?? 0n;
+          const refreshedFlippedToDeduct = confirmedMode !== 'deduct' && finalFee.account.mode === 'deduct';
+          if (refreshedFlippedToDeduct || refreshedMicroUsd > confirmedMicroUsd) {
+            throw new ShieldProviderRpcError(4900, 'Transaction fee increased after re-confirmation');
+          }
+        }
+      }
+    }
+
     const excludePreConfirmSimKeys =
       confirmedCalls !== workingCalls
         ? new Set(
@@ -1194,33 +1272,6 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
       }))
     ];
 
-    const nowSec = Math.floor(now() / 1000);
-    let finalFee: Awaited<ReturnType<typeof prepareAccountAndFee>>;
-    if (
-      preReviewed &&
-      !options?.skipConfirm &&
-      confirmedCalls === workingCalls &&
-      (!preReviewed.reviewedFee || preReviewed.reviewedFee.quote.validUntil > nowSec + RELAY_FEE_RENEW_MARGIN_SECONDS)
-    ) {
-      const freshAccount = await fetchCheckedAccount(burnerSnapshot, chain, opChainId);
-      if (
-        freshAccount.sequence === preReviewed.account.sequence &&
-        freshAccount.needsAuthorization === preReviewed.account.needsAuthorization &&
-        freshAccount.mode === preReviewed.account.mode
-      ) {
-        finalFee = { ...preReviewed, account: freshAccount };
-      } else {
-        finalFee = await prepareAccountAndFee(burnerSnapshot, chain, opChainId, confirmedCalls, freshAccount);
-      }
-    } else {
-      finalFee = await prepareAccountAndFee(
-        burnerSnapshot,
-        chain,
-        opChainId,
-        confirmedCalls,
-        options?.skipConfirm ? initialAccount : undefined
-      );
-    }
     const { account, reviewedFee } = finalFee;
     const finalMaxUserCalls = account.mode === 'deduct' ? MAX_RELAY_QUOTE_CALLS : MAX_SHIELD_CALLS;
     if (confirmedCalls.length === 0 || confirmedCalls.length > finalMaxUserCalls) {
