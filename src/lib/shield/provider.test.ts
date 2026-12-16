@@ -29,7 +29,8 @@ import {
   ERC721_APPROVAL_ALL_ABI,
   PERMIT2_APPROVE_ABI,
   SHIELD_CANONICAL_PERMIT2,
-  SHIELD_CHAIN_METADATA
+  SHIELD_CHAIN_METADATA,
+  shieldChainById
 } from './constants';
 import {
   ShieldProviderRpcError,
@@ -118,8 +119,8 @@ function memoryStore(): ShieldRelayStore & { jobs: Map<string, IShieldRelayJob> 
   };
 }
 
-function harness(overrides: Partial<ShieldProviderDeps> = {}) {
-  let burner = makeBurner();
+function harness(overrides: Partial<ShieldProviderDeps> = {}, initialBurner: Partial<IShieldBurner> = {}) {
+  let burner = makeBurner(initialBurner);
   const store = memoryStore();
   const sleeps: number[] = [];
   const confirms: ShieldConfirmContext[] = [];
@@ -134,14 +135,32 @@ function harness(overrides: Partial<ShieldProviderDeps> = {}) {
       sleeps.push(ms);
     },
     relayStore: store,
-    getRelayChainConfig: () => CHAIN_CFG,
+    getRelayChainConfig: chainId => {
+      const meta = shieldChainById(chainId);
+      if (!meta) return null;
+      return {
+        ...CHAIN_CFG,
+        key: meta.oneClickChain,
+        chainId: meta.chainId
+      };
+    },
     getBurner: async () => burner,
     getOrCreateBurner: async (_pk, _origin, chainId, mode) => {
       burner = { ...burner, chainId, ...(mode ? { mode } : {}) };
       return burner;
     },
     updateBurner: async (_pk, _origin, patch) => {
-      burner = { ...burner, ...patch };
+      if (burner.retiredAt !== undefined) {
+        throw new Error('Shield burner is retired');
+      }
+      if (patch.expectedEpoch !== undefined && burner.epoch !== patch.expectedEpoch) {
+        throw new Error('Shield burner epoch mismatch');
+      }
+      if (patch.expectedAddress !== undefined && burner.address.toLowerCase() !== patch.expectedAddress.toLowerCase()) {
+        throw new Error('Shield burner address mismatch');
+      }
+      const { expectedEpoch: _expectedEpoch, expectedAddress: _expectedAddress, ...rest } = patch;
+      burner = { ...burner, ...rest };
       return burner;
     },
     confirmAction: async (ctx): Promise<ShieldConfirmDecision> => {
@@ -155,6 +174,7 @@ function harness(overrides: Partial<ShieldProviderDeps> = {}) {
     },
     fetchRelayAccount: async q => {
       expect(q.nonceKey).toBe(STANDARD_NONCE_KEY);
+      const chainUsdc = SHIELD_CHAIN_METADATA[q.chainId]?.usdc ?? USDC;
       return {
         chainId: q.chainId,
         address: BURNER_ADDR,
@@ -165,7 +185,7 @@ function harness(overrides: Partial<ShieldProviderDeps> = {}) {
         authorizationNonce: 0,
         salt: SALT,
         sequence: 2n,
-        feeTokens: [USDC],
+        feeTokens: [chainUsdc],
         allowedTargets: null,
         balances: [],
         relayerFunded: true
@@ -173,9 +193,10 @@ function harness(overrides: Partial<ShieldProviderDeps> = {}) {
     },
     fetchRelayQuote: async q => {
       expect(q.nonceKey).toBe(STANDARD_NONCE_KEY);
+      const chainUsdc = SHIELD_CHAIN_METADATA[q.chainId]?.usdc ?? USDC;
       return {
         chainId: q.chainId,
-        token: USDC,
+        token: chainUsdc,
         recipient: FEE_RECIPIENT,
         fee: 150_000n, // $0.15 - above legacy $0.05 deposit cap, well within $0.50 Shield cap!
         gas: 180_000n,
@@ -247,6 +268,7 @@ function harness(overrides: Partial<ShieldProviderDeps> = {}) {
 
   return {
     provider: createShieldEip1193Provider(deps),
+    deps,
     store,
     sleeps,
     confirms,
@@ -680,7 +702,7 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
     expect(await h.provider.request<string>({ method: 'eth_chainId' })).toBe('0xa4b1');
   });
 
-  it('serializes concurrent batches, aborts on chain switch or revoke across confirmAction, and refreshes expired or stale preReviewed quotes', async () => {
+  it('serializes concurrent eth_sendTransaction and submitInternalBatch calls via opQueue', async () => {
     let seq = 2n;
     const seenNonces: bigint[] = [];
     const h = harness({
@@ -743,8 +765,9 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
       batchNonceOf(3n, STANDARD_NONCE_KEY),
       batchNonceOf(4n, STANDARD_NONCE_KEY)
     ]);
+  });
 
-    // Chain switch while confirmAction is pending must reject instead of signing against stale chain.
+  it('aborts tx on mid-confirm wallet_switchEthereumChain without calling signEvmOp', async () => {
     let releaseConfirm!: () => void;
     const confirmStarted = new Promise<void>(resolve => {
       releaseConfirm = resolve;
@@ -773,8 +796,9 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
     resolveDecision({ approved: true });
     await expect(pendingTx).rejects.toMatchObject({ code: 4902 });
     expect(switchSignSpy).not.toHaveBeenCalled();
+  });
 
-    // wallet_revokePermissions during confirmAction must not deadlock and must reject tx/personal_sign/typed_data with 4100.
+  it('aborts tx, personal_sign, and eth_signTypedData_v4 with 4100 on mid-confirm wallet_revokePermissions', async () => {
     for (const method of ['eth_sendTransaction', 'personal_sign', 'eth_signTypedData_v4'] as const) {
       let releaseRevokeConfirm!: () => void;
       const revokeConfirmStarted = new Promise<void>(resolve => {
@@ -824,8 +848,9 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
       await expect(pendingOp).rejects.toMatchObject({ code: 4100 });
       expect(signerSpy).not.toHaveBeenCalled();
     }
+  });
 
-    // Burner rotation (epoch bump) during confirmAction must reject with 4100.
+  it('aborts tx with 4100 when burner rotates (epoch bump) during confirmAction', async () => {
     let releaseRotateConfirm!: () => void;
     const rotateConfirmStarted = new Promise<void>(resolve => {
       releaseRotateConfirm = resolve;
@@ -854,8 +879,9 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
     resolveRotateDecision({ approved: true });
     await expect(pendingRotatedTx).rejects.toMatchObject({ code: 4100 });
     expect(rotateSignSpy).not.toHaveBeenCalled();
+  });
 
-    // Delayed confirm past quote.validUntil - RELAY_FEE_RENEW_MARGIN_SECONDS refreshes quote cleanly.
+  it('refreshes expiring quote cleanly when delayed confirm passes RELAY_FEE_RENEW_MARGIN_SECONDS', async () => {
     let nowMs = NOW_MS;
     let quoteCalls = 0;
     const expiryHarness = harness({
@@ -885,8 +911,9 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
       params: [{ to: TARGET, data: '0x1234' }]
     });
     expect(quoteCalls).toBe(2);
+  });
 
-    // Sequence change across confirmAction invalidates preReviewed and refreshes quote for the new sequence.
+  it('invalidates preReviewed and refreshes quote when account sequence changes across confirmAction', async () => {
     let changingSeq = 2n;
     let seqQuoteCalls = 0;
     const seqHarness = harness({
@@ -931,8 +958,9 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
     });
     expect(seqQuoteCalls).toBe(2);
     expect(seqHarness.submittedBatches[0]?.batchNonce).toBe(batchNonceOf(3n, STANDARD_NONCE_KEY));
+  });
 
-    // Concurrent submitInternalBatch and wallet_sendCalls serialize through opQueue.
+  it('serializes concurrent wallet_sendCalls and submitInternalBatch calls via opQueue', async () => {
     let internalSeq = 2n;
     const mixedNonces: bigint[] = [];
     const mixedHarness = harness({
@@ -991,16 +1019,20 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
     expect(mixedNonces).toEqual([batchNonceOf(2n, STANDARD_NONCE_KEY), batchNonceOf(3n, STANDARD_NONCE_KEY)]);
   });
 
-  it('gates batch call counts by account.mode rather than chain.feeRecipient and rejects missing fee tokens before confirmAction', async () => {
-    const chainNoFeeRecipient: RelayChainConfig = {
-      ...CHAIN_CFG,
-      feeRecipient: undefined
-    };
-    const calls16 = Array.from({ length: 16 }, (_, idx) => ({
+  function makeCalls16() {
+    return Array.from({ length: 16 }, (_, idx) => ({
       to: TARGET,
       value: '0x0',
       data: `0xdead${idx.toString(16).padStart(4, '0')}`
     }));
+  }
+
+  it('gates 16-call batches by account.mode rather than chain.feeRecipient', async () => {
+    const chainNoFeeRecipient: RelayChainConfig = {
+      ...CHAIN_CFG,
+      feeRecipient: undefined
+    };
+    const calls16 = makeCalls16();
 
     let confirmCount = 0;
     const deduct16 = harness({
@@ -1042,7 +1074,6 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
     ).rejects.toMatchObject({ code: -32602 });
     expect(confirmCount).toBe(0);
 
-    // Sponsored mode accepts 16 user calls even when chain.feeRecipient is configured.
     const sponsor16 = harness({
       fetchRelayAccount: async q => ({
         chainId: q.chainId,
@@ -1066,8 +1097,9 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
       params: [{ calls: calls16 }]
     });
     expect(sponsorRes.id).toBeTruthy();
+  });
 
-    // Missing fee token must fail before opening confirmAction instead of being swallowed; simulation_failed opens Fund-First UI.
+  it('rejects missing feeTokens before confirmAction and opens Fund-First UI on simulation_failed', async () => {
     let missingConfirmCalls = 0;
     const noFeeToken = harness({
       getRelayChainConfig: () => ({ ...CHAIN_CFG, chainId: 999999 }),
@@ -1113,8 +1145,9 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
       unfundedSim.provider.request({ method: 'eth_sendTransaction', params: [{ to: TARGET, data: '0x1234' }] })
     ).rejects.toMatchObject({ code: 4001 });
     expect(simConfirmCalls).toBe(1);
+  });
 
-    // Other RelayApiError codes propagate before confirmAction instead of falling back to Fund-First UI.
+  it('propagates non-simulation RelayApiError codes before confirmAction', async () => {
     let otherApiConfirmCalls = 0;
     const otherApiErr = harness({
       confirmAction: async () => {
@@ -1130,8 +1163,10 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
       otherApiErr.provider.request({ method: 'eth_sendTransaction', params: [{ to: TARGET, data: '0x1234' }] })
     ).rejects.toBeInstanceOf(RelayApiError);
     expect(otherApiConfirmCalls).toBe(0);
+  });
 
-    // Post-clamp call overflow (> 15 in deduct) and empty clamp (0 calls) reject with -32602.
+  it('rejects post-clamp call overflow (> 15 in deduct) and empty clampedCalls with -32602', async () => {
+    const calls16 = makeCalls16();
     const clampOverflowSignSpy = jest.fn();
     const clampOverflow = harness({
       confirmAction: async () => ({
@@ -1147,6 +1182,7 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
     await expect(
       clampOverflow.provider.request({ method: 'eth_sendTransaction', params: [{ to: TARGET, data: '0x1234' }] })
     ).rejects.toMatchObject({ code: -32602 });
+
     const clampEmpty = harness({
       confirmAction: async () => ({ approved: true, clampedCalls: [] })
     });
@@ -1155,8 +1191,13 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
       clampEmpty.provider.request({ method: 'eth_sendTransaction', params: [{ to: TARGET, data: '0x1234' }] })
     ).rejects.toMatchObject({ code: -32602 });
     expect(clampOverflowSignSpy).not.toHaveBeenCalled();
+  });
 
-    // deductFeeRecipient falls back to chain.executor when chain.feeRecipient is omitted and rejects mismatched account.feeRecipient.
+  it('uses chain.executor fallback for deductFeeRecipient and rejects mismatched account.feeRecipient', async () => {
+    const chainNoFeeRecipient: RelayChainConfig = {
+      ...CHAIN_CFG,
+      feeRecipient: undefined
+    };
     const executorFeeHarness = harness({
       getRelayChainConfig: () => chainNoFeeRecipient,
       fetchRelayAccount: async q => ({
@@ -1223,30 +1264,28 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
     ).rejects.toBeInstanceOf(RelayMismatchError);
   });
 
-  it('tracks ERC-20 vs Permit2 separately, rolls back revoked/updated approvals and immediate reverts, syncs wallet_getCallsStatus, and isolates revoked/rotated burners', async () => {
-    const erc20Approve10 = encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [SPENDER, 10_000_000n] });
-    const erc20Revoke = encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [SPENDER, 0n] });
-    const permit2Abi = parseAbi([
-      'function approve(address token, address spender, uint160 amount, uint48 expiration)'
-    ]);
-    const permit2Approve = encodeFunctionData({
-      abi: permit2Abi,
-      functionName: 'approve',
-      args: [USDC, SPENDER, 5_000_000n, 1_900_000_000]
-    });
-
-    // Reverting revoke(0n) restores previous ERC-20 approval and dirtyApprovals = true; ERC-20 + Permit2 coexist without colliding.
-    let jobPollState: 'pending' | 'reverted' | 'succeeded' = 'pending';
-    const initialApproval = {
+  function makeUsdcErc20Approval(amount = '10000000') {
+    return {
       chainId: 8453,
       tokenAddress: USDC.toLowerCase() as Address,
       spender: SPENDER.toLowerCase() as Address,
-      amount: '10000000',
+      amount,
       isUnlimited: false,
       standard: 'erc20' as const,
       updatedAt: NOW_MS
     };
-    let seeded = makeBurner({ dirtyApprovals: true, activeApprovals: [initialApproval] });
+  }
+
+  it('rolls back reverted ERC-20 revoke and tracks ERC-20 vs Permit2 separately', async () => {
+    const erc20Revoke = encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [SPENDER, 0n] });
+    const permit2Approve = encodeFunctionData({
+      abi: PERMIT2_APPROVE_ABI,
+      functionName: 'approve',
+      args: [USDC, SPENDER, 5_000_000n, 1_900_000_000]
+    });
+
+    let jobPollState: 'pending' | 'reverted' | 'succeeded' = 'pending';
+    let seeded = makeBurner({ dirtyApprovals: true, activeApprovals: [makeUsdcErc20Approval('10000000')] });
     const hRevoke = harness({
       getBurner: async () => seeded,
       getOrCreateBurner: async () => seeded,
@@ -1279,9 +1318,10 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
     await hRevoke.provider.waitForJobForTests(job0.jobId);
     expect(seeded.dirtyApprovals).toBe(true);
     expect(seeded.activeApprovals).toEqual([expect.objectContaining({ standard: 'erc20', amount: '10000000' })]);
+  });
 
-    // Reverting an allowance update restores the prior allowance amount instead of deleting it.
-    let updateBurnerState = makeBurner({ dirtyApprovals: true, activeApprovals: [initialApproval] });
+  it('restores prior allowance amount when an allowance update reverts', async () => {
+    let updateBurnerState = makeBurner({ dirtyApprovals: true, activeApprovals: [makeUsdcErc20Approval('10000000')] });
     let updatePollState: 'pending' | 'reverted' = 'pending';
     const erc20Approve20 = encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [SPENDER, 20_000_000n] });
     const hUpdate = harness({
@@ -1310,8 +1350,10 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
     expect(updateBurnerState.activeApprovals).toEqual([
       expect.objectContaining({ standard: 'erc20', amount: '10000000' })
     ]);
+  });
 
-    // Post-clamp drop/revoke overrides pre-clamp simulation approval diffs while retaining indirect simulation approvals.
+  it('overrides pre-clamp approval diffs when clampedCalls drops approve while retaining indirect simulation approvals', async () => {
+    const erc20Approve10 = encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [SPENDER, 10_000_000n] });
     const hDropClamp = harness({
       simulateBatch: async () => ({
         ok: true,
@@ -1355,8 +1397,10 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
     expect(hDropClamp.getBurner().activeApprovals).toEqual([
       expect.objectContaining({ tokenAddress: WETH.toLowerCase(), amount: '7000' })
     ]);
+  });
 
-    // Immediate reverted submitRelay does not keep new approvals stuck dirty.
+  it('does not keep approvals dirty when submitRelay returns reverted immediately', async () => {
+    const erc20Approve10 = encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [SPENDER, 10_000_000n] });
     const immReverted = harness({
       submitRelay: async sub => ({
         id: batchDigest(
@@ -1382,8 +1426,9 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
     });
     expect(immReverted.getBurner().dirtyApprovals).toBe(false);
     expect(immReverted.getBurner().activeApprovals).toEqual([]);
+  });
 
-    // wallet_getCallsStatus fires onJobUpdated / onJobSettled and rolls back without crashing when txHash is empty/undefined.
+  it('fires onJobUpdated and rolls back on wallet_getCallsStatus when txHash is missing', async () => {
     const onUpdated = jest.fn();
     const onSettled = jest.fn();
     const hydrated = harness({
@@ -1391,7 +1436,7 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
       onJobSettled: onSettled,
       fetchRelayJob: async q => ({ id: q.id, state: 'reverted', txHash: undefined as unknown as Hex })
     });
-    const pendingBurner = makeBurner({ dirtyApprovals: true, activeApprovals: [initialApproval] });
+    const pendingBurner = makeBurner({ dirtyApprovals: true, activeApprovals: [makeUsdcErc20Approval('10000000')] });
     hydrated.provider.hydrateConnectedBurner(pendingBurner);
     const hydratedJobId = `0x${'44'.repeat(32)}` as Hex;
     const hydratedBatchId = `0x${'55'.repeat(32)}` as Hex;
@@ -1412,8 +1457,9 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
     });
     expect(callsStatus.status).toBe(500);
     expect(onUpdated).toHaveBeenCalledWith(expect.objectContaining({ status: 'reverted' }));
+  });
 
-    // wallet_getCallsStatus checks Set membership across sentHashes and fires onJobUpdated + onJobSettled on succeeded.
+  it('checks Set membership across sentHashes and fires onJobUpdated and onJobSettled on succeeded', async () => {
     const onSucceededUpdated = jest.fn();
     const onSucceededSettled = jest.fn();
     const hashA = `0x${'12'.repeat(32)}` as Hex;
@@ -1454,8 +1500,10 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
       expect.objectContaining({ address: BURNER_ADDR }),
       expect.objectContaining({ status: 'succeeded' })
     );
+  });
 
-    // Reverted background poller after wallet_revokePermissions must NOT resurrect connectedBurner.
+  it('does not resurrect connectedBurner when background poller reverts after wallet_revokePermissions', async () => {
+    const erc20Approve10 = encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [SPENDER, 10_000_000n] });
     const revokeH = harness({
       fetchRelayJob: async q => ({ id: q.id, state: 'reverted', txHash: `0x${'cc'.repeat(32)}` as Hex })
     });
@@ -1470,8 +1518,9 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
     expect(await revokeH.provider.request({ method: 'eth_accounts' })).toEqual([]);
     expect(revokeH.getBurner().dirtyApprovals).toBe(false);
     expect(revokeH.getBurner().activeApprovals).toEqual([]);
+  });
 
-    // wallet_revokePermissions during async eth_signTypedData_v4 signing must NOT resurrect connectedBurner.
+  it('does not resurrect connectedBurner when wallet_revokePermissions runs during async eth_signTypedData_v4', async () => {
     let resolveSignTyped!: (val: { signature: Hex; erc1271Signature: Hex; address: Address }) => void;
     const hRevokeTyped = harness({
       signTypedData: () =>
@@ -1509,14 +1558,76 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
     expect(await hRevokeTyped.provider.request({ method: 'eth_accounts' })).toEqual([]);
   });
 
-  it('preserves later and same-key approvals when an earlier job reverts after revoke or concurrent updates', async () => {
-    const approveUsdc10 = encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [SPENDER, 10_000_000n] });
-    const approveUsdc20 = encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [SPENDER, 20_000_000n] });
-    const approveUsdc30 = encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [SPENDER, 30_000_000n] });
-    const approveUsdc0 = encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [SPENDER, 0n] });
-    const approveWeth5k = encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [SPENDER, 5_000n] });
+  function encodeUsdcApprove(amount: bigint) {
+    return encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [SPENDER, amount] });
+  }
 
-    // 1. Revoke after J1 (USDC) and J2 (WETH) then J1 reverts -> preserves WETH and keeps disconnected.
+  function makeSameKeyApprovalHarness(initialApprovals: IShieldBurner['activeApprovals'] = []) {
+    const sameKeyStates = new Map<string, 'pending' | 'succeeded' | 'reverted'>();
+    let seqSame = 2n;
+    let b = makeBurner({ dirtyApprovals: initialApprovals.length > 0, activeApprovals: initialApprovals });
+    const h = harness({
+      getBurner: async () => b,
+      getOrCreateBurner: async () => b,
+      updateBurner: async (_pk, _orig, patch) => {
+        b = { ...b, ...patch };
+        return b;
+      },
+      fetchRelayAccount: async q => ({
+        chainId: q.chainId,
+        address: BURNER_ADDR,
+        mode: 'deduct',
+        executor: EXECUTOR,
+        feeRecipient: FEE_RECIPIENT,
+        needsAuthorization: false,
+        authorizationNonce: 0,
+        salt: SALT,
+        sequence: seqSame,
+        feeTokens: [USDC],
+        allowedTargets: null,
+        balances: [],
+        relayerFunded: true
+      }),
+      fetchRelayQuote: async q => ({
+        chainId: q.chainId,
+        token: USDC,
+        recipient: FEE_RECIPIENT,
+        fee: 150_000n,
+        gas: 180_000n,
+        sequence: seqSame,
+        validUntil: Math.floor(NOW_MS / 1000) + 120,
+        l1Fee: 0n,
+        signature: `0x${'ab'.repeat(65)}`
+      }),
+      submitRelay: async sub => {
+        const id = batchDigest(
+          CHAIN_CFG.calibur,
+          {
+            chainId: sub.chainId,
+            evmAddress: sub.evmAddress,
+            executor: EXECUTOR,
+            batchNonce: sub.batchNonce,
+            salt: sub.salt,
+            deadline: sub.deadline
+          },
+          sub.calls
+        );
+        seqSame += 1n;
+        sameKeyStates.set(id.toLowerCase(), 'pending');
+        return { id, state: 'pending', txHash: `0x${'aa'.repeat(32)}` };
+      },
+      fetchRelayJob: async q => ({
+        id: q.id,
+        state: sameKeyStates.get(q.id.toLowerCase()) ?? 'pending',
+        txHash: `0x${'bb'.repeat(32)}` as Hex
+      })
+    });
+    return { ...h, sameKeyStates, getState: () => b };
+  }
+
+  it('preserves later succeeded approval and stays disconnected when earlier job reverts after revoke', async () => {
+    const approveUsdc10 = encodeUsdcApprove(10_000_000n);
+    const approveWeth5k = encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [SPENDER, 5_000n] });
     const jobStates1 = new Map<string, 'pending' | 'succeeded' | 'reverted'>();
     let seq1 = 2n;
     const hRevokePreserve = harness({
@@ -1593,8 +1704,10 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
     expect(hRevokePreserve.getBurner().activeApprovals).toEqual([
       expect.objectContaining({ tokenAddress: WETH.toLowerCase(), amount: '5000' })
     ]);
+  });
 
-    // 2. Revoke + external burner rotation before J1 reverts -> must never overwrite rotated burner using stale hint.
+  it('never overwrites externally rotated burner using stale rollback hint after revoke', async () => {
+    const approveUsdc10 = encodeUsdcApprove(10_000_000n);
     let currentExternalBurner = makeBurner({ epoch: 0 });
     const updateCallsOnRotated: unknown[] = [];
     const hRotatedRevoke = harness({
@@ -1637,125 +1750,55 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
     expect(currentExternalBurner.activeApprovals).toHaveLength(1);
     expect(currentExternalBurner.activeApprovals[0]?.amount).toBe('777');
     expect(updateCallsOnRotated.every(p => !('activeApprovals' in (p as Record<string, unknown>)))).toBe(true);
+  });
 
-    // 3. Same-key J1 (added 10M) then J2 (updated 20M), J1 reverts -> preserves 20M instead of deleting.
-    const sameKeyStates = new Map<string, 'pending' | 'succeeded' | 'reverted'>();
-    let seqSame = 2n;
-    const makeSameKeyHarness = (initialApprovals: IShieldBurner['activeApprovals'] = []) => {
-      sameKeyStates.clear();
-      seqSame = 2n;
-      let b = makeBurner({ dirtyApprovals: initialApprovals.length > 0, activeApprovals: initialApprovals });
-      const h = harness({
-        getBurner: async () => b,
-        getOrCreateBurner: async () => b,
-        updateBurner: async (_pk, _orig, patch) => {
-          b = { ...b, ...patch };
-          return b;
-        },
-        fetchRelayAccount: async q => ({
-          chainId: q.chainId,
-          address: BURNER_ADDR,
-          mode: 'deduct',
-          executor: EXECUTOR,
-          feeRecipient: FEE_RECIPIENT,
-          needsAuthorization: false,
-          authorizationNonce: 0,
-          salt: SALT,
-          sequence: seqSame,
-          feeTokens: [USDC],
-          allowedTargets: null,
-          balances: [],
-          relayerFunded: true
-        }),
-        fetchRelayQuote: async q => ({
-          chainId: q.chainId,
-          token: USDC,
-          recipient: FEE_RECIPIENT,
-          fee: 150_000n,
-          gas: 180_000n,
-          sequence: seqSame,
-          validUntil: Math.floor(NOW_MS / 1000) + 120,
-          l1Fee: 0n,
-          signature: `0x${'ab'.repeat(65)}`
-        }),
-        submitRelay: async sub => {
-          const id = batchDigest(
-            CHAIN_CFG.calibur,
-            {
-              chainId: sub.chainId,
-              evmAddress: sub.evmAddress,
-              executor: EXECUTOR,
-              batchNonce: sub.batchNonce,
-              salt: sub.salt,
-              deadline: sub.deadline
-            },
-            sub.calls
-          );
-          seqSame += 1n;
-          sameKeyStates.set(id.toLowerCase(), 'pending');
-          return { id, state: 'pending', txHash: `0x${'aa'.repeat(32)}` };
-        },
-        fetchRelayJob: async q => ({
-          id: q.id,
-          state: sameKeyStates.get(q.id.toLowerCase()) ?? 'pending',
-          txHash: `0x${'bb'.repeat(32)}` as Hex
-        })
-      });
-      return { ...h, getState: () => b };
-    };
-
-    const hAddedOverwrite = makeSameKeyHarness([]);
+  it('preserves later 20M approval instead of deleting when earlier added 10M job reverts', async () => {
+    const hAddedOverwrite = makeSameKeyApprovalHarness([]);
     await hAddedOverwrite.provider.request({ method: 'eth_requestAccounts' });
     await hAddedOverwrite.provider.request({
       method: 'eth_sendTransaction',
-      params: [{ to: USDC, data: approveUsdc10 }]
+      params: [{ to: USDC, data: encodeUsdcApprove(10_000_000n) }]
     });
     await hAddedOverwrite.provider.request({
       method: 'eth_sendTransaction',
-      params: [{ to: USDC, data: approveUsdc20 }]
+      params: [{ to: USDC, data: encodeUsdcApprove(20_000_000n) }]
     });
     const [addedJ1, addedJ2] = [...hAddedOverwrite.store.jobs.keys()] as [Hex, Hex];
-    sameKeyStates.set(addedJ2, 'succeeded');
+    hAddedOverwrite.sameKeyStates.set(addedJ2, 'succeeded');
     await hAddedOverwrite.provider.waitForJobForTests(addedJ2);
-    sameKeyStates.set(addedJ1, 'reverted');
+    hAddedOverwrite.sameKeyStates.set(addedJ1, 'reverted');
     await hAddedOverwrite.provider.waitForJobForTests(addedJ1);
     expect(hAddedOverwrite.getState().dirtyApprovals).toBe(true);
     expect(hAddedOverwrite.getState().activeApprovals).toEqual([
       expect.objectContaining({ tokenAddress: USDC.toLowerCase(), amount: '20000000' })
     ]);
+  });
 
-    // 4. Same-key with prior 10M: J1 updates to 20M, J2 updates to 30M, J1 reverts -> preserves 30M instead of restoring 10M.
-    const prior10 = {
-      chainId: 8453,
-      tokenAddress: USDC.toLowerCase() as Address,
-      spender: SPENDER.toLowerCase() as Address,
-      amount: '10000000',
-      isUnlimited: false,
-      standard: 'erc20' as const,
-      updatedAt: NOW_MS
-    };
-    const hPriorOverwrite = makeSameKeyHarness([prior10]);
+  it('preserves later 30M approval instead of restoring prior 10M when earlier 20M job reverts', async () => {
+    const hPriorOverwrite = makeSameKeyApprovalHarness([makeUsdcErc20Approval('10000000')]);
     await hPriorOverwrite.provider.request({ method: 'eth_requestAccounts' });
     await hPriorOverwrite.provider.request({
       method: 'eth_sendTransaction',
-      params: [{ to: USDC, data: approveUsdc20 }]
+      params: [{ to: USDC, data: encodeUsdcApprove(20_000_000n) }]
     });
     await hPriorOverwrite.provider.request({
       method: 'eth_sendTransaction',
-      params: [{ to: USDC, data: approveUsdc30 }]
+      params: [{ to: USDC, data: encodeUsdcApprove(30_000_000n) }]
     });
     const [priorJ1, priorJ2] = [...hPriorOverwrite.store.jobs.keys()] as [Hex, Hex];
-    sameKeyStates.set(priorJ2, 'succeeded');
+    hPriorOverwrite.sameKeyStates.set(priorJ2, 'succeeded');
     await hPriorOverwrite.provider.waitForJobForTests(priorJ2);
-    sameKeyStates.set(priorJ1, 'reverted');
+    hPriorOverwrite.sameKeyStates.set(priorJ1, 'reverted');
     await hPriorOverwrite.provider.waitForJobForTests(priorJ1);
     expect(hPriorOverwrite.getState().dirtyApprovals).toBe(true);
     expect(hPriorOverwrite.getState().activeApprovals).toEqual([
       expect.objectContaining({ tokenAddress: USDC.toLowerCase(), amount: '30000000' })
     ]);
+  });
 
-    // 5. Same-key identical amount (10M then 10M at same NOW_MS): J1 reverts while J2 succeeded -> preserves 10M.
-    const hSameAmt = makeSameKeyHarness([]);
+  it('preserves identical-amount 10M approval at same NOW_MS when earlier job reverts while J2 succeeded', async () => {
+    const approveUsdc10 = encodeUsdcApprove(10_000_000n);
+    const hSameAmt = makeSameKeyApprovalHarness([]);
     await hSameAmt.provider.request({ method: 'eth_requestAccounts' });
     await hSameAmt.provider.request({
       method: 'eth_sendTransaction',
@@ -1766,58 +1809,62 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
       params: [{ to: USDC, data: approveUsdc10 }]
     });
     const [sameAmtJ1, sameAmtJ2] = [...hSameAmt.store.jobs.keys()] as [Hex, Hex];
-    sameKeyStates.set(sameAmtJ2, 'succeeded');
+    hSameAmt.sameKeyStates.set(sameAmtJ2, 'succeeded');
     await hSameAmt.provider.waitForJobForTests(sameAmtJ2);
-    sameKeyStates.set(sameAmtJ1, 'reverted');
+    hSameAmt.sameKeyStates.set(sameAmtJ1, 'reverted');
     await hSameAmt.provider.waitForJobForTests(sameAmtJ1);
     expect(hSameAmt.getState().dirtyApprovals).toBe(true);
     expect(hSameAmt.getState().activeApprovals).toEqual([
       expect.objectContaining({ tokenAddress: USDC.toLowerCase(), amount: '10000000' })
     ]);
+  });
 
-    // 6. Same-key with prior 10M: J1 revokes (0), J2 re-approves (20M), J1 reverts -> preserves 20M.
-    const hRevokeThenReapprove = makeSameKeyHarness([prior10]);
+  it('preserves later 20M re-approval when earlier revoke(0) job reverts', async () => {
+    const hRevokeThenReapprove = makeSameKeyApprovalHarness([makeUsdcErc20Approval('10000000')]);
     await hRevokeThenReapprove.provider.request({ method: 'eth_requestAccounts' });
     await hRevokeThenReapprove.provider.request({
       method: 'eth_sendTransaction',
-      params: [{ to: USDC, data: approveUsdc0 }]
+      params: [{ to: USDC, data: encodeUsdcApprove(0n) }]
     });
     await hRevokeThenReapprove.provider.request({
       method: 'eth_sendTransaction',
-      params: [{ to: USDC, data: approveUsdc20 }]
+      params: [{ to: USDC, data: encodeUsdcApprove(20_000_000n) }]
     });
     const [revJ1, revJ2] = [...hRevokeThenReapprove.store.jobs.keys()] as [Hex, Hex];
-    sameKeyStates.set(revJ2, 'succeeded');
+    hRevokeThenReapprove.sameKeyStates.set(revJ2, 'succeeded');
     await hRevokeThenReapprove.provider.waitForJobForTests(revJ2);
-    sameKeyStates.set(revJ1, 'reverted');
+    hRevokeThenReapprove.sameKeyStates.set(revJ1, 'reverted');
     await hRevokeThenReapprove.provider.waitForJobForTests(revJ1);
     expect(hRevokeThenReapprove.getState().activeApprovals).toEqual([
       expect.objectContaining({ tokenAddress: USDC.toLowerCase(), amount: '20000000' })
     ]);
+  });
 
-    // 7. Concurrent J1 (10M) and J2 (20M) both revert out of order (J1 first, then J2) -> cleanly restores empty.
-    const hBothRevert = makeSameKeyHarness([]);
+  it('restores empty approvals cleanly when concurrent 10M and 20M jobs both revert out of order', async () => {
+    const hBothRevert = makeSameKeyApprovalHarness([]);
     await hBothRevert.provider.request({ method: 'eth_requestAccounts' });
     await hBothRevert.provider.request({
       method: 'eth_sendTransaction',
-      params: [{ to: USDC, data: approveUsdc10 }]
+      params: [{ to: USDC, data: encodeUsdcApprove(10_000_000n) }]
     });
     await hBothRevert.provider.request({
       method: 'eth_sendTransaction',
-      params: [{ to: USDC, data: approveUsdc20 }]
+      params: [{ to: USDC, data: encodeUsdcApprove(20_000_000n) }]
     });
     const [bothJ1, bothJ2] = [...hBothRevert.store.jobs.keys()] as [Hex, Hex];
-    sameKeyStates.set(bothJ1, 'reverted');
+    hBothRevert.sameKeyStates.set(bothJ1, 'reverted');
     await hBothRevert.provider.waitForJobForTests(bothJ1);
     expect(hBothRevert.getState().activeApprovals).toEqual([
       expect.objectContaining({ tokenAddress: USDC.toLowerCase(), amount: '20000000' })
     ]);
-    sameKeyStates.set(bothJ2, 'reverted');
+    hBothRevert.sameKeyStates.set(bothJ2, 'reverted');
     await hBothRevert.provider.waitForJobForTests(bothJ2);
     expect(hBothRevert.getState().dirtyApprovals).toBe(false);
     expect(hBothRevert.getState().activeApprovals).toEqual([]);
+  });
 
-    // 8. Concurrent J1 revert + wallet_revokePermissions during eth_signTypedData_v4 does not resurrect J1 approval.
+  it('does not resurrect reverted J1 approval on wallet_revokePermissions during concurrent eth_signTypedData_v4', async () => {
+    const approveUsdc10 = encodeUsdcApprove(10_000_000n);
     let resolveTypedSign!: (val: { signature: Hex; erc1271Signature: Hex; address: Address }) => void;
     let releasePoll!: () => void;
     const pollGate = new Promise<void>(resolve => {
@@ -1877,10 +1924,12 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
     expect(hConcurrentTyped.getBurner().activeApprovals).toEqual([
       expect.objectContaining({ standard: 'permit2', tokenAddress: WETH.toLowerCase(), amount: '5000' })
     ]);
+  });
 
-    // 9. When getBurner is supplied and reports retired/rotated after revoke, rollback never calls updateBurner.
+  it('never calls updateBurner during rollback when getBurner reports burner retired after revoke', async () => {
+    const approveUsdc10 = encodeUsdcApprove(10_000_000n);
     let storedRetiredBurner = makeBurner({ epoch: 0 });
-    const updateAfterRetireSpy = jest.fn(async (_pk: string, _orig: string, patch: any) => {
+    const updateAfterRetireSpy = jest.fn(async (_pk: string, _orig: string, patch: Partial<IShieldBurner>) => {
       storedRetiredBurner = { ...storedRetiredBurner, ...patch };
       return storedRetiredBurner;
     });
@@ -1903,28 +1952,29 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
     expect(updateAfterRetireSpy).not.toHaveBeenCalled();
   });
 
-  it('serializes concurrent poller and wallet_getCallsStatus per job, preserves sentHashes, prevents status regression, and settles once', async () => {
-    const hashA = `0x${'11'.repeat(32)}` as Hex;
-    const hashB = `0x${'22'.repeat(32)}` as Hex;
-    const hashC = `0x${'33'.repeat(32)}` as Hex;
+  function makeDelayedRelayStore(): ShieldRelayStore & { jobs: Map<string, IShieldRelayJob> } {
+    const rawStore = memoryStore();
+    return {
+      jobs: rawStore.jobs,
+      getJob: rawStore.getJob,
+      getJobByBatchId: rawStore.getJobByBatchId,
+      deleteJob: rawStore.deleteJob,
+      async putJob(job) {
+        await new Promise(resolve => setTimeout(resolve, 10));
+        await rawStore.putJob(job);
+      }
+    };
+  }
 
-    // 1. Concurrent wallet_getCallsStatus + poller must not duplicate onJobSettled/onJobUpdated or regress terminal status.
+  it('serializes concurrent wallet_getCallsStatus and poller per job without double settling', async () => {
+    const hashB = `0x${'22'.repeat(32)}` as Hex;
     const onUpdated1 = jest.fn();
     const onSettled1 = jest.fn();
     let resolveFirstFetch!: (val: { id: Hex; state: 'pending' | 'succeeded'; txHash: Hex }) => void;
     let resolveSecondFetch!: (val: { id: Hex; state: 'pending' | 'succeeded'; txHash: Hex }) => void;
     let releasePollerSleep!: () => void;
     let fetchCount = 0;
-    const rawStore = memoryStore();
-    const delayedStore: ShieldRelayStore & { jobs: Map<string, IShieldRelayJob> } = {
-      jobs: rawStore.jobs,
-      getJob: rawStore.getJob,
-      getJobByBatchId: rawStore.getJobByBatchId,
-      async putJob(job) {
-        await new Promise(resolve => setTimeout(resolve, 10));
-        await rawStore.putJob(job);
-      }
-    };
+    const delayedStore = makeDelayedRelayStore();
     const hRace = harness({
       relayStore: delayedStore,
       onJobUpdated: onUpdated1,
@@ -1952,7 +2002,6 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
     });
     const raceJob = [...delayedStore.jobs.values()][0]!;
 
-    // Start wallet_getCallsStatus (call 1) and wake up background poller (call 2) concurrently.
     const statusPromise = hRace.provider.request<{ status: number }>({
       method: 'wallet_getCallsStatus',
       params: [sendCallsRes.id]
@@ -1961,25 +2010,28 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
     releasePollerSleep();
     await new Promise(resolve => setTimeout(resolve, 0));
 
-    // If serialized, only the first fetch is in flight until it completes; if unserialized, both are in flight.
     expect(fetchCount).toBe(1);
     resolveFirstFetch({ id: raceJob.jobId, state: 'succeeded', txHash: hashB });
     await statusPromise;
 
-    // Wake poller if it yielded again; it should observe terminal status without polling or double-settling.
     releasePollerSleep?.();
     await hRace.provider.waitForJobForTests(raceJob.jobId);
     expect(resolveSecondFetch).toBeUndefined();
     expect((await delayedStore.getJob(raceJob.jobId))?.status).toBe('succeeded');
     expect(onSettled1).toHaveBeenCalledTimes(1);
     expect(onUpdated1.mock.calls.filter(([j]) => j.status === 'succeeded')).toHaveLength(1);
+  });
 
-    // 2. Two concurrent wallet_getCallsStatus calls on a pending job settle at most once and never regress on delayed pending response.
+  it('settles two concurrent wallet_getCallsStatus calls once without regressing on delayed pending response', async () => {
+    const hashA = `0x${'11'.repeat(32)}` as Hex;
+    const hashB = `0x${'22'.repeat(32)}` as Hex;
+    const hashC = `0x${'33'.repeat(32)}` as Hex;
     const onUpdated2 = jest.fn();
     const onSettled2 = jest.fn();
     let statusFetchCall = 0;
     let resolveStatus1!: (val: { id: Hex; state: 'pending' | 'succeeded'; txHash: Hex }) => void;
     let resolveStatus2!: (val: { id: Hex; state: 'pending' | 'succeeded'; txHash: Hex }) => void;
+    const delayedStore = makeDelayedRelayStore();
     const hConcurrentStatus = harness({
       relayStore: delayedStore,
       onJobUpdated: onUpdated2,
@@ -2028,8 +2080,12 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
     expect((await delayedStore.getJob(manualJobId))?.status).toBe('succeeded');
     expect(onSettled2).toHaveBeenCalledTimes(1);
     expect(onUpdated2).toHaveBeenCalledTimes(1);
+  });
 
-    // 3. Background poller merges sentHashes against latestAfterPoll.sentHashes (never drops hashes added while awaiting).
+  it('merges sentHashes in background poller against latestAfterPoll without dropping concurrent hashes', async () => {
+    const hashA = `0x${'11'.repeat(32)}` as Hex;
+    const hashB = `0x${'22'.repeat(32)}` as Hex;
+    const hashC = `0x${'33'.repeat(32)}` as Hex;
     let releaseHashSleep!: () => void;
     let hashPollIdx = 0;
     const hHashMerge = harness({
@@ -2066,17 +2122,17 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
       params: [{ calls: [{ to: TARGET, data: '0x1234' }] }]
     });
     const mergeJob = [...hHashMerge.store.jobs.values()][0]!;
-    // Before background poller wakes from sleep, wallet_getCallsStatus observes pending hashB.
     await hHashMerge.provider.request({ method: 'wallet_getCallsStatus', params: [mergeCalls.id] });
     expect((await hHashMerge.store.getJob(mergeJob.jobId))?.sentHashes).toEqual([hashA, hashB]);
 
-    // Now wake poller for its poll -> gets succeeded + hashC; must preserve hashB in sentHashes.
     releaseHashSleep();
     const finalMerged = await hHashMerge.provider.waitForJobForTests(mergeJob.jobId);
     expect(finalMerged?.status).toBe('succeeded');
     expect(finalMerged?.sentHashes).toEqual([hashA, hashB, hashC]);
+  });
 
-    // 4. wallet_getCallsStatus resolves burnerHint consistently even after wallet_revokePermissions when getBurner is supplied.
+  it('resolves burnerHint consistently on wallet_getCallsStatus after revoke when getBurner is supplied', async () => {
+    const hashB = `0x${'22'.repeat(32)}` as Hex;
     const onSettledRevokedStatus = jest.fn();
     let storedBurnerForStatus = makeBurner({
       dirtyApprovals: true,
@@ -2127,8 +2183,12 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
     expect(statusHintRes.status).toBe(200);
     expect(onSettledRevokedStatus).toHaveBeenCalledTimes(1);
     expect(onSettledRevokedStatus.mock.calls[0]?.[0]?.activeApprovals).toHaveLength(2);
+  });
 
-    // 5. External terminal store write mid-poll rejects non-terminal regression even when remote responds pending with a new hash.
+  it('rejects non-terminal regression when external store settles job mid-poll', async () => {
+    const hashA = `0x${'11'.repeat(32)}` as Hex;
+    const hashB = `0x${'22'.repeat(32)}` as Hex;
+    const hashC = `0x${'33'.repeat(32)}` as Hex;
     const extStore = memoryStore();
     const putSpy = jest.spyOn(extStore, 'putJob');
     const extJobId = `0x${'81'.repeat(32)}` as Hex;
@@ -2180,8 +2240,7 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
     expect((await extStore.getJob(extJobId))?.finalTxHash).toBe(hashB);
   });
 
-  it('guards wallet_switchEthereumChain against updateBurner errors/races, gates wallet_getCapabilities, rejects empty feeTokens on Shield chains, and falls back to jobId for eth_sendTransaction', async () => {
-    // 1a. wallet_switchEthereumChain leaves currentChainId clean and does not emit chainChanged if updateBurner throws.
+  it('leaves chainId clean and skips chainChanged when updateBurner throws on wallet_switchEthereumChain', async () => {
     const chainEvents1: string[] = [];
     const hSwitchErr = harness({
       updateBurner: async () => {
@@ -2196,8 +2255,9 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
     expect(hSwitchErr.provider.getChainId()).toBe(8453);
     expect(await hSwitchErr.provider.request({ method: 'eth_chainId' })).toBe('0x2105');
     expect(chainEvents1).toEqual([]);
+  });
 
-    // 1b. wallet_switchEthereumChain does not overwrite hydrateConnectedBurner state or emit stale chainChanged.
+  it('ignores stale wallet_switchEthereumChain resolution after hydrateConnectedBurner', async () => {
     let resolveSwitchUpdate!: (b: IShieldBurner) => void;
     const chainEvents2: string[] = [];
     const hSwitchRace = harness({
@@ -2219,15 +2279,17 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
     expect(hSwitchRace.provider.getChainId()).toBe(10);
     expect(hSwitchRace.provider.getConnectedBurner()?.epoch).toBe(1);
     expect(chainEvents2).toEqual([]);
+  });
 
-    // 2. wallet_getCapabilities filters chains using getChainCfg.
+  it('filters wallet_getCapabilities chains using getRelayChainConfig', async () => {
     const hCaps = harness({
       getRelayChainConfig: cid => (cid === 8453 || cid === 42161 ? { ...CHAIN_CFG, chainId: cid } : null)
     });
     const caps = await hCaps.provider.request<Record<string, unknown>>({ method: 'wallet_getCapabilities' });
     expect(Object.keys(caps).sort()).toEqual(['0x2105', '0xa4b1']);
+  });
 
-    // 3. prepareAccountAndFee rejects empty feeTokens even on Base (8453) instead of falling back to usdcAddr.
+  it('rejects empty feeTokens on Base instead of falling back to usdcAddr', async () => {
     const hEmptyFeeTokens = harness({
       fetchRelayAccount: async q => ({
         chainId: q.chainId,
@@ -2249,8 +2311,9 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
     await expect(
       hEmptyFeeTokens.provider.request({ method: 'eth_sendTransaction', params: [{ to: TARGET, data: '0x1234' }] })
     ).rejects.toThrow('No Shield fee token configured');
+  });
 
-    // 4. eth_sendTransaction falls back to job.jobId when pending submission has no txHash yet.
+  it('falls back to job.jobId when eth_sendTransaction pending submission omits txHash', async () => {
     const hNoTxHash = harness({
       submitRelay: async sub => {
         const id = batchDigest(
@@ -3217,5 +3280,32 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
     await expect(
       hAuthErrMap.provider.request({ method: 'eth_sendTransaction', params: [{ to: TARGET, data: '0x1234' }] })
     ).rejects.toMatchObject({ code: -32602 });
+  });
+
+  it('matches harness getRelayChainConfig by chainId and enforces updateBurner epoch/address guards without leaking patch metadata', async () => {
+    const h = harness();
+    expect(h.deps.getRelayChainConfig?.(999999)).toBeNull();
+    await h.provider.request({ method: 'eth_requestAccounts' });
+    await h.provider.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0xa4b1' }] });
+    expect('expectedEpoch' in h.getBurner()).toBe(false);
+    expect('expectedAddress' in h.getBurner()).toBe(false);
+
+    const txHash = await h.provider.request<Hex>({
+      method: 'eth_sendTransaction',
+      params: [{ to: TARGET, data: '0x1234' }]
+    });
+    expect(txHash).toMatch(/^0x/);
+    expect([...h.store.jobs.values()][0]?.chainId).toBe(42161);
+
+    await expect(
+      h.deps.updateBurner('miden-acct-1', 'https://app.uniswap.org', { chainId: 10, expectedEpoch: 99 })
+    ).rejects.toThrow(/epoch mismatch/);
+    await expect(
+      h.deps.updateBurner('miden-acct-1', 'https://app.uniswap.org', { chainId: 10, expectedAddress: SPENDER })
+    ).rejects.toThrow(/address mismatch/);
+    const hRetired = harness({}, { retiredAt: NOW_MS + 1000 });
+    await expect(
+      hRetired.deps.updateBurner('miden-acct-1', 'https://app.uniswap.org', { chainId: 10 })
+    ).rejects.toThrow(/retired/);
   });
 });
