@@ -166,16 +166,6 @@ export function badgesFromHistory(
   return evaluateBadgesFromHistory(rows, accounts, wanted, 0, false).badges;
 }
 
-/** Extract optional Vault witnesses from qualifying historical Mainnet rows. */
-export function badgeWitnessesFromHistory(
-  rows: readonly ITransaction[],
-  accounts: readonly string[],
-  wanted: readonly BadgeId[],
-  verifiedAt: number = Date.now()
-): Partial<Record<BadgeId, BadgeWitness>> {
-  return evaluateBadgesFromHistory(rows, accounts, wanted, verifiedAt, true).witnesses;
-}
-
 export interface BadgeBackfillSource {
   readAwards(): Promise<readonly BadgeId[]>;
   readTransactions(wanted: readonly BadgeId[]): Promise<ITransaction[]>;
