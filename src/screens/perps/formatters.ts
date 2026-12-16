@@ -1,4 +1,11 @@
-import { formatUsdDisplay } from 'lib/i18n/amount-display';
+import { type DisplayAmount, formatUsdDisplay } from 'lib/i18n/amount-display';
+
+const FLOOR_USD_OPTIONS = { rounding: 'down' } as const;
+
+/** Format a Perps USD balance string floored down to two decimal places without rounding up. */
+export function formatFlooredUsd(value: DisplayAmount): string {
+  return formatUsdDisplay(value, FLOOR_USD_OPTIONS);
+}
 
 /**
  * Formatting helpers for Perps signed metrics and numeric badges, extracted outside JSX so

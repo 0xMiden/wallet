@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 
 import { makeWatchlistKey, useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
 import { hapticSelection } from 'lib/mobile/haptics';
@@ -663,5 +663,23 @@ describe('PerpsRoot', () => {
     expect(screen.getByText('perpsDefaultAddressName:{"num":1}')).toBeInTheDocument();
     expect(screen.queryByTestId('perps-open-orders-trigger')).not.toBeInTheDocument();
     expect(screen.queryByTestId(/^perps-position-row-/)).not.toBeInTheDocument();
+  });
+
+  it('floors equity and withdrawable USD down so $4.646032 displays as $4.64 rather than $4.65', () => {
+    const snapshot = usePerpsStore.getState().burnerSnapshots[0]!;
+    usePerpsStore.setState({
+      burnerSnapshots: {
+        0: { ...snapshot, accountValueUsd: '4.646032', withdrawableUsd: '4.646032' }
+      }
+    });
+    render(<PerpsRoot />);
+
+    expect(within(screen.getByTestId('perps-equity-value')).getByText('$4.64')).toHaveAttribute('title', '$4.646032');
+    const flooredNodes = screen.getAllByText('$4.64');
+    expect(flooredNodes.length).toBeGreaterThanOrEqual(2);
+    for (const node of flooredNodes) {
+      expect(node).toHaveAttribute('title', '$4.646032');
+    }
+    expect(screen.queryByText('$4.65')).not.toBeInTheDocument();
   });
 });

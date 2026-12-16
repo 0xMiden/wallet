@@ -5,10 +5,9 @@ import { useTranslation } from 'react-i18next';
 import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
 import { Icon, IconName } from 'app/icons/v2';
 import { AmountInput } from 'components/AmountInput';
-import { Button, ButtonVariant, Card, ErrorLine, Notice, Pill, Skeleton, WaveDots } from 'components/ui';
+import { Button, ButtonVariant, Card, ErrorLine, Notice, Pill, Skeleton, UsdAmount, WaveDots } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { buildAlertScopeKey, useAlertsStore } from 'lib/alerts/store';
-import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { getEffectiveNetworkName, subscribeEffectiveEndpoints } from 'lib/miden-chain/effective-endpoints';
 import { PERPS_HYPERCORE_ACTIVATION_FEE_USD } from 'lib/perps/config';
 import { selectPerpsFundingAdapter } from 'lib/perps/funding/adapter';
@@ -308,7 +307,7 @@ export const PerpsDeposit: FC = () => {
           )}
           <div className="flex items-center justify-between border-t border-hairline pt-1.5 font-semibold">
             <span className="text-ink">{t('perpsFundingNetRow')}</span>
-            <span className="text-ink">{formatUsdDisplay(quote.estimatedNetUsd)}</span>
+            <UsdAmount className="text-ink" amount={quote.estimatedNetUsd} rounding="down" />
           </div>
         </div>
       )}

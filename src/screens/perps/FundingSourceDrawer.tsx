@@ -5,8 +5,7 @@ import type { Address } from 'viem';
 
 import { Icon, IconName } from 'app/icons/v2';
 import { AmountInput } from 'components/AmountInput';
-import { Button, ButtonVariant, Card, ErrorLine, Notice, Pill, WaveDots } from 'components/ui';
-import { formatUsdDisplay } from 'lib/i18n/amount-display';
+import { Button, ButtonVariant, Card, ErrorLine, Notice, Pill, UsdAmount, WaveDots } from 'components/ui';
 import { PERPS_HYPERCORE_ACTIVATION_FEE_USD } from 'lib/perps/config';
 import type { PerpsExchangeClient } from 'lib/perps/exchange-client';
 import { selectPerpsFundingAdapter } from 'lib/perps/funding/adapter';
@@ -209,7 +208,7 @@ export const FundingSourceDrawer: FC<FundingSourceDrawerProps> = ({
               )}
               <div className="flex items-center justify-between border-t border-hairline pt-1.5 font-semibold">
                 <span className="text-ink">{t('perpsFundingNetRow')}</span>
-                <span className="text-ink">{formatUsdDisplay(quote.estimatedNetUsd)}</span>
+                <UsdAmount className="text-ink" amount={quote.estimatedNetUsd} rounding="down" />
               </div>
               <div className="flex items-center justify-between text-caption text-muted">
                 <span>{t('perpsFundingEtaRow')}</span>

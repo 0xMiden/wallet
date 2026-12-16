@@ -26,7 +26,17 @@ describe('perps errors', () => {
     ['Minimum value is $10', 'MIN_NOTIONAL', 'perpsErrorMinNotional', false],
     ['Price too far from oracle', 'ORACLE_BAND', 'perpsErrorOracleBand', false],
     ['Nonce rejected', 'NONCE_REJECTED', 'perpsErrorNonceRejected', false],
-    ['User rejected', 'USER_REJECTED', 'perpsErrorUserRejected', false]
+    ['User rejected', 'USER_REJECTED', 'perpsErrorUserRejected', false],
+    ['Insufficient balance for withdrawal.', 'INSUFFICIENT_MARGIN', 'perpsErrorInsufficientMargin', false],
+    [
+      'Insufficient HyperCore USDC balance for Perps withdrawal',
+      'INSUFFICIENT_MARGIN',
+      'perpsErrorInsufficientMargin',
+      false
+    ],
+    ['Insufficient withdrawable balance', 'INSUFFICIENT_MARGIN', 'perpsErrorInsufficientMargin', false],
+    ['Insufficient spot balance', 'INSUFFICIENT_MARGIN', 'perpsErrorInsufficientMargin', false],
+    ['Insufficient perp balance', 'INSUFFICIENT_MARGIN', 'perpsErrorInsufficientMargin', false]
   ])('maps an error envelope containing %s', (message, code, i18nKey, retryable) => {
     expect(classifyHyperliquidError({ message })).toMatchObject({ code, i18nKey, retryable });
   });

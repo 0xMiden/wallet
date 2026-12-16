@@ -384,10 +384,8 @@ export const PerpsRoot: FC = () => {
   const withdrawableNum = snapshot ? Number(snapshot.withdrawableUsd) : null;
   const marginDisplay =
     marginUsedNum !== null && Number.isFinite(marginUsedNum) ? formatUsdDisplay(marginUsedNum) : EMPTY_METRIC_DASH;
-  const withdrawableDisplay =
-    withdrawableNum !== null && Number.isFinite(withdrawableNum)
-      ? formatUsdDisplay(withdrawableNum)
-      : EMPTY_METRIC_DASH;
+  const withdrawableAmount =
+    withdrawableNum !== null && Number.isFinite(withdrawableNum) && snapshot ? snapshot.withdrawableUsd : null;
   const bodyScrollClass = command ? 'px-0 pt-0 pb-4' : 'px-4 pt-1 pb-28';
   const activeBurnerLabel =
     activeBurner?.alias ||
@@ -472,7 +470,15 @@ export const PerpsRoot: FC = () => {
                         data-testid="perps-equity-value"
                         className="text-title-tab font-extrabold text-ink tabular-nums"
                       >
-                        {formatUsdDisplay(equityNum)}
+                        <UsdAmount
+                          amount={
+                            equityNum !== null && Number.isFinite(equityNum) && snapshot
+                              ? snapshot.accountValueUsd
+                              : null
+                          }
+                          rounding="down"
+                          placeholder={EMPTY_METRIC_DASH}
+                        />
                       </div>
                     )}
                   </div>
@@ -517,7 +523,9 @@ export const PerpsRoot: FC = () => {
                         </span>
                         <span>
                           {t('perpsWithdrawable')}:{' '}
-                          <strong className="font-semibold text-ink">{withdrawableDisplay}</strong>
+                          <strong className="font-semibold text-ink">
+                            <UsdAmount amount={withdrawableAmount} rounding="down" placeholder={EMPTY_METRIC_DASH} />
+                          </strong>
                         </span>
                       </>
                     )}

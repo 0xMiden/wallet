@@ -3,8 +3,7 @@ import React, { FC, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Icon, IconName } from 'app/icons/v2';
-import { AlertSheet, Button, ButtonVariant, Notice, Pill } from 'components/ui';
-import { formatUsdDisplay } from 'lib/i18n/amount-display';
+import { AlertSheet, Button, ButtonVariant, Notice, Pill, UsdAmount } from 'components/ui';
 import { PERPS_MAX_CONSECUTIVE_UNFUNDED_BURNERS } from 'lib/perps/config';
 import { usePerpsStore } from 'lib/perps/store';
 import { useWalletStore } from 'lib/store';
@@ -123,7 +122,7 @@ export const TradingAddressSwitcher: FC<TradingAddressSwitcherProps> = ({ open, 
                     </button>
 
                     <div className="flex shrink-0 items-center gap-2">
-                      <span className="text-value text-ink tabular-nums">{formatUsdDisplay(equity)}</span>
+                      <UsdAmount className="text-value text-ink tabular-nums" amount={equity} rounding="down" />
                       <Pill size="xs" tone={activated ? 'positive' : 'warning'}>
                         {activated ? t('perpsActivatedBadge') : t('perpsUnactivatedBadge')}
                       </Pill>

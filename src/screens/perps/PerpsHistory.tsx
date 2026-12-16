@@ -3,7 +3,7 @@ import React, { FC, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
-import { Card, Pill, SegmentedControl, StatusBadge, type Status } from 'components/ui';
+import { Card, Pill, SegmentedControl, StatusBadge, UsdAmount, type Status } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import type { IPerpsTransfer, PerpsTransferStatus } from 'lib/miden/db/types';
@@ -207,7 +207,7 @@ export const PerpsHistory: FC = () => {
                   <div className="text-caption text-muted">{row.rail}</div>
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
-                  <span className="text-value text-ink tabular-nums">{formatUsdDisplay(row.amountUsd)}</span>
+                  <UsdAmount className="text-value text-ink tabular-nums" amount={row.amountUsd} rounding="down" />
                   <StatusBadge status={transferStatusBadge(row.status)} size="sm" />
                 </div>
               </Card>

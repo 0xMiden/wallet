@@ -47,7 +47,11 @@ export function classifyHyperliquidError(raw: unknown): PerpsError {
   if (lc.includes('stale')) {
     return new PerpsError('STALE_PRICE', 'perpsErrorStalePrice', text, true, text);
   }
-  if (lc.includes('insufficient margin') || lc.includes('insufficient balance')) {
+  if (
+    lc.includes('insufficient margin') ||
+    lc.includes('insufficient balance') ||
+    /insufficient\s+(?:withdrawable|spot|perp|hypercore\s+usdc)/i.test(lc)
+  ) {
     return new PerpsError('INSUFFICIENT_MARGIN', 'perpsErrorInsufficientMargin', text, false, text);
   }
   if (lc.includes('immediately match') || lc.includes('post only') || lc.includes('alo')) {

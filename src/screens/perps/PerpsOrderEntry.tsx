@@ -55,7 +55,7 @@ import { cn } from 'lib/ui/util';
 import { goBack, useLocation } from 'lib/woozie';
 import { useOptionalCommandDrafts } from 'screens/command/command-drafts';
 
-import { formatLeverageBadge, formatPctBadge } from './formatters';
+import { formatFlooredUsd, formatLeverageBadge, formatPctBadge } from './formatters';
 import { FundingSourceDrawer } from './FundingSourceDrawer';
 import { PerpsOnboarding } from './PerpsOnboarding';
 import { usePerpsRuntime } from './usePerpsRuntime';
@@ -945,7 +945,7 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
               <span>{t('perpsSizeLabel', { coin })}</span>
               <span className="tabular-nums">
                 {t('perpsAvailableMargin', {
-                  amount: formatUsdDisplay(availableMarginNum)
+                  amount: formatFlooredUsd(availableMarginNum)
                 })}
               </span>
             </div>
