@@ -173,7 +173,28 @@ it('does not award reclaimed swaps or unavailable tasks', () => {
         row({
           id: 'usdcx-ok',
           type: 'bridged-send',
-          extraInputs: { provider: 'usdcx', shieldFunding: true, usdcxBurn: { phase: 'confirmed' } }
+          extraInputs: {
+            provider: 'usdcx',
+            shieldFunding: true,
+            usdcxBurn: { phase: 'confirmed', payout: { transactionHash: '0x1234' } }
+          }
+        })
+      ],
+      ['account-a'],
+      ['miniapp-explorer']
+    )
+  ).toEqual(['miniapp-explorer']);
+  expect(
+    badgesFromHistory(
+      [
+        row({
+          id: 'usdcx-balance-ok',
+          type: 'bridged-send',
+          extraInputs: {
+            provider: 'usdcx',
+            shieldFunding: true,
+            usdcxBurn: { phase: 'confirmed', destinationBalanceConfirmed: { balance: '500', blockNumber: '9' } }
+          }
         })
       ],
       ['account-a'],
@@ -185,9 +206,34 @@ it('does not award reclaimed swaps or unavailable tasks', () => {
       [
         row({ id: 'missing-provider', type: 'bridged-send', extraInputs: { shieldFunding: true } }),
         row({
+          id: 'unflagged-near',
+          type: 'bridged-send',
+          extraInputs: { provider: 'near-intents', oneClick: { phase: 'delivered' } }
+        }),
+        row({
+          id: 'unflagged-usdcx',
+          type: 'bridged-send',
+          extraInputs: { provider: 'usdcx', usdcxBurn: { phase: 'confirmed', payout: { transactionHash: '0x1234' } } }
+        }),
+        row({
+          id: 'unflagged-epoch',
+          type: 'bridged-send',
+          extraInputs: { provider: 'epoch', epochStatus: 'confirmed' }
+        }),
+        row({
+          id: 'unflagged-agglayer',
+          type: 'bridged-send',
+          extraInputs: { provider: 'agglayer', claimStatus: 'claimed' }
+        }),
+        row({
           id: 'near-refunded',
           type: 'bridged-send',
           extraInputs: { provider: 'near-intents', shieldFunding: true, oneClick: { phase: 'refunded' } }
+        }),
+        row({
+          id: 'usdcx-burn-confirmed-unpaid',
+          type: 'bridged-send',
+          extraInputs: { provider: 'usdcx', shieldFunding: true, usdcxBurn: { phase: 'confirmed' } }
         }),
         row({
           id: 'usdcx-failed',
@@ -196,6 +242,19 @@ it('does not award reclaimed swaps or unavailable tasks', () => {
             provider: 'usdcx',
             shieldFunding: true,
             usdcxBurn: { phase: 'confirmed', withdrawal: { status: 'failed' } }
+          }
+        }),
+        row({
+          id: 'usdcx-expired',
+          type: 'bridged-send',
+          extraInputs: {
+            provider: 'usdcx',
+            shieldFunding: true,
+            usdcxBurn: {
+              phase: 'confirmed',
+              withdrawal: { status: 'expired' },
+              destinationBalanceConfirmed: { balance: '500', blockNumber: '9' }
+            }
           }
         }),
         row({

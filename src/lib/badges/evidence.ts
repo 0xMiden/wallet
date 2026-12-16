@@ -1,6 +1,7 @@
 import { compareAccountIds } from 'lib/miden/activity/utils';
 import type { BalanceRequirement } from 'lib/miden/balance-snapshot';
 import { ITransactionStatus, type IConsumedNote, type ITransaction, type ITransactionType } from 'lib/miden/db/types';
+import { isUsdcxPayoutConfirmed } from 'lib/usdcx/destination-status';
 
 import { BADGE_IDS, type BadgeId } from './types';
 
@@ -113,11 +114,7 @@ export function hasDeliveredShieldFunding(row: ITransaction): boolean {
     case 'near-intents':
       return extra.oneClick?.phase === 'delivered';
     case 'usdcx':
-      return (
-        extra.usdcxBurn?.phase === 'confirmed' &&
-        extra.usdcxBurn.withdrawal?.status !== 'failed' &&
-        extra.usdcxBurn.withdrawal?.status !== 'expired'
-      );
+      return isUsdcxPayoutConfirmed(extra.usdcxBurn) && extra.usdcxBurn?.withdrawal?.status !== 'expired';
     case 'epoch':
       return extra.epochStatus === 'confirmed';
     case 'agglayer':

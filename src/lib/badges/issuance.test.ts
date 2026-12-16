@@ -602,9 +602,37 @@ describe('fully settled swap evidence', () => {
     expect(h.awards()).toEqual([]);
   });
   it('does not award unsupported receive, recovery or un-flagged miniapp events', async () => {
-    const h = harness([base({ type: 'consume' }), base({ type: 'execute' }), base({ type: 'bridged-send' })]);
+    const unflaggedDelivered: ITransaction[] = [
+      base({
+        id: 'unflagged-near',
+        type: 'bridged-send',
+        extraInputs: { provider: 'near-intents', oneClick: { phase: 'delivered' } }
+      }),
+      base({
+        id: 'unflagged-usdcx',
+        type: 'bridged-send',
+        extraInputs: { provider: 'usdcx', usdcxBurn: { phase: 'confirmed', payout: { transactionHash: '0x1234' } } }
+      }),
+      base({
+        id: 'unflagged-epoch',
+        type: 'bridged-send',
+        extraInputs: { provider: 'epoch', epochStatus: 'confirmed' }
+      }),
+      base({
+        id: 'unflagged-agglayer',
+        type: 'bridged-send',
+        extraInputs: { provider: 'agglayer', claimStatus: 'claimed' }
+      })
+    ];
+    const h = harness([
+      base({ type: 'consume' }),
+      base({ type: 'execute' }),
+      base({ type: 'bridged-send' }),
+      ...unflaggedDelivered
+    ]);
     await h.issuer.refresh();
     expect(h.awards()).toEqual([]);
+    expect(badgeCandidates(unflaggedDelivered, ['account-a'], ['miniapp-explorer'])).toEqual([]);
   });
 
   it('awards miniapp-explorer only for committed Mainnet shield funding rows with confirmed bridge delivery', async () => {
@@ -627,7 +655,20 @@ describe('fully settled swap evidence', () => {
           base({
             id: 'delivered-usdcx',
             type: 'bridged-send',
-            extraInputs: { provider: 'usdcx', shieldFunding: true, usdcxBurn: { phase: 'confirmed' } }
+            extraInputs: {
+              provider: 'usdcx',
+              shieldFunding: true,
+              usdcxBurn: { phase: 'confirmed', payout: { transactionHash: '0x1234' } }
+            }
+          }),
+          base({
+            id: 'delivered-usdcx-balance',
+            type: 'bridged-send',
+            extraInputs: {
+              provider: 'usdcx',
+              shieldFunding: true,
+              usdcxBurn: { phase: 'confirmed', destinationBalanceConfirmed: { balance: '500', blockNumber: '9' } }
+            }
           }),
           base({
             id: 'delivered-epoch',
@@ -643,7 +684,7 @@ describe('fully settled swap evidence', () => {
         ['account-a'],
         ['miniapp-explorer']
       )
-    ).toHaveLength(3);
+    ).toHaveLength(4);
 
     const rejectedCases: ITransaction[] = [
       base({ id: 'no-provider', type: 'bridged-send', extraInputs: { shieldFunding: true } }),
@@ -673,12 +714,30 @@ describe('fully settled swap evidence', () => {
         extraInputs: { provider: 'usdcx', shieldFunding: true, usdcxBurn: { phase: 'discarded' } }
       }),
       base({
+        id: 'usdcx-burn-confirmed-unpaid',
+        type: 'bridged-send',
+        extraInputs: { provider: 'usdcx', shieldFunding: true, usdcxBurn: { phase: 'confirmed' } }
+      }),
+      base({
+        id: 'usdcx-withdrawal-created-unpaid',
+        type: 'bridged-send',
+        extraInputs: {
+          provider: 'usdcx',
+          shieldFunding: true,
+          usdcxBurn: { phase: 'confirmed', withdrawal: { id: 'w1', revision: 1 } }
+        }
+      }),
+      base({
         id: 'usdcx-withdrawal-failed',
         type: 'bridged-send',
         extraInputs: {
           provider: 'usdcx',
           shieldFunding: true,
-          usdcxBurn: { phase: 'confirmed', withdrawal: { status: 'failed' } }
+          usdcxBurn: {
+            phase: 'confirmed',
+            withdrawal: { status: 'failed' },
+            destinationBalanceConfirmed: { balance: '500', blockNumber: '9' }
+          }
         }
       }),
       base({
@@ -687,7 +746,11 @@ describe('fully settled swap evidence', () => {
         extraInputs: {
           provider: 'usdcx',
           shieldFunding: true,
-          usdcxBurn: { phase: 'confirmed', withdrawal: { status: 'expired' } }
+          usdcxBurn: {
+            phase: 'confirmed',
+            withdrawal: { status: 'expired' },
+            destinationBalanceConfirmed: { balance: '500', blockNumber: '9' }
+          }
         }
       }),
       base({
