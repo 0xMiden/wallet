@@ -58,7 +58,8 @@ function mintCandidates(
       if (!sameWalletAccountId(note.senderAddress, nativeAssetId) || !sameWalletAccountId(note.faucetId, nativeAssetId))
         continue;
       const known = firstClaimAt.get(note.id);
-      firstClaimAt.set(note.id, known === undefined ? row.initiatedAt : Math.min(known, row.initiatedAt));
+      const claimTime = row.firstInitiatedAt ?? row.initiatedAt;
+      firstClaimAt.set(note.id, known === undefined ? claimTime : Math.min(known, claimTime));
     }
   }
   return firstClaimAt;

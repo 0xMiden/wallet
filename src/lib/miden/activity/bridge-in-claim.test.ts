@@ -272,9 +272,14 @@ describe('readDepositClaimFailure', () => {
     expect((await read(newer))?.noteId).toBe('note-b');
     expect((await getDepositMintClaim(older))?.noteId).toBe('note-a');
 
-    // A retry that requeues A's failed row in place.
+    // A retry that requeues A's failed row in place: the queue's time moves past B's claim, the first queue time stays.
     await Repo.transactions.delete('retry-a');
-    await Repo.transactions.update('claim-a', { status: ITransactionStatus.Queued, error: undefined });
+    await Repo.transactions.update('claim-a', {
+      status: ITransactionStatus.Queued,
+      error: undefined,
+      initiatedAt: start + 150,
+      firstInitiatedAt: start + 60
+    });
     expect(await read(older)).toBeUndefined();
     expect((await read(newer))?.noteId).toBe('note-b');
     expect((await getDepositMintClaim(older))?.noteId).toBe('note-a');
