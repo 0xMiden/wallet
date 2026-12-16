@@ -44,6 +44,7 @@ export const SwapSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, 
     offeredAmount,
     offeredText,
     offeredReturnText,
+    nativeFaucetId,
     requestedFaucetId,
     requestedText,
     requestedTotalText,
@@ -150,9 +151,25 @@ export const SwapSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, 
               <StatusBadge status="open" size="md" live />
             </DetailRow>
             {placedAt && <DetailRow label={t('date')}>{placedAt}</DetailRow>}
-            {offeredText && <DetailRow label={t('swapPaying')}>{offeredText}</DetailRow>}
-            {requestedText && <DetailRow label={t('swapReceivingEstimate')}>{requestedText}</DetailRow>}
-            {feeText && <DetailRow label={t('networkFee')}>{feeText}</DetailRow>}
+            {/* Every token amount carries its token's logo. */}
+            {offeredText && (
+              <DetailRow label={t('swapPaying')} token={{ faucetId: transaction?.faucetId }}>
+                {offeredText}
+              </DetailRow>
+            )}
+            {requestedText && (
+              <DetailRow label={t('swapReceivingEstimate')} token={{ faucetId: requestedFaucetId }}>
+                {requestedText}
+              </DetailRow>
+            )}
+            {feeText && (
+              <DetailRow
+                label={t('networkFee')}
+                token={{ faucetId: transaction?.feeFaucetId ?? nativeFaucetId ?? undefined }}
+              >
+                {feeText}
+              </DetailRow>
+            )}
             {txHash && (
               <DetailRow
                 label={t('sourceTx', { defaultValue: 'Transaction ID' })}

@@ -150,7 +150,14 @@ export const SendSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, 
                 />
               </DetailRow>
             )}
-            {feeText && <DetailRow label={t('networkFee')}>{feeText}</DetailRow>}
+            {feeText && (
+              <DetailRow
+                label={t('networkFee')}
+                token={{ faucetId: transaction?.feeFaucetId ?? nativeFaucetId ?? undefined }}
+              >
+                {feeText}
+              </DetailRow>
+            )}
           </DetailSection>
         </div>
       </TransactionSuccessLayout>
