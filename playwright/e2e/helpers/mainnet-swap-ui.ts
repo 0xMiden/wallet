@@ -479,20 +479,45 @@ export async function prepareMainnetSwapReview(
   }
   validateSwapReview(actualOffer, actualMinimum, amount, minimum);
   await page.getByTestId('swap-review-submit').click();
-  await page.getByTestId('swap-submit').waitFor({ state: 'visible' });
+  const submitButton = page.getByTestId('swap-submit');
+  await submitButton.waitFor({ state: 'visible' });
   const autoConsume = page.getByTestId('swap-auto-consume');
+  // Wait for the review detail list (which shares .tx-stage-list animation) before probing optional rows.
   await autoConsume.waitFor({ state: 'visible' });
+  const orderTypeRow = page.getByTestId('swap-order-type-row');
+  if (await orderTypeRow.isVisible()) {
+    await orderTypeRow.click();
+    const drawer = page.getByTestId('transfer-type-drawer');
+    await drawer.waitFor({ state: 'visible' });
+    await drawer.getByTestId('transfer-type-public').click();
+    await drawer.getByTestId('transfer-type-done').click();
+    await drawer.waitFor({ state: 'hidden' });
+    await page.waitForFunction(() => {
+      const tag = document.querySelector('[data-testid="swap-order-type-row"] [data-testid="swap-order-type-tag"]');
+      return tag?.textContent?.trim().toLowerCase() === 'public';
+    });
+  }
   if (await autoConsume.evaluate(node => node.classList.contains('justify-end'))) await autoConsume.click();
   await page.waitForFunction(() => {
     const toggle = document.querySelector('[data-testid="swap-auto-consume"]');
     return toggle?.classList.contains('justify-start') && !toggle.classList.contains('justify-end');
   });
+  await page
+    .waitForFunction(
+      () => {
+        const button = document.querySelector<HTMLButtonElement>('[data-testid="swap-submit"]');
+        return button !== null && !button.disabled && button.getAttribute('aria-disabled') !== 'true';
+      },
+      undefined,
+      { timeout: 10_000 }
+    )
+    .catch(() => undefined);
+  if (!(await submitButton.isEnabled())) throw new Error('The wallet refused the live swap review');
   return {
     minimumReceive: actualMinimum.toString(),
     submit: submitSwapOnce(async () => {
-      if (!(await page.getByTestId('swap-submit').isEnabled()))
-        throw new Error('The wallet refused the live swap review');
-      await page.getByTestId('swap-submit').click();
+      if (!(await submitButton.isEnabled())) throw new Error('The wallet refused the live swap review');
+      await submitButton.click();
       await page.waitForURL(/generating-transaction/, { timeout: 60_000 });
     })
   };

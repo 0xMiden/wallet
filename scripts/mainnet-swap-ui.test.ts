@@ -378,3 +378,177 @@ describe('live nightly swap pre-sign boundary', () => {
     expect(submissions).toBe(1);
   });
 });
+
+describe('prepareMainnetSwapReview order type and readiness gate', () => {
+  const originalDocument = Reflect.get(globalThis, 'document');
+  const fetchMock = jest.fn();
+  const assetA = {
+    faucetId: 'mm1a',
+    hex: 'a',
+    symbol: 'USDCX',
+    decimals: 6,
+    balance: '10000000',
+    usdMicros: '1000000'
+  };
+  const assetB = {
+    faucetId: 'mm1b',
+    hex: 'b',
+    symbol: 'USDT',
+    decimals: 6,
+    balance: '0',
+    usdMicros: '1000000'
+  };
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    if (originalDocument === undefined) {
+      Reflect.deleteProperty(globalThis, 'document');
+    } else {
+      Reflect.set(globalThis, 'document', originalDocument);
+    }
+  });
+
+  function createReviewFixture({ allowPublicEnable }: { allowPublicEnable: boolean }) {
+    const clicked: string[] = [];
+    let orderType: 'private' | 'public' = 'private';
+    let drawerOpen = false;
+    let autoConsumeOn = true;
+    let submitEnabled = false;
+    const etaBody = eta();
+
+    jest.spyOn(globalThis, 'fetch').mockImplementation(fetchMock);
+    fetchMock.mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => etaBody
+    });
+
+    Reflect.set(globalThis, 'document', {
+      querySelector: (selector: string) => {
+        if (selector === '[data-testid="command-swap-receive-amount"]') {
+          return { textContent: '1.009444' };
+        }
+        if (selector === '[data-testid="swap-order-type-row"] [data-testid="swap-order-type-tag"]') {
+          return { textContent: orderType === 'public' ? 'Public' : 'Private' };
+        }
+        if (selector === '[data-testid="swap-auto-consume"]') {
+          return {
+            classList: {
+              contains: (cls: string) => (autoConsumeOn ? cls === 'justify-end' : cls === 'justify-start')
+            }
+          };
+        }
+        if (selector === '[data-testid="swap-submit"]') {
+          return {
+            disabled: !submitEnabled,
+            getAttribute: () => null
+          };
+        }
+        return null;
+      }
+    });
+
+    const locator = (path: string): any => ({
+      or: () => locator(path),
+      first: () => locator(path),
+      getByTestId: (id: string) => locator(`${path}/${id}`),
+      isVisible: async () => path === 'command-swap-composer' || path === 'swap-order-type-row',
+      isEnabled: async () => path === 'swap-submit' && submitEnabled,
+      waitFor: async ({ state }: { state?: string } = {}) => {
+        if (path === 'transfer-type-drawer' && state === 'visible' && !drawerOpen) {
+          throw new Error('drawer did not open');
+        }
+        if (path === 'transfer-type-drawer' && state === 'hidden' && drawerOpen) {
+          throw new Error('drawer did not close');
+        }
+      },
+      inputValue: async () => '1.01',
+      textContent: async () => '1.009444',
+      evaluate: async (fn: (node: { classList: { contains: (cls: string) => boolean } }) => boolean) =>
+        fn({
+          classList: {
+            contains: (cls: string) => (autoConsumeOn ? cls === 'justify-end' : cls === 'justify-start')
+          }
+        }),
+      click: async () => {
+        clicked.push(path);
+        if (path === 'swap-order-type-row') drawerOpen = true;
+        if (path === 'transfer-type-drawer/transfer-type-public') {
+          orderType = 'public';
+          submitEnabled = allowPublicEnable;
+        }
+        if (path === 'transfer-type-drawer/transfer-type-done') drawerOpen = false;
+        if (path === 'swap-auto-consume') autoConsumeOn = false;
+      },
+      fill: async () => {}
+    });
+
+    const wallet = {
+      extensionId: 'wallet',
+      page: {
+        goto: jest.fn(),
+        getByTestId: locator,
+        waitForResponse: async () => ({
+          ok: () => true,
+          status: () => 200,
+          url: () =>
+            'https://solver.example/v2/swap-eta?offered_faucet=a&requested_faucet=b&offered_amount=1010000&requested_amount=1009444',
+          json: async () => etaBody
+        }),
+        waitForFunction: async (fn: (arg?: unknown) => boolean, arg?: unknown) => {
+          if (!fn(arg)) throw new Error('waitForFunction condition stayed false');
+        },
+        waitForURL: jest.fn()
+      }
+    };
+
+    return { wallet, clicked, getOrderType: () => orderType, getAutoConsume: () => autoConsumeOn };
+  }
+
+  it('switches Private default to Public, turns off auto-consume, and enables swap-submit before arming', async () => {
+    const { wallet, clicked, getOrderType, getAutoConsume } = createReviewFixture({ allowPublicEnable: true });
+    const prepared = await Reflect.apply(prepareMainnetSwapReview, undefined, [
+      wallet,
+      'https://solver.example',
+      assetA,
+      assetB,
+      1_010_000n,
+      1_009_000n
+    ]);
+    expect(getOrderType()).toBe('public');
+    expect(getAutoConsume()).toBe(false);
+    expect(prepared.minimumReceive).toBe('1009444');
+    expect(clicked).toEqual([
+      'command-swap-composer/send-token-selector',
+      'swap-token-USDCX',
+      'command-swap-composer/command-swap-receive/command-swap-receive-token',
+      'swap-token-USDT',
+      'swap-review-submit',
+      'swap-order-type-row',
+      'transfer-type-drawer/transfer-type-public',
+      'transfer-type-drawer/transfer-type-done',
+      'swap-auto-consume'
+    ]);
+    await prepared.submit();
+    expect(clicked.at(-1)).toBe('swap-submit');
+  });
+
+  it('throws during preparation so runPreparedSwap marks the attempt unspent when swap-submit stays disabled', async () => {
+    const { wallet } = createReviewFixture({ allowPublicEnable: false });
+    const unspent = jest.fn();
+    await expect(
+      runPreparedSwap(async () => {
+        const prepared = await Reflect.apply(prepareMainnetSwapReview, undefined, [
+          wallet,
+          'https://solver.example',
+          assetA,
+          assetB,
+          1_010_000n,
+          1_009_000n
+        ]);
+        return prepared.submit;
+      }, unspent)
+    ).rejects.toThrow('The wallet refused the live swap review');
+    expect(unspent).toHaveBeenCalledTimes(1);
+  });
+});
