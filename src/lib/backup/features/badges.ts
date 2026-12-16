@@ -158,7 +158,7 @@ export function syncBadges(session: BackupSession, read: boolean): Promise<boole
 }
 
 interface RemoteBadgesRead {
-  remote: BadgeSyncEnvelope | null;
+  mergeResult: { merged: BadgeSyncEnvelope; localChanged: boolean } | null;
   higherVersion: boolean;
   supported: boolean;
 }
@@ -171,7 +171,7 @@ function hasStoredHigherVersion(session: BackupSession, targetKey: string): bool
 
 async function readRemoteBadges(session: BackupSession): Promise<RemoteBadgesRead> {
   const targetKey = hashedKeyOf(session, BADGES_ENTRY_KEY);
-  let remote: BadgeSyncEnvelope | null = null;
+  let mergeResult: { merged: BadgeSyncEnvelope; localChanged: boolean } | null = null;
   let higherVersion = hasStoredHigherVersion(session, targetKey);
   try {
     await readFeature(session, 'badges', {
@@ -181,7 +181,7 @@ async function readRemoteBadges(session: BackupSession): Promise<RemoteBadgesRea
         if (latest === undefined) return;
         const inspected = inspectBadgeSyncEnvelope(latest.plaintext);
         if (inspected.kind === 'ok') {
-          remote = inspected.envelope;
+          mergeResult = await applyAndMergeLocal(session, inspected.envelope);
           higherVersion = false;
           delete session.state.features.badges.higherVersionDigest;
         } else if (inspected.kind === 'future-version') {
@@ -193,10 +193,10 @@ async function readRemoteBadges(session: BackupSession): Promise<RemoteBadgesRea
         }
       }
     });
-    return { remote, higherVersion, supported: true };
+    return { mergeResult, higherVersion, supported: true };
   } catch (error) {
     if (isUnknownFeatureError(error)) {
-      return { remote: null, higherVersion, supported: false };
+      return { mergeResult: null, higherVersion, supported: false };
     }
     throw error;
   }
@@ -258,17 +258,17 @@ async function syncBadgesNow(session: BackupSession, read: boolean): Promise<boo
   assertSessionLive(session);
   const targetKey = hashedKeyOf(session, BADGES_ENTRY_KEY);
   const didRead = read || session.state.features.badges.etag === null;
-  let remote: BadgeSyncEnvelope | null = null;
+  let mergeResult: { merged: BadgeSyncEnvelope; localChanged: boolean } | null = null;
   let higherVersion = hasStoredHigherVersion(session, targetKey);
 
   if (didRead) {
     const initial = await readRemoteBadges(session);
     if (!initial.supported) return false;
-    remote = initial.remote;
+    mergeResult = initial.mergeResult;
     higherVersion = initial.higherVersion;
   }
 
-  let { merged, localChanged } = await applyAndMergeLocal(session, remote);
+  let { merged, localChanged } = mergeResult ?? (await applyAndMergeLocal(session, null));
   assertSessionLive(session);
 
   if (higherVersion || isEmptyEnvelope(merged)) {
@@ -284,10 +284,9 @@ async function syncBadgesNow(session: BackupSession, read: boolean): Promise<boo
   if (!didRead && knownDigest !== plaintextDigest(plaintext)) {
     const catchUp = await readRemoteBadges(session);
     if (!catchUp.supported || catchUp.higherVersion) return localChanged;
-    if (catchUp.remote !== null) {
-      const secondMerge = await applyAndMergeLocal(session, catchUp.remote);
-      merged = secondMerge.merged;
-      localChanged = localChanged || secondMerge.localChanged;
+    if (catchUp.mergeResult !== null) {
+      merged = catchUp.mergeResult.merged;
+      localChanged = localChanged || catchUp.mergeResult.localChanged;
       assertSessionLive(session);
       plaintext = trySerializeEnvelope(merged);
       if (plaintext === null) return localChanged;

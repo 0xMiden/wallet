@@ -12,7 +12,7 @@ import { DEFAULT_BLOB_CAP, decryptEntry, encryptEntry, plaintextDigest } from '.
 import { hashedKeyOf } from '../entries';
 import { onBackupLock } from '../refresh';
 import { BackupSessionClosedError, type BackupSession, getBackupSession } from '../session';
-import { onBackupStorageCleared } from '../state';
+import { onBackupStorageCleared, readBackupState } from '../state';
 import {
   BADGES_ENTRY_KEY,
   BADGE_PLAINTEXT_BUCKET_LARGE,
@@ -503,5 +503,78 @@ describe('syncBadges', () => {
     expect(
       hasUnreadBadges(getActiveStorage().read(BADGE_STORAGE_KEY), getActiveStorage().read(BADGE_SEEN_STORAGE_KEY))
     ).toBe(true);
+  });
+
+  it('does not advance ETag or entry revision if initial applyAndMergeLocal fails', async () => {
+    await uploadRemoteEnvelope(session, {
+      v: 1,
+      earned: ['first-deposit'],
+      seen: [],
+      witnesses: { 'first-deposit': { transactionIds: [TX_A], verifiedAt: 100 } },
+      credentials: { zk: 1 }
+    });
+    const key = hashedKeyOf(session, BADGES_ENTRY_KEY);
+    const mergeSpy = jest
+      .spyOn(session.vault, 'mergeBadgeSyncPrivateRecord')
+      .mockRejectedValueOnce(new Error('vault write failed'));
+
+    await expect(syncBadges(session, true)).rejects.toThrow('vault write failed');
+    mergeSpy.mockRestore();
+
+    expect(session.state.features.badges.etag).toBeNull();
+    expect(session.state.features.badges.entries[key]).toBeUndefined();
+    const persisted = readBackupState(getActiveStorage().read('backup_state_v1'));
+    expect(persisted?.features.badges.etag ?? null).toBeNull();
+
+    await expect(syncBadges(session, true)).resolves.toBe(true);
+    expect(getActiveStorage().read(BADGE_STORAGE_KEY)).toEqual(['first-deposit']);
+    const privateRecord = readBadgeSyncPrivateRecord(await vault.fetchBadgeSyncPrivateRecord());
+    expect(privateRecord.witnesses['first-deposit']?.transactionIds).toEqual([TX_A]);
+    expect(privateRecord.credentials).toEqual({ zk: 1 });
+  });
+
+  it('does not advance ETag or overwrite peer entry if catch-up applyAndMergeLocal fails', async () => {
+    const key = hashedKeyOf(session, BADGES_ENTRY_KEY);
+    await getActiveStorage().set({ [BADGE_STORAGE_KEY]: ['first-send'], [BADGE_SEEN_STORAGE_KEY]: [] });
+    await expect(syncBadges(session, true)).resolves.toBe(true);
+    const initialEtag = session.state.features.badges.etag;
+    const initialRevision = session.state.features.badges.entries[key]?.revision;
+    expect(initialEtag).not.toBeNull();
+
+    await uploadRemoteEnvelope(session, {
+      v: 1,
+      earned: ['first-send', 'first-swap'],
+      seen: [],
+      witnesses: { 'first-swap': { transactionIds: [TX_B], verifiedAt: 200 } },
+      credentials: { remoteCred: true }
+    });
+    await getActiveStorage().set({
+      [BADGE_STORAGE_KEY]: ['first-deposit', 'first-send'],
+      [BADGE_SEEN_STORAGE_KEY]: []
+    });
+
+    const originalMerge = session.vault.mergeBadgeSyncPrivateRecord.bind(session.vault);
+    const mergeSpy = jest
+      .spyOn(session.vault, 'mergeBadgeSyncPrivateRecord')
+      .mockImplementationOnce(input => originalMerge(input))
+      .mockRejectedValueOnce(new Error('catch-up vault failure'));
+
+    const mark = server.requests.length;
+    await expect(syncBadges(session, false)).rejects.toThrow('catch-up vault failure');
+    mergeSpy.mockRestore();
+
+    expect(server.requestsSince(mark).filter(r => r.method === 'PUT')).toHaveLength(0);
+    expect(session.state.features.badges.etag).toBe(initialEtag);
+    expect(session.state.features.badges.entries[key]?.revision).toBe(initialRevision);
+    const persisted = readBackupState(getActiveStorage().read('backup_state_v1'));
+    expect(persisted?.features.badges.etag).toBe(initialEtag);
+
+    await expect(syncBadges(session, true)).resolves.toBe(true);
+    expect(getActiveStorage().read(BADGE_STORAGE_KEY)).toEqual(['first-deposit', 'first-send', 'first-swap']);
+    expect(await readStoredEnvelope(session)).toMatchObject({
+      earned: ['first-deposit', 'first-send', 'first-swap'],
+      witnesses: { 'first-swap': { transactionIds: [TX_B], verifiedAt: 200 } },
+      credentials: { remoteCred: true }
+    });
   });
 });
