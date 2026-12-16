@@ -516,6 +516,17 @@ const RECONCILED_LEGACY_FAILURES = [
     artifact: 'mainnet-agglayer-46847058321',
     artifactId: 15591820224,
     digest: 'sha256:c4d5cea75fb3555f48cf90c2e6947ed903cb1648988a8362c2c7873fac966d80'
+  },
+  {
+    // First leg settled Plain's 1 base unit plus a concurrent 110 USDCX external top-up into Guardian's vault
+    // (pendingNoteTotal == 0) before the gain assertion stopped the reverse leg.
+    runId: 49896058787,
+    event: 'workflow_dispatch',
+    source: '6a02857c3a9d46758fb2c1e6130940563ade0cfa',
+    step: 'Run native mainnet round trip',
+    artifact: 'wallet-e2e-v1-49896058787-1-mainnet',
+    artifactId: 17044583018,
+    digest: 'sha256:5834c4764b2c4551f93c71041d1cbc8f8112fd37eb4a9434e614b7e20cc4703a'
   }
 ];
 
