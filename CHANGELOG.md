@@ -2,6 +2,7 @@
 
 ## 1.19.6 (TBD)
 
+- [FIX][mobile][desktop] Protect the device-wrapped vault key (iOS, macOS) and hot key (iOS, Android) with symmetric keys only: a Keychain item on iOS and macOS and a Keystore AES-256-GCM key on Android replace the Secure Enclave P-256 and Keystore RSA-2048 wraps. A wallet moves to the new format at unlock, with no action from the user.
 - [CHANGE][ci] Reduce E2E runner spend by gating PR iOS simulator runs to native/iOS changes, reusing recent exact-SHA green runs in Release E2E, sharing `ios-e2e-app-v3` simulator build caches across iOS workflows, and moving public-testnet Chrome suites onto `ubuntu-latest`.
 
 ## 1.19.5 (2026-12-15)
