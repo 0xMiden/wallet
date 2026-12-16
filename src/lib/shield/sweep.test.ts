@@ -283,6 +283,49 @@ describe('Burner Shield Sweep & Safety Gate', () => {
       })
     ).rejects.toThrow(/Swap WETH to USDC before sweeping/);
     expect(submitSpy).not.toHaveBeenCalled();
+
+    const retiredBurner = { ...makeBurner(), retiredAt: 1_800_000_010_000 };
+    const retireSpy = jest.fn(async () => retiredBurner);
+    const archivedOutcome = await executeBurnAndSweep({
+      accountPublicKey: 'miden-primary',
+      origin: 'https://app.uniswap.org',
+      burner: makeBurner(),
+      destinationMidenAddress: 'miden1dest',
+      action: 'retire',
+      explicitlyAcknowledgeArchiveWithIlliquidAssets: true,
+      inventory: {
+        chainId: 8453,
+        burnerAddress: BURNER,
+        nativeWei: 50_000n,
+        usdcBalance: 10_000_000n,
+        liquidErc20s: [{ tokenAddress: WETH, symbol: 'WETH', balance: 1_000n, isWrappedNative: true }],
+        nfts: [{ contractAddress: '0x7777777777777777777777777777777777777777', tokenId: '99', standard: 'erc721' }],
+        lpPositions: []
+      },
+      deps: {
+        buildReturnToMidenCalls: async ({ totalUsdcAmount }) => [
+          {
+            to: SHIELD_CHAIN_METADATA[8453]!.usdc,
+            value: 0n,
+            data: `0x${totalUsdcAmount.toString(16).padStart(8, '0')}` as Hex
+          }
+        ],
+        submitSweepBatch: async () => ({
+          jobId: `0x${'ab'.repeat(32)}` as Hex,
+          txHash: `0x${'cd'.repeat(32)}` as Hex
+        }),
+        waitForSweepJob: async () => ({ status: 'succeeded' }),
+        retireBurner: retireSpy,
+        rotateBurner: async () => makeBurner()
+      }
+    });
+    expect(archivedOutcome.status).toBe('completed');
+    expect(archivedOutcome).toMatchObject({
+      status: 'completed',
+      sweptUsdcAmount: 10_000_000n,
+      resultingBurner: retiredBurner
+    });
+    expect(retireSpy).toHaveBeenCalledTimes(1);
   });
 
   it('passes dry=false to requestOneClickQuote on 1Click return-to-Miden sweeps', async () => {
@@ -796,6 +839,35 @@ describe('Burner Shield Sweep & Safety Gate', () => {
     mockGetRelayChain.mockReturnValue(baseRelayChain);
 
     try {
+      // 0. Direct deduct fee calculation adds 10% headroom and returns 0n in sponsor mode.
+      mockFetchRelayAccount.mockResolvedValueOnce(validAccount);
+      mockFetchRelayQuote.mockResolvedValueOnce(validQuote);
+      await expect(
+        estimateShieldSweepDeductFeeUsdc({
+          chainId: 8453,
+          burnerAddress: BURNER,
+          swapCalls: [],
+          availableUsdc: 10_000_000n,
+          buildSampleBridgeCalls: async () => [sampleCall]
+        })
+      ).resolves.toBe(110_000n);
+
+      mockFetchRelayAccount.mockResolvedValueOnce({
+        ...validAccount,
+        mode: 'sponsor',
+        feeRecipient: null,
+        feeTokens: []
+      });
+      await expect(
+        estimateShieldSweepDeductFeeUsdc({
+          chainId: 8453,
+          burnerAddress: BURNER,
+          swapCalls: [],
+          availableUsdc: 10_000_000n,
+          buildSampleBridgeCalls: async () => [sampleCall]
+        })
+      ).resolves.toBe(0n);
+
       // 1. Rejects when USDC is missing from feeTokens instead of picking WETH wei.
       mockFetchRelayAccount.mockResolvedValueOnce({ ...validAccount, feeTokens: [WETH] });
       await expect(

@@ -19,7 +19,12 @@ import { RELAY_FEE_RENEW_MARGIN_SECONDS } from 'lib/evm-relay/submit';
 import type { IShieldBurner, IShieldRelayJob } from 'lib/miden/db/types';
 import type { RelayChainConfig } from 'lib/remote-config/schema';
 
-import { SHIELD_CANONICAL_PERMIT2, SHIELD_CHAIN_METADATA } from './constants';
+import {
+  ERC721_APPROVAL_ALL_ABI,
+  PERMIT2_APPROVE_ABI,
+  SHIELD_CANONICAL_PERMIT2,
+  SHIELD_CHAIN_METADATA
+} from './constants';
 import {
   ShieldProviderRpcError,
   buildJitEthUnwrapCalls,
@@ -327,11 +332,8 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
   });
 
   it('clamps Permit2 approvals cleanly and extracts NFT setApprovalForAll intents', () => {
-    const permit2Abi = parseAbi([
-      'function approve(address token, address spender, uint160 amount, uint48 expiration)'
-    ]);
     const p2Unlimited = encodeFunctionData({
-      abi: permit2Abi,
+      abi: PERMIT2_APPROVE_ABI,
       functionName: 'approve',
       args: [USDC, SPENDER, (1n << 160n) - 1n, 1_900_000_000]
     });
@@ -339,8 +341,42 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
     expect(intents[0]).toMatchObject({ standard: 'permit2', isUnlimited: true, token: USDC, spender: SPENDER });
 
     const clamped = clampCallApproval([{ to: SHIELD_CANONICAL_PERMIT2, value: 0n, data: p2Unlimited }], 0, 5_000_000n);
-    const decoded = decodeFunctionData({ abi: permit2Abi, data: clamped[0]!.data });
+    const decoded = decodeFunctionData({ abi: PERMIT2_APPROVE_ABI, data: clamped[0]!.data });
     expect(decoded.args[2]).toBe(5_000_000n);
+
+    const nftContract: Address = '0x8888888888888888888888888888888888888888';
+    const nftApproveAllTrue = encodeFunctionData({
+      abi: ERC721_APPROVAL_ALL_ABI,
+      functionName: 'setApprovalForAll',
+      args: [SPENDER, true]
+    });
+    const nftApproveAllFalse = encodeFunctionData({
+      abi: ERC721_APPROVAL_ALL_ABI,
+      functionName: 'setApprovalForAll',
+      args: [SPENDER, false]
+    });
+    const nftIntents = extractApprovalIntents([
+      { to: nftContract, value: 0n, data: nftApproveAllTrue },
+      { to: nftContract, value: 0n, data: nftApproveAllFalse }
+    ]);
+    expect(nftIntents).toHaveLength(2);
+    expect(nftIntents[0]).toMatchObject({
+      standard: 'nft-all',
+      token: nftContract,
+      spender: SPENDER,
+      amount: 1n,
+      isUnlimited: true
+    });
+    expect(nftIntents[1]).toMatchObject({
+      standard: 'nft-all',
+      token: nftContract,
+      spender: SPENDER,
+      amount: 0n,
+      isUnlimited: false
+    });
+    expect(() => clampCallApproval([{ to: nftContract, value: 0n, data: nftApproveAllTrue }], 0, 5_000_000n)).toThrow(
+      'Only ERC-20 and Permit2 approvals can be clamped to an exact token amount'
+    );
   });
 
   it('prepends atomic JIT USDC -> WETH -> ETH unwrap inside Calibur batch when native balance is short', async () => {
