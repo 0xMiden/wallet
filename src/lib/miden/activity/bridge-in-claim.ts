@@ -40,17 +40,20 @@ export function canShowDepositClaimFailure(deposit: ITransaction): boolean {
 /**
  * The notes that can be the deposit's mint, each with the time of its first claim. A note counts when a non-Completed
  * consume of the deposit's account names it with the deposit's facts. A batch from before the per-note facts kept no
- * facts, so its notes do not count.
+ * facts, so its notes do not count. `adoptingConsumeId` is the consume an adoption pairs: it is Completed by then, and
+ * may be the only claim row of its notes (a first attempt, or a retry in place), so its notes still count.
  */
 function mintCandidates(
   accountId: string,
   amount: bigint,
   candidateClaims: readonly ITransaction[],
-  nativeAssetId: string
+  nativeAssetId: string,
+  adoptingConsumeId?: string
 ): Map<string, number> {
   const firstClaimAt = new Map<string, number>();
   for (const row of candidateClaims) {
-    if (row.type !== 'consume' || row.status === ITransactionStatus.Completed || row.restoredFromBackup) continue;
+    if (row.type !== 'consume' || row.restoredFromBackup) continue;
+    if (row.status === ITransactionStatus.Completed && row.id !== adoptingConsumeId) continue;
     if (!compareAccountIds(row.accountId, accountId)) continue;
     for (const note of adoptableNotesOf(row) ?? []) {
       if (note.amount === undefined || note.amount !== amount) continue;
@@ -119,7 +122,7 @@ export function assignUsdcxMintNotes({
   nativeAssetId,
   ignoreConsumeId
 }: UsdcxMintAssignmentRows): Map<string, ITransaction> {
-  const candidates = mintCandidates(accountId, amount, candidateClaims, nativeAssetId);
+  const candidates = mintCandidates(accountId, amount, candidateClaims, nativeAssetId, ignoreConsumeId);
   const alreadyNamed = new Set(
     deposits.flatMap(row => {
       const inputs: IBridgedReceiveExtraInputs | undefined = row.extraInputs;
@@ -169,12 +172,18 @@ export async function readUsdcxMintAssignment(
   consumeId: string
 ): Promise<Map<string, ITransaction>> {
   const nativeAssetId = await getNativeAssetId();
-  const candidateClaims = await readTransactionIndexChunks(
-    Repo.transactions,
-    statusTypeIndexSpecs(CANDIDATE_CLAIM_STATUSES.map(status => [status, 'consume'] as const)),
-    row => !row.restoredFromBackup && compareAccountIds(row.accountId, accountId)
-  );
-  const noteIds = [...mintCandidates(accountId, amount, candidateClaims, nativeAssetId).keys()];
+  const [openClaims, adopting] = await Promise.all([
+    readTransactionIndexChunks(
+      Repo.transactions,
+      statusTypeIndexSpecs(CANDIDATE_CLAIM_STATUSES.map(status => [status, 'consume'] as const)),
+      row => !row.restoredFromBackup && compareAccountIds(row.accountId, accountId)
+    ),
+    Repo.transactions.get(consumeId)
+  ]);
+  // The adopting consume is read by id: it is Completed, which the open-claim index does not read.
+  const candidateClaims =
+    adopting === undefined || openClaims.some(row => row.id === adopting.id) ? openClaims : [...openClaims, adopting];
+  const noteIds = [...mintCandidates(accountId, amount, candidateClaims, nativeAssetId, consumeId).keys()];
   if (noteIds.length === 0) return new Map();
   const [deposits, byScalar, byBatch] = await Promise.all([
     readTransactionIndexChunks(Repo.transactions, typeIndexSpecs(['bridged-receive']), row =>

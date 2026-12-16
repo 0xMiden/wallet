@@ -372,6 +372,46 @@ describe('adoptBridgeDeliveries with a mint whose claim fails', () => {
     });
   });
 
+  // The completing consume is the note's only claim row when the note was claimed on its first attempt or retried in
+  // place: its own facts still count, so the note after it does not take its deposit.
+  it('keeps its deposit for a note claimed on its first attempt while a later claim is still queued', async () => {
+    await addDeposit('deposit-1', 'ready', now - 1_000);
+    await addDeposit('deposit-2', 'ready', now - 900);
+    await addConsume({
+      noteId: 'note-a',
+      noteIds: ['note-a'],
+      consumedNotes: [{ ...mint('note-a'), amount: DEPOSIT }],
+      initiatedAt: now - 800
+    });
+    await addFailedClaim('claim-b', 'note-b', now - 700);
+    await Repo.transactions.update('claim-b', { status: ITransactionStatus.Queued, error: undefined });
+
+    await adoptBridgeDeliveries('consume', [mint('note-a')]);
+
+    expect(await phaseOf('deposit-1')).toMatchObject({ phase: 'received', midenNoteId: 'note-a' });
+    expect(await phaseOf('deposit-2')).toMatchObject({ phase: 'ready' });
+  });
+
+  it('keeps its deposit for a note retried in place while a later claim still fails', async () => {
+    await addDeposit('deposit-1', 'ready', now - 1_000);
+    await addDeposit('deposit-2', 'ready', now - 900);
+    await addFailedClaim('claim-b', 'note-b', now - 700);
+    await addConsume({
+      noteId: 'note-a',
+      noteIds: ['note-a'],
+      consumedNotes: [{ ...mint('note-a'), amount: DEPOSIT }],
+      initiatedAt: now - 100,
+      firstInitiatedAt: now - 800
+    });
+
+    await adoptBridgeDeliveries('consume', [mint('note-a')]);
+
+    expect(await phaseOf('deposit-1')).toMatchObject({ phase: 'received', midenNoteId: 'note-a' });
+    expect(await phaseOf('deposit-2')).toMatchObject({ phase: 'ready' });
+    const deposit2 = await Repo.transactions.get('deposit-2');
+    expect(deposit2 && (await getDepositClaimFailure(deposit2))).toMatchObject({ noteId: 'note-b', claimId: 'claim-b' });
+  });
+
   // A batch adopts its notes one at a time; a note already adopted no longer reserves a deposit for the next one.
   it('lands each note of a batch in its own deposit, and a replay changes nothing', async () => {
     await addDeposit('deposit-1', 'ready', now - 1_000);
