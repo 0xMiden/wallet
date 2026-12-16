@@ -2395,4 +2395,182 @@ describe('PerpsDeposit & PerpsWithdraw', () => {
       warnSpy.mockRestore();
     }
   });
+
+  it('surfaces Spot-to-Perp failures across amount/rail changes while dropping 0 -> 1 -> 0 round-trips', async () => {
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const snap1 = usePerpsStore.getState().burnerSnapshots[1]!;
+      usePerpsStore.setState({
+        burnerSnapshots: {
+          ...usePerpsStore.getState().burnerSnapshots,
+          1: { ...snap1, activated: true, userRole: 'user', withdrawableUsd: '100', spotUsdcUsd: '0' }
+        }
+      });
+
+      const { rerender } = render(<PerpsWithdraw />);
+      const page = within(screen.getByTestId('perps-withdraw'));
+      const amountInput = screen.getByTestId('perps-withdraw-amount');
+
+      // (1) Clicking Max and editing amount (including belowMin '1') during pending Spot-to-Perp preserves perpsWithdrawFailed.
+      let rejectAfterAmountEdit!: (err: Error) => void;
+      mockUsdClassTransfer.mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            rejectAfterAmountEdit = reject;
+          })
+      );
+      fireEvent.click(screen.getByTestId('perps-transfer-spot-to-perp'));
+      await waitFor(() => expect(mockUsdClassTransfer).toHaveBeenCalledTimes(1));
+      expect(amountInput).toBeEnabled();
+      expect(screen.getByTestId('perps-withdraw-max')).toBeEnabled();
+
+      fireEvent.click(screen.getByTestId('perps-withdraw-max'));
+      expect(amountInput).toHaveValue('115.00');
+      fireEvent.change(amountInput, { target: { value: '1' } });
+      expect(amountInput).toHaveValue('1');
+
+      await act(async () => {
+        rejectAfterAmountEdit(new Error('Spot transfer failed after amount edit'));
+      });
+      expect(page.getByText('perpsWithdrawFailed')).toHaveAttribute('role', 'alert');
+
+      // (2) Bridge rail change during pending Spot-to-Perp preserves perpsWithdrawFailed.
+      let rejectAfterRailFlip!: (err: Error) => void;
+      mockUsdClassTransfer.mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            rejectAfterRailFlip = reject;
+          })
+      );
+      fireEvent.change(amountInput, { target: { value: '25' } });
+      expect(page.queryByRole('alert', { hidden: true })).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByTestId('perps-transfer-spot-to-perp'));
+      await waitFor(() => expect(mockUsdClassTransfer).toHaveBeenCalledTimes(2));
+
+      mockAdapter.rail = 'usdcx-cctp';
+      rerender(<PerpsWithdraw />);
+
+      await act(async () => {
+        rejectAfterRailFlip(new Error('Spot transfer failed after rail change'));
+      });
+      expect(page.getByRole('alert')).toHaveTextContent('perpsWithdrawFailed');
+
+      // (3) Switching burner 0 -> 1 -> 0 while Spot-to-Perp is pending drops stale failure on return to burner 0.
+      let rejectAfterRoundTrip!: (err: Error) => void;
+      mockUsdClassTransfer.mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            rejectAfterRoundTrip = reject;
+          })
+      );
+      fireEvent.change(amountInput, { target: { value: '30' } });
+      expect(page.queryByRole('alert', { hidden: true })).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByTestId('perps-transfer-spot-to-perp'));
+      await waitFor(() => expect(mockUsdClassTransfer).toHaveBeenCalledTimes(3));
+
+      act(() => {
+        usePerpsStore.setState({ activeBurnerIndex: 1 });
+      });
+      act(() => {
+        usePerpsStore.setState({ activeBurnerIndex: 0 });
+      });
+      await act(async () => {
+        rejectAfterRoundTrip(new Error('Stale round-trip spot error'));
+      });
+      expect(page.queryByRole('alert', { hidden: true })).not.toBeInTheDocument();
+      expect(page.queryByText('perpsWithdrawFailed')).not.toBeInTheDocument();
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('disables AmountInput and ignores mid-flight edits during hardware-protector withdrawal submission', async () => {
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      mockHasHardwareProtector = true;
+      const firstView = render(<PerpsWithdraw />);
+      const amountInput = screen.getByTestId('perps-withdraw-amount');
+      const submitBtn = screen.getByTestId('perps-withdraw-submit');
+
+      fireEvent.change(amountInput, { target: { value: '25' } });
+      await waitFor(() => expect(submitBtn).toBeEnabled());
+      expect(screen.getByRole('button', { name: 'clear' })).toBeInTheDocument();
+
+      let resolveWd!: () => void;
+      mockAdapter.executeWithdraw.mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            resolveWd = () =>
+              resolve({
+                transfer: {
+                  id: 'wd-hw-lock-ok',
+                  accountId: 'mid1acct',
+                  burnerIndex: 0,
+                  burnerAddress: '0x1111111111111111111111111111111111111111',
+                  direction: 'withdraw',
+                  rail: 'near-intents',
+                  status: 'submitted',
+                  amountUsd: '25',
+                  feeUsd: '1',
+                  expectedNetUsd: '24',
+                  createdAt: 1,
+                  updatedAt: 1
+                }
+              });
+          })
+      );
+
+      jest.mocked(goBack).mockClear();
+      mockRefreshSnapshot.mockClear();
+      fireEvent.click(submitBtn);
+      // Pre-render synthetic edit while submittingRef.current === true must be ignored.
+      fireEvent.change(amountInput, { target: { value: '30' } });
+      expect(amountInput).toHaveValue('25');
+
+      await waitFor(() => expect(mockAdapter.executeWithdraw).toHaveBeenCalledTimes(1));
+      expect(amountInput).toBeDisabled();
+      expect(screen.queryByRole('button', { name: 'clear' })).not.toBeInTheDocument();
+      fireEvent.change(amountInput, { target: { value: '40' } });
+      expect(amountInput).toHaveValue('25');
+
+      await act(async () => {
+        resolveWd();
+      });
+      await waitFor(() => expect(goBack).toHaveBeenCalledTimes(1));
+      expect(mockRefreshSnapshot).toHaveBeenCalledWith(0);
+      await waitFor(() => expect(amountInput).toBeEnabled());
+      firstView.unmount();
+
+      let rejectWd!: (err: Error) => void;
+      mockAdapter.executeWithdraw.mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            rejectWd = reject;
+          })
+      );
+      render(<PerpsWithdraw />);
+      const secondPage = within(screen.getByTestId('perps-withdraw'));
+      const secondInput = screen.getByTestId('perps-withdraw-amount');
+      const secondSubmit = screen.getByTestId('perps-withdraw-submit');
+
+      fireEvent.change(secondInput, { target: { value: '25' } });
+      await waitFor(() => expect(secondSubmit).toBeEnabled());
+
+      fireEvent.click(secondSubmit);
+      await waitFor(() => expect(mockAdapter.executeWithdraw).toHaveBeenCalledTimes(2));
+      expect(secondInput).toBeDisabled();
+      fireEvent.change(secondInput, { target: { value: '35' } });
+      expect(secondInput).toHaveValue('25');
+
+      await act(async () => {
+        rejectWd(new Error('Hardware approval failed'));
+      });
+      expect(secondPage.getByRole('alert')).toHaveTextContent('perpsWithdrawFailed');
+      await waitFor(() => expect(secondInput).toBeEnabled());
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
 });

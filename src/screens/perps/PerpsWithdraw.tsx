@@ -1,4 +1,4 @@
-import React, { FC, useEffect, useMemo, useRef, useState } from 'react';
+import React, { FC, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import BigNumber from 'bignumber.js';
 import { useTranslation } from 'react-i18next';
@@ -123,6 +123,7 @@ export const PerpsWithdraw: FC = () => {
   const requestKeyRef = useRef<string | null>(null);
   const authRequestKeyRef = useRef<string | null>(null);
   const attemptGenRef = useRef(0);
+  const spotGenRef = useRef(0);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -206,6 +207,17 @@ export const PerpsWithdraw: FC = () => {
 
   availableForWithdrawRef.current = availableForWithdraw;
 
+  const network = perpsConfig?.isTestnet ? 'testnet' : 'mainnet';
+  const spotScopeKey = JSON.stringify([
+    accountPublicKey,
+    activeBurner?.index ?? null,
+    activeBurner?.address ?? '',
+    network
+  ]);
+  useLayoutEffect(() => {
+    spotGenRef.current += 1;
+  }, [spotScopeKey]);
+
   const contextKey = JSON.stringify([
     accountPublicKey,
     activeBurner?.index ?? null,
@@ -271,6 +283,7 @@ export const PerpsWithdraw: FC = () => {
   const visibleError = pageError ?? (!belowMin ? quoteError : null);
 
   const handleAmountChange = (nextAmount: string) => {
+    if (submitting || submittingRef.current) return;
     setAmountUsd(nextAmount);
     if (pageError !== null) setPageError(null);
     if (authError !== null) setAuthError(null);
@@ -390,11 +403,10 @@ export const PerpsWithdraw: FC = () => {
     }
     const capturedAccountKey = accountPublicKey;
     const capturedBurnerIndex = activeBurner.index;
-    const capturedAttemptGen = attemptGenRef.current;
+    const capturedSpotGen = spotGenRef.current;
     transferringSpotRef.current = true;
     setTransferringSpot(true);
     setPageError(null);
-    const network = perpsConfig?.isTestnet ? 'testnet' : 'mainnet';
     try {
       await exchangeClient.usdClassTransfer(
         network,
@@ -408,7 +420,7 @@ export const PerpsWithdraw: FC = () => {
       await refreshSnapshot(capturedBurnerIndex);
     } catch (err) {
       console.warn('[perps-withdraw] spot-to-perp transfer failed:', err instanceof Error ? err.message : String(err));
-      if (!mountedRef.current || attemptGenRef.current !== capturedAttemptGen) return;
+      if (!mountedRef.current || spotGenRef.current !== capturedSpotGen) return;
       setPageError({
         message: t('perpsWithdrawFailed'),
         errorId: 'perpsWithdrawFailed',
@@ -451,6 +463,7 @@ export const PerpsWithdraw: FC = () => {
           decimalsLimit={6}
           prefix="$"
           accent="perps"
+          disabled={submitting}
           label={
             <div className="flex items-center justify-between text-caption text-muted">
               <span>{t('perpsWithdrawAmountLabel')}</span>
