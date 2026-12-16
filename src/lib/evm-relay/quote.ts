@@ -39,6 +39,8 @@ export interface RelayCheckedQuote extends RelayQuote {
 export interface QuoteRelayFeeOptions {
   /** Whether the batch carries the EIP-7702 authorization. Without it, the relay reads the chain. */
   authorization?: boolean;
+  /** Optional Calibur nonce key (`0n` for Burner Shield). Defaults to `RELAY_NONCE_KEY`. */
+  nonceKey?: bigint;
   /** Tests replace the service call, the price read and the clock (ms). */
   fetchQuote?: (query: RelayQuoteQuery) => Promise<RelayQuote>;
   priceMicroUsd?: (chainId: number, token: Address) => Promise<bigint | undefined>;
@@ -82,6 +84,8 @@ export interface RelayCheckedEstimate extends RelayFeeEstimate {
 export interface EstimateRelayFeeOptions {
   /** Whether the batch will carry the EIP-7702 authorization. Without it, the relay reads the chain. */
   authorization?: boolean;
+  /** Optional Calibur nonce key (`0n` for Burner Shield). Defaults to `RELAY_NONCE_KEY`. */
+  nonceKey?: bigint;
   /** Tests replace the service call and the price read. */
   fetchEstimate?: (query: RelayQuoteQuery) => Promise<RelayFeeEstimate>;
   priceMicroUsd?: (chainId: number, token: Address) => Promise<bigint | undefined>;
@@ -127,13 +131,14 @@ async function feeRequest(
   chainId: number,
   calls: readonly BatchCall[],
   feeToken: RelayFeeAsset,
-  options: Pick<QuoteRelayFeeOptions, 'authorization' | 'priceMicroUsd'>
+  options: Pick<QuoteRelayFeeOptions, 'authorization' | 'nonceKey' | 'priceMicroUsd'>
 ): Promise<{ chain: RelayChainConfig; query: RelayQuoteQuery; tokenValue: RelayFeeTokenValue }> {
   const chain = getRelayChain(chainId);
   if (chain === null) throw new RelayUnavailableError('not_configured', `relay: chain ${chainId} is not served`);
   const evmAddress = typeof from === 'string' ? from : from.address;
   const query: RelayQuoteQuery = { chainId, evmAddress, calls, feeToken: feeToken.address };
   if (options.authorization !== undefined) query.authorization = options.authorization;
+  if (options.nonceKey !== undefined) query.nonceKey = options.nonceKey;
   const priceOf = options.priceMicroUsd ?? relayFeeTokenPriceMicroUsd;
   const priceMicroUsd = await priceOf(chainId, feeToken.address);
   if (priceMicroUsd === undefined) throw new RelayRefusedError('fee-price-unavailable');
@@ -142,6 +147,11 @@ async function feeRequest(
 
 /** The reviewed fee of a checked quote: give it to `submit` as `options.fee`, or return it from a `feeFor`. */
 export function relayQuoteFee(quote: RelayCheckedQuote): RelayReviewedFee {
-  const { token, fee, tokenValue, gas, sequence, validUntil, signature } = quote;
-  return { token, amount: fee, tokenValue, quote: { gas, sequence, validUntil, signature } };
+  const { token, fee, tokenValue, gas, sequence, validUntil, l1Fee, signature } = quote;
+  return {
+    token,
+    amount: fee,
+    tokenValue,
+    quote: { gas, sequence, validUntil, ...(l1Fee !== undefined && l1Fee > 0n ? { l1Fee } : {}), signature }
+  };
 }

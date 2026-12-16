@@ -132,6 +132,19 @@ export function relayMaxFeeUnits(
   return (BigInt(maxFeeMicroUsd) * 10n ** BigInt(decimals)) / priceMicroUsd;
 }
 
+/** Fixed $0.50 USD per-transaction gas fee cap for Burner Shield sessions. */
+export const SHIELD_MAX_FEE_MICRO_USD = 500_000n;
+
+/**
+ * Throws `RelayRefusedError` (`fee-not-accepted`) unless the amount is above 0 and its USD value is at most
+ * `SHIELD_MAX_FEE_MICRO_USD` ($0.50).
+ */
+export function assertShieldFeeWithinCap(amount: bigint, tokenValue: RelayFeeTokenValue): void {
+  if (amount <= 0n || relayFeeMicroUsd(amount, tokenValue) > SHIELD_MAX_FEE_MICRO_USD) {
+    throw new RelayRefusedError('fee-not-accepted');
+  }
+}
+
 /**
  * Throws `RelayRefusedError` (`fee-not-accepted`) unless the amount is above 0 and its USD value is at most the fee
  * limit of the chain (`maxFeeMicroUsd`: the config `maxFee.l1` or `maxFee.l2`). The limit is a USD value, so it
