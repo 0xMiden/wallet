@@ -308,7 +308,7 @@ button:disabled,
 
 @theme {
   --font-sans:
-    'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans',
+    'Allo', 'Nunito', 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans',
     sans-serif;
   --font-heading:
     'Allo', 'Nunito', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial,
@@ -316,7 +316,7 @@ button:disabled,
   --font-onboarding-heading:
     'Allo', 'Nunito', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial,
     sans-serif;
-  --font-inter: 'Inter', system-ui, sans-serif;
+  --font-inter: 'Allo', 'Nunito', 'Inter', system-ui, sans-serif;
   --default-font-family: var(--font-sans);
 }
 

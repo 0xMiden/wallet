@@ -2,7 +2,7 @@ import React from 'react';
 
 import { useTranslation } from 'react-i18next';
 
-import { ReactComponent as ProtectedIllustration } from 'app/icons/onboarding/protected-illustration.svg';
+import protectSafe from 'app/icons/onboarding/protect-safe.webp';
 import { Button, ButtonVariant } from 'components/Button';
 import { isIOS } from 'lib/platform';
 
@@ -23,6 +23,7 @@ export const ChooseProtectionScreen: React.FC<ChooseProtectionScreenProps> = ({
     <OnboardingStepLayout
       data-testid="onboarding-choose-protection"
       title={t('chooseHowToProtect')}
+      headingClassName="items-center text-center"
       footer={
         <>
           <Button className="max-w-none" title={biometricLabel} onClick={onSelectBiometric} />
@@ -36,7 +37,7 @@ export const ChooseProtectionScreen: React.FC<ChooseProtectionScreenProps> = ({
       }
     >
       <div className="my-auto flex justify-center py-6">
-        <ProtectedIllustration aria-hidden="true" className="h-auto w-full max-w-[278px]" />
+        <img src={protectSafe} alt="" aria-hidden="true" className="h-auto w-full max-w-[330px]" />
       </div>
     </OnboardingStepLayout>
   );

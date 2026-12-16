@@ -14,6 +14,8 @@ import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import { UserErrorId } from 'lib/telemetry/user-visible-error-contract';
 import { cn } from 'lib/ui/util';
 
+import { ONBOARDING_TITLE_CLASS } from './OnboardingStepLayout';
+
 type Phase = 'prompt' | 'ready' | 'success';
 
 export interface SetupBiometricScreenProps {
@@ -182,7 +184,7 @@ export const SetupBiometricScreen: React.FC<SetupBiometricScreenProps> = ({ onSw
                   <InnerIcon className="w-16 h-16 text-ink" />
                 </ScanFrame>
               </button>
-              <h1 className="text-2xl font-semibold font-heading text-ink text-center mt-8">{promptTitle}</h1>
+              <h1 className={cn(ONBOARDING_TITLE_CLASS, 'mt-8 text-center')}>{promptTitle}</h1>
               {error && <p className="text-sm text-negative-ink text-center mt-3 px-4">{error.message}</p>}
             </>
           ) : (
@@ -194,10 +196,10 @@ export const SetupBiometricScreen: React.FC<SetupBiometricScreenProps> = ({ onSw
                   </div>
                 </div>
               </ScanFrame>
-              <h1 className="text-2xl font-semibold font-heading text-ink text-center mt-8">
-                {t('biometricConfirmed')}
-              </h1>
-              <p className="text-base text-muted text-center mt-2">{t('onlyOneMoreStep')}</p>
+              <h1 className={cn(ONBOARDING_TITLE_CLASS, 'mt-8 text-center')}>{t('biometricConfirmed')}</h1>
+              <p className="text-explainer font-semibold text-muted text-center mt-2 face-heading">
+                {t('onlyOneMoreStep')}
+              </p>
             </>
           )}
         </div>

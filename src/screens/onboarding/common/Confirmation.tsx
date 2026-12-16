@@ -2,7 +2,7 @@ import React from 'react';
 
 import { useTranslation } from 'react-i18next';
 
-import walletReadyPerson from 'app/icons/onboarding/wallet-ready-person.png';
+import walletReadyGirl from 'app/icons/onboarding/wallet-ready-girl.webp';
 import { Button, ButtonVariant } from 'components/Button';
 import { Hero } from 'components/ui/Hero';
 import { Notice } from 'components/ui/Notice';
@@ -172,7 +172,7 @@ export const ConfirmationScreen: React.FC<ConfirmationScreenProps> = ({
         <Hero
           nameAs="h1"
           nameSize="xl"
-          visual={<img src={walletReadyPerson} alt="" aria-hidden="true" className="h-auto w-full max-w-[280px]" />}
+          visual={<img src={walletReadyGirl} alt="" aria-hidden="true" className="h-auto w-full max-w-[220px]" />}
           name={heroTitle}
           subtitle={
             heroSubtitle === undefined ? undefined : (

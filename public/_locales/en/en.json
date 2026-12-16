@@ -732,7 +732,7 @@
   "anywhere": "Anywhere.",
   "welcome": "Welcome",
   "toLowercase": "to",
-  "breadWalletDescription": "Bread Wallet is a simple and secure way to manage your digital money privately.",
+  "breadWalletDescription": "Bread Wallet by Miden is a simple and secure way to manage your digital money privately.",
   "recoverYourAccount": "Recover your account",
   "chooseImportType": "Choose your import type",
   "chooseImportTypeDescription": "Restore public balance with your 12-word phrase. To restore private balance, upload an encrypted backup file.",
