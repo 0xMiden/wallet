@@ -1,0 +1,192 @@
+name: Read-only Swap custody audit 49221248529
+
+on:
+  push:
+    branches: [audit/swap-custody-v2-49221248529]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: e2e-mainnet-nightly
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    if: github.repository == '0xMiden/wallet' && github.ref == 'refs/heads/audit/swap-custody-v2-49221248529'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Verify the exact original workflow and archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          source=be8834beb6cc838ba79c14427718640cc9cf64b5
+          run=49221248529
+          workflow=391951744
+          job=151423150442
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$source"
+          test "$(git diff --name-only "$source" HEAD)" = "$(printf '%s\n' \
+            .github/workflows/nightly-swap-custody-49221248529.yml scripts/nightly-swap-custody-49221248529.mjs)"
+          work="$RUNNER_TEMP/swap-custody-audit"
+          mkdir -m 700 "$work"
+          api() { timeout 35s gh api --method GET "repos/0xMiden/wallet/$1"; }
+
+          api "actions/runs/$run" | jq -e --arg sha "$source" --argjson workflow "$workflow" '
+            .repository.full_name == "0xMiden/wallet" and .workflow_id == $workflow
+              and .path == ".github/workflows/e2e-mainnet-nightly.yml"
+              and .head_branch == "main" and .head_sha == $sha and .run_attempt == 1
+              and .event == "schedule" and .status == "completed" and .conclusion == "failure"
+          ' >/dev/null
+          api "actions/workflows/$workflow/runs?per_page=5" | jq -e '
+            .workflow_runs[0].id == 49727586734
+              and .workflow_runs[1].id == 49472759950
+              and .workflow_runs[2].id == 49221248529
+          ' >/dev/null
+
+          for followup in \
+            "49472759950:152296957693:649cfc853ff38a842cbd41d7620428ce6c66441d" \
+            "49727586734:153185721715:117eae1ac7232cf164aab29bec3bb20330c16b9b"; do
+            IFS=: read -r frun fjob fsha <<< "$followup"
+            api "actions/runs/$frun" | jq -e --arg sha "$fsha" --argjson workflow "$workflow" '
+              .repository.full_name == "0xMiden/wallet" and .workflow_id == $workflow
+                and .path == ".github/workflows/e2e-mainnet-nightly.yml"
+                and .head_branch == "main" and .head_sha == $sha and .run_attempt == 1
+                and .event == "schedule" and .status == "completed" and .conclusion == "failure"
+            ' >/dev/null
+            api "actions/runs/$frun/attempts/1/jobs?per_page=100" | jq -e --argjson job "$fjob" '
+              [.jobs[] | select(.id == $job and .name == "Chrome mainnet round trip" and .conclusion == "failure")] as $jobs
+              | ($jobs | length) == 1
+              and ([$jobs[0].steps[] | select(.name == "Wait for prior mainnet swap recovery") | .conclusion] == ["failure"])
+              and ([
+                "Upload original swap recovery claim authority",
+                "Prepare mainnet solver swap",
+                "Run mainnet swap forward",
+                "Run mainnet swap reverse",
+                "Prepare mainnet Epoch loop",
+                "Prepare mainnet NEAR loop",
+                "Run native mainnet round trip",
+                "Run USDCx bridge loops",
+                "Run perps mainnet round trip",
+                "Run predictions mainnet round trip"
+              ] | all(. as $name |
+                [$jobs[0].steps[] | select(.name == $name) | .conclusion] as $c
+                | ($c | length) >= 1 and ($c | all(. == "skipped"))
+              ))
+            ' >/dev/null
+          done
+
+          api "actions/runs/$run/attempts/1/jobs?per_page=100" | jq -e --argjson job "$job" '
+            [.jobs[] | select(.id == $job and .name == "Chrome mainnet round trip" and .conclusion == "failure")] as $jobs
+            | ($jobs | length) == 1
+            and ($jobs[0].steps | map({key: .name, value: .conclusion}) | from_entries
+              | .["Prepare mainnet solver swap"] == "success"
+                and .["Upload mainnet swap forward authorization"] == "success"
+                and .["Run mainnet swap forward"] == "success"
+                and .["Upload swap SDK forward authority"] == "failure"
+                and .["Upload swap SDK forward claim authority"] == "skipped"
+                and .["Wait for mainnet swap forward"] == "skipped"
+                and .["Verify no new provider principal remains unresolved"] == "failure"
+                and .["Retain mainnet swap checkpoint"] == "success"
+                and .["Run perps mainnet round trip"] == "skipped"
+                and .["Run predictions mainnet round trip"] == "skipped")
+          ' >/dev/null
+          timeout 35s gh run view "$run" --repo 0xMiden/wallet --attempt 1 --job "$job" --log-failed \
+            | awk '/swap-forward exited \(code 1\) before [^ ]*\.forward\.sdk was ready/ { found = 1 } END { exit !found }'
+
+          artifacts="$(api "actions/runs/$run/artifacts?per_page=100")"
+          digest=b5229e70aebaf0430bfac9a24c6d22ce9fd98e69436c9c2c7f74066d447a9594
+          for stage in forward-authorized final; do
+            case "$stage" in
+              forward-authorized) id=16721685513 ;;
+              final) id=16720304289 ;;
+            esac
+            jq -e --argjson id "$id" --arg name "mainnet-swap-$stage-$run" --arg digest "sha256:$digest" \
+              --arg sha "$source" --argjson run "$run" '
+              [.artifacts[] | select(.id == $id and .name == $name and .digest == $digest and .expired == false
+                and .workflow_run.id == $run and .workflow_run.head_sha == $sha)] | length == 1
+            ' <<< "$artifacts" >/dev/null
+            api "actions/artifacts/$id/zip" > "$work/$stage.zip"
+            printf '%s  %s\n' "$digest" "$work/$stage.zip" | sha256sum --check --status
+            test "$(unzip -Z1 "$work/$stage.zip")" = roundtrip.json
+          done
+          unzip -p "$work/final.zip" roundtrip.json > "$work/roundtrip.json"
+          report_id=16721032118
+          report_digest=7d37a6b0276734b7d619a12c5fa44473fa0d3bad608357f61e0607f1569543dc
+          jq -e --argjson id "$report_id" --arg digest "sha256:$report_digest" --arg sha "$source" --argjson run "$run" '
+            [.artifacts[] | select(.id == $id and .name == "wallet-e2e-v1-49221248529-1-mainnet"
+              and .digest == $digest and .expired == false and .workflow_run.id == $run
+              and .workflow_run.head_sha == $sha)] | length == 1
+          ' <<< "$artifacts" >/dev/null
+          api "actions/artifacts/$report_id/zip" > "$work/report.zip"
+          printf '%s  %s\n' "$report_digest" "$work/report.zip" | sha256sum --check --status
+          test "$(unzip -Z1 "$work/report.zip")" = wallet-e2e-report-v1.json
+          unzip -p "$work/report.zip" wallet-e2e-report-v1.json | jq -e --arg sha "$source" --arg run "$run" '
+            .runId == $run and .runAttempt == "1" and .sourceSha == $sha and .network == "mainnet"
+              and .build.sdkVersion.value == "0.19.0"
+              and .build.extensionSha256.value == "b399196604365802889e321c0436d325305c42b266ef94f26585f746db44e799"
+              and .coverage.swap.status == "failed"
+          ' >/dev/null
+
+          latest_run=49727586734
+          latest_sha=117eae1ac7232cf164aab29bec3bb20330c16b9b
+          latest_id=16966891359
+          latest_zip_digest=f1a1eed9cf385ef9bfac532ab2c35543156b7e92399d8c077feefc15e65384b6
+          latest_json_digest=5087dc38eb67895b10c8787f8d60c50b69cc05a414484dacd752f8cfaef2bfa7
+          latest_artifacts="$(api "actions/runs/$latest_run/artifacts?per_page=100")"
+          jq -e --argjson id "$latest_id" --arg digest "sha256:$latest_zip_digest" \
+            --arg sha "$latest_sha" --argjson run "$latest_run" '
+            [.artifacts[] | select(.id == $id and .name == "mainnet-swap-final-49727586734"
+              and .digest == $digest and .expired == false and .workflow_run.id == $run
+              and .workflow_run.head_sha == $sha)] | length == 1
+          ' <<< "$latest_artifacts" >/dev/null
+          api "actions/artifacts/$latest_id/zip" > "$work/latest-final.zip"
+          printf '%s  %s\n' "$latest_zip_digest" "$work/latest-final.zip" | sha256sum --check --status
+          test "$(unzip -Z1 "$work/latest-final.zip")" = roundtrip.json
+          unzip -p "$work/latest-final.zip" roundtrip.json > "$work/latest-roundtrip.json"
+          printf '%s  %s\n' "$latest_json_digest" "$work/latest-roundtrip.json" | sha256sum --check --status
+          jq -e --slurpfile orig "$work/roundtrip.json" '
+            .recoveredRunId == "49727586734"
+              and del(.updatedAt, .recoveredRunId) == ($orig[0] | del(.updatedAt))
+          ' "$work/latest-roundtrip.json" >/dev/null
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Install pinned read-only client dependencies
+        run: |
+          yarn install --frozen-lockfile --ignore-scripts --non-interactive
+          # Use the same single SDK instance as the Wallet postinstall.
+          rm -rf node_modules/@openzeppelin/miden-multisig-client/node_modules/@miden-sdk
+      - run: node --disable-warning=ExperimentalWarning --experimental-strip-types scripts/nightly-swap-custody-49221248529.mjs --self-check
+
+      - name: Read Guardian and chain custody
+        env:
+          E2E_MAINNET_GUARDIAN_KEY_PAIR: ${{ secrets.E2E_MAINNET_GUARDIAN_KEY_PAIR }}
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/swap-custody-audit"
+          umask 077
+          code=0
+          timeout 5m node --disable-warning=ExperimentalWarning --experimental-strip-types \
+            scripts/nightly-swap-custody-49221248529.mjs "$work/roundtrip.json" > "$work/result" 2> "$work/private.stderr" || code=$?
+          if test -s "$work/result"; then
+            jq -ec '{run, result, stage, reason, sampledBlock, auditedBlock, observedAt, historicalEvidence}' "$work/result" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo '{"run":"49221248529","result":"inconclusive","stage":"read-process"}' | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$code"
+
+      - name: Remove private runner files
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/swap-custody-audit"
