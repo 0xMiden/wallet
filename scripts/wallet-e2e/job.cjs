@@ -91,6 +91,7 @@ function initialize(root, identity, env) {
     swapsOnly: env.REPORT_SWAPS_ONLY === 'true',
     bridgesOnly: env.REPORT_BRIDGES_ONLY === 'true',
     loopsOnly: env.REPORT_LOOPS_ONLY === 'true',
+    epochDisabled: env.REPORT_EPOCH_ENABLED === 'false',
     marketsOnly: env.REPORT_MARKETS_ONLY === 'true',
     approvalsOnly: env.REPORT_EXPLICIT_RECOVERY_ONLY === 'true'
   });
@@ -320,7 +321,9 @@ function assemble(root, identity, env) {
   const agglayer = identity.jobKey === 'agglayer';
   const bridges = agglayer
     ? ['agglayer-round-trip']
-    : ['epoch-forward', 'epoch-reverse', 'near-forward', 'near-reverse'];
+    : job.epochDisabled
+      ? ['near-forward', 'near-reverse']
+      : ['epoch-forward', 'epoch-reverse', 'near-forward', 'near-reverse'];
   if (!agglayer && !job.loopsOnly) bridges.push('usdcx-round-trip');
   const swapLegs = ['swap-forward', 'swap-reverse'];
   const swapPrepare = dispositions.get('swap-prepare');
