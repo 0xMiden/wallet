@@ -2,6 +2,7 @@
 
 ## 1.19.6 (TBD)
 
+- [FEAT][all] Add Burner Shield execution engine: vault burner management, EIP-1193 provider, ERC-7821 multicall, bridged funding, sweep, idle alerts, and recovery scanner (#2658).
 - [FEAT][all] Add Burner Shield key derivation, IndexedDB v5.2 stores, shared bridge/tab types, and explore/badge schema support (#2658).
 - [FEAT][all] Add Burner Shield Calibur EIP-7702 relay client, simulation trace parser, and $0.50 fee-cap gas quoting (#2658).
 - [CHANGE][ci] Reduce E2E runner spend by gating PR iOS simulator runs to native/iOS changes, reusing recent exact-SHA green runs in Release E2E, sharing `ios-e2e-app-v3` simulator build caches across iOS workflows, and moving public-testnet Chrome suites onto `ubuntu-latest`.
