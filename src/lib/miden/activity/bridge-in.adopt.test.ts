@@ -409,7 +409,10 @@ describe('adoptBridgeDeliveries with a mint whose claim fails', () => {
     expect(await phaseOf('deposit-1')).toMatchObject({ phase: 'received', midenNoteId: 'note-a' });
     expect(await phaseOf('deposit-2')).toMatchObject({ phase: 'ready' });
     const deposit2 = await Repo.transactions.get('deposit-2');
-    expect(deposit2 && (await getDepositClaimFailure(deposit2))).toMatchObject({ noteId: 'note-b', claimId: 'claim-b' });
+    expect(deposit2 && (await getDepositClaimFailure(deposit2))).toMatchObject({
+      noteId: 'note-b',
+      claimId: 'claim-b'
+    });
   });
 
   // A batch adopts its notes one at a time; a note already adopted no longer reserves a deposit for the next one.
