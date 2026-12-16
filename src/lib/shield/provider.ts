@@ -1272,11 +1272,13 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
       );
     }
 
-    if (preReviewed && !options?.skipConfirm) {
-      const priorMicroUsd = preReviewed.feeQuoteMicroUsd ?? 0n;
+    if (!options?.skipConfirm) {
+      const priorMicroUsd = preReviewed?.feeQuoteMicroUsd ?? 0n;
       const postMicroUsd = finalFee.feeQuoteMicroUsd ?? 0n;
-      const flippedToDeduct = preReviewed.account.mode !== 'deduct' && finalFee.account.mode === 'deduct';
-      if (flippedToDeduct || postMicroUsd > priorMicroUsd) {
+      const missingPreReviewedDeductFee = !preReviewed && finalFee.account.mode === 'deduct' && postMicroUsd > 0n;
+      const flippedToDeduct =
+        preReviewed !== undefined && preReviewed.account.mode !== 'deduct' && finalFee.account.mode === 'deduct';
+      if (missingPreReviewedDeductFee || flippedToDeduct || postMicroUsd > priorMicroUsd) {
         const reDecision = await deps.confirmAction({
           kind: 'tx',
           origin: deps.origin,

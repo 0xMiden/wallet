@@ -3308,4 +3308,112 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
       hRetired.deps.updateBurner('miden-acct-1', 'https://app.uniswap.org', { chainId: 10 })
     ).rejects.toThrow(/retired/);
   });
+
+  it('re-confirms live deduct fee after simulation_failed Fund-First approval and skips re-confirm in sponsor mode', async () => {
+    // 1. Pre-confirm simulation_failed followed by funded deduct quote prompts confirmAction a second time and submits on approval.
+    let quoteCall = 0;
+    const seenFees: (bigint | undefined)[] = [];
+    const hApproved = harness({
+      fetchRelayQuote: async q => {
+        quoteCall += 1;
+        if (quoteCall === 1) {
+          throw new RelayApiError('simulation_failed', 400, 'insufficient funds');
+        }
+        return {
+          chainId: q.chainId,
+          token: USDC,
+          recipient: FEE_RECIPIENT,
+          fee: 150_000n,
+          gas: 180_000n,
+          sequence: 2n,
+          validUntil: Math.floor(NOW_MS / 1000) + 120,
+          l1Fee: 0n,
+          signature: `0x${'ab'.repeat(65)}`
+        };
+      },
+      confirmAction: async ctx => {
+        seenFees.push(ctx.feeQuoteMicroUsd);
+        return { approved: true };
+      }
+    });
+    await hApproved.provider.request({ method: 'eth_requestAccounts' });
+    const txHash = await hApproved.provider.request<Hex>({
+      method: 'eth_sendTransaction',
+      params: [{ to: TARGET, data: '0x1234' }]
+    });
+    expect(txHash).toMatch(/^0x/);
+    expect(seenFees).toEqual([undefined, 150_000n]);
+
+    // 2. Rejecting the second confirmAction rejects with 4001 before calling signEvmOp.
+    let declineQuoteCall = 0;
+    let declineConfirmCount = 0;
+    const declineSignSpy = jest.fn();
+    const hDeclined = harness({
+      fetchRelayQuote: async q => {
+        declineQuoteCall += 1;
+        if (declineQuoteCall === 1) {
+          throw new RelayApiError('simulation_failed', 400, 'insufficient funds');
+        }
+        return {
+          chainId: q.chainId,
+          token: USDC,
+          recipient: FEE_RECIPIENT,
+          fee: 200_000n,
+          gas: 180_000n,
+          sequence: 2n,
+          validUntil: Math.floor(NOW_MS / 1000) + 120,
+          l1Fee: 0n,
+          signature: `0x${'ab'.repeat(65)}`
+        };
+      },
+      confirmAction: async () => {
+        declineConfirmCount += 1;
+        return { approved: declineConfirmCount === 1 };
+      },
+      signEvmOp: async () => {
+        declineSignSpy();
+        throw new Error('must not sign after rejecting post-Fund-First fee');
+      }
+    });
+    await hDeclined.provider.request({ method: 'eth_requestAccounts' });
+    await expect(
+      hDeclined.provider.request({ method: 'eth_sendTransaction', params: [{ to: TARGET, data: '0x1234' }] })
+    ).rejects.toMatchObject({ code: 4001 });
+    expect(declineConfirmCount).toBe(2);
+    expect(declineSignSpy).not.toHaveBeenCalled();
+
+    // 3. Sponsor mode after simulation_failed does not prompt a redundant second confirmation.
+    let sponsorAcctCall = 0;
+    let sponsorConfirmCount = 0;
+    const hSponsor = harness({
+      fetchRelayAccount: async q => {
+        sponsorAcctCall += 1;
+        return {
+          chainId: q.chainId,
+          address: BURNER_ADDR,
+          mode: sponsorAcctCall === 1 ? 'deduct' : 'sponsor',
+          executor: EXECUTOR,
+          feeRecipient: sponsorAcctCall === 1 ? FEE_RECIPIENT : null,
+          needsAuthorization: false,
+          authorizationNonce: 0,
+          salt: SALT,
+          sequence: 2n,
+          feeTokens: sponsorAcctCall === 1 ? [USDC] : [],
+          allowedTargets: null,
+          balances: [],
+          relayerFunded: true
+        };
+      },
+      fetchRelayQuote: async () => {
+        throw new RelayApiError('simulation_failed', 400, 'insufficient funds');
+      },
+      confirmAction: async () => {
+        sponsorConfirmCount += 1;
+        return { approved: true };
+      }
+    });
+    await hSponsor.provider.request({ method: 'eth_requestAccounts' });
+    await hSponsor.provider.request({ method: 'eth_sendTransaction', params: [{ to: TARGET, data: '0x1234' }] });
+    expect(sponsorConfirmCount).toBe(1);
+  });
 });
