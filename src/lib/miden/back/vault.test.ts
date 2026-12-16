@@ -2720,6 +2720,21 @@ describe('Vault.rewrapHotKeys', () => {
     expect(mockRewrapHotKey).toHaveBeenCalledTimes(7);
     expect(memoryStore.wrap_migration_budget_v1.hotKeys).toBe(0);
   });
+
+  it('takes no attempt from a pass whose accounts cannot be read', async () => {
+    const { vault } = await seedHotKeys([['hot-a', 'tag:legacy']]);
+    const fetchAccounts = jest.spyOn(vault, 'fetchAccounts').mockRejectedValue(new Error('Accounts not found'));
+    for (let pass = 0; pass < 6; pass++) {
+      await expect(vault.rewrapHotKeys()).rejects.toThrow('Accounts not found');
+    }
+    fetchAccounts.mockRestore();
+    mockRewrapHotKey.mockResolvedValueOnce('v2:tag:handle');
+
+    await vault.rewrapHotKeys();
+
+    expect(mockRewrapHotKey).toHaveBeenCalledWith('tag:legacy');
+    expect(memoryStore.wrap_migration_budget_v1.hotKeys).toBe(0);
+  });
 });
 
 describe('Vault.revealHotKey', () => {

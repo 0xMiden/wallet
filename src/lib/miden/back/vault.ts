@@ -3290,14 +3290,15 @@ export class Vault {
    */
   async rewrapHotKeys(): Promise<void> {
     if (!isMobile()) return;
-    if (!(await spendWrapMigrationAttempt('hotKeys'))) return;
-    let migrated = false;
-    // The first failure of the pass: one pass sends at most one failure report.
-    let failure: { stage: WrapMigrationStage; cause: Error | undefined } | undefined;
+    // The accounts are read before the reservation: a read that rejects ends the pass without spending an attempt.
     const hotPublicKeys = new Set<string>();
     for (const account of await this.fetchAccounts()) {
       if (account.hotPublicKey) hotPublicKeys.add(account.hotPublicKey);
     }
+    if (!(await spendWrapMigrationAttempt('hotKeys'))) return;
+    let migrated = false;
+    // The first failure of the pass: one pass sends at most one failure report.
+    let failure: { stage: WrapMigrationStage; cause: Error | undefined } | undefined;
     for (const hotPublicKey of hotPublicKeys) {
       let stage: WrapMigrationStage = 'blob_read';
       try {
