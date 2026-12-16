@@ -11,7 +11,9 @@ import {
 } from 'viem';
 
 import { STANDARD_NONCE_KEY, batchNonceOf } from 'lib/evm-relay/batch';
+import { RELAY_RESUME_GRACE_SECONDS } from 'lib/evm-relay/submit';
 import * as Passworder from 'lib/miden/passworder';
+import { deriveClientSeed } from 'lib/miden/sdk/derive-seed';
 import { deriveShieldBurnerKey } from 'lib/miden/shield-key/derive';
 import type { RelayChainConfig } from 'lib/remote-config/schema';
 import { WalletType } from 'screens/onboarding/types';
@@ -560,6 +562,97 @@ describe('Vault Burner Shield & Gated Transit Ring', () => {
     const nonHexSigned = await vault.signShieldPersonalMessage(TEST_ACC_PUB, 'https://app.uniswap.org', '0xzzzz');
     await expect(recoverMessageAddress({ message: '0xzzzz', signature: nonHexSigned.signature })).resolves.toBe(
       burner.address
+    );
+  });
+
+  it('ignores expired pending shieldRelayJobs past deadline grace in removeSeedPhrase while blocking on active ones', async () => {
+    const vault = await createSeededVault();
+    const nowSec = Math.floor(Date.now() / 1000);
+
+    pendingShieldJob = { status: 'pending', deadline: nowSec + 60 };
+    await expect(vault.removeSeedPhrase()).rejects.toThrow(PublicError);
+
+    pendingShieldJob = { status: 'pending', deadline: nowSec - RELAY_RESUME_GRACE_SECONDS - 10 };
+    await expect(vault.removeSeedPhrase()).resolves.toBeUndefined();
+    pendingShieldJob = undefined;
+  });
+
+  it('namespaces Transit Ring HD offsets and seeds by walletType across OnChain, OffChain, and Guardian at hdIndex 0', async () => {
+    const vault = await createSeededVault();
+    const accOffChain = '0xshield_offchain_0';
+    const accGuardian = '0xshield_guardian_0';
+    const vaultKey = await Passworder.importVaultKey(
+      await Passworder.decryptVaultKeyWithPassword(memoryStore['vault_key_password'] as string, TEST_PASSWORD)
+    );
+    await encryptAndSaveMany(
+      [
+        [
+          'vault_accounts',
+          [
+            {
+              type: WalletType.OnChain,
+              name: 'OnChain 0',
+              publicKey: TEST_ACC_PUB,
+              isPublic: true,
+              hdIndex: 0,
+              authScheme: 'ecdsa'
+            },
+            {
+              type: WalletType.OffChain,
+              name: 'OffChain 0',
+              publicKey: accOffChain,
+              isPublic: false,
+              hdIndex: 0,
+              authScheme: 'ecdsa'
+            },
+            {
+              type: WalletType.Guardian,
+              name: 'Guardian 0',
+              publicKey: accGuardian,
+              isPublic: false,
+              hdIndex: 0,
+              authScheme: 'ecdsa'
+            }
+          ]
+        ]
+      ],
+      vaultKey
+    );
+
+    mockCreateMidenWallet.mockClear();
+    const ringOnChain = await vault.ensureShieldTransitRing(TEST_ACC_PUB, false);
+    const ringOffChain = await vault.ensureShieldTransitRing(accOffChain, false);
+    const ringGuardian = await vault.ensureShieldTransitRing(accGuardian, false);
+
+    expect(ringOnChain.accounts.map(a => a.hdIndex)).toEqual([10_000, 10_001, 10_002, 10_003]);
+    expect(ringOffChain.accounts.every(a => a.hdIndex > 10_003 && a.hdIndex < 0x4000_0000)).toBe(true);
+    expect(ringGuardian.accounts.every(a => a.hdIndex > 10_003 && a.hdIndex < 0x4000_0000)).toBe(true);
+
+    const allHdIndices = [ringOnChain, ringOffChain, ringGuardian].flatMap(r => r.accounts.map(a => a.hdIndex));
+    const allAccountIds = [ringOnChain, ringOffChain, ringGuardian].flatMap(r => r.accounts.map(a => a.accountId));
+    expect(new Set(allHdIndices).size).toBe(12);
+    expect(new Set(allAccountIds).size).toBe(12);
+    expect(mockCreateMidenWallet.mock.calls.every(call => call[0] === WalletType.OnChain)).toBe(true);
+
+    const testMnemonic =
+      'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+    const expectedOffChainSeed = deriveClientSeed(testMnemonic, {
+      keyDerivation: 'v1',
+      walletType: WalletType.OffChain,
+      authScheme: 'ecdsa',
+      hdIndex: ringOffChain.accounts[0]!.hdIndex
+    });
+    const expectedGuardianSeed = deriveClientSeed(testMnemonic, {
+      keyDerivation: 'v1',
+      walletType: WalletType.Guardian,
+      authScheme: 'ecdsa',
+      hdIndex: ringGuardian.accounts[0]!.hdIndex
+    });
+    expect(ringOffChain.accounts[0]!.accountId).toBe(
+      `0xtransit_${Buffer.from(expectedOffChainSeed.slice(0, 4)).toString('hex')}`
+    );
+    expect(ringGuardian.accounts[0]!.accountId).toBe(
+      `0xtransit_${Buffer.from(expectedGuardianSeed.slice(0, 4)).toString('hex')}`
     );
   });
 });

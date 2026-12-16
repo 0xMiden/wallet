@@ -43,6 +43,7 @@ import { type AuthPurpose, authPromptReason } from 'lib/auth/auth-purpose';
 import type { BackupMergeRecords } from 'lib/backup/state';
 import { deriveSyncSecretKey, isValidSyncSecretKey, signSyncMessage, syncPublicKeyHex } from 'lib/backup/sync-key';
 import type { HardwareDecryptPrompt } from 'lib/biometric';
+import { RELAY_RESUME_GRACE_SECONDS } from 'lib/evm-relay/submit';
 import { getMessage } from 'lib/i18n';
 import { isLikelyNetworkError } from 'lib/miden/activity/connectivity-classify';
 import { getAccountsWriteQueue } from 'lib/miden/back/accounts-write-queue';
@@ -371,11 +372,16 @@ const shieldTransitRingStrgKey = createDynamicStorageKey(StorageEntity.ShieldTra
 
 const SHIELD_TRANSIT_RING_SIZE = 4;
 const SHIELD_TRANSIT_RING_HD_OFFSET = 10_000;
+const SHIELD_TRANSIT_RING_TYPE_STRIDE = 1_000_000;
 const SHIELD_TRANSIT_NON_HD_OFFSET = 0x4000_0000;
 
 function shieldTransitRingHdOffset(account: WalletAccount, normKey: string): number {
   if (Number.isSafeInteger(account.hdIndex) && account.hdIndex >= 0) {
-    return SHIELD_TRANSIT_RING_HD_OFFSET + account.hdIndex * SHIELD_TRANSIT_RING_SIZE;
+    return (
+      SHIELD_TRANSIT_RING_HD_OFFSET +
+      walletTypeIndex(account.type) * SHIELD_TRANSIT_RING_TYPE_STRIDE +
+      account.hdIndex * SHIELD_TRANSIT_RING_SIZE
+    );
   }
   const digest = sha256(utf8ToBytes(normKey));
   const slot = (((digest[0]! << 24) | (digest[1]! << 16) | (digest[2]! << 8) | digest[3]!) >>> 0) & 0x07ff_ffff;
@@ -681,10 +687,17 @@ export class Vault {
         const isActiveTransfer = (row: { restoredFromBackup?: boolean; status: string }) =>
           !row.restoredFromBackup &&
           (row.status === 'pending' || row.status === 'submitted' || row.status === 'settling');
+        const nowSec = Math.floor(Date.now() / 1000);
         const [activePerps, activePredictions, activeShieldRelay] = await Promise.all([
           Repo.perpsTransfers.filter(isActiveTransfer).first(),
           Repo.predictionsTransfers.filter(isActiveTransfer).first(),
-          Repo.shieldRelayJobs?.filter(row => row.status === 'pending').first()
+          Repo.shieldRelayJobs
+            ?.filter(
+              row =>
+                row.status === 'pending' &&
+                !(typeof row.deadline === 'number' && nowSec > row.deadline + RELAY_RESUME_GRACE_SECONDS)
+            )
+            .first()
         ]);
         if (activePerps || activePredictions || activeShieldRelay) throw new PublicError(getMessage('seedRemovalBusy'));
         // The backup sync key is derived from the phrase. Store it before the phrase
@@ -4606,6 +4619,7 @@ export class Vault {
           throw new PublicError('Account not found');
         }
         const baseHdOffset = shieldTransitRingHdOffset(account, normKey);
+        const isHdAccount = Number.isSafeInteger(account.hdIndex) && account.hdIndex >= 0;
         const key = shieldTransitRingStrgKey(normKey);
         const stored = (await isStored(key))
           ? await fetchAndDecryptOne<ShieldTransitAccountRecord[]>(key, this.vaultKey)
@@ -4636,7 +4650,7 @@ export class Vault {
                 const hdIndex = baseHdOffset + transitIndex;
                 const walletSeed = deriveClientSeed(mnemonic, {
                   keyDerivation: NEW_ACCOUNT_KEY_DERIVATION,
-                  walletType: WalletType.OnChain,
+                  walletType: isHdAccount ? account.type : WalletType.OnChain,
                   authScheme: NEW_ACCOUNT_AUTH_SCHEME,
                   hdIndex
                 });
