@@ -1,7 +1,14 @@
 /**
  * @jest-environment node
  */
-import { encodeFunctionData, erc20Abi, recoverTypedDataAddress, type Address, type Hex } from 'viem';
+import {
+  encodeFunctionData,
+  erc20Abi,
+  recoverMessageAddress,
+  recoverTypedDataAddress,
+  type Address,
+  type Hex
+} from 'viem';
 
 import { STANDARD_NONCE_KEY, batchNonceOf } from 'lib/evm-relay/batch';
 import * as Passworder from 'lib/miden/passworder';
@@ -518,5 +525,41 @@ describe('Vault Burner Shield & Gated Transit Ring', () => {
     await expect(
       vault.updateShieldBurner(TEST_ACC_PUB, 'https://app.uniswap.org', { dirtyApprovals: true })
     ).rejects.toThrow(PublicError);
+  });
+
+  it('signs 0x-prefixed hex personal_sign payloads and falls back cleanly on odd-length or non-hex inputs', async () => {
+    const vault = await createSeededVault();
+    const burner = await vault.getOrCreateShieldBurner(TEST_ACC_PUB, 'https://app.uniswap.org', 8453);
+
+    const hexPayload = '0x68656c6c6f20736869656c64' as Hex; // "hello shield"
+    const hexSigned = await vault.signShieldPersonalMessage(TEST_ACC_PUB, 'https://app.uniswap.org', hexPayload);
+    expect(hexSigned.address).toBe(burner.address);
+    await expect(recoverMessageAddress({ message: { raw: hexPayload }, signature: hexSigned.signature })).resolves.toBe(
+      burner.address
+    );
+    await expect(recoverMessageAddress({ message: 'hello shield', signature: hexSigned.signature })).resolves.toBe(
+      burner.address
+    );
+
+    const binaryHex = '0x0102FeFf' as Hex;
+    const binarySigned = await vault.signShieldPersonalMessage(TEST_ACC_PUB, 'https://app.uniswap.org', binaryHex);
+    await expect(
+      recoverMessageAddress({ message: { raw: binaryHex }, signature: binarySigned.signature })
+    ).resolves.toBe(burner.address);
+
+    const emptyHexSigned = await vault.signShieldPersonalMessage(TEST_ACC_PUB, 'https://app.uniswap.org', '0x');
+    await expect(recoverMessageAddress({ message: { raw: '0x' }, signature: emptyHexSigned.signature })).resolves.toBe(
+      burner.address
+    );
+
+    const oddHexSigned = await vault.signShieldPersonalMessage(TEST_ACC_PUB, 'https://app.uniswap.org', '0x123');
+    await expect(recoverMessageAddress({ message: '0x123', signature: oddHexSigned.signature })).resolves.toBe(
+      burner.address
+    );
+
+    const nonHexSigned = await vault.signShieldPersonalMessage(TEST_ACC_PUB, 'https://app.uniswap.org', '0xzzzz');
+    await expect(recoverMessageAddress({ message: '0xzzzz', signature: nonHexSigned.signature })).resolves.toBe(
+      burner.address
+    );
   });
 });

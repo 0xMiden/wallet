@@ -4536,7 +4536,11 @@ export class Vault {
         throw err;
       }
       const { address, privateKey } = await this.resolveActiveShieldSiteKey(accountPublicKey, origin);
-      const raw = /^0x(?:[0-9a-fA-F]{2})*$/.test(message) ? hexToBytes(message as Hex) : undefined;
+      const unprefixed = message.startsWith('0x') ? message.slice(2) : undefined;
+      const raw =
+        unprefixed !== undefined && (unprefixed.length === 0 || isValidHex(unprefixed))
+          ? hexToBytes(unprefixed)
+          : undefined;
       // Calibur ERC-1271 verifies raw 65-byte ECDSA root-key signatures directly for EIP-191 personal_sign digests.
       const signature = await privateKeyToAccount(privateKey).signMessage({
         message: raw ? { raw } : message
