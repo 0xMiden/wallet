@@ -11,7 +11,14 @@ import { zeroAddress, zeroHash, type Address, type Hash, type Hex } from 'viem';
 import type { RelayChainConfig } from 'lib/remote-config/schema';
 import type { RelaySignedAuthorization, RelaySignRequest, RelaySignResult } from 'lib/shared/types';
 
-import { batchDigest, batchNonceOf, buildFeeCall, type BatchCall, type BatchEnvelope } from './batch';
+import {
+  STANDARD_NONCE_KEY,
+  batchDigest,
+  batchNonceOf,
+  buildFeeCall,
+  type BatchCall,
+  type BatchEnvelope
+} from './batch';
 import {
   fetchRelayAccount,
   fetchRelayJob,
@@ -34,6 +41,7 @@ import {
   relaySubmitFailure
 } from './errors';
 import {
+  SHIELD_MAX_FEE_MICRO_USD,
   assertFeeWithinCap,
   assertRelayAccountMatches,
   assertRelayJobMatches,
@@ -116,6 +124,8 @@ export interface RelaySubmitterOptions {
   sign: (request: RelaySignRequest) => Promise<RelaySignResult>;
   /** Optional Calibur nonce key (`0n` for Burner Shield). Defaults to `RELAY_NONCE_KEY`. */
   nonceKey?: bigint;
+  /** Optional USD fee cap in micro-dollars. Defaults to `$0.50` for `STANDARD_NONCE_KEY`, else `chain.maxFeeMicroUsd`. */
+  maxFeeMicroUsd?: bigint;
   /** Optional progressive poll intervals (ms) before capping at the final interval. */
   pollScheduleMs?: readonly number[];
   /** Tests replace the service calls, the clock (ms) and the wait. */
@@ -192,6 +202,8 @@ export function createRelaySubmitter(options: RelaySubmitterOptions): RelaySubmi
   const now = options.now ?? (() => Date.now());
   const sleep = options.sleep ?? sleepFor;
   const nonceKey = options.nonceKey;
+  const maxFeeMicroUsd =
+    options.maxFeeMicroUsd ?? (options.nonceKey === STANDARD_NONCE_KEY ? SHIELD_MAX_FEE_MICRO_USD : undefined);
   const pollScheduleMs =
     options.pollScheduleMs && options.pollScheduleMs.length > 0 ? options.pollScheduleMs : [RELAY_POLL_MS];
   const accountQuery: RelayAccountQuery = {
@@ -235,7 +247,7 @@ export function createRelaySubmitter(options: RelaySubmitterOptions): RelaySubmi
         if (fee === undefined) throw new RelayRefusedError('no-reviewed-fee');
         const recipient = deductFeeRecipient(account, chain);
         assertRelayTakesFeeToken(account, fee.token);
-        assertFeeWithinCap(chain, fee.amount, fee.tokenValue);
+        assertFeeWithinCap(chain, fee.amount, fee.tokenValue, maxFeeMicroUsd);
         return [...calls, buildFeeCall({ token: fee.token, recipient, amount: fee.amount })];
       }
     }

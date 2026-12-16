@@ -5,7 +5,7 @@ import type { Address, Hex } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 
 import { initBridgeConfig } from 'lib/remote-config/runtime';
-import { getRelayConfig } from 'lib/remote-config/values';
+import { getRelayChain, getRelayConfig } from 'lib/remote-config/values';
 
 import { STANDARD_NONCE_KEY, batchDigest, batchNonceOf } from './batch';
 import {
@@ -19,23 +19,25 @@ import {
 import { RelayRefusedError } from './errors';
 import { SHIELD_MAX_FEE_MICRO_USD, assertFeeWithinCap, assertShieldFeeWithinCap } from './guards';
 import { parseRelayQuote } from './parse';
-import { relayQuoteFee } from './quote';
+import { estimateRelayFee, quoteRelayFee, relayQuoteFee } from './quote';
 import { MAX_RELAY_BATCH_CALLS, SHIELD_POLL_SCHEDULE_MS, createRelaySubmitter } from './submit';
 import {
   CHAIN,
   EXECUTOR,
+  FEE_RECIPIENT,
   QUOTE_PROOF,
   SALT,
   USDC,
   USDC_VALUE,
   accountBody,
+  estimateBody,
   quoteBody,
   relayConfig,
   stubResponse
 } from './testing';
 
 jest.mock('lib/remote-config/runtime', () => ({ initBridgeConfig: jest.fn() }));
-jest.mock('lib/remote-config/values', () => ({ getRelayConfig: jest.fn() }));
+jest.mock('lib/remote-config/values', () => ({ getRelayChain: jest.fn(), getRelayConfig: jest.fn() }));
 
 const SIGNER = privateKeyToAccount('0x1772fe91fd5a0e606a5fed77763cffebdf7d0a44f86be481c60319286db10e6f');
 const BURNER: Address = `0x${SIGNER.address.slice(2).toLowerCase()}`;
@@ -44,6 +46,7 @@ const BASE_URL = 'https://relay.example.workers.dev';
 
 beforeEach(() => {
   jest.mocked(initBridgeConfig).mockReset();
+  jest.mocked(getRelayChain).mockReset().mockReturnValue(CHAIN);
   jest.mocked(getRelayConfig).mockReset().mockReturnValue(relayConfig(BASE_URL));
 });
 
@@ -214,5 +217,132 @@ describe('Burner Shield evm-relay client extensions', () => {
     expect(accountQueries).toEqual([{ chainId: 8453, address: BURNER, nonceKey: STANDARD_NONCE_KEY }]);
     expect(sleeps).toEqual([1_500, 2_000, 3_000, 5_000, 5_000]);
     expect(QUOTE_PROOF.validUntil).toBeGreaterThan(0);
+  });
+
+  it('enforces the $0.50 Shield fee cap across quoteRelayFee, estimateRelayFee, and deduct-mode submitter on L2', async () => {
+    const clock = 1_800_000_000_000;
+    const nowS = clock / 1000;
+    const usdcAsset = { address: USDC, decimals: USDC_VALUE.decimals };
+    const calls = [{ to: TARGET, value: 0n, data: '0xabcdef' as Hex }];
+    const priceMicroUsd = async () => USDC_VALUE.priceMicroUsd;
+    const validUntil = nowS + 120;
+
+    // $0.25 fee on an L2 chain configured with maxFeeMicroUsd: 50_000 ($0.05).
+    const quote25 = parseRelayQuote({ ...quoteBody('250000'), validUntil });
+    const checkedQuote = await quoteRelayFee(BURNER, 8453, calls, usdcAsset, {
+      nonceKey: STANDARD_NONCE_KEY,
+      fetchQuote: async () => quote25,
+      priceMicroUsd,
+      now: () => clock
+    });
+    expect(checkedQuote.fee).toBe(250_000n);
+
+    const est25 = await estimateRelayFee(BURNER, 8453, calls, usdcAsset, {
+      nonceKey: STANDARD_NONCE_KEY,
+      fetchEstimate: async () => ({
+        chainId: 8453,
+        token: USDC,
+        recipient: FEE_RECIPIENT,
+        fee: 250_000n,
+        gas: QUOTE_PROOF.gas
+      }),
+      priceMicroUsd
+    });
+    expect(est25.fee).toBe(250_000n);
+
+    const txHash = `0x${'e1'.repeat(32)}` as Hex;
+    const submitter = createRelaySubmitter({
+      chain: CHAIN,
+      address: BURNER,
+      nonceKey: STANDARD_NONCE_KEY,
+      now: () => clock,
+      sleep: async () => undefined,
+      fetchAccount: async () => ({
+        chainId: 8453,
+        address: BURNER,
+        mode: 'deduct',
+        executor: EXECUTOR,
+        feeRecipient: FEE_RECIPIENT,
+        needsAuthorization: false,
+        authorizationNonce: 0,
+        salt: SALT,
+        sequence: 3n,
+        feeTokens: [USDC],
+        allowedTargets: null,
+        balances: [],
+        relayerFunded: null
+      }),
+      sign: async req => {
+        if (req.op !== 'batch') throw new Error('unexpected sign op');
+        const digest = batchDigest(
+          CHAIN.calibur,
+          {
+            chainId: req.chainId,
+            evmAddress: BURNER,
+            executor: EXECUTOR,
+            batchNonce: BigInt(req.batchNonce),
+            salt: req.salt,
+            deadline: BigInt(req.deadline)
+          },
+          req.calls.map(c => ({ to: c.to as Address, value: BigInt(c.value), data: c.data }))
+        );
+        return { op: 'batch', digest, signature: `0x${'ab'.repeat(65)}` };
+      },
+      postRelay: async submission => ({
+        id: batchDigest(
+          CHAIN.calibur,
+          {
+            chainId: submission.chainId,
+            evmAddress: BURNER,
+            executor: EXECUTOR,
+            batchNonce: submission.batchNonce,
+            salt: submission.salt,
+            deadline: submission.deadline
+          },
+          submission.calls
+        ),
+        state: 'succeeded',
+        txHash
+      }),
+      fetchJob: async q => ({ id: q.id, state: 'succeeded', txHash })
+    });
+    const res = await submitter.submit(calls, { fee: relayQuoteFee(checkedQuote) });
+    expect(res.hash).toBe(txHash);
+
+    // Above $0.50 (500_001n) must be rejected for Shield, while bridge default rejects above $0.05 (50_001n).
+    await expect(
+      quoteRelayFee(BURNER, 8453, calls, usdcAsset, {
+        nonceKey: STANDARD_NONCE_KEY,
+        fetchQuote: async () => parseRelayQuote({ ...quoteBody('500001'), validUntil }),
+        priceMicroUsd,
+        now: () => clock
+      })
+    ).rejects.toMatchObject({ name: 'RelayRefusedError', reason: 'fee-not-accepted' });
+    await expect(
+      estimateRelayFee(BURNER, 8453, calls, usdcAsset, {
+        nonceKey: STANDARD_NONCE_KEY,
+        fetchEstimate: async () => ({
+          chainId: 8453,
+          token: USDC,
+          recipient: FEE_RECIPIENT,
+          fee: 500_001n,
+          gas: QUOTE_PROOF.gas
+        }),
+        priceMicroUsd
+      })
+    ).rejects.toMatchObject({ name: 'RelayRefusedError', reason: 'fee-not-accepted' });
+    await expect(
+      submitter.submit(calls, {
+        fee: { token: USDC, amount: 500_001n, tokenValue: USDC_VALUE, quote: QUOTE_PROOF }
+      })
+    ).rejects.toMatchObject({ name: 'RelayRefusedError', reason: 'fee-not-accepted' });
+    await expect(
+      quoteRelayFee(BURNER, 8453, calls, usdcAsset, {
+        fetchQuote: async () => parseRelayQuote({ ...quoteBody('50001'), validUntil }),
+        priceMicroUsd,
+        now: () => clock
+      })
+    ).rejects.toMatchObject({ name: 'RelayRefusedError', reason: 'fee-not-accepted' });
+    expect(estimateBody('250000').fee).toBe('250000');
   });
 });

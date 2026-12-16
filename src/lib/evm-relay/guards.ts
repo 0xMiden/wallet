@@ -140,18 +140,22 @@ export const SHIELD_MAX_FEE_MICRO_USD = 500_000n;
  * `SHIELD_MAX_FEE_MICRO_USD` ($0.50).
  */
 export function assertShieldFeeWithinCap(amount: bigint, tokenValue: RelayFeeTokenValue): void {
-  if (amount <= 0n || relayFeeMicroUsd(amount, tokenValue) > SHIELD_MAX_FEE_MICRO_USD) {
-    throw new RelayRefusedError('fee-not-accepted');
-  }
+  assertFeeWithinCap({ maxFeeMicroUsd: 0 }, amount, tokenValue, SHIELD_MAX_FEE_MICRO_USD);
 }
 
 /**
- * Throws `RelayRefusedError` (`fee-not-accepted`) unless the amount is above 0 and its USD value is at most the fee
- * limit of the chain (`maxFeeMicroUsd`: the config `maxFee.l1` or `maxFee.l2`). The limit is a USD value, so it
- * applies to every fee token. The batch module refuses a zero fee call.
+ * Throws `RelayRefusedError` (`fee-not-accepted`) unless the amount is above 0 and its USD value is at most
+ * `maxFeeMicroUsd` when given, else the fee limit of the chain (`chain.maxFeeMicroUsd`: the config `maxFee.l1` or
+ * `maxFee.l2`). The limit is a USD value, so it applies to every fee token. The batch module refuses a zero fee call.
  */
-export function assertFeeWithinCap(chain: RelayChainConfig, amount: bigint, tokenValue: RelayFeeTokenValue): void {
-  if (amount <= 0n || relayFeeMicroUsd(amount, tokenValue) > BigInt(chain.maxFeeMicroUsd)) {
+export function assertFeeWithinCap(
+  chain: Pick<RelayChainConfig, 'maxFeeMicroUsd'>,
+  amount: bigint,
+  tokenValue: RelayFeeTokenValue,
+  maxFeeMicroUsd?: bigint
+): void {
+  const cap = maxFeeMicroUsd ?? BigInt(chain.maxFeeMicroUsd);
+  if (amount <= 0n || relayFeeMicroUsd(amount, tokenValue) > cap) {
     throw new RelayRefusedError('fee-not-accepted');
   }
 }
@@ -172,7 +176,7 @@ export interface RelayReviewedFee {
  * - `RelayMismatchError` when the quote is for another chain, the recipient is not `configuredFeeRecipient` of the
  *   chain, or the token is not the asked `feeToken`;
  * - `RelayRefusedError` (`fee-not-accepted`) when the fee is 0, or its USD value (from `tokenValue`) is above the fee
- *   limit of the chain;
+ *   limit (`maxFeeMicroUsd` or the chain limit);
  * - `RelayRefusedError` (`quote-expired`) when `validUntil` is not after `nowSeconds`.
  * A `feeToken` that is not an address, or a `tokenValue` that is not valid, is a `TypeError`.
  */
@@ -181,9 +185,10 @@ export function assertRelayQuoteMatches(
   chain: RelayChainConfig,
   feeToken: Address,
   tokenValue: RelayFeeTokenValue,
-  nowSeconds: number
+  nowSeconds: number,
+  maxFeeMicroUsd?: bigint
 ): void {
-  assertFeeTermsMatch(quote, chain, feeToken, tokenValue, 'quote');
+  assertFeeTermsMatch(quote, chain, feeToken, tokenValue, 'quote', maxFeeMicroUsd);
   if (quote.validUntil <= nowSeconds) throw new RelayRefusedError('quote-expired');
 }
 
@@ -193,16 +198,17 @@ export function assertRelayQuoteMatches(
  * - `RelayMismatchError` when the estimate is for another chain, the recipient is not `configuredFeeRecipient` of the
  *   chain, or the token is not the asked `feeToken`;
  * - `RelayRefusedError` (`fee-not-accepted`) when the fee is 0, or its USD value (from `tokenValue`) is above the fee
- *   limit of the chain.
+ *   limit (`maxFeeMicroUsd` or the chain limit).
  * A `feeToken` that is not an address, or a `tokenValue` that is not valid, is a `TypeError`.
  */
 export function assertRelayEstimateMatches(
   estimate: RelayFeeEstimate,
   chain: RelayChainConfig,
   feeToken: Address,
-  tokenValue: RelayFeeTokenValue
+  tokenValue: RelayFeeTokenValue,
+  maxFeeMicroUsd?: bigint
 ): void {
-  assertFeeTermsMatch(estimate, chain, feeToken, tokenValue, 'estimate');
+  assertFeeTermsMatch(estimate, chain, feeToken, tokenValue, 'estimate', maxFeeMicroUsd);
 }
 
 /** The checks that a quote and an estimate share. `what` names the answer in the error message. */
@@ -211,7 +217,8 @@ function assertFeeTermsMatch(
   chain: RelayChainConfig,
   feeToken: Address,
   tokenValue: RelayFeeTokenValue,
-  what: 'quote' | 'estimate'
+  what: 'quote' | 'estimate',
+  maxFeeMicroUsd?: bigint
 ): void {
   const token = relayFeeToken(feeToken);
   if (terms.chainId !== chain.chainId) throw new RelayMismatchError(`relay: the ${what} is for another chain`);
@@ -219,7 +226,7 @@ function assertFeeTermsMatch(
     throw new RelayMismatchError('relay: the fee recipient is not the configured fee recipient');
   }
   if (!sameHex(terms.token, token)) throw new RelayMismatchError(`relay: the ${what} is for another fee token`);
-  assertFeeWithinCap(chain, terms.fee, tokenValue);
+  assertFeeWithinCap(chain, terms.fee, tokenValue, maxFeeMicroUsd);
 }
 
 /** Throws `RelayMismatchError` unless the job id is the EIP-712 digest that the wallet computed for the batch. */
