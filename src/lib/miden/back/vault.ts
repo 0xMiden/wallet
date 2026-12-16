@@ -57,11 +57,7 @@ import {
   savePlain,
   STORAGE_ITEM_NOT_FOUND
 } from 'lib/miden/back/safe-storage';
-import {
-  hasWrapMigrationBudget,
-  refundWrapMigrationAttempt,
-  spendWrapMigrationAttempt
-} from 'lib/miden/back/wrap-migration-budget';
+import { refundWrapMigrationAttempt, spendWrapMigrationAttempt } from 'lib/miden/back/wrap-migration-budget';
 import {
   reportWrapMigrated,
   reportWrapMigrationFailed,
@@ -3288,13 +3284,13 @@ export class Vault {
    * that fails is logged and skipped: its old blob still signs, and the next unlock tries it again. When no blob
    * changes, it writes nothing, so a second run is a no-op.
    *
-   * A pass in which a key failed takes one attempt from the migration budget of this app version (see
-   * `wrap-migration-budget`). With no attempt left, the pass does not run. A pass with no failure takes no attempt,
-   * so the native cleanup of older wrapper keys continues at later unlocks.
+   * Each pass reserves one attempt from the migration budget of this app version (see `wrap-migration-budget`)
+   * before calling native code. If no key fails, it gives the attempt back, so the native cleanup of older wrapper
+   * keys continues at later unlocks. With no attempt left, or when the budget cannot record one, the pass does not run.
    */
   async rewrapHotKeys(): Promise<void> {
     if (!isMobile()) return;
-    if (!(await hasWrapMigrationBudget('hotKeys'))) return;
+    if (!(await spendWrapMigrationAttempt('hotKeys'))) return;
     let migrated = false;
     // The first failure of the pass: one pass sends at most one failure report.
     let failure: { stage: WrapMigrationStage; cause: Error | undefined } | undefined;
@@ -3321,8 +3317,9 @@ export class Vault {
     }
     if (migrated) reportWrapMigrated('hot_key');
     if (failure) {
-      await spendWrapMigrationAttempt('hotKeys');
       reportWrapMigrationFailed('hot_key', failure.stage, failure.cause);
+    } else {
+      await refundWrapMigrationAttempt('hotKeys');
     }
   }
 

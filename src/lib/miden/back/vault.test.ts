@@ -39,6 +39,8 @@ const memoryStore: Record<string, any> = {};
 const mockStorageSets: string[][] = [];
 let retainedStorageKey: string | undefined;
 let mockRejectStorageRemovalKey: string | undefined;
+// A key whose writes fail while reads still succeed.
+let mockRejectStorageSetKey: string | undefined;
 jest.mock('lib/platform/storage-adapter', () => ({
   getStorageProvider: jest.fn(() => ({
     get: async (keys: string[]) => {
@@ -47,6 +49,9 @@ jest.mock('lib/platform/storage-adapter', () => ({
       return out;
     },
     set: async (items: Record<string, any>) => {
+      if (mockRejectStorageSetKey && mockRejectStorageSetKey in items) {
+        throw new Error('Storage write failure');
+      }
       mockStorageSets.push(Object.keys(items));
       Object.assign(memoryStore, items);
     },
@@ -2689,7 +2694,23 @@ describe('Vault.rewrapHotKeys', () => {
     expect(await storedBlob('hot-a', vaultKey)).toBe('tag:legacy');
   });
 
-  it('takes no attempt for a pass with no failure, so the native cleanup continues at later unlocks', async () => {
+  it('runs no pass when the budget cannot record its attempt', async () => {
+    const { vault, vaultKey } = await seedHotKeys([['hot-a', 'tag:legacy']]);
+    mockRewrapHotKey.mockResolvedValueOnce('v2:tag:handle');
+    mockRejectStorageSetKey = 'wrap_migration_budget_v1';
+    try {
+      await expect(vault.rewrapHotKeys()).resolves.toBeUndefined();
+    } finally {
+      mockRejectStorageSetKey = undefined;
+    }
+
+    expect(mockRewrapHotKey).not.toHaveBeenCalled();
+    expect(await storedBlob('hot-a', vaultKey)).toBe('tag:legacy');
+    expect(mockReportWrapMigrated).not.toHaveBeenCalled();
+    expect(mockReportWrapMigrationFailed).not.toHaveBeenCalled();
+  });
+
+  it('gives back the attempt for a pass with no failure, so native cleanup continues at later unlocks', async () => {
     const { vault } = await seedHotKeys([['hot-a', 'v2:tag:handle']]);
 
     for (let pass = 0; pass < 7; pass++) {
@@ -2697,7 +2718,7 @@ describe('Vault.rewrapHotKeys', () => {
     }
 
     expect(mockRewrapHotKey).toHaveBeenCalledTimes(7);
-    expect(memoryStore.wrap_migration_budget_v1).toBeUndefined();
+    expect(memoryStore.wrap_migration_budget_v1.hotKeys).toBe(0);
   });
 });
 

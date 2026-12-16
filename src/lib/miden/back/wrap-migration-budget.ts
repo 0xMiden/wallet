@@ -12,7 +12,7 @@ export const WRAP_MIGRATION_ATTEMPT_LIMIT = 5;
 
 /**
  * `vaultKey`: one attempt for each hardware decrypt that was allowed to replace its wrapper.
- * `hotKeys`: one attempt for each rewrap pass in which a key failed.
+ * `hotKeys`: one reserved attempt per rewrap pass, kept only when a key failed.
  */
 export type WrapMigrationKind = 'vaultKey' | 'hotKeys';
 
