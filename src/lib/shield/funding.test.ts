@@ -313,4 +313,274 @@ describe('Burner Shield uncapped funding & guards', () => {
     expect(burnSpy).toHaveBeenCalledWith(expect.objectContaining({ senderPublicKey: 'miden-primary' }));
     expect(res.status === 'submitted' && res.usedTransitRing).toBe(false);
   });
+
+  it('validates amount and rail prerequisites before rotating, revoking, or transferring to transit', async () => {
+    const rotateMock = jest.fn(async () => burner({ epoch: 1 }));
+    const revokeMock = jest.fn(async () => undefined);
+    const ensureMock = jest.fn(async () => ({ enabled: false, reason: 'seed_removed' as const, accounts: [] }));
+    const transferMock = jest.fn(async () => 'tx-hop');
+    const dirty = burner({
+      dirtyApprovals: true,
+      activeApprovals: [
+        {
+          chainId: 8453,
+          tokenAddress: USDC,
+          spender: SPENDER,
+          amount: '100',
+          isUnlimited: false,
+          standard: 'erc20',
+          updatedAt: 1_800_000_000_000
+        }
+      ]
+    });
+
+    await expect(
+      fundShieldBurner({
+        accountPublicKey: 'miden-primary',
+        origin: 'https://app.aave.com',
+        chainId: 8453,
+        amountUsd: '10',
+        availableMidenBaseUnits: 50_000_000n,
+        faucetId: 'usdcx-faucet',
+        burner: dirty,
+        dirtyAction: 'rotate',
+        rail: 'xreserve',
+        preferTransitRing: true,
+        deps: {
+          rotateBurner: rotateMock,
+          revokeDirtyApprovals: revokeMock,
+          getTransitRingStatus: async () => ({
+            enabled: true,
+            accounts: [{ transitIndex: 0, hdIndex: 10_000, accountId: 't0', createdAt: 1 }]
+          }),
+          ensureTransitRing: ensureMock,
+          transferToTransit: transferMock
+        }
+      })
+    ).rejects.toThrow('xReserve funding requires networkFeeBudget');
+    expect(rotateMock).not.toHaveBeenCalled();
+    expect(revokeMock).not.toHaveBeenCalled();
+    expect(ensureMock).not.toHaveBeenCalled();
+    expect(transferMock).not.toHaveBeenCalled();
+
+    const clearMock = jest.fn(async () => undefined);
+    await expect(
+      fundShieldBurner({
+        accountPublicKey: 'miden-primary',
+        origin: 'https://app.aave.com',
+        chainId: 8453,
+        amountUsd: '60',
+        availableMidenBaseUnits: 50_000_000n,
+        faucetId: 'usdcx-faucet',
+        burner: dirty,
+        dirtyAction: 'revoke-and-fund',
+        rail: 'one-click',
+        preferTransitRing: true,
+        deps: {
+          rotateBurner: rotateMock,
+          revokeDirtyApprovals: revokeMock,
+          clearDirtyApprovals: clearMock,
+          getTransitRingStatus: async () => ({ enabled: true, accounts: [] }),
+          ensureTransitRing: ensureMock,
+          transferToTransit: transferMock
+        }
+      })
+    ).rejects.toThrow(RangeError);
+    await expect(
+      fundShieldBurner({
+        accountPublicKey: 'miden-primary',
+        origin: 'https://app.aave.com',
+        chainId: 8453,
+        amountUsd: '10',
+        availableMidenBaseUnits: 50_000_000n,
+        faucetId: 'usdcx-faucet',
+        burner: dirty,
+        dirtyAction: 'revoke-and-fund',
+        rail: 'one-click',
+        preferTransitRing: true,
+        deps: {
+          rotateBurner: rotateMock,
+          revokeDirtyApprovals: revokeMock,
+          clearDirtyApprovals: clearMock,
+          getTransitRingStatus: async () => ({ enabled: true, accounts: [] }),
+          ensureTransitRing: ensureMock,
+          transferToTransit: transferMock
+        }
+      })
+    ).rejects.toThrow('1Click funding requires nearIntentsConfig, midenAsset, and evmUsdcAsset');
+    expect(rotateMock).not.toHaveBeenCalled();
+    expect(revokeMock).not.toHaveBeenCalled();
+    expect(clearMock).not.toHaveBeenCalled();
+    expect(ensureMock).not.toHaveBeenCalled();
+    expect(transferMock).not.toHaveBeenCalled();
+  });
+
+  it('retains unrevoked cross-chain dirty approvals, falls back when transit checks are omitted, and binds 1Click transit address', async () => {
+    const clearDirty = jest.fn(async () => undefined);
+    const otherChainBurner = burner({
+      dirtyApprovals: true,
+      activeApprovals: [
+        {
+          chainId: 1,
+          tokenAddress: SHIELD_CHAIN_METADATA[1]!.usdc,
+          spender: SPENDER,
+          amount: '500',
+          isUnlimited: false,
+          standard: 'erc20',
+          updatedAt: 1_800_000_000_000
+        }
+      ]
+    });
+    const crossChainRes = await fundShieldBurner({
+      accountPublicKey: 'miden-primary',
+      origin: 'https://app.aave.com',
+      chainId: 8453,
+      amountUsd: '10',
+      availableMidenBaseUnits: 50_000_000n,
+      faucetId: 'usdcx-faucet',
+      burner: otherChainBurner,
+      dirtyAction: 'revoke-and-fund',
+      rail: 'xreserve',
+      preferTransitRing: true,
+      networkFeeBudget: { faucetId: 'nat', maxAmount: '100', scope: 'miden' } as any,
+      deps: {
+        rotateBurner: async () => burner({ epoch: 1 }),
+        revokeDirtyApprovals: async () => undefined,
+        clearDirtyApprovals: clearDirty,
+        getTransitRingStatus: async () => ({
+          enabled: true,
+          accounts: [{ transitIndex: 0, hdIndex: 10_000, accountId: 'mm1transit0', createdAt: 1 }]
+        }),
+        ensureTransitRing: async () => ({ enabled: true, accounts: [] }),
+        runUsdcxBurn: async () => 'tx-cross'
+      }
+    });
+    expect(clearDirty).not.toHaveBeenCalled();
+    expect(crossChainRes.status === 'submitted' && crossChainRes.burner.dirtyApprovals).toBe(true);
+    expect(crossChainRes.status === 'submitted' && crossChainRes.burner.activeApprovals).toHaveLength(1);
+    expect(crossChainRes.status === 'submitted' && crossChainRes.usedTransitRing).toBe(false);
+    expect(crossChainRes.status === 'submitted' && crossChainRes.senderPublicKey).toBe('miden-primary');
+
+    const oneClickInit = jest.fn(async () => 'tx-1click-transit');
+    await fundShieldBurner({
+      accountPublicKey: 'miden-primary',
+      origin: 'https://app.aave.com',
+      chainId: 8453,
+      amountUsd: '10',
+      availableMidenBaseUnits: 50_000_000n,
+      faucetId: 'usdcx-faucet',
+      burner: burner(),
+      rail: 'one-click',
+      preferTransitRing: true,
+      nearIntentsConfig: {} as any,
+      midenAsset: { assetId: 'miden-usdc', blockchain: 'miden', symbol: 'USDCx', decimals: 6 } as any,
+      evmUsdcAsset: { assetId: 'base-usdc', blockchain: 'base', symbol: 'USDC', decimals: 6 } as any,
+      deps: {
+        rotateBurner: async () => burner({ epoch: 1 }),
+        getTransitRingStatus: async () => ({
+          enabled: true,
+          accounts: [{ transitIndex: 0, hdIndex: 10_000, accountId: 'mm1transit0', createdAt: 1 }]
+        }),
+        ensureTransitRing: async () => ({ enabled: true, accounts: [] }),
+        getTransitBalance: async () => 10_000_000n,
+        accountAddress: 'mm1primary',
+        requestOneClickQuote: async () => ({ quote: { depositAddress: '0xdep', amountOutFormatted: '10' } }) as any,
+        initiateOneClickDeposit: oneClickInit
+      }
+    });
+    expect(oneClickInit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        accountId: 'mm1transit0',
+        accountAddress: 'mm1transit0',
+        request: expect.objectContaining({ refundTo: 'mm1transit0' })
+      })
+    );
+
+    const onApprovalsUpdated = jest.fn(async () => undefined);
+    const mixedRevoke = jest.fn(async () => undefined);
+    const mixedClear = jest.fn(async () => undefined);
+    const mixedBurner = burner({
+      dirtyApprovals: true,
+      activeApprovals: [
+        {
+          chainId: 8453,
+          tokenAddress: USDC,
+          spender: SPENDER,
+          amount: '100',
+          isUnlimited: false,
+          standard: 'erc20',
+          updatedAt: 1_800_000_000_000
+        },
+        {
+          chainId: 1,
+          tokenAddress: SHIELD_CHAIN_METADATA[1]!.usdc,
+          spender: SPENDER,
+          amount: '500',
+          isUnlimited: false,
+          standard: 'erc20',
+          updatedAt: 1_800_000_000_000
+        }
+      ]
+    });
+    const mixedRes = await fundShieldBurner({
+      accountPublicKey: 'miden-primary',
+      origin: 'https://app.aave.com',
+      chainId: 8453,
+      amountUsd: '10',
+      availableMidenBaseUnits: 50_000_000n,
+      faucetId: 'usdcx-faucet',
+      burner: mixedBurner,
+      dirtyAction: 'revoke-and-fund',
+      rail: 'xreserve',
+      networkFeeBudget: { faucetId: 'nat', maxAmount: '100', scope: 'miden' } as any,
+      deps: {
+        rotateBurner: async () => burner({ epoch: 1 }),
+        revokeDirtyApprovals: mixedRevoke,
+        clearDirtyApprovals: mixedClear,
+        onApprovalsUpdated,
+        getTransitRingStatus: async () => ({ enabled: false, reason: 'seed_removed', accounts: [] }),
+        ensureTransitRing: async () => ({ enabled: false, reason: 'seed_removed', accounts: [] }),
+        runUsdcxBurn: async () => 'tx-mixed'
+      }
+    });
+    expect(mixedRevoke).toHaveBeenCalledTimes(1);
+    expect(mixedRevoke).toHaveBeenCalledWith(mixedBurner, [expect.objectContaining({ to: USDC })]);
+    expect(mixedClear).not.toHaveBeenCalled();
+    expect(onApprovalsUpdated).toHaveBeenCalledWith(mixedBurner, [mixedBurner.activeApprovals[1]]);
+    expect(mixedRes.status === 'submitted' && mixedRes.burner.dirtyApprovals).toBe(true);
+    expect(mixedRes.status === 'submitted' && mixedRes.burner.activeApprovals).toEqual([
+      mixedBurner.activeApprovals[1]
+    ]);
+
+    const primaryOneClickInit = jest.fn(async () => 'tx-1click-primary');
+    await fundShieldBurner({
+      accountPublicKey: 'miden-primary',
+      origin: 'https://app.aave.com',
+      chainId: 8453,
+      amountUsd: '10',
+      availableMidenBaseUnits: 50_000_000n,
+      faucetId: 'usdcx-faucet',
+      burner: burner(),
+      rail: 'one-click',
+      preferTransitRing: false,
+      nearIntentsConfig: {} as any,
+      midenAsset: { assetId: 'miden-usdc', blockchain: 'miden', symbol: 'USDCx', decimals: 6 } as any,
+      evmUsdcAsset: { assetId: 'base-usdc', blockchain: 'base', symbol: 'USDC', decimals: 6 } as any,
+      deps: {
+        rotateBurner: async () => burner({ epoch: 1 }),
+        getTransitRingStatus: async () => ({ enabled: false, reason: 'seed_removed', accounts: [] }),
+        ensureTransitRing: async () => ({ enabled: false, reason: 'seed_removed', accounts: [] }),
+        accountAddress: 'mm1primary',
+        requestOneClickQuote: async () => ({ quote: { depositAddress: '0xdep', amountOutFormatted: '10' } }) as any,
+        initiateOneClickDeposit: primaryOneClickInit
+      }
+    });
+    expect(primaryOneClickInit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        accountId: 'miden-primary',
+        accountAddress: 'mm1primary',
+        request: expect.objectContaining({ refundTo: 'mm1primary' })
+      })
+    );
+  });
 });

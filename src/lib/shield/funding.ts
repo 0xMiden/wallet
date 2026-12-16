@@ -163,6 +163,7 @@ export interface FundShieldBurnerParams {
     rotateBurner: (accountPublicKey: string, origin: string, chainId: number) => Promise<IShieldBurner>;
     revokeDirtyApprovals?: (burner: IShieldBurner, calls: BatchCall[]) => Promise<void>;
     clearDirtyApprovals?: (burner: IShieldBurner) => Promise<void>;
+    onApprovalsUpdated?: (burner: IShieldBurner, remainingApprovals: ShieldApprovalRecord[]) => Promise<void>;
     getTransitRingStatus: (accountPublicKey: string) => Promise<ShieldTransitRingStatus>;
     ensureTransitRing: (accountPublicKey: string) => Promise<ShieldTransitRingStatus>;
     getTransitBalance?: (transitAccountId: string, faucetId: string) => Promise<bigint>;
@@ -201,6 +202,32 @@ export async function fundShieldBurner(params: FundShieldBurnerParams): Promise<
     return { status: 'blocked_dirty_approvals', activeApprovals: guard.activeApprovals };
   }
 
+  const amountBaseUnits = normalizeRequestedFundBaseUnits(params.amountUsd, params.availableMidenBaseUnits, 6);
+  let railConfig:
+    | { rail: 'xreserve'; networkFeeBudget: IUsdcxNetworkFeeBudget }
+    | {
+        rail: 'one-click';
+        config: NearIntentsConfig;
+        midenAsset: OneClickAsset;
+        evmUsdcAsset: OneClickAsset;
+      };
+  if (params.rail === 'xreserve') {
+    if (!params.networkFeeBudget) {
+      throw new Error('xReserve funding requires networkFeeBudget');
+    }
+    railConfig = { rail: 'xreserve', networkFeeBudget: params.networkFeeBudget };
+  } else {
+    if (!params.nearIntentsConfig || !params.midenAsset || !params.evmUsdcAsset) {
+      throw new Error('1Click funding requires nearIntentsConfig, midenAsset, and evmUsdcAsset');
+    }
+    railConfig = {
+      rail: 'one-click',
+      config: params.nearIntentsConfig,
+      midenAsset: params.midenAsset,
+      evmUsdcAsset: params.evmUsdcAsset
+    };
+  }
+
   let targetBurner = burner;
   if (burner.dirtyApprovals && dirtyAction === 'rotate') {
     targetBurner = await params.deps.rotateBurner(params.accountPublicKey, params.origin, params.chainId);
@@ -212,10 +239,16 @@ export async function fundShieldBurner(params: FundShieldBurnerParams): Promise<
       }
       await params.deps.revokeDirtyApprovals(targetBurner, revokeCalls);
     }
-    await params.deps.clearDirtyApprovals?.(targetBurner);
+    const remainingApprovals = burner.activeApprovals.filter(a => a.chainId !== params.chainId);
+    if (remainingApprovals.length === 0) {
+      await params.deps.clearDirtyApprovals?.(targetBurner);
+      targetBurner = { ...targetBurner, dirtyApprovals: false, activeApprovals: [] };
+    } else {
+      await params.deps.onApprovalsUpdated?.(targetBurner, remainingApprovals);
+      targetBurner = { ...targetBurner, dirtyApprovals: true, activeApprovals: remainingApprovals };
+    }
   }
 
-  const amountBaseUnits = normalizeRequestedFundBaseUnits(params.amountUsd, params.availableMidenBaseUnits, 6);
   let transit = await resolveTransitFundingSource({
     accountPublicKey: params.accountPublicKey,
     preferTransitRing: params.preferTransitRing,
@@ -242,14 +275,14 @@ export async function fundShieldBurner(params: FundShieldBurnerParams): Promise<
         // Transit account is unfunded and no auto-hop builder is wired; fall back cleanly to primary account.
         transit = { senderPublicKey: params.accountPublicKey, usedTransitRing: false };
       }
+    } else {
+      // Both transit balance check and auto-hop builder are omitted; fall back cleanly to primary account.
+      transit = { senderPublicKey: params.accountPublicKey, usedTransitRing: false };
     }
   }
 
   let txId: string;
-  if (params.rail === 'xreserve') {
-    if (!params.networkFeeBudget) {
-      throw new Error('xReserve funding requires networkFeeBudget');
-    }
+  if (railConfig.rail === 'xreserve') {
     const burnFn = params.deps.runUsdcxBurn ?? initiateUsdcxBurn;
     txId = await burnFn({
       senderPublicKey: transit.senderPublicKey,
@@ -257,35 +290,35 @@ export async function fundShieldBurner(params: FundShieldBurnerParams): Promise<
       amount: amountBaseUnits,
       destinationAddress: targetBurner.address,
       destinationChainId: params.chainId,
-      networkFeeBudget: params.networkFeeBudget,
+      networkFeeBudget: railConfig.networkFeeBudget,
       shieldFunding: true
     });
   } else {
-    if (!params.nearIntentsConfig || !params.midenAsset || !params.evmUsdcAsset) {
-      throw new Error('1Click funding requires nearIntentsConfig, midenAsset, and evmUsdcAsset');
-    }
+    const boundAccountAddress = transit.usedTransitRing
+      ? transit.senderPublicKey
+      : (params.deps.accountAddress ?? transit.senderPublicKey);
     const quoteFn = params.deps.requestOneClickQuote ?? requestOneClickQuote;
     const initFn = params.deps.initiateOneClickDeposit ?? initiateOneClickMidenDeposit;
     const deadlineIso = new Date(Date.now() + 10 * 60_000).toISOString();
     const request = {
       amount: amountBaseUnits.toString(),
-      originAsset: params.midenAsset,
-      destinationAsset: params.evmUsdcAsset,
-      refundTo: transit.senderPublicKey,
+      originAsset: railConfig.midenAsset,
+      destinationAsset: railConfig.evmUsdcAsset,
+      refundTo: boundAccountAddress,
       recipient: targetBurner.address,
       deadline: deadlineIso,
       slippageTolerance: 100
     };
-    const quote = await quoteFn(params.nearIntentsConfig, request, false);
+    const quote = await quoteFn(railConfig.config, request, false);
     txId = await initFn({
       request,
       quote,
-      config: params.nearIntentsConfig,
+      config: railConfig.config,
       network: params.deps.networkName ?? 'mainnet',
       accountId: transit.senderPublicKey,
-      accountAddress: params.deps.accountAddress ?? transit.senderPublicKey,
-      originAsset: params.midenAsset,
-      destinationAsset: params.evmUsdcAsset,
+      accountAddress: boundAccountAddress,
+      originAsset: railConfig.midenAsset,
+      destinationAsset: railConfig.evmUsdcAsset,
       faucetId: params.faucetId,
       shieldFunding: true
     });
