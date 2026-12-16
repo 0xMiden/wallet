@@ -342,4 +342,12 @@ describe('E2E workflows', () => {
     expect(pushed).toEqual([]);
     expect(onBlock(read('pr.yml')).some(line => /^ {2}push:/.test(line))).toBe(false);
   });
+
+  it('exposes force_rerun on release-e2e workflow_dispatch and forwards FORCE_RERUN to the gate', () => {
+    const releaseE2e = read('release-e2e.yml');
+    expect(releaseE2e).toMatch(
+      /^ {6}force_rerun:\n {8}description: .*\n {8}required: false\n {8}default: false\n {8}type: boolean$/m
+    );
+    expect(releaseE2e).toMatch(/FORCE_RERUN: \$\{\{ inputs\.force_rerun \}\}/);
+  });
 });
