@@ -4,7 +4,8 @@
 import { decodeFunctionData, encodeFunctionResult, erc20Abi, parseAbi, type Address, type Hex } from 'viem';
 import { base } from 'viem/chains';
 
-import { RelayMismatchError, RelayRefusedError } from 'lib/evm-relay/errors';
+import { RelayApiError, RelayMismatchError, RelayRefusedError } from 'lib/evm-relay/errors';
+import { SHIELD_MAX_FEE_MICRO_USD } from 'lib/evm-relay/guards';
 import type { IShieldBurner } from 'lib/miden/db/types';
 import type { RelayChainConfig } from 'lib/remote-config/schema';
 
@@ -985,9 +986,10 @@ describe('Burner Shield Sweep & Safety Gate', () => {
         false
       );
 
-      // 5. dry=true cctp-executor builds sample calls without calling quoteExecutorBurnForBudget.
+      // 5. dry=true cctp-executor uses quoteExecutorBurnForBudget so relay quote simulation sees non-zero signedQuote/hookData.
       mockGetBridgeConfigSnapshot.mockReturnValue({ config: {} } as any);
       mockQuoteExecutorBurnForBudget.mockClear();
+      mockBuildExecutorArgs.mockClear();
       mockGetUsdcxSourceChain.mockReturnValueOnce({
         route: 'cctp-executor',
         chain: base,
@@ -995,6 +997,26 @@ describe('Burner Shield Sweep & Safety Gate', () => {
         tokenMessengerWithFees: '0x6666666666666666666666666666666666666666'
       } as any);
       mockUsdcxRemoteRecipientFor.mockReturnValueOnce(`0x${'12'.repeat(32)}` as Hex);
+      mockQuoteExecutorBurnForBudget.mockResolvedValueOnce({
+        intent: {
+          value: 9_000_000n,
+          destinationCaller: `0x${'00'.repeat(12)}3333333333333333333333333333333333333333` as Hex,
+          hookData: '0xabcd' as Hex
+        },
+        quote: {
+          feeTotalAmount: 500_000n,
+          signedQuote: '0xbeef' as Hex
+        }
+      } as any);
+      mockBuildExecutorArgs.mockReturnValueOnce([
+        9_000_000n,
+        26,
+        `0x${'12'.repeat(32)}`,
+        SHIELD_CHAIN_METADATA[8453]!.usdc,
+        `0x${'00'.repeat(12)}3333333333333333333333333333333333333333`,
+        '0xabcd',
+        { signedQuote: '0xbeef', refundAddress: BURNER }
+      ] as any);
       const dryExecutorCalls = await buildDefaultReturnToMidenCalls({
         chainId: 8453,
         burnerAddress: BURNER,
@@ -1003,7 +1025,7 @@ describe('Burner Shield Sweep & Safety Gate', () => {
         dry: true
       });
       expect(dryExecutorCalls).toHaveLength(2);
-      expect(mockQuoteExecutorBurnForBudget).not.toHaveBeenCalled();
+      expect(mockQuoteExecutorBurnForBudget).toHaveBeenCalledTimes(1);
     } finally {
       mockGetBridgeConfigSnapshot.mockImplementation(() =>
         jest
@@ -1319,5 +1341,332 @@ describe('Burner Shield Sweep & Safety Gate', () => {
       destinationMidenAddress: 'miden1dest'
     });
     expect(pairCalls[0]!.to).toBe(pairContract);
+  });
+
+  it('defaults estimateDeductFeeUsdc and buildReturnToMidenCalls on executeBurnAndSweep, reserves SHIELD_MAX_FEE_MICRO_USD in small-balance probes, and passes simulation-valid cctp-executor calls', async () => {
+    // 1. sampleUsdc reserves SHIELD_MAX_FEE_MICRO_USD when availableUsdc is in (500_000n, 1_000_000n] and probes 1n below.
+    const baseRelayChain: RelayChainConfig = {
+      key: 'base',
+      chainId: 8453,
+      executor: '0x4444444444444444444444444444444444444444',
+      calibur: {
+        address: '0x000000009b1d0af20d8c6d0a44e162d11f9b8f00',
+        runtimeHash: `0x${'22'.repeat(32)}`,
+        domainName: 'Calibur',
+        domainVersion: '1.0.0'
+      },
+      maxFeeMicroUsd: 500_000,
+      feeRecipient: '0x5555555555555555555555555555555555555555'
+    };
+    const validAccount = {
+      chainId: 8453,
+      address: BURNER,
+      mode: 'deduct' as const,
+      executor: baseRelayChain.executor,
+      feeRecipient: baseRelayChain.feeRecipient!,
+      needsAuthorization: false,
+      authorizationNonce: 0,
+      salt: `0x${'00'.repeat(32)}` as Hex,
+      sequence: 1n,
+      feeTokens: [SHIELD_CHAIN_METADATA[8453]!.usdc],
+      allowedTargets: null,
+      balances: [],
+      relayerFunded: null
+    };
+    const validQuote = {
+      chainId: 8453,
+      token: SHIELD_CHAIN_METADATA[8453]!.usdc,
+      recipient: baseRelayChain.feeRecipient!,
+      fee: 100_000n,
+      gas: 100_000n,
+      sequence: 1n,
+      validUntil: Math.floor(Date.now() / 1000) + 120,
+      signature: `0x${'11'.repeat(65)}` as Hex
+    };
+    const seenSamples: bigint[] = [];
+    mockGetRelayBaseUrl.mockReturnValue('https://relay.example');
+    mockGetRelayChain.mockReturnValue(baseRelayChain);
+    try {
+      mockFetchRelayAccount.mockResolvedValueOnce(validAccount);
+      mockFetchRelayQuote.mockResolvedValueOnce(validQuote);
+      await estimateShieldSweepDeductFeeUsdc({
+        chainId: 8453,
+        burnerAddress: BURNER,
+        swapCalls: [],
+        availableUsdc: 750_000n,
+        buildSampleBridgeCalls: async sample => {
+          seenSamples.push(sample);
+          return [{ to: SHIELD_CHAIN_METADATA[8453]!.usdc, value: 0n, data: '0xbb' }];
+        }
+      });
+      mockFetchRelayAccount.mockResolvedValueOnce(validAccount);
+      mockFetchRelayQuote.mockResolvedValueOnce(validQuote);
+      await estimateShieldSweepDeductFeeUsdc({
+        chainId: 8453,
+        burnerAddress: BURNER,
+        swapCalls: [],
+        availableUsdc: SHIELD_MAX_FEE_MICRO_USD,
+        buildSampleBridgeCalls: async sample => {
+          seenSamples.push(sample);
+          return [{ to: SHIELD_CHAIN_METADATA[8453]!.usdc, value: 0n, data: '0xbb' }];
+        }
+      });
+      expect(seenSamples).toEqual([750_000n - SHIELD_MAX_FEE_MICRO_USD, 1n]);
+
+      // 2. executeBurnAndSweep omitting estimateDeductFeeUsdc & buildReturnToMidenCalls probes real cctp-executor quote and fails if zeroed signedQuote were used.
+      const zeroHookOrQuote = `0x${'00'.repeat(160)}`;
+      mockGetBridgeConfigSnapshot.mockReturnValue({ config: {} } as any);
+      mockGetUsdcxSourceChain.mockReturnValue({
+        route: 'cctp-executor',
+        chain: base,
+        usdc: SHIELD_CHAIN_METADATA[8453]!.usdc,
+        tokenMessengerWithFees: '0x6666666666666666666666666666666666666666'
+      } as any);
+      mockUsdcxRemoteRecipientFor.mockReturnValue(`0x${'12'.repeat(32)}` as Hex);
+      mockQuoteExecutorBurnForBudget.mockResolvedValue({
+        intent: {
+          value: 9_000_000n,
+          destinationCaller: `0x${'00'.repeat(12)}3333333333333333333333333333333333333333` as Hex,
+          hookData: '0xabcd' as Hex
+        },
+        quote: {
+          feeTotalAmount: 100_000n,
+          signedQuote: `0x${'ef'.repeat(160)}` as Hex
+        }
+      } as any);
+      mockBuildExecutorArgs.mockReturnValue([
+        9_000_000n,
+        26,
+        `0x${'12'.repeat(32)}`,
+        SHIELD_CHAIN_METADATA[8453]!.usdc,
+        `0x${'00'.repeat(12)}3333333333333333333333333333333333333333`,
+        '0xabcd',
+        { signedQuote: `0x${'ef'.repeat(160)}`, refundAddress: BURNER }
+      ] as any);
+      mockFetchRelayAccount.mockResolvedValueOnce(validAccount);
+      mockFetchRelayQuote.mockImplementationOnce(async q => {
+        const calls = typeof q === 'object' && q !== null && 'calls' in q && Array.isArray(q.calls) ? q.calls : [];
+        if (
+          calls.some(
+            c =>
+              typeof c === 'object' &&
+              c !== null &&
+              'data' in c &&
+              typeof c.data === 'string' &&
+              c.data.toLowerCase().includes(zeroHookOrQuote.slice(2))
+          )
+        ) {
+          throw new RelayApiError('simulation_failed', 400, 'zeroed signedQuote reverted');
+        }
+        return validQuote;
+      });
+      const defaultDepsRes = await executeBurnAndSweep({
+        accountPublicKey: 'miden-primary',
+        origin: 'https://app.uniswap.org',
+        burner: makeBurner(),
+        destinationMidenAddress: 'miden1dest',
+        action: 'retire',
+        inventory: {
+          chainId: 8453,
+          burnerAddress: BURNER,
+          nativeWei: 0n,
+          usdcBalance: 10_000_000n,
+          liquidErc20s: [],
+          nfts: [],
+          lpPositions: []
+        },
+        deps: {
+          submitSweepBatch: async () => ({
+            jobId: `0x${'aa'.repeat(32)}` as Hex,
+            txHash: `0x${'bb'.repeat(32)}` as Hex
+          }),
+          waitForSweepJob: async () => ({ status: 'succeeded' }),
+          retireBurner: async () => makeBurner(),
+          rotateBurner: async () => makeBurner()
+        }
+      });
+      expect(defaultDepsRes).toMatchObject({
+        status: 'completed',
+        sweptUsdcAmount: 9_890_000n
+      });
+    } finally {
+      mockGetRelayBaseUrl.mockImplementation(() =>
+        jest.requireActual<typeof import('lib/evm-relay/base-url')>('lib/evm-relay/base-url').getRelayBaseUrl()
+      );
+      mockGetRelayChain.mockImplementation((...args: unknown[]) =>
+        (
+          jest.requireActual<typeof import('lib/remote-config/values')>('lib/remote-config/values').getRelayChain as any
+        )(...args)
+      );
+      mockFetchRelayAccount.mockImplementation((...args: unknown[]) =>
+        (jest.requireActual<typeof import('lib/evm-relay/client')>('lib/evm-relay/client').fetchRelayAccount as any)(
+          ...args
+        )
+      );
+      mockFetchRelayQuote.mockImplementation((...args: unknown[]) =>
+        (jest.requireActual<typeof import('lib/evm-relay/client')>('lib/evm-relay/client').fetchRelayQuote as any)(
+          ...args
+        )
+      );
+      mockGetBridgeConfigSnapshot.mockImplementation(() =>
+        jest
+          .requireActual<typeof import('lib/remote-config/runtime')>('lib/remote-config/runtime')
+          .getBridgeConfigSnapshot()
+      );
+      mockGetUsdcxSourceChain.mockImplementation((...args: unknown[]) =>
+        (jest.requireActual<typeof import('lib/usdcx/constant')>('lib/usdcx/constant').getUsdcxSourceChain as any)(
+          ...args
+        )
+      );
+    }
+  });
+
+  it('rejects 0n effective swap output unless explicitly archived without pushing unsubmitted swap calls, and preserves optional extraToken decimals', async () => {
+    const retireSpy = jest.fn(async () => makeBurner());
+    const submitSpy = jest.fn(async () => ({
+      jobId: `0x${'11'.repeat(32)}` as Hex,
+      txHash: `0x${'22'.repeat(32)}` as Hex
+    }));
+
+    // 1. Native ETH swap yielding minUsdcOut === 0n rejects instead of silently retiring.
+    await expect(
+      executeBurnAndSweep({
+        accountPublicKey: 'miden-primary',
+        origin: 'https://app.uniswap.org',
+        burner: makeBurner(),
+        destinationMidenAddress: 'miden1dest',
+        action: 'retire',
+        inventory: {
+          chainId: 8453,
+          burnerAddress: BURNER,
+          nativeWei: 1_000n,
+          usdcBalance: 0n,
+          liquidErc20s: [],
+          nfts: [],
+          lpPositions: []
+        },
+        deps: {
+          quoteSwapToUsdc: async () => ({
+            calls: [{ to: WETH, value: 0n, data: '0xdead' }],
+            estimatedUsdcOut: 500n,
+            minUsdcOut: 0n
+          }),
+          buildReturnToMidenCalls: async () => [],
+          submitSweepBatch: submitSpy,
+          retireBurner: retireSpy,
+          rotateBurner: async () => makeBurner()
+        }
+      })
+    ).rejects.toThrow();
+    expect(retireSpy).not.toHaveBeenCalled();
+
+    // 2. Liquid ERC-20 swap yielding effectiveOut <= 0n (estimatedUsdcOut: 1n -> (1n * 99n) / 100n === 0n) rejects.
+    const dustToken: Address = '0x9999999999999999999999999999999999999999';
+    await expect(
+      executeBurnAndSweep({
+        accountPublicKey: 'miden-primary',
+        origin: 'https://app.uniswap.org',
+        burner: makeBurner(),
+        destinationMidenAddress: 'miden1dest',
+        action: 'retire',
+        inventory: {
+          chainId: 8453,
+          burnerAddress: BURNER,
+          nativeWei: 0n,
+          usdcBalance: 0n,
+          liquidErc20s: [{ tokenAddress: dustToken, symbol: 'DUST', balance: 50n }],
+          nfts: [],
+          lpPositions: []
+        },
+        deps: {
+          quoteSwapToUsdc: async () => ({
+            calls: [{ to: dustToken, value: 0n, data: '0xfeed' }],
+            estimatedUsdcOut: 1n
+          }),
+          buildReturnToMidenCalls: async () => [],
+          submitSweepBatch: submitSpy,
+          retireBurner: retireSpy,
+          rotateBurner: async () => makeBurner()
+        }
+      })
+    ).rejects.toThrow();
+    expect(retireSpy).not.toHaveBeenCalled();
+
+    // 3. explicitlyAcknowledgeArchiveWithIlliquidAssets skips zero-out wrap/swap calls cleanly and only bridges positive USDC.
+    const bridgeCall = { to: SHIELD_CHAIN_METADATA[8453]!.usdc, value: 0n, data: '0xb001' as Hex };
+    const archivedOutcome = await executeBurnAndSweep({
+      accountPublicKey: 'miden-primary',
+      origin: 'https://app.uniswap.org',
+      burner: makeBurner(),
+      destinationMidenAddress: 'miden1dest',
+      action: 'retire',
+      explicitlyAcknowledgeArchiveWithIlliquidAssets: true,
+      inventory: {
+        chainId: 8453,
+        burnerAddress: BURNER,
+        nativeWei: 1_000n,
+        usdcBalance: 2_000_000n,
+        liquidErc20s: [{ tokenAddress: dustToken, symbol: 'DUST', balance: 50n }],
+        nfts: [],
+        lpPositions: []
+      },
+      deps: {
+        quoteSwapToUsdc: async () => ({
+          calls: [{ to: WETH, value: 0n, data: '0xdead' }],
+          estimatedUsdcOut: 0n,
+          minUsdcOut: 0n
+        }),
+        buildReturnToMidenCalls: async () => [bridgeCall],
+        submitSweepBatch: submitSpy,
+        waitForSweepJob: async () => ({ status: 'succeeded' }),
+        retireBurner: retireSpy,
+        rotateBurner: async () => makeBurner()
+      }
+    });
+    expect(archivedOutcome.status).toBe('completed');
+    expect(submitSpy).toHaveBeenCalledWith([bridgeCall]);
+    expect(retireSpy).toHaveBeenCalledTimes(1);
+
+    // 4. scanBurnerInventory propagates extraTokenAddresses decimals only when explicitly provided.
+    const token6: Address = '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const token8: Address = '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+    const tokenUnknown: Address = '0xcccccccccccccccccccccccccccccccccccccccc';
+    const encoded = encodeFunctionResult({
+      abi: MULTICALL3_ABI,
+      functionName: 'aggregate3',
+      result: [
+        {
+          success: true,
+          returnData: encodeFunctionResult({ abi: MULTICALL3_ABI, functionName: 'getEthBalance', result: 0n })
+        },
+        { success: true, returnData: encodeFunctionResult({ abi: erc20Abi, functionName: 'balanceOf', result: 0n }) },
+        { success: true, returnData: encodeFunctionResult({ abi: erc20Abi, functionName: 'balanceOf', result: 0n }) },
+        {
+          success: true,
+          returnData: encodeFunctionResult({ abi: erc20Abi, functionName: 'balanceOf', result: 1_000_000n })
+        },
+        {
+          success: true,
+          returnData: encodeFunctionResult({ abi: erc20Abi, functionName: 'balanceOf', result: 100_000_000n })
+        },
+        { success: true, returnData: encodeFunctionResult({ abi: erc20Abi, functionName: 'balanceOf', result: 42n }) },
+        { success: true, returnData: encodeFunctionResult({ abi: erc20Abi, functionName: 'balanceOf', result: 0n }) }
+      ]
+    });
+    const inv = await scanBurnerInventory({
+      chainId: 8453,
+      burnerAddress: BURNER,
+      extraTokenAddresses: [
+        { address: token6, symbol: 'EURC', decimals: 6 },
+        { address: token8, symbol: 'WBTC', decimals: 8 },
+        { address: tokenUnknown, symbol: 'UNK' }
+      ],
+      ethCall: async () => encoded
+    });
+    expect(inv.liquidErc20s).toEqual([
+      { tokenAddress: token6, symbol: 'EURC', balance: 1_000_000n, decimals: 6 },
+      { tokenAddress: token8, symbol: 'WBTC', balance: 100_000_000n, decimals: 8 },
+      { tokenAddress: tokenUnknown, symbol: 'UNK', balance: 42n }
+    ]);
   });
 });

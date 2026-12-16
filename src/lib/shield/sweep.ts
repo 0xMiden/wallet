@@ -75,7 +75,7 @@ export interface SweepSafetyGateResult {
 export async function scanBurnerInventory(params: {
   chainId: number;
   burnerAddress: Address;
-  extraTokenAddresses?: Array<{ address: Address; symbol: string }>;
+  extraTokenAddresses?: Array<{ address: Address; symbol: string; decimals?: number }>;
   ethCall: (to: Address, data: Hex) => Promise<Hex>;
   detectIlliquidAssets?: (
     chainId: number,
@@ -112,7 +112,7 @@ export async function scanBurnerInventory(params: {
     addTokenSpec({
       address: t.address,
       symbol: t.symbol,
-      decimals: 18
+      ...(t.decimals !== undefined ? { decimals: t.decimals } : {})
     });
   }
 
@@ -287,29 +287,14 @@ export async function buildDefaultReturnToMidenCalls(params: {
     const [{ buildDepositForBurnWithHookAndFeesArgs, quoteExecutorBurnForBudget }, { TOKEN_MESSENGER_WITH_FEES_ABI }] =
       await Promise.all([import('lib/usdcx/executor'), import('lib/usdcx/protocol')]);
     const remoteRecipient = usdcxRemoteRecipientFor(params.destinationMidenAddress);
-    let approveAmount: bigint;
-    let burnArgs: readonly [bigint, number, Hex, Address, Hex, Hex, { signedQuote: Hex; refundAddress: Address }];
-    if (params.dry) {
-      approveAmount = params.totalUsdcAmount;
-      burnArgs = [
-        params.totalUsdcAmount,
-        source.target?.domain ?? 0,
-        remoteRecipient,
-        source.usdc,
-        remoteRecipient,
-        `0x${'00'.repeat(96)}` as Hex,
-        { signedQuote: `0x${'00'.repeat(160)}` as Hex, refundAddress: params.burnerAddress }
-      ];
-    } else {
-      const plan = await quoteExecutorBurnForBudget(
-        params.totalUsdcAmount,
-        source,
-        remoteRecipient,
-        params.burnerAddress
-      );
-      approveAmount = plan.intent.value + plan.quote.feeTotalAmount;
-      burnArgs = buildDepositForBurnWithHookAndFeesArgs(source, plan.intent, plan.quote, params.burnerAddress);
-    }
+    const plan = await quoteExecutorBurnForBudget(
+      params.totalUsdcAmount,
+      source,
+      remoteRecipient,
+      params.burnerAddress
+    );
+    const approveAmount = plan.intent.value + plan.quote.feeTotalAmount;
+    const burnArgs = buildDepositForBurnWithHookAndFeesArgs(source, plan.intent, plan.quote, params.burnerAddress);
     return [
       {
         to: source.usdc,
@@ -376,7 +361,7 @@ export interface ExecuteBurnAndSweepParams {
       tokenIn: Address;
       amountIn: bigint;
     }) => Promise<{ calls: BatchCall[]; estimatedUsdcOut: bigint; minUsdcOut?: bigint }>;
-    buildReturnToMidenCalls: (params: {
+    buildReturnToMidenCalls?: (params: {
       chainId: number;
       burnerAddress: Address;
       totalUsdcAmount: bigint;
@@ -433,11 +418,7 @@ export async function estimateShieldSweepDeductFeeUsdc(params: {
   assertRelayTakesFeeToken(account, usdcAddress);
 
   const sampleUsdc =
-    params.availableUsdc > 1_000_000n
-      ? params.availableUsdc - 500_000n
-      : params.availableUsdc > 1n
-        ? params.availableUsdc / 2n
-        : 1n;
+    params.availableUsdc > SHIELD_MAX_FEE_MICRO_USD ? params.availableUsdc - SHIELD_MAX_FEE_MICRO_USD : 1n;
   const sampleBridgeCalls = await params.buildSampleBridgeCalls(sampleUsdc);
   const quote = await fetchRelayQuote({
     chainId: params.chainId,
@@ -494,6 +475,9 @@ export async function executeBurnAndSweep(params: ExecuteBurnAndSweepParams): Pr
   const chainMeta = shieldChainById(params.inventory.chainId);
   if (!chainMeta) throw new Error(`Unsupported Shield chain ${params.inventory.chainId}`);
 
+  const estimateDeductFeeUsdc = params.deps.estimateDeductFeeUsdc ?? estimateShieldSweepDeductFeeUsdc;
+  const buildReturnToMidenCalls = params.deps.buildReturnToMidenCalls ?? buildDefaultReturnToMidenCalls;
+
   const batchCalls: BatchCall[] = [];
   let totalUsdcToSweep = params.inventory.usdcBalance;
 
@@ -503,23 +487,32 @@ export async function executeBurnAndSweep(params: ExecuteBurnAndSweepParams): Pr
         throw new Error(`Swap ${chainMeta.nativeSymbol} to USDC before sweeping, or confirm the archive override.`);
       }
     } else {
-      const wrapData = encodeFunctionData({
-        abi: WETH_DEPOSIT_ABI,
-        functionName: 'deposit'
-      }).toLowerCase() as Hex;
       const nativeSwap = await params.deps.quoteSwapToUsdc({
         chainId: params.inventory.chainId,
         burnerAddress: params.burner.address,
         tokenIn: chainMeta.wrappedNative,
         amountIn: params.inventory.nativeWei
       });
-      batchCalls.push({
-        to: chainMeta.wrappedNative,
-        value: params.inventory.nativeWei,
-        data: wrapData
-      });
-      batchCalls.push(...nativeSwap.calls);
-      totalUsdcToSweep += nativeSwap.minUsdcOut ?? (nativeSwap.estimatedUsdcOut * 99n) / 100n;
+      const effectiveOut = nativeSwap.minUsdcOut ?? (nativeSwap.estimatedUsdcOut * 99n) / 100n;
+      if (effectiveOut <= 0n) {
+        if (!params.explicitlyAcknowledgeArchiveWithIlliquidAssets) {
+          throw new Error(
+            `Swap ${chainMeta.nativeSymbol} to USDC returned zero output; confirm the archive override to skip.`
+          );
+        }
+      } else {
+        const wrapData = encodeFunctionData({
+          abi: WETH_DEPOSIT_ABI,
+          functionName: 'deposit'
+        }).toLowerCase() as Hex;
+        batchCalls.push({
+          to: chainMeta.wrappedNative,
+          value: params.inventory.nativeWei,
+          data: wrapData
+        });
+        batchCalls.push(...nativeSwap.calls);
+        totalUsdcToSweep += effectiveOut;
+      }
     }
   }
 
@@ -535,37 +528,40 @@ export async function executeBurnAndSweep(params: ExecuteBurnAndSweepParams): Pr
       tokenIn: token.tokenAddress,
       amountIn: token.balance
     });
+    const effectiveOut = swap.minUsdcOut ?? (swap.estimatedUsdcOut * 99n) / 100n;
+    if (effectiveOut <= 0n) {
+      if (params.explicitlyAcknowledgeArchiveWithIlliquidAssets) continue;
+      throw new Error(`Swap ${token.symbol} to USDC returned zero output; confirm the archive override to skip.`);
+    }
     batchCalls.push(...swap.calls);
-    totalUsdcToSweep += swap.minUsdcOut ?? (swap.estimatedUsdcOut * 99n) / 100n;
+    totalUsdcToSweep += effectiveOut;
   }
 
   let sweepJobId: Hex | undefined;
   let sweepTxHash: Hex | undefined;
   let sweptUsdcAmount = totalUsdcToSweep;
   if (totalUsdcToSweep > 0n) {
-    if (params.deps.estimateDeductFeeUsdc) {
-      const feeReserve = await params.deps.estimateDeductFeeUsdc({
-        chainId: params.inventory.chainId,
-        burnerAddress: params.burner.address,
-        swapCalls: [...batchCalls],
-        availableUsdc: totalUsdcToSweep,
-        buildSampleBridgeCalls: sampleUsdcAmount =>
-          params.deps.buildReturnToMidenCalls({
-            chainId: params.inventory.chainId,
-            burnerAddress: params.burner.address,
-            totalUsdcAmount: sampleUsdcAmount,
-            destinationMidenAddress: params.destinationMidenAddress,
-            dry: true
-          })
-      });
-      if (feeReserve > 0n) {
-        if (feeReserve >= totalUsdcToSweep) {
-          throw new Error('Burner USDC balance is too low to cover the relay sweep fee');
-        }
-        sweptUsdcAmount = totalUsdcToSweep - feeReserve;
+    const feeReserve = await estimateDeductFeeUsdc({
+      chainId: params.inventory.chainId,
+      burnerAddress: params.burner.address,
+      swapCalls: [...batchCalls],
+      availableUsdc: totalUsdcToSweep,
+      buildSampleBridgeCalls: sampleUsdcAmount =>
+        buildReturnToMidenCalls({
+          chainId: params.inventory.chainId,
+          burnerAddress: params.burner.address,
+          totalUsdcAmount: sampleUsdcAmount,
+          destinationMidenAddress: params.destinationMidenAddress,
+          dry: true
+        })
+    });
+    if (feeReserve > 0n) {
+      if (feeReserve >= totalUsdcToSweep) {
+        throw new Error('Burner USDC balance is too low to cover the relay sweep fee');
       }
+      sweptUsdcAmount = totalUsdcToSweep - feeReserve;
     }
-    const bridgeCalls = await params.deps.buildReturnToMidenCalls({
+    const bridgeCalls = await buildReturnToMidenCalls({
       chainId: params.inventory.chainId,
       burnerAddress: params.burner.address,
       totalUsdcAmount: sweptUsdcAmount,
