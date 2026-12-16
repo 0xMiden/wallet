@@ -119,4 +119,28 @@ describe('Shield Seed Recovery Scanner', () => {
     expect(queriedTargets).toContain(overrideUsdc);
     expect(scan.discovered[0]?.usdcBalance).toBe(5_000n);
   });
+
+  it('fails closed on Multicall3 subcall failure instead of advancing nextSiteIndex past unread burners', async () => {
+    const failedSubcall = encodeFunctionResult({
+      abi: MULTICALL3_ABI,
+      functionName: 'aggregate3',
+      result: [
+        {
+          success: true,
+          returnData: encodeFunctionResult({ abi: MULTICALL3_ABI, functionName: 'getEthBalance', result: 0n })
+        },
+        { success: false, returnData: '0x' }
+      ]
+    });
+
+    await expect(
+      scanShieldRecoveryBatch({
+        chainId: 8453,
+        startSiteIndex: 0,
+        siteBatchSize: 10,
+        previewAddresses: async () => [{ siteIndex: 0, epoch: 0, address: ADDR_0 }],
+        ethCall: async () => failedSubcall
+      })
+    ).rejects.toThrow();
+  });
 });

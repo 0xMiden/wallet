@@ -55,32 +55,32 @@ export async function readMulticallNativeAndTokens(
     functionName: 'aggregate3',
     data: raw
   });
+  if (decoded.length !== calls.length) {
+    throw new Error(`Multicall3 returned ${decoded.length} results for ${calls.length} calls`);
+  }
 
   const output: MulticallBalanceResult[] = [];
   let cursor = 0;
   for (const q of queries) {
     const ethRes = decoded[cursor];
     cursor += 1;
-    const nativeWei =
-      ethRes?.success && ethRes.returnData.length > 2
-        ? decodeFunctionResult({
-            abi: SHIELD_MULTICALL3_ABI,
-            functionName: 'getEthBalance',
-            data: ethRes.returnData
-          })
-        : 0n;
+    if (!ethRes || !ethRes.success || ethRes.returnData.length <= 2) {
+      throw new Error(`Multicall3 native balance subcall failed for ${q.account}`);
+    }
+    const nativeWei = decodeFunctionResult({
+      abi: SHIELD_MULTICALL3_ABI,
+      functionName: 'getEthBalance',
+      data: ethRes.returnData
+    });
     const tokenBalances: bigint[] = [];
     for (let i = 0; i < q.tokens.length; i += 1) {
       const tokRes = decoded[cursor];
       cursor += 1;
-      let bal = 0n;
-      if (tokRes?.success && tokRes.returnData !== '0x') {
-        try {
-          bal = decodeFunctionResult({ abi: erc20Abi, functionName: 'balanceOf', data: tokRes.returnData });
-        } catch {
-          bal = 0n;
-        }
+      const token = q.tokens[i]!;
+      if (!tokRes || !tokRes.success || tokRes.returnData.length <= 2) {
+        throw new Error(`Multicall3 token balanceOf subcall failed for ${token} on ${q.account}`);
       }
+      const bal = decodeFunctionResult({ abi: erc20Abi, functionName: 'balanceOf', data: tokRes.returnData });
       tokenBalances.push(bal);
     }
     output.push({ nativeWei, tokenBalances });

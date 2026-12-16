@@ -119,15 +119,22 @@ export async function scanBurnerInventory(params: {
   const npmAddr = !params.detectIlliquidAssets ? SHIELD_UNISWAP_V3_POSITION_MANAGERS[params.chainId] : undefined;
   const queryAddresses = npmAddr ? [...tokenSpecs.map(s => s.address), npmAddr] : tokenSpecs.map(s => s.address);
 
-  const [mc] = await readMulticallNativeAndTokens(params.ethCall, [
+  const results = await readMulticallNativeAndTokens(params.ethCall, [
     { account: params.burnerAddress, tokens: queryAddresses }
   ]);
-  const nativeWei = mc?.nativeWei ?? 0n;
+  const mc = results[0];
+  if (!mc || mc.tokenBalances.length !== queryAddresses.length) {
+    throw new Error('Multicall3 returned incomplete burner inventory');
+  }
+  const nativeWei = mc.nativeWei;
 
   let usdcBalance = 0n;
   const liquidErc20s: ShieldErc20Holding[] = [];
   tokenSpecs.forEach((spec, idx) => {
-    const balance = mc?.tokenBalances[idx] ?? 0n;
+    const balance = mc.tokenBalances[idx];
+    if (balance === undefined) {
+      throw new Error(`Missing Multicall3 balance for token ${spec.address}`);
+    }
     if (spec.isUsdc) {
       usdcBalance = balance;
     } else if (balance > 0n) {
@@ -148,7 +155,10 @@ export async function scanBurnerInventory(params: {
     const lpPositions: ShieldLpHolding[] = [];
     const nfts: ShieldNftHolding[] = [];
     if (npmAddr) {
-      const lpCount = mc?.tokenBalances[tokenSpecs.length] ?? 0n;
+      const lpCount = mc.tokenBalances[tokenSpecs.length];
+      if (lpCount === undefined) {
+        throw new Error(`Missing Multicall3 LP position count for ${npmAddr}`);
+      }
       if (lpCount > 0n) {
         lpPositions.push({
           contractAddress: npmAddr,
@@ -213,9 +223,16 @@ export async function buildDefaultReturnToMidenCalls(params: {
     if (!depositAddress || !isAddress(depositAddress) || /^0x0{40}$/i.test(depositAddress)) {
       throw new Error('1Click return quote did not return a valid deposit address');
     }
+    const usdcContractRaw = pair.evmUsdcAsset.contractAddress;
+    if (usdcContractRaw && !isAddress(usdcContractRaw)) {
+      throw new Error('1Click return asset has an invalid EVM contract address');
+    }
+    const transferUsdc = usdcContractRaw
+      ? (usdcContractRaw.toLowerCase() as Address)
+      : (resolveShieldUsdcAddress(params.chainId) ?? chainMeta.usdc);
     return [
       {
-        to: resolveShieldUsdcAddress(params.chainId) ?? chainMeta.usdc,
+        to: transferUsdc,
         value: 0n,
         data: encodeFunctionData({
           abi: erc20Abi,

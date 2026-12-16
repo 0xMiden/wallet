@@ -25,6 +25,14 @@ jest.mock('lib/remote-config/runtime', () => ({
   getBridgeConfigSnapshot: () => mockGetBridgeConfigSnapshot()
 }));
 
+const mockResolveOneClickUsdcPair = jest.fn((...args: unknown[]) =>
+  (jest.requireActual<typeof import('./constants')>('./constants').resolveOneClickUsdcPair as any)(...args)
+);
+jest.mock('./constants', () => ({
+  ...jest.requireActual('./constants'),
+  resolveOneClickUsdcPair: (...args: unknown[]) => mockResolveOneClickUsdcPair(...args)
+}));
+
 const mockRequestOneClickQuote = jest.fn((...args: unknown[]) =>
   (jest.requireActual<typeof import('lib/one-click/client')>('lib/one-click/client').requestOneClickQuote as any)(
     ...args
@@ -1205,5 +1213,111 @@ describe('Burner Shield Sweep & Safety Gate', () => {
     ).rejects.toThrow(/sweep batch reverted/i);
     expect(retireSpy).not.toHaveBeenCalled();
     expect(rotateSpy).not.toHaveBeenCalled();
+  });
+
+  it('fails closed in scanBurnerInventory on failed Multicall3 subcalls and transfers pair.evmUsdcAsset.contractAddress for 1Click', async () => {
+    const failedLpScan = encodeFunctionResult({
+      abi: MULTICALL3_ABI,
+      functionName: 'aggregate3',
+      result: [
+        {
+          success: true,
+          returnData: encodeFunctionResult({ abi: MULTICALL3_ABI, functionName: 'getEthBalance', result: 0n })
+        },
+        { success: true, returnData: encodeFunctionResult({ abi: erc20Abi, functionName: 'balanceOf', result: 0n }) },
+        { success: true, returnData: encodeFunctionResult({ abi: erc20Abi, functionName: 'balanceOf', result: 0n }) },
+        { success: false, returnData: '0x' }
+      ]
+    });
+
+    await expect(
+      scanBurnerInventory({
+        chainId: 8453,
+        burnerAddress: BURNER,
+        ethCall: async () => failedLpScan
+      })
+    ).rejects.toThrow();
+
+    // Rejects bridged-only 1Click USDC entry whose contractAddress disagrees with expectedUsdc.
+    mockGetBridgeConfigSnapshot.mockReturnValueOnce({
+      status: 'ready',
+      network: 'mainnet',
+      config: {
+        network: 'mainnet',
+        features: { nearIntents: true },
+        nearIntents: {
+          serviceUrl: 'https://1click.example',
+          midenAssets: [{ id: 'usdcx', assetId: 'miden:usdcx', decimals: 6, faucetId: 'usdcx-faucet' }],
+          chains: [
+            {
+              id: 'pol',
+              name: 'Polygon',
+              addressKind: 'evm',
+              tokens: [
+                {
+                  assetId: 'pol:usdc-bridged',
+                  symbol: 'USDC',
+                  decimals: 6,
+                  contractAddress: '0x2791bca1f2de4661ed88a30c99a7a9449aa84174',
+                  miden: ['usdcx']
+                }
+              ]
+            }
+          ]
+        }
+      }
+    } as any);
+    mockGetUsdcxSourceChain.mockReturnValueOnce(null);
+    await expect(
+      buildDefaultReturnToMidenCalls({
+        chainId: 137,
+        burnerAddress: BURNER,
+        totalUsdcAmount: 5_000_000n,
+        destinationMidenAddress: 'miden1dest'
+      })
+    ).rejects.toThrow(/No return-to-Miden bridge rail is configured/);
+
+    // Transfers pair.evmUsdcAsset.contractAddress directly when resolveOneClickUsdcPair returns a matched asset.
+    const pairContract: Address = '0xcccccccccccccccccccccccccccccccccccccccc';
+    mockResolveOneClickUsdcPair.mockReturnValueOnce({
+      midenAsset: {
+        assetId: 'miden:usdcx',
+        blockchain: 'miden',
+        symbol: 'USDCx',
+        decimals: 6,
+        faucetId: 'usdcx-faucet'
+      },
+      evmUsdcAsset: {
+        assetId: 'base:usdc-custom',
+        blockchain: 'base',
+        symbol: 'USDC',
+        decimals: 6,
+        contractAddress: pairContract,
+        chainId: 8453
+      }
+    });
+    mockGetBridgeConfigSnapshot.mockReturnValueOnce({
+      status: 'ready',
+      network: 'mainnet',
+      config: {
+        network: 'mainnet',
+        features: { nearIntents: true },
+        nearIntents: {
+          serviceUrl: 'https://1click.example',
+          midenAssets: [{ id: 'usdcx', assetId: 'miden:usdcx', decimals: 6, faucetId: 'usdcx-faucet' }],
+          chains: []
+        }
+      }
+    } as any);
+    mockRequestOneClickQuote.mockResolvedValueOnce({
+      quote: { depositAddress: '0x9999999999999999999999999999999999999999' }
+    } as any);
+    const pairCalls = await buildDefaultReturnToMidenCalls({
+      chainId: 8453,
+      burnerAddress: BURNER,
+      totalUsdcAmount: 5_000_000n,
+      destinationMidenAddress: 'miden1dest'
+    });
+    expect(pairCalls[0]!.to).toBe(pairContract);
   });
 });

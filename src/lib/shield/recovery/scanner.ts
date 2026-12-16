@@ -61,6 +61,9 @@ export async function scanShieldRecoveryBatch(params: {
     params.ethCall,
     derived.map(entry => ({ account: entry.address, tokens: [usdcAddress] }))
   );
+  if (results.length !== derived.length) {
+    throw new Error(`Multicall3 returned ${results.length} results for ${derived.length} recovery addresses`);
+  }
 
   const activeSet = params.hasTransferOrAuthActivity
     ? await params.hasTransferOrAuthActivity(
@@ -72,8 +75,11 @@ export async function scanShieldRecoveryBatch(params: {
   const discovered: DiscoveredShieldBurner[] = [];
   derived.forEach((entry, idx) => {
     const mc = results[idx];
-    const nativeWei = mc?.nativeWei ?? 0n;
-    const usdcBalance = mc?.tokenBalances[0] ?? 0n;
+    if (!mc || mc.tokenBalances.length !== 1 || mc.tokenBalances[0] === undefined) {
+      throw new Error(`Multicall3 returned incomplete balances for recovery address ${entry.address}`);
+    }
+    const nativeWei = mc.nativeWei;
+    const usdcBalance = mc.tokenBalances[0];
     const lowerAddr = entry.address.toLowerCase() as Address;
     const hasPastActivity = activeSet.has(lowerAddr) || activeSet.has(entry.address);
     if (nativeWei > 0n || usdcBalance > 0n || hasPastActivity) {

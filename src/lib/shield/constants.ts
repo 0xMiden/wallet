@@ -126,7 +126,11 @@ export function resolveOneClickUsdcPair(
     (expectedUsdc
       ? chainEntry.tokens.find(t => t.contractAddress?.toLowerCase() === expectedUsdc.toLowerCase())
       : undefined) ??
-    chainEntry.tokens.find(t => t.symbol.toUpperCase() === 'USDC') ??
+    chainEntry.tokens.find(
+      t =>
+        t.symbol.toUpperCase() === 'USDC' &&
+        (!expectedUsdc || !t.contractAddress || t.contractAddress.toLowerCase() === expectedUsdc.toLowerCase())
+    ) ??
     null;
   if (!token) return null;
   const midenCfg = config.midenAssets.find(m => token.miden.includes(m.id)) ?? config.midenAssets[0];
