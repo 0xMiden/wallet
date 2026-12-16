@@ -32,6 +32,8 @@ import {
   canSupplyRecipientEvidence,
   IPerpsTransfer,
   IPredictionsTransfer,
+  IShieldBurner,
+  IShieldRelayJob,
   ITransaction,
   ITransactionStatus,
   type ITransactionType,
@@ -52,7 +54,9 @@ export enum Table {
   RewardsReceipts = 'rewardsReceipts',
   RewardsTransactionRevision = 'rewardsTransactionRevision',
   RewardsPerpsTransferRevision = 'rewardsPerpsTransferRevision',
-  RewardsPredictionTransferRevision = 'rewardsPredictionTransferRevision'
+  RewardsPredictionTransferRevision = 'rewardsPredictionTransferRevision',
+  ShieldBurners = 'shieldBurners',
+  ShieldRelayJobs = 'shieldRelayJobs'
 }
 
 type RewardsEvidenceSource = Table.Transactions | Table.PerpsTransfers | Table.PredictionsTransfers;
@@ -126,12 +130,22 @@ export const PREDICTIONS_TRANSFERS_V3_9_STORE = 'id,accountId,[accountId+burnerI
 export const CLAIM_PACKETS_V4_STORE = 'packId,role,senderAccountId,createdAt,reclaimHeight';
 export const REWARDS_RECEIPTS_V4_STORE =
   'id,seasonId,accountId,vertical,settledAt,[seasonId+vertical],[seasonId+utcDay]';
+export const SHIELD_BURNERS_V5_2_STORE =
+  '[accountPublicKey+origin],origin,accountPublicKey,[accountPublicKey+siteIndex],address,retiredAt,lastActiveAt';
+export const SHIELD_RELAY_JOBS_V5_2_STORE =
+  'jobId,chainId,burnerAddress,*sentHashes,finalTxHash,batchId,status,updatedAt';
 
 /** The current `spendingLimits` shape (1.9), exported for the same reason as the 1.7 constants above. */
 export const SPENDING_LIMITS_V19_STORE = indexes('accountId', 'revision');
 
 // Types a badge is built from, beside the predicate below. The repo test locks this list to the badge module's union.
-export const BADGE_EVIDENCE_ROW_TYPES: readonly ITransactionType[] = ['send', 'swap', 'consume', 'bridged-receive'];
+export const BADGE_EVIDENCE_ROW_TYPES: readonly ITransactionType[] = [
+  'send',
+  'swap',
+  'consume',
+  'bridged-receive',
+  'bridged-send'
+];
 
 const BADGE_EVIDENCE_ROW_TYPE_SET: ReadonlySet<string> = new Set(BADGE_EVIDENCE_ROW_TYPES);
 
@@ -564,6 +578,11 @@ function defineSchema(target: Dexie): void {
   target.version(5).stores({});
   // Reapply the revision stores to databases already on main version 5.
   target.version(5.1).stores({});
+  // v5.2 - local-only Burner Shield per-origin registry and relay job/hash tracker (never exported in backups).
+  target.version(5.2).stores({
+    [Table.ShieldBurners]: SHIELD_BURNERS_V5_2_STORE,
+    [Table.ShieldRelayJobs]: SHIELD_RELAY_JOBS_V5_2_STORE
+  });
 
   // Every new transaction row is inserted with add or bulkAdd, so the placeable-`initiatedAt` check
   // (#1007) sits on `add` alone. It is a middleware, not a `creating` hook, because any hook routes
@@ -1042,6 +1061,8 @@ export const perpsTransfers = db.table<IPerpsTransfer, string>(Table.PerpsTransf
 export const predictionsTransfers = db.table<IPredictionsTransfer, string>(Table.PredictionsTransfers);
 export const claimPackets = db.table<IClaimPacketRecord, string>(Table.ClaimPackets);
 export const rewardsReceipts = db.table<IRewardsReceipt, string>(Table.RewardsReceipts);
+export const shieldBurners = db.table<IShieldBurner, [string, string]>(Table.ShieldBurners);
+export const shieldRelayJobs = db.table<IShieldRelayJob, string>(Table.ShieldRelayJobs);
 
 /**
  * Builds an independent, uniquely-named database running the exact same version chain as the
@@ -1537,7 +1558,16 @@ export async function importDb(dump: string): Promise<void> {
 
   await db.transaction(
     'rw',
-    [transactions, recipientHistory, perpsTransfers, predictionsTransfers, claimPackets, rewardsReceipts],
+    [
+      transactions,
+      recipientHistory,
+      perpsTransfers,
+      predictionsTransfers,
+      claimPackets,
+      rewardsReceipts,
+      shieldBurners,
+      shieldRelayJobs
+    ],
     async () => {
       if (transactionsToImport) {
         await transactions.clear();
@@ -1558,8 +1588,10 @@ export async function importDb(dump: string): Promise<void> {
           await claimPackets.bulkPut(claimPacketsToImport);
         }
       }
-      // Always wipe local-only seasonal rewards receipts on any backup import, including empty dumps.
+      // Always wipe local-only seasonal rewards receipts and Burner Shield state on any backup import.
       await rewardsReceipts.clear();
+      await shieldBurners.clear();
+      await shieldRelayJobs.clear();
     }
   );
 

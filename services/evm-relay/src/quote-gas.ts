@@ -97,6 +97,30 @@ export function encodeSelfExecution(calls: readonly BatchCall[]): Hex {
   });
 }
 
+const DUMMY_L1_FEE_SIGNATURE: Hex = `0x${'4f'.repeat(64)}1b`;
+
+/**
+ * Signed-path calldata with a fixed non-zero 65-byte signature used strictly for OP-Stack L1 data-fee
+ * quoting (`getL1Fee`), matching the byte size and non-zero entropy of `POST /v1/relay`'s `encodeExecution`.
+ */
+export function encodeDummySignedExecution(
+  chain: ChainConfig,
+  executor: Hex,
+  evmAddress: Hex,
+  calls: readonly BatchCall[]
+): Hex {
+  const salt: Hex = `0x${'00'.repeat(12)}${chain.calibur.address.slice(2)}`;
+  const envelope: BatchEnvelope = {
+    chainId: chain.chainId,
+    evmAddress,
+    executor,
+    batchNonce: batchNonceOf(0n),
+    salt,
+    deadline: maxUint256
+  };
+  return encodeExecution(envelope, [...calls], DUMMY_L1_FEE_SIGNATURE);
+}
+
 /** The calibration account of this isolate: a new random key, so its nonce is 0 and its nonce slot is empty. */
 let calibrationAccount: PrivateKeyAccount | null = null;
 /** The signed calibration data of each chain, Calibur pin and executor. */

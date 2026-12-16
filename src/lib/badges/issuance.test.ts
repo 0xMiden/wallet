@@ -276,7 +276,7 @@ describe('verified wallet-wide badge issuance', () => {
   });
   it('stops rescanning transaction blobs once all supported badges are earned', async () => {
     const h = harness();
-    h.source.readAwards = async () => ['first-send', 'first-deposit', 'first-swap'];
+    h.source.readAwards = async () => ['first-send', 'first-deposit', 'first-swap', 'miniapp-explorer'];
     await h.issuer.refresh();
     expect(h.source.readTransactions).not.toHaveBeenCalled();
   });
@@ -286,7 +286,7 @@ describe('verified wallet-wide badge issuance', () => {
       'first-deposit'
     ]);
     const h = harness(rows);
-    h.source.readAwards = async () => ['first-send', 'first-swap'];
+    h.source.readAwards = async () => ['first-send', 'first-swap', 'miniapp-explorer'];
     await h.issuer.refresh();
     expect(h.source.readTransactions).toHaveBeenNthCalledWith(1, ['first-deposit']);
     expect(h.source.isFilledApprovedSwap).not.toHaveBeenCalled();
@@ -601,10 +601,21 @@ describe('fully settled swap evidence', () => {
     await h.issuer.refresh();
     expect(h.awards()).toEqual([]);
   });
-  it('does not award unsupported receive, recovery or miniapp events', async () => {
-    const h = harness([base({ type: 'consume' }), base({ type: 'execute' })]);
+  it('does not award unsupported receive, recovery or un-flagged miniapp events', async () => {
+    const h = harness([base({ type: 'consume' }), base({ type: 'execute' }), base({ type: 'bridged-send' })]);
     await h.issuer.refresh();
     expect(h.awards()).toEqual([]);
+  });
+
+  it('awards miniapp-explorer only for committed Mainnet shield funding rows', async () => {
+    const uncommitted = harness([base({ type: 'bridged-send', extraInputs: { shieldFunding: true } })]);
+    jest.mocked(uncommitted.source.isCommitted).mockResolvedValue(false);
+    await uncommitted.issuer.refresh();
+    expect(uncommitted.awards()).toEqual([]);
+
+    const committed = harness([base({ type: 'bridged-send', extraInputs: { shieldFunding: true } })]);
+    await committed.issuer.refresh();
+    expect(committed.awards()).toEqual(['miniapp-explorer']);
   });
 
   it('matches hex and bech32 equivalent faucet IDs for first-swap and first-deposit evidence while preserving safeguards', () => {

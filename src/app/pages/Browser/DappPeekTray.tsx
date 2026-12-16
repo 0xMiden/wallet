@@ -82,7 +82,11 @@ function trayAtRest(tray: HTMLElement): boolean {
   return !transform || transform === 'none' || transform === 'matrix(1, 0, 0, 1, 0, 0)';
 }
 
-export const DappPeekTray: FC = () => {
+export interface DappPeekTrayProps {
+  publicOrigins?: ReadonlySet<string>;
+}
+
+export const DappPeekTray: FC<DappPeekTrayProps> = ({ publicOrigins }) => {
   const { parkedSessions, sessionStates, motion, restore, close, openSwitcher, reportLandingCard, slotRect } =
     useDappBrowser();
   const [, setSnapshotTick] = useState(0);
@@ -279,6 +283,7 @@ export const DappPeekTray: FC = () => {
               session={session}
               snapshot={getSnapshot(session.id) ?? undefined}
               stackIndex={index}
+              isPublicZone={Boolean(publicOrigins?.has(session.origin))}
               // Pass the overflow count to the FRONT card only (index 0).
               // The front card is the most prominent and always fully
               // visible, so a "+N more" badge there reads cleanly. Back

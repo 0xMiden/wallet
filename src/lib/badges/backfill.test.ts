@@ -155,6 +155,13 @@ it('does not award reclaimed swaps or unavailable tasks', () => {
   expect(badgesFromHistory([row()], ['account-a'], ['first-receive', 'recovery-checked', 'miniapp-explorer'])).toEqual(
     []
   );
+  expect(
+    badgesFromHistory(
+      [row({ type: 'bridged-send', extraInputs: { shieldFunding: true } })],
+      ['account-a'],
+      ['miniapp-explorer']
+    )
+  ).toEqual(['miniapp-explorer']);
 });
 
 function source(earned: BadgeId[] = []): BadgeBackfillSource {
@@ -171,7 +178,7 @@ it('reads saved awards before history and queries only missing tasks', async () 
   const testSource = source(['first-deposit']);
   testSource.readTransactions = jest.fn(async wanted => {
     expect(testSource.readAwards).toHaveBeenCalledTimes(1);
-    expect(wanted).toEqual(['first-send', 'first-swap']);
+    expect(wanted).toEqual(['first-send', 'first-swap', 'miniapp-explorer']);
     return [row()];
   });
   await backfillWalletBadges(testSource);

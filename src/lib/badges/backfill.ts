@@ -67,6 +67,8 @@ export function badgesFromHistory(
           }, 0n);
           return received >= requested;
         }
+        case 'miniapp-explorer':
+          return row.type === 'bridged-send' && row.extraInputs?.shieldFunding === true;
         default:
           return false;
       }

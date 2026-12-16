@@ -1,0 +1,1125 @@
+import {
+  decodeFunctionData,
+  decodeFunctionResult,
+  encodeFunctionData,
+  erc20Abi,
+  isAddress,
+  parseAbi,
+  toHex,
+  zeroAddress,
+  type Address,
+  type Hex
+} from 'viem';
+
+import {
+  STANDARD_NONCE_KEY,
+  batchDigest,
+  batchNonceOf,
+  buildFeeCall,
+  type BatchCall,
+  type BatchEnvelope
+} from 'lib/evm-relay/batch';
+import {
+  MAX_RELAY_QUOTE_CALLS,
+  fetchRelayAccount,
+  fetchRelayJob,
+  fetchRelayQuote,
+  relayCallBody,
+  simulateRelayBatch,
+  submitRelay
+} from 'lib/evm-relay/client';
+import { RelayApiError, RelayMismatchError, RelayRefusedError } from 'lib/evm-relay/errors';
+import {
+  SHIELD_MAX_FEE_MICRO_USD,
+  assertRelayAccountMatches,
+  assertRelayJobMatches,
+  assertRelayQuoteMatches,
+  assertShieldFeeWithinCap,
+  type RelayReviewedFee
+} from 'lib/evm-relay/guards';
+import { lowerAddress, sameHex } from 'lib/evm-relay/parse';
+import { RELAY_READ_METHODS, relayRpcRead } from 'lib/evm-relay/rpc';
+import { MAX_RELAY_BATCH_CALLS, RELAY_DEADLINE_SECONDS, SHIELD_POLL_SCHEDULE_MS } from 'lib/evm-relay/submit';
+import type { RelayAccount, RelayJob, RelaySimulationResult, RelaySubmission } from 'lib/evm-relay/types';
+import type { IShieldBurner, IShieldRelayJob, ShieldApprovalRecord, ShieldBurnerMode } from 'lib/miden/db/types';
+import * as Repo from 'lib/miden/repo';
+import { MAX_SHIELD_CALLS, ShieldSignRuleError, planShieldEvmSignature } from 'lib/miden/shield-key/sign-rules';
+import type { RelayChainConfig } from 'lib/remote-config/schema';
+import { getRelayChain } from 'lib/remote-config/values';
+import type { RelaySignResult, ShieldBurnerPatch, ShieldSignedMessageResult } from 'lib/shared/types';
+import { isRecord } from 'lib/update/guards';
+
+import { SHIELD_CHAIN_METADATA, SHIELD_DEFAULT_CHAIN_ID, resolveShieldUsdcAddress, shieldChainById } from './constants';
+
+const ERC20_APPROVE_SELECTOR = '0x095ea7b3';
+const PERMIT2_APPROVE_SELECTOR = '0x87517c45';
+const NFT_APPROVE_ALL_SELECTOR = '0xa22cb465';
+const WETH_ABI = parseAbi(['function withdraw(uint256 wad)']);
+const PERMIT2_APPROVE_ABI = parseAbi([
+  'function approve(address token, address spender, uint160 amount, uint48 expiration)'
+]);
+const ERC721_APPROVAL_ALL_ABI = parseAbi(['function setApprovalForAll(address operator, bool approved)']);
+const UINT256_UNLIMITED_THRESHOLD = 1n << 255n;
+const UINT160_UNLIMITED_THRESHOLD = 1n << 159n;
+const ETH_QUANTITY_HEX = /^0x[0-9a-fA-F]+$/;
+const EVEN_HEX = /^0x(?:[0-9a-fA-F]{2})*$/;
+
+export const SHIELD_READ_ONLY_RPC_METHODS = new Set<string>([
+  ...RELAY_READ_METHODS,
+  'eth_gasPrice',
+  'eth_maxPriorityFeePerGas',
+  'eth_feeHistory',
+  'eth_getCode',
+  'eth_getStorageAt',
+  'eth_getLogs',
+  'eth_getTransactionByHash',
+  'eth_getBlockByHash'
+]);
+
+export class ShieldProviderRpcError extends Error {
+  constructor(
+    public readonly code: number,
+    message: string,
+    public readonly data?: unknown
+  ) {
+    super(message);
+    this.name = 'ShieldProviderRpcError';
+  }
+}
+
+export interface DetectedCallApproval {
+  callIndex: number;
+  standard: 'erc20' | 'permit2' | 'nft-all';
+  token: Address;
+  spender: Address;
+  amount: bigint;
+  isUnlimited: boolean;
+  expiration?: number;
+}
+
+export interface JitUnwrapPlan {
+  prependedCalls: BatchCall[];
+  nativeShortfallWei: bigint;
+}
+
+export interface ShieldConfirmContext {
+  kind: 'tx' | 'personal_sign' | 'typed_data';
+  origin: string;
+  chainId: number;
+  burner: IShieldBurner;
+  calls?: BatchCall[];
+  simulation?: RelaySimulationResult;
+  detectedApprovals?: DetectedCallApproval[];
+  feeQuoteMicroUsd?: bigint;
+  feeDisplayAmount?: string;
+  feeTokenSymbol?: string;
+  feeEstimateUsd?: string;
+  message?: string;
+  typedData?: unknown;
+}
+
+export interface ShieldConfirmDecision {
+  approved: boolean;
+  clampedCalls?: BatchCall[];
+}
+
+export interface ShieldRelayStore {
+  putJob(job: IShieldRelayJob): Promise<void>;
+  getJob(jobId: Hex): Promise<IShieldRelayJob | undefined>;
+  getJobByBatchId(batchId: Hex): Promise<IShieldRelayJob | undefined>;
+}
+
+export const dexieShieldRelayStore: ShieldRelayStore = {
+  async putJob(job) {
+    await Repo.shieldRelayJobs.put(job);
+  },
+  async getJob(jobId) {
+    return Repo.shieldRelayJobs.get(jobId);
+  },
+  async getJobByBatchId(batchId) {
+    return Repo.shieldRelayJobs.where('batchId').equals(batchId).first();
+  }
+};
+
+export interface ShieldProviderDeps {
+  origin: string;
+  accountPublicKey: string;
+  initialChainId?: number;
+  getOrCreateBurner: (
+    accountPublicKey: string,
+    origin: string,
+    chainId: number,
+    mode?: ShieldBurnerMode
+  ) => Promise<IShieldBurner>;
+  updateBurner: (accountPublicKey: string, origin: string, patch: ShieldBurnerPatch) => Promise<IShieldBurner>;
+  signEvmOp: (accountPublicKey: string, origin: string, chainId: number, request: unknown) => Promise<RelaySignResult>;
+  signPersonalMessage: (
+    accountPublicKey: string,
+    origin: string,
+    message: string
+  ) => Promise<ShieldSignedMessageResult>;
+  signTypedData: (
+    accountPublicKey: string,
+    origin: string,
+    chainId: number,
+    typedData: unknown
+  ) => Promise<ShieldSignedMessageResult>;
+  confirmAction: (context: ShieldConfirmContext) => Promise<ShieldConfirmDecision>;
+  readRpc: (chainId: number, method: string, params: unknown) => Promise<unknown>;
+  getRelayChainConfig?: (chainId: number) => RelayChainConfig | null;
+  fetchRelayAccount?: typeof fetchRelayAccount;
+  fetchRelayQuote?: typeof fetchRelayQuote;
+  simulateBatch?: typeof simulateRelayBatch;
+  submitRelay?: typeof submitRelay;
+  fetchRelayJob?: typeof fetchRelayJob;
+  getFeeTokenPriceMicroUsd?: (chainId: number, token: Address) => Promise<bigint | undefined>;
+  quoteJitUsdcToWeth?: (params: {
+    chainId: number;
+    burnerAddress: Address;
+    shortfallWei: bigint;
+  }) => Promise<BatchCall[]>;
+  relayStore?: ShieldRelayStore;
+  pollScheduleMs?: readonly number[];
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+  onJobUpdated?: (job: IShieldRelayJob) => void;
+  onJobSettled?: (burner: IShieldBurner, job: IShieldRelayJob) => void | Promise<void>;
+}
+
+function defaultReadRpc(rpcUrlForChain: (chainId: number) => string) {
+  return (chainId: number, method: string, params: unknown) => relayRpcRead(rpcUrlForChain(chainId), method, params);
+}
+
+export { defaultReadRpc };
+
+function parseQuantity(value: unknown, what: string): bigint {
+  if (typeof value === 'bigint') {
+    if (value < 0n) throw new ShieldProviderRpcError(-32602, `Invalid ${what}`);
+    return value;
+  }
+  if (typeof value === 'number') {
+    if (!Number.isSafeInteger(value) || value < 0) throw new ShieldProviderRpcError(-32602, `Invalid ${what}`);
+    return BigInt(value);
+  }
+  if (typeof value === 'string' && ETH_QUANTITY_HEX.test(value)) return BigInt(value);
+  throw new ShieldProviderRpcError(-32602, `Invalid ${what}`);
+}
+
+export function normalizeTxParamsToBatchCall(raw: unknown): BatchCall {
+  if (!isRecord(raw) || typeof raw.to !== 'string' || !isAddress(raw.to)) {
+    throw new ShieldProviderRpcError(-32602, 'Transaction requires a valid target address');
+  }
+  const to = raw.to.toLowerCase() as Address;
+  if (to === zeroAddress) {
+    throw new ShieldProviderRpcError(-32602, 'Contract deployment via zero address is not supported in Shield batch');
+  }
+  const value = raw.value !== undefined ? parseQuantity(raw.value, 'value') : 0n;
+  const dataRaw = raw.data ?? '0x';
+  if (typeof dataRaw !== 'string' || !EVEN_HEX.test(dataRaw)) {
+    throw new ShieldProviderRpcError(-32602, 'Transaction data must be even-length hex bytes');
+  }
+  return { to, value, data: dataRaw.toLowerCase() as Hex };
+}
+
+function formatMicroUsdFee(
+  feeUnits: bigint,
+  decimals: number,
+  priceMicroUsd: bigint
+): { microUsd: bigint; label: string } {
+  const scale = 10n ** BigInt(decimals);
+  const microUsd = (feeUnits * priceMicroUsd + scale / 2n) / scale;
+  if (microUsd <= 0n) return { microUsd: 0n, label: '$0.00' };
+  const cents = Number((microUsd + 5_000n) / 10_000n);
+  return { microUsd, label: `$${(Math.max(1, cents) / 100).toFixed(2)}` };
+}
+
+/** Detects off-chain Permit2 PermitSingle / PermitBatch approvals inside EIP-712 typed data. */
+export function extractPermit2TypedDataApprovals(typedData: unknown): DetectedCallApproval[] {
+  if (!isRecord(typedData) || !isRecord(typedData.message) || typeof typedData.primaryType !== 'string') {
+    return [];
+  }
+  const msg = typedData.message;
+  const spenderRaw = msg.spender;
+  if (typeof spenderRaw !== 'string' || !isAddress(spenderRaw)) return [];
+  const spender = spenderRaw.toLowerCase() as Address;
+
+  const parseEntry = (entry: unknown, callIndex: number): DetectedCallApproval | null => {
+    if (!isRecord(entry) || typeof entry.token !== 'string' || !isAddress(entry.token)) return null;
+    try {
+      const amount = BigInt(String(entry.amount ?? '0'));
+      const expiration = entry.expiration !== undefined ? Number(entry.expiration) : undefined;
+      return {
+        callIndex,
+        standard: 'permit2',
+        token: entry.token.toLowerCase() as Address,
+        spender,
+        amount,
+        isUnlimited: amount >= UINT160_UNLIMITED_THRESHOLD,
+        ...(expiration !== undefined && Number.isSafeInteger(expiration) ? { expiration } : {})
+      };
+    } catch {
+      return null;
+    }
+  };
+
+  if (typedData.primaryType === 'PermitSingle' && isRecord(msg.details)) {
+    const item = parseEntry(msg.details, 0);
+    return item ? [item] : [];
+  }
+  if (typedData.primaryType === 'PermitBatch' && Array.isArray(msg.details)) {
+    return msg.details
+      .map((entry, idx) => parseEntry(entry, idx))
+      .filter((item): item is DetectedCallApproval => item !== null);
+  }
+  return [];
+}
+
+/** Extracts ERC-20 approve, Permit2 approve, and ERC-721/1155 setApprovalForAll intents from batch calls. */
+export function extractApprovalIntents(calls: readonly BatchCall[]): DetectedCallApproval[] {
+  const detected: DetectedCallApproval[] = [];
+  calls.forEach((call, callIndex) => {
+    const selector = call.data.slice(0, 10).toLowerCase();
+    try {
+      if (selector === ERC20_APPROVE_SELECTOR) {
+        const decoded = decodeFunctionData({ abi: erc20Abi, data: call.data });
+        if (decoded.functionName === 'approve') {
+          const [spender, amount] = decoded.args;
+          detected.push({
+            callIndex,
+            standard: 'erc20',
+            token: call.to.toLowerCase() as Address,
+            spender: spender.toLowerCase() as Address,
+            amount,
+            isUnlimited: amount >= UINT256_UNLIMITED_THRESHOLD
+          });
+        }
+      } else if (selector === PERMIT2_APPROVE_SELECTOR) {
+        const decoded = decodeFunctionData({ abi: PERMIT2_APPROVE_ABI, data: call.data });
+        if (decoded.functionName === 'approve') {
+          const [token, spender, amount, expiration] = decoded.args;
+          detected.push({
+            callIndex,
+            standard: 'permit2',
+            token: token.toLowerCase() as Address,
+            spender: spender.toLowerCase() as Address,
+            amount,
+            isUnlimited: amount >= UINT160_UNLIMITED_THRESHOLD,
+            expiration: Number(expiration)
+          });
+        }
+      } else if (selector === NFT_APPROVE_ALL_SELECTOR) {
+        const decoded = decodeFunctionData({ abi: ERC721_APPROVAL_ALL_ABI, data: call.data });
+        if (decoded.functionName === 'setApprovalForAll') {
+          const [operator, approved] = decoded.args;
+          detected.push({
+            callIndex,
+            standard: 'nft-all',
+            token: call.to.toLowerCase() as Address,
+            spender: operator.toLowerCase() as Address,
+            amount: approved ? 1n : 0n,
+            isUnlimited: approved
+          });
+        }
+      }
+    } catch {
+      // Ignore malformed calldata matching a known selector.
+    }
+  });
+  return detected;
+}
+
+/** Rewrites an unlimited ERC-20 or Permit2 approval call at `callIndex` to an exact finite allowance cap. */
+export function clampCallApproval(calls: readonly BatchCall[], callIndex: number, exactAmount: bigint): BatchCall[] {
+  if (exactAmount < 0n) throw new RangeError('Clamp amount must be non-negative');
+  const target = calls[callIndex];
+  if (!target) throw new RangeError(`Missing call at index ${callIndex}`);
+  const intents = extractApprovalIntents([target]);
+  const intent = intents[0];
+  if (!intent || intent.standard === 'nft-all') {
+    throw new Error('Only ERC-20 and Permit2 approvals can be clamped to an exact token amount');
+  }
+  const data =
+    intent.standard === 'erc20'
+      ? encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [intent.spender, exactAmount] })
+      : encodeFunctionData({
+          abi: PERMIT2_APPROVE_ABI,
+          functionName: 'approve',
+          args: [
+            intent.token,
+            intent.spender,
+            exactAmount > (1n << 160n) - 1n ? (1n << 160n) - 1n : exactAmount,
+            intent.expiration ?? Math.floor(Date.now() / 1000) + 86_400
+          ]
+        });
+  return calls.map((c, idx) => (idx === callIndex ? { ...c, data: data.toLowerCase() as Hex } : c));
+}
+
+/** Builds atomic JIT USDC -> WETH -> ETH unwrap calls prepended inside the Calibur batch when ETH balance is short. */
+export async function buildJitEthUnwrapCalls(params: {
+  chainId: number;
+  burnerAddress: Address;
+  burnerNativeWei: bigint;
+  calls: readonly BatchCall[];
+  quoteJitUsdcToWeth?: ShieldProviderDeps['quoteJitUsdcToWeth'];
+}): Promise<JitUnwrapPlan> {
+  const requiredWei = params.calls.reduce((sum, call) => sum + call.value, 0n);
+  if (requiredWei <= params.burnerNativeWei) {
+    return { prependedCalls: [], nativeShortfallWei: 0n };
+  }
+  const shortfallWei = requiredWei - params.burnerNativeWei;
+  const chainMeta = shieldChainById(params.chainId);
+  if (!chainMeta || !params.quoteJitUsdcToWeth) {
+    throw new ShieldProviderRpcError(
+      4902,
+      `Insufficient ${chainMeta?.nativeSymbol ?? 'ETH'} for value call and JIT unwrap quote is unavailable`
+    );
+  }
+  const swapCalls = await params.quoteJitUsdcToWeth({
+    chainId: params.chainId,
+    burnerAddress: params.burnerAddress,
+    shortfallWei
+  });
+  const unwrapCall: BatchCall = {
+    to: chainMeta.wrappedNative,
+    value: 0n,
+    data: encodeFunctionData({ abi: WETH_ABI, functionName: 'withdraw', args: [shortfallWei] }).toLowerCase() as Hex
+  };
+  return {
+    prependedCalls: [...swapCalls, unwrapCall],
+    nativeShortfallWei: shortfallWei
+  };
+}
+
+function mergeApprovalRecords(
+  existing: readonly ShieldApprovalRecord[],
+  intents: readonly DetectedCallApproval[],
+  chainId: number,
+  nowMs: number
+): { dirtyApprovals: boolean; activeApprovals: ShieldApprovalRecord[]; addedKeys: string[] } {
+  const map = new Map<string, ShieldApprovalRecord>();
+  const addedKeys: string[] = [];
+  for (const rec of existing) {
+    map.set(`${rec.chainId}:${rec.tokenAddress}:${rec.spender}`, rec);
+  }
+  for (const intent of intents) {
+    const key = `${chainId}:${intent.token}:${intent.spender}`;
+    if (intent.amount === 0n) {
+      map.delete(key);
+    } else {
+      if (!map.has(key)) addedKeys.push(key);
+      map.set(key, {
+        chainId,
+        tokenAddress: intent.token,
+        spender: intent.spender,
+        amount: intent.amount.toString(),
+        isUnlimited: intent.isUnlimited,
+        standard: intent.standard,
+        updatedAt: nowMs
+      });
+    }
+  }
+  const activeApprovals = [...map.values()];
+  return { dirtyApprovals: activeApprovals.length > 0, activeApprovals, addedKeys };
+}
+
+function eip5792StatusCode(status: IShieldRelayJob['status']): number {
+  switch (status) {
+    case 'pending':
+      return 100;
+    case 'succeeded':
+      return 200;
+    case 'reverted':
+    case 'expired':
+      return 500;
+  }
+}
+
+export interface ShieldEip1193Provider {
+  readonly isBreadShield: true;
+  readonly origin: string;
+  getChainId(): number;
+  getConnectedBurner(): IShieldBurner | null;
+  hydrateConnectedBurner(burner: IShieldBurner): void;
+  submitInternalBatch(calls: readonly BatchCall[]): Promise<{ jobId: Hex; txHash: Hex }>;
+  request<T = unknown>(args: { method: string; params?: unknown }): Promise<T>;
+  on(event: string, listener: (...args: unknown[]) => void): void;
+  removeListener(event: string, listener: (...args: unknown[]) => void): void;
+  waitForJobForTests(jobId: Hex): Promise<IShieldRelayJob | undefined>;
+}
+
+export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip1193Provider {
+  const now = deps.now ?? (() => Date.now());
+  const sleep = deps.sleep ?? ((ms: number) => new Promise(resolve => setTimeout(resolve, ms)));
+  const getChainCfg = deps.getRelayChainConfig ?? getRelayChain;
+  const doFetchAccount = deps.fetchRelayAccount ?? fetchRelayAccount;
+  const doFetchQuote = deps.fetchRelayQuote ?? fetchRelayQuote;
+  const doSimulate = deps.simulateBatch ?? simulateRelayBatch;
+  const doSubmit = deps.submitRelay ?? submitRelay;
+  const doFetchJob = deps.fetchRelayJob ?? fetchRelayJob;
+  const relayStore = deps.relayStore ?? dexieShieldRelayStore;
+  const pollSchedule =
+    deps.pollScheduleMs && deps.pollScheduleMs.length > 0 ? deps.pollScheduleMs : SHIELD_POLL_SCHEDULE_MS;
+
+  let currentChainId = deps.initialChainId ?? SHIELD_DEFAULT_CHAIN_ID;
+  let connectedBurner: IShieldBurner | null = null;
+  const listeners = new Map<string, Set<(...args: unknown[]) => void>>();
+  const activePollers = new Map<string, Promise<IShieldRelayJob | undefined>>();
+
+  function emit(event: string, ...args: unknown[]): void {
+    const set = listeners.get(event);
+    if (!set) return;
+    for (const listener of set) {
+      try {
+        listener(...args);
+      } catch {
+        // Isolate dApp listener errors from provider state updates.
+      }
+    }
+  }
+
+  async function ensureConnected(mode?: ShieldBurnerMode): Promise<IShieldBurner> {
+    const burner = await deps.getOrCreateBurner(deps.accountPublicKey, deps.origin, currentChainId, mode);
+    const chainChanged = burner.chainId !== currentChainId;
+    if (chainChanged) {
+      currentChainId = burner.chainId;
+    }
+    const changed = connectedBurner === null || !sameHex(connectedBurner.address, burner.address);
+    connectedBurner = burner;
+    if (changed) {
+      emit('connect', { chainId: toHex(currentChainId) });
+      emit('accountsChanged', [burner.address]);
+    } else if (chainChanged) {
+      emit('chainChanged', toHex(currentChainId));
+    }
+    return burner;
+  }
+
+  function requireConnectedBurner(): IShieldBurner {
+    if (!connectedBurner) {
+      throw new ShieldProviderRpcError(4100, 'Burner Shield is not connected for this site');
+    }
+    return connectedBurner;
+  }
+
+  function nextPollInterval(step: number): number {
+    return pollSchedule[Math.min(step, pollSchedule.length - 1)] ?? 5_000;
+  }
+
+  function startBackgroundPoller(
+    initialJob: IShieldRelayJob,
+    burnerSnapshot: IShieldBurner,
+    addedApprovalKeys: readonly string[]
+  ): void {
+    if (initialJob.status !== 'pending' || activePollers.has(initialJob.jobId)) return;
+    const poller = (async () => {
+      let current = initialJob;
+      let step = 0;
+      const maxChecks = 120;
+      while (current.status === 'pending' && step < maxChecks) {
+        await sleep(nextPollInterval(step));
+        step += 1;
+        try {
+          const remote = await doFetchJob({ id: current.jobId, chainId: current.chainId });
+          assertRelayJobMatches(remote, current.jobId);
+          const hashes = new Set(current.sentHashes.map(h => h.toLowerCase() as Hex));
+          if (remote.txHash) {
+            hashes.add(remote.txHash.toLowerCase() as Hex);
+          }
+          current = {
+            ...current,
+            sentHashes: [...hashes],
+            finalTxHash:
+              remote.state === 'pending' || !remote.txHash ? undefined : (remote.txHash.toLowerCase() as Hex),
+            status: remote.state,
+            updatedAt: now()
+          };
+          await relayStore.putJob(current);
+          deps.onJobUpdated?.(current);
+          if (current.status === 'succeeded') {
+            await deps.onJobSettled?.(burnerSnapshot, current);
+          } else if ((current.status === 'reverted' || current.status === 'expired') && addedApprovalKeys.length > 0) {
+            const addedSet = new Set(addedApprovalKeys);
+            const activeApprovals = (connectedBurner?.activeApprovals ?? burnerSnapshot.activeApprovals).filter(
+              rec => !addedSet.has(`${rec.chainId}:${rec.tokenAddress}:${rec.spender}`)
+            );
+            connectedBurner = await deps.updateBurner(deps.accountPublicKey, deps.origin, {
+              dirtyApprovals: activeApprovals.length > 0,
+              activeApprovals
+            });
+          }
+        } catch (err) {
+          if (err instanceof RelayApiError && err.code === 'not_found' && now() / 1000 > current.deadline + 120) {
+            current = { ...current, status: 'expired', updatedAt: now() };
+            await relayStore.putJob(current);
+            deps.onJobUpdated?.(current);
+            if (addedApprovalKeys.length > 0) {
+              const addedSet = new Set(addedApprovalKeys);
+              const activeApprovals = (connectedBurner?.activeApprovals ?? burnerSnapshot.activeApprovals).filter(
+                rec => !addedSet.has(`${rec.chainId}:${rec.tokenAddress}:${rec.spender}`)
+              );
+              connectedBurner = await deps.updateBurner(deps.accountPublicKey, deps.origin, {
+                dirtyApprovals: activeApprovals.length > 0,
+                activeApprovals
+              });
+            }
+            break;
+          }
+          // Transient poll failures continue along backoff schedule.
+        }
+      }
+      return current;
+    })().finally(() => {
+      activePollers.delete(initialJob.jobId);
+    });
+    activePollers.set(initialJob.jobId, poller);
+  }
+
+  async function prepareAccountAndFee(
+    burner: IShieldBurner,
+    chain: RelayChainConfig,
+    calls: readonly BatchCall[]
+  ): Promise<{
+    account: RelayAccount;
+    reviewedFee?: RelayReviewedFee;
+    feeEstimateUsd?: string;
+    feeQuoteMicroUsd?: bigint;
+  }> {
+    const account: RelayAccount = await doFetchAccount({
+      chainId: currentChainId,
+      address: burner.address,
+      nonceKey: STANDARD_NONCE_KEY
+    });
+    assertRelayAccountMatches(account, chain, burner.address);
+    if (account.mode !== 'deduct') {
+      return { account, feeEstimateUsd: '$0.00 (Sponsored)', feeQuoteMicroUsd: 0n };
+    }
+
+    const usdcAddr = resolveShieldUsdcAddress(currentChainId);
+    const feeToken =
+      (usdcAddr && account.feeTokens.some(t => sameHex(t, usdcAddr)) ? usdcAddr : undefined) ??
+      account.feeTokens[0] ??
+      usdcAddr;
+    if (!feeToken) throw new ShieldProviderRpcError(4900, 'No Shield fee token configured');
+    const nowSec = Math.floor(now() / 1000);
+    const quote = await doFetchQuote({
+      chainId: currentChainId,
+      evmAddress: burner.address,
+      calls,
+      feeToken,
+      nonceKey: STANDARD_NONCE_KEY
+    });
+    const priceMicroUsd =
+      usdcAddr && sameHex(feeToken, usdcAddr)
+        ? 1_000_000n
+        : await deps.getFeeTokenPriceMicroUsd?.(currentChainId, feeToken);
+    if (priceMicroUsd === undefined) {
+      throw new ShieldProviderRpcError(4900, 'Fee token price unavailable');
+    }
+    let feeTokenDecimals: number;
+    if (usdcAddr && sameHex(feeToken, usdcAddr)) {
+      feeTokenDecimals = 6;
+    } else if (sameHex(feeToken, zeroAddress)) {
+      feeTokenDecimals = 18;
+    } else {
+      try {
+        const rawDecimals = await deps.readRpc(currentChainId, 'eth_call', [
+          { to: feeToken, data: encodeFunctionData({ abi: erc20Abi, functionName: 'decimals' }) },
+          'latest'
+        ]);
+        const dec = Number(decodeFunctionResult({ abi: erc20Abi, functionName: 'decimals', data: rawDecimals as Hex }));
+        if (!Number.isSafeInteger(dec) || dec < 0 || dec > 36) {
+          throw new ShieldProviderRpcError(4900, 'Fee token decimals unavailable');
+        }
+        feeTokenDecimals = dec;
+      } catch (err) {
+        if (err instanceof ShieldProviderRpcError) throw err;
+        throw new ShieldProviderRpcError(4900, 'Fee token decimals unavailable');
+      }
+    }
+    const tokenValue = { decimals: feeTokenDecimals, priceMicroUsd };
+    assertRelayQuoteMatches(
+      quote,
+      { ...chain, maxFeeMicroUsd: Number(SHIELD_MAX_FEE_MICRO_USD) },
+      feeToken,
+      tokenValue,
+      nowSec
+    );
+    assertShieldFeeWithinCap(quote.fee, tokenValue);
+    const feeFmt = formatMicroUsdFee(quote.fee, tokenValue.decimals, priceMicroUsd);
+    return {
+      account,
+      feeEstimateUsd: feeFmt.label,
+      feeQuoteMicroUsd: feeFmt.microUsd,
+      reviewedFee: {
+        token: feeToken,
+        amount: quote.fee,
+        tokenValue,
+        quote: {
+          gas: quote.gas,
+          sequence: quote.sequence,
+          validUntil: quote.validUntil,
+          ...(quote.l1Fee !== undefined && quote.l1Fee > 0n ? { l1Fee: quote.l1Fee } : {}),
+          signature: quote.signature
+        }
+      }
+    };
+  }
+
+  async function executeAtomicBatch(
+    rawCalls: readonly BatchCall[],
+    batchId?: Hex,
+    options?: { skipConfirm?: boolean }
+  ): Promise<IShieldRelayJob> {
+    const burner = requireConnectedBurner();
+    const chain = getChainCfg(currentChainId);
+    if (!chain) {
+      throw new ShieldProviderRpcError(4902, `Relay is not configured for chain ${currentChainId}`);
+    }
+    if (rawCalls.length === 0 || rawCalls.length > MAX_RELAY_BATCH_CALLS) {
+      throw new ShieldProviderRpcError(-32602, `Batch must have 1 to ${MAX_RELAY_BATCH_CALLS} calls`);
+    }
+
+    const totalValue = rawCalls.reduce((sum, call) => sum + call.value, 0n);
+    let workingCalls = [...rawCalls];
+    if (totalValue > 0n) {
+      let nativeBalance = 0n;
+      try {
+        const rawBal = await deps.readRpc(currentChainId, 'eth_getBalance', [burner.address, 'latest']);
+        if (typeof rawBal === 'string' && ETH_QUANTITY_HEX.test(rawBal)) nativeBalance = BigInt(rawBal);
+      } catch {
+        // Handled by shortfall check below if RPC read failed.
+      }
+      const jit = await buildJitEthUnwrapCalls({
+        chainId: currentChainId,
+        burnerAddress: burner.address,
+        burnerNativeWei: nativeBalance,
+        calls: workingCalls,
+        quoteJitUsdcToWeth: deps.quoteJitUsdcToWeth
+      });
+      workingCalls = [...jit.prependedCalls, ...workingCalls];
+    }
+
+    const maxUserCalls = chain.feeRecipient ? MAX_RELAY_QUOTE_CALLS : MAX_SHIELD_CALLS;
+    if (workingCalls.length > maxUserCalls) {
+      throw new ShieldProviderRpcError(-32602, `Batch exceeds maximum ${maxUserCalls} calls`);
+    }
+
+    let confirmedCalls = workingCalls;
+    let preReviewed: Awaited<ReturnType<typeof prepareAccountAndFee>> | undefined;
+    let simulation: RelaySimulationResult | undefined;
+
+    if (!options?.skipConfirm) {
+      // Simulating before asking user to confirm produces the asset/approval diff shown in ShieldConfirmSheet.
+      try {
+        simulation = await doSimulate({ chainId: currentChainId, evmAddress: burner.address, calls: workingCalls });
+      } catch {
+        simulation = {
+          ok: false,
+          gasEstimate: null,
+          limitedSimulation: true,
+          assetChanges: [],
+          approvalChanges: []
+        };
+      }
+
+      try {
+        preReviewed = await prepareAccountAndFee(burner, chain, workingCalls);
+      } catch (err) {
+        // Allow Fund-First confirmation UI if burner is unfunded on a deduct quote; rethrow hard fee-cap, refusal, or mismatch errors.
+        if (err instanceof RelayRefusedError || err instanceof RelayMismatchError) throw err;
+        if (err instanceof ShieldProviderRpcError && err.message.includes('cap')) throw err;
+        if (err instanceof ShieldProviderRpcError && err.message.includes('Fee token')) throw err;
+      }
+
+      const detectedApprovals = extractApprovalIntents(workingCalls);
+      const decision = await deps.confirmAction({
+        kind: 'tx',
+        origin: deps.origin,
+        chainId: currentChainId,
+        burner,
+        calls: workingCalls,
+        simulation,
+        detectedApprovals,
+        feeEstimateUsd: preReviewed?.feeEstimateUsd,
+        feeQuoteMicroUsd: preReviewed?.feeQuoteMicroUsd
+      });
+      if (!decision.approved) {
+        throw new ShieldProviderRpcError(4001, 'User rejected the transaction request');
+      }
+      confirmedCalls = decision.clampedCalls ? [...decision.clampedCalls] : workingCalls;
+    }
+
+    const finalApprovals = [
+      ...(simulation?.approvalChanges ?? []).map((c, idx) => ({
+        callIndex: idx,
+        standard: c.standard,
+        token: c.token,
+        spender: c.spender,
+        amount: c.amount,
+        isUnlimited: c.unlimited
+      })),
+      ...extractApprovalIntents(confirmedCalls).map((intent, idx) => ({
+        ...intent,
+        callIndex: (simulation?.approvalChanges?.length ?? 0) + idx
+      }))
+    ];
+
+    const finalFee =
+      preReviewed && !options?.skipConfirm && confirmedCalls === workingCalls
+        ? preReviewed
+        : await prepareAccountAndFee(burner, chain, confirmedCalls);
+    const { account, reviewedFee } = finalFee;
+
+    let batchCalls = [...confirmedCalls];
+    if (reviewedFee) {
+      batchCalls = [
+        ...confirmedCalls,
+        buildFeeCall({
+          token: reviewedFee.token,
+          recipient: account.feeRecipient ?? chain.executor,
+          amount: reviewedFee.amount
+        })
+      ];
+    }
+
+    const deadline = Math.floor(now() / 1000) + RELAY_DEADLINE_SECONDS;
+    const batchNonce = batchNonceOf(account.sequence, STANDARD_NONCE_KEY);
+    const envelope: BatchEnvelope = {
+      chainId: currentChainId,
+      evmAddress: burner.address,
+      executor: chain.executor,
+      batchNonce,
+      salt: account.salt,
+      deadline: BigInt(deadline)
+    };
+
+    const signReq = {
+      op: 'batch' as const,
+      chainId: currentChainId,
+      calls: batchCalls.map(relayCallBody),
+      batchNonce: batchNonce.toString(),
+      salt: account.salt,
+      deadline
+    };
+
+    try {
+      planShieldEvmSignature(signReq, {
+        burnerAddress: burner.address,
+        chain,
+        nowSeconds: Math.floor(now() / 1000)
+      });
+    } catch (err) {
+      if (err instanceof ShieldSignRuleError) {
+        throw new ShieldProviderRpcError(-32602, err.message);
+      }
+      throw err;
+    }
+
+    let authorization;
+    if (account.needsAuthorization) {
+      const authReq = {
+        op: 'authorization' as const,
+        chainId: currentChainId,
+        nonce: account.authorizationNonce
+      };
+      const authSig = await deps.signEvmOp(deps.accountPublicKey, deps.origin, currentChainId, authReq);
+      if (authSig.op !== 'authorization') {
+        throw new ShieldProviderRpcError(-32603, 'Unexpected authorization sign result');
+      }
+      authorization = authSig.authorization;
+    }
+
+    const expectedDigest = batchDigest(chain.calibur, envelope, batchCalls);
+    const signedBatch = await deps.signEvmOp(deps.accountPublicKey, deps.origin, currentChainId, signReq);
+    if (signedBatch.op !== 'batch' || !sameHex(signedBatch.digest, expectedDigest)) {
+      throw new ShieldProviderRpcError(-32603, 'Signed digest mismatch');
+    }
+
+    const submission: RelaySubmission = {
+      chainId: currentChainId,
+      evmAddress: burner.address,
+      calls: batchCalls,
+      batchNonce,
+      salt: account.salt,
+      deadline: BigInt(deadline),
+      signature: signedBatch.signature,
+      ...(authorization !== undefined ? { authorization } : {}),
+      ...(reviewedFee !== undefined ? { quote: reviewedFee.quote } : {})
+    };
+
+    let relayJob: RelayJob;
+    try {
+      relayJob = await doSubmit(submission);
+    } catch (err) {
+      if (err instanceof RelayRefusedError || err instanceof RelayApiError) {
+        throw new ShieldProviderRpcError(4900, err.message);
+      }
+      throw err;
+    }
+    assertRelayJobMatches(relayJob, expectedDigest);
+
+    const record: IShieldRelayJob = {
+      jobId: relayJob.id.toLowerCase() as Hex,
+      chainId: currentChainId,
+      burnerAddress: burner.address,
+      origin: deps.origin,
+      sentHashes: [relayJob.txHash.toLowerCase() as Hex],
+      ...(relayJob.state !== 'pending' ? { finalTxHash: relayJob.txHash.toLowerCase() as Hex } : {}),
+      ...(batchId !== undefined ? { batchId } : {}),
+      deadline,
+      status: relayJob.state,
+      updatedAt: now()
+    };
+    await relayStore.putJob(record);
+
+    let addedApprovalKeys: string[] = [];
+    if (finalApprovals.length > 0) {
+      const merged = mergeApprovalRecords(burner.activeApprovals, finalApprovals, currentChainId, now());
+      addedApprovalKeys = merged.addedKeys;
+      connectedBurner = await deps.updateBurner(deps.accountPublicKey, deps.origin, {
+        dirtyApprovals: merged.dirtyApprovals,
+        activeApprovals: merged.activeApprovals,
+        lastActiveAt: now()
+      });
+    } else {
+      connectedBurner = await deps.updateBurner(deps.accountPublicKey, deps.origin, { lastActiveAt: now() });
+    }
+
+    if (record.status === 'succeeded') {
+      await deps.onJobSettled?.(connectedBurner, record);
+    } else {
+      startBackgroundPoller(record, connectedBurner, addedApprovalKeys);
+    }
+    return record;
+  }
+
+  async function request<T = unknown>(args: { method: string; params?: unknown }): Promise<T> {
+    const { method, params } = args;
+    switch (method) {
+      case 'eth_requestAccounts': {
+        const burner = await ensureConnected('sticky');
+        return [burner.address] as T;
+      }
+      case 'eth_accounts': {
+        return (connectedBurner ? [connectedBurner.address] : []) as T;
+      }
+      case 'eth_chainId':
+        return toHex(currentChainId) as T;
+      case 'net_version':
+        return String(currentChainId) as T;
+      case 'wallet_getPermissions':
+        return (connectedBurner ? [{ parentCapability: 'eth_accounts' }] : []) as T;
+      case 'wallet_requestPermissions': {
+        const burner = await ensureConnected('sticky');
+        return [
+          { parentCapability: 'eth_accounts', caveats: [{ type: 'restrictReturnedAccounts', value: [burner.address] }] }
+        ] as T;
+      }
+      case 'wallet_revokePermissions': {
+        if (connectedBurner) {
+          connectedBurner = null;
+          emit('accountsChanged', []);
+        }
+        return null as T;
+      }
+      case 'wallet_switchEthereumChain':
+      case 'wallet_addEthereumChain': {
+        const first = Array.isArray(params) ? params[0] : undefined;
+        if (!isRecord(first) || typeof first.chainId !== 'string') {
+          throw new ShieldProviderRpcError(-32602, 'Invalid chainId parameter');
+        }
+        const nextChainId = Number(parseQuantity(first.chainId, 'chainId'));
+        if (!shieldChainById(nextChainId)) {
+          throw new ShieldProviderRpcError(4902, `Unsupported Shield chain ${nextChainId}`);
+        }
+        if (nextChainId !== currentChainId) {
+          currentChainId = nextChainId;
+          if (connectedBurner) {
+            connectedBurner = await deps.updateBurner(deps.accountPublicKey, deps.origin, { chainId: nextChainId });
+          }
+          emit('chainChanged', toHex(nextChainId));
+        }
+        return null as T;
+      }
+      case 'wallet_getCapabilities': {
+        const atomicCap = { atomic: { status: 'supported' }, paymasterService: { supported: true } };
+        const caps: Record<string, typeof atomicCap> = {};
+        for (const idText of Object.keys(SHIELD_CHAIN_METADATA)) {
+          caps[toHex(Number(idText))] = atomicCap;
+        }
+        return caps as T;
+      }
+      case 'eth_sendTransaction': {
+        const first = Array.isArray(params) ? params[0] : undefined;
+        const call = normalizeTxParamsToBatchCall(first);
+        const job = await executeAtomicBatch([call]);
+        return job.sentHashes[0] as T;
+      }
+      case 'wallet_sendCalls': {
+        const first = Array.isArray(params) ? params[0] : undefined;
+        if (!isRecord(first) || !Array.isArray(first.calls) || first.calls.length === 0) {
+          throw new ShieldProviderRpcError(-32602, 'wallet_sendCalls requires a non-empty calls array');
+        }
+        if (typeof first.chainId === 'string') {
+          const requestedChain = Number(parseQuantity(first.chainId, 'chainId'));
+          if (requestedChain !== currentChainId) {
+            throw new ShieldProviderRpcError(4902, `Chain mismatch: active chain is ${toHex(currentChainId)}`);
+          }
+        }
+        const calls = first.calls.map(normalizeTxParamsToBatchCall);
+        const batchId =
+          typeof first.id === 'string' && EVEN_HEX.test(first.id)
+            ? (first.id.toLowerCase() as Hex)
+            : (`0x${Array.from(crypto.getRandomValues(new Uint8Array(32)))
+                .map(b => b.toString(16).padStart(2, '0'))
+                .join('')}` as Hex);
+        const job = await executeAtomicBatch(calls, batchId);
+        return { id: job.batchId ?? batchId } as T;
+      }
+      case 'wallet_getCallsStatus': {
+        const first = Array.isArray(params) ? params[0] : undefined;
+        const idRaw = typeof first === 'string' ? first : undefined;
+        if (!idRaw || !EVEN_HEX.test(idRaw)) {
+          throw new ShieldProviderRpcError(-32602, 'wallet_getCallsStatus requires a hex batch id');
+        }
+        const id = idRaw.toLowerCase() as Hex;
+        let stored = (await relayStore.getJobByBatchId(id)) ?? (await relayStore.getJob(id));
+        if (!stored) {
+          throw new ShieldProviderRpcError(-32602, 'Unknown EIP-5792 batch id');
+        }
+        if (stored.status === 'pending') {
+          try {
+            const fresh = await doFetchJob({ id: stored.jobId, chainId: stored.chainId });
+            assertRelayJobMatches(fresh, stored.jobId);
+            if (fresh.state !== stored.status || fresh.txHash.toLowerCase() !== stored.sentHashes[0]) {
+              const hashes = new Set(stored.sentHashes.map(h => h.toLowerCase() as Hex));
+              hashes.add(fresh.txHash.toLowerCase() as Hex);
+              stored = {
+                ...stored,
+                sentHashes: [...hashes],
+                finalTxHash: fresh.state === 'pending' ? undefined : (fresh.txHash.toLowerCase() as Hex),
+                status: fresh.state,
+                updatedAt: now()
+              };
+              await relayStore.putJob(stored);
+            }
+          } catch {
+            // Keep persisted status if relay status poll momentarily fails.
+          }
+        }
+        const txHash = stored.finalTxHash ?? stored.sentHashes.at(-1);
+        return {
+          version: '2.0.0',
+          id,
+          chainId: toHex(stored.chainId),
+          atomic: true,
+          status: eip5792StatusCode(stored.status),
+          ...(txHash && stored.status !== 'pending'
+            ? {
+                receipts: [
+                  {
+                    status: stored.status === 'succeeded' ? '0x1' : '0x0',
+                    transactionHash: txHash
+                  }
+                ]
+              }
+            : {})
+        } as T;
+      }
+      case 'wallet_showCallsStatus':
+        return null as T;
+      case 'personal_sign': {
+        const burner = requireConnectedBurner();
+        if (!Array.isArray(params) || typeof params[0] !== 'string') {
+          throw new ShieldProviderRpcError(-32602, 'personal_sign requires message hex or string');
+        }
+        const rawMsg = params[0];
+        const msgParam = lowerAddress(params[1]);
+        if (msgParam !== null && !sameHex(msgParam, burner.address)) {
+          throw new ShieldProviderRpcError(4100, 'Requested signer does not match active Shield burner');
+        }
+        const decision = await deps.confirmAction({
+          kind: 'personal_sign',
+          origin: deps.origin,
+          chainId: currentChainId,
+          burner,
+          message: rawMsg
+        });
+        if (!decision.approved) throw new ShieldProviderRpcError(4001, 'User rejected signature request');
+        const res = await deps.signPersonalMessage(deps.accountPublicKey, deps.origin, rawMsg);
+        return res.signature as T;
+      }
+      case 'eth_signTypedData_v4':
+      case 'eth_signTypedData': {
+        const burner = requireConnectedBurner();
+        if (!Array.isArray(params) || params.length < 2) {
+          throw new ShieldProviderRpcError(-32602, 'eth_signTypedData_v4 requires [address, typedData]');
+        }
+        const reqAddr = lowerAddress(params[0]);
+        if (reqAddr === null || !sameHex(reqAddr, burner.address)) {
+          throw new ShieldProviderRpcError(4100, 'Requested signer does not match active Shield burner');
+        }
+        const parsedTypedData = typeof params[1] === 'string' ? JSON.parse(params[1]) : params[1];
+        const detectedApprovals = extractPermit2TypedDataApprovals(parsedTypedData);
+        const decision = await deps.confirmAction({
+          kind: 'typed_data',
+          origin: deps.origin,
+          chainId: currentChainId,
+          burner,
+          typedData: parsedTypedData,
+          ...(detectedApprovals.length > 0 ? { detectedApprovals } : {})
+        });
+        if (!decision.approved) throw new ShieldProviderRpcError(4001, 'User rejected typed data signature');
+        const res = await deps.signTypedData(deps.accountPublicKey, deps.origin, currentChainId, parsedTypedData);
+        if (detectedApprovals.length > 0) {
+          const merged = mergeApprovalRecords(burner.activeApprovals, detectedApprovals, currentChainId, now());
+          connectedBurner = await deps.updateBurner(deps.accountPublicKey, deps.origin, {
+            dirtyApprovals: merged.dirtyApprovals,
+            activeApprovals: merged.activeApprovals,
+            lastActiveAt: now()
+          });
+        }
+        return res.signature as T;
+      }
+      default: {
+        if (SHIELD_READ_ONLY_RPC_METHODS.has(method)) {
+          return (await deps.readRpc(currentChainId, method, params ?? [])) as T;
+        }
+        throw new ShieldProviderRpcError(4200, `Unsupported EIP-1193 method: ${method}`);
+      }
+    }
+  }
+
+  return {
+    isBreadShield: true,
+    origin: deps.origin,
+    getChainId: () => currentChainId,
+    getConnectedBurner: () => connectedBurner,
+    hydrateConnectedBurner(burner) {
+      connectedBurner = burner;
+      currentChainId = burner.chainId;
+    },
+    async submitInternalBatch(calls) {
+      const job = await executeAtomicBatch(calls, undefined, { skipConfirm: true });
+      return {
+        jobId: job.jobId,
+        txHash: (job.finalTxHash ?? job.sentHashes[0] ?? job.jobId) as Hex
+      };
+    },
+    request,
+    on(event, listener) {
+      let set = listeners.get(event);
+      if (!set) {
+        set = new Set();
+        listeners.set(event, set);
+      }
+      set.add(listener);
+    },
+    removeListener(event, listener) {
+      listeners.get(event)?.delete(listener);
+    },
+    waitForJobForTests(jobId) {
+      return activePollers.get(jobId.toLowerCase()) ?? relayStore.getJob(jobId.toLowerCase() as Hex);
+    }
+  };
+}

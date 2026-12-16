@@ -351,10 +351,10 @@ describe('submit', () => {
     expect(h.accountQueries).toHaveLength(0);
   });
 
-  it('takes 8 calls in sponsor mode', async () => {
+  it('takes 8 calls in sponsor mode under relay-key limit', async () => {
     const h = harness();
-    await h.submitter.submit(Array.from({ length: MAX_RELAY_BATCH_CALLS }, () => CALL));
-    expect(submitted(h).calls).toHaveLength(MAX_RELAY_BATCH_CALLS);
+    await h.submitter.submit(Array.from({ length: 8 }, () => CALL));
+    expect(submitted(h).calls).toHaveLength(8);
   });
 
   it.each(['succeeds', 'fails'])(
@@ -418,7 +418,7 @@ describe('deduct mode', () => {
     expect(submitted(h).calls[1]).toEqual({ to: FEE_RECIPIENT, value: 100n, data: '0x' });
   });
 
-  it('refuses 8 calls, since the fee call needs a place', async () => {
+  it('refuses MAX_RELAY_BATCH_CALLS calls in deduct mode, since the fee call needs a place', async () => {
     const h = harness();
     h.accounts = [deductAccount()];
     const calls = Array.from({ length: MAX_RELAY_BATCH_CALLS }, () => CALL);

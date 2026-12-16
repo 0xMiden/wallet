@@ -38,6 +38,7 @@
  */
 
 import React, {
+  Suspense,
   type FC,
   type RefObject,
   createContext,
@@ -97,6 +98,7 @@ import { PRESENTATION_SCRIPT } from 'lib/dapp-browser/presentation-script';
 import { captureSnapshot, clearSnapshot, getSnapshot, snapshotStoreInternals } from 'lib/dapp-browser/snapshot-store';
 import { type WebViewRect, rectsEqual } from 'lib/dapp-browser/webview-rect';
 import { useOverlayScreenKey } from 'lib/e2e/useOverlayScreenKey';
+import { useShieldTabState } from 'lib/miden/front/use-shield';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { externalPageFailed } from 'lib/mobile/external-page-failed';
 import { faucetNoTopInsetScript, isFaucetOrigin } from 'lib/mobile/faucet-top-inset';
@@ -106,10 +108,15 @@ import { resetViewportAfterWebview } from 'lib/mobile/viewport-reset';
 import { markReturningFromWebview } from 'lib/mobile/webview-state';
 import { isIOS, isMobile } from 'lib/platform';
 import { PropsWithChildren } from 'lib/props-with-children';
+import type { ShieldPushEventEnvelope } from 'lib/shield/bridge-types';
 import { selectIsReady, useWalletStore } from 'lib/store';
 import { reportUserVisibleError } from 'lib/telemetry/user-visible-error';
 import { useModalsParams } from 'lib/ui/dialog';
 import { navigate, useLocation } from 'lib/woozie';
+
+const ShieldConfirmSheet = React.lazy(() =>
+  import('app/components/shield/ShieldConfirmSheet').then(m => ({ default: m.ShieldConfirmSheet }))
+);
 
 /**
  * Where the foreground webview should be drawn:
@@ -460,9 +467,65 @@ export const DappBrowserProvider: FC<PropsWithChildren> = ({ children }) => {
     return true;
   }, [location.pathname, isWalletReady, isHydrated]);
 
+  const {
+    accountPublicKey: shieldAccountPublicKey,
+    state: shieldState,
+    actions: shieldActions
+  } = useShieldTabState({ isSidePanel: false });
+
+  const [knownPublicOrigins, setKnownPublicOrigins] = useState<string[]>([]);
+  useEffect(() => {
+    if (!walletShellActive || !shieldAccountPublicKey) {
+      setKnownPublicOrigins([]);
+      return;
+    }
+    if (Array.isArray(shieldState.connectedOrigins)) {
+      setKnownPublicOrigins(shieldState.connectedOrigins);
+      return;
+    }
+    let cancelled = false;
+    void shieldActions
+      .listBurners(false)
+      .then(list => {
+        if (!cancelled) {
+          setKnownPublicOrigins(list.filter(b => !b.retiredAt).map(b => b.origin));
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    walletShellActive,
+    shieldAccountPublicKey,
+    shieldActions,
+    shieldState.connectedOrigins,
+    shieldState.zone,
+    shieldState.origin,
+    shieldState.burner?.epoch
+  ]);
+
+  const publicOrigins = useMemo(() => {
+    const set = new Set(knownPublicOrigins);
+    if (shieldState.origin) {
+      if (shieldState.zone === 'public' && shieldState.burner) {
+        set.add(shieldState.origin);
+      } else if (shieldState.zone === 'private') {
+        set.delete(shieldState.origin);
+      }
+    }
+    return set;
+  }, [knownPublicOrigins, shieldState.origin, shieldState.zone, shieldState.burner]);
+
   const { alertParams, confirmParams } = useModalsParams();
   const foregroundBlocked =
-    !walletShellActive || !!request || switcherOpen || hostOverlays > 0 || alertParams.isOpen || confirmParams.isOpen;
+    !walletShellActive ||
+    !!request ||
+    Boolean(shieldState.pendingConfirm) ||
+    switcherOpen ||
+    hostOverlays > 0 ||
+    alertParams.isOpen ||
+    confirmParams.isOpen;
   const foregroundBlockedRef = useRef(foregroundBlocked);
   const foregroundOwnershipRevision = useRef(0);
   const intentRevisionRef = useRef(0);
@@ -478,6 +541,39 @@ export const DappBrowserProvider: FC<PropsWithChildren> = ({ children }) => {
   const sessionStatesRef = useRef<DappSessionState[]>(sessionStates);
   const foregroundIdRef = useRef<string | null>(foregroundId);
   const slotRectRef = useRef<WebViewRect | null>(slotRect);
+
+  useEffect(() => {
+    let cancelled = false;
+    const sender = async (origin: string, envelope: ShieldPushEventEnvelope) => {
+      const payloadBytes = new TextEncoder().encode(
+        JSON.stringify({ origin, event: envelope.event, args: envelope.args })
+      );
+      let binary = '';
+      for (const byte of payloadBytes) binary += String.fromCharCode(byte);
+      const payloadB64 = btoa(binary);
+      const code = `(function () { try { var p = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob('${payloadB64}'), function (c) { return c.charCodeAt(0); }))); if (location.origin !== p.origin) return; if (typeof window.__breadShieldDispatchEvent === 'function') window.__breadShieldDispatchEvent(p.event, p.args); } catch (e) {} })();`;
+      await Promise.all(
+        sessionStatesRef.current
+          .filter(s => s.instance && s.origin === origin && s.status !== 'closing')
+          .map(s => s.instance!.executeScript(code).catch(() => undefined))
+      );
+    };
+    void import('lib/miden/back/shield-router')
+      .then(mod => {
+        if (!cancelled) {
+          mod.shieldBackRouter.setWebViewEventSender(sender);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+      void import('lib/miden/back/shield-router')
+        .then(mod => {
+          mod.shieldBackRouter.setWebViewEventSender(null);
+        })
+        .catch(() => undefined);
+    };
+  }, []);
   // Tracks the most recent foregroundId for which `<DappActive>` actually
   // reported a non-null slot rect. The auto-park-on-tab-leave effect uses
   // this to avoid mistakenly parking a freshly opened session whose
@@ -505,6 +601,12 @@ export const DappBrowserProvider: FC<PropsWithChildren> = ({ children }) => {
   walletShellActiveRef.current = walletShellActive;
   useEffect(() => {
     foregroundIdRef.current = foregroundId;
+    if (!isMobile()) return;
+    void import('lib/miden/back/shield-router')
+      .then(mod => {
+        mod.shieldBackRouter.setActiveMobileSession?.(foregroundId);
+      })
+      .catch(() => undefined);
   }, [foregroundId]);
   useEffect(() => {
     slotRectRef.current = slotRect;
@@ -627,6 +729,13 @@ export const DappBrowserProvider: FC<PropsWithChildren> = ({ children }) => {
       }
       dappConfirmationStore.resolveConfirmation(id, { confirmed: false });
       clearSnapshot(id);
+      if (isMobile()) {
+        void import('lib/miden/back/shield-router')
+          .then(mod => {
+            mod.shieldBackRouter.onMobileSessionClosed?.(id);
+          })
+          .catch(() => undefined);
+      }
       if (resetViewport) markReturningFromWebview();
       const viewportReady = resetViewport ? resetViewportAfterWebview() : Promise.resolve();
       const finalized = Promise.all([
@@ -2642,11 +2751,11 @@ export const DappBrowserProvider: FC<PropsWithChildren> = ({ children }) => {
           flow, or the reset-required screen.
           The user shouldn't see persistent dApp chrome until they've
           actually unlocked the wallet and are inside the main shell. */}
-      {isMobile() && walletShellActive && <DappPeekTray />}
+      {isMobile() && walletShellActive && <DappPeekTray publicOrigins={publicOrigins} />}
 
       {/* PR-5: card switcher portal — fullscreen modal for managing
           every open dApp. Mounted here so it survives tab navigation. */}
-      {isMobile() && <DappSwitcher open={switcherOpen} onClose={closeSwitcher} />}
+      {isMobile() && <DappSwitcher open={switcherOpen} onClose={closeSwitcher} publicOrigins={publicOrigins} />}
 
       {/* Confirmation modal — visible whenever the store has a pending request,
           regardless of which tab the user is on. */}
@@ -2656,6 +2765,24 @@ export const DappBrowserProvider: FC<PropsWithChildren> = ({ children }) => {
         )}
         {stillOwnsIncomingSheet && !request && <DappIncomingTransferSheet onClose={closeIncomingSheet} />}
       </AnimatePresence>
+
+      {walletShellActive && shieldAccountPublicKey && shieldState.pendingConfirm && !request && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-pure-black/50 p-3 sm:items-center">
+          <div className="max-h-[85vh] w-full max-w-md overflow-y-auto">
+            <Suspense fallback={null}>
+              <ShieldConfirmSheet
+                confirm={shieldState.pendingConfirm}
+                accountPublicKey={shieldAccountPublicKey}
+                burner={shieldState.burner}
+                actions={shieldActions}
+                onResolved={() => {
+                  void shieldActions.refreshState();
+                }}
+              />
+            </Suspense>
+          </div>
+        </div>
+      )}
     </DappBrowserContext.Provider>
   );
 };

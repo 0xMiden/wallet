@@ -17743,5 +17743,508 @@
   "marketDepositEstimatedCreditLabel": {
     "message": "Hyperliquid反映額",
     "englishSource": "Credited to Hyperliquid"
+  },
+  "burnerShieldSettings": {
+    "message": "Burner Shield 管理",
+    "englishSource": "Burner Shields"
+  },
+  "dismiss": {
+    "message": "閉じる",
+    "englishSource": "Dismiss"
+  },
+  "reject": {
+    "message": "拒否",
+    "englishSource": "Reject"
+  },
+  "shieldAllBurnersTitle": {
+    "message": "バーナー ID 一覧",
+    "englishSource": "Burner identities"
+  },
+  "shieldBurnAndRetire": {
+    "message": "回収して退役",
+    "englishSource": "Burn & Retire"
+  },
+  "shieldBurnSweepButton": {
+    "message": "全額回収",
+    "englishSource": "Burn & Sweep"
+  },
+  "shieldBurnSweepSubtitle": {
+    "message": "$site$ ($address$) の資産をプライベートな Miden へ回収します",
+    "englishSource": "Sweep $site$ ($address$) back to private Miden",
+    "placeholders": {
+      "site": {
+        "content": "$1"
+      },
+      "address": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldBurnSweepTitle": {
+    "message": "Miden へ回収・退役",
+    "englishSource": "Burn & Sweep to Miden"
+  },
+  "shieldBurnerActive": {
+    "message": "有効",
+    "englishSource": "Active"
+  },
+  "shieldBurnerAddressLabel": {
+    "message": "EVM アドレス",
+    "englishSource": "EVM Address"
+  },
+  "shieldBurnerEpochLabel": {
+    "message": "ID スロット",
+    "englishSource": "Identity slot"
+  },
+  "shieldBurnerRetired": {
+    "message": "退役済み",
+    "englishSource": "Retired"
+  },
+  "shieldChainSelectAria": {
+    "message": "EVM チェーンを選択",
+    "englishSource": "Select EVM chain"
+  },
+  "shieldClampAmountRequired": {
+    "message": "承認を制限するには正の正確な USDC 数量を入力してください。",
+    "englishSource": "Enter a positive exact USDC amount to clamp approval."
+  },
+  "shieldClampDecimalsUnavailable": {
+    "message": "トークン桁数を取得できないため、この承認の上限変更は無効です。",
+    "englishSource": "Token decimals unavailable; clamp disabled for this approval."
+  },
+  "shieldClampInputPlaceholder": {
+    "message": "正確な上限",
+    "englishSource": "Exact limit"
+  },
+  "shieldClampToExact": {
+    "message": "正確な数量に制限",
+    "englishSource": "Clamp to exact"
+  },
+  "shieldClampedBadge": {
+    "message": "制限済み",
+    "englishSource": "Clamped"
+  },
+  "shieldConfirmExpired": {
+    "message": "この Burner Shield 確認は期限切れか、すでに処理済みです。",
+    "englishSource": "This Burner Shield confirmation expired or was already resolved."
+  },
+  "shieldConfirmKindMessage": {
+    "message": "メッセージ署名",
+    "englishSource": "Sign message"
+  },
+  "shieldConfirmKindTx": {
+    "message": "トランザクション",
+    "englishSource": "Transaction"
+  },
+  "shieldConfirmKindTypedData": {
+    "message": "型付きデータ署名",
+    "englishSource": "Sign typed data"
+  },
+  "shieldConnectAction": {
+    "message": "Burner Shield",
+    "englishSource": "Burner Shield"
+  },
+  "shieldConnectZeroFeeCta": {
+    "message": "$0 · Shield に接続",
+    "englishSource": "$0 · Connect Shield"
+  },
+  "shieldDirtyApprovalsDescription": {
+    "message": "このバーナーには過去のセッションによる $count$ 件の有効なトークン承認があります。新しいバーナーにローテーションするか、先に取り消してください。",
+    "englishSource": "This burner has $count$ active token approvals from past sessions. Rotate to a fresh burner or revoke existing approvals first.",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "shieldDirtyApprovalsTitle": {
+    "message": "有効な承認を検出しました",
+    "englishSource": "Active approvals detected"
+  },
+  "shieldDisconnectAction": {
+    "message": "Shield を終了",
+    "englishSource": "Exit Shield"
+  },
+  "shieldExploreZonePublic": {
+    "message": "公開 EVM",
+    "englishSource": "Public EVM"
+  },
+  "shieldFeeGuarantee": {
+    "message": "推定手数料 $fee$（上限 $cap$）",
+    "englishSource": "Est. fee $fee$ (max $cap$ cap)",
+    "placeholders": {
+      "fee": {
+        "content": "$1"
+      },
+      "cap": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldFeeZeroOnRevert": {
+    "message": "トランザクション失敗時の手数料はゼロ",
+    "englishSource": "Zero fee charged if transaction reverts"
+  },
+  "shieldFundAmountLabel": {
+    "message": "入金する金額",
+    "englishSource": "Amount to fund"
+  },
+  "shieldFundAmountPlaceholder": {
+    "message": "0.00",
+    "englishSource": "0.00"
+  },
+  "shieldFundAvailableUncapped": {
+    "message": "利用可能: $amount$ USDC",
+    "englishSource": "Available: $amount$ USDC",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "shieldFundButton": {
+    "message": "入金",
+    "englishSource": "Fund"
+  },
+  "shieldFundFailed": {
+    "message": "入金に失敗しました",
+    "englishSource": "Funding failed"
+  },
+  "shieldFundFeeUnavailable": {
+    "message": "ライブのネットワーク手数料の見積もりを読み込めませんでした。",
+    "englishSource": "Could not load live network fee estimate."
+  },
+  "shieldFundFirstButton": {
+    "message": "先に入金",
+    "englishSource": "Fund First"
+  },
+  "shieldFundGaslessNote": {
+    "message": "ガスレスリレー有効: ネイティブ ETH 不要でバーナーの USDC から EVM 手数料を支払います。",
+    "englishSource": "Gasless relay enabled: EVM transaction fees are paid from burner USDC without needing native ETH gas."
+  },
+  "shieldFundInsufficientBalance": {
+    "message": "この金額を送金するための利用可能な Miden 残高が不足しています。",
+    "englishSource": "Insufficient available Miden balance for this funding amount."
+  },
+  "shieldFundNoMidenUsdc": {
+    "message": "このアカウントで利用可能な Miden USDCx 残高が見つかりません。",
+    "englishSource": "No available Miden USDCx balance found for this account."
+  },
+  "shieldFundRouteUnavailable": {
+    "message": "この送信先チェーンで利用可能な入金ルートがありません。",
+    "englishSource": "No active funding route available for this destination chain."
+  },
+  "shieldFundSubmit": {
+    "message": "バーナーに入金",
+    "englishSource": "Fund Burner"
+  },
+  "shieldFundSubmitted": {
+    "message": "Miden Transit へ入金を送信しました",
+    "englishSource": "Funding submitted to Miden Transit"
+  },
+  "shieldFundSubmitting": {
+    "message": "ブリッジ中...",
+    "englishSource": "Bridging..."
+  },
+  "shieldFundSubtitle": {
+    "message": "プライベートな Miden の資金を $chain$ ($address$) へ送金",
+    "englishSource": "Send private Miden funds to $chain$ ($address$)",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      },
+      "address": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldFundTitle": {
+    "message": "Burner Shield に入金",
+    "englishSource": "Fund Burner Shield"
+  },
+  "shieldIdleAlertText": {
+    "message": "$site$ に $amount$ USDC が 24 時間以上未使用のままです",
+    "englishSource": "$amount$ USDC idle on $site$ (24h+)",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "site": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldInventoryChain": {
+    "message": "チェーン",
+    "englishSource": "Chain"
+  },
+  "shieldLimitedSimulationWarning": {
+    "message": "簡易シミュレーション: このコールの完全な状態差分は利用できません。",
+    "englishSource": "Limited simulation: full state diff unavailable for this call."
+  },
+  "shieldMessagePreviewLabel": {
+    "message": "署名するメッセージ",
+    "englishSource": "Message to sign"
+  },
+  "shieldModeGroupLabel": {
+    "message": "バーナー ID モード",
+    "englishSource": "Burner identity mode"
+  },
+  "shieldModeOneShot": {
+    "message": "ワンショット",
+    "englishSource": "One-Shot"
+  },
+  "shieldModeSticky": {
+    "message": "固定",
+    "englishSource": "Sticky"
+  },
+  "shieldNftAllApprovalDesc": {
+    "message": "$spender$ にコレクション $token$ の全 NFT を移動する権限を付与します。",
+    "englishSource": "Grants $spender$ permission to transfer all NFTs in collection $token$.",
+    "placeholders": {
+      "spender": {
+        "content": "$1"
+      },
+      "token": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldNftAllApprovalTitle": {
+    "message": "警告: コレクション全体の NFT 承認",
+    "englishSource": "Collection-wide NFT approval warning"
+  },
+  "shieldNoBurnersDescription": {
+    "message": "使い捨ての Burner Shield で各 EVM dApp とサイト単位で安全に分離接続できます。",
+    "englishSource": "Connect to any EVM dApp with a disposable Burner Shield to isolate activity per site."
+  },
+  "shieldNoBurnersTitle": {
+    "message": "Burner Shield はまだありません",
+    "englishSource": "No Burner Shields yet"
+  },
+  "shieldPermit2ApprovalDesc": {
+    "message": "Permit2 により $spender$ はオフチェーンの許可・署名を通じて $token$ を使用できるようになります。",
+    "englishSource": "Permit2 authorizes $spender$ to spend $token$ via off-chain allowance or signature.",
+    "placeholders": {
+      "spender": {
+        "content": "$1"
+      },
+      "token": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldPermit2ApprovalTitle": {
+    "message": "警告: Permit2 承認",
+    "englishSource": "Permit2 approval warning"
+  },
+  "shieldPrivateTabHint": {
+    "message": "シールド中 · $0 即時 EVM バーナー",
+    "englishSource": "Shielded · $0 instant EVM burner"
+  },
+  "shieldRecoveryBatchHint": {
+    "message": "$chain$ 上で $sites$ × $epochs$ スロットをスキャン",
+    "englishSource": "Scan $sites$ x $epochs$ slots on $chain$",
+    "placeholders": {
+      "sites": {
+        "content": "$1"
+      },
+      "epochs": {
+        "content": "$2"
+      },
+      "chain": {
+        "content": "$3"
+      }
+    }
+  },
+  "shieldRecoveryDescription": {
+    "message": "リカバリーフレーズから決定論的に導出されるサイト別 EVM バーナースロットをスキャンします。",
+    "englishSource": "Deterministically scan derived per-site EVM burner slots from your recovery phrase."
+  },
+  "shieldRecoveryScanButton": {
+    "message": "スキャン開始",
+    "englishSource": "Scan Recovery"
+  },
+  "shieldRecoveryScanFailed": {
+    "message": "導出スロットをスキャンできませんでした。RPC 接続を確認して再試行してください。",
+    "englishSource": "Could not scan derived slots. Check RPC connection and retry."
+  },
+  "shieldRecoveryScanMore": {
+    "message": "次の $count$ 件をスキャン",
+    "englishSource": "Scan Next $count$",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "shieldRecoveryScannedSummary": {
+    "message": "$scanned$ スロットをスキャンし、$found$ 件の残高あり/有効なスロットを検出",
+    "englishSource": "Scanned $scanned$ slots, found $found$ funded/active",
+    "placeholders": {
+      "scanned": {
+        "content": "$1"
+      },
+      "found": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldRecoveryScanning": {
+    "message": "スキャン中...",
+    "englishSource": "Scanning..."
+  },
+  "shieldRecoveryTitle": {
+    "message": "Burner Shield を復元",
+    "englishSource": "Recover Burner Shields"
+  },
+  "shieldRetiredButton": {
+    "message": "Burner Shield",
+    "englishSource": "Burner Shields"
+  },
+  "shieldRetryScan": {
+    "message": "再スキャン",
+    "englishSource": "Retry scan"
+  },
+  "shieldRevokeAndFund": {
+    "message": "取り消して入金",
+    "englishSource": "Revoke & Fund"
+  },
+  "shieldRotateButton": {
+    "message": "ローテーション",
+    "englishSource": "Rotate"
+  },
+  "shieldRotateToCleanBurner": {
+    "message": "クリーンなバーナーへ切替",
+    "englishSource": "Rotate to clean burner"
+  },
+  "shieldScanningInventory": {
+    "message": "バーナー残高をスキャン中...",
+    "englishSource": "Scanning burner balances..."
+  },
+  "shieldSidePanelBarAria": {
+    "message": "アクティブタブの Burner Shield コントロール",
+    "englishSource": "Burner Shield active tab control"
+  },
+  "shieldSimulationFailed": {
+    "message": "失敗の可能性あり",
+    "englishSource": "May revert"
+  },
+  "shieldSimulationNoBalanceChange": {
+    "message": "トークン残高の変更は検出されませんでした",
+    "englishSource": "No token balance changes detected"
+  },
+  "shieldSimulationSuccess": {
+    "message": "シミュレーション成功",
+    "englishSource": "Simulation OK"
+  },
+  "shieldSimulationTitle": {
+    "message": "トランザクションシミュレーション",
+    "englishSource": "Transaction simulation"
+  },
+  "shieldSimulationUnavailable": {
+    "message": "シミュレーショントレースを利用できません",
+    "englishSource": "Simulation trace unavailable"
+  },
+  "shieldSimulationUnavailableShort": {
+    "message": "利用不可",
+    "englishSource": "Unavailable"
+  },
+  "shieldSiteEpochLabel": {
+    "message": "サイト $site$ · エポック $epoch$",
+    "englishSource": "Site $site$ · Epoch $epoch$",
+    "placeholders": {
+      "site": {
+        "content": "$1"
+      },
+      "epoch": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldSweepAction": {
+    "message": "回収",
+    "englishSource": "Sweep"
+  },
+  "shieldSweepAndRotate": {
+    "message": "回収してローテーション",
+    "englishSource": "Sweep & Rotate"
+  },
+  "shieldSweepIlliquidBlocked": {
+    "message": "退役前に NFT / LP 資産を移動するか、アーカイブ確認を有効にしてください。",
+    "englishSource": "Transfer NFT/LP assets or confirm the archive override before retiring."
+  },
+  "shieldSweepIlliquidConfirmCheck": {
+    "message": "このバーナーを退役済みシールドに移動する（後から復元可能）",
+    "englishSource": "Move this burner to Retired Shields anyway (I can recover these later)"
+  },
+  "shieldSweepIlliquidDesc": {
+    "message": "USDC へ自動スワップできない $nfts$ 件の NFT と $lps$ 件の LP ポジションを検出しました。",
+    "englishSource": "Detected $nfts$ NFT(s) and $lps$ LP position(s) that cannot auto-swap to USDC.",
+    "placeholders": {
+      "nfts": {
+        "content": "$1"
+      },
+      "lps": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldSweepIlliquidTitle": {
+    "message": "NFT / LP セーフティゲート",
+    "englishSource": "NFT / LP safety gate"
+  },
+  "shieldSweepScanFailed": {
+    "message": "バーナー残高をスキャンできませんでした。接続を確認して再試行してください。",
+    "englishSource": "Could not scan burner balances. Check connection and retry."
+  },
+  "shieldSweepToMiden": {
+    "message": "Miden へ回収",
+    "englishSource": "Sweep to Miden"
+  },
+  "shieldSweepUnswappedDesc": {
+    "message": "未スワップの ERC-20 トークン残高が $tokens$ 件検出されました。手動で送金するか確認チェックを入れて USDC を回収してください。",
+    "englishSource": "Detected $tokens$ unswapped ERC-20 token balance(s). Transfer manually or confirm archive override to sweep USDC.",
+    "placeholders": {
+      "tokens": {
+        "content": "$1"
+      }
+    }
+  },
+  "shieldTypedDataPreviewLabel": {
+    "message": "型付きデータペイロード",
+    "englishSource": "Typed data payload"
+  },
+  "shieldUnlimitedApprovalDesc": {
+    "message": "トークン $token$ が $spender$ に無制限の使用権限を付与しています。正確な数量に制限してください。",
+    "englishSource": "Token $token$ grants unlimited spend to $spender$. Clamp to an exact amount.",
+    "placeholders": {
+      "token": {
+        "content": "$1"
+      },
+      "spender": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldUnlimitedApprovalTitle": {
+    "message": "警告: 無制限のトークン承認",
+    "englishSource": "Unlimited approval warning"
+  },
+  "shieldZonePrivateLabel": {
+    "message": "プライベートゾーン",
+    "englishSource": "Private Zone"
+  },
+  "shieldZonePrivateShort": {
+    "message": "プライベート",
+    "englishSource": "Private"
+  },
+  "shieldZonePublicLabel": {
+    "message": "公開バーナー",
+    "englishSource": "Public Burner"
+  },
+  "shieldZonePublicShort": {
+    "message": "公開",
+    "englishSource": "Public"
   }
 }

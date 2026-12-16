@@ -2,6 +2,7 @@
 
 ## 1.19.6 (TBD)
 
+- [FEAT][all] Add Browser Burner Shield V1: Private vs Public Zone browsing with instant $0 EIP-6963 connect (`Bread (Burner Shield)`), persistent Chrome Side Panel active tab controls, inline simulation diff and 1-tap approval clamping, uncapped Miden-to-burner funding, Atomic Calibur relay execution ($0.50 fee cap, $0 on revert), Burn & Sweep with NFT/LP safety gate, and 10x3 recovery scanning (#2658).
 - [CHANGE][ci] Reduce E2E runner spend by gating PR iOS simulator runs to native/iOS changes, reusing recent exact-SHA green runs in Release E2E, sharing `ios-e2e-app-v3` simulator build caches across iOS workflows, and moving public-testnet Chrome suites onto `ubuntu-latest`.
 
 ## 1.19.5 (2026-12-15)

@@ -18,7 +18,7 @@ export const BADGE_EVIDENCE_TYPES: Readonly<Record<BadgeId, readonly ITransactio
   'first-send': ['send'],
   'first-swap': ['swap', 'consume'],
   'recovery-checked': [],
-  'miniapp-explorer': []
+  'miniapp-explorer': ['bridged-send']
 };
 export const ISSUABLE_BADGES: readonly BadgeId[] = BADGE_IDS.filter(badge => BADGE_EVIDENCE_TYPES[badge].length > 0);
 export const evidenceTypes = (badges: readonly BadgeId[]): ITransactionType[] => [
@@ -170,6 +170,14 @@ export function badgeCandidates(
       );
       const balance = claim ? consumedBalance(claim, faucetId) : undefined;
       if (balance) result.push({ badge: 'first-deposit', transactionIds: [transactionId], balances: [balance] });
+    }
+    if (
+      badges.includes('miniapp-explorer') &&
+      row.type === 'bridged-send' &&
+      row.extraInputs?.shieldFunding === true &&
+      positive(row.amount)
+    ) {
+      result.push({ badge: 'miniapp-explorer', transactionIds: [transactionId] });
     }
     if (!badges.includes('first-swap') || row.type !== 'swap' || !positive(row.amount) || !row.faucetId) continue;
     const requested: unknown = row.extraInputs?.requestedAmount;

@@ -88,6 +88,8 @@ interface DappPeekCardProps {
    * and can't reliably hit their own drag handler.
    */
   onNavigate?: (direction: 'left' | 'right') => void;
+  /** Shows a Public Burner Zone badge on parked cards running on an EVM burner. */
+  isPublicZone?: boolean;
 }
 
 export const DappPeekCard: FC<DappPeekCardProps> = ({
@@ -101,7 +103,8 @@ export const DappPeekCard: FC<DappPeekCardProps> = ({
   onCommitRestore,
   onClose,
   onShowAll,
-  onNavigate
+  onNavigate,
+  isPublicZone = false
 }) => {
   const { t } = useTranslation();
   const reduceMotion = useReducedMotion() === true;
@@ -415,6 +418,18 @@ export const DappPeekCard: FC<DappPeekCardProps> = ({
         >
           <Icon name={IconName.Close} size="xs" className="text-pure-white" fill="currentColor" />
         </button>
+      )}
+
+      {/* Public Zone badge: top-left when not covered by "+N" overflow pill. */}
+      {isFront && isPublicZone && overflowCount === 0 && (
+        <span
+          data-testid="dapp-peek-public-badge"
+          data-peek-chrome=""
+          style={chromeStyle}
+          className="pointer-events-none absolute left-1.5 top-1.5 inline-flex items-center rounded-full bg-[#4F46E5]/90 px-2 py-0.5 text-[10px] font-semibold text-pure-white shadow-xs"
+        >
+          {t('shieldExploreZonePublic')}
+        </span>
       )}
 
       {/* Overflow "+N" — front card only, top-left. Tapping opens the

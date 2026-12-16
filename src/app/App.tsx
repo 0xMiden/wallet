@@ -10,6 +10,7 @@ import BootAnimation from 'app/a11y/BootAnimation';
 import DisableOutlinesForClick from 'app/a11y/DisableOutlinesForClick';
 import RootSuspenseFallback from 'app/a11y/RootSuspenseFallback';
 import { BackgroundLockCover } from 'app/BackgroundLockCover';
+import { SidePanelShieldBar } from 'app/components/shield/SidePanelShieldBar';
 import { AppEnvProvider, WindowType } from 'app/env';
 import ErrorBoundary from 'app/ErrorBoundary';
 import { ExternalPageFailedNotice } from 'app/ExternalPageFailedNotice';
@@ -150,7 +151,16 @@ const App: FC<AppProps> = ({ env }) => {
                                 <GuardianRecoveryProvider />
                                 <PendingDepositArrivalWatcher />
                                 <RedPacketClaimPrompt />
-                                <PageRouter />
+                                {env.windowType === WindowType.SidePanel ? (
+                                  <div className="flex h-full min-h-0 flex-col">
+                                    <SidePanelShieldBar />
+                                    <div className="relative min-h-0 flex-1 overflow-hidden">
+                                      <PageRouter />
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <PageRouter />
+                                )}
                               </UpdateNotificationProvider>
                             )}
                           </SeedBackupGate>

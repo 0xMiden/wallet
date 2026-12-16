@@ -6,6 +6,7 @@ import { PrivateDataPermission } from '@miden-sdk/miden-wallet-adapter-base';
 import classNames from 'clsx';
 import { useTranslation } from 'react-i18next';
 
+import { ShieldConfirmStandalone } from 'app/components/shield/ShieldConfirmSheet';
 import ErrorBoundary from 'app/ErrorBoundary';
 import { useApprovalPrompt } from 'app/hooks/useDappApprovalTelemetry';
 import ContentContainer from 'app/layouts/ContentContainer';
@@ -48,6 +49,15 @@ import {
 import { ConfirmPageSelectors } from './ConfirmPage.selectors';
 import { IconName } from './icons/v2';
 
+const ConfirmRouteBody: FC = () => {
+  const loc = useLocation();
+  const shieldConfirmId = useMemo(() => new URLSearchParams(loc.search).get('shieldConfirm'), [loc.search]);
+  if (shieldConfirmId) {
+    return <ShieldConfirmStandalone confirmId={shieldConfirmId} />;
+  }
+  return <ConfirmDAppForm />;
+};
+
 const ConfirmPage: FC = () => {
   const { t } = useTranslation();
   const { ready } = useMidenContext();
@@ -68,7 +78,7 @@ const ConfirmPage: FC = () => {
                 </div>
               }
             >
-              <ConfirmDAppForm />
+              <ConfirmRouteBody />
             </Suspense>
           </ErrorBoundary>
         </ContentContainer>
