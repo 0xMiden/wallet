@@ -9,23 +9,23 @@ export interface IdleShieldBurnerAlert {
   idleMs: number;
 }
 
-function dismissKey(origin: string, epoch: number): string {
-  return `${DISMISS_STORAGE_PREFIX}${origin}:${epoch}`;
+function dismissKey(accountPublicKey: string, origin: string, epoch: number): string {
+  return `${DISMISS_STORAGE_PREFIX}${accountPublicKey.toLowerCase()}:${origin}:${epoch}`;
 }
 
-export function isIdleAlertDismissed(origin: string, epoch: number): boolean {
+export function isIdleAlertDismissed(accountPublicKey: string, origin: string, epoch: number): boolean {
   try {
     if (typeof localStorage === 'undefined') return false;
-    return localStorage.getItem(dismissKey(origin, epoch)) === '1';
+    return localStorage.getItem(dismissKey(accountPublicKey, origin, epoch)) === '1';
   } catch {
     return false;
   }
 }
 
-export function dismissIdleAlert(origin: string, epoch: number): void {
+export function dismissIdleAlert(accountPublicKey: string, origin: string, epoch: number): void {
   try {
     if (typeof localStorage === 'undefined') return;
-    localStorage.setItem(dismissKey(origin, epoch), '1');
+    localStorage.setItem(dismissKey(accountPublicKey, origin, epoch), '1');
   } catch {
     // Non-fatal in private browsing / restricted storage
   }
@@ -44,7 +44,7 @@ export function findIdleShieldBurners(
     if (balanceUsd <= 0.01) continue;
     const idleMs = Math.max(0, nowMs - burner.lastActiveAt);
     if (idleMs < thresholdMs) continue;
-    if (isIdleAlertDismissed(burner.origin, burner.epoch)) continue;
+    if (isIdleAlertDismissed(burner.accountPublicKey, burner.origin, burner.epoch)) continue;
     alerts.push({ burner, balanceUsd, idleMs });
   }
   return alerts.sort((a, b) => b.balanceUsd - a.balanceUsd);

@@ -54,15 +54,24 @@ describe('shield idle-alert', () => {
     expect(alerts.map(a => a.burner.origin)).toEqual(['https://d.org', 'https://a.org']);
   });
 
-  it('respects dismissal per origin and epoch', () => {
+  it('respects dismissal per accountPublicKey, origin, and epoch', () => {
     const now = 1_000_000 + 30 * 3600_000;
     const addr = '0x000000000000000000000000000000000000000a' as const;
-    dismissIdleAlert('https://a.org', 0);
-    expect(isIdleAlertDismissed('https://a.org', 0)).toBe(true);
+    dismissIdleAlert('pk-1', 'https://a.org', 0);
+    expect(isIdleAlertDismissed('pk-1', 'https://a.org', 0)).toBe(true);
+    expect(isIdleAlertDismissed('pk-2', 'https://a.org', 0)).toBe(false);
 
     expect(
       findIdleShieldBurners([burner({ origin: 'https://a.org', address: addr, epoch: 0 })], { [addr]: 10 }, now)
     ).toEqual([]);
+    // Distinct Miden accounts on the same origin and epoch remain alertable.
+    expect(
+      findIdleShieldBurners(
+        [burner({ accountPublicKey: 'pk-2', origin: 'https://a.org', address: addr, epoch: 0 })],
+        { [addr]: 10 },
+        now
+      )
+    ).toHaveLength(1);
     // Next epoch resurfaces alerts cleanly.
     expect(
       findIdleShieldBurners([burner({ origin: 'https://a.org', address: addr, epoch: 1 })], { [addr]: 10 }, now)
