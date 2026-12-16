@@ -1901,7 +1901,7 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
         new Promise<void>(resolve => {
           releasePollerSleep = resolve;
         }),
-      fetchRelayJob: q => {
+      fetchRelayJob: () => {
         fetchCount += 1;
         if (fetchCount === 1) {
           return new Promise(resolve => {
@@ -1952,7 +1952,7 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
       relayStore: delayedStore,
       onJobUpdated: onUpdated2,
       onJobSettled: onSettled2,
-      fetchRelayJob: q => {
+      fetchRelayJob: () => {
         statusFetchCall += 1;
         if (statusFetchCall === 1) {
           return new Promise(resolve => {
