@@ -46,6 +46,7 @@ import {
   type OffscreenSignRequest,
   type OffscreenTelemetryEvent
 } from 'lib/miden/back/offscreen-codec';
+import { isShieldPagePayload, shieldBackRouter } from 'lib/miden/back/shield-router';
 import { store, toFront } from 'lib/miden/back/store';
 import { doSync, resetSyncBackoffForEndpointChange } from 'lib/miden/back/sync-manager';
 import { startTransactionProcessing, swSignCallback } from 'lib/miden/back/transaction-processor';
@@ -103,6 +104,7 @@ let startupHydrated = false;
 let sidebarHomeInvalidation: ((revokePublishers?: boolean) => void) | undefined;
 let sidebarReadCacheClear: (() => void) | undefined;
 let locksPending = 0;
+const wiredSidePanelDisconnectPorts = new WeakSet<Runtime.Port>();
 
 function parseStoredVaultProof(value: unknown): ReturnType<typeof sidebarVaultProof> {
   if (!value || typeof value !== 'object') return null;
@@ -399,6 +401,7 @@ export async function start() {
   });
   void startupHydration.catch(() => undefined);
   // Registered first so no message is missed; it dispatches only once startupHydration settles.
+  shieldBackRouter.setBroadcast(state => intercom.broadcast({ type: WalletMessageType.ShieldTabStateUpdated, state }));
   intercom.onRequest(dispatchWhenHydrated);
   intercom.onNotFound(confirmationRequestNotFound);
   registerOffscreenSignHandler();
@@ -1432,6 +1435,135 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
         type: WalletMessageType.PredictionsSignBurnerEvmOpResponse,
         result: await Actions.predictionsSignBurnerEvmOp(req.accountPublicKey, req.burnerIndex, req.request)
       };
+    case WalletMessageType.ShieldGetOrCreateBurnerRequest:
+      return {
+        type: WalletMessageType.ShieldGetOrCreateBurnerResponse,
+        burner: await Actions.shieldGetOrCreateBurner(req.accountPublicKey, req.origin, req.chainId, req.mode)
+      };
+    case WalletMessageType.ShieldRotateBurnerRequest: {
+      const rotated = await Actions.shieldRotateBurner(req.accountPublicKey, req.origin, req.chainId);
+      await shieldBackRouter.onBurnerRotated(req.accountPublicKey, req.origin, rotated);
+      return {
+        type: WalletMessageType.ShieldRotateBurnerResponse,
+        burner: rotated
+      };
+    }
+    case WalletMessageType.ShieldRetireBurnerRequest: {
+      const retired = await Actions.shieldRetireBurner(req.accountPublicKey, req.origin);
+      await shieldBackRouter.onBurnerRetired(req.accountPublicKey, req.origin);
+      return {
+        type: WalletMessageType.ShieldRetireBurnerResponse,
+        burner: retired
+      };
+    }
+    case WalletMessageType.ShieldListBurnersRequest:
+      return {
+        type: WalletMessageType.ShieldListBurnersResponse,
+        burners: await Actions.shieldListBurners(req.accountPublicKey, req.includeRetired)
+      };
+    case WalletMessageType.ShieldUpdateBurnerRequest: {
+      const burner = await Actions.shieldUpdateBurner(req.accountPublicKey, req.origin, req.patch);
+      await shieldBackRouter.onBurnerUpdated(req.accountPublicKey, req.origin, burner);
+      return {
+        type: WalletMessageType.ShieldUpdateBurnerResponse,
+        burner
+      };
+    }
+    case WalletMessageType.ShieldDerivePreviewRequest:
+      return {
+        type: WalletMessageType.ShieldDerivePreviewResponse,
+        addresses: await Actions.shieldPreviewAddresses(
+          req.accountPublicKey,
+          req.startSiteIndex,
+          req.siteCount,
+          req.epochsPerSite,
+          req.startEpoch
+        )
+      };
+    case WalletMessageType.ShieldSignEvmOpRequest:
+      return {
+        type: WalletMessageType.ShieldSignEvmOpResponse,
+        result: await Actions.shieldSignEvmOp(req.accountPublicKey, req.origin, req.chainId, req.request)
+      };
+    case WalletMessageType.ShieldSignPersonalMessageRequest:
+      return {
+        type: WalletMessageType.ShieldSignPersonalMessageResponse,
+        result: await Actions.shieldSignPersonalMessage(req.accountPublicKey, req.origin, req.message)
+      };
+    case WalletMessageType.ShieldSignTypedDataRequest:
+      return {
+        type: WalletMessageType.ShieldSignTypedDataResponse,
+        result: await Actions.shieldSignTypedData(req.accountPublicKey, req.origin, req.chainId, req.typedData)
+      };
+    case WalletMessageType.ShieldGetTransitRingStatusRequest:
+      return {
+        type: WalletMessageType.ShieldGetTransitRingStatusResponse,
+        status: await Actions.shieldGetTransitRingStatus(req.accountPublicKey)
+      };
+    case WalletMessageType.ShieldEnsureTransitRingRequest:
+      return {
+        type: WalletMessageType.ShieldEnsureTransitRingResponse,
+        status: await Actions.shieldEnsureTransitRing(req.accountPublicKey)
+      };
+    case WalletMessageType.ShieldGetActiveTabStateRequest:
+      await shieldBackRouter.ensureSessionHydrated();
+      return {
+        type: WalletMessageType.ShieldGetActiveTabStateResponse,
+        state: shieldBackRouter.getActiveTabState()
+      };
+    case WalletMessageType.ShieldSetSidePanelOpenRequest: {
+      if (_port && typeof intercom.onDisconnect === 'function' && !wiredSidePanelDisconnectPorts.has(_port)) {
+        wiredSidePanelDisconnectPorts.add(_port);
+        intercom.onDisconnect(_port, () => {
+          shieldBackRouter.setSidePanelOpen(false, _port);
+        });
+      }
+      shieldBackRouter.setSidePanelOpen(req.open, _port);
+      return {
+        type: WalletMessageType.ShieldSetSidePanelOpenResponse
+      };
+    }
+    case WalletMessageType.ShieldResolveConfirmRequest:
+      return {
+        type: WalletMessageType.ShieldResolveConfirmResponse,
+        resolved: shieldBackRouter.resolveConfirm(req.confirmId, req.approved, req.clampedCalls)
+      };
+    case WalletMessageType.ShieldGetPendingConfirmRequest:
+      return {
+        type: WalletMessageType.ShieldGetPendingConfirmResponse,
+        confirm: shieldBackRouter.getPendingConfirm(req.confirmId)
+      };
+    case WalletMessageType.ShieldConnectTabRequest:
+      return {
+        type: WalletMessageType.ShieldConnectTabResponse,
+        state: await shieldBackRouter.connectTabFromPanel(req.accountPublicKey, req.origin, req.chainId, req.mode)
+      };
+    case WalletMessageType.ShieldDisconnectTabRequest:
+      return {
+        type: WalletMessageType.ShieldDisconnectTabResponse,
+        state: await shieldBackRouter.disconnectTabFromPanel(req.origin)
+      };
+    case WalletMessageType.ShieldSwitchChainRequest:
+      return {
+        type: WalletMessageType.ShieldSwitchChainResponse,
+        state: await shieldBackRouter.switchChainFromPanel(req.accountPublicKey, req.origin, req.chainId)
+      };
+    case WalletMessageType.ShieldSetModeRequest:
+      return {
+        type: WalletMessageType.ShieldSetModeResponse,
+        state: await shieldBackRouter.setModeFromPanel(req.accountPublicKey, req.origin, req.mode)
+      };
+    case WalletMessageType.ShieldSubmitInternalBatchRequest:
+      return {
+        type: WalletMessageType.ShieldSubmitInternalBatchResponse,
+        ...(await shieldBackRouter.submitInternalBatch(
+          req.accountPublicKey,
+          req.origin,
+          req.chainId,
+          req.calls,
+          req.target
+        ))
+      };
     case WalletMessageType.PersistNewHotKeyRequest:
       await Actions.persistNewHotKey(req.newHotPubKey, req.newHotCiphertext);
       return {
@@ -1583,6 +1715,50 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
       };
     case MidenMessageType.PageRequest:
       const dAppEnabled = await Actions.isDAppEnabled();
+      if (isShieldPagePayload(req.payload)) {
+        if (!dAppEnabled) {
+          return {
+            type: MidenMessageType.PageResponse,
+            payload: { error: { code: 4100, message: 'dApp connections are disabled in settings' } }
+          };
+        }
+        const senderUrl = _port?.sender?.url ?? (_port?.sender as { origin?: string } | undefined)?.origin;
+        if (!senderUrl) {
+          return {
+            type: MidenMessageType.PageResponse,
+            payload: { error: { code: 4100, message: 'Missing sender origin' } }
+          };
+        }
+        let senderOrigin: string;
+        try {
+          const parsedSenderOrigin = new URL(senderUrl).origin.toLowerCase();
+          if (req.origin && new URL(req.origin).origin.toLowerCase() !== parsedSenderOrigin) {
+            return {
+              type: MidenMessageType.PageResponse,
+              payload: { error: { code: 4100, message: 'Sender origin mismatch' } }
+            };
+          }
+          senderOrigin = parsedSenderOrigin;
+        } catch {
+          return {
+            type: MidenMessageType.PageResponse,
+            payload: { error: { code: 4100, message: 'Invalid sender origin' } }
+          };
+        }
+        try {
+          const resPayload = await shieldBackRouter.handlePageRequest(senderOrigin, req.payload, _port);
+          return {
+            type: MidenMessageType.PageResponse,
+            payload: resPayload ?? null
+          };
+        } catch (err) {
+          const message = err instanceof Error ? err.message : 'Burner Shield request failed';
+          return {
+            type: MidenMessageType.PageResponse,
+            payload: { error: { code: 4900, message } }
+          };
+        }
+      }
       if (dAppEnabled) {
         if (req.payload === 'PING') {
           return {

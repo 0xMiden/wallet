@@ -2,6 +2,7 @@
 
 ## 1.19.6 (TBD)
 
+- [FEAT][all] Add Burner Shield background router, page/WebView bridge providers, extension badge arbiter, and frontend tab hooks (#2658).
 - [FEAT][all] Add Burner Shield execution engine: vault burner management, EIP-1193 provider, ERC-7821 multicall, bridged funding, sweep, idle alerts, and recovery scanner (#2658).
 - [FEAT][all] Add Burner Shield key derivation, IndexedDB v5.2 stores, shared bridge/tab types, and explore/badge schema support (#2658).
 - [FEAT][all] Add Burner Shield Calibur EIP-7702 relay client, simulation trace parser, and $0.50 fee-cap gas quoting (#2658).

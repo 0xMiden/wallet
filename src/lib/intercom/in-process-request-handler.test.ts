@@ -5,6 +5,7 @@
  * store wrapper then dereferences (the exact drift this module exists to end).
  */
 
+import { shieldBackRouter } from 'lib/miden/back/shield-router';
 import type { ClaimPacketSecretBundle } from 'lib/miden/claim-links/types';
 import {
   type BackupDeleteProfileRequest,
@@ -93,6 +94,39 @@ const mockPredictionsSignUserAction = jest.fn(async () => ({
   burnerAddress: '0x3333333333333333333333333333333333333333'
 }));
 const mockPredictionsSignBurnerEvmOp = jest.fn(async () => RELAY_RESULT);
+const mockShieldBurner = {
+  origin: 'https://app.uniswap.org',
+  accountPublicKey: 'pk1',
+  siteIndex: 0,
+  epoch: 0,
+  retry: 0,
+  address: '0x1111111111111111111111111111111111111111',
+  mode: 'sticky',
+  chainId: 8453,
+  dirtyApprovals: false,
+  activeApprovals: [],
+  createdAt: 1,
+  lastActiveAt: 1
+};
+const mockShieldGetOrCreateBurner = jest.fn(async () => mockShieldBurner);
+const mockShieldRotateBurner = jest.fn(async () => ({ ...mockShieldBurner, epoch: 1 }));
+const mockShieldRetireBurner = jest.fn(async () => ({ ...mockShieldBurner, retiredAt: 2 }));
+const mockShieldListBurners = jest.fn(async () => [mockShieldBurner]);
+const mockShieldUpdateBurner = jest.fn(async () => mockShieldBurner);
+const mockShieldPreviewAddresses = jest.fn(async () => []);
+const mockShieldSignEvmOp = jest.fn(async () => RELAY_RESULT);
+const mockShieldSignPersonalMessage = jest.fn(async () => ({
+  signature: '0x04',
+  erc1271Signature: '0x04',
+  address: mockShieldBurner.address
+}));
+const mockShieldSignTypedData = jest.fn(async () => ({
+  signature: '0x05',
+  erc1271Signature: '0x05',
+  address: mockShieldBurner.address
+}));
+const mockShieldGetTransitRingStatus = jest.fn(async () => ({ enabled: true, accounts: [] }));
+const mockShieldEnsureTransitRing = jest.fn(async () => ({ enabled: true, accounts: [] }));
 
 const mockRetryDeadletteredNotes = jest.fn(async () => ({ requeued: 3 }));
 const mockExportAccountFile = jest.fn(async (_accountPublicKey: string, _password?: string) => 'BAUG');
@@ -178,6 +212,21 @@ jest.mock('lib/miden/back/actions', () => ({
     (mockPredictionsSignUserAction as (...a: unknown[]) => unknown)(...args),
   predictionsSignBurnerEvmOp: (...args: unknown[]) =>
     (mockPredictionsSignBurnerEvmOp as (...a: unknown[]) => unknown)(...args),
+  shieldGetOrCreateBurner: (...args: unknown[]) =>
+    (mockShieldGetOrCreateBurner as (...a: unknown[]) => unknown)(...args),
+  shieldRotateBurner: (...args: unknown[]) => (mockShieldRotateBurner as (...a: unknown[]) => unknown)(...args),
+  shieldRetireBurner: (...args: unknown[]) => (mockShieldRetireBurner as (...a: unknown[]) => unknown)(...args),
+  shieldListBurners: (...args: unknown[]) => (mockShieldListBurners as (...a: unknown[]) => unknown)(...args),
+  shieldUpdateBurner: (...args: unknown[]) => (mockShieldUpdateBurner as (...a: unknown[]) => unknown)(...args),
+  shieldPreviewAddresses: (...args: unknown[]) => (mockShieldPreviewAddresses as (...a: unknown[]) => unknown)(...args),
+  shieldSignEvmOp: (...args: unknown[]) => (mockShieldSignEvmOp as (...a: unknown[]) => unknown)(...args),
+  shieldSignPersonalMessage: (...args: unknown[]) =>
+    (mockShieldSignPersonalMessage as (...a: unknown[]) => unknown)(...args),
+  shieldSignTypedData: (...args: unknown[]) => (mockShieldSignTypedData as (...a: unknown[]) => unknown)(...args),
+  shieldGetTransitRingStatus: (...args: unknown[]) =>
+    (mockShieldGetTransitRingStatus as (...a: unknown[]) => unknown)(...args),
+  shieldEnsureTransitRing: (...args: unknown[]) =>
+    (mockShieldEnsureTransitRing as (...a: unknown[]) => unknown)(...args),
   getAlertsPublicKey: () => Promise.resolve('02alerts_pub_hex'),
   signAlertsLogin: (message: string) => Promise.resolve(`sig:${message}`),
   getAlertsE2eePublicKey: () => Promise.resolve('e2ee_pub_b64'),
@@ -534,6 +583,141 @@ describe('processInProcessRequest', () => {
       nonce: 0
     });
 
+    expect(
+      await processInProcessRequest(
+        {
+          type: WalletMessageType.ShieldGetOrCreateBurnerRequest,
+          accountPublicKey: 'pk1',
+          origin: 'https://app.uniswap.org',
+          chainId: 8453
+        } as WalletRequest,
+        'test-adapter'
+      )
+    ).toEqual({ type: WalletMessageType.ShieldGetOrCreateBurnerResponse, burner: mockShieldBurner });
+
+    expect(
+      await processInProcessRequest(
+        {
+          type: WalletMessageType.ShieldRotateBurnerRequest,
+          accountPublicKey: 'pk1',
+          origin: 'https://app.uniswap.org',
+          chainId: 8453
+        } as WalletRequest,
+        'test-adapter'
+      )
+    ).toMatchObject({ type: WalletMessageType.ShieldRotateBurnerResponse });
+
+    expect(
+      await processInProcessRequest(
+        {
+          type: WalletMessageType.ShieldRetireBurnerRequest,
+          accountPublicKey: 'pk1',
+          origin: 'https://app.uniswap.org'
+        } as WalletRequest,
+        'test-adapter'
+      )
+    ).toMatchObject({ type: WalletMessageType.ShieldRetireBurnerResponse });
+
+    expect(
+      await processInProcessRequest(
+        {
+          type: WalletMessageType.ShieldListBurnersRequest,
+          accountPublicKey: 'pk1',
+          includeRetired: true
+        } as WalletRequest,
+        'test-adapter'
+      )
+    ).toEqual({ type: WalletMessageType.ShieldListBurnersResponse, burners: [mockShieldBurner] });
+
+    expect(
+      await processInProcessRequest(
+        {
+          type: WalletMessageType.ShieldUpdateBurnerRequest,
+          accountPublicKey: 'pk1',
+          origin: 'https://app.uniswap.org',
+          patch: { dirtyApprovals: true }
+        } as WalletRequest,
+        'test-adapter'
+      )
+    ).toEqual({ type: WalletMessageType.ShieldUpdateBurnerResponse, burner: mockShieldBurner });
+
+    expect(
+      await processInProcessRequest(
+        {
+          type: WalletMessageType.ShieldDerivePreviewRequest,
+          accountPublicKey: 'pk1',
+          startSiteIndex: 0,
+          siteCount: 1,
+          epochsPerSite: 1
+        } as WalletRequest,
+        'test-adapter'
+      )
+    ).toEqual({ type: WalletMessageType.ShieldDerivePreviewResponse, addresses: [] });
+
+    expect(
+      await processInProcessRequest(
+        {
+          type: WalletMessageType.ShieldSignEvmOpRequest,
+          accountPublicKey: 'pk1',
+          origin: 'https://app.uniswap.org',
+          chainId: 8453,
+          request: { op: 'authorization', chainId: 8453, nonce: 0 }
+        } as WalletRequest,
+        'test-adapter'
+      )
+    ).toEqual({ type: WalletMessageType.ShieldSignEvmOpResponse, result: RELAY_RESULT });
+
+    expect(
+      await processInProcessRequest(
+        {
+          type: WalletMessageType.ShieldSignPersonalMessageRequest,
+          accountPublicKey: 'pk1',
+          origin: 'https://app.uniswap.org',
+          message: 'hello'
+        } as WalletRequest,
+        'test-adapter'
+      )
+    ).toMatchObject({ type: WalletMessageType.ShieldSignPersonalMessageResponse });
+
+    expect(
+      await processInProcessRequest(
+        {
+          type: WalletMessageType.ShieldSignTypedDataRequest,
+          accountPublicKey: 'pk1',
+          origin: 'https://app.uniswap.org',
+          chainId: 8453,
+          typedData: {}
+        } as WalletRequest,
+        'test-adapter'
+      )
+    ).toMatchObject({ type: WalletMessageType.ShieldSignTypedDataResponse });
+
+    expect(
+      await processInProcessRequest(
+        {
+          type: WalletMessageType.ShieldGetTransitRingStatusRequest,
+          accountPublicKey: 'pk1'
+        } as WalletRequest,
+        'test-adapter'
+      )
+    ).toEqual({
+      type: WalletMessageType.ShieldGetTransitRingStatusResponse,
+      status: { enabled: true, accounts: [] }
+    });
+
+    expect(
+      await processInProcessRequest(
+        {
+          type: WalletMessageType.ShieldEnsureTransitRingRequest,
+          accountPublicKey: 'pk1'
+        } as WalletRequest,
+        'test-adapter'
+      )
+    ).toEqual({
+      type: WalletMessageType.ShieldEnsureTransitRingResponse,
+      status: { enabled: true, accounts: [] }
+    });
+
     const platformCredential = { credentialId: 'AQIDBA', prfSecret: 'E'.repeat(42) + 'A' };
     await expect(
       processInProcessRequest(
@@ -749,5 +933,169 @@ describe('processInProcessRequest', () => {
       'DesktopIntercomAdapter'
     );
     expect(heightRes).toEqual({ type: WalletMessageType.GetClaimPacketSyncHeightResponse, syncHeight: 420 });
+  });
+
+  it('syncs shieldBackRouter on rotate/retire and forwards target in ShieldSubmitInternalBatchRequest', async () => {
+    const rotSpy = jest.spyOn(shieldBackRouter, 'onBurnerRotated').mockImplementation(() => undefined);
+    const retSpy = jest.spyOn(shieldBackRouter, 'onBurnerRetired').mockImplementation(() => undefined);
+    const batchSpy = jest
+      .spyOn(shieldBackRouter, 'submitInternalBatch')
+      .mockResolvedValue({ jobId: `0x${'11'.repeat(32)}`, txHash: `0x${'22'.repeat(32)}` });
+
+    try {
+      await processInProcessRequest(
+        {
+          type: WalletMessageType.ShieldRotateBurnerRequest,
+          accountPublicKey: 'pk1',
+          origin: 'https://app.uniswap.org',
+          chainId: 8453
+        } as WalletRequest,
+        'MobileIntercomAdapter'
+      );
+      expect(rotSpy).toHaveBeenCalledWith('pk1', 'https://app.uniswap.org', expect.objectContaining({ epoch: 1 }));
+
+      await processInProcessRequest(
+        {
+          type: WalletMessageType.ShieldRetireBurnerRequest,
+          accountPublicKey: 'pk1',
+          origin: 'https://app.uniswap.org'
+        } as WalletRequest,
+        'MobileIntercomAdapter'
+      );
+      expect(retSpy).toHaveBeenCalledWith('pk1', 'https://app.uniswap.org');
+
+      const calls = [
+        { to: '0x2222222222222222222222222222222222222222' as const, value: '0', data: '0x1234' as const }
+      ];
+      const batchRes = await processInProcessRequest(
+        {
+          type: WalletMessageType.ShieldSubmitInternalBatchRequest,
+          accountPublicKey: 'pk1',
+          origin: 'recovered://site-2',
+          chainId: 8453,
+          calls,
+          target: { siteIndex: 2, epoch: 1 }
+        } as WalletRequest,
+        'MobileIntercomAdapter'
+      );
+      expect(batchSpy).toHaveBeenCalledWith('pk1', 'recovered://site-2', 8453, calls, { siteIndex: 2, epoch: 1 });
+      expect(batchRes).toEqual({
+        type: WalletMessageType.ShieldSubmitInternalBatchResponse,
+        jobId: `0x${'11'.repeat(32)}`,
+        txHash: `0x${'22'.repeat(32)}`
+      });
+    } finally {
+      rotSpy.mockRestore();
+      retSpy.mockRestore();
+      batchSpy.mockRestore();
+    }
+  });
+
+  it('awaits cold session hydration and async burner lifecycle hooks before replying', async () => {
+    const order: string[] = [];
+    let releaseHydrate!: () => void;
+    let releaseRotate!: () => void;
+    let releaseRetire!: () => void;
+    let releaseUpdate!: () => void;
+    const hydrateSpy = jest.spyOn(shieldBackRouter, 'ensureSessionHydrated').mockImplementation(
+      () =>
+        new Promise<void>(r => {
+          releaseHydrate = () => {
+            order.push('hydrated');
+            r();
+          };
+        })
+    );
+    const rotSpy = jest.spyOn(shieldBackRouter, 'onBurnerRotated').mockImplementation(
+      () =>
+        new Promise<void>(r => {
+          releaseRotate = () => {
+            order.push('rotated');
+            r();
+          };
+        })
+    );
+    const retSpy = jest.spyOn(shieldBackRouter, 'onBurnerRetired').mockImplementation(
+      () =>
+        new Promise<void>(r => {
+          releaseRetire = () => {
+            order.push('retired');
+            r();
+          };
+        })
+    );
+    const updSpy = jest.spyOn(shieldBackRouter, 'onBurnerUpdated').mockImplementation(
+      () =>
+        new Promise<void>(r => {
+          releaseUpdate = () => {
+            order.push('updated');
+            r();
+          };
+        })
+    );
+
+    try {
+      const pState = processInProcessRequest(
+        { type: WalletMessageType.ShieldGetActiveTabStateRequest } as WalletRequest,
+        'MobileIntercomAdapter'
+      ).then(() => order.push('reply:state'));
+      await new Promise(r => setTimeout(r, 0));
+      expect(order).toEqual([]);
+      releaseHydrate();
+      await pState;
+      expect(order).toEqual(['hydrated', 'reply:state']);
+
+      order.length = 0;
+      const pRot = processInProcessRequest(
+        {
+          type: WalletMessageType.ShieldRotateBurnerRequest,
+          accountPublicKey: 'pk1',
+          origin: 'https://app.uniswap.org',
+          chainId: 8453
+        } as WalletRequest,
+        'MobileIntercomAdapter'
+      ).then(() => order.push('reply:rot'));
+      await new Promise(r => setTimeout(r, 0));
+      expect(order).toEqual([]);
+      releaseRotate();
+      await pRot;
+      expect(order).toEqual(['rotated', 'reply:rot']);
+
+      order.length = 0;
+      const pRet = processInProcessRequest(
+        {
+          type: WalletMessageType.ShieldRetireBurnerRequest,
+          accountPublicKey: 'pk1',
+          origin: 'https://app.uniswap.org'
+        } as WalletRequest,
+        'MobileIntercomAdapter'
+      ).then(() => order.push('reply:ret'));
+      await new Promise(r => setTimeout(r, 0));
+      expect(order).toEqual([]);
+      releaseRetire();
+      await pRet;
+      expect(order).toEqual(['retired', 'reply:ret']);
+
+      order.length = 0;
+      const pUpd = processInProcessRequest(
+        {
+          type: WalletMessageType.ShieldUpdateBurnerRequest,
+          accountPublicKey: 'pk1',
+          origin: 'https://app.uniswap.org',
+          patch: { dirtyApprovals: true }
+        } as WalletRequest,
+        'MobileIntercomAdapter'
+      ).then(() => order.push('reply:upd'));
+      await new Promise(r => setTimeout(r, 0));
+      expect(order).toEqual([]);
+      releaseUpdate();
+      await pUpd;
+      expect(order).toEqual(['updated', 'reply:upd']);
+    } finally {
+      hydrateSpy.mockRestore();
+      rotSpy.mockRestore();
+      retSpy.mockRestore();
+      updSpy.mockRestore();
+    }
   });
 });

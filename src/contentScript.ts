@@ -4,6 +4,7 @@ import { MidenPageMessageType, MidenPageMessage } from 'lib/adapter/types';
 import { IntercomClient } from 'lib/intercom/client';
 import { serializeErrorForPage } from 'lib/intercom/helpers';
 import { MidenMessageType, MidenResponse } from 'lib/miden/types';
+import { isShieldPagePayload, isShieldPageRpcPayload } from 'lib/shield/bridge-types';
 
 enum BeaconMessageTarget {
   Page = 'toPage',
@@ -73,6 +74,21 @@ window.addEventListener(
 function midenRequest(evt: MessageEvent) {
   const { payload, reqId } = evt.data;
 
+  const isRawShield =
+    typeof payload === 'object' && payload !== null && '__shield' in payload && payload.__shield === true;
+  const isShieldRequest = isShieldPagePayload(payload) || isRawShield;
+  if (isShieldRequest && !isShieldPageRpcPayload(payload)) {
+    send(
+      {
+        type: MidenPageMessageType.ErrorResponse,
+        payload: serializeErrorForPage(new Error('Unsupported Shield page payload')),
+        reqId
+      },
+      evt.origin
+    );
+    return;
+  }
+
   getIntercom()
     .request({
       type: MidenMessageType.PageRequest,
@@ -85,6 +101,15 @@ function midenRequest(evt: MessageEvent) {
           {
             type: MidenPageMessageType.Response,
             payload: res.payload,
+            reqId
+          },
+          evt.origin
+        );
+      } else if (isShieldRequest) {
+        send(
+          {
+            type: MidenPageMessageType.ErrorResponse,
+            payload: serializeErrorForPage(new Error('Unexpected Shield background response')),
             reqId
           },
           evt.origin
@@ -104,7 +129,7 @@ function midenRequest(evt: MessageEvent) {
 }
 
 function send(msg: MidenPageMessage | BeaconPageMessage, targetOrigin: string) {
-  if (!targetOrigin || targetOrigin === '*') return;
+  if (!targetOrigin || targetOrigin === '*' || targetOrigin === 'null') return;
   window.postMessage(msg, targetOrigin);
 }
 
@@ -114,4 +139,71 @@ function getIntercom() {
     intercom = new IntercomClient();
   }
   return intercom;
+}
+
+function readTopFrameTabMetadata() {
+  let favicon: string | undefined;
+  try {
+    const iconEl = document.querySelector?.('link[rel~="icon"]') as HTMLLinkElement | null;
+    if (iconEl?.href) favicon = iconEl.href;
+  } catch {
+    // Ignore DOM query issues before document_start hydration
+  }
+  return {
+    __shield: true as const,
+    kind: 'tab-active' as const,
+    title: typeof document !== 'undefined' ? document.title || undefined : undefined,
+    favicon,
+    visibilityState: typeof document !== 'undefined' ? document.visibilityState : undefined
+  };
+}
+
+function notifyShieldTabActive() {
+  try {
+    if (typeof window === 'undefined' || window !== window.top) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    const origin = window.location?.origin;
+    if (!origin || origin === 'null') return;
+    void getIntercom()
+      .request({
+        type: MidenMessageType.PageRequest,
+        origin,
+        payload: readTopFrameTabMetadata()
+      })
+      .catch(() => {});
+  } catch {
+    // Ignore during SW wakeup
+  }
+}
+
+try {
+  if (typeof window !== 'undefined' && window === window.top) {
+    if (typeof document !== 'undefined') {
+      document.addEventListener?.('DOMContentLoaded', notifyShieldTabActive, { once: true });
+      document.addEventListener?.('visibilitychange', () => {
+        if (document.visibilityState === 'visible') notifyShieldTabActive();
+      });
+    }
+    window.addEventListener?.('pageshow', notifyShieldTabActive);
+    window.addEventListener?.('popstate', notifyShieldTabActive);
+    window.addEventListener?.('focus', notifyShieldTabActive);
+  }
+} catch {
+  // Non-fatal in non-browser unit harnesses
+}
+
+try {
+  browser.runtime?.onMessage?.addListener?.((message: unknown) => {
+    if (typeof window === 'undefined' || window !== window.top) return;
+    if (!message || typeof message !== 'object') return;
+    const msg = message as Record<string, unknown>;
+    if (msg.__shieldEvent === true && typeof msg.event === 'string' && Array.isArray(msg.args)) {
+      const origin = window.location?.origin ?? '';
+      if (origin && origin !== 'null') {
+        window.postMessage({ type: 'MIDEN_SHIELD_EVENT', event: msg.event, args: msg.args }, origin);
+      }
+    }
+  });
+} catch {
+  // Ignore when runtime.onMessage is mocked out in isolated unit tests
 }

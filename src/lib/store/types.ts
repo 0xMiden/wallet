@@ -5,7 +5,7 @@ import type { NoteFlow } from 'app/confirm/note-flow';
 import type { AuthPurpose } from 'lib/auth/auth-purpose';
 import type { StrictAuthenticationProtectors } from 'lib/auth/strict-action-authentication';
 import { ExchangeRateRecord, FiatCurrencyOption } from 'lib/fiat-currency';
-import type { IConsumedAssetTotal } from 'lib/miden/db/types';
+import type { IConsumedAssetTotal, IShieldBurner, ShieldBurnerMode } from 'lib/miden/db/types';
 import { TokenBalanceData } from 'lib/miden/front/balance';
 import { AssetMetadata } from 'lib/miden/metadata';
 import type { TokenMetadataOverride, TokenMetadataOverrides } from 'lib/miden/metadata/overrides';
@@ -41,12 +41,16 @@ import {
   RelaySignRequest,
   RelaySignResult,
   SeedPhraseStatus,
+  ShieldBurnerPatch,
+  ShieldSignedMessageResult,
+  ShieldTransitRingStatus,
   UsdcxBurnFeeEstimate,
   WalletAccount,
   WalletBackupMaterial,
   WalletSettings,
   WalletStatus
 } from 'lib/shared/types';
+import type { ShieldPendingConfirmView, ShieldTabStateSnapshot } from 'lib/shield/bridge-types';
 import { WalletType } from 'screens/onboarding/types';
 
 /**
@@ -310,6 +314,66 @@ export interface WalletActions {
     burnerIndex: number,
     request: RelaySignRequest
   ) => Promise<RelaySignResult>;
+  shieldGetOrCreateBurner: (
+    accountPublicKey: string,
+    origin: string,
+    chainId: number,
+    mode?: ShieldBurnerMode
+  ) => Promise<IShieldBurner>;
+  shieldRotateBurner: (accountPublicKey: string, origin: string, chainId: number) => Promise<IShieldBurner>;
+  shieldRetireBurner: (accountPublicKey: string, origin: string) => Promise<IShieldBurner>;
+  shieldListBurners: (accountPublicKey: string, includeRetired?: boolean) => Promise<IShieldBurner[]>;
+  shieldUpdateBurner: (accountPublicKey: string, origin: string, patch: ShieldBurnerPatch) => Promise<IShieldBurner>;
+  shieldPreviewAddresses: (
+    accountPublicKey: string,
+    startSiteIndex: number,
+    siteCount: number,
+    epochsPerSite: number,
+    startEpoch?: number
+  ) => Promise<Array<{ siteIndex: number; epoch: number; address: `0x${string}` }>>;
+  shieldSignEvmOp: (
+    accountPublicKey: string,
+    origin: string,
+    chainId: number,
+    request: RelaySignRequest
+  ) => Promise<RelaySignResult>;
+  shieldSignPersonalMessage: (
+    accountPublicKey: string,
+    origin: string,
+    message: string
+  ) => Promise<ShieldSignedMessageResult>;
+  shieldSignTypedData: (
+    accountPublicKey: string,
+    origin: string,
+    chainId: number,
+    typedData: unknown
+  ) => Promise<ShieldSignedMessageResult>;
+  shieldGetTransitRingStatus: (accountPublicKey: string) => Promise<ShieldTransitRingStatus>;
+  shieldEnsureTransitRing: (accountPublicKey: string) => Promise<ShieldTransitRingStatus>;
+  shieldGetActiveTabState: () => Promise<ShieldTabStateSnapshot>;
+  shieldSetSidePanelOpen: (open: boolean) => Promise<void>;
+  shieldResolveConfirm: (
+    confirmId: string,
+    approved: boolean,
+    clampedCalls?: Array<{ to: `0x${string}`; value: string; data: `0x${string}` }>
+  ) => Promise<boolean>;
+  shieldGetPendingConfirm: (confirmId: string) => Promise<ShieldPendingConfirmView | null>;
+  shieldConnectTab: (
+    accountPublicKey: string,
+    origin: string,
+    chainId?: number,
+    mode?: ShieldBurnerMode
+  ) => Promise<ShieldTabStateSnapshot>;
+  shieldDisconnectTab: (origin: string) => Promise<ShieldTabStateSnapshot>;
+  shieldSwitchChain: (accountPublicKey: string, origin: string, chainId: number) => Promise<ShieldTabStateSnapshot>;
+  shieldSetMode: (accountPublicKey: string, origin: string, mode: ShieldBurnerMode) => Promise<ShieldTabStateSnapshot>;
+  shieldSubmitInternalBatch: (
+    accountPublicKey: string,
+    origin: string,
+    chainId: number,
+    calls: Array<{ to: `0x${string}`; value: string; data: `0x${string}` }>,
+    target?: { siteIndex: number; epoch: number }
+  ) => Promise<{ jobId: `0x${string}`; txHash: `0x${string}` }>;
   persistNewHotKey: (newHotPubKey: string, newHotCiphertext: string) => Promise<void>;
   swapHotKey: (accountPublicKey: string, newHotPubKey: string, expectedHotPubKey?: string | null) => Promise<void>;
   /** Installs the everyday key from a saved key pair on a recovered account that has none. */

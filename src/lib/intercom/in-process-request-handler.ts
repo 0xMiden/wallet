@@ -1,4 +1,5 @@
 import * as Actions from 'lib/miden/back/actions';
+import { shieldBackRouter } from 'lib/miden/back/shield-router';
 import { startTransactionProcessing } from 'lib/miden/back/transaction-processor';
 import { MidenMessageType } from 'lib/miden/types';
 import { WalletMessageType, WalletRequest, WalletResponse } from 'lib/shared/types';
@@ -377,6 +378,148 @@ export async function processInProcessRequest(req: WalletRequest, label: string)
       return {
         type: WalletMessageType.PredictionsSignBurnerEvmOpResponse,
         result: await Actions.predictionsSignBurnerEvmOp(req.accountPublicKey, req.burnerIndex, req.request)
+      };
+
+    case WalletMessageType.ShieldGetOrCreateBurnerRequest:
+      return {
+        type: WalletMessageType.ShieldGetOrCreateBurnerResponse,
+        burner: await Actions.shieldGetOrCreateBurner(req.accountPublicKey, req.origin, req.chainId, req.mode)
+      };
+
+    case WalletMessageType.ShieldRotateBurnerRequest: {
+      const burner = await Actions.shieldRotateBurner(req.accountPublicKey, req.origin, req.chainId);
+      await shieldBackRouter.onBurnerRotated(req.accountPublicKey, req.origin, burner);
+      return {
+        type: WalletMessageType.ShieldRotateBurnerResponse,
+        burner
+      };
+    }
+
+    case WalletMessageType.ShieldRetireBurnerRequest: {
+      const burner = await Actions.shieldRetireBurner(req.accountPublicKey, req.origin);
+      await shieldBackRouter.onBurnerRetired(req.accountPublicKey, req.origin);
+      return {
+        type: WalletMessageType.ShieldRetireBurnerResponse,
+        burner
+      };
+    }
+
+    case WalletMessageType.ShieldListBurnersRequest:
+      return {
+        type: WalletMessageType.ShieldListBurnersResponse,
+        burners: await Actions.shieldListBurners(req.accountPublicKey, req.includeRetired)
+      };
+
+    case WalletMessageType.ShieldUpdateBurnerRequest: {
+      const burner = await Actions.shieldUpdateBurner(req.accountPublicKey, req.origin, req.patch);
+      await shieldBackRouter.onBurnerUpdated(req.accountPublicKey, req.origin, burner);
+      return {
+        type: WalletMessageType.ShieldUpdateBurnerResponse,
+        burner
+      };
+    }
+
+    case WalletMessageType.ShieldDerivePreviewRequest:
+      return {
+        type: WalletMessageType.ShieldDerivePreviewResponse,
+        addresses: await Actions.shieldPreviewAddresses(
+          req.accountPublicKey,
+          req.startSiteIndex,
+          req.siteCount,
+          req.epochsPerSite,
+          req.startEpoch
+        )
+      };
+
+    case WalletMessageType.ShieldSignEvmOpRequest:
+      return {
+        type: WalletMessageType.ShieldSignEvmOpResponse,
+        result: await Actions.shieldSignEvmOp(req.accountPublicKey, req.origin, req.chainId, req.request)
+      };
+
+    case WalletMessageType.ShieldSignPersonalMessageRequest:
+      return {
+        type: WalletMessageType.ShieldSignPersonalMessageResponse,
+        result: await Actions.shieldSignPersonalMessage(req.accountPublicKey, req.origin, req.message)
+      };
+
+    case WalletMessageType.ShieldSignTypedDataRequest:
+      return {
+        type: WalletMessageType.ShieldSignTypedDataResponse,
+        result: await Actions.shieldSignTypedData(req.accountPublicKey, req.origin, req.chainId, req.typedData)
+      };
+
+    case WalletMessageType.ShieldGetTransitRingStatusRequest:
+      return {
+        type: WalletMessageType.ShieldGetTransitRingStatusResponse,
+        status: await Actions.shieldGetTransitRingStatus(req.accountPublicKey)
+      };
+
+    case WalletMessageType.ShieldEnsureTransitRingRequest:
+      return {
+        type: WalletMessageType.ShieldEnsureTransitRingResponse,
+        status: await Actions.shieldEnsureTransitRing(req.accountPublicKey)
+      };
+
+    case WalletMessageType.ShieldGetActiveTabStateRequest:
+      await shieldBackRouter.ensureSessionHydrated();
+      return {
+        type: WalletMessageType.ShieldGetActiveTabStateResponse,
+        state: shieldBackRouter.getActiveTabState()
+      };
+
+    case WalletMessageType.ShieldSetSidePanelOpenRequest:
+      shieldBackRouter.setSidePanelOpen(req.open);
+      return {
+        type: WalletMessageType.ShieldSetSidePanelOpenResponse
+      };
+
+    case WalletMessageType.ShieldResolveConfirmRequest:
+      return {
+        type: WalletMessageType.ShieldResolveConfirmResponse,
+        resolved: shieldBackRouter.resolveConfirm(req.confirmId, req.approved, req.clampedCalls)
+      };
+
+    case WalletMessageType.ShieldGetPendingConfirmRequest:
+      return {
+        type: WalletMessageType.ShieldGetPendingConfirmResponse,
+        confirm: shieldBackRouter.getPendingConfirm(req.confirmId)
+      };
+
+    case WalletMessageType.ShieldConnectTabRequest:
+      return {
+        type: WalletMessageType.ShieldConnectTabResponse,
+        state: await shieldBackRouter.connectTabFromPanel(req.accountPublicKey, req.origin, req.chainId, req.mode)
+      };
+
+    case WalletMessageType.ShieldDisconnectTabRequest:
+      return {
+        type: WalletMessageType.ShieldDisconnectTabResponse,
+        state: await shieldBackRouter.disconnectTabFromPanel(req.origin)
+      };
+
+    case WalletMessageType.ShieldSwitchChainRequest:
+      return {
+        type: WalletMessageType.ShieldSwitchChainResponse,
+        state: await shieldBackRouter.switchChainFromPanel(req.accountPublicKey, req.origin, req.chainId)
+      };
+
+    case WalletMessageType.ShieldSetModeRequest:
+      return {
+        type: WalletMessageType.ShieldSetModeResponse,
+        state: await shieldBackRouter.setModeFromPanel(req.accountPublicKey, req.origin, req.mode)
+      };
+
+    case WalletMessageType.ShieldSubmitInternalBatchRequest:
+      return {
+        type: WalletMessageType.ShieldSubmitInternalBatchResponse,
+        ...(await shieldBackRouter.submitInternalBatch(
+          req.accountPublicKey,
+          req.origin,
+          req.chainId,
+          req.calls,
+          req.target
+        ))
       };
 
     case WalletMessageType.PersistNewHotKeyRequest: {
