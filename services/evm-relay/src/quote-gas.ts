@@ -34,6 +34,7 @@ import type { QuoteCall, QuoteState, RelayAuthorization } from './chain';
 import type { ChainConfig } from './config';
 import type { Hex } from './parse';
 import {
+  RELAY_NONCE_KEY,
   batchNonceOf,
   batchTypedData,
   encodeExecution,
@@ -97,26 +98,29 @@ export function encodeSelfExecution(calls: readonly BatchCall[]): Hex {
   });
 }
 
-const DUMMY_L1_FEE_SIGNATURE: Hex = `0x${'4f'.repeat(64)}1b`;
+const DUMMY_L1_FEE_SIGNATURE: Hex =
+  '0x7a3c9e15b4826f0d8a51c37e924b60d1f82349a7c6e05b1482d93a6f17c4e8093d81f629a04c75e3b912d84760e5a319c7482f9b5e1036a4d28f71b3095ce42a1b';
+const DUMMY_L1_FEE_DEADLINE = 1_800_000_000n;
 
 /**
- * Signed-path calldata with a fixed non-zero 65-byte signature used strictly for OP-Stack L1 data-fee
- * quoting (`getL1Fee`), matching the byte size and non-zero entropy of `POST /v1/relay`'s `encodeExecution`.
+ * Signed-path calldata with a fixed non-repeating 65-byte ECDSA-shaped signature used strictly for OP-Stack L1
+ * data-fee quoting (`getL1Fee`), matching the byte size and entropy of `POST /v1/relay`'s `encodeExecution`.
  */
 export function encodeDummySignedExecution(
   chain: ChainConfig,
   executor: Hex,
   evmAddress: Hex,
-  calls: readonly BatchCall[]
+  calls: readonly BatchCall[],
+  nonceKey: bigint = RELAY_NONCE_KEY
 ): Hex {
   const salt: Hex = `0x${'00'.repeat(12)}${chain.calibur.address.slice(2)}`;
   const envelope: BatchEnvelope = {
     chainId: chain.chainId,
     evmAddress,
     executor,
-    batchNonce: batchNonceOf(0n),
+    batchNonce: batchNonceOf(0n, nonceKey),
     salt,
-    deadline: maxUint256
+    deadline: DUMMY_L1_FEE_DEADLINE
   };
   return encodeExecution(envelope, [...calls], DUMMY_L1_FEE_SIGNATURE);
 }

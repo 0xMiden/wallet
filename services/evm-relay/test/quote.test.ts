@@ -25,6 +25,9 @@ import {
   type Harness
 } from './harness';
 import {
+  CALIBUR_ABI,
+  RELAY_NONCE_KEY,
+  STANDARD_NONCE_KEY,
   batchNonceOf,
   batchTypedData,
   buildFeeCall,
@@ -134,7 +137,16 @@ describe('POST /v1/quote', () => {
     const calibration = decodeFunctionData({ abi: SELF_EXECUTE_ABI, data: read?.call.calibration.selfData ?? '0x' });
     expect(calibration.args[0].calls).toHaveLength(0);
     expect(read?.chainId).toBe(8453);
-    expect(read?.call).toMatchObject({ evmAddress: EVM, relayer: TEST_EXECUTOR, data, feeToken: USDC });
+    expect(read?.call).toMatchObject({
+      evmAddress: EVM,
+      relayer: TEST_EXECUTOR,
+      data,
+      feeToken: USDC,
+      authorization: null
+    });
+    const l1Decoded = decodeFunctionData({ abi: CALIBUR_ABI, data: read?.call.l1FeeData ?? '0x' });
+    if (l1Decoded.functionName !== 'execute') throw new Error('Expected signed execute l1FeeData');
+    expect(l1Decoded.args[0].nonce).toBe(batchNonceOf(0n, RELAY_NONCE_KEY));
     const decoded = decodeFunctionData({ abi: SELF_EXECUTE_ABI, data: read?.call.data ?? '0x' });
     const last = decoded.args[0].calls[2];
     expect(last?.to.toLowerCase()).toBe(USDC);
@@ -164,6 +176,17 @@ describe('POST /v1/quote', () => {
     harness.reader.quote = quoteState({ delegated });
     const body = await bodyOf(await postQuote(harness, quoteBody(extra)));
     expect(body.gas).toBe(expected(harness, CALLS, USDC, authorization).gas.toString());
+    expect(harness.reader.quoteCalls[0]?.call.authorization).toBe(extra.authorization ?? null);
+  });
+
+  it('forwards nonceKey into QuoteCall and l1FeeData', async () => {
+    const harness = harnessFor();
+    expect((await postQuote(harness, quoteBody({ nonceKey: STANDARD_NONCE_KEY.toString() }))).status).toBe(200);
+    const call = harness.reader.quoteCalls[0]?.call;
+    expect(call?.nonceKey).toBe(STANDARD_NONCE_KEY);
+    const l1Decoded = decodeFunctionData({ abi: CALIBUR_ABI, data: call?.l1FeeData ?? '0x' });
+    if (l1Decoded.functionName !== 'execute') throw new Error('Expected signed execute l1FeeData');
+    expect(l1Decoded.args[0].nonce).toBe(batchNonceOf(0n, STANDARD_NONCE_KEY));
   });
 
   it('answers 400 fee_not_needed in sponsor mode and reads nothing', async () => {

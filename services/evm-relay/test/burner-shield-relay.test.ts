@@ -2,12 +2,25 @@
  * @jest-environment node
  */
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
-import { keccak256, type Hex } from 'viem';
+import {
+  decodeFunctionData,
+  encodeFunctionData,
+  encodeFunctionResult,
+  erc20Abi,
+  hexToBytes,
+  isHex,
+  keccak256,
+  type Hex
+} from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 
 import {
+  BASE_URL,
   CALIBUR_ADDRESS,
+  CALIBUR_PIN,
   FEE_RECIPIENT,
+  IMPLEMENTATION_CODE,
+  NATIVE,
   TARGET,
   TEST_EXECUTOR,
   USDC,
@@ -17,11 +30,11 @@ import {
   quoteState,
   relayConfigOf,
   relayState,
-  send,
-  CALIBUR_PIN
+  send
 } from './harness';
 import { memoryDatabase } from './sqlite';
 import {
+  CALIBUR_ABI,
   RELAY_NONCE_KEY,
   STANDARD_NONCE_KEY,
   batchNonceOf,
@@ -29,8 +42,70 @@ import {
   encodeExecution,
   type BatchCall
 } from '../../../src/lib/evm-relay/batch';
+import { OP_STACK_GAS_PRICE_ORACLE, OP_STACK_GAS_PRICE_ORACLE_ABI, createRpcReader } from '../src/chain';
 import { signFeeQuote } from '../src/fee-quote-proof';
+import { isRecord } from '../src/http';
+import { handleRequest } from '../src/index';
 import { RelaySender } from '../src/sender';
+
+const DECIMALS_DATA = encodeFunctionData({ abi: erc20Abi, functionName: 'decimals' });
+
+/** Solady LibZip.flzCompress (OP-Stack Fjord FastLZ byte estimator). */
+function flzCompress(input: Uint8Array): Uint8Array {
+  const out: number[] = [];
+  const htab = new Uint32Array(8192);
+  let ip = 0;
+  let anchor = 0;
+  const copyRun = (end: number): void => {
+    let pos = anchor;
+    while (pos < end) {
+      const chunk = Math.min(32, end - pos);
+      out.push(chunk - 1);
+      for (let i = 0; i < chunk; i += 1) out.push(input[pos + i]!);
+      pos += chunk;
+    }
+  };
+  const hash = (idx: number): number => {
+    const seq = (input[idx]! | (input[idx + 1]! << 8) | (input[idx + 2]! << 16)) >>> 0;
+    return (seq ^ (seq >>> 12)) & 0x1fff;
+  };
+  while (ip < input.length - 12) {
+    let h = hash(ip);
+    let ref = htab[h]!;
+    htab[h] = ip;
+    let dist = ip - ref;
+    if (
+      ref >= ip ||
+      dist === 0 ||
+      dist > 8192 ||
+      input[ref] !== input[ip] ||
+      input[ref + 1] !== input[ip + 1] ||
+      input[ref + 2] !== input[ip + 2]
+    ) {
+      ip += 1;
+      continue;
+    }
+    if (ip > anchor) copyRun(ip);
+    let len = 3;
+    const maxMatch = Math.min(264, input.length - ip);
+    while (len < maxMatch && input[ref + len] === input[ip + len]) len += 1;
+    const d = dist - 1;
+    const l = len - 3;
+    if (l < 7) {
+      out.push((l << 5) | (d >>> 8), d & 0xff);
+    } else {
+      out.push((7 << 5) | (d >>> 8), l - 7, d & 0xff);
+    }
+    ip += len;
+    anchor = ip;
+    if (ip < input.length - 12) {
+      htab[hash(ip - 2)] = ip - 2;
+      htab[hash(ip - 1)] = ip - 1;
+    }
+  }
+  if (anchor < input.length) copyRun(input.length);
+  return Uint8Array.from(out);
+}
 
 const NOW_MS = 1_800_000_000_000;
 const NOW_S = NOW_MS / 1000;
@@ -302,5 +377,173 @@ describe('Burner Shield relay extensions', () => {
     const quoteCall = harness.reader.quoteCalls[0]!.call;
     expect(quoteCall.l1FeeData).toBeDefined();
     expect(quoteCall.l1FeeData!.length).toBeGreaterThan(quoteCall.data.length + 800);
+  });
+
+  it('keeps quoted Fjord FastLZ L1 fees within relay tolerance for undelegated EIP-7702 and delegated native batches', async () => {
+    const oracleTxs: Hex[] = [];
+    const flzGetL1Fee =
+      (accountCode: Hex): typeof fetch =>
+      async (_input, init) => {
+        const parsed: unknown = typeof init?.body === 'string' ? JSON.parse(init.body) : null;
+        if (!Array.isArray(parsed)) throw new Error('Expected JSON-RPC batch');
+        const responses = parsed.map((entry: unknown) => {
+          if (!isRecord(entry) || typeof entry.method !== 'string' || !Array.isArray(entry.params)) {
+            throw new Error('Malformed JSON-RPC entry');
+          }
+          const id = typeof entry.id === 'number' ? entry.id : 0;
+          const [first] = entry.params;
+          switch (entry.method) {
+            case 'eth_getCode':
+              return { jsonrpc: '2.0', id, result: first === CALIBUR_ADDRESS ? IMPLEMENTATION_CODE : accountCode };
+            case 'eth_getTransactionCount':
+              return { jsonrpc: '2.0', id, result: '0x0' };
+            case 'eth_getBalance':
+              return { jsonrpc: '2.0', id, result: '0xde0b6b3a7640000' };
+            case 'eth_feeHistory':
+              return {
+                jsonrpc: '2.0',
+                id,
+                result: { oldestBlock: '0x10', baseFeePerGas: ['0x3b9aca00', '0x3b9aca00'] }
+              };
+            case 'eth_maxPriorityFeePerGas':
+              return { jsonrpc: '2.0', id, result: '0x5f5e100' };
+            case 'eth_estimateGas':
+              return { jsonrpc: '2.0', id, result: '0x30d40' };
+            case 'eth_call': {
+              if (!isRecord(first) || typeof first.data !== 'string') throw new Error('Bad eth_call');
+              if (first.to === OP_STACK_GAS_PRICE_ORACLE) {
+                if (!isHex(first.data)) throw new Error('Expected hex calldata');
+                const decoded = decodeFunctionData({
+                  abi: OP_STACK_GAS_PRICE_ORACLE_ABI,
+                  data: first.data
+                });
+                const serializedTx = decoded.args[0];
+                oracleTxs.push(serializedTx);
+                const compressedLen = flzCompress(hexToBytes(serializedTx)).length;
+                return {
+                  jsonrpc: '2.0',
+                  id,
+                  result: encodeFunctionResult({
+                    abi: OP_STACK_GAS_PRICE_ORACLE_ABI,
+                    functionName: 'getL1Fee',
+                    result: BigInt(compressedLen) * 1_000_000_000n
+                  })
+                };
+              }
+              if (first.data === DECIMALS_DATA) {
+                return {
+                  jsonrpc: '2.0',
+                  id,
+                  result: encodeFunctionResult({ abi: erc20Abi, functionName: 'decimals', result: 6 })
+                };
+              }
+              if (first.data.startsWith('0x84b0196e')) {
+                return {
+                  jsonrpc: '2.0',
+                  id,
+                  result: encodeFunctionResult({
+                    abi: CALIBUR_ABI,
+                    functionName: 'eip712Domain',
+                    result: ['0x1f', CALIBUR_PIN.domainName, CALIBUR_PIN.domainVersion, 8453n, EVM, SALT, []]
+                  })
+                };
+              }
+              return {
+                jsonrpc: '2.0',
+                id,
+                result: encodeFunctionResult({ abi: CALIBUR_ABI, functionName: 'getSeq', result: 0n })
+              };
+            }
+            default:
+              throw new Error(`Unexpected RPC method ${entry.method}`);
+          }
+        });
+        return Response.json(responses);
+      };
+
+    const runQuoteThenRelay = async (accountCode: Hex, feeToken: Hex, authMode: boolean | null): Promise<Response> => {
+      oracleTxs.length = 0;
+      const withAuth = authMode ?? accountCode === '0x';
+      const harness = createHarness({
+        gasMode: 'deduct',
+        relayConfig: relayConfigOf({ '8453': chainEntry(), '1': chainEntry() }),
+        chains: [8453]
+      });
+      const rpcReader = createRpcReader(harness.env, {
+        fetcher: flzGetL1Fee(accountCode)
+      });
+      const call: BatchCall = { to: TARGET, value: 1n, data: '0x' };
+      const quoteRes = await handleRequest(
+        new Request(`${BASE_URL}/v1/quote`, {
+          method: 'POST',
+          headers: CALLER,
+          body: JSON.stringify({
+            chainId: 8453,
+            evmAddress: EVM,
+            calls: [{ to: call.to, value: call.value.toString(), data: call.data }],
+            feeToken,
+            ...(authMode !== null ? { authorization: authMode } : {}),
+            nonceKey: STANDARD_NONCE_KEY.toString()
+          })
+        }),
+        harness.env,
+        rpcReader,
+        harness.senders.directory,
+        harness.prices
+      );
+      expect(quoteRes.status).toBe(200);
+      const quoteJson = await bodyOf(quoteRes);
+      const fee = BigInt(String(quoteJson.fee));
+      const nonce = batchNonceOf(BigInt(String(quoteJson.sequence)), STANDARD_NONCE_KEY);
+      const calls: BatchCall[] = [call, buildFeeCall({ token: feeToken, recipient: FEE_RECIPIENT, amount: fee })];
+      const body = await signedRelayBody(nonce, calls, {
+        gas: String(quoteJson.gas),
+        validUntil: quoteJson.validUntil,
+        signature: String(quoteJson.signature),
+        ...(quoteJson.l1Fee !== undefined ? { l1Fee: String(quoteJson.l1Fee) } : {})
+      });
+      if (withAuth) {
+        const auth = await USER.signAuthorization({ contractAddress: CALIBUR_ADDRESS, chainId: 8453, nonce: 0 });
+        body.authorization = {
+          address: CALIBUR_ADDRESS,
+          chainId: 8453,
+          nonce: 0,
+          r: auth.r,
+          s: auth.s,
+          yParity: auth.yParity ?? 0
+        };
+      }
+      return handleRequest(
+        new Request(`${BASE_URL}/v1/relay`, {
+          method: 'POST',
+          headers: CALLER,
+          body: JSON.stringify(body)
+        }),
+        harness.env,
+        rpcReader,
+        harness.senders.directory,
+        harness.prices
+      );
+    };
+
+    const relayDelegatedNativeExplicitRes = await runQuoteThenRelay(
+      `0xef0100${CALIBUR_ADDRESS.slice(2)}`,
+      NATIVE,
+      false
+    );
+    expect(relayDelegatedNativeExplicitRes.status).toBe(200);
+    expect(oracleTxs.map(tx => tx.slice(0, 4))).toEqual(['0x02', '0x02']);
+
+    const relayDelegatedNativeAutoRes = await runQuoteThenRelay(`0xef0100${CALIBUR_ADDRESS.slice(2)}`, NATIVE, null);
+    expect(relayDelegatedNativeAutoRes.status).toBe(200);
+    expect(oracleTxs.map(tx => tx.slice(0, 4))).toEqual(['0x02', '0x04', '0x02']);
+
+    const relayUndelegatedExplicitRes = await runQuoteThenRelay('0x', USDC, true);
+    expect(relayUndelegatedExplicitRes.status).toBe(200);
+    expect(oracleTxs.map(tx => tx.slice(0, 4))).toEqual(['0x04', '0x04']);
+
+    const relayUndelegatedAutoRes = await runQuoteThenRelay('0x', USDC, null);
+    expect(relayUndelegatedAutoRes.status).toBe(200);
+    expect(oracleTxs.map(tx => tx.slice(0, 4))).toEqual(['0x02', '0x04', '0x04']);
   });
 });

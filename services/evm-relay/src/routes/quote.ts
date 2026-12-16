@@ -138,9 +138,10 @@ async function batchFee(context: RequestContext, simulateAs: SimulationAccount):
     relayer,
     data,
     ...(OP_STACK_CHAIN_IDS.has(chain.chainId)
-      ? { l1FeeData: encodeDummySignedExecution(chain, relayer, request.evmAddress, calls) }
+      ? { l1FeeData: encodeDummySignedExecution(chain, relayer, request.evmAddress, calls, request.nonceKey) }
       : {}),
     feeToken: request.feeToken,
+    authorization: request.authorization,
     calibration,
     ...(request.nonceKey !== RELAY_NONCE_KEY ? { nonceKey: request.nonceKey } : {})
   };

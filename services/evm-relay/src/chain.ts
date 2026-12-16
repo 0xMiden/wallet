@@ -119,6 +119,8 @@ export interface QuoteCall {
    */
   simulateAs?: Hex;
   feeToken: Hex;
+  /** True or false when the request says; null or omitted: the chain decides (true when the address does not delegate). */
+  authorization?: boolean | null;
   /** Calibur nonce key used by the batch (defaults to `RELAY_NONCE_KEY`). */
   nonceKey?: bigint;
   calibration: {
@@ -318,10 +320,14 @@ function getSeqCall(
   return ethCall(address, encodeFunctionData({ abi: CALIBUR_ABI, functionName: 'getSeq', args: [nonceKey] }), override);
 }
 
-function opStackL1FeeCall(chainId: number, to: Hex, data: Hex): RpcCall | null {
+function opStackL1FeeCall(
+  chainId: number,
+  to: Hex,
+  data: Hex,
+  authorizationList?: readonly RelayAuthorization[]
+): RpcCall | null {
   if (!OP_STACK_CHAIN_IDS.has(chainId)) return null;
-  const unsignedTx = serializeTransaction({
-    type: 'eip1559',
+  const base = {
     chainId,
     to,
     data,
@@ -330,7 +336,11 @@ function opStackL1FeeCall(chainId: number, to: Hex, data: Hex): RpcCall | null {
     gas: 0n,
     maxFeePerGas: 0n,
     maxPriorityFeePerGas: 0n
-  });
+  };
+  const unsignedTx =
+    authorizationList !== undefined
+      ? serializeTransaction({ ...base, type: 'eip7702', authorizationList })
+      : serializeTransaction({ ...base, type: 'eip1559' });
   return ethCall(
     OP_STACK_GAS_PRICE_ORACLE,
     encodeFunctionData({ abi: OP_STACK_GAS_PRICE_ORACLE_ABI, functionName: 'getL1Fee', args: [unsignedTx] }),
@@ -523,7 +533,12 @@ export function createRpcReader(env: Env, options: ReaderOptions = {}): ChainRea
     // The read cannot use the verified Calibur code of the account read, because that code is not in memory in every
     // isolate, and the read has no second request to fetch it.
     const delegation = { [evmAddress]: { code: caliburDelegationCode(chain.calibur) } };
-    const l1FeeCall = opStackL1FeeCall(chain.chainId, evmAddress, call.data);
+    const l1FeeCall = opStackL1FeeCall(
+      chain.chainId,
+      evmAddress,
+      call.data,
+      call.authorization !== null ? [call.authorization] : undefined
+    );
     const outcomes = await sendBatch(
       fetcher,
       url,
@@ -563,7 +578,16 @@ export function createRpcReader(env: Env, options: ReaderOptions = {}): ChainRea
     const batchAccount = call.simulateAs ?? evmAddress;
     const delegationCode = caliburDelegationCode(chain.calibur);
     const known = knownDecimals(chain, call.feeToken);
-    const l1FeeCall = opStackL1FeeCall(chain.chainId, evmAddress, call.l1FeeData ?? call.data);
+    const l1Data = call.l1FeeData ?? call.data;
+    const noAuthL1Call = call.authorization !== true ? opStackL1FeeCall(chain.chainId, evmAddress, l1Data) : null;
+    const withAuthL1Call =
+      call.authorization !== false
+        ? opStackL1FeeCall(chain.chainId, evmAddress, l1Data, [calibration.authorization])
+        : null;
+    const l1FeeCalls = [
+      ...(noAuthL1Call === null ? [] : [noAuthL1Call]),
+      ...(withAuthL1Call === null ? [] : [withAuthL1Call])
+    ];
     // One batch. Each simulation puts the EIP-7702 delegation to the pinned Calibur on its account with a state
     // override, as the getSeq read of readRelay does: for an address that delegates already, it changes nothing. The
     // signed calibration batch with an authorization has no override: its authorization puts the delegation there, as
@@ -600,7 +624,7 @@ export function createRpcReader(env: Env, options: ReaderOptions = {}): ChainRea
         getSeqCall(evmAddress, { [evmAddress]: { code: delegationCode } }, call.nonceKey),
         { method: 'eth_getBalance', params: [relayer, 'latest'] },
         ...(known === null ? [decimalsCall(call.feeToken)] : []),
-        ...(l1FeeCall === null ? [] : [l1FeeCall])
+        ...l1FeeCalls
       ],
       AbortSignal.timeout(RPC_TIMEOUT_MS)
     );
@@ -621,7 +645,11 @@ export function createRpcReader(env: Env, options: ReaderOptions = {}): ChainRea
       relayerBalance: field(8, 'relayer balance', outcome => decoded(() => hexToBigInt(hexOf(outcome)))),
       feeTokenDecimals: field(9, 'decimals', outcome => decimalsFrom(chain, call.feeToken, known, outcome))
     };
-    if (l1FeeCall !== null) {
+    if (noAuthL1Call !== null && withAuthL1Call !== null) {
+      const noAuthL1Fee = field(l1Index, 'l1 fee', outcome => decodeL1Fee(hexOf(outcome)));
+      const withAuthL1Fee = field(l1Index + 1, 'l1 fee (authorization)', outcome => decodeL1Fee(hexOf(outcome)));
+      state.l1Fee = state.delegated ? noAuthL1Fee : withAuthL1Fee;
+    } else if (noAuthL1Call !== null || withAuthL1Call !== null) {
       state.l1Fee = field(l1Index, 'l1 fee', outcome => decodeL1Fee(hexOf(outcome)));
     }
     return state;
