@@ -1,8 +1,13 @@
 // Limits and formats of the wallet-api contract.
 import type { Feature } from './types';
 
-export const FEATURES: readonly Feature[] = ['accounts', 'contacts', 'history'];
-export const BLOB_CAP_BYTES: Readonly<Record<Feature, number>> = { accounts: 4096, contacts: 4096, history: 25_600 };
+export const FEATURES: readonly Feature[] = ['accounts', 'contacts', 'history', 'badges'];
+export const BLOB_CAP_BYTES: Readonly<Record<Feature, number>> = {
+  accounts: 4096,
+  contacts: 4096,
+  history: 25_600,
+  badges: 4096
+};
 export const MIN_BLOB_BYTES = 12 + 16;
 export const MAX_ENTRIES_PER_FEATURE = 1000;
 export const MAX_BATCH_ENTRIES = 100;
@@ -41,6 +46,7 @@ export function isFeature(value: string): value is Feature {
     case 'accounts':
     case 'contacts':
     case 'history':
+    case 'badges':
       return true;
     default:
       return false;

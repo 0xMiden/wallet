@@ -245,3 +245,25 @@ it('awards first-swap across hex and bech32 equivalent faucet IDs while preservi
     )
   ).toEqual([]);
 });
+
+it('extracts optional historical witnesses and forwards them to mergeAwards when tx hashes exist', async () => {
+  const txHash = '0x' + '9'.repeat(64);
+  const testSource = source(['first-deposit']);
+  testSource.readTransactions = jest.fn(async () => [
+    row({ id: 'send-no-hash', transactionId: undefined }),
+    row({ transactionId: txHash })
+  ]);
+  await backfillWalletBadges(testSource);
+  expect(testSource.mergeAwards).toHaveBeenCalledWith(['first-send'], testSource.isCurrent, {
+    'first-send': { transactionIds: ['9'.repeat(64)], verifiedAt: expect.any(Number) }
+  });
+});
+
+it('recognizes all BADGE_BRIDGE_PROVIDERS for first-deposit backfill', () => {
+  expect(
+    evaluate([row({ type: 'bridged-receive', extraInputs: { phase: 'received', provider: 'agglayer' } })])
+  ).toEqual(['first-deposit']);
+  expect(evaluate([row({ type: 'bridged-receive', extraInputs: { phase: 'received', provider: 'usdcx' } })])).toEqual([
+    'first-deposit'
+  ]);
+});

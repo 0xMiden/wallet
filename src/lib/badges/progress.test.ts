@@ -4,7 +4,11 @@ import { BADGE_SEEN_STORAGE_KEY, BADGE_STORAGE_KEY } from './types';
 const mockValues = new Map<string, unknown>();
 const mockWrites = jest.fn();
 const mockIsStored = jest.fn();
+const mockSignalBadgesChanged = jest.fn();
 let mockTurn = Promise.resolve();
+jest.mock('lib/backup/adopt-signal', () => ({
+  signalBadgesChanged: (...args: unknown[]) => mockSignalBadgesChanged(...args)
+}));
 jest.mock('lib/miden/back/safe-storage', () => ({
   isStored: (key: string) => mockIsStored(key)
 }));
@@ -24,6 +28,7 @@ beforeEach(() => {
   mockValues.clear();
   mockWrites.mockReset();
   mockIsStored.mockReset();
+  mockSignalBadgesChanged.mockReset();
   mockIsStored.mockResolvedValue(true);
   mockTurn = Promise.resolve();
 });
@@ -154,4 +159,18 @@ it('does not write when the wallet leaves while the presence read is in flight',
   resolveView(true);
   await view;
   expect(mockWrites).not.toHaveBeenCalled();
+});
+
+it('signals badge changes with witnesses on new or already-earned witness updates and on view changes', async () => {
+  const witness = { 'first-send': { transactionIds: ['a'.repeat(64)], verifiedAt: 100 } };
+  await mergeBadgeAwards(['first-send'], () => true, witness);
+  expect(mockSignalBadgesChanged).toHaveBeenCalledWith(witness);
+
+  mockSignalBadgesChanged.mockClear();
+  await mergeBadgeAwards(['first-send'], () => true, witness);
+  expect(mockSignalBadgesChanged).toHaveBeenCalledWith(witness);
+
+  mockSignalBadgesChanged.mockClear();
+  await markBadgesViewed(['first-send']);
+  expect(mockSignalBadgesChanged).toHaveBeenCalledWith();
 });

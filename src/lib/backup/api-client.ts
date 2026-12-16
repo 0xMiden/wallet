@@ -14,7 +14,7 @@ import { isRecord } from 'lib/update/guards';
 import type { EncryptedEntry } from './crypto';
 
 /** The features the server allows, in this order. */
-export const BACKUP_FEATURES = ['accounts', 'contacts', 'history'] as const;
+export const BACKUP_FEATURES = ['accounts', 'contacts', 'history', 'badges'] as const;
 export type BackupFeature = (typeof BACKUP_FEATURES)[number];
 
 /** One request, its body read included, ends after this long. */

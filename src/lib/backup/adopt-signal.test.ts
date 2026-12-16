@@ -2,7 +2,12 @@ import { createIntercomClient } from 'lib/intercom/client';
 import { type BridgeConfigSnapshot, getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { WalletMessageType } from 'lib/shared/types';
 
-import { installBackupSignalHandler, signalGuardianStateAdopted, signalTransactionCompleted } from './adopt-signal';
+import {
+  installBackupSignalHandler,
+  signalBadgesChanged,
+  signalGuardianStateAdopted,
+  signalTransactionCompleted
+} from './adopt-signal';
 import { isWalletApiEnabled } from './api-client';
 
 const mockRequest = jest.fn();
@@ -111,5 +116,27 @@ describe('backup signals', () => {
     });
     expect(() => signalTransactionCompleted()).not.toThrow();
     expect(warn).toHaveBeenCalled();
+  });
+
+  it('forwards signalBadgesChanged with witnesses even when wallet-api is settled off', async () => {
+    const witness = { 'first-send': { transactionIds: ['a'.repeat(64)], verifiedAt: 100 } };
+    jest.mocked(isWalletApiEnabled).mockReturnValue(false);
+    jest.mocked(getBridgeConfigSnapshot).mockReturnValue(snapshot('ready'));
+
+    const handler = jest.fn();
+    installBackupSignalHandler(handler);
+    signalBadgesChanged();
+    expect(handler).not.toHaveBeenCalled();
+    signalBadgesChanged(witness);
+    expect(handler).toHaveBeenCalledWith('badges-changed', witness);
+
+    installBackupSignalHandler(null);
+    signalBadgesChanged(witness);
+    await settle();
+    expect(mockRequest).toHaveBeenCalledWith({
+      type: WalletMessageType.BackupRefreshRequest,
+      reason: 'badges-changed',
+      badgeWitnesses: witness
+    });
   });
 });

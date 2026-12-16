@@ -250,6 +250,7 @@ describe('entry validation', () => {
   it.each([
     ['accounts', 4096],
     ['contacts', 4096],
+    ['badges', 4096],
     ['history', 25_600]
   ])('accepts a %s blob of its cap and refuses one byte more with 413', async (feature, cap) => {
     const harness = createHarness();

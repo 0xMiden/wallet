@@ -70,7 +70,10 @@ async function readIndexedRows(wanted: readonly BadgeId[]) {
 }
 
 export function useBadgeBackfill(networkId: string): void {
-  const { accounts } = useMidenContext();
+  const { accounts, refreshBackup } = useMidenContext();
+  useEffect(() => {
+    refreshBackup?.('badges-open')?.catch(error => console.warn('[badges] backup badge refresh failed', error));
+  }, [refreshBackup]);
   const accountKey = accounts
     .map(account => account.publicKey)
     .sort()

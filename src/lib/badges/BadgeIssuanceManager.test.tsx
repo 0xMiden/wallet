@@ -38,6 +38,7 @@ const mockResetListener = () => mockResetListeners.forEach(listener => listener(
 const mockIsStored = jest.fn();
 const mockListeners = new Set<() => void>();
 const mockAccounts = [{ publicKey: 'account-a' }, { publicKey: 'account-b' }];
+const mockRefreshBackup = jest.fn(async () => 'unchanged' as const);
 const mockWrite = jest.fn();
 let mockBalances: Record<string, TokenBalanceData[]> = {};
 const mockBalanceListeners = new Set<
@@ -74,8 +75,14 @@ function landBalances(nonce: string, network = 'mainnet', account = 'account-b')
   mockBalances = { [account]: rows };
   mockBalanceListeners.forEach(callback => callback({ balances: mockBalances }, { balances: previous }));
 }
-jest.mock('lib/miden/front/client', () => ({ useMidenContext: () => ({ accounts: mockAccounts }) }));
+jest.mock('lib/miden/front/client', () => ({
+  useMidenContext: () => ({ accounts: mockAccounts, refreshBackup: mockRefreshBackup })
+}));
 jest.mock('lib/miden/front', () => ({ useNetwork: () => ({ id: 'mainnet' }) }));
+jest.mock('lib/backup/adopt-signal', () => ({
+  ...(jest.requireActual('lib/backup/adopt-signal') as object),
+  signalBadgesChanged: jest.fn()
+}));
 jest.mock('lib/miden/back/safe-storage', () => ({
   isStored: (key: string) => mockIsStored(key)
 }));
@@ -193,6 +200,7 @@ it('backfills on each collection visit without SDK calls or balance snapshots', 
   jest.mocked(midenClientProxy.getTransactionCommitState).mockRejectedValue(new Error('offline'));
   await Repo.transactions.add(row({ status: ITransactionStatus.Completed, transactionId: undefined }));
   const firstVisit = render(<MyBadges />);
+  expect(mockRefreshBackup).toHaveBeenCalledWith('badges-open');
   await waitFor(() => expect(screen.getByTestId('badge-medallion-first-send')).toHaveAttribute('data-earned', 'true'));
   firstVisit.unmount();
   await Repo.transactions.add(

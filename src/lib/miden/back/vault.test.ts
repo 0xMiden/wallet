@@ -7067,4 +7067,69 @@ describe('Vault non-destructive pre-commit validation (#2360)', () => {
     expect(order).toEqual(['prepare', 'admitted', 'beforeCommit', 'clearStorage', 'adopt']);
     expect(await vault.fetchAccounts()).toHaveLength(1);
   });
+
+  it('encrypts, serializes, and merges private badge sync records under the vault key', async () => {
+    const vlt = await Vault.spawn(WalletType.OnChain, 'pw-badge-private');
+    await expect(vlt.fetchBadgeSyncPrivateRecord()).resolves.toBeUndefined();
+
+    const txA = 'a'.repeat(64);
+    const txB = 'b'.repeat(64);
+    const [r1, r2] = await Promise.all([
+      vlt.mergeBadgeSyncPrivateRecord({
+        witnesses: { 'first-send': { transactionIds: [txA], verifiedAt: 200 } }
+      }),
+      vlt.mergeBadgeSyncPrivateRecord({
+        witnesses: {
+          'first-send': { transactionIds: [txB], verifiedAt: 100 },
+          'first-deposit': { transactionIds: [txB], bridgeProvider: 'usdcx', verifiedAt: 150 }
+        },
+        credentials: { zkV1: { proof: 'sealed' } }
+      })
+    ]);
+    expect(r1.changed).toBe(true);
+    expect(r2.changed).toBe(true);
+
+    const fetched = await vlt.fetchBadgeSyncPrivateRecord();
+    expect(fetched).toEqual({
+      v: 1,
+      witnesses: {
+        'first-deposit': { transactionIds: [txB], bridgeProvider: 'usdcx', verifiedAt: 150 },
+        'first-send': { transactionIds: [txA, txB], verifiedAt: 100 }
+      },
+      credentials: { zkV1: { proof: 'sealed' } }
+    });
+
+    // No-op merge skips redundant encryption writes.
+    const repeat = await vlt.mergeBadgeSyncPrivateRecord({
+      witnesses: { 'first-send': { transactionIds: [txA], verifiedAt: 200 } }
+    });
+    expect(repeat.changed).toBe(false);
+
+    // Reads serialize behind and ahead of subsequent queued merges.
+    const txC = 'c'.repeat(64);
+    const mergeWrite = vlt.mergeBadgeSyncPrivateRecord({
+      witnesses: { 'first-send': { transactionIds: [txC], verifiedAt: 50 } }
+    });
+    const serializedRead = vlt.fetchBadgeSyncPrivateRecord();
+    const afterReadMerge = vlt.mergeBadgeSyncPrivateRecord({
+      credentials: { postRead: true }
+    });
+    const [, readSnapshot] = await Promise.all([mergeWrite, serializedRead, afterReadMerge]);
+    expect(readSnapshot).toEqual({
+      v: 1,
+      witnesses: {
+        'first-deposit': { transactionIds: [txB], bridgeProvider: 'usdcx', verifiedAt: 150 },
+        'first-send': { transactionIds: [txA, txB, txC], verifiedAt: 50 }
+      },
+      credentials: { zkV1: { proof: 'sealed' } }
+    });
+    expect(await vlt.fetchBadgeSyncPrivateRecord()).toEqual({
+      v: 1,
+      witnesses: {
+        'first-deposit': { transactionIds: [txB], bridgeProvider: 'usdcx', verifiedAt: 150 },
+        'first-send': { transactionIds: [txA, txB, txC], verifiedAt: 50 }
+      },
+      credentials: { postRead: true, zkV1: { proof: 'sealed' } }
+    });
+  });
 });

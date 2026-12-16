@@ -41,6 +41,14 @@ import {
 import { type AuthPurpose, authPromptReason } from 'lib/auth/auth-purpose';
 import type { BackupMergeRecords } from 'lib/backup/state';
 import { deriveSyncSecretKey, isValidSyncSecretKey, signSyncMessage, syncPublicKeyHex } from 'lib/backup/sync-key';
+import {
+  mergeBadgeSyncPrivateRecords,
+  readBadgeSyncPrivateRecord,
+  sameBadgeSyncPrivateRecord,
+  type BadgeId,
+  type BadgeSyncPrivateRecord,
+  type BadgeWitness
+} from 'lib/badges/types';
 import type { HardwareDecryptPrompt } from 'lib/biometric';
 import { getMessage } from 'lib/i18n';
 import { isLikelyNetworkError } from 'lib/miden/activity/connectivity-classify';
@@ -297,6 +305,7 @@ enum StorageEntity {
   OwnMnemonic = 'ownmnemonic',
   SyncSecretKey = 'syncsecretkey',
   BackupMerge = 'backupmerge',
+  BadgeSyncPrivate = 'badgesyncprivate',
   PerpsBurners = 'perpsburners',
   PerpsAgentSecretKey = 'perpsagentsecretkey',
   PerpsNonceHwm = 'perpsnoncehwm',
@@ -338,6 +347,7 @@ const alertsE2eeSecretKeyStrgKey = createStorageKey(StorageEntity.AlertsE2eeSecr
 // The backup's plaintext merge records (lib/backup/state.ts): account names and the contacts base. They
 // name the user's contacts, so they live under the vault key like the settings they describe.
 const backupMergeStrgKey = createStorageKey(StorageEntity.BackupMerge);
+const badgeSyncPrivateStrgKey = createStorageKey(StorageEntity.BadgeSyncPrivate);
 const perpsBurnersStrgKey = createDynamicStorageKey(StorageEntity.PerpsBurners);
 const perpsAgentSecretKeyStrgKey = createDynamicStorageKey(StorageEntity.PerpsAgentSecretKey);
 const perpsNonceHwmStrgKey = createDynamicStorageKey(StorageEntity.PerpsNonceHwm);
@@ -523,6 +533,7 @@ export class Vault {
   // `syncRealmInsertKeySink`). An adopted vault asserts the slot is its own first
   // inside every hold in which it inserts (#878).
   readonly insertKeySink: ReturnType<typeof insertKeyCallbackWrapper>;
+  private badgeSyncPrivateQueue: Promise<unknown> = Promise.resolve();
 
   constructor(private vaultKey: CryptoKey) {
     this.insertKeySink = insertKeyCallbackWrapper(vaultKey);
@@ -3315,6 +3326,41 @@ export class Vault {
     return withError('Failed to save the backup merge records', async () => {
       await encryptAndSaveMany([[backupMergeStrgKey, records]], this.vaultKey);
     });
+  }
+
+  /** Encrypted private badge witnesses and future credentials stored under `this.vaultKey`. */
+  async fetchBadgeSyncPrivateRecord(): Promise<unknown> {
+    const run = this.badgeSyncPrivateQueue.then(async () => {
+      if (!(await isStored(badgeSyncPrivateStrgKey))) return undefined;
+      return fetchAndDecryptOne<unknown>(badgeSyncPrivateStrgKey, this.vaultKey);
+    });
+    this.badgeSyncPrivateQueue = run.catch(() => {});
+    return withError('Failed to fetch the private badge sync record', () => run);
+  }
+
+  async mergeBadgeSyncPrivateRecord(incomingInput: {
+    witnesses?: Partial<Record<BadgeId, BadgeWitness>>;
+    credentials?: Record<string, unknown>;
+  }): Promise<{ record: BadgeSyncPrivateRecord; changed: boolean }> {
+    const incoming = readBadgeSyncPrivateRecord({
+      v: 1,
+      witnesses: incomingInput.witnesses ?? {},
+      credentials: incomingInput.credentials ?? {}
+    });
+    const run = this.badgeSyncPrivateQueue.then(async () => {
+      const raw = (await isStored(badgeSyncPrivateStrgKey))
+        ? await fetchAndDecryptOne<unknown>(badgeSyncPrivateStrgKey, this.vaultKey)
+        : undefined;
+      const current = readBadgeSyncPrivateRecord(raw);
+      const merged = mergeBadgeSyncPrivateRecords(current, incoming);
+      const changed = !sameBadgeSyncPrivateRecord(current, merged);
+      if (changed) {
+        await encryptAndSaveMany([[badgeSyncPrivateStrgKey, merged]], this.vaultKey);
+      }
+      return { record: merged, changed };
+    });
+    this.badgeSyncPrivateQueue = run.catch(() => {});
+    return withError('Failed to merge the private badge sync record', () => run);
   }
 
   private readonly perpsDomainScope: HyperCoreDomainScope = {
