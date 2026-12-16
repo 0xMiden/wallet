@@ -13,6 +13,8 @@ const ERC1155_BATCH_TOPIC = '0x4a39dc06d4c0dbc64b70af90fd698a233a518aa5d07e595d9
 const PERMIT2_APPROVAL_TOPIC = '0xda9fa7c1b00402c17d0161b249b1ab8bbec047c5a52207b9c112deffd817036b';
 const CANONICAL_PERMIT2 = '0x000000000022d473030f116ddee9f6b43ac78ba3';
 
+const UINT256_LIMIT = 1n << 256n;
+const UINT256_MAX = UINT256_LIMIT - 1n;
 const UINT256_UNLIMITED_THRESHOLD = 1n << 255n;
 const UINT160_UNLIMITED_THRESHOLD = 1n << 159n;
 
@@ -20,6 +22,7 @@ const ERC1155_SINGLE_PARAMS = parseAbiParameters('uint256 id, uint256 value');
 const ERC1155_BATCH_PARAMS = parseAbiParameters('uint256[] ids, uint256[] values');
 const PERMIT2_DATA_PARAMS = parseAbiParameters('uint160 amount, uint48 expiration');
 const ADDRESS_TOPIC_WORD = /^0x0{24}([0-9a-fA-F]{40})$/;
+const WORD_32_HEX = /^0x[0-9a-fA-F]{64}$/;
 
 export interface SimulationResult {
   ok: boolean;
@@ -55,10 +58,16 @@ function addressFromString(value: unknown): Hex | null {
 function uint256FromHex(value: unknown): bigint | null {
   if (typeof value !== 'string' || !isHex(value) || value === '0x') return null;
   try {
-    return hexToBigInt(value);
+    const parsed = hexToBigInt(value);
+    return parsed < UINT256_LIMIT ? parsed : null;
   } catch {
     return null;
   }
+}
+
+function uint256WordFromHex(value: unknown): bigint | null {
+  if (typeof value !== 'string' || !WORD_32_HEX.test(value)) return null;
+  return uint256FromHex(value);
 }
 
 function addDelta(
@@ -108,12 +117,12 @@ function handleTransferLog(acc: TraceAccumulator, token: Hex, topics: readonly u
   const to = addressFromTopic(topics[2]);
   if (from === null || to === null) return;
   if (topics.length === 4) {
-    const tokenId = uint256FromHex(topics[3]);
+    const tokenId = uint256WordFromHex(topics[3]);
     if (tokenId !== null) recordTransfer(acc, 'erc721', token, from, to, 1n, tokenId);
     return;
   }
   if (topics.length === 3) {
-    const amount = uint256FromHex(data);
+    const amount = uint256WordFromHex(data);
     if (amount !== null) recordTransfer(acc, 'erc20', token, from, to, amount);
   }
 }
@@ -123,7 +132,7 @@ function handleApprovalLog(acc: TraceAccumulator, token: Hex, topics: readonly u
   const spender = addressFromTopic(topics[2]);
   if (owner === null || spender === null || owner !== acc.burner) return;
   if (topics.length === 3) {
-    const amount = uint256FromHex(data);
+    const amount = uint256WordFromHex(data);
     if (amount === null) return;
     recordApproval(acc, {
       token,
@@ -140,7 +149,7 @@ function handleApprovalForAllLog(acc: TraceAccumulator, token: Hex, topics: read
   const owner = addressFromTopic(topics[1]);
   const operator = addressFromTopic(topics[2]);
   if (owner === null || operator === null || owner !== acc.burner) return;
-  const approvedWord = uint256FromHex(data);
+  const approvedWord = uint256WordFromHex(data);
   if (approvedWord === null) return;
   const approved = approvedWord !== 0n;
   recordApproval(acc, {
@@ -284,9 +293,11 @@ export function parseTraceSimulation(burner: Hex, rootFrame: unknown): Simulatio
   const assetChanges: SimulatedAssetChange[] = [];
   for (const entry of acc.deltas.values()) {
     if (entry.net === 0n) continue;
+    const absNet = entry.net < 0n ? -entry.net : entry.net;
+    const boundedNet = absNet >= UINT256_LIMIT ? UINT256_MAX : absNet;
     assetChanges.push({
       token: entry.token,
-      amount: (entry.net < 0n ? -entry.net : entry.net).toString(),
+      amount: boundedNet.toString(),
       direction: entry.net > 0n ? 'in' : 'out',
       tokenType: entry.tokenType,
       ...(entry.tokenId !== undefined ? { tokenId: entry.tokenId } : {})

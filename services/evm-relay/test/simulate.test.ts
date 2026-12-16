@@ -269,3 +269,86 @@ describe('POST /v1/simulate', () => {
     expect(TEST_EXECUTOR).not.toBe(BURNER);
   });
 });
+
+describe('uint256 bounds and 32-byte word checks in parseTraceSimulation', () => {
+  const TRANSFER_TOPIC = keccak256(toHex('Transfer(address,address,uint256)'));
+  const APPROVAL_TOPIC = keccak256(toHex('Approval(address,address,uint256)'));
+  const APPROVAL_FOR_ALL_TOPIC = keccak256(toHex('ApprovalForAll(address,address,bool)'));
+  const UINT256_LIMIT = 1n << 256n;
+  const UINT256_MAX = UINT256_LIMIT - 1n;
+
+  it('ignores non-32-byte log words, ignores >= 2^256 trace quantities, and clamps summed net deltas below 2^256', () => {
+    const overWideWord: Hex = `0x01${'00'.repeat(32)}`;
+    const shortWord: Hex = '0x05';
+    const halfPlus = (1n << 255n) + 10n;
+
+    const res = parseTraceSimulation(BURNER, {
+      from: BURNER,
+      to: SPENDER,
+      value: overWideWord,
+      gasUsed: overWideWord,
+      logs: [
+        // Malformed >32-byte and <32-byte Transfer / Approval / ApprovalForAll words must be ignored.
+        {
+          address: USDC,
+          topics: [TRANSFER_TOPIC, topicAddress(SPENDER), topicAddress(BURNER)],
+          data: overWideWord
+        },
+        {
+          address: USDC,
+          topics: [TRANSFER_TOPIC, topicAddress(SPENDER), topicAddress(BURNER)],
+          data: shortWord
+        },
+        {
+          address: COLLECTION,
+          topics: [TRANSFER_TOPIC, topicAddress(SPENDER), topicAddress(BURNER), shortWord],
+          data: '0x'
+        },
+        {
+          address: USDC,
+          topics: [APPROVAL_TOPIC, topicAddress(BURNER), topicAddress(SPENDER)],
+          data: overWideWord
+        },
+        {
+          address: USDC,
+          topics: [APPROVAL_TOPIC, topicAddress(BURNER), topicAddress(SPENDER)],
+          data: shortWord
+        },
+        {
+          address: COLLECTION,
+          topics: [APPROVAL_FOR_ALL_TOPIC, topicAddress(BURNER), topicAddress(SPENDER)],
+          data: `0x${'01'.repeat(33)}`
+        },
+        {
+          address: COLLECTION,
+          topics: [APPROVAL_FOR_ALL_TOPIC, topicAddress(BURNER), topicAddress(SPENDER)],
+          data: shortWord
+        },
+        // Two valid 32-byte ERC-20 Transfers summing >= 2^256 must clamp emitted amount at 2^256 - 1.
+        {
+          address: TARGET,
+          topics: [TRANSFER_TOPIC, topicAddress(SPENDER), topicAddress(BURNER)],
+          data: uintWord(halfPlus)
+        },
+        {
+          address: TARGET,
+          topics: [TRANSFER_TOPIC, topicAddress(SPENDER), topicAddress(BURNER)],
+          data: uintWord(halfPlus)
+        }
+      ]
+    });
+
+    expect(res?.ok).toBe(true);
+    expect(res?.gasEstimate).toBeNull();
+    expect(res?.approvalChanges).toEqual([]);
+    expect(res?.assetChanges).toEqual([
+      {
+        token: TARGET.toLowerCase(),
+        amount: UINT256_MAX.toString(),
+        direction: 'in',
+        tokenType: 'erc20'
+      }
+    ]);
+    expect(BigInt(res!.assetChanges[0]!.amount)).toBeLessThan(UINT256_LIMIT);
+  });
+});
