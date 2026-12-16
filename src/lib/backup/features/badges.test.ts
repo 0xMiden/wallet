@@ -446,7 +446,7 @@ describe('syncBadges', () => {
     expect(server.requestsSince(mark2).filter(r => r.method === 'PUT')).toHaveLength(0);
     expect(server.storedEntryOf(session.publicKey, 'badges', key)).toEqual(futureEntry);
 
-    // Corrupt/unreadable entry must not be overwritten by an empty v:1 device.
+    // Corrupt/unreadable entry must not be overwritten by an empty OR non-empty v:1 device.
     onBackupLock();
     onBackupStorageCleared();
     const freshVault = new FakeVault(PHRASE_A);
@@ -464,8 +464,52 @@ describe('syncBadges', () => {
       reopened.session.kdfParams
     );
     server.insertEntry(reopened.session.publicKey, 'badges', freshKey, corruptEntry);
+    const markEmptyCorrupt = server.requests.length;
     await expect(syncBadges(reopened.session, true)).resolves.toBe(false);
+    expect(server.requestsSince(markEmptyCorrupt).filter(r => r.method === 'PUT')).toHaveLength(0);
     expect(server.storedEntryOf(reopened.session.publicKey, 'badges', freshKey)).toEqual(corruptEntry);
+
+    // Non-empty local badges + witness across 304 read=true, read=false, and a fresh session initial read=true.
+    await getActiveStorage().set({ [BADGE_STORAGE_KEY]: ['first-swap'], [BADGE_SEEN_STORAGE_KEY]: [] });
+    await reopened.session.vault.mergeBadgeSyncPrivateRecord({
+      witnesses: { 'first-swap': { transactionIds: [TX_B], verifiedAt: 200 } }
+    });
+    const markLocalCorrupt = server.requests.length;
+    await expect(syncBadges(reopened.session, true)).resolves.toBe(false);
+    await expect(syncBadges(reopened.session, false)).resolves.toBe(false);
+    expect(server.requestsSince(markLocalCorrupt).filter(r => r.method === 'PUT')).toHaveLength(0);
+    expect(server.storedEntryOf(reopened.session.publicKey, 'badges', freshKey)).toEqual(corruptEntry);
+    expect(reopened.session.state.features.badges.higherVersionDigest).toBeDefined();
+
+    // Fresh session (etag === null) with existing local badges also must not clobber unreadable remote data.
+    onBackupLock();
+    onBackupStorageCleared();
+    setActiveVault(freshVault);
+    const nonEmptyStorage = new MemoryStorage();
+    await nonEmptyStorage.set({ [BADGE_STORAGE_KEY]: ['first-swap'], [BADGE_SEEN_STORAGE_KEY]: [] });
+    setActiveStorage(nonEmptyStorage);
+    const reopenedNonEmpty = await getBackupSession();
+    if (!('session' in reopenedNonEmpty)) throw new Error('No session');
+    const markFreshNonEmpty = server.requests.length;
+    await expect(syncBadges(reopenedNonEmpty.session, true)).resolves.toBe(false);
+    await expect(syncBadges(reopenedNonEmpty.session, false)).resolves.toBe(false);
+    expect(server.requestsSince(markFreshNonEmpty).filter(r => r.method === 'PUT')).toHaveLength(0);
+    expect(server.storedEntryOf(reopenedNonEmpty.session.publicKey, 'badges', freshKey)).toEqual(corruptEntry);
+
+    // Once a valid v:1 remote entry replaces the unreadable one, normal merge and upload resume.
+    await uploadRemoteEnvelope(reopenedNonEmpty.session, {
+      v: 1,
+      earned: ['first-deposit'],
+      seen: ['first-deposit'],
+      witnesses: {},
+      credentials: {}
+    });
+    await expect(syncBadges(reopenedNonEmpty.session, true)).resolves.toBe(true);
+    expect(reopenedNonEmpty.session.state.features.badges.higherVersionDigest).toBeUndefined();
+    expect(await readStoredEnvelope(reopenedNonEmpty.session)).toMatchObject({
+      earned: ['first-deposit', 'first-swap'],
+      witnesses: { 'first-swap': { transactionIds: [TX_B], verifiedAt: 200 } }
+    });
   });
 
   it('skips upload with a warning when merged plaintext exceeds 3840 bytes', async () => {

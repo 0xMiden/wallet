@@ -184,12 +184,10 @@ async function readRemoteBadges(session: BackupSession): Promise<RemoteBadgesRea
           mergeResult = await applyAndMergeLocal(session, inspected.envelope);
           higherVersion = false;
           delete session.state.features.badges.higherVersionDigest;
-        } else if (inspected.kind === 'future-version') {
+        } else {
+          // Keep both future-version and unreadable entries write-protected so v:1 never clobbers data it cannot parse.
           higherVersion = true;
           session.state.features.badges.higherVersionDigest = plaintextDigest(latest.plaintext);
-        } else {
-          higherVersion = false;
-          delete session.state.features.badges.higherVersionDigest;
         }
       }
     });
