@@ -9,7 +9,6 @@ import {
   erc20Abi,
   hexToBytes,
   isHex,
-  keccak256,
   type Hex
 } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
@@ -288,6 +287,18 @@ describe('Burner Shield relay extensions', () => {
     expect(
       (await send(harness, '/v1/relay', { method: 'POST', headers: CALLER, body: JSON.stringify(passing) })).status
     ).toBe(200);
+
+    harness.reader.relay = relayState({ gasEstimate: null });
+    const postPassFail = await signedRelayBody(batchNonceOf(7n, STANDARD_NONCE_KEY), [
+      { to: TARGET, value: 3n, data: '0xcafe0001' }
+    ]);
+    const res4 = await send(harness, '/v1/relay', {
+      method: 'POST',
+      headers: CALLER,
+      body: JSON.stringify(postPassFail)
+    });
+    expect(res4.status).toBe(409);
+    expect((await bodyOf(res4)).error).toBe('simulation_failed');
   });
 
   it('polls on-demand via RelaySender.refresh with 1500ms throttling without re-broadcasting or resetting alarm', async () => {
@@ -332,7 +343,7 @@ describe('Burner Shield relay extensions', () => {
       deadline: NOW_S + 600,
       chainNonce: 5
     });
-    expect(submitOutcome.status).toBe('job');
+    if (submitOutcome.status !== 'job') throw new Error('Expected submitted relay job');
     expect(broadcasts).toBe(1);
     const alarmSchedulesBefore = scheduledCalls;
 
@@ -350,7 +361,8 @@ describe('Burner Shield relay extensions', () => {
     status = 'success';
     const settled = await sender.refresh(id);
     expect(settled?.state).toBe('succeeded');
-    expect(settled?.txHash).toBe(keccak256(settled!.txHash).length === 66 ? settled!.txHash : '0x');
+    expect(settled?.txHash).toBe(submitOutcome.job.txHash);
+    expect(settled?.txHash).toMatch(/^0x[0-9a-f]{64}$/);
     expect(broadcasts).toBe(1);
     expect(scheduledCalls).toBe(alarmSchedulesBefore);
   });
