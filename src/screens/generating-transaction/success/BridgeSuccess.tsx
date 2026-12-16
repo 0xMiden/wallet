@@ -88,7 +88,7 @@ export const BridgeSuccess: FC<BridgeSuccessProps> = ({ transaction, txHash, onD
               eyebrow: t('youBridged'),
               amount: amountText,
               caption: networkName ? (
-                <p className="text-sm font-medium text-gray">{t('bridgedToNetwork', { network: networkName })}</p>
+                <p className="text-sm font-medium text-muted">{t('bridgedToNetwork', { network: networkName })}</p>
               ) : undefined
             }
           : undefined

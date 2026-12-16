@@ -45,7 +45,7 @@ const Alert: FC<AlertProps> = ({
       case 'warn':
         return ['bg-yellow-100 dark:bg-yellow-600/20', 'text-yellow-700 dark:text-yellow-300'];
       case 'error':
-        return ['bg-red-100 dark:bg-red-500/15', 'text-red-700 dark:text-red-500'];
+        return ['bg-red-100 dark:bg-red-500/15', 'text-negative-ink'];
     }
   })();
 

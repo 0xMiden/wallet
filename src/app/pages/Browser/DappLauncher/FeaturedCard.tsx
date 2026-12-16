@@ -80,7 +80,7 @@ export const FeaturedCard: FC<FeaturedCardProps> = ({ item, headline, onOpen, lo
         data-testid="explore-featured-card"
         data-dapp-url={item.url}
         className={cn(
-          'flex w-full flex-col overflow-hidden rounded-[18px] bg-page text-left face-heading outline-none ring-1 ring-hairline ring-inset',
+          'flex w-full flex-col overflow-hidden rounded-2xl border border-hairline bg-page text-left face-heading outline-none',
           'focus-visible:ring-2 focus-visible:ring-accent-primary focus-visible:ring-offset-2 focus-visible:ring-offset-page',
           className
         )}

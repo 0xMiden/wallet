@@ -103,7 +103,7 @@ export const SendSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, 
         decimals={tokenMetadata.decimals}
         faucetId={transaction.faucetId}
         symbol={tokenSymbol}
-        className="text-sm font-medium text-gray"
+        className="text-body-sm font-bold text-muted"
       />
     ) : undefined;
   const timestamp = transaction?.completedAt ?? transaction?.initiatedAt;

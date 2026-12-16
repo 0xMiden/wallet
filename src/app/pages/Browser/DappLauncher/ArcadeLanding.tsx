@@ -36,7 +36,7 @@ const GameCard: React.FC<{ item: ExploreItem; onOpen: (url: string) => void; onD
         padding="none"
         onClick={() => onOpen(item.url)}
         aria-label={`${t('arcadeOpenGame')}: ${item.name}`}
-        className="relative block h-72 w-full overflow-hidden rounded-3xl"
+        className="relative block h-72 w-full overflow-hidden rounded-2xl"
         data-testid="arcade-open-game"
       >
         <span

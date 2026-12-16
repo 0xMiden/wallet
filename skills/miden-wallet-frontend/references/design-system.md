@@ -289,8 +289,9 @@ A chart's paint is a token, passed as the custom property itself — recharts an
 A literal hex in a `stroke`, `fill`, `stopColor` or a `ChartContainer` config is the same mistake as
 one in a class. The three earn charts use `var(--status-positive)` for the series, `var(--ds-page)`
 for the ring around the last-point dot and `var(--ds-hairline)` for a reference line. A tooltip sits
-on `ink` with `pure-white` text: `muted` is tuned for `page` and `fill`, so the quiet second line is
-the same white held back (`text-pure-white/70`), not a grey token.
+on `ink` with `page` text, as TokenDetail's does: both flip with the theme, so the inverted card stays
+readable in dark (`pure-white` on `ink` drew an empty white box there). `muted` is tuned for `page` and
+`fill`, so the quiet second line is the page colour held back (`text-page/70`), not a grey token.
 
 Flat does not mean one fill: separation comes from whichever of the three list surfaces above the
 group sits on. A `hairline` border is the `outline` surface, not elevation, and it is how a card

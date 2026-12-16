@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { Icon, IconName } from 'app/icons/v2';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import { Button, ButtonVariant, Card, ErrorLine, Notice, Pill, Skeleton, UsdAmount } from 'components/ui';
+import { EmptyState } from 'components/ui/EmptyState';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { buildCanonicalWatchlistSnapshot } from 'lib/markets/selectors';
 import { compareFiniteValues, parseFiniteNumber } from 'lib/markets/sparkline';
@@ -811,9 +812,11 @@ export const PredictionsRoot: FC = () => {
               <Skeleton className="h-32 w-full rounded-2xl" />
             </div>
           ) : filteredGroups.length === 0 ? (
-            <Card surface="fill" className="p-6 text-center text-body-sm text-muted">
-              {category === 'watchlist' ? t('predictionsWatchlistEmpty') : t('predictionsMarketsEmpty')}
-            </Card>
+            <EmptyState
+              size="compact"
+              icon={IconName.Predictions}
+              title={category === 'watchlist' ? t('predictionsWatchlistEmpty') : t('predictionsMarketsEmpty')}
+            />
           ) : (
             <div className="grid grid-cols-1 gap-3 md:grid-cols-2">{filteredGroups.map(renderGroupCard)}</div>
           )}
@@ -857,9 +860,7 @@ export const PredictionsRoot: FC = () => {
           <div className="flex max-h-[60vh] flex-col gap-2 overflow-y-auto px-4 pb-6">
             <ErrorLine errorId="predictionsCancelOrderFailed">{cancelOrderError}</ErrorLine>
             {openOrders.length === 0 ? (
-              <div className="rounded-2xl bg-fill p-6 text-center text-body-sm text-muted">
-                {t('predictionsNoOpenOrders')}
-              </div>
+              <EmptyState size="compact" icon={IconName.List} title={t('predictionsNoOpenOrders')} />
             ) : (
               openOrders.map(order => {
                 const parsed = parseOutcomeCoin(order.coin);

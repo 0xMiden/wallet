@@ -338,9 +338,8 @@ export default {
       },
       // Custom border radius
       borderRadius: {
+        // Only the tilted Explore art uses it; cards are 16px (`rounded-2xl`) and controls full pills.
         '4xl': '2rem',
-        5: '5px',
-        10: '10px',
         // Design system semantic radii (Foundations · Radius)
         'sm-token': 'var(--radius-sm)',
         'md-token': 'var(--radius-md-token)',

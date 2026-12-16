@@ -341,7 +341,7 @@ export const DappConfirmationModal: FC<DappConfirmationModalProps> = ({ request,
                   />
                 ) : (
                   <>
-                    <p className="mb-4 text-sm text-text-muted">
+                    <p className="mb-4 text-sm text-muted">
                       {t(confirmationPromptKey(request.type), confirmationPromptValues(request))}
                     </p>
 
@@ -363,7 +363,7 @@ export const DappConfirmationModal: FC<DappConfirmationModalProps> = ({ request,
                           <div
                             key={i}
                             data-testid="dapp-confirmation-message"
-                            className="border-b border-border-light py-1 text-xs text-text-muted last:border-b-0 last:pb-0 first:pt-0"
+                            className="border-b border-border-light py-1 text-xs text-muted last:border-b-0 last:pb-0 first:pt-0"
                           >
                             {msg}
                           </div>
@@ -381,7 +381,7 @@ export const DappConfirmationModal: FC<DappConfirmationModalProps> = ({ request,
 
                     {!isTransaction && (
                       <div className="mb-4 rounded-xl bg-grey-50 p-4">
-                        <p className="mb-1 text-xs text-grey-500">{t('account')}</p>
+                        <p className="mb-1 text-xs text-muted">{t('account')}</p>
                         <p className="font-inter text-sm text-grey-900">
                           {shownAccountId ? truncateAddress(shownAccountId) : t('noAccountSelected')}
                         </p>
@@ -395,9 +395,9 @@ export const DappConfirmationModal: FC<DappConfirmationModalProps> = ({ request,
                         </p>
                         {requestsStandingPrivateData ? (
                           <>
-                            <p className="mt-1 text-xs text-grey-500">{t('accessWillBeGranted')}</p>
+                            <p className="mt-1 text-xs text-muted">{t('accessWillBeGranted')}</p>
                             <p className="text-xs font-semibold text-grey-900">{allowedPrivateDataList}</p>
-                            <p className="mt-2 text-xs text-grey-500">{t('confirmPrivateDataPermissionDescription')}</p>
+                            <p className="mt-2 text-xs text-muted">{t('confirmPrivateDataPermissionDescription')}</p>
                             <CheckboxConsent
                               className="mt-3"
                               checked={standingAccessAcknowledged}
@@ -411,13 +411,13 @@ export const DappConfirmationModal: FC<DappConfirmationModalProps> = ({ request,
                             </CheckboxConsent>
                           </>
                         ) : (
-                          <p className="mt-1 text-xs text-grey-500">{t('confirmationRequired')}</p>
+                          <p className="mt-1 text-xs text-muted">{t('confirmationRequired')}</p>
                         )}
                       </div>
                     )}
 
                     <div className="rounded-xl bg-fill p-4">
-                      <p className="mb-1 text-xs text-text-muted">{t('network')}</p>
+                      <p className="mb-1 text-xs text-muted">{t('network')}</p>
                       {/* Every request runs on the wallet's own network; `request.network` is only the dApp's claim. */}
                       <p className="text-sm text-ink" data-testid="dapp-confirmation-network">
                         {t(getEffectiveNetworkName())}

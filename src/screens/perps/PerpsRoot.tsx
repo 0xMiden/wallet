@@ -6,6 +6,7 @@ import { Icon, IconName } from 'app/icons/v2';
 import { usePageActive } from 'app/layouts/page-active';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import { Button, ButtonVariant, Card, Notice, Pill, Skeleton, UsdAmount } from 'components/ui';
+import { EmptyState } from 'components/ui/EmptyState';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import {
   buildCanonicalWatchlistSnapshot,
@@ -639,9 +640,7 @@ export const PerpsRoot: FC = () => {
                   </div>
                 )
               ) : (
-                <div className="rounded-2xl bg-fill p-4 text-center text-body-sm text-muted">
-                  {t('perpsNoMarketsMatch')}
-                </div>
+                <EmptyState size="compact" icon={IconName.Search} title={t('perpsNoMarketsMatch')} />
               )
             ) : (
               <div className="flex flex-col divide-y divide-hairline overflow-hidden rounded-2xl bg-fill">

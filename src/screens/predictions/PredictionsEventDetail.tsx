@@ -17,6 +17,7 @@ import {
   SegmentedControl,
   Skeleton
 } from 'components/ui';
+import { EmptyState } from 'components/ui/EmptyState';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { parseAlertDeepLink } from 'lib/alerts/deep-link';
 import { predictionOddsTargetPercent } from 'lib/alerts/engine';
@@ -359,9 +360,7 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
         commandTitle={t('predictionsEventDetailTitle')}
         onBack={handleBack}
       >
-        <Card surface="fill" className="p-6 text-center text-body-sm text-muted">
-          {t('predictionsOutcomeNotFound')}
-        </Card>
+        <EmptyState size="compact" icon={IconName.Predictions} title={t('predictionsOutcomeNotFound')} />
       </SubPageLayout>
     );
   }

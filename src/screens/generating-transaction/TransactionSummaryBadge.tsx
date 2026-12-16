@@ -168,7 +168,7 @@ export const TransactionSummaryBadge: FC<TransactionSummaryBadgeProps> = ({
     // reads as "this whole list → Consumed".
     <div
       className={classNames(
-        'flex w-full items-center justify-center gap-2 rounded-3xl bg-fill px-4 py-4 text-base',
+        'flex w-full items-center justify-center gap-2 rounded-2xl bg-fill px-4 py-4 text-base',
         className
       )}
     >
@@ -217,10 +217,10 @@ const SwapAmountText: FC<{ amount?: bigint; decimals?: number; symbol: string; r
         symbol={symbol}
         rounding={rounding}
         className="text-ink"
-        symbolClassName="text-gray"
+        symbolClassName="text-muted"
       />
     ) : (
-      <span className="text-gray">{symbol}</span>
+      <span className="text-muted">{symbol}</span>
     )}
   </span>
 );

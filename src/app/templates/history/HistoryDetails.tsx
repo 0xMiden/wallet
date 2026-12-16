@@ -470,17 +470,17 @@ const BridgeHeroAmounts: FC<{ entry: IHistoryEntry; now: number }> = ({ entry, n
   return (
     <div className="mt-1 flex w-full min-w-0 max-w-full flex-wrap items-baseline justify-center gap-2 text-center font-heading font-extrabold text-[2.5rem] leading-none break-all">
       <span className="min-w-0 text-ink">{inAmount}</span>
-      <span className="min-w-0 text-text-muted">{inLabel}</span>
+      <span className="min-w-0 text-muted">{inLabel}</span>
       {entry.bridgeProvider !== 'usdcx' && (
         <>
           <Icon
             name={IconName.ArrowRight}
             size="md"
             fill="currentColor"
-            className="mx-0.5 shrink-0 self-center text-text-muted"
+            className="mx-0.5 shrink-0 self-center text-muted"
           />
           <span className="min-w-0 text-ink">{displayedOutAmount}</span>
-          <span className="min-w-0 text-text-muted">{outLabel}</span>
+          <span className="min-w-0 text-muted">{outLabel}</span>
         </>
       )}
     </div>
@@ -634,9 +634,8 @@ function useHistorySwapOrderTracking(
 
 // The receive and Guardian-switch heroes share one type scale: a grey line, a headline, a caption.
 const HERO_EYEBROW_CLASS = 'mt-2 text-center font-heading text-[20px] font-extrabold leading-tight text-muted';
-const HERO_HEADLINE_CLASS =
-  'max-w-full truncate text-center font-heading text-[32px] font-black leading-tight text-ink';
-const HERO_CAPTION_CLASS = '-mt-0.5 text-sm font-medium text-gray';
+const HERO_HEADLINE_CLASS = 'max-w-full truncate text-center text-hero-value leading-tight text-ink';
+const HERO_CAPTION_CLASS = '-mt-0.5 text-body-sm font-bold text-muted';
 
 export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
   const { t } = useTranslation();
@@ -1224,7 +1223,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
       >
         {loadError ? (
           <div className="flex-1 flex flex-col items-center justify-center p-4">
-            <p className="text-red-500 text-center mb-2">{t('smthWentWrong')}</p>
+            <p className="text-negative-ink text-center mb-2">{t('smthWentWrong')}</p>
             <HistoryError
               errorId={
                 deriveError
@@ -1233,11 +1232,11 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                     : null
                   : 'historyDetailsLoadError'
               }
-              className="text-text-muted text-sm text-center select-text"
+              className="text-muted text-sm text-center select-text"
             >
               {loadError}
             </HistoryError>
-            <p className="text-text-muted text-xs text-center mt-2 select-text">
+            <p className="text-muted text-xs text-center mt-2 select-text">
               {t('historyDetailsIdLabel', { id: transactionId })}
             </p>
           </div>
@@ -1349,7 +1348,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                   ) : (
                     <div className="mt-1 flex max-w-full items-baseline justify-center gap-2 text-center font-heading font-extrabold text-[2.5rem] leading-none">
                       {historyAmount !== undefined && <span className="text-ink">{historyAmount}</span>}
-                      {entry.token && <span className="text-text-muted">{entry.token}</span>}
+                      {entry.token && <span className="text-muted">{entry.token}</span>}
                       {/* A name claim moves no fungible asset: show the name, not an empty amount. */}
                       {entry.amount === undefined && !entry.token && entry.midenNameLabel && (
                         <span className="min-w-0 truncate text-ink">{formatMidenName(entry.midenNameLabel)}</span>
@@ -1361,7 +1360,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                     <p
                       className={cn(
                         // Under the receive amount it reads as that amount's own caption, tucked up to it.
-                        receiveHero ? HERO_CAPTION_CLASS : 'text-sm font-medium text-gray',
+                        receiveHero ? HERO_CAPTION_CLASS : 'text-sm font-medium text-muted',
                         !receiveHero && historySummaryBadgeContent && !isBridge && 'mt-2'
                       )}
                     >
@@ -1575,7 +1574,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                     </DetailRow>
                     {earnWithdraw.phase === 'failed' && earnWithdraw.error && (
                       <DetailRow label={t('error')}>
-                        <span className="text-status-negative wrap-break-word select-text">{earnWithdraw.error}</span>
+                        <span className="text-negative-ink wrap-break-word select-text">{earnWithdraw.error}</span>
                       </DetailRow>
                     )}
                   </DetailSection>
@@ -1698,13 +1697,13 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                     <div className="px-4 py-3">
                       <p
                         data-testid="history-note-delivery-warning"
-                        className="text-sm font-medium text-status-negative wrap-break-word select-text"
+                        className="text-sm font-medium text-negative-ink wrap-break-word select-text"
                       >
                         {entry.noteDelivery === 'undelivered'
                           ? t('noteDeliveryUndeliveredBody')
                           : t('noteDeliveryPendingBody')}
                       </p>
-                      <p className="text-xs font-medium text-text-muted wrap-break-word select-text">
+                      <p className="text-xs font-medium text-muted wrap-break-word select-text">
                         {entry.relayRetriesStopped
                           ? t('noteDeliveryRetriesStoppedHint')
                           : t('noteDeliveryRecoveryHint')}
@@ -1754,7 +1753,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                   <div>
                     {entry.bridgeInWalletReplyUnconfirmed ? (
                       <DetailSection title={t('notConfirmed')}>
-                        <p className="px-4 py-3 text-sm text-gray-500 wrap-break-word">{entry.errorMessage}</p>
+                        <p className="px-4 py-3 text-sm text-muted wrap-break-word">{entry.errorMessage}</p>
                       </DetailSection>
                     ) : (
                       <TransactionFailureCard
@@ -1886,7 +1885,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                         <span
                           className={classNames(
                             'wrap-break-word select-text',
-                            entry.oneClickTracking.phase === 'expired' ? 'text-muted' : 'text-status-negative'
+                            entry.oneClickTracking.phase === 'expired' ? 'text-muted' : 'text-negative-ink'
                           )}
                         >
                           {entry.oneClickTracking.error ??
@@ -2089,7 +2088,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
         {canCancel && (
           <div className="shrink-0 pt-3 pb-4">
             {actions.cancelError && (
-              <HistoryError errorId={actions.cancelErrorId} className="mb-2 text-center text-sm text-status-negative">
+              <HistoryError errorId={actions.cancelErrorId} className="mb-2 text-center text-sm text-negative-ink">
                 {actions.cancelError}
               </HistoryError>
             )}
@@ -2119,7 +2118,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                 errorId={actions.retryErrorId}
                 diagnostics={actions.retryErrorDiagnostics}
                 data-testid="history-retry-error"
-                className="mb-2 text-center text-sm text-status-negative"
+                className="mb-2 text-center text-sm text-negative-ink"
               >
                 {actions.retryError}
               </HistoryError>

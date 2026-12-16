@@ -133,7 +133,7 @@ export const SwapSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, 
         <section className="mt-6 w-full" aria-labelledby="swap-success-activity-label">
           <div
             id="swap-success-activity-label"
-            className="inline-flex rounded-full bg-fill px-2.5 py-1 font-heading text-sm font-bold leading-4 text-text-secondary-token"
+            className="inline-flex rounded-full bg-fill px-2.5 py-1 font-heading text-sm font-bold leading-4 text-muted"
           >
             {t('swapActivityTitle')}
           </div>

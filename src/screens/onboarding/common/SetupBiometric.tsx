@@ -183,7 +183,7 @@ export const SetupBiometricScreen: React.FC<SetupBiometricScreenProps> = ({ onSw
                 </ScanFrame>
               </button>
               <h1 className="text-2xl font-semibold font-heading text-ink text-center mt-8">{promptTitle}</h1>
-              {error && <p className="text-sm text-status-negative text-center mt-3 px-4">{error.message}</p>}
+              {error && <p className="text-sm text-negative-ink text-center mt-3 px-4">{error.message}</p>}
             </>
           ) : (
             <>
@@ -197,7 +197,7 @@ export const SetupBiometricScreen: React.FC<SetupBiometricScreenProps> = ({ onSw
               <h1 className="text-2xl font-semibold font-heading text-ink text-center mt-8">
                 {t('biometricConfirmed')}
               </h1>
-              <p className="text-base text-text-tertiary-token text-center mt-2">{t('onlyOneMoreStep')}</p>
+              <p className="text-base text-muted text-center mt-2">{t('onlyOneMoreStep')}</p>
             </>
           )}
         </div>

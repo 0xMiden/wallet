@@ -139,7 +139,7 @@ export const SuccessAmountBlock: FC<{ amountText?: ReactNode; subline?: ReactNod
 
   return (
     <div className="mt-4 flex w-full flex-col items-center">
-      <div className="font-heading text-center text-3xl font-bold leading-none text-pure-black">{amountText}</div>
+      <div className="font-heading text-center text-3xl font-bold leading-none text-ink">{amountText}</div>
       {subline}
     </div>
   );
@@ -228,8 +228,7 @@ export interface SuccessSummary {
 
 // The Activity detail's receive hero type scale (HistoryDetails), so a receipt and its Activity page match.
 const SUMMARY_EYEBROW_CLASS = 'mt-2 text-center font-heading text-[20px] font-extrabold leading-tight text-muted';
-const SUMMARY_HEADLINE_CLASS =
-  'max-w-full truncate text-center font-heading text-[32px] font-black leading-tight text-ink';
+const SUMMARY_HEADLINE_CLASS = 'max-w-full truncate text-center text-hero-value leading-tight text-ink';
 
 export interface TransactionSuccessLayoutProps {
   /** Optional `data-testid` on the outer layout container. */
@@ -320,7 +319,7 @@ export const TransactionSuccessLayout: FC<TransactionSuccessLayoutProps> = ({
         footer={
           <div className="flex w-full flex-col items-center gap-3">
             {footerDescription && (
-              <p className="text-center font-heading text-sm font-semibold text-gray">{footerDescription}</p>
+              <p className="text-center font-heading text-sm font-semibold text-muted">{footerDescription}</p>
             )}
             {actions}
           </div>

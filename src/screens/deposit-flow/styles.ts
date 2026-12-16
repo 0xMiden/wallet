@@ -109,10 +109,10 @@ export const NOTE = 'px-1 text-[14px] leading-5 font-semibold text-muted';
 export const HERO_A = 'flex flex-col items-center gap-1.5 pt-0.5 pb-1 text-center';
 /** `.heroA .lab`. */
 export const HERO_A_LABEL = 'mt-2 text-[15px] font-bold text-muted';
-/** `.phone .heroA .a2`: 32/40 bold. */
-export const HERO_A_AMOUNT = 'text-[32px] leading-10 font-bold tabular-nums text-ink [overflow-wrap:anywhere]';
-/** `.heroA .usd`. */
-export const HERO_A_USD = 'text-[16px] font-bold text-muted';
+/** The amount at the hero size every review and receipt uses. */
+export const HERO_A_AMOUNT = 'text-hero-value tabular-nums text-ink [overflow-wrap:anywhere]';
+/** The USD line under a hero amount, as on Swap review and the receipts. */
+export const HERO_A_USD = 'text-body-sm font-bold text-muted';
 /** `.sendpill`. */
 export const SENDPILL =
   'self-center rounded-full bg-fill px-3.5 py-2 text-center text-[14px] leading-5 font-semibold text-muted';
