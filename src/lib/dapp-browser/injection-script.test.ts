@@ -88,6 +88,7 @@ type FakeWindow = {
   postMessage: jest.Mock;
   midenWallet?: any;
   __midenWalletResponse?: (r: unknown) => void;
+  __breadShieldDispatchEvent?: (event: unknown, args?: unknown) => void;
   [k: string]: unknown;
 };
 

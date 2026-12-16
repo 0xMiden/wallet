@@ -362,10 +362,12 @@ describe('useShieldTabState', () => {
       nativeWei: 1_000_000_000_000_000_000n
     });
 
-    const { result, rerender } = renderHook(
-      ({ address, chainId }: { address?: Address; chainId?: number }) => useShieldBurnerBalances(address, chainId),
-      { initialProps: { address: BURNER_ADDR, chainId: 8453 } }
-    );
+    const { result, rerender } = renderHook<
+      ReturnType<typeof useShieldBurnerBalances>,
+      { address?: Address; chainId?: number }
+    >(({ address, chainId }) => useShieldBurnerBalances(address, chainId), {
+      initialProps: { address: BURNER_ADDR, chainId: 8453 }
+    });
     await waitFor(() => expect(result.current.usdcBaseUnits).toBe(25_000_000n));
     expect(result.current.usdcFormatted).toBe('25.00');
 
