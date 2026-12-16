@@ -258,7 +258,7 @@ function assertOptionalFromMatches(raw: unknown, getExpectedAddress: () => Addre
 }
 
 function throwMappedSignRuleError(err: unknown): never {
-  if (err instanceof ShieldSignRuleError) {
+  if (err instanceof ShieldSignRuleError || (err instanceof Error && /^shield-sign\[[^\]]+\]:/.test(err.message))) {
     throw new ShieldProviderRpcError(-32602, err.message);
   }
   throw err;

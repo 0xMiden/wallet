@@ -20,6 +20,7 @@ import {
   RELAY_FEE_RENEW_MARGIN_SECONDS,
   RELAY_RESUME_GRACE_SECONDS
 } from 'lib/evm-relay/submit';
+import { PublicError } from 'lib/miden/back/public-error';
 import type { IShieldBurner, IShieldRelayJob } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 import { ShieldSignRuleError } from 'lib/miden/shield-key/sign-rules';
@@ -3280,6 +3281,50 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
     await expect(
       hAuthErrMap.provider.request({ method: 'eth_sendTransaction', params: [{ to: TARGET, data: '0x1234' }] })
     ).rejects.toMatchObject({ code: -32602 });
+
+    // Vault PublicError / serialized Error preserving shield-sign[<code>]: prefix also maps to -32602; other PublicErrors propagate unmapped.
+    const hVaultErrMap = harness({
+      signPersonalMessage: async () => {
+        throw new PublicError('shield-sign[personal-message]: vault denied');
+      },
+      signTypedData: async () => {
+        throw new Error('shield-sign[typed-data]: vault denied typed');
+      },
+      signEvmOp: async () => {
+        throw new PublicError('shield-sign[batch]: vault denied batch');
+      }
+    });
+    await hVaultErrMap.provider.request({ method: 'eth_requestAccounts' });
+    await expect(
+      hVaultErrMap.provider.request({ method: 'personal_sign', params: ['hello', BURNER_ADDR] })
+    ).rejects.toMatchObject({ code: -32602 });
+    await expect(
+      hVaultErrMap.provider.request({
+        method: 'eth_signTypedData_v4',
+        params: [
+          BURNER_ADDR,
+          JSON.stringify({
+            domain: { name: 'App', version: '1', chainId: 8453 },
+            types: { Mail: [{ name: 'contents', type: 'string' }] },
+            primaryType: 'Mail',
+            message: { contents: 'hi' }
+          })
+        ]
+      })
+    ).rejects.toMatchObject({ code: -32602 });
+    await expect(
+      hVaultErrMap.provider.request({ method: 'eth_sendTransaction', params: [{ to: TARGET, data: '0x1234' }] })
+    ).rejects.toMatchObject({ code: -32602 });
+
+    const hOtherPublicErr = harness({
+      signPersonalMessage: async () => {
+        throw new PublicError('Vault is locked');
+      }
+    });
+    await hOtherPublicErr.provider.request({ method: 'eth_requestAccounts' });
+    await expect(
+      hOtherPublicErr.provider.request({ method: 'personal_sign', params: ['hello', BURNER_ADDR] })
+    ).rejects.toThrow('Vault is locked');
   });
 
   it('matches harness getRelayChainConfig by chainId and enforces updateBurner epoch/address guards without leaking patch metadata', async () => {
