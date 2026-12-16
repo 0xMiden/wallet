@@ -31,7 +31,7 @@ const NO_SPONSOR_CAUSE: RelaySponsorCheck = { cause: undefined };
 
 /** The time before the hook reads the price again after a read that gave no fee limit. */
 export const RELAY_FEE_RESERVE_RETRY_MS = 30_000;
-/** The time after which the hook asks for the estimate of a route again, while the step stays open. */
+/** The time after which the hook reads the relay account again in `sponsor` mode, while the step stays open. */
 export const RELAY_FEE_ESTIMATE_REFRESH_MS = 60_000;
 
 /**
@@ -140,8 +140,13 @@ export interface RelayFeeReserveInput {
   decimals: number;
   /** The relay address: the source of the estimate. */
   source: string | undefined;
-  /** The amount or the review step is on screen, and the page is active: only then the hook asks for estimates. */
+  /** The amount or the review step is on screen, and the page is active: only then the hook asks the relay. */
   active: boolean;
+  /**
+   * The user typed an amount above zero. The hook asks for no estimate before that: an estimate with no amount on
+   * screen is a request for nothing.
+   */
+  amountTyped: boolean;
   /** The estimate calls of each route that has an estimate (`relayEstimateCallsOf`). */
   estimateCalls: RelayEstimateCalls;
   /**
@@ -151,17 +156,10 @@ export interface RelayFeeReserveInput {
   pendingRoutes?: readonly RelayRoute[];
 }
 
-/** A key of the calls: the same calls give the same key, whatever object holds them. */
-function callsKey(calls: readonly BatchCall[]): string {
-  return calls.map(call => `${call.to}:${call.value}:${call.data}`).join(',');
-}
-
 interface WantedEstimate {
   route: RelayRoute;
-  /** The key of the route for one chain, token and decimals. The last estimate of the route is kept under it. */
+  /** The key of the route for one chain, token and decimals: one request for each, and its estimate is kept under it. */
   routeKey: string;
-  /** The key of the calls of the route: one request for each. */
-  key: string;
   calls: readonly BatchCall[];
 }
 
@@ -176,14 +174,15 @@ interface WantedEstimate {
  *   (`relaySponsorReserveOf`).
  * - The fee limit is read once for each chain, token and decimals, and again every `RELAY_FEE_RESERVE_RETRY_MS` after
  *   an `unavailable` read.
- * - The estimate of a route is asked once for each chain, token and calls (the calls do not change with the typed
- *   amount), only while `active`, and again every `RELAY_FEE_ESTIMATE_REFRESH_MS` while it stays active. One request
- *   of a route runs at a time. While the first estimate of a route is in flight, that route has no reserve (null).
- *   When its calls change, it keeps its last estimate for the same chain, token and decimals until the new estimate
- *   answers. The same applies to a route of `pendingRoutes`, whose calls are not known yet.
+ * - The estimate of a route is asked ONE time for each chain, token and route, only while `active` and after the user
+ *   typed an amount (`amountTyped`). The estimate calls carry a tiny amount and do not change with the typed amount,
+ *   so one answer serves the route while the screen stays mounted: there is no refresh, and calls that change later
+ *   (Circle signs its sample quote again) start no new request. The margin over the estimate and the exact fees at
+ *   the arrival of the funds cover a gas price that moves. Until the estimate of a route answers, that route has no
+ *   reserve (null). The same applies to a route of `pendingRoutes`, whose calls are not known yet.
  */
 export function useRelayFeeReserve(input: RelayFeeReserveInput): RelayFeeReserve {
-  const { gasMode, chainId, decimals, active, estimateCalls, pendingRoutes = [] } = input;
+  const { gasMode, chainId, decimals, active, amountTyped, estimateCalls, pendingRoutes = [] } = input;
   const address = gasMode === 'deduct' ? lowerAddress(input.token) : null;
   const source = lowerAddress(input.source);
   const limitKey = address === null ? null : `${chainId}:${address}:${decimals}`;
@@ -192,8 +191,8 @@ export function useRelayFeeReserve(input: RelayFeeReserveInput): RelayFeeReserve
   const [estimates, setEstimates] = useState<Readonly<Record<string, RelayEstimateResult>>>({});
   // The last `sponsor` mode check of each chain and source.
   const [sponsorChecks, setSponsorChecks] = useState<Readonly<Record<string, RelaySponsorCheck>>>({});
-  const askedAt = useRef(new Map<string, number>());
-  const inFlight = useRef(new Set<string>());
+  // The routes (by route key) that the hook asked the estimate of. A route is asked one time.
+  const asked = useRef(new Set<string>());
 
   useEffect(() => {
     if (limitKey === null || address === null) return undefined;
@@ -216,45 +215,26 @@ export function useRelayFeeReserve(input: RelayFeeReserveInput): RelayFeeReserve
   if (limitKey !== null) {
     for (const route of ROUTES) {
       const calls = estimateCalls[route];
-      if (calls !== undefined) {
-        const routeKey = `${limitKey}:${route}`;
-        wanted.push({ route, routeKey, key: `${routeKey}:${callsKey(calls)}`, calls });
-      }
+      if (calls !== undefined) wanted.push({ route, routeKey: `${limitKey}:${route}`, calls });
     }
   }
-  const wantedKey = wanted.map(entry => entry.key).join('|');
+  // The effect runs again when the wanted routes change, not when the calls of a wanted route change.
+  const wantedKey = wanted.map(entry => entry.routeKey).join('|');
   const wantedRef = useRef(wanted);
   wantedRef.current = wanted;
 
   useEffect(() => {
-    if (!active || wantedKey === '' || address === null || source === null) return undefined;
+    if (!active || !amountTyped || wantedKey === '' || address === null || source === null) return;
     const feeToken: RelayFeeAsset = { address, decimals };
-    const ask = (refresh: boolean) => {
-      const now = Date.now();
-      // The calls of a route can change (Circle signs the sample quote of its estimate again). Calls that are no
-      // longer wanted are forgotten.
-      const wantedKeys = new Set(wantedRef.current.map(entry => entry.key));
-      for (const key of [...askedAt.current.keys()]) {
-        if (!wantedKeys.has(key)) askedAt.current.delete(key);
-      }
-      for (const { routeKey, key, calls } of wantedRef.current) {
-        const last = askedAt.current.get(key);
-        if (inFlight.current.has(key)) continue;
-        if (!refresh && last !== undefined && now - last < RELAY_FEE_ESTIMATE_REFRESH_MS) continue;
-        inFlight.current.add(key);
-        askedAt.current.set(key, now);
+    for (const { routeKey, calls } of wantedRef.current) {
+      if (!asked.current.has(`${source}:${routeKey}`)) {
+        asked.current.add(`${source}:${routeKey}`);
         readRelayFeeEstimate(source, chainId, calls, feeToken).then(result => {
-          inFlight.current.delete(key);
-          // An answer for calls that the route no longer wants is dropped: the estimate of its new calls is asked.
-          if (!wantedRef.current.some(entry => entry.key === key)) return;
           setEstimates(current => ({ ...current, [routeKey]: result }));
         });
       }
-    };
-    ask(false);
-    const timer = setInterval(() => ask(true), RELAY_FEE_ESTIMATE_REFRESH_MS);
-    return () => clearInterval(timer);
-  }, [active, address, chainId, decimals, source, wantedKey]);
+    }
+  }, [active, address, amountTyped, chainId, decimals, source, wantedKey]);
 
   const sponsorKey = gasMode === 'sponsor' && source !== null ? `${chainId}:${source}` : null;
   useEffect(() => {

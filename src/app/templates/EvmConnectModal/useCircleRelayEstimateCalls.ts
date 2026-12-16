@@ -9,7 +9,6 @@ import { buildDepositForBurnWithHookAndFeesArgs, buildExecutorBurnIntent, quoteE
 import { executorDepositCalls } from './relay-fee-estimate';
 
 const SAMPLE_BURN_AMOUNT = '0.001';
-const QUOTE_REFRESH_MS = 45_000;
 
 /** Get Circle's signed fee for the sample that the relay simulates with its own USDC. */
 export function useCircleRelayEstimateCalls(
@@ -34,7 +33,8 @@ export function useCircleRelayEstimateCalls(
             value: intent.value + quote.feeTotalAmount
           });
         },
-    { refreshInterval: QUOTE_REFRESH_MS, revalidateOnFocus: false, shouldRetryOnError: false }
+    // One quote: the relay estimate that uses these calls is asked one time (`useRelayFeeReserve`).
+    { revalidateOnFocus: false, revalidateOnReconnect: false, shouldRetryOnError: false }
   );
   return { calls: data, pending: target !== null && isLoading };
 }

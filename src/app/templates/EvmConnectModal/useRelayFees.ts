@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import type { TFunction } from 'i18next';
 
@@ -148,9 +148,16 @@ export function useRelayFees({
     }
   })();
   const feeTokenDecimals = sourceTokenDecimalsOf(fastKey, usdcDecimals, token, erc20);
-  // The relay estimate of each route with a tiny amount (`relay-fee-estimate.ts`): it does not change with the typed
-  // amount, so the hook asks for it once for each chain, token and route, and again each minute.
-  const availableRoutesKey = availableRelayRoutes.join(',');
+  // The relay estimate of the selected route with a tiny amount (`relay-fee-estimate.ts`): it does not change with the
+  // typed amount, so the hook asks for it one time for each chain, token and route, and only after the user typed an
+  // amount. A route that is not selected keeps the fee limit until the user selects it.
+  const estimateRoute = availableRelayRoutes.includes(relayRoute) ? relayRoute : undefined;
+  // True from the first amount above zero. It stays true when the user clears the field, so the estimate that was
+  // read stays on screen while the user types another amount.
+  const [amountTyped, setAmountTyped] = useState(false);
+  useEffect(() => {
+    if (Number(amount) > 0) setAmountTyped(true);
+  }, [amount]);
   // The Epoch estimate calls need the lock settings of the allocator: one read, only in `deduct` mode.
   const epochLock = useEpochLockConfig(
     allocatorUrl,
@@ -162,13 +169,13 @@ export function useRelayFees({
     usdcxSource,
     bridgeConfig.config?.relay?.executor,
     midenAccount.publicKey,
-    estimateActive && gasMode === 'deduct' && availableRelayRoutes.includes('usdcx')
+    estimateActive && amountTyped && gasMode === 'deduct' && estimateRoute === 'usdcx'
   );
   const relayEstimateCalls = useMemo(
     () =>
       relayEstimateCallsOf({
         gasMode,
-        routes: RELAY_ROUTES_BY_COST.filter(candidate => availableRoutesKey.split(',').includes(candidate)),
+        routes: estimateRoute === undefined ? [] : [estimateRoute],
         token: sourceTokenAddress,
         midenAccountId: midenAccount.publicKey,
         agglayer: agglayerRecovery,
@@ -178,7 +185,7 @@ export function useRelayFees({
       }),
     [
       agglayerRecovery,
-      availableRoutesKey,
+      estimateRoute,
       circleEstimate.calls,
       epochLock.config,
       gasMode,
@@ -194,8 +201,12 @@ export function useRelayFees({
     decimals: feeTokenDecimals,
     source: relaySource?.address,
     active: estimateActive,
+    amountTyped,
     estimateCalls: relayEstimateCalls,
-    pendingRoutes: pendingEstimateRoutesOf(circleEstimate.pending, epochLock.pendingRoutes)
+    // Only the selected route waits for an estimate.
+    pendingRoutes: pendingEstimateRoutesOf(circleEstimate.pending, epochLock.pendingRoutes).filter(
+      candidate => candidate === estimateRoute
+    )
   });
   const arrivalFees = pricedFeesOf(pendingDeposit, arrivalPricing);
   const arrivalCircleBurn = arrivalFees?.circleBurn;
