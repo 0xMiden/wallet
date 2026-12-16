@@ -9,7 +9,7 @@ import { ConsumeTransaction, ITransaction, ITransactionStatus } from '../db/type
 import { ConsumableNote, NoteTypeEnum } from '../types';
 import { MAX_RETRY_BACKOFF_SEC, RETRY_COOLDOWN_SEC } from './claim-backoff';
 import { USER_CANCELLED_TRANSACTION_REASON } from './constants';
-import { claimNoteIdsOf, failedNoteClaimFrom, readFailedNoteClaims } from './failed-claims';
+import { failedNoteClaimFrom, readFailedNoteClaims } from './failed-claims';
 
 const ACCOUNT = 'mtst1account';
 const OTHER_ACCOUNT = 'mtst1other';
@@ -54,20 +54,6 @@ const holdingRow = (noteIds: string[], completedAt: number): ITransaction =>
     ]
   });
 
-describe('claimNoteIdsOf', () => {
-  it('reads the batch list of a batch row', () => {
-    expect(claimNoteIdsOf({ noteId: 'a', noteIds: ['a', 'b'] })).toEqual(['a', 'b']);
-  });
-
-  it('reads the one note of a single-note row', () => {
-    expect(claimNoteIdsOf({ noteId: 'a' })).toEqual(['a']);
-  });
-
-  it('reads nothing from a row with no note', () => {
-    expect(claimNoteIdsOf({})).toEqual([]);
-  });
-});
-
 describe('failedNoteClaimFrom', () => {
   it('gives no entry for a note with no claim', () => {
     expect(failedNoteClaimFrom('a', [], ACCOUNT, NOW)).toBeUndefined();
@@ -92,6 +78,13 @@ describe('failedNoteClaimFrom', () => {
 
   it('gives the failure of a single-note row that has no batch list', () => {
     const row = claimRow(['a'], NOW - 60, { noteIds: undefined });
+
+    expect(failedNoteClaimFrom('a', [row], ACCOUNT, NOW)?.claimId).toBe(row.id);
+  });
+
+  // The queue reads such a row's note from `noteId` (`claimNoteIdsOf`), so its failure must show too.
+  it('gives the failure of a single-note row whose batch list is empty', () => {
+    const row = claimRow(['a'], NOW - 60, { noteIds: [] });
 
     expect(failedNoteClaimFrom('a', [row], ACCOUNT, NOW)?.claimId).toBe(row.id);
   });

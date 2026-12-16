@@ -3,6 +3,7 @@ import { isLiveTransaction, type ITransaction, ITransactionStatus } from 'lib/mi
 import * as Repo from 'lib/miden/repo';
 
 import { unattendedClaimBackoffSec } from './claim-backoff';
+import { claimNoteIdsOf } from './claim-made-elsewhere';
 import { isUserCancelledTransaction } from './constants';
 import { holdsNotes, nowSeconds } from './verdict-rules';
 
@@ -30,10 +31,6 @@ export interface FailedNoteClaim {
 }
 
 const failedAtOf = (row: ITransaction): number => row.completedAt ?? row.initiatedAt;
-
-/** The row's note ids: the batch list, else the one note of a single-note row. */
-export const claimNoteIdsOf = (row: Pick<ITransaction, 'noteId' | 'noteIds'>): string[] =>
-  row.noteIds ?? (row.noteId ? [row.noteId] : []);
 
 /**
  * One note's failed claim, from the rows that name the note. It follows the claim queue's own rule
