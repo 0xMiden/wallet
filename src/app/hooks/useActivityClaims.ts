@@ -509,10 +509,11 @@ export function useActivityClaims(sharedRead?: ScopedClaimableNotesRead) {
     return built.map(item => {
       const cannotPayFee = item.cannotPayFee === true || refusedById.get(item.note.id);
       const withFee = cannotPayFee === undefined ? item : { ...item, cannotPayFee };
-      // Only a failure that a row recorded has a reason to show. A claim that the queue refused before it wrote a row
-      // has no `txId`, and an older row's reason would not be the reason of this failure.
-      const claimFailure =
-        withFee.status === 'failed' && withFee.txId !== undefined ? failedNoteClaims.get(item.note.id) : undefined;
+      // Only the failure that this card's own row recorded has a reason to show. A claim that the queue refused before
+      // it wrote a row has no `txId`, and an Unconfirmed row that reads as failed is not the Failed row: an older row's
+      // reason would not be the reason of this failure.
+      const noteFailure = withFee.status === 'failed' ? failedNoteClaims.get(item.note.id) : undefined;
+      const claimFailure = noteFailure?.claimId === withFee.txId ? noteFailure : undefined;
       if (claimFailure === undefined) return withFee;
       return { ...withFee, claimFailure, unattendedRetry: unattendedNoteIds.has(item.note.id) };
     });

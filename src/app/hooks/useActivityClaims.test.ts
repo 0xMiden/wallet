@@ -3047,6 +3047,16 @@ describe('the failed claim of a note', () => {
     expect(result.current.items[0]).toMatchObject({ status: 'failed', txId: 'tx-old', claimFailure: failure(note.id) });
   });
 
+  // An Unconfirmed claim that holds no notes reads as failed, under its own row: an older row's reason is not its reason.
+  it("is not attached to a failed item whose own row is not the failed claim's row", () => {
+    failNote(note);
+    mockClaim.retriableTxIds = new Map([[note.id, 'tx-unconfirmed']]);
+    const { result } = renderHook(() => useActivityClaims());
+
+    expect(result.current.items[0]).toMatchObject({ status: 'failed', txId: 'tx-unconfirmed' });
+    expect(result.current.items[0]?.claimFailure).toBeUndefined();
+  });
+
   it('is not attached to an item that is not failed', () => {
     mockFailedClaims = new Map([[note.id, failure(note.id)]]);
     const { result } = renderHook(() => useActivityClaims());
