@@ -1870,4 +1870,281 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
     await hRetiredWithGetter.provider.waitForJobForTests(retJob.jobId);
     expect(updateAfterRetireSpy).not.toHaveBeenCalled();
   });
+
+  it('serializes concurrent poller and wallet_getCallsStatus per job, preserves sentHashes, prevents status regression, and settles once', async () => {
+    const hashA = `0x${'11'.repeat(32)}` as Hex;
+    const hashB = `0x${'22'.repeat(32)}` as Hex;
+    const hashC = `0x${'33'.repeat(32)}` as Hex;
+
+    // 1. Concurrent wallet_getCallsStatus + poller must not duplicate onJobSettled/onJobUpdated or regress terminal status.
+    const onUpdated1 = jest.fn();
+    const onSettled1 = jest.fn();
+    let resolveFirstFetch!: (val: { id: Hex; state: 'pending' | 'succeeded'; txHash: Hex }) => void;
+    let resolveSecondFetch!: (val: { id: Hex; state: 'pending' | 'succeeded'; txHash: Hex }) => void;
+    let releasePollerSleep!: () => void;
+    let fetchCount = 0;
+    const rawStore = memoryStore();
+    const delayedStore: ShieldRelayStore & { jobs: Map<string, IShieldRelayJob> } = {
+      jobs: rawStore.jobs,
+      getJob: rawStore.getJob,
+      getJobByBatchId: rawStore.getJobByBatchId,
+      async putJob(job) {
+        await new Promise(resolve => setTimeout(resolve, 10));
+        await rawStore.putJob(job);
+      }
+    };
+    const hRace = harness({
+      relayStore: delayedStore,
+      onJobUpdated: onUpdated1,
+      onJobSettled: onSettled1,
+      sleep: async () =>
+        new Promise<void>(resolve => {
+          releasePollerSleep = resolve;
+        }),
+      fetchRelayJob: q => {
+        fetchCount += 1;
+        if (fetchCount === 1) {
+          return new Promise(resolve => {
+            resolveFirstFetch = resolve;
+          });
+        }
+        return new Promise(resolve => {
+          resolveSecondFetch = resolve;
+        });
+      }
+    });
+    await hRace.provider.request({ method: 'eth_requestAccounts' });
+    const sendCallsRes = await hRace.provider.request<{ id: Hex }>({
+      method: 'wallet_sendCalls',
+      params: [{ calls: [{ to: TARGET, data: '0x1234' }] }]
+    });
+    const raceJob = [...delayedStore.jobs.values()][0]!;
+
+    // Start wallet_getCallsStatus (call 1) and wake up background poller (call 2) concurrently.
+    const statusPromise = hRace.provider.request<{ status: number }>({
+      method: 'wallet_getCallsStatus',
+      params: [sendCallsRes.id]
+    });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    releasePollerSleep();
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    // If serialized, only the first fetch is in flight until it completes; if unserialized, both are in flight.
+    expect(fetchCount).toBe(1);
+    resolveFirstFetch({ id: raceJob.jobId, state: 'succeeded', txHash: hashB });
+    await statusPromise;
+
+    // Wake poller if it yielded again; it should observe terminal status without polling or double-settling.
+    releasePollerSleep?.();
+    await hRace.provider.waitForJobForTests(raceJob.jobId);
+    expect(resolveSecondFetch).toBeUndefined();
+    expect((await delayedStore.getJob(raceJob.jobId))?.status).toBe('succeeded');
+    expect(onSettled1).toHaveBeenCalledTimes(1);
+    expect(onUpdated1.mock.calls.filter(([j]) => j.status === 'succeeded')).toHaveLength(1);
+
+    // 2. Two concurrent wallet_getCallsStatus calls on a pending job settle at most once and never regress on delayed pending response.
+    const onUpdated2 = jest.fn();
+    const onSettled2 = jest.fn();
+    let statusFetchCall = 0;
+    let resolveStatus1!: (val: { id: Hex; state: 'pending' | 'succeeded'; txHash: Hex }) => void;
+    let resolveStatus2!: (val: { id: Hex; state: 'pending' | 'succeeded'; txHash: Hex }) => void;
+    const hConcurrentStatus = harness({
+      relayStore: delayedStore,
+      onJobUpdated: onUpdated2,
+      onJobSettled: onSettled2,
+      fetchRelayJob: q => {
+        statusFetchCall += 1;
+        if (statusFetchCall === 1) {
+          return new Promise(resolve => {
+            resolveStatus1 = resolve;
+          });
+        }
+        return new Promise(resolve => {
+          resolveStatus2 = resolve;
+        });
+      }
+    });
+    const manualJobId = `0x${'78'.repeat(32)}` as Hex;
+    const manualBatchId = `0x${'79'.repeat(32)}` as Hex;
+    hConcurrentStatus.provider.hydrateConnectedBurner(makeBurner());
+    await delayedStore.putJob({
+      jobId: manualJobId,
+      batchId: manualBatchId,
+      chainId: 8453,
+      burnerAddress: BURNER_ADDR,
+      origin: 'https://app.uniswap.org',
+      sentHashes: [hashA],
+      deadline: Math.floor(NOW_MS / 1000) + 600,
+      status: 'pending',
+      updatedAt: NOW_MS
+    });
+    const reqA = hConcurrentStatus.provider.request<{ status: number }>({
+      method: 'wallet_getCallsStatus',
+      params: [manualBatchId]
+    });
+    const reqB = hConcurrentStatus.provider.request<{ status: number }>({
+      method: 'wallet_getCallsStatus',
+      params: [manualBatchId]
+    });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    resolveStatus1({ id: manualJobId, state: 'succeeded', txHash: hashB });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    resolveStatus2?.({ id: manualJobId, state: 'pending', txHash: hashC });
+    const [resA, resB] = await Promise.all([reqA, reqB]);
+    expect(resA.status).toBe(200);
+    expect(resB.status).toBe(200);
+    expect((await delayedStore.getJob(manualJobId))?.status).toBe('succeeded');
+    expect(onSettled2).toHaveBeenCalledTimes(1);
+    expect(onUpdated2).toHaveBeenCalledTimes(1);
+
+    // 3. Background poller merges sentHashes against latestAfterPoll.sentHashes (never drops hashes added while awaiting).
+    let releaseHashSleep!: () => void;
+    let hashPollIdx = 0;
+    const hHashMerge = harness({
+      submitRelay: async sub => {
+        const id = batchDigest(
+          CHAIN_CFG.calibur,
+          {
+            chainId: sub.chainId,
+            evmAddress: sub.evmAddress,
+            executor: EXECUTOR,
+            batchNonce: sub.batchNonce,
+            salt: sub.salt,
+            deadline: sub.deadline
+          },
+          sub.calls
+        );
+        return { id, state: 'pending', txHash: hashA };
+      },
+      sleep: async () =>
+        new Promise<void>(resolve => {
+          releaseHashSleep = resolve;
+        }),
+      fetchRelayJob: async q => {
+        hashPollIdx += 1;
+        if (hashPollIdx === 1) {
+          return { id: q.id, state: 'pending', txHash: hashB };
+        }
+        return { id: q.id, state: 'succeeded', txHash: hashC };
+      }
+    });
+    await hHashMerge.provider.request({ method: 'eth_requestAccounts' });
+    const mergeCalls = await hHashMerge.provider.request<{ id: Hex }>({
+      method: 'wallet_sendCalls',
+      params: [{ calls: [{ to: TARGET, data: '0x1234' }] }]
+    });
+    const mergeJob = [...hHashMerge.store.jobs.values()][0]!;
+    // Before background poller wakes from sleep, wallet_getCallsStatus observes pending hashB.
+    await hHashMerge.provider.request({ method: 'wallet_getCallsStatus', params: [mergeCalls.id] });
+    expect((await hHashMerge.store.getJob(mergeJob.jobId))?.sentHashes).toEqual([hashA, hashB]);
+
+    // Now wake poller for its poll -> gets succeeded + hashC; must preserve hashB in sentHashes.
+    releaseHashSleep();
+    const finalMerged = await hHashMerge.provider.waitForJobForTests(mergeJob.jobId);
+    expect(finalMerged?.status).toBe('succeeded');
+    expect(finalMerged?.sentHashes).toEqual([hashA, hashB, hashC]);
+
+    // 4. wallet_getCallsStatus resolves burnerHint consistently even after wallet_revokePermissions when getBurner is supplied.
+    const onSettledRevokedStatus = jest.fn();
+    let storedBurnerForStatus = makeBurner({
+      dirtyApprovals: true,
+      activeApprovals: [
+        {
+          chainId: 8453,
+          tokenAddress: WETH.toLowerCase() as Address,
+          spender: SPENDER.toLowerCase() as Address,
+          amount: '999',
+          isUnlimited: false,
+          standard: 'erc20',
+          updatedAt: NOW_MS
+        }
+      ]
+    });
+    const hStatusHint = harness({
+      getBurner: async () => storedBurnerForStatus,
+      getOrCreateBurner: async () => storedBurnerForStatus,
+      sleep: async () => new Promise<void>(() => {}),
+      onJobSettled: onSettledRevokedStatus,
+      fetchRelayJob: async q => ({ id: q.id, state: 'succeeded', txHash: hashB })
+    });
+    await hStatusHint.provider.request({ method: 'eth_requestAccounts' });
+    const statusHintSend = await hStatusHint.provider.request<{ id: Hex }>({
+      method: 'wallet_sendCalls',
+      params: [{ calls: [{ to: TARGET, data: '0x1234' }] }]
+    });
+    storedBurnerForStatus = {
+      ...storedBurnerForStatus,
+      activeApprovals: [
+        ...storedBurnerForStatus.activeApprovals,
+        {
+          chainId: 8453,
+          tokenAddress: USDC.toLowerCase() as Address,
+          spender: SPENDER.toLowerCase() as Address,
+          amount: '42',
+          isUnlimited: false,
+          standard: 'erc20',
+          updatedAt: NOW_MS
+        }
+      ]
+    };
+    await hStatusHint.provider.request({ method: 'wallet_revokePermissions' });
+    const statusHintRes = await hStatusHint.provider.request<{ status: number }>({
+      method: 'wallet_getCallsStatus',
+      params: [statusHintSend.id]
+    });
+    expect(statusHintRes.status).toBe(200);
+    expect(onSettledRevokedStatus).toHaveBeenCalledTimes(1);
+    expect(onSettledRevokedStatus.mock.calls[0]?.[0]?.activeApprovals).toHaveLength(2);
+
+    // 5. External terminal store write mid-poll rejects non-terminal regression even when remote responds pending with a new hash.
+    const extStore = memoryStore();
+    const putSpy = jest.spyOn(extStore, 'putJob');
+    const extJobId = `0x${'81'.repeat(32)}` as Hex;
+    const extBatchId = `0x${'82'.repeat(32)}` as Hex;
+    let resolveExtFetch!: (val: { id: Hex; state: 'pending'; txHash: Hex }) => void;
+    const hNoRegress = harness({
+      relayStore: extStore,
+      fetchRelayJob: () =>
+        new Promise(resolve => {
+          resolveExtFetch = resolve;
+        })
+    });
+    hNoRegress.provider.hydrateConnectedBurner(makeBurner());
+    await extStore.putJob({
+      jobId: extJobId,
+      batchId: extBatchId,
+      chainId: 8453,
+      burnerAddress: BURNER_ADDR,
+      origin: 'https://app.uniswap.org',
+      sentHashes: [hashA],
+      deadline: Math.floor(NOW_MS / 1000) + 600,
+      status: 'pending',
+      updatedAt: NOW_MS
+    });
+    putSpy.mockClear();
+    const noRegressReq = hNoRegress.provider.request<{ status: number }>({
+      method: 'wallet_getCallsStatus',
+      params: [extBatchId]
+    });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await extStore.putJob({
+      jobId: extJobId,
+      batchId: extBatchId,
+      chainId: 8453,
+      burnerAddress: BURNER_ADDR,
+      origin: 'https://app.uniswap.org',
+      sentHashes: [hashA, hashB],
+      finalTxHash: hashB,
+      deadline: Math.floor(NOW_MS / 1000) + 600,
+      status: 'succeeded',
+      updatedAt: NOW_MS + 10
+    });
+    putSpy.mockClear();
+    resolveExtFetch({ id: extJobId, state: 'pending', txHash: hashC });
+    const noRegressRes = await noRegressReq;
+    expect(noRegressRes.status).toBe(200);
+    expect(putSpy).not.toHaveBeenCalled();
+    expect((await extStore.getJob(extJobId))?.status).toBe('succeeded');
+    expect((await extStore.getJob(extJobId))?.finalTxHash).toBe(hashB);
+  });
 });
