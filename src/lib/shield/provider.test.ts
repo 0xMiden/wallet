@@ -4021,6 +4021,66 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
     const internalRes = await runConcurrentSettlementReturnRace('submitInternalBatch');
     expect(internalRes).toMatchObject({ txHash: settledTx });
   });
+
+  it('refreshes account sequence and re-checks fee spike after reDecision when calls and quote deadline remain unchanged', async () => {
+    let accountSeq = 2n;
+    let quoteCall = 0;
+    let confirmCall = 0;
+    let postReconfirmFee = 150_000n;
+    const h = harness({
+      fetchRelayAccount: async q => ({
+        chainId: q.chainId,
+        address: BURNER_ADDR,
+        mode: 'deduct',
+        executor: EXECUTOR,
+        feeRecipient: FEE_RECIPIENT,
+        needsAuthorization: false,
+        authorizationNonce: 0,
+        salt: SALT,
+        sequence: accountSeq,
+        feeTokens: [USDC],
+        allowedTargets: null,
+        balances: [],
+        relayerFunded: true
+      }),
+      fetchRelayQuote: async () => {
+        quoteCall += 1;
+        const fee = quoteCall === 1 ? 100_000n : quoteCall === 2 ? 150_000n : postReconfirmFee;
+        const validUntil = quoteCall === 1 ? Math.floor(NOW_MS / 1000) + 1 : Math.floor(NOW_MS / 1000) + 120;
+        return {
+          chainId: 8453,
+          token: USDC,
+          recipient: FEE_RECIPIENT,
+          fee,
+          gas: 180_000n,
+          sequence: accountSeq,
+          validUntil,
+          l1Fee: 5_000n,
+          signature: `0x${'ab'.repeat(65)}`
+        };
+      },
+      confirmAction: async () => {
+        confirmCall += 1;
+        if (confirmCall === 2) {
+          accountSeq = 3n;
+        }
+        return { approved: true };
+      }
+    });
+    await h.provider.request({ method: 'eth_requestAccounts' });
+    await h.provider.request({ method: 'eth_sendTransaction', params: [{ to: TARGET, data: '0x1234' }] });
+    expect(confirmCall).toBe(2);
+    expect(h.submittedBatches[0]?.batchNonce).toBe(batchNonceOf(3n, STANDARD_NONCE_KEY));
+
+    // Also verify post-reconfirm fee spike triggered by account refresh throws 4900.
+    accountSeq = 4n;
+    quoteCall = 0;
+    confirmCall = 0;
+    postReconfirmFee = 200_000n;
+    await expect(
+      h.provider.request({ method: 'eth_sendTransaction', params: [{ to: TARGET, data: '0x1234' }] })
+    ).rejects.toMatchObject({ code: 4900 });
+  });
 });
 
 function summarizeBurnerApprovals(burner: IShieldBurner) {
