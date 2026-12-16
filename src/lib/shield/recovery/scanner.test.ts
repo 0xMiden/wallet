@@ -1,9 +1,17 @@
 /**
  * @jest-environment node
  */
-import { encodeFunctionResult, erc20Abi, parseAbi, type Address } from 'viem';
+import { decodeFunctionData, encodeFunctionResult, erc20Abi, parseAbi, type Address } from 'viem';
 
 import { scanShieldRecoveryBatch } from './scanner';
+
+const mockGetBridgeConfigSnapshot = jest.fn(() =>
+  jest.requireActual<typeof import('lib/remote-config/runtime')>('lib/remote-config/runtime').getBridgeConfigSnapshot()
+);
+jest.mock('lib/remote-config/runtime', () => ({
+  ...jest.requireActual('lib/remote-config/runtime'),
+  getBridgeConfigSnapshot: () => mockGetBridgeConfigSnapshot()
+}));
 
 const MULTICALL3_ABI = parseAbi([
   'function getEthBalance(address addr) view returns (uint256 balance)',
@@ -66,5 +74,49 @@ describe('Shield Seed Recovery Scanner', () => {
         { siteIndex: 1, epoch: 0, address: ADDR_2, nativeWei: 1_000n, usdcBalance: 12_500_000n, hasPastActivity: false }
       ]
     });
+  });
+
+  it('uses remote bridge config USDC override instead of static chain metadata', async () => {
+    const overrideUsdc: Address = '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+    mockGetBridgeConfigSnapshot.mockReturnValueOnce({
+      status: 'ready',
+      network: 'mainnet',
+      config: {
+        network: 'mainnet',
+        features: { nearIntents: false },
+        supportedEvmChains: {
+          base: {
+            chainId: 8453,
+            bridges: { usdcx: { tokens: { USDC: { contractAddress: overrideUsdc } } } }
+          }
+        }
+      }
+    } as any);
+    const response = encodeFunctionResult({
+      abi: MULTICALL3_ABI,
+      functionName: 'aggregate3',
+      result: [
+        {
+          success: true,
+          returnData: encodeFunctionResult({ abi: MULTICALL3_ABI, functionName: 'getEthBalance', result: 0n })
+        },
+        {
+          success: true,
+          returnData: encodeFunctionResult({ abi: erc20Abi, functionName: 'balanceOf', result: 5_000n })
+        }
+      ]
+    });
+    let queriedTargets: Address[] = [];
+    const scan = await scanShieldRecoveryBatch({
+      chainId: 8453,
+      previewAddresses: async () => [{ siteIndex: 0, epoch: 0, address: ADDR_0 }],
+      ethCall: async (_to, data) => {
+        const dec = decodeFunctionData({ abi: MULTICALL3_ABI, data });
+        queriedTargets = Array.isArray(dec.args[0]) ? dec.args[0].map(c => c.target.toLowerCase() as Address) : [];
+        return response;
+      }
+    });
+    expect(queriedTargets).toContain(overrideUsdc);
+    expect(scan.discovered[0]?.usdcBalance).toBe(5_000n);
   });
 });

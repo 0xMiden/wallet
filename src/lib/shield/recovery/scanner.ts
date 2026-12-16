@@ -1,6 +1,6 @@
 import type { Address, Hex } from 'viem';
 
-import { shieldChainById } from '../constants';
+import { resolveShieldUsdcAddress, shieldChainById } from '../constants';
 import { readMulticallNativeAndTokens } from '../multicall';
 
 export const DEFAULT_SCAN_SITE_BATCH = 10;
@@ -56,9 +56,10 @@ export async function scanShieldRecoveryBatch(params: {
     return { discovered: [], scannedCount: 0, nextSiteIndex: startSiteIndex + siteBatchSize };
   }
 
+  const usdcAddress = resolveShieldUsdcAddress(params.chainId) ?? chainMeta.usdc;
   const results = await readMulticallNativeAndTokens(
     params.ethCall,
-    derived.map(entry => ({ account: entry.address, tokens: [chainMeta.usdc] }))
+    derived.map(entry => ({ account: entry.address, tokens: [usdcAddress] }))
   );
 
   const activeSet = params.hasTransferOrAuthActivity

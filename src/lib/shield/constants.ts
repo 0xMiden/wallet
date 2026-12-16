@@ -114,17 +114,20 @@ export function resolveShieldUsdcAddress(chainId: number): Address | undefined {
 
 /** Resolves the configured 1Click Miden <-> EVM USDC pair for a target Shield chainId, or null if absent. */
 export function resolveOneClickUsdcPair(
-  config: NearIntentsConfig | undefined,
+  config: NearIntentsConfig | null | undefined,
   chainId: number
 ): { midenAsset: OneClickAsset; evmUsdcAsset: OneClickAsset } | null {
   if (!config) return null;
   const meta = shieldChainById(chainId);
   const chainEntry = config.chains.find(c => nearIntentsEvmChainId(c.id) === chainId);
   if (!chainEntry) return null;
+  const expectedUsdc = resolveShieldUsdcAddress(chainId) ?? meta?.usdc;
   const token =
-    chainEntry.tokens.find(
-      t => (meta && t.contractAddress?.toLowerCase() === meta.usdc.toLowerCase()) || t.symbol.toUpperCase() === 'USDC'
-    ) ?? null;
+    (expectedUsdc
+      ? chainEntry.tokens.find(t => t.contractAddress?.toLowerCase() === expectedUsdc.toLowerCase())
+      : undefined) ??
+    chainEntry.tokens.find(t => t.symbol.toUpperCase() === 'USDC') ??
+    null;
   if (!token) return null;
   const midenCfg = config.midenAssets.find(m => token.miden.includes(m.id)) ?? config.midenAssets[0];
   if (!midenCfg) return null;

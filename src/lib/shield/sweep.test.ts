@@ -6,7 +6,7 @@ import { base } from 'viem/chains';
 
 import type { IShieldBurner } from 'lib/miden/db/types';
 
-import { SHIELD_CANONICAL_MULTICALL3, SHIELD_CHAIN_METADATA } from './constants';
+import { SHIELD_CANONICAL_MULTICALL3, SHIELD_CHAIN_METADATA, resolveOneClickUsdcPair } from './constants';
 import {
   SHIELD_UNISWAP_V3_POSITION_MANAGERS,
   buildDefaultReturnToMidenCalls,
@@ -254,7 +254,11 @@ describe('Burner Shield Sweep & Safety Gate', () => {
   it('passes dry=false to requestOneClickQuote on 1Click return-to-Miden sweeps', async () => {
     const depAddr: Address = '0x9999999999999999999999999999999999999999';
     mockGetBridgeConfigSnapshot.mockReturnValueOnce({
+      status: 'ready',
+      network: 'mainnet',
       config: {
+        network: 'mainnet',
+        features: { nearIntents: true },
         nearIntents: {
           apiUrl: 'https://1click.example',
           midenAssets: [{ id: 'usdcx', assetId: 'miden:usdcx', decimals: 6, faucetId: 'usdcx-faucet' }],
@@ -301,6 +305,211 @@ describe('Burner Shield Sweep & Safety Gate', () => {
     expect(calls[0]!.to).toBe(SHIELD_CHAIN_METADATA[137]!.usdc);
     const decoded = decodeFunctionData({ abi: erc20Abi, data: calls[0]!.data });
     expect(decoded).toMatchObject({ functionName: 'transfer', args: [depAddr, 5_000_000n] });
+  });
+
+  it('skips 1Click when features.nearIntents is false or geo-restricted', async () => {
+    const xReserveAddr: Address = '0x5555555555555555555555555555555555555555';
+    mockRequestOneClickQuote.mockClear();
+    const baseSnapshot = {
+      status: 'ready',
+      network: 'mainnet',
+      config: {
+        network: 'mainnet',
+        features: { nearIntents: false },
+        'bridge-providers': { usdcx: { midenDomain: 26 } },
+        nearIntents: {
+          apiUrl: 'https://1click.example',
+          midenAssets: [{ id: 'usdcx', assetId: 'miden:usdcx', decimals: 6, faucetId: 'usdcx-faucet' }],
+          chains: [
+            {
+              id: 'pol',
+              name: 'Polygon',
+              addressKind: 'evm',
+              tokens: [
+                {
+                  assetId: 'pol:usdc',
+                  symbol: 'USDC',
+                  decimals: 6,
+                  contractAddress: SHIELD_CHAIN_METADATA[137]!.usdc,
+                  miden: ['usdcx']
+                }
+              ]
+            }
+          ]
+        }
+      }
+    };
+    mockGetBridgeConfigSnapshot.mockReturnValue(baseSnapshot as any);
+    mockGetUsdcxSourceChain.mockReturnValue({
+      route: 'xreserve',
+      chainId: 137,
+      usdc: SHIELD_CHAIN_METADATA[137]!.usdc,
+      xReserve: xReserveAddr,
+      midenDomain: 26
+    });
+    mockUsdcxRemoteRecipientFor.mockReturnValue(`0x${'12'.repeat(32)}` as Hex);
+
+    try {
+      const disabledCalls = await buildDefaultReturnToMidenCalls({
+        chainId: 137,
+        burnerAddress: BURNER,
+        totalUsdcAmount: 5_000_000n,
+        destinationMidenAddress: 'miden1dest'
+      });
+      expect(mockRequestOneClickQuote).not.toHaveBeenCalled();
+      expect(disabledCalls).toHaveLength(2);
+      expect(disabledCalls[1]!.to).toBe(xReserveAddr);
+
+      mockGetBridgeConfigSnapshot.mockReturnValue({
+        ...baseSnapshot,
+        geo: {
+          state: 'ready',
+          network: 'mainnet',
+          version: 1,
+          allowed: { wallet: true, earn: true, swap: false, perps: false, predictions: false }
+        },
+        config: { ...baseSnapshot.config, features: { nearIntents: true } }
+      } as any);
+      const geoBlockedCalls = await buildDefaultReturnToMidenCalls({
+        chainId: 137,
+        burnerAddress: BURNER,
+        totalUsdcAmount: 5_000_000n,
+        destinationMidenAddress: 'miden1dest'
+      });
+      expect(mockRequestOneClickQuote).not.toHaveBeenCalled();
+      expect(geoBlockedCalls).toHaveLength(2);
+      expect(geoBlockedCalls[1]!.to).toBe(xReserveAddr);
+    } finally {
+      mockGetBridgeConfigSnapshot.mockImplementation(() =>
+        jest
+          .requireActual<typeof import('lib/remote-config/runtime')>('lib/remote-config/runtime')
+          .getBridgeConfigSnapshot()
+      );
+      mockGetUsdcxSourceChain.mockImplementation((...args: unknown[]) =>
+        (jest.requireActual<typeof import('lib/usdcx/constant')>('lib/usdcx/constant').getUsdcxSourceChain as any)(
+          ...args
+        )
+      );
+    }
+  });
+
+  it('prefers exact USDC contract match in resolveOneClickUsdcPair and remote USDC override in scanBurnerInventory', async () => {
+    const overrideUsdc: Address = '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    mockGetBridgeConfigSnapshot.mockReturnValue({
+      status: 'ready',
+      network: 'mainnet',
+      config: {
+        network: 'mainnet',
+        features: { nearIntents: true },
+        nearIntents: {
+          apiUrl: 'https://1click.example',
+          midenAssets: [{ id: 'usdcx', assetId: 'miden:usdcx', decimals: 6, faucetId: 'usdcx-faucet' }],
+          chains: [
+            {
+              id: 'pol',
+              name: 'Polygon',
+              addressKind: 'evm',
+              tokens: [
+                {
+                  assetId: 'pol:usdc-bridged',
+                  symbol: 'USDC',
+                  decimals: 6,
+                  contractAddress: '0x2791bca1f2de4661ed88a30c99a7a9449aa84174',
+                  miden: ['usdcx']
+                },
+                {
+                  assetId: 'pol:usdc',
+                  symbol: 'USDC',
+                  decimals: 6,
+                  contractAddress: SHIELD_CHAIN_METADATA[137]!.usdc,
+                  miden: ['usdcx']
+                }
+              ]
+            },
+            {
+              id: 'base',
+              name: 'Base',
+              addressKind: 'evm',
+              tokens: [
+                {
+                  assetId: 'base:usdc-canonical',
+                  symbol: 'USDC',
+                  decimals: 6,
+                  contractAddress: SHIELD_CHAIN_METADATA[8453]!.usdc,
+                  miden: ['usdcx']
+                },
+                {
+                  assetId: 'base:usdc-override',
+                  symbol: 'USDC',
+                  decimals: 6,
+                  contractAddress: overrideUsdc,
+                  miden: ['usdcx']
+                }
+              ]
+            }
+          ]
+        },
+        supportedEvmChains: {
+          base: {
+            chainId: 8453,
+            bridges: { usdcx: { tokens: { USDC: { contractAddress: overrideUsdc } } } }
+          }
+        }
+      }
+    } as any);
+
+    try {
+      const pair = resolveOneClickUsdcPair(mockGetBridgeConfigSnapshot().config?.nearIntents, 137);
+      expect(pair?.evmUsdcAsset.assetId).toBe('pol:usdc');
+      const overridePair = resolveOneClickUsdcPair(mockGetBridgeConfigSnapshot().config?.nearIntents, 8453);
+      expect(overridePair?.evmUsdcAsset.assetId).toBe('base:usdc-override');
+
+      mockRequestOneClickQuote.mockResolvedValueOnce({
+        quote: { depositAddress: '0x9999999999999999999999999999999999999999' }
+      } as any);
+      const returnCalls = await buildDefaultReturnToMidenCalls({
+        chainId: 8453,
+        burnerAddress: BURNER,
+        totalUsdcAmount: 5_000_000n,
+        destinationMidenAddress: 'miden1dest'
+      });
+      expect(returnCalls[0]!.to).toBe(overrideUsdc);
+
+      let scannedTargets: Address[] = [];
+      const encoded = encodeFunctionResult({
+        abi: MULTICALL3_ABI,
+        functionName: 'aggregate3',
+        result: [
+          {
+            success: true,
+            returnData: encodeFunctionResult({ abi: MULTICALL3_ABI, functionName: 'getEthBalance', result: 0n })
+          },
+          {
+            success: true,
+            returnData: encodeFunctionResult({ abi: erc20Abi, functionName: 'balanceOf', result: 99n })
+          },
+          { success: true, returnData: encodeFunctionResult({ abi: erc20Abi, functionName: 'balanceOf', result: 0n }) },
+          { success: true, returnData: encodeFunctionResult({ abi: erc20Abi, functionName: 'balanceOf', result: 0n }) }
+        ]
+      });
+      const inv = await scanBurnerInventory({
+        chainId: 8453,
+        burnerAddress: BURNER,
+        ethCall: async (_to, data) => {
+          const dec = decodeFunctionData({ abi: MULTICALL3_ABI, data });
+          scannedTargets = Array.isArray(dec.args[0]) ? dec.args[0].map(c => c.target.toLowerCase() as Address) : [];
+          return encoded;
+        }
+      });
+      expect(scannedTargets).toContain(overrideUsdc);
+      expect(inv.usdcBalance).toBe(99n);
+    } finally {
+      mockGetBridgeConfigSnapshot.mockImplementation(() =>
+        jest
+          .requireActual<typeof import('lib/remote-config/runtime')>('lib/remote-config/runtime')
+          .getBridgeConfigSnapshot()
+      );
+    }
   });
 
   it('builds cctp-executor approve + depositForBurnWithHookAndFees calls on Base and propagates quote failures', async () => {

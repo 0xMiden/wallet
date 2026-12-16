@@ -5,13 +5,14 @@ import { STANDARD_NONCE_KEY, type BatchCall } from 'lib/evm-relay/batch';
 import { fetchRelayAccount, fetchRelayQuote } from 'lib/evm-relay/client';
 import type { IShieldBurner } from 'lib/miden/db/types';
 import { requestOneClickQuote } from 'lib/one-click/client';
+import { getNearIntentsConfig } from 'lib/one-click/config';
 import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { getRelayChain } from 'lib/remote-config/values';
 import { getUsdcxRemoteDomain, getUsdcxSourceChain } from 'lib/usdcx/constant';
 import { usdcxRemoteRecipientFor } from 'lib/usdcx/deposit-target';
 import { USDCX_DEPOSIT_HOOK_DATA, USDCX_DEPOSIT_MAX_FEE, XRESERVE_ABI } from 'lib/usdcx/protocol';
 
-import { resolveOneClickUsdcPair, shieldChainById } from './constants';
+import { resolveOneClickUsdcPair, resolveShieldUsdcAddress, shieldChainById } from './constants';
 import { readMulticallNativeAndTokens } from './multicall';
 
 /** Canonical Uniswap v3 NonfungiblePositionManager contracts checked inside Multicall3 for LP NFTs. */
@@ -76,6 +77,7 @@ export async function scanBurnerInventory(params: {
   const chainMeta = shieldChainById(params.chainId);
   if (!chainMeta) throw new Error(`Unsupported Shield chain ${params.chainId}`);
 
+  const usdcAddress = resolveShieldUsdcAddress(params.chainId) ?? chainMeta.usdc;
   const tokenSpecs: Array<{
     address: Address;
     symbol: string;
@@ -83,7 +85,7 @@ export async function scanBurnerInventory(params: {
     isWrapped?: boolean;
     decimals?: number;
   }> = [
-    { address: chainMeta.usdc, symbol: 'USDC', isUsdc: true },
+    { address: usdcAddress, symbol: 'USDC', isUsdc: true },
     { address: chainMeta.wrappedNative, symbol: chainMeta.wrappedSymbol, isWrapped: true },
     ...(params.extraTokenAddresses ?? []).map(t => ({
       address: t.address.toLowerCase() as Address,
@@ -161,7 +163,7 @@ export async function buildDefaultReturnToMidenCalls(params: {
   if (!chainMeta) throw new Error(`Unsupported Shield chain ${params.chainId}`);
 
   const snapshot = getBridgeConfigSnapshot();
-  const nearCfg = snapshot.config?.nearIntents;
+  const nearCfg = getNearIntentsConfig(snapshot);
   const pair = resolveOneClickUsdcPair(nearCfg, params.chainId);
   if (nearCfg && pair) {
     const deadline = new Date(Date.now() + 10 * 60_000).toISOString();
@@ -184,7 +186,7 @@ export async function buildDefaultReturnToMidenCalls(params: {
     }
     return [
       {
-        to: chainMeta.usdc,
+        to: resolveShieldUsdcAddress(params.chainId) ?? chainMeta.usdc,
         value: 0n,
         data: encodeFunctionData({
           abi: erc20Abi,
@@ -361,10 +363,11 @@ export async function estimateShieldSweepDeductFeeUsdc(params: {
         ? params.availableUsdc / 2n
         : 1n;
   const sampleBridgeCalls = await params.buildSampleBridgeCalls(sampleUsdc);
+  const usdcAddress = resolveShieldUsdcAddress(params.chainId) ?? chainMeta.usdc;
   const feeToken =
-    (account.feeTokens.some(t => t.toLowerCase() === chainMeta.usdc.toLowerCase()) ? chainMeta.usdc : undefined) ??
+    (account.feeTokens.some(t => t.toLowerCase() === usdcAddress.toLowerCase()) ? usdcAddress : undefined) ??
     account.feeTokens[0] ??
-    chainMeta.usdc;
+    usdcAddress;
   const quote = await fetchRelayQuote({
     chainId: params.chainId,
     evmAddress: params.burnerAddress,
