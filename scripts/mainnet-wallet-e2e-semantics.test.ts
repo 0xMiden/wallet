@@ -430,11 +430,19 @@ it.each([
   expect(recordTerminalRouteRefusal(jest.fn(), 1, refusal ? [refusal] : [])).toBe(false);
 });
 
-it('records the terminal route-search refusal from the production no-candidate branch', () => {
+it('records the terminal route-search refusal from the production no-candidate branch before expiry checks', () => {
   const spec = readFileSync(join(__dirname, '../playwright/e2e/tests/mainnet/mainnet-swap-loop.spec.ts'), 'utf8');
-  const branch = spec.indexOf("recordTerminalRouteRefusal(observeSwap('forward'), attempts, refusals, excludedByRouteLimits)");
+  const stopProbe = spec.indexOf('if (stopsPairAmountSearch(refusal)) break;');
+  const branch = spec.indexOf(
+    "recordTerminalRouteRefusal(observeSwap('forward'), attempts, refusals, excludedByRouteLimits)"
+  );
+  const noCandidate = spec.indexOf('Could not qualify all mainnet swap candidates');
+  const expired = spec.indexOf('USD valuations expired during route selection');
+  expect(stopProbe).toBeGreaterThan(0);
+  expect(stopProbe).toBeLessThan(branch);
   expect(branch).toBeGreaterThan(0);
-  expect(branch).toBeLessThan(spec.indexOf('Could not qualify all mainnet swap candidates'));
+  expect(branch).toBeLessThan(noCandidate);
+  expect(noCandidate).toBeLessThan(expired);
 });
 
 it('keeps contradictory and mixed quote declines from explaining route selection', () => {
