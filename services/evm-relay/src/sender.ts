@@ -311,10 +311,36 @@ interface Stored {
   raw: Hex | null;
 }
 
+/**
+ * Insert `key -> value` into a Map capped at `max` entries, moving updated keys to the tail,
+ * pruning expired entries first, and evicting the oldest entry if the map is still full.
+ */
+export function setBounded<K, V>(
+  map: Map<K, V>,
+  key: K,
+  value: V,
+  max: number,
+  isExpired: (value: V) => boolean
+): void {
+  map.delete(key);
+  if (map.size >= max) {
+    for (const [k, v] of map) {
+      if (isExpired(v)) map.delete(k);
+    }
+  }
+  while (map.size >= max) {
+    const oldest = map.keys().next();
+    if (oldest.done) break;
+    map.delete(oldest.value);
+  }
+  map.set(key, value);
+}
+
 export class RelaySender {
   /** The tail of the exclusive queue. Each task runs after the one before it settles. */
   private queue: Promise<unknown> = Promise.resolve();
   static readonly REFRESH_THROTTLE_MS = 1_500;
+  private static readonly REFRESH_MAP_MAX = 256;
   private readonly lastRefreshAt = new Map<string, number>();
 
   constructor(private readonly deps: SenderDeps) {
@@ -349,12 +375,13 @@ export class RelaySender {
     const now = this.deps.now();
     const last = this.lastRefreshAt.get(id);
     if (last !== undefined && now - last < RelaySender.REFRESH_THROTTLE_MS) return stored;
-    if (this.lastRefreshAt.size >= 256) {
-      for (const [key, ts] of this.lastRefreshAt) {
-        if (now - ts >= RelaySender.REFRESH_THROTTLE_MS) this.lastRefreshAt.delete(key);
-      }
-    }
-    this.lastRefreshAt.set(id, now);
+    setBounded(
+      this.lastRefreshAt,
+      id,
+      now,
+      RelaySender.REFRESH_MAP_MAX,
+      ts => now - ts >= RelaySender.REFRESH_THROTTLE_MS
+    );
 
     const sentHashes = hashesOf(row.sent_hashes);
     const cancelHashes = hashesOf(row.cancel_hashes);

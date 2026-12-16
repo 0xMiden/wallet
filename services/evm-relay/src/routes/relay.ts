@@ -34,7 +34,7 @@ import { ParseError, address, amount, fail, hexBytes, hexData, safeInteger, shap
 import { isFeeToken } from '../pricing';
 import { limitRelayAddress } from '../rate-limit';
 import { relayerAddress } from '../secrets';
-import type { RelayJob } from '../sender';
+import { setBounded, type RelayJob } from '../sender';
 import type { RequestContext } from '../types';
 
 /** A deadline must be more than 60 seconds after now, so the batch can still land. */
@@ -90,12 +90,20 @@ function checkSimFailureCooldown(key: string, now: number): void {
 
 function recordSimFailure(key: string, now: number): never {
   const prev = simFailures.get(key);
+  const isExpired = (entry: SimFailureEntry): boolean =>
+    now >= entry.cooldownUntil && now - entry.updatedAt >= SIM_FAILURE_WINDOW_MS;
   if (prev !== undefined && now - prev.updatedAt < SIM_FAILURE_WINDOW_MS && prev.count >= 1) {
-    simFailures.set(key, {
-      count: prev.count + 1,
-      updatedAt: now,
-      cooldownUntil: now + SIM_FAILURE_COOLDOWN_MS
-    });
+    setBounded(
+      simFailures,
+      key,
+      {
+        count: prev.count + 1,
+        updatedAt: now,
+        cooldownUntil: now + SIM_FAILURE_COOLDOWN_MS
+      },
+      SIM_FAILURE_MAP_MAX,
+      isExpired
+    );
     throw new ApiError(
       429,
       'rate_limited',
@@ -104,12 +112,7 @@ function recordSimFailure(key: string, now: number): never {
       { 'Retry-After': String(SIM_COOLDOWN_RETRY_AFTER_S) }
     );
   }
-  if (simFailures.size >= SIM_FAILURE_MAP_MAX) {
-    for (const [k, v] of simFailures) {
-      if (now >= v.cooldownUntil && now - v.updatedAt >= SIM_FAILURE_WINDOW_MS) simFailures.delete(k);
-    }
-  }
-  simFailures.set(key, { count: 1, updatedAt: now, cooldownUntil: 0 });
+  setBounded(simFailures, key, { count: 1, updatedAt: now, cooldownUntil: 0 }, SIM_FAILURE_MAP_MAX, isExpired);
   throw new ApiError(409, 'simulation_failed', 'The batch fails in simulation.');
 }
 

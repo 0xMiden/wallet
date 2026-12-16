@@ -120,15 +120,17 @@ const CALL: BatchCall = { to: TARGET, value: 0n, data: '0xcafe0001' };
 async function signedRelayBody(
   batchNonce: bigint,
   calls: BatchCall[] = [CALL],
-  quote?: Record<string, unknown>
+  quote?: Record<string, unknown>,
+  signer = USER
 ): Promise<Record<string, unknown>> {
+  const evmAddress: Hex = `0x${signer.address.slice(2).toLowerCase()}`;
   const deadline = NOW_S + 600;
-  const signature = await USER.signTypedData({
+  const signature = await signer.signTypedData({
     domain: {
       name: CALIBUR_PIN.domainName,
       version: CALIBUR_PIN.domainVersion,
       chainId: 8453,
-      verifyingContract: EVM,
+      verifyingContract: evmAddress,
       salt: SALT
     },
     types: {
@@ -160,7 +162,7 @@ async function signedRelayBody(
   });
   return {
     chainId: 8453,
-    evmAddress: EVM,
+    evmAddress,
     calls: calls.map(c => ({ to: c.to, value: c.value.toString(), data: c.data })),
     batchNonce: batchNonce.toString(),
     salt: SALT,
@@ -545,5 +547,116 @@ describe('Burner Shield relay extensions', () => {
     const relayUndelegatedAutoRes = await runQuoteThenRelay('0x', USDC, null);
     expect(relayUndelegatedAutoRes.status).toBe(200);
     expect(oracleTxs.map(tx => tx.slice(0, 4))).toEqual(['0x02', '0x04', '0x04']);
+  });
+
+  it('bounds simFailures and lastRefreshAt maps at 256 active keys by evicting oldest entries', async () => {
+    const db = memoryDatabase();
+    let clock = NOW_MS;
+    let receiptBatchCount = 0;
+    const relayer = privateKeyToAccount(`0x${'11'.repeat(32)}`);
+
+    const sender = new RelaySender({
+      sql: db,
+      relayer: () => TEST_EXECUTOR,
+      sign: tx => relayer.signTransaction(tx),
+      broadcast: async () => 'accepted',
+      receipts: async (_chainId, hashes) => {
+        receiptBatchCount += 1;
+        return hashes.map(() => null);
+      },
+      fees: async () => ({ baseFee: 1n, priorityFee: 1n }),
+      alarmAt: async () => NOW_MS + 30_000,
+      schedule: async () => {},
+      now: () => clock
+    });
+
+    const jobIds: Hex[] = [];
+    for (let i = 0; i < 257; i += 1) {
+      const id: Hex = `0x${(i + 1).toString(16).padStart(64, '0')}`;
+      const evmAddress: Hex = `0x${(i + 1).toString(16).padStart(40, '0')}`;
+      jobIds.push(id);
+      const outcome = await sender.submit({
+        id,
+        chainId: 8453,
+        evmAddress,
+        data: '0xdeadbeef',
+        gas: 200_000n,
+        maxFeePerGas: 2_100_000_000n,
+        maxPriorityFeePerGas: 100_000_000n,
+        authorization: null,
+        deadline: NOW_S + 600,
+        chainNonce: i
+      });
+      expect(outcome.status).toBe('job');
+    }
+
+    for (let i = 0; i < 256; i += 1) {
+      await sender.refresh(jobIds[i]!);
+    }
+    expect(receiptBatchCount).toBe(256);
+
+    clock += 200;
+    await sender.refresh(jobIds[256]!);
+    expect(receiptBatchCount).toBe(257);
+
+    // jobIds[1] must remain throttled while jobIds[0] was evicted as oldest when jobIds[256] capped map at 256.
+    await sender.refresh(jobIds[1]!);
+    expect(receiptBatchCount).toBe(257);
+    await sender.refresh(jobIds[0]!);
+    expect(receiptBatchCount).toBe(258);
+
+    // Also verify simFailures bounds at 256 with delete-before-set + oldest eviction.
+    const harness = createHarness({ gasMode: 'sponsor', relayConfig: CONFIG, chains: [8453] });
+    harness.reader.relay = relayState({ gasEstimate: null });
+    const signers = Array.from({ length: 257 }, (_unused, i) =>
+      privateKeyToAccount(`0x${(i + 0x1000).toString(16).padStart(64, '0')}`)
+    );
+
+    for (let i = 0; i < 256; i += 1) {
+      const body = await signedRelayBody(batchNonceOf(7n, STANDARD_NONCE_KEY), [CALL], undefined, signers[i]);
+      const res = await send(harness, '/v1/relay', { method: 'POST', headers: CALLER, body: JSON.stringify(body) });
+      expect(res.status).toBe(409);
+    }
+
+    // Strike 2 on signers[0] triggers cooldown and bumps signers[0] to MRU tail.
+    jest.spyOn(Date, 'now').mockReturnValue(NOW_MS + 1_000);
+    const hit0 = await signedRelayBody(batchNonceOf(7n, RELAY_NONCE_KEY), [CALL], undefined, signers[0]);
+    const hit0Res = await send(harness, '/v1/relay', { method: 'POST', headers: CALLER, body: JSON.stringify(hit0) });
+    expect(hit0Res.status).toBe(429);
+    expect((await bodyOf(hit0Res)).error).toBe('rate_limited');
+
+    // 257th active burner must evict signers[1] (oldest), not signers[0] (refreshed above).
+    jest.spyOn(Date, 'now').mockReturnValue(NOW_MS + 2_000);
+    const hit256 = await signedRelayBody(batchNonceOf(7n, STANDARD_NONCE_KEY), [CALL], undefined, signers[256]);
+    const hit256Res = await send(harness, '/v1/relay', {
+      method: 'POST',
+      headers: CALLER,
+      body: JSON.stringify(hit256)
+    });
+    expect(hit256Res.status).toBe(409);
+    expect((await bodyOf(hit256Res)).error).toBe('simulation_failed');
+
+    const retry1 = await signedRelayBody(batchNonceOf(7n, RELAY_NONCE_KEY), [CALL], undefined, signers[1]);
+    const retry1Res = await send(harness, '/v1/relay', {
+      method: 'POST',
+      headers: CALLER,
+      body: JSON.stringify(retry1)
+    });
+    expect(retry1Res.status).toBe(409);
+    expect((await bodyOf(retry1Res)).error).toBe('simulation_failed');
+
+    const retry0 = await signedRelayBody(
+      batchNonceOf(7n, RELAY_NONCE_KEY),
+      [{ to: TARGET, value: 1n, data: '0xcafe0001' }],
+      undefined,
+      signers[0]
+    );
+    const retry0Res = await send(harness, '/v1/relay', {
+      method: 'POST',
+      headers: CALLER,
+      body: JSON.stringify(retry0)
+    });
+    expect(retry0Res.status).toBe(429);
+    expect((await bodyOf(retry0Res)).error).toBe('rate_limited');
   });
 });
