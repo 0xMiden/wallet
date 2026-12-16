@@ -22,6 +22,7 @@ import {
 } from 'lib/evm-relay/submit';
 import type { IShieldBurner, IShieldRelayJob } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
+import { ShieldSignRuleError } from 'lib/miden/shield-key/sign-rules';
 import type { RelayChainConfig } from 'lib/remote-config/schema';
 
 import {
@@ -807,7 +808,15 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
           ? [{ to: TARGET, data: '0x1234' }]
           : method === 'personal_sign'
             ? ['Sign me', BURNER_ADDR]
-            : [BURNER_ADDR, JSON.stringify({ domain: {}, types: {}, message: {} })];
+            : [
+                BURNER_ADDR,
+                JSON.stringify({
+                  domain: { name: 'App', version: '1', chainId: 8453 },
+                  types: { Mail: [{ name: 'contents', type: 'string' }] },
+                  primaryType: 'Mail',
+                  message: { contents: 'hello' }
+                })
+              ];
       const pendingOp = revokeHarness.provider.request({ method, params: reqParams });
       await revokeConfirmStarted;
       await revokeHarness.provider.request({ method: 'wallet_revokePermissions' });
@@ -2955,5 +2964,258 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
     });
     expect(clampConfirmTick).toBe(3);
     expect(hClampReconfirmTimed.getBurner().activeApprovals[0]?.amount).toBe('5000000');
+  });
+
+  it('preserves active Permit2 approvals on off-chain 0n permits and rejects negative Permit2 amounts with -32602', async () => {
+    let permitBurner = makeBurner({
+      dirtyApprovals: true,
+      activeApprovals: [
+        {
+          chainId: 8453,
+          tokenAddress: USDC,
+          spender: SPENDER,
+          amount: '5000000',
+          isUnlimited: false,
+          standard: 'permit2',
+          updatedAt: NOW_MS
+        }
+      ]
+    });
+    const updateBurnerZeroSpy = jest.fn(
+      async (_pk: string, _orig: string, patch: Parameters<ShieldProviderDeps['updateBurner']>[2]) => {
+        permitBurner = { ...permitBurner, ...patch };
+        return permitBurner;
+      }
+    );
+    const hZero = harness({
+      getBurner: async () => permitBurner,
+      getOrCreateBurner: async () => permitBurner,
+      updateBurner: updateBurnerZeroSpy
+    });
+    await hZero.provider.request({ method: 'eth_requestAccounts' });
+    await hZero.provider.request({
+      method: 'eth_signTypedData_v4',
+      params: [
+        BURNER_ADDR,
+        JSON.stringify({
+          domain: { name: 'Permit2', chainId: 8453, verifyingContract: SHIELD_CANONICAL_PERMIT2 },
+          primaryType: 'PermitSingle',
+          types: { PermitSingle: [{ name: 'details', type: 'PermitDetails' }] },
+          message: {
+            spender: SPENDER,
+            details: { token: USDC, amount: '0', expiration: '1900000000', nonce: '1' }
+          }
+        })
+      ]
+    });
+    expect(permitBurner.dirtyApprovals).toBe(true);
+    expect(permitBurner.activeApprovals).toHaveLength(1);
+    expect(permitBurner.activeApprovals[0]?.amount).toBe('5000000');
+    expect(updateBurnerZeroSpy).not.toHaveBeenCalled();
+
+    const confirmNegSpy = jest.fn(async () => ({ approved: true }));
+    const hNeg = harness({ confirmAction: confirmNegSpy });
+    await hNeg.provider.request({ method: 'eth_requestAccounts' });
+    await expect(
+      hNeg.provider.request({
+        method: 'eth_signTypedData_v4',
+        params: [
+          BURNER_ADDR,
+          JSON.stringify({
+            domain: { name: 'Permit2', chainId: 8453, verifyingContract: SHIELD_CANONICAL_PERMIT2 },
+            primaryType: 'PermitSingle',
+            types: { PermitSingle: [{ name: 'details', type: 'PermitDetails' }] },
+            message: {
+              spender: SPENDER,
+              details: { token: USDC, amount: '-1', expiration: '1900000000', nonce: '1' }
+            }
+          })
+        ]
+      })
+    ).rejects.toMatchObject({ code: -32602 });
+    expect(confirmNegSpy).not.toHaveBeenCalled();
+  });
+
+  it('supports tx.input calldata, rejects conflicting data/input (-32602), mismatched from (4100), and malformed personal_sign signers (4100)', async () => {
+    const confirmSpy = jest.fn(async () => ({ approved: true }));
+    const h = harness({ confirmAction: confirmSpy });
+    await h.provider.request({ method: 'eth_requestAccounts' });
+
+    // Accepts input calldata cleanly, and case-insensitively matching data + input.
+    await h.provider.request({ method: 'eth_sendTransaction', params: [{ to: TARGET, input: '0x1234' }] });
+    expect(h.submittedBatches[0]?.calls[0]?.data).toBe('0x1234');
+    await h.provider.request({
+      method: 'eth_sendTransaction',
+      params: [{ to: TARGET, data: '0xABCD', input: '0xabcd' }]
+    });
+    expect(h.submittedBatches[1]?.calls[0]?.data).toBe('0xabcd');
+
+    // Conflicting data and input -> -32602.
+    confirmSpy.mockClear();
+    await expect(
+      h.provider.request({
+        method: 'eth_sendTransaction',
+        params: [{ to: TARGET, data: '0x1234', input: '0x5678' }]
+      })
+    ).rejects.toMatchObject({ code: -32602 });
+
+    // Mismatched or invalid from -> 4100 across eth_sendTransaction and wallet_sendCalls.
+    await expect(
+      h.provider.request({ method: 'eth_sendTransaction', params: [{ from: SPENDER, to: TARGET, data: '0x1234' }] })
+    ).rejects.toMatchObject({ code: 4100 });
+    await expect(
+      h.provider.request({
+        method: 'eth_sendTransaction',
+        params: [{ from: 'not-an-addr', to: TARGET, data: '0x1234' }]
+      })
+    ).rejects.toMatchObject({ code: 4100 });
+    await expect(
+      h.provider.request({
+        method: 'wallet_sendCalls',
+        params: [{ from: SPENDER, calls: [{ to: TARGET, data: '0x1234' }] }]
+      })
+    ).rejects.toMatchObject({ code: 4100 });
+    await expect(
+      h.provider.request({
+        method: 'wallet_sendCalls',
+        params: [{ calls: [{ from: SPENDER, to: TARGET, data: '0x1234' }] }]
+      })
+    ).rejects.toMatchObject({ code: 4100 });
+
+    // Malformed or mismatched personal_sign params[1] -> 4100; omitted params[1] works.
+    await expect(
+      h.provider.request({ method: 'personal_sign', params: ['hello', 'not-an-address'] })
+    ).rejects.toMatchObject({ code: 4100 });
+    await expect(h.provider.request({ method: 'personal_sign', params: ['hello', SPENDER] })).rejects.toMatchObject({
+      code: 4100
+    });
+    expect(confirmSpy).not.toHaveBeenCalled();
+
+    const sigOmittedSigner = await h.provider.request<Hex>({ method: 'personal_sign', params: ['hello'] });
+    expect(sigOmittedSigner).toMatch(/^0x/);
+  });
+
+  it('validates personal_sign, typedData, and batch sign rules before confirmAction and maps ShieldSignRuleError to -32602', async () => {
+    const preConfirmSpy = jest.fn(async () => ({ approved: true }));
+    const h = harness({ confirmAction: preConfirmSpy });
+    await h.provider.request({ method: 'eth_requestAccounts' });
+
+    // Forbidden 0x05 EIP-7702 personal_sign and mismatched SIWE fail before confirmAction with -32602.
+    await expect(
+      h.provider.request({ method: 'personal_sign', params: ['0x05abcdef', BURNER_ADDR] })
+    ).rejects.toMatchObject({ code: -32602 });
+    const badSiwe = [
+      'evil.example wants you to sign in with your Ethereum account:',
+      BURNER_ADDR,
+      '',
+      'URI: https://evil.example',
+      'Version: 1',
+      'Chain ID: 8453',
+      'Nonce: abcdef12',
+      'Issued At: 2026-01-01T00:00:00.000Z'
+    ].join('\n');
+    await expect(h.provider.request({ method: 'personal_sign', params: [badSiwe, BURNER_ADDR] })).rejects.toMatchObject(
+      {
+        code: -32602
+      }
+    );
+
+    // Calibur SignedBatchedCall and chainId mismatch fail before confirmAction with -32602.
+    await expect(
+      h.provider.request({
+        method: 'eth_signTypedData_v4',
+        params: [
+          BURNER_ADDR,
+          JSON.stringify({
+            domain: { name: 'Calibur', version: '1.0.0', chainId: 8453 },
+            types: { SignedBatchedCall: [{ name: 'nonce', type: 'uint256' }] },
+            primaryType: 'SignedBatchedCall',
+            message: { nonce: '0' }
+          })
+        ]
+      })
+    ).rejects.toMatchObject({ code: -32602 });
+    await expect(
+      h.provider.request({
+        method: 'eth_signTypedData_v4',
+        params: [
+          BURNER_ADDR,
+          JSON.stringify({
+            domain: { name: 'App', version: '1', chainId: 1 },
+            types: { Mail: [{ name: 'contents', type: 'string' }] },
+            primaryType: 'Mail',
+            message: { contents: 'wrong chain' }
+          })
+        ]
+      })
+    ).rejects.toMatchObject({ code: -32602 });
+
+    // Forbidden self-call in batch fails before confirmAction with -32602.
+    await expect(
+      h.provider.request({
+        method: 'eth_sendTransaction',
+        params: [{ to: BURNER_ADDR, data: '0x1234' }]
+      })
+    ).rejects.toMatchObject({ code: -32602 });
+    expect(preConfirmSpy).not.toHaveBeenCalled();
+
+    // ShieldSignRuleError thrown from deps.signPersonalMessage / signTypedData / signEvmOp maps to -32602.
+    const hErrMap = harness({
+      signPersonalMessage: async () => {
+        throw new ShieldSignRuleError('personal-message', 'vault denied');
+      },
+      signTypedData: async () => {
+        throw new ShieldSignRuleError('typed-data', 'vault denied typed');
+      },
+      signEvmOp: async () => {
+        throw new ShieldSignRuleError('batch', 'vault denied batch');
+      }
+    });
+    await hErrMap.provider.request({ method: 'eth_requestAccounts' });
+    await expect(
+      hErrMap.provider.request({ method: 'personal_sign', params: ['hello', BURNER_ADDR] })
+    ).rejects.toMatchObject({ code: -32602 });
+    await expect(
+      hErrMap.provider.request({
+        method: 'eth_signTypedData_v4',
+        params: [
+          BURNER_ADDR,
+          JSON.stringify({
+            domain: { name: 'App', version: '1', chainId: 8453 },
+            types: { Mail: [{ name: 'contents', type: 'string' }] },
+            primaryType: 'Mail',
+            message: { contents: 'hi' }
+          })
+        ]
+      })
+    ).rejects.toMatchObject({ code: -32602 });
+    await expect(
+      hErrMap.provider.request({ method: 'eth_sendTransaction', params: [{ to: TARGET, data: '0x1234' }] })
+    ).rejects.toMatchObject({ code: -32602 });
+
+    const hAuthErrMap = harness({
+      fetchRelayAccount: async q => ({
+        chainId: q.chainId,
+        address: BURNER_ADDR,
+        mode: 'deduct',
+        executor: EXECUTOR,
+        feeRecipient: FEE_RECIPIENT,
+        needsAuthorization: true,
+        authorizationNonce: 0,
+        salt: SALT,
+        sequence: 2n,
+        feeTokens: [USDC],
+        allowedTargets: null,
+        balances: [],
+        relayerFunded: true
+      }),
+      signEvmOp: async () => {
+        throw new ShieldSignRuleError('authorization', 'auth denied');
+      }
+    });
+    await hAuthErrMap.provider.request({ method: 'eth_requestAccounts' });
+    await expect(
+      hAuthErrMap.provider.request({ method: 'eth_sendTransaction', params: [{ to: TARGET, data: '0x1234' }] })
+    ).rejects.toMatchObject({ code: -32602 });
   });
 });

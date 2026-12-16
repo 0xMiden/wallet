@@ -49,7 +49,13 @@ import {
 import type { RelayAccount, RelayJob, RelaySimulationResult, RelaySubmission } from 'lib/evm-relay/types';
 import type { IShieldBurner, IShieldRelayJob, ShieldApprovalRecord, ShieldBurnerMode } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
-import { MAX_SHIELD_CALLS, ShieldSignRuleError, planShieldEvmSignature } from 'lib/miden/shield-key/sign-rules';
+import {
+  MAX_SHIELD_CALLS,
+  ShieldSignRuleError,
+  planShieldEvmSignature,
+  validateShieldPersonalMessage,
+  validateShieldTypedData
+} from 'lib/miden/shield-key/sign-rules';
 import type { RelayChainConfig } from 'lib/remote-config/schema';
 import { getRelayChain } from 'lib/remote-config/values';
 import type { RelaySignResult, ShieldBurnerPatch, ShieldSignedMessageResult } from 'lib/shared/types';
@@ -242,6 +248,38 @@ function parseQuantity(value: unknown, what: string): bigint {
   throw new ShieldProviderRpcError(-32602, `Invalid ${what}`);
 }
 
+function assertOptionalFromMatches(raw: unknown, getExpectedAddress: () => Address): void {
+  if (!isRecord(raw) || raw.from === undefined) return;
+  const expected = getExpectedAddress();
+  const fromAddr = lowerAddress(raw.from);
+  if (fromAddr === null || !sameHex(fromAddr, expected)) {
+    throw new ShieldProviderRpcError(4100, 'Requested sender does not match active Shield burner');
+  }
+}
+
+function throwMappedSignRuleError(err: unknown): never {
+  if (err instanceof ShieldSignRuleError) {
+    throw new ShieldProviderRpcError(-32602, err.message);
+  }
+  throw err;
+}
+
+function runWithSignRuleMapping<T>(fn: () => T): T {
+  try {
+    return fn();
+  } catch (err) {
+    return throwMappedSignRuleError(err);
+  }
+}
+
+async function runAsyncWithSignRuleMapping<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    return throwMappedSignRuleError(err);
+  }
+}
+
 export function normalizeTxParamsToBatchCall(raw: unknown): BatchCall {
   if (!isRecord(raw) || typeof raw.to !== 'string' || !isAddress(raw.to)) {
     throw new ShieldProviderRpcError(-32602, 'Transaction requires a valid target address');
@@ -251,7 +289,16 @@ export function normalizeTxParamsToBatchCall(raw: unknown): BatchCall {
     throw new ShieldProviderRpcError(-32602, 'Contract deployment via zero address is not supported in Shield batch');
   }
   const value = raw.value !== undefined ? parseQuantity(raw.value, 'value') : 0n;
-  const dataRaw = raw.data ?? '0x';
+  if (raw.data !== undefined && raw.input !== undefined) {
+    if (
+      typeof raw.data !== 'string' ||
+      typeof raw.input !== 'string' ||
+      raw.data.toLowerCase() !== raw.input.toLowerCase()
+    ) {
+      throw new ShieldProviderRpcError(-32602, 'Conflicting transaction data and input fields');
+    }
+  }
+  const dataRaw = raw.data ?? raw.input ?? '0x';
   if (typeof dataRaw !== 'string' || !EVEN_HEX.test(dataRaw)) {
     throw new ShieldProviderRpcError(-32602, 'Transaction data must be even-length hex bytes');
   }
@@ -282,21 +329,25 @@ export function extractPermit2TypedDataApprovals(typedData: unknown): DetectedCa
 
   const parseEntry = (entry: unknown, callIndex: number): DetectedCallApproval | null => {
     if (!isRecord(entry) || typeof entry.token !== 'string' || !isAddress(entry.token)) return null;
+    let amount: bigint;
     try {
-      const amount = BigInt(String(entry.amount ?? '0'));
-      const expiration = entry.expiration !== undefined ? Number(entry.expiration) : undefined;
-      return {
-        callIndex,
-        standard: 'permit2',
-        token: entry.token.toLowerCase() as Address,
-        spender,
-        amount,
-        isUnlimited: amount >= UINT160_UNLIMITED_THRESHOLD,
-        ...(expiration !== undefined && Number.isSafeInteger(expiration) ? { expiration } : {})
-      };
+      amount = BigInt(String(entry.amount ?? '0'));
     } catch {
       return null;
     }
+    if (amount < 0n) {
+      throw new ShieldProviderRpcError(-32602, 'Permit2 approval amount must be non-negative');
+    }
+    const expiration = entry.expiration !== undefined ? Number(entry.expiration) : undefined;
+    return {
+      callIndex,
+      standard: 'permit2',
+      token: entry.token.toLowerCase() as Address,
+      spender,
+      amount,
+      isUnlimited: amount >= UINT160_UNLIMITED_THRESHOLD,
+      ...(expiration !== undefined && Number.isSafeInteger(expiration) ? { expiration } : {})
+    };
   };
 
   if (typedData.primaryType === 'PermitSingle' && isRecord(msg.details)) {
@@ -468,14 +519,19 @@ function mergeApprovalRecords(
   chainId: number,
   nowMs: number,
   priorTokens: ReadonlyMap<string, number>,
-  allocateToken: () => number
+  allocateToken: () => number,
+  options?: { allowZeroRevoke?: boolean }
 ): { dirtyApprovals: boolean; activeApprovals: ShieldApprovalRecord[]; rollback: ApprovalRollbackSnapshot } {
+  const allowZeroRevoke = options?.allowZeroRevoke ?? true;
   const map = new Map<string, ShieldApprovalRecord>();
   const entries = new Map<string, ApprovalRollbackEntry>();
   for (const rec of existing) {
     map.set(approvalRecordKey(rec.chainId, rec.standard, rec.tokenAddress, rec.spender), rec);
   }
   for (const intent of intents) {
+    if (intent.amount === 0n && !allowZeroRevoke) {
+      continue;
+    }
     const tokenAddress = intent.token.toLowerCase() as Address;
     const spender = intent.spender.toLowerCase() as Address;
     const standard = intent.standard ?? 'erc20';
@@ -1117,6 +1173,25 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
       throw new ShieldProviderRpcError(-32602, `Batch exceeds maximum ${maxUserCalls} calls`);
     }
 
+    const preConfirmNowSec = Math.floor(now() / 1000);
+    runWithSignRuleMapping(() =>
+      planShieldEvmSignature(
+        {
+          op: 'batch' as const,
+          chainId: opChainId,
+          calls: workingCalls.map(relayCallBody),
+          batchNonce: batchNonceOf(initialAccount.sequence, STANDARD_NONCE_KEY).toString(),
+          salt: initialAccount.salt,
+          deadline: preConfirmNowSec + RELAY_DEADLINE_SECONDS
+        },
+        {
+          burnerAddress: burnerSnapshot.address,
+          chain,
+          nowSeconds: preConfirmNowSec
+        }
+      )
+    );
+
     let confirmedCalls = workingCalls;
     let preReviewed: Awaited<ReturnType<typeof prepareAccountAndFee>> | undefined;
     let simulation: RelaySimulationResult | undefined;
@@ -1312,18 +1387,13 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
       deadline
     };
 
-    try {
+    runWithSignRuleMapping(() =>
       planShieldEvmSignature(signReq, {
         burnerAddress: burnerSnapshot.address,
         chain,
         nowSeconds: Math.floor(now() / 1000)
-      });
-    } catch (err) {
-      if (err instanceof ShieldSignRuleError) {
-        throw new ShieldProviderRpcError(-32602, err.message);
-      }
-      throw err;
-    }
+      })
+    );
 
     let authorization;
     if (account.needsAuthorization) {
@@ -1332,7 +1402,9 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
         chainId: opChainId,
         nonce: account.authorizationNonce
       };
-      const authSig = await deps.signEvmOp(deps.accountPublicKey, deps.origin, opChainId, authReq);
+      const authSig = await runAsyncWithSignRuleMapping(() =>
+        deps.signEvmOp(deps.accountPublicKey, deps.origin, opChainId, authReq)
+      );
       if (authSig.op !== 'authorization') {
         throw new ShieldProviderRpcError(-32603, 'Unexpected authorization sign result');
       }
@@ -1340,7 +1412,9 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
     }
 
     const expectedDigest = batchDigest(chain.calibur, envelope, batchCalls);
-    const signedBatch = await deps.signEvmOp(deps.accountPublicKey, deps.origin, opChainId, signReq);
+    const signedBatch = await runAsyncWithSignRuleMapping(() =>
+      deps.signEvmOp(deps.accountPublicKey, deps.origin, opChainId, signReq)
+    );
     if (signedBatch.op !== 'batch' || !sameHex(signedBatch.digest, expectedDigest)) {
       throw new ShieldProviderRpcError(-32603, 'Signed digest mismatch');
     }
@@ -1566,6 +1640,7 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
           return opQueue(() => {
             const first = Array.isArray(params) ? params[0] : undefined;
             const call = normalizeTxParamsToBatchCall(first);
+            assertOptionalFromMatches(first, () => requireConnectedBurner().address);
             return executeAtomicBatch([call]).then(job => (job.finalTxHash ?? job.sentHashes[0] ?? job.jobId) as T);
           });
         }
@@ -1582,6 +1657,10 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
               }
             }
             const calls = first.calls.map(normalizeTxParamsToBatchCall);
+            assertOptionalFromMatches(first, () => requireConnectedBurner().address);
+            for (const rawCall of first.calls) {
+              assertOptionalFromMatches(rawCall, () => requireConnectedBurner().address);
+            }
             let batchId: Hex;
             if (typeof first.id === 'string' && EVEN_HEX.test(first.id)) {
               batchId = first.id.toLowerCase() as Hex;
@@ -1647,10 +1726,13 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
               throw new ShieldProviderRpcError(-32602, 'personal_sign requires message hex or string');
             }
             const rawMsg = params[0];
-            const msgParam = lowerAddress(params[1]);
-            if (msgParam !== null && !sameHex(msgParam, burnerSnapshot.address)) {
-              throw new ShieldProviderRpcError(4100, 'Requested signer does not match active Shield burner');
+            if (params[1] !== undefined) {
+              const msgParam = lowerAddress(params[1]);
+              if (msgParam === null || !sameHex(msgParam, burnerSnapshot.address)) {
+                throw new ShieldProviderRpcError(4100, 'Requested signer does not match active Shield burner');
+              }
             }
+            runWithSignRuleMapping(() => validateShieldPersonalMessage(rawMsg, deps.origin));
             const decision = await deps.confirmAction({
               kind: 'personal_sign',
               origin: deps.origin,
@@ -1660,10 +1742,12 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
             });
             if (!decision.approved) throw new ShieldProviderRpcError(4001, 'User rejected signature request');
             assertActiveContext(burnerSnapshot, opChainId);
-            const res = await deps.signPersonalMessage(deps.accountPublicKey, deps.origin, rawMsg, {
-              expectedEpoch: burnerSnapshot.epoch,
-              expectedAddress: burnerSnapshot.address
-            });
+            const res = await runAsyncWithSignRuleMapping(() =>
+              deps.signPersonalMessage(deps.accountPublicKey, deps.origin, rawMsg, {
+                expectedEpoch: burnerSnapshot.epoch,
+                expectedAddress: burnerSnapshot.address
+              })
+            );
             return res.signature as T;
           });
         }
@@ -1689,6 +1773,7 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
             } else {
               parsedTypedData = params[1];
             }
+            runWithSignRuleMapping(() => validateShieldTypedData(parsedTypedData, burnerSnapshot.address, opChainId));
             const detectedApprovals = extractPermit2TypedDataApprovals(parsedTypedData);
             const decision = await deps.confirmAction({
               kind: 'typed_data',
@@ -1700,10 +1785,12 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
             });
             if (!decision.approved) throw new ShieldProviderRpcError(4001, 'User rejected typed data signature');
             assertActiveContext(burnerSnapshot, opChainId);
-            const res = await deps.signTypedData(deps.accountPublicKey, deps.origin, opChainId, parsedTypedData, {
-              expectedEpoch: burnerSnapshot.epoch,
-              expectedAddress: burnerSnapshot.address
-            });
+            const res = await runAsyncWithSignRuleMapping(() =>
+              deps.signTypedData(deps.accountPublicKey, deps.origin, opChainId, parsedTypedData, {
+                expectedEpoch: burnerSnapshot.epoch,
+                expectedAddress: burnerSnapshot.address
+              })
+            );
             if (detectedApprovals.length > 0) {
               await burnerQueue(async () => {
                 if (connectedBurner !== null && !matchesConnectedBurner(burnerSnapshot)) {
@@ -1719,8 +1806,12 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
                   opChainId,
                   now(),
                   latestApprovalTokens,
-                  allocateApprovalToken
+                  allocateApprovalToken,
+                  { allowZeroRevoke: false }
                 );
+                if (merged.rollback.entries.size === 0) {
+                  return;
+                }
                 await commitBurnerUpdate(
                   burnerSnapshot,
                   {
