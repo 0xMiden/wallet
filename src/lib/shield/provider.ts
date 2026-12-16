@@ -28,7 +28,7 @@ import {
   simulateRelayBatch,
   submitRelay
 } from 'lib/evm-relay/client';
-import { RelayApiError, RelayRefusedError } from 'lib/evm-relay/errors';
+import { RelayApiError, RelayRefusedError, RelayUnavailableError } from 'lib/evm-relay/errors';
 import {
   SHIELD_MAX_FEE_MICRO_USD,
   assertRelayAccountMatches,
@@ -43,6 +43,7 @@ import {
   MAX_RELAY_BATCH_CALLS,
   RELAY_DEADLINE_SECONDS,
   RELAY_FEE_RENEW_MARGIN_SECONDS,
+  RELAY_RESUME_GRACE_SECONDS,
   SHIELD_POLL_SCHEDULE_MS
 } from 'lib/evm-relay/submit';
 import type { RelayAccount, RelayJob, RelaySimulationResult, RelaySubmission } from 'lib/evm-relay/types';
@@ -133,19 +134,44 @@ export interface ShieldConfirmDecision {
 
 export interface ShieldRelayStore {
   putJob(job: IShieldRelayJob): Promise<void>;
-  getJob(jobId: Hex): Promise<IShieldRelayJob | undefined>;
-  getJobByBatchId(batchId: Hex): Promise<IShieldRelayJob | undefined>;
+  getJob(jobId: Hex, origin?: string): Promise<IShieldRelayJob | undefined>;
+  getJobByBatchId(batchId: Hex, origin?: string): Promise<IShieldRelayJob | undefined>;
+  deleteJob?(jobId: Hex, origin?: string): Promise<void>;
 }
 
 export const dexieShieldRelayStore: ShieldRelayStore = {
   async putJob(job) {
     await Repo.shieldRelayJobs.put(job);
   },
-  async getJob(jobId) {
-    return Repo.shieldRelayJobs.get(jobId);
+  async getJob(jobId, origin) {
+    const row = await Repo.shieldRelayJobs.get(jobId.toLowerCase());
+    if (!row) return undefined;
+    if (origin !== undefined && row.origin.toLowerCase() !== origin.toLowerCase()) {
+      return undefined;
+    }
+    return row;
   },
-  async getJobByBatchId(batchId) {
-    return Repo.shieldRelayJobs.where('batchId').equals(batchId).first();
+  async getJobByBatchId(batchId, origin) {
+    const normalizedBatchId = batchId.toLowerCase();
+    if (origin === undefined) {
+      return Repo.shieldRelayJobs.where('batchId').equals(normalizedBatchId).first();
+    }
+    const normalizedOrigin = origin.toLowerCase();
+    return Repo.shieldRelayJobs
+      .where('batchId')
+      .equals(normalizedBatchId)
+      .filter(row => row.origin.toLowerCase() === normalizedOrigin)
+      .first();
+  },
+  async deleteJob(jobId, origin) {
+    const normalizedId = jobId.toLowerCase();
+    if (origin !== undefined) {
+      const existing = await Repo.shieldRelayJobs.get(normalizedId);
+      if (!existing || existing.origin.toLowerCase() !== origin.toLowerCase()) {
+        return;
+      }
+    }
+    await Repo.shieldRelayJobs.delete(normalizedId);
   }
 };
 
@@ -853,6 +879,15 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
     );
   }
 
+  function isOwnedJob(job: IShieldRelayJob | undefined): job is IShieldRelayJob {
+    return job !== undefined && job.origin.toLowerCase() === deps.origin.toLowerCase();
+  }
+
+  async function getOwnedJob(jobId: Hex): Promise<IShieldRelayJob | undefined> {
+    const job = await relayStore.getJob(jobId.toLowerCase() as Hex, deps.origin);
+    return isOwnedJob(job) ? job : undefined;
+  }
+
   async function pollAndUpdateJob(
     jobId: Hex,
     burnerHint?: IShieldBurner,
@@ -860,7 +895,7 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
   ): Promise<IShieldRelayJob | undefined> {
     const normalizedId = jobId.toLowerCase() as Hex;
     return withJobLock(normalizedId, async () => {
-      const current = await relayStore.getJob(normalizedId);
+      const current = await getOwnedJob(normalizedId);
       if (!current || current.status !== 'pending') {
         return current;
       }
@@ -868,7 +903,7 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
       try {
         const remote = await doFetchJob({ id: current.jobId, chainId: current.chainId });
         assertRelayJobMatches(remote, current.jobId);
-        const latestAfterPoll = (await relayStore.getJob(current.jobId)) ?? current;
+        const latestAfterPoll = (await getOwnedJob(current.jobId)) ?? current;
         if (latestAfterPoll.status !== 'pending') {
           return latestAfterPoll;
         }
@@ -896,9 +931,9 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
           options?.allowNotFoundExpiry &&
           err instanceof RelayApiError &&
           err.code === 'not_found' &&
-          now() / 1000 > current.deadline + 120
+          now() / 1000 > current.deadline + RELAY_RESUME_GRACE_SECONDS
         ) {
-          const latestOn404 = (await relayStore.getJob(current.jobId)) ?? current;
+          const latestOn404 = (await getOwnedJob(current.jobId)) ?? current;
           if (latestOn404.status !== 'pending') {
             return latestOn404;
           }
@@ -907,7 +942,7 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
           await handleJobTransition(expired, effectiveHint);
           return expired;
         }
-        return await relayStore.getJob(current.jobId);
+        return await getOwnedJob(current.jobId);
       }
     });
   }
@@ -918,11 +953,20 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
     const poller = (async () => {
       let current = initialJob;
       let step = 0;
-      const maxChecks = 120;
+      const maxChecks = 420;
+      let postGracePollDone = false;
       while (current.status === 'pending' && step < maxChecks) {
+        const pastGrace = now() / 1000 > current.deadline + RELAY_RESUME_GRACE_SECONDS;
+        if (pastGrace && postGracePollDone) {
+          break;
+        }
         await sleep(nextPollInterval(step));
         step += 1;
+        const polledPastGrace = now() / 1000 > current.deadline + RELAY_RESUME_GRACE_SECONDS;
         const next = await pollAndUpdateJob(jobKey, burnerSnapshot, { allowNotFoundExpiry: true });
+        if (polledPastGrace) {
+          postGracePollDone = true;
+        }
         if (next) {
           current = next;
         }
@@ -1262,92 +1306,126 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
       ...(reviewedFee !== undefined ? { quote: reviewedFee.quote } : {})
     };
 
+    async function finalizeSubmittedJob(record: IShieldRelayJob, persistJob: boolean): Promise<void> {
+      await withJobLock(record.jobId, async () => {
+        if (persistJob) {
+          await relayStore.putJob(record);
+        }
+
+        const isTerminalFailure = record.status === 'reverted' || record.status === 'expired';
+        let liveBurnerForJob: IShieldBurner = matchesConnectedBurner(burnerSnapshot)
+          ? connectedBurner!
+          : burnerSnapshot;
+        let pendingRollback: JobApprovalRollback | undefined;
+
+        await burnerQueue(async () => {
+          if (connectedBurner !== null && !matchesConnectedBurner(burnerSnapshot)) {
+            return;
+          }
+          if (!isTerminalFailure && finalApprovals.length > 0) {
+            const freshBurner = await readFreshestBurner(burnerSnapshot);
+            if (!freshBurner) {
+              return;
+            }
+            const merged = mergeApprovalRecords(
+              freshBurner.activeApprovals,
+              finalApprovals,
+              opChainId,
+              now(),
+              latestApprovalTokens,
+              allocateApprovalToken
+            );
+            const updated = await commitBurnerUpdate(
+              burnerSnapshot,
+              {
+                dirtyApprovals: merged.dirtyApprovals,
+                activeApprovals: merged.activeApprovals,
+                lastActiveAt: now()
+              },
+              Array.from(merged.rollback.entries, ([entryKey, entry]) => [entryKey, entry.writtenToken] as const)
+            );
+            if (!updated) {
+              return;
+            }
+            liveBurnerForJob = updated;
+            if (record.status === 'pending' && merged.rollback.entries.size > 0) {
+              pendingRollback = {
+                burnerEpoch: burnerSnapshot.epoch,
+                burnerAddress: burnerSnapshot.address,
+                ...merged.rollback
+              };
+            }
+          } else {
+            const updated = await commitBurnerUpdate(burnerSnapshot, { lastActiveAt: now() });
+            if (updated) {
+              liveBurnerForJob = updated;
+            }
+          }
+        });
+
+        if (record.status === 'pending') {
+          if (pendingRollback) {
+            jobRollbacks.set(record.jobId, pendingRollback);
+          }
+          jobBurners.set(record.jobId, liveBurnerForJob);
+          startBackgroundPoller(record, liveBurnerForJob);
+        } else {
+          await handleJobTransition(record, liveBurnerForJob);
+        }
+      });
+    }
+
+    const pendingRecord: IShieldRelayJob = {
+      jobId: expectedDigest.toLowerCase() as Hex,
+      chainId: opChainId,
+      burnerAddress: burnerSnapshot.address,
+      origin: deps.origin,
+      sentHashes: [],
+      ...(batchId !== undefined ? { batchId } : {}),
+      deadline,
+      status: 'pending',
+      updatedAt: now()
+    };
+    await relayStore.putJob(pendingRecord);
+
     let relayJob: RelayJob;
     try {
       relayJob = await doSubmit(submission);
     } catch (err) {
       if (err instanceof RelayRefusedError || err instanceof RelayApiError) {
+        await relayStore.deleteJob?.(pendingRecord.jobId, deps.origin);
         throw new ShieldProviderRpcError(4900, err.message);
       }
-      throw err;
+      if (err instanceof RelayUnavailableError) {
+        let reconciledJob: RelayJob | undefined;
+        try {
+          const fetched = await doFetchJob({ id: pendingRecord.jobId, chainId: opChainId });
+          assertRelayJobMatches(fetched, expectedDigest);
+          reconciledJob = fetched;
+        } catch {
+          // Reconciliation failed or remained ambiguous; preserve pending tracking, approvals, and poller.
+        }
+        if (!reconciledJob) {
+          await finalizeSubmittedJob(pendingRecord, false);
+          throw new ShieldProviderRpcError(4900, err.message);
+        }
+        relayJob = reconciledJob;
+      } else {
+        throw err;
+      }
     }
     assertRelayJobMatches(relayJob, expectedDigest);
 
     const initialTxHash = relayJob.txHash ? (relayJob.txHash.toLowerCase() as Hex) : undefined;
     const record: IShieldRelayJob = {
+      ...pendingRecord,
       jobId: relayJob.id.toLowerCase() as Hex,
-      chainId: opChainId,
-      burnerAddress: burnerSnapshot.address,
-      origin: deps.origin,
       sentHashes: initialTxHash ? [initialTxHash] : [],
       ...(relayJob.state !== 'pending' && initialTxHash ? { finalTxHash: initialTxHash } : {}),
-      ...(batchId !== undefined ? { batchId } : {}),
-      deadline,
       status: relayJob.state,
       updatedAt: now()
     };
-    await withJobLock(record.jobId, async () => {
-      await relayStore.putJob(record);
-
-      const isTerminalFailure = record.status === 'reverted' || record.status === 'expired';
-      let liveBurnerForJob: IShieldBurner = matchesConnectedBurner(burnerSnapshot) ? connectedBurner! : burnerSnapshot;
-      let pendingRollback: JobApprovalRollback | undefined;
-
-      await burnerQueue(async () => {
-        if (connectedBurner !== null && !matchesConnectedBurner(burnerSnapshot)) {
-          return;
-        }
-        if (!isTerminalFailure && finalApprovals.length > 0) {
-          const freshBurner = await readFreshestBurner(burnerSnapshot);
-          if (!freshBurner) {
-            return;
-          }
-          const merged = mergeApprovalRecords(
-            freshBurner.activeApprovals,
-            finalApprovals,
-            opChainId,
-            now(),
-            latestApprovalTokens,
-            allocateApprovalToken
-          );
-          const updated = await commitBurnerUpdate(
-            burnerSnapshot,
-            {
-              dirtyApprovals: merged.dirtyApprovals,
-              activeApprovals: merged.activeApprovals,
-              lastActiveAt: now()
-            },
-            Array.from(merged.rollback.entries, ([entryKey, entry]) => [entryKey, entry.writtenToken] as const)
-          );
-          if (!updated) {
-            return;
-          }
-          liveBurnerForJob = updated;
-          if (record.status === 'pending' && merged.rollback.entries.size > 0) {
-            pendingRollback = {
-              burnerEpoch: burnerSnapshot.epoch,
-              burnerAddress: burnerSnapshot.address,
-              ...merged.rollback
-            };
-          }
-        } else {
-          const updated = await commitBurnerUpdate(burnerSnapshot, { lastActiveAt: now() });
-          if (updated) {
-            liveBurnerForJob = updated;
-          }
-        }
-      });
-
-      if (record.status === 'pending') {
-        if (pendingRollback) {
-          jobRollbacks.set(record.jobId, pendingRollback);
-        }
-        jobBurners.set(record.jobId, liveBurnerForJob);
-        startBackgroundPoller(record, liveBurnerForJob);
-      } else {
-        await handleJobTransition(record, liveBurnerForJob);
-      }
-    });
+    await finalizeSubmittedJob(record, true);
     return record;
   }
 
@@ -1441,7 +1519,7 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
           });
         }
         case 'wallet_sendCalls': {
-          return opQueue(() => {
+          return opQueue(async () => {
             const first = Array.isArray(params) ? params[0] : undefined;
             if (!isRecord(first) || !Array.isArray(first.calls) || first.calls.length === 0) {
               throw new ShieldProviderRpcError(-32602, 'wallet_sendCalls requires a non-empty calls array');
@@ -1453,13 +1531,22 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
               }
             }
             const calls = first.calls.map(normalizeTxParamsToBatchCall);
-            const batchId =
-              typeof first.id === 'string' && EVEN_HEX.test(first.id)
-                ? (first.id.toLowerCase() as Hex)
-                : (`0x${Array.from(crypto.getRandomValues(new Uint8Array(32)))
-                    .map(b => b.toString(16).padStart(2, '0'))
-                    .join('')}` as Hex);
-            return executeAtomicBatch(calls, batchId).then(job => ({ id: job.batchId ?? batchId }) as T);
+            let batchId: Hex;
+            if (typeof first.id === 'string' && EVEN_HEX.test(first.id)) {
+              batchId = first.id.toLowerCase() as Hex;
+              const existing =
+                (await relayStore.getJobByBatchId(batchId, deps.origin)) ??
+                (await relayStore.getJob(batchId, deps.origin));
+              if (isOwnedJob(existing)) {
+                throw new ShieldProviderRpcError(-32602, 'Duplicate EIP-5792 batch id');
+              }
+            } else {
+              batchId = `0x${Array.from(crypto.getRandomValues(new Uint8Array(32)))
+                .map(b => b.toString(16).padStart(2, '0'))
+                .join('')}` as Hex;
+            }
+            const job = await executeAtomicBatch(calls, batchId);
+            return { id: job.batchId ?? batchId } as T;
           });
         }
         case 'wallet_getCallsStatus': {
@@ -1470,13 +1557,14 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
               throw new ShieldProviderRpcError(-32602, 'wallet_getCallsStatus requires a hex batch id');
             }
             const id = idRaw.toLowerCase() as Hex;
-            let stored = (await relayStore.getJobByBatchId(id)) ?? (await relayStore.getJob(id));
-            if (!stored) {
+            let stored =
+              (await relayStore.getJobByBatchId(id, deps.origin)) ?? (await relayStore.getJob(id, deps.origin));
+            if (!isOwnedJob(stored)) {
               throw new ShieldProviderRpcError(-32602, 'Unknown EIP-5792 batch id');
             }
             if (stored.status === 'pending') {
               const burnerHint = resolveBurnerHintForJob(stored);
-              stored = (await pollAndUpdateJob(stored.jobId, burnerHint)) ?? stored;
+              stored = (await pollAndUpdateJob(stored.jobId, burnerHint, { allowNotFoundExpiry: true })) ?? stored;
             }
             const txHash = stored.finalTxHash ?? stored.sentHashes.at(-1);
             return {
@@ -1608,9 +1696,14 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
     }
   }
 
-  function waitForJob(jobId: Hex): Promise<IShieldRelayJob | undefined> {
+  async function waitForJob(jobId: Hex): Promise<IShieldRelayJob | undefined> {
     const normalized = jobId.toLowerCase() as Hex;
-    return activePollers.get(normalized) ?? relayStore.getJob(normalized);
+    const active = activePollers.get(normalized);
+    if (active) {
+      const result = await active;
+      return isOwnedJob(result) ? result : undefined;
+    }
+    return getOwnedJob(normalized);
   }
 
   return {

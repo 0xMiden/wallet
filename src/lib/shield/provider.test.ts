@@ -14,9 +14,14 @@ import {
 import { privateKeyToAccount } from 'viem/accounts';
 
 import { STANDARD_NONCE_KEY, batchDigest, batchNonceOf, type BatchCall } from 'lib/evm-relay/batch';
-import { RelayApiError, RelayMismatchError } from 'lib/evm-relay/errors';
-import { RELAY_FEE_RENEW_MARGIN_SECONDS } from 'lib/evm-relay/submit';
+import { RelayApiError, RelayMismatchError, RelayRefusedError, RelayUnavailableError } from 'lib/evm-relay/errors';
+import {
+  RELAY_DEADLINE_SECONDS,
+  RELAY_FEE_RENEW_MARGIN_SECONDS,
+  RELAY_RESUME_GRACE_SECONDS
+} from 'lib/evm-relay/submit';
 import type { IShieldBurner, IShieldRelayJob } from 'lib/miden/db/types';
+import * as Repo from 'lib/miden/repo';
 import type { RelayChainConfig } from 'lib/remote-config/schema';
 
 import {
@@ -30,6 +35,7 @@ import {
   buildJitEthUnwrapCalls,
   clampCallApproval,
   createShieldEip1193Provider,
+  dexieShieldRelayStore,
   extractApprovalIntents,
   type ShieldConfirmContext,
   type ShieldConfirmDecision,
@@ -88,14 +94,25 @@ function memoryStore(): ShieldRelayStore & { jobs: Map<string, IShieldRelayJob> 
     async putJob(job) {
       jobs.set(job.jobId.toLowerCase(), job);
     },
-    async getJob(jobId) {
-      return jobs.get(jobId.toLowerCase());
+    async getJob(jobId, origin) {
+      const job = jobs.get(jobId.toLowerCase());
+      if (!job) return undefined;
+      if (origin !== undefined && job.origin.toLowerCase() !== origin.toLowerCase()) return undefined;
+      return job;
     },
-    async getJobByBatchId(batchId) {
+    async getJobByBatchId(batchId, origin) {
       for (const job of jobs.values()) {
-        if (job.batchId?.toLowerCase() === batchId.toLowerCase()) return job;
+        if (job.batchId?.toLowerCase() !== batchId.toLowerCase()) continue;
+        if (origin !== undefined && job.origin.toLowerCase() !== origin.toLowerCase()) continue;
+        return job;
       }
       return undefined;
+    },
+    async deleteJob(jobId, origin) {
+      const existing = jobs.get(jobId.toLowerCase());
+      if (!existing) return;
+      if (origin !== undefined && existing.origin.toLowerCase() !== origin.toLowerCase()) return;
+      jobs.delete(jobId.toLowerCase());
     }
   };
 }
@@ -2342,5 +2359,334 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
     expect(getBurnerSpy).toHaveBeenCalled();
     expect(updateBurnerSpy.mock.calls.length).toBeGreaterThan(updatesBeforeRollback);
     expect(h.provider.getConnectedBurner()?.epoch).toBe(0);
+  });
+
+  it('isolates relay jobs by origin across wallet_getCallsStatus, waitForJob, dexieShieldRelayStore, and duplicate wallet_sendCalls batchIds', async () => {
+    const rawJobs = new Map<string, IShieldRelayJob>();
+    const naiveStore: ShieldRelayStore = {
+      async putJob(job) {
+        rawJobs.set(job.jobId.toLowerCase(), job);
+      },
+      async getJob(jobId) {
+        return rawJobs.get(jobId.toLowerCase());
+      },
+      async getJobByBatchId(batchId) {
+        for (const job of rawJobs.values()) {
+          if (job.batchId?.toLowerCase() === batchId.toLowerCase()) return job;
+        }
+        return undefined;
+      }
+    };
+    const jobA: IShieldRelayJob = {
+      jobId: `0x${'11'.repeat(32)}`,
+      batchId: `0x${'22'.repeat(32)}`,
+      chainId: 8453,
+      burnerAddress: BURNER_ADDR,
+      origin: 'https://app.uniswap.org',
+      sentHashes: [`0x${'33'.repeat(32)}`],
+      finalTxHash: `0x${'33'.repeat(32)}`,
+      deadline: Math.floor(NOW_MS / 1000) + 600,
+      status: 'succeeded',
+      updatedAt: NOW_MS
+    };
+    await naiveStore.putJob(jobA);
+
+    // Other origin cannot read jobA via wallet_getCallsStatus or waitForJob even with an un-scoped store.
+    const hEvilNaive = harness({ origin: 'https://evil.example', relayStore: naiveStore });
+    await expect(
+      hEvilNaive.provider.request({ method: 'wallet_getCallsStatus', params: [jobA.batchId] })
+    ).rejects.toMatchObject({ code: -32602 });
+    await expect(hEvilNaive.provider.waitForJob(jobA.jobId)).resolves.toBeUndefined();
+
+    // Cross-origin shared memoryStore allows origin B to submit the same custom batchId without colliding with origin A,
+    // while same-origin duplicate first.id is rejected cleanly before confirmAction.
+    const sharedStore = memoryStore();
+    await sharedStore.putJob(jobA);
+    const hEvilShared = harness({ origin: 'https://evil.example', relayStore: sharedStore });
+    await hEvilShared.provider.request({ method: 'eth_requestAccounts' });
+    const crossOriginSend = await hEvilShared.provider.request<{ id: Hex }>({
+      method: 'wallet_sendCalls',
+      params: [{ id: jobA.batchId, calls: [{ to: TARGET, data: '0x1234' }] }]
+    });
+    expect(crossOriginSend.id).toBe(jobA.batchId);
+
+    let confirmCount = 0;
+    const hSameOriginDup = harness({
+      origin: 'https://app.uniswap.org',
+      relayStore: sharedStore,
+      confirmAction: async () => {
+        confirmCount += 1;
+        return { approved: true };
+      }
+    });
+    await hSameOriginDup.provider.request({ method: 'eth_requestAccounts' });
+    await expect(
+      hSameOriginDup.provider.request({
+        method: 'wallet_sendCalls',
+        params: [{ id: jobA.batchId, calls: [{ to: TARGET, data: '0x1234' }] }]
+      })
+    ).rejects.toMatchObject({ code: -32602 });
+    await expect(
+      hSameOriginDup.provider.request({
+        method: 'wallet_sendCalls',
+        params: [{ id: jobA.jobId, calls: [{ to: TARGET, data: '0x1234' }] }]
+      })
+    ).rejects.toMatchObject({ code: -32602 });
+    expect(confirmCount).toBe(0);
+
+    // dexieShieldRelayStore scopes getJob, getJobByBatchId, and deleteJob by case-insensitive origin.
+    const rowsById = new Map<string, IShieldRelayJob>([[jobA.jobId.toLowerCase(), jobA]]);
+    const getSpy = jest
+      .spyOn(Repo.shieldRelayJobs, 'get')
+      .mockImplementation((async (id: string) =>
+        rowsById.get(id.toLowerCase())) as unknown as typeof Repo.shieldRelayJobs.get);
+    const whereSpy = jest.spyOn(Repo.shieldRelayJobs, 'where').mockImplementation((() => ({
+      equals: (val: string) => {
+        const matched = [...rowsById.values()].filter(r => r.batchId?.toLowerCase() === val.toLowerCase());
+        return {
+          first: async () => matched[0],
+          filter: (fn: (row: IShieldRelayJob) => boolean) => ({ first: async () => matched.find(fn) }),
+          toArray: async () => matched
+        };
+      }
+    })) as unknown as typeof Repo.shieldRelayJobs.where);
+    const deleteSpy = jest.spyOn(Repo.shieldRelayJobs, 'delete').mockImplementation((async (id: string) => {
+      rowsById.delete(id.toLowerCase());
+    }) as unknown as typeof Repo.shieldRelayJobs.delete);
+    try {
+      await expect(dexieShieldRelayStore.getJob(jobA.jobId, 'https://evil.example')).resolves.toBeUndefined();
+      await expect(dexieShieldRelayStore.getJob(jobA.jobId, 'HTTPS://APP.UNISWAP.ORG')).resolves.toEqual(jobA);
+      await expect(
+        dexieShieldRelayStore.getJobByBatchId(jobA.batchId!, 'https://evil.example')
+      ).resolves.toBeUndefined();
+      await expect(dexieShieldRelayStore.getJobByBatchId(jobA.batchId!, 'HTTPS://APP.UNISWAP.ORG')).resolves.toEqual(
+        jobA
+      );
+      await dexieShieldRelayStore.deleteJob?.(jobA.jobId, 'https://evil.example');
+      expect(rowsById.has(jobA.jobId.toLowerCase())).toBe(true);
+      await dexieShieldRelayStore.deleteJob?.(jobA.jobId, 'HTTPS://APP.UNISWAP.ORG');
+      expect(rowsById.has(jobA.jobId.toLowerCase())).toBe(false);
+    } finally {
+      getSpy.mockRestore();
+      whereSpy.mockRestore();
+      deleteSpy.mockRestore();
+    }
+  });
+
+  it('polls past 120 checks over deadline + RELAY_RESUME_GRACE_SECONDS, caps frozen clocks, and expires 404 jobs in wallet_getCallsStatus', async () => {
+    // 1. Advancing clock past 10m (120 polls) to deadline + RELAY_RESUME_GRACE_SECONDS expires 404 jobs and rolls back approvals.
+    let simNow = NOW_MS;
+    let pollCounter = 0;
+    const erc20Approve = encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [SPENDER, 10_000_000n] });
+    const hHorizon = harness({
+      now: () => simNow,
+      sleep: async ms => {
+        simNow += ms;
+      },
+      fetchRelayJob: async () => {
+        pollCounter += 1;
+        throw new RelayApiError('not_found', 404, 'job not found');
+      }
+    });
+    await hHorizon.provider.request({ method: 'eth_requestAccounts' });
+    await hHorizon.provider.request({ method: 'eth_sendTransaction', params: [{ to: USDC, data: erc20Approve }] });
+    const horizonJob = [...hHorizon.store.jobs.values()][0]!;
+    const settled = await hHorizon.provider.waitForJobForTests(horizonJob.jobId);
+    expect(pollCounter).toBeGreaterThan(120);
+    expect(settled?.status).toBe('expired');
+    expect(hHorizon.getBurner().activeApprovals).toEqual([]);
+
+    // 2. Frozen clock still terminates within maxChecks (420) instead of looping forever.
+    const hFrozen = harness({
+      now: () => NOW_MS,
+      fetchRelayJob: async q => ({ id: q.id, state: 'pending', txHash: `0x${'aa'.repeat(32)}` as Hex })
+    });
+    await hFrozen.provider.request({ method: 'eth_requestAccounts' });
+    await hFrozen.provider.request({ method: 'eth_sendTransaction', params: [{ to: TARGET, data: '0x1234' }] });
+    const frozenJob = [...hFrozen.store.jobs.values()][0]!;
+    await hFrozen.provider.waitForJobForTests(frozenJob.jobId);
+    expect(hFrozen.sleeps.length).toBe(420);
+
+    // 2b. Stops after one post-grace poll once now() exceeds deadline + RELAY_RESUME_GRACE_SECONDS even if relay returns pending.
+    let graceClockMs = NOW_MS;
+    let gracePolls = 0;
+    const hGracePending = harness({
+      now: () => graceClockMs,
+      sleep: async ms => {
+        graceClockMs += Math.max(ms, (RELAY_DEADLINE_SECONDS + RELAY_RESUME_GRACE_SECONDS + 10) * 1000);
+      },
+      fetchRelayJob: async q => {
+        gracePolls += 1;
+        return { id: q.id, state: 'pending', txHash: `0x${'aa'.repeat(32)}` as Hex };
+      }
+    });
+    await hGracePending.provider.request({ method: 'eth_requestAccounts' });
+    await hGracePending.provider.request({ method: 'eth_sendTransaction', params: [{ to: TARGET, data: '0x1234' }] });
+    const gracePendingJob = [...hGracePending.store.jobs.values()][0]!;
+    await hGracePending.provider.waitForJobForTests(gracePendingJob.jobId);
+    expect(gracePolls).toBe(1);
+
+    // 3. wallet_getCallsStatus passes allowNotFoundExpiry so direct queries past grace expire 404 jobs cleanly.
+    let statusClockMs = NOW_MS;
+    const pastGraceBatchId = `0x${'44'.repeat(32)}` as Hex;
+    const pastGraceJobId = `0x${'55'.repeat(32)}`.toLowerCase() as Hex;
+    let localBurner = makeBurner({
+      dirtyApprovals: true,
+      activeApprovals: [
+        {
+          chainId: 8453,
+          tokenAddress: USDC,
+          spender: SPENDER,
+          amount: '1000',
+          isUnlimited: false,
+          standard: 'erc20',
+          updatedAt: NOW_MS
+        }
+      ]
+    });
+    const hStatusExpiry = harness({
+      now: () => statusClockMs,
+      getBurner: async () => localBurner,
+      getOrCreateBurner: async () => localBurner,
+      updateBurner: async (_pk, _orig, patch) => {
+        localBurner = { ...localBurner, ...patch };
+        return localBurner;
+      },
+      fetchRelayJob: async () => {
+        throw new RelayApiError('not_found', 404, 'missing');
+      }
+    });
+    hStatusExpiry.provider.hydrateConnectedBurner(localBurner);
+    await hStatusExpiry.store.putJob({
+      jobId: pastGraceJobId,
+      batchId: pastGraceBatchId,
+      chainId: 8453,
+      burnerAddress: BURNER_ADDR,
+      origin: 'https://app.uniswap.org',
+      sentHashes: [],
+      deadline: Math.floor(NOW_MS / 1000) + RELAY_DEADLINE_SECONDS,
+      status: 'pending',
+      updatedAt: NOW_MS
+    });
+    statusClockMs = NOW_MS + (RELAY_DEADLINE_SECONDS + RELAY_RESUME_GRACE_SECONDS + 5) * 1000;
+    const statusRes = await hStatusExpiry.provider.request<{ status: number }>({
+      method: 'wallet_getCallsStatus',
+      params: [pastGraceBatchId]
+    });
+    expect(statusRes.status).toBe(500);
+    expect((await hStatusExpiry.store.getJob(pastGraceJobId))?.status).toBe('expired');
+  });
+
+  it('persists pending job before submitRelay, deletes on RelayRefusedError/RelayApiError, reconciles RelayUnavailableError, and preserves tracking on ambiguous 4900', async () => {
+    const erc20Approve = encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [SPENDER, 10_000_000n] });
+
+    // A. Pre-POST job exists inside submitRelay and is deleted when RelayRefusedError / RelayApiError rejects.
+    let jobSeenInSubmit: IShieldRelayJob | undefined;
+    let hRefusedStore!: ReturnType<typeof memoryStore>;
+    const hRefused = harness({
+      submitRelay: async sub => {
+        const expectedId = batchDigest(
+          CHAIN_CFG.calibur,
+          {
+            chainId: sub.chainId,
+            evmAddress: sub.evmAddress,
+            executor: EXECUTOR,
+            batchNonce: sub.batchNonce,
+            salt: sub.salt,
+            deadline: sub.deadline
+          },
+          sub.calls
+        ).toLowerCase() as Hex;
+        jobSeenInSubmit = await hRefusedStore.getJob(expectedId, 'https://app.uniswap.org');
+        throw new RelayRefusedError('target-not-allowed');
+      }
+    });
+    hRefusedStore = hRefused.store;
+    await hRefused.provider.request({ method: 'eth_requestAccounts' });
+    await expect(
+      hRefused.provider.request({ method: 'eth_sendTransaction', params: [{ to: TARGET, data: '0x1234' }] })
+    ).rejects.toMatchObject({ code: 4900 });
+    expect(jobSeenInSubmit?.status).toBe('pending');
+    expect(hRefused.store.jobs.size).toBe(0);
+
+    let jobSeenInApiErr: IShieldRelayJob | undefined;
+    let hApiErrStore!: ReturnType<typeof memoryStore>;
+    const hApiErr = harness({
+      submitRelay: async sub => {
+        const expectedId = batchDigest(
+          CHAIN_CFG.calibur,
+          {
+            chainId: sub.chainId,
+            evmAddress: sub.evmAddress,
+            executor: EXECUTOR,
+            batchNonce: sub.batchNonce,
+            salt: sub.salt,
+            deadline: sub.deadline
+          },
+          sub.calls
+        ).toLowerCase() as Hex;
+        jobSeenInApiErr = await hApiErrStore.getJob(expectedId, 'https://app.uniswap.org');
+        throw new RelayApiError('simulation_failed', 400, 'simulation failed');
+      }
+    });
+    hApiErrStore = hApiErr.store;
+    await hApiErr.provider.request({ method: 'eth_requestAccounts' });
+    await expect(
+      hApiErr.provider.request({ method: 'eth_sendTransaction', params: [{ to: TARGET, data: '0x1234' }] })
+    ).rejects.toMatchObject({ code: 4900 });
+    expect(jobSeenInApiErr?.status).toBe('pending');
+    expect(hApiErr.store.jobs.size).toBe(0);
+
+    // B. RelayUnavailableError reconciled by doFetchJob recovers seamlessly.
+    const txHashRecovered = `0x${'cc'.repeat(32)}` as Hex;
+    const hReconciled = harness({
+      submitRelay: async () => {
+        throw new RelayUnavailableError('timeout', 'upstream timeout');
+      },
+      fetchRelayJob: async q => ({
+        id: q.id,
+        state: 'pending',
+        txHash: txHashRecovered
+      })
+    });
+    await hReconciled.provider.request({ method: 'eth_requestAccounts' });
+    const recoveredHash = await hReconciled.provider.request<Hex>({
+      method: 'eth_sendTransaction',
+      params: [{ to: TARGET, data: '0x1234' }]
+    });
+    expect(recoveredHash).toBe(txHashRecovered);
+    expect(hReconciled.store.jobs.size).toBe(1);
+
+    // C. Ambiguous RelayUnavailableError when fetchRelayJob also fails throws 4900 while keeping pending job, approvals, and poller rollback.
+    let ambiguousPolls = 0;
+    let wakePoller!: () => void;
+    const hAmbiguous = harness({
+      sleep: () =>
+        new Promise<void>(resolve => {
+          wakePoller = resolve;
+        }),
+      submitRelay: async () => {
+        throw new RelayUnavailableError('network', 'gateway 502');
+      },
+      fetchRelayJob: async q => {
+        ambiguousPolls += 1;
+        if (ambiguousPolls === 1) {
+          throw new RelayUnavailableError('network', 'status check failed');
+        }
+        return { id: q.id, state: 'reverted', txHash: `0x${'dd'.repeat(32)}` as Hex };
+      }
+    });
+    await hAmbiguous.provider.request({ method: 'eth_requestAccounts' });
+    await expect(
+      hAmbiguous.provider.request({ method: 'eth_sendTransaction', params: [{ to: USDC, data: erc20Approve }] })
+    ).rejects.toMatchObject({ code: 4900 });
+    expect(hAmbiguous.store.jobs.size).toBe(1);
+    expect(hAmbiguous.getBurner().dirtyApprovals).toBe(true);
+    const ambiguousJob = [...hAmbiguous.store.jobs.values()][0]!;
+    expect(ambiguousJob.status).toBe('pending');
+    wakePoller();
+    await hAmbiguous.provider.waitForJobForTests(ambiguousJob.jobId);
+    expect((await hAmbiguous.store.getJob(ambiguousJob.jobId))?.status).toBe('reverted');
+    expect(hAmbiguous.getBurner().activeApprovals).toEqual([]);
   });
 });
