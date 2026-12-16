@@ -655,4 +655,100 @@ describe('Vault Burner Shield & Gated Transit Ring', () => {
       `0xtransit_${Buffer.from(expectedGuardianSeed.slice(0, 4)).toString('hex')}`
     );
   });
+
+  it('rejects signShieldPersonalMessage and signShieldTypedData when expectedEpoch or expectedAddress mismatches after rotation', async () => {
+    const vault = await createSeededVault();
+    const epoch0 = await vault.getOrCreateShieldBurner(TEST_ACC_PUB, 'https://app.uniswap.org', 8453);
+    const permitTypedData = {
+      domain: {
+        name: 'Permit2',
+        version: '1',
+        chainId: 8453,
+        verifyingContract: '0x000000000022d473030f116ddee9f6b43ac78ba3'
+      },
+      types: { PermitSingle: [{ name: 'spender', type: 'address' }] },
+      primaryType: 'PermitSingle',
+      message: { spender: ROUTER }
+    };
+
+    const okPersonal = await (
+      vault.signShieldPersonalMessage as (
+        pk: string,
+        origin: string,
+        message: string,
+        expected?: { expectedEpoch?: number; expectedAddress?: Address }
+      ) => Promise<{ address: Address; signature: Hex; erc1271Signature: Hex }>
+    )(TEST_ACC_PUB, 'https://app.uniswap.org', 'hello', {
+      expectedEpoch: epoch0.epoch,
+      expectedAddress: epoch0.address
+    });
+    expect(okPersonal.address).toBe(epoch0.address);
+
+    await expect(
+      (
+        vault.signShieldPersonalMessage as (
+          pk: string,
+          origin: string,
+          message: string,
+          expected?: { expectedEpoch?: number; expectedAddress?: Address }
+        ) => Promise<unknown>
+      )(TEST_ACC_PUB, 'https://app.uniswap.org', 'hello', { expectedEpoch: 99 })
+    ).rejects.toThrow(PublicError);
+
+    await expect(
+      (
+        vault.signShieldTypedData as (
+          pk: string,
+          origin: string,
+          chainId: number,
+          typedData: unknown,
+          expected?: { expectedEpoch?: number; expectedAddress?: Address }
+        ) => Promise<unknown>
+      )(TEST_ACC_PUB, 'https://app.uniswap.org', 8453, permitTypedData, {
+        expectedAddress: '0x000000000000000000000000000000000000dead'
+      })
+    ).rejects.toThrow(PublicError);
+
+    const epoch1 = await vault.rotateShieldBurner(TEST_ACC_PUB, 'https://app.uniswap.org', 8453);
+
+    await expect(
+      (
+        vault.signShieldPersonalMessage as (
+          pk: string,
+          origin: string,
+          message: string,
+          expected?: { expectedEpoch?: number; expectedAddress?: Address }
+        ) => Promise<unknown>
+      )(TEST_ACC_PUB, 'https://app.uniswap.org', 'hello', { expectedEpoch: epoch0.epoch })
+    ).rejects.toThrow(PublicError);
+
+    await expect(
+      (
+        vault.signShieldTypedData as (
+          pk: string,
+          origin: string,
+          chainId: number,
+          typedData: unknown,
+          expected?: { expectedEpoch?: number; expectedAddress?: Address }
+        ) => Promise<unknown>
+      )(TEST_ACC_PUB, 'https://app.uniswap.org', 8453, permitTypedData, {
+        expectedEpoch: epoch0.epoch,
+        expectedAddress: epoch0.address
+      })
+    ).rejects.toThrow(PublicError);
+
+    const okTyped = await (
+      vault.signShieldTypedData as (
+        pk: string,
+        origin: string,
+        chainId: number,
+        typedData: unknown,
+        expected?: { expectedEpoch?: number; expectedAddress?: Address }
+      ) => Promise<{ address: Address; signature: Hex; erc1271Signature: Hex }>
+    )(TEST_ACC_PUB, 'https://app.uniswap.org', 8453, permitTypedData, {
+      expectedEpoch: epoch1.epoch,
+      expectedAddress: epoch1.address
+    });
+    expect(okTyped.address).toBe(epoch1.address);
+  });
 });

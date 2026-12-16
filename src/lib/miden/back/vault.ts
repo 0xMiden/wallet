@@ -4193,26 +4193,52 @@ export class Vault {
     return { nextSiteIndex: 0, sites: {} };
   }
 
+  private async mutateShieldSiteState(
+    accountPublicKey: string,
+    originInput: string,
+    errMessage: string,
+    mutate: (ctx: {
+      origin: string;
+      state: ShieldVaultState;
+      existing: StoredShieldSiteState | undefined;
+    }) => Promise<{ site: StoredShieldSiteState; nextState?: ShieldVaultState; persist?: boolean }>
+  ): Promise<IShieldBurner> {
+    const origin = normalizeShieldOrigin(originInput);
+    const normKey = normPerpsAccountKey(accountPublicKey);
+    return this.enqueuePerpsScope(this.shieldSitesQueues, normKey, () =>
+      withError(errMessage, async () => {
+        const state = await this.readShieldVaultState(accountPublicKey);
+        const result = await mutate({ origin, state, existing: state.sites[origin] });
+        if (result.persist !== false) {
+          const nextState = result.nextState ?? {
+            ...state,
+            sites: { ...state.sites, [origin]: result.site }
+          };
+          await encryptAndSaveMany([[shieldSitesStrgKey(normKey), nextState]], this.vaultKey);
+        }
+        const pub = this.toPublicShieldBurner(accountPublicKey, result.site);
+        if (result.persist !== false) {
+          await this.mirrorShieldBurnerToRepo(pub);
+        }
+        return pub;
+      })
+    );
+  }
+
   async getOrCreateShieldBurner(
     accountPublicKey: string,
     originInput: string,
     chainId: number,
     mode: IShieldBurner['mode'] = 'sticky'
   ): Promise<IShieldBurner> {
-    const origin = normalizeShieldOrigin(originInput);
-    const normKey = normPerpsAccountKey(accountPublicKey);
-    return this.enqueuePerpsScope(this.shieldSitesQueues, normKey, () =>
-      withError('Failed to prepare Shield burner', async () => {
-        const state = await this.readShieldVaultState(accountPublicKey);
-        const existing = state.sites[origin];
+    return this.mutateShieldSiteState(
+      accountPublicKey,
+      originInput,
+      'Failed to prepare Shield burner',
+      async ({ origin, state, existing }) => {
         const now = Date.now();
         if (existing && existing.retiredAt === undefined) {
-          const updated: StoredShieldSiteState = { ...existing, lastActiveAt: now };
-          state.sites[origin] = updated;
-          await encryptAndSaveMany([[shieldSitesStrgKey(normKey), state]], this.vaultKey);
-          const pub = this.toPublicShieldBurner(accountPublicKey, updated);
-          await this.mirrorShieldBurnerToRepo(pub);
-          return pub;
+          return { site: { ...existing, lastActiveAt: now } };
         }
 
         const evmRootKey = await this.fetchEvmPrivateKeyForPerps(accountPublicKey);
@@ -4239,25 +4265,23 @@ export class Vault {
           lastActiveAt: now,
           retiredEpochs: existing?.retiredEpochs ?? []
         };
-        const nextState: ShieldVaultState = {
-          nextSiteIndex: existing ? state.nextSiteIndex : siteIndex + 1,
-          sites: { ...state.sites, [origin]: created }
+        return {
+          site: created,
+          nextState: {
+            nextSiteIndex: existing ? state.nextSiteIndex : siteIndex + 1,
+            sites: { ...state.sites, [origin]: created }
+          }
         };
-        await encryptAndSaveMany([[shieldSitesStrgKey(normKey), nextState]], this.vaultKey);
-        const pub = this.toPublicShieldBurner(accountPublicKey, created);
-        await this.mirrorShieldBurnerToRepo(pub);
-        return pub;
-      })
+      }
     );
   }
 
   async rotateShieldBurner(accountPublicKey: string, originInput: string, chainId: number): Promise<IShieldBurner> {
-    const origin = normalizeShieldOrigin(originInput);
-    const normKey = normPerpsAccountKey(accountPublicKey);
-    return this.enqueuePerpsScope(this.shieldSitesQueues, normKey, () =>
-      withError('Failed to rotate Shield burner', async () => {
-        const state = await this.readShieldVaultState(accountPublicKey);
-        const existing = state.sites[origin];
+    return this.mutateShieldSiteState(
+      accountPublicKey,
+      originInput,
+      'Failed to rotate Shield burner',
+      async ({ origin, existing }) => {
         if (!existing) {
           throw new PublicError('No Shield burner found for this origin');
         }
@@ -4296,27 +4320,22 @@ export class Vault {
           lastActiveAt: now,
           retiredEpochs
         };
-        state.sites[origin] = rotated;
-        await encryptAndSaveMany([[shieldSitesStrgKey(normKey), state]], this.vaultKey);
-        const pub = this.toPublicShieldBurner(accountPublicKey, rotated);
-        await this.mirrorShieldBurnerToRepo(pub);
-        return pub;
-      })
+        return { site: rotated };
+      }
     );
   }
 
   async retireShieldBurner(accountPublicKey: string, originInput: string): Promise<IShieldBurner> {
-    const origin = normalizeShieldOrigin(originInput);
-    const normKey = normPerpsAccountKey(accountPublicKey);
-    return this.enqueuePerpsScope(this.shieldSitesQueues, normKey, () =>
-      withError('Failed to retire Shield burner', async () => {
-        const state = await this.readShieldVaultState(accountPublicKey);
-        const existing = state.sites[origin];
+    return this.mutateShieldSiteState(
+      accountPublicKey,
+      originInput,
+      'Failed to retire Shield burner',
+      async ({ existing }) => {
         if (!existing) {
           throw new PublicError('No Shield burner found for this origin');
         }
         if (existing.retiredAt !== undefined) {
-          return this.toPublicShieldBurner(accountPublicKey, existing);
+          return { site: existing, persist: false };
         }
         const now = Date.now();
         const retired: StoredShieldSiteState = {
@@ -4337,12 +4356,8 @@ export class Vault {
             }
           ]
         };
-        state.sites[origin] = retired;
-        await encryptAndSaveMany([[shieldSitesStrgKey(normKey), state]], this.vaultKey);
-        const pub = this.toPublicShieldBurner(accountPublicKey, retired);
-        await this.mirrorShieldBurnerToRepo(pub);
-        return pub;
-      })
+        return { site: retired };
+      }
     );
   }
 
@@ -4386,12 +4401,11 @@ export class Vault {
     originInput: string,
     patch: ShieldBurnerPatch
   ): Promise<IShieldBurner> {
-    const origin = normalizeShieldOrigin(originInput);
-    const normKey = normPerpsAccountKey(accountPublicKey);
-    return this.enqueuePerpsScope(this.shieldSitesQueues, normKey, () =>
-      withError('Failed to update Shield burner', async () => {
-        const state = await this.readShieldVaultState(accountPublicKey);
-        const existing = state.sites[origin];
+    return this.mutateShieldSiteState(
+      accountPublicKey,
+      originInput,
+      'Failed to update Shield burner',
+      async ({ existing }) => {
         if (!existing) {
           throw new PublicError('No Shield burner found for this origin');
         }
@@ -4415,12 +4429,8 @@ export class Vault {
           ...(patch.activeApprovals !== undefined ? { activeApprovals: patch.activeApprovals } : {}),
           lastActiveAt: patch.lastActiveAt ?? Date.now()
         };
-        state.sites[origin] = updated;
-        await encryptAndSaveMany([[shieldSitesStrgKey(normKey), state]], this.vaultKey);
-        const pub = this.toPublicShieldBurner(accountPublicKey, updated);
-        await this.mirrorShieldBurnerToRepo(pub);
-        return pub;
-      })
+        return { site: updated };
+      }
     );
   }
 
@@ -4463,7 +4473,8 @@ export class Vault {
 
   private async resolveActiveShieldSiteKey(
     accountPublicKey: string,
-    originInput: string
+    originInput: string,
+    expected?: { expectedEpoch?: number; expectedAddress?: Address }
   ): Promise<{ origin: string; site: StoredShieldSiteState; privateKey: Hex; address: Address }> {
     const origin = normalizeShieldOrigin(originInput);
     const normKey = normPerpsAccountKey(accountPublicKey);
@@ -4472,6 +4483,15 @@ export class Vault {
       const site = state.sites[origin];
       if (!site || site.retiredAt !== undefined) {
         throw new PublicError('No active Shield burner for this origin');
+      }
+      if (expected?.expectedEpoch !== undefined && site.epoch !== expected.expectedEpoch) {
+        throw new PublicError('Shield burner epoch mismatch');
+      }
+      if (
+        expected?.expectedAddress !== undefined &&
+        site.address.toLowerCase() !== expected.expectedAddress.toLowerCase()
+      ) {
+        throw new PublicError('Shield burner address mismatch');
       }
       const evmRootKey = await this.fetchEvmPrivateKeyForPerps(accountPublicKey);
       const derived = deriveShieldBurnerKey(evmRootKey, site.siteIndex, site.epoch);
@@ -4538,7 +4558,8 @@ export class Vault {
   async signShieldPersonalMessage(
     accountPublicKey: string,
     originInput: string,
-    message: string
+    message: string,
+    expected?: { expectedEpoch?: number; expectedAddress?: Address }
   ): Promise<ShieldSignedMessageResult> {
     return withError('Failed to sign Shield personal message', async () => {
       const origin = normalizeShieldOrigin(originInput);
@@ -4548,7 +4569,7 @@ export class Vault {
         if (err instanceof ShieldSignRuleError) throw new PublicError(err.message);
         throw err;
       }
-      const { address, privateKey } = await this.resolveActiveShieldSiteKey(accountPublicKey, origin);
+      const { address, privateKey } = await this.resolveActiveShieldSiteKey(accountPublicKey, origin, expected);
       const unprefixed = message.startsWith('0x') ? message.slice(2) : undefined;
       const raw =
         unprefixed !== undefined && (unprefixed.length === 0 || isValidHex(unprefixed))
@@ -4566,10 +4587,11 @@ export class Vault {
     accountPublicKey: string,
     originInput: string,
     chainId: number,
-    typedData: unknown
+    typedData: unknown,
+    expected?: { expectedEpoch?: number; expectedAddress?: Address }
   ): Promise<ShieldSignedMessageResult> {
     return withError('Failed to sign Shield typed data', async () => {
-      const { address, privateKey } = await this.resolveActiveShieldSiteKey(accountPublicKey, originInput);
+      const { address, privateKey } = await this.resolveActiveShieldSiteKey(accountPublicKey, originInput, expected);
       let validated;
       try {
         validated = validateShieldTypedData(typedData, address, chainId);

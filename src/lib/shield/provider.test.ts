@@ -117,6 +117,7 @@ function harness(overrides: Partial<ShieldProviderDeps> = {}) {
     },
     relayStore: store,
     getRelayChainConfig: () => CHAIN_CFG,
+    getBurner: async () => burner,
     getOrCreateBurner: async (_pk, _origin, chainId, mode) => {
       burner = { ...burner, chainId, ...(mode ? { mode } : {}) };
       return burner;
@@ -646,6 +647,7 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
     const activeOneshot = makeBurner({ mode: 'oneshot', chainId: 42161 });
     let capturedModeArg: string | undefined;
     const h = harness({
+      getBurner: async () => activeOneshot,
       getOrCreateBurner: async (_pk, _origin, _chainId, mode) => {
         capturedModeArg = mode;
         return activeOneshot;
@@ -1220,6 +1222,7 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
     };
     let seeded = makeBurner({ dirtyApprovals: true, activeApprovals: [initialApproval] });
     const hRevoke = harness({
+      getBurner: async () => seeded,
       getOrCreateBurner: async () => seeded,
       updateBurner: async (_pk, _orig, patch) => {
         seeded = { ...seeded, ...patch };
@@ -1256,6 +1259,7 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
     let updatePollState: 'pending' | 'reverted' = 'pending';
     const erc20Approve20 = encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [SPENDER, 20_000_000n] });
     const hUpdate = harness({
+      getBurner: async () => updateBurnerState,
       getOrCreateBurner: async () => updateBurnerState,
       updateBurner: async (_pk, _orig, patch) => {
         updateBurnerState = { ...updateBurnerState, ...patch };
@@ -1568,6 +1572,7 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
     let currentExternalBurner = makeBurner({ epoch: 0 });
     const updateCallsOnRotated: unknown[] = [];
     const hRotatedRevoke = harness({
+      getBurner: async () => currentExternalBurner,
       getOrCreateBurner: async () => currentExternalBurner,
       updateBurner: async (_pk, _orig, patch) => {
         if (currentExternalBurner.epoch !== 0) {
@@ -1615,6 +1620,7 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
       seqSame = 2n;
       let b = makeBurner({ dirtyApprovals: initialApprovals.length > 0, activeApprovals: initialApprovals });
       const h = harness({
+        getBurner: async () => b,
         getOrCreateBurner: async () => b,
         updateBurner: async (_pk, _orig, patch) => {
           b = { ...b, ...patch };
@@ -2243,5 +2249,98 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
     });
     const storedPendingJob = [...hNoTxHash.store.jobs.values()][0]!;
     expect(returnedHash).toBe(storedPendingJob.jobId);
+  });
+
+  it('passes expectedEpoch and expectedAddress to signPersonalMessage/signTypedData and avoids mutating updateBurner on readFreshestBurner', async () => {
+    let localBurner = makeBurner({ epoch: 0, address: BURNER_ADDR });
+    const signPersonalSpy = jest.fn(async () => ({
+      signature: `0x${'ee'.repeat(65)}` as Hex,
+      erc1271Signature: `0x${'ee'.repeat(65)}` as Hex,
+      address: BURNER_ADDR
+    }));
+    const signTypedSpy = jest.fn(async () => ({
+      signature: `0x${'ff'.repeat(65)}` as Hex,
+      erc1271Signature: `0x${'ff'.repeat(65)}` as Hex,
+      address: BURNER_ADDR
+    }));
+    const getBurnerSpy = jest.fn(async () => localBurner);
+    const updateBurnerSpy = jest.fn(
+      async (_pk: string, _orig: string, patch: Parameters<ShieldProviderDeps['updateBurner']>[2]) => {
+        localBurner = { ...localBurner, ...patch };
+        return localBurner;
+      }
+    );
+    let jobPollState: 'pending' | 'reverted' = 'pending';
+    const erc20Approve = encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [SPENDER, 10_000_000n] });
+    const h = harness({
+      getBurner: getBurnerSpy,
+      getOrCreateBurner: async () => localBurner,
+      updateBurner: updateBurnerSpy,
+      signPersonalMessage: signPersonalSpy,
+      signTypedData: signTypedSpy,
+      fetchRelayJob: async q => ({
+        id: q.id,
+        state: jobPollState,
+        txHash: `0x${'dd'.repeat(32)}` as Hex
+      })
+    });
+    await h.provider.request({ method: 'eth_requestAccounts' });
+    await h.provider.request({ method: 'personal_sign', params: ['hello', BURNER_ADDR] });
+    expect(signPersonalSpy).toHaveBeenCalledWith('miden-acct-1', 'https://app.uniswap.org', 'hello', {
+      expectedEpoch: 0,
+      expectedAddress: BURNER_ADDR
+    });
+
+    await h.provider.request({
+      method: 'eth_signTypedData_v4',
+      params: [
+        BURNER_ADDR,
+        JSON.stringify({
+          domain: {
+            name: 'Permit2',
+            version: '1',
+            chainId: 8453,
+            verifyingContract: SHIELD_CANONICAL_PERMIT2
+          },
+          types: {
+            PermitSingle: [
+              { name: 'details', type: 'PermitDetails' },
+              { name: 'spender', type: 'address' },
+              { name: 'sigDeadline', type: 'uint256' }
+            ],
+            PermitDetails: [
+              { name: 'token', type: 'address' },
+              { name: 'amount', type: 'uint160' },
+              { name: 'expiration', type: 'uint48' },
+              { name: 'nonce', type: 'uint48' }
+            ]
+          },
+          primaryType: 'PermitSingle',
+          message: {
+            details: { token: USDC, amount: '5000000', expiration: '1900000000', nonce: '0' },
+            spender: SPENDER,
+            sigDeadline: '1900000000'
+          }
+        })
+      ]
+    });
+    expect(signTypedSpy).toHaveBeenCalledWith(
+      'miden-acct-1',
+      'https://app.uniswap.org',
+      8453,
+      expect.objectContaining({ primaryType: 'PermitSingle' }),
+      { expectedEpoch: 0, expectedAddress: BURNER_ADDR }
+    );
+
+    // Trigger rollbackJobApprovals and verify updateBurner returning a stale epoch does not clobber connectedBurner.
+    const updatesBeforeRollback = updateBurnerSpy.mock.calls.length;
+    await h.provider.request({ method: 'eth_sendTransaction', params: [{ to: USDC, data: erc20Approve }] });
+    updateBurnerSpy.mockResolvedValueOnce(makeBurner({ epoch: 1 }));
+    jobPollState = 'reverted';
+    const job0 = [...h.store.jobs.values()][0]!;
+    await h.provider.waitForJobForTests(job0.jobId);
+    expect(getBurnerSpy).toHaveBeenCalled();
+    expect(updateBurnerSpy.mock.calls.length).toBeGreaterThan(updatesBeforeRollback);
+    expect(h.provider.getConnectedBurner()?.epoch).toBe(0);
   });
 });

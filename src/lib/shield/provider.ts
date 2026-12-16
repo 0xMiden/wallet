@@ -153,7 +153,7 @@ export interface ShieldProviderDeps {
   origin: string;
   accountPublicKey: string;
   initialChainId?: number;
-  getBurner?: (accountPublicKey: string, origin: string) => Promise<IShieldBurner | undefined>;
+  getBurner: (accountPublicKey: string, origin: string) => Promise<IShieldBurner | undefined>;
   getOrCreateBurner: (
     accountPublicKey: string,
     origin: string,
@@ -165,13 +165,15 @@ export interface ShieldProviderDeps {
   signPersonalMessage: (
     accountPublicKey: string,
     origin: string,
-    message: string
+    message: string,
+    expected?: { expectedEpoch?: number; expectedAddress?: Address }
   ) => Promise<ShieldSignedMessageResult>;
   signTypedData: (
     accountPublicKey: string,
     origin: string,
     chainId: number,
-    typedData: unknown
+    typedData: unknown,
+    expected?: { expectedEpoch?: number; expectedAddress?: Address }
   ) => Promise<ShieldSignedMessageResult>;
   confirmAction: (context: ShieldConfirmContext) => Promise<ShieldConfirmDecision>;
   readRpc: (chainId: number, method: string, params: unknown) => Promise<unknown>;
@@ -657,12 +659,7 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
       return null;
     }
     try {
-      const fresh = deps.getBurner
-        ? await deps.getBurner(deps.accountPublicKey, deps.origin)
-        : await deps.updateBurner(deps.accountPublicKey, deps.origin, {
-            expectedEpoch: expected.epoch,
-            expectedAddress: expected.address
-          });
+      const fresh = await deps.getBurner(deps.accountPublicKey, deps.origin);
       if (
         !fresh ||
         fresh.retiredAt !== undefined ||
@@ -677,6 +674,43 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
       return fresh;
     } catch {
       return null;
+    }
+  }
+
+  async function commitBurnerUpdate(
+    expected: Pick<IShieldBurner, 'epoch' | 'address'>,
+    patch: Omit<ShieldBurnerPatch, 'expectedEpoch' | 'expectedAddress'>,
+    tokenUpdates?: Iterable<readonly [string, number | undefined]>
+  ): Promise<IShieldBurner | undefined> {
+    try {
+      const updated = await deps.updateBurner(deps.accountPublicKey, deps.origin, {
+        ...patch,
+        expectedEpoch: expected.epoch,
+        expectedAddress: expected.address
+      });
+      if (
+        updated.retiredAt !== undefined ||
+        updated.epoch !== expected.epoch ||
+        !sameHex(updated.address, expected.address)
+      ) {
+        return undefined;
+      }
+      if (tokenUpdates) {
+        for (const [entryKey, token] of tokenUpdates) {
+          if (token !== undefined) {
+            latestApprovalTokens.set(entryKey, token);
+          } else {
+            latestApprovalTokens.delete(entryKey);
+          }
+        }
+      }
+      if (matchesConnectedBurner(expected)) {
+        connectedBurner = updated;
+      }
+      return updated;
+    } catch {
+      // Ignore stale-epoch or retired-burner rejections during concurrent rotation/retirement.
+      return undefined;
     }
   }
 
@@ -745,26 +779,7 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
       }
 
       const activeApprovals = [...map.values()];
-      try {
-        const updated = await deps.updateBurner(deps.accountPublicKey, deps.origin, {
-          dirtyApprovals: activeApprovals.length > 0,
-          activeApprovals,
-          expectedEpoch: expected.epoch,
-          expectedAddress: expected.address
-        });
-        for (const [entryKey, priorToken] of nextTokens) {
-          if (priorToken !== undefined) {
-            latestApprovalTokens.set(entryKey, priorToken);
-          } else {
-            latestApprovalTokens.delete(entryKey);
-          }
-        }
-        if (matchesConnectedBurner(expected)) {
-          connectedBurner = updated;
-        }
-      } catch {
-        // Ignore stale-epoch or retired-burner rejections during async rollback.
-      }
+      await commitBurnerUpdate(expected, { dirtyApprovals: activeApprovals.length > 0, activeApprovals }, nextTokens);
     });
   }
 
@@ -1295,57 +1310,30 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
             latestApprovalTokens,
             allocateApprovalToken
           );
-          try {
-            const updated = await deps.updateBurner(deps.accountPublicKey, deps.origin, {
+          const updated = await commitBurnerUpdate(
+            burnerSnapshot,
+            {
               dirtyApprovals: merged.dirtyApprovals,
               activeApprovals: merged.activeApprovals,
-              lastActiveAt: now(),
-              expectedEpoch: burnerSnapshot.epoch,
-              expectedAddress: burnerSnapshot.address
-            });
-            if (
-              updated.retiredAt !== undefined ||
-              updated.epoch !== burnerSnapshot.epoch ||
-              !sameHex(updated.address, burnerSnapshot.address)
-            ) {
-              return;
-            }
-            for (const [entryKey, entry] of merged.rollback.entries) {
-              latestApprovalTokens.set(entryKey, entry.writtenToken);
-            }
-            liveBurnerForJob = updated;
-            if (matchesConnectedBurner(burnerSnapshot)) {
-              connectedBurner = updated;
-            }
-            if (record.status === 'pending' && merged.rollback.entries.size > 0) {
-              pendingRollback = {
-                burnerEpoch: burnerSnapshot.epoch,
-                burnerAddress: burnerSnapshot.address,
-                ...merged.rollback
-              };
-            }
-          } catch {
-            // Ignore stale-epoch or retired-burner rejections if rotated/retired during submission.
+              lastActiveAt: now()
+            },
+            Array.from(merged.rollback.entries, ([entryKey, entry]) => [entryKey, entry.writtenToken] as const)
+          );
+          if (!updated) {
+            return;
+          }
+          liveBurnerForJob = updated;
+          if (record.status === 'pending' && merged.rollback.entries.size > 0) {
+            pendingRollback = {
+              burnerEpoch: burnerSnapshot.epoch,
+              burnerAddress: burnerSnapshot.address,
+              ...merged.rollback
+            };
           }
         } else {
-          try {
-            const updated = await deps.updateBurner(deps.accountPublicKey, deps.origin, {
-              lastActiveAt: now(),
-              expectedEpoch: burnerSnapshot.epoch,
-              expectedAddress: burnerSnapshot.address
-            });
-            if (
-              updated.retiredAt === undefined &&
-              updated.epoch === burnerSnapshot.epoch &&
-              sameHex(updated.address, burnerSnapshot.address)
-            ) {
-              liveBurnerForJob = updated;
-              if (matchesConnectedBurner(burnerSnapshot)) {
-                connectedBurner = updated;
-              }
-            }
-          } catch {
-            // Ignore stale-epoch or retired-burner rejections if rotated/retired during submission.
+          const updated = await commitBurnerUpdate(burnerSnapshot, { lastActiveAt: now() });
+          if (updated) {
+            liveBurnerForJob = updated;
           }
         }
       });
@@ -1533,7 +1521,10 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
             });
             if (!decision.approved) throw new ShieldProviderRpcError(4001, 'User rejected signature request');
             assertActiveContext(burnerSnapshot, opChainId);
-            const res = await deps.signPersonalMessage(deps.accountPublicKey, deps.origin, rawMsg);
+            const res = await deps.signPersonalMessage(deps.accountPublicKey, deps.origin, rawMsg, {
+              expectedEpoch: burnerSnapshot.epoch,
+              expectedAddress: burnerSnapshot.address
+            });
             return res.signature as T;
           });
         }
@@ -1570,7 +1561,10 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
             });
             if (!decision.approved) throw new ShieldProviderRpcError(4001, 'User rejected typed data signature');
             assertActiveContext(burnerSnapshot, opChainId);
-            const res = await deps.signTypedData(deps.accountPublicKey, deps.origin, opChainId, parsedTypedData);
+            const res = await deps.signTypedData(deps.accountPublicKey, deps.origin, opChainId, parsedTypedData, {
+              expectedEpoch: burnerSnapshot.epoch,
+              expectedAddress: burnerSnapshot.address
+            });
             if (detectedApprovals.length > 0) {
               await burnerQueue(async () => {
                 if (connectedBurner !== null && !matchesConnectedBurner(burnerSnapshot)) {
@@ -1588,29 +1582,15 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
                   latestApprovalTokens,
                   allocateApprovalToken
                 );
-                try {
-                  const updated = await deps.updateBurner(deps.accountPublicKey, deps.origin, {
+                await commitBurnerUpdate(
+                  burnerSnapshot,
+                  {
                     dirtyApprovals: merged.dirtyApprovals,
                     activeApprovals: merged.activeApprovals,
-                    lastActiveAt: now(),
-                    expectedEpoch: burnerSnapshot.epoch,
-                    expectedAddress: burnerSnapshot.address
-                  });
-                  if (
-                    updated.retiredAt === undefined &&
-                    updated.epoch === burnerSnapshot.epoch &&
-                    sameHex(updated.address, burnerSnapshot.address)
-                  ) {
-                    for (const [entryKey, entry] of merged.rollback.entries) {
-                      latestApprovalTokens.set(entryKey, entry.writtenToken);
-                    }
-                    if (matchesConnectedBurner(burnerSnapshot)) {
-                      connectedBurner = updated;
-                    }
-                  }
-                } catch {
-                  // Ignore stale-epoch or retired-burner rejections if rotated/retired during signing.
-                }
+                    lastActiveAt: now()
+                  },
+                  Array.from(merged.rollback.entries, ([entryKey, entry]) => [entryKey, entry.writtenToken] as const)
+                );
               });
             }
             return res.signature as T;
