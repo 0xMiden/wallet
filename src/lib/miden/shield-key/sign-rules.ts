@@ -5,6 +5,8 @@ import { batchDigest, isSupportedBatchNonce, type BatchCall } from 'lib/evm-rela
 import type { RelayChainConfig } from 'lib/remote-config/schema';
 import { isRecord } from 'lib/update/guards';
 
+import { normalizeShieldOrigin } from './derive';
+
 /** Most user + fee calls allowed in one Shield Calibur batch. */
 export const MAX_SHIELD_CALLS = 16;
 /** Most user calls allowed in a pre-fee quote request (fee call occupies slot 16). */
@@ -160,34 +162,55 @@ export function planShieldEvmSignature(request: unknown, ctx: ShieldEvmSignConte
   };
 }
 
+const isEvenHex = (value: string): value is Hex => EVEN_HEX.test(value);
+
 /**
  * Validates `personal_sign` payloads for a Burner Shield account:
  * - Rejects `0x05` EIP-7702 magic prefix bytes to block off-band authorization forgery.
  * - Enforces SIWE `domain` and `URI` bindings against the caller web `origin`.
  */
-export function validateShieldPersonalMessage(message: string | Hex, callerOrigin: string): { rawBytes: Uint8Array } {
+export function validateShieldPersonalMessage(message: unknown, callerOrigin: string): { rawBytes: Uint8Array } {
+  if (typeof message !== 'string') {
+    throw new ShieldSignRuleError('personal-message', 'Expected string personal_sign message');
+  }
   const bytes =
-    message.startsWith('0x') && EVEN_HEX.test(message) ? hexToBytes(message as Hex) : new TextEncoder().encode(message);
+    message.startsWith('0x') && isEvenHex(message) ? hexToBytes(message) : new TextEncoder().encode(message);
   if (bytes.length > 0 && bytes[0] === 0x05) {
     throw new ShieldSignRuleError('eip7702-prefix', 'Refused 0x05 EIP-7702 prefixed personal_sign message');
   }
 
-  const text = new TextDecoder().decode(bytes);
-  const siweHeader = /^([^\s]+) wants you to sign in with your Ethereum account:\n/.exec(text);
+  let parsedOrigin: URL;
+  try {
+    parsedOrigin = new URL(normalizeShieldOrigin(callerOrigin));
+  } catch {
+    throw new ShieldSignRuleError('siwe-origin', `Unsupported or invalid caller origin: ${String(callerOrigin)}`);
+  }
+
+  const text = new TextDecoder().decode(bytes).replace(/\r\n?/g, '\n');
+  const siweHeader = /^([^\s]+) wants you to sign in with your Ethereum account:[ \t]*\n/.exec(text);
   if (siweHeader) {
-    const parsedOrigin = new URL(callerOrigin);
     const siweHost = siweHeader[1]?.toLowerCase();
     const expectedHosts = new Set([parsedOrigin.host.toLowerCase(), parsedOrigin.hostname.toLowerCase()]);
     if (!siweHost || !expectedHosts.has(siweHost)) {
       throw new ShieldSignRuleError('siwe-domain', `SIWE domain ${siweHost ?? ''} does not match ${parsedOrigin.host}`);
     }
-    const uriMatch = /\nURI:\s*([^\s]+)/.exec(text);
-    if (!uriMatch || !uriMatch[1]) {
+    const uriLines = text
+      .split('\n')
+      .slice(1)
+      .filter(line => /^URI:/i.test(line));
+    if (uriLines.length === 0) {
       throw new ShieldSignRuleError('siwe-uri', 'SIWE message missing URI');
+    }
+    if (uriLines.length > 1) {
+      throw new ShieldSignRuleError('siwe-uri', 'SIWE message contains duplicate URI lines');
+    }
+    const uriRaw = uriLines[0]!.slice(4).trim();
+    if (!uriRaw || /\s/.test(uriRaw)) {
+      throw new ShieldSignRuleError('siwe-uri', 'Malformed SIWE URI');
     }
     let siweUriOrigin: string;
     try {
-      siweUriOrigin = new URL(uriMatch[1]).origin.toLowerCase();
+      siweUriOrigin = new URL(uriRaw).origin.toLowerCase();
     } catch {
       throw new ShieldSignRuleError('siwe-uri', 'Malformed SIWE URI');
     }

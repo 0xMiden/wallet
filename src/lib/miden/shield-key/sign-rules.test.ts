@@ -195,6 +195,39 @@ describe('shield-key signing rules', () => {
     expect(() => validateShieldPersonalMessage(mismatchedUriSiwe, 'https://app.uniswap.org')).toThrow(
       ShieldSignRuleError
     );
+
+    const crlfMatchingSiwe = matchingSiwe.replace(/\n/g, '\r\n');
+    expect(() => validateShieldPersonalMessage(crlfMatchingSiwe, 'https://app.uniswap.org')).not.toThrow();
+
+    const crlfMismatchedUriSiwe = mismatchedUriSiwe.replace(/\n/g, '\r\n');
+    expect(() => validateShieldPersonalMessage(crlfMismatchedUriSiwe, 'https://app.uniswap.org')).toThrow(
+      ShieldSignRuleError
+    );
+
+    const crMismatchedDomainSiwe = mismatchedDomainSiwe.replace(/\n/g, '\r');
+    expect(() => validateShieldPersonalMessage(crMismatchedDomainSiwe, 'https://app.uniswap.org')).toThrow(
+      ShieldSignRuleError
+    );
+
+    const duplicateUriSiwe = `${matchingSiwe}\nURI: https://evil.org/drain`;
+    expect(() => validateShieldPersonalMessage(duplicateUriSiwe, 'https://app.uniswap.org')).toThrow(
+      ShieldSignRuleError
+    );
+
+    const missingUriSiwe = matchingSiwe.replace('\nURI: https://app.uniswap.org/swap', '');
+    expect(() => validateShieldPersonalMessage(missingUriSiwe, 'https://app.uniswap.org')).toThrow(ShieldSignRuleError);
+
+    expect(() => validateShieldPersonalMessage(matchingSiwe, 'not-a-valid-origin')).toThrow(ShieldSignRuleError);
+    expect(() => validateShieldPersonalMessage(matchingSiwe, 'about:blank')).toThrow(ShieldSignRuleError);
+    expect(() => validateShieldPersonalMessage(matchingSiwe, 'file://localhost/tmp')).toThrow(ShieldSignRuleError);
+    expect(() => validateShieldPersonalMessage(matchingSiwe, 'http://example.com')).toThrow(ShieldSignRuleError);
+    expect(() => validateShieldPersonalMessage(123, 'https://app.uniswap.org')).toThrow(ShieldSignRuleError);
+
+    const loopbackSiwe = matchingSiwe
+      .replace('app.uniswap.org wants', 'localhost:3100 wants')
+      .replace('https://app.uniswap.org/swap', 'http://localhost:3100/swap');
+    expect(() => validateShieldPersonalMessage(loopbackSiwe, 'http://localhost:3100')).not.toThrow();
+    expect(() => validateShieldPersonalMessage('Sign plain message', 'https://app.uniswap.org')).not.toThrow();
   });
 
   it('rejects Calibur SignedBatchedCall and arbitrary root-key delegation domains in eth_signTypedData_v4', () => {
