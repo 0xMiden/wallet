@@ -1,7 +1,9 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
+import useNativeFeeFaucetId from 'app/hooks/useNativeFeeFaucetId';
+import { useClaimFloorBaseFee } from 'app/hooks/useVerificationBaseFee';
 import { TransactionFailureCard } from 'app/templates/history/TransactionFailureCard';
 import { Button, ButtonVariant } from 'components/ui/Button';
 import { Notice } from 'components/ui/Notice';
@@ -15,8 +17,10 @@ import {
   startBackgroundTransactionProcessing
 } from 'lib/miden/activity';
 import { getDepositClaimFailure } from 'lib/miden/activity/bridge-in-claim';
+import { compareAccountIds } from 'lib/miden/activity/utils';
 import type { ITransaction } from 'lib/miden/db/types';
 import { useMidenContext } from 'lib/miden/front';
+import { autoConsumedNoteIds } from 'lib/miden/front/auto-managed-notes';
 import { zustandProvider } from 'lib/miden/front/guardian-sync';
 import { ClaimFeeRefusedError } from 'lib/miden/transaction/claim-fee';
 import type { FailedNoteClaim } from 'lib/miden/transaction/failed-claims';
@@ -24,6 +28,7 @@ import { retryRefusalText } from 'lib/miden/transaction/retry-refusal';
 import type { ConsumableNote } from 'lib/miden/types';
 import { isExtension } from 'lib/platform';
 import { isAutoConsumeEnabled, isDelegateProofEnabled } from 'lib/settings/helpers';
+import { useWalletStore } from 'lib/store';
 import { snapshotPendingRetry, type UiEvidenceInput } from 'lib/telemetry/ui-producer-diagnostics';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error';
 import { formatErrorReport } from 'lib/ui/error-report';
@@ -131,6 +136,34 @@ function nextAttemptText(nextAttemptAt: number, t: (key: string, substitutions?:
   return t('claimFailedNextAttempt', { time: formatHoldDeadline(nextAttemptAt, { locale: getCurrentLocale() }) });
 }
 
+/**
+ * Whether the auto-consumers will claim the deposit's note again, by the Activity card's rule (`useActivityClaims`):
+ * auto-consume on, the account not waiting for its hot-key rotation, and the note one that `autoConsumedNoteIds`
+ * takes at the claim floor. The deposit's note is a standard payment of the native asset, which the mint pairing
+ * requires; judged alone, it can under-promise beside other notes but never promises an attempt the queue refuses.
+ */
+function useUnattendedClaim(deposit: ITransaction, failure: FailedNoteClaim): boolean {
+  const nativeFaucetId = useNativeFeeFaucetId();
+  const claimFloorBaseFee = useClaimFloorBaseFee();
+  const rotationPending = useWalletStore(state =>
+    state.accounts.some(
+      account => compareAccountIds(account.publicKey, deposit.accountId) && account.requiresHotKeyRotation === true
+    )
+  );
+  const autoConsumeEnabled = isAutoConsumeEnabled() && !rotationPending;
+  return useMemo(() => {
+    if (nativeFaucetId === null || deposit.amount === undefined) return false;
+    const note = {
+      id: failure.noteId,
+      faucetId: nativeFaucetId,
+      amount: deposit.amount.toString(),
+      isBeingClaimed: false,
+      standardPayment: true
+    };
+    return autoConsumedNoteIds([note], nativeFaucetId, autoConsumeEnabled, claimFloorBaseFee).has(failure.noteId);
+  }, [nativeFaucetId, deposit.amount, failure.noteId, autoConsumeEnabled, claimFloorBaseFee]);
+}
+
 export interface DepositClaimFailureProps {
   /** The `bridged-receive` row of the deposit. */
   deposit: ITransaction;
@@ -150,9 +183,7 @@ export const DepositClaimFailure: React.FC<DepositClaimFailureProps> = ({ deposi
   const { t } = useTranslation();
   const { isRetrying, refusal, retry } = useDepositClaimRetry(deposit);
   const shownRefusal = refusal !== null && (refusal.claimId === '' || refusal.claimId === failure.claimId);
-  // The auto-consumers claim the note again only while auto-consume is on. With it off, only Retry claims the note,
-  // so the block gives no time of an automatic attempt.
-  const nextAttemptAt = isAutoConsumeEnabled() ? failure.nextAttemptAt : undefined;
+  const nextAttemptAt = useUnattendedClaim(deposit, failure) ? failure.nextAttemptAt : undefined;
 
   return (
     <div className={cn('flex w-full flex-col gap-3 text-left', className)} data-testid="deposit-claim-failure">

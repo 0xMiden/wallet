@@ -50,6 +50,14 @@ jest.mock('lib/platform', () => ({
   isExtension: () => mockIsExtension
 }));
 let mockAutoConsume = true;
+let mockRotationPending = false;
+jest.mock('lib/store', () => ({
+  useWalletStore: (select: (state: unknown) => unknown) =>
+    select({ accounts: [{ publicKey: 'account', requiresHotKeyRotation: mockRotationPending }] })
+}));
+let mockFloorFee: number | null = 10;
+jest.mock('app/hooks/useVerificationBaseFee', () => ({ useClaimFloorBaseFee: () => mockFloorFee }));
+jest.mock('app/hooks/useNativeFeeFaucetId', () => ({ __esModule: true, default: () => 'usdcx-faucet' }));
 jest.mock('lib/settings/helpers', () => ({
   isAutoConsumeEnabled: () => mockAutoConsume,
   isDelegateProofEnabled: () => false
@@ -89,6 +97,8 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockIsExtension = true;
   mockAutoConsume = true;
+  mockRotationPending = false;
+  mockFloorFee = 10;
   mockClipboardWrite.mockResolvedValue(undefined);
   mockRequeue.mockResolvedValue(undefined);
   mockInitiateConsume.mockResolvedValue('new-claim');
@@ -137,6 +147,21 @@ describe('DepositClaimFailure', () => {
 
     expect(screen.queryByTestId('deposit-claim-next-attempt')).not.toBeInTheDocument();
     expect(screen.getByTestId('deposit-claim-retry')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('error-details-copy'));
+    await waitFor(() => expect(mockClipboardWrite).toHaveBeenCalled());
+    expect(mockClipboardWrite.mock.calls[0][0].string).not.toContain('Next automatic attempt');
+  });
+
+  // Auto-consume claims nothing for an account waiting for its hot-key rotation, nor while the claim floor is unknown:
+  // a time of an automatic attempt would be false.
+  it.each([
+    ['the account waits for its hot-key rotation', () => (mockRotationPending = true)],
+    ['the claim floor is not known', () => (mockFloorFee = null)]
+  ])('gives no time of an automatic attempt when %s', async (_name, arrange) => {
+    arrange();
+    render(<DepositClaimFailure deposit={deposit} failure={failureWith()} symbol="USDCx" />);
+
+    expect(screen.queryByTestId('deposit-claim-next-attempt')).not.toBeInTheDocument();
     fireEvent.click(screen.getByTestId('error-details-copy'));
     await waitFor(() => expect(mockClipboardWrite).toHaveBeenCalled());
     expect(mockClipboardWrite.mock.calls[0][0].string).not.toContain('Next automatic attempt');
