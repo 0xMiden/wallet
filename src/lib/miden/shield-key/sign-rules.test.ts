@@ -283,5 +283,189 @@ describe('shield-key signing rules', () => {
         8453
       )
     ).toThrow(ShieldSignRuleError);
+
+    expect(() =>
+      validateShieldTypedData(
+        {
+          domain: { name: 123, chainId: 8453 },
+          types: { PermitSingle: [{ name: 'spender', type: 'address' }] },
+          primaryType: 'PermitSingle',
+          message: { spender: DEX_ROUTER }
+        },
+        BURNER,
+        8453
+      )
+    ).toThrow(ShieldSignRuleError);
+
+    expect(() =>
+      validateShieldTypedData(
+        {
+          domain: { name: 'Permit2', chainId: 8453 },
+          types: { PermitSingle: [{ name: 42, type: 'address' }] },
+          primaryType: 'PermitSingle',
+          message: { spender: DEX_ROUTER }
+        },
+        BURNER,
+        8453
+      )
+    ).toThrow(ShieldSignRuleError);
+
+    const parsed = validateShieldTypedData(
+      {
+        domain: {
+          name: 'Permit2',
+          version: '1',
+          chainId: '8453',
+          verifyingContract: '0x000000000022d473030f116ddee9f6b43ac78ba3',
+          salt: VALID_SALT,
+          extraDomainProp: 'strip-me'
+        },
+        types: { PermitSingle: [{ name: 'spender', type: 'address' }] },
+        primaryType: 'PermitSingle',
+        message: { spender: DEX_ROUTER },
+        extraEnvelopeProp: 'strip-me'
+      },
+      BURNER,
+      8453
+    );
+    expect(parsed.domain.salt).toBe(VALID_SALT);
+    expect('extraDomainProp' in parsed.domain).toBe(false);
+    expect('extraEnvelopeProp' in parsed).toBe(false);
+
+    expect(() =>
+      validateShieldTypedData(
+        {
+          domain: { name: 'Permit2', chainId: '   ' },
+          types: { PermitSingle: [{ name: 'spender', type: 'address' }] },
+          primaryType: 'PermitSingle',
+          message: { spender: DEX_ROUTER }
+        },
+        BURNER,
+        0
+      )
+    ).toThrow(ShieldSignRuleError);
+
+    expect(() =>
+      validateShieldTypedData(
+        {
+          domain: { name: 'Permit2', chainId: 8453n },
+          types: { PermitSingle: [{ name: 'spender', type: 'address' }] },
+          primaryType: 'PermitSingle',
+          message: { spender: DEX_ROUTER }
+        },
+        BURNER,
+        8453
+      )
+    ).not.toThrow();
+
+    for (const invalidTypedData of [
+      null,
+      { domain: {}, types: {}, primaryType: '', message: {} },
+      { domain: { version: 1 }, types: {}, primaryType: 'T', message: {} },
+      { domain: { chainId: true }, types: {}, primaryType: 'T', message: {} },
+      { domain: { chainId: '' }, types: {}, primaryType: 'T', message: {} },
+      { domain: { verifyingContract: 123 }, types: {}, primaryType: 'T', message: {} },
+      { domain: { verifyingContract: BURNER }, types: {}, primaryType: 'T', message: {} },
+      { domain: { salt: 'not-hex' }, types: {}, primaryType: 'T', message: {} },
+      { domain: { name: 'Calibur', chainId: 8453 }, types: {}, primaryType: 'Other', message: {} },
+      { domain: { name: 'Permit2' }, types: { T: 'not-an-array' }, primaryType: 'T', message: {} },
+      { domain: { name: 'Permit2' }, types: { T: [{ name: 'a', type: 1 }] }, primaryType: 'T', message: {} }
+    ]) {
+      expect(() => validateShieldTypedData(invalidTypedData, BURNER, 8453)).toThrow(ShieldSignRuleError);
+    }
+  });
+
+  it('rejects extra/missing keys on authorization/batch/calls and non-positive chainId', () => {
+    expect(() =>
+      planShieldEvmSignature(
+        { op: 'authorization', chainId: 8453, nonce: 0, extra: true },
+        { burnerAddress: BURNER, chain: CHAIN_CONFIG, nowSeconds: NOW }
+      )
+    ).toThrow(ShieldSignRuleError);
+
+    expect(() =>
+      planShieldEvmSignature(
+        {
+          op: 'batch',
+          chainId: 8453,
+          calls: [VALID_CALL],
+          batchNonce: '0',
+          salt: VALID_SALT,
+          deadline: NOW + 600,
+          extra: 'unexpected'
+        },
+        { burnerAddress: BURNER, chain: CHAIN_CONFIG, nowSeconds: NOW }
+      )
+    ).toThrow(ShieldSignRuleError);
+
+    expect(() =>
+      planShieldEvmSignature(
+        {
+          op: 'batch',
+          chainId: 8453,
+          calls: [{ ...VALID_CALL, extra: 'unexpected' }],
+          batchNonce: '0',
+          salt: VALID_SALT,
+          deadline: NOW + 600
+        },
+        { burnerAddress: BURNER, chain: CHAIN_CONFIG, nowSeconds: NOW }
+      )
+    ).toThrow(ShieldSignRuleError);
+
+    expect(() =>
+      planShieldEvmSignature(
+        { op: 'authorization', chainId: 0, nonce: 0 },
+        { burnerAddress: BURNER, chain: { ...CHAIN_CONFIG, chainId: 0 }, nowSeconds: NOW }
+      )
+    ).toThrow(ShieldSignRuleError);
+
+    expect(() =>
+      planShieldEvmSignature(
+        { op: 'authorization', chainId: 8453.5, nonce: 0 },
+        { burnerAddress: BURNER, chain: CHAIN_CONFIG, nowSeconds: NOW }
+      )
+    ).toThrow(ShieldSignRuleError);
+
+    expect(
+      planShieldEvmSignature(
+        {
+          op: 'batch',
+          chainId: 8453,
+          calls: [{ to: DEX_ROUTER, value: 100n, data: '0x' }],
+          batchNonce: 0n,
+          salt: VALID_SALT,
+          deadline: NOW + 600
+        },
+        { burnerAddress: BURNER, chain: CHAIN_CONFIG, nowSeconds: NOW }
+      ).op
+    ).toBe('batch');
+
+    expect(() =>
+      planShieldEvmSignature(
+        {
+          op: 'batch',
+          chainId: 8453,
+          calls: [{ to: DEX_ROUTER, value: -1n, data: '0x' }],
+          batchNonce: 0n,
+          salt: VALID_SALT,
+          deadline: NOW + 600
+        },
+        { burnerAddress: BURNER, chain: CHAIN_CONFIG, nowSeconds: NOW }
+      )
+    ).toThrow(ShieldSignRuleError);
+
+    expect(() =>
+      planShieldEvmSignature(
+        {
+          op: 'batch',
+          chainId: 8453,
+          calls: [{ to: DEX_ROUTER, value: 1n << 256n, data: '0x' }],
+          batchNonce: 0n,
+          salt: VALID_SALT,
+          deadline: NOW + 600
+        },
+        { burnerAddress: BURNER, chain: CHAIN_CONFIG, nowSeconds: NOW }
+      )
+    ).toThrow(ShieldSignRuleError);
   });
 });
