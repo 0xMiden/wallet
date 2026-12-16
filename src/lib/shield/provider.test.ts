@@ -14,6 +14,8 @@ import {
 import { privateKeyToAccount } from 'viem/accounts';
 
 import { STANDARD_NONCE_KEY, batchDigest, batchNonceOf, type BatchCall } from 'lib/evm-relay/batch';
+import { RelayApiError, RelayMismatchError } from 'lib/evm-relay/errors';
+import { RELAY_FEE_RENEW_MARGIN_SECONDS } from 'lib/evm-relay/submit';
 import type { IShieldBurner, IShieldRelayJob } from 'lib/miden/db/types';
 import type { RelayChainConfig } from 'lib/remote-config/schema';
 
@@ -619,5 +621,540 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
     expect(h.provider.getConnectedBurner()?.mode).toBe('oneshot');
     expect(h.provider.getConnectedBurner()?.chainId).toBe(42161);
     expect(await h.provider.request<string>({ method: 'eth_chainId' })).toBe('0xa4b1');
+  });
+
+  it('serializes concurrent batches, aborts on chain switch or revoke across confirmAction, and refreshes expired or stale preReviewed quotes', async () => {
+    let seq = 2n;
+    const seenNonces: bigint[] = [];
+    const h = harness({
+      fetchRelayAccount: async q => ({
+        chainId: q.chainId,
+        address: BURNER_ADDR,
+        mode: 'deduct',
+        executor: EXECUTOR,
+        feeRecipient: FEE_RECIPIENT,
+        needsAuthorization: false,
+        authorizationNonce: 0,
+        salt: SALT,
+        sequence: seq,
+        feeTokens: [USDC],
+        allowedTargets: null,
+        balances: [],
+        relayerFunded: true
+      }),
+      fetchRelayQuote: async q => ({
+        chainId: q.chainId,
+        token: USDC,
+        recipient: FEE_RECIPIENT,
+        fee: 150_000n,
+        gas: 180_000n,
+        sequence: seq,
+        validUntil: Math.floor(NOW_MS / 1000) + 120,
+        l1Fee: 0n,
+        signature: `0x${'ab'.repeat(65)}`
+      }),
+      submitRelay: async sub => {
+        seenNonces.push(sub.batchNonce);
+        seq += 1n;
+        const id = batchDigest(
+          CHAIN_CFG.calibur,
+          {
+            chainId: sub.chainId,
+            evmAddress: sub.evmAddress,
+            executor: EXECUTOR,
+            batchNonce: sub.batchNonce,
+            salt: sub.salt,
+            deadline: sub.deadline
+          },
+          sub.calls
+        );
+        return { id, state: 'pending', txHash: `0x${'aa'.repeat(32)}` };
+      }
+    });
+    await h.provider.request({ method: 'eth_requestAccounts' });
+
+    const [tx1, tx2, tx3] = await Promise.all([
+      h.provider.request<Hex>({ method: 'eth_sendTransaction', params: [{ to: TARGET, data: '0x1111' }] }),
+      h.provider.request<Hex>({ method: 'eth_sendTransaction', params: [{ to: TARGET, data: '0x2222' }] }),
+      h.provider.submitInternalBatch([{ to: TARGET, value: 0n, data: '0x3333' }])
+    ]);
+    expect(tx1).toBeTruthy();
+    expect(tx2).toBeTruthy();
+    expect(tx3.txHash).toBeTruthy();
+    expect(seenNonces).toEqual([
+      batchNonceOf(2n, STANDARD_NONCE_KEY),
+      batchNonceOf(3n, STANDARD_NONCE_KEY),
+      batchNonceOf(4n, STANDARD_NONCE_KEY)
+    ]);
+
+    // Chain switch while confirmAction is pending must reject instead of signing against stale chain.
+    let releaseConfirm!: () => void;
+    const confirmStarted = new Promise<void>(resolve => {
+      releaseConfirm = resolve;
+    });
+    let resolveDecision!: (d: ShieldConfirmDecision) => void;
+    const switchSignSpy = jest.fn();
+    const switchHarness = harness({
+      confirmAction: async () => {
+        releaseConfirm();
+        return new Promise<ShieldConfirmDecision>(resolve => {
+          resolveDecision = resolve;
+        });
+      },
+      signEvmOp: async (...args) => {
+        switchSignSpy(...args);
+        throw new Error('signEvmOp must not be called after mid-confirm chain switch');
+      }
+    });
+    await switchHarness.provider.request({ method: 'eth_requestAccounts' });
+    const pendingTx = switchHarness.provider.request({
+      method: 'eth_sendTransaction',
+      params: [{ to: TARGET, data: '0x1234' }]
+    });
+    await confirmStarted;
+    await switchHarness.provider.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0xa4b1' }] });
+    resolveDecision({ approved: true });
+    await expect(pendingTx).rejects.toMatchObject({ code: 4902 });
+    expect(switchSignSpy).not.toHaveBeenCalled();
+
+    // wallet_revokePermissions during confirmAction must not deadlock and must reject tx/personal_sign/typed_data with 4100.
+    for (const method of ['eth_sendTransaction', 'personal_sign', 'eth_signTypedData_v4'] as const) {
+      let releaseRevokeConfirm!: () => void;
+      const revokeConfirmStarted = new Promise<void>(resolve => {
+        releaseRevokeConfirm = resolve;
+      });
+      let resolveRevokeDecision!: (d: ShieldConfirmDecision) => void;
+      const signerSpy = jest.fn();
+      const revokeHarness = harness({
+        confirmAction: async () => {
+          releaseRevokeConfirm();
+          return new Promise<ShieldConfirmDecision>(resolve => {
+            resolveRevokeDecision = resolve;
+          });
+        },
+        signEvmOp: async () => {
+          signerSpy();
+          throw new Error('signEvmOp must not be called after revoke');
+        },
+        signPersonalMessage: async () => {
+          signerSpy();
+          throw new Error('signPersonalMessage must not be called after revoke');
+        },
+        signTypedData: async () => {
+          signerSpy();
+          throw new Error('signTypedData must not be called after revoke');
+        }
+      });
+      await revokeHarness.provider.request({ method: 'eth_requestAccounts' });
+      const reqParams =
+        method === 'eth_sendTransaction'
+          ? [{ to: TARGET, data: '0x1234' }]
+          : method === 'personal_sign'
+            ? ['Sign me', BURNER_ADDR]
+            : [BURNER_ADDR, JSON.stringify({ domain: {}, types: {}, message: {} })];
+      const pendingOp = revokeHarness.provider.request({ method, params: reqParams });
+      await revokeConfirmStarted;
+      await revokeHarness.provider.request({ method: 'wallet_revokePermissions' });
+      resolveRevokeDecision({ approved: true });
+      await expect(pendingOp).rejects.toMatchObject({ code: 4100 });
+      expect(signerSpy).not.toHaveBeenCalled();
+    }
+
+    // Burner rotation (epoch bump) during confirmAction must reject with 4100.
+    let releaseRotateConfirm!: () => void;
+    const rotateConfirmStarted = new Promise<void>(resolve => {
+      releaseRotateConfirm = resolve;
+    });
+    let resolveRotateDecision!: (d: ShieldConfirmDecision) => void;
+    const rotateSignSpy = jest.fn();
+    const rotateHarness = harness({
+      confirmAction: async () => {
+        releaseRotateConfirm();
+        return new Promise<ShieldConfirmDecision>(resolve => {
+          resolveRotateDecision = resolve;
+        });
+      },
+      signEvmOp: async () => {
+        rotateSignSpy();
+        throw new Error('signEvmOp must not be called after rotation');
+      }
+    });
+    await rotateHarness.provider.request({ method: 'eth_requestAccounts' });
+    const pendingRotatedTx = rotateHarness.provider.request({
+      method: 'eth_sendTransaction',
+      params: [{ to: TARGET, data: '0x1234' }]
+    });
+    await rotateConfirmStarted;
+    rotateHarness.provider.hydrateConnectedBurner(makeBurner({ epoch: 1 }));
+    resolveRotateDecision({ approved: true });
+    await expect(pendingRotatedTx).rejects.toMatchObject({ code: 4100 });
+    expect(rotateSignSpy).not.toHaveBeenCalled();
+
+    // Delayed confirm past quote.validUntil - RELAY_FEE_RENEW_MARGIN_SECONDS refreshes quote cleanly.
+    let nowMs = NOW_MS;
+    let quoteCalls = 0;
+    const expiryHarness = harness({
+      now: () => nowMs,
+      fetchRelayQuote: async q => {
+        quoteCalls += 1;
+        return {
+          chainId: q.chainId,
+          token: USDC,
+          recipient: FEE_RECIPIENT,
+          fee: 150_000n,
+          gas: 180_000n,
+          sequence: 2n,
+          validUntil: Math.floor(nowMs / 1000) + 120,
+          l1Fee: 0n,
+          signature: `0x${'ab'.repeat(65)}`
+        };
+      },
+      confirmAction: async () => {
+        nowMs += (120 - RELAY_FEE_RENEW_MARGIN_SECONDS + 5) * 1000;
+        return { approved: true };
+      }
+    });
+    await expiryHarness.provider.request({ method: 'eth_requestAccounts' });
+    await expiryHarness.provider.request({
+      method: 'eth_sendTransaction',
+      params: [{ to: TARGET, data: '0x1234' }]
+    });
+    expect(quoteCalls).toBe(2);
+
+    // Sequence change across confirmAction invalidates preReviewed and refreshes quote for the new sequence.
+    let changingSeq = 2n;
+    let seqQuoteCalls = 0;
+    const seqHarness = harness({
+      fetchRelayAccount: async q => ({
+        chainId: q.chainId,
+        address: BURNER_ADDR,
+        mode: 'deduct',
+        executor: EXECUTOR,
+        feeRecipient: FEE_RECIPIENT,
+        needsAuthorization: false,
+        authorizationNonce: 0,
+        salt: SALT,
+        sequence: changingSeq,
+        feeTokens: [USDC],
+        allowedTargets: null,
+        balances: [],
+        relayerFunded: true
+      }),
+      fetchRelayQuote: async q => {
+        seqQuoteCalls += 1;
+        return {
+          chainId: q.chainId,
+          token: USDC,
+          recipient: FEE_RECIPIENT,
+          fee: 150_000n,
+          gas: 180_000n,
+          sequence: changingSeq,
+          validUntil: Math.floor(NOW_MS / 1000) + 120,
+          l1Fee: 0n,
+          signature: `0x${'ab'.repeat(65)}`
+        };
+      },
+      confirmAction: async () => {
+        changingSeq = 3n;
+        return { approved: true };
+      }
+    });
+    await seqHarness.provider.request({ method: 'eth_requestAccounts' });
+    await seqHarness.provider.request({
+      method: 'eth_sendTransaction',
+      params: [{ to: TARGET, data: '0x1234' }]
+    });
+    expect(seqQuoteCalls).toBe(2);
+    expect(seqHarness.submittedBatches[0]?.batchNonce).toBe(batchNonceOf(3n, STANDARD_NONCE_KEY));
+
+    // Concurrent submitInternalBatch and wallet_sendCalls serialize through opQueue.
+    let internalSeq = 2n;
+    const mixedNonces: bigint[] = [];
+    const mixedHarness = harness({
+      fetchRelayAccount: async q => ({
+        chainId: q.chainId,
+        address: BURNER_ADDR,
+        mode: 'deduct',
+        executor: EXECUTOR,
+        feeRecipient: FEE_RECIPIENT,
+        needsAuthorization: false,
+        authorizationNonce: 0,
+        salt: SALT,
+        sequence: internalSeq,
+        feeTokens: [USDC],
+        allowedTargets: null,
+        balances: [],
+        relayerFunded: true
+      }),
+      fetchRelayQuote: async q => ({
+        chainId: q.chainId,
+        token: USDC,
+        recipient: FEE_RECIPIENT,
+        fee: 150_000n,
+        gas: 180_000n,
+        sequence: internalSeq,
+        validUntil: Math.floor(NOW_MS / 1000) + 120,
+        l1Fee: 0n,
+        signature: `0x${'ab'.repeat(65)}`
+      }),
+      submitRelay: async sub => {
+        mixedNonces.push(sub.batchNonce);
+        internalSeq += 1n;
+        const id = batchDigest(
+          CHAIN_CFG.calibur,
+          {
+            chainId: sub.chainId,
+            evmAddress: sub.evmAddress,
+            executor: EXECUTOR,
+            batchNonce: sub.batchNonce,
+            salt: sub.salt,
+            deadline: sub.deadline
+          },
+          sub.calls
+        );
+        return { id, state: 'pending', txHash: `0x${'aa'.repeat(32)}` };
+      }
+    });
+    await mixedHarness.provider.request({ method: 'eth_requestAccounts' });
+    await Promise.all([
+      mixedHarness.provider.request({
+        method: 'wallet_sendCalls',
+        params: [{ calls: [{ to: TARGET, data: '0x1111' }] }]
+      }),
+      mixedHarness.provider.submitInternalBatch([{ to: TARGET, value: 0n, data: '0x2222' }])
+    ]);
+    expect(mixedNonces).toEqual([batchNonceOf(2n, STANDARD_NONCE_KEY), batchNonceOf(3n, STANDARD_NONCE_KEY)]);
+  });
+
+  it('gates batch call counts by account.mode rather than chain.feeRecipient and rejects missing fee tokens before confirmAction', async () => {
+    const chainNoFeeRecipient: RelayChainConfig = {
+      ...CHAIN_CFG,
+      feeRecipient: undefined
+    };
+    const calls16 = Array.from({ length: 16 }, (_, idx) => ({
+      to: TARGET,
+      value: '0x0',
+      data: `0xdead${idx.toString(16).padStart(4, '0')}`
+    }));
+
+    let confirmCount = 0;
+    const deduct16 = harness({
+      getRelayChainConfig: () => chainNoFeeRecipient,
+      confirmAction: async () => {
+        confirmCount += 1;
+        return { approved: true };
+      },
+      fetchRelayAccount: async q => ({
+        chainId: q.chainId,
+        address: BURNER_ADDR,
+        mode: 'deduct',
+        executor: EXECUTOR,
+        feeRecipient: EXECUTOR,
+        needsAuthorization: false,
+        authorizationNonce: 0,
+        salt: SALT,
+        sequence: 2n,
+        feeTokens: [USDC],
+        allowedTargets: null,
+        balances: [],
+        relayerFunded: true
+      }),
+      fetchRelayQuote: async q => ({
+        chainId: q.chainId,
+        token: USDC,
+        recipient: EXECUTOR,
+        fee: 150_000n,
+        gas: 180_000n,
+        sequence: 2n,
+        validUntil: Math.floor(NOW_MS / 1000) + 120,
+        l1Fee: 0n,
+        signature: `0x${'ab'.repeat(65)}`
+      })
+    });
+    await deduct16.provider.request({ method: 'eth_requestAccounts' });
+    await expect(
+      deduct16.provider.request({ method: 'wallet_sendCalls', params: [{ calls: calls16 }] })
+    ).rejects.toMatchObject({ code: -32602 });
+    expect(confirmCount).toBe(0);
+
+    // Sponsored mode accepts 16 user calls even when chain.feeRecipient is configured.
+    const sponsor16 = harness({
+      fetchRelayAccount: async q => ({
+        chainId: q.chainId,
+        address: BURNER_ADDR,
+        mode: 'sponsor',
+        executor: EXECUTOR,
+        feeRecipient: null,
+        needsAuthorization: false,
+        authorizationNonce: 0,
+        salt: SALT,
+        sequence: 2n,
+        feeTokens: [],
+        allowedTargets: null,
+        balances: [],
+        relayerFunded: true
+      })
+    });
+    await sponsor16.provider.request({ method: 'eth_requestAccounts' });
+    const sponsorRes = await sponsor16.provider.request<{ id: Hex }>({
+      method: 'wallet_sendCalls',
+      params: [{ calls: calls16 }]
+    });
+    expect(sponsorRes.id).toBeTruthy();
+
+    // Missing fee token must fail before opening confirmAction instead of being swallowed; simulation_failed opens Fund-First UI.
+    let missingConfirmCalls = 0;
+    const noFeeToken = harness({
+      getRelayChainConfig: () => ({ ...CHAIN_CFG, chainId: 999999 }),
+      confirmAction: async () => {
+        missingConfirmCalls += 1;
+        return { approved: true };
+      },
+      fetchRelayAccount: async q => ({
+        chainId: q.chainId,
+        address: BURNER_ADDR,
+        mode: 'deduct',
+        executor: EXECUTOR,
+        feeRecipient: FEE_RECIPIENT,
+        needsAuthorization: false,
+        authorizationNonce: 0,
+        salt: SALT,
+        sequence: 2n,
+        feeTokens: [],
+        allowedTargets: null,
+        balances: [],
+        relayerFunded: true
+      })
+    });
+    noFeeToken.provider.hydrateConnectedBurner(makeBurner({ chainId: 999999 }));
+    await expect(
+      noFeeToken.provider.request({ method: 'eth_sendTransaction', params: [{ to: TARGET, data: '0x1234' }] })
+    ).rejects.toThrow('No Shield fee token configured');
+    expect(missingConfirmCalls).toBe(0);
+
+    let simConfirmCalls = 0;
+    const unfundedSim = harness({
+      confirmAction: async ctx => {
+        simConfirmCalls += 1;
+        expect(ctx.feeEstimateUsd).toBeUndefined();
+        return { approved: false };
+      },
+      fetchRelayQuote: async () => {
+        throw new RelayApiError('simulation_failed', 400, 'insufficient funds');
+      }
+    });
+    await unfundedSim.provider.request({ method: 'eth_requestAccounts' });
+    await expect(
+      unfundedSim.provider.request({ method: 'eth_sendTransaction', params: [{ to: TARGET, data: '0x1234' }] })
+    ).rejects.toMatchObject({ code: 4001 });
+    expect(simConfirmCalls).toBe(1);
+
+    // Other RelayApiError codes propagate before confirmAction instead of falling back to Fund-First UI.
+    let otherApiConfirmCalls = 0;
+    const otherApiErr = harness({
+      confirmAction: async () => {
+        otherApiConfirmCalls += 1;
+        return { approved: true };
+      },
+      fetchRelayQuote: async () => {
+        throw new RelayApiError('fee_too_low', 400, 'fee below minimum');
+      }
+    });
+    await otherApiErr.provider.request({ method: 'eth_requestAccounts' });
+    await expect(
+      otherApiErr.provider.request({ method: 'eth_sendTransaction', params: [{ to: TARGET, data: '0x1234' }] })
+    ).rejects.toBeInstanceOf(RelayApiError);
+    expect(otherApiConfirmCalls).toBe(0);
+
+    // Post-clamp call overflow (> 15 in deduct) and empty clamp (0 calls) reject with -32602.
+    const clampOverflowSignSpy = jest.fn();
+    const clampOverflow = harness({
+      confirmAction: async () => ({
+        approved: true,
+        clampedCalls: calls16.map(c => ({ to: c.to, value: 0n, data: c.data as Hex }))
+      }),
+      signEvmOp: async () => {
+        clampOverflowSignSpy();
+        throw new Error('must not sign overflowed clamp');
+      }
+    });
+    await clampOverflow.provider.request({ method: 'eth_requestAccounts' });
+    await expect(
+      clampOverflow.provider.request({ method: 'eth_sendTransaction', params: [{ to: TARGET, data: '0x1234' }] })
+    ).rejects.toMatchObject({ code: -32602 });
+    const clampEmpty = harness({
+      confirmAction: async () => ({ approved: true, clampedCalls: [] })
+    });
+    await clampEmpty.provider.request({ method: 'eth_requestAccounts' });
+    await expect(
+      clampEmpty.provider.request({ method: 'eth_sendTransaction', params: [{ to: TARGET, data: '0x1234' }] })
+    ).rejects.toMatchObject({ code: -32602 });
+    expect(clampOverflowSignSpy).not.toHaveBeenCalled();
+
+    // deductFeeRecipient falls back to chain.executor when chain.feeRecipient is omitted and rejects mismatched account.feeRecipient.
+    const executorFeeHarness = harness({
+      getRelayChainConfig: () => chainNoFeeRecipient,
+      fetchRelayAccount: async q => ({
+        chainId: q.chainId,
+        address: BURNER_ADDR,
+        mode: 'deduct',
+        executor: EXECUTOR,
+        feeRecipient: EXECUTOR,
+        needsAuthorization: false,
+        authorizationNonce: 0,
+        salt: SALT,
+        sequence: 2n,
+        feeTokens: [USDC],
+        allowedTargets: null,
+        balances: [],
+        relayerFunded: true
+      }),
+      fetchRelayQuote: async q => ({
+        chainId: q.chainId,
+        token: USDC,
+        recipient: EXECUTOR,
+        fee: 150_000n,
+        gas: 180_000n,
+        sequence: 2n,
+        validUntil: Math.floor(NOW_MS / 1000) + 120,
+        l1Fee: 0n,
+        signature: `0x${'ab'.repeat(65)}`
+      })
+    });
+    await executorFeeHarness.provider.request({ method: 'eth_requestAccounts' });
+    await executorFeeHarness.provider.request({
+      method: 'eth_sendTransaction',
+      params: [{ to: TARGET, data: '0x1234' }]
+    });
+    const feeCallDecoded = decodeFunctionData({
+      abi: erc20Abi,
+      data: executorFeeHarness.submittedBatches[0]!.calls.at(-1)!.data
+    });
+    expect(String(feeCallDecoded.args[0]).toLowerCase()).toBe(EXECUTOR.toLowerCase());
+
+    const mismatchedFeeRecipient = harness({
+      fetchRelayAccount: async q => ({
+        chainId: q.chainId,
+        address: BURNER_ADDR,
+        mode: 'deduct',
+        executor: EXECUTOR,
+        feeRecipient: SPENDER,
+        needsAuthorization: false,
+        authorizationNonce: 0,
+        salt: SALT,
+        sequence: 2n,
+        feeTokens: [USDC],
+        allowedTargets: null,
+        balances: [],
+        relayerFunded: true
+      })
+    });
+    await mismatchedFeeRecipient.provider.request({ method: 'eth_requestAccounts' });
+    await expect(
+      mismatchedFeeRecipient.provider.request({
+        method: 'eth_sendTransaction',
+        params: [{ to: TARGET, data: '0x1234' }]
+      })
+    ).rejects.toBeInstanceOf(RelayMismatchError);
   });
 });
