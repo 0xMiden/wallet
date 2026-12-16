@@ -422,6 +422,16 @@ const INTERRUPTED_SWAP_AUDITS = {
     auditWorkflow: 452484227,
     auditBranch: 'audit/swap-custody-extended2-49134684242',
     auditHead: 'c71b06c5ca1d71079504034be7a36174541ff1d4'
+  },
+  49221248529: {
+    digest: '5087dc38eb67895b10c8787f8d60c50b69cc05a414484dacd752f8cfaef2bfa7',
+    event: 'schedule',
+    head: 'be8834beb6cc838ba79c14427718640cc9cf64b5',
+    job: 151423150442,
+    audit: 49859655112,
+    auditWorkflow: 456849119,
+    auditBranch: 'audit/swap-custody-v2-49221248529',
+    auditHead: 'a7929da403151de6d24224cd7725c5ee14d14f65'
   }
 };
 
