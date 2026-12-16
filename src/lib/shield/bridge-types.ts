@@ -1,6 +1,7 @@
 import type { Address, Hex } from 'viem';
 
 import type { IShieldBurner, ShieldBurnerMode } from 'lib/miden/db/types';
+import { isRecord } from 'lib/update/guards';
 
 export const SHIELD_PAGE_MARKER = true as const;
 export const SHIELD_EVENT_MESSAGE_TYPE = 'MIDEN_SHIELD_EVENT' as const;
@@ -102,16 +103,24 @@ export interface ShieldTabStateSnapshot {
   connectedOrigins?: string[];
 }
 
+const SHIELD_PUSH_EVENTS: readonly ShieldPushEventEnvelope['event'][] = [
+  'accountsChanged',
+  'chainChanged',
+  'connect',
+  'disconnect'
+];
+
+function isShieldPushEvent(value: unknown): value is ShieldPushEventEnvelope['event'] {
+  return typeof value === 'string' && SHIELD_PUSH_EVENTS.some(event => event === value);
+}
+
 export function isShieldPagePayload(value: unknown): value is ShieldPagePayload {
-  if (!value || typeof value !== 'object') return false;
-  const v = value as Record<string, unknown>;
-  return v.__shield === true && (v.kind === 'rpc' || v.kind === 'tab-active');
+  if (!isRecord(value)) return false;
+  return value.__shield === true && (value.kind === 'rpc' || value.kind === 'tab-active');
 }
 
 export function isShieldPageRpcPayload(value: unknown): value is ShieldPageRpcPayload {
-  return (
-    isShieldPagePayload(value) && value.kind === 'rpc' && typeof (value as ShieldPageRpcPayload).method === 'string'
-  );
+  return isShieldPagePayload(value) && value.kind === 'rpc' && 'method' in value && typeof value.method === 'string';
 }
 
 export function isShieldTabActivePayload(value: unknown): value is ShieldTabActivePayload {
@@ -119,7 +128,6 @@ export function isShieldTabActivePayload(value: unknown): value is ShieldTabActi
 }
 
 export function isShieldPushEventEnvelope(value: unknown): value is ShieldPushEventEnvelope {
-  if (!value || typeof value !== 'object') return false;
-  const v = value as Record<string, unknown>;
-  return v.__shieldEvent === true && typeof v.event === 'string' && Array.isArray(v.args);
+  if (!isRecord(value)) return false;
+  return value.__shieldEvent === true && isShieldPushEvent(value.event) && Array.isArray(value.args);
 }
