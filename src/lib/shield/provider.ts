@@ -1453,13 +1453,13 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
     async function reconcileSubmittedJob(
       record: IShieldRelayJob,
       mode: 'persist' | 'preserve' | 'delete_if_pending'
-    ): Promise<void> {
+    ): Promise<IShieldRelayJob> {
       const key = record.jobId.toLowerCase();
-      await withJobLock(record.jobId, async () => {
+      return withJobLock(record.jobId, async () => {
         const existing = await getOwnedJob(record.jobId);
         if (mode === 'delete_if_pending' && (!existing || existing.status === 'pending')) {
           await relayStore.deleteJob?.(record.jobId, deps.origin);
-          return;
+          return record;
         }
         const existingTerminal = existing && existing.status !== 'pending' ? existing : undefined;
         const mergedHashes = new Set<Hex>([
@@ -1542,6 +1542,7 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
         } else {
           await handleJobTransition(effectiveRecord, liveBurnerForJob);
         }
+        return effectiveRecord;
       });
     }
 
@@ -1556,10 +1557,18 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
       status: 'pending',
       updatedAt: now()
     };
-    inFlightSubmitJobs.add(pendingRecord.jobId);
-    try {
+    await withJobLock(pendingRecord.jobId, async () => {
+      const existing = await getOwnedJob(pendingRecord.jobId);
+      if (existing || activePollers.has(pendingRecord.jobId)) {
+        throw new ShieldProviderRpcError(
+          4900,
+          'Relay submission already tracked for this batch digest; retry after sequence or deadline advances'
+        );
+      }
       await relayStore.putJob(pendingRecord);
-
+      inFlightSubmitJobs.add(pendingRecord.jobId);
+    });
+    try {
       let relayJob: RelayJob;
       try {
         relayJob = await doSubmit(submission);
@@ -1598,8 +1607,7 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
         status: relayJob.state,
         updatedAt: now()
       };
-      await reconcileSubmittedJob(record, 'persist');
-      return record;
+      return await reconcileSubmittedJob(record, 'persist');
     } finally {
       inFlightSubmitJobs.delete(pendingRecord.jobId);
     }

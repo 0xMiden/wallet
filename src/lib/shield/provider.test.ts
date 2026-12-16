@@ -3916,6 +3916,111 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
     expect(signEvmOpSpy).toHaveBeenCalledTimes(1);
     expect(signEvmOpSpy.mock.calls[0]?.[4]).toEqual({ expectedEpoch: 0, expectedAddress: BURNER_ADDR });
   });
+
+  it('rejects same-second digest collisions without overwriting preserved jobs and returns effectiveRecord hashes', async () => {
+    const erc20Approve10 = encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [SPENDER, 10_000_000n] });
+    const batchId1 = `0x${'f1'.repeat(32)}` as Hex;
+    const batchId2 = `0x${'f2'.repeat(32)}` as Hex;
+
+    // 1. Same-second retry after RelayUnavailableError + failed doFetchJob preserves Attempt 1 jobId/batchId/rollback.
+    let attempt = 0;
+    let releasePoller!: () => void;
+    const pollerGate = new Promise<void>(resolve => {
+      releasePoller = resolve;
+    });
+    let pollState: 'pending' | 'reverted' = 'pending';
+    let submitCountOnAttempt2 = 0;
+    const hRetry = harness({
+      sleep: async () => pollerGate,
+      submitRelay: async () => {
+        attempt += 1;
+        if (attempt === 1) {
+          throw new RelayUnavailableError('timeout', 'upstream timeout');
+        }
+        submitCountOnAttempt2 += 1;
+        throw new RelayRefusedError('target-not-allowed');
+      },
+      fetchRelayJob: async q => {
+        if (pollState === 'pending') {
+          throw new RelayApiError('not_found', 404, 'not indexed yet');
+        }
+        return { id: q.id, state: 'reverted', txHash: `0x${'f3'.repeat(32)}` };
+      }
+    });
+    await hRetry.provider.request({ method: 'eth_requestAccounts' });
+    await expect(
+      hRetry.provider.request({
+        method: 'wallet_sendCalls',
+        params: [{ id: batchId1, calls: [{ to: USDC, data: erc20Approve10 }] }]
+      })
+    ).rejects.toMatchObject({ code: 4900 });
+    expect(hRetry.store.jobs.size).toBe(1);
+    const preserved = [...hRetry.store.jobs.values()][0]!;
+    expect(preserved.batchId).toBe(batchId1);
+    expect(summarizeBurnerApprovals(hRetry.getBurner())).toEqual({ dirtyApprovals: true, approvals: 1 });
+
+    await expect(
+      hRetry.provider.request({
+        method: 'wallet_sendCalls',
+        params: [{ id: batchId2, calls: [{ to: USDC, data: erc20Approve10 }] }]
+      })
+    ).rejects.toMatchObject({ code: 4900 });
+    expect(submitCountOnAttempt2).toBe(0);
+    expect(hRetry.store.jobs.get(preserved.jobId)?.batchId).toBe(batchId1);
+    pollState = 'reverted';
+    releasePoller();
+    await hRetry.provider.waitForJobForTests(preserved.jobId);
+    expect(summarizeBurnerApprovals(hRetry.getBurner())).toEqual({ dirtyApprovals: false, approvals: 0 });
+  });
+
+  it('returns effectiveRecord finalTxHash from eth_sendTransaction and submitInternalBatch on concurrent settlement', async () => {
+    const settledTx = `0x${'f4'.repeat(32)}` as Hex;
+    async function runConcurrentSettlementReturnRace(mode: 'eth_sendTransaction' | 'submitInternalBatch') {
+      let releaseSubmit!: () => void;
+      const submitGate = new Promise<void>(resolve => {
+        releaseSubmit = resolve;
+      });
+      let signalEntered!: () => void;
+      const entered = new Promise<void>(resolve => {
+        signalEntered = resolve;
+      });
+      const hRace = harness({
+        submitRelay: async sub => {
+          signalEntered();
+          await submitGate;
+          const id = batchDigest(
+            CHAIN_CFG.calibur,
+            {
+              chainId: sub.chainId,
+              evmAddress: sub.evmAddress,
+              executor: EXECUTOR,
+              batchNonce: sub.batchNonce,
+              salt: sub.salt,
+              deadline: sub.deadline
+            },
+            sub.calls
+          );
+          return { id, state: 'pending', txHash: `0x${'ee'.repeat(32)}` };
+        },
+        fetchRelayJob: async q => ({ id: q.id, state: 'succeeded', txHash: settledTx })
+      });
+      await hRace.provider.request({ method: 'eth_requestAccounts' });
+      const reqPromise =
+        mode === 'eth_sendTransaction'
+          ? hRace.provider.request<Hex>({ method: 'eth_sendTransaction', params: [{ to: TARGET, data: '0x1234' }] })
+          : hRace.provider.submitInternalBatch([{ to: TARGET, value: 0n, data: '0x1234' }]);
+      await entered;
+      const trackedJob = [...hRace.store.jobs.values()][0]!;
+      await hRace.provider.request({ method: 'wallet_getCallsStatus', params: [trackedJob.jobId] });
+      releaseSubmit();
+      return reqPromise;
+    }
+
+    const txHashRes = await runConcurrentSettlementReturnRace('eth_sendTransaction');
+    expect(txHashRes).toBe(settledTx);
+    const internalRes = await runConcurrentSettlementReturnRace('submitInternalBatch');
+    expect(internalRes).toMatchObject({ txHash: settledTx });
+  });
 });
 
 function summarizeBurnerApprovals(burner: IShieldBurner) {
