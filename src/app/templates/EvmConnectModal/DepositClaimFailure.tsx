@@ -1,0 +1,168 @@
+import React, { useCallback, useState } from 'react';
+
+import { useTranslation } from 'react-i18next';
+
+import { TransactionFailureCard } from 'app/templates/history/TransactionFailureCard';
+import { Button, ButtonVariant } from 'components/ui/Button';
+import { Notice } from 'components/ui/Notice';
+import { getCurrentLocale } from 'lib/i18n/core';
+import { formatHoldDeadline } from 'lib/i18n/hold-deadline';
+import {
+  requestSWTransactionProcessing,
+  requeueFailedTransaction,
+  startBackgroundTransactionProcessing
+} from 'lib/miden/activity';
+import { getDepositClaimFailure } from 'lib/miden/activity/bridge-in-claim';
+import type { ITransaction } from 'lib/miden/db/types';
+import { useMidenContext } from 'lib/miden/front';
+import { zustandProvider } from 'lib/miden/front/guardian-sync';
+import { ClaimFeeRefusedError } from 'lib/miden/transaction/claim-fee';
+import type { FailedNoteClaim } from 'lib/miden/transaction/failed-claims';
+import { retryRefusalText } from 'lib/miden/transaction/retry-refusal';
+import { isExtension } from 'lib/platform';
+import { isAutoConsumeEnabled } from 'lib/settings/helpers';
+import { snapshotPendingRetry, type UiEvidenceInput } from 'lib/telemetry/ui-producer-diagnostics';
+import type { UserErrorId } from 'lib/telemetry/user-visible-error';
+import { formatErrorReport } from 'lib/ui/error-report';
+import { cn } from 'lib/ui/util';
+
+interface RetryRefusal {
+  /** The claim that the refusal answers, so a refusal never shows on another claim. */
+  claimId: string;
+  title?: string;
+  message: string;
+  errorId: UserErrorId;
+  diagnostics?: Extract<UiEvidenceInput, { kind: 'pending_retry' }>;
+}
+
+/**
+ * Retry of a deposit's failed claim, through the wallet's one retry path for a Failed row (`requeueFailedTransaction`),
+ * as the Activity card's Retry. It reads the claim state again first: the screen can trail a claim that the queue
+ * already started, and a requeue beside it would race two claims for one note. The fresh state names the claim to
+ * retry, which can be newer than the claim on screen.
+ */
+function useDepositClaimRetry(deposit: ITransaction) {
+  const { t } = useTranslation();
+  const { signTransaction } = useMidenContext();
+  const [isRetrying, setIsRetrying] = useState(false);
+  const [refusal, setRefusal] = useState<RetryRefusal | null>(null);
+
+  const retry = useCallback(async () => {
+    setIsRetrying(true);
+    setRefusal(null);
+    let claimId: string | undefined;
+    try {
+      const fresh = await getDepositClaimFailure(deposit);
+      // No failure now: the live read removes the block.
+      if (fresh === undefined) return;
+      claimId = fresh.claimId;
+      // A manual retry: it does not wait for the backoff of the unattended claims.
+      await requeueFailedTransaction(fresh.claimId);
+    } catch (error) {
+      const shownClaimId = claimId ?? '';
+      if (error instanceof ClaimFeeRefusedError) {
+        setRefusal({ claimId: shownClaimId, message: t('insufficientFeeAsset'), errorId: 'insufficientFeeAsset' });
+      } else {
+        console.error('[deposit] could not retry the claim of the deposit note', error);
+        setRefusal({
+          claimId: shownClaimId,
+          title: t('depositClaimRetryFailed'),
+          message: retryRefusalText(error, t),
+          errorId: 'raw_pending_activity_retry_failed',
+          diagnostics: { kind: 'pending_retry', pendingRetryReason: snapshotPendingRetry(error) ?? 'unexpected' }
+        });
+      }
+      return;
+    } finally {
+      setIsRetrying(false);
+    }
+    try {
+      if (isExtension()) requestSWTransactionProcessing();
+      else startBackgroundTransactionProcessing(signTransaction, false, zustandProvider);
+    } catch (error) {
+      console.warn('[deposit] could not start the claim processing', error);
+    }
+  }, [deposit, signTransaction, t]);
+
+  return { isRetrying, refusal, retry };
+}
+
+/** The next-attempt line: the time of the next unattended claim, or "soon" once that time has passed. */
+function nextAttemptText(nextAttemptAt: number, t: (key: string, substitutions?: Record<string, string>) => string) {
+  if (nextAttemptAt * 1000 <= Date.now()) return t('claimFailedNextAttemptSoon');
+  return t('claimFailedNextAttempt', { time: formatHoldDeadline(nextAttemptAt, { locale: getCurrentLocale() }) });
+}
+
+export interface DepositClaimFailureProps {
+  /** The `bridged-receive` row of the deposit. */
+  deposit: ITransaction;
+  /** The failed claim of the deposit's note (`useDepositClaimFailure`). */
+  failure: FailedNoteClaim;
+  /** The symbol of the token that the deposit minted on Miden. */
+  symbol: string;
+  className?: string;
+}
+
+/**
+ * A deposit whose bridge completed and whose note claim failed: the funds are on Miden and safe, but not in the
+ * balance yet. It shows the claim's own error as a failed transaction does, the time of the next unattended claim and
+ * a Retry. The deposit status screen, the deposit-address progress and the Activity detail page share it.
+ */
+export const DepositClaimFailure: React.FC<DepositClaimFailureProps> = ({ deposit, failure, symbol, className }) => {
+  const { t } = useTranslation();
+  const { isRetrying, refusal, retry } = useDepositClaimRetry(deposit);
+  const shownRefusal = refusal !== null && (refusal.claimId === '' || refusal.claimId === failure.claimId);
+  // The auto-consumers claim the note again only while auto-consume is on. With it off, only Retry claims the note,
+  // so the block gives no time of an automatic attempt.
+  const nextAttemptAt = isAutoConsumeEnabled() ? failure.nextAttemptAt : undefined;
+
+  return (
+    <div className={cn('flex w-full flex-col gap-3 text-left', className)} data-testid="deposit-claim-failure">
+      <Notice tone="warning" role="status" title={t('depositClaimFailedTitle')}>
+        {t('depositClaimFailedDescription', { symbol })}
+      </Notice>
+      <TransactionFailureCard
+        errorMessage={failure.error || t('transactionErrorDescription')}
+        rawErrorMessage={failure.rawError}
+        report={formatErrorReport({
+          context: 'Deposit claim',
+          error: failure.error,
+          rawError: failure.rawError,
+          rowId: failure.claimId,
+          noteIds: [failure.noteId],
+          failedAt: failure.failedAt,
+          nextAttemptAt
+        })}
+      />
+      {nextAttemptAt !== undefined && (
+        <p className="text-caption text-muted" data-testid="deposit-claim-next-attempt">
+          {nextAttemptText(nextAttemptAt, t)}
+        </p>
+      )}
+      {shownRefusal && (
+        <Notice
+          tone="negative"
+          role="alert"
+          title={refusal.title}
+          errorId={refusal.errorId}
+          errorDiagnostics={refusal.diagnostics}
+          data-testid="deposit-claim-retry-error"
+        >
+          {refusal.message}
+        </Notice>
+      )}
+      <Button
+        type="button"
+        variant={ButtonVariant.Secondary}
+        title={t('retry')}
+        isLoading={isRetrying}
+        disabled={isRetrying}
+        onClick={() => {
+          retry();
+        }}
+        className="max-w-none"
+        data-testid="deposit-claim-retry"
+      />
+    </div>
+  );
+};

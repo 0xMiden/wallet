@@ -1042,6 +1042,17 @@ describe('takeUsdcxBridgeInInfo', () => {
     });
   });
 
+  // The reconciler keeps a ready row open past its window while the claim of its note fails. A later claim must find it.
+  it('takes the mint of an attested deposit that is past its delivery window', async () => {
+    mockTransactions.push(
+      tracker({ id: 'kept-open', initiatedAt: -10 * 24 * 60 * 60 }, { phase: 'ready', readyAt: -9 * 24 * 60 * 60 })
+    );
+
+    await expect(takeUsdcxBridgeInInfo({ ...mint, amount: 5_000_000n })).resolves.toMatchObject({
+      bridgeReceiveTxId: 'kept-open'
+    });
+  });
+
   // A mint that arrives after its ready row timed out still lands it, after any live deposit of the same amount.
   describe('a deposit that timed out after Circle attested it', () => {
     const timedOut = (overrides: Record<string, unknown> = {}, extraInputs: Record<string, unknown> = {}) =>

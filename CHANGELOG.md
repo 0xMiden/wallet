@@ -2,6 +2,7 @@
 
 ## 1.19.6 (TBD)
 
+- [FIX][all] Show a failed automatic claim: a bridge-in whose note could not be claimed says that the bridge completed and the funds are not in the balance yet, the claim's error shows on the deposit, the Activity card and the swap page with a "Copy error details" action and the time of the next attempt, a note with a failed claim returns to Home's transfers card, and the first automatic retry waits 15 minutes.
 - [CHANGE][ci] Reduce E2E runner spend by gating PR iOS simulator runs to native/iOS changes, reusing recent exact-SHA green runs in Release E2E, sharing `ios-e2e-app-v3` simulator build caches across iOS workflows, and moving public-testnet Chrome suites onto `ubuntu-latest`.
 
 ## 1.19.5 (2026-12-15)

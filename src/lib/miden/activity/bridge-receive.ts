@@ -58,7 +58,8 @@ import {
   registerPendingBridgeIn,
   resolveBridgeInNoteId
 } from './bridge-in';
-import { withinDeliveryWindow } from './bridge-receive-window';
+import { getDepositClaimFailure } from './bridge-in-claim';
+import { isAttestedReady, withinDeliveryWindow } from './bridge-receive-window';
 import { IBridgedReceiveExtraInputs, ITransaction, IUsdcxCctpLeg } from '../db/types';
 import { updateBridgedReceivePhase } from '../transaction/complete';
 
@@ -685,6 +686,19 @@ async function reconcileUsdcxExecutorRow(
   else await updateBridgedReceivePhase(row.id, 'delivering', execution);
 }
 
+/**
+ * Whether the minted note of an attested deposit has a failed claim (`getDepositClaimFailure`). A read that fails
+ * gives false, so the row times out as before: a timed-out attested deposit still takes its note.
+ */
+async function hasFailedMintClaim(row: ITransaction): Promise<boolean> {
+  try {
+    return (await getDepositClaimFailure(row)) !== undefined;
+  } catch (error) {
+    console.warn('[bridge-receive] could not read the claim of a deposit note', row.id, error);
+    return false;
+  }
+}
+
 async function reconcileRow(
   row: ITransaction,
   cutoffSec: number,
@@ -732,6 +746,9 @@ async function reconcileRow(
     return;
   }
   if (!withinDeliveryWindow(row, inputs, cutoffSec)) {
+    // The note of an attested deposit is on Miden and only its claim failed, so the delivery did not time out. Only a
+    // row that `takeUsdcxBridgeInInfo` pairs at any age stays open, so a later claim always finds it.
+    if (isAttestedReady(inputs) && (await hasFailedMintClaim(row))) return;
     await updateBridgedReceivePhase(row.id, 'failed', {
       error: BRIDGE_DELIVERY_TIMED_OUT,
       failure: { step: 'delivery_timed_out' }

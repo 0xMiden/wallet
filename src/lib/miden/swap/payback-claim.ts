@@ -8,9 +8,20 @@ import { holdsNotes } from 'lib/miden/transaction/verdict-rules';
 /** Why a swap's payback claim keeps failing, as the swap row and its detail page name it. */
 export type PaybackClaimStuckReason = 'fee' | 'guardian' | 'network' | 'other';
 
-export type PaybackClaimState =
-  | { stuck: false }
-  | { stuck: true; failedClaimId: string; reason: PaybackClaimStuckReason };
+/** The failed payout claim of a stuck swap, as the swap's page shows it. */
+export interface PaybackClaimStuck {
+  failedClaimId: string;
+  reason: PaybackClaimStuckReason;
+  /** The claim's own reason and thrown error. */
+  error?: string;
+  rawError?: string;
+  /** When the claim failed, in seconds. */
+  failedAt?: number;
+  /** The notes that the claim names. */
+  noteIds?: string[];
+}
+
+export type PaybackClaimState = { stuck: false } | ({ stuck: true } & PaybackClaimStuck);
 
 /** What the account's other consumes say about one note: claimed by a Completed one, held by a live one, or neither. */
 export type NoteCoverage = (noteId: string) => 'claimed' | 'held' | 'open';
@@ -72,7 +83,16 @@ export function paybackClaimStateFrom(
     (newest, row) => (newest === undefined || row.initiatedAt > newest.initiatedAt ? row : newest),
     undefined
   );
-  return latest ? { stuck: true, failedClaimId: latest.id, reason: classifyPaybackClaimFailure(latest) } : NOT_STUCK;
+  if (latest === undefined) return NOT_STUCK;
+  return {
+    stuck: true,
+    failedClaimId: latest.id,
+    reason: classifyPaybackClaimFailure(latest),
+    error: latest.error,
+    rawError: latest.rawError,
+    failedAt: latest.completedAt ?? latest.initiatedAt,
+    noteIds: noteIdsOf(latest)
+  };
 }
 
 /**
@@ -133,8 +153,24 @@ export async function getPaybackClaimState(swap: ITransaction): Promise<PaybackC
   return (await getPaybackClaimStates([swap])).get(swap.id) ?? NOT_STUCK;
 }
 
-/** The history entry's field: the failed claim and its reason while stuck, else nothing. */
-export const stuckPaybackClaim = (
-  state: PaybackClaimState | undefined
-): { failedClaimId: string; reason: PaybackClaimStuckReason } | undefined =>
-  state?.stuck ? { failedClaimId: state.failedClaimId, reason: state.reason } : undefined;
+/** The history entry's field: the failed claim, its reason and its error while stuck, else nothing. */
+export const stuckPaybackClaim = (state: PaybackClaimState | undefined): PaybackClaimStuck | undefined => {
+  if (!state?.stuck) return undefined;
+  const { failedClaimId, reason, error, rawError, failedAt, noteIds } = state;
+  return { failedClaimId, reason, error, rawError, failedAt, noteIds };
+};
+
+const sameNoteIds = (a: readonly string[] | undefined, b: readonly string[] | undefined): boolean =>
+  (a ?? []).length === (b ?? []).length && (a ?? []).every((noteId, index) => noteId === b?.[index]);
+
+/** True when two stuck states show the same thing. A changed error, time or note list makes them different. */
+export const samePaybackClaimStuck = (a: PaybackClaimStuck | undefined, b: PaybackClaimStuck | undefined): boolean =>
+  a === b ||
+  (a !== undefined &&
+    b !== undefined &&
+    a.failedClaimId === b.failedClaimId &&
+    a.reason === b.reason &&
+    a.error === b.error &&
+    a.rawError === b.rawError &&
+    a.failedAt === b.failedAt &&
+    sameNoteIds(a.noteIds, b.noteIds));

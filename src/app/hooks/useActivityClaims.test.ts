@@ -11,6 +11,7 @@ import { claimFeeShortfalls } from 'lib/miden/fees/spendable';
 import type { TokenBalanceData } from 'lib/miden/front/balance';
 import type { ClaimableNoteWithMetadata } from 'lib/miden/front/claimable-notes';
 import { ClaimFeeRefusedError } from 'lib/miden/transaction/claim-fee';
+import type { FailedNoteClaim } from 'lib/miden/transaction/failed-claims';
 import { GuardianHoldRetryError } from 'lib/miden/transaction/retry-refusal';
 import { GUARDIAN_PENDING_HOLD_SEC } from 'lib/miden/transaction/verdict-rules';
 import { isExtension } from 'lib/platform';
@@ -122,8 +123,9 @@ jest.mock('app/pages/Receive/AddressTab', () => ({
   ReceiveBridgeTile: () => null
 }));
 jest.mock('lib/woozie', () => ({ useLocation: () => ({ pathname: '/receive' }), navigate: jest.fn() }));
+const mockAccount: { publicKey: string; requiresHotKeyRotation?: boolean } = { publicKey: 'account' };
 const mockClaim = {
-  account: { publicKey: 'account' },
+  account: mockAccount,
   safeClaimableNotes: [note],
   isFetchingNotes: false,
   isDelegatedProvingEnabled: false,
@@ -212,7 +214,20 @@ jest.mock('lib/miden/front', () => ({
   useAllTokensBaseMetadata: () => ({}),
   useAllBalances: () => mockBalances
 }));
-jest.mock('app/hooks/useVerificationBaseFee', () => ({ __esModule: true, default: () => mockBaseFee }));
+jest.mock('app/hooks/useVerificationBaseFee', () => ({
+  __esModule: true,
+  default: () => mockBaseFee,
+  useClaimFloorBaseFee: () => mockFloorFee
+}));
+// The failed claims of the listed notes, as the queue's rows record them. Its own tests read real Dexie.
+let mockFailedClaims: ReadonlyMap<string, FailedNoteClaim> = new Map();
+let mockFloorFee: number | null = null;
+let mockAutoConsume = true;
+jest.mock('lib/miden/front/useFailedNoteClaims', () => ({ useFailedNoteClaims: () => mockFailedClaims }));
+jest.mock('lib/settings/helpers', () => ({
+  ...jest.requireActual('lib/settings/helpers'),
+  isAutoConsumeEnabled: () => mockAutoConsume
+}));
 // The real rule runs; the spy counts how often the hook asks it.
 jest.mock('lib/miden/fees/spendable', () => {
   const actual = jest.requireActual<typeof import('lib/miden/fees/spendable')>('lib/miden/fees/spendable');
@@ -310,6 +325,9 @@ beforeEach(() => {
   mockClaim.retriableTxIds = new Map();
   mockQueue.mockResolvedValue('tx-one');
   mockQueueMany.mockResolvedValue('tx-batch');
+  mockFailedClaims = new Map();
+  mockFloorFee = null;
+  mockAutoConsume = true;
 });
 
 function RealCommandReceive() {
@@ -2992,5 +3010,117 @@ describe('Guardian wait on Activity claims (#1666)', () => {
     expect(mockRequeue).not.toHaveBeenCalled();
     expect(container.textContent).toContain('guardianBusyStep');
     expect(screen.getByText('guardianBusyStep')).toBeVisible();
+  });
+});
+
+describe('the failed claim of a note', () => {
+  const nativeNote: ClaimableNoteWithMetadata = {
+    ...note,
+    id: 'native-note',
+    faucetId: 'faucet-native',
+    standardPayment: true
+  };
+  const failure = (noteId: string): FailedNoteClaim => ({
+    noteId,
+    claimId: 'tx-old',
+    error: 'Note is not consumable',
+    rawError: 'raw: note is not consumable',
+    failedAt: 1_000,
+    failureCount: 2,
+    nextAttemptAt: 2_800,
+    entryPoint: 'auto_consume'
+  });
+  const failNote = (target: ClaimableNoteWithMetadata) => {
+    mockClaim.safeClaimableNotes = [target];
+    mockClaim.retriableNoteIds = new Set([target.id]);
+    mockClaim.retriableTxIds = new Map([[target.id, 'tx-old']]);
+    mockFailedClaims = new Map([[target.id, failure(target.id)]]);
+  };
+  const failedItem = (target: ClaimableNoteWithMetadata) => {
+    failNote(target);
+    return renderHook(() => useActivityClaims());
+  };
+
+  it('is attached to the failed item of its note', () => {
+    const { result } = failedItem(note);
+
+    expect(result.current.items[0]).toMatchObject({ status: 'failed', txId: 'tx-old', claimFailure: failure(note.id) });
+  });
+
+  it('is not attached to an item that is not failed', () => {
+    mockFailedClaims = new Map([[note.id, failure(note.id)]]);
+    const { result } = renderHook(() => useActivityClaims());
+
+    expect(result.current.items[0]).toMatchObject({ status: 'pending' });
+    expect(result.current.items[0]?.claimFailure).toBeUndefined();
+  });
+
+  it('is not attached to a claim that the queue refused before it wrote a row', async () => {
+    mockFailedClaims = new Map([[note.id, failure(note.id)]]);
+    mockQueue.mockRejectedValue(new Error('queue write failed'));
+    const error = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const { result } = renderHook(() => useActivityClaims());
+
+    await act(async () => {
+      await result.current.accept(note);
+    });
+
+    expect(result.current.items[0]).toMatchObject({ status: 'failed' });
+    expect(result.current.items[0]?.claimFailure).toBeUndefined();
+    error.mockRestore();
+  });
+
+  it('promises an automatic attempt for a native note that auto-consume claims', () => {
+    mockFloorFee = 10;
+    const { result } = failedItem(nativeNote);
+
+    expect(result.current.items[0]).toMatchObject({ status: 'failed', unattendedRetry: true });
+  });
+
+  it.each([
+    ['a token that is not native', () => note],
+    ['a native note that is not a standard payment', () => ({ ...nativeNote, standardPayment: false })],
+    ['a payback of a swap that another device placed', () => ({ ...nativeNote, peerSwapPayback: true })]
+  ])('promises no automatic attempt for %s', (_label, target) => {
+    mockFloorFee = 10;
+    const { result } = failedItem(target());
+
+    expect(result.current.items[0]?.claimFailure).toBeDefined();
+    expect(result.current.items[0]?.unattendedRetry).toBe(false);
+  });
+
+  it('promises no automatic attempt while auto-consume is off', () => {
+    mockFloorFee = 10;
+    mockAutoConsume = false;
+    const { result } = failedItem(nativeNote);
+
+    expect(result.current.items[0]?.unattendedRetry).toBe(false);
+  });
+
+  it('promises no automatic attempt while the claim floor is unknown', () => {
+    mockFloorFee = null;
+    const { result } = failedItem(nativeNote);
+
+    expect(result.current.items[0]?.unattendedRetry).toBe(false);
+  });
+
+  it('promises no automatic attempt for an account whose hot-key rotation is pending', () => {
+    mockFloorFee = 10;
+    mockClaim.account = { publicKey: 'account', requiresHotKeyRotation: true };
+    const { result } = failedItem(nativeNote);
+
+    expect(result.current.items[0]?.unattendedRetry).toBe(false);
+  });
+
+  it("shows the row's reason, its details and the next attempt on the card", () => {
+    mockFloorFee = 10;
+    failNote(nativeNote);
+    render(React.createElement(ClaimCards));
+
+    fireEvent.click(screen.getByRole('button', { expanded: false }));
+
+    expect(screen.getByTestId('pending-activity-hint')).toHaveTextContent('Note is not consumable');
+    expect(screen.getByTestId('pending-activity-hint')).toHaveTextContent('claimFailedNextAttemptSoon');
+    expect(screen.getByTestId('pending-activity-error-details')).toBeInTheDocument();
   });
 });

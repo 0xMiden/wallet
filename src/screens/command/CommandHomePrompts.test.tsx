@@ -8,8 +8,9 @@ const mockRawNotes = [{ id: 'unfiltered-note' }];
 const mockManualNotes = [{ id: 'manual-note' }];
 const mockBalances = [{ tokenId: 'known-token' }];
 const mockPrices = { knownToken: { price: 5 } };
+const mockFailedClaimNoteIds: ReadonlySet<string> = new Set(['failed-note']);
 const mockExcludeAutoManagedNotes = jest.fn(
-  (_notes: unknown, _fee: string, _enabled: boolean, _floor: number) => mockManualNotes
+  (_notes: unknown, _fee: string, _enabled: boolean, _floor: number, _failed: ReadonlySet<string>) => mockManualNotes
 );
 let mockCached = false;
 
@@ -55,7 +56,9 @@ jest.mock('lib/miden/front/claimable-notes', () => ({
   useClaimableNotes: () => ({ data: mockRawNotes, isFallback: mockCached })
 }));
 jest.mock('lib/miden/front/auto-managed-notes', () => ({
-  excludeAutoManagedNotes: (...args: [unknown, string, boolean, number]) => mockExcludeAutoManagedNotes(...args)
+  excludeAutoManagedNotes: (...args: [unknown, string, boolean, number, ReadonlySet<string>]) =>
+    mockExcludeAutoManagedNotes(...args),
+  useFailedClaimNoteIds: () => mockFailedClaimNoteIds
 }));
 jest.mock('lib/settings/helpers', () => ({ isAutoConsumeEnabled: () => true }));
 jest.mock('lib/store', () => ({
@@ -77,7 +80,13 @@ it('hands the existing notice controller current account, balances, prices and d
   expect(prompts).toHaveAttribute('data-funding', 'unfiltered');
   expect(prompts).toHaveAttribute('data-prices', 'current');
   expect(prompts).toHaveAttribute('data-require-readable-hidden-notes', 'true');
-  expect(mockExcludeAutoManagedNotes).toHaveBeenCalledWith(mockRawNotes, 'native-fee-token', true, 5);
+  expect(mockExcludeAutoManagedNotes).toHaveBeenCalledWith(
+    mockRawNotes,
+    'native-fee-token',
+    true,
+    5,
+    mockFailedClaimNoteIds
+  );
   mockCached = true;
   view.rerender(<CommandHomePrompts />);
   expect(prompts).toHaveAttribute('data-funding', 'unloaded');

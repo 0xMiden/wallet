@@ -20,7 +20,7 @@ import {
 } from 'lib/remote-config/values';
 import { DEFAULT_CHAIN_ID } from 'lib/walletconnect/config';
 
-import { withinDeliveryWindow } from './bridge-receive-window';
+import { isAttestedReady, withinDeliveryWindow } from './bridge-receive-window';
 import { compareAccountIds } from './utils';
 import {
   IBridgeInInfo,
@@ -514,7 +514,7 @@ export async function takeAgglayerBridgeInInfo(args: {
 }
 
 /** A tracker the reconciler timed out after Circle attested its deposit, so its mint can still come. */
-function isAttestedTimeout(inputs: IBridgedReceiveExtraInputs): boolean {
+export function isAttestedTimeout(inputs: IBridgedReceiveExtraInputs): boolean {
   return inputs.phase === 'failed' && inputs.readyAt !== undefined && inputs.error === BRIDGE_DELIVERY_TIMED_OUT;
 }
 
@@ -525,9 +525,11 @@ function isAttestedTimeout(inputs: IBridgedReceiveExtraInputs): boolean {
  * of the same account and the same amount, which xReserve mints 1:1. The rows are read
  * first, so a consume with no open USDCx deposit never waits for the native asset id.
  * An open row is one the reconciler still tracks, which a deposit attested or executed
- * after its first week still is. A row that timed out after Circle attested it still takes
- * a late mint, at any age, but only after every open row: its deposit was proven, so its
- * mint can still come.
+ * after its first week still is. A `ready` row with its attestation time on record takes
+ * its mint at any age (`isAttestedReady`): the reconciler keeps it open past its window
+ * while the claim of its note fails. A row that
+ * timed out after Circle attested it still takes a late mint, at any age, but only after
+ * every open row: its deposit was proven, so its mint can still come.
  */
 export async function takeUsdcxBridgeInInfo(args: {
   accountId: string;
@@ -545,7 +547,10 @@ export async function takeUsdcxBridgeInInfo(args: {
       if (tx.restoredFromBackup) return false;
       const inputs: IBridgedReceiveExtraInputs | undefined = tx.extraInputs;
       if (inputs?.provider !== 'usdcx' || inputs.evmTxHash === undefined || tx.amount !== args.amount) return false;
-      if (isAttestedTimeout(inputs)) return true;
+      // A deposit with a recorded attestation takes its mint at any age. The reconciler keeps such a `ready` row open
+      // past its window while the claim of its note fails (`hasFailedMintClaim`), so a claim that succeeds later must
+      // still find the row.
+      if (isAttestedTimeout(inputs) || isAttestedReady(inputs)) return true;
       return inputs.phase !== 'received' && inputs.phase !== 'failed' && withinDeliveryWindow(tx, inputs, cutoffSec);
     })
     .toArray();
