@@ -594,4 +594,22 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
     });
     expect(typeof txHash).toBe('string');
   });
+
+  it('preserves active oneshot mode and chainId across repeated eth_requestAccounts reconnects', async () => {
+    const activeOneshot = makeBurner({ mode: 'oneshot', chainId: 42161 });
+    let capturedModeArg: string | undefined;
+    const h = harness({
+      getOrCreateBurner: async (_pk, _origin, _chainId, mode) => {
+        capturedModeArg = mode;
+        return activeOneshot;
+      }
+    });
+
+    const accounts = await h.provider.request<string[]>({ method: 'eth_requestAccounts' });
+    expect(accounts).toEqual([activeOneshot.address]);
+    expect(capturedModeArg).toBe('sticky');
+    expect(h.provider.getConnectedBurner()?.mode).toBe('oneshot');
+    expect(h.provider.getConnectedBurner()?.chainId).toBe(42161);
+    expect(await h.provider.request<string>({ method: 'eth_chainId' })).toBe('0xa4b1');
+  });
 });

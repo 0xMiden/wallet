@@ -322,8 +322,9 @@ describe('Vault Burner Shield & Gated Transit Ring', () => {
     expect(highEpochPreview).toHaveLength(1);
     expect(highEpochPreview[0]).toMatchObject({ siteIndex: 3, epoch: 15 });
 
-    const created = await vault.getOrCreateShieldBurner(TEST_ACC_PUB, 'https://app.uniswap.org', 8453, 'sticky');
-    const reconnected = await vault.getOrCreateShieldBurner(TEST_ACC_PUB, 'https://app.uniswap.org', 42161, 'oneshot');
+    // Calling getOrCreateShieldBurner on an active burner preserves its existing mode and chainId (eth_requestAccounts reconnects must not silently downgrade One-Shot to Sticky).
+    const created = await vault.getOrCreateShieldBurner(TEST_ACC_PUB, 'https://app.uniswap.org', 42161, 'oneshot');
+    const reconnected = await vault.getOrCreateShieldBurner(TEST_ACC_PUB, 'https://app.uniswap.org', 8453, 'sticky');
     expect(reconnected.address).toBe(created.address);
     expect(reconnected.chainId).toBe(42161);
     expect(reconnected.mode).toBe('oneshot');

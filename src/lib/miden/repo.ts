@@ -131,7 +131,7 @@ export const CLAIM_PACKETS_V4_STORE = 'packId,role,senderAccountId,createdAt,rec
 export const REWARDS_RECEIPTS_V4_STORE =
   'id,seasonId,accountId,vertical,settledAt,[seasonId+vertical],[seasonId+utcDay]';
 export const SHIELD_BURNERS_V5_2_STORE =
-  'origin,accountPublicKey,[accountPublicKey+siteIndex],address,retiredAt,lastActiveAt';
+  '[accountPublicKey+origin],origin,accountPublicKey,[accountPublicKey+siteIndex],address,retiredAt,lastActiveAt';
 export const SHIELD_RELAY_JOBS_V5_2_STORE =
   'jobId,chainId,burnerAddress,*sentHashes,finalTxHash,batchId,status,updatedAt';
 
@@ -1061,7 +1061,7 @@ export const perpsTransfers = db.table<IPerpsTransfer, string>(Table.PerpsTransf
 export const predictionsTransfers = db.table<IPredictionsTransfer, string>(Table.PredictionsTransfers);
 export const claimPackets = db.table<IClaimPacketRecord, string>(Table.ClaimPackets);
 export const rewardsReceipts = db.table<IRewardsReceipt, string>(Table.RewardsReceipts);
-export const shieldBurners = db.table<IShieldBurner, string>(Table.ShieldBurners);
+export const shieldBurners = db.table<IShieldBurner, [string, string]>(Table.ShieldBurners);
 export const shieldRelayJobs = db.table<IShieldRelayJob, string>(Table.ShieldRelayJobs);
 
 /**

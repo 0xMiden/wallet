@@ -261,4 +261,22 @@ describe('SidePanelShieldBar', () => {
     rerender(<SidePanelShieldBar />);
     expect(screen.queryByTestId('shield-fund-drawer')).not.toBeInTheDocument();
   });
+
+  it('returns null on non-web tabs with no active burner or confirm to avoid shifting Home', () => {
+    (useShieldTabState as jest.Mock).mockReturnValue({
+      isReady: true,
+      accountPublicKey: 'pk-1',
+      state: {
+        tabId: 12,
+        origin: 'chrome://newtab',
+        zone: 'private',
+        chainId: 8453,
+        burner: null,
+        pendingConfirm: null
+      },
+      actions
+    });
+    const { container } = render(<SidePanelShieldBar />);
+    expect(container.firstChild).toBeNull();
+  });
 });

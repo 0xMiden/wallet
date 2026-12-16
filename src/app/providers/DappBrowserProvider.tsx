@@ -545,7 +545,13 @@ export const DappBrowserProvider: FC<PropsWithChildren> = ({ children }) => {
   useEffect(() => {
     let cancelled = false;
     const sender = async (origin: string, envelope: ShieldPushEventEnvelope) => {
-      const code = `(function () { if (location.origin !== ${JSON.stringify(origin)}) return; if (typeof window.__breadShieldDispatchEvent === 'function') window.__breadShieldDispatchEvent(${JSON.stringify(envelope.event)}, ${JSON.stringify(envelope.args)}); })();`;
+      const payloadBytes = new TextEncoder().encode(
+        JSON.stringify({ origin, event: envelope.event, args: envelope.args })
+      );
+      let binary = '';
+      for (const byte of payloadBytes) binary += String.fromCharCode(byte);
+      const payloadB64 = btoa(binary);
+      const code = `(function () { try { var p = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob('${payloadB64}'), function (c) { return c.charCodeAt(0); }))); if (location.origin !== p.origin) return; if (typeof window.__breadShieldDispatchEvent === 'function') window.__breadShieldDispatchEvent(p.event, p.args); } catch (e) {} })();`;
       await Promise.all(
         sessionStatesRef.current
           .filter(s => s.instance && s.origin === origin && s.status !== 'closing')

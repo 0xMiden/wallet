@@ -1297,7 +1297,7 @@ describe('portfolio observation migration', () => {
       await upgraded.open();
       expect(upgraded.verno).toBe(5.2);
       const shieldBurnerSchema = upgraded.table(Table.ShieldBurners).schema;
-      expect(shieldBurnerSchema.primKey.keyPath).toBe('origin');
+      expect(shieldBurnerSchema.primKey.keyPath).toEqual(['accountPublicKey', 'origin']);
       const shieldJobSchema = upgraded.table(Table.ShieldRelayJobs).schema;
       expect(shieldJobSchema.primKey.keyPath).toBe('jobId');
       const rewardsSchema = upgraded.table(Table.RewardsReceipts).schema;
@@ -1364,7 +1364,7 @@ describe('spending limits schema', () => {
     expect(schema.indexes.map(index => index.name)).toEqual(expect.arrayContaining(['revision']));
   });
 
-  it('keeps local-only Shield tables out of exports and clears them on import', async () => {
+  it('keeps local-only Shield tables out of exports, scopes burners by [accountPublicKey+origin], and clears them on import', async () => {
     await db.table(Table.ShieldBurners).put({
       origin: 'https://app.uniswap.org',
       accountPublicKey: 'acc-1',
@@ -1379,6 +1379,21 @@ describe('spending limits schema', () => {
       createdAt: 1,
       lastActiveAt: 1
     });
+    await db.table(Table.ShieldBurners).put({
+      origin: 'https://app.uniswap.org',
+      accountPublicKey: 'acc-2',
+      siteIndex: 0,
+      epoch: 0,
+      retry: 0,
+      address: '0x2222222222222222222222222222222222222222',
+      mode: 'oneshot',
+      chainId: 42161,
+      dirtyApprovals: false,
+      activeApprovals: [],
+      createdAt: 2,
+      lastActiveAt: 2
+    });
+    await expect(db.table(Table.ShieldBurners).count()).resolves.toBe(2);
     await db.table(Table.ShieldRelayJobs).put({
       jobId: `0x${'ab'.repeat(32)}`,
       chainId: 8453,

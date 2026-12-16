@@ -691,4 +691,26 @@ describe('ShieldBackRouter', () => {
       (globalThis as any).fetch = origFetch;
     }
   });
+
+  it('explicitly updates active burner mode and chainId when connectTabFromPanel specifies a different selection', async () => {
+    let stored = makeBurner({ mode: 'sticky', chainId: 8453 });
+    const updateBurner = jest.fn(async (_pk, _origin, patch) => {
+      stored = { ...stored, ...patch };
+      return stored;
+    });
+    const router = new ShieldBackRouter({
+      isUnlocked: () => true,
+      getActiveAccountPublicKey: () => 'pk-1',
+      getOrCreateBurner: async () => stored,
+      updateBurner
+    });
+
+    const snap = await router.connectTabFromPanel('pk-1', 'https://app.uniswap.org', 42161, 'oneshot');
+    expect(updateBurner).toHaveBeenCalledWith('pk-1', 'https://app.uniswap.org', {
+      mode: 'oneshot',
+      chainId: 42161
+    });
+    expect(snap.chainId).toBe(42161);
+    expect(snap.burner).toMatchObject({ mode: 'oneshot', chainId: 42161 });
+  });
 });

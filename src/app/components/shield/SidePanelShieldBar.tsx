@@ -129,7 +129,13 @@ export const SidePanelShieldBar: React.FC = () => {
 
   const primaryIdleAlert = idleAlerts[0] ?? null;
 
-  if (!isReady || location?.pathname === '/settings/burner-shields') return null;
+  if (
+    !isReady ||
+    location?.pathname === '/settings/burner-shields' ||
+    (!webOrigin && !isPublic && !state.pendingConfirm && !idleSweepBurner && !primaryIdleAlert)
+  ) {
+    return null;
+  }
 
   const handleConnect = async () => {
     if (!webOrigin) return;

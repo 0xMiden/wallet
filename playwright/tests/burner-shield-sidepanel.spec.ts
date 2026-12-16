@@ -89,6 +89,11 @@ const BRIDGE_DOC = {
   }
 };
 
+function hasHostSuffix(hostname: string, suffix: string): boolean {
+  const lower = hostname.toLowerCase();
+  return lower === suffix || lower.endsWith(`.${suffix}`);
+}
+
 function decodeMulticallAddress(callData: Hex): { fn: 'getEthBalance' | 'balanceOf' | 'other'; addr: string } {
   const selector = callData.slice(0, 10).toLowerCase();
   if (selector === '0x4d2301cc') {
@@ -258,15 +263,17 @@ test.describe('Browser Burner Shield Side Panel E2E', () => {
 
     await extensionContext.route(
       url =>
-        url.hostname.includes('walletconnect.org') ||
-        url.hostname.includes('base.org') ||
-        url.hostname.includes('arbitrum.io') ||
-        url.hostname.includes('llamarpc') ||
-        url.hostname.includes('merkle.io'),
+        hasHostSuffix(url.hostname, 'walletconnect.org') ||
+        hasHostSuffix(url.hostname, 'base.org') ||
+        hasHostSuffix(url.hostname, 'arbitrum.io') ||
+        hasHostSuffix(url.hostname, 'llamarpc.com') ||
+        hasHostSuffix(url.hostname, 'merkle.io'),
       async route => {
         const post = route.request().postDataJSON?.() || {};
-        const reqUrl = route.request().url();
-        const isBaseChain = reqUrl.includes('eip155:8453') || reqUrl.includes('base.org');
+        const parsedReqUrl = new URL(route.request().url());
+        const isBaseChain =
+          parsedReqUrl.searchParams.get('chainId') === 'eip155:8453' ||
+          hasHostSuffix(parsedReqUrl.hostname, 'base.org');
         let result = '0x0';
         const callTarget = String(post.params?.[0]?.to ?? '').toLowerCase();
         const callData = post.params?.[0]?.data;
@@ -356,7 +363,6 @@ test.describe('Browser Burner Shield Side Panel E2E', () => {
     }, sidePanelUrl);
     const sidePanelPage: Page = await sidePanelPopupPromise;
     await sidePanelPage.waitForLoadState('domcontentloaded');
-    await sidePanelPage.getByTestId('sidepanel-shield-bar').waitFor({ state: 'visible', timeout: 30_000 });
     await setupPage.close();
 
     // Serve interactive HTTPS Ethereum EIP-6963 dApp fixture.
@@ -382,6 +388,7 @@ test.describe('Browser Burner Shield Side Panel E2E', () => {
       await expect(dappPage.locator('#provider-name')).toHaveText('Bread (Burner Shield)');
 
       const bar = sidePanelPage.getByTestId('sidepanel-shield-bar');
+      await bar.waitFor({ state: 'visible', timeout: 30_000 });
       await expect(bar).toHaveAttribute('data-zone', 'private', { timeout: 15_000 });
       await expect(sidePanelPage.getByTestId('shield-active-host')).toHaveText('shield-dapp-fixture.invalid');
       await recorder.capture('Private Zone & EIP-6963 discovery', 2.4);

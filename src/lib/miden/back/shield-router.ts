@@ -636,7 +636,13 @@ export class ShieldBackRouter {
       throw new ShieldProviderRpcError(4902, `Unsupported Shield chain ${chainId}`);
     }
     const provider = this.providerFor(accountPublicKey, origin);
-    const createdBurner = await this.deps().getOrCreateBurner(accountPublicKey, origin, chainId, mode);
+    let createdBurner = await this.deps().getOrCreateBurner(accountPublicKey, origin, chainId, mode);
+    if (createdBurner.mode !== mode || createdBurner.chainId !== chainId) {
+      createdBurner = await this.deps().updateBurner(accountPublicKey, origin, {
+        ...(createdBurner.mode !== mode ? { mode } : {}),
+        ...(createdBurner.chainId !== chainId ? { chainId } : {})
+      });
+    }
     provider.hydrateConnectedBurner(createdBurner);
     await provider.request({ method: 'eth_requestAccounts' });
     if (provider.getChainId() !== chainId) {

@@ -4183,7 +4183,7 @@ export class Vault {
         const existing = state.sites[origin];
         const now = Date.now();
         if (existing && existing.retiredAt === undefined) {
-          const updated: StoredShieldSiteState = { ...existing, mode, chainId, lastActiveAt: now };
+          const updated: StoredShieldSiteState = { ...existing, lastActiveAt: now };
           state.sites[origin] = updated;
           await encryptAndSaveMany([[shieldSitesStrgKey(normKey), state]], this.vaultKey);
           const pub = this.toPublicShieldBurner(accountPublicKey, updated);

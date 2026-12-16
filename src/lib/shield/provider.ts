@@ -479,11 +479,17 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
 
   async function ensureConnected(mode?: ShieldBurnerMode): Promise<IShieldBurner> {
     const burner = await deps.getOrCreateBurner(deps.accountPublicKey, deps.origin, currentChainId, mode);
+    const chainChanged = burner.chainId !== currentChainId;
+    if (chainChanged) {
+      currentChainId = burner.chainId;
+    }
     const changed = connectedBurner === null || !sameHex(connectedBurner.address, burner.address);
     connectedBurner = burner;
     if (changed) {
       emit('connect', { chainId: toHex(currentChainId) });
       emit('accountsChanged', [burner.address]);
+    } else if (chainChanged) {
+      emit('chainChanged', toHex(currentChainId));
     }
     return burner;
   }

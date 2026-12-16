@@ -77,7 +77,7 @@ describe('parseTraceSimulation', () => {
           data: uintWord(1n)
         },
         {
-          address: SPENDER,
+          address: '0x000000000022d473030f116ddee9f6b43ac78ba3',
           topics: [permit2Topic, topicAddress(BURNER), topicAddress(USDC), topicAddress(TARGET)],
           data: encodeAbiParameters(parseAbiParameters('uint160, uint48'), [(1n << 160n) - 1n, 1_900_000_000])
         },
@@ -147,6 +147,29 @@ describe('parseTraceSimulation', () => {
       approvalChanges: [],
       revertReason: 'ERC20: transfer amount exceeds balance'
     });
+  });
+
+  it('records Permit2 approvals only from the canonical Permit2 contract', () => {
+    const CANONICAL_PERMIT2 = '0x000000000022d473030f116ddee9f6b43ac78ba3';
+    const SPOOF_CONTRACT = '0x9999999999999999999999999999999999999999';
+    const PERMIT2_TOPIC = '0xda9fa7c1b00402c17d0161b249b1ab8bbec047c5a52207b9c112deffd817036b';
+    const OWNER_WORD = `0x${'0'.repeat(24)}${BURNER.slice(2)}`;
+    const TOKEN_WORD = `0x${'0'.repeat(24)}${USDC.slice(2)}`;
+    const SPENDER_WORD = `0x${'0'.repeat(24)}${SPENDER.slice(2)}`;
+    const dataWord = `0x${(5_000_000n).toString(16).padStart(64, '0')}${'0'.repeat(64)}`;
+
+    const res = parseTraceSimulation(BURNER, {
+      type: 'CALL',
+      gasUsed: '0x1000',
+      logs: [
+        { address: SPOOF_CONTRACT, topics: [PERMIT2_TOPIC, OWNER_WORD, TOKEN_WORD, SPENDER_WORD], data: dataWord },
+        { address: CANONICAL_PERMIT2, topics: [PERMIT2_TOPIC, OWNER_WORD, TOKEN_WORD, SPENDER_WORD], data: dataWord }
+      ]
+    });
+
+    expect(res?.approvalChanges).toEqual([
+      { token: USDC.toLowerCase(), spender: SPENDER.toLowerCase(), amount: '5000000', unlimited: false, standard: 'permit2' }
+    ]);
   });
 });
 
