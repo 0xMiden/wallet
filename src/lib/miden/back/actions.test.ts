@@ -54,6 +54,7 @@ import {
   provideRecoverySeed,
   registerNewWallet,
   registerPerpsLockListener,
+  registerShieldResetListener,
   registerWalletFromHotKey,
   removeSeedPhrase,
   registerImportedWallet,
@@ -719,6 +720,22 @@ describe('actions', () => {
       await lock();
 
       expect(mockLocked).toHaveBeenCalled();
+    });
+
+    it('invokes shield reset listener only after locked updates store state', async () => {
+      const order: string[] = [];
+      mockLocked.mockImplementationOnce(() => {
+        order.push('locked');
+      });
+      const unsub = registerShieldResetListener(() => {
+        order.push('shieldReset');
+      });
+      try {
+        await lock();
+        expect(order).toEqual(['locked', 'shieldReset']);
+      } finally {
+        unsub();
+      }
     });
 
     // The backup's storage key and AES key live for one unlock only.
@@ -1966,6 +1983,23 @@ describe('actions', () => {
 
       expect(mockVault.setCurrentAccount).toHaveBeenCalledWith('pk1');
       expect(mockCurrentAccountUpdated).toHaveBeenCalledWith(newAccount);
+    });
+
+    it('invokes shield reset listener only after currentAccountUpdated updates store state', async () => {
+      const order: string[] = [];
+      mockCurrentAccountUpdated.mockImplementationOnce(() => {
+        order.push('currentAccountUpdated');
+      });
+      const unsub = registerShieldResetListener(() => {
+        order.push('shieldReset');
+      });
+      try {
+        mockVault.setCurrentAccount.mockResolvedValueOnce({ publicKey: 'pk2', name: 'Account 2' });
+        await updateCurrentAccount('pk2');
+        expect(order).toEqual(['currentAccountUpdated', 'shieldReset']);
+      } finally {
+        unsub();
+      }
     });
   });
 

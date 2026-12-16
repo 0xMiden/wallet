@@ -708,9 +708,9 @@ export async function lockForResetInTurn() {
     // Synchronous fire-and-forget Perps & Alerts teardown; never await inside WASM lock.
     onPerpsLock();
     onAlertsLock();
-    onShieldReset();
     clearEphemeralClaimSecrets();
     locked();
+    onShieldReset();
     // Only the vault being locked gives up its insert-key sink; one an unlock in
     // flight just installed stays (#878).
     vault?.retire();
@@ -839,8 +839,8 @@ export async function platformUnlock(
 export function updateCurrentAccount(accPublicKey: string) {
   return withUnlocked(async ({ vault }) => {
     const currentAccount = await vault.setCurrentAccount(accPublicKey);
-    onShieldReset();
     currentAccountUpdated(currentAccount);
+    onShieldReset();
   });
 }
 

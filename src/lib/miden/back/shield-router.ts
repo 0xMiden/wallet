@@ -242,6 +242,9 @@ export class ShieldBackRouter {
   private readonly pendingConfirms = new Map<string, PendingConfirmEntry>();
   private readonly connectedOrigins = new Set<string>();
   private sessionHydrated = false;
+  private sessionHydrationPromise: Promise<void> | null = null;
+  private sessionHydrationEpoch = 0;
+  private pendingOriginDeltas: Array<{ type: 'reset' } | { type: 'delete'; key: string }> = [];
 
   constructor(private readonly depsOverride?: Partial<ShieldRouterDeps>) {}
 
@@ -262,24 +265,59 @@ export class ShieldBackRouter {
     return sessionId && sessionId.length > 0 ? sessionId : '__default__';
   }
 
+  ensureSessionHydrated(): Promise<void> {
+    return this.loadConnectedOrigins();
+  }
+
   private async loadConnectedOrigins(): Promise<void> {
     if (this.sessionHydrated) return;
-    this.sessionHydrated = true;
-    try {
-      const sess = (
-        browser as unknown as { storage?: { session?: { get(k: string): Promise<Record<string, unknown>> } } }
-      )?.storage?.session;
-      if (!sess || typeof sess.get !== 'function') return;
-      const stored = await sess.get(SESSION_CONNECTED_KEY);
-      const list = stored?.[SESSION_CONNECTED_KEY];
-      if (Array.isArray(list)) {
-        for (const item of list) {
-          if (typeof item === 'string') this.connectedOrigins.add(item);
+    if (this.sessionHydrationPromise) {
+      await this.sessionHydrationPromise;
+      return;
+    }
+    const epoch = ++this.sessionHydrationEpoch;
+    const run = (async () => {
+      let loaded: string[] = [];
+      try {
+        const sess = (
+          browser as unknown as { storage?: { session?: { get(k: string): Promise<Record<string, unknown>> } } }
+        )?.storage?.session;
+        if (sess && typeof sess.get === 'function') {
+          const stored = await sess.get(SESSION_CONNECTED_KEY);
+          const list = stored?.[SESSION_CONNECTED_KEY];
+          if (Array.isArray(list)) {
+            loaded = list.filter((item): item is string => typeof item === 'string');
+          }
+        }
+      } catch {
+        // Optional in mobile/test runtimes.
+      }
+
+      if (this.sessionHydrationEpoch !== epoch) {
+        return;
+      }
+
+      this.connectedOrigins.clear();
+      for (const item of loaded) {
+        this.connectedOrigins.add(item);
+      }
+      const hadDeltas = this.pendingOriginDeltas.length > 0;
+      for (const delta of this.pendingOriginDeltas) {
+        if (delta.type === 'reset') {
+          this.connectedOrigins.clear();
+        } else if (delta.type === 'delete') {
+          this.connectedOrigins.delete(delta.key);
         }
       }
-    } catch {
-      // Optional in mobile/test runtimes.
-    }
+      this.pendingOriginDeltas = [];
+      this.sessionHydrated = true;
+      this.sessionHydrationPromise = null;
+      if (hadDeltas) {
+        this.persistConnectedOrigins();
+      }
+    })();
+    this.sessionHydrationPromise = run;
+    await run;
   }
 
   private persistConnectedOrigins(): void {
@@ -301,15 +339,18 @@ export class ShieldBackRouter {
     this.persistConnectedOrigins();
   }
 
-  private unmarkOriginConnected(accountPublicKey: string | null, origin: string): void {
-    if (accountPublicKey) {
-      this.connectedOrigins.delete(`${accountPublicKey}::${origin}`);
-    } else {
-      for (const k of Array.from(this.connectedOrigins)) {
-        if (k.endsWith(`::${origin}`)) this.connectedOrigins.delete(k);
-      }
+  private unmarkOriginConnected(accountPublicKey: string, origin: string): void {
+    const key = `${accountPublicKey}::${origin}`;
+    this.connectedOrigins.delete(key);
+    if (!this.sessionHydrated) {
+      this.pendingOriginDeltas.push({ type: 'delete', key });
+      return;
     }
     this.persistConnectedOrigins();
+  }
+
+  private getActiveUnlockedAccount(d = this.deps()): string | null {
+    return d.isUnlocked() ? d.getActiveAccountPublicKey() : null;
   }
 
   private deps(): ShieldRouterDeps {
@@ -351,11 +392,17 @@ export class ShieldBackRouter {
     this.tabsById.delete(tabId);
     extensionBadgeArbiter.removeTab(tabId);
     if (removed?.zone === 'public' && removed.burner?.mode === 'oneshot') {
-      const stillOpenElsewhere = Array.from(this.tabsById.values()).some(t => t.origin === removed.origin);
+      const stillOpenElsewhere =
+        Array.from(this.tabsById.values()).some(t => t.origin === removed.origin) ||
+        Array.from(this.mobileSessions.values()).some(s => s.origin === removed.origin);
       if (!stillOpenElsewhere) {
         const d = this.deps();
-        const pk = d.isUnlocked() ? d.getActiveAccountPublicKey() : null;
-        if (pk) {
+        const pk = this.getActiveUnlockedAccount(d);
+        if (
+          pk &&
+          removed.burner.accountPublicKey === pk &&
+          (!this.sessionHydrated || this.connectedOrigins.has(`${pk}::${removed.origin}`))
+        ) {
           this.unmarkOriginConnected(pk, removed.origin);
           this.providers.delete(`${pk}::${removed.origin}`);
           void d.rotateBurner(pk, removed.origin, removed.burner.chainId).catch(() => undefined);
@@ -379,8 +426,12 @@ export class ShieldBackRouter {
         Array.from(this.tabsById.values()).some(t => t.origin === removed.origin);
       if (!stillOpenElsewhere) {
         const d = this.deps();
-        const pk = d.isUnlocked() ? d.getActiveAccountPublicKey() : null;
-        if (pk) {
+        const pk = this.getActiveUnlockedAccount(d);
+        if (
+          pk &&
+          removed.burner.accountPublicKey === pk &&
+          (!this.sessionHydrated || this.connectedOrigins.has(`${pk}::${removed.origin}`))
+        ) {
           this.unmarkOriginConnected(pk, removed.origin);
           this.providers.delete(`${pk}::${removed.origin}`);
           void d.rotateBurner(pk, removed.origin, removed.burner.chainId).catch(() => undefined);
@@ -464,6 +515,12 @@ export class ShieldBackRouter {
     const key = `${accountPublicKey}::${origin}`;
     const existing = this.providers.get(key);
     if (existing) return existing;
+    const provider = this.createProvider(accountPublicKey, origin);
+    this.providers.set(key, provider);
+    return provider;
+  }
+
+  private createProvider(accountPublicKey: string, origin: string): ShieldEip1193Provider {
     const d = this.deps();
     const resolveActiveBurner =
       d.getBurner ??
@@ -472,7 +529,7 @@ export class ShieldBackRouter {
         const list = await d.listBurners(pk, false);
         return list.find(b => b.origin === normalized && !b.retiredAt);
       });
-    const provider = createShieldEip1193Provider({
+    return createShieldEip1193Provider({
       origin,
       accountPublicKey,
       getBurner: resolveActiveBurner,
@@ -512,6 +569,9 @@ export class ShieldBackRouter {
       onJobSettled: async settledBurner => {
         if (settledBurner.mode !== 'oneshot') return;
         try {
+          if (this.getActiveUnlockedAccount(d) !== accountPublicKey) return;
+          await this.loadConnectedOrigins();
+          if (!this.connectedOrigins.has(`${accountPublicKey}::${origin}`)) return;
           const current = await resolveActiveBurner(accountPublicKey, origin);
           if (
             !current ||
@@ -521,14 +581,12 @@ export class ShieldBackRouter {
             return;
           }
           const rotated = await d.rotateBurner(accountPublicKey, origin, settledBurner.chainId);
-          this.onBurnerRotated(accountPublicKey, origin, rotated);
+          await this.onBurnerRotated(accountPublicKey, origin, rotated);
         } catch (err) {
           console.warn('[ShieldBackRouter] One-shot post-settlement rotation failed:', err);
         }
       }
     });
-    this.providers.set(key, provider);
-    return provider;
   }
 
   private async hydrateProviderIfConnected(
@@ -537,8 +595,16 @@ export class ShieldBackRouter {
     provider: ShieldEip1193Provider
   ): Promise<IShieldBurner | null> {
     await this.loadConnectedOrigins();
-    if (!this.connectedOrigins.has(`${accountPublicKey}::${origin}`) || provider.getConnectedBurner()) {
-      return provider.getConnectedBurner();
+    const key = `${accountPublicKey}::${origin}`;
+    if (!this.connectedOrigins.has(key)) {
+      if (provider.getConnectedBurner()) {
+        await provider.request({ method: 'wallet_revokePermissions' }).catch(() => undefined);
+      }
+      return null;
+    }
+    const existing = provider.getConnectedBurner();
+    if (existing) {
+      return existing;
     }
     const list = await this.deps()
       .listBurners(accountPublicKey, false)
@@ -648,10 +714,16 @@ export class ShieldBackRouter {
     chainId = SHIELD_DEFAULT_CHAIN_ID,
     mode: ShieldBurnerMode = 'sticky'
   ): Promise<ShieldTabStateSnapshot> {
+    const d = this.deps();
+    const activePk = this.getActiveUnlockedAccount(d);
+    if (!activePk || activePk !== accountPublicKey) {
+      throw new ShieldProviderRpcError(4100, 'Burner Shield account is locked or inactive');
+    }
     const origin = normalizeShieldOrigin(rawOrigin);
     if (!isShieldSupportedChain(chainId)) {
       throw new ShieldProviderRpcError(4902, `Unsupported Shield chain ${chainId}`);
     }
+    await this.loadConnectedOrigins();
     const provider = this.providerFor(accountPublicKey, origin);
     let createdBurner = await this.deps().getOrCreateBurner(accountPublicKey, origin, chainId, mode);
     if (createdBurner.mode !== mode || createdBurner.chainId !== chainId) {
@@ -693,27 +765,55 @@ export class ShieldBackRouter {
 
   async disconnectTabFromPanel(rawOrigin: string): Promise<ShieldTabStateSnapshot> {
     const origin = normalizeShieldOrigin(rawOrigin);
+    await this.loadConnectedOrigins();
+    const d = this.deps();
+    const pk = this.getActiveUnlockedAccount(d);
+    if (!pk) {
+      return this.buildSnapshot();
+    }
+    const key = `${pk}::${origin}`;
+    const wasConnected = this.connectedOrigins.has(key);
     let wasOneShotBurner: IShieldBurner | null = null;
-    for (const provider of this.providers.values()) {
-      if (provider.origin === origin) {
-        wasOneShotBurner = provider.getConnectedBurner();
-        await provider.request({ method: 'wallet_revokePermissions' }).catch(() => undefined);
+    const provider = this.providers.get(key);
+    if (provider) {
+      wasOneShotBurner = provider.getConnectedBurner();
+      await provider.request({ method: 'wallet_revokePermissions' }).catch(() => undefined);
+    }
+    let hadPublicView = wasConnected || Boolean(wasOneShotBurner);
+    for (const tab of this.tabsById.values()) {
+      if (tab.origin === origin && tab.zone === 'public') {
+        hadPublicView = true;
+        if (!wasOneShotBurner && tab.burner?.accountPublicKey === pk) {
+          wasOneShotBurner = tab.burner;
+        }
       }
     }
-    const d = this.deps();
-    const pk = d.isUnlocked() ? d.getActiveAccountPublicKey() : null;
+    for (const mState of this.mobileSessions.values()) {
+      if (mState.origin === origin && mState.zone === 'public') {
+        hadPublicView = true;
+        if (!wasOneShotBurner && mState.burner?.accountPublicKey === pk) {
+          wasOneShotBurner = mState.burner;
+        }
+      }
+    }
+    if (wasConnected && !wasOneShotBurner) {
+      const list = await d.listBurners(pk, false).catch(() => []);
+      wasOneShotBurner = list.find(b => b.origin === origin && !b.retiredAt) ?? null;
+    }
+    if (!hadPublicView) {
+      return this.buildSnapshot();
+    }
     this.unmarkOriginConnected(pk, origin);
     this.updateTabsForOrigin(
       origin,
       tab => {
-        if (!wasOneShotBurner && tab.burner) wasOneShotBurner = tab.burner;
         tab.zone = 'private';
         tab.burner = null;
       },
       { __shieldEvent: true, event: 'accountsChanged', args: [[]] }
     );
-    if (wasOneShotBurner?.mode === 'oneshot' && pk) {
-      this.providers.delete(`${pk}::${origin}`);
+    if (wasOneShotBurner?.mode === 'oneshot') {
+      this.providers.delete(key);
       await d.rotateBurner(pk, origin, wasOneShotBurner.chainId).catch(() => undefined);
     }
     return this.buildSnapshot();
@@ -724,15 +824,22 @@ export class ShieldBackRouter {
     rawOrigin: string,
     chainId: number
   ): Promise<ShieldTabStateSnapshot> {
+    const d = this.deps();
+    const activePk = this.getActiveUnlockedAccount(d);
+    if (!activePk || activePk !== accountPublicKey) {
+      throw new ShieldProviderRpcError(4100, 'Burner Shield account is locked or inactive');
+    }
     const origin = normalizeShieldOrigin(rawOrigin);
+    await this.loadConnectedOrigins();
     const provider = this.providerFor(accountPublicKey, origin);
+    await this.hydrateProviderIfConnected(accountPublicKey, origin, provider);
     await provider.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: toHex(chainId) }] });
     const burner = provider.getConnectedBurner();
     this.updateTabsForOrigin(
       origin,
       tab => {
         tab.chainId = chainId;
-        if (burner) tab.burner = burner;
+        if (tab.zone === 'public' && burner) tab.burner = burner;
       },
       { __shieldEvent: true, event: 'chainChanged', args: [toHex(chainId)] }
     );
@@ -744,52 +851,100 @@ export class ShieldBackRouter {
     rawOrigin: string,
     mode: ShieldBurnerMode
   ): Promise<ShieldTabStateSnapshot> {
-    const origin = normalizeShieldOrigin(rawOrigin);
-    const updated = await this.deps().updateBurner(accountPublicKey, origin, { mode });
-    const existingProvider = this.providers.get(`${accountPublicKey}::${origin}`);
-    if (existingProvider?.getConnectedBurner()) {
-      existingProvider.hydrateConnectedBurner(updated);
+    const d = this.deps();
+    const activePk = this.getActiveUnlockedAccount(d);
+    if (!activePk || activePk !== accountPublicKey) {
+      throw new ShieldProviderRpcError(4100, 'Burner Shield account is locked or inactive');
     }
-    this.updateTabsForOrigin(origin, tab => {
-      tab.burner = updated;
-    });
+    const origin = normalizeShieldOrigin(rawOrigin);
+    await this.loadConnectedOrigins();
+    const updated = await d.updateBurner(accountPublicKey, origin, { mode });
+    const key = `${accountPublicKey}::${origin}`;
+    if (this.connectedOrigins.has(key)) {
+      const existingProvider = this.providers.get(key);
+      if (existingProvider?.getConnectedBurner()) {
+        existingProvider.hydrateConnectedBurner(updated);
+      }
+      this.updateTabsForOrigin(origin, tab => {
+        if (tab.zone === 'public') {
+          tab.burner = updated;
+        }
+      });
+    }
     return this.buildSnapshot();
   }
 
-  onBurnerRotated(accountPublicKey: string, rawOrigin: string, burner: IShieldBurner): void {
+  onBurnerRotated(accountPublicKey: string, rawOrigin: string, burner: IShieldBurner): void | Promise<void> {
+    if (!this.sessionHydrated) {
+      return this.loadConnectedOrigins().then(() => this.applyBurnerRotated(accountPublicKey, rawOrigin, burner));
+    }
+    this.applyBurnerRotated(accountPublicKey, rawOrigin, burner);
+  }
+
+  private applyBurnerRotated(accountPublicKey: string, rawOrigin: string, burner: IShieldBurner): void {
+    const d = this.deps();
+    const activePk = this.getActiveUnlockedAccount(d);
     const origin = normalizeShieldOrigin(rawOrigin);
-    this.providers.delete(`${accountPublicKey}::${origin}`);
+    const key = `${accountPublicKey}::${origin}`;
+    this.providers.delete(key);
+    if (!activePk || activePk !== accountPublicKey || !this.connectedOrigins.has(key)) {
+      return;
+    }
     const provider = this.providerFor(accountPublicKey, origin);
     provider.hydrateConnectedBurner(burner);
-    this.markOriginConnected(accountPublicKey, origin);
     this.updateTabsForOrigin(
       origin,
       tab => {
-        tab.zone = 'public';
-        tab.burner = burner;
-        tab.chainId = burner.chainId;
+        if (tab.zone === 'public') {
+          tab.burner = burner;
+          tab.chainId = burner.chainId;
+        }
       },
       { __shieldEvent: true, event: 'accountsChanged', args: [[burner.address]] }
     );
   }
 
-  onBurnerUpdated(accountPublicKey: string, rawOrigin: string, burner: IShieldBurner): void {
+  onBurnerUpdated(accountPublicKey: string, rawOrigin: string, burner: IShieldBurner): void | Promise<void> {
+    if (!this.sessionHydrated) {
+      return this.loadConnectedOrigins().then(() => this.applyBurnerUpdated(accountPublicKey, rawOrigin, burner));
+    }
+    this.applyBurnerUpdated(accountPublicKey, rawOrigin, burner);
+  }
+
+  private applyBurnerUpdated(accountPublicKey: string, rawOrigin: string, burner: IShieldBurner): void {
+    const d = this.deps();
+    const activePk = this.getActiveUnlockedAccount(d);
+    if (!activePk || activePk !== accountPublicKey) return;
     const origin = normalizeShieldOrigin(rawOrigin);
-    const existingProvider = this.providers.get(`${accountPublicKey}::${origin}`);
+    const key = `${accountPublicKey}::${origin}`;
+    if (!this.connectedOrigins.has(key)) return;
+    const existingProvider = this.providers.get(key);
     if (existingProvider?.getConnectedBurner()) {
       existingProvider.hydrateConnectedBurner(burner);
     }
     this.updateTabsForOrigin(origin, tab => {
-      if (tab.burner?.accountPublicKey === accountPublicKey || tab.zone === 'public') {
+      if (tab.zone === 'public') {
         tab.burner = burner;
       }
     });
-    this.emitSnapshot(this.buildSnapshot());
   }
 
-  onBurnerRetired(accountPublicKey: string, rawOrigin: string): void {
+  onBurnerRetired(accountPublicKey: string, rawOrigin: string): void | Promise<void> {
+    if (!this.sessionHydrated) {
+      return this.loadConnectedOrigins().then(() => this.applyBurnerRetired(accountPublicKey, rawOrigin));
+    }
+    this.applyBurnerRetired(accountPublicKey, rawOrigin);
+  }
+
+  private applyBurnerRetired(accountPublicKey: string, rawOrigin: string): void {
+    const d = this.deps();
+    const activePk = this.getActiveUnlockedAccount(d);
     const origin = normalizeShieldOrigin(rawOrigin);
-    this.providers.delete(`${accountPublicKey}::${origin}`);
+    const key = `${accountPublicKey}::${origin}`;
+    this.providers.delete(key);
+    if (!activePk || activePk !== accountPublicKey || !this.connectedOrigins.has(key)) {
+      return;
+    }
     this.unmarkOriginConnected(accountPublicKey, origin);
     this.updateTabsForOrigin(
       origin,
@@ -890,7 +1045,7 @@ export class ShieldBackRouter {
     if (!burner) {
       throw new ShieldProviderRpcError(4100, 'No active Shield burner found for this origin');
     }
-    const provider = this.providerFor(accountPublicKey, origin);
+    const provider = this.createProvider(accountPublicKey, origin);
     provider.hydrateConnectedBurner(burner);
     if (provider.getChainId() !== chainId) {
       await provider.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: toHex(chainId) }] });
@@ -975,10 +1130,16 @@ export class ShieldBackRouter {
     const { method, params } = payload;
     try {
       if (SHIELD_READ_ONLY_RPC_METHODS.has(method)) {
-        const activeChainId =
-          (tabId !== null ? this.tabsById.get(tabId)?.chainId : this.mobileSessions.get(mKey)?.chainId) ??
-          SHIELD_DEFAULT_CHAIN_ID;
-        const result = await d.readRpc(activeChainId, method, params ?? []);
+        const tabState = tabId !== null ? this.tabsById.get(tabId) : this.mobileSessions.get(mKey);
+        let activeChainId = tabState?.origin === origin ? tabState.chainId : undefined;
+        if (activeChainId === undefined) {
+          const pk = this.getActiveUnlockedAccount(d);
+          if (pk && this.connectedOrigins.has(`${pk}::${origin}`)) {
+            const hydrated = await this.hydrateProviderIfConnected(pk, origin, this.providerFor(pk, origin));
+            activeChainId = hydrated?.chainId;
+          }
+        }
+        const result = await d.readRpc(activeChainId ?? SHIELD_DEFAULT_CHAIN_ID, method, params ?? []);
         return { result };
       }
 
@@ -1095,14 +1256,51 @@ export class ShieldBackRouter {
   }
 
   resetSession(): void {
-    for (const tabId of this.tabsById.keys()) {
-      extensionBadgeArbiter.removeTab(tabId);
+    const d = this.deps();
+    const publicMobileOrigins = new Set<string>();
+    for (const tab of this.tabsById.values()) {
+      const wasPublic = tab.zone === 'public';
+      tab.zone = 'private';
+      tab.burner = null;
+      tab.chainId = SHIELD_DEFAULT_CHAIN_ID;
+      extensionBadgeArbiter.setTabZone(tab.tabId, 'private', tab.tabId === this.activeTabId);
+      if (wasPublic) {
+        void d.sendTabMessage(tab.tabId, { __shieldEvent: true, event: 'accountsChanged', args: [[]] });
+      }
     }
-    this.activeTabId = null;
-    this.mobileSessions.clear();
-    this.activeMobileSessionId = null;
-    this.tabsById.clear();
+    for (const [mKey, mState] of Array.from(this.mobileSessions.entries())) {
+      if (mState.zone === 'public') {
+        publicMobileOrigins.add(mState.origin);
+      }
+      if (!isMobile() && mKey === '__default__') {
+        this.mobileSessions.delete(mKey);
+        if (this.activeMobileSessionId === '__default__') {
+          this.activeMobileSessionId = null;
+        }
+      } else {
+        this.mobileSessions.set(mKey, {
+          origin: mState.origin,
+          title: mState.title,
+          favicon: mState.favicon,
+          zone: 'private',
+          chainId: SHIELD_DEFAULT_CHAIN_ID,
+          burner: null
+        });
+      }
+    }
+    if (this.webViewSenderFn) {
+      for (const origin of publicMobileOrigins) {
+        void this.webViewSenderFn(origin, { __shieldEvent: true, event: 'accountsChanged', args: [[]] }).catch(
+          () => undefined
+        );
+      }
+    }
     this.providers.clear();
+    this.connectedOrigins.clear();
+    if (!this.sessionHydrated) {
+      this.pendingOriginDeltas.push({ type: 'reset' });
+    }
+    this.persistConnectedOrigins();
     for (const p of this.pendingConfirms.values()) {
       clearTimeout(p.timer);
       p.resolve({ approved: false });
@@ -1121,6 +1319,9 @@ export class ShieldBackRouter {
     this.providers.clear();
     this.connectedOrigins.clear();
     this.sessionHydrated = false;
+    this.sessionHydrationPromise = null;
+    this.sessionHydrationEpoch += 1;
+    this.pendingOriginDeltas = [];
     for (const p of this.pendingConfirms.values()) clearTimeout(p.timer);
     this.pendingConfirms.clear();
   }

@@ -1441,7 +1441,7 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
       };
     case WalletMessageType.ShieldRotateBurnerRequest: {
       const rotated = await Actions.shieldRotateBurner(req.accountPublicKey, req.origin, req.chainId);
-      shieldBackRouter.onBurnerRotated(req.accountPublicKey, req.origin, rotated);
+      await shieldBackRouter.onBurnerRotated(req.accountPublicKey, req.origin, rotated);
       return {
         type: WalletMessageType.ShieldRotateBurnerResponse,
         burner: rotated
@@ -1449,7 +1449,7 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
     }
     case WalletMessageType.ShieldRetireBurnerRequest: {
       const retired = await Actions.shieldRetireBurner(req.accountPublicKey, req.origin);
-      shieldBackRouter.onBurnerRetired(req.accountPublicKey, req.origin);
+      await shieldBackRouter.onBurnerRetired(req.accountPublicKey, req.origin);
       return {
         type: WalletMessageType.ShieldRetireBurnerResponse,
         burner: retired
@@ -1462,7 +1462,7 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
       };
     case WalletMessageType.ShieldUpdateBurnerRequest: {
       const burner = await Actions.shieldUpdateBurner(req.accountPublicKey, req.origin, req.patch);
-      shieldBackRouter.onBurnerUpdated(req.accountPublicKey, req.origin, burner);
+      await shieldBackRouter.onBurnerUpdated(req.accountPublicKey, req.origin, burner);
       return {
         type: WalletMessageType.ShieldUpdateBurnerResponse,
         burner
@@ -1505,6 +1505,7 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
         status: await Actions.shieldEnsureTransitRing(req.accountPublicKey)
       };
     case WalletMessageType.ShieldGetActiveTabStateRequest:
+      await shieldBackRouter.ensureSessionHydrated();
       return {
         type: WalletMessageType.ShieldGetActiveTabStateResponse,
         state: shieldBackRouter.getActiveTabState()

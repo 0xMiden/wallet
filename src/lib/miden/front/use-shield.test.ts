@@ -115,6 +115,60 @@ describe('useShieldTabState', () => {
     expect(storeActions.shieldSetSidePanelOpen).toHaveBeenCalledWith(false);
   });
 
+  it('clears stale snapshot immediately and re-fetches when active account switches', async () => {
+    let resolveSecondFetch!: (snap: ShieldTabStateSnapshot) => void;
+    const pk1Snap: ShieldTabStateSnapshot = {
+      tabId: 10,
+      origin: 'https://app.uniswap.org',
+      zone: 'public',
+      chainId: 8453,
+      burner: {
+        origin: 'https://app.uniswap.org',
+        accountPublicKey: 'pk-1',
+        siteIndex: 0,
+        epoch: 0,
+        retry: 0,
+        address: BURNER_ADDR,
+        mode: 'sticky',
+        chainId: 8453,
+        dirtyApprovals: false,
+        activeApprovals: [],
+        createdAt: 1,
+        lastActiveAt: 1
+      },
+      pendingConfirm: null
+    };
+    const pk2Snap: ShieldTabStateSnapshot = {
+      tabId: 10,
+      origin: 'https://app.uniswap.org',
+      zone: 'private',
+      chainId: 8453,
+      burner: null,
+      pendingConfirm: null
+    };
+    storeActions.shieldGetActiveTabState.mockResolvedValueOnce(pk1Snap).mockImplementationOnce(
+      () =>
+        new Promise<ShieldTabStateSnapshot>(r => {
+          resolveSecondFetch = r;
+        })
+    );
+
+    const { result, rerender } = renderHook(() => useShieldTabState());
+    await waitFor(() => expect(result.current.state.zone).toBe('public'));
+    expect(result.current.state.burner?.accountPublicKey).toBe('pk-1');
+
+    storeActions.currentAccount = { publicKey: 'pk-2' };
+    rerender();
+
+    expect(result.current.state.zone).toBe('private');
+    expect(result.current.state.burner).toBeNull();
+    expect(storeActions.shieldGetActiveTabState).toHaveBeenCalledTimes(2);
+
+    resolveSecondFetch(pk2Snap);
+    await waitFor(() => expect(result.current.state.origin).toBe('https://app.uniswap.org'));
+    storeActions.currentAccount = { publicKey: 'pk-1' };
+  });
+
   it('formats USDC and native balances cleanly', () => {
     expect(formatShieldUsdcBalance(0n)).toBe('0.00');
     expect(formatShieldUsdcBalance(25_500_000n)).toBe('25.50');

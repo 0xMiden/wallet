@@ -990,4 +990,112 @@ describe('processInProcessRequest', () => {
       batchSpy.mockRestore();
     }
   });
+
+  it('awaits cold session hydration and async burner lifecycle hooks before replying', async () => {
+    const order: string[] = [];
+    let releaseHydrate!: () => void;
+    let releaseRotate!: () => void;
+    let releaseRetire!: () => void;
+    let releaseUpdate!: () => void;
+    const hydrateSpy = jest.spyOn(shieldBackRouter, 'ensureSessionHydrated').mockImplementation(
+      () =>
+        new Promise<void>(r => {
+          releaseHydrate = () => {
+            order.push('hydrated');
+            r();
+          };
+        })
+    );
+    const rotSpy = jest.spyOn(shieldBackRouter, 'onBurnerRotated').mockImplementation(
+      () =>
+        new Promise<void>(r => {
+          releaseRotate = () => {
+            order.push('rotated');
+            r();
+          };
+        })
+    );
+    const retSpy = jest.spyOn(shieldBackRouter, 'onBurnerRetired').mockImplementation(
+      () =>
+        new Promise<void>(r => {
+          releaseRetire = () => {
+            order.push('retired');
+            r();
+          };
+        })
+    );
+    const updSpy = jest.spyOn(shieldBackRouter, 'onBurnerUpdated').mockImplementation(
+      () =>
+        new Promise<void>(r => {
+          releaseUpdate = () => {
+            order.push('updated');
+            r();
+          };
+        })
+    );
+
+    try {
+      const pState = processInProcessRequest(
+        { type: WalletMessageType.ShieldGetActiveTabStateRequest } as WalletRequest,
+        'MobileIntercomAdapter'
+      ).then(() => order.push('reply:state'));
+      await new Promise(r => setTimeout(r, 0));
+      expect(order).toEqual([]);
+      releaseHydrate();
+      await pState;
+      expect(order).toEqual(['hydrated', 'reply:state']);
+
+      order.length = 0;
+      const pRot = processInProcessRequest(
+        {
+          type: WalletMessageType.ShieldRotateBurnerRequest,
+          accountPublicKey: 'pk1',
+          origin: 'https://app.uniswap.org',
+          chainId: 8453
+        } as WalletRequest,
+        'MobileIntercomAdapter'
+      ).then(() => order.push('reply:rot'));
+      await new Promise(r => setTimeout(r, 0));
+      expect(order).toEqual([]);
+      releaseRotate();
+      await pRot;
+      expect(order).toEqual(['rotated', 'reply:rot']);
+
+      order.length = 0;
+      const pRet = processInProcessRequest(
+        {
+          type: WalletMessageType.ShieldRetireBurnerRequest,
+          accountPublicKey: 'pk1',
+          origin: 'https://app.uniswap.org'
+        } as WalletRequest,
+        'MobileIntercomAdapter'
+      ).then(() => order.push('reply:ret'));
+      await new Promise(r => setTimeout(r, 0));
+      expect(order).toEqual([]);
+      releaseRetire();
+      await pRet;
+      expect(order).toEqual(['retired', 'reply:ret']);
+
+      order.length = 0;
+      const pUpd = processInProcessRequest(
+        {
+          type: WalletMessageType.ShieldUpdateBurnerRequest,
+          accountPublicKey: 'pk1',
+          origin: 'https://app.uniswap.org',
+          patch: { dirtyApprovals: true }
+        } as WalletRequest,
+        'MobileIntercomAdapter'
+      ).then(() => order.push('reply:upd'));
+      await new Promise(r => setTimeout(r, 0));
+      expect(order).toEqual([]);
+      releaseUpdate();
+      await pUpd;
+      expect(order).toEqual(['updated', 'reply:upd']);
+    } finally {
+      hydrateSpy.mockRestore();
+      rotSpy.mockRestore();
+      retSpy.mockRestore();
+      updSpy.mockRestore();
+    }
+  });
 });

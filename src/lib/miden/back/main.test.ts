@@ -297,6 +297,7 @@ import { PLATFORM_RESET_STORAGE_KEY } from 'lib/platform-auth/types';
 import { WalletMessageType, WalletStatus } from 'lib/shared/types';
 
 import { start } from './main';
+import { shieldBackRouter } from './shield-router';
 import { CONNECTIVITY_CATEGORIES } from '../activity/connectivity-state';
 import { ICON_BY_TYPE, ITransaction, ITransactionStatus, TRANSACTION_STAGES } from '../db/types';
 import { __resetNoteDeliverySweepForTests, sweepNoteDeliveries } from '../transaction/note-delivery-sweep';
@@ -1732,6 +1733,104 @@ describe('processRequest', () => {
     });
     const activeStateRes = await dispatch({ type: WalletMessageType.ShieldGetActiveTabStateRequest });
     expect(activeStateRes.type).toBe(WalletMessageType.ShieldGetActiveTabStateResponse);
+
+    const order: string[] = [];
+    let releaseHydrate!: () => void;
+    let releaseRotate!: () => void;
+    let releaseRetire!: () => void;
+    let releaseUpdate!: () => void;
+    const hydrateSpy = jest.spyOn(shieldBackRouter, 'ensureSessionHydrated').mockImplementationOnce(
+      () =>
+        new Promise<void>(r => {
+          releaseHydrate = () => {
+            order.push('hydrated');
+            r();
+          };
+        })
+    );
+    const rotSpy = jest.spyOn(shieldBackRouter, 'onBurnerRotated').mockImplementationOnce(
+      () =>
+        new Promise<void>(r => {
+          releaseRotate = () => {
+            order.push('rotated');
+            r();
+          };
+        })
+    );
+    const retSpy = jest.spyOn(shieldBackRouter, 'onBurnerRetired').mockImplementationOnce(
+      () =>
+        new Promise<void>(r => {
+          releaseRetire = () => {
+            order.push('retired');
+            r();
+          };
+        })
+    );
+    const updSpy = jest.spyOn(shieldBackRouter, 'onBurnerUpdated').mockImplementationOnce(
+      () =>
+        new Promise<void>(r => {
+          releaseUpdate = () => {
+            order.push('updated');
+            r();
+          };
+        })
+    );
+    try {
+      const pState = dispatch({ type: WalletMessageType.ShieldGetActiveTabStateRequest }).then(() =>
+        order.push('reply:state')
+      );
+      await new Promise(r => setTimeout(r, 0));
+      expect(order).toEqual([]);
+      releaseHydrate();
+      await pState;
+      expect(order).toEqual(['hydrated', 'reply:state']);
+
+      order.length = 0;
+      Actions.shieldRotateBurner.mockResolvedValueOnce(shieldBurner);
+      const pRot = dispatch({
+        type: WalletMessageType.ShieldRotateBurnerRequest,
+        accountPublicKey: 'pk',
+        origin: 'https://app.uniswap.org',
+        chainId: 8453
+      }).then(() => order.push('reply:rot'));
+      await new Promise(r => setTimeout(r, 0));
+      expect(order).toEqual([]);
+      releaseRotate();
+      await pRot;
+      expect(order).toEqual(['rotated', 'reply:rot']);
+
+      order.length = 0;
+      Actions.shieldRetireBurner.mockResolvedValueOnce(shieldBurner);
+      const pRet = dispatch({
+        type: WalletMessageType.ShieldRetireBurnerRequest,
+        accountPublicKey: 'pk',
+        origin: 'https://app.uniswap.org'
+      }).then(() => order.push('reply:ret'));
+      await new Promise(r => setTimeout(r, 0));
+      expect(order).toEqual([]);
+      releaseRetire();
+      await pRet;
+      expect(order).toEqual(['retired', 'reply:ret']);
+
+      order.length = 0;
+      Actions.shieldUpdateBurner.mockResolvedValueOnce(shieldBurner);
+      const pUpd = dispatch({
+        type: WalletMessageType.ShieldUpdateBurnerRequest,
+        accountPublicKey: 'pk',
+        origin: 'https://app.uniswap.org',
+        patch: { dirtyApprovals: true }
+      }).then(() => order.push('reply:upd'));
+      await new Promise(r => setTimeout(r, 0));
+      expect(order).toEqual([]);
+      releaseUpdate();
+      await pUpd;
+      expect(order).toEqual(['updated', 'reply:upd']);
+    } finally {
+      hydrateSpy.mockRestore();
+      rotSpy.mockRestore();
+      retSpy.mockRestore();
+      updSpy.mockRestore();
+    }
   });
 
   it('GetAuthSecretKeyRequest returns the key from Actions', async () => {

@@ -128,6 +128,7 @@ export function useShieldTabState(options?: { isSidePanel?: boolean }) {
     }
 
     let cancelled = false;
+    setState(DEFAULT_SNAPSHOT);
     const getActive = useWalletStore.getState()?.shieldGetActiveTabState;
     if (typeof getActive === 'function') {
       void getActive()
@@ -173,7 +174,7 @@ export function useShieldTabState(options?: { isSidePanel?: boolean }) {
         }
       }
     };
-  }, [isReady, isSidePanel]);
+  }, [isReady, currentAccountPublicKey, isSidePanel]);
 
   const requireAccount = useCallback(() => {
     if (!currentAccountPublicKey) {

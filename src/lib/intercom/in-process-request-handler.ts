@@ -388,7 +388,7 @@ export async function processInProcessRequest(req: WalletRequest, label: string)
 
     case WalletMessageType.ShieldRotateBurnerRequest: {
       const burner = await Actions.shieldRotateBurner(req.accountPublicKey, req.origin, req.chainId);
-      shieldBackRouter.onBurnerRotated(req.accountPublicKey, req.origin, burner);
+      await shieldBackRouter.onBurnerRotated(req.accountPublicKey, req.origin, burner);
       return {
         type: WalletMessageType.ShieldRotateBurnerResponse,
         burner
@@ -397,7 +397,7 @@ export async function processInProcessRequest(req: WalletRequest, label: string)
 
     case WalletMessageType.ShieldRetireBurnerRequest: {
       const burner = await Actions.shieldRetireBurner(req.accountPublicKey, req.origin);
-      shieldBackRouter.onBurnerRetired(req.accountPublicKey, req.origin);
+      await shieldBackRouter.onBurnerRetired(req.accountPublicKey, req.origin);
       return {
         type: WalletMessageType.ShieldRetireBurnerResponse,
         burner
@@ -412,7 +412,7 @@ export async function processInProcessRequest(req: WalletRequest, label: string)
 
     case WalletMessageType.ShieldUpdateBurnerRequest: {
       const burner = await Actions.shieldUpdateBurner(req.accountPublicKey, req.origin, req.patch);
-      shieldBackRouter.onBurnerUpdated(req.accountPublicKey, req.origin, burner);
+      await shieldBackRouter.onBurnerUpdated(req.accountPublicKey, req.origin, burner);
       return {
         type: WalletMessageType.ShieldUpdateBurnerResponse,
         burner
@@ -462,6 +462,7 @@ export async function processInProcessRequest(req: WalletRequest, label: string)
       };
 
     case WalletMessageType.ShieldGetActiveTabStateRequest:
+      await shieldBackRouter.ensureSessionHydrated();
       return {
         type: WalletMessageType.ShieldGetActiveTabStateResponse,
         state: shieldBackRouter.getActiveTabState()
