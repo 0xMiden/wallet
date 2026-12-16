@@ -1,6 +1,6 @@
 // Types of the bindings, the request context and the wire shapes. The D1 row types are in rows.ts.
 
-export type Feature = 'accounts' | 'contacts' | 'history';
+export type Feature = 'accounts' | 'contacts' | 'history' | 'badges';
 
 export type ErrorCode =
   | 'bad_request'

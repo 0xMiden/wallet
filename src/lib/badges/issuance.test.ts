@@ -501,6 +501,7 @@ describe('deposit completion evidence', () => {
     expect(badgeCandidates(rows, ['account-a'], ['first-deposit'])).toEqual(
       deposits.map((_, n) => ({
         badge: 'first-deposit',
+        bridgeProvider: 'epoch',
         transactionIds: [hash(1)],
         balances: [{ accountId: 'account-a_tag', faucetId: `coin-${n}`, minimumNonce: '5' }]
       }))
@@ -661,5 +662,25 @@ describe('fully settled swap evidence', () => {
         ['first-deposit']
       ).map(c => c.badge)
     ).toEqual(['first-deposit']);
+  });
+
+  it('forwards extracted transaction, bridgeProvider, and swap witnesses to mergeAwards', async () => {
+    const h = harness([base(), deposit(), depositClaim(), swap(), fill(1), fill(2)]);
+    await h.issuer.refresh();
+    expect(h.source.mergeAwards).toHaveBeenCalledTimes(1);
+    const [badges, , witnesses] = jest.mocked(h.source.mergeAwards).mock.calls[0]!;
+    expect(badges).toEqual(['first-send', 'first-deposit', 'first-swap']);
+    expect(witnesses).toMatchObject({
+      'first-send': { transactionIds: [hash(1).slice(2).toLowerCase()] },
+      'first-deposit': { transactionIds: [hash(1).slice(2).toLowerCase()], bridgeProvider: 'epoch' },
+      'first-swap': {
+        transactionIds: [
+          hash(1).slice(2).toLowerCase(),
+          hash(2).slice(2).toLowerCase(),
+          hash(3).slice(2).toLowerCase()
+        ],
+        swap: { orderId: '7', offeredFaucetId: 'coin-a', requestedFaucetId: 'coin-b' }
+      }
+    });
   });
 });

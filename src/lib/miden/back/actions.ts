@@ -9,7 +9,15 @@ import { MidenDAppErrorType, MidenDAppMessageType, MidenDAppRequest, MidenDAppRe
 import type { AuthPurpose } from 'lib/auth/auth-purpose';
 import type { StrictAuthenticationProtectors } from 'lib/auth/strict-action-authentication';
 import { installBackupSignalHandler } from 'lib/backup/adopt-signal';
-import { deleteBackupProfile, onBackupLock, runBackupRefresh } from 'lib/backup/refresh';
+import { captureBadgeSyncToken, deleteBackupProfile, onBackupLock, runBackupRefresh } from 'lib/backup/refresh';
+import { backupStorageEpoch } from 'lib/backup/state';
+import {
+  BADGE_STORAGE_KEY,
+  hasAnyBadgeWitness,
+  readBadgeSyncPrivateRecord,
+  type BadgeId,
+  type BadgeWitness
+} from 'lib/badges/types';
 import { getMessage } from 'lib/i18n';
 import { isMainnetAccountAdmitted, redeemMainnetAccessCode } from 'lib/mainnet-access';
 import { importAllNotes, retryDeadletteredNotes as drainNoteDeadletter } from 'lib/miden/activity';
@@ -28,6 +36,7 @@ import {
   toFront,
   store,
   inited,
+  isUnlocked,
   locked,
   unlocked,
   withInited,
@@ -53,6 +62,7 @@ import type {
   IConsumeClaimPacketLink,
   QueuedClaimPacketCreateResult
 } from 'lib/miden/claim-links/types';
+import { inStorageTurn } from 'lib/miden/front/storage';
 import type { PerpsBurnerMetadata } from 'lib/miden/perps-key/derive';
 import type { HyperliquidNetwork, HyperliquidUserActionPayload } from 'lib/miden/perps-key/hyperliquid-digest';
 import type { PerpsBurnerEvmWithdrawTarget } from 'lib/miden/perps-key/sign-rules';
@@ -247,9 +257,7 @@ export async function init() {
     // The encrypted backup's keys live in this realm, so a Guardian adoption or a completed
     // transaction seen here refreshes the history directly; a realm without this handler (the
     // extension popup) forwards the signal here.
-    installBackupSignalHandler(reason => {
-      runBackupRefresh(reason);
-    });
+    installBackupSignalHandler((reason, badgeWitnesses) => refreshBackup(reason, badgeWitnesses));
     const vault = await getVault(); // wait for vault initialization
     const vaultExist = (await vault.isExist()) && (await keepsSetupPendingAdmission());
     console.log('[Actions.init] Vault exists:', vaultExist);
@@ -2057,7 +2065,38 @@ export function removeSeedPhrase(password?: string) {
  * Run the encrypted-backup refresh of one event (lib/backup/refresh.ts). Never
  * throws: the outcome says what happened, and a no-op off mainnet or while locked.
  */
-export function refreshBackup(reason: BackupRefreshReason): Promise<BackupRefreshOutcome> {
+export async function refreshBackup(
+  reason: BackupRefreshReason,
+  badgeWitnesses?: Partial<Record<BadgeId, BadgeWitness>>
+): Promise<BackupRefreshOutcome> {
+  if (reason === 'badges-changed' && hasAnyBadgeWitness(badgeWitnesses)) {
+    const sanitized = readBadgeSyncPrivateRecord({ v: 1, witnesses: badgeWitnesses, credentials: {} }).witnesses;
+    if (hasAnyBadgeWitness(sanitized)) {
+      const initial = store.getState();
+      if (!isUnlocked(initial)) return 'locked';
+      const { vault } = initial;
+      const badgeSyncToken = captureBadgeSyncToken();
+      const witnessSave = await inStorageTurn<'saved' | 'locked' | 'failed'>(BADGE_STORAGE_KEY, async () => {
+        const current = store.getState();
+        if (!isUnlocked(current) || current.vault !== vault || backupStorageEpoch() !== badgeSyncToken.storageEpoch) {
+          return 'locked';
+        }
+        try {
+          await vault.mergeBadgeSyncPrivateRecord({ witnesses: sanitized });
+          return 'saved';
+        } catch (error) {
+          console.warn('[backup] failed to save private badge witnesses', error);
+          return 'failed';
+        }
+      });
+      if (witnessSave !== 'saved') return witnessSave;
+      const after = store.getState();
+      if (!isUnlocked(after) || after.vault !== vault || backupStorageEpoch() !== badgeSyncToken.storageEpoch) {
+        return 'locked';
+      }
+      return runBackupRefresh(reason, badgeSyncToken);
+    }
+  }
   return runBackupRefresh(reason);
 }
 
