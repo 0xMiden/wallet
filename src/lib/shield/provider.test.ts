@@ -2147,4 +2147,101 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
     expect((await extStore.getJob(extJobId))?.status).toBe('succeeded');
     expect((await extStore.getJob(extJobId))?.finalTxHash).toBe(hashB);
   });
+
+  it('guards wallet_switchEthereumChain against updateBurner errors/races, gates wallet_getCapabilities, rejects empty feeTokens on Shield chains, and falls back to jobId for eth_sendTransaction', async () => {
+    // 1a. wallet_switchEthereumChain leaves currentChainId clean and does not emit chainChanged if updateBurner throws.
+    const chainEvents1: string[] = [];
+    const hSwitchErr = harness({
+      updateBurner: async () => {
+        throw new Error('vault write failed');
+      }
+    });
+    hSwitchErr.provider.on('chainChanged', cid => chainEvents1.push(String(cid)));
+    await hSwitchErr.provider.request({ method: 'eth_requestAccounts' });
+    await expect(
+      hSwitchErr.provider.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0xa4b1' }] })
+    ).rejects.toThrow('vault write failed');
+    expect(hSwitchErr.provider.getChainId()).toBe(8453);
+    expect(await hSwitchErr.provider.request({ method: 'eth_chainId' })).toBe('0x2105');
+    expect(chainEvents1).toEqual([]);
+
+    // 1b. wallet_switchEthereumChain does not overwrite hydrateConnectedBurner state or emit stale chainChanged.
+    let resolveSwitchUpdate!: (b: IShieldBurner) => void;
+    const chainEvents2: string[] = [];
+    const hSwitchRace = harness({
+      updateBurner: () =>
+        new Promise<IShieldBurner>(resolve => {
+          resolveSwitchUpdate = resolve;
+        })
+    });
+    hSwitchRace.provider.on('chainChanged', cid => chainEvents2.push(String(cid)));
+    await hSwitchRace.provider.request({ method: 'eth_requestAccounts' });
+    const switchPromise = hSwitchRace.provider.request({
+      method: 'wallet_switchEthereumChain',
+      params: [{ chainId: '0xa4b1' }]
+    });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    hSwitchRace.provider.hydrateConnectedBurner(makeBurner({ epoch: 1, chainId: 10 }));
+    resolveSwitchUpdate(makeBurner({ epoch: 0, chainId: 42161 }));
+    await switchPromise;
+    expect(hSwitchRace.provider.getChainId()).toBe(10);
+    expect(hSwitchRace.provider.getConnectedBurner()?.epoch).toBe(1);
+    expect(chainEvents2).toEqual([]);
+
+    // 2. wallet_getCapabilities filters chains using getChainCfg.
+    const hCaps = harness({
+      getRelayChainConfig: cid => (cid === 8453 || cid === 42161 ? { ...CHAIN_CFG, chainId: cid } : null)
+    });
+    const caps = await hCaps.provider.request<Record<string, unknown>>({ method: 'wallet_getCapabilities' });
+    expect(Object.keys(caps).sort()).toEqual(['0x2105', '0xa4b1']);
+
+    // 3. prepareAccountAndFee rejects empty feeTokens even on Base (8453) instead of falling back to usdcAddr.
+    const hEmptyFeeTokens = harness({
+      fetchRelayAccount: async q => ({
+        chainId: q.chainId,
+        address: BURNER_ADDR,
+        mode: 'deduct',
+        executor: EXECUTOR,
+        feeRecipient: FEE_RECIPIENT,
+        needsAuthorization: false,
+        authorizationNonce: 0,
+        salt: SALT,
+        sequence: 2n,
+        feeTokens: [],
+        allowedTargets: null,
+        balances: [],
+        relayerFunded: true
+      })
+    });
+    await hEmptyFeeTokens.provider.request({ method: 'eth_requestAccounts' });
+    await expect(
+      hEmptyFeeTokens.provider.request({ method: 'eth_sendTransaction', params: [{ to: TARGET, data: '0x1234' }] })
+    ).rejects.toThrow('No Shield fee token configured');
+
+    // 4. eth_sendTransaction falls back to job.jobId when pending submission has no txHash yet.
+    const hNoTxHash = harness({
+      submitRelay: async sub => {
+        const id = batchDigest(
+          CHAIN_CFG.calibur,
+          {
+            chainId: sub.chainId,
+            evmAddress: sub.evmAddress,
+            executor: EXECUTOR,
+            batchNonce: sub.batchNonce,
+            salt: sub.salt,
+            deadline: sub.deadline
+          },
+          sub.calls
+        );
+        return { id, state: 'pending', txHash: undefined as unknown as Hex };
+      }
+    });
+    await hNoTxHash.provider.request({ method: 'eth_requestAccounts' });
+    const returnedHash = await hNoTxHash.provider.request<Hex>({
+      method: 'eth_sendTransaction',
+      params: [{ to: TARGET, data: '0x1234' }]
+    });
+    const storedPendingJob = [...hNoTxHash.store.jobs.values()][0]!;
+    expect(returnedHash).toBe(storedPendingJob.jobId);
+  });
 });

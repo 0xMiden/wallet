@@ -955,9 +955,7 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
 
     const usdcAddr = resolveShieldUsdcAddress(opChainId);
     const feeToken =
-      (usdcAddr && account.feeTokens.some(t => sameHex(t, usdcAddr)) ? usdcAddr : undefined) ??
-      account.feeTokens[0] ??
-      usdcAddr;
+      (usdcAddr && account.feeTokens.some(t => sameHex(t, usdcAddr)) ? usdcAddr : undefined) ?? account.feeTokens[0];
     if (!feeToken) throw new ShieldProviderRpcError(4900, 'No Shield fee token configured');
     const nowSec = Math.floor(now() / 1000);
     const quote = await doFetchQuote({
@@ -1416,18 +1414,21 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
               throw new ShieldProviderRpcError(4902, `Unsupported Shield chain ${nextChainId}`);
             }
             if (nextChainId !== currentChainId) {
-              currentChainId = nextChainId;
               if (connectedBurner) {
                 const switchingBurner = connectedBurner;
-                const updated = await deps.updateBurner(deps.accountPublicKey, deps.origin, {
-                  chainId: nextChainId,
-                  expectedEpoch: switchingBurner.epoch,
-                  expectedAddress: switchingBurner.address
-                });
-                if (matchesConnectedBurner(switchingBurner)) {
-                  connectedBurner = updated;
+                const updated = await burnerQueue(() =>
+                  deps.updateBurner(deps.accountPublicKey, deps.origin, {
+                    chainId: nextChainId,
+                    expectedEpoch: switchingBurner.epoch,
+                    expectedAddress: switchingBurner.address
+                  })
+                );
+                if (!matchesConnectedBurner(switchingBurner) || connectedBurner?.chainId !== switchingBurner.chainId) {
+                  return null as T;
                 }
+                connectedBurner = updated;
               }
+              currentChainId = nextChainId;
               emit('chainChanged', toHex(nextChainId));
             }
             return null as T;
@@ -1437,7 +1438,10 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
           const atomicCap = { atomic: { status: 'supported' }, paymasterService: { supported: true } };
           const caps: Record<string, typeof atomicCap> = {};
           for (const idText of Object.keys(SHIELD_CHAIN_METADATA)) {
-            caps[toHex(Number(idText))] = atomicCap;
+            const chainId = Number(idText);
+            if (getChainCfg(chainId)) {
+              caps[toHex(chainId)] = atomicCap;
+            }
           }
           return Promise.resolve(caps as T);
         }
@@ -1445,7 +1449,7 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
           return opQueue(() => {
             const first = Array.isArray(params) ? params[0] : undefined;
             const call = normalizeTxParamsToBatchCall(first);
-            return executeAtomicBatch([call]).then(job => job.sentHashes[0] as T);
+            return executeAtomicBatch([call]).then(job => (job.finalTxHash ?? job.sentHashes[0] ?? job.jobId) as T);
           });
         }
         case 'wallet_sendCalls': {
