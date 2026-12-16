@@ -62,6 +62,11 @@ private let kMaxPayloadBytes = 256
 // the same suffix cannot interleave their write and their read-back.
 private let hotKeyItemLock = NSLock()
 
+// The item handles that rewrapHotKey handed out in this process, whether it
+// added, reused or overwrote the item. Read and written under hotKeyItemLock.
+// See removeMigratedLegacyKey.
+private var hotKeyHandlesIssuedInThisProcess = Set<String>()
+
 private enum HotKeyScheme: String {
     case ecdsa, falcon
 
@@ -500,6 +505,11 @@ public class HotKeyPlugin: CAPPlugin, CAPBridgedPlugin {
                 call.reject("Malformed hot-key ciphertext", "BAD_CIPHERTEXT")
                 return
             }
+            // Recorded before the item is written: from here on, JS can hold
+            // this handle from this process, so its legacy key stays.
+            hotKeyItemLock.lock()
+            hotKeyHandlesIssuedInThisProcess.insert(handle)
+            hotKeyItemLock.unlock()
             var secret: Data
             switch unwrapLegacySecret(
                 scheme: scheme, fullTagData: fullTagData, payload: payload, operation: "rewrapHotKey"
@@ -803,11 +813,18 @@ public class HotKeyPlugin: CAPPlugin, CAPBridgedPlugin {
     /// Remove the legacy Secure Enclave key of a migrated hot key. JS presents
     /// the handle, so JS stored it. App storage is UserDefaults, which can
     /// still lose a write that it reported in this process. Thus the key is
-    /// removed only when the item was made before this process started: the
-    /// handle was then read back from storage after a restart. Best-effort; a
+    /// removed only when this process did not hand out the handle and the item
+    /// was made before this process started: the handle was then read back
+    /// from storage after a restart. The creation date alone is not enough,
+    /// because a rewrap reuses an item that an earlier process made, so a
+    /// handle this process handed out can name an older item. Best-effort; a
     /// failure leaves the key for a later call.
     private func removeMigratedLegacyKey(scheme: HotKeyScheme, suffix: String) {
-        guard let processStart = midenProcessStartDate,
+        hotKeyItemLock.lock()
+        let issuedInThisProcess = hotKeyHandlesIssuedInThisProcess.contains(itemBlob(scheme: scheme, suffix: suffix))
+        hotKeyItemLock.unlock()
+        guard !issuedInThisProcess,
+              let processStart = midenProcessStartDate,
               let created = itemCreationDate(itemIdentity(scheme: scheme, suffix: suffix)),
               created < processStart,
               let legacyKey = legacyKeyIdentity(scheme: scheme, suffix: suffix) else {
