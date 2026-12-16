@@ -1,6 +1,7 @@
 import { readTransactionIndexChunks, statusTypeIndexSpecs, typeIndexSpecs } from 'lib/miden/db/index-query';
 import * as Repo from 'lib/miden/repo';
 import { sameWalletAccountId } from 'lib/miden/sdk/helpers';
+import { claimNoteIdsOf } from 'lib/miden/transaction/claim-made-elsewhere';
 import { failedNoteClaimFrom, type FailedNoteClaim } from 'lib/miden/transaction/failed-claims';
 import { nowSeconds } from 'lib/miden/transaction/verdict-rules';
 import { getNativeAssetId } from 'lib/miden-chain/native-asset';
@@ -34,7 +35,7 @@ export function canShowDepositClaimFailure(deposit: ITransaction): boolean {
 /**
  * Whether a deposit can take a USDCx mint of `amount`. This is the filter of `takeUsdcxBridgeInInfo`: change the two
  * together. An attested `ready` row counts at any age (`isAttestedReady`), because the reconciler keeps it open while
- * its note has a failed claim.
+ * its note is assigned to the deposit, including during a retry.
  */
 function takesMint(tx: ITransaction, accountId: string, amount: bigint, cutoffSec: number): boolean {
   if (tx.type !== 'bridged-receive' || tx.restoredFromBackup || !compareAccountIds(tx.accountId, accountId)) {
@@ -59,18 +60,18 @@ function mintRank(tx: ITransaction): number {
 }
 
 /**
- * The notes that can be the deposit's mint, each with the time of its first failed claim. A note counts when a failed
+ * The notes that can be the deposit's mint, each with the time of its first claim. A note counts when a non-Completed
  * consume of the deposit's account names it with the deposit's facts. A batch from before the per-note facts kept no
  * facts, so its notes do not count.
  */
 function mintCandidates(
   deposit: ITransaction,
-  failedClaims: readonly ITransaction[],
+  candidateClaims: readonly ITransaction[],
   nativeAssetId: string
 ): Map<string, number> {
   const firstClaimAt = new Map<string, number>();
-  for (const row of failedClaims) {
-    if (row.type !== 'consume' || row.status !== ITransactionStatus.Failed || row.restoredFromBackup) continue;
+  for (const row of candidateClaims) {
+    if (row.type !== 'consume' || row.status === ITransactionStatus.Completed || row.restoredFromBackup) continue;
     if (!compareAccountIds(row.accountId, deposit.accountId)) continue;
     for (const note of adoptableNotesOf(row) ?? []) {
       if (note.amount === undefined || note.amount !== deposit.amount) continue;
@@ -89,8 +90,8 @@ export interface DepositClaimRows {
   deposit: ITransaction;
   /** The account's `bridged-receive` rows. Other rows are ignored. */
   deposits: readonly ITransaction[];
-  /** The account's Failed consume rows. Other rows are ignored. */
-  failedClaims: readonly ITransaction[];
+  /** The account's non-Completed consume rows. Other rows are ignored. */
+  candidateClaims: readonly ITransaction[];
   /** Every row that names one of the candidate notes (`noteId` or `noteIds`), whatever its status. */
   claimRows: readonly ITransaction[];
   nativeAssetId: string;
@@ -98,35 +99,61 @@ export interface DepositClaimRows {
 }
 
 /**
- * The deposit's failed claim, from the rows alone. The steps:
- *
- * 1. The candidate notes are the notes that failed claims name with the deposit's facts (`mintCandidates`).
- * 2. Each candidate is judged with `failedNoteClaimFrom`, so a note that a live or completed claim covers has no
- *    failure.
- * 3. The failed notes go to the deposits that can take them, in the order of `takeUsdcxBridgeInInfo`. Each deposit
- *    gets one note, and each note one deposit, so two deposits of one amount never show the same failure. The note
- *    whose first claim is the oldest goes first. A note cannot go to a deposit made after its first claim.
+ * The statuses of a claim whose note can still be the deposit's mint: failed, live, or waiting for the node's verdict.
+ * Read through the `[status+type]` index, so the cost follows the open claims, not the age of the wallet.
  */
-export function depositClaimFailureFrom({
+const CANDIDATE_CLAIM_STATUSES = [
+  ITransactionStatus.Failed,
+  ITransactionStatus.Queued,
+  ITransactionStatus.GeneratingTransaction,
+  ITransactionStatus.Unconfirmed
+];
+
+/** A note assigned to this deposit, with a failure only when no live claim covers it. */
+export interface DepositMintClaim {
+  noteId: string;
+  failure?: FailedNoteClaim;
+}
+
+/**
+ * The deposit's mint note, from the rows alone. The steps:
+ *
+ * 1. The candidate notes are the notes that a non-Completed claim names with the deposit's facts (`mintCandidates`);
+ *    a note that a Completed claim covers is no longer a candidate, since that claim paired its deposit.
+ * 2. The candidates go to the deposits that can take them, in the order of `takeUsdcxBridgeInInfo`, whether their
+ *    claim failed or runs again. Each deposit gets one note, and each note one deposit, so a retry never moves another
+ *    note onto this deposit. The note whose first claim is the oldest goes first. A note cannot go to a deposit made
+ *    after its first claim.
+ * 3. The deposit's note carries a failure only when `failedNoteClaimFrom` finds one: a live claim hides it.
+ */
+export function depositMintClaimFrom({
   deposit,
   deposits,
-  failedClaims,
+  candidateClaims,
   claimRows,
   nativeAssetId,
   nowSec = nowSeconds()
-}: DepositClaimRows): FailedNoteClaim | undefined {
+}: DepositClaimRows): DepositMintClaim | undefined {
   if (!canShowDepositClaimFailure(deposit) || deposit.amount === undefined) return undefined;
   const amount = deposit.amount;
-  const candidates = mintCandidates(deposit, failedClaims, nativeAssetId);
+  const candidates = mintCandidates(deposit, candidateClaims, nativeAssetId);
   if (candidates.size === 0) return undefined;
 
-  const failures = [...candidates]
-    .flatMap(([noteId, firstClaimAt]) => {
-      const failure = failedNoteClaimFrom(noteId, claimRows, deposit.accountId, nowSec);
-      return failure === undefined ? [] : [{ failure, firstClaimAt }];
-    })
-    .sort((a, b) => a.firstClaimAt - b.firstClaimAt || a.failure.noteId.localeCompare(b.failure.noteId));
-  if (failures.length === 0) return undefined;
+  const assigned = [...candidates]
+    .filter(
+      ([noteId]) =>
+        !claimRows.some(
+          row =>
+            row.type === 'consume' &&
+            row.status === ITransactionStatus.Completed &&
+            !row.restoredFromBackup &&
+            compareAccountIds(row.accountId, deposit.accountId) &&
+            claimNoteIdsOf(row).includes(noteId)
+        )
+    )
+    .map(([noteId, firstClaimAt]) => ({ noteId, firstClaimAt }))
+    .sort((a, b) => a.firstClaimAt - b.firstClaimAt || a.noteId.localeCompare(b.noteId));
+  if (assigned.length === 0) return undefined;
 
   const cutoffSec = Math.floor((Date.now() - BRIDGE_RECEIVE_MAX_AGE_MS) / 1000);
   const open = new Map<string, ITransaction>();
@@ -135,33 +162,36 @@ export function depositClaimFailureFrom({
   }
   const ranked = [...open.values()].sort((a, b) => mintRank(a) - mintRank(b) || a.initiatedAt - b.initiatedAt);
   const taken = new Set<string>();
-  for (const { failure, firstClaimAt } of failures) {
+  for (const { noteId, firstClaimAt } of assigned) {
     const owner = ranked.find(row => !taken.has(row.id) && row.initiatedAt <= firstClaimAt);
     if (owner === undefined) continue;
-    if (owner.id === deposit.id) return failure;
+    if (owner.id === deposit.id) {
+      const failure = failedNoteClaimFrom(noteId, claimRows, deposit.accountId, nowSec);
+      return { noteId, ...(failure === undefined ? {} : { failure }) };
+    }
     taken.add(owner.id);
   }
   return undefined;
 }
 
 /**
- * Reads the rows that `depositClaimFailureFrom` needs and returns the deposit's failed claim. It reads the account's
- * Failed consume rows through the `[status+type]` index, and then only the rows that name the candidate notes, so a
- * deposit with no failed claim costs one index read. `nativeAssetId` is the chain's native asset; a caller in a Dexie
- * `liveQuery` resolves it before the query, so the query makes only Dexie reads.
+ * Reads the rows that `depositMintClaimFrom` needs: the account's open and failed consume rows through the
+ * `[status+type]` index, and then only the rows that name the candidate notes, so a deposit with no such claim costs
+ * one index read per status. `nativeAssetId` is the chain's native asset; a caller in a Dexie `liveQuery` resolves it
+ * before the query, so the query makes only Dexie reads.
  */
-export async function readDepositClaimFailure(
+async function readDepositMintClaim(
   deposit: ITransaction,
   nativeAssetId: string,
   nowSec: number = nowSeconds()
-): Promise<FailedNoteClaim | undefined> {
+): Promise<DepositMintClaim | undefined> {
   if (!canShowDepositClaimFailure(deposit)) return undefined;
-  const failedClaims = await readTransactionIndexChunks(
+  const candidateClaims = await readTransactionIndexChunks(
     Repo.transactions,
-    statusTypeIndexSpecs([[ITransactionStatus.Failed, 'consume']]),
+    statusTypeIndexSpecs(CANDIDATE_CLAIM_STATUSES.map(status => [status, 'consume'] as const)),
     row => !row.restoredFromBackup && compareAccountIds(row.accountId, deposit.accountId)
   );
-  const noteIds = [...mintCandidates(deposit, failedClaims, nativeAssetId).keys()];
+  const noteIds = [...mintCandidates(deposit, candidateClaims, nativeAssetId).keys()];
   if (noteIds.length === 0) return undefined;
   const [deposits, byScalar, byBatch] = await Promise.all([
     readTransactionIndexChunks(Repo.transactions, typeIndexSpecs(['bridged-receive']), row =>
@@ -171,7 +201,15 @@ export async function readDepositClaimFailure(
     Repo.transactions.where('noteIds').anyOf(noteIds).toArray()
   ]);
   const claimRows = [...new Map([...byScalar, ...byBatch].map(row => [row.id, row])).values()];
-  return depositClaimFailureFrom({ deposit, deposits, failedClaims, claimRows, nativeAssetId, nowSec });
+  return depositMintClaimFrom({ deposit, deposits, candidateClaims, claimRows, nativeAssetId, nowSec });
+}
+
+export async function readDepositClaimFailure(
+  deposit: ITransaction,
+  nativeAssetId: string,
+  nowSec: number = nowSeconds()
+): Promise<FailedNoteClaim | undefined> {
+  return (await readDepositMintClaim(deposit, nativeAssetId, nowSec))?.failure;
 }
 
 /** `readDepositClaimFailure` with the chain's native asset read first. For a caller outside a `liveQuery`. */
@@ -181,4 +219,13 @@ export async function getDepositClaimFailure(
 ): Promise<FailedNoteClaim | undefined> {
   if (!canShowDepositClaimFailure(deposit)) return undefined;
   return readDepositClaimFailure(deposit, await getNativeAssetId(), nowSec);
+}
+
+/** The mint note assigned to a deposit, even while its claim is live. */
+export async function getDepositMintClaim(
+  deposit: ITransaction,
+  nowSec: number = nowSeconds()
+): Promise<DepositMintClaim | undefined> {
+  if (!canShowDepositClaimFailure(deposit)) return undefined;
+  return readDepositMintClaim(deposit, await getNativeAssetId(), nowSec);
 }

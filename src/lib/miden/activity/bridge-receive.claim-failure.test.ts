@@ -93,6 +93,29 @@ describe('the delivery timeout of an attested USDCx deposit', () => {
     expect(row?.error).not.toBe(BRIDGE_DELIVERY_TIMED_OUT);
   });
 
+  // A retry of the failed claim is live: the note is still the deposit's, so the deposit must not time out under it.
+  it('does not fail the deposit while a retry of its minted note is queued', async () => {
+    const { id, attestedAt } = await addStaleReadyDeposit();
+    await addFailedClaim(attestedAt + 60);
+    await Repo.transactions.add({
+      id: 'retry-claim',
+      type: 'consume',
+      accountId: ACCOUNT,
+      status: ITransactionStatus.Queued,
+      displayIcon: 'RECEIVE',
+      initiatedAt: attestedAt + 120,
+      noteId: 'mint-note',
+      noteIds: ['mint-note'],
+      consumedNotes: [{ id: 'mint-note', senderAddress: USDCX_FAUCET, faucetId: USDCX_FAUCET, amount: DEPOSIT }]
+    });
+
+    await reconcileBridgedReceives();
+
+    const row = await Repo.transactions.get(id);
+    expect(row?.extraInputs).toMatchObject({ phase: 'ready' });
+    expect(row?.error).not.toBe(BRIDGE_DELIVERY_TIMED_OUT);
+  });
+
   it('fails the deposit as before when no claim of its note failed', async () => {
     const { id } = await addStaleReadyDeposit();
 

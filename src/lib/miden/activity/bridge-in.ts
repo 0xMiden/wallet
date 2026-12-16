@@ -548,8 +548,8 @@ export async function takeUsdcxBridgeInInfo(args: {
       const inputs: IBridgedReceiveExtraInputs | undefined = tx.extraInputs;
       if (inputs?.provider !== 'usdcx' || inputs.evmTxHash === undefined || tx.amount !== args.amount) return false;
       // A deposit with a recorded attestation takes its mint at any age. The reconciler keeps such a `ready` row open
-      // past its window while the claim of its note fails (`hasFailedMintClaim`), so a claim that succeeds later must
-      // still find the row.
+      // past its window while its minted note remains assigned to it, so a retry that succeeds later must still find
+      // the row.
       if (isAttestedTimeout(inputs) || isAttestedReady(inputs)) return true;
       return inputs.phase !== 'received' && inputs.phase !== 'failed' && withinDeliveryWindow(tx, inputs, cutoffSec);
     })

@@ -3,7 +3,12 @@ import { unattendedClaimBackoffSec } from 'lib/miden/transaction/claim-backoff';
 import { USER_CANCELLED_TRANSACTION_REASON } from 'lib/miden/transaction/constants';
 
 import { BRIDGE_DELIVERY_TIMED_OUT } from './bridge-in';
-import { canShowDepositClaimFailure, getDepositClaimFailure, readDepositClaimFailure } from './bridge-in-claim';
+import {
+  canShowDepositClaimFailure,
+  getDepositClaimFailure,
+  getDepositMintClaim,
+  readDepositClaimFailure
+} from './bridge-in-claim';
 import { IBridgedReceiveExtraInputs, IBridgedReceivePhase, ITransaction, ITransactionStatus } from '../db/types';
 
 // Real store and real rules: only the SDK's id parse and the discovered native asset are stood in for.
@@ -247,6 +252,42 @@ describe('readDepositClaimFailure', () => {
     await addClaim('claim', { initiatedAt: start + 60 });
 
     expect((await read(ready))?.claimId).toBe('claim');
+  });
+
+  // A retry of the older deposit's note must not move the newer deposit's failed note onto the older deposit.
+  it('keeps each deposit its own note while the older note is claimed again', async () => {
+    const start = now() - 3600;
+    const older = await addDeposit('older', 'ready', start);
+    const newer = await addDeposit('newer', 'ready', start + 30);
+    await addClaim('claim-a', { initiatedAt: start + 60, notes: [{ id: 'note-a' }] });
+    await addClaim('claim-b', { initiatedAt: start + 90, notes: [{ id: 'note-b' }] });
+
+    // A retry that queues a new claim of note A beside its failed one.
+    await addClaim('retry-a', {
+      initiatedAt: start + 120,
+      status: ITransactionStatus.Queued,
+      notes: [{ id: 'note-a' }]
+    });
+    expect(await read(older)).toBeUndefined();
+    expect((await read(newer))?.noteId).toBe('note-b');
+    expect((await getDepositMintClaim(older))?.noteId).toBe('note-a');
+
+    // A retry that requeues A's failed row in place.
+    await Repo.transactions.delete('retry-a');
+    await Repo.transactions.update('claim-a', { status: ITransactionStatus.Queued, error: undefined });
+    expect(await read(older)).toBeUndefined();
+    expect((await read(newer))?.noteId).toBe('note-b');
+    expect((await getDepositMintClaim(older))?.noteId).toBe('note-a');
+
+    // Once A's claim completes, the note is no longer a candidate: its completion pairs the older deposit, which
+    // leaves it received, and B stays with the newer deposit.
+    await Repo.transactions.update('claim-a', { status: ITransactionStatus.Completed, completedAt: start + 200 });
+    await Repo.transactions.update('older', { extraInputs: { ...older.extraInputs, phase: 'received' } });
+    expect(await getDepositMintClaim({ ...older, extraInputs: { ...older.extraInputs, phase: 'received' } })).toBe(
+      undefined
+    );
+    expect((await read(newer))?.noteId).toBe('note-b');
+    expect((await getDepositMintClaim(newer))?.noteId).toBe('note-b');
   });
 
   it('getDepositClaimFailure reads the native asset itself', async () => {
