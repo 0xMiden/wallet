@@ -437,9 +437,9 @@ class HotKeyPlugin : Plugin() {
     /// an existing alias is a real error and rejects, so account deletion can't
     /// silently leave wrapper keys behind.
     ///
-    /// A current-format blob deletes its AES alias and also the legacy RSA
-    /// alias with the same suffix, which a migration can leave behind. A
-    /// legacy blob deletes only its RSA alias.
+    /// Delete both the legacy RSA and AES aliases with the blob's suffix,
+    /// regardless of format. A migration can leave the AES alias beside a
+    /// legacy blob when JS has not stored the rewrapped blob yet.
     @PluginMethod
     fun deleteHotKey(call: PluginCall) {
         Log.d(TAG, "deleteHotKey called")
@@ -457,13 +457,9 @@ class HotKeyPlugin : Plugin() {
             synchronized(aliasLock) {
                 val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE)
                 keyStore.load(null)
-                if (keyStore.containsAlias(blob.alias)) {
-                    keyStore.deleteEntry(blob.alias)
-                }
-                if (!blob.format.legacy) {
-                    val legacyAlias = HotKeyLogic.legacyAliasFor(blob.format.falcon, blob.suffix)
-                    if (keyStore.containsAlias(legacyAlias)) {
-                        keyStore.deleteEntry(legacyAlias)
+                for (alias in HotKeyLogic.wrapperAliasesFor(blob.format.falcon, blob.suffix)) {
+                    if (keyStore.containsAlias(alias)) {
+                        keyStore.deleteEntry(alias)
                     }
                 }
             }

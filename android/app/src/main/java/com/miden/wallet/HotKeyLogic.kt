@@ -191,6 +191,11 @@ object HotKeyLogic {
     fun aesAliasFor(falcon: Boolean, suffix: String): String =
         (if (falcon) AES_FALCON_KEY_ALIAS_PREFIX else AES_KEY_ALIAS_PREFIX) + suffix
 
+    /// Every Keystore alias that a hot key with this suffix can have: the
+    /// legacy RSA one and the AES one. Deleting the key removes both.
+    fun wrapperAliasesFor(falcon: Boolean, suffix: String): List<String> =
+        listOf(legacyAliasFor(falcon, suffix), aesAliasFor(falcon, suffix))
+
     fun aliasFor(format: HotKeyBlobFormat, suffix: String): String =
         if (format.legacy) legacyAliasFor(format.falcon, suffix) else aesAliasFor(format.falcon, suffix)
 

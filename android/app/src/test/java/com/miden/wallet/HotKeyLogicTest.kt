@@ -270,6 +270,20 @@ class HotKeyLogicTest {
     }
 
     @Test
+    fun wrapperAliasesFor_returnsLegacyAndAesAliasesForEachKeyType() {
+        val suffix = encodeB64(ByteArray(HotKeyLogic.TAG_SUFFIX_BYTES) { 2 })
+
+        assertEquals(
+            listOf(HotKeyLogic.legacyAliasFor(false, suffix), HotKeyLogic.aesAliasFor(false, suffix)),
+            HotKeyLogic.wrapperAliasesFor(false, suffix)
+        )
+        assertEquals(
+            listOf(HotKeyLogic.legacyAliasFor(true, suffix), HotKeyLogic.aesAliasFor(true, suffix)),
+            HotKeyLogic.wrapperAliasesFor(true, suffix)
+        )
+    }
+
+    @Test
     fun aliases_legacyAndAesBlobsWithOneSuffixPointToTheSameSuffix() {
         val tag = ByteArray(HotKeyLogic.TAG_SUFFIX_BYTES) { 77 }
         val legacy = HotKeyLogic.parseBlob(validCiphertext(tag = tag), decodeB64)
