@@ -1,98 +1,98 @@
-import React, { FC, useMemo } from 'react';
+import React, { FC } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
 import useMidenFaucetId from 'app/hooks/useMidenFaucetId';
-import { TRANSACTION_COLORS } from 'app/templates/history/transactionUtils';
+import { ReactComponent as InfoIcon } from 'app/icons/information.svg';
+import { ReactComponent as SendIcon } from 'app/icons/v2/send-new.svg';
+import HashChip from 'app/templates/HashChip';
+import { DetailSection } from 'app/templates/history/DetailSection';
+import { ExternalLinkValue } from 'app/templates/history/TransactionStatus';
+import { formatDate, TRANSACTION_COLORS } from 'app/templates/history/transactionUtils';
 import { ButtonVariant } from 'components/Button';
 import { accentForTransactionType } from 'components/flow/accent';
+import { TokenLogo } from 'components/TokenLogo';
+import { DetailRow } from 'components/ui/DetailCard';
+import { Status, StatusBadge } from 'components/ui/StatusBadge';
 import { IBridgedSendExtraInputs } from 'lib/miden/db/types';
+import { getExplorerTxUrl } from 'lib/miden-chain/constants';
 import { isUsdcxPayoutConfirmed, isUsdcxPayoutFailed } from 'lib/usdcx/destination-status';
+import { DEFAULT_CHAIN_ID, evmExplorerUrl, getChain } from 'lib/walletconnect/config';
 import { navigate } from 'lib/woozie';
 import { truncateAddress } from 'utils/string';
 
-import { bridgeRouteValue, bridgeSpeedLabel, buildReceiptRows } from './receipt';
-import {
-  ReceiptRows,
-  SuccessSummaryPill,
-  TransactionSuccessLayout,
-  TransactionSuccessProps,
-  useReceiptAmount
-} from './TransactionSuccessLayout';
+import { bridgeRouteValue, bridgeSpeedLabel } from './receipt';
+import { TransactionSuccessLayout, TransactionSuccessProps, useReceiptAmount } from './TransactionSuccessLayout';
 
 export interface BridgeSuccessProps extends TransactionSuccessProps {
   /** Typed bridged-send payload, narrowed by the dispatcher. */
   bridgedInputs: IBridgedSendExtraInputs;
 }
 
+/** A USDCx burn's state as the Activity page's badge reads it; any other bridge is still on its way. */
+const bridgeStatusOf = (bridgedInputs: IBridgedSendExtraInputs): Status => {
+  if (bridgedInputs.provider !== 'usdcx') return 'inProgress';
+  switch (bridgedInputs.usdcxBurn?.phase) {
+    case 'confirmed':
+      return isUsdcxPayoutConfirmed(bridgedInputs.usdcxBurn) ? 'confirmed' : 'burnConfirmed';
+    case 'discarded':
+      return 'burnDiscarded';
+    case 'consuming':
+      return 'burnConsuming';
+    default:
+      return 'burnPending';
+  }
+};
+
 /**
- * Success receipt for a send that was routed out of Miden through a bridge.
- * Adds an "Arriving on Ethereum" sub-line (with a FAST/SLOW speed badge) under
- * the amount and a "Route" row naming the provider, on top of the shared
- * recipient / total-paid / source-tx rows.
+ * Success receipt for a send routed out of Miden through a bridge, in the Activity layout the send,
+ * receive and swap receipts share: the token with the bridge's slate mark, "You bridged", the amount,
+ * the destination network under it, then the bridge's rows side by side.
  */
-export const BridgeSuccess: FC<BridgeSuccessProps> = ({
-  transaction,
-  txHash,
-  onDoneClick,
-  onViewExplorer,
-  bridgedInputs
-}) => {
+export const BridgeSuccess: FC<BridgeSuccessProps> = ({ transaction, txHash, onDoneClick, bridgedInputs }) => {
   const { t } = useTranslation();
-  // A bridged send pays a network fee on the Miden side like any other send, and
-  // `complete.ts` records it on the row -- it was simply never read here.
   const { amountText, feeText } = useReceiptAmount(transaction);
   const nativeFaucetId = useMidenFaucetId();
-  const destinationAddress = bridgedInputs.destinationAddress ?? transaction?.secondaryAccountId;
-  const recipient = destinationAddress ? truncateAddress(destinationAddress, false, 8, 8) : undefined;
   const isUsdcx = bridgedInputs.provider === 'usdcx';
   const payoutFailed = isUsdcxPayoutFailed(bridgedInputs.usdcxBurn);
-  const burnPhase = bridgedInputs.usdcxBurn?.phase;
-  const burnTitle = (() => {
-    switch (burnPhase) {
-      case 'confirmed':
-        return isUsdcxPayoutConfirmed(bridgedInputs.usdcxBurn) ? 'confirmed' : 'usdcxBurnConfirmed';
-      case 'discarded':
-        return 'usdcxBurnDiscarded';
-      case 'consuming':
-        return 'usdcxBurnConsuming';
-      default:
-        return 'usdcxBurnSubmitted';
-    }
-  })();
+  const destinationAddress = bridgedInputs.destinationAddress ?? transaction?.secondaryAccountId;
+  // The same chain the Activity page names: Agglayer stores its bridge's network id, so its route's chain id wins.
+  const destinationChain = getChain(
+    bridgedInputs.agglayerRoute?.chainId ?? bridgedInputs.destinationNetwork ?? DEFAULT_CHAIN_ID
+  );
+  const networkName = bridgedInputs.destinationChain?.name ?? destinationChain?.name;
+  const route = isUsdcx
+    ? t('usdcxRouteLabel')
+    : `${bridgeSpeedLabel(t, bridgedInputs.provider)} · ${bridgeRouteValue(t, bridgedInputs.provider)}`;
+  const timestamp = transaction?.completedAt ?? transaction?.initiatedAt;
 
-  const rows = useMemo(
-    () =>
-      buildReceiptRows(t, {
-        destinationAddress,
-        amountText,
-        feeText,
-        txHash,
-        onViewExplorer,
-        route: isUsdcx ? t('usdcxRouteLabel') : bridgeSpeedLabel(t, bridgedInputs.provider),
-        routeSub: isUsdcx ? undefined : bridgeRouteValue(t, bridgedInputs.provider),
-        amountFaucetId: transaction?.faucetId,
-        feeFaucetId: transaction?.feeFaucetId ?? nativeFaucetId ?? undefined
-      }),
-    [
-      amountText,
-      bridgedInputs.provider,
-      destinationAddress,
-      feeText,
-      isUsdcx,
-      nativeFaucetId,
-      onViewExplorer,
-      t,
-      transaction,
-      txHash
-    ]
+  // A bridged send is drawn in the bridge slate everywhere it is listed, so its mark is too.
+  const bridgeMark = (
+    <span
+      className="grid size-full place-items-center rounded-full"
+      style={{ backgroundColor: TRANSACTION_COLORS.bridge }}
+    >
+      <SendIcon className="size-3 [&_path]:fill-pure-white" />
+    </span>
   );
 
   return (
     <TransactionSuccessLayout
       headerTitle=""
       accent={accentForTransactionType(transaction?.type)}
-      title={isUsdcx ? t(burnTitle) : t('paymentSent', { defaultValue: 'Payment Sent!' })}
+      title={t('youBridged')}
+      summary={
+        amountText
+          ? {
+              visual: <TokenLogo faucetId={transaction?.faucetId} size="2xl" className="size-18!" badge={bridgeMark} />,
+              eyebrow: t('youBridged'),
+              amount: amountText,
+              caption: networkName ? (
+                <p className="text-sm font-medium text-gray">{t('bridgedToNetwork', { network: networkName })}</p>
+              ) : undefined
+            }
+          : undefined
+      }
       primaryAction={{ label: t('done'), onClick: onDoneClick, variant: ButtonVariant.Primary }}
       secondaryAction={{
         label: t('viewInActivities'),
@@ -101,17 +101,49 @@ export const BridgeSuccess: FC<BridgeSuccessProps> = ({
       }}
       onClose={onDoneClick}
     >
-      {/* A bridged send is drawn in the bridge slate everywhere it is listed — the Activity row's
-          glyph, its detail page's section rule — so its arrow is too. The page around it keeps the
-          Send flow's colour, which is the flow the user came through; the arrow is the one mark
-          that names the transaction, and the badge's default names a plain send. */}
-      <SuccessSummaryPill lhs={amountText} rhs={recipient} fillForArrow={TRANSACTION_COLORS.bridge} />
-      <ReceiptRows rows={rows} className="mt-6" />
-      {isUsdcx && (
-        <p className="mt-4 text-caption text-muted">
-          {t(payoutFailed ? 'usdcxPayoutFailed' : 'usdcxCircleWithdrawalNotice')}
+      <div className="w-full">
+        <DetailSection title={t('transferDetails')}>
+          <DetailRow label={t('status')}>
+            <StatusBadge status={bridgeStatusOf(bridgedInputs)} size="md" live />
+          </DetailRow>
+          {timestamp !== undefined && <DetailRow label={t('date')}>{formatDate(timestamp)}</DetailRow>}
+          {networkName && <DetailRow label={t('destinationNetwork')}>{networkName}</DetailRow>}
+          {destinationAddress && (
+            <DetailRow label={t('to')}>
+              <ExternalLinkValue
+                displayValue={<span className="font-extrabold">{truncateAddress(destinationAddress, false)}</span>}
+                href={evmExplorerUrl(destinationChain, 'address', destinationAddress)}
+              />
+            </DetailRow>
+          )}
+          <DetailRow label={t('route')}>{route}</DetailRow>
+          {feeText && (
+            <DetailRow
+              label={t('networkFee')}
+              token={{ faucetId: transaction?.feeFaucetId ?? nativeFaucetId ?? undefined }}
+            >
+              {feeText}
+            </DetailRow>
+          )}
+          {txHash && (
+            <DetailRow label={t('txIdLabel')}>
+              <ExternalLinkValue
+                displayValue={<HashChip hash={txHash} trimHash className="ml-2" />}
+                href={getExplorerTxUrl(txHash)}
+              />
+            </DetailRow>
+          )}
+        </DetailSection>
+        {/* The same note line as the swap receipt's. */}
+        <p className="mt-2 flex w-full items-start gap-1.5 pb-4 text-left text-caption text-muted">
+          <InfoIcon className="mt-0.5 h-4 w-4 shrink-0 fill-current" aria-hidden="true" />
+          <span>
+            {isUsdcx
+              ? t(payoutFailed ? 'usdcxPayoutFailed' : 'usdcxCircleWithdrawalNotice')
+              : t('bridgeTrackedInActivity', { network: networkName ?? '' })}
+          </span>
         </p>
-      )}
+      </div>
     </TransactionSuccessLayout>
   );
 };
